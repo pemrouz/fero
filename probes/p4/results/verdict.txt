@@ -1,0 +1,16 @@
+10,000 rows
+  records a second: 812,773 (median of 5; the runs: 739,047, 805,615, 812,773, 838,258, 840,695)
+  main-thread time per batch, p99: 0.8160 ms over 35,157 batches (the runs alone: 0.8350, 0.8003, 0.8111 ms)
+  paced at: 50,003, 50,003, 50,002 writes a second
+  pauses inside a batch: 0, 0, 0; between batches: 240, 241, 237; the longest inside: 0, 0, 0 ms
+  batches at or over each run's p99 with a pause inside: 0 of 119, 0 of 119, 0 of 119
+1,000,000 rows
+  records a second: 310,602 (median of 5; the runs: 305,600, 305,819, 310,602, 311,218, 313,380)
+  main-thread time per batch, p99: 1.4635 ms over 35,157 batches (the runs alone: 1.1919, 1.3685, 1.5972 ms)
+  paced at: 50,003, 50,003, 50,002 writes a second
+  pauses inside a batch: 0, 0, 0; between batches: 202, 202, 202; the longest inside: 0, 0, 0 ms
+  batches at or over each run's p99 with a pause inside: 0 of 119, 0 of 119, 0 of 119
+
+at 1,000,000 rows: 310,602 records a second against the line of 500,000: UNDER the line
+at 1,000,000 rows: p99 1.4635 ms a batch against the line of 0.3 ms: OVER the line
+verdict: KILLED (provisional timing, cloud box, V5-41)

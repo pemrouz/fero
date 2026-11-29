@@ -1,0 +1,4 @@
+{"loadavg":"0.08 0.40 0.56 1/124 11927","mode":"load","what":"parts 10000 0"}
+{"probe":"p4","mode":"parts","rows":10000,"node":"v22.23.5","loadS":0.1,"batches":16192,"records":4092935,"nsPerRecord":{"writers":28,"judge":356.6,"handIn":10.7,"take":1.6,"decode":315.1,"lane":465.2,"total":1177.2},"bytesPerRecord":44.5,"heapMB":26.5,"rssMB":201.9}
+{"loadavg":"0.15 0.41 0.56 1/124 11943","mode":"load","what":"parts 1000000 0"}
+{"probe":"p4","mode":"parts","rows":1000000,"node":"v22.23.5","loadS":1.27,"batches":6336,"records":1621804,"nsPerRecord":{"writers":88.5,"judge":887,"handIn":14.3,"take":2.6,"decode":420.5,"lane":1097.4,"total":2510.3},"bytesPerRecord":47.4,"heapMB":609.9,"rssMB":755.1}
