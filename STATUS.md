@@ -66,6 +66,7 @@ One line per call the builder made under V5-40: what, which ids, and why. The ow
 - **2026-11-30:** SYSTEM.md's platform line now says slice 0's probes run on the cloud box (V5-41); it still named the owner's laptop.
 - **2026-11-30:** The second reader of the redesign narrowed `app-judging.1` and `.2` to a call on a row (root and partition calls bring no row), made a refusal from the app end the hold, and marked holding app-rule writes as reasoned, since the probes built calls only.
 - **2026-11-30:** `data-backing.3` is split in two (`data` knows its listeners; `data` makes rows with only their fields), so no record packs two rules (V5-25 item 3). To keep row D inside its cap, data-store.4 (list, snapshot and drop one slot's rows) moves to the kernel as `row-store.6`, since a server's rows are the kernel's (V5-42). Slice 1 is at 269 of 269.
+- **2026-11-30:** Card 0005 is filed for the owner: the read promise on a server (due before slice 1's backing) and how a value comes back (due before the end of slice 1). It is asked with the review's findings, not as an interrupt of its own.
 
 ## Open bugs
 

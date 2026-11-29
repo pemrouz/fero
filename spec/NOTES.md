@@ -66,7 +66,7 @@ G. **A cut of a whole project** (before forks). A hybrid clock, which extends V5
 
 H. **The licence** (before the first public release). The repo root has no licence file; the crates say Apache-2.0; v4 is MIT.
 
-I. **The read promise on a server** (before slice 1's backing is built). API 3.9 promises that two reads of an unchanged row give the same object (`===`) for `data`'s object rows (`data-store.5`, V5-21 item 4), and says a compact source makes a row on read, compared by `version`, chosen only by an explicit setting (V5-21 item 7). V5-42 makes every server's rows a compact source, with no setting. So on a server, `get()`, a handle's `value` and a handler's reads would no longer keep `===`, unless `data` keeps each row it hands out until the row changes, a cost no probe measured. It changes what users see, so it is the owner's; card text is drafted. `data-store.5` stays as written until then, and binds clients either way.
+I. **The read promise on a server** (before slice 1's backing is built). API 3.9 promises that two reads of an unchanged row give the same object (`===`) for `data`'s object rows (`data-store.5`, V5-21 item 4), and says a compact source makes a row on read, compared by `version`, chosen only by an explicit setting (V5-21 item 7). V5-42 makes every server's rows a compact source, with no setting. So on a server, `get()`, a handle's `value` and a handler's reads would no longer keep `===`, unless `data` keeps each row it hands out until the row changes, a cost no probe measured. It changes what users see, so it is the owner's: [card 0005](cards/0005-reads-values.md), question 1. `data-store.5` stays as written until then, and binds clients either way.
 
 **Slices**
 
