@@ -10,12 +10,21 @@
 // Run from the repo root:
 //   node probes/count-lines.mjs <etcd raft checkout> [<the TypeScript port dir>]
 // The TypeScript port is the experiment's `port/` folder on the design branch.
+//
+// For probe P3, whole crates of this repo, with no checkout needed:
+//   node probes/count-lines.mjs crates <crate> [<crate> ...]
+// It prints one line per crate and a total. It counts what a normal build
+// compiles: the crate's `src/` tree, without its unit tests. A unit test is a
+// `#[cfg(test)]` line followed by `mod name {` at the left edge, up to the
+// first line that is only `}`; and a file that only a `#[cfg(test)] mod name;`
+// brings in. Files under `tests/` are never counted.
 
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, dirname, basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+if (process.argv[2] === 'crates') { countCrates(process.argv.slice(3)); process.exit(0) }
 const [goDir, tsDir] = process.argv.slice(2)
 if (!goDir) {
   console.error('usage: node probes/count-lines.mjs <etcd raft checkout> [<TypeScript port dir>]')
@@ -23,9 +32,13 @@ if (!goDir) {
 }
 
 function codeLines(file) {
+  return codeText(readFileSync(file, 'utf8'))
+}
+
+function codeText(text) {
   let n = 0
   let inBlock = false
-  for (const raw of readFileSync(file, 'utf8').split('\n')) {
+  for (const raw of text.split('\n')) {
     let line = raw.trim()
     if (inBlock) {
       const end = line.indexOf('*/')
@@ -52,6 +65,52 @@ function files(dir, ext, deep = false) {
     else if (name.endsWith(ext)) out.push(p)
   }
   return out
+}
+
+// --- Whole crates, for P3 ---------------------------------------------
+function countCrates(names) {
+  if (names.length === 0) {
+    console.error('usage: node probes/count-lines.mjs crates <crate> [<crate> ...]')
+    process.exit(2)
+  }
+  let total = 0
+  for (const name of names) {
+    const n = crateLines(join(root, 'crates', name, 'src'))
+    total += n
+    console.log(`${name}\t${n}`)
+  }
+  console.log(`total\t${total}`)
+}
+
+function crateLines(src) {
+  const all = files(src, '.rs', true)
+  const testOnly = new Set()
+  for (const f of all) {
+    const lines = readFileSync(f, 'utf8').split('\n')
+    const own = ['lib.rs', 'main.rs', 'mod.rs'].includes(basename(f)) ? dirname(f) : f.slice(0, -3)
+    lines.forEach((l, i) => {
+      const m = l.trim() === '#[cfg(test)]' && /^\s*(?:pub(?:\([a-z]+\))?\s+)?mod\s+(\w+)\s*;/.exec(lines[i + 1] ?? '')
+      if (m) { testOnly.add(join(own, `${m[1]}.rs`)); testOnly.add(join(own, m[1], 'mod.rs')) }
+    })
+  }
+  let n = 0
+  for (const f of all) {
+    if (testOnly.has(f)) continue
+    const kept = []
+    const lines = readFileSync(f, 'utf8').split('\n')
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].trim() === '#[cfg(test)]' && /^mod \w+ \{$/.test(lines[i + 1] ?? '')) {
+        let j = i + 2
+        while (j < lines.length && lines[j] !== '}') j++
+        if (j === lines.length) throw new Error(`${f}: a test module at line ${i + 1} has no closing line`)
+        i = j
+        continue
+      }
+      kept.push(lines[i])
+    }
+    n += codeText(kept.join('\n'))
+  }
+  return n
 }
 
 const sum = (list) => list.reduce((n, f) => n + codeLines(f), 0)
