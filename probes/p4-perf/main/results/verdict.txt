@@ -1,0 +1,99 @@
+P4's two lines, each switch and the baseline in turn (results/timing.jsonl)
+  orig:B
+    10,000 rows: 2,334,066 records a second (median of 5; 2,166,639 to 2,483,338)
+      p99 a batch over 35,146 windows: window 0.167 ms (runs 0.182, 0.147, 0.163); with the wake - ms; with the wake, per batch - ms
+      p50 by run: window 0.063, 0.063, 0.064; with the wake -, -, -; pauses inside a window 0, 0, 0; windows holding more than one step 3, 2, 4
+    1,000,000 rows: 974,489 records a second (median of 5; 877,019 to 1,066,406)
+      p99 a batch over 35,124 windows: window 0.169 ms (runs 0.161, 0.162, 0.179); with the wake - ms; with the wake, per batch - ms
+      p50 by run: window 0.067, 0.066, 0.067; with the wake -, -, -; pauses inside a window 0, 0, 0; windows holding more than one step 13, 4, 12
+      at 1,000,000 rows against P4's lines: rate passes; batch passes as the window
+  orig:B-mix
+    10,000 rows: 1,946,648 records a second (median of 5; 1,766,784 to 1,957,910)
+      p99 a batch over 35,122 windows: window 0.281 ms (runs 0.282, 0.250, 0.303); with the wake - ms; with the wake, per batch - ms
+      p50 by run: window 0.109, 0.108, 0.108; with the wake -, -, -; pauses inside a window 0, 0, 0; windows holding more than one step 13, 14, 17
+    1,000,000 rows: 910,703 records a second (median of 5; 878,147 to 1,004,101)
+      p99 a batch over 35,138 windows: window 0.280 ms (runs 0.272, 0.258, 0.299); with the wake - ms; with the wake, per batch - ms
+      p50 by run: window 0.120, 0.114, 0.118; with the wake -, -, -; pauses inside a window 0, 0, 0; windows holding more than one step 13, 7, 6
+      at 1,000,000 rows against P4's lines: rate passes; batch passes as the window
+  B
+    10,000 rows: 2,190,141 records a second (median of 5; 2,065,202 to 2,199,912), cores: main 0.99 to 1, process 1.99 to 2
+      p99 a batch over 35,126 windows: window 0.167 ms (runs 0.147, 0.164, 0.187); with the wake 0.285 ms; with the wake, per batch 0.284 ms
+      p50 by run: window 0.063, 0.063, 0.064; with the wake 0.075, 0.075, 0.077; pauses inside a window 0, 0, 0; windows holding more than one step 4, 12, 3
+    1,000,000 rows: 929,205 records a second (median of 5; 854,595 to 987,518), cores: main 0.98 to 1, process 1.98 to 1.99
+      p99 a batch over 35,136 windows: window 0.158 ms (runs 0.158, 0.148, 0.170); with the wake 0.217 ms; with the wake, per batch 0.216 ms
+      p50 by run: window 0.068, 0.066, 0.066; with the wake 0.080, 0.077, 0.079; pauses inside a window 0, 0, 0; windows holding more than one step 5, 4, 5
+      at 1,000,000 rows against P4's lines: rate passes; batch passes as the window, passes with the wake counted
+  B-mix
+    10,000 rows: 1,739,088 records a second (median of 5; 1,615,792 to 1,830,420), cores: main 0.94 to 0.95, process 1.93 to 1.94
+      p99 a batch over 35,157 windows: window 0.257 ms (runs 0.238, 0.259, 0.285); with the wake 0.355 ms; with the wake, per batch 0.355 ms
+      p50 by run: window 0.107, 0.102, 0.106; with the wake 0.120, 0.116, 0.119; pauses inside a window 0, 0, 0; windows holding more than one step 2, 0, 1
+    1,000,000 rows: 826,256 records a second (median of 5; 776,133 to 915,642), cores: main 0.96 to 0.99, process 1.95 to 1.98
+      p99 a batch over 35,145 windows: window 0.287 ms (runs 0.282, 0.276, 0.310); with the wake 0.344 ms; with the wake, per batch 0.344 ms
+      p50 by run: window 0.122, 0.119, 0.121; with the wake 0.135, 0.132, 0.135; pauses inside a window 0, 0, 0; windows holding more than one step 8, 3, 6
+      at 1,000,000 rows against P4's lines: rate passes; batch passes as the window, FAILS with the wake counted
+  B+lean
+    10,000 rows: 2,191,304 records a second (median of 5; 1,909,288 to 2,294,865), cores: main 0.99 to 0.99, process 1.99 to 1.99
+      p99 a batch over 35,134 windows: window 0.026 ms (runs 0.028, 0.025, 0.027); with the wake 0.064 ms; with the wake, per batch 0.064 ms
+      p50 by run: window 0.005, 0.005, 0.005; with the wake 0.017, 0.018, 0.017; pauses inside a window 0, 0, 0; windows holding more than one step 11, 3, 4
+    1,000,000 rows: 937,013 records a second (median of 5; 812,054 to 971,212), cores: main 0.99 to 1, process 1.98 to 1.99
+      p99 a batch over 35,112 windows: window 0.028 ms (runs 0.027, 0.026, 0.029); with the wake 0.070 ms; with the wake, per batch 0.070 ms
+      p50 by run: window 0.005, 0.005, 0.005; with the wake 0.017, 0.018, 0.020; pauses inside a window 0, 0, 0; windows holding more than one step 8, 5, 5
+      at 1,000,000 rows against P4's lines: rate passes; batch passes as the window, passes with the wake counted
+  B-mix+rows
+    10,000 rows: 1,949,583 records a second (median of 5; 1,483,283 to 2,091,999), cores: main 0.99 to 1, process 1.99 to 2
+      p99 a batch over 35,128 windows: window 0.212 ms (runs 0.185, 0.213, 0.231); with the wake 0.325 ms; with the wake, per batch 0.325 ms
+      p50 by run: window 0.086, 0.088, 0.091; with the wake 0.099, 0.101, 0.105; pauses inside a window 0, 0, 0; windows holding more than one step 17, 3, 5
+    1,000,000 rows: 814,750 records a second (median of 5; 757,292 to 909,860), cores: main 0.99 to 1, process 1.98 to 2
+      p99 a batch over 35,090 windows: window 0.218 ms (runs 0.192, 0.185, 0.264); with the wake 0.285 ms; with the wake, per batch 0.284 ms
+      p50 by run: window 0.092, 0.094, 0.099; with the wake 0.104, 0.106, 0.112; pauses inside a window 0, 0, 0; windows holding more than one step 3, 2, 16
+      at 1,000,000 rows against P4's lines: rate passes; batch passes as the window, passes with the wake counted
+  B-mix+hold
+    10,000 rows: 1,503,910 records a second (median of 5; 1,414,267 to 1,767,805), cores: main 0.96 to 0.98, process 1.96 to 1.98
+      p99 a batch over 35,144 windows: window 0.278 ms (runs 0.251, 0.247, 0.316); with the wake 0.365 ms; with the wake, per batch 0.362 ms
+      p50 by run: window 0.103, 0.103, 0.113; with the wake 0.116, 0.117, 0.127; pauses inside a window 0, 0, 0; windows holding more than one step 15, 2, 4
+    1,000,000 rows: 826,910 records a second (median of 5; 781,928 to 911,802), cores: main 0.97 to 0.98, process 1.97 to 1.99
+      p99 a batch over 35,156 windows: window 0.255 ms (runs 0.228, 0.231, 0.307); with the wake 0.315 ms; with the wake, per batch 0.315 ms
+      p50 by run: window 0.114, 0.113, 0.122; with the wake 0.125, 0.126, 0.135; pauses inside a window 0, 0, 0; windows holding more than one step 3, 1, 3
+      at 1,000,000 rows against P4's lines: rate passes; batch passes as the window, FAILS with the wake counted
+  B-mix+rows+hold+lean+wait
+    10,000 rows: 1,844,135 records a second (median of 5; 1,481,320 to 2,031,029), cores: main 0.18 to 0.22, process 1.18 to 1.21
+      p99 a batch over 35,145 windows: window 0.086 ms (runs 0.079, 0.088, 0.091); with the wake 0.176 ms; with the wake, per batch 0.176 ms
+      p50 by run: window 0.024, 0.024, 0.027; with the wake 0.036, 0.037, 0.041; pauses inside a window 1, 1, 1; windows holding more than one step 3, 3, 3
+    1,000,000 rows: 854,175 records a second (median of 5; 739,475 to 977,174), cores: main 0.11 to 0.12, process 1.1 to 1.11
+      p99 a batch over 35,112 windows: window 0.089 ms (runs 0.085, 0.088, 0.094); with the wake 0.197 ms; with the wake, per batch 0.196 ms
+      p50 by run: window 0.026, 0.026, 0.029; with the wake 0.038, 0.038, 0.042; pauses inside a window 2, 2, 2; windows holding more than one step 5, 9, 6
+      at 1,000,000 rows against P4's lines: rate passes; batch passes as the window, passes with the wake counted
+  B+wait
+    10,000 rows: 2,144,778 records a second (median of 5; 1,974,579 to 2,314,419), cores: main 0.42 to 0.5, process 1.42 to 1.51
+    1,000,000 rows: 968,555 records a second (median of 5; 877,754 to 1,037,121), cores: main 0.22 to 0.26, process 1.22 to 1.26
+  B+lean+wait
+    10,000 rows: 2,227,750 records a second (median of 5; 1,990,013 to 2,293,175), cores: main 0.06 to 0.07, process 1.05 to 1.07
+    1,000,000 rows: 962,256 records a second (median of 5; 847,029 to 1,042,173), cores: main 0.04 to 0.05, process 1.03 to 1.04
+
+The side ways, at a million rows (results/side.jsonl)
+  B+e2
+    1,000,000 rows:
+      p99 a batch over 17,576 windows: window 0.285 ms (runs 0.320, 0.235, 0.282); with the wake 0.363 ms; with the wake, per batch 0.181 ms
+      p50 by run: window 0.126, 0.120, 0.125; with the wake 0.143, 0.135, 0.140; pauses inside a window 0, 0, 0; windows holding more than one step 5859, 5856, 5857
+  B+e4
+    1,000,000 rows:
+      p99 a batch over 8,787 windows: window 0.500 ms (runs 0.488, 0.539, 0.488); with the wake 0.578 ms; with the wake, per batch 0.144 ms
+      p50 by run: window 0.257, 0.245, 0.231; with the wake 0.287, 0.275, 0.266; pauses inside a window 0, 0, 0; windows holding more than one step 2930, 2930, 2927
+  B+view
+    1,000,000 rows:
+      p99 a batch over 35,140 windows: window 0.278 ms (runs 0.269, 0.284, 0.276); with the wake 0.359 ms; with the wake, per batch 0.359 ms
+      p50 by run: window 0.141, 0.154, 0.142; with the wake 0.155, 0.167, 0.155; pauses inside a window 0, 0, 0; windows holding more than one step 4, 3, 4
+  B+lean+fetch+view
+    1,000,000 rows:
+      p99 a batch over 35,136 windows: window 0.378 ms (runs 0.326, 0.391, 0.402); with the wake 0.450 ms; with the wake, per batch 0.447 ms
+      p50 by run: window 0.187, 0.179, 0.202; with the wake 0.202, 0.196, 0.217; pauses inside a window 0, 0, 0; windows holding more than one step 3, 6, 8
+  B+uv
+    1,000,000 rows:
+      p99 a batch over 35,136 windows: window 0.157 ms (runs 0.155, 0.167, 0.142); with the wake 0.210 ms; with the wake, per batch 0.210 ms
+      p50 by run: window 0.062, 0.068, 0.065; with the wake 0.076, 0.081, 0.078; pauses inside a window 0, 0, 0; windows holding more than one step 7, 4, 2
+  B-mix+rows+hold+lean+e2
+    1,000,000 rows:
+      p99 a batch over 17,568 windows: window 0.155 ms (runs 0.161, 0.159, 0.127); with the wake 0.273 ms; with the wake, per batch 0.137 ms
+      p50 by run: window 0.045, 0.044, 0.045; with the wake 0.062, 0.061, 0.060; pauses inside a window 2, 2, 2; windows holding more than one step 5851, 5852, 5846
+
+(provisional timing, cloud box, V5-41)
