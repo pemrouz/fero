@@ -1,0 +1,262 @@
+P4's two lines, each form and the baseline in turn (results/timing.jsonl)
+  B
+    10,000 rows: 1,924,756 records a second (median of 5; 1,901,694 to 2,209,404); main 174.3 ns a record, 0.3433 busy; collecting 166.8 ms in 10 s; cores 1.98 to 2
+      p99 a batch over 35,142 windows: window 0.155 ms (runs 0.153, 0.135, 0.180); with the wake 0.284 ms
+      p50: window 0.062, with the wake 0.076; mean window 0.067 ms; 252.9 records a batch; pauses inside a window 0, 0, 0; collecting 67.1 ms a run; windows holding more than one step 6, 3, 6; heap 13.2 MB, process 100.7 MB; the view built in 0 s
+    1,000,000 rows: 921,778 records a second (median of 5; 863,728 to 1,050,333); main 191.4 ns a record, 0.1802 busy; collecting 87.4 ms in 10 s; cores 1.97 to 1.99
+      p99 a batch over 35,131 windows: window 0.175 ms (runs 0.162, 0.135, 0.214); with the wake 0.237 ms
+      p50: window 0.065, with the wake 0.079; mean window 0.072 ms; 256.1 records a batch; pauses inside a window 0, 0, 0; collecting 33.9 ms a run; windows holding more than one step 13, 3, 6; heap 56.1 MB, process 334.1 MB; the view built in 0 s
+      at 1,000,000 rows against P4's lines: rate passes; batch passes as the window, passes with the wake counted
+  A
+    10,000 rows: 2,020,557 records a second (median of 5; 1,807,831 to 2,554,449); main 491.1 ns a record, 0.9913 busy; collecting 1,265.2 ms in 10 s; cores 2.15 to 2.18
+      p99 a batch over 35,145 windows: window 0.397 ms (runs 0.377, 0.384, 0.421); with the wake 0.462 ms
+      p50: window 0.206, with the wake 0.222; mean window 0.213 ms; 252.8 records a batch; pauses inside a window 0, 1, 0; collecting 280.2 ms a run; windows holding more than one step 4, 2, 6; heap 17.7 MB, process 141 MB; the view built in 0 s
+    1,000,000 rows: 635,346 records a second (median of 5; 609,270 to 713,327); main 1,556.5 ns a record, 0.9889 busy; collecting 3,236.1 ms in 10 s; cores 2.29 to 2.3
+      p99 a batch over 34,817 windows: window 0.695 ms (runs 0.717, 0.666, 0.712); with the wake 0.801 ms
+      p50: window 0.349, with the wake 0.365; mean window 0.367 ms; 257.9 records a batch; pauses inside a window 0, 0, 0; collecting 1,481.6 ms a run; windows holding more than one step 78, 61, 73; heap 393.9 MB, process 643.4 MB; the view built in 0 s
+      at 1,000,000 rows against P4's lines: rate passes; batch FAILS as the window, FAILS with the wake counted
+  A+sum
+    10,000 rows: 1,770,166 records a second (median of 5; 1,605,508 to 1,989,197); main 560.3 ns a record, 0.9914 busy; collecting 1,133.8 ms in 10 s; cores 2.14 to 2.16
+      p99 a batch over 35,093 windows: window 0.571 ms (runs 0.617, 0.554, 0.562); with the wake 0.636 ms
+      p50: window 0.274, with the wake 0.290; mean window 0.295 ms; 253.2 records a batch; pauses inside a window 0, 0, 0; collecting 292.4 ms a run; windows holding more than one step 16, 23, 13; heap 20.8 MB, process 145.7 MB; the view built in 0.01 s
+    1,000,000 rows: 574,271 records a second (median of 5; 481,316 to 595,814); main 1,720.6 ns a record, 0.9888 busy; collecting 2,759.2 ms in 10 s; cores 2.19 to 2.21
+      p99 a batch over 34,807 windows: window 0.975 ms (runs 1.010, 0.965, 0.937); with the wake 1.133 ms
+      p50: window 0.474, with the wake 0.492; mean window 0.507 ms; 258.7 records a batch; pauses inside a window 0, 0, 0; collecting 1,496.4 ms a run; windows holding more than one step 118, 76, 92; heap 464.2 MB, process 648.5 MB; the view built in 0.2 s
+      at 1,000,000 rows against P4's lines: rate passes; batch FAILS as the window, FAILS with the wake counted
+  B+sum
+    10,000 rows: 1,730,305 records a second (median of 5; 1,575,922 to 2,048,867); main 553.1 ns a record, 0.9765 busy; collecting 369.5 ms in 10 s; cores 2 to 2.02
+      p99 a batch over 35,089 windows: window 0.600 ms (runs 0.771, 0.463, 0.496); with the wake 0.669 ms
+      p50: window 0.289, with the wake 0.308; mean window 0.286 ms; 253.0 records a batch; pauses inside a window 0, 0, 0; collecting 116.4 ms a run; windows holding more than one step 38, 7, 4; heap 15.7 MB, process 112.4 MB; the view built in 0.02 s
+    1,000,000 rows: 788,027 records a second (median of 5; 684,073 to 816,401); main 1,245.1 ns a record, 0.9706 busy; collecting 497.7 ms in 10 s; cores 2.03 to 2.04
+      p99 a batch over 35,094 windows: window 0.719 ms (runs 0.809, 0.643, 0.651); with the wake 0.763 ms
+      p50: window 0.400, with the wake 0.415; mean window 0.406 ms; 256.2 records a batch; pauses inside a window 0, 0, 0; collecting 74.5 ms a run; windows holding more than one step 39, 2, 6; heap 104.5 MB, process 400.5 MB; the view built in 1.09 s
+      at 1,000,000 rows against P4's lines: rate passes; batch FAILS as the window, FAILS with the wake counted
+  B+proj+sum
+    1,000,000 rows: 914,064 records a second (median of 5; 871,603 to 1,029,697); main 1,037.9 ns a record, 0.949 busy; collecting 143.8 ms in 10 s; cores 1.99 to 1.99
+      p99 a batch over 35,106 windows: window 0.622 ms (runs 0.647, 0.615, 0.601); with the wake 0.660 ms
+      p50: window 0.344, with the wake 0.359; mean window 0.357 ms; 256.3 records a batch; pauses inside a window 0, 0, 0; collecting 57.7 ms a run; windows holding more than one step 19, 13, 8; heap 102.6 MB, process 392.6 MB; the view built in 0.79 s
+      at 1,000,000 rows against P4's lines: rate passes; batch FAILS as the window, FAILS with the wake counted
+  B+ids+proj+sum
+    10,000 rows: 2,152,354 records a second (median of 5; 1,962,981 to 2,346,275); main 282.1 ns a record, 0.6073 busy; collecting 162.8 ms in 10 s; cores 1.99 to 2
+      p99 a batch over 35,140 windows: window 0.271 ms (runs 0.279, 0.248, 0.289); with the wake 0.383 ms
+      p50: window 0.143, with the wake 0.158; mean window 0.155 ms; 252.8 records a batch; pauses inside a window 0, 0, 0; collecting 71.9 ms a run; windows holding more than one step 12, 2, 2; heap 14.7 MB, process 102.5 MB; the view built in 0.01 s
+    1,000,000 rows: 947,817 records a second (median of 5; 825,644 to 1,040,099); main 675.5 ns a record, 0.6403 busy; collecting 90.9 ms in 10 s; cores 1.99 to 2
+      p99 a batch over 35,136 windows: window 0.381 ms (runs 0.406, 0.340, 0.376); with the wake 0.435 ms
+      p50: window 0.214, with the wake 0.228; mean window 0.227 ms; 256.2 records a batch; pauses inside a window 0, 0, 0; collecting 31.8 ms a run; windows holding more than one step 8, 8, 2; heap 81.7 MB, process 363.8 MB; the view built in 0.49 s
+      at 1,000,000 rows against P4's lines: rate passes; batch FAILS as the window, FAILS with the wake counted
+  A+filter
+    10,000 rows: 1,630,520 records a second (median of 5; 1,551,852 to 1,820,539); main 608.3 ns a record, 0.9929 busy; collecting 1,267.6 ms in 10 s; cores 2.17 to 2.18
+      p99 a batch over 35,066 windows: window 0.445 ms (runs 0.467, 0.400, 0.449); with the wake 0.518 ms
+      p50: window 0.221, with the wake 0.236; mean window 0.248 ms; 252.9 records a batch; pauses inside a window 0, 0, 0; collecting 289.8 ms a run; windows holding more than one step 15, 3, 2; heap 25.8 MB, process 141 MB; the view built in 0 s
+    1,000,000 rows: 573,947 records a second (median of 5; 541,817 to 593,621); main 1,733.1 ns a record, 0.9964 busy; collecting 2,783.9 ms in 10 s; cores 2.24 to 2.3
+      p99 a batch over 35,025 windows: window 0.785 ms (runs 0.891, 0.536, 0.814); with the wake 0.930 ms
+      p50: window 0.391, with the wake 0.406; mean window 0.434 ms; 257.0 records a batch; pauses inside a window 0, 0, 0; collecting 1,358.4 ms a run; windows holding more than one step 62, 17, 44; heap 423.5 MB, process 651.5 MB; the view built in 0.03 s
+      at 1,000,000 rows against P4's lines: rate passes; batch FAILS as the window, FAILS with the wake counted
+  B+filter
+    10,000 rows: 1,891,018 records a second (median of 5; 1,636,702 to 1,920,181); main 507.7 ns a record, 0.9468 busy; collecting 716.5 ms in 10 s; cores 2.06 to 2.08
+      p99 a batch over 35,134 windows: window 0.445 ms (runs 0.489, 0.381, 0.448); with the wake 0.497 ms
+      p50: window 0.205, with the wake 0.220; mean window 0.211 ms; 252.8 records a batch; pauses inside a window 0, 0, 0; collecting 143.7 ms a run; windows holding more than one step 11, 5, 3; heap 30.1 MB, process 139.8 MB; the view built in 0.02 s
+    1,000,000 rows: 853,215 records a second (median of 5; 803,150 to 934,820); main 986.2 ns a record, 0.8898 busy; collecting 964 ms in 10 s; cores 2.1 to 2.16
+      p99 a batch over 35,086 windows: window 0.551 ms (runs 0.619, 0.496, 0.509); with the wake 0.604 ms
+      p50: window 0.292, with the wake 0.306; mean window 0.310 ms; 256.4 records a batch; pauses inside a window 0, 0, 0; collecting 305.9 ms a run; windows holding more than one step 19, 11, 10; heap 215.8 MB, process 502.5 MB; the view built in 0.4 s
+      at 1,000,000 rows against P4's lines: rate passes; batch FAILS as the window, FAILS with the wake counted
+  B+id+filter
+    1,000,000 rows: 508,122 records a second (median of 5; 470,984 to 528,926); main 1,940.5 ns a record, 0.9848 busy; collecting 2,493.1 ms in 10 s; cores 2.34 to 2.38
+      p99 a batch over 34,961 windows: window 1.095 ms (runs 1.068, 0.873, 1.281); with the wake 1.226 ms
+      p50: window 0.481, with the wake 0.498; mean window 0.542 ms; 257.6 records a batch; pauses inside a window 0, 0, 0; collecting 1,521.1 ms a run; windows holding more than one step 62, 29, 68; heap 810.5 MB, process 1124.2 MB; the view built in 0.47 s
+      at 1,000,000 rows against P4's lines: rate passes; batch FAILS as the window, FAILS with the wake counted
+  B+ids+id+shape+filter
+    10,000 rows: 2,354,747 records a second (median of 5; 2,060,993 to 2,444,998); main 345.8 ns a record, 0.8163 busy; collecting 933 ms in 10 s; cores 2.11 to 2.13
+      p99 a batch over 35,113 windows: window 0.470 ms (runs 0.436, 0.388, 0.533); with the wake 0.517 ms
+      p50: window 0.198, with the wake 0.213; mean window 0.211 ms; 253.0 records a batch; pauses inside a window 0, 0, 0; collecting 184.4 ms a run; windows holding more than one step 17, 6, 7; heap 29.9 MB, process 136.2 MB; the view built in 0.02 s
+    1,000,000 rows: 784,660 records a second (median of 5; 700,712 to 821,189); main 1,184.3 ns a record, 0.9293 busy; collecting 1,272.4 ms in 10 s; cores 2.11 to 2.36
+      p99 a batch over 34,980 windows: window 0.707 ms (runs 0.696, 0.533, 0.831); with the wake 0.825 ms
+      p50: window 0.351, with the wake 0.367; mean window 0.376 ms; 257.2 records a batch; pauses inside a window 0, 0, 0; collecting 471.5 ms a run; windows holding more than one step 71, 8, 26; heap 394.8 MB, process 707.1 MB; the view built in 0.25 s
+      at 1,000,000 rows against P4's lines: rate passes; batch FAILS as the window, FAILS with the wake counted
+  A+top
+    10,000 rows: 243,073 records a second (median of 5; 241,543 to 266,398); main 4,105.7 ns a record, 0.9975 busy; collecting 644 ms in 10 s; cores 2.08 to 2.09
+      p99 a batch over 34,975 windows: window 2.425 ms (runs 2.237, 1.878, 2.769); with the wake 2.655 ms
+      p50: window 1.272, with the wake 1.298; mean window 1.335 ms; 253.5 records a batch; pauses inside a window 2, 3, 4; collecting 824.2 ms a run; windows holding more than one step 16, 8, 28; heap 23.8 MB, process 174.2 MB; the view built in 0.01 s
+  B+top
+    10,000 rows: 72,235 records a second (median of 5; 67,006 to 77,017); main 13,831.3 ns a record, 0.9992 busy; collecting 584.8 ms in 10 s; cores 2.05 to 2.06
+      p99 a batch over 6,377 windows: window 101.1 ms (runs 97.7, 52.5, 119.8); with the wake 101.2 ms
+      p50: window 22.8, with the wake 22.8; mean window 29.0 ms; 1430.2 records a batch; pauses inside a window 1883, 2074, 1765; collecting 2,569.2 ms a run; windows holding more than one step 2068, 2637, 1667; heap 13.7 MB, process 211.5 MB; the view built in 0.02 s
+  B+ids+id+proj+top
+    10,000 rows: 824,817 records a second (median of 5; 768,879 to 944,758); main 1,209.7 ns a record, 0.9977 busy; collecting 289.8 ms in 10 s; cores 2 to 2.01
+      p99 a batch over 35,123 windows: window 2.346 ms (runs 2.480, 1.863, 2.531); with the wake 2.470 ms
+      p50: window 1.306, with the wake 1.335; mean window 1.435 ms; 252.9 records a batch; pauses inside a window 3, 1, 2; collecting 500.9 ms a run; windows holding more than one step 12, 1, 7; heap 22.1 MB, process 150.2 MB; the view built in 0.02 s
+  A+sumd
+    10,000 rows: 2,000,720 records a second (median of 5; 1,734,841 to 2,415,972); main 495.7 ns a record, 0.9918 busy; collecting 1,171.8 ms in 10 s; cores 2.15 to 2.17
+      p99 a batch over 35,110 windows: window 0.438 ms (runs 0.436, 0.348, 0.492); with the wake 0.495 ms
+      p50: window 0.207, with the wake 0.223; mean window 0.226 ms; 253.1 records a batch; pauses inside a window 0, 0, 0; collecting 285.2 ms a run; windows holding more than one step 13, 1, 4; heap 20.7 MB, process 142.9 MB; the view built in 0.01 s
+    1,000,000 rows: 616,479 records a second (median of 5; 578,020 to 665,465); main 1,596.8 ns a record, 0.9899 busy; collecting 3,132.5 ms in 10 s; cores 2.27 to 2.3
+      p99 a batch over 34,947 windows: window 0.678 ms (runs 0.696, 0.564, 0.747); with the wake 0.787 ms
+      p50: window 0.335, with the wake 0.349; mean window 0.362 ms; 257.5 records a batch; pauses inside a window 0, 0, 0; collecting 1,450.9 ms a run; windows holding more than one step 60, 37, 71; heap 428.6 MB, process 619.4 MB; the view built in 0.16 s
+      at 1,000,000 rows against P4's lines: rate passes; batch FAILS as the window, FAILS with the wake counted
+  B+sumd
+    10,000 rows: 1,542,846 records a second (median of 5; 1,454,347 to 1,874,343); main 639.7 ns a record, 0.9825 busy; collecting 668.5 ms in 10 s; cores 2.03 to 2.05
+      p99 a batch over 35,133 windows: window 0.399 ms (runs 0.386, 0.351, 0.485); with the wake 0.492 ms
+      p50: window 0.178, with the wake 0.195; mean window 0.208 ms; 252.9 records a batch; pauses inside a window 0, 0, 0; collecting 117.3 ms a run; windows holding more than one step 9, 2, 6; heap 18.7 MB, process 113.8 MB; the view built in 0.02 s
+    1,000,000 rows: 896,576 records a second (median of 5; 749,456 to 974,115); main 780.1 ns a record, 0.689 busy; collecting 1,802.8 ms in 10 s; cores 2.33 to 2.36
+      p99 a batch over 35,105 windows: window 0.433 ms (runs 0.463, 0.369, 0.478); with the wake 0.503 ms
+      p50: window 0.190, with the wake 0.206; mean window 0.221 ms; 256.2 records a batch; pauses inside a window 0, 0, 0; collecting 147.2 ms a run; windows holding more than one step 11, 5, 3; heap 51.6 MB, process 673.5 MB; the view built in 1.16 s
+      at 1,000,000 rows against P4's lines: rate passes; batch FAILS as the window, FAILS with the wake counted
+  B+ids+proj+sumd
+    10,000 rows: 2,244,373 records a second (median of 5; 2,106,687 to 2,398,958); main 308.1 ns a record, 0.7047 busy; collecting 165.9 ms in 10 s; cores 1.99 to 2
+      p99 a batch over 35,145 windows: window 0.217 ms (runs 0.200, 0.199, 0.249); with the wake 0.335 ms
+      p50: window 0.098, with the wake 0.114; mean window 0.106 ms; 252.8 records a batch; pauses inside a window 0, 0, 0; collecting 84.4 ms a run; windows holding more than one step 0, 4, 4; heap 18.5 MB, process 108.9 MB; the view built in 0.01 s
+    1,000,000 rows: 1,000,751 records a second (median of 5; 907,990 to 1,034,410); main 325.8 ns a record, 0.3215 busy; collecting 217.8 ms in 10 s; cores 2 to 2.02
+      p99 a batch over 35,146 windows: window 0.261 ms (runs 0.235, 0.252, 0.302); with the wake 0.313 ms
+      p50: window 0.120, with the wake 0.135; mean window 0.125 ms; 256.0 records a batch; pauses inside a window 0, 0, 0; collecting 42.3 ms a run; windows holding more than one step 1, 7, 2; heap 311.4 MB, process 597 MB; the view built in 0.5 s
+      at 1,000,000 rows against P4's lines: rate passes; batch passes as the window, FAILS with the wake counted
+  A+filterk
+    10,000 rows: 1,905,614 records a second (median of 5; 1,556,761 to 2,205,148); main 520.8 ns a record, 0.9915 busy; collecting 1,114.3 ms in 10 s; cores 2.14 to 2.17
+      p99 a batch over 35,103 windows: window 0.422 ms (runs 0.420, 0.385, 0.446); with the wake 0.487 ms
+      p50: window 0.214, with the wake 0.230; mean window 0.229 ms; 253.1 records a batch; pauses inside a window 0, 0, 0; collecting 293.2 ms a run; windows holding more than one step 12, 5, 7; heap 19.9 MB, process 144.8 MB; the view built in 0.01 s
+    1,000,000 rows: 589,080 records a second (median of 5; 543,490 to 642,778); main 1,680.7 ns a record, 0.9905 busy; collecting 2,971.4 ms in 10 s; cores 2.27 to 2.3
+      p99 a batch over 34,950 windows: window 0.789 ms (runs 0.774, 0.674, 0.879); with the wake 0.904 ms
+      p50: window 0.390, with the wake 0.406; mean window 0.400 ms; 257.3 records a batch; pauses inside a window 0, 0, 0; collecting 1,431.2 ms a run; windows holding more than one step 61, 47, 81; heap 454.4 MB, process 643.8 MB; the view built in 0.18 s
+      at 1,000,000 rows against P4's lines: rate passes; batch FAILS as the window, FAILS with the wake counted
+  B+filterk
+    10,000 rows: 2,168,411 records a second (median of 5; 1,984,773 to 2,323,209); main 437.9 ns a record, 0.9579 busy; collecting 469.4 ms in 10 s; cores 2.04 to 2.05
+      p99 a batch over 35,136 windows: window 0.420 ms (runs 0.422, 0.360, 0.450); with the wake 0.475 ms
+      p50: window 0.186, with the wake 0.202; mean window 0.203 ms; 252.9 records a batch; pauses inside a window 0, 0, 0; collecting 105.4 ms a run; windows holding more than one step 7, 3, 7; heap 39.6 MB, process 141.5 MB; the view built in 0.02 s
+    1,000,000 rows: 962,328 records a second (median of 5; 863,292 to 990,026); main 844.7 ns a record, 0.8234 busy; collecting 1,085.4 ms in 10 s; cores 2.19 to 2.22
+      p99 a batch over 35,063 windows: window 0.598 ms (runs 0.563, 0.563, 0.662); with the wake 0.677 ms
+      p50: window 0.316, with the wake 0.331; mean window 0.331 ms; 256.6 records a batch; pauses inside a window 0, 0, 0; collecting 456.9 ms a run; windows holding more than one step 10, 12, 17; heap 126.8 MB, process 667 MB; the view built in 1.27 s
+      at 1,000,000 rows against P4's lines: rate passes; batch FAILS as the window, FAILS with the wake counted
+  B+ids+proj+filterk
+    10,000 rows: 2,233,668 records a second (median of 5; 2,123,363 to 2,383,246); main 268.9 ns a record, 0.5845 busy; collecting 180.8 ms in 10 s; cores 1.99 to 2.01
+      p99 a batch over 35,128 windows: window 0.257 ms (runs 0.223, 0.263, 0.275); with the wake 0.342 ms
+      p50: window 0.103, with the wake 0.118; mean window 0.114 ms; 253.0 records a batch; pauses inside a window 0, 0, 0; collecting 81.1 ms a run; windows holding more than one step 4, 7, 9; heap 25.5 MB, process 112.5 MB; the view built in 0.02 s
+    1,000,000 rows: 997,159 records a second (median of 5; 934,480 to 1,023,813); main 471.4 ns a record, 0.47 busy; collecting 185.4 ms in 10 s; cores 2 to 2
+      p99 a batch over 35,118 windows: window 0.366 ms (runs 0.345, 0.372, 0.389); with the wake 0.414 ms
+      p50: window 0.190, with the wake 0.204; mean window 0.205 ms; 256.3 records a batch; pauses inside a window 0, 0, 0; collecting 37.2 ms a run; windows holding more than one step 3, 14, 13; heap 236.3 MB, process 522.4 MB; the view built in 0.58 s
+      at 1,000,000 rows against P4's lines: rate passes; batch FAILS as the window, FAILS with the wake counted
+  A+topi
+    10,000 rows: 1,726,937 records a second (median of 5; 1,609,281 to 2,026,129); main 575 ns a record, 0.9956 busy; collecting 1,060.3 ms in 10 s; cores 2.14 to 2.15
+      p99 a batch over 35,120 windows: window 0.548 ms (runs 0.501, 0.511, 0.698); with the wake 0.617 ms
+      p50: window 0.265, with the wake 0.281; mean window 0.278 ms; 253.0 records a batch; pauses inside a window 0, 0, 0; collecting 284.1 ms a run; windows holding more than one step 1, 9, 18; heap 25.3 MB, process 141.8 MB; the view built in 0.02 s
+    1,000,000 rows: 547,953 records a second (median of 5; 486,509 to 573,298); main 1,808.2 ns a record, 0.9911 busy; collecting 2,643.1 ms in 10 s; cores 2.18 to 2.26
+      p99 a batch over 34,994 windows: window 0.772 ms (runs 0.836, 0.673, 0.778); with the wake 0.891 ms
+      p50: window 0.421, with the wake 0.436; mean window 0.442 ms; 257.2 records a batch; pauses inside a window 0, 0, 0; collecting 1,389.5 ms a run; windows holding more than one step 63, 39, 54; heap 504.1 MB, process 691.6 MB; the view built in 0.65 s
+      at 1,000,000 rows against P4's lines: rate passes; batch FAILS as the window, FAILS with the wake counted
+  B+topi
+    10,000 rows: 1,850,593 records a second (median of 5; 1,610,848 to 2,103,012); main 517.1 ns a record, 0.9595 busy; collecting 356.9 ms in 10 s; cores 2 to 2.01
+      p99 a batch over 35,141 windows: window 0.511 ms (runs 0.536, 0.483, 0.481); with the wake 0.570 ms
+      p50: window 0.268, with the wake 0.283; mean window 0.282 ms; 252.8 records a batch; pauses inside a window 0, 0, 0; collecting 84.1 ms a run; windows holding more than one step 9, 1, 4; heap 24.7 MB, process 114.9 MB; the view built in 0.03 s
+    1,000,000 rows: 607,589 records a second (median of 5; 548,220 to 695,587); main 1,603.9 ns a record, 0.9745 busy; collecting 1,446.8 ms in 10 s; cores 2.1 to 2.13
+      p99 a batch over 35,117 windows: window 0.880 ms (runs 0.902, 0.842, 0.877); with the wake 0.918 ms
+      p50: window 0.457, with the wake 0.472; mean window 0.483 ms; 256.2 records a batch; pauses inside a window 0, 0, 0; collecting 608.6 ms a run; windows holding more than one step 6, 10, 19; heap 943 MB, process 1259.9 MB; the view built in 2.16 s
+      at 1,000,000 rows against P4's lines: rate passes; batch FAILS as the window, FAILS with the wake counted
+  B+ids+proj+topi
+    10,000 rows: 2,244,289 records a second (median of 5; 1,998,581 to 2,394,634); main 290.9 ns a record, 0.6345 busy; collecting 156.1 ms in 10 s; cores 1.98 to 1.99
+      p99 a batch over 35,136 windows: window 0.321 ms (runs 0.308, 0.361, 0.297); with the wake 0.404 ms
+      p50: window 0.152, with the wake 0.167; mean window 0.161 ms; 252.8 records a batch; pauses inside a window 1, 1, 1; collecting 76.3 ms a run; windows holding more than one step 11, 3, 3; heap 20.9 MB, process 110.2 MB; the view built in 0.03 s
+    1,000,000 rows: 983,891 records a second (median of 5; 854,070 to 1,063,024); main 738.2 ns a record, 0.6954 busy; collecting 143.2 ms in 10 s; cores 1.99 to 2
+      p99 a batch over 35,147 windows: window 0.456 ms (runs 0.447, 0.479, 0.413); with the wake 0.496 ms
+      p50: window 0.234, with the wake 0.249; mean window 0.244 ms; 256.0 records a batch; pauses inside a window 0, 0, 0; collecting 39.4 ms a run; windows holding more than one step 2, 2, 4; heap 259.9 MB, process 559.1 MB; the view built in 1.08 s
+      at 1,000,000 rows against P4's lines: rate passes; batch FAILS as the window, FAILS with the wake counted
+
+Reads by key through data, ns a read (results/reads.jsonl): first, again, a key not there, by slot when kept
+  10000 obj: first 56.5 (45.8 to 80.9); again 54.7 (40.5 to 78.4)
+  10000 objid: first 33.1 (24.8 to 34); again 31.8 (24.7 to 33.4)
+  10000 none: first 810.4 (485.7 to 845.8); again 804.3 (466.4 to 831.7); missing 177.1 (147.9 to 257.4)
+  10000 bound: first 437.1 (422.4 to 724.3); again 439.3 (411.7 to 720.4); missing 125.7 (116.3 to 181.7)
+  10000 key: first 1,107.9 (1,006.7 to 1,535.4); again 90.7 (71.4 to 118.5); missing 180.5 (175.5 to 198.4)
+  10000 id: first 776.5 (610 to 801.2); again 331.3 (253.4 to 339.1); missing 172.2 (129.5 to 214); by slot 41.8 (38.7 to 45)
+  10000 shape: first 397.8 (378.5 to 460.2); again 407.9 (384.9 to 448.6); missing 160.4 (158.1 to 167.3)
+  10000 proj: first 414.6 (346.5 to 811.4); again 413.8 (352.1 to 824.9); missing 161.2 (150 to 323.2)
+  10000 rustproj: first 421.9 (329.8 to 472.6); again 359.8 (359.4 to 479.4); missing 182.1 (180.5 to 318.1)
+  10000 lazy: first 641.8 (607.9 to 939); again 609.1 (604.1 to 968.7); missing 153 (148.1 to 309.9)
+  10000 proxy: first 806.8 (757.5 to 1,216.6); again 792.5 (717.7 to 1,189.3); missing 161.7 (151.2 to 163.5)
+  10000 id+shape: first 446.2 (359.3 to 452.5); again 252.9 (218.5 to 260.4); missing 144.8 (142.1 to 153.5); by slot 32.6 (31.6 to 36)
+  10000 id+proj: first 348 (304.6 to 399.2); again 190.4 (158.9 to 234.7); missing 136.7 (125.8 to 147.6); by slot 26.9 (26.3 to 28)
+  10000 id+lazy: first 641 (557.6 to 644.8); again 258.5 (215 to 263.9); missing 131.5 (124.5 to 132.4); by slot 34.1 (33.9 to 36.4)
+  10000 slot: first 402.5 (333.1 to 442.2); again 394.9 (329.9 to 441)
+  10000 slot+id: first 531.7 (482.3 to 540.8); again 69.4 (66 to 69.6); by slot 42.9 (35.7 to 45)
+  10000 slot+id+proj: first 342.6 (244.9 to 456.9); again 46.1 (25.3 to 50.1); by slot 23.4 (21.3 to 34.3)
+  1000000 obj: first 471 (330.7 to 634.6); again 663 (385.6 to 703.8)
+  1000000 objid: first 284.2 (194.3 to 453.9); again 340.9 (218.9 to 514.2)
+  1000000 none: first 1,325.7 (1,200.3 to 1,818); again 1,322.3 (1,219.8 to 1,345.7); missing 167.5 (166.5 to 180.6)
+  1000000 bound: first 1,302.7 (1,194.8 to 1,680.2); again 1,463.7 (1,187.6 to 1,529.8); missing 214.5 (132.2 to 217.1)
+  1000000 key: first 2,406 (2,338.9 to 2,659.3); again 501.1 (370.2 to 713); missing 366.1 (297.1 to 477.6)
+  1000000 id: first 1,776.5 (1,608.3 to 2,260.3); again 1,244.5 (744.6 to 1,387.2); missing 233 (138.3 to 246.8); by slot 133.6 (115.6 to 191.6)
+  1000000 shape: first 1,411.1 (1,086.6 to 1,476.8); again 1,405.4 (1,081.8 to 1,448.1); missing 273.3 (181.2 to 298.3)
+  1000000 proj: first 1,315.9 (1,104.8 to 1,317.8); again 1,098.6 (1,078.6 to 1,286); missing 223.5 (191.5 to 299.5)
+  1000000 rustproj: first 1,229.1 (1,089.4 to 1,499.1); again 1,084.4 (1,046.2 to 1,420.8); missing 196.6 (195.8 to 344.7)
+  1000000 lazy: first 1,430.8 (1,400.8 to 1,469.6); again 1,402.6 (1,388.3 to 1,430.9); missing 181 (167.7 to 268.4)
+  1000000 proxy: first 1,733.8 (1,625.1 to 1,820); again 1,675.9 (1,562.2 to 1,718.3); missing 174.9 (171.4 to 210.2)
+  1000000 id+shape: first 1,185 (1,143.4 to 1,428.6); again 750.2 (730.2 to 889.4); missing 149.8 (148.8 to 212.4); by slot 106.5 (88.9 to 183.8)
+  1000000 id+proj: first 1,116.9 (1,047 to 1,145.4); again 747.5 (736 to 805.8); missing 148.2 (145.2 to 155.7); by slot 102.5 (61.2 to 151.1)
+  1000000 id+lazy: first 1,581.5 (1,375.6 to 1,686.5); again 990 (734.4 to 1,209.3); missing 269.5 (188.1 to 308.1); by slot 205 (177.6 to 215.1)
+  1000000 slot: first 791.7 (704.2 to 1,058.9); again 765.7 (715.4 to 1,054)
+  1000000 slot+id: first 1,287.1 (1,238.6 to 1,443.7); again 282.5 (241.6 to 334.2); by slot 102.1 (92.7 to 132.1)
+  1000000 slot+id+proj: first 823.8 (782.9 to 936.6); again 195.3 (191.7 to 255.9); by slot 83.1 (73.7 to 107.6)
+
+Making a row from bytes in JavaScript, ns a row (results/reads.jsonl): kept, dropped, dropped after one field, after every field
+  row 10000 full (32 B tagged, 42.9 B JSON): kept 368.1 (342.5 to 403.8); dropped 220.7 (208.6 to 392.1); one 246.7 (204.7 to 359.2); all 255.6 (238.6 to 438.1)
+  row 10000 shape (32 B tagged, 42.9 B JSON): kept 158.8 (131 to 180.4); dropped 124.6 (112.2 to 206.3); one 188.5 (113.6 to 198.5); all 153 (137.3 to 162.4)
+  row 10000 keeptext (32 B tagged, 42.9 B JSON): kept 164.7 (131.6 to 194.6); dropped 131 (113.5 to 180.6); one 122.4 (121.5 to 161.7); all 201.7 (138.5 to 262.2)
+  row 10000 proj (32 B tagged, 42.9 B JSON): kept 133.9 (100.2 to 142.9); dropped 102.4 (96.6 to 112); one 106.2 (93.1 to 146.4); all 141.4 (126.7 to 151.5)
+  row 10000 lazy (32 B tagged, 42.9 B JSON): kept 295.8 (202.9 to 332.1); dropped 253.7 (213.8 to 307.5); one 332.4 (325.7 to 548); all 516.3 (477.6 to 550.1)
+  row 10000 proxy (32 B tagged, 42.9 B JSON): kept 536.7 (391.3 to 567.7); dropped 259.6 (240.3 to 265); one 718.1 (464.9 to 776); all 731 (727.1 to 1,090)
+  row 10000 json (32 B tagged, 42.9 B JSON): kept 455.5 (422.6 to 640.5); dropped 454.1 (398.8 to 696.3); one 447.9 (328.3 to 562.7); all 444.3 (389.2 to 467.2)
+  row 1000000 full (32 B tagged, 42.9 B JSON): kept 1,029.7 (957.2 to 1,188.2); dropped 531.2 (483.9 to 574.8); one 491.7 (491.7 to 512.9); all 594 (552 to 681.2)
+  row 1000000 shape (32 B tagged, 42.9 B JSON): kept 760.1 (707.4 to 846.9); dropped 377.6 (319.7 to 462.1); one 388.5 (369.7 to 444.1); all 450.8 (353 to 508.7)
+  row 1000000 keeptext (32 B tagged, 42.9 B JSON): kept 790.2 (642.7 to 854.4); dropped 465.4 (344.1 to 471.7); one 346.1 (337.3 to 418.4); all 417.7 (355.9 to 473.6)
+  row 1000000 proj (32 B tagged, 42.9 B JSON): kept 518.3 (440.2 to 519); dropped 371.6 (335.1 to 373.6); one 377 (302.3 to 397.1); all 422.3 (386.1 to 427.5)
+  row 1000000 lazy (32 B tagged, 42.9 B JSON): kept 791.3 (714.1 to 847.3); dropped 483.2 (397 to 540.9); one 574.7 (517.5 to 583.1); all 860.2 (753.2 to 942.9)
+  row 1000000 proxy (32 B tagged, 42.9 B JSON): kept 1,844 (1,524.8 to 1,872.7); dropped 704.9 (546.2 to 730.7); one 980.8 (860.9 to 1,012.6); all 1,167.7 (1,070.9 to 1,227.1)
+  row 1000000 json (32 B tagged, 42.9 B JSON): kept 1,167.4 (937 to 1,268.6); dropped 688.9 (601.3 to 960.8); one 651.9 (608 to 701.7); all 693 (626.2 to 761.8)
+  strings 10000 full (147.5 B tagged, 180.2 B JSON): kept 1,355.2 (1,247.9 to 1,643.4); dropped 945.1 (874.4 to 1,056.4); one 920.1 (896.8 to 1,204.6); all 1,015.5 (1,014.7 to 1,430)
+  strings 10000 shape (147.5 B tagged, 180.2 B JSON): kept 626.4 (509.5 to 707.5); dropped 520.9 (440.8 to 751.2); one 459.2 (417.5 to 683.1); all 583 (562 to 949.6)
+  strings 10000 keeptext (147.5 B tagged, 180.2 B JSON): kept 956 (811 to 986); dropped 913.3 (720.7 to 1,150.6); one 834.1 (749.7 to 1,182.5); all 1,273.3 (937.8 to 1,445.9)
+  strings 10000 proj (147.5 B tagged, 180.2 B JSON): kept 287.3 (281.9 to 306.3); dropped 267.3 (254.8 to 299.9); one 250.8 (245.3 to 258); all 392.8 (377.5 to 415.3)
+  strings 10000 lazy (147.5 B tagged, 180.2 B JSON): kept 493.2 (469 to 762.6); dropped 525.5 (455 to 627.9); one 594.5 (507.2 to 784.8); all 1,519.3 (1,207.1 to 2,282.3)
+  strings 10000 proxy (147.5 B tagged, 180.2 B JSON): kept 1,058.4 (850.2 to 1,116.7); dropped 462.6 (436.7 to 536.7); one 623 (615.2 to 872.1); all 2,529.4 (2,136.4 to 2,841.9)
+  strings 10000 json (147.5 B tagged, 180.2 B JSON): kept 2,038.9 (1,482 to 2,058.3); dropped 2,121.5 (1,665.1 to 2,210.8); one 1,735.5 (1,321.2 to 2,393.2); all 2,549.4 (1,479.8 to 2,571.8)
+  strings 1000000 full (150.4 B tagged, 184.2 B JSON): kept 2,409.3 (2,346.8 to 2,845.2); dropped 1,867.5 (1,668.2 to 2,046.2); one 1,771.6 (1,584 to 2,115.5); all 1,938.4 (1,674.4 to 1,981.7)
+  strings 1000000 shape (150.4 B tagged, 184.2 B JSON): kept 1,748.9 (1,633.5 to 1,931.6); dropped 904.3 (847.8 to 907.9); one 998.5 (888 to 1,026.7); all 1,277.2 (962.8 to 1,484.7)
+  strings 1000000 keeptext (150.4 B tagged, 184.2 B JSON): kept 1,922.6 (1,891.9 to 2,362.1); dropped 1,186.7 (1,073.9 to 1,502.1); one 1,100.7 (1,071.1 to 1,598.7); all 1,271 (1,267.3 to 1,445.3)
+  strings 1000000 proj (150.4 B tagged, 184.2 B JSON): kept 666.4 (659.8 to 710.2); dropped 633.4 (539.4 to 647); one 589.3 (557.7 to 637.8); all 740.9 (697.7 to 769.7)
+  strings 1000000 lazy (150.4 B tagged, 184.2 B JSON): kept 1,364.9 (1,317.3 to 1,836.2); dropped 716.7 (698.5 to 979.8); one 958.2 (829.3 to 1,245); all 1,679.1 (1,609.4 to 2,176.1)
+  strings 1000000 proxy (150.4 B tagged, 184.2 B JSON): kept 2,878.2 (2,718.8 to 2,996.5); dropped 766.2 (766 to 1,064.8); one 1,041.9 (1,031.7 to 1,505.3); all 2,815.7 (2,599.1 to 3,920.2)
+  strings 1000000 json (150.4 B tagged, 184.2 B JSON): kept 6,687.4 (6,003.4 to 7,643.5); dropped 4,219.5 (4,064.3 to 4,666.3); one 4,606.2 (4,365.1 to 5,178.5); all 4,816.7 (4,478.9 to 5,081)
+  big 10000 full (2029.8 B tagged, 2047.4 B JSON): kept 2,003.7 (2,003 to 2,777.5); dropped 1,521.3 (1,246.4 to 2,093.3); one 1,376.5 (1,203.4 to 2,008.1); all 1,321.9 (1,274.7 to 1,773.9)
+  big 10000 shape (2029.8 B tagged, 2047.4 B JSON): kept 2,241.2 (1,945.4 to 2,465.7); dropped 1,127.4 (1,053 to 1,226); one 1,109.8 (852.1 to 1,117.2); all 1,147.4 (1,092.9 to 1,374.8)
+  big 10000 keeptext (2029.8 B tagged, 2047.4 B JSON): kept 2,654.4 (2,045.2 to 2,938.7); dropped 1,293.8 (1,244.8 to 1,615.5); one 1,229.8 (1,139.5 to 1,695.4); all 1,456.3 (1,195 to 1,587.3)
+  big 10000 proj (2029.8 B tagged, 2047.4 B JSON): kept 352 (345.2 to 427.2); dropped 420.2 (379.5 to 456.3); one 417.2 (361.7 to 426.1); all 575.3 (464.7 to 595.2)
+  big 10000 lazy (2029.8 B tagged, 2047.4 B JSON): kept 1,631.2 (1,351.2 to 1,781.8); dropped 795.1 (711.3 to 817.3); one 956.3 (895.1 to 986.7); all 3,551.8 (3,358.2 to 3,561.2)
+  big 10000 proxy (2029.8 B tagged, 2047.4 B JSON): kept 2,059.3 (1,922.9 to 2,357.2); dropped 949.6 (764.3 to 1,082.8); one 1,191.3 (1,161.5 to 1,477.8); all 3,980.4 (3,673.1 to 4,289.3)
+  big 10000 json (2029.8 B tagged, 2047.4 B JSON): kept 3,867 (3,514.1 to 3,991.9); dropped 2,926.1 (2,482 to 3,192.2); one 2,606.5 (2,561.9 to 3,060.1); all 2,878.2 (2,617.8 to 3,400.4)
+  big 250000 full (2035.6 B tagged, 2054.1 B JSON): kept 3,506 (3,232.3 to 3,870.9); dropped 1,990.9 (1,842.8 to 1,998.9); one 2,027.5 (1,806.7 to 2,347.5); all 2,069.3 (1,969.9 to 2,346.4)
+  big 250000 shape (2035.6 B tagged, 2054.1 B JSON): kept 4,027.4 (3,667.5 to 4,131); dropped 1,693.4 (1,633.7 to 1,929.6); one 1,747.1 (1,457.9 to 2,097.3); all 1,714.4 (1,518.9 to 1,743.7)
+  big 250000 keeptext (2035.6 B tagged, 2054.1 B JSON): kept 3,909 (3,329.5 to 4,171.4); dropped 1,802.8 (1,779.6 to 2,114.2); one 2,112.3 (1,674.3 to 2,244.5); all 2,117.7 (2,042 to 2,142.5)
+  big 250000 proj (2035.6 B tagged, 2054.1 B JSON): kept 1,024 (831 to 1,027.1); dropped 803.9 (662.1 to 858.2); one 837.7 (669.9 to 862.1); all 885.2 (730.2 to 995.7)
+  big 250000 lazy (2035.6 B tagged, 2054.1 B JSON): kept 2,387.6 (1,777.9 to 2,541.8); dropped 1,158.6 (853.1 to 1,278.7); one 1,231.1 (1,076.3 to 1,449.7); all 3,557.4 (3,467 to 4,192.1)
+  big 250000 proxy (2035.6 B tagged, 2054.1 B JSON): kept 3,163.2 (2,737.2 to 3,363.4); dropped 1,217.3 (967.7 to 1,298.9); one 1,371.6 (1,312.5 to 1,860.7); all 4,187.2 (4,048.7 to 4,221.4)
+  big 250000 json (2035.6 B tagged, 2054.1 B JSON): kept 5,361.1 (4,574.3 to 6,053.7); dropped 3,513.4 (3,070.4 to 3,626.5); one 3,610.7 (3,236.4 to 4,453); all 3,615.7 (3,330.2 to 3,718.5)
+
+Heap a read row keeps (results/reads.jsonl), bytes, one run each
+  10000 obj: 1.6 B a row read (10000 read); the setup 1.5 MB; columns 0 MB
+  10000 objid: 1.9 B a row read (10000 read); the setup 1 MB; columns 0 MB
+  10000 none: 11.1 B a row read (10000 read); the setup 0.4 MB; columns 0 MB
+  10000 key: 373.4 B a row read (10000 read); the setup 0.4 MB; columns 0 MB
+  10000 id: 275.3 B a row read (10000 read); the setup 0.5 MB; columns 0.3 MB
+  10000 id+proj: 39.9 B a row read (10000 read); the setup 0.5 MB; columns 0.3 MB
+  10000 id+lazy: 146.7 B a row read (10000 read); the setup 0.5 MB; columns 0.3 MB
+  1000000 obj: 0.1 B a row read (200000 read); the setup 162.4 MB; columns 0 MB
+  1000000 objid: 0.1 B a row read (200000 read); the setup 96 MB; columns 0 MB
+  1000000 none: 0.4 B a row read (200000 read); the setup 32.1 MB; columns 0 MB
+  1000000 key: 338.2 B a row read (200000 read); the setup 32.1 MB; columns 0 MB
+  1000000 id: 264.6 B a row read (200000 read); the setup 40.1 MB; columns 28 MB
+  1000000 id+proj: 32.4 B a row read (200000 read); the setup 40.1 MB; columns 28 MB
+  1000000 id+lazy: 128.9 B a row read (200000 read); the setup 40.1 MB; columns 28 MB
+
+Rust: finding and setting one field, ns (results/reads.jsonl)
+  small (32 B tagged, 43 B JSON): tagged 90.3 (59.9 to 92.4); JSON 47.5 (33.7 to 49.7)
+  2 KB (1964 B tagged, 1976 B JSON): tagged 63.6 (60.3 to 100.6); JSON 1,276.1 (1,120.1 to 1,658.7)
+
+note: some readings are incomplete (fewer runs than the reading asks)
+(provisional timing, cloud box, V5-41)
