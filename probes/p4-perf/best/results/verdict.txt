@@ -1,0 +1,208 @@
+P4's two lines, the stacked form and the baseline in turn (results/timing.jsonl)
+  1,000,000 rows
+    base:B
+      1,054,324 records a second (median of 5; 1,013,653 to 1,078,999); writes refused 0.0 to 0.0 %
+      cores flat out: main 0.99 to 1.00, kernel 0.99 to 1.00, link 0.00 to 0.00, Node's and V8's other threads 0.00 to 0.00, all threads 1.98 to 2.00
+      main ns a record 151 to 162; kernel thread ns a record 925 to 985 (busy 1.00 to 1.00); link ns a record 0 to 0
+      collecting in each 10 s: 84 to 91 ms, longest pause 0.68 to 1.71 ms; the rest of the box: 0.08 to 0.09 cores
+      p99 a batch over 35,146 windows: window 0.136 ms (runs 0.146, 0.132, 0.129); with the wake 0.201 ms (runs 0.207, 0.197, 0.192)
+      p50: window 0.056, 0.062, 0.054; with the wake 0.074, 0.081, 0.071; the wake alone p50 0.015, 0.016, 0.013, p99 0.059, 0.061, 0.055; mean window 0.065 ms, 256.0 records a window
+      windows over 0.3 ms a run: 21, 12, 21, with the wake 45, 42, 36; pauses inside a window 0, 0, 0; windows of two steps 4, 2, 3
+      paced cores: main 0.020 to 0.022, process 0.104 to 0.109; writes a second 50,004, 50,004, 50,004; kernel late at most 6.2 to 62.8 ms; heap 55 to 57 MB, process 332 to 334 MB; the rest of the box 0.01 to 0.03 cores
+      against P4's lines: rate passes; batch passes as the window, passes with the wake counted
+    best:B
+      3,472,891 records a second (median of 5; 3,438,776 to 3,589,243); writes refused 0.1 to 0.1 %
+      cores flat out: main 0.08 to 0.08, kernel 0.98 to 0.99, link 0.98 to 0.98, Node's and V8's other threads 0.01 to 0.01, all threads 2.05 to 2.06
+      main ns a record 13 to 14; kernel thread ns a record 235 to 245 (busy 0.84 to 0.84); link ns a record 160 to 187
+      collecting in each 10 s: 25 to 38 ms, longest pause 12.79 to 28.69 ms; the rest of the box: 0.03 to 0.06 cores
+      p99 a batch over 35,112 windows: window 0.021 ms (runs 0.022, 0.023, 0.019); with the wake 0.059 ms (runs 0.064, 0.060, 0.052)
+      p50: window 0.005, 0.005, 0.005; with the wake 0.018, 0.018, 0.019; the wake alone p50 0.013, 0.013, 0.014, p99 0.052, 0.050, 0.043; mean window 0.006 ms, 256.0 records a window
+      windows over 0.3 ms a run: 1, 0, 0, with the wake 13, 6, 8; pauses inside a window 0, 0, 0; windows of two steps 5, 5, 5
+      paced cores: main 0.009 to 0.010, process 0.109 to 0.112; writes a second 50,004, 50,004, 50,004; kernel late at most 2.5 to 22.5 ms; heap 42 to 43 MB, process 281 to 285 MB; the rest of the box 0.01 to 0.02 cores
+      against P4's lines: rate passes; batch passes as the window, passes with the wake counted
+    base:B-mix
+      980,806 records a second (median of 5; 945,662 to 1,017,280); writes refused 0.0 to 0.0 %
+      cores flat out: main 0.97 to 0.98, kernel 0.99 to 0.99, link 0.00 to 0.00, Node's and V8's other threads 0.00 to 0.00, all threads 1.97 to 1.98
+      main ns a record 287 to 314; kernel thread ns a record 982 to 1055 (busy 1.00 to 1.00); link ns a record 0 to 0
+      collecting in each 10 s: 94 to 96 ms, longest pause 0.58 to 1.25 ms; the rest of the box: 0.08 to 0.14 cores
+      p99 a batch over 35,145 windows: window 0.231 ms (runs 0.252, 0.220, 0.218); with the wake 0.297 ms (runs 0.322, 0.282, 0.294)
+      p50: window 0.098, 0.108, 0.101; with the wake 0.116, 0.126, 0.119; the wake alone p50 0.016, 0.013, 0.013, p99 0.072, 0.065, 0.063; mean window 0.115 ms, 256.0 records a window
+      windows over 0.3 ms a run: 88, 46, 67, with the wake 138, 98, 110; pauses inside a window 0, 0, 0; windows of two steps 6, 0, 7
+      paced cores: main 0.030 to 0.031, process 0.118 to 0.122; writes a second 50,004, 50,004, 50,004; kernel late at most 0.6 to 38.3 ms; heap 45 to 51 MB, process 331 to 332 MB; the rest of the box 0.01 to 0.02 cores
+      calls: 299,263, 299,263, 299,263 in; refused at once in Rust 0, 0, 0; asks held behind a call 0, 0, 0
+      against P4's lines: rate passes; batch passes as the window, passes with the wake counted
+    best:B-mix
+      2,758,243 records a second (median of 5; 2,578,106 to 2,776,588); writes refused 0.1 to 0.1 %
+      cores flat out: main 0.19 to 0.22, kernel 0.98 to 0.99, link 0.98 to 0.99, Node's and V8's other threads 0.00 to 0.00, all threads 2.17 to 2.19
+      main ns a record 60 to 71; kernel thread ns a record 317 to 343 (busy 0.88 to 0.88); link ns a record 174 to 203
+      collecting in each 10 s: 22 to 25 ms, longest pause 0.59 to 0.74 ms; the rest of the box: 0.01 to 0.09 cores
+      p99 a batch over 35,115 windows: window 0.067 ms (runs 0.064, 0.065, 0.069); with the wake 0.109 ms (runs 0.105, 0.113, 0.104)
+      p50: window 0.019, 0.021, 0.019; with the wake 0.035, 0.036, 0.035; the wake alone p50 0.013, 0.013, 0.013, p99 0.051, 0.054, 0.051; mean window 0.024 ms, 255.9 records a window
+      windows over 0.3 ms a run: 12, 9, 13, with the wake 25, 27, 31; pauses inside a window 0, 0, 0; windows of two steps 7, 4, 12
+      paced cores: main 0.013 to 0.013, process 0.127 to 0.130; writes a second 50,004, 50,004, 50,004; kernel late at most 1.8 to 11.9 ms; heap 44 to 44 MB, process 279 to 281 MB; the rest of the box -0.00 to 0.02 cores
+      calls: 299,263, 299,263, 299,263 in; refused at once in Rust 434, 430, 428; asks held behind a call 51, 51, 50
+      against P4's lines: rate passes; batch passes as the window, passes with the wake counted
+    base:B+sumd
+      965,453 records a second (median of 5; 882,204 to 1,050,972); writes refused 0.0 to 0.0 %
+      cores flat out: main 0.96 to 0.99, kernel 0.99 to 1.00, link 0.00 to 0.00, Node's and V8's other threads 0.01 to 0.41, all threads 1.99 to 2.37
+      main ns a record 519 to 747; kernel thread ns a record 929 to 1063 (busy 0.90 to 1.00); link ns a record 0 to 0
+      collecting in each 10 s: 205 to 1896 ms, longest pause 2.06 to 26.77 ms; the rest of the box: 0.04 to 0.17 cores
+      p99 a batch over 35,095 windows: window 0.398 ms (runs 0.400, 0.381, 0.406); with the wake 0.474 ms (runs 0.491, 0.461, 0.473)
+      p50: window 0.176, 0.187, 0.180; with the wake 0.195, 0.208, 0.200; the wake alone p50 0.013, 0.014, 0.014, p99 0.196, 0.180, 0.180; mean window 0.205 ms, 256.4 records a window
+      windows over 0.3 ms a run: 512, 705, 655, with the wake 1106, 1401, 1227; pauses inside a window 0, 0, 0; windows of two steps 11, 5, 6
+      paced cores: main 0.052 to 0.056, process 0.144 to 0.164; writes a second 50,004, 50,004, 50,004; kernel late at most 6.2 to 12.9 ms; heap 59 to 132 MB, process 789 to 801 MB; the rest of the box 0.00 to 0.01 cores
+      against P4's lines: rate passes; batch FAILS as the window, FAILS with the wake counted
+    best:B+sumd
+      2,845,203 records a second (median of 5; 2,483,862 to 2,920,292); writes refused 0.1 to 0.1 %
+      cores flat out: main 0.95 to 0.97, kernel 0.97 to 0.98, link 0.78 to 0.83, Node's and V8's other threads 0.05 to 0.06, all threads 2.76 to 2.82
+      main ns a record 336 to 392; kernel thread ns a record 239 to 268 (busy 0.67 to 0.70); link ns a record 176 to 219
+      collecting in each 10 s: 527 to 611 ms, longest pause 20.98 to 39.85 ms; the rest of the box: 0.05 to 0.13 cores
+      p99 a batch over 35,009 windows: window 0.226 ms (runs 0.215, 0.229, 0.228); with the wake 0.288 ms (runs 0.281, 0.292, 0.290)
+      p50: window 0.098, 0.097, 0.099; with the wake 0.114, 0.116, 0.116; the wake alone p50 0.013, 0.014, 0.013, p99 0.054, 0.066, 0.065; mean window 0.111 ms, 256.7 records a window
+      windows over 0.3 ms a run: 56, 57, 59, with the wake 98, 112, 105; pauses inside a window 0, 0, 0; windows of two steps 11, 23, 15
+      paced cores: main 0.031 to 0.032, process 0.135 to 0.146; writes a second 50,004, 50,004, 50,004; kernel late at most 3.9 to 45.6 ms; heap 48 to 65 MB, process 402 to 441 MB; the rest of the box 0.02 to 0.03 cores
+      against P4's lines: rate passes; batch passes as the window, passes with the wake counted
+    best:B+cw
+      3,946,119 records a second (median of 5; 3,722,461 to 4,143,306); writes refused 0.1 to 0.1 %
+      cores flat out: main 0.04 to 0.05, kernel 0.97 to 0.99, link 0.98 to 0.99, Node's and V8's other threads 0.00 to 0.00, all threads 2.00 to 2.02
+      main ns a record 6 to 7; kernel thread ns a record 219 to 239 (busy 0.89 to 0.91); link ns a record 150 to 184
+      collecting in each 10 s: 0 to 0 ms, longest pause 0.00 to 0.00 ms; the rest of the box: 0.03 to 0.07 cores
+    best:B-mix+cw
+      3,068,257 records a second (median of 5; 2,705,084 to 3,093,521); writes refused 0.1 to 0.1 %
+      cores flat out: main 0.17 to 0.18, kernel 0.98 to 0.99, link 0.96 to 0.99, Node's and V8's other threads 0.00 to 0.00, all threads 2.12 to 2.16
+      main ns a record 50 to 65; kernel thread ns a record 298 to 334 (busy 0.90 to 0.93); link ns a record 183 to 214
+      collecting in each 10 s: 25 to 28 ms, longest pause 0.68 to 0.96 ms; the rest of the box: 0.03 to 0.14 cores
+    best:B+filterk
+      2,315,760 records a second (median of 5; 1,913,652 to 2,409,698); writes refused 0.1 to 0.1 %
+      cores flat out: main 0.98 to 0.99, kernel 0.97 to 0.99, link 0.62 to 0.69, Node's and V8's other threads 0.02 to 0.03, all threads 2.59 to 2.69
+      main ns a record 413 to 520; kernel thread ns a record 240 to 270 (busy 0.52 to 0.59); link ns a record 195 to 233
+      collecting in each 10 s: 400 to 483 ms, longest pause 9.22 to 32.14 ms; the rest of the box: 0.11 to 0.19 cores
+      p99 a batch over 35,127 windows: window 0.322 ms (runs 0.328, 0.316, 0.326); with the wake 0.374 ms (runs 0.378, 0.363, 0.377)
+      p50: window 0.176, 0.177, 0.178; with the wake 0.192, 0.193, 0.194; the wake alone p50 0.014, 0.014, 0.015, p99 0.056, 0.052, 0.054; mean window 0.188 ms, 255.9 records a window
+      windows over 0.3 ms a run: 162, 139, 156, with the wake 277, 231, 284; pauses inside a window 0, 0, 0; windows of two steps 1, 3, 2
+      paced cores: main 0.044 to 0.045, process 0.145 to 0.146; writes a second 50,004, 50,004, 50,004; kernel late at most 0.0 to 43.9 ms; heap 226 to 227 MB, process 496 to 499 MB; the rest of the box 0.00 to 0.02 cores
+      against P4's lines: rate passes; batch FAILS as the window, FAILS with the wake counted
+    best:B+topi
+      1,462,021 records a second (median of 5; 1,386,837 to 1,484,953); writes refused 0.1 to 0.1 %
+      cores flat out: main 0.99 to 0.99, kernel 0.98 to 0.99, link 0.42 to 0.44, Node's and V8's other threads 0.01 to 0.02, all threads 2.41 to 2.44
+      main ns a record 672 to 720; kernel thread ns a record 239 to 256 (busy 0.35 to 0.37); link ns a record 198 to 219
+      collecting in each 10 s: 288 to 491 ms, longest pause 5.92 to 28.82 ms; the rest of the box: 0.17 to 0.24 cores
+      p99 a batch over 35,118 windows: window 0.397 ms (runs 0.377, 0.408, 0.398); with the wake 0.448 ms (runs 0.424, 0.456, 0.458)
+      p50: window 0.218, 0.232, 0.225; with the wake 0.235, 0.249, 0.242; the wake alone p50 0.014, 0.014, 0.016, p99 0.053, 0.059, 0.058; mean window 0.238 ms, 255.9 records a window
+      windows over 0.3 ms a run: 415, 617, 560, with the wake 733, 1193, 999; pauses inside a window 0, 0, 0; windows of two steps 4, 14, 4
+      paced cores: main 0.052 to 0.056, process 0.153 to 0.159; writes a second 50,004, 50,004, 50,004; kernel late at most 2.0 to 60.0 ms; heap 257 to 266 MB, process 525 to 535 MB; the rest of the box 0.01 to 0.02 cores
+      against P4's lines: rate passes; batch FAILS as the window, FAILS with the wake counted
+    best:B+sum
+      1,495,652 records a second (median of 5; 1,429,666 to 1,545,009); writes refused 0.1 to 0.1 %
+      cores flat out: main 0.99 to 0.99, kernel 0.98 to 0.99, link 0.46 to 0.47, Node's and V8's other threads 0.00 to 0.01, all threads 2.43 to 2.45
+      main ns a record 646 to 697; kernel thread ns a record 245 to 268 (busy 0.37 to 0.38); link ns a record 209 to 235
+      collecting in each 10 s: 238 to 373 ms, longest pause 4.80 to 13.15 ms; the rest of the box: 0.14 to 0.19 cores
+      p99 a batch over 35,092 windows: window 0.371 ms (runs 0.358, 0.391, 0.361); with the wake 0.433 ms (runs 0.414, 0.458, 0.426)
+      p50: window 0.211, 0.216, 0.218; with the wake 0.227, 0.232, 0.234; the wake alone p50 0.013, 0.014, 0.014, p99 0.058, 0.063, 0.053; mean window 0.230 ms, 256.1 records a window
+      windows over 0.3 ms a run: 263, 320, 375, with the wake 549, 609, 708; pauses inside a window 0, 0, 0; windows of two steps 10, 9, 6
+      paced cores: main 0.051 to 0.052, process 0.153 to 0.157; writes a second 50,004, 50,004, 50,004; kernel late at most 5.1 to 45.5 ms; heap 88 to 115 MB, process 340 to 367 MB; the rest of the box 0.02 to 0.03 cores
+      against P4's lines: rate passes; batch FAILS as the window, FAILS with the wake counted
+  10,000 rows
+    base:B
+      2,497,036 records a second (median of 5; 2,372,748 to 2,617,851); writes refused 1.3 to 1.3 %
+      cores flat out: main 0.99 to 0.99, kernel 0.99 to 0.99, link 0.00 to 0.00, Node's and V8's other threads 0.01 to 0.01, all threads 1.99 to 1.99
+      main ns a record 140 to 151; kernel thread ns a record 380 to 419 (busy 0.99 to 1.00); link ns a record 0 to 0
+      collecting in each 10 s: 147 to 186 ms, longest pause 0.46 to 1.54 ms; the rest of the box: 0.19 to 0.25 cores
+      p99 a batch over 35,147 windows: window 0.127 ms (runs 0.130, 0.133, 0.121); with the wake 0.261 ms (runs 0.255, 0.268, 0.259)
+      p50: window 0.052, 0.056, 0.055; with the wake 0.070, 0.074, 0.074; the wake alone p50 0.015, 0.015, 0.015, p99 0.187, 0.186, 0.187; mean window 0.061 ms, 252.8 records a window
+      windows over 0.3 ms a run: 20, 26, 13, with the wake 56, 64, 61; pauses inside a window 0, 0, 0; windows of two steps 7, 1, 1
+      paced cores: main 0.021 to 0.022, process 0.087 to 0.088; writes a second 50,004, 50,004, 50,004; kernel late at most 4.3 to 64.4 ms; heap 13 to 13 MB, process 97 to 100 MB; the rest of the box 0.01 to 0.02 cores
+    best:B
+      3,883,107 records a second (median of 5; 3,728,493 to 3,960,425); writes refused 12.2 to 12.3 %
+      cores flat out: main 0.10 to 0.10, kernel 0.98 to 0.99, link 0.98 to 0.99, Node's and V8's other threads 0.00 to 0.00, all threads 2.07 to 2.08
+      main ns a record 14 to 15; kernel thread ns a record 205 to 218 (busy 0.81 to 0.81); link ns a record 121 to 137
+      collecting in each 10 s: 7 to 12 ms, longest pause 3.24 to 5.74 ms; the rest of the box: 0.02 to 0.06 cores
+      p99 a batch over 35,126 windows: window 0.021 ms (runs 0.020, 0.023, 0.019); with the wake 0.059 ms (runs 0.063, 0.060, 0.052)
+      p50: window 0.005, 0.005, 0.005; with the wake 0.020, 0.018, 0.018; the wake alone p50 0.015, 0.013, 0.013, p99 0.053, 0.050, 0.043; mean window 0.006 ms, 226.9 records a window
+      windows over 0.3 ms a run: 0, 1, 1, with the wake 12, 11, 12; pauses inside a window 0, 0, 0; windows of two steps 5, 8, 4
+      paced cores: main 0.009 to 0.010, process 0.102 to 0.103; writes a second 50,004, 50,004, 50,004; kernel late at most 2.2 to 42.7 ms; heap 10 to 11 MB, process 84 to 93 MB; the rest of the box 0.00 to 0.02 cores
+    base:B-mix
+      1,931,451 records a second (median of 5; 1,859,965 to 1,964,475); writes refused 1.4 to 1.4 %
+      cores flat out: main 0.92 to 0.94, kernel 0.99 to 0.99, link 0.00 to 0.00, Node's and V8's other threads 0.01 to 0.01, all threads 1.91 to 1.94
+      main ns a record 315 to 349; kernel thread ns a record 506 to 536 (busy 0.99 to 1.00); link ns a record 0 to 0
+      collecting in each 10 s: 148 to 184 ms, longest pause 1.06 to 5.04 ms; the rest of the box: 0.13 to 0.21 cores
+      p99 a batch over 35,151 windows: window 0.215 ms (runs 0.207, 0.225, 0.213); with the wake 0.328 ms (runs 0.325, 0.333, 0.327)
+      p50: window 0.089, 0.092, 0.094; with the wake 0.108, 0.111, 0.113; the wake alone p50 0.015, 0.015, 0.015, p99 0.190, 0.200, 0.204; mean window 0.102 ms, 252.1 records a window
+      windows over 0.3 ms a run: 51, 59, 40, with the wake 159, 190, 174; pauses inside a window 0, 0, 0; windows of two steps 3, 6, 5
+      paced cores: main 0.029 to 0.030, process 0.098 to 0.101; writes a second 50,004, 50,004, 50,004; kernel late at most 11.6 to 22.3 ms; heap 12 to 15 MB, process 98 to 100 MB; the rest of the box 0.00 to 0.02 cores
+      calls: 299,263, 299,263, 299,263 in; refused at once in Rust 0, 0, 0; asks held behind a call 0, 0, 0
+    best:B-mix
+      3,173,603 records a second (median of 5; 3,013,047 to 3,222,874); writes refused 12.7 to 12.7 %
+      cores flat out: main 0.26 to 0.29, kernel 0.97 to 0.99, link 0.97 to 0.98, Node's and V8's other threads 0.00 to 0.00, all threads 2.21 to 2.26
+      main ns a record 70 to 78; kernel thread ns a record 263 to 283 (busy 0.85 to 0.85); link ns a record 130 to 141
+      collecting in each 10 s: 65 to 85 ms, longest pause 0.51 to 2.72 ms; the rest of the box: 0.05 to 0.11 cores
+      p99 a batch over 35,140 windows: window 0.067 ms (runs 0.065, 0.063, 0.072); with the wake 0.132 ms (runs 0.131, 0.126, 0.134)
+      p50: window 0.019, 0.019, 0.018; with the wake 0.035, 0.036, 0.034; the wake alone p50 0.015, 0.015, 0.014, p99 0.055, 0.056, 0.056; mean window 0.022 ms, 226.2 records a window
+      windows over 0.3 ms a run: 4, 6, 7, with the wake 10, 17, 17; pauses inside a window 0, 0, 0; windows of two steps 3, 7, 12
+      paced cores: main 0.013 to 0.013, process 0.113 to 0.114; writes a second 50,004, 50,004, 50,004; kernel late at most 3.9 to 26.4 ms; heap 11 to 11 MB, process 95 to 96 MB; the rest of the box 0.01 to 0.01 cores
+      calls: 299,263, 299,263, 299,263 in; refused at once in Rust 34956, 35210, 35291; asks held behind a call 3369, 3366, 3383
+    base:B+sumd
+      2,012,072 records a second (median of 5; 1,897,902 to 2,033,901); writes refused 1.3 to 1.3 %
+      cores flat out: main 0.98 to 0.99, kernel 0.99 to 0.99, link 0.00 to 0.00, Node's and V8's other threads 0.02 to 0.02, all threads 1.99 to 2.00
+      main ns a record 486 to 522; kernel thread ns a record 365 to 372 (busy 0.71 to 0.76); link ns a record 0 to 0
+      collecting in each 10 s: 322 to 343 ms, longest pause 1.29 to 8.99 ms; the rest of the box: 0.18 to 0.21 cores
+      p99 a batch over 35,126 windows: window 0.379 ms (runs 0.397, 0.360, 0.374); with the wake 0.476 ms (runs 0.495, 0.466, 0.462)
+      p50: window 0.179, 0.170, 0.168; with the wake 0.201, 0.191, 0.189; the wake alone p50 0.016, 0.014, 0.014, p99 0.205, 0.201, 0.200; mean window 0.200 ms, 253.0 records a window
+      windows over 0.3 ms a run: 465, 354, 488, with the wake 1227, 974, 1040; pauses inside a window 0, 0, 0; windows of two steps 3, 10, 9
+      paced cores: main 0.049 to 0.050, process 0.116 to 0.120; writes a second 50,004, 50,004, 50,004; kernel late at most 3.0 to 19.8 ms; heap 18 to 21 MB, process 110 to 111 MB; the rest of the box 0.01 to 0.02 cores
+    best:B+sumd
+      3,700,819 records a second (median of 5; 3,526,199 to 3,717,316); writes refused 12.1 to 12.3 %
+      cores flat out: main 0.96 to 0.98, kernel 0.98 to 0.99, link 0.87 to 0.89, Node's and V8's other threads 0.01 to 0.01, all threads 2.82 to 2.86
+      main ns a record 265 to 276; kernel thread ns a record 192 to 202 (busy 0.71 to 0.72); link ns a record 121 to 130
+      collecting in each 10 s: 210 to 228 ms, longest pause 0.95 to 3.88 ms; the rest of the box: 0.11 to 0.18 cores
+      p99 a batch over 35,144 windows: window 0.184 ms (runs 0.174, 0.175, 0.197); with the wake 0.304 ms (runs 0.299, 0.289, 0.313)
+      p50: window 0.085, 0.082, 0.086; with the wake 0.104, 0.101, 0.104; the wake alone p50 0.014, 0.013, 0.014, p99 0.190, 0.182, 0.191; mean window 0.093 ms, 226.8 records a window
+      windows over 0.3 ms a run: 36, 25, 41, with the wake 118, 102, 151; pauses inside a window 0, 0, 0; windows of two steps 2, 0, 10
+      paced cores: main 0.027 to 0.028, process 0.120 to 0.124; writes a second 50,004, 50,004, 50,004; kernel late at most 0.0 to 6.8 ms; heap 13 to 16 MB, process 101 to 102 MB; the rest of the box 0.01 to 0.02 cores
+    best:B+cw
+      4,843,973 records a second (median of 5; 4,706,383 to 4,914,644); writes refused 12.2 to 12.3 %
+      cores flat out: main 0.05 to 0.05, kernel 0.97 to 0.99, link 0.98 to 0.99, Node's and V8's other threads 0.00 to 0.00, all threads 2.00 to 2.02
+      main ns a record 6 to 6; kernel thread ns a record 182 to 189 (busy 0.89 to 0.90); link ns a record 118 to 126
+      collecting in each 10 s: 0 to 15 ms, longest pause 0.30 to 5.09 ms; the rest of the box: 0.05 to 0.08 cores
+    best:B-mix+cw
+      3,676,282 records a second (median of 5; 3,571,481 to 3,709,622); writes refused 13.0 to 13.0 %
+      cores flat out: main 0.20 to 0.23, kernel 0.98 to 0.99, link 0.98 to 0.99, Node's and V8's other threads 0.00 to 0.00, all threads 2.16 to 2.21
+      main ns a record 51 to 60; kernel thread ns a record 248 to 258 (busy 0.92 to 0.92); link ns a record 130 to 145
+      collecting in each 10 s: 91 to 111 ms, longest pause 0.55 to 12.29 ms; the rest of the box: 0.08 to 0.10 cores
+
+The stacked form against the baseline, run in turn
+  1,000,000 rows, B: rate 3,472,891 against 1,054,324 (3.29x); p99 window 0.021 against 0.136 ms; with the wake 0.059 against 0.201 ms
+  1,000,000 rows, B-mix: rate 2,758,243 against 980,806 (2.81x); p99 window 0.067 against 0.231 ms; with the wake 0.109 against 0.297 ms
+  1,000,000 rows, B+sumd: rate 2,845,203 against 965,453 (2.95x); p99 window 0.226 against 0.398 ms; with the wake 0.288 against 0.474 ms
+  10,000 rows, B: rate 3,883,107 against 2,497,036 (1.56x); p99 window 0.021 against 0.127 ms; with the wake 0.059 against 0.261 ms
+  10,000 rows, B-mix: rate 3,173,603 against 1,931,451 (1.64x); p99 window 0.067 against 0.215 ms; with the wake 0.132 against 0.328 ms
+  10,000 rows, B+sumd: rate 3,700,819 against 2,012,072 (1.84x); p99 window 0.184 against 0.379 ms; with the wake 0.304 against 0.476 ms
+
+What a served view adds (the mean window less the same form with no view)
+  1,000,000 rows, base:B+sumd: 0.141 ms a batch, 549 ns a changed row (mean 0.205 against 0.065 ms)
+  1,000,000 rows, best:B+sumd: 0.105 ms a batch, 409 ns a changed row (mean 0.111 against 0.006 ms)
+  1,000,000 rows, best:B+filterk: 0.182 ms a batch, 711 ns a changed row (mean 0.188 against 0.006 ms)
+  1,000,000 rows, best:B+topi: 0.232 ms a batch, 908 ns a changed row (mean 0.238 against 0.006 ms)
+  1,000,000 rows, best:B+sum: 0.224 ms a batch, 874 ns a changed row (mean 0.230 against 0.006 ms)
+  10,000 rows, base:B+sumd: 0.140 ms a batch, 551 ns a changed row (mean 0.200 against 0.061 ms)
+  10,000 rows, best:B+sumd: 0.087 ms a batch, 385 ns a changed row (mean 0.093 against 0.006 ms)
+
+A read by key, ns a read, the median of three runs (results/reads.jsonl)
+  10,000 rows, obj: first 43 (43 to 84), again 44 (3 runs)
+  10,000 rows, base: first 620 (619 to 667), again 677, a key not there 247 (3 runs)
+  10,000 rows, best: first 377 (334 to 501), again 368, a key not there 142 (3 runs)
+  10,000 rows, best-slot: first 256 (224 to 277), again 239 (3 runs)
+  1,000,000 rows, obj: first 333 (332 to 400), again 368 (3 runs)
+  1,000,000 rows, base: first 1,317 (1213 to 1340), again 1,253, a key not there 170 (3 runs)
+  1,000,000 rows, best: first 984 (927 to 1117), again 931, a key not there 171 (3 runs)
+  1,000,000 rows, best-slot: first 496 (476 to 649), again 529 (3 runs)
+
+Memory at 1,000,000 rows, after setup and 3 s flat out, then full collections (results/memory.jsonl)
+  base:B: heap 41.6 MB, process 340.4 MB, Rust's own count 152 MB, huge pages 0 MB
+  best:B: heap 41.5 MB, process 317.8 MB, Rust's own count 145 MB, huge pages 138 MB
+  base:B-mix: heap 41.8 MB, process 333.3 MB, Rust's own count 152 MB, huge pages 0 MB
+  best:B-mix: heap 41.6 MB, process 305.8 MB, Rust's own count 145 MB, huge pages 138 MB
+  base:B+sumd: heap 37.5 MB, process 601.1 MB, Rust's own count 152 MB, huge pages 0 MB
+  best:B+sumd: heap 41.7 MB, process 481.3 MB, Rust's own count 145 MB, huge pages 138 MB
+
+(provisional timing, cloud box, V5-41)
