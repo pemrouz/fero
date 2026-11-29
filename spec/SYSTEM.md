@@ -16,7 +16,7 @@ fero is shared, live data for apps. An app names a resource, `fero('orders')`, a
 - **L5, libraries.** Locks, queues, sagas, `derive`, the past, gateways, the CLI.
 - **`data` 5, beside them.** The sibling engine, in TypeScript. It holds the rows and runs views. Its rules are the ledger's row D. <sub>V5-14, V5-21</sub>
 
-The ledger holds 832 rule records (821 to 1,038 at their low and high counts) *(counted)*.
+The ledger holds 835 rule records (823 to 1,042 at their low and high counts) *(counted)*.
 
 ## Rust and JavaScript
 
@@ -36,7 +36,7 @@ A **bar** is a requirement with an id; the bars are the rows REQUIREMENTS marks 
 
 **0** ground: seven probes with kill lines. **1** one write through every layer. **2** groups that heal. **3** the slot move. **4** the read surface and the examples. **5** served views. **6** the libraries. **7** the door, the tools, the rival runs. **8** work past one process's memory. Until slice 7, v5 runs only on a trusted network. <sub>V5-24.1, .2</sub>
 
-Slice 0 builds no rule. It proves the Raft port, which carries 77 of the ledger's 80 Raft records (63 from Raft's spec, 14 model-checked); slice 1 turns them on *(counted)*.
+Slice 0 builds no rule. It proves the Raft port, which carries 71 of the ledger's 79 Raft records (58 from Raft's spec, 13 model-checked); slice 1 turns them on *(counted)*. The other 8 have no code in the port: three are fero's own rules on top of it, and five are the host's duty, the fold's, the journal's or the link's (probe P6). They go on at first use, though four of them wait in slice 1 for the owner's answer on slice 2's budget.
 
 ## One write
 

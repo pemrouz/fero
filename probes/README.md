@@ -291,7 +291,7 @@ All *(counted from the probe's sorting; the second reader read all 90 records ag
 - **A proven rule is proven coarsely.** A whole rule off is caught more easily than one wrong edge. P1's mutation run stays the finer net.
 - **Timeouts.** A run that loops is cut at 30 s and counted as caught. Six such cuts are a quarter of the full Raft pass. A timeout tied to the green time was not tried.
 - **The scan reads source text by hand, not with a parser.** A marker it misses is missed in silence. Other odd source text may still fool it.
-- **The ledger does not say that 5 more Raft rules are the host's duty** *(checked by reading)*. The ledger's tools name 3 Raft rules that sit on top of the port. The probe found 5 more with no code in the ported core. The ledger was not edited.
+- **The ledger does not say that 5 more Raft rules are the host's duty** *(checked by reading)*. The ledger's tools name 3 Raft rules that sit on top of the port. The probe found 5 more with no code in the ported core. The probe did not edit the ledger; slice 1's review did, on 2026-11-29 (STATUS).
 - **Not tried:** one process that walks all rules; the type checker in strict mode on the marked prototype; the switch under WASM tests; the plan's second net, the one-line changes to unmarked lines.
 
 ### Had it been killed

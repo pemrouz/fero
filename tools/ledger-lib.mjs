@@ -40,10 +40,13 @@ export const cap = (n, pct) => Math.floor(n * (100 + pct) / 100)
 export const isPartial = r => r.known === 'model' && typeof r.evidence === 'string' && r.evidence.startsWith('partial model: ')
 // A record at low 0 names, in its evidence, the record that may already hold its rule.
 export const foldsInto = r => (typeof r.evidence === 'string' && r.evidence.match(/may fold into ([a-z][a-z0-9-]*\.[1-9][0-9]*)/) || [])[1]
-// Raft's records, and the ones the ported Raft's own code carries (the rest are fero's rules on top of the port).
+// Raft's records, and the ones the ported Raft's own code carries. The rest are fero's rules on top of the port, or
+// the host's duty: rules Raft states that the port leaves to the code around it (the fold, the journal, the link),
+// found by probe P6. Both kinds go on at first use, not with the port.
 export const isRaft = r => /^(raft-|learners\.)/.test(r.id)
 export const RAFT_ON_TOP = ['raft-config.15', 'learners.3', 'raft-prevote-checkquorum.7']
-export const inPort = r => isRaft(r) && !RAFT_ON_TOP.includes(r.id)
+export const RAFT_HOST = ['raft-readindex.4', 'raft-snapshot.1', 'raft-snapshot.4', 'raft-snapshot.5', 'raft-snapshot.8']
+export const inPort = r => isRaft(r) && !RAFT_ON_TOP.includes(r.id) && !RAFT_HOST.includes(r.id)
 
 // The budget as one line of text. The card that set the budget holds the same line; the gate compares the two.
 export const budgetLine = b => `budget ${b.card}: layers ${LAYERS.map(l => `${l} ${b.layers?.[l]}`).join(' ')} | slices ${SLICES.map(s => `S${s} ${b.slices?.[s]}`).join(' ')} | whole ${b.total} | headroom ${b.headroom_pct} %`

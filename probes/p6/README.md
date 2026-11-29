@@ -90,7 +90,7 @@ It is in this folder for now, because the server's TypeScript tree does not exis
 All *(counted)* from [rules.json](rules.json).
 
 - **With the 8 rules that are not in the port** *(reasoned)*: 5 would be guards or blocks when built, 2 would be orders held by an oracle, 1 is not sorted. Raft is then 61 of 79 (77.2 %), or 67 of 79 (84.8 %) with fields.
-- **The ledger says 3 Raft rules sit on top of the port.** This probe found 5 more with no code in the ported core *(checked by reading)*: `raft-readindex.4`, `raft-snapshot.1`, `raft-snapshot.4`, `raft-snapshot.5`, `raft-snapshot.8`. They are the host's duty. The ledger's records do not say so.
+- **The ledger says 3 Raft rules sit on top of the port.** This probe found 5 more with no code in the ported core *(checked by reading)*: `raft-readindex.4`, `raft-snapshot.1`, `raft-snapshot.4`, `raft-snapshot.5`, `raft-snapshot.8`. They are the host's duty. The ledger's records did not say so; since slice 1's review (2026-11-29) they do.
 - **Three groups of rules share one block** *(counted)*. Four rules are one test on a message's term, split by the kind of message. Two are one test on the pending-change mark. Two are one test on where an answer waits. Each has its own marker, and each was switched off alone.
 - **One rule is smeared** by the scan's count *(counted)*: `raft-term-vote.14` has 4 sites. They are 2 places, each written twice because the marker sits inside another marker's two arms.
 

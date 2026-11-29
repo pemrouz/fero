@@ -12,8 +12,8 @@ Nothing is built yet. These pages are what the build is steered by.
 
 Counted by the tools from `ledger.json`; the gate fails if these lines drift.
 
-Records by layer: L0 87, L1 227, L2 99, L3 149, L4 107, L5 110, D 53.
-Records by slice: S0 0, S1 256, S2 136, S3 57, S4 145, S5 78, S6 84, S7 22, S8 54.
+Records by layer: L0 87, L1 226, L2 99, L3 151, L4 109, L5 110, D 53.
+Records by slice: S0 0, S1 257, S2 136, S3 57, S4 147, S5 78, S6 84, S7 22, S8 54.
 
 ## The bars
 
@@ -55,6 +55,6 @@ The grid ends with "gate: FAILED" when the ledger's form is wrong.
 - `evidence` names the experiment, model or source that knows it. It is not history.
 - `touches` names the state the rule reads or writes.
 - `decision` is the rule's why in DECISIONS, or null for the base design's own. The order of the slices is not a why.
-- `slice` is the slice that turns the rule on. A rule the Raft port's code carries goes on in slice 1, with the port; a rule fero adds on top goes on at first use.
+- `slice` is the slice that turns the rule on. A rule the Raft port's code carries goes on in slice 1, with the port; a rule fero adds on top, or a Raft rule the port leaves to the host's code, goes on at first use.
 - `low` and `high` bound the count. **Low is 0 only when a named other record may already hold this rule**; the evidence then says "may fold into" and the id. **High is over 1 when the one sentence may hide more than one rule.**
 - `sites` and `tests` are filled by tools, never typed. `proof` is `none-yet(reason)` until a scan and a nightly run exist; then `switch` or `oracle`. A rule is a `switch` when its marker can turn it off alone and the nightly pass sees which tests go red; a field a message carries counts when the marker can blank it, and so does a guard where the marker adds its own off branch (V5-32). The nightly pass is short runs on a machine with several cores; a change runs the full tests of the rules it touches (V5-32).
