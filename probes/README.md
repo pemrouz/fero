@@ -427,6 +427,8 @@ On a leader, judging writes and folding committed records share the JavaScript m
 
 **P4 is killed, on both lines** *(measured, provisional)*. A kill on the cloud box is taken as real (V5-41 item 2), so the fallback written beside the kill line follows: READY 3.6's numbered experiment on rows as bytes, and a card to the owner, since it could reopen V5-21. The card is not written yet. V5-41 item 4 lets slice 1a start only once P3 and P4 pass here.
 
+**The fallback ran** *(measured, provisional)*. [Rows held as bytes in Rust](p4-bytes/README.md) (READY 3.6): 784,649 records a second, which passes the rate line, with the fold on a second core; 0.81 ms a batch at the 99th percentile, which fails, since judging and fetching the versions alone take about 0.25 ms a batch. [The other ways out](p4-ways/README.md), keeping V5-21: 32 writes a batch passes the batch line narrowly (0.228 ms) and moves the rate not at all; `data` 5's split key index makes the lane about 10 % dearer, not cheaper; the fold on a worker thread halves the main thread's batch (0.72 to 0.82 ms) and caps the rate near 340,000. Finding each row by its key is 42 % of the lane's time, mostly because each key arrives as a new string. And the two lines disagree: the rate line allows 2 µs a record, the batch line about 1.17 µs at the 99th percentile, and the 0.3 ms was a guess slice 0 was to set from the quiet machine's floors.
+
 | The kill line, at 1,000,000 rows | Measured | The line |
 |---|---:|---:|
 | Records a second, flat out: the median of five 10 s runs | **310,602** (305,600 to 313,380) | under 500,000 kills |

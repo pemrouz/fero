@@ -1,0 +1,118 @@
+--- a/kernel/store.ts
++++ b/kernel/store.ts
+@@ -29,10 +29,61 @@
+ 
+ import type { RowKey } from '../contract/delta.ts'
+ 
++// ── THE SPLIT KEY INDEX (a prototype of data 5's first storage piece) ────────
++// One Map a source stops at 2^24 keys and grows by rebuilding its whole table
++// in one step. KeyTables keeps the keys in 64 small Maps, the key's hash
++// choosing one, so each rebuild is a 64th of the size and the cap is 64 times
++// higher. It has the part of Map's surface the store uses. Insertion order is
++// NOT kept across tables: the store iterates by slot instead (slot order is
++// insertion order, tombstones skipped).
++const TABLES = 64
++
++function tableOf(key: RowKey): number {
++  if (typeof key === 'number') return Math.imul(key | 0, 0x9e3779b1) >>> 26
++  let h = 0x811c9dc5 // FNV-1a over the UTF-16 units; the top 6 bits pick the table
++  for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 0x01000193)
++  return h >>> 26
++}
++
++export class KeyTables {
++  declare maps: Map<RowKey, number>[]
++  declare size: number
++
++  constructor() {
++    const maps: Map<RowKey, number>[] = []
++    for (let i = 0; i < TABLES; i++) maps.push(new Map())
++    this.maps = maps
++    this.size = 0
++  }
++
++  get(key: RowKey): number | undefined {
++    return this.maps[tableOf(key)].get(key)
++  }
++
++  has(key: RowKey): boolean {
++    return this.maps[tableOf(key)].has(key)
++  }
++
++  set(key: RowKey, slot: number): this {
++    const m = this.maps[tableOf(key)]
++    const n = m.size
++    m.set(key, slot)
++    this.size += m.size - n
++    return this
++  }
++
++  delete(key: RowKey): boolean {
++    const m = this.maps[tableOf(key)]
++    if (!m.delete(key)) return false
++    this.size--
++    return true
++  }
++}
++
+ export class Store<T> {
+   declare slots: (T | undefined)[]
+   declare slotKey: RowKey[]
+-  declare keySlot: Map<RowKey, number>
++  declare keySlot: KeyTables
+   declare nextKey: number // synthetic key counter (array-born rows)
+   declare holes: number
+   declare obj: Record<string, T> | null // adopted lane — null once promoted
+@@ -42,7 +93,7 @@
+   constructor() {
+     this.slots = []
+     this.slotKey = []
+-    this.keySlot = new Map()
++    this.keySlot = new KeyTables()
+     this.nextKey = 0
+     this.holes = 0
+     this.obj = null
+@@ -249,7 +300,7 @@
+       for (const k of this.okeysOf()) yield [k, this.obj[k]]
+       return
+     }
+-    for (const [k, s] of this.keySlot) yield [k, this.slots[s] as T]
++    for (let i = 0; i < this.slots.length; i++) if (this.liveAt(i)) yield [this.slotKey[i], this.slots[i] as T]
+   }
+ 
+   *keys(): IterableIterator<RowKey> {
+@@ -261,7 +312,7 @@
+       yield* this.okeysOf()
+       return
+     }
+-    yield* this.keySlot.keys()
++    for (let i = 0; i < this.slots.length; i++) if (this.liveAt(i)) yield this.slotKey[i]
+   }
+ 
+   // No-allocation full pass — the hot path for operator construction.
+@@ -277,7 +328,9 @@
+       for (let i = 0; i < okeys.length; i++) fn(okeys[i], obj[okeys[i]])
+       return
+     }
+-    for (const [k, s] of this.keySlot) fn(k, this.slots[s] as T)
++    const slots = this.slots
++    const slotKey = this.slotKey
++    for (let i = 0; i < slots.length; i++) if (this.liveAt(i)) fn(slotKey[i], slots[i] as T)
+   }
+ 
+   snapshot(): Map<RowKey, T> {
+@@ -291,7 +344,13 @@
+       for (let i = 0; i < okeys.length; i++) m.set(okeys[i], this.obj[okeys[i]])
+       return m
+     }
+-    for (const [k, s] of this.keySlot) m.set(k, this.slots[s] as T)
++    for (let i = 0; i < this.slots.length; i++) if (this.liveAt(i)) m.set(this.slotKey[i], this.slots[i] as T)
+     return m
+   }
++
++  // A slot is live iff its key still maps to it (the rule this file's head
++  // states). With no tombstones every slot is live, and no lookup is made.
++  private liveAt(i: number): boolean {
++    return this.holes === 0 || this.keySlot.get(this.slotKey[i]) === i
++  }
+ }

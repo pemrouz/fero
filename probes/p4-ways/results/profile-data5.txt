@@ -1,0 +1,66 @@
+the lane alone, store data5, 1,000,000 rows
+{"probe":"p4-ways","way":"lane","store":"data5","form":"Map","mode":"profile","rows":1000000,"batch":256,"node":"v22.23.5","loadS":2.01,"run":0,"seconds":10.032,"records":5701632,"recordsPerSecond":568357,"recordsPerWindowSecond":706602,"windowUs":[7590019858,7600051671],"heapMB":319,"rssMB":632.9}
+
+cpu.cpuprofile: 8673 samples, 8669 not idle, 10.0 s
+part                                                     samples  of not idle  of the window's own work
+find the row by its key                                     4134   47.7 %      58.5 %
+read, copy and store the row                                1413   16.3 %      20.0 %
+garbage collection                                          1257   14.5 %     
+data's other lane work (the loop, the batch, the commit)     890   10.3 %      12.6 %
+outside the window: making the records, the loop             347    4.0 %     
+other                                                        306    3.5 %       4.3 %
+data's record of the batch (a Map of changed rows)           298    3.4 %       4.2 %
+the version column                                            24    0.3 %       0.3 %
+
+the top lines (part | function file:line text)
+  4133   47.7 %  find the row by its key | slotOf kernel/store.ts:213 return this.keySlot.get(key)
+  1257   14.5 %  garbage collection | (garbage collector) :0 
+   649    7.5 %  data's other lane work (the loop, the batch, the commit) | applyHot seam/index.ts:359 src.write(k[0], k.length === 1 ? EMPTY_PATH : (k.slice(1) as
+   529    6.1 %  read, copy and store the row | leafAt kernel/node.ts:224 cur = cur[p]
+   424    4.9 %  read, copy and store the row | shallowCopy kernel/node.ts:200 return Array.isArray(v) ? v.slice() : { ...v }
+   371    4.3 %  read, copy and store the row | rowAt kernel/store.ts:217 return this.slots[slot] as T
+   291    3.4 %  other | (program) :0 
+   204    2.4 %  data's record of the batch (a Map of changed rows) | recordUpdate kernel/node.ts:668 this.pending.set(
+   163    1.9 %  outside the window: making the records, the loop | go p4-ways/prof.mjs:76 
+    59    0.7 %  read, copy and store the row | leafAt kernel/node.ts:222 for (const p of path) {
+    56    0.6 %  data's record of the batch (a Map of changed rows) | recordUpdate kernel/node.ts:666 const prior = this.pending.get(key)
+    51    0.6 %  outside the window: making the records, the loop | go p4-ways/prof.mjs:31 work.make()
+    51    0.6 %  data's other lane work (the loop, the batch, the commit) | written kernel/runtime.ts:133 this.dirty.push(source)
+    51    0.6 %  outside the window: making the records, the loop | make p4-ways/lane.mjs:76 : { type: 0, key: [k], value: { name: 'user', n: c & 0xfffff
+    39    0.4 %  data's other lane work (the loop, the batch, the commit) | countDeltas kernel/runtime.ts:400 
+    23    0.3 %  outside the window: making the records, the loop | go p4-ways/prof.mjs:72 
+    22    0.3 %  data's other lane work (the loop, the batch, the commit) | applyHot seam/index.ts:355 const k = r.key
+    22    0.3 %  the version column | write kernel/node.ts:494 if (st.vers !== null) st.vers[slot] = ver === undefined ? Na
+    19    0.2 %  data's other lane work (the loop, the batch, the commit) | applyHot seam/index.ts:356 if (r.type === HOT.update) {
+    18    0.2 %  data's other lane work (the loop, the batch, the commit) | write kernel/node.ts:450 write(key: RowKey, path: Path, value: unknown, at?: number, 
+    18    0.2 %  data's record of the batch (a Map of changed rows) | settle kernel/node.ts:716 rows = [...this.pending.values()]
+    13    0.1 %  data's other lane work (the loop, the batch, the commit) | applyHot seam/index.ts:357 if (k.length === 0)
+    13    0.1 %  data's other lane work (the loop, the batch, the commit) | applyHot seam/index.ts:358 throw new Error('data: lane() whole-source update (key []) —
+    10    0.1 %  data's other lane work (the loop, the batch, the commit) | countDeltas kernel/runtime.ts:401 
+     9    0.1 %  outside the window: making the records, the loop | go p4-ways/prof.mjs:75 
+
+isolate-0x975e000-26332-v8.log: 8718 ticks, the counted 10.0 s only, 8714 not idle
+by the state V8 was in: JS 84.3 %, GC 15.3 %, OTHER 0.3 %, IDLE 0.0 %, EXTERNAL 0.0 %
+ticks inside V8's own C++ code: 1016 (11.7 %)
+    6.1 %  Map tables growing (OrderedHashMap)
+    3.7 %  garbage collection: the young generation
+    0.6 %  garbage collection: the old generation and marking
+    0.4 %  allocation
+    0.0 %  dictionary property store and lookup (the adopted row table)
+    0.8 %  other C++
+the top C++ functions
+    4.9 %  v8::internal::OrderedHashMap::GetHash
+    2.6 %  v8::internal::Scavenger::ScavengePage
+    1.1 %  v8::internal::OrderedHashTable<v8::internal::OrderedHashMap, 2>::Rehash
+    0.7 %  v8::internal::ScavengerCollector::CollectGarbage
+    0.3 %  v8::internal::MarkCompactCollector::ProcessMarkingWorklist
+    0.3 %  v8::internal::MainAllocator::AllocateRawSlow
+    0.3 %  v8::internal::FreeList::TryFindNodeIn
+    0.2 %  non-virtual thunk to v8::internal::PointersUpdatingVisitor::VisitRootPointers
+    0.1 %  v8::internal::Scavenger::Process
+    0.1 %  v8::internal::Heap::OnMoveEvent
+    0.1 %  void heap::base::Worklist<v8::internal::Tagged<v8::internal::HeapObject>, 
+    0.1 %  v8::internal::SemiSpace::Swap
+    0.1 %  v8::internal::
+    0.1 %  v8::internal::libc_memcpy
+    0.1 %  v8::internal::Runtime_MapGrow

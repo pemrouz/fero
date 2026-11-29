@@ -1,0 +1,16 @@
+10,000 rows
+  records a second: 1,354,057 (median of 5; the runs: 1,296,402, 1,300,076, 1,354,057, 1,368,721, 1,477,967)
+  main-thread time per batch, p99: 0.4845 ms over 35,157 batches (the runs alone: 0.4782, 0.5105, 0.4800 ms)
+  paced at: 50,003, 50,004, 50,003 writes a second
+  pauses inside a batch: 0, 0, 0; between batches: 225, 223, 227; the longest inside: 0, 0, 0 ms
+  batches at or over each run's p99 with a pause inside: 0 of 119, 0 of 119, 0 of 119
+1,000,000 rows
+  records a second: 784,649 (median of 5; the runs: 749,695, 754,358, 784,649, 786,318, 843,378)
+  main-thread time per batch, p99: 0.8100 ms over 35,157 batches (the runs alone: 0.7052, 0.9773, 0.5441 ms)
+  paced at: 50,003, 50,004, 50,004 writes a second
+  pauses inside a batch: 0, 0, 0; between batches: 83, 73, 81; the longest inside: 0, 0, 0 ms
+  batches at or over each run's p99 with a pause inside: 0 of 119, 0 of 119, 0 of 119
+
+at 1,000,000 rows: 784,649 records a second against the line of 500,000: over the line (passes)
+at 1,000,000 rows: p99 0.8100 ms a batch against the line of 0.3 ms: OVER the line (fails)
+this form: does not pass P4's two lines (provisional timing, cloud box, V5-41)

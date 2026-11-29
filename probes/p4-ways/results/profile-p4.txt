@@ -1,0 +1,70 @@
+P4's whole path (probes/p4/p4.mjs's code, batches of 256), 1,000,000 rows
+{"probe":"p4-ways","way":"batch","mode":"profile","rows":1000000,"batch":256,"node":"v22.23.5","loadS":1.3,"run":0,"seconds":10.002,"records":2883195,"recordsPerSecond":288253,"recordsPerWindowSecond":370949,"windowUs":[7619735986,7629738327],"refused":476,"heapMB":481.4,"rssMB":850.3}
+
+cpu.cpuprofile: 8556 samples, 8552 not idle, 10.0 s
+part                                                     samples  of not idle  of the window's own work
+P4: the judge (its maps and the encoder)                    2415   28.2 %      36.9 %
+garbage collection                                          1660   19.4 %     
+find the row by its key                                     1386   16.2 %      21.2 %
+read, copy and store the row                                 910   10.6 %      13.9 %
+P4: the decoder                                              650    7.6 %       9.9 %
+data's other lane work (the loop, the batch, the commit)     512    6.0 %       7.8 %
+P4: the map of versions beside data                          426    5.0 %       6.5 %
+outside the window: making the records, the loop             345    4.0 %     
+data's record of the batch (a Map of changed rows)           186    2.2 %       2.8 %
+P4: the two crossings                                         47    0.5 %       0.7 %
+other                                                         15    0.2 %       0.2 %
+
+the top lines (part | function file:line text)
+  1660   19.4 %  garbage collection | (garbage collector) :0 
+  1366   16.0 %  find the row by its key | write kernel/node.ts:447 if (typeof key !== 'string' || !Object.hasOwn(st.obj, key)) 
+  1232   14.4 %  P4: the judge (its maps and the encoder) | judge p4/p4.mjs:380 if (cur === undefined) cur = ver.get(key)
+   493    5.8 %  P4: the judge (its maps and the encoder) | judge p4/p4.mjs:379 let cur = ov.get(key)
+   426    5.0 %  P4: the map of versions beside data | fold p4/p4.mjs:440 this.versions.set(row, seq)
+   399    4.7 %  data's other lane work (the loop, the batch, the commit) | applyHot seam/index.ts:348 src.write(k[0], k.length === 1 ? EMPTY_PATH : (k.slice(1) as
+   372    4.3 %  read, copy and store the row | leafAt kernel/node.ts:224 cur = cur[p]
+   360    4.2 %  read, copy and store the row | shallowCopy kernel/node.ts:200 return Array.isArray(v) ? v.slice() : { ...v }
+   148    1.7 %  P4: the judge (its maps and the encoder) | judge p4/p4.mjs:388 ov.set(key, seq)
+   117    1.4 %  P4: the decoder | value p4/p4.mjs:296 o[k] = this.value()
+   111    1.3 %  data's record of the batch (a Map of changed rows) | recordUpdate kernel/node.ts:624 this.pending.set(
+    90    1.1 %  outside the window: making the records, the loop | go p4-ways/prof.mjs:503 
+    90    1.1 %  P4: the decoder | value p4/p4.mjs:302 const a = []
+    86    1.0 %  read, copy and store the row | write kernel/node.ts:465 else (st.obj as Record<string, T>)[key as string] = next
+    59    0.7 %  P4: the judge (its maps and the encoder) | record p4/p4.mjs:174 if (type !== 2) this.value(value)
+    49    0.6 %  data's record of the batch (a Map of changed rows) | recordUpdate kernel/node.ts:622 const prior = this.pending.get(key)
+    46    0.5 %  P4: the judge (its maps and the encoder) | value p4/p4.mjs:141 this.value(v[ks[i]])
+    46    0.5 %  outside the window: making the records, the loop | make p4-ways/batch.mjs:503 
+    45    0.5 %  P4: the two crossings | cycle p4/p4.mjs:461 this.addon.handIn(this.out.u8, this.out.p, passed)
+    44    0.5 %  outside the window: making the records, the loop | make p4-ways/batch.mjs:504 
+    42    0.5 %  P4: the decoder | ascii p4/p4.mjs:200 case 7: return String.fromCharCode(u[p], u[p + 1], u[p + 2],
+    31    0.4 %  P4: the judge (its maps and the encoder) | value p4/p4.mjs:94 value(v) {
+    30    0.4 %  P4: the decoder | str p4/p4.mjs:250 for (let i = 0; i < n; i++) or |= u[p + i]
+    30    0.4 %  P4: the judge (its maps and the encoder) | value p4/p4.mjs:125 for (let i = 0; i < v.length; i++) this.value(v[i])
+    27    0.3 %  outside the window: making the records, the loop | go p4-ways/prof.mjs:28 const t0 = performance.now()
+
+isolate-0x2b237000-26413-v8.log: 8693 ticks, the counted 10.0 s only, 8690 not idle
+by the state V8 was in: JS 79.7 %, GC 19.8 %, OTHER 0.4 %, EXTERNAL 0.1 %, IDLE 0.0 %
+ticks inside V8's own C++ code: 1818 (20.9 %)
+    9.8 %  V8's string table (making a new key string the one copy V8 keeps, to look up an object's property)
+    5.1 %  garbage collection: the young generation
+    3.5 %  Map tables growing (OrderedHashMap)
+    1.5 %  garbage collection: the old generation and marking
+    0.2 %  allocation
+    0.1 %  garbage collection: the write barrier and remembered sets
+    0.9 %  other C++
+the top C++ functions
+    9.8 %  v8::internal::StringTable::TryStringToIndexOrLookupExisting
+    3.0 %  v8::internal::Scavenger::ScavengePage
+    1.9 %  v8::internal::OrderedHashTable<v8::internal::OrderedHashMap, 2>::Rehash
+    1.6 %  v8::internal::OrderedHashMap::GetHash
+    1.5 %  v8::internal::ScavengerCollector::CollectGarbage
+    1.2 %  v8::internal::MarkCompactCollector::ProcessMarkingWorklist
+    0.3 %  v8::internal::Scavenger::Process
+    0.2 %  v8::internal::MainAllocator::AllocateRawSlow
+    0.2 %  void heap::base::Worklist<v8::internal::Tagged<v8::internal::HeapObject>, 
+    0.2 %  non-virtual thunk to v8::internal::PointersUpdatingVisitor::VisitRootPointers
+    0.1 %  v8::internal::PagedSpaceBase::RemovePage
+    0.1 %  v8::internal::Heap::OnMoveEvent
+    0.1 %  v8::internal::SlotSet::CheckPossiblyEmptyBuckets
+    0.1 %  v8impl::
+    0.1 %  v8::internal::

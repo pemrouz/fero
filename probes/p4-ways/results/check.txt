@@ -1,0 +1,15 @@
+data with the split key index, data's own tests: tests 332
+data with the split key index, data's own tests: pass 332
+data with the split key index, data's own tests: fail 0
+{"steps":400000,"deletes":160413,"compactions":267,"differ":0,"sizes":[362,341]}
+ok split-check: 400000 steps, 160413 removes, 267 compactions; the split store reads and iterates as data 4's does
+{"probe":"p4-ways","way":"worker","hand":"ring","mode":"check","rows":10000,"batch":256,"node":"v22.23.5","loadS":0.17,"plant":null,"batches":2000,"writes":512000,"passed":495385,"refused":16615,"modelPassed":495385,"modelRefused":16615,"staleGuardsMade":10240,"rowsDiffer":0,"versionsDiffer":0,"mainVersionsDiffer":0,"workerRecords":495385,"addon":{"recordsIn":495385,"batches":2000,"waiting":0},"ok":true}
+ok p4-ways worker check: 10000 rows, 512000 writes, 495385 folded on the worker, 16615 refused; rows and versions equal the model
+{"probe":"p4-ways","way":"worker","hand":"ring","mode":"check","rows":1000000,"batch":256,"node":"v22.23.5","loadS":1.61,"plant":null,"batches":1000,"writes":256000,"passed":250844,"refused":5156,"modelPassed":250844,"modelRefused":5156,"staleGuardsMade":5120,"rowsDiffer":0,"versionsDiffer":0,"mainVersionsDiffer":0,"workerRecords":250844,"addon":{"recordsIn":250844,"batches":1000,"waiting":0},"ok":true}
+ok p4-ways worker check: 1000000 rows, 256000 writes, 250844 folded on the worker, 5156 refused; rows and versions equal the model
+{"probe":"p4-ways","way":"worker","hand":"post","mode":"check","rows":10000,"batch":256,"node":"v22.23.5","loadS":0.15,"plant":null,"batches":2000,"writes":512000,"passed":495385,"refused":16615,"modelPassed":495385,"modelRefused":16615,"staleGuardsMade":10240,"rowsDiffer":0,"versionsDiffer":0,"mainVersionsDiffer":0,"workerRecords":495385,"addon":{"recordsIn":495385,"batches":2000,"waiting":0},"ok":true}
+ok p4-ways worker check: 10000 rows, 512000 writes, 495385 folded on the worker, 16615 refused; rows and versions equal the model
+{"probe":"p4-ways","way":"worker","hand":"ring","mode":"check","rows":10000,"batch":256,"node":"v22.23.5","loadS":0.17,"plant":"drop","batches":2000,"writes":512000,"passed":495385,"refused":16615,"modelPassed":495385,"modelRefused":16615,"staleGuardsMade":10240,"rowsDiffer":40,"versionsDiffer":0,"mainVersionsDiffer":0,"workerRecords":495385,"addon":{"recordsIn":495385,"batches":2000,"waiting":0},"ok":false}
+FAILED p4-ways worker check at 10000 rows (planted: drop)
+{"probe":"p4-ways","way":"worker","hand":"ring","mode":"check","rows":10000,"batch":256,"node":"v22.23.5","loadS":0.17,"plant":"version","batches":2000,"writes":512000,"passed":12398,"refused":499602,"modelPassed":17574,"modelRefused":494426,"staleGuardsMade":10240,"rowsDiffer":6457,"versionsDiffer":9990,"mainVersionsDiffer":10000,"workerRecords":12398,"addon":{"recordsIn":12398,"batches":1492,"waiting":0},"ok":false}
+FAILED p4-ways worker check at 10000 rows (planted: version)
