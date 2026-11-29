@@ -1,0 +1,8 @@
+{"probe":"p4-ids","form":"p4","mode":"live","rows":10000,"node":"v22.23.5","loadS":0.13,"beforeHeapMB":53.7,"liveHeapMB":13.6,"externalMB":17.1,"rssMB":205.3}
+{"probe":"p4-ids","form":"p4","mode":"live","rows":1000000,"node":"v22.23.5","loadS":1.71,"beforeHeapMB":384.3,"liveHeapMB":266.3,"externalMB":25.1,"rssMB":484.5}
+{"probe":"p4-ids","form":"a","mode":"live","rows":10000,"node":"v22.23.5","loadS":0.12,"beforeHeapMB":45.8,"liveHeapMB":13.6,"externalMB":17.2,"rssMB":197.1}
+{"probe":"p4-ids","form":"a","mode":"live","rows":1000000,"node":"v22.23.5","loadS":2.02,"beforeHeapMB":303.6,"liveHeapMB":278.3,"externalMB":29.1,"rssMB":527.4}
+{"probe":"p4-ids","form":"b","mode":"live","rows":10000,"node":"v22.23.5","loadS":0.14,"beforeHeapMB":54.5,"liveHeapMB":13.3,"externalMB":17.2,"rssMB":203.8}
+{"probe":"p4-ids","form":"b","mode":"live","rows":1000000,"node":"v22.23.5","loadS":0.69,"beforeHeapMB":391.5,"liveHeapMB":246.8,"externalMB":29.1,"rssMB":496.8}
+{"probe":"p4-ids","form":"b-map","mode":"live","rows":10000,"node":"v22.23.5","loadS":0.12,"beforeHeapMB":32.8,"liveHeapMB":13.9,"externalMB":17.2,"rssMB":205.1}
+{"probe":"p4-ids","form":"b-map","mode":"live","rows":1000000,"node":"v22.23.5","loadS":1.34,"beforeHeapMB":412.1,"liveHeapMB":278.2,"externalMB":29.1,"rssMB":539.4}
