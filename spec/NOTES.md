@@ -56,6 +56,16 @@ B. **From V5-39.** A leader counts only the machines it can see. So in a foundin
 
 C. **Moved to the builder by V5-40.** A group record written before the other machines are listed names the founder's machine, which stays the preferred member of that group (probe fd-spread). Where leaders land is judged by a test, not by taste: slice 3's move policy must spread the preferred members once the machines are listed, with fd-spread as the check.
 
+D. **Projects per machine** (by slice 2). How many projects must one machine host? With tens, one process each and nothing changes. With hundreds, L0's per-process rules change later (`journal.1`, `links.1`, `links.2`). Slice 1 builds the journal and recorder as objects, not one per process, so either answer stays open.
+
+E. **How app methods are written** (by slice 4). A short synchronous step at the path's leader, whose writes commit as one entry and replay exactly; or today's awaited handler, where each write is its own commit (`methods.10`). It shapes every app on fero, and touches V5-16 item 3. Input: how many of the 22 patterns and the examples await a remote read or an outside answer inside a handler.
+
+F. **Access tokens** (by slice 7). A token-signing key apart from the door secret, and revocations that act within seconds. It supersedes part of V5-18 item 13.
+
+G. **A cut of a whole project** (before forks). A hybrid clock, which extends V5-4's consequence and needs its own model; cuts per group only; or a cut inside a quiet gap wider than the clock bound.
+
+H. **The licence** (before the first public release). The repo root has no licence file; the crates say Apache-2.0; v4 is MIT.
+
 **Slices**
 
 1. The Raft port's rules for snapshots, learners, leader transfer, the read index and membership changes are counted in slice 1 with the port, but are first used in slice 2, and BUILD 3.4 lists snapshots and learners as left out of slice 1. If a slice means first use, 32 records move from slice 1 to slice 2 (225 and 164). The budget card names this. Also, `judged-writes.1` names six conditions and slice 1 builds one conditional op (BUILD 3.4); which one is not picked.
@@ -122,3 +132,16 @@ C. **Moved to the builder by V5-40.** A group record written before the other ma
 
 38. `growth.2` to `growth.4`, `clean-stop.4` and `clean-stop.5` keep a null decision. They are E-59's own rules; V5-20's items 22 and 23 and its consequences name only the leaver that stays, the exit and growth's first rule.
 39. `ws-listener.1` to `ws-listener.3` and `links.6` name V5-24 item 2, the accepted plan, as their why: the plan is where the listener and the trusted-network stand-in are set.
+
+**The path to the agent platform**
+
+40. A review on 2026-11-29 checked each need of the planned agent platform (forks, replay of app code, the edge to outside services, tapes, agents with roles and budgets, many projects per machine) against the six layers. No need forces L0 or L1 to work differently: the platform sits on L4 and L5 as libraries, tools and one edge process. The real point of no return is the first public release; before it, a byte change costs a card, not a rebuild. What it adds, by when:
+    - **Slice 1.** Growth rules for the bytes clients read: a reader skips bytes after a record's change by its length; every record kind, system body code, change type and value tag is marked "may skip" or "must understand", and an old client that meets a must-understand item stops and subscribes again, never skips it; a value tag past the base set carries its own length. Today SHAPES only fails closed, and a DELTA sends the log's own bytes (`subscribe.32`), so a server cannot strip a new field for an old client. Also: a writer time on DELTA, which the API promises for each entry and DELTA does not carry.
+    - **Slice 1, gaps in its own spec.** Kind-4 system records live in every group's log, not only the home log (`fold-version.1`, `meta-catalog.5`); `judged-writes.1`'s lock and expired conditions have no guard codes; the lock token (`fence-tokens.2`) and the once name (`caller-keys.10`) join the fields that may stay open past slice 1; SHAPES questions 7, 17, 21 and 26 close after slice 3's line or never; `cluster-credentials.1` puts a nonce in HELLO where SHAPES 7.3 puts it in DOOR.
+    - **Slice 1, bars no slice names:** TEST-02, -03, -04, -05, -07, -08, -09, OPS-08, OPS-11, OPS-14, SC-11, SC-13, DEP-01. Placing them may pass the budgets of L4, L5, slice 4 and slice 6, which would be one card.
+    - **Slice 2.** A code identity that hashes the whole bundle (the app's modules, the lockfile, Node's major version, `data`'s build), not the text alone; a snapshot kept at the start of the history window, with a row digest (`past-reader.1` starts from one); history split into a hard part and a soft part (replay, forks, the recorder), the soft part dropped first when the disk is low, with an alarm.
+    - **Slice 3.** The restore mark (item 29).
+    - **Slice 4.** A method's time, ids and randomness come from the world, and its ids from the recorded input; a time budget per handler; each simulated server loads its own copy of the handlers (TEST-09); bind rules, with a fork world that refuses live; browser session renewals priced.
+    - **Slices 6 and 7.** A call that keeps failing is parked, with an alarm; the edge runs as its own process, the only holder of outside keys, with one tenant's code per process kept off the network by the operating system, since judging stays in the app's own process (V5-6, V5-20); a revoke stops running handlers.
+    - **To model or probe before relying on it:** a format raise with a copy down (slice 2); the once-names model owed since V5-30 (moved to slice 3's model track); replay of one method call from the recorder (slice 1).
+    - The platform's headline, "try each change in a fork and replay last week", waits for forks and the tier, after slice 8.
