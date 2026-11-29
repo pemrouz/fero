@@ -1,0 +1,52 @@
+A: A-R: rows as data's objects, by id; Rust judges
+  10,000 rows
+    records a second: 1,653,319 (median of 5; the runs: 1,441,620, 1,547,395, 1,653,319, 1,655,353, 1,787,793)
+    main-thread time per batch, p99: 0.4955 ms over 35,039 batches (the runs alone: 0.5629, 0.4798, 0.4444 ms)
+    paced at: 50,004, 50,004, 50,004 writes a second; windows holding two steps: 9, 27, 4
+    pauses inside a batch: 1, 0, 0; between batches: 160, 161, 161; the longest inside: 2.294, 0, 0 ms
+    batches at or over each run's p99 with a pause inside: 1 of 118, 0 of 118, 0 of 119
+  1,000,000 rows
+    records a second: 581,029 (median of 5; the runs: 544,125, 561,407, 581,029, 609,902, 616,302)
+    main-thread time per batch, p99: 0.7695 ms over 34,904 batches (the runs alone: 0.8775, 0.6717, 0.7680 ms)
+    paced at: 50,004, 50,004, 50,004 writes a second; windows holding two steps: 96, 49, 66
+    pauses inside a batch: 0, 0, 0; between batches: 151, 151, 151; the longest inside: 0, 0, 0 ms
+    batches at or over each run's p99 with a pause inside: 0 of 118, 0 of 118, 0 of 118
+  at 1,000,000 rows: 581,029 records a second against the line of 500,000: over the line (passes)
+  at 1,000,000 rows: p99 0.7695 ms a batch against the line of 0.3 ms: OVER the line (fails)
+
+B: B-R: rows as bytes in Rust; Rust judges and applies
+  10,000 rows
+    records a second: 2,298,716 (median of 5; the runs: 2,144,998, 2,221,463, 2,298,716, 2,391,290, 2,546,129)
+    main-thread time per batch, p99: 0.1600 ms over 35,130 batches (the runs alone: 0.1878, 0.1401, 0.1471 ms)
+    paced at: 50,004, 50,004, 50,004 writes a second; windows holding two steps: 2, 8, 14
+    pauses inside a batch: 0, 0, 0; between batches: 178, 178, 178; the longest inside: 0, 0, 0 ms
+    batches at or over each run's p99 with a pause inside: 0 of 119, 0 of 119, 0 of 119
+  1,000,000 rows
+    records a second: 896,088 (median of 5; the runs: 830,710, 873,230, 896,088, 908,654, 918,607)
+    main-thread time per batch, p99: 0.1560 ms over 35,113 batches (the runs alone: 0.1884, 0.1408, 0.1426 ms)
+    paced at: 50,004, 50,004, 50,004 writes a second; windows holding two steps: 10, 10, 14
+    pauses inside a batch: 0, 0, 0; between batches: 45, 45, 45; the longest inside: 0, 0, 0 ms
+    batches at or over each run's p99 with a pause inside: 0 of 119, 0 of 119, 0 of 118
+  at 1,000,000 rows: 896,088 records a second against the line of 500,000: over the line (passes)
+  at 1,000,000 rows: p99 0.1560 ms a batch against the line of 0.3 ms: under the line (passes)
+
+B-mix: B-R with 10 % method calls judged in JavaScript
+  10,000 rows
+    records a second: 1,853,618 (median of 5; the runs: 1,615,460, 1,650,713, 1,853,618, 1,855,787, 1,895,498)
+    main-thread time per batch, p99: 0.2635 ms over 35,133 batches (the runs alone: 0.2787, 0.2711, 0.2290 ms)
+    paced at: 50,004, 50,004, 50,004 writes a second; windows holding two steps: 26, 26, 8
+    pauses inside a batch: 0, 0, 0; between batches: 224, 224, 224; the longest inside: 0, 0, 0 ms
+    batches at or over each run's p99 with a pause inside: 0 of 119, 0 of 119, 0 of 119
+  1,000,000 rows
+    records a second: 792,229 (median of 5; the runs: 770,930, 782,598, 792,229, 825,510, 851,324)
+    main-thread time per batch, p99: 0.2445 ms over 35,142 batches (the runs alone: 0.2506, 0.2539, 0.2269 ms)
+    paced at: 50,004, 50,004, 50,004 writes a second; windows holding two steps: 11, 5, 5
+    pauses inside a batch: 0, 0, 0; between batches: 59, 59, 59; the longest inside: 0, 0, 0 ms
+    batches at or over each run's p99 with a pause inside: 0 of 119, 0 of 119, 0 of 119
+  at 1,000,000 rows: 792,229 records a second against the line of 500,000: over the line (passes)
+  at 1,000,000 rows: p99 0.2445 ms a batch against the line of 0.3 ms: under the line (passes)
+
+A: does not pass P4's two lines (rate passes, batch fails)
+B: passes P4's two lines (rate passes, batch passes)
+B-mix: passes P4's two lines (rate passes, batch passes)
+(provisional timing, cloud box, V5-41)

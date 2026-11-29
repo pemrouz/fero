@@ -1,0 +1,53 @@
+[package]
+name = "p4-rust-judge-addon"
+version = "0.0.0"
+description = "Probe P4-rust-judge: the version guard judged in Rust when a write arrives, with rows as data's objects (A-R) or as bytes in Rust (B-R), as a real Node addon (N-API by hand). No outside crates."
+license = "Apache-2.0"
+edition = "2021"
+rust-version = "1.97"
+publish = false
+
+# Not a member of the repo's workspace: the probe's addon is not a kernel crate.
+[workspace]
+
+[lib]
+name = "p4_rust_judge_addon"
+crate-type = ["cdylib"]
+doctest = false
+
+[dependencies]
+
+# The workspace list, with one change: `unsafe_code` is "deny" here, not
+# "forbid". This is a boundary crate. Each place that needs `unsafe` allows it
+# by name and says why.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+unused_imports = "deny"
+unused_variables = "deny"
+unused_mut = "deny"
+dead_code = "warn"
+unreachable_patterns = "deny"
+non_ascii_idents = "deny"
+trivial_numeric_casts = "deny"
+unused_qualifications = "deny"
+elided_lifetimes_in_paths = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+float_arithmetic = "deny"
+cast_possible_truncation = "deny"
+cast_sign_loss = "deny"
+cast_possible_wrap = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+undocumented_unsafe_blocks = "deny"
+
+[profile.release]
+opt-level = 3
+debug = false
+overflow-checks = true
