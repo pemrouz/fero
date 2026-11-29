@@ -209,3 +209,33 @@ One, two and three machines, a machine that comes later, and a group that shrink
 REJECTED: limiting the rule to a new group of a growing resource (it would leave a group that shrinks below copies on a big resource unchecked by this rule) *(reasoned)*.
 
 Consequences: a leader counts only the machines it can see. So in a founding race on three machines, the home group can open and take a write with one copy before the other two have taken up the id (founding's second reader, on fd-small's world) *(checked)*. Under the old reading this could not happen. A machine that holds the id and is down, and that no placement names yet, is not counted either. Both are on [NOTES](../spec/NOTES.md) for the owner. A leader knows other groups' placements through the home records' members, which the model reads directly *(reasoned)*.
+
+## V5-40 — The owner decides five kinds of thing; the builder settles the rest by tests set in advance, and raises what needs the owner on its own (2026-11-29; asked by the owner after card 0002)
+
+Context: slice 0 sent the owner 16 questions in 3 days: the probe sheet's seven and card 0002's nine *(counted)*. BUILD 1.4 guessed one to three cards a slice, and says more than three means the gates are set wrong. The owner took the recommended option on all nine of card 0002's questions. Four probe kill lines were read after their results, each time toward a pass (V5-28, V5-30, V5-31, V5-32). The owner said most of these questions did not need them, and asked that decisions be settled by objective tests, with the builder raising, unasked, what does need them.
+
+Decision:
+1. The owner decides five kinds of thing:
+   - promises: a bar or a requirement added, dropped or restated, and a rule budget passed beyond its headroom;
+   - money: anything that costs money, such as machines and services;
+   - anything public or hard to undo: a release, a package, the licence, the site;
+   - taste: names and words users read, and the shape of the public calls;
+   - direction: what is built next, the order of the slices, whether a line of work starts or stops, and a slice's end.
+2. Everything else the builder decides, and logs as one line in STATUS: what, which ids, one sentence of why. The owner can pull any line up, and it then becomes a card.
+3. A decision is settled by a test fixed before the result:
+   - a probe's kill line, and how it is read (which percentile, which count, which runs), is written in the probe sheet before the probe runs, and a script judges the run;
+   - a tripped kill line takes the fallback written beside it; only a line with no fallback reaches the owner;
+   - a result in a grey zone goes to a second, independent check, not to the owner;
+   - a model's finding is taken when a planted mistake shows it is needed;
+   - a budget change inside its headroom is a logged line.
+4. The builder comes to the owner:
+   - a weekly note: what moved, what was decided and why, what is next, and what waits on the owner;
+   - an interrupt only for the five kinds, or for something only the owner can do (a machine, access, a laptop), saying why it is the owner's, by when, and what happens if it waits;
+   - a card, still one at a time, argues the option it does not recommend as hard as the one it does.
+5. BUILD 1.3's nine gates are read through this:
+   - still cards: gate 1 beyond the headroom; gate 2; gate 3 for anything a user sees; gate 5; gate 6 where no fallback is written; gate 8 when a promise moves to a later slice; gate 9;
+   - now logged lines: gate 3 for a shape no user reads, before the first public release; gate 4, judged by its own test (fewer rules, no pin worse, the models run again); gate 6 where a fallback is written; gate 7, which makes the builder re-plan and say so in the weekly note; gate 8 when evidence gets weaker.
+
+REJECTED: keeping the gates as they were (16 questions in 3 days, most settled by the recommendation); the builder deciding everything (promises, money and what is public stay the owner's); a default taken on silence for the five kinds (BUILD 1.4 stands: silence is never a yes).
+
+Consequences: of card 0002's nine questions, two would have reached the owner under this rule: question 6 (slice 3 past its budget) and question 9 (how many copies a write may rest on, a promise) *(reasoned)*. Of the open questions in [NOTES](../spec/NOTES.md), B (a write on one copy in a founding race) stays the owner's, and C (where leaders land after one) moves to the builder, judged at slice 3 by the probe fd-spread. This amends BUILD 1.3 and 1.4 on the design branch without editing them, as V5-32 did for BUILD 2.6. The weekly note starts with the coming week.

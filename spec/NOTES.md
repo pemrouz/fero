@@ -54,7 +54,7 @@ A. **Answered: V5-26.** The MUSTs the first build does not reach are restated as
 
 B. **From V5-39.** A leader counts only the machines it can see. So in a founding race on three machines, the home group can open and take a write with one copy before the other two have taken up the id *(checked: founding, on `fd-small`'s world)*. A machine that holds the id and is down, and that no placement names yet, is not counted either. Should a resource founded for several machines wait for them, and how would a leader know?
 
-C. **From V5-38.** A group record written before the other machines are listed names the founder's machine, which stays the preferred member of that group (probe `fd-spread`). Is spreading the leaders after a founding race the move policy's job, and by which rule?
+C. **Moved to the builder by V5-40.** A group record written before the other machines are listed names the founder's machine, which stays the preferred member of that group (probe fd-spread). Where leaders land is judged by a test, not by taste: slice 3's move policy must spread the preferred members once the machines are listed, with fd-spread as the check.
 
 **Slices**
 
