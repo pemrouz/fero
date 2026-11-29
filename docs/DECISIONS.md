@@ -239,3 +239,18 @@ Decision:
 REJECTED: keeping the gates as they were (16 questions in 3 days, most settled by the recommendation); the builder deciding everything (promises, money and what is public stay the owner's); a default taken on silence for the five kinds (BUILD 1.4 stands: silence is never a yes).
 
 Consequences: of card 0002's nine questions, two would have reached the owner under this rule: question 6 (slice 3 past its budget) and question 9 (how many copies a write may rest on, a promise) *(reasoned)*. Of the open questions in [NOTES](../spec/NOTES.md), B (a write on one copy in a founding race) stays the owner's, and C (where leaders land after one) moves to the builder, judged at slice 3 by the probe fd-spread. This amends BUILD 1.3 and 1.4 on the design branch without editing them, as V5-32 did for BUILD 2.6. The weekly note starts with the coming week.
+
+## V5-41 — Slice 0 goes on without the laptop or the quiet machine: P3 and P4 are timed here, provisionally, and slice 1's simulated half may start (2026-11-29; asked by the owner)
+
+Context: P3, P4 and P7, the quiet machine's floors, its timed lane and the rivals' numbers waited on the owner's laptop (V5-24 item 3) and on a machine not yet bought. The owner asked the builder to find a way on without them. P2 and P6 already ran on the cloud box, with their timing marked provisional (V5-31, V5-32).
+
+Decision:
+1. P3 and P4 run now on the cloud box (4 cores, 15 GB of memory). How each is read is written in the [probe sheet](../probes/README.md) before it runs, and a script judges the run. Timed runs take the box alone, one at a time. This replaces V5-24 item 3 for P3 and P4.
+2. A provisional result counts so: a kill is taken as real, and the fallback written beside it follows, since the cloud box is slower and noisier than the quiet machine *(reasoned)*; a pass lets the work go on and is timed again on the quiet machine when it exists, and a fail there reopens the probe.
+3. P7, the floors, the timed lane and the rivals' numbers wait for the quiet machine, and must be done before slice 1b, the real half of slice 1. Until then every timed bar is "not judged" on the map.
+4. Slice 0 stays open until then. Slice 1a, the simulated half, may start once P3 and P4 pass here: P7's kill line restates a bar (PERF-08) and changes nothing slice 1a builds *(read: BUILD 3.3)*.
+5. `data` 5 starts now, on its own branch of the `data` repo: first slice 1's pieces (the version argument on a write and on the lane, `data-lane.1` and `data-lane.2`), then D1 and D2. `data`'s main branch, and fero v4 which follows it, are untouched until v4 is pinned to a `data` 4 commit (BUILD 3.7).
+
+REJECTED: waiting for the hardware (slice 0 would stand still); timing everything here, P7 included (a cloud disk's flush says little about real, separate disks *(reasoned)*); starting slice 1a before P3 and P4 (a P3 kill splits the kernel crate, and a P4 kill could reopen V5-21).
+
+Consequences: the probe sheet holds P3's and P4's readings before they run. The laptop is no longer needed for slice 0. The quiet machine is still needed, before slice 1b.

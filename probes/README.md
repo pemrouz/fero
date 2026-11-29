@@ -4,7 +4,7 @@ Slice 0 builds no product rule. It runs seven probes. Each probe has a **kill li
 
 Each claim is marked: *(measured)* a run here gave the number, *(counted)* counted from files, *(checked)* compared or proven by a tool, *(reasoned)* argued and not run.
 
-**State on 2026-11-25:** four probes ran, all in the cloud, and all four passed: P1 (V5-28, V5-29), P2 (V5-31), P5 (V5-30) and P6 (V5-32). Every question the four left is answered. Three probes have not run; they wait for the owner's laptop, because they need real timing.
+**State on 2026-11-29:** four probes ran, all in the cloud, and all four passed: P1 (V5-28, V5-29), P2 (V5-31), P5 (V5-30) and P6 (V5-32). Every question the four left is answered. P3 and P4 now run on the cloud box, provisionally, by readings fixed before the run (V5-41). P7 waits for the quiet machine and must run before slice 1b.
 
 ## The seven probes
 
@@ -12,11 +12,11 @@ Each claim is marked: *(measured)* a run here gave the number, *(counted)* count
 |---|---|---|---|---|
 | **P1** The Rust Raft | Can etcd's Raft be ported to Rust and proven equal to etcd's Go code? | Not 41 of 41 test files plus 4,000 random scripts, byte for byte, within 10 working days. The mutant score must not fall below the TypeScript port's (about 74 % and about 89 %) | 41 of 41 files and 4,000 of 4,000 scripts, 48 minutes after the start *(measured)*. Mutant score about 73 % and about 87 % *(estimated from a sample)* | **Passed** on the files, the scripts and the clock. The mutant score is 1 to 3 points under, inside the error; the owner ruled it a pass (V5-28). See P1 |
 | **P2** The kernel in the simulator | Is a Rust simulator fast enough, and do its native and WASM builds give the same bytes? | 200 full-stack seeds take over 1 s, or a fresh world over 5 ms. Or the two builds differ on any of 1,000 seeds | 200 seeds in 287 ms. A fresh world in 0.21 ms at the 99th percentile. 0 of 1,000 seeds differ, and 0 of 1,000 fresh ones *(measured, provisional; the byte check is checked)* | **Passed** on all three lines, on provisional timing. The owner read the 5 ms bar as p99 of warm worlds (V5-31); about 1 warm world in 10,000 and the first world of a new process take longer, and are recorded. See P2 |
-| **P3** The time to change | How long from a one-line edit of a Raft rule to 200 seeds run again? | Over 30 s, projected to a kernel of about 10,000 lines | none yet | **Not run yet.** Waits for the owner's laptop: it needs real timing |
-| **P4** Judge, cross and fold on one thread | Can one thread judge a write in JavaScript, hand it to Rust, and fold the committed records, fast enough? | Under 500,000 records a second at a million rows. Or over 0.3 ms on the main thread per batch at the 99th percentile | none yet | **Not run yet.** Waits for the owner's laptop |
+| **P3** The time to change | How long from a one-line edit of a Raft rule to 200 seeds run again? | Over 30 s, projected to a kernel of about 10,000 lines | none yet | **Not run yet.** Runs on the cloud box, provisionally, by the reading fixed below (V5-41) |
+| **P4** Judge, cross and fold on one thread | Can one thread judge a write in JavaScript, hand it to Rust, and fold the committed records, fast enough? | Under 500,000 records a second at a million rows. Or over 0.3 ms on the main thread per batch at the 99th percentile | none yet | **Not run yet.** Runs on the cloud box, provisionally, by the reading fixed below (V5-41) |
 | **P5** One number for "applied once, in order" | Can one number per stream replace the five high marks and their 32 rules? | No saving of 3 rules or more, or a model fails | No model fails in 25 complete runs *(checked)*. Saving: 7 to 13 rules on the ledger's count, 2 to 5 on the study's count *(counted)* | **Passed.** The owner ruled the ledger's count the one that counts, and the failed early run a mistake in the model's setup (V5-30). The ledger now holds the form: 46 rules became 39. See P5 |
 | **P6** The markers | Is switching each rule off, one by one, cheap enough to do every night? | Over 30 minutes projected for 640 rules. Or fewer than 80 % of the rules can be a switch | Time: 28 minutes with short runs and 1 worker on 4 cores; 46 minutes on one real core; 6.5 hours with full suites *(measured per rule, then projected; provisional)*. Share: 75.6 % by the plan's own list, 86.6 % if a field carried in a message counts as a switch, 85.4 % with two rules that share one expression counted once *(counted)*. 21 minutes with 4 workers | **Passed** (V5-32). The owner read the time line as short runs on several cores (21 to 28 minutes) and counted a carried field the marker can blank as a switch (85.4 %). See P6 |
-| **P7** The commit path on real disks | Does a commit meet its time bar on real, separate disks with no JavaScript in the path? | Commit time at the 99th percentile over the disk's floor plus a round trip plus 0.5 ms | none yet | **Not run yet.** Waits for the owner's laptop |
+| **P7** The commit path on real disks | Does a commit meet its time bar on real, separate disks with no JavaScript in the path? | Commit time at the 99th percentile over the disk's floor plus a round trip plus 0.5 ms | none yet | **Not run yet.** Waits for the quiet machine; due before slice 1b, the real half of slice 1 (V5-41) |
 
 ## What the owner decided
 
@@ -357,6 +357,24 @@ From `probes/p5`. It needs Java and the TLA+ tools jar.
     TLA_JAR=<the tools jar> ./run.sh mutants    # every planted mistake
 
 Each run prints one line and the script ends `ok p5` when all pass.
+
+## P3 and P4: readings fixed before the run
+
+V5-41 times P3 and P4 on the cloud box (4 cores, 15 GB of memory), not on the owner's laptop. So, as V5-40 asks, how each is read is written here before it runs, and a script judges the run. Timed runs take the box alone, one at a time. A kill here is taken as real and its fallback follows. A pass lets the work go on and is timed again on the quiet machine; a fail there reopens the probe.
+
+**P3, the time to change.**
+- One run: a canned one-line edit to one rule in [crates/raft](../crates/raft), the same edit each time; rebuild the simulator's native build; rebuild its WASM build; run 200 full-stack seeds, as P2 ran them; then undo the edit. The builds are incremental, after one warm-up run that is not counted.
+- Five counted runs. The reading is the median of the five. If the five spread by more than 20 % of the median (largest less smallest), five more run and the median of all ten is the reading.
+- The projection: each build's time is divided by the lines of the crates it rebuilt (counted by [count-lines.mjs](count-lines.mjs)), reported as seconds per thousand lines, and scaled to a kernel of 10,000 lines. The seeds' time is added as measured. The projected total is the native build, plus the WASM build, plus the seeds.
+- The usual fixes may be made first, and are reported: a light build profile for the simulator, and no code-generating crates.
+- **Kill:** a projected total over 30 s after the usual fixes. **If killed:** split the kernel by mechanism into several crates before slice 1, and measure again; still over, a card.
+
+**P4, judge, cross and fold on one thread.**
+- One process: JavaScript judges each write on the main thread (the `version` guard slice 1 builds, against the row versions it holds), hands it to a real addon written in Rust, and takes committed records back in batches of 256 into a buffer the caller owns; `data` folds each batch through its lane with a lean record format. No disk and no network: P7 covers the disk.
+- Two sizes: 10,000 rows held and 1,000,000 rows held, keys spread evenly. The 1,000,000-row numbers decide.
+- **Records a second:** flat out, five runs of 10 s each after 2 s of warm-up; the reading is the median run.
+- **Main-thread time per batch:** paced at 50,000 writes a second for 60 s, three runs. A batch's time is its writes' judging, the crossings and the fold, timed on the main thread. Garbage collection pauses count: a pause inside a batch's window is part of that batch's time. The reading is the 99th percentile over every batch of the three runs.
+- **Kill:** at 1,000,000 rows, under 500,000 records a second, or a 99th percentile over 0.3 ms a batch. **If killed:** READY 3.6's experiment on rows as bytes, and a card to the owner, since it could reopen V5-21.
 
 ## The clock
 
