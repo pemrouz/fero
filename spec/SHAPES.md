@@ -40,7 +40,7 @@ Each shape below says which slice first builds it. A shape that slice 1 does not
 
 **One caution.** The record settles what most fields mean. It settles almost no sizes: it was written about rules, and the bytes were left for this page *(checked: BUILD 1.1, READY section 3)*. So most rows are P, and each P is a proposal for slice 1 to test. The thin path is the test of the shapes *(checked: BUILD 3.1)*.
 
-**The count today** *(counted by a script over the field tables of sections 1 to 10; a row with two letters counts as its least settled one, and letters in brackets are left out; recounted 2026-11-29)*: 236 rows. 40 are S, 111 are P, 36 are N, and 49 are O. So 187 rows have a value to build against, and 49 wait on a question of section 12.
+**The count today** *(counted by a script over the field tables of sections 1 to 10; a row with two letters counts as its least settled one, and letters in brackets are left out; recounted 2026-11-30)*: 245 rows. 38 are S, 112 are P, 47 are N, and 48 are O. So 197 rows have a value to build against, and 48 wait on a question of section 12.
 
 ## 1. The basic encodings
 
@@ -124,26 +124,28 @@ Rules that depend on section 3: `slot-sequence`, `fence-tokens`, `subscribe`, `r
 
 ## 4. A value
 
-Shape state: **draft**. Built in slice 1. **The whole shape is OPEN (question 2).**
+Shape state: **draft**. Built in slice 1. **The form is settled: one binary form with a tag byte** (question 2), the kind v4 ran *(checked: v4's codec)*. It needs no escape rule and no second parser.
 
-The record puts off one choice: the value as JSON with a tagged escape (V5-9, PA-1b). It also says to decide in or out before the shapes are fixed *(checked: READY section 3)*. The draft pick is the simpler thing to state today: one binary form with a tag byte, the kind v4 ran *(checked: v4's codec)*. It needs no escape rule and no second parser.
+The record put off one choice: the value as JSON with a tagged escape (V5-9, PA-1b), to be decided before the shapes are fixed *(checked: READY section 3)*. Probe P4-perf measured both. A row is made 1.3 to 2.3 times faster from the tagged form than with `JSON.parse`, on every shape tried. In Rust, a field write on JSON must scan to its field: 1,276 ns against 64 on a 2 KB row whose field sits after a long text *(measured, provisional: its reads page)*. Since V5-42, field writes, field guards and the shape rule run in Rust, on the thread that sets the rate. The choice changes no value a user can store: API 7 names them (JSON-like values and `Uint8Array`; a bigint, a function, a `Date`, a `Map`, a `Proxy` or nesting past 60 is refused), and both forms carry that same set *(checked: API 7)*.
+
+Two parts of how a value comes back are not the encoding's to settle, and they are the owner's: whether an object's keys come back in the order JavaScript gave them, and whether a field set to `undefined` comes back (question 2). The draft picks stand until then: keys in JavaScript's own order, and `undefined` kept, as v4 does.
 
 | Tag | Name | Bytes after the tag | State |
 |---|---|---|---|
 | 1 | null | none | P |
-| 2 | undefined | none | P |
+| 2 | undefined | none | P (the tag), O question 2 (a field set to `undefined` comes back?) |
 | 3 | false | none | P |
 | 4 | true | none | P |
 | 5 | int | `varint`, zigzag, for whole numbers within ±2^31 that are not -0 | P |
 | 6 | float | 8 bytes, IEEE 754, so NaN and -0 arrive unchanged | P |
 | 7 | text | `text` | P |
-| 8 | object | `varint` count, then each key as `text` and its value | P |
+| 8 | object | `varint` count, then each key as `text` and its value, in the order JavaScript gives the keys | P (the layout), O question 2 (the order kept?) |
 | 9 | array | `varint` count, then each value | P |
 | 10 | bytes | `bytes` | P |
 
-A value that would not arrive unchanged (a bigint, a function, a `Date`, a `Map`, deeper than 60) is refused `unencodable` before it is sent *(checked: API 8)*. Whether object keys keep their written order is part of question 2.
+A value that would not arrive unchanged (a bigint, a function, a `Date`, a `Map`, deeper than 60) is refused `unencodable` before it is sent *(checked: API 8)*. On a server the row store holds each row's value in this form, and a field write edits it in place (`row-store.1`).
 
-Rules that depend on it: `fold-version`, and every rule that compares a value at the leader (the `equals` guard, V5-15).
+Rules that depend on it: `fold-version`, `row-store`, and every rule that compares a value at the leader (the `equals` guard, V5-15).
 
 ## 5. A record and a batch
 
@@ -510,7 +512,7 @@ Rules that depend on it: `slot-table`, `slot-move`, `move-policy`, `meta-members
 
 ## 9. A snapshot
 
-Shape state: **draft**. A picture on the wire (7.6) is built in slice 1. A local snapshot file is built in slice 2. A layer in the store comes later. All three name their format and hold rows the same way (V5-21 item 1).
+Shape state: **draft**. A picture on the wire (7.6) is built in slice 1. A local snapshot file is built in slice 2. A layer in the store comes later. All three name their format and hold rows the same way (V5-21 item 1). On a server the rows are copied from the kernel's row store, never made from `data`'s objects (`row-store.5`, V5-42).
 
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
@@ -527,7 +529,7 @@ Rules that depend on it: `raft-snapshot`, `subscribe`, `stream-numbers`, `client
 
 ## 10. Across the line: the calls, the recorder and health
 
-Rust holds the journal, Raft, the links and the fan-out. JavaScript judges writes and folds rows. Bytes cross in batches, into buffers the caller owns, and JavaScript is woken once per round, never once per record *(checked: BUILD 2.2)*.
+On a client nothing crosses: the client is TypeScript. On a server, Rust holds the journal, Raft, the links, the fan-out, the rows in its row store and the built-in checks; JavaScript runs app code, and `data` reads the rows through one backing (V5-42). Bytes cross in batches, into buffers the caller owns, and JavaScript is woken once per take, never once per record *(checked: BUILD 2.2; V5-42)*. A plain write never crosses: the kernel judges, commits and answers it, and JavaScript hears of it only as a notice (10.6), and only in full when something listens *(measured, provisional: probe P4-perf)*.
 
 ### 10.1 The calls
 
@@ -535,22 +537,27 @@ Shape state: **draft**. Built in slice 1. The list is short and lives in one che
 
 | # | Call | Goes in | Comes out | State |
 |---|---|---|---|---|
-| 1 | hand in | A buffer of judged writes (10.2) | How many were taken | S (the call, BUILD 2.2), O question 24 |
-| 2 | take | A buffer the caller owns | Items filled in (10.3), and how many bytes | S (the call), O question 24 |
+| 1 | hand in | A buffer of the writes app code made (10.2) | How many were taken | S (the call, BUILD 2.2), N (what it carries, V5-42) |
+| 2 | take | A buffer the caller owns | Items filled in (10.3), and how many bytes. With nothing new it reads one counter and returns | S (the call), P (what comes up: question 24, closed) |
 | 3 | open or close a subscription | A `SUB` or `END` body (7.6) and the link | A sub number, or a code | S (the call), P |
 | 4 | read health | A buffer the caller owns | Health rows (10.5) | S (the call), O question 25 |
 | 5 | drain the recorder | A buffer the caller owns | Tape events (10.4) | S (the call), P |
+| 6 | read rows | Keys, or row numbers, and a buffer the caller owns | Per row: its number, its key when it was read by number, its version (3.1) and its bytes (section 4) as they stood at the last take, or "no row" (`row-store.3`) | N (`data-backing.1`) |
+| 7 | listen | A resource; whether anything listens to its rows; the fields its listeners read, or "the whole row" | Nothing. The kernel switches its notices at the next take (`row-store.4`) | N (`data-backing.3`) |
 
-### 10.2 A judged write, going down
+A **row number** is a row's place in a server's row store (`row-store.1`). It is not one of the 4,096 slots, and it never leaves the process: no frame, record or snapshot carries it. Only the recorder's tape does (10.4), for a replay of that same run, where the kernel places rows the same way.
 
-JavaScript judges a write and stamps the slot's next sequence. Rust adds the term, the base offset and the checksum *(reasoned from SYSTEM.md's walk-through)*. Rust hands up the peers' clock readings from the pings with each round; JavaScript takes the median and stamps writer time, as the ledger has it (`writer-time.2`, `writer-time.3`; question 24).
+### 10.2 A write app code made, going down
+
+JavaScript hands down the writes a call's handler made, and each write its app rules passed, each with the ask it answers. Rust judges them at the log end like every write, stamps the slot's next sequence and the writer time (`writer-time.2`, `writer-time.3`), and adds the term, the base offset and the checksum *(reasoned from V5-42 and probe P4-perf)*. A plain write never comes this way, since it never went up.
 
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
 | 1 | group | 18 | Which group's log takes it | P |
-| 2 | link and ask number | `u32`, `varint` | Where the answer goes | N |
-| 3 | answer | as 7.5's `ANSWER` fields 3 to 11 | What to send once the record commits, or at once for a first send's refusal | N |
-| 4 | records | as 5.2 | The records to append. None for a refusal that is not logged | S |
+| 2 | link and ask number | `u32`, `varint` | The ask this answers. Its hold on its row ends once these writes are judged (`app-judging.2`) | N |
+| 3 | outcome | `u8` | 0: the changes follow. Else the refusal code (11.7) the app code gave, such as `threw`, `rule` or `invalid`. With `threw`, the changes a handler made before it threw still follow, since they stay (`methods.10`); with any other code, none do. The kernel answers a refusal once the log end it was judged on has committed (`writer-judging.2`) | N |
+| 4 | reason or result | a value (section 4) | With a refusal, the author's own words (7.5's `ANSWER` field 9); else a call's return value, sent once its writes commit (field 10) | N |
+| 5 | changes | `varint` count, then each as 7.5's fields 14 to 17 | What to write. A change to the ask's own row is judged against the version that row came up at (`app-judging.1`); any other change is judged as a plain write | S (the writes), P (encoding) |
 
 ### 10.3 Items coming up
 
@@ -558,12 +565,13 @@ Each item is a `u8` kind, a `u32` length and a body.
 
 | Kind | Body | State |
 |---|---|---|
-| 1 committed batches | group, then batches as 5.3, in offset order | S (committed batches in offset order; batches of 256 records, BUILD 3.3 P4), O question 24 |
-| 2 an ask to judge | link, then an `ASK` body (7.5) | P |
+| 1 committed batches | group, then batches as 5.3, in offset order. On a server they come up only for a reader of the log in this process (`changes()`): the fold is the kernel's | S (committed batches in offset order), P (only for a log reader, V5-42) |
+| 2 an ask to run | link, then an `ASK` body (7.5), then the row as it came up: its row number `varint`, its version (3.1) and its bytes (section 4), or "no row". A call, or a write with an app rule, once the writes ahead of it on its row have committed | P (the ask), N (the row, `app-judging.1`) |
 | 3 leadership | group, gained or lost, term. On a loss, waiting answers become `unknown` | S (the event, LAYERS 2.4), P |
-| 4 a picture to install | group, then a snapshot (section 9) | S (the event), slice 2 |
+| 4 a picture installed | group. The kernel has replaced that group's rows in its row store from a snapshot (section 9); `data` drops what it was told of them | S (the event), N (the rows stay in Rust, V5-42), slice 2 |
 | 5 a served-view `SUB` to allow | link, then a `SUB` body | slice 5 |
-| 6 the clocks | each peer's clock reading from the pings, `u64` milliseconds, for the round; L2 makes writer time from them | N, question 24 |
+| 6 not used | Was the peers' clock readings, for L2 to make writer time from. The kernel stamps writer time now (V5-42), so nothing crosses. The number is not reused | dropped |
+| 7 notices | group, then one notice per record applied, as 10.6 | N (`row-store.4`) |
 
 ### 10.4 The recorder's tape
 
@@ -590,6 +598,7 @@ A tape file is a file header (6.2), then events.
 | bad batch found | group, offset `u64` | S (the input), P |
 | writes handed in | a journal pointer to the batches they became | P |
 | link up, link down | link `u32`; for up, the peer's `HELLO` body | N |
+| a take, a listen, a read of rows | the call's input (10.1): a take's buffer size; a listen's resource, flag and fields; a read's keys or row numbers. A take and a listen change what the kernel sends next; a read changes nothing, but every crossing is an input (`input-recorder.6`) | N (V5-42) |
 
 Whether the tape carries its own checksums, and how long its window is, is question 23. The kernel's effects are not on the tape: a replay makes them again and compares.
 
@@ -610,7 +619,33 @@ One raw row, as Rust fills it:
 | 5 | journal row | durable mark; bytes written; free disk bytes; condemned `u8` | Is the disk keeping up, is it full, did an fsync fail | O, question 25 |
 | 6 | wait row | what waits `u8`; reason code `u8` (11.7); since, milliseconds | Every wait with its reason | S (OPS-02), O question 25 |
 
-Rules that depend on section 10: `input-recorder`, `journal`, `writer-judging`, `fold-all`, `subscribe`, `link-pings`, `slow-leader-self` (later), `healing-self`.
+### 10.6 Notices
+
+Shape state: **draft**. Built in slice 1. A notice tells JavaScript that the kernel applied a record to a row. `data` uses notices only for its listeners; every read goes to the row store (call 6) *(measured, provisional: probe P4-perf, its main thread's page)*.
+
+| # | Field | Bytes | Meaning | State |
+|---|---|---|---|---|
+| 1 | flags | `u8` | Bits 0 to 1: the change type, as 5.1. Bit 2: the bytes before follow (field 5). Bit 3: the record left the row as it was, so no bytes follow. Bit 4: the bytes hold only the fields the listeners read | N |
+| 2 | row number | `varint` | The row's place in the row store (10.1). `data` keys the row by it (`data-backing.2`) | N |
+| 3 | version | a position (3.1) | The row's version after this record | P |
+| 4 | the bytes | as section 4; when something listens and the record did not remove the row | The row after this record: whole, or only the listeners' fields. Made on the kernel's thread, while the row is in its cache | N |
+| 5 | the bytes before | as section 4; with flag bit 2, on a row's first notice in a take | The row as `data` was last told it, for a listener that takes `prev` from the change | N |
+
+- **While nothing listens** to a resource's rows, a notice is fields 1 to 3 alone, and `data` is told nothing per row (`row-store.4`); the backing need not read them. Alone, this took a batch from 0.158 to 0.028 ms at the 99th percentile at a million rows *(measured, provisional)*.
+- **When a listener comes or goes**, `data` says so with call 7, and the kernel switches at its next take. The probes chose the form once, at setup; the switch is not built (spec/NOTES).
+- **Two records on one row in one take** give two notices; `data` merges them by its own rules for two changes in one commit, as the probe's backing does.
+- **Only the listeners' fields** (flag bit 4, field 4) is a proposal, not built: the probe's notices carried whole bytes, and its backing made rows with only the declared fields in JavaScript *(checked: its backing.mjs and make.mjs)*. Whether the kernel cuts the bytes first is slice 1's to time; until then the notice carries the whole row.
+- **No text key** rides a notice: `data` keys a server's rows by row number, and code that names a key reads it through call 6. The probe's notice carried the key and never read it *(checked: its backing)*.
+
+### 10.7 The wake
+
+Shape state: **draft**. Built in slice 1b, with the threads; in the simulator the main thread's turn is a step of the seed. The wake has no bytes of its own: it is one call from the kernel's thread into Node's event loop *(measured: Node's thread-safe function and the loop's own handle cost about the same)*.
+
+- **The kernel wakes the main thread only when the main thread has taken since the last wake** (`main-wake.1`), so a main thread that is behind is not woken again.
+- **The main thread waits for its wake and never polls.** Woken, it takes (call 2) until nothing is left, tells `data` from the notices if something listens, runs the asks that came up, and hands their writes in (call 1) in one crossing. Flat out, this took the process from about 2 cores to 1.2 at the same rate *(measured, provisional)*.
+- **A busy kernel may wake it at most once in a set time**, and an idle one at once. The time is a dial of the latency budget, not a rule: 200 µs in the probe, where it gave 14 % more rate flat out and changed nothing paced *(measured, provisional)*. Its size waits on PERF-08's split (spec/NOTES).
+
+Rules that depend on section 10: `input-recorder`, `journal`, `writer-judging`, `fold-all`, `subscribe`, `link-pings`, `slow-leader-self` (later), `healing-self`, `row-store`, `main-wake`, `app-judging`, `data-backing`.
 
 ## 11. The one list of names and codes
 
@@ -720,7 +755,7 @@ Modes: 1 `state`, 2 `log`.
 
 ### 11.10 Tape event kinds
 
-1 frame received, 2 journal pointer, 3 tick, 4 fsync done, 5 store call done, 6 boot replay, 7 bad batch found, 8 writes handed in, 9 link up, 10 link down.
+1 frame received, 2 journal pointer, 3 tick, 4 fsync done, 5 store call done, 6 boot replay, 7 bad batch found, 8 writes handed in, 9 link up, 10 link down, 11 a take, 12 a listen, 13 a read of rows.
 
 ### 11.11 How the bytes clients read grow
 
@@ -756,7 +791,7 @@ Each closes by a model, a probe of slice 0, a timing in slice 1, or an owner's c
 | # | Question | Draft pick | What closes it |
 |---|---|---|---|
 | 1 | Is the base encoding least-significant-byte-first with shortest-form varints? | Yes | Slice 1's codec guard between the Rust kernel and the TypeScript client |
-| 2 | The value's encoding: a tagged binary form, or JSON with a tagged escape (V5-9 put it off; READY says decide before the shapes are fixed)? Do object keys keep their order? | Tagged binary; keys keep written order | An owner's card before the end of slice 1, with P4's fold timing beside it |
+| 2 | The value's encoding: a tagged binary form, or JSON with a tagged escape (V5-9 put it off; READY says decide before the shapes are fixed)? Do object keys keep their order? Does a field set to `undefined` come back? | **The encoding is settled: tagged binary** (section 4), by probe P4-perf's timing; it changes no value a user can store. Draft picks for the rest: keys in JavaScript's own order; `undefined` kept, as v4 | The two parts on how a value comes back: an owner's card, drafted, before the end of slice 1 |
 | 3 | One shared log per process, or a journal plus group segments (V5-9 put it off; as drafted every entry is written twice)? Does slice 1 write group segments at all? | Slice 1 writes the journal only and never cuts it; segments are drafted in slice 2 | An owner's card before slice 2, with slice 1's write timings |
 | 4 | Is a batch one Raft entry with its own index, with offsets counting records apart? Or is each record an entry? | One entry per batch; the batch carries both its index and its base offset | Slice 0's Raft port (P1), then the write-numbering model |
 | 5 | How long are the ids: resource, member, peer, session? Who makes a session id, the client or the `#sessions` registry? How is a Raft peer id tied to a disk incarnation? | 16 random bytes for a resource and a member; 8 random bytes for a peer and a session; the registry refuses a session id already taken | The founding model; a model of sessions; slice 1 |
@@ -778,7 +813,7 @@ Each closes by a model, a probe of slice 0, a timing in slice 1, or an owner's c
 | 21 | Where do a row's expiry time and `while: 'session'` ride in a record? | **Closed here**: more-flags bits 0 and 1; the expiry time is a field after the change (5.2 field 12), and `while: 'session'` needs none | **Slice 1**: fixed for the build with the record; slice 4 builds them |
 | 22 | How are L2's tables laid out in a snapshot? How is a big picture or snapshot cut into parts, and is each part checked? | Rows in blocks with a checksum each; tables not drafted | Slice 2; each table's own model |
 | 23 | Does the tape checksum its events? How long is its window, and which config key sets it? | No checksum of its own in slice 1; the window is not picked | Slice 1's two recorder pins |
-| 24 | What exactly crosses the line: the log's own batch bytes, or a leaner form for the fold? Who stamps writer time? | The log's own bytes; Rust hands up the clock readings from the pings, and L2 takes the median and stamps it (`writer-time.2`, `writer-time.3`) | P4 in slice 0 |
+| 24 | What exactly crosses the line: the log's own batch bytes, or a leaner form for the fold? Who stamps writer time? | **Closed by V5-42 and probe P4-perf.** On a server the fold is the kernel's: notices cross (10.6), lean while nothing listens, and an ask to run crosses with its row (10.3); committed batches cross only for a log reader in this process. The kernel stamps writer time (`writer-time.2`, `writer-time.3`), so no clock reading crosses | Closed 2026-11-30 |
 | 25 | Which raw health numbers does Rust hand up, and in what layout? | Section 10.5 | Slice 1 (the least), slice 2 (whole, OPS-02) |
 | 26 | Where do the resource check and the method table ride? The record's reading is not modelled | On the first `ASK` or `SUB` for a resource on a link, and its answer | **Slice 1**: slice 1's client model takes two resources on one link, since its path already has two (`orders` and the deriver's `totals`) |
 | 27 | A record may be 1 MB and a batch 1 MB. What is the largest record that fits a batch with its header, and is a bigger one cut across frames or refused? | Refused `too-large` | Slice 1 |

@@ -1,6 +1,6 @@
 # fero v5: the system
 
-Nothing is built yet. Rules: [ledger.json](ledger.json). Slices: [slices.json](slices.json). Budget: [budget.json](budget.json), accepted (V5-25). Bytes: [SHAPES.md](SHAPES.md). Files, counts, the list of bars: [README.md](README.md). Why: [DECISIONS](https://github.com/pemrouz/fero/blob/design/docs/DECISIONS.md), [BUILD](https://github.com/pemrouz/fero/blob/design/docs/v5-space/BUILD.md), [LAYERS](https://github.com/pemrouz/fero/blob/design/docs/v5-space/LAYERS.md), [REQUIREMENTS](https://github.com/pemrouz/fero/blob/design/docs/v5-space/REQUIREMENTS.md).
+Nothing is built yet. Rules: [ledger.json](ledger.json). Slices: [slices.json](slices.json). Budget: [budget.json](budget.json), accepted (V5-25). Bytes: [SHAPES.md](SHAPES.md). Files, counts, the list of bars, which side runs a rule: [README.md](README.md). Why: [DECISIONS](https://github.com/pemrouz/fero/blob/design/docs/DECISIONS.md), [BUILD](https://github.com/pemrouz/fero/blob/design/docs/v5-space/BUILD.md), [LAYERS](https://github.com/pemrouz/fero/blob/design/docs/v5-space/LAYERS.md), [REQUIREMENTS](https://github.com/pemrouz/fero/blob/design/docs/v5-space/REQUIREMENTS.md).
 
 ## What fero is
 
@@ -10,21 +10,27 @@ fero is shared, live data for apps. An app names a resource, `fero('orders')`, a
 
 - **L0, storage and I/O.** The journal, the links, the handshake, disk checks.
 - **L1, the log.** Raft per group; founding, healing; slots, their moves, routing.
-- **L2, fold and ops.** Judges each write once, at the leader; hands committed records to the fold.
+- **L2, fold and ops.** Judges each write once, at the leader; applies committed records to the rows.
 - **L3, flow.** Subscriptions, pacing, positions, served views, the merger, scans.
 - **L4, the surface.** `fero()`, addresses into the data, reads, writes, methods, config.
 - **L5, libraries.** Locks, queues, sagas, `derive`, the past, gateways, the CLI.
-- **`data` 5, beside them.** The sibling engine, in TypeScript. It holds the rows and runs views. Its rules are the ledger's row D. <sub>V5-14, V5-21</sub>
+- **`data` 5, beside them.** The sibling engine, in TypeScript. It runs every view. On a client it holds the rows; on a server it reads them from Rust through one backing. Its rules are the ledger's row D. <sub>V5-14, V5-21, V5-42</sub>
 
-The ledger holds 835 rule records (823 to 1,042 at their low and high counts) *(counted)*.
+The ledger holds 846 rule records (834 to 1,062 at their low and high counts) *(counted)*.
 
 ## Rust and JavaScript
 
-Rust holds L0, L1 and the byte-moving part of L3. JavaScript holds the rest and `data`. Clients are TypeScript. One rule guards the line: **JavaScript runs once per decision, never once per delivery, and bytes cross in batches.** A crossing with 256 records costs 52 ns a record; one per record costs 3.8 µs *(measured, E-03)*. Rust never builds a row, judges a write or runs app code. <sub>V5-23.1</sub>
+The line is V5-23 item 1, moved on servers by V5-42. A layer names a job, not a language.
+
+- **On a server, Rust holds** L0, L1, the byte-moving part of L3, and two parts of L2: the rows, as key, version and value bytes in one **row store**, and the **built-in checks**, the ones that run no app code (the version guard, exists or absent, `equals`, a lock token, expiry, a resend, an op, a field guard, the shape rule, a room write).
+- **On a server, JavaScript holds** app code (methods; validation, schema and write rules) on the main thread, the rest of L2 to L5, and `data`, which reads the rows through one backing and runs the views.
+- **Clients are unchanged:** TypeScript, the browser included, with rows as `data`'s objects.
+
+One rule still guards the line: **JavaScript runs once per decision, never once per delivery, and bytes cross in batches.** A crossing with 256 records costs 52 ns a record; one per record costs 3.8 µs *(measured, E-03)*. Rust never makes a JavaScript row, runs a view or runs app code. It judges every write app code made again at the log end, so two writes never both pass one version. In this form, at a million rows with nothing listening and an instant commit, a leader did 3.5 million records a second, with 0.02 ms of main-thread time a batch at the 99th percentile, 0.06 with the wake counted *(measured, provisional: probe P4-perf)*. <sub>V5-23.1, V5-42</sub>
 
 ## Server platforms
 
-Servers run on Linux from slice 1, where speed is judged. macOS and Windows servers come in slice 7. Clients run anywhere. The owner's laptop runs slice 0's probes, timed as provisional. <sub>V5-24.3, V5-27</sub>
+Servers run on Linux from slice 1, where speed is judged. macOS and Windows servers come in slice 7. Clients run anywhere. Slice 0's probes run on a shared cloud box, timed as provisional. <sub>V5-24.3, V5-27, V5-41</sub>
 
 ## The bars
 
@@ -43,16 +49,16 @@ Slice 0 builds no rule. It proves the Raft port, which carries 71 of the ledger'
 1. **L4, client.** `orders.data.x.set(row)` becomes one record with its stream and number. It does not show yet.
 2. **L3, client.** A credit lets it out (from slice 4).
 3. **L1, client.** The key hashes to a slot; the write goes to that slot's leader.
-4. **L0, leader.** Rust reads it off the link and hands it up in a batch.
-5. **L2, leader.** JavaScript judges it, stamps the slot's next number and a time, and hands it down.
+4. **L0, leader.** A link thread reads the ask into its parts and hands it to the kernel.
+5. **L2, leader, in Rust.** The kernel judges the built-in checks at the log end and stamps the slot's next number and the writer time. A call, or a write with an app rule, first goes up to JavaScript with its row; the write its code makes comes back and is judged the same way.
 6. **L1 and L0, every voter.** The leader sends the batch on and writes its own journal beside the sends.
 7. **L1.** A majority holds it on disk: it is committed.
-8. **L2 and `data`, every copy.** The batch crosses up once and `data` folds it.
+8. **L2, every server.** The kernel applies it to its row store; the leader at the places its judge kept. It wakes JavaScript once, which tells `data` only if something listens.
 9. **L3.** Rust sends the committed bytes to every link that reads the row.
-10. **Client.** Its fold shows the row; the write resolves with the row's version.
+10. **Client.** `data` folds it; the write resolves with the row's version.
 
-*(Reasoned from LAYERS 8.1; no run exists.)*
+*(Reasoned from LAYERS 8.1 and V5-42; steps 4, 5 and 8 on the leader were timed in probe P4-perf, with an instant commit.)*
 
 ## Not in the first build
 
-In [later.json](later.json): answer stages, the `none` rung, the object store's segments and snapshot layers, restore, forks, the slow-leader rule. Also later: rows and views in Rust; the `memory` rung; writes across regions; app-written combines; a standby merger; a folded resume. No move from v4: it has no users. <sub>V5-5, V5-20.21, V5-22.4, V5-23.2</sub>
+In [later.json](later.json): answer stages, the `none` rung, the object store's segments and snapshot layers, restore, forks, the slow-leader rule. Also later: views in Rust; the `memory` rung; writes across regions; app-written combines; a standby merger; a folded resume. No move from v4: it has no users. <sub>V5-5, V5-20.21, V5-22.4, V5-23.2</sub>

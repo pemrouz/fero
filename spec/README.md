@@ -12,12 +12,21 @@ Nothing is built yet. These pages are what the build is steered by.
 
 Counted by the tools from `ledger.json`; the gate fails if these lines drift.
 
-Records by layer: L0 87, L1 226, L2 99, L3 151, L4 109, L5 110, D 53.
-Records by slice: S0 0, S1 257, S2 136, S3 57, S4 147, S5 78, S6 84, S7 22, S8 54.
+Records by layer: L0 88, L1 226, L2 107, L3 151, L4 109, L5 110, D 55.
+Records by slice: S0 0, S1 269, S2 136, S3 56, S4 147, S5 78, S6 84, S7 22, S8 54.
 
 ## The bars
 
 The bars are the rows REQUIREMENTS marks MUST *(checked against its last column)*: P-01 to P-22; PERF-01 to PERF-08 and PERF-10 to PERF-14; SC-01 to SC-15 without SC-06 and SC-12; F-01 to F-22; DEV-01 to DEV-03 and DEV-06 to DEV-10; DEP-01 to DEP-14, DEP-16 to DEP-18, DEP-20, DEP-21; TEST-01 to TEST-10, TEST-12, TEST-13; DATA-01 to DATA-09; OPS-01 to OPS-14. SYSTEM.md names the ones the first build does not reach; V5-26 restated them as after the first build. A bar that `slices.json` does not name is not placed in a slice yet.
+
+## Which side runs a rule
+
+A record's `layer` names the job a rule does, not the language it runs in. On a client every rule runs in TypeScript: a client has no Rust. On a server V5-42 moves the line into L2, by one test: **Rust runs a rule that keeps the rows, or that is a check running no app code; JavaScript runs a rule that runs app code, or reads what the app declares** *(the test of [P4-rust-judge](../probes/p4-rust-judge/README.md), section 7)*. By mechanism, on a server:
+
+- **Rust:** L0 and L1; L3's byte-moving part (the fan-out of committed bytes); and in L2, the rows (`row-store`, and the server's half of `fold-all`, `row-version` and `whole-hold`), the judge and its tables (`writer-judging`, `judging-state`, `judged-writes`, `field-guards`, `field-records`, `shape-rule`, `room-write`, `slot-sequence`, `stream-numbers`, `fence-tokens`, `writer-time`, `caller-keys.9` to `.11`, and the leader's rules of `client-sessions`, `srchi-marks` and `presence-rows`), the wake (`main-wake`), and the hold and the row a call takes up (`app-judging`).
+- **JavaScript:** app code and what the app declares (`leader-code`, `call-path`, `access-rules` until the door, and a once name's claim and handler, `caller-keys.1` to `.8`); what names `data`'s build or a row's shape (`fold-version`, `shape-version`, `stream-rows`); the rest of L3; L4; L5; and row D.
+
+A writer's own rules inside these mechanisms (numbering its writes, keeping its session) run where the writer runs, most often a client. `record-key`, the shape of a record's key, is read on both sides. No field of a record names its side: the test decides it, and this list moves with the ledger.
 
 ## The tools
 

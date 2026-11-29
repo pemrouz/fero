@@ -427,7 +427,7 @@ On a leader, judging writes and folding committed records share the JavaScript m
 
 ### The result
 
-**P4 is killed, on both lines** *(measured, provisional)*. A kill on the cloud box is taken as real (V5-41 item 2), so the fallback written beside the kill line follows: READY 3.6's numbered experiment on rows as bytes, and a card to the owner, since it could reopen V5-21. The card is not written yet. V5-41 item 4 lets slice 1a start only once P3 and P4 pass here.
+**P4 is killed, on both lines** *(measured, provisional)*. A kill on the cloud box is taken as real (V5-41 item 2), so the fallback written beside the kill line follows: READY 3.6's numbered experiment on rows as bytes, and a card to the owner, since it could reopen V5-21. The card is [0004](../spec/cards/0004-p4.md); the owner chose rows as bytes in Rust with the built-in checks there (V5-42), which passes both lines here, and slice 1a starts after the redesign and a review (V5-42 item 5).
 
 **The fallback ran** *(measured, provisional)*. [Rows held as bytes in Rust](p4-bytes/README.md) (READY 3.6): 784,649 records a second, which passes the rate line, with the fold on a second core; 0.81 ms a batch at the 99th percentile, which fails, since judging and fetching the versions alone take about 0.25 ms a batch. [The other ways out](p4-ways/README.md), keeping V5-21: 32 writes a batch passes the batch line narrowly (0.228 ms) and moves the rate not at all; `data` 5's split key index makes the lane about 10 % dearer, not cheaper; the fold on a worker thread halves the main thread's batch (0.72 to 0.82 ms) and caps the rate near 340,000. Finding each row by its key is 42 % of the lane's time, mostly because each key arrives as a new string. And the two lines disagree: the rate line allows 2 µs a record, the batch line about 1.17 µs at the 99th percentile, and the 0.3 ms was a guess slice 0 was to set from the quiet machine's floors. [Rows found by number id](p4-ids/README.md) make the path 45 % faster (460,307 a second, 1.06 ms), still failing both lines. [The built-in checks done in Rust](p4-rust-judge/README.md): with rows as bytes in Rust, **both lines pass** (896,088 a second, 0.156 ms; with 10 % method calls checked in JavaScript 792,229 and 0.245 ms); with rows as `data`'s objects, the rate passes (581,029) and the batch fails on the fold alone (0.77 ms). The owner chose that form (V5-42, [card 0004](../spec/cards/0004-p4.md)). [A performance pass](p4-perf/README.md) in it then stacked the wins: 3,472,891 records a second and 0.021 ms a batch at a million rows with nothing listening (0.23 to 0.40 ms once a view listens), 3.3 times the chosen form's first numbers.
 
@@ -531,6 +531,12 @@ V5-41 times P3 and P4 on the cloud box (4 cores, 15 GB of memory), not on the ow
 - **Records a second:** flat out, five runs of 10 s each after 2 s of warm-up; the reading is the median run.
 - **Main-thread time per batch:** paced at 50,000 writes a second for 60 s, three runs. A batch's time is its writes' judging, the crossings and the fold, timed on the main thread. Garbage collection pauses count: a pause inside a batch's window is part of that batch's time. The reading is the 99th percentile over every batch of the three runs.
 - **Kill:** at 1,000,000 rows, under 500,000 records a second, or a 99th percentile over 0.3 ms a batch. **If killed:** READY 3.6's experiment on rows as bytes, and a card to the owner, since it could reopen V5-21.
+
+**P4 again, in V5-42's form, on the quiet machine** (before slice 1b, V5-42 item 4; also in [slices.json](../spec/slices.json), slice 0).
+- The same two lines and the same reading, at a million rows, with rows held as bytes in Rust and the built-in checks judged there.
+- Records a second as above. The batch is read as the window, as [P4-rust-judge](p4-rust-judge/README.md) and [P4-perf](p4-perf/README.md) read it: from the wake's first line of JavaScript to its last. The batch with the wake counted is recorded, not judged.
+- Both run plain and with 10 % method calls.
+- **Kill:** either line missed, plain or with calls. **If killed:** P4 reopens (V5-41 item 2).
 
 ## The clock
 

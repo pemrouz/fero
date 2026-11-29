@@ -24,7 +24,7 @@ export function renderGrid(ledger, slices, budget, later) {
   if (Array.isArray(slices)) out.push(row('', slices.map(s => String(s.name).split(' ')[0].slice(0, W - 1)), ''))
   out.push(line('-'))
   for (const l of ['L5', 'L4', 'L3', 'L2']) out.push(row(NAMES[l], cellsOf(l), edge(t.layers[l], budget?.layers?.[l])))
-  out.push(mid('the line: JavaScript above, Rust below'))
+  out.push(mid('the line: JavaScript above, Rust below; on servers Rust also holds L2\'s rows and built-in checks'))
   for (const l of ['L1', 'L0']) out.push(row(NAMES[l], cellsOf(l), edge(t.layers[l], budget?.layers?.[l])))
   out.push(line('-'))
   out.push(row(NAMES.D, cellsOf('D'), edge(t.layers.D, budget?.layers?.D)))
