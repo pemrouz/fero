@@ -1,0 +1,107 @@
+# Planted mistakes, one line each, on the marked lines of CallStream.tla.
+# README.md beside this file says what each kind is for ("Planted mistakes").
+#
+# id ; kind ; applies ; by ; where ; rule ; old text ; new text ; what the mistake is
+#
+#   kind     plant (a named stream plant), need (a need probe), line (a one-line mistake)
+#   applies  "all", or the candidates it applies to
+#   by       the properties of its row: a catch counts only by one of them, on a
+#            run where it holds unplanted (CanFinish: the live runs; NestDone:
+#            NoStuck on the nested worlds and the live runs nest-live and
+#            chain-live; safety: any safety property, CanFinish included)
+#   where    the runs it is tried on, in order: worlds (the twelve, rechain),
+#            resend (rs-crash rs-loss rs-other), live (the four live runs),
+#            nested (the four nested worlds), or run names.  For a need probe,
+#            what is left of "|" is the pick's way after unknown, which decides
+#            whether its rule counts; what is right of it is for the record.
+#   rule     the mark on the line it changes
+#
+# Named stream plants (stage 3).  Each must be caught for every surviving
+# candidate it applies to.  The resend runs are listed after the worlds: the
+# page names them as a place of a catch (s07), and a call's copy reaches a
+# leader a second time only there.
+s01 ; plant ; all ; NoStuck CanFinish ; worlds live ; new:number.rechain ; {<<StreamOf(a), num[a]>>} ; {} ; no rechain: after unknown the call's number is not a hole, so the next ask names it
+s02 ; plant ; all ; NoFalseSkip InOrder ; worlds resend ; new:number.rechain ; {<<StreamOf(a), num[a]>>} ; {<<StreamOf(a), num[a]>>, <<StreamOf(a), Before(a, num[a])>>} ; rechain names one number too far back: the number before the call becomes a hole too
+s03 ; plant ; all ; InOrder OneRun NoFalseSkip ; worlds resend ; new:call.take ; TakeLogged == TRUE ; TakeLogged == FALSE ; the number kept only in memory: the mark moves with no take record (K-a forms) or no end record (K-b forms, new:call.end on the same line)
+s04 ; plant ; all ; OkTrue ; worlds resend ; new:hand.stream ; HandToLeader == TRUE ; HandToLeader == FALSE ; a hand-in carries the call's stream and number and is judged by the take rule: a repeat, dropped
+s05 ; plant ; all ; CanFinish OneRunPerNumber ; retry retry-live ; new:retry.number ; RetryNew == TRUE ; RetryNew == FALSE ; a retry reuses the call's number: its first send takes the call's old number, which is not made a hole
+s07 ; plant ; all ; OneRun ; resend worlds ; new:hand.late ; HandLive(r) == r.t = term /\ ~r.cancelled ; HandLive(r) == ~r.cancelled ; a stale run's hand-ins are judged by a later leader
+s08 ; plant ; ka-c1 kbg-c1 kbh-c1 ; O1Def ; worlds ; new:client.wait ; ClientWait == Client = "C1" ; ClientWait == FALSE ; no client wait
+s09 ; plant ; ka-c1 kag-c0 kah-c0 kbg-c1 kbh-c1 ; NoStuck NestDone ; nested nest-live chain-live ; new:run.stream ; Form == "run" ; Form == "first" ; the first form: a run's asks go in the session's stream and pass a wait or hold only if made inside the waiting call's own handler
+s10 ; plant ; all ; NoFalseSkip ; worlds resend ; stream-numbers.8 ; RepeatLog == SubSeq(log["g0"], 1, ci["g0"]) ; RepeatLog == log["g0"] ; a repeat answered from an entry that has not committed
+s12 ; plant ; kah-c0 kbh-c0 kbh-c1 ; NoStuck ; worlds resend ; new:hold.drop ; HoldDrop == TRUE ; HoldDrop == FALSE ; held asks kept across a lost leadership: they wait on a stale run, which no live run's end releases
+s13 ; plant ; ka-c1 kag-c0 kah-c0 kbg-c0 kbh-c0 kbg-c1 kbh-c1 ; NoStuck NestDone ; nested nest-live chain-live ; new:run.stream ; Form == "run" ; Form == "none" ; no run stream and no exemption: a run's asks go in the session's stream
+s14 ; plant ; all ; Once ; worlds resend ; new:hand.stream ; LeaderN == Len(log["g0"]) + 1 ; LeaderN == Cardinality({i \in DOMAIN log["g0"] : log["g0"][i].sid = LS /\ \E r \in runs : r.id = log["g0"][i].run /\ r.t = term}) + 1 ; the slot leader's stream numbered by a counter that starts again at each term
+s15 ; plant ; all ; OkTrue ; worlds resend ; writer-judging.10 ; AnswerWaits == TRUE ; AnswerWaits == FALSE ; a call answered at its handler's end, before its records commit
+s19 ; plant ; kag-c0 ; O1Def ; worlds ; new:call.busy ; BusyOn == Kernel = "Kag" ; BusyOn == FALSE ; no busy: a later ask is taken while the run is live
+s20 ; plant ; kah-c0 ; O1Def ; worlds ; new:call.hold ; HoldOn == Kernel \in {"Kah", "Kbh"} ; HoldOn == Kernel \in {"Kbh"} ; no hold (K-a-hold): a later ask is judged while the run is live
+#
+# Need probes (stage 3).  Each switches off a rule a candidate carries only
+# if it is shown needed.  A catch on the pick's way after unknown (rechain
+# for every candidate, stage 2) counts; the runs after "|" are for the record.
+s06 ; need ; all ; safety ; worlds live|resend ; new:call.table ; TableOn == TRUE ; TableOn == FALSE ; the table of running calls: a copy of a running call is judged as if no run were live
+s11 ; need ; kbg-c0 kbh-c0 kbg-c1 kbh-c1 ; safety ; worlds live|resend ; new:call.cancel ; CancelOn == TRUE ; CancelOn == FALSE ; the cancel rule
+s17 ; need ; all ; safety ; dup|rs-crash rs-other ; route-forward.1 ; RelayUnknown == TRUE ; RelayUnknown == FALSE ; the relay's unknown: a call may be sent again after a leader took it, as a relay that answered retry would cause (world dup)
+s18 ; need ; all ; OkTrue ; worlds|resend ; new:call.skip ; SkipRead == "unknown" ; SkipRead == "ok" ; the caller reads skipped on a call as ok
+#
+# One-line mistakes (stage 4), on the pick and the runner-up only, of the
+# study's kinds (DEV-10 d): drop a guard, flip < and <=, drop or weaken an
+# update, read the wrong place.  Caught by any required property (the safety
+# properties, CanFinish, and O1Def where it holds unplanted) on the pick's way
+# after unknown (rechain).  The switch lines (118 to 134 and the lines whose
+# guard is a switch: 244, 245, 292, 334, 464, 548, 628) are planted by the
+# named plants and need probes above, so they get no second mistake here.
+# "applies" names the candidates on which the line is live.
+m01 ; line ; ka-c1 ; safety O1Def ; worlds live ; new:run.stream ; ~(Kernel = "Ka" /\ Client = "C0") ; ~(Kernel = "Ka") ; read the wrong place: run streams by the kernel only, so K-a with C1 loses them
+m02 ; line ; all ; safety O1Def ; worlds live ; new:hand.stream ; Len(log["g0"]) + 1 ; ci["g0"] + 1 ; a hand-in numbered from the commit index, not the log end
+m03 ; line ; kbg-c0 kbh-c0 kbg-c1 kbh-c1 ; safety O1Def ; worlds live ; new:hand.late ; r.t = term /\ ~r.cancelled ; r.t = term ; drop the guard: a cancelled run's hand-ins land
+m04 ; line ; ka-c1 kag-c0 kah-c0 kbg-c0 kbh-c0 kbg-c1 kbh-c1 ; safety O1Def ; worlds live ; new:hand.stream ; THEN 1 + r.id ; THEN WS ; read the wrong place: a run's ask to another group goes in the session's stream
+m05 ; line ; all ; safety O1Def ; worlds live ; slot-sequence.1 ; Len(log[g]) + 1 ; Len(log[g]) ; a record stamped one slot position short
+m06 ; line ; all ; safety O1Def ; worlds live ; stream-numbers.4 ; Hi(log[g], s) ; Hi(CL(g), s) ; the mark read from committed entries only, not the log end
+m07 ; line ; all ; safety O1Def ; worlds live ; stream-numbers.4 ; m.p <= hi ; TRUE ; drop the guard "the number before is at or below the mark"
+m08 ; line ; all ; safety O1Def ; worlds live ; stream-numbers.4 ; m.p <= hi ; m.p < hi ; flip <= to <
+m09 ; line ; all ; safety O1Def ; worlds live ; stream-numbers.4 ; hi < m.n ; TRUE ; drop the guard "the number is above the mark"
+m10 ; line ; all ; safety O1Def ; worlds live ; stream-numbers.4 ; hi < m.n ; hi <= m.n ; flip < to <=
+m11 ; line ; all ; safety O1Def ; worlds live ; stream-numbers.7 ; m.n <= hi ; m.n < hi ; flip <= to <: a copy at the mark is refused gap, not answered as a repeat
+m12 ; line ; all ; safety O1Def ; worlds live ; writer-judging.10 ; \A g \in G : \A i ; \A g \in {"g1"} : \A i ; read the wrong place: a call answers without waiting for its records in its own group
+m13 ; line ; all ; safety O1Def ; worlds live ; writer-judging.10 ; \E i \in 1..ci["g0"] ; \E i \in 1..Len(log["g0"]) ; a call answers once its take or end record is appended, not committed
+m14 ; line ; all ; safety O1Def ; worlds live ; writer-judging.10 ; \E i \in 1..ci["g1"] ; \E i \in 1..Len(log["g1"]) ; a call answers once its record in the other group is appended, not committed
+m15 ; line ; all ; safety O1Def ; worlds live ; stream-numbers.2 ; <<StreamOf(a), k>> \notin holes ; TRUE ; drop the guard: a copy names a hole as its number before
+m16 ; line ; all ; safety O1Def ; worlds live ; stream-numbers.2 ; k \in 1..(n - 1) ; k \in 1..n ; the number before may be the ask's own number
+m17 ; line ; ka-c1 kag-c0 kah-c0 kbg-c0 kbh-c0 kbg-c1 kbh-c1 ; safety O1Def ; worlds live ; stream-numbers.1 ; num[b] # 0 /\ StreamOf(b) = s ; num[b] # 0 ; read the wrong place: the next number counted over every stream
+m18 ; line ; ka-c1 kbg-c1 kbh-c1 ; safety O1Def ; worlds live ; new:client.wait ; MadeBefore(b, a) /\ Made(b) ; MadeBefore(a, b) /\ Made(b) ; read the wrong place: the wait looks at the asks made later
+m19 ; line ; ka-c1 kbg-c1 kbh-c1 ; safety O1Def ; worlds live ; new:run.stream ; StreamOf(b) = StreamOf(a) ; TRUE ; drop the guard: an ask waits behind another writer's call
+m20 ; line ; ka-c1 kbg-c1 kbh-c1 ; safety O1Def ; worlds live ; new:client.wait ; status[b] = "none" ; status[b] \in {"none", "unknown"} ; weaken: unknown does not end the wait
+m21 ; line ; ka-c0 kag-c0 kah-c0 kbg-c0 kbh-c0 ; safety O1Def ; worlds live ; stream-numbers.1 ; (MadeBefore(b, a) /\ S[a].inside = 0) => (num[b] # 0 \/ retried[b]) ; TRUE ; drop the guard: C0 sends root asks out of the order made
+m22 ; line ; ka-c1 kbg-c1 kbh-c1 ; safety O1Def ; worlds live ; stream-numbers.1 ; (num[b] # 0 \/ status[b] = "timeout" \/ retried[b]) ; TRUE ; drop the guard: C1 sends the asks to one partition out of the order made
+m23 ; line ; all ; safety O1Def ; worlds live ; stream-numbers.2 ; p |-> Before(a, n) ; p |-> 0 ; a copy names nothing before it
+m24 ; line ; all ; safety O1Def ; worlds live ; stream-numbers.2 ; p |-> Before(a, n) ; p |-> n - 1 ; a copy names the number just below its own, even a hole
+m25 ; line ; all ; safety O1Def ; worlds live ; client-sessions.1 ; m.n = num[m.a] /\ m.c ; m.c ; drop the number from recv.latest: a late copy of an old number answers the ask
+m26 ; line ; all ; safety O1Def ; worlds live ; client-sessions.1 ; m.c = copies[m.a] /\ status ; status ; drop the copy number from recv.latest
+m27 ; line ; kag-c0 kah-c0 ; safety O1Def ; worlds live ; new:call.busy ; StreamOf(r.a) = m.sid /\ S[r.a].part ; TRUE /\ S[r.a].part ; drop the guard: busy or hold behind another writer's call
+m28 ; line ; kah-c0 ; safety O1Def ; worlds live ; new:call.hold ; Kernel = "Kah" /\ m.n > hi ; Kernel = "Kah" /\ m.n < hi ; flip > to <: K-a-hold holds only copies below the mark
+m29 ; line ; kbh-c0 kbh-c1 ; safety O1Def ; worlds live ; new:call.hold ; Kernel = "Kbh" /\ m.p > hi ; Kernel = "Kbh" /\ m.p < hi ; flip > to <: K-b-hold holds only copies whose number before is below the mark
+m30 ; line ; all ; safety O1Def ; worlds live ; stream-numbers.8 ; /\ RunCommitted(r) ; /\ TRUE ; a kept answer given before the run's records commit
+m31 ; line ; all ; safety O1Def ; worlds live ; stream-numbers.8 ; THEN FALSE ; THEN SkipTell(a) /\ UNCHANGED answeredBy ; a repeat whose record is only in the tail is answered at once
+m32 ; line ; all ; safety O1Def ; worlds live ; stream-numbers.8 ; ELSE SkipTell(a) ; ELSE SetStatus(a, "ok") ; a repeat with no record answered ok
+m33 ; line ; kah-c0 kbh-c0 kbh-c1 ; safety O1Def ; worlds live ; new:call.hold ; held' = hs \cup {[m |-> m, run |-> HoldRun(m, hi)]} ; held' = hs ; drop the update: a held copy is lost
+m34 ; line ; all ; safety O1Def ; worlds live ; new:call.table ; {[r EXCEPT !.c = Max({@, m.c})]} ; {r} ; drop the update: the table does not note the copy that waits
+m35 ; line ; all ; safety O1Def ; worlds live ; stream-numbers.5 ; m.sid, m.n, S[a].part ; m.sid, m.p, S[a].part ; a write's entry does not raise the mark to its number
+m36 ; line ; ka-c0 ka-c1 kag-c0 kah-c0 ; safety O1Def ; worlds live ; new:call.take ; m.sid, m.n, "-" ; m.sid, m.p, "-" ; the take record does not raise the mark to the call's number
+m37 ; line ; all ; safety O1Def ; worlds live ; stream-numbers.6 ; ELSE Refuse(m, hi, hs) ; ELSE Repeat(m, hs) ; read the wrong place: a copy past a gap is answered as a repeat
+m38 ; line ; all ; safety O1Def ; worlds live ; route-smart.2 ; {m \in msgs : m.g = "g0" /\ m.a = a /\ m.n = num[a]} ; {} ; a call's earlier copy stays in flight when it is sent again
+m39 ; line ; all ; safety O1Def ; worlds live ; route-forward.1 ; CallAgain(a) => (~taken[a] \/ ~RelayUnknown) ; TRUE ; drop the guard: a call is sent again after a leader took it
+m40 ; line ; kah-c0 kbh-c0 kbh-c1 ; safety O1Def ; worlds live ; route-smart.2 ; ~\E h \in held : h.m.a = a /\ h.m.n = num[a] ; TRUE ; drop the guard: a call is sent again while its copy is held
+m41 ; line ; all ; safety O1Def ; worlds live ; writer-judging.3 ; AfterU(a, "unknown") ; SetStatus(a, "unknown") ; drop the update: told unknown, with no rechain, resend or retry after it
+m42 ; line ; all ; safety O1Def ; worlds live ; client-sessions.14 ; ~IsCall(m.a) ; TRUE ; drop the guard: a relay forwards a call's copy twice
+m43 ; line ; all ; safety O1Def ; worlds live ; client-sessions.14 ; /\ ~Door ; /\ TRUE ; drop the guard: a write's copy forwarded twice where a first send may be refused outside the log
+m44 ; line ; all ; safety O1Def ; worlds live ; client-sessions.7 ; m.c = 1 /\ m.f ; m.c = 1 ; weaken first.only: a copy sent again may be refused outside the log
+m45 ; line ; all ; safety O1Def ; worlds live ; writer-judging.2 ; ci["g0"] >= x.at ; TRUE ; a refusal outside the log answered before its log end commits
+m46 ; line ; all ; safety O1Def ; worlds live ; client-sessions.1 ; x.n = num[x.a] /\ x.c = copies[x.a] /\ status ; status ; drop recv.latest from the refusal's answer
+m47 ; line ; kah-c0 kbh-c0 kbh-c1 ; safety O1Def ; worlds live ; new:call.hold ; r.t = term /\ (Ended(r) \/ r.cancelled) ; r.t = term ; drop the guard: a held copy is released while its run is live
+m48 ; line ; all ; safety O1Def ; worlds live ; new:hand.stream ; x, r.a, r.id) ; x, r.a, 0) ; read the wrong place: a hand-in's record names no run
+m49 ; line ; kbg-c0 kbh-c0 kbg-c1 kbh-c1 ; safety O1Def ; worlds live ; new:call.end ; StreamOf(r.a), r.n, "-" ; StreamOf(r.a), r.p, "-" ; the end record does not raise the mark to the call's number
+m50 ; line ; all ; safety O1Def ; worlds live ; writer-judging.3 ; IsCall(a) /\ status[a] = "none" ; IsCall(a) /\ status[a] # "none" ; flip: the calls that wait are not the ones a leader change tells unknown
+m51 ; line ; all ; safety O1Def ; worlds live ; writer-judging.3 ; deposed \cup {<<a, num[a]>> : a \in Waiting} ; deposed ; drop the update: a leader change tells no call unknown
+m52 ; line ; all ; safety O1Def ; worlds live ; new:retry.number ; (b < a \/ retried[a]) ; (b < a) ; read the wrong place: a retry counts as made at its call's place, so it may go before the asks made after the call
+m53 ; line ; ka-c1 kbg-c1 kbh-c1 ; safety O1Def ; worlds live ; new:client.wait ; /\ ~retried[b] ; /\ TRUE ; drop the guard: a retried call still holds the wait, now on its retry
