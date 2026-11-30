@@ -1,6 +1,8 @@
 # Question 6. Slice 1, L2 and row D in V5-42's form: their budgets
 
-**Open.** Under V5-40 it is the owner's: a budget passed beyond its headroom is a promise. It is due before slice 1's server backing is built (`data-backing.1` to `.4`), and before any new record in slice 1, L2 or row D. If it waits: the plain write path goes on; the backing waits; `data-backing.2` keeps two rules in one record. Silence is never a yes. Every count below is from the ledger on 2026-11-30 *(counted)*.
+**Answered 2026-11-30: A, the budget line at the end of this card** (V5-43 in [DECISIONS](../../docs/DECISIONS.md)). Row D goes to 56, L2 to 110, slice 1 to 262 and the whole to 833, with 5 % of headroom. The three records are split: `data-backing.5`, `app-judging.4` and `row-store.9` each take one of the two rules that `data-backing.2`, `app-judging.2` and `row-store.2` held. The card below is kept as it was asked.
+
+**Open until 2026-11-30.** Under V5-40 it is the owner's: a budget passed beyond its headroom is a promise. It is due before slice 1's server backing is built (`data-backing.1` to `.4`), and before any new record in slice 1, L2 or row D. If it waits: the plain write path goes on; the backing waits; `data-backing.2` keeps two rules in one record. Silence is never a yes. Every count below is from the ledger on 2026-11-30 *(counted)*.
 
 ## What V5-42's form costs in rules
 
