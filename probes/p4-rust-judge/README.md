@@ -10,7 +10,7 @@ Some words used here. A **leader** is the server that takes a group's writes. **
 
 ## The answer
 
-Moving the built-in check into Rust takes judging off the main thread. **With rows held as bytes in Rust (form B-R), P4's path meets both lines at a million rows, with method calls mixed in too. With rows kept as `data`'s objects (form A-R), it meets the rate line and fails the batch line, on the fold alone** *(measured, provisional)*.
+Moving the built-in check into Rust takes judging off the main thread. **With rows held as bytes in Rust (form B-R), P4's path meets both lines at a million rows; with method calls mixed in, its batch is at the line, not judged here (0.245 ms). With rows kept as `data`'s objects (form A-R), its rate is at the line, not judged here (581,029), and it fails the batch line, on the fold alone** *(measured, provisional)*.
 
 1. **Form A-R, rows as `data`'s objects found by number id**: 581,029 records a second (passes, 16 % over the line) and 0.770 ms a batch at the 99th percentile (fails, 2.6 times the line). The main thread does only the take, the decode and `data`'s lane, and that alone is 0.33 to 0.40 ms at the median batch. It is busy 99 % of the time flat out, and a third of that is garbage collection.
 2. **Form B-R, rows as bytes in Rust**: 896,088 records a second (passes, 79 % over) and 0.156 ms a batch (passes, 48 % under). The main thread only takes the notices and tells `data` which rows changed: 0.06 ms at the median batch. One Rust thread judges and applies, and it sets the rate.
