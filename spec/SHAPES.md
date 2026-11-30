@@ -549,15 +549,18 @@ A **row number** is a row's place in a server's row store (`row-store.1`). It is
 
 ### 10.2 A write app code made, going down
 
-JavaScript hands down the writes a call's handler made, and each write its app rules passed, each with the ask it answers. Rust judges them at the log end like every write, stamps the slot's next sequence and the writer time (`writer-time.2`, `writer-time.3`), and adds the term, the base offset and the checksum *(reasoned from V5-42 and probe P4-perf)*. A plain write never comes this way, since it never went up.
+JavaScript hands down the writes app code made, each with the ask it answers, at the end of each main-thread turn (10.7). A call's handler hands down the writes it has made so far each time it yields, at an `await` or at its end, so a handler may await its own write's commit. Rust judges each write at the log end like every write, stamps the slot's next sequence and the writer time (`writer-time.2`, `writer-time.3`), and adds the term, the base offset and the checksum *(reasoned from V5-42 and probe P4-perf)*. A plain write never comes this way, since it never went up.
+
+**In slice 1** a call brings up no row and holds none, and each write its handler makes is an ordinary write, judged with only the guard it carries (`writer-judging.9`). It is the form both answers to spec/NOTES E share, and it gives no write a guard its author did not write. **From slice 4** a write with a synchronous app rule goes up with its row, holds the row, and comes back here whole (`app-judging.1` to `app-judging.3`).
 
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
 | 1 | group | 18 | Which group's log takes it | P |
-| 2 | link and ask number | `u32`, `varint` | The ask this answers. Its hold on its row ends once these writes are judged (`app-judging.2`) | N |
-| 3 | outcome | `u8` | 0: the changes follow. Else the refusal code (11.7) the app code gave, such as `threw`, `rule` or `invalid`. With `threw`, the changes a handler made before it threw still follow, since they stay (`methods.10`); with any other code, none do. The kernel answers a refusal once the log end it was judged on has committed (`writer-judging.2`) | N |
-| 4 | reason or result | a value (section 4) | With a refusal, the author's own words (7.5's `ANSWER` field 9); else a call's return value, sent once its writes commit (field 10) | N |
-| 5 | changes | `varint` count, then each as 7.5's fields 14 to 17 | What to write. A change to the ask's own row is judged against the version that row came up at (`app-judging.1`); any other change is judged as a plain write | S (the writes), P (encoding) |
+| 2 | link and ask number | `u32`, `varint` | The ask this answers. From slice 4, a held row's hold ends once this write is judged (`app-judging.2`) | N |
+| 3 | outcome | `u8` | 0: the handler goes on; changes follow. 1: the handler or the rule ended; changes and the return value follow. 2: the app code refused; a refusal code and its reason follow | N |
+| 4 | refusal code | `u8`, with outcome 2 | The code (11.7) the app code gave, such as `threw`, `rule` or `invalid`. With `threw`, the changes a handler made before it threw still follow, and those it handed down before stay (`methods.10`); with any other code, no changes follow. The kernel answers a refusal once the log end it was judged on has committed (`writer-judging.2`) | N |
+| 5 | reason or result | a value (section 4) | With a refusal, the author's own words (7.5's `ANSWER` field 9); with outcome 1, a call's return value. The kernel sends the answer once every write the call made has committed (`writer-judging.10`; field 10) | N |
+| 6 | changes | `varint` count, then each as 7.5's fields 14 to 17 | What to write. A write a call's handler made is judged as an ordinary write, with only the guard it carries (`writer-judging.9`). From slice 4, a write with a synchronous app rule is judged against the version its row came up at as well (`app-judging.3`) | S (the writes), P (encoding) |
 
 ### 10.3 Items coming up
 
@@ -566,12 +569,13 @@ Each item is a `u8` kind, a `u32` length and a body.
 | Kind | Body | State |
 |---|---|---|
 | 1 committed batches | group, then batches as 5.3, in offset order. On a server they come up only for a reader of the log in this process (`changes()`): the fold is the kernel's | S (committed batches in offset order), P (only for a log reader, V5-42) |
-| 2 an ask to run | link, then an `ASK` body (7.5), then the row as it came up: its row number `varint`, its version (3.1) and its bytes (section 4), or "no row". A call, or a write with an app rule, once the writes ahead of it on its row have committed | P (the ask), N (the row, `app-judging.1`) |
+| 2 an ask to run | link, then an `ASK` body (7.5). In slice 1, a call, with no row. From slice 4, a write with a synchronous app rule, sent once the writes ahead of it on its row have committed, then the row as it came up: its row number `varint`, its version (3.1) and its bytes (section 4), or "no row" (`app-judging.1`) | P (the ask), N (the row, slice 4) |
 | 3 leadership | group, gained or lost, term. On a loss, waiting answers become `unknown` | S (the event, LAYERS 2.4), P |
 | 4 a picture installed | group. The kernel has replaced that group's rows in its row store from a snapshot (section 9); `data` drops what it was told of them | S (the event), N (the rows stay in Rust, V5-42), slice 2 |
 | 5 a served-view `SUB` to allow | link, then a `SUB` body | slice 5 |
 | 6 not used | Was the peers' clock readings, for L2 to make writer time from. The kernel stamps writer time now (V5-42), so nothing crosses. The number is not reused | dropped |
 | 7 notices | group, then one notice per record applied, as 10.6 | N (`row-store.4`) |
+| 8 read again | group, then each row a window changed, once: its row number `varint`, and the version (3.1) and bytes (section 4) `data` was last told, or "no row". It comes in place of that window's notices once they passed a set size; `data` reads each row again (call 6) and tells its listeners one change a row (`row-store.8`) | N, slice 2. Until then slice 1b's kernel waits past the set size, a stand-in (spec/ROWSTORE.md part 5) |
 
 ### 10.4 The recorder's tape
 
@@ -633,6 +637,7 @@ Shape state: **draft**. Built in slice 1. A notice tells JavaScript that the ker
 
 - **While nothing listens** to a resource's rows, a notice is fields 1 to 3 alone, and `data` is told nothing per row (`row-store.4`); the backing need not read them. Alone, this took a batch from 0.158 to 0.028 ms at the 99th percentile at a million rows *(measured, provisional)*.
 - **When a listener comes or goes**, `data` says so with call 7, and the kernel switches at its next take. The probes chose the form once, at setup; the switch is not built (spec/NOTES).
+- **Past a set size** of notices the main thread has not taken, a window's notices are dropped and its take gives one read-again item instead (10.3 kind 8, `row-store.8`, slice 2), so a stalled main thread costs the kernel bounded memory (spec/ROWSTORE.md part 5).
 - **Two records on one row in one take** give two notices; `data` merges them by its own rules for two changes in one commit, as the probe's backing does.
 - **Only the listeners' fields** (flag bit 4, field 4) is a proposal, not built: the probe's notices carried whole bytes, and its backing made rows with only the declared fields in JavaScript *(checked: its backing.mjs and make.mjs)*. Whether the kernel cuts the bytes first is slice 1's to time; until then the notice carries the whole row.
 - **No text key** rides a notice: `data` keys a server's rows by row number, and code that names a key reads it through call 6. The probe's notice carried the key and never read it *(checked: its backing)*.
@@ -813,7 +818,7 @@ Each closes by a model, a probe of slice 0, a timing in slice 1, or an owner's c
 | 21 | Where do a row's expiry time and `while: 'session'` ride in a record? | **Closed here**: more-flags bits 0 and 1; the expiry time is a field after the change (5.2 field 12), and `while: 'session'` needs none | **Slice 1**: fixed for the build with the record; slice 4 builds them |
 | 22 | How are L2's tables laid out in a snapshot? How is a big picture or snapshot cut into parts, and is each part checked? | Rows in blocks with a checksum each; tables not drafted | Slice 2; each table's own model |
 | 23 | Does the tape checksum its events? How long is its window, and which config key sets it? | No checksum of its own in slice 1; the window is not picked | Slice 1's two recorder pins |
-| 24 | What exactly crosses the line: the log's own batch bytes, or a leaner form for the fold? Who stamps writer time? | **Closed by V5-42 and probe P4-perf.** On a server the fold is the kernel's: notices cross (10.6), lean while nothing listens, and an ask to run crosses with its row (10.3); committed batches cross only for a log reader in this process. The kernel stamps writer time (`writer-time.2`, `writer-time.3`), so no clock reading crosses | Closed 2026-11-30 |
+| 24 | What exactly crosses the line: the log's own batch bytes, or a leaner form for the fold? Who stamps writer time? | **Closed by V5-42 and probe P4-perf.** On a server the fold is the kernel's: notices cross (10.6), lean while nothing listens, and an ask to run crosses, with its row only for a write with a synchronous app rule, from slice 4 (10.3); committed batches cross only for a log reader in this process. The kernel stamps writer time (`writer-time.2`, `writer-time.3`), so no clock reading crosses | Closed 2026-11-30 |
 | 25 | Which raw health numbers does Rust hand up, and in what layout? | Section 10.5 | Slice 1 (the least), slice 2 (whole, OPS-02) |
 | 26 | Where do the resource check and the method table ride? The record's reading is not modelled | On the first `ASK` or `SUB` for a resource on a link, and its answer | **Slice 1**: slice 1's client model takes two resources on one link, since its path already has two (`orders` and the deriver's `totals`) |
 | 27 | A record may be 1 MB and a batch 1 MB. What is the largest record that fits a batch with its header, and is a bigger one cut across frames or refused? | Refused `too-large` | Slice 1 |

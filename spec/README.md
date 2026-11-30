@@ -2,18 +2,19 @@
 
 Nothing is built yet. These pages are what the build is steered by.
 
-1. [SYSTEM.md](SYSTEM.md): what fero v5 is, on one screen. [SHAPES.md](SHAPES.md): the shapes in bytes, a draft.
+1. [SYSTEM.md](SYSTEM.md): what fero v5 is, on one screen. [SHAPES.md](SHAPES.md): the shapes in bytes, a draft. [ROWSTORE.md](ROWSTORE.md): how a server's row store keeps its rows, settled on paper before its code.
 2. [ledger.json](ledger.json): every first-build rule, one record each, sorted by layer then id. [later.json](later.json): rules kept for after the first build. [retired.json](retired.json): ids that were given up and are never used again.
 3. [slices.json](slices.json): the nine slices, 0 to 8, each with its rule count, its models, its pins and what the owner sees and runs.
 4. [budget.json](budget.json): the most rule records each layer, each slice and the whole may hold. It was set by [cards/0001-budget.md](cards/0001-budget.md), the first question for the owner, and accepted as V5-25. [cards/0002-models.md](cards/0002-models.md) raised slice 3 to 58 (V5-36). The budget is on the margins only; no cell of the grid has one.
 5. [NOTES.md](NOTES.md): what the ledger leaves out and why, what was settled when it was put together, and every open question.
+6. [cards/](cards): the questions for the owner, one card each, asked one at a time (V5-40). A card rewritten before the owner answers keeps its earlier recommendation in view and says why it changed, or that it did not. Once answered, a card is kept as it was asked, and a later correction is a dated note at its end.
 
 ## The counts
 
 Counted by the tools from `ledger.json`; the gate fails if these lines drift.
 
-Records by layer: L0 88, L1 226, L2 107, L3 151, L4 109, L5 110, D 55.
-Records by slice: S0 0, S1 269, S2 136, S3 56, S4 147, S5 78, S6 84, S7 22, S8 54.
+Records by layer: L0 88, L1 226, L2 110, L3 151, L4 109, L5 110, D 55.
+Records by slice: S0 0, S1 267, S2 137, S3 57, S4 150, S5 78, S6 84, S7 22, S8 54.
 
 ## The bars
 
@@ -23,7 +24,7 @@ The bars are the rows REQUIREMENTS marks MUST *(checked against its last column)
 
 A record's `layer` names the job a rule does, not the language it runs in. On a client every rule runs in TypeScript: a client has no Rust. On a server V5-42 moves the line into L2, by one test: **Rust runs a rule that keeps the rows, or that is a check running no app code; JavaScript runs a rule that runs app code, or reads what the app declares** *(the test of [P4-rust-judge](../probes/p4-rust-judge/README.md), section 7)*. By mechanism, on a server:
 
-- **Rust:** L0 and L1; L3's byte-moving part (the fan-out of committed bytes); and in L2, the rows (`row-store`, and the server's half of `fold-all`, `row-version` and `whole-hold`), the judge and its tables (`writer-judging`, `judging-state`, `judged-writes`, `field-guards`, `field-records`, `shape-rule`, `room-write`, `slot-sequence`, `stream-numbers`, `fence-tokens`, `writer-time`, `caller-keys.9` to `.11`, and the leader's rules of `client-sessions`, `srchi-marks` and `presence-rows`), the wake (`main-wake`), and the hold and the row a call takes up (`app-judging`).
+- **Rust:** L0 and L1; L3's byte-moving part (the fan-out of committed bytes); and in L2, the rows (`row-store`, and the server's half of `fold-all`, `row-version` and `whole-hold`), the judge and its tables (`writer-judging`, `judging-state`, `judged-writes`, `field-guards`, `field-records`, `shape-rule`, `room-write`, `slot-sequence`, `stream-numbers`, `fence-tokens`, `writer-time`, `caller-keys.9` to `.11`, and the leader's rules of `client-sessions`, `srchi-marks` and `presence-rows`), the wake (`main-wake`), and from slice 4 the hold and the row a write with a synchronous app rule takes up (`app-judging`).
 - **JavaScript:** app code and what the app declares (`leader-code`, `call-path`, `access-rules` until the door, and a once name's claim and handler, `caller-keys.1` to `.8`); what names `data`'s build or a row's shape (`fold-version`, `shape-version`, `stream-rows`); the rest of L3; L4; L5; and row D.
 
 A writer's own rules inside these mechanisms (numbering its writes, keeping its session) run where the writer runs, most often a client. `record-key`, the shape of a record's key, is read on both sides. No field of a record names its side: the test decides it, and this list moves with the ledger.

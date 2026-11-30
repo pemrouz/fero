@@ -16,7 +16,7 @@
   "pins": [
    "kill line, not a pin: TEST-01 (P2: 200 full-stack seeds within 1 s)",
    "kill line, not a pin: PERF-08 (P7: the commit path on real disks)",
-   "kill line, not a pin: P4's two lines again, in V5-42's form, on the quiet machine, before slice 1b (V5-42 item 4). At a million rows: 500,000 records a second or more (the median of five 10 s runs), and at most 0.3 ms of main-thread time a batch at the 99th percentile at 50,000 writes a second, read as the window, as P4-rust-judge and P4-perf read it. Both read plain and with 10 % method calls; the batch with the wake counted is recorded, not judged. A kill there reopens P4 (V5-41 item 2)",
+   "kill line, not a pin: P4's two lines again, in V5-42's form, on the quiet machine, before slice 1b (V5-42 item 4), by the probe sheet's reading, rewritten on 2026-11-30 before any run of it. At a million rows: 500,000 records a second or more (the median of five 10 s runs; ten if the five spread over 20 %, and then the first five and all ten must both pass), plain and with 10 % method calls in slice 1's form; and at most 0.3 ms of main-thread time a batch at the 99th percentile at 50,000 writes a second, judged with the wake counted, plain, with calls and with a running sum listening (three 60 s runs a case; six if one run is over 20 % from the pooled, and then the first three and all six must both pass; an incomplete run is a miss; a pass within 10 % of a line is run again by a second reader). The window is recorded; the kernel thread's step at the 99th percentile is recorded from a kept histogram and judged once P7 sets PERF-08's split. Also recorded: the processor, the longest pause between windows, rows of 256 bytes, 100 % calls, a follower's apply, 4 and 8 million rows, skewed keys. A kill there reopens P4 (V5-41 item 2)",
    "kill lines with no bar id: P1, P3 to P6 (BUILD 3.3)"
   ],
   "data5": [],
@@ -27,11 +27,11 @@
  {
   "slice": 1,
   "name": "one write",
-  "adds": "One write through every layer: a resource founded with two groups on three servers, a commit on disk at a majority, a fold on every copy, a live link over both groups, and a deriver that writes exactly once per record. On servers it is V5-42's form: the rows held as bytes in the kernel's row store, the built-in checks judged in Rust as each write arrives, one method run in JavaScript with its row brought up and held, its write judged again in Rust, and the main thread woken once a take, telling data only what a listener needs.",
+  "adds": "One write through every layer: a resource founded with two groups on three servers, a commit on disk at a majority, a fold on every copy, a live link over both groups, and a deriver that writes exactly once per record. On servers it is V5-42's form: the rows held as bytes in the kernel's row store, the built-in checks judged in Rust as each write arrives, one method run in JavaScript, each write its handler makes going down as an ordinary write judged in Rust with only the guard it carries and its answer sent once those writes commit (the form both answers to the owner's question E share), and the main thread woken once a take, telling data only what a listener needs.",
   "rules": {
-   "records": 269,
-   "low": 265,
-   "high": 309
+   "records": 267,
+   "low": 263,
+   "high": 307
   },
   "models": [
    "P1's proof on every change",
@@ -42,14 +42,17 @@
    "whether plain writes need a majority of the sessions resource (owed)",
    "TEST-02: two runs of one seed give the same bytes, with fero.now(), fero.id(), ctx.now(), ctx.id() and writer time from the world (world.2, world.5; BUILD 2.4's lint keeps the clock and the random source in one file)",
    "TEST-08: simulated and real runs write one trace format, and a viewer test lines up one write's input, ask, records and answer by position (BUILD 2.5)",
-   "the leader's path in V5-42's form against a plain model in lockstep, with planted mistakes, as P4-perf checked it: the judge reads the log end, a hold lets no write through and its clock does not let a stale write in, every write app code made is judged again, reads keep the shadow, and every change a listener needs is told",
+   "the leader's path in V5-42's form against a plain model in lockstep, as P4-perf checked it, now with the commit lagging by several steps, a leader change inside a judged tail and a former leader cutting its tail; a monitor that every copy's rows, as key, version and bytes, are equal at each applied index; and planted mistakes it must catch: the judge reads a row's version or value as applied, not at the log end; a new leader judges before it has folded its earlier terms' tail; an earlier term's entry is applied from parts kept across a lost leadership; a place goes to another key while a judged record names it; and, as in P4-perf, a write app code made that is not judged again, a read past the saved bytes, a change a listener needs left untold (spec/ROWSTORE.md parts 1 and 6). The stream behind a call is picked with it, as slice 1a's first task (spec/NOTES 49)",
+   "the window mark of the row store, at the grain of single loads and stores, with the kernel, the main thread and one cut reader, before slice 1b's threads, with three planted mistakes: the mark set after the edit, a read without its second look, a window's saved bytes freed before its take (spec/ROWSTORE.md part 2)",
+   "the text key outward: two servers of one seed whose groups' records arrive in different orders give byte-equal output from every surface slice 1 has, outputs with no order compared as sets, and a tie or a key given out by row number is caught; data 5's suite runs each operator over a backing that numbers the same rows in two orders; a type check keeps the row number out of every public type (spec/ROWSTORE.md part 7)",
    "the two applies agree: the codec guard sends the same records through the kernel's apply and through data's lane, and compares the rows (fold-all.1, V5-23 item 3)"
   ],
   "pins": [
    "PERF-08",
    "PERF-09 (a SHOULD, held as the stop line; its per-writer half is advisory until slice 4), in V5-42's form: the built-in checks in Rust, the rows in the row store",
    "PERF-11",
-   "P4's batch line in V5-42's form, a split of PERF-08 (no bar id yet): main-thread time a batch at the 99th percentile at a million rows, read as the window, plain and with 10 % method calls; with the wake counted it is recorded, not judged, until P7's floors set the split",
+   "P4's batch line in V5-42's form, a split of PERF-08 (no bar id yet): main-thread time a batch at the 99th percentile at a million rows, judged with the wake counted, plain, with 10 % method calls and with a running sum listening; the window is recorded; the kernel thread's step at the 99th percentile is recorded from a kept histogram, and judged once P7's floors set the split",
+   "recorded until P7 sets PERF-08's split (no bar id yet): the kernel thread's step at the 99th percentile while the main thread reads every row in chunks, and while a cut is open; counted: the kernel thread takes no lock and never waits for a reader (spec/ROWSTORE.md part 2)",
    "counted, the line in V5-42's form (no bar id yet): a plain write makes no crossing and runs no JavaScript; at most one wake a step, and after a wake the main thread stops taking at the first take that finds nothing; while nothing listens, a notice holds only its flags, place and version",
    "recorded, not judged (no bar id yet): a first read by key on a server against data's own read of an object row, and the cost of making a changed row from bytes for a listener",
    "TEST-01 (a fresh world at p99 of warm worlds; the largest and the first world of a process are recorded, not judged: V5-31)",
@@ -65,16 +68,16 @@
   ],
   "owner_sees": "One write followed hop by hop in the viewer, 1,000 green seeds on the dashboard, the first example in four terminals, the pin sheet, and the map as a page.",
   "owner_runs": "the first example's check, which ends ok (planned: node examples/01/check.ts)",
-  "data5_note": "data 5's pre-release for slice 1 holds: the version on writes and on the lane (data-lane.1, .2) and the version column for clients (data-store.2), both done; the backing for rows held outside JavaScript (data-backing.1); rows keyed by their number in the row store on servers (data-backing.2); and listeners with the fields they read, which keeps notices lean while nothing listens (data-backing.3). It passes data's own perf pins before the slice closes"
+  "data5_note": "data 5's pre-release for slice 1 holds: the version on writes and on the lane (data-lane.1, .2) and the version column for clients (data-store.2), both done; the backing for rows held outside JavaScript (data-backing.1); rows keyed by their number in the row store on servers, with every order, tie, page cursor and key given out by the text key (data-backing.2); and listeners with the fields they read, which keeps notices lean while nothing listens (data-backing.3). It passes data's own perf pins before the slice closes"
  },
  {
   "slice": 2,
   "name": "groups that heal",
-  "adds": "Membership changes, learners, snapshots and leader transfer in use (their Raft rules are on from slice 1, with the port), healing, the hand-back, growth from one voter, a clean stop, the watchdog, the soft directory, founding with a candidate id, local snapshots and log trimming, repair from a peer, the operator's recover command, health in full.",
+  "adds": "Membership changes, learners, snapshots and leader transfer in use (their Raft rules are on from slice 1, with the port), healing, the hand-back, growth from one voter, a clean stop, the watchdog, the soft directory, founding with a candidate id, local snapshots and log trimming, repair from a peer, the operator's recover command, health in full, and the read-again item that bounds a stalled main thread's notices (row-store.8).",
   "rules": {
-   "records": 136,
-   "low": 134,
-   "high": 181
+   "records": 137,
+   "low": 135,
+   "high": 182
   },
   "models": [
    "E-51",
@@ -102,11 +105,11 @@
  {
   "slice": 3,
   "name": "slot move",
-  "adds": "The slot move in one commit, the slot table in the home log, the carried set, the grow rule by size and load, clients that learn new routes, the fold's rules for a moved slot.",
+  "adds": "The slot move in one commit, the slot table in the home log, the carried set, the grow rule by size and load, clients that learn new routes, the fold's rules for a moved slot, and a removed row's place given to another key (row-store.7).",
   "rules": {
-   "records": 56,
-   "low": 54,
-   "high": 78
+   "records": 57,
+   "low": 55,
+   "high": 80
   },
   "models": [
    "the full one-commit move model at 85 % (READY M6): models/slot-move; its first two models pass, its members model is at 62 % and owed",
@@ -129,22 +132,23 @@
  {
   "slice": 4,
   "name": "read surface",
-  "adds": "The lens in full, the four read verbs, positions, credits and pacing, methods on a path and at the root, the shape rule, room writes, field guards, the memory guard, config, the browser client and its WebSocket listener.",
+  "adds": "The lens in full, the four read verbs, positions, credits and pacing, methods on a path and at the root, the shape rule, room writes, field guards, the memory guard, config, the browser client and its WebSocket listener, and synchronous app rules (validation, schema and write rules) whose write goes up with its row and holds it (app-judging.1 to .3).",
   "rules": {
-   "records": 147,
-   "low": 146,
-   "high": 198
+   "records": 150,
+   "low": 149,
+   "high": 203
   },
   "models": [
    "E-55 and E-56's claims as checks on real code",
    "E-61's planted-mistake score from 84 % to 90 %",
    "pacing in a real client and a reconnect storm",
    "TEST-12's shuffle",
+   "the hold, in the leader's lockstep model with the commit lagging, before any hold is coded (spec/NOTES 49): a held row's write let through, a write let in after its hold's clock ran out, a hold kept across a lost leadership, a resend that comes while its rule runs judged a second time, and a write from app code left waiting behind another hold, each caught",
    "TEST-09: methods run as simulator steps under one seed, each simulated server with its own copy of the handlers, through a copy dying between ask and answer, two copies racing and a retry landing twice; the planner is a simulated client whose hints come late, twice and out of order (planner-hints, slice 2)",
    "TEST-04: bind tests: a bound name reaches only the stand-in its binding picks, and an unbound one is refused unbound and makes no network call (world.1, world.4); the tape stand-in joins in slice 6"
   ],
   "pins": [
-   "PERF-10",
+   "PERF-10; its held-row read under 100 ns is judged on clients, and on servers waits on card 0005 question 1: there a read makes the row from bytes, 984 ns for a first read by key at a million rows, 496 by row number, and 542 for a memo's read again (measured, provisional)",
    "PERF-11 again with credits on",
    "PERF-09's 2 million writes a second per writer",
    "fan-out over WebSocket at least 0.7 times TCP's (no bar id yet)",

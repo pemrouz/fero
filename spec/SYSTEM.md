@@ -16,7 +16,7 @@ fero is shared, live data for apps. An app names a resource, `fero('orders')`, a
 - **L5, libraries.** Locks, queues, sagas, `derive`, the past, gateways, the CLI.
 - **`data` 5, beside them.** The sibling engine, in TypeScript. It runs every view. On a client it holds the rows; on a server it reads them from Rust through one backing. Its rules are the ledger's row D. <sub>V5-14, V5-21, V5-42</sub>
 
-The ledger holds 846 rule records (834 to 1,062 at their low and high counts) *(counted)*.
+The ledger holds 849 rule records (837 to 1,068 at their low and high counts) *(counted)*.
 
 ## Rust and JavaScript
 
@@ -26,7 +26,7 @@ The line is V5-23 item 1, moved on servers by V5-42. A layer names a job, not a 
 - **On a server, JavaScript holds** app code (methods; validation, schema and write rules) on the main thread, the rest of L2 to L5, and `data`, which reads the rows through one backing and runs the views.
 - **Clients are unchanged:** TypeScript, the browser included, with rows as `data`'s objects.
 
-One rule still guards the line: **JavaScript runs once per decision, never once per delivery, and bytes cross in batches.** A crossing with 256 records costs 52 ns a record; one per record costs 3.8 µs *(measured, E-03)*. Rust never makes a JavaScript row, runs a view or runs app code. It judges every write app code made again at the log end, so two writes never both pass one version. In this form, at a million rows with nothing listening and an instant commit, a leader did 3.5 million records a second, with 0.02 ms of main-thread time a batch at the 99th percentile, 0.06 with the wake counted *(measured, provisional: probe P4-perf)*. <sub>V5-23.1, V5-42</sub>
+One rule still guards the line: **JavaScript runs once per decision, never once per delivery, and bytes cross in batches.** A crossing with 256 records costs 52 ns a record; one per record costs 3.8 µs *(measured, E-03)*. Rust never makes a JavaScript row, runs a view or runs app code. It judges every write app code made again at the log end, so two writes never both pass one version *(checked only for the version guard, with the commit at once)*. In this form, at a million rows with nothing listening, a leader judged and applied 3.5 million records a second in memory, with 0.02 ms of main-thread time a batch at the 99th percentile, 0.06 with the wake counted *(measured, provisional: probe P4-perf)*. That run had no journal, no Raft and no socket, the commit at once, the checksum off, the asks read ahead on a second core and rows of 38 bytes, so it is no reading of PERF-09, which counts persisted appends. <sub>V5-23.1, V5-42</sub>
 
 ## Server platforms
 
@@ -50,10 +50,10 @@ Slice 0 builds no rule. It proves the Raft port, which carries 71 of the ledger'
 2. **L3, client.** A credit lets it out (from slice 4).
 3. **L1, client.** The key hashes to a slot; the write goes to that slot's leader.
 4. **L0, leader.** A link thread reads the ask into its parts and hands it to the kernel.
-5. **L2, leader, in Rust.** The kernel judges the built-in checks at the log end and stamps the slot's next number and the writer time. A call, or a write with an app rule, first goes up to JavaScript with its row; the write its code makes comes back and is judged the same way.
+5. **L2, leader, in Rust.** The kernel judges the built-in checks at the log end and stamps the slot's next number and the writer time. A call goes up to JavaScript, where its handler runs; each write the handler makes comes back as an ordinary write, judged with only the guard it carries, and the call answers once those writes have committed. From slice 4 a write with a synchronous app rule goes up with its row and holds it until it comes back.
 6. **L1 and L0, every voter.** The leader sends the batch on and writes its own journal beside the sends.
 7. **L1.** A majority holds it on disk: it is committed.
-8. **L2, every server.** The kernel applies it to its row store; the leader at the places its judge kept. It wakes JavaScript once, which tells `data` only if something listens.
+8. **L2, every server.** The kernel applies it to its row store, which holds rows only as applied; the leader applies entries of its own term at the places its judge kept, and every other apply reads the log's bytes. It wakes JavaScript once, which tells `data` only if something listens.
 9. **L3.** Rust sends the committed bytes to every link that reads the row.
 10. **Client.** `data` folds it; the write resolves with the row's version.
 
