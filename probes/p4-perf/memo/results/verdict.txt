@@ -1,0 +1,45 @@
+P4-perf, the memo of rows handed out: the readings against the reading fixed in README.md
+
+the reading's sha256 before the lines runs (2026-11-30T00:43:11Z): f183c37dcb6a77e0e9d68e87939536913dcb6f1fbe05cb0a0ca2da905d946e93
+the reading's sha256 before the reads runs (2026-11-30T01:00:37Z): f183c37dcb6a77e0e9d68e87939536913dcb6f1fbe05cb0a0ca2da905d946e93
+the reading's sha256 now: f183c37dcb6a77e0e9d68e87939536913dcb6f1fbe05cb0a0ca2da905d946e93: unchanged since the runs (checked)
+
+Batches at 1,000,000 rows, paced at 50,000 writes a second, three runs of 60 s (measured, provisional)
+form | runs complete | p99 window | p99 with wake | mean window | mean with wake | per-run p99 | per-run mean | rows told a window | gc inside windows (max ms) | heap MB at end | box busy beside
+best:B | yes (3, 35078 batches) | 0.0205 | 0.0610 | 0.0060 | 0.0237 | 0.0183, 0.0212, 0.0215 | 0.0058, 0.0061, 0.0060 | 256.2 | 0, 0, 0 (0, 0, 0) | 42.5, 42.6, 42.6 | 0.032, 0.009, 0.004
+best:B+memo0 | yes (3, 35077 batches) | 0.0215 | 0.0605 | 0.0060 | 0.0240 | 0.0208, 0.0250, 0.0189 | 0.0058, 0.0063, 0.0060 | 256.2 | 0, 0, 0 (0, 0, 0) | 42.7, 42.5, 42 | 0.006, 0.002, 0.013
+best:B+memo | yes (3, 35045 batches) | 0.0545 | 0.0945 | 0.0237 | 0.0426 | 0.0514, 0.0582, 0.0529 | 0.0229, 0.0238, 0.0243 | 256.5 | 0, 0, 0 (0, 0, 0) | 59.4, 58.7, 60.8 | 0.006, 0.014, 0.009
+best:B+filterk | yes (3, 35073 batches) | 0.3625 | 0.4130 | 0.1979 | 0.2155 | 0.3773, 0.3857, 0.3129 | 0.2060, 0.1975, 0.1902 | 256.3 | 0, 0, 0 (0, 0, 0) | 225.8, 227.2, 226.3 | 0.013, 0.013, 0.017
+best:B+filterk+memo | yes (3, 35055 batches) | 0.3640 | 0.4320 | 0.2097 | 0.2297 | 0.4141, 0.3381, 0.3390 | 0.2092, 0.2078, 0.2120 | 256.4 | 0, 0, 0 (0, 0, 0) | 83.7, 274.4, 275.1 | 0.005, 0.017, 0.011
+
+The memo in the batch runs: rows at the start, rows at the end, rows dropped (counted)
+best:B+memo0: 0 -> 0, dropped 0; 0 -> 0, dropped 0; 0 -> 0, dropped 0
+best:B+memo: 100000 -> 4896, dropped 95104; 100000 -> 4896, dropped 95104; 100000 -> 4896, dropped 95104
+best:B+filterk+memo: 100000 -> 4896, dropped 95104; 100000 -> 4896, dropped 95104; 100000 -> 4896, dropped 95104
+
+1. No added cost to a batch with nothing listening: FAIL
+  best:B+memo0: p99 window 0.0215 against 0.0205 (+4.9 %, pass); with the wake 0.0605 against 0.0610 (-0.8 %, pass); mean window 0.0060 against 0.0060 (+1.1 %, pass); the mean's difference a changed row 0.3 ns (arithmetic): pass
+  best:B+memo: p99 window 0.0545 against 0.0205 (+165.9 %, FAIL); with the wake 0.0945 against 0.0610 (+54.9 %, FAIL); mean window 0.0237 against 0.0060 (+296.6 %, FAIL); the mean's difference a changed row 69.0 ns (arithmetic): FAIL
+3. The effect on a filter view's batch at a million rows: pass
+  p99 window 0.3640 against 0.3625 (+0.4 %, pass); with the wake 0.4320 against 0.4130 (+4.6 %, pass); mean window 0.2097 against 0.1979 (+6.0 %, pass)
+
+A read by key through data's get, ns a read, the median of five runs [the runs' range] (measured, provisional)
+rows | form | first | again | a key not there | reads again that gave the first read's object | heap a row in the memo, bytes | heap a key in its index, bytes
+10000 | obj | 52.8 [47.3 to 89.9] | 46.7 [42 to 81.9] | - | 10000/10000 | - | -
+10000 | best | 391.5 [374.1 to 425] | 356.5 [346.3 to 396.6] | 147 | 0/10000 | - | -
+10000 | memo | 523.6 [510.9 to 867.6] | 101.5 [97.9 to 154.8] | 183.6 | 10000/10000 | 136 [136 to 136] | 52.1 [50.8 to 52.2]
+10000 | memow | 1108.2 [984.5 to 1319.6] | 210.1 [184 to 245.2] | 187.6 | 10000/10000 | 32 [32 to 32] | 51.8 [50.8 to 51.9]
+1000000 | obj | 396.4 [383.5 to 472.8] | 366.6 [329 to 425.6] | - | 200000/200000 | - | -
+1000000 | best | 982.6 [976.5 to 1055.9] | 985.8 [923.8 to 1012.1] | 154.7 | 0/200000 | - | -
+1000000 | memo | 1583.4 [1497 to 1673.8] | 542.1 [516.8 to 577.1] | 270.5 | 200000/200000 | 136 [136 to 136] | 33.6 [33.6 to 33.6]
+1000000 | memow | 2156.4 [2062 to 2212.3] | 1160.5 [1085.2 to 1230.8] | 234.4 | 200000/200000 | 32 [32 to 32] | 33.6 [33.6 to 33.6]
+
+2. The added cost per read, the memo: FAIL
+  10000 rows: first 523.6 against 391.5 (+33.7 %, FAIL); again 101.5 against 356.5 (pass); every read again gave the first read's object: yes (checked). Recorded: again against twice data's own object read again (93.4 ns): over; against 100 ns: over
+  1000000 rows: first 1583.4 against 982.6 (+61.1 %, FAIL); again 542.1 against 985.8 (pass); every read again gave the first read's object: yes (checked). Recorded: again against twice data's own object read again (733.2 ns): within; against 100 ns: over
+2. The added cost per read, the weak memo: FAIL
+  10000 rows: first 1108.2 against 391.5 (+183.1 %, FAIL); again 210.1 against 356.5 (pass); every read again gave the first read's object: yes (checked). Recorded: again against twice data's own object read again (93.4 ns): over; against 100 ns: over
+  1000000 rows: first 2156.4 against 982.6 (+119.5 %, FAIL); again 1160.5 against 985.8 (FAIL); every read again gave the first read's object: yes (checked). Recorded: again against twice data's own object read again (733.2 ns): over; against 100 ns: over
+
+Loads: 15 timed batch runs recorded the box's load before they ran.
+verdict: 1 FAIL; 2 memo FAIL, weak memo FAIL; 3 pass
