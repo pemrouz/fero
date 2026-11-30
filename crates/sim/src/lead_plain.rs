@@ -1,0 +1,1346 @@
+//! The plain model: a second, simple program that decides the same things
+//! as the path another way, and shares no code with it (the model's page,
+//! "The plain model").
+//!
+//! It has its own decoder, its own encoder and its own value tree. It holds
+//! no places, no overlay, no judge's parts and no second layer. Per group it
+//! keeps a sorted map of key to (version, there or not), the values as
+//! trees, the slot sequences, the stream table and the last writer time,
+//! folded from the committed entries in index order, once per index, with a
+//! full copy every 32nd index.
+//!
+//! **How it judges.** For each write the path judges, it builds the judging
+//! copy's log end from scratch: its own state at index k, the lower of the
+//! highest index any copy has applied and the judging copy's commit index
+//! (its nearest full copy at or below k, folded up to k); then the judging
+//! copy's own log from k + 1 to its last index; then the records that copy
+//! accepted earlier in the same step. Then it applies E4's rules in their
+//! plain form.
+//!
+//! **How it answers.** From its own verdicts, the commit indexes and the
+//! leadership events, in the order the world reports them.
+
+use crate::lead::{Answer, AnswerOut, Ask, AskBody, Change, ChangeKind, EndItem, EntryFacts, Guard, HandIn};
+use crate::lead::{HandOutcome, Judged, Key, LogEntry, RecFact, TableItem, Val, Verdict, Version};
+use crate::num::{ix, ix64, len64};
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::vec;
+use alloc::vec::Vec;
+
+// Answer codes, as SHAPES 11.7 numbers them.
+const OK: u8 = 0;
+const ABSENT: u8 = 15;
+const CONFLICT: u8 = 50;
+const THREW: u8 = 56;
+const BUSY: u8 = 75;
+const UNKNOWN: u8 = 91;
+const GAP: u8 = 144;
+
+/// What the stream table keeps for a call's number: a copy of a taken call
+/// that comes again is told `skipped`.
+const CALL_SAID: Said = Said { code: OK, version: None, current: None, skipped: true };
+
+/// A visitor of rows: the key's bytes, its version, its value's bytes.
+pub type Visit<'a> = dyn FnMut(&[u8], Version, &[u8]) + 'a;
+
+/// A full copy every this many indexes.
+const EVERY: u64 = 32;
+
+/// A version: (epoch, sequence).
+type V = (u32, u64);
+
+fn version(v: V) -> Version {
+    Version { epoch: v.0, seq: v.1 }
+}
+
+fn plain(v: Version) -> V {
+    (v.epoch, v.seq)
+}
+
+/// A value as a tree. Object fields keep the order they were written in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Tree {
+    Null,
+    Undefined,
+    False,
+    True,
+    Int(i64),
+    Text(Vec<u8>),
+    Object(Vec<(Vec<u8>, Tree)>),
+}
+
+impl Tree {
+    /// The same value by JavaScript's `Object.is`: a primitive equal to a
+    /// primitive. Two objects never are.
+    fn same(&self, other: &Tree) -> bool {
+        !matches!(self, Tree::Object(_)) && self == other
+    }
+}
+
+/// A plain reader of the log's bytes. Every read is checked.
+struct Reader<'a> {
+    bytes: &'a [u8],
+    pos: u64,
+}
+
+impl Reader<'_> {
+    fn byte(&mut self) -> u8 {
+        let b = *self.bytes.get(ix64(self.pos)).expect("plain: the bytes end too soon");
+        self.pos += 1;
+        b
+    }
+
+    fn fixed(&mut self, n: u32) -> u64 {
+        let mut v = 0u64;
+        for k in 0..n {
+            v |= u64::from(self.byte()) << (8 * k);
+        }
+        v
+    }
+
+    fn number(&mut self) -> u64 {
+        let mut v = 0u64;
+        for k in 0..10 {
+            let b = self.byte();
+            v |= u64::from(b & 0x7f) << (7 * k);
+            if b & 0x80 == 0 {
+                return v;
+            }
+        }
+        panic!("plain: a varint longer than ten bytes")
+    }
+
+    fn string(&mut self) -> Vec<u8> {
+        let n = self.number();
+        (0..n).map(|_| self.byte()).collect()
+    }
+
+    fn list(&mut self) -> Vec<Vec<u8>> {
+        let n = self.number();
+        (0..n).map(|_| self.string()).collect()
+    }
+
+    fn tree(&mut self) -> Tree {
+        match self.byte() {
+            1 => Tree::Null,
+            2 => Tree::Undefined,
+            3 => Tree::False,
+            4 => Tree::True,
+            5 => {
+                let z = self.number();
+                let half = i64::try_from(z >> 1).expect("an int fits");
+                Tree::Int(if z & 1 == 0 { half } else { -half - 1 })
+            }
+            7 => Tree::Text(self.string()),
+            8 => {
+                let n = self.number();
+                Tree::Object((0..n).map(|_| (self.string(), self.tree())).collect())
+            }
+            t => panic!("plain: value tag {t} is not in the model"),
+        }
+    }
+}
+
+/// Writes a number as a varint, its own way.
+fn write_number(out: &mut Vec<u8>, v: u64) {
+    let mut v = v;
+    loop {
+        let low = v.to_le_bytes()[0] & 0x7f;
+        v >>= 7;
+        if v == 0 {
+            out.push(low);
+            return;
+        }
+        out.push(low | 0x80);
+    }
+}
+
+fn write_string(out: &mut Vec<u8>, s: &[u8]) {
+    write_number(out, len64(s));
+    out.extend(s.iter().copied());
+}
+
+fn write_list(out: &mut Vec<u8>, l: &[Vec<u8>]) {
+    write_number(out, len64(l));
+    for s in l {
+        write_string(out, s);
+    }
+}
+
+fn write_tree(out: &mut Vec<u8>, t: &Tree) {
+    match t {
+        Tree::Null => out.push(1),
+        Tree::Undefined => out.push(2),
+        Tree::False => out.push(3),
+        Tree::True => out.push(4),
+        Tree::Int(i) => {
+            out.push(5);
+            let z = if *i < 0 { (i.unsigned_abs() - 1) * 2 + 1 } else { i.unsigned_abs() * 2 };
+            write_number(out, z);
+        }
+        Tree::Text(s) => {
+            out.push(7);
+            write_string(out, s);
+        }
+        Tree::Object(fs) => {
+            out.push(8);
+            write_number(out, len64(fs));
+            for (k, v) in fs {
+                write_string(out, k);
+                write_tree(out, v);
+            }
+        }
+    }
+}
+
+/// An ask's value as a tree.
+fn tree_of(v: &Val) -> Tree {
+    match v {
+        Val::Null => Tree::Null,
+        Val::Undef => Tree::Undefined,
+        Val::Bool(false) => Tree::False,
+        Val::Bool(true) => Tree::True,
+        Val::Int(i) => Tree::Int(i64::from(*i)),
+        Val::Text(s) => Tree::Text(s.clone()),
+        Val::Obj(fs) => Tree::Object(fs.iter().map(|(k, v)| (k.clone(), tree_of(v))).collect()),
+    }
+}
+
+/// The value at a path, or `undefined` when a step is missing or goes
+/// through something that is not an object (`data` 5's `leafAt`).
+fn read_at<'a>(t: &'a Tree, path: &[Vec<u8>]) -> Option<&'a Tree> {
+    let mut cur = t;
+    for step in path {
+        let Tree::Object(fs) = cur else { return None };
+        cur = &fs.iter().find(|(k, _)| k == step)?.1;
+    }
+    Some(cur)
+}
+
+/// `data` 5's field write: no change when the leaf is already the same
+/// value; else every parent that is not an object becomes `{}`, and a new
+/// field goes last.
+fn write_at(t: &mut Tree, path: &[Vec<u8>], value: Tree) {
+    let old = read_at(t, path).unwrap_or(&Tree::Undefined);
+    if old.same(&value) {
+        return;
+    }
+    let mut cur = t;
+    for step in path {
+        if !matches!(cur, Tree::Object(_)) {
+            *cur = Tree::Object(Vec::new());
+        }
+        let Tree::Object(fs) = cur else { unreachable!("made an object above") };
+        let at = match fs.iter().position(|(k, _)| k == step) {
+            Some(i) => i,
+            None => {
+                fs.push((step.clone(), Tree::Undefined));
+                fs.len() - 1
+            }
+        };
+        cur = &mut fs[at].1;
+    }
+    *cur = value;
+}
+
+/// `data` 5's field remove: nothing when a parent is missing or not an
+/// object, when the field is missing, or when it holds `undefined`.
+fn remove_at(t: &mut Tree, path: &[Vec<u8>]) {
+    let Some((last, parents)) = path.split_last() else { return };
+    let mut cur = t;
+    for step in parents {
+        let Tree::Object(fs) = cur else { return };
+        let Some(i) = fs.iter().position(|(k, _)| k == step) else { return };
+        cur = &mut fs[i].1;
+    }
+    let Tree::Object(fs) = cur else { return };
+    if let Some(i) = fs.iter().position(|(k, _)| k == last) {
+        if fs[i].1 != Tree::Undefined {
+            fs.remove(i);
+        }
+    }
+}
+
+/// The slot of a partition: FNV-1a over its bytes, its lowest bit.
+fn slot_of_part(part: &[u8]) -> u32 {
+    let mut h: u64 = 14_695_981_039_346_656_037;
+    for b in part {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(1_099_511_628_211);
+    }
+    u32::from(h % 2 == 1)
+}
+
+/// A key as its steps.
+fn steps_of(k: &Key) -> Vec<Vec<u8>> {
+    let mut s = vec![k.partition.clone()];
+    if let Some(r) = &k.row {
+        s.push(r.clone());
+    }
+    s
+}
+
+fn key_out(key: &[Vec<u8>]) -> Vec<u8> {
+    let mut k = Vec::new();
+    write_list(&mut k, key);
+    k
+}
+
+/// One record, as this model reads and writes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Item {
+    /// A data change, or a number with no change.
+    change: bool,
+    remove: bool,
+    seq: u64,
+    stream: u64,
+    number: u64,
+    floor: u64,
+    key: Vec<Vec<u8>>,
+    path: Vec<Vec<u8>>,
+    value: Option<Tree>,
+    /// For a number with no change: 1 a resend refused (with `code`), 2 a
+    /// remove of nothing, 3 a call taken.
+    outcome: u8,
+    code: u8,
+}
+
+/// Reads one entry's data: its writer time and its records.
+fn read(data: &[u8]) -> (u64, Vec<Item>) {
+    let mut r = Reader { bytes: data, pos: 0 };
+    let time = r.fixed(8);
+    let count = r.fixed(4);
+    let mut items = Vec::new();
+    for _ in 0..count {
+        let length = r.number();
+        let end = r.pos + length;
+        let kind = r.byte();
+        let seq = r.number();
+        let stream = r.fixed(8);
+        let number = r.number();
+        let floor = r.number();
+        let key = r.list();
+        let change = (kind >> 2) & 7 == 0;
+        assert!(change || (kind >> 2) & 7 == 1, "plain: record kind {} is not in the model", (kind >> 2) & 7);
+        let remove = kind & 3 == 2;
+        let mut it = Item {
+            change,
+            remove,
+            seq,
+            stream,
+            number,
+            floor,
+            key,
+            path: Vec::new(),
+            value: None,
+            outcome: 0,
+            code: 0,
+        };
+        if change {
+            it.path = r.list();
+            if !remove {
+                it.value = Some(r.tree());
+            }
+        } else {
+            it.outcome = r.byte();
+            if it.outcome == 1 {
+                it.code = r.byte();
+            }
+        }
+        assert_eq!(r.pos, end, "plain: a record's length does not match its fields");
+        items.push(it);
+    }
+    (time, items)
+}
+
+/// Writes a batch the way the model's page lays it out.
+fn write_batch(time: u64, items: &[Item]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend(time.to_le_bytes());
+    out.extend(u32::try_from(items.len()).expect("a count").to_le_bytes());
+    for it in items {
+        let mut body = Vec::new();
+        let kind = if it.change { 0 } else { 4 } | if it.remove { 2 } else { 0 };
+        body.push(kind);
+        write_number(&mut body, it.seq);
+        body.extend(it.stream.to_le_bytes());
+        write_number(&mut body, it.number);
+        write_number(&mut body, it.floor);
+        write_list(&mut body, &it.key);
+        if it.change {
+            write_list(&mut body, &it.path);
+            if let Some(v) = &it.value {
+                write_tree(&mut body, v);
+            }
+        } else {
+            body.push(it.outcome);
+            if it.outcome == 1 {
+                body.push(it.code);
+            }
+        }
+        write_number(&mut out, len64(&body));
+        out.extend(body);
+    }
+    out
+}
+
+/// A key's facts: its version and whether it is there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Fact {
+    version: V,
+    here: bool,
+}
+
+/// An answer as the stream table keeps it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Said {
+    code: u8,
+    version: Option<V>,
+    current: Option<V>,
+    skipped: bool,
+}
+
+/// One writer's stream in one slot: the high mark, and each kept answer
+/// with the index of the entry that holds it (0: the batch now open).
+#[derive(Clone, Debug, Default)]
+struct Line {
+    mark: u64,
+    said: BTreeMap<u64, (Said, u64)>,
+}
+
+/// What the judge reads, at one point of the log.
+#[derive(Clone, Debug, Default)]
+struct Facts {
+    rows: BTreeMap<Vec<Vec<u8>>, Fact>,
+    seqs: [u64; 2],
+    lines: BTreeMap<(u32, u64), Line>,
+    time: u64,
+}
+
+impl Facts {
+    /// Folds one record in. Returns the key's version just before it.
+    fn fold(&mut self, it: &Item, index: u64) -> V {
+        let s = slot_of_part(&it.key[0]);
+        self.seqs[ix(s)] = self.seqs[ix(s)].max(it.seq);
+        let before = self.rows.get(&it.key).map_or((0, 0), |f| f.version);
+        let said = if it.change {
+            Said { code: OK, version: Some((0, it.seq)), current: None, skipped: false }
+        } else if it.outcome == 2 {
+            Said { code: OK, version: Some(before), current: None, skipped: false }
+        } else if it.outcome == 3 {
+            CALL_SAID
+        } else {
+            let current = if it.code == CONFLICT { Some(before) } else { None };
+            Said { code: it.code, version: None, current, skipped: false }
+        };
+        let line = self.lines.entry((s, it.stream)).or_default();
+        line.mark = line.mark.max(it.number);
+        line.said.retain(|n, _| *n >= it.floor);
+        line.said.insert(it.number, (said, index));
+        if it.change {
+            let v = (0, it.seq);
+            let whole = it.path.is_empty();
+            match self.rows.get_mut(&it.key) {
+                Some(f) if f.here => {
+                    f.version = v;
+                    if whole && it.remove {
+                        f.here = false;
+                    }
+                }
+                Some(f) => {
+                    if whole && !it.remove {
+                        *f = Fact { version: v, here: true };
+                    }
+                }
+                None => {
+                    if whole && !it.remove {
+                        self.rows.insert(it.key.clone(), Fact { version: v, here: true });
+                    }
+                }
+            }
+        }
+        before
+    }
+
+    /// Folds one entry's data in.
+    fn fold_entry(&mut self, index: u64, data: &[u8]) -> bool {
+        if data.is_empty() {
+            return false;
+        }
+        let (time, items) = read(data);
+        self.time = self.time.max(time);
+        for it in &items {
+            self.fold(it, index);
+        }
+        !items.is_empty()
+    }
+}
+
+/// The values of one group's rows, as trees.
+type Values = BTreeMap<Vec<Vec<u8>>, Tree>;
+
+/// Folds one committed entry into the facts and the values.
+fn fold_both(facts: &mut Facts, values: &mut Values, index: u64, data: &[u8]) -> Option<EntryFacts> {
+    if data.is_empty() {
+        return None;
+    }
+    let (time, items) = read(data);
+    facts.time = facts.time.max(time);
+    let mut recs = Vec::new();
+    for it in &items {
+        let here = facts.rows.get(&it.key).is_some_and(|f| f.here);
+        fold_value(values, here, it);
+        let before = facts.fold(it, index);
+        recs.push(RecFact {
+            slot: slot_of_part(&it.key[0]),
+            seq: it.seq,
+            stream: it.stream,
+            number: it.number,
+            before: version(before),
+            change: it.change,
+        });
+    }
+    Some(EntryFacts { time, recs })
+}
+
+/// Folds one record into the values. `here`: the row was there before.
+fn fold_value(values: &mut Values, here: bool, it: &Item) {
+    if !it.change {
+        return;
+    }
+    match (it.path.is_empty(), &it.value) {
+        (true, Some(v)) => {
+            values.insert(it.key.clone(), v.clone());
+        }
+        (true, None) => {
+            if here {
+                values.remove(&it.key);
+            }
+        }
+        (false, Some(v)) => {
+            if let (true, Some(t)) = (here, values.get_mut(&it.key)) {
+                write_at(t, &it.path, v.clone());
+            }
+        }
+        (false, None) => {
+            if let (true, Some(t)) = (here, values.get_mut(&it.key)) {
+                remove_at(t, &it.path);
+            }
+        }
+    }
+}
+
+/// The plain model of one group.
+#[derive(Clone, Debug, Default)]
+struct Group {
+    /// Every committed entry's data, index 1 first.
+    log: Vec<Vec<u8>>,
+    facts: Facts,
+    values: Values,
+    /// The state at index 0, 32, 64, ...
+    snaps: Vec<(Facts, Values)>,
+    /// The judge's facts at the index last asked for, kept so that many
+    /// judgements between two commits fold the committed log once. The same
+    /// value as a fold from the nearest full copy.
+    at_k: Option<(u64, Facts)>,
+    /// The same, for the `current` monitor's lookups.
+    at_v: Option<(u64, Facts)>,
+    /// The rows and values at the index the stand-in's reads last asked for.
+    at_r: Option<(u64, Facts, Values)>,
+}
+
+impl Group {
+    fn applied(&self) -> u64 {
+        len64(&self.log)
+    }
+
+    /// The judge's facts at index `i`, kept for the next judgement.
+    fn facts_at_kept(&mut self, i: u64) -> &Facts {
+        if self.at_k.as_ref().is_none_or(|(k, _)| *k != i) {
+            self.at_k = Some((i, self.facts_at(i)));
+        }
+        &self.at_k.as_ref().expect("just set").1
+    }
+
+    /// The rows and their values at index `i`, kept for the next read.
+    fn state_at(&mut self, i: u64) -> (&Facts, &Values) {
+        if self.at_r.as_ref().is_none_or(|(k, _, _)| *k != i) {
+            assert!(i <= self.applied(), "plain: rows at {i} past {}", self.applied());
+            let n = i / EVERY;
+            let (mut f, mut v) = self.snaps[ix64(n)].clone();
+            for idx in n * EVERY + 1..=i {
+                fold_both(&mut f, &mut v, idx, &self.log[ix64(idx - 1)]);
+            }
+            self.at_r = Some((i, f, v));
+        }
+        let (_, f, v) = self.at_r.as_ref().expect("just set");
+        (f, v)
+    }
+
+    /// The judge's facts at index `i`: the nearest full copy at or below,
+    /// folded up to `i`.
+    fn facts_at(&self, i: u64) -> Facts {
+        assert!(i <= self.applied(), "plain: facts at {i} past {}", self.applied());
+        let n = i / EVERY;
+        let mut f = self.snaps[ix64(n)].0.clone();
+        for idx in n * EVERY + 1..=i {
+            f.fold_entry(idx, &self.log[ix64(idx - 1)]);
+        }
+        f
+    }
+}
+
+/// Where a waiting answer rests: the batch this step is filling, or a
+/// log entry. Entry 0 rests on nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Rest {
+    Batch,
+    Entry(u64),
+}
+
+/// A copy's log end, kept between judgements while what it is built from
+/// stays the same.
+#[derive(Clone, Debug)]
+struct End {
+    /// (k, the last index of the copy's log, that entry's term). By Raft's
+    /// log matching these name the whole log.
+    inputs: (u64, u64, u64),
+    facts: Facts,
+    /// The newest entry past k that holds a record; 0 if none.
+    last: u64,
+    /// How many of this step's records are folded in.
+    folded: u32,
+}
+
+/// One call the copy took in this term: the answer it owes, what its run's
+/// records rest on, and how its handler ended.
+#[derive(Clone, Debug)]
+struct Run {
+    reply: AnswerOut,
+    rests: Vec<Rest>,
+    ended: Option<(u8, Option<Val>)>,
+    /// The call's stream, and the group and partition it is on.
+    stream: u64,
+    on: (u32, Vec<u8>),
+}
+
+/// What the plain model expects of one copy that leads.
+#[derive(Clone, Debug, Default)]
+struct Mine {
+    /// The log end built for the last judgement, kept while its inputs
+    /// stay the same.
+    end: Option<End>,
+    /// The records this copy accepted in this step.
+    items: Vec<Item>,
+    /// The answers it owes, and what each rests on.
+    waits: Vec<(Rest, AnswerOut)>,
+    /// The last writer time at its log end.
+    time: u64,
+    /// The calls it took in this term, by (session, link ask).
+    runs: BTreeMap<(u64, u64), Run>,
+}
+
+/// E4's checks on a write past its stream, in plain form.
+#[derive(Clone, Copy, Debug)]
+enum Plan {
+    Refuse(u8, Option<V>),
+    Nothing,
+    Change,
+}
+
+fn plan(fact: Fact, c: &Change) -> Plan {
+    let whole = c.path.is_empty();
+    let remove = matches!(c.kind, ChangeKind::Remove);
+    if !whole && !remove && !fact.here {
+        return Plan::Refuse(ABSENT, None);
+    }
+    if let Guard::Version(g) = c.guard {
+        if plain(g) != fact.version {
+            return Plan::Refuse(CONFLICT, Some(fact.version));
+        }
+    }
+    if remove && !fact.here {
+        return Plan::Nothing;
+    }
+    Plan::Change
+}
+
+/// The record a write puts in the log, by its plan.
+fn item_of(c: &Change, key: Vec<Vec<u8>>, p: Plan, seq: u64, (stream, number, floor): (u64, u64, u64)) -> Item {
+    let mut it = Item {
+        change: true,
+        remove: matches!(c.kind, ChangeKind::Remove),
+        seq,
+        stream,
+        number,
+        floor,
+        key,
+        path: Vec::new(),
+        value: None,
+        outcome: 0,
+        code: 0,
+    };
+    match p {
+        Plan::Refuse(code, _) => {
+            it.change = false;
+            it.remove = false;
+            it.outcome = 1;
+            it.code = code;
+        }
+        Plan::Nothing => {
+            it.change = false;
+            it.remove = false;
+            it.outcome = 2;
+        }
+        Plan::Change => {
+            it.path.clone_from(&c.path);
+            if let ChangeKind::Set(v) = &c.kind {
+                it.value = Some(tree_of(v));
+            }
+        }
+    }
+    it
+}
+
+/// Folds the step's records not yet folded into a copy's kept log end.
+fn fold_items(m: &mut Mine) {
+    let end = m.end.as_mut().expect("a log end is built");
+    for it in &m.items[ix(end.folded)..] {
+        end.facts.fold(it, 0);
+    }
+    end.folded = u32::try_from(m.items.len()).expect("a count");
+    m.time = end.facts.time;
+}
+
+/// The plain model of every group.
+#[derive(Clone, Debug)]
+pub struct Plain {
+    groups: Vec<Group>,
+    mine: BTreeMap<(u32, u32), Mine>,
+    /// The stream option refuses `busy` (K-a-gap).
+    busy: bool,
+}
+
+fn reply(ask: &Ask, s: Said) -> AnswerOut {
+    AnswerOut {
+        to: ask.reply,
+        answer: Answer {
+            origin: ask.origin,
+            session: ask.session,
+            link_ask: ask.link_ask,
+            copy: ask.copy,
+            code: s.code,
+            version: s.version.map(version),
+            current: s.current.map(version),
+            skipped: s.skipped,
+            leader: None,
+            result: None,
+        },
+    }
+}
+
+fn unknown(o: &AnswerOut) -> AnswerOut {
+    let mut u = o.clone();
+    u.answer.code = UNKNOWN;
+    u.answer.version = None;
+    u.answer.current = None;
+    u.answer.skipped = false;
+    u.answer.result = None;
+    u
+}
+
+impl Plain {
+    #[must_use]
+    pub fn new(groups: u32) -> Plain {
+        let mut gs = Vec::new();
+        for _ in 0..groups {
+            let mut g = Group::default();
+            g.snaps.push((Facts::default(), Values::new()));
+            gs.push(g);
+        }
+        Plain { groups: gs, mine: BTreeMap::new(), busy: false }
+    }
+
+    /// The stream option's kernel side refuses `busy` (K-a-gap).
+    pub fn refuse_busy(&mut self, on: bool) {
+        self.busy = on;
+    }
+
+    /// The index the fold of a group has reached.
+    #[must_use]
+    pub fn applied(&self, group: u32) -> u64 {
+        self.groups[ix(group)].applied()
+    }
+
+    /// Where a judgement's log end starts from: the lower of the highest
+    /// index any copy applied and the judging copy's commit index.
+    #[must_use]
+    pub fn base(&self, group: u32, commit: u64) -> u64 {
+        self.applied(group).min(commit)
+    }
+
+    /// Folds one committed entry. Each index is folded once, in order. An
+    /// entry with no records gives nothing.
+    pub fn apply(&mut self, group: u32, index: u64, data: &[u8]) -> Option<EntryFacts> {
+        let g = &mut self.groups[ix(group)];
+        assert_eq!(index, g.applied() + 1, "plain: group {group} folds index {index} after {}", g.applied());
+        g.log.push(data.to_vec());
+        let facts = fold_both(&mut g.facts, &mut g.values, index, data);
+        if index.is_multiple_of(EVERY) {
+            g.snaps.push((g.facts.clone(), g.values.clone()));
+        }
+        facts
+    }
+
+    fn visit_rows(facts: &Facts, values: &Values, f: &mut Visit<'_>) {
+        for (key, fact) in &facts.rows {
+            if !fact.here {
+                continue;
+            }
+            let mut v = Vec::new();
+            write_tree(&mut v, values.get(key).expect("plain: a row there has a value"));
+            f(&key_out(key), version(fact.version), &v);
+        }
+    }
+
+    /// Each row there now, by key: the key's bytes, its version, its value's
+    /// bytes, all made by this model's own encoder.
+    pub fn rows(&self, group: u32, f: &mut Visit<'_>) {
+        let g = &self.groups[ix(group)];
+        Plain::visit_rows(&g.facts, &g.values, f);
+    }
+
+    /// The rows as they were at index `i`: now, or a 32nd index.
+    pub fn rows_at(&self, group: u32, i: u64, f: &mut Visit<'_>) {
+        let g = &self.groups[ix(group)];
+        if i == g.applied() {
+            return Plain::visit_rows(&g.facts, &g.values, f);
+        }
+        assert!(i.is_multiple_of(EVERY), "plain: no full copy at {i}");
+        let (facts, values) = &g.snaps[ix64(i / EVERY)];
+        Plain::visit_rows(facts, values, f);
+    }
+
+    /// The slot sequences, the stream table and the writer time now.
+    pub fn table(&self, group: u32, f: &mut dyn FnMut(TableItem)) {
+        let facts = &self.groups[ix(group)].facts;
+        for (s, seq) in facts.seqs.iter().enumerate() {
+            f(TableItem::Seq { slot: u32::from(s == 1), seq: *seq });
+        }
+        for ((slot, stream), line) in &facts.lines {
+            f(TableItem::Mark { slot: *slot, stream: *stream, mark: line.mark });
+            for (n, (s, index)) in &line.said {
+                f(TableItem::Kept {
+                    slot: *slot,
+                    stream: *stream,
+                    number: *n,
+                    code: s.code,
+                    version: s.version.map(version),
+                    current: s.current.map(version),
+                    index: *index,
+                });
+            }
+        }
+        f(TableItem::Time(facts.time));
+    }
+
+    /// A copy's log end, from its applied index `a` and its log past it:
+    /// each written key's version and presence (and whether it had no row
+    /// at `a`), the sequences, the marks and the time.
+    pub fn end_view(&self, group: u32, a: u64, tail: &[LogEntry], f: &mut dyn FnMut(EndItem)) {
+        let mut facts = self.groups[ix(group)].facts_at(a);
+        let had: BTreeSet<Vec<Vec<u8>>> = facts.rows.keys().cloned().collect();
+        for e in tail {
+            facts.fold_entry(e.index, &e.data);
+        }
+        for (key, fact) in &facts.rows {
+            f(EndItem::Row {
+                key: key_out(key),
+                version: version(fact.version),
+                here: fact.here,
+                overlay: !had.contains(key),
+            });
+        }
+        for (s, seq) in facts.seqs.iter().enumerate() {
+            f(EndItem::Seq { slot: u32::from(s == 1), seq: *seq });
+        }
+        for ((slot, stream), line) in &facts.lines {
+            f(EndItem::Mark { slot: *slot, stream: *stream, mark: line.mark });
+            for (n, (s, index)) in &line.said {
+                f(EndItem::Kept {
+                    slot: *slot,
+                    stream: *stream,
+                    number: *n,
+                    code: s.code,
+                    version: s.version.map(version),
+                    current: s.current.map(version),
+                    index: *index,
+                });
+            }
+        }
+        f(EndItem::Time(facts.time));
+    }
+
+    /// A key's committed version after every entry below `index` and the
+    /// first `records` records of entry `index`.
+    pub fn version_at(&mut self, group: u32, key: &Key, index: u64, records: u32) -> Version {
+        let g = &mut self.groups[ix(group)];
+        if g.at_v.as_ref().is_none_or(|(i, _)| *i != index - 1) {
+            g.at_v = Some((index - 1, g.facts_at(index - 1)));
+        }
+        let mut facts = g.at_v.as_ref().expect("just set").1.clone();
+        if records > 0 {
+            let (_, items) = read(&g.log[ix64(index - 1)]);
+            for it in items.iter().take(ix(records)) {
+                facts.fold(it, index);
+            }
+        }
+        version(facts.rows.get(&steps_of(key)).map_or((0, 0), |f| f.version))
+    }
+
+    /// Builds the log end of copy `server` of `group` for a judgement, or
+    /// keeps the one built while its inputs stay the same: its state at k,
+    /// then `tail` (that copy's log from `base(group, commit) + 1` to its
+    /// last index), then the records it accepted earlier in this step.
+    fn prepare(&mut self, group: u32, server: u32, tail: &[LogEntry], commit: u64) {
+        let k = self.base(group, commit);
+        let inputs = (k, tail.last().map_or(k, |e| e.index), tail.last().map_or(0, |e| e.term));
+        let Plain { groups, mine, .. } = self;
+        let m = mine.entry((server, group)).or_default();
+        if m.end.as_ref().is_none_or(|e| e.inputs != inputs) {
+            let mut facts = groups[ix(group)].facts_at_kept(k).clone();
+            let mut last = 0;
+            for e in tail {
+                assert!(e.index > k, "plain: the copy's log starts at {} past {k}", e.index);
+                if facts.fold_entry(e.index, &e.data) {
+                    last = e.index;
+                }
+            }
+            m.end = Some(End { inputs, facts, last, folded: 0 });
+        }
+        fold_items(m);
+    }
+
+    /// Judges one ask as the copy `server` of `group` would, from its log:
+    /// `tail` is that copy's log from `base(group, commit) + 1` to its last
+    /// index. Returns the judgement and the answers that go at once.
+    pub fn judge(
+        &mut self,
+        group: u32,
+        server: u32,
+        ask: &Ask,
+        tail: &[LogEntry],
+        commit: u64,
+    ) -> (Judged, Vec<AnswerOut>) {
+        self.prepare(group, server, tail, commit);
+        let busy = self.busy;
+        let m = self.mine.get_mut(&(server, group)).expect("prepared");
+        let Mine { end, items, waits, runs, .. } = m;
+        let end = end.as_ref().expect("prepared");
+        let facts = &end.facts;
+        // A refusal outside the log rests on the log end it was judged on.
+        let rest = if items.is_empty() { Rest::Entry(end.last) } else { Rest::Batch };
+        let mut now = Vec::new();
+        // An answer goes now if what it rests on has committed.
+        let mut owe = |rest: Rest, o: AnswerOut| match rest {
+            Rest::Entry(i) if i <= commit => now.push(o),
+            _ => waits.push((rest, o)),
+        };
+        let k = match &ask.body {
+            AskBody::Write(c) => &c.key,
+            AskBody::Call(c) => c.path.as_ref().expect("plain: a root call is judged by no kernel"),
+        };
+        let key = steps_of(k);
+        let s = slot_of_part(&k.partition);
+        let line = facts.lines.get(&(s, ask.stream));
+        let mark = line.map_or(0, |l| l.mark);
+        // Asked again: answered from what the log says, never judged again.
+        if ask.number <= mark {
+            match line.and_then(|l| l.said.get(&ask.number)) {
+                Some((said, 0)) => owe(Rest::Batch, reply(ask, *said)),
+                Some((said, index)) => owe(Rest::Entry(*index), reply(ask, *said)),
+                None => owe(rest, reply(ask, Said { code: OK, version: None, current: None, skipped: true })),
+            }
+            return (Judged { verdict: Verdict::Repeat, stamped: None, mark }, now);
+        }
+        // A number before that the log does not hold yet.
+        if ask.before > mark {
+            let gap = reply(ask, Said { code: GAP, version: None, current: None, skipped: false });
+            return (Judged { verdict: Verdict::Gap, stamped: None, mark }, vec![gap]);
+        }
+        // K-a-gap: the writer's own call to this partition still runs here.
+        let on = (k.group, k.partition.clone());
+        if busy && runs.values().any(|r| r.ended.is_none() && r.stream == ask.stream && r.on == on) {
+            let b = reply(ask, Said { code: BUSY, version: None, current: None, skipped: false });
+            return (Judged { verdict: Verdict::Busy, stamped: None, mark }, vec![b]);
+        }
+        let seq = facts.seqs[ix(s)] + 1;
+        let num = (ask.stream, ask.number, ask.floor);
+        let c = match &ask.body {
+            AskBody::Write(c) => c,
+            AskBody::Call(_) => {
+                // A call: its number goes in a record with no change, and it
+                // runs; its answer waits for the run.
+                let it = Item {
+                    change: false,
+                    remove: false,
+                    seq,
+                    stream: ask.stream,
+                    number: ask.number,
+                    floor: ask.floor,
+                    key,
+                    path: Vec::new(),
+                    value: None,
+                    outcome: 3,
+                    code: 0,
+                };
+                items.push(it);
+                let run =
+                    Run { reply: reply(ask, CALL_SAID), rests: vec![Rest::Batch], ended: None, stream: ask.stream, on };
+                runs.insert((ask.session, ask.link_ask), run);
+                return (Judged { verdict: Verdict::Call, stamped: Some(version((0, seq))), mark: ask.number }, now);
+            }
+        };
+        let fact = facts.rows.get(&key).copied().unwrap_or(Fact { version: (0, 0), here: false });
+        let p = plan(fact, c);
+        let (verdict, said) = match p {
+            Plan::Refuse(code, current) => {
+                let verdict =
+                    if code == CONFLICT { Verdict::Conflict(version(fact.version)) } else { Verdict::Refused(code) };
+                let said = Said { code, version: None, current, skipped: false };
+                if ask.copy == 0 {
+                    // A first send's refusal stays out of the log.
+                    owe(rest, reply(ask, said));
+                    return (Judged { verdict, stamped: None, mark }, now);
+                }
+                (verdict, said)
+            }
+            Plan::Nothing => (
+                Verdict::Nothing(version(fact.version)),
+                Said { code: OK, version: Some(fact.version), current: None, skipped: false },
+            ),
+            Plan::Change => (
+                Verdict::Taken(version((0, seq))),
+                Said { code: OK, version: Some((0, seq)), current: None, skipped: false },
+            ),
+        };
+        owe(Rest::Batch, reply(ask, said));
+        items.push(item_of(c, key, p, seq, num));
+        (Judged { verdict, stamped: Some(version((0, seq))), mark: ask.number }, now)
+    }
+
+    /// E3, as the plain model reads it: the hand-in `h` at copy `server` of
+    /// `group`, which leads now or not. Its writes are judged with only the
+    /// guard each carries, in the slot leader's own stream, numbered by the
+    /// slot sequence; a call not taken in this term drops them.
+    pub fn hand_in(
+        &mut self,
+        group: u32,
+        server: u32,
+        leads: bool,
+        h: &HandIn,
+        tail: &[LogEntry],
+        commit: u64,
+    ) -> (Vec<Judged>, Vec<AnswerOut>) {
+        let to_hand = |link: u64, s: Said| AnswerOut {
+            to: server,
+            answer: Answer {
+                origin: server,
+                session: h.session,
+                link_ask: link,
+                copy: 0,
+                code: s.code,
+                version: s.version.map(version),
+                current: s.current.map(version),
+                skipped: s.skipped,
+                leader: None,
+                result: None,
+            },
+        };
+        let mut js = Vec::new();
+        let mut now = Vec::new();
+        let known = leads && self.mine.get(&(server, group)).is_some_and(|m| m.runs.contains_key(&h.call));
+        if !known {
+            for (link, _) in &h.changes {
+                let u = Said { code: UNKNOWN, version: None, current: None, skipped: false };
+                now.push(to_hand(*link, u));
+                js.push(Judged { verdict: Verdict::Dropped, stamped: None, mark: 0 });
+            }
+            return (js, now);
+        }
+        self.prepare(group, server, tail, commit);
+        let m = self.mine.get_mut(&(server, group)).expect("prepared");
+        for (link, c) in &h.changes {
+            let end = m.end.as_ref().expect("prepared");
+            let facts = &end.facts;
+            let rest = if m.items.is_empty() { Rest::Entry(end.last) } else { Rest::Batch };
+            let key = steps_of(&c.key);
+            let s = slot_of_part(&c.key.partition);
+            let own = facts.lines.get(&(s, 0)).map_or(0, |l| l.mark);
+            let fact = facts.rows.get(&key).copied().unwrap_or(Fact { version: (0, 0), here: false });
+            let seq = facts.seqs[ix(s)] + 1;
+            let p = plan(fact, c);
+            let (verdict, said) = match p {
+                Plan::Refuse(code, current) => {
+                    let verdict = if code == CONFLICT {
+                        Verdict::Conflict(version(fact.version))
+                    } else {
+                        Verdict::Refused(code)
+                    };
+                    // A hand-in is never sent again: its refusal stays out of
+                    // the log.
+                    let o = to_hand(*link, Said { code, version: None, current, skipped: false });
+                    match rest {
+                        Rest::Entry(i) if i <= commit => now.push(o),
+                        _ => m.waits.push((rest, o)),
+                    }
+                    js.push(Judged { verdict, stamped: None, mark: own });
+                    continue;
+                }
+                Plan::Nothing => (
+                    Verdict::Nothing(version(fact.version)),
+                    Said { code: OK, version: Some(fact.version), current: None, skipped: false },
+                ),
+                Plan::Change => (
+                    Verdict::Taken(version((0, seq))),
+                    Said { code: OK, version: Some((0, seq)), current: None, skipped: false },
+                ),
+            };
+            m.waits.push((Rest::Batch, to_hand(*link, said)));
+            m.items.push(item_of(c, key, p, seq, (0, seq, seq)));
+            fold_items(m);
+            m.runs.get_mut(&h.call).expect("known").rests.push(Rest::Batch);
+            js.push(Judged { verdict, stamped: Some(version((0, seq))), mark: seq });
+        }
+        let end = match &h.outcome {
+            HandOutcome::Goes => None,
+            HandOutcome::Ends(v) => Some((OK, Some(v.clone()))),
+            HandOutcome::Threw => Some((THREW, None)),
+        };
+        if let Some(e) = end {
+            m.runs.get_mut(&h.call).expect("known").ended = Some(e);
+            now.extend(Plain::runs_due(m, commit));
+        }
+        (js, now)
+    }
+
+    /// The calls whose handler ended and whose records all rest on entries
+    /// at or below `commit`: their answers, which leave.
+    fn runs_due(m: &mut Mine, commit: u64) -> Vec<AnswerOut> {
+        let due: Vec<(u64, u64)> = m
+            .runs
+            .iter()
+            .filter(|(_, r)| r.ended.is_some() && r.rests.iter().all(|x| matches!(x, Rest::Entry(i) if *i <= commit)))
+            .map(|(id, _)| *id)
+            .collect();
+        let mut out = Vec::new();
+        for id in due {
+            let r = m.runs.remove(&id).expect("found above");
+            let (code, result) = r.ended.expect("ended");
+            let mut o = r.reply;
+            o.answer.code = code;
+            o.answer.skipped = false;
+            o.answer.result = result;
+            out.push(o);
+        }
+        out
+    }
+
+    /// The batch the copy should propose now, stamped at the larger of its
+    /// clock and its log end's last time, or none.
+    pub fn batch(&mut self, group: u32, server: u32, clock: u64) -> Option<Vec<u8>> {
+        let mine = self.mine.entry((server, group)).or_default();
+        if mine.items.is_empty() {
+            return None;
+        }
+        mine.time = mine.time.max(clock);
+        let b = write_batch(mine.time, &mine.items);
+        mine.items.clear();
+        mine.end = None;
+        Some(b)
+    }
+
+    /// The batch is in the copy's log at `index`.
+    pub fn appended(&mut self, group: u32, server: u32, index: u64) {
+        let mine = self.mine.entry((server, group)).or_default();
+        for (r, _) in &mut mine.waits {
+            if *r == Rest::Batch {
+                *r = Rest::Entry(index);
+            }
+        }
+        for run in mine.runs.values_mut() {
+            for r in &mut run.rests {
+                if *r == Rest::Batch {
+                    *r = Rest::Entry(index);
+                }
+            }
+        }
+    }
+
+    /// Raft dropped the batch: its answers are `unknown`, and the calls it
+    /// held a record of leave the table, told `unknown`.
+    pub fn dropped(&mut self, group: u32, server: u32) -> Vec<AnswerOut> {
+        let mine = self.mine.entry((server, group)).or_default();
+        mine.items.clear();
+        mine.end = None;
+        let (gone, kept): (Vec<_>, Vec<_>) = mine.waits.drain(..).partition(|(r, _)| *r == Rest::Batch);
+        mine.waits = kept;
+        let mut out: Vec<AnswerOut> = gone.iter().map(|(_, o)| unknown(o)).collect();
+        let dead: Vec<(u64, u64)> =
+            mine.runs.iter().filter(|(_, r)| r.rests.contains(&Rest::Batch)).map(|(id, _)| *id).collect();
+        for id in dead {
+            let r = mine.runs.remove(&id).expect("found above");
+            out.push(unknown(&r.reply));
+        }
+        out
+    }
+
+    /// The copy's commit index is `c`: what rests at or below it goes.
+    pub fn committed(&mut self, group: u32, server: u32, c: u64) -> Vec<AnswerOut> {
+        let Some(mine) = self.mine.get_mut(&(server, group)) else { return Vec::new() };
+        let (due, kept): (Vec<_>, Vec<_>) =
+            mine.waits.drain(..).partition(|(r, _)| matches!(r, Rest::Entry(i) if *i <= c));
+        mine.waits = kept;
+        let mut out: Vec<AnswerOut> = due.into_iter().map(|(_, o)| o).collect();
+        out.extend(Plain::runs_due(mine, c));
+        out
+    }
+
+    /// The copy no longer leads: every answer it owes is `unknown`, the
+    /// calls it took included.
+    pub fn lost(&mut self, group: u32, server: u32) -> Vec<AnswerOut> {
+        let Some(mine) = self.mine.remove(&(server, group)) else { return Vec::new() };
+        let mut out: Vec<AnswerOut> = mine.waits.iter().map(|(_, o)| unknown(o)).collect();
+        out.extend(mine.runs.values().map(|r| unknown(&r.reply)));
+        out
+    }
+
+    /// A row as it stood at index `i` of `group`: its version and its
+    /// value's bytes, or none if it was not there.
+    pub fn row_at(&mut self, group: u32, key: &Key, i: u64) -> Option<(Version, Vec<u8>)> {
+        let (facts, values) = self.groups[ix(group)].state_at(i);
+        let k = steps_of(key);
+        let f = facts.rows.get(&k).filter(|f| f.here)?;
+        let mut v = Vec::new();
+        write_tree(&mut v, values.get(&k).expect("plain: a row there has a value"));
+        Some((version(f.version), v))
+    }
+
+    /// Every row there at index `i` of `group`, by key.
+    pub fn rows_upto(&mut self, group: u32, i: u64, f: &mut Visit<'_>) {
+        let (facts, values) = self.groups[ix(group)].state_at(i);
+        Plain::visit_rows(facts, values, f);
+    }
+
+    /// A server crashed: it owes nothing.
+    pub fn crash(&mut self, server: u32) {
+        self.mine.retain(|(s, _), _| *s != server);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lead::Writer;
+
+    fn obj(fs: &[(&str, Tree)]) -> Tree {
+        Tree::Object(fs.iter().map(|(k, v)| (k.as_bytes().to_vec(), v.clone())).collect())
+    }
+
+    fn p(s: &[&str]) -> Vec<Vec<u8>> {
+        s.iter().map(|x| x.as_bytes().to_vec()).collect()
+    }
+
+    #[test]
+    fn the_laws_on_a_tree() {
+        let mut t = obj(&[("g", Tree::Int(1))]);
+        write_at(&mut t, &p(&["f"]), Tree::Undefined);
+        assert_eq!(t, obj(&[("g", Tree::Int(1))]), "undefined to a missing field");
+        write_at(&mut t, &p(&["f", "u"]), Tree::Int(2));
+        assert_eq!(t, obj(&[("g", Tree::Int(1)), ("f", obj(&[("u", Tree::Int(2))]))]));
+        write_at(&mut t, &p(&["g", "u"]), Tree::Null);
+        assert_eq!(t, obj(&[("g", obj(&[("u", Tree::Null)])), ("f", obj(&[("u", Tree::Int(2))]))]));
+        let mut u = obj(&[("f", Tree::Undefined)]);
+        remove_at(&mut u, &p(&["f"]));
+        assert_eq!(u, obj(&[("f", Tree::Undefined)]), "a field that holds undefined");
+        remove_at(&mut t, &p(&["f", "u"]));
+        assert_eq!(t, obj(&[("g", obj(&[("u", Tree::Null)])), ("f", obj(&[]))]));
+    }
+
+    #[test]
+    fn ints_round_trip() {
+        for i in [0i64, 1, -1, 2, -2, i64::from(i32::MAX), i64::from(i32::MIN)] {
+            let mut b = Vec::new();
+            write_tree(&mut b, &Tree::Int(i));
+            assert_eq!(Reader { bytes: &b, pos: 0 }.tree(), Tree::Int(i));
+        }
+    }
+
+    #[test]
+    fn records_round_trip() {
+        let a = Item {
+            change: true,
+            remove: false,
+            seq: 300,
+            stream: 1 << 40,
+            number: 2,
+            floor: 1,
+            key: p(&["r", "x"]),
+            path: p(&["f"]),
+            value: Some(obj(&[("u", Tree::Text(b"t".to_vec()))])),
+            outcome: 0,
+            code: 0,
+        };
+        let b = Item { change: false, outcome: 1, code: CONFLICT, path: Vec::new(), value: None, ..a.clone() };
+        let c = Item { outcome: 2, code: 0, ..b.clone() };
+        let bytes = write_batch(7, &[a.clone(), b.clone(), c.clone()]);
+        assert_eq!(read(&bytes), (7, vec![a, b, c]));
+    }
+
+    fn ask(number: u64, before: u64, copy: u32, kind: ChangeKind, guard: Guard) -> Ask {
+        let key = Key { group: 0, partition: b"a".to_vec(), row: None };
+        Ask {
+            group: 0,
+            origin: 3,
+            reply: 3,
+            relayed: false,
+            session: 9,
+            link_ask: number,
+            copy,
+            writer: Writer::Session(9),
+            stream: 9,
+            number,
+            before,
+            floor: 1,
+            body: AskBody::Write(Change { key, path: Vec::new(), kind, guard }),
+        }
+    }
+
+    #[test]
+    fn it_judges_by_the_copys_whole_log() {
+        let mut m = Plain::new(1);
+        let set = ChangeKind::Set(Val::Int(1));
+        let (j, now) = m.judge(0, 0, &ask(1, 0, 0, set.clone(), Guard::None), &[], 0);
+        assert_eq!(j, Judged { verdict: Verdict::Taken(version((0, 1))), stamped: Some(version((0, 1))), mark: 1 });
+        assert!(now.is_empty(), "a taken write answers once it commits");
+        // The same step: the second write reads the first one's version.
+        let g = Guard::Version(version((0, 0)));
+        let (j, _) = m.judge(0, 0, &ask(2, 1, 0, set.clone(), g), &[], 0);
+        assert_eq!(j.verdict, Verdict::Conflict(version((0, 1))));
+        assert!(!j.logged(), "a first send's refusal stays out of the log");
+        let b = m.batch(0, 0, 5).expect("one record");
+        m.appended(0, 0, 1);
+        // A copy that has that batch in its log, not yet committed.
+        let tail = [LogEntry { index: 1, term: 1, data: b }];
+        let (j, now) = m.judge(0, 0, &ask(1, 0, 1, set.clone(), Guard::None), &tail, 0);
+        assert_eq!((j.verdict, now.len()), (Verdict::Repeat, 0), "a repeat waits for its entry");
+        let (j, _) = m.judge(0, 0, &ask(3, 1, 0, ChangeKind::Remove, Guard::None), &tail, 0);
+        assert_eq!(j.verdict, Verdict::Taken(version((0, 2))));
+        let (j, _) = m.judge(0, 0, &ask(4, 3, 0, ChangeKind::Remove, Guard::None), &tail, 0);
+        assert_eq!(j, Judged { verdict: Verdict::Nothing(version((0, 2))), stamped: Some(version((0, 3))), mark: 4 });
+        let (j, now) = m.judge(0, 0, &ask(6, 5, 0, set, Guard::None), &tail, 0);
+        assert_eq!((j.verdict, now[0].answer.code), (Verdict::Gap, GAP));
+        let answered = m.committed(0, 0, 1);
+        assert_eq!(answered.len(), 3, "the first write, its repeat, and the conflict resting on entry 1");
+    }
+}

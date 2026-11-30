@@ -5,12 +5,19 @@
 //! A **world** is what each simulated server runs; it plugs in through the
 //! [`exec::World`] trait.
 //!
-//! Two parts, kept apart:
+//! Three parts, kept apart:
 //! - the executive: [`rng`], [`trace`], [`net`], [`exec`]. It knows nothing
 //!   about Raft.
 //! - the probe P2 world: [`payload`], [`p2`]. Three servers, two Raft groups,
 //!   each replica the ported `raft::RawNode`. The real kernel replaces it in
 //!   slice 1.
+//! - the leader-path world of the model study `models/leader-path`: [`lead`]
+//!   (the world, the trait a copy's path plugs into), [`lead_path`] (the
+//!   model's path), [`lead_plain`] (the plain model, which shares no code
+//!   with the path), [`lead_monitor`] (the monitors), [`lead_client`]
+//!   (clients, and each server's own session), [`lead_script`] (the
+//!   scripted scenarios). Three servers, two groups and three clients on the
+//!   fake network.
 //!
 //! Rules this crate keeps: no `std`, no `unsafe`, no outside crates, no hashed
 //! containers, no floats, and no machine-sized integer outside [`num`]. The
@@ -22,6 +29,12 @@
 extern crate alloc;
 
 pub mod exec;
+pub mod lead;
+pub mod lead_client;
+pub mod lead_monitor;
+pub mod lead_path;
+pub mod lead_plain;
+pub mod lead_script;
 pub mod net;
 pub mod num;
 pub mod p2;

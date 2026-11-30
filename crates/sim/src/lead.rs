@@ -1,0 +1,3914 @@
+//! The leader-path world: the model study `models/leader-path`.
+//!
+//! Three servers and two Raft groups, each copy the ported `raft::RawNode`
+//! on a memory disk, as in the P2 world. Raft's own proposal forwarding is
+//! off: every write goes through a leader's path first. Three clients sit on
+//! endpoints of the fake network after the servers. Chaos never crashes or
+//! cuts a client.
+//!
+//! Words, as on the model's page:
+//! - a **copy** is one server's replica of one group;
+//! - an **ask** is a plain write or a call; a **writer** owns a stream of
+//!   asks, numbered per slot;
+//! - a **path** is what a copy runs to judge, append, apply and answer. It
+//!   plugs in through the [`Path`] trait, so the kernel's own store can take
+//!   the model's place later;
+//! - a **relay** is a server that does not lead and passes an ask on, once,
+//!   to the leader it knows.
+//!
+//! The world runs the plain model beside the paths, in lockstep: each
+//! judgement, append, gain, answer and apply is compared at once (see
+//! `lead_monitor`). A **planted mistake** ([`Plant`]) is one value of a
+//! runtime switch, named by the page's id; the path tests it at the one
+//! point the page names.
+//!
+//! The model's lines that hold a rule carry `@rule <id>` comments, never
+//! the rule marker, so the rule scan does not list a model as where a rule
+//! lives.
+
+use crate::exec::{Chaos, Exec, Out, Outcome, World};
+use crate::lead_client::{fixed_keys, Client, Final, Made, ServerSession, Session, Status};
+use crate::lead_monitor::{CurrentCheck, Digest, Finish, Order, RaftMonitor, RowBytes, Seen, Watch};
+use crate::lead_plain::Plain;
+use crate::lead_script::{handler_step, Act, HandlerRun, StandIn, Transit, Wait};
+use crate::num::{ix, ix64, len32, len64};
+use crate::rng::{mix, Rng};
+use crate::trace::Trace;
+use alloc::boxed::Box;
+use alloc::collections::{BTreeMap, VecDeque};
+use alloc::rc::Rc;
+use alloc::string::String;
+use alloc::sync::Arc;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::cell::RefCell;
+use core::sync::atomic::{AtomicU64, Ordering};
+use raft::raftpb as pb;
+use raft::{is_empty_hard_state, is_empty_snap, Error, MemoryStorage, Rand, RawNode, ReadOnlyOption};
+use raft::{StateType, Storage};
+
+pub const SERVERS: u32 = 3;
+pub const GROUPS: u32 = 2;
+pub const CLIENTS: u32 = 3;
+/// Slots per group. A slot holds several partitions.
+pub const SLOTS: u32 = 2;
+
+const ELECTION_TICK: i64 = 10;
+const HEARTBEAT_TICK: i64 = 1;
+const MAX_SIZE_PER_MSG: u64 = 1 << 20;
+const MAX_INFLIGHT_MSGS: i64 = 256;
+
+// Answer codes (SHAPES 11.7). 0 is done.
+pub const DONE: u8 = 0;
+pub const ABSENT_ROW: u8 = 15;
+pub const CONFLICT: u8 = 50;
+pub const THREW: u8 = 56;
+pub const BUSY: u8 = 75;
+pub const TIMEOUT: u8 = 90;
+pub const UNKNOWN: u8 = 91;
+pub const NO_LEADER: u8 = 140;
+pub const MOVED: u8 = 141;
+pub const GAP: u8 = 144;
+
+// Trace tags of this world. The executive's own are below 0x20; P2's are
+// 0x20 to 0x30.
+const T_STEP: u8 = 0x40;
+const T_PROPOSE: u8 = 0x41;
+const T_DROPPED: u8 = 0x42;
+const T_SOFT: u8 = 0x43;
+const T_HARD: u8 = 0x44;
+const T_ENTRIES: u8 = 0x45;
+const T_COMMIT: u8 = 0x46;
+const T_REPLICA: u8 = 0x47;
+const T_ASK: u8 = 0x48;
+const T_VERDICT: u8 = 0x49;
+const T_ANSWER: u8 = 0x4a;
+const T_RELAY: u8 = 0x4b;
+const T_RELAY_LATE: u8 = 0x4c;
+const T_GAIN: u8 = 0x4d;
+const T_LOST: u8 = 0x4e;
+const T_CUT: u8 = 0x4f;
+const T_APPLY: u8 = 0x50;
+const T_SEND: u8 = 0x51;
+const T_HEAL: u8 = 0x52;
+const T_HAND: u8 = 0x53;
+const T_TAKE: u8 = 0x54;
+const T_RUN: u8 = 0x55;
+const T_DUMP: u8 = 0x5f;
+
+/// A row's version. Slice 1's epoch is 0, so a version is (0, sequence).
+/// (0, 0) is a key never written.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Version {
+    pub epoch: u32,
+    pub seq: u64,
+}
+
+/// A row's key: its group, its partition and, at `depth: 2`, its row in
+/// the partition's room.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Key {
+    pub group: u32,
+    pub partition: Vec<u8>,
+    pub row: Option<Vec<u8>>,
+}
+
+/// A value, as an ask carries it: SHAPES 4's tags 1 null, 2 undefined, 3
+/// false, 4 true, 5 int, 7 text, 8 object with keys in the order written.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Val {
+    Null,
+    Undef,
+    Bool(bool),
+    Int(i32),
+    Text(Vec<u8>),
+    Obj(Vec<(Vec<u8>, Val)>),
+}
+
+/// The guard a write carries. Slice 1 judges only `version`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Guard {
+    None,
+    Version(Version),
+}
+
+/// What a change does at its path: set a value, or remove.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChangeKind {
+    Set(Val),
+    Remove,
+}
+
+/// One write: a key, a field path inside the row (empty for the whole
+/// row), what it does, and its guard.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub key: Key,
+    pub path: Vec<Vec<u8>>,
+    pub kind: ChangeKind,
+    pub guard: Guard,
+}
+
+/// Who owns a stream: a session (a client's, or a server life's own), or
+/// one run of a handler.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Writer {
+    Session(u64),
+    Run(u64, u64),
+}
+
+/// The methods a call runs (the model's page, "The world", handlers).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Method {
+    /// Read a row as of the last take, write it with that version as its
+    /// guard, return a field.
+    Sell,
+    /// Write a row, await its commit, write another row of the same slot.
+    Two,
+    /// Write a row, then a row of the other group through the server session.
+    Other,
+    /// Call `sell` on the same partition through the server session, await
+    /// it, then write.
+    Nest,
+    /// The same, on another partition of the same slot.
+    Nest2,
+    /// Call `back` on a row of the other group, await it, then write its own
+    /// row.
+    Chain,
+    /// By the pick, call `sell` on, or write, the row `chain` was called on.
+    Back,
+    /// Return at once.
+    Empty,
+    /// Write a row, then throw.
+    Throw,
+}
+
+/// A call: its method, the row it is called on (none for a root call), a
+/// second row its handler uses, and a pick its handler reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Call {
+    pub method: Method,
+    pub path: Option<Key>,
+    pub other: Option<Key>,
+    pub pick: u32,
+}
+
+/// What an ask asks for: a plain write, or a call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AskBody {
+    Write(Change),
+    Call(Call),
+}
+
+impl AskBody {
+    /// The key an ask is addressed to: a write's key, a call's row. None for
+    /// a root call.
+    #[must_use]
+    pub fn key(&self) -> Option<&Key> {
+        match self {
+            AskBody::Write(c) => Some(&c.key),
+            AskBody::Call(c) => c.path.as_ref(),
+        }
+    }
+
+    /// Whether this is a call (a root call too).
+    #[must_use]
+    pub fn is_call(&self) -> bool {
+        matches!(self, AskBody::Call(_))
+    }
+}
+
+/// A call's identity: the session that made it, and its link ask number.
+pub type CallId = (u64, u64);
+
+/// A call handed up to the stand-in main thread (SHAPES 10.3 kind 2): the
+/// ask, and the group and term of the leadership that took it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallUp {
+    pub ask: Ask,
+    pub group: u32,
+    pub term: u64,
+}
+
+/// How a handler's turn ended (SHAPES 10.2 field 3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HandOutcome {
+    /// The handler goes on.
+    Goes,
+    /// The handler ended, with this return value.
+    Ends(Val),
+    /// The handler threw. The writes it made before stay (`methods.10`).
+    Threw,
+}
+
+/// What a handler hands down to its own group's kernel at the end of one
+/// turn (SHAPES 10.2): its writes to that group, each with the number its
+/// answer names, and how the turn ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HandIn {
+    pub group: u32,
+    pub call: CallId,
+    /// The stand-in's own session on this server: where each write's answer
+    /// goes.
+    pub session: u64,
+    pub changes: Vec<(u64, Change)>,
+    pub outcome: HandOutcome,
+}
+
+/// One copy of an ask on its way to a leader.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ask {
+    /// The group whose leader judges it.
+    pub group: u32,
+    /// The endpoint whose session made it. Its answer ends there.
+    pub origin: u32,
+    /// The endpoint the answer goes to first: the origin, or a relay.
+    pub reply: u32,
+    /// True once a relay has passed it on. A relayed ask is never passed on
+    /// again (`client-sessions.14`).
+    pub relayed: bool,
+    /// The session that made it, and its count of its asks.
+    pub session: u64,
+    pub link_ask: u64,
+    /// 0 for a first send, then 1, 2, ... (SHAPES 7.5 field 8).
+    pub copy: u32,
+    pub writer: Writer,
+    /// The stream: a session, a run stream, or 0 for the slot leader's.
+    pub stream: u64,
+    pub number: u64,
+    pub before: u64,
+    pub floor: u64,
+    pub body: AskBody,
+}
+
+/// One answer, on its way back to the session that asked.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Answer {
+    pub origin: u32,
+    pub session: u64,
+    pub link_ask: u64,
+    pub copy: u32,
+    pub code: u8,
+    /// The row's version at this write, when done.
+    pub version: Option<Version>,
+    /// With `conflict`: the version the leader holds.
+    pub current: Option<Version>,
+    pub skipped: bool,
+    /// A hint: the leader a relay passed the ask to, or `moved`'s server.
+    pub leader: Option<u32>,
+    /// A call's return value, with `ok`.
+    pub result: Option<Val>,
+}
+
+/// An answer and the endpoint it goes to.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct AnswerOut {
+    pub to: u32,
+    pub answer: Answer,
+}
+
+/// What the judge made of one ask.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// Taken: a record goes in the open batch, with this version.
+    Taken(Version),
+    /// A remove of a row not there (G2): a record with no change, answered
+    /// done with the row's version as it stands.
+    Nothing(Version),
+    /// Its guard failed: the version the leader holds.
+    Conflict(Version),
+    /// Refused by this code, once its judged log end commits.
+    Refused(u8),
+    Gap,
+    Busy,
+    /// At or below its stream's mark: answered from the log.
+    Repeat,
+    Held,
+    NoLeader,
+    /// A call taken: its number is logged (K-a's take record) and it goes up
+    /// to the main thread.
+    Call,
+    /// A hand-in dropped: the copy does not lead, or its call is not in this
+    /// term's table of running calls (`new:hand.late`).
+    Dropped,
+}
+
+/// A judgement as the `judge` monitor compares it: the verdict, the
+/// position stamped on the record it put in the open batch (none if it put
+/// none), and the stream's mark after it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Judged {
+    pub verdict: Verdict,
+    pub stamped: Option<Version>,
+    pub mark: u64,
+}
+
+impl Judged {
+    /// Whether a record went in the open batch.
+    #[must_use]
+    pub fn logged(&self) -> bool {
+        self.stamped.is_some()
+    }
+}
+
+/// One fact of a copy's log end, as the `gain` monitor compares it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum EndItem {
+    /// A key's log-end version and presence, and whether only the overlay
+    /// holds it (the key has no place).
+    Row {
+        key: Vec<u8>,
+        version: Version,
+        here: bool,
+        overlay: bool,
+    },
+    Seq {
+        slot: u32,
+        seq: u64,
+    },
+    Mark {
+        slot: u32,
+        stream: u64,
+        mark: u64,
+    },
+    /// An answer the stream table holds for a number, and the entry that
+    /// holds its record: kept from the applied state, or pending in the
+    /// tail (E8: "marks with pending answers").
+    Kept {
+        slot: u32,
+        stream: u64,
+        number: u64,
+        code: u8,
+        version: Option<Version>,
+        current: Option<Version>,
+        index: u64,
+    },
+    Time(u64),
+}
+
+/// One fact of a copy's applied tables, as the `rows` monitor compares it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TableItem {
+    Seq {
+        slot: u32,
+        seq: u64,
+    },
+    Mark {
+        slot: u32,
+        stream: u64,
+        mark: u64,
+    },
+    /// An answer kept for a stream's number, and the entry that holds it.
+    Kept {
+        slot: u32,
+        stream: u64,
+        number: u64,
+        code: u8,
+        version: Option<Version>,
+        current: Option<Version>,
+        index: u64,
+    },
+    Time(u64),
+}
+
+/// One record of a committed entry, as the plain fold read it: for the
+/// monitors `guard`, `positions` and `streams`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RecFact {
+    pub slot: u32,
+    pub seq: u64,
+    pub stream: u64,
+    pub number: u64,
+    /// The key's committed version just before this record.
+    pub before: Version,
+    /// A data change, not a number with no change.
+    pub change: bool,
+}
+
+/// A committed entry, as the plain fold read it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EntryFacts {
+    pub time: u64,
+    pub recs: Vec<RecFact>,
+}
+
+/// What a path counts, for the page's coverage minima.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PathTally {
+    pub repeats: u64,
+    /// Repeats whose first answer waited on an entry not yet committed.
+    pub repeats_tail: u64,
+    pub gaps: u64,
+    /// Judgements where the key's log-end version differed from its
+    /// applied one.
+    pub end_differs: u64,
+    /// Judgements of keys found only in the overlay.
+    pub overlay_only: u64,
+    /// Field writes to a row not there, refused.
+    pub absent: u64,
+    /// Guards on a key never written.
+    pub never_written: u64,
+    pub conflicts: u64,
+    /// Removes of nothing.
+    pub nothing: u64,
+    /// Applies from the judge's parts, and applies from the log's bytes on
+    /// a leader (earlier terms' entries).
+    pub from_parts: u64,
+    pub earlier_from_bytes: u64,
+    /// The free list: places given to another key, and removed places held
+    /// back because a judged record named them (each once).
+    pub places_given: u64,
+    pub places_held: u64,
+    /// Calls taken, and hand-ins dropped as late.
+    pub calls_taken: u64,
+    pub hands_dropped: u64,
+}
+
+impl PathTally {
+    /// Adds another tally to this one.
+    pub fn add(&mut self, o: &PathTally) {
+        self.repeats += o.repeats;
+        self.repeats_tail += o.repeats_tail;
+        self.gaps += o.gaps;
+        self.end_differs += o.end_differs;
+        self.overlay_only += o.overlay_only;
+        self.absent += o.absent;
+        self.never_written += o.never_written;
+        self.conflicts += o.conflicts;
+        self.nothing += o.nothing;
+        self.from_parts += o.from_parts;
+        self.earlier_from_bytes += o.earlier_from_bytes;
+        self.places_given += o.places_given;
+        self.places_held += o.places_held;
+        self.calls_taken += o.calls_taken;
+        self.hands_dropped += o.hands_dropped;
+    }
+}
+
+/// A notice: the kernel applied a record to a row (SHAPES 10.6). It names
+/// the row by its place, never by its key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notice {
+    /// The row's place in the copy's store: its row number.
+    pub row: u32,
+    /// The row's version after the record.
+    pub version: Version,
+    /// The record removed the row.
+    pub remove: bool,
+    /// The record left the row's value as it was (flag bit 3): no bytes.
+    pub same: bool,
+    /// The row's bytes after the record, when something listens, the record
+    /// did not remove the row and changed its value.
+    pub bytes: Option<Vec<u8>>,
+}
+
+/// What a take gives the stand-in main thread (SHAPES 10.1, call 2): the
+/// window of notices since the last take, and the calls handed up.
+#[derive(Clone, Debug, Default)]
+pub struct Taken {
+    pub notices: Vec<Notice>,
+    /// Whether these notices carry bytes: a listener was on in the window.
+    pub listened: bool,
+    pub calls: Vec<CallUp>,
+}
+
+/// One log entry, owned, as the world reads it from a disk.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogEntry {
+    pub index: u64,
+    pub term: u64,
+    pub data: Vec<u8>,
+}
+
+/// The kernel side of a call-stream candidate (models/call-stream, "The
+/// candidates").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kernel {
+    Ka,
+    Kag,
+    Kah,
+    Kbg,
+    Kbh,
+}
+
+/// The client side of a call-stream candidate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClientRule {
+    C0,
+    C1,
+}
+
+/// A stream option: one candidate of models/call-stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StreamOption {
+    pub kernel: Kernel,
+    pub client: ClientRule,
+}
+
+impl StreamOption {
+    /// The control: K-a with C0.
+    pub const CONTROL: StreamOption = StreamOption { kernel: Kernel::Ka, client: ClientRule::C0 };
+
+    /// Whether this option's forms are built: K-a with C0 or C1, and K-a-gap
+    /// with C0. The other kernel sides plug in at the path's call take
+    /// (`take_call`).
+    #[must_use]
+    pub fn built(self) -> bool {
+        matches!(self.kernel, Kernel::Ka | Kernel::Kag)
+    }
+
+    /// Reads a name such as `ka-c0` or `kbh-c1`. Only the eight candidates
+    /// of models/call-stream are names.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<StreamOption> {
+        let (k, c) = name.split_once('-')?;
+        let kernel = match k {
+            "ka" => Kernel::Ka,
+            "kag" => Kernel::Kag,
+            "kah" => Kernel::Kah,
+            "kbg" => Kernel::Kbg,
+            "kbh" => Kernel::Kbh,
+            _ => return None,
+        };
+        let client = match c {
+            "c0" => ClientRule::C0,
+            "c1" => ClientRule::C1,
+            _ => return None,
+        };
+        let o = StreamOption { kernel, client };
+        let run = ["ka-c0", "ka-c1", "kag-c0", "kah-c0", "kbg-c0", "kbh-c0", "kbg-c1", "kbh-c1"];
+        run.contains(&name).then_some(o)
+    }
+}
+
+/// What a copy runs: the leader's path, and a follower's apply. One per
+/// copy. The model's own path is [`crate::lead_path::ModelPath`]; the
+/// kernel's store takes its place in slice 1a.
+pub trait Path {
+    /// A new copy with nothing applied: a first start or a restart.
+    fn new_copy(server: u32, group: u32, opt: StreamOption) -> Self;
+    /// E1, E2, E4: judge one ask at the log end. Only a copy that leads is
+    /// asked. An answer that may go at once goes in `out`.
+    fn judge(&mut self, ask: &Ask, out: &mut Vec<AnswerOut>) -> Judged;
+    /// E5: the open batch, stamped with writer time, or nothing if it is
+    /// empty. `clock` is this copy's clock.
+    fn batch(&mut self, clock: u64) -> Option<Vec<u8>>;
+    /// E5: the last batch has this index and term in the log.
+    fn appended(&mut self, index: u64, term: u64);
+    /// E5: Raft dropped the last batch. `tail` is the log past the applied
+    /// index.
+    fn dropped(&mut self, tail: &[LogEntry], out: &mut Vec<AnswerOut>);
+    /// E6: the commit index is now `c`.
+    fn committed(&mut self, c: u64, out: &mut Vec<AnswerOut>);
+    /// E7, E11: apply the next committed entry. Returns the notices made.
+    fn apply(&mut self, e: &LogEntry) -> u32;
+    /// E8: this copy leads in `term`. `tail` is the log past the applied
+    /// index.
+    fn gained(&mut self, term: u64, tail: &[LogEntry]);
+    /// E9: this copy no longer leads.
+    fn lost(&mut self, out: &mut Vec<AnswerOut>);
+    /// E10: the log from index `from` on is cut.
+    fn cut(&mut self, from: u64);
+    /// The applied index.
+    fn applied(&self) -> u64;
+    /// Each row there, applied: the key's bytes, its version, its value's
+    /// bytes.
+    fn rows(&self, f: &mut RowVisit<'_>);
+    /// The applied slot sequences, stream table and writer time.
+    fn table(&self, f: &mut dyn FnMut(TableItem));
+    /// The log-end view a judge reads: each key's version and presence, the
+    /// sequences, the marks and the time.
+    fn log_end(&self, f: &mut dyn FnMut(EndItem));
+    /// What this copy counted.
+    fn tally(&self) -> PathTally;
+    /// E3: a handler's writes and its turn's end, handed in. One judgement
+    /// a write, in order. Answers that may go at once go in `out`.
+    fn hand_in(&mut self, h: &HandIn, out: &mut Vec<AnswerOut>) -> Vec<Judged>;
+    /// Call 2, take: closes the window of notices and gives it, with the
+    /// calls handed up since the last take. Reads are then as of this take.
+    fn take(&mut self) -> Taken;
+    /// The applied index at the last take.
+    fn taken(&self) -> u64;
+    /// Call 6 by key: the row as of the last take, its version and bytes;
+    /// none if it was not there.
+    fn read(&self, key: &Key) -> Option<(Version, Vec<u8>)>;
+    /// Call 6 by row number, a full pass: each row there as of the last
+    /// take, with its row number, key, version and bytes.
+    fn read_pass(&self, f: &mut NumberedVisit<'_>);
+    /// Call 6 by row number: one row's key as of the last take.
+    fn key_at(&self, row: u32) -> Option<Vec<u8>>;
+    /// Call 7, listen: whether something listens to the rows. The notices
+    /// switch at the next take.
+    fn listen(&mut self, on: bool);
+}
+
+/// A planted mistake can be switched on in a path. The model's path holds
+/// each at one point; the kernel's adapter in slice 1a takes none, since
+/// the kernel switches its own with rule markers.
+pub trait Plantable {
+    fn set_plant(&mut self, _p: Plant) {}
+    /// A restart replaced `old` with this copy. A plant's own count may run
+    /// on across the copy's lives; nothing the path decides with does.
+    fn carry_from(&mut self, _old: &Self) {}
+    /// The free list, which exists in the model only: slice 1 gives no
+    /// place to another key, so the kernel's switch for M4 comes with slice
+    /// 3 (`row-store.7`).
+    fn set_free_list(&mut self, _on: bool) {}
+}
+
+/// A visitor of rows: the key's bytes, its version, its value's bytes.
+pub type RowVisit<'a> = dyn FnMut(&[u8], Version, &[u8]) + 'a;
+
+/// A visitor of rows by row number: the number, the key's bytes, the
+/// version, the value's bytes.
+pub type NumberedVisit<'a> = dyn FnMut(u32, &[u8], Version, &[u8]) + 'a;
+
+/// A row as read: its version and its value's bytes.
+pub type RowRead = (Version, Vec<u8>);
+
+/// The slot of a partition: the low bit of FNV-1a over its bytes. The
+/// path and the plain model each compute it with code of their own.
+#[must_use]
+pub fn slot_of(partition: &[u8]) -> u32 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in partition {
+        h = (h ^ u64::from(*b)).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    u32::from(h.to_le_bytes()[0] & 1)
+}
+
+/// The stream key of a slot across groups: `group * SLOTS + slot`.
+#[must_use]
+pub fn stream_slot(key: &Key) -> u32 {
+    key.group * SLOTS + slot_of(&key.partition)
+}
+
+/// A planted mistake (the model's page, "The planted mistakes"): one value
+/// of a runtime switch, named by the page's id. One build runs them all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Plant {
+    None,
+    M1,
+    M1o,
+    M1p,
+    M1s,
+    M1m,
+    M2,
+    M2c,
+    M2t,
+    M2r,
+    M3,
+    M4,
+    M5,
+    M6,
+    M7,
+    X1,
+    X2,
+    X3,
+    X4,
+    X5,
+    X6,
+    X7,
+    G1,
+    G2,
+    G3,
+    D1,
+    S01,
+    S02,
+    S03,
+    S04,
+    S08,
+    S09,
+    S10,
+    S11,
+    S12,
+    S13,
+    S14,
+    S15,
+    S17,
+    S19,
+    S20,
+}
+
+/// One row of the page's plant tables: the id, the rule it breaks, its
+/// configuration (empty for a scripted schedule only), its scripted
+/// scenarios, and the monitors that must catch it.
+#[derive(Clone, Copy, Debug)]
+pub struct PlantRow {
+    pub plant: Plant,
+    pub id: &'static str,
+    pub breaks: &'static str,
+    pub config: &'static str,
+    pub scenarios: &'static [&'static str],
+    pub monitors: &'static [&'static str],
+}
+
+const fn row(
+    plant: Plant,
+    id: &'static str,
+    breaks: &'static str,
+    config: &'static str,
+    scenarios: &'static [&'static str],
+    monitors: &'static [&'static str],
+) -> PlantRow {
+    PlantRow { plant, id, breaks, config, scenarios, monitors }
+}
+
+/// The page's plant tables, as fixed before any run. A row is never widened
+/// after a run.
+pub const PLANTS: [PlantRow; 40] = [
+    row(Plant::M1, "M1", "writer-judging.1", "base", &["lag-two-writes"], &["judge", "guard", "current"]),
+    row(Plant::M1o, "M1o", "fold-all.2", "base", &["new-key-tail"], &["judge", "guard"]),
+    row(Plant::M1p, "M1p", "judged-writes.4", "base", &["remove-tail"], &["judge", "answers"]),
+    row(Plant::M1s, "M1s", "slot-sequence.1", "base", &[], &["judge", "positions"]),
+    row(Plant::M1m, "M1m", "stream-numbers.4", "links", &[], &["judge", "streams"]),
+    row(Plant::M2, "M2", "writer-judging.5", "tail", &["gain-fold"], &["judge", "gain", "guard"]),
+    row(Plant::M2c, "M2c", "writer-judging.5", "tail", &["gain-fold"], &["judge", "gain"]),
+    row(
+        Plant::M2t,
+        "M2t",
+        "writer-judging.5",
+        "tail",
+        &["gain-fold"],
+        &["gain", "judge", "positions", "streams", "time"],
+    ),
+    row(Plant::M2r, "M2r", "writer-judging.5", "cut", &["cut-and-replace"], &["judge", "gain"]),
+    row(Plant::M3, "M3", "row-store.9", "cut", &["cut-and-replace"], &["rows"]),
+    row(Plant::M4, "M4", "row-store.7", "free", &["remove-add-write"], &["judge", "rows"]),
+    row(Plant::M5, "M5", "writer-judging.9", "calls", &["sell-race"], &["judge", "guard"]),
+    row(Plant::M6, "M6", "row-store.3", "listen", &["read-between"], &["reads"]),
+    row(Plant::M7, "M7", "row-store.4", "listen", &["listen-window"], &["mirror"]),
+    row(Plant::X1, "X1", "row-store.1", "base", &["new-key-tail"], &["judge", "guard"]),
+    row(Plant::X2, "X2", "row-store.1", "base", &["new-key-tail"], &["rows", "judge"]),
+    row(Plant::X3, "X3", "writer-judging.5", "cut", &["cut-and-replace"], &["judge", "gain"]),
+    row(Plant::X4, "X4", "new:hand.late", "calls", &["late-hand-in"], &["judge", "calls", "streams", "answers"]),
+    row(Plant::X5, "X5", "writer-judging.2", "base", &["answer-timing"], &["answers"]),
+    row(Plant::X6, "X6", "writer-judging.3", "tail", &["answer-timing"], &["answers"]),
+    row(Plant::X7, "X7", "fold-all.1", "base", &["field-97"], &["rows"]),
+    row(Plant::G1, "G1", "writer-judging.1", "base", &["remove-tail"], &["judge"]),
+    row(Plant::G2, "G2", "judged-writes.4", "base", &["remove-tail"], &["judge", "append", "streams", "finish"]),
+    row(Plant::G3, "G3", "judged-writes.3", "base", &["remove-tail"], &["judge"]),
+    row(Plant::D1, "D1", "new:proposal.drop", "", &["transfer-drop"], &["judge", "gain"]),
+    row(Plant::S01, "s01", "new:number.rechain", "links", &["call-unknown"], &["finish"]),
+    row(Plant::S02, "s02", "new:number.rechain", "links", &["call-unknown"], &["calls", "streams"]),
+    row(
+        Plant::S03,
+        "s03",
+        "new:call.take",
+        "tail",
+        &["late-hand-in"],
+        &["judge", "append", "calls", "streams", "finish"],
+    ),
+    row(Plant::S04, "s04", "new:hand.stream", "calls", &[], &["judge", "calls", "streams"]),
+    row(Plant::S08, "s08", "new:client.wait", "calls", &["call-behind"], &["order"]),
+    row(Plant::S09, "s09", "new:run.stream", "calls", &["chain", "nest-pipe", "nest-cross"], &["finish"]),
+    row(Plant::S10, "s10", "stream-numbers.8", "tail", &["call-unknown"], &["answers", "calls"]),
+    row(Plant::S11, "s11", "new:call.cancel", "links", &[], &["streams", "finish"]),
+    row(Plant::S12, "s12", "new:hold.drop", "tail", &[], &["finish"]),
+    row(Plant::S13, "s13", "new:run.stream", "calls", &["nested"], &["finish"]),
+    row(Plant::S14, "s14", "new:hand.stream", "tail", &["leader-stream"], &["judge", "gain", "streams"]),
+    row(Plant::S15, "s15", "writer-judging.10", "calls", &[], &["calls", "answers"]),
+    row(Plant::S17, "s17", "route-forward.1", "links", &[], &["calls"]),
+    row(Plant::S19, "s19", "new:call.busy", "calls", &["call-behind"], &["order"]),
+    row(Plant::S20, "s20", "new:call.hold", "calls", &["call-behind"], &["order"]),
+];
+
+impl Plant {
+    /// The plants built: the page's, but for those of stream forms not
+    /// built (s11, s12, s17, s20: K-b and the forms that hold), and s19:
+    /// its switch is in the path, but the plain model holds `call.busy`
+    /// (the page: "E4's rules in their plain form, the stream option's
+    /// included"), so `judge` sees it first, outside its row.
+    pub const BUILT: [Plant; 35] = [
+        Plant::M1,
+        Plant::M1o,
+        Plant::M1p,
+        Plant::M1s,
+        Plant::M1m,
+        Plant::M2,
+        Plant::M2c,
+        Plant::M2t,
+        Plant::M2r,
+        Plant::M3,
+        Plant::M4,
+        Plant::M5,
+        Plant::M6,
+        Plant::M7,
+        Plant::X1,
+        Plant::X2,
+        Plant::X3,
+        Plant::X4,
+        Plant::X5,
+        Plant::X6,
+        Plant::X7,
+        Plant::G1,
+        Plant::G2,
+        Plant::G3,
+        Plant::D1,
+        Plant::S01,
+        Plant::S02,
+        Plant::S03,
+        Plant::S04,
+        Plant::S08,
+        Plant::S09,
+        Plant::S10,
+        Plant::S13,
+        Plant::S14,
+        Plant::S15,
+    ];
+
+    /// Whether the plant applies to a stream option (the page's "Applies
+    /// to" column; every plant on the path applies to every option).
+    #[must_use]
+    pub fn applies(self, opt: StreamOption) -> bool {
+        let (k, c) = (opt.kernel, opt.client);
+        let holds = matches!(k, Kernel::Kah | Kernel::Kbh);
+        let kb = matches!(k, Kernel::Kbg | Kernel::Kbh);
+        match self {
+            Plant::S08 => c == ClientRule::C1,
+            Plant::S09 => c == ClientRule::C1 || matches!(k, Kernel::Kag | Kernel::Kah),
+            Plant::S11 | Plant::S17 => kb,
+            Plant::S12 => holds,
+            Plant::S13 => opt != StreamOption::CONTROL,
+            Plant::S19 => k == Kernel::Kag,
+            Plant::S20 => k == Kernel::Kah,
+            _ => true,
+        }
+    }
+
+    /// The page's row for this plant.
+    #[must_use]
+    pub fn row(self) -> Option<&'static PlantRow> {
+        PLANTS.iter().find(|r| r.plant == self)
+    }
+
+    /// The page's id, such as `M1o` or `s03`.
+    #[must_use]
+    pub fn id(self) -> &'static str {
+        self.row().map_or("none", |r| r.id)
+    }
+
+    /// A plant by its id on the page.
+    #[must_use]
+    pub fn parse(id: &str) -> Option<Plant> {
+        if id == "none" {
+            return Some(Plant::None);
+        }
+        PLANTS.iter().find(|r| r.id == id).map(|r| r.plant)
+    }
+}
+
+/// A client's ask mix, in parts per 1,000 of asks made. Calls take what
+/// is left; `calls` splits them by method.
+#[derive(Clone, Copy, Debug)]
+pub struct Mix {
+    pub set: u32,
+    pub field: u32,
+    pub remove: u32,
+    pub new_key: u32,
+    pub calls: CallMix,
+}
+
+/// How calls split by method, in parts per 1,000 of calls (the page's
+/// `calls` configuration). `root` is calls with no row.
+#[derive(Clone, Copy, Debug)]
+pub struct CallMix {
+    pub sell: u32,
+    pub two: u32,
+    pub nest: u32,
+    pub nest2: u32,
+    pub chain: u32,
+    pub other: u32,
+    pub empty: u32,
+    pub throw: u32,
+    pub root: u32,
+}
+
+impl CallMix {
+    /// The page's split: 20 % `sell`, 15 % `two`, 10 % each of `nest`,
+    /// `nest2`, `chain`, `other` and `empty`, 5 % `throw`, 10 % root calls.
+    pub const PAGE: CallMix = CallMix {
+        sell: 200,
+        two: 150,
+        nest: 100,
+        nest2: 100,
+        chain: 100,
+        other: 100,
+        empty: 100,
+        throw: 50,
+        root: 100,
+    };
+}
+
+/// A fault a configuration aims at a leader, beside its chaos.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Aim {
+    None,
+    /// `tail`: when a leader's uncommitted tail holds 3 entries or more and
+    /// some follower has applied less than its own last index, crash the
+    /// leader or cut its links for 25 to 40 ticks, at most once in 50 ticks.
+    Tail,
+    /// `cut`: once a seed, the leader's links to other servers alone cut
+    /// for 25 to 40 ticks, while clients still reach it.
+    Cut,
+}
+
+/// One configuration of the model's page ("Schedules and chaos").
+#[derive(Clone, Copy, Debug)]
+pub struct Config {
+    pub name: &'static str,
+    /// Ticks, faults, losses and delays. Its `write_per_1000` is 0: the
+    /// clients make the asks.
+    pub chaos: Chaos,
+    /// A client's chance of a burst in a tick, and a burst's largest size.
+    pub burst_per_1000: u32,
+    pub burst_max: u32,
+    pub mix: Mix,
+    /// Writes that carry the version guard from the client's last answer.
+    pub guard_per_1000: u32,
+    /// Of those, the ones that carry a stale guard on purpose. The page's
+    /// "one write in 50" is 40 a 1,000 of the half that carry a guard.
+    pub stale_per_1000: u32,
+    /// A client's timeout: `timeout_min` to `timeout_min + timeout_span - 1`
+    /// ticks.
+    pub timeout_min: u32,
+    pub timeout_span: u32,
+    /// How long a relay waits for its forward's answer before it answers
+    /// `unknown`.
+    pub relay_ticks: u32,
+    /// A copy holds each batch of committed entries `apply_lag_min` to
+    /// `apply_lag_max` steps before it applies them. A lag is drawn only
+    /// when `apply_lag_max` is above 0.
+    pub apply_lag_min: u32,
+    pub apply_lag_max: u32,
+    /// Server code makes a burst of asks every this many ticks; 0 for never.
+    pub server_code_every: u32,
+    pub server_burst_max: u32,
+    /// The end-of-seed heal: at most this many calm ticks.
+    pub heal_ticks: u32,
+    /// The fault aimed at a leader, if any.
+    pub aim: Aim,
+    /// Each server's clock runs 0 to this many ticks ahead of the tick, by
+    /// the seed, so a leader's clock can be behind its group's last writer
+    /// time (`writer-time.3`).
+    pub skew_max: u32,
+    /// The stand-in main thread takes every `take_min` to `take_min +
+    /// take_span - 1` ticks.
+    pub take_min: u32,
+    pub take_span: u32,
+    /// A handler's writes are handed in `hand_min` to `hand_min + hand_span
+    /// - 1` ticks after its turn.
+    pub hand_min: u32,
+    pub hand_span: u32,
+    /// A listener on every server's stand-in, and reads by key a take.
+    pub listen: bool,
+    pub reads_per_take: u32,
+    /// The free list, in the model only (`row-store.7` is slice 3).
+    pub free_list: bool,
+    /// A call with no answer after this many ticks is told `unknown`.
+    pub call_timeout_min: u32,
+    pub call_timeout_span: u32,
+    /// Of server code's bursts, those that also make two calls to one
+    /// partition.
+    pub server_pair_per_1000: u32,
+}
+
+impl Config {
+    /// `base`: P2's faults, the clients' mix: 60 % whole-row sets, 10 %
+    /// field writes, 10 % removes, 10 % new keys, 10 % calls.
+    pub const BASE: Config = Config {
+        name: "base",
+        chaos: Chaos {
+            ticks: 400,
+            crash_per_1000: 20,
+            crash_min: 3,
+            crash_span: 10,
+            cut_per_1000: 20,
+            cut_min: 5,
+            cut_span: 10,
+            loss_per_1000: 50,
+            client_loss_per_1000: 20,
+            delay_min: 1,
+            delay_span: 3,
+            write_per_1000: 0,
+        },
+        burst_per_1000: 600,
+        burst_max: 4,
+        mix: Mix { set: 600, field: 100, remove: 100, new_key: 100, calls: CallMix::PAGE },
+        guard_per_1000: 500,
+        stale_per_1000: 40,
+        timeout_min: 12,
+        timeout_span: 9,
+        relay_ticks: 10,
+        apply_lag_min: 0,
+        apply_lag_max: 0,
+        server_code_every: 0,
+        server_burst_max: 3,
+        heal_ticks: 200,
+        aim: Aim::None,
+        skew_max: 30,
+        take_min: 2,
+        take_span: 3,
+        hand_min: 1,
+        hand_span: 3,
+        listen: false,
+        reads_per_take: 0,
+        free_list: false,
+        call_timeout_min: 60,
+        call_timeout_span: 21,
+        server_pair_per_1000: 0,
+    };
+
+    /// `lag`: `base`, with 1 to 6 ticks of delay and each copy holding
+    /// committed entries 0 to 3 steps before it applies them.
+    pub const LAG: Config = Config {
+        name: "lag",
+        chaos: Chaos { delay_min: 1, delay_span: 6, ..Config::BASE.chaos },
+        apply_lag_max: 3,
+        ..Config::BASE
+    };
+
+    /// `tail`: `base`, with the fault aimed at a leader inside a judged tail.
+    pub const TAIL: Config = Config { name: "tail", aim: Aim::Tail, ..Config::BASE };
+
+    /// `cut`: `base`, with cuts at 4 % a tick for 8 to 27 ticks, and once a
+    /// seed the leader's links to other servers alone cut.
+    pub const CUT: Config = Config {
+        name: "cut",
+        chaos: Chaos { cut_per_1000: 40, cut_min: 8, cut_span: 20, ..Config::BASE.chaos },
+        aim: Aim::Cut,
+        ..Config::BASE
+    };
+
+    /// `links`: `base`, with 10 % loss on client links and client timeouts
+    /// of 6 to 10 ticks, for writes and calls alike.
+    pub const LINKS: Config = Config {
+        name: "links",
+        chaos: Chaos { client_loss_per_1000: 100, ..Config::BASE.chaos },
+        timeout_min: 6,
+        timeout_span: 5,
+        call_timeout_min: 6,
+        call_timeout_span: 5,
+        ..Config::BASE
+    };
+
+    /// `calls`: `base`, with 30 % calls and server code sending a burst of 1
+    /// to 3 asks every 10 ticks, with two calls to one partition in a third
+    /// of the bursts. The writes keep their shares of `base`, scaled from 90 %
+    /// to the 70 % left.
+    pub const CALLS: Config = Config {
+        name: "calls",
+        mix: Mix { set: 466, field: 78, remove: 78, new_key: 78, calls: CallMix::PAGE },
+        server_code_every: 10,
+        server_burst_max: 3,
+        server_pair_per_1000: 333,
+        ..Config::BASE
+    };
+
+    /// `free`: `base`, with the free list on, 20 % removes and 20 % new keys.
+    pub const FREE: Config = Config {
+        name: "free",
+        mix: Mix { set: 400, field: 100, remove: 200, new_key: 200, calls: CallMix::PAGE },
+        free_list: true,
+        ..Config::BASE
+    };
+
+    /// `listen`: `base`, with a listener on every server's stand-in and 8
+    /// reads by key a take.
+    pub const LISTEN: Config = Config { name: "listen", listen: true, reads_per_take: 8, ..Config::BASE };
+
+    /// The page's eight configurations, in its order.
+    pub const ALL: [&'static str; 8] = ["base", "lag", "tail", "cut", "links", "calls", "free", "listen"];
+
+    /// A configuration by its name on the page.
+    #[must_use]
+    pub fn named(name: &str) -> Option<Config> {
+        match name {
+            "base" => Some(Config::BASE),
+            "lag" => Some(Config::LAG),
+            "tail" => Some(Config::TAIL),
+            "cut" => Some(Config::CUT),
+            "links" => Some(Config::LINKS),
+            "calls" => Some(Config::CALLS),
+            "free" => Some(Config::FREE),
+            "listen" => Some(Config::LISTEN),
+            _ => None,
+        }
+    }
+}
+
+/// What a copy has persisted. The node and the world share it, so it
+/// outlives a crash. As the P2 world's, kept apart from it.
+#[derive(Clone, Debug)]
+pub struct Disk(Rc<RefCell<MemoryStorage>>);
+
+impl Disk {
+    fn new() -> Disk {
+        let mut ms = MemoryStorage::new();
+        let conf_state = pb::ConfState { voters: vec![1, 2, 3], ..Default::default() };
+        let metadata = pb::SnapshotMetadata { conf_state: Some(conf_state), index: None, term: None };
+        ms.apply_snapshot(pb::Snapshot { data: None, metadata: Some(metadata) }).expect("the first snapshot applies");
+        Disk(Rc::new(RefCell::new(ms)))
+    }
+
+    fn last(&self) -> u64 {
+        self.0.borrow().last_index().expect("the disk reads")
+    }
+
+    /// The entries from `from` to the last, owned.
+    fn entries_from(&self, from: u64) -> Vec<LogEntry> {
+        let last = self.last();
+        if from > last {
+            return Vec::new();
+        }
+        let es = self.0.borrow().entries(from, last + 1, u64::MAX).expect("the disk reads");
+        es.iter().map(owned).collect()
+    }
+}
+
+impl Storage for Disk {
+    fn initial_state(&self) -> Result<(Option<pb::HardState>, pb::ConfState), Error> {
+        self.0.borrow().initial_state()
+    }
+    fn entries(&self, lo: u64, hi: u64, max_size: u64) -> Result<Vec<pb::Entry>, Error> {
+        self.0.borrow().entries(lo, hi, max_size)
+    }
+    fn term(&self, i: u64) -> Result<u64, Error> {
+        self.0.borrow().term(i)
+    }
+    fn last_index(&self) -> Result<u64, Error> {
+        self.0.borrow().last_index()
+    }
+    fn first_index(&self) -> Result<u64, Error> {
+        self.0.borrow().first_index()
+    }
+    fn snapshot(&self) -> Result<pb::Snapshot, Error> {
+        self.0.borrow().snapshot()
+    }
+}
+
+fn owned(e: &pb::Entry) -> LogEntry {
+    LogEntry { index: e.get_index(), term: e.get_term(), data: e.data.clone().unwrap_or_default() }
+}
+
+/// The election jitter of one copy: its own seeded stream.
+#[derive(Debug)]
+struct Jitter(AtomicU64);
+
+impl Rand for Jitter {
+    fn intn(&self, n: i64) -> i64 {
+        let x = self.0.load(Ordering::Relaxed).wrapping_add(0x9e37_79b9_7f4a_7c15);
+        self.0.store(x, Ordering::Relaxed);
+        let n = u64::try_from(n).expect("intn needs n > 0");
+        i64::try_from(mix(x) % n).expect("smaller than n")
+    }
+}
+
+/// A message on the fake network.
+#[derive(Debug)]
+pub enum Msg {
+    /// Raft, between two copies of one group.
+    Raft {
+        group: u32,
+        m: Box<pb::Message>,
+    },
+    /// Asks in one frame: what a writer sends to one server in one turn,
+    /// in the order made (`write-surface.13`). A relay's forward is a frame
+    /// of one.
+    Asks(Vec<Ask>),
+    Answer(Answer),
+}
+
+/// What a copy's step takes in, in the order it came: an ask, or a
+/// handler's hand-in.
+#[derive(Debug)]
+enum Item {
+    Ask(Ask),
+    Hand(Transit),
+}
+
+/// Whose record a logged record is, for the `order` and `calls` monitors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Owned {
+    Write,
+    /// A call's take record, and its run: the server and term that took it.
+    Take(u32, u64),
+    /// One write of a run's hand-in.
+    Hand(u32, u64),
+}
+
+/// A logged record's owner: the ask (session, link ask), what the record
+/// is, and whether a change in it falls in the ask's own partition; and,
+/// for a write, its writer and a digest of its partition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Owner {
+    ask: (u64, u64),
+    what: Owned,
+    counts: bool,
+    writer: Writer,
+    part: u64,
+}
+
+/// A digest of a partition: its group and bytes.
+fn part_digest(k: &Key) -> u64 {
+    let mut t = Trace::new();
+    t.varint(u64::from(k.group));
+    t.bytes(&k.partition);
+    t.value()
+}
+
+/// What the `calls` monitor knows of one run: the writes its handler handed
+/// in and those judged, its records logged and not yet in the log, the
+/// entries that hold the others, its writes to the other group that have no
+/// last answer yet, and whether its handler ended.
+#[derive(Clone, Debug, Default)]
+struct RunFacts {
+    made: u32,
+    judged: u32,
+    pending: u32,
+    logged: Vec<u64>,
+    others: u32,
+    ended: bool,
+}
+
+/// One copy: a server's replica of one group.
+#[derive(Debug)]
+struct Replica<P> {
+    /// `None` while the server is down.
+    node: Option<RawNode<Disk>>,
+    disk: Disk,
+    jitter: Arc<Jitter>,
+    path: P,
+    /// The term this copy leads in, as its path was told (LT).
+    lt: Option<u64>,
+    /// The last term this copy led in, kept across a loss.
+    led: u64,
+    /// This copy cut a tail it wrote as leader, and has not led since.
+    cut_own: bool,
+    /// Asks and hand-ins that came, taken at the next step in the order
+    /// they came.
+    inbox: Vec<Item>,
+    /// The batch proposed and not yet seen in a `Ready`.
+    proposed: Option<Vec<u8>>,
+    /// Committed entries not yet applied, each with the steps it still
+    /// waits.
+    held: VecDeque<(LogEntry, u32)>,
+    /// A scripted scenario may hold this copy's applies past an index.
+    limit: u64,
+    /// The commit index this copy last saw.
+    seen_commit: u64,
+    /// This step's open batch as the monitors follow it: the records the
+    /// judge logged, the guard of each taken guarded write by record, and
+    /// the scripts' notes of its judgements.
+    step_recs: u32,
+    step_guards: Vec<(u32, Version)>,
+    step_notes: Vec<u32>,
+    step_owners: Vec<(u32, Owner)>,
+}
+
+/// An ask a relay passed on, waiting for its answer.
+#[derive(Clone, Debug)]
+struct Relay {
+    origin: u32,
+    session: u64,
+    link_ask: u64,
+    copy: u32,
+    leader: u32,
+    deadline: u32,
+}
+
+/// Where a conflict's `current` was read, kept until its answer leaves:
+/// after every entry below `index` and the first `records` records of entry
+/// `index`. The index is none until the open batch is in the log.
+#[derive(Clone, Debug)]
+struct CurrentAt {
+    server: u32,
+    group: u32,
+    key: Key,
+    index: Option<u64>,
+    records: u32,
+}
+
+/// A judgement, as a scripted scenario reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Note {
+    pub server: u32,
+    pub group: u32,
+    pub session: u64,
+    pub link_ask: u64,
+    pub copy: u32,
+    pub verdict: Verdict,
+    /// The entry its record went in, once appended.
+    pub index: Option<u64>,
+}
+
+/// Counts of what happened in a seed, for the page's minima and the tests.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Counters {
+    /// Copies of asks that reached a copy's step.
+    pub arrived: u64,
+    pub judged: u64,
+    pub relayed: u64,
+    pub relay_unknown: u64,
+    /// Asks a server's own session sent straight to its own kernel.
+    pub direct: u64,
+    /// Calm ticks the end-of-seed heal took.
+    pub heal: u64,
+    pub no_leader: u64,
+    pub moved: u64,
+    pub dropped: u64,
+    pub gains: u64,
+    /// Gains whose fold was not empty.
+    pub gains_folded: u64,
+    pub losses: u64,
+    pub cuts: u64,
+    /// Tails cut by the former leader that wrote them.
+    pub cuts_own: u64,
+    /// Leaderships won again by a copy that cut its own tail.
+    pub regains: u64,
+    /// Faults the configuration aimed at a leader.
+    pub aimed: u64,
+    pub applied: u64,
+    /// Hand-in writes judged.
+    pub hands: u64,
+    /// Runs started: of calls taken by a kernel, and of root calls.
+    pub runs: u64,
+    pub root_runs: u64,
+    /// Calls told `unknown` while a run of them was live.
+    pub calls_unknown_running: u64,
+    /// Call copies answered `no-leader`, then taken by another server.
+    pub no_leader_then_taken: u64,
+    /// Nested calls (made by a handler) answered ok, and `chain` runs that
+    /// went on after their `back` answered.
+    pub nested_ok: u64,
+    pub chains_done: u64,
+    /// Handler writes to the other group.
+    pub other_writes: u64,
+    /// Reads by the stand-in, and those made while the copy had applied
+    /// past its last take.
+    pub reads: u64,
+    pub reads_between: u64,
+    /// Notices a listener took, and windows with two records on one row.
+    pub notices_listened: u64,
+    pub windows_two: u64,
+    /// Calls answered ok, then a later ask of the same writer to their
+    /// partition committed after a leader change in that group.
+    pub ok_then_change: u64,
+    /// Calls answered ok whose writes to the other group committed from two
+    /// runs or more (models/call-stream's `OtherOnce`; recorded only).
+    pub other_twice: u64,
+    /// What the sessions counted of the asks they made.
+    pub made: Made,
+}
+
+impl Counters {
+    /// Adds another seed's counts; the heal keeps the longest.
+    pub fn add(&mut self, c: &Counters) {
+        self.arrived += c.arrived;
+        self.judged += c.judged;
+        self.relayed += c.relayed;
+        self.relay_unknown += c.relay_unknown;
+        self.direct += c.direct;
+        self.heal = self.heal.max(c.heal);
+        self.no_leader += c.no_leader;
+        self.moved += c.moved;
+        self.dropped += c.dropped;
+        self.gains += c.gains;
+        self.gains_folded += c.gains_folded;
+        self.losses += c.losses;
+        self.cuts += c.cuts;
+        self.cuts_own += c.cuts_own;
+        self.regains += c.regains;
+        self.aimed += c.aimed;
+        self.applied += c.applied;
+        self.hands += c.hands;
+        self.runs += c.runs;
+        self.root_runs += c.root_runs;
+        self.calls_unknown_running += c.calls_unknown_running;
+        self.no_leader_then_taken += c.no_leader_then_taken;
+        self.nested_ok += c.nested_ok;
+        self.chains_done += c.chains_done;
+        self.other_writes += c.other_writes;
+        self.reads += c.reads;
+        self.reads_between += c.reads_between;
+        self.notices_listened += c.notices_listened;
+        self.windows_two += c.windows_two;
+        self.ok_then_change += c.ok_then_change;
+        self.other_twice += c.other_twice;
+        self.made.add(&c.made);
+    }
+}
+
+/// The world of the leader-path model.
+#[derive(Debug)]
+pub struct LeadWorld<P: Path + Plantable> {
+    cfg: Config,
+    opt: StreamOption,
+    plant: Plant,
+    seed: u64,
+    /// Server by server, then group by group.
+    copies: Vec<Replica<P>>,
+    clients: Vec<Client>,
+    /// Each server's session of this life, and the sessions of lives gone.
+    sessions: Vec<ServerSession>,
+    retired: Vec<Session>,
+    lives: Vec<u64>,
+    relays: Vec<Vec<Relay>>,
+    plain: Plain,
+    raft: Vec<RaftMonitor>,
+    watch: Watch,
+    /// Conflicts whose answers have not left, by (origin, session, link
+    /// ask, copy).
+    currents: BTreeMap<(u32, u64, u64, u32), CurrentAt>,
+    /// Each server's clock, ahead of the tick by this much.
+    skew: Vec<u32>,
+    rng: Rng,
+    healing: bool,
+    /// The aimed faults: the next tick one may come (`tail`); the tick,
+    /// group and length of the leader's peers cut (`cut`).
+    next_aim: u32,
+    cut_at: u32,
+    cut_group: u32,
+    cut_len: u32,
+    cut_done: bool,
+    /// Scripts ask for notes of each judgement.
+    record: bool,
+    notes: Vec<Note>,
+    /// The tallies of paths a restart replaced.
+    gone_tally: PathTally,
+    pub counters: Counters,
+    /// Answers a step made, waiting to be sent.
+    answers: Vec<AnswerOut>,
+    /// Each server's stand-in main thread, of this life.
+    stand_ins: Vec<StandIn>,
+    /// The run streams' sessions, of every life, by id.
+    run_sessions: BTreeMap<u64, Session>,
+    next_run: u64,
+    /// The owner of each record logged, by (group, index, term, record),
+    /// until the plain fold reads it.
+    owners: BTreeMap<(u32, u64, u64, u32), Owner>,
+    /// `calls`: what is known of each run, by (call, server, term); the
+    /// runs of each root call; the servers that answered a call's copy
+    /// `no-leader`.
+    run_facts: BTreeMap<(CallId, u32, u64), RunFacts>,
+    root_runs: BTreeMap<CallId, u32>,
+    no_leader_calls: BTreeMap<CallId, u32>,
+    /// The writes runs made to the other group, by (session, link ask),
+    /// with the run's key in `run_facts`, until each has its last answer.
+    other_asks: BTreeMap<(u64, u64), (CallId, u32, u64)>,
+    /// The term whose leader logged each call's take record; and the calls
+    /// answered ok, by writer and partition, with that term, not yet
+    /// counted.
+    took: BTreeMap<CallId, u64>,
+    ok_calls: BTreeMap<(Writer, u64), Vec<(CallId, u64)>>,
+    pub order: Order,
+    /// Scripts: per server, hand-ins held on their way down, and the
+    /// stand-in's own takes held.
+    hands_held: Vec<bool>,
+    takes_held: Vec<bool>,
+    /// Per group, the ticks at which its leader saw the commit index rise.
+    commit_ticks: Vec<Vec<u32>>,
+}
+
+/// The position of a copy: server by server, then group by group.
+fn at(server: u32, group: u32) -> u32 {
+    server * GROUPS + group
+}
+
+fn state_code(s: StateType) -> u8 {
+    match s {
+        StateType::StateFollower => 0,
+        StateType::StateCandidate => 1,
+        StateType::StateLeader => 2,
+        StateType::StatePreCandidate => 3,
+    }
+}
+
+fn code_of(n: i32) -> u64 {
+    u64::from(n.unsigned_abs())
+}
+
+fn hash_entry(t: &mut Trace, e: &pb::Entry) {
+    t.varint(e.get_term());
+    t.varint(e.get_index());
+    t.varint(code_of(e.get_type().0));
+    t.bytes(e.data.as_deref().unwrap_or(&[]));
+}
+
+/// The hash of a Raft message's fields, in the order of `raft.proto`.
+fn digest_raft(group: u32, m: &pb::Message) -> u64 {
+    let mut t = Trace::new();
+    t.u8(0);
+    t.varint(u64::from(group));
+    t.varint(code_of(m.get_type().0));
+    t.varint(m.get_to());
+    t.varint(m.get_from());
+    t.varint(m.get_term());
+    t.varint(m.get_log_term());
+    t.varint(m.get_index());
+    t.varint(len64(&m.entries));
+    for e in &m.entries {
+        hash_entry(&mut t, e);
+    }
+    t.varint(m.get_commit());
+    t.u8(u8::from(m.get_reject()));
+    t.varint(m.get_reject_hint());
+    t.value()
+}
+
+fn hash_key(t: &mut Trace, k: &Key) {
+    t.varint(u64::from(k.group));
+    t.bytes(&k.partition);
+    match &k.row {
+        Some(r) => {
+            t.u8(1);
+            t.bytes(r);
+        }
+        None => t.u8(0),
+    }
+}
+
+fn hash_val(t: &mut Trace, v: &Val) {
+    match v {
+        Val::Null => t.u8(1),
+        Val::Undef => t.u8(2),
+        Val::Bool(b) => t.u8(if *b { 4 } else { 3 }),
+        Val::Int(i) => {
+            t.u8(5);
+            t.u64(u64::from_le_bytes(i64::from(*i).to_le_bytes()));
+        }
+        Val::Text(s) => {
+            t.u8(7);
+            t.bytes(s);
+        }
+        Val::Obj(fs) => {
+            t.u8(8);
+            t.varint(len64(fs));
+            for (k, v) in fs {
+                t.bytes(k);
+                hash_val(t, v);
+            }
+        }
+    }
+}
+
+fn hash_version(t: &mut Trace, v: Option<Version>) {
+    match v {
+        Some(v) => {
+            t.u8(1);
+            t.varint(u64::from(v.epoch));
+            t.varint(v.seq);
+        }
+        None => t.u8(0),
+    }
+}
+
+/// The hash of an ask's fields.
+#[must_use]
+pub fn digest_ask(a: &Ask) -> u64 {
+    let mut t = Trace::new();
+    t.u8(1);
+    for n in [u64::from(a.group), u64::from(a.origin), u64::from(a.reply), u64::from(a.relayed), a.session] {
+        t.varint(n);
+    }
+    for n in [a.link_ask, u64::from(a.copy), a.stream, a.number, a.before, a.floor] {
+        t.varint(n);
+    }
+    match a.writer {
+        Writer::Session(s) => {
+            t.u8(0);
+            t.varint(s);
+        }
+        Writer::Run(s, r) => {
+            t.u8(1);
+            t.varint(s);
+            t.varint(r);
+        }
+    }
+    match &a.body {
+        AskBody::Write(c) => hash_change(&mut t, c),
+        AskBody::Call(c) => {
+            t.u8(9);
+            t.u8(c.method as u8);
+            for k in [&c.path, &c.other] {
+                match k {
+                    Some(k) => {
+                        t.u8(1);
+                        hash_key(&mut t, k);
+                    }
+                    None => t.u8(0),
+                }
+            }
+            t.varint(u64::from(c.pick));
+        }
+    }
+    t.value()
+}
+
+fn hash_change(t: &mut Trace, c: &Change) {
+    hash_key(t, &c.key);
+    t.varint(len64(&c.path));
+    for p in &c.path {
+        t.bytes(p);
+    }
+    match &c.kind {
+        ChangeKind::Set(v) => {
+            t.u8(0);
+            hash_val(t, v);
+        }
+        ChangeKind::Remove => t.u8(2),
+    }
+    match c.guard {
+        Guard::None => t.u8(0),
+        Guard::Version(v) => hash_version(t, Some(v)),
+    }
+}
+
+/// The hash of an answer's fields.
+#[must_use]
+pub fn digest_answer(a: &Answer) -> u64 {
+    let mut t = Trace::new();
+    t.u8(2);
+    for n in [u64::from(a.origin), a.session, a.link_ask, u64::from(a.copy), u64::from(a.code)] {
+        t.varint(n);
+    }
+    hash_version(&mut t, a.version);
+    hash_version(&mut t, a.current);
+    t.u8(u8::from(a.skipped));
+    t.varint(a.leader.map_or(0, |l| u64::from(l) + 1));
+    match &a.result {
+        Some(v) => {
+            t.u8(1);
+            hash_val(&mut t, v);
+        }
+        None => t.u8(0),
+    }
+    t.value()
+}
+
+fn new_node(server: u32, disk: &Disk, jitter: &Arc<Jitter>) -> RawNode<Disk> {
+    let config = raft::Config {
+        id: u64::from(server) + 1,
+        election_tick: ELECTION_TICK,
+        heartbeat_tick: HEARTBEAT_TICK,
+        storage: disk.clone(),
+        applied: 0,
+        async_storage_writes: false,
+        max_size_per_msg: MAX_SIZE_PER_MSG,
+        max_committed_size_per_ready: 0,
+        max_uncommitted_entries_size: 0,
+        max_inflight_msgs: MAX_INFLIGHT_MSGS,
+        max_inflight_bytes: 0,
+        check_quorum: true,
+        pre_vote: true,
+        read_only_option: ReadOnlyOption::ReadOnlySafe,
+        logger: None,
+        rand: jitter.clone(),
+        // Off, or a write a follower forwards would be appended without the
+        // judge seeing it (the model's page, "The world").
+        disable_proposal_forwarding: true,
+        disable_conf_change_validation: false,
+        step_down_on_removal: false,
+    };
+    RawNode::new(config).expect("the config is valid")
+}
+
+/// The session id of a client.
+fn client_session(c: u32) -> u64 {
+    (1 << 40) | u64::from(c)
+}
+
+/// The session id of one life of a server.
+fn server_session(server: u32, life: u64) -> u64 {
+    (2 << 40) | (u64::from(server) << 24) | life
+}
+
+/// The session id of a run stream.
+fn run_stream(run: u64) -> u64 {
+    (3 << 40) | run
+}
+
+/// The session a stand-in's handed-in writes are answered to, for one life
+/// of a server.
+fn hand_session(server: u32, life: u64) -> u64 {
+    (4 << 40) | (u64::from(server) << 24) | life
+}
+
+/// Whether a last answer is definite: `ok`, `threw`, or a final refusal.
+/// `unknown` and `skipped` are not.
+#[must_use]
+pub fn definite(code: u8, skipped: bool) -> bool {
+    !skipped && !matches!(code, TIMEOUT | UNKNOWN | GAP | BUSY | NO_LEADER | MOVED)
+}
+
+/// Whether number `n` of `stream` is a hole of its writer in a slot across
+/// groups: a number that will never be in the log.
+fn is_hole(
+    clients: &[Client],
+    sessions: &[ServerSession],
+    retired: &[Session],
+    runs: &BTreeMap<u64, Session>,
+    stream: u64,
+    sslot: u32,
+    n: u64,
+) -> bool {
+    if let Some(s) = runs.get(&stream) {
+        return s.is_hole(sslot, n);
+    }
+    let mut all = clients.iter().map(|c| &c.session).chain(sessions.iter().map(|s| &s.session)).chain(retired.iter());
+    all.find(|s| s.id == stream).is_some_and(|s| s.is_hole(sslot, n))
+}
+
+/// The newest entry of a copy's log past its applied index that holds a
+/// record; the applied index if none does.
+fn last_record(disk: &Disk, applied: u64) -> u64 {
+    let ms = disk.0.borrow();
+    let mut i = ms.last_index().expect("the disk reads");
+    while i > applied {
+        let e = ms.entries(i, i + 1, u64::MAX).expect("the disk reads");
+        if e[0].data.as_deref().is_some_and(|d| !d.is_empty()) {
+            return i;
+        }
+        i -= 1;
+    }
+    applied
+}
+
+/// The `gain` monitor: a copy's log-end view against the plain fold of its
+/// applied state and its log past it.
+#[allow(clippy::too_many_arguments)]
+fn gain_check<P: Path>(
+    watch: &mut Watch,
+    plain: &Plain,
+    path: &P,
+    server: u32,
+    group: u32,
+    applied: u64,
+    tail: &[LogEntry],
+    event: &str,
+) {
+    let mut got = Vec::new();
+    path.log_end(&mut |i| got.push(i));
+    let mut want = Vec::new();
+    plain.end_view(group, applied, tail, &mut |i| want.push(i));
+    watch.gain(server, group, event, &got, &want);
+}
+
+impl<P: Path + Plantable> LeadWorld<P> {
+    /// An empty world. `reset` fills it.
+    #[must_use]
+    pub fn new(cfg: Config, opt: StreamOption) -> LeadWorld<P> {
+        let mut raft = Vec::new();
+        for _ in 0..GROUPS {
+            raft.push(RaftMonitor::default());
+        }
+        LeadWorld {
+            cfg,
+            opt,
+            plant: Plant::None,
+            seed: 0,
+            copies: Vec::new(),
+            clients: Vec::new(),
+            sessions: Vec::new(),
+            retired: Vec::new(),
+            lives: Vec::new(),
+            relays: Vec::new(),
+            plain: Plain::new(GROUPS),
+            raft,
+            watch: Watch::new(GROUPS),
+            currents: BTreeMap::new(),
+            skew: Vec::new(),
+            rng: Rng::new(0),
+            healing: false,
+            next_aim: 0,
+            cut_at: 0,
+            cut_group: 0,
+            cut_len: 0,
+            cut_done: false,
+            record: false,
+            notes: Vec::new(),
+            gone_tally: PathTally::default(),
+            counters: Counters::default(),
+            answers: Vec::new(),
+            stand_ins: Vec::new(),
+            run_sessions: BTreeMap::new(),
+            next_run: 0,
+            owners: BTreeMap::new(),
+            run_facts: BTreeMap::new(),
+            root_runs: BTreeMap::new(),
+            no_leader_calls: BTreeMap::new(),
+            other_asks: BTreeMap::new(),
+            took: BTreeMap::new(),
+            ok_calls: BTreeMap::new(),
+            order: Order::new(opt != StreamOption::CONTROL),
+            hands_held: Vec::new(),
+            takes_held: Vec::new(),
+            commit_ticks: Vec::new(),
+        }
+    }
+
+    /// Switches a planted mistake on, from the next seed on.
+    pub fn set_plant(&mut self, p: Plant) {
+        self.plant = p;
+    }
+
+    /// The planted mistake switched on.
+    #[must_use]
+    pub fn plant(&self) -> Plant {
+        self.plant
+    }
+
+    /// The configuration the world runs.
+    #[must_use]
+    pub fn config(&self) -> &Config {
+        &self.cfg
+    }
+
+    /// The server that leads a group now, by its copy's own word.
+    #[must_use]
+    pub fn leader_of(&self, group: u32) -> Option<u32> {
+        (0..SERVERS).find(|s| self.copies[ix(at(*s, group))].lt.is_some())
+    }
+
+    /// Whether a server's copy of a group leads, by its own word. Two can,
+    /// for a while: a deposed leader that has not yet stepped down.
+    #[must_use]
+    pub fn leads(&self, server: u32, group: u32) -> bool {
+        self.copies[ix(at(server, group))].lt.is_some()
+    }
+
+    /// The clients, for the tests and the monitors.
+    #[must_use]
+    pub fn clients(&self) -> &[Client] {
+        &self.clients
+    }
+
+    /// A client's session, for scripts.
+    pub fn client_session(&mut self, c: u32) -> &mut Session {
+        &mut self.clients[ix(c)].session
+    }
+
+    /// A server's own session of this life, for scripts: server code's
+    /// writes.
+    pub fn server_session(&mut self, s: u32) -> &mut Session {
+        &mut self.sessions[ix(s)].session
+    }
+
+    /// What each monitor compared in this seed.
+    #[must_use]
+    pub fn seen(&self) -> Seen {
+        Seen { order: self.order.seen, ..self.watch.seen }
+    }
+
+    /// What every path counted in this seed, those a restart replaced too.
+    #[must_use]
+    pub fn tally(&self) -> PathTally {
+        let mut t = self.gone_tally;
+        for c in &self.copies {
+            t.add(&c.path.tally());
+        }
+        t
+    }
+
+    /// Scripts: note each judgement from now on.
+    pub fn record(&mut self, on: bool) {
+        self.record = on;
+    }
+
+    /// Scripts: the judgements noted.
+    #[must_use]
+    pub fn notes(&self) -> &[Note] {
+        &self.notes
+    }
+
+    /// Scripts: hold a copy's applies past index `limit` (`u64::MAX` for
+    /// no hold).
+    pub fn hold_applies(&mut self, server: u32, group: u32, limit: u64) {
+        self.copies[ix(at(server, group))].limit = limit;
+    }
+
+    /// Scripts: a copy's applied index, and its log's last index.
+    #[must_use]
+    pub fn applied_of(&self, server: u32, group: u32) -> u64 {
+        self.copies[ix(at(server, group))].path.applied()
+    }
+
+    #[must_use]
+    pub fn last_of(&self, server: u32, group: u32) -> u64 {
+        self.copies[ix(at(server, group))].disk.last()
+    }
+
+    /// Scripts: a copy's log-end view, as its path gives it.
+    #[must_use]
+    pub fn log_end_of(&self, server: u32, group: u32) -> Vec<EndItem> {
+        let mut v = Vec::new();
+        self.copies[ix(at(server, group))].path.log_end(&mut |i| v.push(i));
+        v
+    }
+
+    /// Scripts: a copy's commit index, if it is up.
+    #[must_use]
+    pub fn commit_of(&self, server: u32, group: u32) -> Option<u64> {
+        let c = &self.copies[ix(at(server, group))];
+        c.node.as_ref().map(|n| n.basic_status().hard_state.get_commit())
+    }
+
+    /// Scripts: start a leader transfer of a group to `to`, at the copy that
+    /// leads it.
+    pub fn transfer(&mut self, group: u32, to: u32) {
+        let l = self.leader_of(group).expect("a leader to transfer from");
+        let node = self.copies[ix(at(l, group))].node.as_mut().expect("the leader is up");
+        node.transfer_leader(u64::from(to) + 1);
+    }
+
+    /// Scripts: read a row at a server's copy as of its last take; the
+    /// `reads` monitor checks it.
+    pub fn read_now(&mut self, server: u32, key: &Key) -> Option<(Version, Vec<u8>)> {
+        self.read_checked(server, key)
+    }
+
+    /// Scripts: hold a server's hand-ins on their way down, or let them go.
+    pub fn hold_hands(&mut self, server: u32, on: bool) {
+        self.hands_held[ix(server)] = on;
+    }
+
+    /// Scripts: hold the stand-in's own takes; a script takes with
+    /// `take_now`.
+    pub fn hold_takes(&mut self, server: u32, on: bool) {
+        self.takes_held[ix(server)] = on;
+    }
+
+    /// Scripts: the hand-ins on their way down at a server, and the runs
+    /// live there.
+    #[must_use]
+    pub fn in_transit(&self, server: u32) -> u32 {
+        len32(&self.stand_ins[ix(server)].transit)
+    }
+
+    #[must_use]
+    pub fn runs_at(&self, server: u32) -> u32 {
+        len32(&self.stand_ins[ix(server)].runs)
+    }
+
+    /// The ticks at which a group's leader saw its commit index rise.
+    #[must_use]
+    pub fn commit_ticks(&self, group: u32) -> &[u32] {
+        &self.commit_ticks[ix(group)]
+    }
+
+    /// Scripts: the applied index at a copy's last take.
+    #[must_use]
+    pub fn taken_of(&self, server: u32, group: u32) -> u64 {
+        self.copies[ix(at(server, group))].path.taken()
+    }
+
+    /// Scripts: the session a server's handed-in writes are answered to.
+    #[must_use]
+    pub fn hand_session_of(&self, server: u32) -> u64 {
+        self.stand_ins[ix(server)].hand_session
+    }
+
+    /// A session by its id, for scripts.
+    #[must_use]
+    pub fn session(&self, id: u64) -> Option<&Session> {
+        self.session_by(id)
+    }
+
+    /// The end-of-seed heal starts: clients and server code make no new
+    /// asks; they only send again what they have.
+    pub fn start_heal(&mut self, out_trace: &mut Trace) {
+        self.healing = true;
+        out_trace.u8(T_HEAL);
+    }
+
+    fn session_mut(&mut self, server: u32) -> &mut ServerSession {
+        &mut self.sessions[ix(server)]
+    }
+
+    /// Handles what a copy has ready, as etcd's own loop does: save, then
+    /// send, then apply, until nothing is left. A change of leadership is
+    /// handled before the answers of the entries the same `Ready` commits
+    /// (E6).
+    fn drain(&mut self, server: u32, group: u32, out: &mut Out<'_, Msg>) {
+        let LeadWorld {
+            copies,
+            raft,
+            plain,
+            rng,
+            cfg,
+            counters,
+            answers,
+            watch,
+            clients,
+            sessions,
+            retired,
+            currents,
+            notes,
+            run_sessions,
+            owners,
+            run_facts,
+            order,
+            commit_ticks,
+            ok_calls,
+            ..
+        } = self;
+        let c = &mut copies[ix(at(server, group))];
+        let monitor = &mut raft[ix(group)];
+        let hole = |stream: u64, slot: u32, n: u64| {
+            is_hole(clients, sessions, retired, run_sessions, stream, group * SLOTS + slot, n)
+        };
+        let Some(node) = c.node.as_mut() else { return };
+        while node.has_ready() {
+            let mut rd = node.ready();
+            let st = node.basic_status();
+            let term = st.hard_state.get_term();
+            let leads = st.soft_state.raft_state == StateType::StateLeader;
+            if let Some(ss) = rd.soft_state {
+                out.trace.u8(T_SOFT);
+                out.trace.varint(ss.lead);
+                out.trace.u8(state_code(ss.raft_state));
+                if ss.raft_state == StateType::StateLeader {
+                    monitor.leads(group, term, u64::from(server) + 1);
+                }
+            }
+            // E9: the role or the term moved away from LT.
+            if c.lt.is_some() && (!leads || c.lt != Some(term)) {
+                out.trace.u8(T_LOST);
+                c.lt = None;
+                c.proposed = None;
+                counters.losses += 1;
+                let mut got = Vec::new();
+                c.path.lost(&mut got);
+                let want = plain.lost(group, server);
+                watch.all_unknown(server, group, "a loss", &got);
+                watch.answers(server, group, "a loss", &got, &want);
+                check_call_answers(watch, run_facts, server, None, 0, &got);
+                answers.extend(got);
+                c.step_recs = 0;
+                c.step_guards.clear();
+                c.step_notes.clear();
+                for (_, o) in c.step_owners.drain(..) {
+                    if let Owned::Take(sv, t) | Owned::Hand(sv, t) = o.what {
+                        if let Some(f) = run_facts.get_mut(&(o.ask, sv, t)) {
+                            f.pending -= 1;
+                        }
+                    }
+                }
+                currents.retain(|_, p| !(p.server == server && p.group == group));
+            }
+            // E8: before any judgement, the path folds the tail it holds.
+            if leads && c.lt.is_none() {
+                let a = c.path.applied();
+                let tail = c.disk.entries_from(a + 1);
+                out.trace.u8(T_GAIN);
+                out.trace.varint(term);
+                out.trace.varint(len64(&tail));
+                counters.gains += 1;
+                if tail.iter().any(|e| !e.data.is_empty()) {
+                    counters.gains_folded += 1;
+                }
+                if c.cut_own {
+                    counters.regains += 1;
+                    c.cut_own = false;
+                }
+                c.path.gained(term, &tail);
+                gain_check(watch, plain, &c.path, server, group, a, &tail, "a gain");
+                c.lt = Some(term);
+                c.led = term;
+            }
+            if !is_empty_hard_state(rd.hard_state.as_ref()) {
+                let hs = rd.hard_state.clone().unwrap_or_default();
+                out.trace.u8(T_HARD);
+                out.trace.varint(hs.get_term());
+                out.trace.varint(hs.get_vote());
+                out.trace.varint(hs.get_commit());
+                c.disk.0.borrow_mut().set_hard_state(Some(hs)).expect("the hard state is saved");
+            }
+            assert!(is_empty_snap(rd.snapshot.as_ref()), "this world takes no snapshot");
+            if !rd.entries.is_empty() {
+                out.trace.u8(T_ENTRIES);
+                out.trace.varint(len64(&rd.entries));
+                for e in &rd.entries {
+                    hash_entry(out.trace, e);
+                }
+                // E10: an append at or below the last index cuts the tail.
+                let first = rd.entries[0].get_index();
+                if first <= c.disk.last() {
+                    out.trace.u8(T_CUT);
+                    out.trace.varint(first);
+                    counters.cuts += 1;
+                    let t = c.disk.0.borrow().term(first).unwrap_or(0);
+                    if c.led != 0 && t == c.led {
+                        counters.cuts_own += 1;
+                        c.cut_own = true;
+                    }
+                    c.path.cut(first);
+                }
+                c.disk.0.borrow_mut().append(&rd.entries).expect("the entries are saved");
+                // E5: the step's own batch, now in the log.
+                if let Some(b) = c.proposed.as_ref() {
+                    if let Some(e) = rd.entries.iter().find(|e| e.data.as_deref() == Some(b.as_slice())) {
+                        let (i, t) = (e.get_index(), e.get_term());
+                        c.path.appended(i, t);
+                        plain.appended(group, server, i);
+                        for (rec, g) in c.step_guards.drain(..) {
+                            watch.note_guard(group, i, t, rec, g);
+                        }
+                        for (rec, o) in c.step_owners.drain(..) {
+                            owners.insert((group, i, t, rec), o);
+                            if let Owned::Take(sv, term) | Owned::Hand(sv, term) = o.what {
+                                let f = run_facts.entry((o.ask, sv, term)).or_default();
+                                f.pending -= 1;
+                                f.logged.push(i);
+                            }
+                        }
+                        for p in currents.values_mut() {
+                            if p.server == server && p.group == group && p.index.is_none() {
+                                p.index = Some(i);
+                            }
+                        }
+                        for n in c.step_notes.drain(..) {
+                            notes[ix(n)].index = Some(i);
+                        }
+                        c.proposed = None;
+                    }
+                }
+            }
+            for m in core::mem::take(&mut rd.messages) {
+                let to = m.get_to();
+                assert!((1..=u64::from(SERVERS)).contains(&to), "a message to {to}, which is no server");
+                let to = u32::try_from(to - 1).expect("a server number");
+                let digest = digest_raft(group, &m);
+                out.send(server, to, digest, Msg::Raft { group, m: Box::new(m) });
+            }
+            if !rd.committed_entries.is_empty() {
+                let first = rd.committed_entries[0].get_index();
+                out.trace.u8(T_COMMIT);
+                out.trace.varint(first);
+                out.trace.varint(len64(&rd.committed_entries));
+                for e in &rd.committed_entries {
+                    assert!(e.get_type() == pb::EntryNormal, "this world proposes no membership change");
+                }
+                let steps = if cfg.apply_lag_max > 0 {
+                    cfg.apply_lag_min + rng.below(cfg.apply_lag_max - cfg.apply_lag_min + 1)
+                } else {
+                    0
+                };
+                for e in &rd.committed_entries {
+                    c.held.push_back((owned(e), steps));
+                }
+            }
+            // E6: answers waiting on entries at or below the commit index.
+            let commit = st.hard_state.get_commit();
+            if c.lt.is_some() && commit > c.seen_commit {
+                commit_ticks[ix(group)].push(out.now);
+            }
+            c.seen_commit = commit;
+            let mut got = Vec::new();
+            c.path.committed(commit, &mut got);
+            let want = plain.committed(group, server, commit);
+            watch.answers(server, group, "a commit", &got, &want);
+            check_call_answers(watch, run_facts, server, c.lt, commit, &got);
+            answers.extend(got);
+            let mut ctx = Applying { monitor, plain, watch, counters, hole: &hole, owners, order, ok_calls };
+            apply_held(&mut c.held, &mut c.path, c.limit, server, group, &mut ctx, out.trace);
+            node.advance(rd);
+        }
+        self.flush_answers(server, out);
+    }
+
+    /// Sends the answers a step made. A conflict's `current` is noted for
+    /// the `current` monitor as it leaves.
+    fn flush_answers(&mut self, server: u32, out: &mut Out<'_, Msg>) {
+        let answers = core::mem::take(&mut self.answers);
+        for a in &answers {
+            out.trace.u8(T_ANSWER);
+            out.trace.varint(u64::from(a.to));
+            out.trace.u64(digest_answer(&a.answer));
+            let x = &a.answer;
+            if let Some(p) = self.currents.remove(&(x.origin, x.session, x.link_ask, x.copy)) {
+                if let (CONFLICT, Some(index), Some(got)) = (x.code, p.index, x.current) {
+                    let c = CurrentCheck { group: p.group, key: p.key, index, records: p.records, got };
+                    self.watch.note_current(c);
+                    self.run_currents(p.group);
+                }
+            }
+        }
+        for a in answers {
+            if a.to == server {
+                // Only this server's own session asks its own kernel.
+                self.pass_to_origin(server, a.answer, out);
+            } else {
+                let d = digest_answer(&a.answer);
+                out.send(server, a.to, d, Msg::Answer(a.answer));
+            }
+        }
+    }
+
+    /// The `current` checks the plain fold can make now.
+    fn run_currents(&mut self, group: u32) {
+        for chk in self.watch.currents_due(group, self.plain.applied(group)) {
+            let v = self.plain.version_at(chk.group, &chk.key, chk.index, chk.records);
+            self.watch.current(&chk, v);
+        }
+    }
+
+    /// An answer goes on to the session that asked: this server's own, or
+    /// over the network.
+    fn pass_to_origin(&mut self, server: u32, a: Answer, out: &mut Out<'_, Msg>) {
+        if a.origin == server {
+            let now = out.now;
+            let si = &mut self.stand_ins[ix(server)];
+            if a.session == si.hand_session {
+                // A handed-in write's answer: the stand-in sees it at its
+                // next take.
+                si.inbox.push((a.link_ask, a.code));
+            } else if let Some(r) = self.run_sessions.get_mut(&a.session) {
+                r.on_answer(&a, now);
+            } else {
+                self.session_mut(server).session.on_answer(&a, now);
+            }
+        } else {
+            let d = digest_answer(&a);
+            out.send(server, a.origin, d, Msg::Answer(a));
+        }
+    }
+
+    /// An answer came over the network to a server: for an ask it relayed,
+    /// or for its own session's ask to another server.
+    fn answer_at(&mut self, server: u32, mut a: Answer, out: &mut Out<'_, Msg>) {
+        let relays = &mut self.relays[ix(server)];
+        let Some(i) = relays.iter().position(|r| {
+            r.origin == a.origin && r.session == a.session && r.link_ask == a.link_ask && r.copy == a.copy
+        }) else {
+            if a.origin == server {
+                self.pass_to_origin(server, a, out);
+            } else {
+                // Its relay entry ended: the origin was told `unknown`.
+                out.trace.u8(T_RELAY_LATE);
+            }
+            return;
+        };
+        let r = relays.remove(i);
+        if a.leader.is_none() && a.code != MOVED && a.code != NO_LEADER {
+            a.leader = Some(r.leader);
+        }
+        self.pass_to_origin(server, a, out);
+    }
+
+    /// E4 at a copy that leads: the path judges one ask, and the plain model
+    /// judges it from the copy's own log, in lockstep.
+    fn judge_one(&mut self, server: u32, group: u32, ask: &Ask, out: &mut Out<'_, Msg>) {
+        let LeadWorld {
+            copies,
+            plain,
+            watch,
+            counters,
+            answers,
+            currents,
+            notes,
+            record,
+            run_facts,
+            no_leader_calls,
+            took,
+            ..
+        } = self;
+        let c = &mut copies[ix(at(server, group))];
+        let commit = c.node.as_ref().expect("the copy is up").basic_status().hard_state.get_commit();
+        let k = plain.base(group, commit);
+        let tail = c.disk.entries_from(k + 1);
+        let mut got = Vec::new();
+        let j = c.path.judge(ask, &mut got);
+        let (want_j, want) = plain.judge(group, server, ask, &tail, commit);
+        counters.judged += 1;
+        hash_verdict(out.trace, j.verdict);
+        watch.judge(server, group, (ask.origin, ask.link_ask, ask.copy, ask.number), j, want_j);
+        // The log end this ask was judged on has committed when this step
+        // has logged no record yet and the copy's newest entry with a record
+        // is at or below its commit index.
+        let rec = c.step_recs;
+        let needs = !j.logged() && got.iter().any(|a| a.answer.code != GAP && a.answer.code != BUSY);
+        let settled = needs && rec == 0 && last_record(&c.disk, c.path.applied()) <= commit;
+        watch.at_once(server, group, j, &got, settled);
+        watch.answers(server, group, "a judgement", &got, &want);
+        check_call_answers(watch, run_facts, server, c.lt, commit, &got);
+        let id = (ask.session, ask.link_ask);
+        if j.logged() {
+            c.step_recs += 1;
+            let what = if j.verdict == Verdict::Call {
+                let term = c.lt.expect("a copy that judges leads");
+                run_facts.entry((id, server, term)).or_default().pending += 1;
+                took.insert(id, term);
+                Owned::Take(server, term)
+            } else {
+                Owned::Write
+            };
+            let part = ask.body.key().map_or(0, part_digest);
+            let o = Owner { ask: id, what, counts: what == Owned::Write, writer: ask.writer, part };
+            c.step_owners.push((rec, o));
+        }
+        if j.verdict == Verdict::Call {
+            // Counted: a call copy answered `no-leader`, then taken by another
+            // server.
+            if no_leader_calls.remove(&id).is_some_and(|s| s != server) {
+                counters.no_leader_then_taken += 1;
+            }
+        }
+        if let AskBody::Write(ch) = &ask.body {
+            // I1 reads every guarded write that passed its guard: taken, or
+            // a remove of nothing.
+            if let (true, Verdict::Taken(_) | Verdict::Nothing(_), Guard::Version(g)) =
+                (j.logged(), j.verdict, ch.guard)
+            {
+                c.step_guards.push((rec, g));
+            }
+            if let Verdict::Conflict(_) = j.verdict {
+                let (index, records) = if j.logged() || rec > 0 {
+                    (None, rec)
+                } else {
+                    (Some(last_record(&c.disk, c.path.applied()) + 1), 0)
+                };
+                let at = CurrentAt { server, group, key: ch.key.clone(), index, records };
+                currents.insert((ask.origin, ask.session, ask.link_ask, ask.copy), at);
+            }
+        }
+        if *record {
+            if j.logged() {
+                c.step_notes.push(len32(notes));
+            }
+            notes.push(Note {
+                server,
+                group,
+                session: ask.session,
+                link_ask: ask.link_ask,
+                copy: ask.copy,
+                verdict: j.verdict,
+                index: None,
+            });
+        }
+        answers.extend(got);
+    }
+
+    /// E3 at a copy: a handler's hand-in comes down. The path judges each
+    /// write (or drops them all), and the plain model does too, in lockstep.
+    fn hand_one(&mut self, server: u32, group: u32, t: &Transit, out: &mut Out<'_, Msg>) {
+        let LeadWorld { copies, plain, watch, counters, answers, run_facts, notes, record, .. } = self;
+        let c = &mut copies[ix(at(server, group))];
+        let h = &t.hand;
+        let commit = c.node.as_ref().expect("the copy is up").basic_status().hard_state.get_commit();
+        let k = plain.base(group, commit);
+        let tail = c.disk.entries_from(k + 1);
+        let leads = c.lt.is_some();
+        let mut got = Vec::new();
+        let js = c.path.hand_in(h, &mut got);
+        let (want_js, want) = plain.hand_in(group, server, leads, h, &tail, commit);
+        out.trace.u8(T_HAND);
+        let facts = run_facts.entry((h.call, server, t.term)).or_default();
+        facts.judged += len32(&h.changes);
+        for (n, ((link, ch), (j, w))) in h.changes.iter().zip(js.iter().zip(want_js.iter())).enumerate() {
+            counters.hands += 1;
+            hash_verdict(out.trace, j.verdict);
+            watch.judge(server, group, (server, *link, 0, 0), *j, *w);
+            let mine: Vec<AnswerOut> =
+                got.iter().filter(|a| a.answer.session == h.session && a.answer.link_ask == *link).cloned().collect();
+            let rec = c.step_recs;
+            let settled = !j.logged() && rec == 0 && last_record(&c.disk, c.path.applied()) <= commit;
+            if j.verdict != Verdict::Dropped {
+                watch.at_once(server, group, *j, &mine, settled);
+            }
+            if j.logged() {
+                c.step_recs += 1;
+                facts.pending += 1;
+                let counts = ch.key.group == group && ch.key.partition == t.part;
+                let what = Owned::Hand(server, t.term);
+                // The call's writer and partition, for the count of calls
+                // answered ok and then passed by a later ask.
+                let part = part_digest(&Key { group, partition: t.part.clone(), row: None });
+                let o = Owner { ask: h.call, what, counts, writer: t.writer, part };
+                c.step_owners.push((rec, o));
+                if let (Verdict::Taken(_) | Verdict::Nothing(_), Guard::Version(g)) = (j.verdict, ch.guard) {
+                    c.step_guards.push((rec, g));
+                }
+            }
+            if *record {
+                if j.logged() {
+                    c.step_notes.push(len32(notes));
+                }
+                let _ = n;
+                notes.push(Note {
+                    server,
+                    group,
+                    session: h.session,
+                    link_ask: *link,
+                    copy: 0,
+                    verdict: j.verdict,
+                    index: None,
+                });
+            }
+        }
+        assert_eq!(js.len(), want_js.len(), "the path and the plain model judged a hand-in's writes alike in number");
+        watch.answers(server, group, "a hand-in", &got, &want);
+        check_call_answers(watch, run_facts, server, c.lt, commit, &got);
+        answers.extend(got);
+    }
+
+    /// Clears what the monitors follow of a copy's open batch.
+    fn clear_step(&mut self, server: u32, group: u32) {
+        let c = &mut self.copies[ix(at(server, group))];
+        c.step_recs = 0;
+        c.step_guards.clear();
+        c.step_notes.clear();
+        for (_, o) in c.step_owners.drain(..) {
+            if let Owned::Take(sv, t) | Owned::Hand(sv, t) = o.what {
+                if let Some(f) = self.run_facts.get_mut(&(o.ask, sv, t)) {
+                    f.pending -= 1;
+                }
+            }
+        }
+    }
+
+    /// One step of a copy's kernel: apply what is due, judge the asks that
+    /// came, append one batch.
+    fn step(&mut self, server: u32, group: u32, out: &mut Out<'_, Msg>) {
+        let now = out.now;
+        {
+            let LeadWorld {
+                copies,
+                raft,
+                plain,
+                counters,
+                watch,
+                clients,
+                sessions,
+                retired,
+                run_sessions,
+                owners,
+                order,
+                ok_calls,
+                ..
+            } = self;
+            let c = &mut copies[ix(at(server, group))];
+            if c.node.is_none() {
+                return;
+            }
+            for h in &mut c.held {
+                h.1 = h.1.saturating_sub(1);
+            }
+            let hole = |stream: u64, slot: u32, n: u64| {
+                is_hole(clients, sessions, retired, run_sessions, stream, group * SLOTS + slot, n)
+            };
+            let mut ctx = Applying {
+                monitor: &mut raft[ix(group)],
+                plain,
+                watch,
+                counters,
+                hole: &hole,
+                owners,
+                order,
+                ok_calls,
+            };
+            apply_held(&mut c.held, &mut c.path, c.limit, server, group, &mut ctx, out.trace);
+        }
+        let inbox = core::mem::take(&mut self.copies[ix(at(server, group))].inbox);
+        for item in inbox {
+            out.event();
+            let ask = match item {
+                Item::Hand(t) => {
+                    self.hand_one(server, group, &t, out);
+                    continue;
+                }
+                Item::Ask(a) => a,
+            };
+            out.trace.u8(T_ASK);
+            out.trace.u64(digest_ask(&ask));
+            self.counters.arrived += 1;
+            let c = &mut self.copies[ix(at(server, group))];
+            if c.lt.is_some() {
+                self.judge_one(server, group, &ask, out);
+                continue;
+            }
+            let node = c.node.as_ref().expect("the copy is up");
+            let lead = node.basic_status().soft_state.lead;
+            let known =
+                (lead != 0 && lead != u64::from(server) + 1).then(|| u32::try_from(lead - 1).expect("a server"));
+            match known {
+                // @rule client-sessions.14: a relay passes each copy on once.
+                Some(l) if !ask.relayed => {
+                    out.trace.u8(T_RELAY);
+                    out.trace.varint(u64::from(l));
+                    self.counters.relayed += 1;
+                    self.relays[ix(server)].push(Relay {
+                        origin: ask.origin,
+                        session: ask.session,
+                        link_ask: ask.link_ask,
+                        copy: ask.copy,
+                        leader: l,
+                        deadline: now + self.cfg.relay_ticks,
+                    });
+                    let fwd = Ask { reply: server, relayed: true, ..ask };
+                    out.send(server, l, digest_ask(&fwd), Msg::Asks(vec![fwd]));
+                }
+                // @rule route-forward.1: a relayed copy is never passed on
+                // again; it is refused at once with a redirect, `moved`, to
+                // the leader this copy knows.
+                Some(l) => {
+                    self.counters.moved += 1;
+                    let a = refusal(&ask, MOVED, Some(l));
+                    self.answers.push(AnswerOut { to: ask.reply, answer: a });
+                }
+                // @rule route-forward.1: no leader known: refused at once.
+                None => {
+                    self.counters.no_leader += 1;
+                    if ask.body.is_call() {
+                        self.no_leader_calls.insert((ask.session, ask.link_ask), server);
+                    }
+                    let a = refusal(&ask, NO_LEADER, None);
+                    self.answers.push(AnswerOut { to: ask.reply, answer: a });
+                }
+            }
+        }
+        self.flush_answers(server, out);
+        let c = &mut self.copies[ix(at(server, group))];
+        if c.lt.is_none() {
+            self.clear_step(server, group);
+            return;
+        }
+        // writer-time.2 stands in as one clock per server, ahead of the tick.
+        let clock = u64::from(now + self.skew[ix(server)]);
+        let b = c.path.batch(clock);
+        let want = self.plain.batch(group, server, clock);
+        self.watch.append(server, group, b.as_deref(), want.as_deref());
+        let Some(batch) = b else {
+            self.clear_step(server, group);
+            return;
+        };
+        let node = c.node.as_mut().expect("the copy is up");
+        out.trace.u8(T_PROPOSE);
+        out.trace.varint(u64::from(server));
+        out.trace.varint(u64::from(group));
+        out.trace.bytes(&batch);
+        out.event();
+        c.proposed = Some(batch.clone());
+        match node.propose(Some(batch)) {
+            Ok(()) => {}
+            Err(Error::ProposalDropped) => {
+                // E5: Raft dropped it (a leader transfer, say).
+                out.trace.u8(T_DROPPED);
+                c.proposed = None;
+                self.counters.dropped += 1;
+                let a = c.path.applied();
+                let tail = c.disk.entries_from(a + 1);
+                let mut got = Vec::new();
+                c.path.dropped(&tail, &mut got);
+                let want = self.plain.dropped(group, server);
+                self.watch.all_unknown(server, group, "a dropped proposal", &got);
+                self.watch.answers(server, group, "a dropped proposal", &got, &want);
+                gain_check(&mut self.watch, &self.plain, &c.path, server, group, a, &tail, "a dropped proposal");
+                self.answers.extend(got);
+                self.currents.retain(|_, p| !(p.server == server && p.group == group && p.index.is_none()));
+            }
+            Err(e) => panic!("a proposal failed: {e:?}"),
+        }
+        self.drain(server, group, out);
+        // Raft took the batch, so it is in the log now (and its parts tied
+        // to its entry), or this copy just lost its leadership.
+        assert!(
+            self.copies[ix(at(server, group))].proposed.is_none(),
+            "server {server} group {group}: a batch Raft took did not show in the log"
+        );
+        self.clear_step(server, group);
+    }
+
+    /// Relay entries whose forward got no answer in time.
+    fn expire_relays(&mut self, server: u32, out: &mut Out<'_, Msg>) {
+        let now = out.now;
+        let all = core::mem::take(&mut self.relays[ix(server)]);
+        let (gone, kept): (Vec<Relay>, Vec<Relay>) = all.into_iter().partition(|r| r.deadline <= now);
+        self.relays[ix(server)] = kept;
+        for r in gone {
+            // @rule route-forward.1 (its new clause): a relay whose forward
+            // gets no answer in time answers `unknown`, since it cannot know
+            // whether the leader took the copy.
+            self.counters.relay_unknown += 1;
+            let a = Answer {
+                origin: r.origin,
+                session: r.session,
+                link_ask: r.link_ask,
+                copy: r.copy,
+                code: UNKNOWN,
+                version: None,
+                current: None,
+                skipped: false,
+                leader: Some(r.leader),
+                result: None,
+            };
+            out.trace.u8(T_ANSWER);
+            out.trace.varint(u64::from(r.origin));
+            out.trace.u64(digest_answer(&a));
+            self.pass_to_origin(server, a, out);
+        }
+    }
+
+    /// Sends what a session wants sent: to its own server's kernel at once,
+    /// to any other server over the network, one frame per server.
+    fn send_asks(&mut self, from: u32, sends: Vec<(u32, Ask)>, out: &mut Out<'_, Msg>) {
+        let mut frames: BTreeMap<u32, (Trace, Vec<Ask>)> = BTreeMap::new();
+        for (to, ask) in sends {
+            let d = digest_ask(&ask);
+            out.trace.u8(T_SEND);
+            out.trace.varint(u64::from(to));
+            out.trace.u64(d);
+            if to == from {
+                self.counters.direct += 1;
+                if matches!(&ask.body, AskBody::Call(c) if c.path.is_none()) {
+                    self.stand_ins[ix(to)].roots.push(ask);
+                } else {
+                    self.copies[ix(at(to, ask.group))].inbox.push(Item::Ask(ask));
+                }
+            } else {
+                // @rule write-surface.13: asks made in one turn leave in one
+                // frame per server.
+                let f = frames.entry(to).or_insert_with(|| (Trace::new(), Vec::new()));
+                f.0.u64(d);
+                f.1.push(ask);
+            }
+        }
+        for (to, (d, asks)) in frames {
+            out.send(from, to, d.value(), Msg::Asks(asks));
+        }
+    }
+
+    /// The session with id `id`: a client's, a server life's (this one or
+    /// a retired one), or a run stream's.
+    fn session_by(&self, id: u64) -> Option<&Session> {
+        if let Some(s) = self.run_sessions.get(&id) {
+            return Some(s);
+        }
+        let mut all = self
+            .clients
+            .iter()
+            .map(|c| &c.session)
+            .chain(self.sessions.iter().map(|s| &s.session))
+            .chain(&self.retired);
+        all.find(|s| s.id == id)
+    }
+
+    /// The asks of a session made after `link` by the same writer to the
+    /// same partition, in the order made.
+    fn later(s: &Session, link: u32) -> Vec<(u64, u64)> {
+        let a = &s.asks[ix(link)];
+        let Some(part) = a.partition() else { return Vec::new() };
+        let mut out = Vec::new();
+        for (j, b) in s.asks.iter().enumerate().skip(ix(link) + 1) {
+            if b.writer == a.writer && b.partition() == Some(part) {
+                out.push((s.id, u64::from(len32(&s.asks[..j]))));
+            }
+        }
+        out
+    }
+
+    /// Reads what the sessions' asks took as their last answers since the
+    /// last look: the `order` monitor checks each definite one, and the
+    /// counts go up.
+    fn take_finals(&mut self) {
+        let mut got: Vec<(u64, Final)> = Vec::new();
+        let sessions = self
+            .clients
+            .iter_mut()
+            .map(|c| &mut c.session)
+            .chain(self.sessions.iter_mut().map(|s| &mut s.session))
+            .chain(self.run_sessions.values_mut());
+        for s in sessions {
+            for f in s.finals.drain(..) {
+                got.push((s.id, f));
+            }
+        }
+        for (sid, f) in got {
+            // A run's write to the other group took its last answer.
+            if let Some(k) = self.other_asks.remove(&(sid, u64::from(f.link))) {
+                if let Some(rf) = self.run_facts.get_mut(&k) {
+                    rf.others -= 1;
+                }
+            }
+            let s = self.session_by(sid).expect("a session that answered");
+            let a = &s.asks[ix(f.link)];
+            let id = (sid, u64::from(f.link));
+            let check = definite(f.code, f.skipped) && a.partition().is_some();
+            let later = if check { LeadWorld::<P>::later(s, f.link) } else { Vec::new() };
+            let what = alloc::format!("{:?} to {:?}", a.writer, a.partition());
+            let (call, run) = (a.body.is_call(), matches!(a.writer, Writer::Run(..)));
+            let writer = a.writer;
+            let part = a.body.key().map(part_digest);
+            if check {
+                self.order.definite(id, &later, &what);
+            }
+            if let (true, DONE, false, Some(part), Some(t)) = (call, f.code, f.skipped, part, self.took.get(&id)) {
+                self.ok_calls.entry((writer, part)).or_default().push((id, *t));
+            }
+            if call {
+                if f.code == UNKNOWN && self.stand_ins.iter().any(|si| si.running(id)) {
+                    self.counters.calls_unknown_running += 1;
+                }
+                if f.code == DONE && !f.skipped && run {
+                    self.counters.nested_ok += 1;
+                }
+            }
+        }
+    }
+
+    /// The end of a seed, once every copy has applied every entry: `order`
+    /// checks every definite last answer again (`O1Def`; an answer may have
+    /// left before any copy applied what it rests on) and counts the pairs
+    /// broken after answers that were not definite (`O1All`); the sessions'
+    /// own counts.
+    pub fn close_seed(&mut self) {
+        self.take_finals();
+        let mut made = Made::default();
+        let mut pairs = Vec::new();
+        {
+            let all = self
+                .clients
+                .iter()
+                .map(|c| &c.session)
+                .chain(self.sessions.iter().map(|s| &s.session))
+                .chain(&self.retired)
+                .chain(self.run_sessions.values());
+            for s in all {
+                made.add(&s.made);
+                for (i, a) in s.asks.iter().enumerate() {
+                    if let (Status::Done { code, skipped, .. }, true) = (a.status, a.partition().is_some()) {
+                        let link = len32(&s.asks[..i]);
+                        let what = alloc::format!("{:?} to {:?}", a.writer, a.partition());
+                        let later = LeadWorld::<P>::later(s, link);
+                        pairs.push(((s.id, u64::from(link)), later, definite(code, skipped), what));
+                    }
+                }
+            }
+        }
+        for (a1, later, def, what) in pairs {
+            if def {
+                self.order.definite_end(a1, &later, &what);
+            } else {
+                self.order.other(a1, &later);
+            }
+        }
+        self.counters.made = made;
+        self.counters.other_twice = self.other_twice();
+    }
+
+    /// The `calls` monitor's count (models/call-stream's `OtherOnce`,
+    /// recorded, not required): calls answered ok whose writes to the other
+    /// group committed from two runs or more.
+    fn other_twice(&self) -> u64 {
+        let mut runs: BTreeMap<CallId, Vec<u64>> = BTreeMap::new();
+        let all = self
+            .clients
+            .iter()
+            .map(|c| &c.session)
+            .chain(self.sessions.iter().map(|s| &s.session))
+            .chain(&self.retired)
+            .chain(self.run_sessions.values());
+        for s in all {
+            for (i, a) in s.asks.iter().enumerate() {
+                let (Some(call), Writer::Run(_, run), AskBody::Write(_)) = (a.inside, a.writer, &a.body) else {
+                    continue;
+                };
+                if self.order.changed((s.id, u64::from(len32(&s.asks[..i])))) {
+                    let v = runs.entry(call).or_default();
+                    if !v.contains(&run) {
+                        v.push(run);
+                    }
+                }
+            }
+        }
+        let ok = |c: &CallId| {
+            self.session_by(c.0)
+                .is_some_and(|s| matches!(s.asks[ix64(c.1)].status, Status::Done { code: DONE, skipped: false, .. }))
+        };
+        len64(&runs.iter().filter(|(c, v)| v.len() >= 2 && ok(c)).collect::<Vec<_>>())
+    }
+
+    /// Reads a row by key at a server's copy, as of its last take: the
+    /// `reads` monitor checks it against the plain fold there.
+    fn read_checked(&mut self, server: u32, key: &Key) -> Option<(Version, Vec<u8>)> {
+        let c = &self.copies[ix(at(server, key.group))];
+        let got = c.path.read(key);
+        let taken = c.path.taken();
+        if c.path.applied() > taken {
+            self.counters.reads_between += 1;
+        }
+        self.counters.reads += 1;
+        let want = self.plain.row_at(key.group, key, taken);
+        self.watch.read(server, key.group, key, taken, got.as_ref(), want.as_ref());
+        got
+    }
+
+    /// The session a run's asks go through: its run stream, made on its
+    /// first ask, or the server's own session.
+    fn run_ask(&mut self, server: u32, r: &mut HandlerRun, body: AskBody, now: u32) -> (u64, u32) {
+        let writer = Writer::Run(self.sessions[ix(server)].session.id, r.id);
+        if r.session == self.sessions[ix(server)].session.id {
+            let s = &mut self.sessions[ix(server)].session;
+            return (s.id, s.make_as(body, now, writer, Some(r.call)));
+        }
+        let (cfg, seed, opt, plant) = (self.cfg, self.seed, self.opt, self.plant);
+        let s = self.run_sessions.entry(r.session).or_insert_with(|| {
+            let mut s = Session::new(r.session, server, &cfg, seed);
+            s.rules(opt.client, plant);
+            s
+        });
+        (s.id, s.make_as(body, now, writer, Some(r.call)))
+    }
+
+    /// Whether a run's wait is over, as the stand-in saw at its last take.
+    fn resolved(&self, server: u32, w: Wait, inbox: &[(u64, u8)]) -> bool {
+        match w {
+            Wait::None => true,
+            Wait::Hand(link) => inbox.iter().any(|(l, _)| *l == link),
+            Wait::Ask(sid, link) => {
+                let s = if sid == self.sessions[ix(server)].session.id {
+                    Some(&self.sessions[ix(server)].session)
+                } else {
+                    self.run_sessions.get(&sid)
+                };
+                s.is_some_and(|s| matches!(s.asks[ix(link)].status, Status::Done { .. }))
+            }
+        }
+    }
+
+    /// A new run of a call handed up (or of a root call).
+    fn start_run(&mut self, server: u32, ask: Ask, group: Option<u32>, term: u64) -> HandlerRun {
+        self.next_run += 1;
+        let id = self.next_run;
+        let call = (ask.session, ask.link_ask);
+        // @rule new:run.stream: under every option but K-a with C0, a run's
+        // asks go in a run stream of their own. (Planted mistakes s09 and
+        // s13: in the server's own session's stream.)
+        let streams = self.opt != StreamOption::CONTROL && !matches!(self.plant, Plant::S09 | Plant::S13);
+        let session = if streams { run_stream(id) } else { self.sessions[ix(server)].session.id };
+        if let Some(g) = group {
+            self.run_facts.entry((call, server, term)).or_default();
+            self.counters.runs += 1;
+            let _ = g;
+        } else {
+            self.counters.root_runs += 1;
+            let n = self.root_runs.entry(call).or_insert(0);
+            *n += 1;
+            let runs = *n;
+            let copies = self.session_by(ask.session).map_or(0, |s| s.asks[ix64(ask.link_ask)].copies);
+            self.watch
+                .calls(runs <= copies, &|| alloc::format!("root call {call:?} ran {runs} times for {copies} copies"));
+        }
+        HandlerRun {
+            id,
+            call,
+            ask,
+            group,
+            term,
+            pc: 0,
+            wait: Wait::None,
+            stepped: false,
+            end: None,
+            session,
+            asks: Vec::new(),
+        }
+    }
+
+    /// The stand-in main thread's turn on `server` (E13): one step of each
+    /// run that may step; a listener's reads between takes; then the take,
+    /// when one is due.
+    fn stand_in_turn(&mut self, server: u32, out: &mut Out<'_, Msg>) {
+        let now = out.now;
+        let cfg = self.cfg;
+        let delay = cfg.hand_min + self.stand_ins[ix(server)].rng.below(cfg.hand_span);
+        let mut runs = core::mem::take(&mut self.stand_ins[ix(server)].runs);
+        let mut kept = Vec::new();
+        for mut r in runs.drain(..) {
+            let root = r.group.is_none();
+            if let Some((code, result)) = r.end.clone() {
+                // A root call answers once its handler ended and each of its
+                // asks has its last answer.
+                let all = r.asks.iter().all(|(sid, l)| {
+                    self.session_by(*sid).is_some_and(|s| matches!(s.asks[ix(*l)].status, Status::Done { .. }))
+                });
+                if all {
+                    let a = &r.ask;
+                    let ans = Answer {
+                        origin: a.origin,
+                        session: a.session,
+                        link_ask: a.link_ask,
+                        copy: a.copy,
+                        code,
+                        version: None,
+                        current: None,
+                        skipped: false,
+                        leader: None,
+                        result,
+                    };
+                    out.trace.u8(T_ANSWER);
+                    out.trace.u64(digest_answer(&ans));
+                    out.send(server, a.reply, digest_answer(&ans), Msg::Answer(ans));
+                } else {
+                    kept.push(r);
+                }
+                continue;
+            }
+            // A run steps once a take, when what it awaits has come (as its
+            // last take saw).
+            if r.stepped || r.wait != Wait::None {
+                kept.push(r);
+                continue;
+            }
+            r.stepped = true;
+            let AskBody::Call(call) = r.ask.body.clone() else { unreachable!("a run is of a call") };
+            let row = call.path.clone().or_else(|| call.other.clone()).expect("a call has a row");
+            let mut reads = Vec::new();
+            let step = handler_step(&call, &row, r.pc, &mut |k: &Key| {
+                reads.push(k.clone());
+                None
+            });
+            // The handler's reads are made through the store, as of the
+            // last take; the program is run again with their answers.
+            let step = if reads.is_empty() {
+                step
+            } else {
+                let got: Vec<Option<(Version, Vec<u8>)>> = reads.iter().map(|k| self.read_checked(server, k)).collect();
+                let mut it = got.into_iter();
+                handler_step(&call, &row, r.pc, &mut |_| it.next().flatten())
+            };
+            out.trace.u8(T_RUN);
+            out.trace.varint(r.id);
+            out.trace.u8(r.pc);
+            r.pc += 1;
+            let mut changes = Vec::new();
+            let mut outcome = HandOutcome::Goes;
+            let mut last = Wait::None;
+            for act in step.acts {
+                match act {
+                    Act::Write(c) if !root && Some(c.key.group) == r.group => {
+                        let si = &mut self.stand_ins[ix(server)];
+                        let link = si.next_hand;
+                        si.next_hand += 1;
+                        out.trace.u64({
+                            let mut t = Trace::new();
+                            hash_change(&mut t, &c);
+                            t.value()
+                        });
+                        changes.push((link, c));
+                        last = Wait::Hand(link);
+                    }
+                    Act::Write(c) => {
+                        let (sid, l) = self.run_ask(server, &mut r, AskBody::Write(c), now);
+                        if !root {
+                            // The call's answer rests on this write too
+                            // (`writer-judging.10`): the `calls` monitor
+                            // follows it until its last answer.
+                            self.counters.other_writes += 1;
+                            self.run_facts.entry((r.call, server, r.term)).or_default().others += 1;
+                            self.other_asks.insert((sid, u64::from(l)), (r.call, server, r.term));
+                        }
+                        r.asks.push((sid, l));
+                        last = Wait::Ask(sid, l);
+                    }
+                    Act::Call(c) => {
+                        let (sid, l) = self.run_ask(server, &mut r, AskBody::Call(c), now);
+                        r.asks.push((sid, l));
+                        last = Wait::Ask(sid, l);
+                    }
+                    Act::End(v) => outcome = HandOutcome::Ends(v),
+                    Act::Throw => outcome = HandOutcome::Threw,
+                }
+            }
+            if call.method == Method::Chain && r.pc == 2 {
+                self.counters.chains_done += 1;
+            }
+            if step.awaits {
+                r.wait = last;
+            }
+            let ends = outcome != HandOutcome::Goes;
+            if root {
+                if ends {
+                    r.end = Some(match outcome {
+                        HandOutcome::Ends(v) => (DONE, Some(v)),
+                        _ => (THREW, None),
+                    });
+                }
+                kept.push(r);
+                continue;
+            }
+            let group = r.group.expect("a run of a call taken by a group");
+            if !changes.is_empty() || ends {
+                let facts = self.run_facts.entry((r.call, server, r.term)).or_default();
+                facts.made += len32(&changes);
+                facts.ended |= ends;
+                let si = &mut self.stand_ins[ix(server)];
+                // One crossing at a time, in order: a turn's hand-in never
+                // overtakes an earlier one.
+                let due = si.transit.last().map_or(0, |t| t.due).max(now + delay);
+                let part = r.ask.body.key().map(|k| k.partition.clone()).unwrap_or_default();
+                let hand = HandIn { group, call: r.call, session: si.hand_session, changes, outcome };
+                si.transit.push(Transit { due, hand, term: r.term, part, writer: r.ask.writer });
+            }
+            if !ends {
+                kept.push(r);
+            }
+        }
+        self.stand_ins[ix(server)].runs = kept;
+        // A listener's reads by key, between takes: on the tick before the
+        // next take. Every draw is made whether or not the reads are.
+        if cfg.reads_per_take > 0 {
+            let si = &self.stand_ins[ix(server)];
+            let due = si.took && now + 1 == si.next_take;
+            for _ in 0..cfg.reads_per_take {
+                let si = &mut self.stand_ins[ix(server)];
+                let g = si.rng.below(GROUPS);
+                let k = si.rng.below(12);
+                if due {
+                    let key = fixed_keys(g)[ix(k)].clone();
+                    let _ = self.read_checked(server, &key);
+                }
+            }
+        }
+        if now >= self.stand_ins[ix(server)].next_take && !self.takes_held[ix(server)] {
+            self.take_now(server, out);
+        }
+    }
+
+    /// The stand-in takes from each copy of its server (call 2): a
+    /// listener's mirror follows the notices, the calls handed up start to
+    /// run, root calls that came start too, and the runs see the answers
+    /// that came.
+    pub fn take_now(&mut self, server: u32, out: &mut Out<'_, Msg>) {
+        let now = out.now;
+        let cfg = self.cfg;
+        out.trace.u8(T_TAKE);
+        let mut started = Vec::new();
+        for g in 0..GROUPS {
+            let t = self.copies[ix(at(server, g))].path.take();
+            for up in t.calls {
+                started.push((up.ask, Some(up.group), up.term));
+            }
+            if !cfg.listen {
+                continue;
+            }
+            let taken = self.copies[ix(at(server, g))].path.taken();
+            let mirror = self.stand_ins[ix(server)].mirrors[ix(g)].take();
+            let m = match (mirror, t.listened) {
+                (Some(mut m), true) => {
+                    self.counters.notices_listened += len64(&t.notices);
+                    let mut rows = BTreeMap::new();
+                    for n in &t.notices {
+                        *rows.entry(n.row).or_insert(0u32) += 1;
+                        if n.remove {
+                            m.remove(&n.row);
+                        } else if let Some(b) = &n.bytes {
+                            m.insert(n.row, (n.version, b.clone()));
+                        } else if let Some(e) = m.get_mut(&n.row) {
+                            e.0 = n.version;
+                        }
+                    }
+                    if rows.values().any(|c| *c >= 2) {
+                        self.counters.windows_two += 1;
+                    }
+                    m
+                }
+                // The listener's first state: a full pass as of this take.
+                _ => {
+                    let mut m = BTreeMap::new();
+                    self.copies[ix(at(server, g))].path.read_pass(&mut |row, _, v, b| {
+                        m.insert(row, (v, b.to_vec()));
+                    });
+                    m
+                }
+            };
+            let path = &self.copies[ix(at(server, g))].path;
+            let mut got: Vec<RowBytes> = Vec::new();
+            for (row, (v, b)) in &m {
+                got.push((path.key_at(*row).unwrap_or_default(), *v, b.clone()));
+            }
+            let mut want: Vec<RowBytes> = Vec::new();
+            self.plain.rows_upto(g, taken, &mut |k, v, b| want.push((k.to_vec(), v, b.to_vec())));
+            self.watch.mirror(server, g, taken, &got, &want);
+            self.stand_ins[ix(server)].mirrors[ix(g)] = Some(m);
+        }
+        for ask in core::mem::take(&mut self.stand_ins[ix(server)].roots) {
+            started.push((ask, None, 0));
+        }
+        for (ask, group, term) in started {
+            let r = self.start_run(server, ask, group, term);
+            self.stand_ins[ix(server)].runs.push(r);
+        }
+        // The runs see what came since the last take.
+        let inbox = core::mem::take(&mut self.stand_ins[ix(server)].inbox);
+        let mut runs = core::mem::take(&mut self.stand_ins[ix(server)].runs);
+        for r in &mut runs {
+            if self.resolved(server, r.wait, &inbox) {
+                r.wait = Wait::None;
+            }
+            r.stepped = false;
+        }
+        let si = &mut self.stand_ins[ix(server)];
+        si.runs = runs;
+        si.next_take = now + cfg.take_min + si.rng.below(cfg.take_span);
+        si.took = true;
+    }
+
+    /// True once every ask has its last answer, every copy is up and has
+    /// applied its group's last index, and nothing waits anywhere.
+    #[must_use]
+    pub fn settled(&self) -> bool {
+        self.unsettled().is_none()
+    }
+
+    /// What is not settled yet, in words.
+    #[must_use]
+    pub fn unsettled(&self) -> Option<String> {
+        use alloc::format;
+        for c in &self.clients {
+            if let Some(a) = c.session.open_ask() {
+                return Some(format!("client {} ask {} has no last answer", c.session.endpoint, a));
+            }
+        }
+        for s in &self.sessions {
+            if let Some(a) = s.session.open_ask() {
+                return Some(format!("server {}'s session ask {} has no last answer", s.server, a));
+            }
+        }
+        for s in self.run_sessions.values() {
+            if let Some(a) = s.open_ask() {
+                return Some(format!("run stream {:#x} ask {} has no last answer", s.id, a));
+            }
+        }
+        for si in &self.stand_ins {
+            if !si.idle() {
+                return Some(format!("server {}'s stand-in still runs a handler", si.server));
+            }
+        }
+        for (s, r) in self.relays.iter().enumerate() {
+            if !r.is_empty() {
+                return Some(format!("server {s} still waits on {} relayed asks", r.len()));
+            }
+        }
+        for g in 0..GROUPS {
+            let Some(l) = self.leader_of(g) else { return Some(format!("group {g} has no leader")) };
+            let last = self.copies[ix(at(l, g))].disk.last();
+            for s in 0..SERVERS {
+                let c = &self.copies[ix(at(s, g))];
+                let Some(node) = c.node.as_ref() else { return Some(format!("server {s} is down")) };
+                if !c.inbox.is_empty() || !c.held.is_empty() {
+                    return Some(format!("server {s} group {g} has asks or entries waiting"));
+                }
+                if node.basic_status().hard_state.get_commit() != last || c.path.applied() != last {
+                    return Some(format!("server {s} group {g} applied {} of {last}", c.path.applied()));
+                }
+            }
+        }
+        None
+    }
+
+    /// The `finish` monitor's last part, once settled: every copy applied
+    /// the same last index, and the plain rows equal every copy's.
+    pub fn finish_check(&self) {
+        let mut f = Finish::default();
+        for g in 0..GROUPS {
+            let mut want = Vec::new();
+            self.plain.rows(g, &mut |k, v, b| want.push((k.to_vec(), v, b.to_vec())));
+            // Each side lists its rows in its own order: compare by key bytes.
+            want.sort();
+            for s in 0..SERVERS {
+                let c = &self.copies[ix(at(s, g))];
+                let mut got: Vec<RowBytes> = Vec::new();
+                c.path.rows(&mut |k, v, b| got.push((k.to_vec(), v, b.to_vec())));
+                got.sort();
+                f.copy(g, s, c.path.applied(), self.plain.applied(g), &want, &got);
+            }
+        }
+    }
+}
+
+/// The `calls` monitor on the answers a copy gave: a call answered `ok` or
+/// `threw` has a run whose handler ended, whose every handed-in write was
+/// judged, whose every record is in the log at or below the commit index,
+/// and whose every write to the other group has its last answer
+/// (`writer-judging.10`).
+fn check_call_answers(
+    watch: &mut Watch,
+    facts: &BTreeMap<(CallId, u32, u64), RunFacts>,
+    server: u32,
+    lt: Option<u64>,
+    commit: u64,
+    got: &[AnswerOut],
+) {
+    for a in got.iter().map(|a| &a.answer) {
+        if a.skipped || !(a.result.is_some() || a.code == THREW) {
+            continue;
+        }
+        let call = (a.session, a.link_ask);
+        let f = lt.and_then(|t| facts.get(&(call, server, t)));
+        let ok = f.is_some_and(|f| {
+            f.ended && f.made == f.judged && f.pending == 0 && f.others == 0 && f.logged.iter().all(|i| *i <= commit)
+        });
+        watch.calls(ok, &|| {
+            alloc::format!(
+                "server {server}: call {call:?} answered code {} before every record of its run committed: {f:?}, commit {commit}",
+                a.code
+            )
+        });
+    }
+}
+
+/// What an apply reaches besides the copy: the `raft` monitor, the plain
+/// fold, the other monitors, the counts, the writers' holes, and the owners
+/// of the records logged.
+struct Applying<'a> {
+    monitor: &'a mut RaftMonitor,
+    plain: &'a mut Plain,
+    watch: &'a mut Watch,
+    counters: &'a mut Counters,
+    hole: &'a dyn Fn(u64, u32, u64) -> bool,
+    owners: &'a mut BTreeMap<(u32, u64, u64, u32), Owner>,
+    order: &'a mut Order,
+    ok_calls: &'a mut BTreeMap<(Writer, u64), Vec<(CallId, u64)>>,
+}
+
+/// Applies each held entry whose steps are done, in order, up to a
+/// script's hold. The plain model folds each index once, from the first
+/// copy that applies it; the monitors run on both.
+fn apply_held<P: Path>(
+    held: &mut VecDeque<(LogEntry, u32)>,
+    path: &mut P,
+    limit: u64,
+    server: u32,
+    group: u32,
+    x: &mut Applying<'_>,
+    trace: &mut Trace,
+) {
+    while held.front().is_some_and(|(e, s)| *s == 0 && e.index <= limit) {
+        let (e, _) = held.pop_front().expect("one is there");
+        let mut d = Trace::new();
+        d.varint(e.term);
+        d.bytes(&e.data);
+        trace.u8(T_APPLY);
+        trace.u64(d.value());
+        // The `raft` monitor: every copy applies the same entry at each
+        // index.
+        if x.monitor.applies(group, server, e.index, d.value()) {
+            if let Some(f) = x.plain.apply(group, e.index, &e.data) {
+                x.watch.entry(group, e.index, e.term, &f, x.hole);
+                for (j, r) in f.recs.iter().enumerate() {
+                    let rec = len32(&f.recs[..j]);
+                    let Some(o) = x.owners.remove(&(group, e.index, e.term, rec)) else { continue };
+                    if o.counts && r.change {
+                        x.order.change(o.ask, (e.index, rec));
+                        // Counted: a call answered ok, then a later ask of
+                        // its writer to its partition committed in a later
+                        // term than the one that took the call.
+                        if let Some(v) = x.ok_calls.get_mut(&(o.writer, o.part)) {
+                            let before = v.len();
+                            v.retain(|(call, t)| !(call.0 == o.ask.0 && call.1 < o.ask.1 && *t < e.term));
+                            x.counters.ok_then_change += len64(v).abs_diff(u64::try_from(before).unwrap_or(0));
+                        }
+                    }
+                    if let Owned::Take(sv, t) | Owned::Hand(sv, t) = o.what {
+                        x.watch.call_record(group, e.index, o.ask, (sv, t));
+                    }
+                }
+            }
+            let mut rows = Digest::default();
+            x.plain.rows(group, &mut |k, v, b| rows.row(k, v, b));
+            let mut tables = Digest::default();
+            x.plain.table(group, &mut |t| tables.item(t));
+            x.watch.plain_at(group, e.index, rows, tables);
+            for chk in x.watch.currents_due(group, x.plain.applied(group)) {
+                let v = x.plain.version_at(chk.group, &chk.key, chk.index, chk.records);
+                x.watch.current(&chk, v);
+            }
+        }
+        let notices = path.apply(&e);
+        trace.varint(u64::from(notices));
+        let mut rows = Digest::default();
+        path.rows(&mut |k, v, b| rows.row(k, v, b));
+        let mut tables = Digest::default();
+        path.table(&mut |t| tables.item(t));
+        x.watch.rows(server, group, e.index, rows, tables);
+        if e.index % 32 == 0 {
+            let mut want = Vec::new();
+            x.plain.rows_at(group, e.index, &mut |k, v, b| want.push((k.to_vec(), v, b.to_vec())));
+            let mut got = Vec::new();
+            path.rows(&mut |k, v, b| got.push((k.to_vec(), v, b.to_vec())));
+            x.watch.rows_full(server, group, e.index, &want, &got);
+        }
+        x.counters.applied += 1;
+    }
+}
+
+fn hash_verdict(t: &mut Trace, v: Verdict) {
+    t.u8(T_VERDICT);
+    match v {
+        Verdict::Taken(v) => {
+            t.u8(0);
+            hash_version(t, Some(v));
+        }
+        Verdict::Conflict(v) => {
+            t.u8(1);
+            hash_version(t, Some(v));
+        }
+        Verdict::Refused(c) => {
+            t.u8(2);
+            t.u8(c);
+        }
+        Verdict::Gap => t.u8(3),
+        Verdict::Busy => t.u8(4),
+        Verdict::Repeat => t.u8(5),
+        Verdict::Held => t.u8(6),
+        Verdict::NoLeader => t.u8(7),
+        Verdict::Nothing(v) => {
+            t.u8(8);
+            hash_version(t, Some(v));
+        }
+        Verdict::Call => t.u8(9),
+        Verdict::Dropped => t.u8(10),
+    }
+}
+
+/// A refusal answered at once, before any judging.
+fn refusal(ask: &Ask, code: u8, leader: Option<u32>) -> Answer {
+    Answer {
+        origin: ask.origin,
+        session: ask.session,
+        link_ask: ask.link_ask,
+        copy: ask.copy,
+        code,
+        version: None,
+        current: None,
+        skipped: false,
+        leader,
+        result: None,
+    }
+}
+
+impl<P: Path + Plantable> World for LeadWorld<P> {
+    type Msg = Msg;
+
+    fn servers(&self) -> u32 {
+        SERVERS
+    }
+
+    fn clients(&self) -> u32 {
+        CLIENTS
+    }
+
+    fn reset(&mut self, seed: u64) {
+        self.seed = seed;
+        self.copies.clear();
+        self.clients.clear();
+        self.sessions.clear();
+        self.retired.clear();
+        self.relays.clear();
+        self.lives.clear();
+        self.plain = Plain::new(GROUPS);
+        self.plain.refuse_busy(self.opt.kernel == Kernel::Kag);
+        for m in &mut self.raft {
+            *m = RaftMonitor::default();
+        }
+        self.watch = Watch::new(GROUPS);
+        self.currents.clear();
+        self.skew.clear();
+        self.healing = false;
+        self.next_aim = 0;
+        self.cut_done = false;
+        self.notes.clear();
+        self.gone_tally = PathTally::default();
+        self.counters = Counters::default();
+        self.answers.clear();
+        self.stand_ins.clear();
+        self.run_sessions.clear();
+        self.next_run = 0;
+        self.owners.clear();
+        self.run_facts.clear();
+        self.root_runs.clear();
+        self.no_leader_calls.clear();
+        self.other_asks.clear();
+        self.took.clear();
+        self.ok_calls.clear();
+        self.order = Order::new(self.opt != StreamOption::CONTROL);
+        self.hands_held = vec![false; ix(SERVERS)];
+        self.takes_held = vec![false; ix(SERVERS)];
+        self.commit_ticks = vec![Vec::new(); ix(GROUPS)];
+        let mut rng = Rng::new(mix(seed ^ 0x1ead_9a7d_5eed_0001));
+        for server in 0..SERVERS {
+            for group in 0..GROUPS {
+                let disk = Disk::new();
+                let jitter = Arc::new(Jitter(AtomicU64::new(rng.next_u64())));
+                let node = new_node(server, &disk, &jitter);
+                let mut path = P::new_copy(server, group, self.opt);
+                path.set_plant(self.plant);
+                path.set_free_list(self.cfg.free_list);
+                if self.cfg.listen {
+                    path.listen(true);
+                }
+                self.copies.push(Replica {
+                    node: Some(node),
+                    disk,
+                    jitter,
+                    path,
+                    lt: None,
+                    led: 0,
+                    cut_own: false,
+                    inbox: Vec::new(),
+                    proposed: None,
+                    held: VecDeque::new(),
+                    limit: u64::MAX,
+                    seen_commit: 0,
+                    step_recs: 0,
+                    step_guards: Vec::new(),
+                    step_notes: Vec::new(),
+                    step_owners: Vec::new(),
+                });
+            }
+            self.lives.push(1);
+            self.relays.push(Vec::new());
+            let mut s = Session::new(server_session(server, 1), server, &self.cfg, seed);
+            s.rules(self.opt.client, self.plant);
+            self.sessions.push(ServerSession::new(server, s, rng.next_u64()));
+            self.stand_ins.push(StandIn::new(server, hand_session(server, 1), rng.next_u64(), 0));
+        }
+        for c in 0..CLIENTS {
+            let endpoint = SERVERS + c;
+            let mut s = Session::new(client_session(c), endpoint, &self.cfg, seed);
+            s.rules(self.opt.client, self.plant);
+            self.clients.push(Client::new(c, s, rng.next_u64()));
+        }
+        for _ in 0..SERVERS {
+            self.skew.push(rng.below(self.cfg.skew_max + 1));
+        }
+        if self.cfg.aim == Aim::Cut {
+            self.cut_at = 40 + rng.below(260);
+            self.cut_group = rng.below(GROUPS);
+            self.cut_len = rng.below(16);
+        }
+        self.rng = Rng::new(rng.next_u64());
+    }
+
+    fn tick(&mut self, server: u32, out: &mut Out<'_, Msg>) {
+        for group in 0..GROUPS {
+            if let Some(node) = self.copies[ix(at(server, group))].node.as_mut() {
+                node.tick();
+                out.event();
+                out.trace.u8(T_REPLICA);
+                self.drain(server, group, out);
+            }
+        }
+        self.expire_relays(server, out);
+        // Hand-ins whose crossing is due come down to their copies.
+        let now = out.now;
+        let si = &mut self.stand_ins[ix(server)];
+        let held = self.hands_held[ix(server)];
+        while !held && si.transit.first().is_some_and(|t| t.due <= now) {
+            let t = si.transit.remove(0);
+            self.copies[ix(at(server, t.hand.group))].inbox.push(Item::Hand(t));
+        }
+        let making = !self.healing;
+        let cfg = self.cfg;
+        self.sessions[ix(server)].code(now, &cfg, making);
+        let mut sends = self.sessions[ix(server)].session.due(now);
+        for r in self.run_sessions.values_mut() {
+            if r.endpoint == server && r.open_ask().is_some() {
+                sends.extend(r.due(now));
+            }
+        }
+        self.send_asks(server, sends, out);
+        for group in 0..GROUPS {
+            self.step(server, group, out);
+        }
+        self.stand_in_turn(server, out);
+        self.take_finals();
+    }
+
+    fn tick_client(&mut self, client: u32, out: &mut Out<'_, Msg>) {
+        let making = !self.healing;
+        let cfg = self.cfg;
+        let sends = self.clients[ix(client - SERVERS)].tick(out.now, &cfg, making);
+        self.send_asks(client, sends, out);
+        self.take_finals();
+    }
+
+    fn deliver(&mut self, _from: u32, to: u32, msg: Msg, out: &mut Out<'_, Msg>) {
+        match msg {
+            Msg::Raft { group, m } => {
+                if let Some(node) = self.copies[ix(at(to, group))].node.as_mut() {
+                    // A step may refuse a message; etcd's loop drops it.
+                    let taken = node.step(*m).is_ok();
+                    out.event();
+                    out.trace.u8(T_STEP);
+                    out.trace.u8(u8::from(taken));
+                    self.drain(to, group, out);
+                }
+            }
+            Msg::Asks(asks) => {
+                for ask in asks {
+                    // A root call goes up at the server the client reached,
+                    // with no stream check (`methods.1`).
+                    if matches!(&ask.body, AskBody::Call(c) if c.path.is_none()) {
+                        self.stand_ins[ix(to)].roots.push(ask);
+                        continue;
+                    }
+                    let c = &mut self.copies[ix(at(to, ask.group))];
+                    if c.node.is_some() {
+                        c.inbox.push(Item::Ask(ask));
+                    }
+                }
+            }
+            Msg::Answer(a) => {
+                if to >= SERVERS {
+                    let now = out.now;
+                    self.clients[ix(to - SERVERS)].session.on_answer(&a, now);
+                } else {
+                    self.answer_at(to, a, out);
+                }
+                self.take_finals();
+            }
+        }
+    }
+
+    fn client(&mut self, _rng: &mut Rng, _out: &mut Out<'_, Msg>) {
+        // The clients are endpoints of their own: see `tick_client`.
+    }
+
+    fn crash(&mut self, server: u32) {
+        for group in 0..GROUPS {
+            let c = &mut self.copies[ix(at(server, group))];
+            c.node = None;
+            c.inbox.clear();
+            c.held.clear();
+            c.proposed = None;
+            c.lt = None;
+            self.clear_step(server, group);
+        }
+        self.plain.crash(server);
+        self.currents.retain(|_, p| p.server != server);
+        self.relays[ix(server)].clear();
+        self.sessions[ix(server)].session.die();
+        // The stand-in dies with the server: its handlers, its hand-ins on
+        // their way down, and its run streams.
+        let si = &mut self.stand_ins[ix(server)];
+        si.runs.clear();
+        si.transit.clear();
+        si.roots.clear();
+        si.inbox.clear();
+        for r in self.run_sessions.values_mut() {
+            if r.endpoint == server {
+                r.die();
+            }
+        }
+    }
+
+    fn restart(&mut self, server: u32, out: &mut Out<'_, Msg>) {
+        // E12: memory goes; the store is built again from the log's bytes,
+        // and the server takes a new session (`client-sessions.2`).
+        self.lives[ix(server)] += 1;
+        let life = self.lives[ix(server)];
+        let mut s = Session::new(server_session(server, life), server, &self.cfg, self.seed);
+        s.rules(self.opt.client, self.plant);
+        let r = self.rng.next_u64();
+        let old = core::mem::replace(&mut self.sessions[ix(server)], ServerSession::new(server, s, r));
+        self.retired.push(old.session);
+        let r = self.rng.next_u64();
+        self.stand_ins[ix(server)] = StandIn::new(server, hand_session(server, life), r, out.now);
+        for group in 0..GROUPS {
+            let c = &mut self.copies[ix(at(server, group))];
+            let old = core::mem::replace(&mut c.path, P::new_copy(server, group, self.opt));
+            self.gone_tally.add(&old.tally());
+            c.path.set_plant(self.plant);
+            c.path.carry_from(&old);
+            c.path.set_free_list(self.cfg.free_list);
+            if self.cfg.listen {
+                c.path.listen(true);
+            }
+            c.led = 0;
+            c.cut_own = false;
+            c.node = Some(new_node(server, &c.disk, &c.jitter));
+            out.event();
+            out.trace.u8(T_REPLICA);
+            self.drain(server, group, out);
+        }
+    }
+
+    fn dump(&self, trace: &mut Trace) {
+        for server in 0..SERVERS {
+            for group in 0..GROUPS {
+                let c = &self.copies[ix(at(server, group))];
+                trace.u8(T_DUMP);
+                trace.varint(u64::from(server));
+                trace.varint(u64::from(group));
+                let (hs, _) = c.disk.initial_state().expect("the disk reads");
+                let hs = hs.unwrap_or_default();
+                trace.varint(hs.get_term());
+                trace.varint(hs.get_vote());
+                trace.varint(hs.get_commit());
+                trace.varint(c.disk.last());
+                trace.varint(c.path.applied());
+                let mut rows = Trace::new();
+                c.path.rows(&mut |k, v, b| {
+                    rows.bytes(k);
+                    hash_version(&mut rows, Some(v));
+                    rows.bytes(b);
+                });
+                trace.u64(rows.value());
+            }
+        }
+        for c in &self.clients {
+            c.session.hash_into(trace);
+        }
+    }
+}
+
+/// A trigger a world asks for after a tick: a fault aimed at a leader.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trigger {
+    Crash(u32, u32),
+    Cut(u32, u32),
+    CutPeers(u32, u32),
+}
+
+impl<P: Path + Plantable> LeadWorld<P> {
+    /// A fault the configuration aims at a leader, if one is due now.
+    pub fn trigger(&mut self, now: u32) -> Option<Trigger> {
+        match self.cfg.aim {
+            Aim::None => None,
+            Aim::Tail => {
+                if now < self.next_aim {
+                    return None;
+                }
+                for g in 0..GROUPS {
+                    let Some(l) = self.leader_of(g) else { continue };
+                    let c = &self.copies[ix(at(l, g))];
+                    let Some(node) = c.node.as_ref() else { continue };
+                    let last = c.disk.last();
+                    if last < node.basic_status().hard_state.get_commit() + 3 {
+                        continue;
+                    }
+                    // Some follower holds entries of its own log it has not
+                    // applied, so the next leader may have a tail to fold.
+                    // (Against the leader's last index this would always
+                    // hold, with three entries uncommitted.)
+                    let holds = |s: u32| {
+                        let f = &self.copies[ix(at(s, g))];
+                        s != l && f.node.is_some() && f.path.applied() < f.disk.last()
+                    };
+                    if !(0..SERVERS).any(holds) {
+                        continue;
+                    }
+                    self.next_aim = now + 50;
+                    self.counters.aimed += 1;
+                    let crash = self.rng.chance(500);
+                    let until = now + 25 + self.rng.below(16);
+                    return Some(if crash { Trigger::Crash(l, until) } else { Trigger::Cut(l, until) });
+                }
+                None
+            }
+            Aim::Cut => {
+                if self.cut_done || now < self.cut_at {
+                    return None;
+                }
+                let l = self.leader_of(self.cut_group)?;
+                self.cut_done = true;
+                self.counters.aimed += 1;
+                Some(Trigger::CutPeers(l, now + 25 + self.cut_len))
+            }
+        }
+    }
+}
+
+/// Runs one seed whole: the configuration's ticks with its chaos and
+/// triggers, then the heal: every link healed, every server restarted, and
+/// at most `heal_ticks` calm ticks until every ask has its last answer.
+/// Then the `finish` monitor.
+pub fn run_lead_seed<P: Path + Plantable>(exec: &mut Exec<LeadWorld<P>>, seed: u64) -> Outcome {
+    let cfg = *exec.world().config();
+    exec.begin(seed, cfg.chaos);
+    for _ in 0..cfg.chaos.ticks {
+        exec.tick();
+        let now = exec.now();
+        match exec.world_mut().trigger(now) {
+            Some(Trigger::Crash(s, until)) => {
+                let _ = exec.crash_now(s, until);
+            }
+            Some(Trigger::Cut(s, until)) => exec.cut_now(s, until),
+            Some(Trigger::CutPeers(s, until)) => exec.cut_peers_now(s, until),
+            None => {}
+        }
+    }
+    exec.act(|w, out| w.start_heal(out.trace));
+    exec.set_chaos(Chaos { ticks: cfg.heal_ticks, ..Chaos::CALM });
+    exec.heal();
+    let mut left = cfg.heal_ticks;
+    while !exec.world().settled() {
+        if left == 0 {
+            let why = exec.world().unsettled().unwrap_or_default();
+            panic!("monitor: finish: not settled after {} calm ticks: {why}", cfg.heal_ticks);
+        }
+        exec.tick();
+        left -= 1;
+    }
+    exec.world_mut().counters.heal = u64::from(cfg.heal_ticks - left);
+    exec.world_mut().close_seed();
+    exec.world().finish_check();
+    exec.end()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lead_path::ModelPath;
+
+    fn exec() -> Exec<LeadWorld<ModelPath>> {
+        Exec::new(LeadWorld::new(Config::BASE, StreamOption::CONTROL))
+    }
+
+    #[test]
+    fn a_seed_gives_the_same_run_twice() {
+        let mut a = exec();
+        let mut b = exec();
+        for seed in 1..=10 {
+            let first = run_lead_seed(&mut a, seed);
+            // `b` runs each seed on a world that has just run another one:
+            // a reset in place must leave nothing behind.
+            let _ = run_lead_seed(&mut b, seed + 1000);
+            assert_eq!(first, run_lead_seed(&mut b, seed), "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn seeds_differ_and_do_real_work() {
+        let mut e = exec();
+        let mut hashes = Vec::new();
+        let mut n = Counters::default();
+        for seed in 1..=20 {
+            hashes.push(run_lead_seed(&mut e, seed).hash);
+            let c = e.world().counters;
+            n.arrived += c.arrived;
+            n.judged += c.judged;
+            n.relayed += c.relayed;
+            n.relay_unknown += c.relay_unknown;
+            n.gains += c.gains;
+            n.losses += c.losses;
+            n.cuts += c.cuts;
+            n.applied += c.applied;
+        }
+        hashes.sort_unstable();
+        hashes.dedup();
+        assert_eq!(hashes.len(), 20, "two seeds gave one hash");
+        assert!(n.judged > 20 * 500, "only {} asks judged in 20 seeds", n.judged);
+        assert!(n.relayed > 0 && n.gains > 40 && n.losses > 0 && n.cuts > 0, "{n:?}");
+    }
+
+    /// A calm world, ticked until both groups lead and every copy knows
+    /// its leader.
+    fn calm(cfg: Config) -> Exec<LeadWorld<ModelPath>> {
+        let mut e = Exec::new(LeadWorld::new(cfg, StreamOption::CONTROL));
+        e.begin(1, Chaos::CALM);
+        for _ in 0..60 {
+            e.tick();
+        }
+        assert!(e.world().leader_of(0).is_some() && e.world().leader_of(1).is_some());
+        e
+    }
+
+    fn one_write(group: u32) -> AskBody {
+        let key = Key { group, partition: b"a".to_vec(), row: None };
+        AskBody::Write(Change { key, path: Vec::new(), kind: ChangeKind::Set(Val::Int(1)), guard: Guard::None })
+    }
+
+    #[test]
+    fn a_relay_answers_unknown_when_its_forward_goes_silent() {
+        let cfg = Config { burst_per_1000: 0, ..Config::BASE };
+        let mut e = calm(cfg);
+        let l = e.world().leader_of(0).expect("a leader");
+        let f = (l + 1) % SERVERS;
+        // The leader hears no other server; clients still reach it.
+        e.cut_peers_now(l, 1000);
+        let now = e.now();
+        let s = &mut e.world_mut().clients[0].session;
+        s.aim(0, f);
+        s.make(one_write(0), now);
+        for _ in 0..cfg.relay_ticks + 2 {
+            e.tick();
+        }
+        let c = e.world().counters;
+        assert_eq!((c.relayed, c.relay_unknown), (1, 1), "{c:?}");
+        // The write is sent again and lands once a new leader is chosen.
+        e.cut_peers_now(l, e.now());
+        for _ in 0..60 {
+            e.tick();
+        }
+        assert_eq!(e.world().clients[0].session.open_ask(), None);
+    }
+
+    #[test]
+    fn server_code_writes_through_its_own_session() {
+        let cfg = Config { server_code_every: 10, ..Config::BASE };
+        let mut e = Exec::new(LeadWorld::<ModelPath>::new(cfg, StreamOption::CONTROL));
+        let mut direct = 0;
+        for seed in 1..=5 {
+            let _ = run_lead_seed(&mut e, seed);
+            direct += e.world().counters.direct;
+        }
+        assert!(direct > 20, "only {direct} asks went straight to a server's own kernel");
+    }
+
+    #[test]
+    fn calls_run_and_answer_under_both_built_options() {
+        for opt in [StreamOption::CONTROL, StreamOption::parse("ka-c1").expect("a candidate")] {
+            let mut e = Exec::new(LeadWorld::<ModelPath>::new(Config::CALLS, opt));
+            let mut c = Counters::default();
+            for seed in 1..=3 {
+                let _ = run_lead_seed(&mut e, seed);
+                c.add(&e.world().counters);
+            }
+            assert!(c.runs > 100 && c.hands > 100 && c.root_runs > 5 && c.nested_ok > 5, "{opt:?}: {c:?}");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "monitor: calls: server 0: call (9, 1) answered code 0 before every record")]
+    fn the_calls_monitor_sees_an_ok_before_a_write_to_the_other_group_lands() {
+        let mut w = Watch::new(GROUPS);
+        let answer = Answer {
+            origin: 3,
+            session: 9,
+            link_ask: 1,
+            copy: 0,
+            code: DONE,
+            version: None,
+            current: None,
+            skipped: false,
+            leader: None,
+            result: Some(Val::Null),
+        };
+        let out = [AnswerOut { to: 3, answer }];
+        let mut facts = BTreeMap::new();
+        facts.insert(((9, 1), 0, 2), RunFacts { logged: vec![4], ended: true, ..RunFacts::default() });
+        check_call_answers(&mut w, &facts, 0, Some(2), 5, &out);
+        // The run's write to the other group has no last answer yet.
+        facts.insert(((9, 1), 0, 2), RunFacts { logged: vec![4], others: 1, ended: true, ..RunFacts::default() });
+        check_call_answers(&mut w, &facts, 0, Some(2), 5, &out);
+    }
+
+    #[test]
+    fn option_names_are_the_eight_candidates() {
+        assert_eq!(StreamOption::parse("ka-c0"), Some(StreamOption::CONTROL));
+        assert!(StreamOption::parse("kbh-c1").is_some());
+        assert!(StreamOption::parse("kag-c1").is_none(), "not a candidate");
+        assert!(StreamOption::parse("ka").is_none());
+    }
+
+    #[test]
+    fn slots_hold_several_partitions() {
+        let mut n = [0u32; 2];
+        for p in ["a", "b", "c", "d", "e", "f", "g", "h", "r", "s"] {
+            n[ix(slot_of(p.as_bytes()))] += 1;
+        }
+        assert_eq!(n, [5, 5]);
+    }
+}

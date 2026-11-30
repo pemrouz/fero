@@ -8,12 +8,13 @@ It is built twice from one source. Built native, it runs with no Node: see
 JavaScript: see [wasm](../wasm). Probe P2 checks that the two builds give the
 same bytes: [probes/p2](../../probes/p2/README.md).
 
-## Two parts
+## Three parts
 
 | Part | Files | What it holds |
 |---|---|---|
 | The executive | `rng.rs`, `exec.rs`, `net.rs`, `trace.rs`, `num.rs` | The seeded generator, the clock in ticks, the order of steps, crashes, the fake network, the trace hash. It knows nothing about Raft. |
 | The probe P2 world | `p2.rs`, `payload.rs` | Three servers, two Raft groups, each replica the ported `raft::RawNode` on a memory disk; the monitors; the probe's payload bytes. |
+| The leader-path world | `lead.rs`, `lead_path.rs`, `lead_plain.rs`, `lead_monitor.rs`, `lead_client.rs`, `lead_script.rs` | The model study [models/leader-path](../../models/leader-path/README.md). Three servers, two groups and three clients on the fake network, with Raft's proposal forwarding off. Each copy runs a **path** through one trait, so the kernel's own store can take the model's place: places, an overlay, log-end layers, the judge's parts. A **plain model** decides the same things another way and shares no code with the path: for each judgement it builds the judging copy's log end from that copy's own log. Monitors compare the two at each judgement, append, gain, answer and apply. Planted mistakes are runtime switches named by the page's ids. A **stand-in main thread** on each server does what JavaScript does there: it takes, reads rows as of its last take, listens, and runs the nine handlers, whose writes to their own group come down later as hand-ins. Built: all eight configurations, the 21 scripted scenarios, and 35 plants (the page's, but for those of the stream forms not built); the stream options K-a with C0 and with C1, and K-a-gap with C0 so far as the `call-behind` path needs. |
 
 A **world** is what each server runs. It plugs into the executive through the
 `exec::World` trait. The P2 world is a stand-in: the real kernel takes its
@@ -26,10 +27,22 @@ place in slice 1.
 3. restart each server whose time down has ended;
 4. hand over each message that is due, in the order it was sent;
 5. maybe one client write;
-6. tick each live server.
+6. tick each live server;
+7. tick each client, in a world that has clients.
 
 A crashed server keeps only what it saved. A restarted replica applies its
 committed entries again from the first one.
+
+A world may have **clients**: endpoints of the fake network after the
+servers. Chaos never crashes or cuts a client, and a message to or from a
+client is lost by a chance of its own. Each step is told the tick, `now`.
+
+A scripted run, or a world's own trigger, can act between ticks: crash,
+restart or cut one server at once, or cut only its links to other servers so
+clients still reach it, or heal everything. None of these draws from the
+seed. A world with no clients and no script, such as P2's, runs byte for
+byte as before *(measured: `sim-run seeds 1 1000` and `fresh 1 1000` gave the
+same lines before and after these were added)*.
 
 ## Rules the crate keeps
 
@@ -39,6 +52,11 @@ committed entries again from the first one.
 - No floats. A chance is a whole number of parts per 1,000.
 - No `usize` or `isize` outside `num.rs`. The WASM build is 32-bit and the
   native build is 64-bit.
+- The leader-path model's plain model (`lead_plain.rs`) takes from `lead.rs`
+  only the shared input and output types, and it and the path
+  (`lead_path.rs`) never name each other. Each of the two names no module
+  but `lead` and `num` and renames nothing it takes, so no code reaches
+  one from the other through a third file.
 
 `tests/rules.rs` reads the source and fails if a rule is broken.
 
