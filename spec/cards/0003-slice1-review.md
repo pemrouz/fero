@@ -1,6 +1,6 @@
 # Question 3. Slice 1's review: three things only the owner decides
 
-**Open. Due before slice 2 starts; slice 1's code waits on none of them.** Under V5-40 each is the owner's because it is a promise: question 1 changes slice budgets the owner set, and questions 2 and 3 restate parts of bars. If they wait: four snapshot rules stay counted in slice 1, where no code carries them; SC-13 stays half placed; TEST-07 stays met on one group's state only. Silence is never a yes.
+**Open. Due before slice 2 starts; slice 1's code waits on none of them.** *Its counts were brought up to date on 2026-11-30; the recommendations are unchanged.* Under V5-40 each is the owner's because it is a promise: question 1 changes slice budgets the owner set, and questions 2 and 3 restate parts of bars. If they wait: four snapshot rules stay counted in slice 1, where no code carries them; SC-13 stays half placed; TEST-07 stays met on one group's state only. Silence is never a yes.
 
 ## Question 1. Slice 2's budget and four snapshot rules
 
@@ -10,9 +10,9 @@ Probe P6 found five Raft records with no code in the Raft port: the code around 
 - `raft-snapshot.5`: drop log only below it;
 - `raft-snapshot.8`: use a received snapshot only once all of it is on disk.
 
-Card 0001 counted a rule the Raft port carries in slice 1; spec/README counts every other rule at its first use. These four were counted in slice 1 because they were thought to be the port's. Their first use is slice 2's local snapshots and log trimming, and BUILD 3.4 leaves snapshots out of slice 1. Slice 2 holds 136 records against a budget of 132, which is 138 with headroom. With the four it would hold 140 *(counted)*.
+Card 0001 counted a rule the Raft port carries in slice 1; spec/README counts every other rule at its first use. These four were counted in slice 1 because they were thought to be the port's. Their first use is slice 2's local snapshots and log trimming, and BUILD 3.4 leaves snapshots out of slice 1. Slice 2 holds 137 records against a budget of 132, which is 138 with headroom. With the four it would hold 141 *(counted on 2026-11-30; the counts were 136 and 140 when the card was first written, and the review's changes added `row-store.8` to slice 2)*.
 
-- **A. Recommended: move the four to slice 2, and move 4 of slice 1's budget with them.** Slice 1's budget goes from 257 to 253, and it would hold 253. Slice 2's goes from 132 to 136, and it would hold 140, under its 142 with headroom. The whole stays 826. Costs: 0 rules, 0 bars, 0 days. Why: rules are counted where they are first used, so the budget follows these records.
+- **A. Recommended: move the four to slice 2, and move 4 of slice 1's budget with them.** Slice 1's budget goes from 257 to 253, which is 265 with headroom, and it would hold 263. Slice 2's goes from 132 to 136, and it would hold 141, under its 142 with headroom. The whole stays 826. Costs: 0 rules, 0 bars, 0 days. Why: rules are counted where they are first used, so the budget follows these records.
 - **B. Keep them in slice 1, as rules slice 1's host carries.** The case for it: no number the owner set changes, and the four are small; slice 1 could build a minimal snapshot and trim, which every later slice needs anyway, and so prove the four early. The case against: BUILD 3.4 leaves snapshots out of slice 1 to keep the thin path thin, so this widens slice 1; or the four stay "on" with no code, and the nightly pass cannot prove them until slice 2.
 - **C. Keep the budgets and pack rules together until slice 2 fits.** Card 0001 says the budget is not met by packing rules together. `raft-snapshot.4` is already marked "may fold into" `raft-snapshot.5` (low 0), and that is as far as the evidence goes.
 
