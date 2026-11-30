@@ -6,11 +6,22 @@
 //! 3. restart each server whose time down has ended;
 //! 4. hand over each message that is due, in the order it was sent;
 //! 5. maybe one client write;
-//! 6. tick each live server.
+//! 6. tick each live server;
+//! 7. tick each client, in a world that has clients.
 //!
 //! Every choice comes from the seed. Every step is hashed into the trace:
 //! first the event, then what the world did because of it, then the fate of
 //! each message it sent.
+//!
+//! A world may also have **clients**: endpoints of the fake network after the
+//! servers. Chaos never crashes or cuts a client. A message to or from a
+//! client is lost by a chance of its own. A world with no clients runs exactly
+//! as before: none of this draws from the seed or enters the trace.
+//!
+//! A scripted run, or a world's own trigger, can act at once between ticks:
+//! [`Exec::crash_now`], [`Exec::cut_now`], [`Exec::cut_peers_now`],
+//! [`Exec::restart_now`] and [`Exec::heal`]. None of them draws from the
+//! seed.
 
 use crate::net::{Envelope, Net, MAX_DELAY};
 use crate::num::ix;
@@ -31,8 +42,11 @@ pub struct Chaos {
     pub cut_per_1000: u32,
     pub cut_min: u32,
     pub cut_span: u32,
-    /// The chance that one message is lost.
+    /// The chance that one message between two servers is lost.
     pub loss_per_1000: u32,
+    /// The chance that one message to or from a client is lost. Drawn only
+    /// for such a message, so a world with no clients never draws it.
+    pub client_loss_per_1000: u32,
     /// A message takes `delay_min` to `delay_min + delay_span - 1` ticks.
     pub delay_min: u32,
     pub delay_span: u32,
@@ -53,6 +67,7 @@ impl Chaos {
         cut_min: 5,
         cut_span: 10,
         loss_per_1000: 50,
+        client_loss_per_1000: 0,
         delay_min: 1,
         delay_span: 3,
         write_per_1000: 600,
@@ -69,6 +84,7 @@ impl Chaos {
         cut_min: 1,
         cut_span: 1,
         loss_per_1000: 0,
+        client_loss_per_1000: 0,
         delay_min: 1,
         delay_span: 1,
         write_per_1000: 0,
@@ -89,12 +105,15 @@ struct Outgoing<M> {
 pub struct Out<'a, M> {
     /// The trace. The world hashes its effects here, in a fixed order.
     pub trace: &'a mut Trace,
+    /// The tick that is running. Between ticks, the tick about to run.
+    pub now: u32,
     outbox: &'a mut Vec<Outgoing<M>>,
     events: &'a mut u64,
 }
 
 impl<M> Out<'_, M> {
-    /// Sends a message to another server. `digest` is the hash of its bytes.
+    /// Sends a message to another endpoint. `digest` is the hash of its
+    /// bytes.
     pub fn send(&mut self, from: u32, to: u32, digest: u64, msg: M) {
         self.outbox.push(Outgoing { from, to, digest, msg });
     }
@@ -110,13 +129,23 @@ pub trait World {
     /// A message between two servers. It never leaves the simulator.
     type Msg;
 
-    /// How many servers there are.
+    /// How many servers there are. They are endpoints `0..servers()`.
     fn servers(&self) -> u32;
+    /// How many clients there are. They are endpoints `servers()` up. A
+    /// world has none unless it says so.
+    fn clients(&self) -> u32 {
+        0
+    }
     /// Back to the first state, for this seed.
     fn reset(&mut self, seed: u64);
     /// One tick of the clock on one live server.
     fn tick(&mut self, server: u32, out: &mut Out<'_, Self::Msg>);
-    /// A message arrives at a live server.
+    /// One tick of the clock on one client. `client` is its endpoint. Only a
+    /// world with clients is asked.
+    fn tick_client(&mut self, client: u32, out: &mut Out<'_, Self::Msg>) {
+        let _ = (client, out);
+    }
+    /// A message arrives at a live server, or at a client.
     fn deliver(&mut self, from: u32, to: u32, msg: Self::Msg, out: &mut Out<'_, Self::Msg>);
     /// One client write. The world draws what and where from `rng`.
     fn client(&mut self, rng: &mut Rng, out: &mut Out<'_, Self::Msg>);
@@ -149,6 +178,8 @@ const T_SEND: u8 = 0x08;
 const T_CLIENT: u8 = 0x09;
 const T_SERVER_TICK: u8 = 0x0a;
 const T_END: u8 = 0x0b;
+const T_CLIENT_TICK: u8 = 0x0c;
+const T_CUT_PEERS: u8 = 0x0d;
 
 /// The executive around one world.
 #[derive(Debug)]
@@ -170,13 +201,15 @@ impl<W: World> Exec<W> {
     #[must_use]
     pub fn new(world: W) -> Exec<W> {
         let n = world.servers();
-        let alive = vec![true; ix(n)];
-        let down_until = vec![0; ix(n)];
+        let k = world.clients();
+        // Clients are never down, so they are alive for good.
+        let alive = vec![true; ix(n + k)];
+        let down_until = vec![0; ix(n + k)];
         Exec {
             world,
             chaos: Chaos::CALM,
             rng: Rng::new(0),
-            net: Net::new(n),
+            net: Net::new(n, k),
             trace: Trace::new(),
             events: 0,
             now: 0,
@@ -202,9 +235,32 @@ impl<W: World> Exec<W> {
         self.now
     }
 
+    /// True while the server is up.
+    #[must_use]
+    pub fn is_up(&self, server: u32) -> bool {
+        self.alive[ix(server)]
+    }
+
+    /// True while the endpoint's links are cut, by a plain cut or, for a
+    /// server, by a peers cut.
+    #[must_use]
+    pub fn is_cut(&self, endpoint: u32) -> bool {
+        self.net.is_cut(endpoint, self.now) || self.net.is_peers_cut(endpoint, self.now)
+    }
+
+    /// The chaos in force.
+    #[must_use]
+    pub fn chaos(&self) -> Chaos {
+        self.chaos
+    }
+
+    fn check(chaos: Chaos) {
+        assert!(chaos.delay_min >= 1 && chaos.delay_min + chaos.delay_span - 1 <= MAX_DELAY, "delay out of range");
+    }
+
     /// Resets everything in place and starts a run of `seed`.
     pub fn begin(&mut self, seed: u64, chaos: Chaos) {
-        assert!(chaos.delay_min >= 1 && chaos.delay_min + chaos.delay_span - 1 <= MAX_DELAY, "delay out of range");
+        Exec::<W>::check(chaos);
         self.chaos = chaos;
         self.rng = Rng::new(seed);
         self.net.reset();
@@ -264,7 +320,7 @@ impl<W: World> Exec<W> {
         let mut due = core::mem::take(&mut self.due);
         self.net.take_due(now, &mut due);
         for e in due.drain(..) {
-            let open = self.alive[ix(e.to)] && !self.net.is_cut(e.to, now) && !self.net.is_cut(e.from, now);
+            let open = self.alive[ix(e.to)] && self.net.is_open(e.from, e.to, now);
             self.trace.u8(if open { T_DELIVER } else { T_UNDELIVERED });
             self.trace.varint(u64::from(e.from));
             self.trace.varint(u64::from(e.to));
@@ -277,7 +333,7 @@ impl<W: World> Exec<W> {
 
         if self.rng.chance(c.write_per_1000) {
             self.trace.u8(T_CLIENT);
-            let mut out = Out { trace: &mut self.trace, outbox: &mut self.outbox, events: &mut self.events };
+            let mut out = Out { trace: &mut self.trace, now, outbox: &mut self.outbox, events: &mut self.events };
             self.world.client(&mut self.rng, &mut out);
             self.flush();
         }
@@ -288,25 +344,110 @@ impl<W: World> Exec<W> {
                 self.act(|w, out| w.tick(s, out));
             }
         }
+        for client in n..n + self.world.clients() {
+            self.trace.u8(T_CLIENT_TICK);
+            self.trace.varint(u64::from(client));
+            self.act(|w, out| w.tick_client(client, out));
+        }
         self.now = now + 1;
+    }
+
+    /// Crashes a server at once, until the tick `until`. The same effect and
+    /// trace as a crash the chaos draws. A tick already past means it stays
+    /// down until [`Exec::restart_now`]. Returns false if it was down.
+    pub fn crash_now(&mut self, server: u32, until: u32) -> bool {
+        assert!(server < self.world.servers(), "only a server crashes");
+        if !self.alive[ix(server)] {
+            return false;
+        }
+        self.alive[ix(server)] = false;
+        self.down_until[ix(server)] = until;
+        self.trace.u8(T_CRASH);
+        self.trace.varint(u64::from(server));
+        self.trace.varint(u64::from(until));
+        self.world.crash(server);
+        true
+    }
+
+    /// Cuts every link of a server at once, until the tick `until`. The same
+    /// effect and trace as a cut the chaos draws. A tick not after now ends a
+    /// cut.
+    pub fn cut_now(&mut self, server: u32, until: u32) {
+        assert!(server < self.world.servers(), "only a server is cut");
+        self.net.cut(server, until);
+        self.trace.u8(T_CUT);
+        self.trace.varint(u64::from(server));
+        self.trace.varint(u64::from(until));
+    }
+
+    /// Cuts a server's links to other servers at once, until the tick
+    /// `until`. Its links to clients stay open. A tick not after now ends a
+    /// peers cut.
+    pub fn cut_peers_now(&mut self, server: u32, until: u32) {
+        assert!(server < self.world.servers(), "only a server is cut");
+        self.net.cut_peers(server, until);
+        self.trace.u8(T_CUT_PEERS);
+        self.trace.varint(u64::from(server));
+        self.trace.varint(u64::from(until));
+    }
+
+    /// Restarts a server that is down, at once. The same effect and trace as
+    /// a restart at the end of a crash. Returns false if it was up.
+    pub fn restart_now(&mut self, server: u32) -> bool {
+        assert!(server < self.world.servers(), "only a server restarts");
+        if self.alive[ix(server)] {
+            return false;
+        }
+        self.alive[ix(server)] = true;
+        self.trace.u8(T_RESTART);
+        self.trace.varint(u64::from(server));
+        self.act(|w, out| w.restart(server, out));
+        true
+    }
+
+    /// Ends every cut and restarts every server that is down, at once. For
+    /// the end of a run that must settle.
+    pub fn heal(&mut self) {
+        let now = self.now;
+        for s in 0..self.world.servers() {
+            if self.net.is_cut(s, now) {
+                self.cut_now(s, now);
+            }
+            if self.net.is_peers_cut(s, now) {
+                self.cut_peers_now(s, now);
+            }
+            let _ = self.restart_now(s);
+        }
+    }
+
+    /// Changes the chaos from the next tick on. A message already on its
+    /// way keeps its delay.
+    pub fn set_chaos(&mut self, chaos: Chaos) {
+        Exec::<W>::check(chaos);
+        self.chaos = chaos;
     }
 
     /// Runs one step of the world outside the tick's own order, then sends
     /// what it sent. A scripted scenario uses this for its client writes.
     pub fn act<R>(&mut self, f: impl FnOnce(&mut W, &mut Out<'_, W::Msg>) -> R) -> R {
-        let mut out = Out { trace: &mut self.trace, outbox: &mut self.outbox, events: &mut self.events };
+        let mut out = Out { trace: &mut self.trace, now: self.now, outbox: &mut self.outbox, events: &mut self.events };
         let r = f(&mut self.world, &mut out);
         self.flush();
         r
     }
 
     /// Decides the fate of each message the last step sent: lost, or late by
-    /// how many ticks.
+    /// how many ticks. A message to or from a client is lost by the clients'
+    /// chance; there is no such message in a world with no clients.
     fn flush(&mut self) {
         let c = self.chaos;
+        let n = self.world.servers();
+        let ends = n + self.world.clients();
         let mut outbox = core::mem::take(&mut self.outbox);
         for m in outbox.drain(..) {
-            let lost = self.rng.chance(c.loss_per_1000);
+            assert!(m.from < ends && m.to < ends, "a message between {} and {}, not two endpoints", m.from, m.to);
+            let chance = if m.from >= n || m.to >= n { c.client_loss_per_1000 } else { c.loss_per_1000 };
+            let lost = self.rng.chance(chance);
             let delay = if lost { 0 } else { c.delay_min + self.rng.below(c.delay_span) };
             self.trace.u8(T_SEND);
             self.trace.varint(u64::from(m.from));
@@ -338,5 +479,160 @@ impl<W: World> Exec<W> {
             self.tick();
         }
         self.end()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::collections::BTreeMap;
+
+    /// Two servers and one client (endpoint 2). Each tick, server 0 sends to
+    /// server 1 and to the client, and the client sends to server 0.
+    #[derive(Debug, Default)]
+    struct Tiny {
+        got: BTreeMap<(u32, u32), u32>,
+        ticks: Vec<(u32, u32)>,
+        crashed: Vec<u32>,
+        restarted: Vec<u32>,
+    }
+
+    impl World for Tiny {
+        type Msg = u32;
+        fn servers(&self) -> u32 {
+            2
+        }
+        fn clients(&self) -> u32 {
+            1
+        }
+        fn reset(&mut self, _seed: u64) {
+            *self = Tiny::default();
+        }
+        fn tick(&mut self, server: u32, out: &mut Out<'_, u32>) {
+            self.ticks.push((server, out.now));
+            if server == 0 {
+                out.send(0, 1, 1, 0);
+                out.send(0, 2, 2, 0);
+            }
+        }
+        fn tick_client(&mut self, client: u32, out: &mut Out<'_, u32>) {
+            self.ticks.push((client, out.now));
+            out.send(client, 0, 3, 0);
+        }
+        fn deliver(&mut self, from: u32, to: u32, _msg: u32, _out: &mut Out<'_, u32>) {
+            *self.got.entry((from, to)).or_insert(0) += 1;
+        }
+        fn client(&mut self, _rng: &mut Rng, _out: &mut Out<'_, u32>) {}
+        fn crash(&mut self, server: u32) {
+            self.crashed.push(server);
+        }
+        fn restart(&mut self, server: u32, _out: &mut Out<'_, u32>) {
+            self.restarted.push(server);
+        }
+        fn dump(&self, _trace: &mut Trace) {}
+    }
+
+    fn got(e: &Exec<Tiny>, from: u32, to: u32) -> u32 {
+        e.world().got.get(&(from, to)).copied().unwrap_or(0)
+    }
+
+    fn run(e: &mut Exec<Tiny>, ticks: u32) {
+        for _ in 0..ticks {
+            e.tick();
+        }
+    }
+
+    #[test]
+    fn clients_are_ticked_after_the_servers_and_told_the_tick() {
+        let mut e = Exec::new(Tiny::default());
+        e.begin(1, Chaos::CALM);
+        run(&mut e, 3);
+        let want = [(0, 0), (1, 0), (2, 0), (0, 1), (1, 1), (2, 1), (0, 2), (1, 2), (2, 2)];
+        assert_eq!(e.world().ticks, want);
+        // Sent in ticks 0 and 1, with one tick of delay.
+        assert_eq!((got(&e, 0, 1), got(&e, 0, 2), got(&e, 2, 0)), (2, 2, 2));
+    }
+
+    #[test]
+    fn a_peers_cut_keeps_the_client_links() {
+        let mut e = Exec::new(Tiny::default());
+        e.begin(1, Chaos::CALM);
+        e.cut_peers_now(0, 100);
+        run(&mut e, 5);
+        assert_eq!((got(&e, 0, 1), got(&e, 0, 2), got(&e, 2, 0)), (0, 4, 4));
+        assert!(e.is_cut(0) && !e.is_cut(1));
+    }
+
+    #[test]
+    fn a_plain_cut_blocks_the_client_links_too() {
+        let mut e = Exec::new(Tiny::default());
+        e.begin(1, Chaos::CALM);
+        e.cut_now(0, 100);
+        run(&mut e, 5);
+        assert_eq!((got(&e, 0, 1), got(&e, 0, 2), got(&e, 2, 0)), (0, 0, 0));
+    }
+
+    #[test]
+    fn heal_ends_the_cuts_and_restarts() {
+        let mut e = Exec::new(Tiny::default());
+        e.begin(1, Chaos::CALM);
+        e.cut_now(0, 100);
+        e.cut_peers_now(1, 100);
+        assert!(e.crash_now(1, u32::MAX));
+        assert!(!e.crash_now(1, u32::MAX), "a server that is down does not crash again");
+        run(&mut e, 3);
+        assert!(!e.is_up(1));
+        assert_eq!(e.world().crashed, [1]);
+        e.heal();
+        assert!(e.is_up(1) && !e.is_cut(0) && !e.is_cut(1));
+        assert_eq!(e.world().restarted, [1]);
+        assert!(!e.restart_now(1), "a server that is up does not restart");
+        run(&mut e, 3);
+        // The message sent in the cut's last tick arrives after it: a cut is
+        // looked at when a message is due.
+        assert_eq!(got(&e, 0, 1), 3);
+    }
+
+    #[test]
+    fn a_crash_now_restarts_at_its_tick() {
+        let mut e = Exec::new(Tiny::default());
+        e.begin(1, Chaos::CALM);
+        assert!(e.crash_now(0, 2));
+        run(&mut e, 3);
+        assert_eq!(e.world().restarted, [0]);
+        assert_eq!(e.world().ticks.iter().filter(|t| t.0 == 0).count(), 1, "server 0 ticks only in tick 2");
+    }
+
+    #[test]
+    fn each_loss_chance_is_drawn_for_its_own_links() {
+        let mut c = Chaos::CALM;
+        c.client_loss_per_1000 = 1000;
+        let mut e = Exec::new(Tiny::default());
+        e.begin(1, c);
+        run(&mut e, 5);
+        assert_eq!((got(&e, 0, 1), got(&e, 0, 2), got(&e, 2, 0)), (4, 0, 0));
+        c.client_loss_per_1000 = 0;
+        c.loss_per_1000 = 1000;
+        e.begin(1, c);
+        run(&mut e, 5);
+        assert_eq!((got(&e, 0, 1), got(&e, 0, 2), got(&e, 2, 0)), (0, 4, 4));
+    }
+
+    #[test]
+    fn the_longest_delay_arrives() {
+        let mut c = Chaos::CALM;
+        c.delay_min = MAX_DELAY;
+        let mut e = Exec::new(Tiny::default());
+        e.begin(1, c);
+        run(&mut e, MAX_DELAY + 1);
+        assert_eq!(got(&e, 0, 1), 1);
+    }
+
+    #[test]
+    #[should_panic(expected = "delay out of range")]
+    fn a_delay_past_the_ring_is_refused() {
+        let mut c = Chaos::CALM;
+        c.delay_span = MAX_DELAY + 1;
+        Exec::new(Tiny::default()).set_chaos(c);
     }
 }
