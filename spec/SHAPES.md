@@ -128,18 +128,23 @@ Shape state: **draft**. Built in slice 1. **The form is settled: one binary form
 
 The record put off one choice: the value as JSON with a tagged escape (V5-9, PA-1b), to be decided before the shapes are fixed *(checked: READY section 3)*. Probe P4-perf measured both. A row is made 1.3 to 2.3 times faster from the tagged form than with `JSON.parse`, on every shape tried. In Rust, a field write on JSON must scan to its field: 1,276 ns against 64 on a 2 KB row whose field sits after a long text *(measured, provisional: its reads page)*. Since V5-42, field writes, field guards and the shape rule run in Rust, on the thread that sets the rate. The choice changes no value a user can store: API 7 names them (JSON-like values and `Uint8Array`; a bigint, a function, a `Date`, a `Map`, a `Proxy` or nesting past 60 is refused), and both forms carry that same set *(checked: API 7)*.
 
-Two parts of how a value comes back are not the encoding's to settle, and they are the owner's: whether an object's keys come back in the order JavaScript gave them, and whether a field set to `undefined` comes back (question 2). The draft picks stand until then: keys in JavaScript's own order, and `undefined` kept, as v4 does.
+Two parts of how a value comes back are not the encoding's to settle: whether an object's keys come back in the order JavaScript gave them, and whether a field set to `undefined` comes back (question 2). V5-43 item 4 gave them to the builder, to be settled by speed. The probe [probes/p4-perf/values/](../probes/p4-perf/values/README.md) settled them on 2026-11-30, by its reading written before it ran: neither change won, so both draft picks stand *(measured, provisional: its verdict)*.
+
+- **Keys come back in the order JavaScript gives them**, as v4 does. A new key goes after the others, where `data` 5's lane puts it; JavaScript lists keys that look like array indexes first, whatever the bytes hold, on both sides *(checked: the probe's check that a server and a client hold the same row)*. Sorted keys made Rust's `equals` 3.5 to 11 times as fast when two values' bytes differ, and a view over rows written in 4 key orders 2.3 to 4 times as fast. But they lost 14 of 174 cases and left 57 unsettled on a noisy box, and the reading lets a form win only with none of either *(measured, provisional)*. Read path by path, with unsettled cases not counted against a winner, sorted keys would have won *(reasoned: the probe's second reader)*. Apps seldom write one resource's rows in more than one key order: 1 resource of 19 in v4's examples, none of the 22 design patterns *(counted)*.
+- **A field set to `undefined` is kept**: in a whole row, in an object value, and in a field the row already has. Two laws come from `data` 5's lane, and a server's apply copies them, so both sides hold the same row (NOTES 50). A field write of `undefined` to a field the row lacks writes nothing. A remove of a field that holds `undefined` removes nothing *(checked: the probe's check)*. Dropping `undefined` would make a client's field write of it a remove, which was 36 to 78 % slower *(measured, provisional)*.
+
+The same probe found two faster forms, which slice 1's codec takes: an encoder that builds one small function for each list of keys it meets, about a third faster than a loop over `Object.keys`; and an `equals` in Rust that walks both objects in step and looks keys up only from the first key out of step, about twice as fast for a value in another key order *(measured in side runs, indicative: the probe's README, "Faster forms found")*.
 
 | Tag | Name | Bytes after the tag | State |
 |---|---|---|---|
 | 1 | null | none | P |
-| 2 | undefined | none | P (the tag), O question 2 (a field set to `undefined` comes back?) |
+| 2 | undefined | none | P (the tag); a field set to it is kept, with the two laws above (question 2, closed) |
 | 3 | false | none | P |
 | 4 | true | none | P |
 | 5 | int | `varint`, zigzag, for whole numbers within ±2^31 that are not -0 | P |
 | 6 | float | 8 bytes, IEEE 754, so NaN and -0 arrive unchanged | P |
 | 7 | text | `text` | P |
-| 8 | object | `varint` count, then each key as `text` and its value, in the order JavaScript gives the keys | P (the layout), O question 2 (the order kept?) |
+| 8 | object | `varint` count, then each key as `text` and its value, in the order JavaScript gives the keys | P (the layout); the order is kept (question 2, closed) |
 | 9 | array | `varint` count, then each value | P |
 | 10 | bytes | `bytes` | P |
 
@@ -160,7 +165,7 @@ A change is `data`'s change record without the `move` type: `{ type, key, value,
 | 1 | type | 2 bits of the record's kind byte (5.2 field 2) | 0 update, 1 insert, 2 remove | S (three types), P (codes) |
 | 2 | key | `varint` count, then each step: a `u8` tag (1 text, 2 number), then `text` or a `varint` | The path: the row's key, then the steps inside the row | S (field), P (encoding) |
 | 3 | at | one step, as in the key; present when a flag says so | For an ordered insert, the place. For a new row, the row's key | S (field), P (encoding) |
-| 4 | value | as section 4; absent on a remove | The new value | S (field), O question 2 |
+| 4 | value | as section 4; absent on a remove | The new value | S (field), P (encoding, section 4) |
 
 ### 5.2 A record in the log
 
@@ -796,7 +801,7 @@ Each closes by a model, a probe of slice 0, a timing in slice 1, or an owner's c
 | # | Question | Draft pick | What closes it |
 |---|---|---|---|
 | 1 | Is the base encoding least-significant-byte-first with shortest-form varints? | Yes | Slice 1's codec guard between the Rust kernel and the TypeScript client |
-| 2 | The value's encoding: a tagged binary form, or JSON with a tagged escape (V5-9 put it off; READY says decide before the shapes are fixed)? Do object keys keep their order? Does a field set to `undefined` come back? | **The encoding is settled: tagged binary** (section 4), by probe P4-perf's timing; it changes no value a user can store. Draft picks for the rest: keys in JavaScript's own order; `undefined` kept, as v4 | The two parts on how a value comes back: [card 0005](cards/0005-reads-values.md), question 2, before the end of slice 1 |
+| 2 | The value's encoding: a tagged binary form, or JSON with a tagged escape (V5-9 put it off; READY says decide before the shapes are fixed)? Do object keys keep their order? Does a field set to `undefined` come back? | **Closed: tagged binary, keys in JavaScript's own order, `undefined` kept** (section 4). The encoding by probe P4-perf's timing; it changes no value a user can store. The other two parts are the builder's since V5-43 item 4: by its reading fixed before the run, the probe [probes/p4-perf/values/](../probes/p4-perf/values/README.md) found no clear winner on either, so the draft picks stand. `undefined` is kept with `data` 5's two laws: a field write of it to a field the row lacks writes nothing, and a remove of a field that holds it removes nothing | Closed 2026-11-30. Under V5-40 it opens again only on new evidence, such as apps that write one resource's rows in many key orders |
 | 3 | One shared log per process, or a journal plus group segments (V5-9 put it off; as drafted every entry is written twice)? Does slice 1 write group segments at all? | Slice 1 writes the journal only and never cuts it; segments are drafted in slice 2 | An owner's card before slice 2, with slice 1's write timings |
 | 4 | Is a batch one Raft entry with its own index, with offsets counting records apart? Or is each record an entry? | One entry per batch; the batch carries both its index and its base offset | Slice 0's Raft port (P1), then the write-numbering model |
 | 5 | How long are the ids: resource, member, peer, session? Who makes a session id, the client or the `#sessions` registry? How is a Raft peer id tied to a disk incarnation? | 16 random bytes for a resource and a member; 8 random bytes for a peer and a session; the registry refuses a session id already taken | The founding model; a model of sessions; slice 1 |
