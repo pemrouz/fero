@@ -1,0 +1,1622 @@
+{
+ "ka-c0 chain": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c0 chain-live": {
+  "holds": [
+   "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c0 core": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c0 crash": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c0 dup": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c0 live": {
+  "holds": [
+   "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c0 loss": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c0 nest": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c0 nest-cross": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c0 nest-live": {
+  "holds": [
+   "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c0 nest-pipe": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c0 other": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c0 part": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c0 pipe": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c0 retry": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRunPerNumber",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c0 retry-live": {
+  "holds": [
+   "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c0 rs-crash": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c0 rs-loss": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c0 rs-other": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c1 chain": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c1 chain-live": {
+  "holds": [
+   "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c1 core": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c1 crash": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c1 dup": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c1 live": {
+  "holds": [
+   "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c1 loss": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c1 nest": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c1 nest-cross": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c1 nest-live": {
+  "holds": [
+   "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c1 nest-pipe": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c1 other": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c1 part": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c1 pipe": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c1 retry": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRunPerNumber",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c1 retry-live": {
+  "holds": [
+   "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c1 rs-crash": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c1 rs-loss": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c1 rs-other": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kag-c0 chain": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kag-c0 chain-live": {
+  "holds": [
+   "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "kag-c0 core": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kag-c0 crash": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kag-c0 dup": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kag-c0 live": {
+  "holds": [
+   "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "kag-c0 loss": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kag-c0 nest": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kag-c0 nest-cross": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kag-c0 nest-live": {
+  "holds": [
+   "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "kag-c0 nest-pipe": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kag-c0 other": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kag-c0 part": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kag-c0 pipe": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kag-c0 retry": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRunPerNumber",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kag-c0 retry-live": {
+  "holds": [
+   "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "kag-c0 rs-crash": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kag-c0 rs-loss": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kag-c0 rs-other": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kah-c0 chain": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kah-c0 chain-live": {
+  "holds": [
+   "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "kah-c0 core": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kah-c0 crash": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kah-c0 dup": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kah-c0 live": {
+  "holds": [
+   "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "kah-c0 loss": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kah-c0 nest": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kah-c0 nest-cross": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kah-c0 nest-live": {
+  "holds": [
+   "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "kah-c0 nest-pipe": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kah-c0 other": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kah-c0 part": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kah-c0 pipe": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kah-c0 retry": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRunPerNumber",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kah-c0 retry-live": {
+  "holds": [
+   "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "kah-c0 rs-crash": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kah-c0 rs-loss": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kah-c0 rs-other": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c0 chain": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c0 chain-live": {
+  "holds": [
+   "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c0 core": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c0 crash": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c0 dup": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c0 live": {
+  "holds": [
+   "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c0 loss": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c0 nest": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c0 nest-cross": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c0 nest-live": {
+  "holds": [
+   "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c0 nest-pipe": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c0 other": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c0 part": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c0 pipe": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c0 retry": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRunPerNumber",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c0 retry-live": {
+  "holds": [
+   "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c0 rs-crash": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "run again; fails: OneRun"
+ },
+ "kbg-c0 rs-loss": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "run again; fails: OneRun"
+ },
+ "kbg-c0 rs-other": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "run again; fails: OneRun"
+ },
+ "kbg-c1 chain": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c1 chain-live": {
+  "holds": [
+   "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c1 core": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c1 crash": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c1 dup": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c1 live": {
+  "holds": [
+   "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c1 loss": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c1 nest": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c1 nest-cross": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c1 nest-live": {
+  "holds": [
+   "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c1 nest-pipe": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c1 other": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c1 part": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c1 pipe": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c1 retry": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRunPerNumber",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c1 retry-live": {
+  "holds": [
+   "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c1 rs-crash": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "run again; fails: OneRun"
+ },
+ "kbg-c1 rs-loss": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "run again; fails: OneRun"
+ },
+ "kbg-c1 rs-other": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "run again; fails: OneRun"
+ },
+ "kbh-c0 chain": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c0 chain-live": {
+  "holds": [
+   "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c0 core": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c0 crash": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c0 dup": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c0 live": {
+  "holds": [
+   "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c0 loss": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c0 nest": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c0 nest-cross": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c0 nest-live": {
+  "holds": [
+   "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c0 nest-pipe": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c0 other": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c0 part": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c0 pipe": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c0 retry": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRunPerNumber",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c0 retry-live": {
+  "holds": [
+   "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c0 rs-crash": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "run again; fails: OneRun"
+ },
+ "kbh-c0 rs-loss": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "run again; fails: OneRun"
+ },
+ "kbh-c0 rs-other": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "run again; fails: OneRun"
+ },
+ "kbh-c1 chain": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c1 chain-live": {
+  "holds": [
+   "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c1 core": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c1 crash": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c1 dup": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c1 live": {
+  "holds": [
+   "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c1 loss": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c1 nest": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c1 nest-cross": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c1 nest-live": {
+  "holds": [
+   "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c1 nest-pipe": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c1 other": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c1 part": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c1 pipe": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c1 retry": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRunPerNumber",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c1 retry-live": {
+  "holds": [
+   "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c1 rs-crash": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "run again; fails: OneRun"
+ },
+ "kbh-c1 rs-loss": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "run again; fails: OneRun"
+ },
+ "kbh-c1 rs-other": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "run again; fails: OneRun"
+ }
+}

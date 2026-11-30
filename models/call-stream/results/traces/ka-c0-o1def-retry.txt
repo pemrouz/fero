@@ -1,0 +1,210 @@
+Run ka-c0-o1def-retry (CallStream.tla, ka-c0-o1def-retry.cfg), made by: ./run.sh trace ka-c0-o1def-retry
+Error: Invariant O1Def is violated.
+One worker, so this is a shortest trace.  After State 1, each state
+lists only the variables that changed.
+
+State 1: <Initial predicate>
+/\ gapped = <<<<>>, <<>>>>
+/\ runs = {}
+/\ log = [g0 |-> <<>>, g1 |-> <<>>]
+/\ dups = 0
+/\ ci = [g0 |-> 0, g1 |-> 0]
+/\ dropped = {}
+/\ memMark = {}
+/\ refusing = {}
+/\ answeredBy = <<0, 0>>
+/\ alt = [g0 |-> <<>>, g1 |-> <<>>]
+/\ retried = <<FALSE, FALSE>>
+/\ copies = <<0, 0>>
+/\ issuer = <<0, 0>>
+/\ roughAfterRetry = FALSE
+/\ msgs = {}
+/\ losses = 0
+/\ taken = <<FALSE, FALSE>>
+/\ deposed = {}
+/\ holes = {}
+/\ num = <<0, 0>>
+/\ term = 0
+/\ rid = 0
+/\ resent = <<0, 0>>
+/\ status = <<"none", "none">>
+/\ held = {}
+
+State 2: <Calm line 675, col 9 to line 675, col 45 of module CallStream>
+/\ copies = <<1, 0>>
+/\ msgs = { [ a |-> 1,
+    g |-> "g0",
+    sid |-> 1,
+    n |-> 1,
+    run |-> 0,
+    p |-> 0,
+    c |-> 1,
+    f |-> TRUE ] }
+/\ num = <<1, 0>>
+
+State 3: <Calm line 675, col 9 to line 675, col 45 of module CallStream>
+/\ copies = <<1, 1>>
+/\ msgs = { [ a |-> 1,
+    g |-> "g0",
+    sid |-> 1,
+    n |-> 1,
+    run |-> 0,
+    p |-> 0,
+    c |-> 1,
+    f |-> TRUE ],
+  [ a |-> 2,
+    g |-> "g0",
+    sid |-> 1,
+    n |-> 2,
+    run |-> 0,
+    p |-> 1,
+    c |-> 1,
+    f |-> TRUE ] }
+/\ num = <<1, 2>>
+
+State 4: <Calm line 675, col 9 to line 675, col 45 of module CallStream>
+/\ runs = { [ a |-> 1,
+    t |-> 0,
+    cancelled |-> FALSE,
+    id |-> 1,
+    n |-> 1,
+    p |-> 0,
+    pc |-> 1,
+    c |-> 1 ] }
+/\ log = [ g0 |->
+      << [ part |-> "-",
+           a |-> 1,
+           t |-> "take",
+           sid |-> 1,
+           n |-> 1,
+           run |-> 1,
+           seq |-> 1 ] >>,
+  g1 |-> <<>> ]
+/\ msgs = { [ a |-> 2,
+    g |-> "g0",
+    sid |-> 1,
+    n |-> 2,
+    run |-> 0,
+    p |-> 1,
+    c |-> 1,
+    f |-> TRUE ] }
+/\ taken = <<TRUE, FALSE>>
+/\ rid = 1
+
+State 5: <Calm line 675, col 9 to line 675, col 45 of module CallStream>
+/\ log = [ g0 |->
+      << [ part |-> "-",
+           a |-> 1,
+           t |-> "take",
+           sid |-> 1,
+           n |-> 1,
+           run |-> 1,
+           seq |-> 1 ],
+         [ part |-> "p",
+           a |-> 2,
+           t |-> "w",
+           sid |-> 1,
+           n |-> 2,
+           run |-> 0,
+           seq |-> 2 ] >>,
+  g1 |-> <<>> ]
+/\ msgs = {}
+
+State 6: <Calm line 675, col 9 to line 675, col 45 of module CallStream>
+/\ runs = { [ a |-> 1,
+    t |-> 0,
+    cancelled |-> FALSE,
+    id |-> 1,
+    n |-> 1,
+    p |-> 0,
+    pc |-> 2,
+    c |-> 1 ] }
+/\ log = [ g0 |->
+      << [ part |-> "-",
+           a |-> 1,
+           t |-> "take",
+           sid |-> 1,
+           n |-> 1,
+           run |-> 1,
+           seq |-> 1 ],
+         [ part |-> "p",
+           a |-> 2,
+           t |-> "w",
+           sid |-> 1,
+           n |-> 2,
+           run |-> 0,
+           seq |-> 2 ],
+         [ part |-> "p",
+           a |-> 1,
+           t |-> "w",
+           sid |-> 0,
+           n |-> 3,
+           run |-> 1,
+           seq |-> 3 ] >>,
+  g1 |-> <<>> ]
+
+State 7: <Calm line 675, col 9 to line 675, col 45 of module CallStream>
+/\ runs = { [ a |-> 1,
+    t |-> 0,
+    cancelled |-> FALSE,
+    id |-> 1,
+    n |-> 1,
+    p |-> 0,
+    pc |-> 3,
+    c |-> 1 ] }
+/\ log = [ g0 |->
+      << [ part |-> "-",
+           a |-> 1,
+           t |-> "take",
+           sid |-> 1,
+           n |-> 1,
+           run |-> 1,
+           seq |-> 1 ],
+         [ part |-> "p",
+           a |-> 2,
+           t |-> "w",
+           sid |-> 1,
+           n |-> 2,
+           run |-> 0,
+           seq |-> 2 ],
+         [ part |-> "p",
+           a |-> 1,
+           t |-> "w",
+           sid |-> 0,
+           n |-> 3,
+           run |-> 1,
+           seq |-> 3 ],
+         [ part |-> "p",
+           a |-> 1,
+           t |-> "w",
+           sid |-> 0,
+           n |-> 4,
+           run |-> 1,
+           seq |-> 4 ] >>,
+  g1 |-> <<>> ]
+
+State 8: <Calm line 675, col 9 to line 675, col 45 of module CallStream>
+/\ runs = { [ a |-> 1,
+    t |-> 0,
+    cancelled |-> FALSE,
+    id |-> 1,
+    n |-> 1,
+    p |-> 0,
+    pc |-> 4,
+    c |-> 1 ] }
+
+State 9: <Calm line 675, col 9 to line 675, col 45 of module CallStream>
+/\ ci = [g0 |-> 1, g1 |-> 0]
+
+State 10: <Calm line 675, col 9 to line 675, col 45 of module CallStream>
+/\ ci = [g0 |-> 2, g1 |-> 0]
+
+State 11: <Calm line 675, col 9 to line 675, col 45 of module CallStream>
+/\ ci = [g0 |-> 3, g1 |-> 0]
+
+State 12: <Calm line 675, col 9 to line 675, col 45 of module CallStream>
+/\ ci = [g0 |-> 4, g1 |-> 0]
+
+State 13: <Calm line 675, col 9 to line 675, col 45 of module CallStream>
+/\ answeredBy = <<1, 0>>
+/\ status = <<"ok", "none">>
