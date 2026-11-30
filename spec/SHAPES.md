@@ -551,12 +551,12 @@ A **row number** is a row's place in a server's row store (`row-store.1`). It is
 
 JavaScript hands down the writes app code made, each with the ask it answers, at the end of each main-thread turn (10.7). A call's handler hands down the writes it has made so far each time it yields, at an `await` or at its end, so a handler may await its own write's commit. Rust judges each write at the log end like every write, stamps the slot's next sequence and the writer time (`writer-time.2`, `writer-time.3`), and adds the term, the base offset and the checksum *(reasoned from V5-42 and probe P4-perf)*. A plain write never comes this way, since it never went up.
 
-**In slice 1** a call brings up no row and holds none, and each write its handler makes is an ordinary write, judged with only the guard it carries (`writer-judging.9`). It is the form both answers to spec/NOTES E share, and it gives no write a guard its author did not write. **From slice 4** a write with a synchronous app rule goes up with its row, holds the row, and comes back here whole (`app-judging.1` to `app-judging.3`).
+**A call** brings up no row and holds none, and each write its handler makes is an ordinary write, judged with only the guard it carries (`writer-judging.9`). It is the method's whole form (V5-43 item 3), built in slice 1, and it gives no write a guard its author did not write. **From slice 4** a write with a synchronous app rule goes up with its row, holds the row, and comes back here whole (`app-judging.1` to `app-judging.4`). Only such a write holds a row: a method is an awaited handler and holds nothing.
 
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
 | 1 | group | 18 | Which group's log takes it | P |
-| 2 | link and ask number | `u32`, `varint` | The ask this answers. From slice 4, a held row's hold ends once this write is judged (`app-judging.2`) | N |
+| 2 | link and ask number | `u32`, `varint` | The ask this answers. From slice 4, a held row's hold ends once this write is judged (`app-judging.4`) | N |
 | 3 | outcome | `u8` | 0: the handler goes on; changes follow. 1: the handler or the rule ended; changes and the return value follow. 2: the app code refused; a refusal code and its reason follow | N |
 | 4 | refusal code | `u8`, with outcome 2 | The code (11.7) the app code gave, such as `threw`, `rule` or `invalid`. With `threw`, the changes a handler made before it threw still follow, and those it handed down before stay (`methods.10`); with any other code, no changes follow. The kernel answers a refusal once the log end it was judged on has committed (`writer-judging.2`) | N |
 | 5 | reason or result | a value (section 4) | With a refusal, the author's own words (7.5's `ANSWER` field 9); with outcome 1, a call's return value. The kernel sends the answer once every write the call made has committed (`writer-judging.10`; field 10) | N |
@@ -569,7 +569,7 @@ Each item is a `u8` kind, a `u32` length and a body.
 | Kind | Body | State |
 |---|---|---|
 | 1 committed batches | group, then batches as 5.3, in offset order. On a server they come up only for a reader of the log in this process (`changes()`): the fold is the kernel's | S (committed batches in offset order), P (only for a log reader, V5-42) |
-| 2 an ask to run | link, then an `ASK` body (7.5). In slice 1, a call, with no row. From slice 4, a write with a synchronous app rule, sent once the writes ahead of it on its row have committed, then the row as it came up: its row number `varint`, its version (3.1) and its bytes (section 4), or "no row" (`app-judging.1`) | P (the ask), N (the row, slice 4) |
+| 2 an ask to run | link, then an `ASK` body (7.5). A call, with no row (V5-43 item 3). From slice 4, a write with a synchronous app rule, sent once the writes ahead of it on its row have committed, then the row as it came up: its row number `varint`, its version (3.1) and its bytes (section 4), or "no row" (`app-judging.1`) | P (the ask), N (the row, slice 4) |
 | 3 leadership | group, gained or lost, term. On a loss, waiting answers become `unknown` | S (the event, LAYERS 2.4), P |
 | 4 a picture installed | group. The kernel has replaced that group's rows in its row store from a snapshot (section 9); `data` drops what it was told of them | S (the event), N (the rows stay in Rust, V5-42), slice 2 |
 | 5 a served-view `SUB` to allow | link, then a `SUB` body | slice 5 |
