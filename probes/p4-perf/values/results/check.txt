@@ -1,0 +1,14 @@
+ok values check: K1U1 round trip of every value kind
+ok values check: K1U1 Rust's equals agrees with a deep compare on 4000 pairs (2028 equal)
+ok values check: K1U1 the same row on server and client after {"whole":677,"set":922,"add":887,"nested":778,"remove":755,"undef":773,"rustWrote":4054,"rustNothing":737,"rebuilt":0,"tooBig":9}
+ok values check: K2U1 round trip of every value kind
+ok values check: K2U1 Rust's equals agrees with a deep compare on 4000 pairs (2025 equal)
+ok values check: K2U1 the same row on server and client after {"whole":716,"set":860,"add":930,"nested":791,"remove":769,"undef":727,"rustWrote":4053,"rustNothing":737,"rebuilt":714,"tooBig":10}
+ok values check: K1U2 round trip of every value kind
+ok values check: K1U2 Rust's equals agrees with a deep compare on 4000 pairs (2026 equal)
+ok values check: K1U2 the same row on server and client after {"whole":689,"set":864,"add":944,"nested":739,"remove":802,"undef":755,"rustWrote":4105,"rustNothing":688,"rebuilt":0,"tooBig":7}
+planted k2append: FAILED values check: K2U1 the same row on server and client after {"whole":2,"set":7,"add":9,"nested":5,"remove":3,"undef":6,"rustWrote":26,"rustNothing":6,"rebuilt":0,"tooBig":0}: row 10 after round 0: server ["name","é"] client ["é","name"]; row 78 after round 0: server ["10","a","b","m"] client ["10","a","m","b"]
+planted nolaw: FAILED values check: K1U1 the same row on server and client after {"whole":8,"set":9,"add":9,"nested":10,"remove":17,"undef":11,"rustWrote":60,"rustNothing":4,"rebuilt":0,"tooBig":0}: row 140 after round 0: server ["7","m"] client ["m"]; row 174 after round 0: server ["name"] client []
+planted nolaw: FAILED values check: K2U1 the same row on server and client after {"whole":2,"set":7,"add":9,"nested":5,"remove":3,"undef":6,"rustWrote":32,"rustNothing":0,"rebuilt":7,"tooBig":0}: row 134 after round 0: server ["2","addr","z"] client ["addr","z"]; row 137 after round 0: server ["tags","x1","z"] client ["tags","x1"]
+planted k2flat: FAILED values check: K2U1 round trip of every value kind: [object Object] {"b":2,"a":1,"c":{"z":1,"y":[1,{"q":2,"p (legal false); [object Object] {"n":{"k":2}} (legal false)
+planted k2flat: FAILED values check: K2U1 the same row on server and client after {"whole":35,"set":50,"add":52,"nested":37,"remove":41,"undef":41,"rustWrote":203,"rustNothing":48,"rebuilt":30,"tooBig":0}: Rust refused op 1 on row 100 at ; Rust refused op 1 on row 30 at 
