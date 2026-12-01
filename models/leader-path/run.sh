@@ -1,0 +1,80 @@
+#!/bin/sh
+# Runs the leader-path model (README.md, "How to run it"). For each stream
+# option: the scripted scenarios, 1,000 seeds of each of the 8
+# configurations, the coverage minima, the planted mistakes that apply and
+# the call-behind path. Then the pick's deep sweep: seeds 1,001 to 11,000 of
+# tail and of links. Writes results/ (runs.txt, plants.txt, cover.txt,
+# path.txt) and ends "ok leader-path".
+#   OPTIONS  the stream options, the pick first, then the runner-up and the
+#            control ka-c0. Required: there is no default.
+#   PATHS    more options to run the call-behind path for. Default none.
+#   DEEP     1 runs the pick's deep sweep. Default 1.
+#   JOBS     sweep processes at once, each a shard of the seeds. Default 4.
+#   HEAL     the end-of-seed heal of the sweeps and the plants: at most this
+#            many calm ticks. Default the page's 200. Any other value is a
+#            recorded dial, written to results/heal-<HEAL>/, never results/.
+#            The scripted scenarios and the call-behind path keep their own.
+set -u
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/../.." && pwd)
+[ -n "${OPTIONS:-}" ] || { echo "FAILED leader-path: set OPTIONS, the pick first; there is no default"; exit 1; }
+PATHS=${PATHS:-}
+DEEP=${DEEP:-1}
+JOBS=${JOBS:-4}
+HEAL=${HEAL:-200}
+case "$HEAL" in ''|*[!0-9]*|0) echo "FAILED leader-path: HEAL is a number of calm ticks above 0"; exit 1 ;; esac
+cargo build -q --release -p sim-run --manifest-path "$ROOT/Cargo.toml" || exit 1
+BIN="${CARGO_TARGET_DIR:-$ROOT/target}/release/sim-run"
+R="$HERE/results"
+[ "$HEAL" = 200 ] || R="$HERE/results/heal-$HEAL"
+W=$(mktemp -d)
+mkdir -p "$R"
+: > "$R/runs.txt"
+: > "$R/plants.txt"
+: > "$R/cover.txt"
+: > "$R/path.txt"
+bad=0
+
+# sweep <option> <label> <args...>: JOBS shards at once, into $W/<label>-<i>.txt.
+sweep() {
+  o=$1
+  label=$2
+  shift 2
+  i=0
+  while [ "$i" -lt "$JOBS" ]; do
+    "$BIN" lead-sweep --option "$o" --shard "$i/$JOBS" --heal "$HEAL" "$@" > "$W/$label-$i.txt" &
+    i=$((i + 1))
+  done
+  wait
+}
+
+for o in $OPTIONS; do
+  ctl=""
+  [ "$o" = ka-c0 ] && ctl="--control"
+  "$BIN" lead-scripts --option "$o" > "$W/scripts-$o.txt" || bad=1
+  grep -h '^FAIL' "$W/scripts-$o.txt" >> "$R/runs.txt"
+  tail -n 1 "$W/scripts-$o.txt" >> "$R/runs.txt"
+  sweep "$o" "sweep-$o" $ctl
+  grep -h '^FAIL lead sweep .* seed ' "$W"/sweep-"$o"-*.txt >> "$R/runs.txt"
+  "$BIN" lead-cover --option "$o" $ctl "$W"/sweep-"$o"-*.txt > "$W/cover-$o.txt" || bad=1
+  grep -h '^sweep \|^order \|^ok lead sweep\|^FAIL lead sweep' "$W/cover-$o.txt" >> "$R/runs.txt"
+  grep -hv '^sweep \|^order \|^ok lead sweep\|^FAIL lead sweep' "$W/cover-$o.txt" >> "$R/cover.txt"
+  "$BIN" lead-plants --option "$o" --heal "$HEAL" >> "$R/plants.txt" || bad=1
+  "$BIN" lead-path --option "$o" >> "$R/path.txt" || bad=1
+done
+for o in $PATHS; do
+  "$BIN" lead-path --option "$o" >> "$R/path.txt" || bad=1
+done
+if [ "$DEEP" = 1 ]; then
+  pick=${OPTIONS%% *}
+  ctl=""
+  [ "$pick" = ka-c0 ] && ctl="--control"
+  sweep "$pick" deep --configs tail,links --from 1001 --count 10000 $ctl
+  grep -h '^FAIL lead sweep .* seed ' "$W"/deep-*.txt | sed 's/^/deep: /' >> "$R/runs.txt"
+  "$BIN" lead-cover --option "$pick" $ctl --sweep-only --configs tail,links --count 10000 "$W"/deep-*.txt > "$W/deep.txt" || bad=1
+  sed 's/^/deep: /' "$W/deep.txt" >> "$R/runs.txt"
+fi
+rm -rf "$W"
+grep -h '^ok lead\|^FAIL\|^FAILED\|^deep: ok\|^deep: FAIL' "$R/runs.txt" "$R/plants.txt" "$R/cover.txt" "$R/path.txt"
+[ "$bad" = 0 ] || { echo "FAILED leader-path"; exit 1; }
+echo "ok leader-path"

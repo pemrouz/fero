@@ -1,0 +1,104 @@
+caught M1 writer-judging.1 caught by judge at seed 1 of base; scenario lag-two-writes: caught by judge
+caught M1o fold-all.2 caught by judge at seed 1 of base; scenario new-key-tail: caught by judge
+caught M1p judged-writes.4 caught by judge at seed 1 of base; scenario remove-tail: caught by judge
+caught M1s slot-sequence.1 caught by judge at seed 1 of base
+caught M1m stream-numbers.4 caught by judge at seed 1 of links
+caught M2 writer-judging.5 caught by gain at seed 1 of tail; scenario gain-fold: caught by gain
+caught M2c writer-judging.5 caught by gain at seed 1 of tail; scenario gain-fold: caught by gain
+caught M2t writer-judging.5 caught by gain at seed 1 of tail; scenario gain-fold: caught by gain
+caught M2r writer-judging.5 caught by gain at seed 1 of cut; scenario cut-and-replace: caught by gain
+caught M3 row-store.9 caught by rows at seed 1 of cut; scenario cut-and-replace: caught by rows
+caught M4 row-store.7 caught by rows at seed 1 of free; scenario remove-add-write: caught by rows
+caught M5 writer-judging.9 caught by judge at seed 1 of calls; scenario sell-race: caught by judge
+caught M6 row-store.3 caught by reads at seed 1 of listen; scenario read-between: caught by reads
+caught M7 row-store.4 caught by mirror at seed 1 of listen; scenario listen-window: caught by mirror
+caught X1 row-store.1 caught by judge at seed 1 of base; scenario new-key-tail: caught by judge
+caught X2 row-store.1 caught by rows at seed 1 of base; scenario new-key-tail: caught by rows
+caught X3 writer-judging.5 caught by gain at seed 5 of cut; scenario cut-and-replace: caught by gain
+caught X4 new:hand.late caught by judge at seed 3 of calls; scenario late-hand-in: caught by judge
+caught X5 writer-judging.2 caught by answers at seed 1 of base; scenario answer-timing: caught by answers
+caught X6 writer-judging.3 caught by answers at seed 1 of tail; scenario answer-timing: caught by answers
+caught X7 fold-all.1 caught by rows at seed 1 of base; scenario field-97: caught by rows
+caught G1 writer-judging.1 caught by judge at seed 1 of base; scenario remove-tail: caught by judge
+caught G2 judged-writes.4 caught by judge at seed 1 of base; scenario remove-tail: caught by judge
+caught G3 judged-writes.3 caught by judge at seed 1 of base; scenario remove-tail: caught by judge
+caught D1 new:proposal.drop; scenario transfer-drop: caught by gain
+caught s01 new:number.rechain caught by finish at seed 1 of links; scenario call-unknown: caught by finish
+caught s02 new:number.rechain caught by streams at seed 1 of links; scenario call-unknown: caught by streams
+caught s03 new:call.take caught by judge at seed 1 of tail; scenario late-hand-in: caught by judge
+caught s04 new:hand.stream caught by judge at seed 1 of calls
+caught s08 new:client.wait caught by order at seed 1 of calls; scenario call-behind: caught by order
+caught s09 new:run.stream caught by finish at seed 1 of calls; scenario chain: caught by finish; scenario nest-pipe: caught by finish; scenario nest-cross: caught by finish
+caught s10 stream-numbers.8 caught by answers at seed 1 of tail; scenario call-unknown: caught by answers
+caught s13 new:run.stream caught by finish at seed 1 of calls; scenario nested: caught by finish
+caught s14 new:hand.stream caught by judge at seed 1 of tail; scenario leader-stream: caught by judge
+caught s15 writer-judging.10 caught by answers at seed 1 of calls
+ok lead plants ka-c1: 35 of 35 planted mistakes seen
+caught M1 writer-judging.1 caught by judge at seed 1 of base; scenario lag-two-writes: caught by judge
+caught M1o fold-all.2 caught by judge at seed 1 of base; scenario new-key-tail: caught by judge
+caught M1p judged-writes.4 caught by judge at seed 1 of base; scenario remove-tail: caught by judge
+caught M1s slot-sequence.1 caught by judge at seed 1 of base
+caught M1m stream-numbers.4 caught by judge at seed 1 of links
+caught M2 writer-judging.5 caught by gain at seed 1 of tail; scenario gain-fold: caught by gain
+caught M2c writer-judging.5 caught by gain at seed 1 of tail; scenario gain-fold: caught by gain
+caught M2t writer-judging.5 caught by gain at seed 1 of tail; scenario gain-fold: caught by gain
+caught M2r writer-judging.5 caught by gain at seed 1 of cut; scenario cut-and-replace: caught by gain
+caught M3 row-store.9 caught by rows at seed 1 of cut; scenario cut-and-replace: caught by rows
+caught M4 row-store.7 caught by rows at seed 1 of free; scenario remove-add-write: caught by rows
+caught M5 writer-judging.9 caught by judge at seed 1 of calls; scenario sell-race: caught by judge
+caught M6 row-store.3 caught by reads at seed 1 of listen; scenario read-between: caught by reads
+caught M7 row-store.4 caught by mirror at seed 1 of listen; scenario listen-window: caught by mirror
+caught X1 row-store.1 caught by judge at seed 1 of base; scenario new-key-tail: caught by judge
+caught X2 row-store.1 caught by rows at seed 1 of base; scenario new-key-tail: caught by rows
+caught X3 writer-judging.5 caught by gain at seed 1 of cut; scenario cut-and-replace: caught by gain
+caught X4 new:hand.late caught by judge at seed 1 of calls; scenario late-hand-in: caught by judge
+caught X5 writer-judging.2 caught by answers at seed 1 of base; scenario answer-timing: caught by answers
+caught X6 writer-judging.3 caught by answers at seed 1 of tail; scenario answer-timing: caught by answers
+caught X7 fold-all.1 caught by rows at seed 1 of base; scenario field-97: caught by rows
+caught G1 writer-judging.1 caught by judge at seed 1 of base; scenario remove-tail: caught by judge
+caught G2 judged-writes.4 caught by judge at seed 1 of base; scenario remove-tail: caught by judge
+caught G3 judged-writes.3 caught by judge at seed 1 of base; scenario remove-tail: caught by judge
+caught D1 new:proposal.drop; scenario transfer-drop: caught by gain
+caught s01 new:number.rechain caught by finish at seed 1 of links; scenario call-unknown: caught by finish
+caught s02 new:number.rechain caught by streams at seed 1 of links; scenario call-unknown: caught by streams
+caught s03 new:call.take caught by judge at seed 1 of tail; scenario late-hand-in: caught by judge
+caught s04 new:hand.stream caught by judge at seed 1 of calls
+caught s10 stream-numbers.8 caught by answers at seed 1 of tail; scenario call-unknown: caught by answers
+caught s13 new:run.stream caught by finish at seed 2 of calls; scenario nested: caught by finish
+caught s14 new:hand.stream caught by judge at seed 1 of tail; scenario leader-stream: caught by judge
+caught s15 writer-judging.10 caught by answers at seed 1 of calls
+caught s17 route-forward.1 caught by calls at seed 37 of tail
+ok lead plants kbg-c0: 34 of 34 planted mistakes seen
+caught M1 writer-judging.1 caught by judge at seed 1 of base; scenario lag-two-writes: caught by judge
+caught M1o fold-all.2 caught by judge at seed 1 of base; scenario new-key-tail: caught by judge
+caught M1p judged-writes.4 caught by judge at seed 1 of base; scenario remove-tail: caught by judge
+caught M1s slot-sequence.1 caught by judge at seed 1 of base
+caught M1m stream-numbers.4 caught by judge at seed 1 of links
+caught M2 writer-judging.5 caught by gain at seed 1 of tail; scenario gain-fold: caught by gain
+caught M2c writer-judging.5 caught by gain at seed 1 of tail; scenario gain-fold: caught by gain
+caught M2t writer-judging.5 caught by gain at seed 1 of tail; scenario gain-fold: caught by gain
+caught M2r writer-judging.5 caught by gain at seed 1 of cut; scenario cut-and-replace: caught by gain
+caught M3 row-store.9 caught by rows at seed 1 of cut; scenario cut-and-replace: caught by rows
+caught M4 row-store.7 caught by rows at seed 1 of free; scenario remove-add-write: caught by rows
+caught M5 writer-judging.9 caught by judge at seed 1 of calls; scenario sell-race: caught by judge
+caught M6 row-store.3 caught by reads at seed 1 of listen; scenario read-between: caught by reads
+caught M7 row-store.4 caught by mirror at seed 1 of listen; scenario listen-window: caught by mirror
+caught X1 row-store.1 caught by judge at seed 1 of base; scenario new-key-tail: caught by judge
+caught X2 row-store.1 caught by rows at seed 1 of base; scenario new-key-tail: caught by rows
+caught X3 writer-judging.5 caught by gain at seed 3 of cut; scenario cut-and-replace: caught by gain
+caught X4 new:hand.late caught by judge at seed 1 of calls; scenario late-hand-in: caught by judge
+caught X5 writer-judging.2 caught by answers at seed 1 of base; scenario answer-timing: caught by answers
+caught X6 writer-judging.3 caught by answers at seed 1 of tail; scenario answer-timing: caught by answers
+caught X7 fold-all.1 caught by rows at seed 1 of base; scenario field-97: caught by rows
+caught G1 writer-judging.1 caught by judge at seed 1 of base; scenario remove-tail: caught by judge
+caught G2 judged-writes.4 caught by judge at seed 1 of base; scenario remove-tail: caught by judge
+caught G3 judged-writes.3 caught by judge at seed 1 of base; scenario remove-tail: caught by judge
+caught D1 new:proposal.drop; scenario transfer-drop: caught by gain
+caught s01 new:number.rechain caught by finish at seed 1 of links; scenario call-unknown: caught by finish
+caught s02 new:number.rechain caught by streams at seed 1 of links; scenario call-unknown: caught by streams
+caught s03 new:call.take caught by judge at seed 1 of tail; scenario late-hand-in: caught by judge
+caught s04 new:hand.stream caught by judge at seed 1 of calls
+caught s10 stream-numbers.8 caught by answers at seed 1 of tail; scenario call-unknown: caught by answers
+caught s14 new:hand.stream caught by judge at seed 1 of tail; scenario leader-stream: caught by judge
+caught s15 writer-judging.10 caught by answers at seed 1 of calls
+ok lead plants ka-c0: 32 of 32 planted mistakes seen

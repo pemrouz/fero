@@ -1,0 +1,2 @@
+path kbg-c0 write-p copies 4 commits 3 ticks 13; write-q copies 4 commits 3 ticks 13; cost 10
+ok lead path

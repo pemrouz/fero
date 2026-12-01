@@ -1,0 +1,18 @@
+ok lead scripts kbg-c0: 50 of 50
+sweep base kbg-c0: 1000 seeds, 0 red, digest 8aab4cb9d1a2a287, longest heal 167 of 400, over 200: 0
+order base kbg-c0: broken after a definite answer 0, after another answer 0, pairs checked 25878177; earliest break after a definite answer: none; after another: none
+sweep calls kbg-c0: 1000 seeds, 0 red, digest 58013e9d3106b7bd, longest heal 388 of 400, over 200: 169
+order calls kbg-c0: broken after a definite answer 0, after another answer 0, pairs checked 20742646; earliest break after a definite answer: none; after another: none
+sweep cut kbg-c0: 1000 seeds, 0 red, digest 48224eaea7ad34f6, longest heal 166 of 400, over 200: 0
+order cut kbg-c0: broken after a definite answer 0, after another answer 0, pairs checked 25335889; earliest break after a definite answer: none; after another: none
+sweep free kbg-c0: 1000 seeds, 0 red, digest cc257837c74f6d64, longest heal 162 of 400, over 200: 0
+order free kbg-c0: broken after a definite answer 0, after another answer 0, pairs checked 25288887; earliest break after a definite answer: none; after another: none
+sweep lag kbg-c0: 1000 seeds, 0 red, digest 18496aa38df01a2f, longest heal 190 of 400, over 200: 0
+order lag kbg-c0: broken after a definite answer 0, after another answer 0, pairs checked 25699754; earliest break after a definite answer: none; after another: none
+sweep links kbg-c0: 1000 seeds, 0 red, digest 44fb7b1975574a0d, longest heal 60 of 400, over 200: 0
+order links kbg-c0: broken after a definite answer 0, after another answer 0, pairs checked 25024723; earliest break after a definite answer: none; after another: none
+sweep listen kbg-c0: 1000 seeds, 0 red, digest f7a3451ddd003c74, longest heal 177 of 400, over 200: 0
+order listen kbg-c0: broken after a definite answer 0, after another answer 0, pairs checked 25872203; earliest break after a definite answer: none; after another: none
+sweep tail kbg-c0: 1000 seeds, 0 red, digest b78794ec248a546c, longest heal 148 of 400, over 200: 0
+order tail kbg-c0: broken after a definite answer 0, after another answer 0, pairs checked 25085150; earliest break after a definite answer: none; after another: none
+ok lead sweep kbg-c0: 8000 seeds, 0 red, heal 400
