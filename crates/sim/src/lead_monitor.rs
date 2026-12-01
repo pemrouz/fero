@@ -229,8 +229,8 @@ pub type Pos = (u64, u32);
 pub struct Order {
     pub under_test: bool,
     /// Each ask's committed changes in its own partition, by (session,
-    /// link ask).
-    changes: BTreeMap<(u64, u64), Vec<Pos>>,
+    /// link ask), each with the tick the plain fold applied it.
+    changes: BTreeMap<(u64, u64), Vec<(Pos, u32)>>,
     /// The pairs found broken after a definite answer, so that a pair
     /// checked twice counts once.
     broken: BTreeSet<((u64, u64), (u64, u64))>,
@@ -240,6 +240,11 @@ pub struct Order {
     pub after_unknown: u64,
     /// Pairs checked after a definite answer, at the end of the seed.
     pub seen: u64,
+    /// The earliest tick at which a counted break could be seen: the tick
+    /// the first ask's last change was applied, for a break after a
+    /// definite answer and after any other. A seed's shortest break.
+    pub first_definite: Option<u32>,
+    pub first_unknown: Option<u32>,
 }
 
 impl Order {
@@ -251,14 +256,21 @@ impl Order {
 
     /// A change of ask `id` in its own partition committed at `pos`.
     pub fn change(&mut self, id: (u64, u64), pos: Pos) {
-        self.changes.entry(id).or_default().push(pos);
+        self.change_at(id, pos, 0);
     }
 
-    /// Whether ask `a2` has a committed change before one of `a1`'s.
-    fn broke(&self, a1: (u64, u64), a2: (u64, u64)) -> bool {
-        let (Some(c1), Some(c2)) = (self.changes.get(&a1), self.changes.get(&a2)) else { return false };
-        let last1 = c1.iter().max().expect("a change");
-        c2.iter().any(|p| p < last1)
+    /// The same, applied by the plain fold at tick `tick`.
+    pub fn change_at(&mut self, id: (u64, u64), pos: Pos, tick: u32) {
+        self.changes.entry(id).or_default().push((pos, tick));
+    }
+
+    /// Whether ask `a2` has a committed change before one of `a1`'s: if so,
+    /// the tick at which `a1`'s last change was applied, when the break
+    /// could first be seen.
+    fn broke(&self, a1: (u64, u64), a2: (u64, u64)) -> Option<u32> {
+        let (Some(c1), Some(c2)) = (self.changes.get(&a1), self.changes.get(&a2)) else { return None };
+        let (last1, tick) = c1.iter().max_by_key(|(p, _)| *p).copied().expect("a change");
+        c2.iter().any(|(p, _)| *p < last1).then_some(tick)
     }
 
     /// `a1` took a definite answer: each later ask of its writer to its
@@ -283,8 +295,10 @@ impl Order {
     }
 
     fn check(&mut self, a1: (u64, u64), a2: (u64, u64), what: &str) {
-        if self.broke(a1, a2) && self.broken.insert((a1, a2)) {
+        let Some(tick) = self.broke(a1, a2) else { return };
+        if self.broken.insert((a1, a2)) {
             self.after_definite += 1;
+            self.first_definite = Some(self.first_definite.map_or(tick, |t| t.min(tick)));
             assert!(
                 !self.under_test,
                 "monitor: order: {what}: ask {a2:?} (session, link ask), made after {a1:?}, has a change committed before one of {a1:?}'s, which took a definite answer"
@@ -302,8 +316,9 @@ impl Order {
     /// the pairs it breaks are counted.
     pub fn other(&mut self, a1: (u64, u64), later: &[(u64, u64)]) {
         for a2 in later {
-            if self.broke(a1, *a2) {
+            if let Some(tick) = self.broke(a1, *a2) {
                 self.after_unknown += 1;
+                self.first_unknown = Some(self.first_unknown.map_or(tick, |t| t.min(tick)));
             }
         }
     }
@@ -435,10 +450,11 @@ impl Watch {
 
     /// `answers`, its own clauses, without the plain model: what may leave
     /// at once at a judgement. A judgement that put a record in the open
-    /// batch answers nothing yet; a refusal outside the log, or a
-    /// `skipped`, goes at once only if the log end it was judged on has
-    /// committed (`settled`); `gap` and `busy` go at once. (A repeat's kept
-    /// answer rests on its entry; the plain model's answers check that.)
+    /// batch answers nothing yet; a refusal outside the log goes at once
+    /// only if the log end it was judged on has committed (`settled`); `gap`
+    /// and `busy` go at once. A repeat's answer rests on its kept record's
+    /// entry (a call's take or end record keeps `skipped`), or on the judged
+    /// log end when nothing is kept: the plain model's answers check both.
     pub fn at_once(&mut self, server: u32, group: u32, j: Judged, got: &[AnswerOut], settled: bool) {
         for a in got {
             let x = &a.answer;
@@ -447,16 +463,20 @@ impl Watch {
             }
             let early = if j.logged() {
                 true
-            } else if j.verdict == Verdict::Repeat && !x.skipped {
+            } else if j.verdict == Verdict::Repeat {
                 false
             } else {
                 !settled
             };
             assert!(
                 !early,
-                "monitor: answers: server {server} group {group}: {:?} answered at once with code {} before what it rests on committed",
+                "monitor: answers: server {server} group {group}: {:?} answered at once with code {} (skipped {}) before what it rests on committed; session {:#x} link ask {} copy {}",
                 j.verdict,
-                x.code
+                x.code,
+                x.skipped,
+                x.session,
+                x.link_ask,
+                x.copy
             );
         }
     }

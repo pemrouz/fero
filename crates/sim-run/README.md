@@ -6,19 +6,21 @@ kernel rules.
     cargo run -q --release -p sim-run -- seeds <start> <count>          # one line per seed: seed, events, trace hash
     cargo run -q --release -p sim-run -- fresh <start> <count>          # the same for the fresh-world scenario
     cargo run -q --release -p sim-run -- time  <start> <count> <reps>   # times the seeds, one line per repeat
-    cargo run -q --release -p sim-run -- lead <config> <start> <count> --option <O> [--plant <P>]
-    cargo run -q --release -p sim-run -- lead-plants --option <O> [--max N] [--only id,...]
+    cargo run -q --release -p sim-run -- lead <config> <start> <count> --option <O> [--plant <P>] [--heal N]
+    cargo run -q --release -p sim-run -- lead-plants --option <O> [--max N] [--only id,...] [--heal N]
     cargo run -q --release -p sim-run -- lead-scripts --option <O>
     cargo run -q --release -p sim-run -- lead-path --option <O>
+    cargo run -q --release -p sim-run -- lead-sweep --option <O> [--shard i/n] [--from S] [--count N] [--configs a,b] [--control] [--heal N]
+    cargo run -q --release -p sim-run -- lead-cover --option <O> [--control] [--sweep-only] [--configs a,b] [--count N] <files...>
 
 `lead` runs the leader-path model ([models/leader-path](../../models/leader-path/README.md)): one
 line per seed (seed, events, trace hash), then `ok lead <config> <O>: <count> seeds`. A seed whose
 monitor fires stops the run with `FAIL lead <config> <O> seed <s>: <the monitor's message>` and exit
 code 1; replay it by its seed. `--option` names one stream option of
 [models/call-stream](../../models/call-stream/README.md), such as `ka-c0`; there is no default.
-The options built are K-a with C0 (`ka-c0`, the control) and with C1 (`ka-c1`), and K-a-gap with
-C0 (`kag-c0`); the others are refused. `lead-path` also takes K-b-gap with C0 (`kbg-c0`), built for
-that path alone. `--plant` switches on one planted mistake by the page's id, such as `M1o`. On its error
+The options built are K-a with C0 (`ka-c0`, the control) and with C1 (`ka-c1`), K-a-gap with C0
+(`kag-c0`) and K-b-gap with C0 (`kbg-c0`); the others are refused. `--plant` switches on one
+planted mistake by the page's id, such as `M1o`. On its error
 stream it prints the run's counts, what the paths counted, how many times each monitor compared,
 and what the `order` monitor counted: pairs whose order broke after a definite answer, after any
 other answer, and pairs checked after a definite answer. Then the calls with a row that took their
@@ -27,9 +29,19 @@ the calls whose `ok` a relay passed back. Each pair is checked again at the end 
 the seed, once every copy has applied every entry, since an answer may leave before any copy has
 applied what it rests on. All eight configurations of the page are built.
 
+`--heal N` sets the end-of-seed heal of `lead`, `lead-sweep` and `lead-plants`: after the
+configuration's ticks every link heals and every server restarts, and the seed has at most N calm
+ticks to settle, or `finish` fires. The default is the page's 200. Any other value is a dial for a
+recorded run, never a new default: the lines then name it (`ok lead <config> <O>: <count> seeds,
+heal N`, and the same `, heal N` on the last lines of `lead-cover` and `lead-plants`). The scripted
+scenarios and the `call-behind` path keep their own dials. A seed that settles within 200 calm
+ticks gives the same bytes under any longer heal.
+
 `lead-plants` runs each built planted mistake that applies to the option on its configuration
-from seed 1 until a monitor
-fires (at most `--max` seeds, 200 by default), then each scripted scenario that names it. A line
+from seed 1 until a seed is red with the plant and green without it (at most `--max` seeds, 200 by
+default), then each scripted scenario that names it. A seed red both with the plant and without it
+is skipped and the next seed tried; it is no catch and does not count toward `--max` (decision
+E13). The line names the seeds skipped, `(skipped, red without the plant: seed <s>, ...)`. A line
 `caught <id> <rule> caught by <monitor> at seed <s> of <config>; scenario <name>: caught by
 <monitor>` each, then `ok lead plants <O>: N of N planted mistakes seen`. A plant not caught, or
 first caught by a monitor outside its row on the page, is a `FAIL plant` line.
@@ -42,7 +54,43 @@ ends `ok lead scripts <O>: N of N`.
 write-p copies <c> commits <m> ticks <t>; write-q copies <c> commits <m> ticks <t>; cost <n>`, then
 `ok lead path`. models/call-stream's second tie-break reads the cost.
 
+`lead-sweep` runs the seeds of each configuration (by default seeds 1 to 1,000 of all eight). With
+`--shard i/n` it runs only the seeds whose distance from the first is `i` modulo `n`, so `n`
+processes run disjoint seeds. One line per seed (configuration, seed, events, trace hash, the calm
+ticks its heal took). A red
+seed prints `FAIL lead sweep <O> <config> seed <s>: <message>` and stops that configuration; the
+others still run. After each configuration it prints the lines `lead-cover` sums: `cover` (one
+counter of the page's coverage minima), `seen` (what each monitor compared), `order` (breaks after
+a definite answer and after another answer, pairs checked, and the earliest break as
+`seed@tick`), `heal` (the longest heal, the heal dial, and the seeds whose heal took more than the
+page's 200 calm ticks), `calls` (decision E9's counts) and `digest` (a sum over the seeds, the same
+whatever the sharding). It ends `ok lead sweep <O>: <seeds> seeds, 0 red`. `--control` goes with
+`ka-c0` alone.
+
+`lead-cover` sums the shard files: one `sweep` line a configuration (seeds, red seeds, the digest,
+`longest heal <t> of <dial>, over 200: <seeds>`) and one `order` line (the earliest
+break is the seed and tick at which a break could first be seen), then a check that the seeds add
+up: each configuration asked for (`--configs`, by default the page's eight) is there with all its
+`--count` seeds (by default 1,000) unless a red seed stopped it, and no other is there, so a shard
+that died part way or a configuration left out fails the sweep (`FAIL lead sweep <O>: lag was not
+run`). Then the merged `ok lead sweep` line,
+then each minimum of the page in its configuration (`met` or `MISSED`; the rows "under test" are
+skipped for the control, and the control's own `order` count after a definite answer in `calls`
+must be above 0), a check that every monitor compared something in every configuration its row
+names (`mirror` only in `listen`), and `ok lead cover <O>: N of N minima met`. Counters of asks
+count asks made, not copies sent. The minimum on `transfer-drop` runs that scenario.
+`--sweep-only` prints the sums alone (the deep sweep). It reads only lines that name one of the
+page's eight configurations in their place, so no `FAIL` line, such as a shard's last line `FAIL
+lead sweep <O>: <seeds> seeds, <red> red`, is ever read as a configuration.
+
+[models/leader-path/run.sh](../../models/leader-path/run.sh) runs all of it and ends `ok leader-path`.
+`HEAL=N` runs its sweeps and plants at that heal and writes the run to `results/heal-N/`, never to
+`results/`.
+
 The lines of `seeds` are what probe P2's byte check compares with the WASM
 build's: [probes/p2](../../probes/p2/README.md).
 
 It is a crate of its own so that the `sim` library stays free of `std`.
+
+`cargo test --release -p sim-run` runs its own tests: how `lead-cover` reads a shard file and
+checks that its seeds add up, and decision E13's rule for a plant's catch.

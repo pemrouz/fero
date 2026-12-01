@@ -659,6 +659,12 @@ fn late_hand_in(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, Strin
     r.until(20, "the late hand-in dropped", |w| w.tally().hands_dropped >= 1)?;
     let (code, _) = r.done(0, c, 60)?;
     r.expect(code == crate::lead::UNKNOWN, "the call is told unknown")?;
+    // The writer's next call runs to its end at the leader: under K-b its
+    // number counts only there, in its end record (s03's K-b form).
+    let two = Call { method: Method::Two, path: Some(p.clone()), other: Some(key(0, "c")), pick: 1 };
+    let c2 = r.call(0, l, two);
+    let (code, _) = r.done(0, c2, 80)?;
+    r.expect(code == 0, "the next call answers ok")?;
     r.finish()?;
     Ok(ScenarioReport { name: r.name, what: format!("{} late hand-ins dropped", r.w().tally().hands_dropped) })
 }
@@ -1159,7 +1165,8 @@ mod tests {
         use alloc::string::ToString;
         let mut runs = 0;
         let kag = StreamOption::parse("kag-c0").expect("a candidate");
-        for opt in [StreamOption::CONTROL, c1(), kag] {
+        let kbg = StreamOption::parse("kbg-c0").expect("a candidate");
+        for opt in [StreamOption::CONTROL, c1(), kag, kbg] {
             for row in PLANTS.iter().filter(|r| Plant::BUILT.contains(&r.plant) && r.plant.applies(opt)) {
                 for name in row.scenarios {
                     let got =
@@ -1174,15 +1181,16 @@ mod tests {
         }
         assert_eq!(
             runs,
-            28 + 33 + 33,
-            "the built plants name 28 scenario runs for K-a with C0, 33 with C1, 33 for K-a-gap"
+            28 + 33 + 33 + 29,
+            "the built plants name 28 scenario runs for K-a with C0, 33 with C1, 33 for K-a-gap, 29 for K-b-gap"
         );
     }
 
     #[test]
     fn every_scenario_passes_with_no_plant() {
         let kag = StreamOption::parse("kag-c0").expect("a candidate");
-        for opt in [StreamOption::CONTROL, c1(), kag] {
+        let kbg = StreamOption::parse("kbg-c0").expect("a candidate");
+        for opt in [StreamOption::CONTROL, c1(), kag, kbg] {
             for name in SCENARIOS {
                 let r = scenario(name, Plant::None, opt);
                 assert!(r.is_ok(), "{name}: {r:?}");
@@ -1200,12 +1208,11 @@ mod tests {
 
     #[test]
     fn under_kbg_c0_the_call_counts_at_its_end_and_later_asks_wait_for_it() {
-        // K-b-gap with C0, built for `call-behind` alone: the take logs no
-        // record and moves no mark; the asks behind the call name its number
-        // as their number before and are refused `gap` until its end record
-        // is in the log end.
+        // K-b-gap with C0: the take logs no record and moves no mark; the
+        // asks behind the call name its number as their number before and
+        // are refused `gap` until its end record is in the log end.
         let kbg = StreamOption::parse("kbg-c0").expect("a candidate");
-        assert!(!kbg.built() && kbg.built_for_path());
+        assert!(kbg.built());
         let mut r = Run::new("kbg", Plant::None, kbg).expect("a run");
         let l = r.w().leader_of(0).expect("a leader");
         let p = key(0, "a");
@@ -1224,6 +1231,86 @@ mod tests {
         r.finish().expect("the run settles");
         // The order holds: the write's change comes after both of the call's.
         assert_eq!(r.w().order.after_definite, 0, "{:?}", r.w().order);
+    }
+
+    #[test]
+    fn under_kbg_c0_s04_takes_a_hand_in_under_its_calls_number() {
+        // Planted mistake s04's K-b form (models/call-stream's s04): the
+        // hand-in carries its call's stream and number and meets the take
+        // rule. Under K-b the call's number is not in the log until its end
+        // record, so the first hand-in is taken under it and moves the mark.
+        // The plain model puts it in the slot leader's stream, so `judge` or
+        // `append` sees it at once (here `append`: the record's stream; on
+        // seeded `calls`, `judge`). With only K-a's form (a repeat, dropped)
+        // s04 changed nothing under K-b, and no seed of `calls` caught it.
+        extern crate std;
+        use alloc::string::ToString;
+        let kbg = StreamOption::parse("kbg-c0").expect("a candidate");
+        let got = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| scenario("call-behind", Plant::S04, kbg)));
+        let Err(p) = got else { panic!("s04 changed nothing under kbg-c0") };
+        let msg = p.downcast_ref::<String>().cloned().unwrap_or_else(|| "?".to_string());
+        assert!(msg.starts_with("monitor: judge:") || msg.starts_with("monitor: append:"), "{msg}");
+    }
+
+    #[test]
+    fn a_copy_of_a_call_that_ended_is_a_repeat_answered_from_its_kept_record() {
+        // The schedule planted mistake s17 made on `links` (seed 4), by hand:
+        // a copy of a call that ran to its end comes to the leader again
+        // (there, a relay had answered `retry`), judged in a step whose batch
+        // already holds a record. The call's end record has committed, so its
+        // kept answer (`skipped`) goes at once: the `answers` monitor once
+        // read every `skipped` as resting on the judged log end.
+        let kbg = StreamOption::parse("kbg-c0").expect("a candidate");
+        let mut r = Run::new("late-copy", Plant::None, kbg).expect("a run");
+        let l = r.w().leader_of(0).expect("a leader");
+        let (p, q) = (key(0, "a"), key(0, "b"));
+        let empty = Call { method: Method::Empty, path: Some(p.clone()), other: None, pick: 0 };
+        let c = r.call(1, l, empty);
+        assert_eq!(r.done(1, c, 80).expect("the call answers").0, 0, "the call answers ok");
+        r.ticks(5);
+        let w = r.ask(0, l, set(&q, Val::Int(1), Guard::None));
+        let now = r.e.now();
+        r.e.world_mut().client_session(1).again(u32::try_from(c).expect("a link ask"), now);
+        let s1 = r.session(1);
+        let second = |w: &World| w.notes().iter().find(|n| n.session == s1 && n.link_ask == c && n.copy == 1).cloned();
+        r.until(20, "the second copy judged", |w| second(w).is_some()).expect("judged");
+        let n = second(r.w()).expect("judged");
+        assert_eq!(n.verdict, Verdict::Repeat, "{n:?}");
+        let s0 = r.session(0);
+        let first = r.w().notes().iter().position(|n| n.session == s0 && n.link_ask == w).expect("the write judged");
+        let copy = r.w().notes().iter().position(|n| n.session == s1 && n.link_ask == c && n.copy == 1).expect("found");
+        assert!(first < copy, "the write is judged first in that step");
+        assert_eq!(r.done(0, w, 40).expect("the write answers").0, 0);
+        r.finish().expect("the run settles");
+    }
+
+    #[test]
+    fn a_copy_of_a_running_call_waits_and_the_run_keeps_what_it_was_taken_with() {
+        // The schedule planted mistake s17 made on `links` (seed 3), by hand:
+        // a second copy of a call comes while its run is live; it waits for
+        // the run's answer (`new:call.table`). It names a later floor than
+        // the copy taken, since the write before the call has answered
+        // since; the end record holds the floor of the copy taken. The path
+        // once took the whole later copy, and the `append` monitor fired.
+        let kbg = StreamOption::parse("kbg-c0").expect("a candidate");
+        let mut r = Run::new("copy-waits", Plant::None, kbg).expect("a run");
+        let l = r.w().leader_of(0).expect("a leader");
+        let p = key(0, "a");
+        let w = r.ask(1, l, set(&p, Val::Int(1), Guard::None));
+        let two = Call { method: Method::Two, path: Some(p.clone()), other: Some(p.clone()), pick: 1 };
+        let c = r.call(1, l, two);
+        r.e.world_mut().hold_hands(l, true);
+        assert_eq!(r.done(1, w, 40).expect("the write answers").0, 0);
+        r.until(40, "the call runs", |w| w.runs_at(l) >= 1).expect("runs");
+        let now = r.e.now();
+        r.e.world_mut().client_session(1).again(u32::try_from(c).expect("a link ask"), now);
+        let s1 = r.session(1);
+        let second = |w: &World| w.notes().iter().find(|n| n.session == s1 && n.link_ask == c && n.copy == 1).cloned();
+        r.until(20, "the second copy judged", |w| second(w).is_some()).expect("judged");
+        assert_eq!(second(r.w()).expect("judged").verdict, Verdict::Waits);
+        r.e.world_mut().hold_hands(l, false);
+        assert_eq!(r.done(1, c, 80).expect("the call answers").0, 0, "the call answers ok, to its latest copy");
+        r.finish().expect("the run settles");
     }
 
     #[test]

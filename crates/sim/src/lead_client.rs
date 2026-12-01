@@ -21,7 +21,7 @@
 //! (decision E5). Any other ask goes over the network, with a client's
 //! deadlines.
 
-use crate::lead::{slot_of, stream_slot, BUSY, DONE, GAP, GROUPS, MOVED, NO_LEADER, SERVERS, TIMEOUT, UNKNOWN};
+use crate::lead::{slot_of, stream_slot, BUSY, DONE, GAP, GROUPS, MOVED, NO_LEADER, RETRY, SERVERS, TIMEOUT, UNKNOWN};
 use crate::lead::{Answer, Ask, AskBody, Call, CallId, CallMix, Change, ChangeKind, ClientRule, Config, Guard, Key};
 use crate::lead::{Method, Plant, Val, Version, Writer};
 use crate::num::{ix, len32, len64};
@@ -467,8 +467,9 @@ impl Session {
                 Status::Again { at: now + 2 }
             }
             // @rule route-smart.1: on moved, send the same attempt again to
-            // the server named.
-            MOVED => Status::Again { at: now + 1 },
+            // the server named. @rule route-smart.2: on retry, the same (only
+            // a relay under planted mistake s17 answers it here).
+            MOVED | RETRY => Status::Again { at: now + 1 },
             // @rule stream-numbers.6: after gap, send again, in order.
             GAP | BUSY => Status::Again { at: now + 1 },
             // A write that may have committed is sent again in the
@@ -510,6 +511,16 @@ impl Session {
                     b.status = Status::Again { at: now + 1 };
                 }
             }
+        }
+    }
+
+    /// Tests only: ask `i` goes again at tick `at`, as if its last answer
+    /// had told the writer to send it again (a relay's `retry`).
+    #[cfg(test)]
+    pub fn again(&mut self, i: u32, at: u32) {
+        self.asks[ix(i)].status = Status::Again { at };
+        if !self.open.contains(&i) {
+            self.open.push(i);
         }
     }
 

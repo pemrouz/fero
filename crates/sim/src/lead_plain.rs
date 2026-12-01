@@ -992,6 +992,16 @@ impl Plain {
         let s = slot_of_part(&k.partition);
         let line = facts.lines.get(&(s, ask.stream));
         let mark = line.map_or(0, |l| l.mark);
+        // Another copy of a call that runs here, not ended or cancelled: it
+        // waits for the run's answer, which goes to the newest copy.
+        if let (AskBody::Call(_), Some(r)) = (&ask.body, runs.get_mut(&(ask.session, ask.link_ask))) {
+            if r.ended.is_none() && !r.cancelled && r.number == ask.number {
+                if ask.copy > r.reply.answer.copy {
+                    r.reply = reply(ask, CALL_SAID);
+                }
+                return (Judged { verdict: Verdict::Waits, stamped: None, mark }, now);
+            }
+        }
         // Asked again: answered from what the log says, never judged again.
         if ask.number <= mark {
             match line.and_then(|l| l.said.get(&ask.number)) {

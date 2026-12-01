@@ -1029,6 +1029,13 @@ impl ModelPath {
         if r.cancelled || ask.before > mark || ask.number <= mark {
             return None;
         }
+        if self.plant == Plant::S03 {
+            // Planted mistake s03, its K-b form: the number is kept only in
+            // memory: the mark moves at the run's end with no end record.
+            note(&mut self.table_e, slot(&part), (ask.stream, ask.number, ask.floor), SKIPPED, At::Open);
+            self.calls.get_mut(&id).expect("found above").counted = true;
+            return None;
+        }
         let row = Judging { key: &key, part: &part, place: None, end: (Version::default(), false) };
         // @rule new:call.end: the end record holds the call's stream and
         // number; it moves the mark.
@@ -1047,17 +1054,25 @@ impl ModelPath {
         let part = c.key.partition.as_slice();
         let s = slot(part);
         let own = self.table_e.get(&(s, 0)).map_or(0, |t| t.mark);
+        let mut stamp = Stamp::Own;
         if self.plant == Plant::S04 {
             // Planted mistake s04: the hand-in carries its call's stream and
-            // number and meets the take rule: a repeat, dropped.
+            // number and meets the take rule (models/call-stream's s04).
             if let Some(r) = self.calls.get(&h.call) {
-                let (st, n) = (r.ask.stream, r.ask.number);
+                let (st, n, before, floor) = (r.ask.stream, r.ask.number, r.ask.before, r.ask.floor);
                 let mark = self.table_e.get(&(s, st)).map_or(0, |t| t.mark);
                 if n <= mark {
+                    // The call's number is in the log (K-a's take record, or
+                    // an earlier hand-in under K-b): a repeat, dropped.
                     let o = self.hand_out(h, link, SKIPPED);
                     let at = self.rest();
                     self.send(o, at, out);
                     return Judged { verdict: Verdict::Repeat, stamped: None, mark };
+                }
+                if self.opt.kernel == Kernel::Kbg && before <= mark {
+                    // K-b: the call's number is not in the log yet, so the
+                    // write is taken under it, and moves the mark.
+                    stamp = Stamp::Of((st, n, floor));
                 }
             }
         }
@@ -1081,7 +1096,7 @@ impl ModelPath {
                 (Verdict::Taken(Version::default()), Some(c), Take::Change { whole, remove })
             }
         };
-        let (a, at, n) = self.put(Stamp::Own, ans, row, take);
+        let (a, at, n) = self.put(stamp, ans, row, take);
         if let Some(r) = self.calls.get_mut(&h.call) {
             r.rests.push(At::Open);
         }
@@ -1379,6 +1394,22 @@ impl Path for ModelPath {
         let table = if self.plant == Plant::M1m { &self.table_a } else { &self.table_e };
         let stream = table.get(&(s, ask.stream));
         let mark = stream.map_or(0, |t| t.mark);
+        // @rule new:call.table: a copy of a call whose run is live in this
+        // term (taken, not ended, not cancelled) waits for that run's answer,
+        // which goes to the latest copy (models/call-stream's `TableOn`).
+        // Only the answer's way back changes; the run keeps what it was
+        // taken with.
+        if let Some(r) = self.calls.get_mut(&(ask.session, ask.link_ask)) {
+            if ask.body.is_call() && r.ended.is_none() && !r.cancelled && r.ask.number == ask.number {
+                if ask.copy > r.ask.copy {
+                    r.ask.copy = ask.copy;
+                    r.ask.origin = ask.origin;
+                    r.ask.reply = ask.reply;
+                    r.ask.relayed = ask.relayed;
+                }
+                return Judged { verdict: Verdict::Waits, stamped: None, mark };
+            }
+        }
         if ask.number <= mark {
             // @rule stream-numbers.7, stream-numbers.8: a repeat is never
             // judged again. It gets its first answer once that has

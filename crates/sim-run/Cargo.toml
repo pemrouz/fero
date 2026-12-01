@@ -10,7 +10,6 @@ publish.workspace = true
 [[bin]]
 name = "sim-run"
 path = "src/main.rs"
-test = false
 
 [dependencies]
 sim = { path = "../sim" }
