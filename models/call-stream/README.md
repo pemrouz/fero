@@ -1,8 +1,8 @@
 # The stream behind a call
 
-A model study for slice 1a's first task ([spec/NOTES](../../spec/NOTES.md) item 49). One TLA+ model. **Not run yet.** No product code. A second model, [models/leader-path](../leader-path/README.md), runs the pick under the real Raft port before it stands.
+A model study for slice 1a's first task ([spec/NOTES](../../spec/NOTES.md) item 49). One TLA+ model. **Run on 2026-11-30 and 2026-12-01: the pick is `ka-c1`, the runner-up `kbg-c0`** (see Results). No product code. A second model, [models/leader-path](../leader-path/README.md), runs the pick under the real Raft port before it stands.
 
-Each claim below is marked: *(counted)* from the ledger or the record, *(checked)* by reading the file named or, after the run, by the model checker on every reachable state at the stated bounds, *(measured)* a time or a state count from a run, or *(reasoned)* argued and not run. Until the run, nothing on this page is checked by the model; it says what will be run and how it will be judged.
+Each claim below is marked: *(counted)* from the ledger or the record, *(checked)* by reading the file named or, after the run, by the model checker on every reachable state at the stated bounds, *(measured)* a time or a state count from a run, or *(reasoned)* argued and not run. Every section before Results was written before the run and says what was run and how it is judged; the model checked nothing there. Results says what the runs found.
 
 ## Words
 
@@ -439,8 +439,320 @@ It ends `ok call-stream` once every run has completed. A safety property that fa
 
 ## Files
 
-Planned: `CallStream.tla`, `CallStreamLive.tla`, one `.cfg` per run (made by `configs.py` and kept in git), `run.sh`, `agef.py` (from models/founding), `mutants.txt` and `mutate.py`, and `results/` with `runs.txt`, `mutants.md` and the traces of the failures found.
+| File | What it is |
+|---|---|
+| [CallStream.tla](CallStream.tla) | the model: every candidate as constants, the marked rule lines (`@rule`, `@keeps`), the plant points and the properties |
+| [CallStreamLive.tla](CallStreamLive.tla) | the tag the "always can finish" walk needs, as models/founding's `SettingsLive.tla` |
+| [CallStreamReach.tla](CallStreamReach.tla) | the reach checks, with a ghost variable that notes events, kept out of `CallStream.tla` so the safety runs are the page's model exactly |
+| [configs.py](configs.py) | writes the 713 `.cfg` files, one per run and kept in git, and [runs.list](runs.list): each run's stage, candidate, module, cfg and wanted end |
+| `*.cfg` | one run each, made by `configs.py` |
+| [run.sh](run.sh) | the runner: stages 1 to 3, `big`, one candidate, `only`, `resend`, `trace`, `mutants` (stage 4, with `PICK` and `RESUME`) and `resume` |
+| [agef.py](agef.py) | the "always can finish" walk over TLC's graph, from models/founding unchanged |
+| [mutants.txt](mutants.txt), [mutate.py](mutate.py) | the named plants, the need probes and the one-line mistakes, and their runner (`stage3`, `stage4`, `--check`, `--report`) |
+| [misses.txt](misses.txt) | why each one-line mistake missed on the pick's way, with its class; `mutate.py --report` puts it into `results/mutants.md` |
+| [results/](results) | `runs.txt` (every run of stages 1 and 2), `base.json` (the unplanted model where a stage 2 run stopped at its first failure), `counts.md` (the new records, counted again), `mutants.json` and `mutants.md` (stages 3 and 4), and `traces/` (43 shortest traces) |
 
 ## Results
 
-Not run yet.
+Run on 2026-11-30 and 2026-12-01, on one box with 4 cores that the leader-path runs shared. TLC ran one model at a time with 2 workers (`JOBS=1 WORKERS=2`), and every run passed `-fp 31` *(checked: run.sh)*. The record is in [results/](results): [runs.txt](results/runs.txt) has one line per run of stages 1 and 2; [counts.md](results/counts.md) counts the new records; [mutants.md](results/mutants.md) and [mutants.json](results/mutants.json) hold stages 3 and 4; [base.json](results/base.json) holds the unplanted model run again where a stage 2 run stopped at its first failing property; [traces/](results/traces) holds the shortest trace of every failing order, `OtherOnce` and resend run (one worker, so each is a shortest one); [misses.txt](misses.txt) says why each one-line mistake was missed. A check called *scratch* below was run on a copy of the model, outside the record.
+
+The ids in brackets name the run's notes: D1 to D17 and E13 are decisions taken on findings during the run; F, the early check's E1 to E7, L, P, R, A2, A5, AF, C1, S4 and S4C are findings of the builder and of the second reader, by the step that found them.
+
+### In short
+
+- **The pick is `ka-c1`**: K-a (a take record logs the call's number when the kernel takes it) with the client wait C1, and rechain after `unknown`. **The runner-up is `kbg-c0`**: K-b-gap with C0. The leader-path model confirms the pick under real Raft, by that page's reading *(checked: models/leader-path, "Results")*.
+- All eight candidates pass every safety property on all 13 worlds, none stalls, and all keep rechain. Seven keep `O1Def` on every world. `ka-c0` breaks it on 10 of 13 *(checked: results/runs.txt)*.
+- Four of the seven hold nothing in Rust. Three of those tie on 2 new records each. The cost behind a call breaks the tie: `ka-c1` 3, `kbg-c0` 10, `kag-c0` 12 *(measured: models/leader-path)*.
+- The pick gives up the order after `unknown` (`O1All`) on 4 worlds where six other survivors keep it, and it is a C1 form. With the budget, which any pick passes, three of the page's card conditions are met.
+- Every named stream plant that applies is caught: 90 of 90. Of the 107 pairs of a one-line mistake and the pick or the runner-up, 60 are caught on the pick's way after `unknown` (56.1 %) and 72 on any run (67.3 %). DEV-03's 85 % is not met. Each miss is explained below *(checked: results/mutants.md)*.
+
+### What ran
+
+| Stage | What | TLC runs | Distinct states, summed | Seconds of runs, summed |
+|---|---|---|---|---|
+| 1 | every safety property, 8 candidates on 13 worlds, rechain | 104 | 2,376,378 | 274 |
+| 2 | `O1Def`, `O1All`, `O1Await`, `OtherOnce`, the resend runs, the live runs, the reach checks | 481 | 16,773,422 | 1,618 |
+| 3 | 15 named plants and 6 need probes, on all 8 (136 pairs) | 820, and 12 of the unplanted model | | 2,241 |
+| 4 | the one-line mistakes on `ka-c1` and `kbg-c0` (107 pairs) | 2,065 | | 7,937 |
+
+*(measured: results/runs.txt for stages 1 and 2, results/mutants.md for stage 4, the run's output for stage 3)*
+
+- **The worlds.** The page's twelve and one more, `revive` (D5, below). The real counts are far under the page's estimates: `crash` has 875 to 7,783 states against 200,000 to 800,000. Two reasons *(reasoned)*: `CP` with one copy has few interleavings, and the K-b and C1 forms make the asks go one at a time. No world came near 3,000,000 states or `LIMIT` (900 s), so none was cut *(measured)*. The largest complete run is `ka-c1-nest-cross`, 512,650 states in 29 s; the longest run is `ka-c1-r-nest-cross`, a reach check, 145 s *(measured)*.
+- **The leader change.** The page lets a leader change keep the whole tail, or happen with an empty tail. On `ka-c0-crash` that gives 7,783 states, against 4,004 with P5's `Crash` *(measured on the first model, scratch)*.
+- **The second reader** read the model twice. The first round's R1 changed the model, so every run was made again; then the decisions below changed it once more (a new world, new marks, a recorded property), and every run of stages 1 to 3 was made again. The record above is that last run, and it ended `ok call-stream` with no `WRONG` line *(checked: the run's output)*.
+- **Big bounds** are not in the record. In scratch runs they pass with no mistake planted, for `ka-c1` (`big-dup` 10,121 states, `big-crash` 6,571, `big-cpc` 1,464) and `kbg-c0` (87,939, 25,669, 7,375) *(measured, scratch)*.
+
+**Stage 1, distinct states per world** (every run passes):
+
+| World | The page's estimate | ka-c0 | ka-c1 | kag-c0 | kah-c0 | kbg-c0 | kbh-c0 | kbg-c1 | kbh-c1 |
+|---|---|---|---|---|---|---|---|---|---|
+| `core` | under 10,000 | 124 | 20 | 83 | 97 | 68 | 79 | 17 | 17 |
+| `crash` | 200,000 to 800,000 | 7,783 | 1,239 | 4,138 | 4,104 | 2,847 | 2,820 | 875 | 875 |
+| `dup` | 300,000 to 1,000,000 | 65,112 | 1,570 | 32,766 | 42,306 | 23,722 | 33,198 | 1,204 | 1,204 |
+| `loss` | 100,000 to 500,000 | 13,698 | 5,603 | 10,325 | 10,167 | 9,115 | 9,035 | 4,501 | 4,501 |
+| `revive` (added) | | 51,247 | 20,866 | 39,394 | 37,860 | 32,160 | 31,489 | 16,219 | 16,219 |
+| `retry` | 50,000 to 300,000 | 80,295 | 61,939 | 15,423 | 15,735 | 20,975 | 20,993 | 15,856 | 15,856 |
+| `part` | 100,000 to 500,000 | 14,057 | 17,432 | 6,650 | 6,749 | 6,675 | 6,769 | 12,007 | 12,066 |
+| `pipe` | 50,000 to 300,000 | 2,652 | 270 | 1,021 | 1,039 | 695 | 709 | 188 | 188 |
+| `nest` | 20,000 to 200,000 | 564 | 555 | 555 | 555 | 247 | 247 | 247 | 247 |
+| `nest-pipe` | 100,000 to 600,000 | 90,923 | 4,318 | 14,217 | 13,528 | 5,516 | 5,187 | 2,282 | 2,282 |
+| `nest-cross` | 100,000 to 600,000 | 282,882 | 512,650 | 256,326 | 256,326 | 4,036 | 3,909 | 8,070 | 7,816 |
+| `chain` | 50,000 to 400,000 | 4,043 | 3,679 | 3,679 | 3,679 | 905 | 905 | 905 | 905 |
+| `other` | 50,000 to 300,000 | 2,673 | 384 | 1,564 | 1,594 | 1,238 | 1,258 | 288 | 288 |
+| all 13 | 1 to 6 million (twelve worlds) | 616,053 | 630,525 | 386,141 | 393,739 | 108,199 | 116,598 | 62,659 | 62,464 |
+
+*(measured: results/runs.txt; the last row summed from it)*
+
+### The pick, step by step
+
+1. **Drop.** All 104 safety runs pass (`Once`, `InOrder`, `SlotSeq`, `OneRun` or `OneRunPerNumber`, `OkTrue`, `NoFalseSkip`, `NoStuck`). No candidate stalls: `NoStuck` holds on every world, and every live run has 0 judged states that cannot finish. So none is dropped *(checked: results/runs.txt)*.
+2. **After `unknown`.** Every rechain run passes, so all eight keep rechain, and no world is run again with resend. The resend runs are recorded only: the four K-a forms pass all three; the four K-b forms fail `OneRun` on all three *(checked)*.
+3. **Order.** `O1Def` holds on all 13 worlds for seven candidates. `ka-c0` fails it on `core`, `crash`, `dup`, `loss`, `revive`, `retry`, `part`, `pipe`, `nest-pipe` and `other`; it holds only on `nest`, `nest-cross` and `chain`, where `O1Def` judges no pair (below) *(checked)*. Seven remain.
+4. **Hold.** `kah-c0`, `kbh-c0` and `kbh-c1` hold asks in Rust. Left: `ka-c1`, `kag-c0`, `kbg-c0`, `kbg-c1`.
+5. **Ties.**
+   - (a) Own new records: `ka-c1` 2, `kag-c0` 2, `kbg-c0` 2, `kbg-c1` 3 *(counted: results/counts.md)*. Three tie at 2.
+   - (b) The cost behind a call, on the leader-path model's path `call-behind`: `ka-c1` 3, `kbg-c0` 10, `kag-c0` 12 *(measured: models/leader-path, results/path.txt; `kag-c0`'s line was measured before that model's record and checked again by hand with the record's runner)*. So **`ka-c1` is the pick**.
+   - (c) to (e) are not needed.
+
+**The runner-up** is the next in the same order. Without `ka-c1`, `kbg-c0` (cost 10) comes before `kag-c0` (12) at (b). So **`kbg-c0` is the runner-up**.
+
+**The pick stands** under real Raft: the leader-path model meets all six of its conditions for `ka-c1` *(checked: models/leader-path, "Results")*.
+
+### Each candidate's verdicts
+
+| Candidate | Safety, 13 worlds | Stall | `O1Def` (required) | `O1All` (recorded, 12 worlds with a fault) | Resend runs (recorded) | Holds in Rust | Own new records | Cost behind a call |
+|---|---|---|---|---|---|---|---|---|
+| `ka-c0` | pass | none | fails on 10 of 13 | fails on 9: `crash` `dup` `loss` `revive` `retry` `part` `pipe` `nest-pipe` `other` | pass | no | 0 | 0 (the control) |
+| **`ka-c1`** | pass | none | pass | fails on 4: `loss` `revive` `retry` `part` | pass | no | 2 | 3 |
+| `kag-c0` | pass | none | pass | pass | pass | no | 2 | 12 |
+| `kah-c0` | pass | none | pass | pass | pass | yes | 3 | not run |
+| **`kbg-c0`** | pass | none | pass | pass | `OneRun` fails on all 3 | no | 2 | 10 |
+| `kbh-c0` | pass | none | pass | pass | `OneRun` fails on all 3 | yes | 4 | not run |
+| `kbg-c1` | pass | none | pass | pass | `OneRun` fails on all 3 | no | 3 | not run |
+| `kbh-c1` | pass | none | pass | pass | `OneRun` fails on all 3 | yes | 5 | not run |
+
+*(checked: results/runs.txt, results/counts.md; costs measured on models/leader-path)*. `OtherOnce` (recorded) fails on `rs-other` for all eight.
+
+**Order, and what it does not judge.** Read by writer, `nest`, `nest-cross` and `chain` have no two asks of one writer to one partition. So `O1Def` judges no pair there, and those three worlds are not evidence of order by writer (D15). The recorded property `O1Await` covers what a user reads across an awaited call. It passes on `nest`, `nest-pipe`, `nest-cross` and `chain` for all seven that keep `O1Def` (28 of 28; for the pick 555, 4,318, 512,650 and 3,679 states), and its premise is found on `nest`, `nest-pipe` and `chain` for all seven (21 of 21) *(checked)*. On `nest-cross` no handler changes a row after an await, so `O1Await` judges nothing there either (AF-3).
+
+**The resend runs** *(checked: results/runs.txt, results/base.json; the three counts of the unplanted model from the run's output)*. `ka-c1` passes `rs-crash` (11,708 states), `rs-loss` (21,622) and `rs-other` (26,096). `kbg-c0` fails `OneRun` on all three. Every other safety property holds there for it with no mistake planted (136,486, 82,757 and 362,040 states).
+
+**The live runs.** Every one has 0 judged states that cannot finish *(checked)*. States, then finished states:
+
+| Run | ka-c0 | ka-c1 | kag-c0 | kah-c0 | kbg-c0 | kbh-c0 | kbg-c1 | kbh-c1 |
+|---|---|---|---|---|---|---|---|---|
+| `live` | 4,753, 111 | 1,417, 50 | 2,527, 34 | 2,543, 34 | 2,141, 50 | 2,179, 50 | 863, 42 | 863, 42 |
+| `nest-live` | 592, 17 | 583, 16 | 583, 16 | 583, 16 | 257, 16 | 257, 16 | 257, 16 | 257, 16 |
+| `chain-live` | 4,094, 27 | 3,730, 23 | 3,730, 23 | 3,730, 23 | 919, 20 | 919, 20 | 919, 20 | 919, 20 |
+| `retry-live` | 91,709, 184 | 67,791, 134 | 18,458, 38 | 18,659, 38 | 23,718, 62 | 23,738, 62 | 17,419, 56 | 17,419, 56 |
+
+In `live`, `nest-live` and `chain-live` every state is judged. In `retry-live` the judged states are 19,844, 6,369, 6,850, 7,335, 6,039, 6,125, 2,837 and 2,837. `retry-live` is the world `retry` uncut: every graph is under the page's 300,000 *(measured)*.
+
+**The reach checks.** All 189 are found: no pass is vacuous *(checked: results/runs.txt)*. Two rows moved by reading: `r-revive` runs on `revive` (D5), and `r-gap` for `kbg-c1` and `r-hold` for `kbh-c1` run on `part`, as `x-gap-c1` (457 states) and `x-hold-c1` (740) (D6). `r-cancel` is found for the four K-b forms, but it counts for nothing, since s11 is not caught. Three kinds of check were added: `t-again` (a call's copy sent again before any take, whose later copy's run answers `ok`; all eight), `x-revive` (all eight) and `x-await` (21). For the pick and the runner-up, distinct states, then depth:
+
+| Check | ka-c1 | kbg-c0 |
+|---|---|---|
+| `r-ok` | 3,202, 16 | 7,442, 16 |
+| `r-o1` | 19, 13 | 74, 14 |
+| `r-o1-fault` | 2,637, 14 | 5,988, 14 |
+| `r-unknown` | 770, 9 | 1,311, 9 |
+| `r-revive` (on `revive`) | 1,274, 9 | 4,549, 10 |
+| `r-back` | 479, 9 | 255, 8 |
+| `r-stale` | 36, 6 | 43, 6 |
+| `r-dup` | 519, 9 | 65, 6 |
+| `r-second` | 241, 8 | 605, 8 |
+| `r-wait` | 153, 7 | 214, 7 |
+| `r-skip` | 440, 8 | 32,346, 14 |
+| `r-nest` | 878, 18 | 304, 18 |
+| `r-nest-pipe` | 9,668, 27 | 11,843, 27 |
+| `r-nest-cross` | 2,250,697, 29 | 8,276, 30 |
+| `r-chain` | 6,588, 25 | 1,120, 25 |
+| `r-other` | 329, 12 | 1,079, 12 |
+| `r-retry` | 42,658, 15 | 32,302, 16 |
+| `r-wait-c1` | 2, 2 | |
+| `r-timeout` | 203, 6 | |
+| `r-gap` | | 56, 11 |
+| `r-cancel` | | 459, 8 |
+| `t-again` | 1,097, 11 | 8,364, 11 |
+| `x-revive` | 569, 10 | 1,354, 11 |
+| `x-await` on `nest`, `nest-pipe`, `chain` | 822, 4,640, 6,370 | 219, 5,044, 1,063 |
+
+A reach check stops at its first trace, so its count is only how far it got, as on models/founding.
+
+### The shortest trace of each kind of failure
+
+Each is in [results/traces/](results/traces), one worker *(checked: the trace files)*.
+
+- **`O1Def`, `ka-c0` on `core` (13 states).** Call 1 is taken, and its take record goes in the log. The write behind it is taken next. Then the handler's two hand-ins land. All of it commits, and the call is told `ok`. So the call's changes come after the write's, though W made the call first and its answer is definite. K-a with C0 orders nothing. Its other `O1Def` traces are 11 states (`part`) to 24 (`nest-pipe`).
+- **`O1All`, `ka-c1` on `part` (10 states), the pick's shortest.** Call 1 is taken. A link loss tells W `unknown`. That ends the C1 wait, while the call's run still runs at the live leader: slice 1 has no `ctx.signal`. The write behind the call is sent and taken. Then the run's hand-in lands after it. The same happens on `retry` (10 states: the retry is not even sent yet), `loss` and `revive` (13 states each).
+- **`O1All`, `ka-c0`**: 9 states on `crash`, `dup`, `part`, `retry` and `other`, for the same reason as its `O1Def` traces.
+- **`OneRun` on the resend runs, the four K-b forms (`rs-crash`, 11 states).** The call is told `unknown` at a leader change and sent again with the same number. A K-b take moves no mark, so the new leader takes it again, and both runs' hand-ins commit. `rs-loss` takes 14 states, `rs-other` 11.
+- **`OtherOnce` on `rs-other`, all eight (15 states).** The first run's ask to `g1` commits. A leader change drops the run's records in `g0`. The call, told `unknown`, is sent again, and the new leader takes it again. The second run's ask to `g1` commits too.
+
+### Planted mistakes
+
+**Named stream plants: 90 of 90 caught**, with 2 more pairs not applying (s08 on `kbg-c1` and `kbh-c1`, D8) *(checked: results/mutants.md)*. The first catch per candidate, the property and the run:
+
+| Id | ka-c0 | ka-c1 | kag-c0 | kah-c0 | kbg-c0 | kbh-c0 | kbg-c1 | kbh-c1 |
+|---|---|---|---|---|---|---|---|---|
+| s01 | NoStuck, `nest` | NoStuck, `pipe` | NoStuck, `pipe` | NoStuck, `pipe` | NoStuck, `pipe` | NoStuck, `pipe` | NoStuck, `pipe` | NoStuck, `pipe` |
+| s02 | NoFalseSkip, `loss` | NoFalseSkip, `loss` | NoFalseSkip, `loss` | NoFalseSkip, `loss` | NoFalseSkip, `loss` | NoFalseSkip, `loss` | NoFalseSkip, `loss` | NoFalseSkip, `loss` |
+| s03 | InOrder, `core` | InOrder, `core` | InOrder, `core` | InOrder, `core` | InOrder, `core` | InOrder, `core` | InOrder, `core` | InOrder, `core` |
+| s04 | OkTrue, `core` | OkTrue, `core` | OkTrue, `core` | OkTrue, `core` | OkTrue, `rs-crash` | OkTrue, `rs-crash` | OkTrue, `rs-crash` | OkTrue, `rs-crash` |
+| s05 | CanFinish, `retry-live` | CanFinish, `retry-live` | CanFinish, `retry-live` | CanFinish, `retry-live` | OneRunPerNumber, `retry` | OneRunPerNumber, `retry` | OneRunPerNumber, `retry` | OneRunPerNumber, `retry` |
+| s07 | OneRun, `rs-crash` | O1Def, `loss` | O1Def, `loss` | O1Def, `loss` | O1Def, `loss` | O1Def, `loss` | O1Def, `loss` | O1Def, `loss` |
+| s08 |  | O1Def, `core` |  |  |  |  | n/a | n/a |
+| s09 |  | NoStuck, `nest-cross` | NoStuck, `nest-pipe` | NoStuck, `nest-pipe` |  |  | NoStuck, `nest` | NoStuck, `nest` |
+| s10 | NoFalseSkip, `rs-crash` | NoFalseSkip, `rs-crash` | NoFalseSkip, `rs-crash` | NoFalseSkip, `rs-crash` | NoFalseSkip, `rs-crash` | NoFalseSkip, `rs-crash` | NoFalseSkip, `rs-crash` | NoFalseSkip, `rs-crash` |
+| s12 |  |  |  | NoStuck, `pipe` |  | NoStuck, `pipe` |  | NoStuck, `part` |
+| s13 |  | NoStuck, `nest` | NoStuck, `nest` | NoStuck, `nest` | NoStuck, `nest` | NoStuck, `nest` | NoStuck, `nest` | NoStuck, `nest` |
+| s14 | Once, `pipe` | Once, `pipe` | Once, `pipe` | Once, `pipe` | Once, `pipe` | Once, `pipe` | Once, `pipe` | Once, `pipe` |
+| s15 | OkTrue, `core` | OkTrue, `core` | OkTrue, `core` | OkTrue, `core` | OkTrue, `core` | OkTrue, `core` | OkTrue, `core` | OkTrue, `core` |
+| s19 |  |  | O1Def, `core` |  |  |  |  |  |
+| s20 |  |  |  | O1Def, `core` |  |  |  |  |
+
+Three kinds of catch sit on a resend run only: s04 for the K-b forms, s07 for `ka-c0` and s10 for all eight. A named plant's catch counts on any run (D10). Under K-b, s04's hand-in takes the call's own number, so on the rechain worlds the run ends with no end record and no answer; `OkTrue` sees the harm only once the call is sent again *(reasoned, L3)*.
+
+**Need probes: 20 of 44 pairs caught on the rechain way** *(checked: results/mutants.md)*.
+
+- s06 (the table of running calls), s11 (the cancel rule) and s18 (the reading of `skipped`), each alone, are caught for no candidate. So `call.table`, `call.cancel` and `call.skip` are not shown needed and are not written. With the `O1Def` runs added, the verdicts are the same (D16).
+- s17 (the relay's `unknown`) is caught for the four K-b forms (`OneRun` on `dup`), not for the K-a forms, where the logged take makes the second copy a repeat.
+- With two rules off at once, s17s06 and s17s18 are caught for all eight (`NoFalseSkip` or `OkTrue` on `dup` for the K-a forms, `OneRun` for the K-b forms). So a K-a form needs the relay's `unknown`, or both the table and the reading. The smaller, the relay's `unknown`, is written for all eight (D12).
+- For the record, on the resend runs: s06 is caught for the K-a forms (`NoFalseSkip` on `rs-crash`), s18 for all eight (`OkTrue` on `rs-crash`), and s11 for none.
+
+**One-line mistakes (stage 4), on `ka-c1` and `kbg-c0`.** `mutants.txt` holds 68 one-line mistakes on the model's 80 marked lines. Seven are live on neither candidate (m27, m28, m29, m33, m40, m47, m63), so 61 run, as 107 pairs: 53 on `ka-c1` and 54 on `kbg-c0`. Each is tried first on the pick's way after `unknown` (rechain: the 13 worlds, their `O1Def` runs and the 4 live runs); one not caught there is tried on the resend runs too (D17). All 107 ran inside the page's 4 hours: 7,937 s of runs *(measured)*.
+
+| | ka-c1 | kbg-c0 | both |
+|---|---|---|---|
+| pairs | 53 | 54 | 107 |
+| caught on the pick's way | 31 (58.5 %) | 29 (53.7 %) | 60 (56.1 %) |
+| caught on any run | 37 (69.8 %) | 35 (64.8 %) | 72 (67.3 %) |
+
+*(checked: results/mutants.md)*. **DEV-03's 85 % is not met, either way.**
+
+On the pick's way, the 60 first catches are by `NoStuck` 20, `Once` 10, `NoFalseSkip` 10, `O1Def` 7, `OkTrue` 4, `OneRun` 3, `SlotSeq` 2, `CanFinish` 2 and `InOrder` 2 *(counted: results/mutants.json)*. Caught on the pick's way: for `ka-c1` m01, m02, m05 to m10, m12, m15 to m20, m22 to m25, m31, m35 to m37, m41, m48, m50 to m52, m55, m64, m65; for `kbg-c0` m02, m05 to m10, m15 to m17, m21, m23 to m25, m31, m35, m37 to m39, m41, m42, m48 to m52, m55, m56, m64.
+
+**The 47 pairs not caught on the pick's way.** 12 are caught on a resend run; 35 on no run. Each class is as P5 and models/slot-move use them, with one more: *equivalent* (no behaviour a property can see differs); *dead on these worlds* (the line acts only in a state no world reaches); *bound* (a world has the parts, but a constant is too small); *the property does not look* (the harm is real, but no required property reads it); *model gap, open* (the model cannot show the harm, and the page does not let it); *covered by a rule not written* (only a rule that the count leaves unwritten hides it). Each row's evidence is in [misses.txt](misses.txt) *(checked: each of the 35 run again in a scratch copy, 1,155 runs, every one as recorded; each class tried again by reading the model step by step, S4C-5, S4C-7)*.
+
+| Class | Pairs | Id, candidate, and why |
+|---|---|---|
+| caught on a resend run | 12 | m11 both (`NoStuck`; a copy at the mark refused `gap` harms only a call sent again after `unknown`); m30 both (`OkTrue`; a kept answer is given only to a second copy of a call); m34 both (`NoStuck`; the table is reached only by a second copy of a running call); m54 both (`NoStuck`; on the pick's way a stale run in the live set harms nothing); m60 `ka-c1` (`OkTrue`; a repeat after a leader change needs a second copy); m62 both (`OkTrue`; a repeat of a call needs a resend); m67 `kbg-c0` (`NoStuck`; a stale run's end record harms only a call sent again). On the rechain worlds a call reaches a leader once: `r-wait` and `r-second` are found only on `rs-crash` |
+| equivalent | 11 | m12 `kbg-c0` (the end record is the run's last record in `g0`, and a log commits in order); m13 both and m14 both (line 182 already asks every record of the run, in every group, to be committed); m26 both (an older copy of an ask gets an answer its newest copy could get then); m53 `ka-c1` (a retry counts as made last, so nothing waits on it); m57 `kbg-c0` (every reader of a run's cancelled mark also asks for this term); m58 `kbg-c0` (under K-b the mark reaches a live run's number only by that run's own end record); m68 `kbg-c0` (on the page's worlds the canceller is a write with a higher number, so the end record is never allowed) |
+| the property does not look | 12 | m03 `kbg-c0` (a cancelled run's hand-ins land after a later ask: the order after `unknown`, which `O1All` sees on `loss`, `part`, `retry` and `revive`); m43, m44, m46 both (a write told `door` though it is written); m56 `ka-c1` (a write takes a retried call's old number and is told `skipped` though never written); m61 both (a call that ran and committed is told `skipped`: an `ok` lost); m66 both (a retry is told `ok` from its old number's run) |
+| dead on these worlds | 4 | m04 both (a run's ask to `g1` goes in W's stream, which no script has W use itself; a script where W also writes to `g1` would reach it); m32 both (a repeat with no record never happens, since the model keeps every record: no floors) |
+| bound | 1 | m59 `kbg-c0` (`pipe`, `nest-pipe` and `nest-cross` have two calls in W's stream but no link loss; with a link loss, `NoStuck` fails on scratch `pipe` and `nest-pipe`) |
+| model gap, open | 4 | m45 both (the model's door reads no row, so a refusal on a dropped log end looks fresh); m60 `kbg-c0` and m65 `kbg-c0` (every `ok` they add is true; the model's answer is not a message from the leader that ran the call, so it cannot show that a leader which lost its term or its memory cannot answer) |
+| covered by a rule not written | 3 | m38, m39, m42 `ka-c1` (a call's copy runs or arrives twice; in the model the take record and the table of running calls cover it, but the table and the reading of `skipped` are not written. With both off, as the pick is written, each fails `OkTrue` on `dup` in 6, 6 and 5 states: the newer copy meets the committed take record while the run is live, is told `skipped`, read as `ok`, so the call is told `ok` before its run made any step) |
+
+*(the "why" of each row: reasoned, with the scratch runs misses.txt names)*
+
+Four properties the page lacks would see the harms in the class "the property does not look" *(checked, scratch)*. Each holds with no mistake planted, for `ka-c1` and `kbg-c0`, wherever it was run:
+
+- `DoorTrue`: a write told `door` has no committed entry. m44 fails it on `revive` (9 states); m43 fails it once `MaxDup` 1 sits beside the door (13 states on `loss`, 8 on `revive`), and m46 once `C` 2 does (7 states).
+- `NoFalseSkipOwn`: a skip is backed by the ask's own record, not only its number. m56 fails it on `retry` (7 states).
+- `OkOwnNumber`: an `ok` comes from a run of the call's current number. m66 fails it on `retry` (12 and 11 states).
+- `NoLostOk`: a call that ran and committed in this term is not told `skipped`. m61 fails it on `rs-crash` and `rs-loss` (12 and 13 states).
+
+The page fixes its properties before the run, so they stay out of the model.
+
+**Other ways to read the rate, for the record only.** None reaches 85 %.
+
+- Leaving out the 11 equivalent pairs: 72 of 96 on any run (75.0 %).
+- With the four properties above required: 79 of 107 (73.8 %); with the bigger bounds beside the door and `pipe` with a link loss as well: 84 of 107 (78.5 %) *(counted from the scratch runs)*.
+- **The pick as written.** The model as run keeps three rules that the count leaves unwritten: the table of running calls, the reading of `skipped`, and for K-b the cancel rule. With them off, the model passes every safety property on all 13 worlds for both *(checked, scratch)*. Read so, 61 of 107 pairs are caught on the pick's way (57.0 %): `ka-c1` 33 of 53, `kbg-c0` 28 of 54. m38, m39 and m42 are then caught, and m64 changes nothing, since both its lines are the table's. Nine pairs sit on lines of the unwritten rules (m34 and m64 both; m03, m57, m58, m59 and m68 on `kbg-c0`); without them it is 61 of 98 (62.2 %). On the resend runs the pick as written fails `OkTrue` with no mistake planted (`rs-crash`, 7 states), so a resend catch by `OkTrue` would not count there (E13) *(checked, scratch)*.
+
+### Time
+
+Stages 1 to 4 took 12,070 s of TLC runs, summed: 274, 1,618, 2,241 and 7,937 s *(measured)*. The page planned 15 to 80 minutes for stage 1 and 4 hours for stage 4. Its rate of 5,000 states a second was low: the large runs went at 15,000 to 18,000 a second on the first model *(measured, for the record only: the box was shared)*.
+
+### Readings taken where the page was silent or wrong
+
+Each line: the reading, then why. The page above is not changed.
+
+**Decisions on the findings**
+
+- **D1 (F1).** A copy refused `gap` or `busy` may also go again once the "number before" it would name has changed. Why: the page's "something at the leader has changed" stalls `ka-c0` on `crash`, because rechain changes only the writer's own number before (`NoStuck` failed, 2,233 states into the run).
+- **D2.** Taken as built:
+  - F2: a refusal at the door waits for the log end it was judged on to commit (`writer-judging.2`), as "Refusals" says; P5 answered at once.
+  - F4: `r-ok` asks that every ask is answered `ok` and each call by a run that started after a leader change; read literally, it is met with a leader change after every answer, which shows nothing.
+  - F6: a write that a leader change may have dropped, and an ask held in Rust when leadership is lost, is sent again with the same number; else `NoStuck` flags every write a leader change loses.
+  - F7: "made first" is each script's order, which is the order W makes its asks.
+  - F8: `Again` is folded into the step that tells `unknown`; the same behaviours, with fewer states.
+  - R9: `Finished` also asks that stale runs ended; no result depends on it.
+  - R10: `Definite` counts `timeout`; a timed-out ask has no change, so nothing moves.
+  - R11: under C0 a nested ask takes its number at its first send; no result changes.
+  - R12: a call told `skipped`, read as `unknown`, makes its number a hole though it is committed; harmless, since the next number before is still at or below the mark.
+  - A2-4: as first built, lines 244 and 245 had no one-line mistake of their own, since s05 turns both at once; D14 then gave them one each.
+  - A2-6: no handler throws, so `threw` is `ok` with a shorter handler.
+- **D3 (F3, R13).** `CallStreamReach.tla`, a third module the page did not list, holds the reach checks. Why: the event premises need a ghost variable, and keeping it out of `CallStream.tla` keeps the safety runs the page's model exactly.
+- **D4 (R1, L1, A5-1 to A5-3, A5-5).** A retry is a new ask, made when its call is told `unknown`, numbered at its first send: the page's own words ("a new ask with a new number"; "takes its stream number at its first send"). Read first as the same ask at its script place, `O1Def` failed on `retry` for all eight; read so, it holds for the seven. Under this reading the kernel tells a copy of the running call by its number (A5-1), `O1All` puts a retried call before its own retry (A5-2), and there is at most one retry, since only `CP` has `Retry` (A5-3). No world has both `Timeout` and `Retry` (A5-5). The same-ask failure is a note for slice 4, on `methods.11`.
+- **D5 (F5, R3, A2-2).** `r-revive` cannot be reached on `crash` as the page fixes it: a `Revive` needs a dropped tail, nothing of `CP` enters the log before the call's take, so every run is in term 0 and the first change already makes it stale. A world `revive` is added: `loss`'s constants with `MaxCrash` 2, under rechain. It is required like the others, and runs every safety property, `O1Def`, `O1All` and `r-revive`, found for all eight. Two stricter forms of the premise are found too: a `Revive` while a run of that term is live (1,192 to 4,846 states), and that run then has a hand-in dropped (2,738 to 10,081) (C1-0). `x-revive` (`crash`'s constants with resend) is kept as a recorded extra.
+- **D6 (F11, R4, C1-4).** `r-gap` (`kbg-c1`) and `r-hold` (`kbh-c1`) cannot be reached on `core`: under C1 the write waits until the call is answered, so it is never refused `gap` or held. They run on `part` instead, as `x-gap-c1` and `x-hold-c1`. The page's two rows are not run on `core`.
+- **D7 (P1, R6, A2-1).** s07's row is read with `O1Def` as well as `OneRun`, for all eight. Why: under rechain a call runs once, so `OneRun` can never see a stale run's hand-in, and on the resend runs the K-b forms fail `OneRun` with no plant. The harm s07 does is an earlier write told `ok` after a stale run's hand-in lands, which is `O1Def`. **This is the one row widened after the run.** It shows `hand.late` needed for the seven, on `loss` (12-state traces).
+- **D8 (P2, R6, A2-8).** s08 does not apply to `kbg-c1` and `kbh-c1`. With s08 they equal their C0 twins state for state on ten worlds, so their client wait changes nothing: switching it off makes another candidate, not a mistake.
+- **D9 (P3, R5).** The `retry-live` cut is moot: under D4 it runs uncut, under 300,000 states.
+- **D10 (P4).** A named plant's catch counts on any run, the resend runs included; a need probe's only on the rechain way, as the count test says.
+- **D11 (R7).** s10 is caught by its row on `rs-crash`. It is also caught by `OkTrue` on `dup`, outside its row, recorded only: `ka-c0` 200, `kag-c0` 617, `kbg-c0` 924 states (C1-2).
+- **D12 (R2, P7, A5-4).** Rules that cover for each other. One at a time, the count writes none of the relay's `unknown`, the table of running calls and the reading of `skipped` for the K-a forms. But the relay's `unknown` off with either of the other two breaks a safety property. So one side must be written; the smaller is the relay's `unknown` (1 record, in layer L1), written for all eight. Own records: `ka-c0` 0, `ka-c1` 2, `kag-c0` 2, `kah-c0` 3, `kbg-c0` 2, `kbh-c0` 4, `kbg-c1` 3, `kbh-c1` 5. The final model agrees.
+- **D13 (R8, L5, C1-1, S4-4).** Under K-b a copy whose number is now a hole can still start a run, since a K-b take moves no mark and the cancel rule ends only the runs that exist when a later ask is taken. The line "a K-b kernel refuses a copy below a running call's number" is not shown needed on the final model (`kbg-c0` keeps `O1Def` and `O1All` on every world without it), so it is not written, counts 0, and `kbg-c0` stays at 2. The gap stays recorded for slice 4 (retry). Stage 4 ran without the line; m59's catch with a link loss uses exactly such a copy.
+- **D14 (A2-3, A2-4, AF-4).** Ten unmarked lines that held a rule were marked before stage 4 (174, 290, 291, 303, 311, 318, 333, 335, 463, 564), with one-line mistakes m54 to m68. s05's two lines got one mistake each (m55, m56). Line 333 was not in the reader's list (AF-4).
+- **D15 (A2-5, AF-1 to AF-3).** `O1Def` judges no pair on `nest`, `nest-cross` and `chain`, so they are not evidence of order by writer. The recorded `O1Await` was added: a change a run makes after its nested call answered `ok` comes after every change of that call's run in that partition. AF-1: it also counts the runs that answered the calls that run awaited in turn; without that, `chain` judges no pair, and every pair of the plain form is still judged. AF-2: it still passes with s15 planted, since the order across an await comes from the one log and the await itself; so its pass shows the order a user reads, not that the commit rule is needed. AF-3: on `nest-cross` it judges nothing.
+- **D16 (A2-7, C1-2).** The need probes judged with `O1Def` too give the same verdicts, `revive` included (s11 with `O1Def` on `revive` passes for the four K-b forms).
+- **D17.** A one-line mistake's catch counts on any run, the resend runs included, as D10 says for named plants. The rate is given both ways.
+- **E13.** A catch counts only on a run that is green without the mistake. Here that was already the rule: a catch counts only by a property that holds on the unplanted model for that candidate and run (S4-5).
+
+**The builder's other readings and fixes**
+
+- **Before any recorded run (A1).** Four model slips found by the first runs were fixed: a late copy of a retried call's old number set the call taken; "in flight" now means the latest copy; the table keeps the highest copy number; a held copy that is not the latest may just go.
+- **F9, L3.** s04 under K-b is seen by `NoStuck` on `core` when every safety property is checked together, and by `OkTrue` only on `rs-crash`. So a plant is judged by the properties of its row alone, those that hold unplanted. F10 (K-b forms failing `OneRun` on `dup`) was withdrawn: it was a model reason, fixed by the early check's E1 (L8).
+- **The early check's E1.** When a call is sent again, the earlier copy is gone: it stands for a server that did not take it and answered `no-leader` or `retry` (`route-smart.2`), as the page's copy rules say. Without it, the K-b forms failed `OneRun` on `dup` for that model reason.
+- **E2, E3.** The reach module follows E1, and `r-skip` now reaches the very state `NoFalseSkip` judges.
+- **E4, E6.** Lines that held a rule and had no mark got one (comments only).
+- **E5.** A call's new copy also takes the ask out of the set a leader change lost, so a taken call's copy is not sent once more. Robustness only.
+- **E7.** `t-again` was added beside the reach table: it shows that E1 keeps what `dup` is for.
+- **L2.** `NoFalseSkip` judges a skip only while it stands as the answer; under resend or `Retry` a skip turns into a resend in the same step. Harmless here *(reasoned)*.
+- **L4.** The K-b forms fail `OneRun` on the resend runs: a candidate result, recorded.
+- **L6.** Under C1 with resend, the `unknown` and the resend are one step, so no later ask goes between them; only the resend runs see it.
+- **L7.** Under rechain no copy of a running call reaches a leader, so s06 can be caught only on the resend runs.
+- **L9.** `r-cancel` is made for every K-b form; it would count only if s11 were caught.
+- **P5.** s09 for K-b with C1 is caught on `nest`, beside the three worlds its row names, by `NoStuck`, which is in its row.
+- **P6.** The need probes as recorded above.
+- **P8.** s14's first planted line did not parse; `mutate.py --check` now parses every planted model, and ends "every mistake plants on one marked line (89 lines); 0 do not parse".
+- **AF-5, AF-6.** s07 is tried on the worlds before the resend runs, so the record shows its rechain-way catch; `revive` is a required world for plants and probes too.
+- **C1-3.** Lines 185, 218, 278, 283, 284, 502 and 503 hold parts of rules and carry no mark. None changes a number the pick reads; they were not marked.
+- **S4-1.** The page says 85 % must be caught, each miss explained. It does not say what follows a rate under the bar. **Decided after the run (D19):** the pick stands. The page's rule that stops a pick is the named plants', and all 90 are caught. Every miss is explained. The four properties of S4-2 see most of the misses that no required property looks at, and each holds on `ka-c1` and `kbg-c0` with no mistake planted, so no miss hides a failure of the pick. The four go into the next model that judges answers. The card says the rate plainly, as card 0002 did for models/slot-move's 82 %.
+- **S4-2.** The four properties above (`DoorTrue`, `NoFalseSkipOwn`, `OkOwnNumber`, `NoLostOk`) would see real harms. Neither the page nor the decisions allow adding a property after the run, so they stay out of the model.
+- **S4-3, S4C-4.** m64 is a two-line mistake: it changes the test (line 335) and the pick (line 337) of the table's one lookup. Changed in the test alone, TLC stopped with an error, not a verdict, so by the page's rule for errors it was changed and run again. Line 337 got the mark `@rule new:call.table`, a comment; the state counts are unchanged. The page asks for one-line mistakes, and no decision covers the two-line form.
+- **The stopped run.** A restart stopped stage 4 after 95 pairs. Those were read back from their TLC outputs where the planted model and cfg were byte for byte the same (live runs made again), and 12 pairs were run new.
+- **S4C-1.** m38, m39 and m42 on `ka-c1` were first classed equivalent. They are equivalent only in the model as run; on the pick as written they are caught (above). New class, "covered by a rule not written".
+- **S4C-2.** m59's reason first said only `pipe` has two such calls; `nest-pipe` and `nest-cross` have them too. All three have no link loss, so the class "bound" stands.
+- **S4C-3.** Stage 4 read the model as run, with the table, the reading of `skipped` and, for K-b, the cancel rule. The figures for the pick as written are above. **Decided after the run (D18):** the headline rate reads the model as run, since that is what stage 4's runner plants into; the pick as written (57.0 % on the pick's way) is given beside it. Neither reaches 85 %, so no step turns on the choice.
+- **S4C-6.** The big bounds add no catch: none of the 47 pairs missed on the pick's way is caught on them (163 scratch runs).
+- **S4C-8.** m60 and m65 on `kbg-c0` could as well be classed harmless; `kbg-c0`'s five misses that touch the cancel rule (m03, m57, m58, m59, m68) test a rule the count leaves unwritten (D16).
+
+### When a card goes to the owner
+
+By the page's list:
+
+- **The pick leaves `O1Def` broken: not met.** `ka-c1` keeps `O1Def` on all 13 worlds *(checked)*.
+- **The pick needs resend: not met.** All eight keep rechain *(checked)*.
+- **The budget: met, as the page said it would be with any pick.** `ka-c1` needs 7 new records: its own `run.stream` (L2) and `client.wait` (L4), and the shared `hand.stream`, `hand.late`, `number.rechain` (L2), the relay's `unknown` (a clause of `route-forward.1`, L1) and `retry.number` (L4, slice 4). By layer: L1 1, L2 4, L4 2 *(counted: results/counts.md)*. Before the run the page counted L2 at 112 of its cap of 115. The card lists the records.
+- **The pick breaks `O1All` where another survivor keeps it: met.** `ka-c1` breaks `O1All` on `loss`, `revive`, `retry` and `part`; `kag-c0`, `kah-c0` and the four K-b forms keep it on every world *(checked)*. The card argues both, with the pick's shortest trace (`part`, 10 states, above): a link loss ends the client's wait while the call still runs, so the write behind it can land before the call's own change. The cost of the other side: the next form in the order, `kbg-c0`, costs 10 behind a call against `ka-c1`'s 3, and in the leader-path model it is red at the page's heal on `calls` by slow drain *(measured: models/leader-path)*.
+- **The pick is a C1 form: met.** It rewords `write-surface.13` and API 3.6's lines on one frame and on `await` in a loop, since an ask behind its writer's unanswered call to its partition no longer leaves in that turn's frame. The card argues the best surviving kernel form against it: by the order, `kbg-c0` (own records 2, cost 10, `O1All` kept everywhere, but its resend runs fail `OneRun` and it drains slowly under load).
+- **No candidate survives: not met.**
+
+Three conditions are met, so a card goes, naming all three.
+
+**Not a card, but in STATUS and the owner's weekly note with the pick, and named in the card:**
+
+- One process's pipelined calls to one partition, and a write behind its own call there, now run one after another. Under `ka-c1` the client holds a later ask to the partition until the call answers: on `call-behind` the write to `p` waits 14 ticks and 4 commits, the write to `q` 4 ticks and 1 commit *(measured: models/leader-path)*.
+- The reading of A-10 by writer, which binds every candidate. It also means `nest`, `nest-cross` and `chain` say nothing about order by writer (D15).
+- The reading of A-10 after `unknown`. Here another survivor keeps `O1All` where the pick breaks it, so it is in the card, with the trace above.
+
+### What goes in STATUS and the owner's weekly note
+
+- **STATUS, under "Decided by the builder", one line:** the stream pick is `ka-c1` (K-a with the client wait C1, rechain after `unknown`), by the fixed order: all eight survive, seven keep `O1Def`, four hold nothing in Rust, three tie at 2 records, and the cost behind a call is 3 against 10 and 12; the runner-up is `kbg-c0`; the leader-path model confirms the pick.
+- **Also in STATUS:** the stage 4 rate is under DEV-03's 85 % (56.1 % on the pick's way, 67.3 % on any run), with the misses explained here, and the two readings taken after the run: the pick stands under the bar (D19), and the headline rate reads the model as run (D18). And: on the resend runs the pick as written fails `OkTrue` with no mistake planted, so a resend after `unknown` would need the table of running calls and the reading of `skipped` back *(checked, scratch)*. And the four properties the page lacks (S4-2), for the next model that judges answers.
+- **The weekly note:** the pick and the runner-up; the card, with its three conditions; the reading of A-10 by writer; that calls and writes behind a call to one partition now run one after another; the stage 4 rate; the slice 4 notes (the same-ask retry failure, D4; K-b's gap, D13).
+
+By the page's "What is written after the reading", these come next and are not done here: NOTES 49 closed for the stream; the "partial model:" evidence of `stream-numbers.4`, `.6` and `.7` replaced by both models; the records and rewords the pick needs, and the spec gaps both models met, each written into the spec before any code; slices.json's slice 1 models entry; and P5's two models run again with `sh probes/p5/run.sh`.
