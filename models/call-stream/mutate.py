@@ -34,7 +34,11 @@ A need probe's "where" may hold a "|": what is left of it decides whether
 its rule counts (the pick's way after unknown); what is right of it is run
 only for the record, and only if the left part did not catch it.  A need
 probe may switch off two rules at once: its rule, old text and new text then
-hold two parts joined by " && ".
+hold two parts joined by " && ".  The one-line mistakes use the "|" too: left
+of it is the pick's way after unknown (the worlds with rechain and the live
+runs), right of it the resend runs.  A one-line mistake's catch counts on any
+run of the model, the resend runs included, so the stage 4 rate is given both
+ways: on the pick's way only, and on any run.
 
 NOT_APPLY below names the (plant, candidate) pairs a named plant does not
 apply to, by a reading taken after the run, with the reason.  They are not
@@ -45,7 +49,14 @@ Environment: TLA_JAR (the tla2tools jar), WORK (a scratch folder, default
 may take, default 900), WORKERS (TLC workers, default 2), JOBS (runs side
 by side, default 1), HEAP (default 3g), BUDGET (stage 4: seconds of runs in
 all, default 14400, the page's 4 hours), PICK (stage 4: the pick and the
-runner-up, for example PICK="kbg-c0 kag-c0").
+runner-up, for example PICK="kbg-c0 kag-c0"), RESUME (the WORK folder of a
+stage that stopped: a run it already made is read back from there, not made
+again, when its planted model and its cfg are the same as now; a live run is
+always made again, since the walk's verdict is not in TLC's output).
+
+Each result is written to results/mutants.json as soon as it is known, so a
+stage that stops keeps what it found.  misses.txt beside this file explains
+each one-line mistake that is not caught; --report puts it in mutants.md.
 
 Usage: mutate.py stage3 CAND... [--only ID...]
                                     the plants and need probes on these candidates
@@ -67,6 +78,7 @@ WORKERS = os.environ.get("WORKERS", "2")
 JOBS = int(os.environ.get("JOBS", "1"))
 HEAP = os.environ.get("HEAP", "3g")
 BUDGET = int(os.environ.get("BUDGET", "14400"))
+RESUME = os.environ.get("RESUME", "")
 RESULTS = os.path.join(HERE, "results")
 sys.dont_write_bytecode = True
 sys.path.insert(0, HERE)
@@ -189,6 +201,17 @@ def tlc(folder, cand, place, invs, tag):
     with open(os.path.join(folder, name + ".out"), "w") as f:
         f.write(out)
     shutil.rmtree(meta, ignore_errors=True)
+    r = parse(out, place, invs, secs)
+    if live and r["verdict"] == "pass":
+        states, judged, goals, bad, _ = agef.check(dot)
+        r.update(verdict="live" if not bad else "stuck", judged=judged, goals=goals,
+                 cannot=len(bad))
+    if os.path.exists(dot):
+        os.remove(dot)
+    return r
+
+def parse(out, place, invs, secs):
+    """What one TLC output says."""
     if "No error has been found" in out:
         verdict = "pass"
     elif "is violated" in out:
@@ -202,15 +225,31 @@ def tlc(folder, cand, place, invs, tag):
     m = re.search(r"Invariant (\w+) is violated", out)
     d = re.findall(r"(\d+) distinct states found", out)
     depth = len(re.findall(r"^State \d+:", out, re.M))
-    r = dict(place=place, invs=invs, verdict=verdict, inv=m.group(1) if m else None,
-             distinct=int(d[-1]) if d else None, depth=depth, secs=secs)
-    if live and verdict == "pass":
-        states, judged, goals, bad, _ = agef.check(dot)
-        r.update(verdict="live" if not bad else "stuck", judged=judged, goals=goals,
-                 cannot=len(bad))
-    if os.path.exists(dot):
-        os.remove(dot)
-    return r
+    return dict(place=place, invs=invs, verdict=verdict, inv=m.group(1) if m else None,
+                distinct=int(d[-1]) if d else None, depth=depth, secs=secs)
+
+def resumed(folder, cand, place, invs, tag):
+    """A run that a stopped stage (RESUME) already made, read back, or None.
+    Only when the planted model and the cfg are the same as now.  Live runs
+    are made again: the walk's verdict is not in TLC's output."""
+    if not RESUME or place in LIVE:
+        return None
+    old = os.path.join(RESUME, "mutants", tag)
+    name = write_cfg(folder, cand, place, invs, tag)
+    paths = [os.path.join(d, f) for d in (old, folder)
+             for f in ("CallStream.tla", name + ".cfg")]
+    out = os.path.join(old, name + ".out")
+    if not all(os.path.exists(x) for x in paths + [out]):
+        return None
+    same = [open(paths[i]).read() == open(paths[i + 2]).read() for i in (0, 1)]
+    if not all(same):
+        return None
+    text = open(out).read()
+    if "TIMEOUT" in text or "No error has been found" not in text and "is violated" not in text:
+        return None
+    shutil.copy(out, os.path.join(folder, name + ".out"))
+    secs = round(os.path.getmtime(out) - os.path.getmtime(os.path.join(old, name + ".cfg")))
+    return dict(parse(text, place, invs, secs), resumed=True)
 
 # ---------------------------------------------------------------- what holds unplanted
 
@@ -358,7 +397,7 @@ def run_row(row, cand, base, runs, log, budget=None):
             res["by"] = "not run: the time for stage 4 ran out"
             res["notrun"] = True
             return res
-        r = tlc(folder, cand, place, invs, row["id"])
+        r = resumed(folder, cand, place, invs, row["id"]) or tlc(folder, cand, place, invs, row["id"])
         res["runs"].append(r)
         if budget is not None:
             with lock:
@@ -391,6 +430,8 @@ def line_of(res):
         return f"ok {kind} {res['id']} {res['cand']}: n/a: {res['na']}"
     if res["caught"]:
         msg = f"caught by {res['by']}"
+    elif res["kind"] == "line" and res.get("also"):
+        msg = f"not caught on the pick's way; caught on a resend run: {res['also']}"
     else:
         msg = "not caught" + (f" ({res['by']})" if res["by"] else "")
         if res.get("also"):
@@ -427,6 +468,8 @@ def stage(rows, cands, budget=None):
     def one(job):
         res = run_row(job[0], job[1], base, runs, log, budget)
         log(line_of(res))
+        with lock:
+            save([res])
         return res
     with ThreadPoolExecutor(max_workers=JOBS) as ex:
         results += list(ex.map(one, jobs))
@@ -462,7 +505,10 @@ def report(rows):
                    "needed, so it is not written. Runs outside that way are for the record only."),
                   ("line", "One-line mistakes (stage 4)",
                    "On the pick and the runner-up. 85 % must be caught (DEV-03), each miss "
-                   "explained.")]
+                   "explained. A catch counts on any run of the model, the resend runs "
+                   "included. Each mistake is run first on the pick's way after `unknown` "
+                   "(rechain: the thirteen worlds and the live runs); one not caught there is "
+                   "run on the resend runs too. So the rate is given both ways.")]
         # One line per mistake, one column per candidate: where it was first caught.
         cands = [c for c in CANDS if any(r["cand"] == c for r in rows)]
         ids = sorted({r["id"] for r in rows if r["kind"] in ("plant", "need")})
@@ -494,6 +540,9 @@ def report(rows):
             na = [r for r in part if r.get("na")]
             part = [r for r in part if not r.get("na")]
             n = sum(r["caught"] for r in part)
+            if kind == "line":
+                line_part(f, title, text, part)
+                continue
             f.write(f"\n## {title}: {n} of {len(part)} caught"
                     + (f" ({len(na)} more n/a)" if na else "") + f"\n\n{text}\n\n")
             f.write("| id | candidate | rule | the mistake | its row | caught by | runs |\n"
@@ -519,6 +568,129 @@ def report(rows):
                 if base[k]["how"] != "runs.txt":
                     f.write(f"| {k} | {' '.join(base[k]['holds']) or 'none'} | {base[k]['how']} |\n")
 
+def rates(part):
+    """(caught on the pick's way, caught on any run, pairs not run, pairs run)"""
+    ran = [r for r in part if not r.get("notrun")]
+    way = sum(r["caught"] for r in ran)
+    anyrun = sum(r["caught"] or bool(r.get("also")) for r in ran)
+    return way, anyrun, len(part) - len(ran), len(ran)
+
+def pct(n, d):
+    return f"{100 * n / d:.1f} %" if d else "-"
+
+def read_misses():
+    """misses.txt: id ; candidate ; class ; why (one line per miss)."""
+    out = {}
+    path = os.path.join(HERE, "misses.txt")
+    if not os.path.exists(path):
+        return out
+    for line in open(path):
+        if not line.strip() or line.startswith("#"):
+            continue
+        f = [x.strip() for x in line.rstrip("\n").split(" ; ")]
+        if len(f) != 4:
+            raise SystemExit(f"misses.txt: a line has {len(f)} fields, not 4: {line.strip()}")
+        out[(f[0], f[1])] = (f[2], f[3])
+    return out
+
+def line_part(f, title, text, part):
+    """The stage 4 part of mutants.md."""
+    way, anyrun, notrun, ran = rates(part)
+    f.write(f"\n## {title}: {way} of {ran} caught on the pick's way, {anyrun} of {ran} on any run"
+            f"\n\n{text}\n\n")
+    cands = [c for c in CANDS if any(r["cand"] == c for r in part)]
+    f.write("| | " + " | ".join(cands) + " | both |\n|---|" + "---|" * (len(cands) + 1) + "\n")
+    cols = [[r for r in part if r["cand"] == c] for c in cands] + [part]
+    for label, k in (("pairs run", 3), ("caught on the pick's way", 0), ("caught on any run", 1)):
+        cells = []
+        for col in cols:
+            x = rates(col)
+            cells.append(str(x[k]) if k == 3 else f"{x[k]} ({pct(x[k], x[3])})")
+        f.write(f"| {label} | " + " | ".join(cells) + " |\n")
+    if notrun:
+        f.write(f"| not run in the time | " + " | ".join(str(rates(c)[2]) for c in cols) + " |\n")
+    f.write(f"\nThe bar is 85 % (DEV-03). On the pick's way: {pct(way, ran)}; on any run: "
+            f"{pct(anyrun, ran)}.\n")
+    nruns = sum(len(r["runs"]) for r in part)
+    nsecs = sum(x["secs"] for r in part for x in r["runs"])
+    f.write(f"\n{nruns} runs of TLC, {nsecs} s of runs summed (the page allows {BUDGET} s); "
+            f"{notrun} pairs not run in that time.")
+    off = sorted({r["id"] for r in rows_of() if r["kind"] == "line"} - {r["id"] for r in part})
+    if off:
+        f.write(f" {', '.join(off)} are live on neither {' nor '.join(cands)}, so they are not run here.")
+    f.write("\n")
+    # one line per mistake, one column per candidate
+    ids = sorted({r["id"] for r in part})
+    by = {(r["id"], r["cand"]): r for r in part}
+    f.write("\n### Stage 4 at a glance\n\nThe first catch per candidate: the property and the "
+            "run. \"-\" means the line is not live for that candidate.\n\n")
+    f.write("| id | rule | " + " | ".join(cands) + " |\n|---|---|" + "---|" * len(cands) + "\n")
+    for i in ids:
+        cells = []
+        for c in cands:
+            r = by.get((i, c))
+            if r is None:
+                cells.append("-")
+            elif r.get("notrun"):
+                cells.append("not run")
+            elif r["caught"]:
+                cells.append(r["by"].split(" (")[0].replace(" on ", ", "))
+            elif r.get("also"):
+                cells.append(r["also"].split(" (")[0].replace(" on ", ", ") + " (resend)")
+            else:
+                cells.append("**not caught**")
+        rule = next(r["rule"] for r in part if r["id"] == i)
+        f.write(f"| {i} | `{rule}` | " + " | ".join(cells) + " |\n")
+    # each miss, explained
+    misses = read_misses()
+    miss = [r for r in part if not r["caught"] and not r.get("notrun")]
+    if miss:
+        f.write("\n### Each mistake not caught on the pick's way, explained\n\n"
+                "Classes, as P5 and models/slot-move explain theirs: *equivalent* (no behaviour a "
+                "property can see differs), *dead on these worlds* (the line acts only in a state "
+                "no world reaches; the world that would reach it is named), *bound* (a world has "
+                "the ingredients, but a constant is too small), *the property does not look* "
+                "(the harm is real, but no required property reads it), *model gap* (fixed, or "
+                "open), *covered by a rule not written* (only a rule that counts.md leaves "
+                "unwritten hides it; with that rule off, as the pick is written, a required "
+                "property catches it). A mistake caught on a resend run counts as caught on any run; its row "
+                "still says why the pick's way does not see it.\n\n")
+        f.write("| id | candidate | the mistake | caught on a resend run | class | why |\n"
+                "|---|---|---|---|---|---|\n")
+        tally = {}
+        for r in miss:
+            cls, why = misses.get((r["id"], r["cand"]), ("**not explained yet**", ""))
+            also = r["also"] if r.get("also") else "no"
+            f.write(f"| {r['id']} | {r['cand']} | {r['what']} | {also} | {cls} | {why} |\n")
+            tally[cls] = tally.get(cls, 0) + 1
+        still = [r for r in miss if not r.get("also")]
+        f.write(f"\n{len(miss)} pairs are not caught on the pick's way; {len(miss) - len(still)} of "
+                f"them are caught on a resend run, and {len(still)} on no run. By class: "
+                + "; ".join(f"{k} {v}" for k, v in sorted(tally.items(), key=lambda x: -x[1]))
+                + ".\n")
+        eq = sum(1 for r in still if misses.get((r["id"], r["cand"]), ("",))[0] == "equivalent")
+        if eq:
+            f.write(f"\nFor the record only (the bar counts every pair): leaving out the {eq} "
+                    f"equivalent ones, which no property can tell apart in the model as run, "
+                    f"{anyrun} of {ran - eq} are caught on any run ({pct(anyrun, ran - eq)}).\n")
+    # the full table
+    f.write("\n### Every pair\n\n| id | candidate | rule | the mistake | caught by | runs |\n"
+            "|---|---|---|---|---|---|\n")
+    for r in part:
+        if r.get("notrun"):
+            by = "not run: the time for stage 4 ran out"
+        elif r["caught"]:
+            by = r["by"]
+        elif r.get("also"):
+            by = f"not on the pick's way; on a resend run: {r['also']}"
+        else:
+            by = "**not caught**"
+        if r.get("stopped"):
+            by += "; stopped: " + ", ".join(r["stopped"])
+        secs = sum(x["secs"] for x in r["runs"])
+        f.write(f"| {r['id']} | {r['cand']} | `{r['rule']}` | {r['what']} | {by} | "
+                f"{len(r['runs'])}, {secs} s |\n")
+
 def main(argv):
     if argv[:1] == ["--check"]:
         bad = 0
@@ -536,7 +708,13 @@ def main(argv):
               f"{bad} do not parse")
         return 1 if bad else 0
     if argv[:1] == ["--report"]:
-        report(json.load(open(os.path.join(RESULTS, "mutants.json"))))
+        rows = json.load(open(os.path.join(RESULTS, "mutants.json")))
+        report(rows)
+        line = [r for r in rows if r["kind"] == "line"]
+        if line:
+            way, anyrun, _, ran = rates(line)
+            print(f"one-line mistakes: {way} of {ran} caught on the pick's way ({pct(way, ran)}), "
+                  f"{anyrun} of {ran} on any run ({pct(anyrun, ran)})")
         return 0
     if argv[:1] == ["stage3"]:
         args = argv[1:]
@@ -557,10 +735,11 @@ def main(argv):
         notrun = [f"{r['id']} {r['cand']}" for r in res if r.get("notrun")]
         if notrun:
             print("not run in the time: " + ", ".join(notrun))
-        line = [r for r in res if r["kind"] == "line" and not r.get("notrun")]
+        line = [r for r in res if r["kind"] == "line"]
         if line:
-            n = sum(r["caught"] for r in line)
-            print(f"one-line mistakes: {n} of {len(line)} caught ({100 * n // len(line)} %)")
+            way, anyrun, _, ran = rates(line)
+            print(f"one-line mistakes: {way} of {ran} caught on the pick's way ({pct(way, ran)}), "
+                  f"{anyrun} of {ran} on any run ({pct(anyrun, ran)})")
     else:
         print(__doc__)
         return 1

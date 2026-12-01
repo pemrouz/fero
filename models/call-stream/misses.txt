@@ -1,0 +1,86 @@
+# Each one-line mistake of stage 4 that is not caught on the pick's way
+# after unknown (rechain: the worlds and the live runs), and why.
+# mutate.py --report puts these lines into results/mutants.md.
+#
+# id ; candidate ; class ; why
+#
+# Classes, as P5 and models/slot-move explain their misses:
+#   equivalent              no behaviour a property can see differs
+#   dead on these worlds    the line acts only in a state no world reaches
+#   bound                   a world has the ingredients, but a constant is too small
+#   property does not look  the harm is real, but no required property reads it
+#   model gap, open         the model cannot show the harm, and the page does not let it
+#   covered by a rule not written
+#                           only a rule that the count test leaves unwritten (counts.md)
+#                           hides the mistake; with that rule off, as the pick is written,
+#                           a required property catches it
+#   caught on a resend run  it counts as caught on any run; the why says why the pick's way misses it
+#
+# "The pick as written" means the model with the rules that counts.md leaves
+# unwritten switched off: the table of running calls (s06) and the reading of
+# skipped (s18), and for the K-b forms the cancel rule (s11) too.  With them
+# off, the unplanted model still passes every safety property on all 13
+# worlds, for ka-c1 and for kbg-c0.
+#
+# "Same counts" means: on every run the mistake was tried on (the 13 worlds,
+# their 13 O1Def runs, the 4 live runs and the 3 resend runs), the planted
+# model has exactly the unplanted model's number of distinct states.
+#
+# Four properties were written for scratch runs only, to show where a harm
+# is; none is in the model, and none is required by the page.  Each holds on
+# the unplanted model for ka-c1 and kbg-c0 wherever it was run.
+#   DoorTrue        a write told door (refused outside the log) has no committed entry
+#   NoFalseSkipOwn  an ask told skipped has a committed record of its own, not only its number
+#   OkOwnNumber     a call told ok got it from a run of its current number
+#   NoLostOk        a call is not told skipped while a run of its number ended in this
+#                   term with every record committed
+#
+# Scratch places, also not in the model: pipe-loss (pipe with MaxLoss 1),
+# loss and revive with MaxDup 1, loss with C 2.
+m03 ; kbg-c0 ; property does not look ; A cancelled run's later hand-ins land. A run is cancelled only after its call was told unknown and a later ask named a number before below it, so its changes land after a later ask's: the order after unknown. That is O1All, recorded and not required. O1All fails with the mistake on loss, part, retry and revive (traces of 9 to 12 states) and holds unplanted on all four (9,115, 6,675, 20,975 and 32,160 distinct states). No required property fails on the 33 runs.
+m04 ; ka-c1 ; dead on these worlds ; A run's ask to g1 goes in W's session stream, not the run's. No script has W's session write to g1 itself, so the stream in g1 is used by that run alone and its name changes nothing: same counts on 32 runs. On rs-other the two runs of the call share W's stream with the mistake (26,096 to 27,088 states), and each ask still lands once, in order. A script where W also writes a row of g1 beside the call (CO with a root write to r) would reach it: the run's ask would then take numbers W's own asks use.
+m04 ; kbg-c0 ; dead on these worlds ; As for ka-c1: same counts on 32 runs; on rs-other the two runs share W's stream (362,040 to 348,868 states) and nothing fails. A script where W also writes to g1 would reach it.
+m11 ; ka-c1 ; caught on a resend run ; Caught by NoStuck on rs-crash. On the pick's way the line acts (a write's copy at the mark is refused gap, not answered as a repeat), but the client learns a write's answer from its committed entry, so the gap only costs one more send. The harm, a call's copy sent again after unknown that meets its own take or end record and is refused gap for ever, needs a resend.
+m11 ; kbg-c0 ; caught on a resend run ; Caught by NoStuck on rs-loss. As for ka-c1: on the pick's way only a write's copy meets the mark, and its answer comes from its committed entry.
+m12 ; kbg-c0 ; equivalent ; A call answers without its g0 records committed. Under K-b the end record is the run's last record in g0, appended after every hand-in, and a log commits in order. So the next line (the end record committed) already means every g0 record of the run is committed. Same counts on all 33 runs. For ka-c1 the take record comes first, and the mistake is caught (OkTrue on core).
+m13 ; ka-c1 ; equivalent ; The take or end record need only be appended. The line above already asks every record of the run to be committed, and the take or end record carries the run's id. Same counts on all 33 runs.
+m13 ; kbg-c0 ; equivalent ; As for ka-c1: the line above covers the end record. Same counts on all 33 runs.
+m14 ; ka-c1 ; equivalent ; The record in g1 need only be appended. The same line above covers every group, g1 included. Same counts on all 33 runs.
+m14 ; kbg-c0 ; equivalent ; As for ka-c1. Same counts on all 33 runs.
+m26 ; ka-c1 ; equivalent ; An older copy of an ask may be answered. The copies of one ask carry one number, and a leader judges a copy by its number and its number before, so an older copy gets an answer its newest copy could get then: ok from the committed entry, a repeat's answer, or gap and send again. The line acts on dup, rs-crash and rs-other (dup 1,570 to 1,572 states), and nothing fails.
+m26 ; kbg-c0 ; equivalent ; As for ka-c1. It acts on dup, rs-crash and rs-other (dup 23,722 to 28,338 states), and nothing fails.
+m30 ; ka-c1 ; caught on a resend run ; Caught by OkTrue on rs-crash. A kept answer is given only to a second copy of a call that ended in this term. Under rechain a call reaches a leader once (the reach checks r-wait and r-second are found only on rs-crash), so the line never acts on the pick's way: same counts on all 30 of its runs.
+m30 ; kbg-c0 ; caught on a resend run ; Caught by OkTrue on rs-crash. As for ka-c1.
+m32 ; ka-c1 ; dead on these worlds ; A repeat with no record at all is answered ok. The model keeps every record (floors are not modelled, the page says so), so a number at or below the mark has its record unless it is a hole, and a hole's ask is never its writer's latest copy again: it already has its last answer. Same counts on all 33 runs. A world with floors, where a leader no longer holds the records below a floor, would reach it.
+m32 ; kbg-c0 ; dead on these worlds ; As for ka-c1. Same counts on all 33 runs.
+m34 ; ka-c1 ; caught on a resend run ; Caught by NoStuck on rs-crash. The table of running calls is reached only by a second copy of a running call, which only a resend makes (r-wait is found only on rs-crash). Same counts on the 30 runs of the pick's way.
+m34 ; kbg-c0 ; caught on a resend run ; Caught by NoStuck on rs-crash. As for ka-c1.
+m38 ; ka-c1 ; covered by a rule not written ; A call's earlier copy stays in flight when it is sent again. In the model the take record and the table of running calls cover for it: the other copy is a repeat or waits in the table, the call runs once, and nothing fails (dup 1,570 to 5,035 states; it also acts on the big bounds and on dup with 2 leader changes and a link loss, and nothing fails there). But counts.md leaves the table and the reading of skipped unwritten (D12: the relay's unknown is written in their place). With both off, as the pick is written, OkTrue fails on dup (6 states): the older copy is taken, its take record commits, and the newer copy then meets that record while the run is still live; it is told skipped, read as ok, so the call is told ok before its run made any step. (With the table off alone, NoFalseSkip fails the same way.) So this is a real mistake in the pick as written, which the model as run hides. For kbg-c0 it is caught (OneRun on dup).
+m39 ; ka-c1 ; covered by a rule not written ; A call is sent again after a leader took it: the one-line form of the need probe s17, on the relay's unknown, the rule written in place of the table and the reading of skipped (D12). As for m38, in the model the take record and the table cover for it (dup 1,570 to 5,211 states, nothing fails). With the table and the reading of skipped off, as the pick is written, OkTrue fails on dup (6 states).
+m42 ; ka-c1 ; covered by a rule not written ; A relay forwards a call's copy twice. As for m38: in the model nothing fails (dup 1,570 to 6,328 states); with the table and the reading of skipped off, as the pick is written, OkTrue fails on dup (5 states).
+m43 ; ka-c1 ; property does not look ; A relay forwards a write's copy twice where the door may refuse it. Only loss and revive have the door, and both have MaxDup 0, so the line never acts: same counts on all 33 runs (a bound). With MaxDup 1 beside the door (loss and revive, scratch), every required property still holds (19,534 and 74,918 states), while DoorTrue fails (traces of 13 and 8 states): the kept copy is refused at the door after the first was taken, and the write is told door though it is written. No required property says a write told door is not written.
+m43 ; kbg-c0 ; property does not look ; As for ka-c1: never acts on the 33 runs; with MaxDup 1 beside the door the required properties hold (43,770 and 160,128 states) and DoorTrue fails (13 and 8 states).
+m44 ; ka-c1 ; property does not look ; A copy sent again may be refused at the door. A write whose entry a leader change left in the tail is sent again, refused at the door, and told door; a Revive then brings its entry back and it commits. DoorTrue fails on revive (9 states, 1,384 distinct) and holds unplanted there. It acts on loss, revive and rs-loss, and no required property fails.
+m44 ; kbg-c0 ; property does not look ; As for ka-c1: DoorTrue fails on revive (9 states, 2,165 distinct); no required property fails.
+m45 ; ka-c1 ; model gap, open ; A refusal at the door is answered before the log end it was judged on commits. In the model the door reads nothing (any first send of a write may be refused), so a refusal judged on a log end that a new leader drops looks just like a fresh one. It acts on loss, revive and rs-loss, nothing fails, and DoorTrue still holds. A model whose door reads rows (refuse when a row is missing) would show a refusal based on a write the new leader no longer has. The page models no rows and makes the door a free choice, so this cannot be fixed inside the page.
+m45 ; kbg-c0 ; model gap, open ; As for ka-c1.
+m46 ; ka-c1 ; property does not look ; The answer to a refusal at the door does not check that it is the ask's latest copy. In loss and revive a write has one copy and no forward twice, and a leader change clears the refusals, so the line never acts: same counts on all 33 runs (a bound). With C 2 beside the door (loss, scratch), every required property still holds (206,017 states) and DoorTrue fails (7 states): an old copy's refusal answers a write whose newer copy was taken.
+m46 ; kbg-c0 ; property does not look ; As for ka-c1: never acts on the 33 runs; with C 2 beside the door the required properties hold (435,283 states) and DoorTrue fails (7 states).
+m53 ; ka-c1 ; equivalent ; A retried call still holds the client wait. A retry is sent only after every other ask of its writer and partition went (it counts as made last), and from the unknown to the retry's first send its number is 0. So no ask that could wait on it is still unsent, and the guard never decides. Same counts on all 33 runs.
+m54 ; ka-c1 ; caught on a resend run ; Caught by NoStuck on rs-crash. On the pick's way the leader's live runs are read only by the table (reached only with a resend) and by what a gap waits for, where a stale run's end is one more change to send again after. So it acts, but harms nothing there.
+m54 ; kbg-c0 ; caught on a resend run ; Caught by NoStuck on rs-crash. As for ka-c1.
+m56 ; ka-c1 ; property does not look ; The retry takes a new number, but the call's old number is not made a hole. Under C1 the write behind the call is sent after the unknown and takes that same old number. It meets the call's take record and is told skipped: a write that was never written is told it was. NoFalseSkip asks only that the number is committed, and it is, by the call. NoFalseSkipOwn fails on retry (7 states) and holds unplanted (61,939 states). For kbg-c0, under C0, the write takes its number at once, before the unknown, and the mistake is caught (NoStuck on retry).
+m57 ; kbg-c0 ; equivalent ; The cancel rule also marks runs of an earlier term. Every reader of a run's cancelled mark also asks that the run be of this term, so the mark on a stale run is never read. It acts on 25 of the 33 runs and on pipe-loss, and nothing fails.
+m58 ; kbg-c0 ; equivalent ; An ask whose number before is a run's own number ends that run. Under K-b a stream's mark reaches a running call's number only by that run's own end record, which is written at its end; so an ask taken with that number before never meets the run live. Same counts on all 33 runs, and on pipe-loss (2,856 states).
+m59 ; kbg-c0 ; bound ; An ask also ends a run whose number is above its own. That needs two calls in one stream of one writer and a late copy of a call told unknown, taken after a later call started. pipe, nest-pipe and nest-cross have two root calls in W's stream, and all three have no link loss (MaxLoss 0); the worlds with a link loss have one call. Same counts on all 33 runs. With a link loss added (scratch: pipe, and nest-pipe), NoStuck fails (traces of 12 to 23 states), and every required property holds unplanted there (2,856 and 83,513 states).
+m60 ; ka-c1 ; caught on a resend run ; Caught by OkTrue on rs-crash. A repeat of a call after a leader change needs a second copy, which only a resend makes; same counts on the 30 runs of the pick's way.
+m60 ; kbg-c0 ; model gap, open ; A call's kept answer is kept across a leader change. It acts on the resend runs only, and every ok it adds is true: under K-b only a run whose end record committed can answer, and a run writes its end record only after its last step in its own term, so it made every step and each of its records committed (OkTrue holds). The rule is about what a new leader holds: a leader loses its kept answers at a leader change. The model reads every leader's answers from one set of runs, limited by term, so it cannot show a leader answering from memory it no longer has. The page fixes the group as P5's, a log and a commit index, so this cannot be fixed inside the page.
+m61 ; ka-c1 ; property does not look ; The kept answer is dropped: a repeat of a call that ended in this term is answered from its record, so skipped, read as unknown. The call ran and committed, and is told unknown: an ok lost, not a wrong answer. It acts on the resend runs only. No required property asks for that ok. NoLostOk fails on rs-crash and rs-loss (12 and 13 states) and holds unplanted.
+m61 ; kbg-c0 ; property does not look ; As for ka-c1: NoLostOk fails on rs-crash and rs-loss (12 and 13 states).
+m62 ; ka-c1 ; caught on a resend run ; Caught by OkTrue on rs-crash. A repeat of a call reaches a leader only with a resend; same counts on the 30 runs of the pick's way.
+m62 ; kbg-c0 ; caught on a resend run ; Caught by OkTrue on rs-crash. As for ka-c1.
+m65 ; kbg-c0 ; model gap, open ; A call answers ok from a run of an earlier term. Under K-b such a run can answer only if its end record committed, so it made every step in its own term and each of its records committed: every ok it adds is true (OkTrue holds; it acts on 31 of the 33 runs). The rule is that a leader that lost its term cannot answer; the model's answer is not a message from the leader that ran the call, so it cannot show that, as for m60. For ka-c1 the mistake is caught (OkTrue on nest: a stale run with a dropped hand-in answers ok).
+m66 ; ka-c1 ; property does not look ; A retried call answers ok from the run of its old number. That run did every step and committed, so OkTrue holds; but the ok answers the retry, a new ask whose own number never ran. OkOwnNumber fails on retry (12 states) and holds unplanted. It acts on retry and retry-live only.
+m66 ; kbg-c0 ; property does not look ; As for ka-c1: OkOwnNumber fails on retry (11 states).
+m67 ; kbg-c0 ; caught on a resend run ; Caught by NoStuck on rs-crash. On the pick's way a stale run's end record lands, but its call was told unknown and its number is a hole, so counting it changes no answer and no later take. The harm, the call sent again after the unknown and meeting that end record, needs a resend.
+m68 ; kbg-c0 ; equivalent ; A cancelled run writes its end record. In the page's worlds the ask that cancels is a write with a higher number, which moves the mark past the run's number, so the end record is never allowed: same counts on all 33 runs. On pipe-loss, where a call cancels a call, the end record lands (2,856 to 3,208 states) and nothing fails: the cancelled call was told unknown and its number is a hole, so counting it changes no answer and no later take.

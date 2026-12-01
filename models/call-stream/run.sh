@@ -10,6 +10,8 @@
 #   HEAP     the Java heap of each run                      default 3g
 #   CKPT     minutes between a big bound's checkpoints      default 10
 #   PICK     stage 4 only: the pick and the runner-up       for example "kbg-c0 kag-c0"
+#   RESUME   stage 4 only: the WORK folder of a stage 4 that stopped; the runs
+#            it made are read back from there (mutate.py says when)
 #
 #   ./run.sh                 stages 1 to 3 for every candidate: the worlds,
 #                            then for survivors the order, resend, live and

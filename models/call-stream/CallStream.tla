@@ -334,7 +334,7 @@ Judge(m, hs) ==
     THEN Refuse(m, hi, hs)                                          \* @rule new:call.busy
     ELSE IF TableOn /\ IsCall(a) /\ \E r \in Live : r.a = a /\ r.n = m.n   \* @rule new:call.table
     THEN \* a copy of a running call waits for that run's answer
-         /\ LET r == CHOOSE r \in Live : r.a = a /\ r.n = m.n
+         /\ LET r == CHOOSE r \in Live : r.a = a /\ r.n = m.n      \* @rule new:call.table
             IN runs' = (runs \ {r}) \cup {[r EXCEPT !.c = Max({@, m.c})]}   \* @rule new:call.table
          /\ held' = hs
          /\ UNCHANGED <<log, status, num, holes, copies, taken, retried, resent, gapped,
