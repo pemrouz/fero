@@ -167,6 +167,18 @@
   ],
   "how": "runs.txt"
  },
+ "ka-c0 revive": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
  "ka-c0 rs-crash": {
   "holds": [
    "Once",
@@ -368,6 +380,18 @@
  "ka-c1 retry-live": {
   "holds": [
    "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "ka-c1 revive": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
   ],
   "how": "runs.txt"
  },
@@ -575,6 +599,18 @@
   ],
   "how": "runs.txt"
  },
+ "kag-c0 revive": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
  "kag-c0 rs-crash": {
   "holds": [
    "Once",
@@ -776,6 +812,18 @@
  "kah-c0 retry-live": {
   "holds": [
    "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "kah-c0 revive": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
   ],
   "how": "runs.txt"
  },
@@ -983,6 +1031,18 @@
   ],
   "how": "runs.txt"
  },
+ "kbg-c0 revive": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
  "kbg-c0 rs-crash": {
   "holds": [
    "Once",
@@ -1181,6 +1241,18 @@
  "kbg-c1 retry-live": {
   "holds": [
    "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "kbg-c1 revive": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
   ],
   "how": "runs.txt"
  },
@@ -1385,6 +1457,18 @@
   ],
   "how": "runs.txt"
  },
+ "kbh-c0 revive": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
+  ],
+  "how": "runs.txt"
+ },
  "kbh-c0 rs-crash": {
   "holds": [
    "Once",
@@ -1583,6 +1667,18 @@
  "kbh-c1 retry-live": {
   "holds": [
    "CanFinish"
+  ],
+  "how": "runs.txt"
+ },
+ "kbh-c1 revive": {
+  "holds": [
+   "Once",
+   "InOrder",
+   "SlotSeq",
+   "OneRun",
+   "OkTrue",
+   "NoFalseSkip",
+   "NoStuck"
   ],
   "how": "runs.txt"
  },

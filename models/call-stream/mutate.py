@@ -26,13 +26,19 @@ Properties a row may name:
   safety            any of the safety properties, CanFinish included
 
 The places a row runs on (mutants.txt, column "where"):
-  worlds   the twelve worlds, with rechain (the pick's way after unknown)
+  worlds   the worlds (the page's twelve and revive), with rechain (the pick's way after unknown)
   resend   the resend runs rs-crash, rs-loss, rs-other
   live     the live runs live, nest-live, chain-live, retry-live
   or a list of run names.
 A need probe's "where" may hold a "|": what is left of it decides whether
 its rule counts (the pick's way after unknown); what is right of it is run
-only for the record, and only if the left part did not catch it.
+only for the record, and only if the left part did not catch it.  A need
+probe may switch off two rules at once: its rule, old text and new text then
+hold two parts joined by " && ".
+
+NOT_APPLY below names the (plant, candidate) pairs a named plant does not
+apply to, by a reading taken after the run, with the reason.  They are not
+run, and are reported "n/a".
 
 Environment: TLA_JAR (the tla2tools jar), WORK (a scratch folder, default
 ./target/work), HEAVY (an optional wrapper command), LIMIT (seconds one run
@@ -68,7 +74,7 @@ import agef
 
 CANDS = ["ka-c0", "ka-c1", "kag-c0", "kah-c0", "kbg-c0", "kbh-c0", "kbg-c1", "kbh-c1"]
 # The worlds, small first (stage 1's counts), then the other runs.
-WORLDS = ["core", "nest", "pipe", "other", "chain", "crash", "loss", "part", "dup",
+WORLDS = ["core", "nest", "pipe", "other", "chain", "crash", "loss", "part", "revive", "dup",
           "nest-pipe", "retry", "nest-cross"]
 NESTED = ["nest", "nest-pipe", "nest-cross", "chain"]
 RESEND = ["rs-crash", "rs-loss", "rs-other"]
@@ -77,6 +83,14 @@ SAFETY = ["Once", "InOrder", "SlotSeq", "OneRun", "OneRunPerNumber", "OkTrue",
           "NoFalseSkip", "NoStuck"]
 MODULES = ["CallStream.tla", "CallStreamLive.tla", "CallStreamReach.tla"]
 lock = threading.Lock()
+
+# Named plants that do not apply to a candidate, by a reading taken after the
+# run (mutants.txt says why too).
+S08_NA = ("switching the client wait off gives this candidate's C0 twin, state for "
+          "state on ten worlds; its kernel side keeps the order, so here the wait is a "
+          "defining rule, not a mistake")
+NOT_APPLY = {("s08", "kbg-c1"): S08_NA + " (kbg-c0)",
+             ("s08", "kbh-c1"): S08_NA + " (kbh-c0)"}
 
 # ---------------------------------------------------------------- mutants.txt
 
@@ -105,20 +119,27 @@ def tags(line):
     return m.group(1).split() if m else []
 
 def plant(row, folder):
-    """Write the model with the one-line change into folder."""
+    """Write the model with the one-line change (or, for a probe of two rules,
+    the two one-line changes) into folder.  Returns the line numbers."""
     lines = open(os.path.join(HERE, "CallStream.tla")).read().split("\n")
-    hits = [i for i, l in enumerate(lines) if row["rule"] in tags(l) and row["old"] in l]
-    if len(hits) != 1:
-        raise SystemExit(f"{row['id']} {row['rule']}: the old text matches {len(hits)} marked lines, not 1")
-    i = hits[0]
-    if lines[i].count(row["old"]) != 1:
-        raise SystemExit(f"{row['id']}: the old text is on its line more than once")
-    lines[i] = lines[i].replace(row["old"], row["new"], 1)
+    parts = [x.split(" && ") for x in (row["rule"], row["old"], row["new"])]
+    if len({len(x) for x in parts}) != 1:
+        raise SystemExit(f"{row['id']}: rule, old and new text have not the same number of parts")
+    at = []
+    for rule, old, new in zip(*parts):
+        hits = [i for i, l in enumerate(lines) if rule in tags(l) and old in l]
+        if len(hits) != 1:
+            raise SystemExit(f"{row['id']} {rule}: the old text matches {len(hits)} marked lines, not 1")
+        i = hits[0]
+        if lines[i].count(old) != 1:
+            raise SystemExit(f"{row['id']}: the old text is on its line more than once")
+        lines[i] = lines[i].replace(old, new, 1)
+        at.append(i + 1)
     os.makedirs(folder, exist_ok=True)
     open(os.path.join(folder, "CallStream.tla"), "w").write("\n".join(lines))
     for f in MODULES[1:] + ["agef.py"]:
         shutil.copy(os.path.join(HERE, f), folder)
-    return i + 1
+    return at
 
 # ---------------------------------------------------------------- one TLC run
 
@@ -366,6 +387,8 @@ def run_row(row, cand, base, runs, log, budget=None):
 
 def line_of(res):
     kind = {"plant": "plant", "need": "need probe", "line": "mistake"}[res["kind"]]
+    if res.get("na"):
+        return f"ok {kind} {res['id']} {res['cand']}: n/a: {res['na']}"
     if res["caught"]:
         msg = f"caught by {res['by']}"
     else:
@@ -389,14 +412,24 @@ def stage(rows, cands, budget=None):
     def log(s):
         with lock:
             print(s, flush=True)
-    jobs = [(row, c) for row in rows for c in cands if applies_to(row, c)]
+    jobs = [(row, c) for row in rows for c in cands
+            if applies_to(row, c) and (row["id"], c) not in NOT_APPLY]
     results = []
+    for row in rows:
+        for c in cands:
+            if applies_to(row, c) and (row["id"], c) in NOT_APPLY:
+                res = dict(id=row["id"], kind=row["kind"], cand=c, rule=row["rule"],
+                           what=row["what"], by_row=" ".join(row["by"]), caught=False,
+                           by=None, also=None, runs=[], unplanted=[],
+                           na=NOT_APPLY[(row["id"], c)])
+                log(line_of(res))
+                results.append(res)
     def one(job):
         res = run_row(job[0], job[1], base, runs, log, budget)
         log(line_of(res))
         return res
     with ThreadPoolExecutor(max_workers=JOBS) as ex:
-        results = list(ex.map(one, jobs))
+        results += list(ex.map(one, jobs))
     save(results)
     return results
 
@@ -424,7 +457,7 @@ def report(rows):
                    "Each must be caught for every surviving candidate it applies to. "
                    "One not caught means the model is too weak (the reading)."),
                   ("need", "Need probes (stage 3)",
-                   "A catch on the pick's way after `unknown` (rechain: the twelve worlds and the "
+                   "A catch on the pick's way after `unknown` (rechain: the thirteen worlds and the "
                    "live runs) shows the rule needed, so it counts; no catch there shows it is not "
                    "needed, so it is not written. Runs outside that way are for the record only."),
                   ("line", "One-line mistakes (stage 4)",
@@ -436,7 +469,8 @@ def report(rows):
         if ids:
             f.write("\n## Stage 3 at a glance\n\nThe first catch of each named plant and need probe "
                     "per candidate: the property and the run. \"-\" means it does not "
-                    "apply. A catch on a resend run is outside the pick's way after `unknown`.\n\n")
+                    "apply; \"n/a\" that it does not apply by a reading taken after the run "
+                    "(below). A catch on a resend run is outside the pick's way after `unknown`.\n\n")
             f.write("| id | kind | " + " | ".join(cands) + " |\n|---|---|" + "---|" * len(cands) + "\n")
             by = {(r["id"], r["cand"]): r for r in rows}
             for i in ids:
@@ -446,6 +480,8 @@ def report(rows):
                     r = by.get((i, c))
                     if r is None:
                         cells.append("-")
+                    elif r.get("na"):
+                        cells.append("n/a")
                     elif r["caught"]:
                         cells.append(r["by"].split(" (")[0].replace(" on ", ", "))
                     else:
@@ -455,8 +491,11 @@ def report(rows):
             part = [r for r in rows if r["kind"] == kind]
             if not part:
                 continue
+            na = [r for r in part if r.get("na")]
+            part = [r for r in part if not r.get("na")]
             n = sum(r["caught"] for r in part)
-            f.write(f"\n## {title}: {n} of {len(part)} caught\n\n{text}\n\n")
+            f.write(f"\n## {title}: {n} of {len(part)} caught"
+                    + (f" ({len(na)} more n/a)" if na else "") + f"\n\n{text}\n\n")
             f.write("| id | candidate | rule | the mistake | its row | caught by | runs |\n"
                     "|---|---|---|---|---|---|---|\n")
             for r in part:
@@ -467,6 +506,10 @@ def report(rows):
                     by += "; stopped: " + ", ".join(r["stopped"])
                 f.write(f"| {r['id']} | {r['cand']} | `{r['rule']}` | {r['what']} | {r['by_row']} | "
                         f"{by} | {len(r['runs'])}, {secs(r)} s |\n")
+            if na:
+                f.write("\nNot applied, by a reading taken after the run:\n\n")
+                for r in na:
+                    f.write(f"- {r['id']} on {r['cand']}: {r['na']}.\n")
         base = load_base()
         if base:
             f.write("\n## Found again on the unplanted model\n\nWhere a run of stage 2 stopped at "

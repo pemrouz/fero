@@ -171,7 +171,7 @@ IsDup(m, hi)   == m.n <= hi                                        \* @keeps str
 (* Runs *)
 
 Ended(r) == r.pc > NSteps(r.a) + 1      \* steps 1..N, then the end step
-Live     == {r \in runs : r.t = term /\ ~r.cancelled /\ ~Ended(r)}
+Live     == {r \in runs : r.t = term /\ ~r.cancelled /\ ~Ended(r)}       \* @keeps writer-judging.5
 LiveIds  == {r.id : r \in Live}
 RunById(id) == CHOOSE r \in runs : r.id = id
 NewRun(m) == [id |-> rid + 1, a |-> m.a, n |-> m.n, p |-> m.p, c |-> m.c,
@@ -287,8 +287,8 @@ HoldRun(m, hi) ==
 \* number ends that run.
 CancelBy(m) ==
     IF IsKb /\ CancelOn
-    THEN {IF /\ r.t = term /\ ~r.cancelled /\ ~Ended(r)
-             /\ StreamOf(r.a) = m.sid /\ m.p < r.n /\ r.n < m.n
+    THEN {IF /\ r.t = term /\ ~r.cancelled /\ ~Ended(r)                   \* @rule new:call.cancel
+             /\ StreamOf(r.a) = m.sid /\ m.p < r.n /\ r.n < m.n           \* @rule new:call.cancel
           THEN [r EXCEPT !.cancelled = TRUE] ELSE r : r \in runs}         \* @rule new:call.cancel
     ELSE runs
 
@@ -300,7 +300,7 @@ Refuse(m, hi, hs) ==        \* gap or busy: answered at once; the writer sends a
 
 Repeat(m, hs) ==            \* a copy at or below the mark
     LET a  == m.a
-        dn == {r \in runs : r.a = a /\ r.n = m.n /\ r.t = term /\ ~r.cancelled /\ Ended(r)}
+        dn == {r \in runs : r.a = a /\ r.n = m.n /\ r.t = term /\ ~r.cancelled /\ Ended(r)}   \* @keeps stream-numbers.8
         rec == {i \in DOMAIN RepeatLog : RepeatLog[i].sid = m.sid /\ RepeatLog[i].n = m.n
                                          /\ Marked(RepeatLog[i])}
         inlog == {i \in DOMAIN log["g0"] : log["g0"][i].sid = m.sid /\ log["g0"][i].n = m.n
@@ -308,14 +308,14 @@ Repeat(m, hs) ==            \* a copy at or below the mark
     IN /\ held' = hs
        /\ UNCHANGED <<log, runs, rid, memMark>>
        /\ Latest(m)
-       /\ IF IsCall(a) /\ dn # {}
+       /\ IF IsCall(a) /\ dn # {}                                        \* @keeps stream-numbers.8
           THEN \* the answer of a call that ended in this term is kept
                LET r == CHOOSE r \in dn : TRUE IN
                /\ RunCommitted(r)                                   \* @keeps stream-numbers.8
                /\ SetStatus(a, "ok")
                /\ answeredBy' = [answeredBy EXCEPT ![a] = r.id]
           ELSE IF rec # {}
-          THEN /\ IF RepeatLog[CHOOSE i \in rec : TRUE].t = "w"
+          THEN /\ IF RepeatLog[CHOOSE i \in rec : TRUE].t = "w"         \* @keeps stream-numbers.8
                   THEN SetStatus(a, "ok") ELSE SkipTell(a)
                /\ UNCHANGED answeredBy
           ELSE IF inlog # {}
@@ -330,9 +330,9 @@ Judge(m, hs) ==
     THEN /\ held' = hs \cup {[m |-> m, run |-> HoldRun(m, hi)]}         \* @rule new:call.hold
          /\ UNCHANGED <<log, status, num, holes, copies, taken, retried, resent, gapped,
                         runs, rid, memMark, answeredBy>>
-    ELSE IF BusyOn /\ m.n > hi /\ \E r \in Live : Blocks(r, m)
+    ELSE IF BusyOn /\ m.n > hi /\ \E r \in Live : Blocks(r, m)          \* @rule new:call.busy
     THEN Refuse(m, hi, hs)                                          \* @rule new:call.busy
-    ELSE IF TableOn /\ IsCall(a) /\ \E r \in Live : r.a = a /\ r.n = m.n
+    ELSE IF TableOn /\ IsCall(a) /\ \E r \in Live : r.a = a /\ r.n = m.n   \* @rule new:call.table
     THEN \* a copy of a running call waits for that run's answer
          /\ LET r == CHOOSE r \in Live : r.a = a /\ r.n = m.n
             IN runs' = (runs \ {r}) \cup {[r EXCEPT !.c = Max({@, m.c})]}   \* @rule new:call.table
@@ -460,7 +460,7 @@ AnswerCall(a) ==
     /\ IsCall(a) /\ status[a] = "none"
     /\ ~InFlight(a)
     /\ \E r \in runs :
-         /\ r.a = a /\ r.n = num[a] /\ r.t = term /\ ~r.cancelled /\ Ended(r)
+         /\ r.a = a /\ r.n = num[a] /\ r.t = term /\ ~r.cancelled /\ Ended(r)   \* @rule writer-judging.10
          /\ AnswerWaits => RunCommitted(r)                          \* @rule writer-judging.10
          /\ answeredBy' = [answeredBy EXCEPT ![a] = r.id]
     /\ SetStatus(a, "ok")
@@ -561,7 +561,7 @@ HandIn(r, x) ==
 \* The end of a run.  K-b forms: the end record, if the take rule allows it.
 EndStep(r) ==
     LET hi == HiAt("g0", StreamOf(r.a))
-        ok == IsKb /\ r.t = term /\ ~r.cancelled /\ CanTake([p |-> r.p, n |-> r.n], hi)
+        ok == IsKb /\ r.t = term /\ ~r.cancelled /\ CanTake([p |-> r.p, n |-> r.n], hi)   \* @rule new:call.end
     IN IF ok /\ TakeLogged
        THEN /\ log' = [log EXCEPT !["g0"] = Append(@,
                          Rec("g0", "end", StreamOf(r.a), r.n, "-", r.a, r.id))]   \* @rule new:call.end
@@ -779,6 +779,38 @@ O1(def) == \A a1, a2 \in Asks, k1, k2 \in {0, 1} :
     => \A x \in {"p", "q"} : \A i \in PieceEff(a1, k1, x), j \in PieceEff(a2, k2, x) : i < j
 O1Def == O1(TRUE)
 O1All == O1(FALSE)
+
+\* ORDER ACROSS AN AWAITED CALL (recorded, not required).  Read by writer,
+\* O1Def judges no pair on the scripts Nest, NestCross and Chain: each
+\* nested ask is its own run's writer.  This shows the order a user reads
+\* there: a change a run makes after its nested call b answered ok comes
+\* after every change, in that partition, of the run that answered b, and
+\* of the runs that answered the calls that run awaited in turn (Chain: call
+\* 1 awaits 2, which awaits 3, which writes p).  It follows from OkTrue: a
+\* call answers ok only once its run ended and every record of it
+\* committed, and a run ends only after each call it awaits has its answer.
+\*
+\* A handler step after the step that awaits b runs only once b has its last
+\* answer (Hand), and ok is a last answer.  Which step made a hand-in is read
+\* from the log: a run's hand-ins are appended in step order, and once the
+\* run is stale or cancelled every later one is dropped, so the k-th hand-in
+\* of a run in the log comes from its k-th write step.
+RECURSIVE Awaited(_)
+Awaited(b) == {b} \cup UNION {Awaited(c) : c \in {c \in Asks : S[c].inside = b /\ status[c] = "ok"}}
+AskStep(a, b) == CHOOSE j \in 1..NSteps(a) : S[a].steps[j].k = "ask" /\ S[a].steps[j].ask = b
+WBefore(a, j) == Cardinality({k \in 1..(j - 1) : S[a].steps[k].k = "w"})
+HandNo(i) == Cardinality({k \in 1..i : log["g0"][k].t = "w" /\ log["g0"][k].run = log["g0"][i].run})
+\* Committed change i was made after its run awaited b, which answered ok;
+\* committed change j, in the same partition, is of a run that answered b
+\* or a call b's run awaited in turn.
+AwaitPair(b, i, j) ==
+    /\ S[b].inside # 0 /\ status[b] = "ok"
+    /\ CL("g0")[i].t = "w" /\ CL("g0")[i].run # 0 /\ CL("g0")[i].a = S[b].inside
+    /\ HandNo(i) > WBefore(S[b].inside, AskStep(S[b].inside, b))
+    /\ CL("g0")[j].t = "w" /\ CL("g0")[j].run # 0
+    /\ \E c \in Awaited(b) : answeredBy[c] = CL("g0")[j].run
+    /\ CL("g0")[j].part = CL("g0")[i].part
+O1Await == \A b \in Asks : \A i, j \in DOMAIN CL("g0") : AwaitPair(b, i, j) => j < i
 
 \* Recorded: without Retry, a call's writes to g1 come from one run at most.
 OtherOnce == ~Retry => \A a \in Asks :

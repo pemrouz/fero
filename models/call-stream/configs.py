@@ -12,7 +12,8 @@ runs.list has one line per run:  <stage> <candidate> <module> <cfg> <want>
   stage  1 (safety), 2 (order, resend, live, reach), big, rsw (every world
          with resend, for the pick's step 2 only)
   want   pass (safety: a violation is a result for the candidate),
-         record (order runs and OtherOnce: either answer is a result),
+         record (order runs, O1Await and OtherOnce: either answer is a
+                 result),
          violated (reach), live (the "always can finish" check)
 """
 import os
@@ -37,6 +38,16 @@ WORLDS = {
     "crash":      ("CP",        1, 2, 0, 0, False, False, False),
     "dup":        ("CP",        2, 1, 1, 0, False, False, False),
     "loss":       ("PCP",       1, 1, 0, 1, False, True,  False),
+    # Not a world of the page's table; added after the run.  It is the same
+    # for every candidate and runs like every other world.  The page fixes
+    # r-revive ("a run made stale by a Revive") on crash, which cannot reach
+    # it: in CP nothing can enter the log before the call is taken, and under
+    # rechain the call is taken once, so every run is in term 0 and the first
+    # leader change already made it stale.  Here, loss's constants with a second
+    # leader change: PCP's first write can enter the log before the call, so
+    # a crash can drop it and the call is then taken in term 1, and a Revive
+    # makes that run stale.
+    "revive":     ("PCP",       1, 2, 0, 1, False, True,  False),
     "retry":      ("CP",        1, 1, 0, 1, True,  False, False),
     "part":       ("CPPq",      1, 1, 0, 1, False, False, True),
     "pipe":       ("CC",        1, 1, 0, 0, False, False, False),
@@ -81,7 +92,9 @@ REACH = [
     ("r-o1",         "NotO1",        "core",       ALL),
     ("r-o1-fault",   "NotO1Fault",   "crash",      ALL),
     ("r-unknown",    "NotUnknown",   "loss",       ALL),
-    ("r-revive",     "NotRevive",    "crash",      ALL),
+    # The page fixes r-revive on crash, where it cannot be reached (see the
+    # world revive above); it runs on revive.
+    ("r-revive",     "NotRevive",    "revive",     ALL),
     ("r-back",       "NotBack",      "crash",      ALL),
     ("r-stale",      "NotStale",     "crash",      ALL),
     ("r-dup",        "NotDup",       "dup",        ALL),
@@ -96,32 +109,40 @@ REACH = [
     ("r-retry",      "NotRetry",     "retry",      ALL),
     ("r-wait-c1",    "NotWaitC1",    "core",       C1),
     ("r-timeout",    "NotTimeout",   "part",       C1),
-    ("r-gap",        "NotGap",       "core",       {c for c in KB if c.startswith("kbg")}),
+    # r-gap and r-hold on core leave out the C1 forms, kbg-c1 and kbh-c1:
+    # there they cannot be reached.  The write behind the call waits in the
+    # client until the call is answered, and on core that answer is ok,
+    # which comes only once the end record has committed, so the write is
+    # never refused gap or held.  x-gap-c1 and x-hold-c1 below stand in for
+    # them, on part.
+    ("r-gap",        "NotGap",       "core",       {c for c in KB - C1 if c.startswith("kbg")}),
     ("r-busy",       "NotBusy",      "core",       {"kag-c0"}),
-    ("r-hold",       "NotHold",      "core",       {"kah-c0", "kbh-c0", "kbh-c1"}),
+    ("r-hold",       "NotHold",      "core",       {"kah-c0"} | {c for c in KB - C1 if c.startswith("kbh")}),
     # A trace test of the call copy rule (not a row of the page's table): a
     # call's copy sent again before any take still reaches an ok.
     ("t-again",      "NotAgain",     "dup",        ALL),
     # Run only if the need probe s11 is caught (the page); listed so it can be.
     ("r-cancel",     "NotCancel",    "loss",       KB),
-    # Not a row of the page's table.  r-revive cannot be reached on crash as
-    # the page fixes it: in CP nothing can enter the log before the call is
-    # taken, and the call is taken once under rechain, so every run starts
-    # in term 0 and the first leader change already made it stale.  This
-    # runs r-revive's premise on crash's constants with resend, the same for
-    # every candidate, to show the Revive's leader change does make a run
-    # of its term stale.
+    # Not a row of the page's table, kept as a recorded extra: r-revive's
+    # premise on crash's constants with resend.  There the resent call is
+    # taken in term 1, and a Revive makes that run stale.
     ("x-revive",     "NotRevive",    "crash-resend", ALL),
-    # Not rows of the page's table either.  r-gap and r-hold cannot be
-    # reached on core by a C1 form: the write behind the call waits in the
-    # client until the call is answered, and on core that answer is ok,
-    # which comes only once the end record has committed, so the write is
-    # never refused gap or held.  An ask passes the wait only to another
-    # partition, which the world part has (the write to q).  These run the
-    # same premises there.
+    # Not rows of the page's table either: they stand in for r-gap and r-hold
+    # on core for the C1 forms (see above).  An ask passes the client wait
+    # only to another partition, which the world part has (the write to q).
     ("x-gap-c1",     "NotGap",       "part",       {c for c in KB & C1 if c.startswith("kbg")}),
     ("x-hold-c1",    "NotHold",      "part",       {c for c in KB & C1 if c.startswith("kbh")}),
 ]
+
+# O1Await (recorded, not required; added after the run): the order across an
+# awaited call, on the four nested worlds, where O1Def, read by writer,
+# judges few pairs or none.  It runs for the seven candidates that keep
+# O1Def on every world (all but ka-c0, stage 2).  Its reach check, x-await,
+# runs on the nested worlds where a handler makes a change after an await:
+# on nest-cross none does, so O1Await judges nothing there.
+KEEP_O1DEF = ALL - {"ka-c0"}
+AWAIT_WORLDS = ["nest", "nest-pipe", "nest-cross", "chain"]
+AWAIT_REACH = ["nest", "nest-pipe", "chain"]
 
 # Places of the reach checks that are neither a world nor a resend run.
 REACH_ONLY = {"crash-resend": (WORLDS["crash"], "resend")}
@@ -177,6 +198,10 @@ def main():
             if consts[2] > 0 or consts[4] > 0:
                 emit("2", cand, "CallStream", "%s-o1all-%s" % (cand, w), "record", consts,
                      "rechain", "Spec", ["O1All"], "%s, world %s: O1All (recorded)" % (cand, w))
+        if cand in KEEP_O1DEF:
+            for w in AWAIT_WORLDS:
+                emit("2", cand, "CallStream", "%s-o1await-%s" % (cand, w), "record", WORLDS[w],
+                     "rechain", "Spec", ["O1Await"], "%s, world %s: O1Await (recorded)" % (cand, w))
         # Stage 2: the resend runs.
         for r, consts in RESEND.items():
             emit("2", cand, "CallStream", "%s-%s" % (cand, r), "pass", consts, "resend", "Spec",
@@ -199,6 +224,11 @@ def main():
                 consts, after = REACH_ONLY[where]
             emit("2", cand, "CallStreamReach", "%s-%s" % (cand, name), "violated", consts, after,
                  "RSpec", [pred], "%s, %s on %s: the premise must be reached" % (cand, name, where))
+        if cand in KEEP_O1DEF:
+            for w in AWAIT_REACH:
+                emit("2", cand, "CallStreamReach", "%s-x-await-%s" % (cand, w), "violated", WORLDS[w],
+                     "rechain", "RSpec", ["NotAwait"],
+                     "%s, x-await on %s: the premise must be reached" % (cand, w))
         # Big bounds, optional.
         for b, consts in BIG.items():
             emit("big", cand, "CallStream", "%s-%s" % (cand, b), "pass", consts, "rechain", "Spec",

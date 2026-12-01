@@ -3,6 +3,7 @@
 1 ka-c0 CallStream ka-c0-crash pass
 1 ka-c0 CallStream ka-c0-dup pass
 1 ka-c0 CallStream ka-c0-loss pass
+1 ka-c0 CallStream ka-c0-revive pass
 1 ka-c0 CallStream ka-c0-retry pass
 1 ka-c0 CallStream ka-c0-part pass
 1 ka-c0 CallStream ka-c0-pipe pass
@@ -15,6 +16,7 @@
 2 ka-c0 CallStream ka-c0-o1def-crash record
 2 ka-c0 CallStream ka-c0-o1def-dup record
 2 ka-c0 CallStream ka-c0-o1def-loss record
+2 ka-c0 CallStream ka-c0-o1def-revive record
 2 ka-c0 CallStream ka-c0-o1def-retry record
 2 ka-c0 CallStream ka-c0-o1def-part record
 2 ka-c0 CallStream ka-c0-o1def-pipe record
@@ -26,6 +28,7 @@
 2 ka-c0 CallStream ka-c0-o1all-crash record
 2 ka-c0 CallStream ka-c0-o1all-dup record
 2 ka-c0 CallStream ka-c0-o1all-loss record
+2 ka-c0 CallStream ka-c0-o1all-revive record
 2 ka-c0 CallStream ka-c0-o1all-retry record
 2 ka-c0 CallStream ka-c0-o1all-part record
 2 ka-c0 CallStream ka-c0-o1all-pipe record
@@ -68,6 +71,7 @@ rsw ka-c0 CallStream ka-c0-rsw-core pass
 rsw ka-c0 CallStream ka-c0-rsw-crash pass
 rsw ka-c0 CallStream ka-c0-rsw-dup pass
 rsw ka-c0 CallStream ka-c0-rsw-loss pass
+rsw ka-c0 CallStream ka-c0-rsw-revive pass
 rsw ka-c0 CallStream ka-c0-rsw-retry pass
 rsw ka-c0 CallStream ka-c0-rsw-part pass
 rsw ka-c0 CallStream ka-c0-rsw-pipe pass
@@ -80,6 +84,7 @@ rsw ka-c0 CallStream ka-c0-rsw-other pass
 1 ka-c1 CallStream ka-c1-crash pass
 1 ka-c1 CallStream ka-c1-dup pass
 1 ka-c1 CallStream ka-c1-loss pass
+1 ka-c1 CallStream ka-c1-revive pass
 1 ka-c1 CallStream ka-c1-retry pass
 1 ka-c1 CallStream ka-c1-part pass
 1 ka-c1 CallStream ka-c1-pipe pass
@@ -92,6 +97,7 @@ rsw ka-c0 CallStream ka-c0-rsw-other pass
 2 ka-c1 CallStream ka-c1-o1def-crash record
 2 ka-c1 CallStream ka-c1-o1def-dup record
 2 ka-c1 CallStream ka-c1-o1def-loss record
+2 ka-c1 CallStream ka-c1-o1def-revive record
 2 ka-c1 CallStream ka-c1-o1def-retry record
 2 ka-c1 CallStream ka-c1-o1def-part record
 2 ka-c1 CallStream ka-c1-o1def-pipe record
@@ -103,6 +109,7 @@ rsw ka-c0 CallStream ka-c0-rsw-other pass
 2 ka-c1 CallStream ka-c1-o1all-crash record
 2 ka-c1 CallStream ka-c1-o1all-dup record
 2 ka-c1 CallStream ka-c1-o1all-loss record
+2 ka-c1 CallStream ka-c1-o1all-revive record
 2 ka-c1 CallStream ka-c1-o1all-retry record
 2 ka-c1 CallStream ka-c1-o1all-part record
 2 ka-c1 CallStream ka-c1-o1all-pipe record
@@ -111,6 +118,10 @@ rsw ka-c0 CallStream ka-c0-rsw-other pass
 2 ka-c1 CallStream ka-c1-o1all-nest-cross record
 2 ka-c1 CallStream ka-c1-o1all-chain record
 2 ka-c1 CallStream ka-c1-o1all-other record
+2 ka-c1 CallStream ka-c1-o1await-nest record
+2 ka-c1 CallStream ka-c1-o1await-nest-pipe record
+2 ka-c1 CallStream ka-c1-o1await-nest-cross record
+2 ka-c1 CallStream ka-c1-o1await-chain record
 2 ka-c1 CallStream ka-c1-rs-crash pass
 2 ka-c1 CallStream ka-c1-rs-loss pass
 2 ka-c1 CallStream ka-c1-rs-other pass
@@ -140,6 +151,9 @@ rsw ka-c0 CallStream ka-c0-rsw-other pass
 2 ka-c1 CallStreamReach ka-c1-r-timeout violated
 2 ka-c1 CallStreamReach ka-c1-t-again violated
 2 ka-c1 CallStreamReach ka-c1-x-revive violated
+2 ka-c1 CallStreamReach ka-c1-x-await-nest violated
+2 ka-c1 CallStreamReach ka-c1-x-await-nest-pipe violated
+2 ka-c1 CallStreamReach ka-c1-x-await-chain violated
 big ka-c1 CallStream ka-c1-big-crash pass
 big ka-c1 CallStream ka-c1-big-dup pass
 big ka-c1 CallStream ka-c1-big-cpc pass
@@ -147,6 +161,7 @@ rsw ka-c1 CallStream ka-c1-rsw-core pass
 rsw ka-c1 CallStream ka-c1-rsw-crash pass
 rsw ka-c1 CallStream ka-c1-rsw-dup pass
 rsw ka-c1 CallStream ka-c1-rsw-loss pass
+rsw ka-c1 CallStream ka-c1-rsw-revive pass
 rsw ka-c1 CallStream ka-c1-rsw-retry pass
 rsw ka-c1 CallStream ka-c1-rsw-part pass
 rsw ka-c1 CallStream ka-c1-rsw-pipe pass
@@ -159,6 +174,7 @@ rsw ka-c1 CallStream ka-c1-rsw-other pass
 1 kag-c0 CallStream kag-c0-crash pass
 1 kag-c0 CallStream kag-c0-dup pass
 1 kag-c0 CallStream kag-c0-loss pass
+1 kag-c0 CallStream kag-c0-revive pass
 1 kag-c0 CallStream kag-c0-retry pass
 1 kag-c0 CallStream kag-c0-part pass
 1 kag-c0 CallStream kag-c0-pipe pass
@@ -171,6 +187,7 @@ rsw ka-c1 CallStream ka-c1-rsw-other pass
 2 kag-c0 CallStream kag-c0-o1def-crash record
 2 kag-c0 CallStream kag-c0-o1def-dup record
 2 kag-c0 CallStream kag-c0-o1def-loss record
+2 kag-c0 CallStream kag-c0-o1def-revive record
 2 kag-c0 CallStream kag-c0-o1def-retry record
 2 kag-c0 CallStream kag-c0-o1def-part record
 2 kag-c0 CallStream kag-c0-o1def-pipe record
@@ -182,6 +199,7 @@ rsw ka-c1 CallStream ka-c1-rsw-other pass
 2 kag-c0 CallStream kag-c0-o1all-crash record
 2 kag-c0 CallStream kag-c0-o1all-dup record
 2 kag-c0 CallStream kag-c0-o1all-loss record
+2 kag-c0 CallStream kag-c0-o1all-revive record
 2 kag-c0 CallStream kag-c0-o1all-retry record
 2 kag-c0 CallStream kag-c0-o1all-part record
 2 kag-c0 CallStream kag-c0-o1all-pipe record
@@ -190,6 +208,10 @@ rsw ka-c1 CallStream ka-c1-rsw-other pass
 2 kag-c0 CallStream kag-c0-o1all-nest-cross record
 2 kag-c0 CallStream kag-c0-o1all-chain record
 2 kag-c0 CallStream kag-c0-o1all-other record
+2 kag-c0 CallStream kag-c0-o1await-nest record
+2 kag-c0 CallStream kag-c0-o1await-nest-pipe record
+2 kag-c0 CallStream kag-c0-o1await-nest-cross record
+2 kag-c0 CallStream kag-c0-o1await-chain record
 2 kag-c0 CallStream kag-c0-rs-crash pass
 2 kag-c0 CallStream kag-c0-rs-loss pass
 2 kag-c0 CallStream kag-c0-rs-other pass
@@ -218,6 +240,9 @@ rsw ka-c1 CallStream ka-c1-rsw-other pass
 2 kag-c0 CallStreamReach kag-c0-r-busy violated
 2 kag-c0 CallStreamReach kag-c0-t-again violated
 2 kag-c0 CallStreamReach kag-c0-x-revive violated
+2 kag-c0 CallStreamReach kag-c0-x-await-nest violated
+2 kag-c0 CallStreamReach kag-c0-x-await-nest-pipe violated
+2 kag-c0 CallStreamReach kag-c0-x-await-chain violated
 big kag-c0 CallStream kag-c0-big-crash pass
 big kag-c0 CallStream kag-c0-big-dup pass
 big kag-c0 CallStream kag-c0-big-cpc pass
@@ -225,6 +250,7 @@ rsw kag-c0 CallStream kag-c0-rsw-core pass
 rsw kag-c0 CallStream kag-c0-rsw-crash pass
 rsw kag-c0 CallStream kag-c0-rsw-dup pass
 rsw kag-c0 CallStream kag-c0-rsw-loss pass
+rsw kag-c0 CallStream kag-c0-rsw-revive pass
 rsw kag-c0 CallStream kag-c0-rsw-retry pass
 rsw kag-c0 CallStream kag-c0-rsw-part pass
 rsw kag-c0 CallStream kag-c0-rsw-pipe pass
@@ -237,6 +263,7 @@ rsw kag-c0 CallStream kag-c0-rsw-other pass
 1 kah-c0 CallStream kah-c0-crash pass
 1 kah-c0 CallStream kah-c0-dup pass
 1 kah-c0 CallStream kah-c0-loss pass
+1 kah-c0 CallStream kah-c0-revive pass
 1 kah-c0 CallStream kah-c0-retry pass
 1 kah-c0 CallStream kah-c0-part pass
 1 kah-c0 CallStream kah-c0-pipe pass
@@ -249,6 +276,7 @@ rsw kag-c0 CallStream kag-c0-rsw-other pass
 2 kah-c0 CallStream kah-c0-o1def-crash record
 2 kah-c0 CallStream kah-c0-o1def-dup record
 2 kah-c0 CallStream kah-c0-o1def-loss record
+2 kah-c0 CallStream kah-c0-o1def-revive record
 2 kah-c0 CallStream kah-c0-o1def-retry record
 2 kah-c0 CallStream kah-c0-o1def-part record
 2 kah-c0 CallStream kah-c0-o1def-pipe record
@@ -260,6 +288,7 @@ rsw kag-c0 CallStream kag-c0-rsw-other pass
 2 kah-c0 CallStream kah-c0-o1all-crash record
 2 kah-c0 CallStream kah-c0-o1all-dup record
 2 kah-c0 CallStream kah-c0-o1all-loss record
+2 kah-c0 CallStream kah-c0-o1all-revive record
 2 kah-c0 CallStream kah-c0-o1all-retry record
 2 kah-c0 CallStream kah-c0-o1all-part record
 2 kah-c0 CallStream kah-c0-o1all-pipe record
@@ -268,6 +297,10 @@ rsw kag-c0 CallStream kag-c0-rsw-other pass
 2 kah-c0 CallStream kah-c0-o1all-nest-cross record
 2 kah-c0 CallStream kah-c0-o1all-chain record
 2 kah-c0 CallStream kah-c0-o1all-other record
+2 kah-c0 CallStream kah-c0-o1await-nest record
+2 kah-c0 CallStream kah-c0-o1await-nest-pipe record
+2 kah-c0 CallStream kah-c0-o1await-nest-cross record
+2 kah-c0 CallStream kah-c0-o1await-chain record
 2 kah-c0 CallStream kah-c0-rs-crash pass
 2 kah-c0 CallStream kah-c0-rs-loss pass
 2 kah-c0 CallStream kah-c0-rs-other pass
@@ -296,6 +329,9 @@ rsw kag-c0 CallStream kag-c0-rsw-other pass
 2 kah-c0 CallStreamReach kah-c0-r-hold violated
 2 kah-c0 CallStreamReach kah-c0-t-again violated
 2 kah-c0 CallStreamReach kah-c0-x-revive violated
+2 kah-c0 CallStreamReach kah-c0-x-await-nest violated
+2 kah-c0 CallStreamReach kah-c0-x-await-nest-pipe violated
+2 kah-c0 CallStreamReach kah-c0-x-await-chain violated
 big kah-c0 CallStream kah-c0-big-crash pass
 big kah-c0 CallStream kah-c0-big-dup pass
 big kah-c0 CallStream kah-c0-big-cpc pass
@@ -303,6 +339,7 @@ rsw kah-c0 CallStream kah-c0-rsw-core pass
 rsw kah-c0 CallStream kah-c0-rsw-crash pass
 rsw kah-c0 CallStream kah-c0-rsw-dup pass
 rsw kah-c0 CallStream kah-c0-rsw-loss pass
+rsw kah-c0 CallStream kah-c0-rsw-revive pass
 rsw kah-c0 CallStream kah-c0-rsw-retry pass
 rsw kah-c0 CallStream kah-c0-rsw-part pass
 rsw kah-c0 CallStream kah-c0-rsw-pipe pass
@@ -315,6 +352,7 @@ rsw kah-c0 CallStream kah-c0-rsw-other pass
 1 kbg-c0 CallStream kbg-c0-crash pass
 1 kbg-c0 CallStream kbg-c0-dup pass
 1 kbg-c0 CallStream kbg-c0-loss pass
+1 kbg-c0 CallStream kbg-c0-revive pass
 1 kbg-c0 CallStream kbg-c0-retry pass
 1 kbg-c0 CallStream kbg-c0-part pass
 1 kbg-c0 CallStream kbg-c0-pipe pass
@@ -327,6 +365,7 @@ rsw kah-c0 CallStream kah-c0-rsw-other pass
 2 kbg-c0 CallStream kbg-c0-o1def-crash record
 2 kbg-c0 CallStream kbg-c0-o1def-dup record
 2 kbg-c0 CallStream kbg-c0-o1def-loss record
+2 kbg-c0 CallStream kbg-c0-o1def-revive record
 2 kbg-c0 CallStream kbg-c0-o1def-retry record
 2 kbg-c0 CallStream kbg-c0-o1def-part record
 2 kbg-c0 CallStream kbg-c0-o1def-pipe record
@@ -338,6 +377,7 @@ rsw kah-c0 CallStream kah-c0-rsw-other pass
 2 kbg-c0 CallStream kbg-c0-o1all-crash record
 2 kbg-c0 CallStream kbg-c0-o1all-dup record
 2 kbg-c0 CallStream kbg-c0-o1all-loss record
+2 kbg-c0 CallStream kbg-c0-o1all-revive record
 2 kbg-c0 CallStream kbg-c0-o1all-retry record
 2 kbg-c0 CallStream kbg-c0-o1all-part record
 2 kbg-c0 CallStream kbg-c0-o1all-pipe record
@@ -346,6 +386,10 @@ rsw kah-c0 CallStream kah-c0-rsw-other pass
 2 kbg-c0 CallStream kbg-c0-o1all-nest-cross record
 2 kbg-c0 CallStream kbg-c0-o1all-chain record
 2 kbg-c0 CallStream kbg-c0-o1all-other record
+2 kbg-c0 CallStream kbg-c0-o1await-nest record
+2 kbg-c0 CallStream kbg-c0-o1await-nest-pipe record
+2 kbg-c0 CallStream kbg-c0-o1await-nest-cross record
+2 kbg-c0 CallStream kbg-c0-o1await-chain record
 2 kbg-c0 CallStream kbg-c0-rs-crash pass
 2 kbg-c0 CallStream kbg-c0-rs-loss pass
 2 kbg-c0 CallStream kbg-c0-rs-other pass
@@ -375,6 +419,9 @@ rsw kah-c0 CallStream kah-c0-rsw-other pass
 2 kbg-c0 CallStreamReach kbg-c0-t-again violated
 2 kbg-c0 CallStreamReach kbg-c0-r-cancel violated
 2 kbg-c0 CallStreamReach kbg-c0-x-revive violated
+2 kbg-c0 CallStreamReach kbg-c0-x-await-nest violated
+2 kbg-c0 CallStreamReach kbg-c0-x-await-nest-pipe violated
+2 kbg-c0 CallStreamReach kbg-c0-x-await-chain violated
 big kbg-c0 CallStream kbg-c0-big-crash pass
 big kbg-c0 CallStream kbg-c0-big-dup pass
 big kbg-c0 CallStream kbg-c0-big-cpc pass
@@ -382,6 +429,7 @@ rsw kbg-c0 CallStream kbg-c0-rsw-core pass
 rsw kbg-c0 CallStream kbg-c0-rsw-crash pass
 rsw kbg-c0 CallStream kbg-c0-rsw-dup pass
 rsw kbg-c0 CallStream kbg-c0-rsw-loss pass
+rsw kbg-c0 CallStream kbg-c0-rsw-revive pass
 rsw kbg-c0 CallStream kbg-c0-rsw-retry pass
 rsw kbg-c0 CallStream kbg-c0-rsw-part pass
 rsw kbg-c0 CallStream kbg-c0-rsw-pipe pass
@@ -394,6 +442,7 @@ rsw kbg-c0 CallStream kbg-c0-rsw-other pass
 1 kbh-c0 CallStream kbh-c0-crash pass
 1 kbh-c0 CallStream kbh-c0-dup pass
 1 kbh-c0 CallStream kbh-c0-loss pass
+1 kbh-c0 CallStream kbh-c0-revive pass
 1 kbh-c0 CallStream kbh-c0-retry pass
 1 kbh-c0 CallStream kbh-c0-part pass
 1 kbh-c0 CallStream kbh-c0-pipe pass
@@ -406,6 +455,7 @@ rsw kbg-c0 CallStream kbg-c0-rsw-other pass
 2 kbh-c0 CallStream kbh-c0-o1def-crash record
 2 kbh-c0 CallStream kbh-c0-o1def-dup record
 2 kbh-c0 CallStream kbh-c0-o1def-loss record
+2 kbh-c0 CallStream kbh-c0-o1def-revive record
 2 kbh-c0 CallStream kbh-c0-o1def-retry record
 2 kbh-c0 CallStream kbh-c0-o1def-part record
 2 kbh-c0 CallStream kbh-c0-o1def-pipe record
@@ -417,6 +467,7 @@ rsw kbg-c0 CallStream kbg-c0-rsw-other pass
 2 kbh-c0 CallStream kbh-c0-o1all-crash record
 2 kbh-c0 CallStream kbh-c0-o1all-dup record
 2 kbh-c0 CallStream kbh-c0-o1all-loss record
+2 kbh-c0 CallStream kbh-c0-o1all-revive record
 2 kbh-c0 CallStream kbh-c0-o1all-retry record
 2 kbh-c0 CallStream kbh-c0-o1all-part record
 2 kbh-c0 CallStream kbh-c0-o1all-pipe record
@@ -425,6 +476,10 @@ rsw kbg-c0 CallStream kbg-c0-rsw-other pass
 2 kbh-c0 CallStream kbh-c0-o1all-nest-cross record
 2 kbh-c0 CallStream kbh-c0-o1all-chain record
 2 kbh-c0 CallStream kbh-c0-o1all-other record
+2 kbh-c0 CallStream kbh-c0-o1await-nest record
+2 kbh-c0 CallStream kbh-c0-o1await-nest-pipe record
+2 kbh-c0 CallStream kbh-c0-o1await-nest-cross record
+2 kbh-c0 CallStream kbh-c0-o1await-chain record
 2 kbh-c0 CallStream kbh-c0-rs-crash pass
 2 kbh-c0 CallStream kbh-c0-rs-loss pass
 2 kbh-c0 CallStream kbh-c0-rs-other pass
@@ -454,6 +509,9 @@ rsw kbg-c0 CallStream kbg-c0-rsw-other pass
 2 kbh-c0 CallStreamReach kbh-c0-t-again violated
 2 kbh-c0 CallStreamReach kbh-c0-r-cancel violated
 2 kbh-c0 CallStreamReach kbh-c0-x-revive violated
+2 kbh-c0 CallStreamReach kbh-c0-x-await-nest violated
+2 kbh-c0 CallStreamReach kbh-c0-x-await-nest-pipe violated
+2 kbh-c0 CallStreamReach kbh-c0-x-await-chain violated
 big kbh-c0 CallStream kbh-c0-big-crash pass
 big kbh-c0 CallStream kbh-c0-big-dup pass
 big kbh-c0 CallStream kbh-c0-big-cpc pass
@@ -461,6 +519,7 @@ rsw kbh-c0 CallStream kbh-c0-rsw-core pass
 rsw kbh-c0 CallStream kbh-c0-rsw-crash pass
 rsw kbh-c0 CallStream kbh-c0-rsw-dup pass
 rsw kbh-c0 CallStream kbh-c0-rsw-loss pass
+rsw kbh-c0 CallStream kbh-c0-rsw-revive pass
 rsw kbh-c0 CallStream kbh-c0-rsw-retry pass
 rsw kbh-c0 CallStream kbh-c0-rsw-part pass
 rsw kbh-c0 CallStream kbh-c0-rsw-pipe pass
@@ -473,6 +532,7 @@ rsw kbh-c0 CallStream kbh-c0-rsw-other pass
 1 kbg-c1 CallStream kbg-c1-crash pass
 1 kbg-c1 CallStream kbg-c1-dup pass
 1 kbg-c1 CallStream kbg-c1-loss pass
+1 kbg-c1 CallStream kbg-c1-revive pass
 1 kbg-c1 CallStream kbg-c1-retry pass
 1 kbg-c1 CallStream kbg-c1-part pass
 1 kbg-c1 CallStream kbg-c1-pipe pass
@@ -485,6 +545,7 @@ rsw kbh-c0 CallStream kbh-c0-rsw-other pass
 2 kbg-c1 CallStream kbg-c1-o1def-crash record
 2 kbg-c1 CallStream kbg-c1-o1def-dup record
 2 kbg-c1 CallStream kbg-c1-o1def-loss record
+2 kbg-c1 CallStream kbg-c1-o1def-revive record
 2 kbg-c1 CallStream kbg-c1-o1def-retry record
 2 kbg-c1 CallStream kbg-c1-o1def-part record
 2 kbg-c1 CallStream kbg-c1-o1def-pipe record
@@ -496,6 +557,7 @@ rsw kbh-c0 CallStream kbh-c0-rsw-other pass
 2 kbg-c1 CallStream kbg-c1-o1all-crash record
 2 kbg-c1 CallStream kbg-c1-o1all-dup record
 2 kbg-c1 CallStream kbg-c1-o1all-loss record
+2 kbg-c1 CallStream kbg-c1-o1all-revive record
 2 kbg-c1 CallStream kbg-c1-o1all-retry record
 2 kbg-c1 CallStream kbg-c1-o1all-part record
 2 kbg-c1 CallStream kbg-c1-o1all-pipe record
@@ -504,6 +566,10 @@ rsw kbh-c0 CallStream kbh-c0-rsw-other pass
 2 kbg-c1 CallStream kbg-c1-o1all-nest-cross record
 2 kbg-c1 CallStream kbg-c1-o1all-chain record
 2 kbg-c1 CallStream kbg-c1-o1all-other record
+2 kbg-c1 CallStream kbg-c1-o1await-nest record
+2 kbg-c1 CallStream kbg-c1-o1await-nest-pipe record
+2 kbg-c1 CallStream kbg-c1-o1await-nest-cross record
+2 kbg-c1 CallStream kbg-c1-o1await-chain record
 2 kbg-c1 CallStream kbg-c1-rs-crash pass
 2 kbg-c1 CallStream kbg-c1-rs-loss pass
 2 kbg-c1 CallStream kbg-c1-rs-other pass
@@ -531,11 +597,13 @@ rsw kbh-c0 CallStream kbh-c0-rsw-other pass
 2 kbg-c1 CallStreamReach kbg-c1-r-retry violated
 2 kbg-c1 CallStreamReach kbg-c1-r-wait-c1 violated
 2 kbg-c1 CallStreamReach kbg-c1-r-timeout violated
-2 kbg-c1 CallStreamReach kbg-c1-r-gap violated
 2 kbg-c1 CallStreamReach kbg-c1-t-again violated
 2 kbg-c1 CallStreamReach kbg-c1-r-cancel violated
 2 kbg-c1 CallStreamReach kbg-c1-x-revive violated
 2 kbg-c1 CallStreamReach kbg-c1-x-gap-c1 violated
+2 kbg-c1 CallStreamReach kbg-c1-x-await-nest violated
+2 kbg-c1 CallStreamReach kbg-c1-x-await-nest-pipe violated
+2 kbg-c1 CallStreamReach kbg-c1-x-await-chain violated
 big kbg-c1 CallStream kbg-c1-big-crash pass
 big kbg-c1 CallStream kbg-c1-big-dup pass
 big kbg-c1 CallStream kbg-c1-big-cpc pass
@@ -543,6 +611,7 @@ rsw kbg-c1 CallStream kbg-c1-rsw-core pass
 rsw kbg-c1 CallStream kbg-c1-rsw-crash pass
 rsw kbg-c1 CallStream kbg-c1-rsw-dup pass
 rsw kbg-c1 CallStream kbg-c1-rsw-loss pass
+rsw kbg-c1 CallStream kbg-c1-rsw-revive pass
 rsw kbg-c1 CallStream kbg-c1-rsw-retry pass
 rsw kbg-c1 CallStream kbg-c1-rsw-part pass
 rsw kbg-c1 CallStream kbg-c1-rsw-pipe pass
@@ -555,6 +624,7 @@ rsw kbg-c1 CallStream kbg-c1-rsw-other pass
 1 kbh-c1 CallStream kbh-c1-crash pass
 1 kbh-c1 CallStream kbh-c1-dup pass
 1 kbh-c1 CallStream kbh-c1-loss pass
+1 kbh-c1 CallStream kbh-c1-revive pass
 1 kbh-c1 CallStream kbh-c1-retry pass
 1 kbh-c1 CallStream kbh-c1-part pass
 1 kbh-c1 CallStream kbh-c1-pipe pass
@@ -567,6 +637,7 @@ rsw kbg-c1 CallStream kbg-c1-rsw-other pass
 2 kbh-c1 CallStream kbh-c1-o1def-crash record
 2 kbh-c1 CallStream kbh-c1-o1def-dup record
 2 kbh-c1 CallStream kbh-c1-o1def-loss record
+2 kbh-c1 CallStream kbh-c1-o1def-revive record
 2 kbh-c1 CallStream kbh-c1-o1def-retry record
 2 kbh-c1 CallStream kbh-c1-o1def-part record
 2 kbh-c1 CallStream kbh-c1-o1def-pipe record
@@ -578,6 +649,7 @@ rsw kbg-c1 CallStream kbg-c1-rsw-other pass
 2 kbh-c1 CallStream kbh-c1-o1all-crash record
 2 kbh-c1 CallStream kbh-c1-o1all-dup record
 2 kbh-c1 CallStream kbh-c1-o1all-loss record
+2 kbh-c1 CallStream kbh-c1-o1all-revive record
 2 kbh-c1 CallStream kbh-c1-o1all-retry record
 2 kbh-c1 CallStream kbh-c1-o1all-part record
 2 kbh-c1 CallStream kbh-c1-o1all-pipe record
@@ -586,6 +658,10 @@ rsw kbg-c1 CallStream kbg-c1-rsw-other pass
 2 kbh-c1 CallStream kbh-c1-o1all-nest-cross record
 2 kbh-c1 CallStream kbh-c1-o1all-chain record
 2 kbh-c1 CallStream kbh-c1-o1all-other record
+2 kbh-c1 CallStream kbh-c1-o1await-nest record
+2 kbh-c1 CallStream kbh-c1-o1await-nest-pipe record
+2 kbh-c1 CallStream kbh-c1-o1await-nest-cross record
+2 kbh-c1 CallStream kbh-c1-o1await-chain record
 2 kbh-c1 CallStream kbh-c1-rs-crash pass
 2 kbh-c1 CallStream kbh-c1-rs-loss pass
 2 kbh-c1 CallStream kbh-c1-rs-other pass
@@ -613,11 +689,13 @@ rsw kbg-c1 CallStream kbg-c1-rsw-other pass
 2 kbh-c1 CallStreamReach kbh-c1-r-retry violated
 2 kbh-c1 CallStreamReach kbh-c1-r-wait-c1 violated
 2 kbh-c1 CallStreamReach kbh-c1-r-timeout violated
-2 kbh-c1 CallStreamReach kbh-c1-r-hold violated
 2 kbh-c1 CallStreamReach kbh-c1-t-again violated
 2 kbh-c1 CallStreamReach kbh-c1-r-cancel violated
 2 kbh-c1 CallStreamReach kbh-c1-x-revive violated
 2 kbh-c1 CallStreamReach kbh-c1-x-hold-c1 violated
+2 kbh-c1 CallStreamReach kbh-c1-x-await-nest violated
+2 kbh-c1 CallStreamReach kbh-c1-x-await-nest-pipe violated
+2 kbh-c1 CallStreamReach kbh-c1-x-await-chain violated
 big kbh-c1 CallStream kbh-c1-big-crash pass
 big kbh-c1 CallStream kbh-c1-big-dup pass
 big kbh-c1 CallStream kbh-c1-big-cpc pass
@@ -625,6 +703,7 @@ rsw kbh-c1 CallStream kbh-c1-rsw-core pass
 rsw kbh-c1 CallStream kbh-c1-rsw-crash pass
 rsw kbh-c1 CallStream kbh-c1-rsw-dup pass
 rsw kbh-c1 CallStream kbh-c1-rsw-loss pass
+rsw kbh-c1 CallStream kbh-c1-rsw-revive pass
 rsw kbh-c1 CallStream kbh-c1-rsw-retry pass
 rsw kbh-c1 CallStream kbh-c1-rsw-part pass
 rsw kbh-c1 CallStream kbh-c1-rsw-pipe pass

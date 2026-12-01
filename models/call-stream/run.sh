@@ -34,7 +34,8 @@
 # end as:
 #   pass      the safety properties.  A property that fails is a result for
 #             the candidate, not a failure of the runner: the line says which.
-#   record    an order run or OtherOnce: either answer is a result.
+#   record    an order run (O1Def, O1All, O1Await) or OtherOnce: either
+#             answer is a result.
 #   violated  a reach check ("the premise is never reached") fails, so the
 #             premise is reached.
 #   live      the "always can finish" check holds (TLC, then agef.py).

@@ -131,4 +131,9 @@ NotAgain == ~\E a \in Asks : /\ IsCall(a) /\ status[a] = "ok" /\ answeredBy[a] #
                              /\ RunById(answeredBy[a]).c > 1
 \* r-cancel: the cancel rule ended a run.
 NotCancel == ~\E r \in runs : r.cancelled
+\* x-await (not a row of the page's table): O1Await judges a pair.  A run
+\* made a committed change after its nested call answered ok, and a run that
+\* answered that call, or a call it awaited in turn, made a committed change
+\* in the same partition.
+NotAwait == ~\E b \in Asks : \E i, j \in DOMAIN CL("g0") : AwaitPair(b, i, j)
 =============================================================================
