@@ -13,8 +13,8 @@ Nothing is built yet. These pages are what the build is steered by.
 
 Counted by the tools from `ledger.json`; the gate fails if these lines drift.
 
-Records by layer: L0 88, L1 226, L2 112, L3 151, L4 109, L5 110, D 57.
-Records by slice: S0 0, S1 270, S2 137, S3 57, S4 151, S5 78, S6 84, S7 22, S8 54.
+Records by layer: L0 88, L1 226, L2 114, L3 151, L4 109, L5 110, D 57.
+Records by slice: S0 0, S1 272, S2 137, S3 57, S4 151, S5 78, S6 84, S7 22, S8 54.
 
 ## The bars
 

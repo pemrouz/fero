@@ -29,9 +29,9 @@
   "name": "one write",
   "adds": "One write through every layer: a resource founded with two groups on three servers, a commit on disk at a majority, a fold on every copy, a live link over both groups, and a deriver that writes exactly once per record. On servers it is V5-42's form: the rows held as bytes in the kernel's row store, the built-in checks judged in Rust as each write arrives, one method run in JavaScript, each write its handler makes going down as an ordinary write judged in Rust with only the guard it carries and its answer sent once those writes commit (the method's whole form, V5-43 item 3), and the main thread woken once a take, telling data only what a listener needs.",
   "rules": {
-   "records": 270,
-   "low": 266,
-   "high": 308
+   "records": 272,
+   "low": 268,
+   "high": 310
   },
   "models": [
    "P1's proof on every change",
@@ -143,7 +143,7 @@
    "E-61's planted-mistake score from 84 % to 90 %",
    "pacing in a real client and a reconnect storm",
    "TEST-12's shuffle",
-   "the hold, for writes with a synchronous app rule only (V5-43 item 3), in the leader's lockstep model with the commit lagging, before any hold is coded (spec/NOTES 49): a held row's write let through, a write let in after its hold's clock ran out, a hold kept across a lost leadership, a resend that comes while its rule runs judged a second time, and a write from app code left waiting behind another hold, each caught",
+   "the hold, for writes with a synchronous app rule only (V5-43 item 3), in the leader's lockstep model with the commit lagging, before any hold is coded (spec/NOTES 49): a held row's write let through, a write let in after its hold's clock ran out, a hold kept across a lost leadership, a resend that comes while its rule runs judged a second time, and a write from app code left waiting behind another hold, and an op or `equals` judged on a row's value as applied, not at the log end (spec/ROWSTORE.md part 1), each caught",
    "TEST-09: methods run as simulator steps under one seed, each simulated server with its own copy of the handlers, through a copy dying between ask and answer, two copies racing and a retry landing twice; the planner is a simulated client whose hints come late, twice and out of order (planner-hints, slice 2)",
    "TEST-04: bind tests: a bound name reaches only the stand-in its binding picks, and an unbound one is refused unbound and makes no network call (world.1, world.4); the tape stand-in joins in slice 6"
   ],

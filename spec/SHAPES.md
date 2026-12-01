@@ -185,15 +185,15 @@ A record's offset is never stored: it is the batch's base offset plus the record
 | 8 | mark: reader | `text`, when bit 6 is set | The deriver's or consumer's name | S (field), O question 30 |
 | 9 | mark: source slot | `u16`, when bit 6 is set | The slot of the source record this write came from | S (field), P (encoding) |
 | 10 | mark: place | `varint`, when bit 6 is set | The source record's sequence × 256 + the write's number within that record. At most 256 outputs of one record to one slot | S (LAYERS 3.2) |
-| 11 | the change | as 5.1 | What changed. Absent for a refusal outcome and a bare mark | S |
+| 11 | the change | as 5.1 | What changed. For an outcome with no change, its key alone (5.1 field 2); absent for a bare mark | S |
 | 12 | expiry time | `varint`, milliseconds since 1970, when more-flags bit 0 is set | The row's end in writer time. Once writer time passes it, the writer makes an expiry record, kind 3 (`writer-time.4`, `writer-time.5`) | S (field), P (encoding) |
 | 13 | lock | the lock's name as `text`, then its token as a position (3.1), when more-flags bit 2 is set | The lock the write was taken under, so every copy keeps the group's highest token for it (`fence-tokens.2`) | S (field), P (encoding; open past slice 1, section 0) |
 | 14 | once name | `text`, when more-flags bit 3 is set | The write's once name, so every copy keeps its slot's caller-key table (`caller-keys.10`) | S (field), P (encoding; open past slice 1, section 0) |
 | 15 | what a newer writer adds | the rest of the record, up to its length | Fields this reader does not know. It skips them (11.11) | N |
 
-Three things are not in a record, on purpose *(reasoned)*. The slot: it is the hash of the key's partition. The epoch: question 8. The guard (`if`): it is judged at the leader and only the result is logged.
+Three things are not in a record, on purpose *(reasoned)*. The slot: it is the hash of the key's partition, so an outcome with no change (a refusal outcome or a remove of nothing), which changes no row, still carries its key, field 2 of 5.1 alone, and its slot is known *(checked: models/leader-path, whose records do so)*. A bare mark names no row; how its record shows its slot is not drafted yet. The epoch: question 8. The guard (`if`): it is judged at the leader and only the result is logged.
 
-**Record kinds in slice 1**: a data change; a refusal outcome (the refusal of a resent attempt, logged with no data so a late copy gets the same answer); a bare mark. The other kinds are listed in 11.3 and take their fields in their own slices.
+**Record kinds in slice 1**: a data change; an outcome with no change (the refusal of a resent attempt, logged with no data so a late copy gets the same answer, or a remove of nothing, logged so its writer's numbers do not break, `judged-writes.4`); a bare mark. The other kinds are listed in 11.3 and take their fields in their own slices.
 
 Rules that depend on it: `slot-sequence`, `stream-numbers`, `client-sessions`, `srchi-marks`, `writer-judging`, `writer-time`, `raft-log`, `fold-all`, `subscribe`, `presence-rows`, `fence-tokens`.
 
@@ -699,7 +699,7 @@ A tag past this base set, 11 and up, is followed by a `varint` length of its bod
 | Code | Kind | First slice | Class (11.11) |
 |---|---|---|---|
 | 0 | a data change | 1 | must understand |
-| 1 | a refusal outcome, with no data | 1 | may skip |
+| 1 | an outcome with no change: a resent attempt's refusal, or a remove of nothing | 1 | may skip |
 | 2 | a bare mark | 1 | may skip |
 | 3 | an expiry: a remove the writer makes when writer time passes a row's end | 4 | must understand |
 | 4 | a system record (section 8), in the home log or in any group's log; its first body byte says which (11.11) | 1 | by its body code |
