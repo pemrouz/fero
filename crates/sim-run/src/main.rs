@@ -117,6 +117,18 @@ fn lead(args: &[String]) -> ExitCode {
         "order: broken after a definite answer {}, after another answer {}, pairs checked {}",
         order.0, order.1, order.2
     );
+    let per_mille = |a: u64, b: u64| (a * 1000).checked_div(b).unwrap_or(0);
+    eprintln!(
+        "calls with a row ended {}, told unknown {} ({} a 1,000); of clients' ended {}, told unknown {} ({} a 1,000); \
+         relayed calls answered ok {}",
+        sum.calls_ended,
+        sum.calls_unknown,
+        per_mille(sum.calls_unknown, sum.calls_ended),
+        sum.client_calls_ended,
+        sum.client_calls_unknown,
+        per_mille(sum.client_calls_unknown, sum.client_calls_ended),
+        sum.relayed_calls_ok
+    );
     println!("ok lead {name} {oname}: {count} seeds");
     ExitCode::SUCCESS
 }
@@ -130,13 +142,15 @@ fn monitor_of(msg: &str) -> String {
     }
 }
 
-/// The stream option a mode needs; there is no default.
+/// The stream option a mode needs; there is no default. `lead-path` also
+/// takes an option built for that path alone.
 fn option(args: &[String], mode: &str) -> Option<(String, StreamOption)> {
     let Some(name) = flag(args, "--option") else {
         eprintln!("sim-run {mode}: --option is required; there is no default option");
         return None;
     };
-    let Some(opt) = StreamOption::parse(name).filter(|o| o.built()) else {
+    let built = |o: &StreamOption| if mode == "lead-path" { o.built_for_path() } else { o.built() };
+    let Some(opt) = StreamOption::parse(name).filter(built) else {
         eprintln!("sim-run {mode}: no stream option {name} is built");
         return None;
     };

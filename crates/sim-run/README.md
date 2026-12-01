@@ -17,10 +17,13 @@ monitor fires stops the run with `FAIL lead <config> <O> seed <s>: <the monitor'
 code 1; replay it by its seed. `--option` names one stream option of
 [models/call-stream](../../models/call-stream/README.md), such as `ka-c0`; there is no default.
 The options built are K-a with C0 (`ka-c0`, the control) and with C1 (`ka-c1`), and K-a-gap with
-C0 (`kag-c0`, its `busy` so far as the `call-behind` path needs); the others are refused. `--plant` switches on one planted mistake by the page's id, such as `M1o`. On its error
+C0 (`kag-c0`); the others are refused. `lead-path` also takes K-b-gap with C0 (`kbg-c0`), built for
+that path alone. `--plant` switches on one planted mistake by the page's id, such as `M1o`. On its error
 stream it prints the run's counts, what the paths counted, how many times each monitor compared,
 and what the `order` monitor counted: pairs whose order broke after a definite answer, after any
-other answer, and pairs checked after a definite answer. Each pair is checked again at the end of
+other answer, and pairs checked after a definite answer. Then the calls with a row that took their
+last answer and how many of them were told `unknown` (of every session, then of the clients), and
+the calls whose `ok` a relay passed back. Each pair is checked again at the end of
 the seed, once every copy has applied every entry, since an answer may leave before any copy has
 applied what it rests on. All eight configurations of the page are built.
 

@@ -391,6 +391,19 @@ impl Watch {
         );
     }
 
+    /// `judge`, for K-b: the end record a run's end put in the open batch,
+    /// or none, against the plain judge's.
+    pub fn judge_end(&mut self, server: u32, group: u32, call: CallId, got: Option<Judged>, want: Option<Judged>) {
+        if got.is_none() && want.is_none() {
+            return;
+        }
+        self.seen.judge += 1;
+        assert!(
+            got == want,
+            "monitor: judge: server {server} group {group}, the end of call {call:?}: the path judged {got:?}; the plain model {want:?}"
+        );
+    }
+
     /// `append`: a batch's bytes against the plain encoder's.
     pub fn append(&mut self, server: u32, group: u32, got: Option<&[u8]>, want: Option<&[u8]>) {
         if got.is_none() && want.is_none() {

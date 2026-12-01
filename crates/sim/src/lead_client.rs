@@ -15,7 +15,11 @@
 //!
 //! A **client** is a process on an endpoint of its own, with one session for
 //! its whole life. A **server session** is one server life's session: server
-//! code writes through it, and it reaches its own server's kernel directly.
+//! code writes through it. An ask of it (or of a run stream on that server)
+//! to a group its own server leads goes to that kernel directly and has no
+//! deadline: no call timeout, no resend timer and no client-wait deadline
+//! (decision E5). Any other ask goes over the network, with a client's
+//! deadlines.
 
 use crate::lead::{slot_of, stream_slot, BUSY, DONE, GAP, GROUPS, MOVED, NO_LEADER, SERVERS, TIMEOUT, UNKNOWN};
 use crate::lead::{Answer, Ask, AskBody, Call, CallId, CallMix, Change, ChangeKind, ClientRule, Config, Guard, Key};
@@ -27,13 +31,17 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
 
+/// The deadline of a copy that has none: a server session's ask that went
+/// straight to its own kernel (decision E5).
+pub const NEVER: u32 = u32::MAX;
+
 /// Where an ask stands at its writer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     /// Made, not sent yet.
     New,
     /// Its latest copy is out. A write with no answer by `deadline` is sent
-    /// again; a call is told `unknown`.
+    /// again; a call is told `unknown`. `NEVER` for no deadline.
     Sent { deadline: u32 },
     /// To be sent again at tick `at`.
     Again { at: u32 },
@@ -276,10 +284,17 @@ impl Session {
         false
     }
 
-    /// The copies due now: first sends, sends after a refusal, and writes
-    /// whose answer is late. Each is `(server, ask)`. A call whose answer is
-    /// late is told `unknown`.
+    /// A client's copies due now: first sends, sends after a refusal, and
+    /// writes whose answer is late. Each is `(server, ask)`. A call whose
+    /// answer is late is told `unknown`.
     pub fn due(&mut self, now: u32) -> Vec<(u32, Ask)> {
+        self.due_led(now, None)
+    }
+
+    /// The copies due now. `led` is set for a server's own session and its
+    /// run streams: whether its server leads each group now (decision E5).
+    /// None for a client.
+    pub fn due_led(&mut self, now: u32, led: Option<&[bool]>) -> Vec<(u32, Ask)> {
         let mut out = Vec::new();
         if !self.alive {
             return out;
@@ -297,9 +312,12 @@ impl Session {
                     // the background resend's (API 7, "Answers"), far
                     // shorter than a call takes: under it most asks behind a
                     // call would fail before the call is answered.
+                    // A server's own session has no such deadline (decision
+                    // E5): its deadline starts only once it is sent over the
+                    // network.
                     let (min, span) = (self.call_min, self.call_span);
                     let lim = min + below(mix(self.salt ^ (u64::from(i) << 20) ^ 0xff), span);
-                    if now >= a.made.saturating_add(lim) {
+                    if led.is_none() && now >= a.made.saturating_add(lim) {
                         self.done(i, TIMEOUT, None, false, false, now);
                     }
                     false
@@ -316,14 +334,14 @@ impl Session {
                 Status::Done { .. } => false,
             };
             if go {
-                out.push(self.send(i, now));
+                out.push(self.send(i, now, led));
             }
         }
         out
     }
 
-    /// One copy of ask `i`.
-    fn send(&mut self, i: u32, now: u32) -> (u32, Ask) {
+    /// One copy of ask `i`. `led`: as in `due_led`.
+    fn send(&mut self, i: u32, now: u32, led: Option<&[bool]>) -> (u32, Ask) {
         let a = &self.asks[ix(i)];
         let sslot = a.sslot;
         let mut number = a.number;
@@ -343,9 +361,15 @@ impl Session {
         let (min, span) =
             if a.body.is_call() { (self.call_min, self.call_span) } else { (self.timeout_min, self.timeout_span) };
         let wait = min + below(mix(self.salt ^ (u64::from(i) << 20) ^ u64::from(copy)), span);
-        a.status = Status::Sent { deadline: now.saturating_add(wait) };
         let group = a.group;
-        let to = self.lead[ix(group)].unwrap_or(self.guess[ix(group)]);
+        // Decision E5: a server session's ask to a partition its own server
+        // leads goes to its own kernel directly, whatever leader the session
+        // last heard of, and has no deadline: it cannot be lost, and it ends
+        // with its server, which ends the session too. Every other copy goes
+        // over the network, and its deadline starts now.
+        let direct = !root && led.is_some_and(|l| l[ix(group)]);
+        a.status = Status::Sent { deadline: if direct { NEVER } else { now.saturating_add(wait) } };
+        let to = if direct { self.endpoint } else { self.lead[ix(group)].unwrap_or(self.guess[ix(group)]) };
         let ask = Ask {
             group,
             origin: self.endpoint,
@@ -355,6 +379,7 @@ impl Session {
             link_ask: u64::from(i),
             copy,
             writer: a.writer,
+            inside: a.inside,
             stream: self.id,
             number,
             before,

@@ -28,7 +28,7 @@
 //!          for a data change its field path as a count and text steps, and
 //!          its value unless it removes; for a number with no change an
 //!          outcome u8 (1 a resend refused, then its code u8; 2 a remove of
-//!          nothing; 3 a call taken)
+//!          nothing; 3 a call taken; 4 a call ended, K-b's end record)
 //! value    tag u8: 1 null, 2 undefined, 3 false, 4 true, 5 int (varint,
 //!          zigzag), 7 text, 8 object (varint count, then key as text and
 //!          value, in the order written)
@@ -82,6 +82,7 @@ const NUMBER: u8 = 1;
 const OUT_REFUSED: u8 = 1;
 const OUT_NOTHING: u8 = 2;
 const OUT_TAKEN: u8 = 3;
+const OUT_ENDED: u8 = 4;
 
 fn put_varint(b: &mut Vec<u8>, mut v: u64) {
     while v >= 0x80 {
@@ -441,6 +442,14 @@ struct Running {
     rests: Vec<At>,
     /// How its handler ended: the answer's code and the return value.
     ended: Option<(u8, Option<Val>)>,
+    /// K-b: an ask taken with a number before below this call's number
+    /// ended the run (`new:call.cancel`). Its hand-ins are dropped and it
+    /// never answers `ok`.
+    cancelled: bool,
+    /// The call's number is in the log end: its take record (K-a forms) or
+    /// its end record (K-b forms). It answers `ok` only once that record has
+    /// committed too.
+    counted: bool,
 }
 
 /// Where a record's number comes from: the writer's stream, or the slot
@@ -485,6 +494,7 @@ enum Take {
     Nothing,
     Refused { code: u8, current: Option<Version> },
     Call,
+    Ended,
 }
 
 /// The model's path of one copy.
@@ -708,7 +718,7 @@ impl ModelPath {
             }
             // A call's answer is its run's, not the stream table's: a copy of
             // a taken call that comes again answers `skipped`.
-            Body::Outcome { what: OUT_TAKEN, .. } => SKIPPED,
+            Body::Outcome { what: OUT_TAKEN | OUT_ENDED, .. } => SKIPPED,
             Body::Outcome { code, .. } => {
                 let current = (code == CONFLICT).then_some(before);
                 Ans { code, version: None, current, skipped: false }
@@ -852,12 +862,17 @@ impl ModelPath {
                 r.push(OUT_TAKEN);
                 SKIPPED
             }
+            // @rule new:call.end: K-b's end record, a number with no change.
+            Take::Ended => {
+                r.push(OUT_ENDED);
+                SKIPPED
+            }
         };
         note(&mut self.table_e, s, (stream, number, floor), ans, At::Open);
         put_varint(&mut self.open, len64(&r));
         self.open.extend_from_slice(&r);
         self.open_count += 1;
-        self.open_places.push(if matches!(t, Take::Call) { None } else { place });
+        self.open_places.push(if matches!(t, Take::Call | Take::Ended) { None } else { place });
         (ans, v, number)
     }
 
@@ -918,28 +933,51 @@ impl ModelPath {
         (Decide::Change { whole, remove }, end)
     }
 
-    /// Whether a run of a call of `stream` to `k`'s partition is live in
-    /// this term: taken, and its handler not yet ended.
-    fn live_call(&self, stream: u64, k: &Key) -> bool {
-        self.calls.values().any(|r| {
+    /// Whether a run of a call of `ask`'s stream to `k`'s partition is live
+    /// in this term (taken, and its handler not yet ended), so that it makes
+    /// `ask` wait.
+    fn live_call(&self, ask: &Ask, k: &Key) -> bool {
+        self.calls.iter().any(|(id, r)| {
             r.ended.is_none()
-                && r.ask.stream == stream
+                && !r.cancelled
+                && r.ask.stream == ask.stream
                 && r.ask.body.key().is_some_and(|c| c.group == k.group && c.partition == k.partition)
+                // Planted mistake s09, the first form: an ask made inside
+                // the running call's own handler passes (decision E10).
+                && !(self.plant == Plant::S09 && ask.inside == Some(*id))
         })
     }
 
     /// E2: the leader takes a call past its stream check.
-    fn take_call(&mut self, ask: &Ask, key: &[u8], part: &[u8]) -> Judged {
+    fn take_call(&mut self, ask: &Ask, key: &[u8], part: &[u8], mark: u64) -> Judged {
         // The stream option's kernel side (models/call-stream, "The
         // candidates"). K-a and K-a-gap take the call with a take record;
-        // the forms that hold, and K-b's, plug in here.
-        match self.opt.kernel {
-            Kernel::Ka | Kernel::Kag => {}
+        // K-b-gap counts its number only at the call's end. The forms that
+        // hold plug in here.
+        let kb = match self.opt.kernel {
+            Kernel::Ka | Kernel::Kag => false,
+            Kernel::Kbg => true,
             k => panic!("the kernel side {k:?} is not built"),
-        }
+        };
         self.tally.calls_taken += 1;
         let num = (ask.stream, ask.number, ask.floor);
         let row = Judging { key, part, place: None, end: (Version::default(), false) };
+        let id = (ask.session, ask.link_ask);
+        if kb {
+            // @rule new:call.end: K-b's take logs no record and moves no
+            // mark; the call's number counts only at its end, so a later ask
+            // of the writer to the slot names it and is refused `gap` until
+            // then (`stream-numbers.6`).
+            // @rule new:call.cancel: a call taken past a running call's number
+            // ends that run, as any ask taken does.
+            self.cancel_by(ask);
+            // @rule writer-judging.9, methods.1: the call goes up to the main
+            // thread with no row, into this term's table of running calls.
+            let r = Running { ask: ask.clone(), rests: Vec::new(), ended: None, cancelled: false, counted: false };
+            self.calls.insert(id, r);
+            self.up.push(id);
+            return Judged { verdict: Verdict::Call, stamped: None, mark };
+        }
         let (stamped, rests) = if self.plant == Plant::S03 {
             // Planted mistake s03: the number is kept only in memory: the
             // mark moves with no take record.
@@ -951,10 +989,54 @@ impl ModelPath {
         };
         // @rule writer-judging.9, methods.1: the call goes up to the main
         // thread with no row, into this term's table of running calls.
-        let id = (ask.session, ask.link_ask);
-        self.calls.insert(id, Running { ask: ask.clone(), rests, ended: None });
+        self.calls.insert(id, Running { ask: ask.clone(), rests, ended: None, cancelled: false, counted: true });
         self.up.push(id);
         Judged { verdict: Verdict::Call, stamped, mark: ask.number }
+    }
+
+    /// K-b: an ask of a stream taken with a number before below a running
+    /// call's number, and a number above it, ends that run (models/
+    /// call-stream's `CancelBy`).
+    fn cancel_by(&mut self, ask: &Ask) {
+        if self.opt.kernel != Kernel::Kbg {
+            return;
+        }
+        let Some(k) = ask.body.key() else { return };
+        let s = slot(&k.partition);
+        for r in self.calls.values_mut() {
+            let same = r.ask.stream == ask.stream && r.ask.body.key().is_some_and(|c| slot(&c.partition) == s);
+            // @rule new:call.cancel: a live run of this term, not cancelled,
+            // of the same stream, whose number lies between the ask's number
+            // before and its number.
+            if same && !r.cancelled && r.ended.is_none() && ask.before < r.ask.number && r.ask.number < ask.number {
+                r.cancelled = true; // @rule new:call.cancel
+            }
+        }
+    }
+
+    /// K-b: the end of a run puts its call's end record in the open batch,
+    /// if the take rule allows it at the log end: a record with no change
+    /// that holds the call's stream and number, and moves the mark. Returns
+    /// its judgement, or none if no record goes in.
+    fn end_record(&mut self, id: CallId) -> Option<Judged> {
+        let r = self.calls.get(&id)?;
+        let ask = r.ask.clone();
+        let k = ask.body.key().expect("a call taken by a group has a row");
+        let (key, part) = (key_bytes(k), k.partition.clone());
+        let mark = self.table_e.get(&(slot(&part), ask.stream)).map_or(0, |t| t.mark);
+        // @rule new:call.end: only a run of this term, not cancelled, and only
+        // if the take rule allows the call's number at the log end.
+        if r.cancelled || ask.before > mark || ask.number <= mark {
+            return None;
+        }
+        let row = Judging { key: &key, part: &part, place: None, end: (Version::default(), false) };
+        // @rule new:call.end: the end record holds the call's stream and
+        // number; it moves the mark.
+        let (_, at, _) = self.put(Stamp::Of((ask.stream, ask.number, ask.floor)), None, row, Take::Ended);
+        let r = self.calls.get_mut(&id).expect("found above");
+        r.rests.push(At::Open);
+        r.counted = true;
+        Some(Judged { verdict: Verdict::Ended, stamped: Some(at), mark: ask.number })
     }
 
     /// E3, one write of a hand-in from a run in this term's table: judged
@@ -1019,7 +1101,13 @@ impl ModelPath {
             .calls
             .iter()
             .filter(|(_, r)| {
-                r.ended.is_some() && (early || r.rests.iter().all(|a| matches!(a, At::Index(i) if *i <= commit)))
+                // @rule writer-judging.10: the run ended, was not cancelled,
+                // and its call's number is in the log (its take or end
+                // record), with every record of it committed.
+                r.ended.is_some()
+                    && !r.cancelled
+                    && r.counted
+                    && (early || r.rests.iter().all(|a| matches!(a, At::Index(i) if *i <= commit)))
             })
             .map(|(id, _)| *id)
             .collect();
@@ -1326,18 +1414,18 @@ impl Path for ModelPath {
         // @rule new:call.busy: under K-a-gap an ask to a partition while a
         // run of its writer's call to it is live in this term is refused
         // busy, at once; nothing changes. (Planted mistake s19: no busy.)
-        if self.opt.kernel == Kernel::Kag && self.plant != Plant::S19 && self.live_call(ask.stream, k) {
+        if self.opt.kernel == Kernel::Kag && self.plant != Plant::S19 && self.live_call(ask, k) {
             out.push(ModelPath::out(ask, Ans { code: BUSY, version: None, current: None, skipped: false }));
             return Judged { verdict: Verdict::Busy, stamped: None, mark };
         }
         let c = match &ask.body {
-            AskBody::Call(_) => return self.take_call(ask, &key, part),
+            AskBody::Call(_) => return self.take_call(ask, &key, part, mark),
             AskBody::Write(c) => c,
         };
         let (d, (ve, pe, place)) = self.rules(c, &key, true);
         let row = Judging { key: &key, part, place, end: (ve, pe) };
         let num = (ask.stream, ask.number, ask.floor);
-        match d {
+        let j = match d {
             Decide::Refuse(code) => self.refuse(ask, row, code, mark, out),
             Decide::Nothing => {
                 // @rule judged-writes.4 (G2): a remove of nothing. (Planted
@@ -1356,7 +1444,13 @@ impl Path for ModelPath {
                 self.answer(ask, ans, At::Open, out);
                 Judged { verdict: Verdict::Taken(at), stamped: Some(at), mark: ask.number }
             }
+        };
+        // @rule new:call.cancel: an ask taken into the log past a running
+        // call's number ends that run (K-b).
+        if j.logged() {
+            self.cancel_by(ask);
         }
+        j
     }
 
     fn hand_in(&mut self, h: &HandIn, out: &mut Vec<AnswerOut>) -> Vec<Judged> {
@@ -1364,7 +1458,8 @@ impl Path for ModelPath {
         // lead, or its call is not in this term's table of running calls.
         // (Planted mistake X4: it is judged all the same while the copy
         // leads.)
-        let known = self.calls.contains_key(&h.call);
+        // @rule new:hand.late: so is a K-b run's that was cancelled.
+        let known = self.calls.get(&h.call).is_some_and(|r| !r.cancelled);
         if self.lt.is_none() || !(known || self.plant == Plant::X4) {
             let mut js = Vec::new();
             for (link, _) in &h.changes {
@@ -1384,9 +1479,15 @@ impl Path for ModelPath {
             HandOutcome::Ends(v) => Some((DONE, Some(v.clone()))),
             HandOutcome::Threw => Some((THREW, None)),
         };
-        if let (Some(e), Some(r)) = (end, self.calls.get_mut(&h.call)) {
-            r.ended = Some(e);
-            self.answer_calls(out);
+        if let Some(e) = end {
+            // @rule new:call.end: K-b's run ends with its call's end record.
+            if self.opt.kernel == Kernel::Kbg {
+                js.extend(self.end_record(h.call));
+            }
+            if let Some(r) = self.calls.get_mut(&h.call) {
+                r.ended = Some(e);
+                self.answer_calls(out);
+            }
         }
         js
     }
@@ -1779,6 +1880,7 @@ mod tests {
             link_ask: n,
             copy: 0,
             writer: crate::lead::Writer::Session(9),
+            inside: None,
             stream: 9,
             number: n,
             before: n - 1,

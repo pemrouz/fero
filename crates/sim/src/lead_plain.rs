@@ -300,7 +300,7 @@ struct Item {
     path: Vec<Vec<u8>>,
     value: Option<Tree>,
     /// For a number with no change: 1 a resend refused (with `code`), 2 a
-    /// remove of nothing, 3 a call taken.
+    /// remove of nothing, 3 a call taken, 4 a call ended (K-b).
     outcome: u8,
     code: u8,
 }
@@ -427,7 +427,7 @@ impl Facts {
             Said { code: OK, version: Some((0, it.seq)), current: None, skipped: false }
         } else if it.outcome == 2 {
             Said { code: OK, version: Some(before), current: None, skipped: false }
-        } else if it.outcome == 3 {
+        } else if it.outcome == 3 || it.outcome == 4 {
             CALL_SAID
         } else {
             let current = if it.code == CONFLICT { Some(before) } else { None };
@@ -619,9 +619,30 @@ struct Run {
     reply: AnswerOut,
     rests: Vec<Rest>,
     ended: Option<(u8, Option<Val>)>,
-    /// The call's stream, and the group and partition it is on.
+    /// The call's stream, number, number before and floor, its key, and the
+    /// group and partition it is on.
     stream: u64,
+    number: u64,
+    before: u64,
+    floor: u64,
+    key: Vec<Vec<u8>>,
     on: (u32, Vec<u8>),
+    /// K-b: a later ask taken past its number ended it.
+    cancelled: bool,
+    /// Its number is in the log: a take record, or K-b's end record.
+    counted: bool,
+}
+
+/// K-b: an ask of `stream` in slot `s`, taken with number before `before`
+/// and number `number`, ends every live run of the stream in that slot
+/// whose number lies between the two.
+fn cancel_runs(runs: &mut BTreeMap<(u64, u64), Run>, stream: u64, s: u32, before: u64, number: u64) {
+    for r in runs.values_mut() {
+        let between = before < r.number && r.number < number;
+        if r.stream == stream && slot_of_part(&r.on.1) == s && r.ended.is_none() && !r.cancelled && between {
+            r.cancelled = true;
+        }
+    }
 }
 
 /// What the plain model expects of one copy that leads.
@@ -719,6 +740,11 @@ pub struct Plain {
     mine: BTreeMap<(u32, u32), Mine>,
     /// The stream option refuses `busy` (K-a-gap).
     busy: bool,
+    /// The stream option counts a call's number at its end (K-b-gap).
+    at_end: bool,
+    /// The first form (planted mistake s09): an ask made inside a running
+    /// call's own handler does not wait for that run.
+    first: bool,
 }
 
 fn reply(ask: &Ask, s: Said) -> AnswerOut {
@@ -758,12 +784,24 @@ impl Plain {
             g.snaps.push((Facts::default(), Values::new()));
             gs.push(g);
         }
-        Plain { groups: gs, mine: BTreeMap::new(), busy: false }
+        Plain { groups: gs, mine: BTreeMap::new(), busy: false, at_end: false, first: false }
     }
 
     /// The stream option's kernel side refuses `busy` (K-a-gap).
     pub fn refuse_busy(&mut self, on: bool) {
         self.busy = on;
+    }
+
+    /// The stream option's kernel side counts a call's number at its end
+    /// (K-b-gap): no take record, an end record when the run ends.
+    pub fn count_at_end(&mut self, on: bool) {
+        self.at_end = on;
+    }
+
+    /// The first form of the wait (planted mistake s09): an ask made inside
+    /// a running call's own handler passes that run's `busy`.
+    pub fn first_form(&mut self, on: bool) {
+        self.first = on;
     }
 
     /// The index the fold of a group has reached.
@@ -933,7 +971,7 @@ impl Plain {
         commit: u64,
     ) -> (Judged, Vec<AnswerOut>) {
         self.prepare(group, server, tail, commit);
-        let busy = self.busy;
+        let (busy, at_end, first) = (self.busy, self.at_end, self.first);
         let m = self.mine.get_mut(&(server, group)).expect("prepared");
         let Mine { end, items, waits, runs, .. } = m;
         let end = end.as_ref().expect("prepared");
@@ -968,9 +1006,17 @@ impl Plain {
             let gap = reply(ask, Said { code: GAP, version: None, current: None, skipped: false });
             return (Judged { verdict: Verdict::Gap, stamped: None, mark }, vec![gap]);
         }
-        // K-a-gap: the writer's own call to this partition still runs here.
+        // K-a-gap: the writer's own call to this partition still runs here
+        // (in the first form, unless the ask was made inside that call).
         let on = (k.group, k.partition.clone());
-        if busy && runs.values().any(|r| r.ended.is_none() && r.stream == ask.stream && r.on == on) {
+        let waits = |id: &(u64, u64), r: &Run| {
+            r.ended.is_none()
+                && !r.cancelled
+                && r.stream == ask.stream
+                && r.on == on
+                && !(first && ask.inside == Some(*id))
+        };
+        if busy && runs.iter().any(|(id, r)| waits(id, r)) {
             let b = reply(ask, Said { code: BUSY, version: None, current: None, skipped: false });
             return (Judged { verdict: Verdict::Busy, stamped: None, mark }, vec![b]);
         }
@@ -979,6 +1025,27 @@ impl Plain {
         let c = match &ask.body {
             AskBody::Write(c) => c,
             AskBody::Call(_) => {
+                let run = Run {
+                    reply: reply(ask, CALL_SAID),
+                    rests: Vec::new(),
+                    ended: None,
+                    stream: ask.stream,
+                    number: ask.number,
+                    before: ask.before,
+                    floor: ask.floor,
+                    key: key.clone(),
+                    on,
+                    cancelled: false,
+                    counted: !at_end,
+                };
+                if at_end {
+                    // K-b-gap: the call runs; nothing is logged and the mark
+                    // stays, so its number counts only at its end. It ends
+                    // the runs it passes, as any ask taken does.
+                    cancel_runs(runs, ask.stream, s, ask.before, ask.number);
+                    runs.insert((ask.session, ask.link_ask), run);
+                    return (Judged { verdict: Verdict::Call, stamped: None, mark }, now);
+                }
                 // A call: its number goes in a record with no change, and it
                 // runs; its answer waits for the run.
                 let it = Item {
@@ -995,9 +1062,7 @@ impl Plain {
                     code: 0,
                 };
                 items.push(it);
-                let run =
-                    Run { reply: reply(ask, CALL_SAID), rests: vec![Rest::Batch], ended: None, stream: ask.stream, on };
-                runs.insert((ask.session, ask.link_ask), run);
+                runs.insert((ask.session, ask.link_ask), Run { rests: vec![Rest::Batch], ..run });
                 return (Judged { verdict: Verdict::Call, stamped: Some(version((0, seq))), mark: ask.number }, now);
             }
         };
@@ -1026,6 +1091,9 @@ impl Plain {
         };
         owe(Rest::Batch, reply(ask, said));
         items.push(item_of(c, key, p, seq, num));
+        if at_end {
+            cancel_runs(runs, ask.stream, s, ask.before, ask.number);
+        }
         (Judged { verdict, stamped: Some(version((0, seq))), mark: ask.number }, now)
     }
 
@@ -1059,7 +1127,8 @@ impl Plain {
         };
         let mut js = Vec::new();
         let mut now = Vec::new();
-        let known = leads && self.mine.get(&(server, group)).is_some_and(|m| m.runs.contains_key(&h.call));
+        let live = |m: &Mine| m.runs.get(&h.call).is_some_and(|r| !r.cancelled);
+        let known = leads && self.mine.get(&(server, group)).is_some_and(live);
         if !known {
             for (link, _) in &h.changes {
                 let u = Said { code: UNKNOWN, version: None, current: None, skipped: false };
@@ -1069,6 +1138,7 @@ impl Plain {
             return (js, now);
         }
         self.prepare(group, server, tail, commit);
+        let at_end = self.at_end;
         let m = self.mine.get_mut(&(server, group)).expect("prepared");
         for (link, c) in &h.changes {
             let end = m.end.as_ref().expect("prepared");
@@ -1118,6 +1188,37 @@ impl Plain {
             HandOutcome::Threw => Some((THREW, None)),
         };
         if let Some(e) = end {
+            // K-b-gap: the run's end logs its call's number, if the take rule
+            // lets it in at the log end.
+            if at_end {
+                let r = m.runs.get(&h.call).expect("known");
+                let s = slot_of_part(&r.on.1);
+                let facts = &m.end.as_ref().expect("prepared").facts;
+                let mark = facts.lines.get(&(s, r.stream)).map_or(0, |l| l.mark);
+                if r.before <= mark && mark < r.number {
+                    let seq = facts.seqs[ix(s)] + 1;
+                    let it = Item {
+                        change: false,
+                        remove: false,
+                        seq,
+                        stream: r.stream,
+                        number: r.number,
+                        floor: r.floor,
+                        key: r.key.clone(),
+                        path: Vec::new(),
+                        value: None,
+                        outcome: 4,
+                        code: 0,
+                    };
+                    let number = r.number;
+                    m.items.push(it);
+                    fold_items(m);
+                    let r = m.runs.get_mut(&h.call).expect("known");
+                    r.rests.push(Rest::Batch);
+                    r.counted = true;
+                    js.push(Judged { verdict: Verdict::Ended, stamped: Some(version((0, seq))), mark: number });
+                }
+            }
             m.runs.get_mut(&h.call).expect("known").ended = Some(e);
             now.extend(Plain::runs_due(m, commit));
         }
@@ -1130,7 +1231,12 @@ impl Plain {
         let due: Vec<(u64, u64)> = m
             .runs
             .iter()
-            .filter(|(_, r)| r.ended.is_some() && r.rests.iter().all(|x| matches!(x, Rest::Entry(i) if *i <= commit)))
+            .filter(|(_, r)| {
+                r.ended.is_some()
+                    && !r.cancelled
+                    && r.counted
+                    && r.rests.iter().all(|x| matches!(x, Rest::Entry(i) if *i <= commit))
+            })
             .map(|(id, _)| *id)
             .collect();
         let mut out = Vec::new();
@@ -1308,6 +1414,7 @@ mod tests {
             link_ask: number,
             copy,
             writer: Writer::Session(9),
+            inside: None,
             stream: 9,
             number,
             before,

@@ -273,6 +273,9 @@ pub struct Ask {
     /// 0 for a first send, then 1, 2, ... (SHAPES 7.5 field 8).
     pub copy: u32,
     pub writer: Writer,
+    /// The call whose handler made it, if one did. Only the first form's
+    /// exemption reads it (planted mistake s09; decision E10).
+    pub inside: Option<CallId>,
     /// The stream: a session, a run stream, or 0 for the slot leader's.
     pub stream: u64,
     pub number: u64,
@@ -331,6 +334,8 @@ pub enum Verdict {
     /// A hand-in dropped: the copy does not lead, or its call is not in this
     /// term's table of running calls (`new:hand.late`).
     Dropped,
+    /// K-b: a run's end put its call's end record in the open batch.
+    Ended,
 }
 
 /// A judgement as the `judge` monitor compares it: the verdict, the
@@ -549,12 +554,20 @@ impl StreamOption {
     /// The control: K-a with C0.
     pub const CONTROL: StreamOption = StreamOption { kernel: Kernel::Ka, client: ClientRule::C0 };
 
-    /// Whether this option's forms are built: K-a with C0 or C1, and K-a-gap
-    /// with C0. The other kernel sides plug in at the path's call take
-    /// (`take_call`).
+    /// Whether this option's forms are built for every run: K-a with C0 or
+    /// C1, and K-a-gap with C0. The other kernel sides plug in at the path's
+    /// call take (`take_call`).
     #[must_use]
     pub fn built(self) -> bool {
         matches!(self.kernel, Kernel::Ka | Kernel::Kag)
+    }
+
+    /// Whether this option is built for the `call-behind` path: those built
+    /// for every run, and K-b-gap with C0, built for that path alone (the
+    /// page's "The stream options under real Raft").
+    #[must_use]
+    pub fn built_for_path(self) -> bool {
+        self.built() || (self.kernel == Kernel::Kbg && self.client == ClientRule::C0)
     }
 
     /// Reads a name such as `ka-c0` or `kbh-c1`. Only the eight candidates
@@ -809,17 +822,18 @@ pub const PLANTS: [PlantRow; 40] = [
     row(Plant::S14, "s14", "new:hand.stream", "tail", &["leader-stream"], &["judge", "gain", "streams"]),
     row(Plant::S15, "s15", "writer-judging.10", "calls", &[], &["calls", "answers"]),
     row(Plant::S17, "s17", "route-forward.1", "links", &[], &["calls"]),
-    row(Plant::S19, "s19", "new:call.busy", "calls", &["call-behind"], &["order"]),
-    row(Plant::S20, "s20", "new:call.hold", "calls", &["call-behind"], &["order"]),
+    // s19 and s20 are read with `judge` too (decision E8): the page's own
+    // rule, fixed before the run, puts `judge` in every row whose rule the
+    // plain model holds, and it holds `call.busy` and `call.hold`. The rows
+    // as the page writes them slipped on that rule; this is no widening.
+    row(Plant::S19, "s19", "new:call.busy", "calls", &["call-behind"], &["order", "judge"]),
+    row(Plant::S20, "s20", "new:call.hold", "calls", &["call-behind"], &["order", "judge"]),
 ];
 
 impl Plant {
     /// The plants built: the page's, but for those of stream forms not
-    /// built (s11, s12, s17, s20: K-b and the forms that hold), and s19:
-    /// its switch is in the path, but the plain model holds `call.busy`
-    /// (the page: "E4's rules in their plain form, the stream option's
-    /// included"), so `judge` sees it first, outside its row.
-    pub const BUILT: [Plant; 35] = [
+    /// built for sweeps (s11, s12, s17, s20: K-b and the forms that hold).
+    pub const BUILT: [Plant; 36] = [
         Plant::M1,
         Plant::M1o,
         Plant::M1p,
@@ -855,6 +869,7 @@ impl Plant {
         Plant::S13,
         Plant::S14,
         Plant::S15,
+        Plant::S19,
     ];
 
     /// Whether the plant applies to a stream option (the page's "Applies
@@ -1231,7 +1246,8 @@ enum Item {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Owned {
     Write,
-    /// A call's take record, and its run: the server and term that took it.
+    /// A call's take record (K-a forms) or end record (K-b forms), and its
+    /// run: the server and term that took it.
     Take(u32, u64),
     /// One write of a run's hand-in.
     Hand(u32, u64),
@@ -1306,7 +1322,8 @@ struct Replica<P> {
     step_owners: Vec<(u32, Owner)>,
 }
 
-/// An ask a relay passed on, waiting for its answer.
+/// An ask a relay passed on, waiting for its answer. `call`: it is a copy
+/// of a call.
 #[derive(Clone, Debug)]
 struct Relay {
     origin: u32,
@@ -1315,6 +1332,7 @@ struct Relay {
     copy: u32,
     leader: u32,
     deadline: u32,
+    call: bool,
 }
 
 /// Where a conflict's `current` was read, kept until its answer leaves:
@@ -1397,6 +1415,14 @@ pub struct Counters {
     /// Calls answered ok whose writes to the other group committed from two
     /// runs or more (models/call-stream's `OtherOnce`; recorded only).
     pub other_twice: u64,
+    /// Recorded (decision E9): a call's `ok` a relay passed back; calls
+    /// with a row that took their last answer, and of them those told
+    /// `unknown`, of every session and of the clients alone.
+    pub relayed_calls_ok: u64,
+    pub calls_ended: u64,
+    pub calls_unknown: u64,
+    pub client_calls_ended: u64,
+    pub client_calls_unknown: u64,
     /// What the sessions counted of the asks they made.
     pub made: Made,
 }
@@ -1435,6 +1461,11 @@ impl Counters {
         self.windows_two += c.windows_two;
         self.ok_then_change += c.ok_then_change;
         self.other_twice += c.other_twice;
+        self.relayed_calls_ok += c.relayed_calls_ok;
+        self.calls_ended += c.calls_ended;
+        self.calls_unknown += c.calls_unknown;
+        self.client_calls_ended += c.client_calls_ended;
+        self.client_calls_unknown += c.client_calls_unknown;
         self.made.add(&c.made);
     }
 }
@@ -1624,6 +1655,14 @@ pub fn digest_ask(a: &Ask) -> u64 {
             t.varint(s);
             t.varint(r);
         }
+    }
+    match a.inside {
+        Some((s, l)) => {
+            t.u8(1);
+            t.varint(s);
+            t.varint(l);
+        }
+        None => t.u8(0),
     }
     match &a.body {
         AskBody::Write(c) => hash_change(&mut t, c),
@@ -2293,6 +2332,11 @@ impl<P: Path + Plantable> LeadWorld<P> {
         if a.leader.is_none() && a.code != MOVED && a.code != NO_LEADER {
             a.leader = Some(r.leader);
         }
+        // Counted (decision E9, recorded): a call's `ok` passed back by a
+        // relay.
+        if r.call && a.code == DONE && !a.skipped {
+            self.counters.relayed_calls_ok += 1;
+        }
         self.pass_to_origin(server, a, out);
     }
 
@@ -2392,7 +2436,7 @@ impl<P: Path + Plantable> LeadWorld<P> {
     /// E3 at a copy: a handler's hand-in comes down. The path judges each
     /// write (or drops them all), and the plain model does too, in lockstep.
     fn hand_one(&mut self, server: u32, group: u32, t: &Transit, out: &mut Out<'_, Msg>) {
-        let LeadWorld { copies, plain, watch, counters, answers, run_facts, notes, record, .. } = self;
+        let LeadWorld { copies, plain, watch, counters, answers, run_facts, notes, record, took, .. } = self;
         let c = &mut copies[ix(at(server, group))];
         let h = &t.hand;
         let commit = c.node.as_ref().expect("the copy is up").basic_status().hard_state.get_commit();
@@ -2445,6 +2489,21 @@ impl<P: Path + Plantable> LeadWorld<P> {
                     index: None,
                 });
             }
+        }
+        // K-b: the run's end put its call's end record in the open batch,
+        // after its writes.
+        let n = h.changes.len();
+        let (end, want_end) = (js.get(n).copied(), want_js.get(n).copied());
+        watch.judge_end(server, group, h.call, end, want_end);
+        if let Some(j) = end.filter(Judged::logged) {
+            hash_verdict(out.trace, j.verdict);
+            let rec = c.step_recs;
+            c.step_recs += 1;
+            facts.pending += 1;
+            took.insert(h.call, t.term);
+            let part = part_digest(&Key { group, partition: t.part.clone(), row: None });
+            let o = Owner { ask: h.call, what: Owned::Take(server, t.term), counts: false, writer: t.writer, part };
+            c.step_owners.push((rec, o));
         }
         assert_eq!(js.len(), want_js.len(), "the path and the plain model judged a hand-in's writes alike in number");
         watch.answers(server, group, "a hand-in", &got, &want);
@@ -2537,13 +2596,25 @@ impl<P: Path + Plantable> LeadWorld<P> {
                     out.trace.u8(T_RELAY);
                     out.trace.varint(u64::from(l));
                     self.counters.relayed += 1;
+                    // Decision E9: a relay waits `relay_ticks` for a write's
+                    // answer, and for a call's as long as a client waits for
+                    // one: the configuration's longest call timeout, so a
+                    // relay never tells a call `unknown` before its client
+                    // would.
+                    let call = ask.body.is_call();
+                    let wait = if call {
+                        self.cfg.call_timeout_min + self.cfg.call_timeout_span - 1
+                    } else {
+                        self.cfg.relay_ticks
+                    };
                     self.relays[ix(server)].push(Relay {
                         origin: ask.origin,
                         session: ask.session,
                         link_ask: ask.link_ask,
                         copy: ask.copy,
                         leader: l,
-                        deadline: now + self.cfg.relay_ticks,
+                        deadline: now.saturating_add(wait),
+                        call,
                     });
                     let fwd = Ask { reply: server, relayed: true, ..ask };
                     out.send(server, l, digest_ask(&fwd), Msg::Asks(vec![fwd]));
@@ -2765,6 +2836,7 @@ impl<P: Path + Plantable> LeadWorld<P> {
         self.take_finals();
         let mut made = Made::default();
         let mut pairs = Vec::new();
+        let mut ended = [0u64; 4];
         {
             let all = self
                 .clients
@@ -2775,6 +2847,16 @@ impl<P: Path + Plantable> LeadWorld<P> {
                 .chain(self.run_sessions.values());
             for s in all {
                 made.add(&s.made);
+                let client = s.endpoint >= SERVERS;
+                for a in s.asks.iter().filter(|a| a.body.is_call() && a.partition().is_some()) {
+                    if let Status::Done { code, .. } = a.status {
+                        let unknown = u64::from(code == UNKNOWN);
+                        ended[0] += 1;
+                        ended[1] += unknown;
+                        ended[2] += u64::from(client);
+                        ended[3] += unknown * u64::from(client);
+                    }
+                }
                 for (i, a) in s.asks.iter().enumerate() {
                     if let (Status::Done { code, skipped, .. }, true) = (a.status, a.partition().is_some()) {
                         let link = len32(&s.asks[..i]);
@@ -2794,6 +2876,12 @@ impl<P: Path + Plantable> LeadWorld<P> {
         }
         self.counters.made = made;
         self.counters.other_twice = self.other_twice();
+        [
+            self.counters.calls_ended,
+            self.counters.calls_unknown,
+            self.counters.client_calls_ended,
+            self.counters.client_calls_unknown,
+        ] = ended;
     }
 
     /// The `calls` monitor's count (models/call-stream's `OtherOnce`,
@@ -3368,6 +3456,7 @@ fn hash_verdict(t: &mut Trace, v: Verdict) {
         }
         Verdict::Call => t.u8(9),
         Verdict::Dropped => t.u8(10),
+        Verdict::Ended => t.u8(11),
     }
 }
 
@@ -3408,6 +3497,8 @@ impl<P: Path + Plantable> World for LeadWorld<P> {
         self.lives.clear();
         self.plain = Plain::new(GROUPS);
         self.plain.refuse_busy(self.opt.kernel == Kernel::Kag);
+        self.plain.count_at_end(self.opt.kernel == Kernel::Kbg);
+        self.plain.first_form(self.plant == Plant::S09);
         for m in &mut self.raft {
             *m = RaftMonitor::default();
         }
@@ -3511,10 +3602,14 @@ impl<P: Path + Plantable> World for LeadWorld<P> {
         let making = !self.healing;
         let cfg = self.cfg;
         self.sessions[ix(server)].code(now, &cfg, making);
-        let mut sends = self.sessions[ix(server)].session.due(now);
+        // Decision E5: an ask of this server's own session, or of a run
+        // stream here, to a group this server leads goes straight to its own
+        // kernel, with no deadline.
+        let led: Vec<bool> = (0..GROUPS).map(|g| self.leads(server, g)).collect();
+        let mut sends = self.sessions[ix(server)].session.due_led(now, Some(&led));
         for r in self.run_sessions.values_mut() {
             if r.endpoint == server && r.open_ask().is_some() {
-                sends.extend(r.due(now));
+                sends.extend(r.due_led(now, Some(&led)));
             }
         }
         self.send_asks(server, sends, out);
@@ -3843,6 +3938,118 @@ mod tests {
             e.tick();
         }
         assert_eq!(e.world().clients[0].session.open_ask(), None);
+    }
+
+    fn sell_on(group: u32, p: &str) -> AskBody {
+        let key = Key { group, partition: p.as_bytes().to_vec(), row: None };
+        AskBody::Call(Call { method: Method::Sell, path: Some(key), other: None, pick: 1 })
+    }
+
+    fn status_of(w: &LeadWorld<ModelPath>, server: u32, link: u32) -> Status {
+        w.sessions[ix(server)].session.asks[ix(link)].status
+    }
+
+    #[test]
+    fn a_server_sessions_ask_to_a_partition_its_server_leads_goes_straight_in_with_no_deadline() {
+        // Decision E5: such an ask goes to its own kernel directly, whatever
+        // leader the session last heard of, and has no deadline. The
+        // handler's hand-ins are held, so the call cannot end here.
+        let cfg = Config { burst_per_1000: 0, ..Config::BASE };
+        let mut e = calm(cfg);
+        let l = e.world().leader_of(0).expect("a leader");
+        let f = (l + 1) % SERVERS;
+        e.world_mut().hold_hands(l, true);
+        let direct = e.world().counters.direct;
+        let now = e.now();
+        let s = e.world_mut().server_session(l);
+        s.aim(0, f);
+        let mine = s.make(sell_on(0, "a"), now);
+        // A call of another server's session must go over the network: its
+        // deadline runs as a client's does.
+        let s = e.world_mut().server_session(f);
+        s.aim(0, l);
+        let theirs = s.make(sell_on(0, "c"), now);
+        let late = cfg.call_timeout_min + cfg.call_timeout_span + 5;
+        for _ in 0..late {
+            e.tick();
+        }
+        assert_eq!(e.world().counters.direct, direct + 1, "the ask went straight to its own kernel");
+        assert!(
+            matches!(status_of(e.world(), l, mine), Status::Sent { .. }),
+            "past every call timeout it still waits: {:?}",
+            status_of(e.world(), l, mine)
+        );
+        assert!(
+            matches!(status_of(e.world(), f, theirs), Status::Done { code: UNKNOWN, .. }),
+            "over the network the call timeout holds: {:?}",
+            status_of(e.world(), f, theirs)
+        );
+        // Let the hand-ins go: the call answers ok.
+        e.world_mut().hold_hands(l, false);
+        for _ in 0..20 {
+            e.tick();
+        }
+        assert!(matches!(status_of(e.world(), l, mine), Status::Done { code: DONE, .. }));
+    }
+
+    #[test]
+    fn under_c1_a_server_sessions_ask_behind_its_own_call_waits_with_no_deadline() {
+        // Decision E5: no client-wait deadline for a server session's ask.
+        let cfg = Config { burst_per_1000: 0, ..Config::BASE };
+        let opt = StreamOption::parse("ka-c1").expect("a candidate");
+        let mut e = Exec::new(LeadWorld::<ModelPath>::new(cfg, opt));
+        e.begin(1, Chaos::CALM);
+        for _ in 0..60 {
+            e.tick();
+        }
+        let l = e.world().leader_of(0).expect("a leader");
+        e.world_mut().hold_hands(l, true);
+        let now = e.now();
+        let s = e.world_mut().server_session(l);
+        let call = s.make(sell_on(0, "a"), now);
+        let write = s.make(one_write(0), now);
+        let late = cfg.call_timeout_min + cfg.call_timeout_span + 5;
+        for _ in 0..late {
+            e.tick();
+        }
+        assert!(matches!(status_of(e.world(), l, call), Status::Sent { .. }), "the call still runs");
+        assert!(
+            matches!(status_of(e.world(), l, write), Status::New),
+            "the write still waits behind it: {:?}",
+            status_of(e.world(), l, write)
+        );
+        e.world_mut().hold_hands(l, false);
+        for _ in 0..30 {
+            e.tick();
+        }
+        assert!(matches!(status_of(e.world(), l, call), Status::Done { code: DONE, .. }));
+        assert!(matches!(status_of(e.world(), l, write), Status::Done { code: DONE, .. }));
+    }
+
+    #[test]
+    fn a_relayed_call_waits_as_long_as_a_call_may_and_can_end_ok() {
+        // Decision E9: a relay waits for a call copy's answer as long as a
+        // client waits for a call, not a write's 10 ticks.
+        let cfg = Config { burst_per_1000: 0, ..Config::BASE };
+        let mut e = calm(cfg);
+        let l = e.world().leader_of(0).expect("a leader");
+        let f = (l + 1) % SERVERS;
+        e.world_mut().hold_hands(l, true);
+        let now = e.now();
+        let s = &mut e.world_mut().clients[0].session;
+        s.aim(0, f);
+        let link = s.make(sell_on(0, "a"), now);
+        for _ in 0..cfg.relay_ticks + 10 {
+            e.tick();
+        }
+        e.world_mut().hold_hands(l, false);
+        for _ in 0..30 {
+            e.tick();
+        }
+        let c = e.world().counters;
+        let st = e.world().clients[0].session.asks[ix(link)].status;
+        assert!(matches!(st, Status::Done { code: DONE, .. }), "the relayed call ends ok: {st:?}, {c:?}");
+        assert_eq!((c.relayed, c.relay_unknown, c.relayed_calls_ok), (1, 0, 1), "{c:?}");
     }
 
     #[test]

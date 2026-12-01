@@ -785,9 +785,10 @@ fn call_behind_run(plant: Plant, opt: StreamOption) -> Result<(&'static str, Beh
     let c = r.call(0, l, two);
     let wp = r.ask(0, l, set(&p, Val::Int(1), Guard::None));
     let wq = r.ask(0, l, set(&q, Val::Int(2), Guard::None));
-    r.done(0, c, 80)?;
-    r.done(0, wp, 80)?;
-    r.done(0, wq, 80)?;
+    let (cc, _) = r.done(0, c, 80)?;
+    let (cp, _) = r.done(0, wp, 80)?;
+    let (cq, _) = r.done(0, wq, 80)?;
+    r.expect(cc == 0 && cp == 0 && cq == 0, "the call and both writes answer ok")?;
     let w = r.w();
     let s = &w.clients()[0].session;
     let ticks = w.commit_ticks(0);
@@ -1157,7 +1158,8 @@ mod tests {
         use crate::lead::PLANTS;
         use alloc::string::ToString;
         let mut runs = 0;
-        for opt in [StreamOption::CONTROL, c1()] {
+        let kag = StreamOption::parse("kag-c0").expect("a candidate");
+        for opt in [StreamOption::CONTROL, c1(), kag] {
             for row in PLANTS.iter().filter(|r| Plant::BUILT.contains(&r.plant) && r.plant.applies(opt)) {
                 for name in row.scenarios {
                     let got =
@@ -1170,12 +1172,17 @@ mod tests {
                 }
             }
         }
-        assert_eq!(runs, 28 + 33, "the built plants name 28 scenario runs for K-a with C0, 33 with C1");
+        assert_eq!(
+            runs,
+            28 + 33 + 33,
+            "the built plants name 28 scenario runs for K-a with C0, 33 with C1, 33 for K-a-gap"
+        );
     }
 
     #[test]
     fn every_scenario_passes_with_no_plant() {
-        for opt in [StreamOption::CONTROL, c1()] {
+        let kag = StreamOption::parse("kag-c0").expect("a candidate");
+        for opt in [StreamOption::CONTROL, c1(), kag] {
             for name in SCENARIOS {
                 let r = scenario(name, Plant::None, opt);
                 assert!(r.is_ok(), "{name}: {r:?}");
@@ -1189,6 +1196,34 @@ mod tests {
         assert_eq!(a.cost(), 0, "{a:?}");
         let b = call_behind(c1()).expect("the path runs");
         assert!(b.p.commits > 1 && b.q.commits == 1, "the write to p waits for the call; q does not: {b:?}");
+    }
+
+    #[test]
+    fn under_kbg_c0_the_call_counts_at_its_end_and_later_asks_wait_for_it() {
+        // K-b-gap with C0, built for `call-behind` alone: the take logs no
+        // record and moves no mark; the asks behind the call name its number
+        // as their number before and are refused `gap` until its end record
+        // is in the log end.
+        let kbg = StreamOption::parse("kbg-c0").expect("a candidate");
+        assert!(!kbg.built() && kbg.built_for_path());
+        let mut r = Run::new("kbg", Plant::None, kbg).expect("a run");
+        let l = r.w().leader_of(0).expect("a leader");
+        let p = key(0, "a");
+        let two = Call { method: Method::Two, path: Some(p.clone()), other: Some(p.clone()), pick: 1 };
+        let c = r.call(0, l, two);
+        let w = r.ask(0, l, set(&p, Val::Int(1), Guard::None));
+        assert_eq!(r.done(0, c, 80).expect("the call answers").0, 0, "the call answers ok");
+        assert_eq!(r.done(0, w, 80).expect("the write answers").0, 0, "the write answers ok");
+        let s = r.session(0);
+        let verdicts: Vec<Verdict> =
+            r.w().notes().iter().filter(|n| n.session == s && n.link_ask == w).map(|n| n.verdict).collect();
+        assert!(verdicts.len() >= 2 && verdicts[0] == Verdict::Gap, "{verdicts:?}");
+        assert!(matches!(verdicts.last(), Some(Verdict::Taken(_))), "{verdicts:?}");
+        let ended = r.w().tally().calls_taken;
+        assert_eq!(ended, 1, "one call taken");
+        r.finish().expect("the run settles");
+        // The order holds: the write's change comes after both of the call's.
+        assert_eq!(r.w().order.after_definite, 0, "{:?}", r.w().order);
     }
 
     #[test]
@@ -1209,6 +1244,42 @@ mod tests {
         assert_eq!(r.w().order.after_definite, 0, "nothing applied yet, so nothing seen yet");
         r.finish().expect("the run settles");
         assert!(r.w().order.after_definite >= 1, "the break counts once applied: {:?}", r.w().order);
+    }
+
+    fn caught_by(name: &str, plant: Plant, opt: StreamOption) -> String {
+        extern crate std;
+        use alloc::string::ToString;
+        let got = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| scenario(name, plant, opt)));
+        let Err(p) = got else { panic!("{plant:?} on {name}: not caught: {got:?}") };
+        let msg = p.downcast_ref::<String>().cloned().unwrap_or_else(|| "?".to_string());
+        msg.strip_prefix("monitor: ").and_then(|r| r.split(':').next()).unwrap_or("").to_string()
+    }
+
+    #[test]
+    fn s19_is_built_and_first_caught_by_a_monitor_of_its_row() {
+        // Decision E8: the plain model holds `call.busy`, so the s19 row is
+        // read with `judge`, by the page's own rule for rows.
+        let kag = StreamOption::parse("kag-c0").expect("a candidate");
+        assert!(Plant::BUILT.contains(&Plant::S19), "s19 is built");
+        let row = Plant::S19.row().expect("a row");
+        let m = caught_by("call-behind", Plant::S19, kag);
+        assert!(row.monitors.contains(&m.as_str()), "s19 on call-behind: caught by {m}, outside its row");
+    }
+
+    #[test]
+    fn s09_under_kag_lets_an_ask_made_inside_the_running_call_pass_busy() {
+        // Decision E10: the first form's exemption reads a field naming the
+        // ask's call, in the path's busy check and the plain model's alike.
+        // `nested`: a call on p whose handler calls `sell` on p from inside
+        // it. The exemption lets that ask pass; with no exemption (s13) it
+        // is refused `busy` for good.
+        let kag = StreamOption::parse("kag-c0").expect("a candidate");
+        let r = scenario("nested", Plant::S09, kag);
+        assert!(r.is_ok(), "s09 on nested: {r:?}");
+        assert_eq!(caught_by("nested", Plant::S13, kag), "finish");
+        for name in ["chain", "nest-pipe", "nest-cross"] {
+            assert_eq!(caught_by(name, Plant::S09, kag), "finish", "s09 on {name}");
+        }
     }
 
     #[test]
