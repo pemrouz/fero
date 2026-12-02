@@ -569,6 +569,10 @@ Each line: the reading, then why. The page above is not changed.
 - **After the run (a check of card 0008).** `kbg-c0` ran with the cancel rule (`call.cancel`) on, as CallStream.tla switches it on, though the count leaves it unwritten. So its 0 breaks of the order after `unknown` are with that rule. With it off in both the path and the plain model, seeds 1 to 200 at a heal of 400 stay green, with 0 breaks after a definite answer, but the order after `unknown` breaks 2,814 times in `links`, 160 in `base` and 13 in `tail`, against `ka-c1`'s 1,680, 117 and 13 on the same seeds *(measured, scratch)*.
 - **A red seed that is no one's mistake.** The page says the spec decides who is wrong: the path, the plain model or the spec. For `kbg-c0`'s seeds none is: it is a slow drain of a rule as written. So no fix and no new scenario were made; the seeds are kept as found, the drain is measured at a longer heal, and the record ends `FAILED leader-path` for them.
 
+### After the owner's answer (2026-12-02)
+
+Card 0008 asked the owner to choose. The owner chose `kag-c0`, the form where the server refuses a later ask while the call runs (V5-44), not this page's pick `ka-c1`: the ranking fixed before the run recorded the order after `unknown` but did not require it, and `kag-c0` keeps that order with as many new records. Owed on this page, before the stream is built: `kag-c0` run in full as the pick, by this page's reading, with the client's call timeout counted per call as `error-shape.3` says. With the timeout restarted at each copy, as the record ran, 5 of 1,000 `calls` seeds of `kag-c0` need more than 200 calm ticks *(measured, scratch)*.
+
 ### When the pick falls, and what goes to the owner
 
 This page has no card list of its own. By its reading, the pick does not stand if it fails one of the six conditions while models/call-stream passed it; it fails none, so nothing goes back to that model *(checked, above)*. A gap in the spec goes to the spec, and to the owner only if it changes what a user sees or a budget (V5-40).

@@ -749,6 +749,10 @@ Three conditions are met, so a card goes, naming all three.
 - The reading of A-10 by writer, which binds every candidate. It also means `nest`, `nest-cross` and `chain` say nothing about order by writer (D15).
 - The reading of A-10 after `unknown`. Here another survivor keeps `O1All` where the pick breaks it, so it is in the card, with the trace above.
 
+### After the owner's answer (2026-12-02)
+
+Card 0008 asked the owner to choose. The owner chose `kag-c0`, the form where the server refuses a later ask while the call runs (V5-44), not this page's pick `ka-c1`: the ranking fixed before the run recorded the order after `unknown` but did not require it, and `kag-c0` keeps that order with as many new records. Owed on this page, before the stream's code is merged: the one-line mistakes run on `kag-c0`, and DEV-03's 85 % (V5-44 item 3).
+
 ### What goes in STATUS and the owner's weekly note
 
 - **STATUS, under "Decided by the builder", one line:** the stream pick is `ka-c1` (K-a with the client wait C1, rechain after `unknown`), by the fixed order: all eight survive, seven keep `O1Def`, four hold nothing in Rust, three tie at 2 records, and the cost behind a call is 3 against 10 and 12; the runner-up is `kbg-c0`; the leader-path model confirms the pick.
