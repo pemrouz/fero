@@ -453,7 +453,7 @@ struct Running {
 }
 
 /// Where a record's number comes from: the writer's stream, or the slot
-/// leader's own stream, numbered by the slot sequence (`new:hand.stream`).
+/// leader's own stream, numbered by the slot sequence (`stream-numbers.12`).
 #[derive(Clone, Copy, Debug)]
 enum Stamp {
     Of(Num),
@@ -815,7 +815,7 @@ impl ModelPath {
         let v = Version { epoch: 0, seq };
         let (stream, number, floor) = match stamp {
             Stamp::Of(n) => n,
-            // @rule new:hand.stream: a hand-in goes in the slot leader's own
+            // @rule stream-numbers.12: a hand-in goes in the slot leader's own
             // stream, 0, numbered by the slot sequence, which a gain builds
             // again. (Planted mistake s14: by a counter that starts again at
             // each term.)
@@ -869,7 +869,7 @@ impl ModelPath {
                 r.push(code);
                 Ans { code, version: None, current, skipped: false }
             }
-            // @rule new:call.take: K-a logs a call's number in a record with
+            // @rule stream-numbers.5: K-a logs a call's number in a record with
             // no change, the take record, in the step that takes the call.
             Take::Call => {
                 r.push(OUT_TAKEN);
@@ -922,7 +922,7 @@ impl ModelPath {
         }
         let end = (ve, pe, place);
         // @rule writer-judging.7: the shape check before the guard.
-        // @rule judged-writes.3 (G3): a field write to a row not there is
+        // @rule judged-writes.6 (G3): a field write to a row not there is
         // refused absent-row. (Planted mistake G3: it is taken.)
         if !whole && !remove && !pe && self.plant != Plant::G3 {
             self.tally.absent += 1;
@@ -1407,9 +1407,10 @@ impl Path for ModelPath {
         let table = if self.plant == Plant::M1m { &self.table_a } else { &self.table_e };
         let stream = table.get(&(s, ask.stream));
         let mark = stream.map_or(0, |t| t.mark);
-        // @rule new:call.table: a copy of a call whose run is live in this
-        // term (taken, not ended, not cancelled) waits for that run's answer,
-        // which goes to the latest copy (models/call-stream's `TableOn`).
+        // @rule stream-numbers.8 (the model's `new:call.table`): a copy of a
+        // call whose run is live in this term (taken, not ended, not
+        // cancelled) waits for that run's answer, which goes to the latest
+        // copy (models/call-stream's `TableOn`).
         // Only the answer's way back changes; the run keeps what it was
         // taken with.
         if let Some(r) = self.calls.get_mut(&(ask.session, ask.link_ask)) {
@@ -1499,11 +1500,12 @@ impl Path for ModelPath {
     }
 
     fn hand_in(&mut self, h: &HandIn, out: &mut Vec<AnswerOut>) -> Vec<Judged> {
-        // @rule new:hand.late: a hand-in is dropped if this copy does not
+        // @rule stream-numbers.13: a hand-in is dropped if this copy does not
         // lead, or its call is not in this term's table of running calls.
         // (Planted mistake X4: it is judged all the same while the copy
         // leads.)
-        // @rule new:hand.late: so is a K-b run's that was cancelled.
+        // @rule new:hand.late (its K-b half, which no ledger record holds):
+        // so is a K-b run's that was cancelled.
         let known = self.calls.get(&h.call).is_some_and(|r| !r.cancelled);
         if self.lt.is_none() || !(known || self.plant == Plant::X4) {
             let mut js = Vec::new();

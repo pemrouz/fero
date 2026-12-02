@@ -1295,10 +1295,11 @@ mod tests {
     fn a_copy_of_a_running_call_waits_and_the_run_keeps_what_it_was_taken_with() {
         // The schedule planted mistake s17 made on `links` (seed 3), by hand:
         // a second copy of a call comes while its run is live; it waits for
-        // the run's answer (`new:call.table`). It names a later floor than
-        // the copy taken, since the write before the call has answered
-        // since; the end record holds the floor of the copy taken. The path
-        // once took the whole later copy, and the `append` monitor fired.
+        // the run's answer (`new:call.table`, read under `stream-numbers.8`).
+        // It names a later floor than the copy taken, since the write before
+        // the call has answered since; the end record holds the floor of the
+        // copy taken. The path once took the whole later copy, and the
+        // `append` monitor fired.
         let kbg = StreamOption::parse("kbg-c0").expect("a candidate");
         let mut r = Run::new("copy-waits", Plant::None, kbg).expect("a run");
         let l = r.w().leader_of(0).expect("a leader");

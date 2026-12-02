@@ -334,12 +334,13 @@ pub enum Verdict {
     /// to the main thread.
     Call,
     /// A hand-in dropped: the copy does not lead, or its call is not in this
-    /// term's table of running calls (`new:hand.late`).
+    /// term's table of running calls (`stream-numbers.13`).
     Dropped,
     /// K-b: a run's end put its call's end record in the open batch.
     Ended,
     /// A copy of a call whose run is live in this term: it waits for that
-    /// run's answer (`new:call.table`).
+    /// run's answer (the model's `new:call.table`, read under
+    /// `stream-numbers.8`).
     Waits,
 }
 
@@ -767,7 +768,9 @@ const fn row(
 }
 
 /// The page's plant tables, as fixed before any run. A row is never widened
-/// after a run.
+/// after a run. Since 2026-12-02 the rows of G3, D1, X4, s03, s04, s14 and
+/// s19 name the ledger id they break, where they named the model's own name
+/// before; models/leader-path/README.md maps the old names to the new.
 pub const PLANTS: [PlantRow; 40] = [
     row(Plant::M1, "M1", "writer-judging.1", "base", &["lag-two-writes"], &["judge", "guard", "current"]),
     row(Plant::M1o, "M1o", "fold-all.2", "base", &["new-key-tail"], &["judge", "guard"]),
@@ -793,32 +796,37 @@ pub const PLANTS: [PlantRow; 40] = [
     row(Plant::X1, "X1", "row-store.1", "base", &["new-key-tail"], &["judge", "guard"]),
     row(Plant::X2, "X2", "row-store.1", "base", &["new-key-tail"], &["rows", "judge"]),
     row(Plant::X3, "X3", "writer-judging.5", "cut", &["cut-and-replace"], &["judge", "gain"]),
-    row(Plant::X4, "X4", "new:hand.late", "calls", &["late-hand-in"], &["judge", "calls", "streams", "answers"]),
+    row(Plant::X4, "X4", "stream-numbers.13", "calls", &["late-hand-in"], &["judge", "calls", "streams", "answers"]),
     row(Plant::X5, "X5", "writer-judging.2", "base", &["answer-timing"], &["answers"]),
     row(Plant::X6, "X6", "writer-judging.3", "tail", &["answer-timing"], &["answers"]),
     row(Plant::X7, "X7", "fold-all.1", "base", &["field-97"], &["rows"]),
     row(Plant::G1, "G1", "writer-judging.1", "base", &["remove-tail"], &["judge"]),
     row(Plant::G2, "G2", "judged-writes.4", "base", &["remove-tail"], &["judge", "append", "streams", "finish"]),
-    row(Plant::G3, "G3", "judged-writes.3", "base", &["remove-tail"], &["judge"]),
+    row(Plant::G3, "G3", "judged-writes.6", "base", &["remove-tail"], &["judge"]),
     row(Plant::D1, "D1", "writer-judging.11", "", &["transfer-drop"], &["judge", "gain"]),
     row(Plant::S01, "s01", "new:number.rechain", "links", &["call-unknown"], &["finish"]),
     row(Plant::S02, "s02", "new:number.rechain", "links", &["call-unknown"], &["calls", "streams"]),
     row(
         Plant::S03,
         "s03",
-        "new:call.take",
+        "stream-numbers.5",
         "tail",
         &["late-hand-in"],
         &["judge", "append", "calls", "streams", "finish"],
     ),
-    row(Plant::S04, "s04", "new:hand.stream", "calls", &[], &["judge", "calls", "streams"]),
+    row(Plant::S04, "s04", "stream-numbers.12", "calls", &[], &["judge", "calls", "streams"]),
     row(Plant::S08, "s08", "new:client.wait", "calls", &["call-behind"], &["order"]),
     row(Plant::S09, "s09", "new:run.stream", "calls", &["chain", "nest-pipe", "nest-cross"], &["finish"]),
+    // s10 stands for `stream-numbers.8`. The model's `new:call.table` (a copy
+    // of a call whose run is live waits for that run's answer) is read under
+    // the same id: under K-a the take record put the call's number at or
+    // below the mark, so the copy is a repeat whose first answer is not made
+    // yet. s10 plants only the repeat's kept answer, not the table.
     row(Plant::S10, "s10", "stream-numbers.8", "tail", &["call-unknown"], &["answers", "calls"]),
     row(Plant::S11, "s11", "new:call.cancel", "links", &[], &["streams", "finish"]),
     row(Plant::S12, "s12", "new:hold.drop", "tail", &[], &["finish"]),
     row(Plant::S13, "s13", "new:run.stream", "calls", &["nested"], &["finish"]),
-    row(Plant::S14, "s14", "new:hand.stream", "tail", &["leader-stream"], &["judge", "gain", "streams"]),
+    row(Plant::S14, "s14", "stream-numbers.12", "tail", &["leader-stream"], &["judge", "gain", "streams"]),
     row(Plant::S15, "s15", "writer-judging.10", "calls", &[], &["calls", "answers"]),
     // s17 runs on `tail`, not the page's `links` (a schedule fix, its row
     // unchanged): under the table of running calls a copy sent again after
