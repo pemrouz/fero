@@ -20,7 +20,7 @@ The page's rows and its count test are read so; the page is not edited.
 
 ## The rules the model marks
 
-Each `@rule new:<name>` of CallStream.tla, the ledger ids marked `@rule` whose sentence holds the rule today (`writer-judging.10`, `stream-numbers.8`, and `stream-numbers.1` reworded), and the one ledger-id mark that adds a clause (`route-forward.1`, the relay's `unknown`). The lines are those of CallStream.tla as it stands. Lines marked `@keeps` hold today's rules unchanged and count 0; line 174 (`Live`: the leader keeps only this term's runs) is now one of them, marked `@keeps writer-judging.5`.
+Each `@rule new:<name>` of CallStream.tla, the ledger ids marked `@rule` whose sentence holds the rule today (`writer-judging.10`, `stream-numbers.8`, and `stream-numbers.1` reworded), and the one ledger-id mark that adds a clause (`route-forward.1`, the relay's `unknown`). The lines, here and below, are those of CallStream.tla at commit 716fea9, the text this count read. The owed run's changes after that commit (README, "The owed run") moved them. They change no count: the two marked lines they rewrite (`TableOn`, `SkipRead`, now read from `Frame`) keep their marks, and the one line they add, in `AnswerWrite`, is marked `@keeps client-sessions.1`. Lines marked `@keeps` hold today's rules unchanged and count 0; line 174 (`Live`: the leader keeps only this term's runs) is now one of them, marked `@keeps writer-judging.5`.
 
 | Rule | Lines | Candidates | Its mistake, and where it is caught | The sentence that holds it today | Count |
 |---|---|---|---|---|---|
