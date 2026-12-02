@@ -118,6 +118,7 @@ One line per call the builder made under V5-40: what, which ids, and why. The ow
 - **2026-12-02:** `writer-judging.2` says a refusal that only asks the writer to send again, `gap` or `retry` while a call runs, is not final and goes at once. Both models answer them so, and every leader-path seed is green under the order and answer monitors; the rule had not said it.
 - **2026-12-02:** The evidence of `stream-numbers.4`, `.6` and `.7` names the leader-path run and stays "partial model:" until models/call-stream's 85 % (V5-44); `stream-numbers.16` notes m27, so its check tests the writer. slices.json's slice 1 runs models/call-stream's required runs for `kag-c0` beside P5's on every change to `stream-numbers`.
 - **2026-12-02:** Plant s17 is no longer seen on `tail` for `kbg-c0` once a call's timeout counts per call; `route-forward.3`'s evidence says so, and that run stays in models/leader-path/results/heal-400/ as a failed record. s17 applies only to the K-b forms, which V5-44 did not take, so nothing is built to show it again.
+- **2026-12-02:** The leader-path model refuses `retry` (142), not `busy` (75), to a later ask of a writer behind its live call, as `stream-numbers.16` says; `definite()` no longer counts `retry` as final, and plant s19 names `stream-numbers.16`. Only the answer's code moved: every `kag-c0` trace hash on seeds 1 to 50 of each configuration, and no other option's. Nothing in the models answers `busy` now; SHAPES 11.7 keeps it for `error-shape.4`.
 
 ## Open bugs
 
