@@ -4,12 +4,14 @@
 # id ; kind ; applies ; by ; where ; rule ; old text ; new text ; what the mistake is
 #
 #   kind     plant (a named stream plant), need (a need probe), line (a one-line mistake)
-#   applies  "all", or the candidates it applies to
+#   applies  "all", or the candidates it applies to.  A row that names kag-c0
+#            applies to kag-c0b and kag-c0r too (below)
 #   by       the properties of its row: a catch counts only by one of them, on a
 #            run where it holds unplanted (CanFinish: the live runs; NestDone:
 #            NoStuck on the nested worlds and the live runs nest-live and
 #            chain-live; safety: any safety property, CanFinish included)
-#   where    the runs it is tried on, in order: worlds (the page's twelve and revive, rechain),
+#   where    the runs it is tried on, in order: worlds (the page's twelve and revive, rechain;
+#            for kag-c0b and kag-c0r also the owed run's eight new worlds),
 #            resend (rs-crash rs-loss rs-other), live (the four live runs),
 #            nested (the four nested worlds), or run names.  For a need probe,
 #            what is left of "|" is the pick's way after unknown, which decides
@@ -18,6 +20,19 @@
 #
 # A need probe may switch off two rules at once: then its rule, old text and
 # new text each hold two parts joined by " && ", one per line it changes.
+#
+# The owed run (V5-44 item 3; README, "The owed run") runs kag-c0 again in
+# two frames, under two runner names: kag-c0b, as built (the judged frame:
+# the constant Frame is "built", so the table of running calls is off and a
+# call's skipped reads as ok), and kag-c0r, as run (Frame "run": both on, as
+# the record ran).  Both are kag-c0, so a row that names kag-c0 applies to
+# both.  The rule the section fixes: a mistake applies to a frame when its
+# line is part of that frame's text as judged, and lines that carry a rule
+# the frame switches off are not part of it.  So as built, the need probes
+# that switch off the table or the reading of skipped (s06, s18, s17s06,
+# s17s18) and the one-line mistakes on the table's lines (m34, m64) do not
+# apply; mutate.py marks those pairs n/a, with the reason.  The two switch
+# lines now read Frame, so the rows that plant them name that text.
 #
 # Named stream plants (stage 3).  Each must be caught for every surviving
 # candidate it applies to.  The resend runs are listed after the worlds: the
@@ -53,10 +68,10 @@ s20 ; plant ; kah-c0 ; O1Def ; worlds ; new:call.hold ; HoldOn == Kernel \in {"K
 # Need probes (stage 3).  Each switches off a rule a candidate carries only
 # if it is shown needed.  A catch on the pick's way after unknown (rechain
 # for every candidate, stage 2) counts; the runs after "|" are for the record.
-s06 ; need ; all ; safety ; worlds live|resend ; new:call.table ; TableOn == TRUE ; TableOn == FALSE ; the table of running calls: a copy of a running call is judged as if no run were live
+s06 ; need ; all ; safety ; worlds live|resend ; new:call.table ; TableOn == Frame = "run" ; TableOn == FALSE ; the table of running calls: a copy of a running call is judged as if no run were live
 s11 ; need ; kbg-c0 kbh-c0 kbg-c1 kbh-c1 ; safety ; worlds live|resend ; new:call.cancel ; CancelOn == TRUE ; CancelOn == FALSE ; the cancel rule
 s17 ; need ; all ; safety ; dup|rs-crash rs-other ; route-forward.1 ; RelayUnknown == TRUE ; RelayUnknown == FALSE ; the relay's unknown: a call may be sent again after a leader took it, as a relay that answered retry would cause (world dup)
-s18 ; need ; all ; OkTrue ; worlds|resend ; new:call.skip ; SkipRead == "unknown" ; SkipRead == "ok" ; the caller reads skipped on a call as ok
+s18 ; need ; all ; OkTrue ; worlds|resend ; new:call.skip ; SkipRead == IF Frame = "run" THEN "unknown" ELSE "ok" ; SkipRead == "ok" ; the caller reads skipped on a call as ok
 #
 # Rules that cover for each other.  One at a time, s17, s06 and s18 are not
 # caught for the K-a forms.  But a copy of a call a leader took reaches a
@@ -65,8 +80,8 @@ s18 ; need ; all ; OkTrue ; worlds|resend ; new:call.skip ; SkipRead == "unknown
 # probes switch off the relay's unknown together with each of the other two.
 # If both are caught, the relay's unknown (one rule) is written for every
 # candidate, rather than the table and the reading (two).
-s17s06 ; need ; all ; safety ; dup ; route-forward.1 && new:call.table ; RelayUnknown == TRUE && TableOn == TRUE ; RelayUnknown == FALSE && TableOn == FALSE ; the relay's unknown and the table of running calls, both off (world dup)
-s17s18 ; need ; all ; safety ; dup ; route-forward.1 && new:call.skip ; RelayUnknown == TRUE && SkipRead == "unknown" ; RelayUnknown == FALSE && SkipRead == "ok" ; the relay's unknown off, and skipped on a call read as ok (world dup)
+s17s06 ; need ; all ; safety ; dup ; route-forward.1 && new:call.table ; RelayUnknown == TRUE && TableOn == Frame = "run" ; RelayUnknown == FALSE && TableOn == FALSE ; the relay's unknown and the table of running calls, both off (world dup)
+s17s18 ; need ; all ; safety ; dup ; route-forward.1 && new:call.skip ; RelayUnknown == TRUE && SkipRead == IF Frame = "run" THEN "unknown" ELSE "ok" ; RelayUnknown == FALSE && SkipRead == "ok" ; the relay's unknown off, and skipped on a call read as ok (world dup)
 #
 # One-line mistakes (stage 4), on the pick and the runner-up only, of the
 # study's kinds (DEV-10 d): drop a guard, flip < and <=, drop or weaken an
@@ -77,10 +92,10 @@ s17s18 ; need ; all ; safety ; dup ; route-forward.1 && new:call.skip ; RelayUnk
 # after unknown (rechain: the worlds and the live runs, left of "|"), and
 # only if it is not caught there, on the resend runs (right of "|").  The
 # rate is given both ways.  misses.txt explains each one not caught on the
-# pick's way.  The switch lines (118 to 134 and the lines whose
-# guard is a switch: 292, 334, 464, 548, 628) are planted by the named plants
-# and need probes above, so they get no second mistake here.  Lines 244 and
-# 245 hold s05's switch too, but each gets a mistake of its own: s05 turns
+# pick's way.  The switch lines (127 to 143 and the lines whose
+# guard is a switch: 301, 343, 473, 560, 640) are planted by the named plants
+# and need probes above, so they get no second mistake here.  Lines 253 and
+# 254 hold s05's switch too, but each gets a mistake of its own: s05 turns
 # both at once.  "applies" names the candidates on which the line is live.
 m01 ; line ; ka-c1 ; safety O1Def ; worlds live|resend ; new:run.stream ; ~(Kernel = "Ka" /\ Client = "C0") ; ~(Kernel = "Ka") ; read the wrong place: run streams by the kernel only, so K-a with C1 loses them
 m02 ; line ; all ; safety O1Def ; worlds live|resend ; new:hand.stream ; Len(log["g0"]) + 1 ; ci["g0"] + 1 ; a hand-in numbered from the commit index, not the log end
@@ -154,3 +169,10 @@ m65 ; line ; all ; safety O1Def ; worlds live|resend ; writer-judging.10 ; r.n =
 m66 ; line ; all ; safety O1Def ; worlds live|resend ; writer-judging.10 ; /\ r.a = a /\ r.n = num[a] ; /\ r.a = a ; drop the guard: a retried call answers ok from the run of its old number
 m67 ; line ; kbg-c0 kbh-c0 kbg-c1 kbh-c1 ; safety O1Def ; worlds live|resend ; new:call.end ; IsKb /\ r.t = term /\ ~r.cancelled ; IsKb /\ ~r.cancelled ; drop the guard: a run of an earlier term writes its end record
 m68 ; line ; kbg-c0 kbh-c0 kbg-c1 kbh-c1 ; safety O1Def ; worlds live|resend ; new:call.end ; /\ ~r.cancelled /\ CanTake ; /\ CanTake ; drop the guard: a cancelled run writes its end record
+#
+# The owed run: the two guards of the line added to AnswerWrite (README, The
+# owed run, section 4).  Only the two owed names run on the model with this
+# line (the record's candidates are not run again), so these two rows apply
+# to them alone.
+m69 ; line ; kag-c0b kag-c0r ; safety O1Def ; worlds live|resend ; client-sessions.1 ; /\ ~InFlight(a) /\ gapped[a] = <<>> ; /\ gapped[a] = <<>> ; drop the guard: a write is told ok from its committed entry while its latest copy is still on its way
+m70 ; line ; kag-c0b kag-c0r ; safety O1Def ; worlds live|resend ; client-sessions.1 ; /\ ~InFlight(a) /\ gapped[a] = <<>> ; /\ ~InFlight(a) ; drop the guard: a write is told ok from its committed entry after its latest copy was refused gap
