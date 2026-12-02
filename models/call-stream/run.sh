@@ -18,6 +18,9 @@
 #                            reach runs, then the plants
 #   ./run.sh big             also the big bounds
 #   ./run.sh ka-c1           one candidate, every stage
+#   ./run.sh kag-c0b         the owed run (README, "The owed run"), stages 1
+#                            to 3: kag-c0 as built (the judged frame)
+#   ./run.sh kag-c0r         the same, kag-c0 as run (the record frame)
 #   ./run.sh only NAME...    only the named runs, for example: only ka-c0-core ka-c0-r-ok
 #   ./run.sh resend CAND     every world of one candidate with resend (the pick's step 2)
 #   ./run.sh mutants         stage 4: the one-line mistakes on the pick and the
@@ -40,6 +43,8 @@
 #             answer is a result.
 #   violated  a reach check ("the premise is never reached") fails, so the
 #             premise is reached.
+#   unreached a reach check whose premise the frame rules out; it must pass
+#             (the owed run as built: README, "The owed run").
 #   live      the "always can finish" check holds (TLC, then agef.py).
 # Each run appends one line to results/runs.txt.  The runner ends
 # "ok call-stream" when every run completed, and "FAILED call-stream" when a
@@ -147,7 +152,7 @@ if [ "${1:-}" = "_one" ]; then
            sed -E 's/ states generated, / generated, /; s/ distinct states found.*/ distinct/')
   depth=$(grep -E "^The depth" "$dir/out.txt" | tail -n 1 | sed -E 's/[^0-9]//g')
   case $want:$got in
-    pass:pass|pass:violated|record:pass|record:violated|violated:violated|live:live) mark=ok;;
+    pass:pass|pass:violated|record:pass|record:violated|violated:violated|live:live|unreached:pass) mark=ok;;
     *) mark=WRONG;;
   esac
   line="$mark $mod $cfg: $got (want $want); $states; depth $depth; $((t1 - t0)) s$note"
