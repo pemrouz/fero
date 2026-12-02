@@ -104,6 +104,13 @@ S08_NA = ("switching the client wait off gives this candidate's C0 twin, state f
 NOT_APPLY = {("s08", "kbg-c1"): S08_NA + " (kbg-c0)",
              ("s08", "kbh-c1"): S08_NA + " (kbh-c0)"}
 
+# Stage 4 ran twice, so mutants.md has a part, with its own rate, for each:
+# on the pick and the runner-up, and later on kag-c0, the form the owner took
+# after the run (V5-44).  A candidate named in neither gets a part of its own.
+STAGE4_PARTS = [(["ka-c1", "kbg-c0"], "On the pick and the runner-up."),
+                (["kag-c0"], "On `kag-c0`, the form the owner took after the run (V5-44), "
+                             "run on its own after the pick and the runner-up.")]
+
 # ---------------------------------------------------------------- mutants.txt
 
 def rows_of(want=()):
@@ -504,7 +511,7 @@ def report(rows):
                    "live runs) shows the rule needed, so it counts; no catch there shows it is not "
                    "needed, so it is not written. Runs outside that way are for the record only."),
                   ("line", "One-line mistakes (stage 4)",
-                   "On the pick and the runner-up. 85 % must be caught (DEV-03), each miss "
+                   "85 % must be caught (DEV-03), each miss "
                    "explained. A catch counts on any run of the model, the resend runs "
                    "included. Each mistake is run first on the pick's way after `unknown` "
                    "(rechain: the thirteen worlds and the live runs); one not caught there is "
@@ -541,7 +548,10 @@ def report(rows):
             part = [r for r in part if not r.get("na")]
             n = sum(r["caught"] for r in part)
             if kind == "line":
-                line_part(f, title, text, part)
+                for k, (cs, who) in enumerate(stage4_parts(part)):
+                    line_part(f, title if k == 0 else f"{title} on {', '.join(cs)}",
+                              who + " " + text, [r for r in part if r["cand"] in cs],
+                              "" if k == 0 else f": {', '.join(cs)}")
                 continue
             f.write(f"\n## {title}: {n} of {len(part)} caught"
                     + (f" ({len(na)} more n/a)" if na else "") + f"\n\n{text}\n\n")
@@ -593,14 +603,25 @@ def read_misses():
         out[(f[0], f[1])] = (f[2], f[3])
     return out
 
-def line_part(f, title, text, part):
-    """The stage 4 part of mutants.md."""
+def stage4_parts(part):
+    """The groups of candidates that stage 4 ran on together: (candidates, who)."""
+    have = [c for c in CANDS if any(r["cand"] == c for r in part)]
+    out = [([c for c in cs if c in have], who) for cs, who in STAGE4_PARTS]
+    out = [(cs, who) for cs, who in out if cs]
+    named = {c for cs, _ in STAGE4_PARTS for c in cs}
+    out += [([c], f"On `{c}`.") for c in have if c not in named]
+    return out
+
+def line_part(f, title, text, part, tag=""):
+    """The stage 4 part of mutants.md for one group of candidates.  tag is
+    added to its sub-headings (empty for the first group)."""
     way, anyrun, notrun, ran = rates(part)
     f.write(f"\n## {title}: {way} of {ran} caught on the pick's way, {anyrun} of {ran} on any run"
             f"\n\n{text}\n\n")
     cands = [c for c in CANDS if any(r["cand"] == c for r in part)]
-    f.write("| | " + " | ".join(cands) + " | both |\n|---|" + "---|" * (len(cands) + 1) + "\n")
-    cols = [[r for r in part if r["cand"] == c] for c in cands] + [part]
+    total = [] if len(cands) == 1 else ["both" if len(cands) == 2 else "all"]
+    f.write("| | " + " | ".join(cands + total) + " |\n|---|" + "---|" * (len(cands) + len(total)) + "\n")
+    cols = [[r for r in part if r["cand"] == c] for c in cands] + ([part] if total else [])
     for label, k in (("pairs run", 3), ("caught on the pick's way", 0), ("caught on any run", 1)):
         cells = []
         for col in cols:
@@ -616,13 +637,15 @@ def line_part(f, title, text, part):
     f.write(f"\n{nruns} runs of TLC, {nsecs} s of runs summed (the page allows {BUDGET} s); "
             f"{notrun} pairs not run in that time.")
     off = sorted({r["id"] for r in rows_of() if r["kind"] == "line"} - {r["id"] for r in part})
-    if off:
+    if off and len(cands) == 1:
+        f.write(f" {', '.join(off)} are not live on {cands[0]}, so they are not run here.")
+    elif off:
         f.write(f" {', '.join(off)} are live on neither {' nor '.join(cands)}, so they are not run here.")
     f.write("\n")
     # one line per mistake, one column per candidate
     ids = sorted({r["id"] for r in part})
     by = {(r["id"], r["cand"]): r for r in part}
-    f.write("\n### Stage 4 at a glance\n\nThe first catch per candidate: the property and the "
+    f.write(f"\n### Stage 4 at a glance{tag}\n\nThe first catch per candidate: the property and the "
             "run. \"-\" means the line is not live for that candidate.\n\n")
     f.write("| id | rule | " + " | ".join(cands) + " |\n|---|---|" + "---|" * len(cands) + "\n")
     for i in ids:
@@ -645,14 +668,15 @@ def line_part(f, title, text, part):
     misses = read_misses()
     miss = [r for r in part if not r["caught"] and not r.get("notrun")]
     if miss:
-        f.write("\n### Each mistake not caught on the pick's way, explained\n\n"
+        written = f"as {', '.join(cands)} would be built" if tag else "as the pick is written"
+        f.write(f"\n### Each mistake not caught on the pick's way, explained{tag}\n\n"
                 "Classes, as P5 and models/slot-move explain theirs: *equivalent* (no behaviour a "
                 "property can see differs), *dead on these worlds* (the line acts only in a state "
                 "no world reaches; the world that would reach it is named), *bound* (a world has "
                 "the ingredients, but a constant is too small), *the property does not look* "
                 "(the harm is real, but no required property reads it), *model gap* (fixed, or "
                 "open), *covered by a rule not written* (only a rule that counts.md leaves "
-                "unwritten hides it; with that rule off, as the pick is written, a required "
+                f"unwritten hides it; with that rule off, {written}, a required "
                 "property catches it). A mistake caught on a resend run counts as caught on any run; its row "
                 "still says why the pick's way does not see it.\n\n")
         f.write("| id | candidate | the mistake | caught on a resend run | class | why |\n"
@@ -674,7 +698,7 @@ def line_part(f, title, text, part):
                     f"equivalent ones, which no property can tell apart in the model as run, "
                     f"{anyrun} of {ran - eq} are caught on any run ({pct(anyrun, ran - eq)}).\n")
     # the full table
-    f.write("\n### Every pair\n\n| id | candidate | rule | the mistake | caught by | runs |\n"
+    f.write(f"\n### Every pair{tag}\n\n| id | candidate | rule | the mistake | caught by | runs |\n"
             "|---|---|---|---|---|---|\n")
     for r in part:
         if r.get("notrun"):
@@ -711,10 +735,10 @@ def main(argv):
         rows = json.load(open(os.path.join(RESULTS, "mutants.json")))
         report(rows)
         line = [r for r in rows if r["kind"] == "line"]
-        if line:
-            way, anyrun, _, ran = rates(line)
-            print(f"one-line mistakes: {way} of {ran} caught on the pick's way ({pct(way, ran)}), "
-                  f"{anyrun} of {ran} on any run ({pct(anyrun, ran)})")
+        for cs, _ in stage4_parts(line):
+            way, anyrun, _, ran = rates([r for r in line if r["cand"] in cs])
+            print(f"one-line mistakes on {' '.join(cs)}: {way} of {ran} caught on the pick's way "
+                  f"({pct(way, ran)}), {anyrun} of {ran} on any run ({pct(anyrun, ran)})")
         return 0
     if argv[:1] == ["stage3"]:
         args = argv[1:]

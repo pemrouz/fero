@@ -22,13 +22,21 @@
 # off, the unplanted model still passes every safety property on all 13
 # worlds, for ka-c1 and for kbg-c0.
 #
+# kag-c0 was run on its own later, after V5-44 took it.  "As kag-c0 would be
+# built" means the same two rules off, the table (s06) and the reading of
+# skipped (s18); kag-c0 has no cancel rule.  With them off, its unplanted
+# model passes every safety property and O1Def on all 13 worlds, with the
+# same counts as the model as run, and the 4 live runs; on the 3 resend runs
+# OkTrue fails with no mistake planted (TLC stopped at 749, 3,546 and 550
+# distinct states), so there a catch by OkTrue would not count.
+#
 # "Same counts" means: on every run the mistake was tried on (the 13 worlds,
 # their 13 O1Def runs, the 4 live runs and the 3 resend runs), the planted
 # model has exactly the unplanted model's number of distinct states.
 #
 # Four properties were written for scratch runs only, to show where a harm
 # is; none is in the model, and none is required by the page.  Each holds on
-# the unplanted model for ka-c1 and kbg-c0 wherever it was run.
+# the unplanted model for ka-c1, kbg-c0 and kag-c0 wherever it was run.
 #   DoorTrue        a write told door (refused outside the log) has no committed entry
 #   NoFalseSkipOwn  an ask told skipped has a committed record of its own, not only its number
 #   OkOwnNumber     a call told ok got it from a run of its current number
@@ -36,7 +44,12 @@
 #                   term with every record committed
 #
 # Scratch places, also not in the model: pipe-loss (pipe with MaxLoss 1),
-# loss and revive with MaxDup 1, loss with C 2.
+# loss and revive with MaxDup 1, loss with C 2.  For kag-c0's m27 also a
+# scratch script, in a copy of the model only: WNest, a plain write to p and
+# then Nest's two calls (so the outer call has number 2, its nested call 1),
+# and WNestCross, a plain write to p and then NestCross's four calls (so the
+# outer calls have numbers 2 and 3, their nested calls 1), each with no fault
+# or with one leader change.  For kag-c0's m64 also retry with C 2.
 m03 ; kbg-c0 ; property does not look ; A cancelled run's later hand-ins land. A run is cancelled only after its call was told unknown and a later ask named a number before below it, so its changes land after a later ask's: the order after unknown. That is O1All, recorded and not required. O1All fails with the mistake on loss, part, retry and revive (traces of 9 to 12 states) and holds unplanted on all four (9,115, 6,675, 20,975 and 32,160 distinct states). No required property fails on the 33 runs.
 m04 ; ka-c1 ; dead on these worlds ; A run's ask to g1 goes in W's session stream, not the run's. No script has W's session write to g1 itself, so the stream in g1 is used by that run alone and its name changes nothing: same counts on 32 runs. On rs-other the two runs of the call share W's stream with the mistake (26,096 to 27,088 states), and each ask still lands once, in order. A script where W also writes a row of g1 beside the call (CO with a root write to r) would reach it: the run's ask would then take numbers W's own asks use.
 m04 ; kbg-c0 ; dead on these worlds ; As for ka-c1: same counts on 32 runs; on rs-other the two runs share W's stream (362,040 to 348,868 states) and nothing fails. A script where W also writes to g1 would reach it.
@@ -84,3 +97,28 @@ m66 ; ka-c1 ; property does not look ; A retried call answers ok from the run of
 m66 ; kbg-c0 ; property does not look ; As for ka-c1: OkOwnNumber fails on retry (11 states).
 m67 ; kbg-c0 ; caught on a resend run ; Caught by NoStuck on rs-crash. On the pick's way a stale run's end record lands, but its call was told unknown and its number is a hole, so counting it changes no answer and no later take. The harm, the call sent again after the unknown and meeting that end record, needs a resend.
 m68 ; kbg-c0 ; equivalent ; A cancelled run writes its end record. In the page's worlds the ask that cancels is a write with a higher number, which moves the mark past the run's number, so the end record is never allowed: same counts on all 33 runs. On pipe-loss, where a call cancels a call, the end record lands (2,856 to 3,208 states) and nothing fails: the cancelled call was told unknown and its number is a hole, so counting it changes no answer and no later take.
+#
+# kag-c0, run on its own after V5-44 (the same mistakes, places and rules).
+m04 ; kag-c0 ; dead on these worlds ; As for ka-c1: same counts on 32 runs; on rs-other the two runs share W's stream (231,404 to 233,892 states) and nothing fails. A script where W also writes to g1 would reach it.
+m11 ; kag-c0 ; caught on a resend run ; Caught by NoStuck on rs-loss. As for ka-c1: on the pick's way the line acts on 16 of the 30 runs, but only a write's copy meets the mark there, and its answer comes from its committed entry.
+m13 ; kag-c0 ; equivalent ; As for ka-c1: the line above covers the take record. Same counts on all 33 runs.
+m14 ; kag-c0 ; equivalent ; As for ka-c1. Same counts on all 33 runs.
+m26 ; kag-c0 ; equivalent ; As for ka-c1: an older copy gets an answer its newest copy could get then, busy included (sent again, like gap). It acts on dup, rs-crash and rs-other (dup 32,766 to 35,412 states), and nothing fails.
+m27 ; kag-c0 ; dead on these worlds ; A live run makes busy refuse an ask of any writer to its partition, not only of its own writer. It acts on nest-pipe and nest-cross (14,217 to 12,333 and 256,326 to 43,373 states), where a nested ask waits behind a run that does not wait for it, and nothing fails. The harm is a stall: a nested ask refused busy behind a run that waits for it, directly or through other runs. The guard that is left compares the run's number with the ask's, numbers of two streams. In every script each nested ask holds 1, and so does the run on its partition that would wait for it: the run of W's first call (Nest's ask 2, NestPipe's ask 3, Chain's ask 3, NestCross's ask 4). So the number test hides the stall. A script where W makes an ask before the outer call reaches it (scratch WNest): NoStuck fails (11 states, with no fault and with one leader change), while every required property and O1Def hold unplanted there (70 and 3,448 states). The same in scratch WNestCross: the two outer calls each wait for a nested ask that is refused busy behind the other; NoStuck fails (17 states, with no fault and with one leader change), while every required property and O1Def hold unplanted (2,717 and 1,156,284 states).
+m30 ; kag-c0 ; caught on a resend run ; Caught by OkTrue on rs-crash. As for ka-c1: same counts on all 30 runs of the pick's way.
+m32 ; kag-c0 ; dead on these worlds ; As for ka-c1. Same counts on all 33 runs.
+m34 ; kag-c0 ; caught on a resend run ; Caught by NoStuck on rs-crash. As for ka-c1: same counts on the 30 runs of the pick's way.
+m38 ; kag-c0 ; covered by a rule not written ; As for ka-c1. In the model the take record and the table of running calls cover for it, and nothing fails (dup 32,766 to 92,813 states; it also acts on rs-crash and rs-other). As kag-c0 would be built (the table and the reading of skipped off), OkTrue fails on dup (6 states): the newer copy meets the committed take record while the run is live, is told skipped, read as ok, and the call is told ok before its run made any step.
+m39 ; kag-c0 ; covered by a rule not written ; As for ka-c1: in the model nothing fails (dup 32,766 to 95,235 states); as kag-c0 would be built, OkTrue fails on dup (6 states).
+m42 ; kag-c0 ; covered by a rule not written ; As for ka-c1: in the model nothing fails (dup 32,766 to 57,672 states); as kag-c0 would be built, OkTrue fails on dup (5 states).
+m43 ; kag-c0 ; property does not look ; As for ka-c1: never acts on the 33 runs; with MaxDup 1 beside the door the required properties hold (49,420 and 197,701 states) and DoorTrue fails (13 and 8 states).
+m44 ; kag-c0 ; property does not look ; As for ka-c1: DoorTrue fails on revive (9 states, 4,260 distinct) and holds unplanted there (39,394); it acts on loss, revive and rs-loss, and no required property fails.
+m45 ; kag-c0 ; model gap, open ; As for ka-c1. It acts on loss, revive and rs-loss (loss 10,325 to 10,622 states), nothing fails, and DoorTrue still holds on all three.
+m46 ; kag-c0 ; property does not look ; As for ka-c1: never acts on the 33 runs; with C 2 beside the door the required properties hold (459,509 states) and DoorTrue fails (7 states).
+m54 ; kag-c0 ; caught on a resend run ; Caught by NoStuck on rs-crash. On the pick's way it acts on 22 of the 30 runs: a stale run in the leader's live runs also makes busy refuse a later ask to its partition. But a stale run's handler goes on and ends, and the ask is sent again then, so it only waits longer. Its resend catch goes through the table: the resent copy waits there on the stale run, which never answers. So as kag-c0 would be built (no table) it is caught on no run.
+m60 ; kag-c0 ; caught on a resend run ; Caught by OkTrue on rs-crash. As for ka-c1: same counts on the 30 runs of the pick's way.
+m61 ; kag-c0 ; property does not look ; As for ka-c1: NoLostOk fails on rs-crash and rs-loss (12 and 13 states) and holds unplanted (98,016 and 81,890 states).
+m62 ; kag-c0 ; caught on a resend run ; Caught by OkTrue on rs-crash. As for ka-c1: same counts on the 30 runs of the pick's way.
+m63 ; kag-c0 ; equivalent ; A copy at the mark is refused busy while a run of its writer to its partition is live. Never acts: same counts on all 33 runs. Under K-a a run's take record puts its stream's mark at or above the run's number, and a stream's asks are taken in number order. So a copy at the mark with another number is a repeat of an ask taken while that run was live, which busy allows only to another partition; it never meets a live run of its own partition.
+m64 ; kag-c0 ; bound ; The table's lookup by call alone. Under kag-c0 busy is tested first: a retry's copy, which has a new number, is refused busy while the call's old run is live, so it does not reach the lookup. What still reaches it is a late copy of the call's old number while the retry runs. The mistake matches it to the retry's run and notes its copy number there. In retry (C 1) every copy is copy 1, so the note does not change: it acts on retry and retry-live (15,423 to 16,191 states) and nothing fails. With C 2 the note changes (scratch: retry with C 2, where every required property and O1Def hold unplanted, 367,290 states): the old number's copy 2 lands while the retry, its copy 1, runs; the run now notes copy 2, so the next leader change does not tell the call unknown, and the call may not be sent again: NoStuck fails (15 states). With busy off too (s19), NoStuck fails on retry itself (14 states), while s19 alone passes there (80,295). For ka-c1 the mistake is caught (NoStuck on retry).
+m66 ; kag-c0 ; property does not look ; As for ka-c1: OkOwnNumber fails on retry (11 states) and holds unplanted (15,423).

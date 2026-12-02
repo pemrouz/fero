@@ -1,6 +1,6 @@
 # The stream behind a call
 
-A model study for slice 1a's first task ([spec/NOTES](../../spec/NOTES.md) item 49). One TLA+ model. **Run on 2026-11-30 and 2026-12-01: the pick is `ka-c1`, the runner-up `kbg-c0`** (see Results). No product code. A second model, [models/leader-path](../leader-path/README.md), runs the pick under the real Raft port before it stands.
+A model study for slice 1a's first task ([spec/NOTES](../../spec/NOTES.md) item 49). One TLA+ model. **Run on 2026-11-30 and 2026-12-01: the pick is `ka-c1`, the runner-up `kbg-c0`** (see Results). **The owner then took `kag-c0` (V5-44), and its one-line mistakes ran on 2026-12-02** (see "After the owner's answer"). No product code. A second model, [models/leader-path](../leader-path/README.md), runs the pick under the real Raft port before it stands.
 
 Each claim below is marked: *(counted)* from the ledger or the record, *(checked)* by reading the file named or, after the run, by the model checker on every reachable state at the stated bounds, *(measured)* a time or a state count from a run, or *(reasoned)* argued and not run. Every section before Results was written before the run and says what was run and how it is judged; the model checked nothing there. Results says what the runs found.
 
@@ -753,7 +753,46 @@ Three conditions are met, so a card goes, naming all three.
 
 Card 0008 asked the owner to choose. The owner chose `kag-c0`, the form where the server refuses a later ask while the call runs (V5-44), not this page's pick `ka-c1`: the ranking fixed before the run recorded the order after `unknown` but did not require it, and `kag-c0` keeps that order with as many new records. Owed on this page, before the stream's code is merged: the one-line mistakes run on `kag-c0`, and DEV-03's 85 % (V5-44 item 3).
 
+**What ran.** Stages 1 to 3 had already run on `kag-c0` (above): it passes every safety property, does not stall, keeps `O1Def` on all 13 worlds and `O1All` on the 12 with a fault, and every named plant that applies to it is caught. Stage 4 was left. It ran on `kag-c0` alone, with the same model, mistakes, worlds and runner: `PICK="kag-c0" JOBS=1 WORKERS=2 ./run.sh mutants`. Of the 68 one-line mistakes, 18 are not live on `kag-c0` by `mutants.txt`'s own column (m01, m03, m18 to m20, m22, m28, m29, m33, m40, m47, m49, m53, m57 to m59, m67, m68), so 50 pairs ran: 952 TLC runs, 2,908 s summed, inside the page's 4 hours. No run stopped with an error or past `LIMIT` *(measured; checked: results/mutants.md, the part on `kag-c0`)*. A second check ran every miss and 10 catches again on a copy of the model: all 33 pairs gave the same result, run by run (880 runs) *(checked, scratch)*.
+
+**What changed in the model: nothing.** Only the report changed: `mutate.py` writes one stage 4 part of `results/mutants.md` per group of candidates run together, and from the old record it gives the old `mutants.md` byte for byte *(checked)*.
+
+| | `kag-c0` |
+|---|---|
+| pairs | 50 |
+| caught on the pick's way | 27 (54.0 %) |
+| caught on any run | 33 (66.0 %) |
+| as `kag-c0` would be built: on the pick's way, on any run | 30 (60.0 %), 32 (64.0 %) |
+
+**DEV-03's 85 % is not met by `kag-c0` either** *(checked: results/mutants.md)*. On the pick's way the 27 first catches are by `NoStuck` 8, `Once` 5, `NoFalseSkip` 5, `OkTrue` 3, `O1Def` 3, and `SlotSeq`, `CanFinish` and `InOrder` 1 each *(counted: results/mutants.json)*. "As built" is the model with the two rules the count leaves unwritten switched off: the table of running calls and the reading of `skipped` (s06 and s18). With them off, `kag-c0` passes every safety property and `O1Def` on all 13 worlds with the same counts, and the 4 live runs hold. On the three resend runs it fails `OkTrue` with no mistake planted, as `ka-c1` did (S4C-3), so a catch by `OkTrue` does not count there (E13) *(checked, scratch)*.
+
+**The 23 pairs not caught on the pick's way**, in the page's classes. Each one's evidence is in [misses.txt](misses.txt).
+
+| Class | Pairs | Id, and why |
+|---|---|---|
+| caught on a resend run | 6 | m11, m30, m34, m54, m60, m62, the same six as for `ka-c1`: each harm needs a call sent again after `unknown`. m54's catch goes through the table, so as built it is caught on no run |
+| equivalent | 4 | m13, m14, m26, as for `ka-c1`; m63 (under K-a a copy at the mark with another number never meets a live run of its own partition) |
+| the property does not look | 5 | m43, m44, m46, m61, m66, as for `ka-c1` |
+| dead on these worlds | 3 | m04, m32, as for `ka-c1`; m27 (below) |
+| covered by a rule not written | 3 | m38, m39, m42, as for `ka-c1`: as built, `OkTrue` fails on `dup` in 6, 6 and 5 states |
+| model gap, open | 1 | m45, as for `ka-c1` |
+| bound | 1 | m64: on `retry` every copy is copy 1. With `C` 2 there, `NoStuck` fails in 15 states, and that world holds unplanted (367,290 states) |
+
+*(checked: results/mutants.md, misses.txt; the scratch runs misses.txt names)*. Against `ka-c1`: m56 is caught here (`NoStuck` on `retry`, as for `kbg-c0`); m64 is not; m27 and m63 sit on the `busy` lines, which only `kag-c0` has.
+
+**m27 is a real harm the page's worlds cannot show.** It drops the busy check's test of the writer, so a live run refuses an ask of any writer to its partition. A nested ask is then refused `busy` behind the run that waits for it: a stall. The test that is left compares the run's number with the ask's, numbers of two streams. In every script each nested ask holds 1, as does the run that would wait for it, so the test hides the stall. In two scratch scripts where W first writes `p`, so the outer calls hold other numbers (`Nest` and `NestCross` after that write), `NoStuck` fails in 11 and 17 states, and both scripts hold with no mistake planted *(checked, scratch)*. So the built check must test the writer, as `stream-numbers.16` says ("a later ask of that writer"). The leader-path model's check does *(checked: crates/sim/src/lead_path.rs, lead_plain.rs)*.
+
+**Other ways to read the rate, for the record only.** None reaches 85 %. Each stays on one model: a catch found only with the table off is not added to one found only with it on.
+
+- Leaving out the 4 equivalent pairs: 33 of 46 on any run (71.7 %).
+- The model as run, with the four properties of S4-2 required: 36 of 50 on any run (72.0 %); with the bigger bounds beside the door, the two scratch scripts and `retry` with `C` 2 as well: 40 of 50 (80.0 %) *(counted from the scratch runs)*.
+- As built, with the same: at most 38 of 50 (76.0 %) *(counted, not run)*. As built, leaving out the 2 pairs on the table's lines (m34, m64): 30 of 48 (62.5 %) on the pick's way, 32 of 48 (66.7 %) on any run.
+
+**Still owed, before the stream's code is merged** (V5-44 item 3): DEV-03's 85 %. The owed run adds the four properties of S4-2, worlds that reach the misses marked dead or bound (for `kag-c0` also a script where an outer call and its nested ask hold different numbers, for m27, and `retry` with `C` 2, for m64), and closes the model gaps. If it falls short, the stream's code is not merged, and the bar goes back to the owner. The ledger's evidence of `stream-numbers.4`, `.6` and `.7` now names both models, and by V5-44 it stays "partial model:" until this run passes too. The other owed run, models/leader-path's, has passed: `kag-c0` meets all six of its conditions under real Raft *(checked: models/leader-path, "After the owner's answer")*.
+
 ### What goes in STATUS and the owner's weekly note
+
+Written for the record before V5-44; what came after is in "After the owner's answer".
 
 - **STATUS, under "Decided by the builder", one line:** the stream pick is `ka-c1` (K-a with the client wait C1, rechain after `unknown`), by the fixed order: all eight survive, seven keep `O1Def`, four hold nothing in Rust, three tie at 2 records, and the cost behind a call is 3 against 10 and 12; the runner-up is `kbg-c0`; the leader-path model confirms the pick.
 - **Also in STATUS:** the stage 4 rate is under DEV-03's 85 % (56.1 % on the pick's way, 67.3 % on any run), with the misses explained here, the reading taken after the run that the headline rate reads the model as run (D18), and the question whether the pick may stand below the bar, which is the owner's (D19, card 0008 question 3). And: on the resend runs the pick as written fails `OkTrue` with no mistake planted, so a resend after `unknown` would need the table of running calls and the reading of `skipped` back *(checked, scratch)*. And the four properties the page lacks (S4-2), for the next model that judges answers.

@@ -435,6 +435,166 @@ For the record only (the bar counts every pair): leaving out the 11 equivalent o
 | m67 | kbg-c0 | `new:call.end` | drop the guard: a run of an earlier term writes its end record | not on the pick's way; on a resend run: NoStuck on rs-crash (190941 distinct states) | 31, 153 s |
 | m68 | kbg-c0 | `new:call.end` | drop the guard: a cancelled run writes its end record | **not caught** | 33, 183 s |
 
+## One-line mistakes (stage 4) on kag-c0: 27 of 50 caught on the pick's way, 33 of 50 on any run
+
+On `kag-c0`, the form the owner took after the run (V5-44), run on its own after the pick and the runner-up. 85 % must be caught (DEV-03), each miss explained. A catch counts on any run of the model, the resend runs included. Each mistake is run first on the pick's way after `unknown` (rechain: the thirteen worlds and the live runs); one not caught there is run on the resend runs too. So the rate is given both ways.
+
+| | kag-c0 |
+|---|---|
+| pairs run | 50 |
+| caught on the pick's way | 27 (54.0 %) |
+| caught on any run | 33 (66.0 %) |
+
+The bar is 85 % (DEV-03). On the pick's way: 54.0 %; on any run: 66.0 %.
+
+952 runs of TLC, 2908 s of runs summed (the page allows 14400 s); 0 pairs not run in that time. m01, m03, m18, m19, m20, m22, m28, m29, m33, m40, m47, m49, m53, m57, m58, m59, m67, m68 are not live on kag-c0, so they are not run here.
+
+### Stage 4 at a glance: kag-c0
+
+The first catch per candidate: the property and the run. "-" means the line is not live for that candidate.
+
+| id | rule | kag-c0 |
+|---|---|---|
+| m02 | `new:hand.stream` | Once, core |
+| m04 | `new:hand.stream` | **not caught** |
+| m05 | `slot-sequence.1` | SlotSeq, core |
+| m06 | `stream-numbers.4` | Once, other |
+| m07 | `stream-numbers.4` | NoFalseSkip, core |
+| m08 | `stream-numbers.4` | NoStuck, core |
+| m09 | `stream-numbers.4` | Once, other |
+| m10 | `stream-numbers.4` | Once, other |
+| m11 | `stream-numbers.7` | NoStuck, rs-loss (resend) |
+| m12 | `writer-judging.10` | OkTrue, core |
+| m13 | `writer-judging.10` | **not caught** |
+| m14 | `writer-judging.10` | **not caught** |
+| m15 | `stream-numbers.2` | NoStuck, pipe |
+| m16 | `stream-numbers.2` | NoStuck, core |
+| m17 | `stream-numbers.1` | NoStuck, nest |
+| m21 | `stream-numbers.1` | O1Def, core |
+| m23 | `stream-numbers.2` | NoFalseSkip, core |
+| m24 | `stream-numbers.2` | CanFinish, live |
+| m25 | `client-sessions.1` | NoFalseSkip, retry |
+| m26 | `client-sessions.1` | **not caught** |
+| m27 | `new:call.busy` | **not caught** |
+| m30 | `stream-numbers.8` | OkTrue, rs-crash (resend) |
+| m31 | `stream-numbers.8` | NoFalseSkip, other |
+| m32 | `stream-numbers.8` | **not caught** |
+| m34 | `new:call.table` | NoStuck, rs-crash (resend) |
+| m35 | `stream-numbers.5` | Once, core |
+| m36 | `new:call.take` | InOrder, core |
+| m37 | `stream-numbers.6` | NoFalseSkip, core |
+| m38 | `route-smart.2` | **not caught** |
+| m39 | `route-forward.1` | **not caught** |
+| m41 | `writer-judging.3` | NoStuck, pipe |
+| m42 | `client-sessions.14` | **not caught** |
+| m43 | `client-sessions.14` | **not caught** |
+| m44 | `client-sessions.7` | **not caught** |
+| m45 | `writer-judging.2` | **not caught** |
+| m46 | `client-sessions.1` | **not caught** |
+| m48 | `new:hand.stream` | OkTrue, core |
+| m50 | `writer-judging.3` | NoStuck, nest |
+| m51 | `writer-judging.3` | NoStuck, nest |
+| m52 | `new:retry.number` | O1Def, retry |
+| m54 | `writer-judging.5` | NoStuck, rs-crash (resend) |
+| m55 | `new:retry.number` | O1Def, retry |
+| m56 | `new:retry.number` | NoStuck, retry |
+| m60 | `stream-numbers.8` | OkTrue, rs-crash (resend) |
+| m61 | `stream-numbers.8` | **not caught** |
+| m62 | `stream-numbers.8` | OkTrue, rs-crash (resend) |
+| m63 | `new:call.busy` | **not caught** |
+| m64 | `new:call.table && new:call.table` | **not caught** |
+| m65 | `writer-judging.10` | OkTrue, nest |
+| m66 | `writer-judging.10` | **not caught** |
+
+### Each mistake not caught on the pick's way, explained: kag-c0
+
+Classes, as P5 and models/slot-move explain theirs: *equivalent* (no behaviour a property can see differs), *dead on these worlds* (the line acts only in a state no world reaches; the world that would reach it is named), *bound* (a world has the ingredients, but a constant is too small), *the property does not look* (the harm is real, but no required property reads it), *model gap* (fixed, or open), *covered by a rule not written* (only a rule that counts.md leaves unwritten hides it; with that rule off, as kag-c0 would be built, a required property catches it). A mistake caught on a resend run counts as caught on any run; its row still says why the pick's way does not see it.
+
+| id | candidate | the mistake | caught on a resend run | class | why |
+|---|---|---|---|---|---|
+| m04 | kag-c0 | read the wrong place: a run's ask to another group goes in the session's stream | no | dead on these worlds | As for ka-c1: same counts on 32 runs; on rs-other the two runs share W's stream (231,404 to 233,892 states) and nothing fails. A script where W also writes to g1 would reach it. |
+| m11 | kag-c0 | flip <= to <: a copy at the mark is refused gap, not answered as a repeat | NoStuck on rs-loss (66768 distinct states) | caught on a resend run | Caught by NoStuck on rs-loss. As for ka-c1: on the pick's way the line acts on 16 of the 30 runs, but only a write's copy meets the mark there, and its answer comes from its committed entry. |
+| m13 | kag-c0 | a call answers once its take or end record is appended, not committed | no | equivalent | As for ka-c1: the line above covers the take record. Same counts on all 33 runs. |
+| m14 | kag-c0 | a call answers once its record in the other group is appended, not committed | no | equivalent | As for ka-c1. Same counts on all 33 runs. |
+| m26 | kag-c0 | drop the copy number from recv.latest | no | equivalent | As for ka-c1: an older copy gets an answer its newest copy could get then, busy included (sent again, like gap). It acts on dup, rs-crash and rs-other (dup 32,766 to 35,412 states), and nothing fails. |
+| m27 | kag-c0 | drop the guard: busy or hold behind another writer's call | no | dead on these worlds | A live run makes busy refuse an ask of any writer to its partition, not only of its own writer. It acts on nest-pipe and nest-cross (14,217 to 12,333 and 256,326 to 43,373 states), where a nested ask waits behind a run that does not wait for it, and nothing fails. The harm is a stall: a nested ask refused busy behind a run that waits for it, directly or through other runs. The guard that is left compares the run's number with the ask's, numbers of two streams. In every script each nested ask holds 1, and so does the run on its partition that would wait for it: the run of W's first call (Nest's ask 2, NestPipe's ask 3, Chain's ask 3, NestCross's ask 4). So the number test hides the stall. A script where W makes an ask before the outer call reaches it (scratch WNest): NoStuck fails (11 states, with no fault and with one leader change), while every required property and O1Def hold unplanted there (70 and 3,448 states). The same in scratch WNestCross: the two outer calls each wait for a nested ask that is refused busy behind the other; NoStuck fails (17 states, with no fault and with one leader change), while every required property and O1Def hold unplanted (2,717 and 1,156,284 states). |
+| m30 | kag-c0 | a kept answer given before the run's records commit | OkTrue on rs-crash (3430 distinct states) | caught on a resend run | Caught by OkTrue on rs-crash. As for ka-c1: same counts on all 30 runs of the pick's way. |
+| m32 | kag-c0 | a repeat with no record answered ok | no | dead on these worlds | As for ka-c1. Same counts on all 33 runs. |
+| m34 | kag-c0 | drop the update: the table does not note the copy that waits | NoStuck on rs-crash (16375 distinct states) | caught on a resend run | Caught by NoStuck on rs-crash. As for ka-c1: same counts on the 30 runs of the pick's way. |
+| m38 | kag-c0 | a call's earlier copy stays in flight when it is sent again | no | covered by a rule not written | As for ka-c1. In the model the take record and the table of running calls cover for it, and nothing fails (dup 32,766 to 92,813 states; it also acts on rs-crash and rs-other). As kag-c0 would be built (the table and the reading of skipped off), OkTrue fails on dup (6 states): the newer copy meets the committed take record while the run is live, is told skipped, read as ok, and the call is told ok before its run made any step. |
+| m39 | kag-c0 | drop the guard: a call is sent again after a leader took it | no | covered by a rule not written | As for ka-c1: in the model nothing fails (dup 32,766 to 95,235 states); as kag-c0 would be built, OkTrue fails on dup (6 states). |
+| m42 | kag-c0 | drop the guard: a relay forwards a call's copy twice | no | covered by a rule not written | As for ka-c1: in the model nothing fails (dup 32,766 to 57,672 states); as kag-c0 would be built, OkTrue fails on dup (5 states). |
+| m43 | kag-c0 | drop the guard: a write's copy forwarded twice where a first send may be refused outside the log | no | property does not look | As for ka-c1: never acts on the 33 runs; with MaxDup 1 beside the door the required properties hold (49,420 and 197,701 states) and DoorTrue fails (13 and 8 states). |
+| m44 | kag-c0 | weaken first.only: a copy sent again may be refused outside the log | no | property does not look | As for ka-c1: DoorTrue fails on revive (9 states, 4,260 distinct) and holds unplanted there (39,394); it acts on loss, revive and rs-loss, and no required property fails. |
+| m45 | kag-c0 | a refusal outside the log answered before its log end commits | no | model gap, open | As for ka-c1. It acts on loss, revive and rs-loss (loss 10,325 to 10,622 states), nothing fails, and DoorTrue still holds on all three. |
+| m46 | kag-c0 | drop recv.latest from the refusal's answer | no | property does not look | As for ka-c1: never acts on the 33 runs; with C 2 beside the door the required properties hold (459,509 states) and DoorTrue fails (7 states). |
+| m54 | kag-c0 | drop the guard: the leader's live runs (the table, busy, hold) keep the runs of an earlier term | NoStuck on rs-crash (14665 distinct states) | caught on a resend run | Caught by NoStuck on rs-crash. On the pick's way it acts on 22 of the 30 runs: a stale run in the leader's live runs also makes busy refuse a later ask to its partition. But a stale run's handler goes on and ends, and the ask is sent again then, so it only waits longer. Its resend catch goes through the table: the resent copy waits there on the stale run, which never answers. So as kag-c0 would be built (no table) it is caught on no run. |
+| m60 | kag-c0 | drop the guard: a call's answer is kept across a leader change | OkTrue on rs-crash (14094 distinct states) | caught on a resend run | Caught by OkTrue on rs-crash. As for ka-c1: same counts on the 30 runs of the pick's way. |
+| m61 | kag-c0 | drop the kept answer: a repeat of a call that ended in this term is answered from its record | no | property does not look | As for ka-c1: NoLostOk fails on rs-crash and rs-loss (12 and 13 states) and holds unplanted (98,016 and 81,890 states). |
+| m62 | kag-c0 | read the wrong place: a repeat whose record is a take or end record is answered ok, as a write's is | OkTrue on rs-crash (1520 distinct states) | caught on a resend run | Caught by OkTrue on rs-crash. As for ka-c1: same counts on the 30 runs of the pick's way. |
+| m63 | kag-c0 | flip > to >=: a repeat at the mark is refused busy while a run is live | no | equivalent | A copy at the mark is refused busy while a run of its writer to its partition is live. Never acts: same counts on all 33 runs. Under K-a a run's take record puts its stream's mark at or above the run's number, and a stream's asks are taken in number order. So a copy at the mark with another number is a repeat of an ask taken while that run was live, which busy allows only to another partition; it never meets a live run of its own partition. |
+| m64 | kag-c0 | drop the guard: a copy of the call with another number waits on the run | no | bound | The table's lookup by call alone. Under kag-c0 busy is tested first: a retry's copy, which has a new number, is refused busy while the call's old run is live, so it does not reach the lookup. What still reaches it is a late copy of the call's old number while the retry runs. The mistake matches it to the retry's run and notes its copy number there. In retry (C 1) every copy is copy 1, so the note does not change: it acts on retry and retry-live (15,423 to 16,191 states) and nothing fails. With C 2 the note changes (scratch: retry with C 2, where every required property and O1Def hold unplanted, 367,290 states): the old number's copy 2 lands while the retry, its copy 1, runs; the run now notes copy 2, so the next leader change does not tell the call unknown, and the call may not be sent again: NoStuck fails (15 states). With busy off too (s19), NoStuck fails on retry itself (14 states), while s19 alone passes there (80,295). For ka-c1 the mistake is caught (NoStuck on retry). |
+| m66 | kag-c0 | drop the guard: a retried call answers ok from the run of its old number | no | property does not look | As for ka-c1: OkOwnNumber fails on retry (11 states) and holds unplanted (15,423). |
+
+23 pairs are not caught on the pick's way; 6 of them are caught on a resend run, and 17 on no run. By class: caught on a resend run 6; property does not look 5; equivalent 4; dead on these worlds 3; covered by a rule not written 3; model gap, open 1; bound 1.
+
+For the record only (the bar counts every pair): leaving out the 4 equivalent ones, which no property can tell apart in the model as run, 33 of 46 are caught on any run (71.7 %).
+
+### Every pair: kag-c0
+
+| id | candidate | rule | the mistake | caught by | runs |
+|---|---|---|---|---|---|
+| m02 | kag-c0 | `new:hand.stream` | a hand-in numbered from the commit index, not the log end | Once on core (78 distinct states, trace of 8 states) | 2, 3 s |
+| m04 | kag-c0 | `new:hand.stream` | read the wrong place: a run's ask to another group goes in the session's stream | **not caught** | 33, 94 s |
+| m05 | kag-c0 | `slot-sequence.1` | a record stamped one slot position short | SlotSeq on core (11 distinct states, trace of 4 states) | 2, 2 s |
+| m06 | kag-c0 | `stream-numbers.4` | the mark read from committed entries only, not the log end | Once on other (1640 distinct states, trace of 15 states) | 8, 8 s |
+| m07 | kag-c0 | `stream-numbers.4` | drop the guard "the number before is at or below the mark" | NoFalseSkip on core (34 distinct states, trace of 5 states) | 2, 2 s |
+| m08 | kag-c0 | `stream-numbers.4` | flip <= to < | NoStuck on core (7 distinct states, trace of 5 states) | 2, 2 s |
+| m09 | kag-c0 | `stream-numbers.4` | drop the guard "the number is above the mark" | Once on other (1588 distinct states, trace of 15 states) | 8, 8 s |
+| m10 | kag-c0 | `stream-numbers.4` | flip < to <= | Once on other (1588 distinct states, trace of 15 states) | 8, 8 s |
+| m11 | kag-c0 | `stream-numbers.7` | flip <= to <: a copy at the mark is refused gap, not answered as a repeat | not on the pick's way; on a resend run: NoStuck on rs-loss (66768 distinct states) | 32, 79 s |
+| m12 | kag-c0 | `writer-judging.10` | read the wrong place: a call answers without waiting for its records in its own group | OkTrue on core (54 distinct states, trace of 8 states) | 2, 2 s |
+| m13 | kag-c0 | `writer-judging.10` | a call answers once its take or end record is appended, not committed | **not caught** | 33, 99 s |
+| m14 | kag-c0 | `writer-judging.10` | a call answers once its record in the other group is appended, not committed | **not caught** | 33, 115 s |
+| m15 | kag-c0 | `stream-numbers.2` | drop the guard: a copy names a hole as its number before | NoStuck on pipe (360 distinct states, trace of 9 states) | 6, 6 s |
+| m16 | kag-c0 | `stream-numbers.2` | the number before may be the ask's own number | NoStuck on core (7 distinct states, trace of 5 states) | 2, 2 s |
+| m17 | kag-c0 | `stream-numbers.1` | read the wrong place: the next number counted over every stream | NoStuck on nest (41 distinct states, trace of 7 states) | 4, 4 s |
+| m21 | kag-c0 | `stream-numbers.1` | drop the guard: C0 sends root asks out of the order made | O1Def on core (130 distinct states, trace of 13 states) | 1, 1 s |
+| m23 | kag-c0 | `stream-numbers.2` | a copy names nothing before it | NoFalseSkip on core (70 distinct states, trace of 5 states) | 2, 2 s |
+| m24 | kag-c0 | `stream-numbers.2` | a copy names the number just below its own, even a hole | CanFinish on live (229 of 2054 judged states cannot finish) | 27, 64 s |
+| m25 | kag-c0 | `client-sessions.1` | drop the number from recv.latest: a late copy of an old number answers the ask | NoFalseSkip on retry (666 distinct states, trace of 7 states) | 24, 42 s |
+| m26 | kag-c0 | `client-sessions.1` | drop the copy number from recv.latest | **not caught** | 33, 110 s |
+| m27 | kag-c0 | `new:call.busy` | drop the guard: busy or hold behind another writer's call | **not caught** | 33, 82 s |
+| m30 | kag-c0 | `stream-numbers.8` | a kept answer given before the run's records commit | not on the pick's way; on a resend run: OkTrue on rs-crash (3430 distinct states) | 31, 93 s |
+| m31 | kag-c0 | `stream-numbers.8` | a repeat whose record is only in the tail is answered at once | NoFalseSkip on other (1024 distinct states, trace of 11 states) | 8, 8 s |
+| m32 | kag-c0 | `stream-numbers.8` | a repeat with no record answered ok | **not caught** | 33, 127 s |
+| m34 | kag-c0 | `new:call.table` | drop the update: the table does not note the copy that waits | not on the pick's way; on a resend run: NoStuck on rs-crash (16375 distinct states) | 31, 92 s |
+| m35 | kag-c0 | `stream-numbers.5` | a write's entry does not raise the mark to its number | Once on core (81 distinct states, trace of 12 states) | 2, 2 s |
+| m36 | kag-c0 | `new:call.take` | the take record does not raise the mark to the call's number | InOrder on core (11 distinct states, trace of 5 states) | 2, 2 s |
+| m37 | kag-c0 | `stream-numbers.6` | read the wrong place: a copy past a gap is answered as a repeat | NoFalseSkip on core (24 distinct states, trace of 4 states) | 2, 2 s |
+| m38 | kag-c0 | `route-smart.2` | a call's earlier copy stays in flight when it is sent again | **not caught** | 33, 156 s |
+| m39 | kag-c0 | `route-forward.1` | drop the guard: a call is sent again after a leader took it | **not caught** | 33, 144 s |
+| m41 | kag-c0 | `writer-judging.3` | drop the update: told unknown, with no rechain, resend or retry after it | NoStuck on pipe (352 distinct states, trace of 9 states) | 6, 6 s |
+| m42 | kag-c0 | `client-sessions.14` | drop the guard: a relay forwards a call's copy twice | **not caught** | 33, 125 s |
+| m43 | kag-c0 | `client-sessions.14` | drop the guard: a write's copy forwarded twice where a first send may be refused outside the log | **not caught** | 33, 117 s |
+| m44 | kag-c0 | `client-sessions.7` | weaken first.only: a copy sent again may be refused outside the log | **not caught** | 33, 124 s |
+| m45 | kag-c0 | `writer-judging.2` | a refusal outside the log answered before its log end commits | **not caught** | 33, 116 s |
+| m46 | kag-c0 | `client-sessions.1` | drop recv.latest from the refusal's answer | **not caught** | 33, 121 s |
+| m48 | kag-c0 | `new:hand.stream` | read the wrong place: a hand-in's record names no run | OkTrue on core (48 distinct states, trace of 8 states) | 2, 2 s |
+| m50 | kag-c0 | `writer-judging.3` | flip: the calls that wait are not the ones a leader change tells unknown | NoStuck on nest (73 distinct states, trace of 9 states) | 4, 4 s |
+| m51 | kag-c0 | `writer-judging.3` | drop the update: a leader change tells no call unknown | NoStuck on nest (61 distinct states, trace of 9 states) | 4, 4 s |
+| m52 | kag-c0 | `new:retry.number` | read the wrong place: a retry counts as made at its call's place, so it may go before the asks made after the call | O1Def on retry (17304 distinct states, trace of 13 states) | 23, 51 s |
+| m54 | kag-c0 | `writer-judging.5` | drop the guard: the leader's live runs (the table, busy, hold) keep the runs of an earlier term | not on the pick's way; on a resend run: NoStuck on rs-crash (14665 distinct states) | 31, 96 s |
+| m55 | kag-c0 | `new:retry.number` | the retry keeps the call's old number, which is made a hole all the same | O1Def on retry (7298 distinct states, trace of 12 states) | 23, 55 s |
+| m56 | kag-c0 | `new:retry.number` | the retry takes a new number, but the call's old number is not made a hole | NoStuck on retry (5227 distinct states, trace of 12 states) | 24, 55 s |
+| m60 | kag-c0 | `stream-numbers.8` | drop the guard: a call's answer is kept across a leader change | not on the pick's way; on a resend run: OkTrue on rs-crash (14094 distinct states) | 31, 96 s |
+| m61 | kag-c0 | `stream-numbers.8` | drop the kept answer: a repeat of a call that ended in this term is answered from its record | **not caught** | 33, 116 s |
+| m62 | kag-c0 | `stream-numbers.8` | read the wrong place: a repeat whose record is a take or end record is answered ok, as a write's is | not on the pick's way; on a resend run: OkTrue on rs-crash (1520 distinct states) | 31, 93 s |
+| m63 | kag-c0 | `new:call.busy` | flip > to >=: a repeat at the mark is refused busy while a run is live | **not caught** | 33, 123 s |
+| m64 | kag-c0 | `new:call.table && new:call.table` | drop the guard: a copy of the call with another number waits on the run | **not caught** | 33, 119 s |
+| m65 | kag-c0 | `writer-judging.10` | drop the guard: a call answers ok from a run of an earlier term | OkTrue on nest (304 distinct states, trace of 12 states) | 4, 4 s |
+| m66 | kag-c0 | `writer-judging.10` | drop the guard: a retried call answers ok from the run of its old number | **not caught** | 33, 120 s |
+
 ## Found again on the unplanted model
 
 Where a run of stage 2 stopped at its first failing property, the others were run again without it.
