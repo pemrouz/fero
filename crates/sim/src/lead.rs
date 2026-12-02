@@ -605,9 +605,11 @@ pub trait Path {
     fn batch(&mut self, clock: u64) -> Option<Vec<u8>>;
     /// E5: the last batch has this index and term in the log.
     fn appended(&mut self, index: u64, term: u64);
-    /// E5: Raft dropped the last batch. `tail` is the log past the applied
-    /// index.
-    fn dropped(&mut self, tail: &[LogEntry], out: &mut Vec<AnswerOut>);
+    /// E5: Raft dropped the last batch. `target` is the server a leader
+    /// transfer goes to, if Raft names one; `tail` is the log past the
+    /// applied index. Each answer that rests on the batch goes in `out`
+    /// (`writer-judging.11`).
+    fn dropped(&mut self, target: Option<u32>, tail: &[LogEntry], out: &mut Vec<AnswerOut>);
     /// E6: the commit index is now `c`.
     fn committed(&mut self, c: u64, out: &mut Vec<AnswerOut>);
     /// E7, E11: apply the next committed entry. Returns the notices made.
@@ -798,7 +800,7 @@ pub const PLANTS: [PlantRow; 40] = [
     row(Plant::G1, "G1", "writer-judging.1", "base", &["remove-tail"], &["judge"]),
     row(Plant::G2, "G2", "judged-writes.4", "base", &["remove-tail"], &["judge", "append", "streams", "finish"]),
     row(Plant::G3, "G3", "judged-writes.3", "base", &["remove-tail"], &["judge"]),
-    row(Plant::D1, "D1", "new:proposal.drop", "", &["transfer-drop"], &["judge", "gain"]),
+    row(Plant::D1, "D1", "writer-judging.11", "", &["transfer-drop"], &["judge", "gain"]),
     row(Plant::S01, "s01", "new:number.rechain", "links", &["call-unknown"], &["finish"]),
     row(Plant::S02, "s02", "new:number.rechain", "links", &["call-unknown"], &["calls", "streams"]),
     row(
@@ -1652,9 +1654,11 @@ pub struct LeadWorld<P: Path + Plantable> {
     cut_group: u32,
     cut_len: u32,
     cut_done: bool,
-    /// Scripts ask for notes of each judgement.
+    /// Scripts ask for notes of each judgement, and of each answer a
+    /// dropped proposal gave.
     record: bool,
     notes: Vec<Note>,
+    drop_answers: Vec<AnswerOut>,
     /// The tallies of paths a restart replaced.
     gone_tally: PathTally,
     pub counters: Counters,
@@ -1953,6 +1957,21 @@ fn is_hole(
     all.find(|s| s.id == stream).is_some_and(|s| s.is_hole(sslot, n))
 }
 
+/// Whether an answer is a call's: to a copy of a call, or to a write its
+/// handler handed in, which goes to the stand-in's own session and so to
+/// no writer's ask. Else it answers a plain write.
+fn answers_call(
+    clients: &[Client],
+    sessions: &[ServerSession],
+    retired: &[Session],
+    runs: &BTreeMap<u64, Session>,
+    a: &Answer,
+) -> bool {
+    let mut all = clients.iter().map(|c| &c.session).chain(sessions.iter().map(|s| &s.session)).chain(retired.iter());
+    let s = runs.get(&a.session).or_else(|| all.find(|s| s.id == a.session));
+    s.and_then(|s| s.asks.get(ix64(a.link_ask))).is_none_or(|x| x.body.is_call())
+}
+
 /// The newest entry of a copy's log past its applied index that holds a
 /// record; the applied index if none does.
 fn last_record(disk: &Disk, applied: u64) -> u64 {
@@ -2021,6 +2040,7 @@ impl<P: Path + Plantable> LeadWorld<P> {
             cut_done: false,
             record: false,
             notes: Vec::new(),
+            drop_answers: Vec::new(),
             gone_tally: PathTally::default(),
             counters: Counters::default(),
             answers: Vec::new(),
@@ -2114,6 +2134,12 @@ impl<P: Path + Plantable> LeadWorld<P> {
     #[must_use]
     pub fn notes(&self) -> &[Note] {
         &self.notes
+    }
+
+    /// Scripts: the answers dropped proposals gave, as noted.
+    #[must_use]
+    pub fn drop_answers(&self) -> &[AnswerOut] {
+        &self.drop_answers
     }
 
     /// Scripts: hold a copy's applies past index `limit` (`u64::MAX` for
@@ -2841,16 +2867,27 @@ impl<P: Path + Plantable> LeadWorld<P> {
             Ok(()) => {}
             Err(Error::ProposalDropped) => {
                 // E5: Raft dropped it (a leader transfer, say).
+                // @rule writer-judging.11: the batch's plain writes are refused
+                // with the transfer's target, which Raft names by its id
+                // (the server plus one; 0 for none); its calls answer
+                // `unknown`; the log end is built again.
+                let t = node.basic_status().lead_transferee;
+                let target = (t != 0).then(|| u32::try_from(t - 1).expect("a server"));
                 out.trace.u8(T_DROPPED);
                 c.proposed = None;
                 self.counters.dropped += 1;
                 let a = c.path.applied();
                 let tail = c.disk.entries_from(a + 1);
                 let mut got = Vec::new();
-                c.path.dropped(&tail, &mut got);
-                let want = self.plain.dropped(group, server);
-                self.watch.all_unknown(server, group, "a dropped proposal", &got);
+                c.path.dropped(target, &tail, &mut got);
+                let want = self.plain.dropped(group, server, target);
+                let (cl, ss, re, rs) = (&self.clients, &self.sessions, &self.retired, &self.run_sessions);
+                let call = |o: &AnswerOut| answers_call(cl, ss, re, rs, &o.answer);
+                self.watch.dropped_answers(server, group, target, &got, &call);
                 self.watch.answers(server, group, "a dropped proposal", &got, &want);
+                if self.record {
+                    self.drop_answers.extend(got.iter().cloned());
+                }
                 gain_check(&mut self.watch, &self.plain, &c.path, server, group, a, &tail, "a dropped proposal");
                 self.answers.extend(got);
                 self.currents.retain(|_, p| !(p.server == server && p.group == group && p.index.is_none()));
@@ -3694,6 +3731,7 @@ impl<P: Path + Plantable> World for LeadWorld<P> {
         self.next_aim = 0;
         self.cut_done = false;
         self.notes.clear();
+        self.drop_answers.clear();
         self.gone_tally = PathTally::default();
         self.counters = Counters::default();
         self.answers.clear();

@@ -58,7 +58,7 @@ use crate::lead::{
     HandOutcome, Judged, Kernel, Key, LogEntry, Notice, NumberedVisit, Path, PathTally, Plant, Plantable,
 };
 use crate::lead::{StreamOption, TableItem, Taken, Val, Verdict, Version};
-use crate::lead::{ABSENT_ROW, CONFLICT, DONE, GAP, RETRY, THREW, UNKNOWN};
+use crate::lead::{ABSENT_ROW, CONFLICT, DONE, GAP, MOVED, NO_LEADER, RETRY, THREW, UNKNOWN};
 use crate::num::{ix, ix64, len32, len64};
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec;
@@ -471,10 +471,14 @@ struct Parts {
 }
 
 /// An answer waiting for its record, or its judged log end, to commit.
+/// `plain`: it answers a plain write's ask, which a dropped batch refuses
+/// with the transfer's target; else a call's copy or a handed-in write,
+/// which a dropped batch answers `unknown` (`writer-judging.11`).
 #[derive(Clone, Debug)]
 struct Wait {
     at: At,
     out: AnswerOut,
+    plain: bool,
 }
 
 /// The row a judgement is about: its key's bytes, its partition, its place
@@ -581,6 +585,15 @@ impl ModelPath {
         a
     }
 
+    /// A refusal with a transfer's target (`raft-leader-transfer.2`):
+    /// `moved` naming it, or `no-leader` naming none when there is none.
+    fn moved(w: &AnswerOut, target: Option<u32>) -> AnswerOut {
+        let mut a = ModelPath::unknown(w);
+        a.answer.code = if target.is_some() { MOVED } else { NO_LEADER };
+        a.answer.leader = target;
+        a
+    }
+
     /// An answer to one copy of an ask.
     fn out(ask: &Ask, a: Ans) -> AnswerOut {
         AnswerOut {
@@ -621,20 +634,20 @@ impl ModelPath {
     }
 
     /// Sends an answer now if what it rests on has committed, else keeps it
-    /// waiting.
-    fn send(&mut self, o: AnswerOut, at: At, out: &mut Vec<AnswerOut>) {
+    /// waiting. `plain`: it answers a plain write's ask.
+    fn send(&mut self, o: AnswerOut, at: At, plain: bool, out: &mut Vec<AnswerOut>) {
         // @rule writer-judging.2, writer-judging.10: nothing leaves before
         // what it rests on has committed. (Planted mistake X5: it does.)
         let now = matches!(at, At::Index(i) if i <= self.commit) || self.plant == Plant::X5;
         if now {
             out.push(o);
         } else {
-            self.waits.push(Wait { at, out: o });
+            self.waits.push(Wait { at, out: o, plain });
         }
     }
 
     fn answer(&mut self, ask: &Ask, a: Ans, at: At, out: &mut Vec<AnswerOut>) {
-        self.send(ModelPath::out(ask, a), at, out);
+        self.send(ModelPath::out(ask, a), at, !ask.body.is_call(), out);
     }
 
     /// What a refusal outside the log, or a `skipped`, rests on: the log
@@ -1066,7 +1079,7 @@ impl ModelPath {
                     // an earlier hand-in under K-b): a repeat, dropped.
                     let o = self.hand_out(h, link, SKIPPED);
                     let at = self.rest();
-                    self.send(o, at, out);
+                    self.send(o, at, false, out);
                     return Judged { verdict: Verdict::Repeat, stamped: None, mark };
                 }
                 if self.opt.kernel == Kernel::Kbg && before <= mark {
@@ -1088,7 +1101,7 @@ impl ModelPath {
                 let verdict = if code == CONFLICT { Verdict::Conflict(ve) } else { Verdict::Refused(code) };
                 let o = self.hand_out(h, link, Ans { code, version: None, current, skipped: false });
                 let at = self.rest();
-                self.send(o, at, out);
+                self.send(o, at, false, out);
                 return Judged { verdict, stamped: None, mark: own };
             }
             Decide::Nothing => (Verdict::Nothing(ve), None, Take::Nothing),
@@ -1101,7 +1114,7 @@ impl ModelPath {
             r.rests.push(At::Open);
         }
         let o = self.hand_out(h, link, a);
-        self.send(o, At::Open, out);
+        self.send(o, At::Open, false, out);
         let verdict = if matches!(verdict, Verdict::Taken(_)) { Verdict::Taken(at) } else { verdict };
         Judged { verdict, stamped: Some(at), mark: n }
     }
@@ -1632,18 +1645,25 @@ impl Path for ModelPath {
         }
     }
 
-    fn dropped(&mut self, tail: &[LogEntry], out: &mut Vec<AnswerOut>) {
-        // @rule new:proposal.drop: the dropped batch's answers are `unknown`,
-        // and its log-end changes are built again as at a gain. (Planted
+    fn dropped(&mut self, target: Option<u32>, tail: &[LogEntry], out: &mut Vec<AnswerOut>) {
+        // @rule writer-judging.11: each answer that rests on the dropped
+        // batch goes now. A plain write's is refused with the transfer's
+        // target (`raft-leader-transfer.2`): a taken write, a resend's
+        // logged refusal, a remove of nothing, a first send's refusal or a
+        // `skipped` judged on the batch's log end, and a repeat whose kept
+        // answer is in it. A call's copy and a handed-in write answer
+        // `unknown`. Answers resting on entries already appended wait on.
+        // Then the log-end changes are built again as at a gain. (Planted
         // mistake D1: they are kept.)
         self.proposed = None;
         let (gone, kept): (Vec<Wait>, Vec<Wait>) = self.waits.drain(..).partition(|w| w.at == At::Open);
         self.waits = kept;
         for w in &gone {
-            out.push(ModelPath::unknown(&w.out));
+            out.push(if w.plain { ModelPath::moved(&w.out, target) } else { ModelPath::unknown(&w.out) });
         }
-        // The calls it took, and those whose hand-in it held, leave the
-        // table: their later hand-ins are dropped.
+        // @rule writer-judging.11: the calls it took, and those whose
+        // hand-in it held, answer `unknown` and leave the table: their
+        // later hand-ins are dropped.
         let dead: Vec<CallId> =
             self.calls.iter().filter(|(_, r)| r.rests.contains(&At::Open)).map(|(id, _)| *id).collect();
         for id in dead {
@@ -2041,6 +2061,121 @@ mod tests {
         l.gained(1, &[]);
         let _ = l.judge(&call, &mut out);
         assert!(matches!(l.judge(&behind, &mut out).verdict, Verdict::Taken(_)), "s19 takes it");
+    }
+
+    /// An answer as (session, link ask, copy, code, server named).
+    type Row = (u64, u64, u32, u8, Option<u32>);
+
+    /// Each answer a dropped batch held, as a [`Row`], sorted; and whether
+    /// all of them carry nothing else.
+    fn table_of(out: &[AnswerOut]) -> (Vec<Row>, bool) {
+        let mut got: Vec<_> = out
+            .iter()
+            .map(|o| (o.answer.session, o.answer.link_ask, o.answer.copy, o.answer.code, o.answer.leader))
+            .collect();
+        got.sort_unstable();
+        let bare = out.iter().all(|o| {
+            let a = &o.answer;
+            a.version.is_none() && a.current.is_none() && !a.skipped && a.result.is_none()
+        });
+        (got, bare)
+    }
+
+    #[test]
+    fn a_dropped_batch_refuses_its_plain_writes_with_the_target_and_its_calls_unknown() {
+        // `writer-judging.11`, by the design's table: what rests on the
+        // dropped batch is answered at once. Every plain write is refused
+        // `moved` naming the transfer's target, or `no-leader` naming none;
+        // a call whose take record or hand-in the batch held, and the
+        // handed-in write, answer `unknown`. A write in an entry already
+        // appended keeps waiting for its commit. "a", "c", "e" and "g" are
+        // all in slot 0, so writer 9's numbers form one stream.
+        use crate::lead::{Call, CallId, HandIn, HandOutcome, Method, Writer};
+        let set = |n: i32| ChangeKind::Set(Val::Int(n));
+        let stale = Guard::Version(Version { epoch: 0, seq: 99 });
+        let guarded = |n: u64| {
+            let mut a = ask(n, "a", set(3));
+            if let AskBody::Write(c) = &mut a.body {
+                c.guard = stale;
+            }
+            a
+        };
+        let call = |session: u64, n: u64, k: &str| Ask {
+            session,
+            writer: Writer::Session(session),
+            stream: session,
+            link_ask: n,
+            number: n,
+            before: n - 1,
+            body: AskBody::Call(Call { method: Method::Sell, path: Some(key(k)), other: None, pick: 1 }),
+            ..ask(n, k, ChangeKind::Remove)
+        };
+        let x: CallId = (8, 1);
+        for target in [Some(2), None] {
+            let mut l = ModelPath::new_copy(0, 0, StreamOption::CONTROL);
+            l.gained(1, &[]);
+            let mut out = Vec::new();
+            // Entry 1, appended and not committed: a write, and call X's
+            // take record.
+            assert!(matches!(l.judge(&ask(1, "a", set(1)), &mut out).verdict, Verdict::Taken(_)));
+            assert_eq!(l.judge(&call(8, 1, "k"), &mut out).verdict, Verdict::Call);
+            let e1 = LogEntry { index: 1, term: 1, data: l.batch(1).expect("two records") };
+            l.appended(1, 1);
+            // The batch Raft drops.
+            assert!(matches!(l.judge(&ask(2, "c", set(2)), &mut out).verdict, Verdict::Taken(_)), "a taken write");
+            assert!(matches!(l.judge(&guarded(3), &mut out).verdict, Verdict::Conflict(_)), "a first send's refusal");
+            // Number 3 is a hole: its refusal is not logged.
+            let resend = Ask { copy: 1, before: 2, ..guarded(4) };
+            assert!(l.judge(&resend, &mut out).logged(), "a resend's refusal is logged");
+            let nothing = l.judge(&ask(5, "e", ChangeKind::Remove), &mut out);
+            assert!(matches!(nothing.verdict, Verdict::Nothing(_)), "a remove of nothing");
+            let again = Ask { copy: 1, ..ask(2, "c", set(2)) };
+            assert_eq!(l.judge(&again, &mut out).verdict, Verdict::Repeat, "a repeat waits on its kept answer");
+            let late = Ask { copy: 1, ..ask(1, "a", set(1)) };
+            assert_eq!(l.judge(&late, &mut out).verdict, Verdict::Repeat, "a copy whose answer is no longer kept");
+            assert_eq!(l.judge(&call(9, 6, "g"), &mut out).verdict, Verdict::Call, "a call's take record");
+            let w = Change { key: key("i"), path: Vec::new(), kind: set(4), guard: Guard::None };
+            let h = HandIn { group: 0, call: x, session: 99, changes: vec![(1, w)], outcome: HandOutcome::Goes };
+            assert!(l.hand_in(&h, &mut out)[0].logged(), "call X's hand-in");
+            assert!(out.is_empty(), "nothing has committed: nothing went yet");
+            let _ = l.batch(2).expect("the batch");
+            l.dropped(target, core::slice::from_ref(&e1), &mut out);
+            let refused = (if target.is_some() { MOVED } else { NO_LEADER }, target);
+            let r = |link: u64, copy: u32| (9, link, copy, refused.0, refused.1);
+            let unknown = |session: u64, link: u64| (session, link, 0, UNKNOWN, None);
+            let want =
+                [unknown(8, 1), r(1, 1), r(2, 0), r(2, 1), r(3, 0), r(4, 1), r(5, 0), unknown(9, 6), unknown(99, 1)];
+            assert_eq!(table_of(&out), (want.to_vec(), true), "target {target:?}");
+            // The log end is built again from the log: as a new leader's.
+            let mut fresh = ModelPath::new_copy(0, 0, StreamOption::CONTROL);
+            fresh.gained(1, core::slice::from_ref(&e1));
+            let (mut got, mut new) = (Vec::new(), Vec::new());
+            l.log_end(&mut |i| got.push(i));
+            fresh.log_end(&mut |i| new.push(i));
+            assert_eq!(got, new, "the log end, built again");
+            // The write in entry 1 still waits, and goes once it commits.
+            out.clear();
+            l.committed(1, &mut out);
+            let done: Vec<_> = out.iter().map(|o| (o.answer.session, o.answer.link_ask, o.answer.code)).collect();
+            assert_eq!(done, [(9, 1, DONE)], "only the appended write, done once committed");
+        }
+    }
+
+    #[test]
+    fn under_d1_a_dropped_batch_keeps_its_log_end_changes() {
+        // Planted mistake D1: the answers go as the table says, but the log
+        // end is not built again.
+        let mut l = ModelPath::new_copy(0, 0, StreamOption::CONTROL);
+        l.set_plant(Plant::D1);
+        l.gained(1, &[]);
+        let mut out = Vec::new();
+        let _ = l.judge(&ask(1, "a", ChangeKind::Set(Val::Int(1))), &mut out);
+        let _ = l.batch(1).expect("one record");
+        l.dropped(Some(1), &[], &mut out);
+        assert_eq!(table_of(&out).0, [(9, 1, 0, MOVED, Some(1))]);
+        let mut end = Vec::new();
+        l.log_end(&mut |i| end.push(i));
+        assert!(end.iter().any(|i| matches!(i, EndItem::Row { here: true, .. })), "the dropped write's row stays");
     }
 
     #[test]

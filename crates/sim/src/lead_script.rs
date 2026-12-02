@@ -18,8 +18,8 @@
 //! drives it; the handlers' programs are below.
 
 use crate::exec::{Chaos, Exec};
+use crate::lead::{AnswerOut, Plant, RowRead, StreamOption, Val, Verdict, Version, Writer, GROUPS, MOVED, SERVERS};
 use crate::lead::{Ask, AskBody, Call, CallId, Change, ChangeKind, Config, Guard, HandIn, Key, LeadWorld, Method};
-use crate::lead::{Plant, RowRead, StreamOption, Val, Verdict, Version, Writer, GROUPS, SERVERS};
 use crate::lead_client::Status;
 use crate::lead_path::ModelPath;
 use crate::num::{ix, ix64, len64};
@@ -1126,7 +1126,8 @@ fn field_97(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
 }
 
 /// `transfer-drop` (D1): a leader transfer starts, then a write is proposed,
-/// and Raft drops it.
+/// and Raft drops it. The write is refused `moved`, naming the transfer's
+/// target (`writer-judging.11`), and lands once the transfer ends.
 fn transfer_drop(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
     let mut r = Run::new("transfer-drop", plant, opt)?;
     let l = r.w().leader_of(0).expect("a leader");
@@ -1142,11 +1143,17 @@ fn transfer_drop(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, Stri
     r.ticks(2);
     let dropped = r.w().counters.dropped;
     r.expect(dropped >= 1, "Raft dropped a proposal")?;
+    let s = r.session(0);
+    let mine = |a: &&AnswerOut| a.answer.session == s && a.answer.link_ask == w1;
+    let first = r.w().drop_answers().iter().find(mine).map(|a| (a.answer.code, a.answer.leader));
+    r.expect(first == Some((MOVED, Some(t))), "the dropped write was refused moved, naming the target")?;
     let (code, _) = r.done(0, w1, 80)?;
     r.expect(code == 0, "the write landed once the transfer ended")?;
     Ok(ScenarioReport {
         name: r.name,
-        what: format!("{dropped} proposals dropped during the transfer; the write then landed"),
+        what: format!(
+            "{dropped} proposals dropped during the transfer; the write was refused moved, naming server {t}, then landed"
+        ),
     })
 }
 

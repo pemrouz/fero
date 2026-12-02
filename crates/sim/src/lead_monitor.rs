@@ -24,7 +24,7 @@
 //! compared nothing.
 
 use crate::lead::{AnswerOut, CallId, EndItem, EntryFacts, Judged, Key, TableItem, Verdict, Version};
-use crate::lead::{GAP, RETRY, UNKNOWN};
+use crate::lead::{GAP, MOVED, NO_LEADER, RETRY, UNKNOWN};
 use crate::num::{ix, ix64, len64};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -482,14 +482,51 @@ impl Watch {
         }
     }
 
-    /// `answers`, its own clause, without the plain model: at a loss or a
-    /// dropped proposal, every answer is `unknown` (`writer-judging.3`).
+    /// `answers`, its own clause, without the plain model: at a loss, every
+    /// answer is `unknown` (`writer-judging.3`).
     pub fn all_unknown(&mut self, server: u32, group: u32, event: &str, got: &[AnswerOut]) {
         for a in got {
             assert!(
                 a.answer.code == UNKNOWN,
                 "monitor: answers: server {server} group {group} at {event}: answered code {} where only unknown may go",
                 a.answer.code
+            );
+        }
+    }
+
+    /// `answers`, its own clause, without the plain model: at a dropped
+    /// proposal (`writer-judging.11`), a plain write's answer is refused
+    /// with the transfer's target: `moved` naming that server
+    /// (`raft-leader-transfer.2`), or `no-leader` naming none when Raft
+    /// names no target, with no version, no current, no `skipped` and no
+    /// result. A call's answer, and a handed-in write's, is `unknown`.
+    /// `call` says which answers are a call's.
+    pub fn dropped_answers(
+        &mut self,
+        server: u32,
+        group: u32,
+        target: Option<u32>,
+        got: &[AnswerOut],
+        call: &dyn Fn(&AnswerOut) -> bool,
+    ) {
+        for a in got {
+            let x = &a.answer;
+            let want =
+                if call(a) { (UNKNOWN, None) } else { (if target.is_some() { MOVED } else { NO_LEADER }, target) };
+            let bare = x.version.is_none() && x.current.is_none() && !x.skipped && x.result.is_none();
+            assert!(
+                (x.code, x.leader) == want && bare,
+                "monitor: answers: server {server} group {group} at a dropped proposal: answered code {} naming {:?} (version {:?}, current {:?}, skipped {}), where code {} naming {:?} goes; session {:#x} link ask {} copy {}",
+                x.code,
+                x.leader,
+                x.version,
+                x.current,
+                x.skipped,
+                want.0,
+                want.1,
+                x.session,
+                x.link_ask,
+                x.copy
             );
         }
     }
@@ -818,6 +855,47 @@ mod tests {
         let mut w = Watch::new(2);
         w.all_unknown(0, 1, "a loss", &[answer(UNKNOWN)]);
         w.all_unknown(0, 1, "a loss", &[answer(UNKNOWN), answer(0)]);
+    }
+
+    /// An answer to link ask `link`, naming `leader`.
+    fn naming(code: u8, link: u64, leader: Option<u32>) -> AnswerOut {
+        let mut a = answer(code);
+        a.answer.link_ask = link;
+        a.answer.leader = leader;
+        a
+    }
+
+    /// At a dropped proposal: link ask 2 is a call's, the others plain
+    /// writes'. The table's own answers pass.
+    fn dropped_then(last: AnswerOut) {
+        let mut w = Watch::new(2);
+        let call = |a: &AnswerOut| a.answer.link_ask == 2;
+        let ok = [naming(MOVED, 1, Some(2)), naming(UNKNOWN, 2, None)];
+        w.dropped_answers(1, 0, Some(2), &ok, &call);
+        w.dropped_answers(1, 0, None, &[naming(NO_LEADER, 1, None), naming(UNKNOWN, 2, None)], &call);
+        w.dropped_answers(1, 0, Some(2), &[last], &call);
+    }
+
+    #[test]
+    #[should_panic(expected = "monitor: answers: server 1 group 0 at a dropped proposal: answered code 91 naming None")]
+    fn the_answers_monitor_sees_a_dropped_plain_write_answered_unknown() {
+        dropped_then(naming(UNKNOWN, 1, None));
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "monitor: answers: server 1 group 0 at a dropped proposal: answered code 141 naming Some(0)"
+    )]
+    fn the_answers_monitor_sees_a_dropped_plain_write_moved_to_another_server() {
+        dropped_then(naming(MOVED, 1, Some(0)));
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "monitor: answers: server 1 group 0 at a dropped proposal: answered code 141 naming Some(2)"
+    )]
+    fn the_answers_monitor_sees_a_dropped_call_answered_moved() {
+        dropped_then(naming(MOVED, 2, Some(2)));
     }
 
     #[test]

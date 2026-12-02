@@ -33,6 +33,8 @@ const ABSENT: u8 = 15;
 const CONFLICT: u8 = 50;
 const THREW: u8 = 56;
 const UNKNOWN: u8 = 91;
+const NO_LEADER: u8 = 140;
+const MOVED: u8 = 141;
 const RETRY: u8 = 142;
 const GAP: u8 = 144;
 
@@ -598,6 +600,14 @@ enum Rest {
     Entry(u64),
 }
 
+/// What an owed answer answers: a plain write's ask, or a call (a copy of
+/// it, or a write its handler handed in).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum For {
+    Write,
+    Call,
+}
+
 /// A copy's log end, kept between judgements while what it is built from
 /// stays the same.
 #[derive(Clone, Debug)]
@@ -653,8 +663,8 @@ struct Mine {
     end: Option<End>,
     /// The records this copy accepted in this step.
     items: Vec<Item>,
-    /// The answers it owes, and what each rests on.
-    waits: Vec<(Rest, AnswerOut)>,
+    /// The answers it owes, what each rests on, and what each answers.
+    waits: Vec<(Rest, For, AnswerOut)>,
     /// The last writer time at its log end.
     time: u64,
     /// The calls it took in this term, by (session, link ask).
@@ -983,9 +993,10 @@ impl Plain {
         let rest = if items.is_empty() { Rest::Entry(end.last) } else { Rest::Batch };
         let mut now = Vec::new();
         // An answer goes now if what it rests on has committed.
+        let what = if matches!(ask.body, AskBody::Call(_)) { For::Call } else { For::Write };
         let mut owe = |rest: Rest, o: AnswerOut| match rest {
             Rest::Entry(i) if i <= commit => now.push(o),
-            _ => waits.push((rest, o)),
+            _ => waits.push((rest, what, o)),
         };
         let k = match &ask.body {
             AskBody::Write(c) => &c.key,
@@ -1177,7 +1188,7 @@ impl Plain {
                     let o = to_hand(*link, Said { code, version: None, current, skipped: false });
                     match rest {
                         Rest::Entry(i) if i <= commit => now.push(o),
-                        _ => m.waits.push((rest, o)),
+                        _ => m.waits.push((rest, For::Call, o)),
                     }
                     js.push(Judged { verdict, stamped: None, mark: own });
                     continue;
@@ -1191,7 +1202,7 @@ impl Plain {
                     Said { code: OK, version: Some((0, seq)), current: None, skipped: false },
                 ),
             };
-            m.waits.push((Rest::Batch, to_hand(*link, said)));
+            m.waits.push((Rest::Batch, For::Call, to_hand(*link, said)));
             m.items.push(item_of(c, key, p, seq, (0, seq, seq)));
             fold_items(m);
             m.runs.get_mut(&h.call).expect("known").rests.push(Rest::Batch);
@@ -1284,7 +1295,7 @@ impl Plain {
     /// The batch is in the copy's log at `index`.
     pub fn appended(&mut self, group: u32, server: u32, index: u64) {
         let mine = self.mine.entry((server, group)).or_default();
-        for (r, _) in &mut mine.waits {
+        for (r, _, _) in &mut mine.waits {
             if *r == Rest::Batch {
                 *r = Rest::Entry(index);
             }
@@ -1298,15 +1309,34 @@ impl Plain {
         }
     }
 
-    /// Raft dropped the batch: its answers are `unknown`, and the calls it
-    /// held a record of leave the table, told `unknown`.
-    pub fn dropped(&mut self, group: u32, server: u32) -> Vec<AnswerOut> {
+    /// Raft dropped the batch, while a transfer to `target` ran if Raft
+    /// names one: what rests on the batch is answered now. A plain write is
+    /// refused `moved` naming the target, or `no-leader` naming none when
+    /// there is none; a call, and a write its handler handed in, is
+    /// `unknown`; the calls it held a record of leave the table, told
+    /// `unknown`. What rests on an entry already in the log waits on.
+    pub fn dropped(&mut self, group: u32, server: u32, target: Option<u32>) -> Vec<AnswerOut> {
         let mine = self.mine.entry((server, group)).or_default();
         mine.items.clear();
         mine.end = None;
-        let (gone, kept): (Vec<_>, Vec<_>) = mine.waits.drain(..).partition(|(r, _)| *r == Rest::Batch);
+        let (gone, kept): (Vec<_>, Vec<_>) = mine.waits.drain(..).partition(|(r, _, _)| *r == Rest::Batch);
         mine.waits = kept;
-        let mut out: Vec<AnswerOut> = gone.iter().map(|(_, o)| unknown(o)).collect();
+        let refuse = |o: &AnswerOut| {
+            let mut r = unknown(o);
+            r.answer.code = match target {
+                Some(_) => MOVED,
+                None => NO_LEADER,
+            };
+            r.answer.leader = target;
+            r
+        };
+        let mut out: Vec<AnswerOut> = gone
+            .iter()
+            .map(|(_, what, o)| match what {
+                For::Write => refuse(o),
+                For::Call => unknown(o),
+            })
+            .collect();
         let dead: Vec<(u64, u64)> =
             mine.runs.iter().filter(|(_, r)| r.rests.contains(&Rest::Batch)).map(|(id, _)| *id).collect();
         for id in dead {
@@ -1320,9 +1350,9 @@ impl Plain {
     pub fn committed(&mut self, group: u32, server: u32, c: u64) -> Vec<AnswerOut> {
         let Some(mine) = self.mine.get_mut(&(server, group)) else { return Vec::new() };
         let (due, kept): (Vec<_>, Vec<_>) =
-            mine.waits.drain(..).partition(|(r, _)| matches!(r, Rest::Entry(i) if *i <= c));
+            mine.waits.drain(..).partition(|(r, _, _)| matches!(r, Rest::Entry(i) if *i <= c));
         mine.waits = kept;
-        let mut out: Vec<AnswerOut> = due.into_iter().map(|(_, o)| o).collect();
+        let mut out: Vec<AnswerOut> = due.into_iter().map(|(_, _, o)| o).collect();
         out.extend(Plain::runs_due(mine, c));
         out
     }
@@ -1331,7 +1361,7 @@ impl Plain {
     /// calls it took included.
     pub fn lost(&mut self, group: u32, server: u32) -> Vec<AnswerOut> {
         let Some(mine) = self.mine.remove(&(server, group)) else { return Vec::new() };
-        let mut out: Vec<AnswerOut> = mine.waits.iter().map(|(_, o)| unknown(o)).collect();
+        let mut out: Vec<AnswerOut> = mine.waits.iter().map(|(_, _, o)| unknown(o)).collect();
         out.extend(mine.runs.values().map(|r| unknown(&r.reply)));
         out
     }
@@ -1464,6 +1494,80 @@ mod tests {
         assert_eq!((j.verdict, now[0].answer.code), (Verdict::Gap, GAP));
         let answered = m.committed(0, 0, 1);
         assert_eq!(answered.len(), 3, "the first write, its repeat, and the conflict resting on entry 1");
+    }
+
+    #[test]
+    fn a_dropped_batch_refuses_its_plain_writes_with_the_target_and_its_calls_unknown() {
+        // `writer-judging.11`, in the plain model's own form: what rests on
+        // the dropped batch goes at once. A plain write is refused `moved`
+        // naming the target, or `no-leader` naming none; a call whose take
+        // record or hand-in the batch held, and the handed-in write, are
+        // `unknown`. A write in an entry already appended waits on. "a",
+        // "c", "e" and "g" share slot 0, so writer 9's numbers are one
+        // stream.
+        use crate::lead::{Call, HandIn, HandOutcome, Method};
+        let set = |n: i32| ChangeKind::Set(Val::Int(n));
+        let on = |k: &str| Key { group: 0, partition: k.as_bytes().to_vec(), row: None };
+        let w = |n: u64, before: u64, copy: u32, k: &str, kind: ChangeKind, guard: Guard| {
+            let body = AskBody::Write(Change { key: on(k), path: Vec::new(), kind, guard });
+            Ask { floor: n, body, ..ask(n, before, copy, ChangeKind::Remove, Guard::None) }
+        };
+        let call = |session: u64, n: u64, k: &str| Ask {
+            session,
+            writer: Writer::Session(session),
+            stream: session,
+            link_ask: n,
+            floor: n,
+            body: AskBody::Call(Call { method: Method::Sell, path: Some(on(k)), other: None, pick: 1 }),
+            ..ask(n, n - 1, 0, ChangeKind::Remove, Guard::None)
+        };
+        let stale = Guard::Version(version((0, 99)));
+        for target in [Some(2), None] {
+            let mut m = Plain::new(1);
+            // Entry 1, appended and not committed: a write, and call X's
+            // take record.
+            let (j, _) = m.judge(0, 0, &w(1, 0, 0, "a", set(1), Guard::None), &[], 0);
+            assert_eq!(j.verdict, Verdict::Taken(version((0, 1))));
+            assert_eq!(m.judge(0, 0, &call(8, 1, "k"), &[], 0).0.verdict, Verdict::Call);
+            let tail = [LogEntry { index: 1, term: 1, data: m.batch(0, 0, 1).expect("two records") }];
+            m.appended(0, 0, 1);
+            // The batch Raft drops.
+            let judge = |m: &mut Plain, a: &Ask| m.judge(0, 0, a, &tail, 0);
+            assert!(matches!(judge(&mut m, &w(2, 1, 0, "c", set(2), Guard::None)).0.verdict, Verdict::Taken(_)));
+            let (j, now) = judge(&mut m, &w(3, 2, 0, "a", set(3), stale));
+            assert!(matches!(j.verdict, Verdict::Conflict(_)) && now.is_empty(), "a first send's refusal waits");
+            assert!(judge(&mut m, &w(4, 2, 1, "a", set(3), stale)).0.logged(), "a resend's refusal is logged");
+            let (j, _) = judge(&mut m, &w(5, 4, 0, "e", ChangeKind::Remove, Guard::None));
+            assert!(matches!(j.verdict, Verdict::Nothing(_)), "a remove of nothing");
+            let (j, _) = judge(&mut m, &w(2, 1, 1, "c", set(2), Guard::None));
+            assert_eq!(j.verdict, Verdict::Repeat, "a repeat waits on its kept answer");
+            let (j, _) = judge(&mut m, &w(1, 0, 1, "a", set(1), Guard::None));
+            assert_eq!(j.verdict, Verdict::Repeat, "a copy whose answer is no longer kept");
+            assert_eq!(judge(&mut m, &call(9, 6, "g")).0.verdict, Verdict::Call, "a call's take record");
+            let c = Change { key: on("i"), path: Vec::new(), kind: set(4), guard: Guard::None };
+            let h = HandIn { group: 0, call: (8, 1), session: 99, changes: vec![(1, c)], outcome: HandOutcome::Goes };
+            let (js, now) = m.hand_in(0, 0, true, &h, &tail, 0);
+            assert!(js[0].logged() && now.is_empty(), "call X's hand-in");
+            let _ = m.batch(0, 0, 2).expect("the batch");
+            let out = m.dropped(0, 0, target);
+            let mut got: Vec<_> = out
+                .iter()
+                .map(|o| (o.answer.session, o.answer.link_ask, o.answer.copy, o.answer.code, o.answer.leader))
+                .collect();
+            got.sort_unstable();
+            let code = if target.is_some() { MOVED } else { NO_LEADER };
+            let r = |link: u64, copy: u32| (9, link, copy, code, target);
+            let u = |session: u64, link: u64| (session, link, 0, UNKNOWN, None);
+            assert_eq!(got, [u(8, 1), r(1, 1), r(2, 0), r(2, 1), r(3, 0), r(4, 1), r(5, 0), u(9, 6), u(99, 1)]);
+            let bare = |o: &AnswerOut| {
+                let a = &o.answer;
+                a.version.is_none() && a.current.is_none() && !a.skipped && a.result.is_none()
+            };
+            assert!(out.iter().all(bare), "a refusal carries nothing else");
+            // The write in entry 1 waits on, and goes once it commits.
+            let done: Vec<_> = m.committed(0, 0, 1).iter().map(|o| (o.answer.link_ask, o.answer.code)).collect();
+            assert_eq!(done, [(1, OK)], "target {target:?}");
+        }
     }
 
     #[test]
