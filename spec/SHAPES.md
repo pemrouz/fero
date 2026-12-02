@@ -193,7 +193,7 @@ A record's offset is never stored: it is the batch's base offset plus the record
 
 Three things are not in a record, on purpose *(reasoned)*. The slot: it is the hash of the key's partition, so an outcome with no change (a refusal outcome or a remove of nothing), which changes no row, still carries its key, field 2 of 5.1 alone, and its slot is known *(checked: models/leader-path, whose records do so)*. A bare mark names no row; how its record shows its slot is not drafted yet. The epoch: question 8. The guard (`if`): it is judged at the leader and only the result is logged.
 
-**Record kinds in slice 1**: a data change; an outcome with no change (the refusal of a resent attempt, logged with no data so a late copy gets the same answer, or a remove of nothing, logged so its writer's numbers do not break, `judged-writes.4`); a bare mark. The other kinds are listed in 11.3 and take their fields in their own slices.
+**Record kinds in slice 1**: a data change; an outcome with no change (the refusal of a resent attempt, logged with no data so a late copy gets the same answer; a remove of nothing, logged so its writer's numbers do not break, `judged-writes.4`; or a call taken, logged so its number counts when the kernel takes it, `stream-numbers.5`); a bare mark. The other kinds are listed in 11.3 and take their fields in their own slices.
 
 Rules that depend on it: `slot-sequence`, `stream-numbers`, `client-sessions`, `srchi-marks`, `writer-judging`, `writer-time`, `raft-log`, `fold-all`, `subscribe`, `presence-rows`, `fence-tokens`.
 
@@ -699,7 +699,7 @@ A tag past this base set, 11 and up, is followed by a `varint` length of its bod
 | Code | Kind | First slice | Class (11.11) |
 |---|---|---|---|
 | 0 | a data change | 1 | must understand |
-| 1 | an outcome with no change: a resent attempt's refusal, or a remove of nothing | 1 | may skip |
+| 1 | an outcome with no change: a resent attempt's refusal, a remove of nothing, or a call taken | 1 | may skip |
 | 2 | a bare mark | 1 | may skip |
 | 3 | an expiry: a remove the writer makes when writer time passes a row's end | 4 | must understand |
 | 4 | a system record (section 8), in the home log or in any group's log; its first body byte says which (11.11) | 1 | by its body code |

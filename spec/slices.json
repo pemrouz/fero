@@ -29,9 +29,9 @@
   "name": "one write",
   "adds": "One write through every layer: a resource founded with two groups on three servers, a commit on disk at a majority, a fold on every copy, a live link over both groups, and a deriver that writes exactly once per record. On servers it is V5-42's form: the rows held as bytes in the kernel's row store, the built-in checks judged in Rust as each write arrives, one method run in JavaScript, each write its handler makes going down as an ordinary write judged in Rust with only the guard it carries and its answer sent once those writes commit (the method's whole form, V5-43 item 3), and the main thread woken once a take, telling data only what a listener needs.",
   "rules": {
-   "records": 272,
-   "low": 268,
-   "high": 310
+   "records": 278,
+   "low": 274,
+   "high": 316
   },
   "models": [
    "P1's proof on every change",
@@ -134,9 +134,9 @@
   "name": "read surface",
   "adds": "The lens in full, the four read verbs, positions, credits and pacing, methods on a path and at the root, the shape rule, room writes, field guards, the memory guard, config, the browser client and its WebSocket listener, and synchronous app rules (validation, schema and write rules), whose write goes up with its row and holds it (app-judging.1 to .4). The hold serves these rules only: a method is an awaited handler and holds nothing, so slice 4 adds nothing for methods (V5-43 item 3).",
   "rules": {
-   "records": 151,
-   "low": 150,
-   "high": 203
+   "records": 152,
+   "low": 151,
+   "high": 204
   },
   "models": [
    "E-55 and E-56's claims as checks on real code",

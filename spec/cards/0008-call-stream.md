@@ -1,6 +1,8 @@
 # Question 8. Who keeps a writer's order behind a call: the client or the server?
 
-**Open from 2026-12-01.** Four questions, all the owner's under V5-40 item 1, which gives the owner promises and budgets.
+**Answered 2026-12-02: question 1 C, `kag-c0`, the server refuses; question 2 A; question 3 A; question 4 A** (V5-44 in [DECISIONS](../../docs/DECISIONS.md)). Before the answer the owner asked when a call ends `unknown` and why A was recommended. On weighing the checks again, the builder changed its recommendation on question 1 from A to C: A's saving is small and narrow, while C keeps a write told `ok` from being overwritten by an earlier call after a failure, and keeps every promise word for word. The card below is kept as it was asked, with A recommended.
+
+**Open from 2026-12-01 until 2026-12-02.** Four questions, all the owner's under V5-40 item 1, which gives the owner promises and budgets.
 1. Which form keeps the order behind a call. Every answer restates two lines users read: A-10, read per writer, and API 3.6's line on the slow shape. The recommended one also rewords the frame promise and puts a condition on A-10.
 2. The rule budget. Any answer passes L2's and slice 1's budgets beyond their headroom.
 3. Whether the pick may stand while the model catches fewer planted mistakes than DEV-03's bar. The bar was missed, and no fallback was written for it.
