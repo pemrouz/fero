@@ -6,8 +6,15 @@
 //! copy. A write with no answer is sent again in the background after a
 //! timeout, with the same number. A copy refused `gap` or `busy` is sent
 //! again after one tick, its number before worked out afresh. A call with no
-//! answer after its timeout is told `unknown` and not sent again; its
+//! definite answer by its deadline is told `unknown` and not sent again; its
 //! number becomes a hole (rechain).
+//!
+//! An ask has one deadline, its timeout counted from when it was made
+//! (`error-shape.3`: "no definite answer within its timeout"); a copy sent
+//! again never moves it (decision E15). A call past it is told `unknown`,
+//! and an ask not yet sent fails `timeout`. A write once sent has no
+//! deadline of its own: it is sent again in the background until it has a
+//! definite answer (API 7, "Answers").
 //!
 //! A **writer** is a session's own code, or one handler run whose asks go
 //! through the server's session. Under C1 a session sends no later ask to a
@@ -19,7 +26,8 @@
 //! to a group its own server leads goes to that kernel directly and has no
 //! deadline: no call timeout, no resend timer and no client-wait deadline
 //! (decision E5). Any other ask goes over the network, with a client's
-//! deadlines.
+//! deadlines; for a server session the deadline counts from its first copy
+//! sent over the network, since before that it had none.
 
 use crate::lead::{slot_of, stream_slot, BUSY, DONE, GAP, GROUPS, MOVED, NO_LEADER, RETRY, SERVERS, TIMEOUT, UNKNOWN};
 use crate::lead::{Answer, Ask, AskBody, Call, CallId, CallMix, Change, ChangeKind, ClientRule, Config, Guard, Key};
@@ -41,7 +49,9 @@ pub enum Status {
     /// Made, not sent yet.
     New,
     /// Its latest copy is out. A write with no answer by `deadline` is sent
-    /// again; a call is told `unknown`. `NEVER` for no deadline.
+    /// again (a resend timer, per copy); a call is told `unknown` (the
+    /// call's one deadline, the same for every copy). `NEVER` for no
+    /// deadline.
     Sent { deadline: u32 },
     /// To be sent again at tick `at`.
     Again { at: u32 },
@@ -72,6 +82,10 @@ pub struct AskState {
     pub stale: bool,
     /// The tick it took its last answer.
     pub done_at: u32,
+    /// For a server's own session: the tick its first copy went over the
+    /// network, from which its deadline counts (decision E5). None while it
+    /// has gone only straight to its own kernel, or not at all.
+    pub net: Option<u32>,
 }
 
 impl AskState {
@@ -218,6 +232,7 @@ impl Session {
             inside,
             stale: false,
             done_at: 0,
+            net: None,
         };
         if a.body.is_call() {
             self.made.calls += 1;
@@ -284,6 +299,25 @@ impl Session {
         false
     }
 
+    /// Ask `i`'s timeout: how long its writer waits for a definite answer,
+    /// drawn once per ask, by the seed. The model's call timeout stands for
+    /// it, for writes and calls alike (API 7's `timeout`): a write's own
+    /// dial is the background resend's (API 7, "Answers").
+    fn timeout(&self, i: u32) -> u32 {
+        self.call_min + below(mix(self.salt ^ (u64::from(i) << 20)), self.call_span)
+    }
+
+    /// The tick by which ask `i` must have a definite answer, if it has a
+    /// deadline (decision E15, `error-shape.3`): its timeout counted from
+    /// when it was made, never from a copy. A server's own session (`led`
+    /// set) has none until a copy goes over the network, and then counts
+    /// from that copy (decision E5).
+    fn deadline(&self, i: u32, led: Option<&[bool]>) -> Option<u32> {
+        let a = &self.asks[ix(i)];
+        let from = if led.is_none() { Some(a.made) } else { a.net };
+        from.map(|t| t.saturating_add(self.timeout(i)))
+    }
+
     /// A client's copies due now: first sends, sends after a refusal, and
     /// writes whose answer is late. Each is `(server, ask)`. A call whose
     /// answer is late is told `unknown`.
@@ -300,37 +334,45 @@ impl Session {
             return out;
         }
         for i in self.open.clone() {
-            let a = &self.asks[ix(i)];
-            let go = match a.status {
-                Status::New if self.held(i) => {
-                    // An ask that waits in the client past its timeout fails
-                    // `timeout`: it was never sent and has no number (API 7,
-                    // "Credit"; models/call-stream, world `part`). Its
-                    // timeout is the deadline for a definite answer (API 7's
-                    // `timeout`), which the model's call timeout stands for,
-                    // for writes and calls alike. A write's own dial here is
-                    // the background resend's (API 7, "Answers"), far
-                    // shorter than a call takes: under it most asks behind a
-                    // call would fail before the call is answered.
-                    // A server's own session has no such deadline (decision
-                    // E5): its deadline starts only once it is sent over the
-                    // network.
-                    let (min, span) = (self.call_min, self.call_span);
-                    let lim = min + below(mix(self.salt ^ (u64::from(i) << 20) ^ 0xff), span);
-                    if led.is_none() && now >= a.made.saturating_add(lim) {
-                        self.done(i, TIMEOUT, None, false, false, now);
-                    }
+            let (status, call) = (self.asks[ix(i)].status, self.asks[ix(i)].body.is_call());
+            // Decision E15: the deadline counts from when the ask was made;
+            // no copy moves it.
+            let over = self.deadline(i, led).is_some_and(|d| now >= d);
+            let go = match status {
+                // An ask not yet sent whose deadline has come fails
+                // `timeout`: it never left the client and has no number
+                // (API 7, "Credit"; `error-shape.3`, outcome refused;
+                // models/call-stream, world `part`). Under C1 that is an ask
+                // still waiting behind its writer's call. Its deadline is
+                // the call timeout, for writes and calls alike: a write's
+                // resend dial is far shorter than a call takes, and under it
+                // most asks behind a call would fail before the call is
+                // answered. A server's own session has no deadline while it
+                // waits (decision E5).
+                Status::New if over => {
+                    self.done(i, TIMEOUT, None, false, false, now);
                     false
                 }
-                Status::New => true,
-                Status::Again { at } => at <= now,
-                // A write with no answer is sent again in the background
-                // (API 7, "Answers"); a call is not.
-                Status::Sent { deadline } if deadline <= now && a.body.is_call() => {
+                Status::New => !self.held(i),
+                // A call with no definite answer by its deadline is told
+                // `unknown` and not sent again (`error-shape.3`, outcome
+                // unknown: a copy left the client), whether its copy is out
+                // or it waits to go again after a refusal (`gap`, `busy`,
+                // `no-leader`, `moved`). A copy that went straight to its
+                // own server's kernel is not timed (decision E5): its
+                // `deadline` is `NEVER`.
+                Status::Again { .. } if call && over => {
                     self.done(i, UNKNOWN, None, false, true, now);
                     false
                 }
-                Status::Sent { deadline } => deadline <= now,
+                Status::Again { at } => at <= now,
+                Status::Sent { deadline } if call && deadline <= now => {
+                    self.done(i, UNKNOWN, None, false, true, now);
+                    false
+                }
+                // A write with no answer is sent again in the background
+                // (API 7, "Answers"); a call is not.
+                Status::Sent { deadline } => !call && deadline <= now,
                 Status::Done { .. } => false,
             };
             if go {
@@ -354,21 +396,35 @@ impl Session {
             number = *n;
         }
         let (before, floor) = if root { (0, 0) } else { (self.before(sslot, number), self.floor(sslot, number)) };
-        let a = &mut self.asks[ix(i)];
-        a.number = number;
-        let copy = a.copies;
-        a.copies += 1;
-        let (min, span) =
-            if a.body.is_call() { (self.call_min, self.call_span) } else { (self.timeout_min, self.timeout_span) };
-        let wait = min + below(mix(self.salt ^ (u64::from(i) << 20) ^ u64::from(copy)), span);
-        let group = a.group;
+        let group = self.asks[ix(i)].group;
         // Decision E5: a server session's ask to a partition its own server
         // leads goes to its own kernel directly, whatever leader the session
         // last heard of, and has no deadline: it cannot be lost, and it ends
         // with its server, which ends the session too. Every other copy goes
-        // over the network, and its deadline starts now.
+        // over the network; a server session's deadline starts at its first
+        // such copy.
         let direct = !root && led.is_some_and(|l| l[ix(group)]);
-        a.status = Status::Sent { deadline: if direct { NEVER } else { now.saturating_add(wait) } };
+        if !direct && led.is_some() && self.asks[ix(i)].net.is_none() {
+            self.asks[ix(i)].net = Some(now);
+        }
+        // Decision E15: a call's deadline is its one deadline, counted from
+        // when it was made, the same for every copy. A write's is its
+        // background resend timer, which runs per copy.
+        let call_end = self.deadline(i, led).unwrap_or(NEVER);
+        let a = &mut self.asks[ix(i)];
+        a.number = number;
+        let copy = a.copies;
+        a.copies += 1;
+        let deadline = if direct {
+            NEVER
+        } else if a.body.is_call() {
+            call_end
+        } else {
+            now.saturating_add(
+                self.timeout_min + below(mix(self.salt ^ (u64::from(i) << 20) ^ u64::from(copy)), self.timeout_span),
+            )
+        };
+        a.status = Status::Sent { deadline };
         let to = if direct { self.endpoint } else { self.lead[ix(group)].unwrap_or(self.guess[ix(group)]) };
         let ask = Ask {
             group,
@@ -949,6 +1005,65 @@ mod tests {
         assert_eq!(s.finals.len(), 1);
     }
 
+    /// Answers every copy due at each tick from 0 with `code`, as a leader
+    /// would at once, until ask 0 has its last answer or tick `until`.
+    fn refuse_each_copy(s: &mut Session, code: u8, until: u32) -> u32 {
+        let mut t = 0;
+        while matches!(s.asks[0].status, Status::New | Status::Sent { .. } | Status::Again { .. }) && t < until {
+            for (_, a) in s.due(t) {
+                let ans = answer(s, a.link_ask, a.copy, code);
+                s.on_answer(&ans, t);
+            }
+            t += 1;
+        }
+        t
+    }
+
+    #[test]
+    fn a_calls_deadline_counts_from_when_it_was_made_not_from_each_copy() {
+        // Decision E15 (`error-shape.3`: "no definite answer within its
+        // timeout"): a copy refused `busy` or `gap` is sent again, and the
+        // call still ends at the one deadline it had when it was made. With
+        // a deadline started again at each copy, a call refused at once each
+        // time never ends.
+        let cfg = Config::BASE;
+        let last = cfg.call_timeout_min + cfg.call_timeout_span;
+        for code in [BUSY, GAP] {
+            let mut s = Session::new(9, 4, &cfg, 1);
+            s.make(call(0, "c"), 0);
+            refuse_each_copy(&mut s, code, 10 * last);
+            let a = &s.asks[0];
+            assert!(matches!(a.status, Status::Done { code: UNKNOWN, .. }), "refused {code} each time: {a:?}");
+            assert!(a.copies > 10, "it was sent again: {} copies", a.copies);
+            assert!(a.done_at >= cfg.call_timeout_min && a.done_at < last, "ended at tick {}", a.done_at);
+            assert!(s.is_hole(0, 1), "its number is a hole");
+        }
+    }
+
+    #[test]
+    fn under_c1_a_held_calls_deadline_still_counts_from_when_it_was_made() {
+        // Decision E15: under C1 a call that waited behind its writer's
+        // earlier call keeps the deadline it had when it was made; its first
+        // copy does not start a new one.
+        let cfg = Config::BASE;
+        let mut s = Session::new(9, 4, &cfg, 1);
+        s.rules(ClientRule::C1, Plant::None);
+        s.make(call(0, "a"), 0);
+        s.make(call(0, "a"), 0);
+        assert_eq!(s.due(0).len(), 1, "the second call waits");
+        s.on_answer(&answer(&s, 0, 0, DONE), 30);
+        let out = s.due(30);
+        assert_eq!(out.iter().map(|(_, a)| a.link_ask).collect::<Vec<_>>(), [1], "then it goes");
+        let mut t = 31;
+        while matches!(s.asks[1].status, Status::Sent { .. }) && t < 300 {
+            assert!(s.due(t).is_empty(), "a call is never sent again on its own");
+            t += 1;
+        }
+        let a = &s.asks[1];
+        assert!(matches!(a.status, Status::Done { code: UNKNOWN, .. }), "{a:?}");
+        assert!(a.done_at < cfg.call_timeout_min + cfg.call_timeout_span, "ended at tick {}", a.done_at);
+    }
+
     #[test]
     fn under_c1_an_ask_waits_behind_its_writers_call_to_its_partition_only() {
         let mut s = Session::new(9, 4, &Config::BASE, 1);
@@ -980,17 +1095,29 @@ mod tests {
         let mut s = Session::new(9, 4, &cfg, 1);
         s.rules(ClientRule::C1, Plant::None);
         s.make(call(0, "a"), 0);
-        s.make(write(0, "a"), 0);
-        assert_eq!(s.due(0).len(), 1, "the call goes; the write waits");
+        assert_eq!(s.due(0).len(), 1, "the call goes");
+        // The write is made after a write's resend dial, so its own
+        // deadline, counted from then, comes after the call's (decision
+        // E15).
+        let dial = cfg.timeout_min + cfg.timeout_span;
+        s.make(write(0, "a"), dial);
+        assert!(s.due(dial).is_empty(), "the write waits");
         // Past a write's resend dial the write still waits: it fails
         // `timeout` only at the deadline a call has.
-        let t = cfg.timeout_min + cfg.timeout_span;
+        let t = 2 * dial;
         assert!(s.due(t).is_empty());
         assert!(matches!(s.asks[1].status, Status::New), "still waiting at tick {t}");
         // The call is told `unknown` at its timeout, which ends the wait.
-        let late = cfg.call_timeout_min + cfg.call_timeout_span;
-        let out = s.due(late);
+        let mut t = t + 1;
+        let out = loop {
+            let out = s.due(t);
+            if !out.is_empty() || t > 1000 {
+                break out;
+            }
+            t += 1;
+        };
         assert!(matches!(s.asks[0].status, Status::Done { code: UNKNOWN, .. }));
+        assert_eq!(s.asks[0].done_at, t, "at the tick the call ends");
         assert_eq!(out.iter().map(|(_, a)| a.link_ask).collect::<Vec<_>>(), [1], "then the write goes");
     }
 

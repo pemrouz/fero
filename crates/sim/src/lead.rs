@@ -991,8 +991,8 @@ pub struct Config {
     /// Of those, the ones that carry a stale guard on purpose. The page's
     /// "one write in 50" is 40 a 1,000 of the half that carry a guard.
     pub stale_per_1000: u32,
-    /// A client's timeout: `timeout_min` to `timeout_min + timeout_span - 1`
-    /// ticks.
+    /// A write's resend timer, drawn for each copy: `timeout_min` to
+    /// `timeout_min + timeout_span - 1` ticks.
     pub timeout_min: u32,
     pub timeout_span: u32,
     /// How long a relay waits for its forward's answer before it answers
@@ -1027,7 +1027,7 @@ pub struct Config {
     pub reads_per_take: u32,
     /// The free list, in the model only (`row-store.7` is slice 3).
     pub free_list: bool,
-    /// A call with no answer after this many ticks is told `unknown`.
+    /// An ask's one timeout, counted from when it was made (decision E15).
     pub call_timeout_min: u32,
     pub call_timeout_span: u32,
     /// Of server code's bursts, those that also make two calls to one
@@ -2760,9 +2760,12 @@ impl<P: Path + Plantable> LeadWorld<P> {
                     self.counters.relayed += 1;
                     // Decision E9: a relay waits `relay_ticks` for a write's
                     // answer, and for a call's the configuration's call
-                    // timeout (60 to 80 ticks; 6 to 10 in `links`), drawn as
-                    // a client draws its own, by the seed and the copy, with
-                    // no draw from the world's stream. Read as the longest
+                    // timeout (60 to 80 ticks; 6 to 10 in `links`), drawn
+                    // from the same range as a client's, by the seed and the
+                    // copy, with no draw from the world's stream. The relay
+                    // knows only the copy it holds, so it counts from that
+                    // copy; the client counts a call's deadline from when it
+                    // was made (decision E15). Read as the longest
                     // (80), the relay's answer never reached a caller still
                     // waiting, so its clause did nothing for calls and s17
                     // could not be seen.
@@ -4230,6 +4233,41 @@ mod tests {
         let st = e.world().clients[0].session.asks[ix(link)].status;
         assert!(matches!(st, Status::Done { code: DONE, .. }), "the relayed call ends ok: {st:?}, {c:?}");
         assert_eq!((c.relayed, c.relay_unknown, c.relayed_calls_ok), (1, 0, 1), "{c:?}");
+    }
+
+    #[test]
+    fn under_kag_c0_a_call_refused_busy_ends_at_the_deadline_it_had_when_made() {
+        // Decision E15 (`error-shape.3`): a call with no definite answer
+        // within its timeout ends, counted from when it was made. Under
+        // K-a-gap a client's second call to a partition is refused `busy`
+        // while its first call there runs; the hand-ins are held, so that
+        // run never ends. With a deadline started again at each copy, the
+        // second call is sent again for ever.
+        let cfg = Config { burst_per_1000: 0, ..Config::BASE };
+        let opt = StreamOption::parse("kag-c0").expect("a candidate");
+        let mut e = Exec::new(LeadWorld::<ModelPath>::new(cfg, opt));
+        e.begin(1, Chaos::CALM);
+        for _ in 0..60 {
+            e.tick();
+        }
+        let l = e.world().leader_of(0).expect("a leader");
+        e.world_mut().hold_hands(l, true);
+        let made = e.now();
+        let s = &mut e.world_mut().clients[0].session;
+        s.aim(0, l);
+        let first = s.make(sell_on(0, "a"), made);
+        let second = s.make(sell_on(0, "a"), made);
+        let last = cfg.call_timeout_min + cfg.call_timeout_span;
+        for _ in 0..2 * last {
+            e.tick();
+        }
+        let s = &e.world().clients[0].session;
+        for link in [first, second] {
+            let a = &s.asks[ix(link)];
+            assert!(matches!(a.status, Status::Done { code: UNKNOWN, .. }), "call {link}: {a:?}");
+            assert!(a.done_at < made + last, "call {link} ended at tick {}, made at {made}", a.done_at);
+        }
+        assert!(s.asks[ix(second)].copies > 10, "refused busy and sent again: {:?}", s.asks[ix(second)]);
     }
 
     #[test]
