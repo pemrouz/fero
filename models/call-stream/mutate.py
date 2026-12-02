@@ -18,6 +18,8 @@ results/base.json.
 Properties a row may name:
   Once InOrder SlotSeq OneRun OkTrue NoFalseSkip NoStuck   the safety runs
       (OneRun reads OneRunPerNumber in the worlds with Retry, as the page says)
+  DoorTrue NoFalseSkipOwn OkOwnNumber NoLostOk DoorRests   the five the owed
+      run adds, in the safety runs of kag-c0b and kag-c0r only
   OneRunPerNumber   the worlds with Retry
   CanFinish         the live runs (TLC writes the graph, agef.py walks it)
   NestDone          NoStuck on the nested worlds, and the live runs
@@ -26,7 +28,8 @@ Properties a row may name:
   safety            any of the safety properties, CanFinish included
 
 The places a row runs on (mutants.txt, column "where"):
-  worlds   the worlds (the page's twelve and revive), with rechain (the pick's way after unknown)
+  worlds   the worlds (the page's twelve and revive), with rechain (the pick's way after unknown);
+           for kag-c0b and kag-c0r also the owed run's eight new worlds
   resend   the resend runs rs-crash, rs-loss, rs-other
   live     the live runs live, nest-live, chain-live, retry-live
   or a list of run names.
@@ -43,6 +46,14 @@ ways: on the pick's way only, and on any run.
 NOT_APPLY below names the (plant, candidate) pairs a named plant does not
 apply to, by a reading taken after the run, with the reason.  They are not
 run, and are reported "n/a".
+
+The owed run (V5-44 item 3; README, "The owed run") runs kag-c0 again in
+two frames, under two names: kag-c0b, as built (the judged frame), and
+kag-c0r, as run (the record frame).  BASE maps each to kag-c0, so a row
+that names kag-c0 applies to both.  As built, only the judged runs are run
+(JUDGED_ONLY: no resend run), the pairs of NOT_APPLY's owed part do not
+apply, and the rows of WIDEN are read with OkTrue added.  mutants.md keeps
+the record's parts as they were and gives the owed run parts of its own.
 
 Environment: TLA_JAR (the tla2tools jar), WORK (a scratch folder, default
 ./target/work), HEAVY (an optional wrapper command), LIMIT (seconds one run
@@ -84,15 +95,28 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, HERE)
 import agef
 
-CANDS = ["ka-c0", "ka-c1", "kag-c0", "kah-c0", "kbg-c0", "kbh-c0", "kbg-c1", "kbh-c1"]
+CANDS = ["ka-c0", "ka-c1", "kag-c0", "kah-c0", "kbg-c0", "kbh-c0", "kbg-c1", "kbh-c1",
+         "kag-c0b", "kag-c0r"]
+# The owed run (README, "The owed run"): kag-c0 again, under two names, one
+# per frame (configs.py writes the frame into their cfgs).  Each is kag-c0.
+OWED = {"kag-c0b", "kag-c0r"}
+BASE = {"kag-c0b": "kag-c0", "kag-c0r": "kag-c0"}
+# As built only the judged runs count, so the resend runs are not run
+# (README, "The owed run", section 1).
+JUDGED_ONLY = {"kag-c0b"}
 # The worlds, small first (stage 1's counts), then the other runs.
 WORLDS = ["core", "nest", "pipe", "other", "chain", "crash", "loss", "part", "revive", "dup",
           "nest-pipe", "retry", "nest-cross"]
 NESTED = ["nest", "nest-pipe", "nest-cross", "chain"]
+# The owed run's eight new worlds (configs.py), small first; for the owed names only.
+NEW_WORLDS = ["wnest", "wnx", "wnest-crash", "loss-dup", "revive-dup", "loss-c2", "retry-c2",
+              "wnx-crash"]
 RESEND = ["rs-crash", "rs-loss", "rs-other"]
 LIVE = ["live", "nest-live", "chain-live", "retry-live"]
 SAFETY = ["Once", "InOrder", "SlotSeq", "OneRun", "OneRunPerNumber", "OkTrue",
-          "NoFalseSkip", "NoStuck"]
+          "NoFalseSkip", "NoStuck",
+          # the five the owed run adds; only the owed names' cfgs hold them
+          "DoorTrue", "NoFalseSkipOwn", "OkOwnNumber", "NoLostOk", "DoorRests"]
 MODULES = ["CallStream.tla", "CallStreamLive.tla", "CallStreamReach.tla"]
 lock = threading.Lock()
 
@@ -103,13 +127,50 @@ S08_NA = ("switching the client wait off gives this candidate's C0 twin, state f
           "defining rule, not a mistake")
 NOT_APPLY = {("s08", "kbg-c1"): S08_NA + " (kbg-c0)",
              ("s08", "kbh-c1"): S08_NA + " (kbh-c0)"}
+# The owed run, as built, by the reading fixed before it (README, "The owed
+# run", section 1): a mistake applies to a frame when its line is part of
+# that frame's text, and a line that carries a rule the frame switches off
+# is not.
+BUILT_OFF = "the frame as built already switches this rule off"
+TABLE_LINE = ("its line is a table line (new:call.table), which the frame as built switches "
+              "off: not part of kag-c0 as slice 1 builds it (README, The owed run, section 1)")
+NOT_APPLY.update({(i, "kag-c0b"): BUILT_OFF for i in ("s06", "s18", "s17s06", "s17s18")})
+NOT_APPLY.update({(i, "kag-c0b"): TABLE_LINE for i in ("m34", "m64")})
+
+# Widened rows (README, "The owed run", section 1).  The rows of s05 and s10
+# were written for the model as run.  As built, each plant is seen only by
+# OkTrue (s05 on retry, s10 on dup), so as built only, their rows are read
+# with OkTrue added, and the report marks them widened.
+WIDEN = {("s05", "kag-c0b"): ["OkTrue"], ("s10", "kag-c0b"): ["OkTrue"]}
 
 # Stage 4 ran twice, so mutants.md has a part, with its own rate, for each:
 # on the pick and the runner-up, and later on kag-c0, the form the owner took
 # after the run (V5-44).  A candidate named in neither gets a part of its own.
 STAGE4_PARTS = [(["ka-c1", "kbg-c0"], "On the pick and the runner-up."),
                 (["kag-c0"], "On `kag-c0`, the form the owner took after the run (V5-44), "
-                             "run on its own after the pick and the runner-up.")]
+                             "run on its own after the pick and the runner-up."),
+                # The owed run (README, "The owed run"), on the changed model.
+                (["kag-c0b"], "The owed run, as built (judged): `kag-c0` with the rules slice 1 "
+                              "writes, the table of running calls off and a call's `skipped` read "
+                              "as `ok` (README, \"The owed run\", section 1). The judged runs: the "
+                              "13 worlds and the 8 new worlds with rechain (the pick's way after "
+                              "`unknown`), each with every safety property and the five; their "
+                              "`O1Def` runs; and the 4 live runs. The resend runs are not run. "
+                              "A pair is caught when a property of its row fails on a judged run "
+                              "where it holds unplanted (E13). The pairs that do not apply in this "
+                              "frame are listed below, with why. Equivalent pairs count in."),
+                (["kag-c0r"], "The owed run, as run (the record frame), not judged: the same model "
+                              "with the table of running calls and the reading of `skipped` on, "
+                              "as stage 4 of the record ran it (README, \"The owed run\", section "
+                              "1). Each mistake runs first on the pick's way (the 21 worlds with "
+                              "rechain, their `O1Def` runs and the 4 live runs); one not caught "
+                              "there runs on the 3 resend runs too. So the rate is given both "
+                              "ways. Equivalent pairs count in.")]
+# The pass lines, fixed before the owed run (README, "The owed run",
+# section 1): name -> (pairs, the catches a pass needs).
+PASS_LINE = {"kag-c0b": (50, 43), "kag-c0r": (52, 45)}
+# A catch by a direct check is marked, and the figure without it is given.
+DIRECT = ["DoorRests"]
 
 # ---------------------------------------------------------------- mutants.txt
 
@@ -131,7 +192,7 @@ def rows_of(want=()):
 
 def applies_to(row, cand):
     a = row["applies"].split()
-    return a == ["all"] or cand in a
+    return a == ["all"] or cand in a or BASE.get(cand) in a
 
 def tags(line):
     m = re.search(r"@(?:rule|keeps) (.*)$", line)
@@ -341,11 +402,13 @@ def holds(cand, place, base, runs, log):
 
 # ---------------------------------------------------------------- plan of one row
 
-def places(where):
+def places(where, cand=None):
     out = []
     for w in where.split():
-        out += {"worlds": WORLDS, "resend": RESEND, "live": LIVE,
-                "nested": NESTED}.get(w, [w])
+        if w == "worlds":
+            out += WORLDS + (NEW_WORLDS if cand in OWED else [])
+        else:
+            out += {"resend": RESEND, "live": LIVE, "nested": NESTED}.get(w, [w])
     return out
 
 def want_props(by, place):
@@ -367,14 +430,16 @@ def want_props(by, place):
 def plan(row, cand, base, runs, log, where=None):
     """The runs for one row and candidate: (place, properties that hold)."""
     out = []
-    for place in places(where if where is not None else row["where"]):
+    for place in places(where if where is not None else row["where"], cand):
+        if place in RESEND and cand in JUDGED_ONLY:
+            continue            # as built, only the judged runs are run
         props = want_props(row["by"], place)
         if not props:
             continue
         if props == ["O1Def"] or "O1Def" in props:
             # the order runs are their own runs (TLC stops at the first property)
             o = "o1def-" + place
-            if place in WORLDS and holds(cand, o, base, runs, log):
+            if place in WORLDS + NEW_WORLDS and holds(cand, o, base, runs, log):
                 out.append((o, ["O1Def"]))
             props = [p for p in props if p != "O1Def"]
             if not props:
@@ -392,6 +457,10 @@ def run_row(row, cand, base, runs, log, budget=None):
     res = dict(id=row["id"], kind=row["kind"], cand=cand, rule=row["rule"], what=row["what"],
                by_row=" ".join(row["by"]), caught=False, by=None, also=None, runs=[],
                unplanted=[])
+    widen = WIDEN.get((row["id"], cand))
+    if widen:
+        row = dict(row, by=row["by"] + [p for p in widen if p not in row["by"]])
+        res["widened"] = widen
     parts = row["where"].split("|")
     way, info = parts[0], (parts[1] if len(parts) > 1 else "")
     todo = plan(row, cand, base, runs, log, way)
@@ -443,6 +512,8 @@ def line_of(res):
         msg = "not caught" + (f" ({res['by']})" if res["by"] else "")
         if res.get("also"):
             msg += f"; for the record, outside the pick's way: {res['also']}"
+    if res.get("widened"):
+        msg += "; its row widened as built: " + " ".join(res["widened"])
     if res.get("stopped"):
         msg += "; stopped: " + ", ".join(res["stopped"])
     bad = (res["kind"] == "plant" and not res["caught"]) or res.get("stopped")
@@ -494,89 +565,146 @@ def save(rows):
     json.dump(allrows, open(path, "w"), indent=1)
     report(allrows)
 
+# The groups of mutants.md.
+STAGE3_GROUPS = [("plant", "Named stream plants (stage 3)",
+                  "Each must be caught for every surviving candidate it applies to. "
+                  "One not caught means the model is too weak (the reading)."),
+                 ("need", "Need probes (stage 3)",
+                  "A catch on the pick's way after `unknown` (rechain: the thirteen worlds and the "
+                  "live runs) shows the rule needed, so it counts; no catch there shows it is not "
+                  "needed, so it is not written. Runs outside that way are for the record only.")]
+# The same groups in the owed run (README, "The owed run", section 1).
+OWED_STAGE3 = {
+    "plant": ("As built (`kag-c0b`), each named plant that applies must be caught by its row on "
+              "a judged run; the rows of s05 and s10 are read with `OkTrue` added, as built only "
+              "(marked widened). As run (`kag-c0r`), the record's rules hold, unwidened. One not "
+              "caught means the model is too weak (the reading)."),
+    "need": ("As built, s17 must be caught, and s06, s18, s17s06 and s17s18 do not apply: the "
+             "frame already switches their rules off. As run, as in the record: a catch on the "
+             "pick's way after `unknown` (the 21 worlds with rechain and the live runs) counts; "
+             "runs outside that way are for the record only."),
+}
+LINE_TITLE = "One-line mistakes (stage 4)"
+LINE_TEXT = ("85 % must be caught (DEV-03), each miss "
+             "explained. A catch counts on any run of the model, the resend runs "
+             "included. Each mistake is run first on the pick's way after `unknown` "
+             "(rechain: the thirteen worlds and the live runs); one not caught there is "
+             "run on the resend runs too. So the rate is given both ways.")
+
 def report(rows):
-    def secs(r):
-        return sum(x["secs"] for x in r["runs"])
+    """Write mutants.md: the record's parts first, made only from the
+    record's candidates, so they stay as they were; then the owed run's."""
+    rec = [r for r in rows if r["cand"] not in OWED]
+    owed = [r for r in rows if r["cand"] in OWED]
     with open(os.path.join(RESULTS, "mutants.md"), "w") as f:
         f.write("# Planted mistakes\n\nMade by `mutate.py` from `mutants.txt`. A mistake is caught "
                 "by a property of its row, on a run where that property holds on the unplanted "
                 "model for that candidate (README, \"Planted mistakes\"). \"Holds unplanted\" is "
                 "read from `runs.txt`, or found again and kept in `base.json`. Each cell names the "
                 "first catch; runs stop there.\n")
-        groups = [("plant", "Named stream plants (stage 3)",
-                   "Each must be caught for every surviving candidate it applies to. "
-                   "One not caught means the model is too weak (the reading)."),
-                  ("need", "Need probes (stage 3)",
-                   "A catch on the pick's way after `unknown` (rechain: the thirteen worlds and the "
-                   "live runs) shows the rule needed, so it counts; no catch there shows it is not "
-                   "needed, so it is not written. Runs outside that way are for the record only."),
-                  ("line", "One-line mistakes (stage 4)",
-                   "85 % must be caught (DEV-03), each miss "
-                   "explained. A catch counts on any run of the model, the resend runs "
-                   "included. Each mistake is run first on the pick's way after `unknown` "
-                   "(rechain: the thirteen worlds and the live runs); one not caught there is "
-                   "run on the resend runs too. So the rate is given both ways.")]
-        # One line per mistake, one column per candidate: where it was first caught.
-        cands = [c for c in CANDS if any(r["cand"] == c for r in rows)]
-        ids = sorted({r["id"] for r in rows if r["kind"] in ("plant", "need")})
-        if ids:
+        stage3_part(f, rec)
+        stage4_part(f, rec)
+        base = load_base()
+        rb = {k: v for k, v in base.items() if k.split()[0] not in OWED}
+        if rb:
+            f.write("\n## Found again on the unplanted model\n\nWhere a run of stage 2 stopped at "
+                    "its first failing property, the others were run again without it.\n\n"
+                    "| candidate and run | holds unplanted | how |\n|---|---|---|\n")
+            for k in sorted(rb):
+                if rb[k]["how"] != "runs.txt":
+                    f.write(f"| {k} | {' '.join(rb[k]['holds']) or 'none'} | {rb[k]['how']} |\n")
+        if not owed:
+            return
+        stage3_part(f, owed, owed=True)
+        stage4_part(f, owed)
+        ob = [k for k in sorted(base) if k.split()[0] in OWED and base[k]["how"] != "runs.txt"]
+        if ob:
+            f.write("\n## Found again on the unplanted model: the owed run\n\nWhere a run of stage "
+                    "2 stopped at its first failing property, the others were run again without "
+                    "it.\n\n| candidate and run | holds unplanted | how |\n|---|---|---|\n")
+            for k in ob:
+                f.write(f"| {k} | {' '.join(base[k]['holds']) or 'none'} | {base[k]['how']} |\n")
+
+def stage3_part(f, rows, owed=False):
+    """The stage 3 parts of mutants.md: the record's, or (owed) the owed run's."""
+    def secs(r):
+        return sum(x["secs"] for x in r["runs"])
+    s3 = [r for r in rows if r["kind"] in ("plant", "need")]
+    # One line per mistake, one column per candidate: where it was first caught.
+    cands = [c for c in CANDS if any(r["cand"] == c for r in (s3 if owed else rows))]
+    on = f" on {', '.join(cands)}" if owed else ""
+    ids = sorted({r["id"] for r in s3})
+    if ids:
+        if owed:
+            f.write(f"\n## Stage 3 at a glance{on}\n\nThe owed run (README, \"The owed run\"), on "
+                    "the changed model: `kag-c0b` is `kag-c0` as built, `kag-c0r` as run. The "
+                    "first catch of each named plant and need probe per frame: the property and "
+                    "the run. \"-\" means it does not apply; \"n/a\" that it does not apply in "
+                    "that frame, by the reading fixed before the run (below). A catch on a resend "
+                    "run is outside the pick's way after `unknown`; as built no resend run is "
+                    "run.\n\n")
+        else:
             f.write("\n## Stage 3 at a glance\n\nThe first catch of each named plant and need probe "
                     "per candidate: the property and the run. \"-\" means it does not "
                     "apply; \"n/a\" that it does not apply by a reading taken after the run "
                     "(below). A catch on a resend run is outside the pick's way after `unknown`.\n\n")
-            f.write("| id | kind | " + " | ".join(cands) + " |\n|---|---|" + "---|" * len(cands) + "\n")
-            by = {(r["id"], r["cand"]): r for r in rows}
-            for i in ids:
-                kind = next(r["kind"] for r in rows if r["id"] == i)
-                cells = []
-                for c in cands:
-                    r = by.get((i, c))
-                    if r is None:
-                        cells.append("-")
-                    elif r.get("na"):
-                        cells.append("n/a")
-                    elif r["caught"]:
-                        cells.append(r["by"].split(" (")[0].replace(" on ", ", "))
-                    else:
-                        cells.append("**not caught**" if kind == "plant" else "not caught")
-                f.write(f"| {i} | {kind} | " + " | ".join(cells) + " |\n")
-        for kind, title, text in groups:
-            part = [r for r in rows if r["kind"] == kind]
-            if not part:
-                continue
-            na = [r for r in part if r.get("na")]
-            part = [r for r in part if not r.get("na")]
-            n = sum(r["caught"] for r in part)
-            if kind == "line":
-                for k, (cs, who) in enumerate(stage4_parts(part)):
-                    line_part(f, title if k == 0 else f"{title} on {', '.join(cs)}",
-                              who + " " + text, [r for r in part if r["cand"] in cs],
-                              "" if k == 0 else f": {', '.join(cs)}")
-                continue
-            f.write(f"\n## {title}: {n} of {len(part)} caught"
-                    + (f" ({len(na)} more n/a)" if na else "") + f"\n\n{text}\n\n")
-            f.write("| id | candidate | rule | the mistake | its row | caught by | runs |\n"
-                    "|---|---|---|---|---|---|---|\n")
-            for r in part:
-                by = r["by"] if r["caught"] else ("**not caught**" + (f": {r['by']}" if r["by"] else ""))
-                if r.get("also"):
-                    by += f"; for the record, outside the pick's way: {r['also']}"
-                if r.get("stopped"):
-                    by += "; stopped: " + ", ".join(r["stopped"])
-                f.write(f"| {r['id']} | {r['cand']} | `{r['rule']}` | {r['what']} | {r['by_row']} | "
-                        f"{by} | {len(r['runs'])}, {secs(r)} s |\n")
-            if na:
-                f.write("\nNot applied, by a reading taken after the run:\n\n")
-                for r in na:
-                    f.write(f"- {r['id']} on {r['cand']}: {r['na']}.\n")
-        base = load_base()
-        if base:
-            f.write("\n## Found again on the unplanted model\n\nWhere a run of stage 2 stopped at "
-                    "its first failing property, the others were run again without it.\n\n"
-                    "| candidate and run | holds unplanted | how |\n|---|---|---|\n")
-            for k in sorted(base):
-                if base[k]["how"] != "runs.txt":
-                    f.write(f"| {k} | {' '.join(base[k]['holds']) or 'none'} | {base[k]['how']} |\n")
+        f.write("| id | kind | " + " | ".join(cands) + " |\n|---|---|" + "---|" * len(cands) + "\n")
+        by = {(r["id"], r["cand"]): r for r in s3}
+        for i in ids:
+            kind = next(r["kind"] for r in s3 if r["id"] == i)
+            cells = []
+            for c in cands:
+                r = by.get((i, c))
+                if r is None:
+                    cells.append("-")
+                elif r.get("na"):
+                    cells.append("n/a")
+                elif r["caught"]:
+                    cells.append(r["by"].split(" (")[0].replace(" on ", ", ")
+                                 + (" (widened row)" if r.get("widened") else ""))
+                else:
+                    cells.append("**not caught**" if kind == "plant" else "not caught")
+            f.write(f"| {i} | {kind} | " + " | ".join(cells) + " |\n")
+    for kind, title, text in STAGE3_GROUPS:
+        part = [r for r in s3 if r["kind"] == kind]
+        if not part:
+            continue
+        na = [r for r in part if r.get("na")]
+        part = [r for r in part if not r.get("na")]
+        n = sum(r["caught"] for r in part)
+        f.write(f"\n## {title}{on}: {n} of {len(part)} caught"
+                + (f" ({len(na)} more n/a)" if na else "")
+                + f"\n\n{OWED_STAGE3[kind] if owed else text}\n\n")
+        f.write("| id | candidate | rule | the mistake | its row | caught by | runs |\n"
+                "|---|---|---|---|---|---|---|\n")
+        for r in part:
+            by = r["by"] if r["caught"] else ("**not caught**" + (f": {r['by']}" if r["by"] else ""))
+            if r.get("also"):
+                by += f"; for the record, outside the pick's way: {r['also']}"
+            if r.get("stopped"):
+                by += "; stopped: " + ", ".join(r["stopped"])
+            row = r["by_row"] + (f" (widened as built: {' '.join(r['widened'])})"
+                                 if r.get("widened") else "")
+            f.write(f"| {r['id']} | {r['cand']} | `{r['rule']}` | {r['what']} | {row} | "
+                    f"{by} | {len(r['runs'])}, {secs(r)} s |\n")
+        if na:
+            f.write("\nNot applied, by the reading fixed before the run (README, \"The owed run\", "
+                    "section 1):\n\n" if owed else
+                    "\nNot applied, by a reading taken after the run:\n\n")
+            for r in na:
+                f.write(f"- {r['id']} on {r['cand']}: {r['na']}.\n")
+
+def stage4_part(f, rows):
+    """The stage 4 parts of mutants.md, one per group of stage4_parts."""
+    part = [r for r in rows if r["kind"] == "line"]
+    na = [r for r in part if r.get("na")]
+    part = [r for r in part if not r.get("na")]
+    for k, (cs, who) in enumerate(stage4_parts(part)):
+        owed = any(c in OWED for c in cs)
+        first = k == 0 and not owed
+        line_part(f, LINE_TITLE if first else f"{LINE_TITLE} on {', '.join(cs)}",
+                  who if owed else who + " " + LINE_TEXT, [r for r in part if r["cand"] in cs],
+                  "" if first else f": {', '.join(cs)}", [r for r in na if r["cand"] in cs])
 
 def rates(part):
     """(caught on the pick's way, caught on any run, pairs not run, pairs run)"""
@@ -612,13 +740,27 @@ def stage4_parts(part):
     out += [([c], f"On `{c}`.") for c in have if c not in named]
     return out
 
-def line_part(f, title, text, part, tag=""):
+def direct(text):
+    """A catch (the "by" or "also" text) made by a direct check."""
+    return bool(text) and text.split(" on ")[0] in DIRECT
+
+def need_of(pairs):
+    """85 % of the pairs, rounded up."""
+    return (85 * pairs + 99) // 100
+
+def line_part(f, title, text, part, tag="", na=()):
     """The stage 4 part of mutants.md for one group of candidates.  tag is
-    added to its sub-headings (empty for the first group)."""
+    added to its sub-headings (empty for the first group).  na: the pairs of
+    these candidates that do not apply (the owed run)."""
     way, anyrun, notrun, ran = rates(part)
-    f.write(f"\n## {title}: {way} of {ran} caught on the pick's way, {anyrun} of {ran} on any run"
-            f"\n\n{text}\n\n")
     cands = [c for c in CANDS if any(r["cand"] == c for r in part)]
+    owed = any(c in OWED for c in cands)
+    built = all(c in JUDGED_ONLY for c in cands)
+    # The owed run counts a pair not run in the time as not caught (README,
+    # "The owed run", section 5), so its figures are over every pair.
+    den = len(part) if owed else ran
+    f.write(f"\n## {title}: {way} of {den} caught on the pick's way, {anyrun} of {den} on any run"
+            f"\n\n{text}\n\n")
     total = [] if len(cands) == 1 else ["both" if len(cands) == 2 else "all"]
     f.write("| | " + " | ".join(cands + total) + " |\n|---|" + "---|" * (len(cands) + len(total)) + "\n")
     cols = [[r for r in part if r["cand"] == c] for c in cands] + ([part] if total else [])
@@ -626,22 +768,54 @@ def line_part(f, title, text, part, tag=""):
         cells = []
         for col in cols:
             x = rates(col)
-            cells.append(str(x[k]) if k == 3 else f"{x[k]} ({pct(x[k], x[3])})")
+            d = len(col) if owed else x[3]      # the owed run: over every pair, as above
+            cells.append(str(x[k]) if k == 3 else f"{x[k]} ({pct(x[k], d)})")
         f.write(f"| {label} | " + " | ".join(cells) + " |\n")
     if notrun:
         f.write(f"| not run in the time | " + " | ".join(str(rates(c)[2]) for c in cols) + " |\n")
-    f.write(f"\nThe bar is 85 % (DEV-03). On the pick's way: {pct(way, ran)}; on any run: "
-            f"{pct(anyrun, ran)}.\n")
+    f.write(f"\nThe bar is 85 % (DEV-03). On the pick's way: {pct(way, den)}; on any run: "
+            f"{pct(anyrun, den)}.\n")
+    if owed and len(cands) == 1:
+        pairs, need = PASS_LINE[cands[0]]
+        def verdict(n):
+            return "a pass" if n >= need else f"short by {need - n}"
+        f.write(f"\nThe pass line, fixed before the run (README, \"The owed run\", section 1): "
+                f"{need} of {pairs} pairs caught"
+                + (" on the judged runs" if built else ", on the pick's way and on any run alike")
+                + ". A pair not run in the time counts as not caught. Here: "
+                + (f"{way} ({verdict(way)})." if built else
+                   f"{way} on the pick's way ({verdict(way)}), {anyrun} on any run ({verdict(anyrun)})."))
+        if den != pairs:
+            f.write(f" **This part has {den} pairs, not the {pairs} fixed before the run.**")
+        f.write("\n")
+        dway = [r for r in part if r["caught"] and direct(r["by"])]
+        dany = dway + [r for r in part if not r["caught"] and direct(r.get("also"))]
+        if dany:
+            f.write(f"\nCaught by a direct check ({', '.join(DIRECT)}; README, \"The owed run\", "
+                    f"section 1), marked so below: {', '.join(r['id'] for r in dany)}. Without "
+                    f"those catches: {way - len(dway)} of {den} on the pick's way "
+                    f"({pct(way - len(dway), den)}), {anyrun - len(dany)} of {den} on any run "
+                    f"({pct(anyrun - len(dany), den)}).\n")
     nruns = sum(len(r["runs"]) for r in part)
     nsecs = sum(x["secs"] for r in part for x in r["runs"])
     f.write(f"\n{nruns} runs of TLC, {nsecs} s of runs summed (the page allows {BUDGET} s); "
             f"{notrun} pairs not run in that time.")
-    off = sorted({r["id"] for r in rows_of() if r["kind"] == "line"} - {r["id"] for r in part})
+    # m69 and m70 belong to the owed run alone, and n/a pairs are listed below.
+    owed_only = {r["id"] for r in rows_of() if r["kind"] == "line"
+                 and set(r["applies"].split()) <= OWED}
+    off = sorted({r["id"] for r in rows_of() if r["kind"] == "line"} - {r["id"] for r in part}
+                 - {r["id"] for r in na} - (set() if owed else owed_only))
     if off and len(cands) == 1:
         f.write(f" {', '.join(off)} are not live on {cands[0]}, so they are not run here.")
     elif off:
         f.write(f" {', '.join(off)} are live on neither {' nor '.join(cands)}, so they are not run here.")
     f.write("\n")
+    if na:
+        f.write("\nNot applied in this frame, by the reading fixed before the run (README, \"The "
+                "owed run\", section 1); they are not run and not counted:\n\n")
+        for r in na:
+            f.write(f"- {r['id']} on {r['cand']}: {r['na']}.\n")
+    mark = " (by a direct check)"
     # one line per mistake, one column per candidate
     ids = sorted({r["id"] for r in part})
     by = {(r["id"], r["cand"]): r for r in part}
@@ -657,9 +831,11 @@ def line_part(f, title, text, part, tag=""):
             elif r.get("notrun"):
                 cells.append("not run")
             elif r["caught"]:
-                cells.append(r["by"].split(" (")[0].replace(" on ", ", "))
+                cells.append(r["by"].split(" (")[0].replace(" on ", ", ")
+                             + (mark if owed and direct(r["by"]) else ""))
             elif r.get("also"):
-                cells.append(r["also"].split(" (")[0].replace(" on ", ", ") + " (resend)")
+                cells.append(r["also"].split(" (")[0].replace(" on ", ", ") + " (resend)"
+                             + (mark if owed and direct(r["also"]) else ""))
             else:
                 cells.append("**not caught**")
         rule = next(r["rule"] for r in part if r["id"] == i)
@@ -668,17 +844,27 @@ def line_part(f, title, text, part, tag=""):
     misses = read_misses()
     miss = [r for r in part if not r["caught"] and not r.get("notrun")]
     if miss:
-        written = f"as {', '.join(cands)} would be built" if tag else "as the pick is written"
+        if owed:
+            written = "as built (`kag-c0b`)"
+        else:
+            written = f"as {', '.join(cands)} would be built" if tag else "as the pick is written"
+        more = ("*dead in slice 1's frame* (the line acts only in a state that no judged run of "
+                "the frame reaches, though a run outside the frame shows it acting), *acts, no "
+                "harm seen* (the line changes the states, and no required property fails), "
+                if owed else "")
+        resend = ("No resend run is run in this frame." if built else
+                  "A mistake caught on a resend run counts as caught on any run; its row "
+                  "still says why the pick's way does not see it.")
         f.write(f"\n### Each mistake not caught on the pick's way, explained{tag}\n\n"
                 "Classes, as P5 and models/slot-move explain theirs: *equivalent* (no behaviour a "
                 "property can see differs), *dead on these worlds* (the line acts only in a state "
-                "no world reaches; the world that would reach it is named), *bound* (a world has "
+                "no world reaches; the world that would reach it is named), "
+                f"{more}*bound* (a world has "
                 "the ingredients, but a constant is too small), *the property does not look* "
                 "(the harm is real, but no required property reads it), *model gap* (fixed, or "
                 "open), *covered by a rule not written* (only a rule that counts.md leaves "
                 f"unwritten hides it; with that rule off, {written}, a required "
-                "property catches it). A mistake caught on a resend run counts as caught on any run; its row "
-                "still says why the pick's way does not see it.\n\n")
+                f"property catches it). {resend}\n\n")
         f.write("| id | candidate | the mistake | caught on a resend run | class | why |\n"
                 "|---|---|---|---|---|---|\n")
         tally = {}
@@ -693,7 +879,15 @@ def line_part(f, title, text, part, tag=""):
                 + "; ".join(f"{k} {v}" for k, v in sorted(tally.items(), key=lambda x: -x[1]))
                 + ".\n")
         eq = sum(1 for r in still if misses.get((r["id"], r["cand"]), ("",))[0] == "equivalent")
-        if eq:
+        if eq and owed:
+            left = den - eq
+            f.write(f"\nFor the record only (the bar counts every pair): leaving out the {eq} "
+                    f"equivalent ones, which no property can tell apart in this frame, "
+                    + (f"{way} of {left} are caught ({pct(way, left)})" if built else
+                       f"{way} of {left} are caught on the pick's way ({pct(way, left)}) and "
+                       f"{anyrun} of {left} on any run ({pct(anyrun, left)})")
+                    + f"; 85 % of {left}, rounded up, is {need_of(left)}.\n")
+        elif eq:
             f.write(f"\nFor the record only (the bar counts every pair): leaving out the {eq} "
                     f"equivalent ones, which no property can tell apart in the model as run, "
                     f"{anyrun} of {ran - eq} are caught on any run ({pct(anyrun, ran - eq)}).\n")
@@ -704,9 +898,10 @@ def line_part(f, title, text, part, tag=""):
         if r.get("notrun"):
             by = "not run: the time for stage 4 ran out"
         elif r["caught"]:
-            by = r["by"]
+            by = r["by"] + (mark if owed and direct(r["by"]) else "")
         elif r.get("also"):
-            by = f"not on the pick's way; on a resend run: {r['also']}"
+            by = (f"not on the pick's way; on a resend run: {r['also']}"
+                  + (mark if owed and direct(r["also"]) else ""))
         else:
             by = "**not caught**"
         if r.get("stopped"):
@@ -734,9 +929,12 @@ def main(argv):
     if argv[:1] == ["--report"]:
         rows = json.load(open(os.path.join(RESULTS, "mutants.json")))
         report(rows)
-        line = [r for r in rows if r["kind"] == "line"]
+        line = [r for r in rows if r["kind"] == "line" and not r.get("na")]
         for cs, _ in stage4_parts(line):
-            way, anyrun, _, ran = rates([r for r in line if r["cand"] in cs])
+            part = [r for r in line if r["cand"] in cs]
+            way, anyrun, _, ran = rates(part)
+            if any(c in OWED for c in cs):
+                ran = len(part)         # a pair not run counts as not caught
             print(f"one-line mistakes on {' '.join(cs)}: {way} of {ran} caught on the pick's way "
                   f"({pct(way, ran)}), {anyrun} of {ran} on any run ({pct(anyrun, ran)})")
         return 0
@@ -759,9 +957,11 @@ def main(argv):
         notrun = [f"{r['id']} {r['cand']}" for r in res if r.get("notrun")]
         if notrun:
             print("not run in the time: " + ", ".join(notrun))
-        line = [r for r in res if r["kind"] == "line"]
+        line = [r for r in res if r["kind"] == "line" and not r.get("na")]
         if line:
             way, anyrun, _, ran = rates(line)
+            if any(c in OWED for c in pick):
+                ran = len(line)         # a pair not run counts as not caught
             print(f"one-line mistakes: {way} of {ran} caught on the pick's way ({pct(way, ran)}), "
                   f"{anyrun} of {ran} on any run ({pct(anyrun, ran)})")
     else:
