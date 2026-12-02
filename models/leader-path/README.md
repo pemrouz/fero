@@ -57,9 +57,9 @@ The events. Each names the point a planted mistake below is put at.
 |---|---|---|
 | E1 an ask comes from a link | a copy that does not lead relays it once to the leader it knows, or answers `no-leader` if it knows none; a relay whose forward gets no answer in time answers `unknown`; the leader judges it (E4) in arrival order | `links.8`, `client-sessions.14`, `route-forward.1` and its new clause |
 | E2 the leader takes a call | its number goes through E4's stream check; then the stream option's rule (K-a forms: the take record goes in the open batch; K-b forms: no record yet); it goes up with no row. A root call goes up at the server the client reached, with no stream check | NOTES 49; SHAPES 10.3 kind 2; `methods.1` |
-| E3 a hand-in comes | dropped if the copy does not lead or its call is not in this term's R12; else each write goes to E4 with only its own guard, in the slot leader's stream; the call answers once all its writes commit | `writer-judging.9`, `.10`; `new:hand.late`, `new:hand.stream` |
-| E4 the judge, one write | at the log end only, in `writer-judging.7`'s order: the stream, and by option `busy` or the hold; the shape check, `absent-row` for a field write to a row not there (G3); the version guard against the place's or the overlay's log-end version, else (0, 0); a remove of a row not there, which logs a record with no change (G2); then the take: the next slot sequence, the log-end facts, the mark, the record into R10 with its parts, the answer waiting on this entry. `gap` and `busy` are answered at once; every other refusal waits for the log end it was judged on to commit | `stream-numbers.4` to `.7`; `judged-writes.1`, `.3`, `.4`; `slot-sequence.1`; `row-store.2`; `writer-judging.2` |
-| E5 the append | R10 becomes one batch, stamped with writer time and proposed; the entry's index comes from `Ready.entries`. A proposal Raft drops makes its answers `unknown`, its log-end changes are built again as at a gain, and the calls it took leave R12, so their later hand-ins are dropped | `writer-time.2`, `.3`; `writer-judging.3`; `new:proposal.drop` |
+| E3 a hand-in comes | dropped if the copy does not lead or its call is not in this term's R12; else each write goes to E4 with only its own guard, in the slot leader's stream; the call answers once all its writes commit | `writer-judging.9`, `.10`; `stream-numbers.12`, `.13` |
+| E4 the judge, one write | at the log end only, in `writer-judging.7`'s order: the stream, and by option `busy` or the hold; the shape check, `absent-row` for a field write to a row not there (G3); the version guard against the place's or the overlay's log-end version, else (0, 0); a remove of a row not there, which logs a record with no change (G2); then the take: the next slot sequence, the log-end facts, the mark, the record into R10 with its parts, the answer waiting on this entry. `gap` and `busy` are answered at once; every other refusal waits for the log end it was judged on to commit | `stream-numbers.4` to `.7`; `judged-writes.1`, `.4`, `.6`; `slot-sequence.1`; `row-store.2`; `writer-judging.2` |
+| E5 the append | R10 becomes one batch, stamped with writer time and proposed; the entry's index comes from `Ready.entries`. A proposal Raft drops makes its answers `unknown`, its log-end changes are built again as at a gain, and the calls it took leave R12, so their later hand-ins are dropped | `writer-time.2`, `.3`; `writer-judging.3`, `.11` |
 | E6 the commit index moves | answers waiting on entries at or below C may go. Within one `Ready`, a change of leadership is handled before the answers of the entries that `Ready` commits, in the path and in the plain model alike | `writer-judging.2`, `.10`; `stream-numbers.8` |
 | E7 apply entry A+1 | from the parts if this copy appended it in term LT, else from the log's bytes; a new key takes a place whose log-end version comes from the overlay; the version moves even when the value does not; notices for the window | `row-store.2`, `.9`; `fold-all.1`; ROWSTORE part 1 |
 | E8 leadership gained | before any judgement: start from the applied state, fold A+1..last from the log's bytes into the log-end layers (rows, overlay, sequences, marks with pending answers, time), then set LT | `writer-judging.5`; `row-store.9` |
@@ -174,14 +174,14 @@ M6 and M7 have race forms that only the window-mark model and slice 1b's threads
 | X1 | `row-store.1` (the place's log-end version) | E7 gives a new key's place its first record's version, not the overlay's | `base`; `new-key-tail` | `judge`, `guard` |
 | X2 | `row-store.1` (one place a row) | E7 skips the key index for a new key's second record, so it makes a second place | `base`; `new-key-tail` | `rows`, `judge` |
 | X3 | `writer-judging.5` | E9 keeps the log-end versions or the overlay, and the copy leads again | `cut`; `cut-and-replace` | `judge`, `gain` |
-| X4 | `new:hand.late` | E3 judges a hand-in from an earlier leadership | `calls`; scripted `late-hand-in` | `judge`, `calls`, `streams`, `answers` |
+| X4 | `stream-numbers.13` | E3 judges a hand-in from an earlier leadership | `calls`; scripted `late-hand-in` | `judge`, `calls`, `streams`, `answers` |
 | X5 | `writer-judging.2`, `.10` | an answer, or a refusal, goes out before what it rests on commits | `base`; scripted `answer-timing` | `answers` |
 | X6 | `writer-judging.3` | a deposed leader answers done or refused, not `unknown` | `tail`; `answer-timing` | `answers` |
 | X7 | `fold-all.1` | the apply from bytes drops every 97th field write (P4-perf's), so the monitor is shown to see followers | `base`; scripted `field-97` | `rows` |
 | G1 | `writer-judging.1` (presence at the log end) | the place keeps no log-end presence bit | `base`; `remove-tail` | `judge` |
 | G2 | `judged-writes.4` | a remove of nothing appends nothing | `base`; `remove-tail` | `judge`, `append`, `streams`, `finish` |
-| G3 | `judged-writes.3` | a field write to a row not there is taken | `base`; `remove-tail` | `judge` |
-| D1 | `new:proposal.drop` | a proposal Raft drops keeps its log-end changes | scripted `transfer-drop`: a leader transfer starts, then a write is proposed | `judge`, `gain` |
+| G3 | `judged-writes.6` | a field write to a row not there is taken | `base`; `remove-tail` | `judge` |
+| D1 | `writer-judging.11` | a proposal Raft drops keeps its log-end changes | scripted `transfer-drop`: a leader transfer starts, then a write is proposed | `judge`, `gain` |
 
 **The stream plants that apply here.** Those of models/call-stream that a seeded run can show. Each applies to the stream options named; the run picks them by the option under test.
 
@@ -189,18 +189,18 @@ M6 and M7 have race forms that only the window-mark model and slice 1b's threads
 |---|---|---|---|---|---|
 | s01 | `new:number.rechain` | no rechain after `unknown` | all | `links`; scripted `call-unknown` | `finish` |
 | s02 | `new:number.rechain` | rechain names one number too far back | all | `links`; `call-unknown` | `calls`, `streams` |
-| s03 | `new:call.take`, `new:call.end` | the number kept only in memory, with no take or end record | all | `tail`; scripted `late-hand-in` | `judge`, `append`, `calls`, `streams`, `finish` |
-| s04 | `new:hand.stream` | a hand-in carries the call's stream and number | all | `calls` | `judge`, `calls`, `streams` |
+| s03 | `stream-numbers.5`; `new:call.end` under K-b | the number kept only in memory, with no take or end record | all | `tail`; scripted `late-hand-in` | `judge`, `append`, `calls`, `streams`, `finish` |
+| s04 | `stream-numbers.12` | a hand-in carries the call's stream and number | all | `calls` | `judge`, `calls`, `streams` |
 | s08 | `new:client.wait` | the C1 client does not wait | C1 | `calls`; scripted `call-behind` | `order` |
 | s09 | `new:run.stream` | the first form: a run's asks go in the session's own stream, and pass the wait or hold only if made inside the waiting call's own handler | C1, K-a-gap, K-a-hold | `calls`; scripted `chain`, `nest-pipe`, `nest-cross` | `finish` |
-| s10 | `stream-numbers.8` | a repeat answered from an entry not committed | all | `tail`; `call-unknown` | `answers`, `calls` |
+| s10 | `stream-numbers.8`, under which the model's `new:call.table` is read too | a repeat answered from an entry not committed | all | `tail`; `call-unknown` | `answers`, `calls` |
 | s11 | `new:call.cancel` | no cancel rule; only if models/call-stream shows cancel needed | K-b forms | `links` | `streams`, `finish` |
 | s12 | `new:hold.drop` | held asks kept across a lost leadership | forms that hold | `tail` | `finish` |
 | s13 | `new:run.stream` | no run stream and no exemption | all but K-a with C0 | `calls`; scripted `nested` | `finish` |
-| s14 | `new:hand.stream` | the slot leader's stream counter not built again at a gain | all | `tail`; scripted `leader-stream` | `judge`, `gain`, `streams` |
+| s14 | `stream-numbers.12` | the slot leader's stream counter not built again at a gain | all | `tail`; scripted `leader-stream` | `judge`, `gain`, `streams` |
 | s15 | `writer-judging.10` | a call answered at its handler's end, before its writes commit | all | `calls` | `calls`, `answers` |
 | s17 | `route-forward.1` (its new clause) | a relay answers `retry`, not `unknown`, when its forward gets no answer, so a call a leader took is sent again | K-b forms | `links` | `calls` |
-| s19 | `new:call.busy` | no `busy`: a later ask is taken while the run is live | K-a-gap | `calls`; `call-behind` | `order` |
+| s19 | `stream-numbers.16` | no `busy`: a later ask is taken while the run is live | K-a-gap | `calls`; `call-behind` | `order` |
 | s20 | `new:call.hold` | no hold: a later ask is judged while the run is live | K-a-hold | `calls`; `call-behind` | `order` |
 
 Not here: s05 (a retry is slice 4, and this world has none); s06 and s18 (slice 1 sends no copy of a call a leader took, so no copy of a running call arrives and no call is answered `skipped`; models/call-stream's resend runs show them); s07 (it is X4 here).
@@ -631,6 +631,21 @@ Which hashes moved, on seeds 1 to 50 of every configuration: every `kag-c0` seed
 **A dropped proposal answers by kind now (2026-12-02).** When Raft drops a batch, as it does during a leader transfer, the path and the plain model answer each plain write in it as `writer-judging.11` says: refused `moved` (141), naming the transfer's target as its where, or `no-leader` (140), naming no server, when Raft names no target. Each of these rests on the dropped batch too, so each is answered the same way: a resend's logged refusal, a remove of nothing, a first send's refusal or `skipped`, and a repeat whose kept answer was in the batch. A call the batch took, or whose hand-in it held, answers `unknown` as before (E6), and so does the handed-in write. Answers that rest on entries already appended wait for their commit. The log end is built again, as before. The world's monitor now checks each answer by its kind, and D1's row names `writer-judging.11`, not `new:proposal.drop`. This replaces "its answers `unknown`" in the event E5 above and in the gap list below *(checked: crates/sim/src/; unit tests in lead_path.rs, lead_plain.rs and lead_monitor.rs)*.
 
 Which hashes moved, on seeds 1 to 50 of every configuration of `kag-c0`, `ka-c1` and `ka-c0`: none. No seeded run drops a proposal (`proposals-dropped` is 0 on every one), so the sweeps are the same to the byte. Only the `transfer-drop` script changes: its write is now refused `moved`, naming server 0, and then lands as before; D1 is still caught there by `gain` *(measured, scratch)*. results/ still holds the record from before both changes; its one run again is still owed.
+
+**The plant rows name ledger ids (2026-12-02).** Seven plant rows named the model's own name for the rule their plant breaks, or a ledger id that has since split. The spec now holds each of those rules, so each row names its ledger id: in `PLANTS`, and so in what `lead-plants` prints, in the plant tables and the events above, and in the model's `@rule` comments *(checked: crates/sim/src/lead.rs, lead_path.rs)*. Where the old names map:
+
+| Plant | The name before | The ledger id now |
+|---|---|---|
+| G3 | `judged-writes.3` | `judged-writes.6`, the field-write half that left `.3` for slice 1 (`.3` keeps its op half, in slice 4) |
+| D1 | `new:proposal.drop` | `writer-judging.11` |
+| X4 | `new:hand.late` | `stream-numbers.13` |
+| s03 | `new:call.take` | `stream-numbers.5` |
+| s04, s14 | `new:hand.stream` | `stream-numbers.12` |
+| s19 | `new:call.busy` | `stream-numbers.16` |
+
+M1p keeps `judged-writes.4`, as that record's evidence says. Two halves of the K-b forms keep the model's names, since no ledger record holds a K-b form: s03's end record (`new:call.end`), and a cancelled run's hand-in, dropped as a late one is (`new:hand.late`). The model's `new:call.table` has no plant of its own: a copy of a call whose run is live in this term waits for that run's answer. It is read under `stream-numbers.8`, s10's id. Under K-a the take record has put the call's number at or below the mark, so the copy is a repeat whose first answer is not made yet. s10 plants only the repeat's kept answer, not the table.
+
+results/plants.txt and results/heal-400/plants.txt, and the plant table under "Results" above, are records of runs made before, so they keep the old names. Nothing else moved. On seeds 1 to 50 of every configuration of `kag-c0`, `ka-c1` and `ka-c0`, `lead-sweep`'s lines and digests are the same to the byte. `lead-plants` catches the same plants for all three options (35 of 35, 35 of 35, 32 of 32), each by the same monitor at the same seed, and the scripts pass as before *(measured, scratch)*.
 
 **Open, and not the pick's.** results/heal-400/ now holds a failed run, since s17 is not caught there, and `route-forward.3`'s evidence ("plant s17 caught on tail, for kbg-c0") did not hold on this record; the ledger now says so, and the rule keeps its models/call-stream evidence. It stays a failed run on purpose: s17 applies only to the K-b forms, which V5-44 did not take, so nothing is built to show it again. E15 also supersedes the E14 line under "In STATUS" below: the model's client is now changed.
 
