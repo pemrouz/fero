@@ -136,4 +136,17 @@ NotCancel == ~\E r \in runs : r.cancelled
 \* answered that call, or a call it awaited in turn, made a committed change
 \* in the same partition.
 NotAwait == ~\E b \in Asks : \E i, j \in DOMAIN CL("g0") : AwaitPair(b, i, j)
+
+\* The owed run (README, "The owed run", section 2): the premises of the
+\* properties it adds.
+\* r-door: a write told door (DoorTrue's premise).
+NotDoor     == ~\E a \in Asks : status[a] = "door"
+\* r-door-back: a write told door on a log that was not empty (DoorRests).
+NotDoorBack == ~\E a \in Asks : status[a] = "door" /\ Len(doorBasis[a]) > 0
+\* r-door-tail: a refusal at the door judged on a log end that has not committed yet (what m45 answers early)
+NotDoorTail == ~\E x \in refusing : x.at > ci["g0"]
+\* n-skipped: an ask told skipped.  On kag-c0b (as built) this premise must
+\* not be reached (configs.py, want "unreached"; README, "The owed run",
+\* section 1).
+NotSkipped  == ~\E a \in Asks : status[a] = "skipped"
 =============================================================================
