@@ -25,14 +25,19 @@ EXTENDS Naturals, Sequences, FiniteSets
 CONSTANTS Kernel,       \* "Ka", "Kag", "Kah", "Kbg" or "Kbh"
           Client,       \* "C0" or "C1"
           AfterUnknown, \* "rechain" or "resend"
-          Script,       \* "CP", "PCP", "CPPq", "CC", "Nest", "NestPipe", "NestCross", "Chain", "CO", "CPC"
+          Script,       \* "CP", "PCP", "CPPq", "CC", "Nest", "NestPipe", "NestCross", "Chain", "CO", "CPC",
+                        \* "WNest", "WNestCross"
           C,            \* distinct copies of one ask the client may send
           MaxCrash,     \* leader changes of g0
           MaxDup,       \* write copies a relay forwards twice
           MaxLoss,      \* link losses
           Retry,        \* after unknown, a call may be made again with a new number
           Door,         \* a write's first send may be refused outside the log
-          Timeout       \* an ask that waits in the client may time out
+          Timeout,      \* an ask that waits in the client may time out
+          Frame         \* "run": the table and the reading of skipped on (the record);
+                        \* "built": both off, as slice 1 builds kag-c0 (the owed run)
+
+ASSUME Frame \in {"run", "built"}
 
 VARIABLES log,        \* log[g]: the leader's log of group g, tail included
           ci,         \* ci[g]: how much of log[g] is committed
@@ -57,13 +62,14 @@ VARIABLES log,        \* log[g]: the leader's log of group g, tail included
           dropped,    \* asks whose copy a leader change lost: they may be sent again
           refusing,   \* refusals outside the log, waiting for their log end to commit
           dups, losses,
-          roughAfterRetry  \* ghost for the live run: a fault after a retry began
+          roughAfterRetry,  \* ghost for the live run: a fault after a retry began
+          doorBasis         \* ghost: doorBasis[a], the log a refusal of write a told door was judged on
 
 grp == <<log, ci, alt>>
 cli == <<status, num, holes, copies, taken, retried, resent, gapped>>
 ldr == <<runs, rid, held, memMark, answeredBy, refusing>>
 oth == <<term, msgs, issuer, deposed, dropped, dups, losses>>
-vars == <<grp, cli, ldr, oth, roughAfterRetry>>
+vars == <<grp, cli, ldr, oth, roughAfterRetry, doorBasis>>
 
 Max(Q) == CHOOSE x \in Q : \A y \in Q : y <= x
 Min(Q) == CHOOSE x \in Q : \A y \in Q : x <= y
@@ -101,6 +107,9 @@ S == CASE Script = "CP"   -> << CallOn("p", 0, <<Wr("p"), Wr("p")>>), WriteTo("p
        [] Script = "CO"   -> << CallOn("p", 0, <<Wr("p"), Oth("r")>>), WriteTo("p") >>
        [] Script = "CPC"  -> << CallOn("p", 0, <<Wr("p"), Wr("p")>>), WriteTo("p"),
                                CallOn("p", 0, <<Wr("p")>>) >>
+       [] Script = "WNest" -> << WriteTo("p"), CallOn("p", 0, <<Ask(3), Wr("p")>>), CallOn("p", 2, <<Wr("p")>>) >>
+       [] Script = "WNestCross" -> << WriteTo("p"), CallOn("p", 0, <<Ask(4)>>), CallOn("q", 0, <<Ask(5)>>),
+                                     CallOn("q", 2, <<Wr("q")>>), CallOn("p", 3, <<Wr("p")>>) >>
 
 Asks  == 1..Len(S)
 Roots == {a \in Asks : S[a].inside = 0}
@@ -123,13 +132,13 @@ LeaderN == Len(log["g0"]) + 1                       \* @rule new:hand.stream
 HandLive(r) == r.t = term /\ ~r.cancelled           \* @rule new:hand.late
 RetryNew == TRUE                                    \* @rule new:retry.number
 ClientWait == Client = "C1"                         \* @rule new:client.wait
-TableOn == TRUE                                     \* @rule new:call.table
+TableOn == Frame = "run"                            \* @rule new:call.table
 AnswerWaits == TRUE                                 \* @rule writer-judging.10
 RepeatLog == SubSeq(log["g0"], 1, ci["g0"])         \* @rule stream-numbers.8
 HoldDrop == TRUE                                    \* @rule new:hold.drop
 CancelOn == TRUE                                    \* @rule new:call.cancel
 RelayUnknown == TRUE                                \* @rule route-forward.1
-SkipRead == "unknown"                               \* @rule new:call.skip
+SkipRead == IF Frame = "run" THEN "unknown" ELSE "ok"   \* @rule new:call.skip
 BusyOn == Kernel = "Kag"                            \* @rule new:call.busy
 HoldOn == Kernel \in {"Kah", "Kbh"}                 \* @rule new:call.hold
 
@@ -466,9 +475,11 @@ AnswerCall(a) ==
     /\ SetStatus(a, "ok")
     /\ UNCHANGED <<grp, runs, rid, held, memMark, refusing, oth>>
 
-\* A write's answer: once its entry committed (P5's Learn).
+\* A write's answer: once its entry committed (P5's Learn), and only as the
+\* answer to its latest copy (client-sessions.1).
 AnswerWrite(a) ==
     /\ ~IsCall(a) /\ status[a] = "none" /\ num[a] # 0
+    /\ ~InFlight(a) /\ gapped[a] = <<>>                             \* @keeps client-sessions.1
     /\ \E i \in 1..ci["g0"] : /\ log["g0"][i].t = "w" /\ log["g0"][i].a = a
                               /\ log["g0"][i].sid = StreamOf(a) /\ log["g0"][i].n = num[a]
     /\ SetStatus(a, "ok")
@@ -503,7 +514,8 @@ DoorRefuse(m) ==
        /\ ~(BusyOn /\ m.n > hi /\ \E r \in Live : Blocks(r, m))
        /\ CanTake(m, hi)
     /\ msgs' = msgs \ {m}
-    /\ refusing' = refusing \cup {[a |-> m.a, n |-> m.n, c |-> m.c, at |-> Len(log["g0"])]}
+    /\ refusing' = refusing \cup {[a |-> m.a, n |-> m.n, c |-> m.c, at |-> Len(log["g0"]),
+                                   basis |-> log["g0"]]}
     /\ UNCHANGED <<grp, cli, runs, rid, held, memMark, answeredBy,
                    term, issuer, deposed, dropped, dups, losses>>
 
@@ -659,6 +671,7 @@ Init == /\ log = [g \in G |-> <<>>] /\ ci = [g \in G |-> 0] /\ alt = [g \in G |-
         /\ answeredBy = [a \in Asks |-> 0]
         /\ deposed = {} /\ dropped = {} /\ refusing = {} /\ dups = 0 /\ losses = 0
         /\ roughAfterRetry = FALSE
+        /\ doorBasis = [a \in Asks |-> <<>>]
 
 \* Every rough step notes a retried call still open, for the live run.
 RoughMark == roughAfterRetry' = (roughAfterRetry \/ (Retry /\ \E a \in Asks : retried[a] /\ status[a] = "none"))
@@ -672,7 +685,12 @@ CalmStep == \/ \E a \in Asks : \/ SendFirst(a)
             \/ \E h \in held : Release(h)
             \/ \E x \in refusing : DoorAnswer(x)
             \/ \E g \in G : Commit(g)
-Calm == CalmStep /\ UNCHANGED roughAfterRetry
+\* when a write is told door, the ghost keeps the basis of the refusal answered
+DoorGhost == doorBasis' = [a \in Asks |->
+    IF status[a] # "door" /\ status'[a] = "door"
+    THEN (CHOOSE x \in refusing \ refusing' : x.a = a).basis
+    ELSE doorBasis[a]]
+Calm == CalmStep /\ UNCHANGED roughAfterRetry /\ DoorGhost
 
 \* Faults and the world's choices.
 RoughStep == \/ \E a \in Asks : \/ SendCopy(a) /\ copies[a] > 0
@@ -680,7 +698,7 @@ RoughStep == \/ \E a \in Asks : \/ SendCopy(a) /\ copies[a] > 0
                                 \/ TimeOut(a)
              \/ \E m \in msgs : DeliverKeep(m) \/ DoorRefuse(m)
              \/ Crash \/ Revive
-Rough == RoughStep /\ RoughMark
+Rough == RoughStep /\ RoughMark /\ UNCHANGED doorBasis
 
 Next == Calm \/ Rough
 
@@ -815,5 +833,36 @@ O1Await == \A b \in Asks : \A i, j \in DOMAIN CL("g0") : AwaitPair(b, i, j) => j
 \* Recorded: without Retry, a call's writes to g1 come from one run at most.
 OtherOnce == ~Retry => \A a \in Asks :
     Cardinality({CL("g1")[i].run : i \in {i \in DOMAIN CL("g1") : CL("g1")[i].a = a}}) <= 1
+
+-----------------------------------------------------------------------------
+(* The properties the owed run adds (V5-44 item 3; README, The owed run) *)
+
+\* DOOR TRUE: a write told door (refused outside the log) has no committed entry.
+DoorTrue == \A a \in Asks : status[a] = "door" =>
+    ~\E i \in DOMAIN CL("g0") : CL("g0")[i].t = "w" /\ CL("g0")[i].a = a
+
+\* NO FALSE SKIP, OWN RECORD: an ask told skipped has a committed record of its
+\* own, not only its number.
+NoFalseSkipOwn == \A a \in Asks : status[a] = "skipped" =>
+    \E i \in DOMAIN CL("g0") : /\ CL("g0")[i].sid = StreamOf(a) /\ CL("g0")[i].n = num[a]
+                               /\ Marked(CL("g0")[i]) /\ CL("g0")[i].a = a
+
+\* OK FROM ITS OWN NUMBER: a call told ok got it from a run of its current number.
+OkOwnNumber == \A a \in Asks : (IsCall(a) /\ status[a] = "ok" /\ answeredBy[a] # 0) =>
+    \E r \in runs : r.id = answeredBy[a] /\ r.n = num[a]
+
+\* NO LOST OK: a call is not told skipped while a run of its number ended in
+\* this term with every record committed (its kept answer would be ok).
+\* Written out, not through RunCommitted, whose lines carry mistakes.
+NoLostOk == \A a \in Asks : (IsCall(a) /\ status[a] = "skipped") =>
+    ~\E r \in runs : /\ r.a = a /\ r.n = num[a] /\ r.t = term /\ ~r.cancelled /\ Ended(r)
+                    /\ \A g \in G : \A i \in DOMAIN log[g] : log[g][i].run = r.id => i <= ci[g]
+                    /\ ~\E m \in msgs : m.g = "g1" /\ m.run = r.id
+
+\* DOOR RESTS (gap 1): the log a write's door refusal was judged on is still
+\* the start of g0's log: every later leader holds what the refusal read.
+DoorRests == \A a \in Asks : status[a] = "door" =>
+    /\ Len(doorBasis[a]) <= Len(log["g0"])
+    /\ SubSeq(log["g0"], 1, Len(doorBasis[a])) = doorBasis[a]
 
 =============================================================================
