@@ -14,23 +14,30 @@ runs.list has one line per run:  <stage> <candidate> <module> <cfg> <want>
   want   pass (safety: a violation is a result for the candidate),
          record (order runs, O1Await and OtherOnce: either answer is a
                  result),
-         violated (reach), live (the "always can finish" check)
+         violated (reach), live (the "always can finish" check),
+         unreached (a reach check whose premise the frame rules out: it must
+                    pass)
 """
 import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-# The candidates: name -> (Kernel, Client).
+# The candidates: name -> (Kernel, Client, Frame).  Frame "run" keeps the
+# table of running calls and the reading of skipped on, as the record ran.
 CANDIDATES = {
-    "ka-c0": ("Ka", "C0"),
-    "ka-c1": ("Ka", "C1"),
-    "kag-c0": ("Kag", "C0"),
-    "kah-c0": ("Kah", "C0"),
-    "kbg-c0": ("Kbg", "C0"),
-    "kbh-c0": ("Kbh", "C0"),
-    "kbg-c1": ("Kbg", "C1"),
-    "kbh-c1": ("Kbh", "C1"),
+    "ka-c0": ("Ka", "C0", "run"),
+    "ka-c1": ("Ka", "C1", "run"),
+    "kag-c0": ("Kag", "C0", "run"),
+    "kah-c0": ("Kah", "C0", "run"),
+    "kbg-c0": ("Kbg", "C0", "run"),
+    "kbh-c0": ("Kbh", "C0", "run"),
+    "kbg-c1": ("Kbg", "C1", "run"),
+    "kbh-c1": ("Kbh", "C1", "run"),
+    # The owed run (V5-44 item 3; README, "The owed run"): kag-c0 again, in two frames.
+    "kag-c0b": ("Kag", "C0", "built"),   # judged: the table and the reading of skipped off
+    "kag-c0r": ("Kag", "C0", "run"),     # the record frame: both on
 }
+OWED = {"kag-c0b", "kag-c0r"}
 
 # The worlds, as the page's table: Script, C, MaxCrash, MaxDup, MaxLoss, Retry, Door, Timeout.
 WORLDS = {
@@ -56,6 +63,21 @@ WORLDS = {
     "nest-cross": ("NestCross", 1, 1, 0, 0, False, False, False),
     "chain":      ("Chain",     1, 1, 0, 0, False, False, False),
     "other":      ("CO",        1, 1, 0, 0, False, False, False),
+}
+
+# The owed run's new worlds (README, "The owed run", section 3), small
+# first: a world for each miss the record marked dead or bound.  They run
+# for the two owed names only, with every safety property, the five and
+# O1Def, as the worlds above do.
+NEW_WORLDS = {
+    "wnest":       ("WNest",      1, 0, 0, 0, False, False, False),
+    "wnx":         ("WNestCross", 1, 0, 0, 0, False, False, False),
+    "wnest-crash": ("WNest",      1, 1, 0, 0, False, False, False),
+    "loss-dup":    ("PCP",        1, 1, 1, 1, False, True,  False),
+    "revive-dup":  ("PCP",        1, 2, 1, 1, False, True,  False),
+    "loss-c2":     ("PCP",        2, 1, 0, 1, False, True,  False),
+    "retry-c2":    ("CP",         2, 1, 0, 1, True,  False, False),
+    "wnx-crash":   ("WNestCross", 1, 1, 0, 0, False, False, False),
 }
 
 # The other runs' constants, as the page says.
@@ -116,7 +138,7 @@ REACH = [
     # never refused gap or held.  x-gap-c1 and x-hold-c1 below stand in for
     # them, on part.
     ("r-gap",        "NotGap",       "core",       {c for c in KB - C1 if c.startswith("kbg")}),
-    ("r-busy",       "NotBusy",      "core",       {"kag-c0"}),
+    ("r-busy",       "NotBusy",      "core",       {"kag-c0"} | OWED),
     ("r-hold",       "NotHold",      "core",       {"kah-c0"} | {c for c in KB - C1 if c.startswith("kbh")}),
     # A trace test of the call copy rule (not a row of the page's table): a
     # call's copy sent again before any take still reaches an ok.
@@ -132,7 +154,16 @@ REACH = [
     # only to another partition, which the world part has (the write to q).
     ("x-gap-c1",     "NotGap",       "part",       {c for c in KB & C1 if c.startswith("kbg")}),
     ("x-hold-c1",    "NotHold",      "part",       {c for c in KB & C1 if c.startswith("kbh")}),
+    # The owed run (README, "The owed run", section 2): the premises of
+    # DoorTrue and DoorRests, on loss, one of the worlds with the door.
+    ("r-door",       "NotDoor",      "loss",       OWED),
+    ("r-door-back",  "NotDoorBack",  "loss",       OWED),
+    ("r-door-tail",  "NotDoorTail",  "loss",       OWED),
 ]
+
+# As built, a call's skipped reads as ok, so no call is told skipped: the
+# premise must not be reached (README, The owed run, section 1).
+UNREACHED = {("kag-c0b", "r-skip")}
 
 # O1Await (recorded, not required; added after the run): the order across an
 # awaited call, on the four nested worlds, where O1Def, read by writer,
@@ -148,6 +179,9 @@ AWAIT_REACH = ["nest", "nest-pipe", "chain"]
 REACH_ONLY = {"crash-resend": (WORLDS["crash"], "resend")}
 
 SAFETY = ["Once", "InOrder", "SlotSeq", "OneRun", "OkTrue", "NoFalseSkip", "NoStuck"]
+# The properties the owed run adds (README, "The owed run", section 2): in
+# every safety run of the two owed names.
+FIVE = ["DoorTrue", "NoFalseSkipOwn", "OkOwnNumber", "NoLostOk", "DoorRests"]
 
 def tla(v):
     if isinstance(v, bool):
@@ -157,11 +191,11 @@ def tla(v):
     return '"%s"' % v
 
 def cfg_text(cand, consts, after, spec, invariants, what):
-    kernel, client = CANDIDATES[cand]
+    kernel, client, frame = CANDIDATES[cand]
     script, c, crash, dup, loss, retry, door, timeout = consts
     lines = ["\\* %s.  Made by configs.py; do not edit by hand." % what,
              "SPECIFICATION %s" % spec, "CONSTANTS"]
-    for k, v in [("Kernel", kernel), ("Client", client), ("AfterUnknown", after),
+    for k, v in [("Kernel", kernel), ("Client", client), ("Frame", frame), ("AfterUnknown", after),
                  ("Script", script), ("C", c), ("MaxCrash", crash), ("MaxDup", dup),
                  ("MaxLoss", loss), ("Retry", retry), ("Door", door), ("Timeout", timeout)]:
         lines.append("  %s = %s" % (k, tla(v)))
@@ -170,9 +204,10 @@ def cfg_text(cand, consts, after, spec, invariants, what):
     lines.append("CHECK_DEADLOCK FALSE")
     return "\n".join(lines) + "\n"
 
-def safety(consts):
+def safety(consts, cand):
     retry = consts[5]
-    return [("OneRunPerNumber" if (p == "OneRun" and retry) else p) for p in SAFETY]
+    return ([("OneRunPerNumber" if (p == "OneRun" and retry) else p) for p in SAFETY]
+            + (FIVE if cand in OWED else []))
 
 def main():
     for f in os.listdir(HERE):
@@ -186,12 +221,14 @@ def main():
         runs.append((stage, cand, module, name, want))
 
     for cand in CANDIDATES:
+        # The owed names run the new worlds too, in stage 1 and in O1Def.
+        worlds = dict(WORLDS, **NEW_WORLDS) if cand in OWED else WORLDS
         # Stage 1: the safety runs, every world, rechain.
-        for w, consts in WORLDS.items():
+        for w, consts in worlds.items():
             emit("1", cand, "CallStream", "%s-%s" % (cand, w), "pass", consts, "rechain", "Spec",
-                 safety(consts), "%s, world %s: the safety properties" % (cand, w))
+                 safety(consts, cand), "%s, world %s: the safety properties" % (cand, w))
         # Stage 2: the order runs.
-        for w, consts in WORLDS.items():
+        for w, consts in worlds.items():
             emit("2", cand, "CallStream", "%s-o1def-%s" % (cand, w), "record", consts, "rechain",
                  "Spec", ["O1Def"], "%s, world %s: O1Def (required)" % (cand, w))
         for w, consts in WORLDS.items():
@@ -205,7 +242,7 @@ def main():
         # Stage 2: the resend runs.
         for r, consts in RESEND.items():
             emit("2", cand, "CallStream", "%s-%s" % (cand, r), "pass", consts, "resend", "Spec",
-                 safety(consts), "%s, %s: the safety properties, with resend" % (cand, r))
+                 safety(consts, cand), "%s, %s: the safety properties, with resend" % (cand, r))
         emit("2", cand, "CallStream", "%s-rs-other-once" % cand, "record", RESEND["rs-other"],
              "resend", "Spec", ["OtherOnce"], "%s, rs-other: OtherOnce (recorded)" % cand)
         # Stage 2: the live runs.
@@ -218,25 +255,38 @@ def main():
                 continue
             if where in WORLDS:
                 consts, after = WORLDS[where], "rechain"
+            elif where in NEW_WORLDS:
+                consts, after = NEW_WORLDS[where], "rechain"
             elif where in RESEND:
                 consts, after = RESEND[where], "resend"
             else:
                 consts, after = REACH_ONLY[where]
-            emit("2", cand, "CallStreamReach", "%s-%s" % (cand, name), "violated", consts, after,
-                 "RSpec", [pred], "%s, %s on %s: the premise must be reached" % (cand, name, where))
+            if (cand, name) in UNREACHED:
+                want, must = "unreached", "must not be reached"
+            else:
+                want, must = "violated", "must be reached"
+            emit("2", cand, "CallStreamReach", "%s-%s" % (cand, name), want, consts, after,
+                 "RSpec", [pred], "%s, %s on %s: the premise %s" % (cand, name, where, must))
         if cand in KEEP_O1DEF:
             for w in AWAIT_REACH:
                 emit("2", cand, "CallStreamReach", "%s-x-await-%s" % (cand, w), "violated", WORLDS[w],
                      "rechain", "RSpec", ["NotAwait"],
                      "%s, x-await on %s: the premise must be reached" % (cand, w))
+        # As built, no ask may be told skipped on a judged world: NotSkipped
+        # must pass on each (README, "The owed run", section 1).
+        if cand == "kag-c0b":
+            for w, consts in worlds.items():
+                emit("2", cand, "CallStreamReach", "%s-n-skipped-%s" % (cand, w), "unreached",
+                     consts, "rechain", "RSpec", ["NotSkipped"],
+                     "%s, n-skipped on %s: the premise must not be reached" % (cand, w))
         # Big bounds, optional.
         for b, consts in BIG.items():
             emit("big", cand, "CallStream", "%s-%s" % (cand, b), "pass", consts, "rechain", "Spec",
-                 safety(consts), "%s, %s: the safety properties (optional big bound)" % (cand, b))
+                 safety(consts, cand), "%s, %s: the safety properties (optional big bound)" % (cand, b))
         # Every world with resend, for the pick's step 2.
         for w, consts in WORLDS.items():
             emit("rsw", cand, "CallStream", "%s-rsw-%s" % (cand, w), "pass", consts, "resend",
-                 "Spec", safety(consts), "%s, world %s with resend: the safety properties" % (cand, w))
+                 "Spec", safety(consts, cand), "%s, world %s with resend: the safety properties" % (cand, w))
 
     with open(os.path.join(HERE, "runs.list"), "w") as f:
         f.write("# Made by configs.py: stage candidate module cfg want\n")
