@@ -24,7 +24,7 @@
 //! compared nothing.
 
 use crate::lead::{AnswerOut, CallId, EndItem, EntryFacts, Judged, Key, TableItem, Verdict, Version};
-use crate::lead::{BUSY, GAP, UNKNOWN};
+use crate::lead::{GAP, RETRY, UNKNOWN};
 use crate::num::{ix, ix64, len64};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -452,13 +452,14 @@ impl Watch {
     /// at once at a judgement. A judgement that put a record in the open
     /// batch answers nothing yet; a refusal outside the log goes at once
     /// only if the log end it was judged on has committed (`settled`); `gap`
-    /// and `busy` go at once. A repeat's answer rests on its kept record's
-    /// entry (a call's take or end record keeps `skipped`), or on the judged
-    /// log end when nothing is kept: the plain model's answers check both.
+    /// and `retry` (`stream-numbers.16`) go at once (`writer-judging.2`). A
+    /// repeat's answer rests on its kept record's entry (a call's take or end
+    /// record keeps `skipped`), or on the judged log end when nothing is
+    /// kept: the plain model's answers check both.
     pub fn at_once(&mut self, server: u32, group: u32, j: Judged, got: &[AnswerOut], settled: bool) {
         for a in got {
             let x = &a.answer;
-            if x.code == GAP || x.code == BUSY {
+            if x.code == GAP || x.code == RETRY {
                 continue;
             }
             let early = if j.logged() {
@@ -798,6 +799,7 @@ mod tests {
     fn the_answers_monitor_sees_a_write_answered_before_it_commits() {
         let mut w = Watch::new(2);
         w.at_once(1, 0, judged(Verdict::Gap, false, 2), &[answer(GAP)], false);
+        w.at_once(1, 0, judged(Verdict::Retry, false, 2), &[answer(RETRY)], false);
         w.at_once(1, 0, judged(Verdict::Conflict(v(3)), false, 2), &[answer(50)], true);
         w.at_once(1, 0, judged(Verdict::Repeat, false, 2), &[answer(0)], false);
         w.at_once(1, 0, judged(Verdict::Taken(v(4)), true, 3), &[answer(0)], true);

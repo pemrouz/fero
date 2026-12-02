@@ -760,7 +760,7 @@ impl BehindCounts {
 /// `call-behind`, the stream pick's tie-break path, with the page's dials:
 /// seed 1, no fault, no loss, 1 tick of delay each way, heartbeat 1, the
 /// stand-in takes every tick and runs one handler step a take, a copy
-/// refused `gap` or `busy` sent again after 1 tick, client timeouts off.
+/// refused `gap` or `retry` sent again after 1 tick, client timeouts off.
 /// A handler's writes are handed in 1 tick after its turn (the page leaves
 /// that dial open).
 pub fn call_behind(opt: StreamOption) -> Result<BehindCounts, String> {
@@ -1344,8 +1344,9 @@ mod tests {
 
     #[test]
     fn s19_is_built_and_first_caught_by_a_monitor_of_its_row() {
-        // Decision E8: the plain model holds `call.busy`, so the s19 row is
-        // read with `judge`, by the page's own rule for rows.
+        // Decision E8: the plain model holds `stream-numbers.16` (the page's
+        // `call.busy`), so the s19 row is read with `judge`, by the page's
+        // own rule for rows.
         let kag = StreamOption::parse("kag-c0").expect("a candidate");
         assert!(Plant::BUILT.contains(&Plant::S19), "s19 is built");
         let row = Plant::S19.row().expect("a row");
@@ -1354,12 +1355,12 @@ mod tests {
     }
 
     #[test]
-    fn s09_under_kag_lets_an_ask_made_inside_the_running_call_pass_busy() {
+    fn s09_under_kag_lets_an_ask_made_inside_the_running_call_pass_the_retry() {
         // Decision E10: the first form's exemption reads a field naming the
-        // ask's call, in the path's busy check and the plain model's alike.
-        // `nested`: a call on p whose handler calls `sell` on p from inside
-        // it. The exemption lets that ask pass; with no exemption (s13) it
-        // is refused `busy` for good.
+        // ask's call, in the path's retry check (`stream-numbers.16`) and the
+        // plain model's alike. `nested`: a call on p whose handler calls
+        // `sell` on p from inside it. The exemption lets that ask pass; with
+        // no exemption (s13) it is refused `retry` for good.
         let kag = StreamOption::parse("kag-c0").expect("a candidate");
         let r = scenario("nested", Plant::S09, kag);
         assert!(r.is_ok(), "s09 on nested: {r:?}");

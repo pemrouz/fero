@@ -63,7 +63,6 @@ pub const DONE: u8 = 0;
 pub const ABSENT_ROW: u8 = 15;
 pub const CONFLICT: u8 = 50;
 pub const THREW: u8 = 56;
-pub const BUSY: u8 = 75;
 pub const TIMEOUT: u8 = 90;
 pub const UNKNOWN: u8 = 91;
 pub const NO_LEADER: u8 = 140;
@@ -324,7 +323,9 @@ pub enum Verdict {
     /// Refused by this code, once its judged log end commits.
     Refused(u8),
     Gap,
-    Busy,
+    /// A later ask of a writer behind its live call to the partition
+    /// (`stream-numbers.16`): refused `retry`, at once; nothing changes.
+    Retry,
     /// At or below its stream's mark: answered from the log.
     Repeat,
     Held,
@@ -825,9 +826,10 @@ pub const PLANTS: [PlantRow; 40] = [
     row(Plant::S17, "s17", "route-forward.1", "tail", &[], &["calls"]),
     // s19 and s20 are read with `judge` too (decision E8): the page's own
     // rule, fixed before the run, puts `judge` in every row whose rule the
-    // plain model holds, and it holds `call.busy` and `call.hold`. The rows
-    // as the page writes them slipped on that rule; this is no widening.
-    row(Plant::S19, "s19", "new:call.busy", "calls", &["call-behind"], &["order", "judge"]),
+    // plain model holds, and it holds `stream-numbers.16` (the page's
+    // `call.busy`) and `call.hold`. The rows as the page writes them slipped
+    // on that rule; this is no widening.
+    row(Plant::S19, "s19", "stream-numbers.16", "calls", &["call-behind"], &["order", "judge"]),
     row(Plant::S20, "s20", "new:call.hold", "calls", &["call-behind"], &["order", "judge"]),
 ];
 
@@ -1926,10 +1928,11 @@ fn hand_session(server: u32, life: u64) -> u64 {
 }
 
 /// Whether a last answer is definite: `ok`, `threw`, or a final refusal.
-/// `unknown` and `skipped` are not.
+/// `unknown` and `skipped` are not, nor is an answer that asks the writer
+/// to send again (`gap`, `retry`, `no-leader`, `moved`), nor `timeout`.
 #[must_use]
 pub fn definite(code: u8, skipped: bool) -> bool {
-    !skipped && !matches!(code, TIMEOUT | UNKNOWN | GAP | BUSY | NO_LEADER | MOVED)
+    !skipped && !matches!(code, TIMEOUT | UNKNOWN | GAP | RETRY | NO_LEADER | MOVED)
 }
 
 /// Whether number `n` of `stream` is a hole of its writer in a slot across
@@ -2528,7 +2531,7 @@ impl<P: Path + Plantable> LeadWorld<P> {
         // has logged no record yet and the copy's newest entry with a record
         // is at or below its commit index.
         let rec = c.step_recs;
-        let needs = !j.logged() && got.iter().any(|a| a.answer.code != GAP && a.answer.code != BUSY);
+        let needs = !j.logged() && got.iter().any(|a| a.answer.code != GAP && a.answer.code != RETRY);
         let settled = needs && rec == 0 && last_record(&c.disk, c.path.applied()) <= commit;
         watch.at_once(server, group, j, &got, settled);
         watch.answers(server, group, "a judgement", &got, &want);
@@ -3627,7 +3630,7 @@ fn hash_verdict(t: &mut Trace, v: Verdict) {
             t.u8(c);
         }
         Verdict::Gap => t.u8(3),
-        Verdict::Busy => t.u8(4),
+        Verdict::Retry => t.u8(4),
         Verdict::Repeat => t.u8(5),
         Verdict::Held => t.u8(6),
         Verdict::NoLeader => t.u8(7),
@@ -3678,7 +3681,7 @@ impl<P: Path + Plantable> World for LeadWorld<P> {
         self.relays.clear();
         self.lives.clear();
         self.plain = Plain::new(GROUPS);
-        self.plain.refuse_busy(self.opt.kernel == Kernel::Kag);
+        self.plain.retry_behind_calls(self.opt.kernel == Kernel::Kag);
         self.plain.count_at_end(self.opt.kernel == Kernel::Kbg);
         self.plain.first_form(self.plant == Plant::S09);
         for m in &mut self.raft {
@@ -4236,13 +4239,13 @@ mod tests {
     }
 
     #[test]
-    fn under_kag_c0_a_call_refused_busy_ends_at_the_deadline_it_had_when_made() {
+    fn under_kag_c0_a_call_refused_retry_ends_at_the_deadline_it_had_when_made() {
         // Decision E15 (`error-shape.3`): a call with no definite answer
         // within its timeout ends, counted from when it was made. Under
-        // K-a-gap a client's second call to a partition is refused `busy`
-        // while its first call there runs; the hand-ins are held, so that
-        // run never ends. With a deadline started again at each copy, the
-        // second call is sent again for ever.
+        // K-a-gap a client's second call to a partition is refused `retry`
+        // while its first call there runs (`stream-numbers.16`); the
+        // hand-ins are held, so that run never ends. With a deadline started
+        // again at each copy, the second call is sent again for ever.
         let cfg = Config { burst_per_1000: 0, ..Config::BASE };
         let opt = StreamOption::parse("kag-c0").expect("a candidate");
         let mut e = Exec::new(LeadWorld::<ModelPath>::new(cfg, opt));
@@ -4267,7 +4270,22 @@ mod tests {
             assert!(matches!(a.status, Status::Done { code: UNKNOWN, .. }), "call {link}: {a:?}");
             assert!(a.done_at < made + last, "call {link} ended at tick {}, made at {made}", a.done_at);
         }
-        assert!(s.asks[ix(second)].copies > 10, "refused busy and sent again: {:?}", s.asks[ix(second)]);
+        assert!(s.asks[ix(second)].copies > 10, "refused retry and sent again: {:?}", s.asks[ix(second)]);
+    }
+
+    #[test]
+    fn no_answer_that_asks_the_writer_to_send_again_is_definite() {
+        // `retry` while the writer's call runs (`stream-numbers.16`) asks the
+        // writer to send the same ask again (`route-smart.2`), as `gap`,
+        // `no-leader` and `moved` do: never a final answer
+        // (`writer-judging.2`). The `order` monitor checks only final ones.
+        for code in [RETRY, GAP, NO_LEADER, MOVED, UNKNOWN, TIMEOUT] {
+            assert!(!definite(code, false), "code {code} is not final");
+        }
+        for code in [DONE, ABSENT_ROW, CONFLICT, THREW] {
+            assert!(definite(code, false), "code {code} is final");
+            assert!(!definite(code, true), "code {code} with skipped is not final");
+        }
     }
 
     #[test]

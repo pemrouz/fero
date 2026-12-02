@@ -32,8 +32,8 @@ const OK: u8 = 0;
 const ABSENT: u8 = 15;
 const CONFLICT: u8 = 50;
 const THREW: u8 = 56;
-const BUSY: u8 = 75;
 const UNKNOWN: u8 = 91;
+const RETRY: u8 = 142;
 const GAP: u8 = 144;
 
 /// What the stream table keeps for a call's number: a copy of a taken call
@@ -738,8 +738,9 @@ fn fold_items(m: &mut Mine) {
 pub struct Plain {
     groups: Vec<Group>,
     mine: BTreeMap<(u32, u32), Mine>,
-    /// The stream option refuses `busy` (K-a-gap).
-    busy: bool,
+    /// The stream option refuses `retry` behind a writer's live call
+    /// (K-a-gap, `stream-numbers.16`).
+    retry: bool,
     /// The stream option counts a call's number at its end (K-b-gap).
     at_end: bool,
     /// The first form (planted mistake s09): an ask made inside a running
@@ -784,12 +785,14 @@ impl Plain {
             g.snaps.push((Facts::default(), Values::new()));
             gs.push(g);
         }
-        Plain { groups: gs, mine: BTreeMap::new(), busy: false, at_end: false, first: false }
+        Plain { groups: gs, mine: BTreeMap::new(), retry: false, at_end: false, first: false }
     }
 
-    /// The stream option's kernel side refuses `busy` (K-a-gap).
-    pub fn refuse_busy(&mut self, on: bool) {
-        self.busy = on;
+    /// The stream option's kernel side (K-a-gap): a later ask of a writer to
+    /// a partition while that writer's call to it runs is refused `retry`
+    /// (`stream-numbers.16`).
+    pub fn retry_behind_calls(&mut self, on: bool) {
+        self.retry = on;
     }
 
     /// The stream option's kernel side counts a call's number at its end
@@ -799,7 +802,7 @@ impl Plain {
     }
 
     /// The first form of the wait (planted mistake s09): an ask made inside
-    /// a running call's own handler passes that run's `busy`.
+    /// a running call's own handler passes that run's `retry`.
     pub fn first_form(&mut self, on: bool) {
         self.first = on;
     }
@@ -971,7 +974,7 @@ impl Plain {
         commit: u64,
     ) -> (Judged, Vec<AnswerOut>) {
         self.prepare(group, server, tail, commit);
-        let (busy, at_end, first) = (self.busy, self.at_end, self.first);
+        let (retry, at_end, first) = (self.retry, self.at_end, self.first);
         let m = self.mine.get_mut(&(server, group)).expect("prepared");
         let Mine { end, items, waits, runs, .. } = m;
         let end = end.as_ref().expect("prepared");
@@ -1017,7 +1020,9 @@ impl Plain {
             return (Judged { verdict: Verdict::Gap, stamped: None, mark }, vec![gap]);
         }
         // K-a-gap: the writer's own call to this partition still runs here
-        // (in the first form, unless the ask was made inside that call).
+        // (in the first form, unless the ask was made inside that call), so
+        // the ask is refused `retry` and the writer sends it again
+        // (`stream-numbers.16`).
         let on = (k.group, k.partition.clone());
         let waits = |id: &(u64, u64), r: &Run| {
             r.ended.is_none()
@@ -1026,9 +1031,9 @@ impl Plain {
                 && r.on == on
                 && !(first && ask.inside == Some(*id))
         };
-        if busy && runs.iter().any(|(id, r)| waits(id, r)) {
-            let b = reply(ask, Said { code: BUSY, version: None, current: None, skipped: false });
-            return (Judged { verdict: Verdict::Busy, stamped: None, mark }, vec![b]);
+        if retry && runs.iter().any(|(id, r)| waits(id, r)) {
+            let b = reply(ask, Said { code: RETRY, version: None, current: None, skipped: false });
+            return (Judged { verdict: Verdict::Retry, stamped: None, mark }, vec![b]);
         }
         let seq = facts.seqs[ix(s)] + 1;
         let num = (ask.stream, ask.number, ask.floor);
@@ -1459,5 +1464,38 @@ mod tests {
         assert_eq!((j.verdict, now[0].answer.code), (Verdict::Gap, GAP));
         let answered = m.committed(0, 0, 1);
         assert_eq!(answered.len(), 3, "the first write, its repeat, and the conflict resting on entry 1");
+    }
+
+    #[test]
+    fn a_later_ask_of_the_writer_behind_its_live_call_is_refused_retry() {
+        // `stream-numbers.16` (K-a-gap): while a writer's call to a
+        // partition runs, its later ask to that partition is refused
+        // `retry` at once and changes nothing; another writer's ask is
+        // judged. Without the option the same ask is taken.
+        use crate::lead::{Call, Method};
+        let set = ChangeKind::Set(Val::Int(1));
+        let key = Key { group: 0, partition: b"a".to_vec(), row: None };
+        let call = Call { method: Method::Sell, path: Some(key), other: None, pick: 1 };
+        let call = Ask { body: AskBody::Call(call), ..ask(1, 0, 0, set.clone(), Guard::None) };
+        let behind = ask(2, 1, 0, set.clone(), Guard::None);
+        for on in [true, false] {
+            let mut m = Plain::new(1);
+            m.retry_behind_calls(on);
+            let (j, now) = m.judge(0, 0, &call, &[], 0);
+            assert_eq!((j.verdict, now.len()), (Verdict::Call, 0), "the call is taken and runs");
+            let (j, now) = m.judge(0, 0, &behind, &[], 0);
+            if !on {
+                assert_eq!(j.verdict, Verdict::Taken(version((0, 2))), "no option: taken");
+                continue;
+            }
+            assert_eq!(j, Judged { verdict: Verdict::Retry, stamped: None, mark: 1 }, "nothing logged, the mark stays");
+            assert_eq!(now.iter().map(|o| o.answer.code).collect::<Vec<_>>(), [RETRY], "answered at once");
+            let w = Writer::Session(7);
+            let other = Ask { session: 7, writer: w, stream: 7, link_ask: 1, number: 1, before: 0, ..behind.clone() };
+            let (j, _) = m.judge(0, 0, &other, &[], 0);
+            assert_eq!(j.verdict, Verdict::Taken(version((0, 2))), "another writer's ask is judged");
+            let (j, now) = m.judge(0, 0, &Ask { copy: 1, ..behind.clone() }, &[], 0);
+            assert_eq!((j.verdict, now[0].answer.code), (Verdict::Retry, RETRY), "sent again: refused again");
+        }
     }
 }

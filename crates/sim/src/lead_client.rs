@@ -4,7 +4,7 @@
 //! A **session** numbers its asks per slot, sends each copy to the server it
 //! thinks leads the ask's group, and takes only the answer to its latest
 //! copy. A write with no answer is sent again in the background after a
-//! timeout, with the same number. A copy refused `gap` or `busy` is sent
+//! timeout, with the same number. A copy refused `gap` or `retry` is sent
 //! again after one tick, its number before worked out afresh. A call with no
 //! definite answer by its deadline is told `unknown` and not sent again; its
 //! number becomes a hole (rechain).
@@ -29,7 +29,7 @@
 //! deadlines; for a server session the deadline counts from its first copy
 //! sent over the network, since before that it had none.
 
-use crate::lead::{slot_of, stream_slot, BUSY, DONE, GAP, GROUPS, MOVED, NO_LEADER, RETRY, SERVERS, TIMEOUT, UNKNOWN};
+use crate::lead::{slot_of, stream_slot, DONE, GAP, GROUPS, MOVED, NO_LEADER, RETRY, SERVERS, TIMEOUT, UNKNOWN};
 use crate::lead::{Answer, Ask, AskBody, Call, CallId, CallMix, Change, ChangeKind, ClientRule, Config, Guard, Key};
 use crate::lead::{Method, Plant, Val, Version, Writer};
 use crate::num::{ix, len32, len64};
@@ -357,7 +357,7 @@ impl Session {
                 // A call with no definite answer by its deadline is told
                 // `unknown` and not sent again (`error-shape.3`, outcome
                 // unknown: a copy left the client), whether its copy is out
-                // or it waits to go again after a refusal (`gap`, `busy`,
+                // or it waits to go again after a refusal (`gap`, `retry`,
                 // `no-leader`, `moved`). A copy that went straight to its
                 // own server's kernel is not timed (decision E5): its
                 // `deadline` is `NEVER`.
@@ -523,11 +523,12 @@ impl Session {
                 Status::Again { at: now + 2 }
             }
             // @rule route-smart.1: on moved, send the same attempt again to
-            // the server named. @rule route-smart.2: on retry, the same (only
-            // a relay under planted mistake s17 answers it here).
+            // the server named. @rule route-smart.2: on retry, the same: a
+            // later ask behind its writer's live call (`stream-numbers.16`),
+            // or a relay's answer under planted mistake s17.
             MOVED | RETRY => Status::Again { at: now + 1 },
             // @rule stream-numbers.6: after gap, send again, in order.
-            GAP | BUSY => Status::Again { at: now + 1 },
+            GAP => Status::Again { at: now + 1 },
             // A write that may have committed is sent again in the
             // background, with the same number, until a definite answer.
             UNKNOWN if !call => Status::Again { at: now + 2 },
@@ -1022,13 +1023,13 @@ mod tests {
     #[test]
     fn a_calls_deadline_counts_from_when_it_was_made_not_from_each_copy() {
         // Decision E15 (`error-shape.3`: "no definite answer within its
-        // timeout"): a copy refused `busy` or `gap` is sent again, and the
+        // timeout"): a copy refused `retry` or `gap` is sent again, and the
         // call still ends at the one deadline it had when it was made. With
         // a deadline started again at each copy, a call refused at once each
         // time never ends.
         let cfg = Config::BASE;
         let last = cfg.call_timeout_min + cfg.call_timeout_span;
-        for code in [BUSY, GAP] {
+        for code in [RETRY, GAP] {
             let mut s = Session::new(9, 4, &cfg, 1);
             s.make(call(0, "c"), 0);
             refuse_each_copy(&mut s, code, 10 * last);

@@ -58,7 +58,7 @@ use crate::lead::{
     HandOutcome, Judged, Kernel, Key, LogEntry, Notice, NumberedVisit, Path, PathTally, Plant, Plantable,
 };
 use crate::lead::{StreamOption, TableItem, Taken, Val, Verdict, Version};
-use crate::lead::{ABSENT_ROW, BUSY, CONFLICT, DONE, GAP, THREW, UNKNOWN};
+use crate::lead::{ABSENT_ROW, CONFLICT, DONE, GAP, RETRY, THREW, UNKNOWN};
 use crate::num::{ix, ix64, len32, len64};
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec;
@@ -1442,12 +1442,13 @@ impl Path for ModelPath {
             out.push(ModelPath::out(ask, Ans { code: GAP, version: None, current: None, skipped: false }));
             return Judged { verdict: Verdict::Gap, stamped: None, mark };
         }
-        // @rule new:call.busy: under K-a-gap an ask to a partition while a
-        // run of its writer's call to it is live in this term is refused
-        // busy, at once; nothing changes. (Planted mistake s19: no busy.)
+        // @rule stream-numbers.16: under K-a-gap a later ask of a writer to a
+        // partition while a run of that writer's call to it is live in this
+        // term is refused retry (`route-smart.2`), at once; nothing changes,
+        // and the writer sends it again. (Planted mistake s19: no retry.)
         if self.opt.kernel == Kernel::Kag && self.plant != Plant::S19 && self.live_call(ask, k) {
-            out.push(ModelPath::out(ask, Ans { code: BUSY, version: None, current: None, skipped: false }));
-            return Judged { verdict: Verdict::Busy, stamped: None, mark };
+            out.push(ModelPath::out(ask, Ans { code: RETRY, version: None, current: None, skipped: false }));
+            return Judged { verdict: Verdict::Retry, stamped: None, mark };
         }
         let c = match &ask.body {
             AskBody::Call(_) => return self.take_call(ask, &key, part, mark),
@@ -1993,6 +1994,53 @@ mod tests {
         let mut keys = Vec::new();
         g.rows(&mut |k, _, _| keys.push(k.to_vec()));
         assert_eq!(keys, [key_bytes(&key("c"))]);
+    }
+
+    #[test]
+    fn a_later_ask_of_the_writer_behind_its_live_call_is_answered_retry() {
+        // `stream-numbers.16` (K-a-gap): while a run of a writer's call to a
+        // partition is live in this term, a later ask of that writer to it
+        // is refused `retry` at once and changes nothing; another writer's
+        // ask is judged. `retry` is never a final answer: the writer sends
+        // the same ask again (`route-smart.2`).
+        use crate::lead::{definite, Call, Method, Writer};
+        let kag = StreamOption::parse("kag-c0").expect("a candidate");
+        let mut l = ModelPath::new_copy(0, 0, kag);
+        l.gained(1, &[]);
+        let mut out = Vec::new();
+        let call = Call { method: Method::Sell, path: Some(key("a")), other: None, pick: 1 };
+        let call = Ask { body: AskBody::Call(call), ..ask(1, "a", ChangeKind::Remove) };
+        assert_eq!(l.judge(&call, &mut out).verdict, Verdict::Call, "the call is taken and runs");
+        assert!(out.is_empty(), "its answer waits for the run");
+        let behind = ask(2, "a", ChangeKind::Set(Val::Int(1)));
+        let j = l.judge(&behind, &mut out);
+        assert_eq!(j, Judged { verdict: Verdict::Retry, stamped: None, mark: 1 }, "nothing logged, the mark stays");
+        let got: Vec<(u64, u8, bool)> =
+            out.iter().map(|o| (o.answer.link_ask, o.answer.code, o.answer.skipped)).collect();
+        assert_eq!(got, [(2, RETRY, false)], "answered at once");
+        assert!(!definite(RETRY, false), "retry is not a final answer");
+        let other = Ask {
+            session: 7,
+            writer: Writer::Session(7),
+            stream: 7,
+            link_ask: 1,
+            number: 1,
+            before: 0,
+            ..behind.clone()
+        };
+        assert!(matches!(l.judge(&other, &mut out).verdict, Verdict::Taken(_)), "another writer's ask is judged");
+        out.clear();
+        assert_eq!(
+            l.judge(&Ask { copy: 1, ..behind.clone() }, &mut out).verdict,
+            Verdict::Retry,
+            "sent again: refused again"
+        );
+        // Planted mistake s19: no retry, so the ask is taken behind the run.
+        let mut l = ModelPath::new_copy(0, 0, kag);
+        l.set_plant(Plant::S19);
+        l.gained(1, &[]);
+        let _ = l.judge(&call, &mut out);
+        assert!(matches!(l.judge(&behind, &mut out).verdict, Verdict::Taken(_)), "s19 takes it");
     }
 
     #[test]
