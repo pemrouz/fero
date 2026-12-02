@@ -273,11 +273,15 @@ def main():
                      "rechain", "RSpec", ["NotAwait"],
                      "%s, x-await on %s: the premise must be reached" % (cand, w))
         # As built, no ask may be told skipped on a judged world: NotSkipped
-        # must pass on each (README, "The owed run", section 1).
+        # must pass on each (README, "The owed run", section 1).  It reads
+        # only status, so it runs under NSpec, where the event variable seen
+        # stays empty: the safety run's states.  Under RSpec, seen splits
+        # each state, and an "unreached" check walks them all (wnx-crash:
+        # about 8 times the safety run's states).
         if cand == "kag-c0b":
             for w, consts in worlds.items():
                 emit("2", cand, "CallStreamReach", "%s-n-skipped-%s" % (cand, w), "unreached",
-                     consts, "rechain", "RSpec", ["NotSkipped"],
+                     consts, "rechain", "NSpec", ["NotSkipped"],
                      "%s, n-skipped on %s: the premise must not be reached" % (cand, w))
         # Big bounds, optional.
         for b, consts in BIG.items():

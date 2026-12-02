@@ -6,7 +6,8 @@
    Some premises are events, not states: a stale run's hand-in dropped, a
    copy refused and later taken.  So this module adds one variable, seen,
    that notes those events as the steps happen.  It changes no step of the
-   model.  The safety runs use CallStream.tla itself, without seen. *)
+   model.  The safety runs use CallStream.tla itself, without seen.  A check
+   that reads no event runs under NSpec, where seen stays empty (below). *)
 EXTENDS CallStream
 VARIABLE seen   \* events so far, each <<kind, i, j>>
 
@@ -61,6 +62,11 @@ Ev ==
 RInit == Init /\ seen = {}
 RNext == Next /\ seen' = seen \cup Ev
 RSpec == RInit /\ [][RNext]_<<vars, seen>>
+\* For a check that reads no event: seen stays empty, so the run walks the
+\* safety run's states, not the many more that seen splits them into.  seen
+\* holds back no step, so the model's own states are the same under RSpec
+\* and NSpec.  The n-skipped checks run so (NotSkipped reads only status).
+NSpec == RInit /\ [][Next /\ UNCHANGED seen]_<<vars, seen>>
 
 Kinds == {x[1] : x \in seen}
 
