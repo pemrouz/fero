@@ -1,6 +1,6 @@
 # The stream behind a call
 
-A model study for slice 1a's first task ([spec/NOTES](../../spec/NOTES.md) item 49). One TLA+ model. **Run on 2026-11-30 and 2026-12-01: the pick is `ka-c1`, the runner-up `kbg-c0`** (see Results). **The owner then took `kag-c0` (V5-44), and its one-line mistakes ran on 2026-12-02** (see "After the owner's answer"). No product code. A second model, [models/leader-path](../leader-path/README.md), runs the pick under the real Raft port before it stands.
+A model study for slice 1a's first task ([spec/NOTES](../../spec/NOTES.md) item 49). One TLA+ model. **Run on 2026-11-30 and 2026-12-01: the pick is `ka-c1`, the runner-up `kbg-c0`** (see Results). **The owner then took `kag-c0` (V5-44), and its one-line mistakes ran on 2026-12-02** (see "After the owner's answer"). **The reading for the run V5-44 still owes, DEV-03's 85 % on `kag-c0`, is fixed before that run** (see "The owed run"). No product code. A second model, [models/leader-path](../leader-path/README.md), runs the pick under the real Raft port before it stands.
 
 Each claim below is marked: *(counted)* from the ledger or the record, *(checked)* by reading the file named or, after the run, by the model checker on every reachable state at the stated bounds, *(measured)* a time or a state count from a run, or *(reasoned)* argued and not run. Every section before Results was written before the run and says what was run and how it is judged; the model checked nothing there. Results says what the runs found.
 
@@ -799,3 +799,557 @@ Written for the record before V5-44; what came after is in "After the owner's an
 - **The weekly note:** the pick and the runner-up; the card, with its three conditions; the reading of A-10 by writer; that calls and writes behind a call to one partition now run one after another; the stage 4 rate; the slice 4 notes (the same-ask retry failure, D4; K-b's gap, D13).
 
 By the page's "What is written after the reading", these come next and are not done here: NOTES 49 closed for the stream; the "partial model:" evidence of `stream-numbers.4`, `.6` and `.7` replaced by both models; the records and rewords the pick needs, and the spec gaps both models met, each written into the spec before any code; slices.json's slice 1 models entry; and P5's two models run again with `sh probes/p5/run.sh`.
+
+## The owed run (V5-44 item 3): the reading, fixed before it runs
+
+This section was written on 2026-12-02, before the owed run, and it is not changed after it. Where the run shows it wrong, the result says so in its own lines, as "Readings taken where the page was silent or wrong" did. The end of this section lists what was known when it was written. Most numbers below come from scratch runs on copies of the model with this section's text, made before the reading was fixed; each is marked, and none is the owed run.
+
+V5-44 item 3 owes DEV-03's bar before the stream's code is merged. The owed run adds the four properties the page lacked (S4-2), worlds that reach the misses marked dead or bound, and closes the model gaps; it runs the one-line mistakes on `kag-c0`. If it falls short, the stream's code is not merged, and the bar goes back to the owner.
+
+### 1. What is judged
+
+**The candidate: `kag-c0` alone.** It is the form taken (V5-44 item 1), and the bar guards the code that is merged. `ka-c1` and `kbg-c0` are not run again; their stage 4 records stay as they are, on the old model. So two of the four model gaps V5-44 counts are not run on the forms they were found on (section 4). This is listed for the owner (section 7).
+
+**Two frames, both run, both fixed now.**
+
+- **As built** (the judged frame). `kag-c0` with the rules slice 1 writes, and with the two rules the count leaves unwritten switched off: no table of running calls (`TableOn` false) and a call's `skipped` read as `ok` (`SkipRead` "ok"). That is exactly what the need probes s06 and s18 switch off.
+- **As run** (the record frame). The same model with both rules on, as stage 4 of the record ran it.
+- Both frames carry the changes of sections 2 to 4. So the record frame is not card 0008's model: the new line in `AnswerWrite` removes behaviour, and the new ghost variable splits states (section 4).
+- The runner knows the two frames as two names, `kag-c0b` (as built) and `kag-c0r` (as run). Both are `kag-c0`; the name only picks the frame, so their results never mix with each other or with the record.
+
+**Why the headline is as built.** It is the code slice 1 merges. Each reason below was on the record before any number in this section:
+
+- Slice 1 writes neither the table of running calls nor the reading of `skipped`. NOTES 49 ("For slice 4") keeps them for a resend, and D12 wrote the relay's `unknown` (`route-forward.3`) in their place.
+- Slice 1 never sends a call again after `unknown`: `stream-numbers.14` says the call is not sent again.
+- S4C-3 already gave the forms "as written" beside the record's headline, and this page's "After the owner's answer" gave `kag-c0` "as built" beside it.
+
+The choice is not argued as the stricter one, because it is not. On the pick's way, as built scores higher than as run for this candidate: in the record (30 of 48 against 27 of 50) and in the forecast (section 6). On any run, as run scores higher. So the frame moves the figure. That is why every frame's pass line is fixed below, before the run, and why the frame is listed for the owner (section 7). D18 read the record's headline as run, after its run; for the owed run, this section fixes the frame before it.
+
+**Which runs count as built (the judged runs).**
+
+- The 13 worlds of the record and the 8 new worlds of section 3, all with rechain (the pick's way after `unknown`). Each runs every safety property and the five properties of section 2.
+- The `O1Def` run of each of those 21 worlds.
+- The 4 live runs (`live`, `nest-live`, `chain-live`, `retry-live`).
+
+These are the page's required runs, with the owed worlds added.
+
+**The resend runs are not judged as built.**
+
+- They model a step slice 1 does not make (`stream-numbers.14`), and the page ran them for the record, as the pick's step 2.
+- As built, `kag-c0` fails `OkTrue` on all three with nothing planted *(measured, scratch)*. TLC stops at the first property that fails, so the others were not checked there.
+- The as-built runner does not run them in stage 3 or stage 4.
+- **What this costs, as built: no catch is known to be lost** *(reasoned, not run)*:
+  - m11 is now caught on a judged run (section 4).
+  - m30, m60 and m62 were caught on `rs-crash` by `OkTrue`. As built, `OkTrue` fails there unplanted, so by E13 those catches would not count.
+  - m34 does not apply as built (below).
+  - m54's catch went through the table (misses.txt).
+  - m61's property, `NoLostOk`, cannot fire as built (below).
+  - Not run: whether another property would catch m30, m60 or m62 on a resend run as built.
+- In the record frame the resend runs count, as D17 read the record.
+
+**The pairs.** One rule, stated now: a one-line mistake applies to a frame when its line is part of that frame's text as judged. Lines that carry a rule the frame switches off are not part of it.
+
+- As built, that takes out m34 and m64. Their lines carry `new:call.table`, and every one of those lines is the table's switch or sits behind it (the branch that starts `ELSE IF TableOn`). As D8 read s08, planting them as built makes another form, not a mistake of this one. *(checked: CallStream.tla, mutants.txt)*
+- No other pair live on `kag-c0` sits on such a line *(checked: mutants.txt)*.
+- m69 and m70, the two mistakes of the new line in `AnswerWrite` (section 4), count in every figure, as D14 counted the mistakes of lines marked before stage 4.
+- **As built: 50 pairs** (the record's 50, less m34 and m64, plus m69 and m70). **As run: 52 pairs.**
+
+**Equivalent mistakes stay in.**
+
+- DEV-03 asks for 85 % of the one-rule mutants made as DEV-10 says, and the spike figures it names (16 of 18 and 19 of 22) counted equivalent mutants in *(checked: the design record, REQUIREMENTS DEV-03; E17 part 1)*.
+- E14b read the bar as met only when equivalent mutants are left out, which means it was not met as written; only E17b's "in the sense part 1 used" is loose *(checked: the design record)*.
+- P5, models/slot-move and this page's record all counted them in *(checked: probes/p5/README.md, models/slot-move/README.md, results/mutants.md)*.
+- Leaving them out would restate a MUST bar. That is the owner's (section 7). Figures with them out are given beside the headline, never in its place.
+
+**What "equivalent" means here.** A pair is classed equivalent only when both hold:
+
+1. A reason says no reachable state, at any bound, tells it apart from the unplanted model.
+2. On every judged run of its frame it gives the same distinct states and the same depth as the unplanted model of that frame (the new model, not the record's counts, section 4).
+
+E17's runner also compared a digest of the state graph. This runner keeps no graph, so (2) is support, not proof; the reason in (1) carries the class. Some lines act only in a state that no judged run of the frame reaches, though a run outside the frame shows them acting (m30, m60, m61, m62 as built). Those pairs are classed "dead in slice 1's frame", never equivalent.
+
+**The pass lines, fixed now for every frame.** A frame passes at 85 % of its pairs, rounded up.
+
+| Frame | Runs | Pairs | Pass line |
+|---|---|---|---|
+| **As built: the headline** | the judged runs | 50 | 43 |
+| As run, the pick's way | the 21 worlds with rechain, their `O1Def` runs, the 4 live runs | 52 | 45 |
+| As run, any run | the same, and the 3 resend runs | 52 | 45 |
+
+Given beside, as figures only: each frame with its equivalent pairs left out (the pass line is then 85 % of the pairs left, rounded up), and the headline without its one catch by a direct check (below).
+
+**The verdict.** It is the headline's: 43 or more of 50 caught is a pass, 42 or fewer is a fall-short. If a frame of the table gives the other verdict, the builder reports both, and the owner decides (V5-40 item 1). The stream's code is not merged before then.
+
+**The catch rule is the record's** (E13, S4-5). A pair is caught when a property of its row fails on a run of its frame where that property holds with nothing planted. Every one-line row reads "safety O1Def", and "safety" now also holds the five properties of section 2.
+
+**A catch by a direct check is marked.** `DoorRests` (section 4) checks the purpose of one guard almost directly. Its catch of m45 counts, as models/slot-move counted its direct check `Whole`, but it is marked "by a direct check", and the figure without it is given beside.
+
+**Properties that cannot fire as built.**
+
+- No judged run tells any ask `skipped` with nothing planted: `NotSkipped` holds on all 21 worlds *(measured, scratch)*. So, unplanted, `NoFalseSkip`, `NoFalseSkipOwn` and `NoLostOk` pass with no premise reached on every judged run. Those passes are vacuous, and they are recorded as such, not as evidence.
+- Their catches still count, by E13: such a property holds unplanted there, and a mistake that makes a false skip makes a harm it sees. As built, `NoFalseSkip` catches s02, m31 and m37, and `NoFalseSkipOwn` catches m56 *(measured, scratch)*.
+- **`NoLostOk` can never fire as built.** A call is told `skipped` only in `SkipTell`, when `SkipRead` is "unknown". Those lines carry no mark, so no one-line mistake brings that path back *(checked: CallStream.tla, mutants.txt)*. So one of the four owed properties adds nothing to the bar as built.
+- **The page's vacuity rule, as built.** The page says a premise that is not reached makes the model fixed until it is. Here the reach check of `NoFalseSkip` (`r-skip`, a call told `skipped`) is not reached as built *(measured, scratch)*. That is the frame, not a weak model: as built, a call's `skipped` reads as `ok`. The harm `NoFalseSkip` guards on a call then shows as a false `ok`, which `OkTrue` reads, and `OkTrue`'s premise is reached (`r-ok`). So as built, `r-skip` and a `NotSkipped` check on each judged world must find their premise *unreached*. The model is not changed to reach them. This reading is listed for the owner (section 7).
+
+**Stages 2 and 3 as built must show exactly this** (anything else stops the run before stage 4, and is reported; the model is not changed to fit):
+
+- Every judged run passes with nothing planted, and the 4 live runs can finish *(measured, scratch: all 46)*. A failure here is a finding against the pick: it goes to the owner as a card (section 7).
+- The 3 resend runs fail `OkTrue` with nothing planted. This is recorded.
+- `r-skip` and the 21 `NotSkipped` checks are not reached (above).
+- Every other reach check of `kag-c0` is reached:
+  - the 17 other `r-` checks;
+  - `t-again`, `x-revive` and the three `x-await` checks;
+  - the three new door checks of section 2.
+  
+  All 25 were reached in scratch *(measured, scratch)*.
+- The 12 named plants that apply to `kag-c0` are each caught by their row. **The rows of s05 and s10 are read with `OkTrue` added, as built only, marked as widened rows.**
+  - The rows were written for the model as run. As built, both plants are seen only by `OkTrue`: s05 on `retry` (8-state trace), s10 on `dup` (7-state trace). Their rows' own properties do not fail on any judged run *(measured, scratch)*.
+  - D11 already recorded s10's `OkTrue` catch on `dup`, outside its row, in the record.
+  - This is the builder's call by V5-40 item 3, but it was known from scratch before it was fixed, so it is listed (section 7).
+  - The other 10 are caught by their rows as built *(measured, scratch)*.
+- The need probes:
+  - s06, s18, s17s06 and s17s18 do not apply as built: each switches off what the frame already switches off.
+  - s17 must be caught. As built, `OkTrue` fails on `dup` (7-state trace) *(measured, scratch)*, so the relay's `unknown` (`route-forward.3`) is shown needed in the built frame too.
+  - s11 does not apply to `kag-c0` (its column).
+
+**Stages 2 and 3 in the record frame** keep the record's rules. Every required run and every resend run passes with nothing planted; every reach check is reached; every named plant is caught by its row, unwidened. In scratch, all of these held: the 23 reach checks *(measured, scratch)*; s05 stuck on `retry-live`; s10 caught by `NoFalseSkip` on `rs-crash`; the other 10 named plants caught by their rows *(measured, scratch)*. A different outcome here is reported with the result. It does not change the judged frame's verdict.
+
+### 2. The five properties
+
+The four of S4-2, and `DoorRests`, which closes gap 1 (section 4). They go into `CallStream.tla` with what they need. None reads an operator whose line carries a mistake live on `kag-c0`: `CL`, `Marked`, `IsCall`, `Ended` and `StreamOf` carry no live mark *(checked: CallStream.tla, mutants.txt)*. `NoLostOk` is written out, not through `RunCommitted`, whose lines carry m12 to m14, since a property a mistake changes could "catch" that mistake falsely. `OkOwnNumber` reads only calls a run answered (`answeredBy[a] # 0`), so it never stops TLC with an error (S4-2's first text went through `RunById`, which does when `answeredBy` is 0); a call told `ok` with no run is `OkTrue`'s to see.
+
+```tla
+\* DOOR TRUE: a write told door (refused outside the log) has no committed entry.
+DoorTrue == \A a \in Asks : status[a] = "door" =>
+    ~\E i \in DOMAIN CL("g0") : CL("g0")[i].t = "w" /\ CL("g0")[i].a = a
+
+\* NO FALSE SKIP, OWN RECORD: an ask told skipped has a committed record of its
+\* own, not only its number.
+NoFalseSkipOwn == \A a \in Asks : status[a] = "skipped" =>
+    \E i \in DOMAIN CL("g0") : /\ CL("g0")[i].sid = StreamOf(a) /\ CL("g0")[i].n = num[a]
+                               /\ Marked(CL("g0")[i]) /\ CL("g0")[i].a = a
+
+\* OK FROM ITS OWN NUMBER: a call told ok got it from a run of its current number.
+OkOwnNumber == \A a \in Asks : (IsCall(a) /\ status[a] = "ok" /\ answeredBy[a] # 0) =>
+    \E r \in runs : r.id = answeredBy[a] /\ r.n = num[a]
+
+\* NO LOST OK: a call is not told skipped while a run of its number ended in
+\* this term with every record committed (its kept answer would be ok).
+\* Written out, not through RunCommitted, whose lines carry mistakes.
+NoLostOk == \A a \in Asks : (IsCall(a) /\ status[a] = "skipped") =>
+    ~\E r \in runs : /\ r.a = a /\ r.n = num[a] /\ r.t = term /\ ~r.cancelled /\ Ended(r)
+                    /\ \A g \in G : \A i \in DOMAIN log[g] : log[g][i].run = r.id => i <= ci[g]
+                    /\ ~\E m \in msgs : m.g = "g1" /\ m.run = r.id
+
+\* DOOR RESTS (gap 1): the log a write's door refusal was judged on is still
+\* the start of g0's log: every later leader holds what the refusal read.
+DoorRests == \A a \in Asks : status[a] = "door" =>
+    /\ Len(doorBasis[a]) <= Len(log["g0"])
+    /\ SubSeq(log["g0"], 1, Len(doorBasis[a])) = doorBasis[a]
+```
+
+**The one new variable, `doorBasis`, is a ghost.** No step reads it. The full change:
+
+```tla
+VARIABLES ...,
+          roughAfterRetry,  \* ghost for the live run: a fault after a retry began
+          doorBasis         \* ghost: doorBasis[a], the log a refusal of write a told door was judged on
+
+vars == <<grp, cli, ldr, oth, roughAfterRetry, doorBasis>>
+
+\* in DoorRefuse: the refusal keeps the log it was judged on
+    /\ refusing' = refusing \cup {[a |-> m.a, n |-> m.n, c |-> m.c, at |-> Len(log["g0"]),
+                                   basis |-> log["g0"]]}
+
+\* in Init
+        /\ doorBasis = [a \in Asks |-> <<>>]
+
+\* when a write is told door, the ghost keeps the basis of the refusal answered
+DoorGhost == doorBasis' = [a \in Asks |->
+    IF status[a] # "door" /\ status'[a] = "door"
+    THEN (CHOOSE x \in refusing \ refusing' : x.a = a).basis
+    ELSE doorBasis[a]]
+Calm == CalmStep /\ UNCHANGED roughAfterRetry /\ DoorGhost
+Rough == RoughStep /\ RoughMark /\ UNCHANGED doorBasis
+```
+
+The `CHOOSE` never runs over an empty set. `DoorAnswer` is the only step that sets `door`, and it takes out of `refusing` exactly the one refusal it answers, whose `a` is the write told `door` *(checked: CallStream.tla)*. A `CHOOSE` over an empty set would stop TLC with an error, not a verdict.
+
+**The reach checks** go into `CallStreamReach.tla` beside the others. As there, each says "the premise is never reached".
+
+```tla
+NotDoor     == ~\E a \in Asks : status[a] = "door"
+NotDoorBack == ~\E a \in Asks : status[a] = "door" /\ Len(doorBasis[a]) > 0
+\* a refusal at the door judged on a log end that has not committed yet (what m45 answers early)
+NotDoorTail == ~\E x \in refusing : x.at > ci["g0"]
+NotSkipped  == ~\E a \in Asks : status[a] = "skipped"
+```
+
+**With nothing planted, they hold on every judged run, in both frames** *(measured, scratch)*.
+
+- Every safety property, the five and `O1Def` pass on all 21 worlds.
+- Both frames give the same count on every world.
+- The 4 live runs can finish in both frames:
+  - `live`: 2,519 states, 27 goals;
+  - `nest-live`: 583 states, 16 goals;
+  - `chain-live`: 3,730 states, 23 goals;
+  - `retry-live`: 18,181 states, 6,783 judged, 31 goals;
+  - 0 cannot finish in each.
+- The resend runs:
+  - as built, `OkTrue` fails on all three (after 737, 3,598 and 490 states);
+  - as run, all three pass (95,594, 74,413 and 225,134 states).
+
+| World | Distinct states, both frames *(measured, scratch)* | The record's count (old model) |
+|---|---|---|
+| `core` | 83 | 83 |
+| `nest` | 555 | 555 |
+| `pipe` | 1,021 | 1,021 |
+| `other` | 1,554 | 1,564 |
+| `chain` | 3,679 | 3,679 |
+| `crash` | 4,096 | 4,138 |
+| `loss` | 9,442 | 10,325 |
+| `part` | 6,513 | 6,650 |
+| `revive` | 35,245 | 39,394 |
+| `dup` | 31,468 | 32,766 |
+| `nest-pipe` | 14,217 | 14,217 |
+| `retry` | 15,175 | 15,423 |
+| `nest-cross` | 256,326 | 256,326 |
+| `wnest` | 70 | new |
+| `wnx` | 2,717 | new |
+| `wnest-crash` | 3,088 | new |
+| `loss-dup` | 9,442 | new |
+| `revive-dup` | 35,245 | new |
+| `loss-c2` | 327,733 | new |
+| `retry-c2` | 341,206 | new |
+| `wnx-crash` | 1,044,408 | new |
+
+*(The record's counts: checked, results/runs.txt.)*
+
+**Their premises are reached, unless the frame rules them out** *(measured, scratch)*:
+
+- `DoorTrue`: a write told `door` (`NotDoor`), on all five worlds with the door, in 26 to 63 states.
+- `DoorRests`:
+  - a write told `door` on a log that was not empty (`NotDoorBack`), on all five, in 1,149 to 4,337 states;
+  - a refusal judged on a log end that had not committed (`NotDoorTail`), on all five, in 287 to 749 states.
+- `OkOwnNumber`: a call told `ok` by a run, as `r-ok` and `r-retry` reach as built (20,350 and 41,063 states).
+- `NoFalseSkipOwn` and `NoLostOk`:
+  - as built, not reached (section 1);
+  - as run, `r-skip` reaches a call told `skipped` on `rs-crash`.
+
+### 3. A world for each miss marked dead or bound
+
+Each new world runs every safety property, the five and `O1Def`, as the 13 do, in both frames. Its constants follow the order of `configs.py`: Script, C, MaxCrash, MaxDup, MaxLoss, Retry, Door; Timeout is off in each.
+
+| Miss | Its class in the record | World | Constants | What the planted mistake does there, as built *(measured, scratch)* |
+|---|---|---|---|---|
+| m27 | dead on these worlds | `wnest` | `WNest`, 1, 0, 0, 0, no, no | `NoStuck` fails, 11-state trace |
+| m27 | | `wnx` | `WNestCross`, 1, 0, 0, 0, no, no | `NoStuck` fails, 17-state trace |
+| m27 | | `wnest-crash` | `WNest`, 1, 1, 0, 0, no, no | `NoStuck` fails, 11-state trace |
+| m27 | | `wnx-crash` | `WNestCross`, 1, 1, 0, 0, no, no | (caught on `wnest` first) |
+| m43 | the property does not look | `loss-dup` | `PCP`, 1, 1, 1, 1, no, yes | `DoorTrue` fails, 13-state trace |
+| m43 | | `revive-dup` | `PCP`, 1, 2, 1, 1, no, yes | `DoorTrue` fails, 8-state trace |
+| m46 | the property does not look | `loss-c2` | `PCP`, 2, 1, 0, 1, no, yes | `DoorTrue` fails, 8-state trace |
+| m64 | bound | `retry-c2` | `CP`, 2, 1, 0, 1, yes, no | as built m64 does not apply (section 1); as run, `NoStuck` failed there in 15 states on the old model *(checked, scratch: misses.txt)* |
+
+The two new scripts, beside the others:
+
+```tla
+[] Script = "WNest" -> << WriteTo("p"), CallOn("p", 0, <<Ask(3), Wr("p")>>), CallOn("p", 2, <<Wr("p")>>) >>
+[] Script = "WNestCross" -> << WriteTo("p"), CallOn("p", 0, <<Ask(4)>>), CallOn("q", 0, <<Ask(5)>>),
+                              CallOn("q", 2, <<Wr("q")>>), CallOn("p", 3, <<Wr("p")>>) >>
+```
+
+They are `Nest` and `NestCross` after one write to `p`, so each outer call holds another number than its nested ask. In every old script each nested ask holds 1, and so does the run that would wait for it, so m27's stall stayed hidden (misses.txt).
+
+Notes on the worlds:
+
+- **`loss-dup` and `revive-dup`.** With nothing planted they have exactly `loss`'s and `revive`'s states. Beside the door, a relay never forwards a write twice (`~Door` in `DeliverKeep`). Only m43, which drops that guard, makes the second forward. That is the point of these worlds.
+- **m44 and m66 need no new world.** `DoorTrue` fails for m44 on `revive` (9-state trace). `OkOwnNumber` fails for m66 on `retry` (11-state trace) *(measured, scratch)*.
+- **`retry-c2` stays in the judged set as built,** though the pair it was made for does not apply there. The page says no world moves out of the required set, and dropping a world because a forecast says it catches nothing would be choosing runs by the forecast. It costs about 45 s for each pair run in full *(measured, scratch)*.
+- **m04 and m32 get no world.** Each needs the model to grow past the page's scope. They stay misses, and this is listed for the owner (section 7): V5-44 promised worlds for the misses marked dead.
+  - **m04** puts a run's ask to another group in W's session stream. Its harm needs W's own asks to reach `g1`, so that they collide there. A script alone cannot do that, whatever misses.txt's note says. In this model a root ask always goes to `g0` (`Copy` sets `g` to "g0"), and the page keeps `g1` only for the script whose handler writes to another group ("What is modelled"). A stream's numbers, its holes and the "number before" are kept by stream alone, not by group (`NextNum`, `Before`, `holes`). Asks of W to `g1` need all of these by group: about ten lines, six of them marked, so the mistakes on those lines change too *(checked: CallStream.tla, "What is modelled"; the line count reasoned)*.
+  - **m32** answers `ok` to a repeat with no record. It needs floors, the oldest number a server still keeps, and the page leaves floors out ("every answer is kept") *(checked: misses.txt, "What is not modelled")*.
+- **No big bounds are added.** None of the 47 pairs missed on the pick's way was caught on them for `ka-c1` and `kbg-c0` (S4C-6).
+
+### 4. The model gaps, and a fix to how a write is answered
+
+V5-44 counts four model gaps. They are the four pairs card 0008 classed "model gap, open": m45 on `ka-c1` and on `kbg-c0`, and m60 and m65 on `kbg-c0`. On `kag-c0` the record has one: m45 *(checked: misses.txt)*. Two gaps lie behind them.
+
+**Gap 1: the door reads nothing (m45). Closed, by a direct check.**
+
+- m45 lets a refusal at the door be answered before the log end it was judged on commits. In the model the door is a free choice, so a refusal judged on a log that a new leader then drops looks like any other refusal. Nothing failed, and `DoorTrue` held.
+- The ghost and `DoorRests` close it. A refusal now carries the log it read. `DoorRests` asks that this log is still the start of `g0`'s log while the write stands told `door`.
+- Why it holds unplanted *(reasoned; measured, scratch)*:
+  - a refusal is answered only once its log end has committed (`ci["g0"] >= x.at`);
+  - a leader change empties the refusals, so within one term the log only grows;
+  - committed entries are never dropped.
+- With m45 planted, a leader change drops part of the log the refusal read, while the write stays told `door`. As built, `DoorRests` fails on `loss`, `revive` and `loss-c2` (after 1,488, 2,164 and 4,612 states, 9-state traces) *(measured, scratch)*. `DoorTrue` does not see it: the write told `door` has no entry *(reasoned; the record's scratch runs agree, S4-1)*.
+- **Honest limits.**
+  - `DoorRests` is close to the guard it checks. It reads the rule's purpose ("the log end it was judged on has committed", `writer-judging.2`) as a state every later leader must keep, not the user's harm.
+  - It was chosen after a scratch run had shown it sees m45. So its catch is marked "by a direct check", and the figure without it is given beside.
+  - The other way to close gap 1, a door that reads rows, would show the harm in users' words, but needs rows in the model.
+
+**Gap 2: an answer is not a message from the leader (m60, m65 under K-b). Not closed.**
+
+- The model reads every answer from shared state, limited by term, not from a message the leader sent.
+- For `kag-c0`:
+  - m65 is caught: `OkTrue` on `nest` *(measured, record and scratch)*;
+  - m60 lives only in the answer to a repeat of a call, and as built no copy of a call that a leader took reaches a leader again (L7). So closing this gap changes no `kag-c0` pair *(reasoned)*.
+- The K-b pairs (m60 and m65 on `kbg-c0`) stay open, since `kbg-c0` is not run. This is listed for the owner (section 7).
+
+**A fix to the model: a write's `ok` is the answer to its latest copy.**
+
+- The record's model gives a write `ok` from its committed entry ("P5's Learn"), even while its latest copy is still on its way or was refused. Every other answer in the model takes only the answer to the latest copy (`Latest`), as `client-sessions.1` says (slice 1): a client accepts only the answer to the latest copy it sent.
+- The fix is one line in `AnswerWrite`:
+
+```tla
+\* A write's answer: once its entry committed (P5's Learn), and only as the
+\* answer to its latest copy (client-sessions.1).
+AnswerWrite(a) ==
+    /\ ~IsCall(a) /\ status[a] = "none" /\ num[a] # 0
+    /\ ~InFlight(a) /\ gapped[a] = <<>>                             \* @keeps client-sessions.1
+    /\ \E i \in 1..ci["g0"] : ...   (unchanged)
+```
+
+- **When it was found.** While reading m11's miss after the record. It was tried in scratch, with m11 planted, before this reading was fixed. It is the builder's model fix, disclosed here because it moves a pair.
+- **What it takes away.** A write told `ok` before the answer to its latest copy. With the ghost of section 2, distinct states drop on 13 of the 21 worlds:
+  - `loss` 10,356 to 9,442;
+  - `revive` 39,547 to 35,245;
+  - `dup` 32,766 to 31,468;
+  - `loss-c2` 391,615 to 327,733;
+  - `wnx-crash` 1,156,284 to 1,044,408;
+  - the goal states of `live` 34 to 27, and of `retry-live` 38 to 31.
+  
+  *(measured, scratch)*
+- **The ghost changes counts too.** It splits states though no step reads it: for example `loss` 10,325 in the record to 10,356, `revive` 39,394 to 39,547 *(checked: results/runs.txt; measured, scratch)*. So no record count can stand in for the new model's, and the test for an equivalent pair uses the new counts (section 1).
+- **What it shows.** With m11 planted, a write's copy at the mark is refused `gap` for ever; its answer can no longer come from the log, so it waits for ever. As built, `NoStuck` fails on `loss` and `dup` (12- and 13-state traces), and on five more of the old worlds *(measured, scratch)*. In the record, m11 was caught only on a resend run.
+- **No other catch is lost with it.** Each of the 30 catches the record gives as built (the 27 of the pick's way, and m38, m39, m42) is still caught on its record place with the line in *(measured, scratch)*. In the judged model, four are now caught first by another property of their row: m07, m23 and m25 by `OkTrue`, not `NoFalseSkip`, and m56 by `NoFalseSkipOwn`.
+- **Its two mistakes count.** By DEV-10 (d), each guard gets one:
+  - m69 drops `~InFlight(a)`;
+  - m70 drops `gapped[a] = <<>>`.
+  
+  Both are forecast misses. Each passes every safety property and the five on all 21 worlds as built; their `O1Def` and live runs were not run *(measured, scratch)*. The ghost and the properties get no mistakes, as properties never did.
+
+### 5. The run
+
+**Before it, in the repo, each as its own commit:**
+
+- `CallStream.tla`:
+  - the constant `Frame` ("run" or "built"), with `TableOn` and `SkipRead` read from it;
+  - the two scripts;
+  - the ghost;
+  - the five properties;
+  - the `AnswerWrite` line with its mark.
+- `CallStreamReach.tla`: the four reach checks.
+- `configs.py`:
+  - the two runner names and their frame;
+  - the eight worlds, for those two names only;
+  - the five properties in their safety runs;
+  - the door reach checks;
+  - `r-skip` and `NotSkipped` as "must not be reached" as built.
+- `run.sh`: the want "unreached".
+- `mutants.txt`:
+  - m69 and m70;
+  - the four rows whose old text sits on the frame's two lines (s06, s18, s17s06, s17s18).
+- `mutate.py`:
+  - the two names (frame, applies, n/a, widened rows, judged runs only as built);
+  - the eight worlds;
+  - the five properties;
+  - a report part for each frame.
+- A second reader reads the changes against this section before the run (the page's rule). A finding of theirs that changes the model makes every run be made again.
+- The model changes for every candidate, so the other candidates' records stay tied to the commit before these changes; they are not run again.
+
+**Commands**, after the changes:
+
+```sh
+export TLA_JAR=<the tools jar>
+python3 configs.py                                  # every cfg and runs.list
+python3 mutate.py --check                           # 91 lines, each plants and parses
+JOBS=2 WORKERS=2 ./run.sh kag-c0b                   # stages 1 to 3, as built (judged)
+JOBS=2 WORKERS=2 ./run.sh kag-c0r                   # stages 1 to 3, as run (the record frame)
+JOBS=2 WORKERS=2 PICK=kag-c0b ./run.sh mutants      # stage 4, as built (judged)
+JOBS=2 WORKERS=2 PICK=kag-c0r ./run.sh mutants      # stage 4, as run (the record frame)
+```
+
+**Order and rules.**
+
+1. Stages 1 to 3 as built. They must show what section 1 lists. If not, the run stops there.
+2. Stages 1 to 3 in the record frame. Recorded, as section 1 says.
+3. Stage 4 as built: the 50 pairs, on the judged runs only.
+4. Stage 4 in the record frame: the 52 pairs, the resend runs included, as the record ran.
+
+**A run past `LIMIT`** (900 s).
+
+- An unplanted run past `LIMIT` in stages 1 or 2 follows the page's rule: the world is cut in the page's order, for both frames alike, and every run is made again before stage 4.
+- A planted run past `LIMIT` in stage 4 counts as not catching on that run. The pair's other runs go on, and the run is listed with its world and time.
+- No world is cut after stage 4 has started.
+- The risk is low. The slowest run with nothing planted, `wnx-crash`'s `O1Def` run, took 102 s, and no planted run took more than 87 s *(measured, scratch, two runs side by side)*.
+
+**Time.**
+
+- Each frame's stage 4 gets the page's 4 hours of runs, summed (`BUDGET` 14,400 s). A pair not run in that time is listed "not run" and counts as not caught.
+- One pass of the 46 judged runs with nothing planted took 398 s summed *(measured, scratch, two runs side by side)*.
+- Stage 4 as built runs about 13 pairs in full (the forecast misses), and the catches stop early: about 1.5 to 2 hours summed *(reasoned)*.
+- In the record frame, about 17 pairs run in full, and the resend runs too: about 2.5 hours summed *(reasoned)*.
+- With stages 1 to 3, both frames take about 2.5 hours of wall time with 2 jobs *(reasoned)*.
+- DEV-03 also asks the model to finish within an hour on this box at its stated bounds *(checked: the design record, REQUIREMENTS DEV-03)*. The largest single run takes under 2 minutes *(measured, scratch)*.
+
+**What is recorded where.**
+
+- `results/runs.txt`: stages 1 and 2, one line per run, under each runner name.
+- `results/mutants.json`: every result, under its runner name.
+- `results/mutants.md`:
+  - a part "The owed run, as built (judged)", with the headline and the pairs that do not apply, with why;
+  - a part "The owed run, as run (the record frame)".
+  - The record's parts stay byte for byte.
+- `misses.txt`: one row per miss and frame, with its class and reason. The classes are the record's, with two more:
+  - "dead in slice 1's frame";
+  - "acts, no harm seen" (the line changes the states, and no required property fails).
+- This page: a Results part "The owed run", with every figure of the pass-line table, the figures beside, and the time.
+
+**What follows.**
+
+- **A pass** (43 or more of 50, and no frame of the table giving the other verdict):
+  - this bar no longer holds the stream's code back;
+  - the "partial model:" evidence of `stream-numbers.4`, `.6` and `.7` names both models;
+  - NOTES 49 closes for the stream;
+  - STATUS gets one line under "Decided by the builder";
+  - slices.json's slice 1 entry names the required runs.
+- **A fall-short** (42 or fewer):
+  - the stream's code is not merged, and the bar goes back to the owner (V5-44 item 3) as a card, with the headline, the figures beside it, and each miss explained;
+  - slice 1a goes on meanwhile;
+  - the builder does not read the bar again, and adds no world or property after the run to reach it. Anything added after the run is marked "found after the run" and reported apart.
+- **The frames disagree:** the card goes to the owner, as above, with both verdicts.
+
+### 6. Forecast (a forecast, not a result)
+
+From the record and the scratch runs listed at the end; not from a run of the owed stage 4.
+
+**As built, the headline: 37 of 50 (74.0 %), six short of the 43 needed.**
+
+- **The 37 catches.** Each was caught in scratch on a judged run where its property holds unplanted *(measured, scratch)*:
+  - The 30 the record gives as built:
+    - m02, m05, m06, m07, m08, m09, m10, m12, m15, m16, m17, m21, m23, m24, m25, m31;
+    - m35, m36, m37, m38, m39, m41, m42, m48, m50, m51, m52, m55, m56, m65.
+  - m27: `NoStuck` on `wnest`.
+  - m43: `DoorTrue` on `loss-dup`.
+  - m44: `DoorTrue` on `revive`.
+  - m46: `DoorTrue` on `loss-c2`.
+  - m66: `OkOwnNumber` on `retry`.
+  - m11: `NoStuck` on `loss`.
+  - m45: `DoorRests` on `loss`, by a direct check.
+- **The 13 misses**, with their forecast class:
+  - **m13, m14, m63: equivalent.**
+    - Record. They keep the unplanted counts on the three biggest new worlds *(measured, scratch)*.
+  - **m26: acts, no harm seen.**
+    - Equivalent in the record.
+    - Not equivalent by section 1's test: it changes the counts on `loss-c2` and `retry-c2` *(measured, scratch)*.
+  - **m54: acts, no harm seen.**
+    - It only makes an ask wait longer behind a stale run (misses.txt).
+  - **m30, m60, m61, m62: dead in slice 1's frame.**
+    - Their lines act only in the answer to a repeat of a call (L7), or on a call told `skipped` (m61) *(reasoned)*.
+  - **m32 and m04: dead on these worlds** (section 3).
+  - **m69, m70: acts, no harm seen** (section 4).
+  - What was run for the misses:
+    - All 11 old misses: the three biggest new worlds *(measured, scratch)*.
+    - m69 and m70: every safety property on the 21 worlds *(measured, scratch)*.
+    - Their other runs: not run.
+
+**Beside it** *(forecast; each figure with its own pass line)*:
+
+| Frame | Caught | Pass line | Verdict |
+|---|---|---|---|
+| **As built, the headline** | **37 of 50 (74.0 %)** | 43 | short by 6 |
+| As built, without the catch by a direct check (m45) | 36 of 50 (72.0 %) | 43 | short by 7 |
+| As built, the strict equivalents out (m13, m14, m63) | 37 of 47 (78.7 %) | 40 | short by 3 |
+| As built, the record's four equivalents out (m13, m14, m26, m63) | 37 of 46 (80.4 %) | 40 | short by 3 |
+| As run, the pick's way | 35 of 52 (67.3 %) | 45 | short by 10 |
+| As run, any run | 41 of 52 (78.8 %) | 45 | short by 4 |
+| As run, any run, the strict equivalents out | 41 of 49 (83.7 %) | 42 | short by 1 |
+| As run, any run, the record's four equivalents out | 41 of 48 (85.4 %) | 41 | a pass, by no margin |
+
+- As run, the pick's way is the record's 27, plus m11, m27, m43, m44, m45, m46, m64 and m66 *(reasoned from scratch runs on the model before the line)*.
+- As run, any run adds the record's resend catches m30, m34, m54, m60 and m62, and m61 by `NoLostOk` on `rs-crash` *(the record; scratch on the model before the line)*.
+- As run, the misses would be:
+  - m04 and m32;
+  - m38, m39 and m42 (the rules the frame keeps cover for them);
+  - the four the record calls equivalent;
+  - m69 and m70.
+
+**So the headline is forecast to fall short**, and so is every frame that counts equivalent mistakes in. One frame passes, with nothing to spare: the record frame, on any run, with the record's four equivalents left out. That frame needs two choices that are the owner's: a frame with two rules slice 1 does not write and a resend it never makes, and DEV-03 restated. It also counts m26 out, which section 1's test would keep in.
+
+What moves the rate most:
+
+- the frame: as run on any run adds 4 catches and 2 pairs;
+- equivalent pairs in or out: 3 or 4 pairs;
+- the two pairs of the new line: without them, 37 of 48 (77.1 %), still four short of 41;
+- the direct check: 1 catch.
+
+Without the `AnswerWrite` line (no m11 catch, no m69 or m70), the headline would be 36 of 48 (75.0 %), five short of 41 *(reasoned)*. So the fix does not move the rate toward a pass.
+
+### 7. Choices that may be the owner's (V5-40)
+
+By V5-40 item 1, the owner holds promises: a bar added, dropped or restated. By item 3, the builder fixes how a test is read (which runs, which count) before it runs. Each choice below is fixed here, before the run. Each is listed because it could be read as restating DEV-03 or V5-44, or because it was made knowing a scratch result.
+
+1. **The frame and the runs: as built, on the judged runs.**
+   - Why the owner's: card 0008's 86 % was projected as run, on any run, and the owner chose with that figure in view.
+   - The card did not make this question the owner's under the option taken: the line on "which runs the bar counts" is in another option's case against. V5-40 item 3 gives it to the builder.
+   - It is listed because the frames give different figures. Every frame's pass line is fixed above. If the frames' verdicts differ, the owner decides. The owner may also set the frame before the run.
+2. **Equivalent pairs count in.**
+   - Why the owner's: leaving them out would restate a MUST bar, and every frame that counts them in is forecast to fall short.
+   - Recommended: in, as DEV-03 is written and as the house counted; the other figures beside.
+3. **Only `kag-c0` is judged.**
+   - Why the owner's: card 0008's figures counted `ka-c1` and `kbg-c0` together, and V5-44 asks to close "the four model gaps", two of which are `kbg-c0`'s.
+   - Recommended: `kag-c0` alone, since it is the code merged.
+4. **Gap 2 is not closed.**
+   - Why the owner's: V5-44 promised the gaps closed.
+   - Closing it needs answers as messages from the leader. It changes no `kag-c0` pair *(reasoned)*.
+5. **No world for m04 or m32.**
+   - Why the owner's: V5-44 promised worlds for the misses marked dead.
+   - Each needs the model to grow past the page's scope: W's asks to `g1` with numbers by group ("What is modelled" keeps `g1` for a handler's write), or floors ("What is not modelled"). They count as misses.
+6. **The mistakes are the page's hand-listed 68, and the 2 of the new line; not DEV-10 (d)'s mechanical set.**
+   - Why the owner's: DEV-10 (d) says mutants are made mechanically from the model text, never hand-picked.
+   - The list has no "swap two updates" kind, and has a "read the wrong place" kind that DEV-10 (d) lacks. P5 and models/slot-move listed theirs by hand too, and said so.
+7. **m34 and m64 do not apply as built**, by the rule of section 1. The builder's, listed because it moves the denominator.
+8. **The rows of s05 and s10 are widened with `OkTrue` as built.**
+   - The builder's (V5-40 item 3, as D7 widened s07's row).
+   - Listed because the page's test of model strength passes in the judged frame only through them, and that was known from scratch.
+9. **The vacuity rule, as built.**
+   - `r-skip` and `NotSkipped` must stay unreached, rather than the model being fixed until they are reached.
+   - `NoLostOk` cannot fire as built, so one of V5-44's four owed properties adds nothing to the bar there.
+   - `NoFalseSkip` and `NoFalseSkipOwn` still catch planted mistakes.
+10. **The `AnswerWrite` line**, a model fix found after the record and tried in scratch before this reading. The builder's, disclosed. Without it, the forecast is 36 of 48 (75.0 %).
+11. **`DoorRests`**, a direct check chosen after a scratch run showed it sees m45. The builder's, disclosed; the figure without it is given.
+12. **A failure of `kag-c0` with nothing planted** on the changed model would be a finding against V5-44's pick. It goes to the owner as a card; the model is not tuned to pass. None was seen in scratch.
+
+What follows a fall-short is already fixed by V5-44 item 3: no merge, and the bar goes back to the owner.
+
+### What was known when this was written
+
+- **The record** *(checked: results/mutants.md, misses.txt)*:
+  - `kag-c0`: 50 live pairs; 27 caught on the pick's way (54.0 %), 33 on any run (66.0 %).
+  - As built: 30 of 48 on the pick's way (62.5 %), 32 of 48 on any run (66.7 %).
+  - Card 0008: 60 of 107 and 72 of 107 for `ka-c1` with `kbg-c0`.
+- **Earlier scratch numbers, on the model before the line**, in misses.txt and in "After the owner's answer":
+  - m27 fails `NoStuck` on the two scripts (11 and 17 states);
+  - m64 fails `NoStuck` on `retry` with C 2 (15 states);
+  - m43 fails `DoorTrue` beside the door with `MaxDup` 1;
+  - m46 fails `DoorTrue` with C 2;
+  - m44 fails `DoorTrue` on `revive`;
+  - m66 fails `OkOwnNumber` on `retry`;
+  - m61 fails `NoLostOk` on `rs-crash` and `rs-loss`;
+  - as built, m38, m39 and m42 fail `OkTrue` on `dup`.
+- **Scratch runs made for this reading, on copies of the model with this section's text**, with the page's settings (2 workers, `-fp 31`, two runs side by side). Nothing in the repo was changed. *(measured, scratch)*
+  - **With nothing planted, both frames:**
+    - every judged run;
+    - the resend runs;
+    - every reach check of `kag-c0`, and the four new ones;
+    - `NotSkipped` on the 21 worlds as built.
+  - **Planted:**
+    - the 30 as-built catches, each on its record place;
+    - the 7 new catches;
+    - the 12 named plants and s17, in both frames;
+    - the 11 old forecast misses, on the three biggest new worlds;
+    - m69 and m70 on the 21 worlds.
+  - No other planted mistake was run. So the 13 misses are forecast on every other run, and the record frame's catches are forecast.
+
