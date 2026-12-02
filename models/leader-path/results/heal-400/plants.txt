@@ -28,8 +28,8 @@ caught s02 new:number.rechain caught by streams at seed 1 of links; scenario cal
 caught s03 new:call.take caught by judge at seed 1 of tail; scenario late-hand-in: caught by judge
 caught s04 new:hand.stream caught by judge at seed 1 of calls
 caught s10 stream-numbers.8 caught by answers at seed 1 of tail; scenario call-unknown: caught by answers
-caught s13 new:run.stream caught by finish at seed 2 of calls; scenario nested: caught by finish
+caught s13 new:run.stream caught by finish at seed 1 of calls; scenario nested: caught by finish
 caught s14 new:hand.stream caught by judge at seed 1 of tail; scenario leader-stream: caught by judge
 caught s15 writer-judging.10 caught by answers at seed 1 of calls
-caught s17 route-forward.1 caught by calls at seed 37 of tail
-ok lead plants kbg-c0: 34 of 34 planted mistakes seen, heal 400
+FAIL plant s17 route-forward.1: NOT caught in 200 seeds of tail
+FAILED lead plants kbg-c0: 33 of 34 planted mistakes seen, heal 400

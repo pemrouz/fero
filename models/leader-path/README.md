@@ -1,6 +1,6 @@
 # The leader's path in V5-42's form
 
-A model study for slice 1a, made before its row store and write path are coded ([spec/NOTES](../../spec/NOTES.md) items 49 and 54; slices.json, slice 1, the models entry). It is a seeded simulation in [crates/sim](../../crates/sim/README.md) over the real Raft port, not a TLA+ model. **Run on 2026-11-30 and 2026-12-01: the pick `ka-c1` stands under real Raft** (see Results). No product code: the path here is a model. In slice 1a the kernel's own store runs the same seeds, schedules and monitors through the same trait.
+A model study for slice 1a, made before its row store and write path are coded ([spec/NOTES](../../spec/NOTES.md) items 49 and 54; slices.json, slice 1, the models entry). It is a seeded simulation in [crates/sim](../../crates/sim/README.md) over the real Raft port, not a TLA+ model. **Run on 2026-11-30 and 2026-12-01: the pick `ka-c1` stands under real Raft** (see Results). **The owner then took `kag-c0` (V5-44); run again on 2026-12-02 with the call timeout counted per call, `kag-c0` stands too** (see "After the owner's answer"). No product code: the path here is a model. In slice 1a the kernel's own store runs the same seeds, schedules and monitors through the same trait.
 
 Each claim below is marked: *(counted)* from the ledger or the record, *(checked)* by reading the file named, *(measured)* a time or a count from a run, or *(reasoned)* argued and not run. Every section before Results was written before the run and says what was run and how it is judged; nothing there is measured. Results says what the runs found.
 
@@ -328,7 +328,7 @@ cargo run -q --release -p sim-run -- lead-path --option kag-c0            # the 
 
 Run on 2026-11-30 and 2026-12-01, on one box with 4 cores that the call-stream runs shared. The stream options are the ones models/call-stream's reading names: the pick **`ka-c1`** (K-a with the client wait C1), the runner-up **`kbg-c0`** (K-b-gap with C0), and the control `ka-c0` *(checked: models/call-stream, "Results")*. The record is in [results/](results): [runs.txt](results/runs.txt) (the scripts' last lines, every red seed, and per option and configuration its sweep and `order` lines), [plants.txt](results/plants.txt), [cover.txt](results/cover.txt) and [path.txt](results/path.txt). A second recorded run, for the runner-up alone at a longer heal, is in [results/heal-400/](results/heal-400), with the same four files. A check called *scratch* below was run outside the record.
 
-The ids in brackets name the run's notes: E1 to E13 and D12, D13, D16 are decisions taken on findings during the run; B2 to B6 and B-fix, B-check, B6C are findings of the builder and of the checks that read each step.
+The ids in brackets name the run's notes: E1 to E15 and D12, D13, D16 are decisions taken on findings during the run; B2 to B6 and B-fix, B-check, B6C are findings of the builder and of the checks that read each step.
 
 ### In short
 
@@ -553,6 +553,7 @@ Each line: the reading, then why. The page above is not changed.
 - **E13.** A plant's catch counts only on a seed that is green without the plant; a seed red without it is skipped and the next tried. Built into the plant runner, with a test that fails on the runner without it. No plant of any option needed a skipped seed. It found s04's missing K-b form (above).
 - **D12, D16.** models/call-stream writes neither the table of running calls nor the cancel rule. So s11 applies to no option here. The path and the plain model still hold both, as `CallStream.tla`'s lines switch them on (B6C-4). On clean seeds the table never acts: 0 waits on 900 seeds (seeds 1 to 100 of `calls`, `links` and `tail`, each option) *(measured, scratch)*. No record depends on it, but s17 does: with s17, 30 waits on 40 `links` seeds.
 - **D13.** Neither model holds "a K-b kernel refuses a copy below a running call's number". Nothing in this world sends such a copy.
+- **E15 (after the owner's answer).** A call's timeout runs per call: one draw per ask, its deadline counted from when the ask was made (for a server's own session, from its first copy over the network), never moved by a copy sent again. It supersedes E14's "the model is not changed". Why: V5-44 owes `kag-c0` run with the call timeout counted per call, as `error-shape.3` says.
 
 **The builder's other readings and fixes**
 
@@ -573,6 +574,60 @@ Each line: the reading, then why. The page above is not changed.
 
 Card 0008 asked the owner to choose. The owner chose `kag-c0`, the form where the server refuses a later ask while the call runs (V5-44), not this page's pick `ka-c1`: the ranking fixed before the run recorded the order after `unknown` but did not require it, and `kag-c0` keeps that order with as many new records. Owed on this page, before the stream is built: `kag-c0` run in full as the pick, by this page's reading, with the client's call timeout counted per call as `error-shape.3` says. With the timeout restarted at each copy, as the record ran, 5 of 1,000 `calls` seeds of `kag-c0` need more than 200 calm ticks *(measured, scratch)*.
 
+**Run on 2026-12-02: the pick `kag-c0` stands under real Raft.** It meets all six conditions *(checked: results/)*. `OPTIONS="kag-c0 ka-c1 ka-c0" PATHS=kbg-c0 JOBS=2 sh models/leader-path/run.sh` took 42 min 17 s and ended `ok leader-path` *(measured)*. `ka-c1` is the second option: with `kag-c0` the pick, it is the first of the others in models/call-stream's order (cost 3, against `kbg-c0`'s 10) *(reasoned)*. `PATHS=kbg-c0` adds only `kbg-c0`'s `call-behind` line. This record replaces the earlier one in results/, and the run of `kbg-c0` below replaces results/heal-400/. So the tables and counts above, from "In short" to "Time", are the record before E15; its files are in the repo's history.
+
+**What changed in the model (E15, in the readings above).** A call's timeout now runs per call, as `error-shape.3` says and V5-44 asks *(checked: crates/sim/src/lead_client.rs)*:
+
+- Each ask draws one timeout, once. Its deadline counts from when it was made; for a server's own session, from its first copy sent over the network, which keeps E5.
+- A call past its deadline is told `unknown`, both while its copy is out and while it waits to go again after `gap`, `busy`, `no-leader` or `moved`. Before, the deadline started again at each copy, and a call waiting to go again was never timed.
+- An ask not yet sent at its deadline fails `timeout`. Under C0 none does, since a client sends an ask in the tick it is made *(reasoned, and checked by a scratch count)*.
+- Not changed: a write, once sent, is sent again in the background until it has a definite answer; the relay's wait (E9) counts from the copy it holds; the path, the plain model and the monitors read no client deadline.
+
+Three new tests fail on the code before E15 and pass now. P2's runs give the same bytes as before *(checked)*.
+
+**The six conditions, for `kag-c0`:**
+
+1. **Green on all its seeds, the deep sweep included: met.** 8,000 seeds, 0 red; the deep sweep's 20,000, 0 red.
+2. **`order` after a definite answer 0 in every seed: met**, in all 8 configurations and both deep sweeps. 20 to 26 million pairs were checked a configuration, and about 250 million in each deep sweep.
+3. **The count after `unknown`: recorded, 0** in every configuration and in the deep sweep; no earliest break.
+4. **Every stream plant that applies is caught: met.** s01, s02, s03, s04, s09, s10, s13, s14, s15 and s19 are each first caught by a monitor of their row, all at seed 1 but s09 (seed 3); s19 by `judge` (E8). Every scenario that names one fails at once. With the path plants, 35 of 35.
+5. **The minima are met: met.** 33 of 33.
+6. **`call-behind` recorded for each option: met.** `kag-c0` 12, `ka-c1` 3, `ka-c0` 0, `kbg-c0` 10, as before, since that path runs with its timeouts off.
+
+*(checked: results/runs.txt, plants.txt, cover.txt, path.txt)*. The pass is not vacuous: the control's `order` count after a definite answer in `calls` is 58,258, and every option's monitors line is `ok`. The other two options are green too: all 8,000 seeds each, scripts 54 of 54 and 49 of 49, plants 35 of 35 and 32 of 32, minima 33 of 33 *(checked)*.
+
+Per configuration, seeds 1 to 1,000: the longest heal; `order` breaks after a definite answer; breaks after another answer. The earliest break is given as (seed, tick).
+
+| Configuration | `kag-c0` | `ka-c1` | `ka-c0` (counted only) |
+|---|---|---|---|
+| `base` | 102; 0; 0 | 90; 0; 4,649 (755, 77) | 93; 31,206 (107, 25); 14,174 |
+| `lag` | 94; 0; 0 | 97; 0; 5,032 (364, 83) | 102; 22,698 (35, 33); 18,806 |
+| `tail` | 98; 0; 0 | 111; 0; 928 (309, 106) | 104; 3,452 (20, 28); 2,486 |
+| `cut` | 96; 0; 0 | 99; 0; 2,204 (755, 75) | 103; 14,282 (92, 26); 8,478 |
+| `links` | 52; 0; 0 | 57; 0; 10,287 (135, 33) | 47; 16 (941, 98); 16,581 |
+| `calls` | 102; 0; 0 | 141; 0; 10,844 (297, 74) | 99; 58,258 (105, 22); 50,573 |
+| `free` | 104; 0; 0 | 102; 0; 4,862 (690, 74) | 96; 32,049 (20, 24); 14,916 |
+| `listen` | 103; 0; 0 | 95; 0; 4,724 (16, 84) | 97; 31,200 (512, 24); 14,221 |
+| deep `links`, 10,000 seeds | 47; 0; 0 | | |
+| deep `tail`, 10,000 seeds | 104; 0; 0 | | |
+
+*(measured: results/runs.txt)*. No seed of the three options needs more than 141 calm ticks. Before E15, 5 of `kag-c0`'s `calls` seeds needed more than 200 (longest 267) *(measured, scratch)*.
+
+**What E15 moved for the others.**
+
+- `ka-c1`'s breaks after `unknown` rose, from 64 to 8,343 a thousand seeds before to 928 to 10,844 now. More calls end `unknown` while their runs go on, and C1's wait ends at `unknown`, so more writes land ahead of a call's change *(reasoned)*.
+- The control's breaks after a definite answer fell (`calls` 90,992 to 58,258, `links` 105 to 16), since fewer calls end with a definite answer *(measured)*.
+- More calls end with no definite answer. Client calls in `calls`, per 1,000 that ended: `kag-c0` 835, `ka-c1` 751 (30,409 of its calls fail `timeout` unsent, the rest are told `unknown`), `ka-c0` 695, and `kbg-c0` 895 at a heal of 400 *(measured: the record's shard files; `ka-c1`'s `timeout` from a scratch count)*. These are close to the scratch figures in "The runner-up's slow drain". The reading judges nothing on them, but they are a real cost.
+- One minimum's margin shrank: call copies answered `no-leader`, then taken by another server (`links`, minimum 10), 205, 173 and 197, against 3,984 to 4,078 before *(checked: results/cover.txt)*.
+
+**`kbg-c0` at a heal of 400, again: the slow drain is gone, and s17 is not seen.** `OPTIONS=kbg-c0 DEEP=0 HEAL=400 JOBS=2 sh models/leader-path/run.sh` took 9 min 7 s *(measured)*. All 8,000 seeds are green, the longest heal is 148 (no seed over 200), `order` is 0 and 0 everywhere, 33 of 33 minima, cost 10. But it ends `FAILED leader-path`, since s17 is not caught in 200 seeds of `tail`: 33 of 34 plants *(checked: results/heal-400/)*. By hand, `tail` seeds 1 to 1,000 do not catch it; `calls` does, first at seed 196; before E15, `tail` caught it at seed 37 *(measured, scratch)*. Why *(reasoned)*: E15 took away the fresh deadline of the copy sent after a relay's `retry`. That copy now has only what is left of one timeout. A leader change seldom falls inside it, and a K-b copy starts a second run only at a new leader. s17 applies only to the K-b forms. Under K-a the take record logs the call's number, so a copy sent again waits on the table or is a repeat; by hand, s17 is not seen for `kag-c0` on `tail` or `links` seeds 1 to 200 *(measured, scratch)*.
+
+**`busy` and `retry`.** The model's `busy` behaves as V5-44's `retry` (`route-smart.2`, `stream-numbers.16`). The leader answers it at once; it logs nothing, moves no mark and makes no hole; it is given only while a run of the same writer's call to the same partition is in this term's table; and the client sends the same attempt again after 1 tick, never as a final answer *(checked: lead_path.rs, lead_plain.rs, lead_client.rs)*. One thing both do that the spec does not say: they are answered at once, while `writer-judging.2` makes a refusal wait for the log end it was judged on to commit.
+
+**Open, and not the pick's.** results/heal-400/ now holds a failed run, since s17 is not caught there, and `route-forward.3`'s evidence ("plant s17 caught on tail, for kbg-c0") did not hold on this record; the ledger now says so, and the rule keeps its models/call-stream evidence. It stays a failed run on purpose: s17 applies only to the K-b forms, which V5-44 did not take, so nothing is built to show it again. E15 also supersedes the E14 line under "In STATUS" below: the model's client is now changed.
+
+**Still owed.** Nothing more on this page for the pick. Before the stream's code is merged: models/call-stream's DEV-03 85 % (V5-44 item 3; that page's "After the owner's answer"), until which the ledger's evidence of `stream-numbers.4`, `.6` and `.7`, which now names this run, stays "partial model:".
+
 ### When the pick falls, and what goes to the owner
 
 This page has no card list of its own. By its reading, the pick does not stand if it fails one of the six conditions while models/call-stream passed it; it fails none, so nothing goes back to that model *(checked, above)*. A gap in the spec goes to the spec, and to the owner only if it changes what a user sees or a budget (V5-40).
@@ -588,12 +643,12 @@ The facts the spec does not yet state, which the path needs, each with what the 
 
 *(checked: results/plants.txt, results/cover.txt)*. G2 and G3 name things users see, so by V5-40 they go to the owner unless the spec already promises them. Whether each gap needs a new record, and so counts toward the budget card that models/call-stream sends with any pick, is for the step that writes them into the spec *(reasoned)*.
 
-**In STATUS:**
+**In STATUS** (written for the record before V5-44; what came after is in "After the owner's answer"):
 
 - The leader-path model confirms the stream pick `ka-c1` under real Raft: all six conditions met (8,000 seeds and 20,000 deep seeds green, `order` after a definite answer 0, 35 of 35 plants, 33 of 33 minima, `call-behind` recorded).
 - The runner-up `kbg-c0` drains slowly on `calls`: red at the page's heal of 200, green at 400. It matters only if `kbg-c0` becomes the pick.
 - The spec gaps above, to be written into the spec before any code.
-- Decided after the run (E14): a call's timeout runs per call, as `error-shape.3` says; the model's C0 client, which restarts it per copy, is not changed.
+- Decided after the run (E14): a call's timeout runs per call, as `error-shape.3` says; the model's C0 client, which restarts it per copy, is not changed. (Superseded by E15: the model's client now counts it per call.)
 - To NOTES 50: `data` 5's field write on a text row spreads its characters (E12).
 
 **In the owner's weekly note:** the pick stands under real Raft; the runner-up's slow drain and what it costs (a long call holds its writer's whole slot); the spec gaps found, G2 and G3 among them, which users would see; the open point on a call's timeout.

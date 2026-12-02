@@ -1,6 +1,8 @@
+path kag-c0 write-p copies 4 commits 4 ticks 13; write-q copies 4 commits 4 ticks 13; cost 12
+ok lead path
 path ka-c1 write-p copies 1 commits 4 ticks 14; write-q copies 1 commits 1 ticks 4; cost 3
 ok lead path
-path kbg-c0 write-p copies 4 commits 3 ticks 13; write-q copies 4 commits 3 ticks 13; cost 10
-ok lead path
 path ka-c0 write-p copies 1 commits 1 ticks 4; write-q copies 1 commits 1 ticks 4; cost 0
+ok lead path
+path kbg-c0 write-p copies 4 commits 3 ticks 13; write-q copies 4 commits 3 ticks 13; cost 10
 ok lead path
