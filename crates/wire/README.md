@@ -21,7 +21,7 @@ The forms come in slice 1a, a few at a time, in the order of the kernel's
 | `src/version.rs` | 3.1, 3.2 | a version: as a position (two varints) and as a number below 2^63; the epoch and sequence split as one constant, `SEQ_BITS` (question 7, the owner's) |
 | `src/slot.rs` | 2 | a partition's slot: FNV-1a 64 over its payload, masked |
 | `src/value.rs` | 1, 4 | a value: tags 1 to 5 and 7 to 10, written, read strictly (one legal form: an int within `i32`, no key twice, at most 60 deep), stepped over, walked one level at a time, and compared deeply; the float (tag 6) is refused by name until step B11 |
-| `src/edit.rs` | 4 | `set_at` and `remove_at`: a field set or removed inside a value's bytes, each giving `Changed` or `Same`, by `data` 5's laws (NOTES 50) and its three edges (the kernel's design, 3.6) |
+| `src/edit.rs` | 4 | `set_at` and `remove_at`: a field set or removed inside a value's bytes, each giving `Changed` or `Same`, by `data` 5's laws (NOTES 50) and its three edges (the kernel's design, 3.6); a step that names what a value inherits is refused |
 
 Tags 9 and 10 (an array and bytes) came in step A3, ahead of the
 design's B11, because the edits' laws need values that hold them.
@@ -38,17 +38,30 @@ write of undefined to a missing field writes nothing; a remove of a field
 that holds undefined removes nothing; a parent that is not an object
 becomes a clean `{}`; a new key goes last. It copies two of `data` 5's
 edges: a whole row that is a text spreads into keys `0`, `1`, ..., and
-bytes spread into keys holding their numbers. The third edge is a named
-split: below an array, `data` 5 keeps the array, and a write here makes a
-clean `{}` (the kernel's design, 7.2). Names an object inherits in
-JavaScript, such as `toString`, are not read: a write of undefined to one
-is `Same` here, and writes an own field in `data` 5.
+bytes spread into keys holding their numbers, for a step that is an index
+or `length`. The third edge is a named split: below an array, `data` 5
+keeps the array, and a write here makes a clean `{}` (the kernel's design,
+7.2).
 
-`tests/edit.rs` pins each law and edge with rows written by hand from
-`data` 5's code, naming the lines. Then it checks 30,000 seeded edits
+Names a value inherits in JavaScript are refused (`Inherited`). `data` 5
+reads a step as a property, so on a prototype's name it finds a function,
+or a number a getter gives, and the two sides split both ways: a write of
+undefined to `toString` changes the row there, and a write of 0 to
+`toString.length`, or of 3 to three bytes' `byteLength`, does not. So the
+edits refuse, at any step of a write or a remove, the twelve names every
+value inherits from `Object.prototype` (`names_inherited`, from the path
+alone, so the judge can refuse the ask before it is logged); and, in a
+write, a step below bytes that is not an index or `length`, since every
+other name reads a `Uint8Array`'s prototype, which differs between
+engines. Below a number or a text, the names their own prototypes add
+(`toFixed`, `charAt`, ...) still split on a write of undefined; the shape
+rule refuses such a parent from slice 4 (`shape-rule.2`).
+
+`tests/edit.rs` pins each law, edge and refusal with rows written by hand
+from `data` 5's code, naming the lines. Then it checks 40,000 seeded edits
 against a model of `data` 5's `leafAt`, `pathCopy` and `pathDelete`, with
-the array split marked, and checks that a write's leaf reads back as the
-value written.
+the array split and the refusals marked, and checks that a write's leaf
+reads back as the value written.
 
 Every read is strict. It never panics and never reads past the end: it
 gives a `Refused` that names what was wrong (`PastEnd`, `LongVarint`,

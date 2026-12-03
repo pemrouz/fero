@@ -96,4 +96,13 @@ pub enum Refused {
     SparseHole,
     /// A remove that names no field: a whole row's remove is not an edit.
     EmptyPath,
+    /// A field path that steps by a name JavaScript reads from a prototype,
+    /// not from the value: one of the twelve names every value inherits
+    /// from `Object.prototype` (`toString`, `constructor`, `__proto__`, ...)
+    /// at any step of a write or a remove, or, in a write, a name below
+    /// bytes that is not an index or `length` (`byteLength`, `buffer`,
+    /// `map`, ...). `data` 5 reads a function or a number there, which no
+    /// value's bytes hold and which differs between engines, so an edit
+    /// could not give `data` 5's row.
+    Inherited,
 }

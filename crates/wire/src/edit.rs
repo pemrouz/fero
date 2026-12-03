@@ -28,8 +28,9 @@
 //!   character past U+FFFF has no UTF-8 form of its own; it is written as
 //!   U+FFFD, as JavaScript's `TextEncoder` writes it.
 //! - Bytes, at the root or below, spread into keys `0`, `1`, ... holding
-//!   their numbers, then the field is set. A remove of one byte spreads the
-//!   others.
+//!   their numbers, then the field is set, for a step that is an index or
+//!   `length` (any other name is refused, below). A remove of one byte
+//!   spreads the others.
 //! - Below an array, `data` 5 keeps the array and sets the field on it.
 //!   SHAPES 4 has no bytes for an array with a named field, so a write here
 //!   makes a clean `{}` in the array's place, whatever the step. This is a
@@ -45,13 +46,33 @@
 //! value are read by their structure, as bytes read strictly already:
 //! what does not parse is refused by name, and nothing panics.
 //!
-//! **What is not copied.** `data` 5 reads a step as a JavaScript property,
-//! so a name a JavaScript object inherits, such as `toString`, reads a
-//! function there and undefined here. A write of undefined to such a field
-//! is [`Edit::Same`] here, and writes an own field in `data` 5. The name
-//! `__proto__` sets an object's prototype in JavaScript. The shape rule
-//! refuses `__proto__` from slice 4 (`shape-rule.2`, `lens.4`); the
-//! inherited names are an open point.
+//! **Inherited names are refused** ([`Refused::Inherited`]). `data` 5
+//! reads a step as a JavaScript property, so a name the value inherits
+//! from its prototype reads a function, or a number a getter gives, where
+//! a value's bytes hold nothing. That splits both ways: a write of
+//! undefined to `toString` is a change in `data` 5 (it writes an own field
+//! holding undefined), and a write of 0 to `toString.length`, or of 3 to
+//! the `byteLength` of three bytes, is no change there. What an engine
+//! puts on a prototype also differs between engines and grows with them.
+//! So two kinds of step are refused by name, and nothing here guesses:
+//! - at any step of a write or a remove, one of the twelve names every
+//!   value but null and undefined inherits from `Object.prototype`
+//!   ([`names_inherited`]: `toString`, `constructor`, `__proto__` and the
+//!   rest). The path alone shows it, so the judge can refuse such an ask
+//!   before it is logged, with no value at hand;
+//! - in a write, a step below bytes that is not an index or `length`: a
+//!   `Uint8Array`'s own names are its items, and every other name reads
+//!   its prototype (`byteLength`, `buffer`, `map`, ...). A remove below
+//!   bytes takes only an item, as `data` 5's own-field check does, so it
+//!   needs no refusal.
+//!
+//! **What is not copied.** Below a number or a text, the names their own
+//! prototypes add (`toFixed`, `charAt`, ...) read a function in `data` 5
+//! and undefined here, so a write of undefined to one is [`Edit::Same`]
+//! here and a change there. The shape rule refuses a number or a text as a
+//! parent from slice 4 (`shape-rule.2`), which closes it. A boolean's
+//! prototype adds no name past `Object.prototype`'s. Below an array is the
+//! named split above.
 
 use alloc::vec::Vec;
 
@@ -86,6 +107,33 @@ const DIGITS: u32 = 20;
 
 /// The one name with a meaning of its own on a text, an array and bytes.
 const LENGTH: &[u8] = b"length";
+
+/// The names every JavaScript value but null and undefined inherits from
+/// `Object.prototype`, as `Object.getOwnPropertyNames(Object.prototype)`
+/// lists them in Node 22.
+const INHERITED: [&[u8]; 12] = [
+    b"constructor",
+    b"__defineGetter__",
+    b"__defineSetter__",
+    b"hasOwnProperty",
+    b"__lookupGetter__",
+    b"__lookupSetter__",
+    b"isPrototypeOf",
+    b"propertyIsEnumerable",
+    b"toString",
+    b"valueOf",
+    b"__proto__",
+    b"toLocaleString",
+];
+
+/// Whether a step of `path` names a property every JavaScript value but
+/// null and undefined inherits from `Object.prototype`, such as `toString`
+/// or `__proto__`. The edits refuse such a path ([`Refused::Inherited`]),
+/// whatever the row holds, so the judge can refuse it from the path alone.
+#[must_use]
+pub fn names_inherited(path: &[Step<'_>]) -> bool {
+    path.iter().any(|step| matches!(step, Step::Text(s) if INHERITED.contains(&s.as_bytes())))
+}
 
 impl Step<'_> {
     /// The step as the field name JavaScript reads.
@@ -198,9 +246,14 @@ impl Leaf<'_> {
 /// for a row's own fields.
 ///
 /// # Errors
-/// As [`part`] and [`crate::value::Fields::find`], for the values a step
-/// reads.
+/// [`Refused::Inherited`] for a path that [`names_inherited`], and for a
+/// step below bytes that is not an index or `length`: JavaScript reads
+/// those from a prototype. As [`part`] and
+/// [`crate::value::Fields::find`], for the values a step reads.
 pub fn leaf_at<'a>(row: &'a [u8], path: &[Step<'_>]) -> Result<Leaf<'a>, Refused> {
+    if names_inherited(path) {
+        return Err(Refused::Inherited);
+    }
     let mut cur = Leaf::Value(row);
     for step in path {
         let mut buf = [0; ix(DIGITS)];
@@ -240,9 +293,12 @@ fn step_into<'a>(v: &'a [u8], name: &[u8]) -> Result<Leaf<'a>, Refused> {
             None => Leaf::Undefined,
         },
         Part::Bytes(b) if name == LENGTH => Leaf::Number(len64(b)),
-        Part::Bytes(b) => {
-            index_of(name).and_then(|i| get(b, i)).map_or(Leaf::Undefined, |&n| Leaf::Number(u64::from(n)))
-        }
+        Part::Bytes(b) => match index_of(name) {
+            Some(i) => get(b, i).map_or(Leaf::Undefined, |&n| Leaf::Number(u64::from(n))),
+            // Every other name reads a `Uint8Array`'s prototype, whose
+            // names differ between engines.
+            None => return Err(Refused::Inherited),
+        },
     })
 }
 
@@ -253,8 +309,9 @@ fn step_into<'a>(v: &'a [u8], name: &[u8]) -> Result<Leaf<'a>, Refused> {
 /// [`Edit::Same`] or a refusal, `out` is left as it was.
 ///
 /// # Errors
-/// [`Refused::TooDeep`] when the new row would nest past 60, and as
-/// [`depth`] for bytes of `row` or `new` that do not parse.
+/// [`Refused::Inherited`] as [`leaf_at`] gives it; [`Refused::TooDeep`]
+/// when the new row would nest past 60; and as [`depth`] for bytes of
+/// `row` or `new` that do not parse.
 pub fn set_at(row: &[u8], path: &[Step<'_>], new: &[u8], out: &mut Vec<u8>) -> Result<Edit, Refused> {
     let deep = depth(new)?;
     if leaf_at(row, path)?.is(new) {
@@ -415,12 +472,16 @@ fn locate<'a>(v: &'a [u8], name: &[u8]) -> Result<Spot<'a>, Refused> {
 /// refusal, `out` is left as it was.
 ///
 /// # Errors
-/// [`Refused::EmptyPath`] for a path of no steps; [`Refused::SparseHole`]
-/// for an array's item or its `length`; and as [`depth`] for bytes of `row`
-/// that do not parse.
+/// [`Refused::EmptyPath`] for a path of no steps; [`Refused::Inherited`]
+/// for a path that [`names_inherited`]; [`Refused::SparseHole`] for an
+/// array's item or its `length`; and as [`depth`] for bytes of `row` that
+/// do not parse.
 pub fn remove_at(row: &[u8], path: &[Step<'_>], out: &mut Vec<u8>) -> Result<Edit, Refused> {
     if path.is_empty() {
         return Err(Refused::EmptyPath);
+    }
+    if names_inherited(path) {
+        return Err(Refused::Inherited);
     }
     let mark = out.len();
     let done = remove_in(row, path, true, out);

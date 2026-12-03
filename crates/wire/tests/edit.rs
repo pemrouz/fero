@@ -8,7 +8,7 @@
 //! `shallowCopy` (line 199), which it calls; `remove` (line 532) and
 //! `pathDelete` (line 238). Each test names the lines it reads.
 
-use wire::edit::{leaf_at, remove_at, set_at, Edit, Leaf, Step};
+use wire::edit::{leaf_at, names_inherited, remove_at, set_at, Edit, Leaf, Step};
 use wire::value::{put_value, Value, DEPTH_MAX};
 use wire::{Reader, Refused};
 
@@ -219,16 +219,18 @@ fn a_whole_row_text_spreads_its_units_then_takes_the_field() {
 
 // The second edge: bytes. A `Uint8Array` is an object (`typeof`), so
 // `pathCopy` at 290 calls `shallowCopy`, and `{...bytes}` is one key a
-// byte, holding its number.
+// byte, holding its number. A step that is not an index or `length` reads
+// the prototype, and is refused (`inherited_names_are_refused_by_name`).
 
 #[test]
 fn bytes_spread_into_keys_holding_their_numbers_then_the_field() {
     let row = obj(&[("b", Value::Bytes(vec![1, 2]))]);
-    assert_eq!(
-        set(&row, &[s("b"), s("x")], &n(1)),
-        Ok(Some(obj(&[("b", obj(&[("0", n(1)), ("1", n(2)), ("x", n(1))]))])))
-    );
     assert_eq!(set(&row, &[s("b"), Step::Number(0)], &n(9)), Ok(Some(obj(&[("b", obj(&[("0", n(9)), ("1", n(2))]))]))));
+    // An index past the end is a new key, after the bytes.
+    assert_eq!(
+        set(&row, &[s("b"), Step::Number(2)], &n(1)),
+        Ok(Some(obj(&[("b", obj(&[("0", n(1)), ("1", n(2)), ("2", n(1))]))])))
+    );
     assert_eq!(
         set(&row, &[s("b"), s("1"), s("y")], &n(1)),
         Ok(Some(obj(&[("b", obj(&[("0", n(1)), ("1", obj(&[("y", n(1))]))]))])))
@@ -241,9 +243,10 @@ fn bytes_spread_into_keys_holding_their_numbers_then_the_field() {
         Ok(Some(obj(&[("b", obj(&[("0", n(1)), ("1", n(2)), ("length", n(5))]))])))
     );
     // A whole row that is bytes spreads the same way.
-    assert_eq!(set(&Value::Bytes(vec![7]), &[s("x")], &n(1)), Ok(Some(obj(&[("0", n(7)), ("x", n(1))]))));
-    // `leafAt` reads `bytes.x` as undefined, so undefined there is `Same`.
-    assert_eq!(set(&Value::Bytes(vec![7]), &[s("x")], &U), Ok(None));
+    assert_eq!(set(&Value::Bytes(vec![7]), &[Step::Number(1)], &n(1)), Ok(Some(obj(&[("0", n(7)), ("1", n(1))]))));
+    // `leafAt` reads an index past the end as undefined (a `Uint8Array`
+    // never looks one up in its prototype), so undefined there is `Same`.
+    assert_eq!(set(&Value::Bytes(vec![7]), &[Step::Number(1)], &U), Ok(None));
     // A remove of a byte spreads the others (`pathDelete` at 262 and 264,
     // after `hasOwn` at 245). `length` is not the bytes' own, and below a
     // byte is a number.
@@ -320,7 +323,9 @@ fn leaf_at_reads_what_javascript_reads() {
     assert_eq!(at(&[s("s"), s("length"), s("x")]), Leaf::Undefined);
     assert_eq!(at(&[s("b"), s("0")]), Leaf::Number(200));
     assert_eq!(at(&[s("b"), s("length")]), Leaf::Number(1));
-    assert_eq!(at(&[s("b"), s("00")]), Leaf::Undefined);
+    assert_eq!(at(&[s("b"), s("1")]), Leaf::Undefined);
+    // Not an index: a `Uint8Array` reads its prototype there.
+    assert_eq!(leaf_at(&row, &[s("b"), s("00")]), Err(Refused::Inherited));
     // `Object.is` on what it read.
     assert!(at(&[s("s"), s("1")]).is(&enc(&t("\u{e9}"))));
     assert!(!at(&[s("s"), s("2")]).is(&enc(&t("\u{fffd}"))));
@@ -372,14 +377,80 @@ fn bytes_that_do_not_parse_are_refused_by_name() {
     assert_eq!(out, [BEFORE]);
 }
 
+/// `Object.getOwnPropertyNames(Object.prototype)` in Node 22, written out
+/// here again so a name dropped from the crate's list shows.
+const OBJECT_PROTOTYPE: [&str; 12] = [
+    "constructor",
+    "__defineGetter__",
+    "__defineSetter__",
+    "hasOwnProperty",
+    "__lookupGetter__",
+    "__lookupSetter__",
+    "isPrototypeOf",
+    "propertyIsEnumerable",
+    "toString",
+    "valueOf",
+    "__proto__",
+    "toLocaleString",
+];
+
+// `leafAt` at 220 reads `cur[p]`, so a name on the prototype reads what
+// the prototype holds. Each row's data 5 answer below was run through
+// `leafAt`, `Object.is`, `pathCopy` and `pathDelete` as `write` (486) and
+// `remove` (532) call them. It splits both ways, so the edits refuse.
+
 #[test]
-fn inherited_names_are_not_read_a_named_gap() {
-    // data 5's `leafAt` reads `({}).toString`, a function, so `Object.is`
-    // fails and `pathCopy` writes an own field holding undefined. The
-    // kernel reads own fields only: `Same`. An open point (STATUS).
-    assert_eq!(set(&obj(&[]), &[s("toString")], &U), Ok(None));
-    // With a value, both write the field.
-    assert_eq!(set(&obj(&[]), &[s("toString")], &n(1)), Ok(Some(obj(&[("toString", n(1))]))));
+fn inherited_names_are_refused_by_name() {
+    let bytes = obj(&[("b", Value::Bytes(vec![1, 2, 3]))]);
+    let refused = Err(Refused::Inherited);
+    // data 5 writes `{toString: undefined}`: `({}).toString` is a function.
+    assert_eq!(set(&obj(&[]), &[s("toString")], &U), refused);
+    // data 5 changes nothing: `({}).toString.length` is 0, and
+    // `({}).constructor.name` is 'Object'.
+    assert_eq!(set(&obj(&[]), &[s("toString"), s("length")], &n(0)), refused);
+    assert_eq!(set(&obj(&[]), &[s("constructor"), s("name")], &t("Object")), refused);
+    // data 5 changes nothing: three bytes' `byteLength` is 3, their
+    // `BYTES_PER_ELEMENT` 1 and their `byteOffset` 0 (or not, by how the
+    // decoder made them).
+    assert_eq!(set(&bytes, &[s("b"), s("byteLength")], &n(3)), refused);
+    assert_eq!(set(&bytes, &[s("b"), s("BYTES_PER_ELEMENT")], &n(1)), refused);
+    assert_eq!(set(&bytes, &[s("b"), s("byteOffset")], &n(0)), refused);
+    // data 5 writes `map: undefined` after the spread bytes: `map` is a
+    // function. `x` reads undefined today, but an engine may add it.
+    assert_eq!(set(&bytes, &[s("b"), s("map")], &U), refused);
+    assert_eq!(set(&bytes, &[s("b"), s("x")], &U), refused);
+    assert_eq!(set(&bytes, &[s("b"), s("x")], &n(1)), refused);
+    assert_eq!(set(&Value::Bytes(vec![7]), &[s("x")], &n(1)), refused);
+    // Below a number too: `(1).valueOf` is a function.
+    assert_eq!(set(&obj(&[("a", n(1))]), &[s("a"), s("valueOf")], &U), refused);
+    // By name, whatever the row holds, even an own field, even past a
+    // missing one, and even where data 5 and the edit would agree: the path
+    // alone shows it, so the judge can refuse it before it is logged.
+    assert_eq!(set(&obj(&[]), &[s("toString")], &n(1)), refused);
+    assert_eq!(set(&obj(&[("toString", n(1))]), &[s("toString")], &n(2)), refused);
+    assert_eq!(set(&obj(&[]), &[s("z"), s("__proto__")], &n(1)), refused);
+    // data 5 changes the prototype here: `{}.__proto__` is
+    // `Object.prototype`, which owns `toString`.
+    assert_eq!(remove(&obj(&[]), &[s("__proto__"), s("toString")]), refused);
+    assert_eq!(remove(&obj(&[("toString", n(1))]), &[s("toString")]), refused);
+    for name in OBJECT_PROTOTYPE {
+        assert!(names_inherited(&[s("a"), s(name)]), "{name}");
+        assert_eq!(set(&obj(&[]), &[s(name)], &n(1)), refused, "{name}");
+        assert_eq!(remove(&obj(&[(name, n(1))]), &[s(name)]), refused, "{name}");
+        assert_eq!(leaf_at(&enc(&obj(&[])), &[s(name)]), Err(Refused::Inherited), "{name}");
+    }
+    // A name that only looks like one is a field like any other.
+    for name in ["tostring", "toString ", "prototype", "proto", "__proto", "length", "0"] {
+        assert!(!names_inherited(&[s(name)]), "{name}");
+        assert_eq!(set(&obj(&[]), &[s(name)], &n(1)), Ok(Some(obj(&[(name, n(1))]))), "{name}");
+    }
+    assert!(!names_inherited(&[Step::Number(0)]));
+    // A remove below bytes takes only an item, as `pathDelete`'s
+    // `Object.hasOwn` at 245 does, so it needs no refusal: data 5 removes
+    // nothing here either.
+    assert_eq!(remove(&bytes, &[s("b"), s("byteLength")]), Ok(None));
+    assert_eq!(remove(&bytes, &[s("b"), s("buffer"), s("x")]), Ok(None));
+    assert_eq!(remove(&bytes, &[s("b"), s("map"), s("length")]), Ok(None));
 }
 
 // ---------------------------------------------------------------------
@@ -579,6 +650,24 @@ fn drop_at(v: &Js, path: &[String]) -> Js {
     copy
 }
 
+/// Whether an edit refuses `path` as [`Refused::Inherited`]: a name of
+/// `Object.prototype` at any step, or, for a write, a step below bytes
+/// that is not an index or `length`, as `leafAt` (220) walks to it.
+fn inherited(row: &Js, path: &[String], write: bool) -> bool {
+    if path.iter().any(|p| OBJECT_PROTOTYPE.contains(&p.as_str())) {
+        return true;
+    }
+    let mut cur = row.clone();
+    for p in path {
+        match cur {
+            Js::Null | Js::Undefined => return false,
+            Js::Bytes(_) if write && p != "length" && index(p).is_none() => return true,
+            _ => cur = get(&cur, p),
+        }
+    }
+    false
+}
+
 fn depth_of(v: &Js) -> u32 {
     match v {
         Js::Object(f) => 1 + f.iter().map(|(_, v)| depth_of(v)).max().unwrap_or(0),
@@ -607,7 +696,7 @@ impl Rng {
     }
 
     fn name(&mut self) -> String {
-        self.pick(&["a", "b", "x", "0", "1", "2", "01", "length", ""]).to_string()
+        self.pick(&["a", "b", "x", "0", "1", "2", "01", "length", "", "toString", "a", "b", "x", "0", "1"]).to_string()
     }
 
     fn value(&mut self, deep: u32) -> Value {
@@ -664,7 +753,8 @@ fn steps<'a>(path: &'a [String], rng: &mut Rng) -> Vec<Step<'a>> {
 fn seeded_edits_agree_with_a_model_of_data_5() {
     let mut rng = Rng(0x2545_f491_4f6c_dd1d);
     let (mut changed, mut same, mut holes, mut split, mut spread) = (0u32, 0u32, 0u32, 0u32, 0u32);
-    for _ in 0..30_000 {
+    let (mut by_name, mut below_bytes) = (0u32, 0u32);
+    for _ in 0..40_000 {
         let row = rng.value(3);
         let row_js = js(&row);
         let path = rng.path(&row_js);
@@ -676,31 +766,39 @@ fn seeded_edits_agree_with_a_model_of_data_5() {
         // A write.
         let mut out = Vec::new();
         let edit = set_at(&row_bytes, &path_steps, &new_bytes, &mut out);
-        let model_same = object_is(&leaf(&row_js, &path), &new_js);
-        let mut splits = 0;
-        let model = path_copy(&row_js, &path, &new_js, &mut splits);
-        match edit {
-            Ok(Edit::Same) => {
-                assert!(model_same, "{row:?} {path:?} {new:?}");
-                assert!(out.is_empty());
-                assert!(leaf_at(&row_bytes, &path_steps).unwrap().is(&new_bytes));
-                same += 1;
-            }
-            Ok(Edit::Changed) => {
-                assert!(!model_same, "{row:?} {path:?} {new:?}");
-                let mut r = Reader::new(&out);
-                let got = r.value_tree().expect("a new row is read strictly");
-                assert!(r.is_done());
-                assert_eq!(got, to_value(&model), "{row:?} {path:?} {new:?}");
-                // Reading the leaf back gives the value set.
-                assert_eq!(leaf_at(&out, &path_steps), Ok(Leaf::Value(&new_bytes[..])), "{row:?} {path:?}");
-                changed += 1;
-                split += u32::from(splits > 0);
-                spread += u32::from(matches!(row_js, Js::Text(_) | Js::Bytes(_)) && !path.is_empty());
-            }
-            Err(why) => {
-                assert_eq!(why, Refused::TooDeep, "{row:?} {path:?} {new:?}");
-                assert!(depth_of(&model) > DEPTH_MAX || path.len() + 1 > 60);
+        let named = path.iter().any(|p| OBJECT_PROTOTYPE.contains(&p.as_str()));
+        if inherited(&row_js, &path, true) {
+            assert_eq!(edit, Err(Refused::Inherited), "{row:?} {path:?} {new:?}");
+            assert!(out.is_empty());
+            by_name += u32::from(named);
+            below_bytes += u32::from(!named);
+        } else {
+            let model_same = object_is(&leaf(&row_js, &path), &new_js);
+            let mut splits = 0;
+            let model = path_copy(&row_js, &path, &new_js, &mut splits);
+            match edit {
+                Ok(Edit::Same) => {
+                    assert!(model_same, "{row:?} {path:?} {new:?}");
+                    assert!(out.is_empty());
+                    assert!(leaf_at(&row_bytes, &path_steps).unwrap().is(&new_bytes));
+                    same += 1;
+                }
+                Ok(Edit::Changed) => {
+                    assert!(!model_same, "{row:?} {path:?} {new:?}");
+                    let mut r = Reader::new(&out);
+                    let got = r.value_tree().expect("a new row is read strictly");
+                    assert!(r.is_done());
+                    assert_eq!(got, to_value(&model), "{row:?} {path:?} {new:?}");
+                    // Reading the leaf back gives the value set.
+                    assert_eq!(leaf_at(&out, &path_steps), Ok(Leaf::Value(&new_bytes[..])), "{row:?} {path:?}");
+                    changed += 1;
+                    split += u32::from(splits > 0);
+                    spread += u32::from(matches!(row_js, Js::Text(_) | Js::Bytes(_)) && !path.is_empty());
+                }
+                Err(why) => {
+                    assert_eq!(why, Refused::TooDeep, "{row:?} {path:?} {new:?}");
+                    assert!(depth_of(&model) > DEPTH_MAX || path.len() + 1 > 60);
+                }
             }
         }
 
@@ -710,6 +808,11 @@ fn seeded_edits_agree_with_a_model_of_data_5() {
         }
         let mut out = Vec::new();
         let edit = remove_at(&row_bytes, &path_steps, &mut out);
+        if inherited(&row_js, &path, false) {
+            assert_eq!(edit, Err(Refused::Inherited), "{row:?} {path:?}");
+            assert!(out.is_empty());
+            continue;
+        }
         match (edit, path_delete(&row_js, &path)) {
             (Ok(Edit::Same), Ok(None)) => assert!(out.is_empty()),
             (Ok(Edit::Changed), Ok(Some(model))) => {
@@ -728,7 +831,14 @@ fn seeded_edits_agree_with_a_model_of_data_5() {
     }
     // Each kind of case came up often enough to mean something.
     assert!(
-        changed > 10_000 && same > 2_000 && holes > 200 && split > 200 && spread > 200,
-        "{changed} changed, {same} same, {holes} holes, {split} split, {spread} spread"
+        changed > 10_000
+            && same > 2_000
+            && holes > 200
+            && split > 200
+            && spread > 200
+            && by_name > 2_000
+            && below_bytes > 500,
+        "{changed} changed, {same} same, {holes} holes, {split} split, {spread} spread, \
+         {by_name} refused by name, {below_bytes} refused below bytes"
     );
 }
