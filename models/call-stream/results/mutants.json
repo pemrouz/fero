@@ -51593,6 +51593,152 @@
  {
   "id": "s01",
   "kind": "plant",
+  "cand": "kag-c0b",
+  "rule": "new:number.rechain",
+  "what": "no rechain: after unknown the call's number is not a hole, so the next ask names it",
+  "by_row": "NoStuck CanFinish",
+  "caught": true,
+  "by": "NoStuck on pipe (333 distinct states, trace of 9 states)",
+  "also": null,
+  "runs": [
+   {
+    "place": "core",
+    "invs": [
+     "NoStuck"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 83,
+    "depth": 0,
+    "secs": 1
+   },
+   {
+    "place": "nest",
+    "invs": [
+     "NoStuck"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 555,
+    "depth": 0,
+    "secs": 1
+   },
+   {
+    "place": "pipe",
+    "invs": [
+     "NoStuck"
+    ],
+    "verdict": "violated",
+    "inv": "NoStuck",
+    "distinct": 333,
+    "depth": 9,
+    "secs": 1
+   }
+  ],
+  "unplanted": [
+   "core: NoStuck",
+   "nest: NoStuck",
+   "pipe: NoStuck",
+   "other: NoStuck",
+   "chain: NoStuck",
+   "crash: NoStuck",
+   "loss: NoStuck",
+   "part: NoStuck",
+   "revive: NoStuck",
+   "dup: NoStuck",
+   "nest-pipe: NoStuck",
+   "retry: NoStuck",
+   "nest-cross: NoStuck",
+   "wnest: NoStuck",
+   "wnx: NoStuck",
+   "wnest-crash: NoStuck",
+   "loss-dup: NoStuck",
+   "revive-dup: NoStuck",
+   "loss-c2: NoStuck",
+   "retry-c2: NoStuck",
+   "wnx-crash: NoStuck",
+   "live: CanFinish",
+   "nest-live: CanFinish",
+   "chain-live: CanFinish",
+   "retry-live: CanFinish"
+  ]
+ },
+ {
+  "id": "s01",
+  "kind": "plant",
+  "cand": "kag-c0r",
+  "rule": "new:number.rechain",
+  "what": "no rechain: after unknown the call's number is not a hole, so the next ask names it",
+  "by_row": "NoStuck CanFinish",
+  "caught": true,
+  "by": "NoStuck on pipe (344 distinct states, trace of 9 states)",
+  "also": null,
+  "runs": [
+   {
+    "place": "core",
+    "invs": [
+     "NoStuck"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 83,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "nest",
+    "invs": [
+     "NoStuck"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 555,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "pipe",
+    "invs": [
+     "NoStuck"
+    ],
+    "verdict": "violated",
+    "inv": "NoStuck",
+    "distinct": 344,
+    "depth": 9,
+    "secs": 2
+   }
+  ],
+  "unplanted": [
+   "core: NoStuck",
+   "nest: NoStuck",
+   "pipe: NoStuck",
+   "other: NoStuck",
+   "chain: NoStuck",
+   "crash: NoStuck",
+   "loss: NoStuck",
+   "part: NoStuck",
+   "revive: NoStuck",
+   "dup: NoStuck",
+   "nest-pipe: NoStuck",
+   "retry: NoStuck",
+   "nest-cross: NoStuck",
+   "wnest: NoStuck",
+   "wnx: NoStuck",
+   "wnest-crash: NoStuck",
+   "loss-dup: NoStuck",
+   "revive-dup: NoStuck",
+   "loss-c2: NoStuck",
+   "retry-c2: NoStuck",
+   "wnx-crash: NoStuck",
+   "live: CanFinish",
+   "nest-live: CanFinish",
+   "chain-live: CanFinish",
+   "retry-live: CanFinish"
+  ]
+ },
+ {
+  "id": "s01",
+  "kind": "plant",
   "cand": "kah-c0",
   "rule": "new:number.rechain",
   "what": "no rechain: after unknown the call's number is not a hole, so the next ask names it",
@@ -52255,6 +52401,249 @@
    "nest-pipe: InOrder NoFalseSkip",
    "retry: InOrder NoFalseSkip",
    "nest-cross: InOrder NoFalseSkip",
+   "rs-crash: InOrder NoFalseSkip",
+   "rs-loss: InOrder NoFalseSkip",
+   "rs-other: InOrder NoFalseSkip"
+  ]
+ },
+ {
+  "id": "s02",
+  "kind": "plant",
+  "cand": "kag-c0b",
+  "rule": "new:number.rechain",
+  "what": "rechain names one number too far back: the number before the call becomes a hole too",
+  "by_row": "NoFalseSkip InOrder",
+  "caught": true,
+  "by": "NoFalseSkip on loss (545 distinct states, trace of 7 states)",
+  "also": null,
+  "runs": [
+   {
+    "place": "core",
+    "invs": [
+     "InOrder",
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 83,
+    "depth": 0,
+    "secs": 1
+   },
+   {
+    "place": "nest",
+    "invs": [
+     "InOrder",
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 555,
+    "depth": 0,
+    "secs": 1
+   },
+   {
+    "place": "pipe",
+    "invs": [
+     "InOrder",
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 1021,
+    "depth": 0,
+    "secs": 1
+   },
+   {
+    "place": "other",
+    "invs": [
+     "InOrder",
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 1554,
+    "depth": 0,
+    "secs": 1
+   },
+   {
+    "place": "chain",
+    "invs": [
+     "InOrder",
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 3679,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "crash",
+    "invs": [
+     "InOrder",
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 4096,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "loss",
+    "invs": [
+     "InOrder",
+     "NoFalseSkip"
+    ],
+    "verdict": "violated",
+    "inv": "NoFalseSkip",
+    "distinct": 545,
+    "depth": 7,
+    "secs": 1
+   }
+  ],
+  "unplanted": [
+   "core: InOrder NoFalseSkip",
+   "nest: InOrder NoFalseSkip",
+   "pipe: InOrder NoFalseSkip",
+   "other: InOrder NoFalseSkip",
+   "chain: InOrder NoFalseSkip",
+   "crash: InOrder NoFalseSkip",
+   "loss: InOrder NoFalseSkip",
+   "part: InOrder NoFalseSkip",
+   "revive: InOrder NoFalseSkip",
+   "dup: InOrder NoFalseSkip",
+   "nest-pipe: InOrder NoFalseSkip",
+   "retry: InOrder NoFalseSkip",
+   "nest-cross: InOrder NoFalseSkip",
+   "wnest: InOrder NoFalseSkip",
+   "wnx: InOrder NoFalseSkip",
+   "wnest-crash: InOrder NoFalseSkip",
+   "loss-dup: InOrder NoFalseSkip",
+   "revive-dup: InOrder NoFalseSkip",
+   "loss-c2: InOrder NoFalseSkip",
+   "retry-c2: InOrder NoFalseSkip",
+   "wnx-crash: InOrder NoFalseSkip"
+  ]
+ },
+ {
+  "id": "s02",
+  "kind": "plant",
+  "cand": "kag-c0r",
+  "rule": "new:number.rechain",
+  "what": "rechain names one number too far back: the number before the call becomes a hole too",
+  "by_row": "NoFalseSkip InOrder",
+  "caught": true,
+  "by": "NoFalseSkip on loss (360 distinct states, trace of 7 states)",
+  "also": null,
+  "runs": [
+   {
+    "place": "core",
+    "invs": [
+     "InOrder",
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 83,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "nest",
+    "invs": [
+     "InOrder",
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 555,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "pipe",
+    "invs": [
+     "InOrder",
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 1021,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "other",
+    "invs": [
+     "InOrder",
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 1554,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "chain",
+    "invs": [
+     "InOrder",
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 3679,
+    "depth": 0,
+    "secs": 4
+   },
+   {
+    "place": "crash",
+    "invs": [
+     "InOrder",
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 4096,
+    "depth": 0,
+    "secs": 3
+   },
+   {
+    "place": "loss",
+    "invs": [
+     "InOrder",
+     "NoFalseSkip"
+    ],
+    "verdict": "violated",
+    "inv": "NoFalseSkip",
+    "distinct": 360,
+    "depth": 7,
+    "secs": 2
+   }
+  ],
+  "unplanted": [
+   "core: InOrder NoFalseSkip",
+   "nest: InOrder NoFalseSkip",
+   "pipe: InOrder NoFalseSkip",
+   "other: InOrder NoFalseSkip",
+   "chain: InOrder NoFalseSkip",
+   "crash: InOrder NoFalseSkip",
+   "loss: InOrder NoFalseSkip",
+   "part: InOrder NoFalseSkip",
+   "revive: InOrder NoFalseSkip",
+   "dup: InOrder NoFalseSkip",
+   "nest-pipe: InOrder NoFalseSkip",
+   "retry: InOrder NoFalseSkip",
+   "nest-cross: InOrder NoFalseSkip",
+   "wnest: InOrder NoFalseSkip",
+   "wnx: InOrder NoFalseSkip",
+   "wnest-crash: InOrder NoFalseSkip",
+   "loss-dup: InOrder NoFalseSkip",
+   "revive-dup: InOrder NoFalseSkip",
+   "loss-c2: InOrder NoFalseSkip",
+   "retry-c2: InOrder NoFalseSkip",
+   "wnx-crash: InOrder NoFalseSkip",
    "rs-crash: InOrder NoFalseSkip",
    "rs-loss: InOrder NoFalseSkip",
    "rs-other: InOrder NoFalseSkip"
@@ -52970,6 +53359,107 @@
  {
   "id": "s03",
   "kind": "plant",
+  "cand": "kag-c0b",
+  "rule": "new:call.take",
+  "what": "the number kept only in memory: the mark moves with no take record (K-a forms) or no end record (K-b forms, new:call.end on the same line)",
+  "by_row": "InOrder OneRun NoFalseSkip",
+  "caught": true,
+  "by": "InOrder on core (60 distinct states, trace of 12 states)",
+  "also": null,
+  "runs": [
+   {
+    "place": "core",
+    "invs": [
+     "InOrder",
+     "OneRun",
+     "NoFalseSkip"
+    ],
+    "verdict": "violated",
+    "inv": "InOrder",
+    "distinct": 60,
+    "depth": 12,
+    "secs": 1
+   }
+  ],
+  "unplanted": [
+   "core: InOrder OneRun NoFalseSkip",
+   "nest: InOrder OneRun NoFalseSkip",
+   "pipe: InOrder OneRun NoFalseSkip",
+   "other: InOrder OneRun NoFalseSkip",
+   "chain: InOrder OneRun NoFalseSkip",
+   "crash: InOrder OneRun NoFalseSkip",
+   "loss: InOrder OneRun NoFalseSkip",
+   "part: InOrder OneRun NoFalseSkip",
+   "revive: InOrder OneRun NoFalseSkip",
+   "dup: InOrder OneRun NoFalseSkip",
+   "nest-pipe: InOrder OneRun NoFalseSkip",
+   "retry: InOrder OneRunPerNumber NoFalseSkip",
+   "nest-cross: InOrder OneRun NoFalseSkip",
+   "wnest: InOrder OneRun NoFalseSkip",
+   "wnx: InOrder OneRun NoFalseSkip",
+   "wnest-crash: InOrder OneRun NoFalseSkip",
+   "loss-dup: InOrder OneRun NoFalseSkip",
+   "revive-dup: InOrder OneRun NoFalseSkip",
+   "loss-c2: InOrder OneRun NoFalseSkip",
+   "retry-c2: InOrder OneRunPerNumber NoFalseSkip",
+   "wnx-crash: InOrder OneRun NoFalseSkip"
+  ]
+ },
+ {
+  "id": "s03",
+  "kind": "plant",
+  "cand": "kag-c0r",
+  "rule": "new:call.take",
+  "what": "the number kept only in memory: the mark moves with no take record (K-a forms) or no end record (K-b forms, new:call.end on the same line)",
+  "by_row": "InOrder OneRun NoFalseSkip",
+  "caught": true,
+  "by": "InOrder on core (57 distinct states, trace of 11 states)",
+  "also": null,
+  "runs": [
+   {
+    "place": "core",
+    "invs": [
+     "InOrder",
+     "OneRun",
+     "NoFalseSkip"
+    ],
+    "verdict": "violated",
+    "inv": "InOrder",
+    "distinct": 57,
+    "depth": 11,
+    "secs": 2
+   }
+  ],
+  "unplanted": [
+   "core: InOrder OneRun NoFalseSkip",
+   "nest: InOrder OneRun NoFalseSkip",
+   "pipe: InOrder OneRun NoFalseSkip",
+   "other: InOrder OneRun NoFalseSkip",
+   "chain: InOrder OneRun NoFalseSkip",
+   "crash: InOrder OneRun NoFalseSkip",
+   "loss: InOrder OneRun NoFalseSkip",
+   "part: InOrder OneRun NoFalseSkip",
+   "revive: InOrder OneRun NoFalseSkip",
+   "dup: InOrder OneRun NoFalseSkip",
+   "nest-pipe: InOrder OneRun NoFalseSkip",
+   "retry: InOrder OneRunPerNumber NoFalseSkip",
+   "nest-cross: InOrder OneRun NoFalseSkip",
+   "wnest: InOrder OneRun NoFalseSkip",
+   "wnx: InOrder OneRun NoFalseSkip",
+   "wnest-crash: InOrder OneRun NoFalseSkip",
+   "loss-dup: InOrder OneRun NoFalseSkip",
+   "revive-dup: InOrder OneRun NoFalseSkip",
+   "loss-c2: InOrder OneRun NoFalseSkip",
+   "retry-c2: InOrder OneRunPerNumber NoFalseSkip",
+   "wnx-crash: InOrder OneRun NoFalseSkip",
+   "rs-crash: InOrder OneRun NoFalseSkip",
+   "rs-loss: InOrder OneRun NoFalseSkip",
+   "rs-other: InOrder OneRun NoFalseSkip"
+  ]
+ },
+ {
+  "id": "s03",
+  "kind": "plant",
   "cand": "kah-c0",
   "rule": "new:call.take",
   "what": "the number kept only in memory: the mark moves with no take record (K-a forms) or no end record (K-b forms, new:call.end on the same line)",
@@ -53308,6 +53798,103 @@
    "nest-pipe: OkTrue",
    "retry: OkTrue",
    "nest-cross: OkTrue",
+   "rs-crash: OkTrue",
+   "rs-loss: OkTrue",
+   "rs-other: OkTrue"
+  ]
+ },
+ {
+  "id": "s04",
+  "kind": "plant",
+  "cand": "kag-c0b",
+  "rule": "new:hand.stream",
+  "what": "a hand-in carries the call's stream and number and is judged by the take rule: a repeat, dropped",
+  "by_row": "OkTrue",
+  "caught": true,
+  "by": "OkTrue on core (47 distinct states, trace of 9 states)",
+  "also": null,
+  "runs": [
+   {
+    "place": "core",
+    "invs": [
+     "OkTrue"
+    ],
+    "verdict": "violated",
+    "inv": "OkTrue",
+    "distinct": 47,
+    "depth": 9,
+    "secs": 1
+   }
+  ],
+  "unplanted": [
+   "core: OkTrue",
+   "nest: OkTrue",
+   "pipe: OkTrue",
+   "other: OkTrue",
+   "chain: OkTrue",
+   "crash: OkTrue",
+   "loss: OkTrue",
+   "part: OkTrue",
+   "revive: OkTrue",
+   "dup: OkTrue",
+   "nest-pipe: OkTrue",
+   "retry: OkTrue",
+   "nest-cross: OkTrue",
+   "wnest: OkTrue",
+   "wnx: OkTrue",
+   "wnest-crash: OkTrue",
+   "loss-dup: OkTrue",
+   "revive-dup: OkTrue",
+   "loss-c2: OkTrue",
+   "retry-c2: OkTrue",
+   "wnx-crash: OkTrue"
+  ]
+ },
+ {
+  "id": "s04",
+  "kind": "plant",
+  "cand": "kag-c0r",
+  "rule": "new:hand.stream",
+  "what": "a hand-in carries the call's stream and number and is judged by the take rule: a repeat, dropped",
+  "by_row": "OkTrue",
+  "caught": true,
+  "by": "OkTrue on core (45 distinct states, trace of 8 states)",
+  "also": null,
+  "runs": [
+   {
+    "place": "core",
+    "invs": [
+     "OkTrue"
+    ],
+    "verdict": "violated",
+    "inv": "OkTrue",
+    "distinct": 45,
+    "depth": 8,
+    "secs": 2
+   }
+  ],
+  "unplanted": [
+   "core: OkTrue",
+   "nest: OkTrue",
+   "pipe: OkTrue",
+   "other: OkTrue",
+   "chain: OkTrue",
+   "crash: OkTrue",
+   "loss: OkTrue",
+   "part: OkTrue",
+   "revive: OkTrue",
+   "dup: OkTrue",
+   "nest-pipe: OkTrue",
+   "retry: OkTrue",
+   "nest-cross: OkTrue",
+   "wnest: OkTrue",
+   "wnx: OkTrue",
+   "wnest-crash: OkTrue",
+   "loss-dup: OkTrue",
+   "revive-dup: OkTrue",
+   "loss-c2: OkTrue",
+   "retry-c2: OkTrue",
+   "wnx-crash: OkTrue",
    "rs-crash: OkTrue",
    "rs-loss: OkTrue",
    "rs-other: OkTrue"
@@ -54214,6 +54801,80 @@
     "judged": 4975,
     "goals": 36,
     "cannot": 2258
+   }
+  ],
+  "unplanted": [
+   "retry: OneRunPerNumber",
+   "retry-live: CanFinish"
+  ]
+ },
+ {
+  "id": "s05",
+  "kind": "plant",
+  "cand": "kag-c0b",
+  "rule": "new:retry.number",
+  "what": "a retry reuses the call's number: its first send takes the call's old number, which is not made a hole",
+  "by_row": "CanFinish OneRunPerNumber",
+  "caught": true,
+  "by": "OkTrue on retry (680 distinct states, trace of 8 states)",
+  "also": null,
+  "runs": [
+   {
+    "place": "retry",
+    "invs": [
+     "OneRunPerNumber",
+     "OkTrue"
+    ],
+    "verdict": "violated",
+    "inv": "OkTrue",
+    "distinct": 680,
+    "depth": 8,
+    "secs": 1
+   }
+  ],
+  "unplanted": [
+   "retry: OneRunPerNumber OkTrue",
+   "retry-live: CanFinish"
+  ],
+  "widened": [
+   "OkTrue"
+  ]
+ },
+ {
+  "id": "s05",
+  "kind": "plant",
+  "cand": "kag-c0r",
+  "rule": "new:retry.number",
+  "what": "a retry reuses the call's number: its first send takes the call's old number, which is not made a hole",
+  "by_row": "CanFinish OneRunPerNumber",
+  "caught": true,
+  "by": "CanFinish on retry-live (2248 of 4960 judged states cannot finish)",
+  "also": null,
+  "runs": [
+   {
+    "place": "retry",
+    "invs": [
+     "OneRunPerNumber"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 11354,
+    "depth": 0,
+    "secs": 5
+   },
+   {
+    "place": "retry-live",
+    "invs": [
+     "CanFinish"
+    ],
+    "verdict": "stuck",
+    "inv": null,
+    "distinct": 13310,
+    "depth": 0,
+    "secs": 6,
+    "judged": 4960,
+    "goals": 31,
+    "cannot": 2248
    }
   ],
   "unplanted": [
@@ -55350,6 +56011,601 @@
    "nest-pipe: Once InOrder SlotSeq OneRun OkTrue NoFalseSkip NoStuck",
    "retry: Once InOrder SlotSeq OneRunPerNumber OkTrue NoFalseSkip NoStuck",
    "nest-cross: Once InOrder SlotSeq OneRun OkTrue NoFalseSkip NoStuck",
+   "live: CanFinish",
+   "nest-live: CanFinish",
+   "chain-live: CanFinish",
+   "retry-live: CanFinish"
+  ]
+ },
+ {
+  "id": "s06",
+  "kind": "need",
+  "cand": "kag-c0b",
+  "rule": "new:call.table",
+  "what": "the table of running calls: a copy of a running call is judged as if no run were live",
+  "by_row": "safety",
+  "caught": false,
+  "by": null,
+  "also": null,
+  "runs": [],
+  "unplanted": [],
+  "na": "the frame as built already switches this rule off"
+ },
+ {
+  "id": "s06",
+  "kind": "need",
+  "cand": "kag-c0r",
+  "rule": "new:call.table",
+  "what": "the table of running calls: a copy of a running call is judged as if no run were live",
+  "by_row": "safety",
+  "caught": false,
+  "by": null,
+  "also": "NoFalseSkip on rs-crash (636 distinct states)",
+  "runs": [
+   {
+    "place": "core",
+    "invs": [
+     "Once",
+     "InOrder",
+     "SlotSeq",
+     "OneRun",
+     "OkTrue",
+     "NoFalseSkip",
+     "NoStuck",
+     "DoorTrue",
+     "NoFalseSkipOwn",
+     "OkOwnNumber",
+     "NoLostOk",
+     "DoorRests"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 83,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "nest",
+    "invs": [
+     "Once",
+     "InOrder",
+     "SlotSeq",
+     "OneRun",
+     "OkTrue",
+     "NoFalseSkip",
+     "NoStuck",
+     "DoorTrue",
+     "NoFalseSkipOwn",
+     "OkOwnNumber",
+     "NoLostOk",
+     "DoorRests"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 555,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "pipe",
+    "invs": [
+     "Once",
+     "InOrder",
+     "SlotSeq",
+     "OneRun",
+     "OkTrue",
+     "NoFalseSkip",
+     "NoStuck",
+     "DoorTrue",
+     "NoFalseSkipOwn",
+     "OkOwnNumber",
+     "NoLostOk",
+     "DoorRests"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 1021,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "other",
+    "invs": [
+     "Once",
+     "InOrder",
+     "SlotSeq",
+     "OneRun",
+     "OkTrue",
+     "NoFalseSkip",
+     "NoStuck",
+     "DoorTrue",
+     "NoFalseSkipOwn",
+     "OkOwnNumber",
+     "NoLostOk",
+     "DoorRests"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 1554,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "chain",
+    "invs": [
+     "Once",
+     "InOrder",
+     "SlotSeq",
+     "OneRun",
+     "OkTrue",
+     "NoFalseSkip",
+     "NoStuck",
+     "DoorTrue",
+     "NoFalseSkipOwn",
+     "OkOwnNumber",
+     "NoLostOk",
+     "DoorRests"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 3679,
+    "depth": 0,
+    "secs": 4
+   },
+   {
+    "place": "crash",
+    "invs": [
+     "Once",
+     "InOrder",
+     "SlotSeq",
+     "OneRun",
+     "OkTrue",
+     "NoFalseSkip",
+     "NoStuck",
+     "DoorTrue",
+     "NoFalseSkipOwn",
+     "OkOwnNumber",
+     "NoLostOk",
+     "DoorRests"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 4096,
+    "depth": 0,
+    "secs": 3
+   },
+   {
+    "place": "loss",
+    "invs": [
+     "Once",
+     "InOrder",
+     "SlotSeq",
+     "OneRun",
+     "OkTrue",
+     "NoFalseSkip",
+     "NoStuck",
+     "DoorTrue",
+     "NoFalseSkipOwn",
+     "OkOwnNumber",
+     "NoLostOk",
+     "DoorRests"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 9442,
+    "depth": 0,
+    "secs": 4
+   },
+   {
+    "place": "part",
+    "invs": [
+     "Once",
+     "InOrder",
+     "SlotSeq",
+     "OneRun",
+     "OkTrue",
+     "NoFalseSkip",
+     "NoStuck",
+     "DoorTrue",
+     "NoFalseSkipOwn",
+     "OkOwnNumber",
+     "NoLostOk",
+     "DoorRests"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 6513,
+    "depth": 0,
+    "secs": 3
+   },
+   {
+    "place": "revive",
+    "invs": [
+     "Once",
+     "InOrder",
+     "SlotSeq",
+     "OneRun",
+     "OkTrue",
+     "NoFalseSkip",
+     "NoStuck",
+     "DoorTrue",
+     "NoFalseSkipOwn",
+     "OkOwnNumber",
+     "NoLostOk",
+     "DoorRests"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 35245,
+    "depth": 0,
+    "secs": 6
+   },
+   {
+    "place": "dup",
+    "invs": [
+     "Once",
+     "InOrder",
+     "SlotSeq",
+     "OneRun",
+     "OkTrue",
+     "NoFalseSkip",
+     "NoStuck",
+     "DoorTrue",
+     "NoFalseSkipOwn",
+     "OkOwnNumber",
+     "NoLostOk",
+     "DoorRests"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 31468,
+    "depth": 0,
+    "secs": 8
+   },
+   {
+    "place": "nest-pipe",
+    "invs": [
+     "Once",
+     "InOrder",
+     "SlotSeq",
+     "OneRun",
+     "OkTrue",
+     "NoFalseSkip",
+     "NoStuck",
+     "DoorTrue",
+     "NoFalseSkipOwn",
+     "OkOwnNumber",
+     "NoLostOk",
+     "DoorRests"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 14217,
+    "depth": 0,
+    "secs": 5
+   },
+   {
+    "place": "retry",
+    "invs": [
+     "Once",
+     "InOrder",
+     "SlotSeq",
+     "OneRunPerNumber",
+     "OkTrue",
+     "NoFalseSkip",
+     "NoStuck",
+     "DoorTrue",
+     "NoFalseSkipOwn",
+     "OkOwnNumber",
+     "NoLostOk",
+     "DoorRests"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 15175,
+    "depth": 0,
+    "secs": 5
+   },
+   {
+    "place": "nest-cross",
+    "invs": [
+     "Once",
+     "InOrder",
+     "SlotSeq",
+     "OneRun",
+     "OkTrue",
+     "NoFalseSkip",
+     "NoStuck",
+     "DoorTrue",
+     "NoFalseSkipOwn",
+     "OkOwnNumber",
+     "NoLostOk",
+     "DoorRests"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 256326,
+    "depth": 0,
+    "secs": 26
+   },
+   {
+    "place": "wnest",
+    "invs": [
+     "Once",
+     "InOrder",
+     "SlotSeq",
+     "OneRun",
+     "OkTrue",
+     "NoFalseSkip",
+     "NoStuck",
+     "DoorTrue",
+     "NoFalseSkipOwn",
+     "OkOwnNumber",
+     "NoLostOk",
+     "DoorRests"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 70,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "wnx",
+    "invs": [
+     "Once",
+     "InOrder",
+     "SlotSeq",
+     "OneRun",
+     "OkTrue",
+     "NoFalseSkip",
+     "NoStuck",
+     "DoorTrue",
+     "NoFalseSkipOwn",
+     "OkOwnNumber",
+     "NoLostOk",
+     "DoorRests"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 2717,
+    "depth": 0,
+    "secs": 4
+   },
+   {
+    "place": "wnest-crash",
+    "invs": [
+     "Once",
+     "InOrder",
+     "SlotSeq",
+     "OneRun",
+     "OkTrue",
+     "NoFalseSkip",
+     "NoStuck",
+     "DoorTrue",
+     "NoFalseSkipOwn",
+     "OkOwnNumber",
+     "NoLostOk",
+     "DoorRests"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 3088,
+    "depth": 0,
+    "secs": 5
+   },
+   {
+    "place": "loss-dup",
+    "invs": [
+     "Once",
+     "InOrder",
+     "SlotSeq",
+     "OneRun",
+     "OkTrue",
+     "NoFalseSkip",
+     "NoStuck",
+     "DoorTrue",
+     "NoFalseSkipOwn",
+     "OkOwnNumber",
+     "NoLostOk",
+     "DoorRests"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 9442,
+    "depth": 0,
+    "secs": 6
+   },
+   {
+    "place": "revive-dup",
+    "invs": [
+     "Once",
+     "InOrder",
+     "SlotSeq",
+     "OneRun",
+     "OkTrue",
+     "NoFalseSkip",
+     "NoStuck",
+     "DoorTrue",
+     "NoFalseSkipOwn",
+     "OkOwnNumber",
+     "NoLostOk",
+     "DoorRests"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 35245,
+    "depth": 0,
+    "secs": 7
+   },
+   {
+    "place": "loss-c2",
+    "invs": [
+     "Once",
+     "InOrder",
+     "SlotSeq",
+     "OneRun",
+     "OkTrue",
+     "NoFalseSkip",
+     "NoStuck",
+     "DoorTrue",
+     "NoFalseSkipOwn",
+     "OkOwnNumber",
+     "NoLostOk",
+     "DoorRests"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 327733,
+    "depth": 0,
+    "secs": 37
+   },
+   {
+    "place": "retry-c2",
+    "invs": [
+     "Once",
+     "InOrder",
+     "SlotSeq",
+     "OneRunPerNumber",
+     "OkTrue",
+     "NoFalseSkip",
+     "NoStuck",
+     "DoorTrue",
+     "NoFalseSkipOwn",
+     "OkOwnNumber",
+     "NoLostOk",
+     "DoorRests"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 341206,
+    "depth": 0,
+    "secs": 42
+   },
+   {
+    "place": "wnx-crash",
+    "invs": [
+     "Once",
+     "InOrder",
+     "SlotSeq",
+     "OneRun",
+     "OkTrue",
+     "NoFalseSkip",
+     "NoStuck",
+     "DoorTrue",
+     "NoFalseSkipOwn",
+     "OkOwnNumber",
+     "NoLostOk",
+     "DoorRests"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 1044408,
+    "depth": 0,
+    "secs": 113
+   },
+   {
+    "place": "live",
+    "invs": [
+     "CanFinish"
+    ],
+    "verdict": "live",
+    "inv": null,
+    "distinct": 2519,
+    "depth": 0,
+    "secs": 3,
+    "judged": 2519,
+    "goals": 27,
+    "cannot": 0
+   },
+   {
+    "place": "nest-live",
+    "invs": [
+     "CanFinish"
+    ],
+    "verdict": "live",
+    "inv": null,
+    "distinct": 583,
+    "depth": 0,
+    "secs": 3,
+    "judged": 583,
+    "goals": 16,
+    "cannot": 0
+   },
+   {
+    "place": "chain-live",
+    "invs": [
+     "CanFinish"
+    ],
+    "verdict": "live",
+    "inv": null,
+    "distinct": 3730,
+    "depth": 0,
+    "secs": 5,
+    "judged": 3730,
+    "goals": 23,
+    "cannot": 0
+   },
+   {
+    "place": "retry-live",
+    "invs": [
+     "CanFinish"
+    ],
+    "verdict": "live",
+    "inv": null,
+    "distinct": 18181,
+    "depth": 0,
+    "secs": 6,
+    "judged": 6783,
+    "goals": 31,
+    "cannot": 0
+   },
+   {
+    "place": "rs-crash",
+    "invs": [
+     "Once",
+     "InOrder",
+     "SlotSeq",
+     "OneRun",
+     "OkTrue",
+     "NoFalseSkip",
+     "NoStuck",
+     "DoorTrue",
+     "NoFalseSkipOwn",
+     "OkOwnNumber",
+     "NoLostOk",
+     "DoorRests"
+    ],
+    "verdict": "violated",
+    "inv": "NoFalseSkip",
+    "distinct": 636,
+    "depth": 8,
+    "secs": 1,
+    "info": true
+   }
+  ],
+  "unplanted": [
+   "core: Once InOrder SlotSeq OneRun OkTrue NoFalseSkip NoStuck DoorTrue NoFalseSkipOwn OkOwnNumber NoLostOk DoorRests",
+   "nest: Once InOrder SlotSeq OneRun OkTrue NoFalseSkip NoStuck DoorTrue NoFalseSkipOwn OkOwnNumber NoLostOk DoorRests",
+   "pipe: Once InOrder SlotSeq OneRun OkTrue NoFalseSkip NoStuck DoorTrue NoFalseSkipOwn OkOwnNumber NoLostOk DoorRests",
+   "other: Once InOrder SlotSeq OneRun OkTrue NoFalseSkip NoStuck DoorTrue NoFalseSkipOwn OkOwnNumber NoLostOk DoorRests",
+   "chain: Once InOrder SlotSeq OneRun OkTrue NoFalseSkip NoStuck DoorTrue NoFalseSkipOwn OkOwnNumber NoLostOk DoorRests",
+   "crash: Once InOrder SlotSeq OneRun OkTrue NoFalseSkip NoStuck DoorTrue NoFalseSkipOwn OkOwnNumber NoLostOk DoorRests",
+   "loss: Once InOrder SlotSeq OneRun OkTrue NoFalseSkip NoStuck DoorTrue NoFalseSkipOwn OkOwnNumber NoLostOk DoorRests",
+   "part: Once InOrder SlotSeq OneRun OkTrue NoFalseSkip NoStuck DoorTrue NoFalseSkipOwn OkOwnNumber NoLostOk DoorRests",
+   "revive: Once InOrder SlotSeq OneRun OkTrue NoFalseSkip NoStuck DoorTrue NoFalseSkipOwn OkOwnNumber NoLostOk DoorRests",
+   "dup: Once InOrder SlotSeq OneRun OkTrue NoFalseSkip NoStuck DoorTrue NoFalseSkipOwn OkOwnNumber NoLostOk DoorRests",
+   "nest-pipe: Once InOrder SlotSeq OneRun OkTrue NoFalseSkip NoStuck DoorTrue NoFalseSkipOwn OkOwnNumber NoLostOk DoorRests",
+   "retry: Once InOrder SlotSeq OneRunPerNumber OkTrue NoFalseSkip NoStuck DoorTrue NoFalseSkipOwn OkOwnNumber NoLostOk DoorRests",
+   "nest-cross: Once InOrder SlotSeq OneRun OkTrue NoFalseSkip NoStuck DoorTrue NoFalseSkipOwn OkOwnNumber NoLostOk DoorRests",
+   "wnest: Once InOrder SlotSeq OneRun OkTrue NoFalseSkip NoStuck DoorTrue NoFalseSkipOwn OkOwnNumber NoLostOk DoorRests",
+   "wnx: Once InOrder SlotSeq OneRun OkTrue NoFalseSkip NoStuck DoorTrue NoFalseSkipOwn OkOwnNumber NoLostOk DoorRests",
+   "wnest-crash: Once InOrder SlotSeq OneRun OkTrue NoFalseSkip NoStuck DoorTrue NoFalseSkipOwn OkOwnNumber NoLostOk DoorRests",
+   "loss-dup: Once InOrder SlotSeq OneRun OkTrue NoFalseSkip NoStuck DoorTrue NoFalseSkipOwn OkOwnNumber NoLostOk DoorRests",
+   "revive-dup: Once InOrder SlotSeq OneRun OkTrue NoFalseSkip NoStuck DoorTrue NoFalseSkipOwn OkOwnNumber NoLostOk DoorRests",
+   "loss-c2: Once InOrder SlotSeq OneRun OkTrue NoFalseSkip NoStuck DoorTrue NoFalseSkipOwn OkOwnNumber NoLostOk DoorRests",
+   "retry-c2: Once InOrder SlotSeq OneRunPerNumber OkTrue NoFalseSkip NoStuck DoorTrue NoFalseSkipOwn OkOwnNumber NoLostOk DoorRests",
+   "wnx-crash: Once InOrder SlotSeq OneRun OkTrue NoFalseSkip NoStuck DoorTrue NoFalseSkipOwn OkOwnNumber NoLostOk DoorRests",
    "live: CanFinish",
    "nest-live: CanFinish",
    "chain-live: CanFinish",
@@ -57721,6 +58977,409 @@
  {
   "id": "s07",
   "kind": "plant",
+  "cand": "kag-c0b",
+  "rule": "new:hand.late",
+  "what": "a stale run's hand-ins are judged by a later leader",
+  "by_row": "OneRun O1Def",
+  "caught": true,
+  "by": "O1Def on loss (6412 distinct states, trace of 12 states)",
+  "also": null,
+  "runs": [
+   {
+    "place": "o1def-core",
+    "invs": [
+     "O1Def"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 83,
+    "depth": 0,
+    "secs": 1
+   },
+   {
+    "place": "core",
+    "invs": [
+     "OneRun"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 83,
+    "depth": 0,
+    "secs": 1
+   },
+   {
+    "place": "o1def-nest",
+    "invs": [
+     "O1Def"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 763,
+    "depth": 0,
+    "secs": 1
+   },
+   {
+    "place": "nest",
+    "invs": [
+     "OneRun"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 763,
+    "depth": 0,
+    "secs": 1
+   },
+   {
+    "place": "o1def-pipe",
+    "invs": [
+     "O1Def"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 1271,
+    "depth": 0,
+    "secs": 1
+   },
+   {
+    "place": "pipe",
+    "invs": [
+     "OneRun"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 1271,
+    "depth": 0,
+    "secs": 1
+   },
+   {
+    "place": "o1def-other",
+    "invs": [
+     "O1Def"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 1694,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "other",
+    "invs": [
+     "OneRun"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 1694,
+    "depth": 0,
+    "secs": 1
+   },
+   {
+    "place": "o1def-chain",
+    "invs": [
+     "O1Def"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 5575,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "chain",
+    "invs": [
+     "OneRun"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 5575,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "o1def-crash",
+    "invs": [
+     "O1Def"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 6121,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "crash",
+    "invs": [
+     "OneRun"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 6121,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "o1def-loss",
+    "invs": [
+     "O1Def"
+    ],
+    "verdict": "violated",
+    "inv": "O1Def",
+    "distinct": 6412,
+    "depth": 12,
+    "secs": 2
+   }
+  ],
+  "unplanted": [
+   "o1def-core: O1Def",
+   "core: OneRun",
+   "o1def-nest: O1Def",
+   "nest: OneRun",
+   "o1def-pipe: O1Def",
+   "pipe: OneRun",
+   "o1def-other: O1Def",
+   "other: OneRun",
+   "o1def-chain: O1Def",
+   "chain: OneRun",
+   "o1def-crash: O1Def",
+   "crash: OneRun",
+   "o1def-loss: O1Def",
+   "loss: OneRun",
+   "o1def-part: O1Def",
+   "part: OneRun",
+   "o1def-revive: O1Def",
+   "revive: OneRun",
+   "o1def-dup: O1Def",
+   "dup: OneRun",
+   "o1def-nest-pipe: O1Def",
+   "nest-pipe: OneRun",
+   "o1def-retry: O1Def",
+   "retry: OneRunPerNumber",
+   "o1def-nest-cross: O1Def",
+   "nest-cross: OneRun",
+   "o1def-wnest: O1Def",
+   "wnest: OneRun",
+   "o1def-wnx: O1Def",
+   "wnx: OneRun",
+   "o1def-wnest-crash: O1Def",
+   "wnest-crash: OneRun",
+   "o1def-loss-dup: O1Def",
+   "loss-dup: OneRun",
+   "o1def-revive-dup: O1Def",
+   "revive-dup: OneRun",
+   "o1def-loss-c2: O1Def",
+   "loss-c2: OneRun",
+   "o1def-retry-c2: O1Def",
+   "retry-c2: OneRunPerNumber",
+   "o1def-wnx-crash: O1Def",
+   "wnx-crash: OneRun"
+  ]
+ },
+ {
+  "id": "s07",
+  "kind": "plant",
+  "cand": "kag-c0r",
+  "rule": "new:hand.late",
+  "what": "a stale run's hand-ins are judged by a later leader",
+  "by_row": "OneRun O1Def",
+  "caught": true,
+  "by": "O1Def on loss (6540 distinct states, trace of 12 states)",
+  "also": null,
+  "runs": [
+   {
+    "place": "o1def-core",
+    "invs": [
+     "O1Def"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 83,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "core",
+    "invs": [
+     "OneRun"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 83,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "o1def-nest",
+    "invs": [
+     "O1Def"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 763,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "nest",
+    "invs": [
+     "OneRun"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 763,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "o1def-pipe",
+    "invs": [
+     "O1Def"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 1271,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "pipe",
+    "invs": [
+     "OneRun"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 1271,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "o1def-other",
+    "invs": [
+     "O1Def"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 1694,
+    "depth": 0,
+    "secs": 3
+   },
+   {
+    "place": "other",
+    "invs": [
+     "OneRun"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 1694,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "o1def-chain",
+    "invs": [
+     "O1Def"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 5575,
+    "depth": 0,
+    "secs": 3
+   },
+   {
+    "place": "chain",
+    "invs": [
+     "OneRun"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 5575,
+    "depth": 0,
+    "secs": 3
+   },
+   {
+    "place": "o1def-crash",
+    "invs": [
+     "O1Def"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 6121,
+    "depth": 0,
+    "secs": 4
+   },
+   {
+    "place": "crash",
+    "invs": [
+     "OneRun"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 6121,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "o1def-loss",
+    "invs": [
+     "O1Def"
+    ],
+    "verdict": "violated",
+    "inv": "O1Def",
+    "distinct": 6540,
+    "depth": 12,
+    "secs": 3
+   }
+  ],
+  "unplanted": [
+   "o1def-core: O1Def",
+   "core: OneRun",
+   "o1def-nest: O1Def",
+   "nest: OneRun",
+   "o1def-pipe: O1Def",
+   "pipe: OneRun",
+   "o1def-other: O1Def",
+   "other: OneRun",
+   "o1def-chain: O1Def",
+   "chain: OneRun",
+   "o1def-crash: O1Def",
+   "crash: OneRun",
+   "o1def-loss: O1Def",
+   "loss: OneRun",
+   "o1def-part: O1Def",
+   "part: OneRun",
+   "o1def-revive: O1Def",
+   "revive: OneRun",
+   "o1def-dup: O1Def",
+   "dup: OneRun",
+   "o1def-nest-pipe: O1Def",
+   "nest-pipe: OneRun",
+   "o1def-retry: O1Def",
+   "retry: OneRunPerNumber",
+   "o1def-nest-cross: O1Def",
+   "nest-cross: OneRun",
+   "o1def-wnest: O1Def",
+   "wnest: OneRun",
+   "o1def-wnx: O1Def",
+   "wnx: OneRun",
+   "o1def-wnest-crash: O1Def",
+   "wnest-crash: OneRun",
+   "o1def-loss-dup: O1Def",
+   "loss-dup: OneRun",
+   "o1def-revive-dup: O1Def",
+   "revive-dup: OneRun",
+   "o1def-loss-c2: O1Def",
+   "loss-c2: OneRun",
+   "o1def-retry-c2: O1Def",
+   "retry-c2: OneRunPerNumber",
+   "o1def-wnx-crash: O1Def",
+   "wnx-crash: OneRun",
+   "rs-crash: OneRun",
+   "rs-loss: OneRun",
+   "rs-other: OneRun"
+  ]
+ },
+ {
+  "id": "s07",
+  "kind": "plant",
   "cand": "kah-c0",
   "rule": "new:hand.late",
   "what": "a stale run's hand-ins are judged by a later leader",
@@ -58808,6 +60467,92 @@
  {
   "id": "s09",
   "kind": "plant",
+  "cand": "kag-c0b",
+  "rule": "new:run.stream",
+  "what": "the first form: a run's asks go in the session's stream and pass a wait or hold only if made inside the waiting call's own handler",
+  "by_row": "NoStuck NestDone",
+  "caught": true,
+  "by": "NoStuck on nest-pipe (943 distinct states, trace of 11 states)",
+  "also": null,
+  "runs": [
+   {
+    "place": "nest",
+    "invs": [
+     "NoStuck"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 564,
+    "depth": 0,
+    "secs": 1
+   },
+   {
+    "place": "nest-pipe",
+    "invs": [
+     "NoStuck"
+    ],
+    "verdict": "violated",
+    "inv": "NoStuck",
+    "distinct": 943,
+    "depth": 11,
+    "secs": 1
+   }
+  ],
+  "unplanted": [
+   "nest: NoStuck",
+   "nest-pipe: NoStuck",
+   "nest-cross: NoStuck",
+   "chain: NoStuck",
+   "nest-live: CanFinish",
+   "chain-live: CanFinish"
+  ]
+ },
+ {
+  "id": "s09",
+  "kind": "plant",
+  "cand": "kag-c0r",
+  "rule": "new:run.stream",
+  "what": "the first form: a run's asks go in the session's stream and pass a wait or hold only if made inside the waiting call's own handler",
+  "by_row": "NoStuck NestDone",
+  "caught": true,
+  "by": "NoStuck on nest-pipe (481 distinct states, trace of 12 states)",
+  "also": null,
+  "runs": [
+   {
+    "place": "nest",
+    "invs": [
+     "NoStuck"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 564,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "nest-pipe",
+    "invs": [
+     "NoStuck"
+    ],
+    "verdict": "violated",
+    "inv": "NoStuck",
+    "distinct": 481,
+    "depth": 12,
+    "secs": 2
+   }
+  ],
+  "unplanted": [
+   "nest: NoStuck",
+   "nest-pipe: NoStuck",
+   "nest-cross: NoStuck",
+   "chain: NoStuck",
+   "nest-live: CanFinish",
+   "chain-live: CanFinish"
+  ]
+ },
+ {
+  "id": "s09",
+  "kind": "plant",
   "cand": "kah-c0",
   "rule": "new:run.stream",
   "what": "the first form: a run's asks go in the session's stream and pass a wait or hold only if made inside the waiting call's own handler",
@@ -59462,6 +61207,374 @@
    "nest-pipe: NoFalseSkip",
    "retry: NoFalseSkip",
    "nest-cross: NoFalseSkip",
+   "rs-crash: NoFalseSkip",
+   "rs-loss: NoFalseSkip",
+   "rs-other: NoFalseSkip"
+  ]
+ },
+ {
+  "id": "s10",
+  "kind": "plant",
+  "cand": "kag-c0b",
+  "rule": "stream-numbers.8",
+  "what": "a repeat answered from an entry that has not committed",
+  "by_row": "NoFalseSkip",
+  "caught": true,
+  "by": "OkTrue on other (1078 distinct states, trace of 11 states)",
+  "also": null,
+  "runs": [
+   {
+    "place": "core",
+    "invs": [
+     "OkTrue",
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 83,
+    "depth": 0,
+    "secs": 1
+   },
+   {
+    "place": "nest",
+    "invs": [
+     "OkTrue",
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 555,
+    "depth": 0,
+    "secs": 1
+   },
+   {
+    "place": "pipe",
+    "invs": [
+     "OkTrue",
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 1021,
+    "depth": 0,
+    "secs": 1
+   },
+   {
+    "place": "other",
+    "invs": [
+     "OkTrue",
+     "NoFalseSkip"
+    ],
+    "verdict": "violated",
+    "inv": "OkTrue",
+    "distinct": 1078,
+    "depth": 11,
+    "secs": 1
+   }
+  ],
+  "unplanted": [
+   "core: OkTrue NoFalseSkip",
+   "nest: OkTrue NoFalseSkip",
+   "pipe: OkTrue NoFalseSkip",
+   "other: OkTrue NoFalseSkip",
+   "chain: OkTrue NoFalseSkip",
+   "crash: OkTrue NoFalseSkip",
+   "loss: OkTrue NoFalseSkip",
+   "part: OkTrue NoFalseSkip",
+   "revive: OkTrue NoFalseSkip",
+   "dup: OkTrue NoFalseSkip",
+   "nest-pipe: OkTrue NoFalseSkip",
+   "retry: OkTrue NoFalseSkip",
+   "nest-cross: OkTrue NoFalseSkip",
+   "wnest: OkTrue NoFalseSkip",
+   "wnx: OkTrue NoFalseSkip",
+   "wnest-crash: OkTrue NoFalseSkip",
+   "loss-dup: OkTrue NoFalseSkip",
+   "revive-dup: OkTrue NoFalseSkip",
+   "loss-c2: OkTrue NoFalseSkip",
+   "retry-c2: OkTrue NoFalseSkip",
+   "wnx-crash: OkTrue NoFalseSkip"
+  ],
+  "widened": [
+   "OkTrue"
+  ]
+ },
+ {
+  "id": "s10",
+  "kind": "plant",
+  "cand": "kag-c0r",
+  "rule": "stream-numbers.8",
+  "what": "a repeat answered from an entry that has not committed",
+  "by_row": "NoFalseSkip",
+  "caught": true,
+  "by": "NoFalseSkip on rs-crash (515 distinct states, trace of 7 states)",
+  "also": null,
+  "runs": [
+   {
+    "place": "core",
+    "invs": [
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 83,
+    "depth": 0,
+    "secs": 1
+   },
+   {
+    "place": "nest",
+    "invs": [
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 555,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "pipe",
+    "invs": [
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 1021,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "other",
+    "invs": [
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 1573,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "chain",
+    "invs": [
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 3679,
+    "depth": 0,
+    "secs": 3
+   },
+   {
+    "place": "crash",
+    "invs": [
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 4282,
+    "depth": 0,
+    "secs": 3
+   },
+   {
+    "place": "loss",
+    "invs": [
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 10105,
+    "depth": 0,
+    "secs": 4
+   },
+   {
+    "place": "part",
+    "invs": [
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 6715,
+    "depth": 0,
+    "secs": 3
+   },
+   {
+    "place": "revive",
+    "invs": [
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 39866,
+    "depth": 0,
+    "secs": 5
+   },
+   {
+    "place": "dup",
+    "invs": [
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 34744,
+    "depth": 0,
+    "secs": 4
+   },
+   {
+    "place": "nest-pipe",
+    "invs": [
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 14217,
+    "depth": 0,
+    "secs": 3
+   },
+   {
+    "place": "retry",
+    "invs": [
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 15570,
+    "depth": 0,
+    "secs": 5
+   },
+   {
+    "place": "nest-cross",
+    "invs": [
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 256326,
+    "depth": 0,
+    "secs": 17
+   },
+   {
+    "place": "wnest",
+    "invs": [
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 70,
+    "depth": 0,
+    "secs": 1
+   },
+   {
+    "place": "wnx",
+    "invs": [
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 2717,
+    "depth": 0,
+    "secs": 3
+   },
+   {
+    "place": "wnest-crash",
+    "invs": [
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 3292,
+    "depth": 0,
+    "secs": 3
+   },
+   {
+    "place": "loss-dup",
+    "invs": [
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 10105,
+    "depth": 0,
+    "secs": 4
+   },
+   {
+    "place": "revive-dup",
+    "invs": [
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 39866,
+    "depth": 0,
+    "secs": 6
+   },
+   {
+    "place": "loss-c2",
+    "invs": [
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 363468,
+    "depth": 0,
+    "secs": 31
+   },
+   {
+    "place": "retry-c2",
+    "invs": [
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 360946,
+    "depth": 0,
+    "secs": 29
+   },
+   {
+    "place": "wnx-crash",
+    "invs": [
+     "NoFalseSkip"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 1104666,
+    "depth": 0,
+    "secs": 89
+   },
+   {
+    "place": "rs-crash",
+    "invs": [
+     "NoFalseSkip"
+    ],
+    "verdict": "violated",
+    "inv": "NoFalseSkip",
+    "distinct": 515,
+    "depth": 7,
+    "secs": 2
+   }
+  ],
+  "unplanted": [
+   "core: NoFalseSkip",
+   "nest: NoFalseSkip",
+   "pipe: NoFalseSkip",
+   "other: NoFalseSkip",
+   "chain: NoFalseSkip",
+   "crash: NoFalseSkip",
+   "loss: NoFalseSkip",
+   "part: NoFalseSkip",
+   "revive: NoFalseSkip",
+   "dup: NoFalseSkip",
+   "nest-pipe: NoFalseSkip",
+   "retry: NoFalseSkip",
+   "nest-cross: NoFalseSkip",
+   "wnest: NoFalseSkip",
+   "wnx: NoFalseSkip",
+   "wnest-crash: NoFalseSkip",
+   "loss-dup: NoFalseSkip",
+   "revive-dup: NoFalseSkip",
+   "loss-c2: NoFalseSkip",
+   "retry-c2: NoFalseSkip",
+   "wnx-crash: NoFalseSkip",
    "rs-crash: NoFalseSkip",
    "rs-loss: NoFalseSkip",
    "rs-other: NoFalseSkip"
@@ -62146,6 +64259,70 @@
  {
   "id": "s13",
   "kind": "plant",
+  "cand": "kag-c0b",
+  "rule": "new:run.stream",
+  "what": "no run stream and no exemption: a run's asks go in the session's stream",
+  "by_row": "NoStuck NestDone",
+  "caught": true,
+  "by": "NoStuck on nest (66 distinct states, trace of 7 states)",
+  "also": null,
+  "runs": [
+   {
+    "place": "nest",
+    "invs": [
+     "NoStuck"
+    ],
+    "verdict": "violated",
+    "inv": "NoStuck",
+    "distinct": 66,
+    "depth": 7,
+    "secs": 1
+   }
+  ],
+  "unplanted": [
+   "nest: NoStuck",
+   "nest-pipe: NoStuck",
+   "nest-cross: NoStuck",
+   "chain: NoStuck",
+   "nest-live: CanFinish",
+   "chain-live: CanFinish"
+  ]
+ },
+ {
+  "id": "s13",
+  "kind": "plant",
+  "cand": "kag-c0r",
+  "rule": "new:run.stream",
+  "what": "no run stream and no exemption: a run's asks go in the session's stream",
+  "by_row": "NoStuck NestDone",
+  "caught": true,
+  "by": "NoStuck on nest (62 distinct states, trace of 7 states)",
+  "also": null,
+  "runs": [
+   {
+    "place": "nest",
+    "invs": [
+     "NoStuck"
+    ],
+    "verdict": "violated",
+    "inv": "NoStuck",
+    "distinct": 62,
+    "depth": 7,
+    "secs": 1
+   }
+  ],
+  "unplanted": [
+   "nest: NoStuck",
+   "nest-pipe: NoStuck",
+   "nest-cross: NoStuck",
+   "chain: NoStuck",
+   "nest-live: CanFinish",
+   "chain-live: CanFinish"
+  ]
+ },
+ {
+  "id": "s13",
+  "kind": "plant",
   "cand": "kah-c0",
   "rule": "new:run.stream",
   "what": "no run stream and no exemption: a run's asks go in the session's stream",
@@ -62490,6 +64667,147 @@
    "nest-pipe: Once",
    "retry: Once",
    "nest-cross: Once",
+   "rs-crash: Once",
+   "rs-loss: Once",
+   "rs-other: Once"
+  ]
+ },
+ {
+  "id": "s14",
+  "kind": "plant",
+  "cand": "kag-c0b",
+  "rule": "new:hand.stream",
+  "what": "the slot leader's stream numbered by a counter that starts again at each term",
+  "by_row": "Once",
+  "caught": true,
+  "by": "Once on pipe (917 distinct states, trace of 12 states)",
+  "also": null,
+  "runs": [
+   {
+    "place": "core",
+    "invs": [
+     "Once"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 83,
+    "depth": 0,
+    "secs": 1
+   },
+   {
+    "place": "nest",
+    "invs": [
+     "Once"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 555,
+    "depth": 0,
+    "secs": 1
+   },
+   {
+    "place": "pipe",
+    "invs": [
+     "Once"
+    ],
+    "verdict": "violated",
+    "inv": "Once",
+    "distinct": 917,
+    "depth": 12,
+    "secs": 2
+   }
+  ],
+  "unplanted": [
+   "core: Once",
+   "nest: Once",
+   "pipe: Once",
+   "other: Once",
+   "chain: Once",
+   "crash: Once",
+   "loss: Once",
+   "part: Once",
+   "revive: Once",
+   "dup: Once",
+   "nest-pipe: Once",
+   "retry: Once",
+   "nest-cross: Once",
+   "wnest: Once",
+   "wnx: Once",
+   "wnest-crash: Once",
+   "loss-dup: Once",
+   "revive-dup: Once",
+   "loss-c2: Once",
+   "retry-c2: Once",
+   "wnx-crash: Once"
+  ]
+ },
+ {
+  "id": "s14",
+  "kind": "plant",
+  "cand": "kag-c0r",
+  "rule": "new:hand.stream",
+  "what": "the slot leader's stream numbered by a counter that starts again at each term",
+  "by_row": "Once",
+  "caught": true,
+  "by": "Once on pipe (913 distinct states, trace of 12 states)",
+  "also": null,
+  "runs": [
+   {
+    "place": "core",
+    "invs": [
+     "Once"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 83,
+    "depth": 0,
+    "secs": 1
+   },
+   {
+    "place": "nest",
+    "invs": [
+     "Once"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 555,
+    "depth": 0,
+    "secs": 1
+   },
+   {
+    "place": "pipe",
+    "invs": [
+     "Once"
+    ],
+    "verdict": "violated",
+    "inv": "Once",
+    "distinct": 913,
+    "depth": 12,
+    "secs": 2
+   }
+  ],
+  "unplanted": [
+   "core: Once",
+   "nest: Once",
+   "pipe: Once",
+   "other: Once",
+   "chain: Once",
+   "crash: Once",
+   "loss: Once",
+   "part: Once",
+   "revive: Once",
+   "dup: Once",
+   "nest-pipe: Once",
+   "retry: Once",
+   "nest-cross: Once",
+   "wnest: Once",
+   "wnx: Once",
+   "wnest-crash: Once",
+   "loss-dup: Once",
+   "revive-dup: Once",
+   "loss-c2: Once",
+   "retry-c2: Once",
+   "wnx-crash: Once",
    "rs-crash: Once",
    "rs-loss: Once",
    "rs-other: Once"
@@ -62944,6 +65262,103 @@
  {
   "id": "s15",
   "kind": "plant",
+  "cand": "kag-c0b",
+  "rule": "writer-judging.10",
+  "what": "a call answered at its handler's end, before its records commit",
+  "by_row": "OkTrue",
+  "caught": true,
+  "by": "OkTrue on core (45 distinct states, trace of 8 states)",
+  "also": null,
+  "runs": [
+   {
+    "place": "core",
+    "invs": [
+     "OkTrue"
+    ],
+    "verdict": "violated",
+    "inv": "OkTrue",
+    "distinct": 45,
+    "depth": 8,
+    "secs": 1
+   }
+  ],
+  "unplanted": [
+   "core: OkTrue",
+   "nest: OkTrue",
+   "pipe: OkTrue",
+   "other: OkTrue",
+   "chain: OkTrue",
+   "crash: OkTrue",
+   "loss: OkTrue",
+   "part: OkTrue",
+   "revive: OkTrue",
+   "dup: OkTrue",
+   "nest-pipe: OkTrue",
+   "retry: OkTrue",
+   "nest-cross: OkTrue",
+   "wnest: OkTrue",
+   "wnx: OkTrue",
+   "wnest-crash: OkTrue",
+   "loss-dup: OkTrue",
+   "revive-dup: OkTrue",
+   "loss-c2: OkTrue",
+   "retry-c2: OkTrue",
+   "wnx-crash: OkTrue"
+  ]
+ },
+ {
+  "id": "s15",
+  "kind": "plant",
+  "cand": "kag-c0r",
+  "rule": "writer-judging.10",
+  "what": "a call answered at its handler's end, before its records commit",
+  "by_row": "OkTrue",
+  "caught": true,
+  "by": "OkTrue on core (42 distinct states, trace of 7 states)",
+  "also": null,
+  "runs": [
+   {
+    "place": "core",
+    "invs": [
+     "OkTrue"
+    ],
+    "verdict": "violated",
+    "inv": "OkTrue",
+    "distinct": 42,
+    "depth": 7,
+    "secs": 1
+   }
+  ],
+  "unplanted": [
+   "core: OkTrue",
+   "nest: OkTrue",
+   "pipe: OkTrue",
+   "other: OkTrue",
+   "chain: OkTrue",
+   "crash: OkTrue",
+   "loss: OkTrue",
+   "part: OkTrue",
+   "revive: OkTrue",
+   "dup: OkTrue",
+   "nest-pipe: OkTrue",
+   "retry: OkTrue",
+   "nest-cross: OkTrue",
+   "wnest: OkTrue",
+   "wnx: OkTrue",
+   "wnest-crash: OkTrue",
+   "loss-dup: OkTrue",
+   "revive-dup: OkTrue",
+   "loss-c2: OkTrue",
+   "retry-c2: OkTrue",
+   "wnx-crash: OkTrue",
+   "rs-crash: OkTrue",
+   "rs-loss: OkTrue",
+   "rs-other: OkTrue"
+  ]
+ },
+ {
+  "id": "s15",
+  "kind": "plant",
   "cand": "kah-c0",
   "rule": "writer-judging.10",
   "what": "a call answered at its handler's end, before its records commit",
@@ -63361,6 +65776,128 @@
  {
   "id": "s17",
   "kind": "need",
+  "cand": "kag-c0b",
+  "rule": "route-forward.1",
+  "what": "the relay's unknown: a call may be sent again after a leader took it, as a relay that answered retry would cause (world dup)",
+  "by_row": "safety",
+  "caught": true,
+  "by": "OkTrue on dup (225 distinct states, trace of 6 states)",
+  "also": null,
+  "runs": [
+   {
+    "place": "dup",
+    "invs": [
+     "Once",
+     "InOrder",
+     "SlotSeq",
+     "OneRun",
+     "OkTrue",
+     "NoFalseSkip",
+     "NoStuck",
+     "DoorTrue",
+     "NoFalseSkipOwn",
+     "OkOwnNumber",
+     "NoLostOk",
+     "DoorRests"
+    ],
+    "verdict": "violated",
+    "inv": "OkTrue",
+    "distinct": 225,
+    "depth": 6,
+    "secs": 1
+   }
+  ],
+  "unplanted": [
+   "dup: Once InOrder SlotSeq OneRun OkTrue NoFalseSkip NoStuck DoorTrue NoFalseSkipOwn OkOwnNumber NoLostOk DoorRests"
+  ]
+ },
+ {
+  "id": "s17",
+  "kind": "need",
+  "cand": "kag-c0r",
+  "rule": "route-forward.1",
+  "what": "the relay's unknown: a call may be sent again after a leader took it, as a relay that answered retry would cause (world dup)",
+  "by_row": "safety",
+  "caught": false,
+  "by": null,
+  "also": null,
+  "runs": [
+   {
+    "place": "dup",
+    "invs": [
+     "Once",
+     "InOrder",
+     "SlotSeq",
+     "OneRun",
+     "OkTrue",
+     "NoFalseSkip",
+     "NoStuck",
+     "DoorTrue",
+     "NoFalseSkipOwn",
+     "OkOwnNumber",
+     "NoLostOk",
+     "DoorRests"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 129879,
+    "depth": 0,
+    "secs": 17
+   },
+   {
+    "place": "rs-crash",
+    "invs": [
+     "Once",
+     "InOrder",
+     "SlotSeq",
+     "OneRun",
+     "OkTrue",
+     "NoFalseSkip",
+     "NoStuck",
+     "DoorTrue",
+     "NoFalseSkipOwn",
+     "OkOwnNumber",
+     "NoLostOk",
+     "DoorRests"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 264194,
+    "depth": 0,
+    "secs": 24,
+    "info": true
+   },
+   {
+    "place": "rs-other",
+    "invs": [
+     "Once",
+     "InOrder",
+     "SlotSeq",
+     "OneRun",
+     "OkTrue",
+     "NoFalseSkip",
+     "NoStuck",
+     "DoorTrue",
+     "NoFalseSkipOwn",
+     "OkOwnNumber",
+     "NoLostOk",
+     "DoorRests"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 726306,
+    "depth": 0,
+    "secs": 74,
+    "info": true
+   }
+  ],
+  "unplanted": [
+   "dup: Once InOrder SlotSeq OneRun OkTrue NoFalseSkip NoStuck DoorTrue NoFalseSkipOwn OkOwnNumber NoLostOk DoorRests"
+  ]
+ },
+ {
+  "id": "s17",
+  "kind": "need",
   "cand": "kah-c0",
   "rule": "route-forward.1",
   "what": "the relay's unknown: a call may be sent again after a leader took it, as a relay that answered retry would cause (world dup)",
@@ -63661,6 +66198,58 @@
  {
   "id": "s17s06",
   "kind": "need",
+  "cand": "kag-c0b",
+  "rule": "route-forward.1 && new:call.table",
+  "what": "the relay's unknown and the table of running calls, both off (world dup)",
+  "by_row": "safety",
+  "caught": false,
+  "by": null,
+  "also": null,
+  "runs": [],
+  "unplanted": [],
+  "na": "the frame as built already switches this rule off"
+ },
+ {
+  "id": "s17s06",
+  "kind": "need",
+  "cand": "kag-c0r",
+  "rule": "route-forward.1 && new:call.table",
+  "what": "the relay's unknown and the table of running calls, both off (world dup)",
+  "by_row": "safety",
+  "caught": true,
+  "by": "NoFalseSkip on dup (256 distinct states, trace of 6 states)",
+  "also": null,
+  "runs": [
+   {
+    "place": "dup",
+    "invs": [
+     "Once",
+     "InOrder",
+     "SlotSeq",
+     "OneRun",
+     "OkTrue",
+     "NoFalseSkip",
+     "NoStuck",
+     "DoorTrue",
+     "NoFalseSkipOwn",
+     "OkOwnNumber",
+     "NoLostOk",
+     "DoorRests"
+    ],
+    "verdict": "violated",
+    "inv": "NoFalseSkip",
+    "distinct": 256,
+    "depth": 6,
+    "secs": 1
+   }
+  ],
+  "unplanted": [
+   "dup: Once InOrder SlotSeq OneRun OkTrue NoFalseSkip NoStuck DoorTrue NoFalseSkipOwn OkOwnNumber NoLostOk DoorRests"
+  ]
+ },
+ {
+  "id": "s17s06",
+  "kind": "need",
   "cand": "kah-c0",
   "rule": "route-forward.1 && new:call.table",
   "what": "the relay's unknown and the table of running calls, both off (world dup)",
@@ -63920,6 +66509,58 @@
   ],
   "unplanted": [
    "dup: Once InOrder SlotSeq OneRun OkTrue NoFalseSkip NoStuck"
+  ]
+ },
+ {
+  "id": "s17s18",
+  "kind": "need",
+  "cand": "kag-c0b",
+  "rule": "route-forward.1 && new:call.skip",
+  "what": "the relay's unknown off, and skipped on a call read as ok (world dup)",
+  "by_row": "safety",
+  "caught": false,
+  "by": null,
+  "also": null,
+  "runs": [],
+  "unplanted": [],
+  "na": "the frame as built already switches this rule off"
+ },
+ {
+  "id": "s17s18",
+  "kind": "need",
+  "cand": "kag-c0r",
+  "rule": "route-forward.1 && new:call.skip",
+  "what": "the relay's unknown off, and skipped on a call read as ok (world dup)",
+  "by_row": "safety",
+  "caught": true,
+  "by": "OkTrue on dup (596 distinct states, trace of 7 states)",
+  "also": null,
+  "runs": [
+   {
+    "place": "dup",
+    "invs": [
+     "Once",
+     "InOrder",
+     "SlotSeq",
+     "OneRun",
+     "OkTrue",
+     "NoFalseSkip",
+     "NoStuck",
+     "DoorTrue",
+     "NoFalseSkipOwn",
+     "OkOwnNumber",
+     "NoLostOk",
+     "DoorRests"
+    ],
+    "verdict": "violated",
+    "inv": "OkTrue",
+    "distinct": 596,
+    "depth": 7,
+    "secs": 1
+   }
+  ],
+  "unplanted": [
+   "dup: Once InOrder SlotSeq OneRun OkTrue NoFalseSkip NoStuck DoorTrue NoFalseSkipOwn OkOwnNumber NoLostOk DoorRests"
   ]
  },
  {
@@ -64634,6 +67275,299 @@
    "nest-pipe: OkTrue",
    "retry: OkTrue",
    "nest-cross: OkTrue"
+  ]
+ },
+ {
+  "id": "s18",
+  "kind": "need",
+  "cand": "kag-c0b",
+  "rule": "new:call.skip",
+  "what": "the caller reads skipped on a call as ok",
+  "by_row": "OkTrue",
+  "caught": false,
+  "by": null,
+  "also": null,
+  "runs": [],
+  "unplanted": [],
+  "na": "the frame as built already switches this rule off"
+ },
+ {
+  "id": "s18",
+  "kind": "need",
+  "cand": "kag-c0r",
+  "rule": "new:call.skip",
+  "what": "the caller reads skipped on a call as ok",
+  "by_row": "OkTrue",
+  "caught": false,
+  "by": null,
+  "also": "OkTrue on rs-crash (1542 distinct states)",
+  "runs": [
+   {
+    "place": "core",
+    "invs": [
+     "OkTrue"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 83,
+    "depth": 0,
+    "secs": 1
+   },
+   {
+    "place": "nest",
+    "invs": [
+     "OkTrue"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 555,
+    "depth": 0,
+    "secs": 1
+   },
+   {
+    "place": "pipe",
+    "invs": [
+     "OkTrue"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 1021,
+    "depth": 0,
+    "secs": 1
+   },
+   {
+    "place": "other",
+    "invs": [
+     "OkTrue"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 1554,
+    "depth": 0,
+    "secs": 1
+   },
+   {
+    "place": "chain",
+    "invs": [
+     "OkTrue"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 3679,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "crash",
+    "invs": [
+     "OkTrue"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 4096,
+    "depth": 0,
+    "secs": 1
+   },
+   {
+    "place": "loss",
+    "invs": [
+     "OkTrue"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 9442,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "part",
+    "invs": [
+     "OkTrue"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 6513,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "revive",
+    "invs": [
+     "OkTrue"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 35245,
+    "depth": 0,
+    "secs": 3
+   },
+   {
+    "place": "dup",
+    "invs": [
+     "OkTrue"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 31468,
+    "depth": 0,
+    "secs": 4
+   },
+   {
+    "place": "nest-pipe",
+    "invs": [
+     "OkTrue"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 14217,
+    "depth": 0,
+    "secs": 3
+   },
+   {
+    "place": "retry",
+    "invs": [
+     "OkTrue"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 15175,
+    "depth": 0,
+    "secs": 3
+   },
+   {
+    "place": "nest-cross",
+    "invs": [
+     "OkTrue"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 256326,
+    "depth": 0,
+    "secs": 12
+   },
+   {
+    "place": "wnest",
+    "invs": [
+     "OkTrue"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 70,
+    "depth": 0,
+    "secs": 1
+   },
+   {
+    "place": "wnx",
+    "invs": [
+     "OkTrue"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 2717,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "wnest-crash",
+    "invs": [
+     "OkTrue"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 3088,
+    "depth": 0,
+    "secs": 2
+   },
+   {
+    "place": "loss-dup",
+    "invs": [
+     "OkTrue"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 9442,
+    "depth": 0,
+    "secs": 3
+   },
+   {
+    "place": "revive-dup",
+    "invs": [
+     "OkTrue"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 35245,
+    "depth": 0,
+    "secs": 4
+   },
+   {
+    "place": "loss-c2",
+    "invs": [
+     "OkTrue"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 327733,
+    "depth": 0,
+    "secs": 18
+   },
+   {
+    "place": "retry-c2",
+    "invs": [
+     "OkTrue"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 341206,
+    "depth": 0,
+    "secs": 16
+   },
+   {
+    "place": "wnx-crash",
+    "invs": [
+     "OkTrue"
+    ],
+    "verdict": "pass",
+    "inv": null,
+    "distinct": 1044408,
+    "depth": 0,
+    "secs": 53
+   },
+   {
+    "place": "rs-crash",
+    "invs": [
+     "OkTrue"
+    ],
+    "verdict": "violated",
+    "inv": "OkTrue",
+    "distinct": 1542,
+    "depth": 8,
+    "secs": 1,
+    "info": true
+   }
+  ],
+  "unplanted": [
+   "core: OkTrue",
+   "nest: OkTrue",
+   "pipe: OkTrue",
+   "other: OkTrue",
+   "chain: OkTrue",
+   "crash: OkTrue",
+   "loss: OkTrue",
+   "part: OkTrue",
+   "revive: OkTrue",
+   "dup: OkTrue",
+   "nest-pipe: OkTrue",
+   "retry: OkTrue",
+   "nest-cross: OkTrue",
+   "wnest: OkTrue",
+   "wnx: OkTrue",
+   "wnest-crash: OkTrue",
+   "loss-dup: OkTrue",
+   "revive-dup: OkTrue",
+   "loss-c2: OkTrue",
+   "retry-c2: OkTrue",
+   "wnx-crash: OkTrue"
   ]
  },
  {
@@ -65588,6 +68522,100 @@
    "o1def-nest-pipe: O1Def",
    "o1def-retry: O1Def",
    "o1def-nest-cross: O1Def"
+  ]
+ },
+ {
+  "id": "s19",
+  "kind": "plant",
+  "cand": "kag-c0b",
+  "rule": "new:call.busy",
+  "what": "no busy: a later ask is taken while the run is live",
+  "by_row": "O1Def",
+  "caught": true,
+  "by": "O1Def on core (118 distinct states, trace of 13 states)",
+  "also": null,
+  "runs": [
+   {
+    "place": "o1def-core",
+    "invs": [
+     "O1Def"
+    ],
+    "verdict": "violated",
+    "inv": "O1Def",
+    "distinct": 118,
+    "depth": 13,
+    "secs": 1
+   }
+  ],
+  "unplanted": [
+   "o1def-core: O1Def",
+   "o1def-nest: O1Def",
+   "o1def-pipe: O1Def",
+   "o1def-other: O1Def",
+   "o1def-chain: O1Def",
+   "o1def-crash: O1Def",
+   "o1def-loss: O1Def",
+   "o1def-part: O1Def",
+   "o1def-revive: O1Def",
+   "o1def-dup: O1Def",
+   "o1def-nest-pipe: O1Def",
+   "o1def-retry: O1Def",
+   "o1def-nest-cross: O1Def",
+   "o1def-wnest: O1Def",
+   "o1def-wnx: O1Def",
+   "o1def-wnest-crash: O1Def",
+   "o1def-loss-dup: O1Def",
+   "o1def-revive-dup: O1Def",
+   "o1def-loss-c2: O1Def",
+   "o1def-retry-c2: O1Def",
+   "o1def-wnx-crash: O1Def"
+  ]
+ },
+ {
+  "id": "s19",
+  "kind": "plant",
+  "cand": "kag-c0r",
+  "rule": "new:call.busy",
+  "what": "no busy: a later ask is taken while the run is live",
+  "by_row": "O1Def",
+  "caught": true,
+  "by": "O1Def on core (118 distinct states, trace of 13 states)",
+  "also": null,
+  "runs": [
+   {
+    "place": "o1def-core",
+    "invs": [
+     "O1Def"
+    ],
+    "verdict": "violated",
+    "inv": "O1Def",
+    "distinct": 118,
+    "depth": 13,
+    "secs": 2
+   }
+  ],
+  "unplanted": [
+   "o1def-core: O1Def",
+   "o1def-nest: O1Def",
+   "o1def-pipe: O1Def",
+   "o1def-other: O1Def",
+   "o1def-chain: O1Def",
+   "o1def-crash: O1Def",
+   "o1def-loss: O1Def",
+   "o1def-part: O1Def",
+   "o1def-revive: O1Def",
+   "o1def-dup: O1Def",
+   "o1def-nest-pipe: O1Def",
+   "o1def-retry: O1Def",
+   "o1def-nest-cross: O1Def",
+   "o1def-wnest: O1Def",
+   "o1def-wnx: O1Def",
+   "o1def-wnest-crash: O1Def",
+   "o1def-loss-dup: O1Def",
+   "o1def-revive-dup: O1Def",
+   "o1def-loss-c2: O1Def",
+   "o1def-retry-c2: O1Def",
+   "o1def-wnx-crash: O1Def"
   ]
  },
  {

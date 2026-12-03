@@ -613,3 +613,78 @@ Where a run of stage 2 stopped at its first failing property, the others were ru
 | kbh-c1 rs-crash | Once InOrder SlotSeq OkTrue NoFalseSkip NoStuck | run again; fails: OneRun |
 | kbh-c1 rs-loss | Once InOrder SlotSeq OkTrue NoFalseSkip NoStuck | run again; fails: OneRun |
 | kbh-c1 rs-other | Once InOrder SlotSeq OkTrue NoFalseSkip NoStuck | run again; fails: OneRun |
+
+## Stage 3 at a glance on kag-c0b, kag-c0r
+
+The owed run (README, "The owed run"), on the changed model: `kag-c0b` is `kag-c0` as built, `kag-c0r` as run. The first catch of each named plant and need probe per frame: the property and the run. "-" means it does not apply; "n/a" that it does not apply in that frame, by the reading fixed before the run (below). A catch on a resend run is outside the pick's way after `unknown`; as built no resend run is run.
+
+| id | kind | kag-c0b | kag-c0r |
+|---|---|---|---|
+| s01 | plant | NoStuck, pipe | NoStuck, pipe |
+| s02 | plant | NoFalseSkip, loss | NoFalseSkip, loss |
+| s03 | plant | InOrder, core | InOrder, core |
+| s04 | plant | OkTrue, core | OkTrue, core |
+| s05 | plant | OkTrue, retry (widened row) | CanFinish, retry-live |
+| s06 | need | n/a | not caught |
+| s07 | plant | O1Def, loss | O1Def, loss |
+| s09 | plant | NoStuck, nest-pipe | NoStuck, nest-pipe |
+| s10 | plant | OkTrue, other (widened row) | NoFalseSkip, rs-crash |
+| s13 | plant | NoStuck, nest | NoStuck, nest |
+| s14 | plant | Once, pipe | Once, pipe |
+| s15 | plant | OkTrue, core | OkTrue, core |
+| s17 | need | OkTrue, dup | not caught |
+| s17s06 | need | n/a | NoFalseSkip, dup |
+| s17s18 | need | n/a | OkTrue, dup |
+| s18 | need | n/a | not caught |
+| s19 | plant | O1Def, core | O1Def, core |
+
+## Named stream plants (stage 3) on kag-c0b, kag-c0r: 24 of 24 caught
+
+As built (`kag-c0b`), each named plant that applies must be caught by its row on a judged run; the rows of s05 and s10 are read with `OkTrue` added, as built only (marked widened). As run (`kag-c0r`), the record's rules hold, unwidened. One not caught means the model is too weak (the reading).
+
+| id | candidate | rule | the mistake | its row | caught by | runs |
+|---|---|---|---|---|---|---|
+| s01 | kag-c0b | `new:number.rechain` | no rechain: after unknown the call's number is not a hole, so the next ask names it | NoStuck CanFinish | NoStuck on pipe (333 distinct states, trace of 9 states) | 3, 3 s |
+| s01 | kag-c0r | `new:number.rechain` | no rechain: after unknown the call's number is not a hole, so the next ask names it | NoStuck CanFinish | NoStuck on pipe (344 distinct states, trace of 9 states) | 3, 6 s |
+| s02 | kag-c0b | `new:number.rechain` | rechain names one number too far back: the number before the call becomes a hole too | NoFalseSkip InOrder | NoFalseSkip on loss (545 distinct states, trace of 7 states) | 7, 9 s |
+| s02 | kag-c0r | `new:number.rechain` | rechain names one number too far back: the number before the call becomes a hole too | NoFalseSkip InOrder | NoFalseSkip on loss (360 distinct states, trace of 7 states) | 7, 17 s |
+| s03 | kag-c0b | `new:call.take` | the number kept only in memory: the mark moves with no take record (K-a forms) or no end record (K-b forms, new:call.end on the same line) | InOrder OneRun NoFalseSkip | InOrder on core (60 distinct states, trace of 12 states) | 1, 1 s |
+| s03 | kag-c0r | `new:call.take` | the number kept only in memory: the mark moves with no take record (K-a forms) or no end record (K-b forms, new:call.end on the same line) | InOrder OneRun NoFalseSkip | InOrder on core (57 distinct states, trace of 11 states) | 1, 2 s |
+| s04 | kag-c0b | `new:hand.stream` | a hand-in carries the call's stream and number and is judged by the take rule: a repeat, dropped | OkTrue | OkTrue on core (47 distinct states, trace of 9 states) | 1, 1 s |
+| s04 | kag-c0r | `new:hand.stream` | a hand-in carries the call's stream and number and is judged by the take rule: a repeat, dropped | OkTrue | OkTrue on core (45 distinct states, trace of 8 states) | 1, 2 s |
+| s05 | kag-c0b | `new:retry.number` | a retry reuses the call's number: its first send takes the call's old number, which is not made a hole | CanFinish OneRunPerNumber (widened as built: OkTrue) | OkTrue on retry (680 distinct states, trace of 8 states) | 1, 1 s |
+| s05 | kag-c0r | `new:retry.number` | a retry reuses the call's number: its first send takes the call's old number, which is not made a hole | CanFinish OneRunPerNumber | CanFinish on retry-live (2248 of 4960 judged states cannot finish) | 2, 11 s |
+| s07 | kag-c0b | `new:hand.late` | a stale run's hand-ins are judged by a later leader | OneRun O1Def | O1Def on loss (6412 distinct states, trace of 12 states) | 13, 19 s |
+| s07 | kag-c0r | `new:hand.late` | a stale run's hand-ins are judged by a later leader | OneRun O1Def | O1Def on loss (6540 distinct states, trace of 12 states) | 13, 32 s |
+| s09 | kag-c0b | `new:run.stream` | the first form: a run's asks go in the session's stream and pass a wait or hold only if made inside the waiting call's own handler | NoStuck NestDone | NoStuck on nest-pipe (943 distinct states, trace of 11 states) | 2, 2 s |
+| s09 | kag-c0r | `new:run.stream` | the first form: a run's asks go in the session's stream and pass a wait or hold only if made inside the waiting call's own handler | NoStuck NestDone | NoStuck on nest-pipe (481 distinct states, trace of 12 states) | 2, 4 s |
+| s10 | kag-c0b | `stream-numbers.8` | a repeat answered from an entry that has not committed | NoFalseSkip (widened as built: OkTrue) | OkTrue on other (1078 distinct states, trace of 11 states) | 4, 4 s |
+| s10 | kag-c0r | `stream-numbers.8` | a repeat answered from an entry that has not committed | NoFalseSkip | NoFalseSkip on rs-crash (515 distinct states, trace of 7 states) | 22, 222 s |
+| s13 | kag-c0b | `new:run.stream` | no run stream and no exemption: a run's asks go in the session's stream | NoStuck NestDone | NoStuck on nest (66 distinct states, trace of 7 states) | 1, 1 s |
+| s13 | kag-c0r | `new:run.stream` | no run stream and no exemption: a run's asks go in the session's stream | NoStuck NestDone | NoStuck on nest (62 distinct states, trace of 7 states) | 1, 1 s |
+| s14 | kag-c0b | `new:hand.stream` | the slot leader's stream numbered by a counter that starts again at each term | Once | Once on pipe (917 distinct states, trace of 12 states) | 3, 4 s |
+| s14 | kag-c0r | `new:hand.stream` | the slot leader's stream numbered by a counter that starts again at each term | Once | Once on pipe (913 distinct states, trace of 12 states) | 3, 4 s |
+| s15 | kag-c0b | `writer-judging.10` | a call answered at its handler's end, before its records commit | OkTrue | OkTrue on core (45 distinct states, trace of 8 states) | 1, 1 s |
+| s15 | kag-c0r | `writer-judging.10` | a call answered at its handler's end, before its records commit | OkTrue | OkTrue on core (42 distinct states, trace of 7 states) | 1, 1 s |
+| s19 | kag-c0b | `new:call.busy` | no busy: a later ask is taken while the run is live | O1Def | O1Def on core (118 distinct states, trace of 13 states) | 1, 1 s |
+| s19 | kag-c0r | `new:call.busy` | no busy: a later ask is taken while the run is live | O1Def | O1Def on core (118 distinct states, trace of 13 states) | 1, 2 s |
+
+## Need probes (stage 3) on kag-c0b, kag-c0r: 3 of 6 caught (4 more n/a)
+
+As built, s17 must be caught, and s06, s18, s17s06 and s17s18 do not apply: the frame already switches their rules off. As run, as in the record: a catch on the pick's way after `unknown` (the 21 worlds with rechain and the live runs) counts; runs outside that way are for the record only.
+
+| id | candidate | rule | the mistake | its row | caught by | runs |
+|---|---|---|---|---|---|---|
+| s06 | kag-c0r | `new:call.table` | the table of running calls: a copy of a running call is judged as if no run were live | safety | **not caught**; for the record, outside the pick's way: NoFalseSkip on rs-crash (636 distinct states) | 26, 306 s |
+| s17 | kag-c0b | `route-forward.1` | the relay's unknown: a call may be sent again after a leader took it, as a relay that answered retry would cause (world dup) | safety | OkTrue on dup (225 distinct states, trace of 6 states) | 1, 1 s |
+| s17 | kag-c0r | `route-forward.1` | the relay's unknown: a call may be sent again after a leader took it, as a relay that answered retry would cause (world dup) | safety | **not caught** | 3, 115 s |
+| s17s06 | kag-c0r | `route-forward.1 && new:call.table` | the relay's unknown and the table of running calls, both off (world dup) | safety | NoFalseSkip on dup (256 distinct states, trace of 6 states) | 1, 1 s |
+| s17s18 | kag-c0r | `route-forward.1 && new:call.skip` | the relay's unknown off, and skipped on a call read as ok (world dup) | safety | OkTrue on dup (596 distinct states, trace of 7 states) | 1, 1 s |
+| s18 | kag-c0r | `new:call.skip` | the caller reads skipped on a call as ok | OkTrue | **not caught**; for the record, outside the pick's way: OkTrue on rs-crash (1542 distinct states) | 22, 136 s |
+
+Not applied, by the reading fixed before the run (README, "The owed run", section 1):
+
+- s06 on kag-c0b: the frame as built already switches this rule off.
+- s17s06 on kag-c0b: the frame as built already switches this rule off.
+- s17s18 on kag-c0b: the frame as built already switches this rule off.
+- s18 on kag-c0b: the frame as built already switches this rule off.

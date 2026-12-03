@@ -583,3 +583,208 @@ ok CallStreamReach kbh-c1-x-hold-c1: violated (want violated); 1224 generated, 7
 ok CallStreamReach kbh-c1-x-await-nest: violated (want violated); 431 generated, 245 distinct; depth 15; 1 s; NotAwait fails
 ok CallStreamReach kbh-c1-x-await-nest-pipe: violated (want violated); 3366 generated, 1660 distinct; depth 16; 2 s; NotAwait fails
 ok CallStreamReach kbh-c1-x-await-chain: violated (want violated); 2620 generated, 1068 distinct; depth 23; 1 s; NotAwait fails
+ok CallStream kag-c0b-core: pass (want pass); 173 generated, 83 distinct; depth 14; 3 s
+ok CallStream kag-c0b-crash: pass (want pass); 11988 generated, 4096 distinct; depth 17; 5 s
+ok CallStream kag-c0b-loss: pass (want pass); 29014 generated, 9442 distinct; depth 17; 3 s
+ok CallStream kag-c0b-dup: pass (want pass); 97796 generated, 31468 distinct; depth 21; 6 s
+ok CallStream kag-c0b-retry: pass (want pass); 45100 generated, 15175 distinct; depth 24; 5 s
+ok CallStream kag-c0b-revive: pass (want pass); 125504 generated, 35245 distinct; depth 20; 5 s
+ok CallStream kag-c0b-pipe: pass (want pass); 2366 generated, 1021 distinct; depth 16; 2 s
+ok CallStream kag-c0b-part: pass (want pass); 20432 generated, 6513 distinct; depth 17; 3 s
+ok CallStream kag-c0b-nest: pass (want pass); 1250 generated, 555 distinct; depth 18; 2 s
+ok CallStream kag-c0b-nest-pipe: pass (want pass); 42749 generated, 14217 distinct; depth 27; 4 s
+ok CallStream kag-c0b-chain: pass (want pass); 11200 generated, 3679 distinct; depth 25; 3 s
+ok CallStream kag-c0b-other: pass (want pass); 4456 generated, 1554 distinct; depth 16; 2 s
+ok CallStream kag-c0b-wnest: pass (want pass); 126 generated, 70 distinct; depth 21; 1 s
+ok CallStream kag-c0b-wnx: pass (want pass); 7066 generated, 2717 distinct; depth 33; 3 s
+ok CallStream kag-c0b-wnest-crash: pass (want pass); 9149 generated, 3088 distinct; depth 22; 3 s
+ok CallStream kag-c0b-loss-dup: pass (want pass); 29014 generated, 9442 distinct; depth 17; 3 s
+ok CallStream kag-c0b-nest-cross: pass (want pass); 1057835 generated, 256326 distinct; depth 30; 22 s
+ok CallStream kag-c0b-revive-dup: pass (want pass); 125504 generated, 35245 distinct; depth 20; 5 s
+ok CallStream kag-c0b-loss-c2: pass (want pass); 1183229 generated, 327733 distinct; depth 23; 26 s
+ok CallStream kag-c0b-retry-c2: pass (want pass); 1157980 generated, 341206 distinct; depth 29; 25 s
+ok CallStream kag-c0b-wnx-crash: pass (want pass); 5006917 generated, 1044408 distinct; depth 35; 75 s
+ok CallStream kag-c0b-o1def-core: pass (want record); 173 generated, 83 distinct; depth 14; 1 s
+ok CallStream kag-c0b-o1def-crash: pass (want record); 11988 generated, 4096 distinct; depth 17; 2 s
+ok CallStream kag-c0b-o1def-loss: pass (want record); 29014 generated, 9442 distinct; depth 17; 3 s
+ok CallStream kag-c0b-o1def-dup: pass (want record); 97796 generated, 31468 distinct; depth 21; 4 s
+ok CallStream kag-c0b-o1def-retry: pass (want record); 45100 generated, 15175 distinct; depth 24; 3 s
+ok CallStream kag-c0b-o1def-revive: pass (want record); 125504 generated, 35245 distinct; depth 20; 5 s
+ok CallStream kag-c0b-o1def-part: pass (want record); 20432 generated, 6513 distinct; depth 17; 2 s
+ok CallStream kag-c0b-o1def-pipe: pass (want record); 2366 generated, 1021 distinct; depth 16; 1 s
+ok CallStream kag-c0b-o1def-nest: pass (want record); 1250 generated, 555 distinct; depth 18; 2 s
+ok CallStream kag-c0b-o1def-nest-pipe: pass (want record); 42749 generated, 14217 distinct; depth 27; 3 s
+ok CallStream kag-c0b-o1def-chain: pass (want record); 11200 generated, 3679 distinct; depth 25; 2 s
+ok CallStream kag-c0b-o1def-other: pass (want record); 4456 generated, 1554 distinct; depth 16; 2 s
+ok CallStream kag-c0b-o1def-wnest: pass (want record); 126 generated, 70 distinct; depth 21; 1 s
+ok CallStream kag-c0b-o1def-wnx: pass (want record); 7066 generated, 2717 distinct; depth 33; 3 s
+ok CallStream kag-c0b-o1def-wnest-crash: pass (want record); 9149 generated, 3088 distinct; depth 22; 2 s
+ok CallStream kag-c0b-o1def-loss-dup: pass (want record); 29014 generated, 9442 distinct; depth 17; 3 s
+ok CallStream kag-c0b-o1def-revive-dup: pass (want record); 125504 generated, 35245 distinct; depth 20; 5 s
+ok CallStream kag-c0b-o1def-nest-cross: pass (want record); 1057835 generated, 256326 distinct; depth 30; 21 s
+ok CallStream kag-c0b-o1def-retry-c2: pass (want record); 1157980 generated, 341206 distinct; depth 29; 22 s
+ok CallStream kag-c0b-o1def-loss-c2: pass (want record); 1183229 generated, 327733 distinct; depth 23; 27 s
+ok CallStream kag-c0b-o1all-crash: pass (want record); 11988 generated, 4096 distinct; depth 17; 2 s
+ok CallStream kag-c0b-o1all-dup: pass (want record); 97796 generated, 31468 distinct; depth 21; 5 s
+ok CallStream kag-c0b-o1all-loss: pass (want record); 29014 generated, 9442 distinct; depth 17; 3 s
+ok CallStream kag-c0b-o1all-revive: pass (want record); 125504 generated, 35245 distinct; depth 20; 5 s
+ok CallStream kag-c0b-o1all-retry: pass (want record); 45100 generated, 15175 distinct; depth 24; 3 s
+ok CallStream kag-c0b-o1all-part: pass (want record); 20432 generated, 6513 distinct; depth 17; 4 s
+ok CallStream kag-c0b-o1all-pipe: pass (want record); 2366 generated, 1021 distinct; depth 16; 2 s
+ok CallStream kag-c0b-o1all-nest: pass (want record); 1250 generated, 555 distinct; depth 18; 2 s
+ok CallStream kag-c0b-o1all-nest-pipe: pass (want record); 42749 generated, 14217 distinct; depth 27; 4 s
+ok CallStream kag-c0b-o1all-nest-cross: pass (want record); 1057835 generated, 256326 distinct; depth 30; 28 s
+ok CallStream kag-c0b-o1all-chain: pass (want record); 11200 generated, 3679 distinct; depth 25; 3 s
+ok CallStream kag-c0b-o1all-other: pass (want record); 4456 generated, 1554 distinct; depth 16; 2 s
+ok CallStream kag-c0b-o1await-nest: pass (want record); 1250 generated, 555 distinct; depth 18; 1 s
+ok CallStream kag-c0b-o1await-nest-pipe: pass (want record); 42749 generated, 14217 distinct; depth 27; 4 s
+ok CallStream kag-c0b-o1await-nest-cross: pass (want record); 1057835 generated, 256326 distinct; depth 30; 18 s
+ok CallStream kag-c0b-o1await-chain: pass (want record); 11200 generated, 3679 distinct; depth 25; 3 s
+ok CallStream kag-c0b-rs-crash: violated (want pass); 1321 generated, 774 distinct; depth 8; 2 s; OkTrue fails
+ok CallStream kag-c0b-rs-loss: violated (want pass); 6734 generated, 3322 distinct; depth 10; 3 s; OkTrue fails
+ok CallStream kag-c0b-rs-other: violated (want pass); 965 generated, 557 distinct; depth 7; 1 s; OkTrue fails
+ok CallStream kag-c0b-rs-other-once: violated (want record); 226992 generated, 70957 distinct; depth 16; 6 s; OtherOnce fails
+ok CallStreamLive kag-c0b-live: live (want live); 6672 generated, 2519 distinct; depth 15; 3 s; live: 2519 states, 2519 judged, 27 goals, 0 cannot finish
+ok CallStreamLive kag-c0b-nest-live: live (want live); 1319 generated, 583 distinct; depth 18; 3 s; live: 583 states, 583 judged, 16 goals, 0 cannot finish
+ok CallStreamLive kag-c0b-chain-live: live (want live); 11367 generated, 3730 distinct; depth 25; 4 s; live: 3730 states, 3730 judged, 23 goals, 0 cannot finish
+ok CallStreamLive kag-c0b-retry-live: live (want live); 53617 generated, 18181 distinct; depth 24; 5 s; live: 18181 states, 6783 judged, 31 goals, 0 cannot finish
+ok CallStreamReach kag-c0b-r-ok: violated (want violated); 51343 generated, 22215 distinct; depth 16; 4 s; NotOk fails
+ok CallStreamReach kag-c0b-r-o1: violated (want violated); 219 generated, 119 distinct; depth 14; 1 s; NotO1 fails
+ok CallStream kag-c0b-o1def-wnx-crash: pass (want record); 5006917 generated, 1044408 distinct; depth 35; 128 s
+ok CallStreamReach kag-c0b-r-unknown: violated (want violated); 2922 generated, 1611 distinct; depth 9; 2 s; NotUnknown fails
+ok CallStreamReach kag-c0b-r-o1-fault: violated (want violated); 34159 generated, 15431 distinct; depth 14; 3 s; NotO1Fault fails
+ok CallStreamReach kag-c0b-r-back: violated (want violated); 1323 generated, 808 distinct; depth 8; 2 s; NotBack fails
+ok CallStreamReach kag-c0b-r-revive: violated (want violated); 5089 generated, 2658 distinct; depth 9; 2 s; NotRevive fails
+ok CallStreamReach kag-c0b-r-stale: violated (want violated); 61 generated, 50 distinct; depth 6; 1 s; NotStale fails
+ok CallStreamReach kag-c0b-r-dup: violated (want violated); 119 generated, 93 distinct; depth 6; 2 s; NotDup fails
+ok CallStreamReach kag-c0b-r-second: violated (want violated); 1172 generated, 717 distinct; depth 8; 1 s; NotSecond fails
+ok CallStreamReach kag-c0b-r-wait: violated (want violated); 1212 generated, 723 distinct; depth 8; 1 s; NotWait fails
+ok CallStreamReach kag-c0b-r-nest: violated (want violated); 1948 generated, 878 distinct; depth 18; 2 s; NotNest fails
+ok CallStreamReach kag-c0b-r-nest-pipe: violated (want violated); 268977 generated, 95394 distinct; depth 26; 9 s; NotNestPipe fails
+ok CallStreamReach kag-c0b-r-skip: pass (want unreached); 1066312 generated, 357862 distinct; depth 28; 25 s
+ok CallStreamReach kag-c0b-r-chain: violated (want violated); 19875 generated, 6596 distinct; depth 25; 4 s; NotChain fails
+ok CallStreamReach kag-c0b-r-other: violated (want violated); 3571 generated, 1662 distinct; depth 11; 2 s; NotOther fails
+ok CallStreamReach kag-c0b-r-retry: violated (want violated); 97111 generated, 40867 distinct; depth 16; 5 s; NotRetry fails
+ok CallStreamReach kag-c0b-r-busy: violated (want violated); 131 generated, 73 distinct; depth 11; 1 s; NotBusy fails
+ok CallStreamReach kag-c0b-t-again: violated (want violated); 37681 generated, 19239 distinct; depth 12; 4 s; NotAgain fails
+ok CallStreamReach kag-c0b-x-revive: violated (want violated); 2002 generated, 1153 distinct; depth 9; 2 s; NotRevive fails
+ok CallStreamReach kag-c0b-r-door: violated (want violated); 52 generated, 41 distinct; depth 5; 1 s; NotDoor fails
+ok CallStreamReach kag-c0b-r-door-back: violated (want violated); 2865 generated, 1591 distinct; depth 10; 2 s; NotDoorBack fails
+ok CallStreamReach kag-c0b-r-door-tail: violated (want violated); 534 generated, 343 distinct; depth 8; 3 s; NotDoorTail fails
+ok CallStreamReach kag-c0b-x-await-nest: violated (want violated); 1814 generated, 822 distinct; depth 16; 2 s; NotAwait fails
+ok CallStreamReach kag-c0b-x-await-nest-pipe: violated (want violated); 81423 generated, 33145 distinct; depth 17; 5 s; NotAwait fails
+ok CallStreamReach kag-c0b-x-await-chain: violated (want violated); 19433 generated, 6457 distinct; depth 22; 3 s; NotAwait fails
+ok CallStreamReach kag-c0b-n-skipped-core: pass (want unreached); 173 generated, 83 distinct; depth 14; 1 s
+ok CallStreamReach kag-c0b-n-skipped-crash: pass (want unreached); 11988 generated, 4096 distinct; depth 17; 3 s
+ok CallStreamReach kag-c0b-n-skipped-dup: pass (want unreached); 97796 generated, 31468 distinct; depth 21; 4 s
+ok CallStreamReach kag-c0b-n-skipped-loss: pass (want unreached); 29014 generated, 9442 distinct; depth 17; 4 s
+ok CallStreamReach kag-c0b-n-skipped-revive: pass (want unreached); 125504 generated, 35245 distinct; depth 20; 4 s
+ok CallStreamReach kag-c0b-n-skipped-retry: pass (want unreached); 45100 generated, 15175 distinct; depth 24; 3 s
+ok CallStreamReach kag-c0b-n-skipped-part: pass (want unreached); 20432 generated, 6513 distinct; depth 17; 3 s
+ok CallStreamReach kag-c0b-n-skipped-pipe: pass (want unreached); 2366 generated, 1021 distinct; depth 16; 2 s
+ok CallStreamReach kag-c0b-n-skipped-nest: pass (want unreached); 1250 generated, 555 distinct; depth 18; 1 s
+ok CallStreamReach kag-c0b-n-skipped-nest-pipe: pass (want unreached); 42749 generated, 14217 distinct; depth 27; 3 s
+ok CallStreamReach kag-c0b-r-nest-cross: violated (want violated); 4587119 generated, 1125431 distinct; depth 29; 89 s; NotNestCross fails
+ok CallStreamReach kag-c0b-n-skipped-nest-cross: pass (want unreached); 1057835 generated, 256326 distinct; depth 30; 14 s
+ok CallStreamReach kag-c0b-n-skipped-other: pass (want unreached); 4456 generated, 1554 distinct; depth 16; 2 s
+ok CallStreamReach kag-c0b-n-skipped-chain: pass (want unreached); 11200 generated, 3679 distinct; depth 25; 3 s
+ok CallStreamReach kag-c0b-n-skipped-wnest: pass (want unreached); 126 generated, 70 distinct; depth 21; 1 s
+ok CallStreamReach kag-c0b-n-skipped-wnx: pass (want unreached); 7066 generated, 2717 distinct; depth 33; 2 s
+ok CallStreamReach kag-c0b-n-skipped-wnest-crash: pass (want unreached); 9149 generated, 3088 distinct; depth 22; 2 s
+ok CallStreamReach kag-c0b-n-skipped-loss-dup: pass (want unreached); 29014 generated, 9442 distinct; depth 17; 3 s
+ok CallStreamReach kag-c0b-n-skipped-revive-dup: pass (want unreached); 125504 generated, 35245 distinct; depth 20; 5 s
+ok CallStreamReach kag-c0b-n-skipped-loss-c2: pass (want unreached); 1183229 generated, 327733 distinct; depth 23; 21 s
+ok CallStreamReach kag-c0b-n-skipped-retry-c2: pass (want unreached); 1157980 generated, 341206 distinct; depth 29; 18 s
+ok CallStreamReach kag-c0b-n-skipped-wnx-crash: pass (want unreached); 5006917 generated, 1044408 distinct; depth 35; 47 s
+ok CallStream kag-c0r-core: pass (want pass); 173 generated, 83 distinct; depth 14; 1 s
+ok CallStream kag-c0r-crash: pass (want pass); 11988 generated, 4096 distinct; depth 17; 2 s
+ok CallStream kag-c0r-loss: pass (want pass); 29014 generated, 9442 distinct; depth 17; 4 s
+ok CallStream kag-c0r-dup: pass (want pass); 97796 generated, 31468 distinct; depth 21; 6 s
+ok CallStream kag-c0r-retry: pass (want pass); 45100 generated, 15175 distinct; depth 24; 3 s
+ok CallStream kag-c0r-revive: pass (want pass); 125504 generated, 35245 distinct; depth 20; 5 s
+ok CallStream kag-c0r-pipe: pass (want pass); 2366 generated, 1021 distinct; depth 16; 2 s
+ok CallStream kag-c0r-part: pass (want pass); 20432 generated, 6513 distinct; depth 17; 4 s
+ok CallStream kag-c0r-nest: pass (want pass); 1250 generated, 555 distinct; depth 18; 2 s
+ok CallStream kag-c0r-nest-pipe: pass (want pass); 42749 generated, 14217 distinct; depth 27; 4 s
+ok CallStream kag-c0r-chain: pass (want pass); 11200 generated, 3679 distinct; depth 25; 3 s
+ok CallStream kag-c0r-other: pass (want pass); 4456 generated, 1554 distinct; depth 16; 2 s
+ok CallStream kag-c0r-wnest: pass (want pass); 126 generated, 70 distinct; depth 21; 1 s
+ok CallStream kag-c0r-wnx: pass (want pass); 7066 generated, 2717 distinct; depth 33; 2 s
+ok CallStream kag-c0r-wnest-crash: pass (want pass); 9149 generated, 3088 distinct; depth 22; 2 s
+ok CallStream kag-c0r-loss-dup: pass (want pass); 29014 generated, 9442 distinct; depth 17; 3 s
+ok CallStream kag-c0r-nest-cross: pass (want pass); 1057835 generated, 256326 distinct; depth 30; 20 s
+ok CallStream kag-c0r-revive-dup: pass (want pass); 125504 generated, 35245 distinct; depth 20; 5 s
+ok CallStream kag-c0r-loss-c2: pass (want pass); 1183229 generated, 327733 distinct; depth 23; 28 s
+ok CallStream kag-c0r-retry-c2: pass (want pass); 1157980 generated, 341206 distinct; depth 29; 27 s
+ok CallStream kag-c0r-wnx-crash: pass (want pass); 5006917 generated, 1044408 distinct; depth 35; 78 s
+ok CallStream kag-c0r-o1def-core: pass (want record); 173 generated, 83 distinct; depth 14; 2 s
+ok CallStream kag-c0r-o1def-crash: pass (want record); 11988 generated, 4096 distinct; depth 17; 3 s
+ok CallStream kag-c0r-o1def-loss: pass (want record); 29014 generated, 9442 distinct; depth 17; 3 s
+ok CallStream kag-c0r-o1def-dup: pass (want record); 97796 generated, 31468 distinct; depth 21; 5 s
+ok CallStream kag-c0r-o1def-retry: pass (want record); 45100 generated, 15175 distinct; depth 24; 4 s
+ok CallStream kag-c0r-o1def-revive: pass (want record); 125504 generated, 35245 distinct; depth 20; 6 s
+ok CallStream kag-c0r-o1def-part: pass (want record); 20432 generated, 6513 distinct; depth 17; 3 s
+ok CallStream kag-c0r-o1def-pipe: pass (want record); 2366 generated, 1021 distinct; depth 16; 2 s
+ok CallStream kag-c0r-o1def-nest: pass (want record); 1250 generated, 555 distinct; depth 18; 1 s
+ok CallStream kag-c0r-o1def-nest-pipe: pass (want record); 42749 generated, 14217 distinct; depth 27; 3 s
+ok CallStream kag-c0r-o1def-chain: pass (want record); 11200 generated, 3679 distinct; depth 25; 3 s
+ok CallStream kag-c0r-o1def-other: pass (want record); 4456 generated, 1554 distinct; depth 16; 2 s
+ok CallStream kag-c0r-o1def-wnest: pass (want record); 126 generated, 70 distinct; depth 21; 1 s
+ok CallStream kag-c0r-o1def-wnx: pass (want record); 7066 generated, 2717 distinct; depth 33; 2 s
+ok CallStream kag-c0r-o1def-wnest-crash: pass (want record); 9149 generated, 3088 distinct; depth 22; 3 s
+ok CallStream kag-c0r-o1def-loss-dup: pass (want record); 29014 generated, 9442 distinct; depth 17; 3 s
+ok CallStream kag-c0r-o1def-revive-dup: pass (want record); 125504 generated, 35245 distinct; depth 20; 6 s
+ok CallStream kag-c0r-o1def-nest-cross: pass (want record); 1057835 generated, 256326 distinct; depth 30; 24 s
+ok CallStream kag-c0r-o1def-retry-c2: pass (want record); 1157980 generated, 341206 distinct; depth 29; 26 s
+ok CallStream kag-c0r-o1def-loss-c2: pass (want record); 1183229 generated, 327733 distinct; depth 23; 29 s
+ok CallStream kag-c0r-o1all-crash: pass (want record); 11988 generated, 4096 distinct; depth 17; 3 s
+ok CallStream kag-c0r-o1all-dup: pass (want record); 97796 generated, 31468 distinct; depth 21; 5 s
+ok CallStream kag-c0r-o1all-loss: pass (want record); 29014 generated, 9442 distinct; depth 17; 3 s
+ok CallStream kag-c0r-o1all-revive: pass (want record); 125504 generated, 35245 distinct; depth 20; 6 s
+ok CallStream kag-c0r-o1all-retry: pass (want record); 45100 generated, 15175 distinct; depth 24; 4 s
+ok CallStream kag-c0r-o1all-part: pass (want record); 20432 generated, 6513 distinct; depth 17; 2 s
+ok CallStream kag-c0r-o1all-pipe: pass (want record); 2366 generated, 1021 distinct; depth 18; 2 s
+ok CallStream kag-c0r-o1all-nest: pass (want record); 1250 generated, 555 distinct; depth 18; 2 s
+ok CallStream kag-c0r-o1all-nest-pipe: pass (want record); 42749 generated, 14217 distinct; depth 27; 3 s
+ok CallStream kag-c0r-o1all-nest-cross: pass (want record); 1057835 generated, 256326 distinct; depth 30; 24 s
+ok CallStream kag-c0r-o1all-chain: pass (want record); 11200 generated, 3679 distinct; depth 25; 3 s
+ok CallStream kag-c0r-o1all-other: pass (want record); 4456 generated, 1554 distinct; depth 16; 2 s
+ok CallStream kag-c0r-o1await-nest: pass (want record); 1250 generated, 555 distinct; depth 18; 1 s
+ok CallStream kag-c0r-o1await-nest-pipe: pass (want record); 42749 generated, 14217 distinct; depth 27; 4 s
+ok CallStream kag-c0r-o1await-nest-cross: pass (want record); 1057835 generated, 256326 distinct; depth 30; 16 s
+ok CallStream kag-c0r-o1await-chain: pass (want record); 11200 generated, 3679 distinct; depth 25; 2 s
+ok CallStream kag-c0r-rs-crash: pass (want pass); 312772 generated, 95594 distinct; depth 25; 10 s
+ok CallStream kag-c0r-rs-loss: pass (want pass); 261147 generated, 74413 distinct; depth 24; 9 s
+ok CallStream kag-c0r-rs-other: pass (want pass); 898628 generated, 225134 distinct; depth 28; 20 s
+ok CallStream kag-c0r-o1def-wnx-crash: pass (want record); 5006917 generated, 1044408 distinct; depth 35; 124 s
+ok CallStreamLive kag-c0r-live: live (want live); 6672 generated, 2519 distinct; depth 15; 3 s; live: 2519 states, 2519 judged, 27 goals, 0 cannot finish
+ok CallStreamLive kag-c0r-nest-live: live (want live); 1319 generated, 583 distinct; depth 18; 2 s; live: 583 states, 583 judged, 16 goals, 0 cannot finish
+ok CallStream kag-c0r-rs-other-once: violated (want record); 243110 generated, 77423 distinct; depth 15; 6 s; OtherOnce fails
+ok CallStreamLive kag-c0r-chain-live: live (want live); 11367 generated, 3730 distinct; depth 25; 3 s; live: 3730 states, 3730 judged, 23 goals, 0 cannot finish
+ok CallStreamLive kag-c0r-retry-live: live (want live); 53617 generated, 18181 distinct; depth 24; 6 s; live: 18181 states, 6783 judged, 31 goals, 0 cannot finish
+ok CallStreamReach kag-c0r-r-ok: violated (want violated); 51664 generated, 22296 distinct; depth 16; 4 s; NotOk fails
+ok CallStreamReach kag-c0r-r-o1: violated (want violated); 225 generated, 123 distinct; depth 15; 1 s; NotO1 fails
+ok CallStreamReach kag-c0r-r-o1-fault: violated (want violated); 34435 generated, 15512 distinct; depth 14; 3 s; NotO1Fault fails
+ok CallStreamReach kag-c0r-r-unknown: violated (want violated); 2782 generated, 1526 distinct; depth 9; 2 s; NotUnknown fails
+ok CallStreamReach kag-c0r-r-back: violated (want violated); 1613 generated, 1008 distinct; depth 9; 2 s; NotBack fails
+ok CallStreamReach kag-c0r-r-revive: violated (want violated); 4448 generated, 2369 distinct; depth 9; 2 s; NotRevive fails
+ok CallStreamReach kag-c0r-r-stale: violated (want violated); 61 generated, 50 distinct; depth 6; 2 s; NotStale fails
+ok CallStreamReach kag-c0r-r-dup: violated (want violated); 84 generated, 65 distinct; depth 6; 2 s; NotDup fails
+ok CallStreamReach kag-c0r-r-second: violated (want violated); 948 generated, 590 distinct; depth 7; 1 s; NotSecond fails
+ok CallStreamReach kag-c0r-r-wait: violated (want violated); 470 generated, 311 distinct; depth 7; 1 s; NotWait fails
+ok CallStreamReach kag-c0r-r-skip: violated (want violated); 2780 generated, 1626 distinct; depth 8; 2 s; NotSkip fails
+ok CallStreamReach kag-c0r-r-nest: violated (want violated); 1948 generated, 878 distinct; depth 18; 2 s; NotNest fails
+ok CallStreamReach kag-c0r-r-nest-pipe: violated (want violated); 268281 generated, 95254 distinct; depth 26; 8 s; NotNestPipe fails
+ok CallStreamReach kag-c0r-r-chain: violated (want violated); 19875 generated, 6596 distinct; depth 25; 3 s; NotChain fails
+ok CallStreamReach kag-c0r-r-other: violated (want violated); 3193 generated, 1534 distinct; depth 12; 2 s; NotOther fails
+ok CallStreamReach kag-c0r-r-retry: violated (want violated); 109497 generated, 46034 distinct; depth 16; 5 s; NotRetry fails
+ok CallStreamReach kag-c0r-r-busy: violated (want violated); 147 generated, 81 distinct; depth 11; 2 s; NotBusy fails
+ok CallStreamReach kag-c0r-t-again: violated (want violated); 29699 generated, 15505 distinct; depth 11; 4 s; NotAgain fails
+ok CallStreamReach kag-c0r-x-revive: violated (want violated); 2400 generated, 1464 distinct; depth 9; 2 s; NotRevive fails
+ok CallStreamReach kag-c0r-r-door: violated (want violated); 55 generated, 43 distinct; depth 5; 1 s; NotDoor fails
+ok CallStreamReach kag-c0r-r-door-back: violated (want violated); 2901 generated, 1592 distinct; depth 10; 2 s; NotDoorBack fails
+ok CallStreamReach kag-c0r-r-door-tail: violated (want violated); 443 generated, 284 distinct; depth 7; 1 s; NotDoorTail fails
+ok CallStreamReach kag-c0r-x-await-nest: violated (want violated); 1811 generated, 820 distinct; depth 16; 2 s; NotAwait fails
+ok CallStreamReach kag-c0r-x-await-nest-pipe: violated (want violated); 82076 generated, 33371 distinct; depth 18; 4 s; NotAwait fails
+ok CallStreamReach kag-c0r-x-await-chain: violated (want violated); 19605 generated, 6508 distinct; depth 23; 3 s; NotAwait fails
+ok CallStreamReach kag-c0r-r-nest-cross: violated (want violated); 4483141 generated, 1104600 distinct; depth 29; 78 s; NotNestCross fails
