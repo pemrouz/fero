@@ -26,8 +26,12 @@
 //! test run turns the kernel's switch on whenever any crate in it asks.
 //! `node tools/kernel-switch.mjs` checks the kernel's own graph instead.
 //!
-//! A file's unit tests (everything from `#[cfg(test)]` down) are not shipped
-//! and are not scanned.
+//! A file's unit test module is not shipped and is not scanned: a `mod` under
+//! a `#[cfg(test)]` line of its own, from that line to the module's closing
+//! brace. Every other line is scanned, even one under `#[cfg(test)]`, and so
+//! is every line after the test module, so a test-only item never hides the
+//! shipped lines below it. The scan reads the layout rustfmt gives: a
+//! module's closing brace sits at its `mod` line's indent.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -54,6 +58,58 @@ fn has_word(code: &str, word: &str) -> bool {
         from = end;
     }
     false
+}
+
+/// The lines of a file that ship, each with its number from 1: every line but
+/// those of a unit test module.
+fn shipped(text: &str) -> Vec<(usize, &str)> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        match test_module_end(&lines, i) {
+            Some(end) => i = end + 1,
+            None => {
+                out.push((i + 1, lines[i]));
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+/// When line `at` is a `#[cfg(test)]` line that opens a unit test module, the
+/// index of the module's last line. Other attributes, comments and blank
+/// lines may sit between the two. Anything the scan cannot place (a `mod`
+/// written on one line with code in it, a brace that never closes) gives
+/// `None`, so those lines are scanned.
+fn test_module_end(lines: &[&str], at: usize) -> Option<usize> {
+    if code(lines[at]).trim() != "#[cfg(test)]" {
+        return None;
+    }
+    let mut m = at + 1;
+    while m < lines.len() && (code(lines[m]).trim().is_empty() || code(lines[m]).trim().starts_with("#[")) {
+        m += 1;
+    }
+    let line = code(lines.get(m)?).trim_end();
+    let indent = &line[..line.len() - line.trim_start().len()];
+    let mut item = line.trim_start();
+    if let Some(rest) = item.strip_prefix("pub") {
+        item = rest.trim_start();
+        if let Some(rest) = item.strip_prefix('(') {
+            item = rest[rest.find(')')? + 1..].trim_start();
+        }
+    }
+    let rest = item.strip_prefix("mod ")?.trim_start();
+    let name = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(rest.len());
+    match rest[name..].trim() {
+        ";" | "{}" => Some(m),
+        "{" => {
+            let close = format!("{indent}}}");
+            (m + 1..lines.len()).find(|&k| code(lines[k]).trim_end() == close)
+        }
+        _ => None,
+    }
 }
 
 /// Every `.rs` file under `dir`, in a fixed order, as (path from `src/`, path).
@@ -98,18 +154,20 @@ const OUTSIDE: [&str; 17] = [
 /// The lines of one file that break a rule, as `file:line: word`.
 fn broken_in(name: &str, text: &str) -> Vec<String> {
     let mut broken = Vec::new();
-    for (n, line) in text.lines().enumerate() {
-        if line.trim() == "#[cfg(test)]" {
-            break;
-        }
+    for (n, line) in shipped(text) {
         let code = code(line);
         for word in BANNED.iter().chain(OUTSIDE.iter()) {
             if has_word(code, word) {
-                broken.push(format!("{name}:{}: `{word}`", n + 1));
+                broken.push(format!("{name}:{n}: `{word}`"));
             }
         }
     }
     broken
+}
+
+/// `body` as the one line of a unit test module.
+fn test_module(body: &str) -> String {
+    format!("#[cfg(test)]\nmod tests {{\n    {body}\n}}\n")
 }
 
 /// The lines of one table of the manifest, without blank lines and comments.
@@ -179,7 +237,8 @@ fn switched_says_whether_the_switch_is_built_in() {
 #[test]
 fn the_kernel_scan_can_fail() {
     // Each planted line must be reported; the same text as a comment or in a
-    // unit test must not be.
+    // unit test module must not be. A test-only item, or a test module, above
+    // it must not hide it.
     let bad = [
         "use std::vec::Vec;",
         "let m: HashMap<u32, u32> = HashMap::new();",
@@ -201,8 +260,28 @@ fn the_kernel_scan_can_fail() {
     for line in bad {
         assert!(!broken_in("judge.rs", line).is_empty(), "not seen: {line}");
         assert!(broken_in("judge.rs", &format!("// {line}")).is_empty(), "seen in a comment: {line}");
-        assert!(broken_in("judge.rs", &format!("#[cfg(test)]\n{line}")).is_empty(), "seen in a unit test: {line}");
+        assert!(broken_in("judge.rs", &test_module(line)).is_empty(), "seen in a unit test: {line}");
+        let early = format!("#[cfg(test)]\n#[test]\nfn early() {{}}\n{line}");
+        assert!(!broken_in("judge.rs", &early).is_empty(), "hidden by a test-only item above it: {line}");
+        let item = format!("#[cfg(test)]\n{line}");
+        assert!(!broken_in("judge.rs", &item).is_empty(), "a test-only item not scanned: {line}");
+        let after = format!("{}{line}", test_module("use super::*;"));
+        assert!(!broken_in("judge.rs", &after).is_empty(), "hidden by a test module above it: {line}");
     }
+    // Only the test module is left out, and the lines keep their numbers.
+    let file = "#[cfg(test)]\nuse std::vec::Vec;\n#[cfg(test)]\nmod tests {}\npub struct Span { at: usize }";
+    assert_eq!(broken_in("judge.rs", file), ["judge.rs:2: `std`", "judge.rs:5: `usize`"]);
+    let file = "#[cfg(test)]\n#[allow(clippy::unwrap_used)]\n\n/// Tests.\npub(crate) mod tests {\n    use std::vec::Vec;\n}\n";
+    assert!(broken_in("judge.rs", file).is_empty(), "a test module after its attributes is scanned");
+    let file = "#[cfg(test)]\nmod tests;\nfn back(n: isize) {}";
+    assert_eq!(broken_in("judge.rs", file), ["judge.rs:3: `isize`"]);
+    // A test module inside a module ends at its own closing brace.
+    let file = "mod place {\n    #[cfg(test)]\n    mod tests {\n        use std::vec::Vec;\n    }\n    pub fn at(n: usize) {}\n}";
+    assert_eq!(broken_in("judge.rs", file), ["judge.rs:6: `usize`"]);
+    // What the scan cannot place is scanned: a brace that never closes at
+    // the `mod` line's indent, and code on the `mod` line itself.
+    assert!(!broken_in("judge.rs", "#[cfg(test)]\nmod tests {\n    use std::vec::Vec;").is_empty());
+    assert!(!broken_in("judge.rs", "#[cfg(test)]\nmod tests { use std::vec::Vec;\n}").is_empty());
     // The kernel has no bridge file of its own.
     assert!(!broken_in("num.rs", "pub fn ix(i: u32) -> usize { 0 }").is_empty());
     // A clock reading handed in, the writer's time and names that only hold
