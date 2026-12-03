@@ -80,6 +80,8 @@ Why "only the shortest form": a client's record bytes become part of a batch onl
 
 **The slot's hash** (a draft, hard to undo: section 0). The partition is a key's first step (5.1 field 2; `record-key.1`). Its slot is FNV-1a 64 over that step's payload, with no tag and no length: a text's UTF-8 bytes, or a number's `varint`. FNV-1a 64 starts at `0xcbf29ce484222325` and, for each byte, takes the XOR with the byte, then multiplies by `0x100000001b3`, keeping the low 64 bits. The slot is the hash's low 12 bits, for 4,096 slots, so no division is needed. A client must route the same way, the TypeScript client included, so the hash is written here and not left to the code. The simulator's world, with 2 slots, takes the low bit of the same hash *(checked: `crates/sim/src/lead.rs`, `slot_of`)*.
 
+**The slot's check values**, worked from the rule above, for every client's code to test against. The partition text `café`, whose UTF-8 is `63 61 66 c3 a9`, hashes to `0x48e8823acfa40d89`, so its slot is 3,465. Its `é` is two bytes in UTF-8, so a client that hashes UTF-16 code units gets another slot. The partition number 300, whose `varint` is `ac 02`, hashes to `0x09865e07b60c288b`, so its slot is 2,187.
+
 Rules that depend on these: `client-sessions`, `caller-keys`, `disk-incarnation`, `raft-config`, `genesis-conditional-create`, `slot-table`, `restore-mark` (later).
 
 ## 3. Positions, versions and cursors
