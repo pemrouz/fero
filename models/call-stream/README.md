@@ -1353,3 +1353,119 @@ What follows a fall-short is already fixed by V5-44 item 3: no merge, and the ba
     - m69 and m70 on the 21 worlds.
   - No other planted mistake was run. So the 13 misses are forecast on every other run, and the record frame's catches are forecast.
 
+## The owed run: the result (2026-12-03)
+
+Run on 2026-12-03, from 00:47 to 03:39, on the model as the section above left it. Nothing in the model, the runner or the reading changed during the run *(checked: git log)*. The section above, fixed before the run, is the reading; it is not changed here.
+
+### In short
+
+**A fall-short.** As built, the headline is **37 of 50 (74.0 %)**. The pass line was 43, so it falls short by 6. Both figures of the record frame fall short too. So, as V5-44 item 3 and section 5 fixed:
+
+- the stream's code is not merged;
+- the bar goes back to the owner as a card, with the headline, the figures beside it, and each miss explained;
+- slice 1a goes on meanwhile;
+- nothing is added after the run to reach the bar.
+
+**The run gave exactly the forecast of section 6** *(checked: results/mutants.md against section 6)*:
+
+- as built, the same 37 catches and the same 13 misses, each in its forecast class;
+- as run, 35 on the pick's way and 41 on any run, with the same 11 pairs caught on no run and the same 6 caught only on a resend run.
+
+### The pass-line table
+
+| Frame | Runs | Pairs | Caught | Pass line | Verdict |
+|---|---|---|---|---|---|
+| **As built: the headline** | the judged runs (46) | 50 | **37 (74.0 %)** | 43 | **short by 6** |
+| As run, the pick's way | the 21 worlds with rechain, their `O1Def` runs, the 4 live runs (46) | 52 | 35 (67.3 %) | 45 | short by 10 |
+| As run, any run | the same, and the 3 resend runs (49) | 52 | 41 (78.8 %) | 45 | short by 4 |
+
+The frames agree: each falls short *(checked: results/mutants.md)*.
+
+### The figures beside
+
+Figures only, each with its own pass line (85 % of its pairs, rounded up). "The equivalent pairs" are the three this run classed equivalent (m13, m14, m63). "The record's four" adds m26, which the record called equivalent and section 1's test does not (as built it acts on 6 of the judged runs).
+
+| Frame | Caught | Pass line | Verdict |
+|---|---|---|---|
+| As built, without the catch by a direct check (m45, `DoorRests`) | 36 of 50 (72.0 %) | 43 | short by 7 |
+| As built, the equivalent pairs out | 37 of 47 (78.7 %) | 40 | short by 3 |
+| As built, the record's four out | 37 of 46 (80.4 %) | 40 | short by 3 |
+| As run, the pick's way, without the direct check | 34 of 52 (65.4 %) | 45 | short by 11 |
+| As run, any run, without the direct check | 40 of 52 (76.9 %) | 45 | short by 5 |
+| As run, the pick's way, the equivalent pairs out | 35 of 49 (71.4 %) | 42 | short by 7 |
+| As run, any run, the equivalent pairs out | 41 of 49 (83.7 %) | 42 | short by 1 |
+| As run, the pick's way, the record's four out | 35 of 48 (72.9 %) | 41 | short by 6 |
+| As run, any run, the record's four out | 41 of 48 (85.4 %) | 41 | reaches its line, by no margin |
+
+One figure beside reaches its line, as section 6 forecast. It needs three readings at once: the record frame, with two rules slice 1 does not write and a resend it never makes; equivalent pairs left out, which restates DEV-03; and m26 counted as equivalent, which section 1's test does not allow.
+
+### What ran
+
+**Stages 1 to 3 showed exactly what section 1 asked, in both frames** *(checked: results/runs.txt, results/mutants.md)*.
+
+- As built:
+  - all 21 worlds pass every safety property and the five new ones, and keep `O1Def`; the 4 live runs can always finish;
+  - the 3 resend runs fail `OkTrue` with nothing planted, as expected;
+  - `r-skip` and the 21 `NotSkipped` checks are not reached; the other 25 reach checks are reached;
+  - the 12 named plants are caught, s05 and s10 by their widened rows; s17 is caught by `OkTrue` on `dup`;
+  - s06, s18, s17s06 and s17s18 do not apply.
+- As run: every required and resend run passes with nothing planted; every reach check is reached, `r-skip` included; every named plant is caught by its own row; the need probes end as they did for `kag-c0` in the record.
+
+So the judged frame met its gate, and stage 4 ran: 50 pairs as built (m34 and m64 do not apply), 52 as run.
+
+**Where the catches came from.** As built, the 37 first catches are by `OkTrue` 9, `NoStuck` 9, `Once` 5, `O1Def` 3, `DoorTrue` 3, `NoFalseSkip` 2, and `SlotSeq`, `CanFinish`, `InOrder`, `DoorRests`, `NoFalseSkipOwn` and `OkOwnNumber` 1 each *(counted: results/mutants.json)*. Against the record as built (30 of 48), the 7 new catches each come from something the owed run added:
+
+- m27, by `NoStuck` on the new world `wnest`;
+- m43 on the new world `loss-dup`, m46 on the new world `loss-c2`, and m44 on `revive`, each by the new property `DoorTrue`;
+- m66, by the new property `OkOwnNumber` on `retry`;
+- m45, by `DoorRests` on `loss`, a direct check;
+- m11, by `NoStuck` on `other`, through the new line in `AnswerWrite` (section 4). Its first catch is on `other`, where section 6 named `loss`; the runner stops at the first catch, and `other` runs before `loss`.
+
+As run, the record frame adds m64 (`NoStuck` on the new world `retry-c2`) to the same new catches.
+
+### Each miss
+
+Every miss has a row in [misses.txt](misses.txt), with its class and the counts behind it; [results/mutants.md](results/mutants.md) shows them by frame.
+
+**As built, the 13 misses**, in the classes section 6 forecast, pair for pair:
+
+| Class | Pairs | Why, in short |
+|---|---|---|
+| equivalent | m13, m14, m63 | no reachable state tells them apart, and they give the same distinct states and depth on every judged run (see "Found after the run" for two depths) |
+| acts, no harm seen | m26, m54, m69, m70 | m26: an older copy gets an answer its newest copy could get then. m54: a stale run only makes a later ask wait longer. m69, m70: a write is told a true `ok` from its committed entry, and no property reads which copy an answer answers |
+| dead in slice 1's frame | m30, m60, m61, m62 | each needs a second copy of a call to reach a leader, which under rechain never happens (L7). The record frame's resend run `rs-crash` shows each one acting, and catches it |
+| dead on these worlds | m04, m32 | m04 needs W's own asks to `g1`, and m32 needs floors: both past the page's scope (section 3) |
+
+**As run, the 17 not caught on the pick's way:**
+
+- 6 caught on a resend run, all on `rs-crash`: m30, m34, m54, m60, m61 and m62. m61's catch is by `NoLostOk`, one of the five new properties; the record missed it.
+- 3 equivalent: m13, m14 and m63, with the same counts and depth on all 49 runs.
+- 3 act with no harm seen: m26, m69 and m70.
+- 3 covered by a rule not written: m38, m39 and m42. Here the table of running calls covers for them; as built, `OkTrue` catches each on `dup`.
+- 2 dead on these worlds: m04 and m32. m04 acts on `rs-other` (225,134 to 227,454 states), and nothing fails, as in the record.
+
+### Found after the run
+
+Marked as section 5 asks. Neither changes a figure.
+
+- **TLC's reported depth can differ between runs of the same model.** On two missed pairs as built, one run reported a depth two above the unplanted one, with the same states found: m62 on `O1Def` `nest-pipe` (29 for 27) and m63 on `O1Def` `part` (19 for 17). Three reruns of each, with one and with two workers, gave the unplanted depth *(measured, scratch)*. So the depth half of the "equivalent" test can be off by noise when TLC runs with 2 workers. For m63 the class rests on its reason, as section 1 says it must.
+- **The longest single runs took a little over 2 minutes**, where section 1 said under 2 from scratch. 8 planted runs took over 120 s, the longest 174 s (m38 as run, on `retry-c2`); the longest unplanted run took 128 s (`O1Def` on `wnx-crash`, as built) *(checked: results/mutants.json, results/runs.txt)*. DEV-03's hour is met by a wide margin.
+
+### Time
+
+| | Runs of TLC | Seconds summed | Wall clock |
+|---|---|---|---|
+| Stages 1 to 3, as built | 113 + 39 | 708 + 48 | 9 min |
+| Stages 1 to 3, as run | 92 + 110 | 580 + 863 | 16 min |
+| Stage 4, as built | 1,042 | 7,552 | 64 min |
+| Stage 4, as run | 1,245 | 9,711 | 81 min |
+| **In all** | **2,641** | **19,462 (5 h 24 min)** | **2 h 51 min** |
+
+- Each stage 4 is inside the 14,400 s the section allows. No pair was left unrun.
+- Two TLC runs side by side, 2 workers each (`JOBS=2 WORKERS=2`), every run with `-fp 31`, on one box with 4 cores. The box was not kept quiet, so the times are a rough guide.
+
+### Files, for the owed run
+
+- `configs.py` now writes 950 `.cfg` files: the 713 the Files table names, and 237 for the two frames (`kag-c0b-*.cfg`, `kag-c0r-*.cfg`), the 8 new worlds included. `runs.list` has a row for each.
+- `results/runs.txt`, `results/mutants.json` and `results/mutants.md` hold the run under the names `kag-c0b` and `kag-c0r`. The record's parts of `mutants.md` are unchanged, byte for byte *(checked)*.
+- `misses.txt` holds one row per miss and frame, after the record's rows.
