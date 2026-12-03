@@ -629,7 +629,7 @@ B11 is off the path to green and lands before 1a ends: BUILD 3.2 allows no stand
 | D1 | `calls.rs`: the take record, running calls, a copy of a live call waiting, calls up at take, call answers | call event tables | 400 |
 | D2 | `wire::hand`, `hand.rs` | hand-in tables | 450 |
 | D3 | `run_stream.rs` | its table; s19 | 150 |
-| D4 | the page's record for `kag-c0` with `ka-c0` | 5.3's stage-D gate. **Merges only once models/call-stream meets DEV-03's 85 %** (54.0 % on the pick's way and 66.0 % on any run now) *(checked: STATUS 2026-12-02)* | runs |
+| D4 | the page's record for `kag-c0` with `ka-c0` | 5.3's stage-D gate. **Merges only once models/call-stream meets DEV-03's 85 %, or the owner answers card 0009** (the owed run gave 74.0 % as built on 2026-12-03, short of the bar) *(checked: STATUS 2026-12-03)* | runs |
 
 In all about 8,600 lines *(guess: 360 in stage 0, 2,200 in A, 5,000 in B, 1,000 in D; stage M not counted)*. The D branch can start once B6 lands, rebased as B moves; the 85 % is the only thing its merge waits on.
 
