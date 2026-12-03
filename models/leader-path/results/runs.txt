@@ -1,19 +1,19 @@
 ok lead scripts kag-c0: 54 of 54
-sweep base kag-c0: 1000 seeds, 0 red, digest a12375d9fcada1d7, longest heal 102 of 200, over 200: 0
+sweep base kag-c0: 1000 seeds, 0 red, digest f1532a2c73079d43, longest heal 102 of 200, over 200: 0
 order base kag-c0: broken after a definite answer 0, after another answer 0, pairs checked 25943561; earliest break after a definite answer: none; after another: none
-sweep calls kag-c0: 1000 seeds, 0 red, digest 44d23a395ef54eb8, longest heal 102 of 200, over 200: 0
+sweep calls kag-c0: 1000 seeds, 0 red, digest 20ab705e1d7ff269, longest heal 102 of 200, over 200: 0
 order calls kag-c0: broken after a definite answer 0, after another answer 0, pairs checked 20697954; earliest break after a definite answer: none; after another: none
-sweep cut kag-c0: 1000 seeds, 0 red, digest bc1313560a504b22, longest heal 96 of 200, over 200: 0
+sweep cut kag-c0: 1000 seeds, 0 red, digest f587df9f6f8660c5, longest heal 96 of 200, over 200: 0
 order cut kag-c0: broken after a definite answer 0, after another answer 0, pairs checked 25386547; earliest break after a definite answer: none; after another: none
-sweep free kag-c0: 1000 seeds, 0 red, digest 0d15112ddd8e0624, longest heal 104 of 200, over 200: 0
+sweep free kag-c0: 1000 seeds, 0 red, digest 0bd8d2b4f37b63a4, longest heal 104 of 200, over 200: 0
 order free kag-c0: broken after a definite answer 0, after another answer 0, pairs checked 25370589; earliest break after a definite answer: none; after another: none
-sweep lag kag-c0: 1000 seeds, 0 red, digest 30197aebd5cee5c5, longest heal 94 of 200, over 200: 0
+sweep lag kag-c0: 1000 seeds, 0 red, digest 4bf81dc81358d944, longest heal 94 of 200, over 200: 0
 order lag kag-c0: broken after a definite answer 0, after another answer 0, pairs checked 25644161; earliest break after a definite answer: none; after another: none
-sweep links kag-c0: 1000 seeds, 0 red, digest 749701bbb40f6233, longest heal 52 of 200, over 200: 0
+sweep links kag-c0: 1000 seeds, 0 red, digest 94d9f99a25e22093, longest heal 52 of 200, over 200: 0
 order links kag-c0: broken after a definite answer 0, after another answer 0, pairs checked 25025202; earliest break after a definite answer: none; after another: none
-sweep listen kag-c0: 1000 seeds, 0 red, digest 4e9e338d8114116f, longest heal 103 of 200, over 200: 0
+sweep listen kag-c0: 1000 seeds, 0 red, digest 1842d1cb9ccdbeaf, longest heal 103 of 200, over 200: 0
 order listen kag-c0: broken after a definite answer 0, after another answer 0, pairs checked 25966938; earliest break after a definite answer: none; after another: none
-sweep tail kag-c0: 1000 seeds, 0 red, digest 0fd8b9f0455af2bb, longest heal 98 of 200, over 200: 0
+sweep tail kag-c0: 1000 seeds, 0 red, digest 771b3cd11b4fb779, longest heal 98 of 200, over 200: 0
 order tail kag-c0: broken after a definite answer 0, after another answer 0, pairs checked 25096049; earliest break after a definite answer: none; after another: none
 ok lead sweep kag-c0: 8000 seeds, 0 red
 ok lead scripts ka-c1: 54 of 54
@@ -52,8 +52,8 @@ order listen ka-c0: broken after a definite answer 31200, after another answer 1
 sweep tail ka-c0: 1000 seeds, 0 red, digest 5c7c58139edc16e0, longest heal 104 of 200, over 200: 0
 order tail ka-c0: broken after a definite answer 3452, after another answer 2486, pairs checked 25112900; earliest break after a definite answer: seed 20 (tick 28); after another: seed 952 (tick 30)
 ok lead sweep ka-c0: 8000 seeds, 0 red
-deep: sweep links kag-c0: 10000 seeds, 0 red, digest 5a2b991b6f6e5839, longest heal 47 of 200, over 200: 0
+deep: sweep links kag-c0: 10000 seeds, 0 red, digest 43862de801ff402b, longest heal 47 of 200, over 200: 0
 deep: order links kag-c0: broken after a definite answer 0, after another answer 0, pairs checked 249983689; earliest break after a definite answer: none; after another: none
-deep: sweep tail kag-c0: 10000 seeds, 0 red, digest 7357e11eb3f5a6ba, longest heal 104 of 200, over 200: 0
+deep: sweep tail kag-c0: 10000 seeds, 0 red, digest a54a7d7e631a8abb, longest heal 104 of 200, over 200: 0
 deep: order tail kag-c0: broken after a definite answer 0, after another answer 0, pairs checked 250680117; earliest break after a definite answer: none; after another: none
 deep: ok lead sweep kag-c0: 20000 seeds, 0 red

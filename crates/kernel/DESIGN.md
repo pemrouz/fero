@@ -590,7 +590,7 @@ Small commits, each green on 5.4. Sizes are lines of Rust with tests and goldens
 | 0.4 | SHAPES 2, 5.1, 5.2, 5.3, 7.5 edited (3.2); questions 4 and 9 answered for slice 1; STATUS builder's lines (7.4) | `ledger-gate` | text |
 | 0.5 | `--writes-only`; the writes-only and the kernel readings written on the page; ModelPath's writes-only baseline | the baseline recorded | 120 |
 
-0.1 and 0.2 change answers, so each says which trace hashes move and why, and the record re-runs once after both (42 min 17 s last time) *(checked: leader-path README)*.
+0.1 and 0.2 change answers, so each says which trace hashes move and why, and the record re-runs once after both (42 min 17 s last time) *(checked: leader-path README)*. It re-ran on 2026-12-03: 33 min 1 s with 3 jobs, `ok leader-path`, and only `kag-c0`'s digests and the plant rows' ids moved *(checked: leader-path README)*.
 
 **Stage A. Walls and bytes** (A1 may start beside stage 0; A2 waits for 0.4)
 
