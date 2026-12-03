@@ -1397,6 +1397,8 @@ Figures only, each with its own pass line (85 % of its pairs, rounded up). "The 
 | As run, the pick's way, the record's four out | 35 of 48 (72.9 %) | 41 | short by 6 |
 | As run, any run, the record's four out | 41 of 48 (85.4 %) | 41 | reaches its line, by no margin |
 
+Read strictly, without reruns made after the run, m63 as built is not equivalent, and the second row is 37 of 48, short by 4 (see "Found after the run").
+
 One figure beside reaches its line, as section 6 forecast. It needs three readings at once: the record frame, with two rules slice 1 does not write and a resend it never makes; equivalent pairs left out, which restates DEV-03; and m26 counted as equivalent, which section 1's test does not allow.
 
 ### What ran
@@ -1431,8 +1433,8 @@ Every miss has a row in [misses.txt](misses.txt), with its class and the counts 
 
 | Class | Pairs | Why, in short |
 |---|---|---|
-| equivalent | m13, m14, m63 | no reachable state tells them apart, and they give the same distinct states and depth on every judged run (see "Found after the run" for two depths) |
-| acts, no harm seen | m26, m54, m69, m70 | m26: an older copy gets an answer its newest copy could get then. m54: a stale run only makes a later ask wait longer. m69, m70: a write is told a true `ok` from its committed entry, and no property reads which copy an answer answers |
+| equivalent | m13, m14, m63 | a reason says no reachable state tells them apart *(reasoned)*; they give the same distinct states on every judged run, and the same depth on every one but one run of m63 (`O1Def` `part`, 19 for 17; see "Found after the run") |
+| acts, no harm seen | m26, m54, m69, m70 | m26: an older copy may be refused gap while its newest copy would be taken (a copy names its number before when it is sent), which costs one more send. m54: a stale run only makes a later ask wait longer. m69, m70: a write is told a true `ok` from its committed entry, and no property reads which copy an answer answers |
 | dead in slice 1's frame | m30, m60, m61, m62 | each needs a second copy of a call to reach a leader, which under rechain never happens (L7). The record frame's resend run `rs-crash` shows each one acting, and catches it |
 | dead on these worlds | m04, m32 | m04 needs W's own asks to `g1`, and m32 needs floors: both past the page's scope (section 3) |
 
@@ -1446,22 +1448,23 @@ Every miss has a row in [misses.txt](misses.txt), with its class and the counts 
 
 ### Found after the run
 
-Marked as section 5 asks. Neither changes a figure.
+Marked as section 5 asks. Neither changes a verdict. The first touches one figure beside, as its bullet says.
 
-- **TLC's reported depth can differ between runs of the same model.** On two missed pairs as built, one run reported a depth two above the unplanted one, with the same states found: m62 on `O1Def` `nest-pipe` (29 for 27) and m63 on `O1Def` `part` (19 for 17). Three reruns of each, with one and with two workers, gave the unplanted depth *(measured, scratch)*. So the depth half of the "equivalent" test can be off by noise when TLC runs with 2 workers. For m63 the class rests on its reason, as section 1 says it must.
-- **The longest single runs took a little over 2 minutes**, where section 1 said under 2 from scratch. 8 planted runs took over 120 s, the longest 174 s (m38 as run, on `retry-c2`); the longest unplanted run took 128 s (`O1Def` on `wnx-crash`, as built) *(checked: results/mutants.json, results/runs.txt)*. DEV-03's hour is met by a wide margin.
+- **TLC's reported depth can differ between runs of the same model.** On two missed pairs as built, one run reported a depth two above the unplanted one, with the same states found: m62 on `O1Def` `nest-pipe` (29 for 27) and m63 on `O1Def` `part` (19 for 17). Three reruns of each, with one and with two workers, gave the unplanted depth *(measured, scratch)*. So the depth half of the "equivalent" test can be off by noise when TLC runs with 2 workers. For m63 the class is kept on its reason (section 1: the reason carries the class) and on reruns made after the run, whose outputs were not kept. Read strictly from the record, m63 as built fails the depth half on that one run; then "As built, the equivalent pairs out" is 37 of 48 (77.1 %), pass line 41, short by 4, not 37 of 47. It falls short either way.
+- **The longest single runs took close to 3 minutes**, where section 5 said under 2, from its trial runs before the real run. 8 planted runs took over 120 s, the longest 174 s (m38 as run, on `retry-c2`); the longest unplanted run took 128 s (`O1Def` on `wnx-crash`, as built) *(checked: results/mutants.json, results/runs.txt)*. DEV-03's hour is met by a wide margin.
 
 ### Time
 
 | | Runs of TLC | Seconds summed | Wall clock |
 |---|---|---|---|
-| Stages 1 to 3, as built | 113 + 39 | 708 + 48 | 9 min |
-| Stages 1 to 3, as run | 92 + 110 | 580 + 863 | 16 min |
+| Stages 1 to 3, as built | 113 + 39 | 888 + 48 | 9 min |
+| Stages 1 to 3, as run | 92 + 110 | 741 + 863 | 16 min |
 | Stage 4, as built | 1,042 | 7,552 | 64 min |
 | Stage 4, as run | 1,245 | 9,711 | 81 min |
-| **In all** | **2,641** | **19,462 (5 h 24 min)** | **2 h 51 min** |
+| **In all** | **2,641** | **19,803 (5 h 30 min)** | **2 h 51 min** |
 
-- Each stage 4 is inside the 14,400 s the section allows. No pair was left unrun.
+- In the rows for stages 1 to 3, the first number is stages 1 and 2 (the runs with nothing planted, in results/runs.txt), and the second is stage 3 (the named plants and the need probes, in results/mutants.md). This holds for the runs and the seconds *(checked: results/runs.txt, results/mutants.md)*.
+- Each stage 4 is inside the 14,400 s that section 5 allows (`BUDGET`, the page's 4 hours). No pair was left unrun.
 - Two TLC runs side by side, 2 workers each (`JOBS=2 WORKERS=2`), every run with `-fp 31`, on one box with 4 cores. The box was not kept quiet, so the times are a rough guide.
 
 ### Files, for the owed run
