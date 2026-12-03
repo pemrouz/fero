@@ -1,0 +1,6 @@
+08        # SHAPES 4 tag 8 object
+02        # SHAPES 4 object: its count, a varint, 2
+01 61     # SHAPES 4 object: key 1 as text, "a"
+05 02     # SHAPES 4 object: value 1, int 1
+01 62     # SHAPES 4 object: key 2 as text, "b"
+07 01 78  # SHAPES 4 object: value 2, text "x"

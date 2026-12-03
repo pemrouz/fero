@@ -16,10 +16,11 @@
 //! - `text`: runs of bytes, and text;
 //! - `crc`: the checksum;
 //! - `version`: a version, as a position and as a number;
-//! - `slot`: a partition's slot, from its hash.
+//! - `slot`: a partition's slot, from its hash;
+//! - `value`: a value, written, read strictly, walked and compared.
 //!
-//! Still to come: values and the edits; then changes, records, batches and
-//! the ask's parts.
+//! Still to come: the edits; then changes, records, batches and the ask's
+//! parts.
 //!
 //! Every read is strict. It never panics and never reads past the end of its
 //! bytes: it gives a [`Refused`] that names what was wrong, and leaves the
@@ -40,6 +41,7 @@ pub mod crc;
 pub mod num;
 pub mod slot;
 pub mod text;
+pub mod value;
 pub mod version;
 
 pub use num::Reader;
@@ -67,4 +69,23 @@ pub enum Refused {
     SeqTooBig,
     /// A version's number of 2^63 or more (SHAPES 3.2: below 2^63).
     NumberTooBig,
+    /// A value tag SHAPES 4 does not give: 0, or 11 and up. Tags 11 to 13
+    /// are kept by name with no layout yet, and every value tag must be
+    /// understood (SHAPES 11.2).
+    BadTag,
+    /// A float, value tag 6. Its reads and writes come with step B11 of the
+    /// kernel's design, with its rule that a whole number of `i32` other
+    /// than -0 is an int.
+    FloatNotYet,
+    /// An int, value tag 5, past `i32`: JavaScript's encoder writes such a
+    /// number as a float, so the int is not its legal form.
+    IntTooBig,
+    /// An object that names one key twice. A JavaScript object keeps one
+    /// of them, so the bytes would have two forms.
+    DuplicateKey,
+    /// A value with more than 60 objects and arrays one inside another
+    /// (SHAPES 1: a value nests at most 60 deep).
+    TooDeep,
+    /// Bytes after a value that should end its bytes.
+    Trailing,
 }

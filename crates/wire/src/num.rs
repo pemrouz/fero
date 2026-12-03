@@ -173,6 +173,17 @@ impl<'a> Reader<'a> {
         self.rest.is_empty()
     }
 
+    /// The bytes read since `from`, a copy of this reader made before: so a
+    /// read gives the bytes of what it read, and an edit copies a run of
+    /// bytes it stepped over. Given a copy made after, it gives no bytes;
+    /// it never panics.
+    #[inline]
+    #[must_use]
+    pub fn since(&self, from: Reader<'a>) -> &'a [u8] {
+        let n = from.rest.len().saturating_sub(self.rest.len());
+        from.rest.get(..n).unwrap_or_default()
+    }
+
     /// The next `n` bytes.
     ///
     /// # Errors

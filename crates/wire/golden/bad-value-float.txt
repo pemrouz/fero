@@ -1,0 +1,2 @@
+06                       # SHAPES 4 tag 6 float
+00 00 00 00 00 00 f8 3f  # SHAPES 4 float: 1.5 as IEEE 754, least significant byte first; refused until step B11

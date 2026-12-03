@@ -1,0 +1,2 @@
+05              # SHAPES 4 tag 5 int
+fe ff ff ff 0f  # SHAPES 4 int: 2147483647, the largest i32, a varint through zigzag (4294967294)

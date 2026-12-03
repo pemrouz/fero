@@ -143,3 +143,24 @@ fn the_bridge_loses_nothing() {
     assert_eq!(len32(&place), Some(16));
     assert_eq!(len32::<u8>(&[]), Some(0));
 }
+
+#[test]
+fn since_gives_the_bytes_read_and_never_panics() {
+    let bytes = [0x05, 0xac, 0x02, 0x07];
+    let mut r = Reader::new(&bytes);
+    let start = r;
+    assert_eq!(r.since(start), []);
+    assert_eq!(r.varint(), Ok(5));
+    let mid = r;
+    assert_eq!(r.varint(), Ok(300));
+    assert_eq!(r.since(start), &bytes[..3]);
+    assert_eq!(r.since(mid), &bytes[1..3]);
+    // A refused read moves nothing, so it adds nothing.
+    assert_eq!(r.u32(), Err(Refused::PastEnd));
+    assert_eq!(r.since(mid), &bytes[1..3]);
+    // A copy made after this reader gives no bytes.
+    assert_eq!(start.since(r), []);
+    // Readers over other bytes: still no panic.
+    let other = [0u8; 9];
+    assert!(Reader::new(&other).since(Reader::new(&bytes)).is_empty());
+}

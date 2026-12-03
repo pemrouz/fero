@@ -1,0 +1,2 @@
+05  # SHAPES 4 tag 5 int
+01  # SHAPES 4 int: -1, a varint through zigzag (1)

@@ -1,0 +1,2 @@
+05     # SHAPES 4 tag 5 int
+81 00  # SHAPES 1 varint: 1 in two bytes, longer than its shortest form; refused

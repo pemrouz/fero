@@ -1,0 +1,2 @@
+07  # SHAPES 4 tag 7 text
+00  # SHAPES 1 text: its length, 0, and no bytes

@@ -16,8 +16,43 @@ use wire::crc::crc32;
 use wire::num::{put_int, put_u16, put_u32, put_u64, put_varint};
 use wire::slot::{slot_of, SLOT_MASK};
 use wire::text::{put_bytes, put_text};
+use wire::value::{put_value, Value};
 use wire::version::put_position;
 use wire::{Reader, Refused, Version};
+
+/// A value as a golden case says it, borrowed, so a case can be a
+/// constant. It becomes a [`Value`] to write and to compare.
+#[derive(Clone, Debug, PartialEq)]
+enum V<'a> {
+    Null,
+    Undefined,
+    Bool(bool),
+    Int(i32),
+    Text(&'a str),
+    Object(&'a [(&'a str, V<'a>)]),
+    Array(&'a [V<'a>]),
+    Bytes(&'a [u8]),
+}
+
+impl V<'_> {
+    fn value(&self) -> Value {
+        match *self {
+            V::Null => Value::Null,
+            V::Undefined => Value::Undefined,
+            V::Bool(b) => Value::Bool(b),
+            V::Int(n) => Value::Int(n),
+            V::Text(s) => Value::Text(s.to_string()),
+            V::Object(fields) => Value::Object(fields.iter().map(|(k, v)| (k.to_string(), v.value())).collect()),
+            V::Array(items) => Value::Array(items.iter().map(V::value).collect()),
+            V::Bytes(b) => Value::Bytes(b.to_vec()),
+        }
+    }
+}
+
+/// `n` arrays one inside another, each holding one item, around null.
+fn nested(n: u32) -> Value {
+    (0..n).fold(Value::Null, |inner, _| Value::Array(vec![inner]))
+}
 
 /// What a golden file's bytes say.
 #[derive(Clone, Debug, PartialEq)]
@@ -37,6 +72,12 @@ enum Meaning<'a> {
     SlotText(&'a str, u16),
     /// A number partition's payload, its `varint`, then its slot as a `u16`.
     SlotNumber(u64, u16),
+    /// A value (SHAPES 4).
+    Value(V<'a>),
+    /// A value of `n` arrays one inside another around null.
+    Nested(u32),
+    /// A value as the reader gives it back.
+    Decoded(Value),
 }
 
 /// Which form a file's bytes are read as.
@@ -53,6 +94,7 @@ enum Form {
     Position,
     SlotText,
     SlotNumber,
+    Value,
 }
 
 /// A golden file's case: bytes that say a meaning, or bytes the page makes
@@ -91,6 +133,32 @@ const CASES: &[(&str, Case)] = &[
     ("position-top", Good(Meaning::Position(65_535, (1 << 47) - 1))),
     ("slot-text", Good(Meaning::SlotText("caf\u{e9}", 3465))),
     ("slot-number", Good(Meaning::SlotNumber(300, 2187))),
+    ("value-null", Good(Meaning::Value(V::Null))),
+    ("value-undefined", Good(Meaning::Value(V::Undefined))),
+    ("value-false", Good(Meaning::Value(V::Bool(false)))),
+    ("value-true", Good(Meaning::Value(V::Bool(true)))),
+    ("value-int-300", Good(Meaning::Value(V::Int(300)))),
+    ("value-int-minus-1", Good(Meaning::Value(V::Int(-1)))),
+    ("value-int-max", Good(Meaning::Value(V::Int(i32::MAX)))),
+    ("value-text", Good(Meaning::Value(V::Text("fero")))),
+    ("value-text-empty", Good(Meaning::Value(V::Text("")))),
+    ("value-object", Good(Meaning::Value(V::Object(&[("a", V::Int(1)), ("b", V::Text("x"))])))),
+    ("value-object-empty", Good(Meaning::Value(V::Object(&[])))),
+    ("value-object-key-order", Good(Meaning::Value(V::Object(&[("b", V::Int(1)), ("a", V::Int(2))])))),
+    ("value-object-nested", Good(Meaning::Value(V::Object(&[("a", V::Object(&[("b", V::Null)]))])))),
+    ("value-array", Good(Meaning::Value(V::Array(&[V::Int(1), V::Text("a"), V::Null])))),
+    ("value-array-empty", Good(Meaning::Value(V::Array(&[])))),
+    ("value-bytes", Good(Meaning::Value(V::Bytes(&[0x00, 0xff, 0x80])))),
+    ("value-deep-60", Good(Meaning::Nested(60))),
+    ("bad-value-deep-61", Bad(Form::Value, Refused::TooDeep)),
+    ("bad-value-tag-0", Bad(Form::Value, Refused::BadTag)),
+    ("bad-value-tag-11", Bad(Form::Value, Refused::BadTag)),
+    ("bad-value-float", Bad(Form::Value, Refused::FloatNotYet)),
+    ("bad-value-int-big", Bad(Form::Value, Refused::IntTooBig)),
+    ("bad-value-int-long", Bad(Form::Value, Refused::LongVarint)),
+    ("bad-value-duplicate-key", Bad(Form::Value, Refused::DuplicateKey)),
+    ("bad-value-key-not-utf8", Bad(Form::Value, Refused::NotUtf8)),
+    ("bad-value-past-end", Bad(Form::Value, Refused::PastEnd)),
 ];
 
 impl Meaning<'_> {
@@ -107,6 +175,16 @@ impl Meaning<'_> {
             Meaning::Position(..) => Form::Position,
             Meaning::SlotText(..) => Form::SlotText,
             Meaning::SlotNumber(..) => Form::SlotNumber,
+            Meaning::Value(_) | Meaning::Nested(_) | Meaning::Decoded(_) => Form::Value,
+        }
+    }
+
+    /// The meaning as the reader gives it back: a value as a tree.
+    fn read_back(&self) -> Self {
+        match self {
+            Meaning::Value(v) => Meaning::Decoded(v.value()),
+            Meaning::Nested(n) => Meaning::Decoded(nested(*n)),
+            other => other.clone(),
         }
     }
 
@@ -134,6 +212,9 @@ impl Meaning<'_> {
                 out.extend_from_slice(&payload);
                 put_u16(out, slot_of(&payload, SLOT_MASK));
             }
+            Meaning::Value(ref v) => put_value(out, &v.value()),
+            Meaning::Nested(n) => put_value(out, &nested(n)),
+            Meaning::Decoded(ref v) => put_value(out, v),
         }
     }
 }
@@ -171,6 +252,7 @@ fn read<'a>(form: Form, r: &mut Reader<'a>) -> Result<Meaning<'a>, Refused> {
                 Meaning::SlotNumber(n, slot)
             }
         }
+        Form::Value => Meaning::Decoded(r.value_tree()?),
     })
 }
 
@@ -211,7 +293,7 @@ fn every_golden_case_encodes_to_its_bytes_and_decodes_to_its_meaning() {
                 assert_eq!(out, bytes, "{name}: the meaning encodes to other bytes");
                 assert_eq!(
                     read(meaning.form(), &mut r),
-                    Ok(meaning.clone()),
+                    Ok(meaning.read_back()),
                     "{name}: the bytes decode to another meaning"
                 );
                 assert!(r.is_done(), "{name}: bytes are left after the meaning");

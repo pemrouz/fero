@@ -1,0 +1,3 @@
+0a        # SHAPES 4 tag 10 bytes
+03        # SHAPES 1 bytes: its length, a varint, 3
+00 ff 80  # SHAPES 1 bytes: the bytes

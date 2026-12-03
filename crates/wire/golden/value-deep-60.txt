@@ -1,0 +1,7 @@
+09 01 09 01 09 01 09 01 09 01 09 01 09 01 09 01 09 01 09 01  # SHAPES 4 tag 9 array of one item, ten times: arrays 1 to 10
+09 01 09 01 09 01 09 01 09 01 09 01 09 01 09 01 09 01 09 01  # SHAPES 4 tag 9 array of one item, ten times: arrays 11 to 20
+09 01 09 01 09 01 09 01 09 01 09 01 09 01 09 01 09 01 09 01  # SHAPES 4 tag 9 array of one item, ten times: arrays 21 to 30
+09 01 09 01 09 01 09 01 09 01 09 01 09 01 09 01 09 01 09 01  # SHAPES 4 tag 9 array of one item, ten times: arrays 31 to 40
+09 01 09 01 09 01 09 01 09 01 09 01 09 01 09 01 09 01 09 01  # SHAPES 4 tag 9 array of one item, ten times: arrays 41 to 50
+09 01 09 01 09 01 09 01 09 01 09 01 09 01 09 01 09 01 09 01  # SHAPES 4 tag 9 array of one item, ten times: arrays 51 to 60
+01  # SHAPES 4 tag 1 null, inside 60 arrays: SHAPES 1 lets a value nest 60 deep

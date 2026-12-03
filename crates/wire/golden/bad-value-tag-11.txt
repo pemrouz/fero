@@ -1,0 +1,2 @@
+0b  # SHAPES 11.2 value tag 11, a sealed value: kept by name with no layout, must be understood; refused
+00  # SHAPES 11.2 its body length, a varint, 0

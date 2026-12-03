@@ -1,0 +1,6 @@
+08     # SHAPES 4 tag 8 object
+02     # SHAPES 4 object: its count, 2
+01 61  # SHAPES 4 object: key 1, "a"
+05 02  # SHAPES 4 object: value 1, int 1
+01 61  # SHAPES 4 object: key 2, "a" again; refused
+05 04  # SHAPES 4 object: value 2, int 2

@@ -1,0 +1,349 @@
+//! A value (SHAPES 4): every tag written and read back, each refusal by
+//! name, the walk one level at a time, `equals`, and seeded random values
+//! read strictly, in their one legal form.
+
+use wire::num::put_varint;
+use wire::value::{by_value, depth, equals, part, put_value, Part, Value, DEPTH_MAX};
+use wire::{Reader, Refused};
+
+fn enc(v: &Value) -> Vec<u8> {
+    let mut out = Vec::new();
+    put_value(&mut out, v);
+    out
+}
+
+fn text(s: &str) -> Value {
+    Value::Text(s.to_string())
+}
+
+fn obj(fields: &[(&str, Value)]) -> Value {
+    Value::Object(fields.iter().map(|(k, v)| (k.to_string(), v.clone())).collect())
+}
+
+/// `n` arrays one inside another, each holding one item, around null.
+fn nested(n: u32) -> Value {
+    (0..n).fold(Value::Null, |inner, _| Value::Array(vec![inner]))
+}
+
+/// Every tag, as one value of each kind and some mixed.
+fn samples() -> Vec<Value> {
+    vec![
+        Value::Null,
+        Value::Undefined,
+        Value::Bool(false),
+        Value::Bool(true),
+        Value::Int(0),
+        Value::Int(-1),
+        Value::Int(i32::MIN),
+        Value::Int(i32::MAX),
+        text(""),
+        text("caf\u{e9} \u{1f600}"),
+        text("\u{feff}"),
+        Value::Bytes(vec![]),
+        Value::Bytes((0..=255).collect()),
+        Value::Array(vec![]),
+        Value::Array(vec![Value::Int(1), text("a"), Value::Undefined, Value::Array(vec![])]),
+        obj(&[]),
+        obj(&[("b", Value::Int(1)), ("a", Value::Undefined), ("", Value::Null)]),
+        obj(&[("x", obj(&[("y", Value::Array(vec![Value::Bytes(vec![7])]))]))]),
+        nested(DEPTH_MAX),
+    ]
+}
+
+#[test]
+fn every_tag_round_trips_and_a_read_takes_its_bytes() {
+    for v in samples() {
+        let mut bytes = enc(&v);
+        bytes.push(0xee); // a byte past the value, left unread
+        let mut r = Reader::new(&bytes);
+        assert_eq!(r.value(), Ok(&bytes[..bytes.len() - 1]), "{v:?}");
+        assert_eq!(r.rest(), [0xee]);
+        let mut r = Reader::new(&bytes);
+        assert_eq!(r.value_tree(), Ok(v.clone()));
+        assert_eq!(r.rest(), [0xee]);
+        let mut r = Reader::new(&bytes);
+        assert_eq!(r.skip_value(), Ok(&bytes[..bytes.len() - 1]));
+        assert_eq!(depth(&bytes[..bytes.len() - 1]), depth(&enc(&v)));
+    }
+}
+
+#[test]
+fn each_illegal_value_is_refused_by_name_and_moves_nothing() {
+    let cases: &[(&[u8], Refused, Option<Refused>)] = &[
+        // The third column is what a read by structure says, when it
+        // differs: it does not check UTF-8 or keys that repeat.
+        (&[], Refused::PastEnd, None),
+        (&[0x00], Refused::BadTag, None),
+        (&[0x0b, 0x00], Refused::BadTag, None),
+        (&[0x0c, 0x00], Refused::BadTag, None),
+        (&[0x0d, 0x00], Refused::BadTag, None),
+        (&[0xff], Refused::BadTag, None),
+        (&[0x06, 0, 0, 0, 0, 0, 0, 0xf8, 0x3f], Refused::FloatNotYet, None),
+        (&[0x05], Refused::PastEnd, None),
+        (&[0x05, 0x80, 0x80, 0x80, 0x80, 0x10], Refused::IntTooBig, None),
+        (&[0x05, 0x81, 0x00], Refused::LongVarint, None),
+        (&[0x07, 0x02, 0x61], Refused::PastEnd, None),
+        (&[0x07, 0x01, 0xff], Refused::NotUtf8, Some(Refused::PastEnd)),
+        (&[0x08, 0x01, 0x01, 0xff, 0x01], Refused::NotUtf8, Some(Refused::PastEnd)),
+        (&[0x08, 0x02, 0x01, 0x61, 0x01, 0x01, 0x61, 0x02], Refused::DuplicateKey, Some(Refused::PastEnd)),
+        (&[0x08, 0x01, 0x01, 0x61], Refused::PastEnd, None),
+        (&[0x09, 0x02, 0x01], Refused::PastEnd, None),
+        (&[0x09, 0x01, 0x06, 0, 0, 0, 0, 0, 0, 0, 0], Refused::FloatNotYet, None),
+        (&[0x0a, 0x03, 0x01, 0x02], Refused::PastEnd, None),
+    ];
+    for (bytes, strict, structure) in cases {
+        let mut r = Reader::new(bytes);
+        assert_eq!(r.value(), Err(*strict), "{bytes:02x?}");
+        assert_eq!(r.rest(), *bytes, "a refused read moved the reader");
+        assert_eq!(Reader::new(bytes).value_tree(), Err(*strict));
+        let mut r = Reader::new(bytes);
+        match structure {
+            // The structure is whole but for what only the strict read
+            // checks; a byte past the end is what this case lacks, so a
+            // read by structure that takes it is checked apart below.
+            Some(_) => {}
+            None => {
+                assert_eq!(r.skip_value(), Err(*strict), "{bytes:02x?}");
+                assert_eq!(r.rest(), *bytes);
+            }
+        }
+    }
+    // What only the strict read refuses, a read by structure takes.
+    assert_eq!(Reader::new(&[0x07, 0x01, 0xff]).skip_value(), Ok(&[0x07, 0x01, 0xff][..]));
+    let dup = [0x08, 0x02, 0x01, 0x61, 0x01, 0x01, 0x61, 0x02];
+    assert_eq!(Reader::new(&dup).skip_value(), Ok(&dup[..]));
+}
+
+#[test]
+fn a_key_twice_is_refused_wherever_it_sits() {
+    let keys: Vec<String> = (0..40).map(|i| format!("k{i}")).collect();
+    let fields = |names: &[&str]| Value::Object(names.iter().map(|k| (k.to_string(), Value::Null)).collect());
+    let all: Vec<&str> = keys.iter().map(String::as_str).collect();
+    // 40 keys, all different: past the few compared in pairs, sorted.
+    assert!(Reader::new(&enc(&fields(&all))).value().is_ok());
+    // The same key twice among the first few, across the edge, and past it.
+    for (a, b) in [(0, 1), (3, 15), (15, 16), (2, 30), (20, 39)] {
+        let mut names = all.clone();
+        names[b] = names[a];
+        assert_eq!(Reader::new(&enc(&fields(&names))).value(), Err(Refused::DuplicateKey), "keys {a} and {b}");
+    }
+    // Two objects may hold the same key, one inside the other.
+    let inner = obj(&[("a", obj(&[("a", Value::Null)]))]);
+    assert!(Reader::new(&enc(&inner)).value().is_ok());
+}
+
+#[test]
+fn depth_counts_objects_and_arrays_one_inside_another() {
+    let cases = [
+        (Value::Null, 0),
+        (text("deep"), 0),
+        (obj(&[]), 1),
+        (Value::Array(vec![Value::Int(1)]), 1),
+        (obj(&[("a", Value::Array(vec![]))]), 2),
+        (obj(&[("a", Value::Int(1)), ("b", obj(&[("c", obj(&[]))])), ("d", Value::Null)]), 3),
+        (nested(DEPTH_MAX), DEPTH_MAX),
+    ];
+    for (v, want) in cases {
+        assert_eq!(depth(&enc(&v)), Ok(want), "{v:?}");
+    }
+    let too_deep = enc(&nested(DEPTH_MAX + 1));
+    assert_eq!(depth(&too_deep), Err(Refused::TooDeep));
+    assert_eq!(Reader::new(&too_deep).value(), Err(Refused::TooDeep));
+    // 60 objects deep, the last one empty, is as deep as may be.
+    let objects = (0..DEPTH_MAX - 1).fold(obj(&[]), |inner, _| obj(&[("o", inner)]));
+    assert_eq!(depth(&enc(&objects)), Ok(DEPTH_MAX));
+    assert_eq!(depth(&enc(&obj(&[("o", objects)]))), Err(Refused::TooDeep));
+    // A depth is of one value: bytes after it are refused by name.
+    assert_eq!(depth(&[0x01, 0x01]), Err(Refused::Trailing));
+}
+
+#[test]
+fn an_int_holds_i32_and_no_more() {
+    for n in [i32::MIN, -1, 0, 1, i32::MAX] {
+        assert_eq!(Reader::new(&enc(&Value::Int(n))).value_tree(), Ok(Value::Int(n)));
+    }
+    // Through zigzag, i32::MAX is 2^32 - 2 and i32::MIN 2^32 - 1; one past
+    // either is 2^32 or 2^32 + 1.
+    for z in [1u64 << 32, (1 << 32) + 1, u64::MAX] {
+        let mut bytes = vec![0x05];
+        put_varint(&mut bytes, z);
+        assert_eq!(Reader::new(&bytes).value(), Err(Refused::IntTooBig), "{z}");
+        assert!(matches!(part(&bytes), Err(Refused::IntTooBig)));
+    }
+}
+
+#[test]
+fn a_walk_reads_one_level_at_a_time() {
+    let v = obj(&[("a", Value::Int(1)), ("b", Value::Array(vec![text("x"), Value::Bytes(vec![9])]))]);
+    let bytes = enc(&v);
+    let Ok(Part::Object(fields)) = part(&bytes) else { panic!("not an object") };
+    assert_eq!(fields.left(), 2);
+    let got: Vec<(&str, Vec<u8>)> = fields.map(|f| f.map(|(k, v)| (k, v.to_vec())).unwrap()).collect();
+    assert_eq!(got, [("a", enc(&Value::Int(1))), ("b", enc(&Value::Array(vec![text("x"), Value::Bytes(vec![9])])))]);
+    assert_eq!(fields.find(b"b"), Ok(Some(&got[1].1[..])));
+    assert_eq!(fields.find(b"c"), Ok(None));
+    let Ok(Part::Array(items)) = part(&got[1].1) else { panic!("not an array") };
+    let items: Vec<&[u8]> = items.map(Result::unwrap).collect();
+    assert!(matches!(part(items[0]), Ok(Part::Text("x"))));
+    assert!(matches!(part(items[1]), Ok(Part::Bytes([9]))));
+    assert!(matches!(part(&[0x01]), Ok(Part::Null)));
+    assert!(matches!(part(&[0x02]), Ok(Part::Undefined)));
+    assert!(matches!(part(&[0x04]), Ok(Part::Bool(true))));
+    assert!(matches!(part(&enc(&Value::Int(-7))), Ok(Part::Int(-7))));
+    assert!(matches!(part(&[0x06]), Err(Refused::FloatNotYet)));
+    assert!(matches!(part(&[0x00]), Err(Refused::BadTag)));
+    // A walk over bytes cut short gives the refusal once, then ends.
+    let cut = &bytes[..bytes.len() - 2];
+    let Ok(Part::Object(fields)) = part(cut) else { panic!("not an object") };
+    let got: Vec<_> = fields.collect();
+    assert_eq!(got.len(), 2);
+    assert!(got[0].is_ok());
+    assert_eq!(got[1], Err(Refused::PastEnd));
+}
+
+#[test]
+fn equals_compares_deeply_with_keys_in_any_order() {
+    let ab = obj(&[("a", Value::Int(1)), ("b", obj(&[("x", Value::Null), ("y", text("t"))]))]);
+    let ba = obj(&[("b", obj(&[("y", text("t")), ("x", Value::Null)])), ("a", Value::Int(1))]);
+    assert!(equals(&enc(&ab), &enc(&ba)));
+    assert!(equals(&enc(&ba), &enc(&ab)));
+    let unequal = [
+        // Another value, inside, out of step.
+        obj(&[("b", obj(&[("y", text("u")), ("x", Value::Null)])), ("a", Value::Int(1))]),
+        // A field that holds undefined is a field.
+        obj(&[("a", Value::Int(1)), ("b", obj(&[("x", Value::Null), ("y", text("t")), ("z", Value::Undefined)]))]),
+        // Another key of the same length.
+        obj(&[("a", Value::Int(1)), ("c", obj(&[("x", Value::Null), ("y", text("t"))]))]),
+        obj(&[("a", Value::Int(2)), ("b", obj(&[("x", Value::Null), ("y", text("t"))]))]),
+    ];
+    for other in &unequal {
+        assert!(!equals(&enc(&ab), &enc(other)), "{other:?}");
+        assert!(!equals(&enc(other), &enc(&ab)), "{other:?}");
+    }
+    // An array keeps its order; a text and bytes of the same bytes differ.
+    let one_two = Value::Array(vec![Value::Int(1), Value::Int(2)]);
+    let two_one = Value::Array(vec![Value::Int(2), Value::Int(1)]);
+    assert!(!equals(&enc(&one_two), &enc(&two_one)));
+    assert!(equals(&enc(&one_two), &enc(&one_two)));
+    assert!(!equals(&enc(&text("ab")), &enc(&Value::Bytes(b"ab".to_vec()))));
+    assert!(!equals(&enc(&Value::Null), &enc(&Value::Undefined)));
+    // Bytes that do not parse equal only the same bytes.
+    assert!(equals(&[0x00], &[0x00]));
+    assert!(!equals(&[0x08, 0x01, 0x01, 0x61, 0x00], &[0x08, 0x01, 0x01, 0x62, 0x00]));
+}
+
+#[test]
+fn by_value_is_what_object_is_compares_by_value() {
+    let by = [Value::Null, Value::Undefined, Value::Bool(false), Value::Bool(true), Value::Int(3), text("t")];
+    for v in by {
+        assert!(by_value(&enc(&v)), "{v:?}");
+    }
+    let not = [obj(&[]), Value::Array(vec![]), Value::Bytes(vec![])];
+    for v in not {
+        assert!(!by_value(&enc(&v)), "{v:?}");
+    }
+    assert!(!by_value(&[]));
+    assert!(!by_value(&[0x06]));
+}
+
+/// A fixed xorshift, so every run draws the same values.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+
+    fn pick<'a, T>(&mut self, from: &'a [T]) -> &'a T {
+        &from[usize::try_from(self.below(u64::try_from(from.len()).unwrap())).unwrap()]
+    }
+
+    /// A value up to `deep` objects and arrays deep.
+    fn value(&mut self, deep: u32) -> Value {
+        let kinds = if deep == 0 { 7 } else { 10 };
+        match self.below(kinds) {
+            0 => Value::Null,
+            1 => Value::Undefined,
+            2 => Value::Bool(self.below(2) == 1),
+            3 => Value::Int(*self.pick(&[0, 1, -1, 63, -64, 64, 300, i32::MIN, i32::MAX])),
+            4 => text(self.pick(&["", "a", "fero", "caf\u{e9}", "\u{1f600}x"])),
+            5 => Value::Bytes(self.pick::<&[u8]>(&[&[], &[0], &[1, 2, 255]]).to_vec()),
+            6 => Value::Int(i32::try_from(self.next() >> 33).unwrap() - (1 << 30)),
+            7 | 8 => {
+                let mut fields: Vec<(String, Value)> = Vec::new();
+                for _ in 0..self.below(5) {
+                    let key = self.pick(&["a", "b", "c", "0", "1", "length", "", "k\u{e9}"]).to_string();
+                    if fields.iter().all(|(k, _)| *k != key) {
+                        let v = self.value(deep - 1);
+                        fields.push((key, v));
+                    }
+                }
+                Value::Object(fields)
+            }
+            _ => Value::Array((0..self.below(4)).map(|_| self.value(deep - 1)).collect()),
+        }
+    }
+}
+
+/// The value with each object's fields in another order.
+fn shuffled(v: &Value, rng: &mut Rng) -> Value {
+    match v {
+        Value::Object(fields) => {
+            let mut fields: Vec<(String, Value)> = fields.iter().map(|(k, v)| (k.clone(), shuffled(v, rng))).collect();
+            for i in (1..fields.len()).rev() {
+                let j = usize::try_from(rng.below(u64::try_from(i + 1).unwrap())).unwrap();
+                fields.swap(i, j);
+            }
+            Value::Object(fields)
+        }
+        Value::Array(items) => Value::Array(items.iter().map(|v| shuffled(v, rng)).collect()),
+        other => other.clone(),
+    }
+}
+
+#[test]
+fn random_values_round_trip_and_mutated_bytes_are_read_strictly() {
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let (mut accepted, mut refused) = (0u32, 0u32);
+    for _ in 0..20_000 {
+        let v = rng.value(4);
+        let bytes = enc(&v);
+        assert_eq!(Reader::new(&bytes).value_tree(), Ok(v.clone()));
+        // The same value with its keys in another order is equal, and is
+        // another form only when the order moved.
+        let other = enc(&shuffled(&v, &mut rng));
+        assert!(equals(&bytes, &other), "{v:?}");
+        // A byte changed, cut or added: refused by name, or read in its one
+        // legal form, taking exactly the bytes the writer gives for it.
+        let mut bad = bytes.clone();
+        let at = usize::try_from(rng.below(u64::try_from(bad.len()).unwrap())).unwrap();
+        match rng.below(3) {
+            0 => bad[at] = u8::try_from(rng.below(256)).unwrap(),
+            1 => bad.truncate(at),
+            _ => bad.insert(at, *rng.pick(&[0x00, 0x01, 0x05, 0x07, 0x08, 0x09, 0x0a, 0x80, 0xff])),
+        }
+        let mut r = Reader::new(&bad);
+        match r.value_tree() {
+            Ok(tree) => {
+                let took = bad.len() - r.rest().len();
+                assert_eq!(enc(&tree), bad[..took], "took {:02x?} as {tree:?}", &bad[..took]);
+                assert_eq!(Reader::new(&bad).skip_value(), Ok(&bad[..took]));
+                assert_eq!(equals(&bad[..took], &bytes), tree == v || equals(&enc(&tree), &bytes));
+                accepted += 1;
+            }
+            Err(_) => {
+                assert_eq!(r.rest(), &bad[..], "a refused read moved the reader");
+                refused += 1;
+            }
+        }
+    }
+    // Both ways were taken often enough for the check to mean something.
+    assert!(accepted > 2_000 && refused > 2_000, "{accepted} accepted, {refused} refused");
+}
