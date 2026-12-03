@@ -2,12 +2,14 @@
 //!
 //! - no `std`: the crate is `#![no_std]` and no line names `std`;
 //! - no hashed containers (their order can change between runs);
-//! - no floats;
+//! - no floats: no `f32` or `f64`, and no float literal, with a type word or
+//!   not (`1.5`, `2e3`, `1.0f64`);
 //! - no `unsafe`;
-//! - no machine-sized integers, in any file. The kernel has no bridge of its
-//!   own: a slice position comes from `wire`'s `num.rs`, the one bridge, so
-//!   `usize` and `isize` never sit in the kernel's state. (A second bridge
-//!   would be a change to the kernel's design, named here when made.)
+//! - no machine-sized integers, in any file, as a type or as a literal's type
+//!   word (`0usize`). The kernel has no bridge of its own: a slice position
+//!   comes from `wire`'s `num.rs`, the one bridge, so `usize` and `isize`
+//!   are never named in the kernel. (A second bridge would be a change to
+//!   the kernel's design, named here when made.)
 //! - it depends on `wire` and `rule` and nothing else, with no build script
 //!   and the workspace's lints; its features are `switch` (which turns on
 //!   `rule`'s switch) and `tally`, and none is on by default. The manifest
@@ -432,6 +434,61 @@ fn cfg_breaks(joined: &Joined) -> Vec<(usize, &str)> {
     out
 }
 
+/// The number literals of a line of bare code that break a rule, each as
+/// written: a float, with a type word or not (`1.5`, `2e3`, `1.0f64`), and a
+/// machine-sized type word (`0usize`). A type word right after a digit is
+/// part of no name, so `has_word` does not see it there. A literal starts at
+/// a digit that ends no name and follows no point, so `pair.0` is a field.
+fn literals(bare: &str) -> Vec<String> {
+    let cs: Vec<char> = bare.chars().collect();
+    let at = |i: usize| cs.get(i).copied().unwrap_or(' ');
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < cs.len() {
+        if !cs[i].is_ascii_digit() || (i > 0 && (is_ident(cs[i - 1]) || cs[i - 1] == '.')) {
+            i += 1;
+            continue;
+        }
+        let from = i;
+        let radix = if cs[i] == '0' && matches!(at(i + 1), 'x' | 'o' | 'b') { at(i + 1) } else { 'd' };
+        if radix != 'd' {
+            i += 2;
+        }
+        let digit = |c: char| match radix {
+            'x' => c.is_ascii_hexdigit() || c == '_',
+            'o' => ('0'..='7').contains(&c) || c == '_',
+            'b' => matches!(c, '0' | '1' | '_'),
+            _ => c.is_ascii_digit() || c == '_',
+        };
+        let digits = |i: usize| i + cs[i.min(cs.len())..].iter().take_while(|&&c| digit(c)).count();
+        i = digits(i);
+        let mut float = false;
+        if radix == 'd' {
+            // A point makes a float when a digit follows it, or when no
+            // second point (a range) and no name (a method) does.
+            let next = at(i + 1);
+            if at(i) == '.' && (next.is_ascii_digit() || !(next == '.' || next == '_' || next.is_ascii_alphabetic())) {
+                float = true;
+                i = digits(i + 1);
+            }
+            let sign = usize::from(matches!(at(i + 1), '+' | '-'));
+            if matches!(at(i), 'e' | 'E') && (at(i + 1 + sign).is_ascii_digit() || at(i + 1 + sign) == '_') {
+                float = true;
+                i = digits(i + 1 + sign);
+            }
+        }
+        let end = i + cs[i.min(cs.len())..].iter().take_while(|&&c| is_ident(c)).count();
+        let suffix: String = cs[i.min(cs.len())..end].iter().collect();
+        if matches!(suffix.as_str(), "usize" | "isize" | "f32" | "f64") {
+            out.push(suffix);
+        } else if float {
+            out.push(cs[from..end].iter().collect());
+        }
+        i = end;
+    }
+    out
+}
+
 /// The lines of one file that break a rule, as `file:line: word`, in line
 /// order. A file whose string or block comment never closes is reported as
 /// such: the scan cannot read it.
@@ -441,17 +498,19 @@ fn broken_in(name: &str, text: &str) -> Vec<String> {
         Err(n) => return vec![format!("{name}:{n}: a string or a comment that never closes")],
     };
     let lines = shipped(&lines);
-    let mut broken = Vec::new();
-    for &(n, code, _) in &lines {
+    let mut broken: Vec<(usize, String)> = Vec::new();
+    for &(n, code, bare) in &lines {
         for word in BANNED.iter().chain(OUTSIDE.iter()).chain(TARGET.iter()) {
             if has_word(code, word) {
-                broken.push((n, *word));
+                broken.push((n, word.to_string()));
             }
         }
+        broken.extend(literals(bare).into_iter().map(|literal| (n, literal)));
     }
     let joined = Joined::new(&lines);
-    broken.extend(attributes(&joined).into_iter().filter(|(_, text)| has_word(text, "path")).map(|(n, _)| (n, "path")));
-    broken.extend(cfg_breaks(&joined));
+    let paths = attributes(&joined).into_iter().filter(|(_, text)| has_word(text, "path"));
+    broken.extend(paths.map(|(n, _)| (n, "path".to_string())));
+    broken.extend(cfg_breaks(&joined).into_iter().map(|(n, word)| (n, word.to_string())));
     broken.sort_unstable();
     broken.dedup();
     broken.into_iter().map(|(n, word)| format!("{name}:{n}: `{word}`")).collect()
@@ -633,6 +692,15 @@ fn the_kernel_scan_can_fail() {
         "macro_rules! pick { ($k:ident) => { #[cfg($k)] fn f() {} } }",
         "cfg_select! { unix => { fn f() {} } _ => { fn f() {} } }",
         "use core::cfg as pick;",
+        // A type word right after a digit, and a float with no type word.
+        "let n = 0usize;",
+        "let m = 0xffusize;",
+        "let back = -1isize;",
+        "let w = 1.0f64;",
+        "let s = 1_000f32;",
+        "let r = 1.5;",
+        "let e = 2e3;",
+        "let h = scale(1.);",
     ];
     for line in bad {
         assert!(!broken_in("judge.rs", line).is_empty(), "not seen: {line}");
@@ -714,6 +782,12 @@ fn the_kernel_scan_can_fail() {
         "#[cfg(all(feature = \"tally\", not(test)))]",
         "#[cfg_attr(feature = \"tally\", derive(Debug))]",
         "panic!(\"the tail holds no record at {at}\");",
+        "let second = pair.0.1;",
+        "for at in 0..5 {}",
+        "let top = 1u64.max(2);",
+        "let hex = 0x1f32 + 0xcbf2_9ce4_8422_2325;",
+        "let bits = 0b1010_u8;",
+        "let id = \"fold-all.3\";",
         "#[must_use = \"the field path is lost\"]",
         "let url = \"one://two\"; // the std of a comment",
         "fn first<'a>(rows: &'a [u8]) -> &'a u8 { &rows[0] }",

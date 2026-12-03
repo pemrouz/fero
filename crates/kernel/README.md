@@ -23,7 +23,7 @@ as "DESIGN 2.7".
   for it, nor any other target.
 - No `unsafe`.
 - No `HashMap` or `HashSet`.
-- No floats.
+- No floats, not even a float literal such as `1.5`.
 - No `usize` or `isize` in any file. A slice position comes from `wire`'s
   number bridge, so no machine-sized number sits in the kernel's state.
 - No file names the simulator, Raft, a clock, a random source, a

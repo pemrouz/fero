@@ -2,10 +2,12 @@
 //!
 //! - no `std`: the crate is `#![no_std]` and no line names `std`;
 //! - no hashed containers (their order can change between runs);
-//! - no floats;
+//! - no floats: no `f32` or `f64`, and no float literal, with a type word or
+//!   not (`1.5`, `2e3`, `1.0f64`), the bridge included;
 //! - no `unsafe`;
 //! - no machine-sized integers: the only file that may name `usize` or
-//!   `isize` is `src/num.rs`, the bridge to slice positions;
+//!   `isize`, as a type or as a literal's type word (`0usize`), is
+//!   `src/num.rs`, the bridge to slice positions;
 //! - no build-time setting and no file read while building: no `env!`,
 //!   `option_env!`, `include!`, `include_bytes!` or `include_str!`. The
 //!   kernel's fold calls this crate's edits and takes a partition's slot from
@@ -395,6 +397,61 @@ fn cfg_breaks(joined: &Joined) -> Vec<(usize, &str)> {
     out
 }
 
+/// The number literals of a line of bare code that break a rule, each as
+/// written: a float, with a type word or not (`1.5`, `2e3`, `1.0f64`), and a
+/// machine-sized type word (`0usize`). A type word right after a digit is
+/// part of no name, so `has_word` does not see it there. A literal starts at
+/// a digit that ends no name and follows no point, so `pair.0` is a field.
+fn literals(bare: &str) -> Vec<String> {
+    let cs: Vec<char> = bare.chars().collect();
+    let at = |i: usize| cs.get(i).copied().unwrap_or(' ');
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < cs.len() {
+        if !cs[i].is_ascii_digit() || (i > 0 && (is_ident(cs[i - 1]) || cs[i - 1] == '.')) {
+            i += 1;
+            continue;
+        }
+        let from = i;
+        let radix = if cs[i] == '0' && matches!(at(i + 1), 'x' | 'o' | 'b') { at(i + 1) } else { 'd' };
+        if radix != 'd' {
+            i += 2;
+        }
+        let digit = |c: char| match radix {
+            'x' => c.is_ascii_hexdigit() || c == '_',
+            'o' => ('0'..='7').contains(&c) || c == '_',
+            'b' => matches!(c, '0' | '1' | '_'),
+            _ => c.is_ascii_digit() || c == '_',
+        };
+        let digits = |i: usize| i + cs[i.min(cs.len())..].iter().take_while(|&&c| digit(c)).count();
+        i = digits(i);
+        let mut float = false;
+        if radix == 'd' {
+            // A point makes a float when a digit follows it, or when no
+            // second point (a range) and no name (a method) does.
+            let next = at(i + 1);
+            if at(i) == '.' && (next.is_ascii_digit() || !(next == '.' || next == '_' || next.is_ascii_alphabetic())) {
+                float = true;
+                i = digits(i + 1);
+            }
+            let sign = usize::from(matches!(at(i + 1), '+' | '-'));
+            if matches!(at(i), 'e' | 'E') && (at(i + 1 + sign).is_ascii_digit() || at(i + 1 + sign) == '_') {
+                float = true;
+                i = digits(i + 1 + sign);
+            }
+        }
+        let end = i + cs[i.min(cs.len())..].iter().take_while(|&&c| is_ident(c)).count();
+        let suffix: String = cs[i.min(cs.len())..end].iter().collect();
+        if matches!(suffix.as_str(), "usize" | "isize" | "f32" | "f64") {
+            out.push(suffix);
+        } else if float {
+            out.push(cs[from..end].iter().collect());
+        }
+        i = end;
+    }
+    out
+}
+
 /// The lines of one file that break a rule, as `file:line: word`, in line
 /// order. A file whose string or block comment never closes is reported as
 /// such: the scan cannot read it.
@@ -410,13 +467,17 @@ fn broken_in(name: &str, text: &str) -> Vec<String> {
     if name != "num.rs" {
         banned.extend(["usize", "isize"]);
     }
-    let mut broken = Vec::new();
-    for &(n, code, _) in &lines {
-        broken.extend(banned.iter().filter(|w| has_word(code, w)).map(|w| (n, *w)));
+    let mut broken: Vec<(usize, String)> = Vec::new();
+    for &(n, code, bare) in &lines {
+        broken.extend(banned.iter().filter(|w| has_word(code, w)).map(|w| (n, w.to_string())));
+        let literals =
+            literals(bare).into_iter().filter(|l| name != "num.rs" || !matches!(l.as_str(), "usize" | "isize"));
+        broken.extend(literals.map(|literal| (n, literal)));
     }
     let joined = Joined::new(&lines);
-    broken.extend(attributes(&joined).into_iter().filter(|(_, text)| has_word(text, "path")).map(|(n, _)| (n, "path")));
-    broken.extend(cfg_breaks(&joined));
+    let paths = attributes(&joined).into_iter().filter(|(_, text)| has_word(text, "path"));
+    broken.extend(paths.map(|(n, _)| (n, "path".to_string())));
+    broken.extend(cfg_breaks(&joined).into_iter().map(|(n, word)| (n, word.to_string())));
     broken.sort_unstable();
     broken.dedup();
     broken.into_iter().map(|(n, word)| format!("{name}:{n}: `{word}`")).collect()
@@ -572,6 +633,15 @@ fn the_wire_scan_can_fail() {
         "macro_rules! pick { ($k:ident) => { #[cfg($k)] fn f() {} } }",
         "cfg_select! { unix => { fn f() {} } _ => { fn f() {} } }",
         "use core::cfg as pick;",
+        // A type word right after a digit, and a float with no type word.
+        "let n = 0usize;",
+        "let m = 0xffusize;",
+        "let back = -1isize;",
+        "let w = 1.0f64;",
+        "let s = 1_000f32;",
+        "let r = 1.5;",
+        "let e = 2e3;",
+        "let h = scale(1.);",
     ];
     for line in bad {
         assert!(!broken_in("value.rs", line).is_empty(), "not seen: {line}");
@@ -596,6 +666,8 @@ fn the_wire_scan_can_fail() {
     // What the scan cannot place is scanned: a brace that never closes.
     assert!(!broken_in("value.rs", "#[cfg(test)]\nmod tests {\n    use std::vec::Vec;").is_empty());
     assert!(broken_in("num.rs", "pub fn ix(i: u32) -> usize { usize::try_from(i).unwrap() }").is_empty());
+    assert!(broken_in("num.rs", "pub const NONE: usize = 0usize;").is_empty());
+    assert_eq!(broken_in("num.rs", "pub fn half(n: u32) -> u32 { n * 1.5 }"), ["num.rs:1: `1.5`"]);
     assert_eq!(broken_in("value/num.rs", "pub fn ix(i: u32) -> usize { 0 }").len(), 1, "only src/num.rs is the bridge");
     assert!(broken_in("lib.rs", "#![no_std]\nfn find_usize_free(stdin_like: u32) {}").is_empty());
     assert!(broken_in("value.rs", "pub fn included(&self) -> bool { self.envelope.include_all }").is_empty());
@@ -643,6 +715,12 @@ fn the_wire_scan_can_fail() {
         "#[cfg(all(feature = \"slow\", not(test)))]",
         "#[cfg_attr(feature = \"slow\", derive(Debug))]",
         "panic!(\"a varint of {n} bytes\");",
+        "let second = pair.0.1;",
+        "for at in 0..5 {}",
+        "let top = 1u64.max(2);",
+        "let hex = 0x1f32 + 0xcbf2_9ce4_8422_2325;",
+        "let bits = 0b1010_u8;",
+        "let id = \"fold-all.3\";",
         "let url = \"one://two\"; // the std of a comment",
         "fn first<'a>(rows: &'a [u8]) -> &'a u8 { &rows[0] }",
         "let q = ['\"', '\\'', '/'];",

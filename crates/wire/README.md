@@ -20,7 +20,7 @@ golden bytes made by hand from the page.
   any other target.
 - No `unsafe`.
 - No `HashMap` or `HashSet`.
-- No floats.
+- No floats, not even a float literal such as `1.5`.
 - No `usize` or `isize` outside `src/num.rs`, the one bridge to slice
   positions. The WASM build is 32-bit and the native build is 64-bit, and
   both must write the same bytes.
