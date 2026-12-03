@@ -10,9 +10,10 @@
 //! and calls this crate for bytes. So the rule markers live in the kernel,
 //! and this crate needs no dependency at all.
 //!
-//! It is empty today. The forms come in the order of the kernel's design,
-//! stage A: numbers, text, the checksum, the version and the slot first; then
-//! values and the edits; then changes, records, batches and the ask's parts.
+//! It is empty today. The forms come in the order of the kernel's design
+//! (`crates/kernel/DESIGN.md`, section 6, stage A): numbers, text, the
+//! checksum, the version and the slot first; then values and the edits; then
+//! changes, records, batches and the ask's parts.
 //!
 //! Rules this crate keeps: no `std`, no `unsafe`, no dependency, no hashed
 //! containers, no floats, no build-time setting or file read while building,

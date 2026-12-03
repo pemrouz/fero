@@ -1,0 +1,741 @@
+# The kernel's design: the judge, the row store and the apply
+
+This page is the design of slice 1a's kernel, written before its code. It is a design, not code. It was revised after two reviews, one on the spec and the model (findings S1 to S21) and one on speed and simplicity (findings F1 to F19); section 8 lists each finding and what it changed. Code and commits can cite this page by section, as "DESIGN 2.7".
+
+## Where the build is (2026-12-03)
+
+Stages 0.1 to 0.4 and step A1 have landed; stage 0.5, steps A2 to A5 and stages B, M and D have not. One line a landed stage, with its commits:
+
+- **0.1** "fix(sim): the leader-path model refuses retry behind a live call", "docs(models): the leader-path model answers retry, and which hashes moved" and "docs(models): the leader-path page says retry where the model answers it".
+- **0.2** "docs(spec): writer-judging.11's evidence names the model's new answers", "fix(sim): a dropped proposal refuses its plain writes moved, naming the target", "docs(models): a dropped proposal's answers, and that no hash moved", and "spec: route-smart.1 says how a client reads a moved with no row", so a client follows the `moved` of 2.7. The record's one run again after 0.1 and 0.2 is still owed (models/leader-path, "After the owner's answer").
+- **0.3** "refactor(sim): the leader-path plants name the ledger ids they break", "docs(models): the leader-path page names plants by ledger id, with the old names mapped" and "fix(sim): plants s01, s02, s09, s13 and s17 name the ledger ids they break" (five rows 4.6 did not list).
+- **0.4** "spec(shapes): the kernel's first bytes, drawn on the page before any code", "spec(shapes): finish the first bytes' edit: question 4's journal half", "docs(status): the kernel's first bytes and its other calls, as builder's lines" and "spec(notes): item 36 says what SHAPES section 12 now holds". Question 9 is closed for a record only (the ask's fields keep the old form), question 4 for the batch only (the journal's half is 1b's), and the key's split is SHAPES question 34.
+- **A1** "feat(kernel, wire): two empty crates and the walls they keep", the two crates' pages, "fix(kernel, wire): a test-only item no longer hides the lines below it" and "fix(kernel, wire): the walls ban build-time settings and included files", so the walls hold more than 1.2 lists. A1's loop time is not recorded yet.
+
+## Before you read
+
+What it designs: the kernel's judge, row store and apply, in Rust. No I/O, deterministic, no `unsafe`, `no_std`, with `rule!` markers. The kernel runs in the leader-path world through `trait Path`, in place of `ModelPath`, so the same seeds, configurations, scripts, monitors, minima and plants run against it. The plain model stays the oracle. The stream behind a call (`kag-c0`, `stream-numbers.12` to `.16`) is built last; its code merges only once models/call-stream meets DEV-03's 85 % (V5-44 item 3). Not in scope: threads, the journal, sockets, the addon (1b); the client, the live link, the deriver, the recorder and `data`'s fold (later in 1a). The deriver's design owns the mark checks; this design reserves their place (stage M).
+
+**Marks.** *(counted)* counted from files. *(checked: file)* read there. *(measured)* a run gave it; the run is named. *(measured once outside the repo, provisional)* a throwaway loop or a scratch crate gave it; what it measured is named, and it is not a pin. *(reasoned)* argued, not run. *(a guess)* a guess. A size is always a guess and says so. No number is new unless a mark says where it came from. A line number in a mark is as the file stood when this design was written, before stage 0; later commits move them.
+
+**Pages it cites.** **BUILD** is the build plan, `docs/v5-space/BUILD.md` on the `design` branch. **SHAPES** is [spec/SHAPES.md](../../spec/SHAPES.md), the bytes; **ROWSTORE** is [spec/ROWSTORE.md](../../spec/ROWSTORE.md), the row store on paper; **NOTES** is [spec/NOTES.md](../../spec/NOTES.md); **the ledger** is [spec/ledger.json](../../spec/ledger.json); V5-n are decisions ([docs/DECISIONS.md](../../docs/DECISIONS.md) from V5-25). **The page**, with no other page named, is the leader-path model's page, [models/leader-path/README.md](../../models/leader-path/README.md): its events E1 to E15, its plants, its minima, its scripts and its record. **Best** is the fastest form of the performance pass, [probes/p4-perf/best](../../probes/p4-perf/best/README.md). A file named with no folder is in `crates/sim/src` (`lead.rs`, `lead_path.rs`, `lead_plain.rs`, `lead_client.rs`, `lead_monitor.rs`), or is sim-run's `main.rs` or the `rule` crate's `lib.rs`, as the line says.
+
+**Words.**
+- **Path**: the trait in `crates/sim/src/lead.rs` the world calls on each copy, one value per server and group *(checked: lead.rs:596)*.
+- **ModelPath**: the model's path, `lead_path.rs`. **The plain model**: `lead_plain.rs`, the oracle the monitors compare with.
+- **KernelPath**: the new adapter in `sim` that implements `Path` by driving the kernel.
+- **Group**: the kernel's state for one group on one copy (ROWSTORE's "region").
+- **Chunks**: the resource's list of chunks of places, shared by its groups (ROWSTORE part 4).
+- **The door**: the one way into a `Group` that changes it, `Group::step`.
+- **The tail**: the records past the applied index that this copy holds facts for: those it judged in its current term, and those its gain folded.
+- **Marker**: `rule!("id", { ... })` or `rule!("id", expr, off = expr)`. The **off form** is what runs when a test switches that one id off *(checked: crates/rule/src/lib.rs)*.
+- **Writes-only**: a world setting with no calls and no server code, for the stage before calls exist.
+- **`kag-c0`**: the form of the stream behind a call the owner chose (V5-44). **`ka-c0`**: the page's control, a form whose writer does not wait behind a call, so a writer's order can break; it shows the `order` monitor can see a break.
+
+---
+
+## 0. The picks, one line each
+
+| # | Question | Pick | Why |
+|---|---|---|---|
+| 1 | New crates | `wire` (no deps) and `kernel` (`wire`, `rule`); `sim → kernel → wire` | The world still drives `raft::RawNode` in 1a *(checked: lead.rs `drain`)*; the kernel takes Raft's facts as numbers and bytes |
+| 2 | Where markers live | in `kernel` only | `wire` has no deps, and `rule!` needs the `rule` crate |
+| 3 | The kernel's API | the door, `step(&mut Chunks, Input, &mut Effects)`, plus `&self` views | One place to arm switches; a fixed surface for 1b's `Node`; `Input::Asks` takes a slice, so hash-first warming lives inside |
+| 4 | Bytes | SHAPES from the first write, after stage 0 edits SHAPES | BUILD 3.2: final shapes from the first write; the spec steers (spec/README: the pages the build is steered by) |
+| 5 | The plain model's bytes | its own SHAPES encoder and decoder in `sim`, a test oracle, never shipped | Keeps `append` an exact byte compare *(checked: lead_monitor.rs)* |
+| 6 | Where the row key ends | a count of row-key steps, the steps, a count of field-path steps, the steps; written into SHAPES 5.1 at stage 0 | The world mixes depths in one resource *(checked: lead_client.rs `fixed_keys`)*, a departure from `record-key.1` and `call-path.1` ("the resource's depth"). Named, logged, and an open point before SHAPES is fixed for the build (7.2) |
+| 7 | Record fields 5 to 7 | stream `u64`, number `varint`, floor `varint` | Every copy prunes kept answers at the floor (`stream-numbers.9`) |
+| 8 | Batch field 4, the index | left out | The bytes are made before Raft gives the index *(reasoned)* |
+| 9 | A record with no change | kind 1, the key, an outcome `u8` (1 a resend refused, then its code; 2 a remove of nothing; 3 a call taken) | As the model writes *(checked: lead_path.rs header)* |
+| 10 | A place | 128 bytes as `[u64; 16]`: five words of facts, 88 bytes of key and value, packed lean (2.3) | ROWSTORE part 2 needs atomic words in 1b with no lock and no `unsafe`; holding bytes in 1a would hide that cost from 1a's pins. The cost is a named line with its own pin (PK8) |
+| 11 | The key index | split: 64 small open-addressing tables picked by the hash's top bits, `u64` entries, an overlay tag bit, backward-shift delete | ROWSTORE part 2 and NOTES 44: no table grows in one long step *(checked)*. 64 is a dial |
+| 12 | Row numbers | from `Chunks`, owned outside the `Group` and passed into `step` | ROWSTORE part 4: a row number is an index in the resource's chunk list *(checked)*. In 1a each KernelPath owns one; in 1b both groups share one, with no shared state between steps |
+| 13 | The tail | one FIFO of tail rows (2.6): it holds each record's apply facts and its reply; a small side list holds answers with no record of their own | One structure replaces the dirty list, the parts pool and the waits. A reset costs the tail, not every place |
+| 14 | When the log-end facts reset | at a loss and at a drop, over the tail rows only | ROWSTORE part 6 asks only that the judged tail's places go back *(checked)*. The world calls `lost` before `gained` *(checked: lead.rs ~2266 to 2306)* |
+| 15 | Batch numbers | a local batch number stamped at seal; `appended` writes one row | ModelPath walks every wait and kept answer at each append *(checked: lead_path.rs `appended`)* |
+| 16 | The stream table | a slab with its own index; kept answers in a `VecDeque` per stream, from a pool | Simpler than an inline ring; keeps capacity |
+| 17 | The CRC | one slice-by-8 pass over the sealed batch, at seal | The head comes first and is known only at seal, so a running CRC needs a combine step *(reasoned)* |
+| 18 | The slot | FNV-1a 64 over the partition step's payload, masked by a power-of-two slot count | Equals the world's `slot_of` with 2 slots *(checked: lead.rs:681)*; no division a record |
+| 19 | The edit laws | byte functions in `wire::edit`, called from `kernel::fold`, which holds the markers | Pure code in `wire`; rule sites in the kernel |
+| 20 | A field write below a non-object | copy `data` 5 where SHAPES has bytes (a text or bytes root spread into keys `0`, `1`, ...); below an array, a clean `{}`, a named split from `data` 5 (7.2) | Refusing by name needs the log-end value, which slice 1's judge does not keep (ROWSTORE part 1), and would turn on part of `shape-rule.2` (slice 4) early |
+| 21 | The judge's order | ModelPath's, with `client-sessions.7` (2.5) | *(checked: lead_path.rs `judge`, `rules`, `refuse`)* |
+| 22 | A dropped proposal's answers | one table by class (2.7): plain writes refused `moved` naming the target (or `no-leader` when Raft names none); calls `unknown` | `writer-judging.11`; `moved` already carries a server (SHAPES 7.5 ANSWER field 7) and the client sends to it (`route-smart.1`) *(checked: lead_client.rs:528)* |
+| 23 | Plants | by rule id, one switch per id, table `KERNEL_PLANTS`, one process per id | The switch holds one id at a time; the hit flag is one per process *(checked: rule lib.rs)* |
+| 24 | M1p's id | `judged-writes.4`, joined with G2 | The ledger's evidence names it there *(checked: ledger; lead.rs PLANTS row)* |
+| 25 | Not plantable on the kernel | M4, M2c, M2t, s14, s09 | 4.4 says why for each |
+| 26 | The twin and the input log | dropped | The world already compares every judgement, batch and apply in lockstep with the plain model *(checked: lead.rs ~2521, ~2849, ~3565 to 3600)* |
+| 27 | Event tables | in `sim` (`kernel_events.rs`), run by `cargo test` and by `sim-run kernel-events --off <id>` | They prove a marker bites before the world can run, with no switch inside `cargo test` |
+| 28 | The `ka-c0` control | the kernel with `stream-numbers.16` off for the whole run; it takes no kernel plants | No product flag for a test control |
+| 29 | Stage 0 | the model meets the spec, and SHAPES is edited, before any kernel byte | The branch's rule: a change to behaviour changes the spec first |
+
+---
+
+## 1. Crate shape
+
+### 1.1 What is added and changed
+
+| Crate | In 1a | std | Depends on | Holds | Unsafe |
+|---|---|---|---|---|---|
+| `wire` | new | `no_std` + `alloc` | nothing | byte forms only: SHAPES 1, 2, 3.2, 4, 5.1 to 5.3, the CRC, `AskParts`; the edit laws on value bytes | none |
+| `kernel` | new | `no_std` + `alloc` | `wire`, `rule` | `Chunks` and the group machine: row store, judge, batcher, tail, apply, leadership events, take, reads; calls and the stream last | none |
+| `rule` | as is | `no_std` (std only under `switch-env`) | nothing | the marker | none |
+| `raft` | as is | `no_std` | nothing | etcd's Raft, ported | none |
+| `sim` | changed | `no_std` | `raft`, `kernel`, `wire`, `rule` | adds `lead_kernel.rs` (KernelPath), `lead_plain_shapes.rs` (the plain model's SHAPES codec, a test oracle) and `kernel_events.rs` (the event tables) | none |
+| `sim-run` | changed | std | `sim`, `rule` (`switch-env`) | `--path model\|kernel`, `--writes-only`, `kernel-events`, `lead-plants --only <id>` | none |
+| `wasm` | builds the kernel inside `sim` | | | no change of its own | as today |
+
+BUILD 2.1 gives the kernel the deps `wire` and `raft` *(checked: BUILD 2.1)*. In 1a the world drives Raft, so the kernel gains the `raft` edge in 1b *(reasoned)*. `flow`, `io` and `node` are not in 1a.
+
+### 1.2 The walls, as tests
+
+Edges: `sim → kernel → wire`, `kernel → rule`, `sim → raft`. The kernel never names a `sim` type, so there is no cycle *(reasoned)*.
+
+| Test | Checks |
+|---|---|
+| `crates/wire/tests/rules.rs` | no `std`, no hashed std containers, no floats, no `unsafe`, no `usize`/`isize` outside `src/num.rs`, no dependency |
+| `crates/kernel/tests/rules.rs` | the same; deps exactly `wire` and `rule`; no file names `sim`, `raft`, a clock or a random source (holds `fold-all.3` and part of `writer-judging.4`) |
+| `crates/sim/tests/rules.rs` | deps `raft`, `kernel`, `wire`, `rule`; `lead_plain.rs` and `lead_plain_shapes.rs` name none of `kernel`, `wire`, `lead_path`, `lead_kernel`; `lead_path.rs` and `lead_kernel.rs` name neither `lead_plain` nor `lead_plain_shapes`. Today it keeps the plain model and the path apart *(checked: sim's rules.rs `shared_code`)* |
+
+Both new crates take `[lints] workspace = true` *(checked: Cargo.toml)*. The WASM build is 32-bit and the native one 64-bit, so no machine-sized number sits in state; the scans hold it *(reasoned)*.
+
+### 1.3 Features, and the switch that must not leak
+
+- `kernel/switch = ["rule/switch"]`: test builds only. `kernel::SWITCHED` is `true` only with it.
+- `kernel/tally`: the counters the minima read, and `Effects.judged` for the `judge` monitor. Off, both compile to nothing *(reasoned)*.
+- `sim` turns on `switch` and `tally`. `sim-run` turns on `rule/switch-env`.
+
+Cargo unifies features over one build, so a workspace-wide `cargo build` or `cargo test` switches the kernel's markers on too *(measured once outside the repo, provisional: Cargo's feature unification, seen in a scratch two-crate workspace; checked: rule lib.rs)*. So a test inside `kernel` cannot assert `!SWITCHED`: a workspace-wide run would fail it *(reasoned)*. The guards:
+- the bench lives outside the workspace and asserts `!kernel::SWITCHED` and no `tally` (CP6);
+- a gate, `node tools/kernel-switch.mjs`, runs `cargo tree -p kernel -e normal,features -f '{p} [{f}]'`, which prints each package with the features on for it, and fails if any package in the kernel's own graph has `switch` or `switch-env` on, or any `feature "switch"` edge shows *(reasoned: `-p kernel` unifies only the kernel's own graph)*. It reads each package's own features, not only the edges: the root's features are not drawn as edges, so `default = ["switch"]` in the kernel's manifest, or a default feature under another name that turns on `rule/switch`, shows no `rule feature "switch"` line *(measured once outside the repo, provisional: both planted in a scratch copy of the workspace after A1; the tool caught both, while the count of `feature "switch"` edges was 0 in each and `rule` showed `[switch]`)*. It runs again with `--features switch` and must see the switch there, so it can fail;
+- the WASM crate is built alone (`cargo build -p wasm --target wasm32-unknown-unknown --release`), since `switch-env` makes `rule` use std *(checked: rule lib.rs)*.
+
+---
+
+## 2. Modules and types
+
+### 2.1 `wire`
+
+| File | SHAPES | Holds |
+|---|---|---|
+| `num.rs` | 1 | the one `usize` bridge; varint (shortest form only), zigzag, fixed little-endian ints; `#[inline]` on hot helpers, since no LTO is set *(checked: Cargo.toml)* |
+| `text.rs` | 1 | length, then UTF-8 |
+| `version.rs` | 3.1, 3.2 | `Version { epoch, seq }` and its 63-bit pack; the 16/47 split as one constant (question 7, the owner's) |
+| `slot.rs` | 2 | `slot_of(payload, mask) -> u16`: FNV-1a 64, `& mask` |
+| `crc.rs` | 5.3 | CRC-32/IEEE, slice-by-8, tables at compile time |
+| `value.rs` | 4 | write, walk, skip, find a field, equals. Tags 1 to 5, 7, 8 on the path to green; 6, 9, 10 refused by name until their own commit (B11) |
+| `edit.rs` | 4 | `set_at` and `remove_at` on value bytes, each giving `Changed` or `Same` (3.6) |
+| `change.rs` | 5.1 | the key in its two lists (3.3), `at`, the value |
+| `record.rs` | 5.2 | a writer into an open batch buffer; a strict reader in place; mark fields (bit 6) read strictly; an unknown tail skipped (11.11) |
+| `batch.rs` | 5.3 | head reserved, records appended in place, length and count filled at seal, then one CRC pass; a strict reader that refuses by name and never panics |
+| `ask.rs` | 7.5 | `AskParts<'a>` only: the fields the judge reads, the copy number (field 8) among them, and the change's bytes as a slice. The frame reader is 1b's. In `wire` so 1b's link thread and the kernel share it (`links.8`) |
+| `hand.rs` | 10.2 | stage D |
+
+### 2.2 `kernel`
+
+| File | Holds | Rule ids at its sites | Built in |
+|---|---|---|---|
+| `input.rs`, `effect.rs`, `view.rs` | the door and the read views (2.4) | | B1 |
+| `group.rs` | `Group`: owns the rest; `step` matches `Input` and calls one function | | B1 |
+| `chunks.rs` | `Chunks`: the resource's list of chunks; `take()` gives a chunk number; row number = chunk × size + index; size a power of two; grows by a chunk, never copies *(checked: ROWSTORE part 4)* | | B2 |
+| `place.rs` | one place, `[u64; 16]` (2.3) | `row-store.1` | B2 |
+| `index.rs` | key to row number: 64 tables picked by the hash's top 6 bits; each open addressing, linear probing, entries `hash << 32 \| (id + 1)`, 0 empty, a tag bit for overlay ids, backward-shift delete, grows alone, never iterated | | B2 |
+| `big.rs` | a longer row's bytes kept apart, buffers reused through a free list | `row-store.1` | B2 |
+| `fold.rs` | calls `wire::edit`; the version moves even when the value does not | `fold-all.1`, `row-version.1` | B4 |
+| `apply.rs` | apply from tail rows or from bytes; followers hash a batch's keys first, then apply in order | `row-store.2`, `.9`, `stream-numbers.5` (the applied mark) | B4, B6 |
+| `overlay.rs` | keys judged with no place yet: key bytes in a ring arena whose head moves at apply; per entry `ve`, here-at-log-end, the key's 32-bit hash, a count of pending records | `fold-all.2` | B5 |
+| `end.rs` | the log-end facts of a key: place, overlay, or (0, 0) not there | `writer-judging.1`, `judged-writes.4` (presence for a remove), `fold-all.2` | B5 |
+| `streams.rs` | `(slot, stream)` to a slab id through its own index; per stream the mark applied and at the log end, and the kept answers (number, code, version, current, batch number) in a pooled `VecDeque` | `stream-numbers.4`, `.6`, `.7`, `.8`, `.9` | B5 |
+| `seq.rs`, `time.rs` | slot sequences and writer time, applied and at the log end; the next record offset | `slot-sequence.1`, `writer-time.3` | B5 |
+| `judge.rs` | the stage list (2.5) | `judged-writes.1`, `.4`, `.6`; `client-sessions.7`; `record-key.1` | B5 |
+| `batch.rs` | the open batch, the record writer, seal | `batch-checksum.1`, `stream-numbers.5` (the record's number) | B6 |
+| `tail.rs` | the tail FIFO, batch rows, the side list of rests (2.6) | `writer-judging.2`, `.10`, `row-store.9` | B6 |
+| `lead.rs` | gained, lost, dropped, cut | `writer-judging.3`, `.5`, `.11` | B7 |
+| `window.rs` | take, notices, listen, saved copies, reads as of the last take | `row-store.3`, `.4` | B8 |
+| `tally.rs` | counters (feature `tally`) | | B1 |
+| `calls.rs` | the take record, the running calls, a copy of a live call waiting, calls handed up, call answers | `stream-numbers.5` (call site), `.8` (second site), `writer-judging.10` (call site) | D1 |
+| `hand.rs` | hand-ins: own guard only, the slot leader's stream, late ones dropped | `writer-judging.9`, `stream-numbers.12`, `.13` | D2 |
+| `run_stream.rs` | `retry` while a run of the writer's call to the partition is live | `stream-numbers.16` | D3 |
+| (stage M) | marks: a marked write's take, a refusal that raises a mark, a bare mark's entry | `srchi-marks.6`, `.9`, `.10`, `.12`; `.11` and `.14` are reads (`marks(name)`) | with the deriver's design |
+
+One `Group` per `Path` value, since `Path` is one per copy per group. `Chunks` is passed into `step` and the views, never held, so two groups can share one with no shared state between steps *(reasoned)*.
+
+### 2.3 The place
+
+128 bytes, two cache lines, as in the probe *(checked: ROWSTORE part 4, measured there at 1.80 times the rate at a million rows)*. The first five words are the facts:
+
+| Word | Holds |
+|---|---|
+| 0 | `va`: the version as applied |
+| 1 | `ve`: the version at the log end |
+| 2 | the take mark and where the saved copy is |
+| 3 | where a long row's bytes are (`big`) |
+| 4 | key length, value length, flags: here applied (`pa`), here at the log end (`pe`), inline |
+
+Words 5 to 15 hold 88 bytes of key and value. The judge reads word 1 and `pe` only. A place is given at a key's first apply and never to another key in slice 1 (`row-store.7` is slice 3).
+
+**Lean words.** Safe Rust reads a `u64` as bytes only by packing. So `place.rs` is written to pack little:
+- the judge packs the ask's key into words once per ask, into a scratch `[u64; 11]`, and compares word for word;
+- the apply writes only the words the new value covers;
+- a same-length field edit stays in place.
+
+The cost is named (5.6, line "place in words") and pinned (PK8). A loop with a key compare and a 32-byte value set at a million random places gave lean words 1.28 to 2.11 times a byte form's time a step *(measured once outside the repo, provisional: a scratch loop timing places in words against places in bytes, one run of 3 rounds on a shared 4-core box; a loop, not the kernel)*.
+
+### 2.4 The door
+
+```rust
+// kernel/src/input.rs
+pub struct GroupOpts { pub resource: [u8; 16], pub group: u16, pub slots: u32 /* power of two */ }
+pub struct Entry<'a> { pub index: u64, pub term: u64, pub data: &'a [u8] }
+pub enum Input<'a> {
+    Asks(&'a [wire::ask::AskParts<'a>]),                    // E2, E4: keys hashed first, then judged in order
+    HandIn(&'a [u8]),                                       // E3: SHAPES 10.2 bytes (stage D)
+    Seal { clock: u64 },                                    // E5
+    Appended { index: u64, term: u64 },                     // E5
+    Dropped { target: Option<u32>, tail: &'a [Entry<'a>] }, // E5 drop (writer-judging.11)
+    Committed { index: u64 },                               // E6
+    Apply(Entry<'a>),                                       // E7, E11
+    Gained { term: u64, tail: &'a [Entry<'a>] },            // E8
+    Lost,                                                   // E9
+    Cut { from: u64 },                                      // E10
+    Take,                                                   // E13
+    Listen(bool),
+}
+// kernel/src/effect.rs
+pub struct Reply { pub link: u32, pub tag: u32, pub ask: u64, pub session: u64 } // carried and echoed, never read
+pub struct Answer { pub reply: Reply, pub copy: u32, pub code: u8, pub version: Option<Version>,
+                    pub current: Option<Version>, pub skipped: bool, pub server: Option<u32> }
+pub struct Effects {
+    pub answers: Vec<Answer>, pub batch: Vec<u8>, pub notices: Vec<Notice>,
+    pub arena: Vec<u8>, pub calls: Vec<CallUp>, pub listened: bool, pub made: u32,
+    #[cfg(feature = "tally")] pub judged: Vec<Judged>,
+}
+impl Group {
+    pub fn new(o: &GroupOpts) -> Group;   // panics if slots is not a power of two
+    pub fn step(&mut self, c: &mut Chunks, i: Input<'_>, fx: &mut Effects);
+}
+```
+
+- `step` clears `fx` and keeps its capacity, so buffers stop growing in steady state *(reasoned)*.
+- `Seal` writes the batch into `fx.batch` and takes a fresh buffer from a free list. The caller hands `fx.batch` to Raft by swap, never by copy. In 1a that is one allocation a batch, since Raft keeps the entry; in the bench and in 1b, buffers come back after apply *(reasoned)*.
+- The kernel reads the ask's copy number (SHAPES 7.5 field 8) from `AskParts`, for `client-sessions.7`. `Reply` is an opaque token it echoes.
+- `Verdict` is the model's less the forms `kag-c0` does not use: `Taken`, `Nothing`, `Conflict`, `Refused`, `Gap`, `Retry`, `Repeat`, `NoLeader`, `Call`, `Dropped`, `Waits` *(checked: lead.rs `enum Verdict`; `Busy` becomes `Retry` at stage 0.1)*.
+- A kernel fault panics with the rule id in its text; `overflow-checks` stays on in release *(checked: Cargo.toml)*.
+
+### 2.5 The judge's order
+
+ModelPath's order, held under `writer-judging.7` *(checked: lead_path.rs `judge`, `rules`, `refuse`)*:
+
+1. a copy of a call whose run is live in this term waits for that run's answer (stage D; `stream-numbers.8`'s second site);
+2. at or below the stream's log-end mark: a repeat, answered from its kept answer once that has committed, or `skipped` once not kept (`stream-numbers.4`, `.7`, `.8`);
+3. `before` above the mark: `gap`, at once (`stream-numbers.6`);
+4. a live run of this writer's call to this partition: `retry`, at once (`stream-numbers.16`, stage D, last);
+5. a call: the take (stage D);
+6. the shape check: a field write to a row not there at the log end is refused `absent-row` (`judged-writes.6`);
+7. the version guard against the log-end version, else (0, 0) (`judged-writes.1`);
+8. a remove of nothing: a record with no change, answered done with the row's version as it stands (`judged-writes.4`);
+9. the take: the slot's next sequence from the log end, the record into the open batch, the log-end facts set (place, or the overlay for a new key), a tail row pushed, the mark raised, the answer kept.
+
+**A final refusal** (a stale guard's `conflict`, `absent-row`) is placed by `client-sessions.7` *(checked: ledger; lead_path.rs `refuse`, ~880)*:
+- **a first send** (copy 0): no record. Its answer rests on the log end it was judged on: the open batch if that holds records, else the newest batch not yet committed, else it goes at once;
+- **a resend** (copy 1 or more): logged as a record with no change and outcome 1, and answered once that record commits (`writer-judging.2`).
+
+A `skipped` answer rests on the log end the same way. Until stage D, steps 1, 4 and 5 are absent, and a call is refused with an internal code the writes-only world never meets. Until stage M, a marked ask is refused the same way; nothing sends one before the deriver. The kernel has no free list, so ModelPath's `gone` map has no twin *(checked: lead_path.rs `facts`)*.
+
+**Asks the world never sends**, each refused by name with a unit test: the five guard kinds past `version` (SHAPES 7.5 field 15 says slice 1 refuses them by name); writes to two partitions in one ask, `cross-partition` (13); an ask with more than one write, until the slice page says how one is judged; value tags 6, 9, 10 until B11. Where SHAPES 11.7 has no name yet, the names are owed to the slice page (SHAPES 11.7's last line), and the kernel uses one internal code that never ships (7.3 item 6).
+
+### 2.6 The tail
+
+One structure, in `tail.rs`, holds what the commit lag needs:
+
+- **A tail row**, one a record: its batch number; its place's row number or overlay id; kind and outcome; code; the record's version (or the row's for a remove of nothing, or `current` for a refusal); the value's span and the field path's span in the batch; and, for a record this copy judged, its `Reply` and copy. About 80 bytes *(reasoned)*. A gain's fold pushes rows with no reply.
+- **A batch row**, one a batch: its local batch number, its Raft index (0 until appended), its term, whether this copy judged it in this term.
+- **Rests**, a small list: answers with no record of their own (a first send's refusal, a `skipped`, a repeat waiting on a kept answer), each with the batch number it rests on.
+
+What each event does:
+- **judge**: pushes a tail row for a record; or a rest.
+- **seal**: pushes a batch row; the next batch number is one more. Numbers are `u64` and never wrap.
+- **appended(index, term)**: writes the newest batch row's index. One write, not a walk.
+- **committed(c)**: moves a cursor over batch rows whose index is at or below `c`, emits their tail rows' answers, and emits the rests whose batch is now committed. Kept answers name a batch number too; a batch number at or below the committed one means committed.
+- **apply(e)**: if the oldest batch row has `e`'s index and term and was judged in the current term (`row-store.9`), the apply reads its tail rows: place, version, kind and spans, with no parse and no hash (`row-store.2`). Else it reads the entry's own bytes. Either way it pops the rows of entries at or below `e.index`. A key in the overlay moves to its place when its count of pending records reaches 0; the overlay row's hash moves the index entry with no new hash.
+- **lost**: every tail row's place goes back (`ve = va`, `pe = pa`); the overlay is dropped; every waiting answer is `unknown` (`writer-judging.3`); the tail and the rests are cleared.
+- **dropped**: 2.7.
+- **gained(term, tail)**: folds the tail from the log's bytes into the places' `ve` and the overlay, the stream table, sequences, time and next offset (`writer-judging.5`), pushing tail rows with no reply.
+
+So a reset costs the tail, never a walk of every place (PK7). The leader's apply writes `va` only; a follower's writes both versions *(reasoned)*.
+
+### 2.7 A dropped proposal
+
+When Raft drops the batch just sealed (a transfer, say), each answer that rests on it is answered at once, by class *(checked: ledger `writer-judging.11`; lead_path.rs `dropped`, ~1634; lead.rs ~2849)*:
+
+| Class | Answer |
+|---|---|
+| a taken plain write in the batch | `moved` with `where` = the target, or `no-leader` when Raft names no target |
+| a resend's logged refusal in the batch | as above |
+| a remove of nothing in the batch | as above |
+| a first send's refusal or a `skipped` resting on the batch | as above: its judgement rested on a log end that will never be |
+| a repeat waiting on a kept answer in the batch | as above |
+| a call whose take record is in the batch | `unknown` |
+| a call whose hand-in the batch held (stage D) | `unknown` |
+
+Answers resting on batches already appended keep waiting for their commit. Then the log end is built again as at a gain: the tail rows' places go back, the overlay is dropped, every remaining batch row loses its parts (it applies from bytes), and the tail is folded. A drop is rare, so the simple form wins over keeping overlay ids alive *(reasoned)*. The last four rows of the table are a reading of `writer-judging.11` ("each plain write in it"), logged at stage 0.2. Before the trait gains it, `raft-leader-transfer.2` (a write refused on arrival during a transfer) belongs to whoever drives Raft: the world in 1a, the kernel in 1b. In 1a a write that arrives during a transfer is judged, dropped and refused through this table, with the same answer *(reasoned)*.
+
+### 2.8 Path method to kernel function
+
+| `Path` method | Kernel | The adapter's own work (sim only) |
+|---|---|---|
+| `new_copy(server, group, opt)` | `Chunks::new`, `Group::new` | accepts only the built options: writes-only in stage B; `kag-c0` and `ka-c0` in stage D; else panics "not built for the kernel" |
+| `judge(ask, out) -> Judged` | `step(Asks(&[parts]))`; `fx.judged[0]`, `fx.answers` | encodes the world's key, path and value into a reused buffer with `wire`; keeps calls' `Ask` in a map by reply |
+| `batch(clock)` | `step(Seal { clock })`; `fx.batch` by swap | |
+| `appended(index, term)` | `step(Appended { .. })` | |
+| `dropped(target, tail, out)` | `step(Dropped { .. })` | builds `Entry` views over `&[LogEntry]`; the trait gains `target` at stage 0.2 |
+| `committed(c, out)` | `step(Committed { index: c })` | |
+| `apply(e) -> u32` | `step(Apply(e))`; `fx.made` | checks the batch's CRC first, standing in for 1b's receiver (`batch-checksum.1`) |
+| `gained(term, tail)` | `step(Gained { .. })` | as `dropped` |
+| `lost(out)` | `step(Lost)` | |
+| `cut(from)` | `step(Cut { from })`: no row changes *(checked: ROWSTORE part 6)* | |
+| `hand_in(h, out)` | `step(HandIn(bytes))` (stage D) | encodes 10.2 bytes with `wire::hand` |
+| `take() -> Taken` | `step(Take)` | maps call replies back to the world's `Ask` |
+| `listen(on)` | `step(Listen(on))`; it switches at the next take | |
+| `applied()`, `taken()` | `view::applied`, `view::taken` | |
+| `rows`, `table`, `log_end` | `view::rows`, `view::table`, `view::log_end` (cold code) | converts items; sorts where a monitor compares in an order (read at B1) |
+| `tally()` | `view::tally` | to `PathTally` |
+| `read`, `read_pass`, `key_at` | `view::read`, `view::read_pass`, `view::key_at`, as of the last take (`row-store.3`) | encodes the key; copies to a `Vec` |
+| `Plantable::set_plant(p)` | none | looks the plant up in `KERNEL_PLANTS` and keeps the rule id |
+| `carry_from`, `set_free_list` | none | the trait's no-ops *(checked: lead.rs `Plantable` comment)* |
+
+### 2.9 The adapter
+
+```rust
+pub struct KernelPath { chunks: kernel::Chunks, g: kernel::Group, fx: kernel::Effects,
+                        scratch: Vec<u8>, calls: BTreeMap<u64, Ask>, off: Option<&'static str> }
+```
+
+At the start of every `Path` call it arms the switch: `rule::switch_off(id)` if this copy is planted, else `rule::switch_all_on()`. The plant runner runs a planted world and a clean world one after the other on one thread *(checked: sim-run main.rs; no thread is spawned)*, so arming per call keeps both right *(reasoned)*. Under `ka-c0` it arms `stream-numbers.16` off for the whole run. Plain answers are rebuilt from `Reply`; only calls need the map.
+
+---
+
+## 3. Bytes
+
+### 3.1 SHAPES from the first write, after SHAPES is edited
+
+The kernel writes SHAPES bytes from its first commit (BUILD 3.2). Stage 0.4 first edits the drafts the kernel needs, so the goldens are cut from SHAPES, not from this page. Each edit is a draft change, which SHAPES 0 allows with no card; none is a shape a user reads; each is one logged builder's line (V5-40 item 5) *(checked: SHAPES 0; V5-40)*. ModelPath keeps the model's bytes, so its record does not move.
+
+### 3.2 Field by field
+
+| Thing | Model's form *(checked: lead_path.rs header)* | SHAPES before stage 0.4 *(checked: SHAPES.md)* | Stage 0.4 writes, and the kernel follows |
+|---|---|---|---|
+| value | tags 1 to 5, 7, 8 | 4: tags 1 to 10 | as SHAPES |
+| key | a count (1 or 2), partition and row as text; the field path apart | 5.1 field 2: one step list | 5.1 field 2 as two lists (3.3); 7.5 fields 12 and 14 follow, since they are "as 5.1" |
+| record fields 1, 2, 4 | length, kind, sequence | the same | as SHAPES; kind bits 5 to 7 never set in slice 1 |
+| field 3, more flags | none | only with bit 7 | never written |
+| fields 5 to 7 | stream `u64`, number, floor | O, question 9 | stream `u64`, number `varint`, floor `varint`: question 9 answered for slice 1 |
+| fields 8 to 10, mark | none | with bit 6 | read strictly; written from stage M. 5.2's "how a bare mark shows its slot is not drafted yet" stays owed, by stage M |
+| field 11 | path, value | 5.1; "for an outcome, its key alone" | for an outcome: the key, then the outcome `u8` (pick 9) |
+| batch field 1 | none | `u32` | as SHAPES |
+| field 2, group | none | 18 bytes | as SHAPES; the sim's resource id is zero |
+| field 3, term | none | `u64` | the copy's term, known from `Gained` |
+| field 4, index | none | `u64`, question 4 | left out: question 4 answered |
+| field 5, base offset | none | `u64` | the log end's next record offset, rebuilt at a gain |
+| fields 6 to 9 | time, count, records | time, entry kind, count, records | as SHAPES; kind 0 |
+| field 10, CRC | none | over fields 1 to 9 | as SHAPES |
+| section 2, slot | FNV-1a 64, low bit | "from its hash", unnamed | FNV-1a 64 over the partition step's payload (the text's UTF-8, or the number's varint), the low 12 bits for 4,096 slots. The TypeScript client must route the same way, so it is written on the page |
+
+### 3.3 The key's split
+
+`record-key.1`: a record's key is the row then its fields at depth 1, and the partition, the row, then its fields at depth 2 *(checked: ledger)*. `call-path.1` names "the resource's depth" *(checked: ledger)*. The world breaks that: one resource holds 8 rows at depth 1 and 2 rooms of 2 rows at depth 2 *(checked: lead_client.rs `fixed_keys`)*, and its `Key` type carries a row per key *(checked: lead.rs `Key`)*. So a reader of the world's records cannot learn the depth from the resource.
+
+The pick for 1a: `varint` count of the row key's steps, those steps, `varint` count of the field path's steps, those steps; each step SHAPES 5.1's tag then payload.
+- It is the model's own split with SHAPES's step tags *(checked: lead_path.rs ~303)*.
+- It costs one byte a record over one list *(counted)*.
+- The ask carries the same form (7.5 field 14 is "as 5.1"), so the change is copied once from ask to record (CP2).
+- It does not touch `data-lane.3`: `data`'s lane takes objects, and a client's decoder joins the two lists *(checked: data 5 `seam/index.ts`)*.
+
+The other way keeps SHAPES's one list and takes the depth from the resource. It needs the world brought to one depth per resource: a change to `Key`, `fixed_keys` and the partition digests, and a re-run of ModelPath's record (42 min 17 s last time) *(checked: models/leader-path README)*. That choice is an open point, settled before SHAPES is fixed for the build at slice 1's end (7.2).
+
+### 3.4 The plain model reads SHAPES too
+
+- `lead_plain_shapes.rs`: the plain model's own SHAPES encoder and decoder, written from the SHAPES tables, sharing no code with `wire` (1.2). It is a test oracle in `sim`, never shipped. BUILD 4.3's "the only second codec is the TypeScript client's" speaks of shipped code *(checked: BUILD 4.3)*.
+- `Path` gains `const BYTES: Bytes`: `Model` by default, `Shapes` for KernelPath. `LeadWorld<P>` builds its plain model with `P::BYTES`, so ModelPath's traces and record stay byte for byte.
+- The world passes the copy's term to `plain.batch`, and the plain model tracks the next record offset, so it writes the whole head and its own CRC, and `append` stays an exact compare *(checked: lead.rs, `self.plain.batch(group, server, clock)`)*.
+
+### 3.5 Goldens and fuzz
+
+- `crates/wire/golden/*.txt`: one case a file, each line hex bytes, then `#` and the SHAPES field. Made by hand from the edited SHAPES tables, never by an encoder.
+- `wire`'s tests encode each case's meaning and compare bytes, and decode bytes and compare meaning. The plain codec's tests read the same files with a parser of their own. Later the TypeScript client's codec guard reads them too.
+- The CRC's check value: CRC-32/IEEE of ASCII `123456789` is `0xCBF43926` *(measured once outside the repo, provisional: a scratch crate's CRC over those nine bytes; it is also CRC-32's published check value)*.
+- `wire/tests/fuzz.rs` (B11): a seeded loop of random and mutated batches; a strict reader never panics, never reads past the end, and refuses by name.
+
+### 3.6 The edit laws and `data` 5's edges
+
+`wire::edit` holds NOTES 50's laws as `data` 5's lane applies them: a field write of `undefined` to a field the row lacks writes nothing; a remove of a field that holds `undefined` removes nothing; an intermediate that is not an object becomes a clean `{}`; a new key goes after the others. In `kernel::fold`, the version moves even when the value does not *(checked: NOTES 50; lead_path.rs header)*.
+
+`data` 5 goes further in three places *(checked: NOTES 50)*:
+- a field write on a row whose whole value is a text spreads its characters: `pathCopy('ab', ['x'], 1)` gives `{"0":"a","1":"b","x":1}`. The kernel copies it, since `fold-all.1` asks for the same row on both sides. A unit test pins it;
+- below bytes, `data` 5 spreads the bytes into keys `0`, `1`, ... with their numbers, then the field. The kernel copies it. A unit test pins it;
+- below an array, `data` 5 keeps the array and sets a named field on it. SHAPES 4 has no bytes for that *(checked: SHAPES 4, tag 9)*. The kernel makes a clean `{}`: a named split from `data` 5, an open point (7.2).
+
+The world makes no text whole row and no array *(checked: lead_client.rs `value`; lead.rs `enum Val`)*. Refusing these writes by name was weighed and rejected: the judge would need the log-end value, which slice 1 does not keep (ROWSTORE part 1), and it would turn on part of `shape-rule.2` (slice 4, `bad-shape`) three slices early *(checked: ledger)*.
+
+### 3.7 The CRC
+
+`batch-checksum.1`: one CRC-32/IEEE per batch over fields 1 to 9, made where the batch is made and checked once by each receiver *(checked: ledger)*. Slice-by-8 in safe Rust, tables at compile time, one pass over the sealed batch. Slice-by-8 took 31 ns for a 60-byte record, against 123 ns byte at a time *(measured once outside the repo, provisional: a scratch crate timing both forms over a 60-byte record, best of 9)*: about 13 % of the probe's 242 ns *(arithmetic)*. A faster CRC needs SIMD, so `unsafe` or an outside crate; the kernel takes neither. The marker sits in the kernel's seal. Best ran with the checksum off *(checked: best's README)*, so the CRC is a named line of the ratio.
+
+---
+
+## 4. Rules and plants
+
+### 4.1 Stage B: 28 switchable ids
+
+Each id exists in the ledger, slice 1 *(checked: spec/ledger.json)*, and has at most three sites. Forms: a block (off: skipped), a guard (off: lets all through), a value (off: the plain input). An `off` expression reads only values the marked code reads too, since without `switch` the macro drops it *(checked: rule lib.rs; Cargo.toml `unused_variables = "deny"`)*. Each marker lands in the commit that writes its site.
+
+| Id | Site | Off form | Page plants | Monitors expected |
+|---|---|---|---|---|
+| `writer-judging.1` | `end.rs` | value: `va` and `pa` for every read | M1, G1 | judge, guard, current |
+| `judged-writes.4` | `judge.rs` (the record), `end.rs` (presence for a remove) | block: a remove of nothing logs nothing; and a remove reads `pa` | G2, M1p | judge, append, streams, finish, answers |
+| `fold-all.2` | `end.rs` | guard: the overlay not looked at | M1o | judge, guard |
+| `slot-sequence.1` | `batch.rs` | value: the applied sequence | M1s | judge, positions |
+| `stream-numbers.4` | `streams.rs` | value: the applied mark | M1m | judge, streams |
+| `stream-numbers.5` | `batch.rs` (the record's number), `apply.rs` (the applied mark) | value: the number written as 0; the mark not raised at apply | none | append, streams |
+| `stream-numbers.6` | `judge.rs` | guard: no gap check | none | streams, order |
+| `stream-numbers.7` | `judge.rs` | guard: a repeat judged again | none | judge, streams |
+| `stream-numbers.8` | `streams.rs` | value: a kept answer taken as committed | s10 | answers, calls |
+| `stream-numbers.9` | `streams.rs` prune | value: prune everything | none | answers |
+| `client-sessions.7` | `judge.rs` | value: every refusal logged | none | judge, append |
+| `judged-writes.1` | `judge.rs` | guard: every guard passes | none | guard, judge |
+| `judged-writes.6` | `judge.rs` | guard: the field write is taken | G3 | judge |
+| `record-key.1` | `judge.rs`, `apply.rs` | value: the slot from the whole row key | none | positions, append |
+| `writer-time.3` | `batch.rs` | value: the clock as given | none | time |
+| `batch-checksum.1` | `batch.rs` | value: CRC 0 | none | append; the adapter's CRC check |
+| `writer-judging.2` | `tail.rs`, a resend's refusal | value: answered at once | X5 | answers |
+| `writer-judging.10` | `tail.rs`, a taken answer | value: answered at once | X5 | answers |
+| `writer-judging.3` | `lead.rs` lost | block: no `unknown` | X6 | answers |
+| `writer-judging.5` | `lead.rs`: the reset, the tail fold, the overlay drop | block | M2, M2r, X3 | judge, gain, guard |
+| `writer-judging.11` | `lead.rs` dropped | block: the dropped batch's log end kept | D1 | judge, gain |
+| `row-store.1` | `place.rs`, `apply.rs` | value and guard: the new place takes the record's version; the index skipped | X1, X2 | judge, guard, rows |
+| `row-store.2` | `apply.rs` | value: always from bytes | none | the `from-parts` minimum; CP4 |
+| `row-store.9` | `apply.rs`, `lead.rs` | guard: tail rows matched by index alone, kept across a loss | M3 | rows; a kernel fault naming `row-store.2` (a span outside its entry) |
+| `fold-all.1` | `fold.rs` | block: field writes skipped | X7 | rows |
+| `row-version.1` | `fold.rs` | value: a field write leaves the version | none | rows |
+| `row-store.3` | `window.rs` | value: read as applied now | M6 | reads |
+| `row-store.4` | `window.rs` | block: no notice while listened | M7 | mirror |
+
+28 ids *(counted)*. 17 carry 21 of the page's plants (X5 sits on two); 11 have no page plant and get the off form above, fixed before their first run, since T4 counts them. Off forms that differ from the model's (M3, M7, X7) may be caught by another monitor; each row lists the union, written before the run *(reasoned)*. s10's switch is here; its page reading (`call-unknown`) runs in stage D. In stage B it runs on `tail` writes-only seeds and counts only if reached.
+
+### 4.2 Stage D: 4 more ids, 3 more sites
+
+| Id | Site | Off form | Page plants |
+|---|---|---|---|
+| `stream-numbers.12` | `hand.rs` | value: the call's stream and number | s04 |
+| `stream-numbers.13` | `hand.rs` | guard: a late hand-in judged | X4 |
+| `writer-judging.9` | `hand.rs` | guard: no guard check on a hand-in | M5 |
+| `stream-numbers.16` | `run_stream.rs` | guard: taken | s19; also the `ka-c0` control |
+| `stream-numbers.5` (third site) | `calls.rs` | no take record | s03 (joined with the stage-B form) |
+| `writer-judging.10` (second site) | `calls.rs` | a call answered at its handler's end | s15 (joined with X5's half) |
+| `stream-numbers.8` (second site) | `calls.rs` | a copy of a live call judged as new | (joins s10) |
+
+At the end: 32 switchable ids *(counted: 28 + 4)*. T4's 85 % (BUILD 2.5) means at least 24 of 28 at stage B's merge and 28 of 32 at stage D's *(arithmetic: 23.8 and 27.2, rounded up)*.
+
+### 4.3 Ids held without a switch
+
+- `writer-judging.7`, the order: one stage list in `judge.rs`, and the `judge` monitor, since the plain model judges in the same order. A swapped-order off form is an option if T4 needs it.
+- `fold-all.3` and `writer-judging.4`: by structure, held by `kernel/tests/rules.rs`.
+- `slot-table.1`: every slot is open in slice 1; a unit test only.
+- `writer-time.1`, `.2`: 1b; `Path::batch` gives one clock *(checked: lead.rs)*.
+- `raft-leader-transfer.2`: 1b, where the kernel drives Raft and reads `lead_transferee` *(checked: crates/raft/src/status.rs:56)*; in 1a, 2.7 gives the same answer.
+
+### 4.4 The page's plants on `kag-c0`
+
+The page builds 37 plants; 35 apply to `kag-c0` *(checked: lead.rs `Plant::BUILT`, `Plant::applies`)*. They split 27 + 5 + 3 *(counted)*:
+
+| Kind | Plants | Count |
+|---|---|---|
+| On a kernel switch | stage B: M1, G1, M1p, G2, M1o, M1s, M1m, M2, M2r, X3, M3, M6, M7, X1, X2, X5, X6, X7, G3, D1, s10; stage D: M5, X4, s03, s04, s15, s19 | 27 |
+| Not plantable on the kernel | M4 (`row-store.7`, slice 3); M2c and M2t (partial forms of `writer-judging.5`, which need code of their own); s14 (the slot leader's counter is the slot sequence, rebuilt by `writer-judging.5`'s fold, so there is no separate counter to forget); s09 (below) | 5 |
+| The client's or the world's | s01, s02 (`stream-numbers.14`), s13 (`stream-numbers.15`) | 3 |
+
+**s09.** Its planted form lives in three places: the client's exemption, the path's busy check skipped for an ask inside the live call, and the plain model's `first_form` *(checked: lead_client.rs ~294; lead_path.rs:947; lead.rs:3683)*. The kernel cannot tell an ask made inside a run's own handler once s09 has turned the run stream off *(checked: lead.rs:3154)*, so the plain model would pass the ask and the kernel would refuse it: `judge` fires, not `finish` *(reasoned)*. So s09 is not run with the kernel path, and the plain model's `first_form` stays off for kernel runs. This is written on the page before the first run.
+
+So 30 of the 35 can run with the kernel path, 85.7 % *(arithmetic)*. One miss puts the page's plants under 85 % (7.3 item 2). Joined plants cannot be shown apart: M1 and G1; M1p and G2; M2, M2r and X3; X1 and X2; X5 and s15; s10 with `new:call.table`'s form. Splitting them needs new ids; slice 1 has one spare.
+
+### 4.5 The runner
+
+- `sim` gains `KERNEL_PLANTS`: one row per kernel rule id, with the page plants it stands for, the union of their configurations and scenarios, and the union of their monitors. A row with no page plant names its configuration and monitors from 4.1.
+- `sim-run lead-plants --path kernel [--only <id>]` runs it. Each id runs in its own process with `RULE_HIT_FILE` set *(checked: rule lib.rs `HIT`, one a process)*. A row whose site was never reached is "unproven: not reached", never "caught".
+- `sim-run kernel-events --off <id>` runs the event tables (5.2) with one id off, in its own process; at least one table must fail. This proves a marker bites before the world can run it.
+- No `cargo test` switches a rule: it runs on threads and the switch is one atomic *(reasoned)*.
+- The ledger's `sites` and `tests` stay empty: the gate requires it until the scan that fills them exists *(checked: tools/ledger-lib.mjs ~78 to 80)*. The markers do not touch the ledger, so they do not break the gate.
+
+### 4.6 Model names to ledger ids (stage 0.3)
+
+`PLANTS` rows move to ledger ids: G3 `judged-writes.3` to `.6` *(checked: lead.rs PLANTS; STATUS 2026-12-01)*; D1 `new:proposal.drop` to `writer-judging.11` (0.2); X4 `new:hand.late` to `stream-numbers.13`; s03 `new:call.take` to `.5`; s04 and s14 `new:hand.stream` to `.12`; s19 `new:call.busy` to `.16` (0.1). M1p stays `judged-writes.4`, as the ledger's evidence says. `new:call.table` is read under `stream-numbers.8`.
+
+---
+
+## 5. Tests and gates
+
+### 5.1 By tier (BUILD 2.5)
+
+| Tier | In 1a |
+|---|---|
+| T0 | lints; `tests/rules.rs` in `wire`, `kernel` and `sim` (1.2); the `cargo tree` check (1.3) |
+| T1 | goldens; round trips; varint edges (0, 1, 127, 128, the largest `u64`, the smallest `i32`); every value tag; the edit laws and the text and bytes spreads; a seeded generator that `set_at` then reading the leaf gives the value set; place layout (`size_of` 128, `align_of`); index insert, find, delete, growth of one table alone; the tail's events; "judging asks one by one equals judging them as one slice" |
+| T2 | the leader-path world with `--path kernel` (5.3) |
+| T4 | 4.1 to 4.5 |
+| T6 | not yet; the golden files are ready for the codec guard |
+| T7 | the fuzz loop in `wire` (B11) |
+
+### 5.2 Event tables
+
+`crates/sim/src/kernel_events.rs` holds one table per page event, E2 to E13: a list of `Input`s and the `Effects` facts expected after each, written by hand from the page *(checked: models/leader-path README, E1 to E13)*. For example: a write at the mark is a repeat, above it with a gap is `gap` at once; a first send's stale guard is answered `conflict` with no record once its log end commits, a resend's is logged; a field write to a row not there is `absent-row`; an entry appended in the current term applies from tail rows, the same bytes under an older term from bytes, with the same rows; a loss resets only the tail's places; a gain folds the whole tail; a cut changes no row; a dropped batch's plain writes are refused `moved` with the target and its calls answer `unknown`; a read between takes shows the as-of-take bytes; a notice has no bytes while nothing listens. They run in milliseconds with no Raft. `cargo test -p sim` runs them all on; `sim-run kernel-events --off <id>` runs them with one id off. 1b's `Node` is tested against them when it takes over the drain order *(reasoned)*.
+
+### 5.3 The leader-path record with the kernel
+
+The runner's modes gain `--path model|kernel` (default `model`) and are made generic over `P: Path + Plantable` *(checked: they build `LeadWorld::<ModelPath>` today)*:
+- `lead <config> <seed> <count> --option O` replays a seed *(checked: main.rs:96)*;
+- `lead-sweep --option O [--configs ..] [--from --count --shard]` runs seeds *(checked: main.rs:228)*;
+- `lead-cover` reads the sweeps' counts against the minima *(checked: main.rs:473)*;
+- `lead-scripts`, `lead-plants`;
+- `lead-path` stays what it is: the cost behind a call, `call_behind(opt)` *(checked: main.rs:825)*. It runs at stage D only.
+
+`models/leader-path/run.sh` gains `CORE=model|kernel` (`PATHS` is taken) *(checked: run.sh)*.
+
+**Stage B, writes-only.** `--writes-only` maps each configuration's call share to whole-row sets and turns server code off; the draws stay the same, so a seed changes only where it drew a call *(checked: lead_client.rs draws a kind against the shares)*. Before its first run, the page gets its reading (stage 0.5): the configurations, the minima (20 of 33, without the call and free-list ones *(counted from lead.rs `MINIMA`)*; the list is fixed on the page), the stage-B plants and their monitors, and the not-plantable list. ModelPath runs it first as the baseline. The gate: `lead-sweep --option kag-c0 --path kernel --writes-only` green on 1,000 seeds of each of the 8 configurations *(checked: `Config::ALL`)*; `lead-cover` meets the writes-only minima; the scripts with no calls green; the stage-B plants of 4.1 caught by a monitor of their row; T4 at least 24 of 28. This reading never stands for the page's record.
+
+**Stage D, the page's record.** `CORE=kernel OPTIONS="kag-c0 ka-c0"`, judged by the page's six conditions: 8,000 seeds and the deep sweep green; 31 of 33 minima (the free-list two wait for slice 3); the 30 runnable plants of 4.4; `lead-path`'s cost behind a call; the scripts with calls. The kernel's reading is written on the page before the first run: the control `ka-c0` takes no kernel plant (its one switch is in use), so on the control only the client's and the world's plants run; ModelPath's control ran 32 of 32 *(checked: models/leader-path README, Results)*.
+
+### 5.4 Gates on every change
+
+1. `cargo fmt --check`; `cargo clippy --workspace --all-targets -- -D warnings`; `cargo clippy -p kernel` with and without `--features switch`.
+2. `cargo test --release`.
+3. `cargo run -q --release -p raft-harness --bin raft-datadriven` ends `ok raft: 41 of 41 etcd files` *(checked: crates/raft-harness/README.md)*.
+4. The WASM build of `sim`, alone, now with the kernel inside.
+5. P2's bytes unchanged: `sh probes/p2/run.sh` ends `ok p2` with the same trace hashes; its world does not use the kernel *(reasoned)*.
+6. ModelPath's trace hashes on a fixed seed block unchanged on every commit that touches `sim`, except a commit that says which hashes move and why (stage 0's do).
+7. `node tools/rule-scan.mjs` ends `ok rule-scan`; `node tools/ledger-gate.mjs` ends `ok ledger-gate` on any spec change.
+8. From B6: a writes-only shard of `lead-sweep --path kernel` on the configurations built so far, inside the 30-second loop *(checked: BUILD, "The loop is itself a pin, fixed at 30 s")*. Full sweeps and all plants nightly.
+9. From B3, on every change to `wire` or `kernel`: the relative pins (5.6), A B A B, the median of several rounds. Outside the 30-second loop.
+10. Touched rules: for each id whose marker the diff adds or moves (from `rule-scan --list` on both sides of the diff), switch it off and see it bite: `sim-run kernel-events --off <id>` from the marker's commit, and `lead-plants --path kernel --only <id>` from B9 *(BUILD T4; V5-32 item 1)*.
+11. A commit that touches a `stream-numbers` site runs P5's two models and models/call-stream's required runs before it merges, as slices.json asks *(checked: spec/slices.json, slice 1 models)*.
+12. CP1's allocation test and `node tools/kernel-switch.mjs`, which ends `ok kernel-switch` (1.3).
+
+### 5.5 Counted pins (BUILD 2.3, no noise)
+
+- **CP1**: no heap allocation a record in steady state, and at most one a batch (the buffer Raft keeps); none in the bench, where buffers come back. `kernel/tests/alloc.rs`, its own test binary with a counting global allocator: warm a group, then judge, seal, append, commit and apply N sets, field writes, and removes and re-adds of known keys in steady streams. New keys and new streams are not steady state *(reasoned)*.
+- **CP2**: each record's bytes are written into the batch once; the change is copied from the ask once.
+- **CP3**: a judged record makes one key-index probe and one stream-table probe.
+- **CP4**: the leader's apply of its own entry hashes no key and parses no record.
+- **CP5**: while nothing listens a notice is flags, place and version (`row-store.4`; a slice 1 pin) *(checked: slices.json)*.
+- **CP6**: the bench has `kernel::SWITCHED == false` and no `tally`; `node tools/kernel-switch.mjs` finds no package with `switch` or `switch-env` on in the kernel's own graph, reading each package's features, not only the edges (1.3).
+- **CP7**: the kernel takes no lock and builds without `std`.
+- **CP8**: a plain write is never handed up: `Taken.calls` holds only calls (`writer-judging.9`) *(checked: slices.json)*.
+- **CP9**: per judged and applied record in steady state, from `tally` counters: the distinct tables touched, and the bytes written outside the batch. Each bar is written from section 2 before B6's first run. It bites the same on any machine.
+- **PK7** (counted): places reset at a loss or a drop, over tail rows: at most 1.
+
+### 5.6 Timed relative pins, and what best never paid
+
+Absolute bars wait for the quiet machine *(checked: V5-41 item 3)*. Relative pins run A B A B in one run, several rounds, the median taken; a bar only tightens *(checked: BUILD, "A pin never loosens")*. One form's runs spread by up to about 10 % on this box *(checked: best's README)*, so a timed pin sees only larger moves; the counted pins carry the rest.
+
+**The reference** is best's Rust core, `p4-perf-best-addon` with its `node` feature off *(checked: probes/p4-perf/best/Cargo.toml)*. Best's kernel thread did 242 ns of work a record at a million rows, against the baseline's 947 *(checked: best's README; measured there, provisional)*. The bench is `perf/kernel-vs-best/`, outside the workspace, with its own `[workspace]`. To be like for like:
+- its `[profile.release]` copies the workspace's: opt-level 3, overflow checks on, no LTO, no debug *(checked: both Cargo.toml files hold the same)*;
+- best runs with huge pages off *(checked: best's README way 5a)*;
+- both build their asks before the clock starts;
+- best is driven through its public pieces: `judge::parse`, `Rows::find_all`, `Judge::decide`, `Judge::encode_in_place`, `Rows::apply_ops` *(checked: pub in best's judge.rs and rows.rs)*;
+- both take every step, so saved copies stay bounded.
+
+| Pin | Measures | Against | Bar, written before its first run |
+|---|---|---|---|
+| PK1 | judge, seal (CRC on), apply at once: whole-row sets on known keys, 1,000,000 rows | best, same records (its CRC off) | at most 1.8 times best's time a record *(guess-derived: a guess of 290 to 380 ns made while designing, plus 10 to 48 ns for words from the scratch loop of 2.3, over 242: 1.24 to 1.77, arithmetic)* |
+| PK2 | the same at 10,000 rows | best | 1.8 times, as PK1 |
+| PK3 | field writes on 2-field rows | best's field write | written at B3, from best's frame plus the named lines |
+| PK4 | a follower's apply from bytes | best's apply of a record | written at B3, as PK3 |
+| PK5 | `wire::crc` alone over the same sealed batches, ns a record | itself | its first green run; only tightens |
+| PK6 | the apply after a lag of 4 batches over at once (cold places) | the kernel itself | its first green run; only tightens |
+| PK8 | the frame with places in words over places in bytes | the kernel's own byte form | written at B3; above it, a finding against ROWSTORE part 2's form, looked into, not a silent switch |
+
+**What the kernel adds over best**, one line a cost, each with the pin that holds it:
+
+| What | Why | Cost a record | Held by |
+|---|---|---|---|
+| the CRC | `batch-checksum.1` | 31 ns at 60 bytes *(measured once outside the repo, provisional; 3.7)*; followers pay it again | PK5, PK1 |
+| places in words | ROWSTORE part 2 | 10 to 48 ns in a scratch loop *(arithmetic from the loop measured once outside the repo, 2.3)* | PK8 |
+| the tail row | `row-store.2`, `writer-judging.10` | a push at judging, a pop at apply; about 80 bytes *(reasoned)* | CP1, CP9 |
+| the apply comes later | Raft commits after a round trip | a place may be cold again: 0 to 80 ns *(a guess)* | PK6 |
+| the stream table's probe | `stream-numbers.4` | one probe of its own index | CP3 |
+| kept answers | `stream-numbers.8`, `.9`; on every copy | an insert and a prune at each apply | CP1, CP9 |
+| the overlay | new keys before their place | only on an index miss | CP3 |
+| the head's term and base offset | SHAPES 5.3 | a batch, not a record | |
+| `Judged` for the monitor | the world's `judge` | none in the bench: behind `tally` | CP6 |
+
+The guess made while designing, for the kernel thread at a million rows, was 290 to 380 ns a record before words *(a guess)*. A large ratio is a finding to look into, not a reason to loosen. The time to change (one kernel rule edited, native and WASM rebuilt, 200 seeds run, bar 30 s) is judged on the quiet machine *(checked: BUILD 2.4)*.
+
+---
+
+## 6. Order of work
+
+Small commits, each green on 5.4. Sizes are lines of Rust with tests and goldens; every size is a guess. For scale: `lead_path.rs` is 2,007 lines, `lead_plain.rs` 1,463 *(counted: wc, before stage 0; 2,192 and 1,605 after it)*; best's `store2.rs` 955, `judge.rs` 606, `kernel.rs` 331, `value.rs` 241 *(counted: wc)*.
+
+**Stage 0. The model and the spec first** (no kernel code)
+
+| # | Commit | Turns green | Size (guess) |
+|---|---|---|---|
+| 0.1 | `busy` becomes `retry` (`stream-numbers.16`, V5-44 item 1) in ModelPath, the plain model, the monitors, the world and `definite()`; s19's id | `kag-c0`'s plants and scripts; the record re-run | 60 |
+| 0.2 | `Path::dropped` gains the target; ModelPath and the plain model answer by 2.7's table; the world's drop check follows the table; D1's id; the ledger's evidence for `writer-judging.11` | `transfer-drop`; D1 caught; the record re-run | 150 |
+| 0.3 | the other `PLANTS` ids to ledger ids (4.6) | `lead-plants` catches unchanged | 30 |
+| 0.4 | SHAPES 2, 5.1, 5.2, 5.3, 7.5 edited (3.2); questions 4 and 9 answered for slice 1; STATUS builder's lines (7.4) | `ledger-gate` | text |
+| 0.5 | `--writes-only`; the writes-only and the kernel readings written on the page; ModelPath's writes-only baseline | the baseline recorded | 120 |
+
+0.1 and 0.2 change answers, so each says which trace hashes move and why, and the record re-runs once after both (42 min 17 s last time) *(checked: leader-path README)*.
+
+**Stage A. Walls and bytes** (A1 may start beside stage 0; A2 waits for 0.4)
+
+| # | Commit | Turns green | Size (guess) |
+|---|---|---|---|
+| A1 | empty `wire` and `kernel`, lints, the three walls, the `cargo tree` check, the loop time measured | T0 | 150 |
+| A2 | `wire`: `num`, `text`, `crc`, `version`, `slot` | goldens; the CRC check value | 350 |
+| A3 | `wire`: `value` (tags 1 to 5, 7, 8; the others refused by name), `edit` with the spreads | goldens; the edit laws | 550 |
+| A4 | `wire`: `change`, `record`, `batch`, `ask` | goldens; strict reads | 600 |
+| A5 | `sim`: `lead_plain_shapes.rs`, `Path::BYTES`, term and offset to `plain.batch` | the goldens through the plain codec; ModelPath's hashes unchanged | 550 |
+
+**Stage B. The plain path**
+
+| # | Commit | Turns green | Size (guess) |
+|---|---|---|---|
+| B1 | the door, the views, `tally`; `KernelPath` with every input not built a named panic; `--path` in the lead modes; `kernel_events.rs` and `sim-run kernel-events` | a door test; `--path kernel` starts and stops on its first panic | 500 |
+| B2 | `chunks`, `place` (lean words), `index` (split), `big`; markers `row-store.1` | store tests | 750 |
+| B3 | the bench against best: find and set only, words and bytes; PK1 and PK8 bars written, then run | PK1's and PK8's frames recorded; gate 9 starts | 250 |
+| B4 | `fold`; apply from bytes; notices made; markers `fold-all.1`, `row-version.1` | edit laws through the store; E7 from bytes, E11 | 600 |
+| B5 | `end`, `overlay`, `streams`, `seq`, `time`, `judge`; their markers; CP2, CP3 | E2, E4 tables | 900 |
+| B6 | `batch` with the CRC, `tail`; `appended`, `committed`, apply from tail rows; their markers; CP1, CP4, CP9 | E5, E6, E7 tables; **writes-only `base` seeds on the kernel path** | 650 |
+| B7 | `lead`: gained, lost, dropped, cut; markers; PK7 | E8, E9, E10 tables; `tail`, `lag`, `cut` seeds; `transfer-drop` | 400 |
+| B8 | `window`: take, listen, reads; markers; CP5 | E13 tables; `listen` seeds | 450 |
+| B9 | `KERNEL_PLANTS`, `lead-plants --path kernel`, the hit proof | stage-B plants; T4 at least 24 of 28 | 250 |
+| B10 | the writes-only reading's full run; PK2 to PK6 set; STATUS lines | 5.3's stage-B gate. **The plain path merges here** | runs |
+| B11 | value tags 6, 9, 10; the fuzz loop | goldens; fuzz | 250 |
+
+B11 is off the path to green and lands before 1a ends: BUILD 3.2 allows no stand-in at a slice's end *(checked)*.
+
+**Stage M. Marks**, with the deriver's design (later in 1a). `srchi-marks.6`, `.9`, `.10`, `.12` at the judge and the apply; `.11`, `.14` at reads. Its sites, event tables and plants come from E-61 with that design. It closes SHAPES 5.2's bare-mark slot first. Size: not guessed here.
+
+**Stage D. Calls and the stream, on a branch, last**
+
+| # | Commit | Turns green | Size (guess) |
+|---|---|---|---|
+| D1 | `calls.rs`: the take record, running calls, a copy of a live call waiting, calls up at take, call answers | call event tables | 400 |
+| D2 | `wire::hand`, `hand.rs` | hand-in tables | 450 |
+| D3 | `run_stream.rs` | its table; s19 | 150 |
+| D4 | the page's record for `kag-c0` with `ka-c0` | 5.3's stage-D gate. **Merges only once models/call-stream meets DEV-03's 85 %** (54.0 % on the pick's way and 66.0 % on any run now) *(checked: STATUS 2026-12-02)* | runs |
+
+In all about 8,600 lines *(guess: 360 in stage 0, 2,200 in A, 5,000 in B, 1,000 in D; stage M not counted)*. The D branch can start once B6 lands, rebased as B moves; the 85 % is the only thing its merge waits on.
+
+---
+
+## 7. Risks, open points and owner points
+
+### 7.1 Risks
+
+1. **The page's record with calls comes last.** Until D4 the kernel is held by the writes-only reading, which is weaker. If DEV-03's 85 % is late, 1a's end is late.
+2. **Joined plants and different off forms.** 11 page plants ride 5 shared switches and cannot be shown caught apart; M3, M7 and X7's kernel forms differ from the model's. Each row lists the union of monitors, written before the run.
+3. **Two codecs by one hand.** The plain codec may copy a mistake of `wire`'s. Mitigation: hand-made goldens from the page first, a different structure, the import walls.
+4. **The switch leaks into a build that must not have it.** Mitigation: 1.3's guards.
+5. **Steady-state allocation.** If CP1 is not met, the first suspects are the kept answers' deques and the overlay's ring *(reasoned)*.
+6. **The CRC on the kernel thread** costs about 13 % of the probe's record *(from 3.7's measure, made once outside the repo, provisional)*. If PERF-09 is missed on the quiet machine, the way out moves it to the journal's thread, which rewords `batch-checksum.1` (7.3 item 5).
+7. **Places in words** may cost more than the scratch loop's 1.28 to 2.11 times on the frame. PK8 shows it at B3, before any rule.
+8. **Cold places after the commit lag** at a million rows. PK6 measures it; warming a committed batch's places from its tail rows is the first thing to try *(checked: ROWSTORE part 1 names it)*.
+9. **M3's off form can fault** where the model's gave wrong rows: old tail rows read against another term's bytes may point outside the entry. The row lists the fault as a catch, written before the run.
+10. **Native and WASM may split on the kernel**, and P2 does not run the kernel. Mitigation now: no `usize` in state, by scan.
+11. **Stage 0 moves recorded evidence.** `retry` and the drop table change ModelPath's answers, so its record runs again.
+
+### 7.2 Open points (the builder's, one line each in STATUS)
+
+- **The key's split** (3.3): keep it, or bring the world to one depth per resource and keep SHAPES's one list. Settled before SHAPES is fixed for the build at slice 1's end.
+- **Below an array** (3.6): the kernel's clean `{}` is a split from `data` 5. It must close before slice 1's codec guard runs arrays, or the guard fails there.
+- `writer-judging.7`'s swapped-order off form: added only if T4 needs it.
+- Whether `view::log_end` and `view::table` sort, or the adapter does: read at B1.
+- The dials: chunk size, the index's 64 tables, the kept-answer pool: first values from B3's bench, settled by 1b's runs *(checked: ROWSTORE "What stays open")*.
+- Whether `stale-attempt` (145) stays a code: no rule makes it since V5-30 *(checked: SHAPES 11.7)*. 1a never writes it.
+- The ledger's `sites` and `proof`: stay "none-yet" until a tools change fills them from `rule-scan`; not needed for 1a's code.
+
+### 7.3 Owner points under V5-40
+
+V5-40 gives the owner promises, money, what is public or hard to undo, taste and direction *(checked: DECISIONS V5-40 item 1)*. Item 5 makes a shape no user reads a logged line before the first public release, and SHAPES 0 lets a draft change with no card *(checked)*. So the draft byte edits of 3.2, the key's split and the partition hash are the builder's lines. The owner may pull any line up (V5-40 item 2). What is the owner's, or may become so:
+
+1. **The version's text split** (SHAPES question 7). Users read a version's text: taste. 1a holds it as one constant and changes nothing; slice 1's timed pin decides whether the 16/47 draft stands.
+2. **Slice 1's 85 % of planted mistakes** (BUILD 3.2), a promise. With the kernel path 30 of the page's 35 plants can run, 85.7 % *(arithmetic)*; one miss puts it under the bar. The fallback, new ids to split joined plants, needs rule budget past slice 1's one spare (278 of 279) *(checked: STATUS 2026-12-02)*. If it comes to that, it is a card.
+3. **DEV-03's 85 % for models/call-stream** (V5-44 item 3). If it is not met, the stream's code is not merged and the bar comes back to the owner; whether slice 1a ends without the stream is direction.
+4. **The rule budget.** This design asks for no new id. Any split of joined plants, or a new id for the swapped-order off form, would.
+5. **`batch-checksum.1`'s text**, only if the CRC must leave the kernel thread to meet PERF-09: a requirement restated.
+6. **Refusal names for what slice 1 leaves out** (2.5): the other guard kinds, a multi-write ask, the value tags until B11. SHAPES 11.7 says their names are owed to the slice's page. Names users read are taste: if the list adds a word not in 11.7, it is a card.
+7. **The below-array edge** (7.2): if closing it means turning on part of `shape-rule.2` in slice 1, that moves a rule between slices against slice 1's budget (one spare): the owner's.
+8. **The relative pins' bars** (5.6) are the builder's tools, not PERF bars; PERF-08 and PERF-09 are unchanged. If the owner reads them as speed bars, they become a card.
+9. **Hard to undo later, not now:** the partition hash and the key's split are fixed for the build at slice 1's end and for users at the first public release, since a cursor carries slot numbers *(checked: SHAPES 3.3)*. Both are on the page from stage 0.4, so the owner sees them before then.
+10. **The quiet machine** (money) is still owed for the absolute bars; this design runs only relative and counted pins until it comes *(checked: STATUS "Next")*.
+
+Nothing here adds a promise or a word users see: `retry` while a call runs, `absent-row`, and a remove of nothing answering the row's version are decided (V5-44); `moved` and `no-leader` are inside-fero codes the client acts on alone *(checked: SHAPES 11.7)*.
+
+### 7.4 The builder's lines to log in stage 0
+
+The key's split and why (the world's mixed depths); record fields 5 to 7; the outcome byte and its codes; batch field 4 left out; mark fields read, written from stage M; the partition hash; `writer-judging.11`'s answers by class, `moved` with the target; `retry` for `stream-numbers.16`; `new:call.table` under `stream-numbers.8`; `--writes-only` as stage B's merge reading; `tally` as a feature; copying `data` 5's text and bytes spreads; the clean `{}` below an array as a named split; s09 not run on the kernel path.
+
+---
+
+## 8. Changes after review
+
+Two reviews read an earlier draft: one on the spec and the model (S1 to S21), one on speed and simplicity (F1 to F19). Each finding was checked against the files named before it was acted on. One line a finding: what it said, and what changed.
+
+### On the spec and the model
+
+- **S1** A first send's refusal must stay out of the log (`client-sessions.7`) *(checked: lead_path.rs ~880; ledger)*: 2.5 places it; `client-sessions.7` is a stage-B id (4.1); the kernel reads the copy number from `AskParts`.
+- **S2** The marks had no stage *(checked: BUILD 3.4 L2; ledger)*: stage M, owned by the deriver's design, with its ids and sites (2.2, 6); mark fields read strictly; the bare-mark gap named (3.2).
+- **S3** s09 cannot be planted on the kernel *(checked: lead_path.rs:947; lead.rs:3154, :3683, :813)*: s09 is not plantable on the kernel, and the plain model's `first_form` stays off for kernel runs, written on the page before the run (4.4).
+- **S4** A dropped proposal's answers go by class *(checked: lead_path.rs `dropped`; lead.rs:2849)*: 2.7's table; the world's check changes with it in 0.2.
+- **S5** `no-leader` with a hint has no SHAPES form *(checked: SHAPES 7.5 ANSWER field 7)*: done another way, `moved` with `where` = the target, which SHAPES and the client already carry *(checked: lead_client.rs:528)*; `no-leader` with no hint when Raft names none; no SHAPES edit.
+- **S6** No step edited SHAPES before new bytes *(checked: the branch's rule, the spec steers)*: stage 0.4 edits SHAPES 2, 5.1, 5.2, 5.3 and 7.5, and goldens are cut from the page.
+- **S7** The key's split comes from a world that breaks `record-key.1` *(checked: `fixed_keys`; `call-path.1` names the resource's depth)*: the departure is named (3.3), the split stays for 1a and goes into SHAPES, and the other way is an open point with a deadline (7.2).
+- **S8** Row numbers per group clash with one chunk list per resource *(checked: ROWSTORE part 4)*: `Chunks` sits outside the `Group` and is passed into `step` (2.2, 2.4).
+- **S9** `stream-numbers.5` covers plain writes too *(checked: lead_path.rs `note`, ~403)*: stage-B sites in the record writer and the apply (4.1); the call site is the third.
+- **S10** The per-change gates missed the pins, touched rules and P5 *(checked: BUILD T4; V5-32; slices.json)*: gates 9, 10 and 11 (5.4); touched rules run through `kernel-events` before the world can run.
+- **S11** The wrong run modes were named *(checked: main.rs `lead_path` runs `call_behind` only)*: `lead-sweep`, `lead-cover`, and `lead` for replays; `lead-path` only at stage D (5.3).
+- **S12** M1p's id *(checked: the ledger's evidence; lead.rs PLANTS; lead_path.rs `facts`)*: `judged-writes.4`, joined with G2, with a second site in `end.rs`.
+- **S13** Gate 6 contradicted stage 0: gate 6 allows a commit that says which hashes move and why.
+- **S14** NOTES 50's edges should be refused by name: partly taken. The below-bytes test is added and the array split named (3.6); refusing is rejected, since it needs the log-end value slice 1 does not keep and turns on part of `shape-rule.2` early.
+- **S15** The import wall must bar the path from the plain codec *(checked: sim's rules.rs)*: 1.2.
+- **S16** Refusals and asks the world never sends *(checked: SHAPES 7.5 fields 13, 15)*: 2.5 lists them, each with a unit test; their names are owed to the slice page (7.3 item 6).
+- **S17** s10 needs calls *(checked: lead.rs:814; scenario `call-unknown`)*: the switch stays in B, its page reading runs in D, and in B it counts only if writes-only `tail` seeds reach it (4.1).
+- **S18** The kernel control's reading: written before the first run (5.3); the control takes no kernel plant.
+- **S19** The ledger gate assumes nothing is built: rejected, since `tools/ledger-lib.mjs` reads only the ledger, never code *(checked)*, so markers break nothing; the stale `proof` text is an open point (7.2).
+- **S20** `raft-leader-transfer.2` had no place *(checked: no site in sim; raft status.rs:56)*: 1b's, where the kernel drives Raft; in 1a, 2.7 gives the same answer (4.3).
+- **S21** Owner points: the hash goes on the page, and a T4 shortfall is a promise: the hash goes into SHAPES 2 at 0.4; 7.3 items 2, 3 and 9.
+
+### On speed and simplicity
+
+- **F1** PK1 and PK5 cannot switch the CRC off *(checked: rule lib.rs: without `switch` the macro is its body)*: PK1 runs with the CRC on; PK5 times `wire::crc` alone.
+- **F2** That draft's dirty list grew without bound, so PK7 could not bite *(reasoned; ROWSTORE part 6 checked)*: no dirty list; the tail FIFO names the places to reset, at a loss and a drop (2.6); PK7 counts places over tail rows.
+- **F3** The CRC cannot be folded a record at a time *(checked: SHAPES 5.3, head first)*: one pass at seal (3.7).
+- **F4** Places in words cost on every compare and copy *(measured once outside the repo, provisional: 1.28 to 2.11 times in the scratch loop of 2.3)*: partly taken. Words stay, since 1b needs them and bytes would hide the cost; `place.rs` is lean (2.3); the cost is named and pinned (PK8 at B3).
+- **F5** `appended` walked every kept answer *(checked: lead_path.rs `appended`)*: local batch numbers; `appended` writes one row (2.6).
+- **F6** The leader's apply read the record again *(checked: best's kernel.rs `Op`)*: a tail row carries version, kind and spans; CP4 says "parses no record".
+- **F7** Parts kept a second copy of each batch *(checked: `Path::apply(&LogEntry)`)*: the apply reads the entry's own bytes; seal hands its buffer over by swap; CP1 allows one allocation a batch (the buffer Raft keeps); M3's fault risk named (7.1 item 9).
+- **F8** Waits repeated what the parts held: one FIFO holds apply facts and replies; a side list holds answers with no record, widened from repeats only to first sends' refusals and `skipped` (S1).
+- **F9** The added costs were not listed: 5.6's table; CP3 names both probes; `Judged` behind `tally`.
+- **F10** Timed pins did not bite on day one: bars written before their first run, guesses marked (5.6); gate 9 from B3; CP9 counts tables and bytes.
+- **F11** The world came late, and markers and counted pins last: the adapter at B1; writes-only seeds from B6; each marker in its site's commit; CP2 to CP4 at B5 and B6; tags 6, 9, 10 and fuzz moved to B11.
+- **F12** The twin and the input log were over-built *(checked: lead.rs compares each judgement, batch and apply in lockstep)*: both dropped; the event tables run per id instead.
+- **F13** The bench was not like for like *(checked: best's huge pages, its own profile)*: 5.6's five conditions.
+- **F14** One key index where ROWSTORE asks for many *(checked: ROWSTORE part 2)*: 64 tables by the hash's top bits (2.2).
+- **F15** The overlay's arena never gave bytes back *(reasoned)*: a ring arena; the overlay row keeps the key's hash (2.2).
+- **F16** The slot might cost a division *(checked: best's kernel.rs `slot_of` masks)*: a power-of-two count, checked in `Group::new`, and a mask.
+- **F17** The split must ride the ask too *(checked: SHAPES 7.5 field 14 is "as 5.1")*: the split is 5.1's, so the ask carries it (3.3).
+- **F18** A second Rust SHAPES codec: partly taken. Kept as an encoder and decoder so `append` stays an exact compare, and said plainly to be a test oracle, never shipped (3.4).
+- **F19** Small things: a pooled `VecDeque` per stream; the adapter's map only for calls.
+
+### Found while checking
+
+- A test inside `kernel` cannot assert `!SWITCHED`: a workspace-wide `cargo test` unifies features and turns the switch on *(reasoned from Cargo's feature unification, seen once outside the repo in a scratch workspace, 1.3)*. Replaced by a `cargo tree` check and the bench's assert (1.3).
+- After A1 (2026-12-03): 1.3's switch check named only the `rule feature "switch"` edge, which misses the switch turned on by the kernel's own default features. 1.3, CP6 and gate 12 now name the tool's method, which reads each package's features *(checked: tools/kernel-switch.mjs)*.
+- `definite()` lists `busy` but not `retry` *(checked: lead.rs:1932)*, and the world and monitors test `busy` by name in two more places *(checked: lead.rs:2531; lead_monitor.rs:461)*. Stage 0.1 covers all four.
+
+---
+
+## Sources
+
+The design was read against these files, as they stood before stage 0: `crates/sim/src/lead.rs` (`Path`, `Plantable`, `slot_of`, `PLANTS`, `MINIMA`, `Config::ALL`, `definite`, `Answer`, the loss and gain block ~2255 to 2310, the drop block ~2830 to 2860, the lockstep checks ~2510 and ~3560 to 3600), `lead_path.rs` (`note`, `facts`, `refuse`, `rest`, `rules`, `live_call`, `appended`, `dropped`, `committed`, `apply`, `gained`, `lost`), `lead_client.rs` (`fixed_keys`, the answer match), `lead_plain.rs` (`first_form`, `refuse_busy`), `lead_monitor.rs` (`all_unknown`), `crates/sim/tests/rules.rs`, `crates/rule/src/lib.rs` and its `Cargo.toml`, `crates/sim-run/src/main.rs` (the modes), the workspace and crate `Cargo.toml` files, `crates/raft/src/status.rs`, `spec/SHAPES.md` (0 to 5.3, 7.5, 11.7), `spec/ROWSTORE.md` (all), `spec/ledger.json` (the ids named), `spec/NOTES.md` 49 to 56, `spec/slices.json` (slice 1), `docs/DECISIONS.md` V5-40 and V5-44, `STATUS.md`, BUILD 3.2 and 3.4, `tools/ledger-lib.mjs`, `models/leader-path/README.md` and `run.sh`, and `probes/p4-perf/best` (`Cargo.toml`, README, `kernel.rs`).

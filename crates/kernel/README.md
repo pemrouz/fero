@@ -12,7 +12,9 @@ inputs give the same bytes, and the [simulator](../sim) can run it on seeded
 schedules, native and as WASM.
 
 It is empty today. Its parts come in slice 1a, one file at a time, each rule
-in its code wrapped in a `rule!` marker with the rule's id.
+in its code wrapped in a `rule!` marker with the rule's id. Their design, and
+the order they come in, is [DESIGN.md](DESIGN.md); code cites it by section,
+as "DESIGN 2.7".
 
 ## Rules the crate keeps
 
