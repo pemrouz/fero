@@ -1,6 +1,6 @@
 # The leader's path in V5-42's form
 
-A model study for slice 1a, made before its row store and write path are coded ([spec/NOTES](../../spec/NOTES.md) items 49 and 54; slices.json, slice 1, the models entry). It is a seeded simulation in [crates/sim](../../crates/sim/README.md) over the real Raft port, not a TLA+ model. **Run on 2026-11-30 and 2026-12-01: the pick `ka-c1` stands under real Raft** (see Results). **The owner then took `kag-c0` (V5-44); run again on 2026-12-02 with the call timeout counted per call, `kag-c0` stands too** (see "After the owner's answer"). No product code: the path here is a model. In slice 1a the kernel's own store runs the same seeds, schedules and monitors through the same trait.
+A model study for slice 1a, made before its row store and write path are coded ([spec/NOTES](../../spec/NOTES.md) items 49 and 54; slices.json, slice 1, the models entry). It is a seeded simulation in [crates/sim](../../crates/sim/README.md) over the real Raft port, not a TLA+ model. **Run on 2026-11-30 and 2026-12-01: the pick `ka-c1` stands under real Raft** (see Results). **The owner then took `kag-c0` (V5-44); run again on 2026-12-02 with the call timeout counted per call, `kag-c0` stands too** (see "After the owner's answer"). No product code: the path here is a model. In slice 1a the kernel's own store runs the same seeds, schedules and monitors through the same trait. Its two readings, writes-only and with calls, are fixed at the end of this page before their runs.
 
 Each claim below is marked: *(counted)* from the ledger or the record, *(checked)* by reading the file named, *(measured)* a time or a count from a run, or *(reasoned)* argued and not run. Every section before Results was written before the run and says what was run and how it is judged; nothing there is measured. Results says what the runs found.
 
@@ -686,3 +686,112 @@ The facts the spec does not yet state, which the path needs, each with what the 
 - To NOTES 50: `data` 5's field write on a text row spreads its characters (E12).
 
 **In the owner's weekly note:** the pick stands under real Raft; the runner-up's slow drain and what it costs (a long call holds its writer's whole slot); the spec gaps found, G2 and G3 among them, which users would see; the open point on a call's timeout.
+
+## The kernel's readings, fixed before their runs (2026-12-03)
+
+Slice 1a's kernel takes the model's path's place through the same trait, as [crates/kernel/DESIGN.md](../../crates/kernel/DESIGN.md) plans it ("the design" below). This page judges it twice: first by a **writes-only** reading, while calls are not yet built (the design's stage B), then by the page's own reading with calls (stage D). Both readings are written here before any run of them, and are not changed after a run. A change of reading needs a new dated paragraph that says why, and a fresh run. The model's path, ModelPath, runs the writes-only reading first, as its baseline.
+
+### Stage B: writes-only
+
+**What writes-only is.** A world with no calls and no server code. Each configuration keeps its chaos, its triggers and its dials. Its share of calls becomes whole-row sets: where a seed draws a call, the client makes a whole-row set on the key the call was aimed at, with a guard drawn as for any write. Server code makes no asks; only `calls` has server code, so only `calls` changes by it. Every draw is still made, so a seed changes only where it drew a call, and in `calls` also where server code ran *(checked: crates/sim/src/lead_client.rs, `Maker::make` draws every number before it picks the kind; `ServerSession::code` draws its burst whether or not it makes one)*. With no calls there are no handlers, runs or hand-ins. The stand-in main thread still takes, and in `listen` reads and listens. The scripts make their own asks with no draws, so writes-only changes none of them *(checked: lead_script.rs, `script_config` has no burst)*.
+
+**The configurations.** All 8 of the page, seeds 1 to 1,000 of each, at the page's heal of 200 calm ticks *(checked: lead.rs `Config::ALL`)*. Their asks become:
+
+| Configuration | Whole-row sets | Field writes | Removes | New keys |
+|---|---|---|---|---|
+| `base`, `lag`, `tail`, `cut`, `links`, `listen` | 70 % | 10 % | 10 % | 10 % |
+| `calls` | 76.6 % | 7.8 % | 7.8 % | 7.8 % |
+| `free` | 50 % | 10 % | 20 % | 20 % |
+
+*(arithmetic, from lead.rs `Config`)*. So `calls` is `base`'s chaos with a mix of its own. `free` keeps its free list on ModelPath, which has it in the model only; the kernel has none until slice 3, so for the kernel `free` is more removes and new keys.
+
+**The minima: 19 of the 33**, at the page's numbers. Each counter below rises with no call in the world *(counted: lead.rs `MINIMA` and `cover_value`, and where each counter rises in lead.rs and lead_client.rs)*:
+
+- `tail`: gains whose fold was not empty (300); earlier-term entries applied from bytes on a leader (300).
+- `cut`: tails cut by a former leader (100); leaderships won again by a copy that cut its tail (30).
+- `base`: judgements where a key's log-end version differs from its applied one (1,000); judgements of keys found only in the overlay (200); removes of nothing (100); field writes to a row not there, refused (50); guards on a key never written (50); stale-guard conflicts (100); applies from parts on a leader (10,000).
+- `links`: repeats waiting on tail entries (50); `gap` refusals (50); late copies answered as repeats (100); relayed asks whose forward got no answer, answered `unknown` (10).
+- `listen`: reads between takes (10,000); notices taken with a listener (10,000); windows with two records on one row (100).
+- the scripted `transfer-drop`: proposals Raft dropped (1).
+
+Left out, 14. The 9 read on `calls`, each a count of calls or of what a handler did: calls; late hand-ins dropped; nested calls finished; nested chains through the other group finished; root calls; handler writes to the other group; the two counts of asks made behind an unanswered call; and calls answered `ok`, then a later ask committed after a leader change. The 2 of the free list (places given to another key, places held back), which the kernel lacks until slice 3. And 3 read on `links` that only a call drives: calls answered `unknown` while their handler still ran; call copies answered `no-leader`, then taken by another server; and rechains, which a client makes only for a call told `unknown` *(checked: lead_client.rs `done`)*.
+
+**The monitors.** All of the page's, as built. With no calls, two compare less. `calls` compares nothing: it reads only calls and their runs. `reads` compares only in `listen`: elsewhere only handlers read *(checked: lead.rs `read_checked`, `check_call_answers`; lead_monitor.rs `call_record`)*. So the check against a vacuous pass asks every monitor but `calls`, `reads` and `mirror` to compare something in every configuration, and `reads` and `mirror` in `listen`.
+
+**The scripts: 10 of the 21**, those with no call and no free list: `lag-two-writes`, `new-key-tail`, `remove-tail`, `gain-fold`, `cut-and-replace`, `read-between`, `listen-window`, `answer-timing`, `field-97` and `transfer-drop`. Each must pass with no plant, and fail at once with each stage-B plant that names it, first caught by a monitor of that plant's row. In `cut-and-replace` server B's writes go through its own session; they are the script's own asks, not a configuration's server code. `remove-add-write` makes no call but needs the free list, so it is left out with M4. The other ten make calls *(checked: lead_script.rs)*.
+
+**The stage-B plants: 21 of the page's plants, on 17 ledger ids** (the design's 4.1). Each runs on its configuration, writes-only, from seed 1 until a seed is red with it and green without it, at most 200 seeds tried (E13), then on its scripts above. The first monitor that fires must be one of its row. On ModelPath the row is the page's, in the plant tables above, never widened. On the kernel the row is its id's in the design's 4.1, the union of the rows of the page's plants it carries, so it holds each of them *(checked)*. There each id runs in its own process, and a row whose code was never reached is "unproven: not reached", never "caught".
+
+| Ledger id | The page's plants | Configuration | Scripts | Monitors of the id's row (the design's 4.1) |
+|---|---|---|---|---|
+| `writer-judging.1` | M1, G1 | `base` | `lag-two-writes`, `remove-tail` | judge, guard, current |
+| `judged-writes.4` | M1p, G2 | `base` | `remove-tail` | judge, append, streams, finish, answers |
+| `fold-all.2` | M1o | `base` | `new-key-tail` | judge, guard |
+| `slot-sequence.1` | M1s | `base` | | judge, positions |
+| `stream-numbers.4` | M1m | `links` | | judge, streams |
+| `stream-numbers.8` | s10 | `tail`, counted only if reached | | answers, calls |
+| `judged-writes.6` | G3 | `base` | `remove-tail` | judge |
+| `writer-judging.2`, `.10` | X5 | `base` | `answer-timing` | answers |
+| `writer-judging.3` | X6 | `tail` | `answer-timing` | answers |
+| `writer-judging.5` | M2; M2r, X3 | `tail`; `cut` | `gain-fold`; `cut-and-replace` | judge, gain, guard |
+| `writer-judging.11` | D1 | scripted only | `transfer-drop` | judge, gain |
+| `row-store.1` | X1, X2 | `base` | `new-key-tail` | judge, guard, rows |
+| `row-store.9` | M3 | `cut` | `cut-and-replace` | rows; a kernel fault naming `row-store.2` |
+| `fold-all.1` | X7 | `base` | `field-97` | rows |
+| `row-store.3` | M6 | `listen` | `read-between` | reads |
+| `row-store.4` | M7 | `listen` | `listen-window` | mirror |
+
+s10's own script, `call-unknown`, makes calls, so it runs in stage D. Here s10 runs on `tail` writes-only seeds, where writes are sent again and answered as repeats too, and it counts only if a seed reaches and catches it. If none of 200 does, its line says so and the gate stands without it.
+
+The other 11 ids of the design's 4.1 have no page plant. On the kernel each gets the off form 4.1 fixes, with its monitors there and a configuration fixed now. ModelPath has no switch for them, so they run on the kernel only (step B9):
+
+| Ledger id | Configuration | Monitors (the design's 4.1) |
+|---|---|---|
+| `stream-numbers.5` | `base` | append, streams |
+| `stream-numbers.6` | `links` | streams, order |
+| `stream-numbers.7` | `links` | judge, streams |
+| `stream-numbers.9` | `links` | answers |
+| `client-sessions.7` | `base` | judge, append |
+| `judged-writes.1` | `base` | guard, judge |
+| `record-key.1` | `base` | positions, append |
+| `writer-time.3` | `base` | time |
+| `batch-checksum.1` | `base` | append; the adapter's CRC check |
+| `row-store.2` | `base` | the `from-parts` minimum; CP4 |
+| `row-version.1` | `base` | rows |
+
+`links` is where gaps, repeats and late copies are read; the rest go to `base`, the page's mix with its faults.
+
+**Not plantable on the kernel** (the design's 4.4), so not run in this reading: M4 (`row-store.7`, the free list, slice 3); M2c and M2t (partial forms of `writer-judging.5`, which would need code of their own); s14 (the slot leader's counter is the slot sequence, which `writer-judging.5`'s fold builds again, so there is no separate counter to forget); and s09 (once s09 turns the run stream off, the kernel cannot tell an ask made inside a run's own handler, so the plain model would pass the ask and the kernel refuse it). The client's and the world's plants, s01, s02 and s13, need calls, so they wait for stage D.
+
+**The gate** (the design's 5.3), all for `kag-c0`, at the page's heal:
+
+1. `lead-sweep --option kag-c0 --path kernel --writes-only`: all 8,000 seeds green, 1,000 of each configuration.
+2. `lead-cover --writes-only` over those files: the seeds add up, the 19 minima are met, and every monitor compared where this reading says.
+3. `lead-scripts --writes-only`: the 10 scripts green, and each stage-B plant that names one caught there by a monitor of its row.
+4. `lead-plants --writes-only`: the stage-B plants caught by a monitor of their row, s10 only if reached.
+5. T4: at least 24 of the 28 switchable ids of the design's 4.1 caught with the kernel's path (step B9).
+
+**The model's baseline.** ModelPath runs items 1 to 4 first, with today's runner, whose one path is the model's. T4 is the kernel's alone. The baseline is recorded in a folder of its own, results/writes-only-model/, never in results/'s own files, which hold the page's record. If it misses this gate, that is a finding about this reading or the model: it is recorded as found, and the reading is not changed after the run.
+
+**What it never stands for.** This reading never stands for the page's record. It has no call, no stream behind a call, no hand-in and no server code, so it shows nothing about them. Until stage D, the kernel is held only by this weaker reading (the design's 7.1, risk 1).
+
+### Stage D: the page's record with the kernel
+
+**What runs.** `CORE=kernel OPTIONS="kag-c0 ka-c0" sh models/leader-path/run.sh` (the design's 5.3): the pick and the control, on the kernel's path, with calls, the stream behind a call and server code, as the record ran on the model. No other option has a kernel form, so no other runs. It runs once models/call-stream meets DEV-03's 85 % or the owner answers [card 0009](../../spec/cards/0009-stream-bar.md), since the stream's code merges only then. If that answer changes what the kernel builds, this reading gets a dated paragraph before its first run.
+
+**How it is judged: the page's six conditions**, read for the kernel:
+
+1. Green on all its seeds: 8,000 seeds of each option, and for `kag-c0` the deep sweep, seeds 1,001 to 11,000 of `tail` and of `links`.
+2. `kag-c0`'s `order` count after a definite answer is 0 in every seed.
+3. Its count after `unknown` is recorded, and judges nothing.
+4. Every plant that applies to `kag-c0` and can run on the kernel is caught: the 30 of the design's 4.4. 27 ride kernel switches: the 21 of stage B, and M5, X4, s03, s04, s15 and s19 (the design's 4.2). Each is judged by its id's row, one process an id, and "not reached" is never a catch. The other 3, s01, s02 and s13, are the client's or the world's, judged by their rows on this page. The 5 that are not plantable are not run.
+5. The minima: 31 of the 33. The free list's two wait for slice 3.
+6. `lead-path`'s cost behind a call is recorded for `kag-c0` on the kernel. The model's was 12.
+
+Beside the six: the scripts, all but `remove-add-write` (20 of 21), pass with no plant, and fail at once with each runnable plant that names them; `chain`, `nest-pipe` and `nest-cross` run with no plant only, since s09 is not run. And T4: at least 28 of the 32 switchable ids caught (the design's 4.2).
+
+**s09 and the plain model.** s09 is not run with the kernel's path, and the plain model's first form, s09's form there, stays off for every kernel run (the design's 4.4).
+
+**The control `ka-c0` on the kernel** is the kernel with `stream-numbers.16` switched off for the whole run, so a writer's later ask is taken while its call runs. A process switches one id at a time, so the control takes no kernel plant. Only the client's and the world's plants that apply to it run: s01 and s02 (s13 does not apply to the control). ModelPath's control ran 32 of 32 *(checked: Results)*; the kernel's control runs 2. Its `order` count after a definite answer in `calls` must be above 0, as the model's control's was, or the pass is vacuous.
+
+**A red seed, a missed minimum or a plant not caught** is read as the page's reading says: replayed by its seed, the spec decides who is wrong (the kernel, the plain model or the spec), and every run is made again after a fix.
