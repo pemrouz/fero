@@ -42,7 +42,7 @@ Each shape below says which slice first builds it. A shape that slice 1 does not
 
 **One caution.** The record settles what most fields mean. It settles almost no sizes: it was written about rules, and the bytes were left for this page *(checked: BUILD 1.1, READY section 3)*. So most rows are P, and each P is a proposal for slice 1 to test. The thin path is the test of the shapes *(checked: BUILD 3.1)*.
 
-**The count today** *(counted by a script over the field tables of sections 1 to 10; a row with two letters counts as its least settled one, and letters in brackets are left out; a row with no letter, such as a dropped one, is not counted; recounted 2026-12-03)*: 246 rows. 36 are S, 120 are P, 49 are N, and 41 are O. So 205 rows have a value to build against, and 41 wait on a question of section 12.
+**The count today** *(counted by a script over the field tables of sections 1 to 10; a row with two letters counts as its least settled one, and letters in brackets are left out; a row with no letter, such as a dropped one, is not counted; recounted 2026-12-03)*: 246 rows. 33 are S, 122 are P, 48 are N, and 43 are O. So 203 rows have a value to build against, and 43 wait on a question of section 12.
 
 ## 1. The basic encodings
 
@@ -416,14 +416,14 @@ Rules that depend on it: `raft-log`, `raft-term-vote`, `raft-commit`, `raft-conf
 | 4 | resource check | when flag bit 0 is set: resource name `text`, protocol version `u8`, home group incarnation `varint` | Rides the first `ASK` or `SUB` for a resource on a link, and its answer | S (a reading of LAYERS 7, not modelled), O question 26 |
 | 5 | stream | `u64` | The writer's stream (`stream-numbers.1`): the id of the session that made the ask, a client's or a server life's own, or of a run's stream (`stream-numbers.15`), as 5.2 field 5. With the slot of the ask's partition (section 2) it names one stream. The same on every copy. A root call has no partition, so no slot and no stream: it carries its session's id here and 0 in fields 6, 7 and 10 | S (field: V5-30, `stream-numbers.1`), P (size, as 5.2 field 5; question 9, closed for the ask), O question 5 (who makes a session's id) |
 | 6 | number | `varint` | The ask's number in its stream, a write's or a call's: from 1, rising in the order the writer makes them (`stream-numbers.1`, `stream-numbers.2`). The same on every copy, so the leader knows a resend as a repeat (`stream-numbers.7`, `stream-numbers.8`). The leader copies it into the record (5.2 field 6) | S (field, `stream-numbers.2`), P (encoding; question 9, closed for the ask) |
-| 7 | floor | `varint` | The writer's lowest number in this stream not yet answered, so at most field 6 (`stream-numbers.9`). Worked out again for each copy, so a later copy may carry a higher floor. The leader copies the taken copy's floor into the record (5.2 field 7) | S (`stream-numbers.9`) |
+| 7 | floor | `varint` | The writer's lowest number in this stream not yet answered, so at most field 6 (`stream-numbers.9`). Worked out again for each copy, so a later copy may carry a higher floor. The leader copies the taken copy's floor into the record (5.2 field 7) | S (field, `stream-numbers.9`), P (encoding; question 9, closed for the ask) |
 | 8 | copy number | `varint` | 0 for a first send, then 1, 2, … The client takes only the answer to its latest copy | S (field), P (0 means "not sent before") |
 | 9 | time left | `varint`, milliseconds | The attempt's budget. Every hop takes off the time it held it | S (field), P (encoding) |
 | 10 | number before | `varint` | The last number below field 6 that this writer made in this stream and that was neither refused outside the log (a first send's refusal leaves no record, `client-sessions.7`) nor answered `unknown` (`stream-numbers.2`, `stream-numbers.14`). 0 before the writer's first ask to this slot in its life (`stream-numbers.3`). Worked out again for each copy, since a number can drop out between copies. The leader takes the ask only if the stream's high mark is at or above it and below field 6 (`stream-numbers.4`), and refuses `gap` when it is above the mark (`stream-numbers.6`), so writes sent together commit in the order made. Judged at the leader and not logged (5.2) | S (field, `stream-numbers.2`), P (encoding; question 9, closed for the ask) |
 | 11 | stage wanted | `u8` | Section 11.6. Built second; 0 in the first step | S (field), P (encoding) |
 | 12 | path | as a key, 5.1 field 2, two lists; both counts 0 for a root call | For a call, the lens's path. The leader refuses a path the method did not declare, `bad-path` | S (field), P (encoding) |
 | 13 | count | `varint` | How many writes follow. They share one partition, or the ask is refused `cross-partition` | P |
-| 14 | per write: the change | as 5.1 (its key as two lists), with a kind byte as 5.2 field 2 | What to change | S |
+| 14 | per write: the change | as 5.1 (its key as two lists), with a kind byte as 5.2 field 2 | What to change | S (field), P (encoding: this page's two lists, question 34) |
 | 15 | per write: guard | `u8` kind, then its operand: 0 none; 1 `version`, a position; 2 `equals`, a value; 3 `absent`; 4 `present`; 5 `lock`, the lock's name as `text`, then its token as a position; 6 `expired`, no operand | Judged at the leader. A failed guard answers `conflict`, and a stale lock token `fenced`. Slice 1 judges `version` and refuses the other five by name until slice 4. A guard code the leader does not know is a frame that does not decode (`links.3`), never a write taken unguarded | S (the six conditions, `judged-writes.1`), P (codes) |
 | 16 | per write: op | not drafted | Ops come in slice 4 (`judged-writes.2`). Slice 1 builds none: BUILD 3.4's one conditional write is the `version` guard of field 15 | O, question 20 |
 | 17 | per write: mark | as 5.2 fields 8 to 10, when the kind byte says so | A deriver's "this came from source record e" | S |
@@ -499,7 +499,7 @@ Why runs *(reasoned)*: the API gives every log entry its batch's writer time (`e
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
 | 1 | sub number | `varint` | | N |
-| 2 | code | `u8` | Section 11.7: `moved`, `expired`, `retry`, `end`, and for views `redeployed`, `view-too-big` | S (names), question 19 |
+| 2 | code | `u8` | Section 11.7: `moved`, `expired`, `retry`, `end`, and for views `redeployed`, `view-too-big` | S (names), O question 19 |
 | 3 | where | `text`; with `moved` | The server that serves it now | S (field), P (encoding) |
 | 4 | earliest | a cursor; with `expired` | The oldest place still kept | S (field), P (encoding) |
 
@@ -573,7 +573,7 @@ JavaScript hands down the writes app code made, each with the ask it answers, at
 | 1 | group | 18 | Which group's log takes it | P |
 | 2 | link and ask number | `u32`, `varint` | The ask this answers. From slice 4, a held row's hold ends once this write is judged (`app-judging.4`) | N |
 | 3 | outcome | `u8` | 0: the handler goes on; changes follow. 1: the handler or the rule ended; changes and the return value follow. 2: the app code refused; a refusal code and its reason follow | N |
-| 4 | refusal code | `u8`, with outcome 2 | The code (11.7) the app code gave, such as `threw`, `rule` or `invalid`. With `threw`, the changes a handler made before it threw still follow, and those it handed down before stay (`methods.10`); with any other code, no changes follow. The kernel answers a refusal once the log end it was judged on has committed (`writer-judging.2`) | N |
+| 4 | refusal code | `u8`, with outcome 2 | The code (11.7) the app code gave, such as `threw`, `rule` or `invalid`. With `threw`, the changes a handler made before it threw still follow, and those it handed down before stay (`methods.10`); with any other code, no changes follow. The kernel answers a refusal once the log end it was judged on has committed (`writer-judging.2`) | N (field), O question 19 (its number, from 11.7) |
 | 5 | reason or result | a value (section 4) | With a refusal, the author's own words (7.5's `ANSWER` field 9); with outcome 1, a call's return value. The kernel sends the answer once every write the call made has committed (`writer-judging.10`; field 10) | N |
 | 6 | changes | `varint` count, then each as 7.5's fields 14 to 17 | What to write. A write a call's handler made is judged as an ordinary write, with only the guard it carries (`writer-judging.9`). From slice 4, a write with a synchronous app rule is judged against the version its row came up at as well (`app-judging.3`) | S (the writes), P (encoding) |
 
