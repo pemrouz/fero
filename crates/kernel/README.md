@@ -19,7 +19,8 @@ as "DESIGN 2.7".
 ## Rules the crate keeps
 
 - `#![no_std]`, with `alloc`. It depends on `wire` and `rule` only, with no
-  build script.
+  build script. Its root is `src/lib.rs`: the manifest names no other path
+  for it, nor any other target.
 - No `unsafe`.
 - No `HashMap` or `HashSet`.
 - No floats.

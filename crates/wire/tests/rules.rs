@@ -20,6 +20,8 @@
 //!   `target_family`, `target_endian` or the target's other settings, nor
 //!   `unix` or `windows`, their short forms. A `cfg` on a feature is fine;
 //! - no dependency of any kind, no build script, and the workspace's lints.
+//!   The manifest has those tables and `[lib]`, which holds only `doctest =
+//!   false`, so the crate's root is `src/lib.rs`, where this scan reads.
 //!
 //! The WASM build is 32-bit and the native build is 64-bit. A machine-sized
 //! number in a byte form would make the two disagree. The bytes are fero's
@@ -411,21 +413,70 @@ fn wire_source_keeps_the_rules() {
     assert!(lib.lines().any(|l| l.trim() == "#![no_std]"), "src/lib.rs is not `#![no_std]`");
 }
 
+/// What the manifest breaks. Its tables are `[package]`, `[lib]`,
+/// `[dependencies]` and `[lints]`, in that order, with no key before the
+/// first: so no dev, build or target dependencies, no `[[bin]]` or other
+/// target, and no `lib.path` written above the tables. `[lib]` holds only
+/// `doctest = false`, since a `path` there takes the crate's root from any
+/// place, where the scan of `src/` never reads it. No build script, which
+/// runs on the building machine with `std`. No dependency, and the
+/// workspace's lints.
+fn manifest_broken(manifest: &str) -> Vec<String> {
+    let lines: Vec<&str> = manifest.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+    let tables: Vec<&str> = lines.iter().copied().filter(|l| l.starts_with('[')).collect();
+    let mut broken = Vec::new();
+    if tables != ["[package]", "[lib]", "[dependencies]", "[lints]"] {
+        broken.push(format!("the tables are {tables:?}"));
+    }
+    if !lines.first().is_some_and(|l| l.starts_with('[')) {
+        broken.push("a key comes before the first table".to_string());
+    }
+    if lines.iter().any(|l| l.split('=').next().is_some_and(|key| key.trim() == "build")) {
+        broken.push("it names a build script".to_string());
+    }
+    if table(manifest, "[lib]") != ["doctest = false"] {
+        broken.push(format!("[lib] holds {:?}, not only `doctest = false`", table(manifest, "[lib]")));
+    }
+    if !table(manifest, "[dependencies]").is_empty() {
+        broken.push("the wire crate has a dependency".to_string());
+    }
+    if table(manifest, "[lints]") != ["workspace = true"] {
+        broken.push("it does not take the workspace's lints".to_string());
+    }
+    broken
+}
+
 #[test]
-fn wire_depends_on_nothing() {
+fn wire_manifest_keeps_the_rules() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap();
-    assert!(manifest.lines().any(|l| l.trim() == "[dependencies]"), "no [dependencies] table");
-    assert!(table(&manifest, "[dependencies]").is_empty(), "the wire crate has no dependency");
-    // No other way in for outside code: dev, build and target dependencies,
-    // and a build script, which runs on the building machine with `std`.
-    for line in manifest.lines() {
-        let l = line.trim();
-        assert!(!(l.starts_with('[') && l.contains("dependencies") && l != "[dependencies]"), "the manifest has {l}");
-        assert!(!l.starts_with("build ="), "the manifest names a build script");
-    }
+    let broken = manifest_broken(&manifest);
+    assert!(broken.is_empty(), "the wire crate's manifest breaks its rules:\n{}", broken.join("\n"));
     assert!(!root.join("build.rs").exists(), "the wire crate has a build script");
-    assert_eq!(table(&manifest, "[lints]"), ["workspace = true"], "the wire crate takes the workspace's lints");
+}
+
+#[test]
+fn the_manifest_check_can_fail() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    let planted = |from: &str, to: &str| {
+        assert!(manifest.contains(from), "the plant's anchor is gone: {from}");
+        manifest.replacen(from, to, 1)
+    };
+    let bad = [
+        planted("[lib]\n", "[lib]\npath = \"elsewhere/lib.rs\"\n"),
+        planted("[lib]\n", "[ lib ]\n"),
+        planted("[package]\n", "lib.path = \"elsewhere/lib.rs\"\n\n[package]\n"),
+        planted("[lints]\n", "[[bin]]\nname = \"bytes\"\npath = \"elsewhere/main.rs\"\n\n[lints]\n"),
+        planted("[lints]\n", "[target.'cfg(unix)'.dependencies]\nrule = { path = \"../rule\" }\n\n[lints]\n"),
+        planted("[lints]\n", "[dev-dependencies]\nkernel = { path = \"../kernel\" }\n\n[lints]\n"),
+        planted("[lib]\n", "build = \"build.rs\"\n\n[lib]\n"),
+        planted("[dependencies]\n", "[dependencies]\nraft = { path = \"../raft\" }\n"),
+        planted("[lints]\nworkspace = true", "[lints]\nworkspace = false"),
+    ];
+    for (k, manifest) in bad.iter().enumerate() {
+        assert!(!manifest_broken(manifest).is_empty(), "plant {k} not seen:\n{manifest}");
+    }
 }
 
 #[test]
@@ -543,6 +594,4 @@ fn the_wire_scan_can_fail() {
     ] {
         assert!(broken_in("value.rs", line).is_empty(), "reported, but fine: {line}");
     }
-    let manifest = "[dependencies]\nraft = { path = \"../raft\" }\n\n[lints]\nworkspace = true\n";
-    assert_eq!(table(manifest, "[dependencies]"), ["raft = { path = \"../raft\" }"]);
 }

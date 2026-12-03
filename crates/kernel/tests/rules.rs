@@ -10,7 +10,9 @@
 //!   would be a change to the kernel's design, named here when made.)
 //! - it depends on `wire` and `rule` and nothing else, with no build script
 //!   and the workspace's lints; its features are `switch` (which turns on
-//!   `rule`'s switch) and `tally`, and none is on by default;
+//!   `rule`'s switch) and `tally`, and none is on by default. The manifest
+//!   has those tables and `[lib]`, which holds only `doctest = false`, so
+//!   the crate's root is `src/lib.rs`, where this scan reads;
 //! - no file names the simulator, Raft, a clock, a random source, a
 //!   build-time setting or a file read while building (`include!`,
 //!   `include_bytes!`, `include_str!`, which also bring in code or bytes
@@ -452,29 +454,78 @@ fn kernel_source_keeps_the_rules() {
     assert!(lib.lines().any(|l| l.trim() == "#![no_std]"), "src/lib.rs is not `#![no_std]`");
 }
 
+/// What the manifest breaks. Its tables are `[package]`, `[lib]`,
+/// `[features]`, `[dependencies]` and `[lints]`, in that order, with no key
+/// before the first: so no dev, build or target dependencies, no `[[bin]]`
+/// or other target, and no `lib.path` written above the tables. `[lib]`
+/// holds only `doctest = false`, since a `path` there takes the crate's
+/// root from any place, where the scan of `src/` never reads it. No build
+/// script, which runs on the building machine with `std`. The kernel
+/// depends on `wire` and `rule` only, with no feature of theirs turned on;
+/// its features are `switch` and `tally`, none on by default; it takes the
+/// workspace's lints.
+fn manifest_broken(manifest: &str) -> Vec<String> {
+    let lines: Vec<&str> = manifest.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+    let tables: Vec<&str> = lines.iter().copied().filter(|l| l.starts_with('[')).collect();
+    let mut broken = Vec::new();
+    if tables != ["[package]", "[lib]", "[features]", "[dependencies]", "[lints]"] {
+        broken.push(format!("the tables are {tables:?}"));
+    }
+    if !lines.first().is_some_and(|l| l.starts_with('[')) {
+        broken.push("a key comes before the first table".to_string());
+    }
+    if lines.iter().any(|l| l.split('=').next().is_some_and(|key| key.trim() == "build")) {
+        broken.push("it names a build script".to_string());
+    }
+    if table(manifest, "[lib]") != ["doctest = false"] {
+        broken.push(format!("[lib] holds {:?}, not only `doctest = false`", table(manifest, "[lib]")));
+    }
+    let deps = sorted(table(manifest, "[dependencies]"));
+    if deps != ["rule = { path = \"../rule\" }", "wire = { path = \"../wire\" }"] {
+        broken.push(format!("the dependencies are {deps:?}, not wire and rule with no feature of theirs"));
+    }
+    let features = sorted(table(manifest, "[features]"));
+    if features != ["switch = [\"rule/switch\"]", "tally = []"] {
+        broken.push(format!("the features are {features:?}, not `switch` and `tally` with none on by default"));
+    }
+    if table(manifest, "[lints]") != ["workspace = true"] {
+        broken.push("it does not take the workspace's lints".to_string());
+    }
+    broken
+}
+
 #[test]
-fn kernel_depends_on_wire_and_rule_only() {
+fn kernel_manifest_keeps_the_rules() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap();
-    assert_eq!(
-        sorted(table(&manifest, "[dependencies]")),
-        ["rule = { path = \"../rule\" }", "wire = { path = \"../wire\" }"],
-        "the kernel depends on the wire and rule crates only, with no feature of theirs turned on"
-    );
-    // No other way in for outside code: dev, build and target dependencies,
-    // and a build script, which runs on the building machine with `std`.
-    for line in manifest.lines() {
-        let l = line.trim();
-        assert!(!(l.starts_with('[') && l.contains("dependencies") && l != "[dependencies]"), "the manifest has {l}");
-        assert!(!l.starts_with("build ="), "the manifest names a build script");
-    }
+    let broken = manifest_broken(&manifest);
+    assert!(broken.is_empty(), "the kernel's manifest breaks its rules:\n{}", broken.join("\n"));
     assert!(!root.join("build.rs").exists(), "the kernel crate has a build script");
-    assert_eq!(table(&manifest, "[lints]"), ["workspace = true"], "the kernel crate takes the workspace's lints");
-    assert_eq!(
-        sorted(table(&manifest, "[features]")),
-        ["switch = [\"rule/switch\"]", "tally = []"],
-        "the kernel's features are `switch` and `tally`, and none is on by default"
-    );
+}
+
+#[test]
+fn the_manifest_check_can_fail() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    let planted = |from: &str, to: &str| {
+        assert!(manifest.contains(from), "the plant's anchor is gone: {from}");
+        manifest.replacen(from, to, 1)
+    };
+    let bad = [
+        planted("[lib]\n", "[lib]\npath = \"elsewhere/lib.rs\"\n"),
+        planted("[lib]\n", "[ lib ]\n"),
+        planted("[package]\n", "lib.path = \"elsewhere/lib.rs\"\n\n[package]\n"),
+        planted("[lints]\n", "[[bin]]\nname = \"judge\"\npath = \"elsewhere/main.rs\"\n\n[lints]\n"),
+        planted("[lints]\n", "[target.'cfg(unix)'.dependencies]\nrule = { path = \"../rule\" }\n\n[lints]\n"),
+        planted("[lints]\n", "[dev-dependencies]\nsim = { path = \"../sim\" }\n\n[lints]\n"),
+        planted("[lib]\n", "build = \"build.rs\"\n\n[lib]\n"),
+        planted("wire = { path = \"../wire\" }", "wire = { path = \"../wire\", features = [\"x\"] }"),
+        planted("tally = []", "tally = []\ndefault = [\"switch\"]"),
+        planted("[lints]\nworkspace = true", "[lints]\nworkspace = false"),
+    ];
+    for (k, manifest) in bad.iter().enumerate() {
+        assert!(!manifest_broken(manifest).is_empty(), "plant {k} not seen:\n{manifest}");
+    }
 }
 
 #[test]

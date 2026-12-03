@@ -16,6 +16,8 @@ golden bytes made by hand from the page.
 ## Rules the crate keeps
 
 - `#![no_std]`, with `alloc`. No dependency of any kind and no build script.
+  Its root is `src/lib.rs`: the manifest names no other path for it, nor
+  any other target.
 - No `unsafe`.
 - No `HashMap` or `HashSet`.
 - No floats.
