@@ -12,6 +12,7 @@ The commits of each step that has some, by subject, oldest first. This block say
 - **0.4** "spec(shapes): the kernel's first bytes, drawn on the page before any code", "spec(shapes): finish the first bytes' edit: question 4's journal half", "docs(status): the kernel's first bytes and its other calls, as builder's lines", "spec(notes): item 36 says what SHAPES section 12 now holds", "spec(shapes): field states that read too settled, and what stays owed", "spec(shapes): the ask's stream, number, floor and number before", "spec(notes): item 36 follows question 9's close and question 34's gap", "docs(status): the ask's numbers as a builder's line, and the key's split" and "spec(shapes): four state cells that read too settled".
 - **A1** "feat(kernel, wire): two empty crates and the walls they keep", "docs(crates): the wire and kernel pages, and CLAUDE.md names them", "fix(kernel, wire): a test-only item no longer hides the lines below it", "fix(kernel, wire): the walls ban build-time settings and included files", "fix(sim): a test-only item no longer hides the lines below it", "fix(kernel, wire): the walls ban #[path] and code picked by the target", "docs(status): step A1's builder's lines, and the loop measured once", "fix(kernel, wire): the walls read strings and comments as the compiler does", "fix(kernel, wire): a line with an item after its attribute ends a test module's head", "fix(kernel, wire): the walls refuse a crate root outside src/", "fix(kernel, wire): a cfg in the walls reads only a feature or test", "fix(kernel, wire): the walls see a typed number and a float literal" and "docs(kernel, wire, status): the walls make a native and WASM split less likely, not impossible".
 - **A2** "spec(shapes): the slot's hash gets two check values", "feat(wire): whole numbers, the strict reader and the one usize bridge", "feat(wire): bytes and text, a length then the bytes", "feat(wire): the CRC-32, slice-by-8 with tables built at compile time", "feat(wire): a version, as a position and as a 63-bit number", "feat(wire): a partition's slot, FNV-1a 64 masked", "test(sim): the world's slot is the slot SHAPES gives, checked against wire", "test(wire): random bytes are read strictly, in their one legal form" and "docs(wire, kernel, status): step A2's pages and builder's lines".
+- **A3** "feat(wire): a value, written, read strictly, walked and compared", "feat(wire): set and remove a field inside a value's bytes, by data 5's laws" and "docs(wire, kernel, status): step A3's pages and builder's lines".
 
 ## Before you read
 
@@ -125,7 +126,7 @@ Cargo unifies features over one build, so a workspace-wide `cargo build` or `car
 | `version.rs` | 3.1, 3.2 | `Version { epoch, seq }` and its 63-bit pack; the 16/47 split as one constant (question 7, the owner's) |
 | `slot.rs` | 2 | `slot_of(payload, mask) -> u16`: FNV-1a 64, `& mask` |
 | `crc.rs` | 5.3 | CRC-32/IEEE, slice-by-8, tables at compile time |
-| `value.rs` | 4 | write, walk, skip, find a field, equals. Tags 1 to 5, 7, 8 on the path to green; 6, 9, 10 refused by name until their own commit (B11) |
+| `value.rs` | 4 | write, walk, skip, find a field, equals. Tags 1 to 5, 7, 8 on the path to green, and 9, 10 since A3, since the edits' edges need them; 6 refused by name until its own commit (B11) |
 | `edit.rs` | 4 | `set_at` and `remove_at` on value bytes, each giving `Changed` or `Same` (3.6) |
 | `change.rs` | 5.1 | the key in its two lists (3.3), `at`, the value |
 | `record.rs` | 5.2 | a writer into an open batch buffer; a strict reader in place; mark fields (bit 6) read strictly; an unknown tail skipped (11.11) |
@@ -244,7 +245,7 @@ ModelPath's order, held under `writer-judging.7` *(checked: lead_path.rs `judge`
 
 A `skipped` answer rests on the log end the same way. Until stage D, steps 1, 4 and 5 are absent, and a call is refused with an internal code the writes-only world never meets. Until stage M, a marked ask is refused the same way; nothing sends one before the deriver. The kernel has no free list, so ModelPath's `gone` map has no twin *(checked: lead_path.rs `facts`)*.
 
-**Asks the world never sends**, each refused by name with a unit test: the five guard kinds past `version` (SHAPES 7.5 field 15 says slice 1 refuses them by name); writes to two partitions in one ask, `cross-partition` (13); an ask with more than one write, until the slice page says how one is judged; value tags 6, 9, 10 until B11. Where SHAPES 11.7 has no name yet, the names are owed to the slice page (SHAPES 11.7's last line), and the kernel uses one internal code that never ships (7.3 item 6).
+**Asks the world never sends**, each refused by name with a unit test: the five guard kinds past `version` (SHAPES 7.5 field 15 says slice 1 refuses them by name); writes to two partitions in one ask, `cross-partition` (13); an ask with more than one write, until the slice page says how one is judged; value tags 6, 9, 10 until B11 (`wire` reads 9 and 10 from A3, but the judge refuses them until B11, so no row holds an array or bytes before then). Where SHAPES 11.7 has no name yet, the names are owed to the slice page (SHAPES 11.7's last line), and the kernel uses one internal code that never ships (7.3 item 6).
 
 ### 2.6 The tail
 
@@ -595,7 +596,7 @@ Small commits, each green on 5.4. Sizes are lines of Rust with tests and goldens
 |---|---|---|---|
 | A1 | empty `wire` and `kernel`, lints, the three walls, the `cargo tree` check, the loop time measured | T0 | 150 |
 | A2 | `wire`: `num`, `text`, `crc`, `version`, `slot` | goldens; the CRC check value | 350 |
-| A3 | `wire`: `value` (tags 1 to 5, 7, 8; the others refused by name), `edit` with the spreads | goldens; the edit laws | 550 |
+| A3 | `wire`: `value` (tags 1 to 5, 7 to 10; the float refused by name), `edit` with the spreads | goldens; the edit laws | 550 *(built: 2,176 lines in its two files and their tests, counted: wc)* |
 | A4 | `wire`: `change`, `record`, `batch`, `ask` | goldens; strict reads | 600 |
 | A5 | `sim`: `lead_plain_shapes.rs`, `Path::BYTES`, term and offset to `plain.batch` | the goldens through the plain codec; ModelPath's hashes unchanged | 550 |
 
@@ -613,7 +614,7 @@ Small commits, each green on 5.4. Sizes are lines of Rust with tests and goldens
 | B8 | `window`: take, listen, reads; markers; CP5 | E13 tables; `listen` seeds | 450 |
 | B9 | `KERNEL_PLANTS`, `lead-plants --path kernel`, the hit proof | stage-B plants; T4 at least 24 of 28 | 250 |
 | B10 | the writes-only reading's full run; PK2 to PK6 set; STATUS lines | 5.3's stage-B gate. **The plain path merges here** | runs |
-| B11 | value tags 6, 9, 10; the fuzz loop | goldens; fuzz | 250 |
+| B11 | value tag 6 (9 and 10 came at A3); the judge takes 6, 9, 10; the fuzz loop | goldens; fuzz | 250 |
 
 B11 is off the path to green and lands before 1a ends: BUILD 3.2 allows no stand-in at a slice's end *(checked)*.
 
@@ -651,7 +652,11 @@ In all about 8,600 lines *(guess: 360 in stage 0, 2,200 in A, 5,000 in B, 1,000 
 ### 7.2 Open points (the builder's, one line each in STATUS)
 
 - **The key's split** (3.3): keep it, or bring the world to one depth per resource and keep SHAPES's one list. Settled before SHAPES is fixed for the build at slice 1's end.
-- **Below an array** (3.6): the kernel's clean `{}` is a split from `data` 5. It must close before slice 1's codec guard runs arrays, or the guard fails there.
+- **Below an array** (3.6): the kernel's clean `{}` is a split from `data` 5. It must close before slice 1's codec guard runs arrays, or the guard fails there. `wire` makes it for an index inside the array too, which `data` 5 keeps and SHAPES 4 could hold, and `shape-rule.2` lets that write through from slice 4, so that part closes by then at the latest.
+- **Inherited names** (3.6): `wire`'s edits read own fields only, and `data` 5 reads a property, so a write of undefined to `toString` is `Same` on a server and writes a field on a client. `__proto__` is refused from slice 4 (`shape-rule.2`, `lens.4`); the other inherited names are not.
+- **Past 60 deep**: `set_at` refuses a write that would nest past 60 (`TooDeep`), so the judge refuses such an ask before it is logged (B5).
+- **A number step at or past 2^53**: a client reads it as a JavaScript number, so it may name another field. A4's change reader refuses it by name, or SHAPES 5.1 bounds it.
+- **A remove of an array's item at the fold**: `wire` refuses it (`SparseHole`), and `data` 5 throws before its version moves. B4 says what the fold does; no row holds an array before B11.
 - `writer-judging.7`'s swapped-order off form: added only if T4 needs it.
 - Whether `view::log_end` and `view::table` sort, or the adapter does: read at B1.
 - The dials: chunk size, the index's 64 tables, the kept-answer pool: first values from B3's bench, settled by 1b's runs *(checked: ROWSTORE "What stays open")*.
