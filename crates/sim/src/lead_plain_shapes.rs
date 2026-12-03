@@ -500,6 +500,9 @@ impl<'a> Reader<'a> {
         let n = self.varint()?;
         let mut r = Reader::new(self.take(n)?);
         let k = kind_of(r.byte()?);
+        // Change type 3 must be understood in a record of any kind, a kind
+        // a reader may skip included (SHAPES 11.11 rule 3).
+        type_of(k.ty)?;
         let mut more = Vec::new();
         if k.more {
             loop {
@@ -521,7 +524,6 @@ impl<'a> Reader<'a> {
         if k.record > 2 {
             return Err(Refused::MustUnderstand);
         }
-        type_of(k.ty)?;
         let plain = k.ty == 0 && !k.at;
         if (k.record == 1 && !plain) || (k.record == 2 && (!plain || !k.mark)) {
             return Err(Refused::BadKind);
@@ -904,6 +906,19 @@ mod tests {
         let mut b = vec![5];
         put_int(&mut b, i64::from(i32::MAX) + 1);
         assert_eq!(Reader::new(&b).value(), Err(Refused::IntTooBig));
+    }
+
+    #[test]
+    fn change_type_3_is_refused_in_a_kind_that_may_be_skipped() {
+        // Kind 6 with type 3, `at` and six more-flags bytes: the type is
+        // read first, so neither the kind nor the flags let it be skipped.
+        let bytes = [0x0b, 0xbb, 0xc1, 0xaa, 0x83, 0xba, 0xa4, 0x7f, 0xe9, 0x84, 0xdd, 0x01];
+        assert_eq!(Reader::new(&bytes).record(), Err(Refused::MustUnderstand));
+        // The same record with type 0 is skipped, its flags kept.
+        let mut skip = bytes;
+        skip[1] = 0xb8;
+        let r = Reader::new(&skip).record().unwrap();
+        assert_eq!((r.seq, r.body, r.more), (3_621_481, Body::Skipped(6), vec![0xc1, 0xaa, 0x83, 0xba, 0xa4, 0x7f]));
     }
 
     #[test]

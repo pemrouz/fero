@@ -664,6 +664,7 @@ const CASES: &[(&str, Case)] = &[
     ("bad-record-no-stream", Bad(Form::Record, Refused::PastEnd)),
     ("bad-record-kind-3", Bad(Form::Record, Refused::MustUnderstand)),
     ("bad-record-type-3", Bad(Form::Record, Refused::MustUnderstand)),
+    ("bad-record-skip-type-3", Bad(Form::Record, Refused::MustUnderstand)),
     ("bad-record-outcome-at", Bad(Form::Record, Refused::BadKind)),
     ("bad-record-mark-slot", Bad(Form::Record, Refused::BadSlot)),
     ("bad-record-flags-zero", Bad(Form::Record, Refused::EmptyFlags)),

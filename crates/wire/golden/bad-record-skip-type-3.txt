@@ -1,0 +1,5 @@
+= {"form":"record","refused":"MustUnderstand"}
+03  # SHAPES 5.2 field 1 length: 3 bytes follow
+17  # SHAPES 5.2 field 2 kind: change type 3, record kind 5; kind 5 may be skipped, but type 3 must be understood in a record of any kind (SHAPES 11.11 rule 3); refused
+05  # SHAPES 5.2 field 4 slot sequence: 5
+00  # SHAPES 5.2 a byte of the record
