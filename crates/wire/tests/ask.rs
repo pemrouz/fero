@@ -1,8 +1,8 @@
 //! One write of an ask (SHAPES 7.5 fields 14, 15 and 17) and the parts the
 //! judge reads. Each guard round trips, each refusal is by name and leaves
 //! the reader where it was, the change goes into a record whole, and seeded
-//! random writes, and bytes mutated from them, are read strictly: refused
-//! by name, or read in their one legal form.
+//! random writes, bytes mutated from them and random bytes are read
+//! strictly: refused by name, or read in their one legal form.
 
 use wire::ask::{put_ask_write, put_guard, AskParts, Guard, Write};
 use wire::change::{put_change, Step, Type};
@@ -274,4 +274,56 @@ fn random_writes_round_trip_and_mutated_bytes_are_read_strictly() {
     }
     // Both ways were taken often enough for the check to mean something.
     assert!(accepted > 3_000 && refused > 3_000, "{accepted} accepted, {refused} refused");
+}
+
+#[test]
+fn random_bytes_are_read_strictly_as_a_write() {
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let (mut accepted, mut refused) = (0u32, 0u32);
+    // For each field of a write, pieces that read and pieces that do not,
+    // so a fair share of the reads get far and each field is tried.
+    let rows: &[&[u8]] = &[&[0x01, 0x01, 0x01, 0x61], &[0x01, 0x02, 0xac, 0x02], &[0x00], &[0x01, 0x03, 0x00]];
+    let paths: &[&[u8]] = &[&[0x00], &[0x01, 0x01, 0x01, 0x78], &[0x80, 0x00], &[0x01]];
+    let ats: &[&[u8]] = &[&[], &[0x02, 0x02], &[0x01, 0x00], &[0x02, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x10]];
+    let values: &[&[u8]] = &[&[], &[0x01], &[0x05, 0x02], &[0x06], &[0x00]];
+    let guards: &[&[u8]] = &[
+        &[0x00],
+        &[0x01, 0x01, 0xac, 0x02],
+        &[0x02, 0x05, 0x04],
+        &[0x03],
+        &[0x04],
+        &[0x05, 0x01, 0x6c, 0x00, 0x07],
+        &[0x06],
+        &[0x07],
+        &[0x01, 0x80],
+    ];
+    let marks: &[&[u8]] = &[&[], &[0x01, 0x72, 0x07, 0x00, 0x02], &[0x01, 0x72, 0x00, 0x10, 0x02], &[0x01, 0xff]];
+    let strays: &[&[u8]] = &[&[], &[], &[0x00], &[0x80], &[0xff, 0x01]];
+    for _ in 0..200_000 {
+        // A kind byte, most times one a write may hold, else any byte.
+        let kind = if rng.below(4) == 0 {
+            u8::try_from(rng.below(256)).unwrap()
+        } else {
+            *rng.pick(&[0x00, 0x01, 0x02, 0x21, 0x40, 0x41, 0x61, 0x22])
+        };
+        let mut bytes = vec![kind];
+        for field in [rows, paths, ats, values, guards, marks, strays] {
+            bytes.extend_from_slice(rng.pick(field));
+        }
+        let mut r = Reader::new(&bytes);
+        match r.ask_write() {
+            Ok(w) => {
+                let took = bytes.len() - r.rest().len();
+                assert_eq!(again(&w), bytes[..took], "took {:02x?} from {bytes:02x?}", &bytes[..took]);
+                assert_eq!(w.change.bytes(), &bytes[1..1 + w.change.bytes().len()]);
+                accepted += 1;
+            }
+            Err(_) => {
+                assert_eq!(r.rest(), &bytes[..], "{bytes:02x?}: a refused read moved the reader");
+                refused += 1;
+            }
+        }
+    }
+    // Both ways were taken often enough for the check to mean something.
+    assert!(accepted > 5_000 && refused > 5_000, "{accepted} accepted, {refused} refused");
 }
