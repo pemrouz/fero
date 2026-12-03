@@ -99,6 +99,8 @@ Shape state: **draft**. Built in slice 1.
 
 Where a slot must be said (a cursor, a `DELTA`), a `u16` slot goes first.
 
+**A position fits a version** (a draft). A position and a version (3.2) name the same place, so a position's two numbers fit the version's split: an epoch below 2^16 and a sequence below 2^47, by the draft pick. A reader refuses by name a position past it, an epoch first, so no position is read that no version can say *(reasoned)*. The split is question 7's; when it is settled, this bound moves with it.
+
 ### 3.2 A version, as a number and as text
 
 Shape state: **draft**. Built in slice 1. The text is seen by users, so it is the first shape to become fixed for users.
