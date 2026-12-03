@@ -65,7 +65,9 @@ out only a file's unit test module, so a test-only item, such as a method
 under `#[cfg(test)]`, never hides the shipped lines below it.
 `tests/plant_ids.rs` reads spec/ledger.json and fails if a leader-path plant
 row names an id the ledger does not hold, or not the id whose evidence names
-that plant.
+that plant. `tests/writes_only_page.rs` reads models/leader-path's page and
+fails if the writes-only reading's lists in `sim` (its minima, scripts and
+stage-B plants) are not the ones the page writes out.
 
 ## The feature `trap-width`
 

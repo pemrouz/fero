@@ -4569,11 +4569,12 @@ mod tests {
         }
     }
 
-    /// The writes-only reading's lists are of the page's: 19 distinct
-    /// minima, 21 built plants on rows whose configurations and scripts
-    /// the reading runs, and 10 scenarios.
+    /// The writes-only reading's lists hold together: 19 distinct minima,
+    /// 21 built plants on rows whose configurations and scripts the
+    /// reading runs, and 10 scenarios. `tests/writes_only_page.rs` checks
+    /// that they are the page's.
     #[test]
-    fn the_writes_only_lists_are_the_pages() {
+    fn the_writes_only_lists_hold_together() {
         use crate::lead_script::{SCENARIOS, SCRIPTS_WRITES_ONLY};
         let mut ids: Vec<&str> = MINIMA_WRITES_ONLY.to_vec();
         ids.sort_unstable();
