@@ -58,7 +58,9 @@ same lines before and after these were added)*.
   but `lead` and `num` and renames nothing it takes, so no code reaches
   one from the other through a third file.
 
-`tests/rules.rs` reads the source and fails if a rule is broken.
+`tests/rules.rs` reads the source and fails if a rule is broken. It leaves
+out only a file's unit test module, so a test-only item, such as a method
+under `#[cfg(test)]`, never hides the shipped lines below it.
 `tests/plant_ids.rs` reads spec/ledger.json and fails if a leader-path plant
 row names an id the ledger does not hold, or not the id whose evidence names
 that plant.
