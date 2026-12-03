@@ -10,18 +10,42 @@
 //! and calls this crate for bytes. So the rule markers live in the kernel,
 //! and this crate needs no dependency at all.
 //!
-//! It is empty today. The forms come in the order of the kernel's design
-//! (`crates/kernel/DESIGN.md`, section 6, stage A): numbers, text, the
-//! checksum, the version and the slot first; then values and the edits; then
-//! changes, records, batches and the ask's parts.
+//! The forms come in the order of the kernel's design
+//! (`crates/kernel/DESIGN.md`, section 6, stage A). Built so far: `num`
+//! (whole numbers, the strict reader and the one bridge to `usize`).
+//! Still to come: text, the checksum, the version and the slot; then
+//! values and the edits; then changes, records, batches and the ask's parts.
+//!
+//! Every read is strict. It never panics and never reads past the end of its
+//! bytes: it gives a [`Refused`] that names what was wrong, and leaves the
+//! reader where it was.
 //!
 //! Rules this crate keeps: no `std`, no `unsafe`, no dependency, no hashed
 //! containers, no floats, no build-time setting or file read while building,
 //! no `#[path]`, no code picked by the target, and no `usize` or `isize`
 //! outside `num.rs`, the one bridge to slice positions. The WASM build is
-//! 32-bit and the native build is 64-bit; both must give the same bytes. `tests/rules.rs` reads the source and fails if a
-//! rule is broken.
+//! 32-bit and the native build is 64-bit; both must give the same bytes.
+//! `tests/rules.rs` reads the source and fails if a rule is broken.
 
 #![no_std]
 
 extern crate alloc;
+
+pub mod num;
+
+pub use num::Reader;
+
+/// Why bytes were refused. A read gives one of these in place of a panic,
+/// and its name says what was wrong.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// The bytes end before the field does.
+    PastEnd,
+    /// A `varint` written longer than its shortest form. SHAPES 1 makes only
+    /// the shortest form legal, so a value has one form and a strict decode
+    /// shows bytes canonical.
+    LongVarint,
+    /// A `varint` of 2^64 or more: its tenth byte holds more than the top
+    /// bit of a `u64`, or says more bytes follow.
+    BigVarint,
+}

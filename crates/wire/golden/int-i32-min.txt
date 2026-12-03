@@ -1,0 +1,1 @@
+ff ff ff ff 0f  # SHAPES 4 tag 5 int: -2147483648, the smallest i32, a varint through zigzag (4294967295)

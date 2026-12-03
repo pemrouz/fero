@@ -1,0 +1,164 @@
+//! The golden files, in `golden/`: one case a file. Each line is hex bytes,
+//! then `#` and the SHAPES field they hold. They are made by hand from the
+//! page's tables, never by an encoder (the kernel's design, 3.5), so a
+//! mistake shared by this crate's writer and its reader still shows here.
+//!
+//! For each case this test encodes the meaning and compares the bytes, and
+//! decodes the bytes and compares the meaning. A case whose bytes the page
+//! makes illegal has no meaning to encode: its bytes must be refused, by
+//! name, and leave the reader where it was. Every file has a case here, and
+//! every case has a file.
+
+use std::fs;
+use std::path::Path;
+
+use wire::num::{put_int, put_u16, put_u32, put_u64, put_varint};
+use wire::{Reader, Refused};
+
+/// What a golden file's bytes say.
+#[derive(Clone, Debug, PartialEq)]
+enum Meaning {
+    Varint(u64),
+    Int(i64),
+    U16(u16),
+    U32(u32),
+    U64(u64),
+}
+
+/// Which form a file's bytes are read as.
+#[derive(Clone, Copy, Debug)]
+enum Form {
+    Varint,
+    Int,
+    U16,
+    U32,
+    U64,
+}
+
+/// A golden file's case: bytes that say a meaning, or bytes the page makes
+/// illegal in a form, with the refusal they must get.
+enum Case {
+    Good(Meaning),
+    Bad(Form, Refused),
+}
+
+use Case::{Bad, Good};
+
+/// Every golden file, by name without `.txt`, and its case.
+const CASES: &[(&str, Case)] = &[
+    ("varint-0", Good(Meaning::Varint(0))),
+    ("varint-1", Good(Meaning::Varint(1))),
+    ("varint-127", Good(Meaning::Varint(127))),
+    ("varint-128", Good(Meaning::Varint(128))),
+    ("varint-max", Good(Meaning::Varint(u64::MAX))),
+    ("int-i32-min", Good(Meaning::Int(i32::MIN as i64))),
+    ("u16", Good(Meaning::U16(0x0102))),
+    ("u32", Good(Meaning::U32(0x0102_0304))),
+    ("u64", Good(Meaning::U64(0x0102_0304_0506_0708))),
+    ("bad-varint-long", Bad(Form::Varint, Refused::LongVarint)),
+    ("bad-varint-big", Bad(Form::Varint, Refused::BigVarint)),
+    ("bad-varint-past-end", Bad(Form::Varint, Refused::PastEnd)),
+];
+
+impl Meaning {
+    fn form(&self) -> Form {
+        match self {
+            Meaning::Varint(_) => Form::Varint,
+            Meaning::Int(_) => Form::Int,
+            Meaning::U16(_) => Form::U16,
+            Meaning::U32(_) => Form::U32,
+            Meaning::U64(_) => Form::U64,
+        }
+    }
+
+    fn write(&self, out: &mut Vec<u8>) {
+        match *self {
+            Meaning::Varint(v) => put_varint(out, v),
+            Meaning::Int(n) => put_int(out, n),
+            Meaning::U16(v) => put_u16(out, v),
+            Meaning::U32(v) => put_u32(out, v),
+            Meaning::U64(v) => put_u64(out, v),
+        }
+    }
+}
+
+/// Reads one meaning of `form` from `r`.
+fn read(form: Form, r: &mut Reader<'_>) -> Result<Meaning, Refused> {
+    Ok(match form {
+        Form::Varint => Meaning::Varint(r.varint()?),
+        Form::Int => Meaning::Int(r.int()?),
+        Form::U16 => Meaning::U16(r.u16()?),
+        Form::U32 => Meaning::U32(r.u32()?),
+        Form::U64 => Meaning::U64(r.u64()?),
+    })
+}
+
+/// The bytes of a golden file. Every line is one or more bytes, each two
+/// lowercase hex digits, then `#` and the SHAPES field they hold; a line
+/// that is not panics, naming the file and the line.
+fn bytes_of(name: &str, text: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        let at = format!("{name}.txt:{}", n + 1);
+        let (hex, field) = line.split_once('#').unwrap_or_else(|| panic!("{at}: no `#` and SHAPES field"));
+        assert!(field.trim_start().starts_with("SHAPES "), "{at}: the field does not name SHAPES");
+        let tokens: Vec<&str> = hex.split_whitespace().collect();
+        assert!(!tokens.is_empty(), "{at}: no bytes");
+        for t in tokens {
+            let hex_digit = |c: u8| c.is_ascii_digit() || (b'a'..=b'f').contains(&c);
+            assert!(t.len() == 2 && t.bytes().all(hex_digit), "{at}: `{t}` is not two lowercase hex digits");
+            out.push(u8::from_str_radix(t, 16).unwrap());
+        }
+    }
+    out
+}
+
+fn golden_dir() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("golden")
+}
+
+#[test]
+fn every_golden_case_encodes_to_its_bytes_and_decodes_to_its_meaning() {
+    for (name, case) in CASES {
+        let text = fs::read_to_string(golden_dir().join(format!("{name}.txt"))).unwrap();
+        let bytes = bytes_of(name, &text);
+        let mut r = Reader::new(&bytes);
+        match case {
+            Good(meaning) => {
+                let mut out = Vec::new();
+                meaning.write(&mut out);
+                assert_eq!(out, bytes, "{name}: the meaning encodes to other bytes");
+                assert_eq!(
+                    read(meaning.form(), &mut r),
+                    Ok(meaning.clone()),
+                    "{name}: the bytes decode to another meaning"
+                );
+                assert!(r.is_done(), "{name}: bytes are left after the meaning");
+            }
+            Bad(form, why) => {
+                assert_eq!(read(*form, &mut r), Err(*why), "{name}: the bytes are not refused by name");
+                assert_eq!(r.rest(), &bytes[..], "{name}: a refused read moved the reader");
+            }
+        }
+    }
+}
+
+#[test]
+fn every_golden_file_has_a_case_and_every_case_a_file() {
+    let mut files: Vec<String> =
+        fs::read_dir(golden_dir()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    files.sort();
+    let mut cases: Vec<String> = CASES.iter().map(|(name, _)| format!("{name}.txt")).collect();
+    cases.sort();
+    assert_eq!(files, cases);
+}
+
+#[test]
+fn the_golden_reader_refuses_a_bad_line() {
+    let bad =
+        ["80 01", "8 01  # SHAPES 1", "80 1g  # SHAPES 1", "80 01  # 1 varint", "  # SHAPES 1", "80 0A  # SHAPES 1"];
+    for line in bad {
+        assert!(std::panic::catch_unwind(|| bytes_of("plant", line)).is_err(), "`{line}` was read");
+    }
+    assert_eq!(bytes_of("plant", "80 01  # SHAPES 1 varint\n02  # SHAPES 1 u8"), [0x80, 0x01, 0x02]);
+}

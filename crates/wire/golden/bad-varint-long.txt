@@ -1,0 +1,1 @@
+80 00  # SHAPES 1 varint: 0 in two bytes, not its shortest form; refused
