@@ -44,7 +44,10 @@ is skipped and the next seed tried; it is no catch and does not count toward `--
 E13). The line names the seeds skipped, `(skipped, red without the plant: seed <s>, ...)`. A line
 `caught <id> <rule> caught by <monitor> at seed <s> of <config>; scenario <name>: caught by
 <monitor>` each, then `ok lead plants <O>: N of N planted mistakes seen`. A plant not caught, or
-first caught by a monitor outside its row on the page, is a `FAIL plant` line.
+first caught by a monitor outside its row on the page, is a `FAIL plant` line. `--only id,...`
+runs only the plants named; an id that names no plant the run holds (an unknown id, or with
+`--writes-only` one that is not a stage-B plant, such as s09) is refused, and the mode exits 2
+having run nothing.
 
 `lead-scripts` runs each scripted scenario with no plant, which must pass, then with each built
 plant that applies to the option and names it, which must be caught by a monitor in its row. It
@@ -52,7 +55,8 @@ ends `ok lead scripts <O>: N of N`.
 
 `lead-path` runs the scripted path `call-behind` with the page's dials and prints `path <O>
 write-p copies <c> commits <m> ticks <t>; write-q copies <c> commits <m> ticks <t>; cost <n>`, then
-`ok lead path`. models/call-stream's second tie-break reads the cost.
+`ok lead path`. models/call-stream's second tie-break reads the cost. The cost behind a call is
+read only with calls, so `--writes-only` is refused here (exit 2).
 
 `lead-sweep` runs the seeds of each configuration (by default seeds 1 to 1,000 of all eight). With
 `--shard i/n` it runs only the seeds whose distance from the first is `i` modulo `n`, so `n`
@@ -119,5 +123,6 @@ It is a crate of its own so that the `sim` library stays free of `std`.
 
 `cargo test --release -p sim-run` runs its own tests: how `lead-cover` reads a shard file and
 checks that its seeds add up and that its shards ran one reading, the monitors the writes-only
-reading asks for, decision E13's rule for a plant's catch, and that a plant counted only if
-reached fails when a seed reached it and none caught it.
+reading asks for, decision E13's rule for a plant's catch, that a plant counted only if reached
+fails when a seed reached it and none caught it, and that `lead-plants --only` and `lead-path`
+refuse what the run does not hold.

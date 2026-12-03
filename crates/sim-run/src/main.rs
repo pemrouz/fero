@@ -888,11 +888,15 @@ fn lead_plants(args: &[String]) -> ExitCode {
     let only: Vec<&str> = flag(args, "--only").map(|o| o.split(',').collect()).unwrap_or_default();
     let Some(heal) = heal_dial(args, "lead-plants") else { return ExitCode::from(2) };
     let Some(wo) = writes_only_dial(args, "lead-plants", opt) else { return ExitCode::from(2) };
+    let left = plants_left_out(&only, wo, opt);
+    if !left.is_empty() {
+        let what = if wo { "the stage-B plants" } else { "the built plants that apply" };
+        eprintln!("sim-run lead-plants: --only names no plant this run holds: {}; it runs {what}", left.join(", "));
+        return ExitCode::from(2);
+    }
     std::panic::set_hook(Box::new(|_| {}));
     let (mut seen, mut all, mut unproven) = (0, 0, 0);
-    for row in PLANTS.iter().filter(|r| {
-        Plant::BUILT.contains(&r.plant) && r.plant.applies(opt) && (!wo || Plant::STAGE_B.contains(&r.plant))
-    }) {
+    for row in PLANTS.iter().filter(|r| runs_plant(r.plant, wo, opt)) {
         if !only.is_empty() && !only.contains(&row.id) {
             continue;
         }
@@ -983,9 +987,24 @@ fn lead_plants(args: &[String]) -> ExitCode {
     }
 }
 
+/// Whether `lead-plants` runs a plant's row under `opt`: a built plant
+/// that applies to it, and with `--writes-only` a stage-B one.
+fn runs_plant(plant: Plant, wo: bool, opt: StreamOption) -> bool {
+    Plant::BUILT.contains(&plant) && plant.applies(opt) && (!wo || Plant::STAGE_B.contains(&plant))
+}
+
+/// The `--only` ids that name no plant this run holds.
+fn plants_left_out<'a>(only: &[&'a str], wo: bool, opt: StreamOption) -> Vec<&'a str> {
+    only.iter().copied().filter(|id| !PLANTS.iter().any(|r| r.id == *id && runs_plant(r.plant, wo, opt))).collect()
+}
+
 /// `lead-path --option O`: the `call-behind` path's counts for one option.
 fn lead_path(args: &[String]) -> ExitCode {
     let Some((oname, opt)) = option(args, "lead-path") else { return ExitCode::from(2) };
+    if args.iter().any(|a| a == "--writes-only") {
+        eprintln!("sim-run lead-path: --writes-only has no form here: the cost behind a call is read with calls");
+        return ExitCode::from(2);
+    }
     std::panic::set_hook(Box::new(|_| {}));
     match catch_unwind(AssertUnwindSafe(|| call_behind(opt))) {
         Ok(Ok(b)) => {
@@ -1211,6 +1230,38 @@ mod tests {
         // A plant with no reach counter counts no reach.
         let c = plant_catch(tail, opt, Plant::M2, 1);
         assert_eq!((c.first.map(|f| f.0), c.reached), (Some(1), 0));
+    }
+
+    fn args(words: &[&str]) -> Vec<String> {
+        words.iter().map(|w| (*w).to_string()).collect()
+    }
+
+    fn code(c: ExitCode) -> String {
+        format!("{c:?}")
+    }
+
+    #[test]
+    fn only_names_a_plant_the_run_has() {
+        // `--only` with an id the run does not hold once ran no plant and
+        // ended `ok lead plants kag-c0: 0 of 0`: an unknown id, or with
+        // `--writes-only` a plant that is not a stage-B one, such as s09.
+        let two = code(ExitCode::from(2));
+        for only in ["nosuch", "s09", "M2,s09"] {
+            let a = args(&["lead-plants", "--option", "kag-c0", "--writes-only", "--only", only]);
+            assert_eq!(code(lead_plants(&a)), two, "--only {only}");
+        }
+        let a = args(&["lead-plants", "--option", "kag-c0", "--only", "nosuch"]);
+        assert_eq!(code(lead_plants(&a)), two);
+        assert_eq!(plants_left_out(&["M2", "s09"], true, StreamOption::parse("kag-c0").expect("an option")), ["s09"]);
+        assert!(plants_left_out(&["M2", "s09"], false, StreamOption::parse("kag-c0").expect("an option")).is_empty());
+    }
+
+    #[test]
+    fn lead_path_refuses_the_writes_only_reading() {
+        // The cost behind a call is read only with calls (stage D). The
+        // mode once ignored the flag and ran with calls.
+        let a = args(&["lead-path", "--option", "kag-c0", "--writes-only"]);
+        assert_eq!(code(lead_path(&a)), code(ExitCode::from(2)));
     }
 
     #[test]
