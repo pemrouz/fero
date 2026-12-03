@@ -149,7 +149,8 @@ pub struct Steps<'a> {
 }
 
 /// Two lists are equal when they hold the same bytes and the same steps are
-/// left to walk.
+/// left to walk. The walk's reader holds the list's own bytes only, so what
+/// follows a list in the bytes it was read from does not count.
 impl PartialEq for Steps<'_> {
     fn eq(&self, other: &Self) -> bool {
         self.left == other.left && self.bytes == other.bytes && self.r.rest() == other.r.rest()
@@ -330,9 +331,12 @@ impl<'a> Reader<'a> {
         for _ in 0..count {
             r.step()?;
         }
+        // The walk reads the list's own steps only, so two lists compare
+        // by their own bytes, whatever follows them.
+        let steps = Reader::new(r.since(first));
         let bytes = r.since(*self);
         *self = r;
-        Ok(Steps { left: count, r: first, bytes })
+        Ok(Steps { left: count, r: steps, bytes })
     }
 
     /// A key: the row key's steps, which name a row, then the field path's.

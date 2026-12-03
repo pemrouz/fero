@@ -60,6 +60,28 @@ fn a_change_round_trips_and_its_bytes_are_what_it_read() {
 }
 
 #[test]
+fn equal_changes_read_from_different_bytes_are_equal() {
+    // The same change in an ask, before a guard, and in a record, at the
+    // end: the bytes after it differ, the change does not.
+    let bytes = change_bytes(&[Step::Text("eu"), Step::Text("u1")], &[Step::Number(0)], None, Some(&[0x01]));
+    let in_ask = [&bytes[..], &[0x01, 0x01, 0xac, 0x02]].concat();
+    let a = Reader::new(&in_ask).change(Type::Update, false).unwrap();
+    let b = Reader::new(&bytes).change(Type::Update, false).unwrap();
+    assert_eq!(a, b);
+    assert_eq!(a.rows(), b.rows());
+    // A walk part way along equals another at the same step, and not one
+    // at another step.
+    let (mut ra, mut rb) = (a.rows(), b.rows());
+    ra.next();
+    assert_ne!(ra, rb);
+    rb.next();
+    assert_eq!(ra, rb);
+    // Another change is not equal.
+    let other = change_bytes(&[Step::Text("eu"), Step::Text("u2")], &[Step::Number(0)], None, Some(&[0x01]));
+    assert_ne!(Reader::new(&other).change(Type::Update, false).unwrap(), b);
+}
+
+#[test]
 fn a_remove_reads_no_value() {
     let mut bytes = change_bytes(&[Step::Text("u1")], &[], None, None);
     bytes.extend_from_slice(&enc(&Value::Int(1)));
