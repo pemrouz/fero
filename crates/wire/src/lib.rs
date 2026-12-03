@@ -22,9 +22,11 @@
 //!   laws;
 //! - `change`: a change, its key as two lists of steps, `at` and the value;
 //! - `record`: a record in the log, written in place into a batch's buffer
-//!   and read strictly, its marks and its unknown tail included.
+//!   and read strictly, its marks and its unknown tail included;
+//! - `batch`: a batch, sealed in place under one checksum, and read
+//!   strictly from one Raft entry's bytes.
 //!
-//! Still to come: batches and the ask's parts.
+//! Still to come: the ask's parts.
 //!
 //! Every read is strict. It never panics and never reads past the end of its
 //! bytes: it gives a [`Refused`] that names what was wrong, and leaves the
@@ -41,6 +43,7 @@
 
 extern crate alloc;
 
+pub mod batch;
 pub mod change;
 pub mod crc;
 pub mod edit;
@@ -136,4 +139,14 @@ pub enum Refused {
     /// An outcome other than 1 to 3, a refusal code of 0, which means done,
     /// or an outcome's key with a field-path step (SHAPES 5.2 field 11).
     BadOutcome,
+    /// A batch whose length is not its entry's, or is shorter than an empty
+    /// batch; or, when sealing, a buffer with no batch begun in it, or a
+    /// batch past a `u32`'s count of bytes (SHAPES 5.3).
+    BadLength,
+    /// A batch whose checksum is not the CRC of its other bytes (SHAPES 5.3
+    /// field 10, `batch-checksum.1`).
+    BadCrc,
+    /// A batch whose entry kind is not 0, records. Kind 1, a member change,
+    /// has bytes that are open (SHAPES question 11), so it is not read yet.
+    BadEntryKind,
 }

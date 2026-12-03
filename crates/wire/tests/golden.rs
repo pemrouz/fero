@@ -12,6 +12,7 @@
 use std::fs;
 use std::path::Path;
 
+use wire::batch::{self, Head};
 use wire::change::{put_change, put_steps, Change, Step, Steps, Type};
 use wire::crc::crc32;
 use wire::num::{len64, put_int, put_u16, put_u32, put_u64, put_varint};
@@ -279,6 +280,10 @@ enum Meaning<'a> {
     Record(R<'a>),
     /// A record as the reader gives it back.
     RecordBack(RBack<'a>),
+    /// A batch (SHAPES 5.3): its head's given fields, then its records.
+    Batch(Head, &'a [R<'a>]),
+    /// A batch as the reader gives it back.
+    BatchBack(Head, Vec<RBack<'a>>),
 }
 
 /// Which form a file's bytes are read as.
@@ -302,6 +307,8 @@ enum Form {
     Outcome,
     /// A record.
     Record,
+    /// A batch: one Raft entry's bytes.
+    Batch,
 }
 
 /// A golden file's case: bytes that say a meaning, or bytes the page makes
@@ -319,6 +326,49 @@ const U1: Step<'static> = Step::Text("u1");
 const UPDATE: Form = Form::Change(Type::Update, false);
 const N9: Numbers = Numbers { stream: 9, number: 3, floor: 2 };
 const TOTALS: Mark<'static> = Mark { reader: "totals", slot: 7, place: 300 * 256 + 1 };
+/// The head of the golden batches: a zero resource id, as in the
+/// simulator, group 1, term 2, base offset 5, and a writer time.
+const HEAD: Head = Head { resource: [0; 16], group: 1, term: 2, base: 5, time: 1_700_000_000_000 };
+/// The records of `batch-three`: those of `record-change` and
+/// `record-outcome`, then a remove.
+const THREE: &[R<'static>] = &[
+    R {
+        seq: 5,
+        more: &[],
+        numbers: Some(N9),
+        mark: None,
+        body: RB::Change(C {
+            ty: Type::Update,
+            rows: &[U1],
+            path: &[Step::Text("name")],
+            at: None,
+            value: Some(V::Text("ab")),
+        }),
+        tail: &[],
+    },
+    R {
+        seq: 6,
+        more: &[],
+        numbers: Some(Numbers { stream: 9, number: 4, floor: 4 }),
+        mark: None,
+        body: RB::Outcome(&[U1], Outcome::Refusal(50)),
+        tail: &[],
+    },
+    R {
+        seq: 7,
+        more: &[],
+        numbers: Some(Numbers { stream: 9, number: 5, floor: 1 }),
+        mark: None,
+        body: RB::Change(C {
+            ty: Type::Remove,
+            rows: &[Step::Text("eu"), U1],
+            path: &[Step::Text("x")],
+            at: None,
+            value: None,
+        }),
+        tail: &[],
+    },
+];
 /// A change to row `u1` that sets it to null: 7 bytes.
 const U1_NULL: C<'static> = C { ty: Type::Update, rows: &[U1], path: &[], at: None, value: Some(V::Null) };
 
@@ -562,6 +612,15 @@ const CASES: &[(&str, Case)] = &[
     ("bad-record-mark-slot", Bad(Form::Record, Refused::BadSlot)),
     ("bad-record-flags-zero", Bad(Form::Record, Refused::EmptyFlags)),
     ("bad-record-change-past-length", Bad(Form::Record, Refused::PastEnd)),
+    ("batch-empty", Good(Meaning::Batch(HEAD, &[]))),
+    ("batch-one", Good(Meaning::Batch(HEAD, THREE.split_at(1).0))),
+    ("batch-three", Good(Meaning::Batch(HEAD, THREE))),
+    ("bad-batch-crc", Bad(Form::Batch, Refused::BadCrc)),
+    ("bad-batch-length", Bad(Form::Batch, Refused::BadLength)),
+    ("bad-batch-entry-kind-1", Bad(Form::Batch, Refused::BadEntryKind)),
+    ("bad-batch-count-past", Bad(Form::Batch, Refused::PastEnd)),
+    ("bad-batch-trailing", Bad(Form::Batch, Refused::Trailing)),
+    ("bad-batch-record", Bad(Form::Batch, Refused::MustUnderstand)),
 ];
 
 impl Meaning<'_> {
@@ -583,6 +642,7 @@ impl Meaning<'_> {
             Meaning::ChangeBack(c) => Form::Change(c.ty, c.at.is_some()),
             Meaning::Outcome(..) | Meaning::OutcomeBack(..) => Form::Outcome,
             Meaning::Record(_) | Meaning::RecordBack(_) => Form::Record,
+            Meaning::Batch(..) | Meaning::BatchBack(..) => Form::Batch,
         }
     }
 
@@ -594,6 +654,7 @@ impl Meaning<'_> {
             Meaning::Change(c) => Meaning::ChangeBack(c.back()),
             Meaning::Outcome(rows, outcome) => Meaning::OutcomeBack(rows.to_vec(), *outcome),
             Meaning::Record(rec) => Meaning::RecordBack(rec.back()),
+            Meaning::Batch(head, records) => Meaning::BatchBack(*head, records.iter().map(R::back).collect()),
             other => other.clone(),
         }
     }
@@ -632,7 +693,14 @@ impl Meaning<'_> {
                 put_outcome(out, &Reader::new(&b).steps().unwrap(), outcome);
             }
             Meaning::Record(ref rec) => rec.write(out),
-            Meaning::ChangeBack(_) | Meaning::OutcomeBack(..) | Meaning::RecordBack(_) => {
+            Meaning::Batch(head, records) => {
+                batch::begin(out);
+                for rec in records {
+                    rec.write(out);
+                }
+                batch::seal(out, &head, u32::try_from(records.len()).unwrap()).unwrap();
+            }
+            Meaning::ChangeBack(_) | Meaning::OutcomeBack(..) | Meaning::RecordBack(_) | Meaning::BatchBack(..) => {
                 unreachable!("a meaning read back is never written")
             }
         }
@@ -679,6 +747,13 @@ fn read<'a>(form: Form, r: &mut Reader<'a>) -> Result<Meaning<'a>, Refused> {
             Meaning::OutcomeBack(row.collect(), outcome)
         }
         Form::Record => Meaning::RecordBack(RBack::of(&r.record()?)),
+        Form::Batch => {
+            // A batch is one entry's bytes: all that is left.
+            let b = batch::read(r.rest())?;
+            r.take(r.left())?;
+            let records = b.records().map(|rec| RBack::of(&rec)).collect();
+            Meaning::BatchBack(b.head(), records)
+        }
     })
 }
 

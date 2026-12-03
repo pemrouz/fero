@@ -1,0 +1,221 @@
+//! A batch (SHAPES 5.3): the records one leader appends together, encoded
+//! once, under one checksum.
+//!
+//! | # | Field | Bytes |
+//! |---|---|---|
+//! | 1 | length | `u32`: the whole batch's bytes, the checksum's included |
+//! | 2 | group | 18 bytes: the resource id, 16, then the group number as a `u16` |
+//! | 3 | term | `u64` |
+//! | 4 | not used | no bytes: Raft names each entry's index itself |
+//! | 5 | base offset | `u64`: the first record's offset; record i is at base + i |
+//! | 6 | writer time | `u64`, milliseconds since 1970 |
+//! | 7 | entry kind | `u8`: 0 records, 1 a member change |
+//! | 8 | count | `u32`: how many records follow |
+//! | 9 | records | as SHAPES 5.2, one after another |
+//! | 10 | checksum | `crc` over fields 1 to 9 |
+//!
+//! The head, fields 1 to 8, is [`HEAD`] bytes, so an empty batch is
+//! [`EMPTY`] with its checksum. A new leader's first entry is an empty batch
+//! of kind 0. In the simulator the resource id is zero.
+//!
+//! **The writer** works in place, in one buffer: [`begin`] keeps room for
+//! the head, the record writers ([`crate::record`]) append each record, and
+//! [`seal`] fills the head, with the length and the count it now knows, then
+//! appends the checksum in one pass over the bytes. It allocates nothing
+//! beyond the buffer it is given.
+//!
+//! **The read** ([`read`]) takes one Raft entry's bytes, since a batch is
+//! one entry (SHAPES question 4). It is strict and never panics. It checks
+//! the length against the entry's, then the checksum, before it trusts any
+//! other field. Then it reads the head and every record, strictly, so a
+//! batch it gives holds only records that read. It refuses by name a length
+//! that is not the entry's or is shorter than an empty batch
+//! ([`Refused::BadLength`]), a checksum that does not match
+//! ([`Refused::BadCrc`]), an entry kind other than 0
+//! ([`Refused::BadEntryKind`]: a member change's bytes are open, SHAPES
+//! question 11), bytes after the counted records ([`Refused::Trailing`]),
+//! and, as [`Reader::record`] does, a record that does not read.
+//!
+//! Two things are not checked here, on purpose: the 1 MB cap on a batch,
+//! whose exact count and whose fit with a 1 MB record are SHAPES question 27,
+//! and whether the group, the term, the offset or the time are right, which
+//! the kernel judges.
+
+use alloc::vec::Vec;
+
+use crate::crc::crc32;
+use crate::num::{ix, len32, len64, put_u32, Reader};
+use crate::record::Record;
+use crate::Refused;
+
+/// Bytes of a batch's head: fields 1 to 8 (4 + 18 + 8 + 8 + 8 + 1 + 4).
+pub const HEAD: u32 = 51;
+/// Bytes of the checksum, field 10.
+pub const CRC_LEN: u32 = 4;
+/// Bytes of an empty batch: the head and the checksum.
+pub const EMPTY: u32 = HEAD + CRC_LEN;
+
+/// Entry kind 0: records.
+pub const ENTRY_RECORDS: u8 = 0;
+/// Entry kind 1: a member change. Its bytes are open (SHAPES question 11),
+/// so this crate writes none and reads none yet.
+pub const ENTRY_MEMBER_CHANGE: u8 = 1;
+
+/// A batch's head fields, those the writer gives: fields 2, 3, 5 and 6.
+/// The length, the entry kind and the count are filled at the seal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Head {
+    /// Field 2's resource id: 16 bytes.
+    pub resource: [u8; 16],
+    /// Field 2's group number. The home group is 0.
+    pub group: u16,
+    /// Field 3: which leader wrote it.
+    pub term: u64,
+    /// Field 5: the first record's offset.
+    pub base: u64,
+    /// Field 6: the time of every record in the batch, in milliseconds.
+    pub time: u64,
+}
+
+/// Opens a batch in `out`: clears it, then keeps the head's bytes, zero for
+/// now. Records are appended after them; [`seal`] closes the batch. Given a
+/// buffer of capacity [`HEAD`] or more, it allocates nothing.
+pub fn begin(out: &mut Vec<u8>) {
+    out.clear();
+    out.resize(ix(HEAD), 0);
+}
+
+/// Closes the batch opened in `out` by [`begin`], whose records number
+/// `count`: fills the head with `head`, the length and the count, then
+/// appends the checksum over it all. Given room for the checksum's 4 bytes,
+/// it allocates nothing.
+///
+/// # Errors
+/// [`Refused::BadLength`] when `out` is shorter than the head, so no batch
+/// was opened, or when the batch's length does not fit a `u32`. Then `out`
+/// is left as it was.
+pub fn seal(out: &mut Vec<u8>, head: &Head, count: u32) -> Result<(), Refused> {
+    if len64(out) < u64::from(HEAD) {
+        return Err(Refused::BadLength);
+    }
+    let len = len32(out).and_then(|n| n.checked_add(CRC_LEN)).ok_or(Refused::BadLength)?;
+    let fields = len
+        .to_le_bytes()
+        .into_iter()
+        .chain(head.resource)
+        .chain(head.group.to_le_bytes())
+        .chain(head.term.to_le_bytes())
+        .chain(head.base.to_le_bytes())
+        .chain(head.time.to_le_bytes())
+        .chain([ENTRY_RECORDS])
+        .chain(count.to_le_bytes());
+    for (b, field) in out.iter_mut().zip(fields) {
+        *b = field;
+    }
+    let crc = crc32(out);
+    put_u32(out, crc);
+    Ok(())
+}
+
+/// A batch, read strictly from one entry's bytes, in place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Batch<'a> {
+    head: Head,
+    count: u32,
+    records: &'a [u8],
+    bytes: &'a [u8],
+}
+
+impl<'a> Batch<'a> {
+    /// Fields 2, 3, 5 and 6.
+    #[inline]
+    #[must_use]
+    pub const fn head(&self) -> Head {
+        self.head
+    }
+
+    /// Field 8: how many records it holds.
+    #[inline]
+    #[must_use]
+    pub const fn count(&self) -> u32 {
+        self.count
+    }
+
+    /// The records' bytes, field 9, as they stand.
+    #[inline]
+    #[must_use]
+    pub const fn records_bytes(&self) -> &'a [u8] {
+        self.records
+    }
+
+    /// The whole batch's bytes, as read.
+    #[inline]
+    #[must_use]
+    pub const fn bytes(&self) -> &'a [u8] {
+        self.bytes
+    }
+
+    /// A walk over its records, in order. Each read when the batch did.
+    #[inline]
+    #[must_use]
+    pub const fn records(&self) -> Records<'a> {
+        Records { r: Reader::new(self.records) }
+    }
+}
+
+/// A walk over a batch's records, each read in place.
+#[derive(Clone, Copy, Debug)]
+pub struct Records<'a> {
+    r: Reader<'a>,
+}
+
+impl<'a> Iterator for Records<'a> {
+    type Item = Record<'a>;
+
+    fn next(&mut self) -> Option<Record<'a>> {
+        // The batch's read read every record, so this read gives one. Were
+        // it ever to fail, the walk ends; it never panics.
+        self.r.record().ok()
+    }
+}
+
+/// One batch: one Raft entry's bytes, read strictly.
+///
+/// # Errors
+/// [`Refused::BadLength`], [`Refused::BadCrc`], [`Refused::BadEntryKind`]
+/// and [`Refused::Trailing`] as the module says, and as [`Reader::record`]
+/// for a record that does not read, [`Refused::PastEnd`] among them when the
+/// records end before the count does.
+pub fn read(entry: &[u8]) -> Result<Batch<'_>, Refused> {
+    let mut r = Reader::new(entry);
+    let len = r.u32()?;
+    if Some(len) != len32(entry) || len < EMPTY {
+        return Err(Refused::BadLength);
+    }
+    let (fields, crc) = entry.split_last_chunk::<4>().ok_or(Refused::BadLength)?;
+    if crc32(fields) != u32::from_le_bytes(*crc) {
+        return Err(Refused::BadCrc);
+    }
+    let mut r = Reader::new(fields);
+    r.u32()?;
+    let resource = <[u8; 16]>::try_from(r.take(16)?).map_err(|_| Refused::PastEnd)?;
+    let group = r.u16()?;
+    let term = r.u64()?;
+    let base = r.u64()?;
+    let time = r.u64()?;
+    if r.u8()? != ENTRY_RECORDS {
+        return Err(Refused::BadEntryKind);
+    }
+    let count = r.u32()?;
+    let records = r.rest();
+    // Each record takes two bytes at least, so a count past the bytes left
+    // ends in a refusal, never in a long loop.
+    for _ in 0..count {
+        r.record()?;
+    }
+    if !r.is_done() {
+        return Err(Refused::Trailing);
+    }
+    let head = Head { resource, group, term, base, time };
+    Ok(Batch { head, count, records, bytes: entry })
+}

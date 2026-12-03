@@ -14,13 +14,14 @@
 use std::fs;
 use std::path::Path;
 
+use wire::batch::{self, Head};
 use wire::change::{put_change, put_steps, Step, Type};
 use wire::record::{put_change_record, put_outcome_record, Body, Numbers, Outcome};
 use wire::Reader;
 
 /// The files the writers and reads of changes, records and batches run
 /// through.
-const FILES: &[&str] = &["num.rs", "text.rs", "crc.rs", "version.rs", "slot.rs", "change.rs", "record.rs"];
+const FILES: &[&str] = &["num.rs", "text.rs", "crc.rs", "version.rs", "slot.rs", "change.rs", "record.rs", "batch.rs"];
 
 /// Words that make or may make a heap block of their own.
 const MAKES: &[&str] = &[
@@ -96,4 +97,28 @@ fn the_record_writers_keep_the_buffer_s_block() {
     }
     assert!(r.is_done());
     assert_eq!(changes, 20);
+}
+
+#[test]
+fn a_batch_begun_filled_and_sealed_keeps_the_buffer_s_block() {
+    let mut change = Vec::new();
+    put_change(&mut change, &[Step::Text("u1")], &[], None, Some(&[0x01]));
+    let c = Reader::new(&change).change(Type::Update, false).unwrap();
+    // A buffer that held a batch before: opening it again keeps its block.
+    let mut buf: Vec<u8> = Vec::with_capacity(4096);
+    buf.extend_from_slice(&[7; 300]);
+    let (place, room) = (buf.as_ptr(), buf.capacity());
+    let head = Head { resource: [0; 16], group: 0, term: 1, base: 0, time: 0 };
+    for _ in 0..3 {
+        batch::begin(&mut buf);
+        for seq in 0..50 {
+            put_change_record(&mut buf, seq, &N, &c);
+        }
+        batch::seal(&mut buf, &head, 50).unwrap();
+    }
+    assert_eq!((buf.as_ptr(), buf.capacity()), (place, room));
+    let b = batch::read(&buf).unwrap();
+    assert_eq!(b.records().count(), 50);
+    // The read's parts are slices of the entry, not copies.
+    assert!(buf.as_ptr_range().contains(&b.records_bytes().as_ptr()));
 }

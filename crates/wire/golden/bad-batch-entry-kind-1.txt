@@ -1,0 +1,9 @@
+37 00 00 00              # SHAPES 5.3 field 1 length: u32, 55
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  # SHAPES 5.3 field 2 group: the resource id, 16 bytes, zero as in the simulator
+01 00                    # SHAPES 5.3 field 2 group: the group number, u16, 1
+02 00 00 00 00 00 00 00  # SHAPES 5.3 field 3 term: u64, 2
+05 00 00 00 00 00 00 00  # SHAPES 5.3 field 5 base offset: u64, 5; field 4 is not used and has no bytes
+00 68 e5 cf 8b 01 00 00  # SHAPES 5.3 field 6 writer time: u64, 1,700,000,000,000 ms since 1970
+01                       # SHAPES 5.3 field 7 entry kind: 1, a member change, whose bytes are open (SHAPES question 11); refused
+00 00 00 00              # SHAPES 5.3 field 8 count: u32, 0
+9a ad ac ac              # SHAPES 5.3 field 10 checksum: crc over fields 1 to 9, 0xacacad9a

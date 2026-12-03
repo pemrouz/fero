@@ -1,0 +1,18 @@
+54 00 00 00              # SHAPES 5.3 field 1 length: u32, 84
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  # SHAPES 5.3 field 2 group: the resource id, 16 bytes, zero as in the simulator
+01 00                    # SHAPES 5.3 field 2 group: the group number, u16, 1
+02 00 00 00 00 00 00 00  # SHAPES 5.3 field 3 term: u64, 2
+05 00 00 00 00 00 00 00  # SHAPES 5.3 field 5 base offset: u64, 5; field 4 is not used and has no bytes
+00 68 e5 cf 8b 01 00 00  # SHAPES 5.3 field 6 writer time: u64, 1,700,000,000,000 ms since 1970
+00                       # SHAPES 5.3 field 7 entry kind: 0, records
+02 00 00 00              # SHAPES 5.3 field 8 count: u32, 2 records, but one follows; refused
+1c                       # SHAPES 5.2 field 1 length: 28 bytes follow
+00                       # SHAPES 5.2 field 2 kind: an update, record kind 0
+05                       # SHAPES 5.2 field 4 slot sequence: 5
+09 00 00 00 00 00 00 00  # SHAPES 5.2 field 5 stream: u64, 9
+03                       # SHAPES 5.2 field 6 number: 3
+02                       # SHAPES 5.2 field 7 floor: 2
+01 01 02 75 31           # SHAPES 5.2 field 11 the change, as SHAPES 5.1: row key "u1"
+01 01 04 6e 61 6d 65     # SHAPES 5.2 field 11 the change, as SHAPES 5.1: field path "name"
+07 02 61 62              # SHAPES 5.2 field 11 the change, as SHAPES 5.1: the value, text "ab"
+97 d9 0e eb              # SHAPES 5.3 field 10 checksum: crc over fields 1 to 9, 0xeb0ed997
