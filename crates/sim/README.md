@@ -98,7 +98,8 @@ below it.
 row names an id the ledger does not hold, or not the id whose evidence names
 that plant. `tests/writes_only_page.rs` reads models/leader-path's page and
 fails if the writes-only reading's lists in `sim` (its minima, scripts and
-stage-B plants) are not the ones the page writes out.
+stage-B plants) are not the ones the page writes out, or if a stage-B
+plant's monitors are not exactly its row in the page's plant tables.
 
 Two tests check the plain model's SHAPES form. `tests/plain_shapes.rs`
 reads every golden file of [wire](../wire/README.md) (`crates/wire/golden`)

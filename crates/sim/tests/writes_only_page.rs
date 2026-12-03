@@ -11,13 +11,15 @@
 //! - each minimum's counter, configuration and number;
 //! - the scripts, in the page's order;
 //! - the plants, each with the ledger id of its row, its configuration,
-//!   its scripts of the reading, and its monitors among its id's row;
+//!   its scripts of the reading, and its monitors: among its id's row, and
+//!   exactly its own row in the page's plant tables, since on ModelPath
+//!   that row is never widened;
 //! - the plants counted only if reached.
 
 use std::fs;
 use std::path::Path;
 
-use sim::lead::{Plant, MINIMA, MINIMA_WRITES_ONLY};
+use sim::lead::{Plant, PlantRow, MINIMA, MINIMA_WRITES_ONLY, PLANTS};
 use sim::lead_script::SCRIPTS_WRITES_ONLY;
 
 fn page() -> String {
@@ -72,6 +74,24 @@ fn page_scripts(b: &str) -> Vec<String> {
     ticked(list).into_iter().map(String::from).collect()
 }
 
+/// Each plant's monitors in the page's plant tables ("The planted
+/// mistakes": the last cell, "Must be caught by"), sorted, by its id.
+fn page_plant_monitors(text: &str) -> Vec<(String, Vec<String>)> {
+    let lines = part(text, "## The planted mistakes", |l| l.starts_with("## "));
+    let mut out = Vec::new();
+    for l in lines.iter().filter(|l| l.starts_with("| ")) {
+        let cells: Vec<&str> = l.trim_matches('|').split('|').map(str::trim).collect();
+        let (Some(id), Some(last)) = (cells.first(), cells.last()) else { continue };
+        if *id == "Id" || id.starts_with("---") {
+            continue;
+        }
+        let mut monitors: Vec<String> = ticked(last).into_iter().map(String::from).collect();
+        monitors.sort_unstable();
+        out.push(((*id).to_string(), monitors));
+    }
+    out
+}
+
 /// One row of the stage-B plants' table, as the page writes it.
 struct Row {
     ids: Vec<String>,
@@ -108,9 +128,19 @@ fn page_rows(b: &str) -> Vec<Row> {
     rows
 }
 
-/// Where `sim`'s lists and the page's differ, one line each.
-fn gaps(text: &str, minima: &[&str], scripts: &[&str], plants: &[Plant], if_reached: &[Plant]) -> Vec<String> {
+/// Where `sim`'s lists and the page's differ, one line each. `rows` are
+/// the model's plant rows (`PLANTS`).
+fn gaps(
+    text: &str,
+    minima: &[&str],
+    scripts: &[&str],
+    plants: &[Plant],
+    if_reached: &[Plant],
+    rows: &[PlantRow],
+) -> Vec<String> {
     let b = stage_b(text);
+    let tables = page_plant_monitors(text);
+    let row_of = |p: Plant| rows.iter().find(|r| r.plant == p);
     let mut out = Vec::new();
     // The minima: each of sim's by its counter's words, configuration and
     // number, and no other.
@@ -150,7 +180,7 @@ fn gaps(text: &str, minima: &[&str], scripts: &[&str], plants: &[Plant], if_reac
                 if if_reached.contains(&p) != row.if_reached {
                     out.push(format!("plant {id}: counted only if reached on one side only"));
                 }
-                let r = p.row().expect("a built plant has a row");
+                let r = row_of(p).expect("a built plant has a row");
                 if row.ids.first() != Some(&r.breaks.to_string()) {
                     out.push(format!("plant {id} breaks {}, but sits on the page's row of {:?}", r.breaks, row.ids));
                 }
@@ -161,6 +191,15 @@ fn gaps(text: &str, minima: &[&str], scripts: &[&str], plants: &[Plant], if_reac
                 for m in r.monitors.iter().filter(|m| !row.monitors.iter().any(|x| x == *m)) {
                     out.push(format!("plant {id}'s monitor {m} is not in its id's row on the page"));
                 }
+                let mut own: Vec<String> = r.monitors.iter().map(|m| (*m).to_string()).collect();
+                own.sort_unstable();
+                match tables.iter().find(|(t, _)| t == id) {
+                    Some((_, page)) if *page == own => {}
+                    Some((_, page)) => {
+                        out.push(format!("plant {id}'s monitors are {own:?}, its row in the plant tables {page:?}"));
+                    }
+                    None => out.push(format!("plant {id} has no row in the page's plant tables")),
+                }
             }
         }
     }
@@ -170,7 +209,7 @@ fn gaps(text: &str, minima: &[&str], scripts: &[&str], plants: &[Plant], if_reac
         for (g, group) in row.plants.iter().enumerate() {
             let mut want: Vec<&str> = group
                 .iter()
-                .filter_map(|id| Plant::parse(id).and_then(Plant::row))
+                .filter_map(|id| Plant::parse(id).and_then(row_of))
                 .flat_map(|r| r.scenarios.iter().copied().filter(|s| scripts.contains(s)))
                 .collect();
             want.sort_unstable();
@@ -196,7 +235,8 @@ fn the_writes_only_lists_are_the_pages() {
     assert_eq!(page_scripts(&b).len(), 10, "the page lists 10 scripts");
     let named: usize = page_rows(&b).iter().map(|r| r.plants.iter().map(Vec::len).sum::<usize>()).sum();
     assert_eq!(named, 21, "the page lists 21 plants");
-    let found = gaps(&text, &MINIMA_WRITES_ONLY, &SCRIPTS_WRITES_ONLY, &Plant::STAGE_B, &Plant::IF_REACHED);
+    assert_eq!(page_plant_monitors(&text).len(), 40, "the page's plant tables have 40 rows");
+    let found = gaps(&text, &MINIMA_WRITES_ONLY, &SCRIPTS_WRITES_ONLY, &Plant::STAGE_B, &Plant::IF_REACHED, &PLANTS);
     assert!(found.is_empty(), "sim's writes-only lists and the page's differ:\n{}", found.join("\n"));
 }
 
@@ -208,7 +248,7 @@ fn the_writes_only_page_check_can_fail() {
     };
     // M2c in M2's place: M2c is on the page's not-plantable list.
     let plants = swap(&Plant::STAGE_B, Plant::M2, Plant::M2c);
-    let found = gaps(&text, &MINIMA_WRITES_ONLY, &SCRIPTS_WRITES_ONLY, &plants, &Plant::IF_REACHED);
+    let found = gaps(&text, &MINIMA_WRITES_ONLY, &SCRIPTS_WRITES_ONLY, &plants, &Plant::IF_REACHED, &PLANTS);
     assert_eq!(
         found,
         ["the page's plant M2 is not in sim's stage-B list", "sim's stage-B plant M2c is not on the page"],
@@ -217,13 +257,26 @@ fn the_writes_only_page_check_can_fail() {
     // `rechains`, which only a call drives, in `proposals-dropped`'s place.
     let minima: Vec<&str> =
         MINIMA_WRITES_ONLY.iter().map(|&m| if m == "proposals-dropped" { "rechains" } else { m }).collect();
-    let found = gaps(&text, &minima, &SCRIPTS_WRITES_ONLY, &Plant::STAGE_B, &Plant::IF_REACHED);
+    let found = gaps(&text, &minima, &SCRIPTS_WRITES_ONLY, &Plant::STAGE_B, &Plant::IF_REACHED, &PLANTS);
     assert_eq!(found.len(), 2, "{found:?}");
     assert!(found[0].starts_with("minimum rechains ") && found[1].contains("proposals Raft dropped"), "{found:?}");
     // A script left out, and s10 no longer counted only if reached.
-    let found = gaps(&text, &MINIMA_WRITES_ONLY, &SCRIPTS_WRITES_ONLY[1..], &Plant::STAGE_B, &[]);
+    let found = gaps(&text, &MINIMA_WRITES_ONLY, &SCRIPTS_WRITES_ONLY[1..], &Plant::STAGE_B, &[], &PLANTS);
     assert!(found[0].starts_with("the scripts differ"), "{found:?}");
     let m1 = "the scripts of M1, G1: the page's [\"lag-two-writes\", \"remove-tail\"], sim's [\"remove-tail\"]";
     assert!(found.iter().any(|f| f == m1), "{found:?}");
     assert!(found.iter().any(|f| f == "plant s10: counted only if reached on one side only"), "{found:?}");
+    // G1's row widened to its id's (`writer-judging.1`: judge, guard,
+    // current), where the page's plant table gives G1 `judge` alone. Each
+    // monitor is in the id's row, so only the plant tables tell.
+    let wide: Vec<PlantRow> = PLANTS
+        .iter()
+        .map(|&r| if r.plant == Plant::G1 { PlantRow { monitors: &["judge", "guard", "current"], ..r } } else { r })
+        .collect();
+    let found = gaps(&text, &MINIMA_WRITES_ONLY, &SCRIPTS_WRITES_ONLY, &Plant::STAGE_B, &Plant::IF_REACHED, &wide);
+    assert_eq!(
+        found,
+        ["plant G1's monitors are [\"current\", \"guard\", \"judge\"], its row in the plant tables [\"judge\"]"],
+        "{found:?}"
+    );
 }
