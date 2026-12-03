@@ -14,6 +14,7 @@ use std::path::Path;
 
 use wire::crc::crc32;
 use wire::num::{put_int, put_u16, put_u32, put_u64, put_varint};
+use wire::slot::{slot_of, SLOT_MASK};
 use wire::text::{put_bytes, put_text};
 use wire::version::put_position;
 use wire::{Reader, Refused, Version};
@@ -32,6 +33,10 @@ enum Meaning<'a> {
     Crc(&'a [u8], u32),
     /// A version as a position: its epoch, then its sequence.
     Position(u32, u64),
+    /// A text partition's payload, its UTF-8, then its slot as a `u16`.
+    SlotText(&'a str, u16),
+    /// A number partition's payload, its `varint`, then its slot as a `u16`.
+    SlotNumber(u64, u16),
 }
 
 /// Which form a file's bytes are read as.
@@ -46,6 +51,8 @@ enum Form {
     Text,
     Crc,
     Position,
+    SlotText,
+    SlotNumber,
 }
 
 /// A golden file's case: bytes that say a meaning, or bytes the page makes
@@ -82,6 +89,8 @@ const CASES: &[(&str, Case)] = &[
     ("position-zero", Good(Meaning::Position(0, 0))),
     ("position-1-300", Good(Meaning::Position(1, 300))),
     ("position-top", Good(Meaning::Position(65_535, (1 << 47) - 1))),
+    ("slot-text", Good(Meaning::SlotText("caf\u{e9}", 3465))),
+    ("slot-number", Good(Meaning::SlotNumber(300, 2187))),
 ];
 
 impl Meaning<'_> {
@@ -96,6 +105,8 @@ impl Meaning<'_> {
             Meaning::Text(_) => Form::Text,
             Meaning::Crc(..) => Form::Crc,
             Meaning::Position(..) => Form::Position,
+            Meaning::SlotText(..) => Form::SlotText,
+            Meaning::SlotNumber(..) => Form::SlotNumber,
         }
     }
 
@@ -113,6 +124,16 @@ impl Meaning<'_> {
                 put_u32(out, crc32(b));
             }
             Meaning::Position(epoch, seq) => put_position(out, Version::new(epoch, seq).unwrap()),
+            Meaning::SlotText(text, _) => {
+                out.extend_from_slice(text.as_bytes());
+                put_u16(out, slot_of(text.as_bytes(), SLOT_MASK));
+            }
+            Meaning::SlotNumber(n, _) => {
+                let mut payload = Vec::new();
+                put_varint(&mut payload, n);
+                out.extend_from_slice(&payload);
+                put_u16(out, slot_of(&payload, SLOT_MASK));
+            }
         }
     }
 }
@@ -136,6 +157,19 @@ fn read<'a>(form: Form, r: &mut Reader<'a>) -> Result<Meaning<'a>, Refused> {
         Form::Position => {
             let v = r.position()?;
             Meaning::Position(v.epoch(), v.seq())
+        }
+        Form::SlotText | Form::SlotNumber => {
+            let payload = r.take(r.left().saturating_sub(2))?;
+            let slot = r.u16()?;
+            assert_eq!(slot_of(payload, SLOT_MASK), slot, "the slot read is not the slot of the payload");
+            if let Form::SlotText = form {
+                Meaning::SlotText(core::str::from_utf8(payload).map_err(|_| Refused::NotUtf8)?, slot)
+            } else {
+                let mut p = Reader::new(payload);
+                let n = p.varint()?;
+                assert!(p.is_done(), "bytes after the number's varint");
+                Meaning::SlotNumber(n, slot)
+            }
         }
     })
 }

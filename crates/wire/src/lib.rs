@@ -15,10 +15,11 @@
 //! - `num`: whole numbers, the strict reader and the one bridge to `usize`;
 //! - `text`: runs of bytes, and text;
 //! - `crc`: the checksum;
-//! - `version`: a version, as a position and as a number.
+//! - `version`: a version, as a position and as a number;
+//! - `slot`: a partition's slot, from its hash.
 //!
-//! Still to come: the slot; then values and the edits; then changes,
-//! records, batches and the ask's parts.
+//! Still to come: values and the edits; then changes, records, batches and
+//! the ask's parts.
 //!
 //! Every read is strict. It never panics and never reads past the end of its
 //! bytes: it gives a [`Refused`] that names what was wrong, and leaves the
@@ -37,6 +38,7 @@ extern crate alloc;
 
 pub mod crc;
 pub mod num;
+pub mod slot;
 pub mod text;
 pub mod version;
 
