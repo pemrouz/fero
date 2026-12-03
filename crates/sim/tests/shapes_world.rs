@@ -432,8 +432,10 @@ fn done<const SLIP: u8>(e: &mut Exec<Shapes<SLIP>>, c: u32, link_ask: u64, max: 
 struct DropRun {
     /// Proposals Raft dropped.
     dropped: u64,
-    /// Batches `append` compared before the drop, and in all.
+    /// Batches `append` compared before the transfer, up to the drop (the
+    /// dropped batch is compared before it is proposed), and in all.
     append_before: u64,
+    append_at_drop: u64,
     append: u64,
 }
 
@@ -469,6 +471,7 @@ fn transfer_drop<const SLIP: u8>() -> DropRun {
         e.tick();
     }
     let dropped = e.world().counters.dropped;
+    let append_at_drop = e.world().seen().append;
     let mine = |o: &&AnswerOut| o.answer.session == s && o.answer.link_ask == w1;
     let first = e.world().drop_answers().iter().find(mine).map(|o| (o.answer.code, o.answer.leader));
     assert_eq!(first, Some((MOVED, Some(t))), "the dropped write was refused moved, naming the target");
@@ -478,14 +481,15 @@ fn transfer_drop<const SLIP: u8>() -> DropRun {
     until(&mut e, 200, "settled", Shapes::<SLIP>::settled);
     e.world_mut().close_seed();
     e.world().finish_check();
-    DropRun { dropped, append_before, append: e.world().seen().append }
+    DropRun { dropped, append_before, append_at_drop, append: e.world().seen().append }
 }
 
 #[test]
 fn after_a_dropped_batch_the_next_starts_where_the_log_ends() {
     let d = transfer_drop::<0>();
     assert!(d.dropped >= 1, "Raft dropped no proposal");
-    assert!(d.append > d.append_before, "no batch compared after the drop");
+    assert!(d.append_at_drop > d.append_before, "the dropped batch was not compared");
+    assert!(d.append > d.append_at_drop, "no batch compared after the drop");
 }
 
 #[test]
