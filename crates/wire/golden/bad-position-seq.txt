@@ -1,0 +1,3 @@
+= {"form":"position","refused":"SeqTooBig"}
+00                    # SHAPES 3.1 field 1 epoch: varint 0
+80 80 80 80 80 80 20  # SHAPES 3.1 field 2 sequence: varint 140737488355328 (2^47), one past the draft split (question 7); refused, since no version holds it (3.1)

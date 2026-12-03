@@ -68,6 +68,10 @@ pub enum Refused {
     Trailing,
     /// A guard kind that no guard has.
     BadGuard,
+    /// A position's epoch past the version's split (SHAPES 3.1, 3.2).
+    EpochTooBig,
+    /// A position's sequence past the version's split (SHAPES 3.1, 3.2).
+    SeqTooBig,
 }
 
 /// One step of a key (SHAPES 5.1 field 2): a text or a number below 2^53.
@@ -212,6 +216,10 @@ const STEP_LIMIT: u64 = 1 << 53;
 const SLOTS: u64 = 4096;
 /// SHAPES 5.3: fields 1 to 8 are this many bytes.
 const HEAD_BYTES: u64 = 51;
+/// SHAPES 3.2's draft split (question 7): a version holds an epoch below
+/// this and a sequence below the next, so a position does too (3.1).
+const EPOCHS: u64 = 1 << 16;
+const SEQS: u64 = 1 << 47;
 
 // The kind byte (SHAPES 5.2 field 2).
 const HAS_AT: u8 = 0x20;
@@ -358,6 +366,12 @@ impl<'a> Reader<'a> {
     pub fn position(&mut self) -> Result<Position, Refused> {
         let epoch = self.varint()?;
         let seq = self.varint()?;
+        if epoch >= EPOCHS {
+            return Err(Refused::EpochTooBig);
+        }
+        if seq >= SEQS {
+            return Err(Refused::SeqTooBig);
+        }
         Ok(Position { epoch, seq })
     }
 
@@ -906,6 +920,31 @@ mod tests {
         let mut b = vec![5];
         put_int(&mut b, i64::from(i32::MAX) + 1);
         assert_eq!(Reader::new(&b).value(), Err(Refused::IntTooBig));
+    }
+
+    #[test]
+    fn a_position_fits_the_version_split() {
+        let top = Position { epoch: EPOCHS - 1, seq: SEQS - 1 };
+        let mut b = Vec::new();
+        put_position(&mut b, top);
+        assert_eq!(Reader::new(&b).position(), Ok(top));
+        for (epoch, seq, refused) in [
+            (EPOCHS, 0, Refused::EpochTooBig),
+            (1 << 32, 0, Refused::EpochTooBig),
+            (EPOCHS, SEQS, Refused::EpochTooBig),
+            (0, SEQS, Refused::SeqTooBig),
+            (0, u64::MAX, Refused::SeqTooBig),
+        ] {
+            let mut b = Vec::new();
+            put_position(&mut b, Position { epoch, seq });
+            assert_eq!(Reader::new(&b).position(), Err(refused), "epoch {epoch}, seq {seq}");
+        }
+        // An ask's version guard holds a position, and is read the same way.
+        let change = Change { ty: Type::Remove, rows: vec![Step::Number(1)], path: Vec::new(), at: None, value: None };
+        let past = Position { epoch: 0, seq: SEQS };
+        let mut b = Vec::new();
+        put_ask_write(&mut b, &AskWrite { change, guard: Guard::Version(past), mark: None });
+        assert_eq!(Reader::new(&b).ask_write(), Err(Refused::SeqTooBig));
     }
 
     #[test]

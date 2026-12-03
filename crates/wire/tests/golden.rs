@@ -450,6 +450,8 @@ const CASES: &[(&str, Case)] = &[
     ("position-zero", Good(Meaning::Position(0, 0))),
     ("position-1-300", Good(Meaning::Position(1, 300))),
     ("position-top", Good(Meaning::Position(65_535, (1 << 47) - 1))),
+    ("bad-position-epoch", Bad(Form::Position, Refused::EpochTooBig)),
+    ("bad-position-seq", Bad(Form::Position, Refused::SeqTooBig)),
     ("slot-text", Good(Meaning::SlotText("caf\u{e9}", 3465))),
     ("slot-number", Good(Meaning::SlotNumber(300, 2187))),
     ("value-null", Good(Meaning::Value(V::Null))),
