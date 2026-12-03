@@ -175,6 +175,8 @@ A change is `data`'s change record without the `move` type: `{ type, key, value,
 
 **Why the key is two lists** (a draft, hard to undo: section 0). `record-key.1` reads a key by the resource's depth: the row then its fields at depth 1; the partition, the row, then its fields at depth 2. `call-path.1` names the resource's depth too. The simulator's world does not keep one depth per resource: one resource holds 8 rows at depth 1 and 2 partitions of 2 rows at depth 2 *(checked: `crates/sim/src/lead_client.rs`, `fixed_keys`)*. So a reader of its records cannot learn from the resource where a row's key ends, and the bytes say it. This costs one byte a record over one list while a count stays under 128 *(reasoned)*. It changes no change record `data` sees: `data`'s lane takes one key array (`data-lane.3`), and a client's decoder joins the two lists *(checked: `data` 5's `seam/index.ts`, `lane`)*. The other way keeps one list and brings the world to one depth per resource. Which way stays is question 34, settled before this page is fixed for the build at slice 1's end.
 
+**What a key's steps may hold** (a draft). The row key holds one step at least: the partition (`record-key.1`). Only a call's path (7.5 field 12) may hold none. A number step is below 2^53, in either list and in `at`. A JavaScript client reads a number step as a JavaScript number, which is exact only below 2^53 (`Number.isSafeInteger`), so a larger one could name another field, another row or, through its `varint`, another slot on a client than on a server. So a reader refuses a number step at or past 2^53, by name. A client never sends one: a key the fold cannot take is refused `invalid-key` where it is issued (`write-surface.3`) *(reasoned)*.
+
 ### 5.2 A record in the log
 
 Shape state: **draft**. Built in slice 1. Open fields close with their models, by the end of slice 3.
@@ -205,6 +207,8 @@ Four things are not in a record, on purpose *(reasoned)*. The slot: it is the ha
 
 **Record kinds in slice 1**: a data change; an outcome with no change (the refusal of a resent attempt, logged with no data so a late copy gets the same answer; a remove of nothing, logged so its writer's numbers do not break, `judged-writes.4`; or a call taken, logged so its number counts when the kernel takes it, `stream-numbers.5`); a bare mark. The other kinds are listed in 11.3 and take their fields in their own slices.
 
+**Which fields every record holds, and its one legal form** (a draft, for slice 1's codec). Fields 1, 2 and 4 are in every record, whatever its kind, and field 3 when bit 7 says so. So a reader that meets a kind it may skip (5 or 6) reads them, moves its cursor by the slot sequence, and steps over the rest by the length (11.11 rule 2). Fields 5 to 7 are in every record of kinds 0 to 2; the other kinds draw theirs in their own slices. As for a value, one record has one form in bytes, so a reader refuses by name: an outcome (kind 1) or a bare mark (kind 2) whose change type is not 0, or that sets `at`; a bare mark with no mark; a last more-flags byte of 0, since a writer with no flag to set leaves bit 7 clear; a mark's source slot of 4,096 or more (section 2); an outcome other than 1 to 3, a refusal code of 0, and an outcome's key with a field-path step. The bytes after the fields a reader knows, up to the length, are fields 12 to 15, and a slice 1 reader steps over them all (11.11 rule 1).
+
 Rules that depend on it: `slot-sequence`, `stream-numbers`, `client-sessions`, `srchi-marks`, `writer-judging`, `writer-time`, `raft-log`, `fold-all`, `subscribe`, `presence-rows`, `fence-tokens`.
 
 ### 5.3 A batch
@@ -227,6 +231,8 @@ A batch is the records one leader appends together. It is encoded once. The same
 | 10 | checksum | `crc` over fields 1 to 9 | Finds damage. A copy with a bad batch marks it, grants no vote and repairs from a peer | S (V5-9 pick 2) |
 
 A member change's body is the ported Raft's own (etcd's ConfChangeV2: voters and learners to add or drop). Its bytes are OPEN until slice 0's port lands (question 11).
+
+**Sizes** *(counted)*. The head, fields 1 to 8, is 51 bytes, so an empty batch is 55 with its checksum. A batch is one Raft entry (question 4), so a reader takes one entry's bytes: the length is their count, and the `count` records end where the checksum starts.
 
 Rules that depend on it: `batch-checksum`, `journal`, `raft-log`, `raft-commit`, `raft-config`, `par-repair`, `disk-incarnation`, `writer-time`, `bulk-rate-cap`.
 
@@ -425,7 +431,7 @@ Rules that depend on it: `raft-log`, `raft-term-vote`, `raft-commit`, `raft-conf
 | 11 | stage wanted | `u8` | Section 11.6. Built second; 0 in the first step | S (field), P (encoding) |
 | 12 | path | as a key, 5.1 field 2, two lists; both counts 0 for a root call | For a call, the lens's path. The leader refuses a path the method did not declare, `bad-path` | S (field), P (encoding) |
 | 13 | count | `varint` | How many writes follow. They share one partition, or the ask is refused `cross-partition` | P |
-| 14 | per write: the change | as 5.1 (its key as two lists), with a kind byte as 5.2 field 2 | What to change | S (field), P (encoding: this page's two lists, question 34) |
+| 14 | per write: the change | a kind byte as 5.2 field 2, then the change as 5.1 (its key as two lists). In slice 1 the kind byte's record kind is 0, a data change, and its bit 7 is clear: an ask's more flags have no fields drawn yet (slice 4) | What to change. The change's bytes are a record's field 11 as they stand, so the leader copies them into the record once (`crates/kernel/DESIGN.md` 5.5, CP2) | S (field), P (encoding: this page's two lists, question 34) |
 | 15 | per write: guard | `u8` kind, then its operand: 0 none; 1 `version`, a position; 2 `equals`, a value; 3 `absent`; 4 `present`; 5 `lock`, the lock's name as `text`, then its token as a position; 6 `expired`, no operand | Judged at the leader. A failed guard answers `conflict`, and a stale lock token `fenced`. Slice 1 judges `version` and refuses the other five by name until slice 4. A guard code the leader does not know is a frame that does not decode (`links.3`), never a write taken unguarded | S (the six conditions, `judged-writes.1`), P (codes) |
 | 16 | per write: op | not drafted | Ops come in slice 4 (`judged-writes.2`). Slice 1 builds none: BUILD 3.4's one conditional write is the `version` guard of field 15 | O, question 20 |
 | 17 | per write: mark | as 5.2 fields 8 to 10, when the kind byte says so | A deriver's "this came from source record e" | S |
