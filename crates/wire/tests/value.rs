@@ -190,8 +190,9 @@ fn past_sixteen_keys_a_key_twice_is_found_whatever_its_two_values() {
 fn names_a_key_twice(v: &Value) -> bool {
     match v {
         Value::Object(fields) => {
-            let mut seen = std::collections::BTreeSet::new();
-            fields.iter().any(|(k, _)| !seen.insert(k.clone())) || fields.iter().any(|(_, v)| names_a_key_twice(v))
+            let mut names: Vec<&String> = fields.iter().map(|(k, _)| k).collect();
+            names.sort();
+            names.windows(2).any(|w| w[0] == w[1]) || fields.iter().any(|(_, v)| names_a_key_twice(v))
         }
         Value::Array(items) => items.iter().any(names_a_key_twice),
         _ => false,
@@ -222,13 +223,13 @@ fn wide_object(rng: &mut Rng, pool: &[String], inner: Option<Value>) -> Value {
 }
 
 #[test]
-fn a_strict_read_of_wide_objects_agrees_with_a_set_of_their_keys() {
+fn a_strict_read_of_wide_objects_agrees_with_a_sorted_list_of_their_keys() {
     // Seeded objects of 17 to 60 keys, drawn from a pool small enough that
     // a key is often named twice: short keys, keys that share 16 bytes or
     // more, keys that end in zero bytes. Values of every tag, and now and
     // then a wide object inside a wide one. The strict read refuses exactly
-    // those a set of keys finds a key twice in, with one room kept warm
-    // across all of them.
+    // those in which a plain sorted list of each object's keys finds a key
+    // twice, with one room kept warm across all of them.
     let long = "a key that runs well past sixteen bytes";
     let mut pool: Vec<String> = (0..40).map(|i| format!("k{i}")).collect();
     pool.extend((0..20).map(|i| format!("{long} {i}")));
