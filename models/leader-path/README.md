@@ -700,6 +700,8 @@ Slice 1a's kernel takes the model's path's place through the same trait, as [cra
 
 **What writes-only is.** A world with no calls and no server code. Each configuration keeps its chaos, its triggers and its dials. Its share of calls becomes whole-row sets: where a seed draws a call, the client makes a whole-row set on the key the call was aimed at, with a guard drawn as for any write. Server code makes no asks; only `calls` has server code, so only `calls` changes by it. Every draw is still made, so a seed changes only where it drew a call, and in `calls` also where server code ran *(checked: crates/sim/src/lead_client.rs, `Maker::make` draws every number before it picks the kind; `ServerSession::code` draws its burst whether or not it makes one)*. With no calls there are no handlers, runs or hand-ins. The stand-in main thread still takes, and in `listen` reads and listens. The scripts make their own asks with no draws, so writes-only changes none of them *(checked: lead_script.rs, `script_config` has no burst)*.
 
+*Words corrected (2026-12-03, after the step's review):* "every draw is still made" holds for the clients. Server code draws its burst as it does in the heal and makes no ask, so it skips the draws each of its asks would have made. Those come from server code's own generator, so no other draw moves, and a seed still changes only where it drew a call, and in `calls` where server code ran *(checked: lead_client.rs, `ServerSession::code`)*. The reading does not change.
+
 **The configurations.** All 8 of the page, seeds 1 to 1,000 of each, at the page's heal of 200 calm ticks *(checked: lead.rs `Config::ALL`)*. Their asks become:
 
 | Configuration | Whole-row sets | Field writes | Removes | New keys |

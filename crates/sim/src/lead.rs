@@ -1098,9 +1098,11 @@ pub struct Config {
     pub server_pair_per_1000: u32,
     /// Writes-only (models/leader-path, "Stage B: writes-only"): each call
     /// a client draws is made a whole-row set on the key it was aimed at,
-    /// and server code makes no asks. Every draw is still made, so a seed
-    /// changes only where it drew a call, and in `calls` where server code
-    /// ran. The trace does not hold it.
+    /// and server code makes no asks. A client still makes every draw, and
+    /// server code draws its burst as it does in the heal (it skips the
+    /// draws of the asks it no longer makes, which feed nothing else), so a
+    /// seed changes only where it drew a call, and in `calls` where server
+    /// code ran. The trace does not hold it.
     pub writes_only: bool,
 }
 

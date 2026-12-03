@@ -889,8 +889,10 @@ impl ServerSession {
 
     /// Server code's burst, when one is due: 1 to `server_burst_max` asks
     /// by the mix, and in some bursts two calls to one partition as well.
-    /// Writes-only turns server code off: its draws are made, its asks
-    /// are not.
+    /// Writes-only turns server code off, as in the heal: it draws its
+    /// burst and makes no ask, so it skips the draws of the asks it no
+    /// longer makes. They come from server code's own generator, so no
+    /// other draw moves.
     pub fn code(&mut self, now: u32, cfg: &Config, making: bool) {
         if cfg.server_code_every > 0 && now.is_multiple_of(cfg.server_code_every) {
             let n = 1 + self.maker.rng.below(cfg.server_burst_max);
@@ -1214,7 +1216,7 @@ mod tests {
     /// Writes-only turns server code off: no ask, and the draws it makes
     /// when it makes nothing, as in the heal.
     #[test]
-    fn writes_only_turns_server_code_off_and_keeps_its_draws() {
+    fn writes_only_turns_server_code_off_as_in_the_heal() {
         let wo = Config { writes_only: true, ..Config::CALLS };
         let new = |c: &Config| ServerSession::new(1, Session::new(5, 1, c, 1), 3);
         let (mut on, mut off, mut idle) = (new(&Config::CALLS), new(&wo), new(&Config::CALLS));

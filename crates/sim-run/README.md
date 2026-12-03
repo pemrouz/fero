@@ -86,9 +86,11 @@ lead sweep <O>: <seeds> seeds, <red> red`, is ever read as a configuration.
 `--writes-only` runs the page's writes-only reading (models/leader-path, "The kernel's readings",
 Stage B) in `lead`, `lead-sweep`, `lead-cover`, `lead-scripts` and `lead-plants`. Each call a
 configuration draws is made a whole-row set on the key the call was aimed at, with a guard drawn as
-for any write, and server code makes no asks. Every draw is still made, so a seed changes only where
-it drew a call (and in `calls` where server code ran): a seed that draws no call gives the same
-trace hash with and without the flag. The last lines end `, writes-only`. `lead-sweep` also prints
+for any write, and server code makes no asks. A client still makes every draw, and server code
+draws as it does in the heal (it skips the draws of the asks it no longer makes, which feed nothing
+else), so a seed changes only where it drew a call (and in `calls` where server code ran): a seed
+that draws no call gives the same trace hash with and without the flag. The last lines end
+`, writes-only`. `lead-sweep` also prints
 `world <config> writes-only` after each configuration, and `lead-cover` fails a sweep whose shards
 were run the other way (`FAIL lead sweep <O>: tail has 1 of its 4 shards run with calls`), so the
 two readings' files are never summed as one. With the flag `lead-cover` reads the reading's 19

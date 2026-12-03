@@ -37,8 +37,9 @@
 //!
 //! `--writes-only` runs the page's writes-only reading (models/leader-path,
 //! "Stage B: writes-only"): each call a configuration draws is made a
-//! whole-row set, and server code is off. Every draw is still made, so a
-//! seed changes only where it drew a call. `lead-cover` then reads the 19
+//! whole-row set, and server code is off. A client still makes every draw,
+//! and server code draws as it does in the heal, so a seed changes only
+//! where it drew a call. `lead-cover` then reads the 19
 //! minima and the monitors of that reading, `lead-scripts` the 10 scripts
 //! with no call and no free list, and `lead-scripts` and `lead-plants` the
 //! 21 stage-B plants. The control `ka-c0` is read only with calls, so it
