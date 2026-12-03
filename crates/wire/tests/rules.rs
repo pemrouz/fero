@@ -15,10 +15,15 @@
 //!   `std`, `unsafe` or a dependency, which are banned already;
 //! - no `#[path = ...]`, alone or in a `cfg_attr`: it takes a module's file
 //!   from any place, as `include!` does, so the scan would never read it;
-//! - no code picked by the target, in any file, the bridge included: no
-//!   `cfg` reads `target_pointer_width`, `target_arch`, `target_os`,
-//!   `target_family`, `target_endian` or the target's other settings, nor
-//!   `unix` or `windows`, their short forms. A `cfg` on a feature is fine;
+//! - no code picked by the target or the build, in any file, the bridge
+//!   included: a `cfg` reads only a feature and `test`, joined by `all`,
+//!   `any` and `not`. So no `cfg` reads `target_pointer_width`,
+//!   `target_arch` or the target's other settings, `unix` or `windows`
+//!   (their short forms), `panic` (`unwind` in the native build, `abort` in
+//!   the WASM one), `debug_assertions` or a macro's input. No
+//!   `cfg_select!`, whose arms read the target with no `cfg`, and no `cfg!`
+//!   brought in under another name. The target's settings are also banned
+//!   as words in any code;
 //! - no dependency of any kind, no build script, and the workspace's lints.
 //!   The manifest has those tables and `[lib]`, which holds only `doctest =
 //!   false`, so the crate's root is `src/lib.rs`, where this scan reads.
@@ -34,8 +39,9 @@
 //! must; a file with a string or a block comment that never closes cannot
 //! be read, and is reported. An attribute is read whole, from its `[` to the
 //! closing bracket, across lines and wherever it stands on its line, and so
-//! is a `cfg!`, with any bracket. `path`, `unix` and `windows` are banned
-//! only there, and not inside a string, so a field named `path` stays fine.
+//! is a `cfg!`, with any bracket, and a `cfg_attr`'s test. `path` is banned
+//! only in an attribute, and not inside a string, so a field named `path`
+//! stays fine; `unix`, `windows` and `panic` are banned only in a `cfg`.
 //!
 //! A file's unit test module is not shipped and is not scanned: a `mod` under
 //! a `#[cfg(test)]` line of its own, from that line to the module's closing
@@ -264,11 +270,12 @@ const TARGET: [&str; 10] = [
     "target_has_atomic",
 ];
 
-/// Words banned only inside an attribute or a `cfg!`, where they would be
-/// settings: `path` takes a module's file from any place (`#[path = ...]`,
-/// or inside `cfg_attr`), and `unix` and `windows` are `target_family`
-/// written short. Elsewhere they are fine names.
-const SETTINGS: [&str; 3] = ["path", "unix", "windows"];
+/// What a `cfg` may read: a feature, `test`, and the words that join them.
+/// Anything else picks code by the target or the build: `target_*`, `unix`
+/// and `windows` (`target_family` written short), `panic` (`unwind` in the
+/// native build, `abort` in the WASM one), `debug_assertions`, or a macro's
+/// input, which the scan cannot read.
+const CFG_READS: [&str; 7] = ["feature", "test", "all", "any", "not", "true", "false"];
 
 /// The bare code of a file's shipped lines as one text, so that what runs
 /// over lines is read whole, with the number each line has in the file.
@@ -329,12 +336,11 @@ fn span(text: &str, open: usize) -> &str {
     &text[open..]
 }
 
-/// Each attribute and each `cfg!` in the shipped code, as (line number,
-/// text). An attribute runs from its `[` to the bracket that closes it,
-/// wherever it stands on its line; a `cfg!` from the bracket after it, of
-/// any kind. Both are read across lines in the bare code, so a word in a
-/// string or a comment is not read as a setting.
-fn settings(joined: &Joined) -> Vec<(usize, &str)> {
+/// Each attribute in the shipped code, as (line number, text): from its `[`
+/// to the bracket that closes it, wherever it stands on its line, read
+/// across lines in the bare code, so a word in a string or a comment is not
+/// read as a setting.
+fn attributes(joined: &Joined) -> Vec<(usize, &str)> {
     let text = joined.text.as_str();
     let mut out = Vec::new();
     for (at, _) in text.match_indices('#') {
@@ -344,12 +350,47 @@ fn settings(joined: &Joined) -> Vec<(usize, &str)> {
             out.push((joined.line(at), span(text, text.len() - rest.len())));
         }
     }
-    for (at, name) in names(text) {
-        let rest = text[at + name.len()..].trim_start();
-        let Some(rest) = rest.strip_prefix('!').map(str::trim_start) else { continue };
-        if name == "cfg" && rest.starts_with(['(', '[', '{']) {
-            out.push((joined.line(at), span(text, text.len() - rest.len())));
+    out
+}
+
+/// The part of `text` before its first comma that sits inside no bracket.
+fn first_part(text: &str) -> &str {
+    let mut depth = 0u32;
+    for (k, c) in text.char_indices() {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => return &text[..k],
+            _ => {}
         }
+    }
+    text
+}
+
+/// What each `cfg` in the shipped code reads that it may not, as (line
+/// number, word): a `cfg` attribute, a `cfg!` with any bracket and the test
+/// of a `cfg_attr`, read across lines, wherever they stand, a macro's body
+/// included. A `cfg` or `cfg_attr` with no bracket after it, as when `cfg!`
+/// is brought in under another name, is reported by its name, and so is
+/// every `cfg_select!`, whose arms read the target with no `cfg` around
+/// them.
+fn cfg_breaks(joined: &Joined) -> Vec<(usize, &str)> {
+    let text = joined.text.as_str();
+    let mut out = Vec::new();
+    for (at, name) in names(text) {
+        if !matches!(name, "cfg" | "cfg_attr" | "cfg_select") {
+            continue;
+        }
+        let rest = text[at + name.len()..].trim_start();
+        let rest = if name == "cfg" { rest.strip_prefix('!').map_or(rest, str::trim_start) } else { rest };
+        if name == "cfg_select" || !rest.starts_with(['(', '[', '{']) {
+            out.push((joined.line(at), name));
+            continue;
+        }
+        let whole = span(text, text.len() - rest.len());
+        let inside = whole[1..].strip_suffix([')', ']', '}']).unwrap_or(&whole[1..]);
+        let test = if name == "cfg_attr" { first_part(inside) } else { inside };
+        out.extend(names(test).into_iter().filter(|(_, w)| !CFG_READS.contains(w)).map(|(_, w)| (joined.line(at), w)));
     }
     out
 }
@@ -374,9 +415,8 @@ fn broken_in(name: &str, text: &str) -> Vec<String> {
         broken.extend(banned.iter().filter(|w| has_word(code, w)).map(|w| (n, *w)));
     }
     let joined = Joined::new(&lines);
-    for (n, text) in settings(&joined) {
-        broken.extend(SETTINGS.iter().filter(|w| has_word(text, w)).map(|w| (n, *w)));
-    }
+    broken.extend(attributes(&joined).into_iter().filter(|(_, text)| has_word(text, "path")).map(|(n, _)| (n, "path")));
+    broken.extend(cfg_breaks(&joined));
     broken.sort_unstable();
     broken.dedup();
     broken.into_iter().map(|(n, word)| format!("{name}:{n}: `{word}`")).collect()
@@ -520,6 +560,18 @@ fn the_wire_scan_can_fail() {
         "/* // */ use std::vec::Vec;",
         "#[rustfmt::skip] #[path = \"../../kernel/src/fold.rs\"] mod fold;",
         "let wide = cfg![windows];",
+        // A `cfg` reads only a feature and `test`: not the panic strategy,
+        // which differs between the two builds, nor the build's profile,
+        // nor a setting a macro hands in. No `cfg_select!`, and no `cfg!`
+        // under another name.
+        "#[cfg(panic = \"abort\")]",
+        "if cfg!(panic = \"unwind\") { return; }",
+        "#[cfg(target_has_atomic_primitive_alignment = \"8\")]",
+        "#[cfg(debug_assertions)]",
+        "#[cfg_attr(feature = \"tally\", cfg(unix))]",
+        "macro_rules! pick { ($k:ident) => { #[cfg($k)] fn f() {} } }",
+        "cfg_select! { unix => { fn f() {} } _ => { fn f() {} } }",
+        "use core::cfg as pick;",
     ];
     for line in bad {
         assert!(!broken_in("value.rs", line).is_empty(), "not seen: {line}");
@@ -588,6 +640,9 @@ fn the_wire_scan_can_fail() {
         "let windows = self.unix_ms;",
         "#[must_use = \"the field path is lost\"]",
         "#[derive(Clone, Copy, Debug)]",
+        "#[cfg(all(feature = \"slow\", not(test)))]",
+        "#[cfg_attr(feature = \"slow\", derive(Debug))]",
+        "panic!(\"a varint of {n} bytes\");",
         "let url = \"one://two\"; // the std of a comment",
         "fn first<'a>(rows: &'a [u8]) -> &'a u8 { &rows[0] }",
         "let q = ['\"', '\\'', '/'];",
