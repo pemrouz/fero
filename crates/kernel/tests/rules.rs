@@ -19,6 +19,19 @@
 //!   fold never reads the local clock, randomness or local settings) and the
 //!   part of `writer-judging.4` that is structure: the kernel cannot reach a
 //!   source that would make a replay differ.
+//! - no `#[path = ...]`, alone or in a `cfg_attr`: it takes a module's file
+//!   from any place, as `include!` does, so the scan would never read it;
+//! - no code picked by the target: no `cfg` reads `target_pointer_width`,
+//!   `target_arch`, `target_os`, `target_family`, `target_endian` or the
+//!   target's other settings, nor `unix` or `windows`, their short forms. The
+//!   native build is 64-bit and the WASM build 32-bit, and the two must not
+//!   split; P2's byte check does not run the kernel (the kernel's design,
+//!   risk 10). A `cfg` on a feature is fine.
+//!
+//! An attribute is read whole, from `#[` to its closing bracket, across
+//! lines. `path`, `unix` and `windows` are banned only there and inside a
+//! `cfg!`, and not inside an attribute's string, so a field named `path`
+//! stays fine.
 //!
 //! In 1b the kernel drives Raft itself and gains the `raft` edge; this wall
 //! changes then, with the design.
@@ -156,18 +169,134 @@ const OUTSIDE: [&str; 20] = [
     "include_str",
 ];
 
-/// The lines of one file that break a rule, as `file:line: word`.
-fn broken_in(name: &str, text: &str) -> Vec<String> {
-    let mut broken = Vec::new();
-    for (n, line) in shipped(text) {
-        let code = code(line);
-        for word in BANNED.iter().chain(OUTSIDE.iter()) {
-            if has_word(code, word) {
-                broken.push(format!("{name}:{n}: `{word}`"));
+/// Settings of the target a `cfg` can read. The native build is 64-bit and
+/// the WASM build 32-bit; code chosen by one of these could make the two
+/// builds give different bytes, and P2's byte check does not run this crate
+/// (the kernel's design, risk 10).
+const TARGET: [&str; 10] = [
+    "target_pointer_width",
+    "target_arch",
+    "target_os",
+    "target_family",
+    "target_endian",
+    "target_env",
+    "target_vendor",
+    "target_abi",
+    "target_feature",
+    "target_has_atomic",
+];
+
+/// Words banned only inside an attribute or a `cfg!`, where they would be
+/// settings: `path` takes a module's file from any place (`#[path = ...]`,
+/// or inside `cfg_attr`), and `unix` and `windows` are `target_family`
+/// written short. Elsewhere they are fine names.
+const SETTINGS: [&str; 3] = ["path", "unix", "windows"];
+
+/// The attributes among a file's shipped lines, each as (line number, text):
+/// from `#[` or `#![` to the bracket that closes it, across lines, with
+/// what sits inside a string blanked, so a word in a string is not read as
+/// a setting. An attribute that never closes runs on to the file's end, so
+/// a mistake here reports too much, never too little.
+fn attributes(lines: &[(usize, &str)]) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    for (k, &(n, line)) in lines.iter().enumerate() {
+        let first = code(line);
+        let start = first.trim_start();
+        if !(start.starts_with("#[") || start.starts_with("#![")) {
+            continue;
+        }
+        let mut text = String::new();
+        let mut depth = 0u32;
+        let mut from = first.len() - start.len();
+        'lines: for &(_, next) in &lines[k..] {
+            let (mut in_str, mut escaped) = (false, false);
+            for c in code(next)[from..].chars() {
+                if in_str {
+                    match c {
+                        _ if escaped => escaped = false,
+                        '\\' => escaped = true,
+                        '"' => in_str = false,
+                        _ => {}
+                    }
+                    text.push(if in_str { ' ' } else { c });
+                    continue;
+                }
+                text.push(c);
+                match c {
+                    '"' => in_str = true,
+                    '[' => depth += 1,
+                    ']' => {
+                        depth = depth.saturating_sub(1);
+                        if depth == 0 {
+                            break 'lines;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            text.push('\n');
+            from = 0;
+        }
+        out.push((n, text));
+    }
+    out
+}
+
+/// What each `cfg!` on a line reads: the text between its brackets.
+fn cfg_calls(code: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(i) = code[from..].find("cfg!") {
+        let at = from + i;
+        from = at + 4;
+        if code[..at].chars().next_back().is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
+            continue;
+        }
+        let rest = code[from..].trim_start();
+        if !rest.starts_with('(') {
+            continue;
+        }
+        let mut depth = 0u32;
+        let mut end = rest.len();
+        for (j, c) in rest.char_indices() {
+            match c {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = j + 1;
+                        break;
+                    }
+                }
+                _ => {}
             }
         }
+        out.push(&rest[..end]);
     }
-    broken
+    out
+}
+
+/// The lines of one file that break a rule, as `file:line: word`, in line
+/// order.
+fn broken_in(name: &str, text: &str) -> Vec<String> {
+    let lines = shipped(text);
+    let mut broken = Vec::new();
+    for &(n, line) in &lines {
+        let code = code(line);
+        for word in BANNED.iter().chain(OUTSIDE.iter()).chain(TARGET.iter()) {
+            if has_word(code, word) {
+                broken.push((n, *word));
+            }
+        }
+        for call in cfg_calls(code) {
+            broken.extend(SETTINGS.iter().filter(|w| has_word(call, w)).map(|w| (n, *w)));
+        }
+    }
+    for (n, attr) in attributes(&lines) {
+        broken.extend(SETTINGS.iter().filter(|w| has_word(&attr, w)).map(|w| (n, *w)));
+    }
+    broken.sort_by_key(|&(n, _)| n);
+    broken.into_iter().map(|(n, word)| format!("{name}:{n}: `{word}`")).collect()
 }
 
 /// `body` as the one line of a unit test module.
@@ -264,6 +393,17 @@ fn the_kernel_scan_can_fail() {
         "include!(\"parts.rs\");",
         "const TABLE: &[u8] = include_bytes!(\"slots.bin\");",
         "const PAGE: &str = include_str!(\"../../../spec/SHAPES.md\");",
+        "#[path = \"../../../outside/judge.rs\"]",
+        "#[cfg_attr(feature = \"tally\", path = \"tally.rs\")]",
+        "#[cfg(target_pointer_width = \"64\")]",
+        "#[cfg(target_arch = \"wasm32\")]",
+        "if cfg!(target_os = \"linux\") { return; }",
+        "#[cfg(target_family = \"wasm\")]",
+        "#[cfg(target_endian = \"big\")]",
+        "#[cfg(not(target_feature = \"simd128\"))]",
+        "#[cfg(unix)]",
+        "#[cfg(any(windows, target_vendor = \"apple\"))]",
+        "let wide = cfg!(windows);",
     ];
     for line in bad {
         assert!(!broken_in("judge.rs", line).is_empty(), "not seen: {line}");
@@ -290,6 +430,13 @@ fn the_kernel_scan_can_fail() {
     // the `mod` line's indent, and code on the `mod` line itself.
     assert!(!broken_in("judge.rs", "#[cfg(test)]\nmod tests {\n    use std::vec::Vec;").is_empty());
     assert!(!broken_in("judge.rs", "#[cfg(test)]\nmod tests { use std::vec::Vec;\n}").is_empty());
+    // An attribute is read whole, across lines, and is reported at its first
+    // line; one that never closes is read to the file's end.
+    let file = "#[cfg_attr(\n    feature = \"tally\",\n    path = \"tally.rs\"\n)]\nmod tally;";
+    assert_eq!(broken_in("judge.rs", file), ["judge.rs:1: `path`"]);
+    let file = "pub fn f() {}\n#[cfg(any(\n    unix,\n    windows\n))]\nfn g() {}";
+    assert_eq!(broken_in("judge.rs", file), ["judge.rs:2: `unix`", "judge.rs:2: `windows`"]);
+    assert!(!broken_in("judge.rs", "#[doc = \"a ]\nfn f(path: u32) {}").is_empty());
     // The kernel has no bridge file of its own.
     assert!(!broken_in("num.rs", "pub fn ix(i: u32) -> usize { 0 }").is_empty());
     // A clock reading handed in, the writer's time and names that only hold
@@ -301,6 +448,12 @@ fn the_kernel_scan_can_fail() {
         "let simple = raft_index + 1;",
         "let at = wire::num::at(self.len32);",
         "pub fn included(&self) -> bool { self.envelope.include_all }",
+        "pub fn path(&self) -> &[u8] { &self.path }",
+        "let windows = self.unix_ms;",
+        "#[derive(Clone, Copy, Debug)]",
+        "#[cfg(feature = \"tally\")]",
+        "pub const SWITCHED: bool = cfg!(feature = \"switch\");",
+        "#[must_use = \"the field path is lost\"]",
     ];
     for line in fine {
         assert!(broken_in("judge.rs", line).is_empty(), "reported, but fine: {line}");

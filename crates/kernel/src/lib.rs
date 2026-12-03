@@ -24,8 +24,9 @@
 //! or `isize` in any file: a slice position comes from `wire`'s number
 //! bridge, so no machine-sized number sits in state. No file names the
 //! simulator, Raft, a clock, a random source, a build-time setting or a file
-//! read while building: the kernel reads only its inputs, so a seed replays
-//! it byte for byte.
+//! read while building, and no `#[path]` or `cfg` on the target picks its
+//! code: the kernel reads only its inputs, so a seed replays it byte for
+//! byte, native and as WASM.
 //! `tests/rules.rs` reads the source and fails if a rule is broken.
 
 #![no_std]

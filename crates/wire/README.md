@@ -26,6 +26,12 @@ golden bytes made by hand from the page.
   `option_env!`, `include!`, `include_bytes!`, `include_str!`). The
   kernel's fold calls this crate's edits and takes a partition's slot from
   it, and the fold never reads local settings (`fold-all.3`).
+- No `#[path = ...]` on a module: like `include!`, it brings in a file the
+  check never reads.
+- No code picked by the target, in any file: no `cfg` on
+  `target_pointer_width`, `target_arch`, `target_os`, `target_family`,
+  `target_endian`, the target's other settings, or `unix` and `windows`.
+  Both builds run the same code, so they write the same bytes.
 
 `tests/rules.rs` reads the source and the manifest and fails if a rule is
 broken. It also plants a bad line of each kind and checks that the scan

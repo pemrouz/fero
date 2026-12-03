@@ -30,6 +30,12 @@ as "DESIGN 2.7".
   `include_bytes!`, `include_str!`). A clock reading comes in as a
   number. This holds `fold-all.3` and the structural part of
   `writer-judging.4`.
+- No `#[path = ...]` on a module: like `include!`, it brings in a file the
+  check never reads.
+- No code picked by the target: no `cfg` on `target_pointer_width`,
+  `target_arch`, `target_os`, `target_family`, `target_endian`, the
+  target's other settings, or `unix` and `windows`. The native build is
+  64-bit and the WASM build 32-bit, and the two must run the same code.
 
 `tests/rules.rs` reads the source and the manifest and fails if a rule is
 broken. It also plants a bad line of each kind and checks that the scan

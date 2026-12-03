@@ -642,7 +642,7 @@ In all about 8,600 lines *(guess: 360 in stage 0, 2,200 in A, 5,000 in B, 1,000 
 7. **Places in words** may cost more than the scratch loop's 1.28 to 2.11 times on the frame. PK8 shows it at B3, before any rule.
 8. **Cold places after the commit lag** at a million rows. PK6 measures it; warming a committed batch's places from its tail rows is the first thing to try *(checked: ROWSTORE part 1 names it)*.
 9. **M3's off form can fault** where the model's gave wrong rows: old tail rows read against another term's bytes may point outside the entry. The row lists the fault as a catch, written before the run.
-10. **Native and WASM may split on the kernel**, and P2 does not run the kernel. Mitigation now: no `usize` in state, by scan.
+10. **Native and WASM may split on the kernel**, and P2 does not run the kernel. Mitigation now: no `usize` in state, and no code picked by the target (no `cfg` on `target_pointer_width`, `target_arch` and the like), both by scan in `kernel` and `wire`.
 11. **Stage 0 moves recorded evidence.** `retry` and the drop table change ModelPath's answers, so its record runs again.
 
 ### 7.2 Open points (the builder's, one line each in STATUS)
