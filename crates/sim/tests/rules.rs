@@ -12,13 +12,20 @@
 //!   below) cannot run another file's code, `wire`'s included, under its own
 //!   name;
 //! - no file names the `wire` or `kernel` crate but the two that will drive
-//!   the kernel, `lead_kernel.rs` and `kernel_events.rs` (DESIGN 1.1), and
+//!   the kernel, `lead_kernel.rs` and `kernel_events.rs` (DESIGN 1.1): not in
+//!   a path, an `extern crate` or anywhere in a `use`, a group included
+//!   (`use {core::cmp::max, wire as w};`), and
 //!   no macro crosses modules unnamed (`#[macro_use]`, `#[macro_export]`);
 //! - no file writes a macro (`macro_rules!`): a macro builds code from its
 //!   input where a scan of words cannot see it (a `#[path]`, a module with
 //!   no body, a public `use`), and one written in `lib.rs` reaches every
 //!   module after it with no module named. A raw name (`r#helpers`) is read
-//!   as the name it is.
+//!   as the name it is;
+//! - the manifest holds `[package]`, `[lib]` with only `doctest = false`,
+//!   `[features]`, `raft` as the one dependency, `wire` as the one
+//!   dev-dependency and the workspace's lints, and nothing else: no build or
+//!   target dependency, no crate renamed, no build script, and no other
+//!   crate root than `src/lib.rs`, so the scans read what the crate builds.
 //!
 //! The WASM build is 32-bit and the native build is 64-bit. A machine-sized
 //! number in state or in the trace would make the two disagree. Probe P2's
@@ -451,8 +458,10 @@ fn broken_in(name: &str, text: &str) -> Vec<String> {
         if has_word(&line.bare, MACRO_WRITTEN) {
             broken.push((n, MACRO_WRITTEN));
         }
-        if !DRIVES_THE_KERNEL.contains(&name) {
-            broken.extend(["wire", "kernel"].into_iter().filter(|k| names_crate(&line.bare, k)).map(|k| (n, k)));
+    }
+    if !DRIVES_THE_KERNEL.contains(&name) {
+        for krate in ["wire", "kernel"] {
+            broken.extend(crate_named(&lines, krate).into_iter().map(|n| (n, krate)));
         }
     }
     let joined = Joined::new(&lines);
@@ -483,18 +492,99 @@ fn sim_source_keeps_the_rules() {
         broken.extend(broken_in(name, &fs::read_to_string(path).unwrap()));
     }
     assert!(broken.is_empty(), "the sim crate breaks its rules:\n{}", broken.join("\n"));
-    let manifest = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
-    let deps: Vec<&str> = manifest
+}
+
+/// The lines of one table of the manifest, without blank lines and comments.
+fn table<'a>(manifest: &'a str, header: &str) -> Vec<&'a str> {
+    manifest
         .lines()
-        .skip_while(|l| l.trim() != "[dependencies]")
+        .skip_while(|l| l.trim() != header)
         .skip(1)
         .take_while(|l| !l.starts_with('['))
-        .filter(|l| !l.trim().is_empty())
-        .collect();
-    // When the kernel's path comes into the leader-path world, this list
-    // becomes exactly `raft`, `kernel` (with its `switch` and `tally`
-    // features), `wire` and `rule`, and not before.
-    assert_eq!(deps, ["raft = { path = \"../raft\" }"], "the sim crate depends on the raft crate only");
+        .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+        .collect()
+}
+
+/// What the manifest breaks. Its tables are `[package]`, `[lib]`,
+/// `[features]`, `[dependencies]`, `[dev-dependencies]` and `[lints]`, in
+/// that order, with no key before the first: so no build or target
+/// dependencies, where a crate could come in under another name, no
+/// `[[bin]]` or other target, and no `lib.path` written above the tables.
+/// `[lib]` holds only `doctest = false`, since a `path` there takes the
+/// crate's root from a place the scan of `src/` never reads. No build
+/// script, which no scan reads either. The one dependency is `raft`, the
+/// one dev-dependency `wire`, for the slot test, and no crate is renamed
+/// (`package = ...`). The workspace's lints.
+///
+/// When the kernel's path comes into the leader-path world, the
+/// dependencies become exactly `raft`, `kernel` (with its `switch` and
+/// `tally` features), `wire` and `rule`, and not before.
+fn manifest_broken(manifest: &str) -> Vec<String> {
+    let lines: Vec<&str> = manifest.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+    let tables: Vec<&str> = lines.iter().copied().filter(|l| l.starts_with('[')).collect();
+    let mut broken = Vec::new();
+    let want = ["[package]", "[lib]", "[features]", "[dependencies]", "[dev-dependencies]", "[lints]"];
+    if tables != want {
+        broken.push(format!("the tables are {tables:?}"));
+    }
+    if !lines.first().is_some_and(|l| l.starts_with('[')) {
+        broken.push("a key comes before the first table".to_string());
+    }
+    if lines.iter().any(|l| l.split('=').next().is_some_and(|key| key.trim() == "build")) {
+        broken.push("it names a build script".to_string());
+    }
+    if lines.iter().any(|l| has_word(l, "package") && l.contains('=')) {
+        broken.push("it renames a crate".to_string());
+    }
+    let tables = [
+        ("[lib]", &["doctest = false"][..]),
+        ("[features]", &["trap-width = []"][..]),
+        ("[dependencies]", &["raft = { path = \"../raft\" }"][..]),
+        ("[dev-dependencies]", &["wire = { path = \"../wire\" }"][..]),
+        ("[lints]", &["workspace = true"][..]),
+    ];
+    for (header, want) in tables {
+        if table(manifest, header) != want {
+            broken.push(format!("{header} holds {:?}, not {want:?}", table(manifest, header)));
+        }
+    }
+    broken
+}
+
+#[test]
+fn sim_manifest_keeps_the_rules() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    let broken = manifest_broken(&manifest);
+    assert!(broken.is_empty(), "the sim crate's manifest breaks its rules:\n{}", broken.join("\n"));
+    assert!(!root.join("build.rs").exists(), "the sim crate has a build script");
+}
+
+#[test]
+fn the_manifest_check_can_fail() {
+    let manifest = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
+    let planted = |from: &str, to: &str| {
+        assert!(manifest.contains(from), "the plant's anchor is gone: {from}");
+        manifest.replacen(from, to, 1)
+    };
+    let bad = [
+        planted("[lib]\n", "[lib]\npath = \"root/lib.rs\"\n"),
+        planted("[package]\n", "lib.path = \"root/lib.rs\"\n\n[package]\n"),
+        planted("[lints]\n", "[[bin]]\nname = \"sim\"\npath = \"root/main.rs\"\n\n[lints]\n"),
+        planted(
+            "[lints]\n",
+            "[target.'cfg(all())'.dependencies]\nw = { package = \"wire\", path = \"../wire\" }\n\n[lints]\n",
+        ),
+        planted("[lints]\n", "[build-dependencies]\nwire = { path = \"../wire\" }\n\n[lints]\n"),
+        planted("[lib]\n", "build = \"build.rs\"\n\n[lib]\n"),
+        planted("[dependencies]\n", "[dependencies]\nwire = { path = \"../wire\" }\n"),
+        planted("wire = { path", "w = { package = \"wire\", path"),
+        planted("trap-width = []", "trap-width = []\nwide = [\"wire\"]"),
+        planted("[lints]\nworkspace = true", "[lints]\nworkspace = false"),
+    ];
+    for (k, manifest) in bad.iter().enumerate() {
+        assert!(!manifest_broken(manifest).is_empty(), "plant {k} not seen:\n{manifest}");
+    }
 }
 
 /// The identifiers a file takes from `crate::lead`: in `use` statements,
@@ -579,6 +669,37 @@ fn names_crate(code: &str, name: &str) -> bool {
     false
 }
 
+/// The lines where `lines` name the crate `name`: each line `names_crate`
+/// says does, and each `use` that holds the name as a word anywhere, read
+/// whole over as many lines as it runs, so a crate in a group (`use
+/// {core::cmp::max, wire as w};`, `use ::{wire as w};`) is seen at the
+/// `use`'s first line.
+fn crate_named(lines: &[Line], name: &str) -> Vec<usize> {
+    let mut out: Vec<usize> = lines.iter().filter(|l| names_crate(&l.bare, name)).map(|l| l.n).collect();
+    for (n, stmt) in uses(&Joined::new(lines)) {
+        if has_word(&stmt, name) {
+            out.push(n);
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// Each `use` in `joined`, as its first line's number and its text from
+/// `use` to its `;`, read across lines.
+fn uses(joined: &Joined) -> Vec<(usize, String)> {
+    let text = joined.text.as_str();
+    let mut out = Vec::new();
+    for (at, word) in names(text) {
+        if word == "use" {
+            let end = text[at..].find(';').map_or(text.len(), |e| at + e);
+            out.push((joined.line(at), text[at..end].to_string()));
+        }
+    }
+    out
+}
+
 /// What makes the plain side and the path share code, in words. The plain
 /// side is the plain model (`plain`) and its own SHAPES codec (`shapes`).
 /// The plain model may take from `lead.rs` only the shared input and output
@@ -640,10 +761,9 @@ fn shared_code(plain: &str, shapes: &str, path: &str) -> Vec<String> {
                 broken.push(format!("{name}:{n}: names the module `{m}`"));
             }
         }
-        for line in lines {
-            let l = line.bare.as_str();
-            if l.trim_start().starts_with("use ") && has_word(l, "as") {
-                broken.push(format!("{name}:{}: renames what it takes", line.n));
+        for (n, stmt) in uses(&Joined::new(lines)) {
+            if has_word(&stmt, "as") {
+                broken.push(format!("{name}:{n}: renames what it takes"));
             }
         }
     }
@@ -653,10 +773,10 @@ fn shared_code(plain: &str, shapes: &str, path: &str) -> Vec<String> {
             if has_word(l, "lead_path") || has_word(l, "ModelPath") || has_word(l, "lead_kernel") {
                 broken.push(format!("{name}:{n}: names the path"));
             }
-            for krate in ["wire", "kernel"] {
-                if names_crate(&line.bare, krate) {
-                    broken.push(format!("{name}:{n}: names the crate `{krate}`"));
-                }
+        }
+        for krate in ["wire", "kernel"] {
+            for n in crate_named(lines, krate) {
+                broken.push(format!("{name}:{n}: names the crate `{krate}`"));
             }
         }
     }
@@ -831,6 +951,8 @@ fn the_shared_code_scan_can_fail() {
         "use crate::lead_kernel::KernelPath;",
         "use crate::lead_plain_shapes as codec;",
         "use crate::r#lead_path::ModelPath;",
+        "use crate::lead::{\n    Key,\n    Version as V,\n};",
+        "use {core::cmp::max, wire as w};",
     ];
     let in_shapes = [
         "use crate::lead::Key;",
@@ -905,21 +1027,24 @@ fn wire_in_tests() -> Vec<String> {
     let mut out = Vec::new();
     for file in &files {
         let name = file.file_name().unwrap().to_string_lossy().into_owned();
-        if name == "slot.rs" {
-            continue;
-        }
-        match lex(&fs::read_to_string(file).unwrap()) {
-            Ok(lines) => {
-                for (n, (_, bare)) in lines.iter().enumerate() {
-                    if names_crate(bare, "wire") {
-                        out.push(format!("{name}:{}", n + 1));
-                    }
-                }
-            }
-            Err(n) => out.push(unreadable(&name, n)),
+        if name != "slot.rs" {
+            out.extend(wire_in(&name, &fs::read_to_string(file).unwrap()));
         }
     }
     out
+}
+
+/// Where the test file `name` names the crate `wire`, as `file:line`: its
+/// every line, since a test file ships nothing.
+fn wire_in(name: &str, text: &str) -> Vec<String> {
+    match lex(text) {
+        Ok(lines) => {
+            let lines: Vec<Line> =
+                lines.into_iter().enumerate().map(|(i, (code, bare))| Line { n: i + 1, code, bare }).collect();
+            crate_named(&lines, "wire").into_iter().map(|n| format!("{name}:{n}")).collect()
+        }
+        Err(n) => vec![unreadable(name, n)],
+    }
 }
 
 #[test]
@@ -932,6 +1057,17 @@ fn only_the_slot_test_takes_from_wire() {
     let slot = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/slot.rs")).unwrap();
     let lines = lex(&slot).unwrap();
     assert!(lines.iter().any(|(_, bare)| names_crate(bare, "wire")), "the scan finds no wire in the slot test");
+    // The crate in a `use` group, or renamed, is seen.
+    let grouped = [
+        "use {core::cmp::max, wire as w};",
+        "use ::{wire as w};",
+        "use {\n    core::cmp::max,\n    wire as w,\n};",
+        "extern crate wire as w;",
+    ];
+    for text in grouped {
+        assert_eq!(wire_in("plain_shapes.rs", text), ["plain_shapes.rs:1"], "not seen: {text}");
+    }
+    assert!(wire_in("plain_shapes.rs", "use crate::lead::Wired;\nlet s = \"use wire;\";").is_empty());
 }
 
 #[test]
@@ -996,6 +1132,14 @@ fn the_sim_scan_can_fail() {
         assert!(broken_in(name, &test_module(line)).is_empty(), "seen in {name}'s unit test: {line}");
     }
     assert_eq!(broken_in("num.rs", "pub fn f() {}\npub use wire::crc::crc32;"), ["num.rs:2: `wire`"]);
+    // A crate in a `use` group, which rustfmt keeps when it holds two items,
+    // over as many lines as it runs.
+    let file = "use {core::cmp::max, wire as w};\npub fn crc_of(b: &[u8]) -> u32 { w::crc::crc32(b) }";
+    assert_eq!(broken_in("num.rs", file), ["num.rs:1: `wire`"]);
+    assert_eq!(broken_in("lead.rs", "pub fn f() {}\nuse ::{wire as w};"), ["lead.rs:2: `wire`"]);
+    let file = "use {\n    core::cmp::max,\n    kernel as k,\n};";
+    assert_eq!(broken_in("lead_client.rs", file), ["lead_client.rs:1: `kernel`"]);
+    assert!(broken_in("lead.rs", "use crate::lead_monitor::{Digest, Wired};").is_empty());
     assert!(broken_in("lead_kernel.rs", "use wire::Reader;\nuse kernel::Group;").is_empty());
     assert!(broken_in("kernel_events.rs", "fn f() { let _ = kernel::Effects::default(); }").is_empty());
     assert!(broken_in("lead.rs", "let kernel = 1; let s = \"wire::x\"; // kernel::y").is_empty());
