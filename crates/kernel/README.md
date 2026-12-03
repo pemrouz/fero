@@ -11,10 +11,33 @@ the log's entries as bytes, from the [wire](../wire) crate. So the same
 inputs give the same bytes, and the [simulator](../sim) can run it on seeded
 schedules, native and as WASM.
 
-It is empty today. Its parts come in slice 1a, one file at a time, each rule
-in its code wrapped in a `rule!` marker with the rule's id. Their design, and
-the order they come in, is [DESIGN.md](DESIGN.md); code cites it by section,
-as "DESIGN 2.7".
+Its parts come in slice 1a, one file at a time, each rule in its code
+wrapped in a `rule!` marker with the rule's id. Their design, and the order
+they come in, is [DESIGN.md](DESIGN.md); code cites it by section, as
+"DESIGN 2.7".
+
+## The door
+
+Built so far: the door, step B1 of DESIGN 6.
+
+- `Group::step(chunks, input, effects)` is the one way in that changes a
+  group. It clears the `Effects` it is given (keeping their room), matches
+  the `Input` and calls one function. There are twelve inputs, one for each
+  event of the leader-path page from E2 to E13: `Asks`, `HandIn`, `Seal`,
+  `Appended`, `Dropped`, `Committed`, `Apply`, `Gained`, `Lost`, `Cut`,
+  `Take` and `Listen`.
+- No input's function is built yet. Each one panics with
+  `kernel: Input::<name> is not built yet; step <step> builds it (DESIGN 6)`,
+  so a run that reaches it stops there and says which step comes next.
+- The read views (`rows`, `table`, `log_end`, `read`, `read_pass`,
+  `key_at`, and `tally` with that feature) take `&self` and show nothing
+  until a step builds the state they read.
+- `Chunks`, the resource's list of chunks of places, is passed into each
+  step and view. It is empty until step B2.
+
+`tests/door.rs` holds the door: each input's panic names it and its step,
+a step clears the effects first, a group's slots are a power of two from 1
+to 65,536, and a new group shows nothing.
 
 ## Rules the crate keeps
 
@@ -68,5 +91,5 @@ end `ok kernel-switch`.
 ## Run the tests
 
     cargo test --release -p kernel
-    cargo test --release -p kernel --features switch
+    cargo test --release -p kernel --features switch,tally
     node tools/kernel-switch.mjs
