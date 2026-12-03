@@ -1147,31 +1147,68 @@ mod tests {
     }
 
     /// Writes-only: each call drawn becomes a whole-row set on the key the
-    /// call was aimed at; every other ask, and every draw, is the same.
+    /// call was aimed at, with the guard any write with its draws carries;
+    /// every other ask, and every draw, is the same.
     #[test]
     fn writes_only_makes_each_drawn_call_a_whole_row_set_and_draws_the_same() {
-        let wo = Config { writes_only: true, ..Config::CALLS };
+        // More stale guards than the page's 40 in 1,000, so that some
+        // drawn calls carry one.
+        let calls = Config { stale_per_1000: 300, ..Config::CALLS };
+        let wo = Config { writes_only: true, ..calls };
         let (mut a, mut b) = (Maker::new(0, 7), Maker::new(0, 7));
-        let (mut sa, mut sb) = (Session::new(9, 4, &Config::CALLS, 1), Session::new(9, 4, &wo, 1));
-        for t in 0..400 {
-            a.make(&mut sa, &Config::CALLS, t);
-            b.make(&mut sb, &wo, t);
+        let (mut sa, mut sb) = (Session::new(9, 4, &calls, 1), Session::new(9, 4, &wo, 1));
+        // Each fixed key has a version the session knows, as after answers.
+        for g in 0..GROUPS {
+            for (k, seq) in fixed_keys(g).into_iter().zip(1..) {
+                let v = Version { epoch: 1 + g, seq };
+                sa.known.insert(k.clone(), v);
+                sb.known.insert(k, v);
+            }
         }
+        // The maker's draws, made again in its order: the kind, the group,
+        // the key's, the field's and the value's; then the guard's and the
+        // stale guard's, kept; then the method's and the call's.
+        let mut r = Rng::new(7);
+        let mut drawn = Vec::new();
+        for t in 0..400 {
+            a.make(&mut sa, &calls, t);
+            b.make(&mut sb, &wo, t);
+            let _ = (r.below(1000), r.below(GROUPS), r.next_u64(), r.next_u64(), r.next_u64());
+            drawn.push((r.below(1000), r.below(1000)));
+            let _ = (r.below(1000), r.next_u64());
+        }
+        assert_eq!(r.next_u64(), b.rng.clone().next_u64(), "the draws made again are the maker's");
         assert_eq!(a.rng.next_u64(), b.rng.next_u64(), "the same draws");
         assert_eq!(sa.asks.len(), sb.asks.len());
-        let mut calls = 0;
-        for (x, y) in sa.asks.iter().zip(&sb.asks) {
+        assert_eq!(sb.asks.len(), drawn.len(), "one ask for each make");
+        let (mut n, mut guarded, mut stale) = (0, 0, 0);
+        for ((x, y), &(guard, st)) in sa.asks.iter().zip(&sb.asks).zip(&drawn) {
             match (&x.body, &y.body) {
                 (AskBody::Call(c), AskBody::Write(w)) => {
-                    calls += 1;
+                    n += 1;
                     assert_eq!(Some(&w.key), c.path.as_ref().or(c.other.as_ref()));
                     assert!(w.path.is_empty() && matches!(w.kind, ChangeKind::Set(_)), "{w:?}");
+                    // The guard drawn as for any write: none, the key's
+                    // known version, or one below it on purpose.
+                    let on_purpose = guard < wo.guard_per_1000 && st < wo.stale_per_1000;
+                    let v = sb.known(&w.key).unwrap_or_default();
+                    let want = if guard >= wo.guard_per_1000 {
+                        Guard::None
+                    } else if on_purpose {
+                        Guard::Version(Version { epoch: v.epoch, seq: v.seq.wrapping_sub(1) })
+                    } else {
+                        Guard::Version(v)
+                    };
+                    assert_eq!((&w.guard, y.stale), (&want, on_purpose), "{w:?}");
+                    guarded += u32::from(want != Guard::None);
+                    stale += u32::from(on_purpose);
                 }
                 (p, q) => assert_eq!(p, q),
             }
         }
-        assert!(calls > 50, "only {calls} calls drawn");
-        assert_eq!((sa.made.calls, sb.made.calls), (calls, 0));
+        assert!(n > 50, "only {n} calls drawn");
+        assert!(guarded > 10 && guarded < n && stale > 3, "{guarded} of {n} guarded, {stale} on purpose");
+        assert_eq!((sa.made.calls, sb.made.calls), (u64::from(n), 0));
     }
 
     /// Writes-only turns server code off: no ask, and the draws it makes
