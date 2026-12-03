@@ -11,8 +11,10 @@
 //! - it depends on `wire` and `rule` and nothing else, with no build script
 //!   and the workspace's lints; its features are `switch` (which turns on
 //!   `rule`'s switch) and `tally`, and none is on by default;
-//! - no file names the simulator, Raft, a clock, a random source or a
-//!   build-time setting. The kernel reads only its inputs: a clock reading
+//! - no file names the simulator, Raft, a clock, a random source, a
+//!   build-time setting or a file read while building (`include!`,
+//!   `include_bytes!`, `include_str!`, which also bring in code or bytes
+//!   this scan never reads). The kernel reads only its inputs: a clock reading
 //!   comes in as a number, never from a clock. This holds `fold-all.3` (the
 //!   fold never reads the local clock, randomness or local settings) and the
 //!   part of `writer-judging.4` that is structure: the kernel cannot reach a
@@ -130,8 +132,8 @@ fn sources(dir: &Path, from: &str, out: &mut Vec<(String, PathBuf)>) {
 const BANNED: [&str; 8] = ["HashMap", "HashSet", "f32", "f64", "unsafe", "std", "usize", "isize"];
 
 /// What would let a replay differ: the simulator, Raft, a clock, a random
-/// source, a setting read while building.
-const OUTSIDE: [&str; 17] = [
+/// source, a setting or a file read while building.
+const OUTSIDE: [&str; 20] = [
     "sim",
     "raft",
     "Instant",
@@ -149,6 +151,9 @@ const OUTSIDE: [&str; 17] = [
     "OsRng",
     "env",
     "option_env",
+    "include",
+    "include_bytes",
+    "include_str",
 ];
 
 /// The lines of one file that break a rule, as `file:line: word`.
@@ -256,6 +261,9 @@ fn the_kernel_scan_can_fail() {
         "fn pick(rng: &mut Rng) {}",
         "const AT: &str = env!(\"HOME\");",
         "const AT: Option<&str> = option_env!(\"FERO_SLOTS\");",
+        "include!(\"parts.rs\");",
+        "const TABLE: &[u8] = include_bytes!(\"slots.bin\");",
+        "const PAGE: &str = include_str!(\"../../../spec/SHAPES.md\");",
     ];
     for line in bad {
         assert!(!broken_in("judge.rs", line).is_empty(), "not seen: {line}");
@@ -292,6 +300,7 @@ fn the_kernel_scan_can_fail() {
         "pub fn writer_time(&self) -> u64 { self.time }",
         "let simple = raft_index + 1;",
         "let at = wire::num::at(self.len32);",
+        "pub fn included(&self) -> bool { self.envelope.include_all }",
     ];
     for line in fine {
         assert!(broken_in("judge.rs", line).is_empty(), "reported, but fine: {line}");

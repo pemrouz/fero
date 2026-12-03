@@ -22,6 +22,10 @@ golden bytes made by hand from the page.
 - No `usize` or `isize` outside `src/num.rs`, the one bridge to slice
   positions. The WASM build is 32-bit and the native build is 64-bit, and
   both must write the same bytes.
+- No build-time setting and no file read while building (`env!`,
+  `option_env!`, `include!`, `include_bytes!`, `include_str!`). The
+  kernel's fold calls this crate's edits and takes a partition's slot from
+  it, and the fold never reads local settings (`fold-all.3`).
 
 `tests/rules.rs` reads the source and the manifest and fails if a rule is
 broken. It also plants a bad line of each kind and checks that the scan

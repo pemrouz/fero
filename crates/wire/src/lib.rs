@@ -15,10 +15,11 @@
 //! values and the edits; then changes, records, batches and the ask's parts.
 //!
 //! Rules this crate keeps: no `std`, no `unsafe`, no dependency, no hashed
-//! containers, no floats, and no `usize` or `isize` outside `num.rs`, the one
-//! bridge to slice positions. The WASM build is 32-bit and the native build
-//! is 64-bit; both must give the same bytes. `tests/rules.rs` reads the
-//! source and fails if a rule is broken.
+//! containers, no floats, no build-time setting or file read while building,
+//! and no `usize` or `isize` outside `num.rs`, the one bridge to slice
+//! positions. The WASM build is 32-bit and the native build is 64-bit; both
+//! must give the same bytes. `tests/rules.rs` reads the source and fails if a
+//! rule is broken.
 
 #![no_std]
 

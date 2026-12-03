@@ -6,6 +6,13 @@
 //! - no `unsafe`;
 //! - no machine-sized integers: the only file that may name `usize` or
 //!   `isize` is `src/num.rs`, the bridge to slice positions;
+//! - no build-time setting and no file read while building: no `env!`,
+//!   `option_env!`, `include!`, `include_bytes!` or `include_str!`. The
+//!   kernel's fold calls this crate's edits and takes a partition's slot from
+//!   it, so a setting here would reach the fold (`fold-all.3`: the fold never
+//!   reads local settings), and an included file is code or bytes this scan
+//!   never reads. A clock or a random source cannot reach this crate without
+//!   `std`, `unsafe` or a dependency, which are banned already;
 //! - no dependency of any kind, no build script, and the workspace's lints.
 //!
 //! The WASM build is 32-bit and the native build is 64-bit. A machine-sized
@@ -118,6 +125,7 @@ fn broken_in(name: &str, text: &str) -> Vec<String> {
     for (n, line) in shipped(text) {
         let code = code(line);
         let mut banned = vec!["HashMap", "HashSet", "f32", "f64", "unsafe", "std"];
+        banned.extend(["env", "option_env", "include", "include_bytes", "include_str"]);
         if name != "num.rs" {
             banned.extend(["usize", "isize"]);
         }
@@ -193,6 +201,11 @@ fn the_wire_scan_can_fail() {
         "unsafe { core::hint::unreachable_unchecked() }",
         "pub struct Span { at: usize }",
         "fn back(n: isize) {}",
+        "const AT: &str = env!(\"HOME\");",
+        "const SLOTS: Option<&str> = option_env!(\"FERO_SLOTS\");",
+        "include!(\"parts.rs\");",
+        "const TABLE: &[u8] = include_bytes!(\"slots.bin\");",
+        "const PAGE: &str = include_str!(\"../../../spec/SHAPES.md\");",
     ];
     for line in bad {
         assert!(!broken_in("value.rs", line).is_empty(), "not seen: {line}");
@@ -215,6 +228,8 @@ fn the_wire_scan_can_fail() {
     assert!(broken_in("num.rs", "pub fn ix(i: u32) -> usize { usize::try_from(i).unwrap() }").is_empty());
     assert_eq!(broken_in("value/num.rs", "pub fn ix(i: u32) -> usize { 0 }").len(), 1, "only src/num.rs is the bridge");
     assert!(broken_in("lib.rs", "#![no_std]\nfn find_usize_free(stdin_like: u32) {}").is_empty());
+    assert!(broken_in("value.rs", "pub fn included(&self) -> bool { self.envelope.include_all }").is_empty());
+    assert!(!broken_in("num.rs", "const N: Option<&str> = option_env!(\"N\");").is_empty(), "num.rs is no exception");
     let manifest = "[dependencies]\nraft = { path = \"../raft\" }\n\n[lints]\nworkspace = true\n";
     assert_eq!(table(manifest, "[dependencies]"), ["raft = { path = \"../raft\" }"]);
 }

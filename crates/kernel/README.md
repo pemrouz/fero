@@ -23,9 +23,11 @@ in its code wrapped in a `rule!` marker with the rule's id.
 - No floats.
 - No `usize` or `isize` in any file. A slice position comes from `wire`'s
   number bridge, so no machine-sized number sits in the kernel's state.
-- No file names the simulator, Raft, a clock, a random source or a
-  build-time setting. A clock reading comes in as a number. This holds
-  `fold-all.3` and the structural part of `writer-judging.4`.
+- No file names the simulator, Raft, a clock, a random source, a
+  build-time setting or a file read while building (`include!`,
+  `include_bytes!`, `include_str!`). A clock reading comes in as a
+  number. This holds `fold-all.3` and the structural part of
+  `writer-judging.4`.
 
 `tests/rules.rs` reads the source and the manifest and fails if a rule is
 broken. It also plants a bad line of each kind and checks that the scan
