@@ -293,7 +293,7 @@ Answers resting on batches already appended keep waiting for their commit. Then 
 
 | `Path` method | Kernel | The adapter's own work (sim only) |
 |---|---|---|
-| `new_copy(server, group, opt)` | `Chunks::new`, `Group::new` | accepts only the built options: writes-only in stage B; `kag-c0` and `ka-c0` in stage D; else panics "not built for the kernel" |
+| `new_copy(server, group, opt)` | `Chunks::new`, `Group::new` | accepts only the built options, `kag-c0` in stage B and `ka-c0` too in stage D, else panics "not built for the kernel". It is given no configuration, so it cannot refuse calls: in stage B a call stops its seed at `judge` with a panic naming D1, and stage B's runs are writes-only because the run asks for it *(built: B1)* |
 | `judge(ask, out) -> Judged` | `step(Asks(&[parts]))`; `fx.judged[0]`, `fx.answers` | encodes the world's key, path, value and guard into a reused buffer with `wire`; a guard whose sequence is past SHAPES 3's 47 bits (the world's stale draw on a key never known) goes as the largest sequence a version holds, which also matches none *(built: B1's review)*; keeps calls' `Ask` in a map by reply |
 | `batch(clock)` | `step(Seal { clock })`; `fx.batch` by swap | |
 | `appended(index, term)` | `step(Appended { .. })` | |

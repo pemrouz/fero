@@ -19,8 +19,10 @@
 //! No input's function in the kernel is built yet, so a run stops at the
 //! first input it reaches, with a panic that names the input and the step
 //! that builds it. The views show nothing until then. The adapter accepts
-//! only `kag-c0`, the option stage B builds, writes-only: a call, a plant
-//! and the hand-in's bytes are each a named panic until their step.
+//! only `kag-c0`, the option stage B builds, with or without calls, since a
+//! copy is made with no configuration: a call, a plant and the hand-in's
+//! bytes are each a named panic until their step, so stage B's runs are
+//! writes-only because the run asks for it.
 //!
 //! It shares no code with the plain model (`tests/rules.rs` checks).
 
