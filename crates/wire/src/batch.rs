@@ -44,8 +44,13 @@
 //! the read made. Bytes this process read with [`read`] before, such as an
 //! entry a link thread checked on receipt, are opened with [`open`], which
 //! checks the length and the head but not the checksum or the records, and
-//! walked the same way. A batch is applied whole or not at all, so its
-//! records are all checked before any is walked: no walk checks as it goes.
+//! walked the same way. To open bytes, a caller hands over the mark the
+//! read gave ([`Checked`], from [`Batch::checked`]): their length and their
+//! checksum. No other code makes one, and none is kept across a restart,
+//! so bytes no read took in this process, such as a journal's after a
+//! restart, cannot be opened by mistake: they go through [`read`]. A batch
+//! is applied whole or not at all, so its records are all checked before
+//! any is walked: no walk checks as it goes.
 //!
 //! Two things are not checked here, on purpose: the 1 MB cap on a batch,
 //! whose exact count and whose fit with a 1 MB record are SHAPES question 27,
@@ -129,6 +134,18 @@ pub fn seal(out: &mut Vec<u8>, head: &Head, count: u32) -> Result<(), Refused> {
     Ok(())
 }
 
+/// The mark that [`read`] took one batch's bytes strictly in this
+/// process: their length and the checksum they carry. Only [`read`] makes
+/// one, and [`open`] takes it, so a caller cannot open bytes no read took.
+/// It names the bytes by their length and checksum, so it opens only bytes
+/// that carry both: a mark handed with the wrong entry is refused, but for
+/// the one chance in 2^32 that two entries of one length share a checksum.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Checked {
+    len: u32,
+    crc: u32,
+}
+
 /// A batch, read strictly from one entry's bytes, in place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Batch<'a> {
@@ -136,6 +153,7 @@ pub struct Batch<'a> {
     count: u32,
     records: &'a [u8],
     bytes: &'a [u8],
+    checked: Checked,
 }
 
 impl<'a> Batch<'a> {
@@ -167,9 +185,17 @@ impl<'a> Batch<'a> {
         self.bytes
     }
 
+    /// The mark that [`read`] took these bytes, for [`open`] to open them
+    /// again.
+    #[inline]
+    #[must_use]
+    pub const fn checked(&self) -> Checked {
+        self.checked
+    }
+
     /// A walk over its records, in order, each read by its structure: the
-    /// read checked them all strictly already, and [`open`] trusts that it
-    /// did. It gives at most [`Batch::count`] records.
+    /// read checked them all strictly already, and [`open`] takes the mark
+    /// that it did. It gives at most [`Batch::count`] records.
     #[inline]
     #[must_use]
     pub const fn records(&self) -> Records<'a> {
@@ -192,8 +218,8 @@ impl<'a> Iterator for Records<'a> {
             return None;
         }
         // The batch's read read every record, so this read gives one. Were
-        // it ever to fail, on bytes opened but never read, the walk ends; it
-        // never panics.
+        // it ever to fail, on bytes never read but opened with a mark that
+        // matches them by chance, the walk ends; it never panics.
         match self.r.record_as(Check::Structure) {
             Ok(rec) => {
                 self.left -= 1;
@@ -208,15 +234,16 @@ impl<'a> Iterator for Records<'a> {
 }
 
 /// The checked parts of one entry's bytes: the fields the checksum covers,
-/// with the length checked against the entry's; then the checksum.
-fn fields(entry: &[u8]) -> Result<(&[u8], u32), Refused> {
+/// with the length checked against the entry's; then the length and the
+/// checksum the bytes carry.
+fn fields(entry: &[u8]) -> Result<(&[u8], Checked), Refused> {
     let mut r = Reader::new(entry);
     let len = r.u32()?;
     if Some(len) != len32(entry) || len < EMPTY {
         return Err(Refused::BadLength);
     }
     let (fields, crc) = entry.split_last_chunk::<4>().ok_or(Refused::BadLength)?;
-    Ok((fields, u32::from_le_bytes(*crc)))
+    Ok((fields, Checked { len, crc: u32::from_le_bytes(*crc) }))
 }
 
 /// The head of a batch's `fields`, its count, and a reader at its records.
@@ -244,8 +271,8 @@ fn head(fields: &[u8]) -> Result<(Head, u32, Reader<'_>), Refused> {
 /// for a record that does not read, [`Refused::PastEnd`] among them when the
 /// records end before the count does.
 pub fn read<'a>(entry: &'a [u8], keys: &mut Keys) -> Result<Batch<'a>, Refused> {
-    let (fields, crc) = fields(entry)?;
-    if crc32(fields) != crc {
+    let (fields, checked) = fields(entry)?;
+    if crc32(fields) != checked.crc {
         return Err(Refused::BadCrc);
     }
     let (head, count, mut r) = head(fields)?;
@@ -258,21 +285,29 @@ pub fn read<'a>(entry: &'a [u8], keys: &mut Keys) -> Result<Batch<'a>, Refused> 
     if !r.is_done() {
         return Err(Refused::Trailing);
     }
-    Ok(Batch { head, count, records, bytes: entry })
+    Ok(Batch { head, count, records, bytes: entry, checked })
 }
 
-/// One batch this process read with [`read`] before: its length and its
-/// head are checked, its checksum and its records are not. So each receiver
-/// runs the checksum and the strict read once (`batch-checksum.1`), and
-/// what reads the batch again pays for neither. Its walk reads by structure
-/// and never panics, so on bytes that were never read it gives what it can
-/// and ends.
+/// One batch this process read with [`read`] before, opened with the mark
+/// the read gave (`checked`): its length and its head are checked, and the
+/// checksum it carries is compared with the mark's, but the checksum is not
+/// run and its records are not read. So each receiver runs the checksum and
+/// the strict read once (`batch-checksum.1`), and what reads the batch
+/// again pays for neither. Its walk reads by structure and never panics.
 ///
 /// # Errors
 /// [`Refused::BadLength`] and [`Refused::BadEntryKind`] as [`read`] gives
-/// them, and [`Refused::PastEnd`] for an entry too short for a length.
-pub fn open(entry: &[u8]) -> Result<Batch<'_>, Refused> {
-    let (fields, _) = fields(entry)?;
+/// them, and [`Refused::PastEnd`] for an entry too short for a length;
+/// [`Refused::BadLength`] too when the entry's length is not the mark's,
+/// and [`Refused::BadCrc`] when the checksum it carries is not the mark's.
+pub fn open(entry: &[u8], checked: Checked) -> Result<Batch<'_>, Refused> {
+    let (fields, carried) = fields(entry)?;
+    if carried.len != checked.len {
+        return Err(Refused::BadLength);
+    }
+    if carried.crc != checked.crc {
+        return Err(Refused::BadCrc);
+    }
     let (head, count, r) = head(fields)?;
-    Ok(Batch { head, count, records: r.rest(), bytes: entry })
+    Ok(Batch { head, count, records: r.rest(), bytes: entry, checked })
 }

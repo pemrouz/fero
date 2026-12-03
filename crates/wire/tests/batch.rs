@@ -4,7 +4,9 @@
 //! checksum made right where the test is of another field, and seeded
 //! random batches, and bytes mutated from them, are read strictly: refused
 //! by name, or read in their one legal form. A batch read before is opened
-//! with its length and head checked, not its checksum or its records.
+//! with the mark its read gave, its length and head checked, not its
+//! checksum or its records; bytes that do not carry the mark's length and
+//! checksum are refused.
 
 use wire::batch::{self, Head, EMPTY, HEAD};
 use wire::change::{put_change, put_steps, Step, Type};
@@ -146,61 +148,90 @@ fn each_refusal_is_named() {
 }
 
 #[test]
-fn open_checks_the_length_and_the_head_but_not_the_checksum() {
+fn open_takes_the_read_s_mark_and_checks_the_length_and_the_head() {
     for n in [0, 1, 3] {
         let bytes = sealed(n);
-        let (read, opened) = (batch::read(&bytes, &mut Keys::new()).unwrap(), batch::open(&bytes).unwrap());
+        let read = batch::read(&bytes, &mut Keys::new()).unwrap();
+        let opened = batch::open(&bytes, read.checked()).unwrap();
         assert_eq!(read, opened);
         assert!(read.records().eq(opened.records()));
         assert_eq!(opened.records().count(), usize::try_from(n).unwrap());
+        // An opened batch gives the same mark, so it opens again.
+        assert_eq!(batch::open(&bytes, opened.checked()), Ok(read));
     }
-    // A checksum that does not match: the read refuses it, and the open
-    // trusts that a read checked it before.
-    let mut bad = sealed(1);
+    // A mark opens only bytes that carry its length and its checksum. A
+    // checksum that does not match: the read refuses it, and the open
+    // refuses it with the good bytes' mark.
+    let one = sealed(1);
+    let mark = batch::read(&one, &mut Keys::new()).unwrap().checked();
+    let mut bad = one.clone();
     *bad.last_mut().unwrap() ^= 1;
     assert_eq!(batch::read(&bad, &mut Keys::new()), Err(Refused::BadCrc));
-    assert_eq!(batch::open(&bad).unwrap().records().count(), 1);
-    // The length and the entry kind are still checked.
-    let one = sealed(1);
-    assert_eq!(batch::open(&one[..54]), Err(Refused::BadLength));
-    assert_eq!(batch::open(&[&one[..], &[0]].concat()), Err(Refused::BadLength));
-    assert_eq!(batch::open(&[55, 0, 0]), Err(Refused::PastEnd));
-    let mut kind = sealed(0);
+    assert_eq!(batch::open(&bad, mark), Err(Refused::BadCrc));
+    // Another batch of the same length, which a read never took: refused.
+    let mut other = Vec::new();
+    batch::begin(&mut other);
+    put_record(&mut other, 0, "u2");
+    batch::seal(&mut other, &H, 1).unwrap();
+    assert_eq!(other.len(), one.len());
+    assert_eq!(batch::open(&other, mark), Err(Refused::BadCrc));
+    // Batches of another length: refused.
+    assert_eq!(batch::open(&sealed(0), mark), Err(Refused::BadLength));
+    assert_eq!(batch::open(&sealed(3), mark), Err(Refused::BadLength));
+    // The length is checked against the entry's first.
+    assert_eq!(batch::open(&one[..54], mark), Err(Refused::BadLength));
+    assert_eq!(batch::open(&[&one[..], &[0]].concat(), mark), Err(Refused::BadLength));
+    assert_eq!(batch::open(&[55, 0, 0], mark), Err(Refused::PastEnd));
+    // Bytes changed after their read, the checksum they carry kept, still
+    // match the mark: the open trusts the read, but still checks the head.
+    let empty = sealed(0);
+    let mark = batch::read(&empty, &mut Keys::new()).unwrap().checked();
+    let mut kind = empty.clone();
     kind[46] = 1;
-    assert_eq!(batch::open(&kind), Err(Refused::BadEntryKind));
+    assert_eq!(batch::open(&kind, mark), Err(Refused::BadEntryKind));
+}
+
+/// The mark a read gives `entry`.
+fn mark(entry: &[u8]) -> batch::Checked {
+    batch::read(entry, &mut Keys::new()).unwrap().checked()
 }
 
 #[test]
 fn the_walk_reads_by_structure_and_stops_at_the_count() {
-    // A record whose value names a key twice, under a right checksum: the
-    // read refuses it, and the walk of an open batch, which trusts that a
-    // read checked the records, steps over its value by its structure.
+    // The walk trusts that a read checked the records. Bytes changed after
+    // their read, the checksum they carry kept, open with the read's mark,
+    // so these cases show the walk on bytes a strict read would refuse: it
+    // steps over each value by its structure, and never panics.
+    //
+    // A record whose value names a key twice: the read refuses it, and the
+    // walk steps over its value.
     let mut change = Vec::new();
     put_change(&mut change, &[Step::Text("u1")], &[], None, Some(&[0x08, 0x02, 0x01, 0x61, 0x01, 0x01, 0x62, 0x01]));
     let c = Reader::new(&change).change(Type::Update, false, &mut Keys::new()).unwrap();
-    let mut bytes = Vec::new();
-    batch::begin(&mut bytes);
-    put_change_record(&mut bytes, 1, &N, &c);
-    batch::seal(&mut bytes, &H, 1).unwrap();
+    let mut good = Vec::new();
+    batch::begin(&mut good);
+    put_change_record(&mut good, 1, &N, &c);
+    batch::seal(&mut good, &H, 1).unwrap();
+    let mut bytes = good.clone();
     let b = bytes.iter().rposition(|&b| b == 0x62).unwrap();
     bytes[b] = 0x61;
-    let bytes = fixed(bytes);
-    assert_eq!(batch::read(&bytes, &mut Keys::new()), Err(Refused::DuplicateKey));
-    let walked: Vec<_> = batch::open(&bytes).unwrap().records().collect();
+    assert_eq!(batch::read(&fixed(bytes.clone()), &mut Keys::new()), Err(Refused::DuplicateKey));
+    let walked: Vec<_> = batch::open(&bytes, mark(&good)).unwrap().records().collect();
     assert_eq!(walked.len(), 1);
     let Body::Change { change, .. } = walked[0].body else { panic!("not a change") };
     assert_eq!(change.value(), Some(&[0x08, 0x02, 0x01, 0x61, 0x01, 0x01, 0x61, 0x01][..]));
     // Records past the count: the read refuses them, and the walk stops at
     // the count.
-    let mut two = sealed(2);
+    let good = sealed(2);
+    let mut two = good.clone();
     two[47] = 1;
-    let two = fixed(two);
-    assert_eq!(batch::read(&two, &mut Keys::new()), Err(Refused::Trailing));
-    assert_eq!(batch::open(&two).unwrap().records().count(), 1);
+    assert_eq!(batch::read(&fixed(two.clone()), &mut Keys::new()), Err(Refused::Trailing));
+    assert_eq!(batch::open(&two, mark(&good)).unwrap().records().count(), 1);
     // A count past the records: the walk gives those there are, and ends.
-    let mut short = sealed(1);
+    let good = sealed(1);
+    let mut short = good.clone();
     short[47] = 3;
-    assert_eq!(batch::open(&fixed(short)).unwrap().records().count(), 1);
+    assert_eq!(batch::open(&short, mark(&good)).unwrap().records().count(), 1);
 }
 
 /// A fixed xorshift, so every run reads the same bytes.
