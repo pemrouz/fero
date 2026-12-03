@@ -1,0 +1,22 @@
+caught M1 writer-judging.1 caught by judge at seed 1 of base; scenario lag-two-writes: caught by judge
+caught M1o fold-all.2 caught by judge at seed 1 of base; scenario new-key-tail: caught by judge
+caught M1p judged-writes.4 caught by judge at seed 1 of base; scenario remove-tail: caught by judge
+caught M1s slot-sequence.1 caught by judge at seed 1 of base
+caught M1m stream-numbers.4 caught by judge at seed 1 of links
+caught M2 writer-judging.5 caught by gain at seed 1 of tail; scenario gain-fold: caught by gain
+caught M2r writer-judging.5 caught by gain at seed 1 of cut; scenario cut-and-replace: caught by gain
+caught M3 row-store.9 caught by rows at seed 1 of cut; scenario cut-and-replace: caught by rows
+caught M6 row-store.3 caught by reads at seed 1 of listen; scenario read-between: caught by reads
+caught M7 row-store.4 caught by mirror at seed 1 of listen; scenario listen-window: caught by mirror
+caught X1 row-store.1 caught by judge at seed 1 of base; scenario new-key-tail: caught by judge
+caught X2 row-store.1 caught by rows at seed 1 of base; scenario new-key-tail: caught by rows
+caught X3 writer-judging.5 caught by gain at seed 5 of cut; scenario cut-and-replace: caught by gain
+caught X5 writer-judging.2 caught by answers at seed 1 of base; scenario answer-timing: caught by answers
+caught X6 writer-judging.3 caught by answers at seed 1 of tail; scenario answer-timing: caught by answers
+caught X7 fold-all.1 caught by rows at seed 2 of base; scenario field-97: caught by rows
+caught G1 writer-judging.1 caught by judge at seed 1 of base; scenario remove-tail: caught by judge
+caught G2 judged-writes.4 caught by judge at seed 1 of base; scenario remove-tail: caught by judge
+caught G3 judged-writes.6 caught by judge at seed 1 of base; scenario remove-tail: caught by judge
+caught D1 writer-judging.11; scenario transfer-drop: caught by gain
+caught s10 stream-numbers.8 caught by answers at seed 1 of tail
+ok lead plants kag-c0: 21 of 21 planted mistakes seen, writes-only

@@ -321,8 +321,8 @@ cargo run -q --release -p sim-run -- lead-path --option kag-c0            # the 
 | [crates/sim/src/exec.rs](../../crates/sim/src/exec.rs), [net.rs](../../crates/sim/src/net.rs) | the executive's additions: client endpoints, their own loss chance, `crash_now`, `cut_now`, `restart_now`, a cut of a server's links to other servers only, and the tick |
 | [crates/sim/tests/rules.rs](../../crates/sim/tests/rules.rs) | the test that the plain model shares no code with the path, and its self-test |
 | [crates/sim-run/src/main.rs](../../crates/sim-run/src/main.rs) | the runner's modes: `lead`, `lead-sweep`, `lead-cover`, `lead-plants`, `lead-scripts`, `lead-path` |
-| [run.sh](run.sh) | runs it all for the options named: scripts, the sharded sweep, coverage, plants, the path, the pick's deep sweep; `HEAL` writes a run at another heal to `results/heal-<N>/` |
-| [results/](results) | `runs.txt`, `plants.txt`, `cover.txt`, `path.txt`, and `heal-400/` with the same four for the runner-up at a heal of 400 |
+| [run.sh](run.sh) | runs it all for the options named: scripts, the sharded sweep, coverage, plants, the path, the pick's deep sweep; `HEAL` writes a run at another heal to `results/heal-<N>/`; `WRITES_ONLY=1` runs the writes-only reading on the model's path into `results/writes-only-model/` |
+| [results/](results) | `runs.txt`, `plants.txt`, `cover.txt`, `path.txt`, and `heal-400/` with the same four for the runner-up at a heal of 400; `writes-only-model/`, the model's writes-only baseline (2026-12-03), with `runs.txt`, `plants.txt`, `cover.txt` and a README that names its commands and its time |
 
 ## Results
 
@@ -686,6 +686,10 @@ The facts the spec does not yet state, which the path needs, each with what the 
 - To NOTES 50: `data` 5's field write on a text row spreads its characters (E12).
 
 **In the owner's weekly note:** the pick stands under real Raft; the runner-up's slow drain and what it costs (a long call holds its writer's whole slot); the spec gaps found, G2 and G3 among them, which users would see; the open point on a call's timeout.
+
+### The writes-only baseline (2026-12-03)
+
+The model's path ran the writes-only reading below (Stage B, gate items 1 to 4, for `kag-c0`), with the reading in git first. It meets its gate: all 8,000 seeds green, 19 of 19 minima met, every monitor compared where the reading says, the 10 scripts green and their 18 plant runs caught (28 of 28), and the 21 stage-B plants caught by a monitor of their row, s10 reached and caught by `answers` at seed 1 of `tail` *(measured: [results/writes-only-model/](results/writes-only-model/README.md), which holds the commands and the time)*. It never stands for the page's record.
 
 ## The kernel's readings, fixed before their runs (2026-12-03)
 

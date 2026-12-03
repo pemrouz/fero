@@ -1,0 +1,18 @@
+ok lead scripts kag-c0: 28 of 28, writes-only
+sweep base kag-c0: 1000 seeds, 0 red, digest f82fd59a405defe6, longest heal 40 of 200, over 200: 0
+order base kag-c0: broken after a definite answer 0, after another answer 0, pairs checked 28076835; earliest break after a definite answer: none; after another: none
+sweep calls kag-c0: 1000 seeds, 0 red, digest ccc5b44d39fa588a, longest heal 42 of 200, over 200: 0
+order calls kag-c0: broken after a definite answer 0, after another answer 0, pairs checked 28357621; earliest break after a definite answer: none; after another: none
+sweep cut kag-c0: 1000 seeds, 0 red, digest d5e0f62f56b5ea78, longest heal 40 of 200, over 200: 0
+order cut kag-c0: broken after a definite answer 0, after another answer 0, pairs checked 28076835; earliest break after a definite answer: none; after another: none
+sweep free kag-c0: 1000 seeds, 0 red, digest 5aacfc565d9f87fb, longest heal 35 of 200, over 200: 0
+order free kag-c0: broken after a definite answer 0, after another answer 0, pairs checked 27463228; earliest break after a definite answer: none; after another: none
+sweep lag kag-c0: 1000 seeds, 0 red, digest 9aaba2a72ac36c08, longest heal 45 of 200, over 200: 0
+order lag kag-c0: broken after a definite answer 0, after another answer 0, pairs checked 28076835; earliest break after a definite answer: none; after another: none
+sweep links kag-c0: 1000 seeds, 0 red, digest 57f81812c97df680, longest heal 36 of 200, over 200: 0
+order links kag-c0: broken after a definite answer 0, after another answer 0, pairs checked 28076835; earliest break after a definite answer: none; after another: none
+sweep listen kag-c0: 1000 seeds, 0 red, digest f99fa9e8de9e660d, longest heal 40 of 200, over 200: 0
+order listen kag-c0: broken after a definite answer 0, after another answer 0, pairs checked 28076835; earliest break after a definite answer: none; after another: none
+sweep tail kag-c0: 1000 seeds, 0 red, digest cd5b3fc6b4a458a9, longest heal 56 of 200, over 200: 0
+order tail kag-c0: broken after a definite answer 0, after another answer 0, pairs checked 28076835; earliest break after a definite answer: none; after another: none
+ok lead sweep kag-c0: 8000 seeds, 0 red, writes-only
