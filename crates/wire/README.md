@@ -136,8 +136,9 @@ reader share still shows. `tests/golden.rs` encodes each case's meaning and
 compares the bytes, and decodes the bytes and compares the meaning; a file
 whose name starts `bad-` holds bytes the page makes illegal, which must be
 refused by name. Every file has a case there, and every case a file. The
-simulator's plain codec (step A5) and, later, the TypeScript client will
-read the same files with readers of their own.
+simulator's plain codec reads the same files with a reader of its own
+(`crates/sim/tests/plain_shapes.rs`, since step A5), and later the
+TypeScript client will too.
 
 The meaning line is there so a reader in another language can check
 what it read without this crate's table. Its form: an object whose
