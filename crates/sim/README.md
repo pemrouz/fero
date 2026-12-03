@@ -78,7 +78,12 @@ same lines before and after these were added)*.
   `num`; none renames what it takes. `lead.rs` and `num.rs` make no `use`
   public, `num.rs` names no other module, and `lead.rs` names no module of
   the path side in its shipped code. So no code reaches one side from the
-  other through a third file. Neither the plain model nor its codec names
+  other through a third file by a `use` or a module named. A scan of words
+  has a limit: it cannot follow a call through a method of a type `lead.rs`
+  defines, nor through a module `lead.rs` names that itself names the path
+  (`lead.rs` names `lead_script`, which names `lead_path`). A plain-side
+  call could reach the path's code in two such hops; only a reader of
+  types would see it. Neither the plain model nor its codec names
   the `wire` or `kernel` crate, and the path names neither the plain model
   nor its codec.
 - Of the tests, only `tests/slot.rs` takes from `wire`.

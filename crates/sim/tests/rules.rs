@@ -57,7 +57,11 @@
 //! crate. The two other files the plain side may name, `lead.rs` and
 //! `num.rs`, make no `use` public; `num.rs` names no other module, and
 //! `lead.rs` names no module of the path side; so nothing of the path's
-//! reaches the plain side through them. Of the tests, only the slot test
+//! reaches the plain side through them by a `use` or a module named. A
+//! scan of words cannot follow a call through a method of a type `lead.rs`
+//! defines, nor through a module `lead.rs` names that itself names the path
+//! (`lead_script` names `lead_path`): two such hops would pass, and only a
+//! reader of types would see them. Of the tests, only the slot test
 //! takes from `wire`.
 
 use std::fs;
@@ -705,7 +709,9 @@ fn uses(joined: &Joined) -> Vec<(usize, String)> {
 /// The plain model may take from `lead.rs` only the shared input and output
 /// types, and may name no module but `lead`, `num` and its codec; the codec
 /// names no module but `num`; the path names no module but `lead` and
-/// `num`. So nothing reaches the other side through a third file. A module
+/// `num`. So nothing reaches the other side through a third file by a
+/// `use` or a module named (a call through a type's method or through a
+/// second module is past a scan of words: see the module's head). A module
 /// is never renamed on the way in. The plain side names neither the path
 /// nor the `kernel` and `wire` crates; the path names neither the plain
 /// model nor its codec.
