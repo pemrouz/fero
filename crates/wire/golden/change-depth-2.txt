@@ -1,3 +1,4 @@
+00              # SHAPES 5.1 field 1 type, in the kind byte of 5.2 field 2: type 0 update, record kind 0 a data change, no at, no mark, no more flags
 02              # SHAPES 5.1 field 2 key: the row key's count, 2, so depth 2
 01 02 65 75     # SHAPES 5.1 field 2 key: row step 1, the partition, tag 1 text, "eu"
 01 02 75 31     # SHAPES 5.1 field 2 key: row step 2, the row, tag 1 text, "u1"

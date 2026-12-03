@@ -1,3 +1,4 @@
+02           # SHAPES 5.1 field 1 type, in the kind byte of 5.2 field 2: type 2 remove, record kind 0 a data change, no at, no mark, no more flags
 01           # SHAPES 5.1 field 2 key: the row key's count, 1
 01 02 75 31  # SHAPES 5.1 field 2 key: row step 1, tag 1 text, "u1"
 01           # SHAPES 5.1 field 2 key: the field path's count, 1

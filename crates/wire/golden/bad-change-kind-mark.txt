@@ -1,0 +1,5 @@
+40           # SHAPES 5.1 field 1 type, in the kind byte of 5.2 field 2: type 0 update, record kind 0, bit 6 a mark, which a change alone does not carry; refused
+01           # SHAPES 5.1 field 2 key: the row key's count, 1
+01 02 75 31  # SHAPES 5.1 field 2 key: row step 1, tag 1 text, "u1"
+00           # SHAPES 5.1 field 2 key: the field path's count, 0
+01           # SHAPES 5.1 field 4 value, as SHAPES 4: tag 1 null

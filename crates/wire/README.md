@@ -138,6 +138,13 @@ refused by name. Every file has a case there, and every case a file. The
 simulator's plain codec (step A5) and, later, the TypeScript client will
 read the same files with readers of their own.
 
+A change's file starts with its kind byte (SHAPES 5.1 field 1, which rides
+in the record's kind byte, 5.2 field 2): the change's type and the flag
+for `at`, with record kind 0, no mark and no more flags. A reader then needs
+nothing past the file to read a remove, which has no value, or an insert
+with `at`. A record's file and an ask's write carry the same byte in their
+own place.
+
 The three sealed batches' checksums (`batch-empty`, `batch-one`,
 `batch-three`) were worked out without this crate's code: by a short
 script outside the repo, which computed each with a common library's

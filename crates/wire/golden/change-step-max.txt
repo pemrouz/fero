@@ -1,3 +1,4 @@
+00                       # SHAPES 5.1 field 1 type, in the kind byte of 5.2 field 2: type 0 update, record kind 0 a data change, no at, no mark, no more flags
 01                       # SHAPES 5.1 field 2 key: the row key's count, 1
 02                       # SHAPES 5.1 field 2 key: row step 1, tag 2 number
 ff ff ff ff ff ff ff 0f  # SHAPES 5.1 field 2 key: 2^53 - 1 as a varint, the largest a step holds

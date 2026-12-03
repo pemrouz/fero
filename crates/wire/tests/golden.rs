@@ -18,8 +18,8 @@ use wire::change::{put_change, put_steps, Change, Step, Steps, Type};
 use wire::crc::crc32;
 use wire::num::{len64, put_int, put_u16, put_u32, put_u64, put_varint};
 use wire::record::{
-    put_change_record, put_outcome, put_outcome_record, Body, Mark, Numbers, Outcome, Record, HAS_AT, HAS_MARK,
-    HAS_MORE,
+    put_change_record, put_outcome, put_outcome_record, record_kind, Body, Mark, Numbers, Outcome, Record, HAS_AT,
+    HAS_MARK, HAS_MORE, KIND_CHANGE,
 };
 use wire::slot::{slot_of, SLOT_MASK};
 use wire::text::{put_bytes, put_text};
@@ -78,6 +78,12 @@ struct CBack<'a> {
 }
 
 impl<'a> C<'a> {
+    /// The kind byte's bits for this change: its type, and the flag for
+    /// `at`.
+    fn kind(&self) -> u8 {
+        self.ty.code() | if self.at.is_some() { HAS_AT } else { 0 }
+    }
+
     fn write(&self, out: &mut Vec<u8>) {
         let value = self.value.as_ref().map(|v| {
             let mut b = Vec::new();
@@ -178,7 +184,7 @@ impl<'a> R<'a> {
     fn lay_out(&self, out: &mut Vec<u8>) {
         let flags = if self.mark.is_some() { HAS_MARK } else { 0 } | if self.more.is_empty() { 0 } else { HAS_MORE };
         let mut inner = vec![match &self.body {
-            RB::Change(c) => c.ty.code() | if c.at.is_some() { HAS_AT } else { 0 } | flags,
+            RB::Change(c) => c.kind() | flags,
             RB::Outcome(..) => (1 << 2) | flags,
             RB::Mark => (2 << 2) | flags,
             RB::Skipped(kind) => (kind << 2) | flags,
@@ -307,8 +313,9 @@ enum Form {
     SlotText,
     SlotNumber,
     Value,
-    /// A change of this type, with `at` when the flag says so.
-    Change(Type, bool),
+    /// A change: its kind byte, which holds its type and the flag for
+    /// `at`, then the change.
+    Change,
     /// An outcome's field 11.
     Outcome,
     /// A record.
@@ -331,7 +338,6 @@ enum Case {
 use Case::{Bad, Good};
 
 const U1: Step<'static> = Step::Text("u1");
-const UPDATE: Form = Form::Change(Type::Update, false);
 const N9: Numbers = Numbers { stream: 9, number: 3, floor: 2 };
 const TOTALS: Mark<'static> = Mark { reader: "totals", slot: 7, place: 300 * 256 + 1 };
 /// The head of the golden batches: a zero resource id, as in the
@@ -494,9 +500,10 @@ const CASES: &[(&str, Case)] = &[
             value: Some(V::Null),
         })),
     ),
-    ("bad-change-step-2-53", Bad(UPDATE, Refused::StepTooBig)),
-    ("bad-change-step-tag-3", Bad(UPDATE, Refused::BadStep)),
-    ("bad-change-no-row", Bad(UPDATE, Refused::EmptyKey)),
+    ("bad-change-step-2-53", Bad(Form::Change, Refused::StepTooBig)),
+    ("bad-change-step-tag-3", Bad(Form::Change, Refused::BadStep)),
+    ("bad-change-no-row", Bad(Form::Change, Refused::EmptyKey)),
+    ("bad-change-kind-mark", Bad(Form::Change, Refused::BadKind)),
     ("outcome-refused", Good(Meaning::Outcome(&[U1], Outcome::Refusal(50)))),
     ("outcome-nothing", Good(Meaning::Outcome(&[Step::Text("eu"), U1], Outcome::Nothing))),
     ("outcome-call-taken", Good(Meaning::Outcome(&[Step::Number(7)], Outcome::CallTaken))),
@@ -696,8 +703,7 @@ impl Meaning<'_> {
             Meaning::SlotText(..) => Form::SlotText,
             Meaning::SlotNumber(..) => Form::SlotNumber,
             Meaning::Value(_) | Meaning::Nested(_) | Meaning::Decoded(_) => Form::Value,
-            Meaning::Change(c) => Form::Change(c.ty, c.at.is_some()),
-            Meaning::ChangeBack(c) => Form::Change(c.ty, c.at.is_some()),
+            Meaning::Change(_) | Meaning::ChangeBack(_) => Form::Change,
             Meaning::Outcome(..) | Meaning::OutcomeBack(..) => Form::Outcome,
             Meaning::Record(_) | Meaning::RecordBack(_) => Form::Record,
             Meaning::Batch(..) | Meaning::BatchBack(..) => Form::Batch,
@@ -746,7 +752,10 @@ impl Meaning<'_> {
             Meaning::Value(ref v) => put_value(out, &v.value()),
             Meaning::Nested(n) => put_value(out, &nested(n)),
             Meaning::Decoded(ref v) => put_value(out, v),
-            Meaning::Change(ref c) => c.write(out),
+            Meaning::Change(ref c) => {
+                out.push(c.kind());
+                c.write(out);
+            }
             Meaning::Outcome(rows, outcome) => {
                 let mut b = Vec::new();
                 put_steps(&mut b, rows);
@@ -771,7 +780,7 @@ impl Meaning<'_> {
             // wire writes no mark, so a write with one is laid out here, field
             // by field, from wire's field writers.
             Meaning::AskWrite(ref c, guard, Some(m)) => {
-                out.push(c.ty.code() | if c.at.is_some() { HAS_AT } else { 0 } | HAS_MARK);
+                out.push(c.kind() | HAS_MARK);
                 c.write(out);
                 put_guard(out, guard);
                 put_text(out, m.reader);
@@ -823,7 +832,18 @@ fn read<'a>(form: Form, r: &mut Reader<'a>) -> Result<Meaning<'a>, Refused> {
             }
         }
         Form::Value => Meaning::Decoded(r.value_tree()?),
-        Form::Change(ty, at) => Meaning::ChangeBack(CBack::of(&r.change(ty, at, &mut Keys::new())?)),
+        Form::Change => {
+            // As an ask's write reads it: a kind byte of record kind 0 with
+            // no mark and no more flags, then the change.
+            let mut c = *r;
+            let kind = c.u8()?;
+            if record_kind(kind) != KIND_CHANGE || kind & (HAS_MARK | HAS_MORE) != 0 {
+                return Err(Refused::BadKind);
+            }
+            let change = c.change(Type::from_code(kind)?, kind & HAS_AT != 0, &mut Keys::new())?;
+            *r = c;
+            Meaning::ChangeBack(CBack::of(&change))
+        }
         Form::Outcome => {
             let (row, outcome): (Steps<'a>, Outcome) = r.outcome()?;
             Meaning::OutcomeBack(row.collect(), outcome)
