@@ -83,8 +83,9 @@ pub const BYTES: u8 = 10;
 /// A scalar nests 0 deep, `{}` and `[1]` 1 deep, `{"a": []}` 2 deep.
 pub const DEPTH_MAX: u32 = 60;
 
-/// How many keys of one object the strict read compares pair by pair,
-/// allocating nothing. Past this it sorts the keys, which allocates.
+/// How many keys of one object the strict read compares pair by pair, and
+/// [`equals`] looks up one by one, allocating nothing. Past this each
+/// sorts the keys, which allocates.
 const FEW_KEYS: u32 = 16;
 
 /// A value as a tree, to write and to read back whole.
@@ -491,8 +492,12 @@ impl<'a> Iterator for Items<'a> {
 /// order; a field that holds undefined is a field. Bytes that do not parse
 /// equal no other bytes.
 ///
-/// It walks two objects in step and looks a key up in the other object
-/// only from the first key out of step, the faster form SHAPES 4 names.
+/// It walks two objects in step, the faster form SHAPES 4 names. From the
+/// first key out of step it looks each key left up in the other object: one
+/// by one in an object of up to 16 keys, allocating nothing, and in a
+/// sorted list of the other's fields past that, which allocates. So its
+/// cost grows as `n log n` in an object's keys, never as `n * n`: one row
+/// sent with its keys in another order cannot stall the judge.
 #[must_use]
 pub fn equals(a: &[u8], b: &[u8]) -> bool {
     if a == b {
@@ -534,38 +539,44 @@ fn same_object(a: &mut Reader<'_>, b: &mut Reader<'_>, around: u32) -> bool {
         return false;
     }
     let body = *b;
-    let mut in_step = true;
-    for _ in 0..n {
-        let Ok(key) = a.bytes() else { return false };
-        if in_step {
-            let mut peek = *b;
-            if peek.bytes() == Ok(key) {
-                *b = peek;
-                if !same(a, b, around + 1) {
+    // In step: each key of a is the next key of b.
+    let mut left = n;
+    while left > 0 {
+        let mut key_a = *a;
+        let mut key_b = *b;
+        let Ok(key) = key_a.bytes() else { return false };
+        if key_b.bytes() != Ok(key) {
+            break;
+        }
+        (*a, *b) = (key_a, key_b);
+        if !same(a, b, around + 1) {
+            return false;
+        }
+        left -= 1;
+    }
+    if left == 0 {
+        return true;
+    }
+    // Out of step: look each key left up among all of b's fields.
+    if m <= u64::from(FEW_KEYS) {
+        for _ in 0..left {
+            let Ok(key) = a.bytes() else { return false };
+            let mut look = body;
+            let mut found = false;
+            for _ in 0..m {
+                let Ok(other) = look.bytes() else { return false };
+                if other == key {
+                    found = true;
+                    break;
+                }
+                if walk(&mut look, around + 1, Check::Structure).is_err() {
                     return false;
                 }
-                continue;
             }
-            in_step = false;
-        }
-        // Out of step: look the key up among all of b's fields.
-        let mut look = body;
-        let mut found = false;
-        for _ in 0..m {
-            let Ok(other) = look.bytes() else { return false };
-            if other == key {
-                found = true;
-                break;
-            }
-            if walk(&mut look, around + 1, Check::Structure).is_err() {
+            if !found || !same(a, &mut look, around + 1) {
                 return false;
             }
         }
-        if !found || !same(a, &mut look, around + 1) {
-            return false;
-        }
-    }
-    if !in_step {
         // b's reader must end after its object.
         *b = body;
         for _ in 0..m {
@@ -573,6 +584,30 @@ fn same_object(a: &mut Reader<'_>, b: &mut Reader<'_>, around: u32) -> bool {
                 return false;
             }
         }
+        return true;
     }
+    // Past a few keys, sort b's fields once. Each is its key, its place,
+    // and its value's bytes; the place breaks a tie, so a key found is the
+    // first of its name, as the walk one by one finds it.
+    let mut fields = Vec::new();
+    let mut r = body;
+    for at in 0..m {
+        let Ok(key) = r.bytes() else { return false };
+        let start = r;
+        if walk(&mut r, around + 1, Check::Structure).is_err() {
+            return false;
+        }
+        fields.push((key, at, r.since(start)));
+    }
+    fields.sort_unstable();
+    for _ in 0..left {
+        let Ok(key) = a.bytes() else { return false };
+        let first = fields.partition_point(|&(other, _, _)| other < key);
+        let Some(&(other, _, value)) = fields.get(first) else { return false };
+        if other != key || !same(a, &mut Reader::new(value), around + 1) {
+            return false;
+        }
+    }
+    *b = r;
     true
 }

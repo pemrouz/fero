@@ -347,3 +347,133 @@ fn random_values_round_trip_and_mutated_bytes_are_read_strictly() {
     // Both ways were taken often enough for the check to mean something.
     assert!(accepted > 2_000 && refused > 2_000, "{accepted} accepted, {refused} refused");
 }
+
+/// The value with each object's fields sorted by key, so two values equal
+/// as the `equals` guard compares them are equal as trees: the reference
+/// `equals` is checked against.
+fn sorted(v: &Value) -> Value {
+    match v {
+        Value::Object(fields) => {
+            let mut fields: Vec<(String, Value)> = fields.iter().map(|(k, v)| (k.clone(), sorted(v))).collect();
+            fields.sort_by(|x, y| x.0.cmp(&y.0));
+            Value::Object(fields)
+        }
+        Value::Array(items) => Value::Array(items.iter().map(sorted).collect()),
+        other => other.clone(),
+    }
+}
+
+/// An object of `n` keys `k0`, `k1`, ..., each holding its number.
+fn wide(n: u32) -> Vec<(String, Value)> {
+    (0..n).map(|i| (format!("k{i}"), Value::Int(i32::try_from(i).unwrap()))).collect()
+}
+
+#[test]
+fn equals_past_sixteen_keys_looks_them_up_sorted() {
+    // Each side of the switch from one by one to sorted, and well past it.
+    for n in [15, 16, 17, 40, 300] {
+        let fields = wide(n);
+        let back: Vec<_> = fields.iter().rev().cloned().collect();
+        let (a, b) = (enc(&Value::Object(fields.clone())), enc(&Value::Object(back.clone())));
+        assert!(equals(&a, &b) && equals(&b, &a), "{n}");
+        // In step for half the keys, then out of step.
+        let mut half = fields.clone();
+        half[usize::try_from(n / 2).unwrap()..].reverse();
+        assert!(equals(&a, &enc(&Value::Object(half))), "{n}");
+        // Another value, another key of the same length, a key twice.
+        let mut other = back.clone();
+        other[1].1 = Value::Int(-1);
+        assert!(!equals(&a, &enc(&Value::Object(other))), "{n}");
+        let mut renamed = back.clone();
+        renamed[1].0 = renamed[1].0.replace('k', "j");
+        assert!(!equals(&a, &enc(&Value::Object(renamed.clone()))), "{n}");
+        assert!(!equals(&enc(&Value::Object(renamed)), &a), "{n}");
+        // Every value the same, one key renamed: only the key tells them
+        // apart, so a lookup must check the key it lands on.
+        let ones: Vec<_> = fields.iter().map(|(k, _)| (k.clone(), Value::Int(1))).collect();
+        let mut moved: Vec<_> = ones.iter().rev().cloned().collect();
+        moved[1].0 = moved[1].0.replace('k', "j");
+        assert!(!equals(&enc(&Value::Object(ones.clone())), &enc(&Value::Object(moved.clone()))), "{n}");
+        assert!(!equals(&enc(&Value::Object(moved)), &enc(&Value::Object(ones))), "{n}");
+        // Nested inside another wide object, shuffled at both levels.
+        let outer = |inner: Vec<(String, Value)>| {
+            let mut f = wide(n);
+            f[3].1 = Value::Object(inner);
+            f
+        };
+        let x = enc(&Value::Object(outer(fields.clone())));
+        let mut y = outer(back.clone());
+        y.reverse();
+        assert!(equals(&x, &enc(&Value::Object(y.clone()))), "{n}");
+        let mut z =
+            outer(back.iter().cloned().map(|(k, v)| (k, if v == Value::Int(0) { Value::Null } else { v })).collect());
+        z.reverse();
+        assert!(!equals(&x, &enc(&Value::Object(z))), "{n}");
+    }
+}
+
+#[test]
+fn equals_agrees_with_a_reference_on_wide_shuffled_values() {
+    let mut rng = Rng(0x3c6e_f372_fe94_f82b);
+    let (mut equal, mut unequal) = (0u32, 0u32);
+    for _ in 0..2_000 {
+        let n = u32::try_from(rng.below(48)).unwrap();
+        let mut fields = wide(n);
+        for f in &mut fields {
+            if rng.below(4) == 0 {
+                f.1 = rng.value(2);
+            }
+        }
+        let v = Value::Object(fields);
+        let mut w = shuffled(&v, &mut rng);
+        if rng.below(2) == 0 {
+            // One change somewhere at the top: a value or a key.
+            if let Value::Object(f) = &mut w {
+                if !f.is_empty() {
+                    let at = usize::try_from(rng.below(u64::try_from(f.len()).unwrap())).unwrap();
+                    if rng.below(2) == 0 {
+                        f[at].1 = rng.value(1);
+                    } else {
+                        f[at].0.push('x');
+                    }
+                }
+            }
+        }
+        let (a, b) = (enc(&v), enc(&w));
+        let want = sorted(&v) == sorted(&w);
+        assert_eq!(equals(&a, &b), want, "{v:?} {w:?}");
+        assert_eq!(equals(&b, &a), want, "{v:?} {w:?}");
+        if want {
+            equal += 1;
+        } else {
+            unequal += 1;
+        }
+    }
+    assert!(equal > 800 && unequal > 500, "{equal} equal, {unequal} unequal");
+}
+
+/// The review of steps A2 and A3 timed `equals` at 3.08 s for one row of
+/// 30,000 keys in reversed order, where the strict read of it took 2.6 ms:
+/// each key out of step was looked up one by one. A relative pin: rounds
+/// of each, in turn, the best of each taken; a bar that bites on any
+/// machine, with room for a busy one.
+#[test]
+fn equals_costs_about_what_a_strict_read_does_on_a_wide_row() {
+    use core::time::Duration;
+    use std::time::Instant;
+    let fields = wide(10_000);
+    let back: Vec<_> = fields.iter().rev().cloned().collect();
+    let (a, b) = (enc(&Value::Object(fields)), enc(&Value::Object(back)));
+    let (mut compare, mut read) = (Duration::MAX, Duration::MAX);
+    for _ in 0..5 {
+        let at = Instant::now();
+        assert!(equals(&a, &b));
+        compare = compare.min(at.elapsed());
+        let at = Instant::now();
+        assert!(Reader::new(&b).value().is_ok());
+        read = read.min(at.elapsed());
+    }
+    // Measured: 4 to 12 times sorted, in a release and a debug build; about
+    // 500 times looked up one by one.
+    assert!(compare < read * 50, "equals {compare:?}, the strict read {read:?}");
+}
