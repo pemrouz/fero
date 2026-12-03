@@ -1,0 +1,2 @@
+05              # SHAPES 1 text: its length in bytes, a varint, 5
+ef bb bf c3 a9  # SHAPES 1 text: its UTF-8, U+FEFF then "é"; a leading U+FEFF is text, never dropped

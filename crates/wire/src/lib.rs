@@ -12,9 +12,10 @@
 //!
 //! The forms come in the order of the kernel's design
 //! (`crates/kernel/DESIGN.md`, section 6, stage A). Built so far: `num`
-//! (whole numbers, the strict reader and the one bridge to `usize`).
-//! Still to come: text, the checksum, the version and the slot; then
-//! values and the edits; then changes, records, batches and the ask's parts.
+//! (whole numbers, the strict reader and the one bridge to `usize`) and
+//! `text` (runs of bytes and text). Still to come: the checksum, the
+//! version and the slot; then values and the edits; then changes, records,
+//! batches and the ask's parts.
 //!
 //! Every read is strict. It never panics and never reads past the end of its
 //! bytes: it gives a [`Refused`] that names what was wrong, and leaves the
@@ -32,6 +33,7 @@
 extern crate alloc;
 
 pub mod num;
+pub mod text;
 
 pub use num::Reader;
 
@@ -48,4 +50,6 @@ pub enum Refused {
     /// A `varint` of 2^64 or more: its tenth byte holds more than the top
     /// bit of a `u64`, or says more bytes follow.
     BigVarint,
+    /// A `text` whose bytes are not UTF-8.
+    NotUtf8,
 }

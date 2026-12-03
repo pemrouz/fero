@@ -13,16 +13,19 @@ use std::fs;
 use std::path::Path;
 
 use wire::num::{put_int, put_u16, put_u32, put_u64, put_varint};
+use wire::text::{put_bytes, put_text};
 use wire::{Reader, Refused};
 
 /// What a golden file's bytes say.
 #[derive(Clone, Debug, PartialEq)]
-enum Meaning {
+enum Meaning<'a> {
     Varint(u64),
     Int(i64),
     U16(u16),
     U32(u32),
     U64(u64),
+    Bytes(&'a [u8]),
+    Text(&'a str),
 }
 
 /// Which form a file's bytes are read as.
@@ -33,12 +36,14 @@ enum Form {
     U16,
     U32,
     U64,
+    Bytes,
+    Text,
 }
 
 /// A golden file's case: bytes that say a meaning, or bytes the page makes
 /// illegal in a form, with the refusal they must get.
 enum Case {
-    Good(Meaning),
+    Good(Meaning<'static>),
     Bad(Form, Refused),
 }
 
@@ -58,9 +63,16 @@ const CASES: &[(&str, Case)] = &[
     ("bad-varint-long", Bad(Form::Varint, Refused::LongVarint)),
     ("bad-varint-big", Bad(Form::Varint, Refused::BigVarint)),
     ("bad-varint-past-end", Bad(Form::Varint, Refused::PastEnd)),
+    ("text-empty", Good(Meaning::Text(""))),
+    ("text-fero", Good(Meaning::Text("fero"))),
+    ("text-bom", Good(Meaning::Text("\u{feff}\u{e9}"))),
+    ("bytes", Good(Meaning::Bytes(&[0x00, 0xff, 0x80]))),
+    ("bad-text-not-utf8", Bad(Form::Text, Refused::NotUtf8)),
+    ("bad-text-past-end", Bad(Form::Text, Refused::PastEnd)),
+    ("bad-bytes-long-length", Bad(Form::Bytes, Refused::LongVarint)),
 ];
 
-impl Meaning {
+impl Meaning<'_> {
     fn form(&self) -> Form {
         match self {
             Meaning::Varint(_) => Form::Varint,
@@ -68,6 +80,8 @@ impl Meaning {
             Meaning::U16(_) => Form::U16,
             Meaning::U32(_) => Form::U32,
             Meaning::U64(_) => Form::U64,
+            Meaning::Bytes(_) => Form::Bytes,
+            Meaning::Text(_) => Form::Text,
         }
     }
 
@@ -78,18 +92,22 @@ impl Meaning {
             Meaning::U16(v) => put_u16(out, v),
             Meaning::U32(v) => put_u32(out, v),
             Meaning::U64(v) => put_u64(out, v),
+            Meaning::Bytes(b) => put_bytes(out, b),
+            Meaning::Text(s) => put_text(out, s),
         }
     }
 }
 
 /// Reads one meaning of `form` from `r`.
-fn read(form: Form, r: &mut Reader<'_>) -> Result<Meaning, Refused> {
+fn read<'a>(form: Form, r: &mut Reader<'a>) -> Result<Meaning<'a>, Refused> {
     Ok(match form {
         Form::Varint => Meaning::Varint(r.varint()?),
         Form::Int => Meaning::Int(r.int()?),
         Form::U16 => Meaning::U16(r.u16()?),
         Form::U32 => Meaning::U32(r.u32()?),
         Form::U64 => Meaning::U64(r.u64()?),
+        Form::Bytes => Meaning::Bytes(r.bytes()?),
+        Form::Text => Meaning::Text(r.text()?),
     })
 }
 

@@ -1,0 +1,2 @@
+03        # SHAPES 1 bytes: its length, a varint, 3
+00 ff 80  # SHAPES 1 bytes: the bytes 0x00, 0xff, 0x80
