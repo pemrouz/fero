@@ -1713,6 +1713,35 @@ mod tests {
     }
 
     #[test]
+    fn in_shapes_form_a_batch_after_a_drop_starts_where_the_log_ends() {
+        // Raft drops a batch of two records: the next batch's first offset
+        // is the one after the last record in the copy's log, as if the
+        // dropped batch had never been made, and its records take the
+        // same slot sequences again.
+        let mut m = Plain::new(1, Bytes::Shapes);
+        let set = |n| ChangeKind::Set(Val::Int(n));
+        let _ = m.judge(0, 0, &ask(1, 0, 0, set(1), Guard::None), &[], 0);
+        let b1 = m.batch(0, 0, 3, 5).expect("one record");
+        m.appended(0, 0, 1);
+        let tail = [LogEntry { index: 1, term: 3, data: b1 }];
+        let _ = m.judge(0, 0, &ask(2, 1, 0, set(2), Guard::None), &tail, 0);
+        let _ = m.judge(0, 0, &ask(3, 2, 0, set(3), Guard::None), &tail, 0);
+        let gone = m.batch(0, 0, 3, 6).expect("two records");
+        let (head, records) = lead_plain_shapes::read_batch(&gone).expect("SHAPES reads the batch");
+        assert_eq!((head.base, records.iter().map(|r| r.seq).collect::<Vec<_>>()), (FIRST_OFFSET + 1, vec![2, 3]));
+        let out = m.dropped(0, 0, Some(2));
+        let codes: Vec<_> = out.iter().map(|o| (o.answer.link_ask, o.answer.code, o.answer.leader)).collect();
+        assert_eq!(codes, [(2, MOVED, Some(2)), (3, MOVED, Some(2))], "both writes are refused moved");
+        // The first write comes again, sent once more, on the same log.
+        let (j, _) = m.judge(0, 0, &ask(2, 1, 1, set(2), Guard::None), &tail, 0);
+        assert_eq!(j.verdict, Verdict::Taken(version((0, 2))), "taken again at the same place");
+        let b2 = m.batch(0, 0, 3, 7).expect("one record");
+        let (head, records) = lead_plain_shapes::read_batch(&b2).expect("SHAPES reads the batch");
+        assert_eq!((head.term, head.base, head.time), (3, FIRST_OFFSET + 1, 7));
+        assert_eq!(records.iter().map(|r| r.seq).collect::<Vec<_>>(), [2]);
+    }
+
+    #[test]
     fn a_dropped_batch_refuses_its_plain_writes_with_the_target_and_its_calls_unknown() {
         // `writer-judging.11`, in the plain model's own form: what rests on
         // the dropped batch goes at once. A plain write is refused `moved`
