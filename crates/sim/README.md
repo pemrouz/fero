@@ -47,6 +47,8 @@ same lines before and after these were added)*.
 ## Rules the crate keeps
 
 - `#![no_std]`, with `alloc`. No outside crates; it depends on `raft` only.
+  Its tests also use `wire`, to check that the world's slot is the one
+  SHAPES gives (`tests/slot.rs`).
 - No `unsafe`.
 - No `HashMap` or `HashSet`.
 - No floats. A chance is a whole number of parts per 1,000.

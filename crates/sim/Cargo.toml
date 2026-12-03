@@ -19,5 +19,11 @@ trap-width = []
 [dependencies]
 raft = { path = "../raft" }
 
+[dev-dependencies]
+# For a test only: the world's slot must equal SHAPES's, which `wire` holds
+# (tests/slot.rs). It ships nothing; once the kernel's path comes into the
+# world, `wire` is a dependency and this line goes.
+wire = { path = "../wire" }
+
 [lints]
 workspace = true
