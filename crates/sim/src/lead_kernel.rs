@@ -135,7 +135,7 @@ impl Path for KernelPath {
         };
         let guard = match c.guard {
             Guard::None => wire::ask::Guard::None,
-            Guard::Version(v) => wire::ask::Guard::Version(version_to(v)),
+            Guard::Version(v) => wire::ask::Guard::Version(guard_to(v)),
         };
         self.scratch.clear();
         put_ask_write(&mut self.scratch, ty, &rows, &path, None, value, guard);
@@ -308,9 +308,18 @@ fn value_of(v: &Val) -> Value {
     }
 }
 
-/// A world's version as the kernel's.
-fn version_to(v: Version) -> wire::Version {
-    wire::Version::new(v.epoch, v.seq).expect("the kernel's path: a world's version fits SHAPES 3")
+/// A world's guard as the kernel's version (SHAPES 3.1). The world draws
+/// a stale guard one below the version its client knows; for a key the
+/// client never knew, (0, 0), that wraps to a sequence of 2^64 - 1, past
+/// the 47 bits SHAPES 3 holds. Such a guard matches no version. Nor does
+/// the largest sequence a version holds, since a seed writes far fewer than
+/// 2^47 records to a slot: so a sequence past it goes as that one. Slice
+/// 1's epoch is 0, so an epoch past SHAPES's split is no world's, and stops
+/// the run by name.
+fn guard_to(v: Version) -> wire::Version {
+    let seq = v.seq.min(wire::version::SEQ_MAX);
+    wire::Version::new(v.epoch, seq)
+        .unwrap_or_else(|e| panic!("the kernel's path: a guard's epoch {} is past SHAPES 3's split: {e:?}", v.epoch))
 }
 
 /// The kernel's version as the world's.
@@ -510,7 +519,7 @@ mod tests {
         assert_eq!(value_of(&v), want);
         assert_eq!(value_of(&Val::Undef), Value::Undefined);
         let w = Version { epoch: 2, seq: 9 };
-        assert_eq!(version_from(version_to(w)), w);
+        assert_eq!(version_from(guard_to(w)), w);
         let k = wire::Version::new(0, 4).expect("a version");
         assert_eq!(verdict(kernel::Verdict::Conflict(k)), Verdict::Conflict(Version { epoch: 0, seq: 4 }));
         assert_eq!(verdict(kernel::Verdict::Refused(15)), Verdict::Refused(15));
@@ -549,6 +558,70 @@ mod tests {
         let n = kernel::Notice { flags: Type::Remove.code() | kernel::Notice::SAME, row: 1, version: v, bytes: None };
         let w = notice(&n, arena);
         assert_eq!((w.remove, w.same, w.bytes), (true, true, None));
+    }
+
+    /// The world's write of a whole row, with `guard`.
+    fn guarded(guard: Guard) -> Ask {
+        Ask {
+            group: 1,
+            origin: 4,
+            reply: 2,
+            relayed: false,
+            session: 77,
+            link_ask: 9,
+            copy: 0,
+            writer: crate::lead::Writer::Session(77),
+            inside: None,
+            stream: 77,
+            number: 1,
+            before: 0,
+            floor: 0,
+            body: AskBody::Write(crate::lead::Change {
+                key: key("p", None),
+                path: Vec::new(),
+                kind: ChangeKind::Set(Val::Int(3)),
+                guard,
+            }),
+        }
+    }
+
+    #[test]
+    fn a_stale_guard_on_a_key_never_known_reaches_the_door() {
+        // The world's stale draw is one below the version its client knows
+        // (lead_client.rs), and a key never known is (0, 0): so it wraps to
+        // a sequence of 2^64 - 1, past SHAPES 3's 47 bits. It must reach
+        // the judge, not stop in the adapter.
+        extern crate std;
+        let never = Version::default();
+        let stale = Guard::Version(Version { epoch: never.epoch, seq: never.seq.wrapping_sub(1) });
+        for guard in [stale, Guard::Version(never), Guard::Version(Version { epoch: 0, seq: 5 }), Guard::None] {
+            let mut p = KernelPath::new_copy(0, 1, BUILT);
+            let mut out = Vec::new();
+            let stop = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| p.judge(&guarded(guard), &mut out)));
+            let msg = stop.expect_err("the judge is not built");
+            let msg = msg.downcast_ref::<String>().expect("a panic's text");
+            assert_eq!(msg, "kernel: Input::Asks is not built yet; step B5 builds it (DESIGN 6)", "{guard:?}");
+        }
+    }
+
+    #[test]
+    fn a_guard_past_shapes_goes_as_the_largest_sequence_and_matches_no_version() {
+        let past = Version { epoch: 0, seq: u64::MAX };
+        let sent = guard_to(past);
+        assert_eq!((sent.epoch(), sent.seq()), (0, wire::version::SEQ_MAX));
+        // Every version a version can hold sits at or below it, and a seed
+        // stamps none near it, so it matches none, as the world's did.
+        assert!(sent > wire::Version::new(0, 1 << 40).expect("a version"));
+        // A guard SHAPES holds goes as it is.
+        for v in [Version::default(), Version { epoch: 0, seq: 9 }, Version { epoch: 3, seq: wire::version::SEQ_MAX }] {
+            assert_eq!(version_from(guard_to(v)), v);
+        }
+        // An epoch past the split is no world's: slice 1's epoch is 0.
+        extern crate std;
+        let wide = Version { epoch: wire::version::EPOCH_MAX + 1, seq: 0 };
+        let stop = std::panic::catch_unwind(|| guard_to(wide)).expect_err("no such epoch");
+        let msg = stop.downcast_ref::<String>().expect("a panic's text");
+        assert_eq!(msg, "the kernel's path: a guard's epoch 65536 is past SHAPES 3's split: EpochTooBig");
     }
 
     #[test]

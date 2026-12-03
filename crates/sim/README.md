@@ -93,7 +93,11 @@ same lines before and after these were added)*.
 - Of the tests, only `tests/slot.rs` takes from `wire`. `tests/kernel_path.rs`
   runs the kernel's path in the world and names no `wire` or `kernel` item:
   each configuration's writes-only seeds stop at their first input not
-  built, with the panic that names it.
+  built, with the panic that names it. `tests/kernel_asks.rs` runs the
+  world on the model's path and hands each write to a kernel's path
+  beside it: every write must reach the door's panic for `Input::Asks`
+  (step B5), so the adapter can write each write the world makes,
+  a stale guard on a key never known among them.
 
 `tests/rules.rs` reads the source and fails if a rule is broken. It reads a
 file as the compiler does: a word in a string, a character or a comment is
