@@ -24,7 +24,7 @@ The forms come in slice 1a, a few at a time, in the order of the kernel's
 | `src/edit.rs` | 4 | `set_at` and `remove_at`: a field set or removed inside a value's bytes, each giving `Changed` or `Same`, by `data` 5's laws (NOTES 50) and its three edges (the kernel's design, 3.6); a step that names what a value inherits is refused |
 | `src/change.rs` | 5.1 | a change: its key as two lists of steps (each step a tag, 1 text or 2 number, then its payload), `at`, the value; a number step at or past 2^53 refused by name (`StepTooBig`), and a row key with no step (`EmptyKey`); the key's slot |
 | `src/record.rs` | 5.2 | a record: written straight into a batch's buffer, its length worked out first, and read strictly in place; a change, an outcome (a key, then 1 a refusal and its code, 2 a remove of nothing, 3 a call taken) or a bare mark; the mark fields read but never written (stage M); kinds 5 and 6 stepped over, and kinds 3, 4 and 7 and change type 3 refused as things a reader must understand (11.11); the bytes after the known fields kept as the record's tail |
-| `src/batch.rs` | 1, 5.3 | a batch: `begin` reserves the 51-byte head, records go in place, `seal` fills the length and the count and adds one CRC over the rest; the read takes one Raft entry's bytes and checks, in order, the length, the CRC, the head, then each record |
+| `src/batch.rs` | 1, 5.3 | a batch: `begin` reserves the 51-byte head, records go in place, `seal` fills the length and the count and adds one CRC over the rest; the read takes one Raft entry's bytes and checks, in order, the length, the CRC, the head, then each record strictly; once read, its records are walked by their structure, never strictly again, and `open` takes bytes read before, with only the length and the head checked |
 | `src/ask.rs` | 7.5 | the parts of an ask the judge reads, `AskParts`: the stream, the number, the floor, the copy number, the number before, the count, and one write (the kind byte, the change's bytes as a slice of the frame, the guard, a mark); the frame around them is slice 1b's |
 
 Tags 9 and 10 (an array and bytes) came in step A3, ahead of the
@@ -48,6 +48,16 @@ allocator can watch for a heap call. In its place the test scans the
 files these writers and readers run through for any word that makes a
 heap block, and checks that a writer given a buffer with room keeps the
 buffer's block and capacity.
+
+A batch is checked once by each receiver (`batch-checksum.1`): `read`
+runs the CRC and reads every record strictly. The walk over a read
+batch's records steps over each value by its structure, with no UTF-8
+check and no check for a key named twice, since the read made both. Bytes
+this process read before, such as an entry a link thread checked on
+receipt, are opened with `open`, which checks the length and the head
+only, and walked the same way. No walk checks as it goes: a batch is
+applied whole or not at all, so every record is checked before any is
+walked.
 
 The readers do not check the 1 MB caps of SHAPES 1: how a record of
 nearly 1 MB fits a batch is SHAPES question 27, settled in slice 1.

@@ -41,6 +41,7 @@ use alloc::vec::Vec;
 use crate::num::{len64, put_varint, Reader};
 use crate::slot::slot_of;
 use crate::text::put_text;
+use crate::value::Check;
 use crate::Refused;
 
 pub use crate::edit::Step;
@@ -361,11 +362,20 @@ impl<'a> Reader<'a> {
     /// # Errors
     /// As [`Reader::key`] and [`Reader::step`], and as [`Reader::value`]
     /// for the value of an update or an insert.
+    #[inline]
     pub fn change(&mut self, ty: Type, at: bool) -> Result<Change<'a>, Refused> {
+        self.change_as(ty, at, Check::Strict)
+    }
+
+    /// A change, its value read as `check` says: strictly, or by its
+    /// structure for bytes read strictly before, such as a batch's records
+    /// once the batch is read. The key and `at` are read strictly either
+    /// way: they are short, and the slot and the edits read them.
+    pub(crate) fn change_as(&mut self, ty: Type, at: bool, check: Check) -> Result<Change<'a>, Refused> {
         let mut r = *self;
         let (rows, path) = r.key()?;
         let at = if at { Some(r.step()?) } else { None };
-        let value = if ty == Type::Remove { None } else { Some(r.value()?) };
+        let value = if ty == Type::Remove { None } else { Some(r.value_as(check)?) };
         let bytes = r.since(*self);
         *self = r;
         Ok(Change { ty, rows, path, at, value, bytes })

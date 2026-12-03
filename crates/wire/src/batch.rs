@@ -36,6 +36,17 @@
 //! question 11), bytes after the counted records ([`Refused::Trailing`]),
 //! and, as [`Reader::record`] does, a record that does not read.
 //!
+//! **Once read, a batch is walked by its structure.** Each receiver checks a
+//! batch once (`batch-checksum.1`): [`read`] runs the checksum and reads
+//! every record strictly, and nothing reads them strictly again. The walk
+//! over a batch's records ([`Batch::records`]) steps over each value by its
+//! structure, with no UTF-8 check and no check for a key named twice, which
+//! the read made. Bytes this process read with [`read`] before, such as an
+//! entry a link thread checked on receipt, are opened with [`open`], which
+//! checks the length and the head but not the checksum or the records, and
+//! walked the same way. A batch is applied whole or not at all, so its
+//! records are all checked before any is walked: no walk checks as it goes.
+//!
 //! Two things are not checked here, on purpose: the 1 MB cap on a batch,
 //! whose exact count and whose fit with a 1 MB record are SHAPES question 27,
 //! and whether the group, the term, the offset or the time are right, which
@@ -46,6 +57,7 @@ use alloc::vec::Vec;
 use crate::crc::crc32;
 use crate::num::{ix, len32, len64, put_u32, Reader};
 use crate::record::Record;
+use crate::value::Check;
 use crate::Refused;
 
 /// Bytes of a batch's head: fields 1 to 8 (4 + 18 + 8 + 8 + 8 + 1 + 4).
@@ -155,47 +167,60 @@ impl<'a> Batch<'a> {
         self.bytes
     }
 
-    /// A walk over its records, in order. Each read when the batch did.
+    /// A walk over its records, in order, each read by its structure: the
+    /// read checked them all strictly already, and [`open`] trusts that it
+    /// did. It gives at most [`Batch::count`] records.
     #[inline]
     #[must_use]
     pub const fn records(&self) -> Records<'a> {
-        Records { r: Reader::new(self.records) }
+        Records { r: Reader::new(self.records), left: self.count }
     }
 }
 
-/// A walk over a batch's records, each read in place.
+/// A walk over a batch's records, each read in place by its structure.
 #[derive(Clone, Copy, Debug)]
 pub struct Records<'a> {
     r: Reader<'a>,
+    left: u32,
 }
 
 impl<'a> Iterator for Records<'a> {
     type Item = Record<'a>;
 
     fn next(&mut self) -> Option<Record<'a>> {
+        if self.left == 0 {
+            return None;
+        }
         // The batch's read read every record, so this read gives one. Were
-        // it ever to fail, the walk ends; it never panics.
-        self.r.record().ok()
+        // it ever to fail, on bytes opened but never read, the walk ends; it
+        // never panics.
+        match self.r.record_as(Check::Structure) {
+            Ok(rec) => {
+                self.left -= 1;
+                Some(rec)
+            }
+            Err(_) => {
+                self.left = 0;
+                None
+            }
+        }
     }
 }
 
-/// One batch: one Raft entry's bytes, read strictly.
-///
-/// # Errors
-/// [`Refused::BadLength`], [`Refused::BadCrc`], [`Refused::BadEntryKind`]
-/// and [`Refused::Trailing`] as the module says, and as [`Reader::record`]
-/// for a record that does not read, [`Refused::PastEnd`] among them when the
-/// records end before the count does.
-pub fn read(entry: &[u8]) -> Result<Batch<'_>, Refused> {
+/// The checked parts of one entry's bytes: the fields the checksum covers,
+/// with the length checked against the entry's; then the checksum.
+fn fields(entry: &[u8]) -> Result<(&[u8], u32), Refused> {
     let mut r = Reader::new(entry);
     let len = r.u32()?;
     if Some(len) != len32(entry) || len < EMPTY {
         return Err(Refused::BadLength);
     }
     let (fields, crc) = entry.split_last_chunk::<4>().ok_or(Refused::BadLength)?;
-    if crc32(fields) != u32::from_le_bytes(*crc) {
-        return Err(Refused::BadCrc);
-    }
+    Ok((fields, u32::from_le_bytes(*crc)))
+}
+
+/// The head of a batch's `fields`, its count, and a reader at its records.
+fn head(fields: &[u8]) -> Result<(Head, u32, Reader<'_>), Refused> {
     let mut r = Reader::new(fields);
     r.u32()?;
     let resource = <[u8; 16]>::try_from(r.take(16)?).map_err(|_| Refused::PastEnd)?;
@@ -207,6 +232,22 @@ pub fn read(entry: &[u8]) -> Result<Batch<'_>, Refused> {
         return Err(Refused::BadEntryKind);
     }
     let count = r.u32()?;
+    Ok((Head { resource, group, term, base, time }, count, r))
+}
+
+/// One batch: one Raft entry's bytes, read strictly.
+///
+/// # Errors
+/// [`Refused::BadLength`], [`Refused::BadCrc`], [`Refused::BadEntryKind`]
+/// and [`Refused::Trailing`] as the module says, and as [`Reader::record`]
+/// for a record that does not read, [`Refused::PastEnd`] among them when the
+/// records end before the count does.
+pub fn read(entry: &[u8]) -> Result<Batch<'_>, Refused> {
+    let (fields, crc) = fields(entry)?;
+    if crc32(fields) != crc {
+        return Err(Refused::BadCrc);
+    }
+    let (head, count, mut r) = head(fields)?;
     let records = r.rest();
     // Each record takes two bytes at least, so a count past the bytes left
     // ends in a refusal, never in a long loop.
@@ -216,6 +257,21 @@ pub fn read(entry: &[u8]) -> Result<Batch<'_>, Refused> {
     if !r.is_done() {
         return Err(Refused::Trailing);
     }
-    let head = Head { resource, group, term, base, time };
     Ok(Batch { head, count, records, bytes: entry })
+}
+
+/// One batch this process read with [`read`] before: its length and its
+/// head are checked, its checksum and its records are not. So each receiver
+/// runs the checksum and the strict read once (`batch-checksum.1`), and
+/// what reads the batch again pays for neither. Its walk reads by structure
+/// and never panics, so on bytes that were never read it gives what it can
+/// and ends.
+///
+/// # Errors
+/// [`Refused::BadLength`] and [`Refused::BadEntryKind`] as [`read`] gives
+/// them, and [`Refused::PastEnd`] for an entry too short for a length.
+pub fn open(entry: &[u8]) -> Result<Batch<'_>, Refused> {
+    let (fields, _) = fields(entry)?;
+    let (head, count, r) = head(fields)?;
+    Ok(Batch { head, count, records: r.rest(), bytes: entry })
 }

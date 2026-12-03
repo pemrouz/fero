@@ -164,7 +164,7 @@ pub fn by_value(v: &[u8]) -> bool {
 /// How a walk reads: strictly, for bytes from outside; or by structure,
 /// for bytes already read strictly.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Check {
+pub(crate) enum Check {
     Strict,
     Structure,
 }
@@ -284,6 +284,13 @@ impl<'a> Reader<'a> {
     #[inline]
     pub fn skip_value(&mut self) -> Result<&'a [u8], Refused> {
         self.walked(Check::Structure).map(|(v, _)| v)
+    }
+
+    /// One value, read as `check` says: [`Reader::value`] or
+    /// [`Reader::skip_value`].
+    #[inline]
+    pub(crate) fn value_as(&mut self, check: Check) -> Result<&'a [u8], Refused> {
+        self.walked(check).map(|(v, _)| v)
     }
 
     /// One value, read strictly, as a tree.

@@ -50,6 +50,7 @@ use alloc::vec::Vec;
 use crate::change::{Change, Steps, Type};
 use crate::num::{len64, put_u64, put_varint, varint_len, Reader};
 use crate::slot::SLOTS;
+use crate::value::Check;
 use crate::Refused;
 
 /// Record kind 0: a data change.
@@ -319,7 +320,15 @@ impl<'a> Reader<'a> {
     /// that runs past the record's length or bytes that end before it; and
     /// as [`Reader::change`] for the change. A refused read leaves the
     /// reader where it was.
+    #[inline]
     pub fn record(&mut self) -> Result<Record<'a>, Refused> {
+        self.record_as(Check::Strict)
+    }
+
+    /// One record, its change's value read as `check` says: strictly, or by
+    /// its structure for bytes read strictly before (a batch's walk). Every
+    /// other field is read as [`Reader::record`] reads it.
+    pub(crate) fn record_as(&mut self, check: Check) -> Result<Record<'a>, Refused> {
         let mut outer = *self;
         let len = outer.varint()?;
         let mut r = Reader::new(outer.take(len)?);
@@ -341,7 +350,7 @@ impl<'a> Reader<'a> {
             let numbers = r.numbers()?;
             let mark = if kind & HAS_MARK != 0 { Some(r.mark()?) } else { None };
             match (code, mark) {
-                (KIND_CHANGE, _) => Body::Change { numbers, mark, change: r.change(ty, kind & HAS_AT != 0)? },
+                (KIND_CHANGE, _) => Body::Change { numbers, mark, change: r.change_as(ty, kind & HAS_AT != 0, check)? },
                 (KIND_OUTCOME, _) => {
                     let (row, outcome) = r.outcome()?;
                     Body::Outcome { numbers, mark, row, outcome }
