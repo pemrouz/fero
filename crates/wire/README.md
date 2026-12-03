@@ -47,8 +47,13 @@ no object names a key twice. It compares the first 16 keys of an object
 pair by pair on the stack. Past 16 it sorts the keys in a room the
 caller gives (`wire::Keys`), which the read empties and fills. A new
 room has no block. It takes one at the first wide object and keeps it,
-so a room kept from read to read makes no heap call once it is as wide
-as the widest object met. `tests/alloc.rs` checks all of this. The crate
+so a room kept from read to read makes no heap call once it has held as
+many keys as a read needs. That is not the widest object met: while a
+wide object is open, a wide object inside it keeps its keys after the
+outer one's, so a read needs room for the keys of every wide object open
+at once along one path. A room warm from objects of 300 keys still grows
+once for an object of 300 keys inside another of 300. `tests/alloc.rs`
+checks all of this. The crate
 forbids `unsafe`, in its tests too, so no counting allocator can watch
 for a heap call. In its place the test scans the files these writers
 and readers run through, `value.rs` among them, for any word that makes
