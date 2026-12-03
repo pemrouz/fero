@@ -3,6 +3,14 @@
 version = 4
 
 [[package]]
+name = "kernel"
+version = "0.0.0"
+dependencies = [
+ "rule",
+ "wire",
+]
+
+[[package]]
 name = "raft"
 version = "0.0.0"
 
@@ -37,3 +45,7 @@ version = "0.0.0"
 dependencies = [
  "sim",
 ]
+
+[[package]]
+name = "wire"
+version = "0.0.0"

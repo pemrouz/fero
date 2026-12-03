@@ -78,6 +78,9 @@ fn sim_source_keeps_the_rules() {
         .take_while(|l| !l.starts_with('['))
         .filter(|l| !l.trim().is_empty())
         .collect();
+    // When the kernel's path comes into the leader-path world, this list
+    // becomes exactly `raft`, `kernel` (with its `switch` and `tally`
+    // features), `wire` and `rule`, and not before.
     assert_eq!(deps, ["raft = { path = \"../raft\" }"], "the sim crate depends on the raft crate only");
 }
 
@@ -149,6 +152,12 @@ fn modules_named(text: &str) -> Vec<(usize, String)> {
 /// types; each file may name no module but `lead` and `num`, so nothing
 /// reaches the other through a third file; a module is never renamed on
 /// the way in; and neither file names the other.
+///
+/// Two files join this wall when they exist, and not before: the plain
+/// model's own byte codec, `lead_plain_shapes.rs`, on the plain side, and
+/// the kernel's path, `lead_kernel.rs`, on the path side. Then the plain
+/// side names none of `kernel`, `wire`, `lead_path` and `lead_kernel`, and
+/// the path side names neither `lead_plain` nor `lead_plain_shapes`.
 fn shared_code(plain: &str, path: &str) -> Vec<String> {
     // Plain data the world hands in, and the shapes the monitors compare.
     let allowed = [

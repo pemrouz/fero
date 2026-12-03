@@ -1,0 +1,16 @@
+[package]
+name = "wire"
+version = "0.0.0"
+description = "The bytes of SHAPES: how fero's values, keys, records and batches are written and read. no_std, no dependencies."
+license = "Apache-2.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+
+[lints]
+workspace = true

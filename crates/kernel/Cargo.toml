@@ -1,0 +1,26 @@
+[package]
+name = "kernel"
+version = "0.0.0"
+description = "The kernel of a group: the row store, the judge and the apply. No I/O, deterministic, no_std."
+license = "Apache-2.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[features]
+# A test build: the kernel's rule markers can be switched off one at a time.
+# Only the simulator turns it on. A build that ships must never have it; the
+# check `node tools/kernel-switch.mjs` says why a test here cannot hold that.
+switch = ["rule/switch"]
+# The counters the simulator's minima read. Off, they compile to nothing.
+tally = []
+
+[dependencies]
+rule = { path = "../rule" }
+wire = { path = "../wire" }
+
+[lints]
+workspace = true
