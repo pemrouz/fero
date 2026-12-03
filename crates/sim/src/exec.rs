@@ -235,6 +235,12 @@ impl<W: World> Exec<W> {
         self.now
     }
 
+    /// The trace hash so far, for tests that compare two runs tick by tick.
+    #[cfg(test)]
+    pub(crate) fn trace_value(&self) -> u64 {
+        self.trace.value()
+    }
+
     /// True while the server is up.
     #[must_use]
     pub fn is_up(&self, server: u32) -> bool {

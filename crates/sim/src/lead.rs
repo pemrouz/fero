@@ -4548,6 +4548,47 @@ mod tests {
         let _ = run_lead_seed(&mut Exec::new(w), 1);
     }
 
+    /// Writes-only, on whole seeds of every configuration: the trace is the
+    /// same, tick by tick, up to the first tick where the world with calls
+    /// makes a call, or server code makes an ask. (Every whole seed draws a
+    /// call within its first ticks, so the test above, on 2-tick seeds,
+    /// holds the seeds that draw none.)
+    #[test]
+    fn writes_only_moves_a_seed_first_where_it_draws_a_call() {
+        let ticks = |cfg: Config, seed: u64| -> Vec<(u64, bool)> {
+            let mut e = Exec::new(LeadWorld::<ModelPath>::new(cfg, pick()));
+            e.begin(seed, cfg.chaos);
+            let mut out = Vec::new();
+            for _ in 0..cfg.chaos.ticks {
+                e.tick();
+                let now = e.now();
+                match e.world_mut().trigger(now) {
+                    Some(Trigger::Crash(s, until)) => {
+                        let _ = e.crash_now(s, until);
+                    }
+                    Some(Trigger::Cut(s, until)) => e.cut_now(s, until),
+                    Some(Trigger::CutPeers(s, until)) => e.cut_peers_now(s, until),
+                    None => {}
+                }
+                let w = e.world();
+                let made = w.clients().iter().any(|c| c.session.made.calls > 0)
+                    || w.sessions.iter().any(|s| !s.session.asks.is_empty());
+                out.push((e.trace_value(), made));
+            }
+            out
+        };
+        for name in Config::ALL {
+            let cfg = Config::named(name).expect("a configuration");
+            for seed in 1..=2 {
+                let (a, b) = (ticks(cfg, seed), ticks(Config { writes_only: true, ..cfg }, seed));
+                assert!(b.iter().all(|t| !t.1), "{name} seed {seed}: writes-only made a call");
+                let first = a.iter().position(|t| t.1).expect("a whole seed draws a call");
+                let differ = a.iter().zip(&b).position(|(x, y)| x.0 != y.0);
+                assert!(differ.is_some_and(|d| d >= first), "{name} seed {seed}: first call {first}, moved {differ:?}");
+            }
+        }
+    }
+
     /// Writes-only makes no call, run or hand-in in any configuration: the
     /// counters the writes-only reading leaves out stay 0, but the free
     /// list's, which do not count calls.
