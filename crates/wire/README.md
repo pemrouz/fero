@@ -114,7 +114,11 @@ The three sealed batches' checksums (`batch-empty`, `batch-one`,
 `batch-three`) were worked out without this crate's code: by a short
 script outside the repo, which computed each with a common library's
 CRC-32 and again with a plain bit-at-a-time loop over the IEEE
-polynomial, and the two agreed.
+polynomial, and the two agreed. At step A4's finish all nine batch
+files were checked outside the repo, with a common library's
+CRC-32. Eight hold the right checksum, so the five other `bad-batch-`
+files are refused for the fault their names give, not for the checksum.
+`bad-batch-crc` holds a wrong one on purpose.
 
 The slot's two files carry the page's check values (SHAPES 2). The
 simulator's world takes its slot from the same hash, and
