@@ -25,7 +25,7 @@ use wire::slot::{slot_of, SLOT_MASK};
 use wire::text::{put_bytes, put_text};
 use wire::value::{put_value, Value};
 use wire::version::put_position;
-use wire::{Reader, Refused, Version};
+use wire::{Keys, Reader, Refused, Version};
 
 /// A value as a golden case says it, borrowed, so a case can be a
 /// constant. It becomes a [`Value`] to write and to compare.
@@ -162,7 +162,7 @@ impl<'a> R<'a> {
             (RB::Change(c), Some(n), true) => {
                 let mut b = Vec::new();
                 c.write(&mut b);
-                let change = Reader::new(&b).change(c.ty, c.at.is_some()).unwrap();
+                let change = Reader::new(&b).change(c.ty, c.at.is_some(), &mut Keys::new()).unwrap();
                 put_change_record(out, self.seq, &n, &change);
             }
             (RB::Outcome(rows, outcome), Some(n), true) => {
@@ -823,21 +823,21 @@ fn read<'a>(form: Form, r: &mut Reader<'a>) -> Result<Meaning<'a>, Refused> {
             }
         }
         Form::Value => Meaning::Decoded(r.value_tree()?),
-        Form::Change(ty, at) => Meaning::ChangeBack(CBack::of(&r.change(ty, at)?)),
+        Form::Change(ty, at) => Meaning::ChangeBack(CBack::of(&r.change(ty, at, &mut Keys::new())?)),
         Form::Outcome => {
             let (row, outcome): (Steps<'a>, Outcome) = r.outcome()?;
             Meaning::OutcomeBack(row.collect(), outcome)
         }
-        Form::Record => Meaning::RecordBack(RBack::of(&r.record()?)),
+        Form::Record => Meaning::RecordBack(RBack::of(&r.record(&mut Keys::new())?)),
         Form::Batch => {
             // A batch is one entry's bytes: all that is left.
-            let b = batch::read(r.rest())?;
+            let b = batch::read(r.rest(), &mut Keys::new())?;
             r.take(r.left())?;
             let records = b.records().map(|rec| RBack::of(&rec)).collect();
             Meaning::BatchBack(b.head(), records)
         }
         Form::AskWrite => {
-            let Write { change, guard, mark } = r.ask_write()?;
+            let Write { change, guard, mark } = r.ask_write(&mut Keys::new())?;
             Meaning::AskWriteBack(CBack::of(&change), guard, mark)
         }
     })

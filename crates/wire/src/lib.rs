@@ -57,6 +57,7 @@ pub mod value;
 pub mod version;
 
 pub use num::Reader;
+pub use value::Keys;
 pub use version::Version;
 
 /// Why bytes were refused. A read gives one of these in place of a panic,

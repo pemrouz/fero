@@ -7,7 +7,7 @@ use wire::change::{put_change, put_key, put_step, put_steps, Change, Step, Type,
 use wire::num::put_varint;
 use wire::slot::{slot_of, SLOT_MASK};
 use wire::value::{put_value, Value};
-use wire::{Reader, Refused};
+use wire::{Keys, Reader, Refused};
 
 /// The bytes of a value.
 fn enc(v: &Value) -> Vec<u8> {
@@ -46,7 +46,7 @@ fn a_change_round_trips_and_its_bytes_are_what_it_read() {
     for &(ty, rows, path, at, value) in cases {
         let bytes = change_bytes(rows, path, at, value);
         let mut r = Reader::new(&bytes);
-        let c = r.change(ty, at.is_some()).unwrap();
+        let c = r.change(ty, at.is_some(), &mut Keys::new()).unwrap();
         assert!(r.is_done());
         assert_eq!(c.ty(), ty);
         assert_eq!(c.rows().collect::<Vec<_>>(), rows);
@@ -65,8 +65,8 @@ fn equal_changes_read_from_different_bytes_are_equal() {
     // end: the bytes after it differ, the change does not.
     let bytes = change_bytes(&[Step::Text("eu"), Step::Text("u1")], &[Step::Number(0)], None, Some(&[0x01]));
     let in_ask = [&bytes[..], &[0x01, 0x01, 0xac, 0x02]].concat();
-    let a = Reader::new(&in_ask).change(Type::Update, false).unwrap();
-    let b = Reader::new(&bytes).change(Type::Update, false).unwrap();
+    let a = Reader::new(&in_ask).change(Type::Update, false, &mut Keys::new()).unwrap();
+    let b = Reader::new(&bytes).change(Type::Update, false, &mut Keys::new()).unwrap();
     assert_eq!(a, b);
     assert_eq!(a.rows(), b.rows());
     // A walk part way along equals another at the same step, and not one
@@ -78,7 +78,7 @@ fn equal_changes_read_from_different_bytes_are_equal() {
     assert_eq!(ra, rb);
     // Another change is not equal.
     let other = change_bytes(&[Step::Text("eu"), Step::Text("u2")], &[Step::Number(0)], None, Some(&[0x01]));
-    assert_ne!(Reader::new(&other).change(Type::Update, false).unwrap(), b);
+    assert_ne!(Reader::new(&other).change(Type::Update, false, &mut Keys::new()).unwrap(), b);
 }
 
 #[test]
@@ -86,7 +86,7 @@ fn a_remove_reads_no_value() {
     let mut bytes = change_bytes(&[Step::Text("u1")], &[], None, None);
     bytes.extend_from_slice(&enc(&Value::Int(1)));
     let mut r = Reader::new(&bytes);
-    let c = r.change(Type::Remove, false).unwrap();
+    let c = r.change(Type::Remove, false, &mut Keys::new()).unwrap();
     assert_eq!(c.value(), None);
     assert_eq!(r.rest(), enc(&Value::Int(1)));
 }
@@ -97,11 +97,11 @@ fn the_slot_is_the_partitions_as_shapes_2_works_it() {
     // 300 is slot 2,187. The slot reads the first step's payload only.
     let v = enc(&Value::Null);
     let text = change_bytes(&[Step::Text("caf\u{e9}"), Step::Text("u1")], &[], None, Some(&v));
-    let c = Reader::new(&text).change(Type::Update, false).unwrap();
+    let c = Reader::new(&text).change(Type::Update, false, &mut Keys::new()).unwrap();
     assert_eq!(c.slot(SLOT_MASK), 3465);
     assert_eq!(c.rows().payload(), Some("caf\u{e9}".as_bytes()));
     let number = change_bytes(&[Step::Number(300)], &[Step::Text("a")], None, Some(&v));
-    let c = Reader::new(&number).change(Type::Update, false).unwrap();
+    let c = Reader::new(&number).change(Type::Update, false, &mut Keys::new()).unwrap();
     assert_eq!(c.slot(SLOT_MASK), 2187);
     assert_eq!(c.rows().payload(), Some(&[0xac, 0x02][..]));
     // The simulator's world takes the low bit of the same hash.
@@ -160,7 +160,7 @@ fn each_refusal_is_named_and_leaves_the_reader_where_it_was() {
     ));
     for (bytes, ty, at, why) in cases {
         let mut r = Reader::new(&bytes);
-        assert_eq!(r.change(ty, at), Err(why), "{bytes:02x?}");
+        assert_eq!(r.change(ty, at, &mut Keys::new()), Err(why), "{bytes:02x?}");
         assert_eq!(r.rest(), &bytes[..], "{bytes:02x?}: a refused read moved the reader");
     }
     // The one free type code must be understood, and no reader knows it.
@@ -244,7 +244,7 @@ fn random_changes_round_trip_and_mutated_bytes_are_read_strictly() {
         let at = (ty == Type::Insert && rng.below(2) == 0).then(|| rng.step());
         let value = (ty != Type::Remove).then(|| enc(&rng.value()));
         let bytes = change_bytes(&rows, &path, at, value.as_deref());
-        let c = Reader::new(&bytes).change(ty, at.is_some()).unwrap();
+        let c = Reader::new(&bytes).change(ty, at.is_some(), &mut Keys::new()).unwrap();
         assert_eq!(again(&c), bytes);
         // A byte changed, cut or added: refused by name, or read in its one
         // legal form, taking exactly the bytes the writer gives for it.
@@ -256,7 +256,7 @@ fn random_changes_round_trip_and_mutated_bytes_are_read_strictly() {
             _ => bad.insert(i, *rng.pick(&[0x00, 0x01, 0x02, 0x03, 0x05, 0x10, 0x80, 0xff])),
         }
         let mut r = Reader::new(&bad);
-        match r.change(ty, at.is_some()) {
+        match r.change(ty, at.is_some(), &mut Keys::new()) {
             Ok(c) => {
                 let took = bad.len() - r.rest().len();
                 assert_eq!(c.bytes(), &bad[..took]);
@@ -303,7 +303,7 @@ fn random_bytes_are_read_strictly_as_a_change() {
         let ty = *rng.pick(&[Type::Update, Type::Insert, Type::Remove]);
         let at = rng.below(2) == 0;
         let mut r = Reader::new(&bytes);
-        match r.change(ty, at) {
+        match r.change(ty, at, &mut Keys::new()) {
             Ok(c) => {
                 let took = bytes.len() - r.rest().len();
                 assert_eq!(again(&c), bytes[..took]);

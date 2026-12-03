@@ -9,7 +9,7 @@ use wire::change::{put_change, Step, Type};
 use wire::num::{put_u16, put_varint};
 use wire::record::{put_change_record, Body, Mark, Numbers, HAS_AT, HAS_MARK};
 use wire::text::put_text;
-use wire::{Reader, Refused, Version};
+use wire::{Keys, Reader, Refused, Version};
 
 /// One write's bytes, laid out field by field: the kind byte, the change,
 /// the guard and, when given, the mark. wire writes no mark, so this is
@@ -72,7 +72,7 @@ fn each_guard_round_trips() {
         put_guard(&mut bytes, g);
         assert_eq!(bytes[0], code);
         let mut r = Reader::new(&bytes);
-        assert_eq!(r.guard(), Ok(g));
+        assert_eq!(r.guard(&mut Keys::new()), Ok(g));
         assert!(r.is_done());
     }
 }
@@ -85,7 +85,7 @@ fn a_write_round_trips_and_its_change_goes_into_a_record_whole() {
     let guard = Guard::Version(v(1, 300));
     put_ask_write(&mut bytes, Type::Insert, &rows, &[Step::Number(0)], Some(Step::Number(4)), Some(&value), guard);
     let mut r = Reader::new(&bytes);
-    let w = r.ask_write().unwrap();
+    let w = r.ask_write(&mut Keys::new()).unwrap();
     assert!(r.is_done());
     assert_eq!((w.guard, w.mark), (Guard::Version(v(1, 300)), None));
     assert_eq!(w.change.ty(), Type::Insert);
@@ -99,7 +99,7 @@ fn a_write_round_trips_and_its_change_goes_into_a_record_whole() {
     let mut record = Vec::new();
     put_change_record(&mut record, 1, &Numbers { stream: 9, number: 2, floor: 1 }, &w.change);
     assert!(record.ends_with(w.change.bytes()));
-    let rec = Reader::new(&record).record().unwrap();
+    let rec = Reader::new(&record).record(&mut Keys::new()).unwrap();
     assert!(matches!(rec.body, Body::Change { change, .. } if change == w.change));
     // The record's kind byte says what the ask's said: the type and `at`.
     assert_eq!(record[1], bytes[0]);
@@ -109,13 +109,13 @@ fn a_write_round_trips_and_its_change_goes_into_a_record_whole() {
 fn a_write_reads_its_mark_strictly() {
     let mark = Mark { reader: "totals", slot: 7, place: 76_801 };
     let bytes = lay(Type::Update, &[Step::Text("u1")], None, Some(&[0x01]), Guard::Present, Some(&mark));
-    let w = Reader::new(&bytes).ask_write().unwrap();
+    let w = Reader::new(&bytes).ask_write(&mut Keys::new()).unwrap();
     assert_eq!(w.mark, Some(mark));
     assert_eq!(again(&w), bytes);
     let bad =
         lay(Type::Update, &[Step::Text("u1")], None, Some(&[0x01]), Guard::Present, Some(&Mark { slot: 4096, ..mark }));
     let mut r = Reader::new(&bad);
-    assert_eq!(r.ask_write(), Err(Refused::BadSlot));
+    assert_eq!(r.ask_write(&mut Keys::new()), Err(Refused::BadSlot));
     assert_eq!(r.rest(), &bad[..]);
 }
 
@@ -123,7 +123,7 @@ fn a_write_reads_its_mark_strictly() {
 fn the_parts_carry_what_the_judge_reads() {
     let mut bytes = Vec::new();
     put_ask_write(&mut bytes, Type::Update, &[Step::Text("u1")], &[], None, Some(&[0x01]), Guard::None);
-    let write = Reader::new(&bytes).ask_write().unwrap();
+    let write = Reader::new(&bytes).ask_write(&mut Keys::new()).unwrap();
     let parts = AskParts { stream: 9, number: 5, floor: 3, copy: 2, before: 4, count: 1, write };
     // Copied by value: the parts are slices of the frame's bytes.
     let copy = parts;
@@ -183,7 +183,7 @@ fn each_refusal_is_named_and_leaves_the_reader_where_it_was() {
     cases.push((vec![], Refused::PastEnd));
     for (bytes, why) in cases {
         let mut r = Reader::new(&bytes);
-        assert_eq!(r.ask_write(), Err(why), "{bytes:02x?}");
+        assert_eq!(r.ask_write(&mut Keys::new()), Err(why), "{bytes:02x?}");
         assert_eq!(r.rest(), &bytes[..], "{bytes:02x?}: a refused read moved the reader");
     }
 }
@@ -248,7 +248,7 @@ fn random_writes_round_trip_and_mutated_bytes_are_read_strictly() {
         } else {
             lay(ty, &rows, at, value, guard, mark.as_ref())
         };
-        let w = Reader::new(&bytes).ask_write().unwrap();
+        let w = Reader::new(&bytes).ask_write(&mut Keys::new()).unwrap();
         assert_eq!(again(&w), bytes);
         // A byte changed, cut or added: refused by name, or read in its one
         // legal form, taking exactly the bytes the writer gives for it.
@@ -260,7 +260,7 @@ fn random_writes_round_trip_and_mutated_bytes_are_read_strictly() {
             _ => bad.insert(i, *rng.pick(&[0x00, 0x01, 0x02, 0x05, 0x07, 0x20, 0x40, 0x80, 0xff])),
         }
         let mut r = Reader::new(&bad);
-        match r.ask_write() {
+        match r.ask_write(&mut Keys::new()) {
             Ok(w) => {
                 let took = bad.len() - r.rest().len();
                 assert_eq!(again(&w), bad[..took], "took {:02x?}", &bad[..took]);
@@ -311,7 +311,7 @@ fn random_bytes_are_read_strictly_as_a_write() {
             bytes.extend_from_slice(rng.pick(field));
         }
         let mut r = Reader::new(&bytes);
-        match r.ask_write() {
+        match r.ask_write(&mut Keys::new()) {
             Ok(w) => {
                 let took = bytes.len() - r.rest().len();
                 assert_eq!(again(&w), bytes[..took], "took {:02x?} from {bytes:02x?}", &bytes[..took]);

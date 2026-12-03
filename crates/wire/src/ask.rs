@@ -37,6 +37,7 @@ use crate::change::{put_change, Change, Step, Type};
 use crate::num::Reader;
 use crate::record::{record_kind, Mark, HAS_AT, HAS_MARK, HAS_MORE, KIND_CHANGE};
 use crate::text::put_text;
+use crate::value::Keys;
 use crate::version::{put_position, Version};
 use crate::Refused;
 
@@ -155,18 +156,19 @@ pub struct AskParts<'a> {
 }
 
 impl<'a> Reader<'a> {
-    /// A guard: its kind, then its operand.
+    /// A guard: its kind, then its operand. `keys` is the room an `equals`
+    /// guard's value keeps a wide object's keys in ([`Keys`]).
     ///
     /// # Errors
     /// [`Refused::BadGuard`] for a kind of 7 or more, and as
     /// [`Reader::position`], [`Reader::value`] and [`Reader::text`] for the
     /// operand.
-    pub fn guard(&mut self) -> Result<Guard<'a>, Refused> {
+    pub fn guard(&mut self, keys: &mut Keys) -> Result<Guard<'a>, Refused> {
         let mut r = *self;
         let guard = match r.u8()? {
             GUARD_NONE => Guard::None,
             GUARD_VERSION => Guard::Version(r.position()?),
-            GUARD_EQUALS => Guard::Equals(r.value()?),
+            GUARD_EQUALS => Guard::Equals(r.value(keys)?),
             GUARD_ABSENT => Guard::Absent,
             GUARD_PRESENT => Guard::Present,
             GUARD_LOCK => {
@@ -181,21 +183,22 @@ impl<'a> Reader<'a> {
     }
 
     /// One write of an ask: SHAPES 7.5 fields 14 to 17, the op (16) not
-    /// drafted, so none.
+    /// drafted, so none. `keys` is the room the values keep a wide object's
+    /// keys in ([`Keys`]).
     ///
     /// # Errors
     /// [`Refused::BadKind`] for a kind byte whose record kind is not 0 or
     /// whose bit 7 is set, [`Refused::MustUnderstand`] for change type 3,
     /// and as [`Reader::change`], [`Reader::guard`] and [`Reader::mark`].
-    pub fn ask_write(&mut self) -> Result<Write<'a>, Refused> {
+    pub fn ask_write(&mut self, keys: &mut Keys) -> Result<Write<'a>, Refused> {
         let mut r = *self;
         let kind = r.u8()?;
         if record_kind(kind) != KIND_CHANGE || kind & HAS_MORE != 0 {
             return Err(Refused::BadKind);
         }
         let ty = Type::from_code(kind)?;
-        let change = r.change(ty, kind & HAS_AT != 0)?;
-        let guard = r.guard()?;
+        let change = r.change(ty, kind & HAS_AT != 0, keys)?;
+        let guard = r.guard(keys)?;
         let mark = if kind & HAS_MARK != 0 { Some(r.mark()?) } else { None };
         *self = r;
         Ok(Write { change, guard, mark })

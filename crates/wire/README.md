@@ -20,7 +20,7 @@ The forms come in slice 1a, a few at a time, in the order of the kernel's
 | `src/crc.rs` | 1, 5.3 | CRC-32/IEEE, slice-by-8, its tables built at compile time |
 | `src/version.rs` | 3.1, 3.2 | a version: as a position (two varints) and as a number below 2^63; the epoch and sequence split as one constant, `SEQ_BITS` (question 7, the owner's) |
 | `src/slot.rs` | 2 | a partition's slot: FNV-1a 64 over its payload, masked |
-| `src/value.rs` | 1, 4 | a value: tags 1 to 5 and 7 to 10, written, read strictly (one legal form: an int within `i32`, no key twice, at most 60 deep), stepped over, walked one level at a time, compared deeply, and searched for a tag at any depth (`find_tag`, for the judge's refusal of tags 9 and 10 until B11); the float (tag 6) is refused by name until step B11 |
+| `src/value.rs` | 1, 4 | a value: tags 1 to 5 and 7 to 10, written, read strictly (one legal form: an int within `i32`, no key twice, at most 60 deep; past 16 keys, an object's keys are sorted in the caller's room, `Keys`), stepped over, walked one level at a time, compared deeply, and searched for a tag at any depth (`find_tag`, for the judge's refusal of tags 9 and 10 until B11); the float (tag 6) is refused by name until step B11 |
 | `src/edit.rs` | 4 | `set_at` and `remove_at`: a field set or removed inside a value's bytes, each giving `Changed` or `Same`, by `data` 5's laws (NOTES 50) and its three edges (the kernel's design, 3.6); a step that names what a value inherits is refused |
 | `src/change.rs` | 5.1 | a change: its key as two lists of steps (each step a tag, 1 text or 2 number, then its payload), `at`, the value; a number step at or past 2^53 refused by name (`StepTooBig`), and a row key with no step (`EmptyKey`); the key's slot |
 | `src/record.rs` | 5.2 | a record: written straight into a batch's buffer, its length worked out first, and read strictly in place; a change, an outcome (a key, then 1 a refusal and its code, 2 a remove of nothing, 3 a call taken) or a bare mark; the mark fields read but never written (stage M); kinds 5 and 6 stepped over, and kinds 3, 4 and 7 and change type 3 refused as things a reader must understand (11.11); the bytes after the known fields kept as the record's tail |
@@ -42,12 +42,23 @@ steps are the same.
 The record's writers append to the buffer a batch was begun in, and
 nothing else. They write no mark and no more-flags byte: the marks come
 with the deriver (stage M). The readers work in place, and every part
-they give back is a slice of the bytes read. `tests/alloc.rs` checks
-both. The crate forbids `unsafe`, in its tests too, so no counting
-allocator can watch for a heap call. In its place the test scans the
-files these writers and readers run through for any word that makes a
-heap block, and checks that a writer given a buffer with room keeps the
-buffer's block and capacity.
+they give back is a slice of the bytes read. A strict read checks that
+no object names a key twice. It compares the first 16 keys of an object
+pair by pair on the stack. Past 16 it sorts the keys in a room the
+caller gives (`wire::Keys`), which the read empties and fills. A new
+room has no block. It takes one at the first wide object and keeps it,
+so a room kept from read to read makes no heap call once it is as wide
+as the widest object met. `tests/alloc.rs` checks all of this. The crate
+forbids `unsafe`, in its tests too, so no counting allocator can watch
+for a heap call. In its place the test scans the files these writers
+and readers run through, `value.rs` among them, for any word that makes
+a heap block. It leaves out by name the few items that make one on
+purpose: the owned `Value` tree and its reader, the room, and the deep
+compare (`equals`, an `Equals` guard's), which keeps a list of one
+object's keys past 16.
+It checks that a writer given a buffer with room keeps the buffer's
+block and capacity, and that a warm room keeps its block across reads
+of objects 17, 40 and 300 keys wide and of objects within objects.
 
 A batch is checked once by each receiver (`batch-checksum.1`): `read`
 runs the CRC and reads every record strictly. The walk over a read

@@ -57,7 +57,7 @@ use alloc::vec::Vec;
 use crate::crc::crc32;
 use crate::num::{ix, len32, len64, put_u32, Reader};
 use crate::record::Record;
-use crate::value::Check;
+use crate::value::{Check, Keys};
 use crate::Refused;
 
 /// Bytes of a batch's head: fields 1 to 8 (4 + 18 + 8 + 8 + 8 + 1 + 4).
@@ -235,14 +235,15 @@ fn head(fields: &[u8]) -> Result<(Head, u32, Reader<'_>), Refused> {
     Ok((Head { resource, group, term, base, time }, count, r))
 }
 
-/// One batch: one Raft entry's bytes, read strictly.
+/// One batch: one Raft entry's bytes, read strictly. `keys` is the room the
+/// records' values keep a wide object's keys in ([`Keys`]).
 ///
 /// # Errors
 /// [`Refused::BadLength`], [`Refused::BadCrc`], [`Refused::BadEntryKind`]
 /// and [`Refused::Trailing`] as the module says, and as [`Reader::record`]
 /// for a record that does not read, [`Refused::PastEnd`] among them when the
 /// records end before the count does.
-pub fn read(entry: &[u8]) -> Result<Batch<'_>, Refused> {
+pub fn read<'a>(entry: &'a [u8], keys: &mut Keys) -> Result<Batch<'a>, Refused> {
     let (fields, crc) = fields(entry)?;
     if crc32(fields) != crc {
         return Err(Refused::BadCrc);
@@ -252,7 +253,7 @@ pub fn read(entry: &[u8]) -> Result<Batch<'_>, Refused> {
     // Each record takes two bytes at least, so a count past the bytes left
     // ends in a refusal, never in a long loop.
     for _ in 0..count {
-        r.record()?;
+        r.record(keys)?;
     }
     if !r.is_done() {
         return Err(Refused::Trailing);

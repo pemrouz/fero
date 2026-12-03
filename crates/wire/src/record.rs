@@ -50,7 +50,7 @@ use alloc::vec::Vec;
 use crate::change::{Change, Steps, Type};
 use crate::num::{len64, put_u64, put_varint, varint_len, Reader};
 use crate::slot::SLOTS;
-use crate::value::Check;
+use crate::value::{Check, Keys};
 use crate::Refused;
 
 /// Record kind 0: a data change.
@@ -319,16 +319,17 @@ impl<'a> Reader<'a> {
     /// [`Refused::BadOutcome`] as above; [`Refused::PastEnd`] for a field
     /// that runs past the record's length or bytes that end before it; and
     /// as [`Reader::change`] for the change. A refused read leaves the
-    /// reader where it was.
+    /// reader where it was. `keys` is the room the change's value keeps a
+    /// wide object's keys in ([`Keys`]).
     #[inline]
-    pub fn record(&mut self) -> Result<Record<'a>, Refused> {
-        self.record_as(Check::Strict)
+    pub fn record(&mut self, keys: &mut Keys) -> Result<Record<'a>, Refused> {
+        self.record_as(Check::Strict(keys))
     }
 
     /// One record, its change's value read as `check` says: strictly, or by
     /// its structure for bytes read strictly before (a batch's walk). Every
     /// other field is read as [`Reader::record`] reads it.
-    pub(crate) fn record_as(&mut self, check: Check) -> Result<Record<'a>, Refused> {
+    pub(crate) fn record_as(&mut self, check: Check<'_>) -> Result<Record<'a>, Refused> {
         let mut outer = *self;
         let len = outer.varint()?;
         let mut r = Reader::new(outer.take(len)?);

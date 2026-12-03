@@ -32,7 +32,11 @@
 //! - an int past `i32` ([`Refused::IntTooBig`]): JavaScript's encoder writes
 //!   such a number as a float;
 //! - an object that names one key twice ([`Refused::DuplicateKey`]): a
-//!   JavaScript object keeps one of them, so the bytes would have two forms;
+//!   JavaScript object keeps one of them, so the bytes would have two forms.
+//!   The first 16 keys of an object are compared pair by pair; past 16, where
+//!   each key sits is kept in a room the caller gives, [`Keys`], and sorted
+//!   once the object ends. A room kept between reads keeps its block, so a
+//!   strict read once warm makes no heap call, however wide the object;
 //! - more than [`DEPTH_MAX`] objects and arrays one inside another
 //!   ([`Refused::TooDeep`]; SHAPES 1: "a value nests at most 60 deep");
 //! - as every read does, a `varint` longer than its shortest form, a text
@@ -55,7 +59,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::num::{ix, len64, put_int, put_varint, Reader};
+use crate::num::{ix, ix64, len64, put_int, put_varint, Reader};
 use crate::text::{put_bytes, put_text};
 use crate::Refused;
 
@@ -85,8 +89,9 @@ pub const BYTES: u8 = 10;
 pub const DEPTH_MAX: u32 = 60;
 
 /// How many keys of one object the strict read compares pair by pair, and
-/// [`equals`] looks up one by one, allocating nothing. Past this each
-/// sorts the keys, which allocates.
+/// [`equals`] looks up one by one. Past this the strict read sorts the
+/// keys in the room its caller gives ([`Keys`]), and [`equals`] sorts the
+/// other object's fields in a list of its own, which allocates.
 const FEW_KEYS: u32 = 16;
 
 /// A value as a tree, to write and to read back whole.
@@ -161,52 +166,91 @@ pub fn by_value(v: &[u8]) -> bool {
     matches!(v.first(), Some(&(NULL | UNDEFINED | FALSE | TRUE | INT | TEXT)))
 }
 
-/// How a walk reads: strictly, for bytes from outside; or by structure,
-/// for bytes already read strictly.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Check {
-    Strict,
+/// Room for the strict read's check that an object names no key twice.
+///
+/// The read compares an object's first 16 keys pair by pair, on the stack.
+/// Past 16 it keeps here where each of the object's keys sits in its bytes,
+/// and sorts them once the object ends, so the check costs `n log n` in the
+/// keys, never `n * n`. An object inside another keeps its keys after the
+/// outer one's and gives the room back when it ends.
+///
+/// The room is the caller's, and lasts between reads: once it has held as
+/// many keys as a read needs, the read makes no heap call (the kernel's
+/// design, 5.5, CP1). A new room makes none until an object past 16 keys
+/// needs it.
+#[derive(Debug, Default)]
+pub struct Keys {
+    /// For each key kept: its first 16 bytes as a number, then where it
+    /// starts and ends in its object's fields.
+    kept: Vec<(u128, u64, u64)>,
+}
+
+impl Keys {
+    /// An empty room. Making it makes no heap call.
+    #[inline]
+    #[must_use]
+    pub const fn new() -> Self {
+        Keys { kept: Vec::new() }
+    }
+
+    /// How many keys the room holds without a heap call. A read never makes
+    /// it smaller.
+    #[inline]
+    #[must_use]
+    pub fn capacity(&self) -> u64 {
+        u64::try_from(self.kept.capacity()).unwrap_or(u64::MAX)
+    }
+
+    /// Where the next object's keys will start.
+    fn mark(&self) -> u64 {
+        len64(&self.kept)
+    }
+
+    /// Keeps `key`, which sits at `at` in its object's fields.
+    fn keep(&mut self, key: &[u8], at: u64) {
+        self.kept.push((first16(key), at, at.saturating_add(len64(key))));
+    }
+
+    /// Whether the keys kept since `mark` name one twice, read in the
+    /// object's `fields`; then gives their room back. The sort compares
+    /// two keys' first 16 bytes as numbers, and reads their bytes only
+    /// when those are the same.
+    fn twice_since(&mut self, mark: u64, fields: &[u8]) -> bool {
+        let key = |&(_, at, end): &(u128, u64, u64)| fields.get(ix64(at)..ix64(end)).unwrap_or_default();
+        let kept = self.kept.get_mut(ix64(mark)..).unwrap_or_default();
+        kept.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| key(a).cmp(key(b))));
+        let twice = kept.windows(2).any(|w| matches!(w, [a, b] if a.0 == b.0 && key(a) == key(b)));
+        self.kept.truncate(ix64(mark));
+        twice
+    }
+}
+
+/// A key's first 16 bytes as one number, with zeros past its end. Two keys
+/// in the order of these numbers are in the order of their bytes, and only
+/// keys whose numbers are equal need their bytes read.
+#[inline]
+fn first16(key: &[u8]) -> u128 {
+    let mut head = [0u8; 16];
+    let n = key.len().min(head.len());
+    if let (Some(to), Some(from)) = (head.get_mut(..n), key.get(..n)) {
+        to.copy_from_slice(from);
+    }
+    u128::from_be_bytes(head)
+}
+
+/// How a walk reads: strictly, for bytes from outside, with a room for the
+/// keys it has seen; or by structure, for bytes already read strictly.
+pub(crate) enum Check<'k> {
+    Strict(&'k mut Keys),
     Structure,
 }
 
-/// The keys of one object seen so far, for the strict read: the first few
-/// compared pair by pair, the rest sorted once the object ends.
-struct Keys<'a> {
-    few: [&'a [u8]; ix(FEW_KEYS)],
-    seen: u32,
-    many: Vec<&'a [u8]>,
-}
-
-impl<'a> Keys<'a> {
-    fn new() -> Self {
-        Keys { few: [&[]; ix(FEW_KEYS)], seen: 0, many: Vec::new() }
-    }
-
-    fn add(&mut self, key: &'a [u8]) -> Result<(), Refused> {
-        if self.seen < FEW_KEYS {
-            let (before, from) = self.few.split_at_mut(ix(self.seen));
-            if before.contains(&key) {
-                return Err(Refused::DuplicateKey);
-            }
-            if let Some(slot) = from.first_mut() {
-                *slot = key;
-            }
-            self.seen += 1;
-        } else {
-            if self.many.is_empty() {
-                self.many.extend_from_slice(&self.few);
-            }
-            self.many.push(key);
-        }
-        Ok(())
-    }
-
-    fn done(mut self) -> Result<(), Refused> {
-        self.many.sort_unstable();
-        if self.many.windows(2).any(|w| matches!(w, [a, b] if a == b)) {
-            Err(Refused::DuplicateKey)
-        } else {
-            Ok(())
+impl Check<'_> {
+    /// The same check, for a value inside this one.
+    fn inner(&mut self) -> Check<'_> {
+        match self {
+            Check::Strict(keys) => Check::Strict(keys),
+            Check::Structure => Check::Structure,
         }
     }
 }
@@ -214,7 +258,7 @@ impl<'a> Keys<'a> {
 /// Reads one value from the front of `r`, which sits inside `around`
 /// objects and arrays, and gives how deep the value itself nests. A refusal
 /// may leave `r` moved: callers walk a copy.
-fn walk(r: &mut Reader<'_>, around: u32, check: Check) -> Result<u32, Refused> {
+fn walk(r: &mut Reader<'_>, around: u32, mut check: Check<'_>) -> Result<u32, Refused> {
     match r.u8()? {
         NULL | UNDEFINED | FALSE | TRUE => Ok(0),
         INT => {
@@ -227,7 +271,7 @@ fn walk(r: &mut Reader<'_>, around: u32, check: Check) -> Result<u32, Refused> {
         FLOAT => Err(Refused::FloatNotYet),
         TEXT => {
             match check {
-                Check::Strict => r.text().map(|_| ())?,
+                Check::Strict(_) => r.text().map(|_| ())?,
                 Check::Structure => r.bytes().map(|_| ())?,
             }
             Ok(0)
@@ -238,22 +282,15 @@ fn walk(r: &mut Reader<'_>, around: u32, check: Check) -> Result<u32, Refused> {
                 return Err(Refused::TooDeep);
             }
             let count = r.varint()?;
-            let mut keys = (tag == OBJECT && check == Check::Strict).then(Keys::new);
+            if let (OBJECT, Check::Strict(keys)) = (tag, &mut check) {
+                return fields(r, around, count, keys).map(|deep| deep + 1);
+            }
             let mut deepest = 0;
             for _ in 0..count {
                 if tag == OBJECT {
-                    let key = match check {
-                        Check::Strict => r.text()?.as_bytes(),
-                        Check::Structure => r.bytes()?,
-                    };
-                    if let Some(keys) = keys.as_mut() {
-                        keys.add(key)?;
-                    }
+                    r.bytes()?;
                 }
-                deepest = deepest.max(walk(r, around + 1, check)?);
-            }
-            if let Some(keys) = keys {
-                keys.done()?;
+                deepest = deepest.max(walk(r, around + 1, check.inner())?);
             }
             Ok(deepest + 1)
         }
@@ -261,8 +298,50 @@ fn walk(r: &mut Reader<'_>, around: u32, check: Check) -> Result<u32, Refused> {
     }
 }
 
+/// Reads an object's `count` fields strictly, from the front of `r`, after
+/// its count: each key a text, no key twice, each value strictly. Gives how
+/// deep the deepest value nests.
+fn fields(r: &mut Reader<'_>, around: u32, count: u64, keys: &mut Keys) -> Result<u32, Refused> {
+    // The object's fields, and every byte after: a key kept in the room is
+    // kept by where it sits in these.
+    let all = r.rest();
+    let place = |r: &Reader<'_>, key: &[u8]| len64(all) - r.left() - len64(key);
+    let mut few: [(&[u8], u64); ix(FEW_KEYS)] = [(&[], 0); ix(FEW_KEYS)];
+    let mut seen = 0u64;
+    let mark = keys.mark();
+    let mut deepest = 0;
+    for _ in 0..count {
+        let key = r.text()?.as_bytes();
+        let at = place(r, key);
+        if seen < u64::from(FEW_KEYS) {
+            let (before, from) = few.split_at_mut(ix64(seen));
+            if before.iter().any(|&(k, _)| k == key) {
+                return Err(Refused::DuplicateKey);
+            }
+            if let Some(slot) = from.first_mut() {
+                *slot = (key, at);
+            }
+        } else {
+            if seen == u64::from(FEW_KEYS) {
+                for (k, at) in few {
+                    keys.keep(k, at);
+                }
+            }
+            keys.keep(key, at);
+        }
+        seen += 1;
+        deepest = deepest.max(walk(r, around + 1, Check::Strict(keys))?);
+    }
+    if seen > u64::from(FEW_KEYS) && keys.twice_since(mark, all) {
+        return Err(Refused::DuplicateKey);
+    }
+    Ok(deepest)
+}
+
 impl<'a> Reader<'a> {
-    /// One value, read strictly: its bytes.
+    /// One value, read strictly: its bytes. `keys` is the room for an
+    /// object's keys past its first 16 ([`Keys`]); a room kept between
+    /// reads keeps its block.
     ///
     /// # Errors
     /// [`Refused::BadTag`], [`Refused::FloatNotYet`], [`Refused::IntTooBig`],
@@ -270,8 +349,8 @@ impl<'a> Reader<'a> {
     /// 4 makes illegal, and as [`Reader::varint`] and [`Reader::text`] for
     /// its parts. A refused read leaves the reader where it was.
     #[inline]
-    pub fn value(&mut self) -> Result<&'a [u8], Refused> {
-        self.walked(Check::Strict).map(|(v, _)| v)
+    pub fn value(&mut self, keys: &mut Keys) -> Result<&'a [u8], Refused> {
+        self.walked(Check::Strict(keys)).map(|(v, _)| v)
     }
 
     /// Steps over one value by its structure, for bytes already read
@@ -289,24 +368,29 @@ impl<'a> Reader<'a> {
     /// One value, read as `check` says: [`Reader::value`] or
     /// [`Reader::skip_value`].
     #[inline]
-    pub(crate) fn value_as(&mut self, check: Check) -> Result<&'a [u8], Refused> {
+    pub(crate) fn value_as(&mut self, check: Check<'_>) -> Result<&'a [u8], Refused> {
         self.walked(check).map(|(v, _)| v)
     }
 
-    /// One value, read strictly, as a tree.
+    /// One value, read strictly, as a tree. It makes the tree, so it
+    /// allocates, and it brings its own room for the keys.
     ///
     /// # Errors
     /// As [`Reader::value`].
     pub fn value_tree(&mut self) -> Result<Value, Refused> {
         let mut r = *self;
-        let bytes = r.value()?;
+        let bytes = r.value(&mut Keys::new())?;
         let tree = tree(&mut Reader::new(bytes))?;
         *self = r;
         Ok(tree)
     }
 
-    /// One value's bytes and how deep it nests.
-    fn walked(&mut self, check: Check) -> Result<(&'a [u8], u32), Refused> {
+    /// One value's bytes and how deep it nests. A strict read starts with
+    /// its room empty: a refused read may leave keys kept in it.
+    fn walked(&mut self, mut check: Check<'_>) -> Result<(&'a [u8], u32), Refused> {
+        if let Check::Strict(keys) = &mut check {
+            keys.kept.clear();
+        }
         let mut r = *self;
         let deep = walk(&mut r, 0, check)?;
         let v = r.since(*self);

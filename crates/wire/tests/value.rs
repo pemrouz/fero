@@ -4,7 +4,7 @@
 
 use wire::num::put_varint;
 use wire::value::{by_value, depth, equals, find_tag, part, put_value, Part, Value, ARRAY, BYTES, DEPTH_MAX, FLOAT};
-use wire::{Reader, Refused};
+use wire::{Keys, Reader, Refused};
 
 fn enc(v: &Value) -> Vec<u8> {
     let mut out = Vec::new();
@@ -56,7 +56,7 @@ fn every_tag_round_trips_and_a_read_takes_its_bytes() {
         let mut bytes = enc(&v);
         bytes.push(0xee); // a byte past the value, left unread
         let mut r = Reader::new(&bytes);
-        assert_eq!(r.value(), Ok(&bytes[..bytes.len() - 1]), "{v:?}");
+        assert_eq!(r.value(&mut Keys::new()), Ok(&bytes[..bytes.len() - 1]), "{v:?}");
         assert_eq!(r.rest(), [0xee]);
         let mut r = Reader::new(&bytes);
         assert_eq!(r.value_tree(), Ok(v.clone()));
@@ -93,7 +93,7 @@ fn each_illegal_value_is_refused_by_name_and_moves_nothing() {
     ];
     for (bytes, strict, structure) in cases {
         let mut r = Reader::new(bytes);
-        assert_eq!(r.value(), Err(*strict), "{bytes:02x?}");
+        assert_eq!(r.value(&mut Keys::new()), Err(*strict), "{bytes:02x?}");
         assert_eq!(r.rest(), *bytes, "a refused read moved the reader");
         assert_eq!(Reader::new(bytes).value_tree(), Err(*strict));
         let mut r = Reader::new(bytes);
@@ -120,16 +120,42 @@ fn a_key_twice_is_refused_wherever_it_sits() {
     let fields = |names: &[&str]| Value::Object(names.iter().map(|k| (k.to_string(), Value::Null)).collect());
     let all: Vec<&str> = keys.iter().map(String::as_str).collect();
     // 40 keys, all different: past the few compared in pairs, sorted.
-    assert!(Reader::new(&enc(&fields(&all))).value().is_ok());
+    assert!(Reader::new(&enc(&fields(&all))).value(&mut Keys::new()).is_ok());
     // The same key twice among the first few, across the edge, and past it.
     for (a, b) in [(0, 1), (3, 15), (15, 16), (2, 30), (20, 39)] {
         let mut names = all.clone();
         names[b] = names[a];
-        assert_eq!(Reader::new(&enc(&fields(&names))).value(), Err(Refused::DuplicateKey), "keys {a} and {b}");
+        assert_eq!(
+            Reader::new(&enc(&fields(&names))).value(&mut Keys::new()),
+            Err(Refused::DuplicateKey),
+            "keys {a} and {b}"
+        );
     }
     // Two objects may hold the same key, one inside the other.
     let inner = obj(&[("a", obj(&[("a", Value::Null)]))]);
-    assert!(Reader::new(&enc(&inner)).value().is_ok());
+    assert!(Reader::new(&enc(&inner)).value(&mut Keys::new()).is_ok());
+}
+
+#[test]
+fn past_sixteen_keys_a_key_is_told_by_all_its_bytes() {
+    // Past 16 keys the read sorts them by their first 16 bytes, then by all
+    // of them: keys that share those bytes, or that differ only by a zero
+    // byte at the end, are still told apart, and a long key twice is found.
+    let long = "a key that runs well past sixteen bytes";
+    let mut names: Vec<String> = (0..20).map(|i| format!("{long} {i}")).collect();
+    names.push("short".into());
+    names.push("short\0".into());
+    names.push("short\0\0".into());
+    names.push(String::new());
+    names.push("\0".into());
+    let fields = |names: &[String]| Value::Object(names.iter().map(|k| (k.clone(), Value::Null)).collect());
+    let mut keys = Keys::new();
+    assert!(Reader::new(&enc(&fields(&names))).value(&mut keys).is_ok());
+    for (a, b) in [(0, 19), (5, 6), (20, 21), (23, 24)] {
+        let mut twice = names.clone();
+        twice[b] = twice[a].clone();
+        assert_eq!(Reader::new(&enc(&fields(&twice))).value(&mut keys), Err(Refused::DuplicateKey), "keys {a} and {b}");
+    }
 }
 
 #[test]
@@ -148,7 +174,7 @@ fn depth_counts_objects_and_arrays_one_inside_another() {
     }
     let too_deep = enc(&nested(DEPTH_MAX + 1));
     assert_eq!(depth(&too_deep), Err(Refused::TooDeep));
-    assert_eq!(Reader::new(&too_deep).value(), Err(Refused::TooDeep));
+    assert_eq!(Reader::new(&too_deep).value(&mut Keys::new()), Err(Refused::TooDeep));
     // 60 objects deep, the last one empty, is as deep as may be.
     let objects = (0..DEPTH_MAX - 1).fold(obj(&[]), |inner, _| obj(&[("o", inner)]));
     assert_eq!(depth(&enc(&objects)), Ok(DEPTH_MAX));
@@ -167,7 +193,7 @@ fn an_int_holds_i32_and_no_more() {
     for z in [1u64 << 32, (1 << 32) + 1, u64::MAX] {
         let mut bytes = vec![0x05];
         put_varint(&mut bytes, z);
-        assert_eq!(Reader::new(&bytes).value(), Err(Refused::IntTooBig), "{z}");
+        assert_eq!(Reader::new(&bytes).value(&mut Keys::new()), Err(Refused::IntTooBig), "{z}");
         assert!(matches!(part(&bytes), Err(Refused::IntTooBig)));
     }
 }
@@ -470,7 +496,7 @@ fn equals_costs_about_what_a_strict_read_does_on_a_wide_row() {
         assert!(equals(&a, &b));
         compare = compare.min(at.elapsed());
         let at = Instant::now();
-        assert!(Reader::new(&b).value().is_ok());
+        assert!(Reader::new(&b).value(&mut Keys::new()).is_ok());
         read = read.min(at.elapsed());
     }
     // Measured: 4 to 12 times sorted, in a release and a debug build; about

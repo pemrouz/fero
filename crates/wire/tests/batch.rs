@@ -11,7 +11,7 @@ use wire::change::{put_change, put_steps, Step, Type};
 use wire::crc::crc32;
 use wire::num::{len32, put_u32};
 use wire::record::{put_change_record, put_outcome_record, Body, Numbers, Outcome};
-use wire::{Reader, Refused};
+use wire::{Keys, Reader, Refused};
 
 const H: Head = Head {
     resource: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
@@ -26,7 +26,7 @@ const N: Numbers = Numbers { stream: 9, number: 3, floor: 2 };
 fn put_record(out: &mut Vec<u8>, seq: u64, row: &str) {
     let mut change = Vec::new();
     put_change(&mut change, &[Step::Text(row)], &[Step::Text("a")], None, Some(&[0x01]));
-    let c = Reader::new(&change).change(Type::Update, false).unwrap();
+    let c = Reader::new(&change).change(Type::Update, false, &mut Keys::new()).unwrap();
     put_change_record(out, seq, &N, &c);
 }
 
@@ -60,7 +60,7 @@ fn an_empty_batch_is_55_bytes_and_reads_back() {
     let bytes = sealed(0);
     assert_eq!(bytes.len(), 55);
     assert_eq!(&bytes[..4], &[55, 0, 0, 0]);
-    let b = batch::read(&bytes).unwrap();
+    let b = batch::read(&bytes, &mut Keys::new()).unwrap();
     assert_eq!((b.head(), b.count(), b.records_bytes(), b.bytes()), (H, 0, &[][..], &bytes[..]));
     assert_eq!(b.records().count(), 0);
 }
@@ -79,7 +79,7 @@ fn a_batch_round_trips_with_its_records_in_order() {
     batch::seal(&mut out, &H, 3).unwrap();
     assert_eq!(u32::from_le_bytes(out[..4].try_into().unwrap()), len32(&out).unwrap());
     assert_eq!(&out[out.len() - 4..], crc32(&out[..out.len() - 4]).to_le_bytes());
-    let b = batch::read(&out).unwrap();
+    let b = batch::read(&out, &mut Keys::new()).unwrap();
     assert_eq!((b.head(), b.count()), (H, 3));
     assert_eq!(b.records_bytes(), &out[51..out.len() - 4]);
     let seqs: Vec<u64> = b.records().map(|r| r.seq).collect();
@@ -141,7 +141,7 @@ fn each_refusal_is_named() {
     bad[52] = 0x03;
     cases.push((fixed(bad), Refused::MustUnderstand));
     for (bytes, why) in cases {
-        assert_eq!(batch::read(&bytes), Err(why), "{bytes:02x?}");
+        assert_eq!(batch::read(&bytes, &mut Keys::new()), Err(why), "{bytes:02x?}");
     }
 }
 
@@ -149,7 +149,7 @@ fn each_refusal_is_named() {
 fn open_checks_the_length_and_the_head_but_not_the_checksum() {
     for n in [0, 1, 3] {
         let bytes = sealed(n);
-        let (read, opened) = (batch::read(&bytes).unwrap(), batch::open(&bytes).unwrap());
+        let (read, opened) = (batch::read(&bytes, &mut Keys::new()).unwrap(), batch::open(&bytes).unwrap());
         assert_eq!(read, opened);
         assert!(read.records().eq(opened.records()));
         assert_eq!(opened.records().count(), usize::try_from(n).unwrap());
@@ -158,7 +158,7 @@ fn open_checks_the_length_and_the_head_but_not_the_checksum() {
     // trusts that a read checked it before.
     let mut bad = sealed(1);
     *bad.last_mut().unwrap() ^= 1;
-    assert_eq!(batch::read(&bad), Err(Refused::BadCrc));
+    assert_eq!(batch::read(&bad, &mut Keys::new()), Err(Refused::BadCrc));
     assert_eq!(batch::open(&bad).unwrap().records().count(), 1);
     // The length and the entry kind are still checked.
     let one = sealed(1);
@@ -177,7 +177,7 @@ fn the_walk_reads_by_structure_and_stops_at_the_count() {
     // read checked the records, steps over its value by its structure.
     let mut change = Vec::new();
     put_change(&mut change, &[Step::Text("u1")], &[], None, Some(&[0x08, 0x02, 0x01, 0x61, 0x01, 0x01, 0x62, 0x01]));
-    let c = Reader::new(&change).change(Type::Update, false).unwrap();
+    let c = Reader::new(&change).change(Type::Update, false, &mut Keys::new()).unwrap();
     let mut bytes = Vec::new();
     batch::begin(&mut bytes);
     put_change_record(&mut bytes, 1, &N, &c);
@@ -185,7 +185,7 @@ fn the_walk_reads_by_structure_and_stops_at_the_count() {
     let b = bytes.iter().rposition(|&b| b == 0x62).unwrap();
     bytes[b] = 0x61;
     let bytes = fixed(bytes);
-    assert_eq!(batch::read(&bytes), Err(Refused::DuplicateKey));
+    assert_eq!(batch::read(&bytes, &mut Keys::new()), Err(Refused::DuplicateKey));
     let walked: Vec<_> = batch::open(&bytes).unwrap().records().collect();
     assert_eq!(walked.len(), 1);
     let Body::Change { change, .. } = walked[0].body else { panic!("not a change") };
@@ -195,7 +195,7 @@ fn the_walk_reads_by_structure_and_stops_at_the_count() {
     let mut two = sealed(2);
     two[47] = 1;
     let two = fixed(two);
-    assert_eq!(batch::read(&two), Err(Refused::Trailing));
+    assert_eq!(batch::read(&two, &mut Keys::new()), Err(Refused::Trailing));
     assert_eq!(batch::open(&two).unwrap().records().count(), 1);
     // A count past the records: the walk gives those there are, and ends.
     let mut short = sealed(1);
@@ -226,7 +226,7 @@ impl Rng {
 /// The bytes a read batch gives back, sealed again from its parts: its
 /// head, then each record's bytes as read.
 fn again(entry: &[u8]) -> Result<Vec<u8>, Refused> {
-    let b = batch::read(entry)?;
+    let b = batch::read(entry, &mut Keys::new())?;
     let mut out = Vec::new();
     batch::begin(&mut out);
     let mut count = 0;
@@ -263,7 +263,10 @@ fn random_batches_round_trip_and_mutated_bytes_are_read_strictly() {
             1 => bad.truncate(i),
             _ => bad.insert(i, [0x00, 0x01, 0x03, 0x04, 0x80, 0xff][rng.index(6)]),
         }
-        assert!(matches!(batch::read(&bad), Err(Refused::BadLength | Refused::BadCrc | Refused::PastEnd)));
+        assert!(matches!(
+            batch::read(&bad, &mut Keys::new()),
+            Err(Refused::BadLength | Refused::BadCrc | Refused::PastEnd)
+        ));
         let bad = fixed(bad);
         match again(&bad) {
             Ok(back) => {

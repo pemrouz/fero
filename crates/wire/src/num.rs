@@ -37,6 +37,15 @@ pub const fn ix(n: u32) -> usize {
     n as usize
 }
 
+/// A `u64` position as a slice index. Past what a `usize` holds, which only
+/// the 32-bit build can meet, it is the largest index, which no slice
+/// reaches: a slice taken there is empty or refused, never another's.
+#[inline]
+#[must_use]
+pub fn ix64(n: u64) -> usize {
+    usize::try_from(n).unwrap_or(usize::MAX)
+}
+
 /// A byte as an index into a table of 256.
 #[inline]
 #[must_use]
