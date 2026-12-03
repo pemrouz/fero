@@ -24,10 +24,16 @@
 //! The WASM build is 32-bit and the native build is 64-bit. A machine-sized
 //! number in a byte form would make the two disagree. The bytes are fero's
 //! wire and its log, so the two builds must agree to the byte. So the same
-//! code runs in both: none is picked by the target. An attribute is read
-//! whole, from `#[` to its closing bracket, across lines. `path`, `unix` and
-//! `windows` are banned only there and inside a `cfg!`, and not inside an
-//! attribute's string, so a field named `path` stays fine.
+//! code runs in both: none is picked by the target.
+//!
+//! The scan reads a file as the compiler does. A comment is left out, but a
+//! `//` inside a string starts no comment, and a string, a character or a
+//! block comment ends where the compiler ends it, over several lines if it
+//! must; a file with a string or a block comment that never closes cannot
+//! be read, and is reported. An attribute is read whole, from its `[` to the
+//! closing bracket, across lines and wherever it stands on its line, and so
+//! is a `cfg!`, with any bracket. `path`, `unix` and `windows` are banned
+//! only there, and not inside a string, so a field named `path` stays fine.
 //!
 //! A file's unit test module is not shipped and is not scanned: a `mod` under
 //! a `#[cfg(test)]` line of its own, from that line to the module's closing
@@ -39,16 +45,119 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The code of a line: the part before a `//` comment.
-fn code(line: &str) -> &str {
-    match line.find("//") {
-        Some(i) => &line[..i],
-        None => line,
+/// A letter, a digit or `_`: a part of a name.
+fn is_ident(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+/// A file as the compiler reads it, one pair a line: the line's code with
+/// every comment blanked, and its bare code, with what sits inside a string
+/// or a character blanked as well. Blanks keep each line's place. So a `//`
+/// inside a string starts no comment, a `/* */` comment is one, and a
+/// string, a raw string or a block comment may run over lines. A `'` opens a
+/// character only when one character, or an escape, and a `'` follow it;
+/// else it starts a lifetime. `Err` holds the line where a string or a block
+/// comment opens and never closes: the scan cannot read such a file, and
+/// reports it.
+fn lex(text: &str) -> Result<Vec<(String, String)>, usize> {
+    #[derive(Clone, Copy)]
+    enum In {
+        Code,
+        Comment,
+        Block(u32),
+        Str,
+        Raw(usize),
+        Char(usize),
+    }
+    let cs: Vec<char> = text.chars().collect();
+    let at = |i: usize| cs.get(i).copied().unwrap_or(' ');
+    let mut out = vec![(String::new(), String::new())];
+    let (mut state, mut line, mut opened, mut i) = (In::Code, 1, 1, 0);
+    while i < cs.len() {
+        let c = cs[i];
+        // How many chars this step takes, and whether they stay in the code
+        // and in the bare code.
+        let (len, code, bare) = match state {
+            In::Code if c == '/' && at(i + 1) == '/' => {
+                state = In::Comment;
+                (2, false, false)
+            }
+            In::Code if c == '/' && at(i + 1) == '*' => {
+                (state, opened) = (In::Block(1), line);
+                (2, false, false)
+            }
+            In::Code if c == '"' => {
+                // A raw string when an `r`, alone or after a `b` or a `c`,
+                // stands right before the quote's `#`s and is not the end of
+                // a longer name.
+                let hashes = cs[..i].iter().rev().take_while(|&&h| h == '#').count();
+                let r = i - hashes;
+                let raw = r > 0 && cs[r - 1] == 'r' && {
+                    let first = if r > 1 && matches!(cs[r - 2], 'b' | 'c') { r - 2 } else { r - 1 };
+                    first == 0 || !is_ident(cs[first - 1])
+                };
+                (state, opened) = (if raw { In::Raw(hashes) } else { In::Str }, line);
+                (1, true, true)
+            }
+            In::Code if c == '\'' => {
+                let close = if at(i + 1) == '\\' {
+                    (i + 3..cs.len()).take_while(|&k| cs[k] != '\n').find(|&k| cs[k] == '\'')
+                } else {
+                    (at(i + 1) != '\n' && at(i + 2) == '\'').then_some(i + 2)
+                };
+                if let Some(close) = close {
+                    state = In::Char(close);
+                }
+                (1, true, true)
+            }
+            In::Comment if c == '\n' => {
+                state = In::Code;
+                (1, true, true)
+            }
+            In::Block(depth) if c == '/' && at(i + 1) == '*' => {
+                state = In::Block(depth + 1);
+                (2, false, false)
+            }
+            In::Block(depth) if c == '*' && at(i + 1) == '/' => {
+                state = if depth == 1 { In::Code } else { In::Block(depth - 1) };
+                (2, false, false)
+            }
+            In::Comment | In::Block(_) => (1, false, false),
+            In::Str if c == '\\' => (2, true, false),
+            In::Str if c == '"' => {
+                state = In::Code;
+                (1, true, true)
+            }
+            In::Raw(hashes) if c == '"' && (1..=hashes).all(|k| at(i + k) == '#') => {
+                state = In::Code;
+                (1, true, true)
+            }
+            In::Char(close) if i == close => {
+                state = In::Code;
+                (1, true, true)
+            }
+            In::Str | In::Raw(_) | In::Char(_) => (1, true, false),
+            In::Code => (1, true, true),
+        };
+        for &c in &cs[i..cs.len().min(i + len)] {
+            if c == '\n' {
+                out.push((String::new(), String::new()));
+                line += 1;
+            } else {
+                let (code_line, bare_line) = out.last_mut().unwrap();
+                code_line.push(if code { c } else { ' ' });
+                bare_line.push(if bare { c } else { ' ' });
+            }
+        }
+        i += len;
+    }
+    match state {
+        In::Code | In::Comment => Ok(out),
+        _ => Err(opened),
     }
 }
 
 fn has_word(code: &str, word: &str) -> bool {
-    let is_ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
     let mut from = 0;
     while let Some(i) = code[from..].find(word) {
         let start = from + i;
@@ -63,17 +172,17 @@ fn has_word(code: &str, word: &str) -> bool {
     false
 }
 
-/// The lines of a file that ship, each with its number from 1: every line but
-/// those of a unit test module.
-fn shipped(text: &str) -> Vec<(usize, &str)> {
-    let lines: Vec<&str> = text.lines().collect();
+/// The lines of a file that ship, each as (number from 1, code, bare code):
+/// every line but those of a unit test module.
+fn shipped(lines: &[(String, String)]) -> Vec<(usize, &str, &str)> {
+    let bare: Vec<&str> = lines.iter().map(|(_, bare)| bare.as_str()).collect();
     let mut out = Vec::new();
     let mut i = 0;
     while i < lines.len() {
-        match test_module_end(&lines, i) {
+        match test_module_end(&bare, i) {
             Some(end) => i = end + 1,
             None => {
-                out.push((i + 1, lines[i]));
+                out.push((i + 1, lines[i].0.as_str(), bare[i]));
                 i += 1;
             }
         }
@@ -85,16 +194,16 @@ fn shipped(text: &str) -> Vec<(usize, &str)> {
 /// index of the module's last line. Other attributes, comments and blank
 /// lines may sit between the two. Anything the scan cannot place (a `mod`
 /// written on one line with code in it, a brace that never closes) gives
-/// `None`, so those lines are scanned.
+/// `None`, so those lines are scanned. `lines` are bare code.
 fn test_module_end(lines: &[&str], at: usize) -> Option<usize> {
-    if code(lines[at]).trim() != "#[cfg(test)]" {
+    if lines[at].trim() != "#[cfg(test)]" {
         return None;
     }
     let mut m = at + 1;
-    while m < lines.len() && (code(lines[m]).trim().is_empty() || code(lines[m]).trim().starts_with("#[")) {
+    while m < lines.len() && (lines[m].trim().is_empty() || lines[m].trim().starts_with("#[")) {
         m += 1;
     }
-    let line = code(lines.get(m)?).trim_end();
+    let line = lines.get(m)?.trim_end();
     let indent = &line[..line.len() - line.trim_start().len()];
     let mut item = line.trim_start();
     if let Some(rest) = item.strip_prefix("pub") {
@@ -104,12 +213,12 @@ fn test_module_end(lines: &[&str], at: usize) -> Option<usize> {
         }
     }
     let rest = item.strip_prefix("mod ")?.trim_start();
-    let name = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(rest.len());
+    let name = rest.find(|c: char| !is_ident(c)).unwrap_or(rest.len());
     match rest[name..].trim() {
         ";" | "{}" => Some(m),
         "{" => {
             let close = format!("{indent}}}");
-            (m + 1..lines.len()).find(|&k| code(lines[k]).trim_end() == close)
+            (m + 1..lines.len()).find(|&k| lines[k].trim_end() == close)
         }
         _ => None,
     }
@@ -152,116 +261,115 @@ const TARGET: [&str; 10] = [
 /// written short. Elsewhere they are fine names.
 const SETTINGS: [&str; 3] = ["path", "unix", "windows"];
 
-/// The attributes among a file's shipped lines, each as (line number, text):
-/// from `#[` or `#![` to the bracket that closes it, across lines, with
-/// what sits inside a string blanked, so a word in a string is not read as
-/// a setting. An attribute that never closes runs on to the file's end, so
-/// a mistake here reports too much, never too little.
-fn attributes(lines: &[(usize, &str)]) -> Vec<(usize, String)> {
+/// The bare code of a file's shipped lines as one text, so that what runs
+/// over lines is read whole, with the number each line has in the file.
+struct Joined {
+    text: String,
+    numbers: Vec<usize>,
+}
+
+impl Joined {
+    fn new(lines: &[(usize, &str, &str)]) -> Self {
+        let text = lines.iter().map(|&(_, _, bare)| bare).collect::<Vec<_>>().join("\n");
+        Joined { text, numbers: lines.iter().map(|&(n, _, _)| n).collect() }
+    }
+
+    /// The line number in the file of the text's byte `at`.
+    fn line(&self, at: usize) -> usize {
+        self.numbers[self.text[..at].matches('\n').count()]
+    }
+}
+
+/// Each name in `text`, with the byte where it starts: a run of letters,
+/// digits and `_` that does not start with a digit.
+fn names(text: &str) -> Vec<(usize, &str)> {
     let mut out = Vec::new();
-    for (k, &(n, line)) in lines.iter().enumerate() {
-        let first = code(line);
-        let start = first.trim_start();
-        if !(start.starts_with("#[") || start.starts_with("#![")) {
-            continue;
-        }
-        let mut text = String::new();
-        let mut depth = 0u32;
-        let mut from = first.len() - start.len();
-        'lines: for &(_, next) in &lines[k..] {
-            let (mut in_str, mut escaped) = (false, false);
-            for c in code(next)[from..].chars() {
-                if in_str {
-                    match c {
-                        _ if escaped => escaped = false,
-                        '\\' => escaped = true,
-                        '"' => in_str = false,
-                        _ => {}
-                    }
-                    text.push(if in_str { ' ' } else { c });
-                    continue;
+    let mut start = None;
+    for (i, c) in text.char_indices().chain([(text.len(), ' ')]) {
+        match (start, is_ident(c)) {
+            (None, true) => start = Some(i),
+            (Some(s), false) => {
+                if !text[s..].starts_with(|c: char| c.is_ascii_digit()) {
+                    out.push((s, &text[s..i]));
                 }
-                text.push(c);
-                match c {
-                    '"' => in_str = true,
-                    '[' => depth += 1,
-                    ']' => {
-                        depth = depth.saturating_sub(1);
-                        if depth == 0 {
-                            break 'lines;
-                        }
-                    }
-                    _ => {}
-                }
+                start = None;
             }
-            text.push('\n');
-            from = 0;
+            _ => {}
         }
-        out.push((n, text));
     }
     out
 }
 
-/// What each `cfg!` on a line reads: the text between its brackets.
-fn cfg_calls(code: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut from = 0;
-    while let Some(i) = code[from..].find("cfg!") {
-        let at = from + i;
-        from = at + 4;
-        if code[..at].chars().next_back().is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
-            continue;
-        }
-        let rest = code[from..].trim_start();
-        if !rest.starts_with('(') {
-            continue;
-        }
-        let mut depth = 0u32;
-        let mut end = rest.len();
-        for (j, c) in rest.char_indices() {
-            match c {
-                '(' => depth += 1,
-                ')' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        end = j + 1;
-                        break;
-                    }
+/// The text from the bracket at byte `open` to the bracket that closes it,
+/// any kind counted, or to the text's end when none does, so a mistake here
+/// reports too much, never too little.
+fn span(text: &str, open: usize) -> &str {
+    let mut depth = 0u32;
+    for (k, c) in text[open..].char_indices() {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return &text[open..open + k + 1];
                 }
-                _ => {}
             }
+            _ => {}
         }
-        out.push(&rest[..end]);
+    }
+    &text[open..]
+}
+
+/// Each attribute and each `cfg!` in the shipped code, as (line number,
+/// text). An attribute runs from its `[` to the bracket that closes it,
+/// wherever it stands on its line; a `cfg!` from the bracket after it, of
+/// any kind. Both are read across lines in the bare code, so a word in a
+/// string or a comment is not read as a setting.
+fn settings(joined: &Joined) -> Vec<(usize, &str)> {
+    let text = joined.text.as_str();
+    let mut out = Vec::new();
+    for (at, _) in text.match_indices('#') {
+        let rest = text[at + 1..].trim_start();
+        let rest = rest.strip_prefix('!').map_or(rest, str::trim_start);
+        if rest.starts_with('[') {
+            out.push((joined.line(at), span(text, text.len() - rest.len())));
+        }
+    }
+    for (at, name) in names(text) {
+        let rest = text[at + name.len()..].trim_start();
+        let Some(rest) = rest.strip_prefix('!').map(str::trim_start) else { continue };
+        if name == "cfg" && rest.starts_with(['(', '[', '{']) {
+            out.push((joined.line(at), span(text, text.len() - rest.len())));
+        }
     }
     out
 }
 
 /// The lines of one file that break a rule, as `file:line: word`, in line
-/// order.
+/// order. A file whose string or block comment never closes is reported as
+/// such: the scan cannot read it.
 fn broken_in(name: &str, text: &str) -> Vec<String> {
-    let lines = shipped(text);
+    let lines = match lex(text) {
+        Ok(lines) => lines,
+        Err(n) => return vec![format!("{name}:{n}: a string or a comment that never closes")],
+    };
+    let lines = shipped(&lines);
+    let mut banned = vec!["HashMap", "HashSet", "f32", "f64", "unsafe", "std"];
+    banned.extend(["env", "option_env", "include", "include_bytes", "include_str"]);
+    banned.extend(TARGET);
+    if name != "num.rs" {
+        banned.extend(["usize", "isize"]);
+    }
     let mut broken = Vec::new();
-    for &(n, line) in &lines {
-        let code = code(line);
-        let mut banned = vec!["HashMap", "HashSet", "f32", "f64", "unsafe", "std"];
-        banned.extend(["env", "option_env", "include", "include_bytes", "include_str"]);
-        banned.extend(TARGET);
-        if name != "num.rs" {
-            banned.extend(["usize", "isize"]);
-        }
-        for word in banned {
-            if has_word(code, word) {
-                broken.push((n, word));
-            }
-        }
-        for call in cfg_calls(code) {
-            broken.extend(SETTINGS.iter().filter(|w| has_word(call, w)).map(|w| (n, *w)));
-        }
+    for &(n, code, _) in &lines {
+        broken.extend(banned.iter().filter(|w| has_word(code, w)).map(|w| (n, *w)));
     }
-    for (n, attr) in attributes(&lines) {
-        broken.extend(SETTINGS.iter().filter(|w| has_word(&attr, w)).map(|w| (n, *w)));
+    let joined = Joined::new(&lines);
+    for (n, text) in settings(&joined) {
+        broken.extend(SETTINGS.iter().filter(|w| has_word(text, w)).map(|w| (n, *w)));
     }
-    broken.sort_by_key(|&(n, _)| n);
+    broken.sort_unstable();
+    broken.dedup();
     broken.into_iter().map(|(n, word)| format!("{name}:{n}: `{word}`")).collect()
 }
 
@@ -344,6 +452,16 @@ fn the_wire_scan_can_fail() {
         "#[cfg(unix)]",
         "#[cfg(any(windows, target_vendor = \"apple\"))]",
         "let wide = cfg!(windows);",
+        // A `//` or a quote inside a string or a character hides nothing,
+        // nor does a `//` inside a block comment; an attribute need not
+        // start its line, and a `cfg!` may take any bracket.
+        "#[cfg_attr(all(), doc = \"//\", path = \"../../kernel/src/fold.rs\")]",
+        "let s = \"//\"; use std::vec::Vec;",
+        "let s = r#\"\"//\"#; use std::vec::Vec;",
+        "let q = '\"'; #[path = \"../../kernel/src/fold.rs\"] mod fold; let r = '\"';",
+        "/* // */ use std::vec::Vec;",
+        "#[rustfmt::skip] #[path = \"../../kernel/src/fold.rs\"] mod fold;",
+        "let wide = cfg![windows];",
     ];
     for line in bad {
         assert!(!broken_in("value.rs", line).is_empty(), "not seen: {line}");
@@ -372,17 +490,45 @@ fn the_wire_scan_can_fail() {
     // both builds.
     let width = "#[cfg(target_pointer_width = \"32\")]\npub fn ix(i: u32) -> usize { i as usize }";
     assert_eq!(broken_in("num.rs", width), ["num.rs:1: `target_pointer_width`"]);
-    // An attribute is read whole, across lines, and is reported at its first
-    // line; one that never closes is read to the file's end. A word in a
-    // string, and a field named `path` or `windows`, are fine.
+    // An attribute, or a `cfg!`, is read whole, across lines, and is
+    // reported at its first line; one that never closes is read to the
+    // file's end. A word in a string, and a field named `path` or `windows`,
+    // are fine.
     let file = "#[cfg_attr(\n    feature = \"slow\",\n    path = \"slow.rs\"\n)]\nmod slow;";
     assert_eq!(broken_in("value.rs", file), ["value.rs:1: `path`"]);
-    assert!(!broken_in("value.rs", "#[doc = \"a ]\nfn f(path: u32) {}").is_empty());
+    let file = "let wide = cfg!(\n    windows\n);";
+    assert_eq!(broken_in("value.rs", file), ["value.rs:1: `windows`"]);
+    assert!(!broken_in("value.rs", "#[cfg_attr(feature = \"slow\",\nfn f(path: u32) {}").is_empty());
+    // What the scan reads of a line: its code with comments blanked, and its
+    // bare code with strings and characters blanked as well. A lifetime is
+    // not a character.
+    let read = |text: &str| lex(text).unwrap().swap_remove(0);
+    let (code, bare) = read("let q = ['\"', '\\''];  let s = r#\"a\"b\"#; // c");
+    assert_eq!(code, "let q = ['\"', '\\''];  let s = r#\"a\"b\"#;     ");
+    assert_eq!(bare, "let q = [' ', '  '];  let s = r#\"   \"#;     ");
+    let (_, bare) = read("fn f<'a>(x: &'a u8, s: &str) -> bool { s == \"a\\\"b\" }");
+    assert_eq!(bare, "fn f<'a>(x: &'a u8, s: &str) -> bool { s == \"    \" }");
+    // A string or a block comment runs over lines, and ends where the
+    // compiler ends it; one that never closes makes a file the scan cannot
+    // read, and is reported.
+    let file = "const S: &str = \"one\n// two\"; use std::vec::Vec;";
+    assert_eq!(broken_in("value.rs", file), ["value.rs:2: `std`"]);
+    let file = "/* one\n// two */ use std::vec::Vec;\nconst S: &str = \"/*\";\nuse core::f64;";
+    assert_eq!(broken_in("value.rs", file), ["value.rs:2: `std`", "value.rs:4: `f64`"]);
+    let file = "/* /* nested */ still a comment */ use std::vec::Vec;";
+    assert_eq!(broken_in("value.rs", file), ["value.rs:1: `std`"]);
+    let file = "const S: &str = \"a ]\nfn f(path: u32) {}";
+    assert_eq!(broken_in("value.rs", file), ["value.rs:1: a string or a comment that never closes"]);
+    let file = "pub fn f() {}\n/* one\nuse std::vec::Vec;";
+    assert_eq!(broken_in("value.rs", file), ["value.rs:2: a string or a comment that never closes"]);
     for line in [
         "pub fn path(&self) -> &[u8] { &self.path }",
         "let windows = self.unix_ms;",
         "#[must_use = \"the field path is lost\"]",
         "#[derive(Clone, Copy, Debug)]",
+        "let url = \"one://two\"; // the std of a comment",
+        "fn first<'a>(rows: &'a [u8]) -> &'a u8 { &rows[0] }",
+        "let q = ['\"', '\\'', '/'];",
     ] {
         assert!(broken_in("value.rs", line).is_empty(), "reported, but fine: {line}");
     }
