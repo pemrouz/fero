@@ -32,9 +32,10 @@
 //! attribute between the two. Every other line is scanned, even one under
 //! `#[cfg(test)]` (a test-only method, say), and so is every line after the
 //! test module, so a test-only item never hides the shipped lines below it.
-//! The scan reads the layout rustfmt gives: a module's closing brace sits at
-//! its `mod` line's indent. The kernel's and wire's walls read files the
-//! same way.
+//! The module ends at the brace that closes its own, counted in the code,
+//! whatever each line's indent, so a module rustfmt does not lay out
+//! (`#[rustfmt::skip]`) hides nothing below it. The kernel's and wire's
+//! walls read files the same way.
 //!
 //! The leader-path model's plain model shares no code with its path: the
 //! plain model's file may take from `lead.rs` only the shared input and
@@ -225,9 +226,7 @@ fn test_module_end(lines: &[&str], at: usize) -> Option<usize> {
     while m < lines.len() && (lines[m].trim().is_empty() || only_attribute(lines[m])) {
         m += 1;
     }
-    let line = lines.get(m)?.trim_end();
-    let indent = &line[..line.len() - line.trim_start().len()];
-    let mut item = line.trim_start();
+    let mut item = lines.get(m)?.trim();
     if let Some(rest) = item.strip_prefix("pub") {
         item = rest.trim_start();
         if let Some(rest) = item.strip_prefix('(') {
@@ -238,12 +237,34 @@ fn test_module_end(lines: &[&str], at: usize) -> Option<usize> {
     let name = rest.find(|c: char| !is_ident(c)).unwrap_or(rest.len());
     match rest[name..].trim() {
         ";" | "{}" => Some(m),
-        "{" => {
-            let close = format!("{indent}}}");
-            (m + 1..lines.len()).find(|&k| lines[k].trim_end() == close)
-        }
+        "{" => close_of(lines, m + 1),
         _ => None,
     }
+}
+
+/// The index of the line that holds the brace that closes one opened before
+/// line `from`, counted in bare code, so a brace in a string, a character
+/// or a comment does not count, and whatever the indent of each line. A
+/// module rustfmt does not lay out (`#[rustfmt::skip]`) ends where the
+/// compiler ends it. `None` when no brace closes it, or when code follows
+/// that brace on its line: what the scan cannot place, it scans.
+fn close_of(lines: &[&str], from: usize) -> Option<usize> {
+    let mut depth = 1u32;
+    for (k, line) in lines.iter().enumerate().skip(from) {
+        for (j, c) in line.char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return line[j + 1..].trim().is_empty().then_some(k);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    None
 }
 
 /// The text from the bracket at byte `open` to the bracket that closes it,
@@ -901,6 +922,17 @@ fn the_sim_scan_can_fail() {
     // Only the test module is left out, and the lines keep their numbers.
     let file = "impl Session {\n    #[cfg(test)]\n    pub fn again(&mut self) {}\n    pub fn at(&self) -> usize { 0 }\n}\n#[cfg(test)]\nmod tests {\n    use std::vec::Vec;\n}\nfn back(n: isize) {}";
     assert_eq!(broken_in("lead_client.rs", file), ["lead_client.rs:4: `usize`", "lead_client.rs:10: `isize`"]);
+    // A test module ends at the brace that closes its own, counted, not at
+    // the first brace at its `mod` line's indent: one that rustfmt does not
+    // lay out hides nothing below it.
+    let file = "#[cfg(test)]\n#[rustfmt::skip]\nmod early {\n    #[test] fn a() {} }\npub fn at(n: usize) {\n}";
+    assert_eq!(broken_in("lead_client.rs", file), ["lead_client.rs:5: `usize`"]);
+    let file = "#[cfg(test)]\n#[rustfmt::skip]\n#[allow(clippy::items_after_test_module)]\nmod early {\n    fn a() {}\n    }\npub fn at(n: usize) {\n}";
+    assert_eq!(broken_in("lead_client.rs", file), ["lead_client.rs:7: `usize`"]);
+    // Code after the closing brace, on its line, ships: the whole module is
+    // then scanned.
+    let file = "#[cfg(test)]\nmod early {\n    use std::vec::Vec;\n} pub fn at(n: usize) {}";
+    assert_eq!(broken_in("lead_client.rs", file), ["lead_client.rs:3: `std`", "lead_client.rs:4: `usize`"]);
     // What the scan cannot place is scanned: a brace that never closes.
     assert!(!broken_in("lead.rs", "#[cfg(test)]\nmod tests {\n    use std::vec::Vec;").is_empty());
     // `num.rs` is the one bridge for `usize`, and only for `usize`.

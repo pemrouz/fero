@@ -54,8 +54,9 @@
 //! brace, with only blank lines, comments and lines that each hold one whole
 //! attribute between the two. Every other line is scanned, even one under `#[cfg(test)]`, and so
 //! is every line after the test module, so a test-only item never hides the
-//! shipped lines below it. The scan reads the layout rustfmt gives: a
-//! module's closing brace sits at its `mod` line's indent.
+//! shipped lines below it. The module ends at the brace that closes its
+//! own, counted in the code, whatever each line's indent, so a module
+//! rustfmt does not lay out (`#[rustfmt::skip]`) hides nothing below it.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -224,9 +225,7 @@ fn test_module_end(lines: &[&str], at: usize) -> Option<usize> {
     while m < lines.len() && (lines[m].trim().is_empty() || only_attribute(lines[m])) {
         m += 1;
     }
-    let line = lines.get(m)?.trim_end();
-    let indent = &line[..line.len() - line.trim_start().len()];
-    let mut item = line.trim_start();
+    let mut item = lines.get(m)?.trim();
     if let Some(rest) = item.strip_prefix("pub") {
         item = rest.trim_start();
         if let Some(rest) = item.strip_prefix('(') {
@@ -237,12 +236,34 @@ fn test_module_end(lines: &[&str], at: usize) -> Option<usize> {
     let name = rest.find(|c: char| !is_ident(c)).unwrap_or(rest.len());
     match rest[name..].trim() {
         ";" | "{}" => Some(m),
-        "{" => {
-            let close = format!("{indent}}}");
-            (m + 1..lines.len()).find(|&k| lines[k].trim_end() == close)
-        }
+        "{" => close_of(lines, m + 1),
         _ => None,
     }
+}
+
+/// The index of the line that holds the brace that closes one opened before
+/// line `from`, counted in bare code, so a brace in a string, a character
+/// or a comment does not count, and whatever the indent of each line. A
+/// module rustfmt does not lay out (`#[rustfmt::skip]`) ends where the
+/// compiler ends it. `None` when no brace closes it, or when code follows
+/// that brace on its line: what the scan cannot place, it scans.
+fn close_of(lines: &[&str], from: usize) -> Option<usize> {
+    let mut depth = 1u32;
+    for (k, line) in lines.iter().enumerate().skip(from) {
+        for (j, c) in line.char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return line[j + 1..].trim().is_empty().then_some(k);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    None
 }
 
 /// Every `.rs` file under `dir`, in a fixed order, as (path from `src/`, path).
@@ -667,6 +688,17 @@ fn the_wire_scan_can_fail() {
     assert_eq!(broken_in("value.rs", file), ["value.rs:4: `std`"]);
     let file = "mod text {\n    #[cfg(test)]\n    mod tests {\n        use std::vec::Vec;\n    }\n    pub fn at(n: usize) {}\n}";
     assert_eq!(broken_in("value.rs", file), ["value.rs:6: `usize`"]);
+    // A test module ends at the brace that closes its own, counted, not at
+    // the first brace at its `mod` line's indent: one that rustfmt does not
+    // lay out hides nothing below it.
+    let file = "#[cfg(test)]\n#[rustfmt::skip]\nmod early {\n    #[test] fn a() {} }\npub fn at(n: usize) {\n}";
+    assert_eq!(broken_in("value.rs", file), ["value.rs:5: `usize`"]);
+    let file = "#[cfg(test)]\n#[rustfmt::skip]\n#[allow(clippy::items_after_test_module)]\nmod early {\n    fn a() {}\n    }\npub fn at(n: usize) {\n}";
+    assert_eq!(broken_in("value.rs", file), ["value.rs:7: `usize`"]);
+    // Code after the closing brace, on its line, ships: the whole module is
+    // then scanned.
+    let file = "#[cfg(test)]\nmod early {\n    use std::vec::Vec;\n} pub fn at(n: usize) {}";
+    assert_eq!(broken_in("value.rs", file), ["value.rs:3: `std`", "value.rs:4: `usize`"]);
     // What the scan cannot place is scanned: a brace that never closes.
     assert!(!broken_in("value.rs", "#[cfg(test)]\nmod tests {\n    use std::vec::Vec;").is_empty());
     assert!(broken_in("num.rs", "pub fn ix(i: u32) -> usize { usize::try_from(i).unwrap() }").is_empty());
