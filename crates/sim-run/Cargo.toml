@@ -13,8 +13,9 @@ path = "src/main.rs"
 
 [dependencies]
 sim = { path = "../sim" }
-# The rule switch read from the environment (RULE_OFF, RULE_HIT_FILE), for the
-# kernel's event tables and plants. A test build only: it uses std, and the
+# The rule switch with std: the file named by RULE_HIT_FILE is made when the rule
+# `--off` names is first reached. RULE_OFF switches nothing here, since every call
+# into the kernel sets the switch first. A test build only: it uses std, and the
 # kernel's own graph never has it (tools/kernel-switch.mjs).
 rule = { path = "../rule", features = ["switch-env"] }
 

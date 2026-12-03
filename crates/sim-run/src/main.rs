@@ -65,6 +65,8 @@
 //! rule off, so the rule is seen to bite before the world can run it (the
 //! design's gate 10). As the `rule` crate's `switch-env` gives, a file named
 //! by `RULE_HIT_FILE` is made when that rule's marker is first reached.
+//! `RULE_OFF` switches nothing in any mode: the kernel's path and the tables
+//! set the switch before each call into the kernel, so it is never read.
 
 use sim::exec::{Chaos, Exec, Outcome};
 use sim::kernel_events::{Table, TABLES};

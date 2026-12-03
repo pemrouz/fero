@@ -136,10 +136,11 @@ tables red` only if every table is green with every rule on and some table goes 
 off; else `FAIL kernel-events --off <id>: no table goes red, of N`. So a rule is seen to bite before
 the world can run it (the design's gate 10). A test never switches a rule off in its own threads,
 since the switch is one for the whole process: `tests/kernel.rs` runs the modes as processes of
-their own. The crate turns on the `rule` crate's `switch-env`, so a rule can also be switched off
-by `RULE_OFF`, and a file named by `RULE_HIT_FILE` is made the first time that rule's marker is
-reached; the kernel's path and the tables set the switch themselves before each call into the
-kernel.
+their own. The crate turns on the `rule` crate's `switch-env`, so with `--off <id>` a file named
+by `RULE_HIT_FILE` is made the first time that rule's marker is reached. `RULE_OFF`, which
+`switch-env` also reads, switches nothing in any mode: the kernel's path and the tables set the
+switch themselves before each call into the kernel, and a switch once set is never read from the
+environment. A rule is switched off only by `--off`.
 
 [models/leader-path/run.sh](../../models/leader-path/run.sh) runs all of it and ends `ok leader-path`.
 `HEAL=N` runs its sweeps and plants at that heal and writes the run to `results/heal-N/`, never to
