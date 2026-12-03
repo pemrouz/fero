@@ -21,7 +21,7 @@ The forms come in slice 1a, a few at a time, in the order of the kernel's
 | `src/version.rs` | 3.1, 3.2 | a version: as a position (two varints) and as a number below 2^63; the epoch and sequence split as one constant, `SEQ_BITS` (question 7, the owner's) |
 | `src/slot.rs` | 2 | a partition's slot: FNV-1a 64 over its payload, masked |
 | `src/value.rs` | 1, 4 | a value: tags 1 to 5 and 7 to 10, written, read strictly (one legal form: an int within `i32`, no key twice, at most 60 deep; past 16 keys, an object's keys are sorted in the caller's room, `Keys`), stepped over, walked one level at a time, compared deeply, and searched for a tag at any depth (`find_tag`, for the judge's refusal of tags 9 and 10 until B11); the float (tag 6) is refused by name until step B11 |
-| `src/edit.rs` | 4 | `set_at` and `remove_at`: a field set or removed inside a value's bytes, each giving `Changed` or `Same`, by `data` 5's laws (NOTES 50) and its three edges (the kernel's design, 3.6); a step that names what a value inherits is refused |
+| `src/edit.rs` | 4 | `set_at` and `remove_at`: a field set or removed inside a value's bytes, each giving `Changed` or `Same`, by `data` 5's laws (NOTES 50) and its three edges (the kernel's design, 3.6); a step that names what a value inherits is refused; a path is a slice of steps or a change's `Steps`, walked in place (`FieldPath`) |
 | `src/change.rs` | 5.1 | a change: its key as two lists of steps (each step a tag, 1 text or 2 number, then its payload), `at`, the value; a number step at or past 2^53 refused by name (`StepTooBig`), and a row key with no step (`EmptyKey`); the key's slot |
 | `src/record.rs` | 5.2 | a record: written straight into a batch's buffer, its length worked out first, and read strictly in place; a change, an outcome (a key, then 1 a refusal and its code, 2 a remove of nothing, 3 a call taken) or a bare mark; the mark fields read but never written (stage M); kinds 5 and 6 stepped over, and kinds 3, 4 and 7 and change type 3 refused as things a reader must understand (11.11); the bytes after the known fields kept as the record's tail |
 | `src/batch.rs` | 1, 5.3 | a batch: `begin` reserves the 51-byte head, records go in place, `seal` fills the length and the count and adds one CRC over the rest; the read takes one Raft entry's bytes and checks, in order, the length, the CRC, the head, then each record strictly; once read, its records are walked by their structure, never strictly again, and `open` takes bytes read before, with only the length and the head checked |
@@ -111,6 +111,13 @@ from `data` 5's code, naming the lines. Then it checks 40,000 seeded edits
 against a model of `data` 5's `leafAt`, `pathCopy` and `pathDelete`, with
 the array split and the refusals marked, and checks that a write's leaf
 reads back as the value written.
+
+An edit takes its path as a slice of steps, or as the `Steps` of a change
+read strictly (`edit::FieldPath`). It walks a change's path where it sits
+in the change's bytes, so an apply makes no copy of it and no heap call
+for it. 20,000 seeded edits check that a change's path gives the same
+answer and the same bytes as its steps in a slice, and `tests/alloc.rs`
+scans `edit.rs`.
 
 Every read is strict. It never panics and never reads past the end: it
 gives a `Refused` that names what was wrong (`PastEnd`, `LongVarint`,

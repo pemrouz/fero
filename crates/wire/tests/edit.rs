@@ -8,9 +8,10 @@
 //! `shallowCopy` (line 199), which it calls; `remove` (line 532) and
 //! `pathDelete` (line 238). Each test names the lines it reads.
 
-use wire::edit::{leaf_at, names_inherited, remove_at, set_at, Edit, Leaf, Step};
+use wire::change::{put_change, Type};
+use wire::edit::{leaf_at, names_inherited, remove_at, set_at, Edit, FieldPath, Leaf, Step};
 use wire::value::{put_value, Value, DEPTH_MAX};
-use wire::{Reader, Refused};
+use wire::{Keys, Reader, Refused};
 
 fn enc(v: &Value) -> Vec<u8> {
     let mut out = Vec::new();
@@ -174,7 +175,7 @@ fn a_new_key_goes_last_and_a_key_there_keeps_its_place() {
 #[test]
 fn a_number_step_is_the_text_of_its_digits() {
     let row = obj(&[("0", n(1)), ("12", n(2))]);
-    assert_eq!(leaf_at(&enc(&row), &[Step::Number(12)]), leaf_at(&enc(&row), &[s("12")]));
+    assert_eq!(leaf_at(&enc(&row), &[Step::Number(12)][..]), leaf_at(&enc(&row), &[s("12")][..]));
     assert_eq!(set(&row, &[Step::Number(0)], &n(1)), Ok(None));
     assert_eq!(set(&row, &[Step::Number(12)], &n(5)), Ok(Some(obj(&[("0", n(1)), ("12", n(5))]))));
     assert_eq!(remove(&row, &[Step::Number(0)]), Ok(Some(obj(&[("12", n(2))]))));
@@ -325,7 +326,7 @@ fn leaf_at_reads_what_javascript_reads() {
     assert_eq!(at(&[s("b"), s("length")]), Leaf::Number(1));
     assert_eq!(at(&[s("b"), s("1")]), Leaf::Undefined);
     // Not an index: a `Uint8Array` reads its prototype there.
-    assert_eq!(leaf_at(&row, &[s("b"), s("00")]), Err(Refused::Inherited));
+    assert_eq!(leaf_at(&row, &[s("b"), s("00")][..]), Err(Refused::Inherited));
     // `Object.is` on what it read.
     assert!(at(&[s("s"), s("1")]).is(&enc(&t("\u{e9}"))));
     assert!(!at(&[s("s"), s("2")]).is(&enc(&t("\u{fffd}"))));
@@ -365,15 +366,15 @@ fn bytes_that_do_not_parse_are_refused_by_name() {
         (&[0x09, 0x02, 0x01], Refused::PastEnd),
     ];
     for (row, why) in cases {
-        assert_eq!(set_at(row, &[s("x")], &[0x01], &mut out), Err(*why), "{row:02x?}");
-        assert_eq!(remove_at(row, &[s("x"), s("y")], &mut out), Err(*why), "{row:02x?}");
+        assert_eq!(set_at(row, &[s("x")][..], &[0x01], &mut out), Err(*why), "{row:02x?}");
+        assert_eq!(remove_at(row, &[s("x"), s("y")][..], &mut out), Err(*why), "{row:02x?}");
         assert_eq!(out, [BEFORE]);
     }
     // The new value is read too.
     let row = enc(&obj(&[]));
-    assert_eq!(set_at(&row, &[s("x")], &[0x01, 0x01], &mut out), Err(Refused::Trailing));
-    assert_eq!(set_at(&row, &[s("x")], &[0x06], &mut out), Err(Refused::FloatNotYet));
-    assert_eq!(set_at(&row, &[s("x")], &[], &mut out), Err(Refused::PastEnd));
+    assert_eq!(set_at(&row, &[s("x")][..], &[0x01, 0x01], &mut out), Err(Refused::Trailing));
+    assert_eq!(set_at(&row, &[s("x")][..], &[0x06], &mut out), Err(Refused::FloatNotYet));
+    assert_eq!(set_at(&row, &[s("x")][..], &[], &mut out), Err(Refused::PastEnd));
     assert_eq!(out, [BEFORE]);
 }
 
@@ -434,17 +435,17 @@ fn inherited_names_are_refused_by_name() {
     assert_eq!(remove(&obj(&[]), &[s("__proto__"), s("toString")]), refused);
     assert_eq!(remove(&obj(&[("toString", n(1))]), &[s("toString")]), refused);
     for name in OBJECT_PROTOTYPE {
-        assert!(names_inherited(&[s("a"), s(name)]), "{name}");
+        assert!(names_inherited(&[s("a"), s(name)][..]), "{name}");
         assert_eq!(set(&obj(&[]), &[s(name)], &n(1)), refused, "{name}");
         assert_eq!(remove(&obj(&[(name, n(1))]), &[s(name)]), refused, "{name}");
-        assert_eq!(leaf_at(&enc(&obj(&[])), &[s(name)]), Err(Refused::Inherited), "{name}");
+        assert_eq!(leaf_at(&enc(&obj(&[])), &[s(name)][..]), Err(Refused::Inherited), "{name}");
     }
     // A name that only looks like one is a field like any other.
     for name in ["tostring", "toString ", "prototype", "proto", "__proto", "length", "0"] {
-        assert!(!names_inherited(&[s(name)]), "{name}");
+        assert!(!names_inherited(&[s(name)][..]), "{name}");
         assert_eq!(set(&obj(&[]), &[s(name)], &n(1)), Ok(Some(obj(&[(name, n(1))]))), "{name}");
     }
-    assert!(!names_inherited(&[Step::Number(0)]));
+    assert!(!names_inherited(&[Step::Number(0)][..]));
     // A remove below bytes takes only an item, as `pathDelete`'s
     // `Object.hasOwn` at 245 does, so it needs no refusal: data 5 removes
     // nothing here either.
@@ -765,7 +766,7 @@ fn seeded_edits_agree_with_a_model_of_data_5() {
 
         // A write.
         let mut out = Vec::new();
-        let edit = set_at(&row_bytes, &path_steps, &new_bytes, &mut out);
+        let edit = set_at(&row_bytes, &path_steps[..], &new_bytes, &mut out);
         let named = path.iter().any(|p| OBJECT_PROTOTYPE.contains(&p.as_str()));
         if inherited(&row_js, &path, true) {
             assert_eq!(edit, Err(Refused::Inherited), "{row:?} {path:?} {new:?}");
@@ -780,7 +781,7 @@ fn seeded_edits_agree_with_a_model_of_data_5() {
                 Ok(Edit::Same) => {
                     assert!(model_same, "{row:?} {path:?} {new:?}");
                     assert!(out.is_empty());
-                    assert!(leaf_at(&row_bytes, &path_steps).unwrap().is(&new_bytes));
+                    assert!(leaf_at(&row_bytes, &path_steps[..]).unwrap().is(&new_bytes));
                     same += 1;
                 }
                 Ok(Edit::Changed) => {
@@ -790,7 +791,7 @@ fn seeded_edits_agree_with_a_model_of_data_5() {
                     assert!(r.is_done());
                     assert_eq!(got, to_value(&model), "{row:?} {path:?} {new:?}");
                     // Reading the leaf back gives the value set.
-                    assert_eq!(leaf_at(&out, &path_steps), Ok(Leaf::Value(&new_bytes[..])), "{row:?} {path:?}");
+                    assert_eq!(leaf_at(&out, &path_steps[..]), Ok(Leaf::Value(&new_bytes[..])), "{row:?} {path:?}");
                     changed += 1;
                     split += u32::from(splits > 0);
                     spread += u32::from(matches!(row_js, Js::Text(_) | Js::Bytes(_)) && !path.is_empty());
@@ -807,7 +808,7 @@ fn seeded_edits_agree_with_a_model_of_data_5() {
             continue;
         }
         let mut out = Vec::new();
-        let edit = remove_at(&row_bytes, &path_steps, &mut out);
+        let edit = remove_at(&row_bytes, &path_steps[..], &mut out);
         if inherited(&row_js, &path, false) {
             assert_eq!(edit, Err(Refused::Inherited), "{row:?} {path:?}");
             assert!(out.is_empty());
@@ -819,7 +820,7 @@ fn seeded_edits_agree_with_a_model_of_data_5() {
                 let mut r = Reader::new(&out);
                 assert_eq!(r.value_tree(), Ok(to_value(&model)), "{row:?} {path:?}");
                 assert!(r.is_done());
-                assert_eq!(leaf_at(&out, &path_steps), Ok(Leaf::Undefined));
+                assert_eq!(leaf_at(&out, &path_steps[..]), Ok(Leaf::Undefined));
                 changed += 1;
             }
             (Err(Refused::SparseHole), Err(())) => {
@@ -841,4 +842,42 @@ fn seeded_edits_agree_with_a_model_of_data_5() {
         "{changed} changed, {same} same, {holes} holes, {split} split, {spread} spread, \
          {by_name} refused by name, {below_bytes} refused below bytes"
     );
+}
+
+#[test]
+fn a_change_read_from_bytes_edits_as_its_steps_do() {
+    // The edits walk a change's path where it sits in the change's bytes,
+    // with no copy into a slice. Each gives what the same steps give as a
+    // slice: the same answer, and the same bytes out.
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let mut keys = Keys::new();
+    let mut walked = 0u32;
+    for _ in 0..20_000 {
+        let row = rng.value(3);
+        let path = rng.path(&js(&row));
+        let path_steps = steps(&path, &mut rng);
+        let (row_bytes, new_bytes) = (enc(&row), enc(&rng.value(2)));
+        let mut change = Vec::new();
+        put_change(&mut change, &[s("r")], &path_steps, None, Some(&new_bytes));
+        let c = Reader::new(&change).change(Type::Update, false, &mut keys).expect("a change of good steps reads");
+        let (list, slice) = (c.path(), &path_steps[..]);
+        assert_eq!(
+            (list.step_count(), list.split_step().map(|(step, _)| step)),
+            (slice.step_count(), slice.split_step().map(|(step, _)| step))
+        );
+        assert_eq!(names_inherited(list), names_inherited(slice), "{path:?}");
+        assert_eq!(leaf_at(&row_bytes, list), leaf_at(&row_bytes, slice), "{row:?} {path:?}");
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        assert_eq!(set_at(&row_bytes, list, &new_bytes, &mut a), set_at(&row_bytes, slice, &new_bytes, &mut b));
+        assert_eq!(a, b, "{row:?} {path:?}");
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        assert_eq!(remove_at(&row_bytes, list, &mut a), remove_at(&row_bytes, slice, &mut b));
+        assert_eq!(a, b, "{row:?} {path:?}");
+        // A list part walked is the rest of the path.
+        if let Some((_, rest)) = list.split_step() {
+            assert_eq!(leaf_at(&row_bytes, rest), leaf_at(&row_bytes, &path_steps[1..]), "{row:?} {path:?}");
+            walked += 1;
+        }
+    }
+    assert!(walked > 5_000, "{walked}");
 }

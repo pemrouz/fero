@@ -66,6 +66,11 @@
 //!   bytes takes only an item, as `data` 5's own-field check does, so it
 //!   needs no refusal.
 //!
+//! **A path is a slice or a list read from bytes** ([`FieldPath`]). The
+//! edits take a field path as a slice of steps, or as the [`Steps`] of a
+//! change read strictly, which they walk in place: an apply needs no copy
+//! of a change's path, so it makes no heap call for one.
+//!
 //! **What is not copied.** Below a number or a text, the names their own
 //! prototypes add (`toFixed`, `charAt`, ...) read a function in `data` 5
 //! and undefined here, so a write of undefined to one is [`Edit::Same`]
@@ -76,7 +81,8 @@
 
 use alloc::vec::Vec;
 
-use crate::num::{ix, len32, len64, put_int, put_varint, Reader};
+use crate::change::Steps;
+use crate::num::{ix, len64, put_int, put_varint, Reader};
 use crate::text::{put_bytes, put_text};
 use crate::value::{by_value, depth, part, Part, ARRAY, BYTES, DEPTH_MAX, INT, OBJECT, TEXT, UNDEFINED};
 use crate::Refused;
@@ -126,13 +132,56 @@ const INHERITED: [&[u8]; 12] = [
     b"toLocaleString",
 ];
 
+/// A field path the edits walk: a slice of steps, or the [`Steps`] of a
+/// change read strictly. Both are cheap to copy, and splitting one never
+/// copies its steps.
+pub trait FieldPath<'s>: Copy {
+    /// The first step and the steps after it, or `None` for a path of no
+    /// step.
+    fn split_step(self) -> Option<(Step<'s>, Self)>;
+
+    /// How many steps the path holds.
+    fn step_count(self) -> u64;
+}
+
+impl<'s> FieldPath<'s> for &[Step<'s>] {
+    #[inline]
+    fn split_step(self) -> Option<(Step<'s>, Self)> {
+        self.split_first().map(|(&step, rest)| (step, rest))
+    }
+
+    #[inline]
+    fn step_count(self) -> u64 {
+        len64(self)
+    }
+}
+
+impl<'s> FieldPath<'s> for Steps<'s> {
+    #[inline]
+    fn split_step(mut self) -> Option<(Step<'s>, Self)> {
+        self.next().map(|step| (step, self))
+    }
+
+    #[inline]
+    fn step_count(self) -> u64 {
+        self.left()
+    }
+}
+
 /// Whether a step of `path` names a property every JavaScript value but
 /// null and undefined inherits from `Object.prototype`, such as `toString`
 /// or `__proto__`. The edits refuse such a path ([`Refused::Inherited`]),
 /// whatever the row holds, so the judge can refuse it from the path alone.
 #[must_use]
-pub fn names_inherited(path: &[Step<'_>]) -> bool {
-    path.iter().any(|step| matches!(step, Step::Text(s) if INHERITED.contains(&s.as_bytes())))
+pub fn names_inherited<'s>(path: impl FieldPath<'s>) -> bool {
+    let mut path = path;
+    while let Some((step, rest)) = path.split_step() {
+        if matches!(step, Step::Text(s) if INHERITED.contains(&s.as_bytes())) {
+            return true;
+        }
+        path = rest;
+    }
+    false
 }
 
 impl Step<'_> {
@@ -250,12 +299,14 @@ impl Leaf<'_> {
 /// step below bytes that is not an index or `length`: JavaScript reads
 /// those from a prototype. As [`part`] and
 /// [`crate::value::Fields::find`], for the values a step reads.
-pub fn leaf_at<'a>(row: &'a [u8], path: &[Step<'_>]) -> Result<Leaf<'a>, Refused> {
+pub fn leaf_at<'a, 's>(row: &'a [u8], path: impl FieldPath<'s>) -> Result<Leaf<'a>, Refused> {
     if names_inherited(path) {
         return Err(Refused::Inherited);
     }
     let mut cur = Leaf::Value(row);
-    for step in path {
+    let mut path = path;
+    while let Some((step, rest)) = path.split_step() {
+        path = rest;
         let mut buf = [0; ix(DIGITS)];
         let name = step.name(&mut buf);
         cur = match cur {
@@ -312,14 +363,14 @@ fn step_into<'a>(v: &'a [u8], name: &[u8]) -> Result<Leaf<'a>, Refused> {
 /// [`Refused::Inherited`] as [`leaf_at`] gives it; [`Refused::TooDeep`]
 /// when the new row would nest past 60; and as [`depth`] for bytes of
 /// `row` or `new` that do not parse.
-pub fn set_at(row: &[u8], path: &[Step<'_>], new: &[u8], out: &mut Vec<u8>) -> Result<Edit, Refused> {
+pub fn set_at<'s>(row: &[u8], path: impl FieldPath<'s>, new: &[u8], out: &mut Vec<u8>) -> Result<Edit, Refused> {
     let deep = depth(new)?;
     if leaf_at(row, path)?.is(new) {
         return Ok(Edit::Same);
     }
     // Each step is an object around the new value, and the rest of a row
     // read strictly nests 60 deep at most.
-    let steps = len32(path).ok_or(Refused::TooDeep)?;
+    let steps = u32::try_from(path.step_count()).map_err(|_| Refused::TooDeep)?;
     if steps.saturating_add(deep) > DEPTH_MAX {
         return Err(Refused::TooDeep);
     }
@@ -333,8 +384,14 @@ pub fn set_at(row: &[u8], path: &[Step<'_>], new: &[u8], out: &mut Vec<u8>) -> R
 
 /// Appends `cur`, or nothing when `cur` is `None`, with `new` at `path`:
 /// `data` 5's `pathCopy`.
-fn copy_set(cur: Option<&[u8]>, path: &[Step<'_>], new: &[u8], root: bool, out: &mut Vec<u8>) -> Result<(), Refused> {
-    let Some((step, rest)) = path.split_first() else {
+fn copy_set<'s, P: FieldPath<'s>>(
+    cur: Option<&[u8]>,
+    path: P,
+    new: &[u8],
+    root: bool,
+    out: &mut Vec<u8>,
+) -> Result<(), Refused> {
+    let Some((step, rest)) = path.split_step() else {
         out.extend_from_slice(new);
         return Ok(());
     };
@@ -413,7 +470,7 @@ fn copy_set(cur: Option<&[u8]>, path: &[Step<'_>], new: &[u8], root: bool, out: 
 }
 
 /// Appends a clean `{}` holding `name`, with `new` at `rest` below it.
-fn clean(name: &[u8], rest: &[Step<'_>], new: &[u8], out: &mut Vec<u8>) -> Result<(), Refused> {
+fn clean<'s>(name: &[u8], rest: impl FieldPath<'s>, new: &[u8], out: &mut Vec<u8>) -> Result<(), Refused> {
     out.push(OBJECT);
     put_varint(out, 1);
     put_bytes(out, name);
@@ -476,8 +533,8 @@ fn locate<'a>(v: &'a [u8], name: &[u8]) -> Result<Spot<'a>, Refused> {
 /// for a path that [`names_inherited`]; [`Refused::SparseHole`] for an
 /// array's item or its `length`; and as [`depth`] for bytes of `row` that
 /// do not parse.
-pub fn remove_at(row: &[u8], path: &[Step<'_>], out: &mut Vec<u8>) -> Result<Edit, Refused> {
-    if path.is_empty() {
+pub fn remove_at<'s>(row: &[u8], path: impl FieldPath<'s>, out: &mut Vec<u8>) -> Result<Edit, Refused> {
+    if path.step_count() == 0 {
         return Err(Refused::EmptyPath);
     }
     if names_inherited(path) {
@@ -493,8 +550,8 @@ pub fn remove_at(row: &[u8], path: &[Step<'_>], out: &mut Vec<u8>) -> Result<Edi
 
 /// Appends `cur` with the field at `path` removed: `data` 5's
 /// `pathDelete`. On [`Edit::Same`], what it appended is not a value.
-fn remove_in(cur: &[u8], path: &[Step<'_>], root: bool, out: &mut Vec<u8>) -> Result<Edit, Refused> {
-    let Some((step, rest)) = path.split_first() else { return Ok(Edit::Same) };
+fn remove_in<'s, P: FieldPath<'s>>(cur: &[u8], path: P, root: bool, out: &mut Vec<u8>) -> Result<Edit, Refused> {
+    let Some((step, rest)) = path.split_step() else { return Ok(Edit::Same) };
     let mut buf = [0; ix(DIGITS)];
     let name = step.name(&mut buf);
     if root && cur.first() != Some(&OBJECT) {
@@ -505,7 +562,7 @@ fn remove_in(cur: &[u8], path: &[Step<'_>], root: bool, out: &mut Vec<u8>) -> Re
             let spot = locate(cur, name)?;
             let Some(hit) = spot.hit else { return Ok(Edit::Same) };
             out.push(OBJECT);
-            if rest.is_empty() {
+            if rest.step_count() == 0 {
                 if hit.value == [UNDEFINED] {
                     return Ok(Edit::Same);
                 }
@@ -526,7 +583,7 @@ fn remove_in(cur: &[u8], path: &[Step<'_>], root: bool, out: &mut Vec<u8>) -> Re
             r.u8()?;
             let count = r.varint()?;
             let i = index_of(name).filter(|&i| i < count);
-            if rest.is_empty() {
+            if rest.step_count() == 0 {
                 // An item is always the array's own, and so is `length`.
                 return if i.is_some() || name == LENGTH { Err(Refused::SparseHole) } else { Ok(Edit::Same) };
             }
@@ -558,7 +615,7 @@ fn remove_in(cur: &[u8], path: &[Step<'_>], root: bool, out: &mut Vec<u8>) -> Re
             // Below a byte is a number, which holds no field; `length` is
             // not the bytes' own.
             let hit = index_of(name).filter(|&i| i < len64(b));
-            let (Some(i), true) = (hit, rest.is_empty()) else { return Ok(Edit::Same) };
+            let (Some(i), true) = (hit, rest.step_count() == 0) else { return Ok(Edit::Same) };
             out.push(OBJECT);
             put_varint(out, len64(b) - 1);
             for (j, &n) in (0u64..).zip(b) {

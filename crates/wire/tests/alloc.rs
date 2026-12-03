@@ -29,9 +29,11 @@ use wire::value::{put_value, Value};
 use wire::{Keys, Reader, Refused};
 
 /// The files the writers and reads of values, changes, records, batches and
-/// asks run through.
+/// asks run through, and the edits an apply runs, which walk a change's
+/// path in place.
 const FILES: &[&str] = &[
     "num.rs",
+    "edit.rs",
     "text.rs",
     "crc.rs",
     "version.rs",
@@ -46,6 +48,7 @@ const FILES: &[&str] = &[
 /// The items of a file the scan leaves out, by the line that starts each,
 /// and why.
 const LEFT_OUT: &[(&str, &str, &str)] = &[
+    ("edit.rs", "const INHERITED: [&[u8]; 12] = [", "names as bytes: `toString` is a name here, not a type"),
     ("value.rs", "use alloc::string::String;", "the tree's text, below"),
     ("value.rs", "pub enum Value {", "a value as a tree, which no strict read makes; `value_tree` makes one"),
     ("value.rs", "fn tree(r: &mut Reader<'_>) -> Result<Value, Refused> {", "makes the tree"),
