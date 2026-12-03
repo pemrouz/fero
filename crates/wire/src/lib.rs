@@ -17,10 +17,11 @@
 //! - `crc`: the checksum;
 //! - `version`: a version, as a position and as a number;
 //! - `slot`: a partition's slot, from its hash;
-//! - `value`: a value, written, read strictly, walked and compared.
+//! - `value`: a value, written, read strictly, walked and compared;
+//! - `edit`: a field set or removed inside a value's bytes, by `data` 5's
+//!   laws.
 //!
-//! Still to come: the edits; then changes, records, batches and the ask's
-//! parts.
+//! Still to come: changes, records, batches and the ask's parts.
 //!
 //! Every read is strict. It never panics and never reads past the end of its
 //! bytes: it gives a [`Refused`] that names what was wrong, and leaves the
@@ -38,6 +39,7 @@
 extern crate alloc;
 
 pub mod crc;
+pub mod edit;
 pub mod num;
 pub mod slot;
 pub mod text;
@@ -88,4 +90,10 @@ pub enum Refused {
     TooDeep,
     /// Bytes after a value that should end its bytes.
     Trailing,
+    /// A remove of an array's item, or of its `length`: it would leave a
+    /// hole, which a value cannot hold. `data` 5 throws here too; the
+    /// writer sends the array without the item instead.
+    SparseHole,
+    /// A remove that names no field: a whole row's remove is not an edit.
+    EmptyPath,
 }

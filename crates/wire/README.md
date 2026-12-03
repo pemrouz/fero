@@ -21,12 +21,34 @@ The forms come in slice 1a, a few at a time, in the order of the kernel's
 | `src/version.rs` | 3.1, 3.2 | a version: as a position (two varints) and as a number below 2^63; the epoch and sequence split as one constant, `SEQ_BITS` (question 7, the owner's) |
 | `src/slot.rs` | 2 | a partition's slot: FNV-1a 64 over its payload, masked |
 | `src/value.rs` | 1, 4 | a value: tags 1 to 5 and 7 to 10, written, read strictly (one legal form: an int within `i32`, no key twice, at most 60 deep), stepped over, walked one level at a time, and compared deeply; the float (tag 6) is refused by name until step B11 |
+| `src/edit.rs` | 4 | `set_at` and `remove_at`: a field set or removed inside a value's bytes, each giving `Changed` or `Same`, by `data` 5's laws (NOTES 50) and its three edges (the kernel's design, 3.6) |
 
 Tags 9 and 10 (an array and bytes) came in step A3, ahead of the
 design's B11, because the edits' laws need values that hold them.
 
-Still to come: the edits, then changes, records, batches and the ask's
-parts.
+Still to come: changes, records, batches and the ask's parts.
+
+## The edits and `data` 5
+
+A server applies a field write to a row's bytes; a client applies the
+same record through `data`'s lane, to objects. Both must give the same row
+(`fold-all.1`), so `src/edit.rs` copies `data` 5's `write` and `remove`:
+a write that leaves the leaf as it was changes nothing (`Object.is`), so a
+write of undefined to a missing field writes nothing; a remove of a field
+that holds undefined removes nothing; a parent that is not an object
+becomes a clean `{}`; a new key goes last. It copies two of `data` 5's
+edges: a whole row that is a text spreads into keys `0`, `1`, ..., and
+bytes spread into keys holding their numbers. The third edge is a named
+split: below an array, `data` 5 keeps the array, and a write here makes a
+clean `{}` (the kernel's design, 7.2). Names an object inherits in
+JavaScript, such as `toString`, are not read: a write of undefined to one
+is `Same` here, and writes an own field in `data` 5.
+
+`tests/edit.rs` pins each law and edge with rows written by hand from
+`data` 5's code, naming the lines. Then it checks 30,000 seeded edits
+against a model of `data` 5's `leafAt`, `pathCopy` and `pathDelete`, with
+the array split marked, and checks that a write's leaf reads back as the
+value written.
 
 Every read is strict. It never panics and never reads past the end: it
 gives a `Refused` that names what was wrong (`PastEnd`, `LongVarint`,

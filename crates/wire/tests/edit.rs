@@ -1,0 +1,734 @@
+//! The edits (NOTES 50, the kernel's design 3.6), each law and edge pinned
+//! by hand, then a seeded check against a model of `data` 5.
+//!
+//! Every expected row below is written by hand from `data` 5's code, at its
+//! commit `92b96c9`, file `kernel/node.ts`: `write` (line 450), whose
+//! `Object.is(before, value)` check (line 486) drops a write that leaves
+//! the leaf as it was; `leafAt` (line 220); `pathCopy` (line 275) and
+//! `shallowCopy` (line 199), which it calls; `remove` (line 532) and
+//! `pathDelete` (line 238). Each test names the lines it reads.
+
+use wire::edit::{leaf_at, remove_at, set_at, Edit, Leaf, Step};
+use wire::value::{put_value, Value, DEPTH_MAX};
+use wire::{Reader, Refused};
+
+fn enc(v: &Value) -> Vec<u8> {
+    let mut out = Vec::new();
+    put_value(&mut out, v);
+    out
+}
+
+fn t(s: &str) -> Value {
+    Value::Text(s.to_string())
+}
+
+fn n(i: i32) -> Value {
+    Value::Int(i)
+}
+
+fn obj(fields: &[(&str, Value)]) -> Value {
+    Value::Object(fields.iter().map(|(k, v)| (k.to_string(), v.clone())).collect())
+}
+
+fn arr(items: &[Value]) -> Value {
+    Value::Array(items.to_vec())
+}
+
+fn s(name: &str) -> Step<'_> {
+    Step::Text(name)
+}
+
+const U: Value = Value::Undefined;
+
+/// A byte in the buffer before each edit, to show an edit only appends.
+const BEFORE: u8 = 0xaa;
+
+/// `set_at`, read back: `None` for `Same`. It checks that the buffer is
+/// left as it was on `Same`, and that a new row is one value, read
+/// strictly.
+fn set(row: &Value, path: &[Step<'_>], new: &Value) -> Result<Option<Value>, Refused> {
+    let mut out = vec![BEFORE];
+    let edit = set_at(&enc(row), path, &enc(new), &mut out);
+    read_back(edit, &out)
+}
+
+/// `remove_at`, read back as [`set`] is.
+fn remove(row: &Value, path: &[Step<'_>]) -> Result<Option<Value>, Refused> {
+    let mut out = vec![BEFORE];
+    let edit = remove_at(&enc(row), path, &mut out);
+    read_back(edit, &out)
+}
+
+fn read_back(edit: Result<Edit, Refused>, out: &[u8]) -> Result<Option<Value>, Refused> {
+    match edit {
+        Ok(Edit::Changed) => {
+            assert_eq!(out[0], BEFORE);
+            let mut r = Reader::new(&out[1..]);
+            let v = r.value_tree().expect("a changed row is read strictly");
+            assert!(r.is_done(), "one value");
+            Ok(Some(v))
+        }
+        Ok(Edit::Same) | Err(_) => {
+            assert_eq!(out, [BEFORE], "the buffer moved");
+            edit.map(|_| None)
+        }
+    }
+}
+
+// The first law. `write` at 486: `Object.is(leafAt(prev, path), value)`
+// drops the write. `leafAt` at 220 gives undefined for a missing field.
+
+#[test]
+fn a_write_of_undefined_to_a_missing_field_writes_nothing() {
+    let row = obj(&[("a", n(1))]);
+    assert_eq!(set(&row, &[s("b")], &U), Ok(None));
+    // Deeper: `leafAt` stops at the missing `b` and gives undefined.
+    assert_eq!(set(&row, &[s("b"), s("c")], &U), Ok(None));
+    // Through a value that holds no field (`leafAt` reads `(1).c`).
+    assert_eq!(set(&row, &[s("a"), s("c")], &U), Ok(None));
+    // A field that holds undefined is undefined too.
+    assert_eq!(set(&obj(&[("a", U)]), &[s("a")], &U), Ok(None));
+    // But undefined over a value is a write, and the field stays.
+    assert_eq!(set(&row, &[s("a")], &U), Ok(Some(obj(&[("a", U)]))));
+}
+
+#[test]
+fn a_write_of_what_is_there_already_changes_nothing_by_object_is() {
+    let row = obj(&[("a", n(1)), ("b", t("x")), ("c", Value::Null), ("d", Value::Bool(true)), ("o", obj(&[]))]);
+    assert_eq!(set(&row, &[s("a")], &n(1)), Ok(None));
+    assert_eq!(set(&row, &[s("b")], &t("x")), Ok(None));
+    assert_eq!(set(&row, &[s("c")], &Value::Null), Ok(None));
+    assert_eq!(set(&row, &[s("d")], &Value::Bool(true)), Ok(None));
+    // `Object.is` compares an object by which one it is: a new `{}` is
+    // never the one there, so the write happens and the row is the same.
+    assert_eq!(set(&row, &[s("o")], &obj(&[])), Ok(Some(row.clone())));
+    assert_eq!(
+        set(&row, &[s("a")], &n(2)),
+        Ok(Some(obj(&[("a", n(2)), ("b", t("x")), ("c", Value::Null), ("d", Value::Bool(true)), ("o", obj(&[]))])))
+    );
+    // A whole row: `pathCopy` at 276 gives the value itself.
+    assert_eq!(set(&t("r"), &[], &t("r")), Ok(None));
+    assert_eq!(set(&row, &[], &t("r")), Ok(Some(t("r"))));
+}
+
+// The second law. `pathDelete` at 238: no own field, or a field that holds
+// undefined (`probe[last] === undefined`), gives null, which `remove` at
+// 532 drops.
+
+#[test]
+fn a_remove_of_a_field_that_holds_undefined_removes_nothing() {
+    let row = obj(&[("a", U), ("b", n(1)), ("c", n(2))]);
+    assert_eq!(remove(&row, &[s("a")]), Ok(None));
+    assert_eq!(remove(&row, &[s("z")]), Ok(None));
+    assert_eq!(remove(&row, &[s("b"), s("x")]), Ok(None));
+    assert_eq!(remove(&row, &[s("z"), s("x")]), Ok(None));
+    // A field that holds a value goes; the others keep their order.
+    assert_eq!(remove(&row, &[s("b")]), Ok(Some(obj(&[("a", U), ("c", n(2))]))));
+    // Deeper: the copy keeps the path's objects, without the field.
+    let deep = obj(&[("p", obj(&[("q", n(1)), ("r", n(2))])), ("s", n(3))]);
+    assert_eq!(remove(&deep, &[s("p"), s("q")]), Ok(Some(obj(&[("p", obj(&[("r", n(2))])), ("s", n(3))]))));
+    assert_eq!(remove(&deep, &[s("p"), s("q"), s("x")]), Ok(None));
+    // A whole row's remove is not an edit.
+    assert_eq!(remove(&row, &[]), Err(Refused::EmptyPath));
+}
+
+// The third law. `pathCopy` at 282 to 291: a parent that is null or not an
+// object (`typeof cur !== 'object'`) becomes `{}`.
+
+#[test]
+fn a_parent_that_is_not_an_object_becomes_a_clean_one() {
+    let b2 = |v: Value| obj(&[("a", v)]);
+    let want = b2(obj(&[("b", n(2))]));
+    for parent in [n(1), Value::Null, U, Value::Bool(false), t("xy"), t("")] {
+        assert_eq!(set(&b2(parent.clone()), &[s("a"), s("b")], &n(2)), Ok(Some(want.clone())), "{parent:?}");
+    }
+    // A missing parent too, at every step below it.
+    assert_eq!(
+        set(&obj(&[]), &[s("a"), s("b"), s("c")], &n(2)),
+        Ok(Some(obj(&[("a", obj(&[("b", obj(&[("c", n(2))]))]))])))
+    );
+    // A whole row that is not an object or a text: `shallowCopy` at 199
+    // spreads it, `{...1}` and `{...null}` being `{}`.
+    for row in [n(1), Value::Null, U, Value::Bool(true)] {
+        assert_eq!(set(&row, &[s("x")], &n(1)), Ok(Some(obj(&[("x", n(1))]))), "{row:?}");
+    }
+}
+
+// The fourth law. `pathCopy` at 292: `dst[last] = value` keeps a key where
+// it is and puts a new one last (the bytes keep that order; JavaScript
+// lists index-like keys first on both sides, SHAPES 4).
+
+#[test]
+fn a_new_key_goes_last_and_a_key_there_keeps_its_place() {
+    let row = obj(&[("b", n(1)), ("a", n(2))]);
+    assert_eq!(set(&row, &[s("b")], &n(3)), Ok(Some(obj(&[("b", n(3)), ("a", n(2))]))));
+    assert_eq!(set(&row, &[s("c")], &n(3)), Ok(Some(obj(&[("b", n(1)), ("a", n(2)), ("c", n(3))]))));
+    assert_eq!(set(&row, &[Step::Number(0)], &n(3)), Ok(Some(obj(&[("b", n(1)), ("a", n(2)), ("0", n(3))]))));
+    let deep = obj(&[("p", obj(&[("y", n(1)), ("x", n(2))])), ("q", n(3))]);
+    assert_eq!(
+        set(&deep, &[s("p"), s("z")], &n(4)),
+        Ok(Some(obj(&[("p", obj(&[("y", n(1)), ("x", n(2)), ("z", n(4))])), ("q", n(3))])))
+    );
+}
+
+#[test]
+fn a_number_step_is_the_text_of_its_digits() {
+    let row = obj(&[("0", n(1)), ("12", n(2))]);
+    assert_eq!(leaf_at(&enc(&row), &[Step::Number(12)]), leaf_at(&enc(&row), &[s("12")]));
+    assert_eq!(set(&row, &[Step::Number(0)], &n(1)), Ok(None));
+    assert_eq!(set(&row, &[Step::Number(12)], &n(5)), Ok(Some(obj(&[("0", n(1)), ("12", n(5))]))));
+    assert_eq!(remove(&row, &[Step::Number(0)]), Ok(Some(obj(&[("12", n(2))]))));
+    let big = obj(&[("18446744073709551615", n(1))]);
+    assert_eq!(remove(&big, &[Step::Number(u64::MAX)]), Ok(Some(obj(&[]))));
+}
+
+// The first edge: a whole row that is a text. `pathCopy` at 277 calls
+// `shallowCopy(row)` (199), and `{...'ab'}` is `{"0":"a","1":"b"}`: one
+// key a UTF-16 unit. Below the root a text is not spread (282 to 288).
+
+#[test]
+fn a_whole_row_text_spreads_its_units_then_takes_the_field() {
+    let spread = obj(&[("0", t("a")), ("1", t("b")), ("x", n(1))]);
+    assert_eq!(set(&t("ab"), &[s("x")], &n(1)), Ok(Some(spread)));
+    // A step that names a unit takes its place.
+    assert_eq!(set(&t("ab"), &[Step::Number(0)], &n(1)), Ok(Some(obj(&[("0", n(1)), ("1", t("b"))]))));
+    // Below a unit, a clean `{}`: `'ab'['1']` is `'b'`, not an object.
+    assert_eq!(set(&t("ab"), &[s("1"), s("y")], &n(1)), Ok(Some(obj(&[("0", t("a")), ("1", obj(&[("y", n(1))]))]))));
+    // `leafAt` reads a unit, and its own unit and length.
+    assert_eq!(set(&t("ab"), &[s("0")], &t("a")), Ok(None));
+    assert_eq!(set(&t("ab"), &[s("0"), Step::Number(0)], &t("a")), Ok(None));
+    assert_eq!(set(&t("ab"), &[s("1"), s("length")], &n(1)), Ok(None));
+    assert_eq!(set(&t("ab"), &[s("length")], &n(2)), Ok(None));
+    assert_eq!(set(&t("ab"), &[s("length")], &n(3)), Ok(Some(obj(&[("0", t("a")), ("1", t("b")), ("length", n(3))]))));
+    // An empty text spreads to nothing.
+    assert_eq!(set(&t(""), &[s("x")], &n(1)), Ok(Some(obj(&[("x", n(1))]))));
+    // A character past U+FFFF is two units. `{...'a😀'}` holds each half
+    // alone, which has no UTF-8 form; `TextEncoder` writes U+FFFD for it.
+    let halves = obj(&[("0", t("a")), ("1", t("\u{fffd}")), ("2", t("\u{fffd}")), ("x", n(1))]);
+    assert_eq!(set(&t("a\u{1f600}"), &[s("x")], &n(1)), Ok(Some(halves)));
+    assert_eq!(set(&t("a\u{1f600}"), &[s("length")], &n(3)), Ok(None));
+    // Below the root a text is a parent like any other value: clean.
+    let row = obj(&[("s", t("ab"))]);
+    assert_eq!(set(&row, &[s("s"), s("x")], &n(1)), Ok(Some(obj(&[("s", obj(&[("x", n(1))]))]))));
+    assert_eq!(set(&row, &[s("s"), s("0")], &t("a")), Ok(None));
+    assert_eq!(set(&row, &[s("s"), s("length")], &n(2)), Ok(None));
+    // A remove through a text finds no object: `pathDelete` at 240 to 245.
+    assert_eq!(remove(&row, &[s("s"), s("0")]), Ok(None));
+    assert_eq!(remove(&t("ab"), &[s("0")]), Ok(None));
+}
+
+// The second edge: bytes. A `Uint8Array` is an object (`typeof`), so
+// `pathCopy` at 290 calls `shallowCopy`, and `{...bytes}` is one key a
+// byte, holding its number.
+
+#[test]
+fn bytes_spread_into_keys_holding_their_numbers_then_the_field() {
+    let row = obj(&[("b", Value::Bytes(vec![1, 2]))]);
+    assert_eq!(
+        set(&row, &[s("b"), s("x")], &n(1)),
+        Ok(Some(obj(&[("b", obj(&[("0", n(1)), ("1", n(2)), ("x", n(1))]))])))
+    );
+    assert_eq!(set(&row, &[s("b"), Step::Number(0)], &n(9)), Ok(Some(obj(&[("b", obj(&[("0", n(9)), ("1", n(2))]))]))));
+    assert_eq!(
+        set(&row, &[s("b"), s("1"), s("y")], &n(1)),
+        Ok(Some(obj(&[("b", obj(&[("0", n(1)), ("1", obj(&[("y", n(1))]))]))])))
+    );
+    // `leafAt` reads a byte as a number, and the count as `length`.
+    assert_eq!(set(&row, &[s("b"), s("0")], &n(1)), Ok(None));
+    assert_eq!(set(&row, &[s("b"), s("length")], &n(2)), Ok(None));
+    assert_eq!(
+        set(&row, &[s("b"), s("length")], &n(5)),
+        Ok(Some(obj(&[("b", obj(&[("0", n(1)), ("1", n(2)), ("length", n(5))]))])))
+    );
+    // A whole row that is bytes spreads the same way.
+    assert_eq!(set(&Value::Bytes(vec![7]), &[s("x")], &n(1)), Ok(Some(obj(&[("0", n(7)), ("x", n(1))]))));
+    // `leafAt` reads `bytes.x` as undefined, so undefined there is `Same`.
+    assert_eq!(set(&Value::Bytes(vec![7]), &[s("x")], &U), Ok(None));
+    // A remove of a byte spreads the others (`pathDelete` at 262 and 264,
+    // after `hasOwn` at 245). `length` is not the bytes' own, and below a
+    // byte is a number.
+    assert_eq!(remove(&row, &[s("b"), Step::Number(0)]), Ok(Some(obj(&[("b", obj(&[("1", n(2))]))]))));
+    assert_eq!(remove(&row, &[s("b"), s("length")]), Ok(None));
+    assert_eq!(remove(&row, &[s("b"), Step::Number(2)]), Ok(None));
+    assert_eq!(remove(&row, &[s("b"), Step::Number(0), s("x")]), Ok(None));
+    assert_eq!(remove(&Value::Bytes(vec![5, 6]), &[s("1")]), Ok(Some(obj(&[("0", n(5))]))));
+}
+
+// The third edge: an array. `pathCopy` at 290 keeps an array
+// (`shallowCopy` slices it) and sets the step on it: an item for an index,
+// a named field otherwise. SHAPES 4 has no bytes for the named field, so
+// the kernel makes a clean `{}` for every step: the named split of the
+// kernel's design, 3.6 and 7.2.
+
+#[test]
+fn below_an_array_a_write_makes_a_clean_object() {
+    let row = obj(&[("a", arr(&[n(1), n(2)]))]);
+    // data 5 gives `{a: [5, 2]}` here; the kernel gives the split.
+    assert_eq!(set(&row, &[s("a"), Step::Number(0)], &n(5)), Ok(Some(obj(&[("a", obj(&[("0", n(5))]))]))));
+    // data 5 gives an array with a named field, which has no bytes.
+    assert_eq!(set(&row, &[s("a"), s("x")], &n(1)), Ok(Some(obj(&[("a", obj(&[("x", n(1))]))]))));
+    // `leafAt` reads an item and the count, as data 5 does.
+    assert_eq!(set(&row, &[s("a"), Step::Number(1)], &n(2)), Ok(None));
+    assert_eq!(set(&row, &[s("a"), s("length")], &n(2)), Ok(None));
+    assert_eq!(set(&row, &[s("a"), Step::Number(1), s("x")], &U), Ok(None));
+    // A whole row that is an array.
+    assert_eq!(set(&arr(&[n(1)]), &[s("x")], &n(1)), Ok(Some(obj(&[("x", n(1))]))));
+}
+
+// `pathDelete` at 244 to 255: an array's own item, or its own `length`,
+// throws, and that throw comes before the undefined no-op at 260.
+// Through an item, the copy keeps the array (264, `shallowCopy` slices).
+
+#[test]
+fn a_remove_of_an_item_is_a_sparse_hole_and_through_an_item_keeps_the_array() {
+    let row = obj(&[("a", arr(&[obj(&[("x", n(1)), ("y", n(2))]), U]))]);
+    assert_eq!(remove(&row, &[s("a"), Step::Number(0)]), Err(Refused::SparseHole));
+    assert_eq!(remove(&row, &[s("a"), Step::Number(1)]), Err(Refused::SparseHole));
+    assert_eq!(remove(&row, &[s("a"), s("length")]), Err(Refused::SparseHole));
+    assert_eq!(remove(&arr(&[n(1)]), &[s("0")]), Err(Refused::SparseHole));
+    // Not the array's own: no hole, nothing removed.
+    assert_eq!(remove(&row, &[s("a"), Step::Number(2)]), Ok(None));
+    assert_eq!(remove(&row, &[s("a"), s("x")]), Ok(None));
+    assert_eq!(remove(&row, &[s("a"), s("01")]), Ok(None));
+    assert_eq!(remove(&row, &[s("a"), s("length"), s("x")]), Ok(None));
+    // Through an item.
+    let want = obj(&[("a", arr(&[obj(&[("y", n(2))]), U]))]);
+    assert_eq!(remove(&row, &[s("a"), Step::Number(0), s("x")]), Ok(Some(want)));
+    assert_eq!(remove(&row, &[s("a"), Step::Number(0), s("z")]), Ok(None));
+    assert_eq!(remove(&row, &[s("a"), Step::Number(1), s("z")]), Ok(None));
+}
+
+#[test]
+fn leaf_at_reads_what_javascript_reads() {
+    let row = enc(&obj(&[
+        ("o", obj(&[("k", n(1))])),
+        ("a", arr(&[t("i"), n(2)])),
+        ("s", t("h\u{e9}\u{1f600}")),
+        ("b", Value::Bytes(vec![200])),
+    ]));
+    let at = |path: &[Step<'_>]| leaf_at(&row, path).unwrap();
+    assert_eq!(at(&[s("o"), s("k")]), Leaf::Value(&enc(&n(1))));
+    assert_eq!(at(&[s("o"), s("z")]), Leaf::Undefined);
+    assert_eq!(at(&[s("a"), Step::Number(0)]), Leaf::Value(&enc(&t("i"))));
+    assert_eq!(at(&[s("a"), s("length")]), Leaf::Number(2));
+    assert_eq!(at(&[s("a"), s("2")]), Leaf::Undefined);
+    assert_eq!(at(&[s("s"), s("length")]), Leaf::Number(4));
+    assert_eq!(at(&[s("s"), s("1")]), Leaf::Unit(0xe9));
+    assert_eq!(at(&[s("s"), s("2")]), Leaf::Unit(0xd83d));
+    assert_eq!(at(&[s("s"), s("3")]), Leaf::Unit(0xde00));
+    assert_eq!(at(&[s("s"), s("1"), s("length")]), Leaf::Number(1));
+    assert_eq!(at(&[s("s"), s("length"), s("x")]), Leaf::Undefined);
+    assert_eq!(at(&[s("b"), s("0")]), Leaf::Number(200));
+    assert_eq!(at(&[s("b"), s("length")]), Leaf::Number(1));
+    assert_eq!(at(&[s("b"), s("00")]), Leaf::Undefined);
+    // `Object.is` on what it read.
+    assert!(at(&[s("s"), s("1")]).is(&enc(&t("\u{e9}"))));
+    assert!(!at(&[s("s"), s("2")]).is(&enc(&t("\u{fffd}"))));
+    assert!(at(&[s("b"), s("0")]).is(&enc(&n(200))));
+    assert!(!at(&[s("o")]).is(&enc(&obj(&[("k", n(1))]))));
+    assert!(at(&[s("z")]).is(&enc(&U)));
+}
+
+#[test]
+fn a_write_that_would_nest_past_60_is_refused() {
+    let names: Vec<String> = (0..80).map(|i| format!("k{i}")).collect();
+    let path =
+        |steps: u32| names.iter().take(usize::try_from(steps).unwrap()).map(|k| Step::Text(k)).collect::<Vec<_>>();
+    let row = obj(&[]);
+    assert!(set(&row, &path(DEPTH_MAX), &n(1)).unwrap().is_some());
+    assert!(set(&row, &path(DEPTH_MAX - 1), &obj(&[])).unwrap().is_some());
+    assert_eq!(set(&row, &path(DEPTH_MAX), &obj(&[])), Err(Refused::TooDeep));
+    assert_eq!(set(&row, &path(DEPTH_MAX + 1), &n(1)), Err(Refused::TooDeep));
+    // A write that changes nothing is `Same` before it is too deep: a unit
+    // of a text reads itself at index 0, at any length of path.
+    let mut long = vec![s("s")];
+    long.extend([Step::Number(0); 100]);
+    assert_eq!(set(&obj(&[("s", t("ab"))]), &long, &t("a")), Ok(None));
+}
+
+#[test]
+fn bytes_that_do_not_parse_are_refused_by_name() {
+    let mut out = vec![BEFORE];
+    let cases: &[(&[u8], Refused)] = &[
+        (&[], Refused::PastEnd),
+        (&[0x08, 0x01], Refused::PastEnd),
+        (&[0x08, 0x00, 0x01], Refused::Trailing),
+        (&[0x01, 0x01], Refused::Trailing),
+        (&[0x06, 0, 0, 0, 0, 0, 0, 0, 0], Refused::FloatNotYet),
+        (&[0x00], Refused::BadTag),
+        (&[0x08, 0x01, 0x01, 0x61, 0x06], Refused::FloatNotYet),
+        (&[0x09, 0x02, 0x01], Refused::PastEnd),
+    ];
+    for (row, why) in cases {
+        assert_eq!(set_at(row, &[s("x")], &[0x01], &mut out), Err(*why), "{row:02x?}");
+        assert_eq!(remove_at(row, &[s("x"), s("y")], &mut out), Err(*why), "{row:02x?}");
+        assert_eq!(out, [BEFORE]);
+    }
+    // The new value is read too.
+    let row = enc(&obj(&[]));
+    assert_eq!(set_at(&row, &[s("x")], &[0x01, 0x01], &mut out), Err(Refused::Trailing));
+    assert_eq!(set_at(&row, &[s("x")], &[0x06], &mut out), Err(Refused::FloatNotYet));
+    assert_eq!(set_at(&row, &[s("x")], &[], &mut out), Err(Refused::PastEnd));
+    assert_eq!(out, [BEFORE]);
+}
+
+#[test]
+fn inherited_names_are_not_read_a_named_gap() {
+    // data 5's `leafAt` reads `({}).toString`, a function, so `Object.is`
+    // fails and `pathCopy` writes an own field holding undefined. The
+    // kernel reads own fields only: `Same`. An open point (STATUS).
+    assert_eq!(set(&obj(&[]), &[s("toString")], &U), Ok(None));
+    // With a value, both write the field.
+    assert_eq!(set(&obj(&[]), &[s("toString")], &n(1)), Ok(Some(obj(&[("toString", n(1))]))));
+}
+
+// ---------------------------------------------------------------------
+// The seeded check: random rows, paths and values, each edit against a
+// model of `data` 5's three functions over JavaScript-like values.
+
+/// A JavaScript value, as `data` 5 holds one. A text is UTF-16 units, so a
+/// lone half of a character is held as JavaScript holds it.
+#[derive(Clone, Debug, PartialEq)]
+enum Js {
+    Undefined,
+    Null,
+    Bool(bool),
+    Num(i64),
+    Text(Vec<u16>),
+    Object(Vec<(String, Js)>),
+    Array(Vec<Js>),
+    Bytes(Vec<u8>),
+}
+
+fn js(v: &Value) -> Js {
+    match v {
+        Value::Null => Js::Null,
+        Value::Undefined => Js::Undefined,
+        Value::Bool(b) => Js::Bool(*b),
+        Value::Int(i) => Js::Num(i64::from(*i)),
+        Value::Text(s) => Js::Text(s.encode_utf16().collect()),
+        Value::Object(f) => Js::Object(f.iter().map(|(k, v)| (k.clone(), js(v))).collect()),
+        Value::Array(a) => Js::Array(a.iter().map(js).collect()),
+        Value::Bytes(b) => Js::Bytes(b.clone()),
+    }
+}
+
+/// The bytes JavaScript's encoder writes: a lone half as U+FFFD.
+fn to_value(v: &Js) -> Value {
+    match v {
+        Js::Undefined => Value::Undefined,
+        Js::Null => Value::Null,
+        Js::Bool(b) => Value::Bool(*b),
+        Js::Num(n) => Value::Int(i32::try_from(*n).unwrap()),
+        Js::Text(u) => Value::Text(String::from_utf16_lossy(u)),
+        Js::Object(f) => Value::Object(f.iter().map(|(k, v)| (k.clone(), to_value(v))).collect()),
+        Js::Array(a) => Value::Array(a.iter().map(to_value).collect()),
+        Js::Bytes(b) => Value::Bytes(b.clone()),
+    }
+}
+
+/// An index as JavaScript reads a property name.
+fn index(name: &str) -> Option<usize> {
+    let canonical =
+        !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit()) && (name == "0" || !name.starts_with('0'));
+    canonical.then(|| name.parse().ok()).flatten()
+}
+
+/// `cur[name]`, own properties only.
+fn get(cur: &Js, name: &str) -> Js {
+    match cur {
+        Js::Object(f) => f.iter().find(|(k, _)| k == name).map_or(Js::Undefined, |(_, v)| v.clone()),
+        Js::Array(a) if name == "length" => Js::Num(i64::try_from(a.len()).unwrap()),
+        Js::Array(a) => index(name).and_then(|i| a.get(i)).cloned().unwrap_or(Js::Undefined),
+        Js::Text(u) if name == "length" => Js::Num(i64::try_from(u.len()).unwrap()),
+        Js::Text(u) => index(name).and_then(|i| u.get(i)).map_or(Js::Undefined, |&c| Js::Text(vec![c])),
+        Js::Bytes(b) if name == "length" => Js::Num(i64::try_from(b.len()).unwrap()),
+        Js::Bytes(b) => index(name).and_then(|i| b.get(i)).map_or(Js::Undefined, |&c| Js::Num(i64::from(c))),
+        _ => Js::Undefined,
+    }
+}
+
+/// `typeof v === 'object' && v !== null`.
+fn is_object(v: &Js) -> bool {
+    matches!(v, Js::Object(_) | Js::Array(_) | Js::Bytes(_))
+}
+
+/// `Object.hasOwn(v, name)`.
+fn has_own(v: &Js, name: &str) -> bool {
+    match v {
+        Js::Object(f) => f.iter().any(|(k, _)| k == name),
+        Js::Array(a) => name == "length" || index(name).is_some_and(|i| i < a.len()),
+        Js::Bytes(b) => index(name).is_some_and(|i| i < b.len()),
+        _ => false,
+    }
+}
+
+/// `leafAt` (220).
+fn leaf(row: &Js, path: &[String]) -> Js {
+    let mut cur = row.clone();
+    for p in path {
+        if matches!(cur, Js::Null | Js::Undefined) {
+            return Js::Undefined;
+        }
+        cur = get(&cur, p);
+    }
+    cur
+}
+
+/// `Object.is`, for a new value: an object, an array or bytes written is
+/// never one already held.
+fn object_is(a: &Js, b: &Js) -> bool {
+    !is_object(a) && !is_object(b) && a == b
+}
+
+/// `shallowCopy` (199), as `pathCopy` calls it, with the kernel's split:
+/// an array becomes a clean `{}`, counted, where data 5 keeps it.
+fn copy_for_set(v: &Js, split: &mut u32) -> Js {
+    match v {
+        Js::Object(f) => Js::Object(f.clone()),
+        Js::Array(_) => {
+            *split += 1;
+            Js::Object(Vec::new())
+        }
+        Js::Text(u) => Js::Object(u.iter().enumerate().map(|(i, &c)| (i.to_string(), Js::Text(vec![c]))).collect()),
+        Js::Bytes(b) => {
+            Js::Object(b.iter().enumerate().map(|(i, &c)| (i.to_string(), Js::Num(i64::from(c)))).collect())
+        }
+        _ => Js::Object(Vec::new()),
+    }
+}
+
+/// `dst[name] = v` on an object.
+fn put(dst: &mut Js, name: &str, v: Js) {
+    let Js::Object(f) = dst else { unreachable!("a copy for a write is an object") };
+    match f.iter_mut().find(|(k, _)| k == name) {
+        Some((_, old)) => *old = v,
+        None => f.push((name.to_string(), v)),
+    }
+}
+
+/// `pathCopy` (275).
+fn path_copy(row: &Js, path: &[String], value: &Js, split: &mut u32) -> Js {
+    if path.is_empty() {
+        return value.clone();
+    }
+    let mut root = copy_for_set(row, split);
+    fill(&mut root, path, value, split);
+    root
+}
+
+fn fill(dst: &mut Js, path: &[String], value: &Js, split: &mut u32) {
+    let (p, rest) = path.split_first().unwrap();
+    if rest.is_empty() {
+        put(dst, p, value.clone());
+        return;
+    }
+    let cur = get(dst, p);
+    let mut next = if is_object(&cur) { copy_for_set(&cur, split) } else { Js::Object(Vec::new()) };
+    fill(&mut next, rest, value, split);
+    put(dst, p, next);
+}
+
+/// `pathDelete` (238): `Ok(None)` for its null, `Err` for its throw.
+fn path_delete(row: &Js, path: &[String]) -> Result<Option<Js>, ()> {
+    let (last, before) = path.split_last().unwrap();
+    let mut probe = row.clone();
+    for p in before {
+        if !is_object(&probe) {
+            return Ok(None);
+        }
+        probe = get(&probe, p);
+    }
+    if !is_object(&probe) || !has_own(&probe, last) {
+        return Ok(None);
+    }
+    if matches!(probe, Js::Array(_)) {
+        return Err(());
+    }
+    if get(&probe, last) == Js::Undefined {
+        return Ok(None);
+    }
+    Ok(Some(drop_at(row, path)))
+}
+
+/// The copy `pathDelete` makes: `shallowCopy` keeps an array and spreads
+/// bytes; then `delete dst[last]`.
+fn drop_at(v: &Js, path: &[String]) -> Js {
+    let (p, rest) = path.split_first().unwrap();
+    let mut copy = match v {
+        Js::Bytes(b) => {
+            Js::Object(b.iter().enumerate().map(|(i, &c)| (i.to_string(), Js::Num(i64::from(c)))).collect())
+        }
+        other => other.clone(),
+    };
+    match &mut copy {
+        Js::Object(f) => {
+            let i = f.iter().position(|(k, _)| k == p).unwrap();
+            if rest.is_empty() {
+                f.remove(i);
+            } else {
+                f[i].1 = drop_at(&f[i].1, rest);
+            }
+        }
+        Js::Array(a) => {
+            let i = index(p).unwrap();
+            a[i] = drop_at(&a[i], rest);
+        }
+        _ => unreachable!("pathDelete steps only through objects"),
+    }
+    copy
+}
+
+fn depth_of(v: &Js) -> u32 {
+    match v {
+        Js::Object(f) => 1 + f.iter().map(|(_, v)| depth_of(v)).max().unwrap_or(0),
+        Js::Array(a) => 1 + a.iter().map(depth_of).max().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// A fixed xorshift, so every run draws the same cases.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        usize::try_from(self.next() % u64::try_from(n).unwrap()).unwrap()
+    }
+
+    fn pick<'a, T>(&mut self, from: &'a [T]) -> &'a T {
+        &from[self.below(from.len())]
+    }
+
+    fn name(&mut self) -> String {
+        self.pick(&["a", "b", "x", "0", "1", "2", "01", "length", ""]).to_string()
+    }
+
+    fn value(&mut self, deep: u32) -> Value {
+        match self.below(if deep == 0 { 8 } else { 12 }) {
+            0 => Value::Null,
+            1 => Value::Undefined,
+            2 => Value::Bool(self.below(2) == 1),
+            3 | 4 => Value::Int(*self.pick(&[0, 1, 2, 3, -1, 200, 4096])),
+            5 | 6 => t(self.pick(&["", "a", "ab", "\u{e9}", "a\u{1f600}", "length"])),
+            7 => Value::Bytes(self.pick::<&[u8]>(&[&[], &[1], &[1, 2], &[0, 255, 3]]).to_vec()),
+            8..=10 => {
+                let mut fields: Vec<(String, Value)> = Vec::new();
+                for _ in 0..self.below(4) {
+                    let key = self.name();
+                    if fields.iter().all(|(k, _)| *k != key) {
+                        let v = self.value(deep - 1);
+                        fields.push((key, v));
+                    }
+                }
+                Value::Object(fields)
+            }
+            _ => Value::Array((0..self.below(3)).map(|_| self.value(deep - 1)).collect()),
+        }
+    }
+
+    /// A path: mostly the names a row holds, then some it may not.
+    fn path(&mut self, row: &Js) -> Vec<String> {
+        let mut path = Vec::new();
+        let mut cur = row.clone();
+        for _ in 0..self.below(5) {
+            let name = match &cur {
+                Js::Object(f) if !f.is_empty() && self.below(4) > 0 => self.pick(f).0.clone(),
+                Js::Array(a) if !a.is_empty() && self.below(4) > 0 => self.below(a.len()).to_string(),
+                _ => self.name(),
+            };
+            cur = get(&cur, &name);
+            path.push(name);
+        }
+        path
+    }
+}
+
+/// The path as steps, a name that is an index sometimes as a number.
+fn steps<'a>(path: &'a [String], rng: &mut Rng) -> Vec<Step<'a>> {
+    path.iter()
+        .map(|p| match index(p) {
+            Some(i) if rng.below(2) == 0 => Step::Number(u64::try_from(i).unwrap()),
+            _ => Step::Text(p),
+        })
+        .collect()
+}
+
+#[test]
+fn seeded_edits_agree_with_a_model_of_data_5() {
+    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    let (mut changed, mut same, mut holes, mut split, mut spread) = (0u32, 0u32, 0u32, 0u32, 0u32);
+    for _ in 0..30_000 {
+        let row = rng.value(3);
+        let row_js = js(&row);
+        let path = rng.path(&row_js);
+        let path_steps = steps(&path, &mut rng);
+        let new = rng.value(2);
+        let new_js = js(&new);
+        let (row_bytes, new_bytes) = (enc(&row), enc(&new));
+
+        // A write.
+        let mut out = Vec::new();
+        let edit = set_at(&row_bytes, &path_steps, &new_bytes, &mut out);
+        let model_same = object_is(&leaf(&row_js, &path), &new_js);
+        let mut splits = 0;
+        let model = path_copy(&row_js, &path, &new_js, &mut splits);
+        match edit {
+            Ok(Edit::Same) => {
+                assert!(model_same, "{row:?} {path:?} {new:?}");
+                assert!(out.is_empty());
+                assert!(leaf_at(&row_bytes, &path_steps).unwrap().is(&new_bytes));
+                same += 1;
+            }
+            Ok(Edit::Changed) => {
+                assert!(!model_same, "{row:?} {path:?} {new:?}");
+                let mut r = Reader::new(&out);
+                let got = r.value_tree().expect("a new row is read strictly");
+                assert!(r.is_done());
+                assert_eq!(got, to_value(&model), "{row:?} {path:?} {new:?}");
+                // Reading the leaf back gives the value set.
+                assert_eq!(leaf_at(&out, &path_steps), Ok(Leaf::Value(&new_bytes[..])), "{row:?} {path:?}");
+                changed += 1;
+                split += u32::from(splits > 0);
+                spread += u32::from(matches!(row_js, Js::Text(_) | Js::Bytes(_)) && !path.is_empty());
+            }
+            Err(why) => {
+                assert_eq!(why, Refused::TooDeep, "{row:?} {path:?} {new:?}");
+                assert!(depth_of(&model) > DEPTH_MAX || path.len() + 1 > 60);
+            }
+        }
+
+        // A remove, of the same path.
+        if path.is_empty() {
+            continue;
+        }
+        let mut out = Vec::new();
+        let edit = remove_at(&row_bytes, &path_steps, &mut out);
+        match (edit, path_delete(&row_js, &path)) {
+            (Ok(Edit::Same), Ok(None)) => assert!(out.is_empty()),
+            (Ok(Edit::Changed), Ok(Some(model))) => {
+                let mut r = Reader::new(&out);
+                assert_eq!(r.value_tree(), Ok(to_value(&model)), "{row:?} {path:?}");
+                assert!(r.is_done());
+                assert_eq!(leaf_at(&out, &path_steps), Ok(Leaf::Undefined));
+                changed += 1;
+            }
+            (Err(Refused::SparseHole), Err(())) => {
+                assert!(out.is_empty());
+                holes += 1;
+            }
+            (edit, model) => panic!("{row:?} {path:?}: {edit:?} against {model:?}"),
+        }
+    }
+    // Each kind of case came up often enough to mean something.
+    assert!(
+        changed > 10_000 && same > 2_000 && holes > 200 && split > 200 && spread > 200,
+        "{changed} changed, {same} same, {holes} holes, {split} split, {spread} spread"
+    );
+}

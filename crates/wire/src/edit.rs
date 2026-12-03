@@ -1,0 +1,515 @@
+//! The edits on value bytes: set a field inside a row, or remove one
+//! (SHAPES 4, NOTES 50).
+//!
+//! A server holds each row as the bytes of one value, and applies a field
+//! write or a field remove to those bytes. A client applies the same record
+//! through `data`'s lane, to objects. The two must give the same row
+//! (`fold-all.1`), so these edits copy what `data` 5 does: its `write` and
+//! `remove` on a source, which call `leafAt`, `pathCopy` and `pathDelete`
+//! in its `kernel/node.ts` (data 5 at `92b96c9`).
+//!
+//! **The laws** (NOTES 50, the kernel's design 3.6):
+//! - A write that leaves the leaf as it was changes nothing: [`Edit::Same`].
+//!   `data` 5 compares with `Object.is`, so a null, undefined, a boolean,
+//!   an int or a text equal to the one there is the same; an object, an
+//!   array or bytes are never the same, even when equal.
+//! - So a field write of undefined to a field the row lacks writes nothing:
+//!   the leaf was undefined already.
+//! - A remove of a field that holds undefined removes nothing.
+//! - A step through something that is not an object makes a clean `{}`
+//!   there, holding the rest of the path.
+//! - A new key goes after the others; a key already there keeps its place.
+//!
+//! **Three edges** where `data` 5 does more than the laws say:
+//! - A field write on a row whose whole value is a text spreads the text
+//!   into keys `0`, `1`, ..., one UTF-16 unit each, then sets the field:
+//!   `'ab'` with `x = 1` gives `{"0":"a","1":"b","x":1}`. Only at the row's
+//!   root: below it, a text becomes a clean `{}` as the laws say. Half of a
+//!   character past U+FFFF has no UTF-8 form of its own; it is written as
+//!   U+FFFD, as JavaScript's `TextEncoder` writes it.
+//! - Bytes, at the root or below, spread into keys `0`, `1`, ... holding
+//!   their numbers, then the field is set. A remove of one byte spreads the
+//!   others.
+//! - Below an array, `data` 5 keeps the array and sets the field on it.
+//!   SHAPES 4 has no bytes for an array with a named field, so a write here
+//!   makes a clean `{}` in the array's place, whatever the step. This is a
+//!   named split from `data` 5, an open point of the kernel's design (7.2).
+//!   A remove through an array keeps it, as `data` 5 does, since the result
+//!   has bytes.
+//!
+//! **Refusals.** A remove of an array's item, or of its `length`, would
+//! leave a hole: `data` 5 throws, and here it is [`Refused::SparseHole`],
+//! even when the item holds undefined. A remove names at least one step
+//! ([`Refused::EmptyPath`]): a whole row's remove is not an edit. A write
+//! that would nest past 60 is [`Refused::TooDeep`]. The row and the new
+//! value are read by their structure, as bytes read strictly already:
+//! what does not parse is refused by name, and nothing panics.
+//!
+//! **What is not copied.** `data` 5 reads a step as a JavaScript property,
+//! so a name a JavaScript object inherits, such as `toString`, reads a
+//! function there and undefined here. A write of undefined to such a field
+//! is [`Edit::Same`] here, and writes an own field in `data` 5. The name
+//! `__proto__` sets an object's prototype in JavaScript. The shape rule
+//! refuses `__proto__` from slice 4 (`shape-rule.2`, `lens.4`); the
+//! inherited names are an open point.
+
+use alloc::vec::Vec;
+
+use crate::num::{ix, len32, len64, put_int, put_varint, Reader};
+use crate::text::{put_bytes, put_text};
+use crate::value::{by_value, depth, part, Part, ARRAY, BYTES, DEPTH_MAX, INT, OBJECT, TEXT, UNDEFINED};
+use crate::Refused;
+
+/// What an edit did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use]
+pub enum Edit {
+    /// The row changed: its new bytes are in the buffer.
+    Changed,
+    /// The row is as it was, and the buffer holds nothing new.
+    Same,
+}
+
+/// One step of a field path (SHAPES 5.1 field 2): a text, or a number.
+/// JavaScript names a property by text, so a number names the field its
+/// decimal digits name: `Number(0)` and `Text("0")` are one step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step<'a> {
+    /// Step tag 1.
+    Text(&'a str),
+    /// Step tag 2.
+    Number(u64),
+}
+
+/// The most digits a `u64` takes in decimal.
+const DIGITS: u32 = 20;
+
+/// The one name with a meaning of its own on a text, an array and bytes.
+const LENGTH: &[u8] = b"length";
+
+impl Step<'_> {
+    /// The step as the field name JavaScript reads.
+    fn name<'b>(&'b self, buf: &'b mut [u8; ix(DIGITS)]) -> &'b [u8] {
+        match self {
+            Step::Text(s) => s.as_bytes(),
+            Step::Number(n) => decimal(*n, buf),
+        }
+    }
+}
+
+/// `n` in decimal, as JavaScript writes a whole number.
+fn decimal(n: u64, buf: &mut [u8; ix(DIGITS)]) -> &[u8] {
+    let mut at = buf.len();
+    let mut n = n;
+    loop {
+        at -= 1;
+        if let Some(d) = buf.get_mut(at) {
+            *d = b'0' + (n % 10).to_le_bytes()[0];
+        }
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    buf.get(at..).unwrap_or_default()
+}
+
+/// The index a name gives an array, a text or bytes: its digits, written as
+/// JavaScript writes a number, so `"0"` and `"12"` but never `"012"`, `""`
+/// or `"-1"`.
+fn index_of(name: &[u8]) -> Option<u64> {
+    let (&first, rest) = name.split_first()?;
+    if first == b'0' && !rest.is_empty() {
+        return None;
+    }
+    name.iter().try_fold(0u64, |n, &d| {
+        if d.is_ascii_digit() {
+            n.checked_mul(10)?.checked_add(u64::from(d - b'0'))
+        } else {
+            None
+        }
+    })
+}
+
+/// How many UTF-16 units JavaScript counts in `s`: its `length`.
+fn units(s: &str) -> u64 {
+    s.chars().map(|c| if u32::from(c) > 0xffff { 2 } else { 1 }).sum()
+}
+
+/// The UTF-16 unit at `i` in `s`, if there is one.
+fn unit_at(s: &str, i: u64) -> Option<u16> {
+    (0u64..).zip(s.encode_utf16()).find(|&(j, _)| j == i).map(|(_, u)| u)
+}
+
+/// `s`'s one UTF-16 unit, if it has exactly one.
+fn one_unit(s: &str) -> Option<u16> {
+    let mut all = s.encode_utf16();
+    match (all.next(), all.next()) {
+        (Some(u), None) => Some(u),
+        _ => None,
+    }
+}
+
+/// Appends a text of one UTF-16 unit; half of a character past U+FFFF is
+/// written as U+FFFD, as `TextEncoder` writes it.
+fn put_unit(out: &mut Vec<u8>, u: u16) {
+    let c = char::from_u32(u32::from(u)).unwrap_or(char::REPLACEMENT_CHARACTER);
+    let mut buf = [0; 4];
+    out.push(TEXT);
+    put_text(out, c.encode_utf8(&mut buf));
+}
+
+/// The `i`th of `s`, if `i` is within it.
+fn get<T>(s: &[T], i: u64) -> Option<&T> {
+    s.get(ix(u32::try_from(i).ok()?))
+}
+
+/// What JavaScript reads at the end of a path: `data` 5's `leafAt`, which
+/// steps with a property read at each step and gives undefined once a step
+/// reaches null or undefined.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Leaf<'a> {
+    /// A value the row holds: its bytes.
+    Value(&'a [u8]),
+    /// Undefined: a field the row lacks, or a step past a value that holds
+    /// nothing by that name.
+    Undefined,
+    /// A number the row holds only as a part of a value: the `length` of a
+    /// text, an array or bytes, or one of the bytes.
+    Number(u64),
+    /// One UTF-16 unit of a text, which JavaScript reads as a text.
+    Unit(u16),
+}
+
+impl Leaf<'_> {
+    /// Whether `new`, a value's bytes, is this leaf, as `Object.is` says.
+    #[must_use]
+    pub fn is(&self, new: &[u8]) -> bool {
+        match *self {
+            Leaf::Value(v) => by_value(v) && v == new,
+            Leaf::Undefined => new == [UNDEFINED],
+            Leaf::Number(n) => matches!(part(new), Ok(Part::Int(i)) if u64::try_from(i) == Ok(n)),
+            Leaf::Unit(u) => matches!(part(new), Ok(Part::Text(s)) if one_unit(s) == Some(u)),
+        }
+    }
+}
+
+/// What JavaScript reads in `row` at `path`, as `data` 5's `leafAt` does,
+/// for a row's own fields.
+///
+/// # Errors
+/// As [`part`] and [`crate::value::Fields::find`], for the values a step
+/// reads.
+pub fn leaf_at<'a>(row: &'a [u8], path: &[Step<'_>]) -> Result<Leaf<'a>, Refused> {
+    let mut cur = Leaf::Value(row);
+    for step in path {
+        let mut buf = [0; ix(DIGITS)];
+        let name = step.name(&mut buf);
+        cur = match cur {
+            Leaf::Undefined | Leaf::Number(_) => return Ok(Leaf::Undefined),
+            Leaf::Unit(u) => {
+                if index_of(name) == Some(0) {
+                    Leaf::Unit(u)
+                } else if name == LENGTH {
+                    Leaf::Number(1)
+                } else {
+                    Leaf::Undefined
+                }
+            }
+            Leaf::Value(v) => step_into(v, name)?,
+        };
+    }
+    Ok(cur)
+}
+
+/// What one step by `name` reads from the value `v`.
+fn step_into<'a>(v: &'a [u8], name: &[u8]) -> Result<Leaf<'a>, Refused> {
+    Ok(match part(v)? {
+        Part::Null | Part::Undefined | Part::Bool(_) | Part::Int(_) => Leaf::Undefined,
+        Part::Text(s) if name == LENGTH => Leaf::Number(units(s)),
+        Part::Text(s) => index_of(name).and_then(|i| unit_at(s, i)).map_or(Leaf::Undefined, Leaf::Unit),
+        Part::Object(fields) => fields.find(name)?.map_or(Leaf::Undefined, Leaf::Value),
+        Part::Array(items) if name == LENGTH => Leaf::Number(items.left()),
+        Part::Array(mut items) => match index_of(name).filter(|&i| i < items.left()) {
+            Some(i) => {
+                for _ in 0..i {
+                    items.next().transpose()?;
+                }
+                items.next().transpose()?.map_or(Leaf::Undefined, Leaf::Value)
+            }
+            None => Leaf::Undefined,
+        },
+        Part::Bytes(b) if name == LENGTH => Leaf::Number(len64(b)),
+        Part::Bytes(b) => {
+            index_of(name).and_then(|i| get(b, i)).map_or(Leaf::Undefined, |&n| Leaf::Number(u64::from(n)))
+        }
+    })
+}
+
+/// Writes `new` at `path` in `row`, by `data` 5's laws, and appends the new
+/// row's bytes to `out`. An empty path writes the whole row.
+///
+/// `row` and `new` are each one value read strictly already. On
+/// [`Edit::Same`] or a refusal, `out` is left as it was.
+///
+/// # Errors
+/// [`Refused::TooDeep`] when the new row would nest past 60, and as
+/// [`depth`] for bytes of `row` or `new` that do not parse.
+pub fn set_at(row: &[u8], path: &[Step<'_>], new: &[u8], out: &mut Vec<u8>) -> Result<Edit, Refused> {
+    let deep = depth(new)?;
+    if leaf_at(row, path)?.is(new) {
+        return Ok(Edit::Same);
+    }
+    // Each step is an object around the new value, and the rest of a row
+    // read strictly nests 60 deep at most.
+    let steps = len32(path).ok_or(Refused::TooDeep)?;
+    if steps.saturating_add(deep) > DEPTH_MAX {
+        return Err(Refused::TooDeep);
+    }
+    let mark = out.len();
+    let done = copy_set(Some(row), path, new, true, out);
+    if done.is_err() {
+        out.truncate(mark);
+    }
+    done.map(|()| Edit::Changed)
+}
+
+/// Appends `cur`, or nothing when `cur` is `None`, with `new` at `path`:
+/// `data` 5's `pathCopy`.
+fn copy_set(cur: Option<&[u8]>, path: &[Step<'_>], new: &[u8], root: bool, out: &mut Vec<u8>) -> Result<(), Refused> {
+    let Some((step, rest)) = path.split_first() else {
+        out.extend_from_slice(new);
+        return Ok(());
+    };
+    let mut buf = [0; ix(DIGITS)];
+    let name = step.name(&mut buf);
+    let Some(cur) = cur else { return clean(name, rest, new, out) };
+    if root && cur.first() != Some(&OBJECT) {
+        depth(cur)?;
+    }
+    match cur.first() {
+        Some(&OBJECT) => {
+            let spot = locate(cur, name)?;
+            out.push(OBJECT);
+            match spot.hit {
+                Some(hit) => {
+                    put_varint(out, spot.count);
+                    out.extend_from_slice(hit.before);
+                    out.extend_from_slice(hit.key);
+                    copy_set(Some(hit.value), rest, new, false, out)?;
+                    out.extend_from_slice(hit.after);
+                }
+                None => {
+                    put_varint(out, spot.count + 1);
+                    out.extend_from_slice(spot.fields);
+                    put_bytes(out, name);
+                    copy_set(None, rest, new, false, out)?;
+                }
+            }
+            Ok(())
+        }
+        Some(&TEXT) if root => {
+            let mut r = Reader::new(cur);
+            r.u8()?;
+            let s = r.text()?;
+            let hit = index_of(name).filter(|&i| i < units(s));
+            out.push(OBJECT);
+            put_varint(out, units(s) + u64::from(hit.is_none()));
+            for (j, u) in (0u64..).zip(s.encode_utf16()) {
+                put_bytes(out, decimal(j, &mut buf));
+                if Some(j) == hit {
+                    copy_set(None, rest, new, false, out)?;
+                } else {
+                    put_unit(out, u);
+                }
+            }
+            if hit.is_none() {
+                put_bytes(out, step.name(&mut buf));
+                copy_set(None, rest, new, false, out)?;
+            }
+            Ok(())
+        }
+        Some(&BYTES) => {
+            let mut r = Reader::new(cur);
+            r.u8()?;
+            let b = r.bytes()?;
+            let hit = index_of(name).filter(|&i| i < len64(b));
+            out.push(OBJECT);
+            put_varint(out, len64(b) + u64::from(hit.is_none()));
+            for (j, &n) in (0u64..).zip(b) {
+                put_bytes(out, decimal(j, &mut buf));
+                if Some(j) == hit {
+                    copy_set(None, rest, new, false, out)?;
+                } else {
+                    out.push(INT);
+                    put_int(out, i64::from(n));
+                }
+            }
+            if hit.is_none() {
+                put_bytes(out, step.name(&mut buf));
+                copy_set(None, rest, new, false, out)?;
+            }
+            Ok(())
+        }
+        _ => clean(name, rest, new, out),
+    }
+}
+
+/// Appends a clean `{}` holding `name`, with `new` at `rest` below it.
+fn clean(name: &[u8], rest: &[Step<'_>], new: &[u8], out: &mut Vec<u8>) -> Result<(), Refused> {
+    out.push(OBJECT);
+    put_varint(out, 1);
+    put_bytes(out, name);
+    copy_set(None, rest, new, false, out)
+}
+
+/// An object's fields, and the first one named as asked for.
+struct Spot<'a> {
+    count: u64,
+    /// All the fields' bytes.
+    fields: &'a [u8],
+    hit: Option<Hit<'a>>,
+}
+
+/// One field of an object, and the fields' bytes around it.
+struct Hit<'a> {
+    before: &'a [u8],
+    /// The key, with its length.
+    key: &'a [u8],
+    value: &'a [u8],
+    after: &'a [u8],
+}
+
+/// Reads the object `v` by its structure, and finds its field `name`.
+fn locate<'a>(v: &'a [u8], name: &[u8]) -> Result<Spot<'a>, Refused> {
+    let mut r = Reader::new(v);
+    r.u8()?;
+    let count = r.varint()?;
+    let start = r;
+    let mut found = None;
+    for _ in 0..count {
+        let at = r;
+        let key = r.bytes()?;
+        let key_end = r;
+        let value = r.skip_value()?;
+        if found.is_none() && key == name {
+            found = Some((at, key_end, value, r));
+        }
+    }
+    if !r.is_done() {
+        return Err(Refused::Trailing);
+    }
+    let hit = found.map(|(at, key_end, value, after)| Hit {
+        before: at.since(start),
+        key: key_end.since(at),
+        value,
+        after: r.since(after),
+    });
+    Ok(Spot { count, fields: r.since(start), hit })
+}
+
+/// Removes the field at `path` from `row`, by `data` 5's laws, and appends
+/// the new row's bytes to `out`.
+///
+/// `row` is one value read strictly already. On [`Edit::Same`] or a
+/// refusal, `out` is left as it was.
+///
+/// # Errors
+/// [`Refused::EmptyPath`] for a path of no steps; [`Refused::SparseHole`]
+/// for an array's item or its `length`; and as [`depth`] for bytes of `row`
+/// that do not parse.
+pub fn remove_at(row: &[u8], path: &[Step<'_>], out: &mut Vec<u8>) -> Result<Edit, Refused> {
+    if path.is_empty() {
+        return Err(Refused::EmptyPath);
+    }
+    let mark = out.len();
+    let done = remove_in(row, path, true, out);
+    if done != Ok(Edit::Changed) {
+        out.truncate(mark);
+    }
+    done
+}
+
+/// Appends `cur` with the field at `path` removed: `data` 5's
+/// `pathDelete`. On [`Edit::Same`], what it appended is not a value.
+fn remove_in(cur: &[u8], path: &[Step<'_>], root: bool, out: &mut Vec<u8>) -> Result<Edit, Refused> {
+    let Some((step, rest)) = path.split_first() else { return Ok(Edit::Same) };
+    let mut buf = [0; ix(DIGITS)];
+    let name = step.name(&mut buf);
+    if root && cur.first() != Some(&OBJECT) {
+        depth(cur)?;
+    }
+    match cur.first() {
+        Some(&OBJECT) => {
+            let spot = locate(cur, name)?;
+            let Some(hit) = spot.hit else { return Ok(Edit::Same) };
+            out.push(OBJECT);
+            if rest.is_empty() {
+                if hit.value == [UNDEFINED] {
+                    return Ok(Edit::Same);
+                }
+                put_varint(out, spot.count - 1);
+                out.extend_from_slice(hit.before);
+                out.extend_from_slice(hit.after);
+                return Ok(Edit::Changed);
+            }
+            put_varint(out, spot.count);
+            out.extend_from_slice(hit.before);
+            out.extend_from_slice(hit.key);
+            let inner = remove_in(hit.value, rest, false, out)?;
+            out.extend_from_slice(hit.after);
+            Ok(inner)
+        }
+        Some(&ARRAY) => {
+            let mut r = Reader::new(cur);
+            r.u8()?;
+            let count = r.varint()?;
+            let i = index_of(name).filter(|&i| i < count);
+            if rest.is_empty() {
+                // An item is always the array's own, and so is `length`.
+                return if i.is_some() || name == LENGTH { Err(Refused::SparseHole) } else { Ok(Edit::Same) };
+            }
+            let Some(i) = i else { return Ok(Edit::Same) };
+            let start = r;
+            let mut found = None;
+            for j in 0..count {
+                let at = r;
+                let item = r.skip_value()?;
+                if j == i {
+                    found = Some((at, item, r));
+                }
+            }
+            if !r.is_done() {
+                return Err(Refused::Trailing);
+            }
+            let Some((at, item, after)) = found else { return Ok(Edit::Same) };
+            out.push(ARRAY);
+            put_varint(out, count);
+            out.extend_from_slice(at.since(start));
+            let inner = remove_in(item, rest, false, out)?;
+            out.extend_from_slice(r.since(after));
+            Ok(inner)
+        }
+        Some(&BYTES) => {
+            let mut r = Reader::new(cur);
+            r.u8()?;
+            let b = r.bytes()?;
+            // Below a byte is a number, which holds no field; `length` is
+            // not the bytes' own.
+            let hit = index_of(name).filter(|&i| i < len64(b));
+            let (Some(i), true) = (hit, rest.is_empty()) else { return Ok(Edit::Same) };
+            out.push(OBJECT);
+            put_varint(out, len64(b) - 1);
+            for (j, &n) in (0u64..).zip(b) {
+                if j != i {
+                    put_bytes(out, decimal(j, &mut buf));
+                    out.push(INT);
+                    put_int(out, i64::from(n));
+                }
+            }
+            Ok(Edit::Changed)
+        }
+        // A text, and every other value, holds no field of its own.
+        _ => Ok(Edit::Same),
+    }
+}
