@@ -10,8 +10,42 @@ It holds no state and makes no decision. The kernel decides and calls this
 crate for bytes, so the rule markers live in the [kernel](../kernel), and
 this crate needs no dependency at all.
 
-It is empty today. The forms come in slice 1a, a few at a time, each with
-golden bytes made by hand from the page.
+The forms come in slice 1a, a few at a time, in the order of the kernel's
+[design](../kernel/DESIGN.md) (section 6, stage A). Built so far:
+
+| File | SHAPES | Holds |
+|---|---|---|
+| `src/num.rs` | 1 | `u16`, `u32`, `u64`, `varint` (the shortest form only), zigzag; the strict `Reader`; the one bridge to `usize` |
+| `src/text.rs` | 1 | `bytes` and `text`: a length, then the bytes; text must be UTF-8 |
+| `src/crc.rs` | 1, 5.3 | CRC-32/IEEE, slice-by-8, its tables built at compile time |
+| `src/version.rs` | 3.1, 3.2 | a version: as a position (two varints) and as a number below 2^63; the epoch and sequence split as one constant, `SEQ_BITS` (question 7, the owner's) |
+| `src/slot.rs` | 2 | a partition's slot: FNV-1a 64 over its payload, masked |
+
+Still to come: values and the edits, then changes, records, batches and
+the ask's parts.
+
+Every read is strict. It never panics and never reads past the end: it
+gives a `Refused` that names what was wrong (`PastEnd`, `LongVarint`,
+`NotUtf8` and so on), and leaves the reader where it was. `tests/strict.rs`
+checks this over seeded random bytes, and that an accepted read took
+exactly the bytes the writer gives for what it read: a value has one legal
+form.
+
+## Golden files
+
+`golden/*.txt` holds one case a file. Each line is hex bytes, then `#` and
+the SHAPES field they hold. They are written by hand from the page's
+tables, never by an encoder, so a mistake this crate's writer and reader
+share still shows. `tests/golden.rs` encodes each case's meaning and
+compares the bytes, and decodes the bytes and compares the meaning; a file
+whose name starts `bad-` holds bytes the page makes illegal, which must be
+refused by name. Every file has a case there, and every case a file. The
+simulator's plain codec (step A5) and, later, the TypeScript client will
+read the same files with readers of their own.
+
+The slot's two files carry the page's check values (SHAPES 2). The
+simulator's world takes its slot from the same hash, and
+`crates/sim/tests/slot.rs` checks the two agree.
 
 ## Rules the crate keeps
 
