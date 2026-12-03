@@ -3,7 +3,14 @@
 //! - no hashed containers (their order can change between runs);
 //! - no machine-sized integers and no floats: the only file that may name
 //!   `usize` is `num.rs`, the bridge to slice positions;
-//! - no `unsafe`, no `std`.
+//! - no `unsafe`, no `std`;
+//! - no file takes code or bytes from a file the scans never read: no
+//!   `#[path = ...]`, alone or in a `cfg_attr`, no `include!`,
+//!   `include_str!` or `include_bytes!`, and no module declared with no body
+//!   (`mod name;`) but in `lib.rs`, the crate's root. So the scans read every
+//!   file the crate builds, from `src/` down, and the plain model (the wall
+//!   below) cannot run another file's code, `wire`'s included, under its own
+//!   name.
 //!
 //! The WASM build is 32-bit and the native build is 64-bit. A machine-sized
 //! number in state or in the trace would make the two disagree. Probe P2's
@@ -34,7 +41,7 @@
 //! crate. Of the tests, only the slot test takes from `wire`.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// A letter, a digit or `_`: a part of a name.
 fn is_ident(c: char) -> bool {
@@ -257,26 +264,126 @@ fn unreadable(name: &str, n: usize) -> String {
     format!("{name}:{n}: a string or a comment that never closes")
 }
 
-/// The lines of one file that break a rule, as `file:line: word`.
+/// Every `.rs` file under `dir`, in a fixed order, as (path from `src/`, path).
+fn sources(dir: &Path, from: &str, out: &mut Vec<(String, PathBuf)>) {
+    let mut entries: Vec<_> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
+    entries.sort();
+    for p in entries {
+        let name = format!("{from}{}", p.file_name().unwrap().to_string_lossy());
+        if p.is_dir() {
+            sources(&p, &format!("{name}/"), out);
+        } else if name.ends_with(".rs") {
+            out.push((name, p));
+        }
+    }
+}
+
+/// The bare code of a file's shipped lines as one text, so that what runs
+/// over lines is read whole, with the number each line has in the file.
+struct Joined {
+    text: String,
+    numbers: Vec<usize>,
+}
+
+impl Joined {
+    fn new(lines: &[Line]) -> Self {
+        let text = lines.iter().map(|l| l.bare.as_str()).collect::<Vec<_>>().join("\n");
+        Joined { text, numbers: lines.iter().map(|l| l.n).collect() }
+    }
+
+    /// The line number in the file of the text's byte `at`.
+    fn line(&self, at: usize) -> usize {
+        self.numbers[self.text[..at].matches('\n').count()]
+    }
+}
+
+/// Each name in `text`, with the byte where it starts: a run of letters,
+/// digits and `_` that does not start with a digit.
+fn names(text: &str) -> Vec<(usize, &str)> {
+    let mut out = Vec::new();
+    let mut start = None;
+    for (i, c) in text.char_indices().chain([(text.len(), ' ')]) {
+        match (start, is_ident(c)) {
+            (None, true) => start = Some(i),
+            (Some(s), false) => {
+                if !text[s..].starts_with(|c: char| c.is_ascii_digit()) {
+                    out.push((s, &text[s..i]));
+                }
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Each attribute in the shipped code, as (line number, text): from its `[`
+/// to the bracket that closes it, wherever it stands on its line, read
+/// across lines in the bare code, so a word in a string or a comment is not
+/// read as a setting.
+fn attributes(joined: &Joined) -> Vec<(usize, &str)> {
+    let text = joined.text.as_str();
+    let mut out = Vec::new();
+    for (at, _) in text.match_indices('#') {
+        let rest = text[at + 1..].trim_start();
+        let rest = rest.strip_prefix('!').map_or(rest, str::trim_start);
+        if rest.starts_with('[') {
+            out.push((joined.line(at), span(text, text.len() - rest.len())));
+        }
+    }
+    out
+}
+
+/// Each module a file declares with no body (`mod name;`), as its line
+/// number: its code sits in another file, which only the crate's root may
+/// name, so that the scans read every file the crate builds.
+fn outline_mods(joined: &Joined) -> Vec<usize> {
+    let text = joined.text.as_str();
+    let mut out = Vec::new();
+    for (at, word) in names(text) {
+        if word != "mod" {
+            continue;
+        }
+        let rest = text[at + word.len()..].trim_start();
+        let name = rest.find(|c: char| !is_ident(c)).unwrap_or(rest.len());
+        if name > 0 && rest[name..].trim_start().starts_with(';') {
+            out.push(joined.line(at));
+        }
+    }
+    out
+}
+
+/// What reads a file while building, and so brings in code or bytes the
+/// scans never read.
+const INCLUDE: [&str; 3] = ["include", "include_bytes", "include_str"];
+
+/// The lines of one file that break a rule, as `file:line: word`, in line
+/// order. `name` is the file's path from `src/`. A file whose string or
+/// block comment never closes is reported as such: the scan cannot read it.
 fn broken_in(name: &str, text: &str) -> Vec<String> {
     let lines = match shipped(text) {
         Ok(lines) => lines,
         Err(n) => return vec![unreadable(name, n)],
     };
-    let mut broken = Vec::new();
+    let mut broken: Vec<(usize, &str)> = Vec::new();
     for line in &lines {
         let (n, code) = (line.n, line.code.as_str());
         let mut banned = vec!["HashMap", "HashSet", "isize", "f32", "f64", "unsafe", "std"];
         if name != "num.rs" {
             banned.push("usize");
         }
-        for word in banned {
-            if has_word(code, word) {
-                broken.push(format!("{name}:{n}: `{word}`"));
-            }
-        }
+        broken.extend(banned.into_iter().filter(|w| has_word(code, w)).map(|w| (n, w)));
+        broken.extend(INCLUDE.into_iter().filter(|w| has_word(&line.bare, w)).map(|w| (n, w)));
     }
-    broken
+    let joined = Joined::new(&lines);
+    let paths = attributes(&joined).into_iter().filter(|(_, text)| has_word(text, "path"));
+    broken.extend(paths.map(|(n, _)| (n, "path")));
+    if name != "lib.rs" {
+        broken.extend(outline_mods(&joined).into_iter().map(|n| (n, "mod")));
+    }
+    broken.sort_unstable();
+    broken.dedup();
+    broken.into_iter().map(|(n, word)| format!("{name}:{n}: `{word}`")).collect()
 }
 
 /// `body` as the one line of a unit test module.
@@ -286,14 +393,13 @@ fn test_module(body: &str) -> String {
 
 #[test]
 fn sim_source_keeps_the_rules() {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut files: Vec<_> = fs::read_dir(&src).unwrap().map(|e| e.unwrap().path()).collect();
-    files.sort();
+    let mut files = Vec::new();
+    sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), "", &mut files);
     assert!(files.len() >= 15, "found only {} source files", files.len());
+    assert!(files.iter().any(|(name, _)| name == "lib.rs"), "found no src/lib.rs");
     let mut broken = Vec::new();
-    for file in &files {
-        let name = file.file_name().unwrap().to_string_lossy().into_owned();
-        broken.extend(broken_in(&name, &fs::read_to_string(file).unwrap()));
+    for (name, path) in &files {
+        broken.extend(broken_in(name, &fs::read_to_string(path).unwrap()));
     }
     assert!(broken.is_empty(), "the sim crate breaks its rules:\n{}", broken.join("\n"));
     let manifest = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
@@ -668,6 +774,46 @@ fn the_sim_scan_can_fail() {
     assert!(broken_in("num.rs", "pub fn ix(i: u32) -> usize { usize::try_from(i).unwrap() }").is_empty());
     assert!(!broken_in("num.rs", "pub fn back(i: u32) -> isize { 0 }").is_empty());
     assert!(broken_in("lead.rs", "fn find_usize_free(stdin_like: u32) {}").is_empty());
+    // Code or bytes from a file the scans never read: a `#[path]` in any
+    // attribute, wherever it stands and across lines, a file read while
+    // building, and a module with no body outside the crate's root.
+    let elsewhere = [
+        "#[path = \"../../wire/src/slot.rs\"] mod from_wire;",
+        "#[path = \"../../wire/src/slot.rs\"]",
+        "#[cfg_attr(test, path = \"elsewhere.rs\")]",
+        "let q = '\"'; #[rustfmt::skip] #[path = \"x.rs\"] mod x {} let r = '\"';",
+        "include!(\"../../wire/src/crc.rs\");",
+        "const T: &[u8] = include_bytes!(\"table.bin\");",
+        "const P: &str = core::include_str!(\"../../../spec/SHAPES.md\");",
+        "mod from_wire;",
+        "pub(crate) mod helpers ;",
+    ];
+    for line in elsewhere {
+        assert!(!broken_in("lead_plain_shapes.rs", line).is_empty(), "not seen: {line}");
+        assert!(broken_in("lead_plain_shapes.rs", &format!("// {line}")).is_empty(), "seen in a comment: {line}");
+        assert!(broken_in("lead_plain_shapes.rs", &test_module(line)).is_empty(), "seen in a unit test: {line}");
+        let method = format!("impl Session {{\n    #[cfg(test)]\n    pub fn again(&mut self) {{}}\n    {line}\n}}");
+        assert!(!broken_in("lead_plain_shapes.rs", &method).is_empty(), "hidden by a test-only method: {line}");
+    }
+    let file = "#[cfg_attr(\n    test,\n    path = \"elsewhere.rs\"\n)]\nmod x {}";
+    assert_eq!(broken_in("lead_path.rs", file), ["lead_path.rs:1: `path`"]);
+    let file = "pub fn f() {}\npub mod\n    from_wire\n;";
+    assert_eq!(broken_in("lead.rs", file), ["lead.rs:2: `mod`"]);
+    // The crate's root declares the modules; a field, a method or a string
+    // named `path`, and an inline module, are fine.
+    assert!(broken_in("lib.rs", "#![no_std]\npub mod lead;\npub mod num;").is_empty());
+    assert!(!broken_in("lib.rs", "#[path = \"../../wire/src/lib.rs\"]\npub mod wire_copy;").is_empty());
+    let fine = [
+        "pub fn path(&self) -> &[u8] { &self.path }",
+        "let whole = it.path.is_empty();",
+        "#[must_use = \"the field path is lost\"]",
+        "let included = 1;",
+        "mod inline {\n    pub fn f() {}\n}",
+        "let s = \"mod x; include!()\";",
+    ];
+    for line in fine {
+        assert!(broken_in("lead_plain.rs", line).is_empty(), "reported, but fine: {line}");
+    }
     // A line with an item after its attribute is no attribute line: the
     // `#[cfg(test)]` is that item's, and the module below it ships.
     let file = "#[cfg(test)]\n#[rustfmt::skip] fn early() {}\nmod tests {\n    use std::vec::Vec;\n}";
