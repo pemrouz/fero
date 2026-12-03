@@ -1,0 +1,82 @@
+//! The runner's kernel modes, each in a process of its own: what it prints
+//! and how it ends. A process of its own because `kernel-events --off`
+//! switches a rule off, and the switch is one for every thread of a test
+//! run (the kernel's design, 4.5).
+
+use std::process::Command;
+
+/// Runs the runner with `args`: its exit code and its standard output.
+fn run(args: &[&str]) -> (Option<i32>, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_sim-run"))
+        .args(args)
+        .env_remove("RULE_OFF")
+        .env_remove("RULE_HIT_FILE")
+        .output()
+        .expect("the runner runs");
+    (out.status.code(), String::from_utf8(out.stdout).expect("the runner prints text"))
+}
+
+#[test]
+fn a_seed_on_the_kernels_path_stops_at_its_first_input_not_built() {
+    // Step B1: the door is built and no input's function is. The stand-in's
+    // first take is a seed's first input; with a listener on, each new copy
+    // is first told to listen.
+    let (code, out) = run(&["lead", "base", "1", "2", "--option", "kag-c0", "--writes-only", "--path", "kernel"]);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        out,
+        "FAIL lead base kag-c0 seed 1: kernel: Input::Take is not built yet; step B8 builds it (DESIGN 6)\n"
+    );
+    let (code, out) = run(&["lead", "listen", "1", "1", "--option", "kag-c0", "--writes-only", "--path", "kernel"]);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        out,
+        "FAIL lead listen kag-c0 seed 1: kernel: Input::Listen is not built yet; step B8 builds it (DESIGN 6)\n"
+    );
+}
+
+#[test]
+fn the_models_path_is_the_default_and_prints_the_same() {
+    let model = run(&["lead", "base", "1", "1", "--option", "kag-c0", "--writes-only", "--path", "model"]);
+    let plain = run(&["lead", "base", "1", "1", "--option", "kag-c0", "--writes-only"]);
+    assert_eq!(model, plain);
+    assert_eq!(plain.0, Some(0));
+    assert!(plain.1.ends_with("ok lead base kag-c0: 1 seeds, writes-only\n"), "{}", plain.1);
+}
+
+#[test]
+fn a_sweep_on_the_kernels_path_says_so() {
+    let (code, out) = run(&[
+        "lead-sweep",
+        "--option",
+        "kag-c0",
+        "--count",
+        "1",
+        "--configs",
+        "base",
+        "--writes-only",
+        "--path",
+        "kernel",
+    ]);
+    assert_eq!(code, Some(1));
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(
+        lines.first(),
+        Some(&"FAIL lead sweep kag-c0 base seed 1: kernel: Input::Take is not built yet; step B8 builds it (DESIGN 6)")
+    );
+    assert!(lines.contains(&"path base kernel"));
+    assert_eq!(lines.last(), Some(&"FAIL lead sweep kag-c0: 0 seeds, 1 red, writes-only, kernel path"));
+}
+
+#[test]
+fn the_event_tables_are_green_and_a_rule_no_marker_holds_does_not_bite() {
+    let (code, out) = run(&["kernel-events"]);
+    assert_eq!(code, Some(0));
+    assert!(out.ends_with("ok kernel-events: 1 of 1 tables green\n"), "{out}");
+    // No marker holds this id, so switched off it changes nothing: no table
+    // goes red, and the run says the rule does not bite.
+    let (code, out) = run(&["kernel-events", "--off", "no-such-rule.1"]);
+    assert_eq!(code, Some(1));
+    assert!(out.contains("table new-copy (E12): green, and green with no-such-rule.1 off\n"), "{out}");
+    assert!(out.ends_with("FAIL kernel-events --off no-such-rule.1: no table goes red, of 1\n"), "{out}");
+}

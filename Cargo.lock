@@ -39,6 +39,7 @@ dependencies = [
 name = "sim-run"
 version = "0.0.0"
 dependencies = [
+ "rule",
  "sim",
 ]
 

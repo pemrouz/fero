@@ -13,6 +13,10 @@ path = "src/main.rs"
 
 [dependencies]
 sim = { path = "../sim" }
+# The rule switch read from the environment (RULE_OFF, RULE_HIT_FILE), for the
+# kernel's event tables and plants. A test build only: it uses std, and the
+# kernel's own graph never has it (tools/kernel-switch.mjs).
+rule = { path = "../rule", features = ["switch-env"] }
 
 # A command line tool: it prints, and it reads the clock for its own timing.
 # So it takes the workspace list without the no_std and no-print lines.

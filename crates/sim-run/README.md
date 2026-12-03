@@ -6,12 +6,13 @@ kernel rules.
     cargo run -q --release -p sim-run -- seeds <start> <count>          # one line per seed: seed, events, trace hash
     cargo run -q --release -p sim-run -- fresh <start> <count>          # the same for the fresh-world scenario
     cargo run -q --release -p sim-run -- time  <start> <count> <reps>   # times the seeds, one line per repeat
-    cargo run -q --release -p sim-run -- lead <config> <start> <count> --option <O> [--plant <P>] [--heal N] [--writes-only]
+    cargo run -q --release -p sim-run -- lead <config> <start> <count> --option <O> [--plant <P>] [--heal N] [--writes-only] [--path model|kernel]
     cargo run -q --release -p sim-run -- lead-plants --option <O> [--max N] [--only id,...] [--heal N] [--writes-only]
     cargo run -q --release -p sim-run -- lead-scripts --option <O> [--writes-only]
     cargo run -q --release -p sim-run -- lead-path --option <O>
-    cargo run -q --release -p sim-run -- lead-sweep --option <O> [--shard i/n] [--from S] [--count N] [--configs a,b] [--control] [--heal N] [--writes-only]
-    cargo run -q --release -p sim-run -- lead-cover --option <O> [--control] [--sweep-only] [--configs a,b] [--count N] [--writes-only] <files...>
+    cargo run -q --release -p sim-run -- lead-sweep --option <O> [--shard i/n] [--from S] [--count N] [--configs a,b] [--control] [--heal N] [--writes-only] [--path model|kernel]
+    cargo run -q --release -p sim-run -- lead-cover --option <O> [--control] [--sweep-only] [--configs a,b] [--count N] [--writes-only] [--path model|kernel] <files...>
+    cargo run -q --release -p sim-run -- kernel-events [--off <id>]
 
 `lead` runs the leader-path model ([models/leader-path](../../models/leader-path/README.md)): one
 line per seed (seed, events, trace hash), then `ok lead <config> <O>: <count> seeds`. A seed whose
@@ -110,6 +111,36 @@ reached in N seeds of tail` and it counts neither way, and the last line says `,
 reached`. The control `ka-c0` is
 read only with calls, so the flag refuses it. Without the flag nothing changes.
 
+`--path model|kernel` names the path each copy runs (the kernel's
+[design](../kernel/DESIGN.md), 5.3): `model`, the model's own and the default, or `kernel`, the
+[kernel](../kernel/README.md) driven through its door by `sim`'s `KernelPath`. Without the flag, or
+with `--path model`, nothing changes. `lead`, `lead-sweep` and `lead-cover` take the kernel's path,
+and their last lines end `, kernel path`. `lead-sweep` also prints `path <config> kernel` after each
+configuration, and `lead-cover` fails a sweep whose shards ran on the other path (`FAIL lead sweep
+<O>: base has 1 of its 2 shards run on the model's path`), so the two paths' files are never summed
+as one. On the kernel's path the minimum on `transfer-drop` is `MISSED`, since the scripts run on it
+only from step B7. `lead-scripts` refuses the kernel's path until step B7, `lead-plants` until step
+B9 (its plants switch the kernel's rules off) and `lead-path` until stage D (the design, 6); each
+exits 2 having run nothing. A seed on the kernel's path stops at the first input whose function the
+kernel has not built yet, red, with the panic that names the input and the step that builds it. At
+step B1 no input's function is built, so every seed stops at its first input: `FAIL lead base
+kag-c0 seed 1: kernel: Input::Take is not built yet; step B8 builds it (DESIGN 6)`, the stand-in's
+first take (with a listener on, `Input::Listen`). Only `kag-c0` is built for the kernel, and on the
+kernel's path a plant, a call and a hand-in each stop the seed with the step that builds them.
+
+`kernel-events` runs the kernel's event tables (the design, 5.2; `sim`'s `kernel_events.rs`) with
+every rule on, one line a table (`table new-copy (E12): green`), and ends `ok kernel-events: N of N
+tables green`. `kernel-events --off <id>` runs each table with every rule on, then again with that
+rule switched off, in this one process. It ends `ok kernel-events --off <id>: it bites: K of N
+tables red` only if every table is green with every rule on and some table goes red with the rule
+off; else `FAIL kernel-events --off <id>: no table goes red, of N`. So a rule is seen to bite before
+the world can run it (the design's gate 10). A test never switches a rule off in its own threads,
+since the switch is one for the whole process: `tests/kernel.rs` runs the modes as processes of
+their own. The crate turns on the `rule` crate's `switch-env`, so a rule can also be switched off
+by `RULE_OFF`, and a file named by `RULE_HIT_FILE` is made the first time that rule's marker is
+reached; the kernel's path and the tables set the switch themselves before each call into the
+kernel.
+
 [models/leader-path/run.sh](../../models/leader-path/run.sh) runs all of it and ends `ok leader-path`.
 `HEAL=N` runs its sweeps and plants at that heal and writes the run to `results/heal-N/`, never to
 `results/`. `WRITES_ONLY=1` runs the writes-only reading instead: the scripts, the sweep, the cover
@@ -124,5 +155,10 @@ It is a crate of its own so that the `sim` library stays free of `std`.
 `cargo test --release -p sim-run` runs its own tests: how `lead-cover` reads a shard file and
 checks that its seeds add up and that its shards ran one reading, the monitors the writes-only
 reading asks for, decision E13's rule for a plant's catch, that a plant counted only if reached
-fails when a seed reached it and none caught it, and that `lead-plants --only` and `lead-path`
-refuse what the run does not hold.
+fails when a seed reached it and none caught it, that `lead-plants --only` and `lead-path`
+refuse what the run does not hold, the path dial and the modes that refuse the kernel's path,
+that the two paths' files are never summed as one, and when `kernel-events --off` says a rule
+bites. `tests/kernel.rs` runs the runner as a process: a seed on the kernel's path stops at its
+first input not built, the model's path prints the same with and without `--path model`, a sweep on
+the kernel's path says so, and the event tables are green while a rule no marker holds does not
+bite.

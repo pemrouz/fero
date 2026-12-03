@@ -4,7 +4,7 @@
 //! sim-run seeds <start> <count>          one line per seed: seed, events, trace hash
 //! sim-run fresh <start> <count>          the same for the fresh-world scenario
 //! sim-run time  <start> <count> <reps>   runs the seeds <reps> times; one line per repeat
-//! sim-run lead <config> <start> <count> --option <O> [--plant <P>] [--heal N] [--writes-only]
+//! sim-run lead <config> <start> <count> --option <O> [--plant <P>] [--heal N] [--writes-only] [--path P]
 //!                                        the leader-path model: one line per seed,
 //!                                        then `ok lead ...` or `FAIL lead ...`
 //! sim-run lead-plants --option <O> [--max N] [--only id,...] [--heal N] [--writes-only]
@@ -14,15 +14,17 @@
 //!                                        each scripted scenario, clean and with
 //!                                        each plant that names it
 //! sim-run lead-path --option <O>         the `call-behind` path's counts
-//! sim-run lead-sweep --option <O> [--shard i/n] [--from S] [--count N] [--configs a,b] [--control] [--heal N] [--writes-only]
+//! sim-run lead-sweep --option <O> [--shard i/n] [--from S] [--count N] [--configs a,b] [--control] [--heal N] [--writes-only] [--path P]
 //!                                        every configuration's seeds (one shard of
 //!                                        them), then per configuration its counts
-//! sim-run lead-cover --option <O> [--control] [--sweep-only] [--configs a,b] [--count N] [--writes-only] <files...>
+//! sim-run lead-cover --option <O> [--control] [--sweep-only] [--configs a,b] [--count N] [--writes-only] [--path P] <files...>
 //!                                        sums lead-sweep's shard files, checks
 //!                                        that each configuration has all its N
 //!                                        seeds, and reads each of the page's
 //!                                        coverage minima (`--sweep-only`: the
 //!                                        sums alone, as for the deep sweep)
+//! sim-run kernel-events [--off <id>]     the kernel's event tables, one line each,
+//!                                        then `ok kernel-events ...` or `FAIL ...`
 //! ```
 //!
 //! It needs no Node and folds nothing. The lines of `seeds` are what probe
@@ -44,12 +46,33 @@
 //! with no call and no free list, and `lead-scripts` and `lead-plants` the
 //! 21 stage-B plants. The control `ka-c0` is read only with calls, so it
 //! is refused here. Without the flag nothing changes.
+//!
+//! `--path model|kernel` names the path each copy runs (the kernel's design,
+//! 5.3): the model's own, the default, or the kernel driven through its
+//! door. Without the flag nothing changes. `lead`, `lead-sweep` and
+//! `lead-cover` take the kernel's path; on it a `lead-sweep` file says so
+//! in a `path <config> kernel` line, so the two paths' files are never
+//! summed as one, and each mode's last line ends `, kernel path`.
+//! `lead-scripts` refuses it until step B7, `lead-plants` until step B9 and
+//! `lead-path` until stage D (the design, 6). A seed on the kernel's path
+//! stops at the first input whose function the kernel has not built yet,
+//! with a panic that names the input and the step that builds it.
+//!
+//! `kernel-events` runs the kernel's event tables (the design, 5.2) with
+//! every rule on. With `--off <id>` it runs each table with every rule on
+//! and then with that rule off, in this one process: it ends `ok` only if
+//! every table is green with every rule on and some table goes red with the
+//! rule off, so the rule is seen to bite before the world can run it (the
+//! design's gate 10). As the `rule` crate's `switch-env` gives, a file named
+//! by `RULE_HIT_FILE` is made when that rule's marker is first reached.
 
 use sim::exec::{Chaos, Exec, Outcome};
+use sim::kernel_events::{Table, TABLES};
 use sim::lead::{
-    cover_value, run_lead_seed, Config, Counters, LeadWorld, PathTally, Plant, StreamOption, MINIMA,
+    cover_value, run_lead_seed, Config, Counters, LeadWorld, Path, PathTally, Plant, Plantable, StreamOption, MINIMA,
     MINIMA_WRITES_ONLY, PLANTS,
 };
+use sim::lead_kernel::KernelPath;
 use sim::lead_monitor::Seen;
 use sim::lead_path::ModelPath;
 use sim::lead_script::{call_behind, scenario, SCENARIOS, SCRIPTS_WRITES_ONLY};
@@ -124,9 +147,61 @@ fn reading(writes_only: bool) -> &'static str {
     }
 }
 
-/// `lead <config> <start> <count> --option <O>`: runs the seeds; a red seed
-/// stops the run.
+/// The path each copy runs (`--path`): the model's own, or the kernel's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Core {
+    Model,
+    Kernel,
+}
+
+/// The path dial: `--path model|kernel`, the model's when the flag is not
+/// given. None, after a word on stderr, for any other word or none.
+fn path_dial(args: &[String], mode: &str) -> Option<Core> {
+    let given = args.iter().any(|a| a == "--path");
+    match flag(args, "--path") {
+        None if !given => Some(Core::Model),
+        Some("model") => Some(Core::Model),
+        Some("kernel") => Some(Core::Kernel),
+        w => {
+            eprintln!("sim-run {mode}: --path is model or kernel, not {}", w.unwrap_or("nothing"));
+            None
+        }
+    }
+}
+
+/// The end of a mode's last line: `, kernel path` on the kernel's path.
+fn on_path(core: Core) -> &'static str {
+    match core {
+        Core::Model => "",
+        Core::Kernel => ", kernel path",
+    }
+}
+
+/// The path dial of a mode the kernel's path does not run yet. None, after
+/// a word on stderr naming `later`, the step that builds it, on the
+/// kernel's path.
+fn model_only(args: &[String], mode: &str, later: &str) -> Option<()> {
+    match path_dial(args, mode)? {
+        Core::Model => Some(()),
+        Core::Kernel => {
+            eprintln!("sim-run {mode}: --path kernel is not built yet; {later} (DESIGN 6)");
+            None
+        }
+    }
+}
+
+/// `lead <config> <start> <count> --option <O> [--path P]`: runs the
+/// seeds on the path named; a red seed stops the run.
 fn lead(args: &[String]) -> ExitCode {
+    match path_dial(args, "lead") {
+        Some(Core::Model) => lead_on::<ModelPath>(args, Core::Model),
+        Some(Core::Kernel) => lead_on::<KernelPath>(args, Core::Kernel),
+        None => ExitCode::from(2),
+    }
+}
+
+/// `lead` on the path `P`.
+fn lead_on<P: Path + Plantable>(args: &[String], core: Core) -> ExitCode {
     let num = |i: usize| args.get(i).and_then(|s| s.parse::<u64>().ok());
     let (Some(name), Some(start), Some(count)) = (args.get(1), num(2), num(3)) else { return usage() };
     let Some(oname) = flag(args, "--option") else {
@@ -156,7 +231,7 @@ fn lead(args: &[String]) -> ExitCode {
     // A monitor's panic is reported on one line below, not by the hook.
     std::panic::set_hook(Box::new(|_| {}));
     let new = || {
-        let mut w = LeadWorld::<ModelPath>::new(cfg, opt);
+        let mut w = LeadWorld::<P>::new(cfg, opt);
         w.set_plant(plant);
         Exec::new(w)
     };
@@ -208,11 +283,11 @@ fn lead(args: &[String]) -> ExitCode {
         per_mille(sum.client_calls_unknown, sum.client_calls_ended),
         sum.relayed_calls_ok
     );
-    let wo = reading(wo);
+    let (wo, on) = (reading(wo), on_path(core));
     if heal == Config::BASE.heal_ticks {
-        println!("ok lead {name} {oname}: {count} seeds{wo}");
+        println!("ok lead {name} {oname}: {count} seeds{wo}{on}");
     } else {
-        println!("ok lead {name} {oname}: {count} seeds, heal {heal}{wo}");
+        println!("ok lead {name} {oname}: {count} seeds, heal {heal}{wo}{on}");
     }
     ExitCode::SUCCESS
 }
@@ -261,8 +336,18 @@ fn seen_rows(s: &Seen) -> [(&'static str, u64); 15] {
 /// stops its configuration; the others still run. After each
 /// configuration: its counts, as lines `lead-cover` sums, and with
 /// `--writes-only` a `world <config> writes-only` line, so the two
-/// readings' files are never summed as one.
+/// readings' files are never summed as one. With `--path kernel` the seeds
+/// run on the kernel's path, and a `path <config> kernel` line says so.
 fn lead_sweep(args: &[String]) -> ExitCode {
+    match path_dial(args, "lead-sweep") {
+        Some(Core::Model) => sweep_on::<ModelPath>(args, Core::Model),
+        Some(Core::Kernel) => sweep_on::<KernelPath>(args, Core::Kernel),
+        None => ExitCode::from(2),
+    }
+}
+
+/// `lead-sweep` on the path `P`.
+fn sweep_on<P: Path + Plantable>(args: &[String], core: Core) -> ExitCode {
     let Some((oname, opt)) = option(args, "lead-sweep") else { return ExitCode::from(2) };
     let control = args.iter().any(|a| a == "--control");
     if control != (opt == StreamOption::CONTROL) {
@@ -291,7 +376,7 @@ fn lead_sweep(args: &[String]) -> ExitCode {
             eprintln!("sim-run lead-sweep: no configuration {name} is built");
             return ExitCode::from(2);
         };
-        let new = || Exec::new(LeadWorld::<ModelPath>::new(cfg, opt));
+        let new = || Exec::new(LeadWorld::<P>::new(cfg, opt));
         let mut exec = new();
         let (mut sum, mut tally, mut seen) = (Counters::default(), PathTally::default(), Seen::default());
         let (mut order, mut first_def, mut first_unk) = ((0u64, 0u64, 0u64), None, None);
@@ -351,17 +436,22 @@ fn lead_sweep(args: &[String]) -> ExitCode {
         if wo {
             println!("world {name} writes-only");
         }
+        if core == Core::Kernel {
+            println!("path {name} kernel");
+        }
+        let (wor, on) = (reading(wo), on_path(core));
         if stopped {
-            println!("FAIL lead {name} {oname}: stopped by a red seed after {ran} seeds{}", reading(wo));
+            println!("FAIL lead {name} {oname}: stopped by a red seed after {ran} seeds{wor}{on}");
         } else {
-            println!("ok lead {name} {oname}: {ran} seeds{}", reading(wo));
+            println!("ok lead {name} {oname}: {ran} seeds{wor}{on}");
         }
     }
+    let (wo, on) = (reading(wo), on_path(core));
     if red == 0 {
-        println!("ok lead sweep {oname}: {total} seeds, 0 red{}", reading(wo));
+        println!("ok lead sweep {oname}: {total} seeds, 0 red{wo}{on}");
         ExitCode::SUCCESS
     } else {
-        println!("FAIL lead sweep {oname}: {total} seeds, {red} red{}", reading(wo));
+        println!("FAIL lead sweep {oname}: {total} seeds, {red} red{wo}{on}");
         ExitCode::from(1)
     }
 }
@@ -383,10 +473,12 @@ struct Swept {
     dials: std::collections::BTreeSet<u64>,
     over: u64,
     digest: u64,
-    /// The shards that ran the configuration (its `digest` lines), and of
-    /// them those that ran it writes-only (its `world` lines).
+    /// The shards that ran the configuration (its `digest` lines), of them
+    /// those that ran it writes-only (its `world` lines), and those that
+    /// ran it on the kernel's path (its `path` lines).
     shards: u64,
     writes_only: u64,
+    kernel: u64,
 }
 
 /// Reads one shard file of `lead-sweep` into the sums by configuration.
@@ -445,6 +537,12 @@ fn read_shard(text: &str, by: &mut BTreeMap<String, Swept>) {
             Some("world") if w.len() == 3 && at(2, "writes-only") => {
                 if let Some(c) = config(1) {
                     by.entry(c.into()).or_default().writes_only += 1;
+                }
+            }
+            // `path <config> kernel`: the shard ran it on the kernel's path.
+            Some("path") if w.len() == 3 && at(2, "kernel") => {
+                if let Some(c) = config(1) {
+                    by.entry(c.into()).or_default().kernel += 1;
                 }
             }
             // A red seed: `FAIL lead sweep <O> <config> seed <s>: ...`.
@@ -525,6 +623,22 @@ fn world_gaps(by: &BTreeMap<String, Swept>, writes_only: bool) -> Vec<String> {
         .collect()
 }
 
+/// What is wrong with the path the shards ran, one phrase each: on the
+/// kernel's path, a configuration with a shard run on the model's; on the
+/// model's, one with a shard run on the kernel's. So the two paths' files
+/// are never summed as one.
+fn path_gaps(by: &BTreeMap<String, Swept>, core: Core) -> Vec<String> {
+    by.iter()
+        .filter_map(|(n, s)| {
+            let (other, how) = match core {
+                Core::Kernel => (s.shards.saturating_sub(s.kernel), "on the model's path"),
+                Core::Model => (s.kernel, "on the kernel's path"),
+            };
+            (other > 0).then(|| format!("{n} has {other} of its {} shards run {how}", s.shards))
+        })
+        .collect()
+}
+
 /// What is wrong with the seeds the shards hold, one phrase each: a
 /// configuration asked for (`names`) that is missing, or that has fewer or
 /// more than `count` seeds when no red seed stopped it, and a configuration
@@ -555,8 +669,11 @@ fn seed_gaps(by: &BTreeMap<String, Swept>, names: &[&str], count: u64) -> Vec<St
 /// row says it should, and, for the control, that its `order` count after a
 /// definite answer in `calls` is above 0. With `--writes-only`: every
 /// shard ran writes-only, and the minima and monitors are that reading's.
+/// With `--path kernel`: every shard ran on the kernel's path, and the
+/// scripted minimum is missed until the scripts run on it (step B7).
 fn lead_cover(args: &[String]) -> ExitCode {
     let Some((oname, opt)) = option(args, "lead-cover") else { return ExitCode::from(2) };
+    let Some(core) = path_dial(args, "lead-cover") else { return ExitCode::from(2) };
     let control = args.iter().any(|a| a == "--control");
     if control != (opt == StreamOption::CONTROL) {
         eprintln!("sim-run lead-cover: --control goes with the control option ka-c0, and only with it");
@@ -574,7 +691,7 @@ fn lead_cover(args: &[String]) -> ExitCode {
     for a in args.iter().skip(1) {
         if skip {
             skip = false;
-        } else if a == "--option" || a == "--configs" || a == "--count" {
+        } else if a == "--option" || a == "--configs" || a == "--count" || a == "--path" {
             skip = true;
         } else if !a.starts_with("--") {
             files.push(a.clone());
@@ -590,6 +707,8 @@ fn lead_cover(args: &[String]) -> ExitCode {
     }
     let mut gaps = seed_gaps(&by, &names, count);
     gaps.extend(world_gaps(&by, wo));
+    gaps.extend(path_gaps(&by, core));
+    let (wor, on) = (reading(wo), on_path(core));
     let (mut seeds, mut red) = (0, 0);
     for (name, s) in &by {
         seeds += s.seeds;
@@ -627,9 +746,9 @@ fn lead_cover(args: &[String]) -> ExitCode {
     }
     let whole = red == 0 && gaps.is_empty();
     if whole {
-        println!("ok lead sweep {oname}: {seeds} seeds, 0 red{dial}{}", reading(wo));
+        println!("ok lead sweep {oname}: {seeds} seeds, 0 red{dial}{wor}{on}");
     } else {
-        println!("FAIL lead sweep {oname}: {seeds} seeds, {red} red{dial}{}", reading(wo));
+        println!("FAIL lead sweep {oname}: {seeds} seeds, {red} red{dial}{wor}{on}");
     }
     if sweep_only {
         return if whole { ExitCode::SUCCESS } else { ExitCode::from(1) };
@@ -638,7 +757,9 @@ fn lead_cover(args: &[String]) -> ExitCode {
     let (mut met, mut all) = (0, 0);
     for m in MINIMA.iter().filter(|m| !(control && m.under_test) && (!wo || MINIMA_WRITES_ONLY.contains(&m.id))) {
         all += 1;
-        let (value, note) = if m.config == "transfer-drop" {
+        let (value, note) = if m.config == "transfer-drop" && core == Core::Kernel {
+            (None, " (the scripts run on the kernel's path from step B7)".to_string())
+        } else if m.config == "transfer-drop" {
             match catch_unwind(AssertUnwindSafe(|| sim::lead_script::scenario("transfer-drop", Plant::None, opt))) {
                 Ok(Ok(r)) => (r.what.split_whitespace().next().and_then(|n| n.parse::<u64>().ok()), String::new()),
                 Ok(Err(e)) => (None, format!(" ({e})")),
@@ -684,18 +805,15 @@ fn lead_cover(args: &[String]) -> ExitCode {
         }
     }
     if idle.is_empty() {
-        println!(
-            "ok lead monitors {oname}: every monitor compared in every configuration its row names{}",
-            reading(wo)
-        );
+        println!("ok lead monitors {oname}: every monitor compared in every configuration its row names{wor}{on}");
     } else {
         println!("FAIL lead monitors {oname}: compared nothing: {}", idle.join(", "));
     }
     if met == all && idle.is_empty() && whole {
-        println!("ok lead cover {oname}: {met} of {all} minima met{}", reading(wo));
+        println!("ok lead cover {oname}: {met} of {all} minima met{wor}{on}");
         ExitCode::SUCCESS
     } else {
-        println!("FAILED lead cover {oname}: {met} of {all} minima met{}", reading(wo));
+        println!("FAILED lead cover {oname}: {met} of {all} minima met{wor}{on}");
         ExitCode::from(1)
     }
 }
@@ -736,6 +854,8 @@ fn run_scenario(name: &str, plant: Plant, opt: StreamOption) -> Result<Result<St
 /// then with each built plant that names it. With `--writes-only`: the 10
 /// scenarios with no call and no free list, and the stage-B plants.
 fn lead_scripts(args: &[String]) -> ExitCode {
+    let later = "the scripts run on the model's path only until step B7, which turns `transfer-drop` green";
+    let Some(()) = model_only(args, "lead-scripts", later) else { return ExitCode::from(2) };
     let Some((oname, opt)) = option(args, "lead-scripts") else { return ExitCode::from(2) };
     let Some(wo) = writes_only_dial(args, "lead-scripts", opt) else { return ExitCode::from(2) };
     std::panic::set_hook(Box::new(|_| {}));
@@ -896,6 +1016,8 @@ fn plant_catch_by(
 /// reached is `unproven`, and counts neither way, and one that a seed
 /// reached and no seed caught fails.
 fn lead_plants(args: &[String]) -> ExitCode {
+    let later = "step B9 builds the kernel's plants, which switch its rules off";
+    let Some(()) = model_only(args, "lead-plants", later) else { return ExitCode::from(2) };
     let Some((oname, opt)) = option(args, "lead-plants") else { return ExitCode::from(2) };
     let max: u64 = flag(args, "--max").and_then(|m| m.parse().ok()).unwrap_or(200);
     let only: Vec<&str> = flag(args, "--only").map(|o| o.split(',').collect()).unwrap_or_default();
@@ -1013,6 +1135,8 @@ fn plants_left_out<'a>(only: &[&'a str], wo: bool, opt: StreamOption) -> Vec<&'a
 
 /// `lead-path --option O`: the `call-behind` path's counts for one option.
 fn lead_path(args: &[String]) -> ExitCode {
+    let later = "the cost behind a call is read on the kernel's path at stage D, with calls";
+    let Some(()) = model_only(args, "lead-path", later) else { return ExitCode::from(2) };
     let Some((oname, opt)) = option(args, "lead-path") else { return ExitCode::from(2) };
     if args.iter().any(|a| a == "--writes-only") {
         eprintln!("sim-run lead-path: --writes-only has no form here: the cost behind a call is read with calls");
@@ -1036,6 +1160,72 @@ fn lead_path(args: &[String]) -> ExitCode {
     }
 }
 
+/// One event table's run: `Ok` when it is green, else what went wrong or
+/// the text of its panic.
+fn table_run(t: &Table, off: Option<&str>) -> Result<(), String> {
+    match catch_unwind(AssertUnwindSafe(|| sim::kernel_events::run(t, off))) {
+        Ok(r) => r,
+        Err(p) => Err(panic_text(p.as_ref())),
+    }
+}
+
+/// What `kernel-events` saw: of `all` tables, those `green` with every rule
+/// on, and of them those red with the rule `off` (`bit`).
+fn events_verdict(off: Option<&str>, all: usize, green: usize, bit: usize) -> (bool, String) {
+    let red = all - green;
+    match off {
+        None if red == 0 => (true, format!("ok kernel-events: {green} of {all} tables green")),
+        None => (false, format!("FAIL kernel-events: {green} of {all} tables green, {red} red")),
+        Some(id) if red > 0 => {
+            (false, format!("FAIL kernel-events --off {id}: {red} of {all} tables red with every rule on"))
+        }
+        Some(id) if bit > 0 => (true, format!("ok kernel-events --off {id}: it bites: {bit} of {all} tables red")),
+        Some(id) => (false, format!("FAIL kernel-events --off {id}: no table goes red, of {all}")),
+    }
+}
+
+/// `kernel-events [--off <id>]`: each event table with every rule on, one
+/// line each. With `--off <id>`, each table green with every rule on runs
+/// again with `id` switched off.
+fn kernel_events(args: &[String]) -> ExitCode {
+    let given = args.iter().any(|a| a == "--off");
+    let off = flag(args, "--off").filter(|id| !id.starts_with("--"));
+    if given && off.is_none() {
+        eprintln!("sim-run kernel-events: --off names one rule id");
+        return ExitCode::from(2);
+    }
+    // A table's panic is reported on its line, not by the hook.
+    std::panic::set_hook(Box::new(|_| {}));
+    let (mut green, mut bit) = (0, 0);
+    for t in &TABLES {
+        let what = match (table_run(t, None), off) {
+            (Err(why), _) => format!("red with every rule on: {why}"),
+            (Ok(()), None) => {
+                green += 1;
+                "green".to_string()
+            }
+            (Ok(()), Some(id)) => {
+                green += 1;
+                match table_run(t, Some(id)) {
+                    Ok(()) => format!("green, and green with {id} off"),
+                    Err(why) => {
+                        bit += 1;
+                        format!("green, and red with {id} off: {why}")
+                    }
+                }
+            }
+        };
+        println!("table {} ({}): {what}", t.name, t.event);
+    }
+    let (good, last) = events_verdict(off, TABLES.len(), green, bit);
+    println!("{last}");
+    if good {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
 fn line(seed: u64, o: Outcome) {
     println!("{seed} {} {:016x}", o.events, o.hash);
 }
@@ -1049,6 +1239,7 @@ fn main() -> ExitCode {
         Some("lead-path") => return lead_path(&args),
         Some("lead-sweep") => return lead_sweep(&args),
         Some("lead-cover") => return lead_cover(&args),
+        Some("kernel-events") => return kernel_events(&args),
         _ => {}
     }
     let num = |i: usize| args.get(i).and_then(|s| s.parse::<u64>().ok());
@@ -1282,6 +1473,90 @@ mod tests {
         // mode once ignored the flag and ran with calls.
         let a = args(&["lead-path", "--option", "kag-c0", "--writes-only"]);
         assert_eq!(code(lead_path(&a)), code(ExitCode::from(2)));
+    }
+
+    #[test]
+    fn the_path_dial_is_the_models_unless_it_names_the_kernels() {
+        let dial = |w: &[&str]| path_dial(&args(w), "lead");
+        assert_eq!(dial(&["lead", "base"]), Some(Core::Model), "the model's path is the default");
+        assert_eq!(dial(&["lead", "--path", "model"]), Some(Core::Model));
+        assert_eq!(dial(&["lead", "--path", "kernel"]), Some(Core::Kernel));
+        assert_eq!(dial(&["lead", "--path", "kernels"]), None, "no other word is a path");
+        assert_eq!(dial(&["lead", "--path"]), None, "a flag with no word is not the default");
+        assert_eq!((on_path(Core::Model), on_path(Core::Kernel)), ("", ", kernel path"));
+    }
+
+    #[test]
+    fn the_modes_the_kernels_path_does_not_run_yet_refuse_it() {
+        // Scripts come to the kernel's path at step B7, its plants at B9,
+        // and the cost behind a call at stage D. A mode that ran the
+        // model's path for `--path kernel` would pass the model's run off as
+        // the kernel's.
+        let two = code(ExitCode::from(2));
+        let kernel = |mode: &str| args(&[mode, "--option", "kag-c0", "--writes-only", "--path", "kernel"]);
+        assert_eq!(code(lead_scripts(&kernel("lead-scripts"))), two);
+        assert_eq!(code(lead_plants(&kernel("lead-plants"))), two);
+        let a = args(&["lead-path", "--option", "kag-c0", "--path", "kernel"]);
+        assert_eq!(code(lead_path(&a)), two);
+        for mode in ["lead", "lead-sweep", "lead-cover"] {
+            let a = args(&[mode, "--option", "kag-c0", "--path", "core"]);
+            let c = match mode {
+                "lead" => lead(&a),
+                "lead-sweep" => lead_sweep(&a),
+                _ => lead_cover(&a),
+            };
+            assert_eq!(code(c), two, "{mode} refuses a path that is not one");
+        }
+    }
+
+    #[test]
+    fn a_seed_on_the_kernels_path_stops_red() {
+        // At step B1 the kernel's door is built and no input's function is,
+        // so the first seed stops at its first input: red, and the run with
+        // it. (tests/kernel.rs reads the line it prints.)
+        let a = args(&["lead", "base", "1", "1", "--option", "kag-c0", "--writes-only", "--path", "kernel"]);
+        assert_eq!(code(lead(&a)), code(ExitCode::from(1)));
+    }
+
+    #[test]
+    fn the_two_paths_files_are_never_summed_as_one() {
+        // A shard of `base` ran on the kernel's path, one of `tail` on the
+        // model's.
+        let mut by = BTreeMap::new();
+        read_shard("digest base 0 0\nworld base writes-only\npath base kernel\n", &mut by);
+        read_shard("digest tail 500 3\nworld tail writes-only\nok lead tail kag-c0: 500 seeds, writes-only\n", &mut by);
+        assert_eq!((by["base"].shards, by["base"].kernel, by["tail"].kernel), (1, 1, 0));
+        assert_eq!(path_gaps(&by, Core::Kernel), ["tail has 1 of its 1 shards run on the model's path"]);
+        assert_eq!(path_gaps(&by, Core::Model), ["base has 1 of its 1 shards run on the kernel's path"]);
+        // A path line with any other last word, or naming no configuration
+        // of the page's, is not read.
+        read_shard("path tail model\npath 3502 kernel\npath tail kernel extra\n", &mut by);
+        assert_eq!(by.keys().collect::<Vec<_>>(), ["base", "tail"]);
+        assert_eq!(by["tail"].kernel, 0);
+    }
+
+    #[test]
+    fn kernel_events_bites_only_when_a_table_green_with_every_rule_on_goes_red() {
+        assert_eq!(events_verdict(None, 3, 3, 0), (true, "ok kernel-events: 3 of 3 tables green".into()));
+        assert!(!events_verdict(None, 3, 2, 0).0, "a red table fails the plain run");
+        let id = Some("row-store.1");
+        assert_eq!(
+            events_verdict(id, 3, 3, 1),
+            (true, "ok kernel-events --off row-store.1: it bites: 1 of 3 tables red".into())
+        );
+        assert_eq!(
+            events_verdict(id, 3, 3, 0),
+            (false, "FAIL kernel-events --off row-store.1: no table goes red, of 3".into()),
+            "a rule no table sees switched off does not bite"
+        );
+        // A table red with every rule on shows no bite: the red is not the
+        // rule's.
+        assert!(!events_verdict(id, 3, 2, 1).0);
+        // The plain run, which switches nothing off. (tests/kernel.rs runs
+        // `--off` in a process of its own: the switch is one for every
+        // thread of a test run.)
+        assert_eq!(code(kernel_events(&args(&["kernel-events"]))), code(ExitCode::SUCCESS));
+        assert_eq!(code(kernel_events(&args(&["kernel-events", "--off"]))), code(ExitCode::from(2)));
     }
 
     #[test]
