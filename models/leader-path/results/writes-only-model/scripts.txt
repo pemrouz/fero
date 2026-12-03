@@ -1,0 +1,29 @@
+scenario lag-two-writes: passes: first Taken(Version { epoch: 0, seq: 2 }); second Conflict(Version { epoch: 0, seq: 2 }), judged while the first waited to apply
+scenario lag-two-writes with M1: caught by judge
+scenario new-key-tail: passes: new key taken at Version { epoch: 0, seq: 1 }, again at Version { epoch: 0, seq: 2 } from the overlay, then Taken(Version { epoch: 0, seq: 3 }) once it had its place
+scenario new-key-tail with M1o: caught by judge
+scenario new-key-tail with X1: caught by judge
+scenario new-key-tail with X2: caught by rows
+scenario remove-tail: passes: remove Version { epoch: 0, seq: 2 }; again: Nothing(Version { epoch: 0, seq: 2 }); field write: Refused(15)
+scenario remove-tail with M1p: caught by judge
+scenario remove-tail with G1: caught by judge
+scenario remove-tail with G2: caught by judge
+scenario remove-tail with G3: caught by judge
+scenario gain-fold: passes: server 1 gained with three batches unapplied; the old guard: Conflict(Version { epoch: 0, seq: 4 })
+scenario gain-fold with M2: caught by gain
+scenario cut-and-replace: passes: A (server 2) cut its tail, B (server 1) replaced it; A leads again and judged Taken(Version { epoch: 0, seq: 3 })
+scenario cut-and-replace with M2r: caught by gain
+scenario cut-and-replace with M3: caught by rows
+scenario cut-and-replace with X3: caught by gain
+scenario read-between: passes: read Some(Version { epoch: 0, seq: 1 }) as of the take, after a write
+scenario read-between with M6: caught by reads
+scenario listen-window: passes: 5 notices taken with a listener
+scenario listen-window with M7: caught by mirror
+scenario answer-timing: passes: leader 2 cut; its write and its refusal both went unknown; 5 copies
+scenario answer-timing with X5: caught by answers
+scenario answer-timing with X6: caught by answers
+scenario field-97: passes: 110 field writes applied by every copy
+scenario field-97 with X7: caught by rows
+scenario transfer-drop: passes: 1 proposals dropped during the transfer; the write was refused moved, naming server 0, then landed
+scenario transfer-drop with D1: caught by gain
+ok lead scripts kag-c0: 28 of 28, writes-only
