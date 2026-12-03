@@ -480,7 +480,7 @@ impl Session {
         if stale && code == crate::lead::CONFLICT {
             self.made.stale_conflicts += 1;
         }
-        // @rule new:number.rechain: a call told `unknown` is not sent again;
+        // @rule stream-numbers.14: a call told `unknown` is not sent again;
         // the writer's next copy of any later ask names the call's own number
         // before, so its number becomes a hole. (Planted mistakes s01: no
         // rechain; s02: the rechain names one number too far back.)

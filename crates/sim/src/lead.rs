@@ -768,9 +768,13 @@ const fn row(
 }
 
 /// The page's plant tables, as fixed before any run. A row is never widened
-/// after a run. Since 2026-12-02 the rows of G3, D1, X4, s03, s04, s14 and
-/// s19 name the ledger id they break, where they named the model's own name
-/// before; models/leader-path/README.md maps the old names to the new.
+/// after a run. Each row names the ledger id its plant breaks, or the
+/// model's own `new:` name where the ledger holds no rule of that form.
+/// Since 2026-12-02 the rows of G3, D1, X4, s03, s04, s14 and s19, and
+/// since 2026-12-03 those of s01, s02, s09, s13 and s17, name ledger ids,
+/// where they named the model's own name or a ledger id that has since
+/// split; models/leader-path/README.md maps the old names to the new.
+/// tests/plant_ids.rs checks each row against the ledger.
 pub const PLANTS: [PlantRow; 40] = [
     row(Plant::M1, "M1", "writer-judging.1", "base", &["lag-two-writes"], &["judge", "guard", "current"]),
     row(Plant::M1o, "M1o", "fold-all.2", "base", &["new-key-tail"], &["judge", "guard"]),
@@ -804,8 +808,8 @@ pub const PLANTS: [PlantRow; 40] = [
     row(Plant::G2, "G2", "judged-writes.4", "base", &["remove-tail"], &["judge", "append", "streams", "finish"]),
     row(Plant::G3, "G3", "judged-writes.6", "base", &["remove-tail"], &["judge"]),
     row(Plant::D1, "D1", "writer-judging.11", "", &["transfer-drop"], &["judge", "gain"]),
-    row(Plant::S01, "s01", "new:number.rechain", "links", &["call-unknown"], &["finish"]),
-    row(Plant::S02, "s02", "new:number.rechain", "links", &["call-unknown"], &["calls", "streams"]),
+    row(Plant::S01, "s01", "stream-numbers.14", "links", &["call-unknown"], &["finish"]),
+    row(Plant::S02, "s02", "stream-numbers.14", "links", &["call-unknown"], &["calls", "streams"]),
     row(
         Plant::S03,
         "s03",
@@ -816,7 +820,7 @@ pub const PLANTS: [PlantRow; 40] = [
     ),
     row(Plant::S04, "s04", "stream-numbers.12", "calls", &[], &["judge", "calls", "streams"]),
     row(Plant::S08, "s08", "new:client.wait", "calls", &["call-behind"], &["order"]),
-    row(Plant::S09, "s09", "new:run.stream", "calls", &["chain", "nest-pipe", "nest-cross"], &["finish"]),
+    row(Plant::S09, "s09", "stream-numbers.15", "calls", &["chain", "nest-pipe", "nest-cross"], &["finish"]),
     // s10 stands for `stream-numbers.8`. The model's `new:call.table` (a copy
     // of a call whose run is live waits for that run's answer) is read under
     // the same id: under K-a the take record put the call's number at or
@@ -825,7 +829,7 @@ pub const PLANTS: [PlantRow; 40] = [
     row(Plant::S10, "s10", "stream-numbers.8", "tail", &["call-unknown"], &["answers", "calls"]),
     row(Plant::S11, "s11", "new:call.cancel", "links", &[], &["streams", "finish"]),
     row(Plant::S12, "s12", "new:hold.drop", "tail", &[], &["finish"]),
-    row(Plant::S13, "s13", "new:run.stream", "calls", &["nested"], &["finish"]),
+    row(Plant::S13, "s13", "stream-numbers.15", "calls", &["nested"], &["finish"]),
     row(Plant::S14, "s14", "stream-numbers.12", "tail", &["leader-stream"], &["judge", "gain", "streams"]),
     row(Plant::S15, "s15", "writer-judging.10", "calls", &[], &["calls", "answers"]),
     // s17 runs on `tail`, not the page's `links` (a schedule fix, its row
@@ -833,7 +837,7 @@ pub const PLANTS: [PlantRow; 40] = [
     // a relay's `retry` makes a second run only at a new leader, and in
     // `links` the 6 to 10 tick call timeouts end the call before a leader
     // change can come between (200 seeds of `links`: not caught).
-    row(Plant::S17, "s17", "route-forward.1", "tail", &[], &["calls"]),
+    row(Plant::S17, "s17", "route-forward.3", "tail", &[], &["calls"]),
     // s19 and s20 are read with `judge` too (decision E8): the page's own
     // rule, fixed before the run, puts `judge` in every row whose rule the
     // plain model holds, and it holds `stream-numbers.16` (the page's
@@ -2919,10 +2923,11 @@ impl<P: Path + Plantable> LeadWorld<P> {
         let (gone, kept): (Vec<Relay>, Vec<Relay>) = all.into_iter().partition(|r| r.deadline <= now);
         self.relays[ix(server)] = kept;
         for r in gone {
-            // @rule route-forward.1 (its new clause): a relay whose forward
-            // gets no answer in time answers `unknown`, since it cannot know
-            // whether the leader took the copy. (Planted mistake s17: it
-            // answers `retry`, so a call a leader took is sent again.)
+            // @rule route-forward.3 (written as a new clause of
+            // `route-forward.1` before the ledger held it): a relay whose
+            // forward gets no answer in time answers `unknown`, since it
+            // cannot know whether the leader took the copy. (Planted mistake
+            // s17: it answers `retry`, so a call a leader took is sent again.)
             self.counters.relay_unknown += 1;
             self.ask_marks.insert((r.session, r.link_ask, A_RELAY_UNKNOWN));
             let a = Answer {
@@ -3196,9 +3201,9 @@ impl<P: Path + Plantable> LeadWorld<P> {
         self.next_run += 1;
         let id = self.next_run;
         let call = (ask.session, ask.link_ask);
-        // @rule new:run.stream: under every option but K-a with C0, a run's
-        // asks go in a run stream of their own. (Planted mistakes s09 and
-        // s13: in the server's own session's stream.)
+        // @rule stream-numbers.15: under every option but K-a with C0, a
+        // run's asks go in a run stream of their own. (Planted mistakes s09
+        // and s13: in the server's own session's stream.)
         let streams = self.opt != StreamOption::CONTROL && !matches!(self.plant, Plant::S09 | Plant::S13);
         let session = if streams { run_stream(id) } else { self.sessions[ix(server)].session.id };
         if let Some(g) = group {

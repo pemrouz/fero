@@ -59,6 +59,9 @@ same lines before and after these were added)*.
   one from the other through a third file.
 
 `tests/rules.rs` reads the source and fails if a rule is broken.
+`tests/plant_ids.rs` reads spec/ledger.json and fails if a leader-path plant
+row names an id the ledger does not hold, or not the id whose evidence names
+that plant.
 
 ## The feature `trap-width`
 
