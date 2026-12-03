@@ -19,7 +19,10 @@
 //!
 //! The leader-path model's plain model shares no code with its path: the
 //! plain model's file may take from `lead.rs` only the shared input and
-//! output types, and the two files never name each other.
+//! output types, and the two files never name each other. The plain
+//! model's own SHAPES codec, `lead_plain_shapes.rs`, takes nothing from
+//! either, and neither it nor the plain model names the `wire` or `kernel`
+//! crate. Of the tests, only the slot test takes from `wire`.
 
 use std::fs;
 use std::path::Path;
@@ -128,7 +131,7 @@ fn sim_source_keeps_the_rules() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files: Vec<_> = fs::read_dir(&src).unwrap().map(|e| e.unwrap().path()).collect();
     files.sort();
-    assert!(files.len() >= 14, "found only {} source files", files.len());
+    assert!(files.len() >= 15, "found only {} source files", files.len());
     let mut broken = Vec::new();
     for file in &files {
         let name = file.file_name().unwrap().to_string_lossy().into_owned();
@@ -206,18 +209,70 @@ fn modules_named(text: &str) -> Vec<(usize, String)> {
     out
 }
 
-/// What makes the plain model and the path share code, in words. The plain
-/// model (`plain`) may take from `lead.rs` only the shared input and output
-/// types; each file may name no module but `lead` and `num`, so nothing
-/// reaches the other through a third file; a module is never renamed on
-/// the way in; and neither file names the other.
+/// A line of code with what its string literals hold left out: the quotes
+/// stay, so `"a wire::b"` becomes `""`. An escaped quote does not end a
+/// string.
+fn without_strings(code: &str) -> String {
+    let mut out = String::new();
+    let mut inside = false;
+    let mut chars = code.chars();
+    while let Some(c) = chars.next() {
+        match (inside, c) {
+            (true, '\\') => {
+                chars.next();
+            }
+            (_, '"') => {
+                inside = !inside;
+                out.push(c);
+            }
+            (false, _) => out.push(c),
+            (true, _) => {}
+        }
+    }
+    out
+}
+
+/// Whether a line of code names the crate `name`: a path that starts with
+/// it (`name::`), or a `use` or `extern crate` of it. A word in a string or
+/// a comment is not a crate.
+fn names_crate(code: &str, name: &str) -> bool {
+    let code = without_strings(code);
+    let code = code.as_str();
+    let is_ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let t = code.trim_start();
+    for lead in ["use ", "extern crate "] {
+        if let Some(rest) = t.strip_prefix(lead) {
+            let rest = rest.trim_start().trim_start_matches("::");
+            if rest.strip_prefix(name).is_some_and(|r| !r.starts_with(is_ident)) {
+                return true;
+            }
+        }
+    }
+    let root = format!("{name}::");
+    let mut from = 0;
+    while let Some(i) = code[from..].find(&root) {
+        let start = from + i;
+        if !code[..start].chars().next_back().is_some_and(is_ident) {
+            return true;
+        }
+        from = start + root.len();
+    }
+    false
+}
+
+/// What makes the plain side and the path share code, in words. The plain
+/// side is the plain model (`plain`) and its own SHAPES codec (`shapes`).
+/// The plain model may take from `lead.rs` only the shared input and output
+/// types, and may name no module but `lead`, `num` and its codec; the codec
+/// names no module but `num`; the path names no module but `lead` and
+/// `num`. So nothing reaches the other side through a third file. A module
+/// is never renamed on the way in. The plain side names neither the path
+/// nor the `kernel` and `wire` crates; the path names neither the plain
+/// model nor its codec.
 ///
-/// Two files join this wall when they exist, and not before: the plain
-/// model's own byte codec, `lead_plain_shapes.rs`, on the plain side, and
-/// the kernel's path, `lead_kernel.rs`, on the path side. Then the plain
-/// side names none of `kernel`, `wire`, `lead_path` and `lead_kernel`, and
-/// the path side names neither `lead_plain` nor `lead_plain_shapes`.
-fn shared_code(plain: &str, path: &str) -> Vec<String> {
+/// The kernel's path, `lead_kernel.rs`, joins the path side when it
+/// exists, and not before.
+fn shared_code(plain: &str, shapes: &str, path: &str) -> Vec<String> {
     // Plain data the world hands in, and the shapes the monitors compare.
     let allowed = [
         "Answer",
@@ -244,11 +299,17 @@ fn shared_code(plain: &str, path: &str) -> Vec<String> {
         "Kernel",
         "ClientRule",
         "LogEntry",
+        "Bytes",
     ];
     let mut broken = Vec::new();
-    for (name, text) in [("lead_plain.rs", plain), ("lead_path.rs", path)] {
+    let files: [(&str, &str, &[&str]); 3] = [
+        ("lead_plain.rs", plain, &["lead", "num", "lead_plain_shapes"]),
+        ("lead_plain_shapes.rs", shapes, &["num"]),
+        ("lead_path.rs", path, &["lead", "num"]),
+    ];
+    for (name, text, may) in files {
         for (n, m) in modules_named(text) {
-            if m != "lead" && m != "num" {
+            if !may.contains(&m.as_str()) {
                 broken.push(format!("{name}:{n}: names the module `{m}`"));
             }
         }
@@ -259,10 +320,17 @@ fn shared_code(plain: &str, path: &str) -> Vec<String> {
             }
         }
     }
-    for (n, line) in shipped(plain) {
-        let l = code(line);
-        if has_word(l, "lead_path") || has_word(l, "ModelPath") {
-            broken.push(format!("lead_plain.rs:{n}: names the path"));
+    for (name, text) in [("lead_plain.rs", plain), ("lead_plain_shapes.rs", shapes)] {
+        for (n, line) in shipped(text) {
+            let l = code(line);
+            if has_word(l, "lead_path") || has_word(l, "ModelPath") || has_word(l, "lead_kernel") {
+                broken.push(format!("{name}:{n}: names the path"));
+            }
+            for krate in ["wire", "kernel"] {
+                if names_crate(l, krate) {
+                    broken.push(format!("{name}:{n}: names the crate `{krate}`"));
+                }
+            }
         }
     }
     for (n, w) in taken_from_lead(plain) {
@@ -275,16 +343,24 @@ fn shared_code(plain: &str, path: &str) -> Vec<String> {
         if has_word(l, "lead_plain") || l.contains("Plain::") || has_word(l, "Plain") && l.contains("use ") {
             broken.push(format!("lead_path.rs:{n}: names the plain model"));
         }
+        if has_word(l, "lead_plain_shapes") {
+            broken.push(format!("lead_path.rs:{n}: names the plain model's codec"));
+        }
     }
     broken
 }
 
+/// The three files of the wall, as they are.
+fn wall_files() -> (String, String, String) {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let read = |f: &str| fs::read_to_string(src.join(f)).unwrap();
+    (read("lead_plain.rs"), read("lead_plain_shapes.rs"), read("lead_path.rs"))
+}
+
 #[test]
 fn the_plain_model_shares_no_code() {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let plain = fs::read_to_string(src.join("lead_plain.rs")).unwrap();
-    let path = fs::read_to_string(src.join("lead_path.rs")).unwrap();
-    let broken = shared_code(&plain, &path);
+    let (plain, shapes, path) = wall_files();
+    let broken = shared_code(&plain, &shapes, &path);
     assert!(broken.is_empty(), "the path and the plain model share code:\n{}", broken.join("\n"));
 }
 
@@ -298,10 +374,8 @@ fn the_shared_code_scan_can_fail() {
     let text = "impl S {\n    #[cfg(test)]\n    pub fn again(&mut self) {}\n}\nfn f() { super::lead_path::cut(); }\n";
     assert_eq!(modules_named(text), [(5, "lead_path".to_string())]);
     // The real files pass; each planted line below must be reported.
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let plain = fs::read_to_string(src.join("lead_plain.rs")).unwrap();
-    let path = fs::read_to_string(src.join("lead_path.rs")).unwrap();
-    assert!(shared_code(&plain, &path).is_empty());
+    let (plain, shapes, path) = wall_files();
+    assert!(shared_code(&plain, &shapes, &path).is_empty());
     let in_plain = [
         "use crate::lead_path::ModelPath;",
         "use crate::lead::{Key, slot_of};",
@@ -310,28 +384,95 @@ fn the_shared_code_scan_can_fail() {
         "use crate::lead_client::fixed_keys;",
         "use crate::lead_monitor::Digest;",
         "fn f() -> u32 { super::lead::stream_slot(&k) }",
+        "use wire::Reader;",
+        "fn f() -> u32 { wire::crc::crc32(b\"a\") }",
+        "fn f() { ::kernel::step(); }",
+        "extern crate kernel;",
+        "use crate::lead_kernel::KernelPath;",
+        "use crate::lead_plain_shapes as codec;",
+    ];
+    let in_shapes = [
+        "use crate::lead::Key;",
+        "use crate::lead_plain::Plain;",
+        "fn f() { super::lead_path::cut(); }",
+        "use wire::value::Value;",
+        "fn f() -> u32 { wire::crc::crc32(b\"a\") }",
+        "use kernel::Group;",
+        "use crate::num as n;",
     ];
     // A test-only item above a planted line must not hide it; a unit test
     // module may hold it.
     let early = "impl S {\n    #[cfg(test)]\n    pub fn again(&mut self) {}\n}\n";
     for bad in in_plain {
         let p = format!("{bad}\n{plain}");
-        assert!(!shared_code(&p, &path).is_empty(), "not seen in the plain model: {bad}");
+        assert!(!shared_code(&p, &shapes, &path).is_empty(), "not seen in the plain model: {bad}");
         let p = format!("{early}{bad}\n{plain}");
-        assert!(!shared_code(&p, &path).is_empty(), "hidden in the plain model by a test-only item: {bad}");
+        assert!(!shared_code(&p, &shapes, &path).is_empty(), "hidden in the plain model by a test-only item: {bad}");
         let p = format!("{}{plain}", test_module(bad));
-        assert!(shared_code(&p, &path).is_empty(), "seen in the plain model's unit test: {bad}");
+        assert!(shared_code(&p, &shapes, &path).is_empty(), "seen in the plain model's unit test: {bad}");
     }
-    let in_path =
-        ["use crate::lead_plain::Plain;", "fn f() { let _ = Plain::new(2); }", "use crate::lead_script::SCENARIOS;"];
+    for bad in in_shapes {
+        let c = format!("{bad}\n{shapes}");
+        assert!(!shared_code(&plain, &c, &path).is_empty(), "not seen in the codec: {bad}");
+        let c = format!("{early}{bad}\n{shapes}");
+        assert!(!shared_code(&plain, &c, &path).is_empty(), "hidden in the codec by a test-only item: {bad}");
+        let c = format!("{}{shapes}", test_module(bad));
+        assert!(shared_code(&plain, &c, &path).is_empty(), "seen in the codec's unit test: {bad}");
+    }
+    let in_path = [
+        "use crate::lead_plain::Plain;",
+        "fn f() { let _ = Plain::new(2); }",
+        "use crate::lead_script::SCENARIOS;",
+        "use crate::lead_plain_shapes::put_batch;",
+        "fn f() -> u32 { lead_plain_shapes::crc32(b\"a\") }",
+    ];
     for bad in in_path {
         let p = format!("{bad}\n{path}");
-        assert!(!shared_code(&plain, &p).is_empty(), "not seen in the path: {bad}");
+        assert!(!shared_code(&plain, &shapes, &p).is_empty(), "not seen in the path: {bad}");
         let p = format!("{early}{bad}\n{path}");
-        assert!(!shared_code(&plain, &p).is_empty(), "hidden in the path by a test-only item: {bad}");
+        assert!(!shared_code(&plain, &shapes, &p).is_empty(), "hidden in the path by a test-only item: {bad}");
         let p = format!("{}{path}", test_module(bad));
-        assert!(shared_code(&plain, &p).is_empty(), "seen in the path's unit test: {bad}");
+        assert!(shared_code(&plain, &shapes, &p).is_empty(), "seen in the path's unit test: {bad}");
     }
+    // A word in a string or a comment names no crate; a path or a `use` does.
+    assert!(!names_crate("expect(\"plain: judged by no kernel\")", "kernel"));
+    assert!(!names_crate("let wired = rewire::x();", "wire"));
+    assert!(names_crate("use ::wire::Reader;", "wire"));
+    assert!(names_crate("let r = wire::Reader::new(b);", "wire"));
+    assert!(!names_crate("let s = \"say \\\"wire::x\\\" here\";", "wire"));
+    assert!(names_crate("let s = \"\\\"\"; wire::x();", "wire"));
+}
+
+/// The test files that name the crate `wire`, but the slot test, which
+/// `Cargo.toml`'s dev-dependency is for, as `file:line`.
+fn wire_in_tests() -> Vec<String> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let mut files: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+    files.sort();
+    let mut out = Vec::new();
+    for file in &files {
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        if name == "slot.rs" {
+            continue;
+        }
+        for (n, line) in fs::read_to_string(file).unwrap().lines().enumerate() {
+            if names_crate(code(line), "wire") {
+                out.push(format!("{name}:{}", n + 1));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn only_the_slot_test_takes_from_wire() {
+    // The plain codec's golden test and the world test that runs the plain
+    // model in SHAPES's form read no `wire` code, so a mistake of wire's
+    // cannot pass through them.
+    let found = wire_in_tests();
+    assert!(found.is_empty(), "a test other than the slot test names wire: {}", found.join(", "));
+    let slot = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/slot.rs")).unwrap();
+    assert!(slot.lines().any(|l| names_crate(code(l), "wire")), "the scan finds no wire in the slot test");
 }
 
 #[test]

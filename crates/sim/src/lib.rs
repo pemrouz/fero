@@ -14,10 +14,11 @@
 //! - the leader-path world of the model study `models/leader-path`: [`lead`]
 //!   (the world, the trait a copy's path plugs into), [`lead_path`] (the
 //!   model's path), [`lead_plain`] (the plain model, which shares no code
-//!   with the path), [`lead_monitor`] (the monitors), [`lead_client`]
-//!   (clients, and each server's own session), [`lead_script`] (the
-//!   scripted scenarios). Three servers, two groups and three clients on the
-//!   fake network.
+//!   with the path), [`lead_plain_shapes`] (the plain model's own codec for
+//!   SHAPES's bytes, which shares no code with `wire`), [`lead_monitor`]
+//!   (the monitors), [`lead_client`] (clients, and each server's own
+//!   session), [`lead_script`] (the scripted scenarios). Three servers, two
+//!   groups and three clients on the fake network.
 //!
 //! Rules this crate keeps: no `std`, no `unsafe`, no outside crates, no hashed
 //! containers, no floats, and no machine-sized integer outside [`num`]. The
@@ -34,6 +35,7 @@ pub mod lead_client;
 pub mod lead_monitor;
 pub mod lead_path;
 pub mod lead_plain;
+pub mod lead_plain_shapes;
 pub mod lead_script;
 pub mod net;
 pub mod num;

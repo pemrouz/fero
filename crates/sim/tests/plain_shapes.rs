@@ -1,0 +1,588 @@
+//! The plain model's codec (`lead_plain_shapes`) against the golden files
+//! of `crates/wire/golden`: the second reader of those files.
+//!
+//! Each file is one case. Its first line is `= ` and the case's meaning as
+//! one line of JSON; each line after is hex bytes, then `#` and the SHAPES
+//! field they hold. The files are made by hand from SHAPES's tables. This
+//! test reads them with a JSON reader and a hex reader of its own, and takes
+//! nothing from the `wire` crate (`tests/rules.rs` checks), so a mistake in
+//! wire's readers cannot pass through here.
+//!
+//! For a case with a meaning, the plain codec must write the meaning as the
+//! file's bytes, and read the bytes back as the meaning, with no byte left.
+//! For a case the page makes illegal (`"refused"`), the plain codec must
+//! refuse the bytes with that name. Every file in the folder is read, so a
+//! new golden file is checked here the day it lands.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use sim::lead_plain_shapes::{
+    crc32, put_ask_write, put_batch, put_bytes, put_change, put_int, put_outcome, put_position, put_record, put_u16,
+    put_u32, put_u64, put_value, put_varint, read_batch, slot, AskWrite, Body, Change, Guard, Head, Mark, Numbers,
+    Outcome, Position, Reader, Record, Refused, Step, Type, Value,
+};
+
+/// JSON, as the golden files use it: strings, arrays, objects (their keys
+/// kept in order), `true`, `false` and `null`. Numbers are always strings
+/// there, so a bare number is refused.
+#[derive(Clone, Debug, PartialEq)]
+enum J {
+    Str(String),
+    Arr(Vec<J>),
+    Obj(Vec<(String, J)>),
+    Bool(bool),
+    Null,
+}
+
+struct Json<'a> {
+    s: &'a [u8],
+    at: usize,
+}
+
+impl Json<'_> {
+    fn parse(text: &str) -> J {
+        let mut p = Json { s: text.as_bytes(), at: 0 };
+        let j = p.value();
+        p.space();
+        assert_eq!(p.at, p.s.len(), "JSON: text after the value");
+        j
+    }
+
+    fn space(&mut self) {
+        while self.at < self.s.len() && matches!(self.s[self.at], b' ' | b'\n' | b'\t' | b'\r') {
+            self.at += 1;
+        }
+    }
+
+    fn eat(&mut self, c: u8) {
+        self.space();
+        assert_eq!(self.s.get(self.at), Some(&c), "JSON: `{}` wanted at {}", c as char, self.at);
+        self.at += 1;
+    }
+
+    fn word(&mut self, w: &str) -> bool {
+        if self.s[self.at..].starts_with(w.as_bytes()) {
+            self.at += w.len();
+            return true;
+        }
+        false
+    }
+
+    fn value(&mut self) -> J {
+        self.space();
+        match self.s.get(self.at) {
+            Some(b'"') => J::Str(self.string()),
+            Some(b'[') => {
+                self.at += 1;
+                let mut items = Vec::new();
+                self.space();
+                if self.s[self.at] == b']' {
+                    self.at += 1;
+                    return J::Arr(items);
+                }
+                loop {
+                    items.push(self.value());
+                    self.space();
+                    match self.s[self.at] {
+                        b',' => self.at += 1,
+                        b']' => {
+                            self.at += 1;
+                            return J::Arr(items);
+                        }
+                        c => panic!("JSON: `{}` in an array", c as char),
+                    }
+                }
+            }
+            Some(b'{') => {
+                self.at += 1;
+                let mut fields = Vec::new();
+                self.space();
+                if self.s[self.at] == b'}' {
+                    self.at += 1;
+                    return J::Obj(fields);
+                }
+                loop {
+                    self.space();
+                    let k = self.string();
+                    self.eat(b':');
+                    fields.push((k, self.value()));
+                    self.space();
+                    match self.s[self.at] {
+                        b',' => self.at += 1,
+                        b'}' => {
+                            self.at += 1;
+                            return J::Obj(fields);
+                        }
+                        c => panic!("JSON: `{}` in an object", c as char),
+                    }
+                }
+            }
+            _ if self.word("true") => J::Bool(true),
+            _ if self.word("false") => J::Bool(false),
+            _ if self.word("null") => J::Null,
+            other => panic!("JSON: no value at {} ({other:?})", self.at),
+        }
+    }
+
+    /// A string. Its text is gathered as UTF-16 units, as `\u` escapes
+    /// name them (a pair for a character past U+FFFF), then made one
+    /// string, which must be whole.
+    fn string(&mut self) -> String {
+        self.eat(b'"');
+        let mut units: Vec<u16> = Vec::new();
+        loop {
+            let c = self.s[self.at];
+            self.at += 1;
+            match c {
+                b'"' => break,
+                b'\\' => {
+                    let e = self.s[self.at];
+                    self.at += 1;
+                    match e {
+                        b'"' => units.push(u16::from(b'"')),
+                        b'\\' => units.push(u16::from(b'\\')),
+                        b'/' => units.push(u16::from(b'/')),
+                        b'n' => units.push(u16::from(b'\n')),
+                        b't' => units.push(u16::from(b'\t')),
+                        b'r' => units.push(u16::from(b'\r')),
+                        b'u' => {
+                            let hex = core::str::from_utf8(&self.s[self.at..self.at + 4]).unwrap();
+                            units.push(u16::from_str_radix(hex, 16).unwrap());
+                            self.at += 4;
+                        }
+                        _ => panic!("JSON: the escape `\\{}`", e as char),
+                    }
+                }
+                _ => {
+                    assert!(c.is_ascii() && c >= 0x20, "JSON: a raw byte {c:#04x} in a string");
+                    units.push(u16::from(c));
+                }
+            }
+        }
+        String::from_utf16(&units).expect("JSON: a string that is not whole UTF-16")
+    }
+}
+
+/// An object's fields, which must be exactly `names`, in that order.
+fn fields<'j>(j: &'j J, names: &[&str]) -> Vec<&'j J> {
+    let J::Obj(fs) = j else { panic!("an object wanted: {j:?}") };
+    let got: Vec<&str> = fs.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(got, names, "the object's fields");
+    fs.iter().map(|(_, v)| v).collect()
+}
+
+fn s(j: &J) -> &str {
+    let J::Str(s) = j else { panic!("a string wanted: {j:?}") };
+    s
+}
+
+fn arr(j: &J) -> &[J] {
+    let J::Arr(a) = j else { panic!("an array wanted: {j:?}") };
+    a
+}
+
+fn num(j: &J) -> u64 {
+    s(j).parse().unwrap()
+}
+
+fn text(j: &J) -> Vec<u8> {
+    s(j).as_bytes().to_vec()
+}
+
+fn hex(j: &J) -> Vec<u8> {
+    let h = s(j);
+    assert!(h.len().is_multiple_of(2), "hex of odd length: {h}");
+    (0..h.len()).step_by(2).map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap()).collect()
+}
+
+/// A tagged array: its tag and the rest.
+fn tagged(j: &J) -> (&str, &[J]) {
+    let a = arr(j);
+    (s(&a[0]), &a[1..])
+}
+
+fn step(j: &J) -> Step {
+    match tagged(j) {
+        ("text", [t]) => Step::Text(text(t)),
+        ("number", [n]) => Step::Number(num(n)),
+        other => panic!("a step: {other:?}"),
+    }
+}
+
+fn steps(j: &J) -> Vec<Step> {
+    arr(j).iter().map(step).collect()
+}
+
+fn value(j: &J) -> Value {
+    match tagged(j) {
+        ("null", []) => Value::Null,
+        ("undefined", []) => Value::Undefined,
+        ("bool", [J::Bool(b)]) => Value::Bool(*b),
+        ("int", [n]) => Value::Int(s(n).parse().unwrap()),
+        ("text", [t]) => Value::Text(text(t)),
+        ("object", [f]) => Value::Object(
+            arr(f)
+                .iter()
+                .map(|kv| match arr(kv) {
+                    [k, v] => (text(k), value(v)),
+                    other => panic!("an object's field: {other:?}"),
+                })
+                .collect(),
+        ),
+        ("array", [items]) => Value::Array(arr(items).iter().map(value).collect()),
+        ("bytes", [b]) => Value::Bytes(hex(b)),
+        other => panic!("a value: {other:?}"),
+    }
+}
+
+fn opt<T>(j: &J, f: impl Fn(&J) -> T) -> Option<T> {
+    match j {
+        J::Null => None,
+        _ => Some(f(j)),
+    }
+}
+
+/// A change from its five fields, in the order the files give them.
+fn change_of(fs: &[&J]) -> Change {
+    let ty = match s(fs[0]) {
+        "update" => Type::Update,
+        "insert" => Type::Insert,
+        "remove" => Type::Remove,
+        other => panic!("a change's type: {other}"),
+    };
+    Change { ty, rows: steps(fs[1]), path: steps(fs[2]), at: opt(fs[3], step), value: opt(fs[4], value) }
+}
+
+const CHANGE: [&str; 5] = ["type", "rows", "path", "at", "value"];
+
+fn change(j: &J) -> Change {
+    change_of(&fields(j, &CHANGE))
+}
+
+fn outcome(j: &J) -> Outcome {
+    match tagged(j) {
+        ("refusal", [code]) => Outcome::Refusal(u8::try_from(num(code)).unwrap()),
+        ("nothing", []) => Outcome::Nothing,
+        ("call-taken", []) => Outcome::CallTaken,
+        other => panic!("an outcome: {other:?}"),
+    }
+}
+
+fn position(j: &J) -> Position {
+    let f = fields(j, &["epoch", "seq"]);
+    Position { epoch: num(f[0]), seq: num(f[1]) }
+}
+
+fn mark(j: &J) -> Option<Mark> {
+    opt(j, |m| {
+        let f = fields(m, &["reader", "slot", "place"]);
+        Mark { reader: text(f[0]), slot: u16::try_from(num(f[1])).unwrap(), place: num(f[2]) }
+    })
+}
+
+fn record(j: &J) -> Record {
+    let f = fields(j, &["seq", "more", "numbers", "mark", "body", "tail"]);
+    let numbers = opt(f[2], |n| {
+        let n = fields(n, &["stream", "number", "floor"]);
+        Numbers { stream: num(n[0]), number: num(n[1]), floor: num(n[2]) }
+    });
+    let body = match tagged(f[4]) {
+        ("change", [c]) => Body::Change(change(c)),
+        ("outcome", [rows, o]) => Body::Outcome(steps(rows), outcome(o)),
+        ("mark", []) => Body::Mark,
+        ("skipped", [k]) => Body::Skipped(u8::try_from(num(k)).unwrap()),
+        other => panic!("a record's body: {other:?}"),
+    };
+    Record { seq: num(f[0]), more: hex(f[1]), numbers, mark: mark(f[3]), body, tail: hex(f[5]) }
+}
+
+fn head(j: &J) -> Head {
+    let f = fields(j, &["resource", "group", "term", "base", "time"]);
+    let resource: [u8; 16] = hex(f[0]).try_into().unwrap();
+    Head { resource, group: u16::try_from(num(f[1])).unwrap(), term: num(f[2]), base: num(f[3]), time: num(f[4]) }
+}
+
+fn guard(j: &J) -> Guard {
+    match tagged(j) {
+        ("none", []) => Guard::None,
+        ("version", [p]) => Guard::Version(position(p)),
+        ("equals", [v]) => Guard::Equals(value(v)),
+        ("absent", []) => Guard::Absent,
+        ("present", []) => Guard::Present,
+        ("lock", [name, p]) => Guard::Lock(text(name), position(p)),
+        ("expired", []) => Guard::Expired,
+        other => panic!("a guard: {other:?}"),
+    }
+}
+
+/// What a case means, in the plain codec's types.
+#[derive(Clone, Debug, PartialEq)]
+enum Meaning {
+    Varint(u64),
+    Int(i64),
+    U16(u16),
+    U32(u32),
+    U64(u64),
+    Bytes(Vec<u8>),
+    Text(Vec<u8>),
+    Crc(Vec<u8>, u32),
+    Position(Position),
+    SlotText(Vec<u8>, u16),
+    SlotNumber(u64, u16),
+    Value(Value),
+    Change(Change),
+    Outcome(Vec<Step>, Outcome),
+    Record(Record),
+    Batch(Head, Vec<Record>),
+    AskWrite(AskWrite),
+}
+
+/// A case's meaning from its JSON: the form, then the form's fields.
+fn meaning(form: &str, j: &J) -> Meaning {
+    let one = |name: &str| fields(j, &["form", name])[1];
+    match form {
+        "varint" => Meaning::Varint(num(one("value"))),
+        "int" => Meaning::Int(s(one("value")).parse().unwrap()),
+        "u16" => Meaning::U16(u16::try_from(num(one("value"))).unwrap()),
+        "u32" => Meaning::U32(u32::try_from(num(one("value"))).unwrap()),
+        "u64" => Meaning::U64(num(one("value"))),
+        "bytes" => Meaning::Bytes(hex(one("value"))),
+        "text" => Meaning::Text(text(one("value"))),
+        "crc" => {
+            let f = fields(j, &["form", "covered", "crc"]);
+            Meaning::Crc(hex(f[1]), u32::try_from(num(f[2])).unwrap())
+        }
+        "position" => {
+            let f = fields(j, &["form", "epoch", "seq"]);
+            Meaning::Position(Position { epoch: num(f[1]), seq: num(f[2]) })
+        }
+        "slot-text" | "slot-number" => {
+            let f = fields(j, &["form", "payload", "slot"]);
+            let slot = u16::try_from(num(f[2])).unwrap();
+            if form == "slot-text" {
+                Meaning::SlotText(text(f[1]), slot)
+            } else {
+                Meaning::SlotNumber(num(f[1]), slot)
+            }
+        }
+        "value" => Meaning::Value(value(one("value"))),
+        "change" => {
+            let mut names = vec!["form"];
+            names.extend(CHANGE);
+            Meaning::Change(change_of(&fields(j, &names)[1..]))
+        }
+        "outcome" => {
+            let f = fields(j, &["form", "rows", "outcome"]);
+            Meaning::Outcome(steps(f[1]), outcome(f[2]))
+        }
+        "record" => Meaning::Record(record(one("record"))),
+        "batch" => {
+            let f = fields(j, &["form", "head", "records"]);
+            Meaning::Batch(head(f[1]), arr(f[2]).iter().map(record).collect())
+        }
+        "ask-write" => {
+            let f = fields(j, &["form", "change", "guard", "mark"]);
+            Meaning::AskWrite(AskWrite { change: change(f[1]), guard: guard(f[2]), mark: mark(f[3]) })
+        }
+        other => panic!("the form `{other}`"),
+    }
+}
+
+/// The plain codec's bytes for a meaning.
+fn write(m: &Meaning) -> Vec<u8> {
+    let mut out = Vec::new();
+    match m {
+        Meaning::Varint(v) => put_varint(&mut out, *v),
+        Meaning::Int(n) => put_int(&mut out, *n),
+        Meaning::U16(v) => put_u16(&mut out, *v),
+        Meaning::U32(v) => put_u32(&mut out, *v),
+        Meaning::U64(v) => put_u64(&mut out, *v),
+        Meaning::Bytes(b) | Meaning::Text(b) => put_bytes(&mut out, b),
+        Meaning::Crc(covered, _) => {
+            out.extend_from_slice(covered);
+            put_u32(&mut out, crc32(covered));
+        }
+        Meaning::Position(p) => put_position(&mut out, *p),
+        Meaning::SlotText(payload, _) => {
+            out.extend_from_slice(payload);
+            put_u16(&mut out, slot(payload));
+        }
+        Meaning::SlotNumber(n, _) => {
+            put_varint(&mut out, *n);
+            let payload = out.clone();
+            put_u16(&mut out, slot(&payload));
+        }
+        Meaning::Value(v) => put_value(&mut out, v),
+        Meaning::Change(c) => put_change(&mut out, c),
+        Meaning::Outcome(rows, o) => put_outcome(&mut out, rows, *o),
+        Meaning::Record(r) => put_record(&mut out, r),
+        Meaning::Batch(h, rs) => out = put_batch(h, rs),
+        Meaning::AskWrite(w) => put_ask_write(&mut out, w),
+    }
+    out
+}
+
+/// The plain codec's reading of all of `bytes` as `form`. A form read
+/// whole that leaves bytes is a failure of the test, not a refusal.
+fn read(form: &str, bytes: &[u8]) -> Result<Meaning, Refused> {
+    if form == "batch" {
+        let (h, rs) = read_batch(bytes)?;
+        return Ok(Meaning::Batch(h, rs));
+    }
+    let mut r = Reader::new(bytes);
+    let m = match form {
+        "varint" => Meaning::Varint(r.varint()?),
+        "int" => Meaning::Int(r.int()?),
+        "u16" => Meaning::U16(r.u16()?),
+        "u32" => Meaning::U32(r.u32()?),
+        "u64" => Meaning::U64(r.u64()?),
+        "bytes" => Meaning::Bytes(r.bytes()?),
+        "text" => Meaning::Text(r.text()?),
+        "crc" => {
+            let (covered, sum) = bytes.split_at(bytes.len() - 4);
+            let crc = Reader::new(sum).u32()?;
+            assert_eq!(crc32(covered), crc, "the checksum is not the CRC of what it covers");
+            return Ok(Meaning::Crc(covered.to_vec(), crc));
+        }
+        "position" => Meaning::Position(r.position()?),
+        "slot-text" | "slot-number" => {
+            let (payload, at) = bytes.split_at(bytes.len() - 2);
+            let got = Reader::new(at).u16()?;
+            assert_eq!(slot(payload), got, "the slot is not the payload's");
+            if form == "slot-text" {
+                assert!(core::str::from_utf8(payload).is_ok(), "the payload is not UTF-8");
+                return Ok(Meaning::SlotText(payload.to_vec(), got));
+            }
+            let mut p = Reader::new(payload);
+            let n = p.varint()?;
+            assert_eq!(p.left(), 0, "bytes after the number's varint");
+            return Ok(Meaning::SlotNumber(n, got));
+        }
+        "value" => Meaning::Value(r.value()?),
+        "change" => Meaning::Change(r.change()?),
+        "outcome" => {
+            let (rows, o) = r.outcome()?;
+            Meaning::Outcome(rows, o)
+        }
+        "record" => Meaning::Record(r.record()?),
+        "ask-write" => Meaning::AskWrite(r.ask_write()?),
+        other => panic!("the form `{other}`"),
+    };
+    assert_eq!(r.left(), 0, "bytes are left after the {form}");
+    Ok(m)
+}
+
+/// A golden file's bytes: every line after the first is bytes, each two
+/// lowercase hex digits, then `#` and the SHAPES field they hold.
+fn bytes_of(name: &str, text: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (n, line) in text.lines().enumerate().skip(1) {
+        let at = format!("{name}:{}", n + 1);
+        let (hex, field) = line.split_once('#').unwrap_or_else(|| panic!("{at}: no `#`"));
+        assert!(field.trim_start().starts_with("SHAPES "), "{at}: the field does not name SHAPES");
+        let tokens: Vec<&str> = hex.split_whitespace().collect();
+        assert!(!tokens.is_empty(), "{at}: no bytes");
+        for t in tokens {
+            let ok = t.len() == 2 && t.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c));
+            assert!(ok, "{at}: `{t}` is not two lowercase hex digits");
+            out.push(u8::from_str_radix(t, 16).unwrap());
+        }
+    }
+    out
+}
+
+fn golden_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("wire").join("golden")
+}
+
+/// Every form the files hold; each must have a case.
+const FORMS: [&str; 17] = [
+    "varint",
+    "int",
+    "u16",
+    "u32",
+    "u64",
+    "bytes",
+    "text",
+    "crc",
+    "position",
+    "slot-text",
+    "slot-number",
+    "value",
+    "change",
+    "outcome",
+    "record",
+    "batch",
+    "ask-write",
+];
+
+#[test]
+fn the_plain_codec_writes_and_reads_every_golden_case() {
+    let mut files: Vec<PathBuf> = fs::read_dir(golden_dir()).unwrap().map(|e| e.unwrap().path()).collect();
+    files.sort();
+    assert!(files.len() >= 104, "found only {} golden files", files.len());
+    let (mut good, mut bad) = (0, 0);
+    let mut seen: Vec<&str> = Vec::new();
+    for file in &files {
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.ends_with(".txt"), "{name}: not a golden file");
+        let text = fs::read_to_string(file).unwrap();
+        let first = text.lines().next().unwrap_or_default();
+        let j = Json::parse(first.strip_prefix("= ").unwrap_or_else(|| panic!("{name}:1: no `= ` and meaning")));
+        let J::Obj(top) = &j else { panic!("{name}:1: the meaning is not an object") };
+        assert_eq!(top.first().map(|(k, _)| k.as_str()), Some("form"), "{name}:1: the first field is not `form`");
+        let form = s(&top[0].1).to_string();
+        let bytes = bytes_of(&name, &text);
+        if let Some((_, why)) = top.iter().find(|(k, _)| k == "refused") {
+            let _ = fields(&j, &["form", "refused"]);
+            let got = read(&form, &bytes).map_err(|e| format!("{e:?}"));
+            assert_eq!(got, Err(s(why).to_string()), "{name}: the bytes are not refused by that name");
+            bad += 1;
+        } else {
+            let m = meaning(&form, &j);
+            assert_eq!(write(&m), bytes, "{name}: the meaning is written as other bytes");
+            assert_eq!(read(&form, &bytes), Ok(m), "{name}: the bytes are read as another meaning");
+            good += 1;
+        }
+        let f = FORMS.iter().find(|f| **f == form).unwrap_or_else(|| panic!("{name}: the form `{form}`"));
+        if !seen.contains(f) {
+            seen.push(f);
+        }
+    }
+    assert_eq!(seen.len(), FORMS.len(), "a form has no golden file");
+    assert!(good > 0 && bad > 0, "{good} good and {bad} bad cases");
+}
+
+#[test]
+fn the_json_reader_reads_what_the_files_hold() {
+    let j = Json::parse(r#"{"a":["text","caf\u00e9\ud83d\ude00"],"b":[true,false,null],"c":{}}"#);
+    let f = fields(&j, &["a", "b", "c"]);
+    assert_eq!(text(&arr(f[0])[1]), "caf\u{e9}\u{1f600}".as_bytes());
+    assert_eq!(f[1], &J::Arr(vec![J::Bool(true), J::Bool(false), J::Null]));
+    assert_eq!(f[2], &J::Obj(Vec::new()));
+    for bad in ["{\"a\":1}", "[\"\\ud83d\"]", "[1 2]", "{\"a\" \"b\"}", "[\"a\"] x"] {
+        assert!(std::panic::catch_unwind(|| Json::parse(bad)).is_err(), "`{bad}` was read");
+    }
+}
+
+#[test]
+fn the_check_can_fail() {
+    // A meaning one bit off, or a refusal by another name, is seen.
+    let text = fs::read_to_string(golden_dir().join("batch-one.txt")).unwrap();
+    let bytes = bytes_of("batch-one.txt", &text);
+    let Ok(Meaning::Batch(mut h, rs)) = read("batch", &bytes) else { panic!("batch-one is not read") };
+    h.term += 1;
+    assert_ne!(write(&Meaning::Batch(h, rs)), bytes);
+    let mut b = bytes.clone();
+    b[4] ^= 1;
+    assert_eq!(read("batch", &b), Err(Refused::BadCrc));
+    let text = fs::read_to_string(golden_dir().join("bad-value-deep-61.txt")).unwrap();
+    let bytes = bytes_of("bad-value-deep-61.txt", &text);
+    assert_eq!(read("value", &bytes[2..]), Ok(Meaning::Value(deep(60))));
+}
+
+/// `n` arrays of one item, nested, around a null.
+fn deep(n: u32) -> Value {
+    (0..n).fold(Value::Null, |v, _| Value::Array(vec![v]))
+}

@@ -1,0 +1,937 @@
+//! The plain model's own codec for SHAPES's bytes: a test oracle in the
+//! simulator, never shipped (the kernel's design, 3.4).
+//!
+//! It is written from the tables of `spec/SHAPES.md` (sections 1, 2, 3.1,
+//! 4, 5.1 to 5.3 and 7.5's write), and shares no code with the `wire`
+//! crate (`tests/rules.rs` checks). The point is two readers by different
+//! roads: a mistake `wire` makes should not be made here too. So it is
+//! built another way on purpose. Values, changes and records are trees that
+//! own their bytes. A record's body is written into a buffer of its own and
+//! its length put in front; a batch is written whole and then its length and
+//! checksum are added. The CRC goes one bit at a time with no table. An
+//! object's keys are checked for a repeat with a sorted set.
+//!
+//! Every read is strict: SHAPES allows one form for each meaning, and a
+//! read refuses any other with a [`Refused`] that names why. The names are
+//! the golden files' (`crates/wire/golden`, read by `tests/plain_shapes.rs`
+//! with a parser of that test's own).
+
+use crate::num::{ix64, len32, len64};
+use alloc::collections::BTreeSet;
+use alloc::vec::Vec;
+
+/// Why bytes were refused: what SHAPES makes illegal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// The bytes end before the form does.
+    PastEnd,
+    /// A `varint` longer than its shortest form.
+    LongVarint,
+    /// A `varint` past the largest `u64`.
+    BigVarint,
+    /// A text that is not UTF-8.
+    NotUtf8,
+    /// A value tag that is not a value (0, or 11 and up).
+    BadTag,
+    /// A float (tag 6), refused until the kernel's step B11.
+    FloatNotYet,
+    /// An int past the 32 bits SHAPES 4 gives it.
+    IntTooBig,
+    /// An object that names a key twice.
+    DuplicateKey,
+    /// A value that nests past 60 (SHAPES 1).
+    TooDeep,
+    /// A step whose tag is not 1 (text) or 2 (number).
+    BadStep,
+    /// A number step at or past 2^53 (SHAPES 5.1).
+    StepTooBig,
+    /// A row key with no step.
+    EmptyKey,
+    /// Kind bits that do not fit together, or that the form never has.
+    BadKind,
+    /// A kind or type a reader must understand and this one does not.
+    MustUnderstand,
+    /// An outcome that is not 1 to 3, a refusal code of 0, or an outcome's
+    /// key with a field-path step.
+    BadOutcome,
+    /// A last more-flags byte of 0.
+    EmptyFlags,
+    /// A mark's slot past 4,095.
+    BadSlot,
+    /// A batch whose length is not the bytes it came in.
+    BadLength,
+    /// A batch whose checksum is not the CRC of what it covers.
+    BadCrc,
+    /// A batch whose entry kind is not 0 (records).
+    BadEntryKind,
+    /// Bytes left after a batch's last record.
+    Trailing,
+    /// A guard kind that no guard has.
+    BadGuard,
+}
+
+/// One step of a key (SHAPES 5.1 field 2): a text or a number below 2^53.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Step {
+    Text(Vec<u8>),
+    Number(u64),
+}
+
+/// A value (SHAPES 4), as a tree. An object keeps its keys in the order
+/// written. A text holds its UTF-8.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Value {
+    Null,
+    Undefined,
+    Bool(bool),
+    Int(i32),
+    Text(Vec<u8>),
+    Object(Vec<(Vec<u8>, Value)>),
+    Array(Vec<Value>),
+    Bytes(Vec<u8>),
+}
+
+/// A change's type (SHAPES 5.1 field 1): 0 update, 1 insert, 2 remove.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Type {
+    Update,
+    Insert,
+    Remove,
+}
+
+/// A change (SHAPES 5.1): its type, the row key's steps, the field path's
+/// steps, `at`, and the value (none on a remove).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub ty: Type,
+    pub rows: Vec<Step>,
+    pub path: Vec<Step>,
+    pub at: Option<Step>,
+    pub value: Option<Value>,
+}
+
+/// What a record with no change says (SHAPES 5.2 field 11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// 1: a resent attempt's refusal, with its code (never 0).
+    Refusal(u8),
+    /// 2: a remove of nothing.
+    Nothing,
+    /// 3: a call taken.
+    CallTaken,
+}
+
+/// A record's stream, number and floor (SHAPES 5.2 fields 5 to 7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Numbers {
+    pub stream: u64,
+    pub number: u64,
+    pub floor: u64,
+}
+
+/// A mark (SHAPES 5.2 fields 8 to 10): the reader's name, the source
+/// slot, and the place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mark {
+    pub reader: Vec<u8>,
+    pub slot: u16,
+    pub place: u64,
+}
+
+/// What a record holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Body {
+    /// Record kind 0.
+    Change(Change),
+    /// Record kind 1: the row key, and the outcome.
+    Outcome(Vec<Step>, Outcome),
+    /// Record kind 2: a bare mark.
+    Mark,
+    /// Record kind 5 or 6, which a reader may skip: its bytes after the
+    /// slot sequence are the tail.
+    Skipped(u8),
+}
+
+/// A record in the log (SHAPES 5.2). `numbers` is none only for a kind a
+/// reader skips. `more` holds the more-flags bytes; `tail` the bytes after
+/// the fields this reader knows, up to the record's length.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Record {
+    pub seq: u64,
+    pub more: Vec<u8>,
+    pub numbers: Option<Numbers>,
+    pub mark: Option<Mark>,
+    pub body: Body,
+    pub tail: Vec<u8>,
+}
+
+/// A batch's head (SHAPES 5.3 fields 2, 3, 5 and 6; field 7, the entry
+/// kind, is always 0 here, and fields 1 and 8 are worked out).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Head {
+    pub resource: [u8; 16],
+    pub group: u16,
+    pub term: u64,
+    pub base: u64,
+    pub time: u64,
+}
+
+/// A position (SHAPES 3.1): an epoch and a sequence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Position {
+    pub epoch: u64,
+    pub seq: u64,
+}
+
+/// A write's guard (SHAPES 7.5 field 15).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Guard {
+    None,
+    Version(Position),
+    Equals(Value),
+    Absent,
+    Present,
+    Lock(Vec<u8>, Position),
+    Expired,
+}
+
+/// One write of an ask (SHAPES 7.5 fields 14, 15 and 17): its change, its
+/// guard and its mark.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AskWrite {
+    pub change: Change,
+    pub guard: Guard,
+    pub mark: Option<Mark>,
+}
+
+/// SHAPES 1: a value nests at most this deep.
+const DEEPEST: u32 = 60;
+/// SHAPES 5.1: a number step is below this.
+const STEP_LIMIT: u64 = 1 << 53;
+/// SHAPES 2: there are 4,096 slots.
+const SLOTS: u64 = 4096;
+/// SHAPES 5.3: fields 1 to 8 are this many bytes.
+const HEAD_BYTES: u64 = 51;
+
+// The kind byte (SHAPES 5.2 field 2).
+const HAS_AT: u8 = 0x20;
+const HAS_MARK: u8 = 0x40;
+const HAS_MORE: u8 = 0x80;
+
+/// The kind byte's parts.
+#[derive(Clone, Copy, Debug)]
+struct Kind {
+    ty: u8,
+    record: u8,
+    at: bool,
+    mark: bool,
+    more: bool,
+}
+
+fn kind_of(b: u8) -> Kind {
+    Kind { ty: b & 3, record: (b >> 2) & 7, at: b & HAS_AT != 0, mark: b & HAS_MARK != 0, more: b & HAS_MORE != 0 }
+}
+
+fn type_of(code: u8) -> Result<Type, Refused> {
+    match code {
+        0 => Ok(Type::Update),
+        1 => Ok(Type::Insert),
+        2 => Ok(Type::Remove),
+        _ => Err(Refused::MustUnderstand),
+    }
+}
+
+fn type_code(t: Type) -> u8 {
+    match t {
+        Type::Update => 0,
+        Type::Insert => 1,
+        Type::Remove => 2,
+    }
+}
+
+/// A strict reader over bytes. Each read moves past what it took.
+#[derive(Clone, Debug)]
+pub struct Reader<'a> {
+    bytes: &'a [u8],
+    at: u64,
+}
+
+impl<'a> Reader<'a> {
+    #[must_use]
+    pub fn new(bytes: &'a [u8]) -> Reader<'a> {
+        Reader { bytes, at: 0 }
+    }
+
+    /// How many bytes are left.
+    #[must_use]
+    pub fn left(&self) -> u64 {
+        len64(self.bytes) - self.at
+    }
+
+    /// The next `n` bytes.
+    fn take(&mut self, n: u64) -> Result<&'a [u8], Refused> {
+        if n > self.left() {
+            return Err(Refused::PastEnd);
+        }
+        let from = self.at;
+        self.at += n;
+        Ok(&self.bytes[ix64(from)..ix64(self.at)])
+    }
+
+    fn byte(&mut self) -> Result<u8, Refused> {
+        Ok(self.take(1)?[0])
+    }
+
+    /// A whole number of `n` bytes, least significant first.
+    fn fixed(&mut self, n: u64) -> Result<u64, Refused> {
+        let b = self.take(n)?;
+        Ok(b.iter().rev().fold(0u64, |v, x| (v << 8) | u64::from(*x)))
+    }
+
+    /// SHAPES 1 `u16`.
+    pub fn u16(&mut self) -> Result<u16, Refused> {
+        let lo = self.byte()?;
+        let hi = self.byte()?;
+        Ok(u16::from_le_bytes([lo, hi]))
+    }
+
+    /// SHAPES 1 `u32`.
+    pub fn u32(&mut self) -> Result<u32, Refused> {
+        let v = self.fixed(4)?;
+        Ok(u32::try_from(v).expect("four bytes fit 32 bits"))
+    }
+
+    /// SHAPES 1 `u64`.
+    pub fn u64(&mut self) -> Result<u64, Refused> {
+        self.fixed(8)
+    }
+
+    /// SHAPES 1 `varint`: seven bits a byte, low first, the shortest form
+    /// only, below 2^64.
+    pub fn varint(&mut self) -> Result<u64, Refused> {
+        let mut v = 0u64;
+        let mut shift = 0u32;
+        loop {
+            let b = self.byte()?;
+            let bits = u64::from(b & 0x7f);
+            if shift == 63 && bits > 1 {
+                return Err(Refused::BigVarint);
+            }
+            v |= bits << shift;
+            if b & 0x80 == 0 {
+                // A last byte of 0 after another adds nothing: a longer form.
+                if b == 0 && shift > 0 {
+                    return Err(Refused::LongVarint);
+                }
+                return Ok(v);
+            }
+            shift += 7;
+            if shift > 63 {
+                return Err(Refused::BigVarint);
+            }
+        }
+    }
+
+    /// A whole number through zigzag: 0, -1, 1, -2, ... as 0, 1, 2, 3, ...
+    pub fn int(&mut self) -> Result<i64, Refused> {
+        let z = self.varint()?;
+        let half = i64::try_from(z / 2).expect("half of a u64 fits an i64");
+        Ok(if z % 2 == 0 { half } else { -half - 1 })
+    }
+
+    /// SHAPES 1 `bytes`: a `varint` length, then the bytes.
+    pub fn bytes(&mut self) -> Result<Vec<u8>, Refused> {
+        let n = self.varint()?;
+        Ok(self.take(n)?.to_vec())
+    }
+
+    /// SHAPES 1 `text`: as `bytes`, and UTF-8.
+    pub fn text(&mut self) -> Result<Vec<u8>, Refused> {
+        let b = self.bytes()?;
+        if core::str::from_utf8(&b).is_err() {
+            return Err(Refused::NotUtf8);
+        }
+        Ok(b)
+    }
+
+    /// SHAPES 3.1: a position, its epoch then its sequence.
+    pub fn position(&mut self) -> Result<Position, Refused> {
+        let epoch = self.varint()?;
+        let seq = self.varint()?;
+        Ok(Position { epoch, seq })
+    }
+
+    /// SHAPES 4: one value.
+    pub fn value(&mut self) -> Result<Value, Refused> {
+        self.value_in(0)
+    }
+
+    /// A value inside `around` objects and arrays.
+    fn value_in(&mut self, around: u32) -> Result<Value, Refused> {
+        let tag = self.byte()?;
+        if (tag == 8 || tag == 9) && around >= DEEPEST {
+            return Err(Refused::TooDeep);
+        }
+        match tag {
+            1 => Ok(Value::Null),
+            2 => Ok(Value::Undefined),
+            3 => Ok(Value::Bool(false)),
+            4 => Ok(Value::Bool(true)),
+            5 => {
+                let n = self.int()?;
+                Ok(Value::Int(i32::try_from(n).map_err(|_| Refused::IntTooBig)?))
+            }
+            6 => Err(Refused::FloatNotYet),
+            7 => Ok(Value::Text(self.text()?)),
+            8 => {
+                let n = self.varint()?;
+                let mut seen = BTreeSet::new();
+                let mut fields = Vec::new();
+                for _ in 0..n {
+                    let k = self.text()?;
+                    if !seen.insert(k.clone()) {
+                        return Err(Refused::DuplicateKey);
+                    }
+                    fields.push((k, self.value_in(around + 1)?));
+                }
+                Ok(Value::Object(fields))
+            }
+            9 => {
+                let n = self.varint()?;
+                let mut items = Vec::new();
+                for _ in 0..n {
+                    items.push(self.value_in(around + 1)?);
+                }
+                Ok(Value::Array(items))
+            }
+            10 => Ok(Value::Bytes(self.bytes()?)),
+            _ => Err(Refused::BadTag),
+        }
+    }
+
+    /// One step: a tag, then a text or a number below 2^53.
+    fn step(&mut self) -> Result<Step, Refused> {
+        match self.byte()? {
+            1 => Ok(Step::Text(self.text()?)),
+            2 => {
+                let n = self.varint()?;
+                if n >= STEP_LIMIT {
+                    return Err(Refused::StepTooBig);
+                }
+                Ok(Step::Number(n))
+            }
+            _ => Err(Refused::BadStep),
+        }
+    }
+
+    /// A list of steps: a `varint` count, then the steps.
+    fn steps(&mut self) -> Result<Vec<Step>, Refused> {
+        let n = self.varint()?;
+        let mut out = Vec::new();
+        for _ in 0..n {
+            out.push(self.step()?);
+        }
+        Ok(out)
+    }
+
+    /// A key's first list, the row key: at least one step.
+    fn row_key(&mut self) -> Result<Vec<Step>, Refused> {
+        let rows = self.steps()?;
+        if rows.is_empty() {
+            return Err(Refused::EmptyKey);
+        }
+        Ok(rows)
+    }
+
+    /// The change after its kind byte (SHAPES 5.1 fields 2 to 4).
+    fn change_after(&mut self, k: Kind) -> Result<Change, Refused> {
+        let ty = type_of(k.ty)?;
+        let rows = self.row_key()?;
+        let path = self.steps()?;
+        let at = if k.at { Some(self.step()?) } else { None };
+        let value = if ty == Type::Remove { None } else { Some(self.value()?) };
+        Ok(Change { ty, rows, path, at, value })
+    }
+
+    /// A change on its own: its kind byte, then the change. The kind byte
+    /// holds only the type and `at`: a change alone is record kind 0 with
+    /// no mark and no more flags.
+    pub fn change(&mut self) -> Result<Change, Refused> {
+        let k = kind_of(self.byte()?);
+        type_of(k.ty)?;
+        if k.record != 0 || k.mark || k.more {
+            return Err(Refused::BadKind);
+        }
+        self.change_after(k)
+    }
+
+    /// The outcome of a record with no change (SHAPES 5.2 field 11): its
+    /// key, with no field-path step, then the outcome.
+    pub fn outcome(&mut self) -> Result<(Vec<Step>, Outcome), Refused> {
+        let rows = self.row_key()?;
+        if self.varint()? != 0 {
+            return Err(Refused::BadOutcome);
+        }
+        let o = match self.byte()? {
+            1 => match self.byte()? {
+                0 => return Err(Refused::BadOutcome),
+                code => Outcome::Refusal(code),
+            },
+            2 => Outcome::Nothing,
+            3 => Outcome::CallTaken,
+            _ => return Err(Refused::BadOutcome),
+        };
+        Ok((rows, o))
+    }
+
+    fn mark(&mut self) -> Result<Mark, Refused> {
+        let reader = self.text()?;
+        let slot = self.u16()?;
+        if u64::from(slot) >= SLOTS {
+            return Err(Refused::BadSlot);
+        }
+        let place = self.varint()?;
+        Ok(Mark { reader, slot, place })
+    }
+
+    /// One record (SHAPES 5.2): its length, then every field read inside
+    /// that length.
+    pub fn record(&mut self) -> Result<Record, Refused> {
+        let n = self.varint()?;
+        let mut r = Reader::new(self.take(n)?);
+        let k = kind_of(r.byte()?);
+        let mut more = Vec::new();
+        if k.more {
+            loop {
+                let b = r.byte()?;
+                more.push(b);
+                if b & HAS_MORE == 0 {
+                    if b == 0 {
+                        return Err(Refused::EmptyFlags);
+                    }
+                    break;
+                }
+            }
+        }
+        let seq = r.varint()?;
+        if k.record == 5 || k.record == 6 {
+            let tail = r.take(r.left())?.to_vec();
+            return Ok(Record { seq, more, numbers: None, mark: None, body: Body::Skipped(k.record), tail });
+        }
+        if k.record > 2 {
+            return Err(Refused::MustUnderstand);
+        }
+        type_of(k.ty)?;
+        let plain = k.ty == 0 && !k.at;
+        if (k.record == 1 && !plain) || (k.record == 2 && (!plain || !k.mark)) {
+            return Err(Refused::BadKind);
+        }
+        let numbers = Numbers { stream: r.u64()?, number: r.varint()?, floor: r.varint()? };
+        let mark = if k.mark { Some(r.mark()?) } else { None };
+        let body = match k.record {
+            0 => Body::Change(r.change_after(k)?),
+            1 => {
+                let (rows, o) = r.outcome()?;
+                Body::Outcome(rows, o)
+            }
+            _ => Body::Mark,
+        };
+        let tail = r.take(r.left())?.to_vec();
+        Ok(Record { seq, more, numbers: Some(numbers), mark, body, tail })
+    }
+
+    /// One write of an ask (SHAPES 7.5 fields 14, 15 and 17): the kind
+    /// byte, the change, the guard, then the mark when the kind byte says.
+    pub fn ask_write(&mut self) -> Result<AskWrite, Refused> {
+        let k = kind_of(self.byte()?);
+        type_of(k.ty)?;
+        // An ask's write is a data change, and its more flags have no
+        // fields drawn yet (slice 4).
+        if k.record != 0 || k.more {
+            return Err(Refused::BadKind);
+        }
+        let change = self.change_after(k)?;
+        let guard = match self.byte()? {
+            0 => Guard::None,
+            1 => Guard::Version(self.position()?),
+            2 => Guard::Equals(self.value()?),
+            3 => Guard::Absent,
+            4 => Guard::Present,
+            5 => {
+                let name = self.text()?;
+                Guard::Lock(name, self.position()?)
+            }
+            6 => Guard::Expired,
+            _ => return Err(Refused::BadGuard),
+        };
+        let mark = if k.mark { Some(self.mark()?) } else { None };
+        Ok(AskWrite { change, guard, mark })
+    }
+}
+
+/// CRC-32/IEEE (SHAPES 1 `crc`), one bit at a time: the reflected
+/// polynomial 0xedb88320, starting from all ones and inverted at the end.
+#[must_use]
+pub fn crc32(bytes: &[u8]) -> u32 {
+    let mut c = u32::MAX;
+    for b in bytes {
+        c ^= u32::from(*b);
+        for _ in 0..8 {
+            c = if c & 1 == 1 { (c >> 1) ^ 0xedb8_8320 } else { c >> 1 };
+        }
+    }
+    !c
+}
+
+/// SHAPES 2: a partition step's payload hashed by FNV-1a 64; its low 12
+/// bits are its slot.
+#[must_use]
+pub fn slot(payload: &[u8]) -> u16 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in payload {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    u16::try_from(h % SLOTS).expect("below 4,096")
+}
+
+/// One batch (SHAPES 5.3), from one Raft entry's bytes. In order: the
+/// length against the bytes, the checksum, the head, then each record.
+pub fn read_batch(entry: &[u8]) -> Result<(Head, Vec<Record>), Refused> {
+    let mut r = Reader::new(entry);
+    let length = r.u32()?;
+    if u64::from(length) != len64(entry) {
+        return Err(Refused::BadLength);
+    }
+    if len64(entry) < HEAD_BYTES + 4 {
+        return Err(Refused::PastEnd);
+    }
+    let covered = len64(entry) - 4;
+    let mut sum = Reader::new(&entry[ix64(covered)..]);
+    if sum.u32()? != crc32(&entry[..ix64(covered)]) {
+        return Err(Refused::BadCrc);
+    }
+    let mut r = Reader::new(&entry[4..ix64(covered)]);
+    let mut resource = [0u8; 16];
+    resource.copy_from_slice(r.take(16)?);
+    let group = r.u16()?;
+    let term = r.u64()?;
+    let base = r.u64()?;
+    let time = r.u64()?;
+    if r.byte()? != 0 {
+        return Err(Refused::BadEntryKind);
+    }
+    let count = r.u32()?;
+    let mut records = Vec::new();
+    for _ in 0..count {
+        records.push(r.record()?);
+    }
+    if r.left() != 0 {
+        return Err(Refused::Trailing);
+    }
+    Ok((Head { resource, group, term, base, time }, records))
+}
+
+/// SHAPES 1 `u16`, least significant byte first.
+pub fn put_u16(out: &mut Vec<u8>, v: u16) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+
+/// SHAPES 1 `u32`.
+pub fn put_u32(out: &mut Vec<u8>, v: u32) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+
+/// SHAPES 1 `u64`.
+pub fn put_u64(out: &mut Vec<u8>, v: u64) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+
+/// SHAPES 1 `varint`, in its shortest form.
+pub fn put_varint(out: &mut Vec<u8>, v: u64) {
+    let mut rest = v;
+    while rest >= 0x80 {
+        out.push(u8::try_from(rest % 0x80).expect("below 128") | 0x80);
+        rest /= 0x80;
+    }
+    out.push(u8::try_from(rest).expect("below 128"));
+}
+
+/// A whole number through zigzag.
+pub fn put_int(out: &mut Vec<u8>, n: i64) {
+    let z = if n >= 0 { n.unsigned_abs() * 2 } else { (n.unsigned_abs() - 1) * 2 + 1 };
+    put_varint(out, z);
+}
+
+/// SHAPES 1 `bytes`.
+pub fn put_bytes(out: &mut Vec<u8>, b: &[u8]) {
+    put_varint(out, len64(b));
+    out.extend_from_slice(b);
+}
+
+/// SHAPES 3.1: a position.
+pub fn put_position(out: &mut Vec<u8>, p: Position) {
+    put_varint(out, p.epoch);
+    put_varint(out, p.seq);
+}
+
+/// SHAPES 4: one value.
+pub fn put_value(out: &mut Vec<u8>, v: &Value) {
+    match v {
+        Value::Null => out.push(1),
+        Value::Undefined => out.push(2),
+        Value::Bool(false) => out.push(3),
+        Value::Bool(true) => out.push(4),
+        Value::Int(n) => {
+            out.push(5);
+            put_int(out, i64::from(*n));
+        }
+        Value::Text(t) => {
+            out.push(7);
+            put_bytes(out, t);
+        }
+        Value::Object(fields) => {
+            out.push(8);
+            put_varint(out, len64(fields));
+            for (k, f) in fields {
+                put_bytes(out, k);
+                put_value(out, f);
+            }
+        }
+        Value::Array(items) => {
+            out.push(9);
+            put_varint(out, len64(items));
+            for i in items {
+                put_value(out, i);
+            }
+        }
+        Value::Bytes(b) => {
+            out.push(10);
+            put_bytes(out, b);
+        }
+    }
+}
+
+fn put_step(out: &mut Vec<u8>, s: &Step) {
+    match s {
+        Step::Text(t) => {
+            out.push(1);
+            put_bytes(out, t);
+        }
+        Step::Number(n) => {
+            out.push(2);
+            put_varint(out, *n);
+        }
+    }
+}
+
+/// A list of steps: its count, then the steps. A row key's bytes, as the
+/// plain model shows a row's key, are this list.
+pub fn put_steps(out: &mut Vec<u8>, steps: &[Step]) {
+    put_varint(out, len64(steps));
+    for s in steps {
+        put_step(out, s);
+    }
+}
+
+/// The change after its kind byte.
+fn put_change_after(out: &mut Vec<u8>, c: &Change) {
+    put_steps(out, &c.rows);
+    put_steps(out, &c.path);
+    if let Some(s) = &c.at {
+        put_step(out, s);
+    }
+    if let Some(v) = &c.value {
+        put_value(out, v);
+    }
+}
+
+/// The kind byte's bits a change gives: its type and the flag for `at`.
+fn change_kind(c: &Change) -> u8 {
+    type_code(c.ty) | if c.at.is_some() { HAS_AT } else { 0 }
+}
+
+/// A change on its own: its kind byte, then the change.
+pub fn put_change(out: &mut Vec<u8>, c: &Change) {
+    out.push(change_kind(c));
+    put_change_after(out, c);
+}
+
+/// An outcome: its key, a field path of no step, then the outcome.
+pub fn put_outcome(out: &mut Vec<u8>, rows: &[Step], o: Outcome) {
+    put_steps(out, rows);
+    put_varint(out, 0);
+    match o {
+        Outcome::Refusal(code) => out.extend_from_slice(&[1, code]),
+        Outcome::Nothing => out.push(2),
+        Outcome::CallTaken => out.push(3),
+    }
+}
+
+fn put_mark(out: &mut Vec<u8>, m: &Mark) {
+    put_bytes(out, &m.reader);
+    put_u16(out, m.slot);
+    put_varint(out, m.place);
+}
+
+/// One record: its body in a buffer of its own, then its length and the
+/// body.
+pub fn put_record(out: &mut Vec<u8>, r: &Record) {
+    let (bits, record) = match &r.body {
+        Body::Change(c) => (change_kind(c), 0),
+        Body::Outcome(..) => (0, 1),
+        Body::Mark => (0, 2),
+        Body::Skipped(k) => (0, *k),
+    };
+    let mut kind = bits | (record << 2);
+    if r.mark.is_some() {
+        kind |= HAS_MARK;
+    }
+    if !r.more.is_empty() {
+        kind |= HAS_MORE;
+    }
+    let mut body = Vec::new();
+    body.push(kind);
+    body.extend_from_slice(&r.more);
+    put_varint(&mut body, r.seq);
+    if let Some(n) = r.numbers {
+        put_u64(&mut body, n.stream);
+        put_varint(&mut body, n.number);
+        put_varint(&mut body, n.floor);
+    }
+    if let Some(m) = &r.mark {
+        put_mark(&mut body, m);
+    }
+    match &r.body {
+        Body::Change(c) => put_change_after(&mut body, c),
+        Body::Outcome(rows, o) => put_outcome(&mut body, rows, *o),
+        Body::Mark | Body::Skipped(_) => {}
+    }
+    body.extend_from_slice(&r.tail);
+    put_bytes(out, &body);
+}
+
+/// One write of an ask: the kind byte, the change, the guard, the mark.
+pub fn put_ask_write(out: &mut Vec<u8>, w: &AskWrite) {
+    out.push(change_kind(&w.change) | if w.mark.is_some() { HAS_MARK } else { 0 });
+    put_change_after(out, &w.change);
+    match &w.guard {
+        Guard::None => out.push(0),
+        Guard::Version(p) => {
+            out.push(1);
+            put_position(out, *p);
+        }
+        Guard::Equals(v) => {
+            out.push(2);
+            put_value(out, v);
+        }
+        Guard::Absent => out.push(3),
+        Guard::Present => out.push(4),
+        Guard::Lock(name, p) => {
+            out.push(5);
+            put_bytes(out, name);
+            put_position(out, *p);
+        }
+        Guard::Expired => out.push(6),
+    }
+    if let Some(m) = &w.mark {
+        put_mark(out, m);
+    }
+}
+
+/// One batch, whole: the head and the records, then the length in front
+/// and the checksum behind.
+#[must_use]
+pub fn put_batch(h: &Head, records: &[Record]) -> Vec<u8> {
+    let mut inner = Vec::new();
+    inner.extend_from_slice(&h.resource);
+    put_u16(&mut inner, h.group);
+    put_u64(&mut inner, h.term);
+    put_u64(&mut inner, h.base);
+    put_u64(&mut inner, h.time);
+    inner.push(0);
+    put_u32(&mut inner, len32(records));
+    for r in records {
+        put_record(&mut inner, r);
+    }
+    let length = u32::try_from(len64(&inner) + 8).expect("a batch fits 32 bits");
+    let mut out = Vec::new();
+    put_u32(&mut out, length);
+    out.extend_from_slice(&inner);
+    let sum = crc32(&out);
+    put_u32(&mut out, sum);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+
+    #[test]
+    fn the_crc_check_value() {
+        assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
+        assert_eq!(crc32(b""), 0);
+    }
+
+    #[test]
+    fn varints_round_trip_and_refuse_long_forms() {
+        for v in [0, 1, 127, 128, 300, 1 << 53, u64::MAX] {
+            let mut b = Vec::new();
+            put_varint(&mut b, v);
+            let mut r = Reader::new(&b);
+            assert_eq!(r.varint(), Ok(v));
+            assert_eq!(r.left(), 0);
+        }
+        assert_eq!(Reader::new(&[0x80, 0x00]).varint(), Err(Refused::LongVarint));
+        assert_eq!(Reader::new(&[0xff, 0x80, 0x00]).varint(), Err(Refused::LongVarint));
+        let mut big = vec![0x80; 9];
+        big.push(0x02);
+        assert_eq!(Reader::new(&big).varint(), Err(Refused::BigVarint));
+        let mut eleven = vec![0x80; 10];
+        eleven.push(0x01);
+        assert_eq!(Reader::new(&eleven).varint(), Err(Refused::BigVarint));
+        assert_eq!(Reader::new(&[0xff]).varint(), Err(Refused::PastEnd));
+    }
+
+    #[test]
+    fn ints_round_trip_within_32_bits() {
+        for n in [0, 1, -1, 300, i32::MAX, i32::MIN] {
+            let mut b = Vec::new();
+            put_value(&mut b, &Value::Int(n));
+            assert_eq!(Reader::new(&b).value(), Ok(Value::Int(n)));
+        }
+        let mut b = vec![5];
+        put_int(&mut b, i64::from(i32::MAX) + 1);
+        assert_eq!(Reader::new(&b).value(), Err(Refused::IntTooBig));
+    }
+
+    #[test]
+    fn a_batch_round_trips_and_its_checksum_is_checked() {
+        let change = Change {
+            ty: Type::Update,
+            rows: vec![Step::Text(b"eu".to_vec()), Step::Number(7)],
+            path: vec![Step::Text(b"f".to_vec())],
+            at: None,
+            value: Some(Value::Object(vec![(b"a".to_vec(), Value::Int(-3))])),
+        };
+        let numbers = Some(Numbers { stream: 1 << 40, number: 2, floor: 1 });
+        let records = vec![
+            Record { seq: 300, more: Vec::new(), numbers, mark: None, body: Body::Change(change), tail: Vec::new() },
+            Record {
+                seq: 301,
+                more: Vec::new(),
+                numbers,
+                mark: None,
+                body: Body::Outcome(vec![Step::Text(b"u".to_vec())], Outcome::Refusal(50)),
+                tail: Vec::new(),
+            },
+        ];
+        let head = Head { resource: [0; 16], group: 1, term: 3, base: 9, time: 7 };
+        let mut b = put_batch(&head, &records);
+        assert_eq!(read_batch(&b), Ok((head, records)));
+        let last = b.len() - 1;
+        b[last] ^= 1;
+        assert_eq!(read_batch(&b), Err(Refused::BadCrc));
+    }
+}
