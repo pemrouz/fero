@@ -49,7 +49,8 @@
 //! [`equals`] compares two values deeply, an object's keys in any order, as
 //! the `equals` guard does (`field-guards.1`). [`by_value`] says whether
 //! JavaScript compares a value by what it holds, as `Object.is` does, which
-//! the edits need.
+//! the edits need. [`find_tag`] finds a tag at any depth of a value: the
+//! judge refuses tags 6, 9 and 10 until step B11, wherever they sit.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -305,6 +306,58 @@ impl<'a> Reader<'a> {
         *self = r;
         Ok((v, deep))
     }
+}
+
+/// The first tag of `tags` anywhere in the one value in `v`, read by
+/// structure: the value's own tag first, then each member in its order,
+/// and what a member holds before the member after it.
+///
+/// The judge refuses value tags 6, 9 and 10 until step B11 (the kernel's
+/// design, 2.5), and the top tag is not enough: an array or bytes can sit
+/// inside an object. The strict read refuses a float at every depth
+/// already, but reads arrays and bytes, so the judge asks this for tags 9
+/// and 10.
+///
+/// It stops at the first tag found, and reads no further.
+///
+/// # Errors
+/// As [`Reader::skip_value`] for what it walks before a tag is found, and
+/// [`Refused::Trailing`] when no tag is found and bytes follow the value.
+pub fn find_tag(v: &[u8], tags: &[u8]) -> Result<Option<u8>, Refused> {
+    let mut r = Reader::new(v);
+    let found = find(&mut r, 0, tags)?;
+    if found.is_none() && !r.is_done() {
+        return Err(Refused::Trailing);
+    }
+    Ok(found)
+}
+
+/// [`find_tag`] on the value at the front of `r`, which sits inside
+/// `around` objects and arrays. When nothing is found, `r` ends after the
+/// value.
+fn find(r: &mut Reader<'_>, around: u32, tags: &[u8]) -> Result<Option<u8>, Refused> {
+    let mut head = *r;
+    let tag = head.u8()?;
+    if tags.contains(&tag) {
+        return Ok(Some(tag));
+    }
+    if tag != OBJECT && tag != ARRAY {
+        walk(r, around, Check::Structure)?;
+        return Ok(None);
+    }
+    if around >= DEPTH_MAX {
+        return Err(Refused::TooDeep);
+    }
+    *r = head;
+    for _ in 0..r.varint()? {
+        if tag == OBJECT {
+            r.bytes()?;
+        }
+        if let Some(found) = find(r, around + 1, tags)? {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
 }
 
 /// How deep the one value in `v` nests: how many objects and arrays it
