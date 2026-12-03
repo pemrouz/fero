@@ -62,6 +62,11 @@ same lines before and after these were added)*.
   will add to drive the kernel, `lead_kernel.rs` and `kernel_events.rs`
   (neither exists yet). No `#[macro_use]` or `#[macro_export]`, which would
   take a macro across modules with no module named.
+- No file writes a macro (`macro_rules!`). A macro builds code from its
+  input where a scan of words cannot see it: `#[$a = "..."]` is a
+  `#[path]`, `mod $m;` a module with no body, `$v use` a public `use`. And
+  one written in `lib.rs` reaches every module after it, with no module
+  named. A raw name, such as `r#helpers`, is read as the name it is.
 - The leader-path model's plain model (`lead_plain.rs`) takes from `lead.rs`
   only the shared input and output types, and it and the path
   (`lead_path.rs`) never name each other. The plain model names no module

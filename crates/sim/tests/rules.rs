@@ -13,7 +13,12 @@
 //!   name;
 //! - no file names the `wire` or `kernel` crate but the two that will drive
 //!   the kernel, `lead_kernel.rs` and `kernel_events.rs` (DESIGN 1.1), and
-//!   no macro crosses modules unnamed (`#[macro_use]`, `#[macro_export]`).
+//!   no macro crosses modules unnamed (`#[macro_use]`, `#[macro_export]`);
+//! - no file writes a macro (`macro_rules!`): a macro builds code from its
+//!   input where a scan of words cannot see it (a `#[path]`, a module with
+//!   no body, a public `use`), and one written in `lib.rs` reaches every
+//!   module after it with no module named. A raw name (`r#helpers`) is read
+//!   as the name it is.
 //!
 //! The WASM build is 32-bit and the native build is 64-bit. A machine-sized
 //! number in state or in the trace would make the two disagree. Probe P2's
@@ -158,9 +163,33 @@ fn lex(text: &str) -> Result<Vec<(String, String)>, usize> {
         i += len;
     }
     match state {
-        In::Code | In::Comment => Ok(out),
+        In::Code | In::Comment => {
+            Ok(out.into_iter().map(|(code, bare)| (raw_names(&code), raw_names(&bare))).collect())
+        }
         _ => Err(opened),
     }
+}
+
+/// `line` with each raw name's `r#` taken off, so the scans read
+/// `r#lead_path` as the name `lead_path`, and `mod r#helpers;` as a module.
+/// A raw string's `r#"` is no name, and stays.
+fn raw_names(line: &str) -> String {
+    let cs: Vec<char> = line.chars().collect();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0;
+    while i < cs.len() {
+        let raw = cs[i] == 'r'
+            && cs.get(i + 1) == Some(&'#')
+            && cs.get(i + 2).is_some_and(|&c| c.is_ascii_alphabetic() || c == '_')
+            && (i == 0 || !is_ident(cs[i - 1]));
+        if raw {
+            i += 2;
+        } else {
+            out.push(cs[i]);
+            i += 1;
+        }
+    }
+    out
 }
 
 fn has_word(code: &str, word: &str) -> bool {
@@ -395,6 +424,13 @@ const DRIVES_THE_KERNEL: [&str; 2] = ["lead_kernel.rs", "kernel_events.rs"];
 /// macro so taken could carry one side's code into the other unseen.
 const MACRO_ACROSS: [&str; 2] = ["macro_use", "macro_export"];
 
+/// What writes a macro. The crate writes none: a macro builds code from its
+/// input where a scan of words cannot see it (`#[$a = "..."]` is a
+/// `#[path]`, `mod $m;` a module with no body, `$v use` a public `use`), and
+/// one written above a module in `lib.rs` reaches that module by the order
+/// of the text, with no module named.
+const MACRO_WRITTEN: &str = "macro_rules";
+
 /// The lines of one file that break a rule, as `file:line: word`, in line
 /// order. `name` is the file's path from `src/`. A file whose string or
 /// block comment never closes is reported as such: the scan cannot read it.
@@ -412,6 +448,9 @@ fn broken_in(name: &str, text: &str) -> Vec<String> {
         }
         broken.extend(banned.into_iter().filter(|w| has_word(code, w)).map(|w| (n, w)));
         broken.extend(INCLUDE.into_iter().filter(|w| has_word(&line.bare, w)).map(|w| (n, w)));
+        if has_word(&line.bare, MACRO_WRITTEN) {
+            broken.push((n, MACRO_WRITTEN));
+        }
         if !DRIVES_THE_KERNEL.contains(&name) {
             broken.extend(["wire", "kernel"].into_iter().filter(|k| names_crate(&line.bare, k)).map(|k| (n, k)));
         }
@@ -731,6 +770,7 @@ fn the_bridge_scan_can_fail() {
         "use crate::lead_kernel::KernelPath;",
         "fn f() { super::kernel_events::run(); }",
         "type Shown = ModelPath;",
+        "fn f() { crate::r#lead_path::cut(); }",
     ];
     for bad in in_lead {
         assert!(!bridges(&format!("{bad}\n{lead}"), &num).is_empty(), "not seen in lead.rs: {bad}");
@@ -790,6 +830,7 @@ fn the_shared_code_scan_can_fail() {
         "extern crate kernel;",
         "use crate::lead_kernel::KernelPath;",
         "use crate::lead_plain_shapes as codec;",
+        "use crate::r#lead_path::ModelPath;",
     ];
     let in_shapes = [
         "use crate::lead::Key;",
@@ -799,6 +840,7 @@ fn the_shared_code_scan_can_fail() {
         "fn f() -> u32 { wire::crc::crc32(b\"a\") }",
         "use kernel::Group;",
         "use crate::num as n;",
+        "use r#wire::Reader;",
     ];
     // A test-only item above a planted line must not hide it; a unit test
     // module may hold it.
@@ -957,7 +999,24 @@ fn the_sim_scan_can_fail() {
     assert!(broken_in("lead_kernel.rs", "use wire::Reader;\nuse kernel::Group;").is_empty());
     assert!(broken_in("kernel_events.rs", "fn f() { let _ = kernel::Effects::default(); }").is_empty());
     assert!(broken_in("lead.rs", "let kernel = 1; let s = \"wire::x\"; // kernel::y").is_empty());
-    assert!(broken_in("lead.rs", "macro_rules! here { () => {} }").is_empty());
+    // No macro is written: one could build a banned attribute, a module or
+    // a public `use` from its input, or reach a later module by the order
+    // of the text in `lib.rs`.
+    let macros = [
+        ("lead.rs", "macro_rules! here { () => {} }"),
+        (
+            "lead_plain_shapes.rs",
+            "macro_rules! bring {\n    ($a:ident, $m:ident) => {\n        #[$a = \"../../wire/src/slot.rs\"]\n        pub mod $m;\n    };\n}\nbring!(path, from_wire);",
+        ),
+        ("lib.rs", "macro_rules! bridge {\n    ($b:expr) => {\n        crate::lead_path::path_secret($b)\n    };\n}\npub mod lead_plain_shapes;"),
+        ("lead.rs", "macro_rules! re { ($v:vis) => { $v use crate::lead_monitor::Digest as Shown; }; }\nre!(pub);"),
+        ("lead_path.rs", "macro_rules! ex { ($a:ident) => { #[$a] macro_rules! shared { () => {} } }; }\nex!(macro_export);"),
+    ];
+    for (name, text) in macros {
+        assert!(broken_in(name, text).iter().any(|b| b.ends_with("`macro_rules`")), "not seen in {name}: {text}");
+        assert!(broken_in(name, &test_module(text)).is_empty(), "seen in {name}'s unit test: {text}");
+    }
+    assert!(broken_in("lead.rs", "let macro_rules_seen = 0; let s = \"macro_rules!\";").is_empty());
     // Code or bytes from a file the scans never read: a `#[path]` in any
     // attribute, wherever it stands and across lines, a file read while
     // building, and a module with no body outside the crate's root.
@@ -971,6 +1030,7 @@ fn the_sim_scan_can_fail() {
         "const P: &str = core::include_str!(\"../../../spec/SHAPES.md\");",
         "mod from_wire;",
         "pub(crate) mod helpers ;",
+        "mod r#helpers;",
     ];
     for line in elsewhere {
         assert!(!broken_in("lead_plain_shapes.rs", line).is_empty(), "not seen: {line}");
