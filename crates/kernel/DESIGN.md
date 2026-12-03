@@ -655,6 +655,7 @@ In all about 8,600 lines *(guess: 360 in stage 0, 2,200 in A, 5,000 in B, 1,000 
 - Whether `stale-attempt` (145) stays a code: no rule makes it since V5-30 *(checked: SHAPES 11.7)*. 1a never writes it.
 - The ledger's `sites` and `proof`: stay "none-yet" until a tools change fills them from `rule-scan`; not needed for 1a's code.
 - The native and WASM compare with the kernel inside (risk 10): the walls cannot see an inferred `usize`, so this compare is the backstop. Whether it becomes a gate is decided at stage B, when KernelPath first runs.
+- SHAPES section 2's `call id` and `attempt id` rows have no field left: the ask names a write by its slot, stream and number (7.5 fields 5 and 6, `stream-numbers.1`), and no frame carries a call id. Questions 17 and 29 and `caller-keys.5` still speak of them. Drop or redraw the two rows before SHAPES is fixed at slice 1's end; 1a builds neither. An attempt id's text is something users read (question 29), so that text may be the owner's (7.3).
 
 ### 7.3 Owner points under V5-40
 
