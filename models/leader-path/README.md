@@ -747,6 +747,8 @@ Left out, 14. The 9 read on `calls`, each a count of calls or of what a handler 
 
 s10's own script, `call-unknown`, makes calls, so it runs in stage D. Here s10 runs on `tail` writes-only seeds, where writes are sent again and answered as repeats too, and it counts only if a seed reaches and catches it. If none of 200 does, its line says so and the gate stands without it.
 
+**s10's reading, changed (2026-12-03, before the kernel's first run).** The paragraph above lets s10 pass when a seed reaches it and no monitor catches it, so s10 could never fail here. The design's 4.1 says s10 counts only if reached, and that is the reading from now on. On ModelPath, a seed reaches s10 when, with the plant on, a repeat's kept answer waits on an entry not yet committed (the counter behind `repeats-tail`). Only there does the planted form act otherwise: a kept answer whose entry has committed goes at once, with the plant or without it *(checked: lead_path.rs, a repeat's branch, and `send`)*. So s10 still runs on `tail` writes-only seeds, and its line reads three ways. Caught by a monitor of its row: caught. Reached on a seed tried and never caught: a FAIL. Reached on no seed tried: "unproven: not reached", counted neither way. On the kernel, reach is its site's, as for every id (the design's 4.5). Nothing else in this reading changes. The model's stage-B plants run again by it before it stands, into results/writes-only-model/.
+
 The other 11 ids of the design's 4.1 have no page plant. On the kernel each gets the off form 4.1 fixes, with its monitors there and a configuration fixed now. ModelPath has no switch for them, so they run on the kernel only (step B9):
 
 | Ledger id | Configuration | Monitors (the design's 4.1) |
