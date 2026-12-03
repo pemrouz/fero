@@ -54,19 +54,33 @@ same lines before and after these were added)*.
 - No floats. A chance is a whole number of parts per 1,000.
 - No `usize` or `isize` outside `num.rs`. The WASM build is 32-bit and the
   native build is 64-bit.
+- No file takes code or bytes from a file the scans do not read: no
+  `#[path]`, no `include!`, `include_str!` or `include_bytes!`, and no
+  module declared with no body (`mod name;`) but in `lib.rs`. The scans
+  read every file under `src/`, folders too.
+- No file names the `wire` or `kernel` crate but the two the kernel's build
+  will add to drive the kernel, `lead_kernel.rs` and `kernel_events.rs`
+  (neither exists yet). No `#[macro_use]` or `#[macro_export]`, which would
+  take a macro across modules with no module named.
 - The leader-path model's plain model (`lead_plain.rs`) takes from `lead.rs`
   only the shared input and output types, and it and the path
   (`lead_path.rs`) never name each other. The plain model names no module
   but `lead`, `num` and its own codec; the codec (`lead_plain_shapes.rs`)
   names no module but `num`; the path names no module but `lead` and
-  `num`; none renames what it takes. So no code reaches one side from the
+  `num`; none renames what it takes. `lead.rs` and `num.rs` make no `use`
+  public, `num.rs` names no other module, and `lead.rs` names no module of
+  the path side in its shipped code. So no code reaches one side from the
   other through a third file. Neither the plain model nor its codec names
-  the `wire` or `kernel` crate, and the path names neither of them.
+  the `wire` or `kernel` crate, and the path names neither the plain model
+  nor its codec.
 - Of the tests, only `tests/slot.rs` takes from `wire`.
 
-`tests/rules.rs` reads the source and fails if a rule is broken. It leaves
-out only a file's unit test module, so a test-only item, such as a method
-under `#[cfg(test)]`, never hides the shipped lines below it.
+`tests/rules.rs` reads the source and fails if a rule is broken. It reads a
+file as the compiler does: a word in a string, a character or a comment is
+not code, and a file whose string or block comment never closes is
+reported. It leaves out only a file's unit test module, so a test-only
+item, such as a method under `#[cfg(test)]`, never hides the shipped lines
+below it.
 `tests/plant_ids.rs` reads spec/ledger.json and fails if a leader-path plant
 row names an id the ledger does not hold, or not the id whose evidence names
 that plant. `tests/writes_only_page.rs` reads models/leader-path's page and
@@ -83,8 +97,13 @@ that runs the model's path and speaks SHAPES at its edge: it turns each
 batch into SHAPES's form, finding the next offset from the log's bytes at a
 gain and a drop, as the kernel will, and turns each entry back before the
 model applies it. Two seeds of every configuration, with calls and
-writes-only, for `kag-c0`, end green, and two slips of that path (an offset
-or a term one too high) are caught by the `append` monitor.
+writes-only, for `kag-c0`, end green. The seeds rarely drop a batch, so the
+test also runs the scenario `transfer-drop` on that path: Raft drops a
+write's batch during a leader transfer, the write is refused `moved`
+naming the target and lands later, and the batches after the drop are
+compared. Three slips of that path (an offset or a term one too high, and
+a next offset kept past a drop) are caught by the `append` monitor. A unit
+test of the plain model drops a batch in SHAPES's form too.
 
 ## The feature `trap-width`
 
