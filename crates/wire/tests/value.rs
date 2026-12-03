@@ -159,6 +159,101 @@ fn past_sixteen_keys_a_key_is_told_by_all_its_bytes() {
 }
 
 #[test]
+fn past_sixteen_keys_a_key_twice_is_found_whatever_its_two_values() {
+    // Past 16 keys the read keeps where each key sits and reads it back
+    // from there. Each key twice here holds two values of different tags,
+    // so a key read back from the wrong place, with a byte of its value,
+    // is told apart from its twin, and the read would pass the object.
+    let values = [Value::Null, Value::Int(7), text("seven"), Value::Bool(true), Value::Bytes(vec![7]), obj(&[])];
+    let mut keys = Keys::new();
+    for n in [17u32, 18, 40, 300] {
+        let last = usize::try_from(n - 1).unwrap();
+        let names: Vec<String> = (0..n).map(|i| format!("k{i}")).collect();
+        for (a, b) in [(0, 16), (3, 18.min(last)), (15, last), (16, last), (last - 1, last), (0, last)] {
+            if a == b {
+                continue;
+            }
+            for (i, va) in values.iter().enumerate() {
+                let vb = &values[(i + 1) % values.len()];
+                let mut fields: Vec<(String, Value)> = names.iter().map(|k| (k.clone(), Value::Null)).collect();
+                fields[a].1 = va.clone();
+                fields[b] = (names[a].clone(), vb.clone());
+                let bytes = enc(&Value::Object(fields));
+                let got = Reader::new(&bytes).value(&mut keys);
+                assert_eq!(got, Err(Refused::DuplicateKey), "{n} keys: {a} and {b}, {va:?} and {vb:?}");
+            }
+        }
+    }
+}
+
+/// Whether some object in `v`, at any depth, names a key twice.
+fn names_a_key_twice(v: &Value) -> bool {
+    match v {
+        Value::Object(fields) => {
+            let mut seen = std::collections::BTreeSet::new();
+            fields.iter().any(|(k, _)| !seen.insert(k.clone())) || fields.iter().any(|(_, v)| names_a_key_twice(v))
+        }
+        Value::Array(items) => items.iter().any(names_a_key_twice),
+        _ => false,
+    }
+}
+
+/// An object of 17 to 60 keys from `pool`, each named once, but for one key
+/// named twice in half of them; each value drawn, and `inner` in one of
+/// them when given.
+fn wide_object(rng: &mut Rng, pool: &[String], inner: Option<Value>) -> Value {
+    let mut names = pool.to_vec();
+    for i in (1..names.len()).rev() {
+        let j = usize::try_from(rng.below(u64::try_from(i + 1).unwrap())).unwrap();
+        names.swap(i, j);
+    }
+    let n = usize::try_from(17 + rng.below(44)).unwrap();
+    names.truncate(n);
+    if rng.below(2) == 0 {
+        let (a, b) = (usize::try_from(rng.below(44)).unwrap() % n, usize::try_from(rng.below(60)).unwrap() % n);
+        names[b] = names[a].clone();
+    }
+    let mut fields: Vec<(String, Value)> = names.into_iter().map(|k| (k, rng.value(2))).collect();
+    if let Some(inner) = inner {
+        let at = usize::try_from(rng.below(u64::try_from(n).unwrap())).unwrap();
+        fields[at].1 = inner;
+    }
+    Value::Object(fields)
+}
+
+#[test]
+fn a_strict_read_of_wide_objects_agrees_with_a_set_of_their_keys() {
+    // Seeded objects of 17 to 60 keys, drawn from a pool small enough that
+    // a key is often named twice: short keys, keys that share 16 bytes or
+    // more, keys that end in zero bytes. Values of every tag, and now and
+    // then a wide object inside a wide one. The strict read refuses exactly
+    // those a set of keys finds a key twice in, with one room kept warm
+    // across all of them.
+    let long = "a key that runs well past sixteen bytes";
+    let mut pool: Vec<String> = (0..40).map(|i| format!("k{i}")).collect();
+    pool.extend((0..20).map(|i| format!("{long} {i}")));
+    pool.extend(["", "\0", "short", "short\0", "short\0\0"].map(String::from));
+    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    let (mut twice, mut once) = (0u32, 0u32);
+    let mut keys = Keys::new();
+    for _ in 0..4_000 {
+        let inner = (rng.below(3) == 0).then(|| wide_object(&mut rng, &pool, None));
+        let v = wide_object(&mut rng, &pool, inner);
+        let bytes = enc(&v);
+        let got = Reader::new(&bytes).value(&mut keys);
+        if names_a_key_twice(&v) {
+            assert_eq!(got, Err(Refused::DuplicateKey), "{v:?}");
+            twice += 1;
+        } else {
+            assert!(got.is_ok(), "{got:?} for {v:?}");
+            once += 1;
+        }
+    }
+    // Both ways were taken often enough for the check to mean something.
+    assert!(twice > 400 && once > 400, "{twice} with a key twice, {once} without");
+}
+
+#[test]
 fn depth_counts_objects_and_arrays_one_inside_another() {
     let cases = [
         (Value::Null, 0),
