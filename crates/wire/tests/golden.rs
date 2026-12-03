@@ -15,7 +15,8 @@ use std::path::Path;
 use wire::crc::crc32;
 use wire::num::{put_int, put_u16, put_u32, put_u64, put_varint};
 use wire::text::{put_bytes, put_text};
-use wire::{Reader, Refused};
+use wire::version::put_position;
+use wire::{Reader, Refused, Version};
 
 /// What a golden file's bytes say.
 #[derive(Clone, Debug, PartialEq)]
@@ -29,6 +30,8 @@ enum Meaning<'a> {
     Text(&'a str),
     /// Bytes, then their `crc` as a `u32`.
     Crc(&'a [u8], u32),
+    /// A version as a position: its epoch, then its sequence.
+    Position(u32, u64),
 }
 
 /// Which form a file's bytes are read as.
@@ -42,6 +45,7 @@ enum Form {
     Bytes,
     Text,
     Crc,
+    Position,
 }
 
 /// A golden file's case: bytes that say a meaning, or bytes the page makes
@@ -75,6 +79,9 @@ const CASES: &[(&str, Case)] = &[
     ("bad-text-past-end", Bad(Form::Text, Refused::PastEnd)),
     ("bad-bytes-long-length", Bad(Form::Bytes, Refused::LongVarint)),
     ("crc-check", Good(Meaning::Crc(b"123456789", 0xcbf4_3926))),
+    ("position-zero", Good(Meaning::Position(0, 0))),
+    ("position-1-300", Good(Meaning::Position(1, 300))),
+    ("position-top", Good(Meaning::Position(65_535, (1 << 47) - 1))),
 ];
 
 impl Meaning<'_> {
@@ -88,6 +95,7 @@ impl Meaning<'_> {
             Meaning::Bytes(_) => Form::Bytes,
             Meaning::Text(_) => Form::Text,
             Meaning::Crc(..) => Form::Crc,
+            Meaning::Position(..) => Form::Position,
         }
     }
 
@@ -104,6 +112,7 @@ impl Meaning<'_> {
                 out.extend_from_slice(b);
                 put_u32(out, crc32(b));
             }
+            Meaning::Position(epoch, seq) => put_position(out, Version::new(epoch, seq).unwrap()),
         }
     }
 }
@@ -123,6 +132,10 @@ fn read<'a>(form: Form, r: &mut Reader<'a>) -> Result<Meaning<'a>, Refused> {
             let crc = r.u32()?;
             assert_eq!(crc32(covered), crc, "the checksum read is not the checksum of the bytes it covers");
             Meaning::Crc(covered, crc)
+        }
+        Form::Position => {
+            let v = r.position()?;
+            Meaning::Position(v.epoch(), v.seq())
         }
     })
 }

@@ -14,10 +14,11 @@
 //! (`crates/kernel/DESIGN.md`, section 6, stage A). Built so far:
 //! - `num`: whole numbers, the strict reader and the one bridge to `usize`;
 //! - `text`: runs of bytes, and text;
-//! - `crc`: the checksum.
+//! - `crc`: the checksum;
+//! - `version`: a version, as a position and as a number.
 //!
-//! Still to come: the version and the slot; then values and the edits; then
-//! changes, records, batches and the ask's parts.
+//! Still to come: the slot; then values and the edits; then changes,
+//! records, batches and the ask's parts.
 //!
 //! Every read is strict. It never panics and never reads past the end of its
 //! bytes: it gives a [`Refused`] that names what was wrong, and leaves the
@@ -37,8 +38,10 @@ extern crate alloc;
 pub mod crc;
 pub mod num;
 pub mod text;
+pub mod version;
 
 pub use num::Reader;
+pub use version::Version;
 
 /// Why bytes were refused. A read gives one of these in place of a panic,
 /// and its name says what was wrong.
@@ -55,4 +58,11 @@ pub enum Refused {
     BigVarint,
     /// A `text` whose bytes are not UTF-8.
     NotUtf8,
+    /// A version's epoch past what its number holds: the split of SHAPES
+    /// 3.2 gives the epoch the bits the sequence leaves.
+    EpochTooBig,
+    /// A version's sequence past what its number holds.
+    SeqTooBig,
+    /// A version's number of 2^63 or more (SHAPES 3.2: below 2^63).
+    NumberTooBig,
 }

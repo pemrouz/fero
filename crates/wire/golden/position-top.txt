@@ -1,0 +1,2 @@
+ff ff 03              # SHAPES 3.1 field 1 epoch: varint 65535, the largest the draft split (question 7) holds
+ff ff ff ff ff ff 1f  # SHAPES 3.1 field 2 sequence: varint 140737488355327 (2^47 - 1), the largest the draft split holds
