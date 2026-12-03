@@ -10,7 +10,10 @@
 //!   (`mod name;`) but in `lib.rs`, the crate's root. So the scans read every
 //!   file the crate builds, from `src/` down, and the plain model (the wall
 //!   below) cannot run another file's code, `wire`'s included, under its own
-//!   name.
+//!   name;
+//! - no file names the `wire` or `kernel` crate but the two that will drive
+//!   the kernel, `lead_kernel.rs` and `kernel_events.rs` (DESIGN 1.1), and
+//!   no macro crosses modules unnamed (`#[macro_use]`, `#[macro_export]`).
 //!
 //! The WASM build is 32-bit and the native build is 64-bit. A machine-sized
 //! number in state or in the trace would make the two disagree. Probe P2's
@@ -38,7 +41,11 @@
 //! output types, and the two files never name each other. The plain
 //! model's own SHAPES codec, `lead_plain_shapes.rs`, takes nothing from
 //! either, and neither it nor the plain model names the `wire` or `kernel`
-//! crate. Of the tests, only the slot test takes from `wire`.
+//! crate. The two other files the plain side may name, `lead.rs` and
+//! `num.rs`, make no `use` public; `num.rs` names no other module, and
+//! `lead.rs` names no module of the path side; so nothing of the path's
+//! reaches the plain side through them. Of the tests, only the slot test
+//! takes from `wire`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -357,6 +364,16 @@ fn outline_mods(joined: &Joined) -> Vec<usize> {
 /// scans never read.
 const INCLUDE: [&str; 3] = ["include", "include_bytes", "include_str"];
 
+/// The files of `src/` that may name the `kernel` and `wire` crates: the two
+/// the kernel's build adds that drive the kernel (DESIGN 1.1), and no other.
+/// Neither exists yet. So no other file can hand a plain-side file `wire`'s
+/// or the kernel's code, whatever the manifest says.
+const DRIVES_THE_KERNEL: [&str; 2] = ["lead_kernel.rs", "kernel_events.rs"];
+
+/// What takes a macro across modules with no module named on the way: a
+/// macro so taken could carry one side's code into the other unseen.
+const MACRO_ACROSS: [&str; 2] = ["macro_use", "macro_export"];
+
 /// The lines of one file that break a rule, as `file:line: word`, in line
 /// order. `name` is the file's path from `src/`. A file whose string or
 /// block comment never closes is reported as such: the scan cannot read it.
@@ -374,10 +391,14 @@ fn broken_in(name: &str, text: &str) -> Vec<String> {
         }
         broken.extend(banned.into_iter().filter(|w| has_word(code, w)).map(|w| (n, w)));
         broken.extend(INCLUDE.into_iter().filter(|w| has_word(&line.bare, w)).map(|w| (n, w)));
+        if !DRIVES_THE_KERNEL.contains(&name) {
+            broken.extend(["wire", "kernel"].into_iter().filter(|k| names_crate(&line.bare, k)).map(|k| (n, k)));
+        }
     }
     let joined = Joined::new(&lines);
-    let paths = attributes(&joined).into_iter().filter(|(_, text)| has_word(text, "path"));
-    broken.extend(paths.map(|(n, _)| (n, "path")));
+    for (n, text) in attributes(&joined) {
+        broken.extend(["path"].into_iter().chain(MACRO_ACROSS).filter(|w| has_word(text, w)).map(|w| (n, w)));
+    }
     if name != "lib.rs" {
         broken.extend(outline_mods(&joined).into_iter().map(|n| (n, "mod")));
     }
@@ -596,6 +617,118 @@ fn shared_code(plain: &str, shapes: &str, path: &str) -> Vec<String> {
     broken
 }
 
+/// Each `use` a file makes public, as its line number: a `pub use`, or one
+/// under a `pub(...)`, read across lines.
+fn reexports(joined: &Joined) -> Vec<usize> {
+    let text = joined.text.as_str();
+    let mut out = Vec::new();
+    for (at, word) in names(text) {
+        if word != "use" {
+            continue;
+        }
+        let mut before = text[..at].trim_end();
+        if let Some(open) = before.strip_suffix(')').and_then(|b| b.rfind('(')) {
+            before = before[..open].trim_end();
+        }
+        if before.strip_suffix("pub").is_some_and(|b| !b.ends_with(is_ident)) {
+            out.push(joined.line(at));
+        }
+    }
+    out
+}
+
+/// What lets a file the plain side names carry the path's code across. The
+/// plain side may name `lead.rs` and `num.rs` (see `shared_code`). Neither
+/// makes a `use` public, so each name the plain side takes from them is
+/// made there. `num.rs` names no other module. `lead.rs`, the world, names
+/// no module of the path side in its shipped code: not `lead_path`, nor the
+/// kernel's `lead_kernel` and `kernel_events` when they come. So code from
+/// the path, `wire`'s CRC say, cannot reach the codec through `num.rs`.
+fn bridges(lead: &str, num: &str) -> Vec<String> {
+    let mut broken = Vec::new();
+    for (name, text) in [("lead.rs", lead), ("num.rs", num)] {
+        let lines = match shipped(text) {
+            Ok(lines) => lines,
+            Err(n) => {
+                broken.push(unreadable(name, n));
+                continue;
+            }
+        };
+        for n in reexports(&Joined::new(&lines)) {
+            broken.push(format!("{name}:{n}: makes a `use` public"));
+        }
+        for (n, m) in modules_named(&lines) {
+            if name == "num.rs" || ["lead_path", "lead_kernel", "kernel_events"].contains(&m.as_str()) {
+                broken.push(format!("{name}:{n}: names the module `{m}`"));
+            }
+        }
+        for line in &lines {
+            if has_word(&line.bare, "ModelPath") || has_word(&line.bare, "KernelPath") {
+                broken.push(format!("{name}:{}: names the path", line.n));
+            }
+        }
+    }
+    broken
+}
+
+/// `lead.rs` and `num.rs`, as they are.
+fn bridge_files() -> (String, String) {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    (fs::read_to_string(src.join("lead.rs")).unwrap(), fs::read_to_string(src.join("num.rs")).unwrap())
+}
+
+#[test]
+fn no_file_between_carries_the_path_across() {
+    let (lead, num) = bridge_files();
+    let broken = bridges(&lead, &num);
+    assert!(broken.is_empty(), "a file the plain side names can carry the path's code:\n{}", broken.join("\n"));
+}
+
+#[test]
+fn the_bridge_scan_can_fail() {
+    let (lead, num) = bridge_files();
+    assert!(bridges(&lead, &num).is_empty());
+    let early = "impl S {\n    #[cfg(test)]\n    pub fn again(&mut self) {}\n}\n";
+    // `wire`'s CRC handed to the codec through `num.rs`, under another name.
+    let in_num = [
+        "pub use wire::crc::crc32 as crc_of;",
+        "pub use crate::lead_path::digest as crc_of;",
+        "pub fn crc_of(b: &[u8]) -> u32 { crate::lead_path::crc(b) }",
+        "pub(crate) use crate::lead_monitor::Digest;",
+        "pub(in crate)\n    use crate::lead::Key;",
+        "use super::lead_script::SCENARIOS;",
+    ];
+    for bad in in_num {
+        assert!(!bridges(&lead, &format!("{bad}\n{num}")).is_empty(), "not seen in num.rs: {bad}");
+        assert!(!bridges(&lead, &format!("{early}{bad}\n{num}")).is_empty(), "hidden in num.rs: {bad}");
+        assert!(bridges(&lead, &format!("{}{num}", test_module(bad))).is_empty(), "seen in num.rs's unit test: {bad}");
+    }
+    let in_lead = [
+        "pub use crate::lead_path::ModelPath;",
+        "pub(crate) use crate::lead_client::fixed_keys;",
+        "fn f() { crate::lead_path::cut(); }",
+        "use crate::lead_kernel::KernelPath;",
+        "fn f() { super::kernel_events::run(); }",
+        "type Shown = ModelPath;",
+    ];
+    for bad in in_lead {
+        assert!(!bridges(&format!("{bad}\n{lead}"), &num).is_empty(), "not seen in lead.rs: {bad}");
+        assert!(!bridges(&format!("{early}{bad}\n{lead}"), &num).is_empty(), "hidden in lead.rs: {bad}");
+        assert!(bridges(&format!("{}{lead}", test_module(bad)), &num).is_empty(), "seen in lead.rs's unit test: {bad}");
+    }
+    // A plain `use`, a name with `use` in it, and words in a string or a
+    // comment are fine.
+    let fine = [
+        "use crate::lead_monitor::Digest;",
+        "pub fn reuse(used: u32) -> u32 { used }",
+        "let s = \"pub use crate::lead_path::x;\"; // pub use ModelPath",
+    ];
+    for line in fine {
+        assert!(bridges(&format!("{line}\n{lead}"), &num).is_empty(), "reported, but fine: {line}");
+    }
+    assert_eq!(bridges(&lead, "pub fn f() {}\npub\nuse core::cmp::max;"), ["num.rs:3: makes a `use` public"]);
+}
+
 /// The three files of the wall, as they are.
 fn wall_files() -> (String, String, String) {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -774,6 +907,25 @@ fn the_sim_scan_can_fail() {
     assert!(broken_in("num.rs", "pub fn ix(i: u32) -> usize { usize::try_from(i).unwrap() }").is_empty());
     assert!(!broken_in("num.rs", "pub fn back(i: u32) -> isize { 0 }").is_empty());
     assert!(broken_in("lead.rs", "fn find_usize_free(stdin_like: u32) {}").is_empty());
+    // The `wire` and `kernel` crates in any file but the two that will drive
+    // the kernel, and a macro taken across modules unnamed.
+    let crates = [
+        ("num.rs", "pub use wire::crc::crc32 as crc_of;"),
+        ("lead_client.rs", "fn f() { ::kernel::step(); }"),
+        ("lead.rs", "extern crate wire;"),
+        ("lead_monitor.rs", "let _ = wire::slot::slot_of(b\"a\");"),
+        ("lib.rs", "#[macro_use]\npub mod lead_path;"),
+        ("lead_path.rs", "#[macro_export]\nmacro_rules! shared { () => {} }"),
+    ];
+    for (name, line) in crates {
+        assert!(!broken_in(name, line).is_empty(), "not seen in {name}: {line}");
+        assert!(broken_in(name, &test_module(line)).is_empty(), "seen in {name}'s unit test: {line}");
+    }
+    assert_eq!(broken_in("num.rs", "pub fn f() {}\npub use wire::crc::crc32;"), ["num.rs:2: `wire`"]);
+    assert!(broken_in("lead_kernel.rs", "use wire::Reader;\nuse kernel::Group;").is_empty());
+    assert!(broken_in("kernel_events.rs", "fn f() { let _ = kernel::Effects::default(); }").is_empty());
+    assert!(broken_in("lead.rs", "let kernel = 1; let s = \"wire::x\"; // kernel::y").is_empty());
+    assert!(broken_in("lead.rs", "macro_rules! here { () => {} }").is_empty());
     // Code or bytes from a file the scans never read: a `#[path]` in any
     // attribute, wherever it stands and across lines, a file read while
     // building, and a module with no body outside the crate's root.
