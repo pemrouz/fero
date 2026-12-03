@@ -22,11 +22,39 @@ The forms come in slice 1a, a few at a time, in the order of the kernel's
 | `src/slot.rs` | 2 | a partition's slot: FNV-1a 64 over its payload, masked |
 | `src/value.rs` | 1, 4 | a value: tags 1 to 5 and 7 to 10, written, read strictly (one legal form: an int within `i32`, no key twice, at most 60 deep), stepped over, walked one level at a time, compared deeply, and searched for a tag at any depth (`find_tag`, for the judge's refusal of tags 9 and 10 until B11); the float (tag 6) is refused by name until step B11 |
 | `src/edit.rs` | 4 | `set_at` and `remove_at`: a field set or removed inside a value's bytes, each giving `Changed` or `Same`, by `data` 5's laws (NOTES 50) and its three edges (the kernel's design, 3.6); a step that names what a value inherits is refused |
+| `src/change.rs` | 5.1 | a change: its key as two lists of steps (each step a tag, 1 text or 2 number, then its payload), `at`, the value; a number step at or past 2^53 refused by name (`StepTooBig`), and a row key with no step (`EmptyKey`); the key's slot |
+| `src/record.rs` | 5.2 | a record: written straight into a batch's buffer, its length worked out first, and read strictly in place; a change, an outcome (a key, then 1 a refusal and its code, 2 a remove of nothing, 3 a call taken) or a bare mark; the mark fields read but never written (stage M); kinds 5 and 6 stepped over, and kinds 3, 4 and 7 and change type 3 refused as things a reader must understand (11.11); the bytes after the known fields kept as the record's tail |
+| `src/batch.rs` | 1, 5.3 | a batch: `begin` reserves the 51-byte head, records go in place, `seal` fills the length and the count and adds one CRC over the rest; the read takes one Raft entry's bytes and checks, in order, the length, the CRC, the head, then each record |
+| `src/ask.rs` | 7.5 | the parts of an ask the judge reads, `AskParts`: the stream, the number, the floor, the copy number, the number before, the count, and one write (the kind byte, the change's bytes as a slice of the frame, the guard, a mark); the frame around them is slice 1b's |
 
 Tags 9 and 10 (an array and bytes) came in step A3, ahead of the
-design's B11, because the edits' laws need values that hold them.
+design's B11, because the edits' laws need values that hold them. Step A4
+brought the change, the record, the batch and the ask's parts.
 
-Still to come: changes, records, batches and the ask's parts.
+## Changes, records, batches and asks
+
+A change's bytes go from the ask to the record once, as they stand: the
+ask's reader gives them as a slice of the frame, and the record's writer
+copies that slice into the batch (the kernel's design, 5.5, CP2). Two
+lists of steps read from different bytes compare equal when their own
+steps are the same.
+
+The record's writers append to the buffer a batch was begun in, and
+nothing else. They write no mark and no more-flags byte: the marks come
+with the deriver (stage M). The readers work in place, and every part
+they give back is a slice of the bytes read. `tests/alloc.rs` checks
+both. The crate forbids `unsafe`, in its tests too, so no counting
+allocator can watch for a heap call. In its place the test scans the
+files these writers and readers run through for any word that makes a
+heap block, and checks that a writer given a buffer with room keeps the
+buffer's block and capacity.
+
+The readers do not check the 1 MB caps of SHAPES 1: how a record of
+nearly 1 MB fits a batch is SHAPES question 27, settled in slice 1.
+
+Each reader has a seeded test over random bytes and over bytes mutated
+from good ones: a read is refused by name, or it took the one legal form
+its writer gives (`tests/change.rs`, `record.rs`, `batch.rs`, `ask.rs`).
 
 ## The edits and `data` 5
 
@@ -81,6 +109,12 @@ whose name starts `bad-` holds bytes the page makes illegal, which must be
 refused by name. Every file has a case there, and every case a file. The
 simulator's plain codec (step A5) and, later, the TypeScript client will
 read the same files with readers of their own.
+
+The three sealed batches' checksums (`batch-empty`, `batch-one`,
+`batch-three`) were worked out without this crate's code: by a short
+script outside the repo, which computed each with a common library's
+CRC-32 and again with a plain bit-at-a-time loop over the IEEE
+polynomial, and the two agreed.
 
 The slot's two files carry the page's check values (SHAPES 2). The
 simulator's world takes its slot from the same hash, and
