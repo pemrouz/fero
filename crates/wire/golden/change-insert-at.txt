@@ -1,0 +1,5 @@
+01        # SHAPES 5.1 field 2 key: the row key's count, 1
+01 01 6c  # SHAPES 5.1 field 2 key: row step 1, tag 1 text, "l"
+00        # SHAPES 5.1 field 2 key: the field path's count, 0
+02 02     # SHAPES 5.1 field 3 at: one step, tag 2 number, 2
+05 0e     # SHAPES 5.1 field 4 value, as SHAPES 4: tag 5 int, 7 through zigzag

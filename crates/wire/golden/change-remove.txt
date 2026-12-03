@@ -1,0 +1,4 @@
+01           # SHAPES 5.1 field 2 key: the row key's count, 1
+01 02 75 31  # SHAPES 5.1 field 2 key: row step 1, tag 1 text, "u1"
+01           # SHAPES 5.1 field 2 key: the field path's count, 1
+01 01 78     # SHAPES 5.1 field 2 key: path step 1, tag 1 text, "x"; field 4, the value, absent on a remove

@@ -1,0 +1,3 @@
+00  # SHAPES 5.1 field 2 key: the row key's count, 0, so no partition; refused
+00  # SHAPES 5.1 field 2 key: the field path's count, 0
+01  # SHAPES 5.1 field 4 value, as SHAPES 4: tag 1 null

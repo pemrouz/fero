@@ -12,6 +12,7 @@
 use std::fs;
 use std::path::Path;
 
+use wire::change::{put_change, Change, Step, Type};
 use wire::crc::crc32;
 use wire::num::{put_int, put_u16, put_u32, put_u64, put_varint};
 use wire::slot::{slot_of, SLOT_MASK};
@@ -49,6 +50,60 @@ impl V<'_> {
     }
 }
 
+/// A change as a golden case says it (SHAPES 5.1): its type, which rides in
+/// the kind byte before it, its key's two lists, `at` and the value.
+#[derive(Clone, Debug, PartialEq)]
+struct C<'a> {
+    ty: Type,
+    rows: &'a [Step<'a>],
+    path: &'a [Step<'a>],
+    at: Option<Step<'a>>,
+    value: Option<V<'a>>,
+}
+
+/// A change as the reader gives it back.
+#[derive(Clone, Debug, PartialEq)]
+struct CBack<'a> {
+    ty: Type,
+    rows: Vec<Step<'a>>,
+    path: Vec<Step<'a>>,
+    at: Option<Step<'a>>,
+    value: Option<Value>,
+}
+
+impl<'a> C<'a> {
+    fn write(&self, out: &mut Vec<u8>) {
+        let value = self.value.as_ref().map(|v| {
+            let mut b = Vec::new();
+            put_value(&mut b, &v.value());
+            b
+        });
+        put_change(out, self.rows, self.path, self.at, value.as_deref());
+    }
+
+    fn back(&self) -> CBack<'a> {
+        CBack {
+            ty: self.ty,
+            rows: self.rows.to_vec(),
+            path: self.path.to_vec(),
+            at: self.at,
+            value: self.value.as_ref().map(V::value),
+        }
+    }
+}
+
+impl<'a> CBack<'a> {
+    fn of(c: &Change<'a>) -> Self {
+        CBack {
+            ty: c.ty(),
+            rows: c.rows().collect(),
+            path: c.path().collect(),
+            at: c.at(),
+            value: c.value().map(|v| Reader::new(v).value_tree().unwrap()),
+        }
+    }
+}
+
 /// `n` arrays one inside another, each holding one item, around null.
 fn nested(n: u32) -> Value {
     (0..n).fold(Value::Null, |inner, _| Value::Array(vec![inner]))
@@ -78,6 +133,10 @@ enum Meaning<'a> {
     Nested(u32),
     /// A value as the reader gives it back.
     Decoded(Value),
+    /// A change (SHAPES 5.1).
+    Change(C<'a>),
+    /// A change as the reader gives it back.
+    ChangeBack(CBack<'a>),
 }
 
 /// Which form a file's bytes are read as.
@@ -95,6 +154,8 @@ enum Form {
     SlotText,
     SlotNumber,
     Value,
+    /// A change of this type, with `at` when the flag says so.
+    Change(Type, bool),
 }
 
 /// A golden file's case: bytes that say a meaning, or bytes the page makes
@@ -105,6 +166,9 @@ enum Case {
 }
 
 use Case::{Bad, Good};
+
+const U1: Step<'static> = Step::Text("u1");
+const UPDATE: Form = Form::Change(Type::Update, false);
 
 /// Every golden file, by name without `.txt`, and its case.
 const CASES: &[(&str, Case)] = &[
@@ -159,6 +223,63 @@ const CASES: &[(&str, Case)] = &[
     ("bad-value-duplicate-key", Bad(Form::Value, Refused::DuplicateKey)),
     ("bad-value-key-not-utf8", Bad(Form::Value, Refused::NotUtf8)),
     ("bad-value-past-end", Bad(Form::Value, Refused::PastEnd)),
+    (
+        "change-depth-1",
+        Good(Meaning::Change(C {
+            ty: Type::Update,
+            rows: &[U1],
+            path: &[Step::Text("name")],
+            at: None,
+            value: Some(V::Text("ab")),
+        })),
+    ),
+    (
+        "change-depth-2",
+        Good(Meaning::Change(C {
+            ty: Type::Update,
+            rows: &[Step::Text("eu"), U1],
+            path: &[],
+            at: None,
+            value: Some(V::Object(&[("a", V::Int(1))])),
+        })),
+    ),
+    (
+        "change-number-steps",
+        Good(Meaning::Change(C {
+            ty: Type::Update,
+            rows: &[Step::Number(300)],
+            path: &[Step::Number(0), Step::Text("x")],
+            at: None,
+            value: Some(V::Bool(true)),
+        })),
+    ),
+    (
+        "change-remove",
+        Good(Meaning::Change(C { ty: Type::Remove, rows: &[U1], path: &[Step::Text("x")], at: None, value: None })),
+    ),
+    (
+        "change-insert-at",
+        Good(Meaning::Change(C {
+            ty: Type::Insert,
+            rows: &[Step::Text("l")],
+            path: &[],
+            at: Some(Step::Number(2)),
+            value: Some(V::Int(7)),
+        })),
+    ),
+    (
+        "change-step-max",
+        Good(Meaning::Change(C {
+            ty: Type::Update,
+            rows: &[Step::Number((1 << 53) - 1)],
+            path: &[],
+            at: None,
+            value: Some(V::Null),
+        })),
+    ),
+    ("bad-change-step-2-53", Bad(UPDATE, Refused::StepTooBig)),
+    ("bad-change-step-tag-3", Bad(UPDATE, Refused::BadStep)),
+    ("bad-change-no-row", Bad(UPDATE, Refused::EmptyKey)),
 ];
 
 impl Meaning<'_> {
@@ -176,6 +297,8 @@ impl Meaning<'_> {
             Meaning::SlotText(..) => Form::SlotText,
             Meaning::SlotNumber(..) => Form::SlotNumber,
             Meaning::Value(_) | Meaning::Nested(_) | Meaning::Decoded(_) => Form::Value,
+            Meaning::Change(c) => Form::Change(c.ty, c.at.is_some()),
+            Meaning::ChangeBack(c) => Form::Change(c.ty, c.at.is_some()),
         }
     }
 
@@ -184,6 +307,7 @@ impl Meaning<'_> {
         match self {
             Meaning::Value(v) => Meaning::Decoded(v.value()),
             Meaning::Nested(n) => Meaning::Decoded(nested(*n)),
+            Meaning::Change(c) => Meaning::ChangeBack(c.back()),
             other => other.clone(),
         }
     }
@@ -215,6 +339,8 @@ impl Meaning<'_> {
             Meaning::Value(ref v) => put_value(out, &v.value()),
             Meaning::Nested(n) => put_value(out, &nested(n)),
             Meaning::Decoded(ref v) => put_value(out, v),
+            Meaning::Change(ref c) => c.write(out),
+            Meaning::ChangeBack(_) => unreachable!("a meaning read back is never written"),
         }
     }
 }
@@ -253,6 +379,7 @@ fn read<'a>(form: Form, r: &mut Reader<'a>) -> Result<Meaning<'a>, Refused> {
             }
         }
         Form::Value => Meaning::Decoded(r.value_tree()?),
+        Form::Change(ty, at) => Meaning::ChangeBack(CBack::of(&r.change(ty, at)?)),
     })
 }
 

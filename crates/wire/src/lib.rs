@@ -19,9 +19,10 @@
 //! - `slot`: a partition's slot, from its hash;
 //! - `value`: a value, written, read strictly, walked and compared;
 //! - `edit`: a field set or removed inside a value's bytes, by `data` 5's
-//!   laws.
+//!   laws;
+//! - `change`: a change, its key as two lists of steps, `at` and the value.
 //!
-//! Still to come: changes, records, batches and the ask's parts.
+//! Still to come: records, batches and the ask's parts.
 //!
 //! Every read is strict. It never panics and never reads past the end of its
 //! bytes: it gives a [`Refused`] that names what was wrong, and leaves the
@@ -38,6 +39,7 @@
 
 extern crate alloc;
 
+pub mod change;
 pub mod crc;
 pub mod edit;
 pub mod num;
@@ -105,4 +107,18 @@ pub enum Refused {
     /// value's bytes hold and which differs between engines, so an edit
     /// could not give `data` 5's row.
     Inherited,
+    /// A key's step whose tag is not 1, a text, or 2, a number (SHAPES 5.1).
+    BadStep,
+    /// A number step of 2^53 or more, in a key or in `at` (SHAPES 5.1). A
+    /// JavaScript client reads a number step as a JavaScript number, exact
+    /// only below 2^53, so a larger one could name another field, row or
+    /// slot there than here.
+    StepTooBig,
+    /// A key whose row key has no step: every change names a row, its
+    /// partition first (`record-key.1`).
+    EmptyKey,
+    /// A code a reader must understand and this one does not know yet:
+    /// change type 3, or record kind 3 (an expiry, slice 4), 4 (a system
+    /// record, whose bodies are not drawn yet) or 7 (SHAPES 11.3, 11.11).
+    MustUnderstand,
 }

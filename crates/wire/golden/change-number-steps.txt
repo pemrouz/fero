@@ -1,0 +1,6 @@
+01        # SHAPES 5.1 field 2 key: the row key's count, 1
+02 ac 02  # SHAPES 5.1 field 2 key: row step 1, tag 2 number, 300 as a varint
+02        # SHAPES 5.1 field 2 key: the field path's count, 2
+02 00     # SHAPES 5.1 field 2 key: path step 1, tag 2 number, 0
+01 01 78  # SHAPES 5.1 field 2 key: path step 2, tag 1 text, "x"
+04        # SHAPES 5.1 field 4 value, as SHAPES 4: tag 4 true

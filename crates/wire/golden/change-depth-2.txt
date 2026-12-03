@@ -1,0 +1,6 @@
+02              # SHAPES 5.1 field 2 key: the row key's count, 2, so depth 2
+01 02 65 75     # SHAPES 5.1 field 2 key: row step 1, the partition, tag 1 text, "eu"
+01 02 75 31     # SHAPES 5.1 field 2 key: row step 2, the row, tag 1 text, "u1"
+00              # SHAPES 5.1 field 2 key: the field path's count, 0, so the whole row
+08 01 01 61     # SHAPES 5.1 field 4 value, as SHAPES 4: tag 8 object, 1 field, key "a"
+05 02           # SHAPES 5.1 field 4 value, as SHAPES 4: the field's value, int 1

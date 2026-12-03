@@ -1,0 +1,5 @@
+01                       # SHAPES 5.1 field 2 key: the row key's count, 1
+02                       # SHAPES 5.1 field 2 key: row step 1, tag 2 number
+80 80 80 80 80 80 80 10  # SHAPES 5.1 field 2 key: 2^53 as a varint, past what a step holds; refused
+00                       # SHAPES 5.1 field 2 key: the field path's count, 0
+01                       # SHAPES 5.1 field 4 value, as SHAPES 4: tag 1 null

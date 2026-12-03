@@ -1,0 +1,4 @@
+01        # SHAPES 5.1 field 2 key: the row key's count, 1
+03 01 61  # SHAPES 5.1 field 2 key: row step 1, tag 3, which no step has; refused
+00        # SHAPES 5.1 field 2 key: the field path's count, 0
+01        # SHAPES 5.1 field 4 value, as SHAPES 4: tag 1 null

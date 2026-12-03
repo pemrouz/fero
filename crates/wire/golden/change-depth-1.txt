@@ -1,0 +1,5 @@
+01                 # SHAPES 5.1 field 2 key: the row key's count, a varint, 1
+01 02 75 31        # SHAPES 5.1 field 2 key: row step 1, tag 1 text, "u1"
+01                 # SHAPES 5.1 field 2 key: the field path's count, 1
+01 04 6e 61 6d 65  # SHAPES 5.1 field 2 key: path step 1, tag 1 text, "name"
+07 02 61 62        # SHAPES 5.1 field 4 value, as SHAPES 4: tag 7 text, "ab"
