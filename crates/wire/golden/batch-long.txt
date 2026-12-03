@@ -1,0 +1,33 @@
+e8 00 00 00                                                  # SHAPES 5.3 field 1 length: u32, 232, the whole batch with its checksum
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00              # SHAPES 5.3 field 2 group: the resource id, 16 bytes, zero as in the simulator
+01 00                                                        # SHAPES 5.3 field 2 group: the group number, u16, 1
+02 00 00 00 00 00 00 00                                      # SHAPES 5.3 field 3 term: u64, 2
+05 00 00 00 00 00 00 00                                      # SHAPES 5.3 field 5 base offset: u64, 5; field 4 is not used and has no bytes
+00 68 e5 cf 8b 01 00 00                                      # SHAPES 5.3 field 6 writer time: u64, 1,700,000,000,000 ms since 1970
+00                                                           # SHAPES 5.3 field 7 entry kind: 0, records
+02 00 00 00                                                  # SHAPES 5.3 field 8 count: u32, 2 records
+93 01                                                        # SHAPES 5.2 field 1 length: 147 bytes follow, a varint of 2 bytes
+00                                                           # SHAPES 5.2 field 2 kind: type 0 update, record kind 0 a data change, no at, no mark, no more flags
+05                                                           # SHAPES 5.2 field 4 slot sequence: 5
+09 00 00 00 00 00 00 00                                      # SHAPES 5.2 field 5 stream: u64, 9
+03                                                           # SHAPES 5.2 field 6 number: 3
+02                                                           # SHAPES 5.2 field 7 floor: 2
+01 01 02 75 31                                               # SHAPES 5.2 field 11 the change, as SHAPES 5.1: row key, 1 step, "u1"
+01 01 05 6e 6f 74 65 73                                      # SHAPES 5.2 field 11 the change, as SHAPES 5.1: field path, 1 step, "notes"
+07 78                                                        # SHAPES 5.2 field 11 the change, as SHAPES 5.1: the value, as SHAPES 4: tag 7 text, 120 bytes
+61 62 63 64 65 66 67 68 69 6a 61 62 63 64 65 66 67 68 69 6a  # SHAPES 5.2 field 11 the change, as SHAPES 5.1: the text's bytes 1 to 20, "abcdefghij" twice
+61 62 63 64 65 66 67 68 69 6a 61 62 63 64 65 66 67 68 69 6a  # SHAPES 5.2 field 11 the change, as SHAPES 5.1: the text's bytes 21 to 40, "abcdefghij" twice
+61 62 63 64 65 66 67 68 69 6a 61 62 63 64 65 66 67 68 69 6a  # SHAPES 5.2 field 11 the change, as SHAPES 5.1: the text's bytes 41 to 60, "abcdefghij" twice
+61 62 63 64 65 66 67 68 69 6a 61 62 63 64 65 66 67 68 69 6a  # SHAPES 5.2 field 11 the change, as SHAPES 5.1: the text's bytes 61 to 80, "abcdefghij" twice
+61 62 63 64 65 66 67 68 69 6a 61 62 63 64 65 66 67 68 69 6a  # SHAPES 5.2 field 11 the change, as SHAPES 5.1: the text's bytes 81 to 100, "abcdefghij" twice
+61 62 63 64 65 66 67 68 69 6a 61 62 63 64 65 66 67 68 69 6a  # SHAPES 5.2 field 11 the change, as SHAPES 5.1: the text's bytes 101 to 120, "abcdefghij" twice
+1b                                                           # SHAPES 5.2 field 1 length: 27 bytes follow
+00                                                           # SHAPES 5.2 field 2 kind: type 0 update, record kind 0 a data change, no at, no mark, no more flags
+80 80 80 80 10                                               # SHAPES 5.2 field 4 slot sequence: 2^32, 4,294,967,296, a varint of 5 bytes
+01 00 00 00 00 00 20 00                                      # SHAPES 5.2 field 5 stream: u64, 2^53 + 1, 9,007,199,254,740,993, which a JavaScript number does not hold exactly
+f0 a2 04                                                     # SHAPES 5.2 field 6 number: 70,000, a varint of 3 bytes
+ac 02                                                        # SHAPES 5.2 field 7 floor: 300, a varint of 2 bytes
+01 01 02 75 31                                               # SHAPES 5.2 field 11 the change, as SHAPES 5.1: row key, 1 step, "u1"
+00                                                           # SHAPES 5.2 field 11 the change, as SHAPES 5.1: field path, no step, so the whole row
+05 0a                                                        # SHAPES 5.2 field 11 the change, as SHAPES 5.1: the value, as SHAPES 4: tag 5 int, 5 through zigzag
+61 0a e1 43                                                  # SHAPES 5.3 field 10 checksum: crc over fields 1 to 9, 0x43e10a61

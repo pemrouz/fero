@@ -153,7 +153,15 @@ polynomial, and the two agreed. At step A4's finish all nine batch
 files were checked outside the repo, with a common library's
 CRC-32. Eight hold the right checksum, so the five other `bad-batch-`
 files are refused for the fault their names give, not for the checksum.
-`bad-batch-crc` holds a wrong one on purpose.
+`bad-batch-crc` holds a wrong one on purpose. `batch-long`'s checksum was
+worked out the same two ways after the review of step A4, and they agreed.
+
+Three files hold the forms where a codec most often breaks.
+`record-long`'s length is 147, a `varint` of two bytes. In
+`record-wide-numbers` the sequence is 2^32, the number 70,000 and the
+floor 300, each a `varint` of more than one byte, and the stream is
+2^53 + 1, which a JavaScript number does not hold exactly, so a client
+must read it as a `bigint`. `batch-long` holds the two.
 
 The slot's two files carry the page's check values (SHAPES 2). The
 simulator's world takes its slot from the same hash, and

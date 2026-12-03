@@ -343,6 +343,36 @@ const TOTALS: Mark<'static> = Mark { reader: "totals", slot: 7, place: 300 * 256
 /// The head of the golden batches: a zero resource id, as in the
 /// simulator, group 1, term 2, base offset 5, and a writer time.
 const HEAD: Head = Head { resource: [0; 16], group: 1, term: 2, base: 5, time: 1_700_000_000_000 };
+/// `record-long`: its length takes two bytes.
+const RECORD_LONG: R<'static> = R {
+    seq: 5,
+    more: &[],
+    numbers: Some(N9),
+    mark: None,
+    body: RB::Change(C {
+        ty: Type::Update,
+        rows: &[U1],
+        path: &[Step::Text("notes")],
+        at: None,
+        value: Some(V::Text(
+            "abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\
+                 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij",
+        )),
+    }),
+    tail: &[],
+};
+/// `record-wide-numbers`: each number takes more than one byte, and the
+/// stream is past 2^53.
+const RECORD_WIDE: R<'static> = R {
+    seq: 1 << 32,
+    more: &[],
+    numbers: Some(Numbers { stream: (1 << 53) + 1, number: 70_000, floor: 300 }),
+    mark: None,
+    body: RB::Change(C { ty: Type::Update, rows: &[U1], path: &[], at: None, value: Some(V::Int(5)) }),
+    tail: &[],
+};
+/// The records of `batch-long`.
+const LONG: &[R<'static>] = &[RECORD_LONG, RECORD_WIDE];
 /// The records of `batch-three`: those of `record-change` and
 /// `record-outcome`, then a remove.
 const THREE: &[R<'static>] = &[
@@ -627,6 +657,8 @@ const CASES: &[(&str, Case)] = &[
             tail: &[0x01, 0x02, 0x03, 0x04],
         })),
     ),
+    ("record-long", Good(Meaning::Record(RECORD_LONG))),
+    ("record-wide-numbers", Good(Meaning::Record(RECORD_WIDE))),
     ("bad-record-no-stream", Bad(Form::Record, Refused::PastEnd)),
     ("bad-record-kind-3", Bad(Form::Record, Refused::MustUnderstand)),
     ("bad-record-type-3", Bad(Form::Record, Refused::MustUnderstand)),
@@ -637,6 +669,7 @@ const CASES: &[(&str, Case)] = &[
     ("batch-empty", Good(Meaning::Batch(HEAD, &[]))),
     ("batch-one", Good(Meaning::Batch(HEAD, THREE.split_at(1).0))),
     ("batch-three", Good(Meaning::Batch(HEAD, THREE))),
+    ("batch-long", Good(Meaning::Batch(HEAD, LONG))),
     ("bad-batch-crc", Bad(Form::Batch, Refused::BadCrc)),
     ("bad-batch-length", Bad(Form::Batch, Refused::BadLength)),
     ("bad-batch-entry-kind-1", Bad(Form::Batch, Refused::BadEntryKind)),

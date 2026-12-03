@@ -1,0 +1,9 @@
+1b                       # SHAPES 5.2 field 1 length: 27 bytes follow
+00                       # SHAPES 5.2 field 2 kind: type 0 update, record kind 0 a data change, no at, no mark, no more flags
+80 80 80 80 10           # SHAPES 5.2 field 4 slot sequence: 2^32, 4,294,967,296, a varint of 5 bytes
+01 00 00 00 00 00 20 00  # SHAPES 5.2 field 5 stream: u64, 2^53 + 1, 9,007,199,254,740,993, which a JavaScript number does not hold exactly
+f0 a2 04                 # SHAPES 5.2 field 6 number: 70,000, a varint of 3 bytes
+ac 02                    # SHAPES 5.2 field 7 floor: 300, a varint of 2 bytes
+01 01 02 75 31           # SHAPES 5.2 field 11 the change, as SHAPES 5.1: row key, 1 step, "u1"
+00                       # SHAPES 5.2 field 11 the change, as SHAPES 5.1: field path, no step, so the whole row
+05 0a                    # SHAPES 5.2 field 11 the change, as SHAPES 5.1: the value, as SHAPES 4: tag 5 int, 5 through zigzag
