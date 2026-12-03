@@ -1,0 +1,6 @@
+00              # SHAPES 7.5 field 14 kind byte, as SHAPES 5.2 field 2: type 0 update, record kind 0
+01 01 02 75 31  # SHAPES 7.5 field 14 the change, as SHAPES 5.1: row key, 1 step, "u1"
+01 01 01 61     # SHAPES 7.5 field 14 the change, as SHAPES 5.1: field path, 1 step, "a"
+05 04           # SHAPES 7.5 field 14 the change, as SHAPES 5.1: the value, int 2
+02              # SHAPES 7.5 field 15 guard kind 2: equals
+05 02           # SHAPES 7.5 field 15 guard operand: a value, as SHAPES 4: int 1

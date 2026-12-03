@@ -1,0 +1,4 @@
+00                 # SHAPES 7.5 field 14 kind byte: type 0 update, record kind 0
+01 01 02 75 31 00  # SHAPES 7.5 field 14 the change, as SHAPES 5.1: row key "u1", field path of 0 steps
+01                 # SHAPES 7.5 field 14 the change, as SHAPES 5.1: the value, null
+07                 # SHAPES 7.5 field 15 guard kind 7, which no guard has: a frame that does not decode; refused

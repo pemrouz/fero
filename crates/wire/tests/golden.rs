@@ -12,6 +12,7 @@
 use std::fs;
 use std::path::Path;
 
+use wire::ask::{put_ask_write, put_guard, Guard, Write};
 use wire::batch::{self, Head};
 use wire::change::{put_change, put_steps, Change, Step, Steps, Type};
 use wire::crc::crc32;
@@ -284,6 +285,11 @@ enum Meaning<'a> {
     Batch(Head, &'a [R<'a>]),
     /// A batch as the reader gives it back.
     BatchBack(Head, Vec<RBack<'a>>),
+    /// One write of an ask (SHAPES 7.5 fields 14, 15 and 17): its change,
+    /// its guard and its mark.
+    AskWrite(C<'a>, Guard<'a>, Option<Mark<'a>>),
+    /// One write of an ask as the reader gives it back.
+    AskWriteBack(CBack<'a>, Guard<'a>, Option<Mark<'a>>),
 }
 
 /// Which form a file's bytes are read as.
@@ -309,6 +315,8 @@ enum Form {
     Record,
     /// A batch: one Raft entry's bytes.
     Batch,
+    /// One write of an ask.
+    AskWrite,
 }
 
 /// A golden file's case: bytes that say a meaning, or bytes the page makes
@@ -369,6 +377,13 @@ const THREE: &[R<'static>] = &[
         tail: &[],
     },
 ];
+/// A version, made in a constant.
+const fn version(epoch: u32, seq: u64) -> Version {
+    match Version::new(epoch, seq) {
+        Ok(v) => v,
+        Err(_) => panic!("not a version"),
+    }
+}
 /// A change to row `u1` that sets it to null: 7 bytes.
 const U1_NULL: C<'static> = C { ty: Type::Update, rows: &[U1], path: &[], at: None, value: Some(V::Null) };
 
@@ -621,6 +636,49 @@ const CASES: &[(&str, Case)] = &[
     ("bad-batch-count-past", Bad(Form::Batch, Refused::PastEnd)),
     ("bad-batch-trailing", Bad(Form::Batch, Refused::Trailing)),
     ("bad-batch-record", Bad(Form::Batch, Refused::MustUnderstand)),
+    (
+        "ask-write-version",
+        Good(Meaning::AskWrite(
+            C { ty: Type::Update, rows: &[U1], path: &[Step::Text("name")], at: None, value: Some(V::Text("ab")) },
+            Guard::Version(version(1, 300)),
+            None,
+        )),
+    ),
+    (
+        "ask-write-remove",
+        Good(Meaning::AskWrite(
+            C { ty: Type::Remove, rows: &[U1], path: &[Step::Text("x")], at: None, value: None },
+            Guard::None,
+            None,
+        )),
+    ),
+    (
+        "ask-write-equals",
+        Good(Meaning::AskWrite(
+            C { ty: Type::Update, rows: &[U1], path: &[Step::Text("a")], at: None, value: Some(V::Int(2)) },
+            Guard::Equals(&[0x05, 0x02]),
+            None,
+        )),
+    ),
+    ("ask-write-lock", Good(Meaning::AskWrite(U1_NULL, Guard::Lock("l", version(0, 7)), None))),
+    (
+        "ask-write-mark",
+        Good(Meaning::AskWrite(
+            C {
+                ty: Type::Insert,
+                rows: &[Step::Text("l")],
+                path: &[],
+                at: Some(Step::Number(2)),
+                value: Some(V::Int(7)),
+            },
+            Guard::Absent,
+            Some(TOTALS),
+        )),
+    ),
+    ("bad-ask-guard-7", Bad(Form::AskWrite, Refused::BadGuard)),
+    ("bad-ask-kind-outcome", Bad(Form::AskWrite, Refused::BadKind)),
+    ("bad-ask-more-flags", Bad(Form::AskWrite, Refused::BadKind)),
+    ("bad-ask-type-3", Bad(Form::AskWrite, Refused::MustUnderstand)),
 ];
 
 impl Meaning<'_> {
@@ -643,6 +701,7 @@ impl Meaning<'_> {
             Meaning::Outcome(..) | Meaning::OutcomeBack(..) => Form::Outcome,
             Meaning::Record(_) | Meaning::RecordBack(_) => Form::Record,
             Meaning::Batch(..) | Meaning::BatchBack(..) => Form::Batch,
+            Meaning::AskWrite(..) | Meaning::AskWriteBack(..) => Form::AskWrite,
         }
     }
 
@@ -655,6 +714,7 @@ impl Meaning<'_> {
             Meaning::Outcome(rows, outcome) => Meaning::OutcomeBack(rows.to_vec(), *outcome),
             Meaning::Record(rec) => Meaning::RecordBack(rec.back()),
             Meaning::Batch(head, records) => Meaning::BatchBack(*head, records.iter().map(R::back).collect()),
+            Meaning::AskWrite(c, guard, mark) => Meaning::AskWriteBack(c.back(), *guard, *mark),
             other => other.clone(),
         }
     }
@@ -700,7 +760,29 @@ impl Meaning<'_> {
                 }
                 batch::seal(out, &head, u32::try_from(records.len()).unwrap()).unwrap();
             }
-            Meaning::ChangeBack(_) | Meaning::OutcomeBack(..) | Meaning::RecordBack(_) | Meaning::BatchBack(..) => {
+            Meaning::AskWrite(ref c, guard, None) => {
+                let value = c.value.as_ref().map(|v| {
+                    let mut b = Vec::new();
+                    put_value(&mut b, &v.value());
+                    b
+                });
+                put_ask_write(out, c.ty, c.rows, c.path, c.at, value.as_deref(), guard);
+            }
+            // wire writes no mark, so a write with one is laid out here, field
+            // by field, from wire's field writers.
+            Meaning::AskWrite(ref c, guard, Some(m)) => {
+                out.push(c.ty.code() | if c.at.is_some() { HAS_AT } else { 0 } | HAS_MARK);
+                c.write(out);
+                put_guard(out, guard);
+                put_text(out, m.reader);
+                put_u16(out, m.slot);
+                put_varint(out, m.place);
+            }
+            Meaning::ChangeBack(_)
+            | Meaning::OutcomeBack(..)
+            | Meaning::RecordBack(_)
+            | Meaning::BatchBack(..)
+            | Meaning::AskWriteBack(..) => {
                 unreachable!("a meaning read back is never written")
             }
         }
@@ -753,6 +835,10 @@ fn read<'a>(form: Form, r: &mut Reader<'a>) -> Result<Meaning<'a>, Refused> {
             r.take(r.left())?;
             let records = b.records().map(|rec| RBack::of(&rec)).collect();
             Meaning::BatchBack(b.head(), records)
+        }
+        Form::AskWrite => {
+            let Write { change, guard, mark } = r.ask_write()?;
+            Meaning::AskWriteBack(CBack::of(&change), guard, mark)
         }
     })
 }

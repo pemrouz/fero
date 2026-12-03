@@ -24,9 +24,10 @@
 //! - `record`: a record in the log, written in place into a batch's buffer
 //!   and read strictly, its marks and its unknown tail included;
 //! - `batch`: a batch, sealed in place under one checksum, and read
-//!   strictly from one Raft entry's bytes.
-//!
-//! Still to come: the ask's parts.
+//!   strictly from one Raft entry's bytes;
+//! - `ask`: the parts of an ask the judge reads, and one write's bytes,
+//!   its change, its guard and its mark. The frame reader comes with the
+//!   links, in slice 1b.
 //!
 //! Every read is strict. It never panics and never reads past the end of its
 //! bytes: it gives a [`Refused`] that names what was wrong, and leaves the
@@ -43,6 +44,7 @@
 
 extern crate alloc;
 
+pub mod ask;
 pub mod batch;
 pub mod change;
 pub mod crc;
@@ -129,7 +131,8 @@ pub enum Refused {
     MustUnderstand,
     /// A kind byte whose bits do not fit together (SHAPES 5.2): an outcome
     /// or a bare mark with a change type or `at`, or a bare mark with no
-    /// mark.
+    /// mark. In an ask's write, a record kind other than a data change, or
+    /// more flags, which an ask has no fields for yet (SHAPES 7.5 field 14).
     BadKind,
     /// A record's last more-flags byte of 0: a writer with no flag to set
     /// leaves the kind byte's bit 7 clear (SHAPES 5.2).
@@ -149,4 +152,7 @@ pub enum Refused {
     /// A batch whose entry kind is not 0, records. Kind 1, a member change,
     /// has bytes that are open (SHAPES question 11), so it is not read yet.
     BadEntryKind,
+    /// An ask's guard kind of 7 or more (SHAPES 7.5 field 15): a frame that
+    /// does not decode (`links.3`), never a write taken unguarded.
+    BadGuard,
 }

@@ -1,0 +1,277 @@
+//! One write of an ask (SHAPES 7.5 fields 14, 15 and 17) and the parts the
+//! judge reads. Each guard round trips, each refusal is by name and leaves
+//! the reader where it was, the change goes into a record whole, and seeded
+//! random writes, and bytes mutated from them, are read strictly: refused
+//! by name, or read in their one legal form.
+
+use wire::ask::{put_ask_write, put_guard, AskParts, Guard, Write};
+use wire::change::{put_change, Step, Type};
+use wire::num::{put_u16, put_varint};
+use wire::record::{put_change_record, Body, Mark, Numbers, HAS_AT, HAS_MARK};
+use wire::text::put_text;
+use wire::{Reader, Refused, Version};
+
+/// One write's bytes, laid out field by field: the kind byte, the change,
+/// the guard and, when given, the mark. wire writes no mark, so this is
+/// how a write with one is made here.
+fn lay(
+    ty: Type,
+    rows: &[Step<'_>],
+    at: Option<Step<'_>>,
+    value: Option<&[u8]>,
+    g: Guard<'_>,
+    m: Option<&Mark<'_>>,
+) -> Vec<u8> {
+    let mut out = vec![ty.code() | if at.is_some() { HAS_AT } else { 0 } | if m.is_some() { HAS_MARK } else { 0 }];
+    put_change(&mut out, rows, &[], at, value);
+    put_guard(&mut out, g);
+    if let Some(m) = m {
+        put_text(&mut out, m.reader);
+        put_u16(&mut out, m.slot);
+        put_varint(&mut out, m.place);
+    }
+    out
+}
+
+/// The bytes a read write gives back, laid out again from its parts.
+fn again(w: &Write<'_>) -> Vec<u8> {
+    let c = w.change;
+    let rows: Vec<Step<'_>> = c.rows().collect();
+    let path: Vec<Step<'_>> = c.path().collect();
+    let mark_bit = if w.mark.is_some() { HAS_MARK } else { 0 };
+    let mut out = vec![c.ty().code() | if c.at().is_some() { HAS_AT } else { 0 } | mark_bit];
+    put_change(&mut out, &rows, &path, c.at(), c.value());
+    put_guard(&mut out, w.guard);
+    if let Some(m) = w.mark {
+        put_text(&mut out, m.reader);
+        put_u16(&mut out, m.slot);
+        put_varint(&mut out, m.place);
+    }
+    out
+}
+
+fn v(epoch: u32, seq: u64) -> Version {
+    Version::new(epoch, seq).unwrap()
+}
+
+#[test]
+fn each_guard_round_trips() {
+    let guards = [
+        Guard::None,
+        Guard::Version(Version::ZERO),
+        Guard::Version(v(65_535, (1 << 47) - 1)),
+        Guard::Equals(&[0x08, 0x01, 0x01, 0x61, 0x01]),
+        Guard::Absent,
+        Guard::Present,
+        Guard::Lock("", v(0, 0)),
+        Guard::Lock("caf\u{e9}", v(3, 300)),
+        Guard::Expired,
+    ];
+    for (code, g) in [0u8, 1, 1, 2, 3, 4, 5, 5, 6].into_iter().zip(guards) {
+        let mut bytes = Vec::new();
+        put_guard(&mut bytes, g);
+        assert_eq!(bytes[0], code);
+        let mut r = Reader::new(&bytes);
+        assert_eq!(r.guard(), Ok(g));
+        assert!(r.is_done());
+    }
+}
+
+#[test]
+fn a_write_round_trips_and_its_change_goes_into_a_record_whole() {
+    let value = [0x05, 0x02];
+    let mut bytes = Vec::new();
+    let rows = [Step::Text("eu"), Step::Text("u1")];
+    let guard = Guard::Version(v(1, 300));
+    put_ask_write(&mut bytes, Type::Insert, &rows, &[Step::Number(0)], Some(Step::Number(4)), Some(&value), guard);
+    let mut r = Reader::new(&bytes);
+    let w = r.ask_write().unwrap();
+    assert!(r.is_done());
+    assert_eq!((w.guard, w.mark), (Guard::Version(v(1, 300)), None));
+    assert_eq!(w.change.ty(), Type::Insert);
+    assert_eq!(w.change.rows().collect::<Vec<_>>(), rows);
+    assert_eq!(w.change.at(), Some(Step::Number(4)));
+    assert_eq!(again(&w), bytes);
+    // The change's bytes are the ask's, after the kind byte, up to the
+    // guard, and a record takes them whole (CP2).
+    let guard_len = 4;
+    assert_eq!(w.change.bytes(), &bytes[1..bytes.len() - guard_len]);
+    let mut record = Vec::new();
+    put_change_record(&mut record, 1, &Numbers { stream: 9, number: 2, floor: 1 }, &w.change);
+    assert!(record.ends_with(w.change.bytes()));
+    let rec = Reader::new(&record).record().unwrap();
+    assert!(matches!(rec.body, Body::Change { change, .. } if change == w.change));
+    // The record's kind byte says what the ask's said: the type and `at`.
+    assert_eq!(record[1], bytes[0]);
+}
+
+#[test]
+fn a_write_reads_its_mark_strictly() {
+    let mark = Mark { reader: "totals", slot: 7, place: 76_801 };
+    let bytes = lay(Type::Update, &[Step::Text("u1")], None, Some(&[0x01]), Guard::Present, Some(&mark));
+    let w = Reader::new(&bytes).ask_write().unwrap();
+    assert_eq!(w.mark, Some(mark));
+    assert_eq!(again(&w), bytes);
+    let bad =
+        lay(Type::Update, &[Step::Text("u1")], None, Some(&[0x01]), Guard::Present, Some(&Mark { slot: 4096, ..mark }));
+    let mut r = Reader::new(&bad);
+    assert_eq!(r.ask_write(), Err(Refused::BadSlot));
+    assert_eq!(r.rest(), &bad[..]);
+}
+
+#[test]
+fn the_parts_carry_what_the_judge_reads() {
+    let mut bytes = Vec::new();
+    put_ask_write(&mut bytes, Type::Update, &[Step::Text("u1")], &[], None, Some(&[0x01]), Guard::None);
+    let write = Reader::new(&bytes).ask_write().unwrap();
+    let parts = AskParts { stream: 9, number: 5, floor: 3, copy: 2, before: 4, count: 1, write };
+    // Copied by value: the parts are slices of the frame's bytes.
+    let copy = parts;
+    assert_eq!(copy, parts);
+    assert_eq!((copy.copy, copy.count, copy.write.change.slot(1)), (2, 1, parts.write.change.slot(1)));
+}
+
+#[test]
+fn each_refusal_is_named_and_leaves_the_reader_where_it_was() {
+    let u1 = [Step::Text("u1")];
+    let null: Option<&[u8]> = Some(&[0x01]);
+    let ok = lay(Type::Update, &u1, None, null, Guard::None, None);
+    let mut cases: Vec<(Vec<u8>, Refused)> = Vec::new();
+    // Guard kinds past 6.
+    for kind in [7u8, 8, 0x7f, 0x80, 0xff] {
+        let mut bad = ok.clone();
+        *bad.last_mut().unwrap() = kind;
+        cases.push((bad, Refused::BadGuard));
+    }
+    // A kind byte with another record kind, more flags, or type 3.
+    for (kind, why) in [
+        (0x04, Refused::BadKind),
+        (0x08, Refused::BadKind),
+        (0x1c, Refused::BadKind),
+        (0x80, Refused::BadKind),
+        (0x81, Refused::BadKind),
+        (0x03, Refused::MustUnderstand),
+        (0x23, Refused::MustUnderstand),
+    ] {
+        let mut bad = ok.clone();
+        bad[0] = kind;
+        cases.push((bad, why));
+    }
+    // Guard operands that do not read.
+    let mut bad = ok.clone();
+    bad.pop();
+    bad.extend_from_slice(&[0x01, 0x80, 0x80, 0x04, 0x00]);
+    cases.push((bad, Refused::EpochTooBig));
+    let mut bad = ok.clone();
+    bad.pop();
+    bad.extend_from_slice(&[0x02, 0x06]);
+    cases.push((bad, Refused::FloatNotYet));
+    let mut bad = ok.clone();
+    bad.pop();
+    bad.extend_from_slice(&[0x05, 0x01, 0xff, 0x00, 0x00]);
+    cases.push((bad, Refused::NotUtf8));
+    // A guard cut short, and no guard at all.
+    let mut bad = ok.clone();
+    bad.pop();
+    bad.extend_from_slice(&[0x01, 0x01]);
+    cases.push((bad, Refused::PastEnd));
+    let mut bad = ok.clone();
+    bad.pop();
+    cases.push((bad, Refused::PastEnd));
+    // A change that does not read.
+    cases.push((vec![0x00, 0x00, 0x00, 0x01, 0x00], Refused::EmptyKey));
+    cases.push((vec![], Refused::PastEnd));
+    for (bytes, why) in cases {
+        let mut r = Reader::new(&bytes);
+        assert_eq!(r.ask_write(), Err(why), "{bytes:02x?}");
+        assert_eq!(r.rest(), &bytes[..], "{bytes:02x?}: a refused read moved the reader");
+    }
+}
+
+/// A fixed xorshift, so every run reads the same bytes.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+
+    fn pick<'a, T>(&mut self, from: &'a [T]) -> &'a T {
+        &from[usize::try_from(self.below(u64::try_from(from.len()).unwrap())).unwrap()]
+    }
+
+    fn step(&mut self) -> Step<'static> {
+        if self.below(2) == 0 {
+            Step::Text(self.pick(&["", "a", "u1", "caf\u{e9}"]))
+        } else {
+            Step::Number(*self.pick(&[0, 1, 127, 128, 300, (1 << 53) - 1]))
+        }
+    }
+
+    fn guard(&mut self) -> Guard<'static> {
+        let token = v(*self.pick(&[0, 1, 65_535]), *self.pick(&[0, 300, (1 << 47) - 1]));
+        match self.below(7) {
+            0 => Guard::None,
+            1 => Guard::Version(token),
+            2 => Guard::Equals(self.pick::<&[u8]>(&[&[0x01], &[0x05, 0x02], &[0x07, 0x01, 0x78]])),
+            3 => Guard::Absent,
+            4 => Guard::Present,
+            5 => Guard::Lock(self.pick(&["", "l"]), token),
+            _ => Guard::Expired,
+        }
+    }
+}
+
+#[test]
+fn random_writes_round_trip_and_mutated_bytes_are_read_strictly() {
+    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    let (mut accepted, mut refused) = (0u32, 0u32);
+    for _ in 0..30_000 {
+        let ty = *rng.pick(&[Type::Update, Type::Insert, Type::Remove]);
+        let at = (ty == Type::Insert && rng.below(2) == 0).then(|| rng.step());
+        let value = (ty != Type::Remove).then(|| *rng.pick::<&[u8]>(&[&[0x01], &[0x04], &[0x05, 0x7f]]));
+        let rows: Vec<Step<'_>> = (0..1 + rng.below(2)).map(|_| rng.step()).collect();
+        let guard = rng.guard();
+        let mark =
+            (rng.below(3) == 0).then(|| Mark { reader: "r", slot: *rng.pick(&[0, 4095]), place: rng.below(1 << 20) });
+        let bytes = if mark.is_none() {
+            let mut out = Vec::new();
+            put_ask_write(&mut out, ty, &rows, &[], at, value, guard);
+            out
+        } else {
+            lay(ty, &rows, at, value, guard, mark.as_ref())
+        };
+        let w = Reader::new(&bytes).ask_write().unwrap();
+        assert_eq!(again(&w), bytes);
+        // A byte changed, cut or added: refused by name, or read in its one
+        // legal form, taking exactly the bytes the writer gives for it.
+        let mut bad = bytes.clone();
+        let i = usize::try_from(rng.below(u64::try_from(bad.len()).unwrap())).unwrap();
+        match rng.below(3) {
+            0 => bad[i] = u8::try_from(rng.below(256)).unwrap(),
+            1 => bad.truncate(i),
+            _ => bad.insert(i, *rng.pick(&[0x00, 0x01, 0x02, 0x05, 0x07, 0x20, 0x40, 0x80, 0xff])),
+        }
+        let mut r = Reader::new(&bad);
+        match r.ask_write() {
+            Ok(w) => {
+                let took = bad.len() - r.rest().len();
+                assert_eq!(again(&w), bad[..took], "took {:02x?}", &bad[..took]);
+                accepted += 1;
+            }
+            Err(_) => {
+                assert_eq!(r.rest(), &bad[..], "a refused read moved the reader");
+                refused += 1;
+            }
+        }
+    }
+    // Both ways were taken often enough for the check to mean something.
+    assert!(accepted > 3_000 && refused > 3_000, "{accepted} accepted, {refused} refused");
+}

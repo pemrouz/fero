@@ -1,0 +1,8 @@
+61                    # SHAPES 7.5 field 14 kind byte, as SHAPES 5.2 field 2: type 1 insert, record kind 0, bit 5 at follows, bit 6 a mark follows
+01 01 01 6c 00        # SHAPES 7.5 field 14 the change, as SHAPES 5.1: row key "l", field path of 0 steps
+02 02                 # SHAPES 7.5 field 14 the change, as SHAPES 5.1 field 3 at: number 2
+05 0e                 # SHAPES 7.5 field 14 the change, as SHAPES 5.1: the value, int 7
+03                    # SHAPES 7.5 field 15 guard kind 3: absent
+06 74 6f 74 61 6c 73  # SHAPES 7.5 field 17 mark, as SHAPES 5.2 field 8: reader, text "totals"
+07 00                 # SHAPES 7.5 field 17 mark, as SHAPES 5.2 field 9: source slot, u16, 7
+81 d8 04              # SHAPES 7.5 field 17 mark, as SHAPES 5.2 field 10: place, 76801

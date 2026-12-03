@@ -19,9 +19,10 @@ use wire::change::{put_change, put_steps, Step, Type};
 use wire::record::{put_change_record, put_outcome_record, Body, Numbers, Outcome};
 use wire::Reader;
 
-/// The files the writers and reads of changes, records and batches run
+/// The files the writers and reads of changes, records, batches and asks run
 /// through.
-const FILES: &[&str] = &["num.rs", "text.rs", "crc.rs", "version.rs", "slot.rs", "change.rs", "record.rs", "batch.rs"];
+const FILES: &[&str] =
+    &["num.rs", "text.rs", "crc.rs", "version.rs", "slot.rs", "change.rs", "record.rs", "batch.rs", "ask.rs"];
 
 /// Words that make or may make a heap block of their own.
 const MAKES: &[&str] = &[
