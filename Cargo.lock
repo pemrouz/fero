@@ -29,7 +29,9 @@ version = "0.0.0"
 name = "sim"
 version = "0.0.0"
 dependencies = [
+ "kernel",
  "raft",
+ "rule",
  "wire",
 ]
 

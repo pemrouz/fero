@@ -1,0 +1,573 @@
+//! The kernel's path: [`KernelPath`], what one copy runs when the world
+//! runs the kernel in place of the model's path (the kernel's design, 2.8
+//! and 2.9).
+//!
+//! It drives one `kernel::Group` through its door, `Group::step`, and
+//! reads the group's views. Its own work is only to turn the world's types
+//! into the kernel's and back:
+//! - an ask's write into SHAPES 7.5's bytes, read back strictly with
+//!   `wire`, and its reply token from the world's names for where the
+//!   answer goes;
+//! - the kernel's answers, judgements, notices and view items into the
+//!   world's;
+//! - the log's entries into the kernel's views over their bytes.
+//!
+//! Before each call it arms the rule switch: every rule on, or the one
+//! rule a plant turns off (plants come at step B9).
+//!
+//! What is built: the door, at step B1 of the kernel's build (DESIGN 6).
+//! No input's function in the kernel is built yet, so a run stops at the
+//! first input it reaches, with a panic that names the input and the step
+//! that builds it. The views show nothing until then. The adapter accepts
+//! only `kag-c0`, the option stage B builds, writes-only: a call, a plant
+//! and the hand-in's bytes are each a named panic until their step.
+//!
+//! It shares no code with the plain model (`tests/rules.rs` checks).
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use kernel::{Chunks, Effects, Group, GroupOpts, Input, Reply};
+use wire::ask::{put_ask_write, AskParts};
+use wire::change::{Step, Type};
+use wire::value::{put_value, Value};
+use wire::{Keys, Reader};
+
+use crate::lead::{Answer, AnswerOut, Ask, AskBody, Bytes, ChangeKind, ClientRule, EndItem, Guard, HandIn};
+use crate::lead::{Judged, Kernel, Key, LogEntry, Notice, NumberedVisit, Path, PathTally, Plant, Plantable};
+use crate::lead::{RowVisit, StreamOption, TableItem, Taken, Val, Verdict, Version, SLOTS};
+use crate::num::ix;
+
+/// The resource the world runs: the simulator's zero resource id, as the
+/// plain model writes it in a batch's head.
+const RESOURCE: [u8; 16] = [0; 16];
+
+/// The one option the kernel's path runs before stage D: `kag-c0`.
+const BUILT: StreamOption = StreamOption { kernel: Kernel::Kag, client: ClientRule::C0 };
+
+/// The panic of a part of the kernel's path not built yet.
+fn not_built(what: &str, step: &str) -> ! {
+    panic!("the kernel's path: {what} is not built yet; step {step} builds it (DESIGN 6)")
+}
+
+/// One copy of one group, run by the kernel.
+#[derive(Debug)]
+pub struct KernelPath {
+    chunks: Chunks,
+    g: Group,
+    fx: Effects,
+    /// The ask's write, as SHAPES 7.5's bytes, made again for each ask.
+    scratch: Vec<u8>,
+    /// The write's value, as SHAPES 4's bytes.
+    value: Vec<u8>,
+    /// The room a strict read keeps a wide object's keys in.
+    keys: Keys,
+    /// The rule a plant switches off on this copy; none until step B9.
+    off: Option<&'static str>,
+}
+
+impl KernelPath {
+    /// Arms the rule switch for this copy's call: the planted rule off, or
+    /// every rule on. A planted world and a clean one run one after the
+    /// other on one thread, so each call sets the switch it needs.
+    fn arm(&self) {
+        match self.off {
+            Some(id) => rule::switch_off(id),
+            None => rule::switch_all_on(),
+        }
+    }
+
+    /// One step through the door.
+    fn step(&mut self, i: Input<'_>) {
+        self.g.step(&mut self.chunks, i, &mut self.fx);
+    }
+
+    /// The step's answers, each as the world sends it.
+    fn answers(&self, out: &mut Vec<AnswerOut>) {
+        out.extend(self.fx.answers.iter().map(answer_out));
+    }
+
+    /// The step's judgements, as the `judge` monitor compares them.
+    fn judged(&self) -> Vec<Judged> {
+        self.fx.judged.iter().map(judged).collect()
+    }
+}
+
+impl Plantable for KernelPath {
+    fn set_plant(&mut self, p: Plant) {
+        if p != Plant::None {
+            not_built("a plant", "B9");
+        }
+    }
+}
+
+impl Path for KernelPath {
+    const BYTES: Bytes = Bytes::Shapes;
+
+    fn new_copy(_server: u32, group: u32, opt: StreamOption) -> KernelPath {
+        if opt != BUILT {
+            panic!("the kernel's path: the option {opt:?} is not built for the kernel; stage B builds kag-c0");
+        }
+        let group = u16::try_from(group).expect("a group number fits 16 bits");
+        KernelPath {
+            chunks: Chunks::new(),
+            g: Group::new(&GroupOpts { resource: RESOURCE, group, slots: SLOTS }),
+            fx: Effects::new(),
+            scratch: Vec::new(),
+            value: Vec::new(),
+            keys: Keys::new(),
+            off: None,
+        }
+    }
+
+    fn judge(&mut self, ask: &Ask, out: &mut Vec<AnswerOut>) -> Judged {
+        self.arm();
+        let AskBody::Write(c) = &ask.body else { not_built("a call", "D1") };
+        let rows = key_steps(&c.key);
+        let path: Vec<Step<'_>> = c.path.iter().map(|s| Step::Text(text(s))).collect();
+        let (ty, value) = match &c.kind {
+            ChangeKind::Set(v) => {
+                self.value.clear();
+                put_value(&mut self.value, &value_of(v));
+                (Type::Update, Some(self.value.as_slice()))
+            }
+            ChangeKind::Remove => (Type::Remove, None),
+        };
+        let guard = match c.guard {
+            Guard::None => wire::ask::Guard::None,
+            Guard::Version(v) => wire::ask::Guard::Version(version_to(v)),
+        };
+        self.scratch.clear();
+        put_ask_write(&mut self.scratch, ty, &rows, &path, None, value, guard);
+        let write = Reader::new(&self.scratch)
+            .ask_write(&mut self.keys)
+            .expect("the kernel's path: a world's write reads back as SHAPES 7.5");
+        let parts = AskParts {
+            stream: ask.stream,
+            number: ask.number,
+            floor: ask.floor,
+            copy: u64::from(ask.copy),
+            before: ask.before,
+            count: 1,
+            write,
+        };
+        let asks = [kernel::Ask { reply: reply_of(ask), parts }];
+        self.g.step(&mut self.chunks, Input::Asks(&asks), &mut self.fx);
+        self.answers(out);
+        let mut j = self.judged();
+        assert_eq!(j.len(), 1, "the kernel's path: one ask gives one judgement");
+        j.remove(0)
+    }
+
+    fn batch(&mut self, clock: u64) -> Option<Vec<u8>> {
+        self.arm();
+        self.step(Input::Seal { clock });
+        (!self.fx.batch.is_empty()).then(|| core::mem::take(&mut self.fx.batch))
+    }
+
+    fn appended(&mut self, index: u64, term: u64) {
+        self.arm();
+        self.step(Input::Appended { index, term });
+    }
+
+    fn dropped(&mut self, target: Option<u32>, tail: &[LogEntry], out: &mut Vec<AnswerOut>) {
+        self.arm();
+        let tail = entries(tail);
+        self.g.step(&mut self.chunks, Input::Dropped { target, tail: &tail }, &mut self.fx);
+        self.answers(out);
+    }
+
+    fn committed(&mut self, c: u64, out: &mut Vec<AnswerOut>) {
+        self.arm();
+        self.step(Input::Committed { index: c });
+        self.answers(out);
+    }
+
+    fn apply(&mut self, e: &LogEntry) -> u32 {
+        self.arm();
+        self.step(Input::Apply(entry(e)));
+        self.fx.made
+    }
+
+    fn gained(&mut self, term: u64, tail: &[LogEntry]) {
+        self.arm();
+        let tail = entries(tail);
+        self.g.step(&mut self.chunks, Input::Gained { term, tail: &tail }, &mut self.fx);
+    }
+
+    fn lost(&mut self, out: &mut Vec<AnswerOut>) {
+        self.arm();
+        self.step(Input::Lost);
+        self.answers(out);
+    }
+
+    fn cut(&mut self, from: u64) {
+        self.arm();
+        self.step(Input::Cut { from });
+    }
+
+    fn applied(&self) -> u64 {
+        self.arm();
+        self.g.applied()
+    }
+
+    fn rows(&self, f: &mut RowVisit<'_>) {
+        self.arm();
+        self.g.rows(&self.chunks, &mut |k, v, b| f(k, version_from(v), b));
+    }
+
+    fn table(&self, f: &mut dyn FnMut(TableItem)) {
+        self.arm();
+        self.g.table(&mut |t| f(table_item(t)));
+    }
+
+    fn log_end(&self, f: &mut dyn FnMut(EndItem)) {
+        self.arm();
+        self.g.log_end(&self.chunks, &mut |e| f(end_item(e)));
+    }
+
+    fn tally(&self) -> PathTally {
+        self.arm();
+        tally_of(&self.g.tally())
+    }
+
+    fn hand_in(&mut self, _h: &HandIn, out: &mut Vec<AnswerOut>) -> Vec<Judged> {
+        self.arm();
+        // The hand-in's bytes (SHAPES 10.2) come with `wire::hand` at step
+        // D2, with the kernel's own hand-in: until then the door's panic
+        // names that step.
+        self.step(Input::HandIn(&[]));
+        self.answers(out);
+        self.judged()
+    }
+
+    fn take(&mut self) -> Taken {
+        self.arm();
+        self.step(Input::Take);
+        if !self.fx.calls.is_empty() {
+            not_built("a call handed up", "D1");
+        }
+        let notices = self.fx.notices.iter().map(|n| notice(n, &self.fx.arena)).collect();
+        Taken { notices, listened: self.fx.listened, calls: Vec::new() }
+    }
+
+    fn taken(&self) -> u64 {
+        self.arm();
+        self.g.taken()
+    }
+
+    fn read(&self, key: &Key) -> Option<(Version, Vec<u8>)> {
+        self.arm();
+        let mut k = Vec::new();
+        wire::change::put_steps(&mut k, &key_steps(key));
+        self.g.read(&self.chunks, &k).map(|(v, b)| (version_from(v), b.to_vec()))
+    }
+
+    fn read_pass(&self, f: &mut NumberedVisit<'_>) {
+        self.arm();
+        self.g.read_pass(&self.chunks, &mut |row, k, v, b| f(row, k, version_from(v), b));
+    }
+
+    fn key_at(&self, row: u32) -> Option<Vec<u8>> {
+        self.arm();
+        self.g.key_at(&self.chunks, row).map(<[u8]>::to_vec)
+    }
+
+    fn listen(&mut self, on: bool) {
+        self.arm();
+        self.step(Input::Listen(on));
+    }
+}
+
+/// A step of the world's, which is always text.
+fn text(s: &[u8]) -> &str {
+    core::str::from_utf8(s).expect("the kernel's path: a world's step is text")
+}
+
+/// A world's key as SHAPES 5.1's row key: the partition, then the row if
+/// the key has one, each a text step.
+fn key_steps(k: &Key) -> Vec<Step<'_>> {
+    let mut s = Vec::with_capacity(2);
+    s.push(Step::Text(text(&k.partition)));
+    if let Some(r) = &k.row {
+        s.push(Step::Text(text(r)));
+    }
+    s
+}
+
+/// A world's value as SHAPES 4's.
+fn value_of(v: &Val) -> Value {
+    let text = |b: &[u8]| String::from(text(b));
+    match v {
+        Val::Null => Value::Null,
+        Val::Undef => Value::Undefined,
+        Val::Bool(b) => Value::Bool(*b),
+        Val::Int(n) => Value::Int(*n),
+        Val::Text(t) => Value::Text(text(t)),
+        Val::Obj(fs) => Value::Object(fs.iter().map(|(k, v)| (text(k), value_of(v))).collect()),
+    }
+}
+
+/// A world's version as the kernel's.
+fn version_to(v: Version) -> wire::Version {
+    wire::Version::new(v.epoch, v.seq).expect("the kernel's path: a world's version fits SHAPES 3")
+}
+
+/// The kernel's version as the world's.
+fn version_from(v: wire::Version) -> Version {
+    Version { epoch: v.epoch(), seq: v.seq() }
+}
+
+/// The reply token of an ask: where its answer goes first, the endpoint
+/// whose session made it, and its session's numbers.
+fn reply_of(a: &Ask) -> Reply {
+    Reply { link: a.reply, tag: a.origin, ask: a.link_ask, session: a.session }
+}
+
+/// The kernel's answer as the world sends it, to the endpoint its reply
+/// token names.
+fn answer_out(a: &kernel::Answer) -> AnswerOut {
+    let r = a.reply;
+    AnswerOut {
+        to: r.link,
+        answer: Answer {
+            origin: r.tag,
+            session: r.session,
+            link_ask: r.ask,
+            copy: u32::try_from(a.copy).expect("the kernel's path: a copy number the world sent fits 32 bits"),
+            code: a.code,
+            version: a.version.map(version_from),
+            current: a.current.map(version_from),
+            skipped: a.skipped,
+            leader: a.server,
+            result: None,
+        },
+    }
+}
+
+fn verdict(v: kernel::Verdict) -> Verdict {
+    match v {
+        kernel::Verdict::Taken(v) => Verdict::Taken(version_from(v)),
+        kernel::Verdict::Nothing(v) => Verdict::Nothing(version_from(v)),
+        kernel::Verdict::Conflict(v) => Verdict::Conflict(version_from(v)),
+        kernel::Verdict::Refused(c) => Verdict::Refused(c),
+        kernel::Verdict::Gap => Verdict::Gap,
+        kernel::Verdict::Retry => Verdict::Retry,
+        kernel::Verdict::Repeat => Verdict::Repeat,
+        kernel::Verdict::NoLeader => Verdict::NoLeader,
+        kernel::Verdict::Call => Verdict::Call,
+        kernel::Verdict::Dropped => Verdict::Dropped,
+        kernel::Verdict::Waits => Verdict::Waits,
+    }
+}
+
+fn judged(j: &kernel::Judged) -> Judged {
+    Judged { verdict: verdict(j.verdict), stamped: j.stamped.map(version_from), mark: j.mark }
+}
+
+fn table_item(t: kernel::TableItem) -> TableItem {
+    match t {
+        kernel::TableItem::Seq { slot, seq } => TableItem::Seq { slot, seq },
+        kernel::TableItem::Mark { slot, stream, mark } => TableItem::Mark { slot, stream, mark },
+        kernel::TableItem::Kept { slot, stream, number, code, version, current, index } => TableItem::Kept {
+            slot,
+            stream,
+            number,
+            code,
+            version: version.map(version_from),
+            current: current.map(version_from),
+            index,
+        },
+        kernel::TableItem::Time(t) => TableItem::Time(t),
+    }
+}
+
+fn end_item(e: kernel::EndItem<'_>) -> EndItem {
+    match e {
+        kernel::EndItem::Row { key, version, here, overlay } => {
+            EndItem::Row { key: key.to_vec(), version: version_from(version), here, overlay }
+        }
+        kernel::EndItem::Seq { slot, seq } => EndItem::Seq { slot, seq },
+        kernel::EndItem::Mark { slot, stream, mark } => EndItem::Mark { slot, stream, mark },
+        kernel::EndItem::Kept { slot, stream, number, code, version, current, index } => EndItem::Kept {
+            slot,
+            stream,
+            number,
+            code,
+            version: version.map(version_from),
+            current: current.map(version_from),
+            index,
+        },
+        kernel::EndItem::Time(t) => EndItem::Time(t),
+    }
+}
+
+/// The kernel's notice as the world's: its bytes copied out of the arena.
+fn notice(n: &kernel::Notice, arena: &[u8]) -> Notice {
+    let bytes = n.bytes.map(|s| {
+        let at = ix(s.at);
+        arena[at..at + ix(s.len)].to_vec()
+    });
+    Notice { row: n.row, version: version_from(n.version), remove: n.removed(), same: n.same(), bytes }
+}
+
+/// What the group counted, as the world's tally. The free list's two
+/// counts stay 0: the kernel has no free list in slice 1.
+fn tally_of(t: &kernel::Tally) -> PathTally {
+    PathTally {
+        repeats: t.repeats,
+        repeats_tail: t.repeats_tail,
+        gaps: t.gaps,
+        end_differs: t.end_differs,
+        overlay_only: t.overlay_only,
+        absent: t.absent,
+        never_written: t.never_written,
+        conflicts: t.conflicts,
+        nothing: t.nothing,
+        from_parts: t.from_parts,
+        earlier_from_bytes: t.earlier_from_bytes,
+        places_given: 0,
+        places_held: 0,
+        calls_taken: t.calls_taken,
+        hands_dropped: t.hands_dropped,
+    }
+}
+
+/// A log entry as the kernel's view over its bytes.
+fn entry(e: &LogEntry) -> kernel::Entry<'_> {
+    kernel::Entry { index: e.index, term: e.term, data: &e.data }
+}
+
+/// The log's entries as the kernel's views over their bytes.
+fn entries(tail: &[LogEntry]) -> Vec<kernel::Entry<'_>> {
+    tail.iter().map(entry).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+    use kernel::Span;
+
+    fn key(p: &str, r: Option<&str>) -> Key {
+        Key { group: 0, partition: p.as_bytes().to_vec(), row: r.map(|r| r.as_bytes().to_vec()) }
+    }
+
+    #[test]
+    fn a_reply_token_comes_back_as_the_answer_the_world_sends() {
+        let ask = Ask {
+            group: 1,
+            origin: 4,
+            reply: 2,
+            relayed: true,
+            session: 77,
+            link_ask: 9,
+            copy: 3,
+            writer: crate::lead::Writer::Session(77),
+            inside: None,
+            stream: 77,
+            number: 5,
+            before: 4,
+            floor: 1,
+            body: AskBody::Write(crate::lead::Change {
+                key: key("p", Some("r")),
+                path: Vec::new(),
+                kind: ChangeKind::Remove,
+                guard: Guard::None,
+            }),
+        };
+        let a = kernel::Answer {
+            reply: reply_of(&ask),
+            copy: u64::from(ask.copy),
+            code: 141,
+            version: None,
+            current: Some(wire::Version::new(0, 6).expect("a version")),
+            skipped: false,
+            server: Some(1),
+        };
+        let out = answer_out(&a);
+        assert_eq!(out.to, 2, "the answer goes first where the ask came from");
+        let w = out.answer;
+        assert_eq!((w.origin, w.session, w.link_ask, w.copy), (4, 77, 9, 3));
+        assert_eq!((w.code, w.version, w.current, w.leader), (141, None, Some(Version { epoch: 0, seq: 6 }), Some(1)));
+    }
+
+    #[test]
+    fn a_world_key_is_the_row_key_list_shapes_writes() {
+        // SHAPES 5.1: a count, then each step as tag 1 and its text.
+        let mut b = Vec::new();
+        wire::change::put_steps(&mut b, &key_steps(&key("ab", Some("c"))));
+        assert_eq!(b, [2, 1, 2, b'a', b'b', 1, 1, b'c']);
+        b.clear();
+        wire::change::put_steps(&mut b, &key_steps(&key("ab", None)));
+        assert_eq!(b, [1, 1, 2, b'a', b'b']);
+    }
+
+    #[test]
+    fn values_versions_and_view_items_carry_over() {
+        let v = Val::Obj(vec![(b"a".to_vec(), Val::Int(-3)), (b"b".to_vec(), Val::Text(b"x".to_vec()))]);
+        let want = Value::Object(vec![("a".into(), Value::Int(-3)), ("b".into(), Value::Text("x".into()))]);
+        assert_eq!(value_of(&v), want);
+        assert_eq!(value_of(&Val::Undef), Value::Undefined);
+        let w = Version { epoch: 2, seq: 9 };
+        assert_eq!(version_from(version_to(w)), w);
+        let k = wire::Version::new(0, 4).expect("a version");
+        assert_eq!(verdict(kernel::Verdict::Conflict(k)), Verdict::Conflict(Version { epoch: 0, seq: 4 }));
+        assert_eq!(verdict(kernel::Verdict::Refused(15)), Verdict::Refused(15));
+        let kept = kernel::TableItem::Kept {
+            slot: 1,
+            stream: 2,
+            number: 3,
+            code: 0,
+            version: Some(k),
+            current: None,
+            index: 7,
+        };
+        let want = TableItem::Kept {
+            slot: 1,
+            stream: 2,
+            number: 3,
+            code: 0,
+            version: Some(Version { epoch: 0, seq: 4 }),
+            current: None,
+            index: 7,
+        };
+        assert_eq!(table_item(kept), want);
+        let row = kernel::EndItem::Row { key: b"k", version: k, here: true, overlay: true };
+        let want =
+            EndItem::Row { key: b"k".to_vec(), version: Version { epoch: 0, seq: 4 }, here: true, overlay: true };
+        assert_eq!(end_item(row), want);
+    }
+
+    #[test]
+    fn a_notice_copies_its_bytes_from_the_arena() {
+        let v = wire::Version::new(0, 2).expect("a version");
+        let arena = b"xxhello";
+        let n = kernel::Notice { flags: 0, row: 4, version: v, bytes: Some(Span { at: 2, len: 5 }) };
+        let w = notice(&n, arena);
+        assert_eq!((w.row, w.remove, w.same, w.bytes.as_deref()), (4, false, false, Some(&b"hello"[..])));
+        let n = kernel::Notice { flags: Type::Remove.code() | kernel::Notice::SAME, row: 1, version: v, bytes: None };
+        let w = notice(&n, arena);
+        assert_eq!((w.remove, w.same, w.bytes), (true, true, None));
+    }
+
+    #[test]
+    fn a_new_copy_shows_nothing_and_its_first_input_names_its_step() {
+        extern crate std;
+        let mut p = KernelPath::new_copy(0, 1, BUILT);
+        assert_eq!((p.applied(), p.taken(), p.tally()), (0, 0, PathTally::default()));
+        let mut seen = 0;
+        p.rows(&mut |_, _, _| seen += 1);
+        p.table(&mut |_| seen += 1);
+        p.log_end(&mut |_| seen += 1);
+        p.read_pass(&mut |_, _, _, _| seen += 1);
+        assert_eq!(seen, 0);
+        assert_eq!((p.read(&key("p", None)), p.key_at(0)), (None, None));
+        p.set_plant(Plant::None);
+        let tail = [LogEntry { index: 1, term: 1, data: Vec::new() }];
+        let stop = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| p.gained(1, &tail)));
+        let msg = stop.expect_err("the gain is not built");
+        let msg = msg.downcast_ref::<String>().expect("a panic's text");
+        assert_eq!(msg, "kernel: Input::Gained is not built yet; step B7 builds it (DESIGN 6)");
+    }
+}
