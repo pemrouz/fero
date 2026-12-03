@@ -8,13 +8,14 @@ It is built twice from one source. Built native, it runs with no Node: see
 JavaScript: see [wasm](../wasm). Probe P2 checks that the two builds give the
 same bytes: [probes/p2](../../probes/p2/README.md).
 
-## Three parts
+## Four parts
 
 | Part | Files | What it holds |
 |---|---|---|
 | The executive | `rng.rs`, `exec.rs`, `net.rs`, `trace.rs`, `num.rs` | The seeded generator, the clock in ticks, the order of steps, crashes, the fake network, the trace hash. It knows nothing about Raft. |
 | The probe P2 world | `p2.rs`, `payload.rs` | Three servers, two Raft groups, each replica the ported `raft::RawNode` on a memory disk; the monitors; the probe's payload bytes. |
 | The leader-path world | `lead.rs`, `lead_path.rs`, `lead_plain.rs`, `lead_plain_shapes.rs`, `lead_monitor.rs`, `lead_client.rs`, `lead_script.rs` | The model study [models/leader-path](../../models/leader-path/README.md). Three servers, two groups and three clients on the fake network, with Raft's proposal forwarding off. Each copy runs a **path** through one trait, so the kernel's own store can take the model's place: places, an overlay, log-end layers, the judge's parts. A **plain model** decides the same things another way and shares no code with the path: for each judgement it builds the judging copy's log end from that copy's own log. Monitors compare the two at each judgement, append, gain, answer and apply. A path says which bytes it writes in the log, `Path::BYTES`: the model's own form (`Bytes::Model`, the default, which the model's path writes) or SHAPES's (`Bytes::Shapes`, for the kernel's path). The world builds its plain model with the same, so the `append` monitor compares each batch byte for byte. In SHAPES's form the plain model writes through its own SHAPES codec, `lead_plain_shapes.rs`, which shares no code with the `wire` crate: a batch's whole head, with the term the copy leads in and the offset of its first record (a group's offsets count from 1), then its CRC; a row's key shows as SHAPES's row-key list. The codec is a test oracle, never shipped. Planted mistakes are runtime switches named by the page's ids. A **stand-in main thread** on each server does what JavaScript does there: it takes, reads rows as of its last take, listens, and runs the nine handlers, whose writes to their own group come down later as hand-ins. A server's own session sends an ask to a group its server leads straight to that kernel, with no deadline; any other ask goes over the network with a client's deadlines. A client's ask has one deadline, its timeout counted from when it was made (`error-shape.3`); a copy sent again never moves it, so a call refused `gap` or `retry` again and again is told `unknown` at that deadline (a server's own session counts from its first copy sent over the network). A write once sent is sent again in the background until it has a definite answer. A relay waits for a call's answer for a call timeout of the configuration, drawn from the same range as a client's, counted from the copy it holds. A copy of a call whose run is live waits for that run's answer (the table of running calls). Built: all eight configurations, the 21 scripted scenarios, and 37 plants (the page's, but for those of the forms that hold, and s11, which applies to no option since models/call-stream did not show the cancel rule needed; s03 and s04 have their K-b forms too); the stream options K-a with C0 and with C1, K-a-gap with C0, and K-b-gap with C0, for every run (K-b-gap's take logs no record, and the call's end record holds its number). Counters of the page's coverage minima count asks made, not copies sent. A seed ends with a heal: every link heals, every server restarts, and the seed has at most `heal_ticks` calm ticks (the page's 200) to settle before the `finish` monitor fires; sim-run's `--heal` sets that dial for a recorded run. A configuration's `writes_only` switch runs the page's writes-only reading: each call a client draws is made a whole-row set on the key it was aimed at, and server code makes no asks; a client still makes every draw, and server code draws as it does in the heal, so a seed changes only where it drew a call. |
+| The kernel's side | `lead_kernel.rs`, `kernel_events.rs` | The [kernel](../kernel/README.md) run in the leader-path world, and alone. `KernelPath` is the kernel's path: it drives one `kernel::Group` through its door, `Group::step`, and reads its views, so the same seeds, configurations, monitors and plain model run against the kernel (`--path kernel` in [sim-run](../sim-run/README.md)'s lead modes). Its own work is only to turn the world's types into the kernel's and back: an ask's write into SHAPES 7.5's bytes, read back strictly with `wire`; a reply token from the world's names for where the answer goes; the kernel's answers, judgements, notices and view items into the world's. It writes SHAPES's bytes (`Bytes::Shapes`), and arms the rule switch before each call. The event tables drive a group alone, with no Raft and no world: one table per event of the page, inputs and the facts expected after each. Built (step B1 of the kernel's build): the adapter, for `kag-c0` only; a call, a plant and a hand-in's bytes are each a named panic until their step (D1, B9, D2). No input's function in the kernel is built yet, so every seed stops at its first input, the stand-in's take (B8), or with a listener on, the first `listen`. One event table so far: E12's, a restart's new copy, which holds nothing. |
 
 A **world** is what each server runs. It plugs into the executive through the
 `exec::World` trait. The P2 world is a stand-in: the real kernel takes its
@@ -46,11 +47,13 @@ same lines before and after these were added)*.
 
 ## Rules the crate keeps
 
-- `#![no_std]`, with `alloc`. No outside crates; it depends on `raft` only.
-  Its tests also use `wire`, to check that the world's slot is the one
-  SHAPES gives (`tests/slot.rs`). The manifest holds nothing more: no build
-  or target dependency, no crate under another name, no build script, and
-  no `path` in `[lib]`, so the crate's root is `src/lib.rs`.
+- `#![no_std]`, with `alloc`. No outside crates. It depends on `raft`,
+  `kernel` (with its `switch` and `tally` features), `wire` and `rule`
+  (with its `switch`); a test also uses `wire`, to check that the world's
+  slot is the one SHAPES gives (`tests/slot.rs`). The manifest holds
+  nothing more: no dev, build or target dependency, no crate under another
+  name, no build script, and no `path` in `[lib]`, so the crate's root is
+  `src/lib.rs`.
 - No `unsafe`.
 - No `HashMap` or `HashSet`.
 - No floats. A chance is a whole number of parts per 1,000.
@@ -60,10 +63,10 @@ same lines before and after these were added)*.
   `#[path]`, no `include!`, `include_str!` or `include_bytes!`, and no
   module declared with no body (`mod name;`) but in `lib.rs`. The scans
   read every file under `src/`, folders too.
-- No file names the `wire` or `kernel` crate but the two the kernel's build
-  will add to drive the kernel, `lead_kernel.rs` and `kernel_events.rs`
-  (neither exists yet): not in a path, an `extern crate` or anywhere in a
-  `use`, a group such as `use {core::cmp::max, wire as w};` included. No `#[macro_use]` or `#[macro_export]`, which would
+- No file names the `wire` or `kernel` crate but the two that drive the
+  kernel, `lead_kernel.rs` and `kernel_events.rs`: not in a path, an
+  `extern crate` or anywhere in a `use`, a group such as
+  `use {core::cmp::max, wire as w};` included. No `#[macro_use]` or `#[macro_export]`, which would
   take a macro across modules with no module named.
 - No file writes a macro (`macro_rules!`). A macro builds code from its
   input where a scan of words cannot see it: `#[$a = "..."]` is a
@@ -71,11 +74,12 @@ same lines before and after these were added)*.
   one written in `lib.rs` reaches every module after it, with no module
   named. A raw name, such as `r#helpers`, is read as the name it is.
 - The leader-path model's plain model (`lead_plain.rs`) takes from `lead.rs`
-  only the shared input and output types, and it and the path
-  (`lead_path.rs`) never name each other. The plain model names no module
-  but `lead`, `num` and its own codec; the codec (`lead_plain_shapes.rs`)
-  names no module but `num`; the path names no module but `lead` and
-  `num`; none renames what it takes. `lead.rs` and `num.rs` make no `use`
+  only the shared input and output types, and it and the path side (the
+  model's path `lead_path.rs`, and the kernel's two files) never name each
+  other. The plain model names no module but `lead`, `num` and its own
+  codec; the codec (`lead_plain_shapes.rs`) names no module but `num`; a
+  path-side file names no module but `lead` and `num`; none renames what
+  it takes. `lead.rs` and `num.rs` make no `use`
   public, `num.rs` names no other module, and `lead.rs` names no module of
   the path side in its shipped code. So no code reaches one side from the
   other through a third file by a `use` or a module named. A scan of words
@@ -84,9 +88,12 @@ same lines before and after these were added)*.
   (`lead.rs` names `lead_script`, which names `lead_path`). A plain-side
   call could reach the path's code in two such hops; only a reader of
   types would see it. Neither the plain model nor its codec names
-  the `wire` or `kernel` crate, and the path names neither the plain model
-  nor its codec.
-- Of the tests, only `tests/slot.rs` takes from `wire`.
+  the `wire` or `kernel` crate, and no path-side file names the plain
+  model or its codec.
+- Of the tests, only `tests/slot.rs` takes from `wire`. `tests/kernel_path.rs`
+  runs the kernel's path in the world and names no `wire` or `kernel` item:
+  each configuration's writes-only seeds stop at their first input not
+  built, with the panic that names it.
 
 `tests/rules.rs` reads the source and fails if a rule is broken. It reads a
 file as the compiler does: a word in a string, a character or a comment is

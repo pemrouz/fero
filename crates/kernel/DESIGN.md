@@ -17,6 +17,7 @@ The commits of each step that has some, by subject, oldest first. This block say
 - **A4** "spec(shapes): what a key's steps may hold, and a record's one legal form", "spec(notes): item 50 says what slice 1 picked for the two applies", "feat(wire): a change, its key as two lists of steps (SHAPES 5.1)", "feat(wire): a record, written in place and read strictly (SHAPES 5.2)", "feat(wire): a batch, sealed in place under one checksum (SHAPES 5.3)", "fix(wire): two lists of steps compare by their own bytes", "feat(wire): the parts of an ask the judge reads (SHAPES 7.5)" and "docs(wire, kernel, status): step A4's pages and builder's lines"; at its finish, "test(wire): random bytes are read strictly as one write of an ask" and "docs(wire, kernel): step A4's finish, by subject"; after its review, "perf(wire): a read batch is walked by its structure, and opened once read", "fix(wire): a strict read keeps wide objects' keys in a room the caller gives", "feat(wire): the edits walk a change's path in place", "test(wire): a change's golden file carries its kind byte", "test(wire): goldens for a long record, wide numbers and a stream past 2^53", "test(wire): each golden file holds its meaning as a line of JSON", "docs(kernel, status): CP1's counting allocator gets a home outside the workspace" and "docs(kernel): step A4's review fixes, by subject".
 - **A5** "spec(shapes): a group's record offsets count from 1", "feat(sim): the plain model's own SHAPES codec, read against the goldens", "feat(sim): the plain model writes SHAPES's batches, with term and offset" and "docs(sim, wire, kernel, status): step A5's pages and builder's lines"; after its review, "fix(sim): the wall reads strings, characters and comments as the compiler does", "fix(sim): the wall reads every file the crate builds", "fix(sim): no file between the two sides carries the path's code", "spec(shapes): change type 3 must be understood in a record of any kind", "fix(sim): the plain codec refuses change type 3 in a kind it may skip", "spec(shapes): a reader refuses a position past the version's split", "fix(sim): the plain codec refuses a position past the version's split", "test(sim): run the drop route in SHAPES's form" and "docs(sim, kernel, status): step A5's review fixes, by subject".
 - **The check after A4, 0.5 and A5** "fix(kernel, wire, sim): a unit test module ends at the brace that closes it", "fix(sim): the wall bans written macros and reads a raw name as its name", "fix(sim): the wall sees a crate in a use group and reads the whole manifest", "docs(sim, kernel, status): what the sim wall's word scan cannot follow", "docs(wire, status): a warm room needs the keys of every wide object open at once", "test(wire): a key twice past 16 is found whatever its two values hold", "test(wire): the allocation scan leaves out only the room's type and maker", "test(wire): the seeded wide-object check sorts its keys, not a std set", "fix(wire): a batch opens only with the mark its read gave", "fix(sim): the plain codec refuses a batch shorter than an empty one as wire does", "docs(wire, sim, status): two readers may name bytes with several faults differently", "test(sim): the drop test counts compared batches from the drop, not before it", "test(sim-run): a plant reached on a seed and never caught reads as a miss, end to end", "test(sim): a stage-B plant's monitors are exactly its row in the page's plant tables", "docs(kernel, status): a number step past 2^53 where a write is issued is open, for the owner", "docs(status): three of step A4 and A5's lines name the rule they hold" and "docs(kernel): the check after A4, 0.5 and A5, by subject".
+- **B1** "feat(kernel): the door, its views and the tally", "feat(sim): the kernel's path drives the kernel through its door", "feat(sim): the kernel's event tables, E12's first", "feat(sim-run): the path dial and the kernel's event tables" and "docs(kernel, sim, status): step B1's pages and builder's lines".
 
 ## Before you read
 
@@ -194,8 +195,9 @@ The cost is named (5.6, line "place in words") and pinned (PK8). A loop with a k
 // kernel/src/input.rs
 pub struct GroupOpts { pub resource: [u8; 16], pub group: u16, pub slots: u32 /* power of two */ }
 pub struct Entry<'a> { pub index: u64, pub term: u64, pub data: &'a [u8] }
+pub struct Ask<'a> { pub reply: Reply, pub parts: wire::ask::AskParts<'a> } // B1: each ask with its token
 pub enum Input<'a> {
-    Asks(&'a [wire::ask::AskParts<'a>]),                    // E2, E4: keys hashed first, then judged in order
+    Asks(&'a [Ask<'a>]),                                    // E2, E4: keys hashed first, then judged in order
     HandIn(&'a [u8]),                                       // E3: SHAPES 10.2 bytes (stage D)
     Seal { clock: u64 },                                    // E5
     Appended { index: u64, term: u64 },                     // E5
@@ -210,7 +212,7 @@ pub enum Input<'a> {
 }
 // kernel/src/effect.rs
 pub struct Reply { pub link: u32, pub tag: u32, pub ask: u64, pub session: u64 } // carried and echoed, never read
-pub struct Answer { pub reply: Reply, pub copy: u32, pub code: u8, pub version: Option<Version>,
+pub struct Answer { pub reply: Reply, pub copy: u64, pub code: u8, pub version: Option<Version>,
                     pub current: Option<Version>, pub skipped: bool, pub server: Option<u32> }
 pub struct Effects {
     pub answers: Vec<Answer>, pub batch: Vec<u8>, pub notices: Vec<Notice>,
@@ -225,7 +227,7 @@ impl Group {
 
 - `step` clears `fx` and keeps its capacity, so buffers stop growing in steady state *(reasoned)*.
 - `Seal` writes the batch into `fx.batch` and takes a fresh buffer from a free list. The caller hands `fx.batch` to Raft by swap, never by copy. In 1a that is one allocation a batch, since Raft keeps the entry; in the bench and in 1b, buffers come back after apply *(reasoned)*.
-- The kernel reads the ask's copy number (SHAPES 7.5 field 8) from `AskParts`, for `client-sessions.7`. `Reply` is an opaque token it echoes.
+- The kernel reads the ask's copy number (SHAPES 7.5 field 8) from `AskParts`, for `client-sessions.7`. `Reply` is an opaque token it echoes. `AskParts` holds no link or tag, so each ask comes with its `Reply` (`Ask`), and an answer's `copy` is the ask's, a `u64` as the field reads; the simulator's adapter narrows it to the world's `u32` *(built: B1)*.
 - `Verdict` is the model's less the forms `kag-c0` does not use: `Taken`, `Nothing`, `Conflict`, `Refused`, `Gap`, `Retry`, `Repeat`, `NoLeader`, `Call`, `Dropped`, `Waits` *(checked: lead.rs `enum Verdict`; `Busy` becomes `Retry` at stage 0.1)*.
 - A kernel fault panics with the rule id in its text; `overflow-checks` stays on in release *(checked: Cargo.toml)*.
 
@@ -305,7 +307,7 @@ Answers resting on batches already appended keep waiting for their commit. Then 
 | `take() -> Taken` | `step(Take)` | maps call replies back to the world's `Ask` |
 | `listen(on)` | `step(Listen(on))`; it switches at the next take | |
 | `applied()`, `taken()` | `view::applied`, `view::taken` | |
-| `rows`, `table`, `log_end` | `view::rows`, `view::table`, `view::log_end` (cold code) | converts items; sorts where a monitor compares in an order (read at B1) |
+| `rows`, `table`, `log_end` | `view::rows`, `view::table`, `view::log_end` (cold code) | converts items; sorts none: each monitor sorts both sides before it compares, and the rows go into a sum that no order changes *(checked at B1: lead_monitor.rs `sorted`, `Digest`)* |
 | `tally()` | `view::tally` | to `PathTally` |
 | `read`, `read_pass`, `key_at` | `view::read`, `view::read_pass`, `view::key_at`, as of the last take (`row-store.3`) | encodes the key; copies to a `Vec` |
 | `Plantable::set_plant(p)` | none | looks the plant up in `KERNEL_PLANTS` and keeps the rule id |
@@ -664,17 +666,16 @@ In all about 8,600 lines *(guess: 360 in stage 0, 2,200 in A, 5,000 in B, 1,000 
 - **Past 60 deep**: `set_at` refuses a write that would nest past 60 (`TooDeep`), so the judge refuses such an ask before it is logged (B5).
 - **A number step at or past 2^53**: the reader's side closed at A4. SHAPES 5.1 bounds a number step below 2^53, in either list and in `at`, and `wire`'s change reader refuses a larger one by name (`StepTooBig`). The side where a write is issued is open: SHAPES 5.1 says a client never sends one, by `write-surface.3`, but that rule's text names no bound at 2^53 and has no site and no test, and nothing yet shows that `data` 5's fold cannot take such a step. Whether `write-surface.3` says so is the owner's (7.3 item 13); it closes in slice 1, before a client built on that rule sends the kernel a write.
 - **A row key's number step and text step with the same digits** (`5` and `"5"`): two byte forms and two slots on a server. The edits read a field path's `Number(5)` and `Text("5")` as one step, as JavaScript does; a row key is not checked against `data` 5's fold, which keeps `1` and `'1'` apart in its keyed map but not in an adopted object *(checked: data `kernel/store.ts`)*. Settled with question 34, before SHAPES is fixed at slice 1's end.
-- **Each ask's `Reply`**: 2.4's `Input::Asks(&[AskParts])` carries none, and `wire::ask::AskParts` holds no link or tag, so the door pairs each ask with its `Reply` at B1. The copy number reads as a `u64` (a `varint`) and `Answer.copy` is a `u32`: B1 widens the answer or refuses a larger copy by name.
 - **An ask with a count of 0** (SHAPES 7.5 field 13): `AskParts` holds one write and its `count`. The frame reader (1b) refuses a count of 0, and the judge refuses a count above 1 by name (2.5).
 - **A kind-4 record** (a system record): a body code of 128 or more may be skipped (SHAPES 11.11), but `wire`'s reader refuses every kind 4 by name (`MustUnderstand`), since it reads no body code yet (SHAPES question 13). Closes when the first system record is built.
 - **A remove of an array's item at the fold**: `wire` refuses it (`SparseHole`), and `data` 5 throws before its version moves. B4 says what the fold does; no row holds an array before B11, at any depth (2.5).
 - `writer-judging.7`'s swapped-order off form: added only if T4 needs it.
-- Whether `view::log_end` and `view::table` sort, or the adapter does: read at B1.
 - The dials: chunk size, the index's 64 tables, the kept-answer pool: first values from B3's bench, settled by 1b's runs *(checked: ROWSTORE "What stays open")*.
 - Whether `stale-attempt` (145) stays a code: no rule makes it since V5-30 *(checked: SHAPES 11.7)*. 1a never writes it.
 - The ledger's `sites` and `proof`: stay "none-yet" until a tools change fills them from `rule-scan`; not needed for 1a's code.
 - **CP1's home** (5.5): `perf/alloc/`, outside the workspace, with its one `unsafe impl GlobalAlloc` waiting on the owner (7.3 item 12); the scan and buffer checks stand in until then. Closes at B6, when CP1's test is first written.
-- The native and WASM compare with the kernel inside (risk 10): the walls cannot see an inferred `usize`, so this compare is the backstop. Whether it becomes a gate is decided at stage B, when KernelPath first runs.
+- The native and WASM compare with the kernel inside (risk 10): the walls cannot see an inferred `usize`, so this compare is the backstop. Whether it becomes a gate is decided at stage B, when a seed first runs through on KernelPath (B8 at the earliest, by the next point).
+- **The first green seeds on the kernel's path** (found at B1): 6 says writes-only `base` seeds turn green at B6, and gate 8 runs a writes-only shard of the kernel's path from B6. But every configuration's seeds stop first at the stand-in's take (E13, B8), which it makes from a seed's first ticks, and a first leader gains (E8, B7) before it judges; `listen` stops first at `listen` (B8). So no seed goes green on the kernel's path before B8. Closes before B6 starts: move B6's green line and gate 8 to B8, or build what a writes-only `base` seed needs (B7's inputs and the take) before B6.
 - SHAPES section 2's `call id` and `attempt id` rows have no field left: the ask names a write by its slot, stream and number (7.5 fields 5 and 6, `stream-numbers.1`), and no frame carries a call id. Questions 17 and 29 and `caller-keys.5` still speak of them. Drop or redraw the two rows before SHAPES is fixed at slice 1's end; 1a builds neither. An attempt id's text is something users read (question 29), so that text may be the owner's (7.3).
 
 ### 7.3 Owner points under V5-40
