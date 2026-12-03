@@ -147,7 +147,12 @@ page's tables, never by an encoder, so a mistake this crate's writer and
 reader share still shows. `tests/golden.rs` encodes each case's meaning and
 compares the bytes, and decodes the bytes and compares the meaning; a file
 whose name starts `bad-` holds bytes the page makes illegal, which must be
-refused by name. Every file has a case there, and every case a file. The
+refused by name. Each `bad-` file holds one fault, so every reader must
+name it as the file does. SHAPES fixes no order in which a reader checks,
+so two readers may name bytes with more than one fault differently, as
+`wire` and the plain codec do (a record's kind against its flags, an
+outcome key's step against the outcome); they must still refuse the same
+bytes. Every file has a case there, and every case a file. The
 simulator's plain codec reads the same files with a reader of its own
 (`crates/sim/tests/plain_shapes.rs`, since step A5), and later the
 TypeScript client will too.

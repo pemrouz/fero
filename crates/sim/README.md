@@ -104,7 +104,12 @@ Two tests check the plain model's SHAPES form. `tests/plain_shapes.rs`
 reads every golden file of [wire](../wire/README.md) (`crates/wire/golden`)
 with a JSON reader and a hex reader of its own: the plain codec must write
 each case's meaning as its bytes, read the bytes back as the meaning, and
-refuse each bad case by its name. `tests/shapes_world.rs` runs the world
+refuse each bad case by its name. A bad case holds one fault. The codec
+checks in its own order, so bytes with more than one fault may get
+another name from it than from `wire`; the two must refuse the same
+bytes *(measured once outside the repo, by the review of step A5's fixes:
+no input of more than 9 million was taken by one reader and refused by
+the other)*. `tests/shapes_world.rs` runs the world
 with `Bytes::Shapes` before the kernel's path exists, on a test-only path
 that runs the model's path and speaks SHAPES at its edge: it turns each
 batch into SHAPES's form, finding the next offset from the log's bytes at a
