@@ -19,9 +19,18 @@
 //!
 //! **How it answers.** From its own verdicts, the commit indexes and the
 //! leadership events, in the order the world reports them.
+//!
+//! **Its bytes.** It writes and reads the log in the form its world's path
+//! writes ([`Bytes`]): the model's own, with its own encoder and decoder
+//! here, or SHAPES's, through its own SHAPES codec,
+//! [`crate::lead_plain_shapes`], which shares no code with `wire`. In
+//! SHAPES's form it writes a batch's whole head: the group, the copy's
+//! term, the offset of the batch's first record, counted from the copy's
+//! log, and the CRC.
 
-use crate::lead::{Answer, AnswerOut, Ask, AskBody, Change, ChangeKind, EndItem, EntryFacts, Guard, HandIn};
+use crate::lead::{Answer, AnswerOut, Ask, AskBody, Bytes, Change, ChangeKind, EndItem, EntryFacts, Guard, HandIn};
 use crate::lead::{HandOutcome, Judged, Key, LogEntry, RecFact, TableItem, Val, Verdict, Version};
+use crate::lead_plain_shapes::{self, Body, Head, Numbers, Outcome, Record, Step, Type, Value};
 use crate::num::{ix, ix64, len64};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
@@ -47,6 +56,10 @@ pub type Visit<'a> = dyn FnMut(&[u8], Version, &[u8]) + 'a;
 
 /// A full copy every this many indexes.
 const EVERY: u64 = 32;
+
+/// The offset of a group's first record (SHAPES 5.3 field 5). Offsets count
+/// records from it; 0 names no record.
+const FIRST_OFFSET: u64 = 1;
 
 /// A version: (epoch, sequence).
 type V = (u32, u64);
@@ -282,10 +295,65 @@ fn steps_of(k: &Key) -> Vec<Vec<u8>> {
     s
 }
 
-fn key_out(key: &[Vec<u8>]) -> Vec<u8> {
+/// A key's steps as SHAPES's text steps.
+fn steps_out(key: &[Vec<u8>]) -> Vec<Step> {
+    key.iter().map(|s| Step::Text(s.clone())).collect()
+}
+
+/// A key's bytes as this model shows a row's key: its own list, or
+/// SHAPES's row-key list (5.1 field 2), the bytes a record holds.
+fn key_out(key: &[Vec<u8>], bytes: Bytes) -> Vec<u8> {
     let mut k = Vec::new();
-    write_list(&mut k, key);
+    match bytes {
+        Bytes::Model => write_list(&mut k, key),
+        Bytes::Shapes => lead_plain_shapes::put_steps(&mut k, &steps_out(key)),
+    }
     k
+}
+
+/// A value's bytes, by this model's encoder or its SHAPES codec. The two
+/// agree on every tag the model has; each form is written by its own code.
+fn value_out(t: &Tree, bytes: Bytes) -> Vec<u8> {
+    let mut v = Vec::new();
+    match bytes {
+        Bytes::Model => write_tree(&mut v, t),
+        Bytes::Shapes => lead_plain_shapes::put_value(&mut v, &shapes_value(t)),
+    }
+    v
+}
+
+fn shapes_value(t: &Tree) -> Value {
+    match t {
+        Tree::Null => Value::Null,
+        Tree::Undefined => Value::Undefined,
+        Tree::False => Value::Bool(false),
+        Tree::True => Value::Bool(true),
+        Tree::Int(i) => Value::Int(i32::try_from(*i).expect("plain: an int past 32 bits has no SHAPES form")),
+        Tree::Text(s) => Value::Text(s.clone()),
+        Tree::Object(fs) => Value::Object(fs.iter().map(|(k, v)| (k.clone(), shapes_value(v))).collect()),
+    }
+}
+
+fn tree_from(v: Value) -> Tree {
+    match v {
+        Value::Null => Tree::Null,
+        Value::Undefined => Tree::Undefined,
+        Value::Bool(false) => Tree::False,
+        Value::Bool(true) => Tree::True,
+        Value::Int(i) => Tree::Int(i64::from(i)),
+        Value::Text(s) => Tree::Text(s),
+        Value::Object(fs) => Tree::Object(fs.into_iter().map(|(k, v)| (k, tree_from(v))).collect()),
+        Value::Array(_) | Value::Bytes(_) => panic!("plain: a SHAPES value kind that is not in the model"),
+    }
+}
+
+/// A SHAPES key's steps, which in the model are all text.
+fn texts(steps: Vec<Step>) -> Vec<Vec<u8>> {
+    let text = |s| match s {
+        Step::Text(t) => t,
+        Step::Number(_) => panic!("plain: a number step is not in the model"),
+    };
+    steps.into_iter().map(text).collect()
 }
 
 /// One record, as this model reads and writes it.
@@ -307,8 +375,17 @@ struct Item {
     code: u8,
 }
 
-/// Reads one entry's data: its writer time and its records.
-fn read(data: &[u8]) -> (u64, Vec<Item>) {
+/// Reads one entry's data in the form `bytes`: its writer time and its
+/// records.
+fn read(data: &[u8], bytes: Bytes) -> (u64, Vec<Item>) {
+    match bytes {
+        Bytes::Model => read_model(data),
+        Bytes::Shapes => read_shapes(data),
+    }
+}
+
+/// Reads one entry's data in the model's form.
+fn read_model(data: &[u8]) -> (u64, Vec<Item>) {
     let mut r = Reader { bytes: data, pos: 0 };
     let time = r.fixed(8);
     let count = r.fixed(4);
@@ -386,6 +463,82 @@ fn write_batch(time: u64, items: &[Item]) -> Vec<u8> {
     out
 }
 
+/// Reads one entry's data in SHAPES's form, checked whole: its length, its
+/// CRC, its head and each record, strictly. The model writes only what it
+/// has, so anything else is a failure of the run.
+fn read_shapes(data: &[u8]) -> (u64, Vec<Item>) {
+    let (head, records) =
+        lead_plain_shapes::read_batch(data).unwrap_or_else(|why| panic!("plain: SHAPES refuses an entry: {why:?}"));
+    (head.time, records.into_iter().map(item_from).collect())
+}
+
+fn item_from(r: Record) -> Item {
+    assert!(r.more.is_empty() && r.mark.is_none() && r.tail.is_empty(), "plain: a record field not in the model");
+    let n = r.numbers.expect("plain: a record kind not in the model");
+    let mut it = Item {
+        change: true,
+        remove: false,
+        seq: r.seq,
+        stream: n.stream,
+        number: n.number,
+        floor: n.floor,
+        key: Vec::new(),
+        path: Vec::new(),
+        value: None,
+        outcome: 0,
+        code: 0,
+    };
+    match r.body {
+        Body::Change(c) => {
+            assert!(c.ty != Type::Insert && c.at.is_none(), "plain: an insert is not in the model");
+            it.remove = c.ty == Type::Remove;
+            it.key = texts(c.rows);
+            it.path = texts(c.path);
+            it.value = c.value.map(tree_from);
+        }
+        Body::Outcome(rows, o) => {
+            it.change = false;
+            it.key = texts(rows);
+            (it.outcome, it.code) = match o {
+                Outcome::Refusal(code) => (1, code),
+                Outcome::Nothing => (2, 0),
+                Outcome::CallTaken => (3, 0),
+            };
+        }
+        Body::Mark | Body::Skipped(_) => panic!("plain: a record kind not in the model"),
+    }
+    it
+}
+
+fn record_of(it: &Item) -> Record {
+    let rows = steps_out(&it.key);
+    let body = if it.change {
+        let ty = if it.remove { Type::Remove } else { Type::Update };
+        let value = it.value.as_ref().map(shapes_value);
+        Body::Change(lead_plain_shapes::Change { ty, rows, path: steps_out(&it.path), at: None, value })
+    } else {
+        let o = match it.outcome {
+            1 => Outcome::Refusal(it.code),
+            2 => Outcome::Nothing,
+            3 => Outcome::CallTaken,
+            n => panic!("plain: outcome {n}, a K-b call's end, has no SHAPES form"),
+        };
+        Body::Outcome(rows, o)
+    };
+    let numbers = Some(Numbers { stream: it.stream, number: it.number, floor: it.floor });
+    Record { seq: it.seq, more: Vec::new(), numbers, mark: None, body, tail: Vec::new() }
+}
+
+/// Writes a batch in SHAPES's form (5.3): the head names the group (with
+/// the simulator's zero resource id), the term and the offset of its first
+/// record.
+fn write_shapes(group: u32, term: u64, base: u64, time: u64, items: &[Item]) -> Vec<u8> {
+    let group = u16::try_from(group).expect("a group number fits 16 bits");
+    let head = Head { resource: [0; 16], group, term, base, time };
+    let records: Vec<Record> = items.iter().map(record_of).collect();
+    lead_plain_shapes::put_batch(&head, &records)
+}
+
 /// A key's facts: its version and whether it is there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Fact {
@@ -417,12 +570,16 @@ struct Facts {
     seqs: [u64; 2],
     lines: BTreeMap<(u32, u64), Line>,
     time: u64,
+    /// How many records are folded in: the next record's offset, less the
+    /// first offset.
+    records: u64,
 }
 
 impl Facts {
     /// Folds one record in. Returns the key's version just before it.
     fn fold(&mut self, it: &Item, index: u64) -> V {
         let s = slot_of_part(&it.key[0]);
+        self.records += 1;
         self.seqs[ix(s)] = self.seqs[ix(s)].max(it.seq);
         let before = self.rows.get(&it.key).map_or((0, 0), |f| f.version);
         let said = if it.change {
@@ -465,11 +622,11 @@ impl Facts {
     }
 
     /// Folds one entry's data in.
-    fn fold_entry(&mut self, index: u64, data: &[u8]) -> bool {
+    fn fold_entry(&mut self, index: u64, data: &[u8], bytes: Bytes) -> bool {
         if data.is_empty() {
             return false;
         }
-        let (time, items) = read(data);
+        let (time, items) = read(data, bytes);
         self.time = self.time.max(time);
         for it in &items {
             self.fold(it, index);
@@ -482,11 +639,11 @@ impl Facts {
 type Values = BTreeMap<Vec<Vec<u8>>, Tree>;
 
 /// Folds one committed entry into the facts and the values.
-fn fold_both(facts: &mut Facts, values: &mut Values, index: u64, data: &[u8]) -> Option<EntryFacts> {
+fn fold_both(facts: &mut Facts, values: &mut Values, index: u64, data: &[u8], bytes: Bytes) -> Option<EntryFacts> {
     if data.is_empty() {
         return None;
     }
-    let (time, items) = read(data);
+    let (time, items) = read(data, bytes);
     facts.time = facts.time.max(time);
     let mut recs = Vec::new();
     for it in &items {
@@ -535,6 +692,8 @@ fn fold_value(values: &mut Values, here: bool, it: &Item) {
 /// The plain model of one group.
 #[derive(Clone, Debug, Default)]
 struct Group {
+    /// The form of the log's bytes.
+    bytes: Bytes,
     /// Every committed entry's data, index 1 first.
     log: Vec<Vec<u8>>,
     facts: Facts,
@@ -571,7 +730,7 @@ impl Group {
             let n = i / EVERY;
             let (mut f, mut v) = self.snaps[ix64(n)].clone();
             for idx in n * EVERY + 1..=i {
-                fold_both(&mut f, &mut v, idx, &self.log[ix64(idx - 1)]);
+                fold_both(&mut f, &mut v, idx, &self.log[ix64(idx - 1)], self.bytes);
             }
             self.at_r = Some((i, f, v));
         }
@@ -586,7 +745,7 @@ impl Group {
         let n = i / EVERY;
         let mut f = self.snaps[ix64(n)].0.clone();
         for idx in n * EVERY + 1..=i {
-            f.fold_entry(idx, &self.log[ix64(idx - 1)]);
+            f.fold_entry(idx, &self.log[ix64(idx - 1)], self.bytes);
         }
         f
     }
@@ -746,6 +905,8 @@ fn fold_items(m: &mut Mine) {
 /// The plain model of every group.
 #[derive(Clone, Debug)]
 pub struct Plain {
+    /// The form of the log's bytes, the same as the path's.
+    bytes: Bytes,
     groups: Vec<Group>,
     mine: BTreeMap<(u32, u32), Mine>,
     /// The stream option refuses `retry` behind a writer's live call
@@ -787,15 +948,16 @@ fn unknown(o: &AnswerOut) -> AnswerOut {
 }
 
 impl Plain {
+    /// The plain model of `groups` groups whose logs hold `bytes`.
     #[must_use]
-    pub fn new(groups: u32) -> Plain {
+    pub fn new(groups: u32, bytes: Bytes) -> Plain {
         let mut gs = Vec::new();
         for _ in 0..groups {
-            let mut g = Group::default();
+            let mut g = Group { bytes, ..Group::default() };
             g.snaps.push((Facts::default(), Values::new()));
             gs.push(g);
         }
-        Plain { groups: gs, mine: BTreeMap::new(), retry: false, at_end: false, first: false }
+        Plain { bytes, groups: gs, mine: BTreeMap::new(), retry: false, at_end: false, first: false }
     }
 
     /// The stream option's kernel side (K-a-gap): a later ask of a writer to
@@ -836,21 +998,20 @@ impl Plain {
         let g = &mut self.groups[ix(group)];
         assert_eq!(index, g.applied() + 1, "plain: group {group} folds index {index} after {}", g.applied());
         g.log.push(data.to_vec());
-        let facts = fold_both(&mut g.facts, &mut g.values, index, data);
+        let facts = fold_both(&mut g.facts, &mut g.values, index, data, g.bytes);
         if index.is_multiple_of(EVERY) {
             g.snaps.push((g.facts.clone(), g.values.clone()));
         }
         facts
     }
 
-    fn visit_rows(facts: &Facts, values: &Values, f: &mut Visit<'_>) {
+    fn visit_rows(facts: &Facts, values: &Values, bytes: Bytes, f: &mut Visit<'_>) {
         for (key, fact) in &facts.rows {
             if !fact.here {
                 continue;
             }
-            let mut v = Vec::new();
-            write_tree(&mut v, values.get(key).expect("plain: a row there has a value"));
-            f(&key_out(key), version(fact.version), &v);
+            let v = value_out(values.get(key).expect("plain: a row there has a value"), bytes);
+            f(&key_out(key, bytes), version(fact.version), &v);
         }
     }
 
@@ -858,18 +1019,18 @@ impl Plain {
     /// bytes, all made by this model's own encoder.
     pub fn rows(&self, group: u32, f: &mut Visit<'_>) {
         let g = &self.groups[ix(group)];
-        Plain::visit_rows(&g.facts, &g.values, f);
+        Plain::visit_rows(&g.facts, &g.values, g.bytes, f);
     }
 
     /// The rows as they were at index `i`: now, or a 32nd index.
     pub fn rows_at(&self, group: u32, i: u64, f: &mut Visit<'_>) {
         let g = &self.groups[ix(group)];
         if i == g.applied() {
-            return Plain::visit_rows(&g.facts, &g.values, f);
+            return Plain::visit_rows(&g.facts, &g.values, g.bytes, f);
         }
         assert!(i.is_multiple_of(EVERY), "plain: no full copy at {i}");
         let (facts, values) = &g.snaps[ix64(i / EVERY)];
-        Plain::visit_rows(facts, values, f);
+        Plain::visit_rows(facts, values, g.bytes, f);
     }
 
     /// The slot sequences, the stream table and the writer time now.
@@ -902,11 +1063,11 @@ impl Plain {
         let mut facts = self.groups[ix(group)].facts_at(a);
         let had: BTreeSet<Vec<Vec<u8>>> = facts.rows.keys().cloned().collect();
         for e in tail {
-            facts.fold_entry(e.index, &e.data);
+            facts.fold_entry(e.index, &e.data, self.bytes);
         }
         for (key, fact) in &facts.rows {
             f(EndItem::Row {
-                key: key_out(key),
+                key: key_out(key, self.bytes),
                 version: version(fact.version),
                 here: fact.here,
                 overlay: !had.contains(key),
@@ -941,7 +1102,7 @@ impl Plain {
         }
         let mut facts = g.at_v.as_ref().expect("just set").1.clone();
         if records > 0 {
-            let (_, items) = read(&g.log[ix64(index - 1)]);
+            let (_, items) = read(&g.log[ix64(index - 1)], g.bytes);
             for it in items.iter().take(ix(records)) {
                 facts.fold(it, index);
             }
@@ -956,14 +1117,14 @@ impl Plain {
     fn prepare(&mut self, group: u32, server: u32, tail: &[LogEntry], commit: u64) {
         let k = self.base(group, commit);
         let inputs = (k, tail.last().map_or(k, |e| e.index), tail.last().map_or(0, |e| e.term));
-        let Plain { groups, mine, .. } = self;
+        let Plain { groups, mine, bytes, .. } = self;
         let m = mine.entry((server, group)).or_default();
         if m.end.as_ref().is_none_or(|e| e.inputs != inputs) {
             let mut facts = groups[ix(group)].facts_at_kept(k).clone();
             let mut last = 0;
             for e in tail {
                 assert!(e.index > k, "plain: the copy's log starts at {} past {k}", e.index);
-                if facts.fold_entry(e.index, &e.data) {
+                if facts.fold_entry(e.index, &e.data, *bytes) {
                     last = e.index;
                 }
             }
@@ -1279,14 +1440,26 @@ impl Plain {
     }
 
     /// The batch the copy should propose now, stamped at the larger of its
-    /// clock and its log end's last time, or none.
-    pub fn batch(&mut self, group: u32, server: u32, clock: u64) -> Option<Vec<u8>> {
+    /// clock and its log end's last time, or none. In SHAPES's form its head
+    /// carries `term`, the term the copy leads in, and its first record's
+    /// offset: the first offset, plus the records in the copy's log.
+    pub fn batch(&mut self, group: u32, server: u32, term: u64, clock: u64) -> Option<Vec<u8>> {
+        let bytes = self.bytes;
         let mine = self.mine.entry((server, group)).or_default();
         if mine.items.is_empty() {
             return None;
         }
         mine.time = mine.time.max(clock);
-        let b = write_batch(mine.time, &mine.items);
+        let b = match bytes {
+            Bytes::Model => write_batch(mine.time, &mine.items),
+            Bytes::Shapes => {
+                // The log end the records were judged on holds the copy's
+                // whole log, and this batch's records folded so far.
+                let end = mine.end.as_ref().expect("plain: a record was judged on a log end");
+                let base = FIRST_OFFSET + end.facts.records - u64::from(end.folded);
+                write_shapes(group, term, base, mine.time, &mine.items)
+            }
+        };
         mine.items.clear();
         mine.end = None;
         Some(b)
@@ -1372,15 +1545,15 @@ impl Plain {
         let (facts, values) = self.groups[ix(group)].state_at(i);
         let k = steps_of(key);
         let f = facts.rows.get(&k).filter(|f| f.here)?;
-        let mut v = Vec::new();
-        write_tree(&mut v, values.get(&k).expect("plain: a row there has a value"));
+        let v = value_out(values.get(&k).expect("plain: a row there has a value"), self.bytes);
         Some((version(f.version), v))
     }
 
     /// Every row there at index `i` of `group`, by key.
     pub fn rows_upto(&mut self, group: u32, i: u64, f: &mut Visit<'_>) {
+        let bytes = self.bytes;
         let (facts, values) = self.groups[ix(group)].state_at(i);
-        Plain::visit_rows(facts, values, f);
+        Plain::visit_rows(facts, values, bytes, f);
     }
 
     /// A server crashed: it owes nothing.
@@ -1445,7 +1618,9 @@ mod tests {
         let b = Item { change: false, outcome: 1, code: CONFLICT, path: Vec::new(), value: None, ..a.clone() };
         let c = Item { outcome: 2, code: 0, ..b.clone() };
         let bytes = write_batch(7, &[a.clone(), b.clone(), c.clone()]);
-        assert_eq!(read(&bytes), (7, vec![a, b, c]));
+        assert_eq!(read(&bytes, Bytes::Model), (7, vec![a.clone(), b.clone(), c.clone()]));
+        let bytes = write_shapes(1, 2, 3, 7, &[a.clone(), b.clone(), c.clone()]);
+        assert_eq!(read(&bytes, Bytes::Shapes), (7, vec![a, b, c]));
     }
 
     fn ask(number: u64, before: u64, copy: u32, kind: ChangeKind, guard: Guard) -> Ask {
@@ -1470,7 +1645,7 @@ mod tests {
 
     #[test]
     fn it_judges_by_the_copys_whole_log() {
-        let mut m = Plain::new(1);
+        let mut m = Plain::new(1, Bytes::Model);
         let set = ChangeKind::Set(Val::Int(1));
         let (j, now) = m.judge(0, 0, &ask(1, 0, 0, set.clone(), Guard::None), &[], 0);
         assert_eq!(j, Judged { verdict: Verdict::Taken(version((0, 1))), stamped: Some(version((0, 1))), mark: 1 });
@@ -1480,7 +1655,7 @@ mod tests {
         let (j, _) = m.judge(0, 0, &ask(2, 1, 0, set.clone(), g), &[], 0);
         assert_eq!(j.verdict, Verdict::Conflict(version((0, 1))));
         assert!(!j.logged(), "a first send's refusal stays out of the log");
-        let b = m.batch(0, 0, 5).expect("one record");
+        let b = m.batch(0, 0, 1, 5).expect("one record");
         m.appended(0, 0, 1);
         // A copy that has that batch in its log, not yet committed.
         let tail = [LogEntry { index: 1, term: 1, data: b }];
@@ -1494,6 +1669,47 @@ mod tests {
         assert_eq!((j.verdict, now[0].answer.code), (Verdict::Gap, GAP));
         let answered = m.committed(0, 0, 1);
         assert_eq!(answered.len(), 3, "the first write, its repeat, and the conflict resting on entry 1");
+    }
+
+    #[test]
+    fn in_shapes_form_a_batch_carries_the_term_and_the_offset_of_its_first_record() {
+        let mut m = Plain::new(1, Bytes::Shapes);
+        let set = |n| ChangeKind::Set(Val::Int(n));
+        let _ = m.judge(0, 0, &ask(1, 0, 0, set(1), Guard::None), &[], 0);
+        let _ = m.judge(0, 0, &ask(2, 1, 0, set(2), Guard::None), &[], 0);
+        let b = m.batch(0, 0, 3, 5).expect("two records");
+        let (head, records) = lead_plain_shapes::read_batch(&b).expect("SHAPES reads the batch");
+        assert_eq!(head, Head { resource: [0; 16], group: 0, term: 3, base: FIRST_OFFSET, time: 5 });
+        assert_eq!(records.iter().map(|r| r.seq).collect::<Vec<_>>(), [1, 2]);
+        m.appended(0, 0, 1);
+        // The batch is in the copy's log, not yet committed: the next one
+        // starts after its two records.
+        let tail = [LogEntry { index: 1, term: 3, data: b.clone() }];
+        let _ = m.judge(0, 0, &ask(3, 2, 0, ChangeKind::Remove, Guard::None), &tail, 0);
+        let b2 = m.batch(0, 0, 3, 4).expect("one record");
+        let (head, _) = lead_plain_shapes::read_batch(&b2).expect("SHAPES reads the batch");
+        assert_eq!((head.term, head.base, head.time), (3, FIRST_OFFSET + 2, 5), "and its time never goes back");
+        // A new leader in term 4, past an empty entry: offsets count
+        // records, not entries.
+        let _ = m.lost(0, 0);
+        assert!(m.apply(0, 1, &b).is_some());
+        let tail = [LogEntry { index: 2, term: 3, data: b2 }, LogEntry { index: 3, term: 4, data: Vec::new() }];
+        let _ = m.judge(0, 0, &ask(4, 3, 0, set(5), Guard::None), &tail, 1);
+        let b3 = m.batch(0, 0, 4, 9).expect("one record");
+        let (head, _) = lead_plain_shapes::read_batch(&b3).expect("SHAPES reads the batch");
+        assert_eq!((head.term, head.base), (4, FIRST_OFFSET + 3));
+        // A row's key is SHAPES's row-key list: a count, then each step's
+        // tag and text. Its value is SHAPES's: int 2.
+        let mut rows = Vec::new();
+        m.rows(0, &mut |k, _, v| rows.push((k.to_vec(), v.to_vec())));
+        assert_eq!(rows, [(vec![1, 1, 1, b'a'], vec![5, 4])]);
+        let mut model = Plain::new(1, Bytes::Model);
+        let _ = model.judge(0, 0, &ask(1, 0, 0, set(2), Guard::None), &[], 0);
+        let b = model.batch(0, 0, 3, 5).expect("one record");
+        assert!(model.apply(0, 1, &b).is_some());
+        let mut rows = Vec::new();
+        model.rows(0, &mut |k, _, v| rows.push((k.to_vec(), v.to_vec())));
+        assert_eq!(rows, [(vec![1, 1, b'a'], vec![5, 4])], "the model's own form has no step tag");
     }
 
     #[test]
@@ -1523,13 +1739,13 @@ mod tests {
         };
         let stale = Guard::Version(version((0, 99)));
         for target in [Some(2), None] {
-            let mut m = Plain::new(1);
+            let mut m = Plain::new(1, Bytes::Model);
             // Entry 1, appended and not committed: a write, and call X's
             // take record.
             let (j, _) = m.judge(0, 0, &w(1, 0, 0, "a", set(1), Guard::None), &[], 0);
             assert_eq!(j.verdict, Verdict::Taken(version((0, 1))));
             assert_eq!(m.judge(0, 0, &call(8, 1, "k"), &[], 0).0.verdict, Verdict::Call);
-            let tail = [LogEntry { index: 1, term: 1, data: m.batch(0, 0, 1).expect("two records") }];
+            let tail = [LogEntry { index: 1, term: 1, data: m.batch(0, 0, 1, 1).expect("two records") }];
             m.appended(0, 0, 1);
             // The batch Raft drops.
             let judge = |m: &mut Plain, a: &Ask| m.judge(0, 0, a, &tail, 0);
@@ -1548,7 +1764,7 @@ mod tests {
             let h = HandIn { group: 0, call: (8, 1), session: 99, changes: vec![(1, c)], outcome: HandOutcome::Goes };
             let (js, now) = m.hand_in(0, 0, true, &h, &tail, 0);
             assert!(js[0].logged() && now.is_empty(), "call X's hand-in");
-            let _ = m.batch(0, 0, 2).expect("the batch");
+            let _ = m.batch(0, 0, 1, 2).expect("the batch");
             let out = m.dropped(0, 0, target);
             let mut got: Vec<_> = out
                 .iter()
@@ -1583,7 +1799,7 @@ mod tests {
         let call = Ask { body: AskBody::Call(call), ..ask(1, 0, 0, set.clone(), Guard::None) };
         let behind = ask(2, 1, 0, set.clone(), Guard::None);
         for on in [true, false] {
-            let mut m = Plain::new(1);
+            let mut m = Plain::new(1, Bytes::Model);
             m.retry_behind_calls(on);
             let (j, now) = m.judge(0, 0, &call, &[], 0);
             assert_eq!((j.verdict, now.len()), (Verdict::Call, 0), "the call is taken and runs");

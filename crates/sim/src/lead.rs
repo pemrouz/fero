@@ -592,10 +592,28 @@ impl StreamOption {
     }
 }
 
+/// The bytes a path writes in the log: the model's own form, or SHAPES's.
+/// The plain model writes and reads the same form, so the `append` monitor
+/// compares a batch byte for byte either way.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Bytes {
+    /// The model's form (the header of `lead_path.rs`), which the model's
+    /// path writes.
+    #[default]
+    Model,
+    /// SHAPES 5.1 to 5.3, which the kernel's path writes. The plain model
+    /// writes it with its own codec, `lead_plain_shapes`: a batch's whole
+    /// head, its CRC, and each row's key as SHAPES's row-key list.
+    Shapes,
+}
+
 /// What a copy runs: the leader's path, and a follower's apply. One per
 /// copy. The model's own path is [`crate::lead_path::ModelPath`]; the
 /// kernel's store takes its place in slice 1a.
 pub trait Path {
+    /// The bytes this path writes in the log; the world builds its plain
+    /// model with the same.
+    const BYTES: Bytes = Bytes::Model;
     /// A new copy with nothing applied: a first start or a restart.
     fn new_copy(server: u32, group: u32, opt: StreamOption) -> Self;
     /// E1, E2, E4: judge one ask at the log end. Only a copy that leads is
@@ -2120,7 +2138,7 @@ impl<P: Path + Plantable> LeadWorld<P> {
             retired: Vec::new(),
             lives: Vec::new(),
             relays: Vec::new(),
-            plain: Plain::new(GROUPS),
+            plain: Plain::new(GROUPS, P::BYTES),
             raft,
             watch: Watch::new(GROUPS),
             currents: BTreeMap::new(),
@@ -2937,14 +2955,14 @@ impl<P: Path + Plantable> LeadWorld<P> {
         }
         self.flush_answers(server, out);
         let c = &mut self.copies[ix(at(server, group))];
-        if c.lt.is_none() {
+        let Some(term) = c.lt else {
             self.clear_step(server, group);
             return;
-        }
+        };
         // writer-time.2 stands in as one clock per server, ahead of the tick.
         let clock = u64::from(now + self.skew[ix(server)]);
         let b = c.path.batch(clock);
-        let want = self.plain.batch(group, server, clock);
+        let want = self.plain.batch(group, server, term, clock);
         self.watch.append(server, group, b.as_deref(), want.as_deref());
         let Some(batch) = b else {
             self.clear_step(server, group);
@@ -3812,7 +3830,7 @@ impl<P: Path + Plantable> World for LeadWorld<P> {
         self.retired.clear();
         self.relays.clear();
         self.lives.clear();
-        self.plain = Plain::new(GROUPS);
+        self.plain = Plain::new(GROUPS, P::BYTES);
         self.plain.retry_behind_calls(self.opt.kernel == Kernel::Kag);
         self.plain.count_at_end(self.opt.kernel == Kernel::Kbg);
         self.plain.first_form(self.plant == Plant::S09);
