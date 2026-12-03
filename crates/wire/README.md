@@ -1,0 +1,32 @@
+# wire
+
+The bytes of [SHAPES](../../spec/SHAPES.md), and nothing else. This crate
+writes and reads the byte forms the page fixes: numbers and text, a
+partition's slot, a version, a value, a change, a record, a batch and its
+checksum, and the parts of an ask the judge reads. It also holds the edit
+laws on value bytes: setting or removing a field inside a value.
+
+It holds no state and makes no decision. The kernel decides and calls this
+crate for bytes, so the rule markers live in the [kernel](../kernel), and
+this crate needs no dependency at all.
+
+It is empty today. The forms come in slice 1a, a few at a time, each with
+golden bytes made by hand from the page.
+
+## Rules the crate keeps
+
+- `#![no_std]`, with `alloc`. No dependency of any kind and no build script.
+- No `unsafe`.
+- No `HashMap` or `HashSet`.
+- No floats.
+- No `usize` or `isize` outside `src/num.rs`, the one bridge to slice
+  positions. The WASM build is 32-bit and the native build is 64-bit, and
+  both must write the same bytes.
+
+`tests/rules.rs` reads the source and the manifest and fails if a rule is
+broken. It also plants a bad line of each kind and checks that the scan
+sees it.
+
+## Run the tests
+
+    cargo test --release -p wire

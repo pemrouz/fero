@@ -1,0 +1,53 @@
+# kernel
+
+The kernel of one group on one copy: the row store, the judge and the apply.
+A **group** is one Raft group's share of a resource. The kernel judges the
+asks that reach the group's leader, writes the taken ones as records into
+batches, and applies committed batches to the rows.
+
+It has no I/O and no clock of its own. Raft is driven from outside: the
+kernel takes Raft's facts (an index, a term, a commit) as plain numbers and
+the log's entries as bytes, from the [wire](../wire) crate. So the same
+inputs give the same bytes, and the [simulator](../sim) can run it on seeded
+schedules, native and as WASM.
+
+It is empty today. Its parts come in slice 1a, one file at a time, each rule
+in its code wrapped in a `rule!` marker with the rule's id.
+
+## Rules the crate keeps
+
+- `#![no_std]`, with `alloc`. It depends on `wire` and `rule` only, with no
+  build script.
+- No `unsafe`.
+- No `HashMap` or `HashSet`.
+- No floats.
+- No `usize` or `isize` in any file. A slice position comes from `wire`'s
+  number bridge, so no machine-sized number sits in the kernel's state.
+- No file names the simulator, Raft, a clock, a random source or a
+  build-time setting. A clock reading comes in as a number. This holds
+  `fold-all.3` and the structural part of `writer-judging.4`.
+
+`tests/rules.rs` reads the source and the manifest and fails if a rule is
+broken. It also plants a bad line of each kind and checks that the scan
+sees it.
+
+## The features
+
+- `switch` turns on the `rule` crate's `switch`: one rule marker can be
+  switched off while a test runs. Only the simulator turns it on, once it
+  takes the kernel. `kernel::SWITCHED` is true only with it.
+- `tally`: the counters the simulator's coverage minima read. Off, they
+  compile to nothing.
+
+None is on by default. A build that ships must not have `switch`. A test in
+this crate cannot check that: Cargo builds one copy of the kernel for every
+crate in one build, with each feature any of them asks for, so a
+workspace-wide `cargo test` gets the simulator's `switch` too. So
+`node tools/kernel-switch.mjs` reads the kernel's own graph instead and must
+end `ok kernel-switch`.
+
+## Run the tests
+
+    cargo test --release -p kernel
+    cargo test --release -p kernel --features switch
+    node tools/kernel-switch.mjs
