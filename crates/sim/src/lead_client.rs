@@ -781,7 +781,11 @@ impl Maker {
             }
         };
         let writes = m.set + m.field + m.remove + m.new_key;
-        if kind >= writes {
+        // A call's share. Writes-only makes it a whole-row set on the key
+        // the call was aimed at (a root call's too), with a guard drawn as
+        // for any write; every draw above is made all the same.
+        let call = kind >= writes;
+        if call && !cfg.writes_only {
             let call = match method(&m.calls, mpick) {
                 Some(x) => call_on(x, &key, cbits),
                 None => root_call(&key, cbits),
@@ -789,7 +793,7 @@ impl Maker {
             s.make(AskBody::Call(call), now);
             return;
         }
-        let (key, path, kind) = if kind < m.set {
+        let (key, path, kind) = if kind < m.set || call {
             (key, Vec::new(), ChangeKind::Set(value(vbits, true, 0)))
         } else if kind < m.set + m.field {
             (key, field, ChangeKind::Set(value(vbits, false, 0)))
@@ -885,11 +889,13 @@ impl ServerSession {
 
     /// Server code's burst, when one is due: 1 to `server_burst_max` asks
     /// by the mix, and in some bursts two calls to one partition as well.
+    /// Writes-only turns server code off: its draws are made, its asks
+    /// are not.
     pub fn code(&mut self, now: u32, cfg: &Config, making: bool) {
         if cfg.server_code_every > 0 && now.is_multiple_of(cfg.server_code_every) {
             let n = 1 + self.maker.rng.below(cfg.server_burst_max);
             let pair = self.maker.rng.chance(cfg.server_pair_per_1000);
-            if making {
+            if making && !cfg.writes_only {
                 for _ in 0..n {
                     self.maker.make(&mut self.session, cfg, now);
                 }
@@ -1138,6 +1144,51 @@ mod tests {
         let out = s.due(2);
         assert_eq!(out.iter().map(|(_, a)| (a.number, a.before)).collect::<Vec<_>>(), [(3, 0)]);
         assert!(!s.is_hole(0, 1), "the number skipped is no hole");
+    }
+
+    /// Writes-only: each call drawn becomes a whole-row set on the key the
+    /// call was aimed at; every other ask, and every draw, is the same.
+    #[test]
+    fn writes_only_makes_each_drawn_call_a_whole_row_set_and_draws_the_same() {
+        let wo = Config { writes_only: true, ..Config::CALLS };
+        let (mut a, mut b) = (Maker::new(0, 7), Maker::new(0, 7));
+        let (mut sa, mut sb) = (Session::new(9, 4, &Config::CALLS, 1), Session::new(9, 4, &wo, 1));
+        for t in 0..400 {
+            a.make(&mut sa, &Config::CALLS, t);
+            b.make(&mut sb, &wo, t);
+        }
+        assert_eq!(a.rng.next_u64(), b.rng.next_u64(), "the same draws");
+        assert_eq!(sa.asks.len(), sb.asks.len());
+        let mut calls = 0;
+        for (x, y) in sa.asks.iter().zip(&sb.asks) {
+            match (&x.body, &y.body) {
+                (AskBody::Call(c), AskBody::Write(w)) => {
+                    calls += 1;
+                    assert_eq!(Some(&w.key), c.path.as_ref().or(c.other.as_ref()));
+                    assert!(w.path.is_empty() && matches!(w.kind, ChangeKind::Set(_)), "{w:?}");
+                }
+                (p, q) => assert_eq!(p, q),
+            }
+        }
+        assert!(calls > 50, "only {calls} calls drawn");
+        assert_eq!((sa.made.calls, sb.made.calls), (calls, 0));
+    }
+
+    /// Writes-only turns server code off: no ask, and the draws it makes
+    /// when it makes nothing, as in the heal.
+    #[test]
+    fn writes_only_turns_server_code_off_and_keeps_its_draws() {
+        let wo = Config { writes_only: true, ..Config::CALLS };
+        let new = |c: &Config| ServerSession::new(1, Session::new(5, 1, c, 1), 3);
+        let (mut on, mut off, mut idle) = (new(&Config::CALLS), new(&wo), new(&Config::CALLS));
+        for t in 0..200 {
+            on.code(t, &Config::CALLS, true);
+            off.code(t, &wo, true);
+            idle.code(t, &Config::CALLS, false);
+        }
+        assert!(!on.session.asks.is_empty());
+        assert!(off.session.asks.is_empty() && idle.session.asks.is_empty());
+        assert_eq!(off.maker.rng.next_u64(), idle.maker.rng.next_u64());
     }
 
     #[test]

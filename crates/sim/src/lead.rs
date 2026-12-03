@@ -891,6 +891,39 @@ impl Plant {
         Plant::S19,
     ];
 
+    /// The stage-B plants of the writes-only reading (models/leader-path,
+    /// "Stage B: writes-only"): 21 of the page's, on 17 ledger ids, each
+    /// run by its row on this page, writes-only.
+    pub const STAGE_B: [Plant; 21] = [
+        Plant::M1,
+        Plant::G1,
+        Plant::M1p,
+        Plant::G2,
+        Plant::M1o,
+        Plant::M1s,
+        Plant::M1m,
+        Plant::S10,
+        Plant::G3,
+        Plant::X5,
+        Plant::X6,
+        Plant::M2,
+        Plant::M2r,
+        Plant::X3,
+        Plant::D1,
+        Plant::X1,
+        Plant::X2,
+        Plant::M3,
+        Plant::X7,
+        Plant::M6,
+        Plant::M7,
+    ];
+
+    /// Of the stage-B plants, those counted only if a seed reaches and
+    /// catches them: s10, whose own script makes calls, runs on `tail`'s
+    /// writes-only seeds, where writes are sent again and answered as
+    /// repeats too.
+    pub const IF_REACHED: [Plant; 1] = [Plant::S10];
+
     /// Whether the plant applies to a stream option (the page's "Applies
     /// to" column; every plant on the path applies to every option).
     /// s11 applies "only if models/call-stream shows cancel needed", and it
@@ -1049,6 +1082,12 @@ pub struct Config {
     /// Of server code's bursts, those that also make two calls to one
     /// partition.
     pub server_pair_per_1000: u32,
+    /// Writes-only (models/leader-path, "Stage B: writes-only"): each call
+    /// a client draws is made a whole-row set on the key it was aimed at,
+    /// and server code makes no asks. Every draw is still made, so a seed
+    /// changes only where it drew a call, and in `calls` where server code
+    /// ran. The trace does not hold it.
+    pub writes_only: bool,
 }
 
 impl Config {
@@ -1095,6 +1134,7 @@ impl Config {
         call_timeout_min: 60,
         call_timeout_span: 21,
         server_pair_per_1000: 0,
+        writes_only: false,
     };
 
     /// `lag`: `base`, with 1 to 6 ticks of delay and each copy holding
@@ -1589,6 +1629,32 @@ pub const MINIMA: [Minimum; 33] = [
     min_row("notices-listened", "listen", 10_000, false, "notices taken with a listener"),
     min_row("windows-two", "listen", 100, false, "windows with two records on one row"),
     min_row("proposals-dropped", "transfer-drop", 1, false, "proposals Raft dropped"),
+];
+
+/// The minima the writes-only reading reads (models/leader-path, "Stage B:
+/// writes-only"), fixed before its run: the 19 of `MINIMA` whose counters
+/// rise with no call in the world. The 14 left out count calls or what a
+/// handler did, the free list, or what only a call drives in `links`.
+pub const MINIMA_WRITES_ONLY: [&str; 19] = [
+    "gains-folded",
+    "earlier-from-bytes",
+    "tails-cut",
+    "regains",
+    "end-differs",
+    "overlay-only",
+    "removes-of-nothing",
+    "absent-row",
+    "never-written",
+    "stale-conflicts",
+    "from-parts",
+    "repeats-tail",
+    "gaps",
+    "late-repeats",
+    "relay-unknown",
+    "reads-between",
+    "notices-listened",
+    "windows-two",
+    "proposals-dropped",
 ];
 
 /// The value of each minimum's counter in a run's counts and tally, by the
@@ -4395,6 +4461,103 @@ mod tests {
         assert!(StreamOption::parse("kbh-c1").is_some());
         assert!(StreamOption::parse("kag-c1").is_none(), "not a candidate");
         assert!(StreamOption::parse("ka").is_none());
+    }
+
+    fn pick() -> StreamOption {
+        StreamOption::parse("kag-c0").expect("the pick")
+    }
+
+    /// Writes-only (models/leader-path, "Stage B: writes-only"): a seed
+    /// that draws no call runs the same with the flag, trace hash and all;
+    /// a seed that draws one makes a whole-row set on the call's key in
+    /// its place.
+    #[test]
+    fn writes_only_changes_a_seed_only_where_it_drew_a_call() {
+        let short = Config { chaos: Chaos { ticks: 2, ..Config::BASE.chaos }, ..Config::BASE };
+        let wo = Config { writes_only: true, ..short };
+        let mut a = Exec::new(LeadWorld::<ModelPath>::new(short, pick()));
+        let mut b = Exec::new(LeadWorld::<ModelPath>::new(wo, pick()));
+        let (mut quiet, mut drew) = (0, 0);
+        for seed in 1..=40 {
+            let (x, y) = (run_lead_seed(&mut a, seed), run_lead_seed(&mut b, seed));
+            assert_eq!(b.world().counters.made.calls, 0, "seed {seed}");
+            if a.world().counters.made.calls == 0 {
+                quiet += 1;
+                assert_eq!(x, y, "seed {seed} drew no call");
+                continue;
+            }
+            drew += 1;
+            assert_ne!(x.hash, y.hash, "seed {seed}");
+            for (ca, cb) in a.world().clients().iter().zip(b.world().clients()) {
+                let (pa, pb) = (&ca.session.asks, &cb.session.asks);
+                assert_eq!(pa.len(), pb.len(), "seed {seed}: one ask for each drawn");
+                // Up to a client's first call its asks are the same; its
+                // first call is a whole-row set on the key it was aimed at.
+                // (Later guards read answers, which the call changed.)
+                for (qa, qb) in pa.iter().zip(pb) {
+                    let AskBody::Call(c) = &qa.body else {
+                        assert_eq!(qa.body, qb.body, "seed {seed}");
+                        continue;
+                    };
+                    let AskBody::Write(w) = &qb.body else { panic!("seed {seed}: {:?}", qb.body) };
+                    assert_eq!(Some(&w.key), c.path.as_ref().or(c.other.as_ref()), "seed {seed}");
+                    assert!(w.path.is_empty() && matches!(w.kind, ChangeKind::Set(_)), "seed {seed}: {w:?}");
+                    break;
+                }
+            }
+        }
+        assert!(quiet >= 3 && drew >= 3, "seeds with no call {quiet}, with one {drew}");
+    }
+
+    /// Writes-only makes no call, run or hand-in in any configuration: the
+    /// counters the writes-only reading leaves out stay 0, but the free
+    /// list's, which do not count calls.
+    #[test]
+    fn writes_only_makes_no_call_run_or_hand_in() {
+        for name in Config::ALL {
+            let cfg = Config { writes_only: true, ..Config::named(name).expect("a configuration") };
+            let mut e = Exec::new(LeadWorld::<ModelPath>::new(cfg, pick()));
+            for seed in 1..=2 {
+                let _ = run_lead_seed(&mut e, seed);
+                let (c, t) = (e.world().counters, e.world().tally());
+                let none = [c.runs, c.root_runs, c.hands, c.direct, c.calls_ended, t.calls_taken, t.hands_dropped];
+                assert_eq!(none, [0; 7], "{name} seed {seed}");
+                for m in MINIMA.iter().filter(|m| !MINIMA_WRITES_ONLY.contains(&m.id) && m.config != "free") {
+                    assert_eq!(cover_value(m.id, &c, &t), Some(0), "{name} seed {seed}: {}", m.id);
+                }
+                assert!(c.judged > 0, "{name} seed {seed}");
+            }
+        }
+    }
+
+    /// The writes-only reading's lists are of the page's: 19 distinct
+    /// minima, 21 built plants on rows whose configurations and scripts
+    /// the reading runs, and 10 scenarios.
+    #[test]
+    fn the_writes_only_lists_are_the_pages() {
+        use crate::lead_script::{SCENARIOS, SCRIPTS_WRITES_ONLY};
+        let mut ids: Vec<&str> = MINIMA_WRITES_ONLY.to_vec();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), 19);
+        assert!(ids.iter().all(|i| MINIMA.iter().any(|m| m.id == *i && m.config != "calls" && m.config != "free")));
+        assert!(SCRIPTS_WRITES_ONLY.iter().all(|s| SCENARIOS.contains(s)));
+        let mut ps: Vec<&str> = Plant::STAGE_B.iter().map(|p| p.id()).collect();
+        ps.sort_unstable();
+        ps.dedup();
+        assert_eq!(ps.len(), 21);
+        for p in Plant::STAGE_B {
+            let r = p.row().expect("a row on the page");
+            assert!(Plant::BUILT.contains(&p) && p.applies(pick()), "{}", r.id);
+            assert!(
+                r.config.is_empty() || (Config::ALL.contains(&r.config) && r.config != "calls" && r.config != "free")
+            );
+            let runs = r.scenarios.iter().filter(|s| SCRIPTS_WRITES_ONLY.contains(s)).count();
+            // Each runs somewhere: on its configuration, or in a script.
+            assert!(!r.config.is_empty() || runs > 0, "{}", r.id);
+            assert!(Plant::IF_REACHED.contains(&p) || runs == r.scenarios.len(), "{}", r.id);
+        }
+        assert!(Plant::IF_REACHED.iter().all(|p| Plant::STAGE_B.contains(p)));
     }
 
     #[test]

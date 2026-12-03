@@ -238,6 +238,23 @@ pub const SCENARIOS: [&str; 21] = [
     "leader-stream",
 ];
 
+/// The scenarios the writes-only reading runs (models/leader-path, "Stage
+/// B: writes-only"): the 10 with no call and no free list, in the page's
+/// order. Each makes its own asks with no draws, so writes-only changes
+/// none of them.
+pub const SCRIPTS_WRITES_ONLY: [&str; 10] = [
+    "lag-two-writes",
+    "new-key-tail",
+    "remove-tail",
+    "gain-fold",
+    "cut-and-replace",
+    "read-between",
+    "listen-window",
+    "answer-timing",
+    "field-97",
+    "transfer-drop",
+];
+
 /// What a scenario showed, when it passed.
 #[derive(Clone, Debug)]
 pub struct ScenarioReport {
