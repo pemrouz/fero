@@ -918,11 +918,25 @@ impl Plant {
         Plant::M7,
     ];
 
-    /// Of the stage-B plants, those counted only if a seed reaches and
-    /// catches them: s10, whose own script makes calls, runs on `tail`'s
-    /// writes-only seeds, where writes are sent again and answered as
-    /// repeats too.
+    /// Of the stage-B plants, those counted only if a seed reaches them
+    /// (the kernel's design, 4.1): s10, whose own script makes calls, runs
+    /// on `tail`'s writes-only seeds, where writes are sent again and
+    /// answered as repeats too. Reached and not caught is a miss; reached
+    /// on no seed, it counts neither way. Each has a `reached` counter.
     pub const IF_REACHED: [Plant; 1] = [Plant::S10];
+
+    /// For a plant counted only if reached, how often a seed reached it on
+    /// the model's path, from that seed's tally: the places where its
+    /// planted form acts otherwise than the clean one. s10: repeats whose
+    /// kept answer waits on an entry not yet committed (a kept answer whose
+    /// entry has committed goes at once either way). None for the rest.
+    #[must_use]
+    pub fn reached(self, t: &PathTally) -> Option<u64> {
+        match self {
+            Plant::S10 => Some(t.repeats_tail),
+            _ => None,
+        }
+    }
 
     /// Whether the plant applies to a stream option (the page's "Applies
     /// to" column; every plant on the path applies to every option).
@@ -4507,6 +4521,31 @@ mod tests {
             }
         }
         assert!(quiet >= 3 && drew >= 3, "seeds with no call {quiet}, with one {drew}");
+    }
+
+    /// s10, counted only if reached in the writes-only reading, is reached
+    /// on `tail`'s writes-only seeds on the model's path: its counter
+    /// rises with no plant on, and with the plant on the seed is caught by
+    /// `answers`, a monitor of its row. No other plant has a counter.
+    #[test]
+    fn s10_is_reached_on_tail_writes_only_seeds() {
+        for p in Plant::BUILT {
+            let has = p.reached(&PathTally { repeats_tail: 1, ..PathTally::default() }).is_some();
+            assert_eq!(has, Plant::IF_REACHED.contains(&p), "{}", p.id());
+        }
+        let cfg = Config { writes_only: true, ..Config::TAIL };
+        let mut e = Exec::new(LeadWorld::<ModelPath>::new(cfg, pick()));
+        let _ = run_lead_seed(&mut e, 1);
+        assert!(Plant::S10.reached(&e.world().tally()).is_some_and(|n| n > 0), "{:?}", e.world().tally());
+    }
+
+    #[test]
+    #[should_panic(expected = "monitor: answers")]
+    fn s10_reached_on_tail_writes_only_is_caught_by_answers() {
+        let cfg = Config { writes_only: true, ..Config::TAIL };
+        let mut w = LeadWorld::<ModelPath>::new(cfg, pick());
+        w.set_plant(Plant::S10);
+        let _ = run_lead_seed(&mut Exec::new(w), 1);
     }
 
     /// Writes-only makes no call, run or hand-in in any configuration: the

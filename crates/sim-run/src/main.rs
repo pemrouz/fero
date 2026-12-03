@@ -790,6 +790,33 @@ struct Catch {
     skipped: Vec<u64>,
     /// Seeds run with the plant, less those skipped.
     tried: u64,
+    /// For a plant counted only if reached: the seeds tried, green with
+    /// the plant, that reached it (`Plant::reached`).
+    reached: u64,
+}
+
+/// What a plant's run on its configuration showed.
+#[derive(Debug, PartialEq, Eq)]
+enum Shown {
+    /// Caught at this seed, by this panic.
+    Caught(u64, String),
+    /// Not caught in the seeds tried; reached in this many of them, for a
+    /// plant counted only if reached.
+    Missed(u64),
+    /// Counted only if reached, and no seed tried reached it: it counts
+    /// neither way.
+    NotReached,
+}
+
+/// How a plant's catch reads. A plant counted only if reached (the
+/// kernel's design, 4.1; the writes-only reading's s10) that a seed
+/// reached and no seed caught is missed, like any other.
+fn shown(c: Catch, if_reached: bool) -> Shown {
+    match c.first {
+        Some((seed, msg)) => Shown::Caught(seed, msg),
+        None if if_reached && c.reached == 0 => Shown::NotReached,
+        None => Shown::Missed(c.reached),
+    }
 }
 
 /// Runs seeds 1, 2, ... until one is red with the plant and green without
@@ -826,16 +853,24 @@ fn plant_catch(cfg: Config, opt: StreamOption, plant: Plant, max: u64) -> Catch 
     };
     // A red seed leaves its world broken: the next seed starts a new one.
     let (mut planted, mut clean) = (world(plant), world(Plant::None));
-    first_catch(max, |seed, with| {
+    let mut reached = 0;
+    let mut c = first_catch(max, |seed, with| {
         let e = if with { &mut planted } else { &mut clean };
         match catch_unwind(AssertUnwindSafe(|| run_lead_seed(e, seed))) {
-            Ok(_) => Ok(()),
+            Ok(_) => {
+                if with && plant.reached(&e.world().tally()).is_some_and(|n| n > 0) {
+                    reached += 1;
+                }
+                Ok(())
+            }
             Err(p) => {
                 *e = world(if with { plant } else { Plant::None });
                 Err(panic_text(p.as_ref()))
             }
         }
-    })
+    });
+    c.reached = reached;
+    c
 }
 
 /// `lead-plants --option O [--max N] [--only id,...] [--heal N]
@@ -843,8 +878,9 @@ fn plant_catch(cfg: Config, opt: StreamOption, plant: Plant, max: u64) -> Catch 
 /// until a seed is red with it and green without it, at most `max` seeds;
 /// then its scripted scenarios. With `--writes-only`: the stage-B plants,
 /// on their configurations writes-only, then their scenarios of that
-/// reading; a plant counted only if reached (s10) that no seed catches is
-/// `unproven`, and counts neither way.
+/// reading; a plant counted only if reached (s10) that no seed tried
+/// reached is `unproven`, and counts neither way, and one that a seed
+/// reached and no seed caught fails.
 fn lead_plants(args: &[String]) -> ExitCode {
     let Some((oname, opt)) = option(args, "lead-plants") else { return ExitCode::from(2) };
     let max: u64 = flag(args, "--max").and_then(|m| m.parse().ok()).unwrap_or(200);
@@ -868,23 +904,32 @@ fn lead_plants(args: &[String]) -> ExitCode {
                 continue;
             };
             let c = plant_catch(cfg, opt, row.plant, max);
-            match c.first {
-                None if wo && Plant::IF_REACHED.contains(&row.plant) => {
-                    // Counted only if reached: no seed caught it, so it
-                    // counts neither way.
+            let skipped = c.skipped.clone();
+            let tried = c.tried;
+            match shown(c, wo && Plant::IF_REACHED.contains(&row.plant)) {
+                Shown::NotReached => {
+                    // Counted only if reached, and no seed tried reached
+                    // it: it counts neither way.
                     all -= 1;
                     unproven += 1;
                     println!(
-                        "unproven {line}: not reached: not caught in {max} seeds of {}, writes-only; counted only if reached",
+                        "unproven {line}: not reached in {tried} seeds of {}, writes-only; counted only if reached",
                         row.config
                     );
                     continue;
                 }
-                None => {
+                Shown::Missed(0) => {
                     good = false;
                     line.push_str(&format!(": NOT caught in {max} seeds of {}", row.config));
                 }
-                Some((seed, msg)) => {
+                Shown::Missed(n) => {
+                    good = false;
+                    line.push_str(&format!(
+                        ": NOT caught in {max} seeds of {}, though {n} of them reached it",
+                        row.config
+                    ));
+                }
+                Shown::Caught(seed, msg) => {
                     let m = monitor_of(&msg);
                     let inside = row.monitors.contains(&m.as_str());
                     good &= inside;
@@ -894,8 +939,8 @@ fn lead_plants(args: &[String]) -> ExitCode {
                     }
                 }
             }
-            if !c.skipped.is_empty() {
-                let s: Vec<String> = c.skipped.iter().map(u64::to_string).collect();
+            if !skipped.is_empty() {
+                let s: Vec<String> = skipped.iter().map(u64::to_string).collect();
                 line.push_str(&format!(" (skipped, red without the plant: seed {})", s.join(", ")));
             }
         }
@@ -1142,6 +1187,29 @@ mod tests {
         for s in &c.skipped {
             assert!(!green(cfg, opt, *s), "a skipped seed {s} is red with no plant");
         }
+    }
+
+    #[test]
+    fn a_plant_counted_only_if_reached_fails_when_reached_and_not_caught() {
+        // s10 in the writes-only reading counts only if reached (the
+        // kernel's design, 4.1). The runner once called every s10 that no
+        // seed caught "unproven: not reached", reached or not, so in that
+        // reading s10 could never fail.
+        let missed = |reached: u64| Catch { tried: 200, reached, ..Catch::default() };
+        assert_eq!(shown(missed(3), true), Shown::Missed(3), "reached and not caught is a miss");
+        assert_eq!(shown(missed(0), true), Shown::NotReached, "reached on no seed tried counts neither way");
+        assert_eq!(shown(missed(0), false), Shown::Missed(0), "any other plant not caught is a miss");
+        let caught = Catch { first: Some((4, "monitor: answers: x".into())), tried: 4, reached: 1, ..Catch::default() };
+        assert_eq!(shown(caught, true), Shown::Caught(4, "monitor: answers: x".into()));
+        // On the model's world: s10 on `tail`'s writes-only seeds is
+        // reached, and caught at the first seed tried.
+        let opt = StreamOption::parse("kag-c0").expect("an option");
+        let tail = Config { writes_only: true, ..Config::TAIL };
+        let c = plant_catch(tail, opt, Plant::S10, 3);
+        assert!(matches!(shown(c, true), Shown::Caught(1, ref m) if monitor_of(m) == "answers"));
+        // A plant with no reach counter counts no reach.
+        let c = plant_catch(tail, opt, Plant::M2, 1);
+        assert_eq!((c.first.map(|f| f.0), c.reached), (Some(1), 0));
     }
 
     #[test]

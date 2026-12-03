@@ -96,8 +96,12 @@ minima, and asks every monitor to compare something but `calls`, `reads` and `mi
 configuration, and `reads` and `mirror` in `listen`. `lead-scripts` runs the 10 scenarios with no
 call and no free list, each with the stage-B plants that name it. `lead-plants` runs the 21
 stage-B plants on their configurations, writes-only, then their scenarios of that reading. s10 is
-counted only if reached: if no seed catches it, its line is `unproven s10 ...: not reached` and it
-counts neither way, and the last line says `, 1 unproven: not reached`. The control `ka-c0` is
+counted only if reached (the kernel's design, 4.1). On the model's path a seed reaches it when,
+with the plant on, a repeat's kept answer waits on an entry not yet committed (`Plant::reached`).
+Caught, it counts. Reached on a seed tried and never caught, it fails (`NOT caught in 200 seeds of
+tail, though N of them reached it`). Reached on no seed tried, its line is `unproven s10 ...: not
+reached in N seeds of tail` and it counts neither way, and the last line says `, 1 unproven: not
+reached`. The control `ka-c0` is
 read only with calls, so the flag refuses it. Without the flag nothing changes.
 
 [models/leader-path/run.sh](../../models/leader-path/run.sh) runs all of it and ends `ok leader-path`.
@@ -113,4 +117,5 @@ It is a crate of its own so that the `sim` library stays free of `std`.
 
 `cargo test --release -p sim-run` runs its own tests: how `lead-cover` reads a shard file and
 checks that its seeds add up and that its shards ran one reading, the monitors the writes-only
-reading asks for, and decision E13's rule for a plant's catch.
+reading asks for, decision E13's rule for a plant's catch, and that a plant counted only if
+reached fails when a seed reached it and none caught it.
