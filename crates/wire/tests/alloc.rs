@@ -9,10 +9,13 @@
 //! - in every file the writers and the reads run through, a `Vec` is named
 //!   only as the buffer a caller gives, `&mut Vec<u8>`, or in the one `use`
 //!   line, and no other word that makes a heap block appears. So no code
-//!   there can allocate but by growing that buffer. In `value.rs` a few
-//!   items are left out, each named in [`LEFT_OUT`] with its reason: the
-//!   room for keys, whose block is the caller's as the buffer is, and what
-//!   no writer and no read here runs;
+//!   there can allocate but by growing that buffer. A few items are left
+//!   out, each named in [`LEFT_OUT`] with its reason: the room for keys'
+//!   type and its maker, whose block is the caller's as the buffer is, and
+//!   what no writer and no read here runs. An item is left out from the
+//!   line that starts it to the bracket that closes it, at any depth, so
+//!   leaving out one method leaves the rest of its `impl` scanned: the
+//!   room's push and its sort included;
 //! - given a buffer with room, the writers keep its block: its place in
 //!   memory and its capacity stay the same. Given a warm room, the reads
 //!   keep its capacity; the room never gives its block back, so a heap call
@@ -45,15 +48,15 @@ const FILES: &[&str] = &[
     "ask.rs",
 ];
 
-/// The items of a file the scan leaves out, by the line that starts each,
-/// and why.
+/// The items of a file the scan leaves out, by the line that starts each
+/// (its indent aside), and why.
 const LEFT_OUT: &[(&str, &str, &str)] = &[
     ("edit.rs", "const INHERITED: [&[u8]; 12] = [", "names as bytes: `toString` is a name here, not a type"),
     ("value.rs", "use alloc::string::String;", "the tree's text, below"),
     ("value.rs", "pub enum Value {", "a value as a tree, which no strict read makes; `value_tree` makes one"),
     ("value.rs", "fn tree(r: &mut Reader<'_>) -> Result<Value, Refused> {", "makes the tree"),
     ("value.rs", "pub struct Keys {", "the room for keys: the caller's, as the buffer is"),
-    ("value.rs", "impl Keys {", "the room's own pushes, which grow only the room"),
+    ("value.rs", "pub const fn new() -> Self {", "an empty room: `Vec::new` takes no block"),
     (
         "value.rs",
         "fn same_object(a: &mut Reader<'_>, b: &mut Reader<'_>, around: u32) -> bool {",
@@ -80,17 +83,37 @@ const MAKES: &[&str] = &[
     "Rc",
     "Arc",
     "clone",
+    "concat",
+    "join",
+    "repeat",
+    "to_lowercase",
+    "to_uppercase",
+    "into_boxed_slice",
     ".sort(",
     "sort_by(",
     "sort_by_key(",
     "sort_by_cached_key(",
 ];
 
-/// Whether `line` starts an item of a file: at the line's start, an item's
-/// keyword, or the end of one.
-fn starts_item(line: &str) -> bool {
-    let heads = ["pub ", "pub(crate) ", "fn ", "struct ", "enum ", "impl", "const ", "use ", "}"];
-    heads.iter().any(|h| line.starts_with(h))
+/// How much deeper in brackets the code of a line leaves the file: each
+/// `{`, `[` or `(` opens one and each `}`, `]` or `)` closes one.
+fn depth_change(code: &str) -> i64 {
+    code.chars()
+        .map(|c| match c {
+            '{' | '[' | '(' => 1,
+            '}' | ']' | ')' => -1,
+            _ => 0,
+        })
+        .sum()
+}
+
+/// Whether the code of a line holds a bracket inside a string or a
+/// character, which would throw the count of depth off.
+fn bracket_quoted(code: &str) -> bool {
+    let brackets = |t: &str| t.contains(['{', '}', '[', ']', '(', ')']);
+    let in_string = code.split('"').skip(1).step_by(2).any(brackets);
+    let in_char = ["'{'", "'}'", "'['", "']'", "'('", "')'"].iter().any(|c| code.contains(c));
+    in_string || in_char
 }
 
 #[test]
@@ -99,19 +122,28 @@ fn a_vec_is_named_only_as_the_buffer_a_caller_gives() {
     let mut left_out = 0;
     for file in FILES {
         let text = fs::read_to_string(src.join(file)).unwrap();
-        let mut skip = false;
+        // The depth in brackets before each line, and while an item is
+        // left out, the depth it started at.
+        let mut depth = 0i64;
+        let mut skip: Option<i64> = None;
         for (n, line) in text.lines().enumerate() {
-            if starts_item(line) {
-                skip = LEFT_OUT.iter().any(|&(f, head, _)| f == *file && line == head);
-                left_out += usize::from(skip);
-            }
-            if skip {
-                continue;
-            }
             // The code before a comment; these files hold no `//` in a
             // string.
             let code = line.split("//").next().unwrap();
             let at = format!("{file}:{}", n + 1);
+            assert!(!bracket_quoted(code), "{at}: a bracket in a string or a character: {line}");
+            if skip.is_none() && LEFT_OUT.iter().any(|&(f, head, _)| f == *file && line.trim() == head) {
+                skip = Some(depth);
+                left_out += 1;
+            }
+            depth += depth_change(code);
+            if let Some(start) = skip {
+                // The item ends on the line that brings the depth back.
+                if depth <= start {
+                    skip = None;
+                }
+                continue;
+            }
             for word in MAKES {
                 assert!(!code.contains(word), "{at}: `{word}` may allocate: {line}");
             }
@@ -122,6 +154,8 @@ fn a_vec_is_named_only_as_the_buffer_a_caller_gives() {
             let given = code.matches("&mut Vec<u8>").count();
             assert_eq!(named, given, "{at}: a `Vec` that is not the buffer a caller gives: {line}");
         }
+        // The brackets balance, so no item left out ran past its end.
+        assert_eq!((depth, skip), (0, None), "{file}: the brackets do not balance");
     }
     // Every item left out is there to be left out, so a renamed one is
     // scanned, not passed over.

@@ -57,10 +57,13 @@ checks all of this. The crate
 forbids `unsafe`, in its tests too, so no counting allocator can watch
 for a heap call. In its place the test scans the files these writers
 and readers run through, `value.rs` among them, for any word that makes
-a heap block. It leaves out by name the few items that make one on
-purpose: the owned `Value` tree and its reader, the room, and the deep
-compare (`equals`, an `Equals` guard's), which keeps a list of one
-object's keys past 16.
+a heap block, the stable sorts and `concat` among them. It leaves out by
+name the few items that make one on purpose: the owned `Value` tree and
+its reader, the room's type and its maker, and the deep compare
+(`equals`, an `Equals` guard's), which keeps a list of one object's keys
+past 16. An item is left out from its first line to the bracket that
+closes it, so the room's other methods, its push and its sort, are
+scanned.
 It checks that a writer given a buffer with room keeps the buffer's
 block and capacity, and that a warm room keeps its block across reads
 of objects 17, 40 and 300 keys wide and of objects within objects.
