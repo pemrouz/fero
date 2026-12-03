@@ -14,6 +14,12 @@
 #            many calm ticks. Default the page's 200. Any other value is a
 #            recorded dial, written to results/heal-<HEAL>/, never results/.
 #            The scripted scenarios and the call-behind path keep their own.
+#   WRITES_ONLY  1 runs the writes-only reading of README.md ("The kernel's
+#            readings", Stage B) on the model's path: for each option the 10
+#            scripts with no call, the sweep, the cover and the stage-B
+#            plants, all with --writes-only; no call-behind path, no deep
+#            sweep, no control. Written to results/writes-only-model/, never
+#            results/. Default 0.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
@@ -22,17 +28,31 @@ PATHS=${PATHS:-}
 DEEP=${DEEP:-1}
 JOBS=${JOBS:-4}
 HEAL=${HEAL:-200}
+WRITES_ONLY=${WRITES_ONLY:-0}
 case "$HEAL" in ''|*[!0-9]*|0) echo "FAILED leader-path: HEAL is a number of calm ticks above 0"; exit 1 ;; esac
+case "$WRITES_ONLY" in 0|1) ;; *) echo "FAILED leader-path: WRITES_ONLY is 0 or 1"; exit 1 ;; esac
+WO=""
+if [ "$WRITES_ONLY" = 1 ]; then
+  WO="--writes-only"
+  DEEP=0
+  PATHS=""
+  case " $OPTIONS " in *" ka-c0 "*) echo "FAILED leader-path: WRITES_ONLY runs no control: ka-c0 is read only with calls"; exit 1 ;; esac
+fi
 cargo build -q --release -p sim-run --manifest-path "$ROOT/Cargo.toml" || exit 1
 BIN="${CARGO_TARGET_DIR:-$ROOT/target}/release/sim-run"
 R="$HERE/results"
-[ "$HEAL" = 200 ] || R="$HERE/results/heal-$HEAL"
+[ "$WRITES_ONLY" = 1 ] && R="$R/writes-only-model"
+[ "$HEAL" = 200 ] || R="$R/heal-$HEAL"
 W=$(mktemp -d)
 mkdir -p "$R"
 : > "$R/runs.txt"
 : > "$R/plants.txt"
 : > "$R/cover.txt"
-: > "$R/path.txt"
+OUT="$R/runs.txt $R/plants.txt $R/cover.txt"
+if [ "$WRITES_ONLY" = 0 ]; then
+  : > "$R/path.txt"
+  OUT="$OUT $R/path.txt"
+fi
 bad=0
 
 # sweep <option> <label> <args...>: JOBS shards at once, into $W/<label>-<i>.txt.
@@ -42,7 +62,7 @@ sweep() {
   shift 2
   i=0
   while [ "$i" -lt "$JOBS" ]; do
-    "$BIN" lead-sweep --option "$o" --shard "$i/$JOBS" --heal "$HEAL" "$@" > "$W/$label-$i.txt" &
+    "$BIN" lead-sweep --option "$o" --shard "$i/$JOBS" --heal "$HEAL" $WO "$@" > "$W/$label-$i.txt" &
     i=$((i + 1))
   done
   wait
@@ -51,16 +71,16 @@ sweep() {
 for o in $OPTIONS; do
   ctl=""
   [ "$o" = ka-c0 ] && ctl="--control"
-  "$BIN" lead-scripts --option "$o" > "$W/scripts-$o.txt" || bad=1
+  "$BIN" lead-scripts --option "$o" $WO > "$W/scripts-$o.txt" || bad=1
   grep -h '^FAIL' "$W/scripts-$o.txt" >> "$R/runs.txt"
   tail -n 1 "$W/scripts-$o.txt" >> "$R/runs.txt"
   sweep "$o" "sweep-$o" $ctl
   grep -h '^FAIL lead sweep .* seed ' "$W"/sweep-"$o"-*.txt >> "$R/runs.txt"
-  "$BIN" lead-cover --option "$o" $ctl "$W"/sweep-"$o"-*.txt > "$W/cover-$o.txt" || bad=1
+  "$BIN" lead-cover --option "$o" $ctl $WO "$W"/sweep-"$o"-*.txt > "$W/cover-$o.txt" || bad=1
   grep -h '^sweep \|^order \|^ok lead sweep\|^FAIL lead sweep' "$W/cover-$o.txt" >> "$R/runs.txt"
   grep -hv '^sweep \|^order \|^ok lead sweep\|^FAIL lead sweep' "$W/cover-$o.txt" >> "$R/cover.txt"
-  "$BIN" lead-plants --option "$o" --heal "$HEAL" >> "$R/plants.txt" || bad=1
-  "$BIN" lead-path --option "$o" >> "$R/path.txt" || bad=1
+  "$BIN" lead-plants --option "$o" --heal "$HEAL" $WO >> "$R/plants.txt" || bad=1
+  [ "$WRITES_ONLY" = 1 ] || "$BIN" lead-path --option "$o" >> "$R/path.txt" || bad=1
 done
 for o in $PATHS; do
   "$BIN" lead-path --option "$o" >> "$R/path.txt" || bad=1
@@ -75,6 +95,6 @@ if [ "$DEEP" = 1 ]; then
   sed 's/^/deep: /' "$W/deep.txt" >> "$R/runs.txt"
 fi
 rm -rf "$W"
-grep -h '^ok lead\|^FAIL\|^FAILED\|^deep: ok\|^deep: FAIL' "$R/runs.txt" "$R/plants.txt" "$R/cover.txt" "$R/path.txt"
+grep -h '^ok lead\|^FAIL\|^FAILED\|^deep: ok\|^deep: FAIL' $OUT
 [ "$bad" = 0 ] || { echo "FAILED leader-path"; exit 1; }
 echo "ok leader-path"

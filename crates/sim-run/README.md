@@ -6,12 +6,12 @@ kernel rules.
     cargo run -q --release -p sim-run -- seeds <start> <count>          # one line per seed: seed, events, trace hash
     cargo run -q --release -p sim-run -- fresh <start> <count>          # the same for the fresh-world scenario
     cargo run -q --release -p sim-run -- time  <start> <count> <reps>   # times the seeds, one line per repeat
-    cargo run -q --release -p sim-run -- lead <config> <start> <count> --option <O> [--plant <P>] [--heal N]
-    cargo run -q --release -p sim-run -- lead-plants --option <O> [--max N] [--only id,...] [--heal N]
-    cargo run -q --release -p sim-run -- lead-scripts --option <O>
+    cargo run -q --release -p sim-run -- lead <config> <start> <count> --option <O> [--plant <P>] [--heal N] [--writes-only]
+    cargo run -q --release -p sim-run -- lead-plants --option <O> [--max N] [--only id,...] [--heal N] [--writes-only]
+    cargo run -q --release -p sim-run -- lead-scripts --option <O> [--writes-only]
     cargo run -q --release -p sim-run -- lead-path --option <O>
-    cargo run -q --release -p sim-run -- lead-sweep --option <O> [--shard i/n] [--from S] [--count N] [--configs a,b] [--control] [--heal N]
-    cargo run -q --release -p sim-run -- lead-cover --option <O> [--control] [--sweep-only] [--configs a,b] [--count N] <files...>
+    cargo run -q --release -p sim-run -- lead-sweep --option <O> [--shard i/n] [--from S] [--count N] [--configs a,b] [--control] [--heal N] [--writes-only]
+    cargo run -q --release -p sim-run -- lead-cover --option <O> [--control] [--sweep-only] [--configs a,b] [--count N] [--writes-only] <files...>
 
 `lead` runs the leader-path model ([models/leader-path](../../models/leader-path/README.md)): one
 line per seed (seed, events, trace hash), then `ok lead <config> <O>: <count> seeds`. A seed whose
@@ -83,9 +83,28 @@ count asks made, not copies sent. The minimum on `transfer-drop` runs that scena
 page's eight configurations in their place, so no `FAIL` line, such as a shard's last line `FAIL
 lead sweep <O>: <seeds> seeds, <red> red`, is ever read as a configuration.
 
+`--writes-only` runs the page's writes-only reading (models/leader-path, "The kernel's readings",
+Stage B) in `lead`, `lead-sweep`, `lead-cover`, `lead-scripts` and `lead-plants`. Each call a
+configuration draws is made a whole-row set on the key the call was aimed at, with a guard drawn as
+for any write, and server code makes no asks. Every draw is still made, so a seed changes only where
+it drew a call (and in `calls` where server code ran): a seed that draws no call gives the same
+trace hash with and without the flag. The last lines end `, writes-only`. `lead-sweep` also prints
+`world <config> writes-only` after each configuration, and `lead-cover` fails a sweep whose shards
+were run the other way (`FAIL lead sweep <O>: tail has 1 of its 4 shards run with calls`), so the
+two readings' files are never summed as one. With the flag `lead-cover` reads the reading's 19
+minima, and asks every monitor to compare something but `calls`, `reads` and `mirror` in every
+configuration, and `reads` and `mirror` in `listen`. `lead-scripts` runs the 10 scenarios with no
+call and no free list, each with the stage-B plants that name it. `lead-plants` runs the 21
+stage-B plants on their configurations, writes-only, then their scenarios of that reading. s10 is
+counted only if reached: if no seed catches it, its line is `unproven s10 ...: not reached` and it
+counts neither way, and the last line says `, 1 unproven: not reached`. The control `ka-c0` is
+read only with calls, so the flag refuses it. Without the flag nothing changes.
+
 [models/leader-path/run.sh](../../models/leader-path/run.sh) runs all of it and ends `ok leader-path`.
 `HEAL=N` runs its sweeps and plants at that heal and writes the run to `results/heal-N/`, never to
-`results/`.
+`results/`. `WRITES_ONLY=1` runs the writes-only reading instead: the scripts, the sweep, the cover
+and the plants with `--writes-only`, no `call-behind` path and no deep sweep, into
+`results/writes-only-model/`, never `results/`.
 
 The lines of `seeds` are what probe P2's byte check compares with the WASM
 build's: [probes/p2](../../probes/p2/README.md).
@@ -93,4 +112,5 @@ build's: [probes/p2](../../probes/p2/README.md).
 It is a crate of its own so that the `sim` library stays free of `std`.
 
 `cargo test --release -p sim-run` runs its own tests: how `lead-cover` reads a shard file and
-checks that its seeds add up, and decision E13's rule for a plant's catch.
+checks that its seeds add up and that its shards ran one reading, the monitors the writes-only
+reading asks for, and decision E13's rule for a plant's catch.

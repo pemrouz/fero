@@ -4,19 +4,20 @@
 //! sim-run seeds <start> <count>          one line per seed: seed, events, trace hash
 //! sim-run fresh <start> <count>          the same for the fresh-world scenario
 //! sim-run time  <start> <count> <reps>   runs the seeds <reps> times; one line per repeat
-//! sim-run lead <config> <start> <count> --option <O> [--plant <P>] [--heal N]
+//! sim-run lead <config> <start> <count> --option <O> [--plant <P>] [--heal N] [--writes-only]
 //!                                        the leader-path model: one line per seed,
 //!                                        then `ok lead ...` or `FAIL lead ...`
-//! sim-run lead-plants --option <O> [--max N] [--only id,...] [--heal N]
+//! sim-run lead-plants --option <O> [--max N] [--only id,...] [--heal N] [--writes-only]
 //!                                        each built planted mistake on its
 //!                                        configuration, then its scenarios
-//! sim-run lead-scripts --option <O>      each scripted scenario, clean and with
+//! sim-run lead-scripts --option <O> [--writes-only]
+//!                                        each scripted scenario, clean and with
 //!                                        each plant that names it
 //! sim-run lead-path --option <O>         the `call-behind` path's counts
-//! sim-run lead-sweep --option <O> [--shard i/n] [--from S] [--count N] [--configs a,b] [--control] [--heal N]
+//! sim-run lead-sweep --option <O> [--shard i/n] [--from S] [--count N] [--configs a,b] [--control] [--heal N] [--writes-only]
 //!                                        every configuration's seeds (one shard of
 //!                                        them), then per configuration its counts
-//! sim-run lead-cover --option <O> [--control] [--sweep-only] [--configs a,b] [--count N] <files...>
+//! sim-run lead-cover --option <O> [--control] [--sweep-only] [--configs a,b] [--count N] [--writes-only] <files...>
 //!                                        sums lead-sweep's shard files, checks
 //!                                        that each configuration has all its N
 //!                                        seeds, and reads each of the page's
@@ -33,14 +34,24 @@
 //! `--heal N` is the end-of-seed heal: at most N calm ticks until every ask
 //! has its last answer. Its default is the page's 200. It is a dial for a
 //! recorded run, never a new default.
+//!
+//! `--writes-only` runs the page's writes-only reading (models/leader-path,
+//! "Stage B: writes-only"): each call a configuration draws is made a
+//! whole-row set, and server code is off. Every draw is still made, so a
+//! seed changes only where it drew a call. `lead-cover` then reads the 19
+//! minima and the monitors of that reading, `lead-scripts` the 10 scripts
+//! with no call and no free list, and `lead-scripts` and `lead-plants` the
+//! 21 stage-B plants. The control `ka-c0` is read only with calls, so it
+//! is refused here. Without the flag nothing changes.
 
 use sim::exec::{Chaos, Exec, Outcome};
 use sim::lead::{
-    cover_value, run_lead_seed, Config, Counters, LeadWorld, PathTally, Plant, StreamOption, MINIMA, PLANTS,
+    cover_value, run_lead_seed, Config, Counters, LeadWorld, PathTally, Plant, StreamOption, MINIMA,
+    MINIMA_WRITES_ONLY, PLANTS,
 };
 use sim::lead_monitor::Seen;
 use sim::lead_path::ModelPath;
-use sim::lead_script::{call_behind, scenario, SCENARIOS};
+use sim::lead_script::{call_behind, scenario, SCENARIOS, SCRIPTS_WRITES_ONLY};
 use sim::p2::{fresh, NoSink, P2World};
 use sim::rng::mix;
 use std::collections::BTreeMap;
@@ -86,9 +97,30 @@ fn heal_dial(args: &[String], mode: &str) -> Option<u32> {
     }
 }
 
-/// A configuration by its name on the page, with the heal dial.
-fn config_healed(name: &str, heal: u32) -> Option<Config> {
-    Config::named(name).map(|c| Config { heal_ticks: heal, ..c })
+/// A configuration by its name on the page, with the heal dial and the
+/// writes-only reading's switch.
+fn config_healed(name: &str, heal: u32, writes_only: bool) -> Option<Config> {
+    Config::named(name).map(|c| Config { heal_ticks: heal, writes_only, ..c })
+}
+
+/// The writes-only switch: `--writes-only`. None, after a word on stderr,
+/// with the control option, which is read only with calls.
+fn writes_only_dial(args: &[String], mode: &str, opt: StreamOption) -> Option<bool> {
+    let on = args.iter().any(|a| a == "--writes-only");
+    if on && opt == StreamOption::CONTROL {
+        eprintln!("sim-run {mode}: --writes-only runs no control: ka-c0 is read only with calls");
+        return None;
+    }
+    Some(on)
+}
+
+/// The end of a mode's last line: `, writes-only` for that reading.
+fn reading(writes_only: bool) -> &'static str {
+    if writes_only {
+        ", writes-only"
+    } else {
+        ""
+    }
 }
 
 /// `lead <config> <start> <count> --option <O>`: runs the seeds; a red seed
@@ -105,7 +137,8 @@ fn lead(args: &[String]) -> ExitCode {
         return ExitCode::from(2);
     };
     let Some(heal) = heal_dial(args, "lead") else { return ExitCode::from(2) };
-    let Some(cfg) = config_healed(name, heal) else {
+    let Some(wo) = writes_only_dial(args, "lead", opt) else { return ExitCode::from(2) };
+    let Some(cfg) = config_healed(name, heal, wo) else {
         eprintln!("sim-run lead: no configuration {name} is built");
         return ExitCode::from(2);
     };
@@ -174,10 +207,11 @@ fn lead(args: &[String]) -> ExitCode {
         per_mille(sum.client_calls_unknown, sum.client_calls_ended),
         sum.relayed_calls_ok
     );
+    let wo = reading(wo);
     if heal == Config::BASE.heal_ticks {
-        println!("ok lead {name} {oname}: {count} seeds");
+        println!("ok lead {name} {oname}: {count} seeds{wo}");
     } else {
-        println!("ok lead {name} {oname}: {count} seeds, heal {heal}");
+        println!("ok lead {name} {oname}: {count} seeds, heal {heal}{wo}");
     }
     ExitCode::SUCCESS
 }
@@ -221,10 +255,12 @@ fn seen_rows(s: &Seen) -> [(&'static str, u64); 15] {
 }
 
 /// `lead-sweep --option O [--shard i/n] [--from S] [--count N] [--configs
-/// a,b] [--control]`: each configuration's seeds of this shard (those whose
-/// distance from `from` is `i` modulo `n`). A red seed stops its
-/// configuration; the others still run. After each configuration: its
-/// counts, as lines `lead-cover` sums.
+/// a,b] [--control] [--writes-only]`: each configuration's seeds of this
+/// shard (those whose distance from `from` is `i` modulo `n`). A red seed
+/// stops its configuration; the others still run. After each
+/// configuration: its counts, as lines `lead-cover` sums, and with
+/// `--writes-only` a `world <config> writes-only` line, so the two
+/// readings' files are never summed as one.
 fn lead_sweep(args: &[String]) -> ExitCode {
     let Some((oname, opt)) = option(args, "lead-sweep") else { return ExitCode::from(2) };
     let control = args.iter().any(|a| a == "--control");
@@ -246,10 +282,11 @@ fn lead_sweep(args: &[String]) -> ExitCode {
     };
     let names: Vec<&str> = flag(args, "--configs").map_or_else(|| Config::ALL.to_vec(), |c| c.split(',').collect());
     let Some(heal) = heal_dial(args, "lead-sweep") else { return ExitCode::from(2) };
+    let Some(wo) = writes_only_dial(args, "lead-sweep", opt) else { return ExitCode::from(2) };
     std::panic::set_hook(Box::new(|_| {}));
     let (mut total, mut red) = (0u64, 0u64);
     for name in names {
-        let Some(cfg) = config_healed(name, heal) else {
+        let Some(cfg) = config_healed(name, heal, wo) else {
             eprintln!("sim-run lead-sweep: no configuration {name} is built");
             return ExitCode::from(2);
         };
@@ -310,17 +347,20 @@ fn lead_sweep(args: &[String]) -> ExitCode {
             sum.calls_ended, sum.calls_unknown, sum.client_calls_ended, sum.client_calls_unknown, sum.relayed_calls_ok
         );
         println!("digest {name} {ran} {digest:016x}");
+        if wo {
+            println!("world {name} writes-only");
+        }
         if stopped {
-            println!("FAIL lead {name} {oname}: stopped by a red seed after {ran} seeds");
+            println!("FAIL lead {name} {oname}: stopped by a red seed after {ran} seeds{}", reading(wo));
         } else {
-            println!("ok lead {name} {oname}: {ran} seeds");
+            println!("ok lead {name} {oname}: {ran} seeds{}", reading(wo));
         }
     }
     if red == 0 {
-        println!("ok lead sweep {oname}: {total} seeds, 0 red");
+        println!("ok lead sweep {oname}: {total} seeds, 0 red{}", reading(wo));
         ExitCode::SUCCESS
     } else {
-        println!("FAIL lead sweep {oname}: {total} seeds, {red} red");
+        println!("FAIL lead sweep {oname}: {total} seeds, {red} red{}", reading(wo));
         ExitCode::from(1)
     }
 }
@@ -342,6 +382,10 @@ struct Swept {
     dials: std::collections::BTreeSet<u64>,
     over: u64,
     digest: u64,
+    /// The shards that ran the configuration (its `digest` lines), and of
+    /// them those that ran it writes-only (its `world` lines).
+    shards: u64,
+    writes_only: u64,
 }
 
 /// Reads one shard file of `lead-sweep` into the sums by configuration.
@@ -392,7 +436,14 @@ fn read_shard(text: &str, by: &mut BTreeMap<String, Swept>) {
                 if let Some(c) = config(1) {
                     let s = by.entry(c.into()).or_default();
                     s.seeds += num(2);
+                    s.shards += 1;
                     s.digest = s.digest.wrapping_add(u64::from_str_radix(w[3], 16).unwrap_or(0));
+                }
+            }
+            // `world <config> writes-only`: the shard ran it writes-only.
+            Some("world") if w.len() == 3 && at(2, "writes-only") => {
+                if let Some(c) = config(1) {
+                    by.entry(c.into()).or_default().writes_only += 1;
                 }
             }
             // A red seed: `FAIL lead sweep <O> <config> seed <s>: ...`.
@@ -422,7 +473,8 @@ fn read_at(w: &str) -> Option<(u32, u64)> {
 }
 
 /// The monitors whose rows say they compare in every configuration (the
-/// `mirror` monitor only where a listener is: `listen`).
+/// `mirror` monitor only where a listener is: `listen`). In the writes-only
+/// reading `calls` compares nothing, and `reads` only in `listen`.
 const EVERYWHERE: [&str; 14] = [
     "judge",
     "append",
@@ -439,6 +491,38 @@ const EVERYWHERE: [&str; 14] = [
     "order",
     "calls",
 ];
+
+/// The monitors that must compare something in a configuration: those of
+/// `EVERYWHERE`, and `mirror` in `listen`. The writes-only reading
+/// (models/leader-path, "Stage B: writes-only") has no calls, so it asks
+/// nothing of `calls`, and of `reads` only in `listen`, where the stand-in
+/// reads: elsewhere only handlers read.
+fn monitors_wanted(config: &str, writes_only: bool) -> Vec<&'static str> {
+    let listen = config == "listen";
+    EVERYWHERE
+        .iter()
+        .copied()
+        .filter(|m| !writes_only || (*m != "calls" && (*m != "reads" || listen)))
+        .chain(listen.then_some("mirror"))
+        .collect()
+}
+
+/// What is wrong with the world the shards ran, one phrase each: with the
+/// writes-only reading, a configuration with a shard run with calls;
+/// without it, one with a shard run writes-only. So the two readings'
+/// files are never summed as one.
+fn world_gaps(by: &BTreeMap<String, Swept>, writes_only: bool) -> Vec<String> {
+    by.iter()
+        .filter_map(|(n, s)| {
+            let (other, how) = if writes_only {
+                (s.shards.saturating_sub(s.writes_only), "with calls")
+            } else {
+                (s.writes_only, "writes-only")
+            };
+            (other > 0).then(|| format!("{n} has {other} of its {} shards run {how}", s.shards))
+        })
+        .collect()
+}
 
 /// What is wrong with the seeds the shards hold, one phrase each: a
 /// configuration asked for (`names`) that is missing, or that has fewer or
@@ -463,12 +547,13 @@ fn seed_gaps(by: &BTreeMap<String, Swept>, names: &[&str], count: u64) -> Vec<St
 }
 
 /// `lead-cover --option O [--control] [--sweep-only] [--configs a,b]
-/// [--count N] files...`: sums the shards, checks that each configuration
-/// asked for (by default the page's eight) has all its `N` seeds (by
-/// default 1,000), reads each minimum of the page in its configuration,
-/// checks that every monitor compared something where its row says it
-/// should, and, for the control, that its `order` count after a definite
-/// answer in `calls` is above 0.
+/// [--count N] [--writes-only] files...`: sums the shards, checks that each
+/// configuration asked for (by default the page's eight) has all its `N`
+/// seeds (by default 1,000), reads each minimum of the page in its
+/// configuration, checks that every monitor compared something where its
+/// row says it should, and, for the control, that its `order` count after a
+/// definite answer in `calls` is above 0. With `--writes-only`: every
+/// shard ran writes-only, and the minima and monitors are that reading's.
 fn lead_cover(args: &[String]) -> ExitCode {
     let Some((oname, opt)) = option(args, "lead-cover") else { return ExitCode::from(2) };
     let control = args.iter().any(|a| a == "--control");
@@ -476,6 +561,7 @@ fn lead_cover(args: &[String]) -> ExitCode {
         eprintln!("sim-run lead-cover: --control goes with the control option ka-c0, and only with it");
         return ExitCode::from(2);
     }
+    let Some(wo) = writes_only_dial(args, "lead-cover", opt) else { return ExitCode::from(2) };
     let sweep_only = args.iter().any(|a| a == "--sweep-only");
     let names: Vec<&str> = flag(args, "--configs").map_or_else(|| Config::ALL.to_vec(), |c| c.split(',').collect());
     let Some(count) = flag(args, "--count").map_or(Some(1000), |v| v.parse::<u64>().ok()) else {
@@ -501,7 +587,8 @@ fn lead_cover(args: &[String]) -> ExitCode {
         };
         read_shard(&text, &mut by);
     }
-    let gaps = seed_gaps(&by, &names, count);
+    let mut gaps = seed_gaps(&by, &names, count);
+    gaps.extend(world_gaps(&by, wo));
     let (mut seeds, mut red) = (0, 0);
     for (name, s) in &by {
         seeds += s.seeds;
@@ -539,16 +626,16 @@ fn lead_cover(args: &[String]) -> ExitCode {
     }
     let whole = red == 0 && gaps.is_empty();
     if whole {
-        println!("ok lead sweep {oname}: {seeds} seeds, 0 red{dial}");
+        println!("ok lead sweep {oname}: {seeds} seeds, 0 red{dial}{}", reading(wo));
     } else {
-        println!("FAIL lead sweep {oname}: {seeds} seeds, {red} red{dial}");
+        println!("FAIL lead sweep {oname}: {seeds} seeds, {red} red{dial}{}", reading(wo));
     }
     if sweep_only {
         return if whole { ExitCode::SUCCESS } else { ExitCode::from(1) };
     }
     // The coverage minima.
     let (mut met, mut all) = (0, 0);
-    for m in MINIMA.iter().filter(|m| !(control && m.under_test)) {
+    for m in MINIMA.iter().filter(|m| !(control && m.under_test) && (!wo || MINIMA_WRITES_ONLY.contains(&m.id))) {
         all += 1;
         let (value, note) = if m.config == "transfer-drop" {
             match catch_unwind(AssertUnwindSafe(|| sim::lead_script::scenario("transfer-drop", Plant::None, opt))) {
@@ -589,23 +676,25 @@ fn lead_cover(args: &[String]) -> ExitCode {
     // A monitor that compared nothing where its row says it should.
     let mut idle = Vec::new();
     for (name, s) in &by {
-        let want: Vec<&str> = EVERYWHERE.iter().copied().chain((name == "listen").then_some("mirror")).collect();
-        for m in want {
+        for m in monitors_wanted(name, wo) {
             if s.seen.get(m).copied().unwrap_or(0) == 0 {
                 idle.push(format!("{m} in {name}"));
             }
         }
     }
     if idle.is_empty() {
-        println!("ok lead monitors {oname}: every monitor compared in every configuration its row names");
+        println!(
+            "ok lead monitors {oname}: every monitor compared in every configuration its row names{}",
+            reading(wo)
+        );
     } else {
         println!("FAIL lead monitors {oname}: compared nothing: {}", idle.join(", "));
     }
     if met == all && idle.is_empty() && whole {
-        println!("ok lead cover {oname}: {met} of {all} minima met");
+        println!("ok lead cover {oname}: {met} of {all} minima met{}", reading(wo));
         ExitCode::SUCCESS
     } else {
-        println!("FAILED lead cover {oname}: {met} of {all} minima met");
+        println!("FAILED lead cover {oname}: {met} of {all} minima met{}", reading(wo));
         ExitCode::from(1)
     }
 }
@@ -642,13 +731,16 @@ fn run_scenario(name: &str, plant: Plant, opt: StreamOption) -> Result<Result<St
     }
 }
 
-/// `lead-scripts --option O`: every scenario with no plant, then with each
-/// built plant that names it.
+/// `lead-scripts --option O [--writes-only]`: every scenario with no plant,
+/// then with each built plant that names it. With `--writes-only`: the 10
+/// scenarios with no call and no free list, and the stage-B plants.
 fn lead_scripts(args: &[String]) -> ExitCode {
     let Some((oname, opt)) = option(args, "lead-scripts") else { return ExitCode::from(2) };
+    let Some(wo) = writes_only_dial(args, "lead-scripts", opt) else { return ExitCode::from(2) };
     std::panic::set_hook(Box::new(|_| {}));
     let (mut good, mut all) = (0, 0);
-    for name in SCENARIOS {
+    let names: &[&str] = if wo { &SCRIPTS_WRITES_ONLY } else { &SCENARIOS };
+    for &name in names {
         all += 1;
         match run_scenario(name, Plant::None, opt) {
             Ok(Ok(what)) => {
@@ -658,10 +750,12 @@ fn lead_scripts(args: &[String]) -> ExitCode {
             Ok(Err(why)) => println!("FAIL scenario {name}: {why}"),
             Err(msg) => println!("FAIL scenario {name}: {msg}"),
         }
-        for row in PLANTS
-            .iter()
-            .filter(|r| Plant::BUILT.contains(&r.plant) && r.plant.applies(opt) && r.scenarios.contains(&name))
-        {
+        for row in PLANTS.iter().filter(|r| {
+            Plant::BUILT.contains(&r.plant)
+                && r.plant.applies(opt)
+                && r.scenarios.contains(&name)
+                && (!wo || Plant::STAGE_B.contains(&r.plant))
+        }) {
             all += 1;
             match run_scenario(name, row.plant, opt) {
                 Err(msg) => {
@@ -678,10 +772,10 @@ fn lead_scripts(args: &[String]) -> ExitCode {
         }
     }
     if good == all {
-        println!("ok lead scripts {oname}: {good} of {all}");
+        println!("ok lead scripts {oname}: {good} of {all}{}", reading(wo));
         ExitCode::SUCCESS
     } else {
-        println!("FAILED lead scripts {oname}: {good} of {all}");
+        println!("FAILED lead scripts {oname}: {good} of {all}{}", reading(wo));
         ExitCode::from(1)
     }
 }
@@ -744,17 +838,24 @@ fn plant_catch(cfg: Config, opt: StreamOption, plant: Plant, max: u64) -> Catch 
     })
 }
 
-/// `lead-plants --option O [--max N] [--only id,...] [--heal N]`: each
-/// built plant on its configuration from seed 1 until a seed is red with it
-/// and green without it, at most `max` seeds; then its scripted scenarios.
+/// `lead-plants --option O [--max N] [--only id,...] [--heal N]
+/// [--writes-only]`: each built plant on its configuration from seed 1
+/// until a seed is red with it and green without it, at most `max` seeds;
+/// then its scripted scenarios. With `--writes-only`: the stage-B plants,
+/// on their configurations writes-only, then their scenarios of that
+/// reading; a plant counted only if reached (s10) that no seed catches is
+/// `unproven`, and counts neither way.
 fn lead_plants(args: &[String]) -> ExitCode {
     let Some((oname, opt)) = option(args, "lead-plants") else { return ExitCode::from(2) };
     let max: u64 = flag(args, "--max").and_then(|m| m.parse().ok()).unwrap_or(200);
     let only: Vec<&str> = flag(args, "--only").map(|o| o.split(',').collect()).unwrap_or_default();
     let Some(heal) = heal_dial(args, "lead-plants") else { return ExitCode::from(2) };
+    let Some(wo) = writes_only_dial(args, "lead-plants", opt) else { return ExitCode::from(2) };
     std::panic::set_hook(Box::new(|_| {}));
-    let (mut seen, mut all) = (0, 0);
-    for row in PLANTS.iter().filter(|r| Plant::BUILT.contains(&r.plant) && r.plant.applies(opt)) {
+    let (mut seen, mut all, mut unproven) = (0, 0, 0);
+    for row in PLANTS.iter().filter(|r| {
+        Plant::BUILT.contains(&r.plant) && r.plant.applies(opt) && (!wo || Plant::STAGE_B.contains(&r.plant))
+    }) {
         if !only.is_empty() && !only.contains(&row.id) {
             continue;
         }
@@ -762,12 +863,23 @@ fn lead_plants(args: &[String]) -> ExitCode {
         let mut line = format!("{} {}", row.id, row.breaks);
         let mut good = true;
         if !row.config.is_empty() {
-            let Some(cfg) = config_healed(row.config, heal) else {
+            let Some(cfg) = config_healed(row.config, heal, wo) else {
                 println!("FAIL plant {}: its configuration {} is not built", row.id, row.config);
                 continue;
             };
             let c = plant_catch(cfg, opt, row.plant, max);
             match c.first {
+                None if wo && Plant::IF_REACHED.contains(&row.plant) => {
+                    // Counted only if reached: no seed caught it, so it
+                    // counts neither way.
+                    all -= 1;
+                    unproven += 1;
+                    println!(
+                        "unproven {line}: not reached: not caught in {max} seeds of {}, writes-only; counted only if reached",
+                        row.config
+                    );
+                    continue;
+                }
                 None => {
                     good = false;
                     line.push_str(&format!(": NOT caught in {max} seeds of {}", row.config));
@@ -787,7 +899,7 @@ fn lead_plants(args: &[String]) -> ExitCode {
                 line.push_str(&format!(" (skipped, red without the plant: seed {})", s.join(", ")));
             }
         }
-        for name in row.scenarios.iter().filter(|n| SCENARIOS.contains(n)) {
+        for name in row.scenarios.iter().filter(|n| SCENARIOS.contains(n) && (!wo || SCRIPTS_WRITES_ONLY.contains(n))) {
             match run_scenario(name, row.plant, opt) {
                 Err(msg) => {
                     let m = monitor_of(&msg);
@@ -811,7 +923,11 @@ fn lead_plants(args: &[String]) -> ExitCode {
             println!("FAIL plant {line}");
         }
     }
-    let dial = if heal == Config::BASE.heal_ticks { String::new() } else { format!(", heal {heal}") };
+    let mut dial = if heal == Config::BASE.heal_ticks { String::new() } else { format!(", heal {heal}") };
+    if unproven > 0 {
+        dial.push_str(&format!(", {unproven} unproven: not reached"));
+    }
+    dial.push_str(reading(wo));
     if seen == all {
         println!("ok lead plants {oname}: {seen} of {all} planted mistakes seen{dial}");
         ExitCode::SUCCESS
@@ -969,6 +1085,39 @@ mod tests {
             read_shard(text, &mut by);
         }
         assert_eq!(seed_gaps(&by, &["calls", "listen"], 1000), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_two_readings_files_are_never_summed_as_one() {
+        // Two shards of `base` ran writes-only, one of `tail` with calls.
+        let mut by = BTreeMap::new();
+        read_shard("digest base 500 1\nworld base writes-only\nok lead base kag-c0: 500 seeds, writes-only\n", &mut by);
+        read_shard(
+            "digest base 500 2\nworld base writes-only\ndigest tail 500 3\nok lead tail kag-c0: 500 seeds\n",
+            &mut by,
+        );
+        assert_eq!((by["base"].shards, by["base"].writes_only), (2, 2));
+        assert_eq!(world_gaps(&by, true), ["tail has 1 of its 1 shards run with calls"]);
+        assert_eq!(world_gaps(&by, false), ["base has 2 of its 2 shards run writes-only"]);
+        by.remove("tail");
+        assert_eq!(world_gaps(&by, true), Vec::<String>::new());
+        // A world line with any other last word, or naming no configuration
+        // of the page's, is not read.
+        read_shard("world base calls\nworld 3502 writes-only\n", &mut by);
+        assert_eq!(by.keys().collect::<Vec<_>>(), ["base"]);
+        assert_eq!(by["base"].writes_only, 2);
+    }
+
+    #[test]
+    fn the_writes_only_reading_asks_no_monitor_of_calls_and_reads_only_in_listen() {
+        assert_eq!(monitors_wanted("base", false).len(), 14);
+        assert_eq!(monitors_wanted("listen", false).len(), 15);
+        let base = monitors_wanted("base", true);
+        assert_eq!(base.len(), 12);
+        assert!(!base.contains(&"calls") && !base.contains(&"reads") && !base.contains(&"mirror"));
+        let listen = monitors_wanted("listen", true);
+        assert_eq!(listen.len(), 14);
+        assert!(!listen.contains(&"calls") && listen.contains(&"reads") && listen.contains(&"mirror"));
     }
 
     /// Whether a seed of `cfg` under `opt` is green with no plant.
