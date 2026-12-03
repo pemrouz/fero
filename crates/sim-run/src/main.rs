@@ -847,6 +847,19 @@ fn first_catch(max: u64, mut run: impl FnMut(u64, bool) -> Result<(), String>) -
 
 /// `first_catch` on the model's world: `cfg`'s seeds under `opt`.
 fn plant_catch(cfg: Config, opt: StreamOption, plant: Plant, max: u64) -> Catch {
+    plant_catch_by(cfg, opt, plant, max, |t| plant.reached(t))
+}
+
+/// `plant_catch`, with `reach` telling from a seed's tally how often the
+/// seed reached the plant (`Plant::reached` in a run), so a test can count
+/// the reach of a plant that is never caught.
+fn plant_catch_by(
+    cfg: Config,
+    opt: StreamOption,
+    plant: Plant,
+    max: u64,
+    reach: impl Fn(&PathTally) -> Option<u64>,
+) -> Catch {
     let world = |p: Plant| {
         let mut w = LeadWorld::<ModelPath>::new(cfg, opt);
         w.set_plant(p);
@@ -859,7 +872,7 @@ fn plant_catch(cfg: Config, opt: StreamOption, plant: Plant, max: u64) -> Catch 
         let e = if with { &mut planted } else { &mut clean };
         match catch_unwind(AssertUnwindSafe(|| run_lead_seed(e, seed))) {
             Ok(_) => {
-                if with && plant.reached(&e.world().tally()).is_some_and(|n| n > 0) {
+                if with && reach(&e.world().tally()).is_some_and(|n| n > 0) {
                     reached += 1;
                 }
                 Ok(())
@@ -1230,6 +1243,13 @@ mod tests {
         // A plant with no reach counter counts no reach.
         let c = plant_catch(tail, opt, Plant::M2, 1);
         assert_eq!((c.first.map(|f| f.0), c.reached), (Some(1), 0));
+        // The count of seeds that reached a plant, on the model's world:
+        // no plant, which no seed catches, read by s10's counter, which
+        // rises on `tail`'s writes-only seeds with or without s10. Each
+        // seed tried that reached it counts, and the run reads as a miss.
+        let c = plant_catch_by(tail, opt, Plant::None, 3, |t| Plant::S10.reached(t));
+        assert_eq!((c.first.as_ref(), c.tried), (None, 3), "no plant is caught");
+        assert!(matches!(shown(c, true), Shown::Missed(n) if n > 0), "reached, not caught: a miss");
     }
 
     fn args(words: &[&str]) -> Vec<String> {
