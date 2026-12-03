@@ -100,7 +100,7 @@ Edges: `sim → kernel → wire`, `kernel → rule`, `sim → raft`. The kernel 
 | Test | Checks |
 |---|---|
 | `crates/wire/tests/rules.rs` | no `std`, no hashed std containers, no floats, no `unsafe`, no `usize`/`isize` outside `src/num.rs`, no dependency |
-| `crates/kernel/tests/rules.rs` | the same; deps exactly `wire` and `rule`; no file names `sim`, `raft`, a clock or a random source (holds `fold-all.3` and part of `writer-judging.4`) |
+| `crates/kernel/tests/rules.rs` | the same; deps exactly `wire` and `rule`; no file names `sim`, `raft`, a clock or a random source (holds `fold-all.3` and part of `writer-judging.4`); no `static`, atomic, lock or address (CP7, since B1's review) |
 | `crates/sim/tests/rules.rs` | deps `raft`, `kernel`, `wire`, `rule`; `lead_plain.rs` and `lead_plain_shapes.rs` name none of `kernel`, `wire`, `lead_path`, `lead_kernel`; `lead_path.rs` and `lead_kernel.rs` name neither `lead_plain` nor `lead_plain_shapes`; no other file but `lead_kernel.rs` and `kernel_events.rs` names `kernel` or `wire`; `lead.rs` and `num.rs` make no `use` public and name no module of the path side. Today it keeps the plain model and the path apart *(checked: sim's rules.rs `shared_code`, `bridges` and `broken_in`)* |
 
 The kernel's and wire's walls hold more than this table: build-time settings, included files, `#[path]`, a crate root outside `src/lib.rs`, typed and float literals, and any `cfg` that reads more than a feature or `test` *(checked: each crate's `tests/rules.rs`; STATUS's walls line)*.

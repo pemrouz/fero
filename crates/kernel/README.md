@@ -54,6 +54,13 @@ to 65,536, and a new group shows nothing.
   `include_bytes!`, `include_str!`). A clock reading comes in as a
   number. This holds `fold-all.3` and the structural part of
   `writer-judging.4`.
+- No state outside the group, no lock and no address (CP7 of DESIGN 5.5):
+  no `static` (a `'static` lifetime is fine), nothing from `core::sync`, no
+  atomic or its orderings, no lock or once-cell type, and no way to a
+  pointer's address (`ptr`, `addr`, a raw pointer, `as_ptr`, `into_raw`,
+  `{:p}`). A static keeps state from seed to seed in one process, and an
+  address differs from run to run and between the two builds. A scan of
+  words cannot see an address taken by casting a function to a number.
 - No `#[path = ...]` on a module: like `include!`, it brings in a file the
   check never reads.
 - No code picked by the target or the build: a `cfg` reads only a feature

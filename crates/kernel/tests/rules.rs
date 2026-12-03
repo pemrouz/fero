@@ -23,6 +23,16 @@
 //!   fold never reads the local clock, randomness or local settings) and the
 //!   part of `writer-judging.4` that is structure: the kernel cannot reach a
 //!   source that would make a replay differ.
+//! - no state outside the group, no lock and no address (CP7: the kernel
+//!   takes no lock). No `static` (a `'static` lifetime is fine), nothing
+//!   from `core::sync` (no atomic, no `Arc`), no lock or once-cell type, and
+//!   no address read: no `ptr`, `addr`, raw pointer (`*const`, `*mut`,
+//!   `&raw`), `as_ptr`, `into_raw`, `NonNull` or `{:p}` in a format. A
+//!   static keeps state from step to step and from seed to seed in one
+//!   process; an atomic is half a lock; an address differs from run to run
+//!   and between the native and the WASM build, so a replay could differ.
+//!   A scan of words cannot see an address taken by casting a function to a
+//!   number, which needs a reader of types;
 //! - no `#[path = ...]`, alone or in a `cfg_attr`: it takes a module's file
 //!   from any place, as `include!` does, so the scan would never read it;
 //! - no code picked by the target or the build: a `cfg` reads only a
@@ -319,6 +329,114 @@ const OUTSIDE: [&str; 20] = [
     "include_str",
 ];
 
+/// What would keep state outside the group, take a lock, or read an
+/// address (CP7): a static, `core::sync` and its atomics, their methods and
+/// orderings, a lock or a once-cell, and the ways to a pointer's address. Any name that starts
+/// with `Atomic` is banned too, and a raw pointer type, and `{:p}`.
+const SHARED: [&str; 34] = [
+    "static",
+    "sync",
+    "atomic",
+    "compare_exchange",
+    "compare_exchange_weak",
+    "fetch_update",
+    "Relaxed",
+    "Acquire",
+    "Release",
+    "AcqRel",
+    "SeqCst",
+    "Arc",
+    "Mutex",
+    "RwLock",
+    "Once",
+    "OnceCell",
+    "OnceLock",
+    "LazyCell",
+    "LazyLock",
+    "spin_loop",
+    "ptr",
+    "addr",
+    "addr_of",
+    "addr_of_mut",
+    "as_ptr",
+    "as_mut_ptr",
+    "as_ptr_range",
+    "as_mut_ptr_range",
+    "into_raw",
+    "from_raw",
+    "expose_provenance",
+    "with_exposed_provenance",
+    "NonNull",
+    "Pointer",
+];
+
+/// The name in `code` that starts with `prefix`, if one does: `Atomic`
+/// finds `AtomicU64` and `AtomicBool`.
+fn prefixed<'a>(code: &'a str, prefix: &str) -> Option<&'a str> {
+    let mut from = 0;
+    while let Some(i) = code[from..].find(prefix) {
+        let start = from + i;
+        if !code[..start].chars().next_back().is_some_and(is_ident) {
+            let len = code[start..].find(|c: char| !is_ident(c)).unwrap_or(code.len() - start);
+            return Some(&code[start..start + len]);
+        }
+        from = start + prefix.len();
+    }
+    None
+}
+
+/// A raw pointer in bare code: `*const`, `*mut`, `&raw const` or `&raw
+/// mut`, whatever the space between the two.
+fn raw_pointer(bare: &str) -> Option<&'static str> {
+    for (lead, name) in [("*", "*const or *mut"), ("raw", "&raw")] {
+        let mut from = 0;
+        while let Some(i) = bare[from..].find(lead) {
+            let end = from + i + lead.len();
+            let word_start = lead != "raw" || !bare[..from + i].chars().next_back().is_some_and(is_ident);
+            let rest = bare[end..].trim_start();
+            let next = rest.find(|c: char| !is_ident(c)).map_or(rest, |k| &rest[..k]);
+            let ends = lead != "raw" || !bare[end..].starts_with(is_ident);
+            if word_start && ends && (next == "const" || next == "mut") {
+                return Some(name);
+            }
+            from = end;
+        }
+    }
+    None
+}
+
+/// Whether a format in a string of the line prints an address: a `{...}`
+/// whose spec after its last `:` is `p`, with only a fill and an align, a
+/// sign, `#`, `0` and a width before it. `code` and `bare` are the line's
+/// two forms: what is in `code` and blank in `bare` sits in a string.
+fn pointer_format(code: &str, bare: &str) -> bool {
+    let strings: String = code.chars().zip(bare.chars()).map(|(c, b)| if b == ' ' { c } else { ' ' }).collect();
+    let mut from = 0;
+    while let Some(i) = strings[from..].find('{') {
+        let open = from + i + 1;
+        let Some(len) = strings[open..].find(['{', '}']) else { break };
+        let inner = &strings[open..open + len];
+        if strings[open + len..].starts_with('}') {
+            if let Some((_, spec)) = inner.rsplit_once(':') {
+                let mut spec = spec;
+                let mut cs = spec.chars();
+                let (first, second) = (cs.next(), cs.next());
+                if second.is_some_and(|c| matches!(c, '<' | '^' | '>')) {
+                    spec = &spec[first.map_or(0, char::len_utf8) + 1..];
+                } else if first.is_some_and(|c| matches!(c, '<' | '^' | '>')) {
+                    spec = &spec[1..];
+                }
+                let spec = spec.trim_start_matches(['+', '-']).trim_start_matches('#');
+                if spec.trim_start_matches(|c: char| c.is_ascii_digit()) == "p" {
+                    return true;
+                }
+            }
+        }
+        from = open + len;
+    }
+    false
+}
+
 /// Settings of the target a `cfg` can read. The native build is 64-bit and
 /// the WASM build 32-bit; code chosen by one of these could make the two
 /// builds give different bytes, and P2's byte check does not run this crate
@@ -533,6 +651,21 @@ fn broken_in(name: &str, text: &str) -> Vec<String> {
             }
         }
         broken.extend(literals(bare).into_iter().map(|literal| (n, literal)));
+        let unlifetimed = code.replace("'static", "       ");
+        for word in SHARED {
+            if has_word(&unlifetimed, word) {
+                broken.push((n, word.to_string()));
+            }
+        }
+        if let Some(name) = prefixed(code, "Atomic") {
+            broken.push((n, name.to_string()));
+        }
+        if let Some(name) = raw_pointer(bare) {
+            broken.push((n, name.to_string()));
+        }
+        if pointer_format(code, bare) {
+            broken.push((n, "{:p}".to_string()));
+        }
     }
     let joined = Joined::new(&lines);
     let paths = attributes(&joined).into_iter().filter(|(_, text)| has_word(text, "path"));
@@ -728,6 +861,22 @@ fn the_kernel_scan_can_fail() {
         "let r = 1.5;",
         "let e = 2e3;",
         "let h = scale(1.);",
+        // CP7: no state outside the group, no lock, no address. The
+        // review of step B1 planted the first three, and each passed.
+        "pub static PLANTED_NEXT: AtomicU64 = AtomicU64::new(0);",
+        "while self.held.compare_exchange(false, true, Acquire, Relaxed).is_err() {}",
+        "let at = core::ptr::from_ref(g).addr() as u64;",
+        "held: AtomicBool,",
+        "use core::sync::atomic::Ordering;",
+        "let shared = alloc::sync::Arc::new(rows);",
+        "let p = &raw const self.applied;",
+        "let at = self.rows.as_ptr() as u64;",
+        "let at = &self.applied as *const u64 as u64;",
+        "fn first(p: *mut u8) -> u8 { 0 }",
+        "let leaked = Box::into_raw(rows);",
+        "let page = format!(\"{:p}\", self);",
+        "let page = format!(\"{self:#p}\");",
+        "let same = ptr::eq(a, b);",
     ];
     for line in bad {
         assert!(!broken_in("judge.rs", line).is_empty(), "not seen: {line}");
@@ -830,6 +979,13 @@ fn the_kernel_scan_can_fail() {
         "let url = \"one://two\"; // the std of a comment",
         "fn first<'a>(rows: &'a [u8]) -> &'a u8 { &rows[0] }",
         "let q = ['\"', '\\'', '/'];",
+        "pub fn name(&self) -> &'static str { \"place\" }",
+        "const TABLES: [Table; 1] = [Table { name: \"e12\" }];",
+        "let statics = self.addresses + self.pointers;",
+        "let mut held = Point { x: p, y: q };",
+        "let n = *count;",
+        "let m = a * mutual;",
+        "panic!(\"kernel: {at:p2}\");",
     ];
     for line in fine {
         assert!(broken_in("judge.rs", line).is_empty(), "reported, but fine: {line}");
