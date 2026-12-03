@@ -37,7 +37,8 @@
 //!
 //! A file's unit test module is not shipped and is not scanned: a `mod` under
 //! a `#[cfg(test)]` line of its own, from that line to the module's closing
-//! brace. Every other line is scanned, even one under `#[cfg(test)]`, and so
+//! brace, with only blank lines, comments and lines that each hold one whole
+//! attribute between the two. Every other line is scanned, even one under `#[cfg(test)]`, and so
 //! is every line after the test module, so a test-only item never hides the
 //! shipped lines below it. The scan reads the layout rustfmt gives: a
 //! module's closing brace sits at its `mod` line's indent.
@@ -192,15 +193,21 @@ fn shipped(lines: &[(String, String)]) -> Vec<(usize, &str, &str)> {
 
 /// When line `at` is a `#[cfg(test)]` line that opens a unit test module, the
 /// index of the module's last line. Other attributes, comments and blank
-/// lines may sit between the two. Anything the scan cannot place (a `mod`
-/// written on one line with code in it, a brace that never closes) gives
-/// `None`, so those lines are scanned. `lines` are bare code.
+/// lines may sit between the two, each attribute a whole line of its own: a
+/// line with an item after its attribute ends the `#[cfg(test)]`'s reach, so
+/// a `mod` below it ships. Anything the scan cannot place (a `mod` written
+/// on one line with code in it, a brace that never closes) gives `None`, so
+/// those lines are scanned. `lines` are bare code.
 fn test_module_end(lines: &[&str], at: usize) -> Option<usize> {
     if lines[at].trim() != "#[cfg(test)]" {
         return None;
     }
+    let only_attribute = |line: &str| {
+        let line = line.trim();
+        line.strip_prefix('#').is_some_and(|rest| rest.starts_with('[') && span(rest, 0).len() == rest.len())
+    };
     let mut m = at + 1;
-    while m < lines.len() && (lines[m].trim().is_empty() || lines[m].trim().starts_with("#[")) {
+    while m < lines.len() && (lines[m].trim().is_empty() || only_attribute(lines[m])) {
         m += 1;
     }
     let line = lines.get(m)?.trim_end();
@@ -477,6 +484,10 @@ fn the_wire_scan_can_fail() {
     // Only the test module is left out, and the lines keep their numbers.
     let file = "#[cfg(test)]\nuse std::vec::Vec;\n#[cfg(test)]\nmod tests {}\npub struct Span { at: usize }";
     assert_eq!(broken_in("value.rs", file), ["value.rs:2: `std`", "value.rs:5: `usize`"]);
+    // A line with an item after its attribute is no attribute line: the
+    // `#[cfg(test)]` is that item's, and the module below it ships.
+    let file = "#[cfg(test)]\n#[rustfmt::skip] fn early() {}\nmod tests {\n    use std::vec::Vec;\n}";
+    assert_eq!(broken_in("value.rs", file), ["value.rs:4: `std`"]);
     let file = "mod text {\n    #[cfg(test)]\n    mod tests {\n        use std::vec::Vec;\n    }\n    pub fn at(n: usize) {}\n}";
     assert_eq!(broken_in("value.rs", file), ["value.rs:6: `usize`"]);
     // What the scan cannot place is scanned: a brace that never closes.
