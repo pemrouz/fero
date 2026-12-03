@@ -1,0 +1,2 @@
+31 32 33 34 35 36 37 38 39  # SHAPES 1 crc: the bytes it covers, the ASCII "123456789"
+26 39 f4 cb                 # SHAPES 1 crc: u32, 0xcbf43926, CRC-32/IEEE's check value

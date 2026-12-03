@@ -11,11 +11,13 @@
 //! and this crate needs no dependency at all.
 //!
 //! The forms come in the order of the kernel's design
-//! (`crates/kernel/DESIGN.md`, section 6, stage A). Built so far: `num`
-//! (whole numbers, the strict reader and the one bridge to `usize`) and
-//! `text` (runs of bytes and text). Still to come: the checksum, the
-//! version and the slot; then values and the edits; then changes, records,
-//! batches and the ask's parts.
+//! (`crates/kernel/DESIGN.md`, section 6, stage A). Built so far:
+//! - `num`: whole numbers, the strict reader and the one bridge to `usize`;
+//! - `text`: runs of bytes, and text;
+//! - `crc`: the checksum.
+//!
+//! Still to come: the version and the slot; then values and the edits; then
+//! changes, records, batches and the ask's parts.
 //!
 //! Every read is strict. It never panics and never reads past the end of its
 //! bytes: it gives a [`Refused`] that names what was wrong, and leaves the
@@ -32,6 +34,7 @@
 
 extern crate alloc;
 
+pub mod crc;
 pub mod num;
 pub mod text;
 

@@ -12,6 +12,7 @@
 use std::fs;
 use std::path::Path;
 
+use wire::crc::crc32;
 use wire::num::{put_int, put_u16, put_u32, put_u64, put_varint};
 use wire::text::{put_bytes, put_text};
 use wire::{Reader, Refused};
@@ -26,6 +27,8 @@ enum Meaning<'a> {
     U64(u64),
     Bytes(&'a [u8]),
     Text(&'a str),
+    /// Bytes, then their `crc` as a `u32`.
+    Crc(&'a [u8], u32),
 }
 
 /// Which form a file's bytes are read as.
@@ -38,6 +41,7 @@ enum Form {
     U64,
     Bytes,
     Text,
+    Crc,
 }
 
 /// A golden file's case: bytes that say a meaning, or bytes the page makes
@@ -70,6 +74,7 @@ const CASES: &[(&str, Case)] = &[
     ("bad-text-not-utf8", Bad(Form::Text, Refused::NotUtf8)),
     ("bad-text-past-end", Bad(Form::Text, Refused::PastEnd)),
     ("bad-bytes-long-length", Bad(Form::Bytes, Refused::LongVarint)),
+    ("crc-check", Good(Meaning::Crc(b"123456789", 0xcbf4_3926))),
 ];
 
 impl Meaning<'_> {
@@ -82,6 +87,7 @@ impl Meaning<'_> {
             Meaning::U64(_) => Form::U64,
             Meaning::Bytes(_) => Form::Bytes,
             Meaning::Text(_) => Form::Text,
+            Meaning::Crc(..) => Form::Crc,
         }
     }
 
@@ -94,6 +100,10 @@ impl Meaning<'_> {
             Meaning::U64(v) => put_u64(out, v),
             Meaning::Bytes(b) => put_bytes(out, b),
             Meaning::Text(s) => put_text(out, s),
+            Meaning::Crc(b, _) => {
+                out.extend_from_slice(b);
+                put_u32(out, crc32(b));
+            }
         }
     }
 }
@@ -108,6 +118,12 @@ fn read<'a>(form: Form, r: &mut Reader<'a>) -> Result<Meaning<'a>, Refused> {
         Form::U64 => Meaning::U64(r.u64()?),
         Form::Bytes => Meaning::Bytes(r.bytes()?),
         Form::Text => Meaning::Text(r.text()?),
+        Form::Crc => {
+            let covered = r.take(r.left().saturating_sub(4))?;
+            let crc = r.u32()?;
+            assert_eq!(crc32(covered), crc, "the checksum read is not the checksum of the bytes it covers");
+            Meaning::Crc(covered, crc)
+        }
     })
 }
 
