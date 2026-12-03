@@ -718,8 +718,9 @@ fn uses(joined: &Joined) -> Vec<(usize, String)> {
 }
 
 /// The files of the path side, as `shared_code` reads them: the model's
-/// path, and the kernel's path.
-const PATH_SIDE: [&str; 2] = ["lead_path.rs", "lead_kernel.rs"];
+/// path, and the two files that drive the kernel (the kernel's path and
+/// its event tables).
+const PATH_SIDE: [&str; 3] = ["lead_path.rs", "lead_kernel.rs", "kernel_events.rs"];
 
 /// What makes the plain side and the path side share code, in words. The
 /// plain side is the plain model (`plain`) and its own SHAPES codec

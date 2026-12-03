@@ -20,8 +20,9 @@
 //!   session), [`lead_script`] (the scripted scenarios). Three servers, two
 //!   groups and three clients on the fake network.
 //! - the kernel's side: [`lead_kernel`] (the kernel's path, which runs the
-//!   `kernel` crate in the world in place of the model's path). It is the
-//!   only file that names the `kernel` and `wire` crates.
+//!   `kernel` crate in the world in place of the model's path) and
+//!   [`kernel_events`] (the kernel's event tables, which drive it alone).
+//!   They are the only files that name the `kernel` and `wire` crates.
 //!
 //! Rules this crate keeps: no `std`, no `unsafe`, no outside crates, no hashed
 //! containers, no floats, and no machine-sized integer outside [`num`]. The
@@ -33,6 +34,7 @@
 extern crate alloc;
 
 pub mod exec;
+pub mod kernel_events;
 pub mod lead;
 pub mod lead_client;
 pub mod lead_kernel;
