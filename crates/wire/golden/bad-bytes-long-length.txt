@@ -1,2 +1,3 @@
+= {"form":"bytes","refused":"LongVarint"}
 81 00  # SHAPES 1 bytes: its length, 1 in two bytes, not its shortest form; refused
 61     # SHAPES 1 bytes: the byte it would hold

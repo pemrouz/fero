@@ -1,2 +1,3 @@
+= {"form":"position","epoch":"0","seq":"0"}
 00  # SHAPES 3.1 field 1 epoch: varint 0
 00  # SHAPES 3.1 field 2 sequence: varint 0; epoch 0, sequence 0 is a key never written

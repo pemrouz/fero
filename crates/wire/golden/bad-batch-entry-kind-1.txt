@@ -1,3 +1,4 @@
+= {"form":"batch","refused":"BadEntryKind"}
 37 00 00 00              # SHAPES 5.3 field 1 length: u32, 55
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  # SHAPES 5.3 field 2 group: the resource id, 16 bytes, zero as in the simulator
 01 00                    # SHAPES 5.3 field 2 group: the group number, u16, 1

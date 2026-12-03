@@ -1,2 +1,3 @@
+= {"form":"text","value":"fero"}
 04           # SHAPES 1 text: its length, a varint, 4
 66 65 72 6f  # SHAPES 1 text: its UTF-8, "fero"

@@ -1,2 +1,3 @@
+= {"form":"value","refused":"IntTooBig"}
 05              # SHAPES 4 tag 5 int
 80 80 80 80 10  # SHAPES 4 int: 2147483648, one past the largest i32, through zigzag (4294967296); refused

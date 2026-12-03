@@ -1,3 +1,4 @@
+= {"form":"value","value":["object",[["a",["object",[["b",["null"]]]]]]]}
 08     # SHAPES 4 tag 8 object
 01     # SHAPES 4 object: its count, 1
 01 61  # SHAPES 4 object: key "a"

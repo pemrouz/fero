@@ -1,2 +1,3 @@
+= {"form":"text","refused":"PastEnd"}
 05     # SHAPES 1 text: its length, a varint, 5
 66 65  # SHAPES 1 text: only 2 bytes follow; refused past the end

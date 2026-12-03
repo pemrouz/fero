@@ -1,3 +1,4 @@
+= {"form":"change","type":"insert","rows":[["text","l"]],"path":[],"at":["number","2"],"value":["int","7"]}
 21        # SHAPES 5.1 field 1 type, in the kind byte of 5.2 field 2: type 1 insert, record kind 0 a data change, bit 5 at, no mark, no more flags
 01        # SHAPES 5.1 field 2 key: the row key's count, 1
 01 01 6c  # SHAPES 5.1 field 2 key: row step 1, tag 1 text, "l"

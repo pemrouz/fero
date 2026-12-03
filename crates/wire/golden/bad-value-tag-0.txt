@@ -1,1 +1,2 @@
+= {"form":"value","refused":"BadTag"}
 00  # SHAPES 11.2 value tag 0: never a value; refused

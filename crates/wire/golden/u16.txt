@@ -1,1 +1,2 @@
+= {"form":"u16","value":"258"}
 02 01  # SHAPES 1 u16: 258 (0x0102), least significant byte first

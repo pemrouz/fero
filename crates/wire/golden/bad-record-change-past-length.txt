@@ -1,3 +1,4 @@
+= {"form":"record","refused":"PastEnd"}
 1b                       # SHAPES 5.2 field 1 length: 27 bytes follow, one short of the change's end
 00                       # SHAPES 5.2 field 2 kind: a data change
 05                       # SHAPES 5.2 field 4 slot sequence: 5

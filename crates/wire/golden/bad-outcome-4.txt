@@ -1,3 +1,4 @@
+= {"form":"outcome","refused":"BadOutcome"}
 01 01 02 75 31  # SHAPES 5.2 field 11 outcome: its key's row key, 1 step, "u1"
 00              # SHAPES 5.2 field 11 outcome: its key's field path, 0 steps
 04              # SHAPES 5.2 field 11 outcome 4, which is not 1 to 3; refused

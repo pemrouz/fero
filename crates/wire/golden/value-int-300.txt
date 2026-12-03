@@ -1,2 +1,3 @@
+= {"form":"value","value":["int","300"]}
 05     # SHAPES 4 tag 5 int
 d8 04  # SHAPES 4 int: 300, a varint through zigzag (600 = 0x58 | 0x80, then 4)

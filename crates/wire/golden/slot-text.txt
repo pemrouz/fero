@@ -1,2 +1,3 @@
+= {"form":"slot-text","payload":"caf\u00e9","slot":"3465"}
 63 61 66 c3 a9  # SHAPES 2 the slot's hash: the partition step's payload, the UTF-8 of the text "café", with no tag and no length
 89 0d           # SHAPES 2 slot: u16, 3465, the low 12 bits of FNV-1a 64 0x48e8823acfa40d89

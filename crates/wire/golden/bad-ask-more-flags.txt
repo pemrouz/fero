@@ -1,3 +1,4 @@
+= {"form":"ask-write","refused":"BadKind"}
 80                 # SHAPES 7.5 field 14 kind byte: bit 7 more flags follow, which an ask has no fields for yet (slice 4); refused
 01                 # SHAPES 5.2 field 3 more flags: bit 0
 01 01 02 75 31 00  # SHAPES 7.5 field 14 the change, as SHAPES 5.1: row key "u1", field path of 0 steps

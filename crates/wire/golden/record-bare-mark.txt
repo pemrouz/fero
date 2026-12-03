@@ -1,3 +1,4 @@
+= {"form":"record","record":{"seq":"7","more":"","numbers":{"stream":"42","number":"2","floor":"1"},"mark":{"reader":"totals","slot":"7","place":"76802"},"body":["mark"],"tail":""}}
 18                       # SHAPES 5.2 field 1 length: 24 bytes follow
 48                       # SHAPES 5.2 field 2 kind: type 0, record kind 2 a bare mark, bit 6 a mark follows
 07                       # SHAPES 5.2 field 4 slot sequence: 7

@@ -1,3 +1,4 @@
+= {"form":"record","record":{"seq":"8","more":"","numbers":{"stream":"9","number":"6","floor":"6"},"mark":null,"body":["change",{"type":"insert","rows":[["text","l"]],"path":[],"at":["number","2"],"value":["int","7"]}],"tail":""}}
 15                       # SHAPES 5.2 field 1 length: 21 bytes follow
 21                       # SHAPES 5.2 field 2 kind: type 1 insert, record kind 0, bit 5 at follows
 08                       # SHAPES 5.2 field 4 slot sequence: 8

@@ -1,5 +1,7 @@
-//! The golden files, in `golden/`: one case a file. Each line is hex bytes,
-//! then `#` and the SHAPES field they hold. They are made by hand from the
+//! The golden files, in `golden/`: one case a file. The first line is `= `
+//! and the case's meaning as one line of JSON (the `json` module below says
+//! its form). Each line after is hex bytes, then `#` and the SHAPES field
+//! they hold. They are made by hand from the
 //! page's tables, never by an encoder (the kernel's design, 3.5), so a
 //! mistake shared by this crate's writer and its reader still shows here.
 //!
@@ -831,6 +833,214 @@ impl Meaning<'_> {
     }
 }
 
+/// A case's meaning as one line of JSON, the form the first line of its
+/// file holds, so a reader in another language can check what it read.
+/// Every whole number is a decimal string, since some pass 2^53; bytes are
+/// lowercase hex; a value, a step, a guard, an outcome and a record's body
+/// are each an array whose first item names the kind.
+mod json {
+    use super::*;
+
+    pub fn text(s: &str) -> String {
+        let mut out = String::from("\"");
+        for c in s.chars() {
+            match c {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                ' '..='~' => out.push(c),
+                // Past ASCII, and below a space, as UTF-16 units, so the line
+                // is ASCII alone.
+                c => {
+                    for unit in c.encode_utf16(&mut [0; 2]) {
+                        out.push_str(&format!("\\u{unit:04x}"));
+                    }
+                }
+            }
+        }
+        out.push('"');
+        out
+    }
+
+    pub fn num(n: impl core::fmt::Display) -> String {
+        format!("\"{n}\"")
+    }
+
+    pub fn hex(b: &[u8]) -> String {
+        format!("\"{}\"", b.iter().map(|x| format!("{x:02x}")).collect::<String>())
+    }
+
+    fn list(items: impl IntoIterator<Item = String>) -> String {
+        format!("[{}]", items.into_iter().collect::<Vec<_>>().join(","))
+    }
+
+    fn step(s: Step<'_>) -> String {
+        match s {
+            Step::Text(t) => format!("[\"text\",{}]", text(t)),
+            Step::Number(n) => format!("[\"number\",{}]", num(n)),
+        }
+    }
+
+    fn steps(s: &[Step<'_>]) -> String {
+        list(s.iter().map(|&x| step(x)))
+    }
+
+    pub fn value(v: &Value) -> String {
+        match v {
+            Value::Null => "[\"null\"]".into(),
+            Value::Undefined => "[\"undefined\"]".into(),
+            Value::Bool(b) => format!("[\"bool\",{b}]"),
+            Value::Int(n) => format!("[\"int\",{}]", num(n)),
+            Value::Text(t) => format!("[\"text\",{}]", text(t)),
+            Value::Object(f) => format!("[\"object\",{}]", list(f.iter().map(|(k, v)| list([text(k), value(v)])))),
+            Value::Array(items) => format!("[\"array\",{}]", list(items.iter().map(value))),
+            Value::Bytes(b) => format!("[\"bytes\",{}]", hex(b)),
+        }
+    }
+
+    /// A change's fields, with no braces, so a record and an ask can hold
+    /// them.
+    fn change_fields(c: &C<'_>) -> String {
+        let ty = match c.ty {
+            Type::Update => "update",
+            Type::Insert => "insert",
+            Type::Remove => "remove",
+        };
+        format!(
+            "\"type\":\"{ty}\",\"rows\":{},\"path\":{},\"at\":{},\"value\":{}",
+            steps(c.rows),
+            steps(c.path),
+            c.at.map_or("null".into(), step),
+            c.value.as_ref().map_or("null".into(), |v| value(&v.value())),
+        )
+    }
+
+    fn change(c: &C<'_>) -> String {
+        format!("{{{}}}", change_fields(c))
+    }
+
+    fn version(v: Version) -> String {
+        format!("{{\"epoch\":{},\"seq\":{}}}", num(v.epoch()), num(v.seq()))
+    }
+
+    fn guard(g: Guard<'_>) -> String {
+        match g {
+            Guard::None => "[\"none\"]".into(),
+            Guard::Version(v) => format!("[\"version\",{}]", version(v)),
+            Guard::Equals(b) => format!("[\"equals\",{}]", value(&Reader::new(b).value_tree().unwrap())),
+            Guard::Absent => "[\"absent\"]".into(),
+            Guard::Present => "[\"present\"]".into(),
+            Guard::Lock(name, v) => format!("[\"lock\",{},{}]", text(name), version(v)),
+            Guard::Expired => "[\"expired\"]".into(),
+        }
+    }
+
+    fn mark(m: Option<Mark<'_>>) -> String {
+        m.map_or("null".into(), |m| {
+            format!("{{\"reader\":{},\"slot\":{},\"place\":{}}}", text(m.reader), num(m.slot), num(m.place))
+        })
+    }
+
+    fn outcome(o: Outcome) -> String {
+        match o {
+            Outcome::Refusal(code) => format!("[\"refusal\",{}]", num(code)),
+            Outcome::Nothing => "[\"nothing\"]".into(),
+            Outcome::CallTaken => "[\"call-taken\"]".into(),
+        }
+    }
+
+    fn record(r: &R<'_>) -> String {
+        let numbers = r.numbers.map_or("null".into(), |n| {
+            format!("{{\"stream\":{},\"number\":{},\"floor\":{}}}", num(n.stream), num(n.number), num(n.floor))
+        });
+        let body = match &r.body {
+            RB::Change(c) => format!("[\"change\",{}]", change(c)),
+            RB::Outcome(rows, o) => format!("[\"outcome\",{},{}]", steps(rows), outcome(*o)),
+            RB::Mark => "[\"mark\"]".into(),
+            RB::Skipped(kind) => format!("[\"skipped\",{}]", num(kind)),
+        };
+        format!(
+            "{{\"seq\":{},\"more\":{},\"numbers\":{numbers},\"mark\":{},\"body\":{body},\"tail\":{}}}",
+            num(r.seq),
+            hex(r.more),
+            mark(r.mark),
+            hex(r.tail),
+        )
+    }
+
+    fn head(h: &Head) -> String {
+        format!(
+            "{{\"resource\":{},\"group\":{},\"term\":{},\"base\":{},\"time\":{}}}",
+            hex(&h.resource),
+            num(h.group),
+            num(h.term),
+            num(h.base),
+            num(h.time),
+        )
+    }
+
+    pub fn form(f: Form) -> &'static str {
+        match f {
+            Form::Varint => "varint",
+            Form::Int => "int",
+            Form::U16 => "u16",
+            Form::U32 => "u32",
+            Form::U64 => "u64",
+            Form::Bytes => "bytes",
+            Form::Text => "text",
+            Form::Crc => "crc",
+            Form::Position => "position",
+            Form::SlotText => "slot-text",
+            Form::SlotNumber => "slot-number",
+            Form::Value => "value",
+            Form::Change => "change",
+            Form::Outcome => "outcome",
+            Form::Record => "record",
+            Form::Batch => "batch",
+            Form::AskWrite => "ask-write",
+        }
+    }
+
+    /// A case's line.
+    pub fn case(case: &Case) -> String {
+        let (f, rest) = match case {
+            Bad(f, why) => (*f, format!("\"refused\":\"{why:?}\"")),
+            Good(m) => (
+                m.form(),
+                match m {
+                    Meaning::Varint(v) | Meaning::U64(v) => format!("\"value\":{}", num(v)),
+                    Meaning::Int(n) => format!("\"value\":{}", num(n)),
+                    Meaning::U16(v) => format!("\"value\":{}", num(v)),
+                    Meaning::U32(v) => format!("\"value\":{}", num(v)),
+                    Meaning::Bytes(b) => format!("\"value\":{}", hex(b)),
+                    Meaning::Text(t) => format!("\"value\":{}", text(t)),
+                    Meaning::Crc(b, c) => format!("\"covered\":{},\"crc\":{}", hex(b), num(c)),
+                    Meaning::Position(e, q) => format!("\"epoch\":{},\"seq\":{}", num(e), num(q)),
+                    Meaning::SlotText(t, slot) => format!("\"payload\":{},\"slot\":{}", text(t), num(slot)),
+                    Meaning::SlotNumber(n, slot) => format!("\"payload\":{},\"slot\":{}", num(n), num(slot)),
+                    Meaning::Value(v) => format!("\"value\":{}", value(&v.value())),
+                    Meaning::Nested(n) => format!("\"value\":{}", value(&nested(*n))),
+                    Meaning::Change(c) => change_fields(c),
+                    Meaning::Outcome(rows, o) => format!("\"rows\":{},\"outcome\":{}", steps(rows), outcome(*o)),
+                    Meaning::Record(r) => format!("\"record\":{}", record(r)),
+                    Meaning::Batch(h, rs) => {
+                        format!("\"head\":{},\"records\":{}", head(h), list(rs.iter().map(record)))
+                    }
+                    Meaning::AskWrite(c, g, m) => {
+                        format!("\"change\":{},\"guard\":{},\"mark\":{}", change(c), guard(*g), mark(*m))
+                    }
+                    Meaning::Decoded(_)
+                    | Meaning::ChangeBack(_)
+                    | Meaning::OutcomeBack(..)
+                    | Meaning::RecordBack(_)
+                    | Meaning::BatchBack(..)
+                    | Meaning::AskWriteBack(..) => unreachable!("a case's meaning is never one read back"),
+                },
+            ),
+        };
+        format!("{{\"form\":\"{}\",{rest}}}", form(f))
+    }
+}
+
 /// Reads one meaning of `form` from `r`.
 fn read<'a>(form: Form, r: &mut Reader<'a>) -> Result<Meaning<'a>, Refused> {
     Ok(match form {
@@ -898,10 +1108,11 @@ fn read<'a>(form: Form, r: &mut Reader<'a>) -> Result<Meaning<'a>, Refused> {
 
 /// The bytes of a golden file. Every line is one or more bytes, each two
 /// lowercase hex digits, then `#` and the SHAPES field they hold; a line
-/// that is not panics, naming the file and the line.
+/// that is not panics, naming the file and the line. The first line, the
+/// case's meaning, is left out (see [`meaning_of`]).
 fn bytes_of(name: &str, text: &str) -> Vec<u8> {
     let mut out = Vec::new();
-    for (n, line) in text.lines().enumerate() {
+    for (n, line) in text.lines().enumerate().skip(1) {
         let at = format!("{name}.txt:{}", n + 1);
         let (hex, field) = line.split_once('#').unwrap_or_else(|| panic!("{at}: no `#` and SHAPES field"));
         assert!(field.trim_start().starts_with("SHAPES "), "{at}: the field does not name SHAPES");
@@ -916,6 +1127,13 @@ fn bytes_of(name: &str, text: &str) -> Vec<u8> {
     out
 }
 
+/// A golden file's first line: `= `, then the case's meaning as one line
+/// of JSON ([`json::case`]).
+fn meaning_of<'t>(name: &str, text: &'t str) -> &'t str {
+    let first = text.lines().next().unwrap_or_default();
+    first.strip_prefix("= ").unwrap_or_else(|| panic!("{name}.txt:1: the first line is not `= ` and the meaning"))
+}
+
 fn golden_dir() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("golden")
 }
@@ -925,6 +1143,11 @@ fn every_golden_case_encodes_to_its_bytes_and_decodes_to_its_meaning() {
     for (name, case) in CASES {
         let text = fs::read_to_string(golden_dir().join(format!("{name}.txt"))).unwrap();
         let bytes = bytes_of(name, &text);
+        assert_eq!(
+            meaning_of(name, &text),
+            json::case(case),
+            "{name}: the file's first line is not the case's meaning"
+        );
         let mut r = Reader::new(&bytes);
         match case {
             Good(meaning) => {
@@ -961,7 +1184,11 @@ fn the_golden_reader_refuses_a_bad_line() {
     let bad =
         ["80 01", "8 01  # SHAPES 1", "80 1g  # SHAPES 1", "80 01  # 1 varint", "  # SHAPES 1", "80 0A  # SHAPES 1"];
     for line in bad {
-        assert!(std::panic::catch_unwind(|| bytes_of("plant", line)).is_err(), "`{line}` was read");
+        let text = format!("= {{}}\n{line}");
+        assert!(std::panic::catch_unwind(|| bytes_of("plant", &text)).is_err(), "`{line}` was read");
     }
-    assert_eq!(bytes_of("plant", "80 01  # SHAPES 1 varint\n02  # SHAPES 1 u8"), [0x80, 0x01, 0x02]);
+    let good = "= {\"form\":\"varint\",\"value\":\"128\"}\n80 01  # SHAPES 1 varint\n02  # SHAPES 1 u8";
+    assert_eq!(bytes_of("plant", good), [0x80, 0x01, 0x02]);
+    assert_eq!(meaning_of("plant", good), "{\"form\":\"varint\",\"value\":\"128\"}");
+    assert!(std::panic::catch_unwind(|| meaning_of("plant", "80 01  # SHAPES 1 varint")).is_err());
 }

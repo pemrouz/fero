@@ -1,2 +1,3 @@
+= {"form":"text","refused":"NotUtf8"}
 02     # SHAPES 1 text: its length, a varint, 2
 c3 28  # SHAPES 1 text: not UTF-8 (0xc3 starts a pair, 0x28 cannot end one); refused

@@ -1,2 +1,3 @@
+= {"form":"slot-number","payload":"300","slot":"2187"}
 ac 02  # SHAPES 2 the slot's hash: the partition step's payload, the varint of the number 300, with no tag
 8b 08  # SHAPES 2 slot: u16, 2187, the low 12 bits of FNV-1a 64 0x09865e07b60c288b

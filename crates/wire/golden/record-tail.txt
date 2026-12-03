@@ -1,3 +1,4 @@
+= {"form":"record","record":{"seq":"10","more":"","numbers":{"stream":"9","number":"8","floor":"8"},"mark":null,"body":["change",{"type":"update","rows":[["text","u1"]],"path":[],"at":null,"value":["null"]}],"tail":"aabbcc"}}
 16                       # SHAPES 5.2 field 1 length: 22 bytes follow
 00                       # SHAPES 5.2 field 2 kind: type 0 update, record kind 0
 0a                       # SHAPES 5.2 field 4 slot sequence: 10

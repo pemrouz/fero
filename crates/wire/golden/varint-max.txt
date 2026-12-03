@@ -1,1 +1,2 @@
+= {"form":"varint","value":"18446744073709551615"}
 ff ff ff ff ff ff ff ff ff 01  # SHAPES 1 varint: 18446744073709551615, the largest u64, in ten bytes

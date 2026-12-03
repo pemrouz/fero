@@ -1,2 +1,3 @@
+= {"form":"value","value":["object",[]]}
 08  # SHAPES 4 tag 8 object
 00  # SHAPES 4 object: its count, 0, and no fields

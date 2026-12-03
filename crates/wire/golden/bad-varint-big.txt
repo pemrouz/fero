@@ -1,1 +1,2 @@
+= {"form":"varint","refused":"BigVarint"}
 80 80 80 80 80 80 80 80 80 02  # SHAPES 1 varint: 2^64, past the largest u64; refused

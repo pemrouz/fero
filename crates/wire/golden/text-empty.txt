@@ -1,1 +1,2 @@
+= {"form":"text","value":""}
 00  # SHAPES 1 text: its length, a varint, 0; no bytes follow

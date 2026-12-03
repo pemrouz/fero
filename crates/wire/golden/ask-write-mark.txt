@@ -1,3 +1,4 @@
+= {"form":"ask-write","change":{"type":"insert","rows":[["text","l"]],"path":[],"at":["number","2"],"value":["int","7"]},"guard":["absent"],"mark":{"reader":"totals","slot":"7","place":"76801"}}
 61                    # SHAPES 7.5 field 14 kind byte, as SHAPES 5.2 field 2: type 1 insert, record kind 0, bit 5 at follows, bit 6 a mark follows
 01 01 01 6c 00        # SHAPES 7.5 field 14 the change, as SHAPES 5.1: row key "l", field path of 0 steps
 02 02                 # SHAPES 7.5 field 14 the change, as SHAPES 5.1 field 3 at: number 2

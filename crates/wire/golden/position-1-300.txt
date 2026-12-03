@@ -1,2 +1,3 @@
+= {"form":"position","epoch":"1","seq":"300"}
 01     # SHAPES 3.1 field 1 epoch: varint 1
 ac 02  # SHAPES 3.1 field 2 sequence: varint 300

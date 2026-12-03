@@ -1,3 +1,4 @@
+= {"form":"ask-write","refused":"BadKind"}
 04                 # SHAPES 7.5 field 14 kind byte: record kind 1, an outcome, which an ask's write never is; refused
 01 01 02 75 31 00  # SHAPES 7.5 field 14 the change, as SHAPES 5.1: row key "u1", field path of 0 steps
 01                 # SHAPES 7.5 field 14 the change, as SHAPES 5.1: the value, null

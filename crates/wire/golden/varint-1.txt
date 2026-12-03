@@ -1,1 +1,2 @@
+= {"form":"varint","value":"1"}
 01  # SHAPES 1 varint: 1, one byte

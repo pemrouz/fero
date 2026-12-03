@@ -1,1 +1,2 @@
+= {"form":"value","value":["undefined"]}
 02  # SHAPES 4 tag 2 undefined: no bytes after the tag

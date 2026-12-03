@@ -365,7 +365,7 @@ The other way keeps SHAPES's one list and takes the depth from the resource. It 
 
 ### 3.5 Goldens and fuzz
 
-- `crates/wire/golden/*.txt`: one case a file, each line hex bytes, then `#` and the SHAPES field. Made by hand from the edited SHAPES tables, never by an encoder.
+- `crates/wire/golden/*.txt`: one case a file: a first line of `= ` and the case's meaning as JSON, then each line hex bytes, then `#` and the SHAPES field. The bytes are made by hand from the edited SHAPES tables, never by an encoder; `crates/wire/README.md` gives the meaning's form.
 - `wire`'s tests encode each case's meaning and compare bytes, and decode bytes and compare meaning. The plain codec's tests read the same files with a parser of their own. Later the TypeScript client's codec guard reads them too.
 - The CRC's check value: CRC-32/IEEE of ASCII `123456789` is `0xCBF43926` *(measured once outside the repo, provisional: a scratch crate's CRC over those nine bytes; it is also CRC-32's published check value)*.
 - `wire/tests/fuzz.rs` (B11): a seeded loop of random and mutated batches; a strict reader never panics, never reads past the end, and refuses by name.

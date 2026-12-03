@@ -1,1 +1,2 @@
+= {"form":"varint","refused":"PastEnd"}
 ff ff  # SHAPES 1 varint: its bytes end while "more" is set; refused

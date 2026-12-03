@@ -1,1 +1,2 @@
+= {"form":"varint","value":"127"}
 7f  # SHAPES 1 varint: 127, the largest in one byte

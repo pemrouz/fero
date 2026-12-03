@@ -1,1 +1,2 @@
+= {"form":"value","value":["null"]}
 01  # SHAPES 4 tag 1 null: no bytes after the tag

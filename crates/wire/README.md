@@ -128,15 +128,29 @@ form.
 
 ## Golden files
 
-`golden/*.txt` holds one case a file. Each line is hex bytes, then `#` and
-the SHAPES field they hold. They are written by hand from the page's
-tables, never by an encoder, so a mistake this crate's writer and reader
-share still shows. `tests/golden.rs` encodes each case's meaning and
+`golden/*.txt` holds one case a file. The first line is `= ` and the
+case's meaning as one line of JSON; each line after it is hex bytes, then
+`#` and the SHAPES field they hold. The bytes are written by hand from the
+page's tables, never by an encoder, so a mistake this crate's writer and
+reader share still shows. `tests/golden.rs` encodes each case's meaning and
 compares the bytes, and decodes the bytes and compares the meaning; a file
 whose name starts `bad-` holds bytes the page makes illegal, which must be
 refused by name. Every file has a case there, and every case a file. The
 simulator's plain codec (step A5) and, later, the TypeScript client will
 read the same files with readers of their own.
+
+The meaning line is there so a reader in another language can check
+what it read without this crate's table. Its form: an object whose
+`form` names what the bytes are (`varint`, `value`, `change`, `record`,
+`batch`, `ask-write` and so on), then the meaning's fields, or `refused`
+and the name a reader must refuse the bytes by. Every whole number is a
+decimal string, since some pass 2^53. Bytes are lowercase hex. A text is
+ASCII, with any other character as `\u` escapes of its UTF-16 units. A
+value, a step, a guard, an outcome and a record's body are each an array
+whose first item names the kind: `["int","5"]`, `["text","u1"]`,
+`["object",[["a",["null"]]]]`. The lines were first printed from the
+test's table of meanings, which is written by hand, and the test checks
+each file's line against that table (`tests/golden.rs`, module `json`).
 
 A change's file starts with its kind byte (SHAPES 5.1 field 1, which rides
 in the record's kind byte, 5.2 field 2): the change's type and the flag
