@@ -223,7 +223,7 @@ A batch is the records one leader appends together. It is encoded once. The same
 | 2 | group | 18, as section 2 | Which group's log this is | S (field, under the checksum), P (encoding) |
 | 3 | term | `u64` | Which leader wrote it. A deposed leader cannot commit | S (field), P (size) |
 | 4 | not used | | Was the Raft index of this batch as one Raft entry. Left out: the leader makes a batch's bytes when it seals it, before Raft gives the entry an index, and Raft names each entry's index itself (question 4, closed for the batch). The number is not reused | dropped |
-| 5 | base offset | `u64` | The offset of the first record. Record i has offset base + i | S (field), P (size) |
+| 5 | base offset | `u64` | The offset of the first record. Record i has offset base + i. A group's offsets count its records from 1: the first record its log holds has offset 1. So 0 names no record, as Raft's index 0 names no entry, and a last offset of 0 (6.5, 10.5) means the log holds none | S (field), P (size; the first offset) |
 | 6 | writer time | `u64`, milliseconds since 1970 | The time of every record in the batch. It never goes back, across a handover too | S (field), P (size and unit) |
 | 7 | entry kind | `u8` | 0 records, 1 a member change. An empty batch of kind 0 is a new leader's first entry | N |
 | 8 | count | `u32` | How many records follow. Fixed size, so it can be filled in last | P |
