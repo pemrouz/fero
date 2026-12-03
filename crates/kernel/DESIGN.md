@@ -96,7 +96,7 @@ Edges: `sim → kernel → wire`, `kernel → rule`, `sim → raft`. The kernel 
 | `crates/kernel/tests/rules.rs` | the same; deps exactly `wire` and `rule`; no file names `sim`, `raft`, a clock or a random source (holds `fold-all.3` and part of `writer-judging.4`) |
 | `crates/sim/tests/rules.rs` | deps `raft`, `kernel`, `wire`, `rule`; `lead_plain.rs` and `lead_plain_shapes.rs` name none of `kernel`, `wire`, `lead_path`, `lead_kernel`; `lead_path.rs` and `lead_kernel.rs` name neither `lead_plain` nor `lead_plain_shapes`. Today it keeps the plain model and the path apart *(checked: sim's rules.rs `shared_code`)* |
 
-Both new crates take `[lints] workspace = true` *(checked: Cargo.toml)*. The WASM build is 32-bit and the native one 64-bit, so no machine-sized number sits in state; the scans hold it *(reasoned)*.
+Both new crates take `[lints] workspace = true` *(checked: Cargo.toml)*. The WASM build is 32-bit and the native one 64-bit, so no machine-sized number may sit in state. The scans make that likely, not certain: a word scan cannot see a `usize` the compiler infers (risk 10) *(reasoned)*.
 
 ### 1.3 Features, and the switch that must not leak
 
@@ -642,7 +642,7 @@ In all about 8,600 lines *(guess: 360 in stage 0, 2,200 in A, 5,000 in B, 1,000 
 7. **Places in words** may cost more than the scratch loop's 1.28 to 2.11 times on the frame. PK8 shows it at B3, before any rule.
 8. **Cold places after the commit lag** at a million rows. PK6 measures it; warming a committed batch's places from its tail rows is the first thing to try *(checked: ROWSTORE part 1 names it)*.
 9. **M3's off form can fault** where the model's gave wrong rows: old tail rows read against another term's bytes may point outside the entry. The row lists the fault as a catch, written before the run.
-10. **Native and WASM may split on the kernel**, and P2 does not run the kernel. Mitigation now: no `usize` in state, and no code picked by the target (no `cfg` on `target_pointer_width`, `target_arch` and the like), both by scan in `kernel` and `wire`.
+10. **Native and WASM may split on the kernel**, and P2 does not run the kernel. Mitigation now, by scan in `kernel` and `wire`: no `usize` named (wire's bridge aside), no float, and no code picked by the target or the build (a `cfg` reads only a feature or `test`). The scans make a split less likely, not impossible: a word scan cannot see a `usize` the compiler infers (`v.len()`, `size_of::<&u8>() as u32`, or a type `wire` names), nor an attribute a macro builds from its input *(reasoned)*. The backstop is a compare of the two builds with the kernel inside, as P2 compares them today without it; it can run once KernelPath does (stage B), and is not a gate yet.
 11. **Stage 0 moves recorded evidence.** `retry` and the drop table change ModelPath's answers, so its record runs again.
 
 ### 7.2 Open points (the builder's, one line each in STATUS)
@@ -654,6 +654,7 @@ In all about 8,600 lines *(guess: 360 in stage 0, 2,200 in A, 5,000 in B, 1,000 
 - The dials: chunk size, the index's 64 tables, the kept-answer pool: first values from B3's bench, settled by 1b's runs *(checked: ROWSTORE "What stays open")*.
 - Whether `stale-attempt` (145) stays a code: no rule makes it since V5-30 *(checked: SHAPES 11.7)*. 1a never writes it.
 - The ledger's `sites` and `proof`: stay "none-yet" until a tools change fills them from `rule-scan`; not needed for 1a's code.
+- The native and WASM compare with the kernel inside (risk 10): the walls cannot see an inferred `usize`, so this compare is the backstop. Whether it becomes a gate is decided at stage B, when KernelPath first runs.
 
 ### 7.3 Owner points under V5-40
 

@@ -36,6 +36,12 @@
 //!   64-bit and the WASM build 32-bit, and the two must not split; P2's byte
 //!   check does not run the kernel (the kernel's design, risk 10).
 //!
+//! These scans make a split less likely, not impossible. A scan of words
+//! cannot see a `usize` the compiler infers (`v.len()`, or a type `wire`
+//! names), nor an attribute a macro builds from its input. The backstop is a
+//! compare of the native and the WASM builds with the kernel inside (risk
+//! 10).
+//!
 //! The scan reads a file as the compiler does. A comment is left out, but a
 //! `//` inside a string starts no comment, and a string, a character or a
 //! block comment ends where the compiler ends it, over several lines if it

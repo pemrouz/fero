@@ -25,7 +25,7 @@ as "DESIGN 2.7".
 - No `HashMap` or `HashSet`.
 - No floats, not even a float literal such as `1.5`.
 - No `usize` or `isize` in any file. A slice position comes from `wire`'s
-  number bridge, so no machine-sized number sits in the kernel's state.
+  number bridge, so the kernel names no machine-sized type.
 - No file names the simulator, Raft, a clock, a random source, a
   build-time setting or a file read while building (`include!`,
   `include_bytes!`, `include_str!`). A clock reading comes in as a
@@ -39,6 +39,12 @@ as "DESIGN 2.7".
   the two builds) or `debug_assertions`, and no `cfg_select!`. The native
   build is 64-bit and the WASM build 32-bit, and the two must run the same
   code.
+
+These scans make a split between the two builds less likely, not
+impossible: a scan of words cannot see a `usize` the compiler infers, such
+as `v.len()`. The backstop is a compare of the two builds with the kernel
+inside, which can run once the simulator runs the kernel; it is not a gate
+yet ([DESIGN.md](DESIGN.md) 7.1, risk 10).
 
 `tests/rules.rs` reads the source and the manifest and fails if a rule is
 broken. It also plants a bad line of each kind and checks that the scan

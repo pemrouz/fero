@@ -22,11 +22,12 @@
 //! Rules this crate keeps: no `std`, no `unsafe`, no I/O; it depends on
 //! `wire` and `rule` only; no hashed containers, no floats, and no `usize`
 //! or `isize` in any file: a slice position comes from `wire`'s number
-//! bridge, so no machine-sized number sits in state. No file names the
+//! bridge, so the kernel names no machine-sized type. No file names the
 //! simulator, Raft, a clock, a random source, a build-time setting or a file
 //! read while building, and no `#[path]` or `cfg` on the target picks its
-//! code: the kernel reads only its inputs, so a seed replays it byte for
-//! byte, native and as WASM.
+//! code: the kernel reads only its inputs, so that a seed replays it byte
+//! for byte, native and as WASM. A scan cannot see a `usize` the compiler
+//! infers, so this is likely, not certain (DESIGN.md, risk 10).
 //! `tests/rules.rs` reads the source and fails if a rule is broken.
 
 #![no_std]

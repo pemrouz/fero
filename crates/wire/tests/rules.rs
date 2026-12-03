@@ -32,8 +32,12 @@
 //!
 //! The WASM build is 32-bit and the native build is 64-bit. A machine-sized
 //! number in a byte form would make the two disagree. The bytes are fero's
-//! wire and its log, so the two builds must agree to the byte. So the same
-//! code runs in both: none is picked by the target.
+//! wire and its log, so the two builds must agree to the byte. So no code is
+//! picked by the target. These scans make a split less likely, not
+//! impossible: a scan of words cannot see a `usize` the compiler infers
+//! (`v.len()`), nor an attribute a macro builds from its input. The backstop
+//! is a compare of the two builds with the kernel inside (the kernel's
+//! design, risk 10).
 //!
 //! The scan reads a file as the compiler does. A comment is left out, but a
 //! `//` inside a string starts no comment, and a string, a character or a

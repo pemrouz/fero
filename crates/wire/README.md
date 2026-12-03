@@ -34,8 +34,14 @@ golden bytes made by hand from the page.
   only a feature or `test`. So no `cfg` on `target_pointer_width`,
   `target_arch`, the target's other settings, `unix`, `windows`, `panic`
   (it differs between the two builds) or `debug_assertions`, and no
-  `cfg_select!`. Both builds run the same code, so they write the same
-  bytes.
+  `cfg_select!`. So both builds should run the same code and write the
+  same bytes.
+
+These scans make a split between the two builds less likely, not
+impossible: a scan of words cannot see a `usize` the compiler infers, such
+as `v.len()`. The backstop is a compare of the two builds with the kernel
+inside, which can run once the simulator runs the kernel; it is not a gate
+yet (the kernel's [design](../kernel/DESIGN.md), 7.1, risk 10).
 
 `tests/rules.rs` reads the source and the manifest and fails if a rule is
 broken. It also plants a bad line of each kind and checks that the scan
