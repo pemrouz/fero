@@ -510,6 +510,10 @@ impl Session {
             return;
         }
         let g = ix(a.group);
+        // @rule route-smart.1: no answer here carries a slot's row (every
+        // slot stays in its group), so the server an answer names is taken
+        // as the leader of the ask's group, as for a moved with no row: a
+        // leader's refusal during a transfer (`writer-judging.11`).
         if let Some(l) = ans.leader {
             self.lead[g] = Some(l);
         }
