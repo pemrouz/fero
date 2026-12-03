@@ -677,6 +677,7 @@ const CASES: &[(&str, Case)] = &[
     ("batch-long", Good(Meaning::Batch(HEAD, LONG))),
     ("bad-batch-crc", Bad(Form::Batch, Refused::BadCrc)),
     ("bad-batch-length", Bad(Form::Batch, Refused::BadLength)),
+    ("bad-batch-short", Bad(Form::Batch, Refused::BadLength)),
     ("bad-batch-entry-kind-1", Bad(Form::Batch, Refused::BadEntryKind)),
     ("bad-batch-count-past", Bad(Form::Batch, Refused::PastEnd)),
     ("bad-batch-trailing", Bad(Form::Batch, Refused::Trailing)),

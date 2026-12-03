@@ -182,6 +182,8 @@ CRC-32. Eight hold the right checksum, so the five other `bad-batch-`
 files are refused for the fault their names give, not for the checksum.
 `bad-batch-crc` holds a wrong one on purpose. `batch-long`'s checksum was
 worked out the same two ways after the review of step A4, and they agreed.
+`bad-batch-short` has no checksum at all: its length is the bytes it
+holds, 51, fewer than an empty batch's 55, so it is refused `BadLength`.
 
 Three files hold the forms where a codec most often breaks.
 `record-long`'s length is 147, a `varint` of two bytes. In

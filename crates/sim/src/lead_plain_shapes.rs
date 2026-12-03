@@ -612,15 +612,13 @@ pub fn slot(payload: &[u8]) -> u16 {
 }
 
 /// One batch (SHAPES 5.3), from one Raft entry's bytes. In order: the
-/// length against the bytes, the checksum, the head, then each record.
+/// length against the bytes and against an empty batch's, the checksum,
+/// the head, then each record.
 pub fn read_batch(entry: &[u8]) -> Result<(Head, Vec<Record>), Refused> {
     let mut r = Reader::new(entry);
     let length = r.u32()?;
-    if u64::from(length) != len64(entry) {
+    if u64::from(length) != len64(entry) || len64(entry) < HEAD_BYTES + 4 {
         return Err(Refused::BadLength);
-    }
-    if len64(entry) < HEAD_BYTES + 4 {
-        return Err(Refused::PastEnd);
     }
     let covered = len64(entry) - 4;
     let mut sum = Reader::new(&entry[ix64(covered)..]);
