@@ -1,0 +1,9 @@
+1c                       # SHAPES 5.2 field 1 length: 28 bytes follow
+00                       # SHAPES 5.2 field 2 kind: type 0 update, record kind 0 a data change, no at, no mark, no more flags
+05                       # SHAPES 5.2 field 4 slot sequence: 5
+09 00 00 00 00 00 00 00  # SHAPES 5.2 field 5 stream: u64, 9
+03                       # SHAPES 5.2 field 6 number: 3
+02                       # SHAPES 5.2 field 7 floor: 2
+01 01 02 75 31           # SHAPES 5.2 field 11 the change, as SHAPES 5.1: row key, 1 step, "u1"
+01 01 04 6e 61 6d 65     # SHAPES 5.2 field 11 the change, as SHAPES 5.1: field path, 1 step, "name"
+07 02 61 62              # SHAPES 5.2 field 11 the change, as SHAPES 5.1: the value, text "ab"

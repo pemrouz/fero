@@ -1,0 +1,4 @@
+01 01 02 75 31  # SHAPES 5.2 field 11 outcome: its key's row key, 1 step, tag 1 text, "u1"
+00              # SHAPES 5.2 field 11 outcome: its key's field path, 0 steps
+01              # SHAPES 5.2 field 11 outcome 1: a resent attempt's refusal
+32              # SHAPES 11.7 refusal code, a u8: 50, conflict

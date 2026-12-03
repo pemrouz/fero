@@ -1,0 +1,4 @@
+03  # SHAPES 5.2 field 1 length: 3 bytes follow
+03  # SHAPES 5.2 field 2 kind: change type 3, the one free code, which a reader must understand; refused
+05  # SHAPES 5.2 field 4 slot sequence: 5
+00  # SHAPES 5.2 a byte of the record

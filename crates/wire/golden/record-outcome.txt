@@ -1,0 +1,8 @@
+14                       # SHAPES 5.2 field 1 length: 20 bytes follow
+04                       # SHAPES 5.2 field 2 kind: type 0, record kind 1 an outcome with no change
+06                       # SHAPES 5.2 field 4 slot sequence: 6
+09 00 00 00 00 00 00 00  # SHAPES 5.2 field 5 stream: u64, 9
+04                       # SHAPES 5.2 field 6 number: 4
+04                       # SHAPES 5.2 field 7 floor: 4
+01 01 02 75 31 00        # SHAPES 5.2 field 11 outcome: its key, row "u1", no field path
+01 32                    # SHAPES 5.2 field 11 outcome 1, a resent attempt's refusal, code 50 conflict

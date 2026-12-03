@@ -1,0 +1,4 @@
+03  # SHAPES 5.2 field 1 length: 3 bytes follow
+80  # SHAPES 5.2 field 2 kind: a data change, bit 7 more flags follow
+00  # SHAPES 5.2 field 3 more flags: a last byte of 0, which a writer never sends; refused
+05  # SHAPES 5.2 field 4 slot sequence: 5

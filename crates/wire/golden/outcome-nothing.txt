@@ -1,0 +1,3 @@
+02 01 02 65 75 01 02 75 31  # SHAPES 5.2 field 11 outcome: its key's row key, 2 steps, "eu" then "u1"
+00                          # SHAPES 5.2 field 11 outcome: its key's field path, 0 steps
+02                          # SHAPES 5.2 field 11 outcome 2: a remove of nothing

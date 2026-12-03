@@ -12,9 +12,13 @@
 use std::fs;
 use std::path::Path;
 
-use wire::change::{put_change, Change, Step, Type};
+use wire::change::{put_change, put_steps, Change, Step, Steps, Type};
 use wire::crc::crc32;
-use wire::num::{put_int, put_u16, put_u32, put_u64, put_varint};
+use wire::num::{len64, put_int, put_u16, put_u32, put_u64, put_varint};
+use wire::record::{
+    put_change_record, put_outcome, put_outcome_record, Body, Mark, Numbers, Outcome, Record, HAS_AT, HAS_MARK,
+    HAS_MORE,
+};
 use wire::slot::{slot_of, SLOT_MASK};
 use wire::text::{put_bytes, put_text};
 use wire::value::{put_value, Value};
@@ -104,6 +108,136 @@ impl<'a> CBack<'a> {
     }
 }
 
+/// What a record holds, as a golden case says it.
+#[derive(Clone, Debug, PartialEq)]
+enum RB<'a> {
+    Change(C<'a>),
+    Outcome(&'a [Step<'a>], Outcome),
+    Mark,
+    Skipped(u8),
+}
+
+/// A record as a golden case says it (SHAPES 5.2). `numbers` is `None`
+/// only for a kind a reader skips.
+#[derive(Clone, Debug, PartialEq)]
+struct R<'a> {
+    seq: u64,
+    more: &'a [u8],
+    numbers: Option<Numbers>,
+    mark: Option<Mark<'a>>,
+    body: RB<'a>,
+    tail: &'a [u8],
+}
+
+/// What a record holds, as the reader gives it back.
+#[derive(Clone, Debug, PartialEq)]
+enum RBBack<'a> {
+    Change(CBack<'a>),
+    Outcome(Vec<Step<'a>>, Outcome),
+    Mark,
+    Skipped(u8),
+}
+
+/// A record as the reader gives it back.
+#[derive(Clone, Debug, PartialEq)]
+struct RBack<'a> {
+    seq: u64,
+    more: &'a [u8],
+    numbers: Option<Numbers>,
+    mark: Option<Mark<'a>>,
+    body: RBBack<'a>,
+    tail: &'a [u8],
+}
+
+impl<'a> R<'a> {
+    /// Writes the record. One with no mark, no more flags and no tail is
+    /// written by wire's record writers; wire writes no mark and no more
+    /// flags, so the others are laid out here, field by field, from wire's
+    /// field writers.
+    fn write(&self, out: &mut Vec<u8>) {
+        let plain = self.mark.is_none() && self.more.is_empty() && self.tail.is_empty();
+        match (&self.body, self.numbers, plain) {
+            (RB::Change(c), Some(n), true) => {
+                let mut b = Vec::new();
+                c.write(&mut b);
+                let change = Reader::new(&b).change(c.ty, c.at.is_some()).unwrap();
+                put_change_record(out, self.seq, &n, &change);
+            }
+            (RB::Outcome(rows, outcome), Some(n), true) => {
+                let mut b = Vec::new();
+                put_steps(&mut b, rows);
+                let steps = Reader::new(&b).steps().unwrap();
+                put_outcome_record(out, self.seq, &n, &steps, *outcome);
+            }
+            _ => self.lay_out(out),
+        }
+    }
+
+    fn lay_out(&self, out: &mut Vec<u8>) {
+        let flags = if self.mark.is_some() { HAS_MARK } else { 0 } | if self.more.is_empty() { 0 } else { HAS_MORE };
+        let mut inner = vec![match &self.body {
+            RB::Change(c) => c.ty.code() | if c.at.is_some() { HAS_AT } else { 0 } | flags,
+            RB::Outcome(..) => (1 << 2) | flags,
+            RB::Mark => (2 << 2) | flags,
+            RB::Skipped(kind) => (kind << 2) | flags,
+        }];
+        inner.extend_from_slice(self.more);
+        put_varint(&mut inner, self.seq);
+        if let Some(n) = self.numbers {
+            put_u64(&mut inner, n.stream);
+            put_varint(&mut inner, n.number);
+            put_varint(&mut inner, n.floor);
+        }
+        if let Some(m) = self.mark {
+            put_text(&mut inner, m.reader);
+            put_u16(&mut inner, m.slot);
+            put_varint(&mut inner, m.place);
+        }
+        match &self.body {
+            RB::Change(c) => c.write(&mut inner),
+            RB::Outcome(rows, outcome) => {
+                let mut b = Vec::new();
+                put_steps(&mut b, rows);
+                put_outcome(&mut inner, &Reader::new(&b).steps().unwrap(), *outcome);
+            }
+            RB::Mark | RB::Skipped(_) => {}
+        }
+        inner.extend_from_slice(self.tail);
+        put_varint(out, len64(&inner));
+        out.extend_from_slice(&inner);
+    }
+
+    fn back(&self) -> RBack<'a> {
+        RBack {
+            seq: self.seq,
+            more: self.more,
+            numbers: self.numbers,
+            mark: self.mark,
+            body: match &self.body {
+                RB::Change(c) => RBBack::Change(c.back()),
+                RB::Outcome(rows, outcome) => RBBack::Outcome(rows.to_vec(), *outcome),
+                RB::Mark => RBBack::Mark,
+                RB::Skipped(kind) => RBBack::Skipped(*kind),
+            },
+            tail: self.tail,
+        }
+    }
+}
+
+impl<'a> RBack<'a> {
+    fn of(rec: &Record<'a>) -> Self {
+        let (numbers, mark, body) = match rec.body {
+            Body::Change { numbers, mark, change } => (Some(numbers), mark, RBBack::Change(CBack::of(&change))),
+            Body::Outcome { numbers, mark, row, outcome } => {
+                (Some(numbers), mark, RBBack::Outcome(row.collect(), outcome))
+            }
+            Body::Mark { numbers, mark } => (Some(numbers), Some(mark), RBBack::Mark),
+            Body::Skipped { kind } => (None, None, RBBack::Skipped(kind)),
+        };
+        RBack { seq: rec.seq, more: rec.more, numbers, mark, body, tail: rec.tail }
+    }
+}
+
 /// `n` arrays one inside another, each holding one item, around null.
 fn nested(n: u32) -> Value {
     (0..n).fold(Value::Null, |inner, _| Value::Array(vec![inner]))
@@ -137,6 +271,14 @@ enum Meaning<'a> {
     Change(C<'a>),
     /// A change as the reader gives it back.
     ChangeBack(CBack<'a>),
+    /// An outcome's field 11: its row key's steps, then the outcome.
+    Outcome(&'a [Step<'a>], Outcome),
+    /// An outcome as the reader gives it back.
+    OutcomeBack(Vec<Step<'a>>, Outcome),
+    /// A record (SHAPES 5.2).
+    Record(R<'a>),
+    /// A record as the reader gives it back.
+    RecordBack(RBack<'a>),
 }
 
 /// Which form a file's bytes are read as.
@@ -156,10 +298,16 @@ enum Form {
     Value,
     /// A change of this type, with `at` when the flag says so.
     Change(Type, bool),
+    /// An outcome's field 11.
+    Outcome,
+    /// A record.
+    Record,
 }
 
 /// A golden file's case: bytes that say a meaning, or bytes the page makes
-/// illegal in a form, with the refusal they must get.
+/// illegal in a form, with the refusal they must get. The cases sit in one
+/// constant table, so a large meaning costs nothing worth a box.
+#[allow(clippy::large_enum_variant)]
 enum Case {
     Good(Meaning<'static>),
     Bad(Form, Refused),
@@ -169,6 +317,10 @@ use Case::{Bad, Good};
 
 const U1: Step<'static> = Step::Text("u1");
 const UPDATE: Form = Form::Change(Type::Update, false);
+const N9: Numbers = Numbers { stream: 9, number: 3, floor: 2 };
+const TOTALS: Mark<'static> = Mark { reader: "totals", slot: 7, place: 300 * 256 + 1 };
+/// A change to row `u1` that sets it to null: 7 bytes.
+const U1_NULL: C<'static> = C { ty: Type::Update, rows: &[U1], path: &[], at: None, value: Some(V::Null) };
 
 /// Every golden file, by name without `.txt`, and its case.
 const CASES: &[(&str, Case)] = &[
@@ -280,6 +432,136 @@ const CASES: &[(&str, Case)] = &[
     ("bad-change-step-2-53", Bad(UPDATE, Refused::StepTooBig)),
     ("bad-change-step-tag-3", Bad(UPDATE, Refused::BadStep)),
     ("bad-change-no-row", Bad(UPDATE, Refused::EmptyKey)),
+    ("outcome-refused", Good(Meaning::Outcome(&[U1], Outcome::Refusal(50)))),
+    ("outcome-nothing", Good(Meaning::Outcome(&[Step::Text("eu"), U1], Outcome::Nothing))),
+    ("outcome-call-taken", Good(Meaning::Outcome(&[Step::Number(7)], Outcome::CallTaken))),
+    ("bad-outcome-path", Bad(Form::Outcome, Refused::BadOutcome)),
+    ("bad-outcome-4", Bad(Form::Outcome, Refused::BadOutcome)),
+    ("bad-outcome-code-0", Bad(Form::Outcome, Refused::BadOutcome)),
+    (
+        "record-change",
+        Good(Meaning::Record(R {
+            seq: 5,
+            more: &[],
+            numbers: Some(N9),
+            mark: None,
+            body: RB::Change(C {
+                ty: Type::Update,
+                rows: &[U1],
+                path: &[Step::Text("name")],
+                at: None,
+                value: Some(V::Text("ab")),
+            }),
+            tail: &[],
+        })),
+    ),
+    (
+        "record-outcome",
+        Good(Meaning::Record(R {
+            seq: 6,
+            more: &[],
+            numbers: Some(Numbers { stream: 9, number: 4, floor: 4 }),
+            mark: None,
+            body: RB::Outcome(&[U1], Outcome::Refusal(50)),
+            tail: &[],
+        })),
+    ),
+    (
+        "record-remove-depth-2",
+        Good(Meaning::Record(R {
+            seq: 300,
+            more: &[],
+            numbers: Some(Numbers { stream: 9, number: 5, floor: 1 }),
+            mark: None,
+            body: RB::Change(C {
+                ty: Type::Remove,
+                rows: &[Step::Text("eu"), U1],
+                path: &[Step::Text("x")],
+                at: None,
+                value: None,
+            }),
+            tail: &[],
+        })),
+    ),
+    (
+        "record-insert-at",
+        Good(Meaning::Record(R {
+            seq: 8,
+            more: &[],
+            numbers: Some(Numbers { stream: 9, number: 6, floor: 6 }),
+            mark: None,
+            body: RB::Change(C {
+                ty: Type::Insert,
+                rows: &[Step::Text("l")],
+                path: &[],
+                at: Some(Step::Number(2)),
+                value: Some(V::Int(7)),
+            }),
+            tail: &[],
+        })),
+    ),
+    (
+        "record-mark",
+        Good(Meaning::Record(R {
+            seq: 7,
+            more: &[],
+            numbers: Some(Numbers { stream: 42, number: 1, floor: 1 }),
+            mark: Some(TOTALS),
+            body: RB::Change(C { ty: Type::Update, rows: &[U1], path: &[], at: None, value: Some(V::Int(5)) }),
+            tail: &[],
+        })),
+    ),
+    (
+        "record-bare-mark",
+        Good(Meaning::Record(R {
+            seq: 7,
+            more: &[],
+            numbers: Some(Numbers { stream: 42, number: 2, floor: 1 }),
+            mark: Some(Mark { place: 300 * 256 + 2, ..TOTALS }),
+            body: RB::Mark,
+            tail: &[],
+        })),
+    ),
+    (
+        "record-more-flags",
+        Good(Meaning::Record(R {
+            seq: 9,
+            more: &[0x01],
+            numbers: Some(Numbers { stream: 9, number: 7, floor: 7 }),
+            mark: None,
+            body: RB::Change(U1_NULL),
+            tail: &[0xe8, 0x07],
+        })),
+    ),
+    (
+        "record-tail",
+        Good(Meaning::Record(R {
+            seq: 10,
+            more: &[],
+            numbers: Some(Numbers { stream: 9, number: 8, floor: 8 }),
+            mark: None,
+            body: RB::Change(U1_NULL),
+            tail: &[0xaa, 0xbb, 0xcc],
+        })),
+    ),
+    (
+        "record-skip-kind-5",
+        Good(Meaning::Record(R {
+            seq: 11,
+            more: &[],
+            numbers: None,
+            mark: None,
+            body: RB::Skipped(5),
+            tail: &[0x01, 0x02, 0x03, 0x04],
+        })),
+    ),
+    ("bad-record-no-stream", Bad(Form::Record, Refused::PastEnd)),
+    ("bad-record-kind-3", Bad(Form::Record, Refused::MustUnderstand)),
+    ("bad-record-type-3", Bad(Form::Record, Refused::MustUnderstand)),
+    ("bad-record-outcome-at", Bad(Form::Record, Refused::BadKind)),
+    ("bad-record-mark-slot", Bad(Form::Record, Refused::BadSlot)),
+    ("bad-record-flags-zero", Bad(Form::Record, Refused::EmptyFlags)),
+    ("bad-record-change-past-length", Bad(Form::Record, Refused::PastEnd)),
 ];
 
 impl Meaning<'_> {
@@ -299,6 +581,8 @@ impl Meaning<'_> {
             Meaning::Value(_) | Meaning::Nested(_) | Meaning::Decoded(_) => Form::Value,
             Meaning::Change(c) => Form::Change(c.ty, c.at.is_some()),
             Meaning::ChangeBack(c) => Form::Change(c.ty, c.at.is_some()),
+            Meaning::Outcome(..) | Meaning::OutcomeBack(..) => Form::Outcome,
+            Meaning::Record(_) | Meaning::RecordBack(_) => Form::Record,
         }
     }
 
@@ -308,6 +592,8 @@ impl Meaning<'_> {
             Meaning::Value(v) => Meaning::Decoded(v.value()),
             Meaning::Nested(n) => Meaning::Decoded(nested(*n)),
             Meaning::Change(c) => Meaning::ChangeBack(c.back()),
+            Meaning::Outcome(rows, outcome) => Meaning::OutcomeBack(rows.to_vec(), *outcome),
+            Meaning::Record(rec) => Meaning::RecordBack(rec.back()),
             other => other.clone(),
         }
     }
@@ -340,7 +626,15 @@ impl Meaning<'_> {
             Meaning::Nested(n) => put_value(out, &nested(n)),
             Meaning::Decoded(ref v) => put_value(out, v),
             Meaning::Change(ref c) => c.write(out),
-            Meaning::ChangeBack(_) => unreachable!("a meaning read back is never written"),
+            Meaning::Outcome(rows, outcome) => {
+                let mut b = Vec::new();
+                put_steps(&mut b, rows);
+                put_outcome(out, &Reader::new(&b).steps().unwrap(), outcome);
+            }
+            Meaning::Record(ref rec) => rec.write(out),
+            Meaning::ChangeBack(_) | Meaning::OutcomeBack(..) | Meaning::RecordBack(_) => {
+                unreachable!("a meaning read back is never written")
+            }
         }
     }
 }
@@ -380,6 +674,11 @@ fn read<'a>(form: Form, r: &mut Reader<'a>) -> Result<Meaning<'a>, Refused> {
         }
         Form::Value => Meaning::Decoded(r.value_tree()?),
         Form::Change(ty, at) => Meaning::ChangeBack(CBack::of(&r.change(ty, at)?)),
+        Form::Outcome => {
+            let (row, outcome): (Steps<'a>, Outcome) = r.outcome()?;
+            Meaning::OutcomeBack(row.collect(), outcome)
+        }
+        Form::Record => Meaning::RecordBack(RBack::of(&r.record()?)),
     })
 }
 

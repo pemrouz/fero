@@ -1,0 +1,8 @@
+16                       # SHAPES 5.2 field 1 length: 22 bytes follow
+00                       # SHAPES 5.2 field 2 kind: type 0 update, record kind 0
+0a                       # SHAPES 5.2 field 4 slot sequence: 10
+09 00 00 00 00 00 00 00  # SHAPES 5.2 field 5 stream: u64, 9
+08                       # SHAPES 5.2 field 6 number: 8
+08                       # SHAPES 5.2 field 7 floor: 8
+01 01 02 75 31 00 01     # SHAPES 5.2 field 11 the change, as SHAPES 5.1: row key "u1", no field path, value null
+aa bb cc                 # SHAPES 5.2 field 15 what a newer writer adds: stepped over (SHAPES 11.11)

@@ -20,9 +20,11 @@
 //! - `value`: a value, written, read strictly, walked and compared;
 //! - `edit`: a field set or removed inside a value's bytes, by `data` 5's
 //!   laws;
-//! - `change`: a change, its key as two lists of steps, `at` and the value.
+//! - `change`: a change, its key as two lists of steps, `at` and the value;
+//! - `record`: a record in the log, written in place into a batch's buffer
+//!   and read strictly, its marks and its unknown tail included.
 //!
-//! Still to come: records, batches and the ask's parts.
+//! Still to come: batches and the ask's parts.
 //!
 //! Every read is strict. It never panics and never reads past the end of its
 //! bytes: it gives a [`Refused`] that names what was wrong, and leaves the
@@ -43,6 +45,7 @@ pub mod change;
 pub mod crc;
 pub mod edit;
 pub mod num;
+pub mod record;
 pub mod slot;
 pub mod text;
 pub mod value;
@@ -121,4 +124,16 @@ pub enum Refused {
     /// change type 3, or record kind 3 (an expiry, slice 4), 4 (a system
     /// record, whose bodies are not drawn yet) or 7 (SHAPES 11.3, 11.11).
     MustUnderstand,
+    /// A kind byte whose bits do not fit together (SHAPES 5.2): an outcome
+    /// or a bare mark with a change type or `at`, or a bare mark with no
+    /// mark.
+    BadKind,
+    /// A record's last more-flags byte of 0: a writer with no flag to set
+    /// leaves the kind byte's bit 7 clear (SHAPES 5.2).
+    EmptyFlags,
+    /// A mark's source slot of 4,096 or more (SHAPES 2, 5.2 field 9).
+    BadSlot,
+    /// An outcome other than 1 to 3, a refusal code of 0, which means done,
+    /// or an outcome's key with a field-path step (SHAPES 5.2 field 11).
+    BadOutcome,
 }

@@ -1,0 +1,3 @@
+01 01 02 75 31  # SHAPES 5.2 field 11 outcome: its key's row key, 1 step, "u1"
+01 01 01 78     # SHAPES 5.2 field 11 outcome: a field path of 1 step, "x", which an outcome never has; refused
+02              # SHAPES 5.2 field 11 outcome 2: a remove of nothing

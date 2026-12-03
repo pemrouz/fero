@@ -1,0 +1,3 @@
+02  # SHAPES 5.2 field 1 length: 2 bytes follow
+00  # SHAPES 5.2 field 2 kind: a data change
+05  # SHAPES 5.2 field 4 slot sequence: 5; then the record ends, with no field 5, which every kind 0 record holds; refused

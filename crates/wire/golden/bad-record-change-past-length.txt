@@ -1,0 +1,9 @@
+1b                       # SHAPES 5.2 field 1 length: 27 bytes follow, one short of the change's end
+00                       # SHAPES 5.2 field 2 kind: a data change
+05                       # SHAPES 5.2 field 4 slot sequence: 5
+09 00 00 00 00 00 00 00  # SHAPES 5.2 field 5 stream: u64, 9
+03                       # SHAPES 5.2 field 6 number: 3
+02                       # SHAPES 5.2 field 7 floor: 2
+01 01 02 75 31           # SHAPES 5.2 field 11 the change, as SHAPES 5.1: row key "u1"
+01 01 04 6e 61 6d 65     # SHAPES 5.2 field 11 the change, as SHAPES 5.1: field path "name"
+07 02 61 62              # SHAPES 5.2 field 11 the change: text "ab", whose last byte is past the length; refused

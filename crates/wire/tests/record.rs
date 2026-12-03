@@ -1,0 +1,474 @@
+//! A record (SHAPES 5.2), written into a batch's buffer in place and read
+//! strictly: its kinds, its marks, its more flags and its unknown tail. Each
+//! refusal is by name and leaves the reader where it was, and seeded random
+//! records, and bytes mutated from them, are read strictly: refused by
+//! name, or read in their one legal form.
+
+use wire::change::{put_change, put_steps, Change, Step, Steps, Type};
+use wire::num::{len64, put_u16, put_u64, put_varint};
+use wire::record::{
+    put_change_record, put_outcome, put_outcome_record, record_kind, Body, Mark, Numbers, Outcome, Record, HAS_AT,
+    HAS_MARK, HAS_MORE,
+};
+use wire::text::put_text;
+use wire::value::{put_value, Value};
+use wire::{Reader, Refused};
+
+/// The bytes of a value.
+fn enc(v: &Value) -> Vec<u8> {
+    let mut out = Vec::new();
+    put_value(&mut out, v);
+    out
+}
+
+/// A change's bytes: its key, `at` and the value.
+fn change_bytes(rows: &[Step<'_>], path: &[Step<'_>], at: Option<Step<'_>>, v: Option<&Value>) -> Vec<u8> {
+    let value = v.map(enc);
+    let mut out = Vec::new();
+    put_change(&mut out, rows, path, at, value.as_deref());
+    out
+}
+
+/// A row key's steps, read strictly.
+fn steps_bytes(rows: &[Step<'_>]) -> Vec<u8> {
+    let mut out = Vec::new();
+    put_steps(&mut out, rows);
+    out
+}
+
+/// A record laid out field by field from the field writers, not from the
+/// record writers: the length, then the kind byte, the more flags, the
+/// slot sequence, fields 5 to 7 when given, the mark when given, field 11
+/// as bytes, and the tail.
+#[allow(clippy::too_many_arguments)]
+fn lay(
+    kind: u8,
+    more: &[u8],
+    seq: u64,
+    numbers: Option<&Numbers>,
+    mark: Option<&Mark<'_>>,
+    body: &[u8],
+    tail: &[u8],
+) -> Vec<u8> {
+    let mut inner = vec![kind];
+    inner.extend_from_slice(more);
+    put_varint(&mut inner, seq);
+    if let Some(n) = numbers {
+        put_u64(&mut inner, n.stream);
+        put_varint(&mut inner, n.number);
+        put_varint(&mut inner, n.floor);
+    }
+    if let Some(m) = mark {
+        put_text(&mut inner, m.reader);
+        put_u16(&mut inner, m.slot);
+        put_varint(&mut inner, m.place);
+    }
+    inner.extend_from_slice(body);
+    inner.extend_from_slice(tail);
+    let mut out = Vec::new();
+    put_varint(&mut out, len64(&inner));
+    out.extend_from_slice(&inner);
+    out
+}
+
+/// The bytes a read record gives back, laid out again from its parts. For
+/// a kind the reader skips, the kind byte is taken from the bytes read,
+/// since its other bits mean nothing to this reader.
+fn again(rec: &Record<'_>) -> Vec<u8> {
+    let more_bit = if rec.more.is_empty() { 0 } else { HAS_MORE };
+    let mark_bit = |m: Option<Mark<'_>>| if m.is_some() { HAS_MARK } else { 0 };
+    match rec.body {
+        Body::Change { numbers, mark, change } => {
+            let rows: Vec<Step<'_>> = change.rows().collect();
+            let path: Vec<Step<'_>> = change.path().collect();
+            let mut body = Vec::new();
+            put_change(&mut body, &rows, &path, change.at(), change.value());
+            let at = if change.at().is_some() { HAS_AT } else { 0 };
+            let kind = change.ty().code() | at | mark_bit(mark) | more_bit;
+            lay(kind, rec.more, rec.seq, Some(&numbers), mark.as_ref(), &body, rec.tail)
+        }
+        Body::Outcome { numbers, mark, row, outcome } => {
+            let mut body = steps_bytes(&row.collect::<Vec<_>>());
+            body.push(0);
+            match outcome {
+                Outcome::Refusal(code) => body.extend_from_slice(&[1, code]),
+                Outcome::Nothing => body.push(2),
+                Outcome::CallTaken => body.push(3),
+            }
+            let kind = (1 << 2) | mark_bit(mark) | more_bit;
+            lay(kind, rec.more, rec.seq, Some(&numbers), mark.as_ref(), &body, rec.tail)
+        }
+        Body::Mark { numbers, mark } => {
+            let kind = (2 << 2) | HAS_MARK | more_bit;
+            lay(kind, rec.more, rec.seq, Some(&numbers), Some(&mark), &[], rec.tail)
+        }
+        Body::Skipped { kind } => {
+            let mut r = Reader::new(rec.bytes);
+            r.varint().unwrap();
+            let byte = r.u8().unwrap();
+            assert_eq!(record_kind(byte), kind);
+            lay(byte, rec.more, rec.seq, None, None, &[], rec.tail)
+        }
+    }
+}
+
+const N: Numbers = Numbers { stream: 0x0102_0304_0506_0708, number: 300, floor: 7 };
+
+#[test]
+fn a_change_record_round_trips_and_carries_the_change_whole() {
+    let cases = [
+        (Type::Update, change_bytes(&[Step::Text("u1")], &[Step::Text("a")], None, Some(&Value::Int(1)))),
+        (Type::Insert, change_bytes(&[Step::Text("l")], &[], Some(Step::Number(3)), Some(&Value::Null))),
+        (Type::Remove, change_bytes(&[Step::Text("eu"), Step::Number(9)], &[], None, None)),
+    ];
+    for (ty, bytes) in cases {
+        let at = ty == Type::Insert;
+        let change = Reader::new(&bytes).change(ty, at).unwrap();
+        let mut out = vec![0xee];
+        put_change_record(&mut out, 1 << 20, &N, &change);
+        // The writer appends after what the buffer holds, in place.
+        assert_eq!(out[0], 0xee);
+        let mut r = Reader::new(&out[1..]);
+        let rec = r.record().unwrap();
+        assert!(r.is_done());
+        assert_eq!(rec.bytes, &out[1..]);
+        assert_eq!((rec.seq, rec.more, rec.tail), (1 << 20, &[][..], &[][..]));
+        let Body::Change { numbers, mark, change: read } = rec.body else { panic!("{:?}", rec.body) };
+        assert_eq!((numbers, mark), (N, None));
+        assert_eq!(read.bytes(), &bytes[..]);
+        // CP2: the change's bytes are the record's last bytes, as the ask
+        // carried them.
+        assert!(out.ends_with(&bytes));
+        assert_eq!(again(&rec), out[1..]);
+    }
+}
+
+#[test]
+fn an_outcome_record_round_trips_for_each_outcome() {
+    for outcome in [Outcome::Refusal(50), Outcome::Refusal(255), Outcome::Nothing, Outcome::CallTaken] {
+        let rows = steps_bytes(&[Step::Text("eu"), Step::Text("u1")]);
+        let row = Reader::new(&rows).steps().unwrap();
+        let mut out = Vec::new();
+        put_outcome_record(&mut out, 4, &N, &row, outcome);
+        let mut r = Reader::new(&out);
+        let rec = r.record().unwrap();
+        assert!(r.is_done());
+        let Body::Outcome { numbers, mark, row: read, outcome: got } = rec.body else { panic!("{:?}", rec.body) };
+        assert_eq!((numbers, mark, got), (N, None, outcome));
+        assert_eq!(read.collect::<Vec<_>>(), [Step::Text("eu"), Step::Text("u1")]);
+        assert_eq!(again(&rec), out);
+        // A change's row key is what an outcome's writer takes.
+        let bytes = change_bytes(&[Step::Text("eu"), Step::Text("u1")], &[Step::Text("x")], None, None);
+        let change = Reader::new(&bytes).change(Type::Remove, false).unwrap();
+        let mut again_out = Vec::new();
+        put_outcome_record(&mut again_out, 4, &N, &change.rows(), outcome);
+        assert_eq!(again_out, out);
+    }
+}
+
+#[test]
+fn marks_are_read_strictly_on_a_change_and_on_a_bare_mark() {
+    let mark = Mark { reader: "totals", slot: 4095, place: 300 * 256 + 255 };
+    let body = change_bytes(&[Step::Text("u1")], &[], None, Some(&Value::Int(5)));
+    let bytes = lay(HAS_MARK, &[], 7, Some(&N), Some(&mark), &body, &[]);
+    let rec = Reader::new(&bytes).record().unwrap();
+    assert!(matches!(rec.body, Body::Change { mark: Some(m), .. } if m == mark));
+    assert_eq!(again(&rec), bytes);
+    let bytes = lay((2 << 2) | HAS_MARK, &[], 7, Some(&N), Some(&mark), &[], &[]);
+    let rec = Reader::new(&bytes).record().unwrap();
+    assert_eq!(rec.body, Body::Mark { numbers: N, mark });
+    // An outcome may carry a mark too.
+    let mut body = steps_bytes(&[Step::Number(1)]);
+    body.extend_from_slice(&[0, 2]);
+    let bytes = lay((1 << 2) | HAS_MARK, &[], 7, Some(&N), Some(&mark), &body, &[]);
+    let rec = Reader::new(&bytes).record().unwrap();
+    assert!(matches!(rec.body, Body::Outcome { mark: Some(m), outcome: Outcome::Nothing, .. } if m == mark));
+    assert_eq!(again(&rec), bytes);
+}
+
+#[test]
+fn the_tail_and_more_flags_are_stepped_over() {
+    let body = change_bytes(&[Step::Text("u1")], &[], None, Some(&Value::Null));
+    // Two more-flags bytes, the first saying one more follows, and fields
+    // this reader does not know.
+    let bytes = lay(HAS_MORE, &[0x81, 0x04], 1, Some(&N), None, &body, &[0xaa, 0xbb]);
+    let mut r = Reader::new(&bytes);
+    let rec = r.record().unwrap();
+    assert!(r.is_done());
+    assert_eq!((rec.more, rec.tail), (&[0x81, 0x04][..], &[0xaa, 0xbb][..]));
+    assert_eq!(again(&rec), bytes);
+    // A record after it is read from where this one ends.
+    let mut two = bytes.clone();
+    two.extend_from_slice(&bytes);
+    let mut r = Reader::new(&two);
+    assert_eq!(r.record().unwrap().seq, 1);
+    assert_eq!(r.record().unwrap().tail, &[0xaa, 0xbb]);
+    assert!(r.is_done());
+}
+
+#[test]
+fn kinds_5_and_6_are_skipped_with_their_slot_sequence_read() {
+    for kind in [5u8, 6] {
+        for bits in [0u8, HAS_AT | HAS_MARK | 1] {
+            let bytes = lay((kind << 2) | bits, &[], 300, None, None, &[], &[9, 9, 9]);
+            let mut r = Reader::new(&bytes);
+            let rec = r.record().unwrap();
+            assert!(r.is_done());
+            assert_eq!((rec.seq, rec.body, rec.tail), (300, Body::Skipped { kind }, &[9, 9, 9][..]));
+            assert_eq!(again(&rec), bytes);
+        }
+    }
+}
+
+#[test]
+fn each_refusal_is_named_and_leaves_the_reader_where_it_was() {
+    let change = change_bytes(&[Step::Text("u1")], &[], None, Some(&Value::Null));
+    let mut outcome = steps_bytes(&[Step::Text("u1")]);
+    outcome.extend_from_slice(&[0, 2]);
+    let mark = Mark { reader: "r", slot: 1, place: 1 };
+    let n = Some(&N);
+    let cases: Vec<(Vec<u8>, Refused)> = vec![
+        // Record kinds a reader must understand and this one does not yet.
+        (lay(3 << 2, &[], 1, n, None, &change, &[]), Refused::MustUnderstand),
+        (lay(4 << 2, &[], 1, n, None, &[0x01], &[]), Refused::MustUnderstand),
+        (lay(7 << 2, &[], 1, n, None, &change, &[]), Refused::MustUnderstand),
+        // Change type 3, in a record of any kind.
+        (lay(3, &[], 1, n, None, &change, &[]), Refused::MustUnderstand),
+        (lay((1 << 2) | 3, &[], 1, n, None, &outcome, &[]), Refused::MustUnderstand),
+        (lay((5 << 2) | 3, &[], 1, None, None, &[], &[]), Refused::MustUnderstand),
+        // Bits that do not fit together.
+        (lay((1 << 2) | 1, &[], 1, n, None, &outcome, &[]), Refused::BadKind),
+        (lay((1 << 2) | HAS_AT, &[], 1, n, None, &outcome, &[]), Refused::BadKind),
+        (lay((2 << 2) | 2 | HAS_MARK, &[], 1, n, Some(&mark), &[], &[]), Refused::BadKind),
+        (lay((2 << 2) | HAS_AT | HAS_MARK, &[], 1, n, Some(&mark), &[], &[]), Refused::BadKind),
+        (lay(2 << 2, &[], 1, n, None, &[], &[]), Refused::BadKind),
+        // A last more-flags byte of 0, alone or after one saying more.
+        (lay(HAS_MORE, &[0x00], 1, n, None, &change, &[]), Refused::EmptyFlags),
+        (lay(HAS_MORE, &[0x81, 0x00], 1, n, None, &change, &[]), Refused::EmptyFlags),
+        // More flags that run past the record.
+        (lay(HAS_MORE, &[0x80], 1, None, None, &[], &[]), Refused::PastEnd),
+        // A mark's slot past the last slot.
+        (lay(HAS_MARK, &[], 1, n, Some(&Mark { slot: 4096, ..mark }), &change, &[]), Refused::BadSlot),
+        (lay(HAS_MARK, &[], 1, n, Some(&Mark { slot: u16::MAX, ..mark }), &change, &[]), Refused::BadSlot),
+        // Bad outcomes.
+        (lay(1 << 2, &[], 1, n, None, &[0x01, 0x01, 0x01, 0x61, 0x00, 0x00], &[]), Refused::BadOutcome),
+        (lay(1 << 2, &[], 1, n, None, &[0x01, 0x01, 0x01, 0x61, 0x00, 0x04], &[]), Refused::BadOutcome),
+        (lay(1 << 2, &[], 1, n, None, &[0x01, 0x01, 0x01, 0x61, 0x00, 0x01, 0x00], &[]), Refused::BadOutcome),
+        (lay(1 << 2, &[], 1, n, None, &[0x01, 0x01, 0x01, 0x61, 0x01, 0x02, 0x00, 0x02], &[]), Refused::BadOutcome),
+        // An outcome whose key names no row.
+        (lay(1 << 2, &[], 1, n, None, &[0x00, 0x00, 0x02], &[]), Refused::EmptyKey),
+        // Fields 5 to 7 missing, or cut.
+        (lay(0, &[], 1, None, None, &[], &[]), Refused::PastEnd),
+        (lay(1 << 2, &[], 1, None, None, &[0x01, 0x02], &[]), Refused::PastEnd),
+        // A change that does not read.
+        (lay(0, &[], 1, n, None, &[0x01, 0x03, 0x00, 0x00, 0x01], &[]), Refused::BadStep),
+        (lay(0, &[], 1, n, None, &[0x01, 0x01, 0x01, 0x61, 0x00, 0x06], &[]), Refused::FloatNotYet),
+        // An empty record, and a length past the bytes.
+        (vec![0x00], Refused::PastEnd),
+        (vec![0x05, 0x00, 0x01], Refused::PastEnd),
+        // A length written long.
+        (vec![0x82, 0x00, 0x00, 0x01], Refused::LongVarint),
+    ];
+    for (bytes, why) in cases {
+        let mut r = Reader::new(&bytes);
+        assert_eq!(r.record(), Err(why), "{bytes:02x?}");
+        assert_eq!(r.rest(), &bytes[..], "{bytes:02x?}: a refused read moved the reader");
+    }
+    // A sequence written long inside a record's length.
+    let mut long_seq = vec![0x03, 5 << 2, 0x81, 0x00];
+    let mut r = Reader::new(&long_seq);
+    assert_eq!(r.record(), Err(Refused::LongVarint));
+    long_seq[0] = 0x02;
+    assert_eq!(Reader::new(&long_seq).record(), Err(Refused::PastEnd));
+}
+
+#[test]
+fn an_outcome_s_field_11_is_read_alone() {
+    let mut bytes = steps_bytes(&[Step::Number(7)]);
+    bytes.extend_from_slice(&[0, 3]);
+    let (row, outcome): (Steps<'_>, Outcome) = Reader::new(&bytes).outcome().unwrap();
+    assert_eq!((row.collect::<Vec<_>>(), outcome), (vec![Step::Number(7)], Outcome::CallTaken));
+    let mut out = Vec::new();
+    put_outcome(&mut out, &Reader::new(&bytes).steps().unwrap(), Outcome::CallTaken);
+    assert_eq!(out, bytes);
+}
+
+/// A fixed xorshift, so every run reads the same bytes.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+
+    fn pick<'a, T>(&mut self, from: &'a [T]) -> &'a T {
+        &from[usize::try_from(self.below(u64::try_from(from.len()).unwrap())).unwrap()]
+    }
+
+    fn step(&mut self) -> Step<'static> {
+        if self.below(2) == 0 {
+            Step::Text(self.pick(&["", "a", "u1", "caf\u{e9}"]))
+        } else {
+            Step::Number(*self.pick(&[0, 1, 127, 128, 300, (1 << 53) - 1]))
+        }
+    }
+
+    fn steps(&mut self, at_least: u64) -> Vec<Step<'static>> {
+        (0..at_least + self.below(3)).map(|_| self.step()).collect()
+    }
+
+    fn number(&mut self) -> u64 {
+        *self.pick(&[0, 1, 127, 128, 300, 1 << 40, u64::MAX])
+    }
+
+    fn numbers(&mut self) -> Numbers {
+        Numbers { stream: self.number(), number: self.number(), floor: self.number() }
+    }
+
+    fn mark(&mut self) -> Option<Mark<'static>> {
+        (self.below(3) == 0).then(|| Mark {
+            reader: self.pick(&["", "totals"]),
+            slot: *self.pick(&[0, 7, 4095]),
+            place: self.number(),
+        })
+    }
+
+    fn bytes(&mut self, most: u64) -> Vec<u8> {
+        (0..self.below(most + 1)).map(|_| *self.pick(&[0x00, 0x01, 0x7f, 0x80, 0xff])).collect()
+    }
+
+    fn more(&mut self) -> Vec<u8> {
+        match self.below(4) {
+            0 => vec![*self.pick(&[0x01, 0x04, 0x7f])],
+            1 => vec![0x81, 0x02],
+            _ => Vec::new(),
+        }
+    }
+
+    /// A random record, written by the record writers when it can be, and
+    /// laid out by hand when it has a mark, more flags or a tail.
+    fn record(&mut self) -> Vec<u8> {
+        let seq = self.number();
+        let n = self.numbers();
+        let more = self.more();
+        let mark = self.mark();
+        let tail = if self.below(3) == 0 { self.bytes(3) } else { Vec::new() };
+        let more_bit = if more.is_empty() { 0 } else { HAS_MORE };
+        let mark_bit = if mark.is_some() { HAS_MARK } else { 0 };
+        let plain = more.is_empty() && mark.is_none() && tail.is_empty();
+        match self.below(5) {
+            0..=2 => {
+                let ty = *self.pick(&[Type::Update, Type::Insert, Type::Remove]);
+                let at = (ty == Type::Insert && self.below(2) == 0).then(|| self.step());
+                let v =
+                    (ty != Type::Remove).then(|| self.pick(&[Value::Null, Value::Int(-1), Value::Bool(true)]).clone());
+                let rows = self.steps(1);
+                let path = self.steps(0);
+                let body = change_bytes(&rows, &path, at, v.as_ref());
+                if plain {
+                    let change: Change<'_> = Reader::new(&body).change(ty, at.is_some()).unwrap();
+                    let mut out = Vec::new();
+                    put_change_record(&mut out, seq, &n, &change);
+                    out
+                } else {
+                    let kind = ty.code() | if at.is_some() { HAS_AT } else { 0 } | mark_bit | more_bit;
+                    lay(kind, &more, seq, Some(&n), mark.as_ref(), &body, &tail)
+                }
+            }
+            3 => {
+                let outcome =
+                    *self.pick(&[Outcome::Refusal(1), Outcome::Refusal(144), Outcome::Nothing, Outcome::CallTaken]);
+                let rows = steps_bytes(&self.steps(1));
+                let row = Reader::new(&rows).steps().unwrap();
+                if plain {
+                    let mut out = Vec::new();
+                    put_outcome_record(&mut out, seq, &n, &row, outcome);
+                    out
+                } else {
+                    let mut body = Vec::new();
+                    put_outcome(&mut body, &row, outcome);
+                    lay((1 << 2) | mark_bit | more_bit, &more, seq, Some(&n), mark.as_ref(), &body, &tail)
+                }
+            }
+            _ => {
+                let mark = mark.unwrap_or(Mark { reader: "r", slot: 1, place: 2 });
+                lay((2 << 2) | HAS_MARK | more_bit, &more, seq, Some(&n), Some(&mark), &[], &tail)
+            }
+        }
+    }
+}
+
+#[test]
+fn random_records_round_trip_and_mutated_bytes_are_read_strictly() {
+    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    let (mut accepted, mut refused) = (0u32, 0u32);
+    for _ in 0..30_000 {
+        let bytes = rng.record();
+        let mut r = Reader::new(&bytes);
+        let rec = r.record().unwrap();
+        assert!(r.is_done());
+        assert_eq!(again(&rec), bytes);
+        // A byte changed, cut or added: refused by name, or read in its one
+        // legal form, taking exactly the bytes the writer gives for it.
+        let mut bad = bytes.clone();
+        let i = usize::try_from(rng.below(u64::try_from(bad.len()).unwrap())).unwrap();
+        match rng.below(3) {
+            0 => bad[i] = u8::try_from(rng.below(256)).unwrap(),
+            1 => bad.truncate(i),
+            _ => bad.insert(i, *rng.pick(&[0x00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x40, 0x80, 0xff])),
+        }
+        let mut r = Reader::new(&bad);
+        match r.record() {
+            Ok(rec) => {
+                let took = bad.len() - r.rest().len();
+                assert_eq!(rec.bytes, &bad[..took]);
+                assert_eq!(again(&rec), bad[..took], "took {:02x?}", &bad[..took]);
+                accepted += 1;
+            }
+            Err(_) => {
+                assert_eq!(r.rest(), &bad[..], "a refused read moved the reader");
+                refused += 1;
+            }
+        }
+    }
+    // Both ways were taken often enough for the check to mean something.
+    assert!(accepted > 3_000 && refused > 3_000, "{accepted} accepted, {refused} refused");
+}
+
+#[test]
+fn random_bytes_are_read_strictly_as_a_record() {
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let mut accepted = 0u32;
+    for _ in 0..200_000 {
+        // A kind byte, often one this reader knows, then bytes drawn from
+        // the edges the varints turn on, framed by a length that fits, or,
+        // one time in four, by any length.
+        let kind = if rng.below(2) == 0 {
+            *rng.pick(&[0x00, 0x02, 0x04, 0x14, 0x18, 0x48, 0x80])
+        } else {
+            u8::try_from(rng.below(256)).unwrap()
+        };
+        let mut inner = vec![kind];
+        inner.extend_from_slice(&rng.bytes(24));
+        let mut bytes = Vec::new();
+        put_varint(&mut bytes, if rng.below(4) == 0 { rng.below(30) } else { len64(&inner) });
+        bytes.extend_from_slice(&inner);
+        let mut r = Reader::new(&bytes);
+        match r.record() {
+            Ok(rec) => {
+                let took = bytes.len() - r.rest().len();
+                assert_eq!(again(&rec), bytes[..took]);
+                accepted += 1;
+            }
+            Err(_) => assert_eq!(r.rest(), &bytes[..], "a refused read moved the reader"),
+        }
+    }
+    assert!(accepted > 1_000, "{accepted} accepted");
+}

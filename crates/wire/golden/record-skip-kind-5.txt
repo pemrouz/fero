@@ -1,0 +1,4 @@
+06           # SHAPES 5.2 field 1 length: 6 bytes follow
+14           # SHAPES 5.2 field 2 kind: type 0, record kind 5, which a reader may skip (SHAPES 11.3)
+0b           # SHAPES 5.2 field 4 slot sequence: 11, read so the cursor moves (SHAPES 11.11 rule 2)
+01 02 03 04  # SHAPES 5.2 fields of kind 5, not drawn: no fields 5 to 7; stepped over by the length

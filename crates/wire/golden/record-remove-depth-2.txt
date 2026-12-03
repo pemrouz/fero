@@ -1,0 +1,8 @@
+1a                       # SHAPES 5.2 field 1 length: 26 bytes follow
+02                       # SHAPES 5.2 field 2 kind: type 2 remove, record kind 0
+ac 02                    # SHAPES 5.2 field 4 slot sequence: 300
+09 00 00 00 00 00 00 00  # SHAPES 5.2 field 5 stream: u64, 9
+05                       # SHAPES 5.2 field 6 number: 5
+01                       # SHAPES 5.2 field 7 floor: 1
+02 01 02 65 75 01 02 75 31  # SHAPES 5.2 field 11 the change, as SHAPES 5.1: row key, 2 steps, "eu" then "u1"
+01 01 01 78              # SHAPES 5.2 field 11 the change, as SHAPES 5.1: field path, 1 step, "x"; no value on a remove

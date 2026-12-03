@@ -1,0 +1,4 @@
+03  # SHAPES 5.2 field 1 length: 3 bytes follow
+0c  # SHAPES 5.2 field 2 kind: record kind 3, an expiry, which a reader must understand and this one does not yet; refused
+05  # SHAPES 5.2 field 4 slot sequence: 5
+00  # SHAPES 5.2 a byte of the record
