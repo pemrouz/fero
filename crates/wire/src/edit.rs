@@ -71,12 +71,14 @@
 //! change read strictly, which they walk in place: an apply needs no copy
 //! of a change's path, so it makes no heap call for one.
 //!
-//! **A leaf written in place.** [`leaf_span`] makes `set_at`'s checks in
-//! its order, then says where the old leaf's bytes sit in the row, but
-//! only where every step walks into an object that holds the field: only
-//! there is `set_at`'s row the old one with the leaf replaced. A server
-//! writes a new leaf of the same length over those bytes, with no copy
-//! (the kernel's design, 2.3); every other write runs `set_at`.
+//! **A leaf written in place, or spliced.** [`leaf_span`] makes `set_at`'s
+//! checks in its order, then says where the old leaf's bytes sit in the
+//! row, but only where every step walks into an object that holds the
+//! field: only there is `set_at`'s row the old one with the leaf replaced,
+//! at any length. A server writes a new leaf of the same length over those
+//! bytes, with no copy, and splices one of another length in, with no
+//! second walk of the path (the kernel's design, 2.3). A write the span
+//! does not find runs `set_at`.
 //!
 //! **What is not copied.** Below a number or a text, the names their own
 //! prototypes add (`toFixed`, `charAt`, ...) read a function in `data` 5
