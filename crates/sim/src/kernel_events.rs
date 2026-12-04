@@ -10,16 +10,23 @@
 //! turns that table red. A test here never switches a rule off, since the
 //! one switch is shared by every thread of a test run.
 //!
-//! At step B1 the door is built and no input's function is, so the one
+//! At step B1 the door is built and no input's function is, so the first
 //! table is E12's: a restart's new copy holds nothing, which needs no
-//! input. Each later step adds its events' tables as it builds them.
+//! input. Each later step adds its events' tables as it builds them. Step
+//! B4 adds E7's apply from the log's bytes and E11's follower, whose
+//! batches are written here by hand with `wire`'s writers.
 
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::lead::SLOTS;
-use kernel::{Chunks, Effects, EndItem, Group, GroupOpts, Input, TableItem};
+use kernel::{Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, TableItem};
+use wire::batch::{begin, seal, Head};
+use wire::change::{put_change, put_steps, Step, Type};
+use wire::record::{put_change_record, put_outcome_record, Numbers, Outcome};
+use wire::value::{put_value, Value};
+use wire::{Keys, Reader};
 
 /// One group, the resource's chunks and the effects of its last step: what
 /// a table drives.
@@ -61,7 +68,11 @@ pub struct Table {
 }
 
 /// Every table, in the page's order of events.
-pub const TABLES: [Table; 1] = [Table { name: "new-copy", event: "E12", run: new_copy }];
+pub const TABLES: [Table; 3] = [
+    Table { name: "apply-bytes", event: "E7", run: apply_bytes },
+    Table { name: "follower", event: "E11", run: follower },
+    Table { name: "new-copy", event: "E12", run: new_copy },
+];
 
 /// Runs one table on a new bench: with every rule on, or with the rule
 /// `off` switched off. The switch is left as the run set it.
@@ -87,6 +98,127 @@ fn want(good: bool, what: &str) -> Result<(), String> {
     } else {
         Err(String::from(what))
     }
+}
+
+/// One record of a table's batch, on the row `["p", row]`.
+enum Rec<'a> {
+    /// A write of `value` at the field path `path`; a whole-row set when
+    /// the path is empty.
+    Set(&'a str, &'a [&'a str], Value),
+    /// A remove at `path`; the whole row's when it is empty.
+    Remove(&'a str, &'a [&'a str]),
+    /// An outcome that changes no row: a remove of nothing.
+    Nothing(&'a str),
+}
+
+/// The text steps of `names`.
+fn steps<'a>(names: &[&'a str]) -> Vec<Step<'a>> {
+    names.iter().map(|s| Step::Text(s)).collect()
+}
+
+/// A row key's bytes, as a place holds them: SHAPES 5.1's row-key list.
+fn key(row: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    put_steps(&mut out, &steps(&["p", row]));
+    out
+}
+
+/// A value's bytes (SHAPES 4).
+fn bytes(v: &Value) -> Vec<u8> {
+    let mut out = Vec::new();
+    put_value(&mut out, v);
+    out
+}
+
+/// An object of int fields.
+fn obj(fields: &[(&str, i32)]) -> Value {
+    Value::Object(fields.iter().map(|&(k, n)| (String::from(k), Value::Int(n))).collect())
+}
+
+/// A batch of `recs` as a leader of `term` seals it, its first record at
+/// offset `base`. Each record's sequence is its offset, so a row's version
+/// after a record is (0, that offset).
+fn batch(term: u64, base: u64, recs: &[Rec<'_>]) -> Vec<u8> {
+    let mut out = Vec::new();
+    begin(&mut out);
+    let mut keys = Keys::new();
+    for (seq, r) in (base..).zip(recs) {
+        let n = Numbers { stream: 1, number: seq, floor: 0 };
+        let mut change = Vec::new();
+        let (ty, row, path, value) = match r {
+            Rec::Set(row, path, v) => (Type::Update, row, path, Some(bytes(v))),
+            Rec::Remove(row, path) => (Type::Remove, row, path, None),
+            Rec::Nothing(row) => {
+                put_steps(&mut change, &steps(&["p", row]));
+                let rows = Reader::new(&change).steps().expect("a row key reads back");
+                put_outcome_record(&mut out, seq, &n, &rows, Outcome::Nothing);
+                continue;
+            }
+        };
+        put_change(&mut change, &steps(&["p", row]), &steps(path), None, value.as_deref());
+        let c = Reader::new(&change).change(ty, false, &mut keys).expect("a change reads back");
+        put_change_record(&mut out, seq, &n, &c);
+    }
+    let head = Head { resource: [0; 16], group: 0, term, base, time: 0 };
+    let count = u32::try_from(recs.len()).expect("a table's batch is short");
+    seal(&mut out, &head, count).expect("a table's batch seals");
+    out
+}
+
+/// Applies `data` as entry `index` of `term`.
+fn apply(b: &mut Bench, index: u64, term: u64, data: &[u8]) {
+    b.step(Input::Apply(Entry { index, term, data }));
+}
+
+/// `Ok` when the applied rows are `rows`, each a row's name, the sequence
+/// of its version and its value, as a set; else what was wanted, and what
+/// the group holds.
+fn want_rows(b: &Bench, rows: &[(&str, u64, Value)], what: &str) -> Result<(), String> {
+    let mut held = Vec::new();
+    b.g.rows(&b.chunks, &mut |k, v, val| held.push((k.to_vec(), v.epoch(), v.seq(), val.to_vec())));
+    held.sort();
+    let mut wanted: Vec<_> = rows.iter().map(|(r, seq, v)| (key(r), 0, *seq, bytes(v))).collect();
+    wanted.sort();
+    want(held == wanted, &format!("{what}: the rows are {held:?}"))
+}
+
+/// E7 from the log's bytes: a new key takes a place at its first
+/// whole-row set, and a later whole-row set finds that place through the
+/// key index (`row-store.1`); a field write and a field remove apply to
+/// the row's bytes (`fold-all.1`); the version moves even when the value
+/// does not (`row-version.1`); and each record that moved a version makes
+/// a notice. A record on a row that is not there changes nothing.
+fn apply_bytes(b: &mut Bench) -> Result<(), String> {
+    let one = obj(&[("a", 1)]);
+    let recs = [Rec::Set("x", &[], one), Rec::Set("x", &["a"], Value::Int(2)), Rec::Set("x", &["a"], Value::Int(2))];
+    apply(b, 1, 1, &batch(1, 1, &recs));
+    want(b.g.applied() == 1, "entry 1 is applied")?;
+    want(b.fx.made == 3, &format!("each of entry 1's three records made a notice, not {}", b.fx.made))?;
+    let what = "after entry 1, the field write is in the row, and its version moved at the write of the same value";
+    want_rows(b, &[("x", 3, obj(&[("a", 2)]))], what)?;
+    let recs = [Rec::Set("x", &[], obj(&[("a", 3), ("b", 4)])), Rec::Remove("x", &["b"]), Rec::Remove("y", &[])];
+    apply(b, 2, 1, &batch(1, 4, &recs));
+    want(b.fx.made == 2, &format!("entry 2's set and field remove made a notice each, not {}", b.fx.made))?;
+    let what = "after entry 2, the second set found the row's place, the field remove applied, and the remove of a row not there changed nothing";
+    want_rows(b, &[("x", 5, obj(&[("a", 3)]))], what)
+}
+
+/// E11, a follower applies: E7 from the log's bytes, each entry once and
+/// in order, across a new leader's own empty entry and a new term. An
+/// outcome record takes an offset and changes no row.
+fn follower(b: &mut Bench) -> Result<(), String> {
+    apply(b, 1, 1, &[]);
+    want(b.g.applied() == 1 && b.fx.made == 0, "a new leader's empty entry is applied and makes no notice")?;
+    let recs = [Rec::Set("x", &[], obj(&[])), Rec::Nothing("z"), Rec::Set("y", &[], Value::Int(7))];
+    apply(b, 2, 1, &batch(1, 1, &recs));
+    want(b.fx.made == 2, &format!("entry 2's two sets made a notice each, not {}", b.fx.made))?;
+    want_rows(b, &[("x", 1, obj(&[])), ("y", 3, Value::Int(7))], "after entry 2")?;
+    let recs = [Rec::Set("x", &["k"], Value::Int(1)), Rec::Remove("y", &[])];
+    apply(b, 3, 2, &batch(2, 4, &recs));
+    want(b.g.applied() == 3, "entry 3 is applied")?;
+    want(b.fx.made == 2, &format!("entry 3's field write and remove made a notice each, not {}", b.fx.made))?;
+    let what = "after entry 3, of term 2, the field write is in the row and the removed row is gone";
+    want_rows(b, &[("x", 4, obj(&[("k", 1)]))], what)
 }
 
 /// E12, a restart: memory goes. A new copy has applied nothing and taken
