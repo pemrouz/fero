@@ -181,12 +181,14 @@ impl Group {
 
 #[cfg(test)]
 mod tests {
+    use alloc::vec;
     use alloc::vec::Vec;
 
     use wire::batch::{begin, seal, Head};
     use wire::change::{put_change, Type};
     use wire::edit::Step;
     use wire::record::{put_change_record, Numbers};
+    use wire::value::{put_value, Value};
     use wire::{Keys, Reader, Version};
 
     use crate::{Chunks, Effects, Entry, Group, GroupOpts, Input, Notice};
@@ -328,5 +330,74 @@ mod tests {
         let mut out = Vec::new();
         let p = c.place(0);
         assert_eq!((p.value(&g.big, &mut out), p.applied(), p.here_applied()), (undefined, v(9), true));
+    }
+
+    /// A value's bytes (SHAPES 4).
+    fn enc(value: &Value) -> Vec<u8> {
+        let mut out = Vec::new();
+        put_value(&mut out, value);
+        out
+    }
+
+    /// Each way a fold can go gives its notice's flags and version: a leaf
+    /// written as it was, one written in place, `undefined` over a missing
+    /// field (the same, through `set_at`'s copy), one of another length, a
+    /// missing field removed, a field removed, and a whole remove. A
+    /// refused edit, a second whole remove and a field edit on the removed
+    /// row make no notice and keep the row's version.
+    #[test]
+    fn each_way_a_fold_goes_gives_its_flags_and_version() {
+        #[cfg(feature = "switch")]
+        rule::switch_all_on();
+        let mut g = Group::new(&OPTS);
+        let (mut c, mut fx) = (Chunks::new(), Effects::new());
+        let list = Value::Array(vec![Value::Int(1)]);
+        let row = enc(&Value::Object(vec![("a".into(), Value::Int(1)), ("l".into(), list)]));
+        let (one, two, undefined) = (enc(&Value::Int(1)), enc(&Value::Int(2)), enc(&Value::Undefined));
+        let long = enc(&Value::Text("a longer leaf".into()));
+        let (a, b, z) = ([Step::Text("a")], [Step::Text("b")], [Step::Text("z")]);
+        let item = [Step::Text("l"), Step::Number(0)];
+        let recs = [
+            (Type::Update, &[][..], Some(&row[..])),
+            (Type::Update, &a[..], Some(&one[..])),
+            (Type::Update, &a[..], Some(&two[..])),
+            (Type::Update, &b[..], Some(&undefined[..])),
+            (Type::Update, &a[..], Some(&long[..])),
+            (Type::Remove, &z[..], None),
+            (Type::Remove, &a[..], None),
+            // An array's item removed: refused.
+            (Type::Remove, &item[..], None),
+        ];
+        let data = batch(1, &recs);
+        g.step(&mut c, Input::Apply(Entry { index: 1, term: 1, data: &data }), &mut fx);
+        let (u, r, same) = (Type::Update.code(), Type::Remove.code(), Notice::SAME);
+        let got: Vec<_> = g.window.iter().map(|n| (n.flags, n.version, n.removed())).collect();
+        let want = [
+            (u, v(1), false),
+            (u | same, v(2), false),
+            (u, v(3), false),
+            (u | same, v(4), false),
+            (u, v(5), false),
+            (r | same, v(6), false),
+            (r, v(7), false),
+        ];
+        assert_eq!((fx.made, &got[..]), (7, &want[..]));
+        let p = c.place(0);
+        let mut out = Vec::new();
+        let kept = enc(&Value::Object(vec![("l".into(), Value::Array(vec![Value::Int(1)]))]));
+        assert_eq!((p.value(&g.big, &mut out), p.applied(), p.here_applied()), (&kept[..], v(7), true));
+        let recs = [
+            (Type::Remove, &[][..], None),
+            (Type::Remove, &[][..], None),
+            (Type::Update, &a[..], Some(&one[..])),
+            (Type::Remove, &a[..], None),
+        ];
+        let data = batch(9, &recs);
+        g.step(&mut c, Input::Apply(Entry { index: 2, term: 1, data: &data }), &mut fx);
+        assert_eq!((fx.made, g.window.len()), (1, 8));
+        let n = g.window[7];
+        assert_eq!((n.flags, n.version, n.removed()), (r, v(9), true));
+        let p = c.place(0);
+        assert_eq!((p.applied(), p.here_applied()), (v(9), false));
     }
 }

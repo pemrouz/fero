@@ -18,6 +18,7 @@
 
 use alloc::format;
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::lead::SLOTS;
@@ -204,7 +205,9 @@ fn want_end_applied(b: &Bench, what: &str) -> Result<(), String> {
 /// key index (`row-store.1`); a field write and a field remove apply to
 /// the row's bytes (`fold-all.1`); the version moves even when the value
 /// does not (`row-version.1`); and each record that moved a version makes
-/// a notice. A record on a row that is not there changes nothing. As a
+/// a notice. A record on a row that is not there changes nothing, and nor
+/// does a refused edit; a removed row's place keeps its remove's version.
+/// A long row takes a write in place and one of another length. As a
 /// follower, each place's log end stays its applied state.
 fn apply_bytes(b: &mut Bench) -> Result<(), String> {
     let one = obj(&[("a", 1)]);
@@ -220,13 +223,52 @@ fn apply_bytes(b: &mut Bench) -> Result<(), String> {
     want(b.fx.made == 2, &format!("entry 2's set and field remove made a notice each, not {}", b.fx.made))?;
     let what = "after entry 2, the second set found the row's place, the field remove applied, and the remove of a row not there changed nothing";
     want_rows(b, &[("x", 5, obj(&[("a", 3)]))], what)?;
-    want_end_applied(b, "after entry 2")
+    want_end_applied(b, "after entry 2")?;
+    // A long row: a leaf written in place, one of another length, and a
+    // refused edit, which makes no notice and keeps the version.
+    let recs = [
+        Rec::Set("x", &[], wide(Value::Int(1), Value::Int(2))),
+        Rec::Set("x", &["a"], Value::Int(9)),
+        Rec::Set("x", &["b"], Value::Text(String::from("longer"))),
+        Rec::Set("x", &["toString"], Value::Int(1)),
+    ];
+    apply(b, 3, 1, &batch(1, 7, &recs));
+    want(
+        b.fx.made == 3,
+        &format!("entry 3's two writes and set made a notice each, the refused edit none, not {}", b.fx.made),
+    )?;
+    let after = wide(Value::Int(9), Value::Text(String::from("longer")));
+    want_rows(
+        b,
+        &[("x", 9, after)],
+        "after entry 3, the long row took both writes and kept its version at the refused edit",
+    )?;
+    let p = b.chunks.place(0);
+    want(!p.is_inline() && p.value_len() > 88, "the long row's value is held past its place")?;
+    want_end_applied(b, "after entry 3")?;
+    // A whole remove, then records on the row not there.
+    let recs = [Rec::Remove("x", &[]), Rec::Remove("x", &[]), Rec::Set("x", &["a"], Value::Int(1))];
+    apply(b, 4, 1, &batch(1, 11, &recs));
+    want(b.fx.made == 1, &format!("entry 4's first remove made a notice, the rest none, not {}", b.fx.made))?;
+    want_rows(b, &[], "after entry 4, the row is gone")?;
+    let p = b.chunks.place(0);
+    let kept = (p.applied().seq(), p.here_applied());
+    want(kept == (11, false), &format!("the removed row's place keeps the version of its remove, not {kept:?}"))?;
+    want_end_applied(b, "after entry 4")
+}
+
+/// A row past a place's 88 bytes: `a` and `b`, then 24 int fields more.
+fn wide(a: Value, b: Value) -> Value {
+    let mut fields = vec![(String::from("a"), a), (String::from("b"), b)];
+    fields.extend((0..24).map(|k| (format!("f{k}"), Value::Int(k))));
+    Value::Object(fields)
 }
 
 /// E11, a follower applies: E7 from the log's bytes, each entry once and
 /// in order, across a new leader's own empty entry and a new term. An
-/// outcome record takes an offset and changes no row. Each place's log end
-/// stays its applied state, the removed row's too.
+/// outcome record takes an offset and changes no row, and so do a refused
+/// edit and records on a removed row. Each place's log end stays its
+/// applied state, the removed row's too.
 fn follower(b: &mut Bench) -> Result<(), String> {
     apply(b, 1, 1, &[]);
     want(b.g.applied() == 1 && b.fx.made == 0, "a new leader's empty entry is applied and makes no notice")?;
@@ -241,7 +283,17 @@ fn follower(b: &mut Bench) -> Result<(), String> {
     want(b.fx.made == 2, &format!("entry 3's field write and remove made a notice each, not {}", b.fx.made))?;
     let what = "after entry 3, of term 2, the field write is in the row and the removed row is gone";
     want_rows(b, &[("x", 4, obj(&[("k", 1)]))], what)?;
-    want_end_applied(b, "after entry 3")
+    want_end_applied(b, "after entry 3")?;
+    // A refused edit, and records on the removed row: no notice, and each
+    // row keeps its version.
+    let recs = [Rec::Remove("x", &["toString"]), Rec::Set("y", &["k"], Value::Int(1)), Rec::Remove("y", &[])];
+    apply(b, 4, 2, &batch(2, 6, &recs));
+    want(b.fx.made == 0, &format!("entry 4 made no notice, not {}", b.fx.made))?;
+    want_rows(b, &[("x", 4, obj(&[("k", 1)]))], "after entry 4, the refused edit kept the row and its version")?;
+    let p = b.chunks.place(1);
+    let kept = (p.applied().seq(), p.here_applied());
+    want(kept == (5, false), &format!("the removed row's place keeps the version of its remove, not {kept:?}"))?;
+    want_end_applied(b, "after entry 4")
 }
 
 /// E12, a restart: memory goes. A new copy has applied nothing and taken
