@@ -1,0 +1,18 @@
+[package]
+name = "place-bytes"
+version = "0.0.0"
+description = "The kernel's place written as bytes, for the bench's PK8 only. Never shipped."
+license = "Apache-2.0"
+edition = "2021"
+rust-version = "1.97"
+publish = false
+
+[lib]
+doctest = false
+
+[dependencies]
+kernel = { path = "../../../crates/kernel" }
+wire = { path = "../../../crates/wire" }
+
+[lints]
+workspace = true

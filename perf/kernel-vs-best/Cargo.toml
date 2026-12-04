@@ -1,0 +1,89 @@
+[package]
+name = "kernel-vs-best"
+version = "0.0.0"
+description = "The kernel's timed relative pins against best's Rust core (crates/kernel/DESIGN.md 5.6). Never shipped."
+license = "Apache-2.0"
+edition = "2021"
+rust-version = "1.97"
+publish = false
+
+# Not a member of the repo's workspace: a bench is not a kernel crate, and
+# it drives best, which is a probe's. Its one other crate, `bytes/`, is the
+# kernel's place written as bytes, for PK8.
+[workspace]
+members = ["bytes"]
+
+[[bin]]
+name = "kernel-vs-best"
+path = "src/main.rs"
+test = false
+doctest = false
+
+[dependencies]
+kernel = { path = "../../crates/kernel" }
+wire = { path = "../../crates/wire" }
+# Best's Rust core, with its boundary with Node off (DESIGN 5.6).
+best = { package = "p4-perf-best-addon", path = "../../probes/p4-perf/best", default-features = false }
+place-bytes = { path = "bytes" }
+
+# The repo's strict list, for `bytes/`, which stands in for kernel code.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+unused_imports = "deny"
+unused_variables = "deny"
+unused_mut = "deny"
+dead_code = "warn"
+unreachable_patterns = "deny"
+non_ascii_idents = "deny"
+trivial_numeric_casts = "deny"
+unused_qualifications = "deny"
+elided_lifetimes_in_paths = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+disallowed_types = "deny"
+float_arithmetic = "deny"
+cast_possible_truncation = "deny"
+cast_sign_loss = "deny"
+cast_possible_wrap = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+std_instead_of_core = "deny"
+std_instead_of_alloc = "deny"
+alloc_instead_of_core = "deny"
+
+# The bench itself prints its readings and runs on std: the same list
+# without the bans on printing and on std.
+[lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+unused_imports = "deny"
+unused_variables = "deny"
+unused_mut = "deny"
+dead_code = "warn"
+unreachable_patterns = "deny"
+non_ascii_idents = "deny"
+trivial_numeric_casts = "deny"
+unused_qualifications = "deny"
+elided_lifetimes_in_paths = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+disallowed_types = "deny"
+float_arithmetic = "deny"
+cast_possible_truncation = "deny"
+cast_sign_loss = "deny"
+cast_possible_wrap = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+
+# The workspace's release profile, as DESIGN 5.6 asks: like for like.
+[profile.release]
+opt-level = 3
+debug = false
+overflow-checks = true
