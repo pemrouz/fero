@@ -231,11 +231,16 @@ fn main() -> ExitCode {
         ok &= equals_reading(n);
     }
     for n in [10_000, 1_000_000] {
-        spread("u{i}", n, |i| format!("u{i}"));
-        spread("user:{i}", n, |i| format!("user:{i}"));
-        spread("{i:08}", n, |i| format!("{i:08}"));
+        spread("u{i}", n, |i| format!("u{i}").into_bytes());
+        spread("user:{i}", n, |i| format!("user:{i}").into_bytes());
+        spread("{i:08}", n, |i| format!("{i:08}").into_bytes());
         let mut x = 0x2545_f491_4f6c_dd1d_u64;
-        spread("uuid-like", n, |_| uuid_like(&mut x));
+        spread("uuid-like", n, |_| uuid_like(&mut x).into_bytes());
+        // Counters as raw bytes: big-endian, as keys kept in order are,
+        // and little-endian.
+        spread("u64 be", n, |i| u64::from(i).to_be_bytes().to_vec());
+        spread("u64 le", n, |i| u64::from(i).to_le_bytes().to_vec());
+        spread("u32 be", n, |i| i.to_be_bytes().to_vec());
     }
     sizes(&words);
     long_burst();
@@ -516,10 +521,10 @@ fn equals_reading(n: u32) -> bool {
 
 /// How `n` keys of one shape spread over the key index's 64 tables: the
 /// tables left empty, and the fewest and most keys a table.
-fn spread(shape: &str, n: u32, mut key: impl FnMut(u32) -> String) {
+fn spread(shape: &str, n: u32, mut key: impl FnMut(u32) -> Vec<u8>) {
     let mut count = [0u32; TABLES as usize];
     for i in 0..n {
-        count[(index::hash(key(i).as_bytes()) >> (32 - TABLE_BITS)) as usize] += 1;
+        count[(index::hash(&key(i)) >> (32 - TABLE_BITS)) as usize] += 1;
     }
     let empty = count.iter().filter(|&&c| c == 0).count();
     let (low, high) = (count.iter().min().copied().unwrap_or(0), count.iter().max().copied().unwrap_or(0));

@@ -127,8 +127,16 @@ These are counts, the same on every machine.
 | 1,000,000 | `user:{i}` | 0 | 12,506 | 19,200 | 15,625 |
 | 1,000,000 | `{i:08}` (8 digits) | 0 | 13,090 | 18,350 | 15,625 |
 | 1,000,000 | uuid-like (random hex) | 0 | 15,355 | 15,871 | 15,625 |
+| 10,000 | `u64 be`: a counter as 8 raw bytes, big-endian | 62 | 0 | 6,984 | 156 |
+| 10,000 | `u64 le`: the same, little-endian | 0 | 137 | 171 | 156 |
+| 10,000 | `u32 be`: a counter as 4 raw bytes, big-endian | 63 | 0 | 10,000 | 156 |
+| 1,000,000 | `u64 be` | 37 | 0 | 95,399 | 15,625 |
+| 1,000,000 | `u64 le` | 0 | 15,550 | 15,717 | 15,625 |
+| 1,000,000 | `u32 be` | 43 | 0 | 120,372 | 15,625 |
 
 Keys that count up spread unevenly: at 10,000 rows 8 to 12 tables hold none, and one holds 3 to 4 times its share. The counts for `u{i}` and `user:{i}` are the ones step B2's review found. At a million rows no table is empty, but the fullest holds about a fifth more than its share, so some tables double before others.
+
+Counters held as raw big-endian bytes, as keys kept in order often are, crowd into a few tables (the rows `u64 be` and `u32 be`, added after step B3's review). Such keys differ only in their last bytes, and FNV-1a lets the last bytes change few of the top bits that pick a table. At 10,000 rows 62 of the 64 tables are empty for 8-byte counters, and all 10,000 4-byte counters fall in one table; at a million rows one table holds six to eight times its share. The same counters little-endian spread evenly. These are an ordinary shape of key, not keys picked to collide, and they undo what the split into 64 tables is for: one table then grows alone, in long doublings. So the hash that picks a table must mix a key's last bytes into its top bits (DESIGN 7.2).
 
 **The store's size at a million rows:** 977 chunks of 1,024 places (122 MiB), and a key index of 2,621,440 slots (20 MiB), each table 32,768 or 65,536 slots. Best's one table holds 2,097,152 slots (16 MiB) for the same rows.
 
