@@ -18,6 +18,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::lead::SLOTS;
 use kernel::{Chunks, Effects, EndItem, Group, GroupOpts, Input, TableItem};
 
 /// One group, the resource's chunks and the effects of its last step: what
@@ -34,7 +35,7 @@ impl Bench {
     /// world's two slots.
     #[must_use]
     pub fn new() -> Bench {
-        let o = GroupOpts { resource: [0; 16], group: 0, slots: 2 };
+        let o = GroupOpts { resource: [0; 16], group: 0, slots: SLOTS };
         Bench { chunks: Chunks::new(), g: Group::new(&o), fx: Effects::new() }
     }
 
