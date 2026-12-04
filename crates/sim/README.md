@@ -111,7 +111,10 @@ same lines before and after these were added)*.
   left out since step B6: both gain the term, seal, append, commit and
   apply, each seal's batch must be the plain codec's batch of the model's
   records byte for byte, each commit must let go the same answers in the
-  same order, and the kernel applies from its tail rows. It
+  same order, and the kernel applies from its tail rows. Each seal's
+  clock is drawn from the seed and now and then goes back below the last
+  writer time, so the batch's writer time must be the larger of the two
+  (`writer-time.3`; a constant clock until step B6's review). It
   draws no text whole row there, as the world makes none. A third run
   does the same with up to 64 asks a step on 1,200 keys, so that a
   step's new keys grow the key index's tables, which nine keys never

@@ -30,9 +30,13 @@
 //! applied facts. The model leads there, as the copy that judges does, and
 //! applies its own batches from its parts, and so does the kernel, from
 //! its judge's tail rows. Each seal on both gives the same batch, the
-//! kernel's in SHAPES's bytes; each apply comes after the commit of its
-//! entry on both, which lets go the same answers in the same order. After
-//! each step, each commit and each apply the two must agree on the
+//! kernel's in SHAPES's bytes, stamped with the larger of the clock both
+//! were given and the last writer time (`writer-time.3`): each seal's
+//! clock is drawn from the seed and now and then goes back below the last
+//! writer time, and the test counts each such seal and fails if none came.
+//! Each apply comes after the commit of its entry on both, which lets go
+//! the same answers in the same order. After each step, each commit and
+//! each apply the two must agree on the
 //! judgements, the answers given at once or let go, the whole log end, the
 //! applied rows and tables, and what they counted, the applies from the
 //! judge's parts among them.
@@ -44,7 +48,8 @@
 //! test was written). `writer-judging.1` does not: nothing is applied
 //! there, so the applied version its off form reads is the log end's too.
 //! The second run applies, and bites it (checked once by hand), as E4's
-//! table in `kernel_events.rs` does.
+//! table in `kernel_events.rs` does. The second run also bites the seal's
+//! `writer-time.3`, with a clock gone back (checked once by hand).
 //!
 //! It names no `wire` or `kernel` item: the kernel is reached through its
 //! path, and SHAPES's records through the plain codec.
@@ -63,8 +68,10 @@ use sim::lead_plain_shapes::{
 const GAP: u8 = 144;
 const ABSENT_ROW: u8 = 15;
 
-/// The writer time the model's batch is sealed with.
-const CLOCK: u64 = 9;
+/// The seed of the draw each seal's clock comes from, mixed with the
+/// run's seed: a draw of its own, so the asks a seed makes do not change
+/// with it.
+const CLOCKS: u64 = 0x6a09_e667_f3bc_c909;
 
 /// A seeded source of draws: splitmix64.
 struct Draw(u64);
@@ -363,13 +370,15 @@ fn run(seed: u64, n: u32, seen: &mut Seen) {
     let mut waiting = Vec::new();
     k.waiting(&mut waiting);
     let (mut let_go, mut sent) = (Vec::new(), Vec::new());
-    match m.batch(CLOCK) {
+    // The first seal: writer time is the clock it is given.
+    let clock = Draw(seed ^ CLOCKS).below(20);
+    match m.batch(clock) {
         Some(model) => {
             let (bytes, n) = records_of(&model);
             assert_eq!(count, n, "seed {seed}: the open batch's records");
             assert!(open == bytes, "seed {seed}: the open batch's bytes");
-            let sealed = k.batch(CLOCK).expect("the kernel seals a batch");
-            same_batch(&sealed, &bytes, n, 1, &format!("seed {seed}"));
+            let sealed = k.batch(clock).expect("the kernel seals a batch");
+            same_batch(&sealed, &bytes, n, 1, clock, &format!("seed {seed}"));
             m.appended(1, 1);
             k.appended(1, 1);
             m.committed(1, &mut let_go);
@@ -377,7 +386,7 @@ fn run(seed: u64, n: u32, seen: &mut Seen) {
         }
         None => {
             assert_eq!(count, 0, "seed {seed}: the model has no batch");
-            assert_eq!(k.batch(CLOCK), None, "seed {seed}: nor has the kernel");
+            assert_eq!(k.batch(clock), None, "seed {seed}: nor has the kernel");
         }
     }
     assert_eq!(waiting, let_go, "seed {seed}: the answers waiting for the commit");
@@ -451,12 +460,13 @@ fn table_of<P: Path>(p: &P) -> Vec<TableItem> {
 }
 
 /// The kernel's sealed batch `sealed` against the model's records
-/// `records`, `count` of them from offset `base`: byte for byte the plain
-/// codec's batch of them, and read back by its strict read.
-fn same_batch(sealed: &[u8], records: &[u8], count: u32, base: u64, at: &str) {
+/// `records`, `count` of them from offset `base`, stamped with writer time
+/// `time`: byte for byte the plain codec's batch of them, and read back by
+/// its strict read.
+fn same_batch(sealed: &[u8], records: &[u8], count: u32, base: u64, time: u64, at: &str) {
     let mut r = Reader::new(records);
     let list: Vec<Record> = (0..count).map(|_| r.record().expect("a record")).collect();
-    let head = Head { resource: RESOURCE, group: 1, term: 1, base, time: CLOCK };
+    let head = Head { resource: RESOURCE, group: 1, term: 1, base, time };
     assert!(sealed == put_batch(&head, &list).as_slice(), "{at}: the kernel's batch is the plain codec's");
     let (read, back) = read_batch(sealed).expect("the kernel's batch reads strictly in the plain codec");
     assert_eq!((read, back), (head, list), "{at}: the kernel's batch read back");
@@ -492,30 +502,63 @@ struct Stepped {
     /// The most keys the kernel's log end held at once, as rows: past 4
     /// for each of the key index's 64 tables, at least one table grew.
     most_keys: u64,
+    /// Seals given a clock below the last writer time.
+    back: u64,
 }
 
-/// Both paths seal what they judged since their last batch: the kernel's
-/// batch is the model's records in SHAPES's bytes. Both append it as the
-/// next entry. None when neither had a record.
-fn seal_both(m: &mut ModelPath, k: &mut KernelPath, sealed: &mut u32, index: &mut u64, at: &str) -> Option<Sealed> {
+/// The batches both paths sealed so far, as the test reckons them.
+struct Seals {
+    /// The records sealed: the next batch starts after them.
+    records: u32,
+    /// The last entry appended.
+    index: u64,
+    /// The last batch's writer time: never back, so the largest clock a
+    /// seal was given so far (`writer-time.3`).
+    time: u64,
+    /// The clock each seal is given, from the seed. It goes back now and
+    /// then, below the last writer time, as the median of the members'
+    /// clocks can, across a change of leader too.
+    clocks: Draw,
+    /// Seals given a clock below the last writer time.
+    back: u64,
+}
+
+impl Seals {
+    fn new(seed: u64) -> Self {
+        Seals { records: 0, index: 0, time: 0, clocks: Draw(seed ^ CLOCKS), back: 0 }
+    }
+
+    /// The next seal's clock: from 4 below the last writer time to 7
+    /// above it.
+    fn clock(&mut self) -> u64 {
+        (self.time + self.clocks.below(12)).saturating_sub(4)
+    }
+}
+
+/// Both paths seal what they judged since their last batch, given the
+/// same clock: the kernel's batch is the model's records in SHAPES's
+/// bytes, stamped with the larger of the clock and the last writer time.
+/// Both append it as the next entry. None when neither had a record.
+fn seal_both(m: &mut ModelPath, k: &mut KernelPath, seals: &mut Seals, at: &str) -> Option<Sealed> {
     let (open, count) = k.open();
-    let Some(model) = m.batch(CLOCK) else {
-        assert_eq!((count, k.batch(CLOCK)), (0, None), "{at}: the kernel has no batch either");
+    let clock = seals.clock();
+    let Some(model) = m.batch(clock) else {
+        assert_eq!((count, k.batch(clock)), (0, None), "{at}: the kernel has no batch either");
         return None;
     };
     let (bytes, n) = records_of(&model);
     assert!(open == bytes && count == n, "{at}: the open batch holds the model's next records");
-    let data = k.batch(CLOCK).expect("the kernel seals a batch");
-    same_batch(&data, &bytes, n, u64::from(*sealed) + 1, at);
-    *sealed += n;
-    *index += 1;
-    m.appended(*index, 1);
-    k.appended(*index, 1);
+    let data = k.batch(clock).expect("the kernel seals a batch");
+    seals.back += u64::from(clock < seals.time);
+    seals.time = seals.time.max(clock);
+    same_batch(&data, &bytes, n, u64::from(seals.records) + 1, seals.time, &format!("{at}, clock {clock}"));
+    seals.records += n;
+    seals.index += 1;
+    let index = seals.index;
+    m.appended(index, 1);
+    k.appended(index, 1);
     agree(m, k, &format!("{at}, sealed"));
-    Some(Sealed {
-        model: LogEntry { index: *index, term: 1, data: model },
-        kernel: LogEntry { index: *index, term: 1, data },
-    })
+    Some(Sealed { model: LogEntry { index, term: 1, data: model }, kernel: LogEntry { index, term: 1, data } })
 }
 
 /// Entries up to `index` commit on both paths, which let go the same
@@ -541,9 +584,7 @@ fn run_steps(seed: u64, steps: u32, keys: Keys, most: u64, seen: &mut Seen, step
     let mut writers: Vec<Writer1> = (0..3).map(|_| Writer1::default()).collect();
     let mut versions: Vec<(Key, Version)> = Vec::new();
     let mut link = 0;
-    // The records both sealed so far: the next batch starts after them.
-    let mut sealed = 0u32;
-    let mut index = 0u64;
+    let mut seals = Seals::new(seed);
     let mut pending: Vec<Sealed> = Vec::new();
     for step in 0..steps {
         let n = 1 + d.below(most);
@@ -596,7 +637,7 @@ fn run_steps(seed: u64, steps: u32, keys: Keys, most: u64, seen: &mut Seen, step
         // Now and then both seal what they judged since their last batch.
         if d.below(3) == 0 {
             let at = format!("seed {seed}, step {step}");
-            if let Some(sealed_now) = seal_both(&mut m, &mut k, &mut sealed, &mut index, &at) {
+            if let Some(sealed_now) = seal_both(&mut m, &mut k, &mut seals, &at) {
                 pending.push(sealed_now);
             }
         }
@@ -615,15 +656,16 @@ fn run_steps(seed: u64, steps: u32, keys: Keys, most: u64, seen: &mut Seen, step
     // The rest is sealed and appended; nothing more is applied. Then
     // everything commits on both, and the answers each lets go are those
     // waiting in the kernel, in order.
-    let _ = seal_both(&mut m, &mut k, &mut sealed, &mut index, &format!("seed {seed}, the last seal"));
+    let _ = seal_both(&mut m, &mut k, &mut seals, &format!("seed {seed}, the last seal"));
     let mut waiting = Vec::new();
     k.waiting(&mut waiting);
-    let let_go = commit_both(&mut m, &mut k, index, &format!("seed {seed}, the last commit"));
+    let let_go = commit_both(&mut m, &mut k, seals.index, &format!("seed {seed}, the last commit"));
     assert_eq!(waiting, let_go, "seed {seed}: the answers waiting for the commit");
     let t = k.tally();
     stepped.end_differs += t.end_differs;
     stepped.overlay_only += t.overlay_only;
-    seen.records += u64::from(sealed);
+    stepped.back += seals.back;
+    seen.records += u64::from(seals.records);
     seen.waiting += u64::try_from(waiting.len()).unwrap();
     seen.skipped += count_skipped(&waiting);
 }
@@ -651,6 +693,7 @@ fn steps_of_asks_and_applies_of_part_give_the_models_answers_and_rows() {
         ("an apply behind the asks judged", stepped.behind),
         ("a log end ahead of the applied facts", stepped.end_differs),
         ("a key only the overlay held", stepped.overlay_only),
+        ("a seal given a clock below the last writer time", stepped.back),
     ];
     for (what, n) in kinds {
         assert!(n > 0, "no {what} came: {seen:?} {stepped:?}");
@@ -679,6 +722,7 @@ fn steps_of_many_asks_on_many_keys_give_the_models_answers_and_rows() {
         ("an apply behind the asks judged", stepped.behind),
         ("a log end ahead of the applied facts", stepped.end_differs),
         ("a key only the overlay held", stepped.overlay_only),
+        ("a seal given a clock below the last writer time", stepped.back),
     ];
     for (what, n) in kinds {
         assert!(n > 0, "no {what} came: {seen:?} {stepped:?}");
