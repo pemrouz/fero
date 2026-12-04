@@ -1,16 +1,18 @@
-// The mistakes `calls.mjs` is there to catch, planted one at a time in a
-// copy of the bench, for PK8 (crates/kernel/DESIGN.md 5.6).
+// The mistakes `calls.mjs` and `run.sh` are there to catch, planted one at
+// a time in a copy of the bench, for PK8 (crates/kernel/DESIGN.md 5.6).
 //
 // It copies what the bench builds from (the root manifest and toolchain
 // file, crates/kernel, wire and rule, probes/p4-perf/best and this folder,
 // as the working tree holds them) into a new folder of the system's
 // temporary space, which it removes at the end. There it builds the bench
 // with no plant, where `calls.mjs` must end `ok calls`, and then with each
-// plant below, where it must end `FAIL calls`. Each copy runs its own
-// `calls.mjs`, so a change to it is tested.
+// plant below, where it must end `FAIL calls`. For the plant on the
+// kernel's own place, `run.sh` must stop before the bench starts, so no
+// kept run is made from a bench whose forms are called unlike. Each copy
+// runs its own `calls.mjs` and `run.sh`, so a change to either is tested.
 //
-// Run it after a change to `calls.mjs`, to either place form or to the
-// toolchain. A plant whose text no longer matches fails by name: change
+// Run it after a change to `calls.mjs`, to `run.sh`, to either place form
+// or to the toolchain. A plant whose text no longer matches fails by name: change
 // the plant with the code. It ends `ok plants` or `FAIL plants`. It needs
 // git, cargo, node, nm and objdump, and takes a minute or two.
 //
@@ -65,6 +67,7 @@ const PLANTS = [
   {
     name: 'the kernel\'s Place::word kept a call',
     edits: [[PLACE, '    pub fn word(', '    #[inline(never)]\n    pub fn word(']],
+    runSh: true,
   },
 ];
 
@@ -156,6 +159,16 @@ try {
       continue;
     }
     say(`caught "${p.name}": ${c.fails.join('; ') || c.last}`);
+    if (p.runSh) {
+      const r = spawnSync('sh', [join(tree, 'perf/kernel-vs-best/run.sh')], { env, encoding: 'utf8', timeout: 600_000 });
+      const out = (r.stdout ?? '').trim().split('\n');
+      const stopped = r.status !== 0 && out.some((l) => l.startsWith('FAIL calls')) && !out.some((l) => l.startsWith('start '));
+      if (stopped) say(`caught by run.sh "${p.name}": it stops before the bench starts, with ${out[out.length - 1]}`);
+      else {
+        ok = false;
+        say(`FAIL plant "${p.name}": run.sh does not stop before the bench (exit ${r.status}; last line: ${out[out.length - 1]})`);
+      }
+    }
   }
 } finally {
   rmSync(tmp, { recursive: true, force: true });

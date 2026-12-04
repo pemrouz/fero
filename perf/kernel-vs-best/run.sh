@@ -1,8 +1,11 @@
 #!/bin/sh
 # One run of the bench, stamped, so a result file says what made it: the
 # commit and whether the tree had changes not committed, the toolchain,
-# link-time optimisation, and when the run started. Then the bench's own
-# output, which gives the box's load. From anywhere:
+# link-time optimisation, the check that the two place forms are called
+# alike (calls.mjs), and when the run started. Then the bench's own output,
+# which gives the box's load. If the forms are not called alike, PK8 would
+# not compare like for like, so the run stops there, before the bench
+# starts, and exits 1. From anywhere:
 #
 #   sh perf/kernel-vs-best/run.sh > perf/kernel-vs-best/results/run-1.txt
 #
@@ -23,5 +26,10 @@ fi
 echo "toolchain $(rustc --version)"
 echo "link-time optimisation ${CARGO_PROFILE_RELEASE_LTO:-off}"
 cargo build -q --release --manifest-path "$here/Cargo.toml"
+if ! calls=$(node "$here/calls.mjs"); then
+  printf '%s\n' "$calls"
+  exit 1
+fi
+printf '%s\n' "$calls"
 echo "start $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
 cargo run -q --release --manifest-path "$here/Cargo.toml"

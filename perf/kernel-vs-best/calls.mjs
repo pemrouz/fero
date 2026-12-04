@@ -26,8 +26,9 @@
 //
 // What it cannot read fails, never passes: a call through an address it
 // cannot trace back to a function, or a form's round that is missing.
-// It ends `ok calls` or `FAIL calls`. `plants.mjs` checks that it catches
-// the mistakes it is for.
+// It ends `ok calls` or `FAIL calls`. `run.sh` runs it before every kept
+// run and stops on a FAIL, and `plants.mjs` checks that it catches the
+// mistakes it is for.
 //
 // It reads x86-64 code with GNU `objdump` and `nm`, as this box builds.
 //
@@ -90,11 +91,14 @@ for (const l of run('nm', ['-C', '--defined-only', bin]).split('\n')) {
 if (names.size === 0) fail(`no function names in ${bin}; is it stripped?`);
 
 // The address table the code calls through: each slot and the function
-// it holds.
+// it holds, or the name of one in a shared library (`memcpy`), which is
+// neither form's code.
 const slots = new Map();
 for (const l of run('objdump', ['-R', bin]).split('\n')) {
   const m = /^([0-9a-f]+) R_X86_64_RELATIVE\s+\*ABS\*\+0x([0-9a-f]+)$/.exec(l.trim());
   if (m) slots.set(parseInt(m[1], 16), parseInt(m[2], 16));
+  const x = /^([0-9a-f]+) R_X86_64_(GLOB_DAT|JUMP_SLOT)\s+(\S+)$/.exec(l.trim());
+  if (x) slots.set(parseInt(x[1], 16), x[3]);
 }
 
 // The machine code, function by function.
@@ -121,11 +125,11 @@ function start(name) {
 }
 
 // The function an address names: a function's start, or a slot of the
-// table that holds one.
+// table that holds one; or, as its name, a shared library's.
 function target(at) {
   if (fns.has(at)) return at;
   const s = slots.get(at);
-  if (s !== undefined && fns.has(s)) return s;
+  if (typeof s === 'string' || (s !== undefined && fns.has(s))) return s;
   return undefined;
 }
 
@@ -211,6 +215,7 @@ function calls(root) {
     });
     const used = new Set(called);
     for (const to of [...called, ...read.filter((a) => !used.has(a))]) {
+      if (typeof to === 'string') continue;
       const ns = (names.get(to) ?? [fns.get(to).name]).map(bare);
       const mine = own(to);
       if (mine && !seen.has(to)) {
@@ -283,4 +288,4 @@ for (const n of new Set([...asBytes.keys(), ...bytes.keys()])) {
 }
 if (!ok) fail('the two place forms are not called alike in their timed rounds, so PK8 does not compare like for like');
 const total = [...bytes.values()].reduce((a, b) => a + b, 0);
-console.log(`ok calls: the two place forms make the same ${total} calls in their timed rounds`);
+console.log(`ok calls: the two place forms make the same ${total} call${total === 1 ? '' : 's'} in their timed rounds`);
