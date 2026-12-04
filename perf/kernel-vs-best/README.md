@@ -41,7 +41,9 @@ Four forms run that frame on the same asks. Each round runs all four, one after 
 | `words` | the kernel's store parts: `Chunks`, `Share`, `Index`, `Big` and `Place`, with places in words |
 | `bytes` | the same parts and the same step, with the kernel's place written as bytes (`bytes/`, the crate `place-bytes`) |
 | `best` | best's `Store2` through its public pieces, `Rows::find_all` then `Rows::apply_ops`, with notices off and keys hashed first (`warm_mode` 1, best's stacked form) |
-| `cold` | `words` with no warming: each key hashed, found and set in turn. It has no bar; it says what the warming is worth |
+| `cold` | `words` with no warming, on a store of its own: each key hashed, found and set in turn. It has no bar; it says what the warming is worth |
+
+Each form has its own store, so no form starts a round on places another form has just brought into the cache. (Until step B3's review, `cold` ran on `words`' store and went just before it in three rounds of four, which gave `words` a warm start the other forms did not get.)
 
 **PK1** is `words` over `best`, round by round; the median of the rounds is the reading. Its bar is 1.8. **PK8** is `words` minus `bytes`, in nanoseconds a record, the same way. Its bar is 48 ns. Both bars were written in DESIGN 5.6 before the first timed run.
 
@@ -67,7 +69,7 @@ DESIGN 5.6 lists what keeps the two sides like for like. Here is how the bench h
 - **Best is driven through its public pieces**, `find_all` and `apply_ops`.
 - **Both take every step**: neither side has a take at B3; it comes with step B8.
 - **CP6**: the bench does not build if the kernel's switch or tally is on (`kernel::SWITCHED`, `kernel::TALLIED`, checked at compile time).
-- **The same work**: before the timed rounds, one round of each form runs, and every row's value and version is compared across the three stores.
+- **The same work**: before the timed rounds, one round of each form runs, and every row's value and version is compared across the four stores.
 
 **The place in bytes** (`bytes/`) is written line for line after the kernel's `place.rs` and `chunks.rs`: the same layout, the same `Index` and `Big`, the same chunk size. Only the key compare and the value's copy work on bytes where the kernel packs words. It is a crate of its own, so both place forms are called across a crate line, and they are called alike: where the compiler inlines a small function of the kernel's into the bench by itself, the byte form's twin is marked `#[inline]` (`calls.mjs` checks it).
 

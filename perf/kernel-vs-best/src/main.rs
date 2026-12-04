@@ -18,7 +18,11 @@
 //!   `Rows::find_all` and `Rows::apply_ops`, notices off, keys hashed first
 //!   (`warm_mode` 1, best's stacked form);
 //! - `cold`: `words` with no warming, each record hashed, found and set in
-//!   turn. It has no bar: it says what the warming is worth here.
+//!   turn, on a store of its own. It has no bar: it says what the warming
+//!   is worth here.
+//!
+//! Each form has its own store, so no form starts on places another form
+//! has just brought into the cache.
 //!
 //! PK1 is `words` over `best`, a ratio, its bar 1.8. PK8 is `words` minus
 //! `bytes`, nanoseconds a record, its bar 48. Each is taken round by round
@@ -114,6 +118,15 @@ struct Bytes {
     big: Big,
 }
 
+/// The four forms' stores: one each.
+#[derive(Debug)]
+struct Stores<'a> {
+    words: &'a mut Words,
+    cold: &'a mut Words,
+    bytes: &'a mut Bytes,
+    best: &'a mut Store2,
+}
+
 /// Scratch the frames reuse, so a timed step allocates nothing.
 #[derive(Debug, Default)]
 struct Scratch {
@@ -136,20 +149,28 @@ fn main() -> ExitCode {
     let made = Instant::now();
     let (asks, mut ops) = build_asks();
     let mut words = fill_words(ROWS);
+    let mut cold = fill_words(ROWS);
     let mut bytes = fill_bytes(ROWS);
     let mut best = Store2::with_capacity(ROWS as usize);
     best.fill(ROWS);
     best.notify = false;
     best.warm_mode = 1;
     let mut scratch = Scratch::default();
-    println!("made: asks and three stores in {} ms (not timed)", made.elapsed().as_millis());
+    println!("made: asks and four stores in {} ms (not timed)", made.elapsed().as_millis());
 
     // One untimed round of each form, then every row compared: the forms
     // must agree before their times mean anything.
     for f in FORMS {
-        run(f, &asks, &mut ops, &mut words, &mut bytes, &mut best, &mut scratch);
+        run(
+            f,
+            &asks,
+            &mut ops,
+            &mut Stores { words: &mut words, cold: &mut cold, bytes: &mut bytes, best: &mut best },
+            &mut scratch,
+        );
     }
     check_agree(&words, &bytes, &best);
+    check_agree(&cold, &bytes, &best);
     println!("check: after a round of each form, all {ROWS} rows agree in value and version");
 
     let mut times: Vec<[u64; 4]> = Vec::with_capacity(ROUNDS);
@@ -157,7 +178,8 @@ fn main() -> ExitCode {
         let mut t = [0u64; 4];
         for k in 0..FORMS.len() {
             let at = (r + k) % FORMS.len();
-            t[at] = run(FORMS[at], &asks, &mut ops, &mut words, &mut bytes, &mut best, &mut scratch);
+            let mut st = Stores { words: &mut words, cold: &mut cold, bytes: &mut bytes, best: &mut best };
+            t[at] = run(FORMS[at], &asks, &mut ops, &mut st, &mut scratch);
         }
         println!(
             "round {r:2}: {}",
@@ -323,21 +345,15 @@ fn is_row(id: Id, is: impl FnOnce(u32) -> bool) -> bool {
 type Ops = Vec<Op>;
 
 /// One round of `form` over every ask: its time.
-fn run(
-    form: Form,
-    a: &Asks,
-    ops: &mut Ops,
-    words: &mut Words,
-    bytes: &mut Bytes,
-    best: &mut Store2,
-    s: &mut Scratch,
-) -> u64 {
+fn run(form: Form, a: &Asks, ops: &mut Ops, st: &mut Stores<'_>, s: &mut Scratch) -> u64 {
     let at = Instant::now();
     match form {
-        Form::Words => (0..STEPS).for_each(|k| words_step(words, a, k * STEP, s)),
-        Form::Bytes => (0..STEPS).for_each(|k| bytes_step(bytes, a, k * STEP, s)),
-        Form::Best => (0..STEPS).for_each(|k| best_step(best, a, k * STEP, &mut ops[k * STEP..(k + 1) * STEP], s)),
-        Form::Cold => (0..STEPS).for_each(|k| cold_step(words, a, k * STEP)),
+        Form::Words => (0..STEPS).for_each(|k| words_step(st.words, a, k * STEP, s)),
+        Form::Bytes => (0..STEPS).for_each(|k| bytes_step(st.bytes, a, k * STEP, s)),
+        Form::Best => {
+            (0..STEPS).for_each(|k| best_step(st.best, a, k * STEP, &mut ops[k * STEP..(k + 1) * STEP], s));
+        }
+        Form::Cold => (0..STEPS).for_each(|k| cold_step(st.cold, a, k * STEP)),
     }
     nanos(at.elapsed())
 }
@@ -425,7 +441,8 @@ fn best_step(best: &mut Store2, a: &Asks, from: usize, ops: &mut [Op], s: &mut S
     best.apply_ops(slice::from_ref(&a.src), ops);
 }
 
-/// Every row's value and version, in all three stores, the same.
+/// Every row's value and version, in a words store, the bytes store and
+/// best's, the same.
 fn check_agree(w: &Words, b: &Bytes, best: &Store2) {
     let mut out = Vec::new();
     for i in 0..ROWS {
