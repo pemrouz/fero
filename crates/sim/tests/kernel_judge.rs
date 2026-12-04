@@ -7,8 +7,11 @@
 //! key's facts, each slot's sequence, each stream's mark and kept answers,
 //! writer time) and on what they counted. At the end the model's batch,
 //! read into SHAPES's records, must be the kernel's open batch byte for
-//! byte, and the answers the model lets go once that batch commits must be
-//! the answers waiting in the kernel, in the same order.
+//! byte; both seal, and the kernel's sealed batch must be the plain
+//! codec's batch of those records, byte for byte, and read back by the
+//! plain codec's strict read. The batch commits on both, and the answers
+//! each lets go must be the same, in the same order, and those that waited
+//! in the kernel.
 //!
 //! The asks are drawn so that every refusal the model knows comes: `gap`,
 //! a stale guard first sent and resent, a field write to a row not there
@@ -25,15 +28,14 @@
 //! and then the oldest batch sealed is applied on both, while the asks
 //! after it are judged on past it, so a key's log end runs ahead of its
 //! applied facts. The model leads there, as the copy that judges does, and
-//! applies its own batches from its parts; the kernel applies them from
-//! their bytes, sealed by the test. After each step and each apply the
-//! two must agree on the judgements, the answers given at once, the log
-//! end, the applied rows and tables, and what they counted. Three things
-//! are left out of that check until step B6, which builds them in the
-//! kernel: which entry the log end's kept answers name (the kernel's name
-//! none before B6's append), the log end's writer time (the kernel stamps
-//! it at B6's seal), and the applies counted from the judge's parts (the
-//! kernel applies from bytes before B6).
+//! applies its own batches from its parts, and so does the kernel, from
+//! its judge's tail rows. Each seal on both gives the same batch, the
+//! kernel's in SHAPES's bytes; each apply comes after the commit of its
+//! entry on both, which lets go the same answers in the same order. After
+//! each step, each commit and each apply the two must agree on the
+//! judgements, the answers given at once or let go, the whole log end, the
+//! applied rows and tables, and what they counted, the applies from the
+//! judge's parts among them.
 //!
 //! Each of the judge's rules but one bites in the first run when switched
 //! off in the kernel's path: `judged-writes.1`, `.4` and `.6`,
@@ -48,13 +50,13 @@
 //! path, and SHAPES's records through the plain codec.
 
 use sim::lead::{
-    AnswerOut, Ask, AskBody, Change, ChangeKind, EndItem, Guard, Judged, Key, LogEntry, Path, PathTally, StreamOption,
-    TableItem, Val, Verdict, Version, Writer,
+    AnswerOut, Ask, AskBody, Change, ChangeKind, EndItem, Guard, Judged, Key, LogEntry, Path, StreamOption, TableItem,
+    Val, Verdict, Version, Writer,
 };
 use sim::lead_kernel::{KernelPath, RESOURCE};
 use sim::lead_path::ModelPath;
 use sim::lead_plain_shapes::{
-    put_batch, put_record, put_steps, Body, Head, Numbers, Outcome, Reader, Record, Step, Type,
+    put_batch, put_record, put_steps, read_batch, Body, Head, Numbers, Outcome, Reader, Record, Step, Type,
 };
 
 /// The refusal codes the model gives (SHAPES 11.7).
@@ -326,7 +328,9 @@ fn end_of<P: Path>(p: &P, model: bool) -> Vec<EndItem> {
 fn run(seed: u64, n: u32, seen: &mut Seen) {
     let opt = StreamOption::parse("kag-c0").expect("kag-c0 is an option");
     let mut m = ModelPath::new_copy(0, 1, opt);
+    m.gained(1, &[]);
     let mut k = KernelPath::new_copy(0, 1, opt);
+    k.gained(1, &[]);
     let mut d = Draw(seed);
     let mut writers: Vec<Writer1> = (0..3).map(|_| Writer1::default()).collect();
     let mut versions: Vec<(Key, Version)> = Vec::new();
@@ -352,24 +356,33 @@ fn run(seed: u64, n: u32, seen: &mut Seen) {
             }
         }
     }
-    // The model seals its open batch; the kernel's stays open until step
-    // B6. Then the batch commits in the model, and the answers it lets go
-    // are those waiting in the kernel, in order.
+    // Both seal: the kernel's batch is the model's in SHAPES's bytes. Then
+    // it commits on both, and each lets go the answers that waited in the
+    // kernel, in order.
     let (open, count) = k.open();
     let mut waiting = Vec::new();
     k.waiting(&mut waiting);
-    let mut let_go = Vec::new();
+    let (mut let_go, mut sent) = (Vec::new(), Vec::new());
     match m.batch(CLOCK) {
         Some(model) => {
             let (bytes, n) = records_of(&model);
             assert_eq!(count, n, "seed {seed}: the open batch's records");
             assert!(open == bytes, "seed {seed}: the open batch's bytes");
+            let sealed = k.batch(CLOCK).expect("the kernel seals a batch");
+            same_batch(&sealed, &bytes, n, 1, &format!("seed {seed}"));
             m.appended(1, 1);
+            k.appended(1, 1);
             m.committed(1, &mut let_go);
+            k.committed(1, &mut sent);
         }
-        None => assert_eq!(count, 0, "seed {seed}: the model has no batch"),
+        None => {
+            assert_eq!(count, 0, "seed {seed}: the model has no batch");
+            assert_eq!(k.batch(CLOCK), None, "seed {seed}: nor has the kernel");
+        }
     }
-    assert_eq!(waiting, let_go, "seed {seed}: the answers waiting on the open batch");
+    assert_eq!(waiting, let_go, "seed {seed}: the answers waiting for the commit");
+    assert_eq!(sent, let_go, "seed {seed}: the answers the commit lets go");
+    assert_eq!(end_of(&k, false), end_of(&m, true), "seed {seed}: the log end after the commit");
     seen.records += u64::from(count);
     seen.waiting += u64::try_from(waiting.len()).unwrap();
     seen.skipped += count_skipped(&waiting);
@@ -437,42 +450,29 @@ fn table_of<P: Path>(p: &P) -> Vec<TableItem> {
     items
 }
 
-/// The log end as `end_of` gives it, less what step B6 builds in the
-/// kernel: the entry each kept answer names, set to 0, since the kernel's
-/// names none before B6's append; and the writer time, set to 0, since the
-/// kernel stamps it at B6's seal (`writer-time.3`).
-fn end_before_b6<P: Path>(p: &P, model: bool) -> Vec<EndItem> {
-    let mut items: Vec<EndItem> = end_of(p, model)
-        .into_iter()
-        .map(|i| match i {
-            EndItem::Kept { slot, stream, number, code, version, current, .. } => {
-                EndItem::Kept { slot, stream, number, code, version, current, index: 0 }
-            }
-            EndItem::Time(_) => EndItem::Time(0),
-            other => other,
-        })
-        .collect();
-    items.sort();
-    items
-}
-
-/// What a path counted, less the applies from the judge's parts, which the
-/// kernel's path makes from bytes before step B6.
-fn counts_before_b6<P: Path>(p: &P) -> PathTally {
-    PathTally { from_parts: 0, earlier_from_bytes: 0, ..p.tally() }
+/// The kernel's sealed batch `sealed` against the model's records
+/// `records`, `count` of them from offset `base`: byte for byte the plain
+/// codec's batch of them, and read back by its strict read.
+fn same_batch(sealed: &[u8], records: &[u8], count: u32, base: u64, at: &str) {
+    let mut r = Reader::new(records);
+    let list: Vec<Record> = (0..count).map(|_| r.record().expect("a record")).collect();
+    let head = Head { resource: RESOURCE, group: 1, term: 1, base, time: CLOCK };
+    assert!(sealed == put_batch(&head, &list).as_slice(), "{at}: the kernel's batch is the plain codec's");
+    let (read, back) = read_batch(sealed).expect("the kernel's batch reads strictly in the plain codec");
+    assert_eq!((read, back), (head, list), "{at}: the kernel's batch read back");
 }
 
 /// The two paths agree on all a check compares after a step or an apply.
 fn agree(m: &ModelPath, k: &KernelPath, at: &str) {
-    assert_eq!(end_before_b6(k, false), end_before_b6(m, true), "the log end, {at}");
+    assert_eq!(end_of(k, false), end_of(m, true), "the log end, {at}");
     assert_eq!(k.applied(), m.applied(), "the applied index, {at}");
     assert_eq!(rows_of(k, false), rows_of(m, true), "the applied rows, {at}");
     assert_eq!(table_of(k), table_of(m), "the applied tables, {at}");
-    assert_eq!(counts_before_b6(k), counts_before_b6(m), "the counts, {at}");
+    assert_eq!(k.tally(), m.tally(), "the counts, {at}");
 }
 
-/// A batch the model sealed, as each path applies it: the model's entry,
-/// and the same records in SHAPES's bytes for the kernel.
+/// A batch both paths sealed, as each applies it: the model's entry, and
+/// the kernel's, the same records in SHAPES's bytes.
 struct Sealed {
     model: LogEntry,
     kernel: LogEntry,
@@ -494,6 +494,41 @@ struct Stepped {
     most_keys: u64,
 }
 
+/// Both paths seal what they judged since their last batch: the kernel's
+/// batch is the model's records in SHAPES's bytes. Both append it as the
+/// next entry. None when neither had a record.
+fn seal_both(m: &mut ModelPath, k: &mut KernelPath, sealed: &mut u32, index: &mut u64, at: &str) -> Option<Sealed> {
+    let (open, count) = k.open();
+    let Some(model) = m.batch(CLOCK) else {
+        assert_eq!((count, k.batch(CLOCK)), (0, None), "{at}: the kernel has no batch either");
+        return None;
+    };
+    let (bytes, n) = records_of(&model);
+    assert!(open == bytes && count == n, "{at}: the open batch holds the model's next records");
+    let data = k.batch(CLOCK).expect("the kernel seals a batch");
+    same_batch(&data, &bytes, n, u64::from(*sealed) + 1, at);
+    *sealed += n;
+    *index += 1;
+    m.appended(*index, 1);
+    k.appended(*index, 1);
+    agree(m, k, &format!("{at}, sealed"));
+    Some(Sealed {
+        model: LogEntry { index: *index, term: 1, data: model },
+        kernel: LogEntry { index: *index, term: 1, data },
+    })
+}
+
+/// Entries up to `index` commit on both paths, which let go the same
+/// answers in the same order. Gives them.
+fn commit_both(m: &mut ModelPath, k: &mut KernelPath, index: u64, at: &str) -> Vec<AnswerOut> {
+    let (mut let_go, mut sent) = (Vec::new(), Vec::new());
+    m.committed(index, &mut let_go);
+    k.committed(index, &mut sent);
+    assert_eq!(sent, let_go, "{at}: the answers the commit lets go");
+    agree(m, k, &format!("{at}, committed"));
+    let_go
+}
+
 /// One seed's run in steps: `steps` steps of one to `most` asks on `keys`,
 /// with seals and applies of part of what was judged between them.
 fn run_steps(seed: u64, steps: u32, keys: Keys, most: u64, seen: &mut Seen, stepped: &mut Stepped) {
@@ -501,14 +536,13 @@ fn run_steps(seed: u64, steps: u32, keys: Keys, most: u64, seen: &mut Seen, step
     let mut m = ModelPath::new_copy(0, 1, opt);
     m.gained(1, &[]);
     let mut k = KernelPath::new_copy(0, 1, opt);
+    k.gained(1, &[]);
     let mut d = Draw(seed.wrapping_mul(0x2545_f491_4f6c_dd1d));
     let mut writers: Vec<Writer1> = (0..3).map(|_| Writer1::default()).collect();
     let mut versions: Vec<(Key, Version)> = Vec::new();
     let mut link = 0;
-    // The kernel's open batch keeps every record judged before step B6:
-    // the records the model sealed so far are its first `sealed`, in its
-    // first `sealed_bytes` bytes.
-    let (mut sealed, mut sealed_bytes) = (0u32, 0usize);
+    // The records both sealed so far: the next batch starts after them.
+    let mut sealed = 0u32;
     let mut index = 0u64;
     let mut pending: Vec<Sealed> = Vec::new();
     for step in 0..steps {
@@ -559,55 +593,37 @@ fn run_steps(seed: u64, steps: u32, keys: Keys, most: u64, seen: &mut Seen, step
             }
         }
         seen.skipped += count_skipped(&mo);
-        // Now and then the model seals what it judged since its last batch.
+        // Now and then both seal what they judged since their last batch.
         if d.below(3) == 0 {
-            if let Some(model) = m.batch(CLOCK) {
-                let (bytes, count) = records_of(&model);
-                let (open, _) = k.open();
-                assert!(open[sealed_bytes..] == bytes[..], "seed {seed}, step {step}: the open batch's next records");
-                let mut r = Reader::new(&bytes);
-                let records: Vec<Record> = (0..count).map(|_| r.record().expect("a record")).collect();
-                let head = Head { resource: RESOURCE, group: 1, term: 1, base: u64::from(sealed) + 1, time: CLOCK };
-                index += 1;
-                m.appended(index, 1);
-                pending.push(Sealed {
-                    model: LogEntry { index, term: 1, data: model },
-                    kernel: LogEntry { index, term: 1, data: put_batch(&head, &records) },
-                });
-                sealed += count;
-                sealed_bytes += bytes.len();
+            let at = format!("seed {seed}, step {step}");
+            if let Some(sealed_now) = seal_both(&mut m, &mut k, &mut sealed, &mut index, &at) {
+                pending.push(sealed_now);
             }
         }
-        // Now and then the oldest batch sealed is applied on both.
+        // Now and then the oldest batch sealed commits and is applied on
+        // both.
         if d.below(3) == 0 && !pending.is_empty() {
             let b = pending.remove(0);
-            stepped.behind += u64::from(!pending.is_empty() || k.open().1 > sealed);
+            stepped.behind += u64::from(!pending.is_empty() || k.open().1 > 0);
+            let at = format!("seed {seed}, step {step}: entry {}", b.model.index);
+            commit_both(&mut m, &mut k, b.model.index, &at);
             m.apply(&b.model);
             k.apply(&b.kernel);
-            agree(&m, &k, &format!("seed {seed}, step {step}: the apply of entry {}", b.model.index));
+            agree(&m, &k, &format!("{at}, applied"));
         }
     }
     // The rest is sealed and appended; nothing more is applied. Then
-    // everything commits in the model, and the answers it lets go are
-    // those waiting in the kernel, in order.
-    let (open, count) = k.open();
-    if let Some(model) = m.batch(CLOCK) {
-        let (bytes, n) = records_of(&model);
-        assert!(open[sealed_bytes..] == bytes[..], "seed {seed}: the open batch's last records");
-        sealed += n;
-        index += 1;
-        m.appended(index, 1);
-    }
-    assert_eq!(count, sealed, "seed {seed}: the open batch's records");
+    // everything commits on both, and the answers each lets go are those
+    // waiting in the kernel, in order.
+    let _ = seal_both(&mut m, &mut k, &mut sealed, &mut index, &format!("seed {seed}, the last seal"));
     let mut waiting = Vec::new();
     k.waiting(&mut waiting);
-    let mut let_go = Vec::new();
-    m.committed(index, &mut let_go);
-    assert_eq!(waiting, let_go, "seed {seed}: the answers waiting on the open batch");
+    let let_go = commit_both(&mut m, &mut k, index, &format!("seed {seed}, the last commit"));
+    assert_eq!(waiting, let_go, "seed {seed}: the answers waiting for the commit");
     let t = k.tally();
     stepped.end_differs += t.end_differs;
     stepped.overlay_only += t.overlay_only;
-    seen.records += u64::from(count);
+    seen.records += u64::from(sealed);
     seen.waiting += u64::try_from(waiting.len()).unwrap();
     seen.skipped += count_skipped(&waiting);
 }
