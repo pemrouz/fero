@@ -353,14 +353,37 @@ type Ops = Vec<Op>;
 fn run(form: Form, a: &Asks, ops: &mut Ops, st: &mut Stores<'_>, s: &mut Scratch) -> u64 {
     let at = Instant::now();
     match form {
-        Form::Words => (0..STEPS).for_each(|k| words_step(st.words, a, k * STEP, s)),
-        Form::Bytes => (0..STEPS).for_each(|k| bytes_step(st.bytes, a, k * STEP, s)),
-        Form::Best => {
-            (0..STEPS).for_each(|k| best_step(st.best, a, k * STEP, &mut ops[k * STEP..(k + 1) * STEP], s));
-        }
-        Form::Cold => (0..STEPS).for_each(|k| cold_step(st.cold, a, k * STEP)),
+        Form::Words => words_round(st.words, a, s),
+        Form::Bytes => bytes_round(st.bytes, a, s),
+        Form::Best => best_round(st.best, a, ops, s),
+        Form::Cold => cold_round(st.cold, a),
     }
     nanos(at.elapsed())
+}
+
+// Each form's round is a function of its own, never inlined, so its timed
+// loop is one piece of the built bench: `calls.mjs` reads the calls each
+// place form makes there and nowhere else. Every form pays the same one
+// call a round of 512,000 records.
+
+#[inline(never)]
+fn words_round(w: &mut Words, a: &Asks, s: &mut Scratch) {
+    (0..STEPS).for_each(|k| words_step(w, a, k * STEP, s));
+}
+
+#[inline(never)]
+fn bytes_round(b: &mut Bytes, a: &Asks, s: &mut Scratch) {
+    (0..STEPS).for_each(|k| bytes_step(b, a, k * STEP, s));
+}
+
+#[inline(never)]
+fn best_round(best: &mut Store2, a: &Asks, ops: &mut Ops, s: &mut Scratch) {
+    (0..STEPS).for_each(|k| best_step(best, a, k * STEP, &mut ops[k * STEP..(k + 1) * STEP], s));
+}
+
+#[inline(never)]
+fn cold_round(w: &mut Words, a: &Asks) {
+    (0..STEPS).for_each(|k| cold_step(w, a, k * STEP));
 }
 
 /// The step's keys hashed first, then their index entries touched, then

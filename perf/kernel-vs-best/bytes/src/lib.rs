@@ -24,8 +24,8 @@
 //! `set_applied`), and not their twins here, which read and write bytes.
 //! So those twins, and the helpers they call, are marked `#[inline]`: the
 //! two forms are then called alike, and PK8 compares like for like. The
-//! bench's `calls.mjs` reads the built bench's symbols and fails if they
-//! are not.
+//! bench's `calls.mjs` reads the calls each form's timed round makes in the
+//! built bench and fails if they are not.
 
 #![no_std]
 

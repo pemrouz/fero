@@ -1,0 +1,167 @@
+// The mistakes `calls.mjs` is there to catch, planted one at a time in a
+// copy of the bench, for PK8 (crates/kernel/DESIGN.md 5.6).
+//
+// It copies what the bench builds from (the root manifest and toolchain
+// file, crates/kernel, wire and rule, probes/p4-perf/best and this folder,
+// as the working tree holds them) into a new folder of the system's
+// temporary space, which it removes at the end. There it builds the bench
+// with no plant, where `calls.mjs` must end `ok calls`, and then with each
+// plant below, where it must end `FAIL calls`. Each copy runs its own
+// `calls.mjs`, so a change to it is tested.
+//
+// Run it after a change to `calls.mjs`, to either place form or to the
+// toolchain. A plant whose text no longer matches fails by name: change
+// the plant with the code. It ends `ok plants` or `FAIL plants`. It needs
+// git, cargo, node, nm and objdump, and takes a minute or two.
+//
+// Usage: node perf/kernel-vs-best/plants.mjs
+
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: here, encoding: 'utf8' }).trim();
+const FROM = [
+  'Cargo.toml',
+  'Cargo.lock',
+  'rust-toolchain.toml',
+  'crates/kernel',
+  'crates/wire',
+  'crates/rule',
+  'probes/p4-perf/best',
+  'perf/kernel-vs-best',
+];
+const BYTES = 'perf/kernel-vs-best/bytes/src/lib.rs';
+const MAIN = 'perf/kernel-vs-best/src/main.rs';
+const PLACE = 'crates/kernel/src/place.rs';
+const CHUNKS = 'crates/kernel/src/chunks.rs';
+
+// Each plant: what it breaks, and its edits as [file, text, new text]. A
+// text given as words must be in the file exactly once; one given as a
+// pattern, at least once.
+const PLANTS = [
+  {
+    name: 'the byte form with no #[inline] marks, as before step B3\'s review',
+    edits: [[BYTES, /^\s*#\[inline\]\n/gm, '']],
+  },
+  {
+    name: 'the twin of set_applied a call, with the kernel\'s set_applied made a function outside the timed loop',
+    edits: [
+      [BYTES, '    #[inline]\n    pub fn set_applied(', '    pub fn set_applied('],
+      [
+        MAIN,
+        'fn main() -> ExitCode {\n',
+        'fn main() -> ExitCode {\n    black_box(kernel::Place::set_applied as fn(&mut kernel::Place, Version, bool));\n',
+      ],
+    ],
+  },
+  {
+    name: 'the kernel\'s Chunks::place marked #[inline]',
+    edits: [[CHUNKS, '    pub fn place(', '    #[inline]\n    pub fn place(']],
+  },
+  {
+    name: 'the kernel\'s Place::word kept a call',
+    edits: [[PLACE, '    pub fn word(', '    #[inline(never)]\n    pub fn word(']],
+  },
+];
+
+const tmp = mkdtempSync(join(tmpdir(), 'kernel-vs-best-plants-'));
+const target = join(tmp, 'target');
+const env = { ...process.env, CARGO_TARGET_DIR: target };
+let ok = true;
+
+function say(line) {
+  console.log(line);
+}
+
+function copy() {
+  const tree = join(tmp, 'tree');
+  rmSync(tree, { recursive: true, force: true });
+  const files = execFileSync('git', ['ls-files', '-z', '-co', '--exclude-standard', '--', ...FROM], {
+    cwd: root,
+    encoding: 'utf8',
+  })
+    .split('\0')
+    .filter((f) => f && !f.startsWith('perf/kernel-vs-best/results/'));
+  execFileSync('mkdir', ['-p', tree]);
+  // tar keeps each file's time, so cargo rebuilds only what a plant changes.
+  const tar = spawnSync('sh', ['-c', `tar --null -T - -cf - | tar -xf - -C "${tree}"`], {
+    cwd: root,
+    input: files.join('\0'),
+  });
+  if (tar.status !== 0) throw new Error(`the copy failed: ${tar.stderr}`);
+  return tree;
+}
+
+function plant(tree, [file, text, next]) {
+  const path = join(tree, file);
+  const was = readFileSync(path, 'utf8');
+  const n = typeof text === 'string' ? was.split(text).length - 1 : (was.match(text) ?? []).length;
+  if (typeof text === 'string' ? n !== 1 : n === 0) {
+    return `its text is in ${file} ${n} times, not ${typeof text === 'string' ? 'once' : 'at least once'}`;
+  }
+  writeFileSync(path, was.replace(text, next));
+  return null;
+}
+
+function build(tree) {
+  const r = spawnSync('cargo', ['build', '-q', '--release', '--manifest-path', join(tree, 'perf/kernel-vs-best/Cargo.toml')], {
+    cwd: join(tree, 'perf/kernel-vs-best'),
+    env,
+    encoding: 'utf8',
+  });
+  return r.status === 0 ? null : (r.stderr || r.stdout).trim().split('\n').slice(-3).join(' / ');
+}
+
+function calls(tree) {
+  const r = spawnSync('node', [join(tree, 'perf/kernel-vs-best/calls.mjs')], { env, encoding: 'utf8' });
+  const lines = r.stdout.trim().split('\n');
+  return { status: r.status, last: lines[lines.length - 1], fails: lines.filter((l) => l.startsWith('FAIL ') && !l.startsWith('FAIL calls')) };
+}
+
+try {
+  let tree = copy();
+  let why = build(tree);
+  if (why) {
+    say(`FAIL plants: the bench does not build with no plant: ${why}`);
+    process.exit(1);
+  }
+  const clean = calls(tree);
+  if (clean.status === 0 && clean.last.startsWith('ok calls')) say(`ok no plant: ${clean.last}`);
+  else {
+    ok = false;
+    say(`FAIL no plant: calls.mjs should pass and says: ${clean.last}`);
+  }
+  for (const p of PLANTS) {
+    tree = copy();
+    why = p.edits.map((e) => plant(tree, e)).find((w) => w);
+    if (why) {
+      ok = false;
+      say(`FAIL plant "${p.name}" no longer applies: ${why}`);
+      continue;
+    }
+    why = build(tree);
+    if (why) {
+      ok = false;
+      say(`FAIL plant "${p.name}" does not build: ${why}`);
+      continue;
+    }
+    const c = calls(tree);
+    if (c.status === 0) {
+      ok = false;
+      say(`FAIL plant "${p.name}": calls.mjs passes it: ${c.last}`);
+      continue;
+    }
+    say(`caught "${p.name}": ${c.fails.join('; ') || c.last}`);
+  }
+} finally {
+  rmSync(tmp, { recursive: true, force: true });
+}
+if (ok) say(`ok plants: ${PLANTS.length} of ${PLANTS.length} caught, and the bench with no plant passes`);
+else {
+  say('FAIL plants');
+  process.exit(1);
+}
