@@ -105,9 +105,14 @@ end `ok kernel-switch`.
 
 The same unification gives a workspace-wide test run the runner's
 `switch-env` too, and then the first marker reached reads `RULE_OFF` from
-the shell. So each test here makes its group with every rule switched on
-first (`tests/door.rs`, `group`), and no outside variable can turn a test
-red or hide a bite. A workspace run never builds the kernel without the
+the shell. So every test here makes its group through `tests/common`'s
+`group`, which switches every rule on first, and a stray `RULE_OFF` cannot
+turn a test red. `tests/rules.rs` fails a test file that calls `Group::new`
+itself. `tests/door.rs` runs a copy of its own binary with `RULE_OFF` set,
+and fails if a group so made has a rule off; it needs no shell variable. A
+test that reaches a marker with no group must call `common::arm` first. No
+wall holds that, and no test does it yet: step B2's store tests are the
+first that might. A workspace run never builds the kernel without the
 switch, so the gates run `cargo test --release -p kernel` alone as well
 (DESIGN 5.4, gate 2).
 

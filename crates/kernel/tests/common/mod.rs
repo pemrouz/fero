@@ -1,0 +1,26 @@
+//! What the kernel's test files share. A test file takes it with
+//! `mod common;`.
+//!
+//! A run of the whole workspace builds the kernel with `switch`, and the
+//! `rule` crate with the runner's `switch-env`, since Cargo unifies
+//! features over one build. Then the first marker a test reaches reads
+//! `RULE_OFF` from the shell, and a stray variable could turn a test red.
+//! So every test makes its group through `group`, which switches every rule
+//! on first, and `tests/rules.rs` fails a test file that calls `Group::new`
+//! itself. A test that reaches a marker with no group calls `arm` first.
+//! Tests run on threads that share the one switch, so no test here switches
+//! a rule off.
+
+use kernel::{Group, GroupOpts};
+
+/// Switches every rule on, when the switch is built in.
+pub fn arm() {
+    #[cfg(feature = "switch")]
+    rule::switch_all_on();
+}
+
+/// A new group, with every rule switched on first.
+pub fn group(o: &GroupOpts) -> Group {
+    arm();
+    Group::new(o)
+}

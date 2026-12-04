@@ -8,7 +8,7 @@
 //! - a new group's views show nothing, and with the `tally` feature its
 //!   counts are all zero;
 //! - with the `switch` feature, a test's group has every rule on, whatever
-//!   `RULE_OFF` says in the shell.
+//!   `RULE_OFF` says in the shell or a rule switched off before it.
 //!
 //! As each later step builds an input, its row here leaves and that step's
 //! own tests take over.
@@ -16,21 +16,13 @@
 use core::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 
-use kernel::{Answer, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
+use kernel::{Answer, Chunks, Effects, Entry, GroupOpts, Input, Reply};
+
+mod common;
+use common::group;
 
 fn opts(slots: u32) -> GroupOpts {
     GroupOpts { resource: [7; 16], group: 0, slots }
-}
-
-/// A new group, made the way every test here makes one: with every rule
-/// switched on first, when the switch is built in. A run of the whole
-/// workspace builds it in, with the runner's `switch-env`, and then the
-/// first marker reached would read `RULE_OFF` from the shell. Tests run on
-/// threads that share the one switch, so none here switches a rule off.
-fn group(o: &GroupOpts) -> Group {
-    #[cfg(feature = "switch")]
-    rule::switch_all_on();
-    Group::new(o)
 }
 
 /// The message a closure panicked with, or none if it returned.
@@ -156,17 +148,56 @@ fn judgements_clear_with_the_rest() {
     assert_eq!(fx.judged.capacity(), room);
 }
 
+/// Set in the copy of this test binary that
+/// `every_rule_is_on_whatever_the_shell_says` runs.
+#[cfg(feature = "switch")]
+const COPY: &str = "KERNEL_DOOR_TEST_COPY";
+
 #[cfg(feature = "switch")]
 #[test]
 fn every_rule_is_on_in_a_door_test() {
     // A run of the whole workspace builds the kernel with `switch`, and
     // `rule` with the runner's `switch-env`, since Cargo unifies features.
     // Then the first marker a test reaches reads `RULE_OFF` from the shell,
-    // and a stray variable could turn a door test red or hide a bite. The
-    // review of step B1 saw that happen with a marker planted. A group made
-    // as the tests here make one has every rule on, whatever the shell says.
+    // and a stray variable could turn a door test red. The review of step
+    // B1 saw that happen with a marker planted. A group made as the tests
+    // here make one has every rule on, whatever the shell says.
+    //
+    // In the copy of the binary the next test runs, this test runs alone,
+    // so it may switch a rule off: first `row-store.1` is made off, read
+    // from `RULE_OFF` when `switch-env` is built in, else switched off by
+    // hand. So the copy fails, with or without `switch-env`, if `group`
+    // does not switch every rule on.
+    if std::env::var_os(COPY).is_some() {
+        if rule::on(rule::hash("row-store.1")) {
+            rule::switch_off("row-store.1");
+        }
+        assert!(!rule::on(rule::hash("row-store.1")), "row-store.1 is on before the group is made");
+    }
     let _ = group(&opts(1));
     for id in ["row-store.1", "writer-judging.1", "judged-writes.4", "stream-numbers.5"] {
         assert!(rule::on(rule::hash(id)), "{id} is off in a door test");
     }
+}
+
+#[cfg(feature = "switch")]
+#[test]
+fn every_rule_is_on_whatever_the_shell_says() {
+    // The test above bites in a plain run only in a process of its own,
+    // with `RULE_OFF` set: this test runs it so, in a copy of this binary,
+    // and no shell variable is needed. The check of step B1's fixes found
+    // that the test above failed only when the shell set `RULE_OFF`, which
+    // no gate does.
+    if std::env::var_os(COPY).is_some() {
+        return;
+    }
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "every_rule_is_on_in_a_door_test", "--test-threads", "1"])
+        .env(COPY, "1")
+        .env("RULE_OFF", "row-store.1")
+        .env_remove("RULE_HIT_FILE")
+        .output()
+        .unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success() && text.contains(" 1 passed;"), "the copy with RULE_OFF set:\n{text}");
 }

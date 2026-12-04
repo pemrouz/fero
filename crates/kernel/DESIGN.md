@@ -614,7 +614,7 @@ Small commits, each green on 5.4. Sizes are lines of Rust with tests and goldens
 | # | Commit | Turns green | Size (guess) |
 |---|---|---|---|
 | B1 | the door, the views, `tally`; `KernelPath` with every input not built a named panic; `--path` in the lead modes; `kernel_events.rs` and `sim-run kernel-events` | a door test; `--path kernel` starts and stops on its first panic | 500 |
-| B2 | `chunks`, `place` (lean words), `index` (split), `big`; markers `row-store.1` | store tests | 750 |
+| B2 | `chunks`, `place` (lean words), `index` (split), `big`; markers `row-store.1`. Its store tests make their groups through `tests/common`, and one that reaches a marker with no group calls `common::arm` first, so a stray `RULE_OFF` cannot turn it red (1.3) *(added at the check of B1's fixes)* | store tests | 750 |
 | B3 | the bench against best: find and set only, words and bytes; PK1 and PK8 bars written, then run; `wire::value::equals` on a wide row out of order against its strict read, whose loose form (under 50 times) runs in `wire`'s tests | PK1's and PK8's frames recorded; gate 9 starts | 250 |
 | B4 | `fold`; apply from bytes; notices made; markers `fold-all.1`, `row-version.1` | edit laws through the store; E7 from bytes, E11 | 600 |
 | B5 | `end`, `overlay`, `streams`, `seq`, `time`, `judge`; their markers; CP2, CP3 | E2, E4 tables | 900 |
