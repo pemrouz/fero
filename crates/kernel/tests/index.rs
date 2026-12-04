@@ -250,6 +250,32 @@ fn a_stale_hole_and_a_missing_entry_are_faults() {
     assert_eq!(ix.len(), 1);
 }
 
+#[test]
+fn a_remove_makes_an_older_hole_stale() {
+    // Three keys start at slot 2 of table 4 and take slots 2, 3 and 4. A
+    // miss of a fourth key with that start walks them and gives the hole
+    // at slot 5. Removing the first shifts the other two back to slots 2
+    // and 3, so slot 4 is empty: a put at slot 5 would sit past it, where
+    // no find of that key looks. So a remove, as a put, makes a hole stale.
+    let start = |n: u32| h(4, 2 | (n << 8));
+    let mut ix = Index::new();
+    let mut keys = BTreeMap::new();
+    for n in 0..3 {
+        add(&mut ix, &mut keys, start(n), u64::from(n), Id::Row(n));
+    }
+    let hole = ix.find(start(3), |i| keys[&i] == 3).unwrap_err();
+    ix.remove(start(0), Id::Row(0));
+    keys.remove(&Id::Row(0));
+    let stale = "key index: a hole is used before the index changes";
+    assert_eq!(panic_text(|| ix.put(hole, Id::Row(3))).as_deref(), Some(stale));
+    // A find made after the remove gives a hole the key can use.
+    add(&mut ix, &mut keys, start(3), 3, Id::Row(3));
+    for n in 1..4 {
+        assert_eq!(get(&ix, &keys, start(n), u64::from(n)), Some(Id::Row(n)), "key {n}");
+    }
+    assert_eq!(ix.len(), 3);
+}
+
 /// A small seeded sequence of numbers (xorshift64), for the run against
 /// the model.
 struct Draws(u64);
