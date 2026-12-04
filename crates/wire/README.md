@@ -124,6 +124,15 @@ against a model of `data` 5's `leafAt`, `pathCopy` and `pathDelete`, with
 the array split and the refusals marked, and checks that a write's leaf
 reads back as the value written.
 
+It also pins what a field write of the same length may lean on, for the
+kernel's fold, which writes such a leaf over the old one in place (the
+kernel's design, 2.3). Where every step walks into an object that holds
+the field, `set_at`'s row is the old one with the leaf's bytes written
+over; some 7,000 seeded writes of the same length, from 200,000 draws,
+check it. Through an array it is not, since
+`set_at` makes a clean `{}` there, and a leaf of the same length can
+still nest past 60, which `set_at` refuses.
+
 An edit takes its path as a slice of steps, or as the `Steps` of a change
 read strictly (`edit::FieldPath`). It walks a change's path where it sits
 in the change's bytes, so an apply makes no copy of it and no heap call

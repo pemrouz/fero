@@ -55,8 +55,10 @@ them before the apply, step B4.
   bytes: the key's first bytes always, and the value after the key when
   both fit. The words are lean: a key is packed once (`KeyWords`) and
   compared word by word, a write touches only the words it covers, a
-  same-length edit stays in place, and a read copies the words that hold
-  the bytes to the stack and appends them in one copy.
+  field write of the same length can go in place (`write_at`; from step
+  B4, and only where every step of its path walks an object, DESIGN
+  2.3), and a read copies the words that hold the bytes to the stack and
+  appends them in one copy.
 - `big.rs`: a region's **long rows**. A row whose key and value do not fit
   in 88 bytes keeps both in a buffer of its own. A buffer a row no longer
   needs goes on a free list, last in first out, and keeps its room.

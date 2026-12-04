@@ -10,7 +10,7 @@
 
 use wire::change::{put_change, Type};
 use wire::edit::{leaf_at, names_inherited, remove_at, set_at, Edit, FieldPath, Leaf, Step};
-use wire::value::{put_value, Value, DEPTH_MAX};
+use wire::value::{put_value, Value, DEPTH_MAX, OBJECT};
 use wire::{Keys, Reader, Refused};
 
 fn enc(v: &Value) -> Vec<u8> {
@@ -842,6 +842,124 @@ fn seeded_edits_agree_with_a_model_of_data_5() {
         "{changed} changed, {same} same, {holes} holes, {split} split, {spread} spread, \
          {by_name} refused by name, {below_bytes} refused below bytes"
     );
+}
+
+// A field write of the same length, written over the old leaf's bytes in
+// place (the kernel's design 2.3, built at step B4). Where every step of
+// the path walks into an object that holds the field, `copy_set` copies
+// the row around the new leaf, so `set_at`'s row is the old one with the
+// leaf's bytes written over. Through an array it is not: `set_at` makes a
+// clean `{}` there (the named split, 3.6), where writing over the leaf
+// keeps the array. And a leaf of the same length can still nest past 60.
+// These pin what that way of writing may lean on, and where it must not.
+
+/// `row` with the bytes of the leaf at `path` written over by `new`: none
+/// unless the leaf is a value the row holds and `new` has its length.
+fn written_over(row: &[u8], path: &[Step<'_>], new: &[u8]) -> Option<Vec<u8>> {
+    let Ok(Leaf::Value(old)) = leaf_at(row, path) else { return None };
+    if old.len() != new.len() {
+        return None;
+    }
+    let start = old.as_ptr().addr() - row.as_ptr().addr();
+    let mut out = row.to_vec();
+    out[start..start + new.len()].copy_from_slice(new);
+    Some(out)
+}
+
+/// Whether every step of `path` walks into an object of `row`.
+fn walks_objects_only(row: &[u8], path: &[Step<'_>]) -> bool {
+    (0..path.len()).all(|i| matches!(leaf_at(row, &path[..i]), Ok(Leaf::Value(v)) if v.first() == Some(&OBJECT)))
+}
+
+/// `set_at`'s answer and the bytes it wrote.
+fn set_bytes(row: &[u8], path: &[Step<'_>], new: &[u8]) -> Result<(Edit, Vec<u8>), Refused> {
+    let mut out = Vec::new();
+    set_at(row, path, new, &mut out).map(|edit| (edit, out))
+}
+
+#[test]
+fn a_same_length_leaf_is_written_over_only_where_every_step_walks_an_object() {
+    // Through objects, writing over the leaf gives `set_at`'s row.
+    let row = enc(&obj(&[("a", obj(&[("b", n(1)), ("c", t("x"))]))]));
+    let path = [s("a"), s("b")];
+    assert!(walks_objects_only(&row, &path));
+    let over = written_over(&row, &path, &enc(&n(2))).unwrap();
+    assert_eq!(set_bytes(&row, &path, &enc(&n(2))), Ok((Edit::Changed, over)));
+    // `Same` is `Object.is` on the leaf, as `set_at` gives it, not equal
+    // bytes: an object written over an equal one is a change.
+    assert_eq!(set_bytes(&row, &path, &enc(&n(1))), Ok((Edit::Same, Vec::new())));
+    let row = enc(&obj(&[("a", obj(&[]))]));
+    assert_eq!(written_over(&row, &[s("a")], &enc(&obj(&[]))).as_ref(), Some(&row));
+    assert_eq!(set_bytes(&row, &[s("a")], &enc(&obj(&[]))), Ok((Edit::Changed, row.clone())));
+
+    // Through an array, `set_at` makes a clean `{}` and writing over the
+    // leaf keeps the array: two rows for one write.
+    let row = enc(&obj(&[("a", arr(&[n(1), n(2)]))]));
+    let path = [s("a"), Step::Number(0)];
+    assert!(!walks_objects_only(&row, &path));
+    let over = written_over(&row, &path, &enc(&n(3))).unwrap();
+    assert_eq!(Reader::new(&over).value_tree(), Ok(obj(&[("a", arr(&[n(3), n(2)]))])));
+    let (edit, out) = set_bytes(&row, &path, &enc(&n(3))).unwrap();
+    assert_eq!((edit, Reader::new(&out).value_tree()), (Edit::Changed, Ok(obj(&[("a", obj(&[("0", n(3))]))]))));
+    // A whole row that is an array.
+    let row = enc(&arr(&[n(1), n(2)]));
+    let over = written_over(&row, &[Step::Number(1)], &enc(&n(5))).unwrap();
+    assert_eq!(Reader::new(&over).value_tree(), Ok(arr(&[n(1), n(5)])));
+    let (edit, out) = set_bytes(&row, &[Step::Number(1)], &enc(&n(5))).unwrap();
+    assert_eq!((edit, Reader::new(&out).value_tree()), (Edit::Changed, Ok(obj(&[("1", n(5))]))));
+
+    // Past 60 deep: a value nested 60 deep written over a text of its
+    // length, one step down. `set_at` refuses it; written over, the row
+    // nests 61 deep and its strict read refuses it.
+    let mut deep = n(1);
+    for _ in 0..DEPTH_MAX {
+        deep = obj(&[("k", deep)]);
+    }
+    let new = enc(&deep);
+    let text = t(&"x".repeat(new.len() - 3));
+    assert_eq!(enc(&text).len(), new.len());
+    let row = enc(&obj(&[("s", text)]));
+    assert!(walks_objects_only(&row, &[s("s")]));
+    let over = written_over(&row, &[s("s")], &new).unwrap();
+    assert_eq!(Reader::new(&over).value_tree(), Err(Refused::TooDeep));
+    assert_eq!(set_bytes(&row, &[s("s")], &new), Err(Refused::TooDeep));
+}
+
+#[test]
+fn seeded_same_length_writes_through_objects_give_set_ats_row() {
+    let mut rng = Rng(0x6a09_e667_f3bc_c908);
+    let (mut over, mut same, mut split) = (0u32, 0u32, 0u32);
+    for _ in 0..200_000 {
+        let row = rng.value(3);
+        let path = rng.path(&js(&row));
+        if path.is_empty() {
+            continue;
+        }
+        let path_steps = steps(&path, &mut rng);
+        let row_bytes = enc(&row);
+        // A new value of the old leaf's length, from a few draws.
+        let Ok(Leaf::Value(old)) = leaf_at(&row_bytes, &path_steps[..]) else { continue };
+        let Some(new_bytes) = (0..32).map(|_| enc(&rng.value(2))).find(|b| b.len() == old.len()) else { continue };
+        let written = written_over(&row_bytes, &path_steps, &new_bytes).expect("the leaf's length");
+        let edit = set_bytes(&row_bytes, &path_steps, &new_bytes);
+        if walks_objects_only(&row_bytes, &path_steps) {
+            match edit {
+                Ok((Edit::Changed, out)) => {
+                    assert_eq!(out, written, "{row:?} {path:?}");
+                    over += 1;
+                }
+                Ok((Edit::Same, _)) => {
+                    assert_eq!(written, row_bytes, "{row:?} {path:?}");
+                    same += 1;
+                }
+                Err(why) => panic!("{row:?} {path:?}: {why:?}"),
+            }
+        } else if let Ok((Edit::Changed, out)) = edit {
+            assert_ne!(out, written, "{row:?} {path:?}");
+            split += 1;
+        }
+    }
+    assert!(over > 2_000 && same > 500 && split > 800, "{over} written over, {same} same, {split} through an array");
 }
 
 #[test]
