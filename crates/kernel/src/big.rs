@@ -37,6 +37,14 @@ pub struct Big {
 }
 
 impl Big {
+    /// Its buffers' room in bytes, with their list's and the free list's,
+    /// when the tally is built (CP1).
+    #[cfg(feature = "tally")]
+    pub(crate) fn room(&self) -> u64 {
+        use crate::tally::cap;
+        cap(&self.buffers) + cap(&self.free) + self.buffers.iter().map(|b| cap(&b.bytes)).sum::<u64>()
+    }
+
     /// No long row yet.
     #[must_use]
     pub fn new() -> Big {

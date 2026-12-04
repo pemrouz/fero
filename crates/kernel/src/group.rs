@@ -12,13 +12,14 @@ use crate::apply::Room;
 use crate::batch::Open;
 use crate::big::Big;
 use crate::chunks::{Chunks, Share};
-use crate::effect::{Answer, Effects, Notice};
+use crate::effect::{Effects, Notice};
 use crate::index::Index;
 use crate::input::{Entry, GroupOpts, Input};
 use crate::judge::Warm;
 use crate::overlay::Overlay;
 use crate::seq::Seq;
 use crate::streams::Streams;
+use crate::tail::Tail;
 #[cfg(feature = "tally")]
 use crate::tally::Tally;
 use crate::time::Time;
@@ -38,6 +39,13 @@ pub struct Group {
     /// applied. Offsets count a group's records from 1 (SHAPES 5.3 field
     /// 5).
     pub(crate) next: u64,
+    /// The offset the next batch sealed starts at: one past the last record
+    /// sealed, or `next` when none is past the applied state.
+    pub(crate) next_end: u64,
+    /// The term this copy leads in, which a seal writes in the batch's head
+    /// and the apply from tail rows checks; none on a copy that has gained
+    /// no term.
+    pub(crate) term: Option<u64>,
     /// The group's places: its share of the resource's chunks.
     pub(crate) share: Share,
     /// The key index: a key's hash to its row number.
@@ -57,12 +65,12 @@ pub struct Group {
     pub(crate) seq: Seq,
     pub(crate) streams: Streams,
     pub(crate) time: Time,
-    /// The open batch the judge writes its records into (step B5; its seal
-    /// is step B6's).
+    /// The open batch the judge writes its records into (step B5), sealed
+    /// at step B6.
     pub(crate) open: Open,
-    /// Answers waiting for the open batch's records to commit. Step B6's
-    /// tail holds them, with what each rests on.
-    pub(crate) waits: Vec<Answer>,
+    /// The tail: the records judged past the applied state, the batches
+    /// sealed, and the answers waiting (step B6).
+    pub(crate) tail: Tail,
     /// The judge's warming room.
     pub(crate) warm: Warm,
     #[cfg(feature = "tally")]
@@ -86,6 +94,8 @@ impl Group {
             applied: 0,
             taken: 0,
             next: 1,
+            next_end: 1,
+            term: None,
             share: Share::new(),
             index: Index::new(),
             big: Big::new(),
@@ -96,7 +106,7 @@ impl Group {
             streams: Streams::new(),
             time: Time::default(),
             open: Open::default(),
-            waits: Vec::new(),
+            tail: Tail::default(),
             warm: Warm::default(),
             #[cfg(feature = "tally")]
             tally: Tally::default(),
@@ -135,14 +145,9 @@ impl Group {
         not_built("HandIn", "D2");
     }
 
-    /// E5: the seal (`batch.rs`).
-    fn seal(&mut self, _: u64, _: &mut Effects) {
-        not_built("Seal", "B6");
-    }
-
     /// E5: the batch's place in the log (`tail.rs`).
-    fn appended(&mut self, _: u64, _: u64) {
-        not_built("Appended", "B6");
+    fn appended(&mut self, index: u64, term: u64) {
+        self.tail.appended(index, term);
     }
 
     /// E5: a dropped proposal (`lead.rs`).
@@ -151,19 +156,24 @@ impl Group {
     }
 
     /// E6: answers whose log end has committed (`tail.rs`).
-    fn committed(&mut self, _: u64, _: &mut Effects) {
-        not_built("Committed", "B6");
+    fn committed(&mut self, index: u64, fx: &mut Effects) {
+        self.tail.committed(index, &mut self.streams, fx);
     }
 
-    /// E7, E11: the apply (`apply.rs`): from bytes since B4, from tail
-    /// rows at B6.
-    fn apply(&mut self, c: &mut Chunks, e: Entry<'_>, fx: &mut Effects) {
-        self.apply_bytes(c, e, fx);
-    }
-
-    /// E8: a gain folds the tail (`lead.rs`).
-    fn gained(&mut self, _: &mut Chunks, _: u64, _: &[Entry<'_>]) {
-        not_built("Gained", "B7");
+    /// E8: a gain folds the tail (`lead.rs`). Step B6 builds only the gain
+    /// with nothing to fold and nothing to build again: a copy that has
+    /// applied no record and holds none past that, and whose tail's entries
+    /// hold none, so its log end is a new group's, the applied state. The
+    /// gain gives the term this copy leads in. Every other gain is step
+    /// B7's: a follower's above all, since its apply moved only the applied
+    /// layer, and its log end is built again from it (`writer-judging.5`).
+    fn gained(&mut self, _: &mut Chunks, term: u64, tail: &[Entry<'_>]) {
+        let past = !self.tail.is_empty() || self.open.count > 0 || self.next != 1;
+        if past || tail.iter().any(|e| !e.data.is_empty()) {
+            not_built("Gained", "B7");
+        }
+        self.next_end = self.next;
+        self.term = Some(term);
     }
 
     /// E9: a loss (`lead.rs`).

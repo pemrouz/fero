@@ -1,4 +1,5 @@
-//! The open batch and the record writer (DESIGN 2.2; SHAPES 5.2, 5.3).
+//! The open batch, the record writer and the seal (DESIGN 2.2, 2.4; SHAPES
+//! 5.2, 5.3).
 //!
 //! The judge writes each record it takes into the open batch once, with
 //! `wire`'s writers, its change copied from the ask's bytes once (CP2).
@@ -7,21 +8,33 @@
 //! the kernel's tests read that no other file the take runs through copies
 //! bytes (`tests/rules.rs`).
 //! The batch opens with its first record: room for the head first, which
-//! the seal fills. The seal, with its checksum and writer time, is step
-//! B6's (`batch-checksum.1`, `writer-time.3`), so until then the open
-//! batch only grows; [`crate::Group::open`] shows its records.
+//! the seal fills. Each record's writer gives where the record's field
+//! path and value sit in the batch, which the tail row keeps, so the apply
+//! from tail rows reads them with no parse (`row-store.2`).
 //!
 //! A record takes its slot's next sequence from the log end
 //! (`slot-sequence.1`) and carries the writer's stream, number and floor
 //! (`stream-numbers.5`).
+//!
+//! **The seal** (step B6) fills the head: the resource and group, the term
+//! this copy leads in, the base offset at the log end, the writer time,
+//! never back (`writer-time.3`), and the count. Then it appends the
+//! checksum over it all, one pass (`batch-checksum.1`), and swaps the
+//! sealed bytes into [`Effects::batch`]. The open batch takes the buffer
+//! the caller left there, which keeps its room: the caller hands the
+//! sealed batch on by swap, and its free list is the buffer it gives back.
 use alloc::vec::Vec;
 use rule::rule;
-use wire::batch::begin;
+use wire::batch::{begin, fill_head, Head};
 use wire::change::{Change, Steps};
-use wire::num::len64;
+use wire::crc::crc32;
+use wire::num::{len32, len64, put_u32};
 use wire::record::{put_change_record, put_outcome_record, Numbers, Outcome};
 
+use crate::effect::Effects;
+use crate::group::Group;
 use crate::seq::Seq;
+use crate::tail::Bytes;
 
 /// What one record holds.
 #[derive(Clone, Copy, Debug)]
@@ -55,10 +68,20 @@ pub(crate) struct Wrote {
     pub(crate) changes: u64,
 }
 
+/// What writing one record gave: the sequence it took, and where its field
+/// path and value sit in the batch (none for an outcome).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Written {
+    pub(crate) seq: u64,
+    pub(crate) path: Bytes,
+    pub(crate) value: Bytes,
+}
+
 impl Open {
     /// Writes one record of `slot` into the open batch, with the writer's
-    /// numbers `n`. Gives the sequence it took.
-    pub(crate) fn put(&mut self, seq: &mut Seq, slot: u16, n: &Numbers, body: Put<'_>) -> u64 {
+    /// numbers `n`. Gives the sequence it took and where its field path and
+    /// value sit.
+    pub(crate) fn put(&mut self, seq: &mut Seq, slot: u16, n: &Numbers, body: Put<'_>) -> Written {
         if self.count == 0 {
             begin(&mut self.bytes);
         }
@@ -73,19 +96,32 @@ impl Open {
         let n = Numbers { stream: n.stream, number, floor: n.floor };
         let from = len64(&self.bytes);
         // The one copy of a change: `wire`'s writer appends its bytes whole.
-        let change = match body {
+        let (change, path, value) = match body {
             Put::Change(c) => {
                 put_change_record(&mut self.bytes, s, &n, c);
-                len64(c.bytes())
+                // The change's bytes end the record: its row key, its field
+                // path, then its value, so each sits at a length from the
+                // end.
+                let end = self.end();
+                let start = end - len32_of(c.bytes());
+                let at = start + len32_of(c.rows().bytes());
+                let path = Bytes { at, len: len32_of(c.path().bytes()) };
+                let value = c.value().map_or(Bytes::default(), |v| Bytes { at: end - len32_of(v), len: len32_of(v) });
+                (len64(c.bytes()), path, value)
             }
             Put::Outcome(row, o) => {
                 put_outcome_record(&mut self.bytes, s, &n, row, o);
-                0
+                (0, Bytes::default(), Bytes::default())
             }
         };
         self.count += 1;
         self.count_wrote(len64(&self.bytes) - from, change);
-        s
+        Written { seq: s, path, value }
+    }
+
+    /// The open batch's length.
+    fn end(&self) -> u32 {
+        len32_of(&self.bytes)
     }
 
     /// Counts a record of `bytes` bytes written, `change` of them copied
@@ -100,4 +136,52 @@ impl Open {
     #[cfg(not(feature = "tally"))]
     #[inline]
     fn count_wrote(&mut self, _: u64, _: u64) {}
+}
+
+/// A length in a batch, which is below 4 GiB (SHAPES 5.3 field 1).
+fn len32_of(b: &[u8]) -> u32 {
+    len32(b).expect("kernel: a batch is below 4 GiB")
+}
+
+impl Group {
+    /// E5: seals the open batch, if it holds records, into `fx.batch`, with
+    /// writer time from `clock`.
+    ///
+    /// # Panics
+    /// On a copy that leads in no term, since the batch's head names one:
+    /// [`crate::Input::Gained`] gives it. And while the batch sealed before
+    /// waits for its place in the log.
+    pub(crate) fn seal(&mut self, clock: u64, fx: &mut Effects) {
+        let count = self.open.count;
+        if count == 0 {
+            return;
+        }
+        let Some(term) = self.term else {
+            panic!("kernel: a seal on a copy that leads in no term; Input::Gained gives the term first")
+        };
+        // Each batch takes its place in the log before the next is sealed,
+        // so `Appended` names the newest.
+        assert!(
+            !self.tail.unplaced(),
+            "kernel: a seal while the batch sealed before it waits for its place in the log; Input::Appended \
+             comes first"
+        );
+        // Writer time never goes back: the larger of the clock and the
+        // last time at the log end. Off, the clock as given.
+        let time = rule!("writer-time.3", clock.max(self.time.end), off = clock);
+        touch!(self.tally, time, 8);
+        self.time.end = time;
+        let head = Head { resource: self.opts.resource, group: self.opts.group, term, base: self.next_end, time };
+        if let Err(why) = fill_head(&mut self.open.bytes, &head, count) {
+            panic!("kernel: the open batch of {count} records does not seal: {why:?}");
+        }
+        // One checksum a batch, made where the batch is made. Off, 0, which
+        // every receiver's check refuses.
+        let crc = rule!("batch-checksum.1", crc32(&self.open.bytes), off = 0);
+        put_u32(&mut self.open.bytes, crc);
+        core::mem::swap(&mut self.open.bytes, &mut fx.batch);
+        self.open.count = 0;
+        self.next_end += u64::from(count);
+        self.tail.seal(term, count, time);
+    }
 }

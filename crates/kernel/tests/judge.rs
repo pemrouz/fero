@@ -2,8 +2,8 @@
 //! it, through the door:
 //!
 //! - the stream: a write at the mark and below it is a repeat, answered
-//!   from its kept answer once that has committed, which nothing has
-//!   before step B6, or `skipped` once the writer's floor has dropped it;
+//!   from its kept answer once that has committed, or `skipped` once the
+//!   writer's floor has dropped it;
 //!   one whose number before is above the mark is refused `gap` at once;
 //! - a final refusal: a stale guard's `conflict` and a field write's
 //!   `absent-row`, a first send's resting on the log end with no record, a
@@ -21,14 +21,17 @@
 //!   probe of the key index and one of the stream table for each ask;
 //! - asks given in one step judged as if given one at a time.
 //!
-//! Until step B6 seals batches, nothing empties the open batch, and an
-//! answer that rests on it waits in the group (`Group::waiting`). A test
-//! here seals the judge's records into a batch by hand to apply them.
+//! Each test's group leads in term 1, given by a gain with nothing to fold.
+//! An answer that rests on a record not yet committed waits in the group
+//! (`Group::waiting`). A test that applies seals the judge's records with
+//! the kernel's own seal, appends, commits and applies them (step B6);
+//! `apply_part` alone seals part of the open batch by hand, as another
+//! copy's batch, to apply it from its bytes. The seal, the commit and the
+//! apply from tail rows have their own tests (`tests/tail.rs`).
 
 use kernel::judge::{ABSENT_ROW, CONFLICT, GAP, LEFT_OUT};
 use kernel::{Answer, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem};
 use wire::ask::{put_ask_write, AskParts, Guard};
-use wire::batch::{begin, seal, Head};
 use wire::change::{put_steps, Step, Type};
 use wire::record::HAS_MARK;
 use wire::slot::slot_of;
@@ -173,11 +176,15 @@ struct J {
     g: Group,
     c: Chunks,
     fx: Effects,
+    /// Each batch sealed, by its entry's index.
+    entries: Vec<(u64, Vec<u8>)>,
 }
 
 impl J {
     fn new() -> J {
-        J { g: group(&OPTS), c: Chunks::new(), fx: Effects::new() }
+        let mut j = J { g: group(&OPTS), c: Chunks::new(), fx: Effects::new(), entries: Vec::new() };
+        j.g.step(&mut j.c, Input::Gained { term: 1, tail: &[] }, &mut j.fx);
+        j
     }
 
     /// Gives `asks` through the door in one step.
@@ -209,9 +216,11 @@ impl J {
         self.fx.answers.iter().map(said).collect()
     }
 
-    /// Every answer waiting on the open batch.
+    /// Every answer waiting on a record not yet committed.
     fn waiting(&self) -> Vec<Said> {
-        self.g.waiting().iter().map(said).collect()
+        let mut out = Vec::new();
+        self.g.waiting(&mut |a| out.push(said(&a)));
+        out
     }
 
     /// How many records the open batch holds.
@@ -252,38 +261,35 @@ impl J {
         found
     }
 
-    /// The open batch's records sealed by hand as entry `index`, its first
-    /// record at offset `base`, then applied: step B6's seal, done here.
-    fn seal_and_apply(&mut self, index: u64, base: u64, time: u64) {
-        let (records, count) = self.g.open();
-        let mut data = Vec::new();
-        begin(&mut data);
-        data.extend_from_slice(records);
-        seal(&mut data, &Head { resource: RES, group: 1, term: 1, base, time }, count).unwrap();
+    /// The open batch sealed with writer time from `clock`, and appended as
+    /// entry `index` of term 1.
+    fn seal(&mut self, index: u64, clock: u64) {
+        self.g.step(&mut self.c, Input::Seal { clock }, &mut self.fx);
+        let data = core::mem::take(&mut self.fx.batch);
+        self.g.step(&mut self.c, Input::Appended { index, term: 1 }, &mut self.fx);
+        self.entries.push((index, data));
+    }
+
+    /// Entries up to `index` committed: the answers that go.
+    fn commit(&mut self, index: u64) -> Vec<Said> {
+        self.g.step(&mut self.c, Input::Committed { index }, &mut self.fx);
+        self.now()
+    }
+
+    /// The entry at `index`, sealed here, applied.
+    fn apply(&mut self, index: u64) {
+        let k = self.entries.iter().position(|e| e.0 == index).expect("a test applies an entry it sealed");
+        let (_, data) = self.entries.remove(k);
         self.g.step(&mut self.c, Input::Apply(Entry { index, term: 1, data: &data }), &mut self.fx);
     }
 
-    /// Part of the open batch applied: its records `from` to `from + count`
-    /// (from 0) sealed by hand as entry `index`, at the offset of the
-    /// first. The open batch stays as it is, since nothing empties it
-    /// before step B6.
-    fn apply_part(&mut self, from: u32, count: u32, index: u64) {
-        let (records, _) = self.g.open();
-        let mut keys = Keys::new();
-        let mut r = Reader::new(records);
-        for _ in 0..from {
-            r.record(&mut keys).expect("the open batch's records read strictly");
-        }
-        let start = r;
-        for _ in 0..count {
-            r.record(&mut keys).expect("the open batch's records read strictly");
-        }
-        let mut data = Vec::new();
-        begin(&mut data);
-        data.extend_from_slice(r.since(start));
-        let head = Head { resource: RES, group: 1, term: 1, base: u64::from(from) + 1, time: 0 };
-        seal(&mut data, &head, count).unwrap();
-        self.g.step(&mut self.c, Input::Apply(Entry { index, term: 1, data: &data }), &mut self.fx);
+    /// The open batch sealed with writer time `time` as entry `index`,
+    /// committed and applied: the answers the commit gave.
+    fn seal_and_apply(&mut self, index: u64, time: u64) -> Vec<Said> {
+        self.seal(index, time);
+        let sent = self.commit(index);
+        self.apply(index);
+        sent
     }
 
     #[cfg(feature = "tally")]
@@ -331,34 +337,45 @@ fn a_write_at_the_mark_is_a_repeat_that_waits_on_its_kept_answer() {
     }
 }
 
-/// Before step B6 nothing counts as committed: the judge's kept answers
-/// name no entry until B6's append gives them one, so a repeat waits even
-/// once its record's entry is applied, and so does a first send's refusal,
-/// since nothing empties the open batch.
+/// A repeat whose kept answer has not committed waits on it, and goes when
+/// the commit reaches its record's entry; a repeat after that gets its kept
+/// answer at once. The kept answer names its batch on the log end until
+/// the batch is appended, and its entry from then on, as the applied layer
+/// does (DESIGN 2.6; step B6).
 #[test]
-fn a_repeat_waits_before_step_b6_even_once_its_entry_is_applied() {
+fn a_repeat_waits_until_its_kept_answer_commits() {
     let mut j = J::new();
+    let kept = |j: &J| {
+        let (mut applied, mut end) = (Vec::new(), Vec::new());
+        j.g.table(&mut |t| {
+            if let TableItem::Kept { number, index, .. } = t {
+                applied.push((number, index));
+            }
+        });
+        j.g.log_end(&j.c, &mut |e| {
+            if let EndItem::Kept { number, index, .. } = e {
+                end.push((number, index));
+            }
+        });
+        (applied, end)
+    };
     j.judge(&[set("x", &[], Value::Int(1), 1)]);
-    j.seal_and_apply(1, 1, 0);
-    let mut applied = Vec::new();
-    j.g.table(&mut |t| {
-        if let TableItem::Kept { number, index, .. } = t {
-            applied.push((number, index));
-        }
-    });
-    let mut end = Vec::new();
-    j.g.log_end(&j.c, &mut |e| {
-        if let EndItem::Kept { number, index, .. } = e {
-            end.push((number, index));
-        }
-    });
-    assert_eq!((applied, end), (vec![(1, 1)], vec![(1, 0)]), "the applied layer names entry 1; the log end's none");
     j.judge(&[set("x", &[], Value::Int(1), 1).copy(1)]);
     assert_eq!(j.now(), [], "the repeat does not go at once");
     assert_eq!(j.waiting(), [done(1, 0, 1), done(1, 1, 1)]);
+    assert_eq!(kept(&j), (vec![], vec![(1, 0)]), "in the open batch: no entry yet");
+    j.seal(1, 0);
+    assert_eq!(kept(&j), (vec![], vec![(1, 1)]), "appended: entry 1");
+    assert_eq!(j.commit(1), [done(1, 0, 1), done(1, 1, 1)], "both go, in the order judged");
+    assert_eq!(j.waiting(), []);
+    j.judge(&[set("x", &[], Value::Int(1), 1).copy(2)]);
+    assert_eq!(j.now(), [done(1, 2, 1)], "committed: at once");
+    j.apply(1);
+    assert_eq!(kept(&j), (vec![(1, 1)], vec![(1, 1)]), "both layers name entry 1");
+    // With nothing open and every batch committed, a first send's refusal
+    // rests on nothing and goes at once.
     j.judge(&[set("x", &[], Value::Int(2), 2).guard(0)]);
-    assert_eq!(j.now(), []);
-    assert_eq!(j.waiting()[2], (2, 0, CONFLICT, None, Some(1), false), "a first send's refusal waits too");
+    assert_eq!(j.now(), [(2, 0, CONFLICT, None, Some(1), false)]);
 }
 
 #[test]
@@ -547,7 +564,7 @@ fn a_new_key_lives_in_the_overlay_until_its_first_record_applies() {
     assert_eq!(rows, 0, "nothing is applied");
     // Applied, each key moves to a place of its own at its first whole-row
     // set, and the overlay is left empty.
-    j.seal_and_apply(1, 1, 9);
+    assert_eq!(j.seal_and_apply(1, 9).len(), 5, "the commit sends the five answers");
     let mut held = Vec::new();
     j.g.rows(&j.c, &mut |k, v, b| held.push((k.to_vec(), v.seq(), b.to_vec())));
     assert_eq!(held, [(key("x"), 2, enc(&obj(&[("a", Value::Int(1))])))]);
@@ -557,38 +574,55 @@ fn a_new_key_lives_in_the_overlay_until_its_first_record_applies() {
     // Each key is found at its place: a write guarded by its version is
     // taken.
     j.judge(&[set("x", &["a"], Value::Int(2), 6).guard(2)]);
-    assert_eq!(j.waiting()[5], done(6, 0, 6));
+    assert_eq!(j.waiting(), [done(6, 0, 6)]);
     assert_eq!(j.row("x"), Some((6, true, false)));
 }
 
 /// A copy that has judged past what it applied keeps its log end through
 /// the apply: a key leaving the overlay takes the overlay's facts, and a
 /// place keeps a log end past its record (DESIGN 2.6). Each guard below
-/// names the true log end and is taken.
+/// names the true log end and is taken. Each entry is the kernel's own
+/// batch, applied from its tail rows; the field write of `x` is judged
+/// before `x`'s first whole set is applied, so its tail row names the
+/// overlay entry `x` leaves, and folds into the place `x` left it for.
 #[test]
 fn a_partial_apply_keeps_the_log_end_the_judge_moved_past() {
     let mut j = J::new();
     j.judge(&[set("x", &[], obj(&[]), 1)]);
+    j.seal(1, 0);
     j.judge(&[set("x", &["a"], Value::Int(1), 2)]);
+    j.seal(2, 0);
     assert_eq!(j.row("x"), Some((2, true, true)));
-    // The first record alone: x moves to its place with its log end at 2.
-    j.apply_part(0, 1, 1);
+    // The first entry alone: x moves to its place with its log end at 2.
+    assert_eq!(j.commit(1), [done(1, 0, 1)]);
+    j.apply(1);
     assert_eq!(j.row("x"), Some((2, true, false)), "the place took the overlay's log end");
     j.judge(&[set("x", &["a"], Value::Int(2), 3).guard(2)]);
-    assert_eq!(j.waiting()[2], done(3, 0, 3), "a guard of the log end's version is taken");
-    // The second record alone: the place keeps the third's log end.
-    j.apply_part(1, 1, 2);
+    assert_eq!(j.waiting(), [done(2, 0, 2), done(3, 0, 3)], "a guard of the log end's version is taken");
+    j.seal(3, 0);
+    // The second entry alone: the field write lands in x's place, which
+    // keeps the third's log end.
+    assert_eq!(j.commit(2), [done(2, 0, 2)]);
+    j.apply(2);
     assert_eq!(j.row("x"), Some((3, true, false)), "a place keeps a log end past its record");
+    let mut held = Vec::new();
+    j.g.rows(&j.c, &mut |k, v, b| held.push((k.to_vec(), v.seq(), b.to_vec())));
+    assert_eq!(held, [(key("x"), 2, enc(&obj(&[("a", Value::Int(1))])))], "the field write is applied");
     j.judge(&[remove("x", &[], 4).guard(3)]);
-    assert_eq!(j.waiting()[3], done(4, 0, 4));
-    // The third record alone: x stays gone at the log end, so a field
-    // write is refused there, though x is there as applied.
-    j.apply_part(2, 1, 3);
+    j.seal(4, 0);
+    // The third entry alone: x stays gone at the log end, so a field write
+    // is refused there, though x is there as applied. Its first send rests
+    // on the newest batch, not yet committed (DESIGN 2.5).
+    assert_eq!(j.commit(3), [done(3, 0, 3)]);
+    j.apply(3);
     assert_eq!(j.row("x"), Some((4, false, false)), "the presence is kept too");
     j.judge(&[set("x", &["a"], Value::Int(3), 5)]);
-    assert_eq!(j.waiting()[4], (5, 0, ABSENT_ROW, None, None, false));
-    // The last record: the log end and the applied state meet.
-    j.apply_part(3, 1, 4);
+    assert_eq!(j.now(), []);
+    assert_eq!(j.waiting(), [done(4, 0, 4), (5, 0, ABSENT_ROW, None, None, false)]);
+    // The last entry: the refusal goes with its commit, and the log end and
+    // the applied state meet.
+    assert_eq!(j.commit(4), [done(4, 0, 4), (5, 0, ABSENT_ROW, None, None, false)]);
+    j.apply(4);
     assert_eq!(j.row("x"), Some((4, false, false)));
     let mut rows = 0;
     j.g.rows(&j.c, &mut |_, _, _| rows += 1);
@@ -600,7 +634,7 @@ fn an_applied_entry_notes_its_numbers_sequences_and_time() {
     let mut j = J::new();
     j.judge(&[set("x", &[], Value::Int(1), 1), set("x", &[], Value::Int(2), 2).guard(9).copy(1), remove("y", &[], 3)]);
     let slot = u32::from(slot_of(b"p", 1));
-    j.seal_and_apply(1, 1, 7);
+    j.seal_and_apply(1, 7);
     let mut table = Vec::new();
     j.g.table(&mut |t| table.push(t));
     let kept = |number, code, version: Option<u64>, current: Option<u64>| TableItem::Kept {
@@ -673,7 +707,7 @@ fn a_hot_key_grows_no_table() {
             })
             .collect();
         j.judge(&asks);
-        assert_eq!(j.g.waiting().len(), usize::try_from(n).unwrap(), "every ask taken");
+        assert_eq!(j.waiting().len(), usize::try_from(n).unwrap(), "every ask taken");
         assert_eq!(j.g.key_index().table(t), (1, 8), "after a step of {size} asks of one key");
     }
 }
@@ -681,6 +715,7 @@ fn a_hot_key_grows_no_table() {
 #[cfg(feature = "tally")]
 mod counted {
     use super::*;
+    use wire::batch::{begin, seal, Head};
     use wire::record::Body;
 
     /// CP2: each record's bytes are written into the batch once, and the

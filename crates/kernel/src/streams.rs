@@ -28,9 +28,7 @@ use rule::rule;
 use wire::num::{ix, len32};
 use wire::Version;
 
-/// A kept answer's place while its record is in the open batch, not yet in
-/// an entry of the log.
-pub(crate) const OPEN: u64 = 0;
+use crate::tail::BATCH;
 
 /// An answer kept for one number of a stream: what a repeat of that number
 /// is answered.
@@ -41,7 +39,9 @@ pub(crate) struct Kept {
     pub(crate) skipped: bool,
     pub(crate) version: Option<Version>,
     pub(crate) current: Option<Version>,
-    /// The index of the log entry that holds its record, or [`OPEN`].
+    /// The index of the log entry that holds its record. On the log-end
+    /// layer, until the commit reaches its record, the local number of the
+    /// batch that holds it, tagged with [`BATCH`] (`tail.rs`).
     pub(crate) at: u64,
 }
 
@@ -91,6 +91,17 @@ impl Layer {
     pub(crate) fn kept(&self, number: u64) -> Option<Kept> {
         self.kept.binary_search_by_key(&number, |f| f.number).ok().map(|i| self.kept[i])
     }
+
+    /// The commit reached the record of `number`: its kept answer, if it
+    /// still names the record by `from`, names it by `index` from now on.
+    pub(crate) fn settle(&mut self, number: u64, from: u64, index: u64) {
+        if let Ok(i) = self.kept.binary_search_by_key(&number, |f| f.number) {
+            let k = &mut self.kept[i];
+            if k.at == from {
+                k.at = index;
+            }
+        }
+    }
 }
 
 /// The group's streams.
@@ -110,6 +121,15 @@ pub(crate) struct Streams {
 const START: u32 = 16;
 
 impl Streams {
+    /// Its index's, its list's and every kept answer's room in bytes, when
+    /// the tally is built (CP1).
+    #[cfg(feature = "tally")]
+    pub(crate) fn room(&self) -> u64 {
+        use crate::tally::cap;
+        let kept = self.list.iter().map(|s| cap(&s.applied.kept) + cap(&s.end.kept)).sum::<u64>();
+        cap(&self.slots) + cap(&self.list) + kept
+    }
+
     pub(crate) fn new() -> Streams {
         Streams {
             slots: vec![0; ix(START)],
@@ -190,10 +210,10 @@ impl Streams {
 }
 
 /// Whether a kept answer's record has committed, when entries up to
-/// `commit` have: a record in the open batch has not. Off, every kept
-/// answer is taken as committed (the leader-path page's plant s10).
+/// `commit` have: one named by its batch has not. Off, every kept answer
+/// is taken as committed (the leader-path page's plant s10).
 pub(crate) fn committed(k: &Kept, commit: u64) -> bool {
-    rule!("stream-numbers.8", k.at != OPEN && k.at <= commit, off = true)
+    rule!("stream-numbers.8", k.at & BATCH == 0 && k.at <= commit, off = true)
 }
 
 /// Where `(slot, stream)` starts its probe in an index of `mask + 1`
@@ -214,7 +234,7 @@ mod tests {
 
     fn kept(number: u64) -> Kept {
         let version = Some(Version::new(0, number).unwrap());
-        Kept { number, code: 0, skipped: false, version, current: None, at: OPEN }
+        Kept { number, code: 0, skipped: false, version, current: None, at: BATCH }
     }
 
     #[test]

@@ -141,9 +141,9 @@ impl Group {
     /// version and presence, in the order places were given; each key in
     /// the overlay, in the order judged; each slot's sequence; each stream
     /// the judge has noted, its mark and its kept answers, a kept answer
-    /// whose record is still in the open batch with index 0; then writer
-    /// time. Cold code: it unpacks each place's key into a buffer of its
-    /// own.
+    /// whose record's batch has no place in the log yet with index 0; then
+    /// writer time. Cold code: it unpacks each place's key into a buffer of
+    /// its own.
     pub fn log_end(&self, c: &Chunks, f: &mut dyn FnMut(EndItem<'_>)) {
         let mut key = Vec::new();
         for k in 0..self.share.given() {
@@ -160,7 +160,8 @@ impl Group {
             let (slot, stream) = (u32::from(s.slot), s.stream);
             f(EndItem::Mark { slot, stream, mark: s.end.mark });
             for k in &s.end.kept {
-                let (number, code, version, current, index) = (k.number, k.code, k.version, k.current, k.at);
+                let (number, code, version, current) = (k.number, k.code, k.version, k.current);
+                let index = self.tail.index_of(k.at);
                 f(EndItem::Kept { slot, stream, number, code, version, current, index });
             }
         }
@@ -168,19 +169,19 @@ impl Group {
     }
 
     /// The open batch: its records as SHAPES 5.2 writes them, one after
-    /// another, and how many there are. Step B6's seal hands the batch on;
-    /// until then a check reads the judge's records here.
+    /// another, and how many there are. The seal hands the batch on; until
+    /// then a check reads the judge's records here.
     #[must_use]
     pub fn open(&self) -> (&[u8], u32) {
         let at = if self.open.count == 0 { self.open.bytes.len() } else { ix(wire::batch::HEAD) };
         (&self.open.bytes[at..], self.open.count)
     }
 
-    /// Each answer waiting for the open batch's records to commit, in the
-    /// order judged. Step B6's commit hands them on.
-    #[must_use]
-    pub fn waiting(&self) -> &[Answer] {
-        &self.waits
+    /// Each answer waiting: each answer of a record not yet committed, in
+    /// the order judged, then each repeat or rest held until what it names
+    /// commits (`tail.rs`). The commit hands them on.
+    pub fn waiting(&self, f: &mut dyn FnMut(Answer)) {
+        self.tail.waiting(f);
     }
 
     /// The key index, for a check of its tables: how many keys each holds
@@ -208,6 +209,35 @@ impl Group {
         None
     }
 
+    /// The notices made since the last take, in the order made, when the
+    /// tally is built, for a check that two ways of applying make the same:
+    /// step B8's take hands them on.
+    #[cfg(feature = "tally")]
+    #[must_use]
+    pub fn window(&self) -> &[crate::Notice] {
+        &self.window
+    }
+
+    /// The room each of the group's buffers holds, when the tally is built,
+    /// for CP1's check: no buffer gives its block back, so a heap call
+    /// shows as more room (`tally.rs`).
+    #[cfg(feature = "tally")]
+    #[must_use]
+    pub fn room(&self) -> crate::tally::Room {
+        crate::tally::Room {
+            open: crate::tally::cap(&self.open.bytes),
+            index: self.index.room(),
+            big: self.big.room(),
+            overlay: self.overlay.room(),
+            streams: self.streams.room(),
+            tail: self.tail.room(),
+            apply: self.room.room(),
+            warm: self.warm.room(),
+            share: self.share.room(),
+            window: crate::tally::cap(&self.window),
+        }
+    }
+
     /// What the group counted, for the simulator's coverage minima.
     #[cfg(feature = "tally")]
     #[must_use]
@@ -222,6 +252,7 @@ impl Group {
             records: w.records,
             batch_bytes: w.bytes,
             change_bytes: w.changes,
+            touched: self.tally.touched.plus(self.tail.touched),
             ..self.tally
         }
     }

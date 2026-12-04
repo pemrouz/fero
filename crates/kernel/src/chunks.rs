@@ -110,6 +110,12 @@ pub struct Share {
 }
 
 impl Share {
+    /// Its list's room in bytes, when the tally is built (CP1).
+    #[cfg(feature = "tally")]
+    pub(crate) fn room(&self) -> u64 {
+        crate::tally::cap(&self.mine)
+    }
+
     /// A share with no chunk yet.
     #[must_use]
     pub fn new() -> Share {

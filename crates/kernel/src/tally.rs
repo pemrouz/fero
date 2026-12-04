@@ -59,4 +59,147 @@ pub struct Tally {
     /// anywhere else is not counted: the kernel's tests read that the take
     /// makes none (`tests/rules.rs`).
     pub change_bytes: u64,
+    /// Keys an apply hashed, counted at the hash (CP4): the apply from
+    /// bytes hashes each record's row key; the apply from tail rows none.
+    pub apply_hashes: u64,
+    /// Records an apply read from an entry's bytes, counted as it reads
+    /// each (CP4); the apply from tail rows reads none.
+    pub apply_reads: u64,
+    /// The tables records and batches touched, and the bytes they wrote
+    /// outside the batch (CP9).
+    pub touched: Touched,
+}
+
+/// CP9's counts: how many times each table of the group was touched, one
+/// count at each site that reads or writes it for a record or a batch, and
+/// the bytes those sites wrote outside the batch. The sites a record in
+/// steady state reaches count the bytes they write; the sites of a new
+/// key, a long row and an answer with no record count their touches only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Touched {
+    /// The key index: a find, a put, a swap.
+    pub index: u64,
+    /// The places: a key's log-end facts set, a change folded, a place
+    /// made.
+    pub places: u64,
+    /// The overlay: a new key put, its facts set, a key leaving it.
+    pub overlay: u64,
+    /// Long rows' bytes, kept apart: a change that leaves a row long.
+    pub big: u64,
+    /// The stream table: a find, a number noted with its kept answer, a
+    /// kept answer given its entry's index.
+    pub streams: u64,
+    /// The slot sequences: a record's sequence taken, and applied.
+    pub seqs: u64,
+    /// The tail rows: one pushed, its answer sent, popped.
+    pub tail: u64,
+    /// The rests: an answer with no record held.
+    pub rests: u64,
+    /// The window of notices: one made.
+    pub window: u64,
+    /// The batch rows: one pushed at a seal, its index written, walked by
+    /// the commit, popped.
+    pub batches: u64,
+    /// Writer time: stamped at a seal, and applied.
+    pub time: u64,
+    /// The bytes those touches wrote outside the batch.
+    pub bytes: u64,
+}
+
+impl Touched {
+    /// The two counts added, table by table.
+    #[must_use]
+    pub fn plus(self, o: Touched) -> Touched {
+        Touched {
+            index: self.index + o.index,
+            places: self.places + o.places,
+            overlay: self.overlay + o.overlay,
+            big: self.big + o.big,
+            streams: self.streams + o.streams,
+            seqs: self.seqs + o.seqs,
+            tail: self.tail + o.tail,
+            rests: self.rests + o.rests,
+            window: self.window + o.window,
+            batches: self.batches + o.batches,
+            time: self.time + o.time,
+            bytes: self.bytes + o.bytes,
+        }
+    }
+}
+
+/// The size of a `T` in bytes, as a count of bytes written.
+#[must_use]
+pub(crate) const fn size<T>() -> u64 {
+    let n = size_of::<T>();
+    // A size fits a u64 on every build fero makes (wire's num.rs).
+    n as u64
+}
+
+/// CP1's view: the room each of a group's buffers holds, in bytes. No
+/// buffer gives its block back, so a heap call that grows one shows here
+/// as more room; a check reads it before and after steady records.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Room {
+    /// The open batch's bytes: the buffer the caller gave at the last seal.
+    pub open: u64,
+    /// The key index's tables.
+    pub index: u64,
+    /// Long rows' buffers, their list and its free list.
+    pub big: u64,
+    /// The overlay's keys and rows.
+    pub overlay: u64,
+    /// The stream table: its index, its streams and their kept answers.
+    pub streams: u64,
+    /// The tail's rows, batch rows and rests.
+    pub tail: u64,
+    /// The apply's room: the read's keys, the batch's hashes and the
+    /// fold's buffers.
+    pub apply: u64,
+    /// The judge's warming room.
+    pub warm: u64,
+    /// The group's list of chunks.
+    pub share: u64,
+    /// The window of notices, which grows until step B8's take empties it.
+    pub window: u64,
+}
+
+impl Room {
+    /// Every buffer's room but the window's, which nothing empties before
+    /// step B8.
+    #[must_use]
+    pub fn steady(&self) -> u64 {
+        self.open
+            + self.index
+            + self.big
+            + self.overlay
+            + self.streams
+            + self.tail
+            + self.apply
+            + self.warm
+            + self.share
+    }
+}
+
+/// A buffer whose room in bytes CP1's view reads.
+pub(crate) trait Cap {
+    /// Its room, in bytes.
+    fn room(&self) -> u64;
+}
+
+impl<T> Cap for alloc::vec::Vec<T> {
+    fn room(&self) -> u64 {
+        size::<T>() * u64::try_from(self.capacity()).unwrap_or(u64::MAX)
+    }
+}
+
+impl<T> Cap for alloc::collections::VecDeque<T> {
+    fn room(&self) -> u64 {
+        size::<T>() * u64::try_from(self.capacity()).unwrap_or(u64::MAX)
+    }
+}
+
+/// The room of a buffer, in bytes.
+#[must_use]
+pub(crate) fn cap(v: &impl Cap) -> u64 {
+    v.room()
 }

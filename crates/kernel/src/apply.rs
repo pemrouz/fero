@@ -40,8 +40,19 @@
 //! both versions, the applied and the log end's, and both presences, as
 //! the model's follower does, while one that judged keeps its log end, as
 //! the model's leader does. A key that leaves the overlay takes the
-//! overlay's facts. The leader's apply from the judge's tail rows, which
-//! hashes no key and reads no record (`row-store.2`, CP4), is step B6's.
+//! overlay's facts.
+//!
+//! **From the tail rows** (step B6). When the entry is the oldest batch
+//! this copy sealed and appended, in the term it leads in (`row-store.9`),
+//! the apply reads the judge's tail rows in place of the entry's bytes
+//! (`row-store.2`): each row's place or overlay id, its kind, its version
+//! and the spans of its field path and value in the entry. It hashes no
+//! key and reads no record; the field path is read over its span once,
+//! for the fold (CP4). Its rows, versions, notices and tables are those
+//! the apply from bytes makes. The apply from bytes keeps its pass that
+//! hashes a batch's keys first and warms nothing more: on a leader every
+//! batch it judged applies from its tail rows, so that pass runs only on
+//! followers and on entries of other terms, where nothing is judged.
 //!
 //! **Notices.** Each record that moved a row's version makes one notice:
 //! the change's type, whether it left the row as it was, the row's number
@@ -54,19 +65,27 @@ use alloc::vec::Vec;
 use rule::rule;
 use wire::batch::read;
 use wire::change::{Change, Steps, Type};
+use wire::edit::FieldPath;
 use wire::num::ix;
+#[cfg(feature = "tally")]
+use wire::num::len64;
 use wire::record::{Body, Numbers, Outcome};
-use wire::{Keys, Version};
+use wire::{Keys, Reader, Version};
 
-use crate::chunks::Chunks;
+use crate::big::Big;
+use crate::chunks::{Chunks, Share};
 use crate::effect::{Effects, Notice};
 use crate::fold::{fold, Buffers, Folded};
 use crate::group::Group;
-use crate::index::{hash, Id};
+use crate::index::{hash, Hole, Id, Index};
 use crate::input::Entry;
 use crate::judge::CONFLICT;
+use crate::overlay::Overlay;
 use crate::place::KeyWords;
-use crate::streams::Kept;
+use crate::streams::{Kept, Streams};
+use crate::tail::{Bytes as TailBytes, Kind, Spot};
+#[cfg(feature = "tally")]
+use crate::tally::{size, Touched};
 
 /// The buffers the apply reuses, entry after entry.
 #[derive(Debug, Default)]
@@ -79,16 +98,25 @@ pub(crate) struct Room {
     fold: Buffers,
 }
 
+impl Room {
+    /// Its room in bytes, when the tally is built (CP1).
+    #[cfg(feature = "tally")]
+    pub(crate) fn room(&self) -> u64 {
+        let keys = self.keys.capacity() * size::<(u128, u64, u64)>();
+        keys + crate::tally::cap(&self.hashes) + self.fold.room()
+    }
+}
+
 impl Group {
-    /// E7, E11: applies the next committed entry from its own bytes.
+    /// E7, E11: applies the next committed entry: from the judge's tail
+    /// rows when it is the entry this copy appended in the term it leads in
+    /// (`row-store.2`, `.9`), else from its own bytes. Then the batch rows
+    /// of entries at or below it go, with their tail rows.
     ///
     /// # Panics
-    /// When the entry is not the one after the last applied, when its
-    /// bytes do not read as a batch, when the batch's head does not match
-    /// the entry and this group, when a record's version has no number, or
-    /// on an insert, which no judge takes yet. Each is a kernel fault, and
-    /// the panic names it.
-    pub(crate) fn apply_bytes(&mut self, c: &mut Chunks, e: Entry<'_>, fx: &mut Effects) {
+    /// When the entry is not the one after the last applied, and at each
+    /// fault the two ways of reading name.
+    pub(crate) fn apply(&mut self, c: &mut Chunks, e: Entry<'_>, fx: &mut Effects) {
         assert!(
             e.index == self.applied + 1,
             "fold-all.1: entry {} comes to apply after entry {}; each is applied once, in order",
@@ -101,6 +129,45 @@ impl Group {
         if e.data.is_empty() {
             return;
         }
+        let term = self.term;
+        // An entry this copy appended in the term it leads in applies from
+        // the tail rows its judge kept. Off, always from bytes.
+        let mine = self.tail.front().is_some_and(|b| {
+            rule!(
+                "row-store.2",
+                b.index == e.index
+                    // Only the entry judged in the term this copy leads
+                    // in. Off, the tail rows are matched by index alone.
+                    && rule!("row-store.9", term == Some(e.term) && b.term == e.term && b.mine, off = true),
+                off = false
+            )
+        });
+        if mine {
+            self.apply_rows(c, e, fx);
+        } else {
+            self.apply_bytes(c, e, fx);
+        }
+        #[cfg(feature = "tally")]
+        {
+            if mine {
+                self.tally.from_parts += 1;
+            } else if term.is_some() {
+                self.tally.earlier_from_bytes += 1;
+            }
+        }
+        // A follower's log end is its applied state.
+        self.next_end = self.next_end.max(self.next);
+        self.tail.applied(e.index, &mut self.overlay);
+    }
+
+    /// Applies an entry from its own bytes.
+    ///
+    /// # Panics
+    /// When its bytes do not read as a batch, when the batch's head does
+    /// not match the entry and this group, when a record's version has no
+    /// number, or on an insert, which no judge takes yet. Each is a kernel
+    /// fault, and the panic names it.
+    fn apply_bytes(&mut self, c: &mut Chunks, e: Entry<'_>, fx: &mut Effects) {
         let Group { opts, next, share, index, big, window, room, overlay, seq, streams, time, .. } = self;
         let batch = match read(e.data, &mut room.keys) {
             Ok(b) => b,
@@ -129,6 +196,7 @@ impl Group {
             *next
         );
         time.apply(head.time);
+        touch!(self.tally, time, 8);
         let mask = u16::try_from(opts.slots - 1).expect("kernel: at most 65,536 slots");
         room.hashes.clear();
         for rec in batch.records() {
@@ -136,29 +204,32 @@ impl Group {
                 room.hashes.push(hash(row.bytes()));
             }
         }
+        #[cfg(feature = "tally")]
+        {
+            self.tally.apply_hashes += len64(&room.hashes);
+            self.tally.apply_reads += u64::from(batch.count());
+        }
         let mut made = 0u32;
         let mut k = 0u32;
         for rec in batch.records() {
             let Some((row, numbers, change)) = parts(&rec.body) else { continue };
             let h = room.hashes[ix(k)];
             k += 1;
-            let v = match Version::new(0, rec.seq) {
-                Ok(v) => v,
-                Err(why) => {
-                    panic!("row-version.1: entry {}'s record of sequence {} has no version: {why:?}", e.index, rec.seq)
-                }
-            };
+            let v = version(e.index, rec.seq);
             // The slot from the partition's step alone, as the judge took
             // it. Off, from the whole row key.
             let slot =
                 rule!("record-key.1", row.slot(mask).unwrap_or_default(), off = wire::slot::slot_of(row.bytes(), mask));
             seq.apply(slot, rec.seq);
             let key = row.bytes();
-            let whole_set = change.is_some_and(|c| c.path().left() == 0 && c.value().is_some());
             // The key index is looked at before a new place is made, so a
             // key has one place. Off, a whole-row set skips it and makes a
             // place of its own (X2's kernel form, DESIGN 4.1).
-            let looked = rule!("row-store.1", true, off = !whole_set);
+            let looked =
+                rule!("row-store.1", true, off = !change.is_some_and(|c| c.path().left() == 0 && c.value().is_some()));
+            if looked {
+                touch!(self.tally, index, 0);
+            }
             let found = looked.then(|| {
                 let kw = KeyWords::pack(key);
                 index.find(h, |id| match id {
@@ -174,62 +245,232 @@ impl Group {
                 _ => Version::ZERO,
             };
             let sid = streams.find(slot, numbers.stream);
-            // The mark rises with each record applied. Off, it stays.
-            let raise = rule!("stream-numbers.5", true, off = false);
-            streams.get_mut(sid).applied.note(
-                numbers.floor,
-                kept(&rec.body, numbers.number, v, before, e.index),
-                raise,
-            );
+            touch!(self.tally, seqs, 8);
+            touch!(self.tally, streams, 8 + size::<Kept>());
+            note(streams, sid, numbers.floor, kept(&rec.body, numbers.number, v, before, e.index));
             let Some(change) = change else { continue };
             assert!(
                 change.ty() != Type::Insert,
                 "kernel: entry {} holds an insert, which this group's judge never takes (DESIGN 2.5)",
                 e.index
             );
-            let (row, folded) = match found {
-                Some(Ok(Id::Row(r))) => {
-                    let p = c.place_mut(r);
-                    let folded = fold(p, big, &mut room.fold, change.path(), change.value(), v);
-                    // A log end the judge moved past this record stays; a
-                    // follower's is never past it, and meets the applied
-                    // facts.
-                    if p.end() <= v {
-                        p.set_end(p.applied(), p.here_applied());
-                    }
-                    (r, folded)
-                }
-                Some(Ok(Id::Overlay(o))) => {
-                    // The key leaves the overlay for a place of its own,
-                    // with the overlay's log-end facts: its index entry
-                    // names the place, with no new hash.
-                    let Some(value) = change.value().filter(|_| whole_set) else { continue };
-                    let r = share.give(c);
-                    c.place_mut(r).make(big, key, value, v, overlay.end(o));
-                    index.swap(overlay.hash(o), Id::Overlay(o), Id::Row(r));
-                    overlay.leave(o);
-                    (r, Folded::Moved { same: false })
-                }
-                hole => {
-                    let Some(value) = change.value().filter(|_| whole_set) else { continue };
-                    let r = share.give(c);
-                    c.place_mut(r).make(big, key, value, v, (v, true));
-                    if let Some(Err(hole)) = hole {
-                        index.put(hole, Id::Row(r));
-                    }
-                    (r, Folded::Moved { same: false })
-                }
+            let to = match found {
+                Some(Ok(Id::Row(r))) => To::Row(r),
+                Some(Ok(Id::Overlay(o))) => To::Overlay(o),
+                Some(Err(hole)) => To::New(Some(hole)),
+                None => To::New(None),
             };
-            if let Folded::Moved { same } = folded {
-                let flags = change.ty().code() | if same { Notice::SAME } else { 0 };
-                let p = c.place(row);
-                window.push(Notice { flags, row, version: p.applied(), gone: !p.here_applied(), bytes: None });
-                made += 1;
-            }
+            let mut rows = Rows {
+                share,
+                index,
+                big,
+                fold: &mut room.fold,
+                overlay,
+                window,
+                #[cfg(feature = "tally")]
+                touched: &mut self.tally.touched,
+            };
+            made += u32::from(rows.change(c, to, key, change.ty(), change.path(), change.value(), v));
         }
         *next += u64::from(batch.count());
         fx.made = made;
     }
+
+    /// Applies the oldest batch row's entry from its tail rows: each row's
+    /// place or overlay id, numbers and spans, with no hash and no parse of
+    /// a record (`row-store.2`, CP4). The field path's bytes are read once,
+    /// strictly, from the entry; the value's are handed to the fold as
+    /// they sit.
+    ///
+    /// # Panics
+    /// When a tail row's span is not inside the entry, or its path does not
+    /// read: the entry is not the batch this copy sealed (`row-store.2`).
+    fn apply_rows(&mut self, c: &mut Chunks, e: Entry<'_>, fx: &mut Effects) {
+        let Group { next, share, index, big, window, room, overlay, seq, streams, time, tail, .. } = self;
+        let Some(b) = tail.front() else { return };
+        time.apply(b.time);
+        touch!(self.tally, time, 8);
+        let mut made = 0u32;
+        for r in tail.front_rows() {
+            let v = version(e.index, r.seq);
+            seq.apply(r.slot, r.seq);
+            // Where the key is now: a key that left the overlay since it was
+            // judged has the place its overlay entry names.
+            let spot = match r.spot {
+                Spot::Overlay(o) => overlay.moved(o).map_or(Spot::Overlay(o), Spot::Row),
+                s => s,
+            };
+            let before = match spot {
+                Spot::Row(p) => c.place(p).applied(),
+                Spot::Overlay(_) | Spot::None => Version::ZERO,
+            };
+            touch!(self.tally, seqs, 8);
+            touch!(self.tally, streams, 8 + size::<Kept>());
+            note(streams, r.sid, r.floor, kept_of(r.kind, r.number, v, before, e.index));
+            let ty = match r.kind {
+                Kind::Update => Type::Update,
+                Kind::Remove => Type::Remove,
+                Kind::Nothing | Kind::Refusal(_) => continue,
+            };
+            let path = match Reader::new(span(e, r.path)).steps() {
+                Ok(p) => p,
+                Err(why) => {
+                    panic!("row-store.2: entry {}'s field path at {:?} does not read: {why:?}", e.index, r.path)
+                }
+            };
+            let value = (ty == Type::Update).then(|| span(e, r.value));
+            let to = match spot {
+                Spot::Row(p) => To::Row(p),
+                Spot::Overlay(o) => To::Overlay(o),
+                // A change on a key with no place and no overlay entry: a
+                // field write the judge took on a row not there, with
+                // `judged-writes.6` off. It changes nothing, as from bytes.
+                Spot::None => continue,
+            };
+            let mut rows = Rows {
+                share,
+                index,
+                big,
+                fold: &mut room.fold,
+                overlay,
+                window,
+                #[cfg(feature = "tally")]
+                touched: &mut self.tally.touched,
+            };
+            made += u32::from(rows.change(c, to, &[], ty, path, value, v));
+        }
+        *next += u64::from(b.rows);
+        fx.made = made;
+    }
+}
+
+/// Where a change goes.
+#[derive(Clone, Copy, Debug)]
+enum To {
+    /// The place of this row number.
+    Row(u32),
+    /// The overlay entry of this id: the key has no place yet.
+    Overlay(u32),
+    /// No place and no overlay entry: the key index's hole for it, or none
+    /// when the index was not looked at.
+    New(Option<Hole>),
+}
+
+/// What a change on a row reaches.
+struct Rows<'a> {
+    share: &'a mut Share,
+    index: &'a mut Index,
+    big: &'a mut Big,
+    fold: &'a mut Buffers,
+    overlay: &'a mut Overlay,
+    window: &'a mut Vec<Notice>,
+    /// CP9's counts, when the tally is built.
+    #[cfg(feature = "tally")]
+    touched: &'a mut Touched,
+}
+
+impl Rows<'_> {
+    /// Applies one change of type `ty`, field path `path` and value
+    /// `value`, at version `v`, to the row `to` names, whose key is `key`
+    /// when `to` is new. Gives whether it made a notice.
+    #[allow(clippy::too_many_arguments)]
+    fn change<'s>(
+        &mut self,
+        c: &mut Chunks,
+        to: To,
+        key: &[u8],
+        ty: Type,
+        path: impl FieldPath<'s>,
+        value: Option<&[u8]>,
+        v: Version,
+    ) -> bool {
+        let whole_set = path.step_count() == 0 && value.is_some();
+        let (row, folded) = match to {
+            To::Row(r) => {
+                let p = c.place_mut(r);
+                let folded = fold(p, self.big, self.fold, path, value, v);
+                // Word 0, word 4 and the change's value (DESIGN 2.3).
+                touch!(self, places, 16 + value.map_or(0, len64));
+                // A log end the judge moved past this record stays; a
+                // follower's is never past it, and meets the applied
+                // facts.
+                if p.end() <= v {
+                    p.set_end(p.applied(), p.here_applied());
+                }
+                (r, folded)
+            }
+            To::Overlay(o) => {
+                // The key leaves the overlay for a place of its own, with
+                // the overlay's log-end facts: its index entry names the
+                // place, with no new hash.
+                let Some(value) = value.filter(|_| whole_set) else { return false };
+                let r = self.share.give(c);
+                c.place_mut(r).make(self.big, self.overlay.key_of(o), value, v, self.overlay.end(o));
+                self.index.swap(self.overlay.hash(o), Id::Overlay(o), Id::Row(r));
+                self.overlay.leave(o, r);
+                touch!(self, places, 0);
+                touch!(self, index, 0);
+                touch!(self, overlay, 0);
+                (r, Folded::Moved { same: false })
+            }
+            To::New(hole) => {
+                let Some(value) = value.filter(|_| whole_set) else { return false };
+                let r = self.share.give(c);
+                c.place_mut(r).make(self.big, key, value, v, (v, true));
+                if let Some(hole) = hole {
+                    self.index.put(hole, Id::Row(r));
+                }
+                touch!(self, places, 0);
+                touch!(self, index, 0);
+                (r, Folded::Moved { same: false })
+            }
+        };
+        #[cfg(feature = "tally")]
+        if !c.place(row).is_inline() {
+            self.touched.big += 1;
+        }
+        let Folded::Moved { same } = folded else { return false };
+        let flags = ty.code() | if same { Notice::SAME } else { 0 };
+        let p = c.place(row);
+        self.window.push(Notice { flags, row, version: p.applied(), gone: !p.here_applied(), bytes: None });
+        touch!(self, window, size::<Notice>());
+        true
+    }
+}
+
+/// Notes a record applied in its writer's stream, with its kept answer.
+fn note(streams: &mut Streams, sid: u32, floor: u64, k: Kept) {
+    // The mark rises with each record applied. Off, it stays.
+    let raise = rule!("stream-numbers.5", true, off = false);
+    streams.get_mut(sid).applied.note(floor, k, raise);
+}
+
+/// A record's version: its slot sequence under epoch 0.
+fn version(index: u64, seq: u64) -> Version {
+    match Version::new(0, seq) {
+        Ok(v) => v,
+        Err(why) => panic!("row-version.1: entry {index}'s record of sequence {seq} has no version: {why:?}"),
+    }
+}
+
+/// The bytes of an entry a tail row's span names.
+fn span<'e>(e: Entry<'e>, b: TailBytes) -> &'e [u8] {
+    let (at, end) = (ix(b.at), ix(b.at) + ix(b.len));
+    match e.data.get(at..end) {
+        Some(bytes) => bytes,
+        None => panic!("row-store.2: a tail row's span {at}..{end} is not inside entry {}", e.index),
+    }
+}
+
+/// The answer kept for a tail row's record, as [`kept`] gives it for the
+/// same record read from bytes.
+fn kept_of(kind: Kind, number: u64, v: Version, before: Version, index: u64) -> Kept {
+    let (code, version, current) = match kind {
+        Kind::Update | Kind::Remove => (0, Some(v), None),
+        Kind::Nothing => (0, Some(before), None),
+        Kind::Refusal(code) => (code, None, (code == CONFLICT).then_some(before)),
+    };
+    Kept { number, code, skipped: false, version, current, at: index }
 }
 
 /// A record's row steps, its numbers and its change, or `None` for a

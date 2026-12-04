@@ -818,11 +818,12 @@ fn kernel_source_keeps_the_rules() {
     assert!(lib.lines().any(|l| l.trim() == "#![no_std]"), "src/lib.rs is not `#![no_std]`");
 }
 
-/// The files the take runs an ask's change through (CP2): the judge, and
-/// the open batch it writes each record into. `group.rs` only hands the
-/// asks on; every other file gets from the judge a key, a hash or numbers,
-/// never the change.
-const TAKE_FILES: [&str; 2] = ["batch.rs", "judge.rs"];
+/// The files the take runs an ask's change through (CP2): the judge, the
+/// open batch it writes each record into, and the tail, whose row holds
+/// where the change's path and value sit in the batch, never their bytes.
+/// `group.rs` only hands the asks on; every other file gets from the judge
+/// a key, a hash or numbers, never the change.
+const TAKE_FILES: [&str; 3] = ["batch.rs", "judge.rs", "tail.rs"];
 
 /// Words that copy bytes, or make or fill a buffer to copy them into: a
 /// call that copies a slice, a collection built, a value pushed, a type
@@ -872,15 +873,16 @@ const COPY_WORDS: [&str; 36] = [
 /// times, and why none of them is a second copy of a change. A word named
 /// more or fewer times than this, or one not listed, turns the scan red, so
 /// a new copy is seen, and is given its reason here or taken out.
-const COPY_SITES: [(&str, &str, usize, &str); 11] = [
+const COPY_SITES: [(&str, &str, usize, &str); 17] = [
     ("batch.rs", "Vec", 2, "the open batch's bytes, brought in and held"),
     ("batch.rs", "vec", 1, "the path that brings `Vec` in"),
     ("batch.rs", "put", 1, "`Open::put` itself, which writes one record"),
     ("batch.rs", "put_change_record", 2, "the one copy of a change, brought in and called"),
     ("batch.rs", "put_outcome_record", 2, "a record with no change, which copies its row key, brought in and called"),
+    ("batch.rs", "put_u32", 2, "the seal's checksum, brought in and written after the records: four bytes, not a change"),
     ("judge.rs", "Vec", 3, "the warming's three lists: the asks' hashes, the same sorted with their places, and the finds"),
     ("judge.rs", "vec", 3, "the path that names each of those `Vec`s"),
-    ("judge.rs", "push", 12, "into those lists, and the step's answers, waits and judgements, which hold numbers"),
+    ("judge.rs", "push", 7, "into those lists, the step's answers and judgements, which hold numbers, and the tail row, which holds numbers and where the change sits in the batch"),
     (
         "judge.rs",
         "put",
@@ -889,6 +891,11 @@ const COPY_SITES: [(&str, &str, usize, &str); 11] = [
     ),
     ("judge.rs", "pack", 1, "the row key packed into words on the stack, to compare: the key, not the change"),
     ("judge.rs", "repeat", 2, "the judge's own `repeat`, for an ask at or below its mark, defined and called"),
+    ("tail.rs", "VecDeque", 5, "the tail rows and batch rows, brought in, held, and read by two helpers"),
+    ("tail.rs", "Vec", 2, "the rests, brought in and held"),
+    ("tail.rs", "vec", 1, "the path that brings `Vec` in"),
+    ("tail.rs", "push", 6, "a tail row, a rest and the answers sent: numbers, spans and tokens, never a change's bytes"),
+    ("tail.rs", "copied", 2, "a batch row read out of its deque: numbers"),
 ];
 
 /// Where a file of the take names a copy word other than `COPY_SITES`
@@ -957,7 +964,7 @@ fn the_copy_scan_can_fail() {
         text.replacen(from, to, 1)
     };
     let (judge, batch) = (read("judge.rs"), read("batch.rs"));
-    let take = "let s = self.open.put(&mut self.seq, slot, &numbers, Put::Change(&ch));";
+    let take = "let w = self.open.put(&mut self.seq, slot, &numbers, Put::Change(&ch));";
     let write = "put_change_record(&mut self.bytes, s, &n, c);";
     let bad = [
         ("judge.rs", planted(&judge, "Put::Change(&ch)", "Put::Change(&Change::read(&ch.bytes().to_vec()))")),
@@ -1020,6 +1027,7 @@ fn the_copy_scan_can_fail() {
             "batch.rs: `put` 0 times, not 1",
             "batch.rs: `put_change_record` 0 times, not 2",
             "batch.rs: `put_outcome_record` 0 times, not 2",
+            "batch.rs: `put_u32` 0 times, not 2",
         ]
     );
 }

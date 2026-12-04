@@ -302,9 +302,11 @@ fn now(b: &Bench) -> Vec<Said> {
     b.fx.answers.iter().map(said).collect()
 }
 
-/// Every answer waiting on the open batch.
+/// Every answer waiting for a commit, in the order judged.
 fn waiting(b: &Bench) -> Vec<Said> {
-    b.g.waiting().iter().map(said).collect()
+    let mut out = Vec::new();
+    b.g.waiting(&mut |a| out.push(said(&a)));
+    out
 }
 
 /// The last step's verdicts.

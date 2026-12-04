@@ -20,6 +20,14 @@
 //! its first record applied and the place takes the key's log-end facts
 //! from then on, so the overlay keeps no count of the key's records still
 //! to apply (a builder's line in STATUS).
+//!
+//! **Ids a tail row names** (step B6). A leader's tail row names the
+//! overlay id its key had when judged. The key leaves at its first
+//! whole-row set applied, and a later record of it judged before then
+//! still names that id, so a row stays in the ring, with the row number of
+//! the place its key left for, until no tail row names it: the apply from
+//! tail rows finds the place there, with no hash. A follower's apply names
+//! no id, so its rows go as their keys leave.
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 use wire::num::{ix, len32};
@@ -41,6 +49,11 @@ struct Row {
     here: bool,
     /// Whether the key is still here: it leaves at its first apply.
     live: bool,
+    /// How many tail rows name this id; the row stays in the ring while
+    /// one does, even once its key has left.
+    refs: u32,
+    /// The row number of the place its key left for.
+    place: u32,
 }
 
 /// The overlay of one group.
@@ -53,6 +66,12 @@ pub(crate) struct Overlay {
 }
 
 impl Overlay {
+    /// Its keys' and rows' room in bytes, when the tally is built (CP1).
+    #[cfg(feature = "tally")]
+    pub(crate) fn room(&self) -> u64 {
+        crate::tally::cap(&self.keys) + crate::tally::cap(&self.rows)
+    }
+
     /// The ring's place of overlay id `id`.
     fn at(&self, id: u32) -> u32 {
         let i = (u64::from(id) + IDS - self.first) % IDS;
@@ -73,7 +92,7 @@ impl Overlay {
         let at = len32(&self.keys).expect("kernel: the overlay's keys hold below 4 GiB");
         let len = len32(key).expect("kernel: a key is below 4 GiB");
         self.keys.extend_from_slice(key);
-        self.rows.push_back(Row { at, len, hash, end, here, live: true });
+        self.rows.push_back(Row { at, len, hash, end, here, live: true, refs: 0, place: 0 });
         u32::try_from(id).expect("kernel: an overlay id is below 2^31")
     }
 
@@ -103,12 +122,46 @@ impl Overlay {
         self.rows[ix(self.at(id))].hash
     }
 
-    /// Overlay id `id`'s key left for its place. The ring's head moves past
-    /// the keys that left.
-    pub(crate) fn leave(&mut self, id: u32) {
+    /// The key's bytes of overlay id `id`.
+    pub(crate) fn key_of(&self, id: u32) -> &[u8] {
+        self.key(&self.rows[ix(self.at(id))])
+    }
+
+    /// A tail row names overlay id `id`: the id keeps its row until the
+    /// tail row lets it go.
+    pub(crate) fn hold(&mut self, id: u32) {
+        let i = ix(self.at(id));
+        self.rows[i].refs += 1;
+    }
+
+    /// A tail row that named overlay id `id` is gone.
+    pub(crate) fn release(&mut self, id: u32) {
+        let i = ix(self.at(id));
+        self.rows[i].refs -= 1;
+        self.trim();
+    }
+
+    /// The row number of the place overlay id `id`'s key left for, or none
+    /// while the key is still here.
+    pub(crate) fn moved(&self, id: u32) -> Option<u32> {
+        let r = &self.rows[ix(self.at(id))];
+        (!r.live).then_some(r.place)
+    }
+
+    /// Overlay id `id`'s key left for the place of row number `place`. The
+    /// ring's head moves past the keys that left, once no tail row names
+    /// them.
+    pub(crate) fn leave(&mut self, id: u32, place: u32) {
         let i = ix(self.at(id));
         self.rows[i].live = false;
-        while self.rows.front().is_some_and(|r| !r.live) {
+        self.rows[i].place = place;
+        self.trim();
+    }
+
+    /// Moves the ring's head past the keys that left and that no tail row
+    /// names, and drops their bytes once they are half the arena.
+    fn trim(&mut self) {
+        while self.rows.front().is_some_and(|r| !r.live && r.refs == 0) {
             self.rows.pop_front();
             self.first = (self.first + 1) % IDS;
         }
@@ -154,16 +207,16 @@ mod tests {
         let mut o = Overlay::default();
         let ids: Vec<u32> = (0..6u8).map(|k| o.put(&[k; 3], u32::from(k), v(u64::from(k)), true)).collect();
         assert_eq!(ids, [0, 1, 2, 3, 4, 5]);
-        o.leave(2);
-        o.leave(0);
+        o.leave(2, 0);
+        o.leave(0, 0);
         // The head moved past 0; 2 waits behind 1.
         assert_eq!(keys(&o), [vec![1; 3], vec![3; 3], vec![4; 3], vec![5; 3]]);
         o.set_end(4, v(9), false);
-        o.leave(1);
+        o.leave(1, 0);
         // 0 to 2 left: their bytes are half the arena, kept until they are
         // more than half.
         assert_eq!(o.keys.len(), 18);
-        o.leave(3);
+        o.leave(3, 0);
         assert_eq!(o.keys.len(), 6, "the bytes before the head are dropped");
         for id in [4, 5] {
             let k = u8::try_from(id).unwrap();
@@ -175,9 +228,30 @@ mod tests {
         let next = o.put(b"new", 7, v(10), true);
         assert_eq!(next, 6, "an id counts on from the ring's start");
         for id in [4, 5, 6] {
-            o.leave(id);
+            o.leave(id, 0);
         }
         assert!(o.keys.is_empty() && o.rows.is_empty(), "an empty ring keeps no bytes");
+    }
+
+    /// A key that left stays in the ring, with its place, while a tail row
+    /// names its id, and goes when the last lets it go.
+    #[test]
+    fn a_key_held_by_tail_rows_stays_with_its_place_until_let_go() {
+        let mut o = Overlay::default();
+        let a = o.put(b"a", 1, v(1), true);
+        let b = o.put(b"b", 2, v(2), true);
+        o.hold(a);
+        o.hold(a);
+        assert_eq!(o.moved(a), None);
+        o.leave(a, 40);
+        o.leave(b, 41);
+        assert_eq!((o.moved(a), o.moved(b)), (Some(40), Some(41)));
+        assert!(keys(&o).is_empty(), "a key that left is not in the overlay's view");
+        o.release(a);
+        assert_eq!(o.rows.len(), 2, "one tail row still names a");
+        o.release(a);
+        assert!(o.rows.is_empty() && o.keys.is_empty(), "both go once none is named");
+        assert_eq!(o.put(b"c", 3, v(3), true), 2);
     }
 
     #[test]
@@ -185,8 +259,8 @@ mod tests {
         let mut o = Overlay { first: IDS - 2, ..Overlay::default() };
         let ids: Vec<u32> = (0..4u8).map(|k| o.put(&[k], 0, v(1), true)).collect();
         assert_eq!(ids, [ID_MAX - 1, ID_MAX, 0, 1]);
-        o.leave(ID_MAX - 1);
-        o.leave(ID_MAX);
+        o.leave(ID_MAX - 1, 0);
+        o.leave(ID_MAX, 0);
         assert!(o.key_is(0, &[2]) && o.key_is(1, &[3]));
         assert_eq!(o.first, 0);
     }

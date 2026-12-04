@@ -35,16 +35,13 @@
 //! are stage D: no ask the door takes is a call yet.
 //!
 //! **A final refusal** (`client-sessions.7`): a first send's leaves no
-//! record, and its answer rests on the log end it was judged on; a
-//! resend's is logged as an outcome record. A `skipped` rests the same way.
-//! Until step B6 seals batches, the log end's newest records are the open
-//! batch's: an answer that rests on them waits in the group
-//! ([`crate::Group::waiting`]), and one that rests on no record goes at
-//! once. Nothing empties the open batch before step B6, so once a record
-//! is open every such answer waits. Nor does anything count as committed:
-//! the judge keeps each answer at `OPEN`, naming no entry, and only step
-//! B6's append and commit give it one, so a repeat always waits before
-//! B6, even once its record's entry is applied (`stream-numbers.8`).
+//! record, and its answer rests on the log end it was judged on (DESIGN
+//! 2.5): the open batch if it holds records, else the newest batch not yet
+//! committed, else it goes at once; a resend's is logged as an outcome
+//! record. A `skipped` rests the same way. Each record taken pushes a tail
+//! row, whose answer waits for its batch's commit (`tail.rs`), and its
+//! kept answer names that batch until the commit names its entry. A repeat
+//! whose kept answer has not committed waits on it (`stream-numbers.8`).
 use rule::rule;
 use wire::ask::{AskParts, Guard};
 use wire::change::Type;
@@ -54,7 +51,7 @@ use wire::record::{Numbers, Outcome};
 use wire::value::{depth, find_tag, ARRAY, BYTES, DEPTH_MAX};
 use wire::Version;
 
-use crate::batch::Put;
+use crate::batch::{Put, Written};
 use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects, Verdict};
 use crate::end::{after, end_of, At, Store, Warmed};
@@ -62,7 +59,10 @@ use crate::group::Group;
 use crate::index::{hash, Id};
 use crate::input::Ask;
 use crate::place::KeyWords;
-use crate::streams::{committed, Kept, OPEN};
+use crate::streams::{committed, Kept};
+use crate::tail::{Kind, Row, Spot, BATCH};
+#[cfg(feature = "tally")]
+use crate::tally::size;
 
 /// The code the judge refuses what slice 1 leaves out with. It is no code
 /// of SHAPES 11.7 and never ships: their names are owed to the slice's
@@ -102,6 +102,15 @@ pub(crate) struct Warm {
     found: alloc::vec::Vec<Warmed>,
     /// What touching the places read, kept so the reads stay.
     touched: u64,
+}
+
+impl Warm {
+    /// Its room in bytes, when the tally is built (CP1).
+    #[cfg(feature = "tally")]
+    pub(crate) fn room(&self) -> u64 {
+        use crate::tally::cap;
+        cap(&self.hashes) + cap(&self.order) + cap(&self.found)
+    }
 }
 
 impl Group {
@@ -144,6 +153,7 @@ impl Group {
         // key, so two rows of one partition may part.
         let slot = rule!("record-key.1", ch.slot(mask), off = wire::slot::slot_of(ch.rows().bytes(), mask));
         let sid = self.streams.find(slot, p.stream);
+        touch!(self.tally, streams, 0);
         let mark = self.streams.mark(sid);
         // A repeat is never judged again. Off, it is judged as new.
         if rule!("stream-numbers.7", p.number <= mark, off = false) {
@@ -167,6 +177,7 @@ impl Group {
         let whole = ch.path().left() == 0;
         let key = KeyWords::pack(ch.rows().bytes());
         let h = self.warm.hashes[ix(k)];
+        touch!(self.tally, index, 0);
         let store = Store { chunks: c, big: &self.big, index: &self.index, overlay: &self.overlay };
         let end = end_of(store, h, &key, self.warm.found[ix(k)], remove);
         #[cfg(feature = "tally")]
@@ -183,7 +194,7 @@ impl Group {
         // there. Off, the field write is taken.
         if rule!("judged-writes.6", !whole && !remove && !end.here, off = false) {
             count!(self, absent);
-            self.refuse(ask, slot, sid, &numbers, ABSENT_ROW, end.version, mark, fx);
+            self.refuse(ask, slot, sid, &numbers, spot_of(end.at), ABSENT_ROW, end.version, mark, fx);
             return;
         }
         if let Guard::Version(g) = p.write.guard {
@@ -193,31 +204,81 @@ impl Group {
             // The guard is tested at the log end. Off, every guard passes.
             if rule!("judged-writes.1", g != end.version, off = false) {
                 count!(self, conflicts);
-                self.refuse(ask, slot, sid, &numbers, CONFLICT, end.version, mark, fx);
+                self.refuse(ask, slot, sid, &numbers, spot_of(end.at), CONFLICT, end.version, mark, fx);
                 return;
             }
         }
         if remove && !end.here {
             count!(self, nothing);
-            self.nothing(ask, slot, sid, &numbers, end.version, mark, fx);
+            self.nothing(ask, slot, sid, &numbers, spot_of(end.at), end.version, mark, fx);
             return;
         }
-        let s = self.open.put(&mut self.seq, slot, &numbers, Put::Change(&ch));
-        let v = version_of(s);
+        let w = self.open.put(&mut self.seq, slot, &numbers, Put::Change(&ch));
+        touch!(self.tally, seqs, 8);
+        let v = version_of(w.seq);
+        let mut spot = spot_of(end.at);
         if let Some((ve, here)) = after(end.here, whole, remove, v) {
             match end.at {
-                At::Row(r) => c.place_mut(r).set_end(ve, here),
-                At::Overlay(o) => self.overlay.set_end(o, ve, here),
+                At::Row(r) => {
+                    c.place_mut(r).set_end(ve, here);
+                    // Word 1 and word 4 (DESIGN 2.3).
+                    touch!(self.tally, places, 16);
+                }
+                At::Overlay(o) => {
+                    self.overlay.set_end(o, ve, here);
+                    touch!(self.tally, overlay, 0);
+                }
                 At::Hole(hole) => {
                     let id = self.overlay.put(key.key(), h, ve, here);
                     self.index.put(hole, Id::Overlay(id));
+                    spot = Spot::Overlay(id);
+                    touch!(self.tally, overlay, 0);
+                    touch!(self.tally, index, 0);
                 }
             }
         }
-        let kept = Kept { number: p.number, code: DONE, skipped: false, version: Some(v), current: None, at: OPEN };
+        let at = self.tail.open_mark();
+        let kept = Kept { number: p.number, code: DONE, skipped: false, version: Some(v), current: None, at };
         self.streams.get_mut(sid).end.note(p.floor, kept, true);
-        self.waits.push(answer(ask, DONE, Some(v), None, false));
+        // The mark and the kept answer.
+        touch!(self.tally, streams, 8 + size::<Kept>());
+        let kind = if remove { Kind::Remove } else { Kind::Update };
+        self.keep(ask, slot, sid, &numbers, kind, spot, w, v, fx);
         judged(fx, Verdict::Taken(v), Some(v), p.number);
+    }
+
+    /// Pushes the tail row of a record just taken, whose answer names
+    /// `version`, and holds the overlay entry it names.
+    #[allow(clippy::too_many_arguments)]
+    fn keep(
+        &mut self,
+        ask: &Ask<'_>,
+        slot: u16,
+        sid: u32,
+        n: &Numbers,
+        kind: Kind,
+        spot: Spot,
+        w: Written,
+        version: Version,
+        fx: &mut Effects,
+    ) {
+        if let Spot::Overlay(o) = spot {
+            self.overlay.hold(o);
+        }
+        let row = Row {
+            seq: w.seq,
+            number: n.number,
+            floor: n.floor,
+            sid,
+            slot,
+            kind,
+            spot,
+            path: w.path,
+            value: w.value,
+            version,
+            reply: None,
+        };
+        self.tail.push(row, ask.reply, ask.parts.copy, fx);
     }
 
     /// An ask at or below its stream's mark: its kept answer once that has
@@ -226,14 +287,15 @@ impl Group {
         count!(self, repeats);
         match self.streams.get(sid).end.kept(ask.parts.number) {
             Some(k) => {
-                if k.at == OPEN || k.at > self.applied {
+                let commit = self.tail.commit;
+                if k.at & BATCH != 0 || k.at > commit {
                     count!(self, repeats_tail);
                 }
                 let a = answer(ask, k.code, k.version, k.current, k.skipped);
-                if committed(&k, self.applied) {
+                if committed(&k, commit) {
                     fx.answers.push(a);
                 } else {
-                    self.waits.push(a);
+                    self.tail.hold(a, k.at);
                 }
             }
             None => self.rest(answer(ask, DONE, None, None, true), fx),
@@ -251,6 +313,7 @@ impl Group {
         slot: u16,
         sid: u32,
         n: &Numbers,
+        spot: Spot,
         code: u8,
         current: Version,
         mark: u64,
@@ -270,18 +333,30 @@ impl Group {
             return;
         }
         let rows = ask.parts.write.change.rows();
-        let s = self.open.put(&mut self.seq, slot, n, Put::Outcome(&rows, Outcome::Refusal(code)));
-        let kept = Kept { number: n.number, code, skipped: false, version: None, current, at: OPEN };
+        let w = self.open.put(&mut self.seq, slot, n, Put::Outcome(&rows, Outcome::Refusal(code)));
+        touch!(self.tally, seqs, 8);
+        let kept = Kept { number: n.number, code, skipped: false, version: None, current, at: self.tail.open_mark() };
         self.streams.get_mut(sid).end.note(n.floor, kept, true);
-        self.waits.push(answer(ask, code, None, current, false));
-        judged(fx, verdict, Some(version_of(s)), n.number);
+        touch!(self.tally, streams, 8 + size::<Kept>());
+        self.keep(ask, slot, sid, n, Kind::Refusal(code), spot, w, current.unwrap_or(Version::ZERO), fx);
+        judged(fx, verdict, Some(version_of(w.seq)), n.number);
     }
 
     /// A remove of a row not there at the log end: a record with no change,
     /// answered done with the row's version as it stands. Off, nothing is
     /// logged, and the answer rests on the log end (plant G2).
     #[allow(clippy::too_many_arguments)]
-    fn nothing(&mut self, ask: &Ask<'_>, slot: u16, sid: u32, n: &Numbers, v: Version, mark: u64, fx: &mut Effects) {
+    fn nothing(
+        &mut self,
+        ask: &Ask<'_>,
+        slot: u16,
+        sid: u32,
+        n: &Numbers,
+        spot: Spot,
+        v: Version,
+        mark: u64,
+        fx: &mut Effects,
+    ) {
         // Without the switch the block always runs, so the first value is
         // never read.
         #[allow(unused_assignments)]
@@ -295,22 +370,30 @@ impl Group {
             return;
         }
         let rows = ask.parts.write.change.rows();
-        let s = self.open.put(&mut self.seq, slot, n, Put::Outcome(&rows, Outcome::Nothing));
-        let kept = Kept { number: n.number, code: DONE, skipped: false, version: Some(v), current: None, at: OPEN };
+        let w = self.open.put(&mut self.seq, slot, n, Put::Outcome(&rows, Outcome::Nothing));
+        touch!(self.tally, seqs, 8);
+        let at = self.tail.open_mark();
+        let kept = Kept { number: n.number, code: DONE, skipped: false, version: Some(v), current: None, at };
         self.streams.get_mut(sid).end.note(n.floor, kept, true);
-        self.waits.push(answer(ask, DONE, Some(v), None, false));
-        judged(fx, Verdict::Nothing(v), Some(version_of(s)), n.number);
+        touch!(self.tally, streams, 8 + size::<Kept>());
+        self.keep(ask, slot, sid, n, Kind::Nothing, spot, w, v, fx);
+        judged(fx, Verdict::Nothing(v), Some(version_of(w.seq)), n.number);
     }
 
-    /// Sends an answer that rests on the log end it was judged on: it
-    /// waits while the open batch holds records, and goes at once when no
-    /// record is past the applied index.
+    /// Sends an answer that rests on the log end it was judged on (DESIGN
+    /// 2.5): the open batch if it holds records, else the newest batch not
+    /// yet committed, else it goes at once.
     fn rest(&mut self, a: Answer, fx: &mut Effects) {
-        if self.open.count > 0 {
-            self.waits.push(a);
-        } else {
-            fx.answers.push(a);
-        }
+        self.tail.rest(a, self.open.count, fx);
+    }
+}
+
+/// Where a record's key sits for its tail row.
+fn spot_of(at: At) -> Spot {
+    match at {
+        At::Row(r) => Spot::Row(r),
+        At::Overlay(o) => Spot::Overlay(o),
+        At::Hole(_) => Spot::None,
     }
 }
 

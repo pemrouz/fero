@@ -46,6 +46,14 @@ pub(crate) struct Buffers {
     edit: Vec<u8>,
 }
 
+impl Buffers {
+    /// Their room in bytes, when the tally is built (CP1).
+    #[cfg(feature = "tally")]
+    pub(crate) fn room(&self) -> u64 {
+        crate::tally::cap(&self.value) + crate::tally::cap(&self.edit)
+    }
+}
+
 /// What a fold did to a row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Folded {

@@ -62,6 +62,19 @@
 
 extern crate alloc;
 
+/// Counts one touch of a table in `$t`'s [`tally::Touched`], and the bytes
+/// it wrote outside the batch, when the tally is built (CP9). Off, it is
+/// nothing, and its bytes are never worked out.
+macro_rules! touch {
+    ($t:expr, $table:ident, $bytes:expr) => {
+        #[cfg(feature = "tally")]
+        {
+            $t.touched.$table += 1;
+            $t.touched.bytes += $bytes;
+        }
+    };
+}
+
 mod apply;
 mod batch;
 pub mod big;
@@ -77,6 +90,7 @@ mod overlay;
 pub mod place;
 mod seq;
 mod streams;
+mod tail;
 #[cfg(feature = "tally")]
 pub mod tally;
 mod time;

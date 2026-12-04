@@ -154,6 +154,13 @@ pub fn hash(key: &[u8]) -> u32 {
 }
 
 impl Index {
+    /// Its tables' room in bytes, when the tally is built (CP1).
+    #[cfg(feature = "tally")]
+    pub(crate) fn room(&self) -> u64 {
+        use crate::tally::cap;
+        cap(&self.tables) + self.tables.iter().map(|t| cap(&t.slots)).sum::<u64>()
+    }
+
     /// An index with no key: 64 tables of [`START`] slots.
     #[must_use]
     pub fn new() -> Index {

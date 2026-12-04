@@ -112,11 +112,11 @@ impl KernelPath {
         (bytes.to_vec(), count)
     }
 
-    /// Each answer waiting on the open batch, in the order judged, as the
-    /// world would send it once its record commits (step B6).
+    /// Each answer waiting for a commit, in the order judged, as the world
+    /// will send it once what it waits on commits.
     pub fn waiting(&self, out: &mut Vec<AnswerOut>) {
         self.arm();
-        out.extend(self.g.waiting().iter().map(answer_out));
+        self.g.waiting(&mut |a| out.push(answer_out(&a)));
     }
 }
 
@@ -928,9 +928,18 @@ mod tests {
         assert_eq!((p.open(), waits.len()), ((Vec::new(), 0), 0));
         assert_eq!((p.read(&key("p", None)), p.key_at(0)), (None, None));
         p.set_plant(Plant::None);
+        // A gain with nothing to fold is built (step B6): a new copy takes
+        // the term, and a seal of no record gives no batch.
         let tail = [LogEntry { index: 1, term: 1, data: Vec::new() }];
-        let stop = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| p.gained(1, &tail)));
-        let msg = stop.expect_err("the gain is not built");
+        p.gained(1, &tail);
+        assert_eq!(p.batch(5), None);
+        // A gain with records to fold is step B7's.
+        let mut q = KernelPath::new_copy(0, 1, BUILT);
+        let mut data = Vec::new();
+        wire::batch::begin(&mut data);
+        let tail = [LogEntry { index: 1, term: 1, data }];
+        let stop = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| q.gained(1, &tail)));
+        let msg = stop.expect_err("the fold of a gain is not built");
         let msg = msg.downcast_ref::<String>().expect("a panic's text");
         assert_eq!(msg, "kernel: Input::Gained is not built yet; step B7 builds it (DESIGN 6)");
     }

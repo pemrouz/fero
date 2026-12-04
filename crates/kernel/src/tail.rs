@@ -1,0 +1,413 @@
+//! The tail (DESIGN 2.6): what a leader holds for the records it judged
+//! until their entries apply, and the answers that wait on them.
+//!
+//! - **A tail row**, one a record the judge put in the open batch: its
+//!   slot, sequence, stream and numbers, what kind of record it is, where
+//!   its key sat when judged (a place's row number or an overlay id), the
+//!   spans of its field path and value in the batch's bytes, the version
+//!   its answer names, and who waits for that answer. The apply from tail
+//!   rows reads these, with no hash and no parse (`row-store.2`, CP4).
+//! - **A batch row**, one a sealed batch: its local number, its Raft index
+//!   (0 until appended), its term, whether this copy judged it in this
+//!   term, how many tail rows it holds, and its writer time.
+//! - **Rests**, a small list: answers with no record of their own (a first
+//!   send's refusal, a `skipped`, a repeat whose kept answer has not
+//!   committed), each with what it rests on.
+//!
+//! **What an answer rests on** is one number: an entry's index, or a local
+//! batch number tagged with [`BATCH`], the top bit, while its batch has no
+//! index that has committed. A kept answer on the log-end layer of the
+//! stream table names its record the same way: by its batch's number from
+//! the judge until the commit reaches the batch, and by the entry's index
+//! from then on, as the applied layer does. So both layers hold an entry's
+//! index for every committed record, and a loss, which copies the applied
+//! layer into the log end's (step B7), copies one unit.
+//!
+//! **The commit** walks the batch rows past those it walked before whose
+//! index is at or below the commit index, in order: for each of their tail
+//! rows it writes the entry's index into the kept answer on the log end and
+//! sends the answer that waits; then it sends the rests now due. Answers
+//! wait unless their rule is off: a resend's logged refusal under
+//! `writer-judging.2`, a taken write's and a remove of nothing's under
+//! `writer-judging.10`; switched off, each goes at once.
+//!
+//! **The apply** reads the oldest batch row's tail rows when it is the
+//! entry (`apply.rs`), then pops the batch rows of entries at or below the
+//! one applied, with their tail rows.
+
+use alloc::collections::VecDeque;
+use alloc::vec::Vec;
+
+use rule::rule;
+use wire::num::{ix, ix64};
+use wire::Version;
+
+use crate::effect::{Answer, Effects, Reply};
+use crate::judge::CONFLICT;
+use crate::overlay::Overlay;
+use crate::streams::Streams;
+#[cfg(feature = "tally")]
+use crate::tally::{size, Touched};
+
+/// The tag of a local batch number where an entry's index could stand: the
+/// top bit, which no index reaches.
+pub(crate) const BATCH: u64 = 1 << 63;
+
+/// Where a record's key sat when the judge took it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Spot {
+    /// No place and no overlay entry: a refusal or a remove of nothing on a
+    /// key not there.
+    None,
+    /// The place of this row number.
+    Row(u32),
+    /// The overlay entry of this id; the overlay keeps it while a tail row
+    /// names it.
+    Overlay(u32),
+}
+
+/// What a record is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// A change of type update: a whole-row set or a field write.
+    Update,
+    /// A change of type remove: a whole remove or a field remove.
+    Remove,
+    /// A remove of nothing: an outcome with no change (`judged-writes.4`).
+    Nothing,
+    /// A resend's refusal, logged with its code (`client-sessions.7`).
+    Refusal(u8),
+}
+
+/// Some bytes of a batch: where they start and how many there are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Bytes {
+    pub(crate) at: u32,
+    pub(crate) len: u32,
+}
+
+/// One record the judge took.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Row {
+    /// The record's slot sequence: its version under epoch 0.
+    pub(crate) seq: u64,
+    /// Its writer's numbers (`stream-numbers.1`, `.9`).
+    pub(crate) number: u64,
+    pub(crate) floor: u64,
+    /// Its stream's number in the stream table, found when judged.
+    pub(crate) sid: u32,
+    pub(crate) slot: u16,
+    pub(crate) kind: Kind,
+    pub(crate) spot: Spot,
+    /// The field path's bytes, its count first, and the value's, in the
+    /// batch; none for a record with no change.
+    pub(crate) path: Bytes,
+    pub(crate) value: Bytes,
+    /// The version the answer names: the record's for a change, the row's
+    /// as it stood for a remove of nothing, the row's at the log end for a
+    /// `conflict`.
+    pub(crate) version: Version,
+    /// The token and copy of the ask whose answer waits for the commit;
+    /// none once that answer has gone, or when it went at once.
+    pub(crate) reply: Option<(Reply, u64)>,
+}
+
+impl Row {
+    /// The answer this record gives the ask that made it.
+    fn answer(&self, reply: Reply, copy: u64) -> Answer {
+        let (code, version, current) = match self.kind {
+            Kind::Update | Kind::Remove | Kind::Nothing => (0, Some(self.version), None),
+            Kind::Refusal(code) => (code, None, (code == CONFLICT).then_some(self.version)),
+        };
+        Answer { reply, copy, code, version, current, skipped: false, server: None }
+    }
+}
+
+/// One sealed batch.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Batch {
+    /// Its local number: the first batch this group seals is 0.
+    pub(crate) number: u64,
+    /// Its entry's index, 0 until appended.
+    pub(crate) index: u64,
+    /// The term it was appended in, or sealed in until then.
+    pub(crate) term: u64,
+    /// Whether this copy judged it in the term it leads in.
+    pub(crate) mine: bool,
+    /// How many tail rows it holds: its records.
+    pub(crate) rows: u32,
+    /// Its writer time.
+    pub(crate) time: u64,
+}
+
+/// An answer with no record of its own, what it rests on (an entry's
+/// index, or a batch's number tagged with [`BATCH`]), and how many tail
+/// rows were pushed before it, so it goes in the order judged.
+#[derive(Clone, Copy, Debug)]
+struct Rest {
+    on: u64,
+    after: u64,
+    answer: Answer,
+}
+
+/// The tail of one group.
+#[derive(Debug, Default)]
+pub(crate) struct Tail {
+    rows: VecDeque<Row>,
+    batches: VecDeque<Batch>,
+    rests: Vec<Rest>,
+    /// The open batch's number: the next batch sealed takes it.
+    open: u64,
+    /// How many batch rows at the front have committed, and how many tail
+    /// rows those hold: their answers have gone.
+    done: u32,
+    done_rows: u32,
+    /// How many tail rows were ever pushed, and popped: a row's place in
+    /// the order judged is `popped` and its place in `rows`.
+    pushed: u64,
+    popped: u64,
+    /// The highest commit index given.
+    pub(crate) commit: u64,
+    /// The tables its sites touched, when the tally is built (CP9).
+    #[cfg(feature = "tally")]
+    pub(crate) touched: Touched,
+}
+
+impl Tail {
+    /// Its rows', batch rows' and rests' room in bytes, when the tally is
+    /// built (CP1).
+    #[cfg(feature = "tally")]
+    pub(crate) fn room(&self) -> u64 {
+        use crate::tally::cap;
+        cap(&self.rows) + cap(&self.batches) + cap(&self.rests)
+    }
+
+    /// Whether the tail holds no row, no batch and no rest.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.rows.is_empty() && self.batches.is_empty() && self.rests.is_empty()
+    }
+
+    /// What a record put in the open batch now rests on.
+    pub(crate) fn open_mark(&self) -> u64 {
+        BATCH | self.open
+    }
+
+    /// Takes the tail row of a record just put in the open batch, made by
+    /// `reply`'s ask of copy `copy`. Its answer waits for the commit, or
+    /// goes at once when its rule is off.
+    pub(crate) fn push(&mut self, mut row: Row, reply: Reply, copy: u64, fx: &mut Effects) {
+        let waits = match row.kind {
+            // A resend's refusal leaves once its record has committed.
+            // Off, it goes at once (the leader-path page's plant X5).
+            Kind::Refusal(_) => rule!("writer-judging.2", true, off = false),
+            // A taken write's answer, and a remove of nothing's, leave once
+            // their record has committed. Off, they go at once (X5).
+            Kind::Update | Kind::Remove | Kind::Nothing => rule!("writer-judging.10", true, off = false),
+        };
+        if waits {
+            row.reply = Some((reply, copy));
+        } else {
+            row.reply = None;
+            fx.answers.push(row.answer(reply, copy));
+        }
+        self.rows.push_back(row);
+        self.pushed += 1;
+        touch!(self, tail, size::<Row>());
+    }
+
+    /// Sends an answer that rests on the log end it was judged on (DESIGN
+    /// 2.5): the open batch if it holds records (`open` of them), else the
+    /// newest batch not yet committed, else it goes at once.
+    pub(crate) fn rest(&mut self, answer: Answer, open: u32, fx: &mut Effects) {
+        if open > 0 {
+            self.hold(answer, self.open_mark());
+            return;
+        }
+        match self.batches.back() {
+            Some(b) if !committed(b, self.commit) => self.hold(answer, BATCH | b.number),
+            _ => fx.answers.push(answer),
+        }
+    }
+
+    /// Keeps an answer waiting until what `on` names has committed.
+    pub(crate) fn hold(&mut self, answer: Answer, on: u64) {
+        self.rests.push(Rest { on, after: self.pushed, answer });
+        touch!(self, rests, 0);
+    }
+
+    /// The batch row of local number `n`, if the tail still holds it.
+    fn batch(&self, n: u64) -> Option<&Batch> {
+        batch(&self.batches, n)
+    }
+
+    /// Whether the newest batch sealed waits for its place in the log.
+    pub(crate) fn unplaced(&self) -> bool {
+        self.batches.back().is_some_and(|b| b.index == 0)
+    }
+
+    /// E5: the open batch, of `rows` records, sealed in `term` with writer
+    /// time `time`. It takes the next local number.
+    pub(crate) fn seal(&mut self, term: u64, rows: u32, time: u64) {
+        let number = self.open;
+        self.batches.push_back(Batch { number, index: 0, term, mine: true, rows, time });
+        self.open += 1;
+        touch!(self, batches, size::<Batch>());
+    }
+
+    /// E5: the newest batch sealed is the entry at `index` of `term`: one
+    /// write.
+    ///
+    /// # Panics
+    /// When no batch sealed waits for its place in the log.
+    pub(crate) fn appended(&mut self, index: u64, term: u64) {
+        match self.batches.back_mut() {
+            Some(b) if b.index == 0 => {
+                b.index = index;
+                b.term = term;
+                touch!(self, batches, 16);
+            }
+            _ => panic!("kernel: entry {index} is appended, and no batch sealed here waits for its place in the log"),
+        }
+    }
+
+    /// E6: entries up to `c` have committed. Each batch now committed gives
+    /// its records' kept answers their entry's index and sends the answers
+    /// that wait on its records, and each rest now due goes, all in the
+    /// order judged.
+    pub(crate) fn committed(&mut self, c: u64, streams: &mut Streams, fx: &mut Effects) {
+        self.commit = self.commit.max(c);
+        let Tail { rows, batches, rests, open, done, done_rows, popped, commit, .. } = self;
+        let (commit, open) = (*commit, *open);
+        // The rests are read in order, and those still waiting written back
+        // from the front.
+        let (mut read, mut kept) = (0, 0);
+        let mut pass = |upto: u64, fx: &mut Effects| {
+            while read < rests.len() && rests[read].after <= upto {
+                let r = rests[read];
+                read += 1;
+                if due(batches, commit, open, r.on) {
+                    fx.answers.push(r.answer);
+                } else {
+                    rests[kept] = r;
+                    kept += 1;
+                }
+            }
+        };
+        while let Some(&b) = batches.get(ix(*done)) {
+            if !committed(&b, commit) {
+                break;
+            }
+            touch!(self, batches, 0);
+            let from = ix(*done_rows);
+            for (r, k) in rows.range_mut(from..from + ix(b.rows)).zip(*done_rows..) {
+                pass(*popped + u64::from(k), fx);
+                streams.get_mut(r.sid).end.settle(r.number, BATCH | b.number, b.index);
+                touch!(self, streams, 8);
+                if let Some((reply, copy)) = r.reply.take() {
+                    fx.answers.push(r.answer(reply, copy));
+                }
+                touch!(self, tail, 0);
+            }
+            *done += 1;
+            *done_rows += b.rows;
+        }
+        pass(u64::MAX, fx);
+        rests.truncate(kept);
+    }
+
+    /// The oldest batch row, if any.
+    pub(crate) fn front(&self) -> Option<Batch> {
+        self.batches.front().copied()
+    }
+
+    /// The tail rows of the oldest batch row.
+    pub(crate) fn front_rows(&self) -> impl Iterator<Item = &Row> {
+        let n = self.batches.front().map_or(0, |b| ix(b.rows));
+        self.rows.iter().take(n)
+    }
+
+    /// E7: the entry at `index` has applied. The batch rows of entries at
+    /// or below it go, with their tail rows, and each overlay entry they
+    /// named is let go.
+    ///
+    /// # Panics
+    /// When a batch row that goes has not committed: an entry applies only
+    /// once its commit was given, so its answers have gone.
+    pub(crate) fn applied(&mut self, index: u64, overlay: &mut Overlay) {
+        while let Some(b) = self.batches.front().copied() {
+            if b.index == 0 || b.index > index {
+                break;
+            }
+            assert!(
+                self.done > 0,
+                "writer-judging.10: entry {} applies before a commit that reaches it was given, so its answers \
+                 have not gone",
+                b.index
+            );
+            for r in self.rows.drain(..ix(b.rows)) {
+                if let Spot::Overlay(o) = r.spot {
+                    overlay.release(o);
+                }
+                touch!(self, tail, 0);
+            }
+            touch!(self, batches, 0);
+            self.popped += u64::from(b.rows);
+            self.batches.pop_front();
+            self.done -= 1;
+            self.done_rows -= b.rows;
+        }
+    }
+
+    /// The index a kept answer names for the views: an entry's index, or
+    /// for a batch's number its entry's index, 0 while it has none.
+    pub(crate) fn index_of(&self, at: u64) -> u64 {
+        if at & BATCH == 0 {
+            return at;
+        }
+        self.batch(at & !BATCH).map_or(0, |b| b.index)
+    }
+
+    /// Each answer waiting, on a record not yet committed or as a rest, in
+    /// the order judged.
+    pub(crate) fn waiting(&self, f: &mut dyn FnMut(Answer)) {
+        let mut rests = self.rests.iter().peekable();
+        for (r, k) in self.rows.range(ix(self.done_rows)..).zip(self.done_rows..) {
+            let g = self.popped + u64::from(k);
+            while let Some(rest) = rests.next_if(|rest| rest.after <= g) {
+                f(rest.answer);
+            }
+            if let Some((reply, copy)) = r.reply {
+                f(r.answer(reply, copy));
+            }
+        }
+        for rest in rests {
+            f(rest.answer);
+        }
+    }
+}
+
+/// Whether a batch's entry has committed, at commit index `commit`.
+fn committed(b: &Batch, commit: u64) -> bool {
+    b.index != 0 && b.index <= commit
+}
+
+/// The batch row of local number `n` in `batches`, if it is still there.
+fn batch(batches: &VecDeque<Batch>, n: u64) -> Option<&Batch> {
+    let first = batches.front()?.number;
+    batches.get(ix64(n.checked_sub(first)?))
+}
+
+/// Whether what `on` names has committed at commit index `commit`, with
+/// `open` the open batch's number: an entry's index at or below it, or a
+/// batch whose entry is. A batch gone from the tail has applied, so it has
+/// committed; the open batch has not.
+fn due(batches: &VecDeque<Batch>, commit: u64, open: u64, on: u64) -> bool {
+    if on & BATCH == 0 {
+        return on <= commit;
+    }
+    let n = on & !BATCH;
+    match batch(batches, n) {
+        Some(b) => committed(b, commit),
+        None => n < open && batches.front().is_none_or(|f| n < f.number),
+    }
+}
