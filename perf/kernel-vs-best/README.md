@@ -36,7 +36,7 @@ sh perf/kernel-vs-best/run.sh > perf/kernel-vs-best/results/run-1.txt
 
 DESIGN 5.6 says the frames grow step by step. At step B3 the kernel has only its row store, so the frame is **find and set on known keys**:
 
-- **The rows:** 1,000,000 rows `u0` to `u999999`. Each holds best's row, `{ name: 'user', n, tags: ['a', 'b'] }`, 30 to 32 bytes, under a key of 2 to 7 bytes. Key and value fit in the place, so no row is long.
+- **The rows:** 1,000,000 rows `u0` to `u999999`. Each holds best's row, `{ name: 'user', n, tags: ['a', 'b'] }`, 30 to 32 bytes, under a key of 2 to 7 bytes. Key and value fit in the place, so no row is long. The kernel's judge refuses an array until step B11, so when the judge joins the frame at step B6, the rows' `tags` become a text, and best then works on rows a little different from its own (crates/kernel/DESIGN.md, B6's row).
 - **The asks:** whole-row sets only. A step is 256 asks, and a round is 2,000 steps, so 512,000 records. Each ask goes to a row drawn as best's feeder draws one (its xorshift), with its own value (best's `put_row`, read once by `wire`'s strict read to check it is a value as SHAPES 4 writes it) and its own version. All of it is built before any clock starts.
 - **A step:** the 256 keys are hashed; then their key index entries are touched, then both cache lines of their places, each pass over all 256 before the next, so the cache misses overlap. Then each key is found in the key index, compared with its place's key, and its whole value and its version are set.
 
