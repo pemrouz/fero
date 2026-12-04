@@ -136,6 +136,10 @@ pub struct Index {
     /// built (CP3).
     #[cfg(feature = "tally")]
     slots: core::cell::Cell<u64>,
+    /// How many keys [`Index::hash`] hashed, counted inside it, when the
+    /// tally is built (CP4).
+    #[cfg(feature = "tally")]
+    hashes: core::cell::Cell<u64>,
 }
 
 impl Default for Index {
@@ -145,7 +149,9 @@ impl Default for Index {
 }
 
 /// The 32-bit hash the index keys by: FNV-1a 64 over the key's bytes,
-/// its two halves folded together by XOR.
+/// its two halves folded together by XOR. The kernel's own code hashes a
+/// key only through [`Index::hash`], which counts; this is for the tests
+/// and the bench.
 #[must_use]
 pub fn hash(key: &[u8]) -> u32 {
     let h = fnv1a64(key);
@@ -172,7 +178,27 @@ impl Index {
             finds: core::cell::Cell::new(0),
             #[cfg(feature = "tally")]
             slots: core::cell::Cell::new(0),
+            #[cfg(feature = "tally")]
+            hashes: core::cell::Cell::new(0),
         }
+    }
+
+    /// The hash of `key`, as [`hash`] gives it. The kernel hashes a key
+    /// only here, so with the tally it counts every hash, whoever makes it:
+    /// the judge's warming one an ask, the apply from bytes one a record
+    /// with a row, and the apply from tail rows none (CP4).
+    #[must_use]
+    pub fn hash(&self, key: &[u8]) -> u32 {
+        #[cfg(feature = "tally")]
+        self.hashes.set(self.hashes.get() + 1);
+        hash(key)
+    }
+
+    /// How many keys [`Index::hash`] hashed (CP4).
+    #[cfg(feature = "tally")]
+    #[must_use]
+    pub fn hashes(&self) -> u64 {
+        self.hashes.get()
     }
 
     /// How many finds it made: each call of [`Index::find`], whoever made

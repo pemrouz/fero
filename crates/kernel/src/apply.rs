@@ -63,21 +63,21 @@
 use alloc::vec::Vec;
 
 use rule::rule;
-use wire::batch::read;
+use wire::batch::{read, Batch};
 use wire::change::{Change, Steps, Type};
 use wire::edit::FieldPath;
 use wire::num::ix;
 #[cfg(feature = "tally")]
 use wire::num::len64;
 use wire::record::{Body, Numbers, Outcome};
-use wire::{Keys, Reader, Version};
+use wire::{Keys, Reader, Refused, Version};
 
 use crate::big::Big;
 use crate::chunks::{Chunks, Share};
 use crate::effect::{Effects, Notice};
 use crate::fold::{fold, Buffers, Folded};
 use crate::group::Group;
-use crate::index::{hash, Hole, Id, Index};
+use crate::index::{Hole, Id, Index};
 use crate::input::Entry;
 use crate::judge::CONFLICT;
 use crate::overlay::Overlay;
@@ -96,6 +96,10 @@ pub(crate) struct Room {
     hashes: Vec<u32>,
     /// The fold's buffers.
     fold: Buffers,
+    /// How many records [`Room::read`] read, counted there, when the tally
+    /// is built (CP4).
+    #[cfg(feature = "tally")]
+    pub(crate) reads: u64,
 }
 
 impl Room {
@@ -104,6 +108,20 @@ impl Room {
     pub(crate) fn room(&self) -> u64 {
         let keys = self.keys.capacity() * size::<(u128, u64, u64)>();
         keys + crate::tally::cap(&self.hashes) + self.fold.room()
+    }
+
+    /// Reads an entry's bytes as a batch, strictly: the length, the
+    /// checksum, the head and every record (`wire::batch::read`). The
+    /// kernel reads a batch's records only here, so with the tally it
+    /// counts each record read, whoever reads: the apply from bytes reads
+    /// each entry's, and the apply from tail rows none (CP4).
+    fn read<'e>(&mut self, data: &'e [u8]) -> Result<Batch<'e>, Refused> {
+        let batch = read(data, &mut self.keys)?;
+        #[cfg(feature = "tally")]
+        {
+            self.reads += u64::from(batch.count());
+        }
+        Ok(batch)
     }
 }
 
@@ -169,7 +187,7 @@ impl Group {
     /// fault, and the panic names it.
     fn apply_bytes(&mut self, c: &mut Chunks, e: Entry<'_>, fx: &mut Effects) {
         let Group { opts, next, share, index, big, window, room, overlay, seq, streams, time, .. } = self;
-        let batch = match read(e.data, &mut room.keys) {
+        let batch = match room.read(e.data) {
             Ok(b) => b,
             Err(why) => panic!("batch-checksum.1: entry {} does not read as a batch: {why:?}", e.index),
         };
@@ -201,13 +219,8 @@ impl Group {
         room.hashes.clear();
         for rec in batch.records() {
             if let Some((row, ..)) = parts(&rec.body) {
-                room.hashes.push(hash(row.bytes()));
+                room.hashes.push(index.hash(row.bytes()));
             }
-        }
-        #[cfg(feature = "tally")]
-        {
-            self.tally.apply_hashes += len64(&room.hashes);
-            self.tally.apply_reads += u64::from(batch.count());
         }
         let mut made = 0u32;
         let mut k = 0u32;

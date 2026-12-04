@@ -1032,6 +1032,188 @@ fn the_copy_scan_can_fail() {
     );
 }
 
+/// The files the leader's apply from tail rows runs through (CP4): the
+/// door that hands the entry on, the apply, the tail rows it reads, the
+/// fold, and the tables and buffers it writes. The judge's files hash each
+/// ask's key by design, and the apply reaches none of them.
+const APPLY_FILES: [&str; 11] = [
+    "group.rs",
+    "apply.rs",
+    "tail.rs",
+    "fold.rs",
+    "streams.rs",
+    "overlay.rs",
+    "place.rs",
+    "big.rs",
+    "chunks.rs",
+    "seq.rs",
+    "time.rs",
+];
+
+/// Words that hash a key or read a record: the kernel's key hash and
+/// `wire`'s FNV-1a under it, the slot's hash, `wire`'s two batch readers
+/// and the walk of a read batch's records, and its reader of records,
+/// changes and steps. A word counts where it is called, `read(`, and where
+/// a `use` brings it in, so one brought in under another name counts too;
+/// a field, a variable or a type of the same name does not, since `open`,
+/// `read` and `slot` are also the tail's and the tables' own names.
+/// `Reader` counts wherever it stands: it is called through `Reader::new`.
+const HASH_READ_WORDS: [&str; 8] = ["hash", "fnv1a64", "slot_of", "slot", "read", "open", "records", "Reader"];
+
+/// Each hash or read word the apply's files name: the file, the word, how
+/// many times, and why none is a hash or a read on the leader's apply from
+/// its tail rows. A word named more or fewer times than this, or one not
+/// listed, turns the scan red, so a new hash or read is seen, and is given
+/// its reason here or taken out (CP4). The counters inside the key index's
+/// hash and the apply's read see a hash or a read made through them; this
+/// scan sees one made around them, with `wire`'s own functions.
+const HASH_READ_SITES: [(&str, &str, usize, &str); 7] = [
+    (
+        "apply.rs",
+        "read",
+        3,
+        "`wire`'s batch read, brought in and called once, inside `Room::read`, which counts each record it reads, and `Room::read` called once, by the apply from bytes",
+    ),
+    ("apply.rs", "records", 2, "the apply from bytes walks its read batch's records twice: their keys hashed first, then applied"),
+    ("apply.rs", "hash", 2, "the key index's counted hash, by the apply from bytes; and the overlay's kept hash, which moves a key's index entry with no new hash"),
+    ("apply.rs", "slot", 1, "the slot from the partition's step, by the apply from bytes; the tail row carries it for the apply from tail rows"),
+    ("apply.rs", "slot_of", 1, "`record-key.1`'s off form, by the apply from bytes"),
+    (
+        "apply.rs",
+        "Reader",
+        2,
+        "brought in, and the field path read over its tail row's span, once, for the fold: the one read the apply from tail rows makes, of a path, not a record",
+    ),
+    ("overlay.rs", "hash", 1, "the hash the judge kept for an overlay key, given back, not made"),
+];
+
+/// How many times each hash or read word is called or brought in by a
+/// `use` in a file's shipped code, with strings and comments blanked.
+fn hash_read_words(text: &str) -> Result<Vec<(&'static str, usize)>, usize> {
+    let lines = lex(text)?;
+    let mut seen: Vec<(&'static str, usize)> = Vec::new();
+    let mut in_use = false;
+    for (_, _, bare) in shipped(&lines) {
+        let head = bare.trim_start();
+        let head = head.strip_prefix("pub(crate) ").or_else(|| head.strip_prefix("pub ")).unwrap_or(head);
+        in_use = in_use || head.starts_with("use ");
+        let mut at = 0;
+        for word in bare.split(|c: char| !is_ident(c)) {
+            let end = at + word.len();
+            let call = bare[end..].trim_start().starts_with('(');
+            at = end + 1;
+            let Some(&w) = HASH_READ_WORDS.iter().find(|w| **w == word) else { continue };
+            if !(call || in_use || w == "Reader") {
+                continue;
+            }
+            match seen.iter_mut().find(|(x, _)| *x == w) {
+                Some((_, n)) => *n += 1,
+                None => seen.push((w, 1)),
+            }
+        }
+        if bare.contains(';') {
+            in_use = false;
+        }
+    }
+    Ok(seen)
+}
+
+/// Where a file of the apply names a hash or read word other than
+/// `HASH_READ_SITES` says, as `file: word`, with how many times and how
+/// many it should.
+fn hash_read_broken(name: &str, text: &str) -> Vec<String> {
+    let seen = match hash_read_words(text) {
+        Ok(seen) => seen,
+        Err(n) => return vec![format!("{name}:{n}: a string or a comment that never closes")],
+    };
+    let sites: Vec<(&str, usize)> = HASH_READ_SITES.iter().filter(|s| s.0 == name).map(|s| (s.1, s.2)).collect();
+    let mut out = Vec::new();
+    for &(word, n) in &seen {
+        let want = sites.iter().find(|(w, _)| *w == word).map_or(0, |s| s.1);
+        if n != want {
+            out.push(format!("{name}: `{word}` {n} times, not {want}"));
+        }
+    }
+    for &(word, want) in &sites {
+        if !seen.iter().any(|(w, _)| *w == word) {
+            out.push(format!("{name}: `{word}` 0 times, not {want}"));
+        }
+    }
+    out
+}
+
+#[test]
+fn the_apply_hashes_and_reads_only_where_named() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut broken = Vec::new();
+    for name in APPLY_FILES {
+        broken.extend(hash_read_broken(name, &fs::read_to_string(src.join(name)).unwrap()));
+    }
+    assert!(
+        broken.is_empty(),
+        "the apply names a hash or a read HASH_READ_SITES does not give a reason for (CP4):\n{}",
+        broken.join("\n")
+    );
+    for (file, word, _, why) in HASH_READ_SITES {
+        assert!(APPLY_FILES.contains(&file) && !why.is_empty(), "{file}: `{word}` is no file of the apply");
+        assert!(HASH_READ_WORDS.contains(&word), "{file}: `{word}` is no hash or read word");
+    }
+}
+
+#[test]
+fn the_hash_and_read_scan_can_fail() {
+    // A hash or a read planted in the leader's apply from tail rows with
+    // `wire`'s or the index's own functions passes the counters, which sit
+    // inside the kernel's counted hash and read. The scan must see each;
+    // the same text in a comment, a string or a unit test module, it must
+    // not.
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let read = |name: &str| fs::read_to_string(src.join(name)).unwrap();
+    let planted = |text: &str, from: &str, to: &str| {
+        assert!(text.contains(from), "the plant's anchor is gone: {from}");
+        text.replacen(from, to, 1)
+    };
+    let (apply, tail) = (read("apply.rs"), read("tail.rs"));
+    let at = "let value = (ty == Type::Update).then(|| span(e, r.value));";
+    let plant = |code: &str| planted(&apply, at, &format!("{code}\n            {at}"));
+    let bad = [
+        ("apply.rs", plant("core::hint::black_box(crate::index::hash(span(e, r.value)));")),
+        (
+            "apply.rs",
+            plant("if let Ok(b) = read(e.data, &mut room.keys) { for rec in b.records() { core::hint::black_box(&rec.body); } }"),
+        ),
+        ("apply.rs", plant("core::hint::black_box(wire::slot::fnv1a64(span(e, r.value)));")),
+        ("apply.rs", plant("core::hint::black_box(wire::slot::slot_of(span(e, r.path), 1));")),
+        ("apply.rs", plant("core::hint::black_box(wire::batch::open(e.data, checked));")),
+        ("apply.rs", plant("core::hint::black_box(Reader::new(e.data).record(&mut room.keys));")),
+        ("apply.rs", plant("let whole = path.slot(1);")),
+        ("apply.rs", planted(&apply, "use wire::num::ix;", "use wire::num::ix;\nuse wire::batch::read as whole;")),
+        ("tail.rs", planted(&tail, "let (mut read, mut kept) = (0, 0);", "let (mut read, mut kept) = (wire::batch::read(e, k).is_ok(), 0);")),
+    ];
+    for (k, (name, text)) in bad.iter().enumerate() {
+        assert!(!hash_read_broken(name, text).is_empty(), "plant {k} in {name} not seen");
+    }
+    let call = "core::hint::black_box(crate::index::hash(span(e, r.value)));";
+    let fine = [
+        plant(&format!("// {call}")),
+        plant(&format!("let why = \"{call}\";")),
+        format!("{apply}\n#[cfg(test)]\nmod more {{\n    fn f(e: &[u8]) -> u32 {{\n        crate::index::hash(e)\n    }}\n}}\n"),
+    ];
+    for (k, text) in fine.iter().enumerate() {
+        assert!(
+            hash_read_broken("apply.rs", text).is_empty(),
+            "fine text {k} reported: {:?}",
+            hash_read_broken("apply.rs", text)
+        );
+    }
+    // The tail's own names are no reads: its count of rests read, its
+    // open batch number.
+    assert!(hash_read_broken("tail.rs", &tail).is_empty());
+    // A word counted where no site is listed, and a listed site gone.
+    assert_eq!(hash_read_broken("fold.rs", "let h = crate::index::hash(key);"), ["fold.rs: `hash` 1 times, not 0"]);
+    assert_eq!(hash_read_broken("overlay.rs", ""), ["overlay.rs: `hash` 0 times, not 1"]);
+}
+
 /// Where a test file makes a group itself, as `file:line`: `Group::new`,
 /// with any blanks around the `::`, or `Group` brought in under another
 /// name, which could hide one. A kernel test makes its groups through

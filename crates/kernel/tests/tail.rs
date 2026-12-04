@@ -639,11 +639,26 @@ fn the_apply_from_tail_rows_gives_what_the_apply_from_bytes_gives() {
             }
             while applied < committed && r.below(3) != 0 {
                 applied += 1;
+                let at = format!("seed {seed}, entry {applied}");
+                #[cfg(feature = "tally")]
+                let before = lead.g.tally();
                 let made = lead.apply(applied);
+                // CP4: the leader applies its own entry from its tail rows,
+                // and hashes no key and reads no record there, counted
+                // inside the kernel's one hash and its one read of a batch.
+                #[cfg(feature = "tally")]
+                {
+                    let after = lead.g.tally();
+                    let got = (
+                        after.from_parts - before.from_parts,
+                        after.hashes - before.hashes,
+                        after.apply_reads - before.apply_reads,
+                    );
+                    assert_eq!(got, (1, 0, 0), "{at}: CP4");
+                }
                 let data = &appended[usize::try_from(applied - 1).unwrap()].1;
                 let e = Entry { index: applied, term: 3, data };
                 follow.step(&mut fc, Input::Apply(e), &mut ffx);
-                let at = format!("seed {seed}, entry {applied}");
                 assert_eq!(made, ffx.made, "{at}: the notices made");
                 assert_eq!(rows(&lead.g, &lead.c), rows(&follow, &fc), "{at}: the rows");
                 assert_eq!(table(&lead.g), table(&follow), "{at}: the tables");
@@ -654,7 +669,7 @@ fn the_apply_from_tail_rows_gives_what_the_apply_from_bytes_gives() {
         #[cfg(feature = "tally")]
         {
             let (l, f) = (lead.g.tally(), follow.tally());
-            assert_eq!((l.from_parts, l.apply_hashes, l.apply_reads), (applied, 0, 0), "seed {seed}: CP4");
+            assert_eq!((l.from_parts, l.apply_reads), (applied, 0), "seed {seed}: CP4");
             assert_eq!((f.from_parts, f.earlier_from_bytes), (0, 0), "seed {seed}: a follower leads in no term");
             assert!(f.apply_reads >= applied, "seed {seed}: the follower read each entry's records");
         }
@@ -668,7 +683,9 @@ mod counted {
     use kernel::tally::Touched;
 
     /// CP4: the leader's apply of its own entry hashes no key and reads no
-    /// record. Its records' bytes are read only through its tail rows'
+    /// record, counted inside the key index's hash and the apply's read of
+    /// a batch: the judge's warming hashed each ask's key, and the apply
+    /// adds none. Its records' bytes are read only through its tail rows'
     /// spans: an entry whose checksum changed in the log applies as if it
     /// had not, where a follower's read refuses it.
     #[test]
@@ -680,9 +697,11 @@ mod counted {
         data[crc] ^= 0xff;
         t.append(1, data.clone());
         t.commit(1);
+        let before = t.g.tally();
+        assert_eq!((before.hashes, before.apply_reads), (3, 0), "the warming hashed each ask's key");
         assert_eq!(t.apply(1), 3);
         let tl = t.g.tally();
-        assert_eq!((tl.from_parts, tl.apply_hashes, tl.apply_reads), (1, 0, 0));
+        assert_eq!((tl.from_parts, tl.hashes - before.hashes, tl.apply_reads), (1, 0, 0));
         let mut follow = group(&OPTS);
         let (mut c, mut fx) = (Chunks::new(), Effects::new());
         let text = panic_text(|| follow.step(&mut c, Input::Apply(Entry { index: 1, term: 1, data: &data }), &mut fx));
@@ -692,7 +711,7 @@ mod counted {
         let mut c = Chunks::new();
         follow.step(&mut c, Input::Apply(Entry { index: 1, term: 1, data: &data }), &mut fx);
         let f = follow.tally();
-        assert_eq!((f.from_parts, f.apply_hashes, f.apply_reads), (0, 3, 3));
+        assert_eq!((f.from_parts, f.hashes, f.apply_reads), (0, 3, 3));
     }
 
     /// What a run of steady records counted: the counts after less the

@@ -59,11 +59,18 @@ pub struct Tally {
     /// anywhere else is not counted: the kernel's tests read that the take
     /// makes none (`tests/rules.rs`).
     pub change_bytes: u64,
-    /// Keys an apply hashed, counted at the hash (CP4): the apply from
-    /// bytes hashes each record's row key; the apply from tail rows none.
-    pub apply_hashes: u64,
-    /// Records an apply read from an entry's bytes, counted as it reads
-    /// each (CP4); the apply from tail rows reads none.
+    /// Keys hashed, counted inside the key index's hash, the one the
+    /// kernel hashes a key with, whoever calls it (CP4): the judge's
+    /// warming one an ask, the apply from bytes one a record with a row,
+    /// and the apply from tail rows none. A test reads it before and after
+    /// an apply.
+    pub hashes: u64,
+    /// Records read from an entry's bytes, counted inside the apply's one
+    /// read of a batch, whoever calls it (CP4): the apply from bytes reads
+    /// each record of its entry, and the apply from tail rows none. A hash
+    /// or a read made around those two, with `wire`'s own functions, is
+    /// not counted; the kernel's tests scan the apply's files for one
+    /// (`tests/rules.rs`).
     pub apply_reads: u64,
     /// The tables records and batches touched, and the bytes they wrote
     /// outside the batch (CP9).

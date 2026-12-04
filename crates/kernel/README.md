@@ -291,7 +291,9 @@ before the last batch has an index, a repeat that waits on its kept
 answer's batch, the overlay's move with a field write judged before it,
 and the apply from tail rows against the apply from bytes on seeded
 batches: the same rows, tables and notices. With the `tally` feature it
-counts CP4 and CP9. `tests/alloc.rs` holds CP1: a scan of the files a
+counts CP4, across each apply the leader makes from its tail rows, by the
+counters inside the key index's hash and the apply's one read of a batch,
+and CP9. `tests/alloc.rs` holds CP1: a scan of the files a
 record runs through, and, with the `tally` feature, every buffer's room
 through 8,000 steps of steady records, which must not grow after the
 warm-up it names. The simulator's event tables for E5, E6 and E7 from tail
@@ -339,6 +341,16 @@ apply, drive them too ([sim](../sim/README.md)).
   and the like) stands only at the sites the check lists, each with how
   many times and why it is no second copy. A copy into a buffer of its
   own, which no counter sees, turns the check red.
+- The leader's apply from its tail rows hashes no key and reads no record
+  (CP4 of DESIGN 5.5). In the files it runs through (the door, `apply.rs`,
+  the tail, the fold, and the tables and buffers it writes), a word that
+  hashes a key or reads a record (the key hash, `wire`'s FNV-1a, the
+  slot's hash, `wire`'s batch readers, the walk of a batch's records, its
+  `Reader`) stands only at the sites the check lists, each with how many
+  times and why it is no hash or read on that apply. A word counts where
+  it is called or brought in by a `use`. A hash or a read made with
+  `wire`'s own functions, which the counters inside `Index::hash` and the
+  apply's read do not see, turns the check red.
 
 These scans make a split between the two builds less likely, not
 impossible: a scan of words cannot see a `usize` the compiler infers, such

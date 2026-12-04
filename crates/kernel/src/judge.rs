@@ -56,7 +56,7 @@ use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects, Verdict};
 use crate::end::{after, end_of, At, Store, Warmed};
 use crate::group::Group;
-use crate::index::{hash, Id};
+use crate::index::Id;
 use crate::input::Ask;
 use crate::place::KeyWords;
 use crate::streams::{committed, Kept};
@@ -128,7 +128,7 @@ impl Group {
         warm.hashes.clear();
         warm.found.clear();
         for a in asks {
-            warm.hashes.push(hash(key_of(a)));
+            warm.hashes.push(index.hash(key_of(a)));
         }
         index.reserve(&warm.hashes, &mut warm.order, |i, j| key_of(&asks[ix(i)]) == key_of(&asks[ix(j)]));
         for &h in &warm.hashes {
