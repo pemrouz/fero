@@ -112,6 +112,22 @@ pub fn begin(out: &mut Vec<u8>) {
 /// was opened, or when the batch's length does not fit a `u32`. Then `out`
 /// is left as it was.
 pub fn seal(out: &mut Vec<u8>, head: &Head, count: u32) -> Result<(), Refused> {
+    fill_head(out, head, count)?;
+    let crc = crc32(out);
+    put_u32(out, crc);
+    Ok(())
+}
+
+/// The first half of [`seal`]: fills the head of the batch opened in `out`
+/// by [`begin`], whose records number `count`, with `head`, the count and
+/// the length the batch has once its checksum's 4 bytes follow. The caller
+/// appends the checksum, [`crc32`] over `out`, as `seal` does. A writer
+/// that marks the checksum where it is made calls this half, so the mark
+/// sits on the checksum alone (`batch-checksum.1`).
+///
+/// # Errors
+/// As [`seal`]'s, leaving `out` as it was.
+pub fn fill_head(out: &mut [u8], head: &Head, count: u32) -> Result<(), Refused> {
     if len64(out) < u64::from(HEAD) {
         return Err(Refused::BadLength);
     }
@@ -129,8 +145,6 @@ pub fn seal(out: &mut Vec<u8>, head: &Head, count: u32) -> Result<(), Refused> {
     for (b, field) in out.iter_mut().zip(fields) {
         *b = field;
     }
-    let crc = crc32(out);
-    put_u32(out, crc);
     Ok(())
 }
 

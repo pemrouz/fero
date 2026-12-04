@@ -96,6 +96,27 @@ fn seal_refuses_a_buffer_with_no_batch_begun_and_leaves_it() {
     assert_eq!(out, [7; 50]);
 }
 
+/// The seal's first half fills the head as the seal does, the length
+/// counting the checksum still to come, and refuses what the seal refuses:
+/// the checksum appended after it gives the sealed bytes.
+#[test]
+fn fill_head_then_the_checksum_is_the_seal() {
+    for n in [0, 1, 3] {
+        let mut out = Vec::new();
+        batch::begin(&mut out);
+        for i in 0..n {
+            put_record(&mut out, u64::from(i), "u1");
+        }
+        batch::fill_head(&mut out, &H, n).unwrap();
+        let crc = crc32(&out);
+        put_u32(&mut out, crc);
+        assert_eq!(out, sealed(n), "{n} records");
+    }
+    let mut out = vec![7; 50];
+    assert_eq!(batch::fill_head(&mut out, &H, 0), Err(Refused::BadLength));
+    assert_eq!(out, [7; 50]);
+}
+
 #[test]
 fn each_refusal_is_named() {
     let one = sealed(1);
