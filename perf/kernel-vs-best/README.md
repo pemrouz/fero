@@ -119,7 +119,7 @@ These replace the readings step B3 first recorded, whose files git's history kee
 | [10](results/run-10.txt) | 138.5 | 112.9 | 98.7 | 274.8 | 1.402 | 25.8 ns | 1.944 |
 | [11](results/run-11.txt) | 135.0 | 113.8 | 96.2 | 261.9 | 1.396 | 19.8 ns | 1.903 |
 
-They read inside the eight runs' spread but for PK1's 1.327 and PK8's 19.1 and 19.8 ns, which read a little under it, so the change moved no reading past this box's noise. The pages' ranges stay the eight runs'; the eleven kept runs together read PK1 1.327 to 1.429 and PK8 19.1 to 25.8 ns.
+They read inside the eight runs' spread but for PK1's 1.327 and PK8's 19.1 and 19.8 ns, which read a little under it, so the change moved no reading past this box's noise. The pages' ranges stay the eight runs'; the eleven kept runs together read PK1 1.327 to 1.429 and PK8 19.1 to 25.8 ns. Until step B6 a review reads PK1's part frame against the eleven: the middle of three new kept runs above 1.429 is a rise to look into, not a failed pin (DESIGN 5.6).
 
 ## `equals` on wide rows
 
