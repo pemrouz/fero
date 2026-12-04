@@ -158,8 +158,10 @@ checks that its seeds add up and that its shards ran one reading, the monitors t
 reading asks for, decision E13's rule for a plant's catch, that a plant counted only if reached
 fails when a seed reached it and none caught it, that `lead-plants --only` and `lead-path`
 refuse what the run does not hold, the path dial and the modes that refuse the kernel's path,
-that the two paths' files are never summed as one, and when `kernel-events --off` says a rule
-bites. `tests/kernel.rs` runs the runner as a process: a seed on the kernel's path stops at its
+that the two paths' files are never summed as one, when `kernel-events --off` says a rule
+bites, and that a mode run inside a test leaves the test binary's panic hook as it was (the runner
+quiets it, so a seed's panic is reported on one line; in a test that would hide every later
+failure's message). `tests/kernel.rs` runs the runner as a process: a seed on the kernel's path stops at its
 first input not built, the model's path prints the same with and without `--path model`, a sweep on
 the kernel's path says so, and the event tables are green while a rule no marker holds does not
 bite.

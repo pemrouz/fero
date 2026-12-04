@@ -102,6 +102,15 @@ fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
     }
 }
 
+/// Quiets the panic hook for a mode that catches a seed's, a script's or a
+/// table's panic and reports it on its own line. A unit test keeps the test
+/// binary's hook, which every test shares: a quiet one would hide the
+/// message of any test that fails after it.
+fn quiet_hook() {
+    #[cfg(not(test))]
+    std::panic::set_hook(Box::new(|_| {}));
+}
+
 /// The value after a flag such as `--option`.
 fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(String::as_str)
@@ -231,7 +240,7 @@ fn lead_on<P: Path + Plantable>(args: &[String], core: Core) -> ExitCode {
         },
     };
     // A monitor's panic is reported on one line below, not by the hook.
-    std::panic::set_hook(Box::new(|_| {}));
+    quiet_hook();
     let new = || {
         let mut w = LeadWorld::<P>::new(cfg, opt);
         w.set_plant(plant);
@@ -371,7 +380,7 @@ fn sweep_on<P: Path + Plantable>(args: &[String], core: Core) -> ExitCode {
     let names: Vec<&str> = flag(args, "--configs").map_or_else(|| Config::ALL.to_vec(), |c| c.split(',').collect());
     let Some(heal) = heal_dial(args, "lead-sweep") else { return ExitCode::from(2) };
     let Some(wo) = writes_only_dial(args, "lead-sweep", opt) else { return ExitCode::from(2) };
-    std::panic::set_hook(Box::new(|_| {}));
+    quiet_hook();
     let (mut total, mut red) = (0u64, 0u64);
     for name in names {
         let Some(cfg) = config_healed(name, heal, wo) else {
@@ -860,7 +869,7 @@ fn lead_scripts(args: &[String]) -> ExitCode {
     let Some(()) = model_only(args, "lead-scripts", later) else { return ExitCode::from(2) };
     let Some((oname, opt)) = option(args, "lead-scripts") else { return ExitCode::from(2) };
     let Some(wo) = writes_only_dial(args, "lead-scripts", opt) else { return ExitCode::from(2) };
-    std::panic::set_hook(Box::new(|_| {}));
+    quiet_hook();
     let (mut good, mut all) = (0, 0);
     let names: &[&str] = if wo { &SCRIPTS_WRITES_ONLY } else { &SCENARIOS };
     for &name in names {
@@ -1031,7 +1040,7 @@ fn lead_plants(args: &[String]) -> ExitCode {
         eprintln!("sim-run lead-plants: --only names no plant this run holds: {}; it runs {what}", left.join(", "));
         return ExitCode::from(2);
     }
-    std::panic::set_hook(Box::new(|_| {}));
+    quiet_hook();
     let (mut seen, mut all, mut unproven) = (0, 0, 0);
     for row in PLANTS.iter().filter(|r| runs_plant(r.plant, wo, opt)) {
         if !only.is_empty() && !only.contains(&row.id) {
@@ -1144,7 +1153,7 @@ fn lead_path(args: &[String]) -> ExitCode {
         eprintln!("sim-run lead-path: --writes-only has no form here: the cost behind a call is read with calls");
         return ExitCode::from(2);
     }
-    std::panic::set_hook(Box::new(|_| {}));
+    quiet_hook();
     match catch_unwind(AssertUnwindSafe(|| call_behind(opt))) {
         Ok(Ok(b)) => {
             println!("path {oname} {}", b.line());
@@ -1197,7 +1206,7 @@ fn kernel_events(args: &[String]) -> ExitCode {
         return ExitCode::from(2);
     }
     // A table's panic is reported on its line, not by the hook.
-    std::panic::set_hook(Box::new(|_| {}));
+    quiet_hook();
     let (mut green, mut bit) = (0, 0);
     for t in &TABLES {
         let what = match (table_run(t, None), off) {
@@ -1559,6 +1568,30 @@ mod tests {
         // thread of a test run.)
         assert_eq!(code(kernel_events(&args(&["kernel-events"]))), code(ExitCode::SUCCESS));
         assert_eq!(code(kernel_events(&args(&["kernel-events", "--off"]))), code(ExitCode::from(2)));
+    }
+
+    #[test]
+    fn a_mode_run_in_a_test_leaves_the_panic_hook() {
+        // The modes that catch a seed's or a table's panic quiet the hook in
+        // the runner. In a test binary the hook is shared by every test, so
+        // a quiet one would hide the message of any test that fails after
+        // it. The review of step B1 saw a planted failing test lose its text.
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        static SEEN: AtomicBool = AtomicBool::new(false);
+        const OWN: &str = "the hook test's own panic";
+        let before: Arc<dyn Fn(&std::panic::PanicHookInfo<'_>) + Send + Sync> = Arc::from(std::panic::take_hook());
+        std::panic::set_hook(Box::new(move |info| {
+            if info.payload().downcast_ref::<&str>() == Some(&OWN) {
+                SEEN.store(true, Ordering::Relaxed);
+            }
+            before(info);
+        }));
+        let _ = lead(&args(&["lead", "base", "1", "1", "--option", "kag-c0", "--writes-only", "--path", "kernel"]));
+        let _ = kernel_events(&args(&["kernel-events"]));
+        let _ = catch_unwind(|| std::panic::panic_any(OWN));
+        drop(std::panic::take_hook());
+        assert!(SEEN.load(Ordering::Relaxed), "a mode replaced the test binary's panic hook");
     }
 
     #[test]
