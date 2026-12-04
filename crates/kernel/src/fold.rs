@@ -29,8 +29,9 @@ use alloc::vec::Vec;
 
 use rule::rule;
 use wire::change::Change;
-use wire::edit::{leaf_span, remove_at, set_at, Edit, Span};
-use wire::num::len64;
+use wire::edit::{leaf_span, remove_at, set_at, Edit, Leaf, Span};
+use wire::num::{len32, len64};
+use wire::value::by_value;
 use wire::{Refused, Version};
 
 use crate::big::Big;
@@ -59,22 +60,35 @@ pub(crate) enum Folded {
 /// remove takes it out, keeping the place and its key (`row-store.7` is
 /// slice 3).
 ///
-/// A whole-row set is never `same`, as the model's path folds it: a whole
-/// value set again is a write.
+/// A whole-row set leaves the row as it was when the row is there and its
+/// whole value is the value set, by `Object.is`, as `data` 5's lane reads
+/// it (SHAPES 10.6): only a value held by value can be, a null, a boolean,
+/// a number or a text. An object set over an equal one is a change, as at
+/// a leaf, and a set that makes the row never leaves it as it was.
 pub(crate) fn fold(place: &mut Place, big: &mut Big, buf: &mut Buffers, change: &Change<'_>, v: Version) -> Folded {
     if change.path().left() == 0 {
-        match change.value() {
+        let same = match change.value() {
             Some(value) => {
-                place.set_value(big, value);
+                // Only a value of the old one's length can be it, so most
+                // sets read nothing back.
+                let same = place.here_applied()
+                    && by_value(value)
+                    && len32(value) == Some(place.value_len())
+                    && Leaf::Value(place.value(big, &mut buf.value)).is(value);
+                if !same {
+                    place.set_value(big, value);
+                }
                 place.set_applied(v, true);
+                same
             }
             None if place.here_applied() => {
                 place.set_value(big, &[]);
                 place.set_applied(v, false);
+                false
             }
             None => return Folded::Nothing,
-        }
-        return Folded::Moved { same: false };
+        };
+        return Folded::Moved { same };
     }
     if !place.here_applied() {
         return Folded::Nothing;

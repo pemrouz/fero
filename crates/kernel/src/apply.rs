@@ -261,4 +261,44 @@ mod tests {
         assert_eq!((fx.made, g.window.len()), (1, 7));
         assert_eq!(g.window[6], Notice { flags: u, row: 0, version: v(9), bytes: None });
     }
+
+    /// A whole-row set leaves the row as it was when the row is there and
+    /// its whole value is the value set, by `Object.is` (SHAPES 10.6), as
+    /// `data` 5's lane reads it: a null over a null, the same number. An
+    /// equal object is a change, and a set that makes the row is never the
+    /// same, even of undefined.
+    #[test]
+    fn a_whole_set_of_the_rows_own_value_leaves_it_as_it_was() {
+        #[cfg(feature = "switch")]
+        rule::switch_all_on();
+        let mut g = Group::new(&OPTS);
+        let (mut c, mut fx) = (Chunks::new(), Effects::new());
+        let null: &[u8] = &[1];
+        let undefined: &[u8] = &[2];
+        let two: &[u8] = &[5, 4];
+        let obj: &[u8] = &[8, 1, 1, b'a', 5, 2];
+        let whole = |value| (Type::Update, &[][..], Some(value));
+        let recs = [
+            whole(null),
+            whole(null),
+            whole(two),
+            whole(two),
+            whole(obj),
+            whole(obj),
+            (Type::Remove, &[][..], None),
+            whole(undefined),
+            whole(undefined),
+        ];
+        let data = batch(1, &recs);
+        g.step(&mut c, Input::Apply(Entry { index: 1, term: 1, data: &data }), &mut fx);
+        let (u, r, same) = (Type::Update.code(), Type::Remove.code(), Notice::SAME);
+        let got: Vec<_> = g.window.iter().map(|n| (n.flags, n.version)).collect();
+        let flags = [u, u | same, u, u | same, u, u, r, u, u | same];
+        let want: Vec<_> = (1..).zip(flags).map(|(seq, f)| (f, v(seq))).collect();
+        assert_eq!(got, want);
+        // The row holds the value set, at the last version.
+        let mut out = Vec::new();
+        let p = c.place(0);
+        assert_eq!((p.value(&g.big, &mut out), p.applied(), p.here_applied()), (undefined, v(9), true));
+    }
 }
