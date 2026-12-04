@@ -22,10 +22,12 @@
 //! - `big`: a region's long rows, the bytes that do not fit in a place,
 //!   with a free list of buffers;
 //! - `place`: one place, a row's fixed spot of sixteen words, with its
-//!   facts, its key and its value, and `row-store.1`'s first marker.
+//!   facts, its key and its value, and `row-store.1`'s first marker;
+//! - `index`: a region's key index, 64 small tables of key hashes to row
+//!   numbers or overlay ids.
 //!
-//! What comes next, one file at a time: the key index and the chunks of
-//! places; the fold and the apply; the log end's facts, the overlay of keys
+//! What comes next, one file at a time: the chunks of places; the fold and
+//! the apply; the log end's facts, the overlay of keys
 //! with no place yet, the streams, the slot sequences and writer time; the
 //! judge; the open batch and the tail of records not yet applied; a gain, a
 //! loss, a drop and a cut of leadership; the take and its reads; and, last,
@@ -51,6 +53,7 @@ pub mod big;
 pub mod chunks;
 pub mod effect;
 pub mod group;
+pub mod index;
 pub mod input;
 pub mod place;
 #[cfg(feature = "tally")]
@@ -63,6 +66,7 @@ pub use chunks::Chunks;
 pub use effect::Judged;
 pub use effect::{Answer, CallUp, Effects, Notice, Reply, Span, Verdict};
 pub use group::Group;
+pub use index::Index;
 pub use input::{Ask, Entry, GroupOpts, Input};
 pub use place::{KeyWords, Place};
 #[cfg(feature = "tally")]

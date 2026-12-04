@@ -1,0 +1,320 @@
+//! The key index (DESIGN 2.2; ROWSTORE part 2), as step B2 builds it: 64
+//! tables picked by the hash's top 6 bits, linear probing, backward-shift
+//! delete, each table growing alone; and a seeded run against a plain model.
+
+extern crate alloc;
+
+use alloc::collections::BTreeMap;
+use core::panic::AssertUnwindSafe;
+use std::panic::catch_unwind;
+
+use kernel::index::{hash, Id, Index, ID_MAX, START, TABLES};
+
+/// The message a closure panicked with, or none if it returned.
+fn panic_text(f: impl FnOnce()) -> Option<String> {
+    let err = catch_unwind(AssertUnwindSafe(f)).err()?;
+    if let Some(s) = err.downcast_ref::<String>() {
+        return Some(s.clone());
+    }
+    Some(err.downcast_ref::<&str>().map_or_else(String::new, |s| (*s).to_string()))
+}
+
+/// A hash in table `t`, whose low bits start its probe at `slot`.
+fn h(t: u32, slot: u32) -> u32 {
+    (t << 26) | slot
+}
+
+/// Adds `id` under `hash`, where `keys` holds each id's key, and the key is
+/// `key`. Fails if the key is there already.
+fn add(ix: &mut Index, keys: &mut BTreeMap<Id, u64>, hash: u32, key: u64, id: Id) {
+    let hole = ix.find(hash, |i| keys[&i] == key).expect_err("the key is new");
+    ix.put(hole, id);
+    keys.insert(id, key);
+}
+
+/// The id of `key`, under `hash`, if the index has it.
+fn get(ix: &Index, keys: &BTreeMap<Id, u64>, hash: u32, key: u64) -> Option<Id> {
+    ix.find(hash, |i| keys[&i] == key).ok()
+}
+
+#[test]
+fn a_new_index_has_64_tables_of_8_slots() {
+    let ix = Index::new();
+    assert_eq!((TABLES, START), (64, 8));
+    assert_eq!((ix.len(), ix.is_empty()), (0, true));
+    for t in 0..TABLES {
+        assert_eq!(ix.table(t), (0, 8));
+    }
+    let hole = ix.find(12345, |_| panic!("an empty table asks about no id"));
+    assert!(hole.is_err());
+}
+
+#[test]
+fn a_key_is_found_set_and_found_again() {
+    let mut ix = Index::new();
+    let mut keys = BTreeMap::new();
+    for (n, key) in [b"alpha".as_slice(), b"beta", b"gamma"].into_iter().enumerate() {
+        let k = u64::try_from(n).unwrap();
+        add(&mut ix, &mut keys, hash(key), k, Id::Row(u32::try_from(n).unwrap() * 7));
+    }
+    assert_eq!(get(&ix, &keys, hash(b"beta"), 1), Some(Id::Row(7)));
+    assert_eq!(get(&ix, &keys, hash(b"delta"), 3), None);
+    assert_eq!(ix.len(), 3);
+}
+
+#[test]
+fn the_hash_is_fnv_1a_folded_to_32_bits() {
+    // FNV-1a 64 of "" is its start, 0xcbf29ce484222325; folded,
+    // 0xcbf29ce4 ^ 0x84222325.
+    assert_eq!(hash(b""), 0xcbf2_9ce4 ^ 0x8422_2325);
+    // The slot's page value: "café" hashes to 0x48e8823acfa40d89.
+    assert_eq!(hash("café".as_bytes()), 0x48e8_823a ^ 0xcfa4_0d89);
+}
+
+#[test]
+fn hashes_that_collide_in_their_top_bits_share_one_table_which_grows_alone() {
+    let mut ix = Index::new();
+    let mut keys = BTreeMap::new();
+    // 1,000 keys whose hashes all start 0b101010: table 42.
+    for n in 0..1000 {
+        add(&mut ix, &mut keys, h(42, n * 2654 % (1 << 26)), u64::from(n), Id::Row(n));
+    }
+    let (len, room) = ix.table(42);
+    assert_eq!(len, 1000);
+    assert_eq!(room, 2048, "doubled from 8 until 1,000 is at most half");
+    for t in (0..TABLES).filter(|&t| t != 42) {
+        assert_eq!(ix.table(t), (0, 8), "table {t} did not grow");
+    }
+    for n in 0..1000 {
+        assert_eq!(get(&ix, &keys, h(42, n * 2654 % (1 << 26)), u64::from(n)), Some(Id::Row(n)));
+    }
+}
+
+#[test]
+fn a_table_is_never_more_than_half_full() {
+    let mut ix = Index::new();
+    let mut keys = BTreeMap::new();
+    for n in 0..4 {
+        add(&mut ix, &mut keys, h(3, n), u64::from(n), Id::Row(n));
+    }
+    assert_eq!(ix.table(3), (4, 8), "four of eight is half: no growth yet");
+    add(&mut ix, &mut keys, h(3, 4), 4, Id::Row(4));
+    assert_eq!(ix.table(3), (5, 16), "the fifth doubles the table");
+    for n in 5..8 {
+        add(&mut ix, &mut keys, h(3, n), u64::from(n), Id::Row(n));
+    }
+    assert_eq!(ix.table(3), (8, 16));
+    add(&mut ix, &mut keys, h(3, 8), 8, Id::Row(8));
+    assert_eq!(ix.table(3), (9, 32));
+}
+
+#[test]
+fn a_probe_run_wraps_past_the_tables_end_and_a_delete_shifts_it_back() {
+    let mut ix = Index::new();
+    let mut keys = BTreeMap::new();
+    // Four keys that all start at slot 7, the last of 8: they take slots
+    // 7, 0, 1 and 2.
+    for n in 0..4 {
+        add(&mut ix, &mut keys, h(9, 7), u64::from(n), Id::Row(n));
+    }
+    assert_eq!(ix.table(9), (4, 8));
+    for n in 0..4 {
+        assert_eq!(get(&ix, &keys, h(9, 7), u64::from(n)), Some(Id::Row(n)));
+    }
+    // Take out the one at slot 7: the three after it, across the end,
+    // shift back, so each is still found and the run has no gap.
+    ix.remove(h(9, 7), Id::Row(0));
+    keys.remove(&Id::Row(0));
+    assert_eq!(ix.table(9), (3, 8));
+    for n in 1..4 {
+        assert_eq!(get(&ix, &keys, h(9, 7), u64::from(n)), Some(Id::Row(n)), "key {n}");
+    }
+    // A key that starts at slot 0 is put after the run, and found.
+    add(&mut ix, &mut keys, h(9, 0), 10, Id::Row(10));
+    assert_eq!(get(&ix, &keys, h(9, 0), 10), Some(Id::Row(10)));
+    // Take out the one at slot 0, inside the run: the entries after it
+    // shift back, the key that starts at 0 too, never before its start.
+    ix.remove(h(9, 7), Id::Row(2));
+    keys.remove(&Id::Row(2));
+    for (hash, key, id) in [(h(9, 7), 1, 1), (h(9, 7), 3, 3), (h(9, 0), 10, 10)] {
+        assert_eq!(get(&ix, &keys, hash, key), Some(Id::Row(id)), "key {key}");
+    }
+}
+
+#[test]
+fn a_delete_leaves_an_entry_that_cannot_move_before_its_start() {
+    let mut ix = Index::new();
+    let mut keys = BTreeMap::new();
+    // Slot 2 and 3 hold keys that start there; take out slot 2's.
+    add(&mut ix, &mut keys, h(5, 2), 1, Id::Row(1));
+    add(&mut ix, &mut keys, h(5, 3), 2, Id::Row(2));
+    ix.remove(h(5, 2), Id::Row(1));
+    keys.remove(&Id::Row(1));
+    assert_eq!(get(&ix, &keys, h(5, 3), 2), Some(Id::Row(2)));
+    // Had it moved back to slot 2, a put starting at 2 would land at 3
+    // after it; it lands at 2, and both are found.
+    add(&mut ix, &mut keys, h(5, 2), 3, Id::Row(3));
+    assert_eq!(get(&ix, &keys, h(5, 2), 3), Some(Id::Row(3)));
+    assert_eq!(get(&ix, &keys, h(5, 3), 2), Some(Id::Row(2)));
+}
+
+#[test]
+fn two_keys_with_one_whole_hash_are_told_apart_by_the_caller() {
+    let mut ix = Index::new();
+    let mut keys = BTreeMap::new();
+    let same = 0xdead_beef;
+    add(&mut ix, &mut keys, same, 1, Id::Row(1));
+    add(&mut ix, &mut keys, same, 2, Id::Row(2));
+    add(&mut ix, &mut keys, same, 3, Id::Overlay(3));
+    for (key, id) in [(1, Id::Row(1)), (2, Id::Row(2)), (3, Id::Overlay(3))] {
+        assert_eq!(get(&ix, &keys, same, key), Some(id));
+    }
+    let mut asked = Vec::new();
+    let _ = ix.find(same, |i| {
+        asked.push(i);
+        false
+    });
+    assert_eq!(asked, [Id::Row(1), Id::Row(2), Id::Overlay(3)], "each id of the hash, in probe order");
+}
+
+#[test]
+fn an_overlay_id_becomes_a_row_number_with_no_new_hash() {
+    let mut ix = Index::new();
+    let mut keys = BTreeMap::new();
+    let k = hash(b"user:1");
+    add(&mut ix, &mut keys, k, 1, Id::Overlay(0));
+    add(&mut ix, &mut keys, k, 2, Id::Row(0));
+    ix.swap(k, Id::Overlay(0), Id::Row(5));
+    keys.remove(&Id::Overlay(0));
+    keys.insert(Id::Row(5), 1);
+    assert_eq!(get(&ix, &keys, k, 1), Some(Id::Row(5)));
+    assert_eq!(get(&ix, &keys, k, 2), Some(Id::Row(0)), "row 0 and overlay 0 are two ids");
+    assert_eq!(ix.len(), 2);
+}
+
+#[test]
+fn ids_near_the_top_keep_row_and_overlay_apart() {
+    assert_eq!(ID_MAX, (1 << 31) - 2);
+    let mut ix = Index::new();
+    let mut keys = BTreeMap::new();
+    for (key, id) in [(1, Id::Row(ID_MAX)), (2, Id::Overlay(ID_MAX)), (3, Id::Row(0)), (4, Id::Overlay(0))] {
+        add(&mut ix, &mut keys, 77, key, id);
+    }
+    for (key, id) in [(1, Id::Row(ID_MAX)), (2, Id::Overlay(ID_MAX)), (3, Id::Row(0)), (4, Id::Overlay(0))] {
+        assert_eq!(get(&ix, &keys, 77, key), Some(id));
+    }
+    let hole = ix.find(78, |_| false).unwrap_err();
+    let past = format!("key index: an id is at most {ID_MAX}, not {}", ID_MAX + 1);
+    assert_eq!(panic_text(|| ix.put(hole, Id::Row(ID_MAX + 1))).as_deref(), Some(past.as_str()));
+    assert!(panic_text(|| ix.put(hole, Id::Overlay(u32::MAX)))
+        .is_some_and(|s| s.starts_with("key index: an id is at most")));
+}
+
+#[test]
+fn a_stale_hole_and_a_missing_entry_are_faults() {
+    let mut ix = Index::new();
+    let first = ix.find(1, |_| false).unwrap_err();
+    let second = ix.find(2, |_| false).unwrap_err();
+    ix.put(first, Id::Row(1));
+    let stale = "key index: a hole is used before the index changes";
+    assert_eq!(panic_text(|| ix.put(second, Id::Row(2))).as_deref(), Some(stale));
+    assert_eq!(panic_text(|| ix.put(first, Id::Row(2))).as_deref(), Some(stale), "a hole is used once");
+    let none = "key index: no entry of hash 0x00000001 names Row(2)";
+    assert_eq!(panic_text(|| ix.remove(1, Id::Row(2))).as_deref(), Some(none));
+    assert_eq!(panic_text(|| ix.swap(1, Id::Row(2), Id::Row(3))).as_deref(), Some(none));
+    assert_eq!(ix.len(), 1);
+}
+
+/// A small seeded sequence of numbers (xorshift64), for the run against
+/// the model.
+struct Draws(u64);
+
+impl Draws {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+}
+
+/// A weak hash for the even keys, so that many share a table, a start and
+/// a whole hash: 2 tables, 64 starts, and about 6 keys to each whole hash.
+fn weak(key: u64) -> u32 {
+    let k = u32::try_from(key % 512).unwrap();
+    ((k % 4) << 26) | ((k / 4) % 64) | ((k / 256) << 8)
+}
+
+/// A key's hash in the run: the weak one for an even key, the index's own
+/// for an odd one.
+fn hash_of(key: u64) -> u32 {
+    if key.is_multiple_of(2) {
+        weak(key)
+    } else {
+        hash(&key.to_le_bytes())
+    }
+}
+
+#[test]
+fn many_steps_agree_with_a_plain_model() {
+    for seed in 1..=8u64 {
+        let mut d = Draws(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+        let mut ix = Index::new();
+        // The model: key to id. `keys` is the other way, for the index's
+        // questions.
+        let mut model: BTreeMap<u64, Id> = BTreeMap::new();
+        let mut keys: BTreeMap<Id, u64> = BTreeMap::new();
+        let mut next_row = 0;
+        let mut next_overlay = 0;
+        for step in 0..20_000 {
+            let key = d.below(3000);
+            let hk = hash_of(key);
+            let found = ix.find(hk, |i| keys[&i] == key);
+            assert_eq!(found.ok(), model.get(&key).copied(), "seed {seed} step {step}: find {key}");
+            match (d.below(10), found) {
+                (0..=4, Err(hole)) => {
+                    let id = if d.below(3) == 0 {
+                        next_overlay += 1;
+                        Id::Overlay(next_overlay - 1)
+                    } else {
+                        next_row += 1;
+                        Id::Row(next_row - 1)
+                    };
+                    ix.put(hole, id);
+                    model.insert(key, id);
+                    keys.insert(id, key);
+                }
+                (5..=7, Ok(id)) => {
+                    ix.remove(hk, id);
+                    model.remove(&key);
+                    keys.remove(&id);
+                }
+                (8, Ok(id @ Id::Overlay(_))) => {
+                    let row = Id::Row(next_row);
+                    next_row += 1;
+                    ix.swap(hk, id, row);
+                    model.insert(key, row);
+                    keys.remove(&id);
+                    keys.insert(row, key);
+                }
+                _ => {}
+            }
+            assert_eq!(ix.len(), u32::try_from(model.len()).unwrap());
+        }
+        for key in 0..3000 {
+            let hk = hash_of(key);
+            assert_eq!(ix.find(hk, |i| keys[&i] == key).ok(), model.get(&key).copied(), "seed {seed}: key {key}");
+        }
+        let mut held = 0;
+        for t in 0..TABLES {
+            let (len, room) = ix.table(t);
+            assert!(len * 2 <= room, "seed {seed}: table {t} holds {len} in {room}");
+            held += len;
+        }
+        assert_eq!(held, ix.len());
+    }
+}
