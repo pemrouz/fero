@@ -13,7 +13,8 @@
 # Node 22.18 or later, and a checkout of data: DATA_DIR, or `data` next to
 # this repo.
 #
-# WORK is where builds and lists go (default: target/p2 in the repo).
+# WORK is where builds and lists go (default: target/p2 in the repo). The
+# results always go to results/ beside this script, in the tree it runs from.
 # On a shared machine, HEAVY and TIMING may name a wrapper that takes a lock:
 # HEAVY around builds and long runs, TIMING around each timed run.
 set -e

@@ -203,7 +203,7 @@ From the repo root. It needs Rust with the pinned toolchain, Node 22.18 or later
     sh probes/p2/run.sh summary                            # results/tables.md
     cargo test --release -p sim                            # the simulator's own tests
 
-`WORK=<scratch dir>` puts the builds elsewhere (default `target/p2`). On a shared machine `HEAVY=<a lock wrapper>` and `TIMING=<a lock wrapper>` wrap the heavy and the timed steps.
+`WORK=<scratch dir>` puts the builds and the seed lists elsewhere (default `target/p2`). The results are always written into `probes/p2/results` of the tree the script runs from: `check.txt`, `seeds-1-1000.txt` and `trap.txt`, and with `timing` and `summary` their files. So a check that must leave a tree as it is runs the script in a copy of it. On a shared machine `HEAVY=<a lock wrapper>` and `TIMING=<a lock wrapper>` wrap the heavy and the timed steps.
 
 By hand:
 
