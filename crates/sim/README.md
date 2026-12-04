@@ -102,8 +102,17 @@ same lines before and after these were added)*.
   seeded writes to the model's path and the kernel's, ask by ask, and
   wants the same judgements, answers, log end and counts, then the
   model's batch byte for byte as the kernel's open batch, with every
-  refusal the model knows coming at least once; it reads SHAPES's
-  records through the plain codec and names no `wire` or `kernel` item.
+  refusal the model knows coming at least once. Its second run gives the
+  kernel several asks a step (`KernelPath::judge_all`, one
+  `Input::Asks`), while the model judges them one at a time, and now and
+  then applies the oldest batch the model sealed on both, while later asks
+  are judged past it: after each step and each apply the two must agree on
+  the log end, the applied rows and tables and the counts too, but for what
+  step B6 builds in the kernel (the entry a log-end kept answer names, the
+  log end's writer time, the applies counted from the judge's parts). It
+  draws no text whole row there, as the world makes none. It reads
+  SHAPES's records through the plain codec and names no `wire` or
+  `kernel` item.
 
 `tests/rules.rs` reads the source and fails if a rule is broken. It reads a
 file as the compiler does: a word in a string, a character or a comment is

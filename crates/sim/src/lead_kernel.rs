@@ -48,7 +48,7 @@ use crate::num::ix;
 
 /// The resource the world runs: the simulator's zero resource id, as the
 /// plain model writes it in a batch's head.
-const RESOURCE: [u8; 16] = [0; 16];
+pub const RESOURCE: [u8; 16] = [0; 16];
 
 /// The one option the kernel's path runs before stage D: `kag-c0`.
 const BUILT: StreamOption = StreamOption { kernel: Kernel::Kag, client: ClientRule::C0 };
@@ -120,6 +120,70 @@ impl KernelPath {
     }
 }
 
+impl KernelPath {
+    /// E2: judges `asks` handed to the kernel in one step, as a leader's
+    /// step hands on all the asks it took, so the kernel warms them
+    /// together and judges each at the log end the asks before it left. One
+    /// judgement an ask, in order; the answers that go at once go in `out`.
+    /// The world judges one ask a call; a test gives several here.
+    pub fn judge_all(&mut self, asks: &[Ask], out: &mut Vec<AnswerOut>) -> Vec<Judged> {
+        self.arm();
+        let writes: Vec<Vec<u8>> = asks
+            .iter()
+            .map(|a| {
+                let mut w = Vec::new();
+                write_of(a, &mut w, &mut self.value);
+                w
+            })
+            .collect();
+        let given: Vec<kernel::Ask<'_>> =
+            asks.iter().zip(&writes).map(|(a, w)| kernel_ask(a, w, &mut self.keys)).collect();
+        door(&mut self.g, &mut self.chunks, &mut self.fx, Input::Asks(&given));
+        self.answers(out);
+        let j = self.judged();
+        assert_eq!(j.len(), asks.len(), "the kernel's path: each ask gives one judgement");
+        j
+    }
+}
+
+/// A world's ask's write as SHAPES 7.5's bytes, into `out`; `value` is room
+/// for its value's bytes.
+fn write_of(ask: &Ask, out: &mut Vec<u8>, value: &mut Vec<u8>) {
+    let AskBody::Write(c) = &ask.body else { not_built("a call", "D1") };
+    let rows = key_steps(&c.key);
+    let path: Vec<Step<'_>> = c.path.iter().map(|s| Step::Text(text(s))).collect();
+    let (ty, value) = match &c.kind {
+        ChangeKind::Set(v) => {
+            value.clear();
+            put_value(value, &value_of(v));
+            (Type::Update, Some(value.as_slice()))
+        }
+        ChangeKind::Remove => (Type::Remove, None),
+    };
+    let guard = match c.guard {
+        Guard::None => wire::ask::Guard::None,
+        Guard::Version(v) => wire::ask::Guard::Version(guard_to(v)),
+    };
+    put_ask_write(out, ty, &rows, &path, None, value, guard);
+}
+
+/// The kernel's ask for a world's ask whose write's bytes are `write`, read
+/// back strictly; `keys` is the room the read keeps a wide object's keys in.
+fn kernel_ask<'a>(ask: &Ask, write: &'a [u8], keys: &mut Keys) -> kernel::Ask<'a> {
+    let write =
+        Reader::new(write).ask_write(keys).expect("the kernel's path: a world's write reads back as SHAPES 7.5");
+    let parts = AskParts {
+        stream: ask.stream,
+        number: ask.number,
+        floor: ask.floor,
+        copy: u64::from(ask.copy),
+        before: ask.before,
+        count: 1,
+        write,
+    };
+    kernel::Ask { reply: reply_of(ask), parts }
+}
+
 impl Plantable for KernelPath {
     fn set_plant(&mut self, p: Plant) {
         if p != Plant::None {
@@ -149,37 +213,12 @@ impl Path for KernelPath {
 
     fn judge(&mut self, ask: &Ask, out: &mut Vec<AnswerOut>) -> Judged {
         self.arm();
-        let AskBody::Write(c) = &ask.body else { not_built("a call", "D1") };
-        let rows = key_steps(&c.key);
-        let path: Vec<Step<'_>> = c.path.iter().map(|s| Step::Text(text(s))).collect();
-        let (ty, value) = match &c.kind {
-            ChangeKind::Set(v) => {
-                self.value.clear();
-                put_value(&mut self.value, &value_of(v));
-                (Type::Update, Some(self.value.as_slice()))
-            }
-            ChangeKind::Remove => (Type::Remove, None),
-        };
-        let guard = match c.guard {
-            Guard::None => wire::ask::Guard::None,
-            Guard::Version(v) => wire::ask::Guard::Version(guard_to(v)),
-        };
-        self.scratch.clear();
-        put_ask_write(&mut self.scratch, ty, &rows, &path, None, value, guard);
-        let write = Reader::new(&self.scratch)
-            .ask_write(&mut self.keys)
-            .expect("the kernel's path: a world's write reads back as SHAPES 7.5");
-        let parts = AskParts {
-            stream: ask.stream,
-            number: ask.number,
-            floor: ask.floor,
-            copy: u64::from(ask.copy),
-            before: ask.before,
-            count: 1,
-            write,
-        };
-        let asks = [kernel::Ask { reply: reply_of(ask), parts }];
+        let mut scratch = core::mem::take(&mut self.scratch);
+        scratch.clear();
+        write_of(ask, &mut scratch, &mut self.value);
+        let asks = [kernel_ask(ask, &scratch, &mut self.keys)];
         door(&mut self.g, &mut self.chunks, &mut self.fx, Input::Asks(&asks));
+        self.scratch = scratch;
         self.answers(out);
         let mut j = self.judged();
         assert_eq!(j.len(), 1, "the kernel's path: one ask gives one judgement");

@@ -242,7 +242,8 @@ record applies, a log end kept through an apply of part of what was
 judged, an applied entry's numbers, sequences and time, and asks
 given in one step judged as if one at a time. With the `tally` feature it
 counts CP2 and CP3. The simulator's event tables for E2 and E4, and a
-seeded test against the plain model by bytes, drive the judge too
+seeded test against the model's path, ask by ask and then in steps of
+several asks with part of what was judged applied, drive the judge too
 ([sim](../sim/README.md)).
 
 ## Rules the crate keeps

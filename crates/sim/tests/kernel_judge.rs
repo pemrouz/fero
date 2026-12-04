@@ -18,24 +18,44 @@
 //! cannot make (a count above 1, a mark, a guard other than a version)
 //! are the kernel's own tests' (`crates/kernel/tests/judge.rs`).
 //!
-//! Each of the judge's rules but one bites here when switched off in the
-//! kernel's path: `judged-writes.1`, `.4` and `.6`, `fold-all.2`,
-//! `slot-sequence.1`, `stream-numbers.4` and `.6` to `.9`,
+//! A second run gives the asks in steps: the kernel takes each step's asks
+//! at once, warmed together, while the model judges them one at a time.
+//! Now and then the model seals what it judged since its last batch, which
+//! must be the next part of the kernel's open batch, byte for byte; and now
+//! and then the oldest batch sealed is applied on both, while the asks
+//! after it are judged on past it, so a key's log end runs ahead of its
+//! applied facts. The model leads there, as the copy that judges does, and
+//! applies its own batches from its parts; the kernel applies them from
+//! their bytes, sealed by the test. After each step and each apply the
+//! two must agree on the judgements, the answers given at once, the log
+//! end, the applied rows and tables, and what they counted. Three things
+//! are left out of that check until step B6, which builds them in the
+//! kernel: which entry the log end's kept answers name (the kernel's name
+//! none before B6's append), the log end's writer time (the kernel stamps
+//! it at B6's seal), and the applies counted from the judge's parts (the
+//! kernel applies from bytes before B6).
+//!
+//! Each of the judge's rules but one bites in the first run when switched
+//! off in the kernel's path: `judged-writes.1`, `.4` and `.6`,
+//! `fold-all.2`, `slot-sequence.1`, `stream-numbers.4` and `.6` to `.9`,
 //! `client-sessions.7` and `record-key.1` (checked once by hand when this
-//! test was written). `writer-judging.1` does not: nothing is applied here,
-//! so the applied version its off form reads is the log end's too. E4's
-//! table in `kernel_events.rs` applies a batch and bites it.
+//! test was written). `writer-judging.1` does not: nothing is applied
+//! there, so the applied version its off form reads is the log end's too.
+//! The second run applies, and bites it (checked once by hand), as E4's
+//! table in `kernel_events.rs` does.
 //!
 //! It names no `wire` or `kernel` item: the kernel is reached through its
 //! path, and SHAPES's records through the plain codec.
 
 use sim::lead::{
-    AnswerOut, Ask, AskBody, Change, ChangeKind, EndItem, Guard, Judged, Key, Path, StreamOption, Val, Verdict,
-    Version, Writer,
+    AnswerOut, Ask, AskBody, Change, ChangeKind, EndItem, Guard, Judged, Key, LogEntry, Path, PathTally, StreamOption,
+    TableItem, Val, Verdict, Version, Writer,
 };
-use sim::lead_kernel::KernelPath;
+use sim::lead_kernel::{KernelPath, RESOURCE};
 use sim::lead_path::ModelPath;
-use sim::lead_plain_shapes::{put_record, put_steps, Body, Numbers, Outcome, Reader, Record, Step, Type};
+use sim::lead_plain_shapes::{
+    put_batch, put_record, put_steps, Body, Head, Numbers, Outcome, Reader, Record, Step, Type,
+};
 
 /// The refusal codes the model gives (SHAPES 11.7).
 const GAP: u8 = 144;
@@ -106,8 +126,11 @@ fn value(d: &mut Draw) -> Val {
 
 /// A write: a key of a small set across both slots, a field path, a set or
 /// a remove, and a guard: none, the version the key had when this copy
-/// last took it, or another.
-fn change(d: &mut Draw, versions: &[(Key, Version)]) -> Change {
+/// last took it, or another. With `world`, no whole row is a text, as the
+/// world makes none (crates/kernel/DESIGN.md 3.6): a field write on one
+/// spreads its characters as `data` 5 does in the kernel, and the model's
+/// path does not copy that.
+fn change(d: &mut Draw, versions: &[(Key, Version)], world: bool) -> Change {
     let partition = d.pick(&[b"p".as_slice(), b"q", b"r"]).to_vec();
     let row = d.pick(&[None, Some(b"a".as_slice()), Some(b"b")]).map(<[u8]>::to_vec);
     let key = Key { group: 1, partition, row };
@@ -116,7 +139,10 @@ fn change(d: &mut Draw, versions: &[(Key, Version)]) -> Change {
         5..=8 => vec![b"f".to_vec()],
         _ => vec![b"f".to_vec(), b"g".to_vec()],
     };
-    let kind = if d.below(10) < 7 { ChangeKind::Set(value(d)) } else { ChangeKind::Remove };
+    let kind = match if d.below(10) < 7 { ChangeKind::Set(value(d)) } else { ChangeKind::Remove } {
+        ChangeKind::Set(Val::Text(_)) if world && path.is_empty() => ChangeKind::Set(Val::Null),
+        kind => kind,
+    };
     let known = versions.iter().find(|(k, _)| *k == key).map_or(Version::default(), |(_, v)| *v);
     let guard = match d.below(8) {
         0..=4 => Guard::None,
@@ -130,7 +156,7 @@ fn change(d: &mut Draw, versions: &[(Key, Version)]) -> Change {
 /// the stream's mark most often; else a write past a gap, or a copy of one
 /// sent before. Now and then the writer raises its floor, so that kept
 /// answers are dropped and a copy of one is answered `skipped`.
-fn ask(d: &mut Draw, writers: &mut [Writer1], versions: &[(Key, Version)], link: &mut u64) -> Ask {
+fn ask(d: &mut Draw, writers: &mut [Writer1], versions: &[(Key, Version)], link: &mut u64, world: bool) -> Ask {
     let s = d.below(u64::try_from(writers.len()).unwrap());
     let stream = s + 1;
     let w = &mut writers[usize::try_from(s).unwrap()];
@@ -160,7 +186,7 @@ fn ask(d: &mut Draw, writers: &mut [Writer1], versions: &[(Key, Version)], link:
         number,
         before,
         floor: w.floor.min(before),
-        body: AskBody::Write(change(d, versions)),
+        body: AskBody::Write(change(d, versions, world)),
     };
     w.sent.push(a.clone());
     a
@@ -276,7 +302,7 @@ fn run(seed: u64, n: u32, seen: &mut Seen) {
     let mut versions: Vec<(Key, Version)> = Vec::new();
     let mut link = 0;
     for i in 0..n {
-        let a = ask(&mut d, &mut writers, &versions, &mut link);
+        let a = ask(&mut d, &mut writers, &versions, &mut link, false);
         let (mut mo, mut ko) = (Vec::new(), Vec::new());
         let mj = m.judge(&a, &mut mo);
         let kj = k.judge(&a, &mut ko);
@@ -362,5 +388,220 @@ fn the_kernels_judge_gives_the_models_answers_and_records() {
     ];
     for (what, n) in kinds {
         assert!(n > 0, "no {what} came: {seen:?}");
+    }
+}
+
+/// A path's applied rows, sorted, their keys in SHAPES's form.
+fn rows_of<P: Path>(p: &P, model: bool) -> Vec<(Vec<u8>, Version, Vec<u8>)> {
+    let mut rows = Vec::new();
+    p.rows(&mut |k, v, b| rows.push((if model { key_out(k) } else { k.to_vec() }, v, b.to_vec())));
+    rows.sort();
+    rows
+}
+
+/// A path's applied tables, sorted.
+fn table_of<P: Path>(p: &P) -> Vec<TableItem> {
+    let mut items = Vec::new();
+    p.table(&mut |t| items.push(t));
+    items.sort();
+    items
+}
+
+/// The log end as `end_of` gives it, less what step B6 builds in the
+/// kernel: the entry each kept answer names, set to 0, since the kernel's
+/// names none before B6's append; and the writer time, set to 0, since the
+/// kernel stamps it at B6's seal (`writer-time.3`).
+fn end_before_b6<P: Path>(p: &P, model: bool) -> Vec<EndItem> {
+    let mut items: Vec<EndItem> = end_of(p, model)
+        .into_iter()
+        .map(|i| match i {
+            EndItem::Kept { slot, stream, number, code, version, current, .. } => {
+                EndItem::Kept { slot, stream, number, code, version, current, index: 0 }
+            }
+            EndItem::Time(_) => EndItem::Time(0),
+            other => other,
+        })
+        .collect();
+    items.sort();
+    items
+}
+
+/// What a path counted, less the applies from the judge's parts, which the
+/// kernel's path makes from bytes before step B6.
+fn counts_before_b6<P: Path>(p: &P) -> PathTally {
+    PathTally { from_parts: 0, earlier_from_bytes: 0, ..p.tally() }
+}
+
+/// The two paths agree on all a check compares after a step or an apply.
+fn agree(m: &ModelPath, k: &KernelPath, at: &str) {
+    assert_eq!(end_before_b6(k, false), end_before_b6(m, true), "the log end, {at}");
+    assert_eq!(k.applied(), m.applied(), "the applied index, {at}");
+    assert_eq!(rows_of(k, false), rows_of(m, true), "the applied rows, {at}");
+    assert_eq!(table_of(k), table_of(m), "the applied tables, {at}");
+    assert_eq!(counts_before_b6(k), counts_before_b6(m), "the counts, {at}");
+}
+
+/// A batch the model sealed, as each path applies it: the model's entry,
+/// and the same records in SHAPES's bytes for the kernel.
+struct Sealed {
+    model: LogEntry,
+    kernel: LogEntry,
+}
+
+/// What the run in steps saw, summed over seeds.
+#[derive(Default, Debug)]
+struct Stepped {
+    /// Steps of more than one ask.
+    many: u64,
+    /// Applies made while later asks were already judged.
+    behind: u64,
+    /// Judgements of a key whose log end differed from its applied facts.
+    end_differs: u64,
+    /// Judgements of a key only the overlay held.
+    overlay_only: u64,
+}
+
+/// One seed's run in steps: `steps` steps of one to eight asks, with seals
+/// and applies of part of what was judged between them.
+fn run_steps(seed: u64, steps: u32, seen: &mut Seen, stepped: &mut Stepped) {
+    let opt = StreamOption::parse("kag-c0").expect("kag-c0 is an option");
+    let mut m = ModelPath::new_copy(0, 1, opt);
+    m.gained(1, &[]);
+    let mut k = KernelPath::new_copy(0, 1, opt);
+    let mut d = Draw(seed.wrapping_mul(0x2545_f491_4f6c_dd1d));
+    let mut writers: Vec<Writer1> = (0..3).map(|_| Writer1::default()).collect();
+    let mut versions: Vec<(Key, Version)> = Vec::new();
+    let mut link = 0;
+    // The kernel's open batch keeps every record judged before step B6:
+    // the records the model sealed so far are its first `sealed`, in its
+    // first `sealed_bytes` bytes.
+    let (mut sealed, mut sealed_bytes) = (0u32, 0usize);
+    let mut index = 0u64;
+    let mut pending: Vec<Sealed> = Vec::new();
+    for step in 0..steps {
+        let n = 1 + d.below(8);
+        let mut asks = Vec::new();
+        for _ in 0..n {
+            let a = ask(&mut d, &mut writers, &versions, &mut link, true);
+            // In a step the writer sends on as if each ask before were
+            // taken: a new number after its last.
+            let w = &mut writers[usize::try_from(a.stream - 1).unwrap()];
+            if a.copy == 0 && a.before == w.mark {
+                w.mark = a.number;
+            }
+            asks.push(a);
+        }
+        stepped.many += u64::from(n > 1);
+        // The model's answers given at once, each ask's apart.
+        let mut each: Vec<Vec<AnswerOut>> = Vec::new();
+        let mj: Vec<Judged> = asks
+            .iter()
+            .map(|a| {
+                let mut out = Vec::new();
+                let j = m.judge(a, &mut out);
+                each.push(out);
+                j
+            })
+            .collect();
+        let mo: Vec<AnswerOut> = each.concat();
+        let mut ko = Vec::new();
+        let kj = k.judge_all(&asks, &mut ko);
+        let at = format!("seed {seed}, step {step}: {asks:?}");
+        assert_eq!(kj, mj, "the judgements, {at}");
+        assert_eq!(ko, mo, "the answers given at once, {at}");
+        agree(&m, &k, &at);
+        // Each writer's mark as the last of its asks' judgements left it;
+        // each key's version as the last take left it.
+        for ((a, j), out) in asks.iter().zip(&mj).zip(&each) {
+            note(seen, j, a, out);
+            writers[usize::try_from(a.stream - 1).unwrap()].mark = j.mark;
+            let AskBody::Write(c) = &a.body else { unreachable!("a plain write") };
+            if let Verdict::Taken(v) = j.verdict {
+                match versions.iter_mut().find(|(key, _)| *key == c.key) {
+                    Some((_, kept)) => *kept = v,
+                    None => versions.push((c.key.clone(), v)),
+                }
+            }
+        }
+        seen.skipped += count_skipped(&mo);
+        // Now and then the model seals what it judged since its last batch.
+        if d.below(3) == 0 {
+            if let Some(model) = m.batch(CLOCK) {
+                let (bytes, count) = records_of(&model);
+                let (open, _) = k.open();
+                assert!(open[sealed_bytes..] == bytes[..], "seed {seed}, step {step}: the open batch's next records");
+                let mut r = Reader::new(&bytes);
+                let records: Vec<Record> = (0..count).map(|_| r.record().expect("a record")).collect();
+                let head = Head { resource: RESOURCE, group: 1, term: 1, base: u64::from(sealed) + 1, time: CLOCK };
+                index += 1;
+                m.appended(index, 1);
+                pending.push(Sealed {
+                    model: LogEntry { index, term: 1, data: model },
+                    kernel: LogEntry { index, term: 1, data: put_batch(&head, &records) },
+                });
+                sealed += count;
+                sealed_bytes += bytes.len();
+            }
+        }
+        // Now and then the oldest batch sealed is applied on both.
+        if d.below(3) == 0 && !pending.is_empty() {
+            let b = pending.remove(0);
+            stepped.behind += u64::from(!pending.is_empty() || k.open().1 > sealed);
+            m.apply(&b.model);
+            k.apply(&b.kernel);
+            agree(&m, &k, &format!("seed {seed}, step {step}: the apply of entry {}", b.model.index));
+        }
+    }
+    // The rest is sealed and appended; nothing more is applied. Then
+    // everything commits in the model, and the answers it lets go are
+    // those waiting in the kernel, in order.
+    let (open, count) = k.open();
+    if let Some(model) = m.batch(CLOCK) {
+        let (bytes, n) = records_of(&model);
+        assert!(open[sealed_bytes..] == bytes[..], "seed {seed}: the open batch's last records");
+        sealed += n;
+        index += 1;
+        m.appended(index, 1);
+    }
+    assert_eq!(count, sealed, "seed {seed}: the open batch's records");
+    let mut waiting = Vec::new();
+    k.waiting(&mut waiting);
+    let mut let_go = Vec::new();
+    m.committed(index, &mut let_go);
+    assert_eq!(waiting, let_go, "seed {seed}: the answers waiting on the open batch");
+    let t = k.tally();
+    stepped.end_differs += t.end_differs;
+    stepped.overlay_only += t.overlay_only;
+    seen.records += u64::from(count);
+    seen.waiting += u64::try_from(waiting.len()).unwrap();
+    seen.skipped += count_skipped(&waiting);
+}
+
+#[test]
+fn steps_of_asks_and_applies_of_part_give_the_models_answers_and_rows() {
+    let mut seen = Seen::default();
+    let mut stepped = Stepped::default();
+    for seed in 1..=60 {
+        run_steps(seed, 40, &mut seen, &mut stepped);
+    }
+    let kinds = [
+        ("taken", seen.taken),
+        ("a remove of nothing", seen.nothing),
+        ("gap", seen.gap),
+        ("conflict, first sent", seen.conflict_first),
+        ("conflict, resent and logged", seen.conflict_logged),
+        ("absent-row, first sent", seen.absent_first),
+        ("absent-row, resent and logged", seen.absent_logged),
+        ("a repeat", seen.repeat),
+        ("a repeat answered skipped", seen.skipped),
+        ("records", seen.records),
+        ("answers waiting", seen.waiting),
+        ("a step of several asks", stepped.many),
+        ("an apply behind the asks judged", stepped.behind),
+        ("a log end ahead of the applied facts", stepped.end_differs),
+        ("a key only the overlay held", stepped.overlay_only),
+    ];
+    for (what, n) in kinds {
+        assert!(n > 0, "no {what} came: {seen:?} {stepped:?}");
     }
 }
