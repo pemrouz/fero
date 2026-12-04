@@ -46,7 +46,10 @@ pub struct Ask<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Input<'a> {
     /// E2, E4: asks that reached this copy, which leads. Their keys are
-    /// hashed first, then each is judged in order at the log end.
+    /// hashed first, then their key index entries touched, then both cache
+    /// lines of their places, each pass over all the asks before the next,
+    /// so the cache misses overlap (DESIGN 0 pick 3, 5.6 and B5's row).
+    /// Then each is judged in order at the log end.
     Asks(&'a [Ask<'a>]),
     /// E3: the writes a handler handed down, as SHAPES 10.2's bytes. Stage
     /// D.
