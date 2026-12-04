@@ -54,6 +54,15 @@
 //!   64-bit and the WASM build 32-bit, and the two must not split; P2's byte
 //!   check does not run the kernel (the kernel's design, risk 10).
 //!
+//! - a change is copied from its ask once (CP2, DESIGN 5.5), by `wire`'s
+//!   record writer in `batch.rs`. The take's files, `judge.rs` and
+//!   `batch.rs`, name a word that copies bytes or makes a buffer to copy
+//!   them into (`COPY_WORDS`) only at the sites `COPY_SITES` lists, each
+//!   with how many times and why it makes no second copy. So a change
+//!   copied first into a buffer of its own, which the tally's counters
+//!   cannot see, turns the scan red. It cannot see a copy made through a
+//!   call it does not name.
+//!
 //! These scans make a split less likely, not impossible. A scan of words
 //! cannot see a `usize` the compiler infers (`v.len()`, or a type `wire`
 //! names), nor an attribute a macro builds from its input. The backstop is a
@@ -807,6 +816,212 @@ fn kernel_source_keeps_the_rules() {
     assert!(broken.is_empty(), "the kernel crate breaks its rules:\n{}", broken.join("\n"));
     let lib = fs::read_to_string(root.join("src/lib.rs")).unwrap();
     assert!(lib.lines().any(|l| l.trim() == "#![no_std]"), "src/lib.rs is not `#![no_std]`");
+}
+
+/// The files the take runs an ask's change through (CP2): the judge, and
+/// the open batch it writes each record into. `group.rs` only hands the
+/// asks on; every other file gets from the judge a key, a hash or numbers,
+/// never the change.
+const TAKE_FILES: [&str; 2] = ["batch.rs", "judge.rs"];
+
+/// Words that copy bytes, or make or fill a buffer to copy them into: a
+/// call that copies a slice, a collection built, a value pushed, a type
+/// that holds a buffer, a conversion that may build one, and the kernel's
+/// own `put` and `pack`. Every word that starts `put_`, `wire`'s writers,
+/// is one too.
+const COPY_WORDS: [&str; 36] = [
+    "to_vec",
+    "to_owned",
+    "into_owned",
+    "to_string",
+    "format",
+    "String",
+    "Box",
+    "Vec",
+    "vec",
+    "VecDeque",
+    "extend",
+    "extend_from_slice",
+    "extend_from_within",
+    "copy_from_slice",
+    "clone_from_slice",
+    "clone_from",
+    "copy_within",
+    "clone",
+    "cloned",
+    "copied",
+    "collect",
+    "concat",
+    "join",
+    "repeat",
+    "push",
+    "insert",
+    "resize",
+    "append",
+    "splice",
+    "into",
+    "try_into",
+    "From",
+    "Into",
+    "put",
+    "pack",
+    "set_at",
+];
+
+/// Each copy word the take's files name: the file, the word, how many
+/// times, and why none of them is a second copy of a change. A word named
+/// more or fewer times than this, or one not listed, turns the scan red, so
+/// a new copy is seen, and is given its reason here or taken out.
+const COPY_SITES: [(&str, &str, usize, &str); 11] = [
+    ("batch.rs", "Vec", 2, "the open batch's bytes, brought in and held"),
+    ("batch.rs", "vec", 1, "the path that brings `Vec` in"),
+    ("batch.rs", "put", 1, "`Open::put` itself, which writes one record"),
+    ("batch.rs", "put_change_record", 2, "the one copy of a change, brought in and called"),
+    ("batch.rs", "put_outcome_record", 2, "a record with no change, which copies its row key, brought in and called"),
+    ("judge.rs", "Vec", 3, "the warming's three lists: the asks' hashes, the same sorted with their places, and the finds"),
+    ("judge.rs", "vec", 3, "the path that names each of those `Vec`s"),
+    ("judge.rs", "push", 12, "into those lists, and the step's answers, waits and judgements, which hold numbers"),
+    (
+        "judge.rs",
+        "put",
+        5,
+        "three records into the open batch (a take, a logged refusal, a remove of nothing), one an ask, and a new key into the overlay and its entry into the key index",
+    ),
+    ("judge.rs", "pack", 1, "the row key packed into words on the stack, to compare: the key, not the change"),
+    ("judge.rs", "repeat", 2, "the judge's own `repeat`, for an ask at or below its mark, defined and called"),
+];
+
+/// Where a file of the take names a copy word other than `COPY_SITES`
+/// says, as `file: word`, with how many times and how many it should. Read
+/// in its shipped code, with strings and comments blanked.
+fn copy_broken(name: &str, text: &str) -> Vec<String> {
+    let lines = match lex(text) {
+        Ok(lines) => lines,
+        Err(n) => return vec![format!("{name}:{n}: a string or a comment that never closes")],
+    };
+    let mut seen: Vec<(&str, usize)> = Vec::new();
+    for (_, _, bare) in shipped(&lines) {
+        for word in bare.split(|c: char| !is_ident(c)) {
+            if COPY_WORDS.contains(&word) || word.starts_with("put_") {
+                match seen.iter_mut().find(|(w, _)| *w == word) {
+                    Some((_, n)) => *n += 1,
+                    None => seen.push((word, 1)),
+                }
+            }
+        }
+    }
+    let sites: Vec<(&str, usize)> = COPY_SITES.iter().filter(|s| s.0 == name).map(|s| (s.1, s.2)).collect();
+    let mut out = Vec::new();
+    for &(word, n) in &seen {
+        let want = sites.iter().find(|(w, _)| *w == word).map_or(0, |s| s.1);
+        if n != want {
+            out.push(format!("{name}: `{word}` {n} times, not {want}"));
+        }
+    }
+    for &(word, want) in &sites {
+        if !seen.iter().any(|(w, _)| *w == word) {
+            out.push(format!("{name}: `{word}` 0 times, not {want}"));
+        }
+    }
+    out
+}
+
+#[test]
+fn the_take_copies_a_change_once() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut broken = Vec::new();
+    for name in TAKE_FILES {
+        broken.extend(copy_broken(name, &fs::read_to_string(src.join(name)).unwrap()));
+    }
+    assert!(
+        broken.is_empty(),
+        "the take names a copy COPY_SITES does not give a reason for (CP2):\n{}",
+        broken.join("\n")
+    );
+    for (file, word, _, why) in COPY_SITES {
+        assert!(TAKE_FILES.contains(&file) && !why.is_empty(), "{file}: `{word}` is no site of the take");
+        assert!(COPY_WORDS.contains(&word) || word.starts_with("put_"), "{file}: `{word}` is no copy word");
+    }
+}
+
+#[test]
+fn the_copy_scan_can_fail() {
+    // A change copied into a buffer of its own before the batch's write
+    // passes the tally's counters: the batch still copies it once. The scan
+    // must see each; the same text in a comment, a string or a unit test
+    // module, it must not.
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let read = |name: &str| fs::read_to_string(src.join(name)).unwrap();
+    let planted = |text: &str, from: &str, to: &str| {
+        assert!(text.contains(from), "the plant's anchor is gone: {from}");
+        text.replacen(from, to, 1)
+    };
+    let (judge, batch) = (read("judge.rs"), read("batch.rs"));
+    let take = "let s = self.open.put(&mut self.seq, slot, &numbers, Put::Change(&ch));";
+    let write = "put_change_record(&mut self.bytes, s, &n, c);";
+    let bad = [
+        ("judge.rs", planted(&judge, "Put::Change(&ch)", "Put::Change(&Change::read(&ch.bytes().to_vec()))")),
+        (
+            "judge.rs",
+            planted(
+                &judge,
+                take,
+                &format!("self.held.clear();\n        self.held.extend_from_slice(ch.bytes());\n        {take}"),
+            ),
+        ),
+        (
+            "judge.rs",
+            planted(
+                &judge,
+                take,
+                &format!("for &b in ch.bytes() {{\n            self.held.push(b);\n        }}\n        {take}"),
+            ),
+        ),
+        ("judge.rs", planted(&judge, take, &format!("let held: Held = ch.bytes().into();\n        {take}"))),
+        ("judge.rs", planted(&judge, take, &format!("{take}\n        {take}"))),
+        ("batch.rs", planted(&batch, write, &format!("let held = c.bytes().to_owned();\n                {write}"))),
+        (
+            "batch.rs",
+            planted(&batch, write, &format!("self.bytes.extend_from_slice(c.bytes());\n                {write}")),
+        ),
+        (
+            "batch.rs",
+            planted(
+                &batch,
+                write,
+                &format!("wire::text::put_bytes(&mut self.held, c.bytes());\n                {write}"),
+            ),
+        ),
+        ("batch.rs", planted(&batch, write, &format!("{write}\n                {write}"))),
+    ];
+    for (k, (name, text)) in bad.iter().enumerate() {
+        assert!(!copy_broken(name, text).is_empty(), "plant {k} in {name} not seen");
+    }
+    let copy = "self.bytes.extend_from_slice(c.bytes());";
+    let fine = [
+        planted(&batch, write, &format!("// {copy}\n                {write}")),
+        planted(&batch, write, &format!("let why = \"{copy}\";\n                {write}")),
+        format!("{batch}\n#[cfg(test)]\nmod tests {{\n    fn f(b: &mut Vec<u8>) {{\n        b.extend_from_slice(&[1]);\n    }}\n}}\n"),
+    ];
+    for (k, text) in fine.iter().enumerate() {
+        assert!(
+            copy_broken("batch.rs", text).is_empty(),
+            "fine text {k} reported: {:?}",
+            copy_broken("batch.rs", text)
+        );
+    }
+    // A word counted where no site is listed, and a listed site gone.
+    assert_eq!(copy_broken("end.rs", "let k = key.to_vec();"), ["end.rs: `to_vec` 1 times, not 0"]);
+    assert_eq!(
+        copy_broken("batch.rs", ""),
+        [
+            "batch.rs: `Vec` 0 times, not 2",
+            "batch.rs: `vec` 0 times, not 1",
+            "batch.rs: `put` 0 times, not 1",
+            "batch.rs: `put_change_record` 0 times, not 2",
+            "batch.rs: `put_outcome_record` 0 times, not 2",
+        ]
+    );
 }
 
 /// Where a test file makes a group itself, as `file:line`: `Group::new`,

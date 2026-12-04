@@ -231,8 +231,10 @@ Built in step B5.
 - `batch.rs`: the open batch and the record writer. Each record takes its
   slot's next sequence at the log end (`slot-sequence.1`) and carries the
   writer's stream, number and floor (`stream-numbers.5`); its change is
-  copied from the ask's bytes once (CP2). The seal, with its checksum and
-  writer time, is step B6's.
+  copied from the ask's bytes once (CP2). With the `tally` feature it
+  counts its records, their bytes and the bytes of the changes it copies,
+  as it writes them. The seal, with its checksum and writer time, is step
+  B6's.
 
 `tests/judge.rs` holds them, through the door: a write at the mark, one
 above it with a gap, a repeat until the floor drops its answer, a stale
@@ -282,6 +284,12 @@ several asks with part of what was judged applied, drive the judge too
   the two builds) or `debug_assertions`, and no `cfg_select!`. The native
   build is 64-bit and the WASM build 32-bit, and the two must run the same
   code.
+- The take copies an ask's change once (CP2 of DESIGN 5.5). In its two
+  files, `judge.rs` and `batch.rs`, a word that copies bytes or makes a
+  buffer (`to_vec`, `extend_from_slice`, `push`, `Vec`, `wire`'s writers
+  and the like) stands only at the sites the check lists, each with how
+  many times and why it is no second copy. A copy into a buffer of its
+  own, which no counter sees, turns the check red.
 
 These scans make a split between the two builds less likely, not
 impossible: a scan of words cannot see a `usize` the compiler infers, such

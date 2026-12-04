@@ -49,7 +49,7 @@ use rule::rule;
 use wire::ask::{AskParts, Guard};
 use wire::change::Type;
 use wire::edit::names_inherited;
-use wire::num::{ix, len64};
+use wire::num::ix;
 use wire::record::{Numbers, Outcome};
 use wire::value::{depth, find_tag, ARRAY, BYTES, DEPTH_MAX};
 use wire::Version;
@@ -202,8 +202,7 @@ impl Group {
             self.nothing(ask, slot, sid, &numbers, end.version, mark, fx);
             return;
         }
-        let (s, wrote) = self.open.put(&mut self.seq, slot, &numbers, Put::Change(&ch));
-        written(self, wrote, len64(ch.bytes()));
+        let s = self.open.put(&mut self.seq, slot, &numbers, Put::Change(&ch));
         let v = version_of(s);
         if let Some((ve, here)) = after(end.here, whole, remove, v) {
             match end.at {
@@ -271,8 +270,7 @@ impl Group {
             return;
         }
         let rows = ask.parts.write.change.rows();
-        let (s, wrote) = self.open.put(&mut self.seq, slot, n, Put::Outcome(&rows, Outcome::Refusal(code)));
-        written(self, wrote, 0);
+        let s = self.open.put(&mut self.seq, slot, n, Put::Outcome(&rows, Outcome::Refusal(code)));
         let kept = Kept { number: n.number, code, skipped: false, version: None, current, at: OPEN };
         self.streams.get_mut(sid).end.note(n.floor, kept, true);
         self.waits.push(answer(ask, code, None, current, false));
@@ -297,8 +295,7 @@ impl Group {
             return;
         }
         let rows = ask.parts.write.change.rows();
-        let (s, wrote) = self.open.put(&mut self.seq, slot, n, Put::Outcome(&rows, Outcome::Nothing));
-        written(self, wrote, 0);
+        let s = self.open.put(&mut self.seq, slot, n, Put::Outcome(&rows, Outcome::Nothing));
         let kept = Kept { number: n.number, code: DONE, skipped: false, version: Some(v), current: None, at: OPEN };
         self.streams.get_mut(sid).end.note(n.floor, kept, true);
         self.waits.push(answer(ask, DONE, Some(v), None, false));
@@ -366,16 +363,3 @@ fn judged(fx: &mut Effects, verdict: Verdict, stamped: Option<Version>, mark: u6
 #[cfg(not(feature = "tally"))]
 #[inline]
 fn judged(_: &mut Effects, _: Verdict, _: Option<Version>, _: u64) {}
-
-/// Counts the bytes a record wrote into the open batch, and the change's
-/// bytes it copied from the ask (CP2), when the tally is built.
-#[cfg(feature = "tally")]
-fn written(g: &mut Group, wrote: u64, copied: u64) {
-    g.tally.batch_bytes += wrote;
-    g.tally.change_bytes += copied;
-    g.tally.records += 1;
-}
-
-#[cfg(not(feature = "tally"))]
-#[inline]
-fn written(_: &mut Group, _: u64, _: u64) {}

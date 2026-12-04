@@ -212,11 +212,16 @@ impl Group {
     #[cfg(feature = "tally")]
     #[must_use]
     pub fn tally(&self) -> Tally {
-        // The two tables count their own finds, where they are made.
+        // The two tables count their own finds, where they are made, and
+        // the open batch what it writes, as it writes.
+        let w = self.open.wrote;
         Tally {
             index_finds: self.index.finds(),
             index_slots: self.index.slots_read(),
             stream_finds: self.streams.finds,
+            records: w.records,
+            batch_bytes: w.bytes,
+            change_bytes: w.changes,
             ..self.tally
         }
     }

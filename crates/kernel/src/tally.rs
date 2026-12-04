@@ -49,10 +49,14 @@ pub struct Tally {
     /// Finds of the stream table, counted inside the find: the judge one
     /// for each ask, the apply one for each record with a row (CP3).
     pub stream_finds: u64,
-    /// Records the judge wrote into the open batch.
+    /// Records the judge wrote into the open batch, counted there.
     pub records: u64,
-    /// Bytes the judge wrote into the open batch (CP2).
+    /// Bytes the judge wrote into the open batch, counted at each record's
+    /// write (CP2).
     pub batch_bytes: u64,
-    /// Bytes of changes the judge copied from asks (CP2).
+    /// Bytes of changes the judge copied from asks, counted at the one
+    /// call that copies a change, into the open batch (CP2). A copy made
+    /// anywhere else is not counted: the kernel's tests read that the take
+    /// makes none (`tests/rules.rs`).
     pub change_bytes: u64,
 }
