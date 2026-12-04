@@ -8,8 +8,11 @@
 // with no plant, where `calls.mjs` must end `ok calls`, and then with each
 // plant below, where it must end `FAIL calls`. For the plant on the
 // kernel's own place, `run.sh` must stop before the bench starts, so no
-// kept run is made from a bench whose forms are called unlike. Each copy
-// runs its own `calls.mjs` and `run.sh`, so a change to either is tested.
+// kept run is made from a bench whose forms are called unlike. That copy is
+// made a git checkout with its plant committed and one new file the commit
+// does not hold, so `run.sh` must also stamp the run `with changes not
+// committed`. Each copy runs its own `calls.mjs` and `run.sh`, so a change
+// to either is tested.
 //
 // Run it after a change to `calls.mjs`, to `run.sh`, to either place form
 // or to the toolchain. A plant whose text no longer matches fails by name: change
@@ -119,6 +122,20 @@ function build(tree) {
   return r.status === 0 ? null : (r.stderr || r.stdout).trim().split('\n').slice(-3).join(' / ');
 }
 
+// Makes the copy a git checkout of its own, with all it holds committed,
+// and then adds a file the commit does not hold, in the kernel's folder.
+function checkout(tree) {
+  const git = (...args) =>
+    execFileSync('git', ['-c', 'user.name=plants', '-c', 'user.email=plants@localhost', '-c', 'commit.gpgsign=false', ...args], {
+      cwd: tree,
+      stdio: 'ignore',
+    });
+  git('init', '-q');
+  git('add', '-A');
+  git('commit', '-q', '--no-verify', '-m', 'plant');
+  writeFileSync(join(tree, 'crates/kernel/new-since-commit.txt'), 'not committed\n');
+}
+
 function calls(tree) {
   const r = spawnSync('node', [join(tree, 'perf/kernel-vs-best/calls.mjs')], { env, encoding: 'utf8' });
   const lines = r.stdout.trim().split('\n');
@@ -160,6 +177,7 @@ try {
     }
     say(`caught "${p.name}": ${c.fails.join('; ') || c.last}`);
     if (p.runSh) {
+      checkout(tree);
       const r = spawnSync('sh', [join(tree, 'perf/kernel-vs-best/run.sh')], { env, encoding: 'utf8', timeout: 600_000 });
       const out = (r.stdout ?? '').trim().split('\n');
       const stopped = r.status !== 0 && out.some((l) => l.startsWith('FAIL calls')) && !out.some((l) => l.startsWith('start '));
@@ -168,12 +186,17 @@ try {
         ok = false;
         say(`FAIL plant "${p.name}": run.sh does not stop before the bench (exit ${r.status}; last line: ${out[out.length - 1]})`);
       }
+      if (out[0].endsWith(', with changes not committed')) say(`stamped by run.sh: a file new since the commit gives "${out[0]}"`);
+      else {
+        ok = false;
+        say(`FAIL stamp: run.sh does not mark a file new since the commit; its first line is "${out[0]}"`);
+      }
     }
   }
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }
-if (ok) say(`ok plants: ${PLANTS.length} of ${PLANTS.length} caught, and the bench with no plant passes`);
+if (ok) say(`ok plants: ${PLANTS.length} of ${PLANTS.length} caught, the bench with no plant passes, and run.sh marks a file not committed`);
 else {
   say('FAIL plants');
   process.exit(1);

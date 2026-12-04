@@ -1,8 +1,9 @@
 #!/bin/sh
 # One run of the bench, stamped, so a result file says what made it: the
-# commit and whether the tree had changes not committed, the toolchain,
-# link-time optimisation, the check that the two place forms are called
-# alike (calls.mjs), and when the run started. Then the bench's own output,
+# commit and whether what the bench builds from had changes or new files
+# the commit does not hold, the toolchain, link-time optimisation, the
+# check that the two place forms are called alike (calls.mjs), and when
+# the run started. Then the bench's own output,
 # which gives the box's load. If the forms are not called alike, PK8 would
 # not compare like for like, so the run stops there, before the bench
 # starts, and exits 1. From anywhere:
@@ -15,7 +16,12 @@ set -e
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here"
 if commit=$(git rev-parse --short HEAD 2>/dev/null); then
-  if git diff --quiet HEAD -- . ../../crates ../../probes/p4-perf/best 2>/dev/null; then
+  # Anything the bench builds from, changed or new since the commit: this
+  # folder but its results, the crates, best, the root manifest (the kernel
+  # takes its edition and lints from it) and the toolchain file.
+  if dirty=$(git status --porcelain --untracked-files=all -- . ':(exclude)results' \
+    ../../crates ../../probes/p4-perf/best ../../Cargo.toml ../../rust-toolchain.toml) &&
+    [ -z "$dirty" ]; then
     echo "commit $commit"
   else
     echo "commit $commit, with changes not committed"
