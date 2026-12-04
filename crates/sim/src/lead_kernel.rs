@@ -16,15 +16,18 @@
 //! rule a plant turns off (plants come at step B9).
 //!
 //! What is built: the door, at step B1 of the kernel's build (DESIGN 6),
-//! the apply from the log's bytes, at step B4, and the judge, at step B5.
-//! The apply reads and checks each entry's bytes itself, the batch's
-//! checksum among them (`batch-checksum.1`), so the adapter checks none.
-//! The judge writes its records into the group's open batch, and an answer
-//! that rests on them waits in the group: until step B6 seals and commits
-//! batches, [`KernelPath::open`] and [`KernelPath::waiting`] show both to a
-//! test. Every other input's function is not built yet, so a run stops at
-//! the first such input it reaches, with a panic that names the input and
-//! the step that builds it. The adapter accepts
+//! the apply from the log's bytes, at step B4, the judge, at step B5, and
+//! at step B6 the seal, the batch's place in the log, the commit, the
+//! apply from the judge's tail rows and a gain with nothing to fold. The
+//! apply from bytes reads and checks each entry's bytes itself, the
+//! batch's checksum among them (`batch-checksum.1`), so the adapter checks
+//! none. The seal leaves the sealed batch in the effects, and the adapter
+//! takes it out by swap, leaving a buffer of the same room for the next
+//! seal (DESIGN 2.4). [`KernelPath::open`] and [`KernelPath::waiting`] show
+//! a test the open batch and the answers waiting. Every other input's
+//! function is not built yet, so a run stops at the first such input it
+//! reaches, with a panic that names the input and the step that builds it.
+//! The adapter accepts
 //! only `kag-c0`, the option stage B builds, with or without calls, since a
 //! copy is made with no configuration: a call, a plant and the hand-in's
 //! bytes are each a named panic until their step, so stage B's runs are
@@ -103,8 +106,8 @@ impl KernelPath {
 
 impl KernelPath {
     /// The judge's open batch: its records as SHAPES 5.2 writes them, one
-    /// after another, and how many there are. Step B6's seal hands them on
-    /// as a batch; until then a test reads them here.
+    /// after another, and how many there are, before the seal hands them
+    /// on as a batch.
     #[must_use]
     pub fn open(&self) -> (Vec<u8>, u32) {
         self.arm();
@@ -227,8 +230,18 @@ impl Path for KernelPath {
 
     fn batch(&mut self, clock: u64) -> Option<Vec<u8>> {
         self.arm();
+        // The seal swaps the sealed batch into the effects and opens the
+        // next with the buffer it found there (DESIGN 2.4).
         self.step(Input::Seal { clock });
-        (!self.fx.batch.is_empty()).then(|| core::mem::take(&mut self.fx.batch))
+        if self.fx.batch.is_empty() {
+            return None;
+        }
+        // The world's log keeps the entry, as Raft does, so the buffer the
+        // next seal takes is a new one, with the room this batch needed:
+        // one heap call a batch (2.4).
+        let mut sealed = Vec::with_capacity(self.fx.batch.capacity());
+        core::mem::swap(&mut sealed, &mut self.fx.batch);
+        Some(sealed)
     }
 
     fn appended(&mut self, index: u64, term: u64) {
@@ -942,5 +955,27 @@ mod tests {
         let msg = stop.expect_err("the fold of a gain is not built");
         let msg = msg.downcast_ref::<String>().expect("a panic's text");
         assert_eq!(msg, "kernel: Input::Gained is not built yet; step B7 builds it (DESIGN 6)");
+    }
+
+    #[test]
+    fn a_sealed_batch_leaves_by_swap_and_the_next_seal_finds_room() {
+        // DESIGN 2.4: the caller takes the batch out by swap and leaves a
+        // buffer with room in its place, which the next seal opens the
+        // batch after with.
+        let mut p = KernelPath::new_copy(0, 1, BUILT);
+        p.gained(1, &[]);
+        let mut out = Vec::new();
+        let mut ask = guarded(Guard::None);
+        for (n, clock) in [(1u64, 7u64), (2, 8)] {
+            (ask.number, ask.before) = (n, n - 1);
+            p.judge(&ask, &mut out);
+            let sealed = p.batch(clock).expect("a batch");
+            let read = wire::batch::read(&sealed, &mut Keys::new()).expect("the sealed batch reads strictly");
+            assert_eq!((read.head().term, read.head().base, read.head().time, read.count()), (1, n, clock, 1));
+            assert!(p.fx.batch.is_empty(), "the batch left the effects");
+            assert!(p.fx.batch.capacity() >= sealed.len(), "the buffer left for the next seal has the room");
+            assert_eq!(p.open(), (Vec::new(), 0), "the open batch is empty");
+            p.appended(n, 1);
+        }
     }
 }
