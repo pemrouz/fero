@@ -71,6 +71,13 @@
 //! change read strictly, which they walk in place: an apply needs no copy
 //! of a change's path, so it makes no heap call for one.
 //!
+//! **A leaf written in place.** [`leaf_span`] makes `set_at`'s checks in
+//! its order, then says where the old leaf's bytes sit in the row, but
+//! only where every step walks into an object that holds the field: only
+//! there is `set_at`'s row the old one with the leaf replaced. A server
+//! writes a new leaf of the same length over those bytes, with no copy
+//! (the kernel's design, 2.3); every other write runs `set_at`.
+//!
 //! **What is not copied.** Below a number or a text, the names their own
 //! prototypes add (`toFixed`, `charAt`, ...) read a function in `data` 5
 //! and undefined here, so a write of undefined to one is [`Edit::Same`]
@@ -380,6 +387,78 @@ pub fn set_at<'s>(row: &[u8], path: impl FieldPath<'s>, new: &[u8], out: &mut Ve
         out.truncate(mark);
     }
     done.map(|()| Edit::Changed)
+}
+
+/// Where a field write's old leaf sits in the row, as [`leaf_span`] finds
+/// it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use]
+pub enum Span {
+    /// The write leaves the leaf as it was: [`set_at`] gives
+    /// [`Edit::Same`].
+    Same,
+    /// Every step walks into an object that holds the field, and the old
+    /// leaf is the `len` bytes at `start` in the row. [`set_at`] gives
+    /// [`Edit::Changed`], and its row is the old one with those bytes
+    /// replaced by the new value's. So a new value of `len` bytes can be
+    /// written over them in place.
+    Leaf {
+        /// Where the old leaf's bytes start in the row.
+        start: u64,
+        /// How many bytes the old leaf takes.
+        len: u64,
+    },
+    /// A step walks into something that is not an object, or into an
+    /// object that lacks the field. Only [`set_at`] says what such a write
+    /// gives: through an array, for one, it makes a clean `{}`.
+    Copy,
+}
+
+/// Where the leaf that a write of `new` at `path` would replace sits in
+/// `row`, after [`set_at`]'s own checks, made in its order. A server's
+/// fold uses it to write a same-length leaf in place (the kernel's design,
+/// 2.3). It finds the span only where every step walks into an object that
+/// holds the field: only there is `set_at`'s row the old one with the leaf
+/// replaced.
+///
+/// `row` and `new` are each one value read strictly already.
+///
+/// # Errors
+/// What [`set_at`] gives before it writes: as [`depth`] for `new`;
+/// [`Refused::Inherited`] for a path that [`names_inherited`]; and
+/// [`Refused::TooDeep`] when every step walks into an object, the leaf is
+/// not `new` and the new row would nest past 60. Where a step walks into
+/// anything else the answer is [`Span::Copy`], and `set_at` gives what it
+/// gives.
+pub fn leaf_span<'s>(row: &[u8], path: impl FieldPath<'s>, new: &[u8]) -> Result<Span, Refused> {
+    let deep = depth(new)?;
+    if names_inherited(path) {
+        return Err(Refused::Inherited);
+    }
+    let steps = path.step_count();
+    let (mut cur, mut start, mut path) = (row, 0u64, path);
+    while let Some((step, rest)) = path.split_step() {
+        path = rest;
+        if cur.first() != Some(&OBJECT) {
+            return Ok(Span::Copy);
+        }
+        let mut buf = [0; ix(DIGITS)];
+        let Ok(Spot { hit: Some(hit), .. }) = locate(cur, step.name(&mut buf)) else {
+            return Ok(Span::Copy);
+        };
+        // `locate` read the object to its end, so the field's value sits
+        // just before the fields after it.
+        start += len64(cur) - len64(hit.after) - len64(hit.value);
+        cur = hit.value;
+    }
+    if Leaf::Value(cur).is(new) {
+        return Ok(Span::Same);
+    }
+    let steps = u32::try_from(steps).map_err(|_| Refused::TooDeep)?;
+    if steps.saturating_add(deep) > DEPTH_MAX {
+        return Err(Refused::TooDeep);
+    }
+    Ok(Span::Leaf { start, len: len64(cur) })
 }
 
 /// Appends `cur`, or nothing when `cur` is `None`, with `new` at `path`:

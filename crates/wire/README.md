@@ -21,7 +21,7 @@ The forms come in slice 1a, a few at a time, in the order of the kernel's
 | `src/version.rs` | 3.1, 3.2 | a version: as a position (two varints) and as a number below 2^63; the epoch and sequence split as one constant, `SEQ_BITS` (question 7, the owner's) |
 | `src/slot.rs` | 2 | a partition's slot: FNV-1a 64 over its payload, masked |
 | `src/value.rs` | 1, 4 | a value: tags 1 to 5 and 7 to 10, written, read strictly (one legal form: an int within `i32`, no key twice, at most 60 deep; past 16 keys, an object's keys are sorted in the caller's room, `Keys`), stepped over, walked one level at a time, compared deeply, and searched for a tag at any depth (`find_tag`, for the judge's refusal of tags 9 and 10 until B11); the float (tag 6) is refused by name until step B11 |
-| `src/edit.rs` | 4 | `set_at` and `remove_at`: a field set or removed inside a value's bytes, each giving `Changed` or `Same`, by `data` 5's laws (NOTES 50) and its three edges (the kernel's design, 3.6); a step that names what a value inherits is refused; a path is a slice of steps or a change's `Steps`, walked in place (`FieldPath`) |
+| `src/edit.rs` | 4 | `set_at` and `remove_at`: a field set or removed inside a value's bytes, each giving `Changed` or `Same`, by `data` 5's laws (NOTES 50) and its three edges (the kernel's design, 3.6); a step that names what a value inherits is refused; a path is a slice of steps or a change's `Steps`, walked in place (`FieldPath`); `leaf_span`, where a field write's old leaf sits, for a write in place (2.3) |
 | `src/change.rs` | 5.1 | a change: its key as two lists of steps (each step a tag, 1 text or 2 number, then its payload), `at`, the value; a number step at or past 2^53 refused by name (`StepTooBig`), and a row key with no step (`EmptyKey`); the key's slot |
 | `src/record.rs` | 5.2 | a record: written straight into a batch's buffer, its length worked out first, and read strictly in place; a change, an outcome (a key, then 1 a refusal and its code, 2 a remove of nothing, 3 a call taken) or a bare mark; the mark fields read but never written (stage M); kinds 5 and 6 stepped over, and kinds 3, 4 and 7 and change type 3 refused as things a reader must understand (11.11); the bytes after the known fields kept as the record's tail |
 | `src/batch.rs` | 1, 5.3 | a batch: `begin` reserves the 51-byte head, records go in place, `seal` fills the length and the count and adds one CRC over the rest; the read takes one Raft entry's bytes and checks, in order, the length, the CRC, the head, then each record strictly; once read, its records are walked by their structure, never strictly again, and `open` takes bytes read before, with the mark the read gave (`Checked`), checking only the length and the head and that the bytes carry the mark's length and checksum |
@@ -132,6 +132,16 @@ over; some 7,000 seeded writes of the same length, from 200,000 draws,
 check it. Through an array it is not, since
 `set_at` makes a clean `{}` there, and a leaf of the same length can
 still nest past 60, which `set_at` refuses.
+
+`edit::leaf_span` is what the fold calls for it (since the kernel's step
+B4). It makes `set_at`'s own checks in its order (a new value that does
+not parse, an inherited name, a leaf that is the new value already, a
+write that would nest past 60), then gives the start and length of the
+old leaf's bytes, but only where every step walks into an object that
+holds the field. Anywhere else it gives `Span::Copy`, and only `set_at`
+says what the write gives. 100,000 seeded draws check each answer against
+`set_at`'s: a refusal is the same refusal, `Same` is `Same`, and a span is
+where `set_at` puts the new leaf, at the same length or not.
 
 An edit takes its path as a slice of steps, or as the `Steps` of a change
 read strictly (`edit::FieldPath`). It walks a change's path where it sits
