@@ -396,14 +396,15 @@ fn merge(w: u64, from: u32, bytes: &[u8]) -> u64 {
     u64::from_le_bytes(b)
 }
 
-/// Appends `len` bytes of `words`, from byte `at`, to `out`.
+/// Appends `len` bytes of `words`, from byte `at`, to `out`. The words that
+/// hold them are copied to a buffer on the stack, and the bytes appended
+/// from it in one copy, not one a word: every read of a row inline pays
+/// this. `words` are a place's 11 words of bytes, so the buffer holds 88.
 fn get(words: &[u64], at: u32, len: u32, out: &mut Vec<u8>) {
     let end = at + len;
-    let mut i = at;
-    while i < end {
-        let k = i / 8;
-        let to = (end - k * 8).min(8);
-        out.extend_from_slice(&words[ix(k)].to_le_bytes()[ix(i % 8)..ix(to)]);
-        i = k * 8 + to;
+    let mut b = [0; 88];
+    for k in at / 8..end.div_ceil(8) {
+        b[ix(8 * k)..ix(8 * k + 8)].copy_from_slice(&words[ix(k)].to_le_bytes());
     }
+    out.extend_from_slice(&b[ix(at)..ix(end)]);
 }
