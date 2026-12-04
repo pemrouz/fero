@@ -19,7 +19,8 @@
 //!   place, and a field write judged before the key's first whole set
 //!   applied finds that place; on seeded steps, a leader's apply from its
 //!   tail rows and a follower's from the same entries' bytes give the same
-//!   rows, tables and notices;
+//!   rows, tables and notices, the tables as sets, since each copy lists a
+//!   stream where it first found it;
 //! - with the `tally` feature, CP4: the leader's apply of its own entry
 //!   hashes no key and reads no record; and CP9: in steady state a record
 //!   touches six tables and a batch two more, and writes outside the batch
@@ -255,10 +256,20 @@ fn rows(g: &Group, c: &Chunks) -> Vec<(Vec<u8>, u64, Vec<u8>)> {
     out
 }
 
-/// The applied tables.
-fn table(g: &Group) -> Vec<TableItem> {
+/// The applied tables, in the order the group gives them.
+fn table_as_given(g: &Group) -> Vec<TableItem> {
     let mut out = Vec::new();
     g.table(&mut |t| out.push(t));
+    out
+}
+
+/// The applied tables as a set: sorted, since each stream comes in the
+/// order its copy first found it, at the judge on a leader and at the
+/// apply on a follower. Each item names its slot and stream, so sorting
+/// loses nothing else.
+fn table(g: &Group) -> Vec<TableItem> {
+    let mut out = table_as_given(g);
+    out.sort_unstable();
     out
 }
 
@@ -561,6 +572,34 @@ fn the_apply_from_tail_rows_moves_a_key_out_of_the_overlay() {
         assert_eq!(got.len(), 1);
         assert_eq!((got[0].1, &got[0].2), (3, &want), "one batch: {one_batch}");
     }
+}
+
+/// A stream takes its place in a copy's stream table when that copy first
+/// finds it: a leader at the judge, which finds the stream of every ask,
+/// one refused with no record too, and a follower at the apply, at the
+/// stream's first record. So a leader and a follower can list the same
+/// streams in other orders, and their tables are compared as sets.
+#[test]
+fn a_leader_and_a_follower_can_list_the_same_streams_in_other_orders() {
+    let mut lead = T::new(&OPTS, 1);
+    // Stream 2's first send is refused with no record, then stream 3
+    // writes, then stream 2.
+    lead.judge(&[set("x", &[], Value::Int(1), 1).stream(2).before(0).guard(9)]);
+    lead.judge(&[set("y", &[], Value::Int(2), 1).stream(3).before(0)]);
+    lead.judge(&[set("x", &[], Value::Int(3), 2).stream(2).before(0)]);
+    let data = lead.seal(1);
+    lead.append(1, data.clone());
+    lead.commit(1);
+    assert_eq!(lead.apply(1), 2);
+    let (mut follow, mut fc, mut ffx) = (group(&OPTS), Chunks::new(), Effects::new());
+    follow.step(&mut fc, Input::Apply(Entry { index: 1, term: 1, data: &data }), &mut ffx);
+    let marks = |t: &[TableItem]| -> Vec<u64> {
+        t.iter().filter_map(|i| if let TableItem::Mark { stream, .. } = i { Some(*stream) } else { None }).collect()
+    };
+    assert_eq!(marks(&table_as_given(&lead.g)), [2, 3], "the leader found stream 2 first, at the judge");
+    assert_eq!(marks(&table_as_given(&follow)), [3, 2], "the follower found stream 3 first, at the apply");
+    assert_eq!(table(&lead.g), table(&follow), "as sets, the same tables");
+    assert_eq!(rows(&lead.g, &lead.c), rows(&follow, &fc));
 }
 
 /// A small seeded source of numbers: a linear congruential step, so a

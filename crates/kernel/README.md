@@ -292,7 +292,8 @@ answer's batch, the overlay's move with a field write judged before it,
 and the apply from tail rows against the apply from bytes on seeded
 batches: the same rows, tables and notices, the tables as sets, since a
 stream's place in the table is when that copy first made it, at the judge
-on a leader and at the apply on a follower. With the `tally` feature it
+on a leader and at the apply on a follower; a test of two streams shows
+the two orders differ. With the `tally` feature it
 counts CP4, across each apply the leader makes from its tail rows, by the
 counters inside the key index's hash and the apply's one read of a batch;
 CP3 there, no find of a key or a stream across the leader's commit and
