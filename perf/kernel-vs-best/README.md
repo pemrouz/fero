@@ -121,6 +121,32 @@ These replace the readings step B3 first recorded, whose files git's history kee
 
 They read inside the eight runs' spread but for PK1's 1.327 and PK8's 19.1 and 19.8 ns, which read a little under it, so the change moved no reading past this box's noise. The pages' ranges stay the eight runs'; the eleven kept runs together read PK1 1.327 to 1.429 and PK8 19.1 to 25.8 ns. Until step B6 a review reads PK1's part frame against the eleven: the middle of three new kept runs above 1.429 is a rise to look into, not a failed pin (DESIGN 5.6).
 
+## Readings at step B4 (provisional, V5-41)
+
+Step B4 built the fold and the apply from bytes, which this frame does not reach (above), so the frame is as step B3 left it. No file the timed rounds run changed: `place.rs`, `chunks.rs`, `index.rs` and `big.rs` are as at `9cf3378`, and `calls.mjs` counts the same 7 calls. Three runs on 2026-12-04 from 08:17 to 08:19 UTC at commit `be1889d`, the step's last before them. The box's load was 1.1 to 1.5 at their starts, the tail of the step's long simulator runs, which had just ended; step B3's runs started under 1.
+
+| Run | words | bytes | best | cold | PK1 (bar 1.8) | PK8 (bar 48 ns) | cold over words |
+|---|---|---|---|---|---|---|---|
+| [12](results/run-12.txt) | 138.4 | 116.1 | 102.0 | 304.3 | 1.356 | 24.4 ns | 2.079 |
+| [13](results/run-13.txt) | 172.7 | 140.7 | 108.8 | 345.6 | 1.396 | 28.0 ns | 2.112 |
+| [14](results/run-14.txt) | 146.2 | 116.7 | 104.2 | 307.2 | 1.396 | 30.8 ns | 2.143 |
+
+- **No rise in PK1's part frame**: the middle of the three reads 1.396, under 1.429, the highest of the eleven runs kept at step B3 (DESIGN 5.6).
+- **PK8 holds**, at 24.4 to 30.8 ns under its bar of 48, but two runs read above the eleven runs' 19.1 to 25.8 ns, and `cold` over `words` reads 2.08 to 2.14, above 1.75 to 2.04. Run 13 is slower in every form.
+- A fourth run at the same commit, made just after, with the load at 0.5, read PK1 1.443 and PK8 34.4 ns ([15](results/run-15.txt): `words` 163.5, `bytes` 112.0, `best` 104.8, `cold` 328.4, `cold` over `words` 2.030). The reading above takes the first three, as DESIGN 5.6 says; the fourth is kept and given since it was made.
+- To tell the code from the box, the two commits then ran in turn, from copies of the tree: `9cf3378`, step B3's last kept runs, then `be1889d`, three times each. There they read alike: PK1 1.357 to 1.383 at step B3 and 1.360 to 1.397 at step B4, PK8 22.4 to 25.9 ns and 20.9 to 25.4 ns ([`in-turn-*.txt`](results)). PK1 read a little higher at step B4 in each of the three pairs, by 0.003 to 0.024, inside both spreads, and step B4 always ran second; a gap that small this box cannot tell from noise. So the higher readings above read as the box's, not step B4's code's *(measured, provisional: six runs, three of each, in turn)*.
+
+| In turn | words | bytes | best | cold | PK1 | PK8 | cold over words |
+|---|---|---|---|---|---|---|---|
+| `9cf3378`, 1 | 146.3 | 119.5 | 105.2 | 293.1 | 1.365 | 25.9 ns | 2.003 |
+| `be1889d`, 1 | 139.2 | 113.0 | 99.9 | 271.2 | 1.389 | 22.5 ns | 1.980 |
+| `9cf3378`, 2 | 147.9 | 118.5 | 103.8 | 298.9 | 1.383 | 23.8 ns | 1.981 |
+| `be1889d`, 2 | 138.1 | 114.7 | 101.8 | 305.8 | 1.397 | 25.4 ns | 2.111 |
+| `9cf3378`, 3 | 135.8 | 113.7 | 99.6 | 259.0 | 1.357 | 22.4 ns | 1.927 |
+| `be1889d`, 3 | 135.5 | 115.7 | 101.5 | 289.4 | 1.360 | 20.9 ns | 2.039 |
+
+The pages' ranges stay the eight runs' of step B3. The fifteen runs kept on this frame at a commit, runs 1 to 15, read PK1 1.327 to 1.443; the four at step B4's commit read 1.356 to 1.443. Step B5 grows the frame (the judge, with its warming), so it starts its own kept runs (DESIGN 5.6).
+
 ## `equals` on wide rows
 
 `wire::value::equals` on an object of `n` keys against the same keys in reverse order, timed against the strict read of the reversed one, with a warm room for its keys. Many calls are timed in each block, the two in turn, 15 rounds; the reading is the median of the rounds' ratios.
@@ -189,6 +215,7 @@ Every try's PK1 falls inside the eight runs' spread as built (1.351 to 1.429) bu
 - `calls.mjs`: the check that the two place forms are called alike in their timed rounds.
 - `plants.mjs`: the mistakes `calls.mjs`, `run.sh` and the bench's check must catch, each planted in a copy of the bench; run it after a change to `calls.mjs`, to `run.sh`, to the bench's forms or either place form, or to the toolchain.
 - `run.sh`: one run, stamped with its commit, toolchain, the call check and start, for `results/`; it stops before the bench if `calls.mjs` fails.
-- `results/run-1.txt` to `run-8.txt`: the eight recorded runs at `3cd718c`, whole; `run-9.txt` to `run-11.txt`: the three at `9cf3378`, after each form's round became a function of its own.
+- `results/run-1.txt` to `run-8.txt`: the eight recorded runs at `3cd718c`, whole; `run-9.txt` to `run-11.txt`: the three at `9cf3378`, after each form's round became a function of its own; `run-12.txt` to `run-15.txt`: the four at `be1889d`, step B4's.
+- `results/in-turn-*.txt`: step B3's commit `9cf3378` and step B4's `be1889d`, three runs of each in turn, from copies of the tree, so `run.sh` stamped `commit none`; each file's first line names the commit copied and its place in the turn.
 - `results/lto-look.txt`: one run built with link-time optimisation, not a pin.
 - `results/dial-*.txt`: the dial tries, each against a copy of the kernel with one constant changed. The copy was not a git checkout, so `run.sh` stamped `commit none`; each file's first line names the commit copied and the constant changed.
