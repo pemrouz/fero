@@ -251,6 +251,43 @@ Its parts, the middle of the three runs for each, ns a record:
 
 The twenty-seven runs kept on this frame at a commit, runs 1 to 27, read PK1 1.327 to 1.446.
 
+## Readings after the check of step B6's review fixes (provisional, V5-41)
+
+Three runs on 2026-12-04 from 23:06 to 23:08 UTC at commit `d01fce1`, the last fix after that check, with no other build running. The box's load was 1.05 to 1.26 at their starts; the first started just after a test build ended. `calls.mjs` counts the same 7 calls.
+
+The part frame, PK1's and PK8's:
+
+| Run | words | bytes | best | cold | PK1 (bar 1.8) | PK8 (bar 48 ns) | cold over words |
+|---|---|---|---|---|---|---|---|
+| [28](results/run-28.txt) | 141.3 | 114.7 | 101.2 | 308.4 | 1.378 | 25.1 ns | 1.993 |
+| [29](results/run-29.txt) | 135.5 | 111.0 | 96.6 | 264.8 | 1.412 | 24.5 ns | 1.963 |
+| [30](results/run-30.txt) | 137.5 | 113.7 | 101.0 | 276.8 | 1.382 | 24.5 ns | 1.949 |
+
+The whole step, ns a record, and its ratio to best's whole step:
+
+| Run | best | 1 writer | 8 writers | 64 writers |
+|---|---|---|---|---|
+| [28](results/run-28.txt) | 260.3 | 594.1, 2.329 | 1,021.1, 4.030 | 1,168.3, 4.590 |
+| [29](results/run-29.txt) | 259.9 | 603.6, 2.358 | 984.5, 3.847 | 1,269.5, 4.528 |
+| [30](results/run-30.txt) | 277.9 | 602.6, 2.168 | 1,080.0, 3.833 | 1,465.8, 4.394 |
+
+Its parts, the middle of the three runs for each, ns a record:
+
+| Part | 1 writer | 8 writers | 64 writers | best's part |
+|---|---|---|---|---|
+| ask read | 142.1 | 142.6 | 152.0 | inside its judge |
+| judge | 274.3 | 471.0 | 610.3 | judge 186.5, its parse inside |
+| seal | 41.1 | 39.4 | 40.3 | close 0.6, its CRC off |
+| appended | 0.2 | 0.2 | 0.2 | |
+| committed | 15.4 | 15.9 | 20.0 | answer 3.3 |
+| apply | 130.9 | 350.5 | 431.2 | apply 67.1 |
+
+- **No rise in PK1's part frame**: the middle of the three reads 1.382, under 1.446, the highest of the twenty-seven runs kept on this frame before them. PK8 reads 24.5 to 25.1 ns, and `cold` over `words` 1.95 to 1.99, both inside the twenty-seven runs' spread (19.1 to 34.4 ns, 1.75 to 2.14).
+- **The whole step over six kept runs**, runs 25 to 30: 2.17 to 2.44 times best's at one writer, 3.83 to 4.25 at 8 and 4.39 to 4.84 at 64. The check of step B6's review fixes made three more runs from a copy of the tree, not kept here (`run.sh` stamped them `commit none`), which read 2.15 to 2.20, 3.32 to 3.60 and 4.30 to 4.48 *(measured outside the repo, provisional)*.
+- **The 8-writer reading is soft.** Over those nine runs it moves by about a quarter, from 3.32 to 4.25, where the other two move by about an eighth. At 8 writers the judge and the apply are what move, from 388 to 512 ns and from 265 to 369 ns a record: the two parts that more writers cost (the readings after step B6's review). Why 8 writers move more than 64 is not found. So the forecast to the owner gives each count's spread over the kept runs, not the middle of three (DESIGN 7.3 item 8).
+
+The thirty runs kept on this frame at a commit, runs 1 to 30, read PK1 1.327 to 1.446.
+
 ## `equals` on wide rows
 
 `wire::value::equals` on an object of `n` keys against the same keys in reverse order, timed against the strict read of the reversed one, with a warm room for its keys. Many calls are timed in each block, the two in turn, 15 rounds; the reading is the median of the rounds' ratios.
@@ -320,7 +357,7 @@ Every try's PK1 falls inside the eight runs' spread as built (1.351 to 1.429) bu
 - `calls.mjs`: the check that the two place forms are called alike in their timed rounds.
 - `plants.mjs`: the mistakes `calls.mjs`, `run.sh` and the bench's check must catch, each planted in a copy of the bench; run it after a change to `calls.mjs`, to `run.sh`, to the bench's forms or either place form, or to the toolchain.
 - `run.sh`: one run, stamped with its commit, toolchain, the call check and start, for `results/`; it stops before the bench if `calls.mjs` fails.
-- `results/run-1.txt` to `run-8.txt`: the eight recorded runs at `3cd718c`, whole; `run-9.txt` to `run-11.txt`: the three at `9cf3378`, after each form's round became a function of its own; `run-12.txt` to `run-15.txt`: the four at `be1889d`, step B4's; `run-16.txt` to `run-18.txt`: the three at `00988e5`, step B5's; `run-19.txt` to `run-21.txt`: the three at `52b8b3e`, after the check of step B5's review fixes; `run-22.txt` to `run-24.txt`: the three at `c0fc179`, step B6's; `run-25.txt` to `run-27.txt`: the three at `5c075b9`, with the first reading of the whole step.
+- `results/run-1.txt` to `run-8.txt`: the eight recorded runs at `3cd718c`, whole; `run-9.txt` to `run-11.txt`: the three at `9cf3378`, after each form's round became a function of its own; `run-12.txt` to `run-15.txt`: the four at `be1889d`, step B4's; `run-16.txt` to `run-18.txt`: the three at `00988e5`, step B5's; `run-19.txt` to `run-21.txt`: the three at `52b8b3e`, after the check of step B5's review fixes; `run-22.txt` to `run-24.txt`: the three at `c0fc179`, step B6's; `run-25.txt` to `run-27.txt`: the three at `5c075b9`, with the first reading of the whole step; `run-28.txt` to `run-30.txt`: the three at `d01fce1`, after the check of step B6's review fixes.
 - `results/in-turn-*.txt`: step B3's commit `9cf3378` and step B4's `be1889d`, three runs of each in turn, from copies of the tree, so `run.sh` stamped `commit none`; each file's first line names the commit copied and its place in the turn.
 - `results/lto-look.txt`: one run built with link-time optimisation, not a pin.
 - `results/dial-*.txt`: the dial tries, each against a copy of the kernel with one constant changed. The copy was not a git checkout, so `run.sh` stamped `commit none`; each file's first line names the commit copied and the constant changed.
