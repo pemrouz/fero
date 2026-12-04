@@ -320,7 +320,7 @@ pub struct KernelPath { chunks: kernel::Chunks, g: kernel::Group, fx: kernel::Ef
                         scratch: Vec<u8>, calls: BTreeMap<u64, Ask>, off: Option<&'static str> }
 ```
 
-At the start of every `Path` call it arms the switch: `rule::switch_off(id)` if this copy is planted, else `rule::switch_all_on()`. The plant runner runs a planted world and a clean world one after the other on one thread *(checked: sim-run main.rs; no thread is spawned)*, so arming per call keeps both right *(reasoned)*. Under `ka-c0` it arms `stream-numbers.16` off for the whole run. Plain answers are rebuilt from `Reply`; only calls need the map.
+At the start of every `Path` call it arms the switch: `rule::switch_off(id)` if this copy is planted, else `rule::switch_all_on()`. The plant runner runs a planted world and a clean world one after the other on one thread *(checked: sim-run main.rs; no thread is spawned)*, so arming per call keeps both right *(reasoned)*. Under `ka-c0` it arms `stream-numbers.16` off for the whole run. Plain answers are rebuilt from `Reply`; only calls need the map. After each step it checks that the kernel filled only the parts of `Effects` that `Path` call hands on (answers where the call has an `out`, judgements at an ask or a hand-in, the batch at a seal, notices, their bytes, calls and the listener's flag at a take, `made` at an apply), and stops the run by name otherwise, so an effect put out at the wrong input is never dropped unseen *(built: B1's review)*.
 
 ---
 

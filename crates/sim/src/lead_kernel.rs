@@ -79,9 +79,12 @@ impl KernelPath {
         }
     }
 
-    /// One step through the door.
-    fn step(&mut self, i: Input<'_>) {
+    /// One step through the door, then the check that it filled only the
+    /// parts of the effects this call hands on (`reads`).
+    fn step(&mut self, i: Input<'_>, reads: u8) {
+        let name = input_name(&i);
         self.g.step(&mut self.chunks, i, &mut self.fx);
+        unread(&self.fx, name, reads);
     }
 
     /// The step's answers, each as the world sends it.
@@ -155,6 +158,7 @@ impl Path for KernelPath {
         };
         let asks = [kernel::Ask { reply: reply_of(ask), parts }];
         self.g.step(&mut self.chunks, Input::Asks(&asks), &mut self.fx);
+        unread(&self.fx, "Asks", ANSWERS | JUDGED);
         self.answers(out);
         let mut j = self.judged();
         assert_eq!(j.len(), 1, "the kernel's path: one ask gives one judgement");
@@ -163,31 +167,32 @@ impl Path for KernelPath {
 
     fn batch(&mut self, clock: u64) -> Option<Vec<u8>> {
         self.arm();
-        self.step(Input::Seal { clock });
+        self.step(Input::Seal { clock }, BATCH);
         (!self.fx.batch.is_empty()).then(|| core::mem::take(&mut self.fx.batch))
     }
 
     fn appended(&mut self, index: u64, term: u64) {
         self.arm();
-        self.step(Input::Appended { index, term });
+        self.step(Input::Appended { index, term }, 0);
     }
 
     fn dropped(&mut self, target: Option<u32>, tail: &[LogEntry], out: &mut Vec<AnswerOut>) {
         self.arm();
         let tail = entries(tail);
         self.g.step(&mut self.chunks, Input::Dropped { target, tail: &tail }, &mut self.fx);
+        unread(&self.fx, "Dropped", ANSWERS);
         self.answers(out);
     }
 
     fn committed(&mut self, c: u64, out: &mut Vec<AnswerOut>) {
         self.arm();
-        self.step(Input::Committed { index: c });
+        self.step(Input::Committed { index: c }, ANSWERS);
         self.answers(out);
     }
 
     fn apply(&mut self, e: &LogEntry) -> u32 {
         self.arm();
-        self.step(Input::Apply(entry(e)));
+        self.step(Input::Apply(entry(e)), MADE);
         self.fx.made
     }
 
@@ -195,17 +200,18 @@ impl Path for KernelPath {
         self.arm();
         let tail = entries(tail);
         self.g.step(&mut self.chunks, Input::Gained { term, tail: &tail }, &mut self.fx);
+        unread(&self.fx, "Gained", 0);
     }
 
     fn lost(&mut self, out: &mut Vec<AnswerOut>) {
         self.arm();
-        self.step(Input::Lost);
+        self.step(Input::Lost, ANSWERS);
         self.answers(out);
     }
 
     fn cut(&mut self, from: u64) {
         self.arm();
-        self.step(Input::Cut { from });
+        self.step(Input::Cut { from }, 0);
     }
 
     fn applied(&self) -> u64 {
@@ -238,14 +244,14 @@ impl Path for KernelPath {
         // The hand-in's bytes (SHAPES 10.2) come with `wire::hand` at step
         // D2, with the kernel's own hand-in: until then the door's panic
         // names that step.
-        self.step(Input::HandIn(&[]));
+        self.step(Input::HandIn(&[]), ANSWERS | JUDGED);
         self.answers(out);
         self.judged()
     }
 
     fn take(&mut self) -> Taken {
         self.arm();
-        self.step(Input::Take);
+        self.step(Input::Take, TAKE);
         if !self.fx.calls.is_empty() {
             not_built("a call handed up", "D1");
         }
@@ -277,7 +283,58 @@ impl Path for KernelPath {
 
     fn listen(&mut self, on: bool) {
         self.arm();
-        self.step(Input::Listen(on));
+        self.step(Input::Listen(on), 0);
+    }
+}
+
+/// The parts of a step's effects a `Path` call hands on to the world, as
+/// bits: its answers, its judgements, the sealed batch, what a take gives
+/// (notices, their bytes, calls handed up and whether something listened),
+/// and the count of notices an apply made.
+const ANSWERS: u8 = 1;
+const JUDGED: u8 = 1 << 1;
+const BATCH: u8 = 1 << 2;
+const TAKE: u8 = 1 << 3;
+const MADE: u8 = 1 << 4;
+
+/// An input's name, as the door's panics give it.
+fn input_name(i: &Input<'_>) -> &'static str {
+    match i {
+        Input::Asks(_) => "Asks",
+        Input::HandIn(_) => "HandIn",
+        Input::Seal { .. } => "Seal",
+        Input::Appended { .. } => "Appended",
+        Input::Dropped { .. } => "Dropped",
+        Input::Committed { .. } => "Committed",
+        Input::Apply(_) => "Apply",
+        Input::Gained { .. } => "Gained",
+        Input::Lost => "Lost",
+        Input::Cut { .. } => "Cut",
+        Input::Take => "Take",
+        Input::Listen(_) => "Listen",
+    }
+}
+
+/// Stops the run when the step for `input` filled a part of the effects
+/// that its `Path` call does not hand on (`reads`): the world has no way to
+/// get it, so it would be dropped unseen. An answer given at the wrong input
+/// could then hide behind a client's resend; this names it at once.
+fn unread(fx: &Effects, input: &str, reads: u8) {
+    let parts = [
+        (ANSWERS, "answers", !fx.answers.is_empty()),
+        (JUDGED, "judgements", !fx.judged.is_empty()),
+        (BATCH, "a batch", !fx.batch.is_empty()),
+        (TAKE, "notices", !fx.notices.is_empty()),
+        (TAKE, "notice bytes", !fx.arena.is_empty()),
+        (TAKE, "calls handed up", !fx.calls.is_empty()),
+        (TAKE, "a listener's flag", fx.listened),
+        (MADE, "a count of notices made", fx.made != 0),
+    ];
+    for (bit, what, filled) in parts {
+        assert!(
+            !filled || reads & bit != 0,
+            "the kernel's path: Input::{input} gave {what}, which the world never gets from it"
+        );
     }
 }
 
@@ -624,6 +681,69 @@ mod tests {
         let stop = std::panic::catch_unwind(|| guard_to(wide)).expect_err("no such epoch");
         let msg = stop.downcast_ref::<String>().expect("a panic's text");
         assert_eq!(msg, "the kernel's path: a guard's epoch 65536 is past SHAPES 3's split: EpochTooBig");
+    }
+
+    #[test]
+    fn a_step_that_fills_a_part_its_call_does_not_hand_on_stops_the_run() {
+        // Each part, filled, and the bit of the call that hands it on.
+        extern crate std;
+        let reply = Reply { link: 1, tag: 2, ask: 3, session: 4 };
+        let v = wire::Version::new(0, 1).expect("a version");
+        type Fill = fn(&mut Effects, Reply, wire::Version);
+        let parts: [(&str, u8, Fill); 8] = [
+            ("answers", ANSWERS, |fx, reply, _| {
+                let a = kernel::Answer {
+                    reply,
+                    copy: 0,
+                    code: 0,
+                    version: None,
+                    current: None,
+                    skipped: false,
+                    server: None,
+                };
+                fx.answers.push(a);
+            }),
+            ("judgements", JUDGED, |fx, _, _| {
+                fx.judged.push(kernel::Judged { verdict: kernel::Verdict::Gap, stamped: None, mark: 1 });
+            }),
+            ("a batch", BATCH, |fx, _, _| fx.batch.push(1)),
+            ("notices", TAKE, |fx, _, v| fx.notices.push(kernel::Notice { flags: 0, row: 0, version: v, bytes: None })),
+            ("notice bytes", TAKE, |fx, _, _| fx.arena.push(1)),
+            ("calls handed up", TAKE, |fx, reply, _| fx.calls.push(kernel::CallUp { reply, term: 1 })),
+            ("a listener's flag", TAKE, |fx, _, _| fx.listened = true),
+            ("a count of notices made", MADE, |fx, _, _| fx.made = 1),
+        ];
+        let all = ANSWERS | JUDGED | BATCH | TAKE | MADE;
+        for (what, bit, fill) in parts {
+            let mut fx = Effects::new();
+            fill(&mut fx, reply, v);
+            unread(&fx, "Lost", bit);
+            unread(&fx, "Lost", all);
+            let stop = std::panic::catch_unwind(|| unread(&fx, "Lost", all & !bit)).expect_err(what);
+            let msg = stop.downcast_ref::<String>().expect("a panic's text");
+            assert_eq!(
+                *msg,
+                std::format!("the kernel's path: Input::Lost gave {what}, which the world never gets from it")
+            );
+        }
+        unread(&Effects::new(), "Cut", 0);
+        let names = [
+            (Input::Asks(&[]), "Asks"),
+            (Input::HandIn(&[]), "HandIn"),
+            (Input::Seal { clock: 0 }, "Seal"),
+            (Input::Appended { index: 0, term: 0 }, "Appended"),
+            (Input::Dropped { target: None, tail: &[] }, "Dropped"),
+            (Input::Committed { index: 0 }, "Committed"),
+            (Input::Apply(kernel::Entry { index: 0, term: 0, data: &[] }), "Apply"),
+            (Input::Gained { term: 0, tail: &[] }, "Gained"),
+            (Input::Lost, "Lost"),
+            (Input::Cut { from: 0 }, "Cut"),
+            (Input::Take, "Take"),
+            (Input::Listen(true), "Listen"),
+        ];
+        for (i, name) in names {
+            assert_eq!(input_name(&i), name);
+        }
     }
 
     #[test]
