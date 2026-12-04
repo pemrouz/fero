@@ -41,6 +41,11 @@ pub struct Tally {
     /// the judge's warming one for each ask, and each find again; the
     /// apply one for each record with a row (CP3).
     pub index_finds: u64,
+    /// Slots of the key index those finds read, counted inside the walk:
+    /// a find's from the start, the warming's and each going on's. So a
+    /// probe walked again from its start shows here, where it would not in
+    /// the count of finds (CP3).
+    pub index_slots: u64,
     /// Finds of the stream table, counted inside the find: the judge one
     /// for each ask, the apply one for each record with a row (CP3).
     pub stream_finds: u64,

@@ -132,6 +132,10 @@ pub struct Index {
     /// find keeps taking the index unchanged.
     #[cfg(feature = "tally")]
     finds: core::cell::Cell<u64>,
+    /// How many slots the finds read, going on included, when the tally is
+    /// built (CP3).
+    #[cfg(feature = "tally")]
+    slots: core::cell::Cell<u64>,
 }
 
 impl Default for Index {
@@ -159,6 +163,8 @@ impl Index {
             len: 0,
             #[cfg(feature = "tally")]
             finds: core::cell::Cell::new(0),
+            #[cfg(feature = "tally")]
+            slots: core::cell::Cell::new(0),
         }
     }
 
@@ -168,6 +174,16 @@ impl Index {
     #[must_use]
     pub fn finds(&self) -> u64 {
         self.finds.get()
+    }
+
+    /// How many slots its finds read: a find's from the start, the first
+    /// find's and each going on's ([`Index::resume`]). One probe reads each
+    /// slot of its run once, but for the slot it goes on from, which it
+    /// reads again, since a put may have filled it (CP3).
+    #[cfg(feature = "tally")]
+    #[must_use]
+    pub fn slots_read(&self) -> u64 {
+        self.slots.get()
     }
 
     /// How many keys the index holds.
@@ -197,7 +213,7 @@ impl Index {
     pub fn find(&self, hash: u32, is: impl FnMut(Id) -> bool) -> Result<Id, Hole> {
         self.count();
         let table = &self.tables[ix(hash >> (32 - TABLE_BITS))];
-        walk(table, hash, hash & table.mask(), is).map(|(id, _)| id)
+        self.walk(table, hash, hash & table.mask(), is).map(|(id, _)| id)
     }
 
     /// The first entry of `hash`, whatever key it holds, with where a find
@@ -208,7 +224,7 @@ impl Index {
         self.count();
         let table = &self.tables[ix(hash >> (32 - TABLE_BITS))];
         let mask = table.mask();
-        walk(table, hash, hash & mask, |_| true)
+        self.walk(table, hash, hash & mask, |_| true)
             .map(|(id, slot)| (id, Hole { hash, slot: (slot + 1) & mask, stamp: table.stamp }))
     }
 
@@ -219,10 +235,11 @@ impl Index {
     /// walked to reach it are still full and hold no entry of the key.
     /// `None` when its table grew or had a remove since, which moves the
     /// entries a probe walks. It counts no find: it is the same probe,
-    /// gone on (CP3).
+    /// gone on from `at`'s slot, and the slots it reads count with the
+    /// find's (CP3).
     pub fn resume(&self, at: Hole, is: impl FnMut(Id) -> bool) -> Option<Result<Id, Hole>> {
         let table = &self.tables[ix(at.hash >> (32 - TABLE_BITS))];
-        (at.stamp == table.stamp).then(|| walk(table, at.hash, at.slot, is).map(|(id, _)| id))
+        (at.stamp == table.stamp).then(|| self.walk(table, at.hash, at.slot, is).map(|(id, _)| id))
     }
 
     /// Whether `hole` is still good: its slot is empty, and its table has
@@ -277,6 +294,29 @@ impl Index {
     fn count(&self) {
         #[cfg(feature = "tally")]
         self.finds.set(self.finds.get() + 1);
+    }
+
+    /// Walks `table` from `slot` for the entry of `hash` whose id `is` says
+    /// yes to: that id and its slot, or the hole that ends the walk. Counts
+    /// each slot read, when the tally is built.
+    fn walk(&self, table: &Table, hash: u32, mut slot: u32, mut is: impl FnMut(Id) -> bool) -> Result<(Id, u32), Hole> {
+        let mask = table.mask();
+        for _ in 0..=mask {
+            #[cfg(feature = "tally")]
+            self.slots.set(self.slots.get() + 1);
+            let e = table.slots[ix(slot)];
+            if e == 0 {
+                return Err(Hole { hash, slot, stamp: table.stamp });
+            }
+            if high(e) == hash {
+                let id = Id::of(low(e));
+                if is(id) {
+                    return Ok((id, slot));
+                }
+            }
+            slot = (slot + 1) & mask;
+        }
+        full()
     }
 
     /// Names `to` where the entry of `hash` named `from`, with no new hash:
@@ -337,26 +377,6 @@ impl Index {
         }
         full()
     }
-}
-
-/// Walks `table` from `slot` for the entry of `hash` whose id `is` says
-/// yes to: that id and its slot, or the hole that ends the walk.
-fn walk(table: &Table, hash: u32, mut slot: u32, mut is: impl FnMut(Id) -> bool) -> Result<(Id, u32), Hole> {
-    let mask = table.mask();
-    for _ in 0..=mask {
-        let e = table.slots[ix(slot)];
-        if e == 0 {
-            return Err(Hole { hash, slot, stamp: table.stamp });
-        }
-        if high(e) == hash {
-            let id = Id::of(low(e));
-            if is(id) {
-                return Ok((id, slot));
-            }
-        }
-        slot = (slot + 1) & mask;
-    }
-    full()
 }
 
 /// Doubles a table, putting each entry again from its start, and counts

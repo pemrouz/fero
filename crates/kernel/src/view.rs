@@ -205,6 +205,11 @@ impl Group {
     #[must_use]
     pub fn tally(&self) -> Tally {
         // The two tables count their own finds, where they are made.
-        Tally { index_finds: self.index.finds(), stream_finds: self.streams.finds, ..self.tally }
+        Tally {
+            index_finds: self.index.finds(),
+            index_slots: self.index.slots_read(),
+            stream_finds: self.streams.finds,
+            ..self.tally
+        }
     }
 }

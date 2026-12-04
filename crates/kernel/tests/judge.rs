@@ -720,7 +720,9 @@ mod counted {
     /// when it is judged, with no find from its start again: a new key
     /// judged again in the same step, two new keys in one table, a burst
     /// of new keys that would grow their tables, and two keys sharing one
-    /// 32-bit hash.
+    /// 32-bit hash. Going on reads on from where the warming stopped, so
+    /// the slots the finds read are counted too: a probe walked again from
+    /// its start makes no find more, but reads more slots.
     #[test]
     fn cp3_one_index_probe_and_one_stream_probe_an_ask() {
         let rows = ["arow", "brow", "crow", "drow", "erow"];
@@ -737,10 +739,15 @@ mod counted {
         j.judge(&asks[..10]);
         let t = j.g.tally();
         assert_eq!((t.index_finds, t.stream_finds), (10, 10));
-        // Keys the overlay holds.
+        // Each table is empty, so the warming reads one slot for each ask,
+        // the hole at its start, and each ask going on reads that slot
+        // again: empty for the first five, its own key's for the others.
+        assert_eq!(t.index_slots, 20);
+        // Keys the overlay holds: the first slot read holds the key.
         j.judge(&asks[10..]);
         let t = j.g.tally();
         assert_eq!((t.index_finds, t.stream_finds, t.records), (40, 40, 40));
+        assert_eq!(t.index_slots, 50);
         // Two new keys whose bytes differ only at the end share a table
         // (DESIGN 7.2's crowded tables).
         assert_eq!(table("ab"), table("bb"));
@@ -767,8 +774,13 @@ mod counted {
         assert_eq!(h, kernel::index::hash(&key("c48410")));
         let mut j = J::new();
         j.judge(&[set("c42932", &[], Value::Int(1), 1)]);
+        assert_eq!(j.g.tally().index_slots, 2, "the hole at the hash's start, read again going on");
         j.judge(&[set("c48410", &[], Value::Int(2), 2), set("c42932", &["a"], Value::Int(3), 3).guard(9)]);
         assert_eq!(j.g.tally().index_finds, 3);
+        // The step reads the first key's slot once for each ask; the new key
+        // goes on past it to the next slot, empty, and puts its key there.
+        // A walk from the hash's start would read the first key's slot again.
+        assert_eq!(j.g.tally().index_slots, 5, "no slot read twice but a hole");
         assert_eq!(j.waiting()[1], done(2, 0, 2), "the second key is new");
         assert_eq!(j.waiting()[2], (3, 0, CONFLICT, None, Some(1), false), "the first key is found");
     }

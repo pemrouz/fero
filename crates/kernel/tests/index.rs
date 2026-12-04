@@ -310,6 +310,11 @@ fn a_find_goes_on_past_the_first_entry_of_its_hash() {
     let (id, past) = ix.first(hk).expect("key 0 is there");
     assert_eq!(id, Id::Row(0));
     assert_eq!(ix.resume(past, |i| keys[&i] == 1), Some(Ok(Id::Row(1))));
+    // It goes on from past the first entry, never from the hash's start
+    // again: asked of any id, it finds key 1, not key 0 a second time. A
+    // walk from the start would give the same answers to the judge, whose
+    // question says no to key 0, and read key 0's slot twice (CP3).
+    assert_eq!(ix.resume(past, |_| true), Some(Ok(Id::Row(1))), "going on starts past the first entry");
     let Some(Err(hole)) = ix.resume(past, |i| keys[&i] == 2) else { panic!("key 2 is not there") };
     assert_eq!(Err(hole), ix.find(hk, |i| keys[&i] == 2));
     // A key put in that hole after the first find is found by going on.
