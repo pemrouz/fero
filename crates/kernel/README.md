@@ -292,8 +292,9 @@ answer's batch, the overlay's move with a field write judged before it,
 and the apply from tail rows against the apply from bytes on seeded
 batches: the same rows, tables and notices. With the `tally` feature it
 counts CP4, across each apply the leader makes from its tail rows, by the
-counters inside the key index's hash and the apply's one read of a batch,
-and CP9. `tests/alloc.rs` holds CP1: a scan of the files a
+counters inside the key index's hash and the apply's one read of a batch;
+CP3 there, no find of a key or a stream across the leader's commit and
+its apply; and CP9. `tests/alloc.rs` holds CP1: a scan of the files a
 record runs through for words that make a heap block, the conversions
 `Vec::from`, `from_iter` and `.into()` among them, with a test that it
 can fail, and, with the `tally` feature, every buffer's room

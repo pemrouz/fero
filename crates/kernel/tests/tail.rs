@@ -599,10 +599,19 @@ fn seeded_ask(r: &mut Seeded, number: u64) -> A {
     a.rows(&[part, row])
 }
 
+/// The finds of the key index and the stream table, and the slots the key
+/// index's finds read (CP3).
+#[cfg(feature = "tally")]
+fn finds(t: &kernel::tally::Tally) -> (u64, u64, u64) {
+    (t.index_finds, t.index_slots, t.stream_finds)
+}
+
 /// On seeded steps, a leader applies its own entries from its tail rows
 /// and a follower, which never led, applies the same entries from their
 /// bytes: after every apply both hold the same rows, the same tables and
-/// the same notices, and the leader read no entry's records.
+/// the same notices, and the leader read no entry's records. With the
+/// `tally` feature, neither the leader's commit nor its apply looks up a
+/// key or a stream (CP3).
 #[test]
 fn the_apply_from_tail_rows_gives_what_the_apply_from_bytes_gives() {
     for seed in 1..=40 {
@@ -635,7 +644,12 @@ fn the_apply_from_tail_rows_gives_what_the_apply_from_bytes_gives() {
             }
             if r.below(2) == 0 && committed < index {
                 committed += 1 + r.below(index - committed);
+                #[cfg(feature = "tally")]
+                let before = finds(&lead.g.tally());
                 lead.commit(committed);
+                // CP3: a commit looks up no key and no stream.
+                #[cfg(feature = "tally")]
+                assert_eq!(finds(&lead.g.tally()), before, "seed {seed}, commit {committed}: CP3");
             }
             while applied < committed && r.below(3) != 0 {
                 applied += 1;
@@ -655,6 +669,10 @@ fn the_apply_from_tail_rows_gives_what_the_apply_from_bytes_gives() {
                         after.apply_reads - before.apply_reads,
                     );
                     assert_eq!(got, (1, 0, 0), "{at}: CP4");
+                    // CP3: the judge's one probe of each table was the
+                    // record's last; its apply finds its key and its stream
+                    // by the tail row, with no find and no slot read.
+                    assert_eq!(finds(&after), finds(&before), "{at}: CP3");
                 }
                 let data = &appended[usize::try_from(applied - 1).unwrap()].1;
                 let e = Entry { index: applied, term: 3, data };
@@ -702,6 +720,7 @@ mod counted {
         assert_eq!(t.apply(1), 3);
         let tl = t.g.tally();
         assert_eq!((tl.from_parts, tl.hashes - before.hashes, tl.apply_reads), (1, 0, 0));
+        assert_eq!(finds(&tl), finds(&before), "CP3: the apply finds no key and no stream");
         let mut follow = group(&OPTS);
         let (mut c, mut fx) = (Chunks::new(), Effects::new());
         let text = panic_text(|| follow.step(&mut c, Input::Apply(Entry { index: 1, term: 1, data: &data }), &mut fx));
