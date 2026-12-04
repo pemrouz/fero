@@ -88,9 +88,9 @@ and a shorter value that writes only the words it covers; keys longer
 than a place; the free list; the chunks' growth with no move; the index's
 runs that wrap past a table's end, deletes that must and must not shift,
 keys that share a table or a whole hash, a find that asks only about the
-ids of its key's whole hash (CP3), a hole a remove makes stale, and ids
-at the top; and seeded runs of the index, and of two regions on one
-list, against a `BTreeMap`.
+ids of its key's whole hash (CP3), a hole a remove makes stale, whether
+or not it shifts entries back, and ids at the top; and seeded runs of the
+index, and of two regions on one list, against a `BTreeMap`.
 
 ## Rules the crate keeps
 

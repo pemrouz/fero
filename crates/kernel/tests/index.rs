@@ -276,6 +276,51 @@ fn a_remove_makes_an_older_hole_stale() {
     assert_eq!(ix.len(), 3);
 }
 
+#[test]
+fn a_remove_that_shifts_nothing_makes_an_older_hole_stale_too() {
+    // A remove that moves no entry back still empties a slot, and a hole
+    // found before it can sit past that slot. Two ways, in table 4.
+    let stale = "key index: a hole is used before the index changes";
+    let at = |slot: u32, n: u32| h(4, slot | (n << 8));
+
+    // The last entry of a run. Keys 0 and 1 start at slot 2 and take slots
+    // 2 and 3; a miss of key 2, with the same start, gives the hole at 4.
+    // Key 1's next slot is empty, so its remove shifts nothing and leaves
+    // slot 3 empty: a put at 4 would sit past it, where no find of key 2
+    // looks.
+    let mut ix = Index::new();
+    let mut keys = BTreeMap::new();
+    for n in 0..2 {
+        add(&mut ix, &mut keys, at(2, n), u64::from(n), Id::Row(n));
+    }
+    let hole = ix.find(at(2, 2), |i| keys[&i] == 2).unwrap_err();
+    ix.remove(at(2, 1), Id::Row(1));
+    keys.remove(&Id::Row(1));
+    assert_eq!(panic_text(|| ix.put(hole, Id::Row(2))).as_deref(), Some(stale), "the last of a run");
+    add(&mut ix, &mut keys, at(2, 2), 2, Id::Row(2));
+    for n in [0, 2] {
+        assert_eq!(get(&ix, &keys, at(2, n), u64::from(n)), Some(Id::Row(n)), "key {n}");
+    }
+
+    // An entry whose next one stays. Key 0 starts at slot 2, key 1 at slot
+    // 3; a miss of key 2, which starts at slot 2, walks both and gives the
+    // hole at 4. Key 1 sits at its own start, so the remove of key 0 moves
+    // nothing and leaves slot 2 empty, where a find of key 2 stops.
+    let mut ix = Index::new();
+    let mut keys = BTreeMap::new();
+    add(&mut ix, &mut keys, at(2, 0), 0, Id::Row(0));
+    add(&mut ix, &mut keys, at(3, 1), 1, Id::Row(1));
+    let hole = ix.find(at(2, 2), |i| keys[&i] == 2).unwrap_err();
+    ix.remove(at(2, 0), Id::Row(0));
+    keys.remove(&Id::Row(0));
+    assert_eq!(panic_text(|| ix.put(hole, Id::Row(2))).as_deref(), Some(stale), "a next entry that stays");
+    add(&mut ix, &mut keys, at(2, 2), 2, Id::Row(2));
+    for (hash, n) in [(at(3, 1), 1), (at(2, 2), 2)] {
+        assert_eq!(get(&ix, &keys, hash, u64::from(n)), Some(Id::Row(n)), "key {n}");
+    }
+    assert_eq!(ix.len(), 2);
+}
+
 /// A small seeded sequence of numbers (xorshift64), for the run against
 /// the model.
 struct Draws(u64);
