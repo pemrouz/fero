@@ -651,9 +651,12 @@ impl ModelPath {
     }
 
     /// What a refusal outside the log, or a `skipped`, rests on: the log
-    /// end it was judged on.
+    /// end it was judged on. Between a seal and its `Appended` the log end
+    /// is the sealed batch, which has no index yet, so the answer rests on
+    /// it as on the open batch: its `Appended` names the index, and a drop
+    /// answers it at once (DESIGN 2.7).
     fn rest(&self) -> At {
-        if self.open_count > 0 {
+        if self.open_count > 0 || self.proposed.is_some() {
             At::Open
         } else {
             At::Index(self.end_index)
@@ -1991,6 +1994,46 @@ mod tests {
         let _ = l.apply(&e2);
         let t = l.take();
         assert!(t.listened && t.notices[0].bytes.is_some());
+    }
+
+    /// Between a seal and its `Appended`, a refusal left out of the log
+    /// rests on the sealed batch, as the kernel's does: the `Appended`
+    /// names the entry it waits for, and a drop answers it with the
+    /// transfer's target (the kernel's design, 2.7). Before, it rested on
+    /// the last entry appended, so with none it went at once.
+    #[test]
+    fn a_refusal_judged_between_a_seal_and_its_append_rests_on_the_sealed_batch() {
+        let absent = || {
+            // A field write to another row of the same partition, so the
+            // same slot and stream, which is not there.
+            let mut a = ask(2, "a", ChangeKind::Set(Val::Int(1)));
+            if let AskBody::Write(c) = &mut a.body {
+                c.key.row = Some(b"x".to_vec());
+                c.path = vec![b"f".to_vec()];
+            }
+            a
+        };
+        let sealed = || {
+            let mut l = ModelPath::new_copy(0, 0, StreamOption::CONTROL);
+            l.gained(1, &[]);
+            let mut out = Vec::new();
+            let _ = l.judge(&ask(1, "a", ChangeKind::Set(Val::Int(1))), &mut out);
+            assert!(l.batch(5).is_some());
+            let j = l.judge(&absent(), &mut out);
+            assert_eq!(j.verdict, Verdict::Refused(ABSENT_ROW));
+            assert!(out.is_empty(), "both answers wait for the sealed batch");
+            l
+        };
+        let codes = |out: &[AnswerOut]| out.iter().map(|o| (o.answer.code, o.answer.leader)).collect::<Vec<_>>();
+        let mut l = sealed();
+        let mut out = Vec::new();
+        l.appended(1, 1);
+        l.committed(1, &mut out);
+        assert_eq!(codes(&out), [(DONE, None), (ABSENT_ROW, None)]);
+        let mut l = sealed();
+        let mut out = Vec::new();
+        l.dropped(Some(2), &[], &mut out);
+        assert_eq!(codes(&out), [(MOVED, Some(2)), (MOVED, Some(2))]);
     }
 
     #[test]
