@@ -7,7 +7,7 @@
 //! Raft itself is driven from outside: the kernel takes Raft's facts (an
 //! index, a term, a commit) as plain numbers and the log's entries as bytes.
 //!
-//! Built so far (DESIGN 6, step B1):
+//! Built so far (DESIGN 6, steps B1 and B2):
 //! - `input`, `effect`, `group`: the door. [`Group::step`] is the one way
 //!   in that changes a group; it matches the [`Input`] and calls one
 //!   function, and gives back [`Effects`] in buffers the caller owns. No
@@ -18,10 +18,12 @@
 //! - `tally`, with the `tally` feature: the counters the simulator's
 //!   coverage minima read;
 //! - `chunks`: the resource's list of chunks of places, named by the door
-//!   and empty until step B2.
+//!   and empty until step B2;
+//! - `big`: a region's long rows, the bytes that do not fit in a place,
+//!   with a free list of buffers.
 //!
-//! What comes next, one file at a time: the places, the key index and long
-//! rows; the fold and the apply; the log end's facts, the overlay of keys
+//! What comes next, one file at a time: the places, the key index and the
+//! chunks of places; the fold and the apply; the log end's facts, the overlay of keys
 //! with no place yet, the streams, the slot sequences and writer time; the
 //! judge; the open batch and the tail of records not yet applied; a gain, a
 //! loss, a drop and a cut of leadership; the take and its reads; and, last,
@@ -43,6 +45,7 @@
 
 extern crate alloc;
 
+pub mod big;
 pub mod chunks;
 pub mod effect;
 pub mod group;
@@ -51,6 +54,7 @@ pub mod input;
 pub mod tally;
 pub mod view;
 
+pub use big::Big;
 pub use chunks::Chunks;
 #[cfg(feature = "tally")]
 pub use effect::Judged;
