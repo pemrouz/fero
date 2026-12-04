@@ -585,7 +585,7 @@ Absolute bars wait for the quiet machine *(checked: V5-41 item 3)*. Relative pin
 | the walk of a value for left-out tags | 2.5: slice 1 refuses arrays and bytes at any depth, and inherited names and depth on a field write | `find_tag` walks every value the judge takes: about 65 to 70 ns a record on best's rows *(measured once outside the repo, provisional: B5's review)*, two thirds of best's whole step | PK1 from B6 |
 | kept answers | `stream-numbers.8`, `.9`; on every copy | an insert and a prune at each apply | CP1, CP9 |
 | the overlay | new keys before their place | only on an index miss | CP3 |
-| the step's room in the key index | CP3's one find an ask, a step's new keys put after its warming | a count of each ask's table, one pass a step; a table may grow a little before its puts need it, since a known key's hash is counted too *(reasoned; B5's review)* | CP3, PK1 |
+| the step's room in the key index | CP3's one find an ask, a step's new keys put after its warming | a count of each ask's table, one pass a step. Only when that count would grow a table are the step's hashes sorted, so each key counts once, however many asks name it: a hot key grows no table, and a table grows at most one doubling before its puts need it, since a known key counts as a new one would *(reasoned; B5's review, and the sort since the check of its fixes, which found one known key asked 4,096 times in a step growing its table from 8 slots to 16,384)* | CP3, PK1 |
 | the head's term and base offset | SHAPES 5.3 | a batch, not a record | |
 | `Judged` for the monitor | the world's `judge` | none in the bench: behind `tally` | CP6 |
 
