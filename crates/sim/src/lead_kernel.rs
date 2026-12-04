@@ -633,12 +633,18 @@ mod tests {
     fn a_notice_copies_its_bytes_from_the_arena() {
         let v = wire::Version::new(0, 2).expect("a version");
         let arena = b"xxhello";
-        let n = kernel::Notice { flags: 0, row: 4, version: v, bytes: Some(Span { at: 2, len: 5 }) };
+        let n = kernel::Notice { flags: 0, row: 4, version: v, gone: false, bytes: Some(Span { at: 2, len: 5 }) };
         let w = notice(&n, arena);
         assert_eq!((w.row, w.remove, w.same, w.bytes.as_deref()), (4, false, false, Some(&b"hello"[..])));
-        let n = kernel::Notice { flags: Type::Remove.code() | kernel::Notice::SAME, row: 1, version: v, bytes: None };
+        // A field remove that found nothing: the row is still there.
+        let remove = Type::Remove.code();
+        let n = kernel::Notice { flags: remove | kernel::Notice::SAME, row: 1, version: v, gone: false, bytes: None };
         let w = notice(&n, arena);
-        assert_eq!((w.remove, w.same, w.bytes), (true, true, None));
+        assert_eq!((w.remove, w.same, w.bytes), (false, true, None), "a field remove reads as a removed row");
+        // A whole remove: the row is gone.
+        let n = kernel::Notice { flags: remove, row: 1, version: v, gone: true, bytes: None };
+        let w = notice(&n, arena);
+        assert_eq!((w.remove, w.same, w.bytes), (true, false, None));
     }
 
     /// The world's write of a whole row, with `guard`.
@@ -729,7 +735,9 @@ mod tests {
                 fx.judged.push(kernel::Judged { verdict: kernel::Verdict::Gap, stamped: None, mark: 1 });
             }),
             ("a batch", BATCH, |fx, _, _| fx.batch.push(1)),
-            ("notices", TAKE, |fx, _, v| fx.notices.push(kernel::Notice { flags: 0, row: 0, version: v, bytes: None })),
+            ("notices", TAKE, |fx, _, v| {
+                fx.notices.push(kernel::Notice { flags: 0, row: 0, version: v, gone: false, bytes: None })
+            }),
             ("notice bytes", TAKE, |fx, _, _| fx.arena.push(1)),
             ("calls handed up", TAKE, |fx, reply, _| fx.calls.push(kernel::CallUp { reply, term: 1 })),
             ("a listener's flag", TAKE, |fx, _, _| fx.listened = true),

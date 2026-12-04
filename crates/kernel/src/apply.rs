@@ -169,7 +169,8 @@ impl Group {
             };
             if let Folded::Moved { same } = folded {
                 let flags = change.ty().code() | if same { Notice::SAME } else { 0 };
-                window.push(Notice { flags, row, version: c.place(row).applied(), bytes: None });
+                let p = c.place(row);
+                window.push(Notice { flags, row, version: p.applied(), gone: !p.here_applied(), bytes: None });
                 made += 1;
             }
         }
@@ -259,7 +260,34 @@ mod tests {
         let data = batch(9, &[(Type::Update, &[][..], Some(two))]);
         g.step(&mut c, Input::Apply(Entry { index: 2, term: 1, data: &data }), &mut fx);
         assert_eq!((fx.made, g.window.len()), (1, 7));
-        assert_eq!(g.window[6], Notice { flags: u, row: 0, version: v(9), bytes: None });
+        assert_eq!(g.window[6], Notice { flags: u, row: 0, version: v(9), gone: false, bytes: None });
+    }
+
+    /// A field remove shares a whole remove's change type, but only a whole
+    /// remove takes the row out, so only its notice says the row is gone.
+    #[test]
+    fn a_notice_says_the_row_is_gone_only_after_a_whole_remove() {
+        #[cfg(feature = "switch")]
+        rule::switch_all_on();
+        let mut g = Group::new(&OPTS);
+        let (mut c, mut fx) = (Chunks::new(), Effects::new());
+        let a = [Step::Text("a")];
+        let z = [Step::Text("z")];
+        let row: &[u8] = &[8, 2, 1, b'a', 5, 2, 1, b'b', 5, 4];
+        let recs = [
+            (Type::Update, &[][..], Some(row)),
+            (Type::Remove, &a[..], None),
+            (Type::Remove, &z[..], None),
+            (Type::Remove, &[][..], None),
+            (Type::Remove, &[][..], None),
+            (Type::Update, &[][..], Some(row)),
+        ];
+        let data = batch(1, &recs);
+        g.step(&mut c, Input::Apply(Entry { index: 1, term: 1, data: &data }), &mut fx);
+        let (u, r) = (Type::Update.code(), Type::Remove.code());
+        let got: Vec<_> = g.window.iter().map(|n| (n.flags & Notice::TYPE, n.same(), n.removed())).collect();
+        let want = [(u, false, false), (r, false, false), (r, true, false), (r, false, true), (u, false, false)];
+        assert_eq!(got, want, "a field remove reads as a removed row");
     }
 
     /// A whole-row set leaves the row as it was when the row is there and

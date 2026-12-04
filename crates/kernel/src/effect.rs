@@ -6,7 +6,6 @@
 
 use alloc::vec::Vec;
 
-use wire::change::Type;
 use wire::Version;
 
 /// The token an answer carries back to where its ask came from. The kernel
@@ -61,6 +60,10 @@ pub struct Notice {
     pub row: u32,
     /// The row's version after the record.
     pub version: Version,
+    /// Whether the record took the row out: a whole remove. A field remove
+    /// shares its change type and leaves the row there. The flags cannot
+    /// say which while no bytes follow, so the kernel keeps it here.
+    pub gone: bool,
     /// The row's bytes after the record, in the arena: only while something
     /// listens, and only when the record changed the row and did not remove
     /// it.
@@ -73,10 +76,11 @@ impl Notice {
     /// Bit 3 of the flags: the record left the row as it was.
     pub const SAME: u8 = 1 << 3;
 
-    /// Whether the record removed the row.
+    /// Whether the record removed the row: a whole remove, never a field
+    /// remove, though both carry the change type of a remove.
     #[must_use]
     pub fn removed(&self) -> bool {
-        self.flags & Notice::TYPE == Type::Remove.code()
+        self.gone
     }
 
     /// Whether the record left the row as it was.
