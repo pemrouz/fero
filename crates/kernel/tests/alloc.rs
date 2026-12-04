@@ -72,12 +72,20 @@ const LEFT_OUT: &[(&str, &str, &str)] = &[
 
 /// Words that make or may make a heap block of their own. Growing one of
 /// the group's own buffers (`push`, `extend_from_slice`, `insert`) is not
-/// here: the room check below sees it.
+/// here: the room check below sees it. A conversion (`Vec::from`,
+/// `from_iter`, `.into()`) is here, since a slice made into a vector is a
+/// new block whose type the line need not name.
 const MAKES: &[&str] = &[
     "vec!",
     "Vec::new",
     "VecDeque::new",
     "with_capacity",
+    "Vec::from",
+    "VecDeque::from",
+    "from_iter",
+    ".into()",
+    "Into::into",
+    "From::from",
     "Box",
     "into_boxed",
     "String",
@@ -122,40 +130,79 @@ fn bracket_quoted(code: &str) -> bool {
     in_string || in_char
 }
 
+/// The scan of one file's text: each line, outside the items left out,
+/// that holds a word of [`MAKES`], and how many items it left out.
+fn scan(file: &str, text: &str) -> (Vec<String>, usize) {
+    let (mut found, mut left_out) = (Vec::new(), 0);
+    let mut depth = 0i64;
+    let mut skip: Option<i64> = None;
+    for (n, line) in text.lines().enumerate() {
+        let code = line.split("//").next().unwrap();
+        let at = format!("{file}:{}", n + 1);
+        // A panic's message may hold a bracket: the depth counts code.
+        let counted =
+            if bracket_quoted(code) { code.split('"').step_by(2).collect::<String>() } else { code.to_string() };
+        if skip.is_none() && LEFT_OUT.iter().any(|&(f, head, _)| f == file && line.trim() == head) {
+            skip = Some(depth);
+            left_out += 1;
+        }
+        depth += depth_change(&counted);
+        if let Some(start) = skip {
+            if depth <= start {
+                skip = None;
+            }
+            continue;
+        }
+        for word in MAKES {
+            if code.contains(word) {
+                found.push(format!("{at}: `{word}` may make a heap block: {line}"));
+            }
+        }
+    }
+    assert_eq!((depth, skip), (0, None), "{file}: the brackets do not balance");
+    (found, left_out)
+}
+
 #[test]
 fn a_record_runs_through_no_word_that_makes_a_heap_block() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut left_out = 0;
     for file in FILES {
         let text = fs::read_to_string(src.join(file)).unwrap();
-        let mut depth = 0i64;
-        let mut skip: Option<i64> = None;
-        for (n, line) in text.lines().enumerate() {
-            let code = line.split("//").next().unwrap();
-            let at = format!("{file}:{}", n + 1);
-            // A panic's message may hold a bracket: the depth counts code.
-            let counted =
-                if bracket_quoted(code) { code.split('"').step_by(2).collect::<String>() } else { code.to_string() };
-            if skip.is_none() && LEFT_OUT.iter().any(|&(f, head, _)| f == *file && line.trim() == head) {
-                skip = Some(depth);
-                left_out += 1;
-            }
-            depth += depth_change(&counted);
-            if let Some(start) = skip {
-                if depth <= start {
-                    skip = None;
-                }
-                continue;
-            }
-            for word in MAKES {
-                assert!(!code.contains(word), "{at}: `{word}` may make a heap block: {line}");
-            }
-        }
-        assert_eq!((depth, skip), (0, None), "{file}: the brackets do not balance");
+        let (found, out) = scan(file, &text);
+        assert!(found.is_empty(), "{}", found.join("\n"));
+        left_out += out;
     }
     // Every item left out is there to be left out, so a renamed one is
     // scanned, not passed over.
     assert_eq!(left_out, LEFT_OUT.len());
+}
+
+#[test]
+fn the_heap_scan_can_fail() {
+    // Each line makes a heap block of its own, a conversion among them,
+    // planted in the judge: the scan finds each.
+    let planted = [
+        "let v: Vec<u8> = Vec::from(bytes);",
+        "let v = Vec::<u8>::from_iter(bytes.iter().copied());",
+        "let v: Vec<u8> = bytes.into();",
+        "let v: Vec<u8> = Into::into(bytes);",
+        "let v: Vec<u8> = From::from(bytes);",
+        "let q = VecDeque::from([1, 2]);",
+        "let v = bytes.to_vec();",
+        "let v = bytes.iter().copied().collect::<Vec<u8>>();",
+    ];
+    for line in planted {
+        let text = format!("fn judge(bytes: &[u8]) {{\n    {line}\n}}\n");
+        let (found, _) = scan("judge.rs", &text);
+        assert!(!found.is_empty(), "the scan missed `{line}`");
+    }
+    // The same line in a comment, or in an item left out with its
+    // reason, is passed over.
+    let commented = "fn judge(bytes: &[u8]) {\n    // Vec::from(bytes) would copy.\n}\n";
+    assert_eq!(scan("judge.rs", commented), (Vec::new(), 0));
+    let left = "impl Index {\n    fn grow(table: &mut Table) {\n        let v: Vec<u32> = Vec::from([1]);\n    }\n}\n";
+    assert_eq!(scan("index.rs", left), (Vec::new(), 1));
 }
 
 #[cfg(feature = "tally")]

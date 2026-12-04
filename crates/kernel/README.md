@@ -294,7 +294,9 @@ batches: the same rows, tables and notices. With the `tally` feature it
 counts CP4, across each apply the leader makes from its tail rows, by the
 counters inside the key index's hash and the apply's one read of a batch,
 and CP9. `tests/alloc.rs` holds CP1: a scan of the files a
-record runs through, and, with the `tally` feature, every buffer's room
+record runs through for words that make a heap block, the conversions
+`Vec::from`, `from_iter` and `.into()` among them, with a test that it
+can fail, and, with the `tally` feature, every buffer's room
 through 8,000 steps of steady records, which must not grow after the
 warm-up it names. The simulator's event tables for E5, E6 and E7 from tail
 rows, and the seeded test against the model's path from the seal to the
