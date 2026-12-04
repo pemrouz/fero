@@ -160,6 +160,11 @@ pub fn put_value(out: &mut Vec<u8>, v: &Value) {
 /// `Object.is` does: null, undefined, the booleans, an int and a text. An
 /// object, an array and bytes compare by which one they are, so one written
 /// is never one already held.
+///
+/// A float, tag 6, waits for step B11 of the kernel's design, which settles
+/// how it compares: `Object.is` reads any two NaNs as the same, whatever
+/// bits they carry, so a compare of bytes holds for a float only if the
+/// strict read takes a NaN in one form of bits (the kernel's design, 7.2).
 #[inline]
 #[must_use]
 pub fn by_value(v: &[u8]) -> bool {
