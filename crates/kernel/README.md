@@ -61,9 +61,14 @@ to 65,536, and a new group shows nothing.
   no `static` (a `'static` lifetime is fine), nothing from `core::sync`, no
   atomic or its orderings, no lock or once-cell type, and no way to a
   pointer's address (`ptr`, `addr`, a raw pointer, `as_ptr`, `into_raw`,
-  `{:p}`). A static keeps state from seed to seed in one process, and an
+  `UnsafeCell`, a `{:p}` format). A `{:p}` is seen with any width or
+  precision (`{:w$p}`, `{:1$p}`) and through a string's escapes
+  (`"{:\x70}"`). No `concat!` or `stringify!`, which build a format from
+  pieces, and no `*` in a `use`, which brings in names the check never
+  reads. A static keeps state from seed to seed in one process, and an
   address differs from run to run and between the two builds. A scan of
-  words cannot see an address taken by casting a function to a number.
+  words cannot see a function pointer's address: a function cast to a
+  number, or printed with `{:?}`.
 - No `#[path = ...]` on a module: like `include!`, it brings in a file the
   check never reads.
 - No code picked by the target or the build: a `cfg` reads only a feature

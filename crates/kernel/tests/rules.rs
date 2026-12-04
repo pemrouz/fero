@@ -27,12 +27,20 @@
 //!   takes no lock). No `static` (a `'static` lifetime is fine), nothing
 //!   from `core::sync` (no atomic, no `Arc`), no lock or once-cell type, and
 //!   no address read: no `ptr`, `addr`, raw pointer (`*const`, `*mut`,
-//!   `&raw`), `as_ptr`, `into_raw`, `NonNull` or `{:p}` in a format. A
-//!   static keeps state from step to step and from seed to seed in one
-//!   process; an atomic is half a lock; an address differs from run to run
-//!   and between the native and the WASM build, so a replay could differ.
-//!   A scan of words cannot see an address taken by casting a function to a
-//!   number, which needs a reader of types;
+//!   `&raw`), `as_ptr`, `into_raw`, `NonNull`, `UnsafeCell` (its `get`
+//!   gives a raw pointer with none named) or pointer format. A pointer
+//!   format is a `{:p}` with any width or precision (`{:w$p}`, `{:1$p}`,
+//!   `{:.*p}`), found in a string read whole, with its escapes read
+//!   (`"{:\x70}"`). No `concat!` or `stringify!`, which build a format
+//!   from pieces no one string holds, and no `*` in a `use`, which brings
+//!   in names the scan never reads (`core::fmt::Pointer`, whose `.fmt`
+//!   prints an address). A static keeps state from step to step and from
+//!   seed to seed in one process; an atomic is half a lock; an address
+//!   differs from run to run and between the native and the WASM build, so
+//!   a replay could differ. A scan of words cannot see what a function
+//!   pointer's address gives: a function cast to a number, or printed with
+//!   `{:?}`, which may be a value the compiler makes from two functions
+//!   with no `fn` type named. That needs a reader of types;
 //! - no `#[path = ...]`, alone or in a `cfg_attr`: it takes a module's file
 //!   from any place, as `include!` does, so the scan would never read it;
 //! - no code picked by the target or the build: a `cfg` reads only a
@@ -331,9 +339,13 @@ const OUTSIDE: [&str; 20] = [
 
 /// What would keep state outside the group, take a lock, or read an
 /// address (CP7): a static, `core::sync` and its atomics, their methods and
-/// orderings, a lock or a once-cell, and the ways to a pointer's address. Any name that starts
-/// with `Atomic` is banned too, and a raw pointer type, and `{:p}`.
-const SHARED: [&str; 34] = [
+/// orderings, a lock or a once-cell, and the ways to a pointer's address:
+/// among them `UnsafeCell`, whose `get` gives a raw pointer with none
+/// named, and `concat!` and `stringify!`, which build a format while
+/// compiling from pieces no one string holds. Any name that starts with
+/// `Atomic` is banned too, and a raw pointer type, a pointer format and a
+/// `*` in a `use`.
+const SHARED: [&str; 37] = [
     "static",
     "sync",
     "atomic",
@@ -368,6 +380,9 @@ const SHARED: [&str; 34] = [
     "with_exposed_provenance",
     "NonNull",
     "Pointer",
+    "UnsafeCell",
+    "concat",
+    "stringify",
 ];
 
 /// The name in `code` that starts with `prefix`, if one does: `Atomic`
@@ -405,36 +420,113 @@ fn raw_pointer(bare: &str) -> Option<&'static str> {
     None
 }
 
-/// Whether a format in a string of the line prints an address: a `{...}`
-/// whose spec after its last `:` is `p`, with only a fill and an align, a
-/// sign, `#`, `0` and a width before it. `code` and `bare` are the line's
-/// two forms: what is in `code` and blank in `bare` sits in a string.
-fn pointer_format(code: &str, bare: &str) -> bool {
-    let strings: String = code.chars().zip(bare.chars()).map(|(c, b)| if b == ' ' { c } else { ' ' }).collect();
-    let mut from = 0;
-    while let Some(i) = strings[from..].find('{') {
-        let open = from + i + 1;
-        let Some(len) = strings[open..].find(['{', '}']) else { break };
-        let inner = &strings[open..open + len];
-        if strings[open + len..].starts_with('}') {
-            if let Some((_, spec)) = inner.rsplit_once(':') {
-                let mut spec = spec;
-                let mut cs = spec.chars();
-                let (first, second) = (cs.next(), cs.next());
-                if second.is_some_and(|c| matches!(c, '<' | '^' | '>')) {
-                    spec = &spec[first.map_or(0, char::len_utf8) + 1..];
-                } else if first.is_some_and(|c| matches!(c, '<' | '^' | '>')) {
-                    spec = &spec[1..];
-                }
-                let spec = spec.trim_start_matches(['+', '-']).trim_start_matches('#');
-                if spec.trim_start_matches(|c: char| c.is_ascii_digit()) == "p" {
-                    return true;
-                }
-            }
+/// The line where each string of `lines` opens whose text holds a format
+/// that prints an address. A string is read whole, over as many lines as
+/// it runs, and its escapes are read as the compiler reads them (a raw
+/// string has none), so `"{:\x70}"`, `"{:\u{70}}"` and a `\` that ends a
+/// line hide nothing. `lines` are a file's shipped lines; a quote in the
+/// bare code opens or closes a string, since the bare code blanks every
+/// quote inside one, and inside a character.
+fn pointer_formats(lines: &[(usize, &str, &str)]) -> Vec<usize> {
+    let mut chars: Vec<(usize, char, char)> = Vec::new();
+    for &(n, code, bare) in lines {
+        chars.extend(code.chars().zip(bare.chars()).map(|(c, b)| (n, c, b)));
+        chars.push((n, '\n', '\n'));
+    }
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i].2 != '"' {
+            i += 1;
+            continue;
         }
-        from = open + len;
+        let hashes = chars[..i].iter().rev().take_while(|c| c.2 == '#').count();
+        let raw = i > hashes && chars[i - hashes - 1].2 == 'r';
+        let end = (i + 1..chars.len()).find(|&k| chars[k].2 == '"').unwrap_or(chars.len());
+        let text: String = chars[i + 1..end].iter().map(|c| c.1).collect();
+        if pointer_format(&if raw { text } else { unescaped(&text) }) {
+            out.push(chars[i].0);
+        }
+        i = end + 1;
+    }
+    out
+}
+
+/// A string's text with its escapes read as the compiler reads them: `\x70`
+/// and `\u{70}` are `p`, a `\` that ends a line drops the line's end and the
+/// blanks after it, and `\n`, `\t`, `\r`, `\0`, `\\`, `\'` and `\"` are the
+/// one character each stands for.
+fn unescaped(text: &str) -> String {
+    let mut out = String::new();
+    let mut cs = text.chars().peekable();
+    while let Some(c) = cs.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match cs.next() {
+            Some('x') => {
+                let hex: String = cs.by_ref().take(2).collect();
+                out.push(u8::from_str_radix(&hex, 16).map_or(char::REPLACEMENT_CHARACTER, char::from));
+            }
+            Some('u') => {
+                let hex: String = cs.by_ref().skip(1).take_while(|&c| c != '}').filter(|&c| c != '_').collect();
+                let c = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32);
+                out.push(c.unwrap_or(char::REPLACEMENT_CHARACTER));
+            }
+            Some('\n') => while cs.next_if(|c| c.is_whitespace()).is_some() {},
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some('r') => out.push('\r'),
+            Some('0') => out.push('\0'),
+            Some(c) => out.push(c),
+            None => {}
+        }
+    }
+    out
+}
+
+/// Whether a string's text holds a format that prints an address: a
+/// `{...}` whose spec after its last `:` ends in `p`, blanks aside. That is
+/// the type `p` after any fill and align, sign, `#`, `0`, width and
+/// precision, however the width and the precision are written (`8`, `w$`,
+/// `1$`, `*`). No other type ends in `p`, and a width or a precision named
+/// by an argument ends in `$`. `{{` is a brace, not a format.
+fn pointer_format(text: &str) -> bool {
+    let mut rest = text;
+    while let Some(i) = rest.find('{') {
+        rest = &rest[i + 1..];
+        if let Some(after) = rest.strip_prefix('{') {
+            rest = after;
+            continue;
+        }
+        let Some(end) = rest.find('}') else { break };
+        if rest[..end].rsplit_once(':').is_some_and(|(_, spec)| spec.trim().ends_with('p')) {
+            return true;
+        }
+        rest = &rest[end + 1..];
     }
     false
+}
+
+/// The line of each `*` in a `use` (`use core::fmt::*;`). A glob brings in
+/// names the scan never reads: `core::fmt::Pointer` so brought in prints an
+/// address through `.fmt`, with no banned word on any line. A `*` is a glob
+/// when the code before it ends in `::`, `{` or `,` and the code after it
+/// starts with `;`, `,` or `}`, blanks and line ends aside; a product or a
+/// dereference never stands so.
+fn globs(joined: &Joined) -> Vec<usize> {
+    let text = &joined.text;
+    let mut out = Vec::new();
+    for (i, _) in text.match_indices('*') {
+        let before = text[..i].trim_end();
+        let after = text[i + 1..].trim_start();
+        let opens = before.ends_with("::") || before.ends_with(['{', ',']);
+        if opens && after.starts_with([';', ',', '}']) {
+            out.push(joined.line(i));
+        }
+    }
+    out
 }
 
 /// Settings of the target a `cfg` can read. The native build is 64-bit and
@@ -663,14 +755,13 @@ fn broken_in(name: &str, text: &str) -> Vec<String> {
         if let Some(name) = raw_pointer(bare) {
             broken.push((n, name.to_string()));
         }
-        if pointer_format(code, bare) {
-            broken.push((n, "{:p}".to_string()));
-        }
     }
+    broken.extend(pointer_formats(&lines).into_iter().map(|n| (n, "{:p}".to_string())));
     let joined = Joined::new(&lines);
     let paths = attributes(&joined).into_iter().filter(|(_, text)| has_word(text, "path"));
     broken.extend(paths.map(|(n, _)| (n, "path".to_string())));
     broken.extend(cfg_breaks(&joined).into_iter().map(|(n, word)| (n, word.to_string())));
+    broken.extend(globs(&joined).into_iter().map(|n| (n, "::*".to_string())));
     broken.sort_unstable();
     broken.dedup();
     broken.into_iter().map(|(n, word)| format!("{name}:{n}: `{word}`")).collect()
@@ -877,6 +968,27 @@ fn the_kernel_scan_can_fail() {
         "let page = format!(\"{:p}\", self);",
         "let page = format!(\"{self:#p}\");",
         "let same = ptr::eq(a, b);",
+        // A pointer format whatever its width, its precision or its
+        // escapes. The check of step B1's fixes planted the first two.
+        "let page = format!(\"{:w$p}\", self, w = 1);",
+        "let page = format!(\"{:1$p}\", self, 1);",
+        "let page = format!(\"{self:>w$p}\", w = 20);",
+        "let page = format!(\"{:.1p}\", self);",
+        "let page = format!(\"{:.*p}\", 2, self);",
+        "let page = format!(\"{: >+#08p}\", self);",
+        "let page = format!(\"{:\\x70}\", self);",
+        "let page = format!(\"{:\\u{70}}\", self);",
+        "let page = format!(\"{\\x3a\\x70}\", self);",
+        "let page = format!(r#\"{:p}\"#, self);",
+        "let page = format!(\"{{{:p}\", self);",
+        // A format built while compiling, a raw pointer with none named, and
+        // `Pointer` brought in by a glob: each printed an address.
+        "let page = format!(concat!(\"{:\", \"p}\"), self);",
+        "let page = format!(stringify!({:p}), self);",
+        "let cell = core::cell::UnsafeCell::new(0u8);",
+        "use core::fmt::*;",
+        "use core::fmt::{self, *};",
+        "pub use crate::view::*;",
     ];
     for line in bad {
         assert!(!broken_in("judge.rs", line).is_empty(), "not seen: {line}");
@@ -950,6 +1062,15 @@ fn the_kernel_scan_can_fail() {
     assert_eq!(broken_in("judge.rs", file), ["judge.rs:1: a string or a comment that never closes"]);
     let file = "pub fn f() {}\n/* one\nuse std::vec::Vec;";
     assert_eq!(broken_in("judge.rs", file), ["judge.rs:2: a string or a comment that never closes"]);
+    // A string is read whole for a pointer format, over lines and through a
+    // `\` that ends a line, and is reported at the line where it opens.
+    let file = "let page = format!(\"{:\\\n        p}\", self);";
+    assert_eq!(broken_in("judge.rs", file), ["judge.rs:1: `{:p}`"]);
+    let file = "pub fn f() {}\nlet page = format!(\"one\ntwo {:p}\", self);";
+    assert_eq!(broken_in("judge.rs", file), ["judge.rs:2: `{:p}`"]);
+    // A glob is seen over lines, at the line of its `*`.
+    let file = "use core::fmt::{\n    Display,\n    *\n};";
+    assert_eq!(broken_in("judge.rs", file), ["judge.rs:3: `::*`"]);
     // The kernel has no bridge file of its own.
     assert!(!broken_in("num.rs", "pub fn ix(i: u32) -> usize { 0 }").is_empty());
     // A clock reading handed in, the writer's time and names that only hold
@@ -986,6 +1107,13 @@ fn the_kernel_scan_can_fail() {
         "let n = *count;",
         "let m = a * mutual;",
         "panic!(\"kernel: {at:p2}\");",
+        "let shown = format!(\"{at:?} {step:>4} {mark:#x} {p}\");",
+        "let brace = \"{{:p}}\";",
+        "let n = f(a, *count);",
+        "let pair = [*first, *second];",
+        "let total = { *count } * 2;",
+        "use crate::view::{EndItem, RowVisit};",
+        "let raw = r\"{:\\x70}\";",
     ];
     for line in fine {
         assert!(broken_in("judge.rs", line).is_empty(), "reported, but fine: {line}");
