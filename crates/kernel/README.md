@@ -220,8 +220,9 @@ Built in step B5.
   the start would go, since the warming gave each table room for the
   step's keys first and nothing in a step moves an entry (CP3).
 - `overlay.rs`: the keys judged with no place yet, in a ring in the order
-  judged, with their bytes in one arena. A key leaves at its first record
-  applied, so the overlay keeps no count of records still to apply.
+  judged, with their bytes in one arena. A key leaves at its first
+  whole-row set applied, the take that put it there, so the overlay keeps
+  no count of records still to apply.
 - `streams.rs`: per slot and stream, the mark and the kept answers, as
   applied and at the log end, in an open addressing table of its own.
 - `seq.rs` and `time.rs`: each slot's sequence and the writer time, as
