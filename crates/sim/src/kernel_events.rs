@@ -21,6 +21,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::lead::SLOTS;
+use kernel::chunks::CHUNK;
 use kernel::{Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, TableItem};
 use wire::batch::{begin, seal, Head};
 use wire::change::{put_change, put_steps, Step, Type};
@@ -182,12 +183,29 @@ fn want_rows(b: &Bench, rows: &[(&str, u64, Value)], what: &str) -> Result<(), S
     want(held == wanted, &format!("{what}: the rows are {held:?}"))
 }
 
+/// `Ok` when every place's log end is its applied version and presence: a
+/// follower keeps no log-end facts apart from the applied ones.
+fn want_end_applied(b: &Bench, what: &str) -> Result<(), String> {
+    for k in 0..b.chunks.count() {
+        for at in 0..CHUNK {
+            let row = Chunks::row(k, at);
+            let p = b.chunks.place(row);
+            if (p.end(), p.here_at_end()) != (p.applied(), p.here_applied()) {
+                let (end, here) = (p.end(), p.here_at_end());
+                return Err(format!("{what}: row {row}'s log end is {end:?} {here}, not its applied state"));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// E7 from the log's bytes: a new key takes a place at its first
 /// whole-row set, and a later whole-row set finds that place through the
 /// key index (`row-store.1`); a field write and a field remove apply to
 /// the row's bytes (`fold-all.1`); the version moves even when the value
 /// does not (`row-version.1`); and each record that moved a version makes
-/// a notice. A record on a row that is not there changes nothing.
+/// a notice. A record on a row that is not there changes nothing. As a
+/// follower, each place's log end stays its applied state.
 fn apply_bytes(b: &mut Bench) -> Result<(), String> {
     let one = obj(&[("a", 1)]);
     let recs = [Rec::Set("x", &[], one), Rec::Set("x", &["a"], Value::Int(2)), Rec::Set("x", &["a"], Value::Int(2))];
@@ -196,16 +214,19 @@ fn apply_bytes(b: &mut Bench) -> Result<(), String> {
     want(b.fx.made == 3, &format!("each of entry 1's three records made a notice, not {}", b.fx.made))?;
     let what = "after entry 1, the field write is in the row, and its version moved at the write of the same value";
     want_rows(b, &[("x", 3, obj(&[("a", 2)]))], what)?;
+    want_end_applied(b, "after entry 1")?;
     let recs = [Rec::Set("x", &[], obj(&[("a", 3), ("b", 4)])), Rec::Remove("x", &["b"]), Rec::Remove("y", &[])];
     apply(b, 2, 1, &batch(1, 4, &recs));
     want(b.fx.made == 2, &format!("entry 2's set and field remove made a notice each, not {}", b.fx.made))?;
     let what = "after entry 2, the second set found the row's place, the field remove applied, and the remove of a row not there changed nothing";
-    want_rows(b, &[("x", 5, obj(&[("a", 3)]))], what)
+    want_rows(b, &[("x", 5, obj(&[("a", 3)]))], what)?;
+    want_end_applied(b, "after entry 2")
 }
 
 /// E11, a follower applies: E7 from the log's bytes, each entry once and
 /// in order, across a new leader's own empty entry and a new term. An
-/// outcome record takes an offset and changes no row.
+/// outcome record takes an offset and changes no row. Each place's log end
+/// stays its applied state, the removed row's too.
 fn follower(b: &mut Bench) -> Result<(), String> {
     apply(b, 1, 1, &[]);
     want(b.g.applied() == 1 && b.fx.made == 0, "a new leader's empty entry is applied and makes no notice")?;
@@ -213,12 +234,14 @@ fn follower(b: &mut Bench) -> Result<(), String> {
     apply(b, 2, 1, &batch(1, 1, &recs));
     want(b.fx.made == 2, &format!("entry 2's two sets made a notice each, not {}", b.fx.made))?;
     want_rows(b, &[("x", 1, obj(&[])), ("y", 3, Value::Int(7))], "after entry 2")?;
+    want_end_applied(b, "after entry 2")?;
     let recs = [Rec::Set("x", &["k"], Value::Int(1)), Rec::Remove("y", &[])];
     apply(b, 3, 2, &batch(2, 4, &recs));
     want(b.g.applied() == 3, "entry 3 is applied")?;
     want(b.fx.made == 2, &format!("entry 3's field write and remove made a notice each, not {}", b.fx.made))?;
     let what = "after entry 3, of term 2, the field write is in the row and the removed row is gone";
-    want_rows(b, &[("x", 4, obj(&[("k", 1)]))], what)
+    want_rows(b, &[("x", 4, obj(&[("k", 1)]))], what)?;
+    want_end_applied(b, "after entry 3")
 }
 
 /// E12, a restart: memory goes. A new copy has applied nothing and taken

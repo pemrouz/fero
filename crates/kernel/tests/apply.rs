@@ -12,6 +12,8 @@
 //!   would nest past 60, each giving `set_at`'s row or refusal (2.3);
 //! - wide rows and long rows;
 //! - a seeded run against a plain model of rows;
+//! - after every entry, every place's log end at its applied state, as a
+//!   follower keeps it;
 //! - the head checks, each a named kernel fault.
 
 extern crate alloc;
@@ -20,6 +22,7 @@ use alloc::collections::BTreeMap;
 use core::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 
+use kernel::chunks::CHUNK;
 use kernel::{Chunks, Effects, Entry, Group, GroupOpts, Input};
 use wire::batch::{begin, seal, Head};
 use wire::change::{put_change, put_steps, Type};
@@ -138,11 +141,21 @@ impl Run {
         out
     }
 
-    /// Applies `data` as the next entry.
+    /// Applies `data` as the next entry. A follower keeps no log-end facts
+    /// apart from the applied ones, so after each entry every place's log
+    /// end is its applied version and presence.
     fn step(&mut self, data: &[u8]) {
         self.index += 1;
         let e = Entry { index: self.index, term: self.term, data };
         self.g.step(&mut self.c, Input::Apply(e), &mut self.fx);
+        for k in 0..self.c.count() {
+            for at in 0..CHUNK {
+                let row = Chunks::row(k, at);
+                let p = self.c.place(row);
+                let (end, applied) = ((p.end(), p.here_at_end()), (p.applied(), p.here_applied()));
+                assert_eq!(end, applied, "entry {}: row {row}'s log end is not its applied state", self.index);
+            }
+        }
     }
 
     /// Applies one batch of `recs` and gives the notices it made.
