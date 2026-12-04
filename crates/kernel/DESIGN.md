@@ -581,7 +581,8 @@ Absolute bars wait for the quiet machine *(checked: V5-41 item 3)*. Relative pin
 | places in words | ROWSTORE part 2 | 10 to 48 ns in a scratch loop *(arithmetic from the loop measured once outside the repo, 2.3)*; 21 to 26 ns in B3's find and set *(measured, provisional: PK8, eight runs)* | PK8 |
 | the tail row | `row-store.2`, `writer-judging.10` | a push at judging, a pop at apply; about 80 bytes *(reasoned)* | CP1, CP9 |
 | the apply comes later | Raft commits after a round trip | a place may be cold again: 0 to 80 ns *(a guess)* | PK6 |
-| the stream table's probe | `stream-numbers.4` | one probe of its own index | CP3 |
+| the stream table's probe | `stream-numbers.4` | one probe of its own index; the warming does not touch its entry, so with many writers it misses the cache: about 200 ns a record more at 64 writers of 4,096 slots than at one writer *(measured once outside the repo, provisional: B5's review, the judge alone at 496 ns against 290)* | CP3; PK1 from B6 |
+| the walk of a value for left-out tags | 2.5: slice 1 refuses arrays and bytes at any depth, and inherited names and depth on a field write | `find_tag` walks every value the judge takes: about 65 to 70 ns a record on best's rows *(measured once outside the repo, provisional: B5's review)*, two thirds of best's whole step | PK1 from B6 |
 | kept answers | `stream-numbers.8`, `.9`; on every copy | an insert and a prune at each apply | CP1, CP9 |
 | the overlay | new keys before their place | only on an index miss | CP3 |
 | the step's room in the key index | CP3's one find an ask, a step's new keys put after its warming | a count of each ask's table, one pass a step; a table may grow a little before its puts need it, since a known key's hash is counted too *(reasoned; B5's review)* | CP3, PK1 |
