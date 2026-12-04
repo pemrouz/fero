@@ -965,7 +965,8 @@ fn seeded_same_length_writes_through_objects_give_set_ats_row() {
 // `leaf_span` (built at step B4) says where the old leaf sits only where
 // every step walks into an object that holds the field, after `set_at`'s
 // own checks in its order. The kernel's fold writes a new leaf of the
-// same length there in place, so each answer must be `set_at`'s.
+// same length there in place, and splices one of another length in, so
+// each answer must be `set_at`'s, and its row the splice, at any length.
 
 /// `row` with its bytes `start..start + len` replaced by `new`.
 fn spliced(row: &[u8], start: u64, len: u64, new: &[u8]) -> Vec<u8> {

@@ -400,8 +400,9 @@ pub enum Span {
     /// Every step walks into an object that holds the field, and the old
     /// leaf is the `len` bytes at `start` in the row. [`set_at`] gives
     /// [`Edit::Changed`], and its row is the old one with those bytes
-    /// replaced by the new value's. So a new value of `len` bytes can be
-    /// written over them in place.
+    /// replaced by the new value's, at any length. So a new value of `len`
+    /// bytes can be written over them in place, and one of another length
+    /// spliced in.
     Leaf {
         /// Where the old leaf's bytes start in the row.
         start: u64,
@@ -416,8 +417,9 @@ pub enum Span {
 
 /// Where the leaf that a write of `new` at `path` would replace sits in
 /// `row`, after [`set_at`]'s own checks, made in its order. A server's
-/// fold uses it to write a same-length leaf in place (the kernel's design,
-/// 2.3). It finds the span only where every step walks into an object that
+/// fold uses it to write a same-length leaf in place, and to splice in a
+/// leaf of another length with no second walk (the kernel's design, 2.3).
+/// It finds the span only where every step walks into an object that
 /// holds the field: only there is `set_at`'s row the old one with the leaf
 /// replaced.
 ///
