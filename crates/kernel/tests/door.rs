@@ -1,7 +1,8 @@
 //! The door (DESIGN 2.4), as step B1 builds it.
 //!
-//! - each of the twelve inputs reaches its own function, which is not built
-//!   yet: the step panics, naming the input and the step that builds it;
+//! - each of the twelve inputs reaches its own function; each one not built
+//!   yet panics, naming the input and the step that builds it. Since step
+//!   B4 the apply is built (`tests/apply.rs`), so eleven are left;
 //! - a step clears the effects it is given before it does anything, and a
 //!   clear keeps each buffer's room;
 //! - a group's slots are a power of two from 1 to 65,536;
@@ -36,8 +37,8 @@ fn panic_text(f: impl FnOnce()) -> Option<String> {
 
 const TAIL: [Entry<'static>; 1] = [Entry { index: 1, term: 1, data: &[] }];
 
-/// Each input, the name its panic gives and the step that builds it
-/// (DESIGN 2.2 and 6).
+/// Each input not built yet, the name its panic gives and the step that
+/// builds it (DESIGN 2.2 and 6). `Apply` is built at step B4.
 fn inputs() -> Vec<(Input<'static>, &'static str, &'static str)> {
     vec![
         (Input::Asks(&[]), "Asks", "B5"),
@@ -46,7 +47,6 @@ fn inputs() -> Vec<(Input<'static>, &'static str, &'static str)> {
         (Input::Appended { index: 1, term: 1 }, "Appended", "B6"),
         (Input::Dropped { target: Some(2), tail: &TAIL }, "Dropped", "B7"),
         (Input::Committed { index: 1 }, "Committed", "B6"),
-        (Input::Apply(TAIL[0]), "Apply", "B4"),
         (Input::Gained { term: 2, tail: &TAIL }, "Gained", "B7"),
         (Input::Lost, "Lost", "B7"),
         (Input::Cut { from: 1 }, "Cut", "B7"),
@@ -58,7 +58,7 @@ fn inputs() -> Vec<(Input<'static>, &'static str, &'static str)> {
 #[test]
 fn each_input_not_built_names_itself_and_its_step() {
     let all = inputs();
-    assert_eq!(all.len(), 12, "the door has twelve inputs");
+    assert_eq!(all.len(), 11, "the door has twelve inputs, and one is built");
     for (input, name, step) in all {
         let mut g = group(&opts(16));
         let mut c = Chunks::new();

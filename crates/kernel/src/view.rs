@@ -12,6 +12,8 @@
 //! inputs all stop before they change it has no rows, no table and no log
 //! end. Each later step that builds the state makes its view read it.
 
+use alloc::vec::Vec;
+
 use wire::Version;
 
 use crate::chunks::Chunks;
@@ -96,12 +98,22 @@ impl Group {
     }
 
     /// Each row there, applied: its key's bytes (SHAPES 5.1's row-key
-    /// list), its version and its value's bytes. Rows come with the apply,
-    /// at step B4.
-    pub fn rows(&self, _: &Chunks, _: &mut RowVisit<'_>) {}
+    /// list, its count first), its version and its value's bytes. Rows
+    /// come in the order their places were given. Cold code: it unpacks
+    /// each row into buffers of its own.
+    pub fn rows(&self, c: &Chunks, f: &mut RowVisit<'_>) {
+        let (mut key, mut value) = (Vec::new(), Vec::new());
+        for k in 0..self.share.given() {
+            let Some(row) = self.share.row(k) else { break };
+            let p = c.place(row);
+            if p.here_applied() {
+                f(p.key(&self.big, &mut key), p.applied(), p.value(&self.big, &mut value));
+            }
+        }
+    }
 
     /// The applied slot sequences, stream table and writer time. They come
-    /// with the apply, at steps B4 to B6.
+    /// with the apply, at steps B5 and B6.
     pub fn table(&self, _: &mut dyn FnMut(TableItem)) {}
 
     /// The log end the judge reads: each key's version and presence, the

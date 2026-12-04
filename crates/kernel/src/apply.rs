@@ -1,0 +1,264 @@
+//! The apply (DESIGN 2.2, 2.6; the leader-path page's E7 and E11): each
+//! committed entry applied once, in index order, its records in offset
+//! order (`fold-all.1`).
+//!
+//! **From bytes** (step B4). The apply reads the entry's own bytes with
+//! `wire::batch::read`: the length, then the checksum, then the head and
+//! every record strictly. It is the one check this copy makes of the
+//! entry's bytes (`batch-checksum.1`), so the simulator's adapter makes
+//! none. Then it checks the head against the entry and this group: the
+//! resource, the group, the entry's term and the next record's offset. A
+//! batch that fails a check is a kernel fault, named: Raft committed an
+//! entry this group did not write, or the log lost an entry, and no
+//! answer the kernel could give would be right.
+//!
+//! **Keys hashed first.** A follower hashes every change's key in the
+//! batch first, then applies the records in order, each found in the key
+//! index by its hash. The key is the row key's list of steps as the
+//! record holds it, its count first (SHAPES 5.1 field 2), which is also
+//! what a place holds as its key.
+//!
+//! **A new key** (`row-store.1`). A whole-row set looks its key up in the
+//! key index before it makes a new place, so a key has one place. A key
+//! with no place that a field write, a field remove or a remove names
+//! changes nothing. A new place takes its key's log-end facts, which at
+//! step B4 are its record's own: no judge runs yet, so nothing past the
+//! record is judged (the overlay is step B5's).
+//!
+//! **Every copy is a follower at step B4**: no copy leads before step B7,
+//! so each apply writes both versions, the applied and the log end's, and
+//! both presences. The leader's apply from the judge's tail rows, which
+//! hashes no key and reads no record (`row-store.2`, CP4), is step B6's.
+//!
+//! **Notices.** Each record that moved a row's version makes one notice:
+//! the change's type, whether it left the row as it was, the row's number
+//! and its version (SHAPES 10.6). Nothing listens before step B8, so a
+//! notice carries no bytes (CP5). They go into the group's window, which
+//! step B8's take hands on; [`Effects::made`] counts them.
+
+use alloc::vec::Vec;
+
+use rule::rule;
+use wire::batch::read;
+use wire::change::Type;
+use wire::num::ix;
+use wire::record::Body;
+use wire::{Keys, Version};
+
+use crate::chunks::Chunks;
+use crate::effect::{Effects, Notice};
+use crate::fold::{fold, Buffers, Folded};
+use crate::group::Group;
+use crate::index::{hash, Id};
+use crate::input::Entry;
+use crate::place::KeyWords;
+
+/// The buffers the apply reuses, entry after entry.
+#[derive(Debug, Default)]
+pub(crate) struct Room {
+    /// Where the batch's read keeps a wide object's keys.
+    keys: Keys,
+    /// The batch's changes' key hashes, in order.
+    hashes: Vec<u32>,
+    /// The fold's buffers.
+    fold: Buffers,
+}
+
+impl Group {
+    /// E7, E11: applies the next committed entry from its own bytes.
+    ///
+    /// # Panics
+    /// When the entry is not the one after the last applied, when its
+    /// bytes do not read as a batch, when the batch's head does not match
+    /// the entry and this group, when a record's version has no number, or
+    /// on an insert, which no judge takes yet. Each is a kernel fault, and
+    /// the panic names it.
+    pub(crate) fn apply_bytes(&mut self, c: &mut Chunks, e: Entry<'_>, fx: &mut Effects) {
+        assert!(
+            e.index == self.applied + 1,
+            "fold-all.1: entry {} comes to apply after entry {}; each is applied once, in order",
+            e.index,
+            self.applied
+        );
+        self.applied = e.index;
+        // A new leader's own empty entry, as the simulator's Raft appends
+        // it, holds no records.
+        if e.data.is_empty() {
+            return;
+        }
+        let Group { opts, next, share, index, big, window, room, .. } = self;
+        let batch = match read(e.data, &mut room.keys) {
+            Ok(b) => b,
+            Err(why) => panic!("batch-checksum.1: entry {} does not read as a batch: {why:?}", e.index),
+        };
+        let head = batch.head();
+        assert!(
+            head.resource == opts.resource && head.group == opts.group,
+            "kernel: entry {} holds a batch of group {} of another resource or group, not this group's {}",
+            e.index,
+            head.group,
+            opts.group
+        );
+        assert!(
+            head.term == e.term,
+            "kernel: entry {} is of term {}, and its batch says term {}",
+            e.index,
+            e.term,
+            head.term
+        );
+        assert!(
+            head.base == *next,
+            "kernel: entry {}'s batch starts at offset {}, and the next record to apply has offset {}",
+            e.index,
+            head.base,
+            *next
+        );
+        room.hashes.clear();
+        for rec in batch.records() {
+            if let Body::Change { change, .. } = rec.body {
+                room.hashes.push(hash(change.rows().bytes()));
+            }
+        }
+        let mut made = 0u32;
+        let mut k = 0u32;
+        for rec in batch.records() {
+            let Body::Change { change, .. } = rec.body else { continue };
+            let h = room.hashes[ix(k)];
+            k += 1;
+            let v = match Version::new(0, rec.seq) {
+                Ok(v) => v,
+                Err(why) => {
+                    panic!("row-version.1: entry {}'s record of sequence {} has no version: {why:?}", e.index, rec.seq)
+                }
+            };
+            assert!(change.ty() != Type::Insert, "kernel: entry {} holds an insert, which no judge takes yet", e.index);
+            let key = change.rows().bytes();
+            let whole_set = change.path().left() == 0 && change.value().is_some();
+            // The key index is looked at before a new place is made, so a
+            // key has one place. Off, a whole-row set skips it and makes a
+            // place of its own (X2's kernel form, DESIGN 4.1).
+            let looked = rule!("row-store.1", true, off = !whole_set);
+            let found = looked.then(|| {
+                let kw = KeyWords::pack(key);
+                index.find(h, |id| match id {
+                    Id::Row(r) => c.place(r).key_is(big, &kw),
+                    Id::Overlay(_) => {
+                        panic!("kernel: an overlay id in the key index before step B5 builds the overlay")
+                    }
+                })
+            });
+            let (row, folded) = match found {
+                Some(Ok(Id::Row(r))) => {
+                    let p = c.place_mut(r);
+                    let folded = fold(p, big, &mut room.fold, &change, v);
+                    // A follower keeps no log-end facts apart from the
+                    // applied ones.
+                    p.set_end(p.applied(), p.here_applied());
+                    (r, folded)
+                }
+                Some(Ok(Id::Overlay(_))) => unreachable!("the find above panics on an overlay id"),
+                hole => {
+                    let Some(value) = change.value().filter(|_| whole_set) else { continue };
+                    let r = share.give(c);
+                    c.place_mut(r).make(big, key, value, v, (v, true));
+                    if let Some(Err(hole)) = hole {
+                        index.put(hole, Id::Row(r));
+                    }
+                    (r, Folded::Moved { same: false })
+                }
+            };
+            if let Folded::Moved { same } = folded {
+                let flags = change.ty().code() | if same { Notice::SAME } else { 0 };
+                window.push(Notice { flags, row, version: c.place(row).applied(), bytes: None });
+                made += 1;
+            }
+        }
+        *next += u64::from(batch.count());
+        fx.made = made;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::vec::Vec;
+
+    use wire::batch::{begin, seal, Head};
+    use wire::change::{put_change, Type};
+    use wire::edit::Step;
+    use wire::record::{put_change_record, Numbers};
+    use wire::{Keys, Reader, Version};
+
+    use crate::{Chunks, Effects, Entry, Group, GroupOpts, Input, Notice};
+
+    const OPTS: GroupOpts = GroupOpts { resource: [7; 16], group: 0, slots: 16 };
+
+    /// One record on row `"r"`: its type, its field path, and its value's
+    /// bytes or none.
+    type Rec<'a> = (Type, &'a [Step<'a>], Option<&'a [u8]>);
+
+    /// A batch at `base` of term 1, its records' sequences from `base` on.
+    fn batch(base: u64, recs: &[Rec<'_>]) -> Vec<u8> {
+        let mut out = Vec::new();
+        begin(&mut out);
+        for (seq, &(ty, path, value)) in (base..).zip(recs) {
+            let mut bytes = Vec::new();
+            let mut keys = Keys::new();
+            put_change(&mut bytes, &[Step::Text("r")], path, None, value);
+            let change = Reader::new(&bytes).change(ty, false, &mut keys).unwrap();
+            put_change_record(&mut out, seq, &Numbers { stream: 1, number: seq, floor: 0 }, &change);
+        }
+        let count = u32::try_from(recs.len()).unwrap();
+        seal(&mut out, &Head { resource: OPTS.resource, group: 0, term: 1, base, time: 0 }, count).unwrap();
+        out
+    }
+
+    fn v(seq: u64) -> Version {
+        Version::new(0, seq).unwrap()
+    }
+
+    /// Each notice in the window: its flags, row and version, in order.
+    #[test]
+    fn each_record_that_moves_a_version_makes_one_notice() {
+        #[cfg(feature = "switch")]
+        rule::switch_all_on();
+        let mut g = Group::new(&OPTS);
+        let (mut c, mut fx) = (Chunks::new(), Effects::new());
+        let a = [Step::Text("a")];
+        let b = [Step::Text("b")];
+        let one: &[u8] = &[8, 1, 1, b'a', 5, 2];
+        let two: &[u8] = &[5, 4];
+        let recs = [
+            // Before the row is there: nothing.
+            (Type::Update, &a[..], Some(two)),
+            (Type::Remove, &[][..], None),
+            // The row made, written, written the same, a field removed,
+            // a missing field removed, then the row removed.
+            (Type::Update, &[][..], Some(one)),
+            (Type::Update, &a[..], Some(two)),
+            (Type::Update, &a[..], Some(two)),
+            (Type::Remove, &a[..], None),
+            (Type::Remove, &b[..], None),
+            (Type::Remove, &[][..], None),
+        ];
+        let data = batch(1, &recs);
+        g.step(&mut c, Input::Apply(Entry { index: 1, term: 1, data: &data }), &mut fx);
+        assert_eq!(fx.made, 6);
+        let (u, r, same) = (Type::Update.code(), Type::Remove.code(), Notice::SAME);
+        let got: Vec<_> = g.window.iter().map(|n| (n.flags, n.row, n.version, n.bytes)).collect();
+        let want = [
+            (u, 0, v(3), None),
+            (u, 0, v(4), None),
+            (u | same, 0, v(5), None),
+            (r, 0, v(6), None),
+            (r | same, 0, v(7), None),
+            (r, 0, v(8), None),
+        ];
+        assert_eq!(got, want);
+        // A second entry adds to the window, and a whole set brings the
+        // row back in its old place.
+        let data = batch(9, &[(Type::Update, &[][..], Some(two))]);
+        g.step(&mut c, Input::Apply(Entry { index: 2, term: 1, data: &data }), &mut fx);
+        assert_eq!((fx.made, g.window.len()), (1, 7));
+        assert_eq!(g.window[6], Notice { flags: u, row: 0, version: v(9), bytes: None });
+    }
+}

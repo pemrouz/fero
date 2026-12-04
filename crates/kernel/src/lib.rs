@@ -7,12 +7,12 @@
 //! Raft itself is driven from outside: the kernel takes Raft's facts (an
 //! index, a term, a commit) as plain numbers and the log's entries as bytes.
 //!
-//! Built so far (DESIGN 6, steps B1 and B2):
+//! Built so far (DESIGN 6, steps B1, B2 and B4):
 //! - `input`, `effect`, `group`: the door. [`Group::step`] is the one way
 //!   in that changes a group; it matches the [`Input`] and calls one
-//!   function, and gives back [`Effects`] in buffers the caller owns. No
-//!   input's function is built yet: each panics, naming its input and the
-//!   step that builds it;
+//!   function, and gives back [`Effects`] in buffers the caller owns. Of
+//!   the inputs' functions only the apply's is built: each other panics,
+//!   naming its input and the step that builds it;
 //! - `view`: the read views, which show nothing until a step builds the
 //!   state they read;
 //! - `tally`, with the `tally` feature: the counters the simulator's
@@ -24,12 +24,17 @@
 //! - `place`: one place, a row's fixed spot of sixteen words, with its
 //!   facts, its key and its value, and `row-store.1`'s first marker;
 //! - `index`: a region's key index, 64 small tables of key hashes to row
-//!   numbers or overlay ids.
+//!   numbers or overlay ids;
+//! - `fold`: one committed change applied to its row's place by `wire`'s
+//!   edits, the version moving even when the value does not, with the
+//!   markers of `fold-all.1` and `row-version.1`;
+//! - `apply`: each committed entry applied from its own bytes, in order, as
+//!   a follower does: the batch read and its head checked, its keys hashed
+//!   first, each record found in the key index (`row-store.1`'s second
+//!   marker) and folded, and a notice made for each record that moved a
+//!   row's version.
 //!
-//! The row store's parts stand alone so far: no input of the door reaches
-//! them before the apply (step B4).
-//!
-//! What comes next, one file at a time: the fold and the apply; the log
+//! What comes next, one file at a time: the log
 //! end's facts, the overlay of keys with no place yet, the streams, the
 //! slot sequences and writer time; the judge; the open batch and the tail
 //! of records not yet applied; a gain, a loss, a drop and a cut of
@@ -51,9 +56,11 @@
 
 extern crate alloc;
 
+mod apply;
 pub mod big;
 pub mod chunks;
 pub mod effect;
+mod fold;
 pub mod group;
 pub mod index;
 pub mod input;

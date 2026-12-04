@@ -6,8 +6,13 @@
 //! so a run that reaches it stops there and says why. The read views are in
 //! `view.rs`.
 
-use crate::chunks::Chunks;
-use crate::effect::Effects;
+use alloc::vec::Vec;
+
+use crate::apply::Room;
+use crate::big::Big;
+use crate::chunks::{Chunks, Share};
+use crate::effect::{Effects, Notice};
+use crate::index::Index;
 use crate::input::{Ask, Entry, GroupOpts, Input};
 #[cfg(feature = "tally")]
 use crate::tally::Tally;
@@ -23,6 +28,22 @@ pub struct Group {
     pub(crate) applied: u64,
     /// The applied index at the last take.
     pub(crate) taken: u64,
+    /// The offset of the next record to apply: one past the last record
+    /// applied. Offsets count a group's records from 1 (SHAPES 5.3 field
+    /// 5).
+    pub(crate) next: u64,
+    /// The group's places: its share of the resource's chunks.
+    pub(crate) share: Share,
+    /// The key index: a key's hash to its row number.
+    pub(crate) index: Index,
+    /// Long rows' bytes.
+    pub(crate) big: Big,
+    /// The notices made since the last take, in the order made: the
+    /// window. Step B8's take hands them on and empties it; until then
+    /// nothing does.
+    pub(crate) window: Vec<Notice>,
+    /// The buffers the apply reuses.
+    pub(crate) room: Room,
     #[cfg(feature = "tally")]
     pub(crate) tally: Tally,
 }
@@ -43,6 +64,12 @@ impl Group {
             opts: *o,
             applied: 0,
             taken: 0,
+            next: 1,
+            share: Share::new(),
+            index: Index::new(),
+            big: Big::new(),
+            window: Vec::new(),
+            room: Room::default(),
             #[cfg(feature = "tally")]
             tally: Tally::default(),
         }
@@ -72,8 +99,8 @@ impl Group {
         }
     }
 
-    // Each input's function. None is built yet: each names the step of
-    // DESIGN 6 that builds it, and that step gives it its body.
+    // Each input's function. One not built yet names the step of DESIGN 6
+    // that builds it, and that step gives it its body.
 
     /// E2, E4: the judge (`judge.rs`).
     fn asks(&mut self, _: &mut Chunks, _: &[Ask<'_>], _: &mut Effects) {
@@ -105,10 +132,10 @@ impl Group {
         not_built("Committed", "B6");
     }
 
-    /// E7, E11: the apply (`apply.rs`): from bytes at B4, from tail rows at
-    /// B6.
-    fn apply(&mut self, _: &mut Chunks, _: Entry<'_>, _: &mut Effects) {
-        not_built("Apply", "B4");
+    /// E7, E11: the apply (`apply.rs`): from bytes since B4, from tail
+    /// rows at B6.
+    fn apply(&mut self, c: &mut Chunks, e: Entry<'_>, fx: &mut Effects) {
+        self.apply_bytes(c, e, fx);
     }
 
     /// E8: a gain folds the tail (`lead.rs`).
