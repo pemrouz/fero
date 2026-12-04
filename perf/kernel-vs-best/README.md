@@ -111,6 +111,16 @@ These replace the readings step B3 first recorded, whose files git's history kee
 - **Warming is worth 1.75 to 2.04 times** at a million rows: without it, each record waits for its index entry and its place in turn. The judge must keep hash-first warming when it is built (B5).
 - Best's 94 to 104 ns here is find and set only. Best's README gives 242 ns a record for its kernel thread's whole step, which does much more.
 
+**Three runs after the check of step B3's fixes**, on 2026-12-04 from 07:05 to 07:07 UTC at commit `9cf3378`, with the box's load under 1. There each form's round became a function of its own (see "Two limits"), which adds one call a round of 512,000 records to every form, and `run.sh` ran `calls.mjs` first, so each file holds its call counts:
+
+| Run | words | bytes | best | cold | PK1 (bar 1.8) | PK8 (bar 48 ns) | cold over words |
+|---|---|---|---|---|---|---|---|
+| [9](results/run-9.txt) | 135.6 | 116.2 | 102.2 | 267.8 | 1.327 | 19.1 ns | 1.957 |
+| [10](results/run-10.txt) | 138.5 | 112.9 | 98.7 | 274.8 | 1.402 | 25.8 ns | 1.944 |
+| [11](results/run-11.txt) | 135.0 | 113.8 | 96.2 | 261.9 | 1.396 | 19.8 ns | 1.903 |
+
+They read inside the eight runs' spread but for PK1's 1.327 and PK8's 19.1 and 19.8 ns, which read a little under it, so the change moved no reading past this box's noise. The pages' ranges stay the eight runs'; the eleven kept runs together read PK1 1.327 to 1.429 and PK8 19.1 to 25.8 ns.
+
 ## `equals` on wide rows
 
 `wire::value::equals` on an object of `n` keys against the same keys in reverse order, timed against the strict read of the reversed one, with a warm room for its keys. Many calls are timed in each block, the two in turn, 15 rounds; the reading is the median of the rounds' ratios.
@@ -179,6 +189,6 @@ Every try's PK1 falls inside the eight runs' spread as built (1.351 to 1.429) bu
 - `calls.mjs`: the check that the two place forms are called alike in their timed rounds.
 - `plants.mjs`: the mistakes `calls.mjs` and `run.sh` must catch, each planted in a copy of the bench; run it after a change to `calls.mjs`, to `run.sh`, to either place form or to the toolchain.
 - `run.sh`: one run, stamped with its commit, toolchain, the call check and start, for `results/`; it stops before the bench if `calls.mjs` fails.
-- `results/run-1.txt` to `run-8.txt`: the eight recorded runs, whole.
+- `results/run-1.txt` to `run-8.txt`: the eight recorded runs at `3cd718c`, whole; `run-9.txt` to `run-11.txt`: the three at `9cf3378`, after each form's round became a function of its own.
 - `results/lto-look.txt`: one run built with link-time optimisation, not a pin.
 - `results/dial-*.txt`: the dial tries, each against a copy of the kernel with one constant changed. The copy was not a git checkout, so `run.sh` stamped `commit none`; each file's first line names the commit copied and the constant changed.
