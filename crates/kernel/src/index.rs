@@ -150,8 +150,9 @@ impl Default for Index {
 
 /// The 32-bit hash the index keys by: FNV-1a 64 over the key's bytes,
 /// its two halves folded together by XOR. The kernel's own code hashes a
-/// key only through [`Index::hash`], which counts; this is for the tests
-/// and the bench.
+/// row key whole only through [`Index::hash`], which counts; this is for
+/// the tests and the bench. The slot's hash of a key's partition step is
+/// `wire`'s `slot_of`, which nothing here counts (DESIGN 5.5, CP4).
 #[must_use]
 pub fn hash(key: &[u8]) -> u32 {
     let h = fnv1a64(key);
@@ -183,8 +184,9 @@ impl Index {
         }
     }
 
-    /// The hash of `key`, as [`hash`] gives it. The kernel hashes a key
-    /// only here, so with the tally it counts every hash, whoever makes it:
+    /// The hash of `key`, as [`hash`] gives it. The kernel hashes a row
+    /// key whole only here, so with the tally it counts every such hash,
+    /// whoever makes it:
     /// the judge's warming one an ask, the apply from bytes one a record
     /// with a row, and the apply from tail rows none (CP4).
     #[must_use]

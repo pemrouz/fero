@@ -348,14 +348,21 @@ apply, drive them too ([sim](../sim/README.md)).
   own, which no counter sees, turns the check red.
 - The leader's apply from its tail rows hashes no key and reads no record
   (CP4 of DESIGN 5.5). In the files it runs through (the door, `apply.rs`,
-  the tail, the fold, and the tables and buffers it writes), a word that
-  hashes a key or reads a record (the key hash, `wire`'s FNV-1a, the
-  slot's hash, `wire`'s batch readers, the walk of a batch's records, its
-  `Reader`) stands only at the sites the check lists, each with how many
-  times and why it is no hash or read on that apply. A word counts where
-  it is called or brought in by a `use`. A hash or a read made with
-  `wire`'s own functions, which the counters inside `Index::hash` and the
-  apply's read do not see, turns the check red.
+  the tail, the fold, and the tables and buffers it writes, the key index
+  among them), a word that hashes a key or reads a record (the key hash,
+  `wire`'s FNV-1a, the slot's hash, `wire`'s batch readers, the walk of a
+  batch's records, its `Reader`) stands only at the sites the check lists,
+  each with how many times and why it is no hash or read on that apply. A
+  word counts where it is called, where a function is made under it,
+  where a `use` brings it in and where a path names it (`Index::hash`);
+  in a file whose `use` brings it in, it counts wherever it stands but
+  after a `.`, so `let rd = read;` counts. A hash or a read made with
+  `wire`'s or the index's own functions, which the counters inside
+  `Index::hash` and the apply's read do not see, turns the check red. The
+  check cannot see one made in a file it does not read, or through a name
+  it does not list. The slot's hash of a key's partition step is `wire`'s
+  `slot_of`, which no counter sees: the judge and the apply from bytes make
+  it, and the apply from tail rows takes the slot from its tail row.
 
 These scans make a split between the two builds less likely, not
 impossible: a scan of words cannot see a `usize` the compiler infers, such
