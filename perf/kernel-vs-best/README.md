@@ -58,12 +58,12 @@ Each form has its own store, so no form starts a round on places another form ha
 | Left out at B3 | Kernel's step | Best's matching piece | Pin |
 |---|---|---|---|
 | the fold, field writes in place, the apply from bytes | B4 | `apply_ops` on field writes | PK3, PK4 |
-| the judge: the ask read, the guards, the verdict; the log end, the overlay, the streams | B5 | `judge::parse`, `Judge::decide` | PK1, CP3 |
+| the judge: the ask read, the guards, the verdict; the log end, the overlay, the streams | built at B5, joins at B6 | `judge::parse`, `Judge::decide` | PK1, CP3 |
 | the batch, its seal with the CRC, the tail, the commit; the leader's apply from tail rows, with the fold and the notices | B6 | `Judge::encode_in_place` (its CRC off); notices on (lean) | PK1, PK5 |
 | the take and saved copies | B8 | its take | both take every step |
 | 10,000 rows; the apply after a lag (cold places) | B10 | | PK2, PK6 |
 
-PK3's and PK4's bars are open (DESIGN 7.2): the rule 5.6 gives does not yield a number. Step B4 built the fold and the notices, but a copy reaches them then only through a follower's apply from the log's bytes, PK4's frame; the leader's step PK1 times calls them from tail rows, at B6. So PK1's frame is as B3 left it through B4, and the fold and the notices join it at B6 (DESIGN 5.6).
+PK3's and PK4's bars are open (DESIGN 7.2): the rule 5.6 gives does not yield a number. Step B4 built the fold and the notices, but a copy reaches them then only through a follower's apply from the log's bytes, PK4's frame; the leader's step PK1 times calls them from tail rows, at B6. So PK1's frame is as B3 left it through B4, and the fold and the notices join it at B6 (DESIGN 5.6). Step B5 built the judge, with its warming, but the frame stays as B3 left it through B5 too: nothing empties the open batch, the waiting answers or the kept answers before step B6's seal and commit, so a round of 512,000 asks through the judge would grow them while the clock runs. The judge, best's judging pieces and the end of the bench's own warming join the frame together at B6 (DESIGN 5.6, and its open point in 7.2).
 
 ## Like for like
 
@@ -84,7 +84,7 @@ DESIGN 5.6 lists what keeps the two sides like for like. Here is how the bench h
 1. **Calls across a crate line.** For PK1 this leans against the kernel, so PK1 holding here holds with room. With no link-time optimisation, most of the bench's calls into the kernel are real calls: the hash, `KeyWords::pack`, `Chunks::place`, `Place::key_is` and `set_value`, several a record. Best does its whole step inside two calls. The compiler still inlines a few small functions across the line by itself: `Place::word`, `here_applied` and `set_applied`. For PK8 the two place forms must pay the same calls, so the byte form's twins of those three, and the helpers they call, are marked `#[inline]`. Before that fix the byte form paid about three calls a record the kernel's did not, and PK8 read too low.
 
    `calls.mjs` checks it in the built bench. Each form's round is a function of its own that is never inlined (`words_round`, `bytes_round`), so each form's timed loop is one piece of machine code; every form pays that one call a round of 512,000 records. From each round it counts each call into the bench's own code, which it follows (its steps and closures, and the kernel's generic code made for them, such as `Index::find` with the closure that compares a key), into the twin types (`Place`, `Chunks`, `Share` and their byte twins) and into the store parts both forms share (`Index`, `index::hash`, `Big`). The two rounds must make the same calls, each as many times, twin for twin, but `KeyWords::pack`, which only words need. Today each round's code holds 7 such calls: `Chunks::place` 3 (two in the warming, one in the key compare), and `place_mut`, `key_is`, `set_value` and the hash one each; the words round also holds `KeyWords::pack`. A call through an address it cannot trace back to a function fails it, never passes. Until the check of step B3's fixes it read only which methods had a function of their own anywhere in the bench, so a twin left a call in the timed loop passed it whenever the kernel's twin was made a function somewhere else. `plants.mjs` plants four such mistakes, one at a time, in a copy of the bench (and a fifth of another kind, on `cold`'s store: see "What the frame covers"), and wants `calls.mjs` to catch each and to pass the bench with no plant, and `run.sh` to stop before the bench on the fourth, the kernel's `Place::word` kept a call, and to stamp that run `with changes not committed` for a file the commit does not hold. The second plant is that blind spot: the byte form's `set_applied` left a call, and the kernel's taken as a function pointer outside the timed loop. The old `calls.mjs` passed it. Built once with link-time optimisation, PK1 read 1.224 against 1.351 to 1.429 without, while PK8 read 20.3 ns, about as without (below): the crate line now leans only on PK1. The kernel's own judge (B5) will call these inside its crate.
-2. **The warming is the bench's.** It may lean either way. DESIGN 0, pick 3, puts hash-first warming inside the judge's `Input::Asks` (B5). Until then the bench builds it from the kernel's public pieces: `Index::find` with a test that takes the first entry of the hash, then `Place::word` of words 4 and 15. Best's warming touches the same things (`warm_split`, then `warm_slots`).
+2. **The warming is the bench's.** It may lean either way. DESIGN 0, pick 3, puts hash-first warming inside the judge's `Input::Asks`, which step B5 built; the bench reaches the judge only at B6 (above). Until then the bench builds it from the kernel's public pieces: `Index::find` with a test that takes the first entry of the hash, then `Place::word` of words 4 and 15. Best's warming touches the same things (`warm_split`, then `warm_slots`).
 
 At step B3 a first try warmed only the first cache line of each place, where best warms both, and it read PK1 past the bar. It was fixed before any run was kept, and it is not kept as a file, so no number of it is given here.
 
@@ -145,7 +145,23 @@ Step B4 built the fold and the apply from bytes, which this frame does not reach
 | `9cf3378`, 3 | 135.8 | 113.7 | 99.6 | 259.0 | 1.357 | 22.4 ns | 1.927 |
 | `be1889d`, 3 | 135.5 | 115.7 | 101.5 | 289.4 | 1.360 | 20.9 ns | 2.039 |
 
-The pages' ranges stay the eight runs' of step B3. The fifteen runs kept on this frame at a commit, runs 1 to 15, read PK1 1.327 to 1.443; the four at step B4's commit read 1.356 to 1.443. Step B5 grows the frame (the judge, with its warming), so it starts its own kept runs (DESIGN 5.6).
+The pages' ranges stay the eight runs' of step B3. The fifteen runs kept on this frame at a commit, runs 1 to 15, read PK1 1.327 to 1.443; the four at step B4's commit read 1.356 to 1.443. Step B5 was to grow the frame (the judge, with its warming) and start its own kept runs; it did not grow it (below), so its runs read against these fifteen.
+
+## Readings at step B5 (provisional, V5-41)
+
+Step B5 built the judge, its tables and the open batch, but the frame is as step B3 left it (above, and DESIGN 5.6), with the bench's own warming. One file the timed rounds run changed: `index.rs`, where each of the 64 tables now counts its own changes, so a hole the judge's warming found stays good while other tables change (commit `613e7ed`). A find on a known key, which is all the frame does, reads no count, and each table's record grew by one word. `calls.mjs` counts the same 7 calls. Three runs on 2026-12-04 from 12:01 to 12:03 UTC at commit `00988e5`, the step's last before them, with no other build running. The box's load was 0.2 to 0.8 at their starts.
+
+| Run | words | bytes | best | cold | PK1 (bar 1.8) | PK8 (bar 48 ns) | cold over words |
+|---|---|---|---|---|---|---|---|
+| [16](results/run-16.txt) | 139.3 | 117.2 | 101.1 | 292.7 | 1.375 | 23.5 ns | 2.068 |
+| [17](results/run-17.txt) | 133.1 | 108.6 | 96.3 | 259.5 | 1.381 | 23.3 ns | 1.985 |
+| [18](results/run-18.txt) | 133.0 | 109.9 | 97.8 | 259.3 | 1.357 | 22.8 ns | 1.942 |
+
+- **No rise in PK1's part frame**: the middle of the three reads 1.375, under 1.443, the highest of the fifteen runs kept on this frame, and under 1.429, the highest of step B3's eleven (DESIGN 5.6).
+- **PK8 holds**, at 22.8 to 23.5 ns under its bar of 48, inside step B3's eleven runs' 19.1 to 25.8 ns. `cold` over `words` reads 1.94 to 2.07, about B3's 1.75 to 2.04.
+- **PK1 does not yet read the judge.** The step asked that the judge's warming replace the bench's, so PK1 would read the judge's. It was not done at B5 (above): these runs check only that the change to `index.rs` moved nothing. It is an open point until B6 (DESIGN 7.2).
+
+The eighteen runs kept on this frame at a commit, runs 1 to 18, read PK1 1.327 to 1.443.
 
 ## `equals` on wide rows
 
@@ -215,7 +231,7 @@ Every try's PK1 falls inside the eight runs' spread as built (1.351 to 1.429) bu
 - `calls.mjs`: the check that the two place forms are called alike in their timed rounds.
 - `plants.mjs`: the mistakes `calls.mjs`, `run.sh` and the bench's check must catch, each planted in a copy of the bench; run it after a change to `calls.mjs`, to `run.sh`, to the bench's forms or either place form, or to the toolchain.
 - `run.sh`: one run, stamped with its commit, toolchain, the call check and start, for `results/`; it stops before the bench if `calls.mjs` fails.
-- `results/run-1.txt` to `run-8.txt`: the eight recorded runs at `3cd718c`, whole; `run-9.txt` to `run-11.txt`: the three at `9cf3378`, after each form's round became a function of its own; `run-12.txt` to `run-15.txt`: the four at `be1889d`, step B4's.
+- `results/run-1.txt` to `run-8.txt`: the eight recorded runs at `3cd718c`, whole; `run-9.txt` to `run-11.txt`: the three at `9cf3378`, after each form's round became a function of its own; `run-12.txt` to `run-15.txt`: the four at `be1889d`, step B4's; `run-16.txt` to `run-18.txt`: the three at `00988e5`, step B5's.
 - `results/in-turn-*.txt`: step B3's commit `9cf3378` and step B4's `be1889d`, three runs of each in turn, from copies of the tree, so `run.sh` stamped `commit none`; each file's first line names the commit copied and its place in the turn.
 - `results/lto-look.txt`: one run built with link-time optimisation, not a pin.
 - `results/dial-*.txt`: the dial tries, each against a copy of the kernel with one constant changed. The copy was not a git checkout, so `run.sh` stamped `commit none`; each file's first line names the commit copied and the constant changed.
