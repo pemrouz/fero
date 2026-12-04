@@ -154,7 +154,7 @@ fn a_short_row_is_held_in_its_place_by_the_words_design_draws() {
     assert_eq!(p.word(5), u64::from_le_bytes(*b"ABCDEFGH"));
     assert_eq!(p.word(6), u64::from_le_bytes(*b"ij012345"));
     assert_eq!(p.word(7) & 0xff_ffff, u64::from(u32::from_le_bytes(*b"6789")) & 0xff_ffff);
-    assert_eq!(p.word(7) >> 32, 0, "bytes past the value are left as they were");
+    assert_eq!(p.word(7) >> 32, 0, "a new place's bytes past the value are 0");
 }
 
 #[test]
@@ -316,6 +316,32 @@ fn an_edit_past_the_value_is_refused() {
     assert_eq!(panic_text(|| p.write_at(&mut big, u32::MAX, b"a")).as_deref(), Some(stay));
     p.write_at(&mut big, 4, b"");
     assert_eq!(read(&p, &big).1, b"0123");
+}
+
+#[test]
+fn a_shorter_value_writes_only_the_words_it_covers() {
+    // DESIGN 2.3: the apply writes only the words the new value covers. A
+    // value that shrinks writes its own bytes and leaves the rest of the
+    // words as they were, holding the longer value's old bytes.
+    let mut big = Big::new();
+    let mut p = made(&mut big, b"abc", &run(b'z', 80));
+    let before = p;
+    p.set_value(&mut big, b"de");
+    assert_eq!(read(&p, &big), (b"abc".to_vec(), b"de".to_vec()));
+    // The key's 3 bytes and the value's 2 are bytes 0 to 4: all in word 5,
+    // whose last 3 bytes keep the old value's.
+    let mut w5 = before.word(5).to_le_bytes();
+    w5[3..5].copy_from_slice(b"de");
+    assert_eq!(p.word(5), u64::from_le_bytes(w5));
+    for k in 6..16 {
+        assert_ne!(before.word(k), 0, "word {k} held the old value");
+        assert_eq!(p.word(k), before.word(k), "word {k} is not written");
+    }
+    // Of the facts, only word 4 moves: the value's length.
+    for k in 0..4 {
+        assert_eq!(p.word(k), before.word(k), "word {k}");
+    }
+    assert_eq!(p.value_len(), 2);
 }
 
 #[test]
