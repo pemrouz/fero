@@ -22,7 +22,8 @@ they come in, is [DESIGN.md](DESIGN.md); code cites it by section, as
 ## The door
 
 Built so far: the door, step B1 of DESIGN 6, the row store's parts,
-step B2, and the fold and the apply from bytes, step B4 (below).
+step B2, the fold and the apply from bytes, step B4, and the judge with
+its tables and the open batch, step B5 (below).
 
 - `Group::step(chunks, input, effects)` is the one way in that changes a
   group. It clears the `Effects` it is given (keeping their room), matches
@@ -30,21 +31,25 @@ step B2, and the fold and the apply from bytes, step B4 (below).
   event of the leader-path page from E2 to E13: `Asks`, `HandIn`, `Seal`,
   `Appended`, `Dropped`, `Committed`, `Apply`, `Gained`, `Lost`, `Cut`,
   `Take` and `Listen`.
-- Of the inputs' functions only `Apply`'s is built. Each other one panics
-  with
+- Of the inputs' functions `Asks`'s and `Apply`'s are built. Each other
+  one panics with
   `kernel: Input::<name> is not built yet; step <step> builds it (DESIGN 6)`,
   so a run that reaches it stops there and says which step comes next.
 - The read views (`rows`, `table`, `log_end`, `read`, `read_pass`,
   `key_at`, and `tally` with that feature) take `&self` and show nothing
   until a step builds the state they read. `rows` shows the applied rows
-  since step B4.
+  since step B4. Since step B5, `table` shows the applied layer of the
+  stream table, the slot sequences and the writer time, and `log_end`
+  their layer at the log end with each key's facts there; `open` shows
+  the open batch's bytes and `waiting` the answers that wait on it.
 - `Chunks`, the resource's list of chunks of places, is passed into each
   step and view, never held by a group.
 
 `tests/door.rs` holds the door: each input not built yet panics, naming
 it and its step,
 a step clears the effects first, a group's slots are a power of two from 1
-to 65,536, and a new group shows nothing.
+to 65,536, and a new group shows no row, only a sequence of 0 for each
+slot and a writer time of 0, as the plain model's new copy does.
 
 ## The row store's parts
 
@@ -115,9 +120,16 @@ Built in step B4.
   writes it, which is also what a place holds. A whole-row set looks its
   key up in the key index before it makes a place, so a key has one place
   (`row-store.1`'s second marker). A record on a key with no row changes
-  nothing. An outcome record takes an offset and changes no row. An insert
-  is a kernel fault for now, since no judge takes one yet (step B5
-  decides).
+  nothing. An outcome record takes an offset and changes no row. A key
+  the judge took with no place is in the overlay, and the key index names
+  its overlay id: its first whole-row set applied makes its place, the
+  index entry then names the place with no new hash, and the key leaves
+  the overlay (DESIGN 2.6). The judge takes no insert (DESIGN 2.5), so an
+  insert in an entry is a kernel fault.
+- Each record, a change or an outcome, moves its slot's applied sequence
+  and notes its number in its writer's stream, with the answer a repeat
+  of it gets (`stream-numbers.5`); the batch's writer time moves the
+  applied time. Only the applied layer moves there.
 - `fold.rs`: one change folded into its row's place. It takes the
   change's field path and value, not the change, so a tail row's spans can
   feed it at step B6. A whole-row set sets the value; it leaves the row
@@ -157,6 +169,70 @@ place, spliced, or a whole new row) and that its bytes are `wire`'s. The
 simulator's event tables for E7 and E11 drive the apply too, long rows,
 refused edits and removed rows included, and each of the three markers
 turns them red when switched off (`sim-run kernel-events --off <id>`).
+
+## The judge and its tables
+
+Built in step B5.
+
+- `judge.rs`: `Input::Asks` judges a step's asks. First it warms them:
+  their keys hashed, then their first key index entries found, then both
+  cache lines of the places found touched, each pass over all the asks
+  before the next, so their cache misses overlap (DESIGN 0, pick 3). Then
+  it judges each ask in turn at the log end, in `writer-judging.7`'s
+  order:
+  1. the stream: an ask at or below its stream's mark is a repeat,
+     answered from its kept answer and never judged again
+     (`stream-numbers.4`, `.7`, `.8`), or `skipped` once the writer's floor
+     dropped that answer (`.9`); one whose number before is above the mark
+     is refused `gap` at once (`.6`);
+  2. what slice 1 leaves out, refused at once with an internal code
+     (`judge::LEFT_OUT`, 255, never sent): a count of writes not 1, a mark,
+     a guard past `version`, an insert or an order step, a name every
+     JavaScript value inherits, an array or bytes at any depth, a write
+     that would nest past 60. Nothing changes, not even the mark;
+  3. a field write to a row not there at the log end is refused
+     `absent-row` (`judged-writes.6`);
+  4. the version guard against the log-end version, else (0, 0)
+     (`judged-writes.1`); a failed one is refused `conflict` with the
+     version the row holds;
+  5. a remove of nothing writes a record with no change, answered with the
+     row's version (`judged-writes.4`);
+  6. the take: the record into the open batch, the key's log-end facts on
+     its place, or in the overlay for a key with no place yet, the mark
+     raised and the answer kept.
+- A final refusal (`client-sessions.7`): a first send's leaves no record
+  and its answer rests on the log end it was judged on; a resend's is
+  logged as an outcome record.
+- An answer that rests on the open batch's records waits in the group
+  (`Group::waiting`); one that rests on no record goes at once. Until
+  step B6 seals batches, nothing empties the open batch, and a kept answer
+  counts as committed once its entry is applied.
+- `end.rs`: a key's log-end facts, its place's (`writer-judging.1`), else
+  the overlay's (`fold-all.2`), else not there. The find the warming made
+  is the ask's one probe of the key index (CP3).
+- `overlay.rs`: the keys judged with no place yet, in a ring in the order
+  judged, with their bytes in one arena. A key leaves at its first record
+  applied, so the overlay keeps no count of records still to apply.
+- `streams.rs`: per slot and stream, the mark and the kept answers, as
+  applied and at the log end, in an open addressing table of its own.
+- `seq.rs` and `time.rs`: each slot's sequence and the writer time, as
+  applied and at the log end. A new copy shows a sequence of 0 for each
+  slot and a time of 0.
+- `batch.rs`: the open batch and the record writer. Each record takes its
+  slot's next sequence at the log end (`slot-sequence.1`) and carries the
+  writer's stream, number and floor (`stream-numbers.5`); its change is
+  copied from the ask's bytes once (CP2). The seal, with its checksum and
+  writer time, is step B6's.
+
+`tests/judge.rs` holds them, through the door: a write at the mark, one
+above it with a gap, a repeat until the floor drops its answer, a stale
+guard first sent and resent, a field write to a row not there, a remove
+of nothing, each thing left out, a new key in the overlay until its first
+record applies, an applied entry's numbers, sequences and time, and asks
+given in one step judged as if one at a time. With the `tally` feature it
+counts CP2 and CP3. The simulator's event tables for E2 and E4, and a
+seeded test against the plain model by bytes, drive the judge too
+([sim](../sim/README.md)).
 
 ## Rules the crate keeps
 
