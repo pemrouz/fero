@@ -30,7 +30,7 @@ use kernel::{Answer, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, R
 use wire::ask::{put_ask_write, AskParts, Guard};
 use wire::batch::{begin, seal, Head};
 use wire::change::{put_steps, Step, Type};
-use wire::record::{Body, HAS_MARK};
+use wire::record::HAS_MARK;
 use wire::slot::slot_of;
 use wire::value::{put_value, Value, DEPTH_MAX};
 use wire::{Keys, Reader, Version};
@@ -656,6 +656,7 @@ fn asks_in_one_step_are_judged_as_if_one_at_a_time() {
 #[cfg(feature = "tally")]
 mod counted {
     use super::*;
+    use wire::record::Body;
 
     /// CP2: each record's bytes are written into the batch once, and the
     /// change is copied from the ask once. The test holds the tally to
