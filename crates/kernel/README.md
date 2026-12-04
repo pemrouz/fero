@@ -118,33 +118,45 @@ Built in step B4.
   nothing. An outcome record takes an offset and changes no row. An insert
   is a kernel fault for now, since no judge takes one yet (step B5
   decides).
-- `fold.rs`: one change folded into its row's place. A whole-row set sets
-  the value; a whole remove empties it and keeps the place and its key. A
-  field write or a field remove runs `wire`'s edits, which copy `data` 5's
-  laws, so the row is the one a client's `data` makes (`fold-all.1`). The
-  version moves even when the value does not (`row-version.1`). A field
-  write whose new leaf has the old one's length, where every step walks
-  into an object, is written over the old leaf's bytes in place
-  (`wire::edit::leaf_span`, `Place::write_at`); every other one goes
-  through `set_at`, so the row and each refusal are `set_at`'s. A field
-  edit `wire` refuses (an array's item removed, an inherited name, past 60
-  deep) changes nothing, not even the version.
+- `fold.rs`: one change folded into its row's place. It takes the
+  change's field path and value, not the change, so a tail row's spans can
+  feed it at step B6. A whole-row set sets the value; it leaves the row
+  as it was when the row is there and its whole value is the value set,
+  by `Object.is` (a null over a null, the same boolean, int or text; never
+  an object). A whole remove empties the value and keeps the place and
+  its key. A field write or a field remove runs `wire`'s edits, which copy
+  `data` 5's laws, so the row is the one a client's `data` makes
+  (`fold-all.1`). The version moves even when the value does not
+  (`row-version.1`). Where every step walks into an object that holds the
+  field, `wire::edit::leaf_span` says where the old leaf sits: a new leaf
+  of its length is written over it in place (`Place::write_at`), and one
+  of another length is spliced in, with no second walk. Every other write
+  goes through `set_at`, so the row and each refusal are `set_at`'s. A
+  field edit `wire` refuses (an array's item removed, an inherited name,
+  past 60 deep) changes nothing, not even the version.
 - Each record that moved a row's version makes one notice: the change's
   type, whether the row is as it was, the row number and the version
   (SHAPES 10.6), with no bytes, since nothing listens before step B8. The
-  notices wait in the group's window for step B8's take, and
-  `Effects::made` counts a step's.
+  notice also says whether the record took the row out (`gone`, read by
+  `removed()`): only a whole remove does, though a field remove has the
+  same change type. The notices wait in the group's window for step B8's
+  take, and `Effects::made` counts a step's. As a follower, the apply
+  sets each found place's log-end facts to its applied ones.
 
 `tests/apply.rs` holds them, through the door: rows made, found and
 removed; every edit law `wire`'s tests pin, applied to a stored row and
 checked against `set_at`'s and `remove_at`'s bytes; a same-length write
 through an array index, and one that would nest past 60; wide rows, and
 rows that cross the 88-byte line; a seeded run of 3,000 batches against a
-plain model of rows; and each head check's fault. A unit test in
-`apply.rs` checks each notice's flags, row and version. The simulator's
-event tables for E7 and E11 drive the apply too, and each of the three
-markers turns them red when switched off (`sim-run kernel-events --off
-<id>`).
+plain model of rows; and each head check's fault. After every entry
+they check that each place's log end is its applied state. Unit tests in
+`apply.rs` check each notice's flags, row, version and removed bit on
+every way a fold can go, whole-row sets of the row's own value included;
+one in `fold.rs` checks which way each field edit went (the same, in
+place, spliced, or a whole new row) and that its bytes are `wire`'s. The
+simulator's event tables for E7 and E11 drive the apply too, long rows,
+refused edits and removed rows included, and each of the three markers
+turns them red when switched off (`sim-run kernel-events --off <id>`).
 
 ## Rules the crate keeps
 
