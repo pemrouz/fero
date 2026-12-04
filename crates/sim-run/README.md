@@ -123,8 +123,8 @@ only from step B7. `lead-scripts` refuses the kernel's path until step B7, `lead
 B9 (its plants switch the kernel's rules off) and `lead-path` until stage D (the design, 6); each
 exits 2 having run nothing. A seed on the kernel's path stops at the first input whose function the
 kernel has not built yet, red, with the panic that names the input and the step that builds it. At
-step B1 no input's function is built, and since step B5 only the judge's and the apply's are, so every
-seed still stops at its first input: `FAIL lead base kag-c0 seed 1: kernel: Input::Take is not built yet; step B8
+step B1 no input's function is built, and since step B6 only the judge's, the seal's, the append's, the
+commit's, the apply's and a first leader's gain on a new copy are, so every seed still stops at its first input: `FAIL lead base kag-c0 seed 1: kernel: Input::Take is not built yet; step B8
 builds it (DESIGN 6)`, the stand-in's first take (with a listener on, `Input::Listen`). Only `kag-c0` is built for the kernel, and on the
 kernel's path a plant, a call and a hand-in each stop the seed with the step that builds them.
 
@@ -164,5 +164,7 @@ quiets it, so a seed's panic is reported on one line; in a test that would hide 
 failure's message). `tests/kernel.rs` runs the runner as a process: a seed on the kernel's path stops at its
 first input not built, the model's path prints the same with and without `--path model`, a sweep on
 the kernel's path says so, the event tables are green while a rule no marker holds does not bite,
-and each rule step B4 marks (`fold-all.1`, `row-version.1`, `row-store.1`) turns both of the
-apply's tables red.
+and each rule step B4 marks (`fold-all.1`, `row-version.1`, `row-store.1`) turns the
+apply's three tables red (from bytes, from tail rows and the follower's), and each step B6 marks turns its own table red: `writer-time.3` and
+`batch-checksum.1` the seal's (E5), `writer-judging.2` and `.10` the commit's (E6), and
+`row-store.2`, `row-store.9` and `stream-numbers.5` the apply's from tail rows (E7).

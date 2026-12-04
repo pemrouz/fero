@@ -22,8 +22,9 @@ they come in, is [DESIGN.md](DESIGN.md); code cites it by section, as
 ## The door
 
 Built so far: the door, step B1 of DESIGN 6, the row store's parts,
-step B2, the fold and the apply from bytes, step B4, and the judge with
-its tables and the open batch, step B5 (below).
+step B2, the fold and the apply from bytes, step B4, the judge with
+its tables and the open batch, step B5, and the seal, the tail, the
+commit and the apply from tail rows, step B6 (below).
 
 - `Group::step(chunks, input, effects)` is the one way in that changes a
   group. It clears the `Effects` it is given (keeping their room), matches
@@ -31,7 +32,9 @@ its tables and the open batch, step B5 (below).
   event of the leader-path page from E2 to E13: `Asks`, `HandIn`, `Seal`,
   `Appended`, `Dropped`, `Committed`, `Apply`, `Gained`, `Lost`, `Cut`,
   `Take` and `Listen`.
-- Of the inputs' functions `Asks`'s and `Apply`'s are built. Each other
+- Of the inputs' functions `Asks`'s, `Seal`'s, `Appended`'s,
+  `Committed`'s and `Apply`'s are built, and `Gained`'s for a copy with
+  nothing to fold (step B6; every other gain is step B7's). Each other
   one panics with
   `kernel: Input::<name> is not built yet; step <step> builds it (DESIGN 6)`,
   so a run that reaches it stops there and says which step comes next.
@@ -41,7 +44,9 @@ its tables and the open batch, step B5 (below).
   since step B4. Since step B5, `table` shows the applied layer of the
   stream table, the slot sequences and the writer time, and `log_end`
   their layer at the log end with each key's facts there; `open` shows
-  the open batch's bytes and `waiting` the answers that wait on it.
+  the open batch's bytes and `waiting` the answers that wait, in the
+  order judged. With `tally`, `window` shows the notices made since the
+  last take and `room` each buffer's room (CP1).
 - `Chunks`, the resource's list of chunks of places, is passed into each
   step and view, never held by a group.
 
@@ -210,9 +215,8 @@ Built in step B5.
   logged as an outcome record.
 - An answer that rests on the open batch's records waits in the group
   (`Group::waiting`); one that rests on no record goes at once. Until
-  step B6 seals batches, nothing empties the open batch, and nothing counts
-  as committed: a kept answer names no entry until B6's append gives it
-  one, so a repeat waits even once its record's entry is applied.
+  step B6, nothing counted as committed; since B6 the answers wait in
+  the tail (below).
 - `end.rs`: a key's log-end facts, its place's (`writer-judging.1`), else
   the overlay's (`fold-all.2`), else not there. The find the warming made
   is the ask's one probe of the key index: when its first entry is not the
@@ -233,13 +237,12 @@ Built in step B5.
   writer's stream, number and floor (`stream-numbers.5`); its change is
   copied from the ask's bytes once (CP2). With the `tally` feature it
   counts its records, their bytes and the bytes of the changes it copies,
-  as it writes them. The seal, with its checksum and writer time, is step
-  B6's.
+  as it writes them. The seal is step B6's (below).
 
 `tests/judge.rs` holds them, through the door: a write at the mark, one
 above it with a gap, a repeat until the floor drops its answer, a stale
-guard first sent and resent, a repeat after its entry is applied, which
-still waits, a field write to a row not there, a remove
+guard first sent and resent, a repeat that waits until its kept answer
+commits, a field write to a row not there, a remove
 of nothing, each thing left out, a new key in the overlay until its first
 record applies, a log end kept through an apply of part of what was
 judged, an applied entry's numbers, sequences and time, and asks
@@ -248,6 +251,52 @@ counts CP2 and CP3. The simulator's event tables for E2 and E4, and a
 seeded test against the model's path, ask by ask and then in steps of
 several asks with part of what was judged applied, on nine keys and on
 1,200, drive the judge too ([sim](../sim/README.md)).
+
+## The seal, the tail and the commit
+
+Built in step B6.
+
+- `batch.rs`: `Input::Seal` fills the open batch's head (the term this
+  copy leads in, its first record's offset), writer time, at least the
+  clock given (`writer-time.3`), and the checksum over the batch
+  (`batch-checksum.1`). Then it swaps the sealed bytes into
+  `Effects::batch` and takes the buffer the caller left there, so the
+  caller keeps the free list of batch buffers and takes each batch out by
+  swap. A seal of no record gives no batch. A seal panics on a copy that
+  leads in no term, and while the batch sealed before it has no index.
+- `tail.rs`: a **tail row** for each record judged (its slot, sequence,
+  stream and numbers, its kind, where its key sat, the spans of its field
+  path and value, and who waits for its answer), a **batch row** for each
+  sealed batch, and the **rests**, answers with no record of their own.
+  `Input::Appended` gives the newest batch row its index.
+  `Input::Committed` walks the batch rows at or below the commit and sends
+  their answers, and the rests now due, in the order judged
+  (`writer-judging.2`, `.10`). A rest rests on the open batch if it holds
+  records, else on the newest batch not committed, else goes at once.
+- A kept answer names what holds its record in one unit on both layers:
+  an entry's index, or a batch number tagged `BATCH` until the commit
+  reaches it (DESIGN 2.6).
+- `apply.rs`: an entry that is the oldest batch this copy sealed in its
+  term applies from its tail rows (`row-store.9`): no key hashed and no
+  record read (`row-store.2`, CP4); the fold takes the field path read
+  over its span and the value's span. A key that left the overlay since
+  it was judged is found at its place. The rows, versions, notices and
+  tables are those the apply from bytes makes.
+
+`tests/tail.rs` holds them, through the door: a seal of nothing, a seal
+with no term, the sealed bytes read strictly and the same as `wire`'s
+writers give and as `wire`'s golden batch three, `Appended`, answers sent
+in the order judged at the commit, each place a rest can wait, a seal
+before the last batch has an index, a repeat that waits on its kept
+answer's batch, the overlay's move with a field write judged before it,
+and the apply from tail rows against the apply from bytes on seeded
+batches: the same rows, tables and notices. With the `tally` feature it
+counts CP4 and CP9. `tests/alloc.rs` holds CP1: a scan of the files a
+record runs through, and, with the `tally` feature, every buffer's room
+through 8,000 steps of steady records, which must not grow after the
+warm-up it names. The simulator's event tables for E5, E6 and E7 from tail
+rows, and the seeded test against the model's path from the seal to the
+apply, drive them too ([sim](../sim/README.md)).
 
 ## Rules the crate keeps
 
@@ -334,7 +383,9 @@ kernel` alone as well (DESIGN 5.4, gate 2).
 
     cargo test --release -p kernel
     cargo test --release -p kernel --features switch,tally
+    cargo test --release -p kernel --features switch,tally --test alloc
     node tools/kernel-switch.mjs
 
 The second line runs `row-store.1`'s bite test too; alone, it is
-`cargo test --release -p kernel --features switch --test store`.
+`cargo test --release -p kernel --features switch --test store`. The
+third is CP1 alone, as DESIGN 5.4's gate 12 runs it.
