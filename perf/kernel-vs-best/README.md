@@ -214,6 +214,43 @@ Step B6's review found that no timed number covered what steps B5 and B6 built, 
 
 The ratio is the kernel's whole step over best's, round by round, the median taken. Best's 242 ns a record in its own README is the same step on its own harness. PK1's bar of 1.8 was derived for "judge, seal (CRC on), apply" against that step, and names no writer count; which count it holds at is the owner's (DESIGN 7.3 item 8).
 
+## Readings after step B6's review (provisional, V5-41)
+
+Three runs on 2026-12-04 from 21:30 to 21:32 UTC at commit `5c075b9`, the commit that added the reading of the whole step, with no other build running. The box's load was 0.2 to 0.8 at their starts. `calls.mjs` counts the same 7 calls.
+
+The part frame, PK1's and PK8's, as before:
+
+| Run | words | bytes | best | cold | PK1 (bar 1.8) | PK8 (bar 48 ns) | cold over words |
+|---|---|---|---|---|---|---|---|
+| [25](results/run-25.txt) | 134.8 | 109.3 | 94.5 | 260.9 | 1.425 | 26.0 ns | 1.951 |
+| [26](results/run-26.txt) | 135.5 | 110.0 | 96.9 | 272.2 | 1.402 | 25.0 ns | 2.065 |
+| [27](results/run-27.txt) | 134.5 | 111.2 | 96.9 | 266.8 | 1.402 | 25.9 ns | 1.946 |
+
+The whole step, ns a record, and its ratio to best's whole step:
+
+| Run | best | 1 writer | 8 writers | 64 writers |
+|---|---|---|---|---|
+| [25](results/run-25.txt) | 255.9 | 600.7, 2.347 | 1,088.6, 4.253 | 1,204.1, 4.733 |
+| [26](results/run-26.txt) | 248.6 | 600.4, 2.436 | 1,019.1, 4.092 | 1,262.7, 4.836 |
+| [27](results/run-27.txt) | 258.9 | 626.1, 2.352 | 1,080.6, 4.116 | 1,163.8, 4.658 |
+
+Its parts, the middle of the three runs for each, ns a record:
+
+| Part | 1 writer | 8 writers | 64 writers | best's part |
+|---|---|---|---|---|
+| ask read | 148.4 | 157.2 | 150.7 | inside its judge |
+| judge | 269.0 | 507.2 | 578.0 | judge 183.4, its parse inside |
+| seal | 40.5 | 39.0 | 39.2 | close 0.5, its CRC off |
+| appended | 0.2 | 0.2 | 0.2 | |
+| committed | 15.3 | 16.6 | 17.0 | answer 3.2 |
+| apply | 129.1 | 361.9 | 418.7 | apply 65.1 |
+
+- **No rise in PK1's part frame**: the middle of the three reads 1.402, under 1.446, the highest of the twenty-four runs kept on this frame before them. PK8 reads 25.0 to 26.0 ns, and `cold` over `words` 1.95 to 2.07, both inside the twenty-four runs' spread (19.1 to 34.4 ns, 1.75 to 2.14).
+- **The whole step reads 2.35 times best's at one writer, 4.12 at 8 and 4.73 at 64** (the middle of three). PK1's bar of 1.8 leaves the kernel about 460 ns a record against best's 256 here; at one writer it takes about 600. The kernel's ask read and judge together take about 417 ns where best's judge, its parse inside, takes 183, and its apply 129 where best's takes 65; the seal's 40, most of it the CRC, is in what the bar was derived for. The reading has no bar, and this is a forecast for the owner, not a pin passed (DESIGN 7.3 item 8).
+- **More writers cost the judge and the apply, not the rest.** From 1 writer to 64 the judge grows by about 310 ns a record and the apply by about 290, while the ask read, the seal and the commit stay flat. Each writer has a stream in each of the 4,096 slots it writes, each with two layers of kept answers, each layer a block of its own on the heap: at 64 writers that is 262,144 streams. In a scratch copy of the kernel, outside the repo, touching both layers' first kept answer in the judge's warming cut the apply at 64 writers from about 419 to about 250 ns, and touching the stream table's entry in the warming cut nothing; so the apply's cost from writers is the kept answers' blocks, and the judge's is not yet found *(measured once outside the repo, provisional)*. The same copy skipped the walk of each value for left-out tags and read the judge 20 to 40 ns lower at one writer, inside its runs' spread.
+
+The twenty-seven runs kept on this frame at a commit, runs 1 to 27, read PK1 1.327 to 1.446.
+
 ## `equals` on wide rows
 
 `wire::value::equals` on an object of `n` keys against the same keys in reverse order, timed against the strict read of the reversed one, with a warm room for its keys. Many calls are timed in each block, the two in turn, 15 rounds; the reading is the median of the rounds' ratios.
@@ -283,7 +320,7 @@ Every try's PK1 falls inside the eight runs' spread as built (1.351 to 1.429) bu
 - `calls.mjs`: the check that the two place forms are called alike in their timed rounds.
 - `plants.mjs`: the mistakes `calls.mjs`, `run.sh` and the bench's check must catch, each planted in a copy of the bench; run it after a change to `calls.mjs`, to `run.sh`, to the bench's forms or either place form, or to the toolchain.
 - `run.sh`: one run, stamped with its commit, toolchain, the call check and start, for `results/`; it stops before the bench if `calls.mjs` fails.
-- `results/run-1.txt` to `run-8.txt`: the eight recorded runs at `3cd718c`, whole; `run-9.txt` to `run-11.txt`: the three at `9cf3378`, after each form's round became a function of its own; `run-12.txt` to `run-15.txt`: the four at `be1889d`, step B4's; `run-16.txt` to `run-18.txt`: the three at `00988e5`, step B5's; `run-19.txt` to `run-21.txt`: the three at `52b8b3e`, after the check of step B5's review fixes.
+- `results/run-1.txt` to `run-8.txt`: the eight recorded runs at `3cd718c`, whole; `run-9.txt` to `run-11.txt`: the three at `9cf3378`, after each form's round became a function of its own; `run-12.txt` to `run-15.txt`: the four at `be1889d`, step B4's; `run-16.txt` to `run-18.txt`: the three at `00988e5`, step B5's; `run-19.txt` to `run-21.txt`: the three at `52b8b3e`, after the check of step B5's review fixes; `run-22.txt` to `run-24.txt`: the three at `c0fc179`, step B6's; `run-25.txt` to `run-27.txt`: the three at `5c075b9`, with the first reading of the whole step.
 - `results/in-turn-*.txt`: step B3's commit `9cf3378` and step B4's `be1889d`, three runs of each in turn, from copies of the tree, so `run.sh` stamped `commit none`; each file's first line names the commit copied and its place in the turn.
 - `results/lto-look.txt`: one run built with link-time optimisation, not a pin.
 - `results/dial-*.txt`: the dial tries, each against a copy of the kernel with one constant changed. The copy was not a git checkout, so `run.sh` stamped `commit none`; each file's first line names the commit copied and the constant changed.
