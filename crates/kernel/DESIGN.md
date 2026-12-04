@@ -307,7 +307,7 @@ Answers resting on batches already appended keep waiting for their commit. Then 
 | `take() -> Taken` | `step(Take)` | maps call replies back to the world's `Ask` |
 | `listen(on)` | `step(Listen(on))`; it switches at the next take | |
 | `applied()`, `taken()` | `view::applied`, `view::taken` | |
-| `rows`, `table`, `log_end` | `view::rows`, `view::table`, `view::log_end` (cold code) | converts items; sorts none: each monitor sorts both sides before it compares, and the rows go into a sum that no order changes *(checked at B1: lead_monitor.rs `sorted`, `Digest`)* |
+| `rows`, `table`, `log_end` | `view::rows`, `view::table`, `view::log_end` (cold code) | converts items; sorts none: each monitor sorts both sides before it compares, and the rows go into a sum that no order changes *(checked at B1: lead_monitor.rs `sorted`, `Digest`)*. The trace's end-of-seed dump hashes the rows in the path's own order, so the same rows give the kernel's path a different trace hash than the model's; that is fine while no gate compares the two paths' trace hashes (gate 6 reads ModelPath's alone) *(checked at B1's review: lead.rs, the dump of `c.path.rows`)* |
 | `tally()` | `view::tally` | to `PathTally` |
 | `read`, `read_pass`, `key_at` | `view::read`, `view::read_pass`, `view::key_at`, as of the last take (`row-store.3`) | encodes the key; copies to a `Vec` |
 | `Plantable::set_plant(p)` | none | looks the plant up in `KERNEL_PLANTS` and keeps the rule id |

@@ -4,7 +4,9 @@
 //! The simulator's monitors read them after each event and compare them with
 //! the plain model's. Each view gives its items in the kernel's own order:
 //! the monitors compare them as sets, so neither the kernel nor the
-//! simulator's adapter sorts them.
+//! simulator's adapter sorts them. The simulator's trace hashes the rows
+//! in this order, so its hash differs from the model's path for the same
+//! rows; no gate compares the two.
 //!
 //! A view of state no step has built yet gives nothing: a group whose
 //! inputs all stop before they change it has no rows, no table and no log
