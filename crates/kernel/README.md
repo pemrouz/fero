@@ -246,8 +246,8 @@ judged, an applied entry's numbers, sequences and time, and asks
 given in one step judged as if one at a time. With the `tally` feature it
 counts CP2 and CP3. The simulator's event tables for E2 and E4, and a
 seeded test against the model's path, ask by ask and then in steps of
-several asks with part of what was judged applied, drive the judge too
-([sim](../sim/README.md)).
+several asks with part of what was judged applied, on nine keys and on
+1,200, drive the judge too ([sim](../sim/README.md)).
 
 ## Rules the crate keeps
 

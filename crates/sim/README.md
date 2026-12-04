@@ -110,7 +110,10 @@ same lines before and after these were added)*.
   the log end, the applied rows and tables and the counts too, but for what
   step B6 builds in the kernel (the entry a log-end kept answer names, the
   log end's writer time, the applies counted from the judge's parts). It
-  draws no text whole row there, as the world makes none. It reads
+  draws no text whole row there, as the world makes none. A third run
+  does the same with up to 64 asks a step on 1,200 keys, so that a
+  step's new keys grow the key index's tables, which nine keys never
+  did. It reads
   SHAPES's records through the plain codec and names no `wire` or
   `kernel` item.
 
