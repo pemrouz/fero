@@ -12,8 +12,10 @@
 //! never copies a place: each chunk is its own heap block, and only the
 //! list of blocks grows.
 //!
-//! The chunk's size is a dial: 1,024 places, 128 KiB, until step B3's bench
-//! gives a first measured value and slice 1b's runs settle it (DESIGN 7.2).
+//! The chunk's size is a dial: 1,024 places, 128 KiB. Step B3's bench
+//! (perf/kernel-vs-best) found its frame no faster or slower with 256 or
+//! 4,096 places, so this first value stands until slice 1b's runs settle
+//! it (DESIGN 7.2).
 //! In slice 1b the shell keeps a spare chunk ready, so the kernel allocates
 //! nothing when it takes one (ROWSTORE part 4); until then [`Chunks::take`]
 //! makes the chunk itself.
