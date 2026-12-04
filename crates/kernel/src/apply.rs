@@ -150,7 +150,7 @@ impl Group {
             let (row, folded) = match found {
                 Some(Ok(Id::Row(r))) => {
                     let p = c.place_mut(r);
-                    let folded = fold(p, big, &mut room.fold, &change, v);
+                    let folded = fold(p, big, &mut room.fold, change.path(), change.value(), v);
                     // A follower keeps no log-end facts apart from the
                     // applied ones.
                     p.set_end(p.applied(), p.here_applied());

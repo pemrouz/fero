@@ -28,8 +28,7 @@
 use alloc::vec::Vec;
 
 use rule::rule;
-use wire::change::Change;
-use wire::edit::{leaf_span, remove_at, set_at, Edit, Leaf, Span};
+use wire::edit::{leaf_span, remove_at, set_at, Edit, FieldPath, Leaf, Span};
 use wire::num::{len32, len64};
 use wire::value::by_value;
 use wire::{Refused, Version};
@@ -55,19 +54,28 @@ pub(crate) enum Folded {
     Moved { same: bool },
 }
 
-/// Folds `change`, a change read strictly, at version `v` into `place`,
-/// the place of its row. A whole-row set makes the row there; a whole
-/// remove takes it out, keeping the place and its key (`row-store.7` is
-/// slice 3).
+/// Folds a change read strictly, at version `v`, into `place`, the place of
+/// its row: `value` at the field `path`, or a remove at `path` when
+/// `value` is none. A whole-row set makes the row there; a whole remove
+/// takes it out, keeping the place and its key (`row-store.7` is slice
+/// 3). The fold takes the path and the value apart from their change, so
+/// that a tail row's spans can feed it too (DESIGN 2.6).
 ///
 /// A whole-row set leaves the row as it was when the row is there and its
 /// whole value is the value set, by `Object.is`, as `data` 5's lane reads
 /// it (SHAPES 10.6): only a value held by value can be, a null, a boolean,
 /// a number or a text. An object set over an equal one is a change, as at
 /// a leaf, and a set that makes the row never leaves it as it was.
-pub(crate) fn fold(place: &mut Place, big: &mut Big, buf: &mut Buffers, change: &Change<'_>, v: Version) -> Folded {
-    if change.path().left() == 0 {
-        let same = match change.value() {
+pub(crate) fn fold<'s>(
+    place: &mut Place,
+    big: &mut Big,
+    buf: &mut Buffers,
+    path: impl FieldPath<'s>,
+    value: Option<&[u8]>,
+    v: Version,
+) -> Folded {
+    if path.step_count() == 0 {
+        let same = match value {
             Some(value) => {
                 // Only a value of the old one's length can be it, so most
                 // sets read nothing back.
@@ -95,7 +103,7 @@ pub(crate) fn fold(place: &mut Place, big: &mut Big, buf: &mut Buffers, change: 
     }
     // Off, the field edit is skipped: the row keeps its bytes, and its
     // version moves as for a change (X7's kernel form, DESIGN 4.1).
-    let done = rule!("fold-all.1", edit(place, big, buf, change), off = Ok(false));
+    let done = rule!("fold-all.1", edit(place, big, buf, path, value), off = Ok(false));
     let Ok(same) = done else { return Folded::Nothing };
     // Off, a field write leaves the row's version as it was.
     let moved = rule!("row-version.1", v, off = place.applied());
@@ -105,12 +113,17 @@ pub(crate) fn fold(place: &mut Place, big: &mut Big, buf: &mut Buffers, change: 
 
 /// Writes a field edit into the row's bytes, by `wire`'s edits: `Ok(true)`
 /// when the row is as it was.
-fn edit(place: &mut Place, big: &mut Big, buf: &mut Buffers, change: &Change<'_>) -> Result<bool, Refused> {
-    let path = change.path();
-    let Buffers { value, edit } = buf;
+fn edit<'s>(
+    place: &mut Place,
+    big: &mut Big,
+    buf: &mut Buffers,
+    path: impl FieldPath<'s>,
+    value: Option<&[u8]>,
+) -> Result<bool, Refused> {
+    let Buffers { value: unpacked, edit } = buf;
     edit.clear();
-    let row = place.value(big, value);
-    let Some(new) = change.value() else {
+    let row = place.value(big, unpacked);
+    let Some(new) = value else {
         if remove_at(row, path, edit)? == Edit::Same {
             return Ok(true);
         }
