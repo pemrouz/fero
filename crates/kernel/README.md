@@ -21,7 +21,8 @@ they come in, is [DESIGN.md](DESIGN.md); code cites it by section, as
 
 ## The door
 
-Built so far: the door, step B1 of DESIGN 6.
+Built so far: the door, step B1 of DESIGN 6, and the row store's parts,
+step B2 (below).
 
 - `Group::step(chunks, input, effects)` is the one way in that changes a
   group. It clears the `Effects` it is given (keeping their room), matches
@@ -36,11 +37,53 @@ Built so far: the door, step B1 of DESIGN 6.
   `key_at`, and `tally` with that feature) take `&self` and show nothing
   until a step builds the state they read.
 - `Chunks`, the resource's list of chunks of places, is passed into each
-  step and view. It is empty until step B2.
+  step and view, never held by a group.
 
 `tests/door.rs` holds the door: each input's panic names it and its step,
 a step clears the effects first, a group's slots are a power of two from 1
 to 65,536, and a new group shows nothing.
+
+## The row store's parts
+
+Built in step B2. They stand alone so far: no input of the door reaches
+them before the apply, step B4.
+
+- `place.rs`: one **place**, a row's fixed spot, 128 bytes held as sixteen
+  `u64` words (DESIGN 2.3). Words 0 to 4 are the row's facts: the version
+  as applied, the version at the log end, step B8's take mark, the long
+  row's buffer, and the two lengths with the flags. Words 5 to 15 hold 88
+  bytes: the key's first bytes always, and the value after the key when
+  both fit. The words are lean: a key is packed once (`KeyWords`) and
+  compared word by word, a write touches only the words it covers, and a
+  same-length edit stays in place.
+- `big.rs`: a region's **long rows**. A row whose key and value do not fit
+  in 88 bytes keeps both in a buffer of its own. A buffer a row no longer
+  needs goes on a free list, last in first out, and keeps its room.
+- `index.rs`: a region's **key index**, from a key's 32-bit hash to its row
+  number, or to its overlay id while it has no place yet. It is 64 small
+  tables picked by the hash's top 6 bits, each open addressing with linear
+  probing, at most half full, growing alone, with backward-shift delete.
+  It never compares keys: a find asks the caller about each id of the
+  hash, and a miss gives back the hole where a put goes, so a key costs one
+  probe.
+- `chunks.rs`: the resource's **chunks** of places. A row number is the
+  chunk's number times 1,024, plus the place's index in it. The list grows
+  by a chunk and never moves a place. A region takes whole chunks through
+  its `Share`, so row numbers stay small and dense.
+
+`row-store.1`'s first marker is in `place.rs`: a new place takes its key's
+version and presence at the log end, not only its first record's.
+Switched off, it takes the record's own (plant X1). No event table can show
+that marker bite before step B4, so `tests/store.rs` shows it: with the
+`switch` feature, a test runs the named check in a copy of its own binary
+with `row-store.1` off, and wants it red there (DESIGN 5.4, gate 10).
+
+`tests/store.rs` and `tests/index.rs` hold the parts: the place's layout
+and its edges at 87, 88 and 89 bytes; keys longer than a place; the free
+list; the chunks' growth with no move; the index's runs that wrap past a
+table's end, deletes that must and must not shift, keys that share a
+table or a whole hash, and ids at the top; and seeded runs of the index,
+and of two regions on one list, against a `BTreeMap`.
 
 ## Rules the crate keeps
 
@@ -111,13 +154,16 @@ turn a test red. `tests/rules.rs` fails a test file that calls `Group::new`
 itself. `tests/door.rs` runs a copy of its own binary with `RULE_OFF` set,
 and fails if a group so made has a rule off; it needs no shell variable. A
 test that reaches a marker with no group must call `common::arm` first. No
-wall holds that, and no test does it yet: step B2's store tests are the
-first that might. A workspace run never builds the kernel without the
-switch, so the gates run `cargo test --release -p kernel` alone as well
-(DESIGN 5.4, gate 2).
+wall holds that; the store tests in `tests/store.rs` do it, since making a
+place reaches `row-store.1`'s marker. A workspace run never builds the
+kernel without the switch, so the gates run `cargo test --release -p
+kernel` alone as well (DESIGN 5.4, gate 2).
 
 ## Run the tests
 
     cargo test --release -p kernel
     cargo test --release -p kernel --features switch,tally
     node tools/kernel-switch.mjs
+
+The second line runs `row-store.1`'s bite test too; alone, it is
+`cargo test --release -p kernel --features switch --test store`.
