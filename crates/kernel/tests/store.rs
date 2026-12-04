@@ -199,6 +199,35 @@ fn a_row_fits_its_place_up_to_88_bytes_of_key_and_value() {
 }
 
 #[test]
+fn a_key_of_88_bytes_fits_its_place_only_with_no_value() {
+    // The key fills all 88 bytes, so the row is inline only while its
+    // value is empty: a removed row's, or a whole-row set of no bytes. Such
+    // a row must still be found by its key, or the apply would give the
+    // key a second place (plant X2's failure).
+    let mut big = Big::new();
+    let key = run(b'a', 88);
+    let mut p = made(&mut big, &key, b"");
+    assert!(p.is_inline() && p.big().is_none(), "88 bytes of key and none of value fit");
+    assert_eq!(big.made(), 0);
+    assert_eq!(read(&p, &big), (key.clone(), Vec::new()));
+    assert!(p.key_is(&big, &KeyWords::pack(&key)));
+    for at in [0, 44, 87] {
+        let mut other = key.clone();
+        other[at] ^= 1;
+        assert!(!p.key_is(&big, &KeyWords::pack(&other)), "byte {at}");
+    }
+    assert!(!p.key_is(&big, &KeyWords::pack(&key[..87])), "a byte shorter");
+    // One byte of value makes it a long row, and none makes it inline again.
+    p.set_value(&mut big, b"v");
+    assert!(!p.is_inline() && p.big().is_some());
+    assert!(p.key_is(&big, &KeyWords::pack(&key)));
+    p.set_value(&mut big, b"");
+    assert!(p.is_inline() && p.big().is_none());
+    assert_eq!(read(&p, &big), (key.clone(), Vec::new()));
+    assert!(p.key_is(&big, &KeyWords::pack(&key)), "found again once its value is gone");
+}
+
+#[test]
 fn a_value_that_grows_past_its_place_moves_apart_and_comes_back() {
     let mut big = Big::new();
     let key = run(b'k', 10);
@@ -489,11 +518,14 @@ impl Draws {
     }
 }
 
-/// Region `r`'s key number `n`: short, or one in 7 longer than a place.
+/// Region `r`'s key number `n`: short; or one in 7 longer than a place;
+/// or one in 7 exactly 88 bytes, inline only with no value.
 fn key_of(r: u32, n: u32) -> Vec<u8> {
     let mut key = format!("r{r}/k{n}").into_bytes();
     if n.is_multiple_of(7) {
         key.extend(run(u8::try_from(n % 200).unwrap(), 90 + n % 110));
+    } else if n % 7 == 3 {
+        key.resize(88, u8::try_from(n % 251).unwrap());
     }
     key
 }
