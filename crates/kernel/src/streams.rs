@@ -101,6 +101,9 @@ pub(crate) struct Streams {
     /// How many slots the index has, a power of two.
     size: u32,
     list: Vec<Stream>,
+    /// How many finds it made, when the tally is built (CP3).
+    #[cfg(feature = "tally")]
+    pub(crate) finds: u64,
 }
 
 /// The first size of the index.
@@ -108,12 +111,22 @@ const START: u32 = 16;
 
 impl Streams {
     pub(crate) fn new() -> Streams {
-        Streams { slots: vec![0; ix(START)], size: START, list: Vec::new() }
+        Streams {
+            slots: vec![0; ix(START)],
+            size: START,
+            list: Vec::new(),
+            #[cfg(feature = "tally")]
+            finds: 0,
+        }
     }
 
     /// The number of `(slot, stream)`, made if the table has no such
     /// stream yet: one probe of the table's own index.
     pub(crate) fn find(&mut self, slot: u16, stream: u64) -> u32 {
+        #[cfg(feature = "tally")]
+        {
+            self.finds += 1;
+        }
         let mask = self.size - 1;
         let mut at = start(slot, stream, mask);
         loop {

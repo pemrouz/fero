@@ -41,10 +41,6 @@ pub(crate) struct End {
     /// Whether the version read differs from the place's applied one.
     #[cfg_attr(not(feature = "tally"), allow(dead_code))]
     pub(crate) differs: bool,
-    /// How many finds of the key index it took beyond the warming's: 0 or
-    /// 1.
-    #[cfg_attr(not(feature = "tally"), allow(dead_code))]
-    pub(crate) finds: u32,
 }
 
 /// What the facts are read from.
@@ -70,10 +66,10 @@ fn holds(s: Store<'_>, id: Id, key: &KeyWords<'_>) -> bool {
 /// warming found for it. `remove`: the ask removes, so presence is read for
 /// a remove.
 pub(crate) fn end_of(s: Store<'_>, hash: u32, key: &KeyWords<'_>, warm: Result<Id, Hole>, remove: bool) -> End {
-    let (found, finds) = match warm {
-        Ok(id) if holds(s, id, key) => (Ok(id), 0),
-        Err(hole) if s.index.fresh(&hole) => (Err(hole), 0),
-        _ => (s.index.find(hash, |id| holds(s, id, key)), 1),
+    let found = match warm {
+        Ok(id) if holds(s, id, key) => Ok(id),
+        Err(hole) if s.index.fresh(&hole) => Err(hole),
+        _ => s.index.find(hash, |id| holds(s, id, key)),
     };
     match found {
         Ok(Id::Row(r)) => {
@@ -85,13 +81,13 @@ pub(crate) fn end_of(s: Store<'_>, hash: u32, key: &KeyWords<'_>, warm: Result<I
             // A remove reads presence at the log end too. Off, the applied
             // one (plant M1p).
             let here = if remove { rule!("judged-writes.4", here, off = p.here_applied()) } else { here };
-            End { version, here, at: At::Row(r), differs: version != p.applied(), finds }
+            End { version, here, at: At::Row(r), differs: version != p.applied() }
         }
         Ok(Id::Overlay(o)) => {
             let (version, here) = s.overlay.end(o);
-            End { version, here, at: At::Overlay(o), differs: false, finds }
+            End { version, here, at: At::Overlay(o), differs: false }
         }
-        Err(hole) => End { version: Version::ZERO, here: false, at: At::Hole(hole), differs: false, finds },
+        Err(hole) => End { version: Version::ZERO, here: false, at: At::Hole(hole), differs: false },
     }
 }
 

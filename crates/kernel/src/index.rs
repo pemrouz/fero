@@ -118,6 +118,10 @@ impl Table {
 pub struct Index {
     tables: Vec<Table>,
     len: u32,
+    /// How many finds it made, when the tally is built (CP3). A cell, so a
+    /// find keeps taking the index unchanged.
+    #[cfg(feature = "tally")]
+    finds: core::cell::Cell<u64>,
 }
 
 impl Default for Index {
@@ -140,7 +144,20 @@ impl Index {
     #[must_use]
     pub fn new() -> Index {
         let tables = (0..TABLES).map(|_| Table { slots: vec![0; ix(START)], len: 0, stamp: 0 }).collect();
-        Index { tables, len: 0 }
+        Index {
+            tables,
+            len: 0,
+            #[cfg(feature = "tally")]
+            finds: core::cell::Cell::new(0),
+        }
+    }
+
+    /// How many finds it made: each call of [`Index::find`], whoever made
+    /// it (CP3).
+    #[cfg(feature = "tally")]
+    #[must_use]
+    pub fn finds(&self) -> u64 {
+        self.finds.get()
     }
 
     /// How many keys the index holds.
@@ -168,6 +185,8 @@ impl Index {
     /// The key whose hash is `hash` and for whose id `is` says yes; or
     /// else the hole where a put of that key goes.
     pub fn find(&self, hash: u32, mut is: impl FnMut(Id) -> bool) -> Result<Id, Hole> {
+        #[cfg(feature = "tally")]
+        self.finds.set(self.finds.get() + 1);
         let table = &self.tables[ix(hash >> (32 - TABLE_BITS))];
         let mask = table.mask();
         let mut slot = hash & mask;

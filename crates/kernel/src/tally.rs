@@ -37,10 +37,12 @@ pub struct Tally {
     pub calls_taken: u64,
     /// Hand-ins dropped as late. Stage D.
     pub hands_dropped: u64,
-    /// Finds of the key index the judge made: the warming's one for each
-    /// ask, and each find again (CP3).
+    /// Finds of the key index, counted inside the find, whoever made it:
+    /// the judge's warming one for each ask, and each find again; the
+    /// apply one for each record with a row (CP3).
     pub index_finds: u64,
-    /// Probes of the stream table the judge made (CP3).
+    /// Finds of the stream table, counted inside the find: the judge one
+    /// for each ask, the apply one for each record with a row (CP3).
     pub stream_finds: u64,
     /// Records the judge wrote into the open batch.
     pub records: u64,

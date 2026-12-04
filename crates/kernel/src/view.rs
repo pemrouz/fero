@@ -204,6 +204,7 @@ impl Group {
     #[cfg(feature = "tally")]
     #[must_use]
     pub fn tally(&self) -> Tally {
-        self.tally
+        // The two tables count their own finds, where they are made.
+        Tally { index_finds: self.index.finds(), stream_finds: self.streams.finds, ..self.tally }
     }
 }

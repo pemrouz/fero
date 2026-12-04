@@ -126,10 +126,6 @@ impl Group {
             }
         }
         warm.touched ^= acc;
-        #[cfg(feature = "tally")]
-        {
-            self.tally.index_finds += len64(asks);
-        }
     }
 
     /// Judges the `k`th ask of the step.
@@ -141,7 +137,6 @@ impl Group {
         // key, so two rows of one partition may part.
         let slot = rule!("record-key.1", ch.slot(mask), off = wire::slot::slot_of(ch.rows().bytes(), mask));
         let sid = self.streams.find(slot, p.stream);
-        count!(self, stream_finds);
         let mark = self.streams.mark(sid);
         // A repeat is never judged again. Off, it is judged as new.
         if rule!("stream-numbers.7", p.number <= mark, off = false) {
@@ -169,7 +164,6 @@ impl Group {
         let end = end_of(store, h, &key, self.warm.found[ix(k)], remove);
         #[cfg(feature = "tally")]
         {
-            self.tally.index_finds += u64::from(end.finds);
             if end.differs {
                 self.tally.end_differs += 1;
             }
