@@ -1,0 +1,391 @@
+//! CP1 (DESIGN 5.5): no heap call a record in steady state, and none a
+//! batch when the caller's buffers come back.
+//!
+//! The workspace forbids `unsafe`, in its tests too, so no counting
+//! allocator can watch the calls; that one block waits on the owner
+//! (DESIGN 7.3 item 12). Two checks stand in for it, as `wire`'s
+//! `tests/alloc.rs` does for its writers and reads:
+//! - in every file a record runs through, from the judge to the apply, no
+//!   word that makes a heap block of its own appears, but in the items
+//!   [`LEFT_OUT`] names, each with its reason: a new group's tables, and
+//!   what only a new key or a new stream runs (a table grown, a chunk of
+//!   places taken). So a record can make a heap call only by growing one
+//!   of the group's own buffers past its room. The scan cannot see a heap
+//!   call made through a type it does not name;
+//! - with the `tally` feature, a group fed steady records: whole-row sets
+//!   whose values cross a place's 88 bytes both ways, wide rows of 20
+//!   keys, field writes of a leaf of its own length and of another, field
+//!   removes, and removes and re-adds, all on known keys in streams
+//!   already noted, each judged, sealed, appended, committed and applied
+//!   from its tail rows, the caller handing each sealed batch on by swap
+//!   and giving its buffer back once applied. No buffer gives its block
+//!   back, so a heap call that grows one shows as more room
+//!   ([`kernel::Group::room`]). After a warm-up the test names, no room
+//!   grows. The window of notices is left out of the sum: it grows until
+//!   step B8's take empties it.
+
+extern crate alloc;
+
+use std::fs;
+use std::path::Path;
+
+/// The files a record runs through: the door, the judge, the open batch
+/// and the seal, the tail, the apply and the fold, and the tables they
+/// read and write.
+const FILES: &[&str] = &[
+    "group.rs",
+    "input.rs",
+    "effect.rs",
+    "judge.rs",
+    "end.rs",
+    "batch.rs",
+    "tail.rs",
+    "apply.rs",
+    "fold.rs",
+    "place.rs",
+    "index.rs",
+    "overlay.rs",
+    "streams.rs",
+    "seq.rs",
+    "time.rs",
+    "big.rs",
+    "chunks.rs",
+];
+
+/// The items of a file the scan leaves out, by the line that starts each
+/// (its indent aside), and why.
+const LEFT_OUT: &[(&str, &str, &str)] = &[
+    ("group.rs", "pub fn new(o: &GroupOpts) -> Group {", "a new group, made once"),
+    ("index.rs", "pub fn new() -> Index {", "a new group's key index"),
+    ("index.rs", "fn grow(table: &mut Table) {", "a table grows for new keys, not for a known key's record"),
+    ("streams.rs", "pub(crate) fn new() -> Streams {", "a new group's stream table"),
+    ("streams.rs", "fn grow(&mut self) {", "the stream index grows for new streams"),
+    ("seq.rs", "pub(crate) fn new(slots: u32) -> Seq {", "a new group's slot sequences"),
+    ("chunks.rs", "use alloc::boxed::Box;", "a chunk of places is a box"),
+    ("chunks.rs", "pub struct Chunks {", "the list of chunks, by its type"),
+    ("chunks.rs", "pub fn take(&mut self) -> u32 {", "a new chunk of places, which only new keys reach"),
+    ("apply.rs", "mod tests {", "unit tests"),
+    ("fold.rs", "mod tests {", "unit tests"),
+    ("overlay.rs", "mod tests {", "unit tests"),
+    ("streams.rs", "mod tests {", "unit tests"),
+];
+
+/// Words that make or may make a heap block of their own. Growing one of
+/// the group's own buffers (`push`, `extend_from_slice`, `insert`) is not
+/// here: the room check below sees it.
+const MAKES: &[&str] = &[
+    "vec!",
+    "Vec::new",
+    "VecDeque::new",
+    "with_capacity",
+    "Box",
+    "into_boxed",
+    "String",
+    "collect(",
+    "collect::",
+    "to_vec",
+    "to_owned",
+    "to_string",
+    "format!",
+    "BTreeMap",
+    "BTreeSet",
+    "Rc<",
+    "Arc<",
+    ".clone()",
+    "concat",
+    ".join(",
+    "mem::take",
+    "mem::replace",
+    ".sort(",
+    "sort_by(",
+    "sort_by_key(",
+    "sort_by_cached_key(",
+];
+
+/// How much deeper in brackets the code of a line leaves the file.
+fn depth_change(code: &str) -> i64 {
+    code.chars()
+        .map(|c| match c {
+            '{' | '[' | '(' => 1,
+            '}' | ']' | ')' => -1,
+            _ => 0,
+        })
+        .sum()
+}
+
+/// Whether the code of a line holds a bracket inside a string or a
+/// character, which would throw the count of depth off.
+fn bracket_quoted(code: &str) -> bool {
+    let brackets = |t: &str| t.contains(['{', '}', '[', ']', '(', ')']);
+    let in_string = code.split('"').skip(1).step_by(2).any(brackets);
+    let in_char = ["'{'", "'}'", "'['", "']'", "'('", "')'"].iter().any(|c| code.contains(c));
+    in_string || in_char
+}
+
+#[test]
+fn a_record_runs_through_no_word_that_makes_a_heap_block() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut left_out = 0;
+    for file in FILES {
+        let text = fs::read_to_string(src.join(file)).unwrap();
+        let mut depth = 0i64;
+        let mut skip: Option<i64> = None;
+        for (n, line) in text.lines().enumerate() {
+            let code = line.split("//").next().unwrap();
+            let at = format!("{file}:{}", n + 1);
+            // A panic's message may hold a bracket: the depth counts code.
+            let counted =
+                if bracket_quoted(code) { code.split('"').step_by(2).collect::<String>() } else { code.to_string() };
+            if skip.is_none() && LEFT_OUT.iter().any(|&(f, head, _)| f == *file && line.trim() == head) {
+                skip = Some(depth);
+                left_out += 1;
+            }
+            depth += depth_change(&counted);
+            if let Some(start) = skip {
+                if depth <= start {
+                    skip = None;
+                }
+                continue;
+            }
+            for word in MAKES {
+                assert!(!code.contains(word), "{at}: `{word}` may make a heap block: {line}");
+            }
+        }
+        assert_eq!((depth, skip), (0, None), "{file}: the brackets do not balance");
+    }
+    // Every item left out is there to be left out, so a renamed one is
+    // scanned, not passed over.
+    assert_eq!(left_out, LEFT_OUT.len());
+}
+
+#[cfg(feature = "tally")]
+mod common;
+
+/// With the `tally` feature: the room of every buffer through steady
+/// records.
+#[cfg(feature = "tally")]
+mod room {
+    use alloc::collections::VecDeque;
+
+    use kernel::{Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
+    use wire::ask::{put_ask_write, AskParts, Guard};
+    use wire::change::{Step, Type};
+    use wire::value::{put_value, Value};
+    use wire::{Keys, Reader};
+
+    use super::common::group;
+
+    const OPTS: GroupOpts = GroupOpts { resource: [9; 16], group: 2, slots: 16 };
+    /// Known keys, in one partition so one slot, and the writers' streams,
+    /// numbered in that slot.
+    const KEYS: u64 = 24;
+    const STREAMS: usize = 4;
+    /// Records a step, which the seal makes one batch.
+    const PER: u64 = 8;
+    /// Batches committed but not yet applied: the apply lags.
+    const LAG: usize = 2;
+
+    /// A small seeded source of numbers.
+    struct Seeded(u64);
+
+    impl Seeded {
+        fn below(&mut self, n: u64) -> u64 {
+            self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (self.0 >> 33) % n
+        }
+    }
+
+    /// The row key of known key `k`.
+    fn rows(k: u64) -> [String; 2] {
+        [String::from("part"), format!("row-{k}")]
+    }
+
+    /// A value's bytes.
+    fn enc(v: &Value) -> Vec<u8> {
+        let mut out = Vec::new();
+        put_value(&mut out, v);
+        out
+    }
+
+    /// A whole row of one of three kinds: short, held in its place; long,
+    /// past its place's 88 bytes; or wide, 20 keys.
+    fn row(kind: u64, n: u64) -> Value {
+        let a = Value::Int(i32::try_from(n % 1000).unwrap());
+        match kind {
+            0 => Value::Object(vec![("a".into(), a), ("b".into(), Value::Text("short".into()))]),
+            1 => {
+                let long = "x".repeat(100 + usize::try_from(n % 40).unwrap());
+                Value::Object(vec![("a".into(), a), ("b".into(), Value::Text(long))])
+            }
+            _ => Value::Object(
+                core::iter::once(("a".into(), a)).chain((0..19).map(|f| (format!("f{f:02}"), Value::Int(f)))).collect(),
+            ),
+        }
+    }
+
+    /// One ask's write: its type, row key, field path and value.
+    struct W {
+        ty: Type,
+        key: u64,
+        path: Vec<&'static str>,
+        value: Option<Value>,
+    }
+
+    /// A steady write on a known key: most are whole sets of the three
+    /// kinds, then field writes of `a` (its own length) and `b` (another
+    /// length, on a short row it stays short), field removes of `b`, and
+    /// whole removes. A key removed is re-added by its next write, a whole
+    /// set, so no write is refused and no answer rests: `here` says which
+    /// keys are there at the log end.
+    fn steady(r: &mut Seeded, n: u64, here: &mut [bool]) -> W {
+        let key = r.below(KEYS);
+        let k = usize::try_from(key).unwrap();
+        let pick = if here[k] { r.below(12) } else { 0 };
+        let (ty, path, value) = match pick {
+            0..=5 => (Type::Update, vec![], Some(row(r.below(3), n))),
+            6..=7 => (Type::Update, vec!["a"], Some(Value::Int(i32::try_from(n % 100).unwrap()))),
+            8 => (Type::Update, vec!["b"], Some(Value::Text("other".into()))),
+            9 => (Type::Remove, vec!["b"], None),
+            _ => (Type::Remove, vec![], None),
+        };
+        here[k] = !(ty == Type::Remove && path.is_empty());
+        W { ty, key, path, value }
+    }
+
+    /// The caller: one group, its chunks and effects, the log's batches
+    /// not yet applied, and the free list of buffers.
+    struct Caller {
+        g: Group,
+        c: Chunks,
+        fx: Effects,
+        numbers: [u64; STREAMS],
+        index: u64,
+        log: VecDeque<(u64, Vec<u8>)>,
+        free: Vec<Vec<u8>>,
+    }
+
+    impl Caller {
+        /// One step: `writes` judged, sealed into a buffer from the free
+        /// list, appended and committed; then the batches more than
+        /// `LAG` behind applied, each buffer given back once applied.
+        fn step(&mut self, r: &mut Seeded, writes: &[W]) {
+            let bytes: Vec<Vec<u8>> = writes
+                .iter()
+                .map(|w| {
+                    let key = rows(w.key);
+                    let rows: Vec<Step<'_>> = key.iter().map(|s| Step::Text(s)).collect();
+                    let path: Vec<Step<'_>> = w.path.iter().map(|s| Step::Text(s)).collect();
+                    let value = w.value.as_ref().map(enc);
+                    let mut out = Vec::new();
+                    put_ask_write(&mut out, w.ty, &rows, &path, None, value.as_deref(), Guard::None);
+                    out
+                })
+                .collect();
+            let mut keys = Keys::new();
+            let asks: Vec<kernel::Ask<'_>> = bytes
+                .iter()
+                .map(|b| {
+                    let s = r.below(u64::try_from(STREAMS).unwrap());
+                    let n = &mut self.numbers[usize::try_from(s).unwrap()];
+                    *n += 1;
+                    let write = Reader::new(b).ask_write(&mut keys).unwrap();
+                    // The number before is 0: a field write refused on a
+                    // removed row leaves the mark where it was, and the
+                    // writer's next ask is not refused `gap` for it.
+                    let floor = n.saturating_sub(8);
+                    let parts = AskParts { stream: s + 1, number: *n, floor, copy: 0, before: 0, count: 1, write };
+                    kernel::Ask { reply: Reply { link: 1, tag: 2, ask: *n, session: 3 }, parts }
+                })
+                .collect();
+            self.g.step(&mut self.c, Input::Asks(&asks), &mut self.fx);
+            // The seal takes a buffer from the free list: the caller puts it
+            // in the effects, and takes the sealed batch out by swap.
+            let mut buffer = self.free.pop().unwrap_or_default();
+            core::mem::swap(&mut self.fx.batch, &mut buffer);
+            self.g.step(&mut self.c, Input::Seal { clock: self.index }, &mut self.fx);
+            let mut sealed = Vec::new();
+            core::mem::swap(&mut self.fx.batch, &mut sealed);
+            assert!(!sealed.is_empty(), "every step's writes seal a batch");
+            self.index += 1;
+            self.g.step(&mut self.c, Input::Appended { index: self.index, term: 1 }, &mut self.fx);
+            self.g.step(&mut self.c, Input::Committed { index: self.index }, &mut self.fx);
+            self.log.push_back((self.index, sealed));
+            while self.log.len() > LAG {
+                let (index, data) = self.log.pop_front().unwrap();
+                self.g.step(&mut self.c, Input::Apply(Entry { index, term: 1, data: &data }), &mut self.fx);
+                self.free.push(data);
+            }
+        }
+
+        /// The room of the group's buffers and the caller's that go round:
+        /// the free list's, the log's and the effects'.
+        fn room(&self) -> u64 {
+            let cap = |n: usize| u64::try_from(n).unwrap();
+            let free: u64 = self.free.iter().map(|b| cap(b.capacity())).sum();
+            let log: u64 = self.log.iter().map(|(_, b)| cap(b.capacity())).sum();
+            let fx = cap(self.fx.answers.capacity()) * 64 + cap(self.fx.batch.capacity());
+            self.g.room().steady() + free + log + fx
+        }
+    }
+
+    /// The rounds of steady records the test runs, and the warm-up it
+    /// names: the rounds in which a buffer may still grow. Buffers of mixed
+    /// room go round the long rows' free list, so their growth falls off
+    /// slowly (DESIGN 6, B6's row), and a key index table may double once
+    /// for a step whose keys all fall in it (CP3's room, 5.6). On this seed
+    /// the last room grew in round 1,908 of 60,000 *(measured once while
+    /// writing the test)*; the test checks the 6,000 rounds after a
+    /// warm-up of 2,000.
+    const ROUNDS: u64 = 8_000;
+    const WARM: u64 = 2_000;
+
+    #[test]
+    #[allow(clippy::print_stdout)]
+    fn steady_records_grow_no_buffer_after_their_warm_up() {
+        let mut r = Seeded(7);
+        let mut caller = Caller {
+            g: group(&OPTS),
+            c: Chunks::new(),
+            fx: Effects::new(),
+            numbers: [0; STREAMS],
+            index: 0,
+            log: VecDeque::with_capacity(LAG + 2),
+            free: Vec::with_capacity(LAG + 2),
+        };
+        caller.g.step(&mut caller.c, Input::Gained { term: 1, tail: &[] }, &mut caller.fx);
+        // Not steady: every key made, and every stream noted.
+        for k in 0..KEYS {
+            caller.step(&mut r, &[W { ty: Type::Update, key: k, path: vec![], value: Some(row(0, k)) }]);
+        }
+        for _ in 0..STREAMS * 4 {
+            caller.step(&mut r, &[W { ty: Type::Update, key: 0, path: vec![], value: Some(row(0, 0)) }]);
+        }
+        let places = caller.c.count();
+        let mut last = caller.room();
+        let mut grew = Vec::new();
+        let mut n = 0;
+        let mut here = vec![true; usize::try_from(KEYS).unwrap()];
+        for round in 0..ROUNDS {
+            let writes: Vec<W> = (0..PER)
+                .map(|_| {
+                    n += 1;
+                    steady(&mut r, n, &mut here)
+                })
+                .collect();
+            caller.step(&mut r, &writes);
+            let now = caller.room();
+            if now != last {
+                grew.push((round, caller.g.room()));
+                last = now;
+            }
+        }
+        assert_eq!(caller.c.count(), places, "steady records take no new chunk of places");
+        let late: Vec<_> = grew.iter().filter(|(round, _)| *round >= WARM).collect();
+        println!(
+            "cp1 reading: {} rooms grew in {ROUNDS} rounds of {PER} records, the last in round {:?}",
+            grew.len(),
+            grew.last().map(|g| g.0)
+        );
+        assert!(late.is_empty(), "rooms grew after the warm-up of {WARM} rounds: {late:?}");
+    }
+}
