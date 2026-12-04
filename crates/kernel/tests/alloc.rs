@@ -10,8 +10,9 @@
 //!   [`LEFT_OUT`] names, each with its reason: a new group's tables, and
 //!   what only a new key or a new stream runs (a table grown, a chunk of
 //!   places taken). So a record can make a heap call only by growing one
-//!   of the group's own buffers past its room. The scan cannot see a heap
-//!   call made through a type it does not name;
+//!   of the group's own buffers past its room. The scan matches words: it
+//!   cannot see a heap call spelled in a way it does not list, or made
+//!   through a type it does not name;
 //! - with the `tally` feature, a group fed steady records: whole-row sets
 //!   whose values cross a place's 88 bytes both ways, wide rows of 20
 //!   keys, field writes of a leaf of its own length and of another, field
@@ -74,11 +75,20 @@ const LEFT_OUT: &[(&str, &str, &str)] = &[
 /// the group's own buffers (`push`, `extend_from_slice`, `insert`) is not
 /// here: the room check below sees it. A conversion (`Vec::from`,
 /// `from_iter`, `.into()`) is here, since a slice made into a vector is a
-/// new block whose type the line need not name.
+/// new block whose type the line need not name; so is a vector named with
+/// its type (`Vec::<u8>::from`), made by `Default::default`, whose buffer
+/// a later push then grows, or made by repeating a slice (`.repeat(`).
+/// The scan matches words, so a spelling it does not list passes.
 const MAKES: &[&str] = &[
     "vec!",
     "Vec::new",
     "VecDeque::new",
+    "Vec::<",
+    "VecDeque::<",
+    "Vec::default",
+    "VecDeque::default",
+    "Default::default",
+    ".repeat(",
     "with_capacity",
     "Vec::from",
     "VecDeque::from",
@@ -109,6 +119,11 @@ const MAKES: &[&str] = &[
     "sort_by_key(",
     "sort_by_cached_key(",
 ];
+
+/// Text of a file that holds a word of [`MAKES`] and makes no heap block,
+/// passed over with its reason: the file, the text, why.
+const NOT_MAKES: &[(&str, &str, &str)] =
+    &[("judge.rs", "self.repeat(", "the judge's own answer to a repeat, `Judge::repeat`, not a slice repeated")];
 
 /// How much deeper in brackets the code of a line leaves the file.
 fn depth_change(code: &str) -> i64 {
@@ -153,6 +168,10 @@ fn scan(file: &str, text: &str) -> (Vec<String>, usize) {
             }
             continue;
         }
+        let mut code = code.to_string();
+        for &(_, text, _) in NOT_MAKES.iter().filter(|n| n.0 == file) {
+            code = code.replace(text, " ");
+        }
         for word in MAKES {
             if code.contains(word) {
                 found.push(format!("{at}: `{word}` may make a heap block: {line}"));
@@ -174,8 +193,12 @@ fn a_record_runs_through_no_word_that_makes_a_heap_block() {
         left_out += out;
     }
     // Every item left out is there to be left out, so a renamed one is
-    // scanned, not passed over.
+    // scanned, not passed over; and so is every text passed over.
     assert_eq!(left_out, LEFT_OUT.len());
+    for &(file, text, why) in NOT_MAKES {
+        let there = fs::read_to_string(src.join(file)).unwrap().contains(text);
+        assert!(there && !why.is_empty(), "{file}: `{text}` is passed over and not there");
+    }
 }
 
 #[test]
@@ -191,6 +214,11 @@ fn the_heap_scan_can_fail() {
         "let q = VecDeque::from([1, 2]);",
         "let v = bytes.to_vec();",
         "let v = bytes.iter().copied().collect::<Vec<u8>>();",
+        "let v = Vec::<u8>::from(bytes);",
+        "let v = bytes.repeat(1);",
+        "let mut v: Vec<u8> = Default::default();\n    v.extend_from_slice(bytes);",
+        "let v: Vec<u8> = Vec::default();",
+        "let v = self.held.repeat(1);",
     ];
     for line in planted {
         let text = format!("fn judge(bytes: &[u8]) {{\n    {line}\n}}\n");
@@ -201,6 +229,11 @@ fn the_heap_scan_can_fail() {
     // reason, is passed over.
     let commented = "fn judge(bytes: &[u8]) {\n    // Vec::from(bytes) would copy.\n}\n";
     assert_eq!(scan("judge.rs", commented), (Vec::new(), 0));
+    // The judge's own answer to a repeat is no slice repeated, in the
+    // judge alone.
+    let answer = "fn judge(&mut self) {\n    self.repeat(ask, sid, mark, fx);\n}\n";
+    assert_eq!(scan("judge.rs", answer), (Vec::new(), 0));
+    assert!(!scan("apply.rs", answer).0.is_empty());
     let left = "impl Index {\n    fn grow(table: &mut Table) {\n        let v: Vec<u32> = Vec::from([1]);\n    }\n}\n";
     assert_eq!(scan("index.rs", left), (Vec::new(), 1));
 }
