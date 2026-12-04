@@ -367,6 +367,29 @@ fn records(b: &Bench) -> u32 {
     b.g.open().1
 }
 
+/// Part of the open batch, its records `from` to `from + count` (from 0),
+/// sealed by hand as entry `index` of term 1 at the offset of the first,
+/// then applied. The open batch stays as it is: nothing empties it before
+/// step B6.
+fn apply_part(b: &mut Bench, from: u32, count: u32, index: u64) {
+    let (records, _) = b.g.open();
+    let mut keys = Keys::new();
+    let mut r = Reader::new(records);
+    for _ in 0..from {
+        r.record(&mut keys).expect("the open batch's records read strictly");
+    }
+    let start = r;
+    for _ in 0..count {
+        r.record(&mut keys).expect("the open batch's records read strictly");
+    }
+    let mut data = Vec::new();
+    begin(&mut data);
+    data.extend_from_slice(r.since(start));
+    let head = Head { resource: [0; 16], group: 0, term: 1, base: u64::from(from) + 1, time: 0 };
+    seal(&mut data, &head, count).expect("part of the open batch seals");
+    apply(b, index, 1, &data);
+}
+
 /// The open batch's records sealed by hand as entry `index` of term 1, its
 /// first record at offset `base`, then applied: step B6's seal, done here.
 fn seal_and_apply(b: &mut Bench, index: u64, base: u64, time: u64) {
@@ -443,7 +466,9 @@ fn asks(b: &mut Bench) -> Result<(), String> {
 /// (a new key's in the overlay), its answer kept and waiting. A floor
 /// drops kept answers, and a repeat of one dropped is `skipped`. Applied,
 /// the records move each new key to its place and note each number; the
-/// judge then reads the log end, not the applied state.
+/// judge then reads the log end, not the applied state. Applied in part,
+/// a place keeps a log end past its record, and a key leaving the overlay
+/// takes the overlay's facts (2.6 of the kernel's design).
 fn judge_table(b: &mut Bench) -> Result<(), String> {
     let v = version;
     judge(b, &[set("x", &[], obj(&[]), 1)]);
@@ -528,7 +553,21 @@ fn judge_table(b: &mut Bench) -> Result<(), String> {
     want_judged(b, &[Verdict::Taken(v(8))], &[], "a write guarded by w's log-end version, not its applied one")?;
     judge(b, &[remove("w", &[], 9), remove("w", &[], 10)]);
     let nothing = Verdict::Nothing(v(9));
-    want_judged(b, &[Verdict::Taken(v(9)), nothing], &[], "a remove, then a remove of the row gone at the log end")
+    want_judged(b, &[Verdict::Taken(v(9)), nothing], &[], "a remove, then a remove of the row gone at the log end")?;
+    // Part of what was judged applied: a place keeps a log end past its
+    // record, and a key leaving the overlay takes the overlay's facts.
+    apply_part(b, 6, 1, 2);
+    want(end_row(b, "w") == Some((9, false, false)), "w's record 7 applied alone: w stays gone at the log end")?;
+    judge(b, &[remove("w", &[], 11)]);
+    want_judged(b, &[Verdict::Nothing(v(9))], &[], "a remove of w after its record 7 applied")?;
+    judge(b, &[set("n", &[], obj(&[]), 12), set("n", &["a"], Value::Int(1), 13)]);
+    apply_part(b, 7, 5, 3);
+    want(
+        end_row(b, "n") == Some((13, true, false)),
+        "n's whole set applied alone: its place holds the field write's version",
+    )?;
+    judge(b, &[set("n", &["a"], Value::Int(2), 14).guard(13)]);
+    want_judged(b, &[Verdict::Taken(v(14))], &[], "a write guarded by n's log-end version")
 }
 
 /// E7 from the log's bytes: a new key takes a place at its first

@@ -33,10 +33,14 @@
 //! time moves the applied time. Only the applied layer moves: the judge's
 //! layer at the log end is its own until step B7's gain builds it.
 //!
-//! **Every copy is a follower until step B7**: no copy leads, so each
-//! apply writes both versions, the applied and the log end's, and both
-//! presences, and a new place takes its record's own facts, as the model's
-//! follower does. The leader's apply from the judge's tail rows, which
+//! **The log end** (DESIGN 2.6). No copy leads until step B7, but the
+//! judge runs on any copy since step B5, so a copy may hold log-end facts
+//! past what it applies. The apply writes a place's log-end facts only
+//! when they are not past the record: a copy that never judged writes
+//! both versions, the applied and the log end's, and both presences, as
+//! the model's follower does, while one that judged keeps its log end, as
+//! the model's leader does. A key that leaves the overlay takes the
+//! overlay's facts. The leader's apply from the judge's tail rows, which
 //! hashes no key and reads no record (`row-store.2`, CP4), is step B6's.
 //!
 //! **Notices.** Each record that moved a row's version makes one notice:
@@ -187,17 +191,21 @@ impl Group {
                 Some(Ok(Id::Row(r))) => {
                     let p = c.place_mut(r);
                     let folded = fold(p, big, &mut room.fold, change.path(), change.value(), v);
-                    // A follower keeps no log-end facts apart from the
-                    // applied ones.
-                    p.set_end(p.applied(), p.here_applied());
+                    // A log end the judge moved past this record stays; a
+                    // follower's is never past it, and meets the applied
+                    // facts.
+                    if p.end() <= v {
+                        p.set_end(p.applied(), p.here_applied());
+                    }
                     (r, folded)
                 }
                 Some(Ok(Id::Overlay(o))) => {
-                    // The key leaves the overlay for a place of its own: its
-                    // index entry names the place, with no new hash.
+                    // The key leaves the overlay for a place of its own,
+                    // with the overlay's log-end facts: its index entry
+                    // names the place, with no new hash.
                     let Some(value) = change.value().filter(|_| whole_set) else { continue };
                     let r = share.give(c);
-                    c.place_mut(r).make(big, key, value, v, (v, true));
+                    c.place_mut(r).make(big, key, value, v, overlay.end(o));
                     index.swap(overlay.hash(o), Id::Overlay(o), Id::Row(r));
                     overlay.leave(o);
                     (r, Folded::Moved { same: false })

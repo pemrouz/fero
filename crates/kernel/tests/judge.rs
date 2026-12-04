@@ -263,6 +263,29 @@ impl J {
         self.g.step(&mut self.c, Input::Apply(Entry { index, term: 1, data: &data }), &mut self.fx);
     }
 
+    /// Part of the open batch applied: its records `from` to `from + count`
+    /// (from 0) sealed by hand as entry `index`, at the offset of the
+    /// first. The open batch stays as it is, since nothing empties it
+    /// before step B6.
+    fn apply_part(&mut self, from: u32, count: u32, index: u64) {
+        let (records, _) = self.g.open();
+        let mut keys = Keys::new();
+        let mut r = Reader::new(records);
+        for _ in 0..from {
+            r.record(&mut keys).expect("the open batch's records read strictly");
+        }
+        let start = r;
+        for _ in 0..count {
+            r.record(&mut keys).expect("the open batch's records read strictly");
+        }
+        let mut data = Vec::new();
+        begin(&mut data);
+        data.extend_from_slice(r.since(start));
+        let head = Head { resource: RES, group: 1, term: 1, base: u64::from(from) + 1, time: 0 };
+        seal(&mut data, &head, count).unwrap();
+        self.g.step(&mut self.c, Input::Apply(Entry { index, term: 1, data: &data }), &mut self.fx);
+    }
+
     #[cfg(feature = "tally")]
     fn verdicts(&self) -> Vec<kernel::Verdict> {
         self.fx.judged.iter().map(|j| j.verdict).collect()
@@ -506,6 +529,40 @@ fn a_new_key_lives_in_the_overlay_until_its_first_record_applies() {
     j.judge(&[set("x", &["a"], Value::Int(2), 6).guard(2)]);
     assert_eq!(j.waiting()[5], done(6, 0, 6));
     assert_eq!(j.row("x"), Some((6, true, false)));
+}
+
+/// A copy that has judged past what it applied keeps its log end through
+/// the apply: a key leaving the overlay takes the overlay's facts, and a
+/// place keeps a log end past its record (DESIGN 2.6). Each guard below
+/// names the true log end and is taken.
+#[test]
+fn a_partial_apply_keeps_the_log_end_the_judge_moved_past() {
+    let mut j = J::new();
+    j.judge(&[set("x", &[], obj(&[]), 1)]);
+    j.judge(&[set("x", &["a"], Value::Int(1), 2)]);
+    assert_eq!(j.row("x"), Some((2, true, true)));
+    // The first record alone: x moves to its place with its log end at 2.
+    j.apply_part(0, 1, 1);
+    assert_eq!(j.row("x"), Some((2, true, false)), "the place took the overlay's log end");
+    j.judge(&[set("x", &["a"], Value::Int(2), 3).guard(2)]);
+    assert_eq!(j.waiting()[2], done(3, 0, 3), "a guard of the log end's version is taken");
+    // The second record alone: the place keeps the third's log end.
+    j.apply_part(1, 1, 2);
+    assert_eq!(j.row("x"), Some((3, true, false)), "a place keeps a log end past its record");
+    j.judge(&[remove("x", &[], 4).guard(3)]);
+    assert_eq!(j.waiting()[3], done(4, 0, 4));
+    // The third record alone: x stays gone at the log end, so a field
+    // write is refused there, though x is there as applied.
+    j.apply_part(2, 1, 3);
+    assert_eq!(j.row("x"), Some((4, false, false)), "the presence is kept too");
+    j.judge(&[set("x", &["a"], Value::Int(3), 5)]);
+    assert_eq!(j.waiting()[4], (5, 0, ABSENT_ROW, None, None, false));
+    // The last record: the log end and the applied state meet.
+    j.apply_part(3, 1, 4);
+    assert_eq!(j.row("x"), Some((4, false, false)));
+    let mut rows = 0;
+    j.g.rows(&j.c, &mut |_, _, _| rows += 1);
+    assert_eq!(rows, 0, "x was removed as applied too");
 }
 
 #[test]

@@ -122,9 +122,9 @@ Built in step B4.
   (`row-store.1`'s second marker). A record on a key with no row changes
   nothing. An outcome record takes an offset and changes no row. A key
   the judge took with no place is in the overlay, and the key index names
-  its overlay id: its first whole-row set applied makes its place, the
-  index entry then names the place with no new hash, and the key leaves
-  the overlay (DESIGN 2.6). The judge takes no insert (DESIGN 2.5), so an
+  its overlay id: its first whole-row set applied makes its place, with
+  the overlay's log-end facts, the index entry then names the place with
+  no new hash, and the key leaves the overlay (DESIGN 2.6). The judge takes no insert (DESIGN 2.5), so an
   insert in an entry is a kernel fault.
 - Each record, a change or an outcome, moves its slot's applied sequence
   and notes its number in its writer's stream, with the answer a repeat
@@ -152,8 +152,10 @@ Built in step B4.
   notice also says whether the record took the row out (`gone`, read by
   `removed()`): only a whole remove does, though a field remove has the
   same change type. The notices wait in the group's window for step B8's
-  take, and `Effects::made` counts a step's. As a follower, the apply
-  sets each found place's log-end facts to its applied ones.
+  take, and `Effects::made` counts a step's. The apply sets each found
+  place's log-end facts to its applied ones unless they are past the
+  record, which happens only on a copy that judged past what it applied:
+  a follower's log end is its applied state.
 
 `tests/apply.rs` holds them, through the door: rows made, found and
 removed; every edit law `wire`'s tests pin, applied to a stored row and
@@ -228,7 +230,8 @@ Built in step B5.
 above it with a gap, a repeat until the floor drops its answer, a stale
 guard first sent and resent, a field write to a row not there, a remove
 of nothing, each thing left out, a new key in the overlay until its first
-record applies, an applied entry's numbers, sequences and time, and asks
+record applies, a log end kept through an apply of part of what was
+judged, an applied entry's numbers, sequences and time, and asks
 given in one step judged as if one at a time. With the `tally` feature it
 counts CP2 and CP3. The simulator's event tables for E2 and E4, and a
 seeded test against the plain model by bytes, drive the judge too
