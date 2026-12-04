@@ -79,3 +79,8 @@ pub use view::{EndItem, NumberedVisit, RowVisit, TableItem};
 /// which one rule marker can be switched off. A build that ships has it
 /// false.
 pub const SWITCHED: bool = cfg!(feature = "switch");
+
+/// True when the kernel is built with its `tally` feature: the counters
+/// the simulator's minima read. A build that ships, and the bench
+/// against best (DESIGN 5.5, CP6), has it false.
+pub const TALLIED: bool = cfg!(feature = "tally");

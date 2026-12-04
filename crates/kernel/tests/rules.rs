@@ -968,6 +968,13 @@ fn switched_says_whether_the_switch_is_built_in() {
 }
 
 #[test]
+fn tallied_says_whether_the_counters_are_built_in() {
+    // The bench against best asserts it false (DESIGN 5.5, CP6), since a
+    // count on the hot path would time the counters with the kernel.
+    assert_eq!(kernel::TALLIED, cfg!(feature = "tally"));
+}
+
+#[test]
 fn the_kernel_scan_can_fail() {
     // Each planted line must be reported; the same text as a comment or in a
     // unit test module must not be. A test-only item, or a test module, above

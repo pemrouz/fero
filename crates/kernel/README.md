@@ -146,7 +146,8 @@ sees it.
   switched off while a test runs. Only the simulator turns it on, once it
   takes the kernel. `kernel::SWITCHED` is true only with it.
 - `tally`: the counters the simulator's coverage minima read. Off, they
-  compile to nothing.
+  compile to nothing. `kernel::TALLIED` is true only with it, so the bench
+  against best can check that it times no counter (DESIGN 5.5, CP6).
 
 None is on by default. A build that ships must not have `switch`. A test in
 this crate cannot check that: Cargo builds one copy of the kernel for every
