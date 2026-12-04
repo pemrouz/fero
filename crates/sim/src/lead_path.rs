@@ -1283,6 +1283,9 @@ impl ModelPath {
         let mut same = false;
         match (whole, remove, value) {
             (true, false, Some(b)) => {
+                // A row there whose whole value is the value set, by
+                // `Object.is`, is left as it was (SHAPES 10.6).
+                same = pl.pa && set_at(&pl.bytes, &[], b).is_none();
                 pl.bytes = b.to_vec();
                 pl.pa = true;
             }
@@ -1988,6 +1991,38 @@ mod tests {
         let _ = l.apply(&e2);
         let t = l.take();
         assert!(t.listened && t.notices[0].bytes.is_some());
+    }
+
+    #[test]
+    fn a_whole_set_of_the_rows_own_value_leaves_it_as_it_was() {
+        // SHAPES 10.6: a whole-row set leaves the row as it was when the row
+        // is there and its whole value is the value set, by `Object.is`, as
+        // `data` 5's lane reads it. Its notice then carries no bytes. An
+        // equal object is a change, and a set that makes the row is not the
+        // same, even of undefined.
+        let mut l = ModelPath::new_copy(0, 0, StreamOption::CONTROL);
+        l.gained(1, &[]);
+        l.listen(true);
+        let _ = l.take();
+        let obj = Val::Obj(vec![(b"a".to_vec(), Val::Int(1))]);
+        let kinds = [
+            (ChangeKind::Set(Val::Null), false),
+            (ChangeKind::Set(Val::Null), true),
+            (ChangeKind::Set(Val::Int(2)), false),
+            (ChangeKind::Set(Val::Int(2)), true),
+            (ChangeKind::Set(obj.clone()), false),
+            (ChangeKind::Set(obj), false),
+            (ChangeKind::Remove, false),
+            (ChangeKind::Set(Val::Undef), false),
+            (ChangeKind::Set(Val::Undef), true),
+        ];
+        for (n, (kind, same)) in (1..).zip(kinds) {
+            let e = logged(&mut l, &ask(n, "a", kind), n);
+            let _ = l.apply(&e);
+            let t = l.take();
+            let got: Vec<_> = t.notices.iter().map(|x| (x.version.seq, x.same, x.bytes.is_some())).collect();
+            assert_eq!(got, [(n, same, !same && n != 7)], "record {n}");
+        }
     }
 
     #[test]
