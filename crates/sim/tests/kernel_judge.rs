@@ -124,18 +124,40 @@ fn value(d: &mut Draw) -> Val {
     }
 }
 
-/// A write: a key of a small set across both slots, a field path, a set or
+/// How many keys a seed's asks are drawn from.
+#[derive(Clone, Copy, Debug)]
+enum Keys {
+    /// Nine: three partitions, each with its partition's own row and two
+    /// more, so that writes meet often.
+    Few,
+    /// Three partitions of this many rows each, so that a step's new keys
+    /// fill the key index's tables past what they start with, and the
+    /// judge takes room for them before it finds them (`Index::reserve`).
+    Many(u64),
+}
+
+/// A write: a key of `keys` across both slots, a field path, a set or
 /// a remove, and a guard: none, the version the key had when this copy
 /// last took it, or another. With `world`, no whole row is a text, as the
 /// world makes none (crates/kernel/DESIGN.md 3.6): a field write on one
 /// spreads its characters as `data` 5 does in the kernel, and the model's
 /// path does not copy that.
-fn change(d: &mut Draw, versions: &[(Key, Version)], world: bool) -> Change {
+fn change(d: &mut Draw, keys: Keys, versions: &[(Key, Version)], world: bool) -> Change {
     let partition = d.pick(&[b"p".as_slice(), b"q", b"r"]).to_vec();
-    let row = d.pick(&[None, Some(b"a".as_slice()), Some(b"b")]).map(<[u8]>::to_vec);
+    let row = match keys {
+        Keys::Few => d.pick(&[None, Some(b"a".as_slice()), Some(b"b")]).map(<[u8]>::to_vec),
+        Keys::Many(rows) => Some(format!("r{}", d.below(rows)).into_bytes()),
+    };
     let key = Key { group: 1, partition, row };
+    let taken = versions.iter().find(|(k, _)| *k == key).map(|(_, v)| *v);
+    // A first send refused moves no mark, so each later ask of its stream
+    // in the step is a gap. On many keys most keys are new, so there a
+    // field write goes only to a key taken before, and a guard is none or
+    // the key's own version, or few asks would be taken.
+    let many = matches!(keys, Keys::Many(_));
     let path = match d.below(10) {
         0..=4 => Vec::new(),
+        _ if many && taken.is_none() => Vec::new(),
         5..=8 => vec![b"f".to_vec()],
         _ => vec![b"f".to_vec(), b"g".to_vec()],
     };
@@ -143,10 +165,11 @@ fn change(d: &mut Draw, versions: &[(Key, Version)], world: bool) -> Change {
         ChangeKind::Set(Val::Text(_)) if world && path.is_empty() => ChangeKind::Set(Val::Null),
         kind => kind,
     };
-    let known = versions.iter().find(|(k, _)| *k == key).map_or(Version::default(), |(_, v)| *v);
+    let known = taken.unwrap_or_default();
     let guard = match d.below(8) {
         0..=4 => Guard::None,
         5 | 6 => Guard::Version(known),
+        _ if many => Guard::None,
         _ => Guard::Version(Version { epoch: 0, seq: d.below(known.seq + 2) }),
     };
     Change { key, path, kind, guard }
@@ -156,7 +179,14 @@ fn change(d: &mut Draw, versions: &[(Key, Version)], world: bool) -> Change {
 /// the stream's mark most often; else a write past a gap, or a copy of one
 /// sent before. Now and then the writer raises its floor, so that kept
 /// answers are dropped and a copy of one is answered `skipped`.
-fn ask(d: &mut Draw, writers: &mut [Writer1], versions: &[(Key, Version)], link: &mut u64, world: bool) -> Ask {
+fn ask(
+    d: &mut Draw,
+    keys: Keys,
+    writers: &mut [Writer1],
+    versions: &[(Key, Version)],
+    link: &mut u64,
+    world: bool,
+) -> Ask {
     let s = d.below(u64::try_from(writers.len()).unwrap());
     let stream = s + 1;
     let w = &mut writers[usize::try_from(s).unwrap()];
@@ -186,7 +216,7 @@ fn ask(d: &mut Draw, writers: &mut [Writer1], versions: &[(Key, Version)], link:
         number,
         before,
         floor: w.floor.min(before),
-        body: AskBody::Write(change(d, versions, world)),
+        body: AskBody::Write(change(d, keys, versions, world)),
     };
     w.sent.push(a.clone());
     a
@@ -302,7 +332,7 @@ fn run(seed: u64, n: u32, seen: &mut Seen) {
     let mut versions: Vec<(Key, Version)> = Vec::new();
     let mut link = 0;
     for i in 0..n {
-        let a = ask(&mut d, &mut writers, &versions, &mut link, false);
+        let a = ask(&mut d, Keys::Few, &mut writers, &versions, &mut link, false);
         let (mut mo, mut ko) = (Vec::new(), Vec::new());
         let mj = m.judge(&a, &mut mo);
         let kj = k.judge(&a, &mut ko);
@@ -459,11 +489,14 @@ struct Stepped {
     end_differs: u64,
     /// Judgements of a key only the overlay held.
     overlay_only: u64,
+    /// The most keys the kernel's log end held at once, as rows: past 4
+    /// for each of the key index's 64 tables, at least one table grew.
+    most_keys: u64,
 }
 
-/// One seed's run in steps: `steps` steps of one to eight asks, with seals
-/// and applies of part of what was judged between them.
-fn run_steps(seed: u64, steps: u32, seen: &mut Seen, stepped: &mut Stepped) {
+/// One seed's run in steps: `steps` steps of one to `most` asks on `keys`,
+/// with seals and applies of part of what was judged between them.
+fn run_steps(seed: u64, steps: u32, keys: Keys, most: u64, seen: &mut Seen, stepped: &mut Stepped) {
     let opt = StreamOption::parse("kag-c0").expect("kag-c0 is an option");
     let mut m = ModelPath::new_copy(0, 1, opt);
     m.gained(1, &[]);
@@ -479,10 +512,10 @@ fn run_steps(seed: u64, steps: u32, seen: &mut Seen, stepped: &mut Stepped) {
     let mut index = 0u64;
     let mut pending: Vec<Sealed> = Vec::new();
     for step in 0..steps {
-        let n = 1 + d.below(8);
+        let n = 1 + d.below(most);
         let mut asks = Vec::new();
         for _ in 0..n {
-            let a = ask(&mut d, &mut writers, &versions, &mut link, true);
+            let a = ask(&mut d, keys, &mut writers, &versions, &mut link, true);
             // In a step the writer sends on as if each ask before were
             // taken: a new number after its last.
             let w = &mut writers[usize::try_from(a.stream - 1).unwrap()];
@@ -506,10 +539,12 @@ fn run_steps(seed: u64, steps: u32, seen: &mut Seen, stepped: &mut Stepped) {
         let mo: Vec<AnswerOut> = each.concat();
         let mut ko = Vec::new();
         let kj = k.judge_all(&asks, &mut ko);
-        let at = format!("seed {seed}, step {step}: {asks:?}");
+        let at = format!("{keys:?}, seed {seed}, step {step}: {asks:?}");
         assert_eq!(kj, mj, "the judgements, {at}");
         assert_eq!(ko, mo, "the answers given at once, {at}");
         agree(&m, &k, &at);
+        let rows = end_of(&k, false).iter().filter(|i| matches!(i, EndItem::Row { .. })).count();
+        stepped.most_keys = stepped.most_keys.max(u64::try_from(rows).unwrap());
         // Each writer's mark as the last of its asks' judgements left it;
         // each key's version as the last take left it.
         for ((a, j), out) in asks.iter().zip(&mj).zip(&each) {
@@ -582,7 +617,7 @@ fn steps_of_asks_and_applies_of_part_give_the_models_answers_and_rows() {
     let mut seen = Seen::default();
     let mut stepped = Stepped::default();
     for seed in 1..=60 {
-        run_steps(seed, 40, &mut seen, &mut stepped);
+        run_steps(seed, 40, Keys::Few, 8, &mut seen, &mut stepped);
     }
     let kinds = [
         ("taken", seen.taken),
@@ -604,4 +639,37 @@ fn steps_of_asks_and_applies_of_part_give_the_models_answers_and_rows() {
     for (what, n) in kinds {
         assert!(n > 0, "no {what} came: {seen:?} {stepped:?}");
     }
+}
+
+#[test]
+fn steps_of_many_asks_on_many_keys_give_the_models_answers_and_rows() {
+    // Steps of up to 64 asks on 1,200 keys: a step's new keys fill tables
+    // past the 4 keys each holds at its start, so the judge takes room for
+    // them before it finds them, and finds each again in the same step.
+    // The model's path has no tables, so a table grown wrong or an entry
+    // put twice shows as an answer, a record or a row that differs.
+    let mut seen = Seen::default();
+    let mut stepped = Stepped::default();
+    for seed in 1..=8 {
+        run_steps(seed, 200, Keys::Many(400), 64, &mut seen, &mut stepped);
+    }
+    let kinds = [
+        ("taken", seen.taken),
+        ("a remove of nothing", seen.nothing),
+        ("a repeat", seen.repeat),
+        ("records", seen.records),
+        ("answers waiting", seen.waiting),
+        ("a step of several asks", stepped.many),
+        ("an apply behind the asks judged", stepped.behind),
+        ("a log end ahead of the applied facts", stepped.end_differs),
+        ("a key only the overlay held", stepped.overlay_only),
+    ];
+    for (what, n) in kinds {
+        assert!(n > 0, "no {what} came: {seen:?} {stepped:?}");
+    }
+    assert!(
+        stepped.most_keys > 4 * 64,
+        "no table had to grow: at most {} keys at once {seen:?} {stepped:?}",
+        stepped.most_keys
+    );
 }
