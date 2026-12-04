@@ -15,10 +15,13 @@
 //! Before each call it arms the rule switch: every rule on, or the one
 //! rule a plant turns off (plants come at step B9).
 //!
-//! What is built: the door, at step B1 of the kernel's build (DESIGN 6).
-//! No input's function in the kernel is built yet, so a run stops at the
-//! first input it reaches, with a panic that names the input and the step
-//! that builds it. The views show nothing until then. The adapter accepts
+//! What is built: the door, at step B1 of the kernel's build (DESIGN 6),
+//! and the apply from the log's bytes, at step B4. The apply reads and
+//! checks each entry's bytes itself, the batch's checksum among them
+//! (`batch-checksum.1`), so the adapter checks none. Every other input's
+//! function is not built yet, so a run stops at the first such input it
+//! reaches, with a panic that names the input and the step that builds it.
+//! The views show only the applied rows until then. The adapter accepts
 //! only `kag-c0`, the option stage B builds, with or without calls, since a
 //! copy is made with no configuration: a call, a plant and the hand-in's
 //! bytes are each a named panic until their step, so stage B's runs are
@@ -79,12 +82,9 @@ impl KernelPath {
         }
     }
 
-    /// One step through the door, then the check that it filled only the
-    /// parts of the effects this call hands on (`reads`).
-    fn step(&mut self, i: Input<'_>, reads: u8) {
-        let name = input_name(&i);
-        self.g.step(&mut self.chunks, i, &mut self.fx);
-        unread(&self.fx, name, reads);
+    /// One step through the door, checked as [`door`] checks it.
+    fn step(&mut self, i: Input<'_>) {
+        door(&mut self.g, &mut self.chunks, &mut self.fx, i);
     }
 
     /// The step's answers, each as the world sends it.
@@ -157,8 +157,7 @@ impl Path for KernelPath {
             write,
         };
         let asks = [kernel::Ask { reply: reply_of(ask), parts }];
-        self.g.step(&mut self.chunks, Input::Asks(&asks), &mut self.fx);
-        unread(&self.fx, "Asks", ANSWERS | JUDGED);
+        door(&mut self.g, &mut self.chunks, &mut self.fx, Input::Asks(&asks));
         self.answers(out);
         let mut j = self.judged();
         assert_eq!(j.len(), 1, "the kernel's path: one ask gives one judgement");
@@ -167,51 +166,49 @@ impl Path for KernelPath {
 
     fn batch(&mut self, clock: u64) -> Option<Vec<u8>> {
         self.arm();
-        self.step(Input::Seal { clock }, BATCH);
+        self.step(Input::Seal { clock });
         (!self.fx.batch.is_empty()).then(|| core::mem::take(&mut self.fx.batch))
     }
 
     fn appended(&mut self, index: u64, term: u64) {
         self.arm();
-        self.step(Input::Appended { index, term }, 0);
+        self.step(Input::Appended { index, term });
     }
 
     fn dropped(&mut self, target: Option<u32>, tail: &[LogEntry], out: &mut Vec<AnswerOut>) {
         self.arm();
         let tail = entries(tail);
-        self.g.step(&mut self.chunks, Input::Dropped { target, tail: &tail }, &mut self.fx);
-        unread(&self.fx, "Dropped", ANSWERS);
+        door(&mut self.g, &mut self.chunks, &mut self.fx, Input::Dropped { target, tail: &tail });
         self.answers(out);
     }
 
     fn committed(&mut self, c: u64, out: &mut Vec<AnswerOut>) {
         self.arm();
-        self.step(Input::Committed { index: c }, ANSWERS);
+        self.step(Input::Committed { index: c });
         self.answers(out);
     }
 
     fn apply(&mut self, e: &LogEntry) -> u32 {
         self.arm();
-        self.step(Input::Apply(entry(e)), MADE);
+        self.step(Input::Apply(entry(e)));
         self.fx.made
     }
 
     fn gained(&mut self, term: u64, tail: &[LogEntry]) {
         self.arm();
         let tail = entries(tail);
-        self.g.step(&mut self.chunks, Input::Gained { term, tail: &tail }, &mut self.fx);
-        unread(&self.fx, "Gained", 0);
+        door(&mut self.g, &mut self.chunks, &mut self.fx, Input::Gained { term, tail: &tail });
     }
 
     fn lost(&mut self, out: &mut Vec<AnswerOut>) {
         self.arm();
-        self.step(Input::Lost, ANSWERS);
+        self.step(Input::Lost);
         self.answers(out);
     }
 
     fn cut(&mut self, from: u64) {
         self.arm();
-        self.step(Input::Cut { from }, 0);
+        self.step(Input::Cut { from });
     }
 
     fn applied(&self) -> u64 {
@@ -244,14 +241,14 @@ impl Path for KernelPath {
         // The hand-in's bytes (SHAPES 10.2) come with `wire::hand` at step
         // D2, with the kernel's own hand-in: until then the door's panic
         // names that step.
-        self.step(Input::HandIn(&[]), ANSWERS | JUDGED);
+        self.step(Input::HandIn(&[]));
         self.answers(out);
         self.judged()
     }
 
     fn take(&mut self) -> Taken {
         self.arm();
-        self.step(Input::Take, TAKE);
+        self.step(Input::Take);
         if !self.fx.calls.is_empty() {
             not_built("a call handed up", "D1");
         }
@@ -283,7 +280,7 @@ impl Path for KernelPath {
 
     fn listen(&mut self, on: bool) {
         self.arm();
-        self.step(Input::Listen(on), 0);
+        self.step(Input::Listen(on));
     }
 }
 
@@ -296,6 +293,31 @@ const JUDGED: u8 = 1 << 1;
 const BATCH: u8 = 1 << 2;
 const TAKE: u8 = 1 << 3;
 const MADE: u8 = 1 << 4;
+
+/// The parts of the effects that the `Path` call giving input `i` hands
+/// on to the world: `judge` and `hand_in` the answers and the judgements,
+/// `batch` the batch, `dropped`, `committed` and `lost` the answers,
+/// `apply` the count of notices made, `take` what a take gives, and
+/// `appended`, `gained`, `cut` and `listen` nothing. Every call reads its
+/// mask here, so a test pins them all.
+const fn reads(i: &Input<'_>) -> u8 {
+    match i {
+        Input::Asks(_) | Input::HandIn(_) => ANSWERS | JUDGED,
+        Input::Seal { .. } => BATCH,
+        Input::Dropped { .. } | Input::Committed { .. } | Input::Lost => ANSWERS,
+        Input::Apply(_) => MADE,
+        Input::Take => TAKE,
+        Input::Appended { .. } | Input::Gained { .. } | Input::Cut { .. } | Input::Listen(_) => 0,
+    }
+}
+
+/// One step of `g` through its door, then the check that it filled only
+/// the parts of the effects its `Path` call hands on ([`reads`]).
+fn door(g: &mut Group, c: &mut Chunks, fx: &mut Effects, i: Input<'_>) {
+    let (name, bits) = (input_name(&i), reads(&i));
+    g.step(c, i, fx);
+    unread(fx, name, bits);
+}
 
 /// An input's name, as the door's panics give it.
 fn input_name(i: &Input<'_>) -> &'static str {
@@ -744,6 +766,60 @@ mod tests {
         for (i, name) in names {
             assert_eq!(input_name(&i), name);
         }
+    }
+
+    #[test]
+    fn each_path_call_hands_on_its_own_parts_of_the_effects() {
+        // Each `Path` call, the input it gives, and the parts it hands on
+        // (the kernel's design, 2.9). A mask too wide would let an effect
+        // given at the wrong input pass unseen; one too narrow stops a run
+        // that is right.
+        let calls = [
+            ("judge", Input::Asks(&[]), ANSWERS | JUDGED),
+            ("hand_in", Input::HandIn(&[]), ANSWERS | JUDGED),
+            ("batch", Input::Seal { clock: 0 }, BATCH),
+            ("appended", Input::Appended { index: 0, term: 0 }, 0),
+            ("dropped", Input::Dropped { target: None, tail: &[] }, ANSWERS),
+            ("committed", Input::Committed { index: 0 }, ANSWERS),
+            ("apply", Input::Apply(kernel::Entry { index: 0, term: 0, data: &[] }), MADE),
+            ("gained", Input::Gained { term: 0, tail: &[] }, 0),
+            ("lost", Input::Lost, ANSWERS),
+            ("cut", Input::Cut { from: 0 }, 0),
+            ("take", Input::Take, TAKE),
+            ("listen", Input::Listen(true), 0),
+        ];
+        for (call, input, bits) in &calls {
+            assert_eq!(reads(input), *bits, "{call}");
+        }
+    }
+
+    #[test]
+    fn an_apply_hands_on_the_count_of_notices_it_made() {
+        // Built at step B4: the apply is the first input a copy takes
+        // through the door without a panic.
+        use wire::batch::{begin, seal, Head};
+        use wire::change::put_change;
+        use wire::record::{put_change_record, Numbers};
+        let mut p = KernelPath::new_copy(0, 0, BUILT);
+        assert_eq!(p.apply(&LogEntry { index: 1, term: 1, data: Vec::new() }), 0);
+        let mut data = Vec::new();
+        begin(&mut data);
+        let k = key("p", Some("x"));
+        let mut value = Vec::new();
+        put_value(&mut value, &Value::Int(5));
+        for seq in 1..=2 {
+            let mut bytes = Vec::new();
+            put_change(&mut bytes, &key_steps(&k), &[], None, Some(&value));
+            let mut keys = Keys::new();
+            let change = Reader::new(&bytes).change(Type::Update, false, &mut keys).expect("a change");
+            put_change_record(&mut data, seq, &Numbers { stream: 1, number: seq, floor: 0 }, &change);
+        }
+        seal(&mut data, &Head { resource: RESOURCE, group: 0, term: 1, base: 1, time: 0 }, 2).expect("a batch");
+        assert_eq!(p.apply(&LogEntry { index: 2, term: 1, data }), 2);
+        assert_eq!(p.applied(), 2);
+        let mut rows = Vec::new();
+        p.rows(&mut |_, v, b| rows.push((v, b.to_vec())));
+        assert_eq!(rows, vec![(Version { epoch: 0, seq: 2 }, value)]);
     }
 
     #[test]
