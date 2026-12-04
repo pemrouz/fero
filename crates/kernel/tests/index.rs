@@ -251,6 +251,31 @@ fn a_stale_hole_and_a_missing_entry_are_faults() {
 }
 
 #[test]
+fn a_hole_stays_good_while_only_other_tables_change() {
+    // The judge's warming finds the hole of each new key in a step before
+    // it puts any (CP3): a put or a remove in another table leaves a hole
+    // good, and one in its own table makes it stale.
+    let mut ix = Index::new();
+    let hole = ix.find(h(4, 2), |_| false).unwrap_err();
+    let other = ix.find(h(5, 2), |_| false).unwrap_err();
+    ix.put(other, Id::Row(1));
+    ix.remove(h(5, 2), Id::Row(1));
+    assert!(ix.fresh(&hole), "two changes in table 5 leave table 4's hole good");
+    let near = ix.find(h(4, 9), |_| false).unwrap_err();
+    ix.put(near, Id::Row(2));
+    assert!(!ix.fresh(&hole), "a put in table 4 makes it stale");
+    let stale = "key index: a hole is used before the index changes";
+    assert_eq!(panic_text(|| ix.put(hole, Id::Row(3))).as_deref(), Some(stale));
+    // A swap names another id in the same slot: no hole moves.
+    let hole = ix.find(h(4, 2), |_| false).unwrap_err();
+    ix.swap(h(4, 9), Id::Row(2), Id::Overlay(0));
+    assert!(ix.fresh(&hole));
+    ix.put(hole, Id::Row(3));
+    assert_eq!(ix.find(h(4, 9), |_| true), Ok(Id::Overlay(0)));
+    assert_eq!(ix.find(h(4, 2), |_| true), Ok(Id::Row(3)));
+}
+
+#[test]
 fn a_remove_makes_an_older_hole_stale() {
     // Three keys start at slot 2 of table 4 and take slots 2, 3 and 4. A
     // miss of a fourth key with that start walks them and gives the hole

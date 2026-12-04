@@ -14,7 +14,9 @@
 //! the key's and asks the caller, for each id, whether its key is the one
 //! sought (the place's [`key_is`](crate::Place::key_is), or the overlay's).
 //! A miss gives back a [`Hole`], where a put of that key goes with no
-//! second probe (CP3). A hole is good only until the index next changes.
+//! second probe (CP3). A hole is good only until its table next changes: a
+//! put or a remove in another table leaves it good, so the judge's warming
+//! can find each ask's hole before it puts any key.
 //!
 //! No answer hangs on where a hash lands in a walk: a find, a put and a
 //! remove walk one probe run, and only a table that grows walks all its
@@ -80,7 +82,7 @@ impl Id {
 }
 
 /// Where a key a find missed goes: the empty slot that ended its probe.
-/// Good only until the index next changes.
+/// Good only until its table next changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hole {
     hash: u32,
@@ -93,6 +95,8 @@ pub struct Hole {
 struct Table {
     slots: Vec<u64>,
     len: u32,
+    /// Counts the table's changes, so a stale hole is refused.
+    stamp: u64,
 }
 
 impl Table {
@@ -114,8 +118,6 @@ impl Table {
 pub struct Index {
     tables: Vec<Table>,
     len: u32,
-    /// Counts changes, so a stale hole is refused.
-    stamp: u64,
 }
 
 impl Default for Index {
@@ -137,8 +139,8 @@ impl Index {
     /// An index with no key: 64 tables of [`START`] slots.
     #[must_use]
     pub fn new() -> Index {
-        let tables = (0..TABLES).map(|_| Table { slots: vec![0; ix(START)], len: 0 }).collect();
-        Index { tables, len: 0, stamp: 0 }
+        let tables = (0..TABLES).map(|_| Table { slots: vec![0; ix(START)], len: 0, stamp: 0 }).collect();
+        Index { tables, len: 0 }
     }
 
     /// How many keys the index holds.
@@ -172,7 +174,7 @@ impl Index {
         for _ in 0..=mask {
             let e = table.slots[ix(slot)];
             if e == 0 {
-                return Err(Hole { hash, slot, stamp: self.stamp });
+                return Err(Hole { hash, slot, stamp: table.stamp });
             }
             if high(e) == hash {
                 let id = Id::of(low(e));
@@ -185,23 +187,30 @@ impl Index {
         full()
     }
 
+    /// Whether `hole` is still good: its table has not changed since the
+    /// find that gave it.
+    #[must_use]
+    pub fn fresh(&self, hole: &Hole) -> bool {
+        hole.stamp == self.tables[ix(hole.hash >> (32 - TABLE_BITS))].stamp
+    }
+
     /// Puts `id` in the hole a find gave. The put that takes its table past
     /// half full doubles that table.
     ///
     /// # Panics
-    /// If the index changed since the find (the hole is stale), or past
+    /// If its table changed since the find (the hole is stale), or past
     /// [`ID_MAX`].
     pub fn put(&mut self, hole: Hole, id: Id) {
-        assert!(hole.stamp == self.stamp, "key index: a hole is used before the index changes");
         let code = id.code();
         let table = &mut self.tables[ix(hole.hash >> (32 - TABLE_BITS))];
+        assert!(hole.stamp == table.stamp, "key index: a hole is used before the index changes");
         table.slots[ix(hole.slot)] = entry(hole.hash, code);
         table.len += 1;
         if u64::from(table.len) * 2 > u64::from(table.mask()) + 1 {
             grow(table);
         }
+        table.stamp += 1;
         self.len += 1;
-        self.stamp += 1;
     }
 
     /// Names `to` where the entry of `hash` named `from`, with no new hash:
@@ -242,8 +251,8 @@ impl Index {
         }
         table.slots[ix(hole)] = 0;
         table.len -= 1;
+        table.stamp += 1;
         self.len -= 1;
-        self.stamp += 1;
     }
 
     /// The table and slot of the entry of `hash` that names `id`.
