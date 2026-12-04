@@ -163,6 +163,22 @@ Step B5 built the judge, its tables and the open batch, but the frame is as step
 
 The eighteen runs kept on this frame at a commit, runs 1 to 18, read PK1 1.327 to 1.443.
 
+## Readings at the check of step B5's review fixes (provisional, V5-41)
+
+The check of step B5's review fixes changed the judge, the open batch and the key index. The frame reaches only the index. In `index.rs` the walk of a probe became the index's own function, so it can count the slots it reads when the tally is built; the bench builds the kernel without the tally, so a find runs the same code as before. `reserve` now counts each key of a step once, and the frame does not call it. `calls.mjs` counts the same 7 calls. Three runs on 2026-12-04 from 16:59 to 17:01 UTC at commit `52b8b3e`, the last before them, with no other build running. The box's load was 1.05 to 1.19 at their starts, the tail of the check's other gates, which had ended.
+
+| Run | words | bytes | best | cold | PK1 (bar 1.8) | PK8 (bar 48 ns) | cold over words |
+|---|---|---|---|---|---|---|---|
+| [19](results/run-19.txt) | 139.2 | 115.0 | 100.7 | 279.1 | 1.385 | 25.0 ns | 2.011 |
+| [20](results/run-20.txt) | 141.8 | 114.0 | 101.4 | 266.9 | 1.410 | 26.0 ns | 1.907 |
+| [21](results/run-21.txt) | 133.3 | 109.9 | 96.8 | 251.4 | 1.367 | 23.3 ns | 1.875 |
+
+- **No rise in PK1's part frame**: the middle of the three reads 1.385, under 1.429, the highest of step B3's eleven, and under 1.443, the highest of the eighteen kept runs (DESIGN 5.6). All three read inside the eighteen runs' 1.327 to 1.443.
+- **PK8 holds**, at 23.3 to 26.0 ns under its bar of 48. Run 20's 26.0 ns reads just above step B3's eleven runs' 19.1 to 25.8 ns and inside the eighteen runs' 19.1 to 34.4 ns. `cold` over `words` reads 1.88 to 2.01, inside the eighteen runs' 1.75 to 2.14.
+- **PK1 still does not read the judge**, as at step B5 (above): these runs check only that the change to `index.rs` moved nothing.
+
+The twenty-one runs kept on this frame at a commit, runs 1 to 21, read PK1 1.327 to 1.443.
+
 ## `equals` on wide rows
 
 `wire::value::equals` on an object of `n` keys against the same keys in reverse order, timed against the strict read of the reversed one, with a warm room for its keys. Many calls are timed in each block, the two in turn, 15 rounds; the reading is the median of the rounds' ratios.
@@ -231,7 +247,7 @@ Every try's PK1 falls inside the eight runs' spread as built (1.351 to 1.429) bu
 - `calls.mjs`: the check that the two place forms are called alike in their timed rounds.
 - `plants.mjs`: the mistakes `calls.mjs`, `run.sh` and the bench's check must catch, each planted in a copy of the bench; run it after a change to `calls.mjs`, to `run.sh`, to the bench's forms or either place form, or to the toolchain.
 - `run.sh`: one run, stamped with its commit, toolchain, the call check and start, for `results/`; it stops before the bench if `calls.mjs` fails.
-- `results/run-1.txt` to `run-8.txt`: the eight recorded runs at `3cd718c`, whole; `run-9.txt` to `run-11.txt`: the three at `9cf3378`, after each form's round became a function of its own; `run-12.txt` to `run-15.txt`: the four at `be1889d`, step B4's; `run-16.txt` to `run-18.txt`: the three at `00988e5`, step B5's.
+- `results/run-1.txt` to `run-8.txt`: the eight recorded runs at `3cd718c`, whole; `run-9.txt` to `run-11.txt`: the three at `9cf3378`, after each form's round became a function of its own; `run-12.txt` to `run-15.txt`: the four at `be1889d`, step B4's; `run-16.txt` to `run-18.txt`: the three at `00988e5`, step B5's; `run-19.txt` to `run-21.txt`: the three at `52b8b3e`, after the check of step B5's review fixes.
 - `results/in-turn-*.txt`: step B3's commit `9cf3378` and step B4's `be1889d`, three runs of each in turn, from copies of the tree, so `run.sh` stamped `commit none`; each file's first line names the commit copied and its place in the turn.
 - `results/lto-look.txt`: one run built with link-time optimisation, not a pin.
 - `results/dial-*.txt`: the dial tries, each against a copy of the kernel with one constant changed. The copy was not a git checkout, so `run.sh` stamped `commit none`; each file's first line names the commit copied and the constant changed.
