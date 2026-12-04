@@ -30,7 +30,7 @@ use kernel::{Answer, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, R
 use wire::ask::{put_ask_write, AskParts, Guard};
 use wire::batch::{begin, seal, Head};
 use wire::change::{put_steps, Step, Type};
-use wire::record::HAS_MARK;
+use wire::record::{Body, HAS_MARK};
 use wire::slot::slot_of;
 use wire::value::{put_value, Value, DEPTH_MAX};
 use wire::{Keys, Reader, Version};
@@ -658,7 +658,12 @@ mod counted {
     use super::*;
 
     /// CP2: each record's bytes are written into the batch once, and the
-    /// change is copied from the ask once.
+    /// change is copied from the ask once. The test holds the tally to
+    /// what it reads itself, never to the lengths the judge adds as it
+    /// writes: the asks' changes read from the asks' own bytes, and the
+    /// open batch sealed by hand and read strictly, which must hold just
+    /// the records the judge counts, each take's change the ask's byte for
+    /// byte, and no byte over.
     #[test]
     fn cp2_each_record_written_once_its_change_copied_once() {
         let mut j = J::new();
@@ -671,17 +676,41 @@ mod counted {
         j.judge(&asks);
         let t = j.g.tally();
         let (records, count) = j.g.open();
-        assert_eq!((t.records, u64::from(count)), (4, 4));
-        assert_eq!(t.batch_bytes, u64::try_from(records.len()).unwrap(), "the batch holds each record once");
-        // The changes of the two takes, as their asks hold them: the write
-        // less its kind byte and its guard.
-        let change = |a: &A| {
-            let w = a.write();
-            let mut keys = Keys::new();
-            let parts = Reader::new(&w).ask_write(&mut keys).unwrap();
-            u64::try_from(parts.change.bytes().len()).unwrap()
-        };
-        assert_eq!(t.change_bytes, change(&asks[0]) + change(&asks[1]));
+        assert_eq!((t.records, count), (4, 4), "two takes, a remove of nothing and a resend's refusal");
+        // Each ask's change, as its own bytes hold it: the write less its
+        // kind byte and its guard.
+        let changes: Vec<Vec<u8>> = asks
+            .iter()
+            .map(|a| {
+                let w = a.write();
+                let mut keys = Keys::new();
+                Reader::new(&w).ask_write(&mut keys).unwrap().change.bytes().to_vec()
+            })
+            .collect();
+        // The batch, sealed by hand, reads strictly: its count of records,
+        // its checksum, and no byte past its last record.
+        let mut data = Vec::new();
+        begin(&mut data);
+        data.extend_from_slice(records);
+        seal(&mut data, &Head { resource: RES, group: 1, term: 1, base: 1, time: 0 }, count).unwrap();
+        let mut keys = Keys::new();
+        let batch = wire::batch::read(&data, &mut keys).expect("the open batch holds its records and no byte more");
+        assert_eq!(batch.count(), 4);
+        // Read one record at a time: the takes hold the asks' changes.
+        let mut r = Reader::new(records);
+        let (mut lengths, mut taken) = (0, Vec::new());
+        for _ in 0..count {
+            let rec = r.record(&mut keys).expect("each record reads strictly");
+            lengths += rec.bytes.len();
+            if let Body::Change { change, .. } = rec.body {
+                taken.push(change.bytes().to_vec());
+            }
+        }
+        assert!(r.is_done(), "no byte past the fourth record");
+        assert_eq!(taken, changes[..2], "each take holds its ask's change, byte for byte");
+        assert_eq!(t.batch_bytes, u64::try_from(lengths).unwrap(), "the batch holds each record once");
+        let copied = changes[0].len() + changes[1].len();
+        assert_eq!(t.change_bytes, u64::try_from(copied).unwrap(), "each take's change copied once");
     }
 
     /// CP3: a judged record makes one find of the key index, the
