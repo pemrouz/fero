@@ -38,8 +38,11 @@
 //! Until step B6 seals batches, the log end's newest records are the open
 //! batch's: an answer that rests on them waits in the group
 //! ([`crate::Group::waiting`]), and one that rests on no record goes at
-//! once. A kept answer is committed once its entry is applied, the only
-//! commit the group knows before step B6.
+//! once. Nothing empties the open batch before step B6, so once a record
+//! is open every such answer waits. Nor does anything count as committed:
+//! the judge keeps each answer at `OPEN`, naming no entry, and only step
+//! B6's append and commit give it one, so a repeat always waits before
+//! B6, even once its record's entry is applied (`stream-numbers.8`).
 use rule::rule;
 use wire::ask::{AskParts, Guard};
 use wire::change::Type;

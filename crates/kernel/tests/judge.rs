@@ -2,9 +2,9 @@
 //! it, through the door:
 //!
 //! - the stream: a write at the mark and below it is a repeat, answered
-//!   from its kept answer once that has committed, or `skipped` once the
-//!   writer's floor has dropped it; one whose number before is above the
-//!   mark is refused `gap` at once;
+//!   from its kept answer once that has committed, which nothing has
+//!   before step B6, or `skipped` once the writer's floor has dropped it;
+//!   one whose number before is above the mark is refused `gap` at once;
 //! - a final refusal: a stale guard's `conflict` and a field write's
 //!   `absent-row`, a first send's resting on the log end with no record, a
 //!   resend's logged as a record;
@@ -329,6 +329,36 @@ fn a_write_at_the_mark_is_a_repeat_that_waits_on_its_kept_answer() {
         assert_eq!(j.fx.judged[0].mark, 1);
         assert_eq!((j.g.tally().repeats, j.g.tally().repeats_tail), (1, 1));
     }
+}
+
+/// Before step B6 nothing counts as committed: the judge's kept answers
+/// name no entry until B6's append gives them one, so a repeat waits even
+/// once its record's entry is applied, and so does a first send's refusal,
+/// since nothing empties the open batch.
+#[test]
+fn a_repeat_waits_before_step_b6_even_once_its_entry_is_applied() {
+    let mut j = J::new();
+    j.judge(&[set("x", &[], Value::Int(1), 1)]);
+    j.seal_and_apply(1, 1, 0);
+    let mut applied = Vec::new();
+    j.g.table(&mut |t| {
+        if let TableItem::Kept { number, index, .. } = t {
+            applied.push((number, index));
+        }
+    });
+    let mut end = Vec::new();
+    j.g.log_end(&j.c, &mut |e| {
+        if let EndItem::Kept { number, index, .. } = e {
+            end.push((number, index));
+        }
+    });
+    assert_eq!((applied, end), (vec![(1, 1)], vec![(1, 0)]), "the applied layer names entry 1; the log end's none");
+    j.judge(&[set("x", &[], Value::Int(1), 1).copy(1)]);
+    assert_eq!(j.now(), [], "the repeat does not go at once");
+    assert_eq!(j.waiting(), [done(1, 0, 1), done(1, 1, 1)]);
+    j.judge(&[set("x", &[], Value::Int(2), 2).guard(0)]);
+    assert_eq!(j.now(), []);
+    assert_eq!(j.waiting()[2], (2, 0, CONFLICT, None, Some(1), false), "a first send's refusal waits too");
 }
 
 #[test]

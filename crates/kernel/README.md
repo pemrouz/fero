@@ -207,8 +207,9 @@ Built in step B5.
   logged as an outcome record.
 - An answer that rests on the open batch's records waits in the group
   (`Group::waiting`); one that rests on no record goes at once. Until
-  step B6 seals batches, nothing empties the open batch, and a kept answer
-  counts as committed once its entry is applied.
+  step B6 seals batches, nothing empties the open batch, and nothing counts
+  as committed: a kept answer names no entry until B6's append gives it
+  one, so a repeat waits even once its record's entry is applied.
 - `end.rs`: a key's log-end facts, its place's (`writer-judging.1`), else
   the overlay's (`fold-all.2`), else not there. The find the warming made
   is the ask's one probe of the key index (CP3).
@@ -228,7 +229,8 @@ Built in step B5.
 
 `tests/judge.rs` holds them, through the door: a write at the mark, one
 above it with a gap, a repeat until the floor drops its answer, a stale
-guard first sent and resent, a field write to a row not there, a remove
+guard first sent and resent, a repeat after its entry is applied, which
+still waits, a field write to a row not there, a remove
 of nothing, each thing left out, a new key in the overlay until its first
 record applies, a log end kept through an apply of part of what was
 judged, an applied entry's numbers, sequences and time, and asks
