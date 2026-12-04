@@ -1,21 +1,149 @@
 //! The resource's list of chunks of places (ROWSTORE part 4; DESIGN 2.2).
 //!
-//! A row number is a place's index in this list. The list belongs to the
+//! A row number is a place's index in this list: the chunk's number times
+//! [`CHUNK`], plus the place's index in the chunk. The list belongs to the
 //! resource, not to one group, so it is passed into each step and each
 //! view, never held by a group: two groups can share one with no state
 //! shared between steps.
 //!
-//! The door names it from step B1; its chunks, places and row numbers come
-//! at step B2. Until then it holds nothing.
+//! A region, one group's part of the store, takes whole chunks when it
+//! needs places, and a chunk stays its region's ([`Share`]). So row numbers
+//! stay small and dense across the resource. The list grows by a chunk and
+//! never copies a place: each chunk is its own heap block, and only the
+//! list of blocks grows.
+//!
+//! The chunk's size is a dial: 1,024 places, 128 KiB, until step B3's bench
+//! gives a first measured value and slice 1b's runs settle it (DESIGN 7.2).
+//! In slice 1b the shell keeps a spare chunk ready, so the kernel allocates
+//! nothing when it takes one (ROWSTORE part 4); until then [`Chunks::take`]
+//! makes the chunk itself.
 
-/// The resource's chunks of places. Empty until step B2.
+use alloc::boxed::Box;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use wire::num::{ix, len32};
+
+use crate::index::ID_MAX;
+use crate::place::Place;
+
+/// The bits of a row number that name a place in its chunk.
+pub const CHUNK_BITS: u32 = 10;
+
+/// Places in a chunk: a power of two.
+pub const CHUNK: u32 = 1 << CHUNK_BITS;
+
+/// The most chunks a resource takes, so every row number is an id the key
+/// index can hold.
+pub const CHUNKS_MAX: u32 = (ID_MAX + 1) >> CHUNK_BITS;
+
+/// The resource's chunks of places.
 #[derive(Debug, Default)]
-pub struct Chunks {}
+pub struct Chunks {
+    chunks: Vec<Box<[Place]>>,
+}
 
 impl Chunks {
     /// A list with no chunk yet.
     #[must_use]
     pub fn new() -> Chunks {
-        Chunks {}
+        Chunks::default()
     }
+
+    /// The row number of place `at` in chunk `chunk`.
+    #[must_use]
+    pub const fn row(chunk: u32, at: u32) -> u32 {
+        (chunk << CHUNK_BITS) | (at & (CHUNK - 1))
+    }
+
+    /// A new chunk of empty places, by its number.
+    ///
+    /// # Panics
+    /// Past [`CHUNKS_MAX`] chunks.
+    pub fn take(&mut self) -> u32 {
+        let n = self.count();
+        assert!(n < CHUNKS_MAX, "row-store.1: a resource holds at most {CHUNKS_MAX} chunks");
+        self.chunks.push(vec![Place::EMPTY; ix(CHUNK)].into_boxed_slice());
+        n
+    }
+
+    /// How many chunks the resource has taken.
+    #[must_use]
+    pub fn count(&self) -> u32 {
+        len32(&self.chunks).unwrap_or(u32::MAX)
+    }
+
+    /// The place with row number `row`.
+    ///
+    /// # Panics
+    /// If its chunk was never taken.
+    #[must_use]
+    pub fn place(&self, row: u32) -> &Place {
+        match self.chunks.get(ix(row >> CHUNK_BITS)) {
+            Some(c) => &c[ix(row & (CHUNK - 1))],
+            None => no_chunk(row),
+        }
+    }
+
+    /// The place with row number `row`, to write.
+    ///
+    /// # Panics
+    /// If its chunk was never taken.
+    pub fn place_mut(&mut self, row: u32) -> &mut Place {
+        match self.chunks.get_mut(ix(row >> CHUNK_BITS)) {
+            Some(c) => &mut c[ix(row & (CHUNK - 1))],
+            None => no_chunk(row),
+        }
+    }
+}
+
+/// A region's share of the resource's chunks: the chunks it took, in the
+/// order it took them, and how many of their places it has given out.
+/// Places are given in order and, in slice 1, never given back
+/// (`row-store.7` is slice 3).
+#[derive(Debug, Default)]
+pub struct Share {
+    mine: Vec<u32>,
+    given: u32,
+}
+
+impl Share {
+    /// A share with no chunk yet.
+    #[must_use]
+    pub fn new() -> Share {
+        Share::default()
+    }
+
+    /// The row number of the region's next unused place, taking a new
+    /// chunk from `chunks` when the region's last one is full.
+    ///
+    /// # Panics
+    /// Past [`CHUNKS_MAX`] chunks in the resource.
+    pub fn give(&mut self, chunks: &mut Chunks) -> u32 {
+        let k = self.given >> CHUNK_BITS;
+        if k == len32(&self.mine).unwrap_or(u32::MAX) {
+            self.mine.push(chunks.take());
+        }
+        let row = Chunks::row(self.mine[ix(k)], self.given);
+        self.given += 1;
+        row
+    }
+
+    /// How many places the region has given out.
+    #[must_use]
+    pub fn given(&self) -> u32 {
+        self.given
+    }
+
+    /// The row number of the region's `k`th place, counted from 0 in the
+    /// order given; none past the last given.
+    #[must_use]
+    pub fn row(&self, k: u32) -> Option<u32> {
+        (k < self.given).then(|| Chunks::row(self.mine[ix(k >> CHUNK_BITS)], k))
+    }
+}
+
+/// The fault of a row number whose chunk was never taken.
+fn no_chunk(row: u32) -> ! {
+    panic!("row-store.1: row {row} is in a chunk not taken")
 }

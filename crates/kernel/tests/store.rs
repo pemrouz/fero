@@ -1,5 +1,6 @@
 //! The row store's parts (DESIGN 2.2, 2.3; ROWSTORE parts 2 and 4), as
-//! step B2 builds them: long rows and their free list, and the place.
+//! step B2 builds them: long rows and their free list, the place, the
+//! chunks of places, and the parts at work together against a plain model.
 //!
 //! A test that reaches a rule marker calls `common::arm` first, so a stray
 //! `RULE_OFF` in the shell cannot turn it red (DESIGN 1.3). One test may
@@ -10,7 +11,13 @@
 use core::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 
-use kernel::{Big, KeyWords, Place};
+extern crate alloc;
+
+use alloc::collections::BTreeMap;
+
+use kernel::chunks::{Share, CHUNK, CHUNKS_MAX, CHUNK_BITS};
+use kernel::index::{hash, Hole, Id, Index, ID_MAX};
+use kernel::{Big, Chunks, KeyWords, Place};
 use wire::Version;
 
 #[allow(dead_code, reason = "this file makes no group: it takes common's arm only")]
@@ -372,4 +379,214 @@ fn row_store_1_switched_off_turns_the_new_place_check_red() {
             && text.contains("row-store.1: a new place holds its key's version and presence at the log end"),
         "the copy with row-store.1 off:\n{text}"
     );
+}
+
+// ---- chunks of places ----
+
+#[test]
+fn a_row_number_is_its_chunk_times_the_size_plus_its_place() {
+    assert_eq!((CHUNK_BITS, CHUNK), (10, 1024));
+    assert_eq!(Chunks::row(0, 0), 0);
+    assert_eq!(Chunks::row(3, 5), 3 * 1024 + 5);
+    assert_eq!(CHUNKS_MAX, (1 << 21) - 1);
+    assert!(Chunks::row(CHUNKS_MAX - 1, CHUNK - 1) <= ID_MAX, "the last row number is an id the index holds");
+}
+
+#[test]
+fn a_region_takes_whole_chunks_and_two_regions_share_the_list() {
+    let mut c = Chunks::new();
+    let (mut a, mut b) = (Share::new(), Share::new());
+    let first: Vec<u32> = (0..CHUNK).map(|_| a.give(&mut c)).collect();
+    assert_eq!(first, (0..CHUNK).collect::<Vec<_>>());
+    assert_eq!(c.count(), 1);
+    assert_eq!(b.give(&mut c), CHUNK, "b's first place is in a chunk of its own");
+    assert_eq!(a.give(&mut c), 2 * CHUNK, "a's chunk is full, so it takes the next");
+    assert_eq!(b.give(&mut c), CHUNK + 1, "b goes on filling its own chunk");
+    assert_eq!(c.count(), 3);
+    assert_eq!((a.given(), b.given()), (CHUNK + 1, 2));
+    assert_eq!((a.row(CHUNK), a.row(CHUNK + 1)), (Some(2 * CHUNK), None));
+    assert_eq!((b.row(1), b.row(2)), (Some(CHUNK + 1), None));
+}
+
+#[test]
+fn the_list_grows_by_a_chunk_and_never_moves_a_place() {
+    common::arm();
+    let mut c = Chunks::new();
+    let mut s = Share::new();
+    let mut big = Big::new();
+    let row = s.give(&mut c);
+    c.place_mut(row).make(&mut big, b"first", b"1", v(1, 1), (v(1, 1), true));
+    let at = core::ptr::from_ref(c.place(row));
+    for _ in 0..40 * CHUNK {
+        let _ = s.give(&mut c);
+    }
+    assert_eq!(c.count(), 41);
+    assert!(core::ptr::eq(at, c.place(row)), "the place is where it was");
+    assert_eq!(read(c.place(row), &big), (b"first".to_vec(), b"1".to_vec()));
+    let last = s.row(40 * CHUNK).unwrap();
+    assert_eq!((last, c.place(last).key_len()), (40 * CHUNK, 0), "a new chunk's places are empty");
+}
+
+#[test]
+fn a_row_in_a_chunk_not_taken_is_a_fault() {
+    let mut c = Chunks::new();
+    let gone = "row-store.1: row 5 is in a chunk not taken";
+    assert_eq!(
+        panic_text(|| {
+            let _ = c.place(5);
+        })
+        .as_deref(),
+        Some(gone)
+    );
+    let _ = c.take();
+    let past = "row-store.1: row 1024 is in a chunk not taken";
+    assert_eq!(
+        panic_text(|| {
+            let _ = c.place_mut(CHUNK);
+        })
+        .as_deref(),
+        Some(past)
+    );
+}
+
+// ---- the parts together, against a plain model ----
+
+/// One region: its share of the chunks, its key index and its long rows.
+struct Region {
+    share: Share,
+    index: Index,
+    big: Big,
+}
+
+impl Region {
+    /// The row of `key`, or the hole where its index entry goes.
+    fn find(&self, c: &Chunks, key: &[u8]) -> Result<u32, Hole> {
+        let k = KeyWords::pack(key);
+        let found = self.index.find(hash(key), |id| match id {
+            Id::Row(r) => c.place(r).key_is(&self.big, &k),
+            Id::Overlay(_) => panic!("no overlay id in this run"),
+        });
+        found.map(|id| match id {
+            Id::Row(r) => r,
+            Id::Overlay(_) => panic!("no overlay id in this run"),
+        })
+    }
+}
+
+/// A small seeded sequence of numbers (xorshift64).
+struct Draws(u64);
+
+impl Draws {
+    fn below(&mut self, n: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % n
+    }
+
+    fn small(&mut self, n: u64) -> u32 {
+        u32::try_from(self.below(n)).unwrap()
+    }
+}
+
+/// Region `r`'s key number `n`: short, or one in 7 longer than a place.
+fn key_of(r: u32, n: u32) -> Vec<u8> {
+    let mut key = format!("r{r}/k{n}").into_bytes();
+    if n.is_multiple_of(7) {
+        key.extend(run(u8::try_from(n % 200).unwrap(), 90 + n % 110));
+    }
+    key
+}
+
+/// What the model holds for one key: its value, its version and whether
+/// the row is there.
+type Fact = (Vec<u8>, Version, bool);
+
+#[test]
+fn many_steps_on_two_regions_agree_with_a_plain_model() {
+    common::arm();
+    for seed in 1..=4u64 {
+        let mut d = Draws(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+        let mut c = Chunks::new();
+        let mut regions: Vec<Region> =
+            (0..2).map(|_| Region { share: Share::new(), index: Index::new(), big: Big::new() }).collect();
+        let mut model: BTreeMap<(u32, Vec<u8>), (u32, Fact)> = BTreeMap::new();
+        for step in 1..=20_000u64 {
+            let r = d.small(2);
+            let key = key_of(r, d.small(400));
+            let at = v(1, step);
+            let region = &mut regions[usize::try_from(r).unwrap()];
+            let found = region.find(&c, &key);
+            let known = model.get(&(r, key.clone()));
+            assert_eq!(found.ok(), known.map(|k| k.0), "seed {seed} step {step}: the key's row");
+            match (d.below(10), found) {
+                // A whole-row set, of a value from empty to well past a place.
+                (0..=5, found) => {
+                    let len = if d.below(2) == 0 { d.small(60) } else { d.small(300) };
+                    let value = run(u8::try_from(step % 256).unwrap(), len);
+                    let row = match found {
+                        Ok(row) => {
+                            let p = c.place_mut(row);
+                            p.set_value(&mut region.big, &value);
+                            p.set_applied(at, true);
+                            p.set_end(at, true);
+                            row
+                        }
+                        Err(hole) => {
+                            let row = region.share.give(&mut c);
+                            c.place_mut(row).make(&mut region.big, &key, &value, at, (at, true));
+                            region.index.put(hole, Id::Row(row));
+                            row
+                        }
+                    };
+                    model.insert((r, key), (row, (value, at, true)));
+                }
+                // A remove: the key keeps its place, with no value.
+                (6..=7, Ok(row)) => {
+                    let p = c.place_mut(row);
+                    p.set_value(&mut region.big, b"");
+                    p.set_applied(at, false);
+                    p.set_end(at, false);
+                    model.insert((r, key), (row, (Vec::new(), at, false)));
+                }
+                // A field edit of the same length, inside the value.
+                (8..=9, Ok(row)) => {
+                    let (_, (value, _, here)) = model.get_mut(&(r, key)).unwrap();
+                    if value.is_empty() {
+                        continue;
+                    }
+                    let from = d.small(u64::try_from(value.len()).unwrap());
+                    let len = d.small(u64::from(u32::try_from(value.len()).unwrap() - from)) + 1;
+                    let bytes = run(b'#', len);
+                    c.place_mut(row).write_at(&mut region.big, from, &bytes);
+                    let from = usize::try_from(from).unwrap();
+                    value[from..from + bytes.len()].copy_from_slice(&bytes);
+                    assert!(*here);
+                }
+                _ => {}
+            }
+        }
+        // Every key reads back as the model has it, from the row it was
+        // first given; each long row holds one buffer and no other does.
+        for (r, region) in regions.iter().enumerate() {
+            let r = u32::try_from(r).unwrap();
+            let mut long = 0;
+            let mut keys = 0;
+            for ((_, key), (row, (value, at, here))) in model.range((r, Vec::new())..(r + 1, Vec::new())) {
+                let p = c.place(*row);
+                assert_eq!(region.find(&c, key).ok(), Some(*row));
+                assert_eq!(read(p, &region.big), (key.clone(), value.clone()), "seed {seed}");
+                assert_eq!((p.applied(), p.end(), p.here_applied(), p.here_at_end()), (*at, *at, *here, *here));
+                assert_eq!(p.is_inline(), key.len() + value.len() <= 88);
+                long += u32::from(!p.is_inline());
+                keys += 1;
+            }
+            assert_eq!(region.big.held(), long, "seed {seed} region {r}: one buffer a long row");
+            assert_eq!(
+                (region.share.given(), region.index.len()),
+                (keys, keys),
+                "seed {seed} region {r}: one place a key"
+            );
+        }
+    }
 }

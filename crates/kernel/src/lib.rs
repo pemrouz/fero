@@ -17,8 +17,8 @@
 //!   state they read;
 //! - `tally`, with the `tally` feature: the counters the simulator's
 //!   coverage minima read;
-//! - `chunks`: the resource's list of chunks of places, named by the door
-//!   and empty until step B2;
+//! - `chunks`: the resource's list of chunks of places, with row numbers,
+//!   and a region's share of them;
 //! - `big`: a region's long rows, the bytes that do not fit in a place,
 //!   with a free list of buffers;
 //! - `place`: one place, a row's fixed spot of sixteen words, with its
@@ -26,12 +26,14 @@
 //! - `index`: a region's key index, 64 small tables of key hashes to row
 //!   numbers or overlay ids.
 //!
-//! What comes next, one file at a time: the chunks of places; the fold and
-//! the apply; the log end's facts, the overlay of keys
-//! with no place yet, the streams, the slot sequences and writer time; the
-//! judge; the open batch and the tail of records not yet applied; a gain, a
-//! loss, a drop and a cut of leadership; the take and its reads; and, last,
-//! calls and their stream. Bytes come from the `wire` crate. Each rule's
+//! The row store's parts stand alone so far: no input of the door reaches
+//! them before the apply (step B4).
+//!
+//! What comes next, one file at a time: the fold and the apply; the log
+//! end's facts, the overlay of keys with no place yet, the streams, the
+//! slot sequences and writer time; the judge; the open batch and the tail
+//! of records not yet applied; a gain, a loss, a drop and a cut of
+//! leadership; the take and its reads; and, last, calls and their stream. Bytes come from the `wire` crate. Each rule's
 //! code is wrapped in a `rule!` marker with the rule's id.
 //!
 //! Rules this crate keeps: no `std`, no `unsafe`, no I/O; it depends on
@@ -61,7 +63,7 @@ pub mod tally;
 pub mod view;
 
 pub use big::Big;
-pub use chunks::Chunks;
+pub use chunks::{Chunks, Share};
 #[cfg(feature = "tally")]
 pub use effect::Judged;
 pub use effect::{Answer, CallUp, Effects, Notice, Reply, Span, Verdict};
