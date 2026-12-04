@@ -1,0 +1,50 @@
+kernel-vs-best: step B3, find and set on known keys (crates/kernel/DESIGN.md 5.6)
+kernel: switch off, tally off (CP6); best: notices off, keys hashed first, no huge pages asked
+box: 4 cores, load 0.86 0.72 0.68
+frame: 1000000 rows; 256 whole-row sets a step, 2000 steps a round (512000 records); 21 rounds, the forms in turn
+made: asks and three stores in 867 ms (not timed)
+check: after a round of each form, all 1000000 rows agree in value and version
+round  0: words 120.5 ns, bytes 115.5 ns, best 99.0 ns, cold 243.7 ns
+round  1: words 122.0 ns, bytes 108.8 ns, best 91.8 ns, cold 235.6 ns
+round  2: words 123.5 ns, bytes 109.5 ns, best 91.6 ns, cold 227.1 ns
+round  3: words 123.8 ns, bytes 148.3 ns, best 124.3 ns, cold 220.0 ns
+round  4: words 145.4 ns, bytes 131.1 ns, best 103.6 ns, cold 286.1 ns
+round  5: words 121.9 ns, bytes 143.6 ns, best 105.4 ns, cold 274.4 ns
+round  6: words 117.5 ns, bytes 107.9 ns, best 89.8 ns, cold 213.8 ns
+round  7: words 121.3 ns, bytes 108.5 ns, best 92.8 ns, cold 221.8 ns
+round  8: words 127.8 ns, bytes 108.7 ns, best 91.3 ns, cold 227.1 ns
+round  9: words 127.8 ns, bytes 108.3 ns, best 89.8 ns, cold 231.0 ns
+round 10: words 122.6 ns, bytes 110.3 ns, best 92.0 ns, cold 230.4 ns
+round 11: words 122.4 ns, bytes 109.1 ns, best 91.1 ns, cold 229.4 ns
+round 12: words 125.2 ns, bytes 108.0 ns, best 91.4 ns, cold 228.5 ns
+round 13: words 119.1 ns, bytes 107.3 ns, best 90.1 ns, cold 225.0 ns
+round 14: words 122.2 ns, bytes 107.1 ns, best 91.7 ns, cold 228.1 ns
+round 15: words 119.0 ns, bytes 115.0 ns, best 90.3 ns, cold 218.2 ns
+round 16: words 126.9 ns, bytes 109.6 ns, best 92.0 ns, cold 227.3 ns
+round 17: words 117.4 ns, bytes 110.0 ns, best 97.3 ns, cold 221.8 ns
+round 18: words 120.7 ns, bytes 112.9 ns, best 90.7 ns, cold 221.1 ns
+round 19: words 124.3 ns, bytes 138.0 ns, best 108.7 ns, cold 233.4 ns
+round 20: words 128.6 ns, bytes 115.7 ns, best 91.7 ns, cold 228.0 ns
+form words: median 122.4 ns a record (low 117.4 ns, high 145.4 ns)
+form bytes: median 109.6 ns a record (low 107.1 ns, high 148.3 ns)
+form best : median 91.7 ns a record (low 89.8 ns, high 124.3 ns)
+form cold : median 228.0 ns a record (low 213.8 ns, high 286.1 ns)
+ok PK1 words over best: median 1.330 times (bar 1.800)
+ok PK8 words minus bytes: median 12.7 ns a record, 1.111 times (bar 48.0 ns more)
+cold over words: median 1.839 times (no bar: what warming is worth here)
+ok equals, 17 keys reversed: median 1323.1 ns a call, the strict read 676.7 ns, 1.956 times (bar under 50.000)
+ok equals, 64 keys reversed: median 6293.5 ns a call, the strict read 2268.6 ns, 2.788 times (bar under 50.000)
+ok equals, 300 keys reversed: median 41377.5 ns a call, the strict read 10451.7 ns, 3.983 times (bar under 50.000)
+ok equals, 10000 keys reversed: median 2477751.3 ns a call, the strict read 452576.5 ns, 5.533 times (bar under 50.000)
+spread u{i}          10000 keys:  8 of 64 tables empty; fewest 0, most 580 a table (even 156)
+spread user:{i}      10000 keys: 12 of 64 tables empty; fewest 0, most 500 a table (even 156)
+spread {i:08}        10000 keys:  8 of 64 tables empty; fewest 0, most 670 a table (even 156)
+spread uuid-like     10000 keys:  0 of 64 tables empty; fewest 136, most 187 a table (even 156)
+spread u{i}        1000000 keys:  0 of 64 tables empty; fewest 12720, most 18950 a table (even 15625)
+spread user:{i}    1000000 keys:  0 of 64 tables empty; fewest 12506, most 19200 a table (even 15625)
+spread {i:08}      1000000 keys:  0 of 64 tables empty; fewest 13090, most 18350 a table (even 15625)
+spread uuid-like   1000000 keys:  0 of 64 tables empty; fewest 15355, most 15871 a table (even 15625)
+sizes at 1000000 rows: 977 chunks of 1024 places (122 MiB); the key index 2621440 slots (20 MiB), 32768 to 65536 a table
+long rows: 10000 rows set to 200 bytes, then back to 30: 10000 buffers made, 0 held, 10000 spare, keeping 2048890 bytes of room for no row
+huge pages: system always [madvise] never, this process AnonHugePages 0 kB
+ok kernel-vs-best (timed numbers provisional: V5-41)
