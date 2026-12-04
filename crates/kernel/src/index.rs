@@ -23,7 +23,7 @@
 //! the judge's warming makes each ask's one find before any is judged,
 //! and each ask goes on from where its find stopped, however many keys
 //! the asks before it put; [`Index::reserve`] first gives each table room
-//! for the step's new keys, so no table grows meanwhile.
+//! for the step's keys, each counted once, so no table grows meanwhile.
 //!
 //! No answer hangs on where a hash lands in a walk: a find, a put and a
 //! remove walk one probe run, and only a table that grows walks all its
@@ -250,19 +250,46 @@ impl Index {
         hole.stamp == table.stamp && table.slots[ix(hole.slot)] == 0
     }
 
-    /// Doubles each table that `hashes` name until it has room for a new
-    /// key of each of them while at most half full, so a put of each grows
-    /// no table: the judge reserves its asks' room before its warming, so
+    /// Doubles each table until it holds, at most half full, its keys and
+    /// one more for each key of a step, so a put of each new key grows no
+    /// table: the judge reserves its asks' room before its warming, so
     /// every hole the warming finds stays good through the step (CP3).
-    /// It counts every hash as new, a known key's too, so a table may grow
-    /// a little sooner than its puts alone would make it.
-    pub fn reserve(&mut self, hashes: &[u32]) {
-        let mut new = [0u32; ix(TABLES)];
+    ///
+    /// `hashes` holds the hash of each ask's key, in the step's order, and
+    /// `same(i, j)` says whether asks `i` and `j` name one key; it is asked
+    /// only of asks whose hashes are equal. Each key counts once, however
+    /// many asks name it. A known key counts too, since only a find tells
+    /// it from a new one, so a table grows at most one doubling past what
+    /// its puts alone would make it. A step whose asks fit their tables
+    /// counted one an ask, as most do, is not sorted. Else `order` is room
+    /// for the sort, kept from step to step.
+    pub fn reserve(&mut self, hashes: &[u32], order: &mut Vec<u64>, mut same: impl FnMut(u32, u32) -> bool) {
+        let mut keys = [0u32; ix(TABLES)];
         for &h in hashes {
-            new[ix(h >> (32 - TABLE_BITS))] += 1;
+            keys[ix(h >> (32 - TABLE_BITS))] += 1;
         }
-        for (table, &n) in self.tables.iter_mut().zip(&new) {
-            while (u64::from(table.len) + u64::from(n)) * 2 > u64::from(table.mask()) + 1 {
+        if self.tables.iter().zip(&keys).all(|(table, &n)| holds(table, n)) {
+            return;
+        }
+        // Each key once: the asks sorted by hash, then by place in the
+        // step, so the asks of one hash stand together, and an ask counts
+        // unless one before it in its run names its key.
+        order.clear();
+        order.extend(hashes.iter().zip(0u32..).map(|(&h, i)| entry(h, i)));
+        order.sort_unstable();
+        keys = [0; ix(TABLES)];
+        let mut run = 0;
+        for (k, &e) in order.iter().enumerate() {
+            let (h, i) = (high(e), low(e));
+            if k == 0 || high(order[k - 1]) != h {
+                run = k;
+            } else if order[run..k].iter().any(|&before| same(low(before), i)) {
+                continue;
+            }
+            keys[ix(h >> (32 - TABLE_BITS))] += 1;
+        }
+        for (table, &n) in self.tables.iter_mut().zip(&keys) {
+            while !holds(table, n) {
                 grow(table);
             }
         }
@@ -377,6 +404,11 @@ impl Index {
         }
         full()
     }
+}
+
+/// Whether `table` holds `n` more keys while at most half full.
+fn holds(table: &Table, n: u32) -> bool {
+    (u64::from(table.len) + u64::from(n)) * 2 <= u64::from(table.mask()) + 1
 }
 
 /// Doubles a table, putting each entry again from its start, and counts

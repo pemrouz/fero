@@ -22,6 +22,7 @@ use wire::num::ix;
 use crate::chunks::Chunks;
 use crate::effect::Answer;
 use crate::group::Group;
+use crate::index::Index;
 use crate::input::GroupOpts;
 #[cfg(feature = "tally")]
 use crate::tally::Tally;
@@ -180,6 +181,13 @@ impl Group {
     #[must_use]
     pub fn waiting(&self) -> &[Answer] {
         &self.waits
+    }
+
+    /// The key index, for a check of its tables: how many keys each holds
+    /// and in how many slots.
+    #[must_use]
+    pub fn key_index(&self) -> &Index {
+        &self.index
     }
 
     /// A row by its key's bytes, as of the last take (`row-store.3`): its

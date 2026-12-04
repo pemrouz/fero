@@ -325,13 +325,19 @@ fn a_find_goes_on_past_the_first_entry_of_its_hash() {
     assert_eq!(ix.first(h(6, 3)).err(), ix.find(h(6, 3), |_| true).err());
 }
 
+/// Asks `i` and `j` of a step name one key only when they are one ask.
+fn apart(i: u32, j: u32) -> bool {
+    i == j
+}
+
 #[test]
 fn reserve_gives_each_table_room_for_its_new_keys_at_once() {
     let mut ix = Index::new();
+    let mut order = Vec::new();
     let hashes: Vec<u32> = (0..20).map(|n| h(9, n)).collect();
-    ix.reserve(&hashes[..4]);
+    ix.reserve(&hashes[..4], &mut order, apart);
     assert_eq!(ix.table(9), (0, 8), "4 keys fit 8 slots at most half full");
-    ix.reserve(&hashes);
+    ix.reserve(&hashes, &mut order, apart);
     assert_eq!(ix.table(9), (0, 64), "20 keys need 40 slots: 8 doubles to 64");
     assert_eq!(ix.table(8), (0, 8), "the other tables stay");
     let holes: Vec<_> = hashes.iter().map(|&hk| ix.first(hk).unwrap_err()).collect();
@@ -339,6 +345,49 @@ fn reserve_gives_each_table_room_for_its_new_keys_at_once() {
         ix.put(hole, Id::Row(n));
     }
     assert_eq!(ix.table(9), (20, 64), "the 20 puts grew no table, so every hole found first stayed good");
+}
+
+#[test]
+fn reserve_counts_each_key_of_a_step_once() {
+    // Table 9 holds one key in 8 slots. Steps of 8, 272 and 4,096 asks of
+    // that key leave it so: one key, and room for one more, at most half
+    // full. Counted one an ask, it grew to 32, 1,024 and 16,384 slots.
+    let mut ix = Index::new();
+    let mut order = Vec::new();
+    let mut keys = BTreeMap::new();
+    let hot = h(9, 3);
+    add(&mut ix, &mut keys, hot, 0, Id::Row(0));
+    for n in [8, 272, 4096] {
+        ix.reserve(&vec![hot; n], &mut order, |_, _| true);
+        assert_eq!(ix.table(9), (1, 8), "after a step of {n} asks of one key");
+    }
+    // Two keys with one whole hash are two keys: with table 9 holding 3,
+    // room for both takes 10 slots, so 8 doubles. One of them asked twice
+    // is one key: 8 slots hold 3 and 1 more.
+    for (n, slot) in [(1u32, 4), (2, 5)] {
+        add(&mut ix, &mut keys, h(9, slot), u64::from(n), Id::Row(n));
+    }
+    let shared = h(9, 6);
+    let twice = [shared, shared];
+    ix.reserve(&twice, &mut order, |_, _| true);
+    assert_eq!(ix.table(9), (3, 8), "one key asked twice");
+    ix.reserve(&twice, &mut order, apart);
+    assert_eq!(ix.table(9), (3, 16), "two keys of one whole hash");
+    // Seven asks of the 3 known keys and 2 new ones: each key once, the
+    // table holds 3 and 5 more in 16 slots, where one an ask would need 20.
+    // A known key counts as a new one would, since only a find tells them
+    // apart: one new key more needs 18, and 16 slots double.
+    let step = [hot, h(9, 4), h(9, 5), hot, h(9, 7), h(9, 8), h(9, 4), h(9, 9)];
+    let names = [0, 1, 2, 0, 3, 4, 1, 5];
+    ix.reserve(&step[..7], &mut order, |i, j| names[ix_of(i)] == names[ix_of(j)]);
+    assert_eq!(ix.table(9), (3, 16), "five keys in seven asks");
+    ix.reserve(&step, &mut order, |i, j| names[ix_of(i)] == names[ix_of(j)]);
+    assert_eq!(ix.table(9), (3, 32), "six keys in eight asks");
+}
+
+/// A step's ask number as a position in a list.
+fn ix_of(i: u32) -> usize {
+    usize::try_from(i).unwrap()
 }
 
 #[test]
@@ -514,6 +563,7 @@ fn a_step_that_goes_on_from_its_warming_finds_what_finds_from_the_start_find() {
     // then each ask in turn goes on from there, and a miss may put its key.
     // Each answer must be a find's from the start, and no table may grow.
     let mut met = (0u32, 0u32);
+    let mut order = Vec::new();
     for seed in 1..=8u64 {
         let mut d = Draws(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
         let mut ix = Index::new();
@@ -530,8 +580,20 @@ fn a_step_that_goes_on_from_its_warming_finds_what_finds_from_the_start_find() {
             }
             let asks: Vec<u64> = (0..=d.below(64)).map(|_| d.below(700)).collect();
             let hashes: Vec<u32> = asks.iter().map(|&k| hash_of(k)).collect();
-            ix.reserve(&hashes);
+            let before: Vec<(u32, u32)> = (0..TABLES).map(|t| ix.table(t)).collect();
+            ix.reserve(&hashes, &mut order, |i, j| asks[ix_of(i)] == asks[ix_of(j)]);
             let sizes: Vec<u32> = (0..TABLES).map(|t| ix.table(t).1).collect();
+            // A table grows only as far as its keys and the step's keys,
+            // each counted once, need at most half full.
+            for (t, &(len, room)) in (0..TABLES).zip(&before) {
+                let mut mine: Vec<u64> = asks.iter().copied().filter(|&k| hash_of(k) >> 26 == t).collect();
+                mine.sort_unstable();
+                mine.dedup();
+                let need = (2 * (len + u32::try_from(mine.len()).unwrap())).next_power_of_two();
+                let most = room.max(need);
+                let grown = sizes[ix_of(t)];
+                assert!(grown <= most, "seed {seed} step {step}: table {t} grew to {grown}, past {most}");
+            }
             let warmed: Vec<_> = hashes.iter().map(|&hk| ix.first(hk)).collect();
             for (n, ((&key, &hk), warm)) in asks.iter().zip(&hashes).zip(warmed).enumerate() {
                 let is = |i: Id| keys[&i] == key;

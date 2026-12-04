@@ -3,11 +3,12 @@
 //!
 //! **Warming.** [`Input::Asks`](crate::Input::Asks) hands a step's asks at
 //! once. Before any is judged, their keys are hashed, each table given room
-//! for the step's keys, then their first key index entries found, then
-//! both cache lines of the places found touched, each pass over all the
-//! asks before the next, so their cache misses overlap (DESIGN 0 pick 3,
-//! 5.6). The find each warming makes is the ask's one probe of the key
-//! index: the judge goes on from where it stopped (`end.rs`, CP3).
+//! for the step's keys, each key counted once, then their first key index
+//! entries found, then both cache lines of the places found touched, each
+//! pass over all the asks before the next, so their cache misses overlap
+//! (DESIGN 0 pick 3, 5.6). The find each warming makes is the ask's one
+//! probe of the key index: the judge goes on from where it stopped
+//! (`end.rs`, CP3).
 //!
 //! **The order**, for each ask in turn:
 //! 1. the stream: an ask at or below its stream's mark at the log end is
@@ -93,6 +94,9 @@ macro_rules! count {
 pub(crate) struct Warm {
     /// Each ask's key hash, in order.
     hashes: alloc::vec::Vec<u32>,
+    /// Room for the key index to sort the step's asks by hash, when their
+    /// count alone would grow a table (`Index::reserve`).
+    order: alloc::vec::Vec<u64>,
     /// Each ask's first key index entry of that hash, with where a find
     /// goes on past it, or its hole.
     found: alloc::vec::Vec<Warmed>,
@@ -115,9 +119,9 @@ impl Group {
         warm.hashes.clear();
         warm.found.clear();
         for a in asks {
-            warm.hashes.push(hash(a.parts.write.change.rows().bytes()));
+            warm.hashes.push(hash(key_of(a)));
         }
-        index.reserve(&warm.hashes);
+        index.reserve(&warm.hashes, &mut warm.order, |i, j| key_of(&asks[ix(i)]) == key_of(&asks[ix(j)]));
         for &h in &warm.hashes {
             warm.found.push(index.first(h));
         }
@@ -311,6 +315,11 @@ impl Group {
             fx.answers.push(a);
         }
     }
+}
+
+/// The bytes of an ask's row key: its change's row steps.
+fn key_of<'a>(a: &Ask<'a>) -> &'a [u8] {
+    a.parts.write.change.rows().bytes()
 }
 
 /// Whether slice 1 leaves this ask out: the judge refuses it by

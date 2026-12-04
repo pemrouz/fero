@@ -653,6 +653,31 @@ fn asks_in_one_step_are_judged_as_if_one_at_a_time() {
     assert_eq!(all.records(), 4);
 }
 
+#[test]
+fn a_hot_key_grows_no_table() {
+    // One key judged, then steps of 8, 272 and 4,096 asks of it alone. The
+    // room a step takes in the key index counts each key of the step once,
+    // so the key's table keeps the 8 slots it started with: 1 key, and
+    // room for 1 more, at most half full. Counting each ask, it grew to
+    // 32, 1,024 and 16,384 slots, and a table never shrinks.
+    let mut j = J::new();
+    j.judge(&[set("hot", &[], Value::Int(0), 1)]);
+    let t = kernel::index::hash(&key("hot")) >> (32 - kernel::index::TABLE_BITS);
+    assert_eq!(j.g.key_index().table(t), (1, 8));
+    let mut n = 1;
+    for size in [8, 272, 4096] {
+        let asks: Vec<A> = (0..size)
+            .map(|_| {
+                n += 1;
+                set("hot", &[], Value::Int(1), n)
+            })
+            .collect();
+        j.judge(&asks);
+        assert_eq!(j.g.waiting().len(), usize::try_from(n).unwrap(), "every ask taken");
+        assert_eq!(j.g.key_index().table(t), (1, 8), "after a step of {size} asks of one key");
+    }
+}
+
 #[cfg(feature = "tally")]
 mod counted {
     use super::*;
@@ -783,5 +808,39 @@ mod counted {
         assert_eq!(j.g.tally().index_slots, 5, "no slot read twice but a hole");
         assert_eq!(j.waiting()[1], done(2, 0, 2), "the second key is new");
         assert_eq!(j.waiting()[2], (3, 0, CONFLICT, None, Some(1), false), "the first key is found");
+        // The burst's 256 keys hold one entry each.
+        let mut j = J::new();
+        j.judge(&burst);
+        assert_eq!(j.g.key_index().len(), 256, "no key put twice");
+    }
+
+    /// CP3 and the step's room: two new keys of one whole hash in one step
+    /// are two keys, so the warming makes room for both. Counted by hash
+    /// alone, their table would grow at the second's put, during the step,
+    /// and an ask after it would find its key again from the start.
+    #[test]
+    fn cp3_two_new_keys_of_one_hash_take_room_for_two() {
+        let h = kernel::index::hash(&key("c42932"));
+        assert_eq!(h, kernel::index::hash(&key("c48410")));
+        let t = h >> 26;
+        // Three keys of the same table with other hashes, found by a search.
+        let others: Vec<&'static str> = (0..)
+            .map(|i| &*String::leak(format!("f{i}")))
+            .filter(|r| kernel::index::hash(&key(r)) >> 26 == t && kernel::index::hash(&key(r)) != h)
+            .take(3)
+            .collect();
+        let mut j = J::new();
+        let first: Vec<A> = others.iter().zip(1..).map(|(r, n)| set(r, &[], Value::Int(1), n)).collect();
+        j.judge(&first);
+        assert_eq!(j.g.key_index().table(t), (3, 8), "room for one key more at most half full");
+        let finds = j.g.tally().index_finds;
+        j.judge(&[
+            set("c42932", &[], Value::Int(1), 4),
+            set("c48410", &[], Value::Int(2), 5),
+            set("c42932", &[], Value::Int(3), 6),
+        ]);
+        assert_eq!(j.g.tally().index_finds - finds, 3, "one find an ask");
+        assert_eq!(j.g.key_index().table(t), (5, 16), "two keys put, in a table grown before the step");
+        assert_eq!(j.waiting().len(), 6, "every ask taken");
     }
 }
