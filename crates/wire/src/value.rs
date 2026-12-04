@@ -639,9 +639,20 @@ impl<'a> Iterator for Items<'a> {
 /// It walks two objects in step, the faster form SHAPES 4 names. From the
 /// first key out of step it looks each key left up in the other object: one
 /// by one in an object of up to 16 keys, allocating nothing, and in a
-/// sorted list of the other's fields past that, which allocates. So its
-/// cost grows as `n log n` in an object's keys, never as `n * n`: one row
-/// sent with its keys in another order cannot stall the judge.
+/// sorted list of the other's fields past that, which allocates. So inside
+/// one object its cost grows as `n log n` in the object's keys, never as
+/// `n * n`.
+///
+/// A deep row costs more, and nothing bounds that yet. To find keys out of
+/// step, the lookup walks past the other object's values, and the value it
+/// finds is walked again when its own level is compared. In an object of up
+/// to 16 keys that is up to 17 walks of a level's values (one per key left,
+/// and one to end the object); past 16, one walk. So a row nested `d` deep,
+/// with its keys out of step at every level, can cost on the order of
+/// `17 * d` walks of its bytes where a strict read makes one, and `d` is at
+/// most 60 (reasoned). What bounds it, and the bar that holds it, are open
+/// until slice 4 runs this guard in the judge (`field-guards.1`;
+/// crates/kernel/DESIGN.md 7.2).
 #[must_use]
 pub fn equals(a: &[u8], b: &[u8]) -> bool {
     if a == b {
