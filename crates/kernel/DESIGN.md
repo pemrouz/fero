@@ -522,7 +522,7 @@ The runner's modes gain `--path model|kernel` (default `model`) and are made gen
 
 ### 5.4 Gates on every change
 
-1. `cargo fmt --check`; `cargo clippy --workspace --all-targets -- -D warnings`; `cargo clippy -p kernel` with and without `--features switch`.
+1. `cargo fmt --check`; `cargo clippy --workspace --all-targets -- -D warnings`; `cargo clippy -p kernel` with and without `--features switch`; and `cargo clippy -p kernel --all-targets` with no feature; each kernel line with `-- -D warnings`. The last one checks the kernel's own tests as gate 2's kernel-alone half builds them: a workspace build turns `tally` on, so a test that builds only with it is checked without it by no other line here, and gate 1 is the gate every commit runs *(since the check of B5's review fixes, which found the kernel's tests not building without `tally` for nine of those commits, an import only the tally's tests used, while each commit passed this gate as it stood)*.
 2. `cargo test --release`; and `cargo test --release -p kernel` alone, since a workspace run builds the kernel with `switch` on (1.3) and so never tests it without *(since B1's review)*.
 3. `cargo run -q --release -p raft-harness --bin raft-datadriven` ends `ok raft: 41 of 41 etcd files` *(checked: crates/raft-harness/README.md)*.
 4. The WASM build of `sim`, alone. Since B1 it compiles the kernel for wasm32, but the module's byte ABI reaches only P2's world, so the linker drops the kernel's code: the gate shows the kernel builds for the target, not that it runs there *(checked at B1's review: none of the kernel's or the adapter's panic texts is in `fero_sim.wasm`)*. Running it there is 7.2's compare.
