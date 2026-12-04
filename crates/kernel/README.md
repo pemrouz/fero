@@ -9,7 +9,10 @@ It has no I/O and no clock of its own. Raft is driven from outside: the
 kernel takes Raft's facts (an index, a term, a commit) as plain numbers and
 the log's entries as bytes, from the [wire](../wire) crate. So the same
 inputs give the same bytes, and the [simulator](../sim) can run it on seeded
-schedules, native and as WASM.
+schedules. The simulator runs it natively. The kernel also compiles for
+wasm32, inside the simulator's WASM build, but nothing in that module calls
+it yet: the module's byte ABI reaches only probe P2's world, so the linker
+drops the kernel's code (DESIGN 7.2).
 
 Its parts come in slice 1a, one file at a time, each rule in its code
 wrapped in a `rule!` marker with the rule's id. Their design, and the order

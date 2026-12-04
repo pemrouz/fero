@@ -89,7 +89,7 @@ What it designs: the kernel's judge, row store and apply, in Rust. No I/O, deter
 | `raft` | as is | `no_std` | nothing | etcd's Raft, ported | none |
 | `sim` | changed | `no_std` | `raft`, `kernel`, `wire`, `rule` | adds `lead_kernel.rs` (KernelPath), `lead_plain_shapes.rs` (the plain model's SHAPES codec, a test oracle) and `kernel_events.rs` (the event tables) | none |
 | `sim-run` | changed | std | `sim`, `rule` (`switch-env`) | `--path model\|kernel`, `--writes-only`, `kernel-events`, `lead-plants --only <id>` | none |
-| `wasm` | builds the kernel inside `sim` | | | no change of its own | as today |
+| `wasm` | compiles the kernel for wasm32 inside `sim`; no entry of its byte ABI reaches it yet (7.2) | | | no change of its own | as today |
 
 BUILD 2.1 gives the kernel the deps `wire` and `raft` *(checked: BUILD 2.1)*. In 1a the world drives Raft, so the kernel gains the `raft` edge in 1b *(reasoned)*. `flow`, `io` and `node` are not in 1a.
 
@@ -521,7 +521,7 @@ The runner's modes gain `--path model|kernel` (default `model`) and are made gen
 1. `cargo fmt --check`; `cargo clippy --workspace --all-targets -- -D warnings`; `cargo clippy -p kernel` with and without `--features switch`.
 2. `cargo test --release`; and `cargo test --release -p kernel` alone, since a workspace run builds the kernel with `switch` on (1.3) and so never tests it without *(since B1's review)*.
 3. `cargo run -q --release -p raft-harness --bin raft-datadriven` ends `ok raft: 41 of 41 etcd files` *(checked: crates/raft-harness/README.md)*.
-4. The WASM build of `sim`, alone, now with the kernel inside.
+4. The WASM build of `sim`, alone. Since B1 it compiles the kernel for wasm32, but the module's byte ABI reaches only P2's world, so the linker drops the kernel's code: the gate shows the kernel builds for the target, not that it runs there *(checked at B1's review: none of the kernel's or the adapter's panic texts is in `fero_sim.wasm`)*. Running it there is 7.2's compare.
 5. P2's bytes unchanged: `sh probes/p2/run.sh` ends `ok p2` with the same trace hashes; its world does not use the kernel *(reasoned)*.
 6. ModelPath's trace hashes on a fixed seed block unchanged on every commit that touches `sim`, except a commit that says which hashes move and why (stage 0's do).
 7. `node tools/rule-scan.mjs` ends `ok rule-scan`; `node tools/ledger-gate.mjs` ends `ok ledger-gate` on any spec change.
@@ -674,7 +674,7 @@ In all about 8,600 lines *(guess: 360 in stage 0, 2,200 in A, 5,000 in B, 1,000 
 - Whether `stale-attempt` (145) stays a code: no rule makes it since V5-30 *(checked: SHAPES 11.7)*. 1a never writes it.
 - The ledger's `sites` and `proof`: stay "none-yet" until a tools change fills them from `rule-scan`; not needed for 1a's code.
 - **CP1's home** (5.5): `perf/alloc/`, outside the workspace, with its one `unsafe impl GlobalAlloc` waiting on the owner (7.3 item 12); the scan and buffer checks stand in until then. Closes at B6, when CP1's test is first written.
-- The native and WASM compare with the kernel inside (risk 10): the walls cannot see an inferred `usize`, so this compare is the backstop. Whether it becomes a gate is decided at stage B, when a seed first runs through on KernelPath (B8 at the earliest, by the next point).
+- The native and WASM compare with the kernel inside (risk 10): the walls cannot see an inferred `usize`, so this compare is the backstop. It needs work no row names yet: a WASM entry for the leader-path world on KernelPath, since `crates/wasm`'s byte ABI reaches only P2's world today and the linker drops the kernel (5.4 gate 4) *(checked at B1's review)*. Whether the compare becomes a gate, and which step builds that entry, is decided at stage B, when a seed first runs through on KernelPath (B8 at the earliest, by the next point).
 - **The first green seeds on the kernel's path** (found at B1): 6 says writes-only `base` seeds turn green at B6, and gate 8 runs a writes-only shard of the kernel's path from B6. But every configuration's seeds stop first at the stand-in's take (E13, B8), which it makes from a seed's first ticks, and a first leader gains (E8, B7) before it judges; `listen` stops first at `listen` (B8). So no seed goes green on the kernel's path before B8. Closes before B6 starts: move B6's green line and gate 8 to B8, or build what a writes-only `base` seed needs (B7's inputs and the take) before B6.
 - SHAPES section 2's `call id` and `attempt id` rows have no field left: the ask names a write by its slot, stream and number (7.5 fields 5 and 6, `stream-numbers.1`), and no frame carries a call id. Questions 17 and 29 and `caller-keys.5` still speak of them. Drop or redraw the two rows before SHAPES is fixed at slice 1's end; 1a builds neither. An attempt id's text is something users read (question 29), so that text may be the owner's (7.3).
 
