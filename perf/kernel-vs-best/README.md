@@ -14,6 +14,12 @@ cargo run --release --manifest-path perf/kernel-vs-best/Cargo.toml
 
 A run takes about 35 seconds after the build. It ends `ok kernel-vs-best` when every bar holds. Otherwise it ends `FAIL kernel-vs-best`, and the line above names the bar that was passed. A bar passed is a finding to look into, never a reason to loosen the bar.
 
+Then check that the two place forms are called alike, which PK8 needs (see "Two limits" below). It reads the built bench's symbols with `nm`, and ends `ok calls` or `FAIL calls`:
+
+```
+node perf/kernel-vs-best/calls.mjs
+```
+
 A look with link-time optimisation, which is not how the pins are read (see "Two limits" below):
 
 ```
@@ -63,11 +69,11 @@ DESIGN 5.6 lists what keeps the two sides like for like. Here is how the bench h
 - **CP6**: the bench does not build if the kernel's switch or tally is on (`kernel::SWITCHED`, `kernel::TALLIED`, checked at compile time).
 - **The same work**: before the timed rounds, one round of each form runs, and every row's value and version is compared across the three stores.
 
-**The place in bytes** (`bytes/`) is written line for line after the kernel's `place.rs` and `chunks.rs`: the same layout, the same `Index` and `Big`, the same chunk size. Only the key compare and the value's copy work on bytes where the kernel packs words. It is a crate of its own, so both place forms are called across a crate line.
+**The place in bytes** (`bytes/`) is written line for line after the kernel's `place.rs` and `chunks.rs`: the same layout, the same `Index` and `Big`, the same chunk size. Only the key compare and the value's copy work on bytes where the kernel packs words. It is a crate of its own, so both place forms are called across a crate line, and they are called alike: where the compiler inlines a small function of the kernel's into the bench by itself, the byte form's twin is marked `#[inline]` (`calls.mjs` checks it).
 
 ### Two limits
 
-1. **Calls across a crate line.** This one leans against the kernel, so a pin that holds here holds with room. With no link-time optimisation, each of the bench's calls into the kernel is a real call: the hash, `KeyWords::pack`, `Chunks::place`, `Place::key_is`, `set_value` and `set_applied`, several a record. Best does its whole step inside two calls. Built once with link-time optimisation, PK1 read 1.227 against 1.329 to 1.333 without (below). The kernel's own judge (B5) will call these inside its crate.
+1. **Calls across a crate line.** For PK1 this leans against the kernel, so PK1 holding here holds with room. With no link-time optimisation, most of the bench's calls into the kernel are real calls: the hash, `KeyWords::pack`, `Chunks::place`, `Place::key_is` and `set_value`, several a record. Best does its whole step inside two calls. The compiler still inlines a few small functions across the line by itself: `Place::word`, `here_applied` and `set_applied`. For PK8 the two place forms must pay the same calls, so the byte form's twins of those three, and the helpers they call, are marked `#[inline]`, and `calls.mjs` fails if a method of one form is a call where its twin is inlined. Before that fix the byte form paid about three calls a record the kernel's did not, and PK8 read too low. Built once with link-time optimisation, PK1 read 1.227 against 1.329 to 1.333 without (below). The kernel's own judge (B5) will call these inside its crate.
 2. **The warming is the bench's.** It may lean either way. DESIGN 0, pick 3, puts hash-first warming inside the judge's `Input::Asks` (B5). Until then the bench builds it from the kernel's public pieces: `Index::find` with a test that takes the first entry of the hash, then `Place::word` of words 4 and 15. Best's warming touches the same things (`warm_split`, then `warm_slots`).
 
 A first try warmed only the first cache line of each place, where best warms both. It read PK1 at 1.936, past the bar. With both lines warmed, as best does, it reads 1.33 to 1.39. That try was fixed before the runs recorded here, so it is not one of them.
@@ -147,5 +153,6 @@ Every try's PK1 falls inside the six runs' spread as built (1.329 to 1.391), and
 - `Cargo.toml`: the bench, its own workspace, the workspace's release profile.
 - `src/main.rs`: the four forms, the check that they agree, the rounds, and the readings.
 - `bytes/`: the kernel's place written as bytes, for PK8 only.
+- `calls.mjs`: the check that the two place forms are called alike.
 - `results/run-1.txt` to `run-3.txt`: the three recorded runs, whole.
 - `results/lto-look.txt`: one run built with link-time optimisation, not a pin.

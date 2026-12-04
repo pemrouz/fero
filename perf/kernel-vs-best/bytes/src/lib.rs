@@ -19,7 +19,13 @@
 //!
 //! It is a crate of its own so the bench calls both forms across a crate
 //! line: the kernel's from `kernel`, this one from here. With no link-time
-//! optimisation, neither form's calls are inlined into the bench.
+//! optimisation the compiler still inlines some of the kernel's small
+//! functions into the bench on its own (`Place::word`, `here_applied`,
+//! `set_applied`), and not their twins here, which read and write bytes.
+//! So those twins, and the helpers they call, are marked `#[inline]`: the
+//! two forms are then called alike, and PK8 compares like for like. The
+//! bench's `calls.mjs` reads the built bench's symbols and fails if they
+//! are not.
 
 #![no_std]
 
@@ -74,6 +80,7 @@ impl PlaceBytes {
     /// # Panics
     /// If `k` is 16 or more.
     #[must_use]
+    #[inline]
     pub fn word(&self, k: u32) -> u64 {
         self.word_at(k as usize * 8)
     }
@@ -92,6 +99,7 @@ impl PlaceBytes {
 
     /// Whether the row is there, as applied.
     #[must_use]
+    #[inline]
     pub fn here_applied(&self) -> bool {
         self.meta() & PA != 0
     }
@@ -116,6 +124,7 @@ impl PlaceBytes {
     }
 
     /// Sets the version and the presence as applied.
+    #[inline]
     pub fn set_applied(&mut self, v: Version, here: bool) {
         self.set_word(VA, v.number());
         self.set_flag(PA, here);
@@ -209,20 +218,24 @@ impl PlaceBytes {
         self.set_word(META, (self.meta() & !VALUE_LEN) | u64::from(vlen));
     }
 
+    #[inline]
     fn word_at(&self, at: usize) -> u64 {
         let mut w = [0; 8];
         w.copy_from_slice(&self.b[at..at + 8]);
         u64::from_le_bytes(w)
     }
 
+    #[inline]
     fn set_word(&mut self, at: usize, v: u64) {
         self.b[at..at + 8].copy_from_slice(&v.to_le_bytes());
     }
 
+    #[inline]
     fn meta(&self) -> u64 {
         self.word_at(META)
     }
 
+    #[inline]
     fn set_flag(&mut self, flag: u64, on: bool) {
         let m = self.meta();
         self.set_word(META, if on { m | flag } else { m & !flag });
