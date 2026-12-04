@@ -631,7 +631,10 @@ pub trait Path {
     fn dropped(&mut self, target: Option<u32>, tail: &[LogEntry], out: &mut Vec<AnswerOut>);
     /// E6: the commit index is now `c`.
     fn committed(&mut self, c: u64, out: &mut Vec<AnswerOut>);
-    /// E7, E11: apply the next committed entry. Returns the notices made.
+    /// E7, E11: apply the next committed entry. Returns a count the trace
+    /// hashes: the model's path gives the records the entry holds, and the
+    /// kernel's the notices it made, which leaves out a record that changed
+    /// nothing. Each path's trace is its own, as its rows' order is.
     fn apply(&mut self, e: &LogEntry) -> u32;
     /// E8: this copy leads in `term`. `tail` is the log past the applied
     /// index.
