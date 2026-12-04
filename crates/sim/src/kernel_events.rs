@@ -14,7 +14,10 @@
 //! table is E12's: a restart's new copy holds nothing, which needs no
 //! input. Each later step adds its events' tables as it builds them. Step
 //! B4 adds E7's apply from the log's bytes and E11's follower, whose
-//! batches are written here by hand with `wire`'s writers.
+//! batches are written here by hand with `wire`'s writers. Step B5 adds
+//! E2's asks and E4's judge, whose asks are written here by hand too. No
+//! seal is built before step B6, so E4 seals the judge's records into a
+//! batch by hand to apply them.
 
 use alloc::format;
 use alloc::string::String;
@@ -23,12 +26,15 @@ use alloc::vec::Vec;
 
 use crate::lead::SLOTS;
 use kernel::chunks::CHUNK;
-use kernel::{Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, TableItem};
+use kernel::judge::{ABSENT_ROW, CONFLICT, GAP};
+use kernel::{Answer, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem, Verdict};
+use wire::ask::{put_ask_write, AskParts, Guard};
 use wire::batch::{begin, seal, Head};
 use wire::change::{put_change, put_steps, Step, Type};
 use wire::record::{put_change_record, put_outcome_record, Numbers, Outcome};
+use wire::slot::slot_of;
 use wire::value::{put_value, Value};
-use wire::{Keys, Reader};
+use wire::{Keys, Reader, Version};
 
 /// One group, the resource's chunks and the effects of its last step: what
 /// a table drives.
@@ -70,7 +76,9 @@ pub struct Table {
 }
 
 /// Every table, in the page's order of events.
-pub const TABLES: [Table; 3] = [
+pub const TABLES: [Table; 5] = [
+    Table { name: "asks", event: "E2", run: asks },
+    Table { name: "judge", event: "E4", run: judge_table },
     Table { name: "apply-bytes", event: "E7", run: apply_bytes },
     Table { name: "follower", event: "E11", run: follower },
     Table { name: "new-copy", event: "E12", run: new_copy },
@@ -198,6 +206,329 @@ fn want_end_applied(b: &Bench, what: &str) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// One ask of a table, in stream 1, on the row `["p", row]`: its write
+/// and its numbers.
+#[derive(Clone)]
+struct Ask<'a> {
+    row: &'a str,
+    path: &'a [&'a str],
+    /// The value set; `None` for a remove.
+    value: Option<Value>,
+    /// The version guard's sequence, under epoch 0.
+    guard: Option<u64>,
+    number: u64,
+    before: u64,
+    floor: u64,
+    copy: u64,
+}
+
+/// A write of `value` at the field path `path` (a whole-row set when it is
+/// empty), numbered `number` right after `number - 1`.
+fn set<'a>(row: &'a str, path: &'a [&'a str], value: Value, number: u64) -> Ask<'a> {
+    Ask { row, path, value: Some(value), guard: None, number, before: number - 1, floor: 0, copy: 0 }
+}
+
+/// A remove at `path`, the whole row's when it is empty.
+fn remove<'a>(row: &'a str, path: &'a [&'a str], number: u64) -> Ask<'a> {
+    Ask { value: None, ..set(row, path, Value::Null, number) }
+}
+
+impl Ask<'_> {
+    fn guard(self, seq: u64) -> Self {
+        Ask { guard: Some(seq), ..self }
+    }
+    fn copy(self, copy: u64) -> Self {
+        Ask { copy, ..self }
+    }
+    fn before(self, before: u64) -> Self {
+        Ask { before, ..self }
+    }
+    fn floor(self, floor: u64) -> Self {
+        Ask { floor, ..self }
+    }
+
+    /// The write's bytes (SHAPES 7.5 fields 14 and 15).
+    fn write(&self) -> Vec<u8> {
+        let value = self.value.as_ref().map(bytes);
+        let ty = if self.value.is_some() { Type::Update } else { Type::Remove };
+        let guard = match self.guard {
+            Some(seq) => Guard::Version(version(seq)),
+            None => Guard::None,
+        };
+        let mut out = Vec::new();
+        put_ask_write(&mut out, ty, &steps(&["p", self.row]), &steps(self.path), None, value.as_deref(), guard);
+        out
+    }
+}
+
+/// The version of sequence `seq` under epoch 0.
+fn version(seq: u64) -> Version {
+    Version::new(0, seq).expect("a table's sequence is small")
+}
+
+/// Gives `asks` through the door in one step. Each answer's reply token
+/// carries the ask's number.
+fn judge(b: &mut Bench, asks: &[Ask<'_>]) {
+    let writes: Vec<Vec<u8>> = asks.iter().map(Ask::write).collect();
+    let mut keys = Keys::new();
+    let mut list = Vec::new();
+    for (a, w) in asks.iter().zip(&writes) {
+        let write = Reader::new(w).ask_write(&mut keys).expect("a table's write reads back");
+        let (stream, number, floor, copy, before) = (1, a.number, a.floor, a.copy, a.before);
+        let parts = AskParts { stream, number, floor, copy, before, count: 1, write };
+        list.push(kernel::Ask { reply: Reply { link: 0, tag: 0, ask: a.number, session: 1 }, parts });
+    }
+    b.step(Input::Asks(&list));
+}
+
+/// An answer as a table reads it: the ask's number, its copy, its code,
+/// the sequences of its version and its current, and whether it is
+/// skipped.
+type Said = (u64, u64, u8, Option<u64>, Option<u64>, bool);
+
+fn said(a: &Answer) -> Said {
+    (a.reply.ask, a.copy, a.code, a.version.map(|v| v.seq()), a.current.map(|v| v.seq()), a.skipped)
+}
+
+/// Done, with the version of sequence `seq`.
+fn done(number: u64, copy: u64, seq: u64) -> Said {
+    (number, copy, 0, Some(seq), None, false)
+}
+
+/// The answers the last step gave at once.
+fn now(b: &Bench) -> Vec<Said> {
+    b.fx.answers.iter().map(said).collect()
+}
+
+/// Every answer waiting on the open batch.
+fn waiting(b: &Bench) -> Vec<Said> {
+    b.g.waiting().iter().map(said).collect()
+}
+
+/// The last step's verdicts.
+fn verdicts(b: &Bench) -> Vec<Verdict> {
+    b.fx.judged.iter().map(|j| j.verdict).collect()
+}
+
+/// `Ok` when the last step's verdicts are `want` and its answers given at
+/// once are `at_once`.
+fn want_judged(b: &Bench, want_v: &[Verdict], at_once: &[Said], what: &str) -> Result<(), String> {
+    let got = verdicts(b);
+    want(got == want_v, &format!("{what}: the verdicts are {got:?}"))?;
+    let got = now(b);
+    want(got == at_once, &format!("{what}: the answers given at once are {got:?}"))
+}
+
+/// `Ok` when the newest answers waiting are `last`.
+fn want_waiting(b: &Bench, last: &[Said], what: &str) -> Result<(), String> {
+    let w = waiting(b);
+    let tail = w.get(w.len().saturating_sub(last.len())..).unwrap_or_default();
+    want(tail == last, &format!("{what}: the answers waiting end {tail:?}"))
+}
+
+/// The log-end facts of row `["p", row]`: its version's sequence, whether
+/// it is there, and whether only the overlay holds it.
+fn end_row(b: &Bench, row: &str) -> Option<(u64, bool, bool)> {
+    let want_key = key(row);
+    let mut found = None;
+    b.g.log_end(&b.chunks, &mut |e| {
+        if let EndItem::Row { key, version, here, overlay } = e {
+            if key == want_key.as_slice() {
+                found = Some((version.seq(), here, overlay));
+            }
+        }
+    });
+    found
+}
+
+/// Stream 1's mark at the log end, in the slot of partition `p`.
+fn end_mark(b: &Bench) -> Option<u64> {
+    let slot = p_slot();
+    let mut found = None;
+    b.g.log_end(&b.chunks, &mut |e| {
+        if let EndItem::Mark { slot: s, stream: 1, mark } = e {
+            if s == slot {
+                found = Some(mark);
+            }
+        }
+    });
+    found
+}
+
+/// The slot of partition `p` in the world's two slots.
+fn p_slot() -> u32 {
+    u32::from(slot_of(b"p", 1))
+}
+
+/// How many records the open batch holds.
+fn records(b: &Bench) -> u32 {
+    b.g.open().1
+}
+
+/// The open batch's records sealed by hand as entry `index` of term 1, its
+/// first record at offset `base`, then applied: step B6's seal, done here.
+fn seal_and_apply(b: &mut Bench, index: u64, base: u64, time: u64) {
+    let (records, count) = b.g.open();
+    let mut data = Vec::new();
+    begin(&mut data);
+    data.extend_from_slice(records);
+    let head = Head { resource: [0; 16], group: 0, term: 1, base, time };
+    seal(&mut data, &head, count).expect("the open batch seals");
+    apply(b, index, 1, &data);
+}
+
+/// E2, the asks a step hands the leader: their keys hashed, then their key
+/// index entries found, then their places touched, before any is judged;
+/// then each judged in order, as if each came in a step of its own. A new
+/// key judged again in the same step after its take finds its entry once
+/// more, since its own take changed its table of the key index after the
+/// warming: one more probe, no more (CP3). A repeat finds no entry, since
+/// the stream check answers it first. A call's take through E4's stream
+/// check is stage D's.
+fn asks(b: &mut Bench) -> Result<(), String> {
+    let asks = [
+        set("arow", &[], obj(&[]), 1),
+        set("brow", &[], Value::Int(2), 2),
+        set("arow", &["f"], Value::Int(3), 3),
+        set("brow", &[], Value::Int(2), 2).copy(1),
+        set("crow", &[], Value::Int(9), 9).before(8),
+        set("brow", &[], Value::Int(4), 4).guard(1),
+        remove("drow", &[], 4),
+    ];
+    judge(b, &asks);
+    let v = version;
+    let want_v = [
+        Verdict::Taken(v(1)),
+        Verdict::Taken(v(2)),
+        Verdict::Taken(v(3)),
+        Verdict::Repeat,
+        Verdict::Gap,
+        Verdict::Conflict(v(2)),
+        Verdict::Nothing(Version::ZERO),
+    ];
+    want_judged(b, &want_v, &[(9, 0, GAP, None, None, false)], "the step")?;
+    let w = [done(1, 0, 1), done(2, 0, 2), done(3, 0, 3), done(2, 1, 2), (4, 0, CONFLICT, None, Some(2), false)];
+    want_waiting(b, &[w.as_slice(), &[done(4, 0, 0)]].concat(), "the step")?;
+    want(records(b) == 4, "the three takes and the remove of nothing are the open batch's records")?;
+    let t = b.g.tally();
+    let probes = (t.index_finds, t.stream_finds);
+    let more = "one probe for each ask, and one more for arow and brow judged after their takes";
+    want(probes == (7 + 2, 7), &format!("{more}: {probes:?}"))?;
+    // The same asks, one a step.
+    let mut one = Bench::new();
+    let mut at_once = Vec::new();
+    for a in &asks {
+        judge(&mut one, core::slice::from_ref(a));
+        at_once.extend(now(&one));
+    }
+    want(at_once == now(b), "one a step, the same answers go at once")?;
+    want(waiting(&one) == waiting(b), "one a step, the same answers wait")?;
+    want(one.g.open() == b.g.open(), "one a step, the open batch holds the same bytes")?;
+    let mut ends = [Vec::new(), Vec::new()];
+    for (bench, end) in [&*b, &one].into_iter().zip(&mut ends) {
+        bench.g.log_end(&bench.chunks, &mut |e| end.push(format!("{e:?}")));
+    }
+    want(ends[0] == ends[1], "one a step, the same log end")
+}
+
+/// E4, the judge, one write at a time, at the log end, in
+/// `writer-judging.7`'s order: a repeat at or below the mark answered from
+/// its kept answer once that has committed; `gap` at once; a stale guard
+/// refused `conflict` with the row's version, a first send's resting with
+/// no record and a resend's logged; a field write to a row not there
+/// refused `absent-row`; a remove of nothing logged with the row's
+/// version; a take, its record in the open batch, its facts at the log end
+/// (a new key's in the overlay), its answer kept and waiting. A floor
+/// drops kept answers, and a repeat of one dropped is `skipped`. Applied,
+/// the records move each new key to its place and note each number; the
+/// judge then reads the log end, not the applied state.
+fn judge_table(b: &mut Bench) -> Result<(), String> {
+    let v = version;
+    judge(b, &[set("x", &[], obj(&[]), 1)]);
+    want_judged(b, &[Verdict::Taken(v(1))], &[], "a whole-row set of a new key")?;
+    want_waiting(b, &[done(1, 0, 1)], "the take")?;
+    want(end_row(b, "x") == Some((1, true, true)), "a new key's facts are in the overlay")?;
+    want(end_mark(b) == Some(1) && records(b) == 1, "the take raised the mark and wrote a record")?;
+    judge(b, &[set("x", &["a"], Value::Int(1), 2)]);
+    want_judged(b, &[Verdict::Taken(v(2))], &[], "a field write to the key in the overlay")?;
+    want(end_row(b, "x") == Some((2, true, true)), "the field write moved the overlay's version")?;
+    judge(b, &[set("x", &["a"], Value::Int(1), 2).copy(1)]);
+    want_judged(b, &[Verdict::Repeat], &[], "a copy at the mark")?;
+    want_waiting(b, &[done(2, 1, 2)], "a repeat waits on its kept answer in the open batch")?;
+    judge(b, &[set("x", &[], obj(&[]), 5).before(4)]);
+    want_judged(b, &[Verdict::Gap], &[(5, 0, GAP, None, None, false)], "a number before above the mark")?;
+    want(records(b) == 2 && end_mark(b) == Some(2), "a gap changes nothing")?;
+    let stale = set("x", &[], obj(&[]), 3).guard(1);
+    judge(b, core::slice::from_ref(&stale));
+    want_judged(b, &[Verdict::Conflict(v(2))], &[], "a stale guard, first sent")?;
+    want_waiting(b, &[(3, 0, CONFLICT, None, Some(2), false)], "a first send's refusal rests on the open batch")?;
+    want(records(b) == 2 && end_mark(b) == Some(2), "a first send's refusal logs nothing")?;
+    judge(b, &[stale.clone().copy(1)]);
+    want_judged(b, &[Verdict::Conflict(v(2))], &[], "the stale guard resent")?;
+    want(records(b) == 3 && end_mark(b) == Some(3), "a resend's refusal is logged")?;
+    judge(b, &[stale.copy(2)]);
+    want_judged(b, &[Verdict::Repeat], &[], "the stale guard sent once more")?;
+    want_waiting(b, &[(3, 2, CONFLICT, None, Some(2), false)], "it gets the kept refusal")?;
+    judge(b, &[set("y", &["a"], Value::Int(1), 4)]);
+    want_judged(b, &[Verdict::Refused(ABSENT_ROW)], &[], "a field write to a row not there")?;
+    want(records(b) == 3 && end_row(b, "y").is_none(), "absent-row, first sent, logs nothing")?;
+    judge(b, &[remove("z", &[], 4)]);
+    want_judged(b, &[Verdict::Nothing(Version::ZERO)], &[], "a remove of a row never written")?;
+    want_waiting(b, &[done(4, 0, 0)], "a remove of nothing is answered with the row's version")?;
+    want(records(b) == 4 && end_row(b, "z").is_none(), "it logs a record and leaves no row")?;
+    judge(b, &[remove("x", &[], 5)]);
+    want_judged(b, &[Verdict::Taken(v(5))], &[], "a whole remove of the key in the overlay")?;
+    want(end_row(b, "x") == Some((5, false, true)), "the key is gone at the log end")?;
+    // The writer's floor drops the answers kept below it. Row w's key has
+    // another slot than its partition's: its record goes in p's slot.
+    judge(b, &[set("w", &[], Value::Int(1), 6).floor(2)]);
+    want_judged(b, &[Verdict::Taken(v(6))], &[], "a write with floor 2, in partition p's slot")?;
+    judge(b, &[set("x", &["a"], Value::Int(1), 1).copy(1), set("x", &["a"], Value::Int(1), 2).copy(2)]);
+    want_judged(b, &[Verdict::Repeat, Verdict::Repeat], &[], "two copies below the mark")?;
+    let skipped = (1, 1, 0, None, None, true);
+    want_waiting(b, &[skipped, done(2, 2, 2)], "1 was dropped by the floor and is skipped; 2 is kept")?;
+    // Applied: each key leaves the overlay for a place, and each number is
+    // noted in the applied stream table.
+    seal_and_apply(b, 1, 1, 4);
+    want_rows(b, &[("w", 6, Value::Int(1))], "applied, x was removed and w is there")?;
+    want(end_row(b, "x") == Some((5, false, false)), "x has a place, removed")?;
+    want(end_row(b, "w") == Some((6, true, false)), "w has a place")?;
+    let mut table = Vec::new();
+    b.g.table(&mut |t| table.push(t));
+    let ps = p_slot();
+    let seqs: Vec<u64> = table
+        .iter()
+        .filter_map(|t| match t {
+            TableItem::Seq { slot, seq } if *slot == ps => Some(*seq),
+            _ => None,
+        })
+        .collect();
+    want(seqs == [6], &format!("p's slot applied sequence 6: {seqs:?}"))?;
+    let mark = table.iter().find_map(|t| match t {
+        TableItem::Mark { slot, stream: 1, mark } if *slot == ps => Some(*mark),
+        _ => None,
+    });
+    want(mark == Some(6), &format!("the applied mark is the last number: {mark:?}"))?;
+    let kept: Vec<(u64, u64)> = table
+        .iter()
+        .filter_map(|t| match t {
+            TableItem::Kept { number, index, .. } => Some((*number, *index)),
+            _ => None,
+        })
+        .collect();
+    want(kept == [(2, 1), (3, 1), (4, 1), (5, 1), (6, 1)], &format!("kept from the floor, in entry 1: {kept:?}"))?;
+    want(table.last() == Some(&TableItem::Time(4)), "the batch's writer time is applied")?;
+    // The judge reads the log end: w's version there moves past its
+    // applied one.
+    judge(b, &[set("w", &[], Value::Int(2), 7).guard(6)]);
+    want_judged(b, &[Verdict::Taken(v(7))], &[], "a write guarded by w's version")?;
+    judge(b, &[set("w", &[], Value::Int(3), 8).guard(7)]);
+    want_judged(b, &[Verdict::Taken(v(8))], &[], "a write guarded by w's log-end version, not its applied one")?;
+    judge(b, &[remove("w", &[], 9), remove("w", &[], 10)]);
+    let nothing = Verdict::Nothing(v(9));
+    want_judged(b, &[Verdict::Taken(v(9)), nothing], &[], "a remove, then a remove of the row gone at the log end")
 }
 
 /// E7 from the log's bytes: a new key takes a place at its first

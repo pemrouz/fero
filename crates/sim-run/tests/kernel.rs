@@ -72,20 +72,21 @@ fn a_sweep_on_the_kernels_path_says_so() {
 fn the_event_tables_are_green_and_a_rule_no_marker_holds_does_not_bite() {
     let (code, out) = run(&["kernel-events"]);
     assert_eq!(code, Some(0));
-    assert!(out.ends_with("ok kernel-events: 3 of 3 tables green\n"), "{out}");
+    assert!(out.ends_with("ok kernel-events: 5 of 5 tables green\n"), "{out}");
     // No marker holds this id, so switched off it changes nothing: no table
     // goes red, and the run says the rule does not bite.
     let (code, out) = run(&["kernel-events", "--off", "no-such-rule.1"]);
     assert_eq!(code, Some(1));
     assert!(out.contains("table new-copy (E12): green, and green with no-such-rule.1 off\n"), "{out}");
-    assert!(out.ends_with("FAIL kernel-events --off no-such-rule.1: no table goes red, of 3\n"), "{out}");
+    assert!(out.ends_with("FAIL kernel-events --off no-such-rule.1: no table goes red, of 5\n"), "{out}");
 }
 
 #[test]
 fn each_rule_step_b4_marks_bites_in_the_apply_tables() {
     // Step B4's markers (the kernel's design, 5.4 gate 10): each one
     // switched off turns both of the apply's tables red, and leaves a new
-    // copy green, since a new copy applies nothing.
+    // copy green, since a new copy applies nothing. `row-store.1` turns
+    // E4's red too, since E4 applies the judge's batch.
     for id in ["fold-all.1", "row-version.1", "row-store.1"] {
         let (code, out) = run(&["kernel-events", "--off", id]);
         assert_eq!(code, Some(0), "{out}");
@@ -93,6 +94,39 @@ fn each_rule_step_b4_marks_bites_in_the_apply_tables() {
             assert!(out.contains(&format!("table {table}: green, and red with {id} off: ")), "{id}: {out}");
         }
         assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
-        assert!(out.ends_with(&format!("ok kernel-events --off {id}: it bites: 2 of 3 tables red\n")), "{id}: {out}");
+        let reds = if id == "row-store.1" { 3 } else { 2 };
+        assert!(
+            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 5 tables red\n")),
+            "{id}: {out}"
+        );
+    }
+}
+
+#[test]
+fn each_rule_step_b5_marks_bites_in_the_judges_table() {
+    // Step B5's markers (the kernel's design, 5.4 gate 10): each one
+    // switched off turns E4's table red, and leaves a new copy green.
+    let ids = [
+        "writer-judging.1",
+        "judged-writes.1",
+        "judged-writes.4",
+        "judged-writes.6",
+        "fold-all.2",
+        "slot-sequence.1",
+        "stream-numbers.4",
+        "stream-numbers.5",
+        "stream-numbers.6",
+        "stream-numbers.7",
+        "stream-numbers.8",
+        "stream-numbers.9",
+        "client-sessions.7",
+        "record-key.1",
+    ];
+    for id in ids {
+        let (code, out) = run(&["kernel-events", "--off", id]);
+        assert_eq!(code, Some(0), "{out}");
+        assert!(out.contains(&format!("table judge (E4): green, and red with {id} off: ")), "{id}: {out}");
+        assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
+        assert!(out.contains(&format!("ok kernel-events --off {id}: it bites: ")), "{id}: {out}");
     }
 }
