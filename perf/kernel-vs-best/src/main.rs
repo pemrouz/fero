@@ -39,6 +39,7 @@ use std::time::{Duration, Instant};
 use best::kernel::Op;
 use best::rows::Rows;
 use best::store2::Store2;
+use kernel::chunks::CHUNK;
 use kernel::index::{self, Id, TABLES, TABLE_BITS};
 use kernel::{Big, Chunks, Index, KeyWords, Share};
 use place_bytes::{ChunksBytes, ShareBytes};
@@ -538,9 +539,9 @@ fn sizes(w: &Words) {
     let (fewest, most) =
         (0..TABLES).map(|t| w.index.table(t).1).fold((u32::MAX, 0), |(lo, hi), s| (lo.min(s), hi.max(s)));
     println!(
-        "sizes at {ROWS} rows: {} chunks of 1,024 places ({} MiB); the key index {} slots ({} MiB), {fewest} to {most} a table",
+        "sizes at {ROWS} rows: {} chunks of {CHUNK} places ({} MiB); the key index {} slots ({} MiB), {fewest} to {most} a table",
         w.chunks.count(),
-        u64::from(w.chunks.count()) * 128 / 1024,
+        (u64::from(w.chunks.count()) * u64::from(CHUNK) * 128) >> 20,
         slots,
         (slots * 8) >> 20
     );
