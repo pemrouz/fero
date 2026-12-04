@@ -12,7 +12,7 @@ From the repo root:
 cargo run --release --manifest-path perf/kernel-vs-best/Cargo.toml
 ```
 
-A run takes about 35 seconds after the build. It ends `ok kernel-vs-best` when every bar holds. Otherwise it ends `FAIL kernel-vs-best`, and the line above names the bar that was passed. A bar passed is a finding to look into, never a reason to loosen the bar.
+A run takes about 50 seconds after the build, the last 15 or so the reading of the whole step. It ends `ok kernel-vs-best` when every bar holds. Otherwise it ends `FAIL kernel-vs-best`, and the line above names the bar that was passed. A bar passed is a finding to look into, never a reason to loosen the bar.
 
 Then check that the two place forms are called alike, which PK8 needs (see "Two limits" below). It reads the calls each form's timed round makes in the built bench's machine code, with `objdump` and `nm`, and ends `ok calls` or `FAIL calls`. `run.sh` below runs it on every kept run:
 
@@ -203,6 +203,17 @@ No file the timed rounds run changed in a way the bench builds: B6's only lines 
 
 The twenty-four runs kept on this frame at a commit, runs 1 to 24, read PK1 1.327 to 1.446.
 
+## The whole step, a reading (since step B6's review)
+
+Step B6's review found that no timed number covered what steps B5 and B6 built, and that the window held back only a whole step in PK1's frame, not a reading of the step's parts. So after the counted readings the bench times the kernel's whole leader step through its one door, part by part (`src/step.rs`). It is a reading, not a pin: it has no bar, it never fails a run, and PK1 stays as it is until step B8 (DESIGN 7.2).
+
+- **The kernel's step**, at a million rows `u0` to `u999999`, made through the door before any clock starts, in a group of 4,096 slots. Each step of 256 whole-row sets on known keys (the pins' keys and draw, the rows' `tags` a text) runs: the **ask read**, each ask's bytes read by `wire` as SHAPES 7.5 writes them, as the shell will read them, with the caller's count of its writer's numbers; the **judge** (`Input::Asks`, with its warming); the **seal** (`Input::Seal`, the head and the CRC); **appended** and **committed**, which let the step's answers go; and the **apply** of the batch just sealed, from the tail rows. Each part is timed on its own. The step checks that every ask is taken and its answer let go at the commit.
+- **Writers**: 1, 8 or 64, each one stream, the asks dealt to them in turn. A writer's stream has an entry in each slot it writes, with its kept answers, so the stream table holds about 4,096 entries a writer.
+- **Best's whole step** is its own kernel thread's step (`engine::Kernel::step`), with its stacked ways but the link thread and huge pages (`O_INPLACE`, `O_SLOTS`, `O_WARM2`, `O_LEAN`), on its own rows. Its feeder makes its asks inside the step, so that part is taken out. Its asks carry a version guard, so the second ask of a row in one step is refused, a few in 10,000; the kernel's carry none. Its parts are its own counters.
+- **What is inside the clock on both sides**: neither side takes yet, so the kernel's window and best's list of notices grow by one a record. So the reading runs 5 timed rounds after one untimed, not the pins' 21, and the four forms (three writer counts and best) run in turn, the first moving on by one each round.
+
+The ratio is the kernel's whole step over best's, round by round, the median taken. Best's 242 ns a record in its own README is the same step on its own harness. PK1's bar of 1.8 was derived for "judge, seal (CRC on), apply" against that step, and names no writer count; which count it holds at is the owner's (DESIGN 7.3 item 8).
+
 ## `equals` on wide rows
 
 `wire::value::equals` on an object of `n` keys against the same keys in reverse order, timed against the strict read of the reversed one, with a warm room for its keys. Many calls are timed in each block, the two in turn, 15 rounds; the reading is the median of the rounds' ratios.
@@ -267,6 +278,7 @@ Every try's PK1 falls inside the eight runs' spread as built (1.351 to 1.429) bu
 
 - `Cargo.toml`: the bench, its own workspace, the workspace's release profile.
 - `src/main.rs`: the four forms, the check that they agree, the rounds, and the readings.
+- `src/step.rs`: the reading of the whole step, the kernel's through its door at 1, 8 and 64 writers and best's.
 - `bytes/`: the kernel's place written as bytes, for PK8 only.
 - `calls.mjs`: the check that the two place forms are called alike in their timed rounds.
 - `plants.mjs`: the mistakes `calls.mjs`, `run.sh` and the bench's check must catch, each planted in a copy of the bench; run it after a change to `calls.mjs`, to `run.sh`, to the bench's forms or either place form, or to the toolchain.

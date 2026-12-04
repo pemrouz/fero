@@ -33,6 +33,12 @@
 //! `wire::value::equals` on wide rows out of order against their strict
 //! read (timed, but a ratio of two runs in turn), how keys spread over the
 //! key index's 64 tables, and the memory a burst of long rows leaves.
+//!
+//! Last comes a reading with no bar: the kernel's whole leader step through
+//! its door, part by part, at 1, 8 and 64 writers, against best's whole
+//! step (`step.rs`; DESIGN 7.2, since step B6's review).
+
+mod step;
 
 use std::fs;
 use std::hint::black_box;
@@ -244,6 +250,7 @@ fn main() -> ExitCode {
     }
     sizes(&words);
     long_burst();
+    step::reading(&asks);
     println!("huge pages: system {}, this process {}", thp_mode(), anon_huge());
     if ok {
         println!("ok kernel-vs-best (timed numbers provisional: V5-41)");
