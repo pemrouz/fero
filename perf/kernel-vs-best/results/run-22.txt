@@ -61,4 +61,3 @@ sizes at 1000000 rows: 977 chunks of 1024 places (122 MiB); the key index 262144
 long rows: 10000 rows set to 200 bytes, then back to 30: 10000 buffers made, 0 held, 10000 spare, keeping 2048890 bytes of room for no row
 huge pages: system always [madvise] never, this process AnonHugePages 0 kB
 ok kernel-vs-best (timed numbers provisional: V5-41)
-exit 0
