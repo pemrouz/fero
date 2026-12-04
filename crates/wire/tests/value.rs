@@ -578,26 +578,38 @@ fn equals_agrees_with_a_reference_on_wide_shuffled_values() {
 /// 30,000 keys in reversed order, where the strict read of it took 2.6 ms:
 /// each key out of step was looked up one by one. A relative pin: rounds
 /// of each, in turn, the best of each taken; a bar that bites on any
-/// machine, with room for a busy one.
+/// machine, with room for a busy one. Since step B3 it runs at each width
+/// from 17 keys, the first that `equals` looks up sorted, to 10,000, with
+/// enough calls in each timed block that the clock's step does not count.
+/// The bench `perf/kernel-vs-best` reads the same widths round by round,
+/// the strict read with a warm room.
 #[test]
 fn equals_costs_about_what_a_strict_read_does_on_a_wide_row() {
     use core::time::Duration;
     use std::time::Instant;
-    let fields = wide(10_000);
-    let back: Vec<_> = fields.iter().rev().cloned().collect();
-    let (a, b) = (enc(&Value::Object(fields)), enc(&Value::Object(back)));
-    let (mut compare, mut read) = (Duration::MAX, Duration::MAX);
-    for _ in 0..5 {
-        let at = Instant::now();
-        assert!(equals(&a, &b));
-        compare = compare.min(at.elapsed());
-        let at = Instant::now();
-        assert!(Reader::new(&b).value(&mut Keys::new()).is_ok());
-        read = read.min(at.elapsed());
+    for n in [17, 64, 300, 10_000] {
+        let fields = wide(n);
+        let back: Vec<_> = fields.iter().rev().cloned().collect();
+        let (a, b) = (enc(&Value::Object(fields)), enc(&Value::Object(back)));
+        let calls = (20_000 / n).max(1);
+        let (mut compare, mut read) = (Duration::MAX, Duration::MAX);
+        for _ in 0..5 {
+            let at = Instant::now();
+            for _ in 0..calls {
+                assert!(equals(&a, &b));
+            }
+            compare = compare.min(at.elapsed());
+            let at = Instant::now();
+            for _ in 0..calls {
+                assert!(Reader::new(&b).value(&mut Keys::new()).is_ok());
+            }
+            read = read.min(at.elapsed());
+        }
+        // Measured: 4 to 12 times sorted at 10,000 keys, in a release and a
+        // debug build; about 500 times looked up one by one. At step B3, 2
+        // to 6 times from 17 keys to 10,000 in the bench's release build.
+        assert!(compare < read * 50, "{n} keys: equals {compare:?}, the strict read {read:?}");
     }
-    // Measured: 4 to 12 times sorted, in a release and a debug build; about
-    // 500 times looked up one by one.
-    assert!(compare < read * 50, "equals {compare:?}, the strict read {read:?}");
 }
 
 /// The tags the judge refuses until step B11 and the strict read does not.
