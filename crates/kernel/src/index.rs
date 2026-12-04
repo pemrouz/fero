@@ -16,8 +16,9 @@
 //! A miss gives back a [`Hole`], where a put of that key goes with no
 //! second probe (CP3). A hole is good only until the index next changes.
 //!
-//! Nothing walks the index in order: no table is ever iterated, so no
-//! result can hang on where a hash lands.
+//! No answer hangs on where a hash lands in a walk: a find, a put and a
+//! remove walk one probe run, and only a table that grows walks all its
+//! old slots, in slot order, to put each entry again.
 //!
 //! In slice 1b a reader on another thread reads the tables: the kernel then
 //! adds a key with one atomic write, and a table that grows is built beside
@@ -96,8 +97,11 @@ struct Table {
 
 impl Table {
     fn mask(&self) -> u32 {
-        // A table holds a power of two slots, at most 2^26 (ID_MAX entries
-        // at half full, over 64 tables, is less), so its count fits.
+        // A table holds a power of two slots, fewer than 2^31 (`grow`
+        // checks), so its count fits. Keys that spread evenly keep each
+        // table under 2^26 slots; keys picked to fall in one table can
+        // take it past, where a start's bits reach the bits that picked
+        // the table: still right, only slower (DESIGN 7.2).
         u32::try_from(self.slots.len()).unwrap_or(u32::MAX) - 1
     }
 }

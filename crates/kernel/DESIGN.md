@@ -148,7 +148,7 @@ Cargo unifies features over one build, so a workspace-wide `cargo build` or `car
 | `group.rs` | `Group`: owns the rest; `step` matches `Input` and calls one function | | B1 |
 | `chunks.rs` | `Chunks`: the resource's list of chunks; `take()` gives a chunk number; row number = chunk × size + index; size a power of two; grows by a chunk, never copies *(checked: ROWSTORE part 4)* | | B2 |
 | `place.rs` | one place, `[u64; 16]` (2.3) | `row-store.1` (a new place's log-end facts) | B2 |
-| `index.rs` | key to row number: 64 tables picked by the hash's top 6 bits; each open addressing, linear probing, entries `hash << 32 \| (id + 1)`, 0 empty, a tag bit for overlay ids, backward-shift delete, grows alone, never iterated | | B2 |
+| `index.rs` | key to row number: 64 tables picked by the hash's top 6 bits; each open addressing, linear probing, entries `hash << 32 \| (id + 1)`, 0 empty, a tag bit for overlay ids, backward-shift delete, grows alone; no answer hangs on a walk of it | | B2 |
 | `big.rs` | a longer row's bytes kept apart, buffers reused through a free list | | B2 |
 | `fold.rs` | calls `wire::edit`; the version moves even when the value does not | `fold-all.1`, `row-version.1` | B4 |
 | `apply.rs` | apply from tail rows or from bytes; followers hash a batch's keys first, then apply in order | `row-store.1` (the key index looked at before a new place), `row-store.2`, `.9`, `stream-numbers.5` (the applied mark) | B4, B6 |
