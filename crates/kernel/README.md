@@ -21,8 +21,8 @@ they come in, is [DESIGN.md](DESIGN.md); code cites it by section, as
 
 ## The door
 
-Built so far: the door, step B1 of DESIGN 6, and the row store's parts,
-step B2 (below).
+Built so far: the door, step B1 of DESIGN 6, the row store's parts,
+step B2, and the fold and the apply from bytes, step B4 (below).
 
 - `Group::step(chunks, input, effects)` is the one way in that changes a
   group. It clears the `Effects` it is given (keeping their room), matches
@@ -30,23 +30,25 @@ step B2 (below).
   event of the leader-path page from E2 to E13: `Asks`, `HandIn`, `Seal`,
   `Appended`, `Dropped`, `Committed`, `Apply`, `Gained`, `Lost`, `Cut`,
   `Take` and `Listen`.
-- No input's function is built yet. Each one panics with
+- Of the inputs' functions only `Apply`'s is built. Each other one panics
+  with
   `kernel: Input::<name> is not built yet; step <step> builds it (DESIGN 6)`,
   so a run that reaches it stops there and says which step comes next.
 - The read views (`rows`, `table`, `log_end`, `read`, `read_pass`,
   `key_at`, and `tally` with that feature) take `&self` and show nothing
-  until a step builds the state they read.
+  until a step builds the state they read. `rows` shows the applied rows
+  since step B4.
 - `Chunks`, the resource's list of chunks of places, is passed into each
   step and view, never held by a group.
 
-`tests/door.rs` holds the door: each input's panic names it and its step,
+`tests/door.rs` holds the door: each input not built yet panics, naming
+it and its step,
 a step clears the effects first, a group's slots are a power of two from 1
 to 65,536, and a new group shows nothing.
 
 ## The row store's parts
 
-Built in step B2. They stand alone so far: no input of the door reaches
-them before the apply, step B4.
+Built in step B2. The apply reaches them since step B4.
 
 - `place.rs`: one **place**, a row's fixed spot, 128 bytes held as sixteen
   `u64` words (DESIGN 2.3). Words 0 to 4 are the row's facts: the version
@@ -76,13 +78,13 @@ them before the apply, step B4.
 
 `row-store.1`'s first marker is in `place.rs`: a new place takes its key's
 version and presence at the log end, not only its first record's.
-Switched off, it takes the record's own (plant X1). No event table can show
-that marker bite before step B4, so `tests/store.rs` shows it: with the
-`switch` feature, a test runs the named check in a copy of its own binary
-with `row-store.1` off, and wants it red there (DESIGN 5.4, gate 10). The
-test stays after B4. Switching the id off then also turns off its site in
-`apply.rs`, which can turn an event table red alone, so a red table says
-nothing of the site here.
+Switched off, it takes the record's own (plant X1). `tests/store.rs` shows
+that marker bite: with the `switch` feature, a test runs the named check in
+a copy of its own binary with `row-store.1` off, and wants it red there
+(DESIGN 5.4, gate 10). The test stays after step B4, which puts the id's
+second site in `apply.rs`. Switching the id off turns off both sites, and
+the one in `apply.rs` turns the apply's event tables red alone, so a red
+table says nothing of the site here.
 
 `tests/store.rs` and `tests/index.rs` hold the parts: the place's layout
 and its edges at 87, 88 and 89 bytes, a key of 88 bytes with no value,
@@ -93,6 +95,56 @@ keys that share a table or a whole hash, a find that asks only about the
 ids of its key's whole hash (CP3), a hole a remove makes stale, whether
 or not it shifts entries back, and ids at the top; and seeded runs of the
 index, and of two regions on one list, against a `BTreeMap`.
+
+## The fold and the apply
+
+Built in step B4.
+
+- `apply.rs`: `Input::Apply` applies the next committed entry from its own
+  bytes. An entry with no bytes, Raft's own at a new leader, moves only the
+  applied index. Otherwise `wire::batch::read` reads the batch: its
+  length, its checksum, its head and every record, strictly. That is the
+  one check this copy makes of the bytes (`batch-checksum.1`). Then the
+  head must match the entry and the group: the resource, the group, the
+  entry's term, and the offset of the next record to apply (offsets count
+  from 1). An entry out of order, bytes that do not read, or a head that
+  does not match is a kernel fault: a panic that names it.
+- Every copy is a follower until step B7, so the apply hashes every
+  change's key in the batch first, then applies the records in order. A
+  record's key is its row-key list with its count first, as SHAPES 5.1
+  writes it, which is also what a place holds. A whole-row set looks its
+  key up in the key index before it makes a place, so a key has one place
+  (`row-store.1`'s second marker). A record on a key with no row changes
+  nothing. An outcome record takes an offset and changes no row. An insert
+  is a kernel fault for now, since no judge takes one yet (step B5
+  decides).
+- `fold.rs`: one change folded into its row's place. A whole-row set sets
+  the value; a whole remove empties it and keeps the place and its key. A
+  field write or a field remove runs `wire`'s edits, which copy `data` 5's
+  laws, so the row is the one a client's `data` makes (`fold-all.1`). The
+  version moves even when the value does not (`row-version.1`). A field
+  write whose new leaf has the old one's length, where every step walks
+  into an object, is written over the old leaf's bytes in place
+  (`wire::edit::leaf_span`, `Place::write_at`); every other one goes
+  through `set_at`, so the row and each refusal are `set_at`'s. A field
+  edit `wire` refuses (an array's item removed, an inherited name, past 60
+  deep) changes nothing, not even the version.
+- Each record that moved a row's version makes one notice: the change's
+  type, whether the row is as it was, the row number and the version
+  (SHAPES 10.6), with no bytes, since nothing listens before step B8. The
+  notices wait in the group's window for step B8's take, and
+  `Effects::made` counts a step's.
+
+`tests/apply.rs` holds them, through the door: rows made, found and
+removed; every edit law `wire`'s tests pin, applied to a stored row and
+checked against `set_at`'s and `remove_at`'s bytes; a same-length write
+through an array index, and one that would nest past 60; wide rows, and
+rows that cross the 88-byte line; a seeded run of 3,000 batches against a
+plain model of rows; and each head check's fault. A unit test in
+`apply.rs` checks each notice's flags, row and version. The simulator's
+event tables for E7 and E11 drive the apply too, and each of the three
+markers turns them red when switched off (`sim-run kernel-events --off
+<id>`).
 
 ## Rules the crate keeps
 

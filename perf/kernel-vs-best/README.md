@@ -57,13 +57,13 @@ Each form has its own store, so no form starts a round on places another form ha
 
 | Left out at B3 | Kernel's step | Best's matching piece | Pin |
 |---|---|---|---|
-| the fold, field writes in place, the apply from bytes, notices | B4 | `apply_ops` on field writes; notices on (lean) | PK1, PK3, PK4 |
+| the fold, field writes in place, the apply from bytes | B4 | `apply_ops` on field writes | PK3, PK4 |
 | the judge: the ask read, the guards, the verdict; the log end, the overlay, the streams | B5 | `judge::parse`, `Judge::decide` | PK1, CP3 |
-| the batch, its seal with the CRC, the tail, the commit | B6 | `Judge::encode_in_place` (its CRC off) | PK1, PK5 |
+| the batch, its seal with the CRC, the tail, the commit; the leader's apply from tail rows, with the fold and the notices | B6 | `Judge::encode_in_place` (its CRC off); notices on (lean) | PK1, PK5 |
 | the take and saved copies | B8 | its take | both take every step |
 | 10,000 rows; the apply after a lag (cold places) | B10 | | PK2, PK6 |
 
-PK3's and PK4's bars are open (DESIGN 7.2): the rule 5.6 gives does not yield a number.
+PK3's and PK4's bars are open (DESIGN 7.2): the rule 5.6 gives does not yield a number. Step B4 built the fold and the notices, but a copy reaches them then only through a follower's apply from the log's bytes, PK4's frame; the leader's step PK1 times calls them from tail rows, at B6. So PK1's frame is as B3 left it through B4, and the fold and the notices join it at B6 (DESIGN 5.6).
 
 ## Like for like
 
