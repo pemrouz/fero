@@ -178,6 +178,31 @@ fn two_keys_with_one_whole_hash_are_told_apart_by_the_caller() {
 }
 
 #[test]
+fn a_find_asks_only_about_ids_of_the_keys_whole_hash() {
+    // CP3: a key costs one probe, and the caller compares keys only for an
+    // entry whose whole 32-bit hash is the key's. Here three hashes share
+    // table 9 and start slot 3, so their entries sit in one probe run.
+    let (x, y, z) = (h(9, 3), h(9, 3 | (1 << 8)), h(9, 3 | (2 << 8)));
+    let mut ix = Index::new();
+    let mut keys = BTreeMap::new();
+    add(&mut ix, &mut keys, x, 1, Id::Row(1));
+    add(&mut ix, &mut keys, y, 2, Id::Row(2));
+    add(&mut ix, &mut keys, x, 3, Id::Overlay(3));
+    add(&mut ix, &mut keys, y, 4, Id::Row(4));
+    let asked = |hash: u32| {
+        let mut asked = Vec::new();
+        let _ = ix.find(hash, |i| {
+            asked.push(i);
+            false
+        });
+        asked
+    };
+    assert_eq!(asked(x), [Id::Row(1), Id::Overlay(3)], "only the ids of x");
+    assert_eq!(asked(y), [Id::Row(2), Id::Row(4)], "only the ids of y");
+    assert!(asked(z).is_empty(), "a hash in the run with no entry asks about none");
+}
+
+#[test]
 fn an_overlay_id_becomes_a_row_number_with_no_new_hash() {
     let mut ix = Index::new();
     let mut keys = BTreeMap::new();
@@ -273,7 +298,10 @@ fn many_steps_agree_with_a_plain_model() {
         for step in 0..20_000 {
             let key = d.below(3000);
             let hk = hash_of(key);
-            let found = ix.find(hk, |i| keys[&i] == key);
+            let found = ix.find(hk, |i| {
+                assert_eq!(hash_of(keys[&i]), hk, "seed {seed} step {step}: asked about an id of another hash");
+                keys[&i] == key
+            });
             assert_eq!(found.ok(), model.get(&key).copied(), "seed {seed} step {step}: find {key}");
             match (d.below(10), found) {
                 (0..=4, Err(hole)) => {
