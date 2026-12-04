@@ -649,7 +649,7 @@ B11 is off the path to green and lands before 1a ends: BUILD 3.2 allows no stand
 | D3 | `run_stream.rs` | its table; s19 | 150 |
 | D4 | the page's record for `kag-c0` with `ka-c0` | 5.3's stage-D gate. **Merges only once models/call-stream meets DEV-03's 85 %, or the owner answers card 0009** (the owed run gave 74.0 % as built on 2026-12-03, short of the bar) *(checked: STATUS 2026-12-03)* | runs |
 
-In all about 8,600 lines *(guess: 360 in stage 0, 2,200 in A, 5,000 in B, 1,000 in D; stage M not counted)*. The D branch can start once B6 lands, rebased as B moves; the 85 % is the only thing its merge waits on.
+In all about 8,600 lines *(guess: 360 in stage 0, 2,200 in A, 5,000 in B, 1,000 in D; stage M not counted)*. The D branch was to start once B6 lands; it cannot, since it starts with D1, and D1 waits on three things *(corrected at B6's review)*. The owner's answer to card 0009's call 1, which settles whether slice 1 holds a table of running calls at all (STATUS, "For the owner"). B8's take, since a call goes up to the main thread at a take (`Taken`'s calls), and the take is B8's. And D2's hand-in, since a call's answer comes back through it, with the handler's last turn (`HandIn`'s outcome); so D1's call answers land with D2, or D1 builds them against a hand-in made by hand in its tables. So the branch starts once B8 lands and the owner has answered call 1, rebased as B moves. The 85 % is the only thing the branch's merge waits on (D4).
 
 ---
 
