@@ -18,8 +18,9 @@
 //! **Its own index.** `(slot, stream)` finds a stream's number in an open
 //! addressing table of its own, linear probing, entries `id + 1`, 0 empty,
 //! that doubles past half full. Streams are never taken out in slice 1.
-//! The hash mixes the slot into the stream and multiplies, so streams that
-//! count up spread.
+//! The hash multiplies the stream, puts the slot in the low bits,
+//! multiplies again and starts at the top bits, so slots and streams that
+//! count up spread; a unit test pins how few entries finds step past.
 use alloc::collections::VecDeque;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -183,11 +184,15 @@ pub(crate) fn committed(k: &Kept, commit: u64) -> bool {
 }
 
 /// Where `(slot, stream)` starts its probe in an index of `mask + 1`
-/// slots.
+/// slots, a power of two: the stream mixed by a multiply, the slot put in
+/// its low bits, both mixed by a second multiply, and the start taken from
+/// the top bits, which every bit below them moves. (A slot put in the high
+/// bits before one multiply moved none of the bits a start was taken from,
+/// so all of one stream's slots started in one place.)
 fn start(slot: u16, stream: u64, mask: u32) -> u32 {
-    let h = (stream ^ (u64::from(slot) << 48)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-    let [.., b4, b5, b6, b7] = h.to_le_bytes();
-    u32::from_le_bytes([b4, b5, b6, b7]) & mask
+    let h = (stream.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ u64::from(slot)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    let top = h.checked_shr(64 - mask.count_ones()).unwrap_or(0);
+    u32::try_from(top).unwrap_or(0) & mask
 }
 
 #[cfg(test)]
@@ -212,6 +217,51 @@ mod tests {
             assert_eq!((s.get(id).slot, s.get(id).stream), (slot, n / 2));
         }
         assert_eq!(s.all().len(), 200, "a find of a stream it holds makes none");
+    }
+
+    /// How many entries finds step past before each stream's own, summed
+    /// over every stream the table holds, and the most for one.
+    fn walks(s: &Streams) -> (u64, u32) {
+        let mask = s.size - 1;
+        let (mut sum, mut most) = (0, 0);
+        for st in &s.list {
+            let mut at = start(st.slot, st.stream, mask);
+            let mut n = 0u32;
+            loop {
+                let e = s.slots[ix(at)];
+                let held = &s.list[ix(e - 1)];
+                if (held.slot, held.stream) == (st.slot, st.stream) {
+                    break;
+                }
+                n += 1;
+                at = (at + 1) & mask;
+            }
+            sum += u64::from(n);
+            most = most.max(n);
+        }
+        (sum, most)
+    }
+
+    /// The hash spreads the slot as well as the stream: one writer's stream
+    /// in each of SHAPES' 4,096 slots, 64 writers in 64 slots, and 4,096
+    /// streams counting up in one slot each step past fewer entries than
+    /// streams, summed. A hash that left the slot out started all of one
+    /// stream's slots in one place, and a find walked about 2,048 of them.
+    #[test]
+    fn finds_walk_few_entries_whatever_the_slots_and_streams() {
+        let shapes: [&[(u16, u64)]; 3] = [
+            &(0..4096u16).map(|slot| (slot, 1)).collect::<Vec<_>>(),
+            &(0..4096u16).map(|n| (n / 64, u64::from(n % 64) + 1)).collect::<Vec<_>>(),
+            &(0..4096u64).map(|stream| (0, stream)).collect::<Vec<_>>(),
+        ];
+        for (k, shape) in shapes.iter().enumerate() {
+            let mut s = Streams::new();
+            for &(slot, stream) in *shape {
+                s.find(slot, stream);
+            }
+            let (sum, most) = walks(&s);
+            assert!(sum < 4096, "shape {k}: {sum} entries stepped past for 4,096 streams, the most {most}");
+        }
     }
 
     #[test]
