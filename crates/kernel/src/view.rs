@@ -8,15 +8,19 @@
 //! in this order, so its hash differs from the model's path for the same
 //! rows; no gate compares the two.
 //!
-//! A view of state no step has built yet gives nothing: a group whose
-//! inputs all stop before they change it has no rows, no table and no log
-//! end. Each later step that builds the state makes its view read it.
+//! A view of state no step has built yet gives nothing; each later step
+//! that builds the state makes its view read it. A new group has no rows,
+//! and its tables and log end hold only each slot's sequence and writer
+//! time, all 0.
 
 use alloc::vec::Vec;
 
 use wire::Version;
 
+use wire::num::ix;
+
 use crate::chunks::Chunks;
+use crate::effect::Answer;
 use crate::group::Group;
 use crate::input::GroupOpts;
 #[cfg(feature = "tally")]
@@ -112,14 +116,71 @@ impl Group {
         }
     }
 
-    /// The applied slot sequences, stream table and writer time. They come
-    /// with the apply, at steps B5 and B6.
-    pub fn table(&self, _: &mut dyn FnMut(TableItem)) {}
+    /// The applied tables: each slot's sequence, in slot order; each
+    /// stream the apply has noted, its mark and its kept answers by rising
+    /// number, each with the index of the entry that holds its record;
+    /// then writer time. A new group shows each slot's sequence and the
+    /// time, all 0, as the model's new copy does.
+    pub fn table(&self, f: &mut dyn FnMut(TableItem)) {
+        for (slot, &seq) in (0u32..).zip(self.seq.applied_all()) {
+            f(TableItem::Seq { slot, seq });
+        }
+        for s in self.streams.all().iter().filter(|s| s.applied.noted) {
+            let (slot, stream) = (u32::from(s.slot), s.stream);
+            f(TableItem::Mark { slot, stream, mark: s.applied.mark });
+            for k in &s.applied.kept {
+                let (number, code, version, current, index) = (k.number, k.code, k.version, k.current, k.at);
+                f(TableItem::Kept { slot, stream, number, code, version, current, index });
+            }
+        }
+        f(TableItem::Time(self.time.applied));
+    }
 
-    /// The log end the judge reads: each key's version and presence, the
-    /// sequences, the marks and the time. It comes with the judge, at step
-    /// B5.
-    pub fn log_end(&self, _: &Chunks, _: &mut dyn FnMut(EndItem<'_>)) {}
+    /// The log end the judge reads: each place's key with its log-end
+    /// version and presence, in the order places were given; each key in
+    /// the overlay, in the order judged; each slot's sequence; each stream
+    /// the judge has noted, its mark and its kept answers, a kept answer
+    /// whose record is still in the open batch with index 0; then writer
+    /// time. Cold code: it unpacks each place's key into a buffer of its
+    /// own.
+    pub fn log_end(&self, c: &Chunks, f: &mut dyn FnMut(EndItem<'_>)) {
+        let mut key = Vec::new();
+        for k in 0..self.share.given() {
+            let Some(row) = self.share.row(k) else { break };
+            let p = c.place(row);
+            let (version, here) = (p.end(), p.here_at_end());
+            f(EndItem::Row { key: p.key(&self.big, &mut key), version, here, overlay: false });
+        }
+        self.overlay.each(|key, version, here| f(EndItem::Row { key, version, here, overlay: true }));
+        for (slot, &seq) in (0u32..).zip(self.seq.end_all()) {
+            f(EndItem::Seq { slot, seq });
+        }
+        for s in self.streams.all().iter().filter(|s| s.end.noted) {
+            let (slot, stream) = (u32::from(s.slot), s.stream);
+            f(EndItem::Mark { slot, stream, mark: s.end.mark });
+            for k in &s.end.kept {
+                let (number, code, version, current, index) = (k.number, k.code, k.version, k.current, k.at);
+                f(EndItem::Kept { slot, stream, number, code, version, current, index });
+            }
+        }
+        f(EndItem::Time(self.time.end));
+    }
+
+    /// The open batch: its records as SHAPES 5.2 writes them, one after
+    /// another, and how many there are. Step B6's seal hands the batch on;
+    /// until then a check reads the judge's records here.
+    #[must_use]
+    pub fn open(&self) -> (&[u8], u32) {
+        let at = if self.open.count == 0 { self.open.bytes.len() } else { ix(wire::batch::HEAD) };
+        (&self.open.bytes[at..], self.open.count)
+    }
+
+    /// Each answer waiting for the open batch's records to commit, in the
+    /// order judged. Step B6's commit hands them on.
+    #[must_use]
+    pub fn waiting(&self) -> &[Answer] {
+        &self.waits
+    }
 
     /// A row by its key's bytes, as of the last take (`row-store.3`): its
     /// version and its value's bytes, or none if it was not there. Reads

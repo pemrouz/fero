@@ -16,12 +16,15 @@
 //! rule a plant turns off (plants come at step B9).
 //!
 //! What is built: the door, at step B1 of the kernel's build (DESIGN 6),
-//! and the apply from the log's bytes, at step B4. The apply reads and
-//! checks each entry's bytes itself, the batch's checksum among them
-//! (`batch-checksum.1`), so the adapter checks none. Every other input's
-//! function is not built yet, so a run stops at the first such input it
-//! reaches, with a panic that names the input and the step that builds it.
-//! The views show only the applied rows until then. The adapter accepts
+//! the apply from the log's bytes, at step B4, and the judge, at step B5.
+//! The apply reads and checks each entry's bytes itself, the batch's
+//! checksum among them (`batch-checksum.1`), so the adapter checks none.
+//! The judge writes its records into the group's open batch, and an answer
+//! that rests on them waits in the group: until step B6 seals and commits
+//! batches, [`KernelPath::open`] and [`KernelPath::waiting`] show both to a
+//! test. Every other input's function is not built yet, so a run stops at
+//! the first such input it reaches, with a panic that names the input and
+//! the step that builds it. The adapter accepts
 //! only `kag-c0`, the option stage B builds, with or without calls, since a
 //! copy is made with no configuration: a call, a plant and the hand-in's
 //! bytes are each a named panic until their step, so stage B's runs are
@@ -95,6 +98,25 @@ impl KernelPath {
     /// The step's judgements, as the `judge` monitor compares them.
     fn judged(&self) -> Vec<Judged> {
         self.fx.judged.iter().map(judged).collect()
+    }
+}
+
+impl KernelPath {
+    /// The judge's open batch: its records as SHAPES 5.2 writes them, one
+    /// after another, and how many there are. Step B6's seal hands them on
+    /// as a batch; until then a test reads them here.
+    #[must_use]
+    pub fn open(&self) -> (Vec<u8>, u32) {
+        self.arm();
+        let (bytes, count) = self.g.open();
+        (bytes.to_vec(), count)
+    }
+
+    /// Each answer waiting on the open batch, in the order judged, as the
+    /// world would send it once its record commits (step B6).
+    pub fn waiting(&self, out: &mut Vec<AnswerOut>) {
+        self.arm();
+        out.extend(self.g.waiting().iter().map(answer_out));
     }
 }
 
@@ -673,21 +695,35 @@ mod tests {
     }
 
     #[test]
-    fn a_stale_guard_on_a_key_never_known_reaches_the_door() {
+    fn a_stale_guard_on_a_key_never_known_reaches_the_judge() {
         // The world's stale draw is one below the version its client knows
         // (lead_client.rs), and a key never known is (0, 0): so it wraps to
         // a sequence of 2^64 - 1, past SHAPES 3's 47 bits. It must reach
-        // the judge, not stop in the adapter.
-        extern crate std;
+        // the judge, not stop in the adapter, and be refused `conflict`
+        // with the row's version, (0, 0), as any guard but (0, 0) is.
         let never = Version::default();
         let stale = Guard::Version(Version { epoch: never.epoch, seq: never.seq.wrapping_sub(1) });
-        for guard in [stale, Guard::Version(never), Guard::Version(Version { epoch: 0, seq: 5 }), Guard::None] {
+        let five = Guard::Version(Version { epoch: 0, seq: 5 });
+        let one = Version { epoch: 0, seq: 1 };
+        let cases = [
+            (stale, Verdict::Conflict(never)),
+            (Guard::Version(never), Verdict::Taken(one)),
+            (five, Verdict::Conflict(never)),
+            (Guard::None, Verdict::Taken(one)),
+        ];
+        for (guard, want) in cases {
             let mut p = KernelPath::new_copy(0, 1, BUILT);
             let mut out = Vec::new();
-            let stop = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| p.judge(&guarded(guard), &mut out)));
-            let msg = stop.expect_err("the judge is not built");
-            let msg = msg.downcast_ref::<String>().expect("a panic's text");
-            assert_eq!(msg, "kernel: Input::Asks is not built yet; step B5 builds it (DESIGN 6)", "{guard:?}");
+            let j = p.judge(&guarded(guard), &mut out);
+            assert_eq!(j.verdict, want, "{guard:?}");
+            let mut waits = Vec::new();
+            p.waiting(&mut waits);
+            // A first send's refusal rests on no record, so it goes at
+            // once; a take waits on its record.
+            let (now, later) = if want == Verdict::Taken(one) { (0, 1) } else { (1, 0) };
+            assert_eq!((out.len(), waits.len()), (now, later), "{guard:?}");
+            let (_, records) = p.open();
+            assert_eq!(records, u32::try_from(later).unwrap(), "{guard:?}");
         }
     }
 
@@ -831,16 +867,26 @@ mod tests {
     }
 
     #[test]
-    fn a_new_copy_shows_nothing_and_its_first_input_names_its_step() {
+    fn a_new_copy_shows_only_zeros_and_its_first_input_names_its_step() {
         extern crate std;
         let mut p = KernelPath::new_copy(0, 1, BUILT);
         assert_eq!((p.applied(), p.taken(), p.tally()), (0, 0, PathTally::default()));
         let mut seen = 0;
         p.rows(&mut |_, _, _| seen += 1);
-        p.table(&mut |_| seen += 1);
-        p.log_end(&mut |_| seen += 1);
         p.read_pass(&mut |_, _, _, _| seen += 1);
         assert_eq!(seen, 0);
+        // Its tables and log end show each slot's sequence and the time,
+        // all 0, as the model's new copy does (E12).
+        let mut table = Vec::new();
+        p.table(&mut |t| table.push(t));
+        let zero = [TableItem::Seq { slot: 0, seq: 0 }, TableItem::Seq { slot: 1, seq: 0 }, TableItem::Time(0)];
+        assert_eq!(table, zero);
+        let mut end = Vec::new();
+        p.log_end(&mut |e| end.push(e));
+        assert_eq!(end, [EndItem::Seq { slot: 0, seq: 0 }, EndItem::Seq { slot: 1, seq: 0 }, EndItem::Time(0)]);
+        let mut waits = Vec::new();
+        p.waiting(&mut waits);
+        assert_eq!((p.open(), waits.len()), ((Vec::new(), 0), 0));
         assert_eq!((p.read(&key("p", None)), p.key_at(0)), (None, None));
         p.set_plant(Plant::None);
         let tail = [LogEntry { index: 1, term: 1, data: Vec::new() }];

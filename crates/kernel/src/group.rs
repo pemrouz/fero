@@ -9,13 +9,19 @@
 use alloc::vec::Vec;
 
 use crate::apply::Room;
+use crate::batch::Open;
 use crate::big::Big;
 use crate::chunks::{Chunks, Share};
-use crate::effect::{Effects, Notice};
+use crate::effect::{Answer, Effects, Notice};
 use crate::index::Index;
-use crate::input::{Ask, Entry, GroupOpts, Input};
+use crate::input::{Entry, GroupOpts, Input};
+use crate::judge::Warm;
+use crate::overlay::Overlay;
+use crate::seq::Seq;
+use crate::streams::Streams;
 #[cfg(feature = "tally")]
 use crate::tally::Tally;
+use crate::time::Time;
 
 /// The most slots a resource has: a slot is a `u16`.
 const SLOTS_MAX: u32 = 1 << 16;
@@ -44,6 +50,21 @@ pub struct Group {
     pub(crate) window: Vec<Notice>,
     /// The buffers the apply reuses.
     pub(crate) room: Room,
+    /// Keys judged with no place yet (step B5).
+    pub(crate) overlay: Overlay,
+    /// The slot sequences, the stream table and writer time, applied and
+    /// at the log end (step B5).
+    pub(crate) seq: Seq,
+    pub(crate) streams: Streams,
+    pub(crate) time: Time,
+    /// The open batch the judge writes its records into (step B5; its seal
+    /// is step B6's).
+    pub(crate) open: Open,
+    /// Answers waiting for the open batch's records to commit. Step B6's
+    /// tail holds them, with what each rests on.
+    pub(crate) waits: Vec<Answer>,
+    /// The judge's warming room.
+    pub(crate) warm: Warm,
     #[cfg(feature = "tally")]
     pub(crate) tally: Tally,
 }
@@ -70,6 +91,13 @@ impl Group {
             big: Big::new(),
             window: Vec::new(),
             room: Room::default(),
+            overlay: Overlay::default(),
+            seq: Seq::new(o.slots),
+            streams: Streams::new(),
+            time: Time::default(),
+            open: Open::default(),
+            waits: Vec::new(),
+            warm: Warm::default(),
             #[cfg(feature = "tally")]
             tally: Tally::default(),
         }
@@ -101,11 +129,6 @@ impl Group {
 
     // Each input's function. One not built yet names the step of DESIGN 6
     // that builds it, and that step gives it its body.
-
-    /// E2, E4: the judge (`judge.rs`).
-    fn asks(&mut self, _: &mut Chunks, _: &[Ask<'_>], _: &mut Effects) {
-        not_built("Asks", "B5");
-    }
 
     /// E3: hand-ins (`hand.rs`).
     fn hand_in(&mut self, _: &mut Chunks, _: &[u8], _: &mut Effects) {

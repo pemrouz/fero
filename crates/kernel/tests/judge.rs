@@ -1,0 +1,632 @@
+//! The judge (DESIGN 2.5; the leader-path page's E4), as step B5 builds
+//! it, through the door:
+//!
+//! - the stream: a write at the mark and below it is a repeat, answered
+//!   from its kept answer once that has committed, or `skipped` once the
+//!   writer's floor has dropped it; one whose number before is above the
+//!   mark is refused `gap` at once;
+//! - a final refusal: a stale guard's `conflict` and a field write's
+//!   `absent-row`, a first send's resting on the log end with no record, a
+//!   resend's logged as a record;
+//! - a remove of nothing: a record with no change, answered with the row's
+//!   version;
+//! - what slice 1 leaves out, refused at once by the internal code and
+//!   changing nothing: a count above 1, a mark, the guards past `version`,
+//!   an insert, an order step, a name every JavaScript value inherits, an
+//!   array or bytes at any depth, a write that would nest past 60;
+//! - a new key's facts in the overlay until its first record applies, when
+//!   it moves to a place of its own;
+//! - with the `tally` feature, the judgements and two counted pins: CP2,
+//!   each record written once and its change copied once, and CP3, one
+//!   probe of the key index and one of the stream table for each ask;
+//! - asks given in one step judged as if given one at a time.
+//!
+//! Until step B6 seals batches, nothing empties the open batch, and an
+//! answer that rests on it waits in the group (`Group::waiting`). A test
+//! here seals the judge's records into a batch by hand to apply them.
+
+use kernel::judge::{ABSENT_ROW, CONFLICT, GAP, LEFT_OUT};
+use kernel::{Answer, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem};
+use wire::ask::{put_ask_write, AskParts, Guard};
+use wire::batch::{begin, seal, Head};
+use wire::change::{put_steps, Step, Type};
+use wire::record::HAS_MARK;
+use wire::slot::slot_of;
+use wire::value::{put_value, Value, DEPTH_MAX};
+use wire::{Keys, Reader, Version};
+
+mod common;
+use common::group;
+
+const RES: [u8; 16] = [5; 16];
+/// Two slots, as the simulator's world has.
+const OPTS: GroupOpts = GroupOpts { resource: RES, group: 1, slots: 2 };
+
+fn v(seq: u64) -> Version {
+    Version::new(0, seq).unwrap()
+}
+
+fn enc(value: &Value) -> Vec<u8> {
+    let mut out = Vec::new();
+    put_value(&mut out, value);
+    out
+}
+
+fn obj(fields: &[(&str, Value)]) -> Value {
+    Value::Object(fields.iter().map(|(k, v)| (k.to_string(), v.clone())).collect())
+}
+
+/// A value of objects `deep` inside one another, an int at the bottom.
+fn nested(deep: u32) -> Value {
+    (0..deep).fold(Value::Int(1), |inner, _| obj(&[("a", inner)]))
+}
+
+/// What an ask writes, beyond a plain write with a version guard.
+#[derive(Clone, Copy, Debug, Default)]
+enum Odd {
+    #[default]
+    None,
+    /// A guard of another kind (SHAPES 7.5 field 15): 2 to 6.
+    Guard(u8),
+    /// An insert.
+    Insert,
+    /// An order step.
+    At,
+    /// A mark.
+    Mark,
+}
+
+/// One ask on the row `["p", row]` in stream 1, with its numbers.
+#[derive(Clone, Debug)]
+struct A {
+    row: &'static str,
+    path: Vec<&'static str>,
+    /// The value set; `None` for a remove.
+    value: Option<Value>,
+    /// The version guard's sequence, under epoch 0.
+    guard: Option<u64>,
+    number: u64,
+    before: u64,
+    floor: u64,
+    copy: u64,
+    count: u64,
+    odd: Odd,
+}
+
+/// A write of `value` to `row` at the field path `path`, numbered `number`
+/// right after `number - 1`.
+fn set(row: &'static str, path: &[&'static str], value: Value, number: u64) -> A {
+    A {
+        row,
+        path: path.to_vec(),
+        value: Some(value),
+        guard: None,
+        number,
+        before: number - 1,
+        floor: 0,
+        copy: 0,
+        count: 1,
+        odd: Odd::None,
+    }
+}
+
+/// A remove of `row` at `path`, numbered `number`.
+fn remove(row: &'static str, path: &[&'static str], number: u64) -> A {
+    A { value: None, ..set(row, path, Value::Null, number) }
+}
+
+impl A {
+    fn guard(self, seq: u64) -> A {
+        A { guard: Some(seq), ..self }
+    }
+    fn copy(self, copy: u64) -> A {
+        A { copy, ..self }
+    }
+    fn before(self, before: u64) -> A {
+        A { before, ..self }
+    }
+    fn floor(self, floor: u64) -> A {
+        A { floor, ..self }
+    }
+    fn count(self, count: u64) -> A {
+        A { count, ..self }
+    }
+    fn odd(self, odd: Odd) -> A {
+        A { odd, ..self }
+    }
+
+    /// The write's bytes, SHAPES 7.5 fields 14 and 15, and a mark.
+    fn write(&self) -> Vec<u8> {
+        let rows = [Step::Text("p"), Step::Text(self.row)];
+        let path: Vec<Step<'_>> = self.path.iter().map(|s| Step::Text(s)).collect();
+        let value = self.value.as_ref().map(enc);
+        let ty = match (self.odd, &self.value) {
+            (Odd::Insert, _) => Type::Insert,
+            (_, Some(_)) => Type::Update,
+            (_, None) => Type::Remove,
+        };
+        let at = matches!(self.odd, Odd::At).then_some(Step::Number(0));
+        let equal = enc(&Value::Int(1));
+        let guard = match (self.odd, self.guard) {
+            (Odd::Guard(2), _) => Guard::Equals(&equal),
+            (Odd::Guard(3), _) => Guard::Absent,
+            (Odd::Guard(4), _) => Guard::Present,
+            (Odd::Guard(5), _) => Guard::Lock("me", v(1)),
+            (Odd::Guard(6), _) => Guard::Expired,
+            (_, Some(seq)) => Guard::Version(v(seq)),
+            (_, None) => Guard::None,
+        };
+        let mut out = Vec::new();
+        put_ask_write(&mut out, ty, &rows, &path, at, value.as_deref(), guard);
+        if matches!(self.odd, Odd::Mark) {
+            // A mark (SHAPES 5.2 fields 8 to 10): a reader's name, a slot
+            // and a place.
+            out[0] |= HAS_MARK;
+            out.extend_from_slice(&[1, b'r', 0, 0, 7]);
+        }
+        out
+    }
+}
+
+/// One group on one copy, judging asks.
+struct J {
+    g: Group,
+    c: Chunks,
+    fx: Effects,
+}
+
+impl J {
+    fn new() -> J {
+        J { g: group(&OPTS), c: Chunks::new(), fx: Effects::new() }
+    }
+
+    /// Gives `asks` through the door in one step.
+    fn judge(&mut self, asks: &[A]) {
+        let bytes: Vec<Vec<u8>> = asks.iter().map(A::write).collect();
+        let mut keys = Keys::new();
+        let list: Vec<kernel::Ask<'_>> = asks
+            .iter()
+            .zip(&bytes)
+            .map(|(a, b)| {
+                let write = Reader::new(b).ask_write(&mut keys).expect("a test's write reads strictly");
+                let parts = AskParts {
+                    stream: 1,
+                    number: a.number,
+                    floor: a.floor,
+                    copy: a.copy,
+                    before: a.before,
+                    count: a.count,
+                    write,
+                };
+                kernel::Ask { reply: Reply { link: 3, tag: 4, ask: a.number, session: 1 }, parts }
+            })
+            .collect();
+        self.g.step(&mut self.c, Input::Asks(&list), &mut self.fx);
+    }
+
+    /// The answers the last step gave at once.
+    fn now(&self) -> Vec<Said> {
+        self.fx.answers.iter().map(said).collect()
+    }
+
+    /// Every answer waiting on the open batch.
+    fn waiting(&self) -> Vec<Said> {
+        self.g.waiting().iter().map(said).collect()
+    }
+
+    /// How many records the open batch holds.
+    fn records(&self) -> u32 {
+        self.g.open().1
+    }
+
+    /// The log end, each item as text.
+    fn end(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        self.g.log_end(&self.c, &mut |e| out.push(format!("{e:?}")));
+        out
+    }
+
+    /// The log-end facts of row `["p", row]`: its version's sequence,
+    /// whether it is there, and whether only the overlay holds it.
+    fn row(&self, row: &str) -> Option<(u64, bool, bool)> {
+        let want = key(row);
+        let mut found = None;
+        self.g.log_end(&self.c, &mut |e| {
+            if let EndItem::Row { key, version, here, overlay } = e {
+                if key == want.as_slice() {
+                    found = Some((version.seq(), here, overlay));
+                }
+            }
+        });
+        found
+    }
+
+    /// The mark of stream 1 at the log end, if the judge has noted it.
+    fn mark(&self) -> Option<u64> {
+        let mut found = None;
+        self.g.log_end(&self.c, &mut |e| {
+            if let EndItem::Mark { stream: 1, mark, .. } = e {
+                found = Some(mark);
+            }
+        });
+        found
+    }
+
+    /// The open batch's records sealed by hand as entry `index`, its first
+    /// record at offset `base`, then applied: step B6's seal, done here.
+    fn seal_and_apply(&mut self, index: u64, base: u64, time: u64) {
+        let (records, count) = self.g.open();
+        let mut data = Vec::new();
+        begin(&mut data);
+        data.extend_from_slice(records);
+        seal(&mut data, &Head { resource: RES, group: 1, term: 1, base, time }, count).unwrap();
+        self.g.step(&mut self.c, Input::Apply(Entry { index, term: 1, data: &data }), &mut self.fx);
+    }
+
+    #[cfg(feature = "tally")]
+    fn verdicts(&self) -> Vec<kernel::Verdict> {
+        self.fx.judged.iter().map(|j| j.verdict).collect()
+    }
+}
+
+/// An answer, as a test reads it: the ask's number, its copy, its code,
+/// the sequences of its version and current, and whether it is skipped.
+type Said = (u64, u64, u8, Option<u64>, Option<u64>, bool);
+
+fn said(a: &Answer) -> Said {
+    (a.reply.ask, a.copy, a.code, a.version.map(|v| v.seq()), a.current.map(|v| v.seq()), a.skipped)
+}
+
+fn done(number: u64, copy: u64, seq: u64) -> Said {
+    (number, copy, 0, Some(seq), None, false)
+}
+
+fn key(row: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    put_steps(&mut out, &[Step::Text("p"), Step::Text(row)]);
+    out
+}
+
+#[test]
+fn a_write_at_the_mark_is_a_repeat_that_waits_on_its_kept_answer() {
+    let mut j = J::new();
+    j.judge(&[set("x", &[], Value::Int(1), 1)]);
+    assert_eq!(j.now(), []);
+    assert_eq!(j.waiting(), [done(1, 0, 1)], "the take waits on its record");
+    assert_eq!((j.records(), j.mark()), (1, Some(1)));
+    // Its copy, at the mark: never judged again. Its kept answer is in the
+    // open batch, so the repeat waits on it too.
+    j.judge(&[set("x", &[], Value::Int(1), 1).copy(1)]);
+    assert_eq!(j.now(), []);
+    assert_eq!(j.waiting(), [done(1, 0, 1), done(1, 1, 1)]);
+    assert_eq!(j.records(), 1, "a repeat writes no record");
+    #[cfg(feature = "tally")]
+    {
+        assert_eq!(j.verdicts(), [kernel::Verdict::Repeat]);
+        assert_eq!(j.fx.judged[0].mark, 1);
+        assert_eq!((j.g.tally().repeats, j.g.tally().repeats_tail), (1, 1));
+    }
+}
+
+#[test]
+fn a_number_before_above_the_mark_is_refused_gap_at_once_and_changes_nothing() {
+    let mut j = J::new();
+    j.judge(&[set("x", &[], Value::Int(1), 1)]);
+    let end = j.end();
+    // Number 3 says 2 came before it, but the mark is 1.
+    j.judge(&[set("x", &[], Value::Int(3), 3)]);
+    assert_eq!(j.now(), [(3, 0, GAP, None, None, false)], "gap goes at once, even with records open");
+    assert_eq!(j.waiting(), [done(1, 0, 1)]);
+    assert_eq!((j.records(), j.end()), (1, end), "nothing changes");
+    // The same number with no gap is taken.
+    j.judge(&[set("x", &[], Value::Int(3), 3).before(1)]);
+    assert_eq!(j.waiting(), [done(1, 0, 1), done(3, 0, 2)]);
+    assert_eq!(j.mark(), Some(3));
+    #[cfg(feature = "tally")]
+    assert_eq!(j.g.tally().gaps, 1);
+}
+
+#[test]
+fn a_repeat_gets_its_kept_answer_until_the_floor_drops_it_then_skipped() {
+    let mut j = J::new();
+    j.judge(&[set("x", &[], Value::Int(1), 1), set("y", &[], Value::Int(2), 2), set("z", &[], Value::Int(3), 3)]);
+    // The writer's floor is 2: it no longer sends 1, so 1's answer goes.
+    j.judge(&[set("w", &[], Value::Int(4), 4).floor(2)]);
+    let mut kept = Vec::new();
+    j.g.log_end(&j.c, &mut |e| {
+        if let EndItem::Kept { number, version, index, .. } = e {
+            kept.push((number, version.map(|v| v.seq()), index));
+        }
+    });
+    assert_eq!(kept, [(2, Some(2), 0), (3, Some(3), 0), (4, Some(4), 0)], "kept from the floor, still open");
+    j.judge(&[set("y", &[], Value::Int(2), 2).copy(1), set("x", &[], Value::Int(1), 1).copy(1)]);
+    let w = j.waiting();
+    assert_eq!(w[4..], [done(2, 1, 2), (1, 1, 0, None, None, true)], "2 kept, 1 skipped; both rest on the open batch");
+    assert_eq!(j.records(), 4);
+}
+
+#[test]
+fn a_stale_guard_first_sent_rests_with_no_record_and_resent_is_logged() {
+    let mut j = J::new();
+    // With no record open, a first send's refusal rests on nothing and goes
+    // at once: a guard of (0, 5) on a key never written.
+    j.judge(&[set("x", &[], Value::Int(1), 1).guard(5)]);
+    assert_eq!(j.now(), [(1, 0, CONFLICT, None, Some(0), false)]);
+    assert_eq!((j.records(), j.mark()), (0, None), "no record and no mark");
+    // A guard of (0, 0) on a key never written passes.
+    j.judge(&[set("x", &[], Value::Int(1), 1).guard(0)]);
+    assert_eq!(j.waiting(), [done(1, 0, 1)]);
+    // A stale guard, first sent: refused with the version the row holds at
+    // the log end, resting on the open batch.
+    j.judge(&[set("x", &[], Value::Int(2), 2).guard(0)]);
+    assert_eq!(j.now(), []);
+    assert_eq!(j.waiting()[1], (2, 0, CONFLICT, None, Some(1), false));
+    assert_eq!((j.records(), j.mark()), (1, Some(1)));
+    // Resent: logged as an outcome record, kept and raising the mark.
+    j.judge(&[set("x", &[], Value::Int(2), 2).guard(0).copy(1)]);
+    assert_eq!(j.waiting()[2], (2, 1, CONFLICT, None, Some(1), false));
+    assert_eq!((j.records(), j.mark()), (2, Some(2)));
+    // Sent once more: a repeat, given the kept refusal.
+    j.judge(&[set("x", &[], Value::Int(2), 2).guard(0).copy(2)]);
+    assert_eq!(j.waiting()[3], (2, 2, CONFLICT, None, Some(1), false));
+    assert_eq!(j.records(), 2);
+    assert_eq!(j.row("x"), Some((1, true, true)), "the refusals changed no row");
+    #[cfg(feature = "tally")]
+    assert_eq!((j.g.tally().conflicts, j.g.tally().never_written), (3, 1));
+}
+
+#[test]
+fn a_field_write_to_a_row_not_there_is_refused_absent_row() {
+    let mut j = J::new();
+    j.judge(&[set("x", &["a"], Value::Int(1), 1)]);
+    assert_eq!(j.now(), [(1, 0, ABSENT_ROW, None, None, false)]);
+    assert_eq!((j.records(), j.row("x")), (0, None));
+    // A field remove of a row not there is no refusal: a remove of nothing.
+    j.judge(&[remove("x", &["a"], 1)]);
+    assert_eq!(j.waiting(), [done(1, 0, 0)]);
+    // Once the row is there, the field write is taken.
+    j.judge(&[set("x", &[], obj(&[]), 2), set("x", &["a"], Value::Int(1), 3)]);
+    assert_eq!(j.waiting()[1..], [done(2, 0, 2), done(3, 0, 3)]);
+    // Resent after a whole remove, the refusal is logged.
+    j.judge(&[remove("x", &[], 4), set("x", &["a"], Value::Int(1), 5).copy(1)]);
+    assert_eq!(j.waiting()[4], (5, 1, ABSENT_ROW, None, None, false));
+    assert_eq!(j.records(), 5);
+    #[cfg(feature = "tally")]
+    assert_eq!(j.g.tally().absent, 2);
+}
+
+#[test]
+fn a_remove_of_nothing_logs_a_record_answered_with_the_rows_version() {
+    let mut j = J::new();
+    j.judge(&[remove("x", &[], 1)]);
+    assert_eq!(j.waiting(), [done(1, 0, 0)], "never written: (0, 0)");
+    assert_eq!((j.records(), j.mark(), j.row("x")), (1, Some(1), None), "a record, the mark, no row");
+    j.judge(&[set("x", &[], Value::Int(1), 2), remove("x", &[], 3), remove("x", &[], 4)]);
+    assert_eq!(j.waiting()[1..], [done(2, 0, 2), done(3, 0, 3), done(4, 0, 3)], "the second: the remove's version");
+    assert_eq!(j.row("x"), Some((3, false, true)));
+    assert_eq!(j.records(), 4);
+    #[cfg(feature = "tally")]
+    {
+        assert_eq!(j.g.tally().nothing, 2);
+        let nothing = kernel::Verdict::Nothing(v(3));
+        assert_eq!(j.verdicts(), [kernel::Verdict::Taken(v(2)), kernel::Verdict::Taken(v(3)), nothing]);
+        assert_eq!(j.fx.judged[2].stamped, Some(v(4)), "its record has its own sequence");
+    }
+}
+
+/// Each ask slice 1 leaves out is refused at once by the internal code,
+/// and changes nothing: no record, no mark, no log-end fact.
+fn left_out(asks: &[A]) {
+    let mut j = J::new();
+    j.judge(&[set("x", &[], obj(&[("b", Value::Int(1))]), 1)]);
+    let end = j.end();
+    for a in asks {
+        j.judge(core::slice::from_ref(a));
+        assert_eq!(j.now(), [(a.number, a.copy, LEFT_OUT, None, None, false)], "{a:?}");
+        assert_eq!((j.records(), j.end()), (1, end.clone()), "{a:?} changed nothing");
+        #[cfg(feature = "tally")]
+        assert_eq!(j.verdicts(), [kernel::Verdict::Refused(LEFT_OUT)], "{a:?}");
+    }
+    assert_eq!(j.waiting(), [done(1, 0, 1)]);
+}
+
+#[test]
+fn a_count_above_1_and_a_mark_are_left_out() {
+    left_out(&[set("x", &[], Value::Int(2), 2).count(2), set("x", &[], Value::Int(2), 2).odd(Odd::Mark)]);
+    // A count of 0 is no ask's either.
+    left_out(&[set("x", &[], Value::Int(2), 2).count(0)]);
+}
+
+#[test]
+fn the_guards_past_version_an_insert_and_an_order_step_are_left_out() {
+    let mut asks: Vec<A> = (2..=6).map(|g| set("x", &[], Value::Int(2), 2).odd(Odd::Guard(g))).collect();
+    asks.push(set("x", &[], Value::Int(2), 2).odd(Odd::Insert));
+    asks.push(set("x", &["b"], Value::Int(2), 2).odd(Odd::At));
+    left_out(&asks);
+}
+
+#[test]
+fn a_name_every_value_inherits_is_left_out_on_any_step() {
+    left_out(&[
+        set("x", &["toString"], Value::Int(2), 2),
+        set("x", &["b", "__proto__"], Value::Int(2), 2),
+        remove("x", &["constructor"], 2),
+    ]);
+}
+
+#[test]
+fn an_array_or_bytes_at_any_depth_is_left_out() {
+    let arr = Value::Array(vec![Value::Int(1)]);
+    let bytes = Value::Bytes(vec![1, 2]);
+    left_out(&[
+        set("x", &[], arr.clone(), 2),
+        set("x", &["b"], bytes.clone(), 2),
+        set("x", &[], obj(&[("a", obj(&[("b", arr)]))]), 2),
+        set("x", &["b"], obj(&[("c", bytes)]), 2),
+    ]);
+}
+
+#[test]
+fn a_write_that_would_nest_past_60_is_left_out() {
+    // A whole row 60 deep is taken; a field write adds an object for each
+    // step of its path.
+    left_out(&[set("x", &["b"], nested(DEPTH_MAX), 2), set("x", &["b", "c"], nested(DEPTH_MAX - 1), 2)]);
+    let mut j = J::new();
+    j.judge(&[set("x", &[], nested(DEPTH_MAX), 1), set("x", &["b"], nested(DEPTH_MAX - 1), 2)]);
+    assert_eq!(j.waiting(), [done(1, 0, 1), done(2, 0, 2)], "60 deep, both taken");
+}
+
+#[test]
+fn a_new_key_lives_in_the_overlay_until_its_first_record_applies() {
+    let mut j = J::new();
+    j.judge(&[
+        set("x", &[], obj(&[]), 1),
+        set("x", &["a"], Value::Int(1), 2),
+        set("y", &[], Value::Int(5), 3),
+        remove("y", &[], 4),
+        remove("y", &[], 5),
+    ]);
+    assert_eq!(j.row("x"), Some((2, true, true)), "the field write found the overlay's facts");
+    assert_eq!(j.row("y"), Some((4, false, true)), "the remove of nothing read the overlay's presence");
+    assert_eq!(j.waiting()[4], done(5, 0, 4));
+    let mut rows = 0;
+    j.g.rows(&j.c, &mut |_, _, _| rows += 1);
+    assert_eq!(rows, 0, "nothing is applied");
+    // Applied, each key moves to a place of its own at its first whole-row
+    // set, and the overlay is left empty.
+    j.seal_and_apply(1, 1, 9);
+    let mut held = Vec::new();
+    j.g.rows(&j.c, &mut |k, v, b| held.push((k.to_vec(), v.seq(), b.to_vec())));
+    assert_eq!(held, [(key("x"), 2, enc(&obj(&[("a", Value::Int(1))])))]);
+    assert_eq!(j.row("x"), Some((2, true, false)));
+    assert_eq!(j.row("y"), Some((4, false, false)), "a place, though removed");
+    assert!(j.end().iter().all(|e| !e.contains("overlay: true")), "the overlay is empty: {:?}", j.end());
+    // Each key is found at its place: a write guarded by its version is
+    // taken.
+    j.judge(&[set("x", &["a"], Value::Int(2), 6).guard(2)]);
+    assert_eq!(j.waiting()[5], done(6, 0, 6));
+    assert_eq!(j.row("x"), Some((6, true, false)));
+}
+
+#[test]
+fn an_applied_entry_notes_its_numbers_sequences_and_time() {
+    let mut j = J::new();
+    j.judge(&[set("x", &[], Value::Int(1), 1), set("x", &[], Value::Int(2), 2).guard(9).copy(1), remove("y", &[], 3)]);
+    let slot = u32::from(slot_of(b"p", 1));
+    j.seal_and_apply(1, 1, 7);
+    let mut table = Vec::new();
+    j.g.table(&mut |t| table.push(t));
+    let kept = |number, code, version: Option<u64>, current: Option<u64>| TableItem::Kept {
+        slot,
+        stream: 1,
+        number,
+        code,
+        version: version.map(v),
+        current: current.map(v),
+        index: 1,
+    };
+    let mut want = vec![TableItem::Seq { slot: 0, seq: 0 }, TableItem::Seq { slot: 1, seq: 0 }];
+    want[usize::try_from(slot).unwrap()] = TableItem::Seq { slot, seq: 3 };
+    want.extend([
+        TableItem::Mark { slot, stream: 1, mark: 3 },
+        kept(1, 0, Some(1), None),
+        kept(2, CONFLICT, None, Some(1)),
+        kept(3, 0, Some(0), None),
+        TableItem::Time(7),
+    ]);
+    assert_eq!(table, want);
+}
+
+#[test]
+fn asks_in_one_step_are_judged_as_if_one_at_a_time() {
+    let asks = [
+        set("a", &[], obj(&[]), 1),
+        set("b", &[], Value::Int(2), 2),
+        // The same new key twice in one step: the warming's hole for it is
+        // stale by the time this ask is judged.
+        set("a", &["f"], Value::Int(3), 3),
+        set("b", &[], Value::Int(2), 2).copy(1),
+        set("c", &[], Value::Int(9), 9).before(8),
+        set("b", &[], Value::Int(4), 4).guard(1),
+        remove("d", &[], 4),
+    ];
+    let mut all = J::new();
+    all.judge(&asks);
+    let mut one = J::new();
+    let mut now = Vec::new();
+    for a in &asks {
+        one.judge(core::slice::from_ref(a));
+        now.extend(one.now());
+    }
+    assert_eq!(all.now(), now);
+    assert_eq!(all.now(), [(9, 0, GAP, None, None, false)]);
+    assert_eq!(all.waiting(), one.waiting());
+    assert_eq!(all.g.open(), one.g.open());
+    assert_eq!(all.end(), one.end());
+    assert_eq!(all.records(), 4);
+}
+
+#[cfg(feature = "tally")]
+mod counted {
+    use super::*;
+
+    /// CP2: each record's bytes are written into the batch once, and the
+    /// change is copied from the ask once.
+    #[test]
+    fn cp2_each_record_written_once_its_change_copied_once() {
+        let mut j = J::new();
+        let asks = [
+            set("x", &[], obj(&[("a", Value::Int(1))]), 1),
+            set("x", &["a"], Value::Int(2), 2),
+            remove("y", &[], 3),
+            set("x", &[], Value::Int(3), 4).guard(1).copy(1),
+        ];
+        j.judge(&asks);
+        let t = j.g.tally();
+        let (records, count) = j.g.open();
+        assert_eq!((t.records, u64::from(count)), (4, 4));
+        assert_eq!(t.batch_bytes, u64::try_from(records.len()).unwrap(), "the batch holds each record once");
+        // The changes of the two takes, as their asks hold them: the write
+        // less its kind byte and its guard.
+        let change = |a: &A| {
+            let w = a.write();
+            let mut keys = Keys::new();
+            let parts = Reader::new(&w).ask_write(&mut keys).unwrap();
+            u64::try_from(parts.change.bytes().len()).unwrap()
+        };
+        assert_eq!(t.change_bytes, change(&asks[0]) + change(&asks[1]));
+    }
+
+    /// CP3: a judged record makes one probe of the key index, the
+    /// warming's, and one of the stream table. A key the warming found no
+    /// entry for finds again only when its table changed before it was
+    /// judged: the same new key twice in one step, or two new keys in one
+    /// table.
+    #[test]
+    fn cp3_one_index_probe_and_one_stream_probe_an_ask() {
+        let rows = ["arow", "brow", "crow", "drow", "erow"];
+        let table = |row: &str| kernel::index::hash(&key(row)) >> 26;
+        let mut tables: Vec<u32> = rows.iter().map(|r| table(r)).collect();
+        tables.sort_unstable();
+        tables.dedup();
+        assert_eq!(tables.len(), 5, "five keys in five tables of the index");
+        let mut j = J::new();
+        let asks: Vec<A> =
+            (1..=40).map(|n| set(rows[usize::try_from(n % 5).unwrap()], &[], Value::Int(1), n)).collect();
+        // Five new keys, then each again in the same step, after its put
+        // made its hole stale.
+        j.judge(&asks[..10]);
+        let t = j.g.tally();
+        assert_eq!((t.index_finds, t.stream_finds), (10 + 5, 10));
+        // Keys the overlay holds are found by the warming alone.
+        j.judge(&asks[10..]);
+        let t = j.g.tally();
+        assert_eq!((t.index_finds, t.stream_finds, t.records), (40 + 5, 40, 40));
+        // Two new keys whose bytes differ only at the end share a table
+        // (DESIGN 7.2's crowded tables): the second finds again.
+        assert_eq!(table("ab"), table("bb"));
+        let mut j = J::new();
+        j.judge(&[set("ab", &[], Value::Int(1), 1), set("bb", &[], Value::Int(1), 2)]);
+        assert_eq!(j.g.tally().index_finds, 2 + 1);
+    }
+}

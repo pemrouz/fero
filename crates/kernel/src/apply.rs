@@ -21,13 +21,22 @@
 //! **A new key** (`row-store.1`). A whole-row set looks its key up in the
 //! key index before it makes a new place, so a key has one place. A key
 //! with no place that a field write, a field remove or a remove names
-//! changes nothing. A new place takes its key's log-end facts, which at
-//! step B4 are its record's own: no judge runs yet, so nothing past the
-//! record is judged (the overlay is step B5's).
+//! changes nothing. A key the judge took with no place is in the overlay
+//! (step B5), and the key index names its overlay id: its first whole-row
+//! set applied makes its place, the index entry then names the place with
+//! no new hash, and the key leaves the overlay (DESIGN 2.6). The judge
+//! takes no insert (DESIGN 2.5), so an insert in an entry is a fault.
 //!
-//! **Every copy is a follower at step B4**: no copy leads before step B7,
-//! so each apply writes both versions, the applied and the log end's, and
-//! both presences. The leader's apply from the judge's tail rows, which
+//! **The tables.** Each record, a change or an outcome, moves its slot's
+//! applied sequence and notes its number in its writer's stream, with the
+//! answer a repeat of it gets (`stream-numbers.5`); the batch's writer
+//! time moves the applied time. Only the applied layer moves: the judge's
+//! layer at the log end is its own until step B7's gain builds it.
+//!
+//! **Every copy is a follower until step B7**: no copy leads, so each
+//! apply writes both versions, the applied and the log end's, and both
+//! presences, and a new place takes its record's own facts, as the model's
+//! follower does. The leader's apply from the judge's tail rows, which
 //! hashes no key and reads no record (`row-store.2`, CP4), is step B6's.
 //!
 //! **Notices.** Each record that moved a row's version makes one notice:
@@ -40,9 +49,9 @@ use alloc::vec::Vec;
 
 use rule::rule;
 use wire::batch::read;
-use wire::change::Type;
+use wire::change::{Change, Steps, Type};
 use wire::num::ix;
-use wire::record::Body;
+use wire::record::{Body, Numbers, Outcome};
 use wire::{Keys, Version};
 
 use crate::chunks::Chunks;
@@ -51,7 +60,9 @@ use crate::fold::{fold, Buffers, Folded};
 use crate::group::Group;
 use crate::index::{hash, Id};
 use crate::input::Entry;
+use crate::judge::CONFLICT;
 use crate::place::KeyWords;
+use crate::streams::Kept;
 
 /// The buffers the apply reuses, entry after entry.
 #[derive(Debug, Default)]
@@ -86,7 +97,7 @@ impl Group {
         if e.data.is_empty() {
             return;
         }
-        let Group { opts, next, share, index, big, window, room, .. } = self;
+        let Group { opts, next, share, index, big, window, room, overlay, seq, streams, time, .. } = self;
         let batch = match read(e.data, &mut room.keys) {
             Ok(b) => b,
             Err(why) => panic!("batch-checksum.1: entry {} does not read as a batch: {why:?}", e.index),
@@ -113,16 +124,18 @@ impl Group {
             head.base,
             *next
         );
+        time.apply(head.time);
+        let mask = u16::try_from(opts.slots - 1).expect("kernel: at most 65,536 slots");
         room.hashes.clear();
         for rec in batch.records() {
-            if let Body::Change { change, .. } = rec.body {
-                room.hashes.push(hash(change.rows().bytes()));
+            if let Some((row, ..)) = parts(&rec.body) {
+                room.hashes.push(hash(row.bytes()));
             }
         }
         let mut made = 0u32;
         let mut k = 0u32;
         for rec in batch.records() {
-            let Body::Change { change, .. } = rec.body else { continue };
+            let Some((row, numbers, change)) = parts(&rec.body) else { continue };
             let h = room.hashes[ix(k)];
             k += 1;
             let v = match Version::new(0, rec.seq) {
@@ -131,9 +144,13 @@ impl Group {
                     panic!("row-version.1: entry {}'s record of sequence {} has no version: {why:?}", e.index, rec.seq)
                 }
             };
-            assert!(change.ty() != Type::Insert, "kernel: entry {} holds an insert, which no judge takes yet", e.index);
-            let key = change.rows().bytes();
-            let whole_set = change.path().left() == 0 && change.value().is_some();
+            // The slot from the partition's step alone, as the judge took
+            // it. Off, from the whole row key.
+            let slot =
+                rule!("record-key.1", row.slot(mask).unwrap_or_default(), off = wire::slot::slot_of(row.bytes(), mask));
+            seq.apply(slot, rec.seq);
+            let key = row.bytes();
+            let whole_set = change.is_some_and(|c| c.path().left() == 0 && c.value().is_some());
             // The key index is looked at before a new place is made, so a
             // key has one place. Off, a whole-row set skips it and makes a
             // place of its own (X2's kernel form, DESIGN 4.1).
@@ -142,11 +159,30 @@ impl Group {
                 let kw = KeyWords::pack(key);
                 index.find(h, |id| match id {
                     Id::Row(r) => c.place(r).key_is(big, &kw),
-                    Id::Overlay(_) => {
-                        panic!("kernel: an overlay id in the key index before step B5 builds the overlay")
-                    }
+                    Id::Overlay(o) => overlay.key_is(o, key),
                 })
             });
+            // The record's number in its writer's stream, with the answer a
+            // repeat of it gets: the change's own version, or for an
+            // outcome the row's applied version just before it.
+            let before = match found {
+                Some(Ok(Id::Row(r))) => c.place(r).applied(),
+                _ => Version::ZERO,
+            };
+            let sid = streams.find(slot, numbers.stream);
+            // The mark rises with each record applied. Off, it stays.
+            let raise = rule!("stream-numbers.5", true, off = false);
+            streams.get_mut(sid).applied.note(
+                numbers.floor,
+                kept(&rec.body, numbers.number, v, before, e.index),
+                raise,
+            );
+            let Some(change) = change else { continue };
+            assert!(
+                change.ty() != Type::Insert,
+                "kernel: entry {} holds an insert, which this group's judge never takes (DESIGN 2.5)",
+                e.index
+            );
             let (row, folded) = match found {
                 Some(Ok(Id::Row(r))) => {
                     let p = c.place_mut(r);
@@ -156,7 +192,16 @@ impl Group {
                     p.set_end(p.applied(), p.here_applied());
                     (r, folded)
                 }
-                Some(Ok(Id::Overlay(_))) => unreachable!("the find above panics on an overlay id"),
+                Some(Ok(Id::Overlay(o))) => {
+                    // The key leaves the overlay for a place of its own: its
+                    // index entry names the place, with no new hash.
+                    let Some(value) = change.value().filter(|_| whole_set) else { continue };
+                    let r = share.give(c);
+                    c.place_mut(r).make(big, key, value, v, (v, true));
+                    index.swap(overlay.hash(o), Id::Overlay(o), Id::Row(r));
+                    overlay.leave(o);
+                    (r, Folded::Moved { same: false })
+                }
                 hole => {
                     let Some(value) = change.value().filter(|_| whole_set) else { continue };
                     let r = share.give(c);
@@ -177,6 +222,32 @@ impl Group {
         *next += u64::from(batch.count());
         fx.made = made;
     }
+}
+
+/// A record's row steps, its numbers and its change, or `None` for a
+/// record with no row: a bare mark (stage M's), or a kind a reader skips.
+fn parts<'a>(body: &Body<'a>) -> Option<(Steps<'a>, Numbers, Option<Change<'a>>)> {
+    match *body {
+        Body::Change { numbers, change, .. } => Some((change.rows(), numbers, Some(change))),
+        Body::Outcome { numbers, row, .. } => Some((row, numbers, None)),
+        _ => None,
+    }
+}
+
+/// The answer kept for a record applied from entry `index`: a change's own
+/// version `v`; for a remove of nothing, the row's version `before` it;
+/// for a resend's refusal, its code, and for a `conflict` the version it
+/// named; for a call taken, `skipped`, since a call's answer is its run's.
+fn kept(body: &Body<'_>, number: u64, v: Version, before: Version, index: u64) -> Kept {
+    let (code, version, current, skipped) = match *body {
+        Body::Outcome { outcome: Outcome::Nothing, .. } => (0, Some(before), None, false),
+        Body::Outcome { outcome: Outcome::CallTaken, .. } => (0, None, None, true),
+        Body::Outcome { outcome: Outcome::Refusal(code), .. } => {
+            (code, None, (code == CONFLICT).then_some(before), false)
+        }
+        _ => (0, Some(v), None, false),
+    };
+    Kept { number, code, skipped, version, current, at: index }
 }
 
 #[cfg(test)]

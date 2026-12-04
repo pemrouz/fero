@@ -1,18 +1,19 @@
-//! Every write the world sends reaches the kernel's judge: the kernel's
-//! path turns each into SHAPES 7.5's bytes, reads them back strictly and
-//! hands them through the door, with no stop of its own on the way.
+//! Every write the world sends reaches the kernel's judge and comes back
+//! judged: the kernel's path turns each into SHAPES 7.5's bytes, reads
+//! them back strictly, hands them through the door and reads the judge's
+//! answer, with no stop on the way.
 //!
 //! The world runs on the model's path, so its seeds go on past the first
-//! write. Each write is also given to a kernel's path of the same copy,
-//! whose judge is not built until step B5: so the one stop a write may
-//! meet there is the door's own panic for `Input::Asks`. Anything else is
-//! the kernel's path refusing a write the world makes. The review of step
-//! B1 found one: a stale guard on a key the client never knew, which wraps
-//! below (0, 0) to a sequence SHAPES 3 cannot hold.
+//! write. Each write is also given to a kernel's path of the same copy.
+//! That path sees only the writes: no batch is sealed or applied there, so
+//! its answers may differ from the model's, and `tests/kernel_judge.rs`
+//! compares them. Here any stop is the kernel refusing a write the world
+//! makes. The review of step B1 found one: a stale guard on a key the
+//! client never knew, which wraps below (0, 0) to a sequence SHAPES 3
+//! cannot hold.
 //!
-//! As step B5 builds the judge, this test changes with it. It names no
-//! `wire` or `kernel` item, and runs alone in its own binary, since it
-//! quiets the panic hook while the door's panics come.
+//! It names no `wire` or `kernel` item, and runs alone in its own binary,
+//! since it quiets the panic hook while it catches a stop.
 
 use core::cell::RefCell;
 use core::panic::AssertUnwindSafe;
@@ -26,12 +27,9 @@ use sim::lead::{
 use sim::lead_kernel::KernelPath;
 use sim::lead_path::ModelPath;
 
-/// The door's panic for a write: the judge is not built yet.
-const DOOR: &str = "kernel: Input::Asks is not built yet; step B5 builds it (DESIGN 6)";
-
 thread_local! {
-    /// The writes handed to the kernel's path, and each stop that was not
-    /// the door's, with its write.
+    /// The writes handed to the kernel's path, and each stop, with its
+    /// write.
     static SEEN: RefCell<(u64, Vec<String>)> = const { RefCell::new((0, Vec::new())) };
 }
 
@@ -63,16 +61,16 @@ impl Path for Both {
         if matches!(ask.body, AskBody::Write(_)) {
             let run = catch_unwind(AssertUnwindSafe(|| self.k.judge(ask, &mut Vec::new())));
             let stop = match run {
-                Ok(_) => String::from("the judge returned"),
-                Err(e) => match (e.downcast_ref::<String>(), e.downcast_ref::<&str>()) {
+                Ok(_) => None,
+                Err(e) => Some(match (e.downcast_ref::<String>(), e.downcast_ref::<&str>()) {
                     (Some(s), _) => s.clone(),
                     (None, Some(s)) => (*s).to_string(),
                     (None, None) => String::from("a panic with no text"),
-                },
+                }),
             };
             SEEN.with_borrow_mut(|(n, bad)| {
                 *n += 1;
-                if stop != DOOR {
+                if let Some(stop) = stop {
                     bad.push(format!("{stop}, for {ask:?}"));
                 }
             });
@@ -145,8 +143,8 @@ impl Path for Both {
 fn every_write_the_world_sends_reaches_the_kernels_judge() {
     // Seed 1 of every configuration, with calls and writes-only: the review
     // of step B1 found a stale guard the adapter could not write on every
-    // seed it tried. The door panics once a write, so the hook is quiet
-    // meanwhile, and put back before anything is asserted.
+    // seed it tried. A stop is caught, so the hook is quiet meanwhile, and
+    // put back before anything is asserted.
     let opt = StreamOption::parse("kag-c0").expect("kag-c0 is an option");
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
@@ -166,5 +164,5 @@ fn every_write_the_world_sends_reaches_the_kernels_judge() {
     assert!(red.is_empty(), "seeds red on the model's path: {red:?}");
     assert!(n > 1000, "only {n} writes reached the kernel's path");
     let first: Vec<&String> = bad.iter().take(3).collect();
-    assert!(bad.is_empty(), "{} of {n} writes stopped before the door, first: {first:#?}", bad.len());
+    assert!(bad.is_empty(), "{} of {n} writes stopped on the kernel's path, first: {first:#?}", bad.len());
 }

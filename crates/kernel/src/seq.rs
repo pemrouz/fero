@@ -1,0 +1,51 @@
+//! Slot sequences (DESIGN 2.2; SHAPES 5.2 field 4): per slot, the last
+//! sequence applied and the last at the log end.
+//!
+//! A record takes its slot's next sequence from the log end
+//! (`slot-sequence.1`, at the record writer in `batch.rs`), and its version
+//! is that sequence under epoch 0 (`row-version.1`). The apply raises the
+//! applied one. Each copy keeps one number a slot for each layer, so a
+//! group of 65,536 slots holds 1 MiB here.
+use alloc::vec;
+use alloc::vec::Vec;
+use wire::num::ix;
+
+/// The slot sequences of one group, applied and at the log end.
+#[derive(Debug)]
+pub(crate) struct Seq {
+    applied: Vec<u64>,
+    end: Vec<u64>,
+}
+
+impl Seq {
+    /// A group's sequences before any record: 0 in every slot.
+    pub(crate) fn new(slots: u32) -> Seq {
+        Seq { applied: vec![0; ix(slots)], end: vec![0; ix(slots)] }
+    }
+
+    /// The last sequence of `slot` at the log end.
+    pub(crate) fn end(&self, slot: u16) -> u64 {
+        self.end[ix(u32::from(slot))]
+    }
+
+    /// A record of `slot` at the log end took `seq`.
+    pub(crate) fn set_end(&mut self, slot: u16, seq: u64) {
+        self.end[ix(u32::from(slot))] = seq;
+    }
+
+    /// A record of `slot` with `seq` was applied.
+    pub(crate) fn apply(&mut self, slot: u16, seq: u64) {
+        let a = &mut self.applied[ix(u32::from(slot))];
+        *a = (*a).max(seq);
+    }
+
+    /// Each slot's applied sequence, in slot order.
+    pub(crate) fn applied_all(&self) -> &[u64] {
+        &self.applied
+    }
+
+    /// Each slot's sequence at the log end, in slot order.
+    pub(crate) fn end_all(&self) -> &[u64] {
+        &self.end
+    }
+}

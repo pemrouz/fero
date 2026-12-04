@@ -17,7 +17,7 @@
 use core::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 
-use kernel::{Answer, Chunks, Effects, Entry, GroupOpts, Input, Reply};
+use kernel::{Answer, Chunks, Effects, EndItem, Entry, GroupOpts, Input, Reply, TableItem};
 
 mod common;
 use common::group;
@@ -38,10 +38,10 @@ fn panic_text(f: impl FnOnce()) -> Option<String> {
 const TAIL: [Entry<'static>; 1] = [Entry { index: 1, term: 1, data: &[] }];
 
 /// Each input not built yet, the name its panic gives and the step that
-/// builds it (DESIGN 2.2 and 6). `Apply` is built at step B4.
+/// builds it (DESIGN 2.2 and 6). `Apply` is built at step B4, `Asks` at
+/// step B5.
 fn inputs() -> Vec<(Input<'static>, &'static str, &'static str)> {
     vec![
-        (Input::Asks(&[]), "Asks", "B5"),
         (Input::HandIn(&[1, 2]), "HandIn", "D2"),
         (Input::Seal { clock: 9 }, "Seal", "B6"),
         (Input::Appended { index: 1, term: 1 }, "Appended", "B6"),
@@ -58,7 +58,7 @@ fn inputs() -> Vec<(Input<'static>, &'static str, &'static str)> {
 #[test]
 fn each_input_not_built_names_itself_and_its_step() {
     let all = inputs();
-    assert_eq!(all.len(), 11, "the door has twelve inputs, and one is built");
+    assert_eq!(all.len(), 10, "the door has twelve inputs, and two are built");
     for (input, name, step) in all {
         let mut g = group(&opts(16));
         let mut c = Chunks::new();
@@ -118,8 +118,12 @@ fn slots_are_a_power_of_two_up_to_65536() {
     }
 }
 
+/// A new group holds no row, no stream and no open record. Its tables and
+/// its log end show only each slot's sequence and writer time, all 0, as
+/// the model's new copy does (the leader-path page's E12), so the
+/// simulator's monitors compare the two from the start.
 #[test]
-fn a_new_group_shows_nothing() {
+fn a_new_group_shows_nothing_but_its_slots_and_time_at_0() {
     let o = GroupOpts { resource: [3; 16], group: 5, slots: 64 };
     let g = group(&o);
     let c = Chunks::new();
@@ -127,10 +131,20 @@ fn a_new_group_shows_nothing() {
     assert_eq!((g.applied(), g.taken()), (0, 0));
     let mut seen = 0u32;
     g.rows(&c, &mut |_, _, _| seen += 1);
-    g.table(&mut |_| seen += 1);
-    g.log_end(&c, &mut |_| seen += 1);
     g.read_pass(&c, &mut |_, _, _, _| seen += 1);
     assert_eq!(seen, 0);
+    let mut table = Vec::new();
+    g.table(&mut |t| table.push(t));
+    let mut want: Vec<_> = (0..64).map(|slot| TableItem::Seq { slot, seq: 0 }).collect();
+    want.push(TableItem::Time(0));
+    assert_eq!(table, want);
+    let mut end = Vec::new();
+    g.log_end(&c, &mut |e| end.push(format!("{e:?}")));
+    let mut want: Vec<_> = (0..64).map(|slot| format!("{:?}", EndItem::Seq { slot, seq: 0 })).collect();
+    want.push(format!("{:?}", EndItem::Time(0)));
+    assert_eq!(end, want);
+    assert_eq!(g.open(), (&[][..], 0));
+    assert!(g.waiting().is_empty());
     assert_eq!(g.read(&c, b"any key"), None);
     assert_eq!(g.key_at(&c, 0), None);
     #[cfg(feature = "tally")]
