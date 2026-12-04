@@ -106,7 +106,11 @@ reported. It leaves out only a file's unit test module, so a test-only
 item, such as a method under `#[cfg(test)]`, never hides the shipped lines
 below it. It also reads the test files: none but the slot test names the
 `wire` crate, and none names the `kernel` crate (since step B1's review),
-so a test reaches the kernel only through the world's path.
+so a test reaches the kernel only through `sim`'s own code: the world's
+path, or the event tables' public `kernel_events::Bench`, which holds a
+kernel group. It is a scan of words, as the `wire` check is: outside a
+`use`, a path with blanks around its `::` (`let c = kernel :: Chunks::new();`)
+gets round both.
 `tests/plant_ids.rs` reads spec/ledger.json and fails if a leader-path plant
 row names an id the ledger does not hold, or not the id whose evidence names
 that plant. `tests/writes_only_page.rs` reads models/leader-path's page and
