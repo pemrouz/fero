@@ -14,9 +14,16 @@
 //! the key's and asks the caller, for each id, whether its key is the one
 //! sought (the place's [`key_is`](crate::Place::key_is), or the overlay's).
 //! A miss gives back a [`Hole`], where a put of that key goes with no
-//! second probe (CP3). A hole is good only until its table next changes: a
-//! put or a remove in another table leaves it good, so the judge's warming
-//! can find each ask's hole before it puts any key.
+//! second probe (CP3). A hole stays good while its slot is empty and its
+//! table neither grows nor has a remove, the two changes that move the
+//! entries a probe walks: a put fills only the empty slot that ends its
+//! own probe, so the slots a miss walked stay full and keep their entries.
+//! And a find can go on from a hole, or from past the first entry of a
+//! hash, as a find from the start would go then ([`Index::resume`]). So
+//! the judge's warming makes each ask's one find before any is judged,
+//! and each ask goes on from where its find stopped, however many keys
+//! the asks before it put; [`Index::reserve`] first gives each table room
+//! for the step's new keys, so no table grows meanwhile.
 //!
 //! No answer hangs on where a hash lands in a walk: a find, a put and a
 //! remove walk one probe run, and only a table that grows walks all its
@@ -82,7 +89,9 @@ impl Id {
 }
 
 /// Where a key a find missed goes: the empty slot that ended its probe.
-/// Good only until its table next changes.
+/// Good while the slot is empty and its table has neither grown nor had a
+/// remove. [`Index::first`] also gives one past the entry it found, where
+/// a find of the same hash goes on ([`Index::resume`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hole {
     hash: u32,
@@ -95,7 +104,8 @@ pub struct Hole {
 struct Table {
     slots: Vec<u64>,
     len: u32,
-    /// Counts the table's changes, so a stale hole is refused.
+    /// Counts the table's grows and removes, the changes that move its
+    /// entries, so a hole found before one is refused.
     stamp: u64,
 }
 
@@ -184,52 +194,89 @@ impl Index {
 
     /// The key whose hash is `hash` and for whose id `is` says yes; or
     /// else the hole where a put of that key goes.
-    pub fn find(&self, hash: u32, mut is: impl FnMut(Id) -> bool) -> Result<Id, Hole> {
-        #[cfg(feature = "tally")]
-        self.finds.set(self.finds.get() + 1);
+    pub fn find(&self, hash: u32, is: impl FnMut(Id) -> bool) -> Result<Id, Hole> {
+        self.count();
         let table = &self.tables[ix(hash >> (32 - TABLE_BITS))];
-        let mask = table.mask();
-        let mut slot = hash & mask;
-        for _ in 0..=mask {
-            let e = table.slots[ix(slot)];
-            if e == 0 {
-                return Err(Hole { hash, slot, stamp: table.stamp });
-            }
-            if high(e) == hash {
-                let id = Id::of(low(e));
-                if is(id) {
-                    return Ok(id);
-                }
-            }
-            slot = (slot + 1) & mask;
-        }
-        full()
+        walk(table, hash, hash & table.mask(), is).map(|(id, _)| id)
     }
 
-    /// Whether `hole` is still good: its table has not changed since the
-    /// find that gave it.
+    /// The first entry of `hash`, whatever key it holds, with where a find
+    /// of that hash goes on past it; or the hole that ends the probe when
+    /// no entry has the hash. The judge's warming makes this find for each
+    /// ask before it reads any key (CP3).
+    pub fn first(&self, hash: u32) -> Result<(Id, Hole), Hole> {
+        self.count();
+        let table = &self.tables[ix(hash >> (32 - TABLE_BITS))];
+        let mask = table.mask();
+        walk(table, hash, hash & mask, |_| true)
+            .map(|(id, slot)| (id, Hole { hash, slot: (slot + 1) & mask, stamp: table.stamp }))
+    }
+
+    /// Goes on with a find of `at`'s hash from where `at` stands, a hole
+    /// or the slot past [`Index::first`]'s entry, for the key `is` says yes
+    /// to. That is where a find from the hash's start would go now: since
+    /// `at` was found, puts only filled empty slots, so the slots a probe
+    /// walked to reach it are still full and hold no entry of the key.
+    /// `None` when its table grew or had a remove since, which moves the
+    /// entries a probe walks. It counts no find: it is the same probe,
+    /// gone on (CP3).
+    pub fn resume(&self, at: Hole, is: impl FnMut(Id) -> bool) -> Option<Result<Id, Hole>> {
+        let table = &self.tables[ix(at.hash >> (32 - TABLE_BITS))];
+        (at.stamp == table.stamp).then(|| walk(table, at.hash, at.slot, is).map(|(id, _)| id))
+    }
+
+    /// Whether `hole` is still good: its slot is empty, and its table has
+    /// neither grown nor had a remove since the find that gave it.
     #[must_use]
     pub fn fresh(&self, hole: &Hole) -> bool {
-        hole.stamp == self.tables[ix(hole.hash >> (32 - TABLE_BITS))].stamp
+        let table = &self.tables[ix(hole.hash >> (32 - TABLE_BITS))];
+        hole.stamp == table.stamp && table.slots[ix(hole.slot)] == 0
+    }
+
+    /// Doubles each table that `hashes` name until it has room for a new
+    /// key of each of them while at most half full, so a put of each grows
+    /// no table: the judge reserves its asks' room before its warming, so
+    /// every hole the warming finds stays good through the step (CP3).
+    /// It counts every hash as new, a known key's too, so a table may grow
+    /// a little sooner than its puts alone would make it.
+    pub fn reserve(&mut self, hashes: &[u32]) {
+        let mut new = [0u32; ix(TABLES)];
+        for &h in hashes {
+            new[ix(h >> (32 - TABLE_BITS))] += 1;
+        }
+        for (table, &n) in self.tables.iter_mut().zip(&new) {
+            while (u64::from(table.len) + u64::from(n)) * 2 > u64::from(table.mask()) + 1 {
+                grow(table);
+            }
+        }
     }
 
     /// Puts `id` in the hole a find gave. The put that takes its table past
     /// half full doubles that table.
     ///
     /// # Panics
-    /// If its table changed since the find (the hole is stale), or past
-    /// [`ID_MAX`].
+    /// If the hole is stale: its slot was filled, or its table grew or had
+    /// a remove since the find; or past [`ID_MAX`].
     pub fn put(&mut self, hole: Hole, id: Id) {
         let code = id.code();
         let table = &mut self.tables[ix(hole.hash >> (32 - TABLE_BITS))];
-        assert!(hole.stamp == table.stamp, "key index: a hole is used before the index changes");
+        assert!(
+            hole.stamp == table.stamp && table.slots[ix(hole.slot)] == 0,
+            "key index: a hole is used after its slot was filled or its table moved its entries"
+        );
         table.slots[ix(hole.slot)] = entry(hole.hash, code);
         table.len += 1;
         if u64::from(table.len) * 2 > u64::from(table.mask()) + 1 {
             grow(table);
         }
-        table.stamp += 1;
         self.len += 1;
+    }
+
+    /// Counts a find, when the tally is built.
+    #[inline]
+    fn count(&self) {
+        #[cfg(feature = "tally")]
+        self.finds.set(self.finds.get() + 1);
     }
 
     /// Names `to` where the entry of `hash` named `from`, with no new hash:
@@ -292,7 +339,28 @@ impl Index {
     }
 }
 
-/// Doubles a table, putting each entry again from its start.
+/// Walks `table` from `slot` for the entry of `hash` whose id `is` says
+/// yes to: that id and its slot, or the hole that ends the walk.
+fn walk(table: &Table, hash: u32, mut slot: u32, mut is: impl FnMut(Id) -> bool) -> Result<(Id, u32), Hole> {
+    let mask = table.mask();
+    for _ in 0..=mask {
+        let e = table.slots[ix(slot)];
+        if e == 0 {
+            return Err(Hole { hash, slot, stamp: table.stamp });
+        }
+        if high(e) == hash {
+            let id = Id::of(low(e));
+            if is(id) {
+                return Ok((id, slot));
+            }
+        }
+        slot = (slot + 1) & mask;
+    }
+    full()
+}
+
+/// Doubles a table, putting each entry again from its start, and counts
+/// the change, since entries move.
 fn grow(table: &mut Table) {
     let room = (table.mask() + 1).checked_mul(2).expect("key index: a table holds at most 2^31 slots");
     let old = core::mem::replace(&mut table.slots, vec![0; ix(room)]);
@@ -304,6 +372,7 @@ fn grow(table: &mut Table) {
         }
         table.slots[ix(slot)] = e;
     }
+    table.stamp += 1;
 }
 
 /// An entry: the hash, then the id's code.

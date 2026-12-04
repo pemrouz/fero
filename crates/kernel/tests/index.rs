@@ -235,15 +235,18 @@ fn ids_near_the_top_keep_row_and_overlay_apart() {
         .is_some_and(|s| s.starts_with("key index: an id is at most")));
 }
 
+/// The fault a put into a stale hole raises.
+const STALE: &str = "key index: a hole is used after its slot was filled or its table moved its entries";
+
 #[test]
 fn a_stale_hole_and_a_missing_entry_are_faults() {
     let mut ix = Index::new();
+    // Two misses of hash 1 give one hole; the first put fills it.
     let first = ix.find(1, |_| false).unwrap_err();
-    let second = ix.find(2, |_| false).unwrap_err();
+    let second = ix.find(1, |_| false).unwrap_err();
     ix.put(first, Id::Row(1));
-    let stale = "key index: a hole is used before the index changes";
-    assert_eq!(panic_text(|| ix.put(second, Id::Row(2))).as_deref(), Some(stale));
-    assert_eq!(panic_text(|| ix.put(first, Id::Row(2))).as_deref(), Some(stale), "a hole is used once");
+    assert_eq!(panic_text(|| ix.put(second, Id::Row(2))).as_deref(), Some(STALE), "its slot was filled");
+    assert_eq!(panic_text(|| ix.put(first, Id::Row(2))).as_deref(), Some(STALE), "a hole is used once");
     let none = "key index: no entry of hash 0x00000001 names Row(2)";
     assert_eq!(panic_text(|| ix.remove(1, Id::Row(2))).as_deref(), Some(none));
     assert_eq!(panic_text(|| ix.swap(1, Id::Row(2), Id::Row(3))).as_deref(), Some(none));
@@ -251,28 +254,86 @@ fn a_stale_hole_and_a_missing_entry_are_faults() {
 }
 
 #[test]
-fn a_hole_stays_good_while_only_other_tables_change() {
-    // The judge's warming finds the hole of each new key in a step before
-    // it puts any (CP3): a put or a remove in another table leaves a hole
-    // good, and one in its own table makes it stale.
+fn a_hole_stays_good_while_its_slot_is_empty_and_no_entry_moves() {
+    // A put fills only the empty slot that ends its own probe, so a put
+    // at another slot, in the hole's table or another, leaves a hole good,
+    // and a find goes on from it. A remove in its table, or a grow, moves
+    // entries: the hole is stale, and a find no longer goes on from it.
     let mut ix = Index::new();
     let hole = ix.find(h(4, 2), |_| false).unwrap_err();
     let other = ix.find(h(5, 2), |_| false).unwrap_err();
     ix.put(other, Id::Row(1));
     ix.remove(h(5, 2), Id::Row(1));
-    assert!(ix.fresh(&hole), "two changes in table 5 leave table 4's hole good");
-    let near = ix.find(h(4, 9), |_| false).unwrap_err();
+    assert!(ix.fresh(&hole), "a put and a remove in table 5 leave table 4's hole good");
+    let near = ix.find(h(4, 5), |_| false).unwrap_err();
     ix.put(near, Id::Row(2));
-    assert!(!ix.fresh(&hole), "a put in table 4 makes it stale");
-    let stale = "key index: a hole is used before the index changes";
-    assert_eq!(panic_text(|| ix.put(hole, Id::Row(3))).as_deref(), Some(stale));
-    // A swap names another id in the same slot: no hole moves.
-    let hole = ix.find(h(4, 2), |_| false).unwrap_err();
-    ix.swap(h(4, 9), Id::Row(2), Id::Overlay(0));
+    assert!(ix.fresh(&hole), "a put at another slot of table 4 leaves it good");
+    assert_eq!(ix.resume(hole, |_| true), Some(Err(hole)));
+    // A swap names another id in the same slot: no entry moves.
+    ix.swap(h(4, 5), Id::Row(2), Id::Overlay(0));
     assert!(ix.fresh(&hole));
     ix.put(hole, Id::Row(3));
-    assert_eq!(ix.find(h(4, 9), |_| true), Ok(Id::Overlay(0)));
+    assert!(!ix.fresh(&hole), "its slot is filled");
+    assert_eq!(ix.find(h(4, 5), |_| true), Ok(Id::Overlay(0)));
     assert_eq!(ix.find(h(4, 2), |_| true), Ok(Id::Row(3)));
+    // A remove in table 4 makes an older hole stale, even one far from it.
+    let far = ix.find(h(4, 7), |_| false).unwrap_err();
+    ix.remove(h(4, 5), Id::Overlay(0));
+    assert!(!ix.fresh(&far));
+    assert_eq!(ix.resume(far, |_| true), None);
+    assert_eq!(panic_text(|| ix.put(far, Id::Row(4))).as_deref(), Some(STALE));
+    // So does a grow. Table 4 holds one key in 8 slots; the fourth put
+    // after this find takes it past half full.
+    let far = ix.find(h(4, 7), |_| false).unwrap_err();
+    for (slot, n) in [0, 1, 3, 4].into_iter().zip(10u32..) {
+        assert!(ix.fresh(&far), "the put of row {n} comes while table 4 has not grown");
+        let hole = ix.find(h(4, slot), |_| false).unwrap_err();
+        ix.put(hole, Id::Row(n));
+    }
+    assert_eq!(ix.table(4), (5, 16));
+    assert!(!ix.fresh(&far), "a grow moves table 4's entries");
+    assert_eq!(ix.resume(far, |_| true), None);
+    assert_eq!(panic_text(|| ix.put(far, Id::Row(20))).as_deref(), Some(STALE));
+}
+
+#[test]
+fn a_find_goes_on_past_the_first_entry_of_its_hash() {
+    // Keys 0 and 1 share one whole hash, starting at slot 2 of table 4,
+    // and sit at slots 2 and 3. The first entry of the hash is key 0's,
+    // with the find going on at slot 3: there it finds key 1, and for a
+    // key 2 not there, the hole at slot 4.
+    let hk = h(4, 2);
+    let mut ix = Index::new();
+    let mut keys = BTreeMap::new();
+    add(&mut ix, &mut keys, hk, 0, Id::Row(0));
+    add(&mut ix, &mut keys, hk, 1, Id::Row(1));
+    let (id, past) = ix.first(hk).expect("key 0 is there");
+    assert_eq!(id, Id::Row(0));
+    assert_eq!(ix.resume(past, |i| keys[&i] == 1), Some(Ok(Id::Row(1))));
+    let Some(Err(hole)) = ix.resume(past, |i| keys[&i] == 2) else { panic!("key 2 is not there") };
+    assert_eq!(Err(hole), ix.find(hk, |i| keys[&i] == 2));
+    // A key put in that hole after the first find is found by going on.
+    ix.put(hole, Id::Row(2));
+    keys.insert(Id::Row(2), 2);
+    assert_eq!(ix.resume(past, |i| keys[&i] == 2), Some(Ok(Id::Row(2))));
+    // An empty table: the first find is the hole at the hash's start.
+    assert_eq!(ix.first(h(6, 3)).err(), ix.find(h(6, 3), |_| true).err());
+}
+
+#[test]
+fn reserve_gives_each_table_room_for_its_new_keys_at_once() {
+    let mut ix = Index::new();
+    let hashes: Vec<u32> = (0..20).map(|n| h(9, n)).collect();
+    ix.reserve(&hashes[..4]);
+    assert_eq!(ix.table(9), (0, 8), "4 keys fit 8 slots at most half full");
+    ix.reserve(&hashes);
+    assert_eq!(ix.table(9), (0, 64), "20 keys need 40 slots: 8 doubles to 64");
+    assert_eq!(ix.table(8), (0, 8), "the other tables stay");
+    let holes: Vec<_> = hashes.iter().map(|&hk| ix.first(hk).unwrap_err()).collect();
+    for (hole, n) in holes.into_iter().zip(0u32..) {
+        ix.put(hole, Id::Row(n));
+    }
+    assert_eq!(ix.table(9), (20, 64), "the 20 puts grew no table, so every hole found first stayed good");
 }
 
 #[test]
@@ -281,7 +342,7 @@ fn a_remove_makes_an_older_hole_stale() {
     // miss of a fourth key with that start walks them and gives the hole
     // at slot 5. Removing the first shifts the other two back to slots 2
     // and 3, so slot 4 is empty: a put at slot 5 would sit past it, where
-    // no find of that key looks. So a remove, as a put, makes a hole stale.
+    // no find of that key looks. So a remove makes a hole stale.
     let start = |n: u32| h(4, 2 | (n << 8));
     let mut ix = Index::new();
     let mut keys = BTreeMap::new();
@@ -291,8 +352,7 @@ fn a_remove_makes_an_older_hole_stale() {
     let hole = ix.find(start(3), |i| keys[&i] == 3).unwrap_err();
     ix.remove(start(0), Id::Row(0));
     keys.remove(&Id::Row(0));
-    let stale = "key index: a hole is used before the index changes";
-    assert_eq!(panic_text(|| ix.put(hole, Id::Row(3))).as_deref(), Some(stale));
+    assert_eq!(panic_text(|| ix.put(hole, Id::Row(3))).as_deref(), Some(STALE));
     // A find made after the remove gives a hole the key can use.
     add(&mut ix, &mut keys, start(3), 3, Id::Row(3));
     for n in 1..4 {
@@ -305,7 +365,6 @@ fn a_remove_makes_an_older_hole_stale() {
 fn a_remove_that_shifts_nothing_makes_an_older_hole_stale_too() {
     // A remove that moves no entry back still empties a slot, and a hole
     // found before it can sit past that slot. Two ways, in table 4.
-    let stale = "key index: a hole is used before the index changes";
     let at = |slot: u32, n: u32| h(4, slot | (n << 8));
 
     // The last entry of a run. Keys 0 and 1 start at slot 2 and take slots
@@ -321,7 +380,7 @@ fn a_remove_that_shifts_nothing_makes_an_older_hole_stale_too() {
     let hole = ix.find(at(2, 2), |i| keys[&i] == 2).unwrap_err();
     ix.remove(at(2, 1), Id::Row(1));
     keys.remove(&Id::Row(1));
-    assert_eq!(panic_text(|| ix.put(hole, Id::Row(2))).as_deref(), Some(stale), "the last of a run");
+    assert_eq!(panic_text(|| ix.put(hole, Id::Row(2))).as_deref(), Some(STALE), "the last of a run");
     add(&mut ix, &mut keys, at(2, 2), 2, Id::Row(2));
     for n in [0, 2] {
         assert_eq!(get(&ix, &keys, at(2, n), u64::from(n)), Some(Id::Row(n)), "key {n}");
@@ -338,7 +397,7 @@ fn a_remove_that_shifts_nothing_makes_an_older_hole_stale_too() {
     let hole = ix.find(at(2, 2), |i| keys[&i] == 2).unwrap_err();
     ix.remove(at(2, 0), Id::Row(0));
     keys.remove(&Id::Row(0));
-    assert_eq!(panic_text(|| ix.put(hole, Id::Row(2))).as_deref(), Some(stale), "a next entry that stays");
+    assert_eq!(panic_text(|| ix.put(hole, Id::Row(2))).as_deref(), Some(STALE), "a next entry that stays");
     add(&mut ix, &mut keys, at(2, 2), 2, Id::Row(2));
     for (hash, n) in [(at(3, 1), 1), (at(2, 2), 2)] {
         assert_eq!(get(&ix, &keys, hash, u64::from(n)), Some(Id::Row(n)), "key {n}");
@@ -441,4 +500,59 @@ fn many_steps_agree_with_a_plain_model() {
         }
         assert_eq!(held, ix.len());
     }
+}
+
+#[test]
+fn a_step_that_goes_on_from_its_warming_finds_what_finds_from_the_start_find() {
+    // The judge's pattern (CP3): between steps some keys leave; in a step,
+    // room is reserved for every ask's key, each ask's first entry found,
+    // then each ask in turn goes on from there, and a miss may put its key.
+    // Each answer must be a find's from the start, and no table may grow.
+    let mut met = (0u32, 0u32);
+    for seed in 1..=8u64 {
+        let mut d = Draws(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+        let mut ix = Index::new();
+        let mut model: BTreeMap<u64, Id> = BTreeMap::new();
+        let mut keys: BTreeMap<Id, u64> = BTreeMap::new();
+        let mut next = 0;
+        for step in 0..300 {
+            for _ in 0..d.below(6) {
+                let key = d.below(700);
+                if let Some(id) = model.remove(&key) {
+                    ix.remove(hash_of(key), id);
+                    keys.remove(&id);
+                }
+            }
+            let asks: Vec<u64> = (0..=d.below(64)).map(|_| d.below(700)).collect();
+            let hashes: Vec<u32> = asks.iter().map(|&k| hash_of(k)).collect();
+            ix.reserve(&hashes);
+            let sizes: Vec<u32> = (0..TABLES).map(|t| ix.table(t).1).collect();
+            let warmed: Vec<_> = hashes.iter().map(|&hk| ix.first(hk)).collect();
+            for (n, ((&key, &hk), warm)) in asks.iter().zip(&hashes).zip(warmed).enumerate() {
+                let is = |i: Id| keys[&i] == key;
+                let found = match warm {
+                    Ok((id, _)) if is(id) => Ok(id),
+                    Ok((_, past)) | Err(past) => {
+                        met.0 += u32::from(warm.is_ok());
+                        ix.resume(past, is).expect("no table grew or had a remove in the step")
+                    }
+                };
+                assert_eq!(found, ix.find(hk, is), "seed {seed} step {step} ask {n}: key {key}");
+                assert_eq!(found.ok(), model.get(&key).copied(), "seed {seed} step {step} ask {n}");
+                if let (Err(hole), 0..=2) = (found, d.below(4)) {
+                    met.1 += u32::from(matches!(warm, Err(w) if w != hole));
+                    let id = Id::Row(next);
+                    next += 1;
+                    ix.put(hole, id);
+                    model.insert(key, id);
+                    keys.insert(id, key);
+                }
+            }
+            let after: Vec<u32> = (0..TABLES).map(|t| ix.table(t).1).collect();
+            assert_eq!(sizes, after, "seed {seed} step {step}: no table grew in the step");
+        }
+    }
+    // Both ways of going on were met often: past the first entry, which
+    // held another key; and from a hole an earlier ask of the step filled.
+    assert!(met.0 > 5000 && met.1 > 500, "met {met:?}");
 }

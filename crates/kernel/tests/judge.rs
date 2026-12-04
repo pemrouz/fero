@@ -684,11 +684,13 @@ mod counted {
         assert_eq!(t.change_bytes, change(&asks[0]) + change(&asks[1]));
     }
 
-    /// CP3: a judged record makes one probe of the key index, the
-    /// warming's, and one of the stream table. A key the warming found no
-    /// entry for finds again only when its table changed before it was
-    /// judged: the same new key twice in one step, or two new keys in one
-    /// table.
+    /// CP3: a judged record makes one find of the key index, the
+    /// warming's, and one of the stream table, each counted inside the
+    /// find. A key the warming found no entry for goes on from its hole
+    /// when it is judged, with no find from its start again: a new key
+    /// judged again in the same step, two new keys in one table, a burst
+    /// of new keys that would grow their tables, and two keys sharing one
+    /// 32-bit hash.
     #[test]
     fn cp3_one_index_probe_and_one_stream_probe_an_ask() {
         let rows = ["arow", "brow", "crow", "drow", "erow"];
@@ -700,20 +702,44 @@ mod counted {
         let mut j = J::new();
         let asks: Vec<A> =
             (1..=40).map(|n| set(rows[usize::try_from(n % 5).unwrap()], &[], Value::Int(1), n)).collect();
-        // Five new keys, then each again in the same step, after its put
-        // made its hole stale.
+        // Five new keys, then each again in the same step, after its own
+        // put filled its hole.
         j.judge(&asks[..10]);
         let t = j.g.tally();
-        assert_eq!((t.index_finds, t.stream_finds), (10 + 5, 10));
-        // Keys the overlay holds are found by the warming alone.
+        assert_eq!((t.index_finds, t.stream_finds), (10, 10));
+        // Keys the overlay holds.
         j.judge(&asks[10..]);
         let t = j.g.tally();
-        assert_eq!((t.index_finds, t.stream_finds, t.records), (40 + 5, 40, 40));
+        assert_eq!((t.index_finds, t.stream_finds, t.records), (40, 40, 40));
         // Two new keys whose bytes differ only at the end share a table
-        // (DESIGN 7.2's crowded tables): the second finds again.
+        // (DESIGN 7.2's crowded tables).
         assert_eq!(table("ab"), table("bb"));
         let mut j = J::new();
         j.judge(&[set("ab", &[], Value::Int(1), 1), set("bb", &[], Value::Int(1), 2)]);
-        assert_eq!(j.g.tally().index_finds, 2 + 1);
+        assert_eq!(j.g.tally().index_finds, 2);
+        // A burst of 256 new keys that count up, crowding a few tables, each
+        // of 8 slots, then the first 16 again: in one step.
+        let names: Vec<&'static str> = (0..256).map(|i| &*String::leak(format!("u{i}"))).collect();
+        let mut burst: Vec<A> = names.iter().zip(1..).map(|(r, n)| set(r, &[], Value::Int(1), n)).collect();
+        burst.extend(names[..16].iter().zip(257..).map(|(r, n)| set(r, &[], Value::Int(2), n)));
+        let mut crowded: Vec<u32> = names.iter().map(|r| table(r)).collect();
+        crowded.sort_unstable();
+        crowded.dedup();
+        assert!(crowded.len() < 16, "the burst crowds {} tables", crowded.len());
+        let mut j = J::new();
+        j.judge(&burst);
+        let t = j.g.tally();
+        assert_eq!((t.index_finds, t.stream_finds, t.records), (272, 272, 272));
+        assert_eq!(j.waiting().len(), 272, "every ask taken");
+        // Two keys of one 32-bit hash (found by a search of `c{i}`): the
+        // second goes on past the first's entry.
+        let h = kernel::index::hash(&key("c42932"));
+        assert_eq!(h, kernel::index::hash(&key("c48410")));
+        let mut j = J::new();
+        j.judge(&[set("c42932", &[], Value::Int(1), 1)]);
+        j.judge(&[set("c48410", &[], Value::Int(2), 2), set("c42932", &["a"], Value::Int(3), 3).guard(9)]);
+        assert_eq!(j.g.tally().index_finds, 3);
+        assert_eq!(j.waiting()[1], done(2, 0, 2), "the second key is new");
+        assert_eq!(j.waiting()[2], (3, 0, CONFLICT, None, Some(1), false), "the first key is found");
     }
 }

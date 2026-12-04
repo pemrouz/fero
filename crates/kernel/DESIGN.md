@@ -151,7 +151,7 @@ Cargo unifies features over one build, so a workspace-wide `cargo build` or `car
 | `group.rs` | `Group`: owns the rest; `step` matches `Input` and calls one function | | B1 |
 | `chunks.rs` | `Chunks`: the resource's list of chunks; `take()` gives a chunk number; row number = chunk × size + index; size a power of two; grows by a chunk, never copies *(checked: ROWSTORE part 4)* | | B2 |
 | `place.rs` | one place, `[u64; 16]` (2.3) | `row-store.1` (a new place's log-end facts) | B2 |
-| `index.rs` | key to row number: 64 tables picked by the hash's top 6 bits; each open addressing, linear probing, entries `hash << 32 \| (id + 1)`, 0 empty, a tag bit for overlay ids, backward-shift delete, grows alone; no answer hangs on a walk of it | | B2 |
+| `index.rs` | key to row number: 64 tables picked by the hash's top 6 bits; each open addressing, linear probing, entries `hash << 32 \| (id + 1)`, 0 empty, a tag bit for overlay ids, backward-shift delete, grows alone; no answer hangs on a walk of it. A find can go on from where an earlier one stopped while its table has neither grown nor had a remove, and the judge first gives each table room for a step's keys, so each ask finds once (CP3; B5's review) | | B2 |
 | `big.rs` | a longer row's bytes kept apart, buffers reused through a free list | | B2 |
 | `fold.rs` | calls `wire::edit`; the version moves even when the value does not | `fold-all.1`, `row-version.1` | B4 |
 | `apply.rs` | apply from tail rows or from bytes; followers hash a batch's keys first, then apply in order; a key in the overlay moved to its place (B5) | `row-store.1` (the key index looked at before a new place), `row-store.2`, `.9`, `stream-numbers.5` (the applied mark), `record-key.1` (the slot a record is noted in, B5) | B4, B5, B6 |
@@ -159,7 +159,7 @@ Cargo unifies features over one build, so a workspace-wide `cargo build` or `car
 | `end.rs` | the log-end facts of a key: place, overlay, or (0, 0) not there | `writer-judging.1`, `judged-writes.4` (presence for a remove), `fold-all.2` | B5 |
 | `streams.rs` | `(slot, stream)` to a slab id through its own index; per stream the mark applied and at the log end, and the kept answers (number, code, version, current, and the index of the entry that holds the record, 0 while it is in the open batch) in a `VecDeque` per stream and layer. B6's tail may name a batch number there instead (2.6); the pool is a dial (7.2) | `stream-numbers.4`, `.8`, `.9` (`.6` and `.7` sit in the judge's order, `judge.rs`) | B5 |
 | `seq.rs`, `time.rs` | slot sequences and writer time, applied and at the log end; the next record offset | (`slot-sequence.1` sits where the record writer reads the sequence, `batch.rs`; `writer-time.3` at the seal, B6) | B5 |
-| `judge.rs` | the stage list (2.5), each ask warmed first | `judged-writes.1`, `.4`, `.6`; `client-sessions.7`; `record-key.1`; `stream-numbers.6`, `.7` | B5 |
+| `judge.rs` | the stage list (2.5), each ask warmed first, its key index find made then and gone on from when judged (CP3) | `judged-writes.1`, `.4`, `.6`; `client-sessions.7`; `record-key.1`; `stream-numbers.6`, `.7` | B5 |
 | `batch.rs` | the open batch and the record writer (B5); the seal, with writer time and the CRC (B6) | `slot-sequence.1`, `stream-numbers.5` (the record's number), at B5; `writer-time.3`, `batch-checksum.1`, at B6 | B5, B6 |
 | `tail.rs` | the tail FIFO, batch rows, the side list of rests (2.6) | `writer-judging.2`, `.10`, `row-store.9` | B6 |
 | `lead.rs` | gained, lost, dropped, cut | `writer-judging.3`, `.5`, `.11` | B7 |
@@ -584,6 +584,7 @@ Absolute bars wait for the quiet machine *(checked: V5-41 item 3)*. Relative pin
 | the stream table's probe | `stream-numbers.4` | one probe of its own index | CP3 |
 | kept answers | `stream-numbers.8`, `.9`; on every copy | an insert and a prune at each apply | CP1, CP9 |
 | the overlay | new keys before their place | only on an index miss | CP3 |
+| the step's room in the key index | CP3's one find an ask, a step's new keys put after its warming | a count of each ask's table, one pass a step; a table may grow a little before its puts need it, since a known key's hash is counted too *(reasoned; B5's review)* | CP3, PK1 |
 | the head's term and base offset | SHAPES 5.3 | a batch, not a record | |
 | `Judged` for the monitor | the world's `judge` | none in the bench: behind `tally` | CP6 |
 

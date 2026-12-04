@@ -404,12 +404,12 @@ fn seal_and_apply(b: &mut Bench, index: u64, base: u64, time: u64) {
 
 /// E2, the asks a step hands the leader: their keys hashed, then their key
 /// index entries found, then their places touched, before any is judged;
-/// then each judged in order, as if each came in a step of its own. A new
-/// key judged again in the same step after its take finds its entry once
-/// more, since its own take changed its table of the key index after the
-/// warming: one more probe, no more (CP3). A repeat finds no entry, since
-/// the stream check answers it first. A call's take through E4's stream
-/// check is stage D's.
+/// then each judged in order, as if each came in a step of its own. Each
+/// ask probes the key index once, at the warming, and goes on from there
+/// when judged: a new key judged again after its take in the same step
+/// finds its entry by going on from its hole, which its take filled, with
+/// no second probe (CP3). A repeat finds no entry, since the stream check
+/// answers it first. A call's take through E4's stream check is stage D's.
 fn asks(b: &mut Bench) -> Result<(), String> {
     let asks = [
         set("arow", &[], obj(&[]), 1),
@@ -437,8 +437,7 @@ fn asks(b: &mut Bench) -> Result<(), String> {
     want(records(b) == 4, "the three takes and the remove of nothing are the open batch's records")?;
     let t = b.g.tally();
     let probes = (t.index_finds, t.stream_finds);
-    let more = "one probe for each ask, and one more for arow and brow judged after their takes";
-    want(probes == (7 + 2, 7), &format!("{more}: {probes:?}"))?;
+    want(probes == (7, 7), &format!("one probe of each table for each ask: {probes:?}"))?;
     // The same asks, one a step.
     let mut one = Bench::new();
     let mut at_once = Vec::new();

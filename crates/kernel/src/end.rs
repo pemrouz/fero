@@ -7,11 +7,15 @@
 //! presence at the log end too (`judged-writes.4`).
 //!
 //! **One probe.** The judge's warming found each ask's first index entry
-//! with the key's hash before any ask was judged. When that entry holds the
-//! key, it is the find; when the warming found no entry and the index has
-//! not changed since, its hole is the find. Only a key that shares its hash
-//! with another, or a miss after an earlier ask of the same step put a key
-//! in the index, finds again (CP3).
+//! with the key's hash, or the hole that ends its probe, before any ask
+//! was judged. When that entry holds the key, it is the find. Else the
+//! probe goes on from where the warming stopped, past that entry or from
+//! the hole ([`Index::resume`]): the warming first gave each table room
+//! for the step's keys, so no table grows during the step, and nothing
+//! there removes a key, so going on finds what a find from the start
+//! would find. So each ask makes one find, whatever keys share its hash
+//! or the asks before it put (CP3). A table that moved its entries all
+//! the same is found again from the start, never read wrong.
 use rule::rule;
 use wire::Version;
 
@@ -20,6 +24,9 @@ use crate::chunks::Chunks;
 use crate::index::{Hole, Id, Index};
 use crate::overlay::Overlay;
 use crate::place::KeyWords;
+
+/// What the warming found for an ask: [`Index::first`]'s answer.
+pub(crate) type Warmed = Result<(Id, Hole), Hole>;
 
 /// Where a key's facts were found.
 #[derive(Clone, Copy, Debug)]
@@ -65,11 +72,12 @@ fn holds(s: Store<'_>, id: Id, key: &KeyWords<'_>) -> bool {
 /// The log-end facts of `key`, whose hash is `hash`, given what the
 /// warming found for it. `remove`: the ask removes, so presence is read for
 /// a remove.
-pub(crate) fn end_of(s: Store<'_>, hash: u32, key: &KeyWords<'_>, warm: Result<Id, Hole>, remove: bool) -> End {
+pub(crate) fn end_of(s: Store<'_>, hash: u32, key: &KeyWords<'_>, warm: Warmed, remove: bool) -> End {
     let found = match warm {
-        Ok(id) if holds(s, id, key) => Ok(id),
-        Err(hole) if s.index.fresh(&hole) => Err(hole),
-        _ => s.index.find(hash, |id| holds(s, id, key)),
+        Ok((id, _)) if holds(s, id, key) => Ok(id),
+        Ok((_, past)) | Err(past) => {
+            s.index.resume(past, |id| holds(s, id, key)).unwrap_or_else(|| s.index.find(hash, |id| holds(s, id, key)))
+        }
     };
     match found {
         Ok(Id::Row(r)) => {

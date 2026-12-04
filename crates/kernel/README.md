@@ -97,9 +97,12 @@ and a shorter value that writes only the words it covers; keys longer
 than a place; the free list; the chunks' growth with no move; the index's
 runs that wrap past a table's end, deletes that must and must not shift,
 keys that share a table or a whole hash, a find that asks only about the
-ids of its key's whole hash (CP3), a hole a remove makes stale, whether
-or not it shifts entries back, and ids at the top; and seeded runs of the
-index, and of two regions on one list, against a `BTreeMap`.
+ids of its key's whole hash (CP3), a hole a remove or a grow makes stale,
+a remove whether or not it shifts entries back, a find that goes on from
+a hole or past the first entry of its hash, room reserved for a step's
+keys at once, and ids at the top; and seeded runs of the index, and of
+two regions on one list, against a `BTreeMap`, and of steps that go on
+from their warming against finds from the start.
 
 ## The fold and the apply
 
@@ -212,7 +215,10 @@ Built in step B5.
   one, so a repeat waits even once its record's entry is applied.
 - `end.rs`: a key's log-end facts, its place's (`writer-judging.1`), else
   the overlay's (`fold-all.2`), else not there. The find the warming made
-  is the ask's one probe of the key index (CP3).
+  is the ask's one probe of the key index: when its first entry is not the
+  key, or it found a hole, the judge goes on from there, as a find from
+  the start would go, since the warming gave each table room for the
+  step's keys first and nothing in a step moves an entry (CP3).
 - `overlay.rs`: the keys judged with no place yet, in a ring in the order
   judged, with their bytes in one arena. A key leaves at its first record
   applied, so the overlay keeps no count of records still to apply.

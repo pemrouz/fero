@@ -2,11 +2,12 @@
 //! judged at the log end, in `writer-judging.7`'s order.
 //!
 //! **Warming.** [`Input::Asks`](crate::Input::Asks) hands a step's asks at
-//! once. Before any is judged, their keys are hashed, then their first key
-//! index entries found, then both cache lines of the places found touched,
-//! each pass over all the asks before the next, so their cache misses
-//! overlap (DESIGN 0 pick 3, 5.6). The find each warming makes is the
-//! ask's one probe of the key index when it holds the key (`end.rs`).
+//! once. Before any is judged, their keys are hashed, each table given room
+//! for the step's keys, then their first key index entries found, then
+//! both cache lines of the places found touched, each pass over all the
+//! asks before the next, so their cache misses overlap (DESIGN 0 pick 3,
+//! 5.6). The find each warming makes is the ask's one probe of the key
+//! index: the judge goes on from where it stopped (`end.rs`, CP3).
 //!
 //! **The order**, for each ask in turn:
 //! 1. the stream: an ask at or below its stream's mark at the log end is
@@ -55,9 +56,9 @@ use wire::Version;
 use crate::batch::Put;
 use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects, Verdict};
-use crate::end::{after, end_of, At, Store};
+use crate::end::{after, end_of, At, Store, Warmed};
 use crate::group::Group;
-use crate::index::{hash, Hole, Id};
+use crate::index::{hash, Id};
 use crate::input::Ask;
 use crate::place::KeyWords;
 use crate::streams::{committed, Kept, OPEN};
@@ -92,8 +93,9 @@ macro_rules! count {
 pub(crate) struct Warm {
     /// Each ask's key hash, in order.
     hashes: alloc::vec::Vec<u32>,
-    /// Each ask's first key index entry of that hash, or its hole.
-    found: alloc::vec::Vec<Result<Id, Hole>>,
+    /// Each ask's first key index entry of that hash, with where a find
+    /// goes on past it, or its hole.
+    found: alloc::vec::Vec<Warmed>,
     /// What touching the places read, kept so the reads stay.
     touched: u64,
 }
@@ -107,7 +109,7 @@ impl Group {
         }
     }
 
-    /// The three passes of the warming.
+    /// The passes of the warming.
     fn warm(&mut self, c: &Chunks, asks: &[Ask<'_>]) {
         let Group { index, warm, .. } = self;
         warm.hashes.clear();
@@ -115,12 +117,13 @@ impl Group {
         for a in asks {
             warm.hashes.push(hash(a.parts.write.change.rows().bytes()));
         }
+        index.reserve(&warm.hashes);
         for &h in &warm.hashes {
-            warm.found.push(index.find(h, |_| true));
+            warm.found.push(index.first(h));
         }
         let mut acc = 0;
         for f in &warm.found {
-            if let Ok(Id::Row(r)) = *f {
+            if let Ok((Id::Row(r), _)) = *f {
                 let p = c.place(r);
                 acc ^= p.word(4) ^ p.word(15);
             }
