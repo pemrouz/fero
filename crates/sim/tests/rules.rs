@@ -1058,8 +1058,10 @@ fn the_shared_code_scan_can_fail() {
     assert_eq!(shared_code(&plain, open, &path), ["lead_plain_shapes.rs:1: a string or a comment that never closes"]);
 }
 
-/// The test files that name the crate `wire`, but the slot test, which
-/// `Cargo.toml`'s dev-dependency is for, as `file:line`.
+/// The test files that name the crate `wire`, but the slot test, and those
+/// that name the crate `kernel`, any of them, as `file:line`. A test reaches
+/// the kernel only through the world's path (`sim::lead_kernel`), so a test
+/// that says it names no `wire` or `kernel` item is held to it.
 fn wire_in_tests() -> Vec<String> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let mut files: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
@@ -1067,9 +1069,11 @@ fn wire_in_tests() -> Vec<String> {
     let mut out = Vec::new();
     for file in &files {
         let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        let text = fs::read_to_string(file).unwrap();
         if name != "slot.rs" {
-            out.extend(wire_in(&name, &fs::read_to_string(file).unwrap()));
+            out.extend(wire_in(&name, &text));
         }
+        out.extend(named_in(&name, &text, "kernel"));
     }
     out
 }
@@ -1077,23 +1081,29 @@ fn wire_in_tests() -> Vec<String> {
 /// Where the test file `name` names the crate `wire`, as `file:line`: its
 /// every line, since a test file ships nothing.
 fn wire_in(name: &str, text: &str) -> Vec<String> {
+    named_in(name, text, "wire")
+}
+
+/// Where the test file `name` names the crate `krate`, as `file:line`.
+fn named_in(name: &str, text: &str, krate: &str) -> Vec<String> {
     match lex(text) {
         Ok(lines) => {
             let lines: Vec<Line> =
                 lines.into_iter().enumerate().map(|(i, (code, bare))| Line { n: i + 1, code, bare }).collect();
-            crate_named(&lines, "wire").into_iter().map(|n| format!("{name}:{n}")).collect()
+            crate_named(&lines, krate).into_iter().map(|n| format!("{name}:{n}")).collect()
         }
         Err(n) => vec![unreadable(name, n)],
     }
 }
 
 #[test]
-fn only_the_slot_test_takes_from_wire() {
+fn only_the_slot_test_takes_from_wire_and_none_from_kernel() {
     // The plain codec's golden test and the world test that runs the plain
     // model in SHAPES's form read no `wire` code, so a mistake of wire's
-    // cannot pass through them.
+    // cannot pass through them. The kernel's path tests reach the kernel
+    // only through the world, so they name no `kernel` item either.
     let found = wire_in_tests();
-    assert!(found.is_empty(), "a test other than the slot test names wire: {}", found.join(", "));
+    assert!(found.is_empty(), "a test names wire (but the slot test) or kernel: {}", found.join(", "));
     let slot = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/slot.rs")).unwrap();
     let lines = lex(&slot).unwrap();
     assert!(lines.iter().any(|(_, bare)| names_crate(bare, "wire")), "the scan finds no wire in the slot test");
@@ -1108,6 +1118,12 @@ fn only_the_slot_test_takes_from_wire() {
         assert_eq!(wire_in("plain_shapes.rs", text), ["plain_shapes.rs:1"], "not seen: {text}");
     }
     assert!(wire_in("plain_shapes.rs", "use crate::lead::Wired;\nlet s = \"use wire;\";").is_empty());
+    // The kernel's crate is seen in any test file, the slot test too; the
+    // world's path to it is not (the review of step B1 planted the first).
+    for text in ["let c = kernel::Chunks::new();", "use kernel::{Group, Input};", "use {kernel as k};"] {
+        assert_eq!(named_in("slot.rs", text, "kernel"), ["slot.rs:1"], "not seen: {text}");
+    }
+    assert!(named_in("kernel_path.rs", "use sim::lead_kernel::KernelPath;\n// kernel::Chunks", "kernel").is_empty());
 }
 
 #[test]

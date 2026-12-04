@@ -104,7 +104,9 @@ file as the compiler does: a word in a string, a character or a comment is
 not code, and a file whose string or block comment never closes is
 reported. It leaves out only a file's unit test module, so a test-only
 item, such as a method under `#[cfg(test)]`, never hides the shipped lines
-below it.
+below it. It also reads the test files: none but the slot test names the
+`wire` crate, and none names the `kernel` crate (since step B1's review),
+so a test reaches the kernel only through the world's path.
 `tests/plant_ids.rs` reads spec/ledger.json and fails if a leader-path plant
 row names an id the ledger does not hold, or not the id whose evidence names
 that plant. `tests/writes_only_page.rs` reads models/leader-path's page and
