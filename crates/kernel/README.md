@@ -49,7 +49,7 @@ its tables and the open batch, step B5 (below).
 it and its step,
 a step clears the effects first, a group's slots are a power of two from 1
 to 65,536, and a new group shows no row, only a sequence of 0 for each
-slot and a writer time of 0, as the plain model's new copy does.
+slot and a writer time of 0, as ModelPath's new copy does (`lead_path.rs`).
 
 ## The row store's parts
 
