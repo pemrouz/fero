@@ -15,9 +15,9 @@
 //! input. Each later step adds its events' tables as it builds them. Step
 //! B4 adds E7's apply from the log's bytes and E11's follower, whose
 //! batches are written here by hand with `wire`'s writers. Step B5 adds
-//! E2's asks and E4's judge, whose asks are written here by hand too. No
-//! seal is built before step B6, so E4 seals the judge's records into a
-//! batch by hand to apply them.
+//! E2's asks and E4's judge, whose asks are written here by hand too. Step
+//! B6 adds E5's seal, E6's commit and E7's apply from the judge's tail
+//! rows, and E4 seals, commits and applies its records the leader's way.
 
 use alloc::format;
 use alloc::string::String;
@@ -31,7 +31,7 @@ use kernel::{Answer, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, R
 use wire::ask::{put_ask_write, AskParts, Guard};
 use wire::batch::{begin, seal, Head};
 use wire::change::{put_change, put_steps, Step, Type};
-use wire::record::{put_change_record, put_outcome_record, Numbers, Outcome};
+use wire::record::{put_change_record, put_outcome_record, Body, Numbers, Outcome};
 use wire::slot::slot_of;
 use wire::value::{put_value, Value};
 use wire::{Keys, Reader, Version};
@@ -76,10 +76,13 @@ pub struct Table {
 }
 
 /// Every table, in the page's order of events.
-pub const TABLES: [Table; 5] = [
+pub const TABLES: [Table; 8] = [
     Table { name: "asks", event: "E2", run: asks },
     Table { name: "judge", event: "E4", run: judge_table },
+    Table { name: "seal", event: "E5", run: seal_table },
+    Table { name: "commit", event: "E6", run: commit_table },
     Table { name: "apply-bytes", event: "E7", run: apply_bytes },
+    Table { name: "apply-rows", event: "E7", run: apply_rows },
     Table { name: "follower", event: "E11", run: follower },
     Table { name: "new-copy", event: "E12", run: new_copy },
 ];
@@ -369,39 +372,86 @@ fn records(b: &Bench) -> u32 {
     b.g.open().1
 }
 
-/// Part of the open batch, its records `from` to `from + count` (from 0),
-/// sealed by hand as entry `index` of term 1 at the offset of the first,
-/// then applied. The open batch stays as it is: nothing empties it before
-/// step B6.
-fn apply_part(b: &mut Bench, from: u32, count: u32, index: u64) {
-    let (records, _) = b.g.open();
-    let mut keys = Keys::new();
-    let mut r = Reader::new(records);
-    for _ in 0..from {
-        r.record(&mut keys).expect("the open batch's records read strictly");
-    }
-    let start = r;
-    for _ in 0..count {
-        r.record(&mut keys).expect("the open batch's records read strictly");
-    }
-    let mut data = Vec::new();
-    begin(&mut data);
-    data.extend_from_slice(r.since(start));
-    let head = Head { resource: [0; 16], group: 0, term: 1, base: u64::from(from) + 1, time: 0 };
-    seal(&mut data, &head, count).expect("part of the open batch seals");
-    apply(b, index, 1, &data);
+/// Stream 1's kept answer for `number` at the log end: the index of the
+/// entry that holds its record, 0 while that has none.
+fn kept_index(b: &Bench, number: u64) -> Option<u64> {
+    let mut found = None;
+    b.g.log_end(&b.chunks, &mut |e| {
+        if let EndItem::Kept { stream: 1, number: n, index, .. } = e {
+            if n == number {
+                found = Some(index);
+            }
+        }
+    });
+    found
 }
 
-/// The open batch's records sealed by hand as entry `index` of term 1, its
-/// first record at offset `base`, then applied: step B6's seal, done here.
-fn seal_and_apply(b: &mut Bench, index: u64, base: u64, time: u64) {
-    let (records, count) = b.g.open();
-    let mut data = Vec::new();
-    begin(&mut data);
-    data.extend_from_slice(records);
-    let head = Head { resource: [0; 16], group: 0, term: 1, base, time };
-    seal(&mut data, &head, count).expect("the open batch seals");
-    apply(b, index, 1, &data);
+/// Writer time at the log end.
+fn end_time(b: &Bench) -> Option<u64> {
+    let mut found = None;
+    b.g.log_end(&b.chunks, &mut |e| {
+        if let EndItem::Time(t) = e {
+            found = Some(t);
+        }
+    });
+    found
+}
+
+/// Stream 1's applied mark, in the slot of partition `p`.
+fn applied_mark(b: &Bench) -> Option<u64> {
+    let slot = p_slot();
+    let mut found = None;
+    b.g.table(&mut |t| {
+        if let TableItem::Mark { slot: s, stream: 1, mark } = t {
+            if s == slot {
+                found = Some(mark);
+            }
+        }
+    });
+    found
+}
+
+/// A gain of `term` with nothing to fold: a new copy leads (step B6; the
+/// fold is step B7's).
+fn gain(b: &mut Bench, term: u64) {
+    b.step(Input::Gained { term, tail: &[] });
+}
+
+/// Seals the open batch with `clock` and takes the sealed batch out of the
+/// effects by swap, leaving a buffer of its room for the next seal (the
+/// kernel's design, 2.4). Empty when the open batch held no record.
+fn seal_open(b: &mut Bench, clock: u64) -> Vec<u8> {
+    b.step(Input::Seal { clock });
+    let mut sealed = Vec::with_capacity(b.fx.batch.capacity());
+    core::mem::swap(&mut sealed, &mut b.fx.batch);
+    sealed
+}
+
+/// The leader's whole way for its open batch: sealed with `clock`,
+/// appended as entry `index` of `term`, committed and applied. Gives the
+/// answers the commit sent, and the batch.
+fn seal_through(b: &mut Bench, index: u64, term: u64, clock: u64) -> (Vec<Said>, Vec<u8>) {
+    let data = seal_open(b, clock);
+    b.step(Input::Appended { index, term });
+    b.step(Input::Committed { index });
+    let sent = now(b);
+    apply(b, index, term, &data);
+    (sent, data)
+}
+
+/// Each applied row as a table compares two copies: key, version and
+/// value, in the order places were given.
+fn rows_of(b: &Bench) -> Vec<(Vec<u8>, Version, Vec<u8>)> {
+    let mut out = Vec::new();
+    b.g.rows(&b.chunks, &mut |k, v, val| out.push((k.to_vec(), v, val.to_vec())));
+    out
+}
+
+/// The applied tables as a table compares two copies.
+fn table_of(b: &Bench) -> Vec<TableItem> {
+    let mut out = Vec::new();
+    b.g.table(&mut |t| out.push(t));
+    out
 }
 
 /// E2, the asks a step hands the leader: their keys hashed, then their key
@@ -469,9 +519,12 @@ fn asks(b: &mut Bench) -> Result<(), String> {
 /// the records move each new key to its place and note each number; the
 /// judge then reads the log end, not the applied state. Applied in part,
 /// a place keeps a log end past its record, and a key leaving the overlay
-/// takes the overlay's facts (2.6 of the kernel's design).
+/// takes the overlay's facts (2.6 of the kernel's design). Each batch is
+/// sealed, appended, committed and applied the leader's way (E5 to E7),
+/// and a commit sends every answer waiting on its batch.
 fn judge_table(b: &mut Bench) -> Result<(), String> {
     let v = version;
+    gain(b, 1);
     judge(b, &[set("x", &[], obj(&[]), 1)]);
     want_judged(b, &[Verdict::Taken(v(1))], &[], "a whole-row set of a new key")?;
     want_waiting(b, &[done(1, 0, 1)], "the take")?;
@@ -517,7 +570,10 @@ fn judge_table(b: &mut Bench) -> Result<(), String> {
     want_waiting(b, &[skipped, done(2, 2, 2)], "1 was dropped by the floor and is skipped; 2 is kept")?;
     // Applied: each key leaves the overlay for a place, and each number is
     // noted in the applied stream table.
-    seal_and_apply(b, 1, 1, 4);
+    let before = waiting(b);
+    let (sent, _) = seal_through(b, 1, 1, 4);
+    want(sent == before, &format!("the commit sent every answer waiting, in the order judged: {sent:?}"))?;
+    want(waiting(b).is_empty(), "no answer waits once its batch has committed")?;
     want_rows(b, &[("w", 6, Value::Int(1))], "applied, x was removed and w is there")?;
     want(end_row(b, "x") == Some((5, false, false)), "x has a place, removed")?;
     want(end_row(b, "w") == Some((6, true, false)), "w has a place")?;
@@ -550,6 +606,8 @@ fn judge_table(b: &mut Bench) -> Result<(), String> {
     // applied one.
     judge(b, &[set("w", &[], Value::Int(2), 7).guard(6)]);
     want_judged(b, &[Verdict::Taken(v(7))], &[], "a write guarded by w's version")?;
+    let entry2 = seal_open(b, 5);
+    b.step(Input::Appended { index: 2, term: 1 });
     judge(b, &[set("w", &[], Value::Int(3), 8).guard(7)]);
     want_judged(b, &[Verdict::Taken(v(8))], &[], "a write guarded by w's log-end version, not its applied one")?;
     judge(b, &[remove("w", &[], 9), remove("w", &[], 10)]);
@@ -557,18 +615,128 @@ fn judge_table(b: &mut Bench) -> Result<(), String> {
     want_judged(b, &[Verdict::Taken(v(9)), nothing], &[], "a remove, then a remove of the row gone at the log end")?;
     // Part of what was judged applied: a place keeps a log end past its
     // record, and a key leaving the overlay takes the overlay's facts.
-    apply_part(b, 6, 1, 2);
+    b.step(Input::Committed { index: 2 });
+    apply(b, 2, 1, &entry2);
     want(end_row(b, "w") == Some((9, false, false)), "w's record 7 applied alone: w stays gone at the log end")?;
     judge(b, &[remove("w", &[], 11)]);
     want_judged(b, &[Verdict::Nothing(v(9))], &[], "a remove of w after its record 7 applied")?;
-    judge(b, &[set("n", &[], obj(&[]), 12), set("n", &["a"], Value::Int(1), 13)]);
-    apply_part(b, 7, 5, 3);
+    judge(b, &[set("n", &[], obj(&[]), 12)]);
+    let entry3 = seal_open(b, 6);
+    b.step(Input::Appended { index: 3, term: 1 });
+    judge(b, &[set("n", &["a"], Value::Int(1), 13)]);
+    b.step(Input::Committed { index: 3 });
+    apply(b, 3, 1, &entry3);
     want(
         end_row(b, "n") == Some((13, true, false)),
         "n's whole set applied alone: its place holds the field write's version",
     )?;
     judge(b, &[set("n", &["a"], Value::Int(2), 14).guard(13)]);
     want_judged(b, &[Verdict::Taken(v(14))], &[], "a write guarded by n's log-end version")
+}
+
+/// E5, the seal and the batch's place in the log. A seal of no record
+/// gives no batch. A seal fills the head: the resource and group, the term
+/// the copy leads in, the offset of its first record, the writer time,
+/// never back (`writer-time.3`), and the count; then the checksum
+/// (`batch-checksum.1`). The batch holds the judge's records as it wrote
+/// them, each with its slot's sequence (`slot-sequence.1`) and its
+/// writer's numbers (`stream-numbers.5`), and the next batch starts where
+/// it ends. A kept answer names its batch until the batch has a place in
+/// the log, then the entry's index (2.6 of the kernel's design).
+fn seal_table(b: &mut Bench) -> Result<(), String> {
+    b.step(Input::Seal { clock: 9 });
+    want(b.fx.batch.is_empty(), "a seal of no record gives no batch")?;
+    gain(b, 2);
+    judge(b, &[set("x", &[], obj(&[]), 1), set("x", &["a"], Value::Int(1), 2).floor(1), remove("z", &[], 3)]);
+    let written = b.g.open().0.to_vec();
+    want(records(b) == 3, "the judge wrote three records")?;
+    want(kept_index(b, 1) == Some(0), "a kept answer in the open batch names no index")?;
+    let data = seal_open(b, 1_000);
+    want(records(b) == 0, "the seal empties the open batch")?;
+    let mut keys = Keys::new();
+    let read = wire::batch::read(&data, &mut keys).map_err(|why| format!("the sealed batch does not read: {why:?}"))?;
+    let h = read.head();
+    let head = (h.resource, h.group, h.term, h.base, h.time, read.count());
+    let what = format!("the head names the group, term 2, offset 1, the clock and three records: {head:?}");
+    want(head == ([0; 16], 0, 2, 1, 1_000, 3), &what)?;
+    want(read.records_bytes() == written.as_slice(), "the batch holds the judge's records as it wrote them")?;
+    let numbers: Vec<(u64, u64, u64)> = read
+        .records()
+        .map(|r| match r.body {
+            Body::Change { numbers: n, .. } | Body::Outcome { numbers: n, .. } | Body::Mark { numbers: n, .. } => {
+                (r.seq, n.number, n.floor)
+            }
+            Body::Skipped { .. } => (r.seq, 0, 0),
+        })
+        .collect();
+    let what = format!("each record has its slot's sequence and its writer's numbers: {numbers:?}");
+    want(numbers == [(1, 1, 0), (2, 2, 1), (3, 3, 0)], &what)?;
+    want(kept_index(b, 1) == Some(0), "sealed, a kept answer names no index until its batch has a place")?;
+    b.step(Input::Appended { index: 4, term: 2 });
+    want(kept_index(b, 1) == Some(4), "appended, a kept answer names its entry's index")?;
+    // The clock goes back; writer time does not.
+    judge(b, &[set("y", &[], Value::Int(1), 4)]);
+    let data = seal_open(b, 5);
+    let read = wire::batch::read(&data, &mut keys).map_err(|why| format!("the next batch does not read: {why:?}"))?;
+    let (base, time) = (read.head().base, read.head().time);
+    let what = format!("the next batch starts at offset 4 and keeps writer time 1000: {base}, {time}");
+    want((base, time) == (4, 1_000), &what)?;
+    want(end_time(b) == Some(1_000), "writer time at the log end is the batch's")?;
+    want(b.g.applied() == 0 && applied_mark(b).is_none(), "nothing is applied before a commit")
+}
+
+/// E6, the commit: an answer waits until the entry that holds its record
+/// commits, then goes, in the order judged: a take's and a remove of
+/// nothing's (`writer-judging.10`), a resend's logged refusal's
+/// (`writer-judging.2`), and each answer that rests on the batch with no
+/// record of its own. A commit below the entry sends nothing. A first
+/// send's refusal rests on the open batch if it holds records, else on the
+/// newest batch not yet committed, else it goes at once (2.5 of the
+/// kernel's design). A repeat waits for the commit of the answer it was
+/// kept for, and once that has committed goes at once
+/// (`stream-numbers.8`).
+fn commit_table(b: &mut Bench) -> Result<(), String> {
+    let v = version;
+    gain(b, 1);
+    judge(b, &[set("x", &[], obj(&[]), 1)]);
+    want_judged(b, &[Verdict::Taken(v(1))], &[], "a take waits for its commit")?;
+    judge(b, &[set("x", &[], obj(&[]), 1).copy(2)]);
+    want_judged(b, &[Verdict::Repeat], &[], "a repeat waits for the commit of its kept answer")?;
+    judge(b, &[set("x", &[], obj(&[]), 2).guard(5).copy(1)]);
+    want_judged(b, &[Verdict::Conflict(v(1))], &[], "a resend's logged refusal waits for its commit")?;
+    judge(b, &[remove("z", &[], 3)]);
+    want_judged(b, &[Verdict::Nothing(Version::ZERO)], &[], "a remove of nothing waits for its commit")?;
+    let _ = seal_open(b, 1);
+    b.step(Input::Appended { index: 2, term: 1 });
+    // The open batch is empty, and batch 0 has not committed: a first
+    // send's refusal rests on batch 0.
+    judge(b, &[set("x", &[], obj(&[]), 4).guard(9)]);
+    want_judged(b, &[Verdict::Conflict(v(1))], &[], "a first send's refusal rests on the newest batch")?;
+    // Batch 1: a take, and a first send's refusal resting on it while open.
+    // A first send's refusal leaves the mark where it was, so the number
+    // after it comes right after the mark.
+    judge(b, &[set("y", &[], Value::Int(1), 5).before(3), set("y", &[], Value::Int(2), 6).guard(9)]);
+    want_judged(b, &[Verdict::Taken(v(4)), Verdict::Conflict(v(4))], &[], "a take, then a refusal on the open batch")?;
+    let _ = seal_open(b, 2);
+    b.step(Input::Appended { index: 3, term: 1 });
+    b.step(Input::Committed { index: 1 });
+    want(now(b).is_empty(), "a commit below the batch's entry sends nothing")?;
+    b.step(Input::Committed { index: 2 });
+    let refused = |n, copy, at| (n, copy, CONFLICT, None, Some(at), false);
+    let first = [done(1, 0, 1), done(1, 2, 1), refused(2, 1, 1), done(3, 0, 0), refused(4, 0, 1)];
+    let got = now(b);
+    want(got == first, &format!("entry 2's commit sends batch 0's answers in the order judged: {got:?}"))?;
+    want(waiting(b) == [done(5, 0, 4), refused(6, 0, 4)], "batch 1's answers wait")?;
+    want(kept_index(b, 1) == Some(2) && kept_index(b, 5) == Some(3), "each kept answer names its entry")?;
+    b.step(Input::Committed { index: 3 });
+    let got = now(b);
+    want(got == [done(5, 0, 4), refused(6, 0, 4)], &format!("entry 3's commit sends batch 1's: {got:?}"))?;
+    want(waiting(b).is_empty(), "nothing waits once every batch has committed")?;
+    judge(b, &[set("y", &[], Value::Int(3), 7).before(5).guard(9)]);
+    let what = "every batch committed and the open batch empty, a first send's refusal goes at once";
+    want_judged(b, &[Verdict::Conflict(v(4))], &[refused(7, 0, 4)], what)?;
+    judge(b, &[set("x", &[], obj(&[]), 1).copy(3)]);
+    want_judged(b, &[Verdict::Repeat], &[done(1, 3, 1)], "a repeat of an answer kept on a committed entry goes at once")
 }
 
 /// E7 from the log's bytes: a new key takes a place at its first
@@ -633,6 +801,69 @@ fn wide(a: Value, b: Value) -> Value {
     let mut fields = vec![(String::from("a"), a), (String::from("b"), b)];
     fields.extend((0..24).map(|k| (format!("f{k}"), Value::Int(k))));
     Value::Object(fields)
+}
+
+/// E7 from the judge's tail rows: the leader applies its own entry from
+/// what its judge kept, with no hash and no parse (`row-store.2`), only
+/// when the entry is the one it appended in the term it leads in
+/// (`row-store.9`), and makes the rows, versions, notices and tables a
+/// follower makes from the entry's bytes. Each record's number is noted in
+/// the applied table (`stream-numbers.5`). A key judged with no place
+/// leaves the overlay for one at its first whole-row set applied, taking
+/// the overlay's log-end facts, even when the judge took a later field
+/// write of it. An entry of another term at the index the leader appended
+/// applies from its own bytes.
+fn apply_rows(b: &mut Bench) -> Result<(), String> {
+    let mut f = Bench::new();
+    gain(b, 1);
+    for g in [&mut *b, &mut f] {
+        apply(g, 1, 1, &[]);
+    }
+    judge(
+        b,
+        &[
+            set("x", &[], obj(&[("a", 1)]), 1),
+            set("x", &["a"], Value::Int(2), 2),
+            set("y", &[], Value::Int(1), 3),
+            remove("y", &[], 4),
+            set("x", &["b"], Value::Int(3), 5),
+            remove("z", &[], 6),
+        ],
+    );
+    let (_, data) = seal_through(b, 2, 1, 7);
+    apply(&mut f, 2, 1, &data);
+    let (mine, theirs) = (b.g.tally().from_parts, f.g.tally().from_parts);
+    want(
+        (mine, theirs) == (1, 0),
+        &format!("the leader applied from its tail rows, the follower from bytes: {mine}, {theirs}"),
+    )?;
+    want(b.fx.made == 5 && f.fx.made == 5, "each record that moved a version made a notice, on both")?;
+    want(rows_of(b) == rows_of(&f), "the leader's rows are the follower's")?;
+    want(table_of(b) == table_of(&f), "the leader's applied tables are the follower's")?;
+    want(b.g.window() == f.g.window(), "the leader's notices are the follower's")?;
+    want(applied_mark(b) == Some(6), "the applied mark is the last number")?;
+    want_rows(b, &[("x", 5, obj(&[("a", 2), ("b", 3)]))], "x took its field writes; y was set and removed")?;
+    // A key's first whole set applied while the judge has taken a later
+    // field write of it.
+    judge(b, &[set("k", &[], obj(&[]), 7)]);
+    let entry3 = seal_open(b, 8);
+    b.step(Input::Appended { index: 3, term: 1 });
+    judge(b, &[set("k", &["a"], Value::Int(1), 8)]);
+    b.step(Input::Committed { index: 3 });
+    apply(b, 3, 1, &entry3);
+    apply(&mut f, 3, 1, &entry3);
+    want(end_row(b, "k") == Some((8, true, false)), "k has a place, which holds its field write's log-end facts")?;
+    want(rows_of(b) == rows_of(&f) && b.g.window() == f.g.window(), "entry 3 made the follower's rows and notices")?;
+    // Entry 4 is another term's at the index the leader appended its batch
+    // at: in a world the loss comes first (step B7), here the door is given
+    // it alone. The entry applies from its own bytes, not the tail rows.
+    let _ = seal_open(b, 9);
+    b.step(Input::Appended { index: 4, term: 1 });
+    b.step(Input::Committed { index: 4 });
+    let theirs = batch(2, 8, &[Rec::Set("q", &[], Value::Int(5))]);
+    apply(b, 4, 2, &theirs);
+    let what = "entry 4, of term 2, applied from its bytes: q is there, and k's field write is not";
+    want_rows(b, &[("x", 5, obj(&[("a", 2), ("b", 3)])), ("k", 7, obj(&[])), ("q", 8, Value::Int(5))], what)
 }
 
 /// E11, a follower applies: E7 from the log's bytes, each entry once and
