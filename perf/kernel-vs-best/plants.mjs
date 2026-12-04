@@ -1,12 +1,15 @@
-// The mistakes `calls.mjs` and `run.sh` are there to catch, planted one at
-// a time in a copy of the bench, for PK8 (crates/kernel/DESIGN.md 5.6).
+// The mistakes `calls.mjs`, `run.sh` and the bench's own check are there to
+// catch, planted one at a time in a copy of the bench, for PK1 and PK8
+// (crates/kernel/DESIGN.md 5.6).
 //
 // It copies what the bench builds from (the root manifest and toolchain
 // file, crates/kernel, wire and rule, probes/p4-perf/best and this folder,
 // as the working tree holds them) into a new folder of the system's
 // temporary space, which it removes at the end. There it builds the bench
-// with no plant, where `calls.mjs` must end `ok calls`, and then with each
-// plant below, where it must end `FAIL calls`. For the plant on the
+// with no plant, where `calls.mjs` must end `ok calls` and the bench must
+// end `ok kernel-vs-best`, and then with each plant below, where
+// `calls.mjs` must end `FAIL calls`, or, for a plant the call shape cannot
+// show, the bench must stop at its check before any round is timed. For the plant on the
 // kernel's own place, `run.sh` must stop before the bench starts, so no
 // kept run is made from a bench whose forms are called unlike. That copy is
 // made a git checkout with its plant committed and one new file the commit
@@ -14,10 +17,11 @@
 // committed`. Each copy runs its own `calls.mjs` and `run.sh`, so a change
 // to either is tested.
 //
-// Run it after a change to `calls.mjs`, to `run.sh`, to either place form
-// or to the toolchain. A plant whose text no longer matches fails by name: change
-// the plant with the code. It ends `ok plants` or `FAIL plants`. It needs
-// git, cargo, node, nm and objdump, and takes a minute or two.
+// Run it after a change to `calls.mjs`, to `run.sh`, to the bench's forms
+// or either place form, or to the toolchain. A plant whose text no longer
+// matches fails by name: change the plant with the code. It ends
+// `ok plants` or `FAIL plants`. It needs git, cargo, node, nm and objdump,
+// and takes a few minutes.
 //
 // Usage: node perf/kernel-vs-best/plants.mjs
 
@@ -41,6 +45,7 @@ const FROM = [
 ];
 const BYTES = 'perf/kernel-vs-best/bytes/src/lib.rs';
 const MAIN = 'perf/kernel-vs-best/src/main.rs';
+const BENCH = 'kernel-vs-best';
 const PLACE = 'crates/kernel/src/place.rs';
 const CHUNKS = 'crates/kernel/src/chunks.rs';
 
@@ -71,6 +76,11 @@ const PLANTS = [
     name: 'the kernel\'s Place::word kept a call',
     edits: [[PLACE, '    pub fn word(', '    #[inline(never)]\n    pub fn word(']],
     runSh: true,
+  },
+  {
+    name: 'the cold form run on the store of words, as before step B3\'s review',
+    edits: [[MAIN, 'Form::Cold => cold_round(st.cold, a),', 'Form::Cold => cold_round(st.words, a),']],
+    check: true,
   },
 ];
 
@@ -136,6 +146,13 @@ function checkout(tree) {
   writeFileSync(join(tree, 'crates/kernel/new-since-commit.txt'), 'not committed\n');
 }
 
+// Runs the built bench to its end: its lines and its exit.
+function bench() {
+  const r = spawnSync(join(target, 'release', BENCH), [], { env, encoding: 'utf8', timeout: 600_000 });
+  const out = (r.stdout ?? '').trim().split('\n');
+  return { status: r.status, out, last: out[out.length - 1] };
+}
+
 function calls(tree) {
   const r = spawnSync('node', [join(tree, 'perf/kernel-vs-best/calls.mjs')], { env, encoding: 'utf8' });
   const lines = r.stdout.trim().split('\n');
@@ -155,6 +172,13 @@ try {
     ok = false;
     say(`FAIL no plant: calls.mjs should pass and says: ${clean.last}`);
   }
+  const run = bench();
+  if (run.status === 0 && run.out.some((l) => l.startsWith('check: ')) && run.last.startsWith('ok kernel-vs-best')) {
+    say(`ok no plant: the bench passes its check and ends ${run.last}`);
+  } else {
+    ok = false;
+    say(`FAIL no plant: the bench should pass its check and end ok (exit ${run.status}; last line: ${run.last})`);
+  }
   for (const p of PLANTS) {
     tree = copy();
     why = p.edits.map((e) => plant(tree, e)).find((w) => w);
@@ -167,6 +191,16 @@ try {
     if (why) {
       ok = false;
       say(`FAIL plant "${p.name}" does not build: ${why}`);
+      continue;
+    }
+    if (p.check) {
+      const r = bench();
+      if (r.status !== 0 && !r.out.some((l) => l.startsWith('check: ') || l.startsWith('round '))) {
+        say(`caught by the bench's check "${p.name}": it stops before any round is timed (exit ${r.status})`);
+      } else {
+        ok = false;
+        say(`FAIL plant "${p.name}": the bench's check passes it (exit ${r.status}; last line: ${r.last})`);
+      }
       continue;
     }
     const c = calls(tree);
