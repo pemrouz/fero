@@ -20,10 +20,12 @@
 //! - `chunks`: the resource's list of chunks of places, named by the door
 //!   and empty until step B2;
 //! - `big`: a region's long rows, the bytes that do not fit in a place,
-//!   with a free list of buffers.
+//!   with a free list of buffers;
+//! - `place`: one place, a row's fixed spot of sixteen words, with its
+//!   facts, its key and its value, and `row-store.1`'s first marker.
 //!
-//! What comes next, one file at a time: the places, the key index and the
-//! chunks of places; the fold and the apply; the log end's facts, the overlay of keys
+//! What comes next, one file at a time: the key index and the chunks of
+//! places; the fold and the apply; the log end's facts, the overlay of keys
 //! with no place yet, the streams, the slot sequences and writer time; the
 //! judge; the open batch and the tail of records not yet applied; a gain, a
 //! loss, a drop and a cut of leadership; the take and its reads; and, last,
@@ -50,6 +52,7 @@ pub mod chunks;
 pub mod effect;
 pub mod group;
 pub mod input;
+pub mod place;
 #[cfg(feature = "tally")]
 pub mod tally;
 pub mod view;
@@ -61,6 +64,7 @@ pub use effect::Judged;
 pub use effect::{Answer, CallUp, Effects, Notice, Reply, Span, Verdict};
 pub use group::Group;
 pub use input::{Ask, Entry, GroupOpts, Input};
+pub use place::{KeyWords, Place};
 #[cfg(feature = "tally")]
 pub use tally::Tally;
 pub use view::{EndItem, NumberedVisit, RowVisit, TableItem};
