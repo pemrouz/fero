@@ -99,10 +99,12 @@ impl Table {
     fn mask(&self) -> u32 {
         // A table holds a power of two slots, at most 2^31 (`grow`
         // checks), so its count fits and the mask is at most 2^31 - 1.
-        // Keys that spread evenly keep each table at most 2^26 slots; keys
-        // picked to fall in one table can take it past, where a start's
-        // bits reach the bits that picked the table: still right, only
-        // slower (DESIGN 7.2).
+        // Keys that spread evenly keep each table at most 2^26 slots. Keys
+        // that fall in few tables can take one past: keys picked to, and
+        // counters written as big-endian bytes, whose last bytes move few
+        // of the hash's top bits (the bench's spread lines). There a
+        // start's bits reach the bits that picked the table: still right,
+        // only slower (DESIGN 7.2).
         u32::try_from(self.slots.len()).unwrap_or(u32::MAX) - 1
     }
 }
