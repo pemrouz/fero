@@ -416,7 +416,9 @@ fn row_store_1_switched_off_turns_the_new_place_check_red() {
     // (step B4), so no event table can show row-store.1's first marker
     // bite yet. This test shows it: it runs the check above in a copy of
     // this binary with row-store.1 switched off, and wants it red there
-    // (DESIGN 5.4 gate 10).
+    // (DESIGN 5.4 gate 10). It stays after B4: switched off, the id's site
+    // in apply.rs can turn a table red alone, which says nothing of this
+    // site.
     if std::env::var_os(COPY).is_some() {
         return;
     }

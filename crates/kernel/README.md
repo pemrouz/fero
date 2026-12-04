@@ -76,7 +76,10 @@ version and presence at the log end, not only its first record's.
 Switched off, it takes the record's own (plant X1). No event table can show
 that marker bite before step B4, so `tests/store.rs` shows it: with the
 `switch` feature, a test runs the named check in a copy of its own binary
-with `row-store.1` off, and wants it red there (DESIGN 5.4, gate 10).
+with `row-store.1` off, and wants it red there (DESIGN 5.4, gate 10). The
+test stays after B4. Switching the id off then also turns off its site in
+`apply.rs`, which can turn an event table red alone, so a red table says
+nothing of the site here.
 
 `tests/store.rs` and `tests/index.rs` hold the parts: the place's layout
 and its edges at 87, 88 and 89 bytes; keys longer than a place; the free
