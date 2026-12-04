@@ -85,10 +85,10 @@ Three runs on 2026-12-04, one after another, with the box's load under 1 (on 4 c
 
 Three runs half an hour earlier, from the commit before the last fix to the bench's size line (the same frame), read PK1 at 1.365, 1.391 and 1.374 and PK8 at 15.6, 11.4 and 13.9 ns. They are not kept as files.
 
-- **PK1 holds**: the kernel's find and set takes 1.33 to 1.39 times best's. Inside one run a form's rounds spread widely (`words` from 117 to 186 ns), which is why the reading is a median of ratios taken round by round.
+- **PK1 holds**: the kernel's find and set takes 1.33 to 1.39 times best's. Inside one run a form's rounds spread widely (`words` from 118 to 186 ns in run 2), which is why the reading is a median of ratios taken round by round.
 - **PK8 holds**: places in words cost 11 to 16 ns a record more than places in bytes, at the bottom of the 10 to 48 ns that DESIGN 2.3's scratch loop gave.
-- **Warming is worth about 1.9 times** at a million rows: without it, each record waits for its index entry and its place in turn. The judge must keep hash-first warming when it is built (B5).
-- Best's 95 to 97 ns here is find and set only. Best's README gives 242 ns a record for its kernel thread's whole step, which does much more.
+- **Warming is worth 1.8 to 2.0 times** at a million rows: without it, each record waits for its index entry and its place in turn. The judge must keep hash-first warming when it is built (B5).
+- Best's 92 to 97 ns here is find and set only. Best's README gives 242 ns a record for its kernel thread's whole step, which does much more.
 
 ## `equals` on wide rows
 
