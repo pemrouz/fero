@@ -54,8 +54,9 @@ them before the apply, step B4.
   row's buffer, and the two lengths with the flags. Words 5 to 15 hold 88
   bytes: the key's first bytes always, and the value after the key when
   both fit. The words are lean: a key is packed once (`KeyWords`) and
-  compared word by word, a write touches only the words it covers, and a
-  same-length edit stays in place.
+  compared word by word, a write touches only the words it covers, a
+  same-length edit stays in place, and a read copies the words that hold
+  the bytes to the stack and appends them in one copy.
 - `big.rs`: a region's **long rows**. A row whose key and value do not fit
   in 88 bytes keeps both in a buffer of its own. A buffer a row no longer
   needs goes on a free list, last in first out, and keeps its room.
@@ -82,11 +83,14 @@ test stays after B4. Switching the id off then also turns off its site in
 nothing of the site here.
 
 `tests/store.rs` and `tests/index.rs` hold the parts: the place's layout
-and its edges at 87, 88 and 89 bytes; keys longer than a place; the free
-list; the chunks' growth with no move; the index's runs that wrap past a
-table's end, deletes that must and must not shift, keys that share a
-table or a whole hash, and ids at the top; and seeded runs of the index,
-and of two regions on one list, against a `BTreeMap`.
+and its edges at 87, 88 and 89 bytes, a key of 88 bytes with no value,
+and a shorter value that writes only the words it covers; keys longer
+than a place; the free list; the chunks' growth with no move; the index's
+runs that wrap past a table's end, deletes that must and must not shift,
+keys that share a table or a whole hash, a find that asks only about the
+ids of its key's whole hash (CP3), a hole a remove makes stale, and ids
+at the top; and seeded runs of the index, and of two regions on one
+list, against a `BTreeMap`.
 
 ## Rules the crate keeps
 
