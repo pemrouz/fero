@@ -519,7 +519,7 @@ The runner's modes gain `--path model|kernel` (default `model`) and are made gen
 ### 5.4 Gates on every change
 
 1. `cargo fmt --check`; `cargo clippy --workspace --all-targets -- -D warnings`; `cargo clippy -p kernel` with and without `--features switch`.
-2. `cargo test --release`.
+2. `cargo test --release`; and `cargo test --release -p kernel` alone, since a workspace run builds the kernel with `switch` on (1.3) and so never tests it without *(since B1's review)*.
 3. `cargo run -q --release -p raft-harness --bin raft-datadriven` ends `ok raft: 41 of 41 etcd files` *(checked: crates/raft-harness/README.md)*.
 4. The WASM build of `sim`, alone, now with the kernel inside.
 5. P2's bytes unchanged: `sh probes/p2/run.sh` ends `ok p2` with the same trace hashes; its world does not use the kernel *(reasoned)*.

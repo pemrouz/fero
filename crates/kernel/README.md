@@ -95,6 +95,14 @@ workspace-wide `cargo test` gets the simulator's `switch` too. So
 `node tools/kernel-switch.mjs` reads the kernel's own graph instead and must
 end `ok kernel-switch`.
 
+The same unification gives a workspace-wide test run the runner's
+`switch-env` too, and then the first marker reached reads `RULE_OFF` from
+the shell. So each test here makes its group with every rule switched on
+first (`tests/door.rs`, `group`), and no outside variable can turn a test
+red or hide a bite. A workspace run never builds the kernel without the
+switch, so the gates run `cargo test --release -p kernel` alone as well
+(DESIGN 5.4, gate 2).
+
 ## Run the tests
 
     cargo test --release -p kernel

@@ -6,7 +6,9 @@
 //!   clear keeps each buffer's room;
 //! - a group's slots are a power of two from 1 to 65,536;
 //! - a new group's views show nothing, and with the `tally` feature its
-//!   counts are all zero.
+//!   counts are all zero;
+//! - with the `switch` feature, a test's group has every rule on, whatever
+//!   `RULE_OFF` says in the shell.
 //!
 //! As each later step builds an input, its row here leaves and that step's
 //! own tests take over.
@@ -18,6 +20,17 @@ use kernel::{Answer, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
 
 fn opts(slots: u32) -> GroupOpts {
     GroupOpts { resource: [7; 16], group: 0, slots }
+}
+
+/// A new group, made the way every test here makes one: with every rule
+/// switched on first, when the switch is built in. A run of the whole
+/// workspace builds it in, with the runner's `switch-env`, and then the
+/// first marker reached would read `RULE_OFF` from the shell. Tests run on
+/// threads that share the one switch, so none here switches a rule off.
+fn group(o: &GroupOpts) -> Group {
+    #[cfg(feature = "switch")]
+    rule::switch_all_on();
+    Group::new(o)
 }
 
 /// The message a closure panicked with, or none if it returned.
@@ -55,7 +68,7 @@ fn each_input_not_built_names_itself_and_its_step() {
     let all = inputs();
     assert_eq!(all.len(), 12, "the door has twelve inputs");
     for (input, name, step) in all {
-        let mut g = Group::new(&opts(16));
+        let mut g = group(&opts(16));
         let mut c = Chunks::new();
         let mut fx = Effects::new();
         let text = panic_text(|| g.step(&mut c, input, &mut fx));
@@ -92,7 +105,7 @@ fn clear_empties_and_keeps_room() {
 
 #[test]
 fn a_step_clears_the_effects_first() {
-    let mut g = Group::new(&opts(1));
+    let mut g = group(&opts(1));
     let mut c = Chunks::new();
     let mut fx = filled();
     assert!(panic_text(|| g.step(&mut c, Input::Take, &mut fx)).is_some());
@@ -102,11 +115,11 @@ fn a_step_clears_the_effects_first() {
 #[test]
 fn slots_are_a_power_of_two_up_to_65536() {
     for slots in [1, 2, 4096, 65_536] {
-        assert_eq!(Group::new(&opts(slots)).opts().slots, slots);
+        assert_eq!(group(&opts(slots)).opts().slots, slots);
     }
     for slots in [0, 3, 65_535, 65_537, 131_072, u32::MAX] {
         let text = panic_text(|| {
-            let _ = Group::new(&opts(slots));
+            let _ = group(&opts(slots));
         });
         let want = format!("kernel: a group's slots are a power of two from 1 to 65,536, not {slots}");
         assert_eq!(text.as_deref(), Some(want.as_str()));
@@ -116,7 +129,7 @@ fn slots_are_a_power_of_two_up_to_65536() {
 #[test]
 fn a_new_group_shows_nothing() {
     let o = GroupOpts { resource: [3; 16], group: 5, slots: 64 };
-    let g = Group::new(&o);
+    let g = group(&o);
     let c = Chunks::new();
     assert_eq!(g.opts(), o);
     assert_eq!((g.applied(), g.taken()), (0, 0));
@@ -141,4 +154,19 @@ fn judgements_clear_with_the_rest() {
     fx.clear();
     assert!(fx.judged.is_empty());
     assert_eq!(fx.judged.capacity(), room);
+}
+
+#[cfg(feature = "switch")]
+#[test]
+fn every_rule_is_on_in_a_door_test() {
+    // A run of the whole workspace builds the kernel with `switch`, and
+    // `rule` with the runner's `switch-env`, since Cargo unifies features.
+    // Then the first marker a test reaches reads `RULE_OFF` from the shell,
+    // and a stray variable could turn a door test red or hide a bite. The
+    // review of step B1 saw that happen with a marker planted. A group made
+    // as the tests here make one has every rule on, whatever the shell says.
+    let _ = group(&opts(1));
+    for id in ["row-store.1", "writer-judging.1", "judged-writes.4", "stream-numbers.5"] {
+        assert!(rule::on(rule::hash(id)), "{id} is off in a door test");
+    }
 }
