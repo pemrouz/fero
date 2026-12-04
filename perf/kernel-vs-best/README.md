@@ -26,6 +26,12 @@ A look with link-time optimisation, which is not how the pins are read (see "Two
 CARGO_PROFILE_RELEASE_LTO=fat cargo run --release --manifest-path perf/kernel-vs-best/Cargo.toml
 ```
 
+To keep a run as a file, run it through `run.sh`, which first writes the commit (and whether the tree had changes not committed), the toolchain, whether link-time optimisation is on, and the time the run started. Each file in `results/` was made so:
+
+```
+sh perf/kernel-vs-best/run.sh > perf/kernel-vs-best/results/run-1.txt
+```
+
 ## What the frame covers at step B3
 
 DESIGN 5.6 says the frames grow step by step. At step B3 the kernel has only its row store, so the frame is **find and set on known keys**:
@@ -164,5 +170,6 @@ Every try's PK1 falls inside the six runs' spread as built (1.329 to 1.391), and
 - `src/main.rs`: the four forms, the check that they agree, the rounds, and the readings.
 - `bytes/`: the kernel's place written as bytes, for PK8 only.
 - `calls.mjs`: the check that the two place forms are called alike.
+- `run.sh`: one run, stamped with its commit, toolchain and start, for `results/`.
 - `results/run-1.txt` to `run-3.txt`: the three recorded runs, whole.
 - `results/lto-look.txt`: one run built with link-time optimisation, not a pin.
