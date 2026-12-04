@@ -1,0 +1,60 @@
+commit 3cd718c
+toolchain rustc 1.97.0 (2d8144b78 2026-07-07)
+link-time optimisation off
+start 2026-12-04 05:50:01 UTC
+kernel-vs-best: step B3, find and set on known keys (crates/kernel/DESIGN.md 5.6)
+kernel: switch off, tally off (CP6); best: notices off, keys hashed first, no huge pages asked
+box: 4 cores, load 0.98 0.71 1.18
+frame: 1000000 rows; 256 whole-row sets a step, 2000 steps a round (512000 records); 21 rounds, the forms in turn
+made: asks and four stores in 1640 ms (not timed)
+check: after a round of each form, all 1000000 rows agree in value and version
+round  0: words 148.7 ns, bytes 129.8 ns, best 112.8 ns, cold 300.4 ns
+round  1: words 150.8 ns, bytes 111.9 ns, best 98.4 ns, cold 243.0 ns
+round  2: words 164.1 ns, bytes 143.9 ns, best 99.8 ns, cold 300.4 ns
+round  3: words 180.1 ns, bytes 159.4 ns, best 119.3 ns, cold 356.9 ns
+round  4: words 157.4 ns, bytes 121.0 ns, best 103.3 ns, cold 403.8 ns
+round  5: words 154.2 ns, bytes 174.7 ns, best 133.4 ns, cold 410.3 ns
+round  6: words 133.9 ns, bytes 110.8 ns, best 96.4 ns, cold 239.4 ns
+round  7: words 134.8 ns, bytes 109.9 ns, best 97.6 ns, cold 242.1 ns
+round  8: words 141.9 ns, bytes 119.5 ns, best 99.5 ns, cold 289.6 ns
+round  9: words 137.1 ns, bytes 120.8 ns, best 100.9 ns, cold 246.1 ns
+round 10: words 142.4 ns, bytes 128.9 ns, best 102.2 ns, cold 277.4 ns
+round 11: words 137.4 ns, bytes 114.4 ns, best 111.3 ns, cold 274.7 ns
+round 12: words 191.6 ns, bytes 141.2 ns, best 122.4 ns, cold 370.0 ns
+round 13: words 174.6 ns, bytes 133.1 ns, best 104.3 ns, cold 327.6 ns
+round 14: words 140.2 ns, bytes 119.6 ns, best 107.4 ns, cold 236.1 ns
+round 15: words 183.8 ns, bytes 151.1 ns, best 97.3 ns, cold 279.0 ns
+round 16: words 136.5 ns, bytes 166.8 ns, best 136.1 ns, cold 394.7 ns
+round 17: words 135.2 ns, bytes 141.0 ns, best 95.5 ns, cold 228.2 ns
+round 18: words 166.5 ns, bytes 127.2 ns, best 99.7 ns, cold 293.6 ns
+round 19: words 133.3 ns, bytes 113.6 ns, best 94.6 ns, cold 274.0 ns
+round 20: words 141.0 ns, bytes 111.7 ns, best 99.7 ns, cold 267.2 ns
+form words: median 142.4 ns a record (low 133.3 ns, high 191.6 ns)
+form bytes: median 127.2 ns a record (low 109.9 ns, high 174.7 ns)
+form best : median 100.9 ns a record (low 94.6 ns, high 136.1 ns)
+form cold : median 279.0 ns a record (low 228.2 ns, high 410.3 ns)
+ok PK1 words over best: median 1.414 times (bar 1.800)
+ok PK8 words minus bytes: median 22.4 ns a record, 1.187 times (bar 48.0 ns more)
+cold over words: median 1.894 times (no bar: what warming is worth here)
+ok equals, 17 keys reversed: median 1411.0 ns a call, the strict read 709.5 ns, 2.009 times (bar under 50.000)
+ok equals, 64 keys reversed: median 6797.2 ns a call, the strict read 2365.6 ns, 2.782 times (bar under 50.000)
+ok equals, 300 keys reversed: median 46705.4 ns a call, the strict read 11143.8 ns, 4.014 times (bar under 50.000)
+ok equals, 10000 keys reversed: median 2566061.2 ns a call, the strict read 458513.7 ns, 5.501 times (bar under 50.000)
+spread u{i}          10000 keys:  8 of 64 tables empty; fewest 0, most 580 a table (even 156)
+spread user:{i}      10000 keys: 12 of 64 tables empty; fewest 0, most 500 a table (even 156)
+spread {i:08}        10000 keys:  8 of 64 tables empty; fewest 0, most 670 a table (even 156)
+spread uuid-like     10000 keys:  0 of 64 tables empty; fewest 136, most 187 a table (even 156)
+spread u64 be        10000 keys: 62 of 64 tables empty; fewest 0, most 6984 a table (even 156)
+spread u64 le        10000 keys:  0 of 64 tables empty; fewest 137, most 171 a table (even 156)
+spread u32 be        10000 keys: 63 of 64 tables empty; fewest 0, most 10000 a table (even 156)
+spread u{i}        1000000 keys:  0 of 64 tables empty; fewest 12720, most 18950 a table (even 15625)
+spread user:{i}    1000000 keys:  0 of 64 tables empty; fewest 12506, most 19200 a table (even 15625)
+spread {i:08}      1000000 keys:  0 of 64 tables empty; fewest 13090, most 18350 a table (even 15625)
+spread uuid-like   1000000 keys:  0 of 64 tables empty; fewest 15355, most 15871 a table (even 15625)
+spread u64 be      1000000 keys: 37 of 64 tables empty; fewest 0, most 95399 a table (even 15625)
+spread u64 le      1000000 keys:  0 of 64 tables empty; fewest 15550, most 15717 a table (even 15625)
+spread u32 be      1000000 keys: 43 of 64 tables empty; fewest 0, most 120372 a table (even 15625)
+sizes at 1000000 rows: 977 chunks of 1024 places (122 MiB); the key index 2621440 slots (20 MiB), 32768 to 65536 a table
+long rows: 10000 rows set to 200 bytes, then back to 30: 10000 buffers made, 0 held, 10000 spare, keeping 2048890 bytes of room for no row
+huge pages: system always [madvise] never, this process AnonHugePages 0 kB
+ok kernel-vs-best (timed numbers provisional: V5-41)

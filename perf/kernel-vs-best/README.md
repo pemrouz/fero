@@ -81,28 +81,33 @@ DESIGN 5.6 lists what keeps the two sides like for like. Here is how the bench h
 
 ### Two limits
 
-1. **Calls across a crate line.** For PK1 this leans against the kernel, so PK1 holding here holds with room. With no link-time optimisation, most of the bench's calls into the kernel are real calls: the hash, `KeyWords::pack`, `Chunks::place`, `Place::key_is` and `set_value`, several a record. Best does its whole step inside two calls. The compiler still inlines a few small functions across the line by itself: `Place::word`, `here_applied` and `set_applied`. For PK8 the two place forms must pay the same calls, so the byte form's twins of those three, and the helpers they call, are marked `#[inline]`, and `calls.mjs` fails if a method of one form is a call where its twin is inlined. Before that fix the byte form paid about three calls a record the kernel's did not, and PK8 read too low. Built once with link-time optimisation, PK1 read 1.227 against 1.329 to 1.333 without (below). The kernel's own judge (B5) will call these inside its crate.
+1. **Calls across a crate line.** For PK1 this leans against the kernel, so PK1 holding here holds with room. With no link-time optimisation, most of the bench's calls into the kernel are real calls: the hash, `KeyWords::pack`, `Chunks::place`, `Place::key_is` and `set_value`, several a record. Best does its whole step inside two calls. The compiler still inlines a few small functions across the line by itself: `Place::word`, `here_applied` and `set_applied`. For PK8 the two place forms must pay the same calls, so the byte form's twins of those three, and the helpers they call, are marked `#[inline]`, and `calls.mjs` fails if a method of one form is a call where its twin is inlined. Before that fix the byte form paid about three calls a record the kernel's did not, and PK8 read too low. Built once with link-time optimisation, PK1 read 1.224 against 1.351 to 1.429 without, while PK8 read 20.3 ns, about as without (below): the crate line now leans only on PK1. The kernel's own judge (B5) will call these inside its crate.
 2. **The warming is the bench's.** It may lean either way. DESIGN 0, pick 3, puts hash-first warming inside the judge's `Input::Asks` (B5). Until then the bench builds it from the kernel's public pieces: `Index::find` with a test that takes the first entry of the hash, then `Place::word` of words 4 and 15. Best's warming touches the same things (`warm_split`, then `warm_slots`).
 
-A first try warmed only the first cache line of each place, where best warms both. It read PK1 at 1.936, past the bar. With both lines warmed, as best does, it reads 1.33 to 1.39. That try was fixed before the runs recorded here, so it is not one of them.
+At step B3 a first try warmed only the first cache line of each place, where best warms both, and it read PK1 past the bar. It was fixed before any run was kept, and it is not kept as a file, so no number of it is given here.
 
 ## Readings at step B3 (provisional, V5-41)
 
-Three runs on 2026-12-04, one after another, with the box's load under 1 (on 4 cores). Each is 21 rounds with the forms in turn; each number is the median of the rounds, in nanoseconds a record. The whole output of each run is in `results/`.
+Eight runs on 2026-12-04, from 05:46 to 05:55 UTC, at commit `3cd718c`, with the box's load under 1 (on 4 cores). Between them ran the dial tries below, and after the first five one look with link-time optimisation. Each run is 21 rounds with the forms in turn; each number is the median of the rounds, in nanoseconds a record. Each run's whole output, stamped by `run.sh`, is in `results/`.
+
+These replace the readings step B3 first recorded, whose files git's history keeps. Those runs called the byte form with about three calls a record more than the kernel's, so PK8 read too low (12.4 to 14.7 ns in its kept runs), and they ran `cold` on `words`' store just before `words` (see "Like for like").
 
 | Run | words | bytes | best | cold | PK1 (bar 1.8) | PK8 (bar 48 ns) | cold over words |
 |---|---|---|---|---|---|---|---|
-| [1](results/run-1.txt) | 124.3 | 110.3 | 92.7 | 255.6 | 1.329 | 14.7 ns | 2.002 |
-| [2](results/run-2.txt) | 125.6 | 111.7 | 95.2 | 238.1 | 1.333 | 12.4 ns | 1.891 |
-| [3](results/run-3.txt) | 122.4 | 109.6 | 91.7 | 228.0 | 1.330 | 12.7 ns | 1.839 |
-| [with link-time optimisation](results/lto-look.txt), not a pin | 114.8 | 91.1 | 93.2 | 212.6 | 1.227 | 22.0 ns | 1.860 |
+| [1](results/run-1.txt) | 144.6 | 117.1 | 103.5 | 283.3 | 1.381 | 23.8 ns | 1.856 |
+| [2](results/run-2.txt) | 129.8 | 109.0 | 94.1 | 245.8 | 1.357 | 20.7 ns | 1.818 |
+| [3](results/run-3.txt) | 137.8 | 116.9 | 102.8 | 284.2 | 1.351 | 24.1 ns | 2.039 |
+| [4](results/run-4.txt) | 142.4 | 127.2 | 100.9 | 279.0 | 1.414 | 22.4 ns | 1.894 |
+| [5](results/run-5.txt) | 136.7 | 111.4 | 98.9 | 265.9 | 1.401 | 25.3 ns | 1.821 |
+| [6](results/run-6.txt) | 139.0 | 111.5 | 97.3 | 245.3 | 1.429 | 25.8 ns | 1.752 |
+| [7](results/run-7.txt) | 131.6 | 107.9 | 95.9 | 235.2 | 1.379 | 22.7 ns | 1.803 |
+| [8](results/run-8.txt) | 134.5 | 111.7 | 96.9 | 246.4 | 1.363 | 22.1 ns | 1.846 |
+| [with link-time optimisation](results/lto-look.txt), not a pin | 122.9 | 100.7 | 99.1 | 242.7 | 1.224 | 20.3 ns | 1.957 |
 
-Three runs half an hour earlier, from the commit before the last fix to the bench's size line (the same frame), read PK1 at 1.365, 1.391 and 1.374 and PK8 at 15.6, 11.4 and 13.9 ns. They are not kept as files.
-
-- **PK1 holds**: the kernel's find and set takes 1.33 to 1.39 times best's. Inside one run a form's rounds spread widely (`words` from 118 to 186 ns in run 2), which is why the reading is a median of ratios taken round by round.
-- **PK8 holds**: places in words cost 11 to 16 ns a record more than places in bytes, at the bottom of the 10 to 48 ns that DESIGN 2.3's scratch loop gave.
-- **Warming is worth 1.8 to 2.0 times** at a million rows: without it, each record waits for its index entry and its place in turn. The judge must keep hash-first warming when it is built (B5).
-- Best's 92 to 97 ns here is find and set only. Best's README gives 242 ns a record for its kernel thread's whole step, which does much more.
+- **PK1 holds**: the kernel's find and set takes 1.35 to 1.43 times best's. Inside one run a form's rounds spread widely (`words` from 129.5 to 210.4 ns in run 6), which is why the reading is a median of ratios taken round by round. It reads a little higher than step B3's first kept runs (1.329 to 1.333), as the review's note on `cold`'s store foretold; one form's runs drift on this box, so how much of that is the store and how much the box is not known.
+- **PK8 holds**: places in words cost 21 to 26 ns a record more than places in bytes, 1.19 to 1.23 times, inside the 10 to 48 ns of DESIGN 2.3's scratch loop. With link-time optimisation, where both forms are inlined, it reads 20.3 ns, about the same.
+- **Warming is worth 1.75 to 2.04 times** at a million rows: without it, each record waits for its index entry and its place in turn. The judge must keep hash-first warming when it is built (B5).
+- Best's 94 to 104 ns here is find and set only. Best's README gives 242 ns a record for its kernel thread's whole step, which does much more.
 
 ## `equals` on wide rows
 
@@ -110,12 +115,12 @@ Three runs half an hour earlier, from the commit before the last fix to the benc
 
 | Keys | equals | strict read | equals over read |
 |---|---|---|---|
-| 17 | 1.28 to 1.32 µs | 0.68 to 0.72 µs | 1.86 to 1.96 |
-| 64 | 6.1 to 6.3 µs | 2.2 to 2.3 µs | 2.79 to 2.94 |
-| 300 | 41 to 43 µs | 10.3 to 10.5 µs | 3.98 to 4.18 |
-| 10,000 | 2.44 to 2.48 ms | 0.44 to 0.45 ms | 5.47 to 5.60 |
+| 17 | 1.36 to 1.67 µs | 0.71 to 0.79 µs | 1.88 to 2.04 |
+| 64 | 6.3 to 8.1 µs | 2.2 to 2.8 µs | 2.78 to 3.01 |
+| 300 | 43 to 47 µs | 10.7 to 11.4 µs | 3.92 to 4.30 |
+| 10,000 | 2.45 to 2.78 ms | 0.45 to 0.50 ms | 5.35 to 5.62 |
 
-17 keys is the first width `equals` looks up sorted. Its cost grows as `n log n` and the read's as `n`, so the ratio grows slowly with the width. Every width is far under the bar of 50 that `wire`'s test holds (`crates/wire/tests/value.rs`, now at the same four widths). DESIGN gives no rule for a tighter bar, so none is set here.
+The ranges are over the eight runs above. 17 keys is the first width `equals` looks up sorted. Inside one object its cost grows as `n log n` and the read's as `n`, so the ratio grows slowly with the width. Every width is far under the bar of 50 that `wire`'s test holds (`crates/wire/tests/value.rs`, at the same four widths). DESIGN gives no rule for a tighter bar, so none is set here; a tighter one is the owner's, an open point (DESIGN 7.2). This reads flat objects only: a deep row, its keys out of step at every level, costs more, and nothing bounds it yet (`equals`' comment in `crates/wire/src/value.rs`; DESIGN 7.2).
 
 ## Counted readings
 
@@ -152,17 +157,17 @@ Counters held as raw big-endian bytes, as keys kept in order often are, crowd in
 
 The row store's dials are the chunk size (1,024 places), the key index's 64 tables, and the pool of kept answers (DESIGN 7.2). They are the kernel's constants, so this bench reads them as they are. Their first values stand from step B3: the frame above is the first measured reading at those values. Slice 1b's runs settle them.
 
-To see whether the frame tells the dials apart, the bench ran once against scratch copies of the kernel, each with one constant changed, between the two sets of runs above. The copies are not kept, so these are one run each:
+To see whether the frame tells the dials apart, the bench ran against copies of the kernel, each with one constant changed, made from commit `3cd718c` and not kept. The four tries ran one each between runs 1 and 5 above, in turn with them. The two that read above the runs as built ran again between runs 6 and 8. Each try's whole output is in `results/`, its first line naming the constant changed:
 
-| Kernel | words | best | PK1 | PK8 | What it holds at a million rows |
-|---|---|---|---|---|---|
-| 256 places a chunk | 130.7 | 93.8 | 1.388 | 13.1 ns | 3,907 chunks |
-| 1,024 places a chunk, 64 tables (as built) | 122.4 to 134.2 | 91.7 to 97.2 | 1.329 to 1.391 | 11.4 to 15.6 ns | 977 chunks; 2,621,440 index slots (20 MiB), 32,768 to 65,536 a table |
-| 4,096 places a chunk | 125.7 | 92.6 | 1.355 | 13.7 ns | 245 chunks |
-| 16 tables | 134.4 | 98.3 | 1.381 | 15.9 ns | 2,228,224 index slots (17 MiB), 131,072 to 262,144 a table |
-| 256 tables | 131.9 | 97.0 | 1.361 | 14.7 ns | 2,863,104 index slots (21 MiB), 4,096 to 16,384 a table |
+| Kernel | Run | words | best | PK1 | PK8 | What it holds at a million rows |
+|---|---|---|---|---|---|---|
+| 256 places a chunk | [1](results/dial-chunk-256.txt) | 134.5 | 95.4 | 1.413 | 22.6 ns | 3,907 chunks |
+| 1,024 places a chunk, 64 tables (as built) | runs 1 to 8 | 129.8 to 144.6 | 94.1 to 103.5 | 1.351 to 1.429 | 20.7 to 25.8 ns | 977 chunks; 2,621,440 index slots (20 MiB), 32,768 to 65,536 a table |
+| 4,096 places a chunk | [1](results/dial-chunk-4096.txt), [2](results/dial-chunk-4096-2.txt) | 153.3, 133.0 | 101.5, 97.0 | 1.467, 1.379 | 26.8, 24.2 ns | 245 chunks |
+| 16 tables | [1](results/dial-tables-16.txt) | 150.0 | 104.3 | 1.398 | 22.5 ns | 2,228,224 index slots (17 MiB), 131,072 to 262,144 a table |
+| 256 tables | [1](results/dial-tables-256.txt), [2](results/dial-tables-256-2.txt) | 154.5, 138.1 | 105.8, 97.6 | 1.451, 1.413 | 26.5, 25.4 ns | 2,863,104 index slots (21 MiB), 4,096 to 16,384 a table |
 
-Every try's PK1 falls inside the six runs' spread as built (1.329 to 1.391), and its PK8 within 0.3 ns of theirs. So find and set on known keys does not tell these values apart, and the first values stand. What does tell them apart is not in this frame: a chunk's size is the room a small region holds and does not use (128 KiB at 1,024 places), and a table's size is how much one doubling copies, a pause on the writer's thread (at a million rows a doubling makes a table of up to 512 KiB with 64 tables, 2 MiB with 16). Slice 1b's runs, with real regions and real growth, settle them. The pool of kept answers does not exist before step B5.
+Every try's PK1 falls inside the eight runs' spread as built (1.351 to 1.429) but two first tries, 4,096 places a chunk (1.467) and 256 tables (1.451), and those two read inside it when run again (1.379 and 1.413). Every try's PK8 is within about 1 ns of the runs as built (20.7 to 25.8 ns). So find and set on known keys does not tell these values apart past the box's noise, no value read faster, and the first values stand. What does tell them apart is not in this frame: a chunk's size is the room a small region holds and does not use (128 KiB at 1,024 places), and a table's size is how much one doubling copies, a pause on the writer's thread (at a million rows a doubling makes a table of up to 512 KiB with 64 tables, 2 MiB with 16). Slice 1b's runs, with real regions and real growth, settle them. The pool of kept answers does not exist before step B5.
 
 ## Files
 
@@ -171,5 +176,6 @@ Every try's PK1 falls inside the six runs' spread as built (1.329 to 1.391), and
 - `bytes/`: the kernel's place written as bytes, for PK8 only.
 - `calls.mjs`: the check that the two place forms are called alike.
 - `run.sh`: one run, stamped with its commit, toolchain and start, for `results/`.
-- `results/run-1.txt` to `run-3.txt`: the three recorded runs, whole.
+- `results/run-1.txt` to `run-8.txt`: the eight recorded runs, whole.
 - `results/lto-look.txt`: one run built with link-time optimisation, not a pin.
+- `results/dial-*.txt`: the dial tries, each against a copy of the kernel with one constant changed.
