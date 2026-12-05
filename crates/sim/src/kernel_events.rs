@@ -999,9 +999,10 @@ fn apply_rows(b: &mut Bench) -> Result<(), String> {
 /// asks as the old leader does, and seals its first batch where the old
 /// leader's next would start, with the same records. The folded entry
 /// applies from its bytes, and the log end the new leader judged past it
-/// holds through that apply, on a key with a place and on one that moves
-/// from the overlay to its place there; its own batch applies from its
-/// tail rows.
+/// holds through that apply: on a key with a place whose log end is its
+/// record there, on one with a place written past its record, and on one
+/// that moves from the overlay to its place; its own batch applies from
+/// its tail rows.
 fn gain_table(b: &mut Bench) -> Result<(), String> {
     let mut f = Bench::new();
     gain(b, 1);
@@ -1029,14 +1030,14 @@ fn gain_table(b: &mut Bench) -> Result<(), String> {
     want(f.g.applied() == 2 && rows_of(&f) == rows_of(b), "the gain applied nothing")?;
     // The same asks on both: a field write guarded by w's version at the
     // log end, a repeat of a number in entry 3, a gap, the stale write
-    // sent once more, and a field write of x, which has a place, past its
-    // record in entry 3.
+    // sent once more, and a set of y, which has a place, past its remove
+    // in entry 3. x's log end stays at its record there.
     let next = [
         set("w", &["b"], Value::Int(1), 8).guard(5),
         set("x", &["a"], Value::Int(5), 4).copy(2),
         set("q", &[], Value::Int(1), 11).before(10),
         stale.copy(2),
-        set("x", &["a"], Value::Int(6), 9),
+        set("y", &[], Value::Int(4), 9),
     ];
     judge(b, &next);
     let (vb, nb, wb) = (verdicts(b), now(b), waiting(b));
@@ -1052,8 +1053,8 @@ fn gain_table(b: &mut Bench) -> Result<(), String> {
     want(old.0 == 8 && (new.0, new.1, &new.2) == (old.0, 3, &old.2), &what)?;
     // The new leader appends its batch after its own empty entry; then the
     // old leader's entry commits and applies from its bytes, and the log
-    // end holds: x's place keeps the version its write past entry 3 gave,
-    // and w's new place the overlay's.
+    // end holds: x's place keeps its record's facts, y's the set past
+    // entry 3 gave, and w's new place the overlay's.
     f.step(Input::Appended { index: 5, term: 3 });
     let before = facts(&f);
     f.step(Input::Committed { index: 3 });
@@ -1063,15 +1064,15 @@ fn gain_table(b: &mut Bench) -> Result<(), String> {
     apply(&mut f, 3, 1, &e3);
     want(f.g.tally().from_parts == 0, "the old leader's entry applies from its bytes")?;
     want(facts(&f) == before, &format!("the log end holds through the apply: {:?}, {before:?}", facts(&f)))?;
-    let mut x = Vec::new();
+    let mut y = Vec::new();
     f.g.log_end(&f.chunks, &mut |e| {
-        if let EndItem::Row { key: k, version: v, overlay, .. } = e {
-            if k == key("x").as_slice() {
-                x.push((v, overlay));
+        if let EndItem::Row { key: k, version: v, here, overlay } = e {
+            if k == key("y").as_slice() {
+                y.push((v, here, overlay));
             }
         }
     });
-    want(x == [(version(9), false)], &format!("x's place keeps its log end past entry 3's record: {x:?}"))?;
+    want(y == [(version(9), true, false)], &format!("y's place keeps its log end past entry 3's record: {y:?}"))?;
     let mut g = Bench::new();
     for (i, t, d) in [(1, 1, &[][..]), (2, 1, &e2), (3, 1, &e3)] {
         apply(&mut g, i, t, d);
