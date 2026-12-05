@@ -18,13 +18,14 @@
 //! E2's asks and E4's judge, whose asks are written here by hand too. Step
 //! B6 adds E5's seal, E6's commit and E7's apply from the judge's tail
 //! rows, and E4 seals, commits and applies its records the leader's way.
+//! Step B7 adds E5's dropped proposal, E8's gain, E9's loss and E10's cut.
 
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::lead::SLOTS;
+use crate::lead::{MOVED, NO_LEADER, SLOTS, UNKNOWN};
 use kernel::chunks::CHUNK;
 use kernel::judge::{ABSENT_ROW, CONFLICT, GAP};
 use kernel::{Answer, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem, Verdict};
@@ -76,13 +77,17 @@ pub struct Table {
 }
 
 /// Every table, in the page's order of events.
-pub const TABLES: [Table; 8] = [
+pub const TABLES: [Table; 12] = [
     Table { name: "asks", event: "E2", run: asks },
     Table { name: "judge", event: "E4", run: judge_table },
     Table { name: "seal", event: "E5", run: seal_table },
+    Table { name: "drop", event: "E5", run: drop_table },
     Table { name: "commit", event: "E6", run: commit_table },
     Table { name: "apply-bytes", event: "E7", run: apply_bytes },
     Table { name: "apply-rows", event: "E7", run: apply_rows },
+    Table { name: "gain", event: "E8", run: gain_table },
+    Table { name: "loss", event: "E9", run: loss_table },
+    Table { name: "cut", event: "E10", run: cut_table },
     Table { name: "follower", event: "E11", run: follower },
     Table { name: "new-copy", event: "E12", run: new_copy },
 ];
@@ -411,10 +416,69 @@ fn applied_mark(b: &Bench) -> Option<u64> {
     found
 }
 
-/// A gain of `term` with nothing to fold: a new copy leads (step B6; the
-/// fold is step B7's).
+/// A gain of `term` with nothing to fold: a new copy leads.
 fn gain(b: &mut Bench, term: u64) {
     b.step(Input::Gained { term, tail: &[] });
+}
+
+/// A gain of `term` with the log's tail `tail`: each entry past the
+/// applied state, as its index, its term and its bytes.
+fn gain_on(b: &mut Bench, term: u64, tail: &[(u64, u64, &[u8])]) {
+    let entries: Vec<Entry<'_>> = tail.iter().map(|&(index, term, data)| Entry { index, term, data }).collect();
+    b.step(Input::Gained { term, tail: &entries });
+}
+
+/// The whole log end as a table compares two copies: each item, as a set.
+fn ends(b: &Bench) -> Vec<String> {
+    let mut out = Vec::new();
+    b.g.log_end(&b.chunks, &mut |e| out.push(format!("{e:?}")));
+    out.sort();
+    out
+}
+
+/// The log end as [`ends`] gives it, each key's facts without whether only
+/// the overlay holds it: an apply moves a key from the overlay to its place
+/// and leaves its facts as they were.
+fn facts(b: &Bench) -> Vec<String> {
+    let mut out = Vec::new();
+    b.g.log_end(&b.chunks, &mut |e| {
+        out.push(match e {
+            EndItem::Row { key, version, here, .. } => format!("Row {key:?} {version:?} {here}"),
+            other => format!("{other:?}"),
+        });
+    });
+    out.sort();
+    out
+}
+
+/// `Ok` when the whole log end is the applied state: each place's facts,
+/// no key in the overlay, and each slot's sequence, each stream's mark and
+/// kept answers and writer time as applied.
+fn want_end_is_applied(b: &Bench, what: &str) -> Result<(), String> {
+    want_end_applied(b, what)?;
+    let (mut overlay, mut end) = (0u32, Vec::new());
+    b.g.log_end(&b.chunks, &mut |e| match e {
+        EndItem::Row { overlay: true, .. } => overlay += 1,
+        EndItem::Row { .. } => {}
+        EndItem::Seq { slot, seq } => end.push(TableItem::Seq { slot, seq }),
+        EndItem::Mark { slot, stream, mark } => end.push(TableItem::Mark { slot, stream, mark }),
+        EndItem::Kept { slot, stream, number, code, version, current, index } => {
+            end.push(TableItem::Kept { slot, stream, number, code, version, current, index });
+        }
+        EndItem::Time(t) => end.push(TableItem::Time(t)),
+    });
+    want(overlay == 0, &format!("{what}: {overlay} keys are still in the overlay"))?;
+    let mut applied = table_of(b);
+    applied.sort_unstable();
+    end.sort_unstable();
+    want(end == applied, &format!("{what}: the log end's tables are {end:?}, applied {applied:?}"))
+}
+
+/// The head's offset and term of a sealed batch, and its records' bytes.
+fn sealed_parts(data: &[u8], what: &str) -> Result<(u64, u64, Vec<u8>), String> {
+    let mut keys = Keys::new();
+    let read = wire::batch::read(data, &mut keys).map_err(|why| format!("{what}: the batch does not read: {why:?}"))?;
+    Ok((read.head().base, read.head().term, read.records_bytes().to_vec()))
 }
 
 /// Seals the open batch with `clock` and takes the sealed batch out of the
@@ -685,6 +749,65 @@ fn seal_table(b: &mut Bench) -> Result<(), String> {
     want(b.g.applied() == 0 && applied_mark(b).is_none(), "nothing is applied before a commit")
 }
 
+/// E5, a dropped proposal (`writer-judging.11`): Raft dropped the newest
+/// batch sealed. Each answer resting on it or on the open batch goes now,
+/// in the order judged: `moved` naming the transfer's target, or
+/// `no-leader` naming none when there is none. The answers on an entry
+/// already appended wait on. The log end is built again without the
+/// batch dropped, as a gain with the same tail builds it, so the judge
+/// takes the resent writes again and the next batch starts where the
+/// dropped one did.
+fn drop_table(b: &mut Bench) -> Result<(), String> {
+    let v = version;
+    gain(b, 1);
+    apply(b, 1, 1, &[]);
+    judge(b, &[set("x", &[], obj(&[("a", 1)]), 1), set("y", &[], Value::Int(2), 2)]);
+    let e2 = seal_open(b, 3);
+    b.step(Input::Appended { index: 2, term: 1 });
+    judge(
+        b,
+        &[set("x", &["a"], Value::Int(5), 3), set("w", &[], obj(&[]), 4), set("y", &[], Value::Int(3), 5).guard(9)],
+    );
+    let what = "two takes, then a first send's refusal resting on the open batch";
+    want_judged(b, &[Verdict::Taken(v(3)), Verdict::Taken(v(4)), Verdict::Conflict(v(2))], &[], what)?;
+    let _ = seal_open(b, 4);
+    b.step(Input::Dropped { target: Some(2), tail: &[Entry { index: 2, term: 1, data: &e2 }] });
+    let moved = |n| (n, 0, MOVED, None, None, false);
+    let got = now(b);
+    want(got == [moved(3), moved(4), moved(5)], &format!("the dropped batch's answers go `moved`: {got:?}"))?;
+    want(b.fx.answers.iter().all(|a| a.server == Some(2)), "each `moved` names the transfer's target")?;
+    want(waiting(b) == [done(1, 0, 1), done(2, 0, 2)], "the answers on entry 2 wait on")?;
+    // A copy that gains with entry 2 in its tail builds the same log end.
+    let mut g = Bench::new();
+    apply(&mut g, 1, 1, &[]);
+    gain_on(&mut g, 1, &[(2, 1, &e2)]);
+    want(ends(b) == ends(&g), &format!("the log end built again: {:?}, a gain's {:?}", ends(b), ends(&g)))?;
+    // The writer sends its writes again; they are taken again, at the same
+    // versions, and the next batch starts where the dropped one did.
+    let again = [set("x", &["a"], Value::Int(5), 3), set("w", &[], obj(&[]), 4)];
+    judge(b, &again);
+    judge(&mut g, &again);
+    want_judged(b, &[Verdict::Taken(v(3)), Verdict::Taken(v(4))], &[], "the writes sent again")?;
+    let e3 = seal_open(b, 5);
+    let (mine, theirs) = (sealed_parts(&e3, "the next batch")?, sealed_parts(&seal_open(&mut g, 5), "a gain's batch")?);
+    want(mine.0 == 3 && mine == theirs, &format!("the next batch starts at offset 3, as a gain's does: {mine:?}"))?;
+    b.step(Input::Appended { index: 3, term: 1 });
+    b.step(Input::Committed { index: 3 });
+    let got = now(b);
+    let all = [done(1, 0, 1), done(2, 0, 2), done(3, 0, 3), done(4, 0, 4)];
+    want(got == all, &format!("the commit sends them: {got:?}"))?;
+    apply(b, 2, 1, &e2);
+    apply(b, 3, 1, &e3);
+    want_rows(b, &[("x", 3, obj(&[("a", 5)])), ("y", 2, Value::Int(2)), ("w", 4, obj(&[]))], "applied")?;
+    // With no leader known, a dropped batch's answers go `no-leader`.
+    judge(b, &[set("q", &[], Value::Int(1), 5)]);
+    let _ = seal_open(b, 6);
+    b.step(Input::Dropped { target: None, tail: &[] });
+    let got = now(b);
+    want(got == [(5, 0, NO_LEADER, None, None, false)], &format!("with no target, `no-leader`: {got:?}"))?;
+    want(b.fx.answers.iter().all(|a| a.server.is_none()), "`no-leader` names no server")
+}
+
 /// E6, the commit: an answer waits until the entry that holds its record
 /// commits, then goes, in the order judged: a take's and a remove of
 /// nothing's (`writer-judging.10`), a resend's logged refusal's
@@ -855,8 +978,8 @@ fn apply_rows(b: &mut Bench) -> Result<(), String> {
     want(end_row(b, "k") == Some((8, true, false)), "k has a place, which holds its field write's log-end facts")?;
     want(rows_of(b) == rows_of(&f) && b.g.window() == f.g.window(), "entry 3 made the follower's rows and notices")?;
     // Entry 4 is another term's at the index the leader appended its batch
-    // at: in a world the loss comes first (step B7), here the door is given
-    // it alone. The entry applies from its own bytes, not the tail rows.
+    // at: in a world the loss comes first (E9's table), here the door is
+    // given it alone. The entry applies from its own bytes, not the tail rows.
     let _ = seal_open(b, 9);
     b.step(Input::Appended { index: 4, term: 1 });
     b.step(Input::Committed { index: 4 });
@@ -864,6 +987,175 @@ fn apply_rows(b: &mut Bench) -> Result<(), String> {
     apply(b, 4, 2, &theirs);
     let what = "entry 4, of term 2, applied from its bytes: q is there, and k's field write is not";
     want_rows(b, &[("x", 5, obj(&[("a", 2), ("b", 3)])), ("k", 7, obj(&[])), ("q", 8, Value::Int(5))], what)
+}
+
+/// E8, a gain: before any judgement the log end is built again from the
+/// applied state and the log's tail (`writer-judging.5`). A follower that
+/// gains with the old leader's last batch in its tail, and a new leader's
+/// empty entry after it, holds the old leader's log end, judges the next
+/// asks as the old leader does, and seals its first batch where the old
+/// leader's next would start, with the same records. The folded entry
+/// applies from its bytes, and the log end the new leader judged past it
+/// holds through that apply; its own batch applies from its tail rows.
+fn gain_table(b: &mut Bench) -> Result<(), String> {
+    let mut f = Bench::new();
+    gain(b, 1);
+    for g in [&mut *b, &mut f] {
+        apply(g, 1, 1, &[]);
+    }
+    judge(b, &[set("x", &[], obj(&[("a", 1)]), 1), set("y", &[], Value::Int(2), 2), remove("z", &[], 3)]);
+    let (_, e2) = seal_through(b, 2, 1, 4);
+    apply(&mut f, 2, 1, &e2);
+    let stale = set("y", &[], Value::Int(3), 7).guard(1);
+    judge(
+        b,
+        &[
+            set("x", &["a"], Value::Int(5), 4),
+            set("w", &[], obj(&[]), 5),
+            remove("y", &[], 6),
+            stale.clone().copy(1),
+            set("w", &["b"], Value::Int(1), 8).guard(9),
+        ],
+    );
+    let e3 = seal_open(b, 6);
+    b.step(Input::Appended { index: 3, term: 1 });
+    gain_on(&mut f, 3, &[(3, 1, &e3), (4, 2, &[])]);
+    want(ends(&f) == ends(b), &format!("the gain built the old leader's log end: {:?}, {:?}", ends(&f), ends(b)))?;
+    want(f.g.applied() == 2 && rows_of(&f) == rows_of(b), "the gain applied nothing")?;
+    // The same asks on both: a field write guarded by w's version at the
+    // log end, a repeat of a number in entry 3, a gap, and the stale write
+    // sent once more.
+    let next = [
+        set("w", &["b"], Value::Int(1), 8).guard(5),
+        set("x", &["a"], Value::Int(5), 4).copy(2),
+        set("q", &[], Value::Int(1), 11).before(10),
+        stale.copy(2),
+    ];
+    judge(b, &next);
+    let (vb, nb, wb) = (verdicts(b), now(b), waiting(b));
+    judge(&mut f, &next);
+    let what = format!("the new leader judges as the old one: {:?} {:?}, {vb:?} {nb:?}", verdicts(&f), now(&f));
+    want(verdicts(&f) == vb && now(&f) == nb, &what)?;
+    want(wb.ends_with(&waiting(&f)), &format!("the same answers wait: {:?}", waiting(&f)))?;
+    want(vb.first() == Some(&Verdict::Taken(version(8))), "the guard read w's version at the log end")?;
+    let old = sealed_parts(&seal_open(b, 7), "the old leader's batch")?;
+    let fdata = seal_open(&mut f, 7);
+    let new = sealed_parts(&fdata, "the new leader's batch")?;
+    let what = format!("the first batch starts at offset 8, of term 3, with the same records: {new:?}, {old:?}");
+    want(old.0 == 8 && (new.0, new.1, &new.2) == (old.0, 3, &old.2), &what)?;
+    // The new leader appends its batch after its own empty entry; then the
+    // old leader's entry commits and applies from its bytes, and the log
+    // end holds.
+    f.step(Input::Appended { index: 5, term: 3 });
+    let before = facts(&f);
+    f.step(Input::Committed { index: 3 });
+    let sent = now(&f);
+    let repeats = [done(4, 2, 4), (7, 2, CONFLICT, None, Some(6), false)];
+    want(sent == repeats, &format!("entry 3's commit sends the repeats of its records' answers: {sent:?}"))?;
+    apply(&mut f, 3, 1, &e3);
+    want(f.g.tally().from_parts == 0, "the old leader's entry applies from its bytes")?;
+    want(facts(&f) == before, &format!("the log end holds through the apply: {:?}, {before:?}", facts(&f)))?;
+    let mut g = Bench::new();
+    for (i, t, d) in [(1, 1, &[][..]), (2, 1, &e2), (3, 1, &e3)] {
+        apply(&mut g, i, t, d);
+    }
+    want(rows_of(&f) == rows_of(&g) && table_of(&f) == table_of(&g), "the apply made a follower's rows and tables")?;
+    apply(&mut f, 4, 2, &[]);
+    f.step(Input::Committed { index: 5 });
+    want(now(&f) == [done(8, 0, 8)] && waiting(&f).is_empty(), "entry 5's commit sends its take's answer")?;
+    apply(&mut f, 5, 3, &fdata);
+    want(f.g.tally().from_parts == 1, "the new leader's own batch applies from its tail rows")
+}
+
+/// E9, a loss: every answer waiting goes now, `unknown`, in the order
+/// judged (`writer-judging.3`); the log end goes back to the applied state
+/// (`writer-judging.5`), at a cost of at most one place a tail row (PK7);
+/// nothing waits and the open batch is empty. Rows judged in the term
+/// lost never apply in another (`row-store.9`): another leader's entry at
+/// the index the copy appended applies from its own bytes, as on a
+/// follower. The copy then gains again as a follower does.
+fn loss_table(b: &mut Bench) -> Result<(), String> {
+    let mut f = Bench::new();
+    gain(b, 1);
+    for g in [&mut *b, &mut f] {
+        apply(g, 1, 1, &[]);
+    }
+    judge(b, &[set("x", &[], obj(&[("a", 1)]), 1), set("y", &[], Value::Int(2), 2)]);
+    let (_, e2) = seal_through(b, 2, 1, 3);
+    apply(&mut f, 2, 1, &e2);
+    // Entry 3 holds a field write and a resend's logged refusal, and a
+    // first send's refusal rests on it; the open batch holds a take and a
+    // remove of nothing.
+    let stale = set("y", &[], Value::Int(3), 4).guard(1);
+    judge(b, &[set("x", &["a"], Value::Int(5), 3), stale.copy(1), set("y", &[], Value::Int(3), 5).guard(1)]);
+    let _ = seal_open(b, 4);
+    b.step(Input::Appended { index: 3, term: 1 });
+    judge(b, &[set("w", &[], obj(&[]), 6).before(4), remove("z", &[], 7)]);
+    let before = waiting(b);
+    want(before.len() == 5 && records(b) == 2, &format!("five answers wait: {before:?}"))?;
+    b.step(Input::Lost);
+    let unknown: Vec<Said> = before.iter().map(|w| (w.0, w.1, UNKNOWN, None, None, false)).collect();
+    let got = now(b);
+    want(got == unknown, &format!("each answer waiting goes `unknown`, in the order judged: {got:?}"))?;
+    want(waiting(b).is_empty() && records(b) == 0, "nothing waits, and the open batch is empty")?;
+    want_end_is_applied(b, "after the loss")?;
+    let t = b.g.tally();
+    let what =
+        format!("the reset walked the four tail rows and wrote at most a place each: {} {}", t.resets, t.reset_rows);
+    want(t.reset_rows == 4 && t.resets <= t.reset_rows, &what)?;
+    // Another leader, of term 2, wrote entry 3: it applies from its bytes.
+    let theirs = batch(2, 3, &[Rec::Set("q", &[], Value::Int(5))]);
+    b.step(Input::Cut { from: 3 });
+    for g in [&mut *b, &mut f] {
+        g.step(Input::Committed { index: 3 });
+        apply(g, 3, 2, &theirs);
+    }
+    let what = "entry 3 of term 2 applied from its bytes: q is there, and x's field write is not";
+    want_rows(b, &[("x", 1, obj(&[("a", 1)])), ("y", 2, Value::Int(2)), ("q", 3, Value::Int(5))], what)?;
+    want(rows_of(b) == rows_of(&f) && table_of(b) == table_of(&f), "the rows and tables are a follower's")?;
+    // It gains again, as the follower does.
+    gain(b, 3);
+    gain(&mut f, 3);
+    want(ends(b) == ends(&f), &format!("the gain again: {:?}, a follower's {:?}", ends(b), ends(&f)))?;
+    let next = [set("q", &[], Value::Int(6), 4).guard(3), set("w", &["a"], Value::Int(1), 5)];
+    judge(b, &next);
+    let vb = verdicts(b);
+    judge(&mut f, &next);
+    want(vb == verdicts(&f) && b.g.open() == f.g.open(), "it judges as the follower does")?;
+    want(
+        vb == [Verdict::Taken(version(4)), Verdict::Refused(ABSENT_ROW)],
+        &format!("q's guard holds; w is not there: {vb:?}"),
+    )
+}
+
+/// E10, a cut: the log is cut from an index. No row, table or log-end
+/// fact changes, on a follower or on a copy whose own entry was cut after
+/// its loss, and the entry written at that index next applies from its
+/// bytes.
+fn cut_table(b: &mut Bench) -> Result<(), String> {
+    apply(b, 1, 1, &[]);
+    apply(b, 2, 1, &batch(1, 1, &[Rec::Set("x", &[], obj(&[]))]));
+    let seen = (rows_of(b), table_of(b), ends(b), b.g.applied());
+    b.step(Input::Cut { from: 3 });
+    want((rows_of(b), table_of(b), ends(b), b.g.applied()) == seen, "a follower's cut changes nothing")?;
+    apply(b, 3, 2, &batch(2, 2, &[Rec::Set("y", &[], Value::Int(1))]));
+    want_rows(b, &[("x", 1, obj(&[])), ("y", 2, Value::Int(1))], "the entry at the cut index applied")?;
+    // A copy that led, appended entry 2 and lost: its entry is cut, and the
+    // new leader's entry 2 applies from its bytes.
+    let mut l = Bench::new();
+    gain(&mut l, 1);
+    apply(&mut l, 1, 1, &[]);
+    judge(&mut l, &[set("x", &[], Value::Int(1), 1)]);
+    let _ = seal_open(&mut l, 1);
+    l.step(Input::Appended { index: 2, term: 1 });
+    l.step(Input::Lost);
+    let seen = (rows_of(&l), table_of(&l), ends(&l), l.g.applied());
+    l.step(Input::Cut { from: 2 });
+    want((rows_of(&l), table_of(&l), ends(&l), l.g.applied()) == seen, "the cut of its own entry changes nothing")?;
+    l.step(Input::Committed { index: 2 });
+    apply(&mut l, 2, 2, &batch(2, 1, &[Rec::Set("y", &[], Value::Int(1))]));
+    want_rows(&l, &[("y", 1, Value::Int(1))], "the new leader's entry 2 applied from its bytes")?;
+    want(l.g.tally().from_parts == 0, "nothing applied from tail rows")
 }
 
 /// E11, a follower applies: E7 from the log's bytes, each entry once and
