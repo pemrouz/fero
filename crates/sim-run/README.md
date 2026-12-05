@@ -8,7 +8,7 @@ kernel rules.
     cargo run -q --release -p sim-run -- time  <start> <count> <reps>   # times the seeds, one line per repeat
     cargo run -q --release -p sim-run -- lead <config> <start> <count> --option <O> [--plant <P>] [--heal N] [--writes-only] [--path model|kernel]
     cargo run -q --release -p sim-run -- lead-plants --option <O> [--max N] [--only id,...] [--heal N] [--writes-only]
-    cargo run -q --release -p sim-run -- lead-scripts --option <O> [--writes-only]
+    cargo run -q --release -p sim-run -- lead-scripts --option <O> [--writes-only] [--path model|kernel]
     cargo run -q --release -p sim-run -- lead-path --option <O>
     cargo run -q --release -p sim-run -- lead-sweep --option <O> [--shard i/n] [--from S] [--count N] [--configs a,b] [--control] [--heal N] [--writes-only] [--path model|kernel]
     cargo run -q --release -p sim-run -- lead-cover --option <O> [--control] [--sweep-only] [--configs a,b] [--count N] [--writes-only] [--path model|kernel] <files...>
@@ -114,19 +114,24 @@ read only with calls, so the flag refuses it. Without the flag nothing changes.
 `--path model|kernel` names the path each copy runs (the kernel's
 [design](../kernel/DESIGN.md), 5.3): `model`, the model's own and the default, or `kernel`, the
 [kernel](../kernel/README.md) driven through its door by `sim`'s `KernelPath`. Without the flag, or
-with `--path model`, nothing changes. `lead`, `lead-sweep` and `lead-cover` take the kernel's path,
-and their last lines end `, kernel path`. `lead-sweep` also prints `path <config> kernel` after each
-configuration, and `lead-cover` fails a sweep whose shards ran on the other path (`FAIL lead sweep
-<O>: base has 1 of its 2 shards run on the model's path`), so the two paths' files are never summed
-as one. On the kernel's path the minimum on `transfer-drop` is `MISSED`, since the scripts run on it
-only from step B7. `lead-scripts` refuses the kernel's path until step B7, `lead-plants` until step
-B9 (its plants switch the kernel's rules off) and `lead-path` until stage D (the design, 6); each
-exits 2 having run nothing. A seed on the kernel's path stops at the first input whose function the
-kernel has not built yet, red, with the panic that names the input and the step that builds it. At
-step B1 no input's function is built, and since step B6 only the judge's, the seal's, the append's, the
-commit's, the apply's and a first leader's gain on a new copy are, so every seed still stops at its first input: `FAIL lead base kag-c0 seed 1: kernel: Input::Take is not built yet; step B8
-builds it (DESIGN 6)`, the stand-in's first take (with a listener on, `Input::Listen`). Only `kag-c0` is built for the kernel, and on the
-kernel's path a plant, a call and a hand-in each stop the seed with the step that builds them.
+with `--path model`, nothing changes. `lead`, `lead-sweep`, `lead-cover` and `lead-scripts` take
+the kernel's path, and their last lines end `, kernel path`. `lead-sweep` also prints `path <config>
+kernel` after each configuration, and `lead-cover` fails a sweep whose shards ran on the other path
+(`FAIL lead sweep <O>: base has 1 of its 2 shards run on the model's path`), so the two paths' files
+are never summed as one. On the kernel's path `lead-scripts` runs each scenario with no plant only,
+since the kernel's plants come at step B9, and `lead-cover` reads the minimum on `transfer-drop`
+from that script run on the kernel's path (since step B7). `lead-plants` refuses the kernel's path
+until step B9 (its plants switch the kernel's rules off) and `lead-path` until stage D (the design,
+6); each exits 2 having run nothing. A seed or a script on the kernel's path stops at the first
+input whose function the kernel has not built yet, red, with the panic that names the input and the
+step that builds it. At step B1 no input's function was built; since step B7 the judge's, the
+seal's, the append's, the commit's, the apply's, the gain's, the loss's, the drop's and the cut's
+are. Every seed still stops at the stand-in's first take: `FAIL lead base kag-c0 seed 1: kernel:
+Input::Take is not built yet; step B8 builds it (DESIGN 6)` (with a listener on, `Input::Listen`).
+So does every script, `transfer-drop` too: `lead-scripts --option kag-c0 --path kernel` ends
+`FAILED lead scripts kag-c0: 0 of 21, kernel path`, and `transfer-drop` turns green at B8 at the
+latest (the design, B7's row). Only `kag-c0` is built for the kernel, and on the kernel's path a
+plant, a call and a hand-in each stop the seed with the step that builds them.
 
 `kernel-events` runs the kernel's event tables (the design, 5.2; `sim`'s `kernel_events.rs`) with
 every rule on, one line a table (`table new-copy (E12): green`), and ends `ok kernel-events: N of N
@@ -163,8 +168,12 @@ bites, and that a mode run inside a test leaves the test binary's panic hook as 
 quiets it, so a seed's panic is reported on one line; in a test that would hide every later
 failure's message). `tests/kernel.rs` runs the runner as a process: a seed on the kernel's path stops at its
 first input not built, the model's path prints the same with and without `--path model`, a sweep on
-the kernel's path says so, the event tables are green while a rule no marker holds does not bite,
+the kernel's path says so, the scripts run on the kernel's path with no plant, each stopped at the
+take until step B8, the event tables are green while a rule no marker holds does not bite,
 and each rule step B4 marks (`fold-all.1`, `row-version.1`, `row-store.1`) turns the
 apply's three tables red (from bytes, from tail rows and the follower's), and each step B6 marks turns its own table red: `writer-time.3` and
 `batch-checksum.1` the seal's (E5), `writer-judging.2` and `.10` the commit's (E6), and
-`row-store.2`, `row-store.9` and `stream-numbers.5` the apply's from tail rows (E7).
+`row-store.2`, `row-store.9` and `stream-numbers.5` the apply's from tail rows (E7); and each
+step B7 marks turns its own tables red: `writer-judging.3` the loss's (E9), `writer-judging.5` the
+drop's (E5), the gain's (E8) and the loss's, `writer-judging.11` the drop's, and `row-store.9`, with
+a site in the loss since B7, the gain's, the loss's and the cut's (E10) besides E7's.

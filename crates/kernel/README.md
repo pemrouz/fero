@@ -23,8 +23,9 @@ they come in, is [DESIGN.md](DESIGN.md); code cites it by section, as
 
 Built so far: the door, step B1 of DESIGN 6, the row store's parts,
 step B2, the fold and the apply from bytes, step B4, the judge with
-its tables and the open batch, step B5, and the seal, the tail, the
-commit and the apply from tail rows, step B6 (below).
+its tables and the open batch, step B5, the seal, the tail, the
+commit and the apply from tail rows, step B6, and the gain, the loss,
+the drop and the cut, step B7 (below).
 
 - `Group::step(chunks, input, effects)` is the one way in that changes a
   group. It clears the `Effects` it is given (keeping their room), matches
@@ -33,9 +34,9 @@ commit and the apply from tail rows, step B6 (below).
   `Appended`, `Dropped`, `Committed`, `Apply`, `Gained`, `Lost`, `Cut`,
   `Take` and `Listen`.
 - Of the inputs' functions `Asks`'s, `Seal`'s, `Appended`'s,
-  `Committed`'s and `Apply`'s are built, and `Gained`'s for a copy with
-  nothing to fold (step B6; every other gain is step B7's). Each other
-  one panics with
+  `Committed`'s and `Apply`'s are built, and since step B7 `Gained`'s,
+  `Lost`'s, `Dropped`'s and `Cut`'s. Each other one (`HandIn`, `Take`
+  and `Listen`) panics with
   `kernel: Input::<name> is not built yet; step <step> builds it (DESIGN 6)`,
   so a run that reaches it stops there and says which step comes next.
 - The read views (`rows`, `table`, `log_end`, `read`, `read_pass`,
@@ -122,7 +123,8 @@ Built in step B4.
   entry's term, and the offset of the next record to apply (offsets count
   from 1). An entry out of order, bytes that do not read, or a head that
   does not match is a kernel fault: a panic that names it.
-- Every copy is a follower until step B7, so the apply hashes every
+- An entry this copy did not judge in the term it leads in applies from
+  its bytes: the apply hashes every
   change's key in the batch first, then applies the records in order. A
   record's key is its row-key list with its count first, as SHAPES 5.1
   writes it, which is also what a place holds. A whole-row set looks its
@@ -306,6 +308,52 @@ through 8,000 steps of steady records, which must not grow after the
 warm-up it names. The simulator's event tables for E5, E6 and E7 from tail
 rows, and the seeded test against the model's path from the seal to the
 apply, drive them too ([sim](../sim/README.md)).
+
+## The gain, the loss, the drop and the cut
+
+Built in step B7.
+
+- `lead.rs`: `Input::Gained` builds the log end again before any
+  judgement: every stream's log-end layer, every slot's sequence and the
+  writer time go back to their applied layers, never the places, then
+  each entry of the tail, the log past the applied state, is folded from
+  its own bytes into the log end, with a tail row for each record and a
+  batch row for each entry (`writer-judging.5`). An entry of an earlier
+  term applies from its bytes later; one of the term the copy leads in,
+  which only a drop folds, applies from the fold's rows (`row-store.9`).
+- `Input::Lost` lets every answer waiting go as `unknown`, in the order
+  judged (`writer-judging.3`); puts the log end back to the applied state
+  where the tail names it, each tail row's place, stream and slot, and
+  the writer time (`writer-judging.5`); drops the overlay with its key
+  index entries; and drops every tail row, batch row and rest, so a row
+  judged in one term never applies in another (`row-store.9`). The term,
+  the open batch's records and the next batch's offset go with them.
+- `Input::Dropped` answers what rests on the batch dropped, or on the
+  open batch, as `moved` with the transfer's target or `no-leader`, keeps
+  every other answer as a rest on its entry's index, and builds the log
+  end again as a gain does from the tail it is given
+  (`writer-judging.11`).
+- `Input::Cut` changes nothing: a cut reaches only a follower, which
+  holds nothing past what it applied but the log.
+- The apply keeps its log-end writes in step B5's form on every copy
+  (DESIGN 2.6): a place keeps a log end past its record's version, and a
+  key leaving the overlay takes the overlay's facts.
+
+`tests/lead.rs` holds them, through the door: a gain on seeded steps
+builds the log end the old leader judged at, then judges and seals as it
+does; a leader's log end holds through an apply after a gain; a loss
+answers every answer waiting `unknown` in the order judged; an entry a
+new leader wrote at an index judged here applies from its bytes; a copy
+that lost gains again as a new copy does; a drop answers what rests on
+its batch, builds the log end a gain builds, and, with the `tally`
+feature, applies the leader's own entries from rows; a cut changes
+nothing; and the faults panic: a gain on a leader or with answers
+waiting, a loss on a copy that leads in no term, a drop with no batch
+waiting for its place. With the `tally` feature it counts PK7: a reset
+puts back one place a tail row at most, never every place. The
+simulator's event tables for E5's drop, E8, E9 and E10, and its seeded
+test of gains, losses, drops and cuts against the model's path, drive
+them too ([sim](../sim/README.md)).
 
 ## Rules the crate keeps
 
