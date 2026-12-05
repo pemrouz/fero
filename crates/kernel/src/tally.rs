@@ -75,9 +75,10 @@ pub struct Tally {
     /// Tail rows the resets of a loss and a drop walked (PK7). The places
     /// a step read or wrote are not counted here but inside the only two
     /// ways to a place, [`crate::Chunks::reads`] and
-    /// [`crate::Chunks::writes`], whoever reaches them: so a test reads all
-    /// three around a loss or a drop, and a walk of every place shows as
-    /// more places read or written than rows walked, wherever it is made.
+    /// [`crate::Chunks::writes`], whoever reaches them: so a test reads
+    /// those three, with the streams and slots below, around a loss or a
+    /// drop, and a walk of every place shows as more places read or written
+    /// than rows walked, wherever it is made.
     pub reset_rows: u64,
     /// Streams the stream table handed out, to read or to write, counted
     /// inside each way out of it, whoever asked (PK7). A loss reaches one a
