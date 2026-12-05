@@ -16,9 +16,10 @@
 //! rule a plant turns off (plants come at step B9).
 //!
 //! What is built: the door, at step B1 of the kernel's build (DESIGN 6),
-//! the apply from the log's bytes, at step B4, the judge, at step B5, and
-//! at step B6 the seal, the batch's place in the log, the commit, the
-//! apply from the judge's tail rows and a gain with nothing to fold. The
+//! the apply from the log's bytes, at step B4, the judge, at step B5, at
+//! step B6 the seal, the batch's place in the log, the commit, the
+//! apply from the judge's tail rows and a gain with nothing to fold, and at
+//! step B7 a gain that folds the log's tail, a loss, a drop and a cut. The
 //! apply from bytes reads and checks each entry's bytes itself, the
 //! batch's checksum among them (`batch-checksum.1`), so the adapter checks
 //! none. The seal leaves the sealed batch in the effects, and the adapter
@@ -919,8 +920,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_copy_shows_only_zeros_and_its_first_input_names_its_step() {
-        extern crate std;
+    fn a_new_copy_shows_only_zeros_and_a_gain_folds_the_tail() {
         let mut p = KernelPath::new_copy(0, 1, BUILT);
         assert_eq!((p.applied(), p.taken(), p.tally()), (0, 0, PathTally::default()));
         let mut seen = 0;
@@ -946,15 +946,22 @@ mod tests {
         let tail = [LogEntry { index: 1, term: 1, data: Vec::new() }];
         p.gained(1, &tail);
         assert_eq!(p.batch(5), None);
-        // A gain with records to fold is step B7's.
+        // A gain with records to fold is built (step B7): a new copy that
+        // gains with the old leader's batch in its tail shows at its log end
+        // what the old leader judged, and has applied nothing.
+        let mut out = Vec::new();
+        p.judge(&guarded(Guard::None), &mut out);
+        let data = p.batch(6).expect("a batch");
+        p.appended(2, 1);
         let mut q = KernelPath::new_copy(0, 1, BUILT);
-        let mut data = Vec::new();
-        wire::batch::begin(&mut data);
-        let tail = [LogEntry { index: 1, term: 1, data }];
-        let stop = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| q.gained(1, &tail)));
-        let msg = stop.expect_err("the fold of a gain is not built");
-        let msg = msg.downcast_ref::<String>().expect("a panic's text");
-        assert_eq!(msg, "kernel: Input::Gained is not built yet; step B7 builds it (DESIGN 6)");
+        let tail = [LogEntry { index: 1, term: 1, data: Vec::new() }, LogEntry { index: 2, term: 1, data }];
+        q.gained(2, &tail);
+        let (mut want, mut got) = (Vec::new(), Vec::new());
+        p.log_end(&mut |e| want.push(e));
+        q.log_end(&mut |e| got.push(e));
+        assert_eq!(got, want);
+        assert!(got.iter().any(|e| matches!(e, EndItem::Row { .. })), "the folded row is at the log end");
+        assert_eq!(q.applied(), 0);
     }
 
     #[test]

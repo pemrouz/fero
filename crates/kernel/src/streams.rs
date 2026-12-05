@@ -10,10 +10,11 @@
 //!
 //! **Two layers, as the model's two tables.** Each stream keeps its mark
 //! and its kept answers twice: as applied, which the apply notes, and at
-//! the log end, which the judge notes. A loss sets the log end back to the
-//! applied layer (step B7), so the applied layer keeps what the judge's
-//! floors pruned from the log end. A stream shows in a layer's view only
-//! once that layer has noted it.
+//! the log end, which the judge and a gain's fold note. A loss and a drop
+//! set the log end of each stream a tail row names back to the applied
+//! layer, and a gain's start every stream's (step B7), so the applied layer
+//! keeps what the judge's floors pruned from the log end. A stream shows
+//! in a layer's view only once that layer has noted it.
 //!
 //! **Its own index.** `(slot, stream)` finds a stream's number in an open
 //! addressing table of its own, linear probing, entries `id + 1`, 0 empty,
@@ -104,6 +105,19 @@ impl Layer {
     }
 }
 
+impl Stream {
+    /// Sets the log-end layer back to the applied one: its noting, its
+    /// mark and its kept answers (a loss, a drop and a gain's start, step
+    /// B7).
+    pub(crate) fn reset_end(&mut self) {
+        let Stream { applied, end, .. } = self;
+        end.noted = applied.noted;
+        end.mark = applied.mark;
+        end.kept.clear();
+        end.kept.extend(applied.kept.iter().copied());
+    }
+}
+
 /// The group's streams.
 #[derive(Debug)]
 pub(crate) struct Streams {
@@ -190,6 +204,14 @@ impl Streams {
     /// Every stream, in the order they were made.
     pub(crate) fn all(&self) -> &[Stream] {
         &self.list
+    }
+
+    /// Sets every stream's log-end layer back to its applied one: a gain's
+    /// start, since a follower's apply notes only the applied layer.
+    pub(crate) fn reset_ends(&mut self) {
+        for s in &mut self.list {
+            s.reset_end();
+        }
     }
 
     /// Doubles the index and puts each stream in again.

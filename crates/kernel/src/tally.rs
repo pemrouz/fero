@@ -72,6 +72,13 @@ pub struct Tally {
     /// not counted; the kernel's tests scan the apply's files for one
     /// (`tests/rules.rs`).
     pub apply_reads: u64,
+    /// Places whose log end a reset put back, counted at the reset: a
+    /// loss's and a drop's (PK7).
+    pub resets: u64,
+    /// Tail rows those resets walked (PK7). A reset puts back one place a
+    /// row at most, so a reset that walked every place would show here as
+    /// more places than rows.
+    pub reset_rows: u64,
     /// The tables records and batches touched, and the bytes they wrote
     /// outside the batch (CP9).
     pub touched: Touched,

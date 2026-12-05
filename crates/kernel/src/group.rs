@@ -14,7 +14,7 @@ use crate::big::Big;
 use crate::chunks::{Chunks, Share};
 use crate::effect::{Effects, Notice};
 use crate::index::Index;
-use crate::input::{Entry, GroupOpts, Input};
+use crate::input::{GroupOpts, Input};
 use crate::judge::Warm;
 use crate::overlay::Overlay;
 use crate::seq::Seq;
@@ -137,8 +137,10 @@ impl Group {
         }
     }
 
-    // Each input's function. One not built yet names the step of DESIGN 6
-    // that builds it, and that step gives it its body.
+    // Each input's function: the judge's in `judge.rs`, the seal's in
+    // `batch.rs`, the apply's in `apply.rs`, a gain's, a loss's, a drop's
+    // and a cut's in `lead.rs`, and the rest below. One not built yet names
+    // the step of DESIGN 6 that builds it, and that step gives it its body.
 
     /// E3: hand-ins (`hand.rs`).
     fn hand_in(&mut self, _: &mut Chunks, _: &[u8], _: &mut Effects) {
@@ -150,40 +152,9 @@ impl Group {
         self.tail.appended(index, term);
     }
 
-    /// E5: a dropped proposal (`lead.rs`).
-    fn dropped(&mut self, _: &mut Chunks, _: Option<u32>, _: &[Entry<'_>], _: &mut Effects) {
-        not_built("Dropped", "B7");
-    }
-
     /// E6: answers whose log end has committed (`tail.rs`).
     fn committed(&mut self, index: u64, fx: &mut Effects) {
         self.tail.committed(index, &mut self.streams, fx);
-    }
-
-    /// E8: a gain folds the tail (`lead.rs`). Step B6 builds only the gain
-    /// with nothing to fold and nothing to build again: a copy that has
-    /// applied no record and holds none past that, and whose tail's entries
-    /// hold none, so its log end is a new group's, the applied state. The
-    /// gain gives the term this copy leads in. Every other gain is step
-    /// B7's: a follower's above all, since its apply moved only the applied
-    /// layer, and its log end is built again from it (`writer-judging.5`).
-    fn gained(&mut self, _: &mut Chunks, term: u64, tail: &[Entry<'_>]) {
-        let past = !self.tail.is_empty() || self.open.count > 0 || self.next != 1;
-        if past || tail.iter().any(|e| !e.data.is_empty()) {
-            not_built("Gained", "B7");
-        }
-        self.next_end = self.next;
-        self.term = Some(term);
-    }
-
-    /// E9: a loss (`lead.rs`).
-    fn lost(&mut self, _: &mut Chunks, _: &mut Effects) {
-        not_built("Lost", "B7");
-    }
-
-    /// E10: a cut (`lead.rs`).
-    fn cut(&mut self, _: u64) {
-        not_built("Cut", "B7");
     }
 
     /// E13: the take (`window.rs`).

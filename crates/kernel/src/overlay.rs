@@ -33,7 +33,7 @@ use alloc::vec::Vec;
 use wire::num::{ix, len32};
 use wire::Version;
 
-use crate::index::ID_MAX;
+use crate::index::{Id, Index, ID_MAX};
 
 /// How many overlay ids there are: ids count modulo this.
 const IDS: u64 = ID_MAX as u64 + 1;
@@ -176,6 +176,22 @@ impl Overlay {
             }
             Some(_) => {}
         }
+    }
+
+    /// E9, E5: every key leaves the overlay, and its entry leaves the key
+    /// index (step B7). Ids count on from the ring's end, so none names a
+    /// key that went.
+    pub(crate) fn clear(&mut self, index: &mut Index) {
+        for (r, k) in self.rows.iter().zip(0u64..) {
+            if r.live {
+                let id = u32::try_from((self.first + k) % IDS).expect("kernel: an overlay id is below 2^31");
+                index.remove(r.hash, Id::Overlay(id));
+            }
+        }
+        let held = u64::try_from(self.rows.len()).unwrap_or(u64::MAX);
+        self.first = (self.first + held) % IDS;
+        self.rows.clear();
+        self.keys.clear();
     }
 
     /// Each key still in the overlay, in the order judged: its bytes, its

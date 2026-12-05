@@ -31,16 +31,20 @@
 //! applied sequence and notes its number in its writer's stream, with the
 //! answer a repeat of it gets (`stream-numbers.5`); the batch's writer
 //! time moves the applied time. Only the applied layer moves: the judge's
-//! layer at the log end is its own until step B7's gain builds it.
+//! layer at the log end is its own, which a gain builds again from the
+//! applied one and the tail (`lead.rs`, step B7).
 //!
-//! **The log end** (DESIGN 2.6). No copy leads until step B7, but the
-//! judge runs on any copy since step B5, so a copy may hold log-end facts
-//! past what it applies. The apply writes a place's log-end facts only
-//! when they are not past the record: a copy that never judged writes
-//! both versions, the applied and the log end's, and both presences, as
-//! the model's follower does, while one that judged keeps its log end, as
-//! the model's leader does. A key that leaves the overlay takes the
-//! overlay's facts.
+//! **The log end** (DESIGN 2.6). The apply writes a place's log-end facts
+//! only when they are not past the record: a follower, whose log end is
+//! never past what it applies, writes both versions, the applied and the
+//! log end's, and both presences, as the model's follower does, while a
+//! leader keeps the log end it judged past the record, as the model's
+//! leader does. A leader's log end is never behind a record it applies:
+//! a gain folds the whole log past the applied state, and a change's
+//! version names that one record, so where the log end stands at the
+//! record the write meets the facts already there (step B7 keeps this
+//! form, DESIGN 2.6). A key that leaves the overlay takes the overlay's
+//! facts.
 //!
 //! **From the tail rows** (step B6). When the entry is the oldest batch
 //! this copy sealed and appended, in the term it leads in (`row-store.9`),
@@ -63,7 +67,7 @@
 use alloc::vec::Vec;
 
 use rule::rule;
-use wire::batch::{read, Batch};
+use wire::batch::{read, Batch, Head};
 use wire::change::{Change, Steps, Type};
 use wire::edit::FieldPath;
 use wire::num::ix;
@@ -78,7 +82,7 @@ use crate::effect::{Effects, Notice};
 use crate::fold::{fold, Buffers, Folded};
 use crate::group::Group;
 use crate::index::{Hole, Id, Index};
-use crate::input::Entry;
+use crate::input::{Entry, GroupOpts};
 use crate::judge::CONFLICT;
 use crate::overlay::Overlay;
 use crate::place::KeyWords;
@@ -114,8 +118,9 @@ impl Room {
     /// checksum, the head and every record (`wire::batch::read`). The
     /// kernel reads a batch's records only here, so with the tally it
     /// counts each record read, whoever reads: the apply from bytes reads
-    /// each entry's, and the apply from tail rows none (CP4).
-    fn read<'e>(&mut self, data: &'e [u8]) -> Result<Batch<'e>, Refused> {
+    /// each entry's, a gain's fold each entry of the tail (`lead.rs`), and
+    /// the apply from tail rows none (CP4).
+    pub(crate) fn read<'e>(&mut self, data: &'e [u8]) -> Result<Batch<'e>, Refused> {
         let batch = read(data, &mut self.keys)?;
         #[cfg(feature = "tally")]
         {
@@ -192,27 +197,7 @@ impl Group {
             Err(why) => panic!("batch-checksum.1: entry {} does not read as a batch: {why:?}", e.index),
         };
         let head = batch.head();
-        assert!(
-            head.resource == opts.resource && head.group == opts.group,
-            "kernel: entry {} holds a batch of group {} of another resource or group, not this group's {}",
-            e.index,
-            head.group,
-            opts.group
-        );
-        assert!(
-            head.term == e.term,
-            "kernel: entry {} is of term {}, and its batch says term {}",
-            e.index,
-            e.term,
-            head.term
-        );
-        assert!(
-            head.base == *next,
-            "kernel: entry {}'s batch starts at offset {}, and the next record to apply has offset {}",
-            e.index,
-            head.base,
-            *next
-        );
+        check_head(opts, e, &head, *next, "to apply");
         time.apply(head.time);
         touch!(self.tally, time, 8);
         let mask = u16::try_from(opts.slots - 1).expect("kernel: at most 65,536 slots");
@@ -451,6 +436,37 @@ impl Rows<'_> {
     }
 }
 
+/// Checks a batch's head against entry `e` and this group: the resource
+/// and the group, the entry's term, and `base`, the offset of the next
+/// record `what` names (one to apply, or one at the log end).
+///
+/// # Panics
+/// When one does not match: Raft holds an entry this group did not write,
+/// or the log lost an entry. Each is a kernel fault, and the panic names
+/// it.
+pub(crate) fn check_head(opts: &GroupOpts, e: Entry<'_>, head: &Head, base: u64, what: &str) {
+    assert!(
+        head.resource == opts.resource && head.group == opts.group,
+        "kernel: entry {} holds a batch of group {} of another resource or group, not this group's {}",
+        e.index,
+        head.group,
+        opts.group
+    );
+    assert!(
+        head.term == e.term,
+        "kernel: entry {} is of term {}, and its batch says term {}",
+        e.index,
+        e.term,
+        head.term
+    );
+    assert!(
+        head.base == base,
+        "kernel: entry {}'s batch starts at offset {}, and the next record {what} has offset {base}",
+        e.index,
+        head.base
+    );
+}
+
 /// Notes a record applied in its writer's stream, with its kept answer.
 fn note(streams: &mut Streams, sid: u32, floor: u64, k: Kept) {
     // The mark rises with each record applied. Off, it stays.
@@ -459,7 +475,7 @@ fn note(streams: &mut Streams, sid: u32, floor: u64, k: Kept) {
 }
 
 /// A record's version: its slot sequence under epoch 0.
-fn version(index: u64, seq: u64) -> Version {
+pub(crate) fn version(index: u64, seq: u64) -> Version {
     match Version::new(0, seq) {
         Ok(v) => v,
         Err(why) => panic!("row-version.1: entry {index}'s record of sequence {seq} has no version: {why:?}"),
@@ -488,7 +504,7 @@ fn kept_of(kind: Kind, number: u64, v: Version, before: Version, index: u64) -> 
 
 /// A record's row steps, its numbers and its change, or `None` for a
 /// record with no row: a bare mark (stage M's), or a kind a reader skips.
-fn parts<'a>(body: &Body<'a>) -> Option<(Steps<'a>, Numbers, Option<Change<'a>>)> {
+pub(crate) fn parts<'a>(body: &Body<'a>) -> Option<(Steps<'a>, Numbers, Option<Change<'a>>)> {
     match *body {
         Body::Change { numbers, change, .. } => Some((change.rows(), numbers, Some(change))),
         Body::Outcome { numbers, row, .. } => Some((row, numbers, None)),
@@ -500,7 +516,7 @@ fn parts<'a>(body: &Body<'a>) -> Option<(Steps<'a>, Numbers, Option<Change<'a>>)
 /// version `v`; for a remove of nothing, the row's version `before` it;
 /// for a resend's refusal, its code, and for a `conflict` the version it
 /// named; for a call taken, `skipped`, since a call's answer is its run's.
-fn kept(body: &Body<'_>, number: u64, v: Version, before: Version, index: u64) -> Kept {
+pub(crate) fn kept(body: &Body<'_>, number: u64, v: Version, before: Version, index: u64) -> Kept {
     let (code, version, current, skipped) = match *body {
         Body::Outcome { outcome: Outcome::Nothing, .. } => (0, Some(before), None, false),
         Body::Outcome { outcome: Outcome::CallTaken, .. } => (0, None, None, true),

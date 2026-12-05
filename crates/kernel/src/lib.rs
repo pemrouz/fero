@@ -7,12 +7,13 @@
 //! Raft itself is driven from outside: the kernel takes Raft's facts (an
 //! index, a term, a commit) as plain numbers and the log's entries as bytes.
 //!
-//! Built so far (DESIGN 6, steps B1, B2, B4 and B5):
+//! Built so far (DESIGN 6, steps B1, B2 and B4 to B7):
 //! - `input`, `effect`, `group`: the door. [`Group::step`] is the one way
 //!   in that changes a group; it matches the [`Input`] and calls one
 //!   function, and gives back [`Effects`] in buffers the caller owns. Of
-//!   the inputs' functions the judge's and the apply's are built: each
-//!   other panics, naming its input and the step that builds it;
+//!   the inputs' functions the judge's, the seal's, the apply's and the
+//!   four of leadership are built: each other panics, naming its input and
+//!   the step that builds it;
 //! - `view`: the read views, which show nothing until a step builds the
 //!   state they read;
 //! - `tally`, with the `tally` feature: the counters the simulator's
@@ -39,13 +40,19 @@
 //!   and writer time, each applied and at the log end;
 //! - `judge`, `batch`: the judge, each ask warmed then judged at the log
 //!   end in `writer-judging.7`'s order, and the open batch it writes its
-//!   records into.
+//!   records into, sealed with its CRC;
+//! - `tail`: the records judged here and not yet applied, each batch's
+//!   row, and the answers that wait on them; a leader applies its own
+//!   batches from these rows;
+//! - `lead`: a gain, a loss, a drop and a cut of leadership. A gain builds
+//!   the log end again from the log's tail, a loss and a drop put back
+//!   what the tail names and answer what waits, with the markers of
+//!   `writer-judging.3`, `.5` and `.11`, and `row-store.9`'s site at the
+//!   loss.
 //!
-//! What comes next, one file at a time: the seal and the tail of records
-//! not yet applied; a gain, a loss, a drop and a cut of leadership; the
-//! take and its reads; and, last, calls and their stream. Bytes come from
-//! the `wire` crate. Each rule's code is wrapped in a `rule!` marker with
-//! the rule's id.
+//! What comes next, one file at a time: the take and its reads; and, last,
+//! calls and their stream. Bytes come from the `wire` crate. Each rule's
+//! code is wrapped in a `rule!` marker with the rule's id.
 //!
 //! Rules this crate keeps: no `std`, no `unsafe`, no I/O; it depends on
 //! `wire` and `rule` only; no hashed containers, no floats, and no `usize`
@@ -86,6 +93,7 @@ pub mod group;
 pub mod index;
 pub mod input;
 pub mod judge;
+mod lead;
 mod overlay;
 pub mod place;
 mod seq;

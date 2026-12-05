@@ -156,6 +156,8 @@ pub(crate) struct Tail {
     rows: VecDeque<Row>,
     batches: VecDeque<Batch>,
     rests: Vec<Rest>,
+    /// Room a drop builds the rests again in, kept from drop to drop.
+    spare: Vec<Rest>,
     /// The open batch's number: the next batch sealed takes it.
     open: u64,
     /// How many batch rows at the front have committed, and how many tail
@@ -179,12 +181,7 @@ impl Tail {
     #[cfg(feature = "tally")]
     pub(crate) fn room(&self) -> u64 {
         use crate::tally::cap;
-        cap(&self.rows) + cap(&self.batches) + cap(&self.rests)
-    }
-
-    /// Whether the tail holds no row, no batch and no rest.
-    pub(crate) fn is_empty(&self) -> bool {
-        self.rows.is_empty() && self.batches.is_empty() && self.rests.is_empty()
+        cap(&self.rows) + cap(&self.batches) + cap(&self.rests) + cap(&self.spare)
     }
 
     /// What a record put in the open batch now rests on.
@@ -383,6 +380,151 @@ impl Tail {
         for rest in rests {
             f(rest.answer);
         }
+    }
+
+    /// Every tail row, in the order judged or folded: what a loss or a
+    /// drop puts back (step B7).
+    pub(crate) fn every_row(&self) -> impl Iterator<Item = &Row> {
+        self.rows.iter()
+    }
+
+    /// E9: every tail row, batch row and rest goes. A row's place in the
+    /// order judged counts on from where it was, and so does the open
+    /// batch's number, so neither names what went.
+    pub(crate) fn clear(&mut self) {
+        self.clear_rows();
+        self.rests.clear();
+    }
+
+    /// E5: every tail row and batch row goes, and the rests stay.
+    pub(crate) fn clear_rows(&mut self) {
+        self.popped = self.pushed;
+        self.rows.clear();
+        self.batches.clear();
+        self.done = 0;
+        self.done_rows = 0;
+    }
+
+    /// E9 with `row-store.9` switched off: the rows of the batches
+    /// appended stay, with no answer waiting and no overlay id, since the
+    /// overlay goes; the batch not yet appended, the open batch's records
+    /// and the rests go.
+    pub(crate) fn keep_appended(&mut self) {
+        while self.batches.back().is_some_and(|b| b.index == 0) {
+            self.batches.pop_back();
+        }
+        let kept = self.batches.iter().map(|b| b.rows).sum::<u32>();
+        self.rows.truncate(ix(kept));
+        self.pushed = self.popped + u64::from(kept);
+        for r in &mut self.rows {
+            r.reply = None;
+            if let Spot::Overlay(_) = r.spot {
+                r.spot = Spot::None;
+            }
+        }
+        self.rests.clear();
+    }
+
+    /// E8, E5: the tail row of a record folded from the log at a gain or a
+    /// drop. No answer waits on it.
+    pub(crate) fn push_folded(&mut self, row: Row) {
+        self.rows.push_back(row);
+        self.pushed += 1;
+    }
+
+    /// E8, E5: the batch row of an entry folded from the log, at `index`
+    /// of `term`, its `rows` records just pushed, and its writer time
+    /// `time`. It takes the next local number. This copy did not judge it
+    /// in the term it leads in, so its apply reads its bytes; and an entry
+    /// committed already counts as walked by the commit, since no answer
+    /// waits on its rows.
+    pub(crate) fn fold_batch(&mut self, index: u64, term: u64, rows: u32, time: u64) {
+        let number = self.open;
+        self.batches.push_back(Batch { number, index, term, mine: false, rows, time });
+        self.open += 1;
+        if index <= self.commit {
+            self.done += 1;
+            self.done_rows += rows;
+        }
+    }
+
+    /// E5: Raft dropped the newest batch sealed, which waits for its place
+    /// in the log (`writer-judging.11`). Each answer that rests on it or on
+    /// the open batch, a record's or a rest's, goes to `gone`; each other
+    /// answer waiting is kept as a rest on its entry's index; both in the
+    /// order judged. So no rest names a batch's number after the drop.
+    /// Gives the batch dropped.
+    ///
+    /// # Panics
+    /// When no batch sealed waits for its place in the log.
+    pub(crate) fn drop_answers(&mut self, gone: &mut dyn FnMut(Answer)) -> Batch {
+        let dropped = match self.batches.back() {
+            Some(&b) if b.index == 0 => b,
+            _ => panic!("kernel: a proposal is dropped, and no batch sealed here waits for its place in the log"),
+        };
+        let Tail { rows, batches, rests, spare, open, done, done_rows, popped, .. } = self;
+        // The rows of the batches that stay come first; the rests made now
+        // come after them in the order judged.
+        let after = *popped + u64::from(batches.iter().map(|b| b.rows).sum::<u32>() - dropped.rows);
+        core::mem::swap(rests, spare);
+        rests.clear();
+        let mut place = |answer: Answer, on: u64| {
+            let n = on & !BATCH;
+            if on & BATCH != 0 && n >= dropped.number {
+                gone(answer);
+            } else {
+                // An entry's index, or the index of the batch it names: a
+                // batch gone from the tail has applied, so it is due.
+                let on = if on & BATCH == 0 { on } else { batch(batches, n).map_or(0, |b| b.index) };
+                rests.push(Rest { on, after, answer });
+            }
+        };
+        let mut old = spare.iter().peekable();
+        // The batch row each row not yet committed belongs to, then the
+        // open batch.
+        let mut at = ix(*done);
+        let mut left = batches.get(at).map_or(0, |b| b.rows);
+        for (r, k) in rows.range_mut(ix(*done_rows)..).zip(*done_rows..) {
+            let g = *popped + u64::from(k);
+            while let Some(rest) = old.next_if(|rest| rest.after <= g) {
+                place(rest.answer, rest.on);
+            }
+            while left == 0 && at < batches.len() {
+                at += 1;
+                left = batches.get(at).map_or(0, |b| b.rows);
+            }
+            let on = match batches.get(at) {
+                Some(b) => {
+                    left -= 1;
+                    BATCH | b.number
+                }
+                None => BATCH | *open,
+            };
+            if let Some((reply, copy)) = r.reply.take() {
+                place(r.answer(reply, copy), on);
+            }
+        }
+        for rest in old {
+            place(rest.answer, rest.on);
+        }
+        spare.clear();
+        dropped
+    }
+
+    /// E5 with `writer-judging.11` switched off: the batch dropped and the
+    /// open batch's records leave the tail, and each overlay id they named
+    /// is let go. The log end they built stays.
+    pub(crate) fn pop_unplaced(&mut self, overlay: &mut Overlay) {
+        if self.batches.back().is_some_and(|b| b.index == 0) {
+            self.batches.pop_back();
+        }
+        let kept = self.batches.iter().map(|b| b.rows).sum::<u32>();
+        for r in self.rows.drain(ix(kept)..) {
+            if let Spot::Overlay(o) = r.spot {
+                overlay.release(o);
+            }
+        }
+        self.pushed = self.popped + u64::from(kept);
     }
 }
 

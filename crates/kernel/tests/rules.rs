@@ -892,9 +892,9 @@ const COPY_SITES: [(&str, &str, usize, &str); 17] = [
     ("judge.rs", "pack", 1, "the row key packed into words on the stack, to compare: the key, not the change"),
     ("judge.rs", "repeat", 2, "the judge's own `repeat`, for an ask at or below its mark, defined and called"),
     ("tail.rs", "VecDeque", 5, "the tail rows and batch rows, brought in, held, and read by two helpers"),
-    ("tail.rs", "Vec", 2, "the rests, brought in and held"),
+    ("tail.rs", "Vec", 3, "the rests, brought in and held, and the room a drop builds them again in"),
     ("tail.rs", "vec", 1, "the path that brings `Vec` in"),
-    ("tail.rs", "push", 6, "a tail row, a rest and the answers sent: numbers, spans and tokens, never a change's bytes"),
+    ("tail.rs", "push", 7, "a tail row, a rest, a rest a drop keeps, and the answers sent: numbers, spans and tokens, never a change's bytes"),
     ("tail.rs", "copied", 2, "a batch row read out of its deque: numbers"),
 ];
 

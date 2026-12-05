@@ -3,9 +3,9 @@
 //! - each of the twelve inputs reaches its own function; each one not built
 //!   yet panics, naming the input and the step that builds it. Since step
 //!   B4 the apply is built (`tests/apply.rs`), since B5 the asks
-//!   (`tests/judge.rs`), and since B6 the seal, the append and the commit
-//!   (`tests/tail.rs`), with the gain that has nothing to fold, which gives
-//!   the term; a gain with a tail to fold is B7's, so seven are left;
+//!   (`tests/judge.rs`), since B6 the seal, the append and the commit
+//!   (`tests/tail.rs`), and since B7 the gain, the loss, the drop and the
+//!   cut (`tests/lead.rs`), so three are left;
 //! - a step clears the effects it is given before it does anything, and a
 //!   clear keeps each buffer's room;
 //! - a group's slots are a power of two from 1 to 65,536;
@@ -20,7 +20,7 @@
 use core::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 
-use kernel::{Answer, Chunks, Effects, EndItem, Entry, GroupOpts, Input, Reply, TableItem};
+use kernel::{Answer, Chunks, Effects, EndItem, GroupOpts, Input, Reply, TableItem};
 
 mod common;
 use common::group;
@@ -38,29 +38,18 @@ fn panic_text(f: impl FnOnce()) -> Option<String> {
     Some(err.downcast_ref::<&str>().map_or_else(String::new, |s| (*s).to_string()))
 }
 
-/// A tail of one entry that holds a batch's bytes: a gain must fold it.
-const TAIL: [Entry<'static>; 1] = [Entry { index: 1, term: 1, data: &[1] }];
-
 /// Each input not built yet, the name its panic gives and the step that
 /// builds it (DESIGN 2.2 and 6). `Apply` is built at step B4, `Asks` at
-/// step B5, `Seal`, `Appended` and `Committed` at step B6, and `Gained`
-/// with nothing to fold at B6 too.
+/// step B5, `Seal`, `Appended` and `Committed` at step B6, and `Gained`,
+/// `Lost`, `Dropped` and `Cut` at step B7.
 fn inputs() -> Vec<(Input<'static>, &'static str, &'static str)> {
-    vec![
-        (Input::HandIn(&[1, 2]), "HandIn", "D2"),
-        (Input::Dropped { target: Some(2), tail: &TAIL }, "Dropped", "B7"),
-        (Input::Gained { term: 2, tail: &TAIL }, "Gained", "B7"),
-        (Input::Lost, "Lost", "B7"),
-        (Input::Cut { from: 1 }, "Cut", "B7"),
-        (Input::Take, "Take", "B8"),
-        (Input::Listen(true), "Listen", "B8"),
-    ]
+    vec![(Input::HandIn(&[1, 2]), "HandIn", "D2"), (Input::Take, "Take", "B8"), (Input::Listen(true), "Listen", "B8")]
 }
 
 #[test]
 fn each_input_not_built_names_itself_and_its_step() {
     let all = inputs();
-    assert_eq!(all.len(), 7, "the door has twelve inputs, and five are built, with the gain that folds nothing");
+    assert_eq!(all.len(), 3, "the door has twelve inputs, and nine are built");
     for (input, name, step) in all {
         let mut g = group(&opts(16));
         let mut c = Chunks::new();
