@@ -1,4 +1,4 @@
-// The mistakes `calls.mjs`, `run.sh` and the bench's own check are there to
+// The mistakes `calls.mjs`, `run.sh` and the bench's own checks are there to
 // catch, planted one at a time in a copy of the bench, for PK1 and PK8
 // (crates/kernel/DESIGN.md 5.6).
 //
@@ -7,9 +7,14 @@
 // as the working tree holds them) into a new folder of the system's
 // temporary space, which it removes at the end. There it builds the bench
 // with no plant, where `calls.mjs` must end `ok calls` and the bench must
-// end `ok kernel-vs-best`, and then with each plant below, where
-// `calls.mjs` must end `FAIL calls`, or, for a plant the call shape cannot
-// show, the bench must stop at its check before any round is timed. For the plant on the
+// pass both its checks, the store frame's and PK1's, and end `ok
+// kernel-vs-best`, or `FAIL kernel-vs-best` with PK1's lines the only ones
+// that fail: since step B9a PK1 reads the whole step, which is past its bar
+// until the cuts, and that is a finding, not a broken bench. Then it builds
+// each plant below, where `calls.mjs` must end `FAIL calls`, or, for a
+// plant the call shape cannot show, the bench must stop at the check of
+// the frame the plant is in, the store frame's or PK1's, before any round
+// of that frame is timed. For the plant on the
 // kernel's own place, `run.sh` must stop before the bench starts, so no
 // kept run is made from a bench whose forms are called unlike. That copy is
 // made a git checkout with its plant committed and one new file the commit
@@ -45,6 +50,7 @@ const FROM = [
 ];
 const BYTES = 'perf/kernel-vs-best/bytes/src/lib.rs';
 const MAIN = 'perf/kernel-vs-best/src/main.rs';
+const STEP = 'perf/kernel-vs-best/src/step.rs';
 const BENCH = 'kernel-vs-best';
 const PLACE = 'crates/kernel/src/place.rs';
 const CHUNKS = 'crates/kernel/src/chunks.rs';
@@ -81,6 +87,26 @@ const PLANTS = [
     name: 'the cold form run on the store of words, as before step B3\'s review',
     edits: [[MAIN, 'Form::Cold => cold_round(st.cold, a),', 'Form::Cold => cold_round(st.words, a),']],
     check: true,
+  },
+  {
+    name: 'the kernel\'s asks with no version guard, as before step B9a',
+    edits: [
+      [STEP, 'n: u32, guard: Version) {', 'n: u32, _guard: Version) {'],
+      [STEP, 'Guard::Version(guard),', 'Guard::None,'],
+    ],
+    stepCheck: true,
+  },
+  {
+    name: 'best\'s take left out, as before step B9a',
+    edits: [
+      [STEP, 'let n = self.st.take(&mut self.dst).expect("a step\'s notices fit");', 'let n = usize::from(self.st.noticed > 0);'],
+    ],
+    stepCheck: true,
+  },
+  {
+    name: 'the kernel\'s take left out',
+    edits: [[STEP, '        self.g.step(&mut self.c, Input::Take, &mut self.fx);\n', '']],
+    stepCheck: true,
   },
 ];
 
@@ -173,11 +199,24 @@ try {
     say(`FAIL no plant: calls.mjs should pass and says: ${clean.last}`);
   }
   const run = bench();
-  if (run.status === 0 && run.out.some((l) => l.startsWith('check: ')) && run.last.startsWith('ok kernel-vs-best')) {
-    say(`ok no plant: the bench passes its check and ends ${run.last}`);
+  const checked = run.out.some((l) => l.startsWith('check: ')) && run.out.some((l) => l.startsWith('step check: '));
+  const failed = run.out.filter((l) => l.startsWith('FAIL ') && !l.startsWith('FAIL kernel-vs-best'));
+  if (checked && run.status === 0 && run.last.startsWith('ok kernel-vs-best')) {
+    say(`ok no plant: the bench passes both checks and ends ${run.last}`);
+  } else if (
+    checked &&
+    run.status === 1 &&
+    run.last.startsWith('FAIL kernel-vs-best') &&
+    failed.length > 0 &&
+    failed.every((l) => l.startsWith('FAIL PK1 at '))
+  ) {
+    say(`ok no plant: the bench passes both checks and ends FAIL on PK1 alone, a finding: ${failed.join('; ')}`);
   } else {
     ok = false;
-    say(`FAIL no plant: the bench should pass its check and end ok (exit ${run.status}; last line: ${run.last})`);
+    say(
+      `FAIL no plant: the bench should pass both checks and end ok, or FAIL on PK1 alone (exit ${run.status}; ` +
+        `last line: ${run.last}; lines that fail: ${failed.join('; ') || 'none'})`,
+    );
   }
   for (const p of PLANTS) {
     tree = copy();
@@ -200,6 +239,16 @@ try {
       } else {
         ok = false;
         say(`FAIL plant "${p.name}": the bench's check passes it (exit ${r.status}; last line: ${r.last})`);
+      }
+      continue;
+    }
+    if (p.stepCheck) {
+      const r = bench();
+      if (r.status !== 0 && !r.out.some((l) => l.startsWith('step check: ') || l.startsWith('step round '))) {
+        say(`caught by PK1's check "${p.name}": it stops before any round of PK1's frame is timed (exit ${r.status})`);
+      } else {
+        ok = false;
+        say(`FAIL plant "${p.name}": PK1's check passes it (exit ${r.status}; last line: ${r.last})`);
       }
       continue;
     }
@@ -230,7 +279,7 @@ try {
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }
-if (ok) say(`ok plants: ${PLANTS.length} of ${PLANTS.length} caught, the bench with no plant passes, and run.sh marks a file not committed`);
+if (ok) say(`ok plants: ${PLANTS.length} of ${PLANTS.length} caught, the bench with no plant passes both checks, and run.sh marks a file not committed`);
 else {
   say('FAIL plants');
   process.exit(1);

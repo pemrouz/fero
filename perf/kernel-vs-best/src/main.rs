@@ -1,11 +1,12 @@
 //! The kernel against best: the timed relative pins of
-//! crates/kernel/DESIGN.md 5.6, in the frames step B3 can run.
+//! crates/kernel/DESIGN.md 5.6.
 //!
-//! At B3 the kernel has only its row store, so each frame is find and set
-//! on known keys (DESIGN 5.6, "The frames grow step by step"): a step of
-//! 256 whole-row sets, each key hashed, found in the key index and compared
-//! with its place's key, then the whole value and its version set. Four
-//! forms run that frame on the same asks, in turn, round after round:
+//! First comes the store frame, step B3's, which PK8 and the cold form
+//! still read: find and set on known keys (DESIGN 5.6, "The frames grow
+//! step by step"), a step of 256 whole-row sets, each key hashed, found in
+//! the key index and compared with its place's key, then the whole value
+//! and its version set. Four forms run that frame on the same asks, in
+//! turn, round after round:
 //!
 //! - `words`: the kernel's store, places in words (`kernel::Place`). Its
 //!   step hashes the 256 keys first, then touches their index entries, then
@@ -24,19 +25,24 @@
 //! Each form has its own store, so no form starts on places another form
 //! has just brought into the cache.
 //!
-//! PK1 is `words` over `best`, a ratio, its bar 1.8. PK8 is `words` minus
-//! `bytes`, nanoseconds a record, its bar 48. Each is taken round by round
-//! and the median of the rounds is the reading. Every timed number is
-//! provisional until the quiet machine (V5-41).
+//! PK8 is `words` minus `bytes`, nanoseconds a record, its bar 48, taken
+//! round by round; the median of the rounds is the reading. `words` over
+//! `best` was PK1 from B3 to B8; since B9a it is a reading with no bar,
+//! the part frame, kept so a later run can say what the store alone moved.
+//! Every timed number is provisional until the quiet machine (V5-41).
 //!
 //! After the timed rounds come counted readings, the same on every machine:
 //! `wire::value::equals` on wide rows out of order against their strict
 //! read (timed, but a ratio of two runs in turn), how keys spread over the
 //! key index's 64 tables, and the memory a burst of long rows leaves.
 //!
-//! Last comes a reading with no bar: the kernel's whole leader step through
-//! its door, part by part, at 1, 8 and 64 writers, against best's whole
-//! step (`step.rs`; DESIGN 7.2, since step B6's review).
+//! Last comes PK1, its bar 1.8, since step B9a: the kernel's whole leader
+//! step through its door, part by part, at 1, 8 and 64 writers, against
+//! best's whole step through its matching public pieces, both taking each
+//! step (`step.rs`). The bar holds at each count.
+//!
+//! `kernel-vs-best count <kernel|best> <writers> <steps>` runs one side of
+//! PK1's frame alone, untimed, for cachegrind's counts (the README).
 
 mod step;
 
@@ -97,13 +103,14 @@ impl Form {
 }
 
 /// Every ask of a round, built before any clock starts: each record's key
-/// and value as spans of one buffer, and its version.
+/// and value as spans of one buffer, its version, and its row's number.
 #[derive(Debug)]
 struct Asks {
     src: Vec<u8>,
     keys: Vec<(usize, usize)>,
     values: Vec<(usize, usize)>,
     versions: Vec<Version>,
+    rows: Vec<u32>,
 }
 
 /// The kernel's store parts, places in words.
@@ -144,11 +151,17 @@ fn main() -> ExitCode {
     // CP6: the bench runs the kernel as it ships, or does not build.
     const { assert!(!kernel::SWITCHED, "CP6: the bench runs with the kernel's switch off") };
     const { assert!(!kernel::TALLIED, "CP6: the bench runs with the kernel's tally off") };
-    println!("kernel-vs-best: step B3, find and set on known keys (crates/kernel/DESIGN.md 5.6)");
-    println!("kernel: switch off, tally off (CP6); best: notices off, keys hashed first, no huge pages asked");
+    if let Some(code) = count_mode() {
+        return code;
+    }
+    println!("kernel-vs-best: step B9a, PK1 on the whole step (crates/kernel/DESIGN.md 5.6)");
+    println!(
+        "kernel: switch off, tally off (CP6); best: keys hashed first, no huge pages asked, notices off in the store \
+         frame and on, lean, in PK1's"
+    );
     println!("box: {} cores, load {}", cores(), load());
     println!(
-        "frame: {ROWS} rows; {STEP} whole-row sets a step, {STEPS} steps a round ({RECORDS} records); \
+        "store frame: {ROWS} rows; {STEP} whole-row sets a step, {STEPS} steps a round ({RECORDS} records); \
          {ROUNDS} rounds, the forms in turn"
     );
 
@@ -214,13 +227,13 @@ fn main() -> ExitCode {
         );
     }
     let mut ok = true;
-    let pk1 = median(times.iter().map(|t| thousandths(t[0], t[2])).collect());
+    let part = median(times.iter().map(|t| thousandths(t[0], t[2])).collect());
     let pk8 = median(times.iter().map(|t| ps_a_record(t[0]) - ps_a_record(t[1])).collect());
     let cold = median(times.iter().map(|t| thousandths(t[3], t[0])).collect());
     let pk8_ratio = median(times.iter().map(|t| thousandths(t[0], t[1])).collect());
-    ok &= verdict(
-        &format!("PK1 words over best: median {} times (bar {})", times_of(pk1), times_of(PK1_BAR)),
-        pk1 <= PK1_BAR,
+    println!(
+        "part frame, words over best: median {} times (no bar since B9a: PK1 is read on the whole step, below)",
+        times_of(part)
     );
     ok &= verdict(
         &format!(
@@ -250,7 +263,7 @@ fn main() -> ExitCode {
     }
     sizes(&words);
     long_burst();
-    step::reading(&asks);
+    ok &= step::frame(&asks);
     println!("huge pages: system {}, this process {}", thp_mode(), anon_huge());
     if ok {
         println!("ok kernel-vs-best (timed numbers provisional: V5-41)");
@@ -270,6 +283,7 @@ fn build_asks() -> (Asks, Vec<Op>) {
         keys: Vec::with_capacity(n),
         values: Vec::with_capacity(n),
         versions: Vec::with_capacity(n),
+        rows: Vec::with_capacity(n),
     };
     let mut ops = Vec::with_capacity(n);
     let mut x: u32 = 0x9e37_79b9;
@@ -292,6 +306,7 @@ fn build_asks() -> (Asks, Vec<Op>) {
         a.keys.push((k0, v0));
         a.values.push((v0, v1));
         a.versions.push(v);
+        a.rows.push(i);
         ops.push(Op {
             batch: 0,
             slot: u32::MAX,
@@ -629,6 +644,27 @@ fn long_burst() {
         w.big.held(),
         w.big.spare()
     );
+}
+
+/// `count <kernel|best> <writers> <steps>`: one side of PK1's frame alone,
+/// for cachegrind. None when the bench runs as a whole.
+fn count_mode() -> Option<ExitCode> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) != Some("count") {
+        return None;
+    }
+    let usage = "usage: kernel-vs-best count <kernel|best> <writers> <steps>";
+    let (Some(side), Some(w), Some(s)) = (args.get(1), args.get(2), args.get(3)) else {
+        println!("{usage}");
+        return Some(ExitCode::FAILURE);
+    };
+    let (Ok(writers), Ok(steps)) = (w.parse::<u64>(), s.parse::<usize>()) else {
+        println!("{usage}");
+        return Some(ExitCode::FAILURE);
+    };
+    let (asks, _) = build_asks();
+    step::count(&asks, side, writers, steps);
+    Some(ExitCode::SUCCESS)
 }
 
 fn verdict(line: &str, ok: bool) -> bool {
