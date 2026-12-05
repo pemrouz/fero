@@ -1528,11 +1528,14 @@ mod tests {
     }
 
     #[test]
-    fn a_seed_on_the_kernels_path_stops_red() {
-        // At step B1 the kernel's door is built and no input's function is,
-        // so the first seed stops at its first input: red, and the run with
-        // it. (tests/kernel.rs reads the line it prints.)
+    fn a_seed_on_the_kernels_path_runs_whole_or_stops_red() {
+        // Since step B8 every input a writes-only seed gives is built, so
+        // such a seed runs whole on the kernel's path. A seed that draws a
+        // call still stops at it, red, and the run with it, until step D1
+        // builds calls. (tests/kernel.rs reads the lines they print.)
         let a = args(&["lead", "base", "1", "1", "--option", "kag-c0", "--writes-only", "--path", "kernel"]);
+        assert_eq!(code(lead(&a)), code(ExitCode::SUCCESS));
+        let a = args(&["lead", "calls", "1", "1", "--option", "kag-c0", "--path", "kernel"]);
         assert_eq!(code(lead(&a)), code(ExitCode::from(1)));
     }
 
