@@ -187,7 +187,7 @@ impl Place {
     /// If the copy's number is `u32::MAX`: a window saves at most one copy
     /// a place, and a region has fewer places.
     pub fn set_mark(&mut self, window: u64, saved: Option<u32>) {
-        let k = saved.map_or(0, |k| k.checked_add(1).expect("row-store.1: a window saves one copy a place"));
+        let k = saved.map_or(0, |k| k.checked_add(1).expect("row-store.3: a window saves one copy a place"));
         self.w[ix(MARK)] = window;
         self.w[ix(BIG)] = (self.w[ix(BIG)] & LOW) | (u64::from(k) << SAVED_SHIFT);
     }

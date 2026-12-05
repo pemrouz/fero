@@ -261,7 +261,7 @@ fn the_saved_copy_and_a_long_rows_buffer_share_word_3() {
     assert_eq!(out, b"xinline");
     assert_eq!(
         panic_text(|| p.set_mark(1, Some(u32::MAX))).as_deref(),
-        Some("row-store.1: a window saves one copy a place")
+        Some("row-store.3: a window saves one copy a place")
     );
 }
 
