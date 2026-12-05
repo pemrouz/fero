@@ -2,8 +2,8 @@
 //! million rows: not a pin (crates/kernel/DESIGN.md 5.6 and 7.2).
 //!
 //! PK1's frame is still step B3's find and set (DESIGN 5.6). This reading
-//! times what steps B5 and B6 built, through the kernel's one door, so a
-//! timed number covers it before the whole step joins PK1 at step B8. Each
+//! times what steps B5, B6 and B8 built, through the kernel's one door, so
+//! a timed number covers the whole step before it joins PK1's frame. Each
 //! step of 256 whole-row sets on known keys goes:
 //!
 //! - **ask read**: each ask's bytes read by `wire` (SHAPES 7.5), as the
@@ -12,7 +12,9 @@
 //! - **seal**: `Input::Seal`, the batch's head and its CRC;
 //! - **appended** and **committed**: `Input::Appended`, `Input::Committed`,
 //!   which let the step's answers go;
-//! - **apply**: `Input::Apply` of the batch just sealed, from the tail rows.
+//! - **apply**: `Input::Apply` of the batch just sealed, from the tail rows;
+//! - **take**: `Input::Take`, which hands the step's notices on, with no
+//!   listener, so with no bytes (since step B8).
 //!
 //! The asks come from 1, 8 or 64 writers, one stream each, over a group of
 //! 4,096 slots, so the stream table holds a writer's entry in every slot it
@@ -28,9 +30,11 @@
 //! version guard, the kernel's none. Its parts are its own counters: judge
 //! (parse, find, decide, write in place), close, apply, answer.
 //!
-//! Neither side takes yet, so the kernel's window of notices and best's
-//! list of notices both grow by one a record through the rounds, inside
-//! the clock. That is why this reading runs fewer rounds than the pins.
+//! Since step B8 the kernel takes each step, so its window of notices
+//! empties each step and its two buffers go back and forth. Best's list of
+//! notices still grows by one a record through the rounds, inside the
+//! clock, as its own runs had it; that is why this reading runs fewer
+//! rounds than the pins.
 //! Each form keeps its own store, and the four run in turn, round after
 //! round, the first moving on by one.
 
@@ -54,7 +58,7 @@ const SLOTS: u32 = 4_096;
 /// Timed rounds, after one untimed. Odd, so the median is one round's.
 const ROUNDS: usize = 5;
 /// The parts of the kernel's step, in order.
-const PARTS: [&str; 6] = ["ask read", "judge", "seal", "appended", "committed", "apply"];
+const PARTS: [&str; 7] = ["ask read", "judge", "seal", "appended", "committed", "apply", "take"];
 /// Best's parts, from its counters.
 const BEST_PARTS: [&str; 4] = ["judge", "close", "apply", "answer"];
 
@@ -134,16 +138,17 @@ impl Leader {
                 put_ask(&mut fill.src, format!("u{i}").as_bytes(), i, &mut value, &mut keys);
                 fill.spans.push((at, fill.src.len()));
             }
-            let (mut asks, mut t) = (Vec::with_capacity(STEP), [0u64; 6]);
+            let (mut asks, mut t) = (Vec::with_capacity(STEP), [0u64; 7]);
             l.step(&fill, 0, fill.spans.len(), &mut asks, &mut t);
         }
         l
     }
 
     /// One step: the asks `from` to `to` of `b` read into `asks`, judged,
-    /// sealed, appended, committed and applied; each part's time added to
-    /// `t`. Every ask must be taken and every answer let go at the commit.
-    fn step<'b>(&mut self, b: &'b Bytes, from: usize, to: usize, asks: &mut Vec<Ask<'b>>, t: &mut [u64; 6]) {
+    /// sealed, appended, committed, applied and taken; each part's time
+    /// added to `t`. Every ask must be taken, every answer let go at the
+    /// commit, and the take must hand on a notice a record.
+    fn step<'b>(&mut self, b: &'b Bytes, from: usize, to: usize, asks: &mut Vec<Ask<'b>>, t: &mut [u64; 7]) {
         let t0 = Instant::now();
         asks.clear();
         for (k, &(a0, a1)) in b.spans[from..to].iter().enumerate() {
@@ -172,15 +177,19 @@ impl Leader {
         let e = Entry { index: self.index, term: 1, data: &self.buffer };
         self.g.step(&mut self.c, Input::Apply(e), &mut self.fx);
         let t6 = Instant::now();
+        self.g.step(&mut self.c, Input::Take, &mut self.fx);
+        let t7 = Instant::now();
         assert!(answers == to - from && taken, "every ask taken, and its answer let go at the commit");
-        for (k, (a, b)) in [(t0, t1), (t1, t2), (t2, t3), (t3, t4), (t4, t5), (t5, t6)].into_iter().enumerate() {
+        assert!(self.fx.notices.len() == to - from && self.fx.arena.is_empty(), "a notice a record, with no bytes");
+        let parts = [(t0, t1), (t1, t2), (t2, t3), (t3, t4), (t4, t5), (t5, t6), (t6, t7)];
+        for (k, (a, b)) in parts.into_iter().enumerate() {
             t[k] += nanos(b - a);
         }
     }
 
     /// One round of every ask: each part's time.
-    fn round(&mut self, b: &Bytes) -> [u64; 6] {
-        let (mut asks, mut t) = (Vec::with_capacity(STEP), [0u64; 6]);
+    fn round(&mut self, b: &Bytes) -> [u64; 7] {
+        let (mut asks, mut t) = (Vec::with_capacity(STEP), [0u64; 7]);
         for k in 0..STEPS {
             self.step(b, k * STEP, (k + 1) * STEP, &mut asks, &mut t);
         }
@@ -251,7 +260,7 @@ pub(crate) fn reading(a: &Asks) {
     best.round();
     best.taken = 0;
     let forms = WRITERS.len() + 1;
-    let mut kt: Vec<Vec<[u64; 6]>> = vec![Vec::new(); WRITERS.len()];
+    let mut kt: Vec<Vec<[u64; 7]>> = vec![Vec::new(); WRITERS.len()];
     let mut bt: Vec<(u64, [u64; 4])> = Vec::new();
     for r in 0..ROUNDS {
         for k in 0..forms {
@@ -279,7 +288,7 @@ pub(crate) fn reading(a: &Asks) {
         let whole = median(t.iter().map(|p| ps(p.iter().sum())).collect());
         let ratio = median(t.iter().zip(&bt).map(|(p, b)| thousandths(p.iter().sum(), b.0)).collect());
         let parts: Vec<String> =
-            (0..6).map(|p| format!("{} {}", PARTS[p], ns_of(median(t.iter().map(|x| ps(x[p])).collect())))).collect();
+            (0..7).map(|p| format!("{} {}", PARTS[p], ns_of(median(t.iter().map(|x| ps(x[p])).collect())))).collect();
         println!(
             "step reading, {w:2} writer{}: {} a record, {} times best's whole step (no bar: a reading, DESIGN 7.2); {}",
             if *w == 1 { " " } else { "s" },
