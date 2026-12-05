@@ -14,9 +14,10 @@
 //! | 9 | records | as SHAPES 5.2, one after another |
 //! | 10 | checksum | `crc` over fields 1 to 9 |
 //!
-//! The head, fields 1 to 8, is [`HEAD`] bytes, so an empty batch is
-//! [`EMPTY`] with its checksum. A new leader's first entry is an empty batch
-//! of kind 0. In the simulator the resource id is zero.
+//! The head, fields 1 to 8, is [`HEAD`] bytes, so a batch is [`EMPTY`]
+//! bytes with its checksum, beside its records. A new leader's first entry
+//! is Raft's own empty entry, with no bytes, so it holds no batch (SHAPES
+//! 5.3 field 7). In the simulator the resource id is zero.
 //!
 //! **The writer** works in place, in one buffer: [`begin`] keeps room for
 //! the head, the record writers ([`crate::record`]) append each record, and
