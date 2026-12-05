@@ -377,6 +377,13 @@ fn records(b: &Bench) -> u32 {
     b.g.open().1
 }
 
+/// What the resets have reached so far, as PK7 counts it: the tail rows
+/// they walked, and the places read and written, each counted inside the
+/// one way to it, whoever reaches it.
+fn reached(b: &Bench) -> (u64, u64, u64) {
+    (b.g.tally().reset_rows, b.chunks.reads(), b.chunks.writes())
+}
+
 /// Stream 1's kept answer for `number` at the log end: the index of the
 /// entry that holds its record, 0 while that has none.
 fn kept_index(b: &Bench, number: u64) -> Option<u64> {
@@ -1090,7 +1097,7 @@ fn gain_table(b: &mut Bench) -> Result<(), String> {
 /// E9, a loss: every answer waiting goes now, `unknown`, in the order
 /// judged (`writer-judging.3`); the log end goes back to the applied state
 /// (`writer-judging.5`), at a cost of at most one place a tail row,
-/// counted wherever a place is written (PK7);
+/// counted wherever a place is read or written (PK7);
 /// nothing waits and the open batch is empty. Rows judged in the term
 /// lost never apply in another (`row-store.9`): another leader's entry at
 /// the index the copy appended applies from its own bytes, as on a
@@ -1114,20 +1121,24 @@ fn loss_table(b: &mut Bench) -> Result<(), String> {
     judge(b, &[set("w", &[], obj(&[]), 6).before(4), remove("z", &[], 7)]);
     let before = waiting(b);
     want(before.len() == 5 && records(b) == 2, &format!("five answers wait: {before:?}"))?;
-    let (rows, writes) = (b.g.tally().reset_rows, b.chunks.writes());
+    let was = reached(b);
     b.step(Input::Lost);
+    let now_reached = reached(b);
     let unknown: Vec<Said> = before.iter().map(|w| (w.0, w.1, UNKNOWN, None, None, false)).collect();
     let got = now(b);
     want(got == unknown, &format!("each answer waiting goes `unknown`, in the order judged: {got:?}"))?;
     want(waiting(b).is_empty() && records(b) == 0, "nothing waits, and the open batch is empty")?;
     want_end_is_applied(b, "after the loss")?;
-    // The places are counted inside the one way to write a place, so a
-    // walk of every place made beside the reset shows, wherever it is
-    // made: of the four tail rows, the field write's is on x's place and
-    // the resend's logged refusal's on y's; w's is in the overlay, and the
-    // remove of nothing names none.
-    let reset = (b.g.tally().reset_rows - rows, b.chunks.writes() - writes);
-    want(reset == (4, 2), &format!("the reset walked the four tail rows and wrote x's and y's places: {reset:?}"))?;
+    // The places are counted inside the only two ways to a place, to read
+    // it and to write it, so a walk of every place made beside the reset
+    // shows, wherever it is made, whether it reads each place or writes
+    // it: of the four tail rows, the field write's is on x's place and the
+    // resend's logged refusal's on y's; w's is in the overlay, and the
+    // remove of nothing names none. The views read above read every place,
+    // so the counts are taken right after the loss.
+    let reset = (now_reached.0 - was.0, now_reached.1 - was.1, now_reached.2 - was.2);
+    let what = format!("the reset walked the four tail rows, read no place and wrote x's and y's: {reset:?}");
+    want(reset == (4, 0, 2), &what)?;
     // Another leader, of term 2, wrote entry 3: it applies from its bytes.
     let theirs = batch(2, 3, &[Rec::Set("q", &[], Value::Int(5))]);
     b.step(Input::Cut { from: 3 });

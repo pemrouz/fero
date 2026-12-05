@@ -43,6 +43,11 @@ pub const CHUNKS_MAX: u32 = (ID_MAX + 1) >> CHUNK_BITS;
 #[derive(Debug, Default)]
 pub struct Chunks {
     chunks: Vec<Box<[Place]>>,
+    /// Places handed out to read, when the tally is built (PK7). A read
+    /// takes the list shared, so the count is a cell, as the key index's
+    /// counts are.
+    #[cfg(feature = "tally")]
+    reads: core::cell::Cell<u64>,
     /// Places handed out to write, when the tally is built (PK7).
     #[cfg(feature = "tally")]
     writes: u64,
@@ -72,10 +77,20 @@ impl Chunks {
         n
     }
 
+    /// How many places were handed out to read, counted inside
+    /// [`Chunks::place`], whoever called it (PK7).
+    #[cfg(feature = "tally")]
+    #[must_use]
+    pub fn reads(&self) -> u64 {
+        self.reads.get()
+    }
+
     /// How many places were handed out to write, counted inside
-    /// [`Chunks::place_mut`], whoever called it (PK7). A test reads it
-    /// before and after a step: a reset that walked every place shows
-    /// here, wherever the walk is made.
+    /// [`Chunks::place_mut`], whoever called it (PK7). A test reads it and
+    /// [`Chunks::reads`] before and after a step. Those two are the only
+    /// ways to a place, so a walk of every place shows in one of the two
+    /// counts, wherever the walk is made, whether it reads each place or
+    /// writes it.
     #[cfg(feature = "tally")]
     #[must_use]
     pub fn writes(&self) -> u64 {
@@ -88,12 +103,16 @@ impl Chunks {
         len32(&self.chunks).unwrap_or(u32::MAX)
     }
 
-    /// The place with row number `row`.
+    /// The place with row number `row`. It is the one way to read a
+    /// place, so with the tally built it counts each place it hands out,
+    /// whoever asks (PK7).
     ///
     /// # Panics
     /// If its chunk was never taken.
     #[must_use]
     pub fn place(&self, row: u32) -> &Place {
+        #[cfg(feature = "tally")]
+        self.reads.set(self.reads.get() + 1);
         match self.chunks.get(ix(row >> CHUNK_BITS)) {
             Some(c) => &c[ix(row & (CHUNK - 1))],
             None => no_chunk(row),

@@ -13,7 +13,8 @@
 //!   the overlay goes with its key index entries, and the open batch and
 //!   the term go; an entry a new leader wrote at an index this copy had
 //!   judged for applies from its own bytes; with the `tally` feature,
-//!   PK7: a loss puts back one place a tail row at most, never every place;
+//!   PK7: a loss puts back one place a tail row at most, and reads or
+//!   writes no other;
 //! - a drop: each answer resting on the batch dropped, or judged after its
 //!   seal, goes as `moved` naming the transfer's target, or `no-leader`;
 //!   each other answer waiting goes at its entry's commit; the log end is
@@ -627,12 +628,22 @@ fn a_copy_that_lost_gains_again_as_a_new_copy_does() {
     assert_eq!(b.head().base, 6);
 }
 
+/// What a loss or a drop reached, as PK7 counts it: the places read and
+/// the places written, each counted inside the one way to it, whoever
+/// reaches it (`Chunks::reads`, `Chunks::writes`); and the tail rows the
+/// reset walked.
+#[cfg(feature = "tally")]
+fn reached(t: &T) -> (u64, u64, u64) {
+    (t.c.reads(), t.c.writes(), t.g.tally().reset_rows)
+}
+
 /// With the `tally` feature, PK7 (DESIGN 5.5): a loss and a drop put back
 /// one place a tail row at most, never a walk of every place: here 300
 /// places applied, and a tail of four rows, two of them on places. The
-/// places are counted inside the one way to write a place, whoever writes
-/// it (`Chunks::writes`), and read around the loss and the drop alone, so
-/// a walk of every place shows wherever it is made.
+/// places are counted inside the only two ways to a place, to read it and
+/// to write it, and read around the loss and the drop alone, so a walk of
+/// every place shows wherever it is made, whether it reads each place or
+/// writes it.
 #[cfg(feature = "tally")]
 #[test]
 fn pk7_a_reset_puts_back_one_place_a_tail_row_at_most() {
@@ -646,19 +657,23 @@ fn pk7_a_reset_puts_back_one_place_a_tail_row_at_most() {
     t.judge(&[set("k1", &[], Value::Int(2), 301), set("new", &[], Value::Int(3), 302)]);
     t.seal_append(2);
     t.judge(&[set("k2", &[], Value::Int(4), 303), set("other", &[], Value::Int(5), 304)]);
-    let (rows, writes) = (t.g.tally().reset_rows, t.c.writes());
+    let was = reached(&t);
     t.lose();
-    let reset = (t.c.writes() - writes, t.g.tally().reset_rows - rows);
-    assert_eq!(reset, (2, 4), "a loss: places k1 and k2 written, of four tail rows");
+    let now = reached(&t);
+    let reset = (now.0 - was.0, now.1 - was.1, now.2 - was.2);
+    assert_eq!(reset, (0, 2, 4), "a loss: no place read, places k1 and k2 written, of four tail rows");
     // A drop puts back what its tail names, then folds the tail again.
     let tail = t.tail();
     t.gain(2, &tail);
     t.judge(&[set("k3", &[], Value::Int(6), 303)]);
     t.seal(9);
-    let (rows, writes) = (t.g.tally().reset_rows, t.c.writes());
+    let was = reached(&t);
     t.drop_batch(None);
-    let reset = (t.c.writes() - writes, t.g.tally().reset_rows - rows);
-    assert_eq!(reset, (3, 3), "a drop: the reset's places k1 and k3, of three tail rows, and the fold's k1");
+    let now = reached(&t);
+    let reset = (now.0 - was.0, now.1 - was.1, now.2 - was.2);
+    let what = "a drop: the reset writes places k1 and k3, of three tail rows; the fold reads k1's place three times, \
+                its key and its two log-end facts, and writes it once";
+    assert_eq!(reset, (3, 3, 3), "{what}");
 }
 
 /// E5 and `writer-judging.11`: Raft dropped the newest batch sealed. Each

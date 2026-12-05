@@ -73,10 +73,11 @@ pub struct Tally {
     /// (`tests/rules.rs`).
     pub apply_reads: u64,
     /// Tail rows the resets of a loss and a drop walked (PK7). The places
-    /// a step wrote are not counted here but inside the one way to write a
-    /// place, [`crate::Chunks::writes`], whoever writes them: so a test
-    /// reads both around a loss or a drop, and a walk of every place shows
-    /// as more places written than rows walked, wherever it is made.
+    /// a step read or wrote are not counted here but inside the only two
+    /// ways to a place, [`crate::Chunks::reads`] and
+    /// [`crate::Chunks::writes`], whoever reaches them: so a test reads all
+    /// three around a loss or a drop, and a walk of every place shows as
+    /// more places read or written than rows walked, wherever it is made.
     pub reset_rows: u64,
     /// The tables records and batches touched, and the bytes they wrote
     /// outside the batch (CP9).

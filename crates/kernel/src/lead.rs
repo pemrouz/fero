@@ -190,7 +190,7 @@ impl Group {
     /// left the overlay), its stream's log-end layer and its slot's
     /// sequence; and the writer time. With `all`, every stream's and every
     /// slot's too, as at a gain's start. It counts the tail rows it walks,
-    /// and the chunks count the places it writes (PK7).
+    /// and the chunks count the places it reads and writes (PK7).
     fn reset_end(&mut self, c: &mut Chunks, all: bool) {
         let Group { overlay, seq, streams, time, tail, .. } = self;
         let mut rows = 0u64;
