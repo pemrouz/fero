@@ -234,7 +234,7 @@ A batch is the records one leader appends together. It is encoded once. The same
 
 A member change's body is the ported Raft's own (etcd's ConfChangeV2: voters and learners to add or drop). Its bytes are OPEN until slice 0's port lands (question 11).
 
-**Sizes** *(counted)*. The head, fields 1 to 8, is 51 bytes, so an empty batch is 55 with its checksum. A batch is one Raft entry (question 4), so a reader takes one entry's bytes: the length is their count, and the `count` records end where the checksum starts.
+**Sizes** *(counted)*. The head, fields 1 to 8, is 51 bytes, so a batch takes 55 bytes with its checksum beside its records. No batch holds no record (field 7). A batch is one Raft entry (question 4), so a reader takes one entry's bytes: the length is their count, and the `count` records end where the checksum starts.
 
 Rules that depend on it: `batch-checksum`, `journal`, `raft-log`, `raft-commit`, `raft-config`, `par-repair`, `disk-incarnation`, `writer-time`, `bulk-rate-cap`.
 
