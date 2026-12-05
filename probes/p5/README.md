@@ -129,7 +129,7 @@ One box, 4 cores, 15 GB, shared with one other job. TLC2 2026.11.19 on Java 21, 
 | `door` | 3 | 2 | 1 | none (by rule) | 1 | no | no | yes | pass | 78,633 | 18 | 4 s |
 | `lost` | 3 | 2 | 2 | 1 | 1 | no | no | no | pass | 595,277 | 19 | 33 s |
 | `all` | 2 | 1 | 1 | 0 | 2 | yes | yes | yes | pass | 673,145 | 25 | 14 s |
-| `reach` | 2 | 1 | 0 | 0 | 1 | yes | no | no | goal reached | 314 | 13 | 1 s |
+| `reach` | 2 | 1 | 0 | 0 | 1 | yes | no | no | goal reached | 314 (varies) | 13 | 1 s |
 | `reachdoor` | 2 | 1 | 0 | 0 | 1 | no | no | yes | goal reached | 73 | 9 | 0 s |
 | `big-door` | 3 | 2 | 2 | none (by rule) | 1 | no | no | yes | pass | 148,161 | 18 | 9 s |
 | `big-movedoor` | 3 | 2 | 2 | 0 | 1 | yes | no | yes | pass | 1,604,867 | 23 | 57 s |
@@ -144,10 +144,10 @@ One box, 4 cores, 15 GB, shared with one other job. TLC2 2026.11.19 on Java 21, 
 | `d-small` | 2 | 2 | 1 | yes | pass | 650,008 | 32 | 45 s |
 | `d-crash` | 3 | 2 | 2 | no | pass | 1,683,399 | 38 | 135 s |
 | `d-move` | 3 | 2 | 1 | yes | pass | 23,239,925 | 42 | 1552 s |
-| `d-reach` | 3 | 1 | 0 | yes | goal reached | 5,762 | 26 | 2 s |
+| `d-reach` | 3 | 1 | 0 | yes | goal reached | 5,762 (varies) | 26 | 2 s |
 | `d-lives` | 2 | 3 | 1 | yes | pass | 25,061,940 | 38 | 1559 s |
 
-"Goal reached" is the reach check: the run ends at the first state where every write has landed (and the slot has moved, where it may), so its state count is small. "None (by rule)" means the bound allows a relay to forward twice, and the kept rule `forward.once` forbids it there; the planted mistake k01 needs that room.
+"Goal reached" is the reach check: the run ends at the first state where every write has landed (and the slot has moved, where it may), so its state count is small. Which such state the workers find first changes from run to run, so a reach check's count does too, with 2 workers as with more: `reach` has given 314 to 322 and `d-reach` 5,762 to 5,818, and `reachdoor` 73 each time *(measured: reruns at the kernel's build, step B7)*. The table keeps one run's count; a rerun is right when the check ends at its goal. "None (by rule)" means the bound allows a relay to forward twice, and the kept rule `forward.once` forbids it there; the planted mistake k01 needs that room.
 
 **A dropped tail can come back only where a bound allows 2 leader changes**: the coming back is the second change *(checked by a second reader: the step needs a change left to spend)*. In the first set that was `lost`, `big-door`, `big-movedoor`, `big-move` and `d-crash`: never beside a restart or a lapse, and never beside the deriver's slot move. Also, the two-life bounds `restart` and `all` send one copy of each write, so they hold no retry. The second check added six bounds for these holes; all pass *(checked; 1 worker)*:
 
@@ -260,7 +260,7 @@ Two things to know before taking it.
 A second reader went over this probe to break it. What it found *(each marked)*:
 
 - **The count of today holds.** 3 + 2 + 14 + 8 + 5 = 32 in `simplicity.json`, and 4 + 2 + 14 + 11 + 15 = 46 in the ledger *(counted again)*.
-- **Every run passes again with the same state counts** *(checked; see `results/runs.txt`)*.
+- **Every run passes again with the same state counts** *(checked; see `results/runs.txt`)*. A reach check's count can differ in a later rerun, since it stops at the first goal its workers find (the note under the tables).
 - **Two holes in the bounds**, now filled (the six bounds above): no bound brought a dropped tail back beside a restart, a lapse or the deriver's move, and no small two-life bound held a retry.
 - **Nine more planted mistakes**, on lines with no mark (ids c in [mutants.txt](mutants.txt)): 8 of 9 caught *(measured)*. c04, a new life that takes the answer to an old life's copy, passed every small bound of the first set; `retrylife` catches it in 7 steps. c02, a repeat exactly at the mark that gets no answer, is not caught: it is a stall, and the client model has no stall check (as "What is not checked" says).
 - **Reach, with faults on.** A state with both lives' writes committed, a refusal outside the log, the slot moved and both leader changes spent is reachable; so is an `unknown` answer; so is the deriver's goal after a restart and two leader changes beside the move *(checked on scratch copies; not in `run.sh`)*.
