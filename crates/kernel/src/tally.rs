@@ -124,10 +124,10 @@ pub struct Touched {
     /// something listens.
     pub window: u64,
     /// The saved copies: one saved, before the open window's first edit of
-    /// a place, with its value's bytes (`window.rs`). A copy is a cost a
-    /// row a window, not a record: steady records in one window save none
-    /// after their key's first, so CP9's frame, which holds no take, saves
-    /// none, and a test of its own reads this count.
+    /// a place, with its value's bytes (`window.rs`). One a row a window:
+    /// with a take each batch and each record's row new to its window, one
+    /// a record. CP9's first frame, which holds no take, saves none; its
+    /// second, with a take each step, reads this count (DESIGN 5.5).
     pub saved: u64,
     /// The batch rows: one pushed at a seal, its index written, walked by
     /// the commit, popped.

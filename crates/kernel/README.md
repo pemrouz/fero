@@ -301,11 +301,13 @@ the two orders differ. With the `tally` feature it
 counts CP4, across each apply the leader makes from its tail rows, by the
 counters inside the key index's hash and the apply's one read of a batch;
 CP3 there, no find of a key or a stream across the leader's commit and
-its apply; and CP9. `tests/alloc.rs` holds CP1: a scan of the files a
-record runs through for words that make a heap block, the conversions
-`Vec::from`, `from_iter` and `.into()` among them, and `Vec::<`,
-`Default::default` and a slice's `.repeat(`, with a test that it can
-fail, and, with the `tally` feature, every buffer's room
+its apply; and CP9, in two frames: with no take, and with a take each
+step, as slice 1a runs, where a record whose row is new to its window
+also saves a copy of the row and nothing more. `tests/alloc.rs` holds
+CP1: a scan of the files a record runs through for words that make a
+heap block, the conversions `Vec::from`, `from_iter` and `.into()`
+among them, and `Vec::<`, `Default::default` and a slice's `.repeat(`,
+with a test that it can fail, and, with the `tally` feature, every buffer's room
 through 8,000 steps of steady records, which must not grow after the
 warm-up it names. The simulator's event tables for E5, E6 and E7 from tail
 rows, and the seeded test against the model's path from the seal to the
@@ -388,8 +390,9 @@ Built in step B8.
   copy when the mark names the open window. The read by key carries
   `row-store.3` (off: the row as applied now, M6's form); `read_pass`
   and `key_at` read the same copies with no marker of their own. A take
-  frees the open window's copies, so a copy costs a row a window, not a
-  record (counted apart as the tally's `saved`).
+  frees the open window's copies. A row saves one copy a window, so with
+  a take each batch and each record's row new to its window, one a
+  record: CP9's second frame counts it (the tally's `saved`).
 
 `tests/window.rs` holds them, through the door: a read between takes, by
 key, by row number and as a full pass, shows each row as the last take

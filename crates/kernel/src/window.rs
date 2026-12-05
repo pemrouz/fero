@@ -28,9 +28,11 @@
 //! with the window's number and the copy's (DESIGN 2.3, words 2 and 3). A
 //! place made in the open window gets the mark and no copy: as of the last
 //! take it was not there. The key is not saved: in slice 1 a place keeps
-//! its key. Later edits in the same window save nothing, so a copy is a
-//! cost a row a window, not a record. A read finds the copy when the mark
-//! names the open window, and reads the place as it is otherwise. The
+//! its key. Later edits in the same window save nothing, so a row saves
+//! one copy a window: with a take each batch and each record's row new to
+//! its window, one a record (CP9's second frame, DESIGN 5.5). A read finds
+//! the copy when the mark names the open window, and reads the place as it
+//! is otherwise. The
 //! judge's writes of the log-end facts, and a loss's or a drop's, are not
 //! edits: no read as of a take reads them. In slice 1a the take is a step,
 //! so no window waits closed: a take frees the open window's copies, and

@@ -24,7 +24,9 @@
 //! - with the `tally` feature, CP4: the leader's apply of its own entry
 //!   hashes no key and reads no record; and CP9: in steady state a record
 //!   touches six tables and a batch two more, and writes outside the batch
-//!   its value's bytes and a part that grows with nothing.
+//!   its value's bytes and a part that grows with nothing; with a take each
+//!   step, a record whose row is new to its window also saves a copy of
+//!   the row, a seventh table, and nothing more.
 
 use core::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
@@ -807,19 +809,39 @@ mod counted {
     const PER: u64 = 4;
 
     /// The open batch judged, sealed, appended, committed and applied from
-    /// its tail rows, as entry `index`.
-    fn round(t: &mut T, asks: &[A], index: u64) {
+    /// its tail rows, as entry `index`; then, in CP9's second frame, taken,
+    /// so the next round opens a new window.
+    fn round(t: &mut T, asks: &[A], index: u64, take: bool) {
         t.judge(asks);
         t.seal_append(index, index);
         t.commit(index);
         t.apply(index);
+        if take {
+            t.g.step(&mut t.c, Input::Take, &mut t.fx);
+        }
+    }
+
+    /// What one run of steady records counted.
+    struct Counted {
+        /// The touches of its batches: the counts after less the counts
+        /// before.
+        d: Touched,
+        /// The bytes of the values its records set.
+        values: u64,
+        /// The rows first folded in their window, each of which saves a
+        /// copy (DESIGN 2.3).
+        copies: u64,
+        /// Those rows' values as the last take left them, in bytes.
+        old: u64,
     }
 
     /// One run: its keys made and its streams noted, then its batches of
     /// whole sets and same-length field writes on the known keys, the
-    /// writer's floor moving with its numbers. Gives what the batches
-    /// counted, and the bytes of the values they set.
-    fn steady(run: &Run) -> (Touched, u64) {
+    /// writer's floor moving with its numbers; with `take`, a take after
+    /// each round, warming included. Keeps each row's value as the test
+    /// knows it, so it can say which records save a copy and what the copy
+    /// holds.
+    fn steady(run: &Run, take: bool) -> Counted {
         let names: Vec<&'static str> =
             (0..run.keys).map(|k| &*Box::leak(format!("{k:0>width$}", width = run.key_len).into_boxed_str())).collect();
         let mut t = T::new(&OPTS, 1);
@@ -833,48 +855,74 @@ mod counted {
         let one = "v".repeat(run.value_len);
         let other = "w".repeat(run.value_len);
         let whole = |s: &str| obj(&[("a", text(s))]);
+        // Each row's value, as the last fold left it, encoded. A row holds
+        // one field, `a`, so a field write of `a` leaves `{a: value}`.
+        let mut rows: Vec<Vec<u8>> = vec![enc(&whole(&one)); names.len()];
         // The warming: each key made, then each stream noted.
         for (k, name) in names.iter().enumerate() {
             let s = u64::try_from(k).unwrap() % run.streams;
             let n = next(s);
             index += 1;
-            round(&mut t, &[set(name, &[], whole(&one), n).stream(s + 1)], index);
+            round(&mut t, &[set(name, &[], whole(&one), n).stream(s + 1)], index, take);
         }
         for s in 0..run.streams {
             let n = next(s);
             index += 1;
-            round(&mut t, &[set(names[0], &[], whole(&one), n).stream(s + 1)], index);
+            round(&mut t, &[set(names[0], &[], whole(&one), n).stream(s + 1)], index, take);
         }
         let before = t.g.tally().touched;
-        let mut values = 0u64;
+        let (mut values, mut copies, mut old) = (0u64, 0u64, 0u64);
         let mut k = 0usize;
         for b in 0..run.batches {
             let mut asks = Vec::new();
+            // The rows this round's window has folded so far.
+            let mut folded: Vec<usize> = Vec::new();
             for j in 0..PER {
-                let name = names[k % names.len()];
+                let row = k % names.len();
                 let s = u64::try_from(k).unwrap() % run.streams;
                 k += 1;
                 let n = next(s);
                 let (path, value): (&[&'static str], Value) =
                     if (b + j) % 2 == 0 { (&[], whole(&other)) } else { (&["a"], text(&one)) };
                 values += u64::try_from(enc(&value).len()).unwrap();
-                asks.push(set(name, path, value, n).stream(s + 1).floor(n.saturating_sub(4)));
+                // With a take each round, every row's last fold was in an
+                // earlier window, so its first fold here saves a copy of it.
+                // With none, the warming folded every row in the one window.
+                if take && !folded.contains(&row) {
+                    folded.push(row);
+                    copies += 1;
+                    old += u64::try_from(rows[row].len()).unwrap();
+                }
+                rows[row] = if path.is_empty() { enc(&value) } else { enc(&obj(&[("a", value.clone())])) };
+                asks.push(set(names[row], path, value, n).stream(s + 1).floor(n.saturating_sub(4)));
             }
             index += 1;
-            round(&mut t, &asks, index);
+            round(&mut t, &asks, index, take);
         }
-        (less(t.g.tally().touched, before), values)
+        Counted { d: less(t.g.tally().touched, before), values, copies, old }
     }
 
-    /// CP9 (DESIGN 5.5): in steady state a record touches six tables, the
-    /// key index, the places, the stream table, the slot sequences, the
-    /// tail rows and the window, and a batch two more, the batch rows and
-    /// writer time; the overlay, the long rows, the rests and the saved
-    /// copies not at all: the frame holds no take, so a key's first edit in
-    /// the window is its warming's, and a copy is a cost a row a window.
-    /// Outside the batch it writes its value's bytes once and a part that
-    /// grows with nothing: not the key, the value, the rows held or the
-    /// streams. That part's size is a reading, not a bar (7.2).
+    /// A saved copy's own bytes beside its value's: `size_of::<Saved>()`,
+    /// which `window.rs`'s own test pins (DESIGN 5.5, CP9's second frame).
+    const COPY: u64 = 32;
+
+    /// CP9 (DESIGN 5.5), its first frame, with no take: in steady state a
+    /// record touches six tables, the key index, the places, the stream
+    /// table, the slot sequences, the tail rows and the window, and a batch
+    /// two more, the batch rows and writer time; the overlay, the long rows,
+    /// the rests and the saved copies not at all, since each key's first
+    /// fold in the one window was its warming's. Outside the batch it
+    /// writes its value's bytes once and a part that grows with nothing:
+    /// not the key, the value, the rows held or the streams. That part's
+    /// size is a reading, not a bar (7.2).
+    ///
+    /// Its second frame, with a take after each step, as the world and the
+    /// bench run slice 1a: each record whose row is first folded in its
+    /// window saves a copy of the row as the last take left it, so a record
+    /// touches at most seven tables, the six and the saved copies, and
+    /// writes outside the batch its value once and its row's old value
+    /// once, beside the first frame's part and the copy's 32 bytes. The
+    /// test wants the two frames' counts to differ by exactly the copies.
     #[test]
     #[allow(clippy::print_stdout)]
     fn cp9_a_steady_record_touches_six_tables_and_writes_its_value_and_a_fixed_part() {
@@ -882,19 +930,24 @@ mod counted {
             Run { keys: 4, key_len: 2, streams: 1, batches: 6, value_len: 8 },
             Run { keys: 40, key_len: 30, streams: 7, batches: 10, value_len: 40 },
             Run { keys: 9, key_len: 12, streams: 3, batches: 3, value_len: 2 },
+            // Two keys, so each window folds each row twice: with a take each
+            // step, half the records save a copy.
+            Run { keys: 2, key_len: 5, streams: 2, batches: 5, value_len: 16 },
         ];
         // A record's share of the bytes beside its value, as a fraction:
         // the bytes over the records, the batch's share counted in, since
         // every batch holds four.
         let mut part: Option<(u64, u64)> = None;
+        let mut part_two: Option<(u64, u64)> = None;
         let mut first = None;
         for (k, run) in runs.iter().enumerate() {
-            let (d, values) = steady(run);
+            let one = steady(run, false);
+            let (d, values) = (one.d, one.values);
             let records = run.batches * PER;
             assert_eq!((d.overlay, d.big, d.rests), (0, 0, 0), "run {k}: no new key, no long row, no rest: {d:?}");
-            // The frame holds no take, so each key's first edit in the
+            // The frame holds no take, so each key's first fold in the
             // window was its warming's: steady records save no copy.
-            assert_eq!(d.saved, 0, "run {k}: no copy saved: {d:?}");
+            assert_eq!((d.saved, one.copies), (0, 0), "run {k}: no copy saved: {d:?}");
             let each = [d.index, d.places, d.streams, d.seqs, d.tail, d.window];
             assert!(each.iter().all(|&n| n > 0 && n % records == 0), "run {k}: six tables a record: {d:?}");
             let per_batch = [d.batches, d.time];
@@ -904,12 +957,35 @@ mod counted {
             let rest = d.bytes - values;
             let (r0, n0) = *part.get_or_insert((rest, records));
             assert_eq!(rest * n0, r0 * records, "run {k}: {rest} bytes beside the values over {records} records");
+            // The second frame: the same records with a take each step.
+            let two = steady(run, true);
+            assert_eq!(two.values, values, "run {k}: the same records");
+            // A row first folded in its window saves one copy, and a row
+            // folded again in the same window saves none.
+            let rows_a_window = u64::from(run.keys).min(PER);
+            assert_eq!(two.copies, run.batches * rows_a_window, "run {k}: one copy a row a window");
+            let want = Touched { saved: two.copies, bytes: d.bytes + two.copies * COPY + two.old, ..d };
+            assert_eq!(two.d, want, "run {k}: a take each step adds the copies and nothing more");
+            assert!(
+                two.d.saved > 0 && two.d.saved <= records,
+                "run {k}: at most a seventh table a record: {:?}",
+                two.d
+            );
+            // Where every record's row is new to its window, the part beside
+            // a record's value and its row's old value is a reading too.
+            if two.copies == records {
+                let rest = two.d.bytes - values - two.old;
+                let (r0, n0) = *part_two.get_or_insert((rest, records));
+                assert_eq!(rest * n0, r0 * records, "run {k}, a take each step: {rest} bytes over {records} records");
+            }
         }
         let (rest, records) = part.unwrap();
+        let (rest_two, records_two) = part_two.unwrap();
         println!(
-            "cp9 reading: touches of four records (index, places, streams, seqs, tail, window, batches, time) {:?}; {} bytes a record beside its value",
+            "cp9 reading: touches of four records (index, places, streams, seqs, tail, window, batches, time) {:?}; {} bytes a record beside its value; with a take each step, {} beside its value and its row's old value",
             first.unwrap(),
-            rest / records
+            rest / records,
+            rest_two / records_two
         );
     }
 }
