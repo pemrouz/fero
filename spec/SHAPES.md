@@ -1,6 +1,6 @@
 # fero v5: the shapes in bytes
 
-**A draft. Nothing here is fixed yet, and nothing is built.**
+**A draft. Nothing here is fixed yet.** Slice 1a builds parts of it, in the `wire` crate and the kernel, and a shape built stays a draft until slice 1's end (section 0).
 
 This page lists every shape that two programs must agree on byte for byte: what sits on disk, what goes over a link, and what crosses the line between Rust and JavaScript. Rules live in [ledger.json](ledger.json), each with the slice that turns it on; the slices are in [slices.json](slices.json). The system on one screen is [SYSTEM.md](SYSTEM.md). The design record (DECISIONS, LAYERS, BUILD, API and the experiments E-01 to E-67) is linked from SYSTEM.md; this page names its sections in the margins.
 
