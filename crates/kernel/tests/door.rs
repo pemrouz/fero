@@ -112,12 +112,16 @@ fn slots_are_a_power_of_two_up_to_65536() {
 /// A new group holds no row, no stream and no open record. Its tables and
 /// its log end show only each slot's sequence and writer time, all 0, as
 /// the model's new copy does (the leader-path page's E12), so the
-/// simulator's monitors compare the two from the start.
+/// simulator's monitors compare the two from the start. It has counted
+/// nothing; then its table and its log end each read every slot's
+/// sequence once, and are counted (PK7).
 #[test]
 fn a_new_group_shows_nothing_but_its_slots_and_time_at_0() {
     let o = GroupOpts { resource: [3; 16], group: 5, slots: 64 };
     let g = group(&o);
     let c = Chunks::new();
+    #[cfg(feature = "tally")]
+    assert_eq!(g.tally(), kernel::Tally::default());
     assert_eq!(g.opts(), o);
     assert_eq!((g.applied(), g.taken()), (0, 0));
     let mut seen = 0u32;
@@ -141,7 +145,7 @@ fn a_new_group_shows_nothing_but_its_slots_and_time_at_0() {
     assert_eq!(g.read(&c, b"any key"), None);
     assert_eq!(g.key_at(&c, 0), None);
     #[cfg(feature = "tally")]
-    assert_eq!(g.tally(), kernel::Tally::default());
+    assert_eq!(g.tally(), kernel::Tally { slots_reached: 2 * 64, ..kernel::Tally::default() });
 }
 
 #[cfg(feature = "tally")]

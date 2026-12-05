@@ -378,10 +378,13 @@ fn records(b: &Bench) -> u32 {
 }
 
 /// What the resets have reached so far, as PK7 counts it: the tail rows
-/// they walked, and the places read and written, each counted inside the
-/// one way to it, whoever reaches it.
-fn reached(b: &Bench) -> (u64, u64, u64) {
-    (b.g.tally().reset_rows, b.chunks.reads(), b.chunks.writes())
+/// they walked; the places read and written, each counted inside the one
+/// way to it, whoever reaches it; and the streams the stream table handed
+/// out and the slots whose sequences were read or written, each counted
+/// inside its table.
+fn reached(b: &Bench) -> [u64; 5] {
+    let t = b.g.tally();
+    [t.reset_rows, b.chunks.reads(), b.chunks.writes(), t.streams_reached, t.slots_reached]
 }
 
 /// Stream 1's kept answer for `number` at the log end: the index of the
@@ -1096,8 +1099,8 @@ fn gain_table(b: &mut Bench) -> Result<(), String> {
 
 /// E9, a loss: every answer waiting goes now, `unknown`, in the order
 /// judged (`writer-judging.3`); the log end goes back to the applied state
-/// (`writer-judging.5`), at a cost of at most one place a tail row,
-/// counted wherever a place is read or written (PK7);
+/// (`writer-judging.5`), at a cost of at most one place, one stream and
+/// one slot a tail row, counted wherever each is read or written (PK7);
 /// nothing waits and the open batch is empty. Rows judged in the term
 /// lost never apply in another (`row-store.9`): another leader's entry at
 /// the index the copy appended applies from its own bytes, as on a
@@ -1130,15 +1133,20 @@ fn loss_table(b: &mut Bench) -> Result<(), String> {
     want(waiting(b).is_empty() && records(b) == 0, "nothing waits, and the open batch is empty")?;
     want_end_is_applied(b, "after the loss")?;
     // The places are counted inside the only two ways to a place, to read
-    // it and to write it, so a walk of every place made beside the reset
-    // shows, wherever it is made, whether it reads each place or writes
-    // it: of the four tail rows, the field write's is on x's place and the
+    // it and to write it, and the streams and slots inside their tables,
+    // so a walk of every place, stream or slot made beside the reset
+    // shows, wherever it is made, whether it reads each one or writes it:
+    // of the four tail rows, the field write's is on x's place and the
     // resend's logged refusal's on y's; w's is in the overlay, and the
-    // remove of nothing names none. The views read above read every place,
-    // so the counts are taken right after the loss.
-    let reset = (now_reached.0 - was.0, now_reached.1 - was.1, now_reached.2 - was.2);
-    let what = format!("the reset walked the four tail rows, read no place and wrote x's and y's: {reset:?}");
-    want(reset == (4, 0, 2), &what)?;
+    // remove of nothing names none; each row puts back its stream and its
+    // slot. The views read above read every place, so the counts are taken
+    // right after the loss.
+    let reset: Vec<u64> = (0..5).map(|i| now_reached[i] - was[i]).collect();
+    let what = format!(
+        "the reset walked the four tail rows, read no place, wrote x's and y's, and put back the stream and the \
+         slot of each row: {reset:?}"
+    );
+    want(reset == [4, 0, 2, 4, 4], &what)?;
     // Another leader, of term 2, wrote entry 3: it applies from its bytes.
     let theirs = batch(2, 3, &[Rec::Set("q", &[], Value::Int(5))]);
     b.step(Input::Cut { from: 3 });
@@ -1226,11 +1234,13 @@ fn follower(b: &mut Bench) -> Result<(), String> {
     want_end_applied(b, "after entry 4")
 }
 
-/// E12, a restart: memory goes. A new copy has applied nothing and taken
-/// nothing; it has no row, applied or at the log end; its slot sequences,
-/// stream table and writer time hold only zeros; a read finds nothing; and
-/// it has counted nothing.
+/// E12, a restart: memory goes. A new copy has counted nothing, applied
+/// nothing and taken nothing; it has no row, applied or at the log end; its
+/// slot sequences, stream table and writer time hold only zeros; and a read
+/// finds nothing. The counts are read first, since the reads after them
+/// reach every slot and are counted (PK7).
 fn new_copy(b: &mut Bench) -> Result<(), String> {
+    want(b.g.tally() == kernel::Tally::default(), "a new copy has counted nothing")?;
     want(b.g.applied() == 0, "a new copy has applied nothing")?;
     want(b.g.taken() == 0, "a new copy has taken nothing")?;
     let mut rows = 0u32;
@@ -1249,8 +1259,7 @@ fn new_copy(b: &mut Bench) -> Result<(), String> {
     });
     want(end.is_empty(), &format!("a new copy's log end holds only zeros: {end:?}"))?;
     want(b.g.read(&b.chunks, &[1, 1, 1, b'p']).is_none(), "a new copy's read finds nothing")?;
-    want(b.g.key_at(&b.chunks, 0).is_none(), "a new copy has no row number 0")?;
-    want(b.g.tally() == kernel::Tally::default(), "a new copy has counted nothing")
+    want(b.g.key_at(&b.chunks, 0).is_none(), "a new copy has no row number 0")
 }
 
 #[cfg(test)]

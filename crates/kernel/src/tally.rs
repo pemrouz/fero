@@ -79,6 +79,16 @@ pub struct Tally {
     /// three around a loss or a drop, and a walk of every place shows as
     /// more places read or written than rows walked, wherever it is made.
     pub reset_rows: u64,
+    /// Streams the stream table handed out, to read or to write, counted
+    /// inside each way out of it, whoever asked (PK7). A loss reaches one a
+    /// tail row, to set its log end back, and a drop's fold one more a
+    /// record; a walk of every stream shows here, wherever it is made.
+    pub streams_reached: u64,
+    /// Slots whose sequences were read or written, counted inside the one
+    /// table that holds them, whoever asked (PK7). A loss reaches one a tail
+    /// row, and a drop's fold two more a record, its sequence read and set;
+    /// a walk of every slot shows here, wherever it is made.
+    pub slots_reached: u64,
     /// The tables records and batches touched, and the bytes they wrote
     /// outside the batch (CP9).
     pub touched: Touched,

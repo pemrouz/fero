@@ -350,8 +350,11 @@ feature, applies the leader's own entries from rows; a cut changes
 nothing; and the faults panic: a gain on a leader or with answers
 waiting, a loss on a copy that leads in no term, a drop with no batch
 waiting for its place. With the `tally` feature it counts PK7: a reset
-puts back one place a tail row at most, never every place, counted
-where any place is read or written (`Chunks::reads`, `Chunks::writes`).
+puts back one place, one stream and one slot a tail row at most, never
+every place, stream or slot, counted where any place is read or written
+(`Chunks::reads`, `Chunks::writes`) and where the stream table hands out
+a stream or a slot's sequence is read or written (the tally's
+`streams_reached` and `slots_reached`).
 The simulator's event tables for E5's drop, E8, E9 and E10, and its
 seeded test of gains, losses, drops and cuts against the model's path,
 drive them too ([sim](../sim/README.md)).

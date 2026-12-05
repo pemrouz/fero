@@ -13,8 +13,8 @@
 //!   the overlay goes with its key index entries, and the open batch and
 //!   the term go; an entry a new leader wrote at an index this copy had
 //!   judged for applies from its own bytes; with the `tally` feature,
-//!   PK7: a loss puts back one place a tail row at most, and reads or
-//!   writes no other;
+//!   PK7: a loss puts back one place, one stream and one slot a tail row
+//!   at most, and reads or writes no other;
 //! - a drop: each answer resting on the batch dropped, or judged after its
 //!   seal, goes as `moved` naming the transfer's target, or `no-leader`;
 //!   each other answer waiting goes at its entry's commit; the log end is
@@ -630,50 +630,57 @@ fn a_copy_that_lost_gains_again_as_a_new_copy_does() {
 
 /// What a loss or a drop reached, as PK7 counts it: the places read and
 /// the places written, each counted inside the one way to it, whoever
-/// reaches it (`Chunks::reads`, `Chunks::writes`); and the tail rows the
-/// reset walked.
+/// reaches it (`Chunks::reads`, `Chunks::writes`); the streams the stream
+/// table handed out and the slots whose sequences were read or written,
+/// each counted inside its table; and the tail rows the reset walked.
 #[cfg(feature = "tally")]
-fn reached(t: &T) -> (u64, u64, u64) {
-    (t.c.reads(), t.c.writes(), t.g.tally().reset_rows)
+fn reached(t: &T) -> [u64; 5] {
+    let g = t.g.tally();
+    [t.c.reads(), t.c.writes(), g.streams_reached, g.slots_reached, g.reset_rows]
+}
+
+/// What a step reached: the counts after it less the counts before.
+#[cfg(feature = "tally")]
+fn since(was: [u64; 5], now: [u64; 5]) -> [u64; 5] {
+    [0, 1, 2, 3, 4].map(|i| now[i] - was[i])
 }
 
 /// With the `tally` feature, PK7 (DESIGN 5.5): a loss and a drop put back
-/// one place a tail row at most, never a walk of every place: here 300
-/// places applied, and a tail of four rows, two of them on places. The
-/// places are counted inside the only two ways to a place, to read it and
-/// to write it, and read around the loss and the drop alone, so a walk of
-/// every place shows wherever it is made, whether it reads each place or
-/// writes it.
+/// one place, one stream and one slot a tail row at most, never a walk of
+/// every place, stream or slot: here 300 places applied, 301 streams and
+/// 64 slots, and a tail of four rows, two of them on places, all in one
+/// stream and one slot. Each is counted inside the only ways to it, to read
+/// it and to write it, and read around the loss and the drop alone, so a
+/// walk of every place, stream or slot shows wherever it is made, whether
+/// it reads each one or writes it.
 #[cfg(feature = "tally")]
 #[test]
 fn pk7_a_reset_puts_back_one_place_a_tail_row_at_most() {
-    let mut t = T::new(&OPTS, 1);
+    let mut t = T::new(&GroupOpts { slots: 64, ..OPTS }, 1);
     let keys: Vec<String> = (0..300).map(|i| format!("k{i}")).collect();
-    let asks: Vec<A> = keys.iter().zip(1u64..).map(|(k, n)| set(k, &[], Value::Int(1), n)).collect();
+    let asks: Vec<A> = keys.iter().zip(10u64..).map(|(k, s)| set(k, &[], Value::Int(1), 1).stream(s)).collect();
     t.judge(&asks);
     t.seal_append(1);
     t.commit(1);
     t.apply(1);
-    t.judge(&[set("k1", &[], Value::Int(2), 301), set("new", &[], Value::Int(3), 302)]);
+    t.judge(&[set("k1", &[], Value::Int(2), 1), set("new", &[], Value::Int(3), 2)]);
     t.seal_append(2);
-    t.judge(&[set("k2", &[], Value::Int(4), 303), set("other", &[], Value::Int(5), 304)]);
+    t.judge(&[set("k2", &[], Value::Int(4), 3), set("other", &[], Value::Int(5), 4)]);
     let was = reached(&t);
     t.lose();
-    let now = reached(&t);
-    let reset = (now.0 - was.0, now.1 - was.1, now.2 - was.2);
-    assert_eq!(reset, (0, 2, 4), "a loss: no place read, places k1 and k2 written, of four tail rows");
+    let what = "a loss: no place read, places k1 and k2 written, and the stream and slot of each of four tail rows";
+    assert_eq!(since(was, reached(&t)), [0, 2, 4, 4, 4], "{what}");
     // A drop puts back what its tail names, then folds the tail again.
     let tail = t.tail();
     t.gain(2, &tail);
-    t.judge(&[set("k3", &[], Value::Int(6), 303)]);
+    t.judge(&[set("k3", &[], Value::Int(6), 3)]);
     t.seal(9);
     let was = reached(&t);
     t.drop_batch(None);
-    let now = reached(&t);
-    let reset = (now.0 - was.0, now.1 - was.1, now.2 - was.2);
-    let what = "a drop: the reset writes places k1 and k3, of three tail rows; the fold reads k1's place three times, \
-                its key and its two log-end facts, and writes it once";
-    assert_eq!(reset, (3, 3, 3), "{what}");
+    let what = "a drop: the reset writes places k1 and k3, and the stream and slot of each of three tail rows; the \
+                fold reads k1's place three times, its key and its two log-end facts, and writes it once, and for each \
+                of its two records gets its stream once and reads and sets its slot's sequence";
+    assert_eq!(since(was, reached(&t)), [3, 3, 3 + 2, 3 + 4, 3], "{what}");
 }
 
 /// E5 and `writer-judging.11`: Raft dropped the newest batch sealed. Each

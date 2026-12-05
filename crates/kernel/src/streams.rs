@@ -129,6 +129,11 @@ pub(crate) struct Streams {
     /// How many finds it made, when the tally is built (CP3).
     #[cfg(feature = "tally")]
     pub(crate) finds: u64,
+    /// How many streams it handed out, to read or to write, when the tally
+    /// is built (PK7). A read takes the table shared, so the count is a
+    /// cell.
+    #[cfg(feature = "tally")]
+    handed: core::cell::Cell<u64>,
 }
 
 /// The first size of the index.
@@ -151,7 +156,37 @@ impl Streams {
             list: Vec::new(),
             #[cfg(feature = "tally")]
             finds: 0,
+            #[cfg(feature = "tally")]
+            handed: core::cell::Cell::new(0),
         }
+    }
+
+    /// How many streams it handed out, to read or to write, counted inside
+    /// each way out of the table, whoever asked (PK7): one for each
+    /// [`Streams::get`], [`Streams::get_mut`] and [`Streams::mark`], and
+    /// every stream for each [`Streams::all`] and [`Streams::reset_ends`].
+    /// Those are the only ways to a stream's layers but the tally's own
+    /// measure of room, so a walk of every stream's layers shows here,
+    /// wherever it is made. A find's probe reads streams' names, not their
+    /// layers, and counts as finds (CP3).
+    #[cfg(feature = "tally")]
+    pub(crate) fn handed(&self) -> u64 {
+        self.handed.get()
+    }
+
+    /// Counts `n` streams handed out, when the tally is built (PK7).
+    #[cfg(feature = "tally")]
+    fn hand(&self, n: u64) {
+        self.handed.set(self.handed.get() + n);
+    }
+
+    #[cfg(not(feature = "tally"))]
+    #[inline]
+    fn hand(&self, _: u64) {}
+
+    /// How many streams the table holds, as a count of streams handed out.
+    fn every(&self) -> u64 {
+        u64::from(len32(&self.list).unwrap_or(u32::MAX))
     }
 
     /// The number of `(slot, stream)`, made if the table has no such
@@ -186,29 +221,34 @@ impl Streams {
 
     /// The stream numbered `id`.
     pub(crate) fn get(&self, id: u32) -> &Stream {
+        self.hand(1);
         &self.list[ix(id)]
     }
 
     /// The stream numbered `id`, to change.
     pub(crate) fn get_mut(&mut self, id: u32) -> &mut Stream {
+        self.hand(1);
         &mut self.list[ix(id)]
     }
 
     /// The mark the judge reads: the stream's at the log end. Off, the
     /// applied one (the leader-path page's plant M1m).
     pub(crate) fn mark(&self, id: u32) -> u64 {
+        self.hand(1);
         let s = &self.list[ix(id)];
         rule!("stream-numbers.4", s.end.mark, off = s.applied.mark)
     }
 
     /// Every stream, in the order they were made.
     pub(crate) fn all(&self) -> &[Stream] {
+        self.hand(self.every());
         &self.list
     }
 
     /// Sets every stream's log-end layer back to its applied one: a gain's
     /// start, since a follower's apply notes only the applied layer.
     pub(crate) fn reset_ends(&mut self) {
+        self.hand(self.every());
         for s in &mut self.list {
             s.reset_end();
         }
