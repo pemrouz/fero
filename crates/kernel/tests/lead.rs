@@ -602,9 +602,11 @@ fn a_copy_that_lost_gains_again_as_a_new_copy_does() {
 }
 
 /// With the `tally` feature, PK7 (DESIGN 5.5): a loss and a drop put back
-/// one place a tail row at most, counted where the reset writes a place,
-/// never a walk of every place: here 300 places applied, and a tail of
-/// four rows, two of them on places.
+/// one place a tail row at most, never a walk of every place: here 300
+/// places applied, and a tail of four rows, two of them on places. The
+/// places are counted inside the one way to write a place, whoever writes
+/// it (`Chunks::writes`), and read around the loss and the drop alone, so
+/// a walk of every place shows wherever it is made.
 #[cfg(feature = "tally")]
 #[test]
 fn pk7_a_reset_puts_back_one_place_a_tail_row_at_most() {
@@ -615,24 +617,22 @@ fn pk7_a_reset_puts_back_one_place_a_tail_row_at_most() {
     t.seal_append(1);
     t.commit(1);
     t.apply(1);
-    let before = t.g.tally();
     t.judge(&[set("k1", &[], Value::Int(2), 301), set("new", &[], Value::Int(3), 302)]);
     t.seal_append(2);
     t.judge(&[set("k2", &[], Value::Int(4), 303), set("other", &[], Value::Int(5), 304)]);
+    let (rows, writes) = (t.g.tally().reset_rows, t.c.writes());
     t.lose();
-    let after = t.g.tally();
-    let reset = (after.resets - before.resets, after.reset_rows - before.reset_rows);
-    assert_eq!(reset, (2, 4), "a loss: two places of four tail rows");
-    // A drop puts back what its tail names too.
+    let reset = (t.c.writes() - writes, t.g.tally().reset_rows - rows);
+    assert_eq!(reset, (2, 4), "a loss: places k1 and k2 written, of four tail rows");
+    // A drop puts back what its tail names, then folds the tail again.
     let tail = t.tail();
     t.gain(2, &tail);
     t.judge(&[set("k3", &[], Value::Int(6), 303)]);
     t.seal(9);
-    let before = t.g.tally();
+    let (rows, writes) = (t.g.tally().reset_rows, t.c.writes());
     t.drop_batch(None);
-    let after = t.g.tally();
-    let reset = (after.resets - before.resets, after.reset_rows - before.reset_rows);
-    assert_eq!(reset, (2, 3), "a drop: the folded rows' place k1, the dropped row's k3, of three rows");
+    let reset = (t.c.writes() - writes, t.g.tally().reset_rows - rows);
+    assert_eq!(reset, (3, 3), "a drop: the reset's places k1 and k3, of three tail rows, and the fold's k1");
 }
 
 /// E5 and `writer-judging.11`: Raft dropped the newest batch sealed. Each

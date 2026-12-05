@@ -43,6 +43,9 @@ pub const CHUNKS_MAX: u32 = (ID_MAX + 1) >> CHUNK_BITS;
 #[derive(Debug, Default)]
 pub struct Chunks {
     chunks: Vec<Box<[Place]>>,
+    /// Places handed out to write, when the tally is built (PK7).
+    #[cfg(feature = "tally")]
+    writes: u64,
 }
 
 impl Chunks {
@@ -69,6 +72,16 @@ impl Chunks {
         n
     }
 
+    /// How many places were handed out to write, counted inside
+    /// [`Chunks::place_mut`], whoever called it (PK7). A test reads it
+    /// before and after a step: a reset that walked every place shows
+    /// here, wherever the walk is made.
+    #[cfg(feature = "tally")]
+    #[must_use]
+    pub fn writes(&self) -> u64 {
+        self.writes
+    }
+
     /// How many chunks the resource has taken.
     #[must_use]
     pub fn count(&self) -> u32 {
@@ -87,11 +100,17 @@ impl Chunks {
         }
     }
 
-    /// The place with row number `row`, to write.
+    /// The place with row number `row`, to write. It is the one way to
+    /// write a place, so with the tally built it counts each place it hands
+    /// out, whoever asks (PK7).
     ///
     /// # Panics
     /// If its chunk was never taken.
     pub fn place_mut(&mut self, row: u32) -> &mut Place {
+        #[cfg(feature = "tally")]
+        {
+            self.writes += 1;
+        }
         match self.chunks.get_mut(ix(row >> CHUNK_BITS)) {
             Some(c) => &mut c[ix(row & (CHUNK - 1))],
             None => no_chunk(row),

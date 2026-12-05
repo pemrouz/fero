@@ -189,11 +189,11 @@ impl Group {
     /// each tail row's place (found through its overlay id once its key
     /// left the overlay), its stream's log-end layer and its slot's
     /// sequence; and the writer time. With `all`, every stream's and every
-    /// slot's too, as at a gain's start. The places a reset writes are
-    /// counted against the tail rows it walks (PK7).
+    /// slot's too, as at a gain's start. It counts the tail rows it walks,
+    /// and the chunks count the places it writes (PK7).
     fn reset_end(&mut self, c: &mut Chunks, all: bool) {
         let Group { overlay, seq, streams, time, tail, .. } = self;
-        let (mut places, mut rows) = (0u64, 0u64);
+        let mut rows = 0u64;
         // Off, the log end stays as it was (the leader-path page's plant
         // M2r).
         rule!("writer-judging.5", {
@@ -211,14 +211,13 @@ impl Group {
                 if let Some(p) = place {
                     let pl = c.place_mut(p);
                     pl.set_end(pl.applied(), pl.here_applied());
-                    places += 1;
                 }
                 streams.get_mut(r.sid).reset_end();
                 seq.reset_end(r.slot);
             }
             time.end = time.applied;
         });
-        self.count_reset(places, rows);
+        self.count_reset(rows);
     }
 
     /// Drops the overlay: every key in it leaves, with its key index entry.
@@ -361,17 +360,15 @@ impl Group {
         base + u64::from(batch.count())
     }
 
-    /// Counts the places a reset wrote and the tail rows it walked, when
-    /// the tally is built (PK7).
+    /// Counts the tail rows a reset walked, when the tally is built (PK7).
     #[cfg(feature = "tally")]
-    fn count_reset(&mut self, places: u64, rows: u64) {
-        self.tally.resets += places;
+    fn count_reset(&mut self, rows: u64) {
         self.tally.reset_rows += rows;
     }
 
     #[cfg(not(feature = "tally"))]
     #[inline]
-    fn count_reset(&mut self, _: u64, _: u64) {}
+    fn count_reset(&mut self, _: u64) {}
 }
 
 /// A length in an entry, which is below 4 GiB (SHAPES 5.3 field 1).

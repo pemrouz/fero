@@ -350,7 +350,8 @@ feature, applies the leader's own entries from rows; a cut changes
 nothing; and the faults panic: a gain on a leader or with answers
 waiting, a loss on a copy that leads in no term, a drop with no batch
 waiting for its place. With the `tally` feature it counts PK7: a reset
-puts back one place a tail row at most, never every place. The
+puts back one place a tail row at most, never every place, counted
+where any place is written (`Chunks::writes`). The
 simulator's event tables for E5's drop, E8, E9 and E10, and its seeded
 test of gains, losses, drops and cuts against the model's path, drive
 them too ([sim](../sim/README.md)).
