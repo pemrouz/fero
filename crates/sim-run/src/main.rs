@@ -10,7 +10,7 @@
 //! sim-run lead-plants --option <O> [--max N] [--only id,...] [--heal N] [--writes-only]
 //!                                        each built planted mistake on its
 //!                                        configuration, then its scenarios
-//! sim-run lead-scripts --option <O> [--writes-only]
+//! sim-run lead-scripts --option <O> [--writes-only] [--path P]
 //!                                        each scripted scenario, clean and with
 //!                                        each plant that names it
 //! sim-run lead-path --option <O>         the `call-behind` path's counts
@@ -49,12 +49,14 @@
 //!
 //! `--path model|kernel` names the path each copy runs (the kernel's design,
 //! 5.3): the model's own, the default, or the kernel driven through its
-//! door. Without the flag nothing changes. `lead`, `lead-sweep` and
-//! `lead-cover` take the kernel's path; on it a `lead-sweep` file says so
-//! in a `path <config> kernel` line, so the two paths' files are never
-//! summed as one, and each mode's last line ends `, kernel path`.
-//! `lead-scripts` refuses it until step B7, `lead-plants` until step B9 and
-//! `lead-path` until stage D (the design, 6). A seed on the kernel's path
+//! door. Without the flag nothing changes. `lead`, `lead-sweep`,
+//! `lead-cover` and `lead-scripts` take the kernel's path; on it a
+//! `lead-sweep` file says so in a `path <config> kernel` line, so the two
+//! paths' files are never summed as one, and each mode's last line ends
+//! `, kernel path`. On the kernel's path `lead-scripts` runs each scenario
+//! with no plant only, since the kernel's plants come at step B9.
+//! `lead-plants` refuses the kernel's path until step B9 and `lead-path`
+//! until stage D (the design, 6). A seed or a script on the kernel's path
 //! stops at the first input whose function the kernel has not built yet,
 //! with a panic that names the input and the step that builds it.
 //!
@@ -681,7 +683,7 @@ fn seed_gaps(by: &BTreeMap<String, Swept>, names: &[&str], count: u64) -> Vec<St
 /// definite answer in `calls` is above 0. With `--writes-only`: every
 /// shard ran writes-only, and the minima and monitors are that reading's.
 /// With `--path kernel`: every shard ran on the kernel's path, and the
-/// scripted minimum is missed until the scripts run on it (step B7).
+/// scripted minimum is read from its script run on the kernel's path.
 fn lead_cover(args: &[String]) -> ExitCode {
     let Some((oname, opt)) = option(args, "lead-cover") else { return ExitCode::from(2) };
     let Some(core) = path_dial(args, "lead-cover") else { return ExitCode::from(2) };
@@ -768,15 +770,11 @@ fn lead_cover(args: &[String]) -> ExitCode {
     let (mut met, mut all) = (0, 0);
     for m in MINIMA.iter().filter(|m| !(control && m.under_test) && (!wo || MINIMA_WRITES_ONLY.contains(&m.id))) {
         all += 1;
-        let (value, note) = if m.config == "transfer-drop" && core == Core::Kernel {
-            (None, " (the scripts run on the kernel's path from step B7)".to_string())
-        } else if m.config == "transfer-drop" {
-            match catch_unwind(AssertUnwindSafe(|| {
-                sim::lead_script::scenario::<ModelPath>("transfer-drop", Plant::None, opt)
-            })) {
-                Ok(Ok(r)) => (r.what.split_whitespace().next().and_then(|n| n.parse::<u64>().ok()), String::new()),
+        let (value, note) = if m.config == "transfer-drop" {
+            match run_scenario(core, "transfer-drop", Plant::None, opt) {
+                Ok(Ok(what)) => (what.split_whitespace().next().and_then(|n| n.parse::<u64>().ok()), String::new()),
                 Ok(Err(e)) => (None, format!(" ({e})")),
-                Err(p) => (None, format!(" ({})", panic_text(p.as_ref()))),
+                Err(msg) => (None, format!(" ({msg})")),
             }
         } else {
             match by.get(m.config) {
@@ -853,22 +851,28 @@ fn option(args: &[String], mode: &str) -> Option<(String, StreamOption)> {
     Some((name.to_string(), opt))
 }
 
-/// Runs a scripted scenario: `Ok(Ok(what))` when it passed, `Ok(Err(why))`
-/// when it did not reach its point, `Err(message)` when something panicked.
-fn run_scenario(name: &str, plant: Plant, opt: StreamOption) -> Result<Result<String, String>, String> {
-    match catch_unwind(AssertUnwindSafe(|| scenario::<ModelPath>(name, plant, opt))) {
+/// Runs a scripted scenario on the path named: `Ok(Ok(what))` when it
+/// passed, `Ok(Err(why))` when it did not reach its point, `Err(message)`
+/// when something panicked.
+fn run_scenario(core: Core, name: &str, plant: Plant, opt: StreamOption) -> Result<Result<String, String>, String> {
+    let run = || match core {
+        Core::Model => scenario::<ModelPath>(name, plant, opt),
+        Core::Kernel => scenario::<KernelPath>(name, plant, opt),
+    };
+    match catch_unwind(AssertUnwindSafe(run)) {
         Ok(Ok(r)) => Ok(Ok(r.what)),
         Ok(Err(e)) => Ok(Err(e)),
         Err(p) => Err(panic_text(p.as_ref())),
     }
 }
 
-/// `lead-scripts --option O [--writes-only]`: every scenario with no plant,
-/// then with each built plant that names it. With `--writes-only`: the 10
-/// scenarios with no call and no free list, and the stage-B plants.
+/// `lead-scripts --option O [--writes-only] [--path P]`: every scenario
+/// with no plant, then with each built plant that names it. With
+/// `--writes-only`: the 10 scenarios with no call and no free list, and the
+/// stage-B plants. With `--path kernel`: each scenario on the kernel's
+/// path, with no plant, since the kernel's plants come at step B9.
 fn lead_scripts(args: &[String]) -> ExitCode {
-    let later = "the scripts run on the model's path only until step B7, which turns `transfer-drop` green";
-    let Some(()) = model_only(args, "lead-scripts", later) else { return ExitCode::from(2) };
+    let Some(core) = path_dial(args, "lead-scripts") else { return ExitCode::from(2) };
     let Some((oname, opt)) = option(args, "lead-scripts") else { return ExitCode::from(2) };
     let Some(wo) = writes_only_dial(args, "lead-scripts", opt) else { return ExitCode::from(2) };
     quiet_hook();
@@ -876,7 +880,7 @@ fn lead_scripts(args: &[String]) -> ExitCode {
     let names: &[&str] = if wo { &SCRIPTS_WRITES_ONLY } else { &SCENARIOS };
     for &name in names {
         all += 1;
-        match run_scenario(name, Plant::None, opt) {
+        match run_scenario(core, name, Plant::None, opt) {
             Ok(Ok(what)) => {
                 good += 1;
                 println!("scenario {name}: passes: {what}");
@@ -885,13 +889,14 @@ fn lead_scripts(args: &[String]) -> ExitCode {
             Err(msg) => println!("FAIL scenario {name}: {msg}"),
         }
         for row in PLANTS.iter().filter(|r| {
-            Plant::BUILT.contains(&r.plant)
+            core == Core::Model
+                && Plant::BUILT.contains(&r.plant)
                 && r.plant.applies(opt)
                 && r.scenarios.contains(&name)
                 && (!wo || Plant::STAGE_B.contains(&r.plant))
         }) {
             all += 1;
-            match run_scenario(name, row.plant, opt) {
+            match run_scenario(core, name, row.plant, opt) {
                 Err(msg) => {
                     let m = monitor_of(&msg);
                     if row.monitors.contains(&m.as_str()) {
@@ -906,10 +911,10 @@ fn lead_scripts(args: &[String]) -> ExitCode {
         }
     }
     if good == all {
-        println!("ok lead scripts {oname}: {good} of {all}{}", reading(wo));
+        println!("ok lead scripts {oname}: {good} of {all}{}{}", reading(wo), on_path(core));
         ExitCode::SUCCESS
     } else {
-        println!("FAILED lead scripts {oname}: {good} of {all}{}", reading(wo));
+        println!("FAILED lead scripts {oname}: {good} of {all}{}{}", reading(wo), on_path(core));
         ExitCode::from(1)
     }
 }
@@ -1098,7 +1103,7 @@ fn lead_plants(args: &[String]) -> ExitCode {
             }
         }
         for name in row.scenarios.iter().filter(|n| SCENARIOS.contains(n) && (!wo || SCRIPTS_WRITES_ONLY.contains(n))) {
-            match run_scenario(name, row.plant, opt) {
+            match run_scenario(Core::Model, name, row.plant, opt) {
                 Err(msg) => {
                     let m = monitor_of(&msg);
                     let inside = row.monitors.contains(&m.as_str());
@@ -1501,21 +1506,20 @@ mod tests {
 
     #[test]
     fn the_modes_the_kernels_path_does_not_run_yet_refuse_it() {
-        // Scripts come to the kernel's path at step B7, its plants at B9,
-        // and the cost behind a call at stage D. A mode that ran the
-        // model's path for `--path kernel` would pass the model's run off as
-        // the kernel's.
+        // The kernel's plants come to its path at step B9, and the cost
+        // behind a call at stage D. A mode that ran the model's path for
+        // `--path kernel` would pass the model's run off as the kernel's.
         let two = code(ExitCode::from(2));
         let kernel = |mode: &str| args(&[mode, "--option", "kag-c0", "--writes-only", "--path", "kernel"]);
-        assert_eq!(code(lead_scripts(&kernel("lead-scripts"))), two);
         assert_eq!(code(lead_plants(&kernel("lead-plants"))), two);
         let a = args(&["lead-path", "--option", "kag-c0", "--path", "kernel"]);
         assert_eq!(code(lead_path(&a)), two);
-        for mode in ["lead", "lead-sweep", "lead-cover"] {
+        for mode in ["lead", "lead-sweep", "lead-cover", "lead-scripts"] {
             let a = args(&[mode, "--option", "kag-c0", "--path", "core"]);
             let c = match mode {
                 "lead" => lead(&a),
                 "lead-sweep" => lead_sweep(&a),
+                "lead-scripts" => lead_scripts(&a),
                 _ => lead_cover(&a),
             };
             assert_eq!(code(c), two, "{mode} refuses a path that is not one");

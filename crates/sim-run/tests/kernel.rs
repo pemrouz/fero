@@ -69,6 +69,24 @@ fn a_sweep_on_the_kernels_path_says_so() {
 }
 
 #[test]
+fn the_scripts_run_on_the_kernels_path_with_no_plant() {
+    // Step B7: the scripts run on the kernel's path, each with no plant,
+    // since the kernel's plants come at B9. Each script's stand-in takes
+    // before its point, and the take is B8's, so each stops there.
+    let (code, out) = run(&["lead-scripts", "--option", "kag-c0", "--writes-only", "--path", "kernel"]);
+    assert_eq!(code, Some(1));
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 11, "one line a script, no plant runs, and the last: {out}");
+    assert!(
+        lines.contains(
+            &"FAIL scenario transfer-drop: kernel: Input::Take is not built yet; step B8 builds it (DESIGN 6)"
+        ),
+        "{out}"
+    );
+    assert_eq!(lines.last(), Some(&"FAILED lead scripts kag-c0: 0 of 10, writes-only, kernel path"));
+}
+
+#[test]
 fn the_event_tables_are_green_and_a_rule_no_marker_holds_does_not_bite() {
     let (code, out) = run(&["kernel-events"]);
     assert_eq!(code, Some(0));
