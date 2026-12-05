@@ -4,10 +4,10 @@
 # the commit does not hold, the toolchain, link-time optimisation, the
 # check that the two place forms are called alike (calls.mjs), when the
 # run started, and how many cargo, rustc and valgrind processes were
-# running on the box then, other sessions' too, which can slow a run.
-# Then the bench's own output, which gives the box's load. If the forms are not called alike, PK8 would
-# not compare like for like, so the run stops there, before the bench
-# starts, and exits 1. From anywhere:
+# running on the box then, whoever started them, which can slow a run.
+# Then the bench's own output, which gives the box's load. If the forms
+# are not called alike, PK8 would not compare like for like, so the run
+# stops there, before the bench starts, and exits 1. From anywhere:
 #
 #   sh perf/kernel-vs-best/run.sh > perf/kernel-vs-best/results/run-1.txt
 #
