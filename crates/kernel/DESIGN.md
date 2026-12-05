@@ -432,7 +432,7 @@ Each id exists in the ledger, slice 1 *(checked: spec/ledger.json)*, and has at 
 | `writer-judging.11` | `lead.rs` dropped | block: the dropped batch's log end kept | D1 | judge, gain |
 | `row-store.1` | `place.rs` (B2), `apply.rs` (B4) | value and guard: the new place takes the record's version; the index skipped | X1, X2 | judge, guard, rows |
 | `row-store.2` | `apply.rs` | value: always from bytes | none | the `from-parts` minimum; CP4 |
-| `row-store.9` | `apply.rs`, `lead.rs` | guard: tail rows matched by index alone, kept across a loss | M3 | rows; a kernel fault naming `row-store.2` (a span outside its entry) |
+| `row-store.9` | `apply.rs`, `lead.rs` | guard: tail rows matched by index alone, kept across a loss | M3 | rows; a kernel fault naming `row-store.2` (a span outside its entry). The site at the loss alone changes nothing a table reads, since the apply's own check of the term still applies an entry of the term lost from its bytes and the next gain clears the tail: its witness is `tests/lead.rs`'s `a_loss_leaves_no_row_for_an_apply_before_the_next_gain`, with `tally`, which wants an apply between a loss and the next gain to pop no tail row and no batch row *(since B7's review, which found that site alone switched off red in no test)* |
 | `fold-all.1` | `fold.rs` | block: field writes and field removes skipped, the version still moved | X7 | rows |
 | `row-version.1` | `fold.rs` | value: a field write or a field remove leaves the version | none | rows |
 | `row-store.3` | `window.rs` | value: read as applied now | M6 | reads |

@@ -569,6 +569,32 @@ fn an_entry_a_new_leader_wrote_at_an_index_judged_here_applies_from_its_bytes() 
     assert_eq!(table(&old), table(&new));
 }
 
+/// `row-store.9`'s site at the loss: every tail row and batch row goes, so
+/// an apply between the loss and the next gain finds no row of the term
+/// lost, even for an entry this copy appended, and pops none. With the
+/// `tally` feature the apply touches no tail row and no batch row. The
+/// apply's own check of the term would still apply such an entry from its
+/// bytes, so this count is the one witness of the site at the loss: with
+/// that site alone switched off, the rows of the batches appended stay
+/// and the apply pops them (DESIGN 4.1, gate 10).
+#[cfg(feature = "tally")]
+#[test]
+fn a_loss_leaves_no_row_for_an_apply_before_the_next_gain() {
+    let mut t = T::new(&OPTS, 1);
+    t.judge(&[set("x", &[], Value::Int(1), 1), set("y", &[], Value::Int(2), 2)]);
+    t.seal_append(1);
+    t.judge(&[set("x", &[], Value::Int(3), 3)]);
+    t.seal_append(2);
+    t.lose();
+    t.commit(2);
+    let before = t.g.tally();
+    assert_eq!((t.apply(1), t.apply(2)), (2, 1));
+    let after = t.g.tally();
+    let touched = (after.touched.tail - before.touched.tail, after.touched.batches - before.touched.batches);
+    assert_eq!(touched, (0, 0), "the apply after a loss pops no tail row and no batch row");
+    assert_eq!(after.from_parts, before.from_parts, "and applies both entries from their bytes");
+}
+
 /// E9 then E8: a copy that lost and gains again builds the log end a new
 /// copy builds from the same applied state and tail.
 #[test]
