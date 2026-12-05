@@ -14,9 +14,10 @@
 //!
 //! In slice 1b a long row is never edited where a reader may be reading:
 //! its first edit in a window writes a new buffer, and the old one becomes
-//! the window's saved copy (ROWSTORE part 2). That comes with the take
-//! (step B8) and the reader on another thread (1b). Until then a buffer is
-//! edited in place.
+//! the window's saved copy (ROWSTORE part 2). That comes with the reader on
+//! another thread (1b). In slice 1a a buffer is edited in place: before a
+//! row's first edit in a window, the window copies its value's bytes into
+//! its own saved copies (`window.rs`, step B8).
 
 use alloc::vec::Vec;
 

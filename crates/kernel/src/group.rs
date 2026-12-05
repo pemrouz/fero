@@ -6,13 +6,11 @@
 //! so a run that reaches it stops there and says why. The read views are in
 //! `view.rs`.
 
-use alloc::vec::Vec;
-
 use crate::apply::Room;
 use crate::batch::Open;
 use crate::big::Big;
 use crate::chunks::{Chunks, Share};
-use crate::effect::{Effects, Notice};
+use crate::effect::Effects;
 use crate::index::Index;
 use crate::input::{GroupOpts, Input};
 use crate::judge::Warm;
@@ -23,6 +21,7 @@ use crate::tail::Tail;
 #[cfg(feature = "tally")]
 use crate::tally::Tally;
 use crate::time::Time;
+use crate::window::Window;
 
 /// The most slots a resource has: a slot is a `u16`.
 const SLOTS_MAX: u32 = 1 << 16;
@@ -52,10 +51,10 @@ pub struct Group {
     pub(crate) index: Index,
     /// Long rows' bytes.
     pub(crate) big: Big,
-    /// The notices made since the last take, in the order made: the
-    /// window. Step B8's take hands them on and empties it; until then
-    /// nothing does.
-    pub(crate) window: Vec<Notice>,
+    /// The window: the notices made since the last take, in the order
+    /// made, the listener's switch, and the copies of places saved before
+    /// their first edit since the last take (`window.rs`).
+    pub(crate) window: Window,
     /// The buffers the apply reuses.
     pub(crate) room: Room,
     /// Keys judged with no place yet (step B5).
@@ -99,7 +98,7 @@ impl Group {
             share: Share::new(),
             index: Index::new(),
             big: Big::new(),
-            window: Vec::new(),
+            window: Window::new(),
             room: Room::default(),
             overlay: Overlay::default(),
             seq: Seq::new(o.slots),
@@ -132,7 +131,7 @@ impl Group {
             Input::Gained { term, tail } => self.gained(c, term, tail),
             Input::Lost => self.lost(c, fx),
             Input::Cut { from } => self.cut(from),
-            Input::Take => self.take(c, fx),
+            Input::Take => self.take(fx),
             Input::Listen(on) => self.listen(on),
         }
     }
@@ -157,14 +156,16 @@ impl Group {
         self.tail.committed(index, &mut self.streams, fx);
     }
 
-    /// E13: the take (`window.rs`).
-    fn take(&mut self, _: &mut Chunks, _: &mut Effects) {
-        not_built("Take", "B8");
+    /// E13: the take (`window.rs`): the window handed on, and the reads
+    /// as of the applied state from now.
+    fn take(&mut self, fx: &mut Effects) {
+        self.window.take(fx);
+        self.taken = self.applied;
     }
 
-    /// E13: listen (`window.rs`).
-    fn listen(&mut self, _: bool) {
-        not_built("Listen", "B8");
+    /// E13: a listener comes or goes, from the next take (`window.rs`).
+    fn listen(&mut self, on: bool) {
+        self.window.listen(on);
     }
 }
 

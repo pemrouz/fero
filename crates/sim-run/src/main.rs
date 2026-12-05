@@ -56,9 +56,10 @@
 //! `, kernel path`. On the kernel's path `lead-scripts` runs each scenario
 //! with no plant only, since the kernel's plants come at step B9.
 //! `lead-plants` refuses the kernel's path until step B9 and `lead-path`
-//! until stage D (the design, 6). A seed or a script on the kernel's path
-//! stops at the first input whose function the kernel has not built yet,
-//! with a panic that names the input and the step that builds it.
+//! until stage D (the design, 6). Since step B8 a writes-only seed or
+//! script runs whole on the kernel's path; one that reaches an input the
+//! kernel has not built yet, a call's or a hand-in's, stops there, with a
+//! panic that names the input and the step that builds it.
 //!
 //! `kernel-events` runs the kernel's event tables (the design, 5.2) with
 //! every rule on. With `--off <id>` it runs each table with every rule on

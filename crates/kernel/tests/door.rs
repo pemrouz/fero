@@ -4,8 +4,9 @@
 //!   yet panics, naming the input and the step that builds it. Since step
 //!   B4 the apply is built (`tests/apply.rs`), since B5 the asks
 //!   (`tests/judge.rs`), since B6 the seal, the append and the commit
-//!   (`tests/tail.rs`), and since B7 the gain, the loss, the drop and the
-//!   cut (`tests/lead.rs`), so three are left;
+//!   (`tests/tail.rs`), since B7 the gain, the loss, the drop and the cut
+//!   (`tests/lead.rs`), and since B8 the take and listen
+//!   (`tests/window.rs`), so one is left;
 //! - a step clears the effects it is given before it does anything, and a
 //!   clear keeps each buffer's room;
 //! - a group's slots are a power of two from 1 to 65,536;
@@ -40,16 +41,17 @@ fn panic_text(f: impl FnOnce()) -> Option<String> {
 
 /// Each input not built yet, the name its panic gives and the step that
 /// builds it (DESIGN 2.2 and 6). `Apply` is built at step B4, `Asks` at
-/// step B5, `Seal`, `Appended` and `Committed` at step B6, and `Gained`,
-/// `Lost`, `Dropped` and `Cut` at step B7.
+/// step B5, `Seal`, `Appended` and `Committed` at step B6, `Gained`,
+/// `Lost`, `Dropped` and `Cut` at step B7, and `Take` and `Listen` at step
+/// B8.
 fn inputs() -> Vec<(Input<'static>, &'static str, &'static str)> {
-    vec![(Input::HandIn(&[1, 2]), "HandIn", "D2"), (Input::Take, "Take", "B8"), (Input::Listen(true), "Listen", "B8")]
+    vec![(Input::HandIn(&[1, 2]), "HandIn", "D2")]
 }
 
 #[test]
 fn each_input_not_built_names_itself_and_its_step() {
     let all = inputs();
-    assert_eq!(all.len(), 3, "the door has twelve inputs, and nine are built");
+    assert_eq!(all.len(), 1, "the door has twelve inputs, and eleven are built");
     for (input, name, step) in all {
         let mut g = group(&opts(16));
         let mut c = Chunks::new();
@@ -91,8 +93,12 @@ fn a_step_clears_the_effects_first() {
     let mut g = group(&opts(1));
     let mut c = Chunks::new();
     let mut fx = filled();
-    assert!(panic_text(|| g.step(&mut c, Input::Take, &mut fx)).is_some());
+    assert!(panic_text(|| g.step(&mut c, Input::HandIn(&[1]), &mut fx)).is_some());
     assert!(is_empty(&fx), "the step cleared what the last one gave");
+    // A take that gives nothing clears them too.
+    let mut fx = filled();
+    g.step(&mut c, Input::Take, &mut fx);
+    assert!(is_empty(&fx), "the take cleared what the last step gave");
 }
 
 #[test]
@@ -114,7 +120,8 @@ fn slots_are_a_power_of_two_up_to_65536() {
 /// the model's new copy does (the leader-path page's E12), so the
 /// simulator's monitors compare the two from the start. It has counted
 /// nothing; then its table and its log end each read every slot's
-/// sequence once, and are counted (PK7).
+/// sequence once, and are counted (PK7); and a read by key hashes its key
+/// once and finds nothing, counted too (CP3, CP4).
 #[test]
 fn a_new_group_shows_nothing_but_its_slots_and_time_at_0() {
     let o = GroupOpts { resource: [3; 16], group: 5, slots: 64 };
@@ -142,10 +149,16 @@ fn a_new_group_shows_nothing_but_its_slots_and_time_at_0() {
     let mut waiting = 0;
     g.waiting(&mut |_| waiting += 1);
     assert_eq!(waiting, 0);
-    assert_eq!(g.read(&c, b"any key"), None);
-    assert_eq!(g.key_at(&c, 0), None);
     #[cfg(feature = "tally")]
     assert_eq!(g.tally(), kernel::Tally { slots_reached: 2 * 64, ..kernel::Tally::default() });
+    let mut out = Vec::new();
+    assert_eq!(g.read(&c, b"any key", &mut out), None);
+    assert_eq!(g.key_at(&c, 0, &mut out), None);
+    #[cfg(feature = "tally")]
+    {
+        let t = g.tally();
+        assert_eq!((t.hashes, t.index_finds, t.slots_reached), (1, 1, 2 * 64));
+    }
 }
 
 #[cfg(feature = "tally")]

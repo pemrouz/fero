@@ -1258,8 +1258,9 @@ fn new_copy(b: &mut Bench) -> Result<(), String> {
         }
     });
     want(end.is_empty(), &format!("a new copy's log end holds only zeros: {end:?}"))?;
-    want(b.g.read(&b.chunks, &[1, 1, 1, b'p']).is_none(), "a new copy's read finds nothing")?;
-    want(b.g.key_at(&b.chunks, 0).is_none(), "a new copy has no row number 0")
+    let mut out = Vec::new();
+    want(b.g.read(&b.chunks, &[1, 1, 1, b'p'], &mut out).is_none(), "a new copy's read finds nothing")?;
+    want(b.g.key_at(&b.chunks, 0, &mut out).is_none(), "a new copy has no row number 0")
 }
 
 #[cfg(test)]

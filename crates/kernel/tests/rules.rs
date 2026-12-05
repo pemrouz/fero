@@ -1034,10 +1034,11 @@ fn the_copy_scan_can_fail() {
 
 /// The files the leader's apply from tail rows runs through (CP4): the
 /// door that hands the entry on, the apply, the tail rows it reads, the
-/// fold, and the tables and buffers it writes, the key index among them.
+/// fold, and the tables and buffers it writes, the key index and the
+/// window among them.
 /// The judge's files hash each ask's key by design, and the apply reaches
 /// none of them.
-const APPLY_FILES: [&str; 12] = [
+const APPLY_FILES: [&str; 13] = [
     "group.rs",
     "apply.rs",
     "tail.rs",
@@ -1050,6 +1051,7 @@ const APPLY_FILES: [&str; 12] = [
     "chunks.rs",
     "seq.rs",
     "time.rs",
+    "window.rs",
 ];
 
 /// Words that hash a key or read a record: the kernel's key hash and

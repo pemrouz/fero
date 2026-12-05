@@ -146,7 +146,8 @@ fn a_short_row_is_held_in_its_place_by_the_words_design_draws() {
     assert!(p.is_inline() && p.big().is_none());
     assert_eq!(big.made(), 0, "a short row takes no buffer");
     // DESIGN 2.3: word 0 the version as applied, word 1 at the log end,
-    // word 2 B8's, word 3 no buffer, word 4 the lengths and the flags.
+    // word 2 no take mark, word 3 no buffer and no saved copy, word 4 the
+    // lengths and the flags.
     assert_eq!((p.word(0), p.word(1), p.word(2), p.word(3)), (v(1, 5).number(), v(1, 5).number(), 0, 0));
     let flags = (1 << 56) | (1 << 57) | (1 << 58);
     assert_eq!(p.word(4), 10 | (10 << 32) | flags);
@@ -225,6 +226,43 @@ fn a_key_of_88_bytes_fits_its_place_only_with_no_value() {
     assert!(p.is_inline() && p.big().is_none());
     assert_eq!(read(&p, &big), (key.clone(), Vec::new()));
     assert!(p.key_is(&big, &KeyWords::pack(&key)), "found again once its value is gone");
+}
+
+/// Word 3 holds a long row's buffer in its low half and the saved copy in
+/// its high half (DESIGN 2.3): setting either keeps the other, as the
+/// value moves apart and back. The value's bytes copy out as the place
+/// reads them, onto what the buffer holds.
+#[test]
+fn the_saved_copy_and_a_long_rows_buffer_share_word_3() {
+    let mut big = Big::new();
+    let key = run(b'k', 10);
+    let mut p = made(&mut big, &key, &run(b'a', 100));
+    let n = p.big().expect("a long row");
+    assert_eq!((p.mark(), p.saved()), (0, None));
+    p.set_mark(7, Some(3));
+    assert_eq!((p.mark(), p.saved(), p.big()), (7, Some(3), Some(n)));
+    assert_eq!(p.word(3), (4 << 32) | u64::from(n + 1));
+    p.set_value(&mut big, b"short");
+    assert_eq!((p.saved(), p.big()), (Some(3), None), "the buffer goes back, the copy stays");
+    p.set_value(&mut big, &run(b'b', 90));
+    assert_eq!((p.saved(), p.big().is_some()), (Some(3), true), "a buffer again, the copy still");
+    p.set_mark(8, None);
+    assert_eq!((p.mark(), p.saved(), p.big().is_some()), (8, None, true));
+    p.set_mark(9, Some(u32::MAX - 1));
+    assert_eq!(p.saved(), Some(u32::MAX - 1));
+    assert_eq!(read(&p, &big), (key.clone(), run(b'b', 90)));
+    // The value copies out after what the buffer held, long or inline.
+    let mut out = b"x".to_vec();
+    p.copy_value(&big, &mut out);
+    assert_eq!(out, [&b"x"[..], &run(b'b', 90)].concat());
+    p.set_value(&mut big, b"inline");
+    out.truncate(1);
+    p.copy_value(&big, &mut out);
+    assert_eq!(out, b"xinline");
+    assert_eq!(
+        panic_text(|| p.set_mark(1, Some(u32::MAX))).as_deref(),
+        Some("row-store.1: a window saves one copy a place")
+    );
 }
 
 #[test]
@@ -463,6 +501,12 @@ fn a_region_takes_whole_chunks_and_two_regions_share_the_list() {
     assert_eq!((a.given(), b.given()), (CHUNK + 1, 2));
     assert_eq!((a.row(CHUNK), a.row(CHUNK + 1)), (Some(2 * CHUNK), None));
     assert_eq!((b.row(1), b.row(2)), (Some(CHUNK + 1), None));
+    // Each holds the places it gave, and no other: not the other's, not
+    // one past its last, not one in a chunk never taken.
+    assert!(a.holds(0) && a.holds(CHUNK - 1) && a.holds(2 * CHUNK));
+    assert!(!a.holds(CHUNK) && !a.holds(2 * CHUNK + 1) && !a.holds(5 * CHUNK));
+    assert!(b.holds(CHUNK) && b.holds(CHUNK + 1) && !b.holds(CHUNK + 2) && !b.holds(0));
+    assert!(!Share::new().holds(0));
 }
 
 #[test]

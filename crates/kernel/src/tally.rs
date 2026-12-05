@@ -120,8 +120,15 @@ pub struct Touched {
     pub tail: u64,
     /// The rests: an answer with no record held.
     pub rests: u64,
-    /// The window of notices: one made.
+    /// The window of notices: one made, with its row's bytes while
+    /// something listens.
     pub window: u64,
+    /// The saved copies: one saved, before the open window's first edit of
+    /// a place, with its value's bytes (`window.rs`). A copy is a cost a
+    /// row a window, not a record: steady records in one window save none
+    /// after their key's first, so CP9's frame, which holds no take, saves
+    /// none, and a test of its own reads this count.
+    pub saved: u64,
     /// The batch rows: one pushed at a seal, its index written, walked by
     /// the commit, popped.
     pub batches: u64,
@@ -145,6 +152,7 @@ impl Touched {
             tail: self.tail + o.tail,
             rests: self.rests + o.rests,
             window: self.window + o.window,
+            saved: self.saved + o.saved,
             batches: self.batches + o.batches,
             time: self.time + o.time,
             bytes: self.bytes + o.bytes,
@@ -184,13 +192,15 @@ pub struct Room {
     pub warm: u64,
     /// The group's list of chunks.
     pub share: u64,
-    /// The window of notices, which grows until step B8's take empties it.
+    /// The window: its notices, their bytes, its saved copies and their
+    /// bytes. A take swaps the notices and their bytes with the caller's
+    /// effects, so a check sums those too.
     pub window: u64,
 }
 
 impl Room {
-    /// Every buffer's room but the window's, which nothing empties before
-    /// step B8.
+    /// Every buffer's room, the window's with the rest: from step B8 a take
+    /// empties it.
     #[must_use]
     pub fn steady(&self) -> u64 {
         self.open
@@ -202,6 +212,7 @@ impl Room {
             + self.apply
             + self.warm
             + self.share
+            + self.window
     }
 }
 

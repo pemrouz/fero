@@ -19,11 +19,13 @@
 //!   removes, and removes and re-adds, all on known keys in streams
 //!   already noted, each judged, sealed, appended, committed and applied
 //!   from its tail rows, the caller handing each sealed batch on by swap
-//!   and giving its buffer back once applied. No buffer gives its block
-//!   back, so a heap call that grows one shows as more room
+//!   and giving its buffer back once applied, and a take each step, with
+//!   something listening, so each notice carries its row's bytes and each
+//!   row edited in a window saves a copy. No buffer gives its block back,
+//!   so a heap call that grows one shows as more room
 //!   ([`kernel::Group::room`]). After a warm-up the test names, no room
-//!   grows. The window of notices is left out of the sum: it grows until
-//!   step B8's take empties it.
+//!   grows. Since step B8 the sum holds the window's buffers and the
+//!   caller's effects, which a take swaps with them.
 
 extern crate alloc;
 
@@ -31,8 +33,8 @@ use std::fs;
 use std::path::Path;
 
 /// The files a record runs through: the door, the judge, the open batch
-/// and the seal, the tail, the apply and the fold, and the tables they
-/// read and write.
+/// and the seal, the tail, the apply and the fold, the window and the
+/// take, and the tables they read and write.
 const FILES: &[&str] = &[
     "group.rs",
     "input.rs",
@@ -51,6 +53,7 @@ const FILES: &[&str] = &[
     "time.rs",
     "big.rs",
     "chunks.rs",
+    "window.rs",
 ];
 
 /// The items of a file the scan leaves out, by the line that starts each
@@ -65,7 +68,9 @@ const LEFT_OUT: &[(&str, &str, &str)] = &[
     ("chunks.rs", "use alloc::boxed::Box;", "a chunk of places is a box"),
     ("chunks.rs", "pub struct Chunks {", "the list of chunks, by its type"),
     ("chunks.rs", "pub fn take(&mut self) -> u32 {", "a new chunk of places, which only new keys reach"),
+    ("window.rs", "pub(crate) fn new() -> Window {", "a new group's window, made once"),
     ("apply.rs", "mod tests {", "unit tests"),
+    ("window.rs", "mod tests {", "unit tests"),
     ("fold.rs", "mod tests {", "unit tests"),
     ("overlay.rs", "mod tests {", "unit tests"),
     ("streams.rs", "mod tests {", "unit tests"),
@@ -395,16 +400,21 @@ mod room {
                 self.g.step(&mut self.c, Input::Apply(Entry { index, term: 1, data: &data }), &mut self.fx);
                 self.free.push(data);
             }
+            // The take hands the window on by swap, and its effects come
+            // back at the next step.
+            self.g.step(&mut self.c, Input::Take, &mut self.fx);
         }
 
         /// The room of the group's buffers and the caller's that go round:
-        /// the free list's, the log's and the effects'.
+        /// the free list's, the log's and the effects', the notices and
+        /// their bytes among them.
         fn room(&self) -> u64 {
             let cap = |n: usize| u64::try_from(n).unwrap();
             let free: u64 = self.free.iter().map(|b| cap(b.capacity())).sum();
             let log: u64 = self.log.iter().map(|(_, b)| cap(b.capacity())).sum();
+            let notices = cap(self.fx.notices.capacity()) * cap(size_of::<kernel::Notice>());
             let fx = cap(self.fx.answers.capacity()) * 64 + cap(self.fx.batch.capacity());
-            self.g.room().steady() + free + log + fx
+            self.g.room().steady() + free + log + fx + notices + cap(self.fx.arena.capacity())
         }
     }
 
@@ -414,8 +424,12 @@ mod room {
     /// slowly (DESIGN 6, B6's row), and a key index table may double once
     /// for a step whose keys all fall in it (CP3's room, 5.6). On this seed
     /// the last room grew in round 1,908 of 60,000 *(measured once while
-    /// writing the test)*; the test checks the 6,000 rounds after a
-    /// warm-up of 2,000.
+    /// writing the test, and again at step B8 with a take each step and
+    /// the windows of the longest rows first)*; the test checks the 6,000
+    /// rounds after a warm-up of 2,000. Without those windows first, the
+    /// window's buffers last grew in round 2,225 of 8,000 *(measured at
+    /// B8)*: a window of steady records reaches its most bytes only when
+    /// the draw puts enough long rows in one step.
     const ROUNDS: u64 = 8_000;
     const WARM: u64 = 2_000;
 
@@ -433,12 +447,24 @@ mod room {
             free: Vec::with_capacity(LAG + 2),
         };
         caller.g.step(&mut caller.c, Input::Gained { term: 1, tail: &[] }, &mut caller.fx);
+        caller.g.step(&mut caller.c, Input::Listen(true), &mut caller.fx);
         // Not steady: every key made, and every stream noted.
         for k in 0..KEYS {
             caller.step(&mut r, &[W { ty: Type::Update, key: k, path: vec![], value: Some(row(0, k)) }]);
         }
         for _ in 0..STREAMS * 4 {
             caller.step(&mut r, &[W { ty: Type::Update, key: 0, path: vec![], value: Some(row(0, 0)) }]);
+        }
+        // Not steady: windows of the longest rows, one a step for as many
+        // steps as the apply lags and three more, so each of the two
+        // buffers of notices' bytes a take swaps, and the saved copies'
+        // bytes, reach the room a window of steady records can need. A
+        // random draw comes to it only now and then (DESIGN 6, B8's row).
+        let longest = row(1, 39);
+        for _ in 0..LAG + 3 {
+            let writes: Vec<W> =
+                (0..PER).map(|k| W { ty: Type::Update, key: k, path: vec![], value: Some(longest.clone()) }).collect();
+            caller.step(&mut r, &writes);
         }
         let places = caller.c.count();
         let mut last = caller.room();

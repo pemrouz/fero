@@ -54,19 +54,16 @@ pub struct Span {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Notice {
     /// SHAPES 10.6 field 1: bits 0 to 1 the change type, bit 3 set when
-    /// the record left the row as it was.
+    /// the record left the row as it was, bit 5 set when it took the row
+    /// out.
     pub flags: u8,
     /// The row's place in the row store.
     pub row: u32,
     /// The row's version after the record.
     pub version: Version,
-    /// Whether the record took the row out: a whole remove. A field remove
-    /// shares its change type and leaves the row there. The flags cannot
-    /// say which while no bytes follow, so the kernel keeps it here.
-    pub gone: bool,
     /// The row's bytes after the record, in the arena: only while something
-    /// listens, and only when the record changed the row and did not remove
-    /// it.
+    /// listens, and only when flag bits 3 and 5 are clear, so the record
+    /// changed the row and left it there (SHAPES 10.6 field 4).
     pub bytes: Option<Span>,
 }
 
@@ -75,12 +72,16 @@ impl Notice {
     pub const TYPE: u8 = 0b11;
     /// Bit 3 of the flags: the record left the row as it was.
     pub const SAME: u8 = 1 << 3;
+    /// Bit 5 of the flags: the record took the row out, a whole remove of
+    /// a row that was there. A field remove carries the same change type
+    /// and leaves the row there, so it leaves this bit clear (SHAPES 10.6).
+    pub const GONE: u8 = 1 << 5;
 
     /// Whether the record removed the row: a whole remove, never a field
     /// remove, though both carry the change type of a remove.
     #[must_use]
     pub fn removed(&self) -> bool {
-        self.gone
+        self.flags & Notice::GONE != 0
     }
 
     /// Whether the record left the row as it was.
@@ -149,7 +150,11 @@ pub struct Effects {
     /// The batch a `Seal` closed: SHAPES 5.3's bytes, or empty. The caller
     /// hands it to Raft by swap, never by copy.
     pub batch: Vec<u8>,
-    /// Notices a `Take` gives: the window since the last take.
+    /// Notices a `Take` gives: the window since the last take. The take
+    /// swaps this buffer and [`Effects::arena`] with the window's own, so
+    /// two blocks of each go back and forth and steady takes make no heap
+    /// call. A caller that keeps what a take gave swaps it out, as it does
+    /// the batch, and leaves a buffer of its own in its place.
     pub notices: Vec<Notice>,
     /// The bytes the notices' spans point into.
     pub arena: Vec<u8>,

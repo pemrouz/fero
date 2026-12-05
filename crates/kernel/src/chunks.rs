@@ -181,6 +181,21 @@ impl Share {
         self.given
     }
 
+    /// Whether the region has given the place of row number `row`: its
+    /// chunk is the region's, and the place is not past the last given.
+    /// Cold code: it walks the region's list of chunks.
+    #[must_use]
+    pub fn holds(&self, row: u32) -> bool {
+        let chunk = row >> CHUNK_BITS;
+        match self.mine.iter().position(|&c| c == chunk) {
+            Some(k) => {
+                let k = u32::try_from(k).unwrap_or(u32::MAX);
+                k.checked_mul(CHUNK).is_some_and(|first| first + (row & (CHUNK - 1)) < self.given)
+            }
+            None => false,
+        }
+    }
+
     /// The row number of the region's `k`th place, counted from 0 in the
     /// order given; none past the last given.
     #[must_use]

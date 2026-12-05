@@ -12,6 +12,11 @@
 //! that builds the state makes its view read it. A new group has no rows,
 //! and its tables and log end hold only each slot's sequence and writer
 //! time, all 0.
+//!
+//! Most views show the rows as applied now. The reads ([`Group::read`],
+//! [`Group::read_pass`], [`Group::key_at`]) show them as of the last take
+//! instead: a row the open window changed is read from its saved copy, and
+//! a row the window made is not there yet (`row-store.3`, `window.rs`).
 
 use alloc::vec::Vec;
 
@@ -22,10 +27,12 @@ use wire::num::ix;
 use crate::chunks::Chunks;
 use crate::effect::Answer;
 use crate::group::Group;
-use crate::index::Index;
+use crate::index::{Id, Index};
 use crate::input::GroupOpts;
+use crate::place::KeyWords;
 #[cfg(feature = "tally")]
 use crate::tally::Tally;
+use crate::window::Then;
 
 /// What [`Group::rows`] calls for each row: its key's bytes, its version
 /// and its value's bytes.
@@ -191,31 +198,69 @@ impl Group {
         &self.index
     }
 
-    /// A row by its key's bytes, as of the last take (`row-store.3`): its
-    /// version and its value's bytes, or none if it was not there. Reads
-    /// come with the take, at step B8.
+    /// A row by its key's bytes (SHAPES 5.1's row-key list, its count
+    /// first), as of the last take (`row-store.3`): its version and its
+    /// value's bytes, or none if it was not there then. A row inline is
+    /// unpacked into `out`, emptied first; a long row's bytes and a saved
+    /// copy's are read where they sit. A key the judge took with no place
+    /// yet was not there.
     #[must_use]
-    pub fn read<'a>(&'a self, _: &'a Chunks, _: &[u8]) -> Option<(Version, &'a [u8])> {
-        None
+    pub fn read<'a>(&'a self, c: &'a Chunks, key: &[u8], out: &'a mut Vec<u8>) -> Option<(Version, &'a [u8])> {
+        let kw = KeyWords::pack(key);
+        let found = self.index.find(self.index.hash(key), |id| match id {
+            Id::Row(r) => c.place(r).key_is(&self.big, &kw),
+            Id::Overlay(o) => self.overlay.key_is(o, key),
+        });
+        let Ok(Id::Row(r)) = found else { return None };
+        let p = c.place(r);
+        match self.window.then_by_key(p) {
+            Then::Now => p.here_applied().then(|| (p.applied(), p.value(&self.big, out))),
+            Then::Saved(s) => s.here.then(|| (s.version, self.window.bytes_of(&s))),
+            Then::Not => None,
+        }
     }
 
     /// Each row there as of the last take, with its row number, key,
-    /// version and value's bytes. Step B8.
-    pub fn read_pass(&self, _: &Chunks, _: &mut NumberedVisit<'_>) {}
+    /// version and value's bytes, in the order places were given. Cold
+    /// code: it unpacks each row into buffers of its own.
+    pub fn read_pass(&self, c: &Chunks, f: &mut NumberedVisit<'_>) {
+        let (mut key, mut value) = (Vec::new(), Vec::new());
+        for k in 0..self.share.given() {
+            let Some(row) = self.share.row(k) else { break };
+            let p = c.place(row);
+            match self.window.then(p) {
+                Then::Now if p.here_applied() => {
+                    f(row, p.key(&self.big, &mut key), p.applied(), p.value(&self.big, &mut value))
+                }
+                Then::Saved(s) if s.here => f(row, p.key(&self.big, &mut key), s.version, self.window.bytes_of(&s)),
+                Then::Now | Then::Saved(_) | Then::Not => {}
+            }
+        }
+    }
 
-    /// A row's key by its row number, as of the last take. Step B8.
+    /// A row's key by its row number, as of the last take: the key of a
+    /// place the region had given then, there or not, and none for a place
+    /// made since or never given. A key inline is unpacked into `out`,
+    /// emptied first.
     #[must_use]
-    pub fn key_at<'a>(&'a self, _: &'a Chunks, _: u32) -> Option<&'a [u8]> {
-        None
+    pub fn key_at<'a>(&'a self, c: &'a Chunks, row: u32, out: &'a mut Vec<u8>) -> Option<&'a [u8]> {
+        if !self.share.holds(row) {
+            return None;
+        }
+        let p = c.place(row);
+        match self.window.then(p) {
+            Then::Not => None,
+            Then::Now | Then::Saved(_) => Some(p.key(&self.big, out)),
+        }
     }
 
     /// The notices made since the last take, in the order made, when the
     /// tally is built, for a check that two ways of applying make the same:
-    /// step B8's take hands them on.
+    /// the take hands them on.
     #[cfg(feature = "tally")]
     #[must_use]
     pub fn window(&self) -> &[crate::Notice] {
-        &self.window
+        &self.window.notices
     }
 
     /// The room each of the group's buffers holds, when the tally is built,
@@ -234,7 +279,7 @@ impl Group {
             apply: self.room.room(),
             warm: self.warm.room(),
             share: self.share.room(),
-            window: crate::tally::cap(&self.window),
+            window: self.window.room(),
         }
     }
 
@@ -259,7 +304,7 @@ impl Group {
             apply_reads: self.room.reads,
             streams_reached: self.streams.handed(),
             slots_reached: self.seq.reached(),
-            touched: self.tally.touched.plus(self.tail.touched),
+            touched: self.tally.touched.plus(self.tail.touched).plus(self.window.touched),
             ..self.tally
         }
     }

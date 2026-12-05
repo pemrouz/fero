@@ -7,15 +7,14 @@
 //! Raft itself is driven from outside: the kernel takes Raft's facts (an
 //! index, a term, a commit) as plain numbers and the log's entries as bytes.
 //!
-//! Built so far (DESIGN 6, steps B1, B2 and B4 to B7):
+//! Built so far (DESIGN 6, steps B1, B2 and B4 to B8):
 //! - `input`, `effect`, `group`: the door. [`Group::step`] is the one way
 //!   in that changes a group; it matches the [`Input`] and calls one
 //!   function, and gives back [`Effects`] in buffers the caller owns. Of
-//!   the inputs' functions the judge's, the seal's, the apply's and the
-//!   four of leadership are built: each other panics, naming its input and
-//!   the step that builds it;
-//! - `view`: the read views, which show nothing until a step builds the
-//!   state they read;
+//!   the inputs' functions the judge's, the seal's, the apply's, the four
+//!   of leadership, the take's and the listen's are built: the other
+//!   panics, naming its input and the step that builds it;
+//! - `view`: the read views, among them the reads as of the last take;
 //! - `tally`, with the `tally` feature: the counters the simulator's
 //!   coverage minima read;
 //! - `chunks`: the resource's list of chunks of places, with row numbers,
@@ -48,10 +47,14 @@
 //!   the log end again from the log's tail, a loss and a drop put back
 //!   what the tail names and answer what waits, with the markers of
 //!   `writer-judging.3`, `.5` and `.11`, and `row-store.9`'s site at the
-//!   loss.
+//!   loss;
+//! - `window`: the open window between two takes: its notices, with each
+//!   changed row's bytes while something listens (`row-store.4`), the
+//!   listener's switch for the next take, and a saved copy of each row
+//!   the window changed, so that a read sees the rows as of the last take
+//!   (`row-store.3`).
 //!
-//! What comes next, one file at a time: the take and its reads; and, last,
-//! calls and their stream. Bytes come from the `wire` crate. Each rule's
+//! What comes next: calls and their stream. Bytes come from the `wire` crate. Each rule's
 //! code is wrapped in a `rule!` marker with the rule's id.
 //!
 //! Rules this crate keeps: no `std`, no `unsafe`, no I/O; it depends on
@@ -103,6 +106,7 @@ mod tail;
 pub mod tally;
 mod time;
 pub mod view;
+mod window;
 
 pub use big::Big;
 pub use chunks::{Chunks, Share};

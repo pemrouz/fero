@@ -59,10 +59,17 @@
 //! followers and on entries of other terms, where nothing is judged.
 //!
 //! **Notices.** Each record that moved a row's version makes one notice:
-//! the change's type, whether it left the row as it was, the row's number
-//! and its version (SHAPES 10.6). Nothing listens before step B8, so a
-//! notice carries no bytes (CP5). They go into the group's window, which
-//! step B8's take hands on; [`Effects::made`] counts them.
+//! the change's type, whether it left the row as it was, whether it took
+//! the row out, the row's number and its version (SHAPES 10.6), and the
+//! row's bytes while something listens. They go into the group's window,
+//! which the take hands on (`window.rs`); [`Effects::made`] counts them.
+//!
+//! **Saved copies** (ROWSTORE part 2). Before the apply first edits a found
+//! place in the open window, the window saves it as the last take left it,
+//! so a read as of that take still finds it; a place made in the open
+//! window is marked as not there then (`window.rs`). A record that can
+//! change nothing, a field edit or a whole remove on a row not there,
+//! saves nothing.
 
 use alloc::vec::Vec;
 
@@ -90,6 +97,7 @@ use crate::streams::{Kept, Streams};
 use crate::tail::{Bytes as TailBytes, Kind, Spot};
 #[cfg(feature = "tally")]
 use crate::tally::{size, Touched};
+use crate::window::Window;
 
 /// The buffers the apply reuses, entry after entry.
 #[derive(Debug, Default)]
@@ -361,7 +369,7 @@ struct Rows<'a> {
     big: &'a mut Big,
     fold: &'a mut Buffers,
     overlay: &'a mut Overlay,
-    window: &'a mut Vec<Notice>,
+    window: &'a mut Window,
     /// CP9's counts, when the tally is built.
     #[cfg(feature = "tally")]
     touched: &'a mut Touched,
@@ -386,6 +394,11 @@ impl Rows<'_> {
         let (row, folded) = match to {
             To::Row(r) => {
                 let p = c.place_mut(r);
+                // Only a record that can move the row saves it: a whole set,
+                // or any change on a row there.
+                if whole_set || p.here_applied() {
+                    self.window.save(p, self.big);
+                }
                 let folded = fold(p, self.big, self.fold, path, value, v);
                 // Word 0, word 4 and the change's value (DESIGN 2.3).
                 touch!(self, places, 16 + value.map_or(0, len64));
@@ -403,7 +416,9 @@ impl Rows<'_> {
                 // place, with no new hash.
                 let Some(value) = value.filter(|_| whole_set) else { return false };
                 let r = self.share.give(c);
-                c.place_mut(r).make(self.big, self.overlay.key_of(o), value, v, self.overlay.end(o));
+                let p = c.place_mut(r);
+                p.make(self.big, self.overlay.key_of(o), value, v, self.overlay.end(o));
+                self.window.made(p);
                 self.index.swap(self.overlay.hash(o), Id::Overlay(o), Id::Row(r));
                 self.overlay.leave(o, r);
                 touch!(self, places, 0);
@@ -414,7 +429,9 @@ impl Rows<'_> {
             To::New(hole) => {
                 let Some(value) = value.filter(|_| whole_set) else { return false };
                 let r = self.share.give(c);
-                c.place_mut(r).make(self.big, key, value, v, (v, true));
+                let p = c.place_mut(r);
+                p.make(self.big, key, value, v, (v, true));
+                self.window.made(p);
                 if let Some(hole) = hole {
                     self.index.put(hole, Id::Row(r));
                 }
@@ -428,11 +445,12 @@ impl Rows<'_> {
             self.touched.big += 1;
         }
         let Folded::Moved { same } = folded else { return false };
-        let flags = ty.code() | if same { Notice::SAME } else { 0 };
         let p = c.place(row);
-        self.window.push(Notice { flags, row, version: p.applied(), gone: !p.here_applied(), bytes: None });
-        touch!(self, window, size::<Notice>());
-        true
+        // Only a whole remove takes the row out: a field remove leaves it
+        // there.
+        let gone = !p.here_applied();
+        let flags = ty.code() | if same { Notice::SAME } else { 0 } | if gone { Notice::GONE } else { 0 };
+        self.window.notice(p, self.big, row, flags)
     }
 }
 
@@ -595,23 +613,23 @@ mod tests {
         let data = batch(1, &recs);
         g.step(&mut c, Input::Apply(Entry { index: 1, term: 1, data: &data }), &mut fx);
         assert_eq!(fx.made, 6);
-        let (u, r, same) = (Type::Update.code(), Type::Remove.code(), Notice::SAME);
-        let got: Vec<_> = g.window.iter().map(|n| (n.flags, n.row, n.version, n.bytes)).collect();
+        let (u, r, same, gone) = (Type::Update.code(), Type::Remove.code(), Notice::SAME, Notice::GONE);
+        let got: Vec<_> = g.window.notices.iter().map(|n| (n.flags, n.row, n.version, n.bytes)).collect();
         let want = [
             (u, 0, v(3), None),
             (u, 0, v(4), None),
             (u | same, 0, v(5), None),
             (r, 0, v(6), None),
             (r | same, 0, v(7), None),
-            (r, 0, v(8), None),
+            (r | gone, 0, v(8), None),
         ];
         assert_eq!(got, want);
         // A second entry adds to the window, and a whole set brings the
         // row back in its old place.
         let data = batch(9, &[(Type::Update, &[][..], Some(two))]);
         g.step(&mut c, Input::Apply(Entry { index: 2, term: 1, data: &data }), &mut fx);
-        assert_eq!((fx.made, g.window.len()), (1, 7));
-        assert_eq!(g.window[6], Notice { flags: u, row: 0, version: v(9), gone: false, bytes: None });
+        assert_eq!((fx.made, g.window.notices.len()), (1, 7));
+        assert_eq!(g.window.notices[6], Notice { flags: u, row: 0, version: v(9), bytes: None });
     }
 
     /// A field remove shares a whole remove's change type, but only a whole
@@ -636,7 +654,7 @@ mod tests {
         let data = batch(1, &recs);
         g.step(&mut c, Input::Apply(Entry { index: 1, term: 1, data: &data }), &mut fx);
         let (u, r) = (Type::Update.code(), Type::Remove.code());
-        let got: Vec<_> = g.window.iter().map(|n| (n.flags & Notice::TYPE, n.same(), n.removed())).collect();
+        let got: Vec<_> = g.window.notices.iter().map(|n| (n.flags & Notice::TYPE, n.same(), n.removed())).collect();
         let want = [(u, false, false), (r, false, false), (r, true, false), (r, false, true), (u, false, false)];
         assert_eq!(got, want, "a field remove reads as a removed row");
     }
@@ -671,8 +689,8 @@ mod tests {
         let data = batch(1, &recs);
         g.step(&mut c, Input::Apply(Entry { index: 1, term: 1, data: &data }), &mut fx);
         let (u, r, same) = (Type::Update.code(), Type::Remove.code(), Notice::SAME);
-        let got: Vec<_> = g.window.iter().map(|n| (n.flags, n.version)).collect();
-        let flags = [u, u | same, u, u | same, u, u, r, u, u | same];
+        let got: Vec<_> = g.window.notices.iter().map(|n| (n.flags, n.version)).collect();
+        let flags = [u, u | same, u, u | same, u, u, r | Notice::GONE, u, u | same];
         let want: Vec<_> = (1..).zip(flags).map(|(seq, f)| (f, v(seq))).collect();
         assert_eq!(got, want);
         // The row holds the value set, at the last version.
@@ -720,7 +738,7 @@ mod tests {
         let data = batch(1, &recs);
         g.step(&mut c, Input::Apply(Entry { index: 1, term: 1, data: &data }), &mut fx);
         let (u, r, same) = (Type::Update.code(), Type::Remove.code(), Notice::SAME);
-        let got: Vec<_> = g.window.iter().map(|n| (n.flags, n.version, n.removed())).collect();
+        let got: Vec<_> = g.window.notices.iter().map(|n| (n.flags, n.version, n.removed())).collect();
         let want = [
             (u, v(1), false),
             (u | same, v(2), false),
@@ -743,9 +761,9 @@ mod tests {
         ];
         let data = batch(9, &recs);
         g.step(&mut c, Input::Apply(Entry { index: 2, term: 1, data: &data }), &mut fx);
-        assert_eq!((fx.made, g.window.len()), (1, 8));
-        let n = g.window[7];
-        assert_eq!((n.flags, n.version, n.removed()), (r, v(9), true));
+        assert_eq!((fx.made, g.window.notices.len()), (1, 8));
+        let n = g.window.notices[7];
+        assert_eq!((n.flags, n.version, n.removed()), (r | Notice::GONE, v(9), true));
         let p = c.place(0);
         assert_eq!((p.applied(), p.here_applied()), (v(9), false));
     }

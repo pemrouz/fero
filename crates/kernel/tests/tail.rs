@@ -785,6 +785,7 @@ mod counted {
             tail: a.tail - b.tail,
             rests: a.rests - b.rests,
             window: a.window - b.window,
+            saved: a.saved - b.saved,
             batches: a.batches - b.batches,
             time: a.time - b.time,
             bytes: a.bytes - b.bytes,
@@ -868,7 +869,9 @@ mod counted {
     /// CP9 (DESIGN 5.5): in steady state a record touches six tables, the
     /// key index, the places, the stream table, the slot sequences, the
     /// tail rows and the window, and a batch two more, the batch rows and
-    /// writer time; the overlay, the long rows and the rests not at all.
+    /// writer time; the overlay, the long rows, the rests and the saved
+    /// copies not at all: the frame holds no take, so a key's first edit in
+    /// the window is its warming's, and a copy is a cost a row a window.
     /// Outside the batch it writes its value's bytes once and a part that
     /// grows with nothing: not the key, the value, the rows held or the
     /// streams. That part's size is a reading, not a bar (7.2).
@@ -889,6 +892,9 @@ mod counted {
             let (d, values) = steady(run);
             let records = run.batches * PER;
             assert_eq!((d.overlay, d.big, d.rests), (0, 0, 0), "run {k}: no new key, no long row, no rest: {d:?}");
+            // The frame holds no take, so each key's first edit in the
+            // window was its warming's: steady records save no copy.
+            assert_eq!(d.saved, 0, "run {k}: no copy saved: {d:?}");
             let each = [d.index, d.places, d.streams, d.seqs, d.tail, d.window];
             assert!(each.iter().all(|&n| n > 0 && n % records == 0), "run {k}: six tables a record: {d:?}");
             let per_batch = [d.batches, d.time];

@@ -11,8 +11,8 @@
 //! |---|---|
 //! | 0 | `va`: the version as applied, as its number (SHAPES 3.2) |
 //! | 1 | `ve`: the version at the log end |
-//! | 2 | the take mark and where the saved copy is: step B8's, 0 until then |
-//! | 3 | where a long row's bytes are: its buffer in [`Big`], plus 1; 0 for none |
+//! | 2 | the take mark: the number of the newest window in which the apply edited the place, or made it; 0 for none |
+//! | 3 | where a long row's bytes are, in its low 32 bits: its buffer in [`Big`], plus 1, 0 for none; where its saved copy is, in its high 32 bits: the copy's number in the window, plus 1, 0 for none |
 //! | 4 | the value's length (bits 0 to 31), the key's length (bits 32 to 55), and the flags: here applied (`pa`), here at the log end (`pe`), inline |
 //!
 //! Words 5 to 15 hold 88 bytes: always the key's first 88 bytes, and, when
@@ -32,6 +32,13 @@
 //!   length stays in place;
 //! - bytes past the key and the value are never read, and may hold bytes a
 //!   longer value left there.
+//!
+//! **The mark and the saved copy** (ROWSTORE part 2; DESIGN 2.3). A read
+//! as of the last take reads a place the open window has edited through
+//! the copy saved before its first edit (`window.rs`). Words 2 and 3 say
+//! which: the mark names the window, and word 3's high half the copy. A
+//! copy holds the value's bytes as [`Place::value`] reads them, never the
+//! words, since the bytes past a row's key and value depend on its history.
 //!
 //! A place is given to a key at the key's first apply, and in slice 1 never
 //! to another key (`row-store.7` is slice 3), so [`Place::make`] refuses a
@@ -63,8 +70,14 @@ const BYTES_AT: u32 = WORDS - BYTE_WORDS;
 /// The facts' words.
 const VA: u32 = 0;
 const VE: u32 = 1;
+const MARK: u32 = 2;
 const BIG: u32 = 3;
 const META: u32 = 4;
+
+/// Word 3's halves: a long row's buffer in the low one, the saved copy in
+/// the high one.
+const LOW: u64 = (1 << 32) - 1;
+const SAVED_SHIFT: u32 = 32;
 
 /// Word 4's flags: here applied, here at the log end, inline.
 const PA: u64 = 1 << 56;
@@ -92,7 +105,8 @@ impl Place {
     /// A place no key has been given.
     pub const EMPTY: Place = Place { w: [0; 16] };
 
-    /// Word `k`, as it is: for tests and for saved copies.
+    /// Word `k`, as it is: for tests. A saved copy, a digest and a trace
+    /// read a row through [`Place::key`] and [`Place::value`] instead.
     ///
     /// # Panics
     /// If `k` is 16 or more.
@@ -147,8 +161,35 @@ impl Place {
     /// inline.
     #[must_use]
     pub fn big(&self) -> Option<u32> {
-        let n = self.w[ix(BIG)];
+        let n = self.w[ix(BIG)] & LOW;
         (n != 0).then(|| u32::try_from(n - 1).unwrap_or(u32::MAX))
+    }
+
+    /// The take mark: the number of the newest window in which the apply
+    /// edited the place, or made it; 0 for none.
+    #[must_use]
+    pub fn mark(&self) -> u64 {
+        self.w[ix(MARK)]
+    }
+
+    /// The number of the place's saved copy in the window its mark names,
+    /// or none: the place was made in that window.
+    #[must_use]
+    pub fn saved(&self) -> Option<u32> {
+        let n = self.w[ix(BIG)] >> SAVED_SHIFT;
+        (n != 0).then(|| u32::try_from(n - 1).unwrap_or(u32::MAX))
+    }
+
+    /// Marks the place as edited in window `window`, with its saved copy's
+    /// number there, or none for a place made in it.
+    ///
+    /// # Panics
+    /// If the copy's number is `u32::MAX`: a window saves at most one copy
+    /// a place, and a region has fewer places.
+    pub fn set_mark(&mut self, window: u64, saved: Option<u32>) {
+        let k = saved.map_or(0, |k| k.checked_add(1).expect("row-store.1: a window saves one copy a place"));
+        self.w[ix(MARK)] = window;
+        self.w[ix(BIG)] = (self.w[ix(BIG)] & LOW) | (u64::from(k) << SAVED_SHIFT);
     }
 
     /// Sets the version and the presence as applied.
@@ -243,6 +284,16 @@ impl Place {
         }
     }
 
+    /// Appends the value's bytes to `out`, as [`Place::value`] reads them,
+    /// keeping what `out` holds: a saved copy, and a notice's bytes.
+    pub fn copy_value(&self, big: &Big, out: &mut Vec<u8>) {
+        let (klen, vlen) = (self.key_len(), self.value_len());
+        match self.big() {
+            Some(n) => out.extend_from_slice(&big.bytes(n)[ix(klen)..ix64(u64::from(klen) + u64::from(vlen))]),
+            None => get(self.bytes(), klen, vlen, out),
+        }
+    }
+
     /// Sets the whole value, keeping the key. A value that fits beside the
     /// key goes into the place's words, touching only the words it covers,
     /// and a long row's buffer, if the row had one, goes back to `big`.
@@ -314,7 +365,10 @@ impl Place {
     }
 
     fn set_big(&mut self, n: Option<u32>) {
-        self.w[ix(BIG)] = n.map_or(0, |n| u64::from(n) + 1);
+        // A buffer's number is below the region's places, under 2^31
+        // (`index.rs`'s `ID_MAX`), so plus 1 fits the low half.
+        let n = n.map_or(0, |n| u64::from(n) + 1);
+        self.w[ix(BIG)] = (self.w[ix(BIG)] & !LOW) | n;
     }
 
     fn bytes(&self) -> &[u64] {

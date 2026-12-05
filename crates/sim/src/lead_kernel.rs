@@ -18,17 +18,19 @@
 //! What is built: the door, at step B1 of the kernel's build (DESIGN 6),
 //! the apply from the log's bytes, at step B4, the judge, at step B5, at
 //! step B6 the seal, the batch's place in the log, the commit, the
-//! apply from the judge's tail rows and a gain with nothing to fold, and at
-//! step B7 a gain that folds the log's tail, a loss, a drop and a cut. The
+//! apply from the judge's tail rows and a gain with nothing to fold, at
+//! step B7 a gain that folds the log's tail, a loss, a drop and a cut, and
+//! at step B8 the take, the listen and the reads as of the last take. The
 //! apply from bytes reads and checks each entry's bytes itself, the
 //! batch's checksum among them (`batch-checksum.1`), so the adapter checks
 //! none. The seal leaves the sealed batch in the effects, and the adapter
 //! takes it out by swap, leaving a buffer of the same room for the next
 //! seal (DESIGN 2.4). [`KernelPath::open`] and [`KernelPath::waiting`] show
-//! a test the open batch and the answers waiting. Every other input's
-//! function is not built yet, so a run stops at the first such input it
-//! reaches, with a panic that names the input and the step that builds it.
-//! The adapter accepts
+//! a test the open batch and the answers waiting. A take hands on its
+//! notices with their bytes copied out of the arena, and a read hands on
+//! its bytes copied out of the buffer it lends the kernel. The hand-in's
+//! function is not built yet, so a run stops at a hand-in, with a panic
+//! that names the input and the step that builds it. The adapter accepts
 //! only `kag-c0`, the option stage B builds, with or without calls, since a
 //! copy is made with no configuration: a call, a plant and the hand-in's
 //! bytes are each a named panic until their step, so stage B's runs are
@@ -338,9 +340,9 @@ impl Path for KernelPath {
 
     fn read(&self, key: &Key) -> Option<(Version, Vec<u8>)> {
         self.arm();
-        let mut k = Vec::new();
+        let (mut k, mut out) = (Vec::new(), Vec::new());
         wire::change::put_steps(&mut k, &key_steps(key));
-        self.g.read(&self.chunks, &k).map(|(v, b)| (version_from(v), b.to_vec()))
+        self.g.read(&self.chunks, &k, &mut out).map(|(v, b)| (version_from(v), b.to_vec()))
     }
 
     fn read_pass(&self, f: &mut NumberedVisit<'_>) {
@@ -350,7 +352,8 @@ impl Path for KernelPath {
 
     fn key_at(&self, row: u32) -> Option<Vec<u8>> {
         self.arm();
-        self.g.key_at(&self.chunks, row).map(<[u8]>::to_vec)
+        let mut out = Vec::new();
+        self.g.key_at(&self.chunks, row, &mut out).map(<[u8]>::to_vec)
     }
 
     fn listen(&mut self, on: bool) {
@@ -708,16 +711,16 @@ mod tests {
     fn a_notice_copies_its_bytes_from_the_arena() {
         let v = wire::Version::new(0, 2).expect("a version");
         let arena = b"xxhello";
-        let n = kernel::Notice { flags: 0, row: 4, version: v, gone: false, bytes: Some(Span { at: 2, len: 5 }) };
+        let n = kernel::Notice { flags: 0, row: 4, version: v, bytes: Some(Span { at: 2, len: 5 }) };
         let w = notice(&n, arena);
         assert_eq!((w.row, w.remove, w.same, w.bytes.as_deref()), (4, false, false, Some(&b"hello"[..])));
         // A field remove that found nothing: the row is still there.
         let remove = Type::Remove.code();
-        let n = kernel::Notice { flags: remove | kernel::Notice::SAME, row: 1, version: v, gone: false, bytes: None };
+        let n = kernel::Notice { flags: remove | kernel::Notice::SAME, row: 1, version: v, bytes: None };
         let w = notice(&n, arena);
         assert_eq!((w.remove, w.same, w.bytes), (false, true, None), "a field remove reads as a removed row");
         // A whole remove: the row is gone.
-        let n = kernel::Notice { flags: remove, row: 1, version: v, gone: true, bytes: None };
+        let n = kernel::Notice { flags: remove | kernel::Notice::GONE, row: 1, version: v, bytes: None };
         let w = notice(&n, arena);
         assert_eq!((w.remove, w.same, w.bytes), (true, false, None));
     }
@@ -824,9 +827,7 @@ mod tests {
                 fx.judged.push(kernel::Judged { verdict: kernel::Verdict::Gap, stamped: None, mark: 1 });
             }),
             ("a batch", BATCH, |fx, _, _| fx.batch.push(1)),
-            ("notices", TAKE, |fx, _, v| {
-                fx.notices.push(kernel::Notice { flags: 0, row: 0, version: v, gone: false, bytes: None })
-            }),
+            ("notices", TAKE, |fx, _, v| fx.notices.push(kernel::Notice { flags: 0, row: 0, version: v, bytes: None })),
             ("notice bytes", TAKE, |fx, _, _| fx.arena.push(1)),
             ("calls handed up", TAKE, |fx, reply, _| fx.calls.push(kernel::CallUp { reply, term: 1 })),
             ("a listener's flag", TAKE, |fx, _, _| fx.listened = true),

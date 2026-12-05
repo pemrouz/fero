@@ -17,22 +17,16 @@ fn run(args: &[&str]) -> (Option<i32>, String) {
 }
 
 #[test]
-fn a_seed_on_the_kernels_path_stops_at_its_first_input_not_built() {
-    // Step B1: the door is built and no input's function is. The stand-in's
-    // first take is a seed's first input; with a listener on, each new copy
-    // is first told to listen.
+fn a_writes_only_seed_runs_whole_on_the_kernels_path() {
+    // Step B8 builds the take, the listen and the reads, the last inputs a
+    // writes-only seed gives: its seeds run whole on the kernel's path, a
+    // listener's among them.
     let (code, out) = run(&["lead", "base", "1", "2", "--option", "kag-c0", "--writes-only", "--path", "kernel"]);
-    assert_eq!(code, Some(1));
-    assert_eq!(
-        out,
-        "FAIL lead base kag-c0 seed 1: kernel: Input::Take is not built yet; step B8 builds it (DESIGN 6)\n"
-    );
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.ends_with("ok lead base kag-c0: 2 seeds, writes-only, kernel path\n"), "{out}");
     let (code, out) = run(&["lead", "listen", "1", "1", "--option", "kag-c0", "--writes-only", "--path", "kernel"]);
-    assert_eq!(code, Some(1));
-    assert_eq!(
-        out,
-        "FAIL lead listen kag-c0 seed 1: kernel: Input::Listen is not built yet; step B8 builds it (DESIGN 6)\n"
-    );
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.ends_with("ok lead listen kag-c0: 1 seeds, writes-only, kernel path\n"), "{out}");
 }
 
 #[test]
@@ -58,32 +52,26 @@ fn a_sweep_on_the_kernels_path_says_so() {
         "--path",
         "kernel",
     ]);
-    assert_eq!(code, Some(1));
+    assert_eq!(code, Some(0), "{out}");
     let lines: Vec<&str> = out.lines().collect();
-    assert_eq!(
-        lines.first(),
-        Some(&"FAIL lead sweep kag-c0 base seed 1: kernel: Input::Take is not built yet; step B8 builds it (DESIGN 6)")
-    );
-    assert!(lines.contains(&"path base kernel"));
-    assert_eq!(lines.last(), Some(&"FAIL lead sweep kag-c0: 0 seeds, 1 red, writes-only, kernel path"));
+    assert!(lines.contains(&"path base kernel"), "{out}");
+    assert_eq!(lines.last(), Some(&"ok lead sweep kag-c0: 1 seeds, 0 red, writes-only, kernel path"));
 }
 
 #[test]
 fn the_scripts_run_on_the_kernels_path_with_no_plant() {
-    // Step B7: the scripts run on the kernel's path, each with no plant,
-    // since the kernel's plants come at B9. Each script's stand-in takes
-    // before its point, and the take is B8's, so each stops there.
+    // The scripts run on the kernel's path, each with no plant, since the
+    // kernel's plants come at B9. Since step B8 built the take, the listen
+    // and the reads, every script passes there, `read-between` and
+    // `listen-window` among them.
     let (code, out) = run(&["lead-scripts", "--option", "kag-c0", "--writes-only", "--path", "kernel"]);
-    assert_eq!(code, Some(1));
+    assert_eq!(code, Some(0), "{out}");
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines.len(), 11, "one line a script, no plant runs, and the last: {out}");
-    assert!(
-        lines.contains(
-            &"FAIL scenario transfer-drop: kernel: Input::Take is not built yet; step B8 builds it (DESIGN 6)"
-        ),
-        "{out}"
-    );
-    assert_eq!(lines.last(), Some(&"FAILED lead scripts kag-c0: 0 of 10, writes-only, kernel path"));
+    let reads = "scenario read-between: passes: read Some(Version { epoch: 0, seq: 1 }) as of the take, after a write";
+    assert!(lines.contains(&reads), "{out}");
+    assert!(lines.contains(&"scenario listen-window: passes: 5 notices taken with a listener"), "{out}");
+    assert_eq!(lines.last(), Some(&"ok lead scripts kag-c0: 10 of 10, writes-only, kernel path"));
 }
 
 #[test]
