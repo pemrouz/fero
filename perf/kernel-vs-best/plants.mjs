@@ -108,6 +108,31 @@ const PLANTS = [
     edits: [[STEP, '        self.g.step(&mut self.c, Input::Take, &mut self.fx);\n', '']],
     stepCheck: true,
   },
+  {
+    name: 'the kernel\'s apply run outside its clock, after the caller hears its answers',
+    edits: [
+      [
+        STEP,
+        '        let t6 = Instant::now();\n        let e = Entry { index: self.index, term: 1, data: &self.buffer };\n' +
+          '        self.g.step(&mut self.c, Input::Apply(e), &mut self.fx);\n',
+        '        let e = Entry { index: self.index, term: 1, data: &self.buffer };\n' +
+          '        self.g.step(&mut self.c, Input::Apply(e), &mut self.fx);\n        let t6 = Instant::now();\n',
+      ],
+    ],
+    stepCheck: true,
+  },
+  {
+    name: 'best\'s apply run outside its clock',
+    edits: [
+      [STEP, '        self.st.end_batch();\n        let t4 = Instant::now();\n', '        self.st.end_batch();\n'],
+      [
+        STEP,
+        '        let t3 = Instant::now();\n        self.st.begin_batch();\n',
+        '        let t3 = Instant::now();\n        let t4 = Instant::now();\n        self.st.begin_batch();\n',
+      ],
+    ],
+    stepCheck: true,
+  },
 ];
 
 const tmp = mkdtempSync(join(tmpdir(), 'kernel-vs-best-plants-'));

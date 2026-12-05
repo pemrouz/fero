@@ -50,6 +50,19 @@
 //! Outside the step's clock the CRC is timed again alone over each sealed
 //! batch, to say what of the seal it is; that time is not in the step's.
 //!
+//! **The clock check.** Each round is timed whole too, and so is each
+//! side's client, its asks made and its answers heard. What is left of the
+//! round once the step's parts, the client and the CRC timed alone are
+//! taken out is the bench's own glue: the caller hearing its answers
+//! between the commit and the apply, the step's checks, the loop and the
+//! clock reads. It must stay under [`REST_BAR`] a record, and the CRC timed
+//! alone must stay under the seal's time and that bar, both after the
+//! untimed round, before any round is timed, and as the median of the timed
+//! rounds. So a part of the step run outside its clock, inside the round,
+//! shows: its time lands in the glue, or in the CRC timed alone. A part run
+//! inside the client's own work, or one that costs less than the bar, does
+//! not show (the bench's README).
+//!
 //! `count` runs one side for a set number of steps after a whole untimed
 //! round, for cachegrind's counts a record (the bench's README).
 
@@ -81,6 +94,22 @@ const PARTS: [&str; 7] = ["ask read", "judge", "seal", "appended", "committed", 
 const BEST_PARTS: [&str; 5] = ["ask read", "judge", "close", "apply", "take"];
 /// Room for a step's notices as best's take writes them.
 const NOTICE_ROOM: usize = 1 << 16;
+/// The most a round's glue may take, in picoseconds a record: what is left
+/// of the round's time once the step's parts, the client and the CRC timed
+/// alone are taken out (the clock check above). At B9a the kernel's glue
+/// reads 5 to 6 ns a record and best's 1 ns, so 15 ns leaves room for the
+/// box's noise and is still under every part that costs more than the
+/// kernel's commit, at 15 ns, whose time would still show over its glue.
+const REST_BAR: i64 = 15_000;
+/// Where the kernel's round keeps the CRC timed alone, the client's time
+/// and the round's whole time, after the step's seven parts.
+const K_CRC: usize = 7;
+const K_CLIENT: usize = 8;
+const K_WHOLE: usize = 9;
+/// Where best's round keeps the client's time and the round's whole time,
+/// after the step's five parts.
+const B_CLIENT: usize = 5;
+const B_WHOLE: usize = 6;
 
 /// A row as best's `put_row(n)` writes it, but `tags` a text: the same
 /// bytes on both sides, a value both read.
@@ -283,15 +312,25 @@ impl Leader {
     }
 }
 
-/// `steps` steps of the round's asks through the kernel: each part's time.
-fn kernel_round(l: &mut Leader, cl: &mut KernelClient, a: &Asks, steps: usize) -> [u64; 8] {
-    let mut t = [0u64; 8];
+/// `steps` steps of the round's asks through the kernel: each part's time,
+/// the CRC's alone, the client's, and the round's whole.
+fn kernel_round(l: &mut Leader, cl: &mut KernelClient, a: &Asks, steps: usize) -> [u64; 10] {
+    let mut t = [0u64; 10];
+    let mut part = [0u64; 8];
+    let w0 = Instant::now();
     for k in 0..steps {
         let from = k * STEP;
+        let m0 = Instant::now();
         cl.make(a, from);
-        l.step(&cl.src, &cl.spans, from, &mut t);
+        let m1 = Instant::now();
+        l.step(&cl.src, &cl.spans, from, &mut part);
+        let h0 = Instant::now();
         cl.hear(a, from, &l.answers);
+        let h1 = Instant::now();
+        t[K_CLIENT] += nanos(m1 - m0) + nanos(h1 - h0);
     }
+    t[K_WHOLE] = nanos(w0.elapsed());
+    t[..8].copy_from_slice(&part);
     t
 }
 
@@ -454,16 +493,59 @@ impl BestSide {
     }
 }
 
-/// `steps` steps of the round's asks through best: each part's time.
-fn best_round(b: &mut BestSide, cl: &mut BestClient, a: &Asks, steps: usize) -> [u64; 5] {
-    let mut t = [0u64; 5];
+/// `steps` steps of the round's asks through best: each part's time, the
+/// client's, and the round's whole.
+fn best_round(b: &mut BestSide, cl: &mut BestClient, a: &Asks, steps: usize) -> [u64; 7] {
+    let mut t = [0u64; 7];
+    let mut part = [0u64; 5];
+    let w0 = Instant::now();
     for k in 0..steps {
         let from = k * STEP;
+        let m0 = Instant::now();
         cl.make(a, from);
-        b.step(&cl.src, &mut t);
+        let m1 = Instant::now();
+        b.step(&cl.src, &mut part);
+        let h0 = Instant::now();
         cl.hear(a, from, &b.v.answers);
+        let h1 = Instant::now();
+        t[B_CLIENT] += nanos(m1 - m0) + nanos(h1 - h0);
     }
+    t[B_WHOLE] = nanos(w0.elapsed());
+    t[..5].copy_from_slice(&part);
     t
+}
+
+/// A kernel round's glue, picoseconds a record: the round's whole time less
+/// the step's parts, the CRC timed alone and the client's time.
+fn kernel_rest(t: &[u64; 10]) -> i64 {
+    let named: u64 = t[..K_WHOLE].iter().sum();
+    ps(t[K_WHOLE]) - ps(named)
+}
+
+/// A best round's glue, picoseconds a record, as [`kernel_rest`].
+fn best_rest(t: &[u64; 7]) -> i64 {
+    let named: u64 = t[..B_WHOLE].iter().sum();
+    ps(t[B_WHOLE]) - ps(named)
+}
+
+/// The clock check (the module's head) on each kernel form's glue, CRC
+/// timed alone and seal, and best's glue, picoseconds a record: the glue
+/// under [`REST_BAR`], and the CRC timed alone under the seal and that bar.
+/// Gives the line to print, and whether it holds.
+fn clock_check(kernel: &[(i64, i64, i64)], best: i64) -> (String, bool) {
+    let mut ok = best <= REST_BAR;
+    let mut line = Vec::new();
+    for (w, &(rest, crc, seal)) in WRITERS.iter().zip(kernel) {
+        ok &= rest <= REST_BAR && crc <= seal + REST_BAR;
+        line.push(format!("kernel {w} glue {}, CRC alone {} (seal {})", ns_of(rest), ns_of(crc), ns_of(seal)));
+    }
+    line.push(format!("best glue {}", ns_of(best)));
+    (line.join("; "), ok)
+}
+
+/// One kernel round's glue, CRC timed alone and seal, for [`clock_check`].
+fn kernel_clock(t: &[u64; 10]) -> (i64, i64, i64) {
+    (kernel_rest(t), ps(t[K_CRC]), ps(t[2]))
 }
 
 /// After the untimed round: every row's value the same in each kernel group
@@ -505,19 +587,24 @@ pub(crate) fn frame(a: &Asks) -> bool {
     );
     // One untimed round of each, then the check, then the timed rounds in
     // turn.
-    for (l, cl) in &mut leaders {
-        kernel_round(l, cl, a, STEPS);
-    }
-    best_round(&mut best, &mut bc, a, STEPS);
+    let first: Vec<[u64; 10]> = leaders.iter_mut().map(|(l, cl)| kernel_round(l, cl, a, STEPS)).collect();
+    let first_best = best_round(&mut best, &mut bc, a, STEPS);
     check_agree(&leaders, &best);
+    let (line, held) = clock_check(&first.iter().map(kernel_clock).collect::<Vec<_>>(), best_rest(&first_best));
+    assert!(
+        held,
+        "the clock check: some of the step runs outside its clock ({line}; bar {} a record)",
+        ns_of(REST_BAR)
+    );
+    println!("clock check: after the untimed round, a record: {line} (bar {})", ns_of(REST_BAR));
     println!(
         "step check: after a round of each form, all {ROWS} rows agree in value, kernel and best, and each form took \
          {} of {RECORDS} asks, the rest refused by their version guard",
         best.taken
     );
     let forms = WRITERS.len() + 1;
-    let mut kt: Vec<Vec<[u64; 8]>> = vec![Vec::new(); WRITERS.len()];
-    let mut bt: Vec<[u64; 5]> = Vec::new();
+    let mut kt: Vec<Vec<[u64; 10]>> = vec![Vec::new(); WRITERS.len()];
+    let mut bt: Vec<[u64; 7]> = Vec::new();
     for r in 0..ROUNDS {
         let mut line = Vec::new();
         for k in 0..forms {
@@ -532,10 +619,10 @@ pub(crate) fn frame(a: &Asks) -> bool {
         for (w, t) in WRITERS.iter().zip(&kt) {
             line.push(format!("kernel {w} {}", ns_of(ps(t[r][..7].iter().sum()))));
         }
-        line.push(format!("best {}", ns_of(ps(bt[r].iter().sum()))));
+        line.push(format!("best {}", ns_of(ps(bt[r][..5].iter().sum()))));
         println!("step round {r:2}: {}", line.join(", "));
     }
-    let best_whole = median(bt.iter().map(|b| ps(b.iter().sum())).collect());
+    let best_whole = median(bt.iter().map(|b| ps(b[..5].iter().sum())).collect());
     let best_parts: Vec<String> = (0..BEST_PARTS.len())
         .map(|p| format!("{} {}", BEST_PARTS[p], ns_of(median(bt.iter().map(|b| ps(b[p])).collect()))))
         .collect();
@@ -546,7 +633,7 @@ pub(crate) fn frame(a: &Asks) -> bool {
         let parts: Vec<String> = (0..PARTS.len())
             .map(|p| format!("{} {}", PARTS[p], ns_of(median(t.iter().map(|x| ps(x[p])).collect()))))
             .collect();
-        let crc = median(t.iter().map(|x| ps(x[7])).collect());
+        let crc = median(t.iter().map(|x| ps(x[K_CRC])).collect());
         println!(
             "kernel's whole step, {w:2} writer{}: median {} a record; {}; of the seal, the CRC alone {} (timed again \
              outside the step's clock)",
@@ -556,9 +643,18 @@ pub(crate) fn frame(a: &Asks) -> bool {
             ns_of(crc)
         );
     }
+    let kernel: Vec<(i64, i64, i64)> = kt
+        .iter()
+        .map(|t| {
+            let m = |f: fn(&(i64, i64, i64)) -> i64| median(t.iter().map(kernel_clock).map(|c| f(&c)).collect());
+            (m(|c| c.0), m(|c| c.1), m(|c| c.2))
+        })
+        .collect();
+    let (line, held) = clock_check(&kernel, median(bt.iter().map(best_rest).collect()));
+    ok &= verdict(&format!("clock check, the median of the rounds, a record: {line} (bar {})", ns_of(REST_BAR)), held);
     for (w, t) in WRITERS.iter().zip(&kt) {
         let ratios: Vec<i64> =
-            t.iter().zip(&bt).map(|(p, b)| thousandths(p[..7].iter().sum(), b.iter().sum())).collect();
+            t.iter().zip(&bt).map(|(p, b)| thousandths(p[..7].iter().sum(), b[..5].iter().sum())).collect();
         let (low, high) = (ratios.iter().min().copied().unwrap_or(0), ratios.iter().max().copied().unwrap_or(0));
         let pk1 = median(ratios);
         ok &= verdict(
