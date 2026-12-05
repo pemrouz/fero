@@ -72,21 +72,25 @@ fn a_sweep_on_the_kernels_path_says_so() {
 fn the_event_tables_are_green_and_a_rule_no_marker_holds_does_not_bite() {
     let (code, out) = run(&["kernel-events"]);
     assert_eq!(code, Some(0));
-    assert!(out.ends_with("ok kernel-events: 8 of 8 tables green\n"), "{out}");
+    assert!(out.ends_with("ok kernel-events: 12 of 12 tables green\n"), "{out}");
     // No marker holds this id, so switched off it changes nothing: no table
     // goes red, and the run says the rule does not bite.
     let (code, out) = run(&["kernel-events", "--off", "no-such-rule.1"]);
     assert_eq!(code, Some(1));
     assert!(out.contains("table new-copy (E12): green, and green with no-such-rule.1 off\n"), "{out}");
-    assert!(out.ends_with("FAIL kernel-events --off no-such-rule.1: no table goes red, of 8\n"), "{out}");
+    assert!(out.ends_with("FAIL kernel-events --off no-such-rule.1: no table goes red, of 12\n"), "{out}");
 }
 
 #[test]
 fn each_rule_step_b4_marks_bites_in_the_apply_tables() {
     // Step B4's markers (the kernel's design, 5.4 gate 10): each one
     // switched off turns the apply's three tables red, and leaves a new
-    // copy green, since a new copy applies nothing. `row-store.1` turns
-    // E4's red too, since E4 applies the judge's batch.
+    // copy green, since a new copy applies nothing. Since step B7 the
+    // drop's table applies too, and the gain's reads a leader's log end
+    // through an apply; so `fold-all.1` turns 4 red, and `row-version.1`
+    // 5, with the gain's. `row-store.1` turns E4's, the gain's and the
+    // loss's red as well, since each applies a batch and reads the rows
+    // after: 6.
     for id in ["fold-all.1", "row-version.1", "row-store.1"] {
         let (code, out) = run(&["kernel-events", "--off", id]);
         assert_eq!(code, Some(0), "{out}");
@@ -94,9 +98,13 @@ fn each_rule_step_b4_marks_bites_in_the_apply_tables() {
             assert!(out.contains(&format!("table {table}: green, and red with {id} off: ")), "{id}: {out}");
         }
         assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
-        let reds = if id == "row-store.1" { 4 } else { 3 };
+        let reds = match id {
+            "fold-all.1" => 4,
+            "row-version.1" => 5,
+            _ => 6,
+        };
         assert!(
-            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 8 tables red\n")),
+            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 12 tables red\n")),
             "{id}: {out}"
         );
     }
@@ -153,5 +161,35 @@ fn each_rule_step_b6_marks_bites_in_its_events_table() {
         assert!(out.contains(&format!("table {table}: green, and red with {id} off: ")), "{id}: {out}");
         assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
         assert!(out.contains(&format!("ok kernel-events --off {id}: it bites: ")), "{id}: {out}");
+    }
+}
+
+#[test]
+fn each_rule_step_b7_marks_bites_in_its_events_table() {
+    // Step B7's markers (the kernel's design, 5.4 gate 10), each switched
+    // off, and the tables that go red: the loss's for its `unknown`
+    // answers; the drop's, the gain's and the loss's for the log end each
+    // builds again; the drop's for its rebuild. B6's `row-store.9` has a
+    // site in the loss since B7, and the gain's, the loss's and the cut's
+    // tables each apply an entry the copy did not judge in its term. A new
+    // copy stays green.
+    let ids: [(&str, &[&str]); 4] = [
+        ("writer-judging.3", &["loss (E9)"]),
+        ("writer-judging.5", &["drop (E5)", "gain (E8)", "loss (E9)"]),
+        ("writer-judging.11", &["drop (E5)"]),
+        ("row-store.9", &["apply-rows (E7)", "gain (E8)", "loss (E9)", "cut (E10)"]),
+    ];
+    for (id, tables) in ids {
+        let (code, out) = run(&["kernel-events", "--off", id]);
+        assert_eq!(code, Some(0), "{out}");
+        for table in tables {
+            assert!(out.contains(&format!("table {table}: green, and red with {id} off: ")), "{id}: {out}");
+        }
+        assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
+        let reds = tables.len();
+        assert!(
+            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 12 tables red\n")),
+            "{id}: {out}"
+        );
     }
 }
