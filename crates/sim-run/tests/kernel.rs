@@ -78,13 +78,13 @@ fn the_scripts_run_on_the_kernels_path_with_no_plant() {
 fn the_event_tables_are_green_and_a_rule_no_marker_holds_does_not_bite() {
     let (code, out) = run(&["kernel-events"]);
     assert_eq!(code, Some(0));
-    assert!(out.ends_with("ok kernel-events: 12 of 12 tables green\n"), "{out}");
+    assert!(out.ends_with("ok kernel-events: 15 of 15 tables green\n"), "{out}");
     // No marker holds this id, so switched off it changes nothing: no table
     // goes red, and the run says the rule does not bite.
     let (code, out) = run(&["kernel-events", "--off", "no-such-rule.1"]);
     assert_eq!(code, Some(1));
     assert!(out.contains("table new-copy (E12): green, and green with no-such-rule.1 off\n"), "{out}");
-    assert!(out.ends_with("FAIL kernel-events --off no-such-rule.1: no table goes red, of 12\n"), "{out}");
+    assert!(out.ends_with("FAIL kernel-events --off no-such-rule.1: no table goes red, of 15\n"), "{out}");
 }
 
 #[test]
@@ -96,7 +96,9 @@ fn each_rule_step_b4_marks_bites_in_the_apply_tables() {
     // through an apply; so `fold-all.1` turns 4 red, and `row-version.1`
     // 5, with the gain's. `row-store.1` turns E4's, the gain's and the
     // loss's red as well, since each applies a batch and reads the rows
-    // after: 6.
+    // after: 6. Since step B8 the take's three tables apply and read the
+    // notices or the rows after, and each goes red with each of the three
+    // off: 7, 8 and 9.
     for id in ["fold-all.1", "row-version.1", "row-store.1"] {
         let (code, out) = run(&["kernel-events", "--off", id]);
         assert_eq!(code, Some(0), "{out}");
@@ -104,13 +106,16 @@ fn each_rule_step_b4_marks_bites_in_the_apply_tables() {
             assert!(out.contains(&format!("table {table}: green, and red with {id} off: ")), "{id}: {out}");
         }
         assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
+        for table in ["take (E13)", "listen (E13)", "reads (E13)"] {
+            assert!(out.contains(&format!("table {table}: green, and red with {id} off: ")), "{id}: {out}");
+        }
         let reds = match id {
-            "fold-all.1" => 4,
-            "row-version.1" => 5,
-            _ => 6,
+            "fold-all.1" => 7,
+            "row-version.1" => 8,
+            _ => 9,
         };
         assert!(
-            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 12 tables red\n")),
+            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 15 tables red\n")),
             "{id}: {out}"
         );
     }
@@ -196,8 +201,24 @@ fn each_rule_step_b7_marks_bites_in_its_events_table() {
         assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
         let reds = tables.len();
         assert!(
-            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 12 tables red\n")),
+            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 15 tables red\n")),
             "{id}: {out}"
         );
+    }
+}
+
+#[test]
+fn each_rule_step_b8_marks_bites_in_its_events_table() {
+    // Step B8's markers (the kernel's design, 5.4 gate 10), each switched
+    // off, and the one table that goes red: `row-store.3` off, a read
+    // shows a row as applied now, not as of the last take, and the reads'
+    // table sees it; `row-store.4` off, a window that listens makes no
+    // notice, and the listener's table sees it. A new copy stays green.
+    for (id, table) in [("row-store.3", "reads (E13)"), ("row-store.4", "listen (E13)")] {
+        let (code, out) = run(&["kernel-events", "--off", id]);
+        assert_eq!(code, Some(0), "{out}");
+        assert!(out.contains(&format!("table {table}: green, and red with {id} off: ")), "{id}: {out}");
+        assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
+        assert!(out.ends_with(&format!("ok kernel-events --off {id}: it bites: 1 of 15 tables red\n")), "{id}: {out}");
     }
 }
