@@ -124,14 +124,16 @@ from that script run on the kernel's path (since step B7). `lead-plants` refuses
 until step B9 (its plants switch the kernel's rules off) and `lead-path` until stage D (the design,
 6); each exits 2 having run nothing. A seed or a script on the kernel's path stops at the first
 input whose function the kernel has not built yet, red, with the panic that names the input and the
-step that builds it. At step B1 no input's function was built; since step B7 the judge's, the
-seal's, the append's, the commit's, the apply's, the gain's, the loss's, the drop's and the cut's
-are. Every seed still stops at the stand-in's first take: `FAIL lead base kag-c0 seed 1: kernel:
-Input::Take is not built yet; step B8 builds it (DESIGN 6)` (with a listener on, `Input::Listen`).
-So does every script, `transfer-drop` too: `lead-scripts --option kag-c0 --path kernel` ends
-`FAILED lead scripts kag-c0: 0 of 21, kernel path`, and `transfer-drop` turns green at B8 at the
-latest (the design, B7's row). Only `kag-c0` is built for the kernel, and on the kernel's path a
-plant, a call and a hand-in each stop the seed with the step that builds them.
+step that builds it. Since step B8 every input a writes-only seed gives is built, the take, the
+listen and the reads among them, so a writes-only seed runs whole: `lead base 1 2 --option kag-c0
+--writes-only --path kernel` ends `ok lead base kag-c0: 2 seeds, writes-only, kernel path`, and
+`lead-scripts --option kag-c0 --writes-only --path kernel` ends `ok lead scripts kag-c0: 10 of 10,
+writes-only, kernel path`. With calls, `lead-scripts --option kag-c0 --path kernel` ends `FAILED
+lead scripts kag-c0: 11 of 21, kernel path`: the 9 scripts with a call stop at their first call
+(step D1), and `remove-add-write` fails since the free list it needs is the model's alone (slice 3).
+On the kernel's path `lead-cover` needs `--path kernel` too, or it fails the sweep's files as run on
+the other path. Only `kag-c0` is built for the kernel, and on the kernel's path a plant, a call and
+a hand-in each stop the seed with the step that builds them.
 
 `kernel-events` runs the kernel's event tables (the design, 5.2; `sim`'s `kernel_events.rs`) with
 every rule on, one line a table (`table new-copy (E12): green`), and ends `ok kernel-events: N of N
@@ -166,10 +168,12 @@ refuse what the run does not hold, the path dial and the modes that refuse the k
 that the two paths' files are never summed as one, when `kernel-events --off` says a rule
 bites, and that a mode run inside a test leaves the test binary's panic hook as it was (the runner
 quiets it, so a seed's panic is reported on one line; in a test that would hide every later
-failure's message). `tests/kernel.rs` runs the runner as a process: a seed on the kernel's path stops at its
-first input not built, the model's path prints the same with and without `--path model`, a sweep on
-the kernel's path says so, the scripts run on the kernel's path with no plant, each stopped at the
-take until step B8, the event tables are green while a rule no marker holds does not bite,
+failure's message). `tests/kernel.rs` runs the runner as a process: a writes-only seed runs whole on
+the kernel's path, a `listen` seed's among them (since step B8; until then each stopped at the
+take), the model's path prints the same with and without `--path model`, a sweep on the kernel's
+path says so and goes green, the writes-only scripts pass on the kernel's path with no plant,
+`read-between` and `listen-window` among them, the event tables are green while a rule no marker
+holds does not bite,
 and each rule step B4 marks (`fold-all.1`, `row-version.1`, `row-store.1`) turns the
 apply's three tables red (from bytes, from tail rows and the follower's), and each step B6 marks turns its own table red: `writer-time.3` and
 `batch-checksum.1` the seal's (E5), `writer-judging.2` and `.10` the commit's (E6), and
@@ -178,3 +182,5 @@ step B7 marks turns its own tables red: `writer-judging.3` the loss's (E9), `wri
 drop's (E5), the gain's (E8) and the loss's, `writer-judging.11` the drop's, and `row-store.9`, with
 a site in the loss since B7, the gain's, the loss's and the cut's (E10) besides E7's. The loss's and
 the cut's go red only through the site in the loss, so this test is where that site's marker bites.
+Each rule step B8 marks turns its own table red, and only it: `row-store.3` the reads' (E13) and
+`row-store.4` the listener's (E13).

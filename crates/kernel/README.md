@@ -24,8 +24,9 @@ they come in, is [DESIGN.md](DESIGN.md); code cites it by section, as
 Built so far: the door, step B1 of DESIGN 6, the row store's parts,
 step B2, the fold and the apply from bytes, step B4, the judge with
 its tables and the open batch, step B5, the seal, the tail, the
-commit and the apply from tail rows, step B6, and the gain, the loss,
-the drop and the cut, step B7 (below).
+commit and the apply from tail rows, step B6, the gain, the loss,
+the drop and the cut, step B7, and the take, the listen and the reads
+as of the last take, step B8 (below).
 
 - `Group::step(chunks, input, effects)` is the one way in that changes a
   group. It clears the `Effects` it is given (keeping their room), matches
@@ -34,15 +35,16 @@ the drop and the cut, step B7 (below).
   `Appended`, `Dropped`, `Committed`, `Apply`, `Gained`, `Lost`, `Cut`,
   `Take` and `Listen`.
 - Of the inputs' functions `Asks`'s, `Seal`'s, `Appended`'s,
-  `Committed`'s and `Apply`'s are built, and since step B7 `Gained`'s,
-  `Lost`'s, `Dropped`'s and `Cut`'s. Each other one (`HandIn`, `Take`
-  and `Listen`) panics with
+  `Committed`'s and `Apply`'s are built, since step B7 `Gained`'s,
+  `Lost`'s, `Dropped`'s and `Cut`'s, and since step B8 `Take`'s and
+  `Listen`'s. The one left, `HandIn`, panics with
   `kernel: Input::<name> is not built yet; step <step> builds it (DESIGN 6)`,
   so a run that reaches it stops there and says which step comes next.
 - The read views (`rows`, `table`, `log_end`, `read`, `read_pass`,
   `key_at`, and `tally` with that feature) take `&self` and show nothing
   until a step builds the state they read. `rows` shows the applied rows
-  since step B4. Since step B5, `table` shows the applied layer of the
+  since step B4. Since step B8, `read` (by key), `key_at` (by row number)
+  and `read_pass` (every row) show the rows as the last take left them. Since step B5, `table` shows the applied layer of the
   stream table, the slot sequences and the writer time, and `log_end`
   their layer at the log end with each key's facts there; `open` shows
   the open batch's bytes and `waiting` the answers that wait, in the
@@ -63,7 +65,7 @@ Built in step B2. The apply reaches them since step B4.
 
 - `place.rs`: one **place**, a row's fixed spot, 128 bytes held as sixteen
   `u64` words (DESIGN 2.3). Words 0 to 4 are the row's facts: the version
-  as applied, the version at the log end, step B8's take mark, the long
+  as applied, the version at the log end, the take mark (step B8), the long
   row's buffer, and the two lengths with the flags. Words 5 to 15 hold 88
   bytes: the key's first bytes always, and the value after the key when
   both fit. The words are lean: a key is packed once (`KeyWords`) and
@@ -158,11 +160,11 @@ Built in step B4.
   past 60 deep) changes nothing, not even the version.
 - Each record that moved a row's version makes one notice: the change's
   type, whether the row is as it was, the row number and the version
-  (SHAPES 10.6), with no bytes, since nothing listens before step B8. The
-  notice also says whether the record took the row out (`gone`, read by
-  `removed()`): only a whole remove does, though a field remove has the
-  same change type. The notices wait in the group's window for step B8's
-  take, and `Effects::made` counts a step's. The apply sets each found
+  (SHAPES 10.6), and its row's bytes only while something listens
+  (step B8, below). The notice also says whether the record took the
+  row out (flag bit 5, read by `removed()`): only a whole remove does,
+  though a field remove has the same change type. The notices wait in
+  the group's window for the take, and `Effects::made` counts a step's. The apply sets each found
   place's log-end facts to its applied ones unless they are past the
   record, which happens only on a copy that judged past what it applied:
   a follower's log end is its applied state.
@@ -358,6 +360,48 @@ a stream or a slot's sequence is read or written (the tally's
 The simulator's event tables for E5's drop, E8, E9 and E10, and its
 seeded test of gains, losses, drops and cuts against the model's path,
 drive them too ([sim](../sim/README.md)).
+
+## The take, the listen and the reads
+
+Built in step B8.
+
+- `window.rs`: the **window** is the notices made since the last take,
+  with their rows' bytes in an arena beside them. `Input::Take` hands
+  them on by swap: the window's two buffers and the caller's emptied
+  `Effects::notices` and `Effects::arena` change places, so two blocks
+  of each go back and forth and steady takes make no heap call (CP1).
+  `Effects::listened` says whether the notices carry bytes. Then the
+  next window opens; windows are numbered from 1 in 64 bits.
+- `Input::Listen(on)` asks for a listener to come or go. It takes effect
+  at the next take, so every notice of one window is of one kind. While
+  something listens a notice carries its row's bytes after the record,
+  unless its flags say the row is as it was (bit 3) or gone (bit 5).
+  The notice made while something listens carries `row-store.4` (off: no
+  notice is made while something listens, M7's kernel form). While
+  nothing listens the arena stays empty (CP5).
+- **Reads as of the last take.** Before the apply first edits a found
+  place in the open window, it saves a copy of the place's applied
+  version, its presence and its value's bytes, read through the place's
+  key and value, never its words; then it marks the place, word 2 the
+  window's number and word 3's high 32 bits the copy's (DESIGN 2.3). A
+  place made in the window gets the mark and no copy. A read finds the
+  copy when the mark names the open window. The read by key carries
+  `row-store.3` (off: the row as applied now, M6's form); `read_pass`
+  and `key_at` read the same copies with no marker of their own. A take
+  frees the open window's copies, so a copy costs a row a window, not a
+  record (counted apart as the tally's `saved`).
+
+`tests/window.rs` holds them, through the door: a read between takes, by
+key, by row number and as a full pass, shows each row as the last take
+left it, long rows and rows made or removed since included, and with the
+`tally` feature one copy a row edited in the window; a listener comes and
+goes at the next take, with each notice's flags, row, version and bytes
+exact; and a seeded run against a plain model of rows that keeps a copy
+of its rows at each take. `window.rs`'s own tests count CP5: with nothing
+listening, no notice has bytes and the arena stays empty; with a
+listener, the arena holds exactly each changed row's bytes. The
+simulator's E13 tables and its seeds on the kernel's path drive them too
+([sim](../sim/README.md)).
 
 ## Rules the crate keeps
 
