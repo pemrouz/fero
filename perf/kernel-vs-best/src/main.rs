@@ -41,8 +41,9 @@
 //! best's whole step through its matching public pieces, both taking each
 //! step (`step.rs`). The bar holds at each count.
 //!
-//! `kernel-vs-best count <kernel|best> <writers> <steps>` runs one side of
-//! PK1's frame alone, untimed, for cachegrind's counts (the README).
+//! `kernel-vs-best count <side> <writers> <steps>` runs one side of PK1's
+//! frame alone, untimed, for cachegrind's counts, or with `kernel-client`
+//! or `best-client` that side's client alone (the README).
 
 mod step;
 
@@ -646,14 +647,14 @@ fn long_burst() {
     );
 }
 
-/// `count <kernel|best> <writers> <steps>`: one side of PK1's frame alone,
-/// for cachegrind. None when the bench runs as a whole.
+/// `count <side> <writers> <steps>`: one side of PK1's frame alone, or its
+/// client alone, for cachegrind. None when the bench runs as a whole.
 fn count_mode() -> Option<ExitCode> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) != Some("count") {
         return None;
     }
-    let usage = "usage: kernel-vs-best count <kernel|best> <writers> <steps>";
+    let usage = "usage: kernel-vs-best count <kernel|kernel-client|best|best-client> <writers> <steps>";
     let (Some(side), Some(w), Some(s)) = (args.get(1), args.get(2), args.get(3)) else {
         println!("{usage}");
         return Some(ExitCode::FAILURE);

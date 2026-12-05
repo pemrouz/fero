@@ -578,22 +578,42 @@ pub(crate) fn frame(a: &Asks) -> bool {
 
 /// One side alone for cachegrind: its store made and one untimed round
 /// run, then `steps` steps more. Two runs that differ only in `steps` give
-/// the counts of the steps between them.
+/// the counts of the steps between them. The client makes and hears each
+/// step's asks there too, so `kernel-client` and `best-client` run the
+/// same round, then only the client's part of `steps` steps more: its asks
+/// made, and the last step's answers heard again. A side's count less its
+/// client's is the step's alone.
 pub(crate) fn count(a: &Asks, side: &str, writers: u64, steps: usize) {
     assert!(steps <= STEPS, "at most {STEPS} steps");
     match side {
-        "kernel" => {
+        "kernel" | "kernel-client" => {
             let (mut l, mut cl) = Leader::new(writers);
             kernel_round(&mut l, &mut cl, a, STEPS);
-            kernel_round(&mut l, &mut cl, a, steps);
-            println!("count: the kernel with {writers} writers, {steps} steps after a round, {} asks taken", l.taken);
+            if side == "kernel" {
+                kernel_round(&mut l, &mut cl, a, steps);
+            } else {
+                let last = (STEPS - 1) * STEP;
+                for k in 0..steps {
+                    cl.make(a, k * STEP);
+                    cl.hear(a, last, black_box(&l.answers));
+                }
+            }
+            println!("count: {side} with {writers} writers, {steps} steps after a round, {} asks taken", l.taken);
         }
-        "best" => {
+        "best" | "best-client" => {
             let (mut b, mut cl) = BestSide::new();
             best_round(&mut b, &mut cl, a, STEPS);
-            best_round(&mut b, &mut cl, a, steps);
-            println!("count: best, {steps} steps after a round, {} asks taken", b.taken);
+            if side == "best" {
+                best_round(&mut b, &mut cl, a, steps);
+            } else {
+                let last = (STEPS - 1) * STEP;
+                for k in 0..steps {
+                    cl.make(a, k * STEP);
+                    cl.hear(a, last, black_box(&b.v.answers));
+                }
+            }
+            println!("count: {side}, {steps} steps after a round, {} asks taken", b.taken);
         }
-        _ => panic!("count: the side is kernel or best, not {side}"),
+        _ => panic!("count: the side is kernel, kernel-client, best or best-client, not {side}"),
     }
 }
