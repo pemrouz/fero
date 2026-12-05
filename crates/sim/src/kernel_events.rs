@@ -756,7 +756,8 @@ fn seal_table(b: &mut Bench) -> Result<(), String> {
 /// already appended wait on. The log end is built again without the
 /// batch dropped, as a gain with the same tail builds it, so the judge
 /// takes the resent writes again and the next batch starts where the
-/// dropped one did.
+/// dropped one did. The leader's own batches of its term still apply from
+/// its tail rows.
 fn drop_table(b: &mut Bench) -> Result<(), String> {
     let v = version;
     gain(b, 1);
@@ -799,6 +800,8 @@ fn drop_table(b: &mut Bench) -> Result<(), String> {
     apply(b, 2, 1, &e2);
     apply(b, 3, 1, &e3);
     want_rows(b, &[("x", 3, obj(&[("a", 5)])), ("y", 2, Value::Int(2)), ("w", 4, obj(&[]))], "applied")?;
+    let parts = b.g.tally().from_parts;
+    want(parts == 2, &format!("entries 2 and 3 are the leader's own, applied from tail rows: {parts}"))?;
     // With no leader known, a dropped batch's answers go `no-leader`.
     judge(b, &[set("q", &[], Value::Int(1), 5)]);
     let _ = seal_open(b, 6);

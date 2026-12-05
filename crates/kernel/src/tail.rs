@@ -434,13 +434,14 @@ impl Tail {
 
     /// E8, E5: the batch row of an entry folded from the log, at `index`
     /// of `term`, its `rows` records just pushed, and its writer time
-    /// `time`. It takes the next local number. This copy did not judge it
-    /// in the term it leads in, so its apply reads its bytes; and an entry
+    /// `time`. It takes the next local number. With `mine`, the entry is
+    /// of the term this copy leads in, so the copy wrote it, and it
+    /// applies from these rows; else its apply reads its bytes. An entry
     /// committed already counts as walked by the commit, since no answer
     /// waits on its rows.
-    pub(crate) fn fold_batch(&mut self, index: u64, term: u64, rows: u32, time: u64) {
+    pub(crate) fn fold_batch(&mut self, index: u64, term: u64, rows: u32, time: u64, mine: bool) {
         let number = self.open;
-        self.batches.push_back(Batch { number, index, term, mine: false, rows, time });
+        self.batches.push_back(Batch { number, index, term, mine, rows, time });
         self.open += 1;
         if index <= self.commit {
             self.done += 1;

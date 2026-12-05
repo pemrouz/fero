@@ -678,6 +678,18 @@ fn a_drop_answers_what_rests_on_its_batch_and_builds_the_log_end_again() {
         let data = t.seal(4);
         let b = read(&data, &mut Keys::new()).unwrap();
         assert_eq!((b.head().base, b.count()), (3, 1), "the next batch starts after entries 1 and 2");
+        // Entries 1 and 2 are of the term the copy leads in: it applies
+        // them from the rows the fold gave, which make a follower's rows.
+        for i in [1, 2] {
+            assert_eq!(t.apply(i), f.apply(i), "target {target:?}: entry {i}'s notices");
+        }
+        assert_eq!(rows(&t), rows(&f), "target {target:?}: the rows applied");
+        #[cfg(feature = "tally")]
+        assert_eq!(
+            (t.g.tally().from_parts, f.g.tally().from_parts),
+            (2, 0),
+            "target {target:?}: the leader's own entries apply from rows, a gain's from bytes"
+        );
     }
 }
 

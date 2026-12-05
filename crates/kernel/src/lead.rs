@@ -36,9 +36,11 @@
 //! log-end facts moved on its place, its overlay entry, or a new overlay
 //! entry put in the key index; and a tail row with no answer waiting,
 //! naming that place or overlay id. Per entry: the writer time raised, the
-//! head checked as the apply checks it, and a batch row this copy did not
-//! judge in its term, so the entry applies from its bytes. An entry with
-//! no bytes, Raft's own at a new term, folds to nothing.
+//! head checked as the apply checks it, and a batch row. An entry of an
+//! earlier term applies from its bytes. One of the term this copy leads
+//! in, which only a drop folds, is the copy's own: it applies from the
+//! rows the fold gave, which are the rows its judge gave. An entry with no
+//! bytes, Raft's own at a new term, folds to nothing.
 //!
 //! **A dropped proposal** (E5, `writer-judging.11`). Raft dropped the
 //! newest batch sealed. Each answer resting on it, or on the open batch,
@@ -254,6 +256,8 @@ impl Group {
         if e.data.is_empty() {
             return base;
         }
+        // Only this copy writes entries of the term it leads in.
+        let mine = self.term == Some(e.term);
         let Group { opts, index, big, room, overlay, seq, streams, time, tail, .. } = self;
         let batch = match room.read(e.data) {
             Ok(b) => b,
@@ -353,7 +357,7 @@ impl Group {
             });
             rows += 1;
         }
-        tail.fold_batch(e.index, e.term, rows, head.time);
+        tail.fold_batch(e.index, e.term, rows, head.time, mine);
         base + u64::from(batch.count())
     }
 
