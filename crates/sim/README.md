@@ -124,16 +124,22 @@ same lines before and after these were added)*.
   `kernel` item. `tests/kernel_lead.rs` runs seeded steps on two copies
   of one group, each on the model's path and the kernel's, with a log
   kept as Raft keeps it: the leader judges, seals and appends or has its
-  batch dropped (for a transfer or for no leader); the follower takes the
+  batch dropped (for a transfer or for no leader), now and then judging
+  a few more writes between the seal and the append or the drop, which
+  the world never does; the follower takes the
   leader's log, cut where it differs; what both hold commits, every copy
   is told the commit index, and each applies part of it; and the lead
   moves by a loss and a gain in the next term. After each step both paths
   of a copy must give the same answers, applied rows, tables and counts,
   and the leader's two paths the same log end. It fails if a gain with
   records to fold, a regain, a loss with answers waiting, a drop of each
-  kind, a cut of the copy's own entries, or a leader's apply from bytes
-  and from tail rows never came. It found that a drop's rebuild applied
-  the leader's own batches from their bytes (fixed at step B7).
+  kind, an ask judged between a seal and its append or its drop, a cut
+  of the copy's own entries, or a leader's apply from bytes and from tail
+  rows never came. It found that a drop's rebuild applied the leader's
+  own batches from their bytes (fixed at step B7). Judging between a
+  seal and its append or drop came at step B7's review, which found the
+  model's path resting those answers on the sealed batch and keeping the
+  open batch's records at a drop (fixed then).
 
 `tests/rules.rs` reads the source and fails if a rule is broken. It reads a
 file as the compiler does: a word in a string, a character or a comment is

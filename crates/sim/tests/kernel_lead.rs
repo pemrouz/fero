@@ -10,7 +10,9 @@
 //!   judge test draws them (new writes, resends, gaps, stale guards,
 //!   removes, floors raised), so that answers wait on the tail;
 //! - the leader seals and appends its batch, or seals and has it dropped,
-//!   named for a transfer to the other copy or for no leader;
+//!   named for a transfer to the other copy or for no leader; now and then
+//!   it judges a few more writes between the seal and the append or the
+//!   drop, which the world never does;
 //! - the follower takes the leader's log: where its own differs, it is cut
 //!   there first;
 //! - the entries both logs hold, up to one of the leader's term, commit;
@@ -26,13 +28,15 @@
 //! lead is not compared at its log end: the model clears its stream table
 //! there at a loss, and the kernel puts back the applied one.
 //!
-//! The model keeps the open batch's records at a drop, and the kernel does
-//! not; the world never judges between a seal and its drop, so neither
-//! does this test. The test counts the gains with records to fold, the
-//! gains of a copy that led before, the losses with answers waiting, the
-//! drops of each kind, the cuts, the cuts of entries the copy wrote itself
-//! and a leader's applies from bytes and from tail rows, and fails if one
-//! never came.
+//! Between a seal and its append or drop, both paths rest a write judged
+//! there on the open batch, not the sealed one, and a drop answers it and
+//! clears the open batch's records (crates/kernel/DESIGN.md 2.7). The test
+//! counts the gains with records to fold, the gains of a copy that led
+//! before, the losses with answers waiting, the drops of each kind, the
+//! asks judged between a seal and its append, and between a seal and its
+//! drop, the cuts, the cuts of entries the copy wrote itself and a
+//! leader's applies from bytes and from tail rows, and fails if one never
+//! came.
 //!
 //! It names no `wire` or `kernel` item: the kernel is reached through its
 //! path, and a key's bytes through the plain codec.
@@ -240,6 +244,10 @@ struct Seen {
     unknown: u64,
     moved: u64,
     no_leader: u64,
+    /// Asks judged between a seal and its append, and between a seal and
+    /// its drop.
+    window_appended: u64,
+    window_dropped: u64,
     cuts: u64,
     /// Cuts of entries the copy appended itself as leader.
     cuts_own: u64,
@@ -277,24 +285,24 @@ fn run(seed: u64, steps: u32, seen: &mut Seen) {
         match lead {
             // The leader judges a few writes.
             Some(l) if r < 40 => {
-                for _ in 0..=d.below(4) {
-                    let a = ask(&mut d, &mut writers, &versions, &mut link);
-                    let (mut mo, mut ko) = (Vec::new(), Vec::new());
-                    let mj = c[l].m.judge(&a, &mut mo);
-                    let kj = c[l].k.judge(&a, &mut ko);
-                    let at = format!("{at}: {a:?}");
-                    assert_eq!(kj, mj, "the judgement, {at}");
-                    assert_eq!(ko, mo, "the answers given at once, {at}");
-                    note(&mj, &a, &mut writers, &mut versions, seen);
-                }
+                let mut w = Judge { d: &mut d, writers: &mut writers, versions: &mut versions, link: &mut link };
+                w.few(&mut c[l], seen, &at);
             }
-            // The leader seals, and its batch is appended or dropped.
+            // The leader seals, and its batch is appended or dropped; now
+            // and then it judges a few writes first, after the seal.
             Some(l) if r < 58 => {
                 time = (time + d.below(12)).saturating_sub(4);
                 let (mb, kb) = (c[l].m.batch(time), c[l].k.batch(time));
                 assert_eq!(mb.is_some(), kb.is_some(), "a batch on both paths or neither, {at}");
                 if let (Some(model), Some(kernel)) = (mb, kb) {
+                    let mut window = 0;
+                    if d.below(3) == 0 {
+                        let mut w =
+                            Judge { d: &mut d, writers: &mut writers, versions: &mut versions, link: &mut link };
+                        window = w.few(&mut c[l], seen, &format!("{at}, after the seal"));
+                    }
                     if d.below(5) == 0 {
+                        seen.window_dropped += window;
                         let target = (d.below(2) == 0).then(|| u32::try_from(1 - l).unwrap());
                         let (tm, tk) = c[l].tail(c[l].m.applied());
                         let (mut mo, mut ko) = (Vec::new(), Vec::new());
@@ -307,6 +315,7 @@ fn run(seed: u64, steps: u32, seen: &mut Seen) {
                             seen.no_leader += 1;
                         }
                     } else {
+                        seen.window_appended += window;
                         let index = c[l].last() + 1;
                         c[l].log.push(Ent { index, term, model, kernel });
                         c[l].m.appended(index, term);
@@ -393,6 +402,34 @@ fn run(seed: u64, steps: u32, seen: &mut Seen) {
     }
 }
 
+/// What the leader's judge draws from: the draws, the writers, the keys'
+/// versions and the link's ask counter.
+struct Judge<'a> {
+    d: &'a mut Draw,
+    writers: &'a mut Vec<Writer1>,
+    versions: &'a mut Vec<(Key, Version)>,
+    link: &'a mut u64,
+}
+
+impl Judge<'_> {
+    /// The leader `c` judges one to four writes on both paths, which must
+    /// agree; gives how many.
+    fn few(&mut self, c: &mut Copy, seen: &mut Seen, at: &str) -> u64 {
+        let n = self.d.below(4) + 1;
+        for _ in 0..n {
+            let a = ask(self.d, self.writers, self.versions, self.link);
+            let (mut mo, mut ko) = (Vec::new(), Vec::new());
+            let mj = c.m.judge(&a, &mut mo);
+            let kj = c.k.judge(&a, &mut ko);
+            let at = format!("{at}: {a:?}");
+            assert_eq!(kj, mj, "the judgement, {at}");
+            assert_eq!(ko, mo, "the answers given at once, {at}");
+            note(&mj, &a, self.writers, self.versions, seen);
+        }
+        n
+    }
+}
+
 /// Notes one judgement: the writer's mark as it said, the key's version
 /// after a take, and the count of takes.
 fn note(j: &Judged, a: &Ask, writers: &mut [Writer1], versions: &mut Vec<(Key, Version)>, seen: &mut Seen) {
@@ -421,6 +458,8 @@ fn gains_losses_drops_and_cuts_give_the_models_answers_and_rows() {
         ("a loss with answers waiting", seen.losses),
         ("a drop naming a target", seen.moved),
         ("a drop naming no leader", seen.no_leader),
+        ("an ask judged between a seal and its append", seen.window_appended),
+        ("an ask judged between a seal and its drop", seen.window_dropped),
         ("a cut", seen.cuts),
         ("a cut of the copy's own entries", seen.cuts_own),
         ("an apply from bytes on a leader", seen.earlier),

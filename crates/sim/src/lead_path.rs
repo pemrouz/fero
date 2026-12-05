@@ -371,11 +371,15 @@ struct Ans {
     skipped: bool,
 }
 
-/// Where an answer's record sits: the open batch, or a log entry. An
-/// answer whose entry is at or below the commit index can go.
+/// Where an answer's record sits: a batch not yet in the log, by its local
+/// number, or a log entry. The open batch has its number before its seal
+/// and keeps it after, as the kernel names a batch (its design, 2.6): so an
+/// answer judged into the open batch between a seal and its `Appended` is
+/// not moved onto the sealed batch's entry. An answer whose entry is at or
+/// below the commit index can go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum At {
-    Open,
+    Batch(u64),
     Index(u64),
 }
 
@@ -532,11 +536,14 @@ pub struct ModelPath {
     end_index: u64,
     /// R9: the judge's parts, oldest first.
     parts: VecDeque<Parts>,
-    /// R10: the open batch's records, their places, and the batch proposed.
+    /// R10: the open batch's records, their places, and the batch proposed;
+    /// the open batch's local number, the batch proposed's being the one
+    /// before it.
     open: Vec<u8>,
     open_count: u32,
     open_places: Vec<Option<u32>>,
     proposed: Option<(Vec<u8>, Vec<Option<u32>>)>,
+    open_no: u64,
     /// R11: the answers waiting.
     waits: Vec<Wait>,
     /// Field writes applied from the log's bytes (planted mistake X7).
@@ -651,13 +658,15 @@ impl ModelPath {
     }
 
     /// What a refusal outside the log, or a `skipped`, rests on: the log
-    /// end it was judged on. Between a seal and its `Appended` the log end
-    /// is the sealed batch, which has no index yet, so the answer rests on
-    /// it as on the open batch: its `Appended` names the index, and a drop
+    /// end it was judged on. That is the open batch while it holds records.
+    /// Else, between a seal and its `Appended`, it is the sealed batch,
+    /// which has no index yet: its `Appended` names the index, and a drop
     /// answers it at once (DESIGN 2.7).
     fn rest(&self) -> At {
-        if self.open_count > 0 || self.proposed.is_some() {
-            At::Open
+        if self.open_count > 0 {
+            At::Batch(self.open_no)
+        } else if self.proposed.is_some() {
+            At::Batch(self.open_no - 1)
         } else {
             At::Index(self.end_index)
         }
@@ -884,7 +893,7 @@ impl ModelPath {
                 SKIPPED
             }
         };
-        note(&mut self.table_e, s, (stream, number, floor), ans, At::Open);
+        note(&mut self.table_e, s, (stream, number, floor), ans, At::Batch(self.open_no));
         put_varint(&mut self.open, len64(&r));
         self.open.extend_from_slice(&r);
         self.open_count += 1;
@@ -906,7 +915,7 @@ impl ModelPath {
         }
         let num = (ask.stream, ask.number, ask.floor);
         let (ans, at, _) = self.put(Stamp::Of(num), None, row, Take::Refused { code, current });
-        self.answer(ask, ans, At::Open, out);
+        self.answer(ask, ans, At::Batch(self.open_no), out);
         Judged { verdict, stamped: Some(at), mark: ask.number }
     }
 
@@ -997,11 +1006,11 @@ impl ModelPath {
         let (stamped, rests) = if self.plant == Plant::S03 {
             // Planted mistake s03: the number is kept only in memory: the
             // mark moves with no take record.
-            note(&mut self.table_e, slot(part), num, SKIPPED, At::Open);
+            note(&mut self.table_e, slot(part), num, SKIPPED, At::Batch(self.open_no));
             (None, Vec::new())
         } else {
             let (_, at, _) = self.put(Stamp::Of(num), None, row, Take::Call);
-            (Some(at), vec![At::Open])
+            (Some(at), vec![At::Batch(self.open_no)])
         };
         // @rule writer-judging.9, methods.1: the call goes up to the main
         // thread with no row, into this term's table of running calls.
@@ -1048,7 +1057,7 @@ impl ModelPath {
         if self.plant == Plant::S03 {
             // Planted mistake s03, its K-b form: the number is kept only in
             // memory: the mark moves at the run's end with no end record.
-            note(&mut self.table_e, slot(&part), (ask.stream, ask.number, ask.floor), SKIPPED, At::Open);
+            note(&mut self.table_e, slot(&part), (ask.stream, ask.number, ask.floor), SKIPPED, At::Batch(self.open_no));
             self.calls.get_mut(&id).expect("found above").counted = true;
             return None;
         }
@@ -1057,7 +1066,7 @@ impl ModelPath {
         // number; it moves the mark.
         let (_, at, _) = self.put(Stamp::Of((ask.stream, ask.number, ask.floor)), None, row, Take::Ended);
         let r = self.calls.get_mut(&id).expect("found above");
-        r.rests.push(At::Open);
+        r.rests.push(At::Batch(self.open_no));
         r.counted = true;
         Some(Judged { verdict: Verdict::Ended, stamped: Some(at), mark: ask.number })
     }
@@ -1114,10 +1123,10 @@ impl ModelPath {
         };
         let (a, at, n) = self.put(stamp, ans, row, take);
         if let Some(r) = self.calls.get_mut(&h.call) {
-            r.rests.push(At::Open);
+            r.rests.push(At::Batch(self.open_no));
         }
         let o = self.hand_out(h, link, a);
-        self.send(o, At::Open, false, out);
+        self.send(o, At::Batch(self.open_no), false, out);
         let verdict = if matches!(verdict, Verdict::Taken(_)) { Verdict::Taken(at) } else { verdict };
         Judged { verdict, stamped: Some(at), mark: n }
     }
@@ -1383,6 +1392,7 @@ impl Path for ModelPath {
             open_count: 0,
             open_places: Vec::new(),
             proposed: None,
+            open_no: 0,
             waits: Vec::new(),
             byte_fields: 0,
             tally: PathTally::default(),
@@ -1439,7 +1449,7 @@ impl Path for ModelPath {
             self.tally.repeats += 1;
             match kept {
                 Some(k) => {
-                    if matches!(k.at, At::Open) || matches!(k.at, At::Index(i) if i > self.commit) {
+                    if matches!(k.at, At::Batch(_)) || matches!(k.at, At::Index(i) if i > self.commit) {
                         self.tally.repeats_tail += 1;
                     }
                     if self.plant == Plant::S10 {
@@ -1488,12 +1498,12 @@ impl Path for ModelPath {
                     return Judged { verdict: Verdict::Nothing(ve), stamped: None, mark };
                 }
                 let (ans, at, _) = self.put(Stamp::Of(num), None, row, Take::Nothing);
-                self.answer(ask, ans, At::Open, out);
+                self.answer(ask, ans, At::Batch(self.open_no), out);
                 Judged { verdict: Verdict::Nothing(ve), stamped: Some(at), mark: ask.number }
             }
             Decide::Change { whole, remove } => {
                 let (ans, at, _) = self.put(Stamp::Of(num), Some(c), row, Take::Change { whole, remove });
-                self.answer(ask, ans, At::Open, out);
+                self.answer(ask, ans, At::Batch(self.open_no), out);
                 Judged { verdict: Verdict::Taken(at), stamped: Some(at), mark: ask.number }
             }
         };
@@ -1622,31 +1632,39 @@ impl Path for ModelPath {
         b.append(&mut self.open);
         self.open_count = 0;
         self.proposed = Some((b.clone(), core::mem::take(&mut self.open_places)));
+        // The batch sealed keeps its number; the next open batch takes the
+        // next.
+        self.open_no += 1;
         Some(b)
     }
 
     fn appended(&mut self, index: u64, term: u64) {
         // @rule row-store.2: the parts are tied to the entry this copy
         // appended in its current term.
-        if let Some((batch, places)) = self.proposed.take() {
-            self.parts.push_back(Parts { index, term, batch, places });
-        }
+        let Some((batch, places)) = self.proposed.take() else {
+            self.end_index = index;
+            return;
+        };
+        self.parts.push_back(Parts { index, term, batch, places });
         self.end_index = index;
+        // What rests on the batch sealed now rests on its entry; what was
+        // judged into the open batch since its seal stays on the open batch.
+        let sealed = At::Batch(self.open_no - 1);
         for w in &mut self.waits {
-            if w.at == At::Open {
+            if w.at == sealed {
                 w.at = At::Index(index);
             }
         }
         for s in self.table_e.values_mut() {
             for k in s.answers.values_mut() {
-                if k.at == At::Open {
+                if k.at == sealed {
                     k.at = At::Index(index);
                 }
             }
         }
         for r in self.calls.values_mut() {
             for a in &mut r.rests {
-                if *a == At::Open {
+                if *a == sealed {
                     *a = At::Index(index);
                 }
             }
@@ -1664,7 +1682,7 @@ impl Path for ModelPath {
         // Then the log-end changes are built again as at a gain. (Planted
         // mistake D1: they are kept.)
         self.proposed = None;
-        let (gone, kept): (Vec<Wait>, Vec<Wait>) = self.waits.drain(..).partition(|w| w.at == At::Open);
+        let (gone, kept): (Vec<Wait>, Vec<Wait>) = self.waits.drain(..).partition(|w| matches!(w.at, At::Batch(_)));
         self.waits = kept;
         for w in &gone {
             out.push(if w.plain { ModelPath::moved(&w.out, target) } else { ModelPath::unknown(&w.out) });
@@ -1672,13 +1690,24 @@ impl Path for ModelPath {
         // @rule writer-judging.11: the calls it took, and those whose
         // hand-in it held, answer `unknown` and leave the table: their
         // later hand-ins are dropped.
-        let dead: Vec<CallId> =
-            self.calls.iter().filter(|(_, r)| r.rests.contains(&At::Open)).map(|(id, _)| *id).collect();
+        let dead: Vec<CallId> = self
+            .calls
+            .iter()
+            .filter(|(_, r)| r.rests.iter().any(|a| matches!(a, At::Batch(_))))
+            .map(|(id, _)| *id)
+            .collect();
         for id in dead {
             let r = self.calls.remove(&id).expect("found above");
             out.push(ModelPath::unknown(&ModelPath::out(&r.ask, SKIPPED)));
             self.up.retain(|x| *x != id);
         }
+        // @rule writer-judging.11: the open batch's records, judged after
+        // the seal on the dropped batch's log end, go with it: their answers
+        // went above (DESIGN 2.7). They go with the rule's plant D1 too, as
+        // on the kernel's path.
+        self.open.clear();
+        self.open_count = 0;
+        self.open_places.clear();
         if self.plant == Plant::D1 {
             return;
         }
@@ -1845,7 +1874,7 @@ impl Path for ModelPath {
             f(EndItem::Mark { slot: *slot, stream: *stream, mark: t.mark });
             for (n, k) in &t.answers {
                 let index = match k.at {
-                    At::Open => 0,
+                    At::Batch(_) => 0,
                     At::Index(i) => i,
                 };
                 let a = k.ans;
@@ -2034,6 +2063,46 @@ mod tests {
         let mut out = Vec::new();
         l.dropped(Some(2), &[], &mut out);
         assert_eq!(codes(&out), [(MOVED, Some(2)), (MOVED, Some(2))]);
+    }
+
+    /// A take judged between a seal and its `Appended` goes into the open
+    /// batch and rests on it, as on the kernel's path: the `Appended` of
+    /// the sealed batch moves only that batch's answers onto its entry, so
+    /// the take is answered at its own entry's commit. And a drop in that
+    /// window answers both batches' answers and clears the open batch's
+    /// records, so none of them is sealed into the next batch (the
+    /// kernel's design, 2.7). Before, the `Appended` moved the open batch's
+    /// answers onto the sealed batch's entry, and the drop kept the open
+    /// batch's records.
+    #[test]
+    fn a_take_judged_between_a_seal_and_its_append_rests_on_the_open_batch() {
+        let sealed = || {
+            let mut l = ModelPath::new_copy(0, 0, StreamOption::CONTROL);
+            l.gained(1, &[]);
+            let mut out = Vec::new();
+            let _ = l.judge(&ask(1, "a", ChangeKind::Set(Val::Int(1))), &mut out);
+            assert!(l.batch(5).is_some());
+            let j = l.judge(&ask(2, "a", ChangeKind::Set(Val::Int(2))), &mut out);
+            assert!(matches!(j.verdict, Verdict::Taken(_)), "{:?}", j.verdict);
+            assert!(out.is_empty(), "both answers wait");
+            l
+        };
+        let codes = |out: &[AnswerOut]| out.iter().map(|o| (o.answer.code, o.answer.leader)).collect::<Vec<_>>();
+        let mut l = sealed();
+        let mut out = Vec::new();
+        l.appended(1, 1);
+        l.committed(1, &mut out);
+        assert_eq!(codes(&out), [(DONE, None)], "entry 1's commit answers its own take alone");
+        let mut out = Vec::new();
+        assert!(l.batch(6).is_some(), "the open batch holds the second take");
+        l.appended(2, 1);
+        l.committed(2, &mut out);
+        assert_eq!(codes(&out), [(DONE, None)], "entry 2's commit answers the second take");
+        let mut l = sealed();
+        let mut out = Vec::new();
+        l.dropped(Some(2), &[], &mut out);
+        assert_eq!(codes(&out), [(MOVED, Some(2)), (MOVED, Some(2))]);
+        assert!(l.batch(6).is_none(), "the drop cleared the open batch's records");
     }
 
     #[test]
