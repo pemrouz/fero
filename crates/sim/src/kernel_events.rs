@@ -1404,7 +1404,9 @@ fn want_unread(b: &Bench, name: &str, what: &str) -> Result<(), String> {
 /// open window changed, twice even, from its saved copy, a long row written
 /// in place among them; a row the window took out as it was; and a row the
 /// window made not at all. The take moves the reads to the rows as applied,
-/// and a row taken out keeps its place and its key.
+/// and a row taken out keeps its place and its key. Made again in a later
+/// window, that row reads as not there until the next take, from a copy of
+/// a row not there, and then in its old place.
 fn reads_table(b: &mut Bench) -> Result<(), String> {
     apply(b, 1, 1, &[]);
     let long = wide(Value::Int(1), Value::Int(2));
@@ -1438,7 +1440,21 @@ fn reads_table(b: &mut Bench) -> Result<(), String> {
     want_reads(b, &second, "after the second take")?;
     want_unread(b, "y", "after the second take")?;
     let got = b.g.key_at(&b.chunks, 1, &mut out).map(<[u8]>::to_vec);
-    want(got == Some(key("y")), &format!("after the second take, the row taken out keeps its key, not {got:?}"))
+    want(got == Some(key("y")), &format!("after the second take, the row taken out keeps its key, not {got:?}"))?;
+    apply(b, 4, 1, &batch(1, 10, &[Rec::Set("y", &[], Value::Int(11))]));
+    let now = [
+        ("x", 5, obj(&[("a", 2), ("b", 3)])),
+        ("y", 10, Value::Int(11)),
+        ("w", 8, second[1].3.clone()),
+        ("z", 9, Value::Int(5)),
+    ];
+    want_rows(b, &now, "the rows as applied after entry 4")?;
+    want_reads(b, &second, "between the second and third takes")?;
+    want_unread(b, "y", "between the second and third takes")?;
+    b.step(Input::Take);
+    let mut third = second.to_vec();
+    third.push(("y", 1, 10, Value::Int(11)));
+    want_reads(b, &third, "after the third take")
 }
 
 #[cfg(test)]
