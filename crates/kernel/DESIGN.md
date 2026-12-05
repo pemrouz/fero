@@ -615,8 +615,9 @@ Cuts too small for (b) to see, a few ns each, 1 to 3 % of the step, are stacked 
 4. the left-out tags found by the strict read, not by a second walk (judge.rs `left_out`, line 417; `wire::value::find_tag`, 335 instructions a record): 20 to 40 ns;
 5. the apply's own work (apply.rs `apply_rows`, line 294, and `Rows::change`; place.rs `put` and `get`, about 460 instructions a record against best's 151), or its places and kept answers warmed from the tail rows before it applies, as best's `apply_ops` warms its slots: 20 to 50 ns;
 6. the CRC with wider tables in safe Rust (`wire`'s crc.rs `update`): 5 to 15 ns; anything faster needs `unsafe` or a target feature, an owner's item by (d);
-7. the commit (tail.rs `committed`, line 274): no cut found yet, a few ns at most.
-The open batch's copy is no cut: its writes count fewer instructions than best's encoding *(counted)*. Together, at their high ends, these guesses take off about 320 ns a record at one writer and about 670 at 64, so by them PK1 might come under 1.8 at one writer and not at 8 or 64 *(a guess: arithmetic on the guesses above)*.
+7. the commit (tail.rs `committed`, line 274): no cut found yet, a few ns at most;
+8. the open batch's varints written straight in, as best's `put_varint` pushes each byte, not through a stack buffer and a `memcpy` call, three a record (`wire`'s num.rs `put_varint`, line 93; record.rs `put_head`): the kernel's writes take 425 instructions a record by call site, best's 345 *(counted: `callgrind-b9a.txt`)*; 5 to 10 ns. Until B9a's review this list said the open batch's copy was no cut, its writes counting fewer instructions than best's encoding: that sum put best's `put_text`, which writes its notices, on the encoding's side.
+Together, at their high ends, these guesses take off about 320 ns a record at one writer and about 670 at 64, so by them PK1 might come under 1.8 at one writer and not at 8 or 64 *(a guess: arithmetic on the guesses above)*.
 
 **What the kernel adds over best**, one line a cost, each with the pin that holds it:
 

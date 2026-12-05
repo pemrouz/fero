@@ -1,0 +1,48 @@
+callgrind's counts of PK1's frame at step B9a by call site: instructions a record, counted, not timed
+bench: commit 3c6622b (the timed code as at adfc6a5), built with the workspace's release profile and its line tables on (CARGO_PROFILE_RELEASE_DEBUG=line-tables-only), no link-time optimisation
+tool: valgrind 3.22.0, callgrind, no cache model: it counts instructions and calls, with each call's cost from the line that makes it
+how: as cachegrind-b9a.txt, each count is two runs that differ only in their steps, `kernel-vs-best count <side> 1 0` and `... 200`, less the same for that side's client alone (`kernel-client`, `best-client`), over the 51,200 records of 200 steps: what is left is the step alone. A call's cost is inclusive: what the function called and everything it calls. On the kernel's side the CRC runs twice, once outside the step's clock, as in cachegrind-b9a.txt; no line below holds it
+run so: `valgrind --tool=callgrind kernel-vs-best count kernel 1 200`, and the same with 0 steps and with each side; 8 runs, on 2026-12-05 from 12:20 to about 12:25 UTC; read with a parser of callgrind's out format, which takes each call's line and its inclusive cost
+why: the review of step B9a counted some of the open batch's, the judge's and the ask read's costs by call site, where cachegrind-b9a.txt gives each function's own; these lines are those counts again, kept
+
+== kernel, 1 writer: the step alone, 5230.5 instructions a record (its CRC counted twice, as above)
+  the open batch's record writes: the judge's call of Open::put, and what it calls
+    425.0 in 1.00 calls a record: <kernel::group::Group>::step -> <kernel::batch::Open>::put at crates/kernel/src/judge.rs:216
+    336.0 in 1.00 calls a record: <kernel::batch::Open>::put -> wire::record::put_change_record at crates/kernel/src/batch.rs:101
+    289.0 in 1.00 calls a record: wire::record::put_change_record -> wire::record::put_head at crates/wire/src/record.rs:209
+     61.0 in 1.00 calls a record: wire::record::put_head -> wire::num::put_varint at crates/wire/src/record.rs:198
+     61.0 in 1.00 calls a record: wire::record::put_head -> wire::num::put_varint at crates/wire/src/record.rs:199
+     55.0 in 1.00 calls a record: wire::record::put_head -> wire::num::put_varint at crates/wire/src/record.rs:196
+     20.0 in 1.00 calls a record: wire::record::put_head -> wire::num::put_varint at crates/wire/src/record.rs:194
+  every call of memcpy (a line in std is inlined there; by the line tables, the bench's two are perf/kernel-vs-best/src/step.rs:242, the `asks.push`, and :235, the `.expect` on the ask's read, and ask_write's std line is the `?` of its change read, crates/wire/src/ask.rs:200)
+     54.0 in 3.00 calls a record: wire::num::put_varint -> __memcpy_avx_unaligned_erms at std:core/src/ptr/mod.rs:551
+     47.6 in 2.98 calls a record: kernel::place::put -> __memcpy_avx_unaligned_erms at std:core/src/ptr/mod.rs:551
+     30.0 in 1.00 calls a record: <bench::step::Leader>::step -> __memcpy_avx_unaligned_erms at std:core/src/ptr/mod.rs:1933
+     30.0 in 1.00 calls a record: <bench::step::Leader>::step -> __memcpy_avx_unaligned_erms at std:core/src/result.rs:1184
+     30.0 in 1.00 calls a record: <wire::num::Reader>::ask_write -> __memcpy_avx_unaligned_erms at std:core/src/result.rs:2174
+     30.0 in 1.00 calls a record: <wire::num::Reader>::ask_write -> __memcpy_avx_unaligned_erms at crates/wire/src/ask.rs:204
+     30.0 in 1.00 calls a record: <kernel::group::Group>::step -> __memcpy_avx_unaligned_erms at crates/kernel/src/judge.rs:150
+     12.0 in 1.00 calls a record: wire::record::put_change_record -> __memcpy_avx_unaligned_erms at std:core/src/ptr/mod.rs:551
+     11.0 in 1.00 calls a record: kernel::place::get -> __memcpy_avx_unaligned_erms at std:core/src/ptr/mod.rs:551
+  the judge's walk for left-out tags: left_out, find_tag, find and the walks it calls
+    672.4 in 1.00 calls a record: <kernel::group::Group>::step -> kernel::judge::left_out at crates/kernel/src/judge.rs:171
+    581.4 in 1.00 calls a record: kernel::judge::left_out -> wire::value::find_tag at crates/kernel/src/judge.rs:417
+    554.4 in 1.00 calls a record: wire::value::find_tag -> wire::value::find at crates/wire/src/value.rs:424
+    393.4 in 3.00 calls a record: wire::value::find -> wire::value::find'2 at crates/wire/src/value.rs:452
+    219.4 in 3.00 calls a record: wire::value::find'2 -> wire::value::walk at crates/wire/src/value.rs:441
+  the strict read's text checks: every call of from_utf8
+    175.9 in 3.00 calls a record: wire::value::fields -> core::str::converts::from_utf8 at crates/wire/src/text.rs:53
+    118.0 in 2.00 calls a record: wire::value::walk'2 -> core::str::converts::from_utf8 at crates/wire/src/text.rs:53
+     92.5 in 1.00 calls a record: <wire::num::Reader>::step -> core::str::converts::from_utf8 at crates/wire/src/text.rs:53
+
+== best: the step alone, 2018.5 instructions a record
+  the encoding: the bench's call of encode_in_place, and what it calls
+    344.8 in 1.00 calls a record: <bench::step::BestSide>::step -> <best::judge::Judge>::encode_in_place at perf/kernel-vs-best/src/step.rs:429
+    228.8 in 1.00 calls a record: <best::judge::Judge>::encode_in_place -> <best::kernel::Batcher>::push at probes/p4-perf/best/src/judge.rs:302
+  every call of memcpy, and of put_text
+     57.0 in 1.00 calls a record: <best::store2::Store2>::note -> best::value::put_text at probes/p4-perf/best/src/store2.rs:486
+     53.0 in 1.00 calls a record: <best::store2::Store2>::note -> best::value::put_text at probes/p4-perf/best/src/store2.rs:506
+     26.0 in 2.00 calls a record: best::value::put_text -> __memcpy_avx_unaligned_erms at std:core/src/ptr/mod.rs:551
+     12.0 in 1.00 calls a record: <best::kernel::Batcher>::push -> __memcpy_avx_unaligned_erms at std:core/src/ptr/mod.rs:551
+     11.0 in 1.00 calls a record: best::store2::set_value -> __memcpy_avx_unaligned_erms at std:core/src/ptr/mod.rs:551
+      1.1 in 0.00 calls a record: <best::store2::Store2 as best::rows::Rows>::take -> __memcpy_avx_unaligned_erms at std:core/src/ptr/mod.rs:551
