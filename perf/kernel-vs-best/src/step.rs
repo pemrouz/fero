@@ -55,13 +55,18 @@
 //! round once the step's parts, the client and the CRC timed alone are
 //! taken out is the bench's own glue: the caller hearing its answers
 //! between the commit and the apply, the step's checks, the loop and the
-//! clock reads. It must stay under [`REST_BAR`] a record, and the CRC timed
-//! alone must stay under the seal's time and that bar, both after the
-//! untimed round, before any round is timed, and as the median of the timed
-//! rounds. So a part of the step run outside its clock, inside the round,
-//! shows: its time lands in the glue, or in the CRC timed alone. A part run
-//! inside the client's own work, or one that costs less than the bar, does
-//! not show (the bench's README).
+//! clock reads. It must stay under [`REST_BAR`] a record and at or above 0,
+//! and the CRC timed alone must stay under the seal's time and that bar,
+//! both after the untimed round, before any round is timed, and as the
+//! median of the timed rounds. So a part of the step run outside its clock,
+//! inside the round, shows: its time lands in the glue, or in the CRC timed
+//! alone. And a part counted twice shows too: the parts are clocked over
+//! stretches of the round that do not overlap, off one clock that never goes
+//! back, in whole nanoseconds, so their sum passes the round's time, and the
+//! glue goes below 0, only if a stretch is counted twice. A part run inside
+//! the client's own work, one that costs less than the bar, or one counted
+//! twice that costs less than the glue beside it, does not show (the bench's
+//! README).
 //!
 //! `count` runs one side for a set number of steps after a whole untimed
 //! round, for cachegrind's counts a record (the bench's README).
@@ -96,10 +101,13 @@ const BEST_PARTS: [&str; 5] = ["ask read", "judge", "close", "apply", "take"];
 const NOTICE_ROOM: usize = 1 << 16;
 /// The most a round's glue may take, in picoseconds a record: what is left
 /// of the round's time once the step's parts, the client and the CRC timed
-/// alone are taken out (the clock check above). At B9a the kernel's glue
-/// reads 5 to 6 ns a record and best's 1 ns, so 15 ns leaves room for the
-/// box's noise and is still under every part that costs more than the
-/// kernel's commit, at 15 ns, whose time would still show over its glue.
+/// alone are taken out (the clock check above). The six kept runs of B9a's
+/// review read the kernel's glue at 5.3 to 10.7 ns a record after the
+/// untimed round and 5.8 to 7.4 as the median of the rounds, and best's at
+/// 0.9 to 2.1 and 1.0 to 1.2, so 15 ns leaves about 4 ns of room for the
+/// box's noise after the untimed round, and is still under every part that
+/// costs more than the kernel's commit, at 15 ns, whose time would still
+/// show over its glue. The least is 0, with no room (the clock check above).
 const REST_BAR: i64 = 15_000;
 /// Where the kernel's round keeps the CRC timed alone, the client's time
 /// and the round's whole time, after the step's seven parts.
@@ -530,13 +538,14 @@ fn best_rest(t: &[u64; 7]) -> i64 {
 
 /// The clock check (the module's head) on each kernel form's glue, CRC
 /// timed alone and seal, and best's glue, picoseconds a record: the glue
-/// under [`REST_BAR`], and the CRC timed alone under the seal and that bar.
-/// Gives the line to print, and whether it holds.
+/// from 0 to [`REST_BAR`], and the CRC timed alone under the seal and that
+/// bar. Gives the line to print, and whether it holds.
 fn clock_check(kernel: &[(i64, i64, i64)], best: i64) -> (String, bool) {
-    let mut ok = best <= REST_BAR;
+    let glue = |rest: i64| (0..=REST_BAR).contains(&rest);
+    let mut ok = glue(best);
     let mut line = Vec::new();
     for (w, &(rest, crc, seal)) in WRITERS.iter().zip(kernel) {
-        ok &= rest <= REST_BAR && crc <= seal + REST_BAR;
+        ok &= glue(rest) && crc <= seal + REST_BAR;
         line.push(format!("kernel {w} glue {}, CRC alone {} (seal {})", ns_of(rest), ns_of(crc), ns_of(seal)));
     }
     line.push(format!("best glue {}", ns_of(best)));
@@ -593,10 +602,11 @@ pub(crate) fn frame(a: &Asks) -> bool {
     let (line, held) = clock_check(&first.iter().map(kernel_clock).collect::<Vec<_>>(), best_rest(&first_best));
     assert!(
         held,
-        "the clock check: some of the step runs outside its clock ({line}; bar {} a record)",
+        "the clock check: some of the step runs outside its clock, or is counted twice ({line}; glue from 0 to {} \
+         a record)",
         ns_of(REST_BAR)
     );
-    println!("clock check: after the untimed round, a record: {line} (bar {})", ns_of(REST_BAR));
+    println!("clock check: after the untimed round, a record: {line} (glue from 0 to {})", ns_of(REST_BAR));
     println!(
         "step check: after a round of each form, all {ROWS} rows agree in value, kernel and best, and each form took \
          {} of {RECORDS} asks, the rest refused by their version guard",
@@ -651,7 +661,10 @@ pub(crate) fn frame(a: &Asks) -> bool {
         })
         .collect();
     let (line, held) = clock_check(&kernel, median(bt.iter().map(best_rest).collect()));
-    ok &= verdict(&format!("clock check, the median of the rounds, a record: {line} (bar {})", ns_of(REST_BAR)), held);
+    ok &= verdict(
+        &format!("clock check, the median of the rounds, a record: {line} (glue from 0 to {})", ns_of(REST_BAR)),
+        held,
+    );
     for (w, t) in WRITERS.iter().zip(&kt) {
         let ratios: Vec<i64> =
             t.iter().zip(&bt).map(|(p, b)| thousandths(p[..7].iter().sum(), b[..5].iter().sum())).collect();

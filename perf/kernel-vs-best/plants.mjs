@@ -14,7 +14,9 @@
 // each plant below, where `calls.mjs` must end `FAIL calls`, or, for a
 // plant the call shape cannot show, the bench must stop at the check of
 // the frame the plant is in, the store frame's or PK1's, before any round
-// of that frame is timed. For the plant on the
+// of that frame is timed. A plant that moves a part of PK1's step out of
+// its clock, or counts one twice, must be stopped by the clock check
+// itself, by name, not by some other failure. For the plant on the
 // kernel's own place, `run.sh` must stop before the bench starts, so no
 // kept run is made from a bench whose forms are called unlike. That copy is
 // made a git checkout with its plant committed and one new file the commit
@@ -54,6 +56,8 @@ const STEP = 'perf/kernel-vs-best/src/step.rs';
 const BENCH = 'kernel-vs-best';
 const PLACE = 'crates/kernel/src/place.rs';
 const CHUNKS = 'crates/kernel/src/chunks.rs';
+// What the clock check's stop says, which a clock plant's stop must say.
+const CLOCK = 'the clock check: ';
 
 // Each plant: what it breaks, and its edits as [file, text, new text]. A
 // text given as words must be in the file exactly once; one given as a
@@ -120,6 +124,7 @@ const PLANTS = [
       ],
     ],
     stepCheck: true,
+    reason: CLOCK,
   },
   {
     name: 'best\'s apply run outside its clock',
@@ -132,6 +137,19 @@ const PLANTS = [
       ],
     ],
     stepCheck: true,
+    reason: CLOCK,
+  },
+  {
+    name: 'the kernel\'s ask read counted twice, its judge clocked from the ask read\'s start',
+    edits: [[STEP, 'let parts = [(t0, t1), (t1, t2), (t2, t3), (t3, t4), (t4, t5),', 'let parts = [(t0, t1), (t0, t2), (t2, t3), (t3, t4), (t4, t5),']],
+    stepCheck: true,
+    reason: CLOCK,
+  },
+  {
+    name: 'best\'s ask read counted twice, its judge clocked from the ask read\'s start',
+    edits: [[STEP, 'let parts = [(t0, t1), (t1, t2), (t2, t3), (t3, t4), (t5, t6)];', 'let parts = [(t0, t1), (t0, t2), (t2, t3), (t3, t4), (t5, t6)];']],
+    stepCheck: true,
+    reason: CLOCK,
   },
 ];
 
@@ -197,11 +215,12 @@ function checkout(tree) {
   writeFileSync(join(tree, 'crates/kernel/new-since-commit.txt'), 'not committed\n');
 }
 
-// Runs the built bench to its end: its lines and its exit.
+// Runs the built bench to its end: its lines, what it said on stderr, and
+// its exit.
 function bench() {
   const r = spawnSync(join(target, 'release', BENCH), [], { env, encoding: 'utf8', timeout: 600_000 });
   const out = (r.stdout ?? '').trim().split('\n');
-  return { status: r.status, out, last: out[out.length - 1] };
+  return { status: r.status, out, err: r.stderr ?? '', last: out[out.length - 1] };
 }
 
 function calls(tree) {
@@ -269,8 +288,12 @@ try {
     }
     if (p.stepCheck) {
       const r = bench();
-      if (r.status !== 0 && !r.out.some((l) => l.startsWith('step check: ') || l.startsWith('step round '))) {
-        say(`caught by PK1's check "${p.name}": it stops before any round of PK1's frame is timed (exit ${r.status})`);
+      const stopped = r.status !== 0 && !r.out.some((l) => l.startsWith('step check: ') || l.startsWith('step round '));
+      if (stopped && p.reason && !r.err.includes(p.reason)) {
+        ok = false;
+        say(`FAIL plant "${p.name}": the bench stops, but not by saying "${p.reason.trim()}" (exit ${r.status}; stderr: ${r.err.trim().split('\n').slice(-2).join(' / ')})`);
+      } else if (stopped) {
+        say(`caught by PK1's check "${p.name}": it stops before any round of PK1's frame is timed (exit ${r.status}${p.reason ? `, saying "${p.reason.trim()}"` : ''})`);
       } else {
         ok = false;
         say(`FAIL plant "${p.name}": PK1's check passes it (exit ${r.status}; last line: ${r.last})`);
