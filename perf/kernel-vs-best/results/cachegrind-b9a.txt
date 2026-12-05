@@ -1,0 +1,167 @@
+cachegrind's counts of PK1's frame at step B9a: instructions and cache misses a record, counted, not timed
+bench: commit 4007a14, the bench built with the workspace's release profile and its line tables on (debug = line-tables-only), so a count names its function; no link-time optimisation
+tool: valgrind 3.22.0, cachegrind with its cache model on and its last level set to 2 MiB, 16-way, 64-byte lines (--LL=2097152,16,64), the size of one core's own L2 on this box; left to itself it takes the box's shared L3 of 260 MiB, which holds both stores whole and so would count no miss past it
+how: each count is two runs that differ only in their steps, `kernel-vs-best count <side> <writers> 0` and `... 200`: each makes its store, runs one untimed round of 2,000 steps, then the given steps more, so their difference is 200 steps of 256 asks, 51,200 records. The clients run there too, so `kernel-client` and `best-client` count the same round and then only the client's part of 200 steps, and that is taken out: what is left is the step alone. On the kernel's side the bench runs the CRC a second time over each sealed batch, outside the step's clock (the line "of the seal, the CRC alone"), so half of `wire::crc::update`'s counts are taken out too. A few untimed lines of the bench's step stay in (the answers copied out for the client, the checks after the step): a few instructions a record.
+run so: `valgrind --tool=cachegrind --cache-sim=yes --LL=2097152,16,64 kernel-vs-best count kernel 64 200`, and the same with each side, writer count and 0 steps; the out files' level-one caches are the box's own (I1 32 KiB 8-way, D1 48 KiB 12-way)
+reading: "LL misses" are misses past that 2 MiB level, so loads and stores that on this box reach the shared L3 or memory. A line written that is not in the cache counts as a write miss. Counts that come out a hair below 0 are the noise of the two runs' allocations, not work.
+the two pairs a side and the client pairs: 12 runs, on 2026-12-05 from 11:05 to about 11:16 UTC; `kernel` and `best` took 511,923 asks in the round and 563,119 after 200 steps more, and the client sides 511,923 in both of their runs, since a client side makes and hears asks but no step takes them
+
+== best: the step alone, a record
+  Ir  2018.5  D1 misses  22.71  LL misses   3.55 (read  3.55, write  0.00)
+  (its client alone, taken out: Ir   345.9  D1 misses   3.83  LL misses   1.80 (read  1.80, write  0.00))
+  by function, the 24 with the most instructions:
+    best::value::skip                                                  Ir   272.0  D1 misses   0.04  LL misses   0.00 (read  0.00, write  0.00)
+    best::value::varint                                                Ir   230.2  D1 misses   0.04  LL misses   0.00 (read  0.00, write  0.00)
+    <best::kernel::Batcher>::push                                      Ir   216.8  D1 misses   0.29  LL misses   0.00 (read  0.00, write  0.00)
+    <best::judge::Judge>::decide                                       Ir   163.3  D1 misses   3.86  LL misses   0.00 (read  0.00, write  0.00)
+    <best::store2::Store2 as best::rows::Rows>::find_all               Ir   143.5  D1 misses   3.62  LL misses   2.95 (read  2.95, write  0.00)
+    <best::store2::Store2>::note                                       Ir   138.0  D1 misses   0.07  LL misses   0.00 (read  0.00, write  0.00)
+    best::judge::parse                                                 Ir   131.0  D1 misses   0.02  LL misses   0.00 (read  0.00, write  0.00)
+    <bench::step::BestSide>::step                                      Ir   120.1  D1 misses   2.82  LL misses   0.00 (read  0.00, write  0.00)
+    <best::judge::Judge>::encode_in_place                              Ir   116.0  D1 misses   0.26  LL misses   0.00 (read  0.00, write  0.00)
+    best::value::put_text                                              Ir    84.0  D1 misses   0.04  LL misses   0.00 (read  0.00, write  0.00)
+    best::judge::path                                                  Ir    81.0  D1 misses   0.01  LL misses   0.00 (read  0.00, write  0.00)
+    <best::store2::Store2>::find_h                                     Ir    76.0  D1 misses   1.69  LL misses   0.29 (read  0.29, write  0.00)
+    <best::store2::Store2 as best::rows::Rows>::apply_ops              Ir    62.2  D1 misses   3.16  LL misses   0.03 (read  0.03, write  0.00)
+    <best::store2::Store2>::set_row_at                                 Ir    55.0  D1 misses   0.78  LL misses   0.00 (read  0.00, write  0.00)
+    __memcpy_avx_unaligned_erms                                        Ir    50.2  D1 misses   3.45  LL misses   0.00 (read  0.00, write  0.00)
+    best::store2::set_value                                            Ir    34.0  D1 misses   0.00  LL misses   0.00 (read  0.00, write  0.00)
+    __memcmp_avx2_movbe                                                Ir    19.9  D1 misses   1.38  LL misses   0.21 (read  0.21, write  0.00)
+    bench::step::best_round                                            Ir    16.1  D1 misses   1.32  LL misses   0.00 (read  0.00, write  0.00)
+    <best::store2::Store2 as best::rows::Rows>::logend                 Ir     9.0  D1 misses   1.00  LL misses   0.00 (read  0.00, write  0.00)
+    <best::store2::Store2 as best::rows::Rows>::set_logend             Ir     9.0  D1 misses   0.00  LL misses   0.00 (read  0.00, write  0.00)
+    <best::store2::Store2>::note_new                                   Ir     5.0  D1 misses   0.00  LL misses   0.00 (read  0.00, write  0.00)
+  by function, every one with 0.05 or more last-level misses a record:
+    <best::store2::Store2 as best::rows::Rows>::find_all               Ir   143.5  D1 misses   3.62  LL misses   2.95 (read  2.95, write  0.00)
+    <best::store2::Store2>::find_h                                     Ir    76.0  D1 misses   1.69  LL misses   0.29 (read  0.29, write  0.00)
+    __memcmp_avx2_movbe                                                Ir    19.9  D1 misses   1.38  LL misses   0.21 (read  0.21, write  0.00)
+    <bench::step::BestClient>::make                                    Ir     0.0  D1 misses   0.05  LL misses   0.07 (read  0.07, write  0.00)
+
+== kernel, 1 writer: the step alone, a record
+  Ir  5066.7  D1 misses  50.61  LL misses   7.79 (read  5.05, write  2.74)
+  (its client alone, taken out: Ir  1600.0  D1 misses   4.41  LL misses   1.97 (read  1.97, write  0.00))
+  by function, the 24 with the most instructions:
+    <kernel::group::Group>::step                                       Ir   629.5  D1 misses  11.91  LL misses   2.15 (read  2.15, write  0.00)
+    wire::value::walk                                                  Ir   451.0  D1 misses   0.12  LL misses   0.00 (read  0.00, write  0.00)
+    core::str::converts::from_utf8                                     Ir   386.4  D1 misses   0.15  LL misses   0.00 (read  0.00, write  0.00)
+    wire::value::find                                                  Ir   335.0  D1 misses   0.36  LL misses   0.00 (read  0.00, write  0.00)
+    wire::value::fields                                                Ir   295.0  D1 misses   0.10  LL misses   0.00 (read  0.00, write  0.00)
+    __memcpy_avx_unaligned_erms                                        Ir   274.6  D1 misses   6.41  LL misses   0.00 (read  0.00, write  0.00)
+    <kernel::apply::Rows>::change                                      Ir   203.0  D1 misses   1.15  LL misses   0.00 (read  0.00, write  0.00)
+    wire::crc::update                                                  Ir   163.8  D1 misses   1.33  LL misses   0.00 (read  0.00, write  0.00)
+    kernel::place::put                                                 Ir   151.7  D1 misses   0.25  LL misses   0.00 (read  0.00, write  0.00)
+    wire::num::put_varint                                              Ir   143.0  D1 misses   0.01  LL misses   0.00 (read  0.00, write  0.00)
+    <kernel::streams::Layer>::note                                     Ir   130.5  D1 misses   6.96  LL misses   4.27 (read  1.53, write  2.74)
+    <bench::step::Leader>::step                                        Ir   120.5  D1 misses   3.39  LL misses   0.00 (read  0.00, write  0.00)
+    <kernel::tail::Tail>::committed                                    Ir   114.4  D1 misses   3.39  LL misses   0.00 (read  0.00, write  0.00)
+    <wire::num::Reader>::varint_long                                   Ir   109.7  D1 misses   0.06  LL misses   0.00 (read  0.00, write  0.00)
+    <wire::num::Reader>::change_as                                     Ir   108.0  D1 misses   0.00  LL misses   0.00 (read  0.00, write  0.00)
+    kernel::place::get                                                 Ir   106.0  D1 misses   1.01  LL misses   0.00 (read  0.00, write  0.00)
+    <wire::num::Reader>::key                                           Ir   101.0  D1 misses   0.02  LL misses   0.00 (read  0.00, write  0.00)
+    <wire::num::Reader>::ask_write                                     Ir    93.0  D1 misses   0.00  LL misses   0.00 (read  0.00, write  0.00)
+    wire::record::put_head                                             Ir    92.0  D1 misses   0.14  LL misses   0.00 (read  0.00, write  0.00)
+    kernel::end::end_of                                                Ir    90.0  D1 misses   0.80  LL misses   0.00 (read  0.00, write  0.00)
+    <kernel::batch::Open>::put                                         Ir    89.0  D1 misses   0.95  LL misses   0.02 (read  0.02, write  0.00)
+    <wire::num::Reader>::guard                                         Ir    77.0  D1 misses   0.00  LL misses   0.00 (read  0.00, write  0.00)
+    <kernel::streams::Streams>::find                                   Ir    65.0  D1 misses   1.92  LL misses   0.40 (read  0.40, write  0.00)
+    <kernel::index::Index>::first                                      Ir    63.2  D1 misses   1.05  LL misses   1.03 (read  1.03, write  0.00)
+  by function, every one with 0.05 or more last-level misses a record:
+    <kernel::streams::Layer>::note                                     Ir   130.5  D1 misses   6.96  LL misses   4.27 (read  1.53, write  2.74)
+    <kernel::group::Group>::step                                       Ir   629.5  D1 misses  11.91  LL misses   2.15 (read  2.15, write  0.00)
+    <kernel::index::Index>::first                                      Ir    63.2  D1 misses   1.05  LL misses   1.03 (read  1.03, write  0.00)
+    <kernel::streams::Streams>::find                                   Ir    65.0  D1 misses   1.92  LL misses   0.40 (read  0.40, write  0.00)
+
+== kernel, 8 writers: the step alone, a record
+  Ir  5072.4  D1 misses  50.54  LL misses  11.01 (read  7.82, write  3.19)
+  (its client alone, taken out: Ir  1600.0  D1 misses   4.41  LL misses   1.97 (read  1.97, write  0.00))
+  by function, the 24 with the most instructions:
+    <kernel::group::Group>::step                                       Ir   629.5  D1 misses  11.29  LL misses   2.26 (read  2.26, write  0.00)
+    wire::value::walk                                                  Ir   451.0  D1 misses   0.13  LL misses   0.00 (read  0.00, write  0.00)
+    core::str::converts::from_utf8                                     Ir   386.4  D1 misses   0.15  LL misses   0.00 (read  0.00, write  0.00)
+    wire::value::find                                                  Ir   335.0  D1 misses   0.35  LL misses   0.00 (read  0.00, write  0.00)
+    wire::value::fields                                                Ir   295.0  D1 misses   0.10  LL misses   0.00 (read  0.00, write  0.00)
+    __memcpy_avx_unaligned_erms                                        Ir   274.6  D1 misses   6.89  LL misses   0.00 (read  0.00, write  0.00)
+    <kernel::apply::Rows>::change                                      Ir   203.0  D1 misses   1.15  LL misses   0.00 (read  0.00, write  0.00)
+    wire::crc::update                                                  Ir   163.8  D1 misses   1.32  LL misses   0.00 (read  0.00, write  0.00)
+    kernel::place::put                                                 Ir   151.7  D1 misses   0.26  LL misses   0.00 (read  0.00, write  0.00)
+    wire::num::put_varint                                              Ir   143.0  D1 misses   0.02  LL misses   0.00 (read  0.00, write  0.00)
+    <kernel::streams::Layer>::note                                     Ir   130.5  D1 misses   7.00  LL misses   5.97 (read  2.78, write  3.19)
+    <bench::step::Leader>::step                                        Ir   120.5  D1 misses   3.40  LL misses   0.00 (read  0.00, write  0.00)
+    <kernel::tail::Tail>::committed                                    Ir   114.9  D1 misses   3.39  LL misses   0.00 (read  0.00, write  0.00)
+    <wire::num::Reader>::varint_long                                   Ir   109.7  D1 misses   0.06  LL misses   0.00 (read  0.00, write  0.00)
+    <wire::num::Reader>::change_as                                     Ir   108.0  D1 misses   0.00  LL misses   0.00 (read  0.00, write  0.00)
+    kernel::place::get                                                 Ir   106.0  D1 misses   1.01  LL misses   0.00 (read  0.00, write  0.00)
+    <wire::num::Reader>::key                                           Ir   101.0  D1 misses   0.02  LL misses   0.00 (read  0.00, write  0.00)
+    <wire::num::Reader>::ask_write                                     Ir    93.0  D1 misses   0.00  LL misses   0.00 (read  0.00, write  0.00)
+    wire::record::put_head                                             Ir    92.0  D1 misses   0.14  LL misses   0.00 (read  0.00, write  0.00)
+    kernel::end::end_of                                                Ir    90.0  D1 misses   0.81  LL misses   0.00 (read  0.00, write  0.00)
+    <kernel::batch::Open>::put                                         Ir    89.0  D1 misses   0.95  LL misses   0.03 (read  0.03, write  0.00)
+    <wire::num::Reader>::guard                                         Ir    77.0  D1 misses   0.00  LL misses   0.00 (read  0.00, write  0.00)
+    <kernel::streams::Streams>::find                                   Ir    70.1  D1 misses   2.36  LL misses   1.78 (read  1.78, write  0.00)
+    <kernel::index::Index>::first                                      Ir    63.2  D1 misses   1.05  LL misses   1.03 (read  1.03, write  0.00)
+  by function, every one with 0.05 or more last-level misses a record:
+    <kernel::streams::Layer>::note                                     Ir   130.5  D1 misses   7.00  LL misses   5.97 (read  2.78, write  3.19)
+    <kernel::group::Group>::step                                       Ir   629.5  D1 misses  11.29  LL misses   2.26 (read  2.26, write  0.00)
+    <kernel::streams::Streams>::find                                   Ir    70.1  D1 misses   2.36  LL misses   1.78 (read  1.78, write  0.00)
+    <kernel::index::Index>::first                                      Ir    63.2  D1 misses   1.05  LL misses   1.03 (read  1.03, write  0.00)
+
+== kernel, 64 writers: the step alone, a record
+  Ir  5070.4  D1 misses  50.60  LL misses  11.63 (read  8.39, write  3.24)
+  (its client alone, taken out: Ir  1600.0  D1 misses   4.41  LL misses   1.97 (read  1.97, write  0.00))
+  by function, the 24 with the most instructions:
+    <kernel::group::Group>::step                                       Ir   629.5  D1 misses  11.14  LL misses   2.27 (read  2.27, write -0.00)
+    wire::value::walk                                                  Ir   451.0  D1 misses   0.15  LL misses   0.00 (read  0.00, write  0.00)
+    core::str::converts::from_utf8                                     Ir   386.4  D1 misses   0.34  LL misses   0.00 (read  0.00, write  0.00)
+    wire::value::find                                                  Ir   335.0  D1 misses   0.35  LL misses   0.00 (read  0.00, write  0.00)
+    wire::value::fields                                                Ir   295.0  D1 misses  -0.01  LL misses  -0.00 (read  0.00, write -0.00)
+    __memcpy_avx_unaligned_erms                                        Ir   274.6  D1 misses   6.94  LL misses   0.00 (read  0.00, write  0.00)
+    <kernel::apply::Rows>::change                                      Ir   203.0  D1 misses   1.05  LL misses   0.00 (read  0.00, write  0.00)
+    wire::crc::update                                                  Ir   163.8  D1 misses   1.34  LL misses   0.00 (read  0.00, write  0.00)
+    kernel::place::put                                                 Ir   151.7  D1 misses   0.25  LL misses   0.00 (read  0.00, write  0.00)
+    wire::num::put_varint                                              Ir   143.0  D1 misses   0.02  LL misses   0.00 (read  0.00, write  0.00)
+    <kernel::streams::Layer>::note                                     Ir   130.6  D1 misses   6.98  LL misses   6.20 (read  2.97, write  3.23)
+    <bench::step::Leader>::step                                        Ir   120.5  D1 misses   3.58  LL misses   0.00 (read  0.00, write -0.00)
+    <kernel::tail::Tail>::committed                                    Ir   114.9  D1 misses   3.39  LL misses   0.00 (read  0.00, write  0.00)
+    <wire::num::Reader>::varint_long                                   Ir   109.7  D1 misses   0.06  LL misses   0.00 (read  0.00, write  0.00)
+    <wire::num::Reader>::change_as                                     Ir   108.0  D1 misses   0.15  LL misses   0.00 (read  0.00, write  0.00)
+    kernel::place::get                                                 Ir   106.0  D1 misses   1.05  LL misses   0.00 (read  0.00, write  0.00)
+    <wire::num::Reader>::key                                           Ir   101.0  D1 misses  -0.18  LL misses  -0.00 (read  0.00, write -0.00)
+    <wire::num::Reader>::ask_write                                     Ir    93.0  D1 misses   0.00  LL misses   0.00 (read  0.00, write  0.00)
+    wire::record::put_head                                             Ir    92.0  D1 misses   0.14  LL misses   0.00 (read  0.00, write  0.00)
+    kernel::end::end_of                                                Ir    90.0  D1 misses   0.84  LL misses   0.00 (read  0.00, write  0.00)
+    <kernel::batch::Open>::put                                         Ir    89.0  D1 misses   0.91  LL misses   0.03 (read  0.03, write  0.00)
+    <wire::num::Reader>::guard                                         Ir    77.0  D1 misses   0.00  LL misses   0.00 (read  0.00, write  0.00)
+    <kernel::streams::Streams>::find                                   Ir    68.3  D1 misses   2.28  LL misses   2.15 (read  2.15, write  0.00)
+    <kernel::index::Index>::first                                      Ir    63.2  D1 misses   1.04  LL misses   1.03 (read  1.03, write  0.00)
+  by function, every one with 0.05 or more last-level misses a record:
+    <kernel::streams::Layer>::note                                     Ir   130.6  D1 misses   6.98  LL misses   6.20 (read  2.97, write  3.23)
+    <kernel::group::Group>::step                                       Ir   629.5  D1 misses  11.14  LL misses   2.27 (read  2.27, write -0.00)
+    <kernel::streams::Streams>::find                                   Ir    68.3  D1 misses   2.28  LL misses   2.15 (read  2.15, write  0.00)
+    <kernel::index::Index>::first                                      Ir    63.2  D1 misses   1.04  LL misses   1.03 (read  1.03, write  0.00)
+
+== the lines with the most last-level misses a record, side 200 steps less side 0 steps (the client's lines, in the bench's step.rs, stay in here and are named so)
+kernel, 64 writers:
+  Layer::note, the new kept answer written into its block (core ptr::write)     2.99 (all write misses)
+  streams.rs:79, Layer::note, the front kept answer read                         1.99
+  streams.rs:206, Streams::find, the stream's record compared                    1.20
+  index.rs:369, Index::first, the key index entry, in the judge's warming        1.03
+  judge.rs:141 and place.rs:115, words 4 and 15 of the place, in the warming     1.00 and 1.00
+  raw_vec, Layer::note, the block's header read                                  0.98
+  streams.rs:202, Streams::find, the slot's entry in the stream index            0.95
+  streams.rs:239, the stream's two marks read                                    0.25
+  streams.rs:72, Layer::note, the layer's flag written                           0.24 (write misses)
+  the client (step.rs:157 and :155, from_utf8 in its reads): 1.05, 0.25 and 0.61, taken out above
+kernel, 8 writers: the same lines, with the front read 1.88, the record compare 1.16, the header 0.90 and the slot's entry 0.61
+kernel, 1 writer:
+  Layer::note, the new kept answer written                                       2.66 (all write misses)
+  streams.rs:79, the front kept answer read                                      1.10
+  index.rs:369 and the place's words 4 and 15, in the warming                    1.03, 1.00 and 1.00
+  raw_vec, the block's header read                                               0.42
+  streams.rs:206 and :202, Streams::find                                         0.37 and 0.03
+  streams.rs:239, the stream's two marks read                                    0.13
+best:
+  store2.rs:323, find_all's warming of the place's lines                         1.98
+  store2.rs:316, find_all's warming of the index entry                           0.97
+  store2.rs:249, find_h's key length compare                                     0.23
+  memcmp, the key compared                                                       0.21
+  the client (memcpy 0.61, its draw 0.96 and 0.25), taken out above

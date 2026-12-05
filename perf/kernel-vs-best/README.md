@@ -12,7 +12,7 @@ From the repo root:
 cargo run --release --manifest-path perf/kernel-vs-best/Cargo.toml
 ```
 
-A run takes about 50 seconds after the build, the last 15 or so the reading of the whole step. It ends `ok kernel-vs-best` when every bar holds. Otherwise it ends `FAIL kernel-vs-best`, and the line above names the bar that was passed. A bar passed is a finding to look into, never a reason to loosen the bar.
+A run takes about 90 seconds after the build, the last 40 or so PK1's frame, the whole step. It ends `ok kernel-vs-best` when every bar holds. Otherwise it ends `FAIL kernel-vs-best`, and the lines above name the bars that were passed. A bar passed is a finding to look into, never a reason to loosen the bar. Since step B9a every run ends `FAIL kernel-vs-best` on PK1's three lines alone: the kernel's whole step is over PK1's bar at each writer count until the cuts (see "Readings at step B9a"). That is a finding and an open point (DESIGN 7.2), not a broken bench, and every other line must still read `ok`.
 
 Then check that the two place forms are called alike, which PK8 needs (see "Two limits" below). It reads the calls each form's timed round makes in the built bench's machine code, with `objdump` and `nm`, and ends `ok calls` or `FAIL calls`. `run.sh` below runs it on every kept run:
 
@@ -25,6 +25,14 @@ A look with link-time optimisation, which is not how the pins are read (see "Two
 ```
 CARGO_PROFILE_RELEASE_LTO=fat cargo run --release --manifest-path perf/kernel-vs-best/Cargo.toml
 ```
+
+One side of PK1's frame alone, untimed, for cachegrind's counts (see "Where the time goes at step B9a"):
+
+```
+cargo run --release --manifest-path perf/kernel-vs-best/Cargo.toml -- count kernel 64 200
+```
+
+`count <side> <writers> <steps>` makes that side's store, runs one untimed round of 2,000 steps, then the given steps more, and says how many asks it took. The sides are `kernel` and `best`, and `kernel-client` and `best-client`, which run the same round and then only the client's part of each step, so a count can take the client out.
 
 To keep a run as a file, run it through `run.sh`, which first writes the commit (and whether anything the bench builds from has changes not committed or files the commit does not hold: this folder but `results/`, the crates, best, the root `Cargo.toml` and `rust-toolchain.toml`), the toolchain, whether link-time optimisation is on, the lines of `calls.mjs`, and the time the run started. If `calls.mjs` fails, `run.sh` stops there, before the bench starts, and exits 1, so no kept run is made from forms called unlike. Each file in `results/` was made so (the files made before the check of step B3's fixes have no `calls.mjs` lines, and their check for changes not committed saw only changed files in this folder, the crates and best, not new ones):
 
@@ -51,7 +59,7 @@ Four forms run that frame on the same asks. Each round runs all four, one after 
 
 Each form has its own store, so no form starts a round on places another form has just brought into the cache. (Until step B3's review, `cold` ran on `words`' store and went just before it in three rounds of four, which gave `words` a warm start the other forms did not get.) The check after the untimed round compares `cold`'s own store with the others too, so a `cold` that ran on `words`' store again would leave its own store unwritten and stop the bench there, before any round is timed; `plants.mjs` plants that and wants it so.
 
-**PK1** is `words` over `best`, round by round; the median of the rounds is the reading. Its bar is 1.8. **PK8** is `words` minus `bytes`, in nanoseconds a record, the same way. Its bar is 48 ns. Both bars were written in DESIGN 5.6 before the first timed run.
+**PK1** was `words` over `best`, round by round, the median of the rounds the reading, until step B9a. Since then that ratio is printed as the store frame's reading, with no bar, and PK1 reads the whole step (see "PK1's frame since step B9a"). Its bar is 1.8. **PK8** is `words` minus `bytes`, in nanoseconds a record, the same way. Its bar is 48 ns. Both bars were written in DESIGN 5.6 before the first timed run.
 
 **What the frame leaves to later steps.** Each part joins the kernel's frame at the step that builds it, and best's matching piece joins best's frame at the same time, so the frame stays like for like (DESIGN 5.6):
 
@@ -63,7 +71,7 @@ Each form has its own store, so no form starts a round on places another form ha
 | the take and saved copies | B8 | its take | both take every step |
 | 10,000 rows; the apply after a lag (cold places) | B10 | | PK2, PK6 |
 
-PK3's and PK4's bars are open (DESIGN 7.2): the rule 5.6 gives does not yield a number. Step B4 built the fold and the notices, but a copy reaches them then only through a follower's apply from the log's bytes, PK4's frame; the leader's step PK1 times calls them from tail rows, at B6. So PK1's frame is as B3 left it through B4, and the fold and the notices join it at B6 (DESIGN 5.6). Step B5 built the judge, with its warming, but the frame stays as B3 left it through B5 too: nothing empties the open batch, the waiting answers or the kept answers before step B6's seal and commit, so a round of 512,000 asks through the judge would grow them while the clock runs. The judge, best's judging pieces and the end of the bench's own warming were to join the frame together at B6 (DESIGN 5.6). They did not, so the frame is still step B3's: see "Readings at step B6" below, and the open point in DESIGN 7.2.
+PK3's and PK4's bars are open (DESIGN 7.2): the rule 5.6 gives does not yield a number. Step B4 built the fold and the notices, but a copy reaches them then only through a follower's apply from the log's bytes, PK4's frame; the leader's step PK1 times calls them from tail rows, at B6. So PK1's frame is as B3 left it through B4, and the fold and the notices join it at B6 (DESIGN 5.6). Step B5 built the judge, with its warming, but the frame stays as B3 left it through B5 too: nothing empties the open batch, the waiting answers or the kept answers before step B6's seal and commit, so a round of 512,000 asks through the judge would grow them while the clock runs. The judge, best's judging pieces and the end of the bench's own warming were to join the frame together at B6 (DESIGN 5.6). They did not, so the frame stayed step B3's through step B8: see "Readings at step B6" below. Since step B9a PK1 reads the whole step (see "PK1's frame since step B9a"), and this frame stays for PK8 and `cold`.
 
 ## Like for like
 
@@ -72,8 +80,8 @@ DESIGN 5.6 lists what keeps the two sides like for like. Here is how the bench h
 - **The release profile** is the workspace's: opt-level 3, overflow checks on, no link-time optimisation, no debug info. `Cargo.toml` copies it.
 - **Best runs with huge pages off.** Best asks for huge pages only through `os::advise_huge`, which the bench never calls. The box's setting is `madvise`, and each run reports 0 kB of huge pages for the whole process.
 - **Both build their asks before the clock starts**: keys, values, versions, and best's `Op` records with everything but the slot, which best's `find_all` gives inside the frame.
-- **Best is driven through its public pieces**, `find_all` and `apply_ops`.
-- **Both take every step**: neither side has a take in the find and set frame. The kernel's take, built at step B8, is timed in the reading of the whole step below.
+- **Best is driven through its public pieces**, `find_all` and `apply_ops`; in PK1's frame since step B9a, the pieces its own step calls (see "PK1's frame since step B9a").
+- **Both take every step**: neither side has a take in the find and set frame. The kernel's take, built at step B8, is timed in the reading of the whole step below, and since step B9a both sides take each step in PK1's frame.
 - **CP6**: the bench does not build if the kernel's switch or tally is on (`kernel::SWITCHED`, `kernel::TALLIED`, checked at compile time).
 - **The same work**: before the timed rounds, one round of each form runs, and every row's value and version is compared across the four stores.
 
@@ -83,8 +91,8 @@ DESIGN 5.6 lists what keeps the two sides like for like. Here is how the bench h
 
 1. **Calls across a crate line.** For PK1 this leans against the kernel, so PK1 holding here holds with room. With no link-time optimisation, most of the bench's calls into the kernel are real calls: the hash, `KeyWords::pack`, `Chunks::place`, `Place::key_is` and `set_value`, several a record. Best does its whole step inside two calls. The compiler still inlines a few small functions across the line by itself: `Place::word`, `here_applied` and `set_applied`. For PK8 the two place forms must pay the same calls, so the byte form's twins of those three, and the helpers they call, are marked `#[inline]`. Before that fix the byte form paid about three calls a record the kernel's did not, and PK8 read too low.
 
-   `calls.mjs` checks it in the built bench. Each form's round is a function of its own that is never inlined (`words_round`, `bytes_round`), so each form's timed loop is one piece of machine code; every form pays that one call a round of 512,000 records. From each round it counts each call into the bench's own code, which it follows (its steps and closures, and the kernel's generic code made for them, such as `Index::find` with the closure that compares a key), into the twin types (`Place`, `Chunks`, `Share` and their byte twins) and into the store parts both forms share (`Index`, `index::hash`, `Big`). The two rounds must make the same calls, each as many times, twin for twin, but `KeyWords::pack`, which only words need. Today each round's code holds 7 such calls: `Chunks::place` 3 (two in the warming, one in the key compare), and `place_mut`, `key_is`, `set_value` and the hash one each; the words round also holds `KeyWords::pack`. A call through an address it cannot trace back to a function fails it, never passes. Until the check of step B3's fixes it read only which methods had a function of their own anywhere in the bench, so a twin left a call in the timed loop passed it whenever the kernel's twin was made a function somewhere else. `plants.mjs` plants four such mistakes, one at a time, in a copy of the bench (and a fifth of another kind, on `cold`'s store: see "What the frame covers"), and wants `calls.mjs` to catch each and to pass the bench with no plant, and `run.sh` to stop before the bench on the fourth, the kernel's `Place::word` kept a call, and to stamp that run `with changes not committed` for a file the commit does not hold. The second plant is that blind spot: the byte form's `set_applied` left a call, and the kernel's taken as a function pointer outside the timed loop. The old `calls.mjs` passed it. Built once with link-time optimisation, PK1 read 1.224 against 1.351 to 1.429 without, while PK8 read 20.3 ns, about as without (below): the crate line now leans only on PK1. The kernel's own judge (B5) will call these inside its crate.
-2. **The warming is the bench's.** It may lean either way. DESIGN 0, pick 3, puts hash-first warming inside the judge's `Input::Asks`, which step B5 built; the bench does not reach the judge yet (above). Until then the bench builds it from the kernel's public pieces: `Index::find` with a test that takes the first entry of the hash, then `Place::word` of words 4 and 15. Best's warming touches the same things (`warm_split`, then `warm_slots`).
+   `calls.mjs` checks it in the built bench. Each form's round is a function of its own that is never inlined (`words_round`, `bytes_round`), so each form's timed loop is one piece of machine code; every form pays that one call a round of 512,000 records. From each round it counts each call into the bench's own code, which it follows (its steps and closures, and the kernel's generic code made for them, such as `Index::find` with the closure that compares a key), into the twin types (`Place`, `Chunks`, `Share` and their byte twins) and into the store parts both forms share (`Index`, `index::hash`, `Big`). The two rounds must make the same calls, each as many times, twin for twin, but `KeyWords::pack`, which only words need. Today each round's code holds 7 such calls: `Chunks::place` 3 (two in the warming, one in the key compare), and `place_mut`, `key_is`, `set_value` and the hash one each; the words round also holds `KeyWords::pack`. A call through an address it cannot trace back to a function fails it, never passes. Until the check of step B3's fixes it read only which methods had a function of their own anywhere in the bench, so a twin left a call in the timed loop passed it whenever the kernel's twin was made a function somewhere else. `plants.mjs` plants four such mistakes, one at a time, in a copy of the bench (and a fifth of another kind, on `cold`'s store: see "What the frame covers"), and wants `calls.mjs` to catch each and to pass the bench with no plant, and `run.sh` to stop before the bench on the fourth, the kernel's `Place::word` kept a call, and to stamp that run `with changes not committed` for a file the commit does not hold. The second plant is that blind spot: the byte form's `set_applied` left a call, and the kernel's taken as a function pointer outside the timed loop. The old `calls.mjs` passed it. Built once with link-time optimisation, PK1 read 1.224 against 1.351 to 1.429 without, while PK8 read 20.3 ns, about as without (below): the crate line now leans only on PK1. The kernel's own judge (B5) will call these inside its crate. On PK1's frame since step B9a the line leans the other way, a little against best (see "What is not like for like").
+2. **The warming is the bench's.** It may lean either way. DESIGN 0, pick 3, puts hash-first warming inside the judge's `Input::Asks`, which step B5 built; the bench does not reach the judge yet (above). Until then the bench builds it from the kernel's public pieces: `Index::find` with a test that takes the first entry of the hash, then `Place::word` of words 4 and 15. Best's warming touches the same things (`warm_split`, then `warm_slots`). Since step B9a this limit holds for the store frame only, PK8's and `cold`'s: PK1's frame warms only inside the judge's `Input::Asks` and best's `find_all`.
 
 At step B3 a first try warmed only the first cache line of each place, where best warms both, and it read PK1 past the bar. It was fixed before any run was kept, and it is not kept as a file, so no number of it is given here.
 
@@ -203,7 +211,9 @@ No file the timed rounds run changed in a way the bench builds: B6's only lines 
 
 The twenty-four runs kept on this frame at a commit, runs 1 to 24, read PK1 1.327 to 1.446.
 
-## The whole step, a reading (since step B6's review)
+## The whole step, a reading (from step B6's review to step B8)
+
+This is how the whole step was read before step B9a. Since then the same timer, changed so the two sides do the same work, is PK1's frame: see "PK1's frame since step B9a".
 
 Step B6's review found that no timed number covered what steps B5 and B6 built, and that the window held back only a whole step in PK1's frame, not a reading of the step's parts. So after the counted readings the bench times the kernel's whole leader step through its one door, part by part (`src/step.rs`). It is a reading, not a pin: it has no bar, it never fails a run, and PK1 stays as it is until step B8 (DESIGN 7.2).
 
@@ -362,6 +372,127 @@ Its parts, the middle of the three runs for each, ns a record:
 
 The thirty-six runs kept on this frame at a commit, runs 1 to 36, read PK1 1.327 to 1.446.
 
+## PK1's frame since step B9a
+
+Step B9a put the kernel's whole leader step in PK1's frame, before any cut (DESIGN 5.6 and B9a's row). The timer is the one the whole step's reading has used since step B6's review (`src/step.rs`), changed so the two sides do the same work:
+
+- **The kernel's side** goes through its one door, each part timed alone: the **ask read** (each ask's bytes read by `wire` as SHAPES 7.5 writes them, as the shell will read them, with the caller's count of its writer's numbers), the **judge** (`Input::Asks`, with its warming), the **seal** (`Input::Seal`, the batch's head and its CRC), **appended** and **committed**, the **apply** of the batch just sealed, from the tail rows, and the **take**, each step.
+- **Best's side** goes through the public pieces its own `engine::Kernel::step` calls, each part timed alone: the **ask read** (`judge::parse`), the **judge** (`Rows::find_all`, its warming and finds, then for each ask `Rows::logend`, `Judge::decide`, `Rows::set_logend` and `Judge::encode_in_place`), the **close** (`Batcher::close`, its checksum left 0), the **apply** (`Rows::apply_ops`, its notices on, lean) and the **take** (`Rows::take`), each step. Before step B9a the reading ran best's whole `Kernel::step`, whose feeder made its asks inside the step, half of them field writes, and best never took.
+- **A client on each side**, outside the clock, makes a step's asks before the step, each a whole-row set carrying as a version guard the version the client last heard for that row, and hears the step's answers after it, as best's feeder does. Before step B9a the kernel's asks carried no guard while best's did. Now both sides judge a guard, and a second ask of a row in one step is refused on both alike: each form takes 511,923 of a round's 512,000 asks.
+- **The rows** are the pins' million, `tags` a text on both sides. A check after the untimed round wants every row's value the same in all four forms' stores, kernel and best, and the same asks taken.
+- **The writers** are 1, 8 and 64, one stream each, over a group of 4,096 slots. Best has no streams, so one best form runs beside the three kernel forms, the four in turn, the first moving on by one each round.
+- **The warming** is the judge's, inside `Input::Asks`, and best's, inside `find_all`. The bench's own warming stays only in the store frame, for PK8 and `cold`.
+- **Rounds:** both sides take each step, so nothing grows from round to round, and the frame runs the pins' 21 timed rounds after one untimed, not 5.
+
+**PK1** at a writer count is the median, over the rounds, of the kernel's whole step at that count over best's whole step in the same round. Its bar of 1.8 holds at each of 1, 8 and 64 writers (DESIGN 5.6, a builder's line). Outside the step's clock the CRC is timed again alone over each sealed batch, to say what of the seal it is (the line "of the seal, the CRC alone"). The store frame's `words` over `best` is printed as a reading with no bar, so a later run can say what the store alone moved.
+
+### What is not like for like
+
+DESIGN 5.6 names each piece that cannot be like for like, and how the reading is adjusted, or why not. None is adjusted:
+
+1. **The CRC.** The kernel's seal runs its CRC: 38.8 to 40.7 ns a record when timed again alone. Best closes its batch with its checksum 0, as in its own runs. PK1's bar was derived for the kernel's seal with its CRC on against best's step with its CRC off, so the CRC stays on the kernel's side. PK5, the CRC alone as a pin, gets its frame and its first green run at step B10.
+2. **Best's lock, clock and chunked apply.** Best's own `Kernel::step` takes its store's read lock to judge, reads the clock each step, and applies in chunks of 8 under its write lock, letting readers in between. The bench calls the pieces without them, since the kernel takes no lock and gets its clock as an input. So best's side reads 208 to 219 ns a record here, where its whole `Kernel::step` read 245 to 279 in step B8's runs. This leans against the kernel, and a bar only tightens.
+3. **Calls across a crate line.** The pins are read with no link-time optimisation, as the workspace builds. So best's side makes four calls into best's crate for each ask (`logend`, `decide`, `set_logend`, `encode_in_place`), and the kernel calls into `wire` for its reads and writes of bytes. One look with link-time optimisation read best's side 13 % faster and the kernel's no faster (below): on this frame the crate line leans a little against best.
+4. **Work best never does.** The stream table, the kept answers on two layers, the tail rows, the commit's walk and refusals given as records are the kernel's alone. They are what DESIGN 5.6's table "What the kernel adds over best" names, and the bar covers them.
+5. **The strict read.** The kernel's ask read checks that each text is UTF-8 and that no key comes twice (SHAPES 4), as the shell will read a client's bytes. Best's `judge::parse` steps over a value by its structure only. The checks are the rule's; DESIGN 5.6's table has a row for them since step B9a.
+6. **The notices.** The kernel's notice is a 40-byte record in its window, handed on by a swap at the take. Best's lean notice is a few bytes, copied out at its take. Each side keeps its own form.
+7. **One best form.** Best has no streams, so the same best form is the base at every writer count.
+
+Alike on both sides: the rows and their values; the keys and their draw; the version guard; the 77 refusals a round; a take each step; the asks built before the clock.
+
+## Readings at step B9a (provisional, V5-41)
+
+Three runs on 2026-12-05 from 10:56 to 10:59 UTC at commit `adfc6a5`, the bench's change for step B9a, with no other build running. The box's load was 0.80 to 0.99 at their starts. `calls.mjs` counts the same 7 calls. The commit after them, `4007a14`, added only the count mode, outside the timed code.
+
+The store frame, PK8's, and its `words` over `best`, which has no bar since step B9a:
+
+| Run | words | bytes | best | cold | words over best | PK8 (bar 48 ns) | cold over words |
+|---|---|---|---|---|---|---|---|
+| [37](results/run-37.txt) | 141.4 | 123.2 | 102.2 | 281.8 | 1.412 | 24.0 ns | 1.942 |
+| [38](results/run-38.txt) | 144.0 | 121.4 | 104.5 | 284.9 | 1.403 | 26.1 ns | 1.915 |
+| [39](results/run-39.txt) | 139.9 | 111.9 | 99.2 | 271.0 | 1.406 | 25.5 ns | 1.902 |
+
+PK1: each side's whole step, ns a record, the median of 21 rounds, and PK1, the median of the rounds' ratios (bar 1.8 at each count):
+
+| Run | best | 1 writer | 8 writers | 64 writers |
+|---|---|---|---|---|
+| [37](results/run-37.txt) | 218.8 | 720.0, **3.101** | 1,140.9, **5.087** | 1,352.0, **6.107** |
+| [38](results/run-38.txt) | 213.2 | 643.4, **2.990** | 1,086.9, **4.943** | 1,228.9, **5.693** |
+| [39](results/run-39.txt) | 208.3 | 649.7, **2.990** | 1,084.8, **5.116** | 1,251.2, **5.862** |
+| the middle of three | 213.2 | 649.7, **2.990** | 1,086.9, **5.087** | 1,251.2, **5.862** |
+
+The parts, the middle of the three runs for each, ns a record, and what the kernel's part takes over best's:
+
+| Part | best | 1 writer | 8 writers | 64 writers | over best at 1 | at 8 | at 64 |
+|---|---|---|---|---|---|---|---|
+| ask read | 57.3 | 151.7 | 155.3 | 151.2 | +94.4 | +98.0 | +93.9 |
+| judge | 121.0 | 299.3 | 515.4 | 614.7 | +178.3 | +394.4 | +493.7 |
+| seal (best's close) | 0.3 | 41.4 | 40.0 | 39.9 | +41.1 | +39.7 | +39.6 |
+| of the seal, the CRC alone | | 40.5 | 39.1 | 39.0 | | | |
+| appended | | 0.2 | 0.2 | 0.2 | +0.2 | +0.2 | +0.2 |
+| committed | | 15.9 | 17.0 | 17.3 | +15.9 | +17.0 | +17.3 |
+| apply | 33.8 | 145.7 | 362.9 | 423.1 | +111.9 | +329.1 | +389.3 |
+| take | 0.4 | 0.2 | 0.3 | 0.3 | -0.2 | -0.1 | -0.1 |
+
+Each part's middle is the middle of its own three, so the parts do not add up to the whole exactly.
+
+- **PK1 is over its bar at every writer count**: the kernel's whole step takes 2.99 times best's at one writer, 5.09 at 8 and 5.86 at 64, the middle of three, against a bar of 1.8. Over the three runs' rounds it spreads from 2.01 to 4.49 at one writer, 2.97 to 7.44 at 8 and 3.33 to 7.59 at 64. So each run ends `FAIL kernel-vs-best` on PK1's three lines alone. It is a reading on the like-for-like frame now, not a forecast: a finding and an open point (DESIGN 7.2). The bar stays.
+- **What the bar leaves the kernel**: 1.8 times best's 213 ns is about 384 ns a record. The kernel takes about 650 at one writer, 1,087 at 8 and 1,251 at 64, so the cuts must take off about 266, 703 and 867 ns a record.
+- **It reads higher than the whole step's reading at step B8** (2.05 to 2.30 at one writer, 3.47 to 3.78 at 8, 4.23 to 4.76 at 64), since the frame is now like for like. Best's side lost its lock, its clock, its chunked apply and its feeder's work inside the step, and reads 208 to 219 ns where its whole step read 245 to 279. The kernel's side reads a little higher too, 643 to 720 ns at one writer where step B8's runs read 559 to 651, with its asks now carrying a version guard; how much of that is the guard and how much the box is not split.
+- **PK8 holds**, at 24.0 to 26.1 ns under its bar of 48. The store frame's `words` over `best` reads 1.403 to 1.412, inside the thirty-six runs kept on it before (1.327 to 1.446), so the store moved nothing. `cold` over `words` reads 1.90 to 1.94, inside 1.75 to 2.14.
+
+The thirty-nine runs kept at a commit, runs 1 to 39, read the store frame's `words` over `best` at 1.327 to 1.446. Runs 37 to 39 are the first kept runs of PK1's whole frame: a later review reads PK1 at each count against them (DESIGN 5.6).
+
+## Where the time goes at step B9a
+
+**By part** (timed, the table above). At one writer the kernel's whole step takes about 437 ns a record more than best's: the judge 178 of it, the apply 112, the ask read 94, the seal 41 (its CRC) and the commit 16. From 1 writer to 64 the judge grows by about 315 ns and the apply by about 277, and no other part grows.
+
+**Cachegrind's counts** (counted, the same on every machine; the whole record is [`results/cachegrind-b9a.txt`](results/cachegrind-b9a.txt)). The bench's count mode (see "Run it") runs each side alone, untimed: one round of 2,000 steps, then 200 steps more. Each count is the run with 200 steps less the run with none, so 51,200 records, less the same for that side's client alone, so what is left is the step alone. The kernel's second pass of the CRC, outside the step's clock, is taken out too. The cache model's last level is set to 2 MiB, one core's own L2 on this box: left to itself it takes the box's shared L3 of 260 MiB, which holds both stores whole and would count no miss past it. The bench is built with its line tables, so each count names its line.
+
+| Side | instructions a record | first-level misses | last-level misses (reads, writes) |
+|---|---|---|---|
+| best | 2,018.5 | 22.71 | 3.55 (3.55, 0.00) |
+| kernel, 1 writer | 5,066.7 | 50.61 | 7.79 (5.05, 2.74) |
+| kernel, 8 writers | 5,072.4 | 50.54 | 11.01 (7.82, 3.19) |
+| kernel, 64 writers | 5,070.4 | 50.60 | 11.63 (8.39, 3.24) |
+
+- **Instructions**: the kernel's step makes about 5,070 a record at every count, 2.5 times best's 2,019. More writers add none.
+- **Last-level misses**: 7.8, 11.0 and 11.6 a record at 1, 8 and 64 writers, against best's 3.55. The warming misses alike on both sides: the judge's touches of the key index entry and of the place's two lines miss 3.03 times a record, best's `find_all` 2.95. The rest of the kernel's misses are its streams': the kept answers (`Layer::note`) 4.27 at one writer, 5.97 at 8 and 6.20 at 64, about half of them writes of the new answer into a block not in the cache; the stream table's find 0.40, 1.78 and 2.15; and the stream's two marks 0.13 to 0.25. Best has none of these.
+- **Where the instructions go**, a record, by function (the record file lists them):
+  - the ask's strict read, about 1,620: `wire::value::walk` 451, `from_utf8` 386, `wire::value::fields` (the check that no key comes twice) 295, and the reader's `varint_long`, `change_as`, `key`, `ask_write` and `guard` 489. Best's `judge::parse`, with `value::skip`, `value::varint` and `path`, takes about 714;
+  - the second walk of each value for left-out tags, `wire::value::find`, 335. Best has none;
+  - the CRC, 164. Best runs none;
+  - the open batch: `put_varint` 143, `put_head` 92 and `Open::put` 89, beside a copy, against best's `Batcher::push` 217, `encode_in_place` 116 and `put_text` 84. No gap here;
+  - the apply: `Rows::change` 203, `place::put` 152 and `place::get` 106, against best's `apply_ops` 62, `set_row_at` 55 and `set_value` 34;
+  - the commit: `Tail::committed` 114;
+  - `Group::step` 630, the judge's and the apply's own lines built into the door, against best's `decide` 163, `find_all` 144 and `Store2::note` 138.
+- **What it says** *(reasoned from the counts and the parts)*: at one writer the gap is mostly instructions, about 3,050 more a record, with about 4.2 more misses, 2.7 of them writes. At 64 writers about 8 more misses a record come on chains where each read waits on the one before (the stream's slot entry, its record, its block's header, its front kept answer), and no pass warms them, so each costs a whole trip to the shared cache or memory. That is the judge's and the apply's growth with writers.
+
+### Candidate cuts, ranked
+
+Ranked by what each could save. Each saving is a guess until the cut is made and measured by DESIGN 5.6's rule: three kept runs in turn with its base's, PK1 below the base's lowest at the count it aims at and not above the highest at the others, cachegrind moving the same way, and no owner's item.
+
+1. **Kept answers in the stream's own record.** The kernel's cost over best's: `Layer::note` misses the last level 4.27 times a record at one writer and 6.20 at 64, where best's notices miss none, and the judge and the apply grow by about 590 ns together from 1 writer to 64. The code: `crates/kernel/src/streams.rs`, `Layer::note`, lines 71 to 89 (line 79 reads the front kept answer); the judge's `end.note` in `judge.rs`, line 242, and the apply's `note` in `apply.rs`, line 489. Why: each of a stream's two layers keeps its answers in a `VecDeque` of its own, a heap block apart from the stream's record. A slot comes back only every 16 steps or so at a million rows, so the block is cold at every writer count, and reading its front and header and writing the new answer each miss. At 64 writers 262,144 streams hold 524,288 such blocks. The cut: one or two kept answers inline in the stream's record, spilling past that to a block or a pool (the dial of DESIGN 7.2), or the blocks warmed in the judge's warming pass. Could save 50 to 150 ns a record at one writer and 150 to 350 at 64 *(a guess: step B6's scratch copy, which touched both layers' first kept answer in the warming, read the apply at 64 writers about 250 ns where it read 419, measured once outside the repo)*.
+2. **The stream table's find in one miss.** The cost: `Streams::find` misses 0.40 times a record at one writer, 1.78 at 8 and 2.15 at 64. Best has no stream table. The code: `streams.rs`, `find`, from line 194: line 202 reads the slot's entry in `slots`, line 206 compares the stream's record in `list`. Why: two reads, the second waiting on the first, and neither warmed: the judge's warming touches the key index and the place, not the stream. The cut: the stream's id kept beside its entry in `slots`, so a probe reads one line, or both warmed in passes as the key index and the place are. Could save up to 150 ns at 64 writers and none at one *(a guess: step B6's scratch copy touched the stream entry in the warming and cut none of the judge, so the low end is nothing)*.
+3. **The strict read's texts and keys made cheaper, the rule unchanged.** The cost: the ask read takes 151 to 155 ns a record where best's parse takes 56 to 58, and about 1,620 instructions where best's takes 714. The code: `crates/wire/src/text.rs`, line 53, `core::str::from_utf8`, a call for each text (about five a record, 386 instructions); `crates/wire/src/value.rs`, `walk` (line 266) and `fields` (line 309). Why: SHAPES 4 asks each text be UTF-8 and no key come twice; best checks neither. The checks stay. The cut: a test that a short text is all ASCII, a word at a time, before `from_utf8`, and the key check of a small object done without a call for each compare. Could save 30 to 60 ns a record *(a guess: about 300 to 500 instructions)*.
+4. **The left-out tags found by the strict read, not by a second walk.** The cost: `wire::value::find` 335 instructions a record; best has none. The code: `crates/kernel/src/judge.rs`, `left_out` (line 407), which calls `find_tag(value, &[ARRAY, BYTES])` at line 417; `wire::value::find_tag`, value.rs line 422. Why: the ask read has just walked the value and seen each tag; the judge walks it again for an array or bytes, which slice 1 leaves out until step B11 (DESIGN 2.5). The cut: the strict read says which tags it saw. Could save 20 to 40 ns a record *(step B6's scratch copy skipped the walk and read the judge 20 to 40 ns lower at one writer, inside its runs' spread, measured once outside the repo)*.
+5. **The apply's own work.** The cost: at one writer the apply takes 146 ns where best's takes 34; besides its kept answer (cut 1), about 460 instructions in `Rows::change`, `place::put` and `place::get`, against best's 151. The code: `crates/kernel/src/apply.rs`, `apply_rows` (line 294) and `Rows::change`; `crates/kernel/src/place.rs`, `put` and `get`. Why: the apply reads the row's old bytes out of its words to save them for the take, packs the new value into words, and reads the change's steps again from the tail row; best copies bytes into its slot. Places in words cost 24 to 26 ns a record in the store frame (PK8), part of this. Could save 20 to 50 ns a record *(a guess, before a split by line)*.
+6. **The CRC.** The cost: 38.8 to 40.7 ns and 164 instructions a record, slice-by-8; best runs its CRC off, and the bar counts the kernel's. The code: `crates/wire/src/crc.rs`, `update`, called from `crates/kernel/src/batch.rs` line 180. The cut: wider tables, slice-by-16, in safe Rust. Could save 5 to 15 ns *(a guess)*. A faster CRC needs `unsafe` or a target feature: a second `unsafe` block is an owner's item (DESIGN 5.6 (d)).
+7. **The commit.** The cost: 15.9 to 17.3 ns and `Tail::committed` 114 instructions a record; best answers inside `decide`, with no commit walk. The code: `crates/kernel/src/tail.rs`, `committed` (line 274): for each tail row a pass, a search of its stream's kept answers (`settle`, line 301) and its answer pushed. No cut is found yet; a few ns at most *(a guess)*.
+
+**Not a cut**: the open batch's copy (`Open::put`), whose writes count fewer instructions than best's encoding.
+
+**Together**, at their high ends, these guesses take off about 320 ns a record at one writer, against the 266 needed, and about 670 at 64 writers, against the 867 needed. So by these guesses PK1 might come under 1.8 at one writer, and not at 8 or 64 *(a guess: arithmetic on the guesses above)*. The cuts come next in step B9a, each measured on this frame.
+
+### A look with link-time optimisation
+
+One run at commit `4007a14` with link-time optimisation, on 2026-12-05 at 11:13 UTC, the box's load 1.6 after its own build ([`lto-look-b9a.txt`](results/lto-look-b9a.txt)). It is not a pin: the pins are read as the workspace builds.
+
+- Best's side: 186.3 ns a record, 13 % under the kept runs' middle (ask read 50.4, judge 109.4, close 0.3, apply 26.5, take 0.3).
+- The kernel's side: 663.5, 1,115.4 and 1,236.5 ns at 1, 8 and 64 writers, about as without.
+- So PK1 read higher: 3.318, 5.706 and 6.318. On this frame the crate line leans a little against best, the other way from the store frame (see "Two limits").
+- The store frame: `words` over `best` 1.241, PK8 22.8 ns.
+
 ## `equals` on wide rows
 
 `wire::value::equals` on an object of `n` keys against the same keys in reverse order, timed against the strict read of the reversed one, with a warm room for its keys. Many calls are timed in each block, the two in turn, 15 rounds; the reading is the median of the rounds' ratios.
@@ -425,13 +556,14 @@ Every try's PK1 falls inside the eight runs' spread as built (1.351 to 1.429) bu
 ## Files
 
 - `Cargo.toml`: the bench, its own workspace, the workspace's release profile.
-- `src/main.rs`: the four forms, the check that they agree, the rounds, and the readings.
-- `src/step.rs`: the reading of the whole step, the kernel's through its door at 1, 8 and 64 writers and best's.
+- `src/main.rs`: the four forms of the store frame, the check that they agree, the rounds, and the readings; and the count mode.
+- `src/step.rs`: PK1's frame since step B9a, the whole step, the kernel's through its door at 1, 8 and 64 writers and best's through its pieces, each side with its client outside the clock; and each side's count for cachegrind.
 - `bytes/`: the kernel's place written as bytes, for PK8 only.
 - `calls.mjs`: the check that the two place forms are called alike in their timed rounds.
-- `plants.mjs`: the mistakes `calls.mjs`, `run.sh` and the bench's check must catch, each planted in a copy of the bench; run it after a change to `calls.mjs`, to `run.sh`, to the bench's forms or either place form, or to the toolchain.
+- `plants.mjs`: the mistakes `calls.mjs`, `run.sh` and the bench's checks must catch, each planted in a copy of the bench; run it after a change to `calls.mjs`, to `run.sh`, to the bench's forms or either place form, or to the toolchain. Since step B9a it plants three mistakes in PK1's frame too (the kernel's asks with no guard, best's take left out, the kernel's take left out), each caught by PK1's check before any round is timed, and it passes the bench with no plant when the run ends `FAIL kernel-vs-best` on PK1's lines alone.
 - `run.sh`: one run, stamped with its commit, toolchain, the call check and start, for `results/`; it stops before the bench if `calls.mjs` fails.
-- `results/run-1.txt` to `run-8.txt`: the eight recorded runs at `3cd718c`, whole; `run-9.txt` to `run-11.txt`: the three at `9cf3378`, after each form's round became a function of its own; `run-12.txt` to `run-15.txt`: the four at `be1889d`, step B4's; `run-16.txt` to `run-18.txt`: the three at `00988e5`, step B5's; `run-19.txt` to `run-21.txt`: the three at `52b8b3e`, after the check of step B5's review fixes; `run-22.txt` to `run-24.txt`: the three at `c0fc179`, step B6's; `run-25.txt` to `run-27.txt`: the three at `5c075b9`, with the first reading of the whole step; `run-28.txt` to `run-30.txt`: the three at `d01fce1`, after the check of step B6's review fixes; `run-31.txt` to `run-33.txt`: the three at `f3d980e`, step B7's; `run-34.txt` to `run-36.txt`: the three at `2346796`, step B8's.
+- `results/run-1.txt` to `run-8.txt`: the eight recorded runs at `3cd718c`, whole; `run-9.txt` to `run-11.txt`: the three at `9cf3378`, after each form's round became a function of its own; `run-12.txt` to `run-15.txt`: the four at `be1889d`, step B4's; `run-16.txt` to `run-18.txt`: the three at `00988e5`, step B5's; `run-19.txt` to `run-21.txt`: the three at `52b8b3e`, after the check of step B5's review fixes; `run-22.txt` to `run-24.txt`: the three at `c0fc179`, step B6's; `run-25.txt` to `run-27.txt`: the three at `5c075b9`, with the first reading of the whole step; `run-28.txt` to `run-30.txt`: the three at `d01fce1`, after the check of step B6's review fixes; `run-31.txt` to `run-33.txt`: the three at `f3d980e`, step B7's; `run-34.txt` to `run-36.txt`: the three at `2346796`, step B8's; `run-37.txt` to `run-39.txt`: the three at `adfc6a5`, the first of PK1's whole frame, step B9a's.
 - `results/in-turn-*.txt`: step B3's commit `9cf3378` and step B4's `be1889d`, three runs of each in turn, from copies of the tree, so `run.sh` stamped `commit none`; each file's first line names the commit copied and its place in the turn.
-- `results/lto-look.txt`: one run built with link-time optimisation, not a pin.
+- `results/lto-look.txt`: one run built with link-time optimisation at step B3, not a pin; `results/lto-look-b9a.txt`: the same on PK1's whole frame at step B9a.
+- `results/cachegrind-b9a.txt`: cachegrind's counts of PK1's frame at step B9a, each side's step alone, a record, by function and by line.
 - `results/dial-*.txt`: the dial tries, each against a copy of the kernel with one constant changed. The copy was not a git checkout, so `run.sh` stamped `commit none`; each file's first line names the commit copied and the constant changed.
