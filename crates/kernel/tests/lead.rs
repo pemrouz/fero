@@ -573,11 +573,13 @@ fn an_entry_a_new_leader_wrote_at_an_index_judged_here_applies_from_its_bytes() 
 /// `row-store.9`'s site at the loss: every tail row and batch row goes, so
 /// an apply between the loss and the next gain finds no row of the term
 /// lost, even for an entry this copy appended, and pops none. With the
-/// `tally` feature the apply touches no tail row and no batch row. The
-/// apply's own check of the term would still apply such an entry from its
-/// bytes, so this count is the one witness of the site at the loss: with
-/// that site alone switched off, the rows of the batches appended stay
-/// and the apply pops them (DESIGN 4.1, gate 10).
+/// `tally` feature the apply touches no tail row and no batch row. It runs
+/// with every rule on, so it pins the site's code, not its marker: a loss
+/// that kept the rows of the batches appended turns no event table red,
+/// since the apply's own check of the term still applies such an entry
+/// from its bytes, and this count is the one test that sees the apply pop
+/// them. The marker bites in the runner's test of step B7's markers, where
+/// E9's and E10's tables go red only through it (DESIGN 4.1, gate 10).
 #[cfg(feature = "tally")]
 #[test]
 fn a_loss_leaves_no_row_for_an_apply_before_the_next_gain() {

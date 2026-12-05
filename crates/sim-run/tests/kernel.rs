@@ -189,8 +189,10 @@ fn each_rule_step_b7_marks_bites_in_its_events_table() {
     // answers; the drop's, the gain's and the loss's for the log end each
     // builds again; the drop's for its rebuild. B6's `row-store.9` has a
     // site in the loss since B7, and the gain's, the loss's and the cut's
-    // tables each apply an entry the copy did not judge in its term. A new
-    // copy stays green.
+    // tables each apply an entry the copy did not judge in its term. The
+    // loss's and the cut's go red only through the site in the loss, so
+    // here is where that site's marker bites (the kernel's design, 4.1). A
+    // new copy stays green.
     let ids: [(&str, &[&str]); 4] = [
         ("writer-judging.3", &["loss (E9)"]),
         ("writer-judging.5", &["drop (E5)", "gain (E8)", "loss (E9)"]),

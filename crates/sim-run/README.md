@@ -176,4 +176,5 @@ apply's three tables red (from bytes, from tail rows and the follower's), and ea
 `row-store.2`, `row-store.9` and `stream-numbers.5` the apply's from tail rows (E7); and each
 step B7 marks turns its own tables red: `writer-judging.3` the loss's (E9), `writer-judging.5` the
 drop's (E5), the gain's (E8) and the loss's, `writer-judging.11` the drop's, and `row-store.9`, with
-a site in the loss since B7, the gain's, the loss's and the cut's (E10) besides E7's.
+a site in the loss since B7, the gain's, the loss's and the cut's (E10) besides E7's. The loss's and
+the cut's go red only through the site in the loss, so this test is where that site's marker bites.
