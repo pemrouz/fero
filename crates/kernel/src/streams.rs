@@ -16,6 +16,15 @@
 //! keeps what the judge's floors pruned from the log end. A stream shows
 //! in a layer's view only once that layer has noted it.
 //!
+//! **Kept answers at home** (DESIGN 2.2, 5.6 cut 1). A stream is two
+//! cache lines: its name and its log-end layer, which the judge reads, in
+//! the first, and its applied layer, which the apply writes, in the
+//! second. Each layer keeps its first [`HOME`] answers in the stream's own
+//! record and spills the rest to a list beside the streams, read only when
+//! the layer says it holds some, so a steady note reaches no block of its
+//! own (CP10). A heap block a layer cost two misses one after the other
+//! with many writers: the stream's line, then its block.
+//!
 //! **Its own index.** `(slot, stream)` finds a stream's number in an open
 //! addressing table of its own, linear probing, entries `id + 1`, 0 empty,
 //! that doubles past half full. Streams are never taken out in slice 1.
@@ -26,49 +35,186 @@ use alloc::collections::VecDeque;
 use alloc::vec;
 use alloc::vec::Vec;
 use rule::rule;
-use wire::num::{ix, len32};
+use wire::num::{ix, ix8, len32};
 use wire::Version;
 
 use crate::tail::BATCH;
 
+/// How many kept answers a layer holds in its stream's own record before
+/// the rest go to the stream's spill: the pool's dial (DESIGN 7.2), first
+/// value 1, since a writer's numbers in one slot's stream jump by about
+/// the slot count, so a layer in steady state holds one.
+pub(crate) const HOME: u8 = 1;
+
 /// An answer kept for one number of a stream: what a repeat of that number
-/// is answered.
+/// is answered. 32 bytes: the version a done answer names and the version
+/// a `conflict` names are never both there, so one word holds whichever
+/// is, as its number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Kept {
     pub(crate) number: u64,
-    pub(crate) code: u8,
-    pub(crate) skipped: bool,
-    pub(crate) version: Option<Version>,
-    pub(crate) current: Option<Version>,
     /// The index of the log entry that holds its record. On the log-end
     /// layer, until the commit reaches its record, the local number of the
     /// batch that holds it, tagged with [`BATCH`] (`tail.rs`).
     pub(crate) at: u64,
+    /// The number of `version` or of `current`, as `which` says.
+    ver: u64,
+    pub(crate) code: u8,
+    pub(crate) skipped: bool,
+    /// 0 neither, 1 `version`, 2 `current`.
+    which: u8,
 }
 
-/// One stream of one slot, in both layers.
+impl Kept {
+    /// An empty room for a kept answer.
+    const NONE: Kept = Kept { number: 0, at: 0, ver: 0, code: 0, skipped: false, which: 0 };
+
+    /// A kept answer. At most one of `version` and `current` is given.
+    ///
+    /// # Panics
+    /// When both are given, which no answer names.
+    pub(crate) fn new(
+        number: u64,
+        code: u8,
+        skipped: bool,
+        version: Option<Version>,
+        current: Option<Version>,
+        at: u64,
+    ) -> Kept {
+        let (ver, which) = match (version, current) {
+            (None, None) => (0, 0),
+            (Some(v), None) => (v.number(), 1),
+            (None, Some(c)) => (c.number(), 2),
+            (Some(_), Some(_)) => panic!("kernel: a kept answer names one version at most"),
+        };
+        Kept { number, at, ver, code, skipped, which }
+    }
+
+    /// The version a done answer names.
+    pub(crate) fn version(&self) -> Option<Version> {
+        (self.which == 1).then(|| back(self.ver))
+    }
+
+    /// The row's version a `conflict` names.
+    pub(crate) fn current(&self) -> Option<Version> {
+        (self.which == 2).then(|| back(self.ver))
+    }
+}
+
+/// A version from its number, which [`Kept::new`] took from a version.
+fn back(n: u64) -> Version {
+    match Version::from_number(n) {
+        Ok(v) => v,
+        Err(why) => panic!("kernel: a kept answer's version {n} reads back: {why:?}"),
+    }
+}
+
+/// One stream of one slot, in both layers. Two cache lines: its name and
+/// its log-end layer, which the judge reads, in the first; its applied
+/// layer, which the apply writes, in the second.
 #[derive(Debug)]
+#[repr(C, align(64))]
 pub(crate) struct Stream {
     pub(crate) slot: u16,
     pub(crate) stream: u64,
-    pub(crate) applied: Layer,
     pub(crate) end: Layer,
+    pub(crate) applied: Layer,
 }
 
 /// One layer of a stream: whether it has noted the stream, its mark, and
-/// its kept answers by rising number.
-#[derive(Debug, Default)]
+/// its kept answers by rising number: up to [`HOME`] in the layer itself,
+/// then, only once those are full, the rest in its spill.
+#[derive(Debug)]
 pub(crate) struct Layer {
-    pub(crate) noted: bool,
     pub(crate) mark: u64,
-    pub(crate) kept: VecDeque<Kept>,
+    home: [Kept; ix8(HOME)],
+    /// How many of `home` hold an answer.
+    n: u8,
+    pub(crate) noted: bool,
+    /// Whether its spill holds any answer: only when `home` is full.
+    more: bool,
+}
+
+impl Default for Layer {
+    fn default() -> Layer {
+        Layer { mark: 0, home: [Kept::NONE; ix8(HOME)], n: 0, noted: false, more: false }
+    }
+}
+
+/// A stream's spills, one a layer: the kept answers past [`HOME`], each
+/// above every answer at home. Apart from the stream's record, so a
+/// stream whose layers hold no more than [`HOME`] never reads them.
+#[derive(Debug, Default)]
+pub(crate) struct Spill {
+    end: VecDeque<Kept>,
+    applied: VecDeque<Kept>,
+}
+
+/// Which layer of a stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Side {
+    /// At the log end: the judge's and a gain's fold.
+    End,
+    /// As applied.
+    Applied,
+}
+
+/// A layer's spill, to change, found only when it is read: a layer that
+/// holds no answer past its home never reads its stream's spills.
+pub(crate) struct SpillOf<'a> {
+    spills: &'a mut [Spill],
+    id: u32,
+    side: Side,
+}
+
+impl SpillOf<'_> {
+    fn get(&mut self) -> &mut VecDeque<Kept> {
+        self.spills[ix(self.id)].of(self.side)
+    }
+}
+
+/// A layer's spill, to read, found only when it is read.
+pub(crate) struct SpillAt<'a> {
+    spills: &'a [Spill],
+    id: u32,
+    side: Side,
+}
+
+impl<'a> SpillAt<'a> {
+    fn get(&self) -> &'a VecDeque<Kept> {
+        let s = &self.spills[ix(self.id)];
+        match self.side {
+            Side::End => &s.end,
+            Side::Applied => &s.applied,
+        }
+    }
 }
 
 impl Layer {
+    /// Its answers at home, by rising number.
+    fn home(&self) -> &[Kept] {
+        &self.home[..ix8(self.n)]
+    }
+
+    /// Drops the lowest answer, filling its home from the spill.
+    fn pop_front(&mut self, spill: &mut SpillOf<'_>) {
+        let n = ix8(self.n);
+        self.home.copy_within(1..n, 0);
+        self.n -= 1;
+        if self.more {
+            let far = spill.get();
+            if let Some(k) = far.pop_front() {
+                self.home[n - 1] = k;
+                self.n += 1;
+            }
+            self.more = !far.is_empty();
+        }
+    }
+
     /// Notes a record of number `k.number` with the writer's `floor`: the
     /// mark rises to it unless `raise` is off, the answers below the floor
     /// go, and its answer is kept.
-    pub(crate) fn note(&mut self, floor: u64, k: Kept, raise: bool) {
+    pub(crate) fn note(&mut self, mut spill: SpillOf<'_>, floor: u64, k: Kept, raise: bool) {
         self.noted = true;
         if raise {
             self.mark = self.mark.max(k.number);
@@ -76,45 +222,114 @@ impl Layer {
         // An answer is kept until the writer's floor passes it. Off, every
         // answer kept before goes.
         let keep = rule!("stream-numbers.9", floor, off = u64::MAX);
-        while self.kept.front().is_some_and(|f| f.number < keep) {
-            self.kept.pop_front();
+        while self.n > 0 && self.home[0].number < keep {
+            self.pop_front(&mut spill);
         }
-        match self.kept.back() {
-            Some(b) if b.number >= k.number => match self.kept.binary_search_by_key(&k.number, |f| f.number) {
-                Ok(i) => self.kept[i] = k,
-                Err(i) => self.kept.insert(i, k),
-            },
-            _ => self.kept.push_back(k),
+        let n = ix8(self.n);
+        match self.home().iter().position(|h| h.number >= k.number) {
+            // Its number again: its answer is replaced.
+            Some(i) if self.home[i].number == k.number => self.home[i] = k,
+            // Below an answer at home: it goes in there, and a full home's
+            // last answer goes to the front of the spill.
+            Some(i) => {
+                if n == ix8(HOME) {
+                    spill.get().push_front(self.home[n - 1]);
+                    self.more = true;
+                    self.home.copy_within(i..n - 1, i + 1);
+                } else {
+                    self.home.copy_within(i..n, i + 1);
+                    self.n += 1;
+                }
+                self.home[i] = k;
+            }
+            // Above every answer, with room at home, so the spill is empty.
+            None if n < ix8(HOME) => {
+                self.home[n] = k;
+                self.n += 1;
+            }
+            // Above every answer at home, which is full: into the spill.
+            None => {
+                let far = spill.get();
+                match far.binary_search_by_key(&k.number, |f| f.number) {
+                    Ok(j) => far[j] = k,
+                    Err(j) => far.insert(j, k),
+                }
+                self.more = true;
+            }
         }
     }
 
     /// The answer kept for `number`, if any.
-    pub(crate) fn kept(&self, number: u64) -> Option<Kept> {
-        self.kept.binary_search_by_key(&number, |f| f.number).ok().map(|i| self.kept[i])
+    pub(crate) fn kept(&self, spill: SpillAt<'_>, number: u64) -> Option<Kept> {
+        if let Some(h) = self.home().iter().find(|h| h.number >= number) {
+            return (h.number == number).then_some(*h);
+        }
+        if !self.more {
+            return None;
+        }
+        let far = spill.get();
+        far.binary_search_by_key(&number, |f| f.number).ok().map(|j| far[j])
     }
 
     /// The commit reached the record of `number`: its kept answer, if it
     /// still names the record by `from`, names it by `index` from now on.
-    pub(crate) fn settle(&mut self, number: u64, from: u64, index: u64) {
-        if let Ok(i) = self.kept.binary_search_by_key(&number, |f| f.number) {
-            let k = &mut self.kept[i];
-            if k.at == from {
-                k.at = index;
+    pub(crate) fn settle(&mut self, mut spill: SpillOf<'_>, number: u64, from: u64, index: u64) {
+        let k = match self.home().iter().position(|h| h.number >= number) {
+            Some(i) => &mut self.home[i],
+            None if self.more => {
+                let far = spill.get();
+                match far.binary_search_by_key(&number, |f| f.number) {
+                    Ok(j) => &mut far[j],
+                    Err(_) => return,
+                }
             }
+            None => return,
+        };
+        if k.number == number && k.at == from {
+            k.at = index;
+        }
+    }
+
+    /// Each kept answer, by rising number.
+    pub(crate) fn each<'a>(&'a self, spill: SpillAt<'a>) -> impl Iterator<Item = &'a Kept> + 'a {
+        let far = if self.more { Some(spill.get()) } else { None };
+        self.home().iter().chain(far.into_iter().flatten())
+    }
+}
+
+impl Spill {
+    fn of(&mut self, side: Side) -> &mut VecDeque<Kept> {
+        match side {
+            Side::End => &mut self.end,
+            Side::Applied => &mut self.applied,
         }
     }
 }
 
 impl Stream {
+    fn layer(&mut self, side: Side) -> &mut Layer {
+        match side {
+            Side::End => &mut self.end,
+            Side::Applied => &mut self.applied,
+        }
+    }
+
     /// Sets the log-end layer back to the applied one: its noting, its
     /// mark and its kept answers (a loss, a drop and a gain's start, step
     /// B7).
-    pub(crate) fn reset_end(&mut self) {
+    fn reset_end(&mut self, spill: &mut Spill) {
         let Stream { applied, end, .. } = self;
         end.noted = applied.noted;
         end.mark = applied.mark;
-        end.kept.clear();
-        end.kept.extend(applied.kept.iter().copied());
+        end.home = applied.home;
+        end.n = applied.n;
+        if end.more {
+            spill.end.clear();
+        }
+        end.more = applied.more;
+        if applied.more {
+            spill.end.extend(spill.applied.iter().copied());
+        }
     }
 }
 
@@ -126,6 +341,8 @@ pub(crate) struct Streams {
     /// How many slots the index has, a power of two.
     size: u32,
     list: Vec<Stream>,
+    /// Each stream's spills, by its number.
+    spills: Vec<Spill>,
     /// How many finds it made, when the tally is built (CP3).
     #[cfg(feature = "tally")]
     pub(crate) finds: u64,
@@ -145,8 +362,8 @@ impl Streams {
     #[cfg(feature = "tally")]
     pub(crate) fn room(&self) -> u64 {
         use crate::tally::cap;
-        let kept = self.list.iter().map(|s| cap(&s.applied.kept) + cap(&s.end.kept)).sum::<u64>();
-        cap(&self.slots) + cap(&self.list) + kept
+        let kept = self.spills.iter().map(|s| cap(&s.applied) + cap(&s.end)).sum::<u64>();
+        cap(&self.slots) + cap(&self.list) + cap(&self.spills) + kept
     }
 
     pub(crate) fn new() -> Streams {
@@ -154,6 +371,7 @@ impl Streams {
             slots: vec![0; ix(START)],
             size: START,
             list: Vec::new(),
+            spills: Vec::new(),
             #[cfg(feature = "tally")]
             finds: 0,
             #[cfg(feature = "tally")]
@@ -163,8 +381,9 @@ impl Streams {
 
     /// How many streams it handed out, to read or to write, counted inside
     /// each way out of the table, whoever asked (PK7): one for each
-    /// [`Streams::get`], [`Streams::get_mut`] and [`Streams::mark`], and
-    /// every stream for each [`Streams::all`] and [`Streams::reset_ends`].
+    /// [`Streams::note`], [`Streams::kept`], [`Streams::settle`],
+    /// [`Streams::reset_end`] and [`Streams::mark`], and every stream for
+    /// each [`Streams::all`] and [`Streams::reset_ends`].
     /// Those are the only ways to a stream's layers but the tally's own
     /// measure of room, so a walk of every stream's layers shows here,
     /// wherever it is made. A find's probe reads streams' names, not their
@@ -212,6 +431,7 @@ impl Streams {
         }
         let id = len32(&self.list).filter(|&n| n < u32::MAX).expect("kernel: fewer than 2^32 streams in a group");
         self.list.push(Stream { slot, stream, applied: Layer::default(), end: Layer::default() });
+        self.spills.push(Spill::default());
         self.slots[ix(at)] = id + 1;
         if u64::from(id + 1) * 2 > u64::from(self.size) {
             self.grow();
@@ -220,15 +440,55 @@ impl Streams {
     }
 
     /// The stream numbered `id`.
+    #[cfg(test)]
     pub(crate) fn get(&self, id: u32) -> &Stream {
         self.hand(1);
         &self.list[ix(id)]
     }
 
-    /// The stream numbered `id`, to change.
-    pub(crate) fn get_mut(&mut self, id: u32) -> &mut Stream {
+    /// Notes a record in a layer of the stream numbered `id`
+    /// ([`Layer::note`]).
+    pub(crate) fn note(&mut self, id: u32, side: Side, floor: u64, k: Kept, raise: bool) {
         self.hand(1);
-        &mut self.list[ix(id)]
+        let spill = SpillOf { spills: self.spills.as_mut_slice(), id, side };
+        self.list[ix(id)].layer(side).note(spill, floor, k, raise);
+    }
+
+    /// The answer a layer of the stream numbered `id` keeps for `number`.
+    pub(crate) fn kept(&self, id: u32, side: Side, number: u64) -> Option<Kept> {
+        self.hand(1);
+        let (s, spill) = (&self.list[ix(id)], SpillAt { spills: &self.spills, id, side });
+        match side {
+            Side::End => s.end.kept(spill, number),
+            Side::Applied => s.applied.kept(spill, number),
+        }
+    }
+
+    /// The commit reached a record of the stream numbered `id`
+    /// ([`Layer::settle`]).
+    pub(crate) fn settle(&mut self, id: u32, side: Side, number: u64, from: u64, index: u64) {
+        self.hand(1);
+        let spill = SpillOf { spills: self.spills.as_mut_slice(), id, side };
+        self.list[ix(id)].layer(side).settle(spill, number, from, index);
+    }
+
+    /// Sets the stream numbered `id`'s log-end layer back to its applied
+    /// one: its noting, its mark and its kept answers (a loss, a drop and
+    /// a gain's start, step B7).
+    pub(crate) fn reset_end(&mut self, id: u32) {
+        self.hand(1);
+        self.list[ix(id)].reset_end(&mut self.spills[ix(id)]);
+    }
+
+    /// Each answer a layer of the stream numbered `id` keeps, by rising
+    /// number. It reaches a stream [`Streams::all`] handed out.
+    pub(crate) fn each(&self, id: u32, side: Side) -> impl Iterator<Item = &Kept> + '_ {
+        let (s, spill) = (&self.list[ix(id)], SpillAt { spills: &self.spills, id, side });
+        let l = match side {
+            Side::End => &s.end,
+            Side::Applied => &s.applied,
+        };
+        l.each(spill)
     }
 
     /// The mark the judge reads: the stream's at the log end. Off, the
@@ -249,8 +509,8 @@ impl Streams {
     /// start, since a follower's apply notes only the applied layer.
     pub(crate) fn reset_ends(&mut self) {
         self.hand(self.every());
-        for s in &mut self.list {
-            s.reset_end();
+        for (s, spill) in self.list.iter_mut().zip(&mut self.spills) {
+            s.reset_end(spill);
         }
     }
 
@@ -296,7 +556,20 @@ mod tests {
 
     fn kept(number: u64) -> Kept {
         let version = Some(Version::new(0, number).unwrap());
-        Kept { number, code: 0, skipped: false, version, current: None, at: BATCH }
+        Kept::new(number, 0, false, version, None, BATCH)
+    }
+
+    /// The spill of a layer alone, to change and to read.
+    fn far(spills: &mut [Spill]) -> SpillOf<'_> {
+        SpillOf { spills, id: 0, side: Side::End }
+    }
+
+    fn near(spills: &[Spill]) -> SpillAt<'_> {
+        SpillAt { spills, id: 0, side: Side::End }
+    }
+
+    fn numbers(l: &Layer, spills: &[Spill]) -> Vec<u64> {
+        l.each(near(spills)).map(|k| k.number).collect()
     }
 
     #[test]
@@ -361,19 +634,111 @@ mod tests {
 
     #[test]
     fn a_layer_raises_its_mark_keeps_answers_in_order_and_prunes_below_the_floor() {
-        let mut l = Layer::default();
-        l.note(0, kept(3), true);
-        l.note(0, kept(1), true);
-        l.note(0, kept(2), false);
+        let (mut l, mut sp) = (Layer::default(), vec![Spill::default()]);
+        l.note(far(&mut sp), 0, kept(3), true);
+        l.note(far(&mut sp), 0, kept(1), true);
+        l.note(far(&mut sp), 0, kept(2), false);
         assert_eq!((l.noted, l.mark), (true, 3));
-        assert_eq!(l.kept.iter().map(|k| k.number).collect::<Vec<_>>(), [1, 2, 3]);
+        assert_eq!(numbers(&l, &sp), [1, 2, 3]);
         // A number noted again replaces its answer.
         let again = Kept { code: 50, ..kept(2) };
-        l.note(0, again, true);
-        assert_eq!(l.kept(2), Some(again));
+        l.note(far(&mut sp), 0, again, true);
+        assert_eq!(l.kept(near(&sp), 2), Some(again));
         // The floor drops what is below it, never the mark.
-        l.note(3, kept(5), true);
-        assert_eq!(l.kept.iter().map(|k| k.number).collect::<Vec<_>>(), [3, 5]);
-        assert_eq!((l.mark, l.kept(1)), (5, None));
+        l.note(far(&mut sp), 3, kept(5), true);
+        assert_eq!(numbers(&l, &sp), [3, 5]);
+        assert_eq!((l.mark, l.kept(near(&sp), 1)), (5, None));
+    }
+
+    /// Every way into a layer, against a plain sorted list: answers noted
+    /// in and out of order, replaced, pruned by floors, settled and read,
+    /// across the home's edge and the spill's.
+    #[test]
+    fn a_layer_holds_its_answers_at_home_and_in_its_spill_as_one_list() {
+        let mut x = 0x2545_f491_4f6c_dd1du64;
+        let mut draw = |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x % n
+        };
+        for _ in 0..200 {
+            let (mut l, mut sp) = (Layer::default(), vec![Spill::default()]);
+            let mut want: Vec<Kept> = Vec::new();
+            let mut floor = 0;
+            for step in 0..60u64 {
+                let number = floor + draw(12);
+                let k = Kept::new(number, u8::try_from(step % 7).unwrap(), false, None, None, BATCH | step);
+                if draw(5) == 0 {
+                    floor += draw(4);
+                }
+                l.note(far(&mut sp), floor, k, true);
+                want.retain(|w| w.number >= floor);
+                match want.binary_search_by_key(&number, |w| w.number) {
+                    Ok(i) => want[i] = k,
+                    Err(i) => want.insert(i, k),
+                }
+                if draw(3) == 0 {
+                    let n = floor + draw(12);
+                    l.settle(far(&mut sp), n, BATCH | (step.saturating_sub(1)), 7);
+                    if let Ok(i) = want.binary_search_by_key(&n, |w| w.number) {
+                        if want[i].at == BATCH | (step.saturating_sub(1)) {
+                            want[i].at = 7;
+                        }
+                    }
+                }
+                assert_eq!(l.each(near(&sp)).copied().collect::<Vec<_>>(), want);
+                for n in 0..floor + 14 {
+                    let w = want.binary_search_by_key(&n, |w| w.number).ok().map(|i| want[i]);
+                    assert_eq!(l.kept(near(&sp), n), w);
+                }
+                assert_eq!(ix8(l.n), want.len().min(ix8(HOME)), "the home fills first");
+                assert_eq!(l.more, want.len() > ix8(HOME), "the spill holds only what the home cannot");
+                assert_eq!(l.more, !sp[0].end.is_empty(), "the layer knows whether its spill holds any");
+            }
+        }
+    }
+
+    /// CP10's count: notes on both layers of 64 streams, each floor
+    /// passing the answer before, as the bench's writers' floors do, keep
+    /// every answer at home, so the table's room does not move. A note that
+    /// reached a block of its own would show as room.
+    #[cfg(feature = "tally")]
+    #[test]
+    fn steady_notes_keep_their_answers_in_the_stream_record() {
+        let mut s = Streams::new();
+        let ids: Vec<u32> = (0..64u16).map(|slot| s.find(slot, 7)).collect();
+        let room = s.room();
+        for n in 1..=1_000u64 {
+            for &id in &ids {
+                s.note(id, Side::End, n, kept(n), true);
+                s.settle(id, Side::End, n, BATCH, n);
+                s.note(id, Side::Applied, n, Kept { at: n, ..kept(n) }, true);
+            }
+        }
+        assert_eq!(s.room(), room, "a steady note made room");
+        for &id in &ids {
+            for side in [Side::End, Side::Applied] {
+                let held: Vec<u64> = s.each(id, side).map(|k| k.number).collect();
+                assert_eq!(held, [1_000], "one answer kept, at home");
+            }
+            assert_eq!(s.kept(id, Side::End, 1_000).map(|k| k.at), Some(1_000), "settled");
+        }
+    }
+
+    /// CP10's layout: a kept answer is 32 bytes, and a stream two cache
+    /// lines with all the judge reads, its slot, its stream number and its
+    /// log-end layer with the answer kept at home, in the first.
+    #[test]
+    fn a_kept_answer_is_32_bytes_and_a_stream_two_lines() {
+        assert_eq!(size_of::<Kept>(), 32);
+        assert_eq!((size_of::<Stream>(), align_of::<Stream>()), (128, 64));
+        assert!(core::mem::offset_of!(Stream, end) + size_of::<Layer>() <= 64, "the log-end layer ends in line 1");
+        assert!(core::mem::offset_of!(Stream, slot) < 64 && core::mem::offset_of!(Stream, stream) < 64);
+        assert_eq!(core::mem::offset_of!(Stream, applied), 64);
+        let k = Kept::new(4, 50, false, None, Some(Version::new(3, 9).unwrap()), 1);
+        assert_eq!((k.version(), k.current()), (None, Some(Version::new(3, 9).unwrap())));
+        let k = Kept::new(4, 0, false, Some(Version::new(3, 9).unwrap()), None, 1);
+        assert_eq!((k.version(), k.current()), (Some(Version::new(3, 9).unwrap()), None));
     }
 }

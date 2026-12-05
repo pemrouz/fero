@@ -71,6 +71,7 @@ use crate::index::Id;
 use crate::input::Entry;
 use crate::judge::CONFLICT;
 use crate::place::KeyWords;
+use crate::streams::Side;
 use crate::tail::{Bytes, Kind, Row, Spot};
 
 /// The refusal a deposed leader gives every answer still waiting: it cannot
@@ -212,7 +213,7 @@ impl Group {
                     let pl = c.place_mut(p);
                     pl.set_end(pl.applied(), pl.here_applied());
                 }
-                streams.get_mut(r.sid).reset_end();
+                streams.reset_end(r.sid);
                 seq.reset_end(r.slot);
             }
             time.end = time.applied;
@@ -295,7 +296,7 @@ impl Group {
             };
             let sid = streams.find(slot, numbers.stream);
             let k = kept(&rec.body, numbers.number, v, before, e.index);
-            streams.get_mut(sid).end.note(numbers.floor, k, true);
+            streams.note(sid, Side::End, numbers.floor, k, true);
             let (kind, answer, path, value) = match (change, &rec.body) {
                 (Some(ch), _) => {
                     let remove = match ch.ty() {

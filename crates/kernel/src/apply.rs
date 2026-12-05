@@ -93,7 +93,7 @@ use crate::input::{Entry, GroupOpts};
 use crate::judge::CONFLICT;
 use crate::overlay::Overlay;
 use crate::place::KeyWords;
-use crate::streams::{Kept, Streams};
+use crate::streams::{Kept, Side, Streams};
 use crate::tail::{Bytes as TailBytes, Kind, Spot};
 #[cfg(feature = "tally")]
 use crate::tally::{size, Touched};
@@ -489,7 +489,7 @@ pub(crate) fn check_head(opts: &GroupOpts, e: Entry<'_>, head: &Head, base: u64,
 fn note(streams: &mut Streams, sid: u32, floor: u64, k: Kept) {
     // The mark rises with each record applied. Off, it stays.
     let raise = rule!("stream-numbers.5", true, off = false);
-    streams.get_mut(sid).applied.note(floor, k, raise);
+    streams.note(sid, Side::Applied, floor, k, raise);
 }
 
 /// A record's version: its slot sequence under epoch 0.
@@ -517,7 +517,7 @@ fn kept_of(kind: Kind, number: u64, v: Version, before: Version, index: u64) -> 
         Kind::Nothing => (0, Some(before), None),
         Kind::Refusal(code) => (code, None, (code == CONFLICT).then_some(before)),
     };
-    Kept { number, code, skipped: false, version, current, at: index }
+    Kept::new(number, code, false, version, current, index)
 }
 
 /// A record's row steps, its numbers and its change, or `None` for a
@@ -543,7 +543,7 @@ pub(crate) fn kept(body: &Body<'_>, number: u64, v: Version, before: Version, in
         }
         _ => (0, Some(v), None, false),
     };
-    Kept { number, code, skipped, version, current, at: index }
+    Kept::new(number, code, skipped, version, current, index)
 }
 
 #[cfg(test)]

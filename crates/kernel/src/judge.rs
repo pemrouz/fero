@@ -59,7 +59,7 @@ use crate::group::Group;
 use crate::index::Id;
 use crate::input::Ask;
 use crate::place::KeyWords;
-use crate::streams::{committed, Kept};
+use crate::streams::{committed, Kept, Side};
 use crate::tail::{Kind, Row, Spot, BATCH};
 #[cfg(feature = "tally")]
 use crate::tally::size;
@@ -238,8 +238,8 @@ impl Group {
             }
         }
         let at = self.tail.open_mark();
-        let kept = Kept { number: p.number, code: DONE, skipped: false, version: Some(v), current: None, at };
-        self.streams.get_mut(sid).end.note(p.floor, kept, true);
+        let kept = Kept::new(p.number, DONE, false, Some(v), None, at);
+        self.streams.note(sid, Side::End, p.floor, kept, true);
         // The mark and the kept answer.
         touch!(self.tally, streams, 8 + size::<Kept>());
         let kind = if remove { Kind::Remove } else { Kind::Update };
@@ -285,13 +285,13 @@ impl Group {
     /// committed, or `skipped` once it is not kept.
     fn repeat(&mut self, ask: &Ask<'_>, sid: u32, mark: u64, fx: &mut Effects) {
         count!(self, repeats);
-        match self.streams.get(sid).end.kept(ask.parts.number) {
+        match self.streams.kept(sid, Side::End, ask.parts.number) {
             Some(k) => {
                 let commit = self.tail.commit;
                 if k.at & BATCH != 0 || k.at > commit {
                     count!(self, repeats_tail);
                 }
-                let a = answer(ask, k.code, k.version, k.current, k.skipped);
+                let a = answer(ask, k.code, k.version(), k.current(), k.skipped);
                 if committed(&k, commit) {
                     fx.answers.push(a);
                 } else {
@@ -335,8 +335,8 @@ impl Group {
         let rows = ask.parts.write.change.rows();
         let w = self.open.put(&mut self.seq, slot, n, Put::Outcome(&rows, Outcome::Refusal(code)));
         touch!(self.tally, seqs, 8);
-        let kept = Kept { number: n.number, code, skipped: false, version: None, current, at: self.tail.open_mark() };
-        self.streams.get_mut(sid).end.note(n.floor, kept, true);
+        let kept = Kept::new(n.number, code, false, None, current, self.tail.open_mark());
+        self.streams.note(sid, Side::End, n.floor, kept, true);
         touch!(self.tally, streams, 8 + size::<Kept>());
         self.keep(ask, slot, sid, n, Kind::Refusal(code), spot, w, current.unwrap_or(Version::ZERO), fx);
         judged(fx, verdict, Some(version_of(w.seq)), n.number);
@@ -373,8 +373,8 @@ impl Group {
         let w = self.open.put(&mut self.seq, slot, n, Put::Outcome(&rows, Outcome::Nothing));
         touch!(self.tally, seqs, 8);
         let at = self.tail.open_mark();
-        let kept = Kept { number: n.number, code: DONE, skipped: false, version: Some(v), current: None, at };
-        self.streams.get_mut(sid).end.note(n.floor, kept, true);
+        let kept = Kept::new(n.number, DONE, false, Some(v), None, at);
+        self.streams.note(sid, Side::End, n.floor, kept, true);
         touch!(self.tally, streams, 8 + size::<Kept>());
         self.keep(ask, slot, sid, n, Kind::Nothing, spot, w, v, fx);
         judged(fx, Verdict::Nothing(v), Some(version_of(w.seq)), n.number);

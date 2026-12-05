@@ -45,7 +45,7 @@ use wire::Version;
 use crate::effect::{Answer, Effects, Reply};
 use crate::judge::CONFLICT;
 use crate::overlay::Overlay;
-use crate::streams::Streams;
+use crate::streams::{Side, Streams};
 #[cfg(feature = "tally")]
 use crate::tally::{size, Touched};
 
@@ -298,7 +298,7 @@ impl Tail {
             let from = ix(*done_rows);
             for (r, k) in rows.range_mut(from..from + ix(b.rows)).zip(*done_rows..) {
                 pass(*popped + u64::from(k), fx);
-                streams.get_mut(r.sid).end.settle(r.number, BATCH | b.number, b.index);
+                streams.settle(r.sid, Side::End, r.number, BATCH | b.number, b.index);
                 touch!(self, streams, 8);
                 if let Some((reply, copy)) = r.reply.take() {
                     fx.answers.push(r.answer(reply, copy));

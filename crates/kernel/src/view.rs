@@ -30,6 +30,7 @@ use crate::group::Group;
 use crate::index::{Id, Index};
 use crate::input::GroupOpts;
 use crate::place::KeyWords;
+use crate::streams::Side;
 #[cfg(feature = "tally")]
 use crate::tally::Tally;
 use crate::window::Then;
@@ -133,11 +134,11 @@ impl Group {
         for (slot, &seq) in (0u32..).zip(self.seq.applied_all()) {
             f(TableItem::Seq { slot, seq });
         }
-        for s in self.streams.all().iter().filter(|s| s.applied.noted) {
+        for (i, s) in (0u32..).zip(self.streams.all()).filter(|(_, s)| s.applied.noted) {
             let (slot, stream) = (u32::from(s.slot), s.stream);
             f(TableItem::Mark { slot, stream, mark: s.applied.mark });
-            for k in &s.applied.kept {
-                let (number, code, version, current, index) = (k.number, k.code, k.version, k.current, k.at);
+            for k in self.streams.each(i, Side::Applied) {
+                let (number, code, version, current, index) = (k.number, k.code, k.version(), k.current(), k.at);
                 f(TableItem::Kept { slot, stream, number, code, version, current, index });
             }
         }
@@ -163,11 +164,11 @@ impl Group {
         for (slot, &seq) in (0u32..).zip(self.seq.end_all()) {
             f(EndItem::Seq { slot, seq });
         }
-        for s in self.streams.all().iter().filter(|s| s.end.noted) {
+        for (i, s) in (0u32..).zip(self.streams.all()).filter(|(_, s)| s.end.noted) {
             let (slot, stream) = (u32::from(s.slot), s.stream);
             f(EndItem::Mark { slot, stream, mark: s.end.mark });
-            for k in &s.end.kept {
-                let (number, code, version, current) = (k.number, k.code, k.version, k.current);
+            for k in self.streams.each(i, Side::End) {
+                let (number, code, version, current) = (k.number, k.code, k.version(), k.current());
                 let index = self.tail.index_of(k.at);
                 f(EndItem::Kept { slot, stream, number, code, version, current, index });
             }
