@@ -2,9 +2,10 @@
 # One run of the bench, stamped, so a result file says what made it: the
 # commit and whether what the bench builds from had changes or new files
 # the commit does not hold, the toolchain, link-time optimisation, the
-# check that the two place forms are called alike (calls.mjs), and when
-# the run started. Then the bench's own output,
-# which gives the box's load. If the forms are not called alike, PK8 would
+# check that the two place forms are called alike (calls.mjs), when the
+# run started, and how many cargo, rustc and valgrind processes were
+# running on the box then, other sessions' too, which can slow a run.
+# Then the bench's own output, which gives the box's load. If the forms are not called alike, PK8 would
 # not compare like for like, so the run stops there, before the bench
 # starts, and exits 1. From anywhere:
 #
@@ -38,4 +39,6 @@ if ! calls=$(node "$here/calls.mjs"); then
 fi
 printf '%s\n' "$calls"
 echo "start $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+busy=$(ps -eo comm= | grep -cE '^(cargo|rustc|valgrind|cachegrind|callgrind|memcheck)' || true)
+echo "builds at start: $busy cargo, rustc or valgrind processes on the box"
 cargo run -q --release --manifest-path "$here/Cargo.toml"
