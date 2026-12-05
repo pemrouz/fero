@@ -771,7 +771,9 @@ fn lead_cover(args: &[String]) -> ExitCode {
         let (value, note) = if m.config == "transfer-drop" && core == Core::Kernel {
             (None, " (the scripts run on the kernel's path from step B7)".to_string())
         } else if m.config == "transfer-drop" {
-            match catch_unwind(AssertUnwindSafe(|| sim::lead_script::scenario("transfer-drop", Plant::None, opt))) {
+            match catch_unwind(AssertUnwindSafe(|| {
+                sim::lead_script::scenario::<ModelPath>("transfer-drop", Plant::None, opt)
+            })) {
                 Ok(Ok(r)) => (r.what.split_whitespace().next().and_then(|n| n.parse::<u64>().ok()), String::new()),
                 Ok(Err(e)) => (None, format!(" ({e})")),
                 Err(p) => (None, format!(" ({})", panic_text(p.as_ref()))),
@@ -854,7 +856,7 @@ fn option(args: &[String], mode: &str) -> Option<(String, StreamOption)> {
 /// Runs a scripted scenario: `Ok(Ok(what))` when it passed, `Ok(Err(why))`
 /// when it did not reach its point, `Err(message)` when something panicked.
 fn run_scenario(name: &str, plant: Plant, opt: StreamOption) -> Result<Result<String, String>, String> {
-    match catch_unwind(AssertUnwindSafe(|| scenario(name, plant, opt))) {
+    match catch_unwind(AssertUnwindSafe(|| scenario::<ModelPath>(name, plant, opt))) {
         Ok(Ok(r)) => Ok(Ok(r.what)),
         Ok(Err(e)) => Ok(Err(e)),
         Err(p) => Err(panic_text(p.as_ref())),
@@ -1154,7 +1156,7 @@ fn lead_path(args: &[String]) -> ExitCode {
         return ExitCode::from(2);
     }
     quiet_hook();
-    match catch_unwind(AssertUnwindSafe(|| call_behind(opt))) {
+    match catch_unwind(AssertUnwindSafe(|| call_behind::<ModelPath>(opt))) {
         Ok(Ok(b)) => {
             println!("path {oname} {}", b.line());
             println!("ok lead path");

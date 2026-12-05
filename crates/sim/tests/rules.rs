@@ -62,7 +62,8 @@
 //! reaches the plain side through them by a `use` or a module named. A
 //! scan of words cannot follow a call through a method of a type `lead.rs`
 //! defines, nor through a module `lead.rs` names that itself names the path
-//! (`lead_script` names `lead_path`): two such hops would pass, and only a
+//! (`lead_script` named `lead_path` until step B7, when it was made
+//! generic over the path): two such hops would pass, and only a
 //! reader of types would see them. Of the tests, only the slot test
 //! takes from `wire`.
 
