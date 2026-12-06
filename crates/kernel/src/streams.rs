@@ -382,8 +382,8 @@ impl Streams {
     /// How many streams it handed out, to read or to write, counted inside
     /// each way out of the table, whoever asked (PK7): one for each
     /// [`Streams::note`], [`Streams::kept`], [`Streams::settle`],
-    /// [`Streams::reset_end`] and [`Streams::mark`], and every stream for
-    /// each [`Streams::all`] and [`Streams::reset_ends`].
+    /// [`Streams::reset_end`], [`Streams::each`] and [`Streams::mark`], and
+    /// every stream for each [`Streams::all`] and [`Streams::reset_ends`].
     /// Those are the only ways to a stream's layers but the tally's own
     /// measure of room, so a walk of every stream's layers shows here,
     /// wherever it is made. A find's probe reads streams' names, not their
@@ -481,8 +481,12 @@ impl Streams {
     }
 
     /// Each answer a layer of the stream numbered `id` keeps, by rising
-    /// number. It reaches a stream [`Streams::all`] handed out.
+    /// number. Counted as one stream handed out, as [`Streams::kept`] is,
+    /// though the views reach it from [`Streams::all`], which counts every
+    /// stream: it takes any stream's number, so a walk through it shows
+    /// whoever makes it (PK7).
     pub(crate) fn each(&self, id: u32, side: Side) -> impl Iterator<Item = &Kept> + '_ {
+        self.hand(1);
         let (s, spill) = (&self.list[ix(id)], SpillAt { spills: &self.spills, id, side });
         let l = match side {
             Side::End => &s.end,
@@ -696,6 +700,39 @@ mod tests {
                 assert_eq!(l.more, want.len() > ix8(HOME), "the spill holds only what the home cannot");
                 assert_eq!(l.more, !sp[0].end.is_empty(), "the layer knows whether its spill holds any");
             }
+        }
+    }
+
+    /// PK7's count, way by way: each way to a stream's layers hands out
+    /// one stream, and each walk of the table every stream, counted inside
+    /// it, whoever asks. A way that counted nothing would let a walk of
+    /// every stream's kept answers pass PK7 unseen: `each`, reached by a
+    /// stream's number, did until the review of step B9a's cuts.
+    #[cfg(feature = "tally")]
+    #[test]
+    fn each_way_to_a_layer_counts_the_streams_it_hands_out() {
+        let mut s = Streams::new();
+        for slot in 0..5u16 {
+            s.find(slot, 7);
+        }
+        // A way's name, a call of it on stream 2, and the streams it hands out.
+        type Way = (&'static str, fn(&mut Streams), u64);
+        let ways: [Way; 10] = [
+            ("note", |s| s.note(2, Side::End, 0, kept(1), true), 1),
+            ("kept", |s| assert!(s.kept(2, Side::End, 1).is_some()), 1),
+            ("settle", |s| s.settle(2, Side::End, 1, BATCH, 4), 1),
+            ("reset_end", |s| s.reset_end(2), 1),
+            ("each, at the log end", |s| assert_eq!(s.each(2, Side::End).count(), 0), 1),
+            ("each, as applied", |s| assert_eq!(s.each(2, Side::Applied).count(), 0), 1),
+            ("mark", |s| assert_eq!(s.mark(2), 0), 1),
+            ("get, in tests", |s| assert_eq!(s.get(2).slot, 2), 1),
+            ("all", |s| assert_eq!(s.all().len(), 5), 5),
+            ("reset_ends", Streams::reset_ends, 5),
+        ];
+        for (way, walk, want) in ways {
+            let was = s.handed();
+            walk(&mut s);
+            assert_eq!(s.handed() - was, want, "{way}");
         }
     }
 

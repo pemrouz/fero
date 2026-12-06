@@ -244,7 +244,11 @@ Built in step B5.
   `streams.rs` pin the layout and the order of a layer's answers across
   its home and its spill, and, with the `tally` feature, CP10: a long
   run of steady answers on both layers of 64 streams makes no new room
-  anywhere in the table, so no answer reached a block of its own.
+  anywhere in the table, so no answer reached a block of its own. With
+  the tally, a test also takes each way to a stream's layers in turn
+  (`note`, `kept`, `settle`, `reset_end`, `each`, `mark`, and `all` and
+  `reset_ends` for every stream) and wants each to count the streams it
+  hands out (PK7).
 - `seq.rs` and `time.rs`: each slot's sequence and the writer time, as
   applied and at the log end. A new copy shows a sequence of 0 for each
   slot and a time of 0.
