@@ -764,11 +764,13 @@ The other 11 ids of the design's 4.1 have no page plant. On the kernel each gets
 | `judged-writes.1` | `base` | guard, judge |
 | `record-key.1` | `base` | positions, append |
 | `writer-time.3` | `base` | time |
-| `batch-checksum.1` | `base` | append; the adapter's CRC check |
+| `batch-checksum.1` | `base` | append; a kernel fault naming `batch-checksum.1` (changed before the first run, below) |
 | `row-store.2` | `base` | the `from-parts` minimum; CP4 |
 | `row-version.1` | `base` | rows |
 
 `links` is where gaps, repeats and late copies are read; the rest go to `base`, the page's mix with its faults.
+
+**The kernel's plants, read part by part (2026-12-06, before their first run).** Two things are settled here before the kernel runs its first plant (the design's B9 row). First, `batch-checksum.1`'s row: its second catch is the apply's own read of a batch, a kernel fault whose panic names the id, as the design's 4.1 has said since step B4. The row named the adapter's check of the CRC, which step B4 took out of the plan, since the kernel's apply reads every batch with its checksum. `append` stays the row's first catch. Second, how an id's row is read when it has several parts. Each configuration's seeds and each script is a part, and each part runs in a process of its own with the id off. The id is caught only when every part is caught, each by a monitor of its row, or by what else its row names (a kernel fault naming the id it names, or `row-store.2`'s minimum), and each in a process that reached the id's marker. A part's seeds run as the model's plants run (E13). A part whose process never reached the marker is "not reached"; one that reached it and caught nothing is a miss. `row-store.2`'s minimum is read on the seeds tried, at the page's number scaled to them: with the id off its counter must fall under that floor, and with every rule on meet it. T4 counts the ids caught. Nothing else in this reading changes.
 
 **Not plantable on the kernel** (the design's 4.4), so not run in this reading: M4 (`row-store.7`, the free list, slice 3); M2c and M2t (partial forms of `writer-judging.5`, which would need code of their own); s14 (the slot leader's counter is the slot sequence, which `writer-judging.5`'s fold builds again, so there is no separate counter to forget); and s09 (once s09 turns the run stream off, the kernel cannot tell an ask made inside a run's own handler, so the plain model would pass the ask and the kernel refuse it). The client's and the world's plants, s01, s02 and s13, need calls, so they wait for stage D.
 
