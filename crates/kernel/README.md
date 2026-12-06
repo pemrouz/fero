@@ -233,6 +233,18 @@ Built in step B5.
   no count of records still to apply.
 - `streams.rs`: per slot and stream, the mark and the kept answers, as
   applied and at the log end, in an open addressing table of its own.
+  Since step B9a's cuts a stream is two cache lines of 64 bytes: the
+  slot, the stream number and the log-end layer, which the judge reads,
+  in the first, and the applied layer in the second. Each layer keeps
+  its first `HOME` kept answers, 32 bytes each, in the stream's own
+  record, and the rest in a spill a stream apart, read only when the
+  layer holds more (`HOME` is a dial, first value 1, DESIGN 2.2 and
+  7.2). So a steady record's answer needs no block of its own, and the
+  judge and the apply no longer wait on one. The unit tests in
+  `streams.rs` pin the layout and the order of a layer's answers across
+  its home and its spill, and, with the `tally` feature, CP10: a long
+  run of steady answers on both layers of 64 streams makes no new room
+  anywhere in the table, so no answer reached a block of its own.
 - `seq.rs` and `time.rs`: each slot's sequence and the writer time, as
   applied and at the log end. A new copy shows a sequence of 0 for each
   slot and a time of 0.
