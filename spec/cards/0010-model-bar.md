@@ -1,6 +1,6 @@
 # Question 10. How DEV-03's 85 % is counted for the models built from now on
 
-**Open from 2026-12-06.** One question, with a second beside it. Both are yours under V5-40 item 1: how a bar is counted is part of the bar.
+**Answered 2026-12-06: question 1 A, with B's figure shown beside every result and never used to pass; question 2 E2** (V5-46 in [DECISIONS](../../docs/DECISIONS.md)). The owner did not pick among the options: they left the choice to the builder's judgement, and the builder took the pick this card gives. The card below is kept as it was asked.
 
 1. DEV-03 asks each model to catch 85 % of its one-rule mistakes, "made as DEV-10 says". The house has counted that one way, and the design record two others. Which count binds the models built from now on?
 2. Beside it: may each new bar carry a fallback, written before its run, so that a miss does not always become a card?
