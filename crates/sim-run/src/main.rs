@@ -7,9 +7,14 @@
 //! sim-run lead <config> <start> <count> --option <O> [--plant <P>] [--heal N] [--writes-only] [--path P]
 //!                                        the leader-path model: one line per seed,
 //!                                        then `ok lead ...` or `FAIL lead ...`
-//! sim-run lead-plants --option <O> [--max N] [--only id,...] [--heal N] [--writes-only]
+//! sim-run lead-plants --option <O> [--max N] [--only id,...] [--heal N] [--writes-only] [--path P]
 //!                                        each built planted mistake on its
-//!                                        configuration, then its scenarios
+//!                                        configuration, then its scenarios;
+//!                                        on the kernel's path each kernel
+//!                                        plant, a part a process, then T4
+//! sim-run kernel-plant <id> <part> --option kag-c0 --writes-only [--max N] [--heal N]
+//!                                        one part of a kernel plant's row,
+//!                                        as `lead-plants --path kernel` runs it
 //! sim-run lead-scripts --option <O> [--writes-only] [--path P]
 //!                                        each scripted scenario, clean and with
 //!                                        each plant that names it
@@ -50,16 +55,30 @@
 //! `--path model|kernel` names the path each copy runs (the kernel's design,
 //! 5.3): the model's own, the default, or the kernel driven through its
 //! door. Without the flag nothing changes. `lead`, `lead-sweep`,
-//! `lead-cover` and `lead-scripts` take the kernel's path; on it a
-//! `lead-sweep` file says so in a `path <config> kernel` line, so the two
-//! paths' files are never summed as one, and each mode's last line ends
-//! `, kernel path`. On the kernel's path `lead-scripts` runs each scenario
-//! with no plant only, since the kernel's plants come at step B9.
-//! `lead-plants` refuses the kernel's path until step B9 and `lead-path`
-//! until stage D (the design, 6). Since step B8 a writes-only seed or
+//! `lead-cover`, `lead-scripts` and `lead-plants` take the kernel's path;
+//! on it a `lead-sweep` file says so in a `path <config> kernel` line, so
+//! the two paths' files are never summed as one, and each mode's last line
+//! ends `, kernel path`. On the kernel's path `lead-scripts` runs each
+//! scenario with no plant only: the kernel's plants run their scripts in
+//! `lead-plants`. `lead-path` refuses the kernel's path until stage D (the
+//! design, 6). Since step B8 a writes-only seed or
 //! script runs whole on the kernel's path; one that reaches an input the
 //! kernel has not built yet, a call's or a hand-in's, stops there, with a
 //! panic that names the input and the step that builds it.
+//!
+//! `lead-plants --path kernel` (step B9) runs `KERNEL_PLANTS`, one row a
+//! rule id of the design's 4.1, writes-only on `kag-c0`, the one option the
+//! kernel's path builds before stage D; `--only` names rule ids. Each part
+//! of a row, a configuration's seeds or a script, runs in a process of its
+//! own (`kernel-plant`) with the id switched off and `RULE_HIT_FILE` naming
+//! a fresh file, so a part counts as caught only if its own process
+//! reached the id's marker (the hit proof). A part is caught when its first
+//! panic is a monitor of its row or a kernel fault naming an id its row
+//! names, or, for `row-store.2`, when its minimum falls under its floor with
+//! the id off and meets it with every rule on. A row is caught when every
+//! part is; `stream-numbers.8`, counted only if reached, is "unproven" when
+//! no part reached it. The run ends with T4: the ids caught of 28, against
+//! the bar of 24.
 //!
 //! `kernel-events` runs the kernel's event tables (the design, 5.2) with
 //! every rule on. With `--off <id>` it runs each table with every rule on
@@ -69,15 +88,16 @@
 //! design's gate 10). As the `rule` crate's `switch-env` gives, a file named
 //! by `RULE_HIT_FILE` is made when that rule's marker is first reached.
 //! `RULE_OFF` switches nothing in any mode: the kernel's path and the tables
-//! set the switch before each call into the kernel, so it is never read.
+//! set the switch before each call into the kernel, so it is never read,
+//! and `lead-plants` takes it out of each part's environment.
 
 use sim::exec::{Chaos, Exec, Outcome};
 use sim::kernel_events::{Table, TABLES};
 use sim::lead::{
-    cover_value, run_lead_seed, Config, Counters, LeadWorld, Path, PathTally, Plant, Plantable, StreamOption, MINIMA,
-    MINIMA_WRITES_ONLY, PLANTS,
+    cover_value, run_lead_seed, Config, Counters, KernelPlantRow, LeadWorld, Path, PathTally, Plant, Plantable,
+    StreamOption, KERNEL_PLANTS, MINIMA, MINIMA_WRITES_ONLY, PLANTS,
 };
-use sim::lead_kernel::KernelPath;
+use sim::lead_kernel::{KernelPath, BUILT as KERNEL_BUILT};
 use sim::lead_monitor::Seen;
 use sim::lead_path::ModelPath;
 use sim::lead_script::{call_behind, scenario, SCENARIOS, SCRIPTS_WRITES_ONLY};
@@ -85,7 +105,7 @@ use sim::p2::{fresh, NoSink, P2World};
 use sim::rng::mix;
 use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::process::ExitCode;
+use std::process::{Command, ExitCode, Stdio};
 use std::time::Instant;
 
 fn usage() -> ExitCode {
@@ -871,7 +891,8 @@ fn run_scenario(core: Core, name: &str, plant: Plant, opt: StreamOption) -> Resu
 /// with no plant, then with each built plant that names it. With
 /// `--writes-only`: the 10 scenarios with no call and no free list, and the
 /// stage-B plants. With `--path kernel`: each scenario on the kernel's
-/// path, with no plant, since the kernel's plants come at step B9.
+/// path, with no plant; since step B9 the kernel's plants run their
+/// scripts in `lead-plants`, one process a part.
 fn lead_scripts(args: &[String]) -> ExitCode {
     let Some(core) = path_dial(args, "lead-scripts") else { return ExitCode::from(2) };
     let Some((oname, opt)) = option(args, "lead-scripts") else { return ExitCode::from(2) };
@@ -986,13 +1007,14 @@ fn first_catch(max: u64, mut run: impl FnMut(u64, bool) -> Result<(), String>) -
 
 /// `first_catch` on the model's world: `cfg`'s seeds under `opt`.
 fn plant_catch(cfg: Config, opt: StreamOption, plant: Plant, max: u64) -> Catch {
-    plant_catch_by(cfg, opt, plant, max, |t| plant.reached(t))
+    plant_catch_by::<ModelPath>(cfg, opt, plant, max, |t| plant.reached(t))
 }
 
-/// `plant_catch`, with `reach` telling from a seed's tally how often the
-/// seed reached the plant (`Plant::reached` in a run), so a test can count
-/// the reach of a plant that is never caught.
-fn plant_catch_by(
+/// `plant_catch` on the path `P`, with `reach` telling from a seed's tally
+/// how often the seed reached the plant (`Plant::reached` in a run), so a
+/// test can count the reach of a plant that is never caught. The kernel's
+/// plants count reach by their marker instead, so they give no `reach`.
+fn plant_catch_by<P: Path + Plantable>(
     cfg: Config,
     opt: StreamOption,
     plant: Plant,
@@ -1000,7 +1022,7 @@ fn plant_catch_by(
     reach: impl Fn(&PathTally) -> Option<u64>,
 ) -> Catch {
     let world = |p: Plant| {
-        let mut w = LeadWorld::<ModelPath>::new(cfg, opt);
+        let mut w = LeadWorld::<P>::new(cfg, opt);
         w.set_plant(p);
         Exec::new(w)
     };
@@ -1026,6 +1048,16 @@ fn plant_catch_by(
     c
 }
 
+/// `lead-plants [--path P]`: the model's plants, or on the kernel's path
+/// the kernel's (`kernel_plants`).
+fn lead_plants(args: &[String]) -> ExitCode {
+    match path_dial(args, "lead-plants") {
+        Some(Core::Model) => model_plants(args),
+        Some(Core::Kernel) => kernel_plants(args),
+        None => ExitCode::from(2),
+    }
+}
+
 /// `lead-plants --option O [--max N] [--only id,...] [--heal N]
 /// [--writes-only]`: each built plant on its configuration from seed 1
 /// until a seed is red with it and green without it, at most `max` seeds;
@@ -1034,9 +1066,7 @@ fn plant_catch_by(
 /// reading; a plant counted only if reached (s10) that no seed tried
 /// reached is `unproven`, and counts neither way, and one that a seed
 /// reached and no seed caught fails.
-fn lead_plants(args: &[String]) -> ExitCode {
-    let later = "step B9 builds the kernel's plants, which switch its rules off";
-    let Some(()) = model_only(args, "lead-plants", later) else { return ExitCode::from(2) };
+fn model_plants(args: &[String]) -> ExitCode {
     let Some((oname, opt)) = option(args, "lead-plants") else { return ExitCode::from(2) };
     let max: u64 = flag(args, "--max").and_then(|m| m.parse().ok()).unwrap_or(200);
     let only: Vec<&str> = flag(args, "--only").map(|o| o.split(',').collect()).unwrap_or_default();
@@ -1152,6 +1182,403 @@ fn plants_left_out<'a>(only: &[&'a str], wo: bool, opt: StreamOption) -> Vec<&'a
     only.iter().copied().filter(|id| !PLANTS.iter().any(|r| r.id == *id && runs_plant(r.plant, wo, opt))).collect()
 }
 
+/// What catches a kernel plant's part: a monitor of its row, a kernel fault
+/// naming an id its row names, or its row's coverage minimum.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum By {
+    Monitor,
+    Fault,
+    Minimum,
+}
+
+impl By {
+    /// The word a part's line gives it.
+    fn word(self) -> &'static str {
+        match self {
+            By::Monitor => "monitor",
+            By::Fault => "fault",
+            By::Minimum => "minimum",
+        }
+    }
+
+    fn of_word(w: &str) -> Option<By> {
+        [By::Monitor, By::Fault, By::Minimum].into_iter().find(|b| b.word() == w)
+    }
+}
+
+/// What a panic shows for a kernel plant's row: caught by a monitor of the
+/// row, or by a kernel fault whose panic starts with an id the row names
+/// and `: `; else nothing the row names.
+fn catch_of(row: &KernelPlantRow, msg: &str) -> Option<By> {
+    if row.monitors.contains(&monitor_of(msg).as_str()) {
+        return Some(By::Monitor);
+    }
+    let names = |f: &&str| msg.strip_prefix(*f).is_some_and(|rest| rest.starts_with(": "));
+    row.faults.iter().any(names).then_some(By::Fault)
+}
+
+/// How a caught panic reads on a part's line.
+fn caught_by(by: By, msg: &str) -> String {
+    match by {
+        By::Fault => format!("a kernel fault naming {}", msg.split(": ").next().unwrap_or("")),
+        By::Monitor | By::Minimum => monitor_of(msg),
+    }
+}
+
+/// The seeds a part skipped, red with every rule on (decision E13).
+fn skipped_words(skipped: &[u64]) -> String {
+    if skipped.is_empty() {
+        return String::new();
+    }
+    let s: Vec<String> = skipped.iter().map(u64::to_string).collect();
+    format!(" (skipped, red with every rule on: seed {})", s.join(", "))
+}
+
+/// A part's line for a panic: `caught <by> <how>`, or `missed` with what
+/// fired outside its row.
+fn panic_part(row: &KernelPlantRow, msg: &str, at: &str) -> String {
+    match catch_of(row, msg) {
+        Some(by) => format!("caught {} by {}{at}", by.word(), caught_by(by, msg)),
+        None => format!("missed caught by {}{at}, outside its row: {msg}", monitor_of(msg)),
+    }
+}
+
+/// A configuration's part of a kernel plant's row: seeds from 1 until one
+/// is red with the id off and green with every rule on, at most `max`
+/// tried (E13).
+fn seeds_part(row: &KernelPlantRow, cfg: Config, opt: StreamOption, max: u64) -> String {
+    let c = plant_catch_by::<KernelPath>(cfg, opt, row.plant(), max, |_| None);
+    let skipped = skipped_words(&c.skipped);
+    match c.first {
+        Some((seed, msg)) => format!("{}{skipped}", panic_part(row, &msg, &format!(" at seed {seed}"))),
+        None => format!("missed not caught in {} seeds{skipped}", c.tried),
+    }
+}
+
+/// A seed's run on the kernel's path: the minimum's counter for it, or the
+/// panic's text. A red seed leaves its world broken, so the next seed
+/// starts a new one.
+fn minimum_seed(
+    e: &mut Exec<LeadWorld<KernelPath>>,
+    new: impl Fn() -> Exec<LeadWorld<KernelPath>>,
+    id: &str,
+    seed: u64,
+) -> Result<u64, String> {
+    match catch_unwind(AssertUnwindSafe(|| run_lead_seed(e, seed))) {
+        Ok(_) => Ok(cover_value(id, &e.world().counters, &e.world().tally()).unwrap_or(0)),
+        Err(p) => {
+            *e = new();
+            Err(panic_text(p.as_ref()))
+        }
+    }
+}
+
+/// The floor of a minimum read on `tried` seeds: the page's number, for
+/// 1,000 seeds, scaled to them.
+fn floor_of(min: u64, tried: u64) -> u64 {
+    min * tried / 1000
+}
+
+/// A configuration's part of a row read by a coverage minimum
+/// (`row-store.2`'s `from-parts`): every seed tried runs with the id off
+/// and with every rule on. Caught when no seed is red with the id off, the
+/// counter over the seeds tried is under the floor with the id off, and
+/// at or over it with every rule on. A seed red with the id off and green
+/// with every rule on stops the part, as any catch does (E13).
+fn minimum_part(row: &KernelPlantRow, id: &str, cfg: Config, opt: StreamOption, max: u64) -> String {
+    let Some(m) = MINIMA.iter().find(|m| m.id == id) else {
+        return format!("missed the minimum {id} is not one of the page's");
+    };
+    let new = |p: Plant| {
+        move || {
+            let mut w = LeadWorld::<KernelPath>::new(cfg, opt);
+            w.set_plant(p);
+            Exec::new(w)
+        }
+    };
+    let (off, on) = (new(row.plant()), new(Plant::None));
+    let (mut planted, mut clean) = (off(), on());
+    let (mut tried, mut skipped, mut sum_off, mut sum_on) = (0, Vec::new(), 0, 0);
+    let mut seed = 0;
+    while tried < max {
+        seed += 1;
+        match (minimum_seed(&mut planted, off, id, seed), minimum_seed(&mut clean, on, id, seed)) {
+            (Err(msg), Ok(_)) => {
+                let at = format!(" at seed {seed}{}", skipped_words(&skipped));
+                return panic_part(row, &msg, &at);
+            }
+            (Err(_), Err(_)) => skipped.push(seed),
+            (Ok(_), Err(msg)) => {
+                return format!("missed seed {seed} is red with every rule on and green with the id off: {msg}");
+            }
+            (Ok(a), Ok(b)) => {
+                tried += 1;
+                sum_off += a;
+                sum_on += b;
+            }
+        }
+    }
+    let floor = floor_of(m.min, tried);
+    let what = format!(
+        "{id} {sum_off} with the id off and {sum_on} with every rule on, the floor {floor} over {tried} seeds{}",
+        skipped_words(&skipped)
+    );
+    if sum_off < floor && sum_on >= floor {
+        format!("caught {} by the minimum: {what}", By::Minimum.word())
+    } else {
+        format!("missed by the minimum: {what}")
+    }
+}
+
+/// A script's part of a kernel plant's row: the script once, with the id
+/// off.
+fn script_part(row: &KernelPlantRow, name: &str, opt: StreamOption) -> String {
+    match run_scenario(Core::Kernel, name, row.plant(), opt) {
+        Err(msg) => panic_part(row, &msg, ""),
+        Ok(Ok(what)) => format!("missed passes: {what}"),
+        Ok(Err(why)) => format!("missed does not reach its point: {why}"),
+    }
+}
+
+/// The dials a kernel plant's run takes: the option, which must be the
+/// one the kernel's path builds, `--writes-only`, which it needs until
+/// stage D builds calls, `--max` and `--heal`. None, after a word on
+/// stderr, when one is wrong.
+fn kernel_dials(args: &[String], mode: &str) -> Option<(String, StreamOption, u64, u32)> {
+    let (oname, opt) = option(args, mode)?;
+    if opt != KERNEL_BUILT {
+        eprintln!("sim-run {mode}: the kernel's path runs kag-c0 only until stage D, not {oname}");
+        return None;
+    }
+    if !writes_only_dial(args, mode, opt)? {
+        eprintln!("sim-run {mode}: the kernel's plants run --writes-only until stage D builds calls");
+        return None;
+    }
+    let max = match flag(args, "--max").map(str::parse::<u64>) {
+        None => 200,
+        Some(Ok(n)) if n > 0 => n,
+        Some(_) => {
+            eprintln!("sim-run {mode}: --max is a number of seeds above 0");
+            return None;
+        }
+    };
+    let heal = heal_dial(args, mode)?;
+    Some((oname, opt, max, heal))
+}
+
+/// `kernel-plant <id> <part> --option kag-c0 --writes-only [--max N]
+/// [--heal N]`: one part of a kernel plant's row, a configuration's seeds
+/// or a script, with the id off. `lead-plants --path kernel` runs each
+/// part in a process of its own, with `RULE_HIT_FILE` naming a fresh file,
+/// which the `rule` crate makes when the id's marker is first reached with
+/// the id off. Its last line is `part caught <by> ...` (exit 0) or `part
+/// missed ...` (exit 1); whether the marker was reached is the parent's to
+/// read.
+fn kernel_plant(args: &[String]) -> ExitCode {
+    let (Some(id), Some(part)) = (args.get(1), args.get(2)) else {
+        eprintln!("sim-run kernel-plant: it takes a rule id and a part, a configuration or a script");
+        return ExitCode::from(2);
+    };
+    let Some(row) = KernelPlantRow::named(id) else {
+        eprintln!("sim-run kernel-plant: {id} is not one of the kernel's plants");
+        return ExitCode::from(2);
+    };
+    let Some((_, opt, max, heal)) = kernel_dials(args, "kernel-plant") else { return ExitCode::from(2) };
+    let line = if row.configs.contains(&part.as_str()) {
+        let Some(cfg) = config_healed(part, heal, true) else {
+            eprintln!("sim-run kernel-plant: no configuration {part} is built");
+            return ExitCode::from(2);
+        };
+        // A seed's panic is read on the part's line, not by the hook.
+        quiet_hook();
+        match row.minimum {
+            Some(m) => minimum_part(row, m, cfg, opt, max),
+            None => seeds_part(row, cfg, opt, max),
+        }
+    } else if row.scripts.contains(&part.as_str()) {
+        quiet_hook();
+        script_part(row, part, opt)
+    } else {
+        eprintln!("sim-run kernel-plant: {part} is not a part of {id}'s row");
+        return ExitCode::from(2);
+    };
+    println!("part {line}");
+    if line.starts_with("caught ") {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
+/// What a kernel plant's part showed: its process's line, read with
+/// whether that process reached the id's marker.
+#[derive(Debug, PartialEq, Eq)]
+enum Part {
+    /// Caught by what its row names, in a process that reached the marker.
+    Caught(By, String),
+    /// Reached, and not caught by what its row names: a miss.
+    Missed(String),
+    /// Its process never reached the marker.
+    NotReached(String),
+    /// The hit proof fails: caught in a process that never reached the
+    /// marker, or a process that gave no part's line.
+    Broken(String),
+}
+
+/// A part's showing, from its process's standard output and exit code
+/// and whether the hit file was made.
+fn part_shown(out: &str, code: Option<i32>, hit: bool) -> Part {
+    let Some(line) = out.lines().rev().find_map(|l| l.strip_prefix("part ")) else {
+        return Part::Broken(format!("its process gave no part's line (exit {code:?})"));
+    };
+    if let Some(rest) = line.strip_prefix("caught ") {
+        let (word, text) = rest.split_once(' ').unwrap_or((rest, ""));
+        return match (By::of_word(word), code, hit) {
+            (Some(by), Some(0), true) => Part::Caught(by, text.to_string()),
+            (Some(_), Some(0), false) => Part::Broken(format!("{text}, but its process never reached the marker")),
+            _ => Part::Broken(format!("its process's line does not read: {line} (exit {code:?})")),
+        };
+    }
+    match (line.strip_prefix("missed "), code, hit) {
+        (Some(text), Some(1), true) => Part::Missed(text.to_string()),
+        (Some(text), Some(1), false) => Part::NotReached(text.to_string()),
+        _ => Part::Broken(format!("its process's line does not read: {line} (exit {code:?})")),
+    }
+}
+
+/// How a part reads on its row's line.
+fn part_words(name: &str, p: &Part) -> String {
+    match p {
+        Part::Caught(_, t) => format!("{name}: {t}"),
+        Part::Missed(t) => format!("{name}: reached, {t}"),
+        Part::NotReached(t) => format!("{name}: not reached, {t}"),
+        Part::Broken(t) => format!("{name}: the hit proof FAILS: {t}"),
+    }
+}
+
+/// What a kernel plant's row showed, from its parts.
+#[derive(Debug, PartialEq, Eq)]
+enum RowShown {
+    /// Every part caught; `by_monitor` when a monitor caught every one.
+    Caught { by_monitor: bool },
+    /// A part not caught, or its hit proof failing.
+    Missed,
+    /// Counted only if reached, and no part reached: neither way.
+    Unproven,
+}
+
+/// A row is caught when every part is, and counted only if reached it is
+/// unproven when no part reached its marker.
+fn row_shown(parts: &[Part], if_reached: bool) -> RowShown {
+    if !parts.is_empty() && parts.iter().all(|p| matches!(p, Part::Caught(..))) {
+        let by_monitor = parts.iter().all(|p| matches!(p, Part::Caught(By::Monitor, _)));
+        return RowShown::Caught { by_monitor };
+    }
+    if if_reached && !parts.is_empty() && parts.iter().all(|p| matches!(p, Part::NotReached(_))) {
+        return RowShown::Unproven;
+    }
+    RowShown::Missed
+}
+
+/// T4's line (the kernel's design, 4.2 and 5.3): the ids caught of the 28
+/// switchable ones, against the bar of 24.
+fn t4_line(caught: usize, by_monitor: usize) -> String {
+    let all = KERNEL_PLANTS.len();
+    let met = if caught >= T4_BAR { "met" } else { "NOT met" };
+    format!(
+        "T4: {caught} of {all} switchable ids caught, {by_monitor} of them by a monitor in every part; the bar is {T4_BAR}: {met}"
+    )
+}
+
+/// T4's bar at stage B's merge: 85 % of 28, rounded up (the kernel's
+/// design, 4.2).
+const T4_BAR: usize = 24;
+
+/// Runs one part of a kernel plant's row in a process of its own, with
+/// `RULE_HIT_FILE` naming a fresh file, and reads it.
+fn run_part(id: &str, part: &str, dials: &[String]) -> Part {
+    let hit = std::env::temp_dir().join(format!("sim-run-hit-{}-{id}-{part}", std::process::id()));
+    let _ = std::fs::remove_file(&hit);
+    let out = std::env::current_exe().and_then(|exe| {
+        Command::new(exe)
+            .args(["kernel-plant", id, part])
+            .args(dials)
+            .env("RULE_HIT_FILE", &hit)
+            .env_remove("RULE_OFF")
+            .stderr(Stdio::inherit())
+            .output()
+    });
+    let reached = hit.exists();
+    let _ = std::fs::remove_file(&hit);
+    match out {
+        Ok(o) => part_shown(&String::from_utf8_lossy(&o.stdout), o.status.code(), reached),
+        Err(e) => Part::Broken(format!("its process did not run: {e}")),
+    }
+}
+
+/// `lead-plants --path kernel --option kag-c0 --writes-only [--max N]
+/// [--only id,...] [--heal N]`: each kernel plant's row of
+/// `KERNEL_PLANTS` (the kernel's design, 4.1 and B9), each of its parts in
+/// a process of its own (`run_part`), then T4. `--only` names rule ids.
+fn kernel_plants(args: &[String]) -> ExitCode {
+    let Some((oname, _, max, heal)) = kernel_dials(args, "lead-plants") else { return ExitCode::from(2) };
+    let only: Vec<&str> = flag(args, "--only").map(|o| o.split(',').collect()).unwrap_or_default();
+    let left: Vec<&str> = only.iter().copied().filter(|id| KernelPlantRow::named(id).is_none()).collect();
+    if !left.is_empty() {
+        eprintln!(
+            "sim-run lead-plants: --only names no kernel plant: {}; on the kernel's path it takes rule ids of KERNEL_PLANTS",
+            left.join(", ")
+        );
+        return ExitCode::from(2);
+    }
+    let (max, heal) = (max.to_string(), heal.to_string());
+    let dials: Vec<String> = ["--option", &oname, "--writes-only", "--max", &max, "--heal", &heal]
+        .iter()
+        .map(|w| (*w).to_string())
+        .collect();
+    let (mut caught, mut all, mut unproven, mut by_monitor, mut paged) = (0, 0, 0, 0, 0);
+    for row in KERNEL_PLANTS.iter().filter(|r| only.is_empty() || only.contains(&r.id)) {
+        let names: Vec<&str> = row.configs.iter().chain(row.scripts.iter()).copied().collect();
+        let parts: Vec<Part> = names.iter().map(|n| run_part(row.id, n, &dials)).collect();
+        let words: Vec<String> = names.iter().zip(&parts).map(|(n, p)| part_words(n, p)).collect();
+        let plants = if row.plants.is_empty() { String::new() } else { format!(" ({})", row.plants.join(", ")) };
+        let line = format!("{}{plants}: {}", row.id, words.join("; "));
+        match row_shown(&parts, row.if_reached) {
+            RowShown::Caught { by_monitor: m } => {
+                all += 1;
+                caught += 1;
+                by_monitor += usize::from(m);
+                paged += usize::from(!row.plants.is_empty());
+                println!("caught {line}");
+            }
+            RowShown::Missed => {
+                all += 1;
+                println!("missed {line}");
+            }
+            RowShown::Unproven => {
+                unproven += 1;
+                println!("unproven {line}; counted only if reached");
+            }
+        }
+    }
+    if only.is_empty() {
+        let with = KERNEL_PLANTS.iter().filter(|r| !r.plants.is_empty()).count();
+        println!("stage B: {paged} of {with} ids with page plants caught");
+        println!("{}", t4_line(caught, by_monitor));
+    }
+    let mut tail = String::new();
+    if unproven > 0 {
+        tail.push_str(&format!(", {unproven} unproven: not reached"));
+    }
+    let word = if caught == all { "ok" } else { "FAILED" };
+    println!("{word} lead plants {oname}: {caught} of {all} rule ids caught{tail}, writes-only, kernel path");
+    if caught == all {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
 /// `lead-path --option O`: the `call-behind` path's counts for one option.
 fn lead_path(args: &[String]) -> ExitCode {
     let later = "the cost behind a call is read on the kernel's path at stage D, with calls";
@@ -1254,6 +1681,7 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         Some("lead") => return lead(&args),
         Some("lead-plants") => return lead_plants(&args),
+        Some("kernel-plant") => return kernel_plant(&args),
         Some("lead-scripts") => return lead_scripts(&args),
         Some("lead-path") => return lead_path(&args),
         Some("lead-sweep") => return lead_sweep(&args),
@@ -1457,7 +1885,7 @@ mod tests {
         // no plant, which no seed catches, read by s10's counter, which
         // rises on `tail`'s writes-only seeds with or without s10. Each
         // seed tried that reached it counts, and the run reads as a miss.
-        let c = plant_catch_by(tail, opt, Plant::None, 3, |t| Plant::S10.reached(t));
+        let c = plant_catch_by::<ModelPath>(tail, opt, Plant::None, 3, |t| Plant::S10.reached(t));
         assert_eq!((c.first.as_ref(), c.tried), (None, 3), "no plant is caught");
         assert!(matches!(shown(c, true), Shown::Missed(n) if n > 0), "reached, not caught: a miss");
     }
@@ -1507,12 +1935,10 @@ mod tests {
 
     #[test]
     fn the_modes_the_kernels_path_does_not_run_yet_refuse_it() {
-        // The kernel's plants come to its path at step B9, and the cost
-        // behind a call at stage D. A mode that ran the model's path for
-        // `--path kernel` would pass the model's run off as the kernel's.
+        // The cost behind a call comes to the kernel's path at stage D. A
+        // mode that ran the model's path for `--path kernel` would pass the
+        // model's run off as the kernel's.
         let two = code(ExitCode::from(2));
-        let kernel = |mode: &str| args(&[mode, "--option", "kag-c0", "--writes-only", "--path", "kernel"]);
-        assert_eq!(code(lead_plants(&kernel("lead-plants"))), two);
         let a = args(&["lead-path", "--option", "kag-c0", "--path", "kernel"]);
         assert_eq!(code(lead_path(&a)), two);
         for mode in ["lead", "lead-sweep", "lead-cover", "lead-scripts"] {
@@ -1525,6 +1951,83 @@ mod tests {
             };
             assert_eq!(code(c), two, "{mode} refuses a path that is not one");
         }
+    }
+
+    #[test]
+    fn the_kernels_plants_refuse_what_the_kernel_does_not_run() {
+        // Each is refused before a part's process starts. A run that read
+        // a page plant's id, or ran with calls, would run no kernel plant
+        // and could end `ok`.
+        let two = code(ExitCode::from(2));
+        let plants = |more: &[&str]| {
+            let mut a = args(&["lead-plants", "--option", "kag-c0", "--path", "kernel"]);
+            a.extend(args(more));
+            code(lead_plants(&a))
+        };
+        assert_eq!(plants(&[]), two, "calls are not built: --writes-only is needed");
+        assert_eq!(plants(&["--writes-only", "--only", "M2"]), two, "--only takes rule ids, not the page's");
+        assert_eq!(plants(&["--writes-only", "--only", "writer-time.3,nosuch"]), two);
+        assert_eq!(plants(&["--writes-only", "--max", "0"]), two);
+        let a = args(&["lead-plants", "--option", "ka-c1", "--writes-only", "--path", "kernel"]);
+        assert_eq!(code(lead_plants(&a)), two, "the kernel's path runs kag-c0 only");
+        let part = |w: &[&str]| code(kernel_plant(&args(w)));
+        assert_eq!(part(&["kernel-plant", "M2", "base", "--option", "kag-c0", "--writes-only"]), two);
+        assert_eq!(part(&["kernel-plant", "writer-time.3", "tail", "--option", "kag-c0", "--writes-only"]), two);
+        assert_eq!(part(&["kernel-plant", "writer-time.3", "base", "--option", "kag-c0"]), two);
+        assert_eq!(part(&["kernel-plant", "writer-time.3"]), two);
+    }
+
+    #[test]
+    fn a_kernel_plants_part_is_caught_only_where_its_process_reached_the_marker() {
+        let p = |out: &str, code: i32, hit: bool| part_shown(out, Some(code), hit);
+        let caught = "x\npart caught monitor by judge at seed 3\n";
+        assert_eq!(p(caught, 0, true), Part::Caught(By::Monitor, "by judge at seed 3".into()));
+        assert!(
+            matches!(p(caught, 0, false), Part::Broken(ref t) if t.ends_with("never reached the marker")),
+            "caught with the marker never reached: the proof fails"
+        );
+        let missed = "part missed not caught in 200 seeds\n";
+        assert_eq!(p(missed, 1, true), Part::Missed("not caught in 200 seeds".into()));
+        assert_eq!(p(missed, 1, false), Part::NotReached("not caught in 200 seeds".into()));
+        // A line whose word and exit code disagree, a line that does not
+        // read, and none at all are broken, never a catch.
+        assert!(matches!(p(caught, 1, true), Part::Broken(_)));
+        assert!(matches!(p(missed, 0, true), Part::Broken(_)));
+        assert!(matches!(p("part caught twice x\n", 0, true), Part::Broken(_)));
+        assert!(matches!(part_shown("", None, true), Part::Broken(_)));
+        // A row is caught only when every part is.
+        let c = |by: By| Part::Caught(by, String::new());
+        let (miss, away) = (Part::Missed(String::new()), Part::NotReached(String::new()));
+        assert_eq!(row_shown(&[c(By::Monitor), c(By::Monitor)], false), RowShown::Caught { by_monitor: true });
+        assert_eq!(row_shown(&[c(By::Monitor), c(By::Fault)], false), RowShown::Caught { by_monitor: false });
+        assert_eq!(row_shown(&[c(By::Monitor), miss], false), RowShown::Missed);
+        assert_eq!(row_shown(&[c(By::Monitor), Part::NotReached(String::new())], false), RowShown::Missed);
+        assert_eq!(row_shown(&[], false), RowShown::Missed, "a row with no part is not caught");
+        // Counted only if reached: unproven only when no part reached.
+        assert_eq!(row_shown(&[Part::NotReached(String::new())], true), RowShown::Unproven);
+        assert_eq!(row_shown(&[away], false), RowShown::Missed);
+        assert_eq!(row_shown(&[Part::Missed(String::new())], true), RowShown::Missed);
+    }
+
+    #[test]
+    fn a_kernel_plants_catch_is_what_its_row_names() {
+        let row = |id: &str| KernelPlantRow::named(id).expect("a kernel plant");
+        assert_eq!(catch_of(row("writer-time.3"), "monitor: time: x"), Some(By::Monitor));
+        assert_eq!(catch_of(row("writer-time.3"), "monitor: append: x"), None, "outside its row");
+        let fault = "row-store.2: a tail row's span 3..9 is not inside entry 4";
+        assert_eq!(catch_of(row("row-store.9"), fault), Some(By::Fault));
+        assert_eq!(catch_of(row("row-store.1"), fault), None, "a fault its row does not name");
+        assert_eq!(catch_of(row("row-store.9"), "row-store.29: x"), None, "the id, then `: `");
+        assert_eq!(caught_by(By::Fault, fault), "a kernel fault naming row-store.2");
+        let crc = "batch-checksum.1: entry 7 does not read as a batch: Crc";
+        assert_eq!(catch_of(row("batch-checksum.1"), crc), Some(By::Fault));
+        // The minimum's floor is the page's number scaled to the seeds tried.
+        assert_eq!((floor_of(10_000, 200), floor_of(10_000, 1000), floor_of(10_000, 7)), (2000, 10_000, 70));
+        assert_eq!(
+            t4_line(24, 20),
+            "T4: 24 of 28 switchable ids caught, 20 of them by a monitor in every part; the bar is 24: met"
+        );
+        assert!(t4_line(23, 23).ends_with("the bar is 24: NOT met"));
     }
 
     #[test]

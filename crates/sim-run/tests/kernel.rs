@@ -60,10 +60,11 @@ fn a_sweep_on_the_kernels_path_says_so() {
 
 #[test]
 fn the_scripts_run_on_the_kernels_path_with_no_plant() {
-    // The scripts run on the kernel's path, each with no plant, since the
-    // kernel's plants come at B9. Since step B8 built the take, the listen
-    // and the reads, every script passes there, `read-between` and
-    // `listen-window` among them.
+    // The scripts run on the kernel's path, each with no plant: since step
+    // B9 the kernel's plants run their scripts in `lead-plants`, one
+    // process a part. Since step B8 built the take, the listen and the
+    // reads, every script passes there, `read-between` and `listen-window`
+    // among them.
     let (code, out) = run(&["lead-scripts", "--option", "kag-c0", "--writes-only", "--path", "kernel"]);
     assert_eq!(code, Some(0), "{out}");
     let lines: Vec<&str> = out.lines().collect();
@@ -221,4 +222,53 @@ fn each_rule_step_b8_marks_bites_in_its_events_table() {
         assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
         assert!(out.ends_with(&format!("ok kernel-events --off {id}: it bites: 1 of 15 tables red\n")), "{id}: {out}");
     }
+}
+
+#[test]
+fn a_kernel_plants_part_runs_in_a_process_that_proves_it_reached_the_marker() {
+    // Step B9: `lead-plants --path kernel` runs each part of a row in a
+    // process of its own, `kernel-plant <id> <part>`, with `RULE_HIT_FILE`
+    // naming a fresh file, which the `rule` crate makes when the id's
+    // marker is first reached with the id off.
+    let hit = std::env::temp_dir().join(format!("sim-run-test-hit-{}", std::process::id()));
+    let _ = std::fs::remove_file(&hit);
+    let out = Command::new(env!("CARGO_BIN_EXE_sim-run"))
+        .args(["kernel-plant", "fold-all.1", "field-97", "--option", "kag-c0", "--writes-only"])
+        .env_remove("RULE_OFF")
+        .env("RULE_HIT_FILE", &hit)
+        .output()
+        .expect("the runner runs");
+    let made = hit.exists();
+    let _ = std::fs::remove_file(&hit);
+    let text = String::from_utf8(out.stdout).expect("the runner prints text");
+    assert_eq!((out.status.code(), text.as_str()), (Some(0), "part caught monitor by rows\n"));
+    assert!(made, "the part's process reached fold-all.1's marker and made the file");
+    // The whole row, each part in its own process: X7's configuration and
+    // its script.
+    let (code, out) =
+        run(&["lead-plants", "--option", "kag-c0", "--writes-only", "--path", "kernel", "--only", "fold-all.1"]);
+    assert_eq!(code, Some(0), "{out}");
+    assert_eq!(
+        out,
+        "caught fold-all.1 (X7): base: by rows at seed 1; field-97: by rows\n\
+         ok lead plants kag-c0: 1 of 1 rule ids caught, writes-only, kernel path\n"
+    );
+}
+
+#[test]
+fn a_kernel_plant_caught_only_outside_its_row_is_missed() {
+    // `stream-numbers.6` off, the judge takes a write past a gap, and the
+    // `judge` monitor fires first: its row (the kernel's design, 4.1) names
+    // `streams` and `order`, fixed before the run, so the id is missed and
+    // the run fails.
+    let (code, out) =
+        run(&["lead-plants", "--option", "kag-c0", "--writes-only", "--path", "kernel", "--only", "stream-numbers.6"]);
+    assert_eq!(code, Some(1), "{out}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 2, "{out}");
+    assert!(
+        lines[0].starts_with("missed stream-numbers.6: links: reached, caught by judge at seed 1, outside its row"),
+        "{out}"
+    );
+    assert_eq!(lines[1], "FAILED lead plants kag-c0: 0 of 1 rule ids caught, writes-only, kernel path");
 }
