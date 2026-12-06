@@ -1,0 +1,96 @@
+commit 783d5a9
+toolchain rustc 1.97.0 (2d8144b78 2026-07-07)
+link-time optimisation fat
+words: Place::set_value 1
+bytes: PlaceBytes::set_value 1
+ok calls: the two place forms make the same 1 call in their timed rounds
+start 2026-12-05 23:01:49 UTC
+builds at start: 0 cargo, rustc or valgrind processes on the box
+kernel-vs-best: step B9a, PK1 on the whole step (crates/kernel/DESIGN.md 5.6)
+kernel: switch off, tally off (CP6); best: keys hashed first, no huge pages asked, notices off in the store frame and on, lean, in PK1's
+box: 4 cores, load 1.06 1.11 1.01
+store frame: 1000000 rows; 256 whole-row sets a step, 2000 steps a round (512000 records); 21 rounds, the forms in turn
+made: asks and four stores in 1086 ms (not timed)
+check: after a round of each form, all 1000000 rows agree in value and version
+round  0: words 147.6 ns, bytes 102.8 ns, best 110.5 ns, cold 270.2 ns
+round  1: words 115.4 ns, bytes 114.4 ns, best 97.0 ns, cold 217.4 ns
+round  2: words 114.2 ns, bytes 94.5 ns, best 93.3 ns, cold 216.3 ns
+round  3: words 113.9 ns, bytes 94.8 ns, best 92.6 ns, cold 215.9 ns
+round  4: words 114.7 ns, bytes 91.9 ns, best 92.0 ns, cold 218.5 ns
+round  5: words 116.2 ns, bytes 96.3 ns, best 94.6 ns, cold 216.0 ns
+round  6: words 111.3 ns, bytes 93.9 ns, best 94.2 ns, cold 217.0 ns
+round  7: words 114.7 ns, bytes 94.3 ns, best 93.4 ns, cold 215.5 ns
+round  8: words 117.5 ns, bytes 93.8 ns, best 93.2 ns, cold 216.1 ns
+round  9: words 117.1 ns, bytes 91.3 ns, best 92.3 ns, cold 217.5 ns
+round 10: words 110.8 ns, bytes 89.9 ns, best 92.8 ns, cold 216.1 ns
+round 11: words 113.6 ns, bytes 91.1 ns, best 92.8 ns, cold 211.6 ns
+round 12: words 109.8 ns, bytes 96.1 ns, best 98.0 ns, cold 222.5 ns
+round 13: words 117.1 ns, bytes 95.8 ns, best 96.5 ns, cold 218.9 ns
+round 14: words 116.8 ns, bytes 95.0 ns, best 96.9 ns, cold 216.0 ns
+round 15: words 115.9 ns, bytes 93.4 ns, best 95.0 ns, cold 221.6 ns
+round 16: words 113.6 ns, bytes 92.8 ns, best 94.5 ns, cold 223.9 ns
+round 17: words 112.0 ns, bytes 94.0 ns, best 95.2 ns, cold 216.6 ns
+round 18: words 112.2 ns, bytes 90.7 ns, best 93.1 ns, cold 217.0 ns
+round 19: words 115.1 ns, bytes 92.0 ns, best 94.6 ns, cold 214.2 ns
+round 20: words 113.8 ns, bytes 93.5 ns, best 95.5 ns, cold 224.4 ns
+form words: median 114.7 ns a record (low 109.8 ns, high 147.6 ns)
+form bytes: median 93.9 ns a record (low 89.9 ns, high 114.4 ns)
+form best : median 94.5 ns a record (low 92.0 ns, high 110.5 ns)
+form cold : median 217.0 ns a record (low 211.6 ns, high 270.2 ns)
+part frame, words over best: median 1.215 times (no bar since B9a: PK1 is read on the whole step, below)
+ok PK8 words minus bytes: median 20.9 ns a record, 1.224 times (bar 48.0 ns more)
+cold over words: median 1.893 times (no bar: what warming is worth here)
+ok equals, 17 keys reversed: median 1248.2 ns a call, the strict read 693.8 ns, 1.817 times (bar under 50.000)
+ok equals, 64 keys reversed: median 6195.2 ns a call, the strict read 2164.3 ns, 2.897 times (bar under 50.000)
+ok equals, 300 keys reversed: median 42629.6 ns a call, the strict read 10235.8 ns, 4.120 times (bar under 50.000)
+ok equals, 10000 keys reversed: median 2392741.9 ns a call, the strict read 434569.6 ns, 5.488 times (bar under 50.000)
+spread u{i}          10000 keys:  8 of 64 tables empty; fewest 0, most 580 a table (even 156)
+spread user:{i}      10000 keys: 12 of 64 tables empty; fewest 0, most 500 a table (even 156)
+spread {i:08}        10000 keys:  8 of 64 tables empty; fewest 0, most 670 a table (even 156)
+spread uuid-like     10000 keys:  0 of 64 tables empty; fewest 136, most 187 a table (even 156)
+spread u64 be        10000 keys: 62 of 64 tables empty; fewest 0, most 6984 a table (even 156)
+spread u64 le        10000 keys:  0 of 64 tables empty; fewest 137, most 171 a table (even 156)
+spread u32 be        10000 keys: 63 of 64 tables empty; fewest 0, most 10000 a table (even 156)
+spread u{i}        1000000 keys:  0 of 64 tables empty; fewest 12720, most 18950 a table (even 15625)
+spread user:{i}    1000000 keys:  0 of 64 tables empty; fewest 12506, most 19200 a table (even 15625)
+spread {i:08}      1000000 keys:  0 of 64 tables empty; fewest 13090, most 18350 a table (even 15625)
+spread uuid-like   1000000 keys:  0 of 64 tables empty; fewest 15355, most 15871 a table (even 15625)
+spread u64 be      1000000 keys: 37 of 64 tables empty; fewest 0, most 95399 a table (even 15625)
+spread u64 le      1000000 keys:  0 of 64 tables empty; fewest 15550, most 15717 a table (even 15625)
+spread u32 be      1000000 keys: 43 of 64 tables empty; fewest 0, most 120372 a table (even 15625)
+sizes at 1000000 rows: 977 chunks of 1024 places (122 MiB); the key index 2621440 slots (20 MiB), 32768 to 65536 a table
+long rows: 10000 rows set to 200 bytes, then back to 30: 10000 buffers made, 0 held, 10000 spare, keeping 2048890 bytes of room for no row
+PK1 frame: made 3 groups of 1000000 rows through the door and best's store through its pieces in 3680 ms (not timed)
+clock check: after the untimed round, a record: kernel 1 glue 5.1 ns, CRC alone 37.6 ns (seal 42.4 ns); kernel 8 glue 5.0 ns, CRC alone 37.7 ns (seal 38.3 ns); kernel 64 glue 5.3 ns, CRC alone 37.6 ns (seal 38.3 ns); best glue 0.9 ns (glue from 0 to 15.0 ns)
+step check: after a round of each form, all 1000000 rows agree in value, kernel and best, and each form took 511923 of 512000 asks, the rest refused by their version guard
+step round  0: kernel 1 580.7 ns, kernel 8 974.0 ns, kernel 64 1156.0 ns, best 215.8 ns
+step round  1: kernel 1 556.7 ns, kernel 8 1137.5 ns, kernel 64 1119.1 ns, best 178.1 ns
+step round  2: kernel 1 552.8 ns, kernel 8 1093.9 ns, kernel 64 1150.1 ns, best 178.8 ns
+step round  3: kernel 1 591.3 ns, kernel 8 1032.7 ns, kernel 64 1149.9 ns, best 185.1 ns
+step round  4: kernel 1 582.3 ns, kernel 8 999.8 ns, kernel 64 1135.7 ns, best 187.3 ns
+step round  5: kernel 1 590.9 ns, kernel 8 966.9 ns, kernel 64 1161.6 ns, best 203.9 ns
+step round  6: kernel 1 567.1 ns, kernel 8 944.3 ns, kernel 64 1342.5 ns, best 189.0 ns
+step round  7: kernel 1 620.2 ns, kernel 8 979.8 ns, kernel 64 1126.7 ns, best 189.0 ns
+step round  8: kernel 1 551.7 ns, kernel 8 953.1 ns, kernel 64 1183.4 ns, best 182.3 ns
+step round  9: kernel 1 532.2 ns, kernel 8 964.1 ns, kernel 64 1207.3 ns, best 186.5 ns
+step round 10: kernel 1 590.2 ns, kernel 8 1086.4 ns, kernel 64 1107.8 ns, best 202.1 ns
+step round 11: kernel 1 617.7 ns, kernel 8 1142.7 ns, kernel 64 1252.2 ns, best 216.4 ns
+step round 12: kernel 1 623.4 ns, kernel 8 940.8 ns, kernel 64 1106.8 ns, best 183.1 ns
+step round 13: kernel 1 631.1 ns, kernel 8 939.0 ns, kernel 64 1097.1 ns, best 182.8 ns
+step round 14: kernel 1 623.2 ns, kernel 8 1007.7 ns, kernel 64 1137.8 ns, best 247.6 ns
+step round 15: kernel 1 564.7 ns, kernel 8 950.4 ns, kernel 64 1178.5 ns, best 221.8 ns
+step round 16: kernel 1 536.4 ns, kernel 8 888.8 ns, kernel 64 1115.2 ns, best 196.0 ns
+step round 17: kernel 1 555.8 ns, kernel 8 946.5 ns, kernel 64 1174.0 ns, best 183.7 ns
+step round 18: kernel 1 537.8 ns, kernel 8 937.1 ns, kernel 64 1195.9 ns, best 187.4 ns
+step round 19: kernel 1 540.6 ns, kernel 8 910.1 ns, kernel 64 1110.6 ns, best 191.5 ns
+step round 20: kernel 1 517.4 ns, kernel 8 887.1 ns, kernel 64 1087.0 ns, best 183.3 ns
+best's whole step: median 187.4 ns a record; ask read 56.9 ns, judge 103.8 ns, close 0.2 ns, apply 25.8 ns, take 0.3 ns
+kernel's whole step,  1 writer : median 567.1 ns a record; ask read 133.7 ns, judge 261.0 ns, seal 39.4 ns, appended 0.2 ns, committed 13.6 ns, apply 118.9 ns, take 0.2 ns; of the seal, the CRC alone 38.6 ns (timed again outside the step's clock)
+kernel's whole step,  8 writers: median 964.1 ns a record; ask read 133.9 ns, judge 456.1 ns, seal 38.7 ns, appended 0.2 ns, committed 13.6 ns, apply 323.5 ns, take 0.2 ns; of the seal, the CRC alone 37.5 ns (timed again outside the step's clock)
+kernel's whole step, 64 writers: median 1149.9 ns a record; ask read 132.0 ns, judge 567.3 ns, seal 37.9 ns, appended 0.2 ns, committed 14.5 ns, apply 396.9 ns, take 0.2 ns; of the seal, the CRC alone 37.1 ns (timed again outside the step's clock)
+ok clock check, the median of the rounds, a record: kernel 1 glue 5.2 ns, CRC alone 38.6 ns (seal 39.4 ns); kernel 8 glue 5.1 ns, CRC alone 37.5 ns (seal 38.7 ns); kernel 64 glue 5.1 ns, CRC alone 37.1 ns (seal 37.9 ns); best glue 0.9 ns (glue from 0 to 15.0 ns)
+FAIL PK1 at  1 writer : the kernel's whole step over best's, median 2.920 times (rounds 2.516 to 3.452; bar 1.800)
+FAIL PK1 at  8 writers: the kernel's whole step over best's, median 5.137 times (rounds 4.068 to 6.386; bar 1.800)
+FAIL PK1 at 64 writers: the kernel's whole step over best's, median 6.001 times (rounds 4.593 to 7.102; bar 1.800)
+huge pages: system always [madvise] never, this process AnonHugePages 0 kB
+FAIL kernel-vs-best: a bar above is passed; a finding to look into, never a reason to loosen
