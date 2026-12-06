@@ -39,7 +39,7 @@
 | 7 | Where routing lives | Product code from 1a: `kernel::node` | BUILD 2.1 puts it in `kernel`; 1a tests what 1b ships |
 | 8 | Raft in 1a | The world drives `raft::RawNode` and hands Node its facts (DESIGN pick 1); Raft messages are Rust values, asks and answers SHAPES frames | Raft's bytes come with 1b's links; client bytes are final from the first write (BUILD 3.2 guard 2) |
 | 9 | Founding | Fixed at the open: group 0 holds slots 0 to 2,047, group 1 the rest; the world's three servers vote, or one with `listen: false` | BUILD 3.4's L1 row |
-| 10 | System records | None logged in slice 1 (E7) | No slice-1 rule reads them; their bytes are SHAPES question 13, due in slice 3 *(checked: SHAPES 12)* |
+| 10 | System records | None logged in slice 1 (E7); a client learns the layout and leaders from the resource check's answer (E8) | The rules that write and read them (`home-records.1`, `meta-directory.1`, `soft-directory.9`) are slice 2's *(checked: the ledger)*; their bytes are question 13, due in slice 3 *(checked: SHAPES 12)* |
 | 11 | A resource id with no store | A fixed hash of the project and the name | Three servers agree with no create (slice 2's) |
 | 12 | The line in product code | `server/line.ts`, one interface: the world fills it in 1a, the addon in 1b | BUILD 3.2 guard 3 |
 | 13 | A server's own asks | Down in call 1 beside hand-ins; answers up as a new kind 9 | `links.1`: the main thread has no socket of its own |
@@ -63,7 +63,6 @@
 | `crates/wasm/src/full.rs` | the world's exports: reset, step, each line call by server, client sends, monitor feeds |
 | `server/line.ts`, `main.ts`, `items.ts`, `backing.ts`, `run.ts`, `open.ts` | the line, the turn, item codecs, the backing, runs, the role and the open |
 | `world/` | test code, never shipped: the runner, `Line` over WASM, client sockets, scenarios, monitors |
-| `tools/line-check.mjs`, `tools/walls.mjs` | gates 13 and 14 (5.6) |
 
 **Walls, as tests.**
 1. `server/` and `client/` never import `world/`; `client/` never imports `server/` (gate 14).
@@ -104,7 +103,7 @@ for (let ev = wasm.step(); ev.kind !== END; ev = wasm.step()) {
 - **A world with no outside step** never returns one, so P2's and the leader-path world's bytes must not move (gates 5, 6).
 - **One instance, reset in place**, as P2 found: a new instance per world sat on the 5 ms line at p99, a reset in place at 0.25 ms *(measured, provisional: P2)*.
 - **A crash** falls in phase 1, between steps, so no JavaScript step is half done; the runner drops the process object. A restart is a new life: a new life seed, a new session (`client-sessions.2`), the role run again. Raft's memory disk survives; Node and its rows are made again from the committed entries (the page's E12).
-- **1,000 seeds** run as `node world/run.ts --config <c> --seeds <a>..<b> --shard <i>/<n>`, short runs on several cores (V5-32), one line a seed with its trace hash.
+- **1,000 seeds** run as `node world/run.ts --config <c> --seeds <a>..<b> --shard <i>/<n>`, on several cores (V5-32), one line a seed with its trace hash.
 
 ### 2.2 Time and ids
 
@@ -121,11 +120,13 @@ The leader-path world tests **one group's leader step** against the plain model,
 
 **Founding, as slice 1 builds it.** A resource's layout is fixed at its open: groups 0 and 1, split at slot 2,048; every server of the world votes (in 1b, the three its config names), or the one server with `listen: false` (`open.8`). The slot is FNV-1a 64 of the partition, low 12 bits (SHAPES 2), as the kernel already masks it *(checked: DESIGN pick 18)*. Every server opens the scenario's resources with the same options, so all three make the same layout with no message *(reasoned)*.
 
+**What a client learns.** The answer to a resource check (SHAPES 7.5 `ANSWER` field 12, open under question 26) carries the layout as slot runs and each group's leader as this server knows it (E8). That meets `open.2`'s client half with no home-log record; a later leader comes from `moved` (`route-smart.1`).
+
 **System resources.** `#sessions` and `#groups` open through the same code and layout as any resource, when a server first needs them (`system-resources.1`). Slice 1 heals nothing, so "healed like any other" holds trivially.
 
-**Each group** is a `kernel::Group` with `GroupOpts { slots: 4096 }`. The two groups of a resource share one `Chunks`, which DESIGN pick 12 plans for 1b and Node does from 1a, so a server keeps one store fed by every group (`whole-hold.1`). `slot-table.1` is the kernel's: a group answers `moved` for a slot it does not hold open. Today every slot is open in every group *(checked: DESIGN 4.3)*, so `GroupOpts` must name the slots a group holds (an ask of DESIGN, S0.2).
+**Each group** is a `kernel::Group` with `GroupOpts { slots: 4096 }`. A resource's two groups share one `Chunks` (DESIGN pick 12 plans it for 1b; Node does it from 1a), so a server keeps one store fed by every group (`whole-hold.1`). `slot-table.1` is the kernel's: a group answers `moved` for a slot it does not hold open. Today every slot is open in every group *(checked: DESIGN 4.3)*, so `GroupOpts` must name the slots a group holds (an ask of DESIGN, S0.2).
 
-**Named refusals.** What BUILD 3.4 leaves out of L1 (healing, learners, hand-back, growth, a clean leave, the soft directory, the watchdog, the slot move) has no call or option in slice 1, so nothing asks for it *(reasoned)*. What can be asked for and is left out: `copies` or `standbys` unlike the world's, and a `data` seed at a server's open (no slice-1 rule applies a seed once); their code is the owner's (7.3 item 2).
+**Named refusals.** What BUILD 3.4 leaves out of L1 (healing, learners, growth, the slot move and the rest) has no call or option in slice 1 *(reasoned)*. What can be asked for and is left out: `copies` or `standbys` unlike the world's, and a `data` seed at a server's open (no slice-1 rule applies a seed once); their code is the owner's (7.3 item 2).
 
 ### 2.5 Node: routing, relays, refusals, the wake
 
@@ -137,7 +138,6 @@ pub enum NodeIn<'a> {
     Tick { now: u64 },                                    // relay deadlines; the seal's clock
     Line(LineCall<'a>),                                   // calls 1, 2, 6, 7, 8
 }
-pub struct NodeOut { pub frames: Vec<(u32, Vec<u8>)>, pub propose: Vec<(u32, u16, Vec<u8>)>, pub wake: bool }
 ```
 
 **An ask**, from a client link, a member link or the line:
@@ -154,7 +154,7 @@ pub struct NodeOut { pub frames: Vec<(u32, Vec<u8>)>, pub propose: Vec<(u32, u16
 
 **The wake** (`main-wake.1`, the kernel's half): Node sets `wake` when it holds an item and the main thread has taken since the last wake. The world makes it one turn in the same tick, so at most one a tick; SHAPES 10.7's coalescing dial (200 µs) is under a tick, so 1a leaves it off *(reasoned)*.
 
-**`SUB` and `DELTA`** go to the client page's fan-out code; Node only routes them by resource.
+**`SUB` and `DELTA`** go to the client page's `flow`; Node routes them by resource.
 
 ### 2.6 The line
 
@@ -269,6 +269,7 @@ A method is an awaited handler, not a transaction (V5-43 item 3; NOTES E). The c
 - **E5, 10.1 call 8 "open or close a resource"**, and 10.3 kind 10 "opened": the resource number, its id, its layout as slot runs, its row count. The options it carries follow API's open options.
 - **E6, 10.1 call 6**: by row number it gives the version and bytes beside the key; and a pass, "every row from a cursor", which fills the buffer and gives the cursor to go on.
 - **E7, section 8**: the settings, slot table and group record rows move from slice 1 to slice 2, with founding from the store; slice 1's home log holds no system record. 7.3 item 3 gives the other way's cost.
+- **E8, 7.5 `ANSWER` field 12**: the resource check's answer adds the layout as slot runs and each group's leader hint.
 
 **Open questions.** Question 26 (the resource check and the method table): Node answers the check on a resource's first `ASK` on a link, with the method table from call 8. It closes with the client model's run of two resources on one link (slices.json); if that moves the check, only Node's answer site and call 8's payload move. No other question is closed or needed here.
 
@@ -281,9 +282,9 @@ A method is an awaited handler, not a transaction (V5-43 item 3; NOTES E). The c
 P6's form, three overloads *(checked: probes/p6/rule.ts)*:
 
 ```ts
-rule('open.6', () => { answerDestroyed(inFlight) })                  // a block: off skips it
-if (!rule('world.1', () => bound(name), true)) throw unbound(name)   // a guard: off lets all through
-const s = rule('stream-numbers.15', () => runs.newStream(), life.stream)  // a value: off gives the plain value
+rule('open.6', () => { answerDestroyed(inFlight) })                     // block: off skips it
+if (!rule('world.1', () => bound(name), true)) throw unbound(name)      // guard: off lets all through
+const s = rule('stream-numbers.15', () => runs.newStream(), life.stream) // value: off gives the plain one
 ```
 
 The file moves from `probes/p6/` into `client/`, since both trees read it; P6 says it moves at slice 1 *(checked: probes/p6/rule.ts, header)*. `RULE_OFF` switches one id, as P6's `rule-env.ts` does. An id with sites in both languages (`main-wake.1`, `writer-judging.10`) is switched in both by the plant runner, through a `rule_off` export and `switchOff`. `tools/rule-scan.mjs` already reads `.ts` *(checked: tools/rule-scan.mjs:88)*.
@@ -363,7 +364,7 @@ The file moves from `probes/p6/` into `client/`, since both trees read it; P6 sa
 
 ### 5.3 Event tables
 
-Each row is one input and the effects wanted. Node's, native, in `kernel/tests/node.rs`: **N-route** (each slot range; led here or not; leader known or not; from a client, a member or the line), **N-relay** (a forward, its answer, `moved` with `where`, a late answer, a deadline, a relayed copy again), **N-refuse**, **N-wake**. TypeScript's, in `server/test/`, on hand-made items (a test stub, BUILD 3.2): **J-turn** (2.7's order, one hand-in, a throwing listener), **J-run** (`ctx`, both kinds of write, a yield, an end, a throw, a loss, a root call), **J-open** (each marker, solo, kind 10, `destroy()` mid-write).
+One input a row, and the effects wanted. Node's, native, in `kernel/tests/node.rs`: **N-route** (slot ranges; led here or not; leader known or not; from a client, a member or the line), **N-relay** (a forward, its answer, `moved` with `where`, a late answer, a deadline, a relayed copy again), **N-refuse**, **N-wake**. TypeScript's, in `server/test/`, on hand-made items (a test stub, BUILD 3.2): **J-turn** (2.7's order, one hand-in, a throwing listener), **J-run** (`ctx`, both kinds of write, a yield, an end, a throw, a loss, a root call), **J-open** (each marker, solo, kind 10, `destroy()` mid-write).
 
 ### 5.4 Plants, fixed now
 
@@ -403,7 +404,7 @@ DESIGN 5.4's twelve, and:
 
 13. `node tools/line-check.mjs` ends `ok line-check`: `server/line.ts`'s calls are SHAPES 10.1's list, as edited; a new call fails until a layer page names it (SHAPES 10.1).
 14. `node tools/walls.mjs` ends `ok walls`: walls 1 to 4 of section 1.
-15. A strict type check of `server/`, `world/` and the shared files. The tool and its pinned version are S1's pick, with client/DESIGN.md; P6 ran none *(checked: probes/p6/README.md)*.
+15. A strict type check of `server/` and `world/`; the tool is S1's pick, with client/DESIGN.md (P6 ran none, *checked: probes/p6/README.md*).
 16. From S4: `node world/run.ts --config base --seeds 1..200` ends `ok world`, and a second run gives the same trace hashes (TEST-02). Inside the 30-second loop if it fits; if not, S4 says what moves out, as gate 8 does.
 17. From S4, gate 10 reaches `world/`: `RULE_OFF=<id> node world/run.ts --plant <config>` turns red at the plant's first catch.
 
@@ -433,9 +434,9 @@ In all about 6,000 lines *(a guess: 1,100 Rust in `kernel`, 1,750 in `sim` and `
 ### 7.1 Risks
 
 1. **The drain costs too much**: a few microseconds a step *(a guess)*, hundreds of steps a seed. If TEST-01 misses, the drain is skipped where every run waits on a fero promise; S4 measures it.
-2. **App code awaits something not fero's**, such as a timer: its continuation runs in a step Node's loop picks, and the seed stops replaying. Slice 1 has no virtual timer; `finish` and TEST-02 see it.
+2. **App code awaits something not fero's**, such as its own timer: the continuation runs in a step Node's loop picks, and the seed stops replaying. `finish` and TEST-02 see it.
 3. **A promise crosses processes** in scenario code and runs under the wrong current process; the line's process check fails the seed.
-4. **The resumable executive moves P2's or the page's bytes.** Gates 5 and 6 catch it; S2 lands nothing else.
+4. **The resumable executive moves P2's or the page's bytes**: gates 5 and 6 catch it.
 5. **Two pages share `client/`** (the marker, the clock, the fault printer, the session code). Gate 14 and the J tables run on a change to either tree.
 
 ### 7.2 Open points
@@ -448,15 +449,16 @@ In all about 6,000 lines *(a guess: 1,100 Rust in `kernel`, 1,750 in `sim` and `
 - **Flag bit 2**: whether a server listener needs `prev` in slice 1. `data`'s and DESIGN's; closes at S6.
 - **A server's open outside a world** throws in 1a, until 1b's addon fills `Line`. Closes at 1b.
 - **Who draws the 1a dashboard** from the seed lines: `world/` or spec/RECORDER.md's viewer. Closes at S8.
+- **How a client learns the layout.** client/DESIGN.md 2.2 subscribes to the home group's records (selector kind 9) and asks this page for their bytes; this page logs none (E7) and answers the resource check with them (E8). The two pages agree before S0.1; if the client's form stays, 7.3 item 3's (B) applies.
 
 ### 7.3 Owner points (V5-40)
 
 1. **Which world TEST-01 is read on.** REQUIREMENTS says "a socketless solo node with the whole stack in one process"; P2 and V5-31 read it on three servers and two groups *(checked: REQUIREMENTS TEST-01; P2)*. (A) Solo, as written: cheaper; the three-server number recorded. (B) Three servers, as P2 measured: more JavaScript a seed, so it may miss 1 s *(a guess)*. (C) Both judged: the strictest; a miss on either is a card. Until the owner picks, both are measured.
 2. **The codes for what slice 1 leaves out at a server's open**: `copies` or `standbys` unlike the world's, and a `data` seed. Users read these codes. (A) Refuse `config` (SHAPES 11.7, 120), naming the key, with a hint that names the slice that adds it: no new code. (B) Apply a seed with a first-leadership batch: about 200 lines *(a guess)*, and a rule the ledger does not hold, so a card for its id and budget. (C) Another code from 11.7 the owner names.
-3. **E7, no system record in slice 1**, if the owner reads it against BUILD 3.2's "final shapes from the first write". (A) As this page: none until slice 2; no slice-1 rule reads them. (B) Write settings, slot table and group records at founding: SHAPES question 13's bytes are then needed in slice 1, not slice 3, and about 300 lines *(a guess)* for the records, their apply and a client that skips kind 4.
+3. **Whether slice 1 logs the home records** (E7). (A) As this page: none until slice 2; clients learn the layout and leaders from the resource check (E8). (B) As SHAPES 8 drafts it and client/DESIGN.md reads it: settings, slot table and group records at founding. Question 13's bytes are then needed in slice 1, not slice 3; about 300 lines *(a guess)*; and leader hints stay fresh only with `meta-directory.1`, a slice-2 rule, so moving it is the owner's. BUILD 3.2's "final shapes from the first write" leans to (B); the ledger's slicing to (A).
 
 ---
 
 ## Sources
 
-The `design` branch's BUILD 2.1 to 2.5, 3.2, 3.4, LAYERS 0.4, 8.1, 8.2, API and REQUIREMENTS (TEST-01, -02, -04, -08, -09, -13, F-02, F-04); SHAPES 2, 7, 8, 10 to 12; ROWSTORE; NOTES 40 to 56 and E; slices.json; the ledger; cards 0007, 0009; V5-31, V5-32, V5-42 to V5-44; DESIGN 0, 2, 4 to 6; crates/kernel/src (effect.rs, view.rs); crates/sim (README, exec.rs, lead.rs, lead_path.rs, tests/rules.rs); crates/wasm; P2; P6; tools/rule-scan.mjs; the page; models/founding; `data`'s branch `data-5` (STATUS.md, api/index.ts, seam/index.ts).
+BUILD, LAYERS, API, REQUIREMENTS (the `design` branch); SHAPES; ROWSTORE; NOTES 40 to 56 and E; slices.json; the ledger; cards 0007, 0009; V5-31, V5-32, V5-42 to V5-44; DESIGN; crates/kernel/src; crates/sim; crates/wasm; P2; P6; tools/rule-scan.mjs; the page; models/founding; client/DESIGN.md 2.2; `data`'s branch `data-5`.
