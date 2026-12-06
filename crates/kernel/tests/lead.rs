@@ -598,6 +598,83 @@ fn a_loss_leaves_no_row_for_an_apply_before_the_next_gain() {
     assert_eq!(after.from_parts, before.from_parts, "and applies both entries from their bytes");
 }
 
+/// Set in the copy of this test binary that
+/// `row_store_9_switched_off_bites_on_an_entry_after_a_new_leaders_empty_one`
+/// runs.
+#[cfg(feature = "switch")]
+const COPY: &str = "KERNEL_LEAD_TEST_COPY";
+
+/// `row-store.9`, the shape of the script `cut-and-replace`: an old leader
+/// appended entries 2 and 3 and lost before either committed; the next
+/// leader wrote Raft's empty entry at index 2 and its own write at index
+/// 3. The apply lets the tail go at the empty entry as at any other, so
+/// the old leader's row for index 2 goes there, and entry 3 applies from
+/// its own bytes: the old leader's rows end as the new leader's. With
+/// every rule on the loss has already let the tail go. In the copy of this
+/// binary that the test below runs, `row-store.9` is off, so the loss
+/// keeps the tail and the apply matches tail rows by index alone: then the
+/// old leader's row for index 3 is the tail's oldest at entry 3, and the
+/// switched-off rule bites there. Before the owner's answer on T4 (DESIGN
+/// 7.2) the apply returned at an empty entry before the tail went, so the
+/// old row for index 2 stayed oldest, entry 3 matched nothing, and the copy
+/// stayed green.
+#[test]
+fn an_entry_after_a_new_leaders_empty_one_applies_from_its_bytes() {
+    let mut old = T::new(&OPTS, 1);
+    old.judge(&[set("x", &[], obj(&[("a", Value::Int(1))]), 1)]);
+    old.seal_append(1);
+    old.commit(1);
+    old.apply(1);
+    old.judge(&[set("x", &["a"], Value::Int(2), 2)]);
+    old.seal_append(2);
+    old.judge(&[set("y", &[], Value::Int(3), 3)]);
+    old.seal_append(3);
+    // Made before the switch, since making a group switches every rule on.
+    let mut new = T::follower(&OPTS);
+    #[cfg(feature = "switch")]
+    if std::env::var_os(COPY).is_some() {
+        rule::switch_off("row-store.9");
+    }
+    old.lose();
+    new.log.push(old.log[0].clone());
+    new.commit(1);
+    new.apply(1);
+    new.gain(2, &[]);
+    new.log.push((2, 2, Vec::new()));
+    new.judge(&[set("w", &[], Value::Int(9), 1).stream(3).before(0)]);
+    new.seal_append(3);
+    new.commit(3);
+    new.apply(2);
+    new.apply(3);
+    old.log[1] = new.log[1].clone();
+    old.log[2] = new.log[2].clone();
+    old.commit(3);
+    old.apply(2);
+    assert_eq!(old.apply(3), 1);
+    assert_eq!(rows(&old), rows(&new));
+    assert_eq!(table(&old), table(&new));
+}
+
+#[cfg(feature = "switch")]
+#[test]
+fn row_store_9_switched_off_bites_on_an_entry_after_a_new_leaders_empty_one() {
+    // The test above, run in a copy of this binary with `row-store.9` off,
+    // must go red: the regression test of the apply letting the tail go at
+    // an empty entry (DESIGN 7.2, "T4 under its bar at stage B").
+    if std::env::var_os(COPY).is_some() {
+        return;
+    }
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "an_entry_after_a_new_leaders_empty_one_applies_from_its_bytes", "--test-threads", "1"])
+        .env(COPY, "1")
+        .env_remove("RULE_OFF")
+        .env_remove("RULE_HIT_FILE")
+        .output()
+        .unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(!out.status.success() && text.contains(" 1 failed;"), "the copy with row-store.9 off:\n{text}");
+}
+
 /// E9 then E8: a copy that lost and gains again builds the log end a new
 /// copy builds from the same applied state and tail.
 #[test]

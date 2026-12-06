@@ -144,10 +144,12 @@ impl Group {
     /// (`row-store.2`, `.9`), else from its own bytes. The match reads only
     /// the tail's oldest batch row. Then the batch rows of entries at or
     /// below it go, with their tail rows. An empty entry, a new leader's
-    /// own, applies nothing and returns before that, so no tail row goes
-    /// there. With every rule on the tail holds no row at or below an
-    /// empty entry's index, since a loss and a gain each clear it, but
-    /// nothing here checks that (DESIGN 7.2, "T4 under its bar").
+    /// own, applies nothing, but the rows at or below it go there too, so
+    /// a row an old leader kept for that index is never the oldest at the
+    /// next entry. With every rule on the tail holds no such row, since a
+    /// loss and a gain each clear it; with `row-store.9` off the loss keeps
+    /// them, and this is where they go (the owner's answer on T4, DESIGN
+    /// 7.2).
     ///
     /// # Panics
     /// When the entry is not the one after the last applied, and at each
@@ -161,8 +163,10 @@ impl Group {
         );
         self.applied = e.index;
         // A new leader's own empty entry, as the simulator's Raft appends
-        // it, holds no records.
+        // it, holds no records. The tail rows at or below it go all the
+        // same, as at any entry.
         if e.data.is_empty() {
+            self.tail.applied(e.index, &mut self.overlay);
             return;
         }
         let term = self.term;
