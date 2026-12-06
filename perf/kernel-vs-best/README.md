@@ -2,7 +2,9 @@
 
 This bench times the kernel against **best**, the Rust core that probe P4-perf found fastest ([probes/p4-perf/best](../../probes/p4-perf/best/README.md)). It is the bench of [crates/kernel/DESIGN.md](../../crates/kernel/DESIGN.md) 5.6, and it holds that section's timed relative pins: PK1 (the kernel's time over best's) and PK8 (places in words over places in bytes). It sits outside the workspace, with its own `[workspace]`, and it is never shipped.
 
-**Every timed number on this page is provisional.** They come from a shared cloud box with 4 cores, not the quiet machine (V5-41). The counted readings below are the same on every machine.
+**Every timed number on this page is provisional.** They come from a shared cloud box with 4 cores (V5-41). No quiet machine is bought: timed bars are judged on the owner's own laptop when it is on and idle, and readings here stay provisional (V5-46). The counted readings below are the same on every machine.
+
+**The owner's answers on PK1, PK3 and PK4 (2026-12-06, V5-46).** PK1's bar stays 1.8, read at 1, 8 and 64 writers. One bounded round of cuts is made, and what still misses the bar after it is accepted for slice 1a and owed by the end of slice 1b. PK3's and PK4's bars are pinned from their first green reading at step B10, as PK5's and PK6's are, and may only get tighter.
 
 ## Run it
 
@@ -71,7 +73,7 @@ Each form has its own store, so no form starts a round on places another form ha
 | the take and saved copies | B8 | its take | both take every step |
 | 10,000 rows; the apply after a lag (cold places) | B10 | | PK2, PK6 |
 
-PK3's and PK4's bars are open (DESIGN 7.2): the rule 5.6 gives does not yield a number. Step B4 built the fold and the notices, but a copy reaches them then only through a follower's apply from the log's bytes, PK4's frame; the leader's step PK1 times calls them from tail rows, at B6. So PK1's frame is as B3 left it through B4, and the fold and the notices join it at B6 (DESIGN 5.6). Step B5 built the judge, with its warming, but the frame stays as B3 left it through B5 too: nothing empties the open batch, the waiting answers or the kept answers before step B6's seal and commit, so a round of 512,000 asks through the judge would grow them while the clock runs. The judge, best's judging pieces and the end of the bench's own warming were to join the frame together at B6 (DESIGN 5.6). They did not, so the frame stayed step B3's through step B8: see "Readings at step B6" below. Since step B9a PK1 reads the whole step (see "PK1's frame since step B9a"), and this frame stays for PK8 and `cold`.
+PK3's and PK4's bars were open until the owner's answer (V5-46): the rule 5.6 gives does not yield a number, so each is pinned from its first green reading at step B10 and only tightens. Step B4 built the fold and the notices, but a copy reaches them then only through a follower's apply from the log's bytes, PK4's frame; the leader's step PK1 times calls them from tail rows, at B6. So PK1's frame is as B3 left it through B4, and the fold and the notices join it at B6 (DESIGN 5.6). Step B5 built the judge, with its warming, but the frame stays as B3 left it through B5 too: nothing empties the open batch, the waiting answers or the kept answers before step B6's seal and commit, so a round of 512,000 asks through the judge would grow them while the clock runs. The judge, best's judging pieces and the end of the bench's own warming were to join the frame together at B6 (DESIGN 5.6). They did not, so the frame stayed step B3's through step B8: see "Readings at step B6" below. Since step B9a PK1 reads the whole step (see "PK1's frame since step B9a"), and this frame stays for PK8 and `cold`.
 
 ## Like for like
 
@@ -222,7 +224,7 @@ Step B6's review found that no timed number covered what steps B5 and B6 built, 
 - **Best's whole step** is its own kernel thread's step (`engine::Kernel::step`), with its stacked ways but the link thread and huge pages (`O_INPLACE`, `O_SLOTS`, `O_WARM2`, `O_LEAN`), on its own rows. Its feeder makes its asks inside the step, so that part is taken out. Its asks carry a version guard, so the second ask of a row in one step is refused, a few in 10,000; the kernel's carry none. Its parts are its own counters.
 - **What is inside the clock on both sides**: since step B8 the kernel takes each step, so its window of notices empties each step. Best's list of notices still grows by one a record through the rounds, as in its own runs; until step B8 the kernel's window grew too. So the reading runs 5 timed rounds after one untimed, not the pins' 21, and the four forms (three writer counts and best) run in turn, the first moving on by one each round.
 
-The ratio is the kernel's whole step over best's, round by round, the median taken. Best's 242 ns a record in its own README is the same step on its own harness. PK1's bar of 1.8 was derived for "judge, seal (CRC on), apply" against that step, and names no writer count; which count it holds at is the owner's (DESIGN 7.3 item 8).
+The ratio is the kernel's whole step over best's, round by round, the median taken. Best's 242 ns a record in its own README is the same step on its own harness. PK1's bar of 1.8 was derived for "judge, seal (CRC on), apply" against that step, and names no writer count; which count it holds at was the owner's (DESIGN 7.3 item 8), and the owner's answer is all three, 1, 8 and 64 writers (V5-46).
 
 ## Readings after step B6's review (provisional, V5-41)
 
