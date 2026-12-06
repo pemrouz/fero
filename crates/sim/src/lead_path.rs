@@ -1351,7 +1351,13 @@ fn end_after(here: bool, whole: bool, remove: bool, v: Version) -> Option<(Versi
 }
 
 impl Plantable for ModelPath {
+    /// The page's plants. A kernel plant (`Plant::RuleOff`) switches a rule
+    /// marker the model's path has none of, so it is refused by name: no
+    /// run of this path passes with a rule never switched off.
     fn set_plant(&mut self, p: Plant) {
+        if let Plant::RuleOff(id) = p {
+            panic!("the model's path: {id} is a kernel plant, a rule switched off in the kernel; it runs on --path kernel only");
+        }
         self.plant = p;
     }
 

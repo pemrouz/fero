@@ -13,7 +13,9 @@
 //! - the log's entries into the kernel's views over their bytes.
 //!
 //! Before each call it arms the rule switch: every rule on, or the one
-//! rule a plant turns off (plants come at step B9).
+//! rule a plant turns off. Since step B9 that plant is
+//! [`Plant::RuleOff`], one id of the design's 4.1 (`KERNEL_PLANTS`); the
+//! page's own plants are the model's path's, and the adapter refuses them.
 //!
 //! What is built: the door, at step B1 of the kernel's build (DESIGN 6),
 //! the apply from the log's bytes, at step B4, the judge, at step B5, at
@@ -32,9 +34,9 @@
 //! function is not built yet, so a run stops at a hand-in, with a panic
 //! that names the input and the step that builds it. The adapter accepts
 //! only `kag-c0`, the option stage B builds, with or without calls, since a
-//! copy is made with no configuration: a call, a plant and the hand-in's
-//! bytes are each a named panic until their step, so stage B's runs are
-//! writes-only because the run asks for it.
+//! copy is made with no configuration: a call and the hand-in's bytes are
+//! each a named panic until their step, so stage B's runs are writes-only
+//! because the run asks for it.
 //!
 //! It shares no code with the plain model (`tests/rules.rs` checks).
 
@@ -57,7 +59,7 @@ use crate::num::ix;
 pub const RESOURCE: [u8; 16] = [0; 16];
 
 /// The one option the kernel's path runs before stage D: `kag-c0`.
-const BUILT: StreamOption = StreamOption { kernel: Kernel::Kag, client: ClientRule::C0 };
+pub const BUILT: StreamOption = StreamOption { kernel: Kernel::Kag, client: ClientRule::C0 };
 
 /// The panic of a part of the kernel's path not built yet.
 fn not_built(what: &str, step: &str) -> ! {
@@ -76,7 +78,7 @@ pub struct KernelPath {
     value: Vec<u8>,
     /// The room a strict read keeps a wide object's keys in.
     keys: Keys,
-    /// The rule a plant switches off on this copy; none until step B9.
+    /// The rule a plant switches off on this copy (`Plant::RuleOff`).
     off: Option<&'static str>,
 }
 
@@ -191,10 +193,15 @@ fn kernel_ask<'a>(ask: &Ask, write: &'a [u8], keys: &mut Keys) -> kernel::Ask<'a
 }
 
 impl Plantable for KernelPath {
+    /// The kernel's plants switch one rule id off (step B9). The page's
+    /// plants are the model's path's own forms, so the kernel refuses them
+    /// by name, and no run passes with a plant it never planted.
     fn set_plant(&mut self, p: Plant) {
-        if p != Plant::None {
-            not_built("a plant", "B9");
-        }
+        self.off = match p {
+            Plant::None => None,
+            Plant::RuleOff(id) => Some(id),
+            _ => panic!("the kernel's path: the plant {} is the model's path's; the kernel's plants switch a rule id off (KERNEL_PLANTS)", p.id()),
+        };
     }
 }
 
@@ -985,5 +992,18 @@ mod tests {
             assert_eq!(p.open(), (Vec::new(), 0), "the open batch is empty");
             p.appended(n, 1);
         }
+    }
+
+    #[test]
+    fn a_kernel_plant_names_the_rule_each_call_switches_off() {
+        // Step B9: the world's plant reaches the copy as the rule its calls
+        // arm off; no plant arms every rule on. Nothing is called here, so
+        // no rule is switched in this test run (the design, 4.5).
+        let mut p = KernelPath::new_copy(0, 1, BUILT);
+        assert_eq!(p.off, None, "a new copy switches nothing off");
+        p.set_plant(Plant::RuleOff("writer-time.3"));
+        assert_eq!(p.off, Some("writer-time.3"));
+        p.set_plant(Plant::None);
+        assert_eq!(p.off, None, "no plant: every rule on");
     }
 }

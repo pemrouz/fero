@@ -677,8 +677,9 @@ pub trait Path {
 }
 
 /// A planted mistake can be switched on in a path. The model's path holds
-/// each at one point; the kernel's adapter in slice 1a takes none, since
-/// the kernel switches its own with rule markers.
+/// each of the page's at one point; the kernel's path takes only
+/// `Plant::RuleOff`, since the kernel switches its own with rule markers
+/// (step B9). Each path refuses the other's plants by name.
 pub trait Plantable {
     fn set_plant(&mut self, _p: Plant) {}
     /// A restart replaced `old` with this copy. A plant's own count may run
@@ -719,9 +720,14 @@ pub fn stream_slot(key: &Key) -> u32 {
 
 /// A planted mistake (the model's page, "The planted mistakes"): one value
 /// of a runtime switch, named by the page's id. One build runs them all.
+/// `RuleOff` is the kernel's: one rule id of the kernel's design's 4.1,
+/// switched off by the kernel's path at each call it arms (`KERNEL_PLANTS`).
+/// The world, the clients and the plain model read it as no plant, and the
+/// model's path refuses it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Plant {
     None,
+    RuleOff(&'static str),
     M1,
     M1o,
     M1p,
@@ -868,6 +874,121 @@ pub const PLANTS: [PlantRow; 40] = [
     row(Plant::S20, "s20", "new:call.hold", "calls", &["call-behind"], &["order", "judge"]),
 ];
 
+/// One row of the kernel's plants (the kernel's design, 4.1, 4.5 and step
+/// B9): a rule id the kernel's switch turns off, the page's plants it
+/// carries, where it runs writes-only and what must catch it there. Its
+/// configurations and scripts are the union of its page plants' (or, with
+/// none, the configuration models/leader-path fixes for it), each a part of
+/// its own; its monitors are 4.1's column.
+#[derive(Clone, Copy, Debug)]
+pub struct KernelPlantRow {
+    /// The ledger id, as its `rule!` markers name it.
+    pub id: &'static str,
+    /// The page's plants it carries, by their ids on the page.
+    pub plants: &'static [&'static str],
+    /// The configurations whose seeds it runs on, writes-only.
+    pub configs: &'static [&'static str],
+    /// The scripts it runs, each once.
+    pub scripts: &'static [&'static str],
+    /// The monitors that catch it.
+    pub monitors: &'static [&'static str],
+    /// The ids a kernel fault may name to catch it: a panic of the kernel
+    /// that starts with the id and `: `.
+    pub faults: &'static [&'static str],
+    /// The coverage minimum that catches it (`MINIMA`'s id), read on the
+    /// seeds tried: under its floor with the id off, met with every rule on.
+    pub minimum: Option<&'static str>,
+    /// Counted only if reached: with no part reached, unproven, not missed.
+    pub if_reached: bool,
+}
+
+const fn kernel_row(
+    id: &'static str,
+    plants: &'static [&'static str],
+    configs: &'static [&'static str],
+    scripts: &'static [&'static str],
+    monitors: &'static [&'static str],
+) -> KernelPlantRow {
+    KernelPlantRow { id, plants, configs, scripts, monitors, faults: &[], minimum: None, if_reached: false }
+}
+
+/// The kernel's plants: the 28 switchable ids of the kernel's design's 4.1,
+/// in its order, with the configurations and scripts the leader-path page's
+/// two tables of the kernel's ids give them ("Stage B: writes-only"), fixed
+/// before their first run. `tests/kernel_plants_page.rs` reads both pages
+/// and wants this table the same.
+pub const KERNEL_PLANTS: [KernelPlantRow; 28] = [
+    kernel_row(
+        "writer-judging.1",
+        &["M1", "G1"],
+        &["base"],
+        &["lag-two-writes", "remove-tail"],
+        &["judge", "guard", "current"],
+    ),
+    kernel_row(
+        "judged-writes.4",
+        &["M1p", "G2"],
+        &["base"],
+        &["remove-tail"],
+        &["judge", "append", "streams", "finish", "answers"],
+    ),
+    kernel_row("fold-all.2", &["M1o"], &["base"], &["new-key-tail"], &["judge", "guard"]),
+    kernel_row("slot-sequence.1", &["M1s"], &["base"], &[], &["judge", "positions"]),
+    kernel_row("stream-numbers.4", &["M1m"], &["links"], &[], &["judge", "streams"]),
+    kernel_row("stream-numbers.5", &[], &["base"], &[], &["append", "streams"]),
+    kernel_row("stream-numbers.6", &[], &["links"], &[], &["streams", "order"]),
+    kernel_row("stream-numbers.7", &[], &["links"], &[], &["judge", "streams"]),
+    KernelPlantRow {
+        if_reached: true,
+        ..kernel_row("stream-numbers.8", &["s10"], &["tail"], &[], &["answers", "calls"])
+    },
+    kernel_row("stream-numbers.9", &[], &["links"], &[], &["answers"]),
+    kernel_row("client-sessions.7", &[], &["base"], &[], &["judge", "append"]),
+    kernel_row("judged-writes.1", &[], &["base"], &[], &["guard", "judge"]),
+    kernel_row("judged-writes.6", &["G3"], &["base"], &["remove-tail"], &["judge"]),
+    kernel_row("record-key.1", &[], &["base"], &[], &["positions", "append"]),
+    kernel_row("writer-time.3", &[], &["base"], &[], &["time"]),
+    KernelPlantRow {
+        faults: &["batch-checksum.1"],
+        ..kernel_row("batch-checksum.1", &[], &["base"], &[], &["append"])
+    },
+    kernel_row("writer-judging.2", &["X5"], &["base"], &["answer-timing"], &["answers"]),
+    kernel_row("writer-judging.10", &["X5"], &["base"], &["answer-timing"], &["answers"]),
+    kernel_row("writer-judging.3", &["X6"], &["tail"], &["answer-timing"], &["answers"]),
+    kernel_row(
+        "writer-judging.5",
+        &["M2", "M2r", "X3"],
+        &["tail", "cut"],
+        &["gain-fold", "cut-and-replace"],
+        &["judge", "gain", "guard"],
+    ),
+    kernel_row("writer-judging.11", &["D1"], &[], &["transfer-drop"], &["judge", "gain"]),
+    kernel_row("row-store.1", &["X1", "X2"], &["base"], &["new-key-tail"], &["judge", "guard", "rows"]),
+    KernelPlantRow { minimum: Some("from-parts"), ..kernel_row("row-store.2", &[], &["base"], &[], &[]) },
+    KernelPlantRow {
+        faults: &["row-store.2"],
+        ..kernel_row("row-store.9", &["M3"], &["cut"], &["cut-and-replace"], &["rows"])
+    },
+    kernel_row("fold-all.1", &["X7"], &["base"], &["field-97"], &["rows"]),
+    kernel_row("row-version.1", &[], &["base"], &[], &["rows"]),
+    kernel_row("row-store.3", &["M6"], &["listen"], &["read-between"], &["reads"]),
+    kernel_row("row-store.4", &["M7"], &["listen"], &["listen-window"], &["mirror"]),
+];
+
+impl KernelPlantRow {
+    /// A kernel plant's row by its rule id.
+    #[must_use]
+    pub fn named(id: &str) -> Option<&'static KernelPlantRow> {
+        KERNEL_PLANTS.iter().find(|r| r.id == id)
+    }
+
+    /// The plant the world carries for this row.
+    #[must_use]
+    pub fn plant(&self) -> Plant {
+        Plant::RuleOff(self.id)
+    }
+}
+
 impl Plant {
     /// The plants built: the page's, but for those of stream forms not
     /// built for sweeps (s12, s20: the forms that hold) and s11, which
@@ -988,10 +1109,13 @@ impl Plant {
         PLANTS.iter().find(|r| r.plant == self)
     }
 
-    /// The page's id, such as `M1o` or `s03`.
+    /// The page's id, such as `M1o` or `s03`; a kernel plant's rule id.
     #[must_use]
     pub fn id(self) -> &'static str {
-        self.row().map_or("none", |r| r.id)
+        match self {
+            Plant::RuleOff(id) => id,
+            _ => self.row().map_or("none", |r| r.id),
+        }
     }
 
     /// A plant by its id on the page.

@@ -12,8 +12,9 @@
 //! names it, a monitor panics on the way.
 //!
 //! Each runs on the path `P` (the kernel's design, 5.3): the model's, or
-//! the kernel's driven through its door. The plants are the model's until
-//! step B9 builds the kernel's.
+//! the kernel's driven through its door. A plant is the path's own: the
+//! page's on the model's path, a rule id switched off on the kernel's
+//! (`Plant::RuleOff`, since step B9).
 //!
 //! It also holds the **stand-in main thread** (the page's E13): what
 //! JavaScript does on a server. It takes, reads rows as of the last take,

@@ -74,14 +74,39 @@ fn the_kernels_path_runs_only_what_is_built() {
     let err = run.expect_err("ka-c1 is not built for the kernel");
     let text = err.downcast_ref::<String>().expect("a panic's text");
     assert!(text.contains("is not built for the kernel; stage B builds kag-c0"), "{text}");
-    // A plant reaches the kernel's path only from step B9.
+}
+
+#[test]
+fn each_path_refuses_the_others_plants_by_name() {
+    // Since step B9 the kernel's path takes the kernel's plants, a rule id
+    // switched off (`Plant::RuleOff`), and the model's path the page's. A
+    // path that ran the other's plant as no plant would pass a run that
+    // planted nothing. Each refuses before any call into the kernel, so no
+    // rule is switched in this test run (the kernel's design, 4.5).
     let base = Config { writes_only: true, ..Config::BASE };
-    let run = catch_unwind(AssertUnwindSafe(|| {
-        let mut w = LeadWorld::<KernelPath>::new(base, kag());
-        w.set_plant(Plant::M2);
-        run_lead_seed(&mut Exec::new(w), 1)
-    }));
-    let err = run.expect_err("a plant is not built for the kernel");
-    let text = err.downcast_ref::<String>().expect("a panic's text");
-    assert_eq!(text, "the kernel's path: a plant is not built yet; step B9 builds it (DESIGN 6)");
+    let refused = |plant: Plant, model: bool| -> String {
+        let run = catch_unwind(AssertUnwindSafe(|| {
+            if model {
+                let mut w = LeadWorld::<ModelPath>::new(base, kag());
+                w.set_plant(plant);
+                run_lead_seed(&mut Exec::new(w), 1)
+            } else {
+                let mut w = LeadWorld::<KernelPath>::new(base, kag());
+                w.set_plant(plant);
+                run_lead_seed(&mut Exec::new(w), 1)
+            }
+        }));
+        let err = run.expect_err("the other path's plant is refused");
+        err.downcast_ref::<String>().expect("a panic's text").clone()
+    };
+    assert_eq!(
+        refused(Plant::M2, false),
+        "the kernel's path: the plant M2 is the model's path's; the kernel's plants switch a rule id off \
+         (KERNEL_PLANTS)"
+    );
+    assert_eq!(
+        refused(Plant::RuleOff("writer-time.3"), true),
+        "the model's path: writer-time.3 is a kernel plant, a rule switched off in the kernel; it runs on --path \
+         kernel only"
+    );
 }
