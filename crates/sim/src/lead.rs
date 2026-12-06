@@ -915,8 +915,11 @@ const fn kernel_row(
 /// The kernel's plants: the 28 switchable ids of the kernel's design's 4.1,
 /// in its order, with the configurations and scripts the leader-path page's
 /// two tables of the kernel's ids give them ("Stage B: writes-only"), fixed
-/// before their first run. `tests/kernel_plants_page.rs` reads both pages
-/// and wants this table the same.
+/// before their first run. Four rows' monitors were widened after that run,
+/// each by the one monitor that caught it first, by the owner's answer on
+/// T4 (`stream-numbers.6`, `stream-numbers.9`, `record-key.1` and
+/// `writer-time.3`; the design's 4.1). `tests/kernel_plants_page.rs` reads
+/// both pages and wants this table the same.
 pub const KERNEL_PLANTS: [KernelPlantRow; 28] = [
     kernel_row(
         "writer-judging.1",
@@ -936,18 +939,18 @@ pub const KERNEL_PLANTS: [KernelPlantRow; 28] = [
     kernel_row("slot-sequence.1", &["M1s"], &["base"], &[], &["judge", "positions"]),
     kernel_row("stream-numbers.4", &["M1m"], &["links"], &[], &["judge", "streams"]),
     kernel_row("stream-numbers.5", &[], &["base"], &[], &["append", "streams"]),
-    kernel_row("stream-numbers.6", &[], &["links"], &[], &["streams", "order"]),
+    kernel_row("stream-numbers.6", &[], &["links"], &[], &["streams", "order", "judge"]),
     kernel_row("stream-numbers.7", &[], &["links"], &[], &["judge", "streams"]),
     KernelPlantRow {
         if_reached: true,
         ..kernel_row("stream-numbers.8", &["s10"], &["tail"], &[], &["answers", "calls"])
     },
-    kernel_row("stream-numbers.9", &[], &["links"], &[], &["answers"]),
+    kernel_row("stream-numbers.9", &[], &["links"], &[], &["answers", "rows"]),
     kernel_row("client-sessions.7", &[], &["base"], &[], &["judge", "append"]),
     kernel_row("judged-writes.1", &[], &["base"], &[], &["guard", "judge"]),
     kernel_row("judged-writes.6", &["G3"], &["base"], &["remove-tail"], &["judge"]),
-    kernel_row("record-key.1", &[], &["base"], &[], &["positions", "append"]),
-    kernel_row("writer-time.3", &[], &["base"], &[], &["time"]),
+    kernel_row("record-key.1", &[], &["base"], &[], &["positions", "append", "judge"]),
+    kernel_row("writer-time.3", &[], &["base"], &[], &["time", "append"]),
     KernelPlantRow {
         faults: &["batch-checksum.1"],
         ..kernel_row("batch-checksum.1", &[], &["base"], &[], &["append"])

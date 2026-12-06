@@ -2013,7 +2013,7 @@ mod tests {
     fn a_kernel_plants_catch_is_what_its_row_names() {
         let row = |id: &str| KernelPlantRow::named(id).expect("a kernel plant");
         assert_eq!(catch_of(row("writer-time.3"), "monitor: time: x"), Some(By::Monitor));
-        assert_eq!(catch_of(row("writer-time.3"), "monitor: append: x"), None, "outside its row");
+        assert_eq!(catch_of(row("writer-time.3"), "monitor: judge: x"), None, "outside its row");
         let fault = "row-store.2: a tail row's span 3..9 is not inside entry 4";
         assert_eq!(catch_of(row("row-store.9"), fault), Some(By::Fault));
         assert_eq!(catch_of(row("row-store.1"), fault), None, "a fault its row does not name");

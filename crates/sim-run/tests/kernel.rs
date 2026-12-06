@@ -256,19 +256,45 @@ fn a_kernel_plants_part_runs_in_a_process_that_proves_it_reached_the_marker() {
 }
 
 #[test]
-fn a_kernel_plant_caught_only_outside_its_row_is_missed() {
+fn a_kernel_plant_caught_by_a_widened_monitor_is_caught() {
     // `stream-numbers.6` off, the judge takes a write past a gap, and the
-    // `judge` monitor fires first: its row (the kernel's design, 4.1) names
-    // `streams` and `order`, fixed before the run, so the id is missed and
-    // the run fails.
+    // `judge` monitor fires first. Its row named `streams` and `order`
+    // before step B9's run, so that run missed it; the owner's answer on T4
+    // widened the row by `judge` after the run (the kernel's design, 4.1),
+    // so it is caught.
     let (code, out) =
         run(&["lead-plants", "--option", "kag-c0", "--writes-only", "--path", "kernel", "--only", "stream-numbers.6"]);
-    assert_eq!(code, Some(1), "{out}");
-    let lines: Vec<&str> = out.lines().collect();
-    assert_eq!(lines.len(), 2, "{out}");
-    assert!(
-        lines[0].starts_with("missed stream-numbers.6: links: reached, caught by judge at seed 1, outside its row"),
-        "{out}"
+    assert_eq!(code, Some(0), "{out}");
+    assert_eq!(
+        out,
+        "caught stream-numbers.6: links: by judge at seed 1\n\
+         ok lead plants kag-c0: 1 of 1 rule ids caught, writes-only, kernel path\n"
     );
-    assert_eq!(lines[1], "FAILED lead plants kag-c0: 0 of 1 rule ids caught, writes-only, kernel path");
+}
+
+#[test]
+fn a_kernel_plant_reached_and_not_caught_is_missed() {
+    // `writer-time.3` off is first caught at seed 34 of `base`, so with at
+    // most 10 seeds tried its part reaches the marker and catches nothing:
+    // a miss, and the run fails. A catch outside the row is read by
+    // `catch_of` (its unit test in main.rs): since the owner's answer on
+    // T4 no row of the kernel's is first caught outside it.
+    let (code, out) = run(&[
+        "lead-plants",
+        "--option",
+        "kag-c0",
+        "--writes-only",
+        "--path",
+        "kernel",
+        "--only",
+        "writer-time.3",
+        "--max",
+        "10",
+    ]);
+    assert_eq!(code, Some(1), "{out}");
+    assert_eq!(
+        out,
+        "missed writer-time.3: base: reached, not caught in 10 seeds\n\
+         FAILED lead plants kag-c0: 0 of 1 rule ids caught, writes-only, kernel path\n"
+    );
 }

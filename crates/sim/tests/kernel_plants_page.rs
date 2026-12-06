@@ -267,11 +267,11 @@ fn the_kernel_plants_page_check_can_fail() {
     let with = |id: &str, f: &dyn Fn(KernelPlantRow) -> KernelPlantRow| -> Vec<KernelPlantRow> {
         KERNEL_PLANTS.iter().map(|&r| if r.id == id { f(r) } else { r }).collect()
     };
-    // `writer-time.3` widened by `append`.
-    let rows = with("writer-time.3", &|r| KernelPlantRow { monitors: &["time", "append"], ..r });
+    // `row-version.1` widened by `judge`.
+    let rows = with("row-version.1", &|r| KernelPlantRow { monitors: &["rows", "judge"], ..r });
     assert_eq!(
         gaps(&design, &page, &rows),
-        ["writer-time.3: sim's monitors [\"append\", \"time\"], the pages' [\"time\"]"]
+        ["row-version.1: sim's monitors [\"judge\", \"rows\"], the pages' [\"rows\"]"]
     );
     // `row-store.9` without its fault.
     let rows = with("row-store.9", &|r| KernelPlantRow { faults: &[], ..r });

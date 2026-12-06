@@ -422,15 +422,15 @@ Each id exists in the ledger, slice 1 *(checked: spec/ledger.json)*, and has at 
 | `slot-sequence.1` | `batch.rs` | value: the applied sequence | M1s | judge, positions |
 | `stream-numbers.4` | `streams.rs` | value: the applied mark | M1m | judge, streams |
 | `stream-numbers.5` | `batch.rs` (the record's number), `apply.rs` (the applied mark) | value: the number written as 0; the mark not raised at apply | none | append, streams |
-| `stream-numbers.6` | `judge.rs` | guard: no gap check | none | streams, order |
+| `stream-numbers.6` | `judge.rs` | guard: no gap check | none | streams, order, judge |
 | `stream-numbers.7` | `judge.rs` | guard: a repeat judged again | none | judge, streams |
 | `stream-numbers.8` | `streams.rs` | value: a kept answer taken as committed | s10 | answers, calls |
-| `stream-numbers.9` | `streams.rs` prune | value: prune everything | none | answers |
+| `stream-numbers.9` | `streams.rs` prune | value: prune everything | none | answers, rows |
 | `client-sessions.7` | `judge.rs` | value: every refusal logged | none | judge, append |
 | `judged-writes.1` | `judge.rs` | guard: every guard passes | none | guard, judge |
 | `judged-writes.6` | `judge.rs` | guard: the field write is taken | G3 | judge |
-| `record-key.1` | `judge.rs`, `apply.rs` | value: the slot from the whole row key | none | positions, append |
-| `writer-time.3` | `batch.rs` | value: the clock as given | none | time |
+| `record-key.1` | `judge.rs`, `apply.rs` | value: the slot from the whole row key | none | positions, append, judge |
+| `writer-time.3` | `batch.rs` | value: the clock as given | none | time, append |
 | `batch-checksum.1` | `batch.rs` | value: CRC 0 | none | append; the apply's read, a kernel fault that names the id (since B4) |
 | `writer-judging.2` | `tail.rs`, a resend's refusal | value: answered at once | X5 | answers |
 | `writer-judging.10` | `tail.rs`, a taken answer | value: answered at once | X5 | answers |
@@ -445,7 +445,7 @@ Each id exists in the ledger, slice 1 *(checked: spec/ledger.json)*, and has at 
 | `row-store.3` | `window.rs` | value: read as applied now | M6 | reads |
 | `row-store.4` | `window.rs` | block: no notice while listened | M7 | mirror |
 
-28 ids *(counted)*. 17 carry 21 of the page's plants (X5 sits on two); 11 have no page plant and get the off form above, fixed before their first run, since T4 counts them. Off forms that differ from the model's (M3, M7, X7) may be caught by another monitor; each row lists the union, written before the run *(reasoned)*. s10's switch is here; its page reading (`call-unknown`) runs in stage D. In stage B it runs on `tail` writes-only seeds and counts only if reached.
+28 ids *(counted)*. 17 carry 21 of the page's plants (X5 sits on two); 11 have no page plant and get the off form above, fixed before their first run, since T4 counts them. Off forms that differ from the model's (M3, M7, X7) may be caught by another monitor; each row lists the union, written before the run *(reasoned)*. *Widened after the run (2026-12-06), by the owner's answer, not by the builder (V5-46; 7.2, "T4 under its bar at stage B"):* four rows each gained the one monitor that caught them first in B9's kept run, and nothing broader, the monitors they named staying: `stream-numbers.6` and `record-key.1` gained `judge`, `stream-numbers.9` gained `rows`, and `writer-time.3` gained `append`. Every other row is as written before the run. s10's switch is here; its page reading (`call-unknown`) runs in stage D. In stage B it runs on `tail` writes-only seeds and counts only if reached.
 
 ### 4.2 Stage D: 4 more ids, 3 more sites
 

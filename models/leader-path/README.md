@@ -757,18 +757,20 @@ The other 11 ids of the design's 4.1 have no page plant. On the kernel each gets
 | Ledger id | Configuration | Monitors (the design's 4.1) |
 |---|---|---|
 | `stream-numbers.5` | `base` | append, streams |
-| `stream-numbers.6` | `links` | streams, order |
+| `stream-numbers.6` | `links` | streams, order, judge |
 | `stream-numbers.7` | `links` | judge, streams |
-| `stream-numbers.9` | `links` | answers |
+| `stream-numbers.9` | `links` | answers, rows |
 | `client-sessions.7` | `base` | judge, append |
 | `judged-writes.1` | `base` | guard, judge |
-| `record-key.1` | `base` | positions, append |
-| `writer-time.3` | `base` | time |
+| `record-key.1` | `base` | positions, append, judge |
+| `writer-time.3` | `base` | time, append |
 | `batch-checksum.1` | `base` | append; a kernel fault naming `batch-checksum.1` (changed before the first run, below) |
 | `row-store.2` | `base` | the `from-parts` minimum; CP4 |
 | `row-version.1` | `base` | rows |
 
 `links` is where gaps, repeats and late copies are read; the rest go to `base`, the page's mix with its faults.
+
+**Four rows widened after the kernel's first run (2026-12-06).** These came after step B9's run and were made by the owner's answer on T4, not by the builder (V5-46; the design's 4.1 and 7.2). Each of the four rows gained only the one monitor that caught it first in that run, and kept the monitors it named: `stream-numbers.6` and `record-key.1` gained `judge`, which compares each judgement as it is made; `stream-numbers.9` gained `rows`, which compares the stream table at each apply; and `writer-time.3` gained `append`, which compares each batch's bytes. No other row of either table changed.
 
 **The kernel's plants, read part by part (2026-12-06, before their first run).** Two things are settled here before the kernel runs its first plant (the design's B9 row). First, `batch-checksum.1`'s row: its second catch is the apply's own read of a batch, a kernel fault whose panic names the id, as the design's 4.1 has said since step B4. The row named the adapter's check of the CRC, which step B4 took out of the plan, since the kernel's apply reads every batch with its checksum. `append` stays the row's first catch. Second, how an id's row is read when it has several parts. Each configuration's seeds and each script is a part, and each part runs in a process of its own with the id off. The id is caught only when every part is caught, each by a monitor of its row, or by what else its row names (a kernel fault naming the id it names, or `row-store.2`'s minimum), and each in a process that reached the id's marker. A part's seeds run as the model's plants run (E13). A part whose process never reached the marker is "not reached"; one that reached it and caught nothing is a miss. `row-store.2`'s minimum is read on the seeds tried, at the page's number scaled to them: with the id off its counter must fall under that floor, and with every rule on meet it. T4 counts the ids caught. Nothing else in this reading changes.
 
