@@ -1,6 +1,8 @@
 # Question 9. The stream model fell short of DEV-03's 85 %: may the stream's code merge, and on what terms?
 
-**Open from 2026-12-03.** One question, yours under V5-40 item 1, which gives you promises: a bar added, dropped or restated.
+**Answered 2026-12-06: A, accept 37 of 50 for this model, written down as "DEV-03 not met, accepted"** (V5-45 in [DECISIONS](../../docs/DECISIONS.md)). The owner did not pick among the options: they left the choice to the builder's judgement, and the builder took the option this card recommends. A's two conditions hold: the merged code is the judged frame (call 1), and how DEV-03 counts for later models comes as its own card (call 15). None of the builder's calls below was pulled up, so calls 3 to 5 stay as they are. Until step D4 merges the stream's code, the owner may still change the answer. The card below is kept as it was asked.
+
+**Open from 2026-12-03 until 2026-12-06.** One question, yours under V5-40 item 1, which gives you promises: a bar added, dropped or restated.
 1. The owed run of [models/call-stream](../../models/call-stream/README.md) caught **37 of its 50 one-line mistakes (74.0 %)**. DEV-03 asks 85 %, which is 43. So, as V5-44 item 3 fixed, the stream's code is not merged, and the bar comes back to you. What now? Most answers restate DEV-03, V5-44 item 3, or how the bar is measured, for this one model.
 
 Below the question are 15 calls the builder has made or will make. You can pull any of them up as a card. The first one decides which figure is true of the code that merges.
