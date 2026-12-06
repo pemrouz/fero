@@ -155,7 +155,7 @@ reached it. Without `--only` the run then prints the stage-B count (`stage B: N 
 caught`) and the T4 line (`T4: N of 28 switchable ids caught, M of them by a monitor in every part;
 the bar is 24: met` or `NOT met`). It ends `ok lead plants kag-c0: N of N rule ids caught, writes-only,
 kernel path` only when every row run is caught, and otherwise `FAILED`, with exit 1. At step B9 it ends `FAILED`, T4 at 23 of 28: the five misses and why
-are in the design's 7.2 ("T4 under its bar at stage B"). A part's process ends with one line, `part
+are in the design's 7.2 ("T4 under its bar at stage B"). Until the owner answers that point, a run with those known misses is read by its T4 and `stage B:` lines and each missed part's line, not its exit code, as the design's 5.4 gate 10 says; that reading is not the stage-B gate. A part's process ends with one line, `part
 caught <by> ...` (exit 0) or `part missed ...` (exit 1).
 
 `kernel-events` runs the kernel's event tables (the design, 5.2; `sim`'s `kernel_events.rs`) with
