@@ -248,7 +248,12 @@ Built in step B5.
   the tally, a test also takes each way to a stream's layers in turn
   (`note`, `kept`, `settle`, `reset_end`, `each`, `mark`, and `all` and
   `reset_ends` for every stream) and wants each to count the streams it
-  hands out (PK7).
+  hands out (PK7). The list is not held by its names alone:
+  `tests/rules.rs` reads `streams.rs` and wants every function that
+  names the table's streams or their spills to count as it lists and to
+  be called by that test, or to be named there with why it hands out no
+  layer, so a new way that counts nothing turns it red. A `{:?}` of the
+  table walks every stream uncounted; no step makes one.
 - `seq.rs` and `time.rs`: each slot's sequence and the writer time, as
   applied and at the log end. A new copy shows a sequence of 0 for each
   slot and a time of 0.

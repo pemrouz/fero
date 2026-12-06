@@ -385,9 +385,14 @@ impl Streams {
     /// [`Streams::reset_end`], [`Streams::each`] and [`Streams::mark`], and
     /// every stream for each [`Streams::all`] and [`Streams::reset_ends`].
     /// Those are the only ways to a stream's layers but the tally's own
-    /// measure of room, so a walk of every stream's layers shows here,
-    /// wherever it is made. A find's probe reads streams' names, not their
-    /// layers, and counts as finds (CP3).
+    /// measure of room and a `{:?}` of the table, which no step makes, so a
+    /// walk of every stream's layers shows here, wherever it is made. A
+    /// find's probe reads streams' names, not their layers, and counts as
+    /// finds (CP3). The list is held by a scan, not by its names alone:
+    /// `tests/rules.rs` reads this file and wants each function that names
+    /// the table's streams or spills to count as it lists, and to be called
+    /// by the unit test of each way's count, or to be named there with why
+    /// it hands out no layer.
     #[cfg(feature = "tally")]
     pub(crate) fn handed(&self) -> u64 {
         self.handed.get()
