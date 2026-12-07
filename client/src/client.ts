@@ -29,7 +29,7 @@ import { type Attempt, Stream, gapAgain, isLatest, leftOut, sessionId } from './
 import { Ack, Handle, type Tally, bodyOf, encodeMark, encodeWrite, guardOf, hookOf, keyAtIssue, optsOf, stepBytes } from './write.ts'
 import { CALL_MS, callTarget, encodeCall, pastDeadline, unknownIsFinal } from './call.ts'
 import { isLens } from './lens.ts'
-import { DONE, END, EMPTY, GAP, MOVED, NO_LEADER, RETRY, STALE_ATTEMPT, UNKNOWN, WRONG_CLUSTER, FeroError, fromWire, refused } from './error.ts'
+import { DONE, END, EMPTY, GAP, MOVED, NO_LEADER, RETRY, STALE_ATTEMPT, UNKNOWN, WRONG_CLUSTER, FeroError, codeName, fromWire, refused } from './error.ts'
 
 /** A write never sent within this long fails `timeout`, outcome `refused` (2.4; E15). */
 export const WRITE_MS = 10_000
@@ -82,7 +82,16 @@ const whose = (at: Resource | Holder): { res: Resource, holder: Holder | null } 
  * One open's hint (2.2 step 3): an ASK of kind 5 with the resource check, to a seed. Its states
  * are an attempt's: made, waiting on a link that is dialing, out, to go again at `at`, done.
  */
-interface Hint { readonly res: Resource, turn: number, copies: number, state: 'new' | 'wait' | 'out' | 'again' | 'done', at: number, wait: number | null }
+interface Hint {
+  readonly res: Resource
+  turn: number
+  copies: number
+  state: 'new' | 'wait' | 'out' | 'again' | 'done'
+  at: number
+  wait: number | null
+  /** Where a `moved` answer sent it, until that link is lost; else its seeds, by turn. */
+  to: string | null
+}
 
 /** What a drain gives the driver: links to dial, frames to send, links to close. */
 export interface Drained {
@@ -174,7 +183,7 @@ export class Client {
   #register(name: string, seeds: readonly string[]): Resource {
     const res: Resource = { name, seeds: seeds.slice(), id: ZERO16, incarnation: 0, routes: null, learned: false, told: false, handles: 0, destroyed: false, listeners: [] }
     this.#resources.set(name, res)
-    this.#hints.push({ res, turn: 0, copies: 0, state: 'new', at: this.#now, wait: null })
+    this.#hints.push({ res, turn: 0, copies: 0, state: 'new', at: this.#now, wait: null, to: null })
     return res
   }
 
@@ -510,7 +519,7 @@ export class Client {
 
   #sendHint(h: Hint): void {
     const res = h.res
-    const link = this.#linkTo(res.seeds[h.turn % res.seeds.length] as string)
+    const link = this.#linkTo(h.to ?? res.seeds[h.turn % res.seeds.length] as string)
     if (link.state !== 'up') {
       h.state = 'wait'
       h.wait = link.id
@@ -615,6 +624,11 @@ export class Client {
     if (empty !== undefined) throw new LinkFault(`a check's answer whose group ${empty.number} has no member`)
     if (sent.attempt === null) {
       if (ans.code === DONE && ans.check === null) throw new LinkFault('a hint\'s done with no check')
+      // Of fero's own codes (block 140) a hint takes no-leader, retry and moved: any other is a
+      // fault, so none ends an open (pick 20).
+      if (ans.code >= NO_LEADER && ans.code !== NO_LEADER && ans.code !== RETRY && ans.code !== MOVED) {
+        throw new LinkFault(`a hint answered ${codeName(ans.code) ?? ans.code}`)
+      }
       link.asks.delete(ans.ask)
       this.#hintAnswer(sent.hint as Hint, ans)
       return
@@ -699,9 +713,12 @@ export class Client {
       this.#tellLearned()
       return
     }
-    if (ans.code === RETRY || ans.code === NO_LEADER || (ans.code >= 70 && ans.code < 90)) {
+    if (ans.code === RETRY || ans.code === NO_LEADER || ans.code === MOVED || (ans.code >= 70 && ans.code < 90)) {
+      // A moved names who answers the check: the hint goes there next.
+      if (ans.code === MOVED && ans.where !== null) h.to = ans.where
       h.state = 'again'
       h.at = this.#now + (ans.retryAfter ?? 0)
+      if (h.at <= this.#now) this.#poke()
       return
     }
     h.state = 'done'
@@ -748,6 +765,7 @@ export class Client {
       if (h.state !== 'wait' || h.wait !== link.id) continue
       h.state = 'again'
       h.wait = null
+      h.to = null
       h.turn++
       h.at = this.#now + AGAIN_MS
     }
@@ -763,6 +781,7 @@ export class Client {
         const h = sent.hint as Hint
         if (h.state !== 'out') continue
         h.state = 'again'
+        h.to = null
         h.turn++
         h.at = this.#now + AGAIN_MS
         continue

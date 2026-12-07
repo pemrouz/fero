@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { AGAIN_MS, SESSIONS } from '../src/client.ts'
-import { FeroError } from '../src/error.ts'
+import { FeroError, GAP, MOVED } from '../src/error.ts'
 import { open, useClient } from '../src/index.ts'
 import { binds, install, seeded, uninstall } from '../src/world.ts'
 import { readFrame, HELLO, ASK } from '../src/codec/frame.ts'
@@ -165,6 +165,47 @@ test('a check\'s answer that names a group with no member closes its link as a f
   s.tick(AGAIN_MS)
   assert.equal((await p).name, 'orders')
 })
+
+test('a hint answered moved goes where it names, and the open resolves: no code of block 140 reaches app code', async () => {
+  const s = new Script()
+  s.auto.hints = false
+  const p = open('orders', { hosts: ['a', 'b'] }, s.client)
+  s.pump()
+  const g = s.kind('hint').find((x) => x.ask.check?.name === 'orders')!
+  assert.equal(g.address, 'a')
+  s.reply(g, { code: MOVED, where: 'c', retryAfter: 0 })
+  s.flush()
+  s.pump()
+  assert.equal(await settled(p), false)
+  const to = s.kind('hint').filter((x) => x.ask.check?.name === 'orders').map((x) => x.address)
+  assert.deepEqual(to, ['a', 'c'], 'the next copy goes to the address moved names')
+  assert.equal(s.faults.length, 0)
+  s.auto.hints = true
+  for (const h of s.kind('hint')) if (!h.answered) s.reply(h)
+  s.flush()
+  s.pump()
+  assert.equal((await p).name, 'orders')
+})
+
+for (const [name, code] of [['gap', GAP]] as const) {
+  test(`a hint answered ${name} closes its link as a fault, and the hint goes to the next seed: the open never ends with it`, async () => {
+    const s = new Script()
+    s.auto.hints = false
+    const p = open('orders', { hosts: ['a', 'b'] }, s.client)
+    s.pump()
+    const g = s.kind('hint').find((x) => x.ask.check?.name === 'orders')!
+    s.reply(g, { code })
+    s.flush()
+    s.pump()
+    assert.equal(s.faults.length, 1)
+    assert.ok(s.closed.includes(g.link))
+    assert.equal(await settled(p), false, 'the open has not ended')
+    s.auto.hints = true
+    s.tick(AGAIN_MS)
+    assert.equal((await p).name, 'orders')
+    assert.ok(s.kind('hint').some((x) => x.address === 'b'))
+  })
+}
 
 test('a failed check answers wrong-cluster, and the open ends with it', async () => {
   const s = new Script()
