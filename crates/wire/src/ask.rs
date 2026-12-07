@@ -26,7 +26,8 @@
 //! bits. Its record kind is 0, a data change, and its bit 7 is clear: an
 //! ask's more flags have no fields drawn yet (slice 4). So a kind byte with
 //! another record kind or with bit 7 set is refused ([`Refused::BadKind`]),
-//! and change type 3 must be understood ([`Refused::MustUnderstand`]).
+//! and change type 3 must be understood ([`Refused::MustUnderstand`]), as
+//! must a value tag past the base set, 11 and up (SHAPES 11.2).
 //!
 //! **Marks** (SHAPES 7.5 field 14; the deriver's design, 3). A deriver's
 //! write sets bit 6 of its kind byte: the ask's stream (field 5) is the

@@ -1,0 +1,20 @@
+= {"form":"delta","refused":"MustUnderstand"}
+32                       # SHAPES 7.2 field 1 verb: 0x32, DELTA (11.1)
+00                       # SHAPES 7.2 field 2 flags: none named; zero
+24 00 00 00              # SHAPES 7.2 field 3 length: u32, 36 bytes of body
+02                       # SHAPES 7.6 DELTA field 1 sub number: 2
+01                       # SHAPES 7.6 DELTA field 2 slots touched: count, 1
+0b 05                    # SHAPES 7.6 DELTA field 2 slots touched: slot, u16, 1291
+00 08                    # SHAPES 7.6 DELTA field 2 slots touched: position, as SHAPES 3.1: epoch 0, sequence 8
+01                       # SHAPES 7.6 DELTA field 3 runs: 1
+00                       # SHAPES 7.6 DELTA field 4 time step: 0 ms
+01                       # SHAPES 7.6 DELTA field 5 count: 1 record
+1a                       # SHAPES 5.2 field 1 length: 26 bytes follow
+00                       # SHAPES 5.2 field 2 kind: type 0 update, record kind 0 a data change, no at, no mark, no more flags
+05                       # SHAPES 5.2 field 4 slot sequence: 5
+09 00 00 00 00 00 00 00  # SHAPES 5.2 field 5 stream: u64, 9
+03                       # SHAPES 5.2 field 6 number: 3
+02                       # SHAPES 5.2 field 7 floor: 2
+01 01 02 75 31           # SHAPES 5.2 field 11 the change, as SHAPES 5.1: row key, 1 step, "u1"
+01 01 04 6e 61 6d 65     # SHAPES 5.2 field 11 the change, as SHAPES 5.1: field path, 1 step, "name"
+0b 00                    # SHAPES 5.2 field 11 the change, as SHAPES 5.1: the value, tag 11 with a body of 0 bytes, past the base set; it must be understood (11.2, 11.11); refused

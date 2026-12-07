@@ -36,10 +36,12 @@
 //! with no step ([`Refused::EmptyKey`]), and a `DELTA` of no run or with a
 //! run of no record ([`Refused::BadCount`]); the slots read as
 //! [`Reader::slots`] says.
-//! Records are read strictly, as [`Reader::record`] reads them: a record
-//! kind or change type a reader must understand and does not stops the
-//! read ([`Refused::MustUnderstand`]), and the caller decides what a
-//! subscriber does then (11.11 rule 4).
+//! Records are read strictly, as [`Reader::record`] reads them, and a
+//! picture's row's value strictly or, with no room for keys given, by its
+//! structure. Either way a record kind, change type or value tag a reader
+//! must understand and does not stops the read
+//! ([`Refused::MustUnderstand`]), and the caller decides what a subscriber
+//! does then (11.11 rule 4).
 //!
 //! The writers put a message in place in a frame's buffer. A picture's
 //! message is begun ([`begin_snap`]), its rows appended as they come

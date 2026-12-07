@@ -99,9 +99,9 @@ pub enum Refused {
     SeqTooBig,
     /// A version's number of 2^63 or more (SHAPES 3.2: below 2^63).
     NumberTooBig,
-    /// A value tag SHAPES 4 does not give: 0, or 11 and up. Tags 11 to 13
-    /// are kept by name with no layout yet, and every value tag must be
-    /// understood (SHAPES 11.2).
+    /// Value tag 0, which is never a value (SHAPES 11.2). A tag past the
+    /// base set, 11 and up, whose body's length fits, is
+    /// [`Refused::MustUnderstand`].
     BadTag,
     /// A float, value tag 6, that holds a whole number of `i32` other than
     /// -0: tag 5 is its one legal form (SHAPES 4), so the float is not.
@@ -148,8 +148,10 @@ pub enum Refused {
     /// partition first (`record-key.1`).
     EmptyKey,
     /// A code a reader must understand and this one does not know yet:
-    /// change type 3, or record kind 3 (an expiry, slice 4), 4 (a system
-    /// record, whose bodies are not drawn yet) or 7 (SHAPES 11.3, 11.11).
+    /// change type 3, record kind 3 (an expiry, slice 4), 4 (a system
+    /// record, whose bodies are not drawn yet) or 7 (SHAPES 11.3, 11.11),
+    /// or a value tag past the base set, 11 and up, whose body's length fits
+    /// (11.2; tags 11 to 13 are kept by name with no layout yet).
     MustUnderstand,
     /// A kind byte whose bits do not fit together (SHAPES 5.2): an outcome
     /// or a bare mark with a change type or `at`, or a bare mark with bit 6
