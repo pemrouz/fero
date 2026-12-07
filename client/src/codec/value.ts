@@ -1,0 +1,181 @@
+// A value (SHAPES 4): one tag byte, then what the tag says. The twin of wire's value.rs.
+//
+// | Tag | Name | Bytes after the tag |
+// |---|---|---|
+// | 1 | null | none |
+// | 2 | undefined | none |
+// | 3, 4 | false, true | none |
+// | 5 | int | a varint through zigzag: a whole number of i32, never -0 |
+// | 6 | float | 8 bytes, IEEE 754: refused by name, both ways, until the kernel's step B11 |
+// | 7 | text | text |
+// | 8 | object | a varint count, then each key as text and its value, in the order JavaScript gives the keys |
+// | 9 | array | a varint count, then each value |
+// | 10 | bytes | bytes |
+//
+// **Writing** a JavaScript value. Only what arrives unchanged has a form (API 7, 8): null,
+// undefined, booleans, numbers, strings, a Uint8Array, and arrays and plain objects of these,
+// at most 60 deep. A number is an int when it is a whole number of i32 other than -0; any other
+// number is a float, refused FloatNotYet until B11 brings tag 6 to wire and the kernel. Anything
+// else is refused Unencodable, by name and with what it was: a bigint, a symbol, a function,
+// an object of another kind (a date, a map, a set, another typed array or a Buffer, a class's instance), an
+// array with a hole, and a text with a lone surrogate (NotUtf8). An object is its own enumerable
+// string keys, as Object.keys gives them, each value read once. A Proxy cannot be told apart
+// from what it stands for here: the lens is refused where it is issued (client DESIGN 2.3).
+//
+// **Reading** is strict, one legal form, as wire's: a tag SHAPES 4 does not give (BadTag); a
+// float (FloatNotYet); an int past i32 (IntTooBig); an object that names a key twice
+// (DuplicateKey: the first 16 keys at once, past 16 at the object's end, as wire finds them);
+// more than 60 objects and arrays one inside another (TooDeep); and as every read does, a
+// varint not in its shortest form, text that is not UTF-8 and bytes that end too soon. A key
+// named `__proto__` comes back as the object's own field. Bytes come back as a copy, never a
+// view of the frame.
+import { Reader, Writer, Refused } from './num.ts'
+import { readBytes, readText, putBytes, putText } from './text.ts'
+
+export const NULL = 1
+export const UNDEFINED = 2
+export const FALSE = 3
+export const TRUE = 4
+export const INT = 5
+export const FLOAT = 6
+export const TEXT = 7
+export const OBJECT = 8
+export const ARRAY = 9
+export const BYTES = 10
+
+/** At most this many objects and arrays one inside another (SHAPES 1). */
+export const DEPTH_MAX = 60
+
+const INT_MIN = -(2 ** 31)
+const INT_MAX = 2 ** 31 - 1
+/** Past this many keys an object's keys are checked for a repeat at its end, as wire does. */
+const FEW_KEYS = 16
+
+/** What a value of another kind is, for a refusal's text, with no name a lint reads as a clock. */
+const kindName = (v: object): string => Object.prototype.toString.call(v).slice(8, -1)
+
+/** Whether a number is an int in bytes: a whole number of i32 other than -0. */
+export const isInt = (n: number): boolean => Number.isInteger(n) && n >= INT_MIN && n <= INT_MAX && !(n === 0 && 1 / n < 0)
+
+/** Puts a value, `around` objects and arrays deep. */
+const put = (w: Writer, v: unknown, around: number): void => {
+  switch (typeof v) {
+    case 'string':
+      w.u8(TEXT)
+      putText(w, v)
+      return
+    case 'number':
+      if (!isInt(v)) throw new Refused('FloatNotYet', `${v} is not a whole number of i32, and floats come with step B11`)
+      w.u8(INT)
+      w.int(v)
+      return
+    case 'boolean':
+      w.u8(v ? TRUE : FALSE)
+      return
+    case 'undefined':
+      w.u8(UNDEFINED)
+      return
+    case 'object': {
+      if (v === null) { w.u8(NULL); return }
+      const proto: unknown = Object.getPrototypeOf(v)
+      if (proto === Uint8Array.prototype) {
+        w.u8(BYTES)
+        putBytes(w, v as Uint8Array)
+        return
+      }
+      if (proto === Array.prototype) {
+        if (around >= DEPTH_MAX) throw new Refused('TooDeep')
+        const a = v as unknown[]
+        const n = a.length
+        w.u8(ARRAY)
+        w.varint(n)
+        for (let i = 0; i < n; i++) {
+          const item = a[i]
+          if (item === undefined && !(i in a)) throw new Refused('Unencodable', `an array with a hole at ${i}`)
+          put(w, item, around + 1)
+        }
+        return
+      }
+      if (proto === Object.prototype || proto === null) {
+        if (around >= DEPTH_MAX) throw new Refused('TooDeep')
+        const o = v as Record<string, unknown>
+        const keys = Object.keys(o)
+        w.u8(OBJECT)
+        w.varint(keys.length)
+        for (const k of keys) {
+          putText(w, k)
+          put(w, o[k], around + 1)
+        }
+        return
+      }
+      throw new Refused('Unencodable', `a ${kindName(v)}`)
+    }
+    default:
+      throw new Refused('Unencodable', `a ${typeof v}`)
+  }
+}
+
+/** Puts a JavaScript value. A refusal may leave part of it written: the caller drops the writer's tail. */
+export const putValue = (w: Writer, v: unknown): void => {
+  const n = w.n
+  try {
+    put(w, v, 0)
+  } catch (e) {
+    w.n = n
+    throw e
+  }
+}
+
+/** Gets a value strictly, `around` objects and arrays deep. */
+const get = (r: Reader, around: number): unknown => {
+  const tag = r.u8()
+  switch (tag) {
+    case NULL: return null
+    case UNDEFINED: return undefined
+    case FALSE: return false
+    case TRUE: return true
+    case INT: {
+      const z = r.varintOrBig()
+      if (z > 0xffffffff) throw new Refused('IntTooBig')
+      return z % 2 === 0 ? z / 2 : -(z + 1) / 2
+    }
+    case TEXT: return readText(r)
+    case BYTES: return readBytes(r).slice()
+    case OBJECT: {
+      if (around >= DEPTH_MAX) throw new Refused('TooDeep')
+      const count = r.varintOrBig()
+      const o: Record<string, unknown> = {}
+      const keys: string[] = []
+      for (let i = 0; i < count; i++) {
+        const k = readText(r)
+        if (i < FEW_KEYS && keys.includes(k)) throw new Refused('DuplicateKey')
+        keys.push(k)
+        const v = get(r, around + 1)
+        if (k === '__proto__') Object.defineProperty(o, k, { value: v, writable: true, enumerable: true, configurable: true })
+        else o[k] = v
+      }
+      if (keys.length > FEW_KEYS && new Set(keys).size !== keys.length) throw new Refused('DuplicateKey')
+      return o
+    }
+    case ARRAY: {
+      if (around >= DEPTH_MAX) throw new Refused('TooDeep')
+      const count = r.varintOrBig()
+      const a: unknown[] = []
+      for (let i = 0; i < count; i++) a.push(get(r, around + 1))
+      return a
+    }
+    case FLOAT: throw new Refused('FloatNotYet')
+    default: throw new Refused('BadTag')
+  }
+}
+
+/** A value, read strictly, as a JavaScript value. A refused read leaves the reader where it was. */
+export const readValue = (r: Reader): unknown => {
+  const at = r.at
+  try {
+    return get(r, 0)
+  } catch (e) {
+    r.at = at
+    throw e
+  }
+}
