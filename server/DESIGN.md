@@ -144,6 +144,55 @@ Every input goes through `step`, which tapes it first; a call that fills a buffe
 
 `CallUp` holds a token and a term *(checked: effect.rs:97)*; Node keeps each call's `ASK` by token for kind 2. **The wake** (`main-wake.1`, Rust half): `wake` is set when Node holds an item and the main thread has taken since the last wake; the world gives one turn that tick. SHAPES 10.7's 200 µs coalescing is under a tick, so off in 1a *(reasoned)*.
 
+**As built at S3a**, before its first run. S3 is built in two parts (6): S3a is Node's types, the tape at its door (the recorder page's R3), links, frames and `wire`'s read that encodes again, with N6 and N8 to N11; S3b is the routing and the relays above, the wake, calls 2, 6, 7 and 8 into groups, `GroupOpts`' slots and the Raft facts into groups, with N1 to N5 and N7. The types as built:
+
+```rust
+// kernel/src/node.rs and line.rs, as built at S3a
+pub struct NodeOpts<'a> { pub project: &'a str, pub member: [u8; 16], pub seed: [u8; 16] }
+pub enum NodeIn<'a> {
+    LinkUp   { link: u32, hello: &'a [u8] },                     // tape 9: the peer's HELLO body
+    LinkDown { link: u32 },                                      // tape 10
+    Frame    { link: u32, bytes: &'a [u8] },                     // tape 1: one frame by its length field
+    Sent     { link: u32, count: u64 },                          // tape 20
+    Tick     { steady_ns: u64, wall_ms: u64 },                   // tape 3
+    Raft     { resource: [u8; 16], group: u16, fact: Fact<'a> }, // tape 18: 1a only
+    Line(LineCall<'a>),                                          // tape 8, 11 to 15, 19
+}
+pub enum Fact<'a> {
+    Appended { index: u64, term: u64 }, Committed { index: u64 }, Apply { entry: Entry<'a>, first: u64 },
+    Gained { term: u64, tail: &'a [Entry<'a>], first: u64 }, Lost,
+    Dropped { target: Option<u32>, tail: &'a [Entry<'a>], first: u64 }, Cut { from: u64 },
+}
+pub enum LineCall<'a> {
+    HandIn(&'a [u8]), Take(&'a mut [u8]), Sub { link: u32, message: &'a [u8] }, Drain { room: u64 },
+    Read { resource: u64, form: u8, operands: &'a [u8], buf: &'a mut [u8] },
+    Listen { resource: u64, on: bool, fields: &'a [u8] },
+    Open { name: &'a str, options: &'a [u8] }, Close { resource: u64 },
+}
+pub struct NodeOut { pub frames: Vec<(u32, Vec<u8>)>, pub closed: Vec<(u32, u8)>,
+                     pub proposals: Vec<([u8; 16], u16, Vec<u8>)>, pub line: u64, pub wake: bool }
+impl Node {
+    pub fn new(o: &NodeOpts<'_>) -> Node;
+    pub fn step(&mut self, i: NodeIn<'_>, tape: &mut Tape, out: &mut NodeOut);
+    pub fn hello(&self, link: u32, out: &mut Vec<u8>);  // a view: Node's HELLO frame for one link
+    pub fn asks(&self) -> Asks<'_>;                     // a view: the last step's asks, in their legal form
+}
+```
+
+Where it differs from the sketch, and why:
+- `Sent`'s count and `line` are `u64`, as the tape's `varint`s and `wire`'s lengths are. `Tick` carries both clocks, as tape kind 3 does; in 1a both are world time (2.2).
+- `Raft` and `proposals` name a group by its resource id and number, as the tape's group does (SHAPES 10.4): Raft knows ids, and the resource numbers are the line's (SHAPES 10.1).
+- A `Fact`'s entries are the door's `Entry`s. An entry whose bytes are not empty holds a batch; an empty one is Raft's own entry at a new term. `first` is the stand-in journal's chain number of the fact's first batch (the recorder page's 2.3), which the world knows, since it persists each batch before it hands Node the fact; the fact's batches are the rows from `first` on, in order, and a fact with none has `first` 0. The tape's index for `Gained` and `Dropped` is the tail's first entry's, and 0 for an empty tail; `Dropped`'s target is the server's number plus one, 0 for none (SHAPES 10.4).
+- A read's buffer is the caller's, as a take's is, so `Read` carries it; the tape's `room` is its length.
+- `NodeOpts.seed` is 16 bytes the caller gives each life, for the `HELLO` nonce (2.11): under a world the life's seed (`world.2`); in 1b random bytes the shell reads once a life.
+- `hello` and `asks` are views, not inputs: they change nothing and are not on the tape.
+
+What a step does at S3a:
+1. `out` is cleared, the input is put on the tape whole, then Node's code runs, then the effects are folded into the digest (the recorder page's 2.1, as built at R3).
+2. A caller's fault panics. A `LinkUp` for a link that is up panics after its record, so the tape's last event is that input. A `Frame` whose bytes are not one frame by their length field (SHAPES 7.1 field 4) panics before it, since the tape could not read that event: a link layer cuts a stream into frames by that field, so it never hands Node such bytes, and bytes it cannot cut never reach Node (the recorder page 7.2 item 4, for a frame).
+3. `LinkUp`, `LinkDown` and `Frame` are 2.11's. `Sent` and `Tick` change nothing yet: `flow` takes `Sent` at S3f, the relays' deadlines read the time at S3b. A `LinkDown`, `Frame` or `Sent` for a link that is not up changes nothing, since a frame can arrive after its link closed.
+4. `Raft` panics after its record, naming S3b. Of the calls, `Drain` does nothing in Node and gives `line` 0, since the caller copies the tape; `Sub` panics naming S3f, `HandIn` naming S5a, and `Take`, `Read`, `Listen`, `Open` and `Close` naming S3b. A panic names its input and its step, as the door's does (the kernel page 2.4).
+
 ### 2.6 The line
 
 ```ts
@@ -244,6 +293,17 @@ Node owns one `flow::Links` (the client page 2.10) and calls it inside `step`, s
 | `Sent`; `LinkDown` or a close | `Sent`; `Down` |
 
 `NeedPicture`: Node walks `Group::rows` into `flow`'s picture writer in the same `step` *(reasoned: no apply inside a picture)*. **The link step**, `seal`, ends each `step`: per link, `flow`'s messages and Node's make one frame; Node writes its header with its version (`cluster-version.1`) and the combined checksum. `flow`'s `Close` closes the link `backpressure`. **Local link 0**: log mode; a `Batch` effect names a ring entry, which a small ring can drop before the main thread takes, so Node copies the batch into its kind 1 item when the effect comes; an `END` goes up as kind 11 (E9). **A restart** feeds `Applied` per replayed entry, then `Loaded`, so the ring refills *(reasoned)*; `flow` serves no subscriber before `Loaded` (`subscribe.4`, the client page 2.10).
+
+**As built at S3a**, before its first run, in `kernel/src/link.rs`. `flow` is not in Node yet: it comes at S3f.
+- **The links' table** (`links.1`). A link that is up has its number, its kind (its `HELLO`'s role) and, for a member, its member id. Node keys a member's link by its member id: a `LinkUp` from a member that already has a link up closes the old link `ended` (102), so two machines keep one link. Each client link is a peer of its own, since a client's member id is zero. Two servers that dial each other at once would each close a different link. In 1a the world opens one link a pair, so that cannot happen; 1b's shell settles who dials (7.2). Off (N8), the old link stays beside the new one: two links to one peer, which is the mistake "a link per resource" at its first chance.
+- **The peer's `HELLO`** (`links.2`). `LinkUp` reads it strictly (`wire::link::hello`). Bytes that do not read, or a version other than 1, close the link `bad-shape` (5). Another project closes it `wrong-project` (123). Its lowest version is not read, since slice 1 has one version. Off (N9), another project's `HELLO` is taken.
+- **Node's own `HELLO`** (`links.2`'s server half) is a view, `Node::hello(link, out)`: one whole frame that holds Node's project, version 1, lowest 1, role member, its member id and the link's nonce. The link layer sends it once, first, at each end of a link, as soon as the link opens and before it hands Node the `LinkUp`. It cannot be an effect of `LinkUp`: that input holds the peer's `HELLO`, so two servers would each wait for the other's. A view is not on the tape, and a replay makes the same bytes from the same options. The nonce is FNV-1a 64 over the seed, the link's number as a `u32` and the byte 0, then the same with the byte 1, the two hashes written as `u64`s. It is fresh for each link of a life, since a caller never gives two links of one life the same number, and the kernel reads no random source. Slice 7's door may want the nonce as an input; the tape takes it then.
+- **A frame** (items 1 and 2; `links.3`) is read whole before any of it goes on: `wire::frame::read` under the cap of 2^22 bytes (magic, the reserved field, the length, the checksum, then each message's verb and flags); then its version must be 1; then each message's body is read strictly by its verb's reader. One marker holds the whole read. Any failure closes the link `bad-shape`, and no message of the frame goes on. A failure is: a refusal of the frame read, an unknown verb and a Raft verb among them (`BadVerb`, `VerbNotYet`); a version other than 1; a `HELLO`, which is a second one, since the first came in `LinkUp`; a `SNAP` or a `DELTA`, which a server never takes; an `ANSWER` on a client link; or a body its reader refuses. Off (N10), the frame goes on and the link stays up.
+- **An `ASK`** (item 3; `links.5`) is read strictly first. Only when that read refuses `LongVarint`, `IntAsFloat` or `OtherNan` does Node read the body with `wire::again::ask`, which writes its legal bytes, and then read those strictly. So a body in its legal form costs one read. The read that encodes again changes only the forms with one meaning, and every other fault stays in the bytes it writes, so this order can change which name a refusal has, never whether the link closes *(reasoned)*. Off (N11), the body is kept as sent: its strict read refuses it, and the link closes `bad-shape`.
+- **`wire::again::ask(flags, body, out)`** walks an `ASK`'s body in SHAPES 7.5's field order and writes its legal form into `out`: each `varint`, in any form of 1 to 10 bytes that says a number below 2^64, as its shortest form; each `text` and `bytes` with its length so; a float (tag 6) that holds a whole number of `i32` other than -0 as tag 5 with that number; a NaN in any bits as `0x7FF8000000000000`; every other byte as it stands. It refuses by name, as the strict read names it, what has no single meaning: a `varint` of 2^64 or more, or longer than 10 bytes (`BigVarint`); a tag 5 past `i32` (`IntTooBig`); an unknown tag (`BadTag`), ask kind (`BadCode`), item kind (`BadKind`, or `MustUnderstand` for change type 3), guard (`BadGuard`) or step tag (`BadStep`); a value nested deeper than 60 (`TooDeep`), so its walk's depth is bounded; and bytes that end too soon (`PastEnd`). A key named twice is found by the strict read of what it writes, which compares keys in their legal form, so a key written twice with a long length is found too. Every other fault (a count, a field that must be 0, a text that is not UTF-8, bytes after the end) stays in what it writes, for the strict read to refuse. A body in its legal form comes out the same, byte for byte, and what comes out is never longer than what went in. Its golden files are `again-*.txt` and `bad-again-*.txt` in `crates/wire/golden/`, read by `crates/wire/tests/again.rs`.
+- **What goes on at S3a.** An `ASK`'s legal body is kept for the step: `route.rs` takes it at S3b, and `Node::asks` shows it to the tables. An `ANSWER` on a member link is read and left for `relay.rs` (S3b). A `PING` changes nothing yet. `SUB` and `END` are read strictly and then dropped: they are held for S3f, which hands them to `flow`, and no world sends one before S4.
+- **A close.** `out.closed` gets the link and its code, and the link leaves Node's table. Slice 1 has no message that carries the code to the peer (SHAPES 7.3 draws none), so the caller ends the link and keeps the code for its log. The codes are SHAPES 11.7's: `bad-shape` 5, `ended` 102, `wrong-project` 123.
+- **The frame sealer** (`cluster-version.1`): one function in `link.rs` seals every frame Node makes, with Node's version, 1, in its header. At S3a its one caller is `Node::hello`. Off (N6), it writes version 0.
 
 ### 2.12 `#sessions`: the leader's half
 
@@ -394,6 +454,8 @@ F-02, F-04, TEST-13 and the total are the client page's (5.1, 5.2); the deriver'
 
 `kernel/tests/node.rs`: N-route, N-relay, N-refuse, N-wake, N-link, N-frame, N-flow (2.11), N-sessions (2.12, a renew racing a lapse). `server/test/`: J-turn, J-run, J-open (pick 22 too), J-backing (2.8 on a stub `Line`). The plants are 4.2's table.
 
+As built at S3a: N-link and N-frame are in `kernel/tests/node.rs`, one input a row, with no world. N-frame takes its frames from `wire`'s golden files: each good link message and each refused one, put in a frame, on a client link and on a member link, and each frame file whole. Each of N6 and N8 to N11 is switched off in a copy of the test binary, which must fail (the kernel page's gate 10). The tape's tables are the recorder page's (its 5.2).
+
 ### 5.4 Pins
 
 **Counted** (slices.json's bars *(checked)*, read by `turn`): a plain write makes no crossing; one wake a step at most, takes stop at the first empty one; unlistened notices hold flags, row and version only; and *(reasoned)* one hand-in a turn, no `SUB` from a server's `connect()`, no JavaScript for a lapse. **Timed**: TEST-01 on `solo` as V5-31 reads it (a fresh world at most 5 ms at p99; 200 seeds at most 1 s); `base`'s recorded.
@@ -430,6 +492,8 @@ DESIGN 5.4's twelve; the client page's are 18 to 21, the recorder page's 22 to 2
 
 About 7,250 lines *(a guess)*. S2 is built (2.1). S5a frees the deriver page's R4 and the recorder page's R7 from stage D.
 
+S3 is built in two parts (2.5, as built at S3a). **S3a**: Node's types, the tape at its door (the recorder page's R3), links, frames and `wire`'s read that encodes again; N6, N8 to N11; N-link, N-frame and the tape's tables. **S3b**: routing, relays, the wake, calls 2, 6, 7 and 8 into groups, `GroupOpts`' slots and the Raft facts into groups; N1 to N5, N7; N-route, N-relay, N-refuse, N-wake. S3b waits on S3a.
+
 ---
 
 ## 7. Risks, open points and owner points
@@ -449,6 +513,7 @@ About 7,250 lines *(a guess)*. S2 is built (2.1). S5a frees the deriver page's R
 - App code's client-role resource in a server process, over the line or a socket (`links.1`): with the client page by S5.
 - A server's open outside a world throws until 1b.
 - Lives (2.1, as built at S2): the world counts a life at each reset and restart it is told of, not by the starts given, since a crash between steps takes a start back after its restart ran. S4's `Start` export carries that life's number, for its seed (`world.2`) and the tape's header. A crash and its restart can fall inside one step, so the world keeps a tape a life. S4.
+- Who dials a member link in 1b (2.11, as built at S3a): two servers that dial each other at once would each close a different link, since each keeps the newer. In 1a the world opens one link a pair. 1b's shell.
 - Which lease binds a run stream and the slot leader's stream (2.12 item 6). Draft: the lease of the server life that runs them (API 7: a process has one session); a run stream's id must then name its life, since an `ASK` carries one id (7.5 field 5). Closes at S7, with stage D's D1 and D2.
 
 ### 7.3 Owner points (V5-40)
