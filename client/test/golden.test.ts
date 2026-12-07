@@ -19,7 +19,7 @@ import { slotOfBytes, slotOfNumber, slotOfText } from '../src/codec/slot.ts'
 import { putPosition, readPosition } from '../src/codec/version.ts'
 import { putValue, readValue } from '../src/codec/value.ts'
 import { type Change, type Step, HAS_AT, HAS_MARK, HAS_MORE, changeBits, putChange, readChange, typeOf } from '../src/codec/change.ts'
-import { type LogRecord, type Outcome, isMarkStream, putOutcome, putRecord, readOutcome, readRecord, recordKind } from '../src/codec/record.ts'
+import { type LogRecord, type Numbers, type Outcome, isMarkStream, putOutcome, putRecord, readOutcome, readRecord, recordKind } from '../src/codec/record.ts'
 import { type Head, putBatch, readBatch } from '../src/codec/batch.ts'
 import { type Guard, putAskMark, putAskWrite, readAskItem, readAskWrite } from '../src/codec/ask.ts'
 
@@ -114,8 +114,10 @@ const outcomeOf = (j: J): Outcome => j[0] === 'refusal' ? { kind: 'refusal', cod
 const outcomeJson = (o: Outcome): J => o.kind === 'refusal' ? ['refusal', String(o.code)] : [o.kind]
 
 const recordOf = (j: J): LogRecord => {
-  const n = j.numbers === null ? null : { stream: BigInt(j.numbers.stream), number: Number(j.numbers.number), floor: Number(j.numbers.floor) }
   assert.equal(typeof j.mark, 'boolean', 'a record\'s mark is true or false')
+  const n: Numbers | null = j.numbers === null ? null
+    : j.mark === true ? { mark: true, stream: BigInt(j.numbers.stream), number: BigInt(j.numbers.number), floor: BigInt(j.numbers.floor) }
+    : { stream: BigInt(j.numbers.stream), number: Number(j.numbers.number), floor: Number(j.numbers.floor) }
   if (n !== null) assert.equal(j.mark, isMarkStream(n.stream), 'a good record\'s mark is not its stream\'s bit 63')
   const body = j.body[0] === 'change' ? { kind: 'change' as const, numbers: n!, change: changeOf(j.body[1]) }
     : j.body[0] === 'outcome' ? { kind: 'outcome' as const, numbers: n!, rows: j.body[1].map(stepOf), outcome: outcomeOf(j.body[2]) }
@@ -126,7 +128,8 @@ const recordOf = (j: J): LogRecord => {
 const recordJson = (r: LogRecord): J => {
   const b = r.body
   const numbers = b.kind === 'skipped' ? null : { stream: String(b.numbers.stream), number: String(b.numbers.number), floor: String(b.numbers.floor) }
-  const mark = b.kind === 'skipped' ? (b.bits & HAS_MARK) !== 0 : isMarkStream(b.numbers.stream)
+  const mark = b.kind === 'skipped' ? (b.bits & HAS_MARK) !== 0 : b.numbers.mark === true
+  if (b.kind !== 'skipped') assert.equal(mark, isMarkStream(b.numbers.stream), 'numbers read whose mark is not the stream\'s bit 63')
   const body = b.kind === 'change' ? ['change', changeJson(b.change)]
     : b.kind === 'outcome' ? ['outcome', b.rows.map(stepJson), outcomeJson(b.outcome)]
     : b.kind === 'mark' ? ['mark', String(b.slot)]

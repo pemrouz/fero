@@ -15,30 +15,33 @@
 //
 // **The kinds** (SHAPES 11.3): 0 a data change; 1 an outcome with no change, then 1 a resent
 // attempt's refusal and its code, 2 a remove of nothing, or 3 a call taken; 2 a bare mark, with
-// no change, only its output slot. 5
-// and 6 may be skipped: only fields 1 to 4 are read, and the rest is the tail; the skipped
-// record keeps its kind byte's other bits, so it is written back as it came. 3, 4 and 7 must
-// be understood, as must change type 3 in a record of any kind: each is refused MustUnderstand,
-// never stepped over (`subscribe.42`'s codec half; the selection ends on it, at step C5).
+// no change, only its output slot. 5 and 6 may be skipped: only fields 1 to 4 are read, and
+// the rest is the tail; the skipped record keeps its kind byte's other bits, so it is written
+// back as it came. 3, 4 and 7 must be understood, as must change type 3 in a record of any
+// kind: each is refused MustUnderstand, never stepped over (`subscribe.42`'s codec half; the
+// selection ends on it, at step C5).
 //
 // **Marks** (SHAPES 5.2 fields 2, 5 and 6; server/derive/DESIGN.md 3). A deriver reader writes
 // on a stream of its own, bit 63 set, and its numbers are its marks: the source record's
 // sequence × 256 and the write's place among that record's writes to one output slot, 255 for
 // a bare mark. Bit 6 of the kind byte is set exactly when the stream's bit 63 is: a record
-// where the two disagree is refused BadMark. So a record has no mark field: the writer sets bit
-// 6 from the stream. A mark's number is a JavaScript number, as every number here: the mark of
-// a source record at sequence 2^45 or more is 2^53 or more, refused UnsafeNumber.
+// where the two disagree is refused BadMark. The numbers say which they are (`mark: true`), and
+// the writer sets bit 6 from them. A mark's number and floor are bigints: past a source
+// sequence of 2^45 a mark passes 2^53 (server/derive/DESIGN.md 2.2), and a derived record must
+// read on every client however long its source has run.
 //
 // **The read** is strict, by wire's names and in wire's order, and leaves the reader where it
 // was: BadKind for the bits of a kind byte that do not fit together, EmptyFlags for a last
 // more-flags byte of 0, BadMark for a bit 6 that does not match the stream, BadSlot for a bare
 // mark's output slot of 4,096 or more, BadOutcome, PastEnd for a field past the record's
-// length. The slot sequence, number and floor are JavaScript numbers: one at 2^53 or more is
-// refused UnsafeNumber, after every check wire makes, so bytes wire refuses get wire's name.
+// length. The slot sequence, and a plain stream's number and floor, are JavaScript numbers: one
+// at 2^53 or more is refused UnsafeNumber, after every check wire makes, so bytes wire refuses
+// get wire's name.
 //
 // **The writer** puts the record whole, its length first, and refuses what the read refuses:
-// a bare mark on a stream without bit 63 is refused BadMark here, where wire's writer puts it
-// and wire's read refuses it.
+// numbers that say `mark` on a stream without bit 63, or a stream with bit 63 in numbers that
+// do not, are refused BadMark, as is a bare mark on a plain stream (wire's writer puts that one
+// without bit 6, and wire's read refuses it as BadKind).
 import { Reader, Writer, Refused, SAFE_END, varintLen } from './num.ts'
 import { SLOTS } from './slot.ts'
 import { rule } from '../rule.ts'
@@ -51,8 +54,13 @@ export const KIND_MARK = 2
 /** The record kind of a kind byte: bits 2 to 4. */
 export const recordKind = (kind: number): number => (kind >> 2) & 7
 
-/** A record's stream fields (5 to 7). */
-export interface Numbers { stream: bigint, number: number, floor: number }
+/**
+ * A record's stream fields (5 to 7). On a deriver reader's stream (bit 63) the number and floor
+ * are marks, bigints, and `mark` is true; on any other they are JavaScript numbers below 2^53.
+ */
+export type Numbers =
+  | { mark?: false, stream: bigint, number: number, floor: number }
+  | { mark: true, stream: bigint, number: bigint, floor: bigint }
 
 /** A stream's bit 63: set on a deriver reader's stream, and on no other (SHAPES 5.2 field 5). */
 export const MARK_STREAM = 1n << 63n
@@ -148,6 +156,11 @@ const checkSlot = (slot: number): void => {
   if (slot >= SLOTS) throw new Refused('BadSlot')
 }
 
+/** A mark's number or floor: a bigint from 0 below 2^64. */
+const checkMarkNumber = (v: bigint, what: string): void => {
+  if (!(typeof v === 'bigint' && v >= 0n && v < 1n << 64n)) throw new Refused('Unencodable', `a mark's ${what} of ${String(v)}`)
+}
+
 const checkNumber = (v: number, what: string): void => {
   if (!(Number.isInteger(v) && v >= 0)) throw new Refused('Unencodable', `a ${what} of ${v}`)
   if (v >= SAFE_END) throw new Refused('UnsafeNumber', `a ${what} of ${v}`)
@@ -161,7 +174,6 @@ export const putRecord = (w: Writer, rec: LogRecord): void => {
   const start = w.n
   try {
     const body = rec.body
-    checkNumber(rec.seq, 'slot sequence')
     let kind: number
     if (body.kind === 'change') kind = changeBits(body.change)
     else if (body.kind === 'outcome') kind = KIND_OUTCOME << 2
@@ -172,18 +184,21 @@ export const putRecord = (w: Writer, rec: LogRecord): void => {
       if ((body.bits & 3) === 3) throw new Refused('MustUnderstand', 'change type 3')
       kind = (body.code << 2) | body.bits
     }
-    if (body.kind !== 'skipped') {
-      const stream = body.numbers.stream
-      if (!(typeof stream === 'bigint' && stream >= 0n && stream < 1n << 64n)) throw new Refused('Unencodable', `a stream of ${String(stream)}`)
-      // Bit 6 from the stream: a deriver reader's stream marks its records, and only it.
-      if (isMarkStream(stream)) kind |= HAS_MARK
-      else if (body.kind === 'mark') throw new Refused('BadMark', 'a bare mark on a stream without bit 63')
-      if (body.kind === 'mark') checkSlot(body.slot)
-    }
     if (rec.more.length > 0) {
       checkMore(rec.more)
       kind |= HAS_MORE
     }
+    if (body.kind !== 'skipped') {
+      const nb = body.numbers
+      if (!(typeof nb.stream === 'bigint' && nb.stream >= 0n && nb.stream < 1n << 64n)) throw new Refused('Unencodable', `a stream of ${String(nb.stream)}`)
+      // Bit 6 from the numbers, which must say what the stream is: a deriver reader's stream
+      // marks its records, and only it.
+      if (isMarkStream(nb.stream) !== (nb.mark === true)) throw new Refused('BadMark', 'numbers whose mark is not the stream\'s bit 63')
+      if (body.kind === 'mark' && nb.mark !== true) throw new Refused('BadMark', 'a bare mark on a stream without bit 63')
+      if (nb.mark === true) kind |= HAS_MARK
+      if (body.kind === 'mark') checkSlot(body.slot)
+    }
+    checkNumber(rec.seq, 'slot sequence')
     // One byte kept for the length, which is most often one byte; moved over if it is longer.
     w.room(1)
     w.n++
@@ -192,11 +207,18 @@ export const putRecord = (w: Writer, rec: LogRecord): void => {
     w.varint(rec.seq)
     if (body.kind !== 'skipped') {
       const nb = body.numbers
-      checkNumber(nb.number, 'number')
-      checkNumber(nb.floor, 'floor')
       w.u64(nb.stream)
-      w.varint(nb.number)
-      w.varint(nb.floor)
+      if (nb.mark === true) {
+        checkMarkNumber(nb.number, 'number')
+        checkMarkNumber(nb.floor, 'floor')
+        w.varintBig(nb.number)
+        w.varintBig(nb.floor)
+      } else {
+        checkNumber(nb.number, 'number')
+        checkNumber(nb.floor, 'floor')
+        w.varint(nb.number)
+        w.varint(nb.floor)
+      }
       if (body.kind === 'change') putChange(w, body.change)
       else if (body.kind === 'outcome') putOutcome(w, body.rows, body.outcome)
       else w.u16(body.slot)
@@ -228,7 +250,11 @@ export const readOutputSlot = (r: Reader): number => {
 }
 
 /** Fields 5 to 7. */
-const readNumbers = (r: Reader): Numbers => ({ stream: r.u64(), number: r.varintOrBig(), floor: r.varintOrBig() })
+const readNumbers = (r: Reader): Numbers => {
+  const stream = r.u64()
+  if (isMarkStream(stream)) return { mark: true, stream, number: r.varintBig(), floor: r.varintBig() }
+  return { stream, number: r.varintOrBig(), floor: r.varintOrBig() }
+}
 
 /**
  * One record, read strictly, as wire reads it, but for the numbers it keeps as JavaScript
@@ -280,10 +306,10 @@ export const readRecordLoose = (r: Reader): LogRecord => {
   }
 }
 
-/** Refuses UnsafeNumber for a record whose slot sequence, number or floor is 2^53 or more. */
+/** Refuses UnsafeNumber for a record whose slot sequence, or plain stream's number or floor, is 2^53 or more. */
 export const checkSafe = (rec: LogRecord): void => {
   const body = rec.body
-  if (!(rec.seq < SAFE_END) || (body.kind !== 'skipped' && !(body.numbers.number < SAFE_END && body.numbers.floor < SAFE_END))) {
+  if (!(rec.seq < SAFE_END) || (body.kind !== 'skipped' && body.numbers.mark !== true && !(body.numbers.number < SAFE_END && body.numbers.floor < SAFE_END))) {
     throw new Refused('UnsafeNumber', 'a slot sequence, number or floor of 2^53 or more')
   }
 }
