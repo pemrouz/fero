@@ -16,6 +16,9 @@
 //!   one legal form: written again from its tree it is the same bytes, the
 //!   strict read, the read of its tags, the read of its tree and the walk
 //!   by structure take the same bytes, and the tags read are its tree's;
+//!   and each float in it is legal as a second check reads it, with `f64`
+//!   (a float's bits write back as they were read, so the round trip
+//!   alone cannot see one taken in a form that is not legal);
 //! - `equals` says two values are the same exactly when their trees are,
 //!   objects' fields in any order; and for two values compared by what
 //!   they hold (`by_value`), exactly when their bytes are, and exactly when
@@ -174,6 +177,29 @@ fn object_is(a: &Value, b: &Value) -> bool {
     }
 }
 
+/// Whether every float in `v`, at any depth, is in its one legal form
+/// (SHAPES 4), read here a second way, with `f64` and not with `wire`'s
+/// bit walk: a NaN only as [`NAN`], and no whole number from -2^31 to
+/// 2^31 - 1 but -0. Written again from its tree, a float gives back the
+/// bits it was read from, so the round trip alone cannot see a float the
+/// read took in a form that is not legal.
+fn floats_legal(v: &Value) -> bool {
+    match v {
+        Value::Float(bits) => {
+            let x = f64::from_bits(*bits);
+            if x.is_nan() {
+                return *bits == NAN;
+            }
+            let minus_zero = x == 0.0 && x.is_sign_negative();
+            let whole_i32 = x == x.trunc() && (-2_147_483_648.0..=2_147_483_647.0).contains(&x);
+            minus_zero || !whole_i32
+        }
+        Value::Object(fs) => fs.iter().all(|(_, x)| floats_legal(x)),
+        Value::Array(xs) => xs.iter().all(floats_legal),
+        _ => true,
+    }
+}
+
 fn enc(v: &Value) -> Vec<u8> {
     let mut out = Vec::new();
     put_value(&mut out, v);
@@ -252,6 +278,7 @@ fn check_value(b: &[u8], round: u64, seen: &mut Seen) {
             Ok(took) => {
                 let tree = tree.unwrap_or_else(|why| panic!("the strict read took it, its tree is refused: {why:?}"));
                 assert_eq!(enc(&tree), took, "accepted bytes are their one form, round {round}: {}", hex(b));
+                assert!(floats_legal(&tree), "an accepted float is in its one form, round {round}: {}", hex(b));
                 assert_eq!(t.rest(), r.rest(), "the tree took other bytes");
                 assert_eq!(tags, Ok((took, tags_of(&tree))), "the tags read are the tree's");
                 assert_eq!(Reader::new(b).skip_value(), Ok(took), "the walk by structure took other bytes");

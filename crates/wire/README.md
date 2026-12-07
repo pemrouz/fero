@@ -163,8 +163,9 @@ form. `tests/fuzz.rs`, the fuzz loop (the kernel's design, 3.5; step B11),
 checks it over values of every tag, the float's edges among them, and over
 changes, records, ask writes and batches, as written, mutated and as
 random bytes: nothing panics, a refusal leaves the reader where it was,
-an accepted value is in its one form and every reader takes the same bytes
-with the same tags, and `equals`, `by_value` and `Object.is` agree. It runs
+an accepted value is in its one form (each float in it checked a second
+way, in `f64` in the test, since a float's bits write back as read) and
+every reader takes the same bytes with the same tags, and `equals`, `by_value` and `Object.is` agree. It runs
 40,000 rounds in the gates; `WIRE_FUZZ_ROUNDS` and `WIRE_FUZZ_SEED` run it
 long.
 
