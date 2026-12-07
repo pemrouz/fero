@@ -72,15 +72,35 @@
 //! waits through a drop, and is answered when that entry commits. The
 //! test counts each kind and fails if one never came.
 //!
+//! The runs with calls and the runs with hand-ins are each made a second
+//! time with the plain model beside both paths (the kernel's design, 2.5,
+//! "The seeded lead test and the plain model"), its `retry` and its table
+//! dial off, as the model's path has them here. The test drives it as the
+//! world does: each ask and each hand-in with the judging copy's commit
+//! index and its log past the plain model's base, each seal, append, drop,
+//! commit and loss, and each entry once, the first time a copy applies it.
+//! The kernel must give the plain model's judgement for each ask and each
+//! handed-in write, its batch at each seal, byte for byte, and its answers
+//! at once, at a commit, at a drop and at a loss, as sets, as the world's
+//! `answers` monitor compares them. The plain model builds a copy's log
+//! end from the log the copy holds, so it cannot judge between a seal and
+//! its append or drop, where the sealed batch is in no log; the world
+//! judges nothing there. So these runs judge nothing there, and the runs
+//! without the plain model, which do, stay as they are. Each seed of a
+//! run with the plain model draws from a stream of its own. Every kind a
+//! run without the plain model must see, its run with it must see too,
+//! but for the asks judged between a seal and its append or drop.
+//!
 //! It names no `wire` or `kernel` item: the kernel is reached through its
 //! path, and a key's bytes through the plain codec.
 
 use sim::lead::{
     AnswerOut, Ask, AskBody, Call, Change, ChangeKind, EndItem, Guard, HandIn, HandOutcome, Judged, Key, LogEntry,
-    Method, Path, Plantable, StreamOption, TableItem, Val, Verdict, Version, Writer,
+    Method, Path, Plantable, StreamOption, TableItem, Val, Verdict, Version, Writer, GROUPS,
 };
 use sim::lead_kernel::KernelPath;
 use sim::lead_path::ModelPath;
+use sim::lead_plain::Plain;
 use sim::lead_plain_shapes::{put_steps, Reader, Step};
 
 /// A seeded source of draws: splitmix64.
@@ -286,6 +306,57 @@ impl Copy {
     }
 }
 
+/// The plain model beside both paths of both copies, in the runs that hold
+/// the kernel to it too (the kernel's design, 2.5). The test drives it as
+/// the world does: each ask and each hand-in with the judging copy's
+/// commit index and its log past the plain model's base; each seal,
+/// append, drop, commit and loss; and each entry once, the first time a
+/// copy applies it. It is the model `ka-c0` judges by, with the table dial
+/// off, as the model's path is here.
+struct Beside {
+    p: Plain,
+    /// The highest index folded into it.
+    applied: u64,
+}
+
+impl Beside {
+    fn new() -> Beside {
+        let mut p = Plain::new(GROUPS, <KernelPath as Path>::BYTES);
+        p.call_table(false);
+        Beside { p, applied: 0 }
+    }
+
+    /// The log of copy `c` the plain model judges from, when that copy's
+    /// commit index is `commit`: its entries past the plain model's base,
+    /// in the kernel's bytes.
+    fn tail(&self, c: &Copy, commit: u64) -> Vec<LogEntry> {
+        let base = self.p.base(1, commit);
+        let past = c.log.iter().filter(|e| e.index > base);
+        past.map(|e| LogEntry { index: e.index, term: e.term, data: e.kernel.clone() }).collect()
+    }
+
+    /// Folds entry `index` the first time a copy applies it.
+    fn apply(&mut self, index: u64, data: &[u8]) {
+        if index > self.applied {
+            self.p.apply(1, index, data);
+            self.applied = index;
+        }
+    }
+}
+
+/// Answers as a set: the plain model's are compared so, as the world's
+/// `answers` monitor compares them.
+fn as_set(out: &[AnswerOut]) -> Vec<AnswerOut> {
+    let mut set = out.to_vec();
+    set.sort();
+    set
+}
+
+/// A copy's number as the plain model names a server.
+fn server(n: usize) -> u32 {
+    u32::try_from(n).unwrap()
+}
+
 /// What the runs saw, summed over seeds.
 #[derive(Default, Debug)]
 struct Seen {
@@ -448,6 +519,7 @@ fn hand(
     si: &mut StandIn,
     versions: &mut Vec<(Key, Version)>,
     calls: &mut Calls,
+    beside: Option<(&mut Beside, u64)>,
     seen: &mut Seen,
     at: &str,
 ) {
@@ -476,6 +548,12 @@ fn hand(
     assert_eq!(kj, mj, "the judgements, {at}");
     assert_eq!(ko, mo, "the answers given at once, {at}");
     assert_eq!(kj.len(), h.changes.len(), "one judgement a write, {at}");
+    if let Some((b, commit)) = beside {
+        let tail = b.tail(c, commit);
+        let (pj, po) = b.p.hand_in(1, server(n), leads, &h, &tail, commit);
+        assert_eq!(kj, pj, "the judgements against the plain model, {at}");
+        assert_eq!(as_set(&ko), as_set(&po), "the answers given at once against the plain model, {at}");
+    }
     // The call runs if this copy leads and a call taken under its name
     // runs on it. Else the hand-in is late, and every write is dropped.
     let known = leads && calls.running.iter().any(|id| (id.0, id.1) == call);
@@ -551,17 +629,22 @@ fn agree(c: &Copy, leads: bool, at: &str) {
 
 /// The run of one seed: `steps` steps on two copies, with calls among the
 /// writes or without, and with hand-ins of the calls handed up or without.
-fn run(seed: u64, steps: u32, calls: bool, hands: bool, seen: &mut Seen) {
+/// With `plain` the plain model runs beside both paths and the kernel is
+/// held to it too; then no ask is judged between a seal and its append or
+/// drop, where the plain model cannot judge and the world judges nothing.
+fn run(seed: u64, steps: u32, calls: bool, hands: bool, plain: bool, seen: &mut Seen) {
     let mut c = [Copy::new(0, calls), Copy::new(1, calls)];
+    let mut beside = plain.then(Beside::new);
     // The calls as the test reckons them, and each server's stand-in.
     let mut runs = Calls::default();
     let mut si = [StandIn::default(), StandIn::default()];
     let count = |n: usize| u64::try_from(n).unwrap();
     // The runs without hand-ins start their draws at the seed times the
     // step of the draw itself, so two seeds next to each other draw one
-    // stream, one draw apart. The runs with hand-ins start at the seed
-    // times another odd number, so each seed's stream is its own.
-    let start = if hands { 0x2545_f491_4f6c_dd1d } else { 0x9e37_79b9_7f4a_7c15 };
+    // stream, one draw apart. The runs with hand-ins, and each run with
+    // the plain model beside, start at the seed times another odd number,
+    // so each seed's stream is its own.
+    let start = if hands || plain { 0x2545_f491_4f6c_dd1d } else { 0x9e37_79b9_7f4a_7c15 };
     let mut d = Draw(seed.wrapping_mul(start));
     let mut writers: Vec<Writer1> = (0..3).map(|_| Writer1::default()).collect();
     let mut versions: Vec<(Key, Version)> = Vec::new();
@@ -583,6 +666,7 @@ fn run(seed: u64, steps: u32, calls: bool, hands: bool, seen: &mut Seen) {
                     calls,
                     taken: &mut runs.taken,
                     running: &mut runs.running,
+                    beside: beside.as_mut().map(|b| (b, server(l), commit)),
                 };
                 w.few(&mut c[l], seen, &at);
             }
@@ -592,9 +676,15 @@ fn run(seed: u64, steps: u32, calls: bool, hands: bool, seen: &mut Seen) {
                 time = (time + d.below(12)).saturating_sub(4);
                 let (mb, kb) = (c[l].m.batch(time), c[l].k.batch(time));
                 assert_eq!(mb.is_some(), kb.is_some(), "a batch on both paths or neither, {at}");
+                if let Some(b) = beside.as_mut() {
+                    let pb = b.p.batch(1, server(l), term, time);
+                    assert_eq!(kb, pb, "the kernel's batch is the plain model's, byte for byte, {at}");
+                }
                 if let (Some(model), Some(kernel)) = (mb, kb) {
                     let mut window = 0;
-                    if d.below(3) == 0 {
+                    // With the plain model beside, no draw is made here
+                    // and nothing is judged.
+                    if !plain && d.below(3) == 0 {
                         let mut w = Judge {
                             d: &mut d,
                             writers: &mut writers,
@@ -603,6 +693,7 @@ fn run(seed: u64, steps: u32, calls: bool, hands: bool, seen: &mut Seen) {
                             calls,
                             taken: &mut runs.taken,
                             running: &mut runs.running,
+                            beside: None,
                         };
                         window = w.few(&mut c[l], seen, &format!("{at}, after the seal"));
                     }
@@ -613,6 +704,10 @@ fn run(seed: u64, steps: u32, calls: bool, hands: bool, seen: &mut Seen) {
                         let (mut mo, mut ko) = (Vec::new(), Vec::new());
                         c[l].m.dropped(target, &tm, &mut mo);
                         c[l].k.dropped(target, &tk, &mut ko);
+                        if let Some(b) = beside.as_mut() {
+                            let po = b.p.dropped(1, server(l), target);
+                            assert_eq!(as_set(&ko), as_set(&po), "a dropped batch against the plain model, {at}");
+                        }
                         let own = same_answers(&ko, &mo, &runs.taken, true, &format!("a dropped batch, {at}"));
                         let own = count(own.len());
                         seen.calls_dropped += own;
@@ -640,6 +735,9 @@ fn run(seed: u64, steps: u32, calls: bool, hands: bool, seen: &mut Seen) {
                         c[l].log.push(Ent { index, term, model, kernel });
                         c[l].m.appended(index, term);
                         c[l].k.appended(index, term);
+                        if let Some(b) = beside.as_mut() {
+                            b.p.appended(1, server(l), index);
+                        }
                     }
                 }
             }
@@ -672,6 +770,10 @@ fn run(seed: u64, steps: u32, calls: bool, hands: bool, seen: &mut Seen) {
                     let (mut mo, mut ko) = (Vec::new(), Vec::new());
                     copy.m.committed(commit, &mut mo);
                     copy.k.committed(commit, &mut ko);
+                    if let Some(b) = beside.as_mut() {
+                        let po = b.p.committed(1, server(n), commit);
+                        assert_eq!(as_set(&ko), as_set(&po), "a commit against the plain model, {at}, copy {n}");
+                    }
                     // Those that waited, in order; then each call whose
                     // handler ended and whose records have all committed.
                     let own = same_answers(&ko, &mo, &runs.taken, false, &format!("a commit, {at}, copy {n}"));
@@ -694,6 +796,9 @@ fn run(seed: u64, steps: u32, calls: bool, hands: bool, seen: &mut Seen) {
                     let due: Vec<Ent> =
                         copy.log.iter().filter(|e| e.index > from && e.index <= upto).cloned().collect();
                     for e in due {
+                        if let Some(b) = beside.as_mut() {
+                            b.apply(e.index, &e.kernel);
+                        }
                         copy.m.apply(&LogEntry { index: e.index, term: e.term, data: e.model });
                         copy.k.apply(&LogEntry { index: e.index, term: e.term, data: e.kernel });
                     }
@@ -709,6 +814,10 @@ fn run(seed: u64, steps: u32, calls: bool, hands: bool, seen: &mut Seen) {
                     let (mut mo, mut ko) = (Vec::new(), Vec::new());
                     c[l].m.lost(&mut mo);
                     c[l].k.lost(&mut ko);
+                    if let Some(b) = beside.as_mut() {
+                        let po = b.p.lost(1, server(l));
+                        assert_eq!(as_set(&ko), as_set(&po), "a loss against the plain model, {at}");
+                    }
                     let own = same_answers(&ko, &mo, &runs.taken, true, &format!("a loss, {at}"));
                     assert_eq!(own.len(), runs.running.len(), "each running call answers at a loss, {at}");
                     seen.calls_lost += count(own.len());
@@ -757,7 +866,8 @@ fn run(seed: u64, steps: u32, calls: bool, hands: bool, seen: &mut Seen) {
                 Some(l) if d.below(4) != 0 => l,
                 _ => usize::try_from(d.below(2)).unwrap(),
             };
-            hand(&mut d, n, lead == Some(n), &mut c[n], &mut si[n], &mut versions, &mut runs, seen, &at);
+            let b = beside.as_mut().map(|b| (b, commit));
+            hand(&mut d, n, lead == Some(n), &mut c[n], &mut si[n], &mut versions, &mut runs, b, seen, &at);
         }
         for (n, copy) in c.iter().enumerate() {
             agree(copy, lead == Some(n), &format!("{at}, copy {n}"));
@@ -776,6 +886,9 @@ struct Judge<'a> {
     calls: bool,
     taken: &'a mut Vec<Sent>,
     running: &'a mut Vec<Sent>,
+    /// The plain model, when it runs beside, with the judging copy's
+    /// number and its commit index.
+    beside: Option<(&'a mut Beside, u32, u64)>,
 }
 
 impl Judge<'_> {
@@ -791,6 +904,12 @@ impl Judge<'_> {
             let at = format!("{at}: {a:?}");
             assert_eq!(kj, mj, "the judgement, {at}");
             assert_eq!(ko, mo, "the answers given at once, {at}");
+            if let Some((b, server, commit)) = self.beside.as_mut() {
+                let tail = b.tail(c, *commit);
+                let (pj, po) = b.p.judge(1, *server, &a, &tail, *commit);
+                assert_eq!(kj, pj, "the judgement against the plain model, {at}");
+                assert_eq!(as_set(&ko), as_set(&po), "the answers given at once against the plain model, {at}");
+            }
             note(&mj, &a, self.writers, self.versions, seen);
             let id = (a.session, a.link_ask, a.copy);
             match mj.verdict {
@@ -828,7 +947,7 @@ fn note(j: &Judged, a: &Ask, writers: &mut [Writer1], versions: &mut Vec<(Key, V
 fn gains_losses_drops_and_cuts_give_the_models_answers_and_rows() {
     let mut seen = Seen::default();
     for seed in 1..=120 {
-        run(seed, 160, false, false, &mut seen);
+        run(seed, 160, false, false, false, &mut seen);
     }
     let kinds = [
         ("a take", seen.taken),
@@ -853,46 +972,63 @@ fn gains_losses_drops_and_cuts_give_the_models_answers_and_rows() {
 #[test]
 fn calls_at_gains_losses_and_drops_give_the_models_answers_and_rows() {
     // Step D1: the same runs with calls among the writes, against the
-    // model's path as the kernel runs at that step (`Copy::new`).
-    let mut seen = Seen::default();
-    for seed in 1..=120 {
-        run(seed, 160, true, false, &mut seen);
+    // model's path as the kernel runs at that step (`Copy::new`). They
+    // are made twice: against the model's path alone, with asks judged
+    // between a seal and its append or drop; and with the plain model
+    // beside, which cannot judge there (`run`).
+    for plain in [false, true] {
+        let mut seen = Seen::default();
+        for seed in 1..=120 {
+            run(seed, 160, true, false, plain, &mut seen);
+        }
+        let mut kinds = vec![
+            ("a call taken", seen.calls),
+            ("a copy of a call judged a repeat", seen.call_copies),
+            ("a call handed up", seen.up),
+            ("a running call answered unknown at a loss", seen.calls_lost),
+            ("a running call answered unknown at a drop", seen.calls_dropped),
+            ("a copy of a call answered unknown at a drop", seen.copies_dropped),
+            ("a call that stayed through a drop", seen.stayed),
+            ("a take", seen.taken),
+            ("a gain", seen.gains),
+            ("a gain with records to fold", seen.folded),
+            ("a gain of a copy that led before", seen.again),
+            ("a loss with answers waiting", seen.losses),
+            ("a drop naming a target", seen.moved),
+            ("a drop naming no leader", seen.no_leader),
+            ("a cut", seen.cuts),
+            ("a cut of the copy's own entries", seen.cuts_own),
+            ("an apply from bytes on a leader", seen.earlier),
+            ("an apply from tail rows", seen.from_parts),
+        ];
+        if !plain {
+            kinds.push(("an ask judged between a seal and its append", seen.window_appended));
+            kinds.push(("an ask judged between a seal and its drop", seen.window_dropped));
+        }
+        for (what, n) in kinds {
+            assert!(n > 0, "no {what} came (the plain model beside: {plain}): {seen:?}");
+        }
+        assert!(seen.up < seen.calls, "no call left before a take handed it up (plain: {plain}): {seen:?}");
     }
-    let kinds = [
-        ("a call taken", seen.calls),
-        ("a copy of a call judged a repeat", seen.call_copies),
-        ("a call handed up", seen.up),
-        ("a running call answered unknown at a loss", seen.calls_lost),
-        ("a running call answered unknown at a drop", seen.calls_dropped),
-        ("a copy of a call answered unknown at a drop", seen.copies_dropped),
-        ("a call that stayed through a drop", seen.stayed),
-        ("a take", seen.taken),
-        ("a gain", seen.gains),
-        ("a gain with records to fold", seen.folded),
-        ("a gain of a copy that led before", seen.again),
-        ("a loss with answers waiting", seen.losses),
-        ("a drop naming a target", seen.moved),
-        ("a drop naming no leader", seen.no_leader),
-        ("an ask judged between a seal and its append", seen.window_appended),
-        ("an ask judged between a seal and its drop", seen.window_dropped),
-        ("a cut", seen.cuts),
-        ("a cut of the copy's own entries", seen.cuts_own),
-        ("an apply from bytes on a leader", seen.earlier),
-        ("an apply from tail rows", seen.from_parts),
-    ];
-    for (what, n) in kinds {
-        assert!(n > 0, "no {what} came: {seen:?}");
-    }
-    assert!(seen.up < seen.calls, "no call left before a take handed it up: {seen:?}");
 }
 
 #[test]
 fn hand_ins_at_gains_losses_and_drops_give_the_models_answers_and_rows() {
     // Step D2: the same runs with hand-ins of the calls handed up, against
-    // the model's path as the kernel runs at that step (`Copy::new`).
+    // the model's path as the kernel runs at that step (`Copy::new`). They
+    // are made twice, as the runs with calls are: against the model's path
+    // alone, and with the plain model beside.
+    for plain in [false, true] {
+        hand_ins(plain);
+    }
+}
+
+/// Step D2's runs with hand-ins, with the plain model beside or without:
+/// each kind must come.
+fn hand_ins(plain: bool) {
     let mut seen = Seen::default();
     for seed in 1..=200 {
-        run(seed, 240, true, true, &mut seen);
+        run(seed, 240, true, true, plain, &mut seen);
     }
     let kinds = [
         ("a hand-in judged", seen.hands),
@@ -930,6 +1066,6 @@ fn hand_ins_at_gains_losses_and_drops_give_the_models_answers_and_rows() {
         ("an apply from tail rows", seen.from_parts),
     ];
     for (what, n) in kinds {
-        assert!(n > 0, "no {what} came: {seen:?}");
+        assert!(n > 0, "no {what} came (the plain model beside: {plain}): {seen:?}");
     }
 }
