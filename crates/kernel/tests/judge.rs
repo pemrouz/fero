@@ -162,10 +162,9 @@ impl A {
         let mut out = Vec::new();
         put_ask_write(&mut out, ty, &rows, &path, at, value.as_deref(), guard);
         if matches!(self.odd, Odd::Mark) {
-            // A mark (SHAPES 5.2 fields 8 to 10): a reader's name, a slot
-            // and a place.
+            // A marked write (SHAPES 7.5 field 14): bit 6 of its kind byte,
+            // a deriver's write, which slice 1 leaves out until stage M.
             out[0] |= HAS_MARK;
-            out.extend_from_slice(&[1, b'r', 0, 0, 7]);
         }
         out
     }

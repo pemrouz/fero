@@ -1,0 +1,8 @@
+= {"form":"record","refused":"BadKind"}
+12                       # SHAPES 5.2 field 1 length: 18 bytes follow
+08                       # SHAPES 5.2 field 2 kind: type 0, record kind 2 a bare mark, bit 6 clear: a bare mark is always a mark; refused
+07                       # SHAPES 5.2 field 4 slot sequence: 7
+07 a0 e4 52 f1 61 cf b9  # SHAPES 5.2 field 5 stream: u64, the deriver reader "totals" from source slot 7, bit 63 set
+ff d9 04                 # SHAPES 5.2 field 6 number: 77055
+ff d9 04                 # SHAPES 5.2 field 7 floor: 77055
+09 00                    # SHAPES 5.2 field 11 a bare mark's output slot: u16, 9

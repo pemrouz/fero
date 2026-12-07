@@ -1,10 +1,8 @@
 = {"form":"record","refused":"BadSlot"}
-18                       # SHAPES 5.2 field 1 length: 24 bytes follow
-48                       # SHAPES 5.2 field 2 kind: record kind 2 a bare mark, bit 6 a mark follows
+12                       # SHAPES 5.2 field 1 length: 18 bytes follow
+48                       # SHAPES 5.2 field 2 kind: record kind 2 a bare mark, bit 6 a mark
 07                       # SHAPES 5.2 field 4 slot sequence: 7
-2a 00 00 00 00 00 00 00  # SHAPES 5.2 field 5 stream: u64, 42
-02                       # SHAPES 5.2 field 6 number: 2
-01                       # SHAPES 5.2 field 7 floor: 1
-06 74 6f 74 61 6c 73     # SHAPES 5.2 field 8 mark: reader, text "totals"
-00 10                    # SHAPES 5.2 field 9 mark: source slot, u16, 4096, past the last slot (SHAPES 2); refused
-82 d8 04                 # SHAPES 5.2 field 10 mark: place, 76802
+07 a0 e4 52 f1 61 cf b9  # SHAPES 5.2 field 5 stream: u64, the deriver reader "totals" from source slot 7, bit 63 set
+ff d9 04                 # SHAPES 5.2 field 6 number: the mark, 77055
+ff d9 04                 # SHAPES 5.2 field 7 floor: 77055
+00 10                    # SHAPES 5.2 field 11 a bare mark's output slot: u16, 4096, past the last slot (SHAPES 2); refused

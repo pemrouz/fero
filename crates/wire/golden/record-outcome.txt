@@ -1,4 +1,4 @@
-= {"form":"record","record":{"seq":"6","more":"","numbers":{"stream":"9","number":"4","floor":"4"},"mark":null,"body":["outcome",[["text","u1"]],["refusal","50"]],"tail":""}}
+= {"form":"record","record":{"seq":"6","more":"","numbers":{"stream":"9","number":"4","floor":"4"},"mark":false,"body":["outcome",[["text","u1"]],["refusal","50"]],"tail":""}}
 14                       # SHAPES 5.2 field 1 length: 20 bytes follow
 04                       # SHAPES 5.2 field 2 kind: type 0, record kind 1 an outcome with no change
 06                       # SHAPES 5.2 field 4 slot sequence: 6

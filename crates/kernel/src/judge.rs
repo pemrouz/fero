@@ -407,7 +407,7 @@ fn key_of<'a>(a: &Ask<'a>) -> &'a [u8] {
 fn left_out(p: &AskParts<'_>) -> bool {
     let w = &p.write;
     let ch = &w.change;
-    if p.count != 1 || w.mark.is_some() || !matches!(w.guard, Guard::None | Guard::Version(_)) {
+    if p.count != 1 || w.marked || !matches!(w.guard, Guard::None | Guard::Version(_)) {
         return true;
     }
     if ch.ty() == Type::Insert || ch.at().is_some() || names_inherited(ch.path()) {
