@@ -3,7 +3,7 @@
 //! | # | Field | Bytes | When |
 //! |---|---|---|---|
 //! | 1 | ask number | `varint` | always |
-//! | 2 | stage | `u8`, 0 to 2 (11.6) | always |
+//! | 2 | stage | `u8`, 0 until stages 1 and 2 are built (11.6) | always |
 //! | 3 | code | `u8`: 0 done, else a refusal code (11.7) | always |
 //! | 4 | version | a position | flag bit 3 |
 //! | 5 | skipped | flag bit 0, no byte | |
@@ -406,7 +406,7 @@ impl<'a> Reader<'a> {
 pub struct Answer<'a> {
     /// Field 1: which ask this answers.
     pub ask: u64,
-    /// Field 2: the stage, 0 to 2.
+    /// Field 2: the stage, 0 until stages 1 and 2 are built.
     pub stage: u8,
     /// Field 3: 0 done, else a refusal code.
     pub code: u8,
@@ -478,6 +478,7 @@ pub fn put_answer(out: &mut Vec<u8>, a: &Answer<'_>) -> Result<(), Refused> {
 /// # Errors
 /// [`Refused::BadFlags`] for flags that do not fit the code, or each other;
 /// [`Refused::BadCode`] for a stage past 2 or a code 11.7 does not name;
+/// [`Refused::NotZero`] for stage 1 or 2, not built yet;
 /// [`Refused::Trailing`] for bytes after the last field; and as
 /// [`Reader::check_answer`] and the readers of each field.
 pub fn answer<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Answer<'a>, Refused> {
@@ -486,6 +487,11 @@ pub fn answer<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Answer<'
     let stage = r.u8()?;
     if stage > crate::ask::STAGE_MAX {
         return Err(Refused::BadCode);
+    }
+    // Stages 1 and 2 are named but not built: until they are, the stage
+    // is 0 and they do not decode (SHAPES 11.6).
+    if stage != 0 {
+        return Err(Refused::NotZero);
     }
     let code = r.u8()?;
     if !is_named(code) {

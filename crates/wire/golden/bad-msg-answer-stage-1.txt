@@ -1,4 +1,4 @@
-= {"form":"answer","ask":"3","stage":"1","code":"0","version":null,"skipped":false,"retry_after":null,"where":null,"current":null,"reason":null,"result":null,"methods":"0","check":null}
+= {"form":"answer","refused":"NotZero"}
 21           # SHAPES 7.2 field 1 verb: 0x21, ANSWER (11.1)
 00           # SHAPES 7.2 field 2 flags: none
 04 00 00 00  # SHAPES 7.2 field 3 length: u32, 4 bytes of body

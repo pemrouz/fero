@@ -189,8 +189,8 @@ pub enum Refused {
     /// A field the shape says is zero that is not: a frame's reserved
     /// field (7.1 field 3), a client's member id (7.3 `HELLO` field 5), a
     /// hint's fields 3, 6, 7 and 10, a write's or a hint's path, a root
-    /// call's fields 6, 7 and 10, an early stage on anything but a write's
-    /// write (7.5 field 11, 11.6), a resource check answer's method count,
+    /// call's fields 6, 7 and 10, an ask's or an answer's stage of 1 or 2,
+    /// not built yet (7.5, 11.6), a resource check answer's method count,
     /// and a layout run's slot version (7.5 field 12), until the slices
     /// that give them their bytes. A hint's field 13, its count, is
     /// [`Refused::BadCount`].

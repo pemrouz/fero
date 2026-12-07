@@ -531,13 +531,13 @@ pub const STAGE_MAX: u8 = 2;
 /// ([`check_mark`]); a call has a count of 0 and its method and argument,
 /// and a root call (no row key) has 0 in fields 6, 7 and 10; a hint
 /// carries the resource check, and fields 3, 6, 7, 10 and 13 and its path
-/// are 0. Only a write whose item is a write may take an early stage
-/// (field 11 above 0): SHAPES 11.6 gives one to a plain write alone, so a
-/// bare mark, a call and a hint have 0 there.
+/// are 0. Every kind has stage 0 in field 11: stages 1 and 2 are named
+/// but not built, and until they are they do not decode (SHAPES 11.6).
 ///
 /// # Errors
 /// [`Refused::BadCode`] for a kind other than 1, 2 or 5, or a stage past
-/// 2; [`Refused::BadFlags`] for a hint without its check;
+/// 2; [`Refused::NotZero`] for stage 1 or 2, not built yet;
+/// [`Refused::BadFlags`] for a hint without its check;
 /// [`Refused::BadCount`] for a count that does not fit the kind;
 /// [`Refused::NotZero`] for a field above that must be 0;
 /// [`Refused::EmptyKey`] for a path with field steps and no row key;
@@ -570,6 +570,11 @@ pub fn ask<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Ask<'a>, Re
     if stage > STAGE_MAX {
         return Err(Refused::BadCode);
     }
+    // Stages 1 and 2 are named but not built: until they are, field 11 is
+    // 0 and they do not decode (SHAPES 11.6).
+    if stage != 0 {
+        return Err(Refused::NotZero);
+    }
     let rows = r.steps()?;
     let path = r.steps()?;
     let count = r.varint()?;
@@ -584,11 +589,6 @@ pub fn ask<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Ask<'a>, Re
             }
             let item = r.ask_item(keys)?;
             check_mark(stream, item.marked())?;
-            // Only a plain write may take an early stage (SHAPES 11.6): a
-            // bare mark is not a write.
-            if stage != 0 && matches!(item, Item::Mark(_)) {
-                return Err(Refused::NotZero);
-            }
             (Some(item), None)
         }
         AskKind::Call => {
@@ -598,7 +598,7 @@ pub fn ask<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Ask<'a>, Re
             if rows.left() == 0 && path.left() != 0 {
                 return Err(Refused::EmptyKey);
             }
-            if stage != 0 || (rows.left() == 0 && (number != 0 || floor != 0 || before != 0)) {
+            if rows.left() == 0 && (number != 0 || floor != 0 || before != 0) {
                 return Err(Refused::NotZero);
             }
             let method = r.text()?;
@@ -612,7 +612,7 @@ pub fn ask<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Ask<'a>, Re
             if count != 0 {
                 return Err(Refused::BadCount);
             }
-            if resource != [0; 16] || number != 0 || floor != 0 || before != 0 || stage != 0 || !no_path {
+            if resource != [0; 16] || number != 0 || floor != 0 || before != 0 || !no_path {
                 return Err(Refused::NotZero);
             }
             (None, None)
