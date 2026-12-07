@@ -160,7 +160,8 @@ pub trait World {
     }
     /// True if a life's start runs outside Rust: [`Exec::step`] stops with
     /// [`Outside::Start`] after `begin` and after each restart, and
-    /// [`Exec::tick`] refuses the world. Read at [`Exec::new`] and at each
+    /// [`Exec::tick`], [`Exec::run`] and [`Exec::run_seed`] refuse the
+    /// world. Read at [`Exec::new`] and at each
     /// `begin`. False unless a world says so.
     fn starts_outside(&self) -> bool {
         false
@@ -384,7 +385,7 @@ impl<W: World> Exec<W> {
     /// Only [`Exec::step`] drives a world whose starts run outside: the
     /// other loops would run it with no app code.
     fn refuse_outside(&self, by: &str) {
-        assert!(!self.outside, "a world whose starts run outside runs by Exec::step, not Exec::{by}");
+        assert!(!self.outside, "a world whose starts run outside runs by `Exec::step`, not `Exec::{by}`");
     }
 
     /// Phases 1 and 2 of a tick: maybe a crash, maybe a cut.
@@ -679,6 +680,7 @@ mod tests {
             *self = Tiny { outside: self.outside, ..Tiny::default() };
         }
         fn tick(&mut self, server: u32, out: &mut Out<'_, u32>) {
+            assert!(out.now < 100_000, "the run did not end by tick 100,000");
             self.ticks.push((server, out.now));
             self.log.push(Ev::Tick(server, out.now));
             if server == 0 {
@@ -687,6 +689,7 @@ mod tests {
             }
         }
         fn tick_client(&mut self, client: u32, out: &mut Out<'_, u32>) {
+            assert!(out.now < 100_000, "the run did not end by tick 100,000");
             self.ticks.push((client, out.now));
             self.log.push(Ev::Tick(client, out.now));
             out.send(client, 0, 3, 0);
@@ -918,6 +921,7 @@ mod tests {
         let mut e = Exec::new(Tiny::outside());
         e.begin(1, calm(0));
         assert_eq!(drive(&mut e), [0, 1], "a run of no tick still starts each life");
+        assert_eq!(e.now(), 0, "and runs no tick");
         e.begin(1, calm(2));
         let _ = (e.step(), e.step());
         assert_eq!(e.step(), Outside::End);
@@ -967,7 +971,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "a world whose starts run outside runs by Exec::step, not Exec::tick")]
+    #[should_panic(expected = "a world whose starts run outside runs by `Exec::step`, not `Exec::tick`")]
     fn tick_refuses_a_world_whose_starts_run_outside() {
         let mut e = Exec::new(Tiny::outside());
         e.begin(1, calm(1));
@@ -1020,6 +1024,14 @@ mod tests {
         e.begin(1, calm(1));
         assert_eq!(e.step(), Outside::End);
         e.tick();
+        // From a start in phase 3, a run of a world that now says no is a
+        // fresh one.
+        e.world_mut().outside = true;
+        both_down_until_2(&mut e, 4);
+        assert_eq!(e.step(), Outside::Start { server: 0 });
+        e.world_mut().outside = false;
+        let stepped = e.run_seed(1, calm(3));
+        assert_eq!(stepped, Exec::new(Tiny::default()).run_seed(1, calm(3)));
     }
 
     #[test]
@@ -1106,6 +1118,40 @@ mod tests {
         e.set_chaos(calm(5));
         assert_eq!(skip(&mut e), []);
         assert_eq!(e.now(), 5);
+        // Tick 2's sends, the hello among them, were lost; tick 3's arrive.
+        assert_eq!((got(&e, 0, 1), got(&e, 0, 2), got(&e, 2, 0), got(&e, 1, 0)), (1, 1, 2, 0));
+    }
+
+    #[test]
+    fn restarts_between_steps_start_in_their_order() {
+        let mut e = Exec::new(Tiny::outside());
+        e.begin(1, calm(1));
+        assert_eq!((e.step(), e.step()), (Outside::Start { server: 0 }, Outside::Start { server: 1 }));
+        assert!(e.crash_now(0, u32::MAX) && e.crash_now(1, u32::MAX));
+        assert!(e.restart_now(1) && e.restart_now(0));
+        assert_eq!(skip(&mut e), [1, 0]);
+        // A heal restarts in server order.
+        e.begin(1, calm(1));
+        let _ = (e.step(), e.step());
+        assert!(e.crash_now(1, u32::MAX) && e.crash_now(0, u32::MAX));
+        e.heal();
+        assert_eq!(skip(&mut e), [0, 1]);
+    }
+
+    #[test]
+    fn a_restart_or_a_crash_between_steps_inside_a_tick() {
+        let mut e = Exec::new(Tiny::outside());
+        e.begin(1, calm(4));
+        assert_eq!((e.step(), e.step()), (Outside::Start { server: 0 }, Outside::Start { server: 1 }));
+        assert!(e.crash_now(0, 2) && e.crash_now(1, u32::MAX));
+        assert_eq!(e.step(), Outside::Start { server: 0 });
+        assert_eq!(e.now(), 2);
+        assert!(e.restart_now(1));
+        assert_eq!(e.step(), Outside::Start { server: 1 }, "a restart inside a tick starts at the next step");
+        assert_eq!(e.now(), 2);
+        assert!(e.crash_now(1, u32::MAX) && e.restart_now(1) && e.crash_now(1, u32::MAX));
+        assert_eq!(skip(&mut e), [], "a crash inside a tick takes its start back");
+        assert!(!e.is_up(1));
     }
 
     /// A tick that left the run inside a tick would make every loop run
@@ -1119,7 +1165,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "a world whose starts run outside runs by Exec::step, not Exec::run")]
+    #[should_panic(expected = "a world whose starts run outside runs by `Exec::step`, not `Exec::run`")]
     fn run_refuses_a_world_whose_starts_run_outside() {
         let mut e = Exec::new(Tiny::outside());
         e.begin(1, calm(1));
@@ -1127,8 +1173,24 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "a world whose starts run outside runs by Exec::step, not Exec::run_seed")]
+    #[should_panic(expected = "a world whose starts run outside runs by `Exec::step`, not `Exec::run_seed`")]
     fn run_seed_refuses_a_world_whose_starts_run_outside() {
         let _ = Exec::new(Tiny::outside()).run_seed(1, calm(1));
+    }
+
+    /// `run_seed` reads the world's answer at its own `begin`, not before.
+    #[test]
+    #[should_panic(expected = "a world whose starts run outside runs by `Exec::step`, not `Exec::run_seed`")]
+    fn run_seed_refuses_a_world_that_says_so_after_new() {
+        let mut e = Exec::new(Tiny::default());
+        e.world_mut().outside = true;
+        let _ = e.run_seed(1, calm(1));
+    }
+
+    /// `new` reads the world's answer too, before any `begin`.
+    #[test]
+    #[should_panic(expected = "a world whose starts run outside runs by `Exec::step`, not `Exec::tick`")]
+    fn tick_refuses_an_outside_world_before_any_begin() {
+        Exec::new(Tiny::outside()).tick();
     }
 }
