@@ -295,14 +295,26 @@ impl Rng {
 }
 
 /// The bytes a read batch gives back, sealed again from its parts: its
-/// head, then each record's bytes as read.
+/// head, then each record written again by the writers from what the read
+/// gave (its numbers, its change, outcome or slot), so a read that let
+/// through a form the writers do not make shows as other bytes. A record
+/// the writers cannot make (more flags, a tail, a kind skipped) goes back
+/// as its bytes.
 fn again(entry: &[u8]) -> Result<Vec<u8>, Refused> {
     let b = batch::read(entry, &mut Keys::new())?;
     let mut out = Vec::new();
     batch::begin(&mut out);
     let mut count = 0;
     for rec in b.records() {
-        out.extend_from_slice(rec.bytes);
+        match rec.body {
+            _ if !rec.more.is_empty() || !rec.tail.is_empty() => out.extend_from_slice(rec.bytes),
+            Body::Change { numbers, change } => put_change_record(&mut out, rec.seq, &numbers, &change),
+            Body::Outcome { numbers, row, outcome } => {
+                put_outcome_record(&mut out, rec.seq, &numbers, &row, outcome);
+            }
+            Body::Mark { numbers, slot } => put_mark_record(&mut out, rec.seq, &numbers, slot),
+            Body::Skipped { .. } => out.extend_from_slice(rec.bytes),
+        }
         count += 1;
     }
     assert_eq!(count, b.count());
