@@ -208,16 +208,17 @@ Built in step B5.
      JavaScript value inherits, a write that would nest past 60. Nothing
      changes, not even the mark. Floats, arrays and bytes are taken since
      step B11, with no walk of the value: the strict read says which tags
-     a change holds (`Change::holds`). Once the key's facts are found, one
-     more ask is left out the same way, on a row there: a field write that
-     may step below bytes by a name that is not an index or `length`,
-     which `wire`'s edits refuse and `data` 5 does not. The judge reads
-     the applied value, and only when `ba` says bytes may sit there; where
-     a record judged but not applied may hold bytes (`bp`, or the
-     overlay's flag), it leaves out every field write of that key until
-     the apply catches up (DESIGN 2.5, 7.2);
-  3. a field write to a row not there at the log end is refused
-     `absent-row` (`judged-writes.6`);
+     a change holds (`Change::holds`);
+  3. once the key's facts are found, on a row there, a field write whose
+     path steps below bytes by a name that is not an index or `length`,
+     which `wire`'s edits refuse and `data` 5 does not, is refused
+     `bad-shape` (`shape-rule.3`, since V5-50; it was left out before).
+     The judge reads the log end exactly: the applied value, walked only
+     when `ba` says bytes may sit there, and where a record judged but not
+     applied may hold bytes (`bp`, or the overlay's flag), the key's
+     records through the bytes log (DESIGN 2.5); then a field write to a
+     row not there at the log end is refused `absent-row`
+     (`judged-writes.6`);
   4. the version guard against the log-end version, else (0, 0)
      (`judged-writes.1`); a failed one is refused `conflict` with the
      version the row holds;
@@ -226,7 +227,8 @@ Built in step B5.
   6. the take: the record into the open batch, the key's log-end facts on
      its place, or in the overlay for a key with no place yet, the mark
      raised and the answer kept.
-- A final refusal (`client-sessions.7`): a first send's leaves no record
+- A final refusal (`client-sessions.7`: `conflict`, `absent-row` and
+  `bad-shape`): a first send's leaves no record
   and its answer rests on the log end it was judged on; a resend's is
   logged as an outcome record.
 - An answer that rests on the open batch's records waits in the group
@@ -281,8 +283,9 @@ above it with a gap, a repeat until the floor drops its answer, a stale
 guard first sent and resent, a repeat that waits until its kept answer
 commits, a field write to a row not there, a remove
 of nothing, each thing left out, floats, arrays and bytes taken at any
-depth, a field write below bytes left out each way it is read (the applied
-value, a judged record, the overlay, a gain's fold), a new key in the overlay until its first
+depth, a field write below bytes refused `bad-shape` each way it is read
+(the applied value, a judged record, the overlay, a gain's fold) and
+logged on a resend, so a late earlier copy gets the kept refusal, a new key in the overlay until its first
 record applies, a log end kept through an apply of part of what was
 judged, an applied entry's numbers, sequences and time, and asks
 given in one step judged as if one at a time; and a seeded run, with
