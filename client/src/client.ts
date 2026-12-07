@@ -30,7 +30,7 @@ import { type Attempt, Stream, gapAgain, isLatest, leftOut, sessionId } from './
 import { Ack, Handle, type Tally, bodyOf, encodeMark, encodeWrite, guardOf, hookOf, keyAtIssue, optsOf, stepBytes } from './write.ts'
 import { CALL_MS, callTarget, encodeCall, pastDeadline, unknownIsFinal } from './call.ts'
 import { isLens } from './lens.ts'
-import { DONE, END, EMPTY, GAP, MOVED, NO_LEADER, RETRY, STALE_ATTEMPT, UNKNOWN, WRONG_CLUSTER, FeroError, codeName, fromWire, refused } from './error.ts'
+import { DONE, END, EMPTY, GAP, MOVED, NO_LEADER, RETRY, STALE_ATTEMPT, UNKNOWN, WRONG_CLUSTER, FeroError, codeName, fromWire, refused, streamHex } from './error.ts'
 
 /** A write never sent within this long fails `timeout`, outcome `refused` (2.4; E15). */
 export const WRITE_MS = 10_000
@@ -143,6 +143,8 @@ export class Client {
   readonly #resources = new Map<string, Resource>()
   #hints: Hint[] = []
   #open: Attempt[] = []
+  /** The ids its streams hold, the session's among them: one stream an id (`#own`). */
+  readonly #ids = new Set<bigint>()
   #dial: Drained['dial'] = []
   #close: Drained['close'] = []
 
@@ -306,6 +308,8 @@ export class Client {
 
   #issue(res: Resource, holder: Holder | null, kind: Attempt['kind'], stream: Stream, slot: number | null, given: bigint | undefined, marked: boolean,
     body: Attempt['body'], again: Attempt['again'], rows: Step[], path: Step[], key: readonly string[]): Handle<unknown> {
+    // A call id is a JavaScript number, so a life's ids end below 2^53: refused here, never in a drain.
+    if (stream.calls >= 2 ** 53 - 1) throw new RangeError('fero: a stream\'s call ids end below 2^53 in one life; begin a new life')
     let number = 0n
     if (slot !== null) {
       if (given === undefined) number = stream.take(res.name, slot)
@@ -330,8 +334,19 @@ export class Client {
   /** A caller-supplied stream (pick 19): its caller names its id and gives its numbers. */
   stream(id: bigint): Stream { return this.#own(new Stream(id, true)) }
 
-  /** Takes `s` as one of this client's streams: at its new life, its old life's open attempts end. */
+  /**
+   * Takes `s` as one of this client's streams: at its new life, its old life's open attempts end.
+   * One id is held by one stream at a time, so no two attempts of the client share an attempt's
+   * text, the stream and the call id (SHAPES 2; V5-49 item 2).
+   */
   #own(s: Stream): Stream {
+    if (this.#ids.has(s.id)) throw new RangeError(`fero: stream ${streamHex(s.id)} is held by another stream of this client`)
+    this.#ids.add(s.id)
+    s.onId = (next) => {
+      if (this.#ids.has(next)) throw new RangeError(`fero: stream ${streamHex(next)} is held by a stream of this client; a new life takes a new id`)
+      this.#ids.delete(s.id)
+      this.#ids.add(next)
+    }
     s.onLife = () => this.#oldLives()
     return s
   }

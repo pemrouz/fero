@@ -42,6 +42,11 @@ const drop = (list: bigint[], n: bigint): void => {
   if (i >= 0) list.splice(i, 1)
 }
 
+/** Refuses a stream id that is not 8 bytes, as a bigint (SHAPES 7.5 field 5). */
+const checkId = (id: bigint): void => {
+  if (!(typeof id === 'bigint' && id >= 0n && id < 1n << 64n)) throw new RangeError('fero: a stream id is 8 bytes, a bigint')
+}
+
 /** A writer's stream: a session's, or a caller-supplied one. */
 export class Stream {
   /** The stream's 8 bytes (SHAPES 7.5 field 5). */
@@ -54,13 +59,15 @@ export class Stream {
   life = 0
   /** Told at each new life: the client ends the old life's open attempts. */
   onLife: (() => void) | null = null
+  /** Asked before a new life takes `next` as its id: the client refuses an id one of its streams holds. */
+  onId: ((next: bigint) => void) | null = null
   /** Per resource, per slot. */
   #slots = new Map<string, Map<number, Slot>>()
   /** Per resource and slot, the last number of the life before this one. */
   #prior = new Map<string, Map<number, bigint>>()
 
   constructor(id: bigint, given: boolean) {
-    if (!(typeof id === 'bigint' && id >= 0n && id < 1n << 64n)) throw new RangeError('fero: a stream id is 8 bytes, a bigint')
+    checkId(id)
     this.id = id
     this.given = given
   }
@@ -155,6 +162,8 @@ export class Stream {
    * out under the new id, where its number could be one the new life gives again.
    */
   newLife(id: bigint): void {
+    checkId(id)
+    this.onId?.(id)
     this.#prior.clear()
     for (const [res, slots] of this.#slots) this.#prior.set(res, new Map([...slots].map(([slot, s]) => [slot, s.last])))
     this.#slots.clear()

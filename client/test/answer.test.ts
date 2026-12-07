@@ -453,6 +453,42 @@ test('a caller\'s number on a plain stream is refused at issue from 2^53, so no 
   assert.equal(s.last().ask.numbers.number, 2n ** 60n)
 })
 
+test('one id, one stream: a second stream or a new life on an id the client holds is refused, so no two attempts share a text (SHAPES 2)', async () => {
+  const { s, res } = await manual()
+  const st = s.client.stream(0x7bn)
+  assert.throws(() => s.client.stream(0x7bn), /held by another stream/)
+  assert.throws(() => s.client.stream(s.client.session.id), /held by another stream/, 'the session\'s id')
+  const other = s.client.stream(0x7cn)
+  assert.throws(() => st.newLife(0x7cn), /a new life takes a new id/)
+  assert.throws(() => st.newLife(0x7bn), /a new life takes a new id/, 'its own id again')
+  assert.throws(() => st.newLife(-1n), /8 bytes/)
+  assert.throws(() => st.newLife(2n ** 64n), /8 bytes/)
+  assert.equal(st.id, 0x7bn, 'a refused new life leaves the stream as it was')
+  st.newLife(0x7dn)
+  assert.doesNotThrow(() => s.client.stream(0x7bn), 'the old id is free once its stream moved on')
+  s.client.write(res, [keyIn(0)], 'update', 1, undefined, { stream: other, number: 1n })
+  await settle()
+  assert.deepEqual([s.last().ask.numbers.stream, s.last().ask.callId], [0x7cn, 1])
+})
+
+test('a stream\'s call ids end below 2^53 in one life: the next attempt is refused at issue, so no drain throws', async () => {
+  const { s, res } = await manual()
+  const st = s.client.stream(0x7en)
+  st.calls = 2 ** 53 - 2
+  const h = s.client.write(res, [keyIn(0)], 'update', 1, undefined, { stream: st, number: 1n }) as Handle<Ack>
+  await settle()
+  assert.equal(s.last().ask.callId, 2 ** 53 - 1)
+  await answer(s, s.last(), { version: { epoch: 0, seq: 1 } })
+  assert.equal((await h).attempt, `${streamHex(0x7en)}-9007199254740991`, 'the call id in decimal')
+  assert.throws(() => s.client.write(res, [keyIn(0)], 'update', 2, undefined, { stream: st, number: 2n }), /below 2\^53/)
+  assert.deepEqual(st.open('orders', slotOfText(keyIn(0))), [], 'the refused write took no number')
+  assert.doesNotThrow(() => s.tick(s.client.span + 1))
+  st.newLife(0x7fn)
+  s.client.write(res, [keyIn(0)], 'update', 2, undefined, { stream: st, number: 1n })
+  await settle()
+  assert.equal(s.last().ask.callId, 1, 'a new life counts from 1 again')
+})
+
 test('a new life ends the old life\'s open asks unknown: none goes out under the new id, and a number given again is new', async () => {
   const { s, res } = await manual()
   const st = s.client.stream(0x77n)
