@@ -46,8 +46,8 @@
 //! rows, against the same bar; the whole step with field writes on rows of
 //! two fields; a follower's apply from bytes against best's; and the apply
 //! four batches late against the apply at once. PK3 to PK6 are pinned from
-//! their first green reading (V5-47): until their bars are written they
-//! print a `read` line, not a verdict.
+//! their first green reading (V5-47), written at step B10; each line is a
+//! verdict against its bar, as PK8's is.
 //!
 //! `kernel-vs-best count <side> <writers> <steps>` runs one side of PK1's
 //! frame alone, untimed, for cachegrind's counts, or with `kernel-client`
@@ -86,12 +86,12 @@ const PK1_BAR: i64 = 1_800;
 /// PK3's bar, in thousandths of best's field write; PK4's, in thousandths
 /// of best's apply of a record; PK5's, in picoseconds a record; PK6's, in
 /// thousandths of the apply with the commit at once. Each is pinned from
-/// its first green reading at step B10 and only tightens (DESIGN 5.6,
-/// V5-47); `None` until it is written.
-const PK3_BAR: Option<i64> = None;
-const PK4_BAR: Option<i64> = None;
-const PK5_BAR: Option<i64> = None;
-const PK6_BAR: Option<i64> = None;
+/// its first green reading at step B10, the highest of three kept runs,
+/// and only tightens (DESIGN 5.6, V5-47).
+const PK3_BAR: Option<i64> = Some(2_437);
+const PK4_BAR: Option<i64> = Some(4_278);
+const PK5_BAR: Option<i64> = Some(32_200);
+const PK6_BAR: Option<i64> = Some(1_268);
 /// PK8's bar, in picoseconds a record: at most 48 ns more than bytes.
 const PK8_BAR: i64 = 48_000;
 /// The loose bar of `wire`'s test, in thousandths: equals under 50 times
