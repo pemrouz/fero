@@ -29,7 +29,7 @@ import { type Change, type Step } from '../src/codec/change.ts'
 import { type LogRecord } from '../src/codec/record.ts'
 import { type Parts } from '../src/codec/version.ts'
 import { type SlotAt } from '../src/codec/cursor.ts'
-import { type Delta, type End as EndMsg, type Snap, type Sub as SubMsg, BACKPRESSURE, ENDED, ONE_READ, PARTITION, putDelta, putEnd, putSnap, readEnd, readSub } from '../src/codec/flow.ts'
+import { type Delta, type End as EndMsg, type SnapOut, type Sub as SubMsg, BACKPRESSURE, ENDED, ONE_READ, PARTITION, putDelta, putEnd, putSnap, readEnd, readSub } from '../src/codec/flow.ts'
 
 export const PROJECT = 'shop'
 export const MEMBERS = ['a', 'b', 'c'] as const
@@ -464,7 +464,7 @@ export class Script {
   }
 
   /** Puts a `SNAP` part on link `link`, for the next flush. */
-  snap(link: number, m: Snap): void {
+  snap(link: number, m: SnapOut): void {
     const end = this.#ends.get(link) as End
     putSnap(end.out, m)
     end.waiting = true

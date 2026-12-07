@@ -101,12 +101,19 @@ test('SUB: every selector and mode slice 1 reads round trips; the rest are refus
 })
 
 test('SNAP: each part round trips; the place rides with the last part alone', () => {
-  const snap = (over: Partial<Snap>): Snap => ({ sub: 1, first: true, last: true, place: [at(3, 0, 7)], rows: [], ...over })
+  const snap = (over: Partial<Snap>): Snap => ({ sub: 1, first: true, last: true, cut: false, place: [at(3, 0, 7)], piece: null, rows: [], head: null, ...over })
   const big = { text: 'x'.repeat(300), list: Array.from({ length: 70 }, (_, i) => i) }
   for (const s of [
     snap({}), snap({ first: false, last: false, place: null, rows: [{ key: ['u2'], version: { epoch: 1, seq: 3 }, value: null }] }),
     snap({ rows: [{ key: ['u1'], version: { epoch: 0, seq: 7 }, value: { a: 1 } }, { key: ['#groups', 7], version: { epoch: 0, seq: 1 }, value: undefined }] }),
     snap({ first: false, rows: [{ key: ['big'], version: { epoch: 0, seq: 9 }, value: big }] }),
+    // A row cut across parts (SHAPES question 27): its head ends a part flagged cut, its pieces
+    // begin the next ones, flagged piece; a piece alone is flagged both.
+    snap({ last: false, cut: true, place: null, rows: [{ key: ['u1'], version: { epoch: 0, seq: 7 }, value: 1 }], head: { key: ['u3'], version: { epoch: 0, seq: 9 }, whole: 12, piece: bytes('070a616263') } }),
+    snap({ last: false, cut: true, place: null, head: { key: ['u3'], version: { epoch: 0, seq: 9 }, whole: 2 ** 26, piece: bytes('07') } }),
+    snap({ first: false, last: false, cut: true, place: null, piece: bytes('64656667') }),
+    snap({ first: false, piece: bytes('68696a') }),
+    snap({ first: false, last: false, cut: true, place: null, piece: bytes('68'), rows: [{ key: ['u2'], version: { epoch: 1, seq: 3 }, value: null }], head: { key: ['u4'], version: { epoch: 1, seq: 4 }, whole: 3, piece: bytes('0101') } }),
   ]) assert.deepEqual(again(putSnap, readSnap, s), s)
   const cases: [Snap, Why, string][] = [
     [snap({ place: null }), 'Unencodable', 'a last part with no place'],
@@ -121,6 +128,16 @@ test('SNAP: each part round trips; the place rides with the last part alone', ()
     [snap({ sub: 2 ** 53 }), 'UnsafeNumber', 'a sub number past 2^53'],
     [snap({ sub: 2 ** 53, rows: [{ key: ['u1'], version: { epoch: 0, seq: 1 }, value: 'a\ud800' }] }), 'NotUtf8', 'a lone surrogate, with a sub number past 2^53'],
     [snap({ sub: 2 ** 53, last: false, place: null }), 'BadCount', 'a part of no row, with a sub number past 2^53'],
+    [snap({ piece: bytes('61') }), 'BadFlags', 'a first part with a piece'],
+    [snap({ first: false, cut: true, piece: bytes('61') }), 'BadFlags', 'a last part that ends inside a row'],
+    [snap({ last: false, place: null, head: { key: ['u3'], version: { epoch: 0, seq: 9 }, whole: 12, piece: bytes('07') } }), 'Unencodable', 'a cut row on a part not flagged cut'],
+    [snap({ last: false, cut: true, place: null, rows: [{ key: ['u1'], version: { epoch: 0, seq: 7 }, value: 1 }] }), 'Unencodable', 'a cut part whose last row is whole'],
+    [snap({ first: false, last: false, cut: true, place: null }), 'BadCount', 'a cut part of no row and no piece'],
+    [snap({ first: false, last: false, place: null, piece: new Uint8Array(0) }), 'BadLength', 'a piece of no byte'],
+    [snap({ last: false, cut: true, place: null, head: { key: ['u3'], version: { epoch: 0, seq: 9 }, whole: 12, piece: new Uint8Array(0) } }), 'BadLength', 'a first piece of no byte'],
+    [snap({ last: false, cut: true, place: null, head: { key: ['u3'], version: { epoch: 0, seq: 9 }, whole: 2, piece: bytes('0701') } }), 'BadLength', 'a first piece as long as its row'],
+    [snap({ last: false, cut: true, place: null, head: { key: ['u3'], version: { epoch: 0, seq: 9 }, whole: 2 ** 26 + 1, piece: bytes('07') } }), 'TooBig', 'a row past 64 MiB'],
+    [snap({ last: false, cut: true, place: null, head: { key: ['u3'], version: { epoch: 0, seq: 9 }, whole: 2 ** 53, piece: bytes('07') } }), 'TooBig', 'a row of 2^53 bytes, as the read names it'],
   ]
   for (const [s, why, what] of cases) putRefuses(putSnap, s, why, what)
   // The read: the format, the place on the last part, the count of rows (a u32), then each
@@ -134,7 +151,23 @@ test('SNAP: each part round trips; the place rides with the last part alone', ()
   refuses(() => readSnap(0, bytes('01' + '0100' + one + keyVersion + '01' + '00')), 'BadTag')
   refuses(() => readSnap(0, bytes('01' + '0100' + one + keyVersion + '02' + '0b00')), 'MustUnderstand')
   refuses(() => readSnap(0, bytes('01' + '0100' + one + keyVersion + '05' + '01')), 'PastEnd')
-  refuses(() => readSnap(4, bytes('01' + '0100' + '00000000')), 'BadFlags')
+  refuses(() => readSnap(16, bytes('01' + '0100' + '00000000')), 'BadFlags')
+  // A cut or a piece (bits 2, 3): wire's order, the flags before the body.
+  refuses(() => readSnap(9, bytes('')), 'BadFlags')
+  refuses(() => readSnap(6, bytes('')), 'BadFlags')
+  refuses(() => readSnap(4, bytes('01' + '0100' + '00000000')), 'BadCount')
+  refuses(() => readSnap(8, bytes('01' + '0100' + '00000000' + '00')), 'BadLength')
+  refuses(() => readSnap(5, bytes('01' + '0100' + one + keyVersion + '808080808001' + '0107')), 'TooBig')
+  // A piece's length is judged before its bytes are taken: one as long as its row is BadLength
+  // though the body ends early; a shorter one that runs past the body is PastEnd.
+  refuses(() => readSnap(5, bytes('01' + '0100' + one + keyVersion + '02' + '0207')), 'BadLength')
+  refuses(() => readSnap(5, bytes('01' + '0100' + one + keyVersion + '04' + '0307')), 'PastEnd')
+  refuses(() => readSnap(8, bytes('01' + '0100' + '00000000' + '0561')), 'PastEnd')
+  // TooBig comes right after the whole length, before the piece is read; an empty leading
+  // piece is BadLength before the rows are read.
+  refuses(() => readSnap(5, bytes('01' + '0100' + one + keyVersion + '81808020')), 'TooBig')
+  refuses(() => readSnap(5, bytes('01' + '0100' + one + keyVersion + '8180802000')), 'TooBig')
+  refuses(() => readSnap(8, bytes('01' + '0100' + one + '00')), 'BadLength')
   refuses(() => readSnap(0, bytes('01' + '0100' + '00000000')), 'BadCount')
   refuses(() => readSnap(1, bytes('01' + '0100' + '00000000')), 'BadCount')
   refuses(() => readSnap(0, bytes('01' + '0100' + '000000')), 'PastEnd')

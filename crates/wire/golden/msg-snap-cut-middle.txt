@@ -1,0 +1,8 @@
+= {"form":"snap","sub":"1","first":false,"last":false,"cut":true,"place":null,"piece":"64656667","rows":[]}
+31              # SHAPES 7.2 field 1 verb: 0x31, SNAP (11.1)
+0c              # SHAPES 7.2 field 2 flags: SNAP field 3 part: bit 2 cut, bit 3 piece
+0c 00 00 00     # SHAPES 7.2 field 3 length: u32, 12 bytes of body
+01              # SHAPES 7.6 SNAP field 1 sub number: 1
+01 00           # SHAPES 7.6 SNAP field 2 format: u16, 1, rows as key, version and bytes (11.9)
+00 00 00 00     # SHAPES 7.6 SNAP field 5 count: u32, 0 rows, filled in last
+04 64 65 66 67  # SHAPES 7.6 SNAP field 9 piece: length 4, then the next bytes of the row cut before

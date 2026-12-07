@@ -1,0 +1,15 @@
+= {"form":"snap","sub":"1","first":false,"last":false,"cut":true,"place":null,"piece":"68696a","rows":[{"key":[["text","u2"]],"version":{"epoch":"1","seq":"3"},"value":["null"]},{"key":[["text","u3"]],"version":{"epoch":"0","seq":"9"},"whole":"12","piece":"070a616263"}]}
+31                 # SHAPES 7.2 field 1 verb: 0x31, SNAP (11.1)
+0c                 # SHAPES 7.2 field 2 flags: SNAP field 3 part: bit 2 cut, bit 3 piece
+22 00 00 00        # SHAPES 7.2 field 3 length: u32, 34 bytes of body
+01                 # SHAPES 7.6 SNAP field 1 sub number: 1
+01 00              # SHAPES 7.6 SNAP field 2 format: u16, 1, rows as key, version and bytes (11.9)
+02 00 00 00        # SHAPES 7.6 SNAP field 5 count: u32, 2 rows, filled in last, a cut row among them
+03 68 69 6a        # SHAPES 7.6 SNAP field 9 piece: length 3, then the next bytes of the row cut before
+01 01 02 75 32     # SHAPES 7.6 SNAP field 6 key: the row key's list, 1 step
+01 03              # SHAPES 7.6 SNAP field 7 version: a position, epoch 1, sequence 3
+01 01              # SHAPES 7.6 SNAP field 8 bytes: length 1, then a value as SHAPES 4
+01 01 02 75 33     # SHAPES 7.6 SNAP field 6 key: the row key's list, 1 step
+00 09              # SHAPES 7.6 SNAP field 7 version: a position, epoch 0, sequence 9
+0c                 # SHAPES 7.6 SNAP field 10 whole length: varint, the cut row's 12 bytes
+05 07 0a 61 62 63  # SHAPES 7.6 SNAP field 11 first piece: length 5, then the row's first bytes

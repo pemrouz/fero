@@ -88,8 +88,8 @@ pub const CREDIT: u8 = 0x34;
 /// The flag bits `verb` names, for a verb read here: `PING`'s state (bit 0
 /// draining, bit 1 retiring), `ASK`'s resource check (bit 0; bit 1 is kept
 /// for slice 7's trace context, so it is not named yet), `ANSWER`'s four,
-/// and `SNAP`'s part (bit 0 first, bit 1 last). `HELLO`, `SUB`, `DELTA` and
-/// `END` name none.
+/// and `SNAP`'s part (bit 0 first, bit 1 last, bit 2 cut, bit 3 piece).
+/// `HELLO`, `SUB`, `DELTA` and `END` name none.
 ///
 /// # Errors
 /// [`Refused::VerbNotYet`] for a verb SHAPES 11.1 lists that is not read
@@ -97,7 +97,8 @@ pub const CREDIT: u8 = 0x34;
 pub const fn flags_named(verb: u8) -> Result<u8, Refused> {
     match verb {
         HELLO | SUB | DELTA | END => Ok(0),
-        PING | SNAP => Ok(0b11),
+        PING => Ok(0b11),
+        SNAP => Ok(0b1111),
         ASK => Ok(0b1),
         ANSWER => Ok(0b1111),
         DOOR | DIAG | VOTE..=REPAIRED | CREDIT => Err(Refused::VerbNotYet),

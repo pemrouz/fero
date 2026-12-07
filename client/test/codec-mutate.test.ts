@@ -141,7 +141,7 @@ test('every changed link form is refused by name or reads in its one legal form'
   }
   // Every good file reads, and the changes reach most of the names the forms refuse by.
   assert.ok(read > files.length && refused > 10 * files.length, `${read} read, ${refused} refused`)
-  const asserted = ['PastEnd', 'Trailing', 'BadCrc', 'BadVerb', 'VerbNotYet', 'BadFlags', 'BadCode', 'BadCursor', 'BadSlot', 'NotZero', 'BadMark', 'BadLayout', 'BadCount', 'MustUnderstand', 'LongVarint', 'UnsafeNumber']
+  const asserted = ['PastEnd', 'Trailing', 'BadCrc', 'BadVerb', 'VerbNotYet', 'BadFlags', 'BadCode', 'BadCursor', 'BadSlot', 'NotZero', 'BadMark', 'BadLayout', 'BadCount', 'MustUnderstand', 'LongVarint', 'UnsafeNumber', 'BadLength', 'TooBig']
   for (const why of asserted) assert.ok(names.has(why), `no change was refused ${why}`)
   console.log(`mutate: ${files.length} files, ${read + refused} inputs, ${read} read, ${refused} refused by ${names.size} names (${asserted.length} asserted), ${names.get('UnsafeNumber') ?? 0} UnsafeNumber`)
 })

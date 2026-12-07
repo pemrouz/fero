@@ -33,7 +33,7 @@ The forms come in slice 1a, a few at a time, in the order of the kernel's
 | `src/cursor.rs` | 3.3 | a cursor, and its run of slots that messages hold (`slots`): a count of at most 4,096, slots strictly rising and below 4,096, each with a position; a count of 0 only where the caller allows it (a `SUB`'s "from now"); format 1, the one slice 1 reads |
 | `src/link.rs` | 7.3 | `HELLO` (a role of 1 or 2, a client's member id zero) and `PING` (the clock, and draining and retiring in its flags) |
 | `src/answer.rs` | 7.5 | `ANSWER` in its one legal form (a code 0 or one of 11.7's 72; which flags go with which code; fields 6 to 9 present exactly with the codes that carry them; field 11 in every answer), and the resource check's answer: the layout as the whole map (runs from slot 0 covering every slot once, in order, two touching runs never of one group, every run's group listed), and the groups, their numbers strictly rising, each with its members and a leader hint that names one of them or none |
-| `src/flow.rs` | 7.6 | `SUB` (selectors 1, 2 and 3: the whole resource, a partition's link and a one-time read, the last two in state mode alone, with the partition's key of one step, and a partition's link with a cursor of one slot at most; modes 1 and 2, the cursor), `SNAP` (format 1, its part in its flags, its place with its last part, a `u32` count of rows filled in last, rows of key, version and one value), `DELTA` (the slots touched, at least one, then at least one run: a time step, a count of at least one and the records, each read strictly as 5.2, then walked by their structure) and `END` (the codes 7.6 names, `where` with `moved`, the earliest place with `expired`) |
+| `src/flow.rs` | 7.6 | `SUB` (selectors 1, 2 and 3: the whole resource, a partition's link and a one-time read, the last two in state mode alone, with the partition's key of one step, and a partition's link with a cursor of one slot at most; modes 1 and 2, the cursor), `SNAP` (format 1, its part in its flags, its place with its last part, a `u32` count of rows filled in last, rows of key, version and one value; a row cut across parts, its whole length and first piece in one part, its next pieces each at the start of the next, flag bits 2 and 3, question 27), `DELTA` (the slots touched, at least one, then at least one run: a time step, a count of at least one and the records, each read strictly as 5.2, then walked by their structure) and `END` (the codes 7.6 names, `where` with `moved`, the earliest place with `expired`) |
 | `src/tape.rs` | 6.2, 10.1, 10.4, 11.10 | the recorder's tape (`spec/RECORDER.md`): the file's header (file kind 3, version 1), each event as a kind, a length and a body, written and read strictly, every call's input as 10.1 draws it (a listen's field paths, a read's operands by its form, an open's name and options); a log read, kind 21, in its two forms: where the log starts, its first kept index and the cut's positions, each slot named once, rising, below 4,096, and an entry by its index; a frame, a `HELLO`, a `SUB` or `END` message and the hand-in buffer carried whole, a frame and a message checked only for being one whole one by their length; a Raft fact's batches by journal pointer (one at most for an entry to apply, none for the five facts that hold none, the leader known, code 8, among them since S3c, and an entry's batch, one at most, in a log read, kind 21, since R1b), and for a gained or dropped tail its entries that hold no batch, by index and term, inside the tail (a pointer is made from a pair, `(first, count).into()`, so the kernel need not name its type); the whole file's read cuts a torn last event and says how many bytes it cut, and refuses any other wrong byte, saying where; a running FNV-1a 64 for the effects digest. Its reasons for refusal are its own, `tape::Bad`, with a field's refusal inside. Golden files `tape-*` and `bad-tape-*`, read by `tests/tape.rs` |
 | `src/hand.rs` | 10.2 | a hand-in, what one turn of one ask's app code hands down: the group (18 bytes; all zero is group "none", a root call's end), the ask it answers, how the turn ended (0 goes on, 1 ended with its return value, 2 refused with its code and its reason), a count that is always there, then each change as its number in the run and one write of an ask; `put_hand_in` and `put_number` write it, with `ask::put_ask_write` for each write; the read is strict and in place and takes one legal form (`BadHand` for an outcome past 2, a refusal code of 0 or one SHAPES 11.7 does not name, a change after a code other than `threw`, a number of 0 or not above the one before it, and group "none" with outcome 0 or with a change; `BadMark` for a marked write; `BadKind` for a bare mark; `Trailing` for a byte after the last change, where the bytes hold one hand-in); once read, its changes are walked by their structure, with no room for keys |
 
@@ -126,7 +126,8 @@ legal form, and must take the whole body. Every part it gives back is a
 slice of the frame.
 
 Each writer appends one whole message, its length filled last. A
-`SNAP`'s rows are put in place between `begin_snap` and `end_snap`, which
+`SNAP`'s rows are put in place between `begin_snap` (or `begin_part`,
+for a part with a leading piece or a cut row) and `end_snap`, which
 fills in their count, so a server writes rows as it reads them and never
 holds a part. A `DELTA`'s runs are put in place between `begin_delta` and
 `frame::end_message`, so a fan-out
@@ -409,8 +410,12 @@ list is `[{"slot":"3","at":{"epoch":"0","seq":"7"}},...]`):
   fields say them.
 - `sub`: `sub`, `resource`, `selector`, `mode`, `group`, `cursor`
   (slots), `key`.
-- `snap`: `sub`, `first`, `last`, `place` (slots), `rows`, each `key`,
-  `version` and `value`. The format is 1, the only one.
+- `snap`: `sub`, `first`, `last`, `cut` only when set (`true`), `place`
+  (slots), `piece` (hex) only when the part begins with one, `rows`,
+  each `key`, `version` and `value`, or for a cut row `key`, `version`,
+  `whole` and `piece` (hex), its first piece. The format is 1, the only
+  one. The files `msg-snap-cut-first`, `-middle` and `-last` are one
+  picture in order, whose pieces join to the row `u3`.
 - `delta`: `sub`, `touched` (slots), `runs`, each `time_step` and
   `records`, each as a `record` file's.
 - `end`: `sub`, `code`, `where`, `earliest` (slots).
