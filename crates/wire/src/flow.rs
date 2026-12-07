@@ -1,0 +1,516 @@
+//! The flow family (SHAPES 7.6): `SUB`, `SNAP`, `DELTA` and `END`.
+//!
+//! **`SUB`**: the sub number (`varint`), the resource id (`id16`), the
+//! selector kind (`u8`), the mode (`u8`), the group number (`u16`), the
+//! cursor's slots (3.3 fields 4 to 6, empty for "from now"), then the
+//! selector's body: for kinds 2 and 3, a partition's key as 5.1's row-key
+//! list. No flag in slice 1. Selector kinds read here: 1 the whole
+//! resource, 2 one partition (slice 4's, its body drawn) and 3 a one-time
+//! read, which is a `SUB` in state mode (11.8); modes 1 `state` and 2 `log`.
+//!
+//! **`SNAP`**, a picture: the sub number, the format (`u16`, 1), the part
+//! in the flags (bit 0 first, bit 1 last), the picture's place (3.3 fields
+//! 4 to 6) with the last part only, the count of rows (`varint`), then
+//! each row: its key (a row-key list), its version (a position) and its
+//! bytes (`bytes` holding one value).
+//!
+//! **`DELTA`**: the sub number, the slots touched (3.3 fields 4 to 6, at
+//! least one), the count of runs (`varint`, at least one), then each run: a
+//! time step (`varint`, milliseconds), a count of records (`varint`) and
+//! the records, as 5.2, the log's own bytes.
+//!
+//! **`END`**: the sub number, the code (`u8`): `moved` (141), `expired`
+//! (104), `retry` (142), `end` (143), `backpressure` (72), `bad-cursor`
+//! (105), `redeployed` (106) or `view-too-big` (107); where (`text`) with
+//! `moved`; the earliest place still kept (3.3 fields 4 to 6, at least one
+//! slot) with `expired`.
+//!
+//! Each reader takes the whole body ([`Refused::Trailing`]) and refuses by
+//! name a code its field does not name ([`Refused::BadCode`]), a row key
+//! with no step ([`Refused::EmptyKey`]), and a `DELTA` of no run
+//! ([`Refused::BadCount`]); the slots read as [`Reader::slots`] says.
+//! Records are read strictly, as [`Reader::record`] reads them: a record
+//! kind or change type a reader must understand and does not stops the
+//! read ([`Refused::MustUnderstand`]), and the caller decides what a
+//! subscriber does then (11.11 rule 4).
+//!
+//! The writers put a message in place in a frame's buffer. A picture's and
+//! a `DELTA`'s message is begun ([`begin_snap`], [`begin_delta`]), its rows
+//! or runs appended ([`put_row`], [`put_run`] and the records' bytes), then
+//! ended with [`crate::frame::end_message`], which counts any records
+//! spliced in from a part several frames share ([`crate::frame::Splice`]).
+
+use alloc::vec::Vec;
+
+use crate::change::{put_steps, Step, Steps};
+use crate::cursor::{put_slots, Empty, Slots};
+use crate::frame::{begin_message, end_message, DELTA, END, SNAP, SUB};
+use crate::num::{put_u16, put_varint, Reader};
+use crate::record::Record;
+use crate::text::{put_bytes, put_text};
+use crate::value::{Check, Keys};
+use crate::version::{put_position, Version};
+use crate::Refused;
+
+/// Selector kind 1: the whole resource.
+pub const WHOLE: u8 = 1;
+/// Selector kind 2: one partition (slice 4).
+pub const PARTITION: u8 = 2;
+/// Selector kind 3: a one-time read of one partition, in state mode.
+pub const ONE_READ: u8 = 3;
+/// Mode 1: `state`, a picture, then changes.
+pub const STATE: u8 = 1;
+/// Mode 2: `log`, records from a place.
+pub const LOG: u8 = 2;
+/// Picture format 1: rows as key, version and bytes (11.9).
+pub const ROWS: u16 = 1;
+/// `SNAP`'s flag bit 0: the picture's first part.
+pub const FIRST: u8 = 1;
+/// `SNAP`'s flag bit 1: the picture's last part, which carries its place.
+pub const LAST: u8 = 1 << 1;
+
+/// `END`'s code `backpressure` (72).
+pub const BACKPRESSURE: u8 = 72;
+/// `END`'s code `expired` (104): the place asked for is no longer kept.
+pub const EXPIRED: u8 = 104;
+/// `END`'s code `bad-cursor` (105).
+pub const BAD_CURSOR: u8 = 105;
+/// `END`'s code `redeployed` (106).
+pub const REDEPLOYED: u8 = 106;
+/// `END`'s code `view-too-big` (107).
+pub const VIEW_TOO_BIG: u8 = 107;
+/// `END`'s code `moved` (141).
+pub const MOVED: u8 = 141;
+/// `END`'s code `retry` (142).
+pub const RETRY: u8 = 142;
+/// `END`'s code `end` (143).
+pub const ENDED: u8 = 143;
+
+/// A `SUB`, read strictly, or to write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sub<'a> {
+    /// Field 1.
+    pub sub: u64,
+    /// Field 2.
+    pub resource: [u8; 16],
+    /// Field 3: 1, 2 or 3.
+    pub selector: u8,
+    /// Field 4: 1 or 2.
+    pub mode: u8,
+    /// Field 5.
+    pub group: u16,
+    /// Field 6: the cursor's slots; none for "from now".
+    pub cursor: Slots<'a>,
+    /// Field 7: for selector kinds 2 and 3, the partition's key.
+    pub key: Option<Steps<'a>>,
+}
+
+/// Appends a `SUB` message: `cursor` as its slots, `key` for selector kinds
+/// 2 and 3. It writes what it is given; the read is the check.
+///
+/// # Errors
+/// As [`end_message`].
+#[allow(clippy::too_many_arguments)]
+pub fn put_sub(
+    out: &mut Vec<u8>,
+    sub: u64,
+    resource: &[u8; 16],
+    selector: u8,
+    mode: u8,
+    group: u16,
+    cursor: &[(u16, Version)],
+    key: Option<&[Step<'_>]>,
+) -> Result<(), Refused> {
+    let at = begin_message(out, SUB, 0);
+    put_varint(out, sub);
+    out.extend_from_slice(resource);
+    out.push(selector);
+    out.push(mode);
+    put_u16(out, group);
+    put_slots(out, cursor);
+    if let Some(steps) = key {
+        put_steps(out, steps);
+    }
+    end_message(out, at, 0)
+}
+
+/// A row key's list that names a row: at least one step.
+fn row_key<'a>(r: &mut Reader<'a>) -> Result<Steps<'a>, Refused> {
+    let mut c = *r;
+    let key = c.steps()?;
+    if key.left() == 0 {
+        return Err(Refused::EmptyKey);
+    }
+    *r = c;
+    Ok(key)
+}
+
+/// Reads a `SUB`'s body. It has no flag in slice 1: the frame's walk
+/// refused any.
+///
+/// # Errors
+/// [`Refused::BadCode`] for a selector kind other than 1 to 3, a mode other
+/// than 1 or 2, or a one-time read in log mode; [`Refused::EmptyKey`] for a
+/// partition's key with no step; [`Refused::Trailing`]; and as
+/// [`Reader::slots`] and the readers of each field.
+pub fn sub(body: &[u8]) -> Result<Sub<'_>, Refused> {
+    let mut r = Reader::new(body);
+    let sub = r.varint()?;
+    let resource = r.id16()?;
+    let selector = r.u8()?;
+    let mode = r.u8()?;
+    if !matches!(selector, WHOLE | PARTITION | ONE_READ)
+        || !matches!(mode, STATE | LOG)
+        || (selector == ONE_READ && mode != STATE)
+    {
+        return Err(Refused::BadCode);
+    }
+    let group = r.u16()?;
+    let cursor = r.slots(Empty::Allowed)?;
+    let key = if selector == WHOLE { None } else { Some(row_key(&mut r)?) };
+    if !r.is_done() {
+        return Err(Refused::Trailing);
+    }
+    Ok(Sub { sub, resource, selector, mode, group, cursor, key })
+}
+
+/// Begins a `SNAP` message and appends its head: the sub number, format 1,
+/// the part in the flags, the place with the last part (`place`, written
+/// only when `last` is set), and the count of rows that follow; gives where
+/// the message starts. The caller appends `count` rows ([`put_row`]) and
+/// ends the message.
+pub fn begin_snap(out: &mut Vec<u8>, sub: u64, first: bool, last: bool, place: &[(u16, Version)], count: u64) -> u64 {
+    let flags = if first { FIRST } else { 0 } | if last { LAST } else { 0 };
+    let at = begin_message(out, SNAP, flags);
+    put_varint(out, sub);
+    put_u16(out, ROWS);
+    if last {
+        put_slots(out, place);
+    }
+    put_varint(out, count);
+    at
+}
+
+/// Appends one row of a picture: its key (a row-key list's bytes, as
+/// [`Steps::bytes`] gives them), its version, and its value's bytes as
+/// `bytes`.
+pub fn put_row(out: &mut Vec<u8>, key: &[u8], version: Version, value: &[u8]) {
+    out.extend_from_slice(key);
+    put_position(out, version);
+    put_bytes(out, value);
+}
+
+/// One row of a picture, read strictly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Row<'a> {
+    /// The row's key.
+    pub key: Steps<'a>,
+    /// Its version.
+    pub version: Version,
+    /// Its value's bytes.
+    pub value: &'a [u8],
+}
+
+/// A picture's rows, read strictly, as a walk.
+#[derive(Clone, Copy, Debug)]
+pub struct Rows<'a> {
+    left: u64,
+    r: Reader<'a>,
+}
+
+/// Two walks are equal when the same entries, as the same bytes, are left.
+impl PartialEq for Rows<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.left == other.left && self.r.rest() == other.r.rest()
+    }
+}
+
+impl Eq for Rows<'_> {}
+
+impl PartialEq for Runs<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.left == other.left && self.r.rest() == other.r.rest()
+    }
+}
+
+impl Eq for Runs<'_> {}
+
+impl<'a> Rows<'a> {
+    /// How many rows are left to walk.
+    #[must_use]
+    pub const fn left(&self) -> u64 {
+        self.left
+    }
+}
+
+impl<'a> Iterator for Rows<'a> {
+    type Item = Row<'a>;
+
+    fn next(&mut self) -> Option<Row<'a>> {
+        if self.left == 0 {
+            return None;
+        }
+        let row = self.r.snap_row(None).ok()?;
+        self.left -= 1;
+        Some(row)
+    }
+}
+
+impl<'a> Reader<'a> {
+    /// One row: its key, version and bytes, which hold exactly one value,
+    /// read strictly with `keys`, or by its structure without.
+    fn snap_row(&mut self, keys: Option<&mut Keys>) -> Result<Row<'a>, Refused> {
+        let mut r = *self;
+        let key = row_key(&mut r)?;
+        let version = r.position()?;
+        let value = r.bytes()?;
+        let mut v = Reader::new(value);
+        match keys {
+            Some(keys) => v.value(keys)?,
+            None => v.value_as(Check::Structure)?,
+        };
+        if !v.is_done() {
+            return Err(Refused::Trailing);
+        }
+        *self = r;
+        Ok(Row { key, version, value })
+    }
+}
+
+/// A `SNAP`, read strictly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Snap<'a> {
+    /// Field 1.
+    pub sub: u64,
+    /// Field 3, flag bit 0.
+    pub first: bool,
+    /// Field 3, flag bit 1.
+    pub last: bool,
+    /// Field 4, with the last part.
+    pub place: Option<Slots<'a>>,
+    /// Fields 5 to 8.
+    pub rows: Rows<'a>,
+}
+
+/// Reads a `SNAP`'s body and flags. `keys` is the room the rows' values
+/// keep a wide object's keys in.
+///
+/// # Errors
+/// [`Refused::BadCode`] for a format other than 1; as [`Reader::slots`]
+/// for the place, which holds at least one slot; [`Refused::EmptyKey`] for
+/// a row key with no step; [`Refused::Trailing`] for a row's bytes that
+/// hold more than one value, or bytes after the last row; and as the
+/// readers of each field.
+pub fn snap<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Snap<'a>, Refused> {
+    let mut r = Reader::new(body);
+    let sub = r.varint()?;
+    if r.u16()? != ROWS {
+        return Err(Refused::BadCode);
+    }
+    let last = flags & LAST != 0;
+    let place = if last { Some(r.slots(Empty::Refused)?) } else { None };
+    let count = r.varint()?;
+    let first = r;
+    for _ in 0..count {
+        r.snap_row(Some(keys))?;
+    }
+    let rows = Rows { left: count, r: Reader::new(r.since(first)) };
+    if !r.is_done() {
+        return Err(Refused::Trailing);
+    }
+    Ok(Snap { sub, first: flags & FIRST != 0, last, place, rows })
+}
+
+/// Begins a `DELTA` message and appends its head: the sub number, the
+/// slots touched and the count of runs; gives where the message starts.
+/// The caller appends each run ([`put_run`], then its records) and ends
+/// the message.
+pub fn begin_delta(out: &mut Vec<u8>, sub: u64, touched: &[(u16, Version)], runs: u64) -> u64 {
+    let at = begin_message(out, DELTA, 0);
+    put_varint(out, sub);
+    put_slots(out, touched);
+    put_varint(out, runs);
+    at
+}
+
+/// Appends a run's head: its time step and its count of records. The
+/// records follow, as the log's own bytes.
+pub fn put_run(out: &mut Vec<u8>, time_step: u64, count: u64) {
+    put_varint(out, time_step);
+    put_varint(out, count);
+}
+
+/// One run of a `DELTA`, read strictly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Run<'a> {
+    /// The run's time step, milliseconds.
+    pub time_step: u64,
+    /// How many records it holds.
+    pub count: u64,
+    /// The records' bytes, each read strictly.
+    pub bytes: &'a [u8],
+}
+
+impl<'a> Run<'a> {
+    /// The run's records, walked by their structure: the read checked them.
+    #[must_use]
+    pub const fn records(&self) -> RunRecords<'a> {
+        RunRecords { left: self.count, r: Reader::new(self.bytes) }
+    }
+}
+
+/// A run's records, as a walk.
+#[derive(Clone, Copy, Debug)]
+pub struct RunRecords<'a> {
+    left: u64,
+    r: Reader<'a>,
+}
+
+impl<'a> Iterator for RunRecords<'a> {
+    type Item = Record<'a>;
+
+    fn next(&mut self) -> Option<Record<'a>> {
+        if self.left == 0 {
+            return None;
+        }
+        let rec = self.r.record_as(Check::Structure).ok()?;
+        self.left -= 1;
+        Some(rec)
+    }
+}
+
+/// A `DELTA`'s runs, as a walk.
+#[derive(Clone, Copy, Debug)]
+pub struct Runs<'a> {
+    left: u64,
+    r: Reader<'a>,
+}
+
+impl<'a> Iterator for Runs<'a> {
+    type Item = Run<'a>;
+
+    fn next(&mut self) -> Option<Run<'a>> {
+        if self.left == 0 {
+            return None;
+        }
+        let run = self.r.delta_run(None).ok()?;
+        self.left -= 1;
+        Some(run)
+    }
+}
+
+impl<'a> Reader<'a> {
+    /// One run: its time step, count and records, read strictly with
+    /// `keys`, or by their structure without.
+    fn delta_run(&mut self, mut keys: Option<&mut Keys>) -> Result<Run<'a>, Refused> {
+        let mut r = *self;
+        let time_step = r.varint()?;
+        let count = r.varint()?;
+        let first = r;
+        for _ in 0..count {
+            match keys.as_deref_mut() {
+                Some(keys) => r.record(keys)?,
+                None => r.record_as(Check::Structure)?,
+            };
+        }
+        let bytes = r.since(first);
+        *self = r;
+        Ok(Run { time_step, count, bytes })
+    }
+}
+
+/// A `DELTA`, read strictly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Delta<'a> {
+    /// Field 1.
+    pub sub: u64,
+    /// Field 2: at least one slot.
+    pub touched: Slots<'a>,
+    /// Fields 3 to 6.
+    pub runs: Runs<'a>,
+}
+
+/// Reads a `DELTA`'s body. It has no flag: the frame's walk refused any.
+/// `keys` is the room the records' values keep a wide object's keys in.
+///
+/// # Errors
+/// As [`Reader::slots`] for the slots touched, which hold at least one;
+/// [`Refused::BadCount`] for no run; as [`Reader::record`] for each
+/// record; [`Refused::Trailing`] for bytes after the last run.
+pub fn delta<'a>(body: &'a [u8], keys: &mut Keys) -> Result<Delta<'a>, Refused> {
+    let mut r = Reader::new(body);
+    let sub = r.varint()?;
+    let touched = r.slots(Empty::Refused)?;
+    let count = r.varint()?;
+    if count == 0 {
+        return Err(Refused::BadCount);
+    }
+    let first = r;
+    for _ in 0..count {
+        r.delta_run(Some(keys))?;
+    }
+    let runs = Runs { left: count, r: Reader::new(r.since(first)) };
+    if !r.is_done() {
+        return Err(Refused::Trailing);
+    }
+    Ok(Delta { sub, touched, runs })
+}
+
+/// An `END`, read strictly, or to write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct End<'a> {
+    /// Field 1.
+    pub sub: u64,
+    /// Field 2.
+    pub code: u8,
+    /// Field 3, with `moved`.
+    pub moved_to: Option<&'a str>,
+    /// Field 4, with `expired`.
+    pub earliest: Option<Slots<'a>>,
+}
+
+/// Appends an `END` message: `moved_to` is written with `moved` and
+/// `earliest` with `expired`, as empty when not given, and neither with
+/// another code.
+///
+/// # Errors
+/// As [`end_message`].
+pub fn put_end(
+    out: &mut Vec<u8>,
+    sub: u64,
+    code: u8,
+    moved_to: Option<&str>,
+    earliest: Option<&[(u16, Version)]>,
+) -> Result<(), Refused> {
+    let at = begin_message(out, END, 0);
+    put_varint(out, sub);
+    out.push(code);
+    if code == MOVED {
+        put_text(out, moved_to.unwrap_or(""));
+    }
+    if code == EXPIRED {
+        put_slots(out, earliest.unwrap_or(&[]));
+    }
+    end_message(out, at, 0)
+}
+
+/// Reads an `END`'s body. It has no flag: the frame's walk refused any.
+///
+/// # Errors
+/// [`Refused::BadCode`] for a code 7.6 does not name for `END`; as
+/// [`Reader::slots`] for the earliest place, which holds at least one slot;
+/// [`Refused::Trailing`]; and as the readers of each field.
+pub fn end(body: &[u8]) -> Result<End<'_>, Refused> {
+    let mut r = Reader::new(body);
+    let sub = r.varint()?;
+    let code = r.u8()?;
+    if !matches!(code, MOVED | EXPIRED | RETRY | ENDED | BACKPRESSURE | BAD_CURSOR | REDEPLOYED | VIEW_TOO_BIG) {
+        return Err(Refused::BadCode);
+    }
+    let moved_to = if code == MOVED { Some(r.text()?) } else { None };
+    let earliest = if code == EXPIRED { Some(r.slots(Empty::Refused)?) } else { None };
+    if !r.is_done() {
+        return Err(Refused::Trailing);
+    }
+    Ok(End { sub, code, moved_to, earliest })
+}

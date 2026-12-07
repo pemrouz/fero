@@ -1,0 +1,588 @@
+//! The link messages (SHAPES 7.1 to 7.6), read strictly: a corpus of good
+//! messages reads, and each read message written again gives its bytes
+//! back, so a message has one legal form; each refusal is by name and
+//! leaves nothing half read; and seeded mutations of the corpus are read
+//! strictly, refused by name or read in their one legal form. Frames: a
+//! frame read gives its messages back; one sealed around a spliced part
+//! has the checksum of the frame written whole; and each header and walk
+//! refusal is by name.
+
+use wire::answer::{self, put_answer, put_check_answer, Answer, Group, Member, Run as LayoutRun};
+use wire::ask::{
+    self, begin_ask, put_ask_mark, put_ask_marked_write, put_ask_write, put_call, put_item, AskHead, AskKind, Check,
+    Guard, NO_PATH,
+};
+use wire::change::{put_change, put_key, Step, Type};
+use wire::crc::crc32;
+use wire::flow::{self, begin_delta, begin_snap, put_end, put_row, put_run, put_sub};
+use wire::frame::{self, begin, end_message, seal, ANSWER, ASK, CAP, DELTA, END, HELLO, PING, SNAP, SUB};
+use wire::link::{self, put_hello, put_ping, Hello, Ping, Role};
+use wire::num::{len64, put_u32, put_varint};
+use wire::record::{put_change_record, put_mark_record, Numbers, MARK_STREAM};
+use wire::value::{put_value, Value};
+use wire::{Keys, Reader, Refused, Version};
+
+const RES: [u8; 16] = [7; 16];
+const DERIVER: u64 = MARK_STREAM | (0x3_9cf6_1f15_2e4a << 12) | 7;
+
+fn v(epoch: u32, seq: u64) -> Version {
+    Version::new(epoch, seq).unwrap()
+}
+
+fn value(v: &Value) -> Vec<u8> {
+    let mut out = Vec::new();
+    put_value(&mut out, v);
+    out
+}
+
+/// A write's ask: one item, no path.
+fn ask_head(kind: AskKind, count: u64) -> AskHead<'static> {
+    AskHead {
+        ask: 3,
+        kind,
+        resource: RES,
+        check: None,
+        stream: 9,
+        number: 4,
+        floor: 2,
+        copy: 0,
+        time_left: 5000,
+        before: 3,
+        stage: 0,
+        path: NO_PATH,
+        count,
+    }
+}
+
+/// Every good message of the corpus, each its whole bytes.
+fn corpus() -> Vec<Vec<u8>> {
+    let mut all = Vec::new();
+    let mut m = Vec::new();
+    let hello = Hello { project: "shop", version: 1, lowest: 1, role: Role::Client, member: [0; 16], nonce: [5; 16] };
+    put_hello(&mut m, &hello).unwrap();
+    all.push(core::mem::take(&mut m));
+    put_hello(&mut m, &Hello { role: Role::Member, member: [9; 16], ..hello }).unwrap();
+    all.push(core::mem::take(&mut m));
+    put_ping(&mut m, Ping { clock: 1_700_000_000_000, draining: false, retiring: false }).unwrap();
+    all.push(core::mem::take(&mut m));
+    put_ping(&mut m, Ping { clock: 1, draining: true, retiring: true }).unwrap();
+    all.push(core::mem::take(&mut m));
+
+    // A write with a version guard, the resource check riding it.
+    let at = begin_ask(
+        &mut m,
+        &AskHead { check: Some(Check { name: "orders", version: 1, incarnation: 0 }), ..ask_head(AskKind::Write, 1) },
+    );
+    put_ask_write(
+        &mut m,
+        Type::Update,
+        &[Step::Text("u1")],
+        &[Step::Text("a")],
+        None,
+        Some(&[0x05, 0x0a]),
+        Guard::Version(v(0, 4)),
+    );
+    end_message(&mut m, at, 0).unwrap();
+    all.push(core::mem::take(&mut m));
+    // A deriver's marked write and bare mark.
+    let at = begin_ask(
+        &mut m,
+        &AskHead { stream: DERIVER, number: 76801, floor: 76801, before: 0, ..ask_head(AskKind::Write, 1) },
+    );
+    put_ask_marked_write(&mut m, Type::Update, &[Step::Text("o:u1")], &[], None, Some(&[0x05, 0x0a]), Guard::None);
+    end_message(&mut m, at, 0).unwrap();
+    all.push(core::mem::take(&mut m));
+    let at = begin_ask(
+        &mut m,
+        &AskHead { stream: DERIVER, number: 77055, floor: 76801, before: 76801, ..ask_head(AskKind::Write, 1) },
+    );
+    put_ask_mark(&mut m, 9);
+    end_message(&mut m, at, 0).unwrap();
+    all.push(core::mem::take(&mut m));
+    // A path call and a root call.
+    let mut path = Vec::new();
+    put_key(&mut path, &[Step::Text("u1")], &[Step::Text("cart")]);
+    let at = begin_ask(&mut m, &AskHead { path: &path, ..ask_head(AskKind::Call, 0) });
+    put_call(&mut m, "add", &value(&Value::Int(3)));
+    end_message(&mut m, at, 0).unwrap();
+    all.push(core::mem::take(&mut m));
+    let at = begin_ask(&mut m, &AskHead { number: 0, floor: 0, before: 0, ..ask_head(AskKind::Call, 0) });
+    put_call(&mut m, "ping", &value(&Value::Null));
+    end_message(&mut m, at, 0).unwrap();
+    all.push(core::mem::take(&mut m));
+    // A hint.
+    let at = begin_ask(
+        &mut m,
+        &AskHead {
+            resource: [0; 16],
+            check: Some(Check { name: "orders", version: 1, incarnation: 0 }),
+            number: 0,
+            floor: 0,
+            before: 0,
+            ..ask_head(AskKind::Hint, 0)
+        },
+    );
+    end_message(&mut m, at, 0).unwrap();
+    all.push(core::mem::take(&mut m));
+
+    // Answers: done with a version, skipped, a call's result, and each
+    // refusal that carries a field, and a hint's answer with the layout.
+    let done = Answer {
+        ask: 3,
+        stage: 0,
+        code: 0,
+        version: Some(v(0, 77)),
+        skipped: false,
+        retry_after: None,
+        moved_to: None,
+        current: None,
+        reason: None,
+        result: None,
+        methods: 0,
+        check: None,
+    };
+    put_answer(&mut m, &done).unwrap();
+    all.push(core::mem::take(&mut m));
+    put_answer(&mut m, &Answer { version: None, skipped: true, ..done }).unwrap();
+    all.push(core::mem::take(&mut m));
+    let result = value(&Value::Text("ok".into()));
+    put_answer(&mut m, &Answer { version: None, result: Some(&result), ..done }).unwrap();
+    all.push(core::mem::take(&mut m));
+    put_answer(
+        &mut m,
+        &Answer { version: None, code: 141, retry_after: Some(0), moved_to: Some("10.0.0.2:7000"), ..done },
+    )
+    .unwrap();
+    all.push(core::mem::take(&mut m));
+    put_answer(&mut m, &Answer { version: None, code: 50, current: Some(v(0, 80)), ..done }).unwrap();
+    all.push(core::mem::take(&mut m));
+    put_answer(&mut m, &Answer { version: None, code: 52, reason: Some("too many"), ..done }).unwrap();
+    all.push(core::mem::take(&mut m));
+    put_answer(&mut m, &Answer { version: None, code: 75, retry_after: Some(250), ..done }).unwrap();
+    all.push(core::mem::take(&mut m));
+    let members = [
+        Member { peer: 1, id: [1; 16], address: "10.0.0.1:7000" },
+        Member { peer: 2, id: [2; 16], address: "10.0.0.2:7000" },
+    ];
+    let groups = [
+        Group { number: 0, incarnation: 0, members: &members, leader: 1 },
+        Group { number: 1, incarnation: 0, members: &members[..1], leader: 255 },
+    ];
+    let layout = [LayoutRun { first: 0, len: 2048, group: 0 }, LayoutRun { first: 2048, len: 2048, group: 1 }];
+    let mut check = Vec::new();
+    put_check_answer(&mut check, &RES, 1, 0, &layout, &groups);
+    let check = Reader::new(&check).check_answer().unwrap();
+    put_answer(&mut m, &Answer { version: None, check: Some(check), ..done }).unwrap();
+    all.push(core::mem::take(&mut m));
+
+    // Subscriptions: from a cursor, from now, a one-time read, a log read.
+    put_sub(&mut m, 1, &RES, flow::WHOLE, flow::STATE, 0, &[(3, v(0, 7)), (9, v(1, 2))], None).unwrap();
+    all.push(core::mem::take(&mut m));
+    put_sub(&mut m, 2, &RES, flow::WHOLE, flow::STATE, 1, &[], None).unwrap();
+    all.push(core::mem::take(&mut m));
+    put_sub(&mut m, 3, &RES, flow::ONE_READ, flow::STATE, 0, &[], Some(&[Step::Text("u1")])).unwrap();
+    all.push(core::mem::take(&mut m));
+    put_sub(&mut m, 4, &RES, flow::WHOLE, flow::LOG, 0, &[(7, v(0, 300))], None).unwrap();
+    all.push(core::mem::take(&mut m));
+
+    // Pictures: one part, and a first and a last part.
+    let mut key = Vec::new();
+    wire::change::put_steps(&mut key, &[Step::Text("u1")]);
+    let row = value(&Value::Object(vec![("a".into(), Value::Int(1))]));
+    let at = begin_snap(&mut m, 1, true, true, &[(3, v(0, 7))], 1);
+    put_row(&mut m, &key, v(0, 7), &row);
+    end_message(&mut m, at, 0).unwrap();
+    all.push(core::mem::take(&mut m));
+    let at = begin_snap(&mut m, 1, true, false, &[], 2);
+    put_row(&mut m, &key, v(0, 7), &row);
+    put_row(&mut m, &key, v(0, 8), &value(&Value::Null));
+    end_message(&mut m, at, 0).unwrap();
+    all.push(core::mem::take(&mut m));
+    let at = begin_snap(&mut m, 1, false, true, &[(3, v(0, 9)), (4, v(0, 1))], 0);
+    end_message(&mut m, at, 0).unwrap();
+    all.push(core::mem::take(&mut m));
+
+    // A DELTA of two runs: a change, then a deriver's bare mark.
+    let mut change = Vec::new();
+    put_change(&mut change, &[Step::Text("u1")], &[Step::Text("a")], None, Some(&[0x05, 0x0a]));
+    let c = Reader::new(&change).change(Type::Update, false, &mut Keys::new()).unwrap();
+    let mut recs = Vec::new();
+    put_change_record(&mut recs, 7, &Numbers { stream: 9, number: 4, floor: 2 }, &c);
+    let split = recs.len();
+    put_mark_record(&mut recs, 8, &Numbers { stream: DERIVER, number: 77055, floor: 76801 }, 9);
+    let at = begin_delta(&mut m, 1, &[(3, v(0, 7)), (9, v(0, 8))], 2);
+    put_run(&mut m, 1_700_000_000_000, 1);
+    m.extend_from_slice(&recs[..split]);
+    put_run(&mut m, 12, 1);
+    m.extend_from_slice(&recs[split..]);
+    end_message(&mut m, at, 0).unwrap();
+    all.push(core::mem::take(&mut m));
+
+    // Ends: a plain end, moved, expired.
+    put_end(&mut m, 1, flow::ENDED, None, None).unwrap();
+    all.push(core::mem::take(&mut m));
+    put_end(&mut m, 1, flow::MOVED, Some("10.0.0.3:7000"), None).unwrap();
+    all.push(core::mem::take(&mut m));
+    put_end(&mut m, 1, flow::EXPIRED, None, Some(&[(3, v(0, 2))])).unwrap();
+    all.push(core::mem::take(&mut m));
+    all
+}
+
+/// Reads one whole message and writes it again from what the read gave.
+fn again(bytes: &[u8]) -> Result<Vec<u8>, Refused> {
+    let mut r = Reader::new(bytes);
+    let msg = r.message()?;
+    if !r.is_done() {
+        return Err(Refused::Trailing);
+    }
+    let mut keys = Keys::new();
+    let mut out = Vec::new();
+    match msg.verb {
+        HELLO => put_hello(&mut out, &link::hello(msg.body)?)?,
+        PING => put_ping(&mut out, link::ping(msg.flags, msg.body)?)?,
+        ASK => {
+            let a = ask::ask(msg.flags, msg.body, &mut keys)?;
+            let mut path = Vec::new();
+            path.extend_from_slice(a.rows.bytes());
+            path.extend_from_slice(a.path.bytes());
+            let head = AskHead {
+                ask: a.ask,
+                kind: a.kind,
+                resource: a.resource,
+                check: a.check,
+                stream: a.stream,
+                number: a.number,
+                floor: a.floor,
+                copy: a.copy,
+                time_left: a.time_left,
+                before: a.before,
+                stage: a.stage,
+                path: &path,
+                count: a.count,
+            };
+            let at = begin_ask(&mut out, &head);
+            if let Some(item) = a.item {
+                put_item(&mut out, &item);
+            }
+            if let Some(call) = a.call {
+                put_call(&mut out, call.method, call.arg);
+            }
+            end_message(&mut out, at, 0)?;
+        }
+        ANSWER => put_answer(&mut out, &answer::answer(msg.flags, msg.body, &mut keys)?)?,
+        SUB => {
+            let s = flow::sub(msg.body)?;
+            let cursor: Vec<_> = s.cursor.collect();
+            let key: Option<Vec<Step<'_>>> = s.key.map(Iterator::collect);
+            put_sub(&mut out, s.sub, &s.resource, s.selector, s.mode, s.group, &cursor, key.as_deref())?;
+        }
+        SNAP => {
+            let s = flow::snap(msg.flags, msg.body, &mut keys)?;
+            let place: Vec<_> = s.place.map(Iterator::collect).unwrap_or_default();
+            let at = begin_snap(&mut out, s.sub, s.first, s.last, &place, s.rows.left());
+            for row in s.rows {
+                put_row(&mut out, row.key.bytes(), row.version, row.value);
+            }
+            end_message(&mut out, at, 0)?;
+        }
+        DELTA => {
+            let d = flow::delta(msg.body, &mut keys)?;
+            let touched: Vec<_> = d.touched.collect();
+            let runs: Vec<_> = d.runs.collect();
+            let at = begin_delta(&mut out, d.sub, &touched, len64(&runs));
+            for run in runs {
+                put_run(&mut out, run.time_step, run.count);
+                assert_eq!(len64(&run.records().collect::<Vec<_>>()), run.count);
+                out.extend_from_slice(run.bytes);
+            }
+            end_message(&mut out, at, 0)?;
+        }
+        END => {
+            let e = flow::end(msg.body)?;
+            let earliest: Option<Vec<_>> = e.earliest.map(Iterator::collect);
+            put_end(&mut out, e.sub, e.code, e.moved_to, earliest.as_deref())?;
+        }
+        other => panic!("the walk let verb {other:#04x} through"),
+    }
+    Ok(out)
+}
+
+#[test]
+fn every_message_of_the_corpus_reads_and_writes_back_to_its_bytes() {
+    for bytes in corpus() {
+        assert_eq!(again(&bytes), Ok(bytes.clone()), "{bytes:02x?}");
+    }
+}
+
+/// A changed message with its length field made right again.
+fn fixed(mut m: Vec<u8>) -> Vec<u8> {
+    let len = u32::try_from(m.len() - 6).unwrap();
+    m[2..6].copy_from_slice(&len.to_le_bytes());
+    m
+}
+
+/// Each message's body with one byte changed: the read refuses it by name,
+/// or reads it in its one legal form.
+#[test]
+fn every_message_of_the_corpus_refuses_or_reads_each_byte_changed() {
+    let (mut read, mut refused) = (0u32, 0u32);
+    for bytes in corpus() {
+        for i in 6..bytes.len() {
+            for to in [0x00, 0x01, 0x02, 0x7f, 0x80, 0xff, bytes[i] ^ 0x40, bytes[i].wrapping_add(1)] {
+                let mut bad = bytes.clone();
+                bad[i] = to;
+                match again(&bad) {
+                    Ok(back) => {
+                        assert_eq!(back, bad, "{bad:02x?} read in another form");
+                        read += 1;
+                    }
+                    Err(_) => refused += 1,
+                }
+            }
+        }
+    }
+    assert!(read > 500 && refused > 2_000, "{read} read, {refused} refused");
+}
+
+/// A fixed xorshift, so every run reads the same bytes.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        usize::try_from(self.next() % u64::try_from(n).unwrap()).unwrap()
+    }
+}
+
+#[test]
+fn seeded_cuts_and_insertions_are_read_strictly() {
+    let corpus = corpus();
+    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    let (mut read, mut refused) = (0u32, 0u32);
+    for _ in 0..40_000 {
+        let mut bad = corpus[rng.below(corpus.len())].clone();
+        let i = 6 + rng.below(bad.len() - 6);
+        match rng.below(3) {
+            0 => bad.truncate(i),
+            1 => bad.insert(i, [0x00, 0x01, 0x05, 0x80, 0xff][rng.below(5)]),
+            _ => {
+                let n = rng.below(4) + 1;
+                for _ in 0..n {
+                    let j = 6 + rng.below(bad.len() - 6);
+                    bad[j] = u8::try_from(rng.next() & 0xff).unwrap();
+                }
+            }
+        }
+        let bad = fixed(bad);
+        match again(&bad) {
+            Ok(back) => {
+                assert_eq!(back, bad, "{bad:02x?} read in another form");
+                read += 1;
+            }
+            Err(_) => refused += 1,
+        }
+    }
+    assert!(read > 200 && refused > 10_000, "{read} read, {refused} refused");
+}
+
+/// A message's bytes: `verb`, `flags`, then `body`, its length made right.
+fn msg(verb: u8, flags: u8, body: &[u8]) -> Vec<u8> {
+    let mut m = vec![verb, flags];
+    put_u32(&mut m, u32::try_from(body.len()).unwrap());
+    m.extend_from_slice(body);
+    m
+}
+
+/// Corpus message `n`, its body's bytes `from..to` replaced by `with`.
+fn edit(n: usize, from: usize, to: usize, with: &[u8]) -> Vec<u8> {
+    let m = &corpus()[n];
+    let mut body = m[6..].to_vec();
+    body.splice(from..to, with.iter().copied());
+    msg(m[0], m[1], &body)
+}
+
+#[test]
+fn each_refusal_is_named() {
+    let c = corpus();
+    let mut cases: Vec<(Vec<u8>, Refused)> = Vec::new();
+    // The walk: a verb not listed, one not read yet, a flag not named, a
+    // body past the end.
+    cases.push((msg(0x05, 0, &[]), Refused::BadVerb));
+    cases.push((msg(0x40, 0, &[]), Refused::BadVerb));
+    for verb in [0x02, 0x04, 0x10, 0x12, 0x18, 0x34] {
+        cases.push((msg(verb, 0, &[]), Refused::VerbNotYet));
+    }
+    for (verb, flags) in [(HELLO, 1), (PING, 4), (ASK, 2), (ANSWER, 0x10), (SUB, 1), (SNAP, 4), (DELTA, 1), (END, 0x80)]
+    {
+        cases.push((msg(verb, flags, &[]), Refused::BadFlags));
+    }
+    let mut short = c[2].clone();
+    short.pop();
+    cases.push((short, Refused::PastEnd));
+    // HELLO: a role of 3; a client's member id.
+    cases.push((edit(0, 7, 8, &[3]), Refused::BadCode));
+    cases.push((edit(0, 8, 9, &[1]), Refused::NotZero));
+    // An ask of kind 3 or 4, and a stage past 2.
+    let kind_at = 1;
+    cases.push((edit(4, kind_at, kind_at + 1, &[3]), Refused::BadCode));
+    cases.push((edit(4, kind_at, kind_at + 1, &[4]), Refused::BadCode));
+    // A bare mark on a session's stream: bit 6 without bit 63.
+    let mut bare = Vec::new();
+    let at = begin_ask(&mut bare, &ask_head(AskKind::Write, 1));
+    put_ask_mark(&mut bare, 9);
+    end_message(&mut bare, at, 0).unwrap();
+    cases.push((bare, Refused::BadMark));
+    // A plain write on a deriver's stream.
+    let mut plain = Vec::new();
+    let at = begin_ask(&mut plain, &AskHead { stream: DERIVER, ..ask_head(AskKind::Write, 1) });
+    put_ask_write(&mut plain, Type::Remove, &[Step::Text("u1")], &[], None, None, Guard::None);
+    end_message(&mut plain, at, 0).unwrap();
+    cases.push((plain, Refused::BadMark));
+    // A write of count 2; a call of count 1; a write with a path.
+    let mut two = Vec::new();
+    let at = begin_ask(&mut two, &ask_head(AskKind::Write, 2));
+    put_ask_write(&mut two, Type::Remove, &[Step::Text("u1")], &[], None, None, Guard::None);
+    end_message(&mut two, at, 0).unwrap();
+    cases.push((two, Refused::BadCount));
+    let mut path = Vec::new();
+    put_key(&mut path, &[Step::Text("u1")], &[]);
+    let mut pathed = Vec::new();
+    let at = begin_ask(&mut pathed, &AskHead { path: &path, ..ask_head(AskKind::Write, 1) });
+    put_ask_write(&mut pathed, Type::Remove, &[Step::Text("u1")], &[], None, None, Guard::None);
+    end_message(&mut pathed, at, 0).unwrap();
+    cases.push((pathed, Refused::NotZero));
+    // A root call with a number; a call with field steps and no row key.
+    let mut root = Vec::new();
+    let at = begin_ask(&mut root, &AskHead { number: 1, floor: 0, before: 0, ..ask_head(AskKind::Call, 0) });
+    put_call(&mut root, "ping", &value(&Value::Null));
+    end_message(&mut root, at, 0).unwrap();
+    cases.push((root, Refused::NotZero));
+    let mut no_row = Vec::new();
+    put_key(&mut no_row, &[], &[Step::Text("cart")]);
+    let mut call = Vec::new();
+    let at = begin_ask(&mut call, &AskHead { path: &no_row, ..ask_head(AskKind::Call, 0) });
+    put_call(&mut call, "add", &value(&Value::Null));
+    end_message(&mut call, at, 0).unwrap();
+    cases.push((call, Refused::EmptyKey));
+    // A hint without its check, and one naming a resource.
+    let mut hint = Vec::new();
+    let at = begin_ask(
+        &mut hint,
+        &AskHead { resource: [0; 16], number: 0, floor: 0, before: 0, ..ask_head(AskKind::Hint, 0) },
+    );
+    end_message(&mut hint, at, 0).unwrap();
+    cases.push((hint, Refused::BadFlags));
+    let mut hint = Vec::new();
+    let check = Some(Check { name: "orders", version: 1, incarnation: 0 });
+    let at = begin_ask(&mut hint, &AskHead { check, number: 0, floor: 0, before: 0, ..ask_head(AskKind::Hint, 0) });
+    end_message(&mut hint, at, 0).unwrap();
+    cases.push((hint, Refused::NotZero));
+    // ANSWER: each flag that does not fit.
+    let ans = |flags: u8, code: u8, rest: &[u8]| {
+        let mut body = vec![3, 0, code];
+        body.extend_from_slice(rest);
+        msg(ANSWER, flags, &body)
+    };
+    cases.push((ans(answer::SKIPPED, 50, &[0, 0, 0]), Refused::BadFlags));
+    cases.push((ans(answer::HAS_VERSION | answer::SKIPPED, 0, &[0, 5, 0]), Refused::BadFlags));
+    cases.push((ans(answer::HAS_VERSION | answer::HAS_RESULT, 0, &[0, 5, 1, 0]), Refused::BadFlags));
+    cases.push((ans(answer::HAS_CHECK, answer::WRONG_CLUSTER, &[0]), Refused::BadFlags));
+    cases.push((msg(ANSWER, 0, &[3, 3, 0, 0]), Refused::BadCode));
+    // A check's answer: methods, a slot version, a layout and a leader.
+    let check_answer = |methods: u8, runs: &[(u16, u8, u32)], leader: u8| {
+        let mut b = vec![3, 0, 0, 0];
+        b.extend_from_slice(&RES);
+        b.extend_from_slice(&[1, 0, methods, u8::try_from(runs.len()).unwrap()]);
+        for &(first, len, version) in runs {
+            b.extend_from_slice(&first.to_le_bytes());
+            b.push(len);
+            b.extend_from_slice(&[0, 0]);
+            b.extend_from_slice(&version.to_le_bytes());
+        }
+        b.extend_from_slice(&[1, 0, 0, 0, 0, leader]);
+        msg(ANSWER, answer::HAS_CHECK, &b)
+    };
+    assert!(again(&check_answer(0, &[(0, 16, 0)], 255)).is_ok());
+    cases.push((check_answer(1, &[(0, 16, 0)], 255), Refused::NotZero));
+    cases.push((check_answer(0, &[(0, 16, 1)], 255), Refused::NotZero));
+    cases.push((check_answer(0, &[(0, 0, 0)], 255), Refused::BadLayout));
+    cases.push((check_answer(0, &[(8, 16, 0), (0, 4, 0)], 255), Refused::BadLayout));
+    cases.push((check_answer(0, &[(0, 16, 0), (15, 4, 0)], 255), Refused::BadLayout));
+    cases.push((check_answer(0, &[(4090, 16, 0)], 255), Refused::BadLayout));
+    cases.push((check_answer(0, &[(0, 16, 0)], 0), Refused::BadCode));
+    // SUB: a selector, a mode, a one-time read in log mode, an empty key,
+    // a cursor out of order, a slot past 4,095, a count past 4,096.
+    let sub = |selector: u8, mode: u8, cursor: &[u8], key: &[u8]| {
+        let mut b = vec![1];
+        b.extend_from_slice(&RES);
+        b.extend_from_slice(&[selector, mode, 0, 0]);
+        b.extend_from_slice(cursor);
+        b.extend_from_slice(key);
+        msg(SUB, 0, &b)
+    };
+    assert!(again(&sub(1, 1, &[0], &[])).is_ok());
+    cases.push((sub(4, 1, &[0], &[]), Refused::BadCode));
+    cases.push((sub(1, 3, &[0], &[]), Refused::BadCode));
+    cases.push((sub(3, 2, &[0], &[1, 1, 1, b'a']), Refused::BadCode));
+    cases.push((sub(3, 1, &[0], &[0]), Refused::EmptyKey));
+    cases.push((sub(1, 1, &[2, 9, 0, 0, 1, 3, 0, 0, 1], &[]), Refused::BadCursor));
+    cases.push((sub(1, 1, &[2, 3, 0, 0, 1, 3, 0, 0, 1], &[]), Refused::BadCursor));
+    cases.push((sub(1, 1, &[1, 0x00, 0x10, 0, 1], &[]), Refused::BadSlot));
+    let mut many = Vec::new();
+    put_varint(&mut many, 4097);
+    cases.push((sub(1, 1, &many, &[]), Refused::BadCursor));
+    // SNAP: a format of 2; a last part with no slot; a row's bytes that
+    // hold two values.
+    cases.push((msg(SNAP, 3, &[1, 2, 0, 1, 0, 0, 0, 0]), Refused::BadCode));
+    cases.push((msg(SNAP, 3, &[1, 1, 0, 0, 0]), Refused::BadCursor));
+    cases.push((msg(SNAP, 1, &[1, 1, 0, 1, 1, 1, 1, b'a', 0, 1, 2, 1, 1]), Refused::Trailing));
+    // DELTA: no slot touched; no run; a record a reader must understand.
+    cases.push((msg(DELTA, 0, &[1, 0, 1, 0, 0]), Refused::BadCursor));
+    cases.push((msg(DELTA, 0, &[1, 1, 3, 0, 0, 1, 0]), Refused::BadCount));
+    cases.push((msg(DELTA, 0, &[1, 1, 3, 0, 0, 1, 1, 0, 1, 2, 0x0c, 1]), Refused::MustUnderstand));
+    // END: a code it does not name; expired with no slot.
+    cases.push((msg(END, 0, &[1, 50]), Refused::BadCode));
+    cases.push((msg(END, 0, &[1, flow::EXPIRED, 0]), Refused::BadCursor));
+    for (bytes, why) in cases {
+        assert_eq!(again(&bytes), Err(why), "{bytes:02x?}");
+    }
+}
+
+/// A frame of the corpus' messages, written whole.
+fn whole_frame(messages: &[Vec<u8>]) -> Vec<u8> {
+    let mut f = Vec::new();
+    begin(&mut f);
+    for m in messages {
+        f.extend_from_slice(m);
+    }
+    seal(&mut f, frame::VERSION, &[]).unwrap();
+    f
+}
+
+#[test]
+fn a_frame_reads_back_its_messages_and_each_reads() {
+    let corpus = corpus();
+    let f = whole_frame(&corpus);
+    let read = frame::read(&f, CAP).unwrap();
+    assert_eq!(read.head.version, 1);
+    let mut n = 0;
+    for (m, want) in read.messages().zip(&corpus) {
+        let mut bytes = vec![m.verb, m.flags];
+        put_u32(&mut bytes, u32::try_from(m.body.len()).unwrap());
+        bytes.extend_from_slice(m.body);
+        assert_eq!(&bytes, want);
+        assert_eq!(again(&bytes), Ok(bytes.clone()));
+        n += 1;
+    }
+    assert_eq!(n, corpus.len());
+    // The header's checksum is the CRC of fields 1 to 4 and the body.
+    let mut covered = f[..8].to_vec();
+    covered.extend_from_slice(&f[12..]);
+    assert_eq!(u32::from_le_bytes(f[8..12].try_into().unwrap()), crc32(&covered));
+}

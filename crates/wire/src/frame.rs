@@ -14,8 +14,8 @@
 //! (`links.3`), so the walk refuses one ([`Refused::BadFlags`]).
 //!
 //! **The verbs read here** are the link messages of slice 1a: `HELLO` and
-//! `PING` (7.3), `ASK` and `ANSWER` (7.5),
-//! and `SUB`, `SNAP`, `DELTA` and `END` (7.6). A verb
+//! `PING` (7.3, [`crate::link`]), `ASK` and `ANSWER` (7.5, [`crate::ask`]),
+//! and `SUB`, `SNAP`, `DELTA` and `END` (7.6, [`crate::flow`]). A verb
 //! SHAPES 11.1 lists that is not built here (`DOOR` and `DIAG`, slice 7;
 //! the Raft family, whose links come in slice 1b; `CREDIT`, slice 4) is
 //! refused by name ([`Refused::VerbNotYet`]), and a verb it does not list
