@@ -11,33 +11,40 @@
 // other read of a clock or a random source makes two runs of one seed differ.
 //
 // What it reads: every file under client/src/ and server/, but those under server/test/. A
-// TypeScript or JavaScript file (.ts .mts .cts .js .mjs .cjs) is read as code; a .json or .md
-// file is data and left alone; any other file fails, a .tsx or .jsx among them, since the lint
-// cannot read JSX and Node runs a file of any other ending when it is required. It reads code
-// only: comments are blanked and strings set apart by rule-scan's `mask`, which reads the code
-// inside a template's `${ }` as code.
+// TypeScript or JavaScript file (.ts .mts .cts .js .mjs .cjs) is read as code, and a .json file
+// for its strings (a package.json's "imports" can name a module); a .md file is left alone; any
+// other file fails, a .tsx or .jsx among them, since the lint cannot read JSX and Node runs a
+// file of any other ending when it is required. It reads code only: comments are blanked and
+// strings set apart by rule-scan's `mask`, which reads the code inside a template's `${ }` as
+// code.
 //
 // What fails, outside client/src/world.ts:
 //   - the names Date, performance, hrtime, uptime, crypto, getRandomValues, randomUUID,
 //     setTimeout, setInterval, setImmediate and eval, anywhere in code: as a name, a property or
-//     a type. More read a clock or wait on one and fail too: DateTimeFormat (whose format() with
-//     no date reads the clock), Temporal (Temporal.Now), requestAnimationFrame and
-//     requestIdleCallback (their callbacks get the time), cpuUsage and resourceUsage, timeStamp
-//     (an event's), waitAsync, Atomics.wait, AbortSignal.timeout and `.timeline`;
+//     a type. More that hand out the time or wait on it fail the same way: DateTimeFormat,
+//     Temporal, requestAnimationFrame, requestIdleCallback, postTask, cpuUsage, resourceUsage,
+//     cpus, getReport, timeStamp, timeline, waitAsync, Atomics, AbortSignal, PerformanceMark,
+//     PerformanceMeasure, PerformanceObserver, and a file's times (mtime, atime, ctime,
+//     birthtime, with or without Ms). So do createObjectURL (a fresh random id), WeakRef and
+//     FinalizationRegistry (the collector's timing) and _compile (text run as code);
 //   - the name `random` anywhere in code, so Math.random however it is reached;
-//   - Function as a value: called, with a member, after `new`, or handed on (`= Function`,
-//     `(Function`), and `.constructor(`, each of which runs text as code, as eval does;
+//   - the name Function anywhere in code but after `instanceof`, as a type too, and a function's
+//     constructor called with text or through call, apply or bind, each of which runs text as
+//     code, as eval does;
 //   - a string whose whole text, its escapes read, is one of the names above, `random` or
-//     `Function`, as in globalThis['Date'] or Reflect.get(globalThis, 'D\x61te');
+//     `Function`, as in globalThis['Date'] or Reflect.get(globalThis, 'D\x61te'), or is
+//     `constructor` inside brackets;
 //   - a string whose whole text names crypto, perf_hooks, timers or vm, with or without `node:`,
-//     their subpaths too (timers/promises), wherever it stands: an import, require(),
-//     getBuiltinModule() or any other;
+//     their subpaths too (timers/promises), or is a `data:` URL, wherever it stands: an import,
+//     require(), getBuiltinModule() or any other;
 //   - a `\u` escape in code outside a string: `D\u0061te` is the name Date;
-//   - a path into server/test/, whose files it does not read, from a file it reads.
+//   - a relative path into server/test/, whose files it does not read, or to a file of an ending
+//     it does not read as code (`./clock.md`).
 //
-// Its limits: a name built at run time (globalThis['Da' + 'te']), and code it does not read.
-// TEST-02's check, two processes alike and seeds A, B, A in one, is the net for both
-// (spec/RECORDER.md 2.9, 5.3's RP7 and RP8).
+// Its limits: a name built at run time (globalThis['Da' + 'te']), a function's constructor
+// handed on and called later, a child process, and code it does not read. TEST-02's check, two
+// processes alike and seeds A, B, A in one, is the net for all of them (spec/RECORDER.md 2.9,
+// 5.3's RP7 and RP8).
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -54,23 +61,25 @@ const DATA = /\.(?:json|md)$/
 
 const NAMES = ['Date', 'performance', 'hrtime', 'uptime', 'crypto', 'getRandomValues', 'randomUUID',
   'setTimeout', 'setInterval', 'setImmediate', 'eval', 'DateTimeFormat', 'Temporal',
-  'requestAnimationFrame', 'requestIdleCallback', 'cpuUsage', 'resourceUsage', 'timeStamp', 'waitAsync']
-const MODULES = /^(?:node:)?(?:crypto|perf_hooks|timers|vm)(?:\/.*)?$/
+  // more that hand out the time or wait on it
+  'requestAnimationFrame', 'requestIdleCallback', 'postTask', 'cpuUsage', 'resourceUsage', 'cpus', 'getReport',
+  'timeStamp', 'timeline', 'waitAsync', 'Atomics', 'AbortSignal', 'PerformanceMark', 'PerformanceMeasure',
+  'PerformanceObserver', 'mtime', 'atime', 'ctime', 'birthtime', 'mtimeMs', 'atimeMs', 'ctimeMs', 'birthtimeMs',
+  // more that are random: a fresh id, or the collector's timing; and one that runs text as code
+  'createObjectURL', 'WeakRef', 'FinalizationRegistry', '_compile']
+const MODULES = /^(?:(?:node:)?(?:crypto|perf_hooks|timers|vm)(?:\/.*)?|data:.*)$/s
+// A relative path to a file of an ending the lint does not read as code.
+const ELSEWHERE = /^\.\.?\/.*\.(?!(?:ts|mts|cts|js|mjs|cjs|json)$)[A-Za-z0-9]+$/
 
 // Each check: what it names in a finding, and a regular expression over the code (comments
 // blanked). A hit inside a string is no hit.
 const CHECKS = [
   ...NAMES.map(name => [name, new RegExp(`(?<![\\w$])${name}(?![\\w$])`, 'g')]),
   ['Math.random', /(?<![\w$])random(?![\w$])/g],
-  ['AbortSignal.timeout', /(?<![\w$])AbortSignal\s*(?:\?\.|\.)\s*timeout(?![\w$])/g],
-  ['AbortSignal.timeout', /\{[^{}]*(?<![\w$])timeout(?![\w$])[^{}]*\}\s*=\s*AbortSignal(?![\w$])/g],
-  ['Atomics.wait', /(?<![\w$])Atomics\s*(?:\?\.|\.)\s*wait(?![\w$])/g],
-  ['.timeline', /(?:\?\.|\.)\s*timeline(?![\w$])/g],
-  // Function as a value: called, with a member (not the type Function[]), after new, handed on.
-  ['Function(', /(?<![\w$])Function\s*(?:\?\.\s*)?(?:[.(]|\[(?!\s*\]))/g],
-  ['Function(', /(?<![\w$])new\s+Function(?![\w$])/g],
-  ['Function(', /(?:(?<!(?:^|[^\w$])type\s+[\w$]+\s*(?:<[^=]*>)?\s*)(?<![=!<>])=(?![=>])|=>|\(|,|(?<![\w$])return|\?\?|\|\||&&)\s*Function(?![\w$])/g],
-  ['Function(', /(?:\?\.|\.)\s*constructor\s*\(/g],
+  // Function anywhere but after instanceof: as a type too, since code cannot be told from a type.
+  ['Function(', /(?<!(?<![\w$])instanceof\s+)(?<![\w$])Function(?![\w$])/g],
+  // A function's constructor called with text, or through call, apply or bind.
+  ['Function(', /\.\s*constructor\s*(?:\)\s*)?(?:\(\s*[^)\s]|(?:\?\.|\.)\s*(?:call|apply|bind)(?![\w$]))/g],
   ['a \\u escape', /\\u/g],
 ]
 const QUOTED = new Set([...NAMES, 'random', 'Function'])
@@ -100,13 +109,16 @@ export function lintText(src, file = '') {
   // Each quoted string that starts in code, its escapes read: one of the names, a module, or a
   // path into server/test/?
   for (let k = 0; k < src.length; k++) {
-    if (!strings[k] || (k > 0 && strings[k - 1]) || !`'"\``.includes(src[k])) continue
+    // A string starts at a quote in a string's place, after code or right after a `${`.
+    if (!strings[k] || (k > 0 && strings[k - 1] && src.slice(k - 2, k) !== '${') || !`'"\``.includes(src[k])) continue
     let end = k + 1
     while (end < src.length && strings[end] && src[end] !== src[k]) { if (src[end] === '\\') end++; end++ }
     const name = decode(src.slice(k + 1, end))
     const line = lineOf(code, k)
-    if (MODULES.test(name)) found.push({ line, what: `the module ${name}` })
+    if (MODULES.test(name)) found.push({ line, what: `the module ${name.startsWith('data:') ? 'data:' : name}` })
     else if (QUOTED.has(name)) found.push({ line, what: name === 'random' ? 'Math.random' : name === 'Function' ? 'Function(' : name })
+    else if (name === 'constructor' && /\[\s*$/.test(code.slice(Math.max(0, k - 40), k))) found.push({ line, what: 'Function(' })
+    else if (ELSEWHERE.test(name)) found.push({ line, what: 'a path to a file it does not read' })
     else if (file && name.startsWith('.') && `${path.posix.join(path.posix.dirname(file), name)}/`.startsWith(`${SKIP}/`)) found.push({ line, what: `a path into ${SKIP}/` })
   }
   return found.sort((a, b) => a.line - b.line || a.what.localeCompare(b.what))
@@ -137,8 +149,8 @@ export function lint(root) {
   const files = filesOf(root)
   const problems = []
   for (const f of files) {
-    if (f === ONE_FILE || DATA.test(f)) continue
-    if (!CODE.test(f)) { problems.push(`${f}:1: a file it cannot read outside ${ONE_FILE}`); continue }
+    if (f === ONE_FILE || f.endsWith('.md')) continue
+    if (!CODE.test(f) && !DATA.test(f)) { problems.push(`${f}:1: a file it cannot read outside ${ONE_FILE}`); continue }
     for (const { line, what } of lintText(fs.readFileSync(path.join(root, f), 'utf8'), f)) problems.push(`${f}:${line}: ${what} outside ${ONE_FILE}`)
   }
   return { files, problems }
@@ -210,12 +222,33 @@ const PLANTS = [
   ['Function(', 'server/main.ts', 'const F = Function; export const f = F'],
   ['Function(', 'server/main.ts', "export const f = (async () => {}).constructor('return 1')"],
   ['Function(', 'server/main.ts', "export const f = (globalThis as any)['Function']('return 1')"],
+  ['Function(', 'server/main.ts', "export const f = [Function][0]('return 1')"],
+  ['Function(', 'server/main.ts', 'export const o = { f: Function }'],
+  ['Function(', 'server/main.ts', 'export default Function'],
+  ['Function(', 'server/main.ts', 'export const g = (h: (x: unknown) => unknown) => h(Function)'],
+  ['Function(', 'server/main.ts', 'export type T = Function'],
+  ['Function(', 'server/main.ts', "export const f = (g: any) => g?.constructor('return 1')"],
+  ['Function(', 'server/main.ts', "export const f = (g: any) => (g.constructor)('return 1')"],
+  ['Function(', 'server/main.ts', "export const f = (g: any) => g.constructor.call(null, 'return 1')"],
+  ['Function(', 'server/main.ts', "export const f = (g: any) => g['constructor']('return 1')"],
+  ['Date', 'server/main.ts', 'export const t = (globalThis as any)[`${\'Date\'}`].now()'],
   ['requestAnimationFrame', 'client/src/lens.ts', 'requestAnimationFrame(() => {})'],
-  ['AbortSignal.timeout', 'server/main.ts', 'export const s = AbortSignal.timeout(10)'],
-  ['Atomics.wait', 'server/main.ts', 'export const w = (a: Int32Array) => Atomics.wait(a, 0, 0, 10)'],
+  ['AbortSignal', 'server/main.ts', 'export const s = AbortSignal.timeout(10)'],
+  ['Atomics', 'server/main.ts', 'export const w = (a: Int32Array) => Atomics.wait(a, 0, 0, 10)'],
+  ['Atomics', 'server/main.ts', 'const { wait } = Atomics; export const w = wait'],
+  ['timeline', 'client/src/lens.ts', "export const t = (d: any) => d['timeline'].currentTime"],
+  ['PerformanceObserver', 'server/main.ts', 'export const o = new PerformanceObserver(() => {})'],
+  ['createObjectURL', 'client/src/lens.ts', 'export const u = (b: Blob) => URL.createObjectURL(b)'],
+  ['WeakRef', 'server/main.ts', 'export const w = new WeakRef({})'],
+  ['cpus', 'server/main.ts', 'export const c = (os: any) => os.cpus()[0].times'],
+  ['mtimeMs', 'server/main.ts', 'export const m = (st: any) => st.mtimeMs'],
+  ['the module data:', 'server/main.ts', "export const m = import('data:text/javascript,export default 1')"],
+  ['the module crypto', 'server/package.json', '{ "imports": { "#c": "crypto" } }'],
+  ['a path into server/test/', 'server/package.json', '{ "imports": { "#t": "./test/clock.js" } }'],
+  ['a path to a file it does not read', 'server/main.cjs', "const c = require('./clock.md')"],
   ['timeStamp', 'client/src/lens.ts', 'export const t = (e: Event) => e.timeStamp'],
   ['cpuUsage', 'server/main.ts', 'export const u = process.cpuUsage()'],
-  ['.timeline', 'client/src/lens.ts', 'export const t = (d: any) => d.timeline.currentTime'],
+  ['timeline', 'client/src/lens.ts', 'export const t = (d: any) => d.timeline.currentTime'],
   ['a path into server/test/', 'server/main.ts', "import { t } from './test/clock.ts'"],
   // Where the code sits: inside a template's `${ }`, after a stray quote, in a regex's shadow.
   ['Date', 'server/main.ts', 'export const s = `at ${Date.now()}`'],
@@ -226,6 +259,13 @@ const PLANTS = [
   ['Date', 'server/main.ts', 'export function f(s: string, ok: boolean) { if (ok) /"/.test(s); return Date.now() }'],
   ['Date', 'server/main.ts', 'export function f(s: string) { return /"/.test(s) || Date.now() }'],
   ['Date', 'server/main.ts', 'export let i = 0; export const h = i++ / 2, q = "/"; export const t = Date.now()'],
+  ['Date', 'server/main.ts', 'export let i = 2; export const h = i-- / 2, q = "/"; export const t = Date.now()'],
+  ['Date', 'server/main.ts', 'export const h = Math.abs(4) / 2, q = "/"; export const t = Date.now()'],
+  ['Date', 'server/main.ts', 'export const f = (n: number | null) => n! / 2 + /`/.source.length\nexport const t = Date.now()'],
+  ['Date', 'server/main.ts', 'export function f(s: string) { while (s) /"/.test(s); return Date.now() }'],
+  ['Date', 'server/main.ts', 'export function f(s: string) { for (;;) /"/.test(s); return Date.now() }'],
+  ['Date', 'server/main.ts', 'export async function f(xs: any) { for await (const x of xs) /"/.test(x); return Date.now() }'],
+  ['Date', 'server/main.cjs', 'function f(o) { with (o) /"/.test(s); return Date.now() }'],
   ['Date', 'server/main.ts', 'export const of = 4, h = of / 2, q = "/"\nexport const t = Date.now()'],
   ['Date', 'server/main.ts', 'export const s = `${ {a: 1}.a + Date.now() }`'],
   ['Date', 'server/main.ts', 'export const s = `a${ `b${1}` }c`; export const t = Date.now()'],
@@ -252,10 +292,12 @@ const LET_IN = [
   ['client/src/world.ts', 'export const t = Date.now() + Math.random() + performance.now()'],
   ['server/test/clock.ts', "import { setTimeout as wait } from 'node:timers/promises'; export const t = Date.now()"],
   ['server/main.ts', '// Date.now(), Math.random(), setTimeout\nexport const s = "Date.now() eval(x) Function(" + \'crypto box\''],
-  ['server/main.ts', 'export const s = `Date ${"performance"} uptime`'],
+  ['server/main.ts', 'export const s = `Date ${"perform" + "ance"} uptime`'],
   ['server/main.ts', 'export const updated = 1, candidate = 2, setTimeoutMs = 3, myDate = 4, evaluate = 5, randomly = 6'],
   ['server/main.ts', "export const m = { from: 'node:crypto-ish', note: 'timer' }"],
-  ['server/main.ts', 'export type T = Function | Function[]; export const isF = (x: unknown): x is Function => x instanceof Function'],
+  ['server/main.ts', 'export const isF = (x: unknown) => x instanceof Function'],
+  ['server/main.ts', "export const n = (p: any) => [String(p.constructor), new p.constructor(), p.constructor === Object, read(p.constructor, 'name')]"],
+  ['server/main.ts', "export const d = require('./data.json')"],
   ['server/main.ts', 'export const a = 6, b = a / 2 / 3, c = (a) / 2; let i = 1; i++; export const d = i-- / 2'],
   ['server/package.json', '{ "name": "x", "note": "Date.now()" }'],
   ['server/README.md', 'Date.now() and Math.random() are read only in world.ts.'],

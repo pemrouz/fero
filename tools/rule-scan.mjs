@@ -53,8 +53,9 @@ export function mask(src, rust, strings) {
   }
   // A `/` where a value is expected starts a regular expression: after an operator or an opening
   // bracket, at the start, or after a word that ends a statement or takes a value.
-  // A `/` after `++` or `--` divides (a postfix step), and one after the `)` of a condition
-  // starts a regex (`if (ok) /x/.test(s)`).
+  // A `/` after `++` or `--` divides (a postfix step), and so does one after TypeScript's `!`
+  // that says a value is not null (`n! / 2`); one after the `)` of a condition starts a regex
+  // (`if (ok) /x/.test(s)`, `for await (...) /x/`).
   const KEYWORDS = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw', 'case', 'do', 'else', 'yield', 'await'])
   const CONDITIONS = new Set(['if', 'while', 'for', 'with'])
   // The word that ends at the last character of code, if it is one and no `.` comes before it.
@@ -66,6 +67,7 @@ export function mask(src, rust, strings) {
   }
   const regexHere = () => {
     if ((last === '+' || last === '-') && src[lastAt - 1] === last) return false
+    if (last === '!' && lastAt > 0 && (word.test(src[lastAt - 1]) || ')]'.includes(src[lastAt - 1]))) return false
     if (last === ')') return lastAt === condEnd
     if (last === '' || '(,=:[!&|?{};<>+-*%~^'.includes(last)) return true
     return KEYWORDS.has(lastWord())
@@ -116,7 +118,15 @@ export function mask(src, rust, strings) {
       }
       if (src[j] === '/') { inString(i, j + 1); i = j + 1; last = '/'; lastAt = j; continue }
     }
-    if (!rust && c === '(') parens.push(CONDITIONS.has(lastWord()))
+    if (!rust && c === '(') {
+      let w = lastWord()
+      if (w === 'await') { // for await (...)
+        let a = lastAt - w.length
+        while (a >= 0 && /\s/.test(src[a])) a--
+        w = a >= 2 && src.slice(a - 2, a + 1) === 'for' && !(a > 2 && word.test(src[a - 3])) ? 'for' : w
+      }
+      parens.push(CONDITIONS.has(w))
+    }
     if (!rust && c === ')' && parens.pop()) condEnd = i
     if (c !== ' ' && c !== '\t' && c !== '\n' && c !== '\r') { last = c; lastAt = i }
     i++
