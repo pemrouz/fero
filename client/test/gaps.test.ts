@@ -12,9 +12,10 @@ import { HEAD_MOST } from '../src/write.ts'
 import { open } from '../src/index.ts'
 import { isNamed } from '../src/codec/answer.ts'
 import { CAP, HELLO, readFrame } from '../src/codec/frame.ts'
-import { readHello } from '../src/codec/link.ts'
+import { putPing, readHello } from '../src/codec/link.ts'
+import { Writer } from '../src/codec/num.ts'
 import { MARK_STREAM } from '../src/codec/record.ts'
-import { type Got, type Reply, Script, keyIn, layout, opened, settle, settled } from './script.ts'
+import { type Got, type Reply, Script, frameOf, keyIn, layout, opened, settle, settled } from './script.ts'
 
 /** The lens as app code holds it, untyped. */
 type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -341,4 +342,82 @@ test('a copy\'s bytes are the bytes made at issue: a value changed after issue d
   assert.equal(s.kind('write').length, at + 1, 'a second copy went')
   assert.deepEqual(s.kind('write').at(-1)!.ask.item, s.kind('write').at(-2)!.ask.item)
   assert.deepEqual((s.kind('write').at(-1)!.ask.item as Any).write.change.value, { n: 1, list: [1, 2] })
+})
+
+// ---- What the second review's planted mistakes passed ----
+
+test('a root call goes to a server whose link is up before it dials a seed', async () => {
+  const { s, f } = await manual()
+  s.auto.calls = true
+  // Group 1's leader is b: a write there brings b's link up.
+  f.set([keyIn(1)], 1)
+  await settle()
+  s.drop(s.linkTo('a'))
+  s.pump()
+  const dials = s.drains.flatMap((d) => d.dial.map((x) => x.address)).length
+  assert.equal(await (f.data as Any).ping(1), 'ping:ok')
+  assert.equal(s.last().address, 'b')
+  assert.equal(s.drains.flatMap((d) => d.dial.map((x) => x.address)).length, dials, 'no seed was dialed')
+})
+
+test('a PING before the server\'s HELLO closes the link', async () => {
+  const s = new Script()
+  s.auto.hello = false
+  s.auto.hints = false
+  void open('orders', { hosts: ['a', 'b'] }, s.client)
+  s.pump()
+  const w = new Writer(16)
+  putPing(w, { clock: 5, draining: false, retiring: false })
+  s.deliver(s.linkTo('a'), frameOf(w.copy()))
+  s.pump()
+  assert.equal(s.faults.length, 1)
+  assert.match(String(s.faults[0]), /PING before/)
+  assert.ok(s.closed.includes(s.linkTo('a')))
+})
+
+test('any server value but false is a server\'s option on a client\'s open: refused config (open.1)', async () => {
+  const s = new Script()
+  for (const server of [true, 1, 'yes', {}, null]) {
+    const e = await rejection(open('orders', { hosts: 'a', server } as Any, s.client))
+    assert.equal(e.code, 'config', String(server))
+  }
+})
+
+test('a marked write\'s floor is the lowest open mark of its slot, not its own number (stream-numbers.9)', async () => {
+  const { s } = await manual()
+  const res = s.client.resource('orders', ['a'])
+  const st = s.client.stream(MARK_STREAM | 7n)
+  const k = keyIn(0)
+  s.client.write(res, [k], 'update', 1, undefined, { stream: st, number: 5n })
+  s.client.write(res, [k], 'update', 2, undefined, { stream: st, number: 9n })
+  await settle()
+  assert.deepEqual([s.last().ask.numbers.number, s.last().ask.numbers.floor], [9n, 5n])
+})
+
+test('a lost link sends again only the attempts whose latest copy was on it', async () => {
+  const { s, f } = await manual()
+  f.set([keyIn(0)], 1)
+  f.set([keyIn(0, 1)], 2)
+  await settle()
+  const [w1, w2] = s.kind('write').slice(-2) as [Got, Got]
+  assert.deepEqual([w1.address, w2.address], ['a', 'a'])
+  // A newer check's answer names c group 0's leader; w1's copy 0 stays out on a, unanswered.
+  await answer(s, w2, { version: { epoch: 0, seq: 1 }, check: { ...layout(2, 1), resource: s.idOf('orders') } })
+  s.tick(s.client.span)
+  assert.deepEqual([s.last().address, s.last().ask.copy], ['c', 1], 'w1\'s copy 1 went to c')
+  const n = s.kind('write').length
+  s.drop(w1.link)
+  s.pump()
+  s.tick(AGAIN_MS)
+  assert.equal(s.kind('write').length, n, 'its latest copy is out on c: losing a sends nothing again')
+})
+
+test('a resource destroyed before its hint left sends no hint', async () => {
+  const s = new Script()
+  await opened(s)
+  s.drive = false
+  const res = s.client.resource('gone', ['a'])
+  s.client.destroy(res)
+  s.pump()
+  assert.equal(s.kind('hint').filter((g) => g.ask.check?.name === 'gone').length, 0)
 })
