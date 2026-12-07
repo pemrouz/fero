@@ -205,8 +205,9 @@ Built in step B5.
      is refused `gap` at once (`.6`);
   2. what slice 1 leaves out, refused at once with an internal code
      (`judge::LEFT_OUT`, 255, never sent): a count of items not 1, a bit 6
-     that does not match the stream's bit 63 (a deriver's marked write is
-     judged since stage M's M2: below), a guard past `version`, an insert
+     that does not match the stream's bit 63, which is wrong in any slice
+     (a deriver's marked write is judged since stage M's M2: below), a
+     guard past `version`, an insert
      or an order step, a name every JavaScript value inherits, a write
      that would nest past 60. Nothing
      changes, not even the mark. Floats, arrays and bytes are taken since
@@ -469,7 +470,8 @@ part in bits 12 to 62, and its numbers are its marks.
   send.
 - **A bare mark**, an item with an output slot and no change, takes its own
   path (`judge.rs`'s `bare`): its slot from the item, a slot at or past the
-  group's count left out before the stream table, then the repeat and
+  smaller of the group's count and `wire`'s 4,096 (`GroupOpts::bare_slots`,
+  since stage M's review) left out before the stream table, then the repeat and
   `gap` checks, then a record of its own, kind 2, with no key
   (`srchi-marks.12`; `batch.rs`'s `Put::Mark`, `tail.rs`'s `Kind::Mark`).
   Its answer is done with no version, sent when its record commits. The
@@ -478,11 +480,14 @@ part in bits 12 to 62, and its numbers are its marks.
 - **Its apply**, from tail rows or from bytes, raises its slot's sequence
   and its stream's mark, keeps its answer and makes no notice; a gain's
   and a drop's fold give it a tail row. A committed bare mark to a slot at or
-  past the count is a kernel fault, and the panic names `srchi-marks.12`.
+  past that bound is a kernel fault, and the panic names `srchi-marks.12`.
 - **`marks(h, f)`**, a view, gives each deriver's stream of name part `h`
-  with its slot and its applied mark, 0 until the apply notes it, never a
-  mark still in the tail (`srchi-marks.14`, in `streams.rs`'s `marks_of`,
-  which PK7 counts as a walk of every stream). Its form at the WASM seam
+  with its slot and its applied mark, never a mark still in the tail
+  (`srchi-marks.14`, in `streams.rs`'s `marks_of`, which PK7 counts as a
+  walk of every stream). Since stage M's review it gives only a stream
+  whose mark is above 0, so a stream the judge made for an ask left out,
+  a `gap` or a lost tail is not given, and a leader gives what a follower
+  of the same log gives. Its form at the WASM seam
   comes with the server's step S6.
 
 `tests/judge.rs`, `tests/lead.rs` and `apply.rs`'s and `streams.rs`'s
