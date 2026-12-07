@@ -144,7 +144,8 @@ One `Links` per server process, owned by its Node, with a door like the kernel's
 ```rust
 pub enum Input<'a> {
     Loaded  { group: GroupNo, slots: &'a [u16], seqs: &'a [u64] },
-    Sub     { link: LinkId, sub: u32, sel: Selector<'a>, mode: Mode, group: GroupNo, cursor: Cursor<'a> },
+    Sub     { link: LinkId, sub: u32, sel: Selector<'a>, mode: Mode, group: GroupNo, cursor: Cursor<'a>,
+              check: Option<&'a [u8]> },  // E8's parts 1 to 4, when a check rode the SUB
     End     { link: LinkId, sub: u32 },
     Applied { group: GroupNo, batch: &'a [u8], applied: u64 },
     Sent    { link: LinkId, bytes: usize },
@@ -160,9 +161,9 @@ pub enum Effect {
 // Links::step(&mut self, Input, &mut Effects); Links::seal(&mut self, &mut Effects): the link step
 ```
 
-A `LinkId` says whether the link is local; for a local link `flow` gives values, not frame bytes, and Node turns them into what the line hands up (item kind 1, and the end).
+A `LinkId` says whether the link is local; for a local link `flow` gives values, not frame bytes, and Node hands them up as items of kind 1 and 11 (the server page's E9). A check that rode a `SUB` comes in with it, and the first `SNAP` carries it.
 
-- **A `SUB` in state mode.** The fold must be loaded (`subscribe.1`) and at or past the cursor in every slot (`subscribe.2`), else `END retry` (`subscribe.7`); a cursor of another resource or epoch gets `END bad-cursor`. If every cursor is at or above the ring's floor, the subscription joins at the ring's first batch with a record past a cursor. Else `NeedPicture`: between two steps Node walks `Group::rows` into `flow`'s `SnapWriter`, each slot's sequence from `Group::table` *(checked: view.rs:117, :133)* (`subscribe.3`), sent in parts under a cap (`subscribe.37`). A kind 3 read walks one partition, then `END end` (`subscribe.28`).
+- **A `SUB` in state mode.** The fold must be loaded (`subscribe.1`) and at or past the cursor in every slot (`subscribe.2`), else `END retry` (`subscribe.7`); a cursor of another resource or epoch gets `END bad-cursor`. If every cursor is at or above the ring's floor, the subscription joins at the ring's first batch with a record past a cursor. Else `NeedPicture`: Node walks `Group::rows` into `flow`'s `SnapWriter` (when, the server page 2.11), each slot's sequence from `Group::table` *(checked: view.rs:117, :133)* (`subscribe.3`), sent in parts under a cap (`subscribe.37`). A kind 3 read walks one partition, then `END end` (`subscribe.28`).
 - **A `SUB` in log mode** (mode 2, selector 1), from a local link only in slice 1. The same checks; every cursor at or above its slot's floor, it joins as above and gets each later batch whole, in offset order (`subscribe.4` to `.6`); any below, `END expired`, its field 4 the ring's floors as a cursor (SHAPES 7.6). No picture. The reader's next move (`derive-loop.6` to `.8`) is the deriver's page's.
 - **An applied batch** comes only after this server applied it, from a loaded fold, up to the applied offset (`subscribe.4`, `.5`). One walk hashes each record's partition, or reads a bare mark's field 11, and finds the slots touched (`positions.1`). The batch joins the ring; the group's shared part (the run's count and the batch's records as they are) is built once (`subscribe.32`); each state subscriber gets its head (sub number, slots touched, runs, its first time step, `subscribe.41`) and a reference to it (`subscribe.6`).
 - **The ring** keeps a group's last batches under a byte cap *(a dial: 4 MB, a guess)*, with each slot's floor: the highest sequence of that slot in a batch it dropped. After a restart Node applies the committed entries again and hands each to `flow`, so the ring refills up to its cap *(reasoned: the server page remakes Node from them)*.
@@ -310,9 +311,9 @@ Small commits, each green on 5.6. Sizes are lines with tests, each a guess.
 | C4 | lens, writes, sessions and caller-supplied streams, routing, the call, errors, the open, on a scripted server | C2, C3 | C-open, C-write, C-answer, C-link; CL1, CL2 | 1,500 |
 | F1 | `flow`: both modes, the ring, the queue, the link step, its `rule!` sites | W1 | F-flow; CL4, CL5 | 1,500 |
 | C5 | selections, fold, commit objects, `connect`, `get` | C3; `data` 5's pre-release (`lane()` with versions, the version column) | C-select, C-fold; CL3, CL6 | 1,300 |
-| C6 | client and `flow` in the full-stack world; harness, histories, monitors | the server page's world and Node-to-flow calls; the kernel's stage B | writes-only seeds; F-02, F-04, `total` | 800 |
-| C7 | the lease and the lapse | the server page's leader half of sessions; the client model's lapse | `lapse`; M-lease | 300 |
-| C8 | the call through the stack | the kernel's stage D (D4 after card 0009); the server page's method step | call seeds; CL7 | 300 |
+| C6 | client and `flow` in the full-stack world; harness, histories, monitors | the server page's S4 (the world) and S3f (Node with `flow`); the kernel's stage B | writes-only seeds; F-02, F-04, `total` | 800 |
+| C7 | the lease and the lapse | the server page's S5b (the leader's half of sessions); the client model's lapse | `lapse`; M-lease | 300 |
+| C8 | the call through the stack | the kernel's stage D (D4 after card 0009); the server page's S7 | call seeds; CL7 | 300 |
 | C9 | 5.4's plants; Porcupine on every seed; the 1,000-seed reading | C6 to C8; the client model | 5.4 caught; reach counts | 500 |
 
 F1 is what the deriver's read needs from this page (its R4). **The client model** (spec/slices.json: a stall check, a lapse not yet committed, two resources on one link) runs outside this page. Two resources on one link must pass before C6 merges; if not, a link per resource, and only C3, C4's open and F1 change. The lapse must pass before C7; if not, the server page's step changes, not the client.
