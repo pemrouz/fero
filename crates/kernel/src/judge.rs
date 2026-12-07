@@ -147,7 +147,7 @@ impl Group {
     /// Judges the `k`th ask of the step.
     fn judge(&mut self, c: &mut Chunks, ask: &Ask<'_>, k: u32, fx: &mut Effects) {
         let p = &ask.parts;
-        let ch = p.write.change;
+        let ch = &p.write.change;
         let mask = u16::try_from(self.opts.slots - 1).expect("kernel: at most 65,536 slots");
         // The slot from the partition's step alone. Off, from the whole row
         // key, so two rows of one partition may part.
@@ -218,7 +218,7 @@ impl Group {
             self.nothing(ask, slot, sid, &numbers, spot_of(end.at), end.version, mark, fx);
             return;
         }
-        let w = self.open.put(&mut self.seq, slot, &numbers, Put::Change(&ch));
+        let w = self.open.put(&mut self.seq, slot, &numbers, Put::Change(ch));
         touch!(self.tally, seqs, 8);
         let v = version_of(w.seq);
         let mut spot = spot_of(end.at);
