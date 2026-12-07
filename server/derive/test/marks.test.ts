@@ -27,6 +27,7 @@ class Groups {
   marks: MarkAt[] = []
   /** What happened, in order: `marks`, `write <row>`, `take`. */
   readonly log: string[] = []
+  #epoch = 0
   #seq = 0
   #waiters: (() => void)[] = []
 
@@ -46,9 +47,15 @@ class Groups {
 
   /** Commits a row as another process would. */
   put(p: string, row: string, value: unknown): Parts {
-    const version = { epoch: 0, seq: ++this.#seq }
+    const version = { epoch: this.#epoch, seq: ++this.#seq }
     this.committed.set(key(p, row), { version, value })
     return version
+  }
+
+  /** A new leader's term: versions go on in the next epoch, their sequences from 1 again. */
+  newEpoch(): void {
+    this.#epoch++
+    this.#seq = 0
   }
 
   /** Answers each `#groups` write not yet answered, in the order sent. */
@@ -73,9 +80,9 @@ class Groups {
     this.s.flush()
   }
 
-  /** A take: the local copy catches up with what is committed. */
-  take(): void {
-    this.applied = new Map(this.committed)
+  /** A take: the local copy catches up with what is committed, up to sequence `upTo` only when given, as a copy that lags. */
+  take(upTo = Infinity): void {
+    this.applied = new Map([...this.committed].filter(([, r]) => r.version.seq <= upTo))
     this.log.push('take')
     const w = this.#waiters
     this.#waiters = []
@@ -173,6 +180,7 @@ test('the lowest is over each source slot\'s joined slots and home, a slot with 
   for (const [marks, joined, want] of rows) assert.deepEqual([...lowest(H, marks, joined, H0)].sort(), want, JSON.stringify(want.map(([s, m]) => [s, String(m)])))
   assert.throws(() => lowest(H, [{ slot: A, stream: sid(namePart('other'), 1), mark: 1n }], [], H0), /not one of name part/)
   assert.throws(() => lowest(H, [{ slot: A, stream: 1n, mark: 1n }], [], H0), /not one of name part/, 'bit 63 clear')
+  assert.throws(() => lowest(H, [at(1, 4096, 1, 255)], [], H0), /a mark at slot 4096/)
   assert.deepEqual([...lowest(H, [at(1, H0, 9, 255), at(1, H0, 4, 255)], [], H0)], [[1, 4n * 256n + 255n]], 'two marks at one slot: the lower')
   assert.deepEqual([...lowest(H, [at(1, H0, 4, 255), at(1, H0, 9, 255)], [], H0)], [[1, 4n * 256n + 255n]], 'in either order')
 })
@@ -182,7 +190,7 @@ test('a joined-slot row reads as two whole slots below 4,096; other rows are lef
   assert.deepEqual(joinOf('j:0:0'), [0, 0])
   assert.equal(joinOf('home:x'), null)
   assert.equal(joinOf(claimRow(H)), null)
-  for (const bad of ['j:', 'j:1', 'j:01:2', 'j:1:4096', 'j:1:2:3', 'j:-1:2', 'j:1:2 ']) assert.throws(() => joinOf(bad), /does not read/, bad)
+  for (const bad of ['j:', 'j:1', 'j:01:2', 'j:1:02', 'j:1:4096', 'j:4096:1', 'j:1:2:3', 'j:-1:2', 'j:1:2 ']) assert.throws(() => joinOf(bad), /does not read/, bad)
 })
 
 // ---- A life's start ----
@@ -229,6 +237,41 @@ test('the barrier wants its own home row\'s version: one an earlier life wrote d
   const p = start(s, g)
   await drive(s, g, [p], { takes: false, rounds: 6 })
   assert.equal(await settled(p), false, 'the old row\'s version is below the answer\'s')
+  await drive(s, g, [p])
+  assert.deepEqual((await p).joined, [[1, 100]])
+})
+
+test('the barrier waits until the local copy reaches the home row, however many takes that needs (joined-slots.2)', async () => {
+  const { s, g } = await server()
+  g.marks = [at(1, HOME, 9, 255)]
+  const join = g.put(P, 'j:1:100', { s: 1, o: 100 })
+  const p = start(s, g)
+  // Takes that stop short of the home row: the copy lags behind the join.
+  for (let i = 0; i < 4; i++) {
+    s.pump()
+    await settle()
+    g.answer()
+    await settle()
+    g.take(join.seq - 1)
+    await settle()
+  }
+  assert.ok(g.log.includes(`write ${homeRow(NAME)}`))
+  assert.equal(await settled(p), false, 'takes that do not reach the home row do not pass it')
+  await drive(s, g, [p])
+  assert.deepEqual((await p).joined, [[1, 100]])
+})
+
+test('the barrier compares versions with their epochs: an earlier life\'s row at a higher sequence of an older epoch does not pass it', async () => {
+  const { s, g } = await server()
+  for (let i = 0; i < 9; i++) g.put(P, `x:${i}`, i)
+  g.put(P, homeRow(NAME), { slot: HOME })
+  g.take()
+  // A new epoch: the home write's answer is (1, 2), below the old row's (0, 10) by sequence alone.
+  g.newEpoch()
+  g.put(P, 'j:1:100', { s: 1, o: 100 })
+  const p = start(s, g)
+  await drive(s, g, [p], { takes: false, rounds: 6 })
+  assert.equal(await settled(p), false)
   await drive(s, g, [p])
   assert.deepEqual((await p).joined, [[1, 100]])
 })
@@ -288,7 +331,7 @@ test('the claim: none, it is written under version 0 and the life goes on; its o
 test('two names under one name part start together: the claim\'s race goes to one, the other stops config (pick 4)', async () => {
   for (const first of [0, 1]) {
     const { s, g } = await server()
-    const names = ['by-day', 'by-week']
+    const names = first === 0 ? ['by-day', 'by-week'] : ['by-week', 'by-day']
     const ps = names.map((n) => start(s, g, n, H))
     for (const p of ps) p.catch(() => undefined)
     await drive(s, g, ps)
@@ -338,6 +381,36 @@ test('a claim race lost to conflict: the barrier again, then the winner\'s claim
   assert.equal(((await why(p)) as FeroError).code, 'config')
   assert.equal(g.log.filter((x) => x === `write ${homeRow(NAME)}`).length, 2, 'the home row again: the barrier passed again')
   assert.equal(g.log.filter((x) => x === `write ${claimRow(H)}`).length, 1)
+})
+
+test('two lives of one name start together: both go on, one claim written and one refused (the two configuration)', async () => {
+  const { s, g } = await server()
+  const ps = [start(s, g), start(s, g)]
+  await drive(s, g, ps)
+  await Promise.all(ps)
+  assert.equal(g.log.filter((x) => x === `write ${claimRow(H)}`).length, 2, 'both tried; one lost the race and read its own name')
+})
+
+test('a claim row with no name stops the life, as another name\'s does (pick 4)', async () => {
+  const { s, g } = await server()
+  g.put(P, claimRow(H), {})
+  g.take()
+  const p = start(s, g)
+  p.catch(() => undefined)
+  await drive(s, g, [p])
+  assert.equal(((await why(p)) as FeroError).code, 'config')
+})
+
+test('#groups destroyed: the start ends destroyed, a FeroError', async () => {
+  const { s, g } = await server()
+  const groups = s.client.resource(GROUPS, ['a'])
+  s.client.destroy(groups)
+  const p = restart({ client: s.client, groups, target: TARGET, name: NAME, h: H, local: g.local })
+  p.catch(() => undefined)
+  await drive(s, g, [p])
+  const e = await why(p)
+  assert.ok(e instanceof FeroError)
+  assert.equal(e.code, 'destroyed')
 })
 
 test('a claim answered done but skipped is no win: the barrier again, then the claim read again (pick 4)', async () => {
