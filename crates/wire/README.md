@@ -221,7 +221,10 @@ or is the one legal form. `tests/alloc.rs` scans `hand.rs` and checks that the w
 keep the buffer's block and the read a warm room's. The golden files of
 the form `hand-in` (`golden/hand-*.txt` and `golden/bad-hand-*.txt`, 39
 files) are read by `tests/golden.rs` and by the simulator's plain codec,
-whose reader is written from the page alone.
+whose reader is written from the page alone. The simulator also holds the
+two readers to each other over 1.2 million seeded hand-ins, legal and
+bent: they must take the same bytes and refuse the same bytes
+(`crates/sim/tests/hand_readers.rs`).
 
 ## The edits and `data` 5
 
