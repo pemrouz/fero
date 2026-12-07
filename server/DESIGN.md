@@ -90,6 +90,15 @@ for (let ev = wasm.step(); ev.kind !== END; ev = wasm.step()) {
 - **Tape exports**: each server's tape since the last read; each tape's pointer and length at an address fixed at reset, for a trap (the recorder page's 2.5).
 - **1,000 seeds**: `node world/run.ts --config <c> --seeds <a>..<b> --shard <i>/<n>` (V5-32).
 
+**As built at S2**, before its first run. `Outside` holds `Start` and `End`; `Turn`, `Deliver` and `ClientTick` come with the steps that make them (S4). A world says whether a life's start runs outside: `World::starts_outside`, false unless it says so, and false for P2's world and the model's. In a world that says so:
+
+1. `step` gives a `Start` for each server, 0 up, after `begin` and before tick 0's phase 1.
+2. In phase 3 it gives a server's `Start` right after that server's restart, before the next server's restart is looked at, so a life's app code runs before the tick's messages are handed over.
+3. A restart made between steps (`restart_now`, `heal`) gives its `Start` at the next `step`, before the run moves on. A crash between steps takes back a `Start` not yet given for that server: the life it was for is gone.
+4. A `Start` puts its own tag (`0x0e`) and the server into the trace when `step` gives it. It is not an event: the events count calls into a replica, and the app code's calls count themselves. The app code acts on the world between steps through `act`, as a script does.
+
+In every world, `step` gives `End` when the tick about to run is the chaos's `ticks`, looked at only between ticks; it puts nothing into the trace, `end` stays the caller's, and a `step` after `End` gives `End` again. `tick` runs one tick through the same code as `step`, and refuses by name a world whose starts run outside, which only `step` can drive. `run_seed` is `begin`, `run`, `end`. So P2's seeds and the model's scripts, which tick, run through the new code, and gates 5 and 6 hold it to their bytes. The toy outside step is a world in `exec.rs`'s tests whose starts run outside and send a message through `act`. Its tests hold each order above, the trace's tag, a crash taking back a start, and the same hash for the same seed. The WASM export comes with the world (S4).
+
 ### 2.2 Time and ids
 
 **World time** is `START + tick × 1 ms`; Node's writer time is the same, given at each `Seal { clock }` *(checked: DESIGN 2.4)*. **`fero.now()`, `fero.id()`**: world time and the life's seed (`world.2`). **`ctx.now()`**: world time when called, so it moves across awaits. **`ctx.id()`**: a seed of the life's seed and the call's link and ask number, from its kind 2 item (`world.5`); links are numbered once a life and ask numbers rise, so no two calls share a seed, root calls included *(reasoned)*. The clock and random source are `client/src/world.ts` (the client page's file; `world.2`'s and `world.5`'s sites are here). An unbound name under a world is refused `unbound` (127) before any frame leaves (`world.1`).
