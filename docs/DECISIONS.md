@@ -355,9 +355,7 @@ Decision:
 4. **No quiet machine is bought.** Timed bars are judged on the owner's own laptop when it is on and idle. Readings on the cloud box stay provisional. What needs three separate disks (P7) is owed before release. This replaces V5-41 item 3 as to where timed bars are judged and when P7 is owed.
 
 REJECTED:
-- Option B, the apply's change only: 24 of 28 by the rows meets the bar by one, but 22 by the world's monitors does not, and stage D's T4 stays out of reach.
-- Option C, keep 23 of 28: the bar is missed now and at stage D.
-- A new switched off form for `writer-judging.7`, or new ids to split joined plants: written after the run as well, and new ids need rule budget past slice 1's one spare.
+- Option B, the apply's change only (24 of 28 by the rows, 22 by the world's monitors), and option C, keep 23 of 28: not taken. The answer gave no reasons beyond the choice of A.
 
 Consequences:
 - crates/kernel/DESIGN.md 4.1 and the leader-path page list the four rows widened, each with a line saying the widening came after the run by this answer. DESIGN 7.2's point "T4 under its bar at stage B" closes with the new run's two counts; 7.3 item 2, B9's row, 5.4 gate 10 and STATUS say the same.
