@@ -85,8 +85,9 @@
 //! end from the log the copy holds, so it cannot judge between a seal and
 //! its append or drop, where the sealed batch is in no log; the world
 //! judges nothing there. So these runs judge nothing there, and the runs
-//! without the plain model, which do, stay as they are. Each seed of a
-//! run with the plain model draws from a stream of its own. Every kind a
+//! without the plain model, which do, stay as they are. Each seed of
+//! every run draws from a stream of its own (since step D3 the first two
+//! runs' seeds too). Every kind a
 //! run without the plain model must see, its run with it must see too,
 //! but for the asks judged between a seal and its append or drop.
 //!
@@ -704,13 +705,12 @@ fn run(seed: u64, steps: u32, calls: bool, hands: bool, plain: bool, seen: &mut 
     let mut runs = Calls::default();
     let mut si = [StandIn::default(), StandIn::default()];
     let count = |n: usize| u64::try_from(n).unwrap();
-    // The runs without hand-ins start their draws at the seed times the
-    // step of the draw itself, so two seeds next to each other draw one
-    // stream, one draw apart. The runs with hand-ins, and each run with
-    // the plain model beside, start at the seed times another odd number,
-    // so each seed's stream is its own.
-    let start = if hands || plain { 0x2545_f491_4f6c_dd1d } else { 0x9e37_79b9_7f4a_7c15 };
-    let mut d = Draw(seed.wrapping_mul(start));
+    // Each run starts its draws at the seed times an odd number that is
+    // not the step of the draw itself, so each seed's stream is its own.
+    // Until step D3 the runs without hand-ins and without the plain model
+    // started at the seed times that step, so two seeds next to each other
+    // drew one stream, one draw apart.
+    let mut d = Draw(seed.wrapping_mul(0x2545_f491_4f6c_dd1d));
     let mut writers: Vec<Writer1> = (0..3).map(|_| Writer1::default()).collect();
     let mut versions: Vec<(Key, Version)> = Vec::new();
     let (mut link, mut term, mut commit, mut time) = (0u64, 0u64, 0u64, 0u64);
