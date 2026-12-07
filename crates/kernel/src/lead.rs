@@ -103,7 +103,7 @@ impl Group {
             self.term
         );
         let mut waits = self.open.count > 0;
-        self.tail.waiting(&mut |_| waits = true);
+        self.tail.waiting(&mut |_, _| waits = true);
         assert!(
             !waits,
             "kernel: a gain of term {term} while answers wait on records judged before it; a copy judges in the \
@@ -131,12 +131,10 @@ impl Group {
         rule!("writer-judging.3", {
             unknown = true;
         });
-        self.tail.waiting(&mut |a| {
-            fx.answers.push(if unknown {
-                Answer { code: UNKNOWN, version: None, current: None, skipped: false, ..a }
-            } else {
-                a
-            });
+        self.tail.waiting(&mut |a, hand| {
+            let a =
+                if unknown { Answer { code: UNKNOWN, version: None, current: None, skipped: false, ..a } } else { a };
+            fx.give(a, hand);
         });
         // This term's running calls go: no run can end here any more.
         self.calls.lost(fx);
@@ -165,13 +163,15 @@ impl Group {
     pub(crate) fn dropped(&mut self, c: &mut Chunks, target: Option<u32>, tail: &[Entry<'_>], fx: &mut Effects) {
         let code = if target.is_some() { MOVED } else { NO_LEADER };
         // A plain write's answer names the transfer's target; an answer to
-        // a copy of a call is `unknown` (DESIGN 2.7).
-        let d = self.tail.drop_answers(&mut |a, call| {
-            fx.answers.push(if call {
+        // a copy of a call or to a handed-in write is `unknown` (DESIGN
+        // 2.7).
+        let d = self.tail.drop_answers(&mut |a, call, hand| {
+            let a = if call {
                 Answer { code: UNKNOWN, version: None, current: None, skipped: false, ..a }
             } else {
                 Answer { code, version: None, current: None, skipped: false, server: target, ..a }
-            });
+            };
+            fx.give(a, hand);
         });
         // The calls whose take record went with the batch leave, while the
         // batch rows still say which batches were appended.

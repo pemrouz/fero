@@ -25,7 +25,12 @@
 //!   so a heap call that grows one shows as more room
 //!   ([`kernel::Group::room`]). After a warm-up the test names, no room
 //!   grows. Since step B8 the sum holds the window's buffers and the
-//!   caller's effects, which a take swaps with them.
+//!   caller's effects, which a take swaps with them. Since step D2 each
+//!   step also takes a call and ends the call taken the step before, by
+//!   a hand-in with up to two writes: with a write the end waits for the
+//!   commit and its value is kept, with none the answer goes at once,
+//!   and every fifth call throws. The sum holds the running calls' room
+//!   and the effects that name a handed-in write's answer and an end.
 
 extern crate alloc;
 
@@ -33,15 +38,16 @@ use std::fs;
 use std::path::Path;
 
 /// The files a record runs through: the door, the judge, a call's take
-/// and the calls that run, the open batch and the seal, the tail, the
-/// apply and the fold, the window and the take, and the tables they read
-/// and write.
+/// and the calls that run, a hand-in, the open batch and the seal, the
+/// tail, the apply and the fold, the window and the take, and the tables
+/// they read and write.
 const FILES: &[&str] = &[
     "group.rs",
     "input.rs",
     "effect.rs",
     "judge.rs",
     "calls.rs",
+    "hand.rs",
     "end.rs",
     "batch.rs",
     "tail.rs",
@@ -67,6 +73,11 @@ const LEFT_OUT: &[(&str, &str, &str)] = &[
     ("streams.rs", "pub(crate) fn new() -> Streams {", "a new group's stream table"),
     ("streams.rs", "fn grow(&mut self) {", "the stream index grows for new streams"),
     ("seq.rs", "pub(crate) fn new(slots: u32) -> Seq {", "a new group's slot sequences"),
+    (
+        "calls.rs",
+        "fn buffer(&mut self) -> u32 {",
+        "a new buffer for a kept value, only when more ends wait at once than ever before",
+    ),
     ("chunks.rs", "use alloc::boxed::Box;", "a chunk of places is a box"),
     ("chunks.rs", "pub struct Chunks {", "the list of chunks, by its type"),
     ("chunks.rs", "pub fn take(&mut self) -> u32 {", "a new chunk of places, which only new keys reach"),
@@ -254,9 +265,10 @@ mod common;
 mod room {
     use alloc::collections::VecDeque;
 
-    use kernel::{Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
+    use kernel::{CallAsk, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
     use wire::ask::{put_ask_write, AskParts, Guard};
-    use wire::change::{Step, Type};
+    use wire::change::{put_steps, Step, Type};
+    use wire::hand::{put_hand_in, put_number, Head, Outcome};
     use wire::value::{put_value, Value};
     use wire::{Keys, Reader};
 
@@ -271,6 +283,12 @@ mod room {
     const PER: u64 = 8;
     /// Batches committed but not yet applied: the apply lags.
     const LAG: usize = 2;
+    /// The stream the calls are in, past the writers', and the link they
+    /// come up on.
+    const CALL_STREAM: u64 = 5;
+    const CALL_LINK: u32 = 7;
+    /// The most bytes of text a call's value holds.
+    const VALUE: u64 = 64;
 
     /// A small seeded source of numbers.
     struct Seeded(u64);
@@ -339,8 +357,43 @@ mod room {
         W { ty, key, path, value }
     }
 
+    /// One write's bytes, as an ask holds one.
+    fn put_write(out: &mut Vec<u8>, w: &W) {
+        let key = rows(w.key);
+        let rows: Vec<Step<'_>> = key.iter().map(|s| Step::Text(s)).collect();
+        let path: Vec<Step<'_>> = w.path.iter().map(|s| Step::Text(s)).collect();
+        let value = w.value.as_ref().map(enc);
+        put_ask_write(out, w.ty, &rows, &path, None, value.as_deref(), Guard::None);
+    }
+
+    /// How the call a step ends does so: the writes its handler hands in,
+    /// each a whole set, and how many bytes of text its value holds. With
+    /// a write the end waits for the step's commit, so the value is kept;
+    /// with none the call is answered at once. Every fifth call throws.
+    struct Run {
+        writes: Vec<W>,
+        value: u64,
+    }
+
+    /// A handler's write: a whole set of a short row on one of the two
+    /// keys the handlers keep to themselves, past the known keys.
+    fn handed(k: u64, n: u64) -> W {
+        W { ty: Type::Update, key: KEYS + k, path: vec![], value: Some(row(0, n)) }
+    }
+
+    /// A steady run: up to two writes, and a value of a drawn length. It
+    /// draws from a source of its own and writes short rows on keys of its
+    /// own, so the asks' draw and the long rows' buffers are what they
+    /// were before the calls came: those buffers' room falls off slowly,
+    /// and the warm-up below is measured on that draw.
+    fn run(r: &mut Seeded, n: u64) -> Run {
+        let writes = (0..r.below(3)).map(|_| handed(r.below(2), n)).collect();
+        Run { writes, value: r.below(VALUE + 1) }
+    }
+
     /// The caller: one group, its chunks and effects, the log's batches
-    /// not yet applied, and the free list of buffers.
+    /// not yet applied, the free list of buffers, how many calls it gave,
+    /// and the call the last take handed up.
     struct Caller {
         g: Group,
         c: Chunks,
@@ -349,22 +402,24 @@ mod room {
         index: u64,
         log: VecDeque<(u64, Vec<u8>)>,
         free: Vec<Vec<u8>>,
+        calls: u64,
+        running: Option<Reply>,
+        answered: u64,
     }
 
     impl Caller {
-        /// One step: `writes` judged, sealed into a buffer from the free
-        /// list, appended and committed; then the batches more than
-        /// `LAG` behind applied, each buffer given back once applied.
-        fn step(&mut self, r: &mut Seeded, writes: &[W]) {
+        /// One step: `writes` judged; a call taken; the call the last
+        /// take handed up ended by a hand-in, as `run` says; all of it
+        /// sealed into a buffer from the free list, appended and
+        /// committed; then the batches more than `LAG` behind applied,
+        /// each buffer given back once applied; then a take, which hands
+        /// the new call up.
+        fn step(&mut self, r: &mut Seeded, writes: &[W], run: &Run) {
             let bytes: Vec<Vec<u8>> = writes
                 .iter()
                 .map(|w| {
-                    let key = rows(w.key);
-                    let rows: Vec<Step<'_>> = key.iter().map(|s| Step::Text(s)).collect();
-                    let path: Vec<Step<'_>> = w.path.iter().map(|s| Step::Text(s)).collect();
-                    let value = w.value.as_ref().map(enc);
                     let mut out = Vec::new();
-                    put_ask_write(&mut out, w.ty, &rows, &path, None, value.as_deref(), Guard::None);
+                    put_write(&mut out, w);
                     out
                 })
                 .collect();
@@ -385,6 +440,43 @@ mod room {
                 })
                 .collect();
             self.g.step(&mut self.c, Input::Asks(&asks), &mut self.fx);
+            // A call, in its own stream, on a known key's row.
+            self.calls += 1;
+            let token = Reply { link: CALL_LINK, tag: 2, ask: self.calls, session: 3 };
+            let key = rows(self.calls % KEYS);
+            let mut path = Vec::new();
+            put_steps(&mut path, &[Step::Text(&key[0]), Step::Text(&key[1])]);
+            let ask = CallAsk {
+                reply: token,
+                stream: CALL_STREAM,
+                number: self.calls,
+                floor: self.calls.saturating_sub(8),
+                copy: 0,
+                before: 0,
+                rows: Reader::new(&path).steps().unwrap(),
+            };
+            self.g.step(&mut self.c, Input::Call(ask), &mut self.fx);
+            // The call the last take handed up ends, with its writes.
+            if let Some(call) = self.running.take() {
+                let head = Head { resource: OPTS.resource, group: OPTS.group, link: call.link, ask: call.ask };
+                let value = enc(&Value::Text("v".repeat(usize::try_from(run.value).unwrap())));
+                let outcome = if call.ask % 5 == 0 {
+                    Outcome::Refused { code: 56, reason: &value }
+                } else {
+                    Outcome::Ended(&value)
+                };
+                let mut hand = Vec::new();
+                put_hand_in(&mut hand, &head, outcome, u64::try_from(run.writes.len()).unwrap());
+                for (w, number) in run.writes.iter().zip(1..) {
+                    put_number(&mut hand, number);
+                    put_write(&mut hand, w);
+                }
+                self.g.step(&mut self.c, Input::HandIn(&hand), &mut self.fx);
+                // With no write the call's take record, committed a step
+                // ago, is its newest: the answer goes at once.
+                assert_eq!(self.fx.ends.len(), usize::from(run.writes.is_empty()));
+                self.answered += u64::try_from(self.fx.ends.len()).unwrap();
+            }
             // The seal takes a buffer from the free list: the caller puts it
             // in the effects, and takes the sealed batch out by swap.
             let mut buffer = self.free.pop().unwrap_or_default();
@@ -396,6 +488,12 @@ mod room {
             self.index += 1;
             self.g.step(&mut self.c, Input::Appended { index: self.index, term: 1 }, &mut self.fx);
             self.g.step(&mut self.c, Input::Committed { index: self.index }, &mut self.fx);
+            // An end that waited leaves at the commit, with its value.
+            if let Some(end) = self.fx.ends.first() {
+                assert_eq!(u64::from(end.value.len), run.value + 2, "the value kept, whole");
+                self.answered += 1;
+            }
+            assert_eq!(self.answered + 1, self.calls, "each call but the step's own has ended and been answered, once");
             self.log.push_back((self.index, sealed));
             while self.log.len() > LAG {
                 let (index, data) = self.log.pop_front().unwrap();
@@ -405,6 +503,8 @@ mod room {
             // The take hands the window on by swap, and its effects come
             // back at the next step.
             self.g.step(&mut self.c, Input::Take, &mut self.fx);
+            assert_eq!(self.fx.calls.len(), 1, "the take hands the step's call up");
+            self.running = Some(self.fx.calls[0].reply);
         }
 
         /// The room of the group's buffers and the caller's that go round:
@@ -416,7 +516,11 @@ mod room {
             let log: u64 = self.log.iter().map(|(_, b)| cap(b.capacity())).sum();
             let notices = cap(self.fx.notices.capacity()) * cap(size_of::<kernel::Notice>());
             let fx = cap(self.fx.answers.capacity()) * 64 + cap(self.fx.batch.capacity());
-            self.g.room().steady() + free + log + fx + notices + cap(self.fx.arena.capacity())
+            let calls = cap(self.fx.calls.capacity()) * cap(size_of::<kernel::CallUp>());
+            let hands = cap(self.fx.hands.capacity()) * cap(size_of::<kernel::HandAnswer>());
+            let ends = cap(self.fx.ends.capacity()) * cap(size_of::<kernel::CallEnd>());
+            let runs = calls + hands + ends + cap(self.fx.results.capacity());
+            self.g.room().steady() + free + log + fx + notices + cap(self.fx.arena.capacity()) + runs
         }
     }
 
@@ -426,12 +530,17 @@ mod room {
     /// slowly (DESIGN 6, B6's row), and a key index table may double once
     /// for a step whose keys all fall in it (CP3's room, 5.6). On this seed
     /// the last room grew in round 1,908 of 60,000 *(measured once while
-    /// writing the test, and again at step B8 with a take each step and
-    /// the windows of the longest rows first)*; the test checks the 6,000
+    /// writing the test, again at step B8 with a take each step and the
+    /// windows of the longest rows first, and again at step D2 with a call
+    /// taken and a call ended each step)*; the test checks the 6,000
     /// rounds after a warm-up of 2,000. Without those windows first, the
     /// window's buffers last grew in round 2,225 of 8,000 *(measured at
     /// B8)*: a window of steady records reaches its most bytes only when
-    /// the draw puts enough long rows in one step.
+    /// the draw puts enough long rows in one step. With the handlers'
+    /// writes as whole sets of the three kinds on the known keys, the long
+    /// rows' buffers last grew in round 31,167 of 60,000 *(measured at
+    /// D2)*: more keys hold a long row at once only now and then. So the
+    /// handlers write short rows on keys of their own.
     const ROUNDS: u64 = 8_000;
     const WARM: u64 = 2_000;
 
@@ -439,6 +548,8 @@ mod room {
     #[allow(clippy::print_stdout)]
     fn steady_records_grow_no_buffer_after_their_warm_up() {
         let mut r = Seeded(7);
+        // The runs' own source.
+        let mut runs = Seeded(11);
         let mut caller = Caller {
             g: group(&OPTS),
             c: Chunks::new(),
@@ -447,15 +558,20 @@ mod room {
             index: 0,
             log: VecDeque::with_capacity(LAG + 2),
             free: Vec::with_capacity(LAG + 2),
+            calls: 0,
+            running: None,
+            answered: 0,
         };
         caller.g.step(&mut caller.c, Input::Gained { term: 1, tail: &[] }, &mut caller.fx);
         caller.g.step(&mut caller.c, Input::Listen(true), &mut caller.fx);
-        // Not steady: every key made, and every stream noted.
+        // Not steady: every key made, and every stream noted. Each step
+        // takes a call, and each but the first ends one, with no write.
+        let plain = Run { writes: Vec::new(), value: 0 };
         for k in 0..KEYS {
-            caller.step(&mut r, &[W { ty: Type::Update, key: k, path: vec![], value: Some(row(0, k)) }]);
+            caller.step(&mut r, &[W { ty: Type::Update, key: k, path: vec![], value: Some(row(0, k)) }], &plain);
         }
         for _ in 0..STREAMS * 4 {
-            caller.step(&mut r, &[W { ty: Type::Update, key: 0, path: vec![], value: Some(row(0, 0)) }]);
+            caller.step(&mut r, &[W { ty: Type::Update, key: 0, path: vec![], value: Some(row(0, 0)) }], &plain);
         }
         // Not steady: windows of the longest rows, one a step for as many
         // steps as the apply lags and three more, so each of the two
@@ -466,7 +582,10 @@ mod room {
         for _ in 0..LAG + 3 {
             let writes: Vec<W> =
                 (0..PER).map(|k| W { ty: Type::Update, key: k, path: vec![], value: Some(longest.clone()) }).collect();
-            caller.step(&mut r, &writes);
+            // And a run of the most writes, on both of the handlers' keys,
+            // whose end waits with the longest value.
+            let most = Run { writes: vec![handed(0, 0), handed(1, 0)], value: VALUE };
+            caller.step(&mut r, &writes, &most);
         }
         let places = caller.c.count();
         let mut last = caller.room();
@@ -480,7 +599,8 @@ mod room {
                     steady(&mut r, n, &mut here)
                 })
                 .collect();
-            caller.step(&mut r, &writes);
+            let run = run(&mut runs, n);
+            caller.step(&mut r, &writes, &run);
             let now = caller.room();
             if now != last {
                 grew.push((round, caller.g.room()));

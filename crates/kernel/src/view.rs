@@ -189,6 +189,14 @@ impl Group {
     /// the order judged, then each repeat or rest held until what it names
     /// commits (`tail.rs`). The commit hands them on.
     pub fn waiting(&self, f: &mut dyn FnMut(Answer)) {
+        self.tail.waiting(&mut |a, _| f(a));
+    }
+
+    /// The same, each with its number in its run when it answers a
+    /// handed-in write, as [`crate::HandAnswer`] gives it once the answer
+    /// leaves, else 0. A call whose handler ended and whose answer waits
+    /// is not among them: it is a running call still (`calls.rs`).
+    pub fn waiting_hands(&self, f: &mut dyn FnMut(Answer, u64)) {
         self.tail.waiting(f);
     }
 

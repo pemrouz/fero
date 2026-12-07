@@ -7,14 +7,13 @@
 //! Raft itself is driven from outside: the kernel takes Raft's facts (an
 //! index, a term, a commit) as plain numbers and the log's entries as bytes.
 //!
-//! Built so far (DESIGN 6, steps B1, B2, B4 to B8 and D1):
+//! Built so far (DESIGN 6, steps B1, B2, B4 to B8, D1 and D2):
 //! - `input`, `effect`, `group`: the door. [`Group::step`] is the one way
 //!   in that changes a group; it matches the [`Input`] and calls one
-//!   function, and gives back [`Effects`] in buffers the caller owns. Of
-//!   the inputs' functions the judge's, a call's, the seal's, the apply's,
-//!   the four of leadership, the take's and the listen's are built: the
-//!   other, the hand-in's, panics, naming its input and the step that
-//!   builds it;
+//!   function, and gives back [`Effects`] in buffers the caller owns.
+//!   Every input's function is built: the judge's, a call's, a hand-in's,
+//!   the seal's, the apply's, the four of leadership, the take's and the
+//!   listen's;
 //! - `view`: the read views, among them the reads as of the last take;
 //! - `tally`, with the `tally` feature: the counters the simulator's
 //!   coverage minima read;
@@ -58,11 +57,18 @@
 //!   (`stream-numbers.5`'s third site), the calls that run in the term the
 //!   copy leads in, what a take hands up, and a running call's `unknown`
 //!   at a loss and at a dropped batch. No table holds them for a copy to
-//!   be looked up in: a copy of a taken call is a repeat.
+//!   be looked up in: a copy of a taken call is a repeat. And a call's
+//!   answer at its handler's end, with its value, once every record of
+//!   its run has committed (`writer-judging.10`'s second site);
+//! - `hand`: a hand-in, what one turn of a call's handler hands down, read
+//!   strictly from SHAPES 10.2's bytes: each write judged by the judge's
+//!   own code with only the guard it carries (`writer-judging.9`), in the
+//!   slot leader's stream (`stream-numbers.12`), and a hand-in whose call
+//!   does not run here dropped as late (`stream-numbers.13`).
 //!
-//! What comes next: hand-ins, with a call's answer at its handler's end,
-//! and `retry` behind a live call. Bytes come from the `wire` crate. Each
-//! rule's code is wrapped in a `rule!` marker with the rule's id.
+//! What comes next: `retry` behind a live call. Bytes come from the `wire`
+//! crate. Each rule's code is wrapped in a `rule!` marker with the rule's
+//! id.
 //!
 //! Rules this crate keeps: no `std`, no `unsafe`, no I/O; it depends on
 //! `wire` and `rule` only; no hashed containers, no floats, and no `usize`
@@ -101,6 +107,7 @@ pub mod effect;
 mod end;
 mod fold;
 pub mod group;
+mod hand;
 pub mod index;
 pub mod input;
 pub mod judge;
@@ -120,7 +127,7 @@ pub use big::Big;
 pub use chunks::{Chunks, Share};
 #[cfg(feature = "tally")]
 pub use effect::Judged;
-pub use effect::{Answer, CallUp, Effects, Notice, Reply, Span, Verdict};
+pub use effect::{Answer, CallEnd, CallUp, Effects, HandAnswer, Notice, Reply, Span, Verdict};
 pub use group::Group;
 pub use index::Index;
 pub use input::{Ask, CallAsk, Entry, GroupOpts, Input};

@@ -1,0 +1,187 @@
+//! Hand-ins (DESIGN 2.5; the leader-path page's E3): what one turn of a
+//! call's handler hands down, as SHAPES 10.2's bytes.
+//!
+//! **The read.** A hand-in comes whole, one a step ([`Input::HandIn`]),
+//! and is read strictly with `wire::hand::read` before anything changes.
+//! Bytes the read refuses, a hand-in for another resource or group, and
+//! one for group "none" (a root call's end, which no group's kernel takes)
+//! are the caller's fault: a panic that names the fault.
+//!
+//! **Its call.** A hand-in names its call by the link and the ask number
+//! of the ask taken (field 2). The running calls are walked for a token
+//! with both (`calls.rs`). A hand-in is late when this copy leads in no
+//! term or no running call has them (`stream-numbers.13`): each of its
+//! changes is answered `unknown` at once, judged `Dropped`, and leaves no
+//! record, and its outcome is not read.
+//!
+//! **A handed-in write** is judged at the log end as an ask's write is,
+//! by the judge's own code (`judge.rs`): each change is made an ask of one
+//! write and given to the judge, one at a time. Its stream is the slot
+//! leader's own, [`OWN`], and its number the slot's next sequence, the one
+//! its record takes, with its floor that number (`stream-numbers.12`), so
+//! it passes the stream check by construction. Its guard is the one the
+//! change carries (`writer-judging.9`). The rest is an ordinary write's,
+//! and a refusal is a first send's.
+//!
+//! **Its answer** is an answer like any other, with the call's token and
+//! copy 0, and [`Effects::hands`] names it with the change's number in
+//! the run. One that waits is a rest of the tail (`tail.rs`), so a commit
+//! sends it in the order judged, and a loss and a drop answer it
+//! `unknown`.
+//!
+//! **The run.** Its numbers rise from one hand-in to the next: a hand-in
+//! whose first number is not above the run's last is the caller's fault.
+//! Each record a hand-in logs becomes the run's newest. An outcome of 1 or
+//! 2 ends the run, after its changes: the call's answer leaves once every
+//! record of the run has committed (`calls.rs`, `writer-judging.10`).
+//!
+//! [`Input::HandIn`]: crate::Input::HandIn
+
+use rule::rule;
+use wire::ask::{AskParts, Write};
+use wire::hand::{read, Head, Outcome};
+
+use crate::chunks::Chunks;
+use crate::effect::{Answer, Effects, Reply, Verdict};
+use crate::group::Group;
+use crate::input::Ask;
+use crate::judge::{count, judged};
+use crate::lead::UNKNOWN;
+
+/// The id of a slot leader's own stream, in which a handler's writes to
+/// its own group go (`stream-numbers.12`): the model's pick. SHAPES 5.2
+/// still owes it (the design, 7.2).
+pub(crate) const OWN: u64 = 0;
+
+impl Group {
+    /// E3: one hand-in, as SHAPES 10.2's bytes.
+    ///
+    /// # Panics
+    /// On bytes that do not read as a hand-in; on a hand-in for group
+    /// "none", or for another resource or group than this one; and on one
+    /// whose first number is not above the last its run was given. Each
+    /// before anything changes.
+    pub(crate) fn hand_in(&mut self, c: &mut Chunks, bytes: &[u8], fx: &mut Effects) {
+        let h = match read(bytes, &mut self.room.keys) {
+            Ok(h) => h,
+            Err(why) => panic!("kernel: a hand-in does not read as SHAPES 10.2's bytes: {why:?}"),
+        };
+        let head = h.head();
+        assert!(
+            !head.no_group(),
+            "kernel: a hand-in that names no group (SHAPES 10.2 field 1) is a root call's end, which no group's \
+             kernel takes"
+        );
+        let o = self.opts;
+        assert!(
+            head.resource == o.resource && head.group == o.group,
+            "kernel: a hand-in for group {} of resource {:02x?} (SHAPES 10.2 field 1) reached group {} of resource \
+             {:02x?}",
+            head.group,
+            head.resource,
+            o.group,
+            o.resource
+        );
+        let run = self.calls.find(head.link, head.ask);
+        // A hand-in whose call does not run here in this term is dropped.
+        // Off, it is judged all the same while the copy leads (the
+        // leader-path page's plant X4).
+        let late = self.term.is_none() || rule!("stream-numbers.13", run.is_none(), off = false);
+        if late {
+            self.drop_hand(&head, h.writes().map(|w| w.number), fx);
+            return;
+        }
+        let first = h.writes().next().map(|w| w.number);
+        if let (Some(i), Some(first)) = (run, first) {
+            let last = self.calls.last(i);
+            assert!(
+                first > last,
+                "kernel: a hand-in's first change is numbered {first} in its run (SHAPES 10.2 field 6), not above \
+                 {last}, the last number an earlier hand-in of the run gave"
+            );
+        }
+        // The token a write's answer carries: its call's, or the hand-in's
+        // two numbers alone when no call runs.
+        let reply = run.map_or_else(|| token(&head), |i| self.calls.reply(i));
+        let mut last = 0;
+        for w in h.writes() {
+            self.hand_write(c, reply, run, w.number, &w.write, fx);
+            last = w.number;
+        }
+        let Some(i) = run else { return };
+        if last != 0 {
+            self.calls.numbered(i, last);
+        }
+        match h.outcome() {
+            Outcome::Goes => {}
+            Outcome::Ended(value) => self.calls.end(i, 0, value, &self.tail, fx),
+            Outcome::Refused { code, reason } => self.calls.end(i, code, reason, &self.tail, fx),
+        }
+    }
+
+    /// A late hand-in: each change, by its number in the run, is answered
+    /// `unknown` at once and judged `Dropped`. Nothing is logged.
+    fn drop_hand(&mut self, head: &Head, numbers: impl Iterator<Item = u64>, fx: &mut Effects) {
+        let reply = token(head);
+        for number in numbers {
+            count!(self, hands_dropped);
+            fx.hand(fx.count(), number);
+            fx.answers.push(Answer {
+                reply,
+                copy: 0,
+                code: UNKNOWN,
+                version: None,
+                current: None,
+                skipped: false,
+                server: None,
+            });
+            judged(fx, Verdict::Dropped, None, 0);
+        }
+    }
+
+    /// One change of a hand-in, numbered `number` in its run, judged at
+    /// the log end as an ask of one write. `run`: its call's place in the
+    /// running calls, none when a late hand-in is judged.
+    fn hand_write(
+        &mut self,
+        c: &mut Chunks,
+        reply: Reply,
+        run: Option<u32>,
+        number: u64,
+        w: &Write<'_>,
+        fx: &mut Effects,
+    ) {
+        let mask = u16::try_from(self.opts.slots - 1).expect("kernel: at most 65,536 slots");
+        // The slot's next sequence, which the record takes if the write is
+        // taken (`batch.rs` holds the rule's site).
+        let next = self.seq.end(w.change.slot(mask)) + 1;
+        // The slot leader's own stream, numbered by the slot sequence, its
+        // floor that number. Off, the call's stream and number (the
+        // leader-path page's plant s04).
+        let own = (OWN, next, next);
+        let (stream, n, floor) = rule!("stream-numbers.12", own, off = run.map_or(own, |i| self.calls.as_call(i)));
+        // Only the guard the write carries. Off, not even that (the
+        // leader-path page's plant M5).
+        let guard = rule!("writer-judging.9", w.guard, off = wire::ask::Guard::None);
+        let write = Write { change: w.change, guard, marked: w.marked };
+        let parts = AskParts { stream, number: n, floor, copy: 0, before: 0, count: 1, write };
+        let (answers, records, stand) = (fx.count(), self.open.count, self.tail.stand());
+        self.asks(c, core::slice::from_ref(&Ask { reply, parts }), fx);
+        if fx.count() > answers {
+            // Answered at once.
+            fx.hand(answers, number);
+        } else {
+            self.tail.hand(stand, number);
+        }
+        if let (Some(i), true) = (run, self.open.count > records) {
+            // The record just logged is the run's newest.
+            self.calls.logged(i, self.tail.open_mark());
+        }
+    }
+}
+
+/// The token of a hand-in with no running call: its link and ask number
+/// alone.
+fn token(head: &Head) -> Reply {
+    Reply { link: head.link, tag: 0, ask: head.ask, session: 0 }
+}

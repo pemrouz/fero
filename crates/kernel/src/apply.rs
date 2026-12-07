@@ -102,8 +102,9 @@ use crate::window::Window;
 /// The buffers the apply reuses, entry after entry.
 #[derive(Debug, Default)]
 pub(crate) struct Room {
-    /// Where the batch's read keeps a wide object's keys.
-    keys: Keys,
+    /// Where a strict read keeps a wide object's keys: a batch's here, and
+    /// a hand-in's (`hand.rs`).
+    pub(crate) keys: Keys,
     /// The batch's changes' key hashes, in order.
     hashes: Vec<u32>,
     /// The fold's buffers.

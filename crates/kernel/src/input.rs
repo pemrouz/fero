@@ -82,8 +82,11 @@ pub enum Input<'a> {
     /// take record in the open batch (`calls.rs`). A caller steps it
     /// between two steps of `Asks`, in arrival order.
     Call(CallAsk<'a>),
-    /// E3: the writes a handler handed down, as SHAPES 10.2's bytes. Stage
-    /// D.
+    /// E3: one hand-in, as SHAPES 10.2's bytes: what one turn of a call's
+    /// handler handed down, its writes to this group and how the turn
+    /// ended (`hand.rs`). The kernel reads the bytes strictly before it
+    /// changes anything. A caller steps a server's hand-ins in the order
+    /// its main thread handed them down.
     HandIn(&'a [u8]),
     /// E5: close the open batch, stamped with this clock as writer time.
     Seal { clock: u64 },

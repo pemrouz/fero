@@ -1,15 +1,25 @@
 //! What one step of a group gives back (DESIGN 2.4): answers, the sealed
 //! batch, notices and the calls handed up, in buffers the caller owns.
 //!
+//! Every answer is in [`Effects::answers`]. Two side lists say what two
+//! kinds of them are, each by the answer's place there: [`Effects::hands`]
+//! the answers to handed-in writes, each with its number in the run, and
+//! [`Effects::ends`] the answers to calls at their handler's end, each
+//! with its value's bytes in [`Effects::results`]. An answer to a plain
+//! write is in neither, so [`Answer`] holds nothing for them.
+//!
 //! [`crate::Group::step`] clears the [`Effects`] it is given and keeps
 //! their capacity, so in steady state the buffers stop growing.
 
 use alloc::vec::Vec;
 
+use wire::num::len32;
 use wire::Version;
 
 /// The token an answer carries back to where its ask came from. The kernel
-/// copies it from the ask to the answer and never reads it.
+/// copies it from the ask to the answer. It reads two fields of it, and
+/// only of a running call's: the link and the ask number, by which a
+/// hand-in names its call (`hand.rs`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Reply {
     /// The link the answer goes out on.
@@ -42,7 +52,8 @@ pub struct Answer {
     pub server: Option<u32>,
 }
 
-/// Where some bytes sit in [`Effects::arena`].
+/// Where some bytes sit in a buffer of the effects: a notice's in
+/// [`Effects::arena`], a call's value in [`Effects::results`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Span {
     pub at: u32,
@@ -98,6 +109,29 @@ impl Notice {
 pub struct CallUp {
     pub reply: Reply,
     pub term: u64,
+}
+
+/// Which of a step's answers is a handed-in write's (SHAPES 10.3 kind 9):
+/// its `reply` is the call's token, and this gives the write's number in
+/// the run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HandAnswer {
+    /// The answer's place in [`Effects::answers`].
+    pub answer: u32,
+    /// The write's number in its run (SHAPES 10.2 field 6).
+    pub number: u64,
+}
+
+/// Which of a step's answers is a call's at its handler's end: its `reply`
+/// and copy number are the taken ask's, and its code is 0 for an end with
+/// a return value, else the refusal's code as the hand-in gave it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CallEnd {
+    /// The answer's place in [`Effects::answers`].
+    pub answer: u32,
+    /// Its value's bytes in [`Effects::results`] (SHAPES 4): the return
+    /// value with code 0, else the refusal's reason.
+    pub value: Span,
 }
 
 /// What the judge made of one ask.
@@ -163,7 +197,14 @@ pub struct Effects {
     pub listened: bool,
     /// With an `Apply`: how many notices it made.
     pub made: u32,
-    /// With `Asks`: one judgement an ask, in order.
+    /// Which answers are handed-in writes', in rising place.
+    pub hands: Vec<HandAnswer>,
+    /// Which answers are calls' at their handler's end, in rising place.
+    pub ends: Vec<CallEnd>,
+    /// The bytes the ends' spans point into.
+    pub results: Vec<u8>,
+    /// With `Asks`: one judgement an ask, in order. With a `HandIn`: one
+    /// a change.
     #[cfg(feature = "tally")]
     pub judged: Vec<Judged>,
 }
@@ -184,7 +225,40 @@ impl Effects {
         self.calls.clear();
         self.listened = false;
         self.made = 0;
+        self.hands.clear();
+        self.ends.clear();
+        self.results.clear();
         #[cfg(feature = "tally")]
         self.judged.clear();
+    }
+
+    /// How many answers the step has given: the place the next one takes
+    /// in [`Effects::answers`].
+    pub(crate) fn count(&self) -> u32 {
+        len32(&self.answers).expect("kernel: a step gives fewer than 2^32 answers")
+    }
+
+    /// Gives an answer that waited. `hand`: its number in the run when it
+    /// answers a handed-in write, else 0.
+    pub(crate) fn give(&mut self, a: Answer, hand: u64) {
+        if hand != 0 {
+            self.hands.push(HandAnswer { answer: self.count(), number: hand });
+        }
+        self.answers.push(a);
+    }
+
+    /// Names the answer at place `answer` a handed-in write's, numbered
+    /// `number` in its run.
+    pub(crate) fn hand(&mut self, answer: u32, number: u64) {
+        self.hands.push(HandAnswer { answer, number });
+    }
+
+    /// Gives a call's answer at its handler's end, with its value's bytes.
+    pub(crate) fn end(&mut self, a: Answer, value: &[u8]) {
+        let at = len32(&self.results).expect("kernel: a step's values are below 4 GiB");
+        let len = len32(value).expect("kernel: a value is below 4 GiB");
+        self.results.extend_from_slice(value);
+        self.ends.push(CallEnd { answer: self.count(), value: Span { at, len } });
+        self.answers.push(a);
     }
 }

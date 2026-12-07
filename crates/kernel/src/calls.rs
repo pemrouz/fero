@@ -19,14 +19,28 @@
 //! that record has committed.
 //!
 //! **The running calls.** For each call taken in the term this copy leads
-//! in, [`Calls`] keeps its reply token, its copy number and what its take
-//! record rests on, in the order taken, in room it uses again. A call
-//! leaves three ways:
-//! - its handler's end, which comes in a hand-in: step D2;
+//! in, [`Calls`] keeps its reply token, its copy number and what the
+//! newest record of its run rests on, in the order taken, in room it uses
+//! again. The newest record is the take record, until a hand-in logs one
+//! (`hand.rs`). A call leaves three ways:
+//! - its handler's end, which comes in a hand-in: its answer, with the
+//!   return value or the refusal's reason, once every record of its run
+//!   has committed (`writer-judging.10`);
 //! - a loss: `unknown`, after the answers that waited, in the order taken;
-//! - a dropped proposal: a call whose take record is in the batch dropped,
-//!   or in the open batch behind it, answers `unknown` and leaves; one
-//!   whose take record was appended stays (DESIGN 2.7).
+//! - a dropped proposal: a call whose newest record is in the batch
+//!   dropped, or in the open batch behind it, answers `unknown` and
+//!   leaves; one whose records were all appended stays (DESIGN 2.7).
+//!
+//! **A hand-in finds its call** by the link and the ask number of the
+//! token the call was taken with, the two fields of a token the kernel
+//! reads, by a walk of the running calls. Two running calls never share
+//! both: the take checks it.
+//!
+//! **An end that waits.** When a handler ends before every record of its
+//! run has committed, the answer's code and its value's bytes are kept
+//! here, the bytes in a buffer used again, until the commit that reaches
+//! the newest record. One commit answers the calls it frees in the order
+//! taken, after the tail's answers.
 //!
 //! **A take** hands up each call taken since the last take and still
 //! running, once, with the term ([`CallUp`]).
@@ -36,7 +50,7 @@
 use alloc::vec::Vec;
 
 use rule::rule;
-use wire::num::ix;
+use wire::num::{ix, len32};
 use wire::record::{Numbers, Outcome};
 use wire::Version;
 
@@ -54,47 +68,191 @@ use crate::tally::size;
 /// Done (SHAPES 11.7: 0).
 const DONE: u8 = 0;
 
+/// How a handler ended, kept while the call's answer waits.
+#[derive(Clone, Copy, Debug)]
+struct End {
+    /// The answer's code: 0 for an end with a return value, else the
+    /// refusal's code as the hand-in gave it.
+    code: u8,
+    /// Which buffer of [`Calls::values`] holds the value's bytes.
+    value: u32,
+}
+
 /// One running call.
 #[derive(Clone, Copy, Debug)]
 struct Run {
-    /// The token and the copy number of the ask taken, for its answer.
+    /// The token and the copy number of the ask taken, for its answer. A
+    /// hand-in names the call by the token's link and ask number.
     reply: Reply,
     copy: u64,
-    /// What its take record rests on, as a rest names it (`tail.rs`): the
-    /// number of its batch tagged with [`BATCH`], or an entry's index; 0
-    /// when it has no take record to wait for.
+    /// What the newest record of its run rests on, as a rest names it
+    /// (`tail.rs`): the number of its batch tagged with [`BATCH`], or an
+    /// entry's index; 0 when it has no record to wait for.
     on: u64,
+    /// The last number in the run a hand-in gave; 0 before the first.
+    last: u64,
+    /// The call's stream and number. `stream-numbers.12`'s off form reads
+    /// them, and nothing else does yet.
+    stream: u64,
+    number: u64,
+    /// How its handler ended, once it has, while the answer waits.
+    end: Option<End>,
 }
 
 impl Run {
+    /// The call's answer by `code`.
+    fn answer(&self, code: u8) -> Answer {
+        Answer { reply: self.reply, copy: self.copy, code, version: None, current: None, skipped: false, server: None }
+    }
+
     /// The answer of a call whose run this copy can no longer end.
     fn unknown(&self) -> Answer {
-        Answer {
-            reply: self.reply,
-            copy: self.copy,
-            code: UNKNOWN,
-            version: None,
-            current: None,
-            skipped: false,
-            server: None,
-        }
+        self.answer(UNKNOWN)
     }
 }
 
-/// The calls taken in the term this copy leads in whose run has not ended,
-/// in the order taken.
+/// The calls taken in the term this copy leads in that have not been
+/// answered, in the order taken.
 #[derive(Debug, Default)]
 pub(crate) struct Calls {
     runs: Vec<Run>,
     /// How many of them no take has handed up yet: the last ones.
     fresh: u32,
+    /// How many of them have ended and wait for their records' commit.
+    ended: u32,
+    /// The values kept for ends that wait, each in a buffer used again.
+    values: Vec<Vec<u8>>,
+    /// The buffers of `values` that no end holds.
+    free: Vec<u32>,
 }
 
 impl Calls {
     /// Its room in bytes, when the tally is built (CP1).
     #[cfg(feature = "tally")]
     pub(crate) fn room(&self) -> u64 {
-        crate::tally::cap(&self.runs)
+        use crate::tally::cap;
+        cap(&self.runs) + cap(&self.values) + cap(&self.free) + self.values.iter().map(cap).sum::<u64>()
+    }
+
+    /// The running call a hand-in names by `link` and `ask`, the link and
+    /// the ask number of the ask taken (SHAPES 10.2 field 2): its place.
+    pub(crate) fn find(&self, link: u32, ask: u64) -> Option<u32> {
+        self.runs.iter().zip(0u32..).find(|(r, _)| r.reply.link == link && r.reply.ask == ask).map(|(_, i)| i)
+    }
+
+    /// The token of the running call at `i`.
+    pub(crate) fn reply(&self, i: u32) -> Reply {
+        self.runs[ix(i)].reply
+    }
+
+    /// The last number in the run a hand-in gave the call at `i`; 0 before
+    /// the first.
+    pub(crate) fn last(&self, i: u32) -> u64 {
+        self.runs[ix(i)].last
+    }
+
+    /// A hand-in gave the call at `i` changes up to number `last`.
+    pub(crate) fn numbered(&mut self, i: u32, last: u64) {
+        self.runs[ix(i)].last = last;
+    }
+
+    /// The numbers a write carries as the call at `i` itself: the call's
+    /// stream and number, and a floor of 0. Only `stream-numbers.12`'s off
+    /// form reads them.
+    #[cfg_attr(not(feature = "switch"), allow(dead_code))]
+    pub(crate) fn as_call(&self, i: u32) -> (u64, u64, u64) {
+        let r = &self.runs[ix(i)];
+        (r.stream, r.number, 0)
+    }
+
+    /// A hand-in of the call at `i` logged a record, which rests on `on`:
+    /// the run's newest.
+    pub(crate) fn logged(&mut self, i: u32, on: u64) {
+        self.runs[ix(i)].on = on;
+    }
+
+    /// Whether every record of a run has committed, `on` naming what its
+    /// newest rests on.
+    fn due(tail: &Tail, on: u64) -> bool {
+        // A call's answer leaves only once every record of its run has
+        // committed. Off, at its handler's end (the leader-path page's
+        // plant s15).
+        rule!("writer-judging.10", tail.due(on), off = true)
+    }
+
+    /// The buffer that holds an end's value goes back for the next.
+    fn release(&mut self, e: End) {
+        self.values[ix(e.value)].clear();
+        self.free.push(e.value);
+    }
+
+    /// The call at `i` leaves the running calls, the others in their
+    /// order.
+    fn leave(&mut self, i: u32) -> Run {
+        if ix(i) >= self.runs.len() - ix(self.fresh) {
+            self.fresh -= 1;
+        }
+        self.runs.remove(ix(i))
+    }
+
+    /// A buffer of [`Calls::values`] that no end holds: one given back, or
+    /// a new one when more ends wait at once than ever before.
+    fn buffer(&mut self) -> u32 {
+        if let Some(at) = self.free.pop() {
+            return at;
+        }
+        self.values.push(Vec::new());
+        len32(&self.values).expect("kernel: fewer than 2^32 calls wait at once") - 1
+    }
+
+    /// E3: the handler of the call at `i` ended, with `code` and its
+    /// value's bytes: the return value with code 0, else the refusal's
+    /// reason. If every record of the run has committed the call is
+    /// answered now and leaves; else the code and the value are kept for
+    /// the commit that reaches its newest record. A second end takes the
+    /// first one's place.
+    pub(crate) fn end(&mut self, i: u32, code: u8, value: &[u8], tail: &Tail, fx: &mut Effects) {
+        if let Some(e) = self.runs[ix(i)].end.take() {
+            self.release(e);
+            self.ended -= 1;
+        }
+        if Calls::due(tail, self.runs[ix(i)].on) {
+            let r = self.leave(i);
+            fx.end(r.answer(code), value);
+            return;
+        }
+        let at = self.buffer();
+        self.values[ix(at)].extend_from_slice(value);
+        self.runs[ix(i)].end = Some(End { code, value: at });
+        self.ended += 1;
+    }
+
+    /// E6: a commit. Each call whose handler ended and whose records have
+    /// now all committed is answered, with its value, and leaves, in the
+    /// order taken.
+    pub(crate) fn committed(&mut self, tail: &Tail, fx: &mut Effects) {
+        if self.ended == 0 {
+            return;
+        }
+        let all = self.runs.len();
+        let first_fresh = all - ix(self.fresh);
+        let (mut kept, mut fresh) = (0, 0u32);
+        for i in 0..all {
+            let r = self.runs[i];
+            if let Some(e) = r.end {
+                if Calls::due(tail, r.on) {
+                    fx.end(r.answer(e.code), &self.values[ix(e.value)]);
+                    self.release(e);
+                    self.ended -= 1;
+                    continue;
+                }
+            }
+            self.runs[kept] = r;
+            kept += 1;
+            fresh += u32::from(i >= first_fresh);
+        }
+        self.runs.truncate(kept);
+        self.fresh = fresh;
     }
 
     /// E13: each call taken since the last take and still running goes up,
@@ -112,22 +270,29 @@ impl Calls {
     }
 
     /// E9: this copy leads no more, so it can end no run: each running
-    /// call answers `unknown`, in the order taken, and the set is empty.
-    /// Its room stays.
+    /// call answers `unknown`, in the order taken, ended or not, and the
+    /// set is empty. Its room stays, and each buffer that held a value.
     pub(crate) fn lost(&mut self, fx: &mut Effects) {
-        for r in &self.runs {
+        for i in 0..self.runs.len() {
+            let r = self.runs[i];
             fx.answers.push(r.unknown());
+            if let Some(e) = r.end {
+                self.release(e);
+            }
         }
         self.runs.clear();
         self.fresh = 0;
+        self.ended = 0;
     }
 
     /// E5: Raft dropped batch `dropped` (its local number). A call whose
-    /// take record is in it, or in the open batch behind it, answers
-    /// `unknown` and leaves, so no take hands it up after. Each other
-    /// call's take record was appended: it stays, and from now it names
-    /// its entry's index, as a rest does, since the drop gives every
-    /// batch left a new number. Called before the tail's batch rows go.
+    /// newest record is in it, or in the open batch behind it, its take
+    /// record or a handed-in write's, answers `unknown` and leaves, ended
+    /// or not, so no take hands it up after and its later hand-ins are
+    /// late. Each other call's records were all appended: it stays, and
+    /// from now it names its newest record's entry by its index, as a
+    /// rest does, since the drop gives every batch left a new number.
+    /// Called before the tail's batch rows go.
     pub(crate) fn dropped(&mut self, dropped: u64, tail: &Tail, fx: &mut Effects) {
         let all = self.runs.len();
         let first_fresh = all - ix(self.fresh);
@@ -136,6 +301,10 @@ impl Calls {
             let mut r = self.runs[i];
             if r.on & BATCH != 0 && r.on & !BATCH >= dropped {
                 fx.answers.push(r.unknown());
+                if let Some(e) = r.end {
+                    self.release(e);
+                    self.ended -= 1;
+                }
                 continue;
             }
             r.on = tail.index_of(r.on);
@@ -154,7 +323,9 @@ impl Group {
     ///
     /// # Panics
     /// On a call with no row step, a root call, which no group's kernel
-    /// takes, and on a copy that leads in no term.
+    /// takes; on a copy that leads in no term; and on a call taken while
+    /// a running call has its token's link and ask number, since a
+    /// hand-in could not tell the two apart.
     pub(crate) fn call(&mut self, call: &CallAsk<'_>, fx: &mut Effects) {
         assert!(
             call.rows.left() > 0,
@@ -170,6 +341,12 @@ impl Group {
             call: true,
         };
         let Some((slot, sid, _)) = self.stream(&call.rows, &sent, fx) else { return };
+        let (link, ask) = (call.reply.link, call.reply.ask);
+        assert!(
+            self.calls.find(link, ask).is_none(),
+            "kernel: a call is taken on link {link} with ask number {ask}, and a running call has both; no two \
+             asks a server holds share a link and an ask number (SHAPES 10.2 field 2)"
+        );
         count!(self, calls_taken);
         let numbers = Numbers { stream: call.stream, number: call.number, floor: call.floor };
         let at = self.tail.open_mark();
@@ -203,7 +380,8 @@ impl Group {
         let kept = Kept::new(call.number, DONE, true, None, None, at);
         self.streams.note(sid, Side::End, call.floor, kept, true);
         touch!(self.tally, streams, 8 + size::<Kept>());
-        self.calls.runs.push(Run { reply: call.reply, copy: call.copy, on });
+        let (stream, number) = (call.stream, call.number);
+        self.calls.runs.push(Run { reply: call.reply, copy: call.copy, on, last: 0, stream, number, end: None });
         self.calls.fresh += 1;
         judged(fx, Verdict::Call, stamped, call.number);
     }

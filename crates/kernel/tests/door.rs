@@ -1,12 +1,12 @@
 //! The door (DESIGN 2.4), as step B1 builds it.
 //!
-//! - each of the twelve inputs reaches its own function; each one not built
-//!   yet panics, naming the input and the step that builds it. Since step
-//!   B4 the apply is built (`tests/apply.rs`), since B5 the asks
+//! - each input reaches its own function, and each step's own tests hold
+//!   it: since step B4 the apply (`tests/apply.rs`), since B5 the asks
 //!   (`tests/judge.rs`), since B6 the seal, the append and the commit
 //!   (`tests/tail.rs`), since B7 the gain, the loss, the drop and the cut
-//!   (`tests/lead.rs`), and since B8 the take and listen
-//!   (`tests/window.rs`), so one is left;
+//!   (`tests/lead.rs`), since B8 the take and listen (`tests/window.rs`),
+//!   since D1 the call (`tests/calls.rs`) and since D2 the hand-in
+//!   (`tests/hand.rs`), so none is left that panics as not built;
 //! - a step clears the effects it is given before it does anything, and a
 //!   clear keeps each buffer's room;
 //! - a group's slots are a power of two from 1 to 65,536;
@@ -14,14 +14,11 @@
 //!   counts are all zero;
 //! - with the `switch` feature, a test's group has every rule on, whatever
 //!   `RULE_OFF` says in the shell or a rule switched off before it.
-//!
-//! As each later step builds an input, its row here leaves and that step's
-//! own tests take over.
 
 use core::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 
-use kernel::{Answer, Chunks, Effects, EndItem, GroupOpts, Input, Reply, TableItem};
+use kernel::{Answer, CallEnd, Chunks, Effects, EndItem, GroupOpts, HandAnswer, Input, Reply, Span, TableItem};
 
 mod common;
 use common::group;
@@ -39,29 +36,6 @@ fn panic_text(f: impl FnOnce()) -> Option<String> {
     Some(err.downcast_ref::<&str>().map_or_else(String::new, |s| (*s).to_string()))
 }
 
-/// Each input not built yet, the name its panic gives and the step that
-/// builds it (DESIGN 2.2 and 6). `Apply` is built at step B4, `Asks` at
-/// step B5, `Seal`, `Appended` and `Committed` at step B6, `Gained`,
-/// `Lost`, `Dropped` and `Cut` at step B7, and `Take` and `Listen` at step
-/// B8.
-fn inputs() -> Vec<(Input<'static>, &'static str, &'static str)> {
-    vec![(Input::HandIn(&[1, 2]), "HandIn", "D2")]
-}
-
-#[test]
-fn each_input_not_built_names_itself_and_its_step() {
-    let all = inputs();
-    assert_eq!(all.len(), 1, "the door has twelve inputs, and eleven are built");
-    for (input, name, step) in all {
-        let mut g = group(&opts(16));
-        let mut c = Chunks::new();
-        let mut fx = Effects::new();
-        let text = panic_text(|| g.step(&mut c, input, &mut fx));
-        let want = format!("kernel: Input::{name} is not built yet; step {step} builds it (DESIGN 6)");
-        assert_eq!(text.as_deref(), Some(want.as_str()), "{input:?}");
-    }
-}
-
 fn filled() -> Effects {
     let reply = Reply { link: 1, tag: 2, ask: 3, session: 4 };
     let mut fx = Effects::new();
@@ -71,21 +45,29 @@ fn filled() -> Effects {
     fx.calls.push(kernel::CallUp { reply, term: 1 });
     fx.listened = true;
     fx.made = 3;
+    fx.hands.push(HandAnswer { answer: 0, number: 1 });
+    fx.ends.push(CallEnd { answer: 0, value: Span { at: 0, len: 2 } });
+    fx.results.extend_from_slice(&[6, 7]);
     fx
 }
 
 fn is_empty(fx: &Effects) -> bool {
     let empty = fx.answers.is_empty() && fx.batch.is_empty() && fx.notices.is_empty() && fx.arena.is_empty();
-    empty && fx.calls.is_empty() && !fx.listened && fx.made == 0
+    let empty = empty && fx.calls.is_empty() && !fx.listened && fx.made == 0;
+    empty && fx.hands.is_empty() && fx.ends.is_empty() && fx.results.is_empty()
 }
 
 #[test]
 fn clear_empties_and_keeps_room() {
     let mut fx = filled();
-    let room = (fx.answers.capacity(), fx.batch.capacity(), fx.arena.capacity(), fx.calls.capacity());
+    let room = |fx: &Effects| {
+        let first = (fx.answers.capacity(), fx.batch.capacity(), fx.arena.capacity(), fx.calls.capacity());
+        (first, fx.hands.capacity(), fx.ends.capacity(), fx.results.capacity())
+    };
+    let before = room(&fx);
     fx.clear();
     assert!(is_empty(&fx));
-    assert_eq!(room, (fx.answers.capacity(), fx.batch.capacity(), fx.arena.capacity(), fx.calls.capacity()));
+    assert_eq!(before, room(&fx));
 }
 
 #[test]
@@ -93,6 +75,8 @@ fn a_step_clears_the_effects_first() {
     let mut g = group(&opts(1));
     let mut c = Chunks::new();
     let mut fx = filled();
+    // A hand-in of one byte does not read, which stops the step by name
+    // (`tests/hand.rs`), after the clear.
     assert!(panic_text(|| g.step(&mut c, Input::HandIn(&[1]), &mut fx)).is_some());
     assert!(is_empty(&fx), "the step cleared what the last one gave");
     // A take that gives nothing clears them too.
