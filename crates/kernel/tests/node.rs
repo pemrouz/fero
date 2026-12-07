@@ -53,7 +53,8 @@
 //!   a link down, a queue past its cap closing its link `backpressure`,
 //!   and `Sent` giving `flow` its share; a local reader's batches as kind 1
 //!   items and its end as kind 11, each batch though the ring dropped it;
-//!   and a reader below the ring fed the log.
+//!   a reader below the ring fed the log; and a call 3 on a local link
+//!   other than 0, the caller's fault.
 //!
 //! Each of N1 to N11, N17 and N18 is switched off in a copy of this test
 //! binary, which must fail (the kernel's DESIGN 5.4, gate 10).
@@ -2576,6 +2577,24 @@ fn n_flow_a_local_reader_gets_each_batch_as_a_kind_1_item() {
     let mut want = Vec::new();
     tape::put_event(&mut want, &tape::Event::Sub { link: 0, message: &[0x30, 0, 1, 0, 0, 0, 0x80] });
     assert_eq!(grew, want, "the call is on the tape before it panics");
+    t.done();
+}
+
+/// A call 3 that names a link other than local link 0 is the caller's
+/// fault, a panic after its record, before `flow` takes it: items of kinds
+/// 1 and 11 name no link, so a second local link's could not be told
+/// apart (server/DESIGN.md 2.11, since S3f's review).
+#[test]
+fn n_flow_a_call_3_on_another_local_link_panics_after_its_record() {
+    let mut t = T::cluster();
+    t.raft(0, Fact::Committed { index: 0 });
+    let m = reader(3, &[]);
+    let (said, grew) = fault(&mut t, NodeIn::Line(LineCall::Sub { link: 1, message: &m }));
+    assert!(said.contains("not local link 0"), "{said}");
+    let mut want = Vec::new();
+    tape::put_event(&mut want, &tape::Event::Sub { link: 1, message: &m });
+    assert_eq!(grew, want, "the call is on the tape before it panics");
+    assert!(!t.node.flow().has(LinkId { no: 1, local: true }, 3), "flow never took it");
     t.done();
 }
 

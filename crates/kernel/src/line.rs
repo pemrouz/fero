@@ -48,7 +48,7 @@ pub enum LineCall<'a> {
     /// Call 2: a take, into the caller's buffer.
     Take(&'a mut [u8]),
     /// Call 3: a local subscription's `SUB` or `END` message on local link
-    /// `link`, as SHAPES 7.2 draws it.
+    /// `link`, as SHAPES 7.2 draws it. Slice 1 takes local link 0 alone.
     Sub {
         /// The local link's number.
         link: u32,

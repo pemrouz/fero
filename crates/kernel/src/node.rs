@@ -437,9 +437,10 @@ impl Node {
     /// is up; a read, a listen or a close of a resource not open; a Raft
     /// fact for a group not open, or one the kernel's door refuses; a
     /// leader fact naming a server past the cluster's list, or whose term
-    /// falls; a take too small for the next item; a call 3 whose message
-    /// does not read. On an input whose code is not built yet, after its
-    /// record, naming its step.
+    /// falls; a take too small for the next item; a call 3 that names a
+    /// link other than local link 0, or whose message does not read. On an
+    /// input whose code is not built yet, after its record, naming its
+    /// step.
     pub fn step(&mut self, input: NodeIn<'_>, tape: &mut Tape, out: &mut NodeOut) {
         out.clear();
         let mut input = input;

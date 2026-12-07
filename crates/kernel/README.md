@@ -494,10 +494,11 @@ built").
   forms 1 and 2 as of the last take (`Group::read_row`, `Group::key_at`);
   a listen switches both groups; an open and a close make and forget a
   resource. A drain does nothing in Node. Call 3, a local reader's `SUB`
-  or `END`, goes to `flow` (`live.rs`), and a take gathers each local
-  reader's batches and ends as items of kinds 1 and 11, after the
-  notices. A hand-in and a read in forms 3 to 5 panic after their record
-  (`input-recorder.6`), naming the step that builds them.
+  or `END` on local link 0, goes to `flow` (`live.rs`), and one on any
+  other link is the caller's fault, since items name no link; a take
+  gathers each local reader's batches and ends as items of kinds 1 and
+  11, after the notices. A hand-in and a read in forms 3 to 5 panic after
+  their record (`input-recorder.6`), naming the step that builds them.
 - `route.rs`: each `ASK` of a frame, in order: its resource check
   (`wrong-cluster` when it fails), a hint answered at once, a call and a
   bare mark dropped until S7 and M2, and a write routed by its slot: to

@@ -33,6 +33,11 @@ use crate::view::TableItem;
 const BATCHES: u8 = 1;
 const ENDED: u8 = 11;
 
+/// The one local link call 3 takes in slice 1 (SHAPES 10.1): items of
+/// kinds 1 and 11 name no link, so a second one's could not be told apart
+/// (server/DESIGN.md 2.11).
+const LOCAL_LINK: u32 = 0;
+
 /// A feed of a group's log for a local reader below the ring, as `flow`
 /// takes it: what the world gives next is a `LogFrom` when one is owed,
 /// and else each `Past` from `next` up to `to`.
@@ -176,9 +181,14 @@ impl Node {
         self.flowed(None, false);
     }
 
-    /// Call 3: a local reader's `SUB` or `END` on the local link `link`.
-    /// Either ends the feed its number had.
+    /// Call 3: a local reader's `SUB` or `END` on the local link `link`,
+    /// which must be local link 0. Either ends the feed its number had.
     pub(crate) fn local_sub(&mut self, link: u32, message: &[u8]) {
+        assert!(
+            link == LOCAL_LINK,
+            "kernel: a call 3 on local link {link}, not local link 0, is the caller's fault: items of kinds 1 and 11 \
+             name no link (server/DESIGN.md 2.11)"
+        );
         let bad = "kernel: a call 3 whose message does not read is the caller's fault (server/DESIGN.md 2.11)";
         let body = message.get(ix(MESSAGE_HEAD)..).unwrap_or_default();
         let local = LinkId { no: link, local: true };
