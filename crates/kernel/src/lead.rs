@@ -245,13 +245,15 @@ impl Group {
     }
 
     /// Folds entry `e`, whose first record has offset `base`, into the log
-    /// end: a tail row for each record with a row, then a batch row for
-    /// the entry. Gives the offset past its records.
+    /// end: a tail row for each record with a row or a bare mark, then a
+    /// batch row for the entry. Gives the offset past its records.
     ///
     /// # Panics
     /// When its bytes do not read as a batch, when its head does not match
     /// the entry, this group or `base`, on an insert, which no judge takes,
-    /// and on a call taken, which no judge takes before stage D.
+    /// on a call taken, which no judge takes before stage D, and on a bare
+    /// mark to a slot past the group's count, which no judge of this group
+    /// takes.
     fn fold_entry(&mut self, c: &mut Chunks, e: Entry<'_>, base: u64) -> u64 {
         if e.data.is_empty() {
             return base;
@@ -274,6 +276,37 @@ impl Group {
         for rec in batch.records() {
             let start = at;
             at += len_of(rec.bytes);
+            if let Body::Mark { numbers, slot } = rec.body {
+                // A bare mark has no key and no place: its slot's sequence
+                // and its stream's mark are raised at the log end, and its
+                // tail row lets an entry this copy leads in apply it from
+                // the row (the deriver's design, 2.9).
+                assert!(
+                    u32::from(slot) < opts.slots,
+                    "srchi-marks.12: entry {}'s bare mark names slot {slot}, past this group's {}",
+                    e.index,
+                    opts.slots
+                );
+                seq.set_end(slot, seq.end(slot).max(rec.seq));
+                let sid = streams.find(slot, numbers.stream);
+                let k = kept(&rec.body, numbers.number, version(e.index, rec.seq), Version::ZERO, e.index);
+                streams.note(sid, Side::End, numbers.floor, k, true);
+                tail.push_folded(Row {
+                    seq: rec.seq,
+                    number: numbers.number,
+                    floor: numbers.floor,
+                    sid,
+                    slot,
+                    kind: Kind::Mark,
+                    spot: Spot::None,
+                    path: Bytes::default(),
+                    value: Bytes::default(),
+                    version: Version::ZERO,
+                    reply: None,
+                });
+                rows += 1;
+                continue;
+            }
             let Some((row, numbers, change)) = parts(&rec.body) else { continue };
             let v = version(e.index, rec.seq);
             let slot = row.slot(mask).unwrap_or_default();

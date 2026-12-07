@@ -176,6 +176,16 @@ impl Group {
         f(EndItem::Time(self.time.end));
     }
 
+    /// A deriver's marks (call 6; the deriver's design, 2.9): each deriver
+    /// reader's stream whose name part, bits 12 to 62, is `h`, as its slot,
+    /// its stream and its applied mark, in the order the streams were made.
+    /// A stream no record of which has applied yet shows 0, and a mark
+    /// still in the tail is never given (`srchi-marks.14`). Call 6's form at
+    /// the WASM seam comes with the server's step S6.
+    pub fn marks(&self, h: u64, f: &mut dyn FnMut(u16, u64, u64)) {
+        self.streams.marks_of(h, f);
+    }
+
     /// The open batch: its records as SHAPES 5.2 writes them, one after
     /// another, and how many there are. The seal hands the batch on; until
     /// then a check reads the judge's records here.

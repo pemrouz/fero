@@ -1299,7 +1299,7 @@ const STREAM_FIELDS: [&str; 2] = ["list", "spills"];
 /// count, and `streams.rs`'s unit test
 /// `each_way_to_a_layer_counts_the_streams_it_hands_out` must call it, so
 /// each way is listed, counted and run.
-const STREAM_WAYS: [(&str, &str, &str); 9] = [
+const STREAM_WAYS: [(&str, &str, &str); 10] = [
     ("Streams", "get", "1"),
     ("Streams", "note", "1"),
     ("Streams", "kept", "1"),
@@ -1309,6 +1309,7 @@ const STREAM_WAYS: [(&str, &str, &str); 9] = [
     ("Streams", "mark", "1"),
     ("Streams", "all", "self.every()"),
     ("Streams", "reset_ends", "self.every()"),
+    ("Streams", "marks_of", "self.every()"),
 ];
 
 /// Each function of `streams.rs` that names a field of `STREAM_FIELDS`
