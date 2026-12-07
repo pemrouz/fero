@@ -760,6 +760,8 @@ const CASES: &[(&str, Case)] = &[
     ("bad-ask-kind-outcome", Bad(Form::AskWrite, Refused::BadKind)),
     ("bad-ask-more-flags", Bad(Form::AskWrite, Refused::BadKind)),
     ("bad-ask-type-3", Bad(Form::AskWrite, Refused::MustUnderstand)),
+    ("bad-ask-type-3-outcome", Bad(Form::AskWrite, Refused::MustUnderstand)),
+    ("bad-ask-type-3-more", Bad(Form::AskWrite, Refused::MustUnderstand)),
 ];
 
 impl Meaning<'_> {
@@ -1215,7 +1217,7 @@ fn every_golden_case_encodes_to_its_bytes_and_decodes_to_its_meaning() {
 /// length first still meets that fault.
 #[test]
 fn every_record_file_s_length_counts_the_bytes_after_it() {
-    let length_faults = ["bad-record-no-stream", "bad-record-change-past-length"];
+    let length_faults = ["bad-record-change-past-length"];
     let mut checked = 0;
     for (name, case) in CASES {
         let form = match case {

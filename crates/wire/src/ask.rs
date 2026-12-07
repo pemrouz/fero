@@ -282,10 +282,12 @@ impl<'a> Reader<'a> {
     pub fn ask_write(&mut self, keys: &mut Keys) -> Result<Write<'a>, Refused> {
         let mut r = *self;
         let kind = r.u8()?;
+        // Change type 3 wins over any other fault in the byte, as in a
+        // record (SHAPES 11.11 rule 3): a must-understand code first.
+        let ty = Type::from_code(kind)?;
         if record_kind(kind) != KIND_CHANGE || kind & HAS_MORE != 0 {
             return Err(Refused::BadKind);
         }
-        let ty = Type::from_code(kind)?;
         let change = r.change(ty, kind & HAS_AT != 0, keys)?;
         let guard = r.guard(keys)?;
         *self = r;
@@ -310,7 +312,8 @@ impl<'a> Reader<'a> {
             return Ok(Item::Write(w));
         }
         // Change type 3 must be understood in a kind byte of any record
-        // kind, as a record's reader has it (SHAPES 11.11 rule 3).
+        // kind, and wins over any other fault in it, as a record's reader
+        // has it (SHAPES 11.11 rule 3).
         Type::from_code(kind)?;
         if kind != (KIND_MARK << 2) | HAS_MARK {
             return Err(Refused::BadKind);
