@@ -65,9 +65,11 @@
 //! scenario with no plant only: the kernel's plants run their scripts in
 //! `lead-plants`. `lead-path` refuses the kernel's path until stage D (the
 //! design, 6). Since step B8 a writes-only seed or
-//! script runs whole on the kernel's path; one that reaches an input the
-//! kernel has not built yet, a call's or a hand-in's, stops there, with a
-//! panic that names the input and the step that builds it.
+//! script runs whole on the kernel's path. Since step D2 the kernel has
+//! built every input, a call's and a hand-in's among them, so no run
+//! stops at an input. A seed or a script with calls runs on until an ask
+//! behind a live call, which the plain model refuses `retry` and the
+//! kernel takes until step D3: the `judge` monitor stops it there.
 //!
 //! `lead-plants --path kernel` (step B9) runs `KERNEL_PLANTS`, one row a
 //! rule id of the design's 4.1, writes-only on `kag-c0`, the one option the
@@ -2127,11 +2129,11 @@ mod tests {
     fn a_seed_on_the_kernels_path_runs_whole_or_stops_red() {
         // Since step B8 every input a writes-only seed gives is built, so
         // such a seed runs whole on the kernel's path. Since step D1 the
-        // kernel takes a call, and a seed that draws one still stops red,
-        // and the run with it: at its first hand-in, which step D2 builds,
-        // or at an ask behind a live call, which the plain model refuses
-        // `retry` and the kernel takes until step D3. (tests/kernel.rs
-        // reads the lines they print.)
+        // kernel takes a call, and since step D2 a hand-in. A seed that
+        // draws a call still stops red, and the run with it: at an ask
+        // behind a live call, which the plain model refuses `retry` and
+        // the kernel takes until step D3. (tests/kernel.rs reads the lines
+        // they print.)
         let a = args(&["lead", "base", "1", "1", "--option", "kag-c0", "--writes-only", "--path", "kernel"]);
         assert_eq!(code(lead(&a)), code(ExitCode::SUCCESS));
         let a = args(&["lead", "calls", "1", "1", "--option", "kag-c0", "--path", "kernel"]);

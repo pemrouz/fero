@@ -55,12 +55,29 @@
 //! goes up on neither. The test counts each kind and fails if one never
 //! came.
 //!
+//! Since step D2 the run is made a third time with hand-ins of the calls
+//! handed up (the kernel's design, 2.5 and 2.7). The test stands in for
+//! each server's main thread: it keeps the calls a copy's takes handed up
+//! and, now and then, hands in a turn of one: up to three writes, numbered
+//! by the server's own count, and an outcome: the handler goes on, ends
+//! with a value, or throws. A hand-in goes to the copy that handed the
+//! call up, whether it still leads or not, and now and then names a call
+//! no copy took, or a call that ended before. Both paths must judge each
+//! handed-in write alike and drop the same hand-ins as late; give the same
+//! answers at once, in the same order; let go the same answers at a
+//! commit, those that waited in the same order and the calls' own at
+//! their end as a set, each with its return value; and at a loss and a
+//! drop answer `unknown` the same handed-in writes and calls. A call
+//! whose handler ended and whose newest record is in an entry appended
+//! waits through a drop, and is answered when that entry commits. The
+//! test counts each kind and fails if one never came.
+//!
 //! It names no `wire` or `kernel` item: the kernel is reached through its
 //! path, and a key's bytes through the plain codec.
 
 use sim::lead::{
-    AnswerOut, Ask, AskBody, Call, Change, ChangeKind, EndItem, Guard, Judged, Key, LogEntry, Method, Path, Plantable,
-    StreamOption, TableItem, Val, Verdict, Version, Writer,
+    AnswerOut, Ask, AskBody, Call, Change, ChangeKind, EndItem, Guard, HandIn, HandOutcome, Judged, Key, LogEntry,
+    Method, Path, Plantable, StreamOption, TableItem, Val, Verdict, Version, Writer,
 };
 use sim::lead_kernel::KernelPath;
 use sim::lead_path::ModelPath;
@@ -306,6 +323,38 @@ struct Seen {
     copies_dropped: u64,
     /// Calls that were running when a batch dropped, and stayed.
     stayed: u64,
+    /// Since step D2. Hand-ins judged, and their writes: taken, a remove
+    /// of nothing, refused at once and refused with the answer waiting.
+    hands: u64,
+    hand_taken: u64,
+    hand_nothing: u64,
+    hand_refused_now: u64,
+    hand_refused_waits: u64,
+    /// Hand-ins dropped as late: on a copy that does not lead, for a call
+    /// that no longer runs on the leader, and for a call no copy took.
+    late_follower: u64,
+    late_left: u64,
+    late_stray: u64,
+    /// Calls answered at their handler's end: in the hand-in's step, and
+    /// at a later commit; those of them that threw.
+    ends_now: u64,
+    ends_committed: u64,
+    threw: u64,
+    /// Commits that answered more than one call.
+    ends_together: u64,
+    /// Hand-ins judged for a call whose handler had ended and whose answer
+    /// still waited, and those of them that ended it again.
+    after_end: u64,
+    second_end: u64,
+    /// Answers to handed-in writes that were `unknown` at a loss, and at a
+    /// drop.
+    hand_lost: u64,
+    hand_dropped: u64,
+    /// Calls whose handler had ended that answered `unknown` at a loss,
+    /// and at a drop; and those that stayed through a drop.
+    ended_lost: u64,
+    ended_dropped: u64,
+    ended_stayed: u64,
 }
 
 /// One ask as it was sent: its session, its link ask number and its copy.
@@ -314,17 +363,21 @@ type Sent = (u64, u64, u32);
 /// The refusal a copy that can no longer end a run gives (SHAPES 11.7).
 const UNKNOWN: u8 = 91;
 
-/// The answers of a loss or of a drop on the two paths, `ko` the kernel's
-/// and `mo` the model's: those that waited, in the same order; then each
-/// running call's own `unknown`, to the ask taken (`taken` holds each),
-/// which the kernel gives in the order taken and the model in the order of
-/// its table, so as a set. Gives how many answers were a running call's.
-fn same_answers(ko: &[AnswerOut], mo: &[AnswerOut], taken: &[Sent], at: &str) -> u64 {
+/// The answers of a loss, of a drop or of a commit on the two paths, `ko`
+/// the kernel's and `mo` the model's: those that waited, in the same
+/// order; then each running call's own, to the ask taken (`taken` holds
+/// each), which the kernel gives in the order taken and the model in the
+/// order of its table, so as a set. With `unknown`, a loss or a drop, each
+/// call's own answer is `unknown`; at a commit it is the call's answer at
+/// its handler's end. Gives the kernel's answers that were a running
+/// call's.
+fn same_answers(ko: &[AnswerOut], mo: &[AnswerOut], taken: &[Sent], unknown: bool, at: &str) -> Vec<AnswerOut> {
     let own = |o: &AnswerOut| taken.contains(&(o.answer.session, o.answer.link_ask, o.answer.copy));
     let split = |out: &[AnswerOut]| {
         let cut = out.iter().position(own).unwrap_or(out.len());
         assert!(out[cut..].iter().all(own), "the running calls answer after the answers that waited, {at}");
-        assert!(out[cut..].iter().all(|o| o.answer.code == UNKNOWN), "a running call answers `unknown`, {at}");
+        let codes = out[cut..].iter().all(|o| (o.answer.code == UNKNOWN) == unknown);
+        assert!(codes, "a running call answers `unknown` at a loss and a drop, and never at a commit, {at}");
         let mut calls = out[cut..].to_vec();
         calls.sort();
         (out[..cut].to_vec(), calls)
@@ -332,7 +385,156 @@ fn same_answers(ko: &[AnswerOut], mo: &[AnswerOut], taken: &[Sent], at: &str) ->
     let (kernel, model) = (split(ko), split(mo));
     assert_eq!(kernel.0, model.0, "the answers that waited, {at}");
     assert_eq!(kernel.1, model.1, "the running calls' answers, {at}");
-    u64::try_from(kernel.1.len()).unwrap()
+    kernel.1
+}
+
+/// The session the test's stand-in on `server` hands its writes in under,
+/// which no writer's ask has.
+fn hand_session(server: usize) -> u64 {
+    900 + u64::try_from(server).unwrap()
+}
+
+/// `THREW` (SHAPES 11.7's draft number): the code of a call whose handler
+/// threw.
+const THREW: u8 = 56;
+
+/// One call a take handed up, as the test's stand-in keeps it: the ask
+/// taken, and whether its handler has ended.
+struct Up {
+    ask: Ask,
+    ended: bool,
+}
+
+/// The test's stand-in for one server's main thread: the calls its copy
+/// handed up whose handler it still runs, and its count of the writes it
+/// handed in, from 0, as the model numbers them.
+#[derive(Default)]
+struct StandIn {
+    runs: Vec<Up>,
+    next: u64,
+}
+
+/// The calls as the test reckons them: each ask a leader judged taken as
+/// a call, those of them that run on the leader now, and those of the
+/// running whose handler has ended, so their answer waits for a commit.
+#[derive(Default)]
+struct Calls {
+    taken: Vec<Sent>,
+    running: Vec<Sent>,
+    ended: Vec<Sent>,
+}
+
+impl Calls {
+    /// The calls `out` answers have left: gives how many of them had
+    /// ended.
+    fn left(&mut self, out: &[AnswerOut]) -> u64 {
+        let gone = |id: &Sent| out.iter().any(|o| (o.answer.session, o.answer.link_ask, o.answer.copy) == *id);
+        let ended = u64::try_from(self.ended.iter().filter(|id| gone(id)).count()).unwrap();
+        self.running.retain(|id| !gone(id));
+        self.ended.retain(|id| !gone(id));
+        ended
+    }
+}
+
+/// One hand-in at copy `n`, which leads or not (`leads`): a turn of one
+/// of the calls its stand-in runs, or of a call no copy took. Both paths
+/// take it and must agree.
+#[allow(clippy::too_many_arguments)]
+fn hand(
+    d: &mut Draw,
+    n: usize,
+    leads: bool,
+    c: &mut Copy,
+    si: &mut StandIn,
+    versions: &mut Vec<(Key, Version)>,
+    calls: &mut Calls,
+    seen: &mut Seen,
+    at: &str,
+) {
+    let stray = si.runs.is_empty() || d.below(8) == 0;
+    let pick =
+        if stray { None } else { Some(usize::try_from(d.below(u64::try_from(si.runs.len()).unwrap())).unwrap()) };
+    // A call no copy took: a session no writer has.
+    let call = pick.map_or((77, d.below(4)), |i| (si.runs[i].ask.session, si.runs[i].ask.link_ask));
+    let changes: Vec<(u64, Change)> = (0..d.below(4))
+        .map(|_| {
+            si.next += 1;
+            (si.next - 1, change(d, versions))
+        })
+        .collect();
+    let outcome = match d.below(10) {
+        0..=5 => HandOutcome::Goes,
+        6..=8 => HandOutcome::Ends(value(d)),
+        _ => HandOutcome::Threw,
+    };
+    let ends = outcome != HandOutcome::Goes;
+    let h = HandIn { group: 1, call, session: hand_session(n), changes, outcome };
+    let at = format!("{at}: a hand-in at copy {n}: {h:?}");
+    let (mut mo, mut ko) = (Vec::new(), Vec::new());
+    let mj = c.m.hand_in(&h, &mut mo);
+    let kj = c.k.hand_in(&h, &mut ko);
+    assert_eq!(kj, mj, "the judgements, {at}");
+    assert_eq!(ko, mo, "the answers given at once, {at}");
+    assert_eq!(kj.len(), h.changes.len(), "one judgement a write, {at}");
+    // The call runs if this copy leads and a call taken under its name
+    // runs on it. Else the hand-in is late, and every write is dropped.
+    let known = leads && calls.running.iter().any(|id| (id.0, id.1) == call);
+    assert!(kj.iter().all(|j| (j.verdict == Verdict::Dropped) != known), "late or judged, as the test reckons, {at}");
+    let hands: Vec<&AnswerOut> = ko.iter().filter(|o| o.answer.session == h.session).collect();
+    if !known {
+        assert_eq!(hands.len(), ko.len(), "a late hand-in answers no call, {at}");
+        assert!(hands.iter().all(|o| o.answer.code == UNKNOWN), "each write of a late hand-in is `unknown`, {at}");
+        seen.late_follower += u64::from(!leads);
+        seen.late_left += u64::from(leads && pick.is_some());
+        seen.late_stray += u64::from(leads && pick.is_none());
+    } else {
+        seen.hands += 1;
+        let was_ended = calls.ended.iter().any(|id| (id.0, id.1) == call);
+        seen.after_end += u64::from(was_ended);
+        seen.second_end += u64::from(was_ended && ends);
+        for ((count, ch), j) in h.changes.iter().zip(&kj) {
+            let now = hands.iter().any(|o| o.answer.link_ask == *count);
+            match j.verdict {
+                Verdict::Taken(v) => {
+                    seen.hand_taken += 1;
+                    match versions.iter_mut().find(|(key, _)| *key == ch.key) {
+                        Some((_, kept)) => *kept = v,
+                        None => versions.push((ch.key.clone(), v)),
+                    }
+                }
+                Verdict::Nothing(_) => seen.hand_nothing += 1,
+                Verdict::Conflict(_) | Verdict::Refused(_) => {
+                    assert!(!j.logged(), "a handed-in write's refusal is a first send's: no record, {at}");
+                    seen.hand_refused_now += u64::from(now);
+                    seen.hand_refused_waits += u64::from(!now);
+                }
+                v => panic!("a handed-in write judged {v:?}, {at}"),
+            }
+            assert!(!(j.logged() && now), "a write that left a record waits for it, {at}");
+        }
+        // The call's own answer, if every record of its run has committed.
+        let own: Vec<&AnswerOut> = ko.iter().filter(|o| o.answer.session != h.session).collect();
+        assert!(own.len() <= 1 && (ends || own.is_empty()), "at most the call's own answer, at its end, {at}");
+        if let Some(o) = own.first() {
+            let id = (o.answer.session, o.answer.link_ask, o.answer.copy);
+            assert!(calls.running.contains(&id) && (id.0, id.1) == call, "the answer is the call's, {at}");
+            assert_eq!(o.answer.result.is_some(), o.answer.code == 0, "a return value comes with done, {at}");
+            seen.ends_now += 1;
+            seen.threw += u64::from(o.answer.code == THREW);
+            calls.left(&ko);
+        } else if ends && !was_ended {
+            let id = *calls.running.iter().rev().find(|id| (id.0, id.1) == call).expect("known");
+            calls.ended.push(id);
+        }
+    }
+    // The stand-in ends its run. One time in six it keeps it, so that a
+    // later hand-in names a call whose handler ended.
+    if let Some(i) = pick {
+        si.runs[i].ended |= ends;
+        if si.runs[i].ended && d.below(6) != 0 {
+            si.runs.remove(i);
+        }
+    }
 }
 
 /// Both paths of `c` agree on what a step compares; the leader's on its
@@ -348,14 +550,19 @@ fn agree(c: &Copy, leads: bool, at: &str) {
 }
 
 /// The run of one seed: `steps` steps on two copies, with calls among the
-/// writes or without.
-fn run(seed: u64, steps: u32, calls: bool, seen: &mut Seen) {
+/// writes or without, and with hand-ins of the calls handed up or without.
+fn run(seed: u64, steps: u32, calls: bool, hands: bool, seen: &mut Seen) {
     let mut c = [Copy::new(0, calls), Copy::new(1, calls)];
-    // Each ask a leader judged taken as a call, and those of them that run
-    // on the leader now.
-    let mut taken: Vec<Sent> = Vec::new();
-    let mut running: Vec<Sent> = Vec::new();
-    let mut d = Draw(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+    // The calls as the test reckons them, and each server's stand-in.
+    let mut runs = Calls::default();
+    let mut si = [StandIn::default(), StandIn::default()];
+    let count = |n: usize| u64::try_from(n).unwrap();
+    // The runs without hand-ins start their draws at the seed times the
+    // step of the draw itself, so two seeds next to each other draw one
+    // stream, one draw apart. The runs with hand-ins start at the seed
+    // times another odd number, so each seed's stream is its own.
+    let start = if hands { 0x2545_f491_4f6c_dd1d } else { 0x9e37_79b9_7f4a_7c15 };
+    let mut d = Draw(seed.wrapping_mul(start));
     let mut writers: Vec<Writer1> = (0..3).map(|_| Writer1::default()).collect();
     let mut versions: Vec<(Key, Version)> = Vec::new();
     let (mut link, mut term, mut commit, mut time) = (0u64, 0u64, 0u64, 0u64);
@@ -374,8 +581,8 @@ fn run(seed: u64, steps: u32, calls: bool, seen: &mut Seen) {
                     versions: &mut versions,
                     link: &mut link,
                     calls,
-                    taken: &mut taken,
-                    running: &mut running,
+                    taken: &mut runs.taken,
+                    running: &mut runs.running,
                 };
                 w.few(&mut c[l], seen, &at);
             }
@@ -394,8 +601,8 @@ fn run(seed: u64, steps: u32, calls: bool, seen: &mut Seen) {
                             versions: &mut versions,
                             link: &mut link,
                             calls,
-                            taken: &mut taken,
-                            running: &mut running,
+                            taken: &mut runs.taken,
+                            running: &mut runs.running,
                         };
                         window = w.few(&mut c[l], seen, &format!("{at}, after the seal"));
                     }
@@ -406,15 +613,22 @@ fn run(seed: u64, steps: u32, calls: bool, seen: &mut Seen) {
                         let (mut mo, mut ko) = (Vec::new(), Vec::new());
                         c[l].m.dropped(target, &tm, &mut mo);
                         c[l].k.dropped(target, &tk, &mut ko);
-                        let own = same_answers(&ko, &mo, &taken, &format!("a dropped batch, {at}"));
+                        let own = same_answers(&ko, &mo, &runs.taken, true, &format!("a dropped batch, {at}"));
+                        let own = count(own.len());
                         seen.calls_dropped += own;
-                        let all = u64::try_from(ko.iter().filter(|o| o.answer.code == UNKNOWN).count()).unwrap();
-                        seen.copies_dropped += all - own;
+                        let unknown = |o: &&AnswerOut| o.answer.code == UNKNOWN;
+                        let all = count(ko.iter().filter(unknown).count());
+                        // A handed-in write's answer never names the
+                        // target: it is `unknown`.
+                        let handed = |o: &&AnswerOut| o.answer.session == hand_session(l);
+                        assert!(ko.iter().filter(handed).all(|o| unknown(&o)), "a handed-in write's answer, {at}");
+                        let handed = count(ko.iter().filter(handed).count());
+                        seen.hand_dropped += handed;
+                        seen.copies_dropped += all - own - handed;
                         // The calls it answered left; the others run on.
-                        running.retain(|id| {
-                            !ko.iter().any(|o| (o.answer.session, o.answer.link_ask, o.answer.copy) == *id)
-                        });
-                        seen.stayed += u64::try_from(running.len()).unwrap();
+                        seen.ended_dropped += runs.left(&ko);
+                        seen.stayed += count(runs.running.len());
+                        seen.ended_stayed += count(runs.ended.len());
                         if target.is_some() {
                             seen.moved += 1;
                         } else {
@@ -458,7 +672,22 @@ fn run(seed: u64, steps: u32, calls: bool, seen: &mut Seen) {
                     let (mut mo, mut ko) = (Vec::new(), Vec::new());
                     copy.m.committed(commit, &mut mo);
                     copy.k.committed(commit, &mut ko);
-                    assert_eq!(ko, mo, "the answers a commit lets go, {at}, copy {n}");
+                    // Those that waited, in order; then each call whose
+                    // handler ended and whose records have all committed.
+                    let own = same_answers(&ko, &mo, &runs.taken, false, &format!("a commit, {at}, copy {n}"));
+                    for o in &own {
+                        let id = (o.answer.session, o.answer.link_ask, o.answer.copy);
+                        assert!(runs.ended.contains(&id), "a call answered at a commit had ended, {at}: {o:?}");
+                        assert_eq!(
+                            o.answer.result.is_some(),
+                            o.answer.code == 0,
+                            "a return value comes with done, {at}"
+                        );
+                        seen.threw += u64::from(o.answer.code == THREW);
+                    }
+                    seen.ends_committed += count(own.len());
+                    seen.ends_together += u64::from(own.len() > 1);
+                    runs.left(&own);
                     let upto = copy.m.applied() + d.below(commit - copy.m.applied() + 1);
                     let before = copy.k.tally();
                     let from = copy.m.applied();
@@ -480,10 +709,13 @@ fn run(seed: u64, steps: u32, calls: bool, seen: &mut Seen) {
                     let (mut mo, mut ko) = (Vec::new(), Vec::new());
                     c[l].m.lost(&mut mo);
                     c[l].k.lost(&mut ko);
-                    let own = same_answers(&ko, &mo, &taken, &format!("a loss, {at}"));
-                    assert_eq!(own, u64::try_from(running.len()).unwrap(), "each running call answers at a loss, {at}");
-                    seen.calls_lost += own;
-                    running.clear();
+                    let own = same_answers(&ko, &mo, &runs.taken, true, &format!("a loss, {at}"));
+                    assert_eq!(own.len(), runs.running.len(), "each running call answers at a loss, {at}");
+                    seen.calls_lost += count(own.len());
+                    seen.hand_lost += count(ko.iter().filter(|o| o.answer.session == hand_session(l)).count());
+                    seen.ended_lost += count(runs.ended.len());
+                    runs.running.clear();
+                    runs.ended.clear();
                     seen.losses += u64::from(!ko.is_empty());
                     seen.unknown += u64::try_from(ko.len()).unwrap();
                     agree(&c[l], false, &format!("{at}, lost"));
@@ -513,7 +745,19 @@ fn run(seed: u64, steps: u32, calls: bool, seen: &mut Seen) {
                 assert_eq!(kt.calls, mt.calls, "the calls a take hands up, {at}, copy {n}");
                 assert!(kt.calls.is_empty() || lead == Some(n), "only the leader hands up a call, {at}, copy {n}");
                 seen.up += u64::try_from(kt.calls.len()).unwrap();
+                if hands {
+                    si[n].runs.extend(kt.calls.into_iter().map(|up| Up { ask: up.ask, ended: false }));
+                }
             }
+        }
+        // Now and then a stand-in hands a turn in, most often the
+        // leader's. Without hand-ins no draw is made.
+        if hands && d.below(2) == 0 {
+            let n = match lead {
+                Some(l) if d.below(4) != 0 => l,
+                _ => usize::try_from(d.below(2)).unwrap(),
+            };
+            hand(&mut d, n, lead == Some(n), &mut c[n], &mut si[n], &mut versions, &mut runs, seen, &at);
         }
         for (n, copy) in c.iter().enumerate() {
             agree(copy, lead == Some(n), &format!("{at}, copy {n}"));
@@ -584,7 +828,7 @@ fn note(j: &Judged, a: &Ask, writers: &mut [Writer1], versions: &mut Vec<(Key, V
 fn gains_losses_drops_and_cuts_give_the_models_answers_and_rows() {
     let mut seen = Seen::default();
     for seed in 1..=120 {
-        run(seed, 160, false, &mut seen);
+        run(seed, 160, false, false, &mut seen);
     }
     let kinds = [
         ("a take", seen.taken),
@@ -612,7 +856,7 @@ fn calls_at_gains_losses_and_drops_give_the_models_answers_and_rows() {
     // model's path as the kernel runs at that step (`Copy::new`).
     let mut seen = Seen::default();
     for seed in 1..=120 {
-        run(seed, 160, true, &mut seen);
+        run(seed, 160, true, false, &mut seen);
     }
     let kinds = [
         ("a call taken", seen.calls),
@@ -640,4 +884,52 @@ fn calls_at_gains_losses_and_drops_give_the_models_answers_and_rows() {
         assert!(n > 0, "no {what} came: {seen:?}");
     }
     assert!(seen.up < seen.calls, "no call left before a take handed it up: {seen:?}");
+}
+
+#[test]
+fn hand_ins_at_gains_losses_and_drops_give_the_models_answers_and_rows() {
+    // Step D2: the same runs with hand-ins of the calls handed up, against
+    // the model's path as the kernel runs at that step (`Copy::new`).
+    let mut seen = Seen::default();
+    for seed in 1..=200 {
+        run(seed, 240, true, true, &mut seen);
+    }
+    let kinds = [
+        ("a hand-in judged", seen.hands),
+        ("a handed-in write taken", seen.hand_taken),
+        ("a handed-in remove of nothing", seen.hand_nothing),
+        ("a handed-in write refused at once", seen.hand_refused_now),
+        ("a handed-in write refused, its answer waiting", seen.hand_refused_waits),
+        ("a late hand-in on a copy that does not lead", seen.late_follower),
+        ("a late hand-in for a call that no longer runs", seen.late_left),
+        ("a late hand-in for a call no copy took", seen.late_stray),
+        ("a call answered in its last hand-in's step", seen.ends_now),
+        ("a call answered at a later commit", seen.ends_committed),
+        ("a call that threw", seen.threw),
+        ("a commit that answered two calls", seen.ends_together),
+        ("a hand-in after the handler's end", seen.after_end),
+        ("a second end", seen.second_end),
+        ("a handed-in write answered unknown at a loss", seen.hand_lost),
+        ("a handed-in write answered unknown at a drop", seen.hand_dropped),
+        ("an ended call answered unknown at a loss", seen.ended_lost),
+        ("an ended call answered unknown at a drop", seen.ended_dropped),
+        ("an ended call that waited through a drop", seen.ended_stayed),
+        ("a call taken", seen.calls),
+        ("a call handed up", seen.up),
+        ("a running call answered unknown at a loss", seen.calls_lost),
+        ("a running call answered unknown at a drop", seen.calls_dropped),
+        ("a call that stayed through a drop", seen.stayed),
+        ("a take", seen.taken),
+        ("a gain with records to fold", seen.folded),
+        ("a gain of a copy that led before", seen.again),
+        ("a loss with answers waiting", seen.losses),
+        ("a drop naming a target", seen.moved),
+        ("a drop naming no leader", seen.no_leader),
+        ("a cut of the copy's own entries", seen.cuts_own),
+        ("an apply from bytes on a leader", seen.earlier),
+        ("an apply from tail rows", seen.from_parts),
+    ];
+    for (what, n) in kinds {
+        assert!(n > 0, "no {what} came: {seen:?}");
+    }
 }

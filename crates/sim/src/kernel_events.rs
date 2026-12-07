@@ -30,7 +30,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::lead::{MOVED, NO_LEADER, SLOTS, UNKNOWN};
+use crate::lead::{MOVED, NO_LEADER, RESOURCE, SLOTS, UNKNOWN};
 use crate::num::ix;
 use kernel::chunks::CHUNK;
 use kernel::judge::{ABSENT_ROW, CONFLICT, GAP};
@@ -53,11 +53,11 @@ pub struct Bench {
 }
 
 impl Bench {
-    /// A new group of the world's shape: the zero resource id, group 0, the
-    /// world's two slots.
+    /// A new group of the world's shape: the world's resource id, group 0,
+    /// the world's two slots.
     #[must_use]
     pub fn new() -> Bench {
-        let o = GroupOpts { resource: [0; 16], group: 0, slots: SLOTS };
+        let o = GroupOpts { resource: RESOURCE, group: 0, slots: SLOTS };
         Bench { chunks: Chunks::new(), g: Group::new(&o), fx: Effects::new() }
     }
 
@@ -195,7 +195,7 @@ fn batch(term: u64, base: u64, recs: &[Rec<'_>]) -> Vec<u8> {
         let c = Reader::new(&change).change(ty, false, &mut keys).expect("a change reads back");
         put_change_record(&mut out, seq, &n, &c);
     }
-    let head = Head { resource: [0; 16], group: 0, term, base, time: 0 };
+    let head = Head { resource: RESOURCE, group: 0, term, base, time: 0 };
     let count = u32::try_from(recs.len()).expect("a table's batch is short");
     seal(&mut out, &head, count).expect("a table's batch seals");
     out
@@ -750,7 +750,7 @@ fn seal_table(b: &mut Bench) -> Result<(), String> {
     let h = read.head();
     let head = (h.resource, h.group, h.term, h.base, h.time, read.count());
     let what = format!("the head names the group, term 2, offset 1, the clock and three records: {head:?}");
-    want(head == ([0; 16], 0, 2, 1, 1_000, 3), &what)?;
+    want(head == (RESOURCE, 0, 2, 1, 1_000, 3), &what)?;
     want(read.records_bytes() == written.as_slice(), "the batch holds the judge's records as it wrote them")?;
     let numbers: Vec<(u64, u64, u64)> = read
         .records()

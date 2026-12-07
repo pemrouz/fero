@@ -52,6 +52,13 @@ pub const GROUPS: u32 = 2;
 pub const CLIENTS: u32 = 3;
 /// Slots per group. A slot holds several partitions.
 pub const SLOTS: u32 = 2;
+/// The resource the world runs, as a batch's head and a hand-in name it
+/// (SHAPES 5.3 and 10.2), for a path that writes SHAPES's bytes. It is not
+/// all zero: the zero id with group 0 is group "none", a root call's
+/// (SHAPES 10.2 field 1), and the world's first group is 0. The plain
+/// model writes the same id on its own, and the `append` monitor compares
+/// the bytes.
+pub const RESOURCE: [u8; 16] = [1; 16];
 
 const ELECTION_TICK: i64 = 10;
 const HEARTBEAT_TICK: i64 = 1;

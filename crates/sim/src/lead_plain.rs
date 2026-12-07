@@ -531,12 +531,18 @@ fn record_of(it: &Item) -> Record {
     Record { seq: it.seq, more: Vec::new(), numbers, mark: false, body, tail: Vec::new() }
 }
 
+/// The simulator's resource id, as a batch's head names it in SHAPES's
+/// form: not all zero, since the zero id with group 0 names no group
+/// (SHAPES 10.2 field 1). The plain model's own statement of it; the path
+/// writes its own, and the `append` monitor compares the bytes.
+const RESOURCE: [u8; 16] = [1; 16];
+
 /// Writes a batch in SHAPES's form (5.3): the head names the group (with
-/// the simulator's zero resource id), the term and the offset of its first
+/// the simulator's resource id), the term and the offset of its first
 /// record.
 fn write_shapes(group: u32, term: u64, base: u64, time: u64, items: &[Item]) -> Vec<u8> {
     let group = u16::try_from(group).expect("a group number fits 16 bits");
-    let head = Head { resource: [0; 16], group, term, base, time };
+    let head = Head { resource: RESOURCE, group, term, base, time };
     let records: Vec<Record> = items.iter().map(record_of).collect();
     lead_plain_shapes::put_batch(&head, &records)
 }
@@ -1696,7 +1702,7 @@ mod tests {
         let _ = m.judge(0, 0, &ask(2, 1, 0, set(2), Guard::None), &[], 0);
         let b = m.batch(0, 0, 3, 5).expect("two records");
         let (head, records) = lead_plain_shapes::read_batch(&b).expect("SHAPES reads the batch");
-        assert_eq!(head, Head { resource: [0; 16], group: 0, term: 3, base: FIRST_OFFSET, time: 5 });
+        assert_eq!(head, Head { resource: [1; 16], group: 0, term: 3, base: FIRST_OFFSET, time: 5 });
         assert_eq!(records.iter().map(|r| r.seq).collect::<Vec<_>>(), [1, 2]);
         m.appended(0, 0, 1);
         // The batch is in the copy's log, not yet committed: the next one
