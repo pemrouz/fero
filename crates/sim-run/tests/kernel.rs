@@ -308,7 +308,7 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // no group table: each is pinned as turning none red, and bites in a
     // switched copy of `tests/node.rs` or `tests/tape.rs` instead (the
     // kernel's README, "Node, the tape and the links").
-    let node_only: [&str; 15] = [
+    let node_only: [&str; 17] = [
         "client-sessions.14",
         "cluster-version.1",
         "input-recorder.1",
@@ -324,6 +324,8 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         "route-forward.2",
         "route-forward.3",
         "slot-table.3",
+        "subscribe.4",
+        "subscribe.6",
     ];
     let pinned: [(&str, &[&str]); 32] = [
         (

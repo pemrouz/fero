@@ -729,6 +729,6 @@ kernel` alone as well (DESIGN 5.4, gate 2).
 
 The second line runs `row-store.1`'s bite test too; alone, it is
 `cargo test --release -p kernel --features switch --test store`. It
-runs the bites of Node's fifteen markers too, in `tests/node.rs` and
+runs the bites of Node's seventeen markers too, in `tests/node.rs` and
 `tests/tape.rs`; alone, `--features switch --test node --test tape`. The
 third is CP1 alone, as DESIGN 5.4's gate 12 runs it.
