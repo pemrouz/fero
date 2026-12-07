@@ -655,17 +655,24 @@ test('a write refused timeout never leaves later: no copy waits on a link that i
   assert.deepEqual(sent(s, n), [], 'no copy left after the refusal')
 })
 
-test('a call refused timeout, never sent, never leaves later', async () => {
+test('a call refused timeout, never sent, never leaves later; no answer came, so its cause is unknown, and its number is a hole (error-shape.3)', async () => {
   const { s, f } = await manual()
   s.hold.add('b')
-  const c = (f.data as Any)[keyIn(1)].ping(1) as Handle<unknown>
+  const k = keyIn(1)
+  const c = (f.data as Any)[k].ping(1) as Handle<unknown>
   await settle()
   s.tick(CALL_MS)
-  assert.deepEqual(await codeOf(c), ['timeout', 'refused'])
+  const e = await rejection(c)
+  assert.ok(e instanceof FeroError)
+  assert.deepEqual([e.code, e.outcome, e.cause, e.attempt], ['timeout', 'refused', 'unknown', `${streamHex(s.client.session.id)}-1`])
+  assert.match(e.hint, /did not commit/, 'a timeout that never left needs no look at the row')
   const n = s.got.length
   s.up(s.linkTo('b'))
   await settle()
   assert.deepEqual(sent(s, n), [], 'no copy left after the refusal')
+  f.set([k], 2)
+  await settle()
+  assert.deepEqual([s.last().ask.numbers.number, s.last().ask.numbers.before], [2, 0], 'the call\'s number is a hole')
 })
 
 test('a write waiting on a dialing link goes as copy 0 once the link is up', async () => {

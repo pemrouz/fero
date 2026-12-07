@@ -50,10 +50,13 @@ export const encodeCall = (resource: string, key: readonly string[], steps: numb
  */
 export const pastDeadline = (a: Attempt): FeroError => {
   const base = { resource: a.resource, key: a.key, attempt: a.name }
-  if (!a.left) return refused('timeout', a.resource, { ...base, detail: 'no copy left the client' })
-  const detail = 'no definite answer by the call\'s deadline'
-  // Off, the code is `unknown`, as before the rule came to slice 1, with no cause.
-  if (!rule('error-shape.3', () => true, false)) return new FeroError({ ...base, code: 'unknown', outcome: 'unknown', detail })
+  // Off, as before the rule came to slice 1: a call that never left is refused `timeout` with no
+  // cause, and one that left is `unknown`.
+  const on = rule('error-shape.3', () => true, false)
+  // No copy left, so no answer came: the cause is `unknown` (V5-49 item 1).
   const cause = a.last === null ? 'unknown' : (codeName(a.last) ?? 'unknown')
+  if (!a.left) return refused('timeout', a.resource, { ...base, ...(on ? { cause } : {}), detail: 'no copy left the client' })
+  const detail = 'no definite answer by the call\'s deadline'
+  if (!on) return new FeroError({ ...base, code: 'unknown', outcome: 'unknown', detail })
   return new FeroError({ ...base, code: 'timeout', outcome: 'unknown', cause, detail })
 }

@@ -87,8 +87,12 @@ const HINTS: Readonly<Record<string, string>> = {
   'wrong-project': 'Check the project and the hosts: the server serves another project.',
 }
 
-/** The hint of a code: its own line, or its block's. */
-export const hintOf = (code: Code): string => {
+/** A `timeout` whose attempt never left the client: it did not commit, so the look at the row is not needed. */
+const NEVER_LEFT = 'It never left the client, so it did not commit: check that a server can be reached, then try again.'
+
+/** The hint of a code: its own line, or its block's. A `timeout` refused never left, so it has its own. */
+export const hintOf = (code: Code, outcome?: Outcome): string => {
+  if (code === 'timeout' && outcome === 'refused') return NEVER_LEFT
   const own = HINTS[code]
   if (own !== undefined) return own
   const n = codeNumber(code)
@@ -147,7 +151,7 @@ export class FeroError extends Error {
     if (p.reason !== undefined) this.reason = p.reason
     if (p.cause !== undefined) this.cause = p.cause
     if (p.path !== undefined) this.path = p.path
-    this.hint = p.hint ?? hintOf(p.code)
+    this.hint = p.hint ?? hintOf(p.code, p.outcome)
     this.#attempt = p.attempt ?? null
   }
 
