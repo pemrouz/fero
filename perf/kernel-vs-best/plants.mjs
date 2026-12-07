@@ -10,7 +10,9 @@
 // pass both its checks, the store frame's and PK1's, and end `ok
 // kernel-vs-best`, or `FAIL kernel-vs-best` with PK1's lines the only ones
 // that fail: since step B9a PK1 reads the whole step, which is past its bar
-// until the cuts, and that is a finding, not a broken bench. Then it builds
+// until the cuts, and that is a finding, not a broken bench. Since step B10
+// PK2, PK1's frame at 10,000 rows against the same bar, is past it too, a
+// finding of its own, so its lines may fail beside PK1's. Then it builds
 // each plant below, where `calls.mjs` must end `FAIL calls`, or, for a
 // plant the call shape cannot show, the bench must stop at the check of
 // the frame the plant is in, the store frame's or PK1's, before any round
@@ -95,7 +97,7 @@ const PLANTS = [
   {
     name: 'the kernel\'s asks with no version guard, as before step B9a',
     edits: [
-      [STEP, 'n: u32, guard: Version) {', 'n: u32, _guard: Version) {'],
+      [STEP, 'n: u32, guard: Version, field: bool) {', 'n: u32, _guard: Version, field: bool) {'],
       [STEP, 'Guard::Version(guard),', 'Guard::None,'],
     ],
     stepCheck: true,
@@ -109,7 +111,14 @@ const PLANTS = [
   },
   {
     name: 'the kernel\'s take left out',
-    edits: [[STEP, '        self.g.step(&mut self.c, Input::Take, &mut self.fx);\n', '']],
+    edits: [
+      [
+        STEP,
+        '        self.g.step(&mut self.c, Input::Apply(e), &mut self.fx);\n        let t7 = Instant::now();\n' +
+          '        self.g.step(&mut self.c, Input::Take, &mut self.fx);\n',
+        '        self.g.step(&mut self.c, Input::Apply(e), &mut self.fx);\n        let t7 = Instant::now();\n',
+      ],
+    ],
     stepCheck: true,
   },
   {
@@ -252,13 +261,13 @@ try {
     run.status === 1 &&
     run.last.startsWith('FAIL kernel-vs-best') &&
     failed.length > 0 &&
-    failed.every((l) => l.startsWith('FAIL PK1 at '))
+    failed.every((l) => l.startsWith('FAIL PK1 at ') || l.startsWith('FAIL PK2 at '))
   ) {
-    say(`ok no plant: the bench passes both checks and ends FAIL on PK1 alone, a finding: ${failed.join('; ')}`);
+    say(`ok no plant: the bench passes both checks and ends FAIL on PK1 and PK2 alone, a finding: ${failed.join('; ')}`);
   } else {
     ok = false;
     say(
-      `FAIL no plant: the bench should pass both checks and end ok, or FAIL on PK1 alone (exit ${run.status}; ` +
+      `FAIL no plant: the bench should pass both checks and end ok, or FAIL on PK1 and PK2 alone (exit ${run.status}; ` +
         `last line: ${run.last}; lines that fail: ${failed.join('; ') || 'none'})`,
     );
   }

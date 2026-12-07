@@ -41,6 +41,14 @@
 //! best's whole step through its matching public pieces, both taking each
 //! step (`step.rs`). The bar holds at each count.
 //!
+//! Then, since step B10, PK5, PK2, PK3, PK4 and PK6 (`step.rs`, DESIGN
+//! 5.6): the CRC alone over PK1's sealed batches; PK1's frame at 10,000
+//! rows, against the same bar; the whole step with field writes on rows of
+//! two fields; a follower's apply from bytes against best's; and the apply
+//! four batches late against the apply at once. PK3 to PK6 are pinned from
+//! their first green reading (V5-47): until their bars are written they
+//! print a `read` line, not a verdict.
+//!
 //! `kernel-vs-best count <side> <writers> <steps>` runs one side of PK1's
 //! frame alone, untimed, for cachegrind's counts, or with `kernel-client`
 //! or `best-client` that side's client alone (the README).
@@ -75,6 +83,15 @@ const RECORDS: u64 = (STEP * STEPS) as u64;
 const ROUNDS: usize = 21;
 /// PK1's bar, in thousandths: at most 1.8 times best's time a record.
 const PK1_BAR: i64 = 1_800;
+/// PK3's bar, in thousandths of best's field write; PK4's, in thousandths
+/// of best's apply of a record; PK5's, in picoseconds a record; PK6's, in
+/// thousandths of the apply with the commit at once. Each is pinned from
+/// its first green reading at step B10 and only tightens (DESIGN 5.6,
+/// V5-47); `None` until it is written.
+const PK3_BAR: Option<i64> = None;
+const PK4_BAR: Option<i64> = None;
+const PK5_BAR: Option<i64> = None;
+const PK6_BAR: Option<i64> = None;
 /// PK8's bar, in picoseconds a record: at most 48 ns more than bytes.
 const PK8_BAR: i64 = 48_000;
 /// The loose bar of `wire`'s test, in thousandths: equals under 50 times
@@ -264,7 +281,7 @@ fn main() -> ExitCode {
     }
     sizes(&words);
     long_burst();
-    ok &= step::frame(&asks);
+    ok &= frames(&asks);
     println!("huge pages: system {}, this process {}", thp_mode(), anon_huge());
     if ok {
         println!("ok kernel-vs-best (timed numbers provisional: V5-41)");
@@ -275,9 +292,65 @@ fn main() -> ExitCode {
     }
 }
 
+/// PK1 to PK6 (DESIGN 5.6), each frame after the one before, its stores
+/// dropped before the next is made. Gives whether every bar holds.
+fn frames(asks: &Asks) -> bool {
+    use step::{first_green, follower_frame, lag_frame, whole, whole_verdicts, Shape, ROWS_PK2, WRITERS};
+    let pk1 = whole("PK1", asks, ROWS, &WRITERS, Shape::Whole, 10);
+    let mut ok = pk1.clock;
+    ok &= whole_verdicts("PK1", "the kernel's whole step over best's", &pk1);
+    ok &= first_green(
+        "PK5",
+        "the CRC alone over PK1's sealed batches at 1 writer",
+        &format!("median {} a record", ns_of(pk1.crc)),
+        pk1.crc,
+        PK5_BAR,
+        ns_of,
+    );
+    let pk2_asks = build_asks_over(ROWS_PK2).0;
+    let pk2 = whole("PK2", &pk2_asks, ROWS_PK2, &WRITERS, Shape::Whole, 200);
+    ok &= pk2.clock;
+    ok &= whole_verdicts("PK2", &format!("the kernel's whole step over best's at {ROWS_PK2} rows"), &pk2);
+    let pk3 = whole("PK3", asks, ROWS, &WRITERS[..1], Shape::Field, 10);
+    ok &= pk3.clock;
+    let r = pk3.ratios[0].1;
+    ok &= first_green(
+        "PK3",
+        "field writes on 2-field rows, the kernel's whole step over best's at 1 writer",
+        &format!("median {} times (rounds {} to {})", times_of(r.median), times_of(r.low), times_of(r.high)),
+        r.median,
+        PK3_BAR,
+        times_of,
+    );
+    let r = follower_frame(asks);
+    ok &= first_green(
+        "PK4",
+        "a follower's apply from bytes and take, the kernel's over best's",
+        &format!("median {} times (rounds {} to {})", times_of(r.median), times_of(r.low), times_of(r.high)),
+        r.median,
+        PK4_BAR,
+        times_of,
+    );
+    let r = lag_frame(asks);
+    ok &= first_green(
+        "PK6",
+        "the apply 4 batches late over the apply at once, the kernel against itself",
+        &format!("median {} times (rounds {} to {})", times_of(r.median), times_of(r.low), times_of(r.high)),
+        r.median,
+        PK6_BAR,
+        times_of,
+    );
+    ok
+}
+
 /// Best's feeder's draw of rows (its `Feeder::make`), and its row values:
 /// whole-row sets only, each with its own value.
 fn build_asks() -> (Asks, Vec<Op>) {
+    build_asks_over(ROWS)
+}
+
+/// The same draw over `rows` rows.
+fn build_asks_over(rows: u32) -> (Asks, Vec<Op>) {
     let n = STEP * STEPS;
     let mut a = Asks {
         src: Vec::with_capacity(n * 48),
@@ -293,7 +366,7 @@ fn build_asks() -> (Asks, Vec<Op>) {
         x ^= x << 13;
         x ^= x >> 17;
         x ^= x << 5;
-        let i = x % ROWS;
+        let i = x % rows;
         let c64 = c as u64;
         let k0 = a.src.len();
         a.src.extend_from_slice(format!("u{i}").as_bytes());
