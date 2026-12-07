@@ -580,6 +580,31 @@ mod tests {
         Exec::new(P2World::new(NoSink))
     }
 
+    /// The first ten lines of probe P2's recorded list
+    /// (`probes/p2/results/seeds-1-1000.txt`), so a change to the
+    /// executive that moves P2's bytes fails here too, not only against a
+    /// build of the commit before (the kernel's design, 5.4 gate 5). Seeds
+    /// 1 to 10 hold restarts, two in one tick among them.
+    #[test]
+    fn the_first_seeds_keep_their_recorded_lines() {
+        let mut e = exec();
+        let want = [
+            (2232, 0x5479_f51e_2a37_1342),
+            (1918, 0xcac2_105e_9eb6_15d3),
+            (1480, 0xa945_f675_ffbf_3815),
+            (2156, 0xdf2b_dc96_d54a_6b7d),
+            (1621, 0x9958_5e70_131e_eca6),
+            (1808, 0x16c6_432e_2f61_6215),
+            (2648, 0xb253_c678_4253_9e85),
+            (2205, 0x4caf_6c84_4405_4bbc),
+            (1628, 0xd824_90ad_3f86_9b1d),
+            (1708, 0xa1a7_a91b_9c2d_3ab3),
+        ];
+        for (seed, (events, hash)) in (1..).zip(want) {
+            assert_eq!(e.run_seed(seed, Chaos::P2), Outcome { events, hash }, "seed {seed}");
+        }
+    }
+
     #[test]
     fn a_seed_gives_the_same_run_twice() {
         let mut a = exec();
