@@ -562,13 +562,14 @@ Shape state: **draft**. Built in slice 1. The list is short and lives in one che
 
 | # | Call | Goes in | Comes out | State |
 |---|---|---|---|---|
-| 1 | hand in | A buffer of the writes app code made (10.2) | How many were taken | S (the call, BUILD 2.2), N (what it carries, V5-42) |
+| 1 | hand in | A buffer of the writes app code made (10.2), and of the main thread's own asks: each a local link number `u32`, then an `ASK` body (7.5). An own ask is a write or call a server's own code makes that is not a hand-in, such as a handler's write to another group's slot (`stream-numbers.12`); its answer comes up as kind 9 (10.3) | How many were taken | S (the call, BUILD 2.2), N (what it carries, V5-42) |
 | 2 | take | A buffer the caller owns | Items filled in (10.3), and how many bytes. With nothing new it reads one counter and returns | S (the call), P (what comes up: question 24, closed) |
-| 3 | open or close a subscription | A `SUB` or `END` body (7.6) and the link | A sub number, or a code | S (the call), P |
+| 3 | open or close a subscription | A `SUB` or `END` body (7.6) and the link. In slice 1 it serves a reader in this process (`changes()`), on local link 0: a `SUB` in mode 2 (`log`), selector 1, from a cursor. Its batches come up as kind 1 and its end as kind 11 (10.3) | A sub number, or a code | S (the call), P |
 | 4 | read health | A buffer the caller owns | Health rows (10.5) | S (the call), O question 25 |
 | 5 | drain the recorder | A buffer the caller owns | Tape events (10.4) | S (the call), P |
-| 6 | read rows | Keys, or row numbers, and a buffer the caller owns | Per row: its number, its key when it was read by number, its version (3.1) and its bytes (section 4) as they stood at the last take, or "no row" (`row-store.3`) | N (`data-backing.1`) |
+| 6 | read rows | One of five forms, and a buffer the caller owns: (1) by key, keys; (2) by number, row numbers; (3) a pass, from a cursor, over one partition or the whole resource; (4) a count; (5) marks, a reader's 51-bit name part | (1) per key: its row number, version (3.1) and bytes (section 4), or "no row"; (2) per number: the place's key, whether a row is there, then its version and bytes if it is; (3) rows as (1) gives them, then the cursor to go on from; (4) the count of rows; (5) the reader's streams, each as its output slot `u16`, stream `u64` and applied mark `varint` (server/derive/DESIGN.md 2.4). All as they stood at the last take (`row-store.3`) | N (`data-backing.1`) |
 | 7 | listen | A resource; whether anything listens to its rows; the fields its listeners read, or "the whole row" | Nothing. The kernel switches its notices at the next take (`row-store.4`) | N (`data-backing.3`) |
+| 8 | open or close a resource | To open: the resource's name `text` and its options as a value (section 4). To close: its resource number `varint` | To open: the resource number the other calls name it by, then kind 10 (10.3) once its groups are held and applied (`open.2`). To close: nothing | N |
 
 A **row number** is a row's place in a server's row store (`row-store.1`). It is not one of the 4,096 slots, and it never leaves the process: no frame, record or snapshot carries it. Only the recorder's tape does (10.4), for a replay of that same run, where the kernel places rows the same way.
 
@@ -580,12 +581,12 @@ JavaScript hands down the writes app code made, each with the ask it answers, at
 
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
-| 1 | group | 18 | Which group's log takes it | P |
+| 1 | group | 18 | Which group's log takes it. A root call's end names group "none", 18 zero bytes: no group logs it, and the kernel answers it at once | P |
 | 2 | link and ask number | `u32`, `varint` | The ask this answers. From slice 4, a held row's hold ends once this write is judged (`app-judging.4`) | N |
 | 3 | outcome | `u8` | 0: the handler goes on; changes follow. 1: the handler or the rule ended; changes and the return value follow. 2: the app code refused; a refusal code and its reason follow | N |
 | 4 | refusal code | `u8`, with outcome 2 | The code (11.7) the app code gave, such as `threw`, `rule` or `invalid`. With `threw`, the changes a handler made before it threw still follow, and those it handed down before stay (`methods.10`); with any other code, no changes follow. The kernel answers a refusal once the log end it was judged on has committed (`writer-judging.2`) | N (field), O question 19 (its number, from 11.7) |
 | 5 | reason or result | a value (section 4) | With a refusal, the author's own words (7.5's `ANSWER` field 9); with outcome 1, a call's return value. The kernel sends the answer once every write the call made has committed (`writer-judging.10`; field 10) | N |
-| 6 | changes | `varint` count, then each as 7.5's fields 14 to 17 | What to write. A write a call's handler made is judged as an ordinary write, with only the guard it carries (`writer-judging.9`). From slice 4, a write with a synchronous app rule is judged against the version its row came up at as well (`app-judging.3`) | S (the writes), P (encoding) |
+| 6 | changes | `varint` count, then each: its number in the run, a `varint` from 1, rising across the run's hand-ins; then 7.5's fields 14 to 17 | What to write. A write a call's handler made is judged as an ordinary write, with only the guard it carries (`writer-judging.9`). From slice 4, a write with a synchronous app rule is judged against the version its row came up at as well (`app-judging.3`) | S (the writes), P (encoding) |
 
 ### 10.3 Items coming up
 
@@ -593,14 +594,17 @@ Each item is a `u8` kind, a `u32` length and a body.
 
 | Kind | Body | State |
 |---|---|---|
-| 1 committed batches | group, then batches as 5.3, in offset order. On a server they come up only for a reader of the log in this process (`changes()`): the fold is the kernel's | S (committed batches in offset order), P (only for a log reader, V5-42) |
+| 1 committed batches | the sub number `varint` (call 3), the group, then batches as 5.3, in offset order. On a server they come up only for a reader of the log in this process (`changes()`): the fold is the kernel's | S (committed batches in offset order), P (only for a log reader, V5-42) |
 | 2 an ask to run | link, then an `ASK` body (7.5). A call, with no row (V5-43 item 3). From slice 4, a write with a synchronous app rule, sent once the writes ahead of it on its row have committed, then the row as it came up: its row number `varint`, its version (3.1) and its bytes (section 4), or "no row" (`app-judging.1`) | P (the ask), N (the row, slice 4) |
 | 3 leadership | group, gained or lost, term. On a loss, waiting answers become `unknown` | S (the event, LAYERS 2.4), P |
 | 4 a picture installed | group. The kernel has replaced that group's rows in its row store from a snapshot (section 9); `data` drops what it was told of them | S (the event), N (the rows stay in Rust, V5-42), slice 2 |
 | 5 a served-view `SUB` to allow | link, then a `SUB` body | slice 5 |
 | 6 not used | Was the peers' clock readings, for L2 to make writer time from. The kernel stamps writer time now (V5-42), so nothing crosses. The number is not reused | dropped |
 | 7 notices | group, then one notice per record applied, as 10.6 | N (`row-store.4`) |
-| 8 read again | group, then each row a window changed, once: its row number `varint`, and the version (3.1) and bytes (section 4) `data` was last told, or "no row". It comes in place of that window's notices once they passed a set size; `data` reads each row again (call 6) and tells its listeners one change a row (`row-store.8`) | N, slice 2. Until then slice 1b's kernel waits past the set size, a stand-in (spec/ROWSTORE.md part 5) |
+| 8 read again | group, then each row a window changed, once: its row number `varint`, and the version (3.1) and bytes (section 4) `data` was last told, or "no row". In slice 1 it comes at the take that turns listening on (call 7), in place of that window's lean notices, so `data` reads again each row they named (`row-store.4`). From slice 2 it also comes in place of a window's notices once they passed a set size; `data` reads each row again (call 6) and tells its listeners one change a row (`row-store.8`) | N. The drop past a set size is slice 2's; until then slice 1b's kernel waits past the set size, a stand-in (spec/ROWSTORE.md part 5) |
+| 9 answers | the answer to an ask the main thread made. For an own ask (call 1): its local link number `u32` and its ask number `varint`. For a write a call's handler handed in: the call's link `u32` and ask number `varint`, then the write's number in the run `varint` (10.2 field 6). Then an `ANSWER` body (7.5). The main thread has no socket (`links.1`), so this is how a server's own code and a handler hear their writes' answers | N |
+| 10 opened | call 8's open, done: the resource number `varint`, its id `id16`, its layout as slot runs (a `varint` count, then each run as 7.5's `ANSWER` field 12 draws it), and its row count `varint`. Sent once the resource's groups are held and applied (`open.2`) | N |
+| 11 a subscription ended | the sub number `varint` (call 3), then an `END` body (7.6): a local reader's subscription ended, as `expired` once the ring no longer holds its place | N |
 
 ### 10.4 The recorder's tape
 
@@ -665,10 +669,10 @@ Shape state: **draft**. Built in slice 1. A notice tells JavaScript that the ker
 | 2 | row number | `varint` | The row's place in the row store (10.1). `data` keys the row by it (`data-backing.2`) | N |
 | 3 | version | a position (3.1) | The row's version after this record | P |
 | 4 | the bytes | as section 4; when something listens, and bits 3 and 5 are clear | The row after this record: whole, or only the listeners' fields. Made on the kernel's thread, while the row is in its cache | N |
-| 5 | the bytes before | as section 4; with flag bit 2, on a row's first notice in a take | The row as `data` was last told it, for a listener that takes `prev` from the change | N |
+| 5 | the bytes before | as section 4; with flag bit 2, on a row's first notice in a take. The single byte 0, which is no value's tag (11.2), says the row was not there | The row as `data` was last told it, for a listener that takes `prev` from the change | N |
 
 - **While nothing listens** to a resource's rows, a notice is fields 1 to 3 alone, and `data` is told nothing per row (`row-store.4`); the backing need not read them. Alone, this took a batch from 0.158 to 0.028 ms at the 99th percentile at a million rows *(measured, provisional)*.
-- **When a listener comes or goes**, `data` says so with call 7, and the kernel switches at its next take, so every notice of one take is of one kind. The probes chose the form once, at setup. The kernel's switch is built since slice 1a (`Input::Listen`, crates/kernel); nothing outside the simulator calls it yet.
+- **When a listener comes or goes**, `data` says so with call 7, and the kernel switches at its next take, so every notice of one take is of one kind. At the take that turns listening on, the window's lean notices give way to one read-again item (10.3 kind 8), so `data` reads each row they named before it tells a listener anything. The probes chose the form once, at setup. The kernel's switch is built since slice 1a (`Input::Listen`, crates/kernel); nothing outside the simulator calls it yet.
 - **Past a set size** of notices the main thread has not taken, a window's notices are dropped and its take gives one read-again item instead (10.3 kind 8, `row-store.8`, slice 2), so a stalled main thread costs the kernel bounded memory (spec/ROWSTORE.md part 5).
 - **A record that leaves the row as it was** sets bit 3. It still moves the row's version (`row-version.1`), as on a client, where `data` 5's lane moves the version and tells no listener *(checked: data 5's `kernel/node.ts`, `write`, at `92b96c9`)*. A field write leaves the row so when its leaf already is the value written, by `Object.is`, and a field remove when it finds nothing to remove (NOTES 50). A whole-row set leaves it so when the row is there and its whole value is the value set, by `Object.is`: a null over a null, or the same boolean, number or text. An object or bytes set over an equal one is a change, at the root as at a leaf, since `Object.is` never finds a new object equal. A whole-row set on a row that is not there makes the row, and a whole remove takes it out, so neither sets bit 3.
 - **A record that takes the row out** sets bit 5: a whole remove of a row that is there. A field remove has the same change type and leaves the row there, so it leaves bit 5 clear. So a reader tells a row gone from its flags alone, whether or not something listens; without the bit it could tell only from the missing bytes, which come only while something listens. A remove of a row not there changes nothing and makes no notice.
