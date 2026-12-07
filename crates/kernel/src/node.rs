@@ -148,6 +148,15 @@ pub enum Fact<'a> {
         /// The first index cut.
         from: u64,
     },
+    /// The leader this copy's Raft now knows, and the term (SHAPES 10.4's
+    /// fact code 8), given whenever either changes. It stays in Node: no
+    /// group's door takes it (server/DESIGN.md 2.5, "The leader known").
+    Leader {
+        /// The term.
+        term: u64,
+        /// The leader, by its server number; `None` for none.
+        leader: Option<u32>,
+    },
 }
 
 /// What a step hands out, in buffers the caller owns and Node clears.
@@ -211,9 +220,15 @@ pub(crate) struct Held {
     pub(crate) made: bool,
     /// The server known to lead the group, by its number.
     pub(crate) leader: Option<u32>,
-    /// The target of a `Dropped` since the gain: the leader known once
-    /// this copy loses.
+    /// Who leads next, as said since the gain, by a `Dropped`'s target or
+    /// a leader fact: the leader known once this copy loses.
     pub(crate) target: Option<u32>,
+    /// Whether a leader fact has come for the group in this life: from
+    /// then on Raft's word wins over a relayed one.
+    pub(crate) heard: bool,
+    /// The last term a `Gained` or a leader fact gave; a leader fact's
+    /// term never falls below it.
+    pub(crate) raft_term: Option<u64>,
 }
 
 /// One open resource: its id, its name, its two groups over one `Chunks`,
@@ -352,8 +367,9 @@ impl Node {
     /// before its record: the tape could not read it. After its record, on
     /// a caller's fault (server/DESIGN.md 2.5): a `LinkUp` for a link that
     /// is up; a read, a listen or a close of a resource not open; a Raft
-    /// fact for a group not open, or one the kernel's door refuses; a take
-    /// too small for the next item. On an input whose code is not built
+    /// fact for a group not open, or one the kernel's door refuses; a
+    /// leader fact naming a server past the cluster's list, or whose term
+    /// falls; a take too small for the next item. On an input whose code is not built
     /// yet, after its record, naming its step.
     pub fn step(&mut self, input: NodeIn<'_>, tape: &mut Tape, out: &mut NodeOut) {
         out.clear();
@@ -440,6 +456,12 @@ impl Node {
                 "kernel: a Dropped whose target {t} is past the cluster's list is the caller's fault"
             );
         }
+        if let Fact::Leader { leader: Some(l), .. } = fact {
+            assert!(
+                ix(*l) < self.cluster.len(),
+                "kernel: a leader fact naming server {l}, past the cluster's list, is the caller's fault"
+            );
+        }
         let me = self.me;
         let r = self.resources.get_mut(&number).expect("kernel: an id names an open resource");
         let h = &mut r.groups[ix(u32::from(group))];
@@ -463,6 +485,7 @@ impl Node {
                 h.waits = false;
                 h.leader = Some(me);
                 h.target = None;
+                h.raft_term = h.raft_term.max(Some(term));
                 self.leads.push(Lead { resource: number, group, gained: true, term });
             }
             Fact::Lost => {
@@ -481,6 +504,25 @@ impl Node {
                 }
             }
             Fact::Cut { from } => h.g.step(&mut r.chunks, Input::Cut { from }, fx),
+            Fact::Leader { term, leader } => {
+                assert!(
+                    h.raft_term.is_none_or(|t| term >= t),
+                    "kernel: a leader fact whose term {term} is below the group's last, {:?}, is the caller's fault: \
+                     Raft's term never falls (server/DESIGN.md 2.5)",
+                    h.raft_term
+                );
+                h.raft_term = Some(term);
+                h.heard = true;
+                // While this copy leads it stays the leader known until its
+                // `Lost`; Raft's word is who leads next, the later word of
+                // it and a `Dropped`'s target, none when it names this
+                // server. Otherwise it is the leader known.
+                if h.term.is_some() {
+                    h.target = leader.filter(|&l| l != me);
+                } else {
+                    h.leader = leader;
+                }
+            }
         }
         self.answers(number, out);
     }
@@ -584,7 +626,17 @@ pub fn resource_id(project: &str, name: &str) -> [u8; 16] {
 pub(crate) fn made(id: [u8; 16], group: u16) -> Held {
     let first = u32::from(group) * SPLIT;
     let o = GroupOpts { resource: id, group, slots: SLOTS, held: (first, SPLIT) };
-    Held { g: Group::new(&o), term: None, waits: false, commit: None, made: false, leader: None, target: None }
+    Held {
+        g: Group::new(&o),
+        term: None,
+        waits: false,
+        commit: None,
+        made: false,
+        leader: None,
+        target: None,
+        heard: false,
+        raft_term: None,
+    }
 }
 
 /// Puts an input on the tape whole.

@@ -474,7 +474,9 @@ built").
   `Node::group` a group by number. All are views: they change nothing and
   are not on the tape. `NodeOpts.members` is the cluster, a server's
   number its place there. Since S3b a Raft fact goes to its group's door,
-  and each step ends with a seal of each group this copy leads whose last
+  but the leader known (fact code 8, since S3c), which Node keeps: the
+  leader its Raft names, or who leads next while this copy leads, Raft's
+  word winning over a relayed `moved` or `no-leader`; and each step ends with a seal of each group this copy leads whose last
   batch has its place, its batch proposed, then the frames out, then the
   wake: the main thread is woken when Node holds an item and the main
   thread has taken since the last wake (`main-wake.1`). An open resource is

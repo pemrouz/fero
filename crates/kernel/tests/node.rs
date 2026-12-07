@@ -41,6 +41,10 @@
 //!   tick, the slots at the split, the seal's clock, the wake on a notice
 //!   and on an open, a loss's item, reads and listens on group 1, a read
 //!   that just fits, and answers in more frames than one.
+//! - S3c's rows (`r22` to `r28`): the leader known from Raft's fact 8, a
+//!   follower forwarding to it, `no-leader` when it names none, one naming
+//!   this server, Raft's word over a relayed one, field 12's hint, who is
+//!   next while this copy leads, and the fact's two faults.
 //!
 //! Each of N1 to N11 is switched off in a copy of this test binary, which
 //! must fail (the kernel's DESIGN 5.4, gate 10).
@@ -1963,5 +1967,185 @@ fn r18_a_listen_switches_both_groups() {
     assert_eq!(got.len(), 1);
     assert_eq!((got[0].0, &got[0].1[..18]), (7, &group_bytes(1)[..]));
     assert!(got[0].1.ends_with(&two), "group 1's notice carries its bytes");
+    t.done();
+}
+
+// S3c: the leader known from Raft's fact 8 (server/DESIGN.md 2.5, "The
+// leader known", as built at S3c).
+
+impl T {
+    /// Raft's fact 8 for group `g`: `leader` leads in `term`, or none.
+    fn leads(&mut self, g: u16, term: u64, leader: Option<u32>) {
+        assert_eq!(self.fact(g, Fact::Leader { term, leader }), []);
+    }
+}
+
+/// A hint for `NAME`, ask `ask`, on the row's first group.
+fn hint(ask: u64) -> W {
+    W { kind: AskKind::Hint, ..w(ask, 0, 1) }
+}
+
+#[test]
+fn r22_a_follower_forwards_to_the_leader_fact_8_names() {
+    let mut t = T::cluster();
+    t.member(2, PEER);
+    t.client(1);
+    // No word of who leads: refused at once.
+    assert_eq!(t.send(1, &[w(6, 0, 1)]), [a(1, 6, NO_LEADER).hints(NONE).sent()]);
+    // Raft names `PEER` for group 0: the next copy goes there, with no
+    // transfer seen, and its answer comes back.
+    t.leads(0, 2, Some(1));
+    assert_eq!(t.send(1, &[W { copy: 1, ..w(7, 0, 1) }]), [Sent::Q(Q { copy: 1, ..qq(2, 0, 1) })]);
+    assert_eq!(t.messages(2, &answer_msg(0, DONE, Some(3), None)), [a(1, 7, DONE).version(3).hints(PEER_0).sent()]);
+    // With its member link down, `moved` to it.
+    assert_eq!(t.step(NodeIn::LinkDown { link: 2 }), []);
+    assert_eq!(t.send(1, &[w(8, 0, 2)]), [a(1, 8, MOVED).to("peer:2").hints(PEER_0).sent()]);
+    // Group 1 has had no word: no leader there.
+    assert_eq!(t.send(1, &[w(9, 1, 1)]), [a(1, 9, NO_LEADER).hints(PEER_0).sent()]);
+    t.done();
+}
+
+#[test]
+fn r23_fact_8_with_none_answers_no_leader() {
+    let mut t = T::cluster();
+    t.transfer(0);
+    t.member(2, PEER);
+    t.client(1);
+    // `PEER` was the leader known after the transfer; Raft now knows none.
+    t.leads(0, 2, None);
+    assert_eq!(t.send(1, &[w(7, 0, 1)]), [a(1, 7, NO_LEADER).hints(NONE).sent()]);
+    // Raft's next word names `PEER` again.
+    t.leads(0, 3, Some(1));
+    assert_eq!(t.send(1, &[W { copy: 1, ..w(8, 0, 1) }]), [Sent::Q(Q { copy: 1, ..qq(2, 0, 1) })]);
+    t.done();
+}
+
+#[test]
+fn r24_fact_8_naming_this_server() {
+    let mut t = T::cluster();
+    t.member(2, PEER);
+    t.client(1);
+    // Before its gain: refused `no-leader`, and field 12 names no leader.
+    t.leads(0, 1, Some(0));
+    assert_eq!(t.send(1, &[w(7, 0, 1)]), [a(1, 7, NO_LEADER).hints(NONE).sent()]);
+    // Its gain: the copy is judged here, and the hint names this server.
+    t.gain(0, 1);
+    assert_eq!(t.send(1, &[W { copy: 1, ..w(8, 0, 1) }]), []);
+    assert_eq!(t.proposed().len(), 1);
+    assert_eq!(t.send(1, &[hint(9)]), [a(1, 9, DONE).hints(ME_0).sent()]);
+    // While it leads, a word that `PEER` is next, then one naming this
+    // server: the later stands, so no one is next at the `Lost`.
+    t.leads(0, 1, Some(1));
+    t.leads(0, 1, Some(0));
+    assert_eq!(t.send(1, &[hint(10)]), [a(1, 10, DONE).hints(ME_0).sent()]);
+    assert_eq!(t.fact(0, Fact::Lost), [a(1, 8, UNKNOWN).hints(NONE).sent()]);
+    assert_eq!(t.send(1, &[W { copy: 2, ..w(11, 0, 1) }]), [a(1, 11, NO_LEADER).hints(NONE).sent()]);
+    t.done();
+}
+
+#[test]
+fn r25_a_relayed_moved_after_fact_8_leaves_raft_s_leader() {
+    let mut t = T::cluster();
+    t.member(2, PEER);
+    t.member(3, OTHER);
+    t.client(1);
+    t.leads(0, 2, Some(1));
+    assert_eq!(t.send(1, &[w(7, 0, 1)]), [q(2, 0, 1)]);
+    // `PEER` says `OTHER` leads: the client hears it, and Raft's word
+    // stands, so field 12 still names `PEER`.
+    let back = t.messages(2, &answer_msg(0, MOVED, None, Some("other:3")));
+    assert_eq!(back, [a(1, 7, MOVED).to("other:3").hints(PEER_0).sent()]);
+    assert_eq!(t.send(1, &[W { copy: 1, ..w(8, 0, 1) }]), [Sent::Q(Q { copy: 1, ..qq(2, 1, 1) })]);
+    // A relayed `no-leader` leaves it too.
+    assert_eq!(t.messages(2, &answer_msg(1, NO_LEADER, None, None)), [a(1, 8, NO_LEADER).hints(PEER_0).sent()]);
+    assert_eq!(t.send(1, &[W { copy: 2, ..w(9, 0, 1) }]), [Sent::Q(Q { copy: 2, ..qq(2, 2, 1) })]);
+    // Raft's next word moves it.
+    t.leads(0, 3, Some(2));
+    assert_eq!(t.send(1, &[W { copy: 3, ..w(10, 0, 1) }]), [Sent::Q(Q { copy: 3, ..qq(3, 0, 1) })]);
+    t.done();
+}
+
+#[test]
+fn r26_a_follower_s_field_12_names_the_leader_fact_8_names() {
+    let mut t = T::cluster();
+    t.client(1);
+    assert_eq!(t.send(1, &[hint(0)]), [a(1, 0, DONE).hints(NONE).sent()]);
+    // `PEER` leads group 0 and `OTHER` group 1: one hint names both, by
+    // their places in rising peer id.
+    t.leads(0, 1, Some(1));
+    t.leads(1, 1, Some(2));
+    assert_eq!(t.send(1, &[hint(1)]), [a(1, 1, DONE).hints([0, 1]).sent()]);
+    t.done();
+}
+
+#[test]
+fn r27_while_this_copy_leads_fact_8_says_who_is_next() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.client(1);
+    // Raft names `PEER` while this copy leads: it leads on until its
+    // `Lost`, and then `PEER` is the leader known.
+    t.leads(0, 2, Some(1));
+    assert_eq!(t.send(1, &[hint(0)]), [a(1, 0, DONE).hints(ME_0).sent()]);
+    assert_eq!(t.fact(0, Fact::Lost), []);
+    assert_eq!(t.send(1, &[hint(1)]), [a(1, 1, DONE).hints(PEER_0).sent()]);
+    // Leading again: a `Dropped`'s target, `OTHER`, then Raft's word of
+    // none, which wins: no leader known after the `Lost`.
+    t.gain(0, 3);
+    assert_eq!(t.send(1, &[w(2, 0, 1)]), []);
+    let moved = t.fact(0, Fact::Dropped { target: Some(2), tail: &[], first: 0 });
+    assert_eq!(moved, [a(1, 2, MOVED).to("other:3").hints(ME_0).sent()]);
+    t.leads(0, 4, None);
+    assert_eq!(t.fact(0, Fact::Lost), []);
+    assert_eq!(t.send(1, &[hint(3)]), [a(1, 3, DONE).hints(NONE).sent()]);
+    // Leading again: Raft's word of `PEER`, then a `Dropped`'s target,
+    // `OTHER`, which is later and wins.
+    t.gain(0, 5);
+    t.leads(0, 5, Some(1));
+    assert_eq!(t.send(1, &[W { copy: 1, ..w(4, 0, 1) }]), []);
+    let moved = t.fact(0, Fact::Dropped { target: Some(2), tail: &[], first: 0 });
+    assert_eq!(moved, [a(1, 4, MOVED).to("other:3").hints(ME_0).sent()]);
+    assert_eq!(t.fact(0, Fact::Lost), []);
+    assert_eq!(t.send(1, &[hint(5)]), [a(1, 5, DONE).hints([1, 255]).sent()]);
+    t.done();
+}
+
+#[test]
+fn r28_fact_8_s_faults_panic_after_their_record() {
+    // A leader past the cluster's list.
+    let mut t = T::cluster();
+    let past = Fact::Leader { term: 1, leader: Some(3) };
+    let (said, grew) = fault(&mut t, NodeIn::Raft { resource: id(), group: 0, fact: past });
+    assert!(said.contains("naming server 3, past the cluster's list"), "{said}");
+    let mut want = Vec::new();
+    let g = tape::Group { resource: id(), group: 0 };
+    let none = tape::Pointer::from((0, 0));
+    let event = |term, target| tape::Event::Raft {
+        group: g,
+        fact: tape::fact::LEADER,
+        index: 0,
+        term,
+        target,
+        entries: none,
+        no_batch: &[],
+    };
+    tape::put_event(&mut want, &event(1, 4));
+    assert_eq!(grew, want, "the step's one event is the fact, whole");
+    t.done();
+    // A term below the last a gain or a fact 8 gave the group.
+    let mut t = T::cluster();
+    t.leads(0, 4, Some(1));
+    t.leads(0, 4, None);
+    let (said, grew) =
+        fault(&mut t, NodeIn::Raft { resource: id(), group: 0, fact: Fact::Leader { term: 3, leader: None } });
+    assert!(said.contains("term 3 is below the group's last"), "{said}");
+    want.clear();
+    tape::put_event(&mut want, &event(3, 0));
+    assert_eq!(grew, want);
+    let mut t = T::cluster();
+    t.gain(1, 6);
+    let (said, _) =
+        fault(&mut t, NodeIn::Raft { resource: id(), group: 1, fact: Fact::Leader { term: 5, leader: Some(0) } });
+    assert!(said.contains("term 5 is below"), "{said}");
     t.done();
 }

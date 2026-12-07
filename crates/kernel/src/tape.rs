@@ -124,6 +124,7 @@ impl Tape {
                 (fact::DROPPED, tail.first().map_or(0, |e| e.index), 0, target, *tail, *first)
             }
             Fact::Cut { from } => (fact::CUT, *from, 0, 0, none, 0),
+            Fact::Leader { term, leader } => (fact::LEADER, 0, *term, leader.map_or(0, |l| u64::from(l) + 1), none, 0),
         };
         let batches = entries.iter().filter(|e| !e.data.is_empty()).fold(0u64, |n, _| n + 1);
         let first = if batches == 0 { 0 } else { first };

@@ -150,8 +150,10 @@ impl Node {
             let leader = said.moved_to.and_then(|at| self.server_at(at));
             let h = &mut self.resources.get_mut(&e.resource).expect("kernel: checked open").groups
                 [wire::num::ix(u32::from(e.group))];
-            // A copy that gained the group since it forwarded knows better.
-            if h.term.is_none() {
+            // A copy that gained the group since it forwarded knows better,
+            // and so does Raft once it has named a leader for the group:
+            // its word wins over a relayed one (server/DESIGN.md 2.5).
+            if h.term.is_none() && !h.heard {
                 h.leader = if said.code == MOVED { leader } else { None };
             }
             // `client-sessions.14`: a copy is forwarded once; the refusal

@@ -156,8 +156,10 @@ fn each_input_goes_on_the_tape_as_its_golden_file() {
         ("tape-raft-dropped", fact(Fact::Dropped { target: None, tail: dropped, first: 40 }), true),
         ("tape-raft-dropped-target", fact(Fact::Dropped { target: Some(1), tail: dropped, first: 40 }), true),
         ("tape-raft-cut", fact(Fact::Cut { from: 5 }), true),
+        ("tape-raft-leader", fact(Fact::Leader { term: 3, leader: Some(1) }), true),
+        ("tape-raft-leader-none", fact(Fact::Leader { term: 4, leader: None }), true),
     ];
-    assert_eq!(rows.len(), 29);
+    assert_eq!(rows.len(), 31);
     for (name, input, panics) in rows {
         let (tape, panicked) = one(input);
         assert_eq!(tape.buf[HEADER_LEN..], golden(name), "{name}: the tape holds other bytes");
