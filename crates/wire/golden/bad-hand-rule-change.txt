@@ -1,0 +1,14 @@
+= {"form":"hand-in","refused":"BadHand"}
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  # SHAPES 10.2 field 1 group: the resource id, 16 bytes, zero as the simulator's groups have
+01 00              # SHAPES 10.2 field 1 group: the group number, u16, 1
+07 00 00 00        # SHAPES 10.2 field 2 link: u32, 7
+03                 # SHAPES 10.2 field 2 ask number: 3
+02                 # SHAPES 10.2 field 3 outcome 2: the app code refused, so fields 4 and 5 follow
+34                 # SHAPES 10.2 field 4 refusal code: 52, rule in SHAPES 11.7's draft numbers: a code 11.7 names, and not threw
+07 02 6e 6f        # SHAPES 10.2 field 5 the reason, as SHAPES 4: tag 7 text, "no"
+01                 # SHAPES 10.2 field 6 count: 1 change, which only threw may bring (field 4: with any other code, no changes follow); refused
+01                 # SHAPES 10.2 field 6 the change's number in the run: 1
+00                 # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 kind byte: type 0 update, record kind 0
+01 01 02 75 31 00  # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: row key "u1", field path of 0 steps
+01                 # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: the value, null
+00                 # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 15 guard kind 0: none

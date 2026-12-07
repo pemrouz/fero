@@ -1,0 +1,17 @@
+= {"form":"hand-in","resource":"00000000000000000000000000000000","group":"1","link":"7","ask":"3","outcome":["goes"],"changes":[{"number":"2","change":{"type":"update","rows":[["text","u1"]],"path":[],"at":null,"value":["null"]},"guard":["none"]},{"number":"5","change":{"type":"update","rows":[["text","u2"]],"path":[],"at":null,"value":["bool",true]},"guard":["none"]}]}
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  # SHAPES 10.2 field 1 group: the resource id, 16 bytes, zero as the simulator's groups have
+01 00              # SHAPES 10.2 field 1 group: the group number, u16, 1
+07 00 00 00        # SHAPES 10.2 field 2 link: u32, 7
+03                 # SHAPES 10.2 field 2 ask number: 3
+00                 # SHAPES 10.2 field 3 outcome 0: the handler goes on
+02                 # SHAPES 10.2 field 6 count: 2 changes
+02                 # SHAPES 10.2 field 6 change 1's number in the run: 2, above 1, as when the run handed write 1 in before
+00                 # SHAPES 10.2 field 6 write 1, as SHAPES 7.5 field 14 kind byte: type 0 update, record kind 0
+01 01 02 75 31 00  # SHAPES 10.2 field 6 write 1, as SHAPES 7.5 field 14 the change: row key "u1", field path of 0 steps
+01                 # SHAPES 10.2 field 6 write 1, as SHAPES 7.5 field 14 the change: the value, null
+00                 # SHAPES 10.2 field 6 write 1, as SHAPES 7.5 field 15 guard kind 0: none
+05                 # SHAPES 10.2 field 6 change 2's number in the run: 5, above 2 and not the next number: the numbers rise and may skip
+00                 # SHAPES 10.2 field 6 write 2, as SHAPES 7.5 field 14 kind byte: type 0 update, record kind 0
+01 01 02 75 32 00  # SHAPES 10.2 field 6 write 2, as SHAPES 7.5 field 14 the change: row key "u2", field path of 0 steps
+04                 # SHAPES 10.2 field 6 write 2, as SHAPES 7.5 field 14 the change: the value, true
+00                 # SHAPES 10.2 field 6 write 2, as SHAPES 7.5 field 15 guard kind 0: none

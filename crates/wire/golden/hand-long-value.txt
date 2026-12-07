@@ -1,0 +1,15 @@
+= {"form":"hand-in","resource":"00000000000000000000000000000000","group":"1","link":"7","ask":"3","outcome":["ended",["text","abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij"]],"changes":[]}
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00              # SHAPES 10.2 field 1 group: the resource id, 16 bytes, zero as the simulator's groups have
+01 00                                                        # SHAPES 10.2 field 1 group: the group number, u16, 1
+07 00 00 00                                                  # SHAPES 10.2 field 2 link: u32, 7
+03                                                           # SHAPES 10.2 field 2 ask number: 3
+01                                                           # SHAPES 10.2 field 3 outcome 1: the handler ended
+07 82 01                                                     # SHAPES 10.2 field 5 the return value, as SHAPES 4: tag 7 text, 130 bytes, a length of 2 bytes
+61 62 63 64 65 66 67 68 69 6a 61 62 63 64 65 66 67 68 69 6a  # SHAPES 10.2 field 5 the return value: the text's bytes 1 to 20, "abcdefghij" twice
+61 62 63 64 65 66 67 68 69 6a 61 62 63 64 65 66 67 68 69 6a  # SHAPES 10.2 field 5 the return value: the text's bytes 21 to 40, "abcdefghij" twice
+61 62 63 64 65 66 67 68 69 6a 61 62 63 64 65 66 67 68 69 6a  # SHAPES 10.2 field 5 the return value: the text's bytes 41 to 60, "abcdefghij" twice
+61 62 63 64 65 66 67 68 69 6a 61 62 63 64 65 66 67 68 69 6a  # SHAPES 10.2 field 5 the return value: the text's bytes 61 to 80, "abcdefghij" twice
+61 62 63 64 65 66 67 68 69 6a 61 62 63 64 65 66 67 68 69 6a  # SHAPES 10.2 field 5 the return value: the text's bytes 81 to 100, "abcdefghij" twice
+61 62 63 64 65 66 67 68 69 6a 61 62 63 64 65 66 67 68 69 6a  # SHAPES 10.2 field 5 the return value: the text's bytes 101 to 120, "abcdefghij" twice
+61 62 63 64 65 66 67 68 69 6a                                # SHAPES 10.2 field 5 the return value: the text's bytes 121 to 130, "abcdefghij"
+00                                                           # SHAPES 10.2 field 6 count: 0, no change follows
