@@ -46,7 +46,8 @@
 //! It has no key, so the warming passes over it: one stream-table probe,
 //! no key index probe. A bare mark to a slot the group's resource does not
 //! have, or past the 4,096 `wire` reads, is left out before its stream is
-//! found.
+//! found; one to a slot outside the run the group's log holds open is
+//! `moved` at once, as a write is (`slot-table.1`).
 //!
 //! **A final refusal** (`client-sessions.7`: `conflict`, `absent-row` and
 //! `bad-shape`): a first send's leaves no
@@ -477,6 +478,15 @@ impl Group {
         // no stream is made (the deriver's design, 2.9).
         if u32::from(slot) >= self.opts.bare_slots() {
             leave_out(ask, 0, fx);
+            return;
+        }
+        // `slot-table.1`, as for a write: a bare mark for a slot outside
+        // the run the group's log holds open is `moved`, at once, with no
+        // record, before its stream is found. No switch, as the write's.
+        let (first, count) = self.opts.held;
+        if u32::from(slot).wrapping_sub(first) >= count {
+            at_once(ask, MOVED, fx);
+            judged(fx, Verdict::Moved, None, 0);
             return;
         }
         let sid = self.streams.find(slot, p.stream);

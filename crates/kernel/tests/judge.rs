@@ -639,7 +639,7 @@ fn a_bare_mark_is_judged_with_no_key_and_one_stream_probe() {
 /// and one on a plain stream, or two items in one ask, is left out as a
 /// write's would be (the deriver's design, 2.9). None panics.
 #[test]
-fn a_bare_mark_to_a_slot_not_held_or_on_a_plain_stream_is_left_out() {
+fn a_bare_mark_to_a_slot_past_the_count_or_on_a_plain_stream_is_left_out() {
     let bare = |slot: u16| set("x", &[], Value::Null, 255).stream(DERIVER).odd(Odd::Bare(slot)).before(0);
     let slot = 1;
     left_out(&[bare(2), bare(4095), bare(u16::MAX), bare(slot).stream(1), bare(slot).count(2)]);
@@ -647,9 +647,36 @@ fn a_bare_mark_to_a_slot_not_held_or_on_a_plain_stream_is_left_out() {
     j.judge(&[bare(2)]);
     let mut streams = 0;
     j.g.log_end(&j.c, &mut |e| streams += u32::from(matches!(e, EndItem::Mark { .. })));
-    assert_eq!(streams, 0, "no stream made for a slot not held");
+    assert_eq!(streams, 0, "no stream made for a slot past the count");
     #[cfg(feature = "tally")]
     assert_eq!(j.g.tally().stream_finds, 0);
+}
+
+/// `slot-table.1` holds for a bare mark as for a write (since `v5`'s step
+/// S3b came into stage M): a bare mark to a slot inside the group's slots
+/// but outside the run its log holds open is `moved` at once, on every
+/// copy, before its stream is found, so it makes no record, no stream and
+/// no mark, and names no server. A group that holds the slot takes it.
+#[test]
+fn a_bare_mark_to_a_slot_the_log_does_not_hold_open_is_moved_at_once() {
+    let bare = |slot: u16| set("x", &[], Value::Null, 255).stream(DERIVER).odd(Odd::Bare(slot)).before(0);
+    let mut j = J::with(&GroupOpts { held: (0, 1), ..OPTS });
+    let end = j.end();
+    j.judge(&[bare(1), bare(1).copy(1)]);
+    let moved = |copy| (255, copy, 141, None, None, false);
+    assert_eq!(j.now(), [moved(0), moved(1)], "moved goes at once, on every copy");
+    assert!(j.fx.answers.iter().all(|a| a.server.is_none()), "the group names no server");
+    let mut streams = 0;
+    j.g.log_end(&j.c, &mut |e| streams += u32::from(matches!(e, EndItem::Mark { .. })));
+    assert_eq!((j.records(), j.end(), streams, j.waiting()), (0, end, 0, vec![]), "nothing changes");
+    #[cfg(feature = "tally")]
+    {
+        assert_eq!(j.verdicts(), [kernel::Verdict::Moved, kernel::Verdict::Moved]);
+        assert_eq!(j.g.tally().stream_finds, 0, "no stream found");
+    }
+    let mut k = J::with(&GroupOpts { held: (1, 1), ..OPTS });
+    k.judge(&[bare(1)]);
+    assert_eq!((k.now(), k.waiting()), (vec![], vec![(255, 0, 0, None, None, false)]));
 }
 
 /// A bare mark's slot is bounded by the 4,096 slots `wire` reads too, not
