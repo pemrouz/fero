@@ -28,6 +28,10 @@ const TS = /(?<![.\w$])rule\s*(?:<[^>()]*>)?\(\s*(?:'([^'\n]*)'|"([^"\n]*)")\s*,
 // Rust raw strings (r"..", r#".."#, with or without a leading b), and in TypeScript template
 // strings and regular-expression literals. With `strings` given, each position inside a string
 // is set to 1 there, so a marker that is only text in a string can be told apart.
+// In TypeScript the code inside a template's `${ }` is code, read as code, templates inside it
+// too; and a quoted string ends at its line, as the language says, so a stray quote (one in a
+// regular expression read as a division, say) cannot hide the lines after it. tools/clock-lint.mjs
+// reads code through this function too, and its --selftest holds the cases.
 export function mask(src, rust, strings) {
   const out = src.split('')
   const blank = (a, b) => { for (let k = a; k < b; k++) if (out[k] !== '\n') out[k] = ' ' }
@@ -35,7 +39,26 @@ export function mask(src, rust, strings) {
   const word = /[A-Za-z0-9_$]/
   let i = 0
   let last = ''   // the last character of code that is not a space (for telling a regex from a division)
+  let lastAt = -1 // where that character is
   const n = src.length
+  const open = [] // TypeScript: per template `${ }` we are inside, how many `{` deep its code is
+  // A template's text from `j` on, the opening backtick or `}` at `from`: up to its closing
+  // backtick, or into the code of its next `${`. Gives where the code goes on.
+  const template = (from, j) => {
+    while (j < n && src[j] !== '`' && !(src[j] === '$' && src[j + 1] === '{')) { if (src[j] === '\\') j++; j++ }
+    if (j < n && src[j] === '$') { inString(from, j + 2); open.push(0); last = '{'; lastAt = j + 1; return j + 2 }
+    inString(from, j + 1); last = '`'; lastAt = j; return j + 1
+  }
+  // A `/` where a value is expected starts a regular expression: after an operator or an opening
+  // bracket, at the start, or after a word that ends a statement or takes a value.
+  const KEYWORDS = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw', 'case', 'do', 'else', 'yield', 'await'])
+  const regexHere = () => {
+    if (last === '' || '(,=:[!&|?{};<>+-*%~^'.includes(last)) return true
+    if (!word.test(last)) return false
+    let a = lastAt
+    while (a > 0 && word.test(src[a - 1])) a--
+    return KEYWORDS.has(src.slice(a, lastAt + 1)) && !(a > 0 && src[a - 1] === '.')
+  }
   while (i < n) {
     const c = src[i], d = src[i + 1]
     if (c === '/' && d === '/') { let j = i; while (j < n && src[j] !== '\n') j++; blank(i, j); i = j; continue }
@@ -56,17 +79,22 @@ export function mask(src, rust, strings) {
         inString(i, stop); i = stop; last = '"'; continue
       }
     }
-    if (c === '"' || (!rust && (c === "'" || c === '`'))) {
+    if (!rust && c === '`') { i = template(i, i + 1); continue }
+    if (!rust && open.length && (c === '{' || c === '}')) {
+      if (c === '}' && open[open.length - 1] === 0) { open.pop(); i = template(i, i + 1); continue }
+      open[open.length - 1] += c === '{' ? 1 : -1
+    }
+    if (c === '"' || (!rust && c === "'")) {
       let j = i + 1
-      while (j < n && src[j] !== c) { if (src[j] === '\\') j++; j++ }
-      inString(i, j + 1); i = j + 1; last = c; continue
+      while (j < n && src[j] !== c && (rust || src[j] !== '\n')) { if (src[j] === '\\') j++; j++ }
+      inString(i, j + 1); i = j + 1; last = c; lastAt = i - 1; continue
     }
     if (rust && c === "'") {
       // a char literal ('x', '\n', '\'') or a lifetime ('a): only skip the literal
       if (d === '\\') { let j = i + 2; while (j < n && src[j] !== "'") j++; i = j + 1; last = c; continue }
       if (src[i + 2] === "'") { i += 3; last = c; continue }
     }
-    if (!rust && c === '/' && (last === '' || '(,=:[!&|?{};<>+-*%~^'.includes(last))) {
+    if (!rust && c === '/' && regexHere()) {
       // a regular-expression literal (a `/` where a value is expected); it ends on its own line
       let j = i + 1, cls = false
       while (j < n && src[j] !== '\n' && (cls || src[j] !== '/')) {
@@ -75,9 +103,9 @@ export function mask(src, rust, strings) {
         else if (src[j] === ']') cls = false
         j++
       }
-      if (src[j] === '/') { inString(i, j + 1); i = j + 1; last = '/'; continue }
+      if (src[j] === '/') { inString(i, j + 1); i = j + 1; last = '/'; lastAt = j; continue }
     }
-    if (c !== ' ' && c !== '\t' && c !== '\n' && c !== '\r') last = c
+    if (c !== ' ' && c !== '\t' && c !== '\n' && c !== '\r') { last = c; lastAt = i }
     i++
   }
   return out.join('')
