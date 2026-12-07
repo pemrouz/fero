@@ -783,3 +783,73 @@ test('a write resolves at its answer where no selection holds it, and when its h
   assert.equal(await settled(x), false, 'a ready partition holds X')
   assert.equal(await settled(y), true, 'J is held by none')
 })
+
+// ---- C5's review: what its two reviews found, each test red on the code before its fix ----
+
+test('a callback that disconnects its whole mid-DELTA: the DELTA\'s later runs are not folded, and no row comes back after the prune', async () => {
+  const { s, f } = await start()
+  let h: Any = null
+  let calls = 0
+  h = f.data.connect(() => {
+    calls++
+    if (calls === 2) h.disconnect()
+  })
+  await h.ready
+  await settle()
+  const w0 = whole(s, 0)
+  s.delta(w0.link, {
+    sub: w0.sub.sub, touched: [{ slot: slot(K), at: { epoch: 0, seq: 1 } }, { slot: slot(J), at: { epoch: 0, seq: 1 } }],
+    runs: [{ timeStep: EPOCH_MS, records: [change(K, 1, 1)] }, { timeStep: 1, records: [change(J, 1, 2)] }],
+  })
+  await go(s)
+  assert.equal(calls, 2, 'no call after the disconnect')
+  assert.deepEqual(s.client.reads.held('orders'), [], 'no selection holds a row')
+  assert.equal(s.client.reads.live, 0)
+  assert.equal(s.faults.length, 0)
+})
+
+test('a whole that its own callback disconnects hands no partition over to itself: the partition keeps its SUB and follows later writes', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  s.put({ [K]: { n: 2 } })
+  const p = f.data[K].connect()
+  await p.ready
+  const ps = subOf(s, PARTITION, K)
+  s.auto.subs = false
+  let w: Any = null
+  w = f.data.connect((_v: unknown, c: Any) => { if (!c.first) w.disconnect() })
+  await settle()
+  s.answer(whole(s, 1))
+  const w0 = whole(s, 0)
+  // The whole's picture is behind the partition in K's slot.
+  s.snap(w0.link, { sub: w0.sub.sub, first: true, last: true, place: placeOf(s, 0, { [slot(K)]: 1 }), rows: [{ key: [K], version: { epoch: 0, seq: 1 }, value: { n: 1 } }] })
+  await go(s)
+  // One DELTA reaches the partition's cursor: its callback disconnects the whole.
+  deltaOn(s, w0, [[slot(K), 2], [slot(J), 1]], [change(K, 2, { n: 2 }), change(J, 1, 'j')], EPOCH_MS)
+  await go(s)
+  assert.ok(!s.ends.some((e) => e.link === ps.link && e.end.sub === ps.sub.sub), 'the partition keeps its own SUB')
+  s.auto.subs = true
+  s.put({ [K]: { n: 3 } })
+  await settle()
+  assert.deepEqual(p.value, { n: 3 }, 'it follows later writes')
+  assert.deepEqual(await f.data[K].get(), { n: 3 })
+  assert.equal(s.faults.length, 0)
+})
+
+test('destroy() inside a callback, with a second DELTA for the same subscription in the frame: it is dropped, with no fault', async () => {
+  const { s, f } = await start()
+  // A second resource keeps the links up.
+  await opened(s, 'items')
+  let n = 0
+  const h = f.data.connect((_v: unknown, c: Any) => { if (!c.first && ++n === 1) f.destroy() })
+  await h.ready
+  await settle()
+  const w0 = whole(s, 0)
+  deltaOn(s, w0, [[slot(K), 1]], [change(K, 1, 1)], EPOCH_MS)
+  deltaOn(s, w0, [[slot(J), 1]], [change(J, 1, 2)])
+  await go(s)
+  assert.equal(n, 1)
+  assert.deepEqual(s.faults, [])
+  assert.deepEqual(s.closed, [])
+  assert.equal(s.client.reads.live, 0)
+})

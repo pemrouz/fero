@@ -606,6 +606,8 @@ export class Selections {
       s.fresh = false
     }
     this.#notify(net, reads, entries, undefined)
+    // A callback may have ended the selection: nothing more is done for it (C5's review).
+    if (sel.done) return
     if (sel.kind === 'whole' && place !== null) {
       sel.has.add(s.group)
       sel.stopped.delete(s.group)
@@ -722,10 +724,18 @@ export class Selections {
       if (live.kind === 'whole') taken = this.#owned(reads, taken)
       const entries = fold(reads.folder, runWrite(taken))
       this.#move(live, moved)
-      if (each) this.#notify(net, reads, entries, time)
-      else for (const e of entries) merged.push(e)
+      if (each) {
+        this.#notify(net, reads, entries, time)
+        // A callback may have ended the selection, or the resource: its later runs are not
+        // folded, and nothing more is done for it, so no row comes back after its rows were
+        // removed and no partition is handed over to it (C5's review).
+        if (s.state !== 'live') return
+      } else for (const e of entries) merged.push(e)
     }
-    if (!each) this.#notify(net, reads, merged, time)
+    if (!each) {
+      this.#notify(net, reads, merged, time)
+      if (s.state !== 'live') return
+    }
     if (part) {
       // A partition's cursor moves to its slot's listed sequence, the other partitions' records counted.
       const ahead = new Map<number, Parts>()
