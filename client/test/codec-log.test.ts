@@ -252,6 +252,12 @@ test('records: the writer refuses numbers whose mark is not the stream\'s, and a
   refuses(() => putRecord(w, bare(marks(DERIVER), 0.5)), 'Unencodable')
   refuses(() => putRecord(w, bare({ ...marks(DERIVER), number: 1n << 64n }, 9)), 'Unencodable')
   refuses(() => putRecord(w, bare({ ...marks(DERIVER), floor: 5 as unknown as bigint }, 9)), 'Unencodable')
+  // The writer's order: BadMark before BadSlot and before a slot sequence of 2^53.
+  refuses(() => putRecord(w, bare({ stream: 9n, number: 255, floor: 255 }, 4096)), 'BadMark')
+  refuses(() => putRecord(w, { ...bare({ stream: 9n, number: 255, floor: 255 }, 9), seq: 2 ** 53 }), 'BadMark')
+  // `mark: false` says the same as no mark.
+  const plainFalse: LogRecord = rec({ body: { kind: 'change', numbers: { mark: false, stream: 9n, number: 3, floor: 2 }, change: { type: 'update', rows: ['u1'], path: ['name'], at: null, value: 'ab' } } })
+  assert.equal(hex(write((v) => putRecord(v, plainFalse))), hex(write((v) => putRecord(v, rec()))))
   // A change or outcome: numbers that say mark on a plain stream, or not on a deriver's.
   refuses(() => putRecord(w, rec({ body: { kind: 'change', numbers: marks(9n), change: { type: 'update', rows: ['u'], path: [], at: null, value: 1 } } })), 'BadMark')
   refuses(() => putRecord(w, rec({ body: { kind: 'outcome', numbers: { stream: DERIVER, number: 1, floor: 1 }, rows: ['u'], outcome: { kind: 'nothing' } } })), 'BadMark')
@@ -277,16 +283,24 @@ test('records: a bare mark\'s slot past 4,095 is refused, and every slot round t
   readRefuses(wideSeq, readRecord, 'BadSlot')
   // The output slot's own read leaves the reader where it was.
   const r = new Reader(bytes('0010'))
-  assert.throws(() => readOutputSlot(r))
+  refuses(() => readOutputSlot(r), 'BadSlot')
   assert.equal(r.at, 0)
 })
 
 test('records: a mark past 2^53 reads whole, as a bigint, up to 2^64 - 1', () => {
   // A source sequence past 2^45 makes a mark past 2^53 (server/derive/DESIGN.md 2.2).
-  for (const number of [2n ** 53n + 255n, 2n ** 64n - 1n]) {
-    const r = rec({ body: { kind: 'mark', numbers: { mark: true, stream: DERIVER, number, floor: number }, slot: 9 } })
-    const b = write((w) => putRecord(w, r))
-    assert.deepEqual(readRecord(new Reader(b)), r)
+  for (const number of [2n ** 53n + 1n, 2n ** 53n + 255n, 2n ** 64n - 1n]) {
+    const numbers = { mark: true, stream: DERIVER, number, floor: number } as const
+    // A marked change and outcome as well as a bare mark: most records on a derived slot are changes.
+    for (const body of [
+      { kind: 'change', numbers, change: { type: 'update', rows: ['u1'], path: [], at: null, value: 5 } },
+      { kind: 'outcome', numbers, rows: ['u1'], outcome: { kind: 'nothing' } },
+      { kind: 'mark', numbers, slot: 9 },
+    ] as const) {
+      const r = rec({ body: body as LogRecord['body'] })
+      const b = write((w) => putRecord(w, r))
+      assert.deepEqual(readRecord(new Reader(b)), r)
+    }
   }
   // A plain stream's number of 2^53 is still the client's UnsafeNumber.
   const plain = write((w) => {
