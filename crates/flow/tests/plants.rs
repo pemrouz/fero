@@ -22,6 +22,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("subscribe.4", "log_sub_before_loaded_retries"),
     ("subscribe.5", "log_cursor_past_fold_retries"),
     ("subscribe.7", "state_sub_before_loaded_retries"),
+    ("subscribe.7", "log_feed_out_of_order_retries"),
     ("subscribe.27", "end_drops_the_subscription"),
     ("subscribe.31", "full_queue_ends_backpressure_and_closes"),
     ("subscribe.32", "records_part_built_once"),
@@ -31,6 +32,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("subscribe.6", "every_subscriber_gets_each_batch"),
     ("subscribe.6", "last_subscriber_behind_gets_each_batch"),
     ("subscribe.6", "partition_gets_its_records_only"),
+    ("subscribe.6", "log_feed_then_joins_the_ring"),
     ("positions.1", "slots_touched_from_the_records"),
     ("positions.1", "partition_gets_its_records_only"),
 ];

@@ -3,7 +3,7 @@
 use alloc::collections::BTreeMap;
 
 use flow::{Dials, Effect, Effects, Input, Piece, RingAt};
-use wire::flow::{BAD_CURSOR, EXPIRED, LOG, RETRY};
+use wire::flow::{BAD_CURSOR, LOG, RETRY};
 use wire::frame::Splice;
 use wire::value::Keys;
 use wire::Version;
@@ -25,7 +25,6 @@ pub const ROWS: &[(&str, Row)] = &[
     ("cursor_below_floor_gets_picture", cursor_below_floor_gets_picture),
     ("log_from_now", log_from_now),
     ("log_cursor_gets_batches_whole_in_order", log_cursor_gets_batches_whole_in_order),
-    ("log_below_floor_expires", log_below_floor_expires),
     ("batches_before_loaded_join_the_ring", batches_before_loaded_join_the_ring),
     ("end_drops_the_subscription", end_drops_the_subscription),
     ("every_subscriber_gets_each_batch", every_subscriber_gets_each_batch),
@@ -90,14 +89,32 @@ pub const ROWS: &[(&str, Row)] = &[
     ("partition_late_joiner_makes_its_part", partition_late_joiner_makes_its_part),
     ("partition_run_keeps_outcomes_not_marks", partition_run_keeps_outcomes_not_marks),
     ("partition_is_its_step_tag_and_bytes", partition_is_its_step_tag_and_bytes),
+    ("log_below_floor_needs_the_log", log::log_below_floor_needs_the_log),
+    ("log_feed_then_joins_the_ring", log::log_feed_then_joins_the_ring),
+    ("log_feed_skips_up_to_the_cursor", log::log_feed_skips_up_to_the_cursor),
+    ("log_feed_with_nothing_past_joins_past_the_cursor", log::log_feed_with_nothing_past_joins_past_the_cursor),
+    ("log_cut_past_the_cursor_expires", log::log_cut_past_the_cursor_expires),
+    ("log_first_past_to_expires", log::log_first_past_to_expires),
+    ("log_first_at_to_joins_at_once", log::log_first_at_to_joins_at_once),
+    ("log_drop_during_the_feed_moves_to", log::log_drop_during_the_feed_moves_to),
+    ("log_drop_before_log_from_moves_to", log::log_drop_before_log_from_moves_to),
+    ("log_feed_out_of_order_retries", log::log_feed_out_of_order_retries),
+    ("log_feed_replay_is_passed_over", log::log_feed_replay_is_passed_over),
+    ("log_feed_bad_batch_retries_and_faults", log::log_feed_bad_batch_retries_and_faults),
+    ("log_feed_empty_entry_goes_nowhere", log::log_feed_empty_entry_goes_nowhere),
+    ("log_to_when_the_ring_is_empty", log::log_to_when_the_ring_is_empty),
+    ("log_from_again_after_a_cut", log::log_from_again_after_a_cut),
+    ("log_feed_for_a_reader_not_reading_is_passed_over", log::log_feed_for_a_reader_not_reading_is_passed_over),
+    ("past_cap_is_a_dial", log::past_cap_is_a_dial),
+    ("seeded_log_reads_keep_every_record", log::seeded_log_reads_keep_every_record),
 ];
 
 /// An end on the local link: sub, code, and the earliest place's slots and
 /// sequences.
-type Ended = (u64, u8, Option<Vec<(u16, u64)>>);
+pub(super) type Ended = (u64, u8, Option<Vec<(u16, u64)>>);
 
 /// The local link's ends of a step.
-fn ended(fx: &Effects) -> Vec<Ended> {
+pub(super) fn ended(fx: &Effects) -> Vec<Ended> {
     fx.list
         .iter()
         .filter_map(|e| match e {
@@ -110,7 +127,7 @@ fn ended(fx: &Effects) -> Vec<Ended> {
 }
 
 /// The local link's batches of a step.
-fn batches(fx: &Effects) -> Vec<RingAt> {
+pub(super) fn batches(fx: &Effects) -> Vec<RingAt> {
     fx.list
         .iter()
         .filter_map(|e| match e {
@@ -124,7 +141,7 @@ fn end(sub: u64, code: u8) -> Msg {
     Msg::End { sub, code, earliest: None }
 }
 
-fn u1(seq: u64, time: u64) -> Vec<u8> {
+pub(super) fn u1(seq: u64, time: u64) -> Vec<u8> {
     batch(&[rec(seq, "u1", 1)], time)
 }
 
@@ -344,21 +361,6 @@ fn log_cursor_gets_batches_whole_in_order() -> Result<(), String> {
     let b4 = u1(4, T);
     let fx = apply(&mut l, &b4);
     same("later", batches(&fx), vec![RingAt { group: G, n: 3 }])
-}
-
-/// Log mode below the floor ends `expired`, the earliest place the ring's
-/// floors.
-fn log_below_floor_expires() -> Result<(), String> {
-    let mut l = links_with(Dials { ring_cap: 1, ..Dials::default() });
-    let (a, b) = (slot("u1"), slot("u2"));
-    load(&mut l, &[(a, 0), (b, 0)]);
-    for seq in 1..=3 {
-        apply(&mut l, &u1(seq, T));
-    }
-    let fx = log_sub(&mut l, 1, &[(a, 1), (b, 0)]);
-    same("ended", ended(&fx), vec![(1, EXPIRED, Some(vec![(a, 2), (b, 0)]))])?;
-    let fx = log_sub(&mut l, 2, &[(a, 2), (b, 0)]);
-    same("at the floor", batches(&fx), vec![RingAt { group: G, n: 2 }])
 }
 
 /// `subscribe.4`: batches applied before `Loaded` join the ring and are
@@ -585,7 +587,7 @@ fn bad_batch_ends_the_group() -> Result<(), String> {
 }
 
 /// A slot's sequences that skip raise its floor: the ring never held the
-/// records between.
+/// records between, so a log reader below it needs the log.
 fn gap_raises_the_floor() -> Result<(), String> {
     let mut l = links();
     let a = slot("u1");
@@ -593,7 +595,7 @@ fn gap_raises_the_floor() -> Result<(), String> {
     apply(&mut l, &u1(3, T));
     same("floors", l.floors(G), vec![(a, 2)])?;
     let fx = log_sub(&mut l, 1, &[(a, 1)]);
-    same("below", ended(&fx), vec![(1, EXPIRED, Some(vec![(a, 2)]))])?;
+    same("below", kinds(&fx), vec!["need-log"])?;
     let fx = log_sub(&mut l, 2, &[(a, 2)]);
     same("at", batches(&fx), vec![RingAt { group: G, n: 0 }])
 }
@@ -855,7 +857,7 @@ fn gap_of_one_raises_the_floor() -> Result<(), String> {
     apply(&mut l, &u1(2, T));
     same("floors", l.floors(G), vec![(a, 1)])?;
     let fx = log_sub(&mut l, 1, &[(a, 0)]);
-    same("below", ended(&fx), vec![(1, EXPIRED, Some(vec![(a, 1)]))])
+    same("below", kinds(&fx), vec!["need-log"])
 }
 
 /// A `Loaded` one past what flow saw raises the floor.
@@ -1396,10 +1398,10 @@ fn sub_on_a_closing_link_is_not_taken() -> Result<(), String> {
 }
 
 /// A small seeded number source, for the seeded rows.
-struct Seeds(u64);
+pub(super) struct Seeds(pub(super) u64);
 
 impl Seeds {
-    fn below(&mut self, n: u64) -> u64 {
+    pub(super) fn below(&mut self, n: u64) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
@@ -1433,6 +1435,7 @@ fn seeded_runs_keep_every_record() -> Result<(), String> {
             queue_cap: 1500 + r.below(20_000),
             part_cap: 64,
             frame_budget: 60 + r.below(1500),
+            past_cap: flow::PAST_CAP,
         };
         seeded(&mut r, dials).map_err(|e| format!("seed {seed}, {dials:?}: {e}"))?;
     }

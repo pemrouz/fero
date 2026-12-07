@@ -85,11 +85,21 @@ pub enum Effect {
     /// A picture is needed: Node walks the group's rows into
     /// [`crate::Links::picture`] in this same step.
     NeedPicture { link: LinkId, sub: u64, group: GroupNo },
+    /// A log reader is below the ring: Node gives [`crate::Input::LogFrom`]
+    /// at once, then feeds the group's committed entries below log index
+    /// `to` as [`crate::Input::Past`]. A second one for the same reader
+    /// moves the feed's end.
+    NeedLog { link: LinkId, sub: u64, group: GroupNo, to: u64 },
+    /// The local link: the batch the last [`crate::Input::Past`] fed goes up
+    /// whole to the reader; Node copies the bytes it fed into a kind 1
+    /// item.
+    Past { link: LinkId, sub: u64 },
     /// Close this link (`backpressure`), after the frame given before it.
     Close { link: LinkId },
     /// A committed batch did not read. It never happens: the kernel read the
-    /// same bytes. Every subscription of the group ended `retry`, and the
-    /// group serves no more.
+    /// same bytes. Given for an applied batch, every subscription of the
+    /// group ended `retry`, and the group serves no more; for a batch fed
+    /// below the ring, that reader alone ended `retry`.
     Fault { group: GroupNo, why: Refused },
 }
 

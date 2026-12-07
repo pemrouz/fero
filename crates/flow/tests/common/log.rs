@@ -1,0 +1,613 @@
+//! The F-flow rows of the log read below the ring (client DESIGN 2.10,
+//! F2's picks): a log reader below the ring's floor is fed the log's
+//! entries below the ring by Node, `LogFrom` then `Past`, and joins the
+//! ring once it has them all. Each names the rule or the pick it holds.
+
+use flow::{Dials, Effect, Effects, Input, Links, RingAt};
+use wire::flow::{EXPIRED, RETRY};
+use wire::num::len64;
+
+use alloc::collections::BTreeMap;
+
+use super::rows::{batches, ended, u1, Seeds};
+use super::*;
+
+/// A ring that keeps one batch: slot `u1` at sequences 1 to 3, applied
+/// at log indexes 1 to 3, so the ring holds index 3 alone and `u1`'s
+/// floor is 2. `u2` is the group's too, never written.
+fn three() -> (Links, u16, u16) {
+    let mut l = links_with(Dials { ring_cap: 1, ..Dials::default() });
+    let (a, b) = (slot("u1"), slot("u2"));
+    load(&mut l, &[(a, 0), (b, 0)]);
+    for seq in 1..=3 {
+        apply_at(&mut l, &u1(seq, T + seq), seq);
+    }
+    (l, a, b)
+}
+
+/// Node's `LogFrom` for reader `sub`: the log's first kept index and the
+/// cut's positions.
+fn log_from(l: &mut Links, sub: u64, first: u64, cut: &[(u16, u64)]) -> Effects {
+    let slots: Vec<u16> = cut.iter().map(|c| c.0).collect();
+    let seqs: Vec<u64> = cut.iter().map(|c| c.1).collect();
+    step(l, Input::LogFrom { link: LOCAL, sub, first, slots: &slots, seqs: &seqs })
+}
+
+/// Node's `Past` for reader `sub`: the entry at log index `applied`.
+fn past(l: &mut Links, sub: u64, batch: &[u8], applied: u64) -> Effects {
+    step(l, Input::Past { link: LOCAL, sub, batch, applied })
+}
+
+/// The `NeedLog`s of a step: each reader and the index it is fed up to.
+fn need_log(fx: &Effects) -> Vec<(u64, u64)> {
+    fx.list
+        .iter()
+        .filter_map(|e| match e {
+            Effect::NeedLog { sub, to, group, .. } if *group == G => Some((*sub, *to)),
+            Effect::NeedLog { .. } => Some((u64::MAX, u64::MAX)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The effects of a step, but frames, by kind, with each batch's entry
+/// number and each end's code.
+fn said(fx: &Effects) -> Vec<String> {
+    fx.list
+        .iter()
+        .map(|e| match e {
+            Effect::Batch { at, .. } => format!("batch {}", at.n),
+            Effect::Ended { code, .. } => format!("ended {code}"),
+            Effect::Past { sub, .. } => format!("past {sub}"),
+            Effect::NeedLog { sub, to, .. } => format!("need-log {sub} to {to}"),
+            _ => kinds(&Effects { list: vec![e.clone()], ..Effects::default() }).join(""),
+        })
+        .collect()
+}
+
+fn says(got: &Effects, want: &[&str]) -> Result<(), String> {
+    same("effects", said(got), want.iter().map(|s| (*s).to_string()).collect())
+}
+
+/// V5-49 item 4: a log reader below the ring's floor is no longer ended
+/// `expired`; it needs the log up to the ring's first entry's index, and
+/// is a member meanwhile. A reader at the floor joins the ring as before.
+pub fn log_below_floor_needs_the_log() -> Result<(), String> {
+    let (mut l, a, b) = three();
+    let fx = log_sub(&mut l, 1, &[(a, 1), (b, 0)]);
+    says(&fx, &["need-log 1 to 3"])?;
+    same("member", l.members(G), 1)?;
+    hold(l.has(LOCAL, 1), "the reader stays")?;
+    let fx = log_sub(&mut l, 2, &[(a, 2), (b, 0)]);
+    same("at the floor", batches(&fx), vec![RingAt { group: G, n: 2 }])
+}
+
+/// F2's picks (3), (5), `subscribe.6`: each fed batch from the first with
+/// a record past the cursor goes up whole, in index order; once every
+/// index below `to` is fed, the reader joins the ring at `to` and gets
+/// each batch from there, then each later one.
+pub fn log_feed_then_joins_the_ring() -> Result<(), String> {
+    let (mut l, a, _) = three();
+    log_sub(&mut l, 1, &[(a, 0)]);
+    says(&log_from(&mut l, 1, 1, &[]), &[])?;
+    says(&past(&mut l, 1, &u1(1, T + 1), 1), &["past 1"])?;
+    says(&past(&mut l, 1, &u1(2, T + 2), 2), &["past 1", "batch 2"])?;
+    says(&apply_at(&mut l, &u1(4, T + 4), 4), &["batch 3"])?;
+    same("member", l.members(G), 1)
+}
+
+/// F2's pick (3): a fed batch with no record past the cursor does not go
+/// up, and the first that has one does, whole.
+pub fn log_feed_skips_up_to_the_cursor() -> Result<(), String> {
+    let (mut l, a, _) = three();
+    log_sub(&mut l, 1, &[(a, 1)]);
+    log_from(&mut l, 1, 1, &[]);
+    says(&past(&mut l, 1, &u1(1, T + 1), 1), &[])?;
+    says(&past(&mut l, 1, &u1(2, T + 2), 2), &["past 1", "batch 2"])
+}
+
+/// F2's pick (5): a reader that had nothing go up from the feed joins the
+/// ring at the first entry with a record past its cursor, not at `to`.
+/// Node's cut positions are what flow trusts: here the cut names `u1` at
+/// 1, so the reader is not below it, and the feed starts at `to`.
+pub fn log_feed_with_nothing_past_joins_past_the_cursor() -> Result<(), String> {
+    let (a, b) = (slot("u1"), slot("u2"));
+    let len = len64(&u1(1, T));
+    let mut l = links_with(Dials { ring_cap: 2 * len, ..Dials::default() });
+    load(&mut l, &[(a, 0), (b, 0)]);
+    apply_at(&mut l, &u1(1, T), 1);
+    apply_at(&mut l, &u1(2, T), 2);
+    apply_at(&mut l, &batch(&[rec(1, "u2", 1)], T), 3);
+    apply_at(&mut l, &u1(3, T), 4);
+    // The ring holds indexes 3 (`u2` at 1) and 4 (`u1` at 3); `u1`'s floor
+    // is 2.
+    same("ring", l.ring(G).0, 2)?;
+    says(&log_sub(&mut l, 1, &[(a, 1), (b, 1)]), &["need-log 1 to 3"])?;
+    says(&log_from(&mut l, 1, 3, &[(a, 1)]), &["batch 3"])
+}
+
+/// F2's pick (2): a cursor slot below its position at the cut ends the
+/// reader `expired`, the cut's positions its earliest place; a slot the
+/// cursor leaves out counts as 0.
+pub fn log_cut_past_the_cursor_expires() -> Result<(), String> {
+    let (mut l, a, b) = three();
+    log_sub(&mut l, 1, &[(a, 1)]);
+    let fx = log_from(&mut l, 1, 3, &[(a, 2)]);
+    same("ended", ended(&fx), vec![(1, EXPIRED, Some(vec![(a, 2)]))])?;
+    hold(!l.has(LOCAL, 1), "the reader is gone")?;
+    same("members", l.members(G), 0)?;
+    log_sub(&mut l, 2, &[(a, 1)]);
+    let fx = log_from(&mut l, 2, 2, &[(a, 1), (b, 1)]);
+    same("left out", ended(&fx), vec![(2, EXPIRED, Some(vec![(a, 1), (b, 1)]))])
+}
+
+/// F2's pick (2): a log whose first kept index is past `to` holds no entry
+/// below the ring: `expired`, with the ring's floors.
+pub fn log_first_past_to_expires() -> Result<(), String> {
+    let (mut l, a, b) = three();
+    log_sub(&mut l, 1, &[(a, 1)]);
+    let fx = log_from(&mut l, 1, 4, &[]);
+    same("ended", ended(&fx), vec![(1, EXPIRED, Some(vec![(a, 2), (b, 0)]))])
+}
+
+/// F2's pick (5): a log whose first kept index is `to` has nothing to
+/// feed: the reader joins the ring at `LogFrom`.
+pub fn log_first_at_to_joins_at_once() -> Result<(), String> {
+    let (mut l, a, _) = three();
+    log_sub(&mut l, 1, &[(a, 1)]);
+    says(&log_from(&mut l, 1, 3, &[(a, 1)]), &["batch 2"])?;
+    says(&past(&mut l, 1, &u1(2, T + 2), 2), &[])
+}
+
+/// F2's pick (6): a batch the ring drops during the feed raises `to` to
+/// the ring's new first entry, with `NeedLog` again; the feed then runs to
+/// there and the reader joins at it.
+pub fn log_drop_during_the_feed_moves_to() -> Result<(), String> {
+    let (mut l, a, _) = three();
+    log_sub(&mut l, 1, &[(a, 0)]);
+    log_from(&mut l, 1, 1, &[]);
+    past(&mut l, 1, &u1(1, T + 1), 1);
+    says(&apply_at(&mut l, &u1(4, T + 4), 4), &["need-log 1 to 4"])?;
+    says(&log_from(&mut l, 1, 1, &[]), &[])?;
+    says(&past(&mut l, 1, &u1(2, T + 2), 2), &["past 1"])?;
+    says(&past(&mut l, 1, &u1(3, T + 3), 3), &["past 1", "batch 3"])?;
+    says(&apply_at(&mut l, &u1(5, T + 5), 5), &["batch 4"])
+}
+
+/// F2's pick (6): the ring may drop before `LogFrom` comes; `to` moves all
+/// the same.
+pub fn log_drop_before_log_from_moves_to() -> Result<(), String> {
+    let (mut l, a, _) = three();
+    log_sub(&mut l, 1, &[(a, 0)]);
+    says(&apply_at(&mut l, &u1(4, T + 4), 4), &["need-log 1 to 4"])?;
+    says(&apply_at(&mut l, &[], 5), &[])?;
+    log_from(&mut l, 1, 1, &[]);
+    for seq in 1..=2 {
+        past(&mut l, 1, &u1(seq, T + seq), seq);
+    }
+    says(&past(&mut l, 1, &u1(3, T + 3), 3), &["past 1", "batch 3"])
+}
+
+/// F2's pick (4), `subscribe.7`: an index past the next, or a `Past`
+/// before `LogFrom`, ends the reader `retry` (`msg-end-retry`'s code).
+pub fn log_feed_out_of_order_retries() -> Result<(), String> {
+    let (mut l, a, _) = three();
+    log_sub(&mut l, 1, &[(a, 0)]);
+    log_from(&mut l, 1, 1, &[]);
+    let fx = past(&mut l, 1, &u1(2, T + 2), 2);
+    same("past the next", ended(&fx), vec![(1, RETRY, None)])?;
+    hold(!l.has(LOCAL, 1), "the reader is gone")?;
+    same("members", l.members(G), 0)?;
+    log_sub(&mut l, 2, &[(a, 0)]);
+    let fx = past(&mut l, 2, &u1(1, T + 1), 1);
+    same("before LogFrom", ended(&fx), vec![(2, RETRY, None)])
+}
+
+/// F2's pick (4): an index at or below one fed is a replay, passed over;
+/// one below `LogFrom`'s first is too.
+pub fn log_feed_replay_is_passed_over() -> Result<(), String> {
+    let (mut l, a, _) = three();
+    log_sub(&mut l, 1, &[(a, 0)]);
+    log_from(&mut l, 1, 2, &[]);
+    says(&past(&mut l, 1, &u1(1, T + 1), 1), &[])?;
+    says(&past(&mut l, 1, &u1(2, T + 2), 2), &["past 1", "batch 2"])?;
+    let (mut l, a, _) = three();
+    log_sub(&mut l, 1, &[(a, 0)]);
+    log_from(&mut l, 1, 1, &[]);
+    says(&past(&mut l, 1, &u1(1, T + 1), 1), &["past 1"])?;
+    says(&past(&mut l, 1, &u1(1, T + 1), 1), &[])?;
+    says(&past(&mut l, 1, &u1(2, T + 2), 2), &["past 1", "batch 2"])
+}
+
+/// F2's pick (4): a fed batch that does not read ends its reader `retry`
+/// with a fault; the group is served on.
+pub fn log_feed_bad_batch_retries_and_faults() -> Result<(), String> {
+    let (mut l, a, _) = three();
+    log_sub(&mut l, 1, &[(a, 0)]);
+    log_sub(&mut l, 2, &[(a, 0)]);
+    log_from(&mut l, 1, 1, &[]);
+    let mut bad = u1(1, T + 1);
+    let last = bad.len() - 1;
+    bad[last] ^= 1;
+    let fx = past(&mut l, 1, &bad, 1);
+    same("ended", ended(&fx), vec![(1, RETRY, None)])?;
+    hold(matches!(fx.list.last(), Some(Effect::Fault { group, .. }) if *group == G), "a fault")?;
+    same("the other reader stays", l.members(G), 1)?;
+    let fx = log_sub(&mut l, 3, &[(a, 2)]);
+    same("served on", batches(&fx), vec![RingAt { group: G, n: 2 }])
+}
+
+/// F2's pick (3): an empty entry, Raft's own, is an index fed and goes
+/// nowhere, even once batches go up.
+pub fn log_feed_empty_entry_goes_nowhere() -> Result<(), String> {
+    let mut l = links_with(Dials { ring_cap: 1, ..Dials::default() });
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    apply_at(&mut l, &u1(1, T), 1);
+    apply_at(&mut l, &[], 2);
+    apply_at(&mut l, &u1(2, T), 3);
+    apply_at(&mut l, &[], 4);
+    apply_at(&mut l, &u1(3, T), 5);
+    log_sub(&mut l, 1, &[(a, 0)]);
+    log_from(&mut l, 1, 1, &[]);
+    says(&past(&mut l, 1, &u1(1, T), 1), &["past 1"])?;
+    says(&past(&mut l, 1, &[], 2), &[])?;
+    says(&past(&mut l, 1, &u1(2, T), 3), &["past 1"])?;
+    says(&past(&mut l, 1, &[], 4), &["batch 2"])
+}
+
+/// The ring holds no entry, the fold having taken records the ring never
+/// held: `to` is one past the last index applied, and 0 when none was.
+pub fn log_to_when_the_ring_is_empty() -> Result<(), String> {
+    let a = slot("u1");
+    let mut l = links();
+    apply_at(&mut l, &[], 1);
+    apply_at(&mut l, &[], 2);
+    load(&mut l, &[(a, 5)]);
+    says(&log_sub(&mut l, 1, &[(a, 0)]), &["need-log 1 to 3"])?;
+    let fx = log_from(&mut l, 1, 3, &[(a, 5)]);
+    same("below the cut", ended(&fx), vec![(1, EXPIRED, Some(vec![(a, 5)]))])?;
+    let mut l = links();
+    load(&mut l, &[(a, 5)]);
+    says(&log_sub(&mut l, 1, &[(a, 0)]), &["need-log 1 to 0"])?;
+    let fx = log_from(&mut l, 1, 1, &[]);
+    same("first past to", ended(&fx), vec![(1, EXPIRED, Some(vec![(a, 5)]))])
+}
+
+/// F2's pick (7): `LogFrom` again at a later `NeedLog`. At or below the
+/// next index it changes nothing; past it, a reader with a batch gone up
+/// ends `expired` with the cut's positions, and one with none is checked
+/// as at the first, going on from `first`.
+pub fn log_from_again_after_a_cut() -> Result<(), String> {
+    let (mut l, a, _) = three();
+    log_sub(&mut l, 1, &[(a, 0)]);
+    log_from(&mut l, 1, 1, &[]);
+    past(&mut l, 1, &u1(1, T + 1), 1);
+    apply_at(&mut l, &u1(4, T + 4), 4);
+    says(&log_from(&mut l, 1, 2, &[(a, 1)]), &[])?;
+    let fx = log_from(&mut l, 1, 3, &[(a, 2)]);
+    same("a hole", ended(&fx), vec![(1, EXPIRED, Some(vec![(a, 2)]))])?;
+    let (mut l, a, _) = three();
+    log_sub(&mut l, 1, &[(a, 1)]);
+    log_from(&mut l, 1, 1, &[]);
+    says(&past(&mut l, 1, &u1(1, T + 1), 1), &[])?;
+    apply_at(&mut l, &u1(4, T + 4), 4);
+    says(&log_from(&mut l, 1, 3, &[(a, 1)]), &[])?;
+    says(&past(&mut l, 1, &u1(2, T + 2), 2), &[])?;
+    says(&past(&mut l, 1, &u1(3, T + 3), 3), &["past 1", "batch 3"])?;
+    let (mut l, a, _) = three();
+    log_sub(&mut l, 1, &[(a, 1)]);
+    log_from(&mut l, 1, 1, &[]);
+    past(&mut l, 1, &u1(1, T + 1), 1);
+    let fx = log_from(&mut l, 1, 3, &[(a, 2)]);
+    same("cut past its cursor", ended(&fx), vec![(1, EXPIRED, Some(vec![(a, 2)]))])?;
+    // A reader with a batch gone up ends at a hole even where the cut's
+    // positions, here none, do not show it: the ring's floors are then its
+    // earliest place.
+    let (mut l, a, b) = three();
+    log_sub(&mut l, 1, &[(a, 0)]);
+    log_from(&mut l, 1, 1, &[]);
+    past(&mut l, 1, &u1(1, T + 1), 1);
+    let fx = log_from(&mut l, 1, 3, &[]);
+    same("a hole, no cut", ended(&fx), vec![(1, EXPIRED, Some(vec![(a, 2), (b, 0)]))])
+}
+
+/// A `LogFrom` or `Past` for a reader that ended, went, or joined the
+/// ring is passed over.
+pub fn log_feed_for_a_reader_not_reading_is_passed_over() -> Result<(), String> {
+    let (mut l, a, _) = three();
+    log_sub(&mut l, 1, &[(a, 0)]);
+    step(&mut l, Input::End { link: LOCAL, sub: 1 });
+    says(&log_from(&mut l, 1, 1, &[]), &[])?;
+    says(&past(&mut l, 1, &u1(1, T + 1), 1), &[])?;
+    log_sub(&mut l, 2, &[(a, 0)]);
+    step(&mut l, Input::Down { link: LOCAL });
+    says(&past(&mut l, 2, &u1(1, T + 1), 1), &[])?;
+    log_sub(&mut l, 3, &[(a, 2)]);
+    says(&past(&mut l, 3, &u1(3, T + 3), 3), &[])?;
+    says(&log_from(&mut l, 3, 1, &[(a, 9)]), &[])?;
+    hold(l.has(LOCAL, 3), "the live reader stays")
+}
+
+/// Node reads the cap of `Past` bytes a step from the dials it gave.
+pub fn past_cap_is_a_dial() -> Result<(), String> {
+    same("default", links().dials().past_cap, flow::PAST_CAP)?;
+    same("given", links_with(Dials { past_cap: 7, ..Dials::default() }).dials().past_cap, 7)
+}
+
+/// One reader of a seeded log run: its cursor, the place applied when it
+/// came, the log indexes of the batches it got, how it ended, and Node's
+/// feed for it: the index the feed ends before, and the next it gives.
+struct Reader {
+    cursor: Vec<(u16, u64)>,
+    applied: u64,
+    got: Vec<u64>,
+    ended: Option<u8>,
+    to: Option<u64>,
+    next: u64,
+}
+
+/// One entry of a seeded log run's log: its bytes, and its records'
+/// slots and sequences.
+type Logged = (Vec<u8>, Vec<(u16, u64)>);
+
+/// A seeded log run's model of Node: the log's every entry by index, the
+/// first kept, and the ring's entries' indexes by number.
+struct Log {
+    entries: Vec<Logged>,
+    first: u64,
+    ring: Vec<u64>,
+    readers: BTreeMap<u64, Reader>,
+}
+
+impl Log {
+    /// The entry at log index `i`, from 1.
+    fn at(&self, i: u64) -> Option<&Logged> {
+        self.entries.get(wire::num::ix64(i.checked_sub(1)?))
+    }
+
+    /// Each slot's position at the cut below the first kept index: none
+    /// when the log was never cut.
+    fn cut(&self) -> Vec<(u16, u64)> {
+        let mut at: BTreeMap<u16, u64> = BTreeMap::new();
+        for i in 1..self.first {
+            for &(s, q) in self.at(i).map_or(&[][..], |e| &e.1) {
+                at.insert(s, q);
+            }
+        }
+        at.into_iter().collect()
+    }
+
+    /// The batches a reader is owed, by log index: from the first with a
+    /// record past its cursor, each batch on; a reader from now, each one
+    /// applied after it came.
+    fn want(&self, r: &Reader) -> Vec<u64> {
+        let c: BTreeMap<u16, u64> = r.cursor.iter().copied().collect();
+        let batches = (1..).zip(&self.entries).filter(|(_, e)| !e.0.is_empty());
+        let mut out = Vec::new();
+        for (i, e) in batches {
+            let past = e.1.iter().any(|&(s, q)| q > c.get(&s).copied().unwrap_or(0));
+            if if r.cursor.is_empty() { i > r.applied } else { !out.is_empty() || past } {
+                out.push(i);
+            }
+        }
+        out
+    }
+
+    /// Reads a step's effects as Node: a batch or a fed batch goes to its
+    /// reader, an end ends it, and a `NeedLog` moves its feed's end and is
+    /// answered at once with `LogFrom`.
+    fn take(&mut self, l: &mut Links, fx: &Effects, fed: Option<u64>) -> Result<(), String> {
+        let mut asks = Vec::new();
+        for e in &fx.list {
+            match *e {
+                Effect::Batch { sub, at, .. } => {
+                    let i = *self.ring.get(wire::num::ix64(at.n)).ok_or("a batch the ring never had")?;
+                    hold(l.batch(at).is_some(), "a batch no longer held")?;
+                    self.readers.get_mut(&sub).ok_or("a batch for no reader")?.got.push(i);
+                }
+                Effect::Past { sub, .. } => {
+                    let i = fed.ok_or("a past batch with none fed")?;
+                    self.readers.get_mut(&sub).ok_or("a past batch for no reader")?.got.push(i);
+                }
+                Effect::Ended { sub, code, .. } => {
+                    let first = self.first;
+                    let r = self.readers.get_mut(&sub).ok_or("an end for no reader")?;
+                    hold(code == EXPIRED, &format!("reader {sub} ended {code}"))?;
+                    r.ended = Some(code);
+                    r.to = None;
+                    // Expired only when the log no longer holds a batch it
+                    // is owed, or the index after the last it got.
+                    let r = self.readers.get(&sub).ok_or("gone")?;
+                    let owed = self.want(r);
+                    let need = r.got.last().map_or_else(|| owed.first().copied(), |&last| Some(last + 1));
+                    hold(
+                        need.is_some_and(|n| n < first),
+                        &format!("reader {sub} expired, needing {need:?}, log from {first}"),
+                    )?;
+                }
+                Effect::NeedLog { sub, to, .. } => asks.push((sub, to)),
+                Effect::Fault { .. } => return Err("a fault".into()),
+                _ => {}
+            }
+        }
+        for (sub, to) in asks {
+            let first = self.first;
+            let r = self.readers.get_mut(&sub).ok_or("a NeedLog for no reader")?;
+            if r.to.is_none() {
+                r.next = first;
+            }
+            r.to = Some(to);
+            r.next = r.next.max(first);
+            self.log_from(l, sub)?;
+        }
+        Ok(())
+    }
+
+    /// Node's `LogFrom` for reader `sub`.
+    fn log_from(&mut self, l: &mut Links, sub: u64) -> Result<(), String> {
+        let cut = self.cut();
+        let slots: Vec<u16> = cut.iter().map(|c| c.0).collect();
+        let seqs: Vec<u64> = cut.iter().map(|c| c.1).collect();
+        let fx = step(l, Input::LogFrom { link: LOCAL, sub, first: self.first, slots: &slots, seqs: &seqs });
+        self.after(l, sub, &fx, None)
+    }
+
+    /// Takes a step's effects; a reader that joined the ring or ended has
+    /// no feed left.
+    fn after(&mut self, l: &mut Links, sub: u64, fx: &Effects, fed: Option<u64>) -> Result<(), String> {
+        self.take(l, fx, fed)?;
+        if let Some(r) = self.readers.get_mut(&sub) {
+            if r.to.is_some_and(|to| r.next >= to) {
+                r.to = None;
+            }
+        }
+        Ok(())
+    }
+
+    /// Node feeds each reader up to `k` entries of the log below the ring;
+    /// one the log was cut past gets `LogFrom` again.
+    fn feed(&mut self, l: &mut Links, k: u64) -> Result<(), String> {
+        let subs: Vec<u64> = self.readers.iter().filter(|(_, r)| r.to.is_some()).map(|(&s, _)| s).collect();
+        for sub in subs {
+            for _ in 0..k {
+                let Some(r) = self.readers.get(&sub) else { break };
+                let (Some(to), next) = (r.to, r.next) else { break };
+                if next >= to {
+                    break;
+                }
+                if next < self.first {
+                    if let Some(r) = self.readers.get_mut(&sub) {
+                        r.next = self.first;
+                    }
+                    self.log_from(l, sub)?;
+                    continue;
+                }
+                let bytes = self.at(next).map(|e| e.0.clone()).ok_or("an index past the log")?;
+                if let Some(r) = self.readers.get_mut(&sub) {
+                    r.next = next + 1;
+                }
+                let fx = step(l, Input::Past { link: LOCAL, sub, batch: &bytes, applied: next });
+                self.after(l, sub, &fx, Some(next))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Seeded runs of log readers on a small ring: batches and Raft's empty
+/// entries applied, the log cut below the last applied index, readers from
+/// now, from the fold, from the floors or from an older place, some ended,
+/// Node feeding each a few entries a round. In the end each reader still
+/// there got every batch it is owed, once and in index order; one that
+/// ended `expired` got a first part of them, and ended only when the log
+/// no longer held the next batch it was owed.
+pub fn seeded_log_reads_keep_every_record() -> Result<(), String> {
+    for seed in 1..=150u64 {
+        let mut r = Seeds(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+        let cap = 60 + r.below(600);
+        seeded_log(&mut r, cap).map_err(|e| format!("seed {seed}, ring cap {cap}: {e}"))?;
+    }
+    Ok(())
+}
+
+fn seeded_log(r: &mut Seeds, cap: u64) -> Result<(), String> {
+    let keys: Vec<String> = (0..6).map(|i| format!("s{i}")).collect();
+    let mut seqs: BTreeMap<u16, u64> = keys.iter().map(|k| (slot(k), 0)).collect();
+    let mut l = links_with(Dials { ring_cap: cap, ..Dials::default() });
+    load(&mut l, &seqs.iter().map(|(&s, &q)| (s, q)).collect::<Vec<_>>());
+    let mut log = Log { entries: Vec::new(), first: 1, ring: Vec::new(), readers: BTreeMap::new() };
+    let mut next_sub = 1;
+    for _ in 0..250 {
+        match r.below(10) {
+            0..=4 => {
+                let mut recs = Vec::new();
+                let mut kept = Vec::new();
+                if r.below(6) != 0 {
+                    for _ in 0..=r.below(3) {
+                        let k = &keys[wire::num::ix64(r.below(6))];
+                        let q = seqs.entry(slot(k)).or_default();
+                        *q += 1;
+                        recs.push(rec(*q, k, 1));
+                        kept.push((slot(k), *q));
+                    }
+                }
+                let bytes = if recs.is_empty() { Vec::new() } else { batch(&recs, T) };
+                let index = len64(&log.entries) + 1;
+                if !bytes.is_empty() {
+                    log.ring.push(index);
+                }
+                log.entries.push((bytes.clone(), kept));
+                let fx = apply_at(&mut l, &bytes, index);
+                log.take(&mut l, &fx, None)?;
+            }
+            5 if log.readers.len() < 10 => {
+                let applied = len64(&log.entries);
+                let mut cursor: Vec<(u16, u64)> = match r.below(4) {
+                    0 => Vec::new(),
+                    1 => seqs.iter().map(|(&s, &q)| (s, q)).collect(),
+                    2 => l.floors(G),
+                    _ => {
+                        let mut at: BTreeMap<u16, u64> = seqs.keys().map(|&s| (s, 0)).collect();
+                        for i in 1..=r.below(applied + 1) {
+                            for &(s, q) in log.at(i).map_or(&[][..], |e| &e.1) {
+                                at.insert(s, q);
+                            }
+                        }
+                        at.into_iter().collect()
+                    }
+                };
+                // Some cursors leave slots out, which count as 0.
+                if r.below(3) == 0 && cursor.len() > 1 {
+                    cursor.retain(|_| r.below(2) == 0);
+                    if cursor.is_empty() {
+                        cursor.push((slot(&keys[0]), 0));
+                    }
+                }
+                let sub = next_sub;
+                next_sub += 1;
+                log.readers.insert(
+                    sub,
+                    Reader { cursor: cursor.clone(), applied, got: Vec::new(), ended: None, to: None, next: 0 },
+                );
+                let fx = log_sub(&mut l, sub, &cursor);
+                log.after(&mut l, sub, &fx, None)?;
+            }
+            6 if r.below(3) == 0 => {
+                // The world cuts the log below the last index applied, now
+                // and then a few entries, now and then to the end.
+                let last = len64(&log.entries);
+                if last > log.first {
+                    let most = if r.below(4) == 0 { last - log.first } else { (last - log.first).min(3) };
+                    log.first += 1 + r.below(most);
+                }
+            }
+            7 if !log.readers.is_empty() => {
+                let live: Vec<u64> = log.readers.iter().filter(|(_, x)| x.ended.is_none()).map(|(&s, _)| s).collect();
+                if let Some(&sub) = live.get(wire::num::ix64(r.below(len64(&live).max(1)))) {
+                    step(&mut l, Input::End { link: LOCAL, sub });
+                    log.readers.remove(&sub);
+                }
+            }
+            _ => {}
+        }
+        let k = 1 + r.below(4);
+        log.feed(&mut l, k)?;
+    }
+    for _ in 0..10_000 {
+        if log.readers.values().all(|x| x.to.is_none()) {
+            break;
+        }
+        log.feed(&mut l, 8)?;
+    }
+    for (sub, x) in &log.readers {
+        let want = log.want(x);
+        if x.ended.is_some() {
+            hold(want.starts_with(&x.got), &format!("reader {sub}: an expired reader got other batches"))?;
+        } else {
+            hold(l.has(LOCAL, *sub), &format!("reader {sub} is gone"))?;
+            same(&format!("reader {sub}, cursor {:?}", x.cursor), &x.got, &want)?;
+        }
+    }
+    Ok(())
+}

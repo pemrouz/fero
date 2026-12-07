@@ -142,6 +142,7 @@ impl Links {
             .collect();
         let entry = Entry {
             n: g.ring.end(),
+            index: applied,
             batch: batch.to_vec(),
             checked: b.checked(),
             records_at: u64::from(wire::batch::HEAD),
@@ -163,6 +164,11 @@ impl Links {
             for &(link, sub) in &members {
                 self.keep(link, sub, d);
             }
+        }
+        // A log reader fed below the ring now needs the log up to its new
+        // first entry.
+        if !dropped.is_empty() {
+            self.log_dropped(no, fx);
         }
         // Every live subscription of the group gets the batch. Off, the
         // last one is skipped.
@@ -395,7 +401,7 @@ impl Plan {
 /// A record's slot, from the log's bytes: the partition's, hashed, for a
 /// change or an outcome; field 11's for a bare mark. A kind a reader may
 /// skip names none that slice 1 reads.
-fn slot_of(rec: &Record<'_>, mask: u16) -> Option<u16> {
+pub(crate) fn slot_of(rec: &Record<'_>, mask: u16) -> Option<u16> {
     match rec.body {
         Body::Change { change, .. } => Some(change.slot(mask)),
         Body::Outcome { row, .. } => row.slot(mask),

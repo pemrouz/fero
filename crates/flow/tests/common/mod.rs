@@ -10,6 +10,7 @@
 
 #![allow(dead_code)]
 
+pub mod log;
 pub mod rows;
 
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -372,6 +373,8 @@ pub fn kinds(fx: &Effects) -> Vec<&'static str> {
             Effect::Batch { .. } => "batch",
             Effect::Ended { .. } => "ended",
             Effect::NeedPicture { .. } => "picture",
+            Effect::NeedLog { .. } => "need-log",
+            Effect::Past { .. } => "past",
             Effect::Close { .. } => "close",
             Effect::Fault { .. } => "fault",
         })

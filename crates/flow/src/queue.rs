@@ -187,6 +187,7 @@ impl Links {
             last_time: None,
             next: 0,
             queue: alloc::collections::VecDeque::new(),
+            feed: None,
         };
         self.subs.insert((link, sub), s);
         self.queue_end(link, sub, code, earliest);

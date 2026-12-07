@@ -33,6 +33,8 @@ use crate::part::{partition_of, Part};
 pub(crate) struct Entry {
     /// Its number in its group's ring.
     pub(crate) n: u64,
+    /// Its index in the group's log.
+    pub(crate) index: u64,
     /// The batch's bytes, SHAPES 5.3, as the log holds them.
     pub(crate) batch: Vec<u8>,
     /// The mark of the strict read that took them, so a part's walk opens
@@ -129,6 +131,18 @@ impl Ring {
         self.entries.front().map_or(self.next, |e| e.n)
     }
 
+    /// The log index of the oldest entry held, if any is.
+    pub(crate) fn first_index(&self) -> Option<u64> {
+        self.entries.front().map(|e| e.index)
+    }
+
+    /// The number of the first entry at or past log index `index`, or the
+    /// end when none is.
+    pub(crate) fn at_index(&self, index: u64) -> u64 {
+        let k = self.entries.partition_point(|e| e.index < index);
+        self.entries.get(k).map_or(self.next, |e| e.n)
+    }
+
     /// The entry numbered `n`, while the ring holds it.
     pub(crate) fn get(&self, n: u64) -> Option<&Rc<Entry>> {
         let k = n.checked_sub(self.first())?;
@@ -141,10 +155,10 @@ impl Ring {
         self.entries.iter().skip(wire::num::ix64(skip))
     }
 
-    /// The number of the first entry with a record past `cursor`, or the
-    /// end when none has one.
-    pub(crate) fn first_past(&self, cursor: &[u64]) -> u64 {
-        self.entries.iter().find(|e| e.past(cursor)).map_or(self.next, |e| e.n)
+    /// The number of the first entry from number `n` on with a record past
+    /// `cursor`, or the end when none has one.
+    pub(crate) fn first_past(&self, n: u64, cursor: &[u64]) -> u64 {
+        self.from(n).find(|e| e.past(cursor)).map_or(self.next, |e| e.n)
     }
 
     /// Takes the next applied batch, numbered [`Ring::end`], then drops the
