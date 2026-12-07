@@ -285,8 +285,12 @@ depth, a field write below bytes left out each way it is read (the applied
 value, a judged record, the overlay, a gain's fold), a new key in the overlay until its first
 record applies, a log end kept through an apply of part of what was
 judged, an applied entry's numbers, sequences and time, and asks
-given in one step judged as if one at a time. With the `tally` feature it
-counts CP2 and CP3. The simulator's event tables for E2 and E4, and a
+given in one step judged as if one at a time; and a seeded run, with
+floats, arrays and bytes, judged, sealed and applied at random points,
+checks that the judge takes no write the log end refuses, against a log
+end folded with `wire`'s edits beside it (since B11's review, which found
+four bugs in the bytes flags that only such a run caught). With the
+`tally` feature it counts CP2 and CP3. The simulator's event tables for E2 and E4, and a
 seeded test against the model's path, ask by ask and then in steps of
 several asks with part of what was judged applied, on nine keys and on
 1,200, drive the judge too ([sim](../sim/README.md)).
@@ -435,7 +439,8 @@ left it, long rows and rows made or removed since included, and with the
 `tally` feature one copy a row edited in the window; a listener comes and
 goes at the next take, with each notice's flags, row, version and bytes
 exact; and a seeded run against a plain model of rows that keeps a copy
-of its rows at each take. `window.rs`'s own tests count CP5: with nothing
+of its rows at each take, whose field writes hold ints, floats, bytes and
+arrays. `window.rs`'s own tests count CP5: with nothing
 listening, no notice has bytes and the arena stays empty; with a
 listener, the arena holds exactly each changed row's bytes. The
 simulator's E13 tables and its seeds on the kernel's path drive them too

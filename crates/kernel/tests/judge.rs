@@ -31,6 +31,9 @@
 //! copy's batch, to apply it from its bytes. The seal, the commit and the
 //! apply from tail rows have their own tests (`tests/tail.rs`).
 
+extern crate alloc;
+
+use alloc::collections::BTreeMap;
 use kernel::judge::{ABSENT_ROW, CONFLICT, GAP, LEFT_OUT};
 use kernel::{Answer, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem};
 use wire::ask::{put_ask_write, AskParts, Guard};
@@ -38,7 +41,7 @@ use wire::change::{put_steps, Step, Type};
 use wire::record::{HAS_MARK, MARK_STREAM};
 use wire::slot::slot_of;
 use wire::value::{put_value, Value, DEPTH_MAX};
-use wire::{Keys, Reader, Version};
+use wire::{Keys, Reader, Refused, Version};
 
 mod common;
 use common::group;
@@ -975,4 +978,144 @@ mod counted {
         assert_eq!(j.g.key_index().table(t), (5, 16), "two keys put, in a table grown before the step");
         assert_eq!(j.waiting().len(), 6, "every ask taken");
     }
+}
+
+/// The values a seeded run writes: ints, the one NaN and -0, bytes, arrays
+/// that hold bytes or an int, and objects with or without bytes inside.
+fn drawn(pick: u64) -> Value {
+    match pick {
+        0 => Value::Int(1),
+        1 => Value::Float(wire::value::NAN),
+        2 => Value::Float(1 << 63),
+        3 => Value::Bytes(vec![1, 2]),
+        4 => obj(&[("b", Value::Bytes(vec![7]))]),
+        5 => Value::Array(vec![Value::Bytes(vec![3]), Value::Int(1)]),
+        6 => Value::Array(vec![Value::Int(2)]),
+        7 => obj(&[]),
+        _ => obj(&[("a", Value::Int(1)), ("b", Value::Array(vec![]))]),
+    }
+}
+
+/// The below-bytes refusal is sound, over seeded runs (DESIGN 2.3's `ba`
+/// and `bp`, 2.5; added at B11's review): the judge never takes a write
+/// that the log end would refuse. Each run writes to three rows, with paths
+/// of up to three names among `a`, `b`, `c`, `0`, `1` and `length`, values
+/// with floats, arrays and bytes, and seals, commits and applies at random
+/// points, so a key's records are judged while others that may hold bytes
+/// wait unapplied. Beside it, the test keeps the log end the plain way:
+/// each taken write folded into its row with `wire`'s edits. A write the
+/// judge takes must be one those edits take there (but a remove of an
+/// array's item or `length`, which the fold refuses on both sides alike,
+/// as STATUS's builder's line of 2026-12-04 says), and once every batch
+/// has applied, the rows the kernel holds are the rows of the fold. A
+/// write left out must be one the fold refuses, or one the judge cannot
+/// yet tell apart (a field write of a key with bytes judged and not
+/// applied, which the slice keeps cautious for now, DESIGN 7.3 item 13).
+/// `JUDGE_SEEDS` sets the runs, 300 in the gates.
+#[test]
+fn seeded_judge_takes_no_write_the_log_end_refuses() {
+    use wire::edit::{leaf_at, names_inherited, remove_at, set_at, Edit};
+    let seeds: u64 = std::env::var("JUDGE_SEEDS").ok().map_or(300, |s| s.parse().expect("JUDGE_SEEDS is a number"));
+    let (mut taken, mut refused_rightly) = (0_u64, 0_u64);
+    for seed in 1..=seeds {
+        let mut s = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        let mut rnd = move |n: u64| {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            s % n
+        };
+        let mut j = J::new();
+        let rows = ["x", "y", "z"];
+        let names = ["a", "b", "c", "0", "1", "length"];
+        // The log end, folded the plain way: each row's value, if there.
+        let mut fold: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
+        let mut sealed: Vec<u64> = Vec::new();
+        let (mut index, mut stream) = (0_u64, 10_u64);
+        for _ in 0..200 {
+            match rnd(10) {
+                0..=6 => {
+                    let row = rows[usize::try_from(rnd(3)).unwrap()];
+                    let path: Vec<&'static str> =
+                        (0..rnd(4)).map(|_| names[usize::try_from(rnd(6)).unwrap()]).collect();
+                    let value = drawn(rnd(9));
+                    let rm = rnd(8) == 0;
+                    stream += 1;
+                    let ask = if rm { remove(row, &path, 1) } else { set(row, &path, value.clone(), 1) };
+                    let before = j.records();
+                    j.judge(&[ask.stream(stream)]);
+                    let steps: Vec<Step<'_>> = path.iter().map(|p| Step::Text(p)).collect();
+                    let cur = fold.get(row).cloned();
+                    if j.records() > before {
+                        taken += 1;
+                        let next = if path.is_empty() {
+                            (!rm).then(|| enc(&value))
+                        } else if rm && cur.is_none() {
+                            None
+                        } else {
+                            let cur = cur.expect("a field write is taken only on a row there at the log end");
+                            let mut out = Vec::new();
+                            let r = if rm {
+                                remove_at(&cur, &steps[..], &mut out)
+                            } else {
+                                set_at(&cur, &steps[..], &enc(&value), &mut out)
+                            };
+                            match r {
+                                Ok(Edit::Same) => Some(cur),
+                                Ok(Edit::Changed) => Some(out),
+                                // A remove of an array's item or `length`
+                                // is refused at the fold on both sides
+                                // alike, and changes nothing (B4).
+                                Err(Refused::SparseHole) if rm => Some(cur),
+                                Err(why) => {
+                                    panic!("seed {seed}: taken {row} {path:?}, which the log end refuses: {why:?}")
+                                }
+                            }
+                        };
+                        match next {
+                            Some(b) => fold.insert(row, b),
+                            None => fold.remove(row),
+                        };
+                    } else if j.now().iter().any(|w| w.2 == LEFT_OUT) {
+                        let truth = cur.as_deref().map(|c| leaf_at(c, &steps[..]));
+                        if matches!(truth, Some(Err(_))) || names_inherited(&steps[..]) {
+                            refused_rightly += 1;
+                        }
+                    }
+                }
+                7 | 8 => {
+                    if j.records() > 0 {
+                        index += 1;
+                        j.seal(index, index);
+                        sealed.push(index);
+                    }
+                }
+                _ => {
+                    let k = usize::try_from(rnd(u64::try_from(sealed.len()).unwrap() + 1)).unwrap();
+                    for ix in sealed.drain(..k) {
+                        j.commit(ix);
+                        j.apply(ix);
+                    }
+                }
+            }
+        }
+        if j.records() > 0 {
+            index += 1;
+            j.seal(index, index);
+            sealed.push(index);
+        }
+        for ix in sealed.drain(..) {
+            j.commit(ix);
+            j.apply(ix);
+        }
+        let mut held = BTreeMap::new();
+        j.g.rows(&j.c, &mut |k, _, b| {
+            held.insert(k.to_vec(), b.to_vec());
+        });
+        let want: BTreeMap<Vec<u8>, Vec<u8>> = fold.iter().map(|(r, b)| (key(r), b.clone())).collect();
+        assert_eq!(held, want, "seed {seed}: the rows are the fold's");
+    }
+    // The runs reach both sides: writes taken, and writes the log end
+    // refuses left out.
+    assert!(taken > seeds * 20 && refused_rightly > seeds, "taken {taken}, refused rightly {refused_rightly}");
 }

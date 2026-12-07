@@ -21,7 +21,7 @@ use wire::batch::{begin, seal, Head};
 use wire::change::{put_change, put_steps, Type};
 use wire::edit::{remove_at, set_at, Edit, Step};
 use wire::record::{put_change_record, Numbers};
-use wire::value::{put_value, Value};
+use wire::value::{put_value, Value, NAN};
 use wire::{Keys, Reader, Version};
 
 mod common;
@@ -246,7 +246,7 @@ fn a_listener_comes_and_goes_at_the_next_take() {
 fn a_nan_over_a_nan_is_as_it_was_and_minus_zero_is_not_zero() {
     let mut r = Run::new();
     let (u, same) = (Type::Update.code(), Notice::SAME);
-    let (nan, minus_zero, zero) = (Value::Float(wire::value::NAN), Value::Float(1 << 63), Value::Int(0));
+    let (nan, minus_zero, zero) = (Value::Float(NAN), Value::Float(1 << 63), Value::Int(0));
     let x = |v: &Value| Value::Object(vec![("x".into(), v.clone())]);
     r.apply(&[
         set(0, &[], &x(&nan)),
@@ -336,7 +336,8 @@ impl Model {
 }
 
 /// A random record on one of six keys: whole sets, some long, field writes
-/// of `a` (some writing what is there), field removes of `b`, and whole
+/// of `a` (some writing what is there; ints, floats, bytes and arrays),
+/// field removes of `b`, and whole
 /// removes. Records on a row not there change nothing.
 fn seeded_rec(r: &mut Seeded) -> Rec {
     let k = u32::try_from(r.below(6)).unwrap();
@@ -346,7 +347,19 @@ fn seeded_rec(r: &mut Seeded) -> Rec {
             let b = if r.below(3) == 0 { "l".repeat(100) } else { "s".into() };
             set(k, &[], &row(n, &b))
         }
-        4..=6 => set(k, &["a"], &Value::Int(n)),
+        4..=6 => {
+            // Since step B11 a field may hold a float, an array or bytes:
+            // the one NaN and -0 among them, so a write of what is there
+            // compares as `Object.is` does.
+            let a = match r.below(6) {
+                0 | 1 => Value::Int(n),
+                2 => Value::Float(NAN),
+                3 => Value::Float(1 << 63),
+                4 => Value::Bytes(vec![u8::try_from(n).unwrap()]),
+                _ => Value::Array(vec![Value::Int(n), Value::Bytes(vec![])]),
+            };
+            set(k, &["a"], &a)
+        }
         7 => remove(k, &["b"]),
         _ => remove(k, &[]),
     }
