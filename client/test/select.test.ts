@@ -368,6 +368,8 @@ test('a skipped record: on a whole link a fresh picture at once, at the same ser
   await h.ready
   const w0 = whole(s, 0)
   const skipped: LogRecord = { seq: 1, more: NONE, body: { kind: 'skipped', code: 5, bits: 0 }, tail: new Uint8Array([1, 2]) }
+  // The server holds the record it sends, so its fresh picture's place is past it.
+  s.book().seq.set(slot(K), 1)
   deltaOn(s, w0, [[slot(K), 1]], [skipped], EPOCH_MS)
   await go(s)
   const again = whole(s, 0)
@@ -574,13 +576,14 @@ test('the handover: a whole\'s picture behind a partition leaves its row; the wh
   const w0 = whole(s, 0)
   s.snap(w0.link, { sub: w0.sub.sub, first: true, last: true, place: placeOf(s, 0, { [slot(K)]: 1 }), rows: [{ key: [K], version: { epoch: 0, seq: 1 }, value: { n: 1 } }] })
   await go(s)
-  await w.ready
+  assert.equal(await settled(w.ready), false, 'behind the partition\'s place, this process\'s floor, in K\'s slot: not ready yet')
   assert.deepEqual(p.value, { n: 2 }, 'no row goes back')
-  assert.deepEqual(w.value[K], { n: 2 })
   assert.equal(s.ends.length, 0, 'the partition keeps its SUB')
   w0.live = true
   s.deltaOf(w0, [s.book().batches[1]!])
   await go(s)
+  await w.ready
+  assert.deepEqual(w.value[K], { n: 2 })
   assert.deepEqual(p.value, { n: 2 })
   assert.deepEqual(s.ends.map((e) => [e.link, e.end.sub]), [[ps.link, ps.sub.sub]], 'the whole reached it: the partition ends its SUB')
   s.put({ [K]: { n: 3 } })
@@ -808,7 +811,7 @@ test('a callback that disconnects its whole mid-DELTA: the DELTA\'s later runs a
   assert.equal(s.faults.length, 0)
 })
 
-test('a whole that its own callback disconnects hands no partition over to itself: the partition keeps its SUB and follows later writes', async () => {
+test('a whole that its own callback disconnects, after a partition behind it handed over: the partition subscribes again and follows later writes', async () => {
   const { s, f } = await start()
   s.put({ [K]: { n: 1 } })
   s.put({ [K]: { n: 2 } })
@@ -821,18 +824,24 @@ test('a whole that its own callback disconnects hands no partition over to itsel
   await settle()
   s.answer(whole(s, 1))
   const w0 = whole(s, 0)
-  // The whole's picture is behind the partition in K's slot.
+  // The whole's picture is behind the partition in K's slot: the whole is not ready yet.
   s.snap(w0.link, { sub: w0.sub.sub, first: true, last: true, place: placeOf(s, 0, { [slot(K)]: 1 }), rows: [{ key: [K], version: { epoch: 0, seq: 1 }, value: { n: 1 } }] })
   await go(s)
-  // One DELTA reaches the partition's cursor: its callback disconnects the whole.
+  w0.live = true
+  // One DELTA reaches the partition's cursor: the whole is ready and the partition hands over.
   deltaOn(s, w0, [[slot(K), 2], [slot(J), 1]], [change(K, 2, { n: 2 }), change(J, 1, 'j')], EPOCH_MS)
   await go(s)
-  assert.ok(!s.ends.some((e) => e.link === ps.link && e.end.sub === ps.sub.sub), 'the partition keeps its own SUB')
+  await w.ready
+  assert.ok(s.ends.some((e) => e.link === ps.link && e.end.sub === ps.sub.sub), 'handed over')
+  // The next commit's callback disconnects the whole: the partition subscribes again.
   s.auto.subs = true
   s.put({ [K]: { n: 3 } })
   await settle()
-  assert.deepEqual(p.value, { n: 3 }, 'it follows later writes')
-  assert.deepEqual(await f.data[K].get(), { n: 3 })
+  assert.equal(seqIn(subOf(s, PARTITION, K).sub.cursor, slot(K)), 3, 'from the whole\'s place')
+  s.put({ [K]: { n: 4 } })
+  await settle()
+  assert.deepEqual(p.value, { n: 4 }, 'it follows later writes')
+  assert.deepEqual(await f.data[K].get(), { n: 4 })
   assert.equal(s.faults.length, 0)
 })
 
@@ -940,4 +949,77 @@ test('get() on a partition whose own SUB stopped makes a trip: a stopped subscri
   assert.deepEqual(await f.data[K].get(), { n: 2 }, 'the server\'s row, not the stopped one')
   assert.equal(s.subs.length, before + 1, 'a trip')
   assert.equal(subOf(s, ONE_READ, K).sub.selector, ONE_READ)
+})
+
+// ---- M-mono: no read here gives a row older than a position this process has seen ----
+
+test('a whole whose picture is behind this process\'s floor is not ready until its DELTAs reach it; get() meanwhile makes a trip', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  await f.set([K], { n: 2 })
+  s.auto.subs = false
+  const w = f.data.connect()
+  await settle()
+  s.answer(whole(s, 1))
+  const w0 = whole(s, 0)
+  // A lagging copy's picture: K at 1, where this process's own write is at 2.
+  s.snap(w0.link, { sub: w0.sub.sub, first: true, last: true, place: placeOf(s, 0, { [slot(K)]: 1 }), rows: [{ key: [K], version: { epoch: 0, seq: 1 }, value: { n: 1 } }] })
+  await go(s)
+  assert.equal(await settled(w.ready), false, 'not ready behind the floor')
+  assert.throws(() => w.value, (e: unknown) => e instanceof FeroError && e.code === 'not-ready')
+  s.auto.subs = true
+  const before = s.subs.length
+  assert.deepEqual(await f.data[K].get(), { n: 2 }, 'never the older row')
+  assert.equal(s.subs.length, before + 1, 'a trip')
+  w0.live = true
+  s.deltaOf(w0, [s.book().batches[1]!])
+  await go(s)
+  await w.ready
+  assert.deepEqual(w.value[K], { n: 2 })
+})
+
+test('a partition\'s own picture behind this process\'s floor is not taken: it goes again elsewhere after 200 ms', async () => {
+  const { s, f } = await start()
+  await f.set([K], 1)
+  s.auto.subs = false
+  const k = keeper()
+  const p = f.data[K].connect(k.fn)
+  await settle()
+  const ps = subOf(s, PARTITION, K)
+  s.snap(ps.link, { sub: ps.sub.sub, first: true, last: true, place: [{ slot: slot(K), at: { epoch: 0, seq: 0 } }], rows: [] })
+  await go(s)
+  assert.equal(await settled(p.ready), false, 'not taken')
+  assert.deepEqual(s.ends.map((e) => [e.link, e.end.sub]), [[ps.link, ps.sub.sub]])
+  s.auto.subs = true
+  s.tick(AGAIN_MS)
+  await settle()
+  const again = subOf(s, PARTITION, K)
+  assert.notEqual(again.address, ps.address, 'elsewhere')
+  await p.ready
+  assert.equal(p.value, 1)
+  assert.deepEqual(k.got.map((x) => x.v), [1], 'the app never saw the row go back')
+})
+
+test('a partition that reads a whole behind this process\'s floor is ready once the whole reaches it; a root get() waits for it too', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  const w = f.data.connect()
+  await w.ready
+  s.auto.deltas = false
+  const ack = f.set([K], { n: 2 })
+  const ackJ = f.set([J], 'j')
+  await settle()
+  assert.equal(await settled(ack), false, 'the whole has not reached it')
+  const p = f.data[K].connect()
+  await settle()
+  assert.equal(await settled(p.ready), false, 'the whole is behind the floor in K\'s slot')
+  const all = f.data.get()
+  assert.equal(await settled(all), false, 'the root read waits')
+  s.deltaOf(whole(s, 0), s.book().batches.slice(-2))
+  await go(s)
+  await p.ready
+  assert.deepEqual(p.value, { n: 2 })
+  assert.deepEqual(await all, { [K]: { n: 2 }, [J]: 'j' })
+  await ack
+  await ackJ
 })

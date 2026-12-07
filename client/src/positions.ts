@@ -39,6 +39,15 @@ export class Positions {
   /** The highest position seen in `slot`, if any. */
   at(slot: number): Parts | undefined { return this.#at.get(slot) }
 
+  /** Whether a selection's places are at or past every position seen, slot by slot (M-mono). */
+  reached(places: Places): boolean {
+    for (const [slot, p] of this.#at) {
+      const at = places.get(slot)
+      if (at === null || past(p, at)) return false
+    }
+    return true
+  }
+
   /** A one-time read's cursor: its slot at the highest position seen, its floor; empty when none was seen. */
   floor(slot: number): SlotAt[] {
     const p = this.#at.get(slot)

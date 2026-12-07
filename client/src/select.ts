@@ -136,6 +136,11 @@ interface Base {
   commits: number
   done: boolean
   readonly places: Places
+  /**
+   * Per slot, the floor it must reach before it is ready: the highest position this process had
+   * seen there when its rows came, where they came from behind it (2.14 pick 7's amendment).
+   */
+  readonly need: Map<number, Parts>
 }
 
 /** A whole resource's selection. */
@@ -184,6 +189,8 @@ class Reads {
   whole: Whole | null = null
   readonly parts = new Map<string, Part>()
   readonly onetime = new Set<Read>()
+  /** Root `get()`s that wait for the ready whole to reach this process's floor in every slot. */
+  readonly waiting: { ok: (v: unknown) => void, err: (e: unknown) => void }[] = []
 
   constructor(net: Net, res: Resource) {
     this.res = res
@@ -259,7 +266,7 @@ export class Selections {
   #newWhole(reads: Reads): Whole {
     const routes = reads.res.routes
     if (routes === null) throw new Error('fero: a selection before its resource\'s layout is known')
-    const w: Whole = { kind: 'whole', reads, holds: 0, ready: false, links: new Set(), commits: 0, done: false, places: new Places(), subs: new Map(), has: new Set(), stopped: new Set(), view: viewOf(reads.store) }
+    const w: Whole = { kind: 'whole', reads, holds: 0, ready: false, links: new Set(), commits: 0, done: false, places: new Places(), need: new Map(), subs: new Map(), has: new Set(), stopped: new Set(), view: viewOf(reads.store) }
     reads.whole = w
     for (const g of routes.groups()) {
       const s = new Sub(w, g)
@@ -280,12 +287,34 @@ export class Selections {
     if (routes === null) throw new Error('fero: a selection before its resource\'s layout is known')
     const slot = slotOfText(key)
     const group = routes.groupOf(slot)
-    const p: Part = { kind: 'part', reads, key, slot, group, holds: 0, ready: false, links: new Set(), commits: 0, done: false, places: new Places(), sub: null }
+    const p: Part = { kind: 'part', reads, key, slot, group, holds: 0, ready: false, links: new Set(), commits: 0, done: false, places: new Places(), need: new Map(), sub: null }
     reads.parts.set(key, p)
     // Inside a live whole, no SUB of its own (`selection.4`). Off, it sends its own.
-    if (rule('selection.4', () => this.#covers(reads, group), false)) p.ready = true
+    if (rule('selection.4', () => this.#covers(reads, group), false)) this.#coverReady(reads, p)
     else this.#own(p)
     return p
+  }
+
+  /**
+   * A partition that reads the whole's rows is ready once the whole's place for its slot is at
+   * the floor this process held when it began to read them; the whole's `DELTA`s carry every
+   * record of the group, so it gets there (2.14 pick 7's amendment).
+   */
+  #coverReady(reads: Reads, p: Part): void {
+    if (p.ready || p.done || p.sub !== null) return
+    const at = reads.whole?.places.get(p.slot) ?? null
+    const floor = p.need.get(p.slot) ?? reads.positions.at(p.slot)
+    if (floor === undefined || (at !== null && atOrPast(at, floor))) {
+      p.need.clear()
+      this.#ready(p)
+    } else {
+      p.need.set(p.slot, floor)
+    }
+  }
+
+  /** Each partition of group `g` that reads the whole's rows, ready once the whole is at its floor. */
+  #coverAll(reads: Reads, g: number): void {
+    for (const p of reads.parts.values()) if (p.group === g) this.#coverReady(reads, p)
   }
 
   /**
@@ -365,7 +394,7 @@ export class Selections {
       if (reads.parts.get(sel.key) === sel) reads.parts.delete(sel.key)
     }
     this.#prune(reads)
-    net.moved(reads.name)
+    this.#told(net, reads)
   }
 
   /** Removes, as one change, the rows no selection holds (pick 3). */
@@ -441,13 +470,18 @@ export class Selections {
     if (routes === null) return Promise.reject(new Error('fero: a read before its resource\'s layout is known'))
     if (rows.length === 0) {
       const w = reads.whole
-      return w !== null && !w.done && w.ready ? Promise.resolve(everyRow(reads.store)) : Promise.reject(notHeld(res.name))
+      if (w === null || w.done || !w.ready) return Promise.reject(notHeld(res.name))
+      // M-mono: the whole answers once its place in every slot is at the floor this process holds.
+      if (reads.positions.reached(w.places)) return Promise.resolve(everyRow(reads.store))
+      return new Promise<unknown>((ok, err) => { reads.waiting.push({ ok, err }) })
     }
     const key = rows[0] as string
     const slot = slotOfText(key)
-    // The store answers where a holder's picture is in; a stopped subscription holds nothing (C5's review).
+    // The store answers where a holder's picture is in and its place is at the floor this
+    // process holds for the slot (M-mono); a stopped subscription holds nothing (C5's review).
     const h = this.#holding(reads, key, slot)
-    const held = h !== null && h.at !== null
+    const floor = reads.positions.at(slot)
+    const held = h !== null && h.at !== null && (floor === undefined || atOrPast(h.at, floor))
     if (answersHere(held)) return Promise.resolve(valueHere(reads.store, key, path))
     return new Promise<unknown>((ok, err) => {
       const read: Read = { kind: 'read', reads, key, slot, path, sub: null as unknown as Sub, done: false, ok, err }
@@ -626,6 +660,14 @@ export class Selections {
       this.#answer(net, s, sel, rows[0] ?? null)
       return
     }
+    // A picture behind the floor this process holds, of a partition's own subscription or of a
+    // selection that shows rows already, is not taken: it would show a row older than one seen
+    // here. It goes again elsewhere, as on END retry. A whole not ready yet takes it, and is
+    // ready once its DELTAs reach the floor (2.14 pick 7's amendment).
+    if (place !== null && (sel.kind === 'part' || sel.ready) && this.#behind(reads, place)) {
+      this.#again(net, s, null, true)
+      return
+    }
     const store = reads.store
     // The handover (pick 10): a partition with its own SUB that is ahead keeps its row.
     const skip = new Set<string>()
@@ -634,7 +676,7 @@ export class Selections {
         if (p.done || p.sub === null || p.group !== s.group) continue
         const mine = p.places.get(p.slot)
         const theirs = named?.get(p.slot)
-        if (mine === null || (theirs !== undefined && atOrPast(theirs, mine))) this.#handOver(p)
+        if (mine === null || (theirs !== undefined && atOrPast(theirs, mine))) this.#handOver(reads, p)
         else skip.add(p.key)
       }
     }
@@ -659,6 +701,14 @@ export class Selections {
     if (place !== null) {
       s.state = 'live'
       s.fresh = false
+      // A whole not ready yet waits in each slot where the picture is behind the floor.
+      if (sel.kind === 'whole' && !sel.ready) {
+        for (const x of place) {
+          const floor = reads.positions.at(x.slot)
+          if (floor !== undefined && past(floor, x.at)) sel.need.set(x.slot, floor)
+          else sel.need.delete(x.slot)
+        }
+      }
     }
     this.#notify(net, reads, entries, undefined)
     // A callback may have ended the selection: nothing more is done for it (C5's review).
@@ -666,12 +716,47 @@ export class Selections {
     if (sel.kind === 'whole' && place !== null) {
       sel.has.add(s.group)
       sel.stopped.delete(s.group)
-      const groups = reads.res.routes?.groups().length ?? 0
-      // Ready once every group's picture is in and they cover every slot (`selection.1`). Off, at the first.
-      if (rule('selection.1', () => sel.has.size >= groups && sel.places.count === SLOTS, true)) this.#ready(sel)
-      for (const p of reads.parts.values()) if (!p.done && p.sub === null && p.group === s.group) this.#ready(p)
+      this.#readyWhole(sel)
+      this.#coverAll(reads, s.group)
     } else if (sel.kind === 'part' && place !== null) {
       this.#ready(sel)
+    }
+    this.#told(net, reads)
+  }
+
+  /** Whether a picture's place is behind this process's floor in some slot. */
+  #behind(reads: Reads, place: readonly SlotAt[]): boolean {
+    for (const x of place) {
+      const floor = reads.positions.at(x.slot)
+      if (floor !== undefined && past(floor, x.at)) return true
+    }
+    return false
+  }
+
+  /**
+   * A whole is ready once every group's picture is in, they cover every slot (`selection.1`)
+   * and it is at the floor wherever a picture came from behind it. Off, at the first picture.
+   */
+  #readyWhole(w: Whole): void {
+    if (w.ready) return
+    const groups = w.reads.res.routes?.groups().length ?? 0
+    if (rule('selection.1', () => w.has.size >= groups && w.places.count === SLOTS && w.need.size === 0, true)) this.#ready(w)
+  }
+
+  /**
+   * A selection's cursor moved or it ended: the root reads that wait are answered once the
+   * whole is at the floor, or refused once no whole is ready; then the writes are told.
+   */
+  #told(net: Net, reads: Reads): void {
+    if (reads.waiting.length > 0) {
+      const w = reads.whole
+      const gone = w === null || w.done || !w.ready
+      if (gone || reads.positions.reached(w.places)) {
+        for (const x of reads.waiting.splice(0)) {
+          if (gone) x.err(notHeld(reads.name))
+          else x.ok(everyRow(reads.store))
+        }
+      }
     }
     net.moved(reads.name)
   }
@@ -683,12 +768,15 @@ export class Selections {
     for (const l of sel.links) l.due()
   }
 
-  /** The partition hands over to the whole: `END` on its own SUB, and it reads the whole's rows (pick 10). */
-  #handOver(p: Part): void {
+  /**
+   * The partition hands over to the whole: `END` on its own SUB, and it reads the whole's rows
+   * (pick 10). If its own picture had not come, it is ready once the whole is at its floor.
+   */
+  #handOver(reads: Reads, p: Part): void {
     if (p.sub === null) return
     this.#unsub(p.sub)
     p.sub = null
-    this.#ready(p)
+    this.#coverReady(reads, p)
   }
 
   /** A one-time read's picture: its answer, and nothing kept (`get.1`). */
@@ -699,7 +787,7 @@ export class Selections {
     // Settled: the `END end` that follows it is dropped as a frame of an ended subscription.
     this.#readOver(s, read)
     read.ok(row === null ? undefined : leafAt(freeze(row.value), read.path))
-    net.moved(read.reads.name)
+    this.#told(net, read.reads)
   }
 
   /** A record's slot (`positions.1`), checked against its subscription; -1 for a skipped record on a whole link. */
@@ -812,11 +900,20 @@ export class Selections {
           if (p.done || p.sub === null || p.group !== s.group) continue
           const mine = p.places.get(p.slot)
           const theirs = live.places.get(p.slot)
-          if (mine === null || (theirs !== null && atOrPast(theirs, mine))) this.#handOver(p)
+          if (mine === null || (theirs !== null && atOrPast(theirs, mine))) this.#handOver(reads, p)
         }
+        // A whole that waits for the floor, and the partitions that read it, may be ready now.
+        if (!live.ready) {
+          for (const [slot, floor] of live.need) {
+            const at = live.places.get(slot)
+            if (at !== null && atOrPast(at, floor)) live.need.delete(slot)
+          }
+          this.#readyWhole(live)
+        }
+        this.#coverAll(reads, s.group)
       }
     } finally {
-      net.moved(reads.name)
+      this.#told(net, reads)
     }
   }
 
@@ -838,7 +935,7 @@ export class Selections {
       if (p === undefined || p.done || p.sub === null) return true
       const mine = p.places.get(p.slot)
       if (mine !== null && !past(t.version, mine)) return false
-      this.#handOver(p)
+      this.#handOver(reads, p)
       return true
     })
   }
@@ -943,7 +1040,7 @@ export class Selections {
       sel.stopped.add(s.group)
       this.#uncover(sel, s.group)
     }
-    net.moved(sel.reads.name)
+    this.#told(net, sel.reads)
   }
 
   // ---- Links and the resource (picks 6, 9, 16 and 17) ----
@@ -984,6 +1081,7 @@ export class Selections {
       this.#readOver(read.sub, read)
       read.err(refused('destroyed', res.name, { key: [read.key], detail: 'destroy() while a read was in flight' }))
     }
+    for (const x of reads.waiting.splice(0)) x.err(refused('destroyed', res.name, { detail: 'destroy() while a read was in flight' }))
     this.#reads.delete(res.name)
   }
 
