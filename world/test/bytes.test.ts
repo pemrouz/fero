@@ -28,9 +28,10 @@ test('a value, a text and a varint read as wire reads them, on every golden file
     if (!read) continue
     counts[String(f.says.form)] = (counts[String(f.says.form)] ?? 0) + 1
     assert.equal(whole(f.bytes, read), (f.says.refused as string | undefined) ?? null, f.name)
+    if (f.says.form === 'value' && f.bytes[0] === 6) counts.float = (counts.float ?? 0) + 1
   }
-  // So the test cannot pass on no file.
-  assert.deepEqual(counts, { value: 26, text: 5, varint: 8 })
+  // So the test cannot pass on no file: 17 of the values are a float (tag 6) at their head.
+  assert.deepEqual(counts, { value: 44, float: 17, text: 5, varint: 8 })
 })
 
 test('each line call\'s tape event reads as wire reads it, on every golden file of its kind', () => {
@@ -82,7 +83,11 @@ test('a part of a call that does not read is refused as wire names it in an even
   assert.equal(why(13, bytes(1, 1, 3, 0, 2)), 'Flag')
   assert.equal(why(12, bytes(1, 0, 1, 1, 1, 1, 0x61)), 'Fields')
   assert.equal(why(12, bytes(1, 1, 1, 0)), 'Fields')
-  assert.equal(why(14, bytes(1, 1, 0x6f, 6, 0, 0, 0, 0, 0, 0, 0xf8, 0x3f)), 'Field(FloatNotYet)')
+  // An open's options: a float in its one form reads; in another, refused by wire's names.
+  assert.equal(why(14, bytes(1, 1, 0x6f, 6, 0, 0, 0, 0, 0, 0, 0xf8, 0x3f)), 'read')
+  assert.equal(why(14, bytes(1, 1, 0x6f, 6, 0, 0, 0, 0, 0, 0, 0xf0, 0x3f)), 'Field(IntAsFloat)')
+  assert.equal(why(14, bytes(1, 1, 0x6f, 6, 0, 0, 0, 0, 0, 0, 0xf8, 0xff)), 'Field(OtherNan)')
+  assert.equal(why(14, bytes(1, 1, 0x6f, 6, 0, 0, 0, 0, 0, 0, 0xf8)), 'Field(PastEnd)')
   assert.equal(why(14, bytes(1, 1, 0x6f, 1, 1)), 'Trailing')
   assert.equal(why(14, bytes(3)), 'OpenCode')
   assert.equal(why(19, bytes(0, 0, 0, 0, 0x30, 0, 0, 0, 0)), 'NotOneMessage')
@@ -110,6 +115,31 @@ test('a value\'s edges read as wire reads them', () => {
   assert.equal(value(object([...keys, 'k0', 'z'], [0])), 'BadTag')
   assert.equal(value(object([...keys, 'k0', 'z'], [7, 2, 0x61])), 'PastEnd')
   assert.equal(value(object([...keys, 'k16', 'z'])), null)
+  // A float, by its bits (least significant byte first): legal as it stands unless a whole
+  // number of i32 other than -0, or a NaN in other bits than 0x7ff8000000000000.
+  const f64 = (bits: bigint): Uint8Array => {
+    const b = new Uint8Array(9); b[0] = 6
+    new DataView(b.buffer).setBigUint64(1, bits, true)
+    return b
+  }
+  const floats: [bigint, string | null][] = [
+    [0x0000000000000001n, null], // the least subnormal
+    [0x8000000000000001n, null], // its negative
+    [0x3fe0000000000000n, null], // 0.5
+    [0xbff0000000000000n, 'IntAsFloat'], // -1
+    [0x41dfffffffc00000n, 'IntAsFloat'], // 2^31 - 1
+    [0x41dfffffffe00000n, null], // 2^31 - 0.5
+    [0xc1e0000000000000n, 'IntAsFloat'], // -2^31
+    [0xc1e0000000200000n, null], // -2^31 - 1
+    [0x433fffffffffffffn, null], // 2^53 - 1, whole but past i32
+    [0x7ff8000000000001n, 'OtherNan'], // a quiet NaN with a payload
+    [0x7ff4000000000000n, 'OtherNan'], // a signalling NaN
+    [0xfff0000000000000n, null], // -Infinity
+    [0x7fefffffffffffffn, null], // the largest float
+  ]
+  for (const [bits, want] of floats) assert.equal(value(f64(bits)), want, bits.toString(16))
+  // Inside an object, the first refusal is the float's.
+  assert.equal(value(Uint8Array.from([8, 2, 1, 0x61, ...f64(0x3ff0000000000000n), 1, 0x62, 0])), 'IntAsFloat')
   // A row number in a read by number is any varint; the reader holds no bound on it.
   assert.deepEqual(readCall(13, bytes(1, 1, 2, 1, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01)).operands, '018080808080808080' + '01')
 })
