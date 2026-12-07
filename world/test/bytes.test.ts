@@ -29,9 +29,11 @@ test('a value, a text and a varint read as wire reads them, on every golden file
     counts[String(f.says.form)] = (counts[String(f.says.form)] ?? 0) + 1
     assert.equal(whole(f.bytes, read), (f.says.refused as string | undefined) ?? null, f.name)
     if (f.says.form === 'value' && f.bytes[0] === 6) counts.float = (counts.float ?? 0) + 1
+    if (f.says.form === 'value' && (f.bytes[0] ?? 0) >= 11) counts.past = (counts.past ?? 0) + 1
   }
-  // So the test cannot pass on no file: 17 of the values are a float (tag 6) at their head.
-  assert.deepEqual(counts, { value: 44, float: 17, text: 5, varint: 8 })
+  // So the test cannot pass on no file: 17 of the values are a float (tag 6) at their head,
+  // and 4 a tag past the base set (11 and up).
+  assert.deepEqual(counts, { value: 48, float: 17, past: 4, text: 5, varint: 8 })
 })
 
 test('each line call\'s tape event reads as wire reads it, on every golden file of its kind', () => {
