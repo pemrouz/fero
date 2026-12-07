@@ -20,7 +20,8 @@
 //!   answers `unknown` too, a plain write's answer names the target, and a
 //!   call whose take record was appended stays;
 //! - with the `tally` feature, the running calls' room is used again;
-//! - a root call and a call on a copy that leads in no term panic.
+//! - a root call and a call on a copy that leads in no term panic, and so
+//!   does a call whose row steps were walked, before anything changes.
 
 use core::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
@@ -615,4 +616,40 @@ fn a_root_call_and_a_call_on_a_copy_that_leads_in_no_term_panic() {
     let mut f = T::follower();
     let why = text(catch_unwind(AssertUnwindSafe(|| f.step(Input::Call(ask)))));
     assert!(why.contains("leads in no term"), "{why}");
+}
+
+#[test]
+fn a_call_whose_row_steps_were_walked_panics_and_changes_nothing() {
+    // The judge reads a call's slot and its partition's name from the next
+    // step of its row steps (`CallAsk.rows`). So the list must not have
+    // been walked: walked by one step, the row would be read as the
+    // partition, and the call taken on the wrong one, with no fault shown.
+    // The door panics on a walked list, before anything changes. It says
+    // so by name also when no step is left, where the root call's panic
+    // would mislead.
+    let text = |r: std::thread::Result<()>| {
+        let p = r.expect_err("it panics");
+        p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| (*s).to_string())).unwrap()
+    };
+    let c = call("a", 1);
+    let rows = c.rows();
+    let whole = Reader::new(&rows).steps().unwrap();
+    assert_eq!(whole.left(), 2, "the partition, then the row");
+    let ask = CallAsk { reply: c.reply(), stream: 1, number: 1, floor: 0, copy: 0, before: 0, rows: whole };
+    let mut t = T::new(2);
+    for by in 1..=2 {
+        let mut walked = whole;
+        for _ in 0..by {
+            walked.next();
+        }
+        let walked = CallAsk { rows: walked, ..ask };
+        let why = text(catch_unwind(AssertUnwindSafe(|| t.step(Input::Call(walked)))));
+        assert!(why.contains("not yet walked"), "walked by {by}: {why}");
+        assert_eq!((t.g.open().1, t.end().0), (0, 0), "walked by {by}: no record, and no mark");
+        assert!(t.take().is_empty(), "walked by {by}: no call runs");
+    }
+    // The same call with its list whole is taken.
+    assert!(t.judge(c).is_empty());
+    assert_eq!((t.g.open().1, t.end().0), (1, 1), "the take record, and the call's number at the mark");
+    assert_eq!(t.take(), [(1, 3, 2)]);
 }

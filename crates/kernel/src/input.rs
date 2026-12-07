@@ -80,7 +80,10 @@ pub struct CallAsk<'a> {
     /// Field 10: the number before.
     pub before: u64,
     /// Field 12: the path's row steps, never empty: a call with none is a
-    /// root call, which no group's kernel takes.
+    /// root call, which no group's kernel takes. A list not yet walked:
+    /// the judge reads the slot and the partition's name from the list's
+    /// next step, so that step must be the first. A list any step of
+    /// which was walked is the caller's fault, and the door panics on it.
     pub rows: Steps<'a>,
 }
 

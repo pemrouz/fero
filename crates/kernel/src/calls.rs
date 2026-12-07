@@ -58,7 +58,7 @@ use rule::rule;
 use wire::change::Steps;
 use wire::num::{ix, len32};
 use wire::record::{Numbers, Outcome};
-use wire::Version;
+use wire::{Reader, Version};
 
 use crate::batch::Put;
 use crate::effect::{Answer, CallUp, Effects, Reply, Verdict};
@@ -391,11 +391,23 @@ impl Group {
     /// starts no run (`hand.rs`).
     ///
     /// # Panics
-    /// On a call with no row step, a root call, which no group's kernel
-    /// takes; on a copy that leads in no term; and on a call taken while
-    /// a running call has its token's link and ask number, since a
-    /// hand-in could not tell the two apart.
+    /// On a call whose row steps were walked; on a call with no row
+    /// step, a root call, which no group's kernel takes; on a copy that
+    /// leads in no term; and on a call taken while a running call has
+    /// its token's link and ask number, since a hand-in could not tell
+    /// the two apart.
     pub(crate) fn call(&mut self, call: &CallAsk<'_>, fx: &mut Effects) {
+        // The slot and the partition's name are read from the list's next
+        // step (`Group::stream`, `Part::of`), so none may have been
+        // walked: the steps left are all the list holds, the count its
+        // bytes start with.
+        let count = Reader::new(call.rows.bytes()).varint();
+        assert!(
+            count == Ok(call.rows.left()),
+            "kernel: a call's row steps must be a list not yet walked (CallAsk.rows): {} of {count:?} are left, and \
+             the slot and the partition are read from the next one",
+            call.rows.left()
+        );
         assert!(
             call.rows.left() > 0,
             "kernel: a call with no row step is a root call, which no group's kernel takes (SHAPES 7.5 field 5)"
