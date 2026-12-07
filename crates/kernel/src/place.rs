@@ -13,7 +13,7 @@
 //! | 1 | `ve`: the version at the log end |
 //! | 2 | the take mark: the number of the newest window in which the apply edited the place, or made it; 0 for none |
 //! | 3 | where a long row's bytes are, in its low 32 bits: its buffer in [`Big`], plus 1, 0 for none; where its saved copy is, in its high 32 bits: the copy's number in the window, plus 1, 0 for none |
-//! | 4 | the value's length (bits 0 to 31), the key's length (bits 32 to 55), and the flags: here applied (`pa`), here at the log end (`pe`), inline |
+//! | 4 | the value's length (bits 0 to 31), the key's length (bits 32 to 55), and the flags: here applied (`pa`), here at the log end (`pe`), inline, bytes may sit in the applied value (`ba`), a record judged past the applied version may hold bytes (`bp`) |
 //!
 //! Words 5 to 15 hold 88 bytes: always the key's first 88 bytes, and, when
 //! the key and the value fit in 88 bytes together, the value right after
@@ -42,7 +42,9 @@
 //!
 //! A place is given to a key at the key's first apply, and in slice 1 never
 //! to another key (`row-store.7` is slice 3), so [`Place::make`] refuses a
-//! place that already has a key. The judge reads word 1 and `pe` only.
+//! place that already has a key. The judge reads word 1 and `pe`, and for
+//! a field write `ba` and `bp`, which say when it must look for bytes on
+//! the write's path (DESIGN 2.5; `judge.rs`).
 
 use alloc::vec::Vec;
 
@@ -79,10 +81,14 @@ const META: u32 = 4;
 const LOW: u64 = (1 << 32) - 1;
 const SAVED_SHIFT: u32 = 32;
 
-/// Word 4's flags: here applied, here at the log end, inline.
+/// Word 4's flags: here applied, here at the log end, inline, bytes may
+/// sit in the applied value, a record judged past the applied version may
+/// hold bytes.
 const PA: u64 = 1 << 56;
 const PE: u64 = 1 << 57;
 const IN: u64 = 1 << 58;
+const BA: u64 = 1 << 59;
+const BP: u64 = 1 << 60;
 
 /// Word 4's two lengths.
 const VALUE_LEN: u64 = (1 << 32) - 1;
@@ -137,6 +143,34 @@ impl Place {
     #[must_use]
     pub fn here_at_end(&self) -> bool {
         self.meta() & PE != 0
+    }
+
+    /// Whether bytes (value tag 10) may sit in the applied value, at any
+    /// depth: false only when no value the apply wrote since the last
+    /// whole-row set or whole remove held bytes, so it can be true with
+    /// none left.
+    #[must_use]
+    pub fn bytes_applied(&self) -> bool {
+        self.meta() & BA != 0
+    }
+
+    /// Sets whether bytes may sit in the applied value.
+    pub fn set_bytes_applied(&mut self, on: bool) {
+        self.set_flag(BA, on);
+    }
+
+    /// Whether a record judged past the applied version may hold bytes. It
+    /// means something only while the log end is past the applied version:
+    /// once they meet, no such record is left, whatever it says.
+    #[must_use]
+    pub fn bytes_pending(&self) -> bool {
+        self.meta() & BP != 0
+    }
+
+    /// Sets whether a record judged past the applied version may hold
+    /// bytes.
+    pub fn set_bytes_pending(&mut self, on: bool) {
+        self.set_flag(BP, on);
     }
 
     /// Whether the key and the value are both in the place's words.
@@ -280,6 +314,23 @@ impl Place {
                 out.clear();
                 get(self.bytes(), klen, vlen, out);
                 out
+            }
+        }
+    }
+
+    /// The value's bytes, as [`Place::value`] reads them, with no heap
+    /// call: from the long row's buffer, or unpacked into `room`, which
+    /// holds an inline row's words.
+    #[must_use]
+    pub fn value_in<'a>(&'a self, big: &'a Big, room: &'a mut [u8; ix(INLINE)]) -> &'a [u8] {
+        let (klen, vlen) = (self.key_len(), self.value_len());
+        match self.big() {
+            Some(n) => &big.bytes(n)[ix(klen)..ix64(u64::from(klen) + u64::from(vlen))],
+            None => {
+                for (b, w) in room.chunks_exact_mut(8).zip(self.bytes()) {
+                    b.copy_from_slice(&w.to_le_bytes());
+                }
+                &room[ix(klen)..ix(klen + vlen)]
             }
         }
     }

@@ -47,6 +47,9 @@ struct Row {
     hash: u32,
     end: Version,
     here: bool,
+    /// Whether a record judged for it may hold bytes (value tag 10): the
+    /// key has no applied value, so every record judged for it is past it.
+    bytes: bool,
     /// Whether the key is still here: it leaves at its first apply.
     live: bool,
     /// How many tail rows name this id; the row stays in the ring while
@@ -92,7 +95,7 @@ impl Overlay {
         let at = len32(&self.keys).expect("kernel: the overlay's keys hold below 4 GiB");
         let len = len32(key).expect("kernel: a key is below 4 GiB");
         self.keys.extend_from_slice(key);
-        self.rows.push_back(Row { at, len, hash, end, here, live: true, refs: 0, place: 0 });
+        self.rows.push_back(Row { at, len, hash, end, here, bytes: false, live: true, refs: 0, place: 0 });
         u32::try_from(id).expect("kernel: an overlay id is below 2^31")
     }
 
@@ -114,6 +117,17 @@ impl Overlay {
         let r = &mut self.rows[i];
         r.end = end;
         r.here = here;
+    }
+
+    /// Whether a record judged for overlay id `id` may hold bytes.
+    pub(crate) fn bytes(&self, id: u32) -> bool {
+        self.rows[ix(self.at(id))].bytes
+    }
+
+    /// Sets whether a record judged for overlay id `id` may hold bytes.
+    pub(crate) fn set_bytes(&mut self, id: u32, on: bool) {
+        let i = ix(self.at(id));
+        self.rows[i].bytes = on;
     }
 
     /// The key's hash of overlay id `id`, which moves its index entry with

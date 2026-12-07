@@ -1,0 +1,3 @@
+= {"form":"value","value":["float","7fefffffffffffff"]}
+06                       # SHAPES 4 tag 6 float
+ff ff ff ff ff ff ef 7f  # SHAPES 4 float: the largest finite number, Number.MAX_VALUE, 0x7fefffffffffffff

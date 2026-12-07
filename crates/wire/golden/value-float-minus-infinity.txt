@@ -1,0 +1,3 @@
+= {"form":"value","value":["float","fff0000000000000"]}
+06                       # SHAPES 4 tag 6 float
+00 00 00 00 00 00 f0 ff  # SHAPES 4 float: -Infinity, the sign bit, every exponent bit and no fraction

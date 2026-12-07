@@ -338,7 +338,7 @@ pub fn leaf_at<'a, 's>(row: &'a [u8], path: impl FieldPath<'s>) -> Result<Leaf<'
 /// What one step by `name` reads from the value `v`.
 fn step_into<'a>(v: &'a [u8], name: &[u8]) -> Result<Leaf<'a>, Refused> {
     Ok(match part(v)? {
-        Part::Null | Part::Undefined | Part::Bool(_) | Part::Int(_) => Leaf::Undefined,
+        Part::Null | Part::Undefined | Part::Bool(_) | Part::Int(_) | Part::Float(_) => Leaf::Undefined,
         Part::Text(s) if name == LENGTH => Leaf::Number(units(s)),
         Part::Text(s) => index_of(name).and_then(|i| unit_at(s, i)).map_or(Leaf::Undefined, Leaf::Unit),
         Part::Object(fields) => fields.find(name)?.map_or(Leaf::Undefined, Leaf::Value),

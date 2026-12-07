@@ -1,0 +1,6 @@
+= {"form":"change","refused":"OtherNan"}
+00                          # SHAPES 5.1 field 1 type, in the kind byte of 5.2 field 2: type 0 update, record kind 0 a data change, no at, no mark, no more flags
+01                          # SHAPES 5.1 field 2 key: the row key's count, a varint, 1
+01 02 75 31                 # SHAPES 5.1 field 2 key: row step 1, tag 1 text, "u1"
+00                          # SHAPES 5.1 field 2 key: the field path's count, 0, so the whole row
+06 00 00 00 00 00 00 f8 ff  # SHAPES 5.1 field 4 value, as SHAPES 4: tag 6 float, a NaN with its sign set, not its one form: refused

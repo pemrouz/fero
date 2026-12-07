@@ -110,6 +110,7 @@ pub mod json {
             Value::Undefined => "[\"undefined\"]".into(),
             Value::Bool(b) => format!("[\"bool\",{b}]"),
             Value::Int(n) => format!("[\"int\",{}]", num(n)),
+            Value::Float(bits) => format!("[\"float\",\"{bits:016x}\"]"),
             Value::Text(t) => format!("[\"text\",{}]", text(t)),
             Value::Object(f) => format!("[\"object\",{}]", list(f.iter().map(|(k, v)| list([text(k), value(v)])))),
             Value::Array(items) => format!("[\"array\",{}]", list(items.iter().map(value))),

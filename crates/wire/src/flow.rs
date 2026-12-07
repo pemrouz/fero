@@ -311,7 +311,7 @@ impl<'a> Reader<'a> {
         let mut v = Reader::new(value);
         match keys {
             Some(keys) => v.value(keys)?,
-            None => v.value_as(Check::Structure)?,
+            None => v.skip_value()?,
         };
         if !v.is_done() {
             return Err(Refused::Trailing);

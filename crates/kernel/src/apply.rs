@@ -285,7 +285,8 @@ impl Group {
                 #[cfg(feature = "tally")]
                 touched: &mut self.tally.touched,
             };
-            made += u32::from(rows.change(c, to, key, change.ty(), change.path(), change.value(), v));
+            let bytes = change.holds(wire::value::BYTES);
+            made += u32::from(rows.change(c, to, key, change.ty(), change.path(), change.value(), bytes, v));
         }
         *next += u64::from(batch.count());
         fx.made = made;
@@ -322,9 +323,9 @@ impl Group {
             touch!(self.tally, seqs, 8);
             touch!(self.tally, streams, 8 + size::<Kept>());
             note(streams, r.sid, r.floor, kept_of(r.kind, r.number, v, before, e.index));
-            let ty = match r.kind {
-                Kind::Update => Type::Update,
-                Kind::Remove => Type::Remove,
+            let (ty, bytes) = match r.kind {
+                Kind::Update(bytes) => (Type::Update, bytes),
+                Kind::Remove => (Type::Remove, false),
                 Kind::Nothing | Kind::Refusal(_) => continue,
             };
             let path = match Reader::new(span(e, r.path)).steps() {
@@ -352,7 +353,7 @@ impl Group {
                 #[cfg(feature = "tally")]
                 touched: &mut self.tally.touched,
             };
-            made += u32::from(rows.change(c, to, &[], ty, path, value, v));
+            made += u32::from(rows.change(c, to, &[], ty, path, value, bytes, v));
         }
         *next += u64::from(b.rows);
         fx.made = made;
@@ -386,8 +387,9 @@ struct Rows<'a> {
 
 impl Rows<'_> {
     /// Applies one change of type `ty`, field path `path` and value
-    /// `value`, at version `v`, to the row `to` names, whose key is `key`
-    /// when `to` is new. Gives whether it made a notice.
+    /// `value`, which holds bytes if `bytes`, at version `v`, to the row
+    /// `to` names, whose key is `key` when `to` is new. Gives whether it
+    /// made a notice.
     #[allow(clippy::too_many_arguments)]
     fn change<'s>(
         &mut self,
@@ -397,9 +399,11 @@ impl Rows<'_> {
         ty: Type,
         path: impl FieldPath<'s>,
         value: Option<&[u8]>,
+        bytes: bool,
         v: Version,
     ) -> bool {
-        let whole_set = path.step_count() == 0 && value.is_some();
+        let whole = path.step_count() == 0;
+        let whole_set = whole && value.is_some();
         let (row, folded) = match to {
             To::Row(r) => {
                 let p = c.place_mut(r);
@@ -409,6 +413,9 @@ impl Rows<'_> {
                     self.window.save(p, self.big);
                 }
                 let folded = fold(p, self.big, self.fold, path, value, v);
+                // Bytes may sit in the value: a whole-row set's or a whole
+                // remove's say alone, a field change adds to what was.
+                p.set_bytes_applied(if whole { bytes } else { bytes || p.bytes_applied() });
                 // Word 0, word 4 and the change's value (DESIGN 2.3).
                 touch!(self, places, 16 + value.map_or(0, len64));
                 // A log end the judge moved past this record stays; a
@@ -427,6 +434,8 @@ impl Rows<'_> {
                 let r = self.share.give(c);
                 let p = c.place_mut(r);
                 p.make(self.big, self.overlay.key_of(o), value, v, self.overlay.end(o));
+                p.set_bytes_applied(bytes);
+                p.set_bytes_pending(self.overlay.bytes(o));
                 self.window.made(p);
                 self.index.swap(self.overlay.hash(o), Id::Overlay(o), Id::Row(r));
                 self.overlay.leave(o, r);
@@ -440,6 +449,7 @@ impl Rows<'_> {
                 let r = self.share.give(c);
                 let p = c.place_mut(r);
                 p.make(self.big, key, value, v, (v, true));
+                p.set_bytes_applied(bytes);
                 self.window.made(p);
                 if let Some(hole) = hole {
                     self.index.put(hole, Id::Row(r));
@@ -522,7 +532,7 @@ fn span<'e>(e: Entry<'e>, b: TailBytes) -> &'e [u8] {
 /// same record read from bytes.
 fn kept_of(kind: Kind, number: u64, v: Version, before: Version, index: u64) -> Kept {
     let (code, version, current) = match kind {
-        Kind::Update | Kind::Remove => (0, Some(v), None),
+        Kind::Update(_) | Kind::Remove => (0, Some(v), None),
         Kind::Nothing => (0, Some(before), None),
         Kind::Refusal(code) => (code, None, (code == CONFLICT).then_some(before)),
     };

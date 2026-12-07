@@ -65,7 +65,7 @@ use wire::Version;
 use crate::apply::{check_head, kept, parts, version};
 use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects};
-use crate::end::after;
+use crate::end::{after, bytes_after};
 use crate::group::Group;
 use crate::index::Id;
 use crate::input::Entry;
@@ -307,12 +307,24 @@ impl Group {
                             e.index
                         ),
                     };
-                    if let Some((ve, there)) = after(here, ch.path().left() == 0, remove, v) {
+                    let (whole, holds) = (ch.path().left() == 0, ch.holds(wire::value::BYTES));
+                    if let Some((ve, there)) = after(here, whole, remove, v) {
                         match found {
-                            Ok(Id::Row(r)) => c.place_mut(r).set_end(ve, there),
-                            Ok(Id::Overlay(o)) => overlay.set_end(o, ve, there),
+                            Ok(Id::Row(r)) => {
+                                let p = c.place_mut(r);
+                                let settled = p.end() == p.applied();
+                                let bytes = bytes_after(p.bytes_pending(), settled, whole, remove, holds);
+                                p.set_end(ve, there);
+                                p.set_bytes_pending(bytes);
+                            }
+                            Ok(Id::Overlay(o)) => {
+                                let bytes = bytes_after(overlay.bytes(o), false, whole, remove, holds);
+                                overlay.set_end(o, ve, there);
+                                overlay.set_bytes(o, bytes);
+                            }
                             Err(hole) => {
                                 let id = overlay.put(key, h, ve, there);
+                                overlay.set_bytes(id, holds);
                                 index.put(hole, Id::Overlay(id));
                                 spot = Spot::Overlay(id);
                             }
@@ -325,7 +337,7 @@ impl Group {
                     let from = end - len_of(ch.bytes());
                     let path = Bytes { at: from + len_of(ch.rows().bytes()), len: len_of(ch.path().bytes()) };
                     let value = ch.value().map_or(Bytes::default(), |x| Bytes { at: end - len_of(x), len: len_of(x) });
-                    (if remove { Kind::Remove } else { Kind::Update }, v, path, value)
+                    (if remove { Kind::Remove } else { Kind::Update(holds) }, v, path, value)
                 }
                 (None, Body::Outcome { outcome: Outcome::Nothing, .. }) => {
                     (Kind::Nothing, before, Bytes::default(), Bytes::default())

@@ -222,6 +222,7 @@ fn value(j: &J) -> Value {
         ("undefined", []) => Value::Undefined,
         ("bool", [J::Bool(b)]) => Value::Bool(*b),
         ("int", [n]) => Value::Int(s(n).parse().unwrap()),
+        ("float", [b]) => Value::Float(u64::from_str_radix(s(b), 16).unwrap()),
         ("text", [t]) => Value::Text(text(t)),
         ("object", [f]) => Value::Object(
             arr(f)
