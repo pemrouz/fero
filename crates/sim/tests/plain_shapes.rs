@@ -20,10 +20,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use sim::lead_plain_shapes::{
-    crc32, hand_in_fault, put_ask_mark, put_ask_write, put_batch, put_bytes, put_change, put_hand_in, put_int,
-    put_outcome, put_position, put_record, put_u16, put_u32, put_u64, put_value, put_varint, read_batch, read_hand_in,
-    slot, AskWrite, Body, Change, Guard, HandIn, Head, Numbers, Outcome, Position, Reader, Record, Refused, Step, Turn,
-    Type, Value,
+    code_name, crc32, hand_in_fault, put_ask_mark, put_ask_write, put_batch, put_bytes, put_change, put_hand_in,
+    put_int, put_outcome, put_position, put_record, put_u16, put_u32, put_u64, put_value, put_varint, read_batch,
+    read_hand_in, slot, AskWrite, Body, Change, Guard, HandIn, Head, Numbers, Outcome, Position, Reader, Record,
+    Refused, Step, Turn, Type, Value, CODES,
 };
 
 /// JSON, as the golden files use it: strings, arrays, objects (their keys
@@ -675,6 +675,24 @@ fn a_hand_in_bent_past_one_law_is_refused_by_name() {
         // A refusal with code 0.
         refused(&HandIn { turn: Turn::Refused(0, Value::Null), ..h.clone() }, Refused::BadHand, &name);
         bent += 1;
+        // A refusal with a code SHAPES 11.7 does not name, and no change:
+        // past a block's last name, and past every block.
+        for code in [27, 60, 147, 255] {
+            let b = HandIn { turn: Turn::Refused(code, Value::Null), changes: Vec::new(), ..h.clone() };
+            refused(&b, Refused::BadHand, &name);
+        }
+        bent += 4;
+        // The two laws on the code refuse no more than the page does: any
+        // code it names with no change, and `threw` with the file's changes.
+        for (code, _) in CODES {
+            let b = HandIn { turn: Turn::Refused(code, Value::Null), changes: Vec::new(), ..h.clone() };
+            assert_eq!(hand_in_fault(&b), None, "{name}: code {code} with no change breaks a law");
+        }
+        let threw = HandIn { turn: Turn::Refused(56, Value::Null), ..h.clone() };
+        assert_eq!(hand_in_fault(&threw), None, "{name}: `threw` with the file's changes breaks a law");
+        let mut bytes = Vec::new();
+        put_hand_in(&mut bytes, &threw);
+        assert_eq!(read_hand_in(&bytes), Ok(threw), "{name}: `threw` with the file's changes");
         // Group "none" that goes on, and group "none" with a change.
         refused(
             &HandIn { group: [0; 18], turn: Turn::Goes, changes: Vec::new(), ..h.clone() },
@@ -699,9 +717,54 @@ fn a_hand_in_bent_past_one_law_is_refused_by_name() {
         let mut b = h.clone();
         b.changes.last_mut().unwrap().1.mark = true;
         refused(&b, Refused::BadMark, &name);
-        bent += 5;
+        // The file's changes after a named code that is not `threw`.
+        for code in [1, 19, 52, 146] {
+            refused(&HandIn { turn: Turn::Refused(code, Value::Null), ..h.clone() }, Refused::BadHand, &name);
+        }
+        bent += 9;
     }
-    assert!(files >= 14 && bent > 60, "{files} good hand-in files, bent {bent} ways");
+    assert!(files >= 14 && bent > 150, "{files} good hand-in files, bent {bent} ways");
+}
+
+/// The plain codec's list of refusal codes is SHAPES 11.7's table, name by
+/// name and number by number. The table is read from the page here, so the
+/// list takes nothing from any other reader of the codes.
+#[test]
+fn the_refusal_codes_are_the_ones_shapes_11_7_names() {
+    let page = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec/SHAPES.md")).unwrap();
+    let section = page.split("\n### 11.7 Refusal codes\n").nth(1).expect("SHAPES 11.7");
+    let section = section.split("\n### ").next().unwrap();
+    // Each row of the table: a block, what to do, then the codes in number
+    // order, each a number and its name in backticks.
+    let mut named: Vec<(u8, String)> = Vec::new();
+    let mut blocks = 0;
+    for row in section.lines().filter(|l| l.starts_with("| ")) {
+        let cells: Vec<&str> = row.trim_matches('|').split('|').map(str::trim).collect();
+        assert_eq!(cells.len(), 3, "a row of SHAPES 11.7's table: {row}");
+        // A block's row starts with its numbers, `1 to 49`; the table's
+        // head does not.
+        let block = cells[0].split_once(" to ").map(|(first, last)| (first.parse::<u8>(), last.parse::<u8>()));
+        let Some((Ok(first), Ok(last))) = block else {
+            assert_eq!(cells[0], "Block", "a row of SHAPES 11.7's table that is no block: {row}");
+            continue;
+        };
+        for item in cells[2].split(", ") {
+            let (number, name) = item.split_once(' ').unwrap_or_else(|| panic!("a code of SHAPES 11.7: {item}"));
+            let number: u8 = number.parse().unwrap_or_else(|_| panic!("a code's number: {item}"));
+            let name = name.strip_prefix('`').and_then(|n| n.strip_suffix('`')).expect("a code's name in backticks");
+            assert!((first..=last).contains(&number), "{item} is outside its block, {}", cells[0]);
+            named.push((number, name.to_string()));
+        }
+        blocks += 1;
+    }
+    assert_eq!(blocks, 7, "SHAPES 11.7 has seven blocks");
+    assert!(section.contains("72 names. 0 means \"done\"."), "SHAPES 11.7's count of names");
+    let list: Vec<(u8, String)> = CODES.iter().map(|(number, name)| (*number, (*name).to_string())).collect();
+    assert_eq!(list, named, "the plain codec's codes are not SHAPES 11.7's");
+    // The numbers rise, so no code is there twice, and 0 is no refusal.
+    assert!(CODES.windows(2).all(|pair| pair[0].0 < pair[1].0));
+    assert_eq!(code_name(0), None);
+    assert_eq!((code_name(56), code_name(52), code_name(200)), (Some("threw"), Some("rule"), None));
 }
 
 /// Field 6's count is a `varint`, and so is each number: a hand-in of 300

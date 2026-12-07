@@ -11,7 +11,9 @@
 //! and checksum are added. The CRC goes one bit at a time with no table. An
 //! object's keys are checked for a repeat with a sorted set. A hand-in is
 //! read whole into a tree first, and the tree is judged against the page's
-//! laws after.
+//! laws after. The refusal codes are a list of names with their numbers,
+//! typed from SHAPES 11.7's table ([`CODES`]), and `threw` is found in it
+//! by its name.
 //!
 //! Every read is strict: SHAPES allows one form for each meaning, and a
 //! read refuses any other with a [`Refused`] that names why. The names are
@@ -83,9 +85,10 @@ pub enum Refused {
     /// A position's sequence past the version's split (SHAPES 3.1, 3.2).
     SeqTooBig,
     /// A hand-in whose own fields do not fit (SHAPES 10.2): an outcome that
-    /// is not 0 to 2, a refusal code of 0, a change's number of 0 or not
-    /// above the one before it, or group "none" with outcome 0 or with a
-    /// change.
+    /// is not 0 to 2, a refusal code of 0 or one SHAPES 11.7 does not name,
+    /// a change after a refusal code other than `threw`, a change's number
+    /// of 0 or not above the one before it, or group "none" with outcome 0
+    /// or with a change.
     BadHand,
 }
 
@@ -240,6 +243,98 @@ pub struct HandIn {
     pub ask: u64,
     pub turn: Turn,
     pub changes: Vec<(u64, AskWrite)>,
+}
+
+/// SHAPES 11.7's refusal codes: each number with its name, row by row of
+/// the page's table, 72 in all. 0 is not among them: it means done.
+/// `tests/plain_shapes.rs` reads the page's table and holds this list to
+/// it.
+pub const CODES: [(u8, &str); 72] = [
+    // 1 to 49: fix the call.
+    (1, "invalid-key"),
+    (2, "unencodable"),
+    (3, "bad-key"),
+    (4, "bad-path"),
+    (5, "bad-shape"),
+    (6, "bad-name"),
+    (7, "bad-arg"),
+    (8, "field-ttl"),
+    (9, "bad-target"),
+    (10, "bad-position"),
+    (11, "too-large"),
+    (12, "room-too-large"),
+    (13, "cross-partition"),
+    (14, "no-rows"),
+    (15, "absent-row"),
+    (16, "absent-path"),
+    (17, "sparse-hole"),
+    (18, "schema"),
+    (19, "invalid"),
+    (20, "methods-only"),
+    (21, "forbidden"),
+    (22, "no-such-method"),
+    (23, "derived"),
+    (24, "too-many-outputs"),
+    (25, "stale-client"),
+    (26, "no-undo"),
+    // 50 to 69: an expected answer.
+    (50, "conflict"),
+    (51, "fenced"),
+    (52, "rule"),
+    (53, "rule-threw"),
+    (54, "rule-timeout"),
+    (55, "call-diverged"),
+    (56, "threw"),
+    (57, "locked"),
+    (58, "limited"),
+    (59, "no-answerer"),
+    // 70 to 89: not now.
+    (70, "read-only"),
+    (71, "disk-full"),
+    (72, "backpressure"),
+    (73, "too-many-views"),
+    (74, "too-many-keys"),
+    (75, "busy"),
+    // 90 to 99: it may have committed.
+    (90, "timeout"),
+    (91, "unknown"),
+    (92, "destroyed"),
+    (93, "restored"),
+    // 100 to 119: a read threw, or a link ended.
+    (100, "not-held"),
+    (101, "not-ready"),
+    (102, "ended"),
+    (103, "aborted"),
+    (104, "expired"),
+    (105, "bad-cursor"),
+    (106, "redeployed"),
+    (107, "view-too-big"),
+    (108, "scan-lost"),
+    (109, "schema-changed"),
+    // 120 to 139: at open, to an admin, or in health.
+    (120, "config"),
+    (121, "config-differs"),
+    (122, "dir-held"),
+    (123, "wrong-project"),
+    (124, "wrong-cluster"),
+    (125, "bucket-collision"),
+    (126, "no-server-here"),
+    (127, "unbound"),
+    (128, "admin-only"),
+    // 140 to 159: inside fero only.
+    (140, "no-leader"),
+    (141, "moved"),
+    (142, "retry"),
+    (143, "end"),
+    (144, "gap"),
+    (145, "stale-attempt"),
+    (146, "empty"),
+];
+
+/// The name SHAPES 11.7 gives a refusal code, if it names it.
+#[must_use]
+pub fn code_name(code: u8) -> Option<&'static str> {
+    CODES.iter().find(|(number, _)| *number == code).map(|(_, name)| *name)
 }
 
 /// SHAPES 1: a value nests at most this deep.
@@ -739,13 +834,22 @@ pub fn read_hand_in(bytes: &[u8]) -> Result<HandIn, Refused> {
 }
 
 /// What SHAPES 10.2's laws find wrong in a hand-in read whole, if
-/// anything. The laws: no refusal has code 0, since 0 means done; the
-/// numbers in the run start at 1 and rise; a hand-in holds no mark; and
-/// group "none", all 18 bytes zero, hands down only an end, with no change.
+/// anything. The laws: a refusal's code is one SHAPES 11.7 names, so never
+/// 0, which means done; only `threw` comes with changes, so after any other
+/// code there is none; the numbers in the run start at 1 and rise; a
+/// hand-in holds no mark; and group "none", all 18 bytes zero, hands down
+/// only an end, with no change.
 #[must_use]
 pub fn hand_in_fault(h: &HandIn) -> Option<Refused> {
-    if matches!(h.turn, Turn::Refused(0, _)) {
-        return Some(Refused::BadHand);
+    if let Turn::Refused(code, _) = &h.turn {
+        match code_name(*code) {
+            // A code the page does not name, 0 among them.
+            None => return Some(Refused::BadHand),
+            Some("threw") => {}
+            // Any other name: no changes follow it.
+            Some(_) if !h.changes.is_empty() => return Some(Refused::BadHand),
+            Some(_) => {}
+        }
     }
     // The first number is 1 or more, and each later one is above the one
     // before it, so none is 0.
