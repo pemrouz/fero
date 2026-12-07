@@ -397,7 +397,7 @@ Small commits, each green on 5.5. Sizes are lines with tests, each a guess.
 
 ### 7.1 Risks
 
-1. **The recorder's cost in the world.** A digest after every input may push TEST-01's 200 seeds past 1 s; P2 read 287 ms with no recorder *(measured, provisional: V5-31, the probe sheet)*. If so, the world raises `every`, and a replay names a stretch of inputs, not one. R4 measures it.
+1. **The recorder's cost in the world.** A digest after every input may push TEST-01's 200 seeds past 1 s; P2 read 287 ms with no recorder *(measured, provisional: V5-31, the probe sheet)*. If so, the world raises `every`, and a replay names a stretch of inputs, not one. R4 measures it. *Read at the server's S4a review fixes* *(measured, provisional: this cloud box)*: with the digest after every input, the Rust half alone takes about 1.5 s for 200 `solo` seeds driven from JavaScript, 0.9 s natively (the server page 7.1 risk 1). So R4 reads what `every` above 1 saves, and S4b the whole drain with the TypeScript client; the bar is the owner's.
 2. **TEST-08 is whole only in 1b.** 1a's tapes hold kind 18 where 1b's hold member frames; if Raft's move into Node slips, they differ by that kind, and the viewer reads both.
 3. **The digest on 1b's kernel thread.** PK1 is already past its bar (STATUS, 2026-12-06). RT1 times the digest; its reach is the builder's dial (2.4).
 4. **Reads on the tape.** A listener's first picture is many reads (NOTES 52); RC2 counts it.
