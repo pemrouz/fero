@@ -2,7 +2,8 @@
 //! under one checksum, then read strictly from one entry's bytes, and
 //! walked by its records' structure. Each refusal is by name, with the
 //! checksum made right where the test is of another field, and seeded
-//! random batches, and bytes mutated from them, are read strictly: refused
+//! random batches (of changes, a deriver's marked writes and its bare
+//! marks), and bytes mutated from them, are read strictly: refused
 //! by name, or read in their one legal form. A batch read before is opened
 //! with the mark its read gave, its length and head checked, not its
 //! checksum or its records; bytes that do not carry the mark's length and
@@ -12,7 +13,7 @@ use wire::batch::{self, Head, EMPTY, HEAD};
 use wire::change::{put_change, put_steps, Step, Type};
 use wire::crc::crc32;
 use wire::num::{len32, put_u32};
-use wire::record::{put_change_record, put_outcome_record, Body, Numbers, Outcome};
+use wire::record::{put_change_record, put_mark_record, put_outcome_record, Body, Numbers, Outcome, MARK_STREAM};
 use wire::{Keys, Reader, Refused};
 
 const H: Head = Head {
@@ -30,6 +31,24 @@ fn put_record(out: &mut Vec<u8>, seq: u64, row: &str) {
     put_change(&mut change, &[Step::Text(row)], &[Step::Text("a")], None, Some(&[0x01]));
     let c = Reader::new(&change).change(Type::Update, false, &mut Keys::new()).unwrap();
     put_change_record(out, seq, &N, &c);
+}
+
+/// Appends one of three records, by `pick`: the change of `put_record`, the
+/// same change as a deriver's marked write (bit 6 and a bit-63 stream), or
+/// a deriver's bare mark naming `slot` (SHAPES 5.2, "Marks in slice 1").
+fn put_any(out: &mut Vec<u8>, pick: u64, seq: u64, row: &str, slot: u16) {
+    const MARKED: Numbers =
+        Numbers { stream: MARK_STREAM | (0x3_9cf6_1f15_2e4a << 12) | 7, number: 300 * 256 + 1, floor: 1 };
+    match pick {
+        0 => put_record(out, seq, row),
+        1 => {
+            let mut change = Vec::new();
+            put_change(&mut change, &[Step::Text(row)], &[Step::Text("a")], None, Some(&[0x01]));
+            let c = Reader::new(&change).change(Type::Update, false, &mut Keys::new()).unwrap();
+            put_change_record(out, seq, &MARKED, &c);
+        }
+        _ => put_mark_record(out, seq, &Numbers { number: 300 * 256 + 255, ..MARKED }, slot),
+    }
 }
 
 /// A sealed batch of `n` records.
@@ -276,14 +295,26 @@ impl Rng {
 }
 
 /// The bytes a read batch gives back, sealed again from its parts: its
-/// head, then each record's bytes as read.
+/// head, then each record written again by the writers from what the read
+/// gave (its numbers, its change, outcome or slot), so a read that let
+/// through a form the writers do not make shows as other bytes. A record
+/// the writers cannot make (more flags, a tail, a kind skipped) goes back
+/// as its bytes.
 fn again(entry: &[u8]) -> Result<Vec<u8>, Refused> {
     let b = batch::read(entry, &mut Keys::new())?;
     let mut out = Vec::new();
     batch::begin(&mut out);
     let mut count = 0;
     for rec in b.records() {
-        out.extend_from_slice(rec.bytes);
+        match rec.body {
+            _ if !rec.more.is_empty() || !rec.tail.is_empty() => out.extend_from_slice(rec.bytes),
+            Body::Change { numbers, change } => put_change_record(&mut out, rec.seq, &numbers, &change),
+            Body::Outcome { numbers, row, outcome } => {
+                put_outcome_record(&mut out, rec.seq, &numbers, &row, outcome);
+            }
+            Body::Mark { numbers, slot } => put_mark_record(&mut out, rec.seq, &numbers, slot),
+            Body::Skipped { .. } => out.extend_from_slice(rec.bytes),
+        }
         count += 1;
     }
     assert_eq!(count, b.count());
@@ -300,7 +331,9 @@ fn random_batches_round_trip_and_mutated_bytes_are_read_strictly() {
         let mut bytes = Vec::new();
         batch::begin(&mut bytes);
         for i in 0..n {
-            put_record(&mut bytes, rng.below(1 << 20) + u64::from(i), ["u1", "eu", "caf\u{e9}"][rng.index(3)]);
+            let (pick, seq) = (rng.below(3), rng.below(1 << 20) + u64::from(i));
+            let slot = u16::try_from(rng.below(4096)).unwrap();
+            put_any(&mut bytes, pick, seq, ["u1", "eu", "caf\u{e9}"][rng.index(3)], slot);
         }
         let head = Head { term: rng.next(), base: rng.next(), ..H };
         batch::seal(&mut bytes, &head, n).unwrap();

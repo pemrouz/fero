@@ -1,0 +1,3 @@
+= {"form":"ask-mark","slot":"9"}
+48     # SHAPES 7.5 field 14 kind byte, as SHAPES 5.2 field 2: type 0, record kind 2 a bare mark, bit 6 a mark
+09 00  # SHAPES 7.5 field 14 a bare mark's output slot: u16, 9; no key, change or guard (field 15)

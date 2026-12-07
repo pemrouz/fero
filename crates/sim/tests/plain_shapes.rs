@@ -18,9 +18,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use sim::lead_plain_shapes::{
-    crc32, put_ask_write, put_batch, put_bytes, put_change, put_int, put_outcome, put_position, put_record, put_u16,
-    put_u32, put_u64, put_value, put_varint, read_batch, slot, AskWrite, Body, Change, Guard, Head, Mark, Numbers,
-    Outcome, Position, Reader, Record, Refused, Step, Type, Value,
+    crc32, put_ask_mark, put_ask_write, put_batch, put_bytes, put_change, put_int, put_outcome, put_position,
+    put_record, put_u16, put_u32, put_u64, put_value, put_varint, read_batch, slot, AskWrite, Body, Change, Guard,
+    Head, Numbers, Outcome, Position, Reader, Record, Refused, Step, Type, Value,
 };
 
 /// JSON, as the golden files use it: strings, arrays, objects (their keys
@@ -274,11 +274,12 @@ fn position(j: &J) -> Position {
     Position { epoch: num(f[0]), seq: num(f[1]) }
 }
 
-fn mark(j: &J) -> Option<Mark> {
-    opt(j, |m| {
-        let f = fields(m, &["reader", "slot", "place"]);
-        Mark { reader: text(f[0]), slot: u16::try_from(num(f[1])).unwrap(), place: num(f[2]) }
-    })
+/// Bit 6 of a kind byte, a deriver's mark: a JSON bool.
+fn mark(j: &J) -> bool {
+    match j {
+        J::Bool(b) => *b,
+        other => panic!("a mark is a bool: {other:?}"),
+    }
 }
 
 fn record(j: &J) -> Record {
@@ -290,7 +291,7 @@ fn record(j: &J) -> Record {
     let body = match tagged(f[4]) {
         ("change", [c]) => Body::Change(change(c)),
         ("outcome", [rows, o]) => Body::Outcome(steps(rows), outcome(o)),
-        ("mark", []) => Body::Mark,
+        ("mark", [slot]) => Body::Mark(u16::try_from(num(slot)).unwrap()),
         ("skipped", [k]) => Body::Skipped(u8::try_from(num(k)).unwrap()),
         other => panic!("a record's body: {other:?}"),
     };
@@ -336,6 +337,7 @@ enum Meaning {
     Record(Record),
     Batch(Head, Vec<Record>),
     AskWrite(AskWrite),
+    AskMark(u16),
 }
 
 /// A case's meaning from its JSON: the form, then the form's fields.
@@ -385,6 +387,7 @@ fn meaning(form: &str, j: &J) -> Meaning {
             let f = fields(j, &["form", "change", "guard", "mark"]);
             Meaning::AskWrite(AskWrite { change: change(f[1]), guard: guard(f[2]), mark: mark(f[3]) })
         }
+        "ask-mark" => Meaning::AskMark(u16::try_from(num(one("slot"))).unwrap()),
         other => panic!("the form `{other}`"),
     }
 }
@@ -419,6 +422,7 @@ fn write(m: &Meaning) -> Vec<u8> {
         Meaning::Record(r) => put_record(&mut out, r),
         Meaning::Batch(h, rs) => out = put_batch(h, rs),
         Meaning::AskWrite(w) => put_ask_write(&mut out, w),
+        Meaning::AskMark(slot) => put_ask_mark(&mut out, *slot),
     }
     out
 }
@@ -467,6 +471,7 @@ fn read(form: &str, bytes: &[u8]) -> Result<Meaning, Refused> {
         }
         "record" => Meaning::Record(r.record()?),
         "ask-write" => Meaning::AskWrite(r.ask_write()?),
+        "ask-mark" => Meaning::AskMark(r.ask_mark()?),
         other => panic!("the form `{other}`"),
     };
     assert_eq!(r.left(), 0, "bytes are left after the {form}");
@@ -497,7 +502,7 @@ fn golden_dir() -> PathBuf {
 }
 
 /// Every form the files hold; each must have a case.
-const FORMS: [&str; 17] = [
+const FORMS: [&str; 18] = [
     "varint",
     "int",
     "u16",
@@ -515,6 +520,7 @@ const FORMS: [&str; 17] = [
     "record",
     "batch",
     "ask-write",
+    "ask-mark",
 ];
 
 #[test]

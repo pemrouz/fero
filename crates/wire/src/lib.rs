@@ -131,14 +131,24 @@ pub enum Refused {
     /// record, whose bodies are not drawn yet) or 7 (SHAPES 11.3, 11.11).
     MustUnderstand,
     /// A kind byte whose bits do not fit together (SHAPES 5.2): an outcome
-    /// or a bare mark with a change type or `at`, or a bare mark with no
-    /// mark. In an ask's write, a record kind other than a data change, or
-    /// more flags, which an ask has no fields for yet (SHAPES 7.5 field 14).
+    /// or a bare mark with a change type or `at`, or a bare mark with bit 6
+    /// clear. In an ask's item (SHAPES 7.5 field 14), a record kind other
+    /// than a data change or a bare mark, or more flags, which an ask has no
+    /// fields for yet; a bare mark's kind byte is `0x48` and nothing else.
+    /// An ask's write alone ([`crate::Reader::ask_write`]) also refuses a
+    /// bare mark.
     BadKind,
+    /// A kind byte's bit 6 that does not match its stream (SHAPES 5.2 field
+    /// 2): bit 6 says the stream and number are a deriver reader's stream
+    /// and mark, so it is set exactly when the stream's bit 63 is. A mark
+    /// with no such stream, or such a stream with no mark, would be judged
+    /// and applied as the other.
+    BadMark,
     /// A record's last more-flags byte of 0: a writer with no flag to set
     /// leaves the kind byte's bit 7 clear (SHAPES 5.2).
     EmptyFlags,
-    /// A mark's source slot of 4,096 or more (SHAPES 2, 5.2 field 9).
+    /// A bare mark's output slot of 4,096 or more (SHAPES 2, 5.2 field
+    /// 11, 7.5 field 14).
     BadSlot,
     /// An outcome other than 1 to 3, a refusal code of 0, which means done,
     /// or an outcome's key with a field-path step (SHAPES 5.2 field 11).

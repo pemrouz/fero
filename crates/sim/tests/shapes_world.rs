@@ -136,7 +136,7 @@ fn from_model(data: &[u8]) -> (u64, Vec<Record>) {
             k => panic!("record kind {k}"),
         };
         assert_eq!(c.at, end, "a record's length");
-        out.push(Record { seq, more: Vec::new(), numbers, mark: None, body, tail: Vec::new() });
+        out.push(Record { seq, more: Vec::new(), numbers, mark: false, body, tail: Vec::new() });
     }
     assert_eq!(c.at, data.len(), "bytes after the records");
     (time, out)

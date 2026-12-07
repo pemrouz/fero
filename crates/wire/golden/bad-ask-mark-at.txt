@@ -1,0 +1,3 @@
+= {"form":"ask-mark","refused":"BadKind"}
+68     # SHAPES 7.5 field 14 kind byte, as SHAPES 5.2 field 2: record kind 2 a bare mark, bit 6 a mark, and bit 5 at; a bare mark has no change, so no at; refused
+09 00  # SHAPES 7.5 field 14 a bare mark's output slot: u16, 9

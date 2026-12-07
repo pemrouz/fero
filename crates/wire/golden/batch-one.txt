@@ -1,4 +1,4 @@
-= {"form":"batch","head":{"resource":"00000000000000000000000000000000","group":"1","term":"2","base":"5","time":"1700000000000"},"records":[{"seq":"5","more":"","numbers":{"stream":"9","number":"3","floor":"2"},"mark":null,"body":["change",{"type":"update","rows":[["text","u1"]],"path":[["text","name"]],"at":null,"value":["text","ab"]}],"tail":""}]}
+= {"form":"batch","head":{"resource":"00000000000000000000000000000000","group":"1","term":"2","base":"5","time":"1700000000000"},"records":[{"seq":"5","more":"","numbers":{"stream":"9","number":"3","floor":"2"},"mark":false,"body":["change",{"type":"update","rows":[["text","u1"]],"path":[["text","name"]],"at":null,"value":["text","ab"]}],"tail":""}]}
 54 00 00 00              # SHAPES 5.3 field 1 length: u32, 84, the whole batch with its checksum
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  # SHAPES 5.3 field 2 group: the resource id, 16 bytes, zero as in the simulator
 01 00                    # SHAPES 5.3 field 2 group: the group number, u16, 1

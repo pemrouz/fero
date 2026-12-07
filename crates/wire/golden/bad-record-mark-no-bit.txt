@@ -1,0 +1,9 @@
+= {"form":"record","refused":"BadMark"}
+18                       # SHAPES 5.2 field 1 length: 24 bytes follow
+00                       # SHAPES 5.2 field 2 kind: type 0 update, record kind 0, bit 6 clear while the stream's bit 63 is set; refused
+07                       # SHAPES 5.2 field 4 slot sequence: 7
+07 a0 e4 52 f1 61 cf b9  # SHAPES 5.2 field 5 stream: u64, the deriver reader "totals" from source slot 7, bit 63 set
+81 d8 04                 # SHAPES 5.2 field 6 number: 76801
+81 d8 04                 # SHAPES 5.2 field 7 floor: 76801
+01 01 02 75 31 00        # SHAPES 5.2 field 11 the change, as SHAPES 5.1: row key "u1", no field path
+05 0a                    # SHAPES 5.2 field 11 the change, as SHAPES 5.1: the value, int 5
