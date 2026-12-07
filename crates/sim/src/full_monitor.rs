@@ -621,3 +621,80 @@ impl Monitor {
 fn fault_text(node: &Node) -> String {
     format!("{:?}", node.faults())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::full::{FullConfig, FullWorld};
+    use alloc::vec;
+
+    /// A step of `server` on `input` that sent `frames`, on a Node with no
+    /// fault; every link a client's.
+    fn step(m: &mut Monitor, server: u32, input: &Seen<'_>, frames: Vec<(u32, Vec<u8>)>) {
+        let w = FullWorld::new(FullConfig::SOLO);
+        let out = NodeOut { frames, ..NodeOut::default() };
+        m.step(server, input, false, &out, w.node(0).expect("a server up"), &|_| Some(Role::Client));
+    }
+
+    fn apply(data: &[u8]) -> Seen<'_> {
+        Seen::Apply { resource: [7; 16], group: 0, index: 1, term: 1, data }
+    }
+
+    /// `raft`: copies of a group that apply other entries at one index fail
+    /// the seed, at the `Apply` that differs from the first.
+    #[test]
+    #[should_panic(expected = "monitor: raft: group 0, server 2 applied a different entry at index 1")]
+    fn raft_fails_two_copies_that_apply_other_entries_at_one_index() {
+        let mut m = Monitor::default();
+        step(&mut m, 0, &apply(b"a"), Vec::new());
+        step(&mut m, 1, &apply(b"a"), Vec::new());
+        step(&mut m, 2, &apply(b"b"), Vec::new());
+    }
+
+    /// `raft`: a copy that applies an index past the next any copy applied
+    /// fails the seed.
+    #[test]
+    #[should_panic(expected = "monitor: raft: group 0, server 0 applied index 2 but only 0 are known")]
+    fn raft_fails_an_apply_past_the_next_index() {
+        let mut m = Monitor::default();
+        let s = Seen::Apply { resource: [7; 16], group: 0, index: 2, term: 1, data: b"a" };
+        step(&mut m, 0, &s, Vec::new());
+    }
+
+    /// `raft`: two copies that gain one group in one term fail the seed.
+    #[test]
+    #[should_panic(expected = "monitor: raft: group 1 has two leaders in term 3: 1 and 2")]
+    fn raft_fails_two_leaders_in_one_term() {
+        let mut m = Monitor::default();
+        let g = Seen::Gained { resource: [7; 16], group: 1, term: 3 };
+        step(&mut m, 0, &g, Vec::new());
+        step(&mut m, 1, &g, Vec::new());
+    }
+
+    /// `node-asks`: an `ANSWER` on a client link to an ask Node never read
+    /// fails the seed.
+    #[test]
+    #[should_panic(expected = "monitor: node-asks: server 0 answered ask 7 on link 5, which is not open")]
+    fn node_asks_fails_an_answer_to_an_ask_not_open() {
+        let mut f = Vec::new();
+        frame::begin(&mut f);
+        let a = wire::answer::Answer {
+            ask: 7,
+            stage: 0,
+            code: 142,
+            version: None,
+            skipped: false,
+            retry_after: None,
+            moved_to: None,
+            current: None,
+            reason: None,
+            result: None,
+            methods: 0,
+            check: None,
+        };
+        wire::answer::put_answer(&mut f, &a).expect("an ANSWER writes");
+        frame::seal(&mut f, frame::VERSION, &[]).expect("a frame seals");
+        let mut m = Monitor::default();
+        step(&mut m, 0, &Seen::Other, vec![(5, f)]);
+    }
+}
