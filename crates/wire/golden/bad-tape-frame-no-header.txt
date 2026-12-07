@@ -1,0 +1,5 @@
+= {"form":"tape-event","refused":"NotOneFrame"}
+01                       # SHAPES 10.4 field 1 kind: 1, frame received (11.10)
+09                       # SHAPES 10.4 field 2 length: varint, 9 bytes of body
+07 00 00 00              # SHAPES 10.4 body: link u32, 7
+f5 01 00 00 06           # SHAPES 10.4 body: a frame of 5 bytes, shorter than its 12-byte header (SHAPES 7.1); refused

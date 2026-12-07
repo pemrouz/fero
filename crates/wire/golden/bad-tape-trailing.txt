@@ -1,0 +1,5 @@
+= {"form":"tape-event","refused":"Trailing"}
+0a                       # SHAPES 10.4 field 1 kind: 10, link down (11.10)
+05                       # SHAPES 10.4 field 2 length: varint, 5 bytes of body
+02 00 00 00              # SHAPES 10.4 body: link u32, 2
+00                       # SHAPES 10.4 body: a byte after the body's fields; refused

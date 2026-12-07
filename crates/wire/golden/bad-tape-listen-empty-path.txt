@@ -1,0 +1,7 @@
+= {"form":"tape-event","refused":"Fields"}
+0c                       # SHAPES 10.4 field 1 kind: 12, a listen (11.10)
+04                       # SHAPES 10.4 field 2 length: varint, 4 bytes of body
+03                       # SHAPES 10.4 body: call 7's input: the resource number varint, 3
+01                       # SHAPES 10.4 body: call 7's input: u8 1, something listens
+01                       # SHAPES 10.4 body: call 7's input: a count of fields, 1
+00                       # SHAPES 10.4 body: the field path: a count of 0 steps; the whole row is a count of 0 fields, so refused

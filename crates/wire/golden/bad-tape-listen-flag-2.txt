@@ -1,0 +1,6 @@
+= {"form":"tape-event","refused":"Flag"}
+0c                       # SHAPES 10.4 field 1 kind: 12, a listen (11.10)
+03                       # SHAPES 10.4 field 2 length: varint, 3 bytes of body
+03                       # SHAPES 10.4 body: call 7's input: the resource number varint, 3
+02                       # SHAPES 10.4 body: call 7's input: u8 2, neither 1 nor 0; refused
+00                       # SHAPES 10.4 body: call 7's input: a count of fields, 0

@@ -1,0 +1,9 @@
+= {"form":"tape-event","event":{"kind":"read","resource":"3","room":"64","form":"1","operands":"0201010275310102ac02"}}
+0d                       # SHAPES 10.4 field 1 kind: 13, a read of rows (11.10)
+0d                       # SHAPES 10.4 field 2 length: varint, 13 bytes of body
+03                       # SHAPES 10.4 body: call 6's input, 10.1: the resource number varint, 3
+40                       # SHAPES 10.4 body: call 6's input: the buffer's size varint, 64
+01                       # SHAPES 10.4 body: call 6's input: the form u8, 1, by key
+02                       # SHAPES 10.4 body: by key: a varint count of keys, 2
+01 01 02 75 31           # SHAPES 10.4 body: a row key as 5.1's row-key list: 1 step, tag 1 text, "u1"
+01 02 ac 02              # SHAPES 10.4 body: a row key as 5.1's row-key list: 1 step, tag 2 number, varint 300

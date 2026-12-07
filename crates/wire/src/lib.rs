@@ -28,6 +28,9 @@
 //! - `ask`: the parts of an ask the judge reads, and one write's bytes,
 //!   its change, its guard and its mark. The frame reader comes with the
 //!   links, in slice 1b.
+//! - `tape`: the recorder's tape (SHAPES 10.4): the file's header, each
+//!   event kind, the strict reader that cuts a torn last event, and a
+//!   running FNV-1a for the effects digest (`spec/RECORDER.md`).
 //!
 //! Every read is strict. It never panics and never reads past the end of its
 //! bytes: it gives a [`Refused`] that names what was wrong, and leaves the
@@ -52,6 +55,7 @@ pub mod edit;
 pub mod num;
 pub mod record;
 pub mod slot;
+pub mod tape;
 pub mod text;
 pub mod value;
 pub mod version;

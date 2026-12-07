@@ -1,0 +1,5 @@
+= {"form":"tape-event","event":{"kind":"sent","link":"3","count":"1500"}}
+14                       # SHAPES 10.4 field 1 kind: 20, bytes sent on a link (11.10)
+06                       # SHAPES 10.4 field 2 length: varint, 6 bytes of body
+03 00 00 00              # SHAPES 10.4 body: link u32, 3
+dc 0b                    # SHAPES 10.4 body: the count of bytes varint, 1,500
