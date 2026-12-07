@@ -416,9 +416,10 @@ test('writes a join released that are not yet sent when the life ends reject wit
   l.s.reply(j, { code: 0, version: { epoch: 0, seq: 1 } })
   l.s.flush()
   await go(l.s)
-  assert.equal((l.ends[0] as FeroError | undefined)?.code, 'destroyed')
-  assert.equal((await rejection(a)).code, 'destroyed')
-  assert.equal((await rejection(b)).code, 'destroyed')
+  const why = l.ends[0]
+  assert.equal((why as FeroError | undefined)?.code, 'destroyed')
+  assert.equal(await rejection(a), why, 'the life\'s own error')
+  assert.equal(await rejection(b), why)
 })
 
 test('the partition is the target\'s, the name part the reader\'s; a record\'s hook ends when the next begins', async () => {
@@ -434,9 +435,10 @@ test('the partition is the target\'s, the name part the reader\'s; a record\'s h
   assert.deepEqual(l.ends, [])
 })
 
-test('after a stop: a refusal prints nothing, and settled() rejects with the stop\'s error', async () => {
+test('after a stop: a write already sent still ends at its answer, a refusal prints nothing, and settled() rejects with the stop\'s error', async () => {
   const l = await life({ joined: [[1, O0]], manual: true })
-  l.t.set([K0], 1, { from: hookOf(l, 1, 1) })
+  const a = l.t.set([K0], 1, { from: hookOf(l, 1, 1) })
+  a.then(undefined, () => undefined)
   await go(l.s)
   const w = l.s.last()
   const why = new Error('stopped')
@@ -444,6 +446,7 @@ test('after a stop: a refusal prints nothing, and settled() rejects with the sto
   l.s.reply(w, { code: 15 })
   l.s.flush()
   await go(l.s)
+  assert.equal((await rejection(a)).code, 'absent-row')
   assert.deepEqual(l.said, [])
   await assert.rejects(l.iss.settled(), (x: unknown) => x === why)
 })
