@@ -582,10 +582,13 @@ fn bites(id: &str, test: &str) {
     assert!(!out.status.success() && text.contains(" 1 failed;"), "the copy with {id} off:\n{text}");
 }
 
+/// N6 (`cluster-version.1`): Node's `HELLO`, and since S3f a frame sealed
+/// over `flow`'s shared parts, the two links' `DELTA`s, carry version 1.
 #[cfg(feature = "switch")]
 #[test]
 fn n6_cluster_version_1_off_bites() {
     bites("cluster-version.1", "n_link_node_s_hello_is_one_frame_of_version_1");
+    bites_saying("cluster-version.1", "n_flow_two_links_get_their_deltas_in_one_step", "every frame carries version 1");
 }
 
 #[cfg(feature = "switch")]
