@@ -507,9 +507,12 @@ built").
   frame's cap, and else refused at once, `moved` or `no-leader`
   (`route-forward.1`). Each answer a group gives goes as an `ANSWER`, a
   refusal too (`slot-table.3`), with field 12 when the ask's check passed,
-  whose hint names this server only while it leads; the kernel's
-  `LEFT_OUT` goes as `bad-shape`. No message past the frame's cap is ever
-  sealed.
+  whose hint names this server only while it leads. The kernel answers
+  a field write below bytes `bad-shape` itself (V5-50), and that goes as
+  it is; its `LEFT_OUT`, what slice 1 still leaves out, goes as
+  `bad-shape` only on a session's first send, and a resend or an ask on a
+  deriver's stream gets no answer, the strict reading Node keeps until
+  slice 1's end (V5-51). No message past the frame's cap is ever sealed.
 - `relay.rs`: the relays. A forwarded copy carries every field of the
   client's but its ask number, its check and its resource id, the call id
   (field 19) among them, and keeps an entry by its member link and Node's

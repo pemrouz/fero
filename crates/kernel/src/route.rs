@@ -15,9 +15,10 @@
 //! (V5-50) among them. Its `LEFT_OUT`, which no `ANSWER` carries and which
 //! is never logged, goes as `bad-shape` only on a session's first send,
 //! where the client reads that as left out; a resend's, and an ask's on a
-//! deriver's stream, get no answer until the owner names the code
-//! (server/DESIGN.md 2.5, "After the owner's answer"; crates/kernel/
-//! DESIGN.md 7.3 item 6). A `moved` naming no server goes as `no-leader`.
+//! deriver's stream, get no answer, the strict reading V5-51 keeps until
+//! slice 1's end (server/DESIGN.md 2.5, "After the owner's answer";
+//! crates/kernel/DESIGN.md 7.3 item 6). A `moved` naming no server goes as
+//! `no-leader`.
 
 use alloc::vec::Vec;
 
@@ -171,7 +172,7 @@ impl Node {
             let (code, server) = match (a.code, a.server) {
                 // `LEFT_OUT` is never logged, and the client reads
                 // `bad-shape` as left out only on a session's first send.
-                // Elsewhere no answer, until the owner names the code
+                // Elsewhere no answer, as V5-51 keeps until slice 1's end
                 // (server/DESIGN.md 2.5; the kernel page's 7.3 item 6).
                 (LEFT_OUT, _) if a.copy == 0 && a.reply.session & MARK_STREAM == 0 => (BAD_SHAPE, None),
                 (LEFT_OUT, _) => continue,
