@@ -207,6 +207,10 @@ impl Plantable for KernelPath {
 
 impl Path for KernelPath {
     const BYTES: Bytes = Bytes::Shapes;
+    /// The kernel builds no table of running calls in slice 1 (its design,
+    /// 2.5 step 1), so a world on this path runs its model with the table
+    /// dial off.
+    const CALL_TABLE: bool = false;
 
     fn new_copy(_server: u32, group: u32, opt: StreamOption) -> KernelPath {
         if opt != BUILT {

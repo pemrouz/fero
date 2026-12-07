@@ -229,6 +229,32 @@ compared. Three slips of that path (an offset or a term one too high, and
 a next offset kept past a drop) are caught by the `append` monitor. A unit
 test of the plain model drops a batch in SHAPES's form too.
 
+## The table dial
+
+`Config::call_table` is the leader-path model's table of running calls (its
+`new:call.table`, read under `stream-numbers.8`). On, a copy of a call whose
+run is live waits for that run's answer, in the path and in the plain model
+alike. Off, that one check is skipped in both and nothing else changes: the
+take record has put the call's number at the mark, so the copy is a repeat,
+told `skipped` once that record has committed. It is on in every named
+configuration, so the model's own runs and their trace hashes are as they
+were, and the trace does not hold it.
+
+The kernel builds no such table in slice 1 (its
+[design](../kernel/DESIGN.md), 2.5 and 5.3). A path says so by a constant,
+`Path::CALL_TABLE`, false for `KernelPath`, and the world runs the dial as
+its configuration's value and that constant together
+(`LeadWorld::call_table`), at every reset, start and restart. So no world on
+the kernel's path has the dial on, whatever its configuration says
+(`tests/kernel_path.rs`). A test that holds a `ModelPath` with no world
+switches it by `Plantable::set_call_table`.
+
+Unit tests judge a copy of a live call with the dial on and off: on the
+model's path alone, where the `skipped` goes at the take record's commit
+and never before, and in a scripted world, where the path and the plain
+model are held in lockstep. `sim-run lead-dial` runs the dial's check on
+the page's seeds.
+
 ## The feature `trap-width`
 
 Off in every normal build. It hashes a machine-sized number into the trace,

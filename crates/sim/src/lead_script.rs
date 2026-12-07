@@ -1355,6 +1355,53 @@ mod tests {
     }
 
     #[test]
+    fn with_the_table_dial_off_a_copy_of_a_running_call_is_a_repeat_in_the_path_and_the_plain_model_alike() {
+        // The table dial (`Config::call_table`; the kernel's design, 5.3),
+        // under the two options that log a take record, the pick and the
+        // control. A second copy of a call comes while its run is live. With
+        // the dial on, as every configuration has it, the copy waits for the
+        // run's answer, which goes to it. With the dial off the path and the
+        // plain model both skip that one check: the copy is a repeat, told
+        // the take record's `skipped`. The world holds the two in lockstep
+        // at each judgement and each answer, so a run that settles shows
+        // them alike.
+        let kag = StreamOption::parse("kag-c0").expect("the pick");
+        for opt in [kag, StreamOption::CONTROL] {
+            for table in [true, false] {
+                let cfg = Config { call_table: table, ..script_config("copy-dial") };
+                let mut r = Run::<ModelPath>::with("copy-dial", Plant::None, opt, cfg).expect("a run");
+                assert_eq!(r.w().call_table(), table, "the world runs the dial its configuration gives");
+                let l = r.w().leader_of(0).expect("a leader");
+                let p = key(0, "a");
+                let two = Call { method: Method::Two, path: Some(p.clone()), other: Some(p.clone()), pick: 1 };
+                let c = r.call(1, l, two);
+                r.e.world_mut().hold_hands(l, true);
+                r.until(40, "the call runs", |w| w.runs_at(l) >= 1).expect("runs");
+                let now = r.e.now();
+                r.e.world_mut().client_session(1).again(u32::try_from(c).expect("a link ask"), now);
+                let s1 = r.session(1);
+                let second = |w: &World<ModelPath>| {
+                    w.notes().iter().find(|n| n.session == s1 && n.link_ask == c && n.copy == 1).cloned()
+                };
+                r.until(20, "the second copy judged", |w| second(w).is_some()).expect("judged");
+                let verdict = second(r.w()).expect("judged").verdict;
+                if table {
+                    assert_eq!(verdict, Verdict::Waits, "{opt:?}");
+                    r.e.world_mut().hold_hands(l, false);
+                    assert_eq!(r.done(1, c, 80).expect("the call answers").0, 0, "{opt:?}: ok, to its latest copy");
+                } else {
+                    assert_eq!(verdict, Verdict::Repeat, "{opt:?}");
+                    let _ = r.done(1, c, 40).expect("the copy is answered");
+                    let st = r.w().clients()[ix(1)].session.asks[ix64(c)].status;
+                    assert!(matches!(st, Status::Done { code: 0, skipped: true, .. }), "{opt:?}: {st:?}");
+                    r.e.world_mut().hold_hands(l, false);
+                }
+                r.finish().expect("the run settles");
+            }
+        }
+    }
+
+    #[test]
     fn the_order_monitor_sees_a_break_that_applies_after_its_answer() {
         // Under the control a write made behind a call to its partition is
         // taken between the call's take record and its hand-ins. Every copy

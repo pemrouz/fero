@@ -565,6 +565,10 @@ pub struct ModelPath {
     listen_next: Option<bool>,
     saved: BTreeMap<u32, Option<Saved>>,
     dropped_notice: bool,
+    /// The table dial (`Config::call_table`), on in a new copy: whether a
+    /// copy of a live call is looked up in this term's table of running
+    /// calls and waits. Off, the judge's first check is skipped.
+    table_on: bool,
     /// The free list, in the model only: removed places waiting to be freed,
     /// each with its remove's index; the free places; the keys whose place
     /// was freed, with the remove's version; the waits counted as held back.
@@ -1371,6 +1375,10 @@ impl Plantable for ModelPath {
     fn set_free_list(&mut self, on: bool) {
         self.free_on = on;
     }
+
+    fn set_call_table(&mut self, on: bool) {
+        self.table_on = on;
+    }
 }
 
 impl Path for ModelPath {
@@ -1412,6 +1420,7 @@ impl Path for ModelPath {
             saved: BTreeMap::new(),
             dropped_notice: false,
             free_on: false,
+            table_on: true,
             freeing: Vec::new(),
             free: Vec::new(),
             gone: BTreeMap::new(),
@@ -1434,8 +1443,11 @@ impl Path for ModelPath {
         // cancelled) waits for that run's answer, which goes to the latest
         // copy (models/call-stream's `TableOn`).
         // Only the answer's way back changes; the run keeps what it was
-        // taken with.
-        if let Some(r) = self.calls.get_mut(&(ask.session, ask.link_ask)) {
+        // taken with. With the table dial off (`Config::call_table`) this
+        // check is skipped and nothing else changes: the copy falls to the
+        // repeat check below.
+        let live = if self.table_on { self.calls.get_mut(&(ask.session, ask.link_ask)) } else { None };
+        if let Some(r) = live {
             if ask.body.is_call() && r.ended.is_none() && !r.cancelled && r.ask.number == ask.number {
                 if ask.copy > r.ask.copy {
                     r.ask.copy = ask.copy;
@@ -1906,6 +1918,7 @@ impl Path for ModelPath {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lead::{Call, Method};
 
     fn enc(v: &Val) -> Vec<u8> {
         let mut b = Vec::new();
@@ -2029,6 +2042,64 @@ mod tests {
         let _ = l.apply(&e2);
         let t = l.take();
         assert!(t.listened && t.notices[0].bytes.is_some());
+    }
+
+    /// The table dial (`Config::call_table`; the kernel's design, 5.3). A
+    /// copy of a call comes while the call's run is live. With the dial on,
+    /// as a new copy has it, the copy waits for the run's answer. With it
+    /// off the first check is skipped and nothing else changes: the take
+    /// record has put the call's number at the mark, so the copy is a
+    /// repeat, and it is told the take record's `skipped` once that record
+    /// has committed, never before. The run keeps the copy it was taken
+    /// with either way it is judged.
+    #[test]
+    fn with_the_table_dial_off_a_copy_of_a_live_call_is_a_repeat_told_skipped_at_the_commit() {
+        let call = |copy: u32| {
+            let mut a = ask(1, "a", ChangeKind::Remove);
+            a.body = AskBody::Call(Call { method: Method::Sell, path: Some(key("a")), other: None, pick: 0 });
+            a.copy = copy;
+            a
+        };
+        for opt in [StreamOption::parse("kag-c0").expect("the pick"), StreamOption::CONTROL] {
+            for table in [true, false] {
+                let mut l = ModelPath::new_copy(0, 0, opt);
+                l.set_call_table(table);
+                l.gained(1, &[]);
+                let mut out = Vec::new();
+                let first = l.judge(&call(0), &mut out);
+                assert_eq!(first.verdict, Verdict::Call, "{opt:?}");
+                assert!(first.stamped.is_some() && first.mark == 1, "{opt:?}: the take record: {first:?}");
+                let second = l.judge(&call(1), &mut out);
+                assert!(second.stamped.is_none() && second.mark == 1, "{opt:?}: {second:?}");
+                assert!(out.is_empty(), "{opt:?}, table {table}: nothing is answered before the take record commits");
+                let data = l.batch(1).expect("the take record's batch");
+                l.appended(1, 1);
+                l.committed(0, &mut out);
+                assert!(out.is_empty(), "{opt:?}, table {table}: a commit below the take record answers nothing");
+                l.committed(1, &mut out);
+                let up = l.take().calls;
+                assert_eq!(up.len(), 1, "{opt:?}, table {table}: the call goes up once");
+                if table {
+                    assert_eq!(second.verdict, Verdict::Waits, "{opt:?}");
+                    assert!(out.is_empty(), "{opt:?}: the copy waits for the run's answer");
+                    assert_eq!(up[0].ask.copy, 1, "{opt:?}: the run's answer goes to the latest copy");
+                } else {
+                    assert_eq!(second.verdict, Verdict::Repeat, "{opt:?}");
+                    assert_eq!(out.len(), 1, "{opt:?}: {out:?}");
+                    let a = &out[0].answer;
+                    assert_eq!((a.copy, a.code, a.skipped, a.version), (1, DONE, true, None), "{opt:?}: {a:?}");
+                    assert_eq!(up[0].ask.copy, 0, "{opt:?}: the run keeps the copy taken");
+                    // A copy judged after that commit is told at once.
+                    let mut late = Vec::new();
+                    assert_eq!(l.judge(&call(2), &mut late).verdict, Verdict::Repeat, "{opt:?}");
+                    assert_eq!(late.len(), 1, "{opt:?}: {late:?}");
+                    assert!(late[0].answer.skipped && late[0].answer.copy == 2, "{opt:?}: {late:?}");
+                }
+                // One record whichever way the copy was judged.
+                let _ = l.apply(&LogEntry { index: 1, term: 1, data });
+                assert_eq!(l.tally().calls_taken, 1, "{opt:?}, table {table}");
+            }
+        }
     }
 
     /// Between a seal and its `Appended`, a refusal left out of the log

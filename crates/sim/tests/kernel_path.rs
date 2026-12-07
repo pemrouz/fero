@@ -24,6 +24,21 @@ fn kag() -> StreamOption {
     StreamOption::parse("kag-c0").expect("kag-c0 is an option")
 }
 
+/// The table dial (`Config::call_table`; the kernel's design, 5.3). The
+/// kernel builds no table of running calls in slice 1, so a world on its
+/// path runs the model with the dial off, whatever the configuration says:
+/// every named configuration has it on, and none can turn it on here.
+#[test]
+fn a_world_on_the_kernels_path_runs_with_the_table_dial_off() {
+    const { assert!(!KernelPath::CALL_TABLE && ModelPath::CALL_TABLE) };
+    for name in Config::ALL {
+        let cfg = Config::named(name).expect("a configuration");
+        assert!(cfg.call_table, "{name}: on by default");
+        assert!(!LeadWorld::<KernelPath>::new(cfg, kag()).call_table(), "{name}: off on the kernel's path");
+        assert!(LeadWorld::<ModelPath>::new(cfg, kag()).call_table(), "{name}: on on the model's path");
+    }
+}
+
 /// One seed of `cfg` on path `P`: its count of events and the world's
 /// counters, as text. In `free`, the asks that met a log end that differs
 /// and those that met the overlay are left out (above).

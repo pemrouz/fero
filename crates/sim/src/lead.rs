@@ -614,6 +614,11 @@ pub trait Path {
     /// The bytes this path writes in the log; the world builds its plain
     /// model with the same.
     const BYTES: Bytes = Bytes::Model;
+    /// Whether this path builds the table of running calls, in which a copy
+    /// of a live call is looked up. The world reads its table dial
+    /// ([`Config::call_table`]) with this, so a world on a path that
+    /// builds none runs with the dial off whatever its configuration says.
+    const CALL_TABLE: bool = true;
     /// A new copy with nothing applied: a first start or a restart.
     fn new_copy(server: u32, group: u32, opt: StreamOption) -> Self;
     /// E1, E2, E4: judge one ask at the log end. Only a copy that leads is
@@ -689,6 +694,9 @@ pub trait Plantable {
     /// place to another key, so the kernel's switch for M4 comes with slice
     /// 3 (`row-store.7`).
     fn set_free_list(&mut self, _on: bool) {}
+    /// The table dial ([`Config::call_table`]). The model's path keeps it;
+    /// a path that builds no table has nothing to switch.
+    fn set_call_table(&mut self, _on: bool) {}
 }
 
 /// A visitor of rows: the key's bytes, its version, its value's bytes.
@@ -1252,6 +1260,16 @@ pub struct Config {
     /// seed changes only where it drew a call, and in `calls` where server
     /// code ran. The trace does not hold it.
     pub writes_only: bool,
+    /// The table dial: the model's table of running calls (its
+    /// `new:call.table`, read under `stream-numbers.8`). On, a copy of a
+    /// call whose run is live waits for that run's answer, in the path and
+    /// in the plain model alike. Off, that one check is skipped in both and
+    /// nothing else changes, so such a copy falls to the repeat check: what
+    /// the kernel builds in slice 1 (its design, 2.5 and 5.3). On in every
+    /// named configuration. A world on a path that builds no table runs
+    /// with it off ([`Path::CALL_TABLE`], [`LeadWorld::call_table`]). The
+    /// trace does not hold it.
+    pub call_table: bool,
 }
 
 impl Config {
@@ -1299,6 +1317,7 @@ impl Config {
         call_timeout_span: 21,
         server_pair_per_1000: 0,
         writes_only: false,
+        call_table: true,
     };
 
     /// `lag`: `base`, with 1 to 6 ticks of delay and each copy holding
@@ -2319,6 +2338,14 @@ impl<P: Path + Plantable> LeadWorld<P> {
     #[must_use]
     pub fn config(&self) -> &Config {
         &self.cfg
+    }
+
+    /// The table dial as this world runs it: on only if the configuration
+    /// says so and the path builds the table. The plain model and each
+    /// copy's path are given this, at every start and restart.
+    #[must_use]
+    pub fn call_table(&self) -> bool {
+        self.cfg.call_table && P::CALL_TABLE
     }
 
     /// The server that leads a group now, by its copy's own word.
@@ -3964,6 +3991,7 @@ impl<P: Path + Plantable> World for LeadWorld<P> {
         self.plain.retry_behind_calls(self.opt.kernel == Kernel::Kag);
         self.plain.count_at_end(self.opt.kernel == Kernel::Kbg);
         self.plain.first_form(self.plant == Plant::S09);
+        self.plain.call_table(self.call_table());
         for m in &mut self.raft {
             *m = RaftMonitor::default();
         }
@@ -4002,6 +4030,7 @@ impl<P: Path + Plantable> World for LeadWorld<P> {
                 let mut path = P::new_copy(server, group, self.opt);
                 path.set_plant(self.plant);
                 path.set_free_list(self.cfg.free_list);
+                path.set_call_table(self.cfg.call_table && P::CALL_TABLE);
                 if self.cfg.listen {
                     path.listen(true);
                 }
@@ -4184,6 +4213,7 @@ impl<P: Path + Plantable> World for LeadWorld<P> {
             c.path.set_plant(self.plant);
             c.path.carry_from(&old);
             c.path.set_free_list(self.cfg.free_list);
+            c.path.set_call_table(self.cfg.call_table && P::CALL_TABLE);
             if self.cfg.listen {
                 c.path.listen(true);
             }
@@ -4635,6 +4665,41 @@ mod tests {
     /// that draws no call runs the same with the flag, trace hash and all;
     /// a seed that draws one makes a whole-row set on the call's key in
     /// its place.
+    #[test]
+    fn the_table_dial_is_on_in_every_configuration() {
+        for name in Config::ALL {
+            let cfg = Config::named(name).expect("a configuration");
+            assert!(cfg.call_table, "{name}");
+            let w = LeadWorld::<ModelPath>::new(cfg, pick());
+            assert!(w.call_table(), "{name}: the model's path builds the table");
+            let off = LeadWorld::<ModelPath>::new(Config { call_table: false, ..cfg }, pick());
+            assert!(!off.call_table(), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_table_dial_moves_no_seed_of_a_short_block() {
+        // The dial's check in small (the kernel's design, 5.3; `sim-run
+        // lead-dial` runs the page's block): this world sends no copy of a
+        // call a leader took, so the dial off gives each seed the events
+        // and the trace hash it has with the dial on. `calls` draws the
+        // most calls, and `links` resends the most.
+        for opt in [pick(), StreamOption::CONTROL] {
+            for name in ["calls", "links"] {
+                let on = Config::named(name).expect("a configuration");
+                let line = |cfg: Config, seed: u64| {
+                    let mut e = Exec::new(LeadWorld::<ModelPath>::new(cfg, opt));
+                    let o = run_lead_seed(&mut e, seed);
+                    (o.events, o.hash)
+                };
+                for seed in 1..=2 {
+                    let off = Config { call_table: false, ..on };
+                    assert_eq!(line(on, seed), line(off, seed), "{name} {opt:?} seed {seed}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn writes_only_changes_a_seed_only_where_it_drew_a_call() {
         let short = Config { chaos: Chaos { ticks: 2, ..Config::BASE.chaos }, ..Config::BASE };

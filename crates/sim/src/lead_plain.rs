@@ -919,6 +919,10 @@ pub struct Plain {
     /// The first form (planted mistake s09): an ask made inside a running
     /// call's own handler does not wait for that run.
     first: bool,
+    /// The table dial (`Config::call_table`): a copy of a call that runs
+    /// here waits for the run's answer. Off, it is asked again like any
+    /// other.
+    table: bool,
 }
 
 fn reply(ask: &Ask, s: Said) -> AnswerOut {
@@ -959,7 +963,7 @@ impl Plain {
             g.snaps.push((Facts::default(), Values::new()));
             gs.push(g);
         }
-        Plain { bytes, groups: gs, mine: BTreeMap::new(), retry: false, at_end: false, first: false }
+        Plain { bytes, groups: gs, mine: BTreeMap::new(), retry: false, at_end: false, first: false, table: true }
     }
 
     /// The stream option's kernel side (K-a-gap): a later ask of a writer to
@@ -979,6 +983,15 @@ impl Plain {
     /// a running call's own handler passes that run's `retry`.
     pub fn first_form(&mut self, on: bool) {
         self.first = on;
+    }
+
+    /// The table dial (`Config::call_table`), on in a new model. Off, the
+    /// judge's first check is skipped and nothing else changes: a copy of a
+    /// call that runs here is asked again, so it gets the take record's
+    /// `skipped` once that record has committed. A kernel run sets it off,
+    /// since the kernel builds no table in slice 1.
+    pub fn call_table(&mut self, on: bool) {
+        self.table = on;
     }
 
     /// The index the fold of a group has reached.
@@ -1147,7 +1160,7 @@ impl Plain {
         commit: u64,
     ) -> (Judged, Vec<AnswerOut>) {
         self.prepare(group, server, tail, commit);
-        let (retry, at_end, first) = (self.retry, self.at_end, self.first);
+        let (retry, at_end, first, table) = (self.retry, self.at_end, self.first, self.table);
         let m = self.mine.get_mut(&(server, group)).expect("prepared");
         let Mine { end, items, waits, runs, .. } = m;
         let end = end.as_ref().expect("prepared");
@@ -1170,8 +1183,10 @@ impl Plain {
         let line = facts.lines.get(&(s, ask.stream));
         let mark = line.map_or(0, |l| l.mark);
         // Another copy of a call that runs here, not ended or cancelled: it
-        // waits for the run's answer, which goes to the newest copy.
-        if let (AskBody::Call(_), Some(r)) = (&ask.body, runs.get_mut(&(ask.session, ask.link_ask))) {
+        // waits for the run's answer, which goes to the newest copy. With
+        // the table dial off this check is skipped.
+        let live = if table { runs.get_mut(&(ask.session, ask.link_ask)) } else { None };
+        if let (AskBody::Call(_), Some(r)) = (&ask.body, live) {
             if r.ended.is_none() && !r.cancelled && r.number == ask.number {
                 if ask.copy > r.reply.answer.copy {
                     r.reply = reply(ask, CALL_SAID);
