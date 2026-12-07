@@ -500,8 +500,10 @@ built").
   whose hint names this server only while it leads; the kernel's
   `LEFT_OUT` goes as `bad-shape`. No message past the frame's cap is ever
   sealed.
-- `relay.rs`: the relays. A forwarded copy keeps an entry by its member
-  link and Node's ask number there; the leader's answer goes back under
+- `relay.rs`: the relays. A forwarded copy carries every field of the
+  client's but its ask number, its check and its resource id, the call id
+  (field 19) among them, and keeps an entry by its member link and Node's
+  ask number there; the leader's answer goes back under
   the client's ask number, a `moved` with its `where` (`route-forward.2`)
   and never forwarded again (`client-sessions.14`), and one that would
   pass the frame's cap as `unknown`; at the deadline, the answer is

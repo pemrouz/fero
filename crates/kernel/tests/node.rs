@@ -388,10 +388,17 @@ fn on_both(bytes: &[u8]) -> [Seen; 2] {
 fn n_frame_each_link_message_in_a_frame() {
     let names: Vec<String> = files("msg-").into_iter().chain(files("bad-msg-")).collect();
     let mut kinds = [0; 5];
+    let mut legal_again = 0;
     for name in &names {
         let (_, bytes) = golden(name);
         let [(client, client_asks), (member, member_asks)] = on_both(&framed(&bytes, 1));
-        let want = if name.starts_with("bad-") {
+        // An `ASK` the strict read refuses only for a form with one meaning
+        // is kept in its legal form (`links.5`), as a long call id is.
+        let legal = (bytes[0] == ASK).then(|| one_meaning(bytes[1], &bytes[6..])).flatten();
+        let want = if legal.is_some() {
+            legal_again += 1;
+            (true, true)
+        } else if name.starts_with("bad-") {
             (false, false)
         } else {
             match bytes[0] {
@@ -404,8 +411,11 @@ fn n_frame_each_link_message_in_a_frame() {
             }
         };
         assert_eq!((client, member), want, "{name}: up on a client link, on a member link");
-        let asks: Vec<(u8, Vec<u8>)> =
-            if want.0 && bytes[0] == ASK { vec![(bytes[1], bytes[6..].to_vec())] } else { Vec::new() };
+        let asks: Vec<(u8, Vec<u8>)> = match &legal {
+            Some(body) => vec![(bytes[1], body.clone())],
+            None if want.0 && bytes[0] == ASK => vec![(bytes[1], bytes[6..].to_vec())],
+            None => Vec::new(),
+        };
         assert_eq!(client_asks, asks, "{name}: the asks a client link keeps");
         if want.1 {
             assert_eq!(member_asks, asks, "{name}: the asks a member link keeps");
@@ -414,8 +424,25 @@ fn n_frame_each_link_message_in_a_frame() {
     }
     assert!(names.len() >= 150, "only {} message files", names.len());
     // Each way is met: both closed, a member's alone up, both up, both up
-    // with an ask.
+    // with an ask; and a bad file kept in its legal form.
     assert!(kinds[0] > 50 && kinds[2] > 10 && kinds[3] > 10 && kinds[4] >= 6, "{kinds:?}");
+    assert!(legal_again >= 1, "no message file holds a form with one meaning");
+}
+
+/// The legal body of an `ASK` body the strict read refuses only for a
+/// form with one meaning (`LongVarint`, `IntAsFloat`, `OtherNan`), which
+/// the read that encodes again writes and the strict read then takes;
+/// `None` for any other body.
+fn one_meaning(flags: u8, body: &[u8]) -> Option<Vec<u8>> {
+    use wire::Refused::{IntAsFloat, LongVarint, OtherNan};
+    let why = wire::ask::ask(flags, body, &mut Keys::new()).err()?;
+    if !matches!(why, LongVarint | IntAsFloat | OtherNan) {
+        return None;
+    }
+    let mut out = Vec::new();
+    wire::again::ask(flags, body, &mut out).ok()?;
+    wire::ask::ask(flags, &out, &mut Keys::new()).ok()?;
+    Some(out)
 }
 
 #[test]
@@ -607,6 +634,8 @@ struct W {
     number: u64,
     before: u64,
     copy: u64,
+    /// Field 19; a hint carries 0 whatever this says.
+    call: u64,
     time: u64,
     guard: G,
     mark: bool,
@@ -627,6 +656,7 @@ fn w(ask: u64, g: u16, number: u64) -> W {
         number,
         before: number - 1,
         copy: 0,
+        call: 1,
         time: 1000,
         guard: G::None,
         mark: false,
@@ -653,6 +683,7 @@ impl W {
             number: if write { self.number } else { 0 },
             floor: 0,
             copy: self.copy,
+            call_id: if self.kind == AskKind::Hint { 0 } else { self.call },
             time_left: self.time,
             before: if write { self.before } else { 0 },
             stage: 0,
@@ -736,6 +767,7 @@ struct Q {
     stream: u64,
     number: u64,
     copy: u64,
+    call: u64,
     time: u64,
 }
 
@@ -879,6 +911,7 @@ impl T {
                             stream: q.stream,
                             number: q.number,
                             copy: q.copy,
+                            call: q.call_id,
                             time: q.time_left,
                         }));
                     }
@@ -906,7 +939,7 @@ impl T {
 /// The forwarded copy of a client's write `ask` number `number`, as the
 /// row's `w` makes it, with Node's ask number `n` on member link `link`.
 fn q(link: u32, n: u64, number: u64) -> Sent {
-    Sent::Q(Q { link, ask: n, resource: id(), check: false, stream: 5, number, copy: 0, time: 1000 })
+    Sent::Q(Q { link, ask: n, resource: id(), check: false, stream: 5, number, copy: 0, call: 1, time: 1000 })
 }
 
 // N-route.
@@ -1500,8 +1533,8 @@ fn n7_main_wake_1_off_bites() {
 // asked for.
 
 /// An `ASK` write's message: ask `ask`, a check when given, field 3
-/// `resource`, number `number`, floor `floor` and number before `before`
-/// in stream 5, and a write of `value` to `[part, "r"]`.
+/// `resource`, number `number`, floor `floor`, number before `before` and
+/// call id `call` in stream 5, and a write of `value` to `[part, "r"]`.
 #[allow(clippy::too_many_arguments)]
 fn ask_bytes(
     ask: u64,
@@ -1510,6 +1543,7 @@ fn ask_bytes(
     number: u64,
     floor: u64,
     before: u64,
+    call: u64,
     part: &str,
     value: &[u8],
 ) -> Vec<u8> {
@@ -1522,6 +1556,7 @@ fn ask_bytes(
         number,
         floor,
         copy: 0,
+        call_id: call,
         time_left: 1000,
         before,
         stage: 0,
@@ -1556,7 +1591,7 @@ fn big_write() -> Vec<u8> {
     exactly(usize::try_from(frame::CAP).unwrap(), |len| {
         let mut v = Vec::new();
         put_value(&mut v, &Value::Text("x".repeat(len)));
-        ask_bytes(5, None, id(), 1, 0, 0, &p, &v)
+        ask_bytes(5, None, id(), 1, 0, 0, 1, &p, &v)
     })
 }
 
@@ -1676,10 +1711,11 @@ fn r01_the_forwarded_copy_is_the_client_s_but_fields_1_3_and_4() {
     let mut v = Vec::new();
     put_value(&mut v, &Value::Int(9));
     let p = part(0);
-    // Number 6, floor 2, number before 4: every field but 1, 3 and 4, and
-    // flag bit 0, goes on as it came.
-    t.messages(1, &ask_bytes(7, Some((NAME, 1, 0)), [0; 16], 6, 2, 4, &p, &v));
-    let want = ask_bytes(0, None, id(), 6, 2, 4, &p, &v);
+    // Number 6, floor 2, number before 4 and call id 300, two bytes in
+    // field 19: every field but 1, 3 and 4, and flag bit 0, goes on as it
+    // came.
+    t.messages(1, &ask_bytes(7, Some((NAME, 1, 0)), [0; 16], 6, 2, 4, 300, &p, &v));
+    let want = ask_bytes(0, None, id(), 6, 2, 4, 300, &p, &v);
     assert_eq!(t.out.frames.len(), 1);
     let (link, f) = &t.out.frames[0];
     assert_eq!(*link, 2);
