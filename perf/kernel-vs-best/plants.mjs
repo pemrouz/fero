@@ -1,6 +1,6 @@
 // The mistakes `calls.mjs`, `run.sh` and the bench's own checks are there to
-// catch, planted one at a time in a copy of the bench, for PK1 and PK8
-// (crates/kernel/DESIGN.md 5.6).
+// catch, planted one at a time in a copy of the bench, for PK1, PK3, PK4,
+// PK6 and PK8 (crates/kernel/DESIGN.md 5.6).
 //
 // It copies what the bench builds from (the root manifest and toolchain
 // file, crates/kernel, wire and rule, probes/p4-perf/best and this folder,
@@ -26,8 +26,16 @@
 // committed`. Each copy runs its own `calls.mjs` and `run.sh`, so a change
 // to either is tested.
 //
+// Since step B10's review three more plants sit in the frames of PK3, PK4
+// and PK6, one each, and each must be stopped by its own frame's check, by
+// that check's words, after the frame is made and before its check line or
+// any of its rounds: PK3's field write aimed at a field best does not
+// write, PK4's kernel follower applying nothing, and PK6's late batches
+// never applied. PK2's frame is PK1's code and check at fewer rows, and
+// PK5 is read in PK1's frame, so PK1's plants stand for them.
+//
 // Run it after a change to `calls.mjs`, to `run.sh`, to the bench's forms
-// or either place form, or to the toolchain. A plant whose text no longer
+// or either place form, to a frame or its check, or to the toolchain. A plant whose text no longer
 // matches fails by name: change the plant with the code. It ends
 // `ok plants` or `FAIL plants`. It needs git, cargo, node, nm and objdump,
 // and takes a few minutes.
@@ -159,6 +167,34 @@ const PLANTS = [
     edits: [[STEP, 'let parts = [(t0, t1), (t1, t2), (t2, t3), (t3, t4), (t5, t6)];', 'let parts = [(t0, t1), (t0, t2), (t2, t3), (t3, t4), (t5, t6)];']],
     stepCheck: true,
     reason: CLOCK,
+  },
+  {
+    name: 'PK3\'s kernel asks writing a field best does not, `m` for `n`',
+    edits: [[STEP, '            &[Step::Text("n")]\n', '            &[Step::Text("m")]\n']],
+    frame: { pin: 'PK3', check: 'PK3 step check: ', round: 'PK3 step round ', reason: 'the kernel with 1 writers and best differ' },
+  },
+  {
+    name: 'PK4\'s kernel follower applying none of its leader\'s batches',
+    edits: [
+      [
+        STEP,
+        '        let e = Entry { index: l.index, term: 1, data: &l.buffer };\n' +
+          '        self.g.step(&mut self.c, Input::Apply(e), &mut self.fx);\n',
+        '        let _e = Entry { index: l.index, term: 1, data: &l.buffer };\n',
+      ],
+    ],
+    frame: { pin: 'PK4', check: 'PK4 check: ', round: 'PK4 round ', reason: 'the kernel holds the row' },
+  },
+  {
+    name: 'PK6\'s batches committed late and never applied',
+    edits: [
+      [
+        STEP,
+        '            self.g.step(&mut self.c, Input::Apply(e), &mut self.fx);\n        }\n        let t7 = Instant::now();\n',
+        '            let _ = e;\n        }\n        let t7 = Instant::now();\n',
+      ],
+    ],
+    frame: { pin: 'PK6', check: 'PK6 check: ', round: 'PK6 round ', reason: 'a notice an ask taken' },
   },
 ];
 
@@ -292,6 +328,25 @@ try {
       } else {
         ok = false;
         say(`FAIL plant "${p.name}": the bench's check passes it (exit ${r.status}; last line: ${r.last})`);
+      }
+      continue;
+    }
+    if (p.frame) {
+      // Caught by its own frame's check: the frame was made, and the bench
+      // stops, by the check's words, before that frame's check line or any
+      // of its rounds.
+      const f = p.frame;
+      const r = bench();
+      const made = r.out.some((l) => l.startsWith(`${f.pin} frame: `));
+      const stopped = r.status !== 0 && made && !r.out.some((l) => l.startsWith(f.check) || l.startsWith(f.round));
+      if (stopped && r.err.includes(f.reason)) {
+        say(`caught by ${f.pin}'s check "${p.name}": it stops before any round of ${f.pin}'s frame is timed (exit ${r.status}, saying "${f.reason}")`);
+      } else {
+        ok = false;
+        say(
+          `FAIL plant "${p.name}": ${f.pin}'s check does not stop it by saying "${f.reason}" (exit ${r.status}; ` +
+            `frame made: ${made}; last line: ${r.last}; stderr: ${r.err.trim().split('\n').slice(-2).join(' / ')})`,
+        );
       }
       continue;
     }
