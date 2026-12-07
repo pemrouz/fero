@@ -28,7 +28,7 @@ import { type Parts, versionText } from './codec/version.ts'
 import { Link } from './link.ts'
 import { Routes, notNow } from './route.ts'
 import { type Attempt, Stream, gapAgain, isLatest, leftOut, neverLogged, sessionId } from './session.ts'
-import { Ack, Handle, type Tally, bodyOf, encodeMark, encodeWrite, guardOf, hookOf, keyAtIssue, optsOf, stepBytes } from './write.ts'
+import { Ack, Handle, type Tally, bodyOf, encodeMark, encodeWrite, guardOf, hookOf, type Issued, keyAtIssue, optsOf, stepBytes } from './write.ts'
 import { CALL_MS, callTarget, encodeCall, pastDeadline, unknownIsFinal } from './call.ts'
 import { isLens } from './lens.ts'
 import { type Net, Selections } from './select.ts'
@@ -304,13 +304,36 @@ export class Client {
     const marked = stream.mark
     const body = encodeWrite(name, key, change, guard, marked, this.tally)
     if (body instanceof FeroError) return body
-    if (hook !== null) return hook({ resource: name, rows: key.rows, path: key.path, change, guard, body })
+    if (hook !== null) return hook({ resource: name, rows: key.rows, path: key.path, text: key.text, change, guard, body })
     const slot = slotOfStep(key.rows[0] as Step)
     const again = (): typeof body => {
       const b = encodeWrite(name, key, change, guard, marked, this.tally)
       return b instanceof FeroError ? body : b
     }
     return this.#issue(res, holder, 'write', stream, slot, given?.number, marked, body, again, [], [], key.text)
+  }
+
+  /**
+   * A write the deriver's hook took (pick 14), issued later on a caller-supplied stream with its
+   * number (2.15 pick 3). Its checks were made at the hook, where `fn` wrote; its body is
+   * encoded again, with bit 6 when the stream is a deriver's, since the hook's encode was made
+   * before its stream was known.
+   */
+  writeGiven(at: Resource | Holder, w: Issued, given: { stream: Stream, number: bigint }): Handle<Ack> | FeroError {
+    const { res, holder } = whose(at)
+    const name = res.name
+    if (w.resource !== name) throw new RangeError(`fero: a write to ${w.resource} issued on ${name}`)
+    if (res.destroyed || holder?.closed === true) return refused('destroyed', name, { detail: 'a write on a destroyed handle' })
+    const key = { rows: w.rows, path: w.path, text: w.text }
+    const marked = given.stream.mark
+    const body = encodeWrite(name, key, w.change, w.guard, marked, this.tally)
+    if (body instanceof FeroError) return body
+    const again = (): typeof body => {
+      const b = encodeWrite(name, key, w.change, w.guard, marked, this.tally)
+      return b instanceof FeroError ? body : b
+    }
+    const slot = slotOfStep(w.rows[0] as Step)
+    return this.#issue(res, holder, 'write', given.stream, slot, given.number, marked, body, again, [], [], key.text) as Handle<Ack>
   }
 
   /** A deriver's bare mark (SHAPES 7.5 field 14) of its output slot `slot`, on its stream. */
@@ -444,6 +467,7 @@ export class Client {
     this.#ids.add(s.id)
     this.#mine.add(s)
     s.onId = (next) => {
+      if (next === s.id) return
       if (this.#ids.has(next)) throw new RangeError(`fero: stream ${streamHex(next)} is held by a stream of this client; a new life takes a new id`)
       this.#ids.delete(s.id)
       this.#ids.add(next)
