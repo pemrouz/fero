@@ -86,25 +86,25 @@ fn the_check_can_fail() {
 
 /// The names a `Cargo.toml` depends on outside its tests: every section
 /// that names dependencies (plain, build, per target, or one dependency a
-/// section) but `dev-dependencies`.
+/// section, per target too) but `dev-dependencies`.
 fn deps(toml: &str) -> Vec<String> {
+    const KINDS: [&str; 2] = ["dependencies", "build-dependencies"];
     let mut out = Vec::new();
-    let mut section = String::new();
+    // Whether the lines of the section being read name dependencies.
+    let mut listing = false;
     for line in toml.lines().map(str::trim) {
         if let Some(head) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            section = head.trim().to_string();
-            // `[dependencies.name]` names one dependency in its header.
-            for kind in ["dependencies.", "build-dependencies."] {
-                if let Some(name) = section.strip_prefix(kind) {
-                    out.push(name.to_string());
+            let parts: Vec<&str> = head.trim().split('.').collect();
+            listing = parts.last().is_some_and(|p| KINDS.contains(p));
+            // `[dependencies.name]`, or a target's: the header names one.
+            if let Some(k) = parts.iter().position(|p| KINDS.contains(p)) {
+                if k + 1 < parts.len() {
+                    out.push(parts[k + 1..].join("."));
                 }
             }
             continue;
         }
-        let parts: Vec<&str> = section.split('.').collect();
-        let named = parts.iter().any(|p| *p == "dependencies" || *p == "build-dependencies");
-        let whole = parts.last().is_some_and(|p| *p == "dependencies" || *p == "build-dependencies");
-        if named && whole && !line.is_empty() && !line.starts_with('#') {
+        if listing && !line.is_empty() && !line.starts_with('#') {
             out.push(line.split('=').next().unwrap_or("").trim().to_string());
         }
     }
@@ -130,6 +130,8 @@ fn the_dependency_check_can_fail() {
         "[build-dependencies]\nx = \"1\"\n",
         "[target.'cfg(unix)'.dependencies]\nx = \"1\"\n",
         "[dependencies.x]\nversion = \"1\"\n",
+        "[target.'cfg(unix)'.dependencies.x]\nversion = \"1\"\n",
+        "[target.'cfg(unix)'.build-dependencies]\nx = \"1\"\n",
     ] {
         assert_eq!(deps(&format!("{base}{more}")), ["rule", "wire", "x"], "{more}");
     }
