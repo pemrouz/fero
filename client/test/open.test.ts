@@ -134,6 +134,23 @@ test('a hint whose link is lost goes to the next seed after 200 ms', async () =>
   assert.equal((await p).name, 'orders')
 })
 
+test('a hint with no answer on a link that stays up goes again after the resend span, as its next copy', async () => {
+  const s = new Script()
+  s.auto.hints = false
+  const p = open('orders', { hosts: ['a', 'b'] }, s.client)
+  s.pump()
+  const n = s.kind('hint').length
+  assert.deepEqual(s.kind('hint').map((g) => g.ask.copy), [0, 0])
+  s.tick(s.client.span - 1)
+  assert.equal(s.kind('hint').length, n, 'not before the span')
+  s.tick(1)
+  assert.deepEqual(s.kind('hint').slice(n).map((g) => [g.address, g.ask.check?.name, g.ask.copy, g.ask.timeLeft]),
+    [['a', 'orders', 1, s.client.span], ['a', SESSIONS, 1, s.client.span]])
+  s.auto.hints = true
+  s.tick(s.client.span)
+  assert.equal((await p).name, 'orders')
+})
+
 test('a failed check answers wrong-cluster, and the open ends with it', async () => {
   const s = new Script()
   s.wrongCluster.add('orders')

@@ -444,7 +444,8 @@ export class Client {
     return this.#hints.some((h) => this.#hintDue(h)) || this.#open.some((a) => this.#attemptDue(a))
   }
 
-  #hintDue(h: Hint): boolean { return h.state === 'new' || (h.state === 'again' && h.at <= this.#now) }
+  /** A hint is due when new, when its wait has passed, or when its copy out had no answer in the resend span. */
+  #hintDue(h: Hint): boolean { return h.state === 'new' || ((h.state === 'again' || h.state === 'out') && h.at <= this.#now) }
 
   #attemptDue(a: Attempt): boolean {
     switch (a.state) {
@@ -522,6 +523,8 @@ export class Client {
     link.ask(head, null, { attempt: null, copy: head.copy, left: false, hint: h })
     link.checked.add(res.name)
     h.state = 'out'
+    // With no answer in the resend span, field 9's, it goes again.
+    h.at = this.#now + this.span
   }
 
   /**
