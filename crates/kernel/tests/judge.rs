@@ -1010,7 +1010,7 @@ fn drawn(pick: u64) -> Value {
 /// has applied, the rows the kernel holds are the rows of the fold. A
 /// write left out must be one the fold refuses, or one the judge cannot
 /// yet tell apart (a field write of a key with bytes judged and not
-/// applied, which the slice keeps cautious for now, DESIGN 7.3 item 13).
+/// applied, which B11 keeps cautious until the owner answers DESIGN 7.3 item 14).
 /// `JUDGE_SEEDS` sets the runs, 300 in the gates.
 #[test]
 fn seeded_judge_takes_no_write_the_log_end_refuses() {
