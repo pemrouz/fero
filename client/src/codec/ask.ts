@@ -201,7 +201,7 @@ export const checkMark = (stream: bigint, item: AskItem): void => {
 // | 8 | copy number | varint |
 // | 9 | time left | varint, milliseconds |
 // | 10 | number before | varint |
-// | 11 | stage wanted | u8, 0 to 2 (11.6; BadCode past 2) |
+// | 11 | stage wanted | u8: 0 in slice 1; 1 and 2 are named but not built (NotZero), past 2 BadCode (11.6) |
 // | 12 | path | a key's two lists; both empty on a write and a hint |
 // | 13 | count | varint: 1 on a write, 0 on a call and a hint (BadCount otherwise) |
 // | 14, 15 | a write's one item | as above |
@@ -255,6 +255,25 @@ export const HAS_CHECK = 1
 /** The highest answer stage SHAPES 11.6 names: 2, `replicated`. */
 export const STAGE_MAX = 2
 
+/**
+ * A stage (an ASK's field 11, an ANSWER's field 2), read: past 2 is a code 11.6 does not name
+ * (BadCode); 1 and 2 are named but not built, so until they are the field is 0 and they do not
+ * decode (NotZero), as wire reads it.
+ */
+export const readStage = (r: Reader): number => {
+  const stage = r.u8()
+  if (stage > STAGE_MAX) throw new Refused('BadCode', `stage ${stage}`)
+  if (stage !== 0) throw new Refused('NotZero', `stage ${stage}, not built yet`)
+  return stage
+}
+
+/** A stage to write: refused as readStage refuses it. */
+export const checkStage = (stage: unknown): number => {
+  if (checkUint(stage, 0xff, 'stage') > STAGE_MAX) throw new Refused('BadCode', `stage ${String(stage)}`)
+  if (stage !== 0) throw new Refused('NotZero', `stage ${String(stage)}, not built yet`)
+  return 0
+}
+
 const kindCode = (kind: AskKind): number => {
   switch (kind) {
     case 'write': return 1
@@ -307,8 +326,7 @@ export const putAsk = (w: Writer, a: Ask): void => {
     plain(a.timeLeft, 'time left')
     if (nb.mark === true) mark(nb.before, 'number before')
     else plain(nb.before, 'number before')
-    if (checkUint(a.stage, 0xff, 'stage') > STAGE_MAX) throw new Refused('BadCode', `stage ${a.stage}`)
-    w.u8(a.stage)
+    w.u8(checkStage(a.stage))
     putSteps(w, a.rows)
     putSteps(w, a.path)
     w.varint(a.item === null ? 0 : 1)
@@ -372,8 +390,7 @@ export const readAsk = (flags: number, body: Uint8Array): Ask => {
   const numbers = (marked
     ? { mark: true, stream, number, floor, before }
     : { stream, number, floor, before }) as AskNumbers
-  const stage = r.u8()
-  if (stage > STAGE_MAX) throw new Refused('BadCode', `stage ${stage}`)
+  const stage = readStage(r)
   const rows = readSteps(r)
   const path = readSteps(r)
   const count = r.varintOrBig()

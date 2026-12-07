@@ -36,11 +36,13 @@ test('SUB: every selector and mode slice 1 reads round trips; the rest are refus
   const sub = (over: Partial<Sub>): Sub => ({ sub: 1, resource: R, selector: WHOLE, mode: STATE, group: 0, cursor: [], key: null, ...over })
   for (const s of [
     sub({}), sub({ cursor: [at(3, 0, 7), at(9, 1, 2)], group: 65535, sub: 2 ** 53 - 1 }),
-    sub({ selector: ONE_READ, key: ['u1'] }), sub({ selector: PARTITION, key: ['eu', 7] }),
-    sub({ mode: LOG, cursor: [at(7, 0, 300)] }), sub({ selector: PARTITION, mode: LOG, key: ['eu'] }),
+    sub({ selector: ONE_READ, key: ['u1'] }), sub({ selector: ONE_READ, key: [7] }),
+    sub({ mode: LOG, cursor: [at(7, 0, 300)] }),
   ]) assert.deepEqual(again(putSub, (_, b) => readSub(b), s), s)
   const cases: [Sub, Why, string][] = [
     [sub({ selector: 4 }), 'BadCode', 'selector 4'],
+    [sub({ selector: PARTITION, key: ['eu'] }), 'BadCode', 'selector 2, until the owner rules on it'],
+    [sub({ selector: ONE_READ, key: ['eu', 7] }), 'BadCount', 'a partition\'s key of two steps'],
     [sub({ mode: 3 }), 'BadCode', 'mode 3'],
     [sub({ selector: ONE_READ, mode: LOG, key: ['u1'] }), 'BadCode', 'a one-time read in log mode'],
     [sub({ selector: 256 }), 'Unencodable', 'selector 256'],
@@ -57,7 +59,10 @@ test('SUB: every selector and mode slice 1 reads round trips; the rest are refus
   const body = (selmode: string, rest: string): Uint8Array => bytes('01' + '07'.repeat(16) + selmode + '0000' + rest)
   refuses(() => readSub(body('0401', '00')), 'BadCode')
   refuses(() => readSub(body('0302', '00' + '0101027531')), 'BadCode')
+  refuses(() => readSub(body('0201', '00' + '0101027531')), 'BadCode')
   refuses(() => readSub(body('0301', '00' + '00')), 'EmptyKey')
+  refuses(() => readSub(body('0301', '00' + '02' + '01027531' + '0207')), 'BadCount')
+  refuses(() => readSub(body('0301', '00' + '02' + '01027531' + '0207' + '00')), 'BadCount')
   refuses(() => readSub(body('0101', '00' + '00')), 'Trailing')
   refuses(() => readSub(body('0101', '02' + '0300' + '0007' + '0300' + '0008')), 'BadCursor')
   refuses(() => readSub(write((w) => { w.varintBig(2n ** 53n); w.raw(body('0101', '00').subarray(1)) })), 'UnsafeNumber')
@@ -79,19 +84,27 @@ test('SNAP: each part round trips; the place rides with the last part alone', ()
     [snap({ rows: [{ key: ['u1'], version: { epoch: 0, seq: 2 ** 47 }, value: 1 }] }), 'SeqTooBig', 'a version past its split'],
     [snap({ rows: [{ key: ['u1'], version: { epoch: 0, seq: 1 }, value: 0.5 }] }), 'FloatNotYet', 'a float'],
     [snap({ first: 1 as unknown as boolean }), 'Unencodable', 'a part that is not true or false'],
+    [snap({ last: false, place: null }), 'BadCount', 'a part of no row that is not the last'],
+    [snap({ first: false, last: false, place: null }), 'BadCount', 'a middle part of no row'],
     [snap({ sub: 2 ** 53 }), 'UnsafeNumber', 'a sub number past 2^53'],
   ]
   for (const [s, why, what] of cases) putRefuses(putSnap, s, why, what)
-  // The read: the format, the place on the last part, then each row's key, version and one value.
+  // The read: the format, the place on the last part, the count of rows (a u32), then each
+  // row's key, version and one value.
   const keyVersion = '01' + '01' + '02' + '7531' + '0007'
-  refuses(() => readSnap(3, bytes('01' + '0200' + '01' + '0300' + '0007' + '00')), 'BadCode')
-  refuses(() => readSnap(3, bytes('01' + '0100' + '00' + '00')), 'BadCursor')
-  refuses(() => readSnap(0, bytes('01' + '0100' + '01' + '00' + '0007' + '0101')), 'EmptyKey')
-  refuses(() => readSnap(0, bytes('01' + '0100' + '01' + keyVersion + '03' + '0101' + '01')), 'Trailing')
-  refuses(() => readSnap(0, bytes('01' + '0100' + '01' + keyVersion + '01' + '0c')), 'BadTag')
-  refuses(() => readSnap(0, bytes('01' + '0100' + '01' + keyVersion + '05' + '01')), 'PastEnd')
-  refuses(() => readSnap(4, bytes('01' + '0100' + '00')), 'BadFlags')
-  assert.equal(readSnap(0, bytes('01' + '0100' + '00')).rows.length, 0)
+  const one = '01000000'
+  refuses(() => readSnap(3, bytes('01' + '0200' + '01' + '0300' + '0007' + '00000000')), 'BadCode')
+  refuses(() => readSnap(3, bytes('01' + '0100' + '00' + '00000000')), 'BadCursor')
+  refuses(() => readSnap(0, bytes('01' + '0100' + one + '00' + '0007' + '0101')), 'EmptyKey')
+  refuses(() => readSnap(0, bytes('01' + '0100' + one + keyVersion + '03' + '0101' + '01')), 'Trailing')
+  refuses(() => readSnap(0, bytes('01' + '0100' + one + keyVersion + '01' + '0c')), 'BadTag')
+  refuses(() => readSnap(0, bytes('01' + '0100' + one + keyVersion + '05' + '01')), 'PastEnd')
+  refuses(() => readSnap(4, bytes('01' + '0100' + '00000000')), 'BadFlags')
+  refuses(() => readSnap(0, bytes('01' + '0100' + '00000000')), 'BadCount')
+  refuses(() => readSnap(1, bytes('01' + '0100' + '00000000')), 'BadCount')
+  refuses(() => readSnap(0, bytes('01' + '0100' + '000000')), 'PastEnd')
+  assert.equal(readSnap(3, bytes('01' + '0100' + '01' + '0300' + '0007' + '00000000')).rows.length, 0)
+  assert.equal(readSnap(0, bytes('01' + '0100' + one + keyVersion + '01' + '01')).rows.length, 1)
 })
 
 const rec = (seq: number, value: unknown = 'ab'): LogRecord => ({
@@ -103,17 +116,19 @@ const bareMark = (seq: number, number: bigint): LogRecord => ({
   seq, more: new Uint8Array(0), tail: new Uint8Array(0), body: { kind: 'mark', numbers: { mark: true, stream: DERIVER, number, floor: number }, slot: 9 },
 })
 
-test('DELTA: runs of records round trip, an empty run and a deriver\'s marks among them', () => {
+test('DELTA: runs of records round trip, a deriver\'s marks among them', () => {
   const delta = (over: Partial<Delta>): Delta => ({ sub: 1, touched: [at(3, 0, 7)], runs: [{ timeStep: 1700000000000, records: [rec(5)] }], ...over })
   for (const d of [
     delta({}),
-    delta({ touched: [at(0, 0, 1), at(4095, 2, 2 ** 47 - 1)], runs: [{ timeStep: 0, records: [] }, { timeStep: 12, records: [rec(6), bareMark(7, 2n ** 64n - 1n)] }, { timeStep: 2 ** 53 - 1, records: [rec(2 ** 53 - 1, 'x'.repeat(200))] }] }),
+    delta({ touched: [at(0, 0, 1), at(4095, 2, 2 ** 47 - 1)], runs: [{ timeStep: 0, records: [rec(4)] }, { timeStep: 12, records: [rec(6), bareMark(7, 2n ** 64n - 1n)] }, { timeStep: 2 ** 53 - 1, records: [rec(2 ** 53 - 1, 'x'.repeat(200))] }] }),
   ]) assert.deepEqual(again(putDelta, (_, b) => readDelta(b), d), d)
   const cases: [Delta, Why, string][] = [
     [delta({ runs: [] }), 'BadCount', 'a DELTA of no run'],
     [delta({ touched: [] }), 'BadCursor', 'no slot touched'],
-    [delta({ runs: [{ timeStep: -1, records: [] }] }), 'Unencodable', 'a time step below 0'],
-    [delta({ runs: [{ timeStep: 2 ** 53, records: [] }] }), 'UnsafeNumber', 'a time step past 2^53'],
+    [delta({ runs: [{ timeStep: 0, records: [] }] }), 'BadCount', 'a run of no record'],
+    [delta({ runs: [{ timeStep: 0, records: [rec(1)] }, { timeStep: 0, records: [] }] }), 'BadCount', 'a later run of no record'],
+    [delta({ runs: [{ timeStep: -1, records: [rec(1)] }] }), 'Unencodable', 'a time step below 0'],
+    [delta({ runs: [{ timeStep: 2 ** 53, records: [rec(1)] }] }), 'UnsafeNumber', 'a time step past 2^53'],
     [delta({ runs: [{ timeStep: 0, records: [rec(2 ** 53)] }] }), 'UnsafeNumber', 'a slot sequence past 2^53'],
     [delta({ runs: [{ timeStep: 0, records: [rec(1, 0.5)] }] }), 'FloatNotYet', 'a float in a record'],
     [delta({ sub: 2 ** 53, runs: [] }), 'BadCount', 'wire\'s name before UnsafeNumber'],
@@ -127,6 +142,8 @@ test('DELTA: the read refuses by wire\'s names, and a number past 2^53 only at i
   const delta = (runs: string): Uint8Array => bytes('01' + '01' + '0300' + '0007' + runs)
   assert.equal(readDelta(delta('01' + '00' + '01' + recBytes)).runs[0]?.records.length, 1)
   refuses(() => readDelta(delta('00')), 'BadCount')
+  refuses(() => readDelta(delta('01' + '00' + '00')), 'BadCount')
+  refuses(() => readDelta(delta('02' + '00' + '01' + recBytes + '00' + '00')), 'BadCount')
   refuses(() => readDelta(bytes('01' + '00' + '01' + '00' + '00')), 'BadCursor')
   refuses(() => readDelta(delta('01' + '00' + '02' + recBytes)), 'PastEnd')
   refuses(() => readDelta(delta('01' + '00' + '01' + recBytes + '00')), 'Trailing')

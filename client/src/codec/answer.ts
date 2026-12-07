@@ -3,8 +3,8 @@
 // | # | Field | Bytes | When |
 // |---|---|---|---|
 // | 1 | ask number | varint | always |
-// | 2 | stage | u8, 0 to 2 (11.6) | always |
-// | 3 | code | u8: 0 done, else a refusal code (11.7) | always |
+// | 2 | stage | u8: 0 in slice 1; 1 and 2 NotZero, past 2 BadCode (11.6) | always |
+// | 3 | code | u8: 0 done, else one of 11.7's refusal codes (BadCode for any other) | always |
 // | 4 | version | a position | flag bit 3 |
 // | 5 | skipped | flag bit 0, no byte | |
 // | 6 | retry after | varint, milliseconds | code no-leader, moved, retry or 70 to 89 |
@@ -18,8 +18,9 @@
 // The bytes say which fields follow, so a reader needs no memory of the ask. **One legal
 // form**: bits 0, 2 and 3 only with code 0; bit 0 with bit 3 clear; bits 2 and 3 not both; bit 1
 // never with wrong-cluster (124), since a failed check is answered with it clear. Flags that do
-// not fit are refused BadFlags. A refusal code is not checked against 11.7's list, as a
-// record's outcome code is not: it decides only which of fields 6 to 9 follow.
+// not fit are refused BadFlags. The code is 0 or one of the 72 refusal codes 11.7 names (0 to
+// 26, 50 to 59, 70 to 75, 90 to 93, 100 to 109, 120 to 128, 140 to 146), checked before the
+// flags, so an unnamed code is BadCode: the client never reads a refusal it cannot name.
 //
 // **Field 12**, in order: the resource id (id16); the protocol version (u8); the home group's
 // incarnation (varint); the method table, a varint count, 0 until slice 4 (NotZero); the layout,
@@ -27,8 +28,12 @@
 // the slot's version as four zero bytes (NotZero); the groups, a varint count, each a group
 // number (u16), an incarnation (varint), a varint count of members, each a peer id (u64, a
 // bigint), a member id (id16) and an address (text), then the leader hint, a member index (u8),
-// 255 for none. A layout's runs each hold a slot or more, rise, do not overlap and end by slot
-// 4,095 (BadLayout); a leader hint is below its group's count of members, or 255 (BadCode).
+// 255 for none. The layout has one legal form, the whole map: its runs start at slot 0, each
+// where the last ended, each of a slot or more, and end at exactly 4,096; two touching runs are
+// never of one group; the groups' numbers strictly rise, and every run's group is listed; a
+// group's members strictly rise by peer id. Anything else is BadLayout. A leader hint is below
+// its group's count of members, or 255 (BadCode). As in wire, a run whose group is not listed
+// is found only once every group is read, so a later group's own fault is named first.
 //
 // The ask number, the retry after, the method table version and the incarnations are
 // JavaScript numbers, refused UnsafeNumber from 2^53 once every other check has passed. A run's
@@ -43,7 +48,7 @@ import { readValue, putValue } from './value.ts'
 import { type Parts, putPosition, readPosition } from './version.ts'
 import { ANSWER, beginMessage, checkFlags, endMessage } from './frame.ts'
 import { checkId16, readId16 } from './cursor.ts'
-import { STAGE_MAX } from './ask.ts'
+import { checkStage, readStage } from './ask.ts'
 
 /** Flag bit 0: skipped (field 5). */
 export const SKIPPED = 1
@@ -58,6 +63,11 @@ export const HAS_VERSION = 8
 export const DONE = 0
 /** wrong-cluster (11.7): a failed resource check. */
 export const WRONG_CLUSTER = 124
+
+/** Whether a code is 0, done, or one of the refusal codes SHAPES 11.7 names. */
+export const isNamed = (code: number): boolean =>
+  (code >= 0 && code <= 26) || (code >= 50 && code <= 59) || (code >= 70 && code <= 75) || (code >= 90 && code <= 93)
+  || (code >= 100 && code <= 109) || (code >= 120 && code <= 128) || (code >= 140 && code <= 146)
 /** A leader hint that names no member. */
 export const NO_LEADER_HINT = 255
 
@@ -120,33 +130,47 @@ const putCheckAnswer = (w: Writer, c: CheckAnswer): boolean => {
   w.varint(0)
   w.varint(c.layout.length)
   let next = 0
+  let before = -1
   for (const run of c.layout) {
     const first = checkUint(run.first, 0xffff, 'first slot')
     const past = isWide(run.len, 'run length')
     const group = checkUint(run.group, 0xffff, 'group number')
-    if (past || run.len === 0 || first < next || first + run.len > SLOTS) throw new Refused('BadLayout')
+    if (past || first !== next || run.len === 0 || run.len > SLOTS - next) throw new Refused('BadLayout', 'a run that is not where the last ended')
+    if (group === before) throw new Refused('BadLayout', 'two touching runs of one group')
     w.u16(first)
     w.varint(run.len)
     w.u16(group)
     w.u32(0)
-    next = first + run.len
+    before = group
+    next += run.len
   }
+  if (next !== SLOTS) throw new Refused('BadLayout', 'a layout that does not end at slot 4,096')
   w.varint(c.groups.length)
+  const listed = new Set<number>()
+  let last = -1
   for (const g of c.groups) {
-    w.u16(checkUint(g.number, 0xffff, 'group number'))
+    const number = checkUint(g.number, 0xffff, 'group number')
+    w.u16(number)
     wide = isWide(g.incarnation, 'incarnation') || wide
     w.varint(wide ? 0 : g.incarnation)
     w.varint(g.members.length)
+    let peerBefore = -1n
     for (const m of g.members) {
       if (!(typeof m.peer === 'bigint' && m.peer >= 0n && m.peer < 1n << 64n)) throw new Refused('Unencodable', `a peer id of ${String(m.peer)}`)
       w.u64(m.peer)
       w.raw(checkId16(m.id, 'member id'))
       putText(w, m.address)
+      if (m.peer <= peerBefore) throw new Refused('BadLayout', 'members that do not rise by peer id')
+      peerBefore = m.peer
     }
     const leader = checkUint(g.leader, 0xff, 'leader hint')
     if (leader !== NO_LEADER_HINT && leader >= g.members.length) throw new Refused('BadCode', 'a leader hint past the members')
     w.u8(leader)
+    if (number <= last) throw new Refused('BadLayout', 'groups that do not rise')
+    last = number
+    listed.add(number)
   }
+  if (c.layout.some((run) => !listed.has(run.group))) throw new Refused('BadLayout', 'a run whose group is not listed')
   return wide
 }
 
@@ -159,9 +183,9 @@ export const putAnswer = (w: Writer, a: Answer): void => {
     const at = beginMessage(w, ANSWER, flags)
     let wide = isWide(a.ask, 'ask number')
     w.varint(wide ? 0 : a.ask)
-    if (checkUint(a.stage, 0xff, 'stage') > STAGE_MAX) throw new Refused('BadCode', `stage ${a.stage}`)
-    w.u8(a.stage)
+    w.u8(checkStage(a.stage))
     const code = checkUint(a.code, 0xff, 'code')
+    if (!isNamed(code)) throw new Refused('BadCode', `code ${code}`)
     w.u8(code)
     checkAnswerFlags(flags, code)
     if (a.version !== null) putPosition(w, a.version.epoch, a.version.seq)
@@ -198,32 +222,46 @@ const readCheckAnswer = (r: Reader): CheckAnswer => {
   const runs = r.varintOrBig()
   const layout: LayoutRun[] = []
   let next = 0
+  let before = -1
   for (let i = 0; i < runs; i++) {
     const first = r.u16()
     const len = r.varintOrBig()
     const group = r.u16()
     if (r.u32() !== 0) throw new Refused('NotZero', 'a slot version')
-    // A length past 2^53 reads as Infinity, so its run ends past slot 4,095.
-    if (len === 0 || first < next || first + len > SLOTS) throw new Refused('BadLayout')
-    next = first + len
+    // A length past 2^53 reads as Infinity, so it is past the slots left; nothing is summed
+    // before the length is checked against them.
+    if (first !== next || len === 0 || len > SLOTS - next) throw new Refused('BadLayout', 'a run that is not where the last ended')
+    if (group === before) throw new Refused('BadLayout', 'two touching runs of one group')
+    before = group
+    next += len
     layout.push({ first, len, group })
   }
+  if (next !== SLOTS) throw new Refused('BadLayout', 'a layout that does not end at slot 4,096')
   const count = r.varintOrBig()
   const groups: Group[] = []
+  const listed = new Set<number>()
+  let last = -1
   for (let i = 0; i < count; i++) {
     const number = r.u16()
     const incarnation = r.varintOrBig()
     const n = r.varintOrBig()
     const members: Member[] = []
+    let peerBefore = -1n
     for (let k = 0; k < n; k++) {
       const peer = r.u64()
       const id = readId16(r)
       members.push({ peer, id, address: readText(r) })
+      if (peer <= peerBefore) throw new Refused('BadLayout', 'members that do not rise by peer id')
+      peerBefore = peer
     }
     const leader = r.u8()
     if (leader !== NO_LEADER_HINT && leader >= n) throw new Refused('BadCode', 'a leader hint past the members')
+    if (number <= last) throw new Refused('BadLayout', 'groups that do not rise')
+    last = number
+    listed.add(number)
     groups.push({ number, incarnation, members, leader })
   }
+  if (layout.some((run) => !listed.has(run.group))) throw new Refused('BadLayout', 'a run whose group is not listed')
   return { resource, version, incarnation, layout, groups }
 }
 
@@ -232,9 +270,9 @@ export const readAnswer = (flags: number, body: Uint8Array): Answer => {
   checkFlags(ANSWER, flags)
   const r = new Reader(body)
   const ask = r.varintOrBig()
-  const stage = r.u8()
-  if (stage > STAGE_MAX) throw new Refused('BadCode', `stage ${stage}`)
+  const stage = readStage(r)
   const code = r.u8()
+  if (!isNamed(code)) throw new Refused('BadCode', `code ${code}`)
   checkAnswerFlags(flags, code)
   const version = flags & HAS_VERSION ? readPosition(r) : null
   const retryAfter = hasRetry(code) ? r.varintOrBig() : null

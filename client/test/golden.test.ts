@@ -40,7 +40,7 @@ const GOLDEN = new URL('../../crates/wire/golden/', import.meta.url)
  * At least this many files are checked: every file of SHAPES 1 to 5 and an ask's items, at M1
  * (124), and since C3 every link message's, frame's and cursor's file of W1 (111).
  */
-const BUILT_AT_LEAST = 235
+const BUILT_AT_LEAST = 298
 
 type J = any
 
@@ -458,6 +458,9 @@ test('every golden file of a form the codec builds encodes to its bytes, decodes
   const checkedForms: string[] = []
   const marks: string[] = []
   const notBuilt: string[] = []
+  // Each file's fault is kept and all are named at the end, so one run shows every file a
+  // change of wire's moved, not only the first.
+  const faults: string[] = []
   for (const file of files) {
     const name = file.slice(0, -4)
     const { meaning, bytes } = parse(file, readFileSync(new URL(file, GOLDEN), 'utf8'))
@@ -465,6 +468,7 @@ test('every golden file of a form the codec builds encodes to its bytes, decodes
     if (form === undefined) { notBuilt.push(name); continue }
     if (holdsMark(meaning) || name.includes('mark')) marks.push(name)
     const r = new Reader(bytes)
+    try {
     if (typeof meaning.refused === 'string') {
       assert.throws(() => form.read(r), (e: unknown) => {
         assert.ok(e instanceof Refused, `${name}: threw ${String(e)}, not a refusal`)
@@ -479,13 +483,18 @@ test('every golden file of a form the codec builds encodes to its bytes, decodes
       assert.deepEqual(form.read(r), plain(meaning), `${name}: the bytes decode to another meaning`)
       assert.ok(r.done(), `${name}: bytes are left after the meaning`)
     }
+    } catch (e) {
+      faults.push(e instanceof Error ? e.message : `${name}: ${String(e)}`)
+    }
     checked.push(name)
     checkedForms.push(meaning.form)
   }
+  assert.deepEqual(faults, [], `${faults.length} golden files fail`)
   assert.ok(checked.length >= BUILT_AT_LEAST, `only ${checked.length} files checked, of ${BUILT_AT_LEAST} at least`)
-  // Since M1, 19 files hold a mark or name one; every one is checked (C2m). W1 adds five: an
-  // ask's bare mark and marked write, their two mismatches, and a DELTA's run with a bare mark.
-  assert.ok(marks.length >= 24, `only ${marks.length} files with a mark checked, of 24 at least`)
+  // Since M1, 19 files hold a mark or name one; every one is checked (C2m). W1's reviewed end
+  // adds six: an ask's bare mark and marked write, their two mismatches, a DELTA's run with a
+  // bare mark, and a bare mark with an early stage.
+  assert.ok(marks.length >= 25, `only ${marks.length} files with a mark checked, of 25 at least`)
   const formsChecked = new Set(checkedForms)
   for (const form of Object.keys(FORMS)) assert.ok(formsChecked.has(form), `no file of form ${form} was checked`)
   console.log(`golden: ${checked.length} checked, ${marks.length} of them with a mark, ${notBuilt.length} of forms not built yet`)

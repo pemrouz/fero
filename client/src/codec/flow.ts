@@ -2,26 +2,31 @@
 //
 // **SUB**: the sub number (varint), the resource id (id16), the selector kind (u8), the mode
 // (u8), the group number (u16), the cursor's slots (3.3 fields 4 to 6, empty for "from now"),
-// then the selector's body: for kinds 2 and 3, a partition's key as 5.1's row-key list. No flag
-// in slice 1. Selector kinds read here: 1 the whole resource, 2 one partition (slice 4's, its
-// body drawn) and 3 a one-time read, which is a SUB in state mode (11.8); modes 1 `state` and 2
-// `log`.
+// then the selector's body: for kind 3, a partition's key as 5.1's row-key list of exactly one
+// step, the partition (`record-key.1`; BadCount for more). No flag in slice 1. Selector kinds
+// read here: 1 the whole resource and 3 a one-time read, which is a SUB in state mode (11.8);
+// kind 2, one partition, is slice 4's and refused BadCode until the owner rules on it, as in
+// wire. Modes 1 `state` and 2 `log`.
 //
 // **SNAP**, a picture: the sub number, the format (u16, 1), the part in the flags (bit 0 first,
 // bit 1 last), the picture's place (3.3 fields 4 to 6, at least one slot) with the last part
-// only, the count of rows (varint), then each row: its key (a row-key list), its version (a
-// position) and its bytes (`bytes` holding exactly one value).
+// only, the count of rows (u32, so a server can fill it last), then each row: its key (a
+// row-key list), its version (a position) and its bytes (`bytes` holding exactly one value). A
+// part that is not the last holds a row or more (BadCount); the last may hold none, since its
+// place still says where the picture stands.
 //
 // **DELTA**: the sub number, the slots touched (at least one), the count of runs (varint, at
 // least one), then each run: a time step (varint, milliseconds), a count of records (varint)
-// and the records, as 5.2, the log's own bytes. A run may hold no record.
+// and the records, as 5.2, the log's own bytes. A run is one batch and holds a record or more
+// (BadCount), since a leader seals no batch of no record (5.3 field 7).
 //
 // **END**: the sub number, the code (u8): moved (141), expired (104), retry (142), end (143),
 // backpressure (72), bad-cursor (105), redeployed (106) or view-too-big (107); where (text) with
 // moved; the earliest place still kept (3.3 fields 4 to 6, at least one slot) with expired.
 //
 // Each reader takes the whole body (Trailing) and refuses by name a code its field does not
-// name (BadCode), a row key with no step (EmptyKey), and a DELTA of no run (BadCount); the slots
+// name (BadCode), a row key with no step (EmptyKey), and a DELTA of no run or a run of no record
+// (BadCount); the slots
 // read as cursor.ts reads them. A DELTA's records are read by record.ts, as a batch's are: a
 // record kind or change type a reader must understand and does not stops the read
 // (MustUnderstand, `subscribe.42`'s marker), and the caller decides what a subscriber does then
@@ -68,7 +73,7 @@ export const ENDED = 143
 /** The codes an END takes (7.6). */
 const END_CODES: readonly number[] = [MOVED, EXPIRED, RETRY, ENDED, BACKPRESSURE, BAD_CURSOR, REDEPLOYED, VIEW_TOO_BIG]
 
-/** A SUB. `cursor` may be empty ("from now"); `key` is the partition's, for selector kinds 2 and 3. */
+/** A SUB. `cursor` may be empty ("from now"); `key` is the partition's, one step, for selector kind 3. */
 export interface Sub { sub: number, resource: Uint8Array, selector: number, mode: number, group: number, cursor: SlotAt[], key: Step[] | null }
 
 /** One row of a picture: its key, its version and its value. */
@@ -88,9 +93,16 @@ export interface End { sub: number, code: number, where: string | null, earliest
 
 /** Refuses a selector or a mode SHAPES does not name for a SUB, or a one-time read in log mode. */
 const checkSelector = (selector: number, mode: number): void => {
-  if (!(selector === WHOLE || selector === PARTITION || selector === ONE_READ) || !(mode === STATE || mode === LOG) || (selector === ONE_READ && mode !== STATE)) {
+  if (!(selector === WHOLE || selector === ONE_READ) || !(mode === STATE || mode === LOG) || (selector === ONE_READ && mode !== STATE)) {
     throw new Refused('BadCode', `selector ${selector} in mode ${mode}`)
   }
+}
+
+/** A partition's key: one step, the partition (`record-key.1`). No step is EmptyKey, two or more BadCount. */
+const readPartitionKey = (r: Reader): Step[] => {
+  const key = readRowKey(r)
+  if (key.length !== 1) throw new Refused('BadCount', `a partition's key of ${key.length} steps`)
+  return key
 }
 
 /** A row key's list that names a row: at least one step. */
@@ -126,6 +138,7 @@ export const putSub = (w: Writer, s: Sub): void => {
     } else {
       if (s.key === null) throw new Refused('Unencodable', `selector ${selector} with no key`)
       putRowKey(w, s.key)
+      if (s.key.length !== 1) throw new Refused('BadCount', `a partition's key of ${s.key.length} steps`)
     }
     if (wide) throw new Refused('UnsafeNumber', 'a sub number of 2^53 or more')
     endMessage(w, at)
@@ -145,7 +158,7 @@ export const readSub = (body: Uint8Array): Sub => {
   checkSelector(selector, mode)
   const group = r.u16()
   const cursor = readSlots(r, true)
-  const key = selector === WHOLE ? null : readRowKey(r)
+  const key = selector === WHOLE ? null : readPartitionKey(r)
   if (!r.done()) throw new Refused('Trailing')
   if (!(sub < SAFE_END)) throw new Refused('UnsafeNumber', 'a sub number of 2^53 or more')
   return { sub, resource, selector, mode, group, cursor, key }
@@ -182,7 +195,9 @@ export const putSnap = (w: Writer, s: Snap): void => {
     } else if (s.place !== null) {
       throw new Refused('Unencodable', 'a place on a part that is not the last')
     }
-    w.varint(s.rows.length)
+    if (!Array.isArray(s.rows)) throw new Refused('Unencodable', 'rows that are not a list')
+    if (s.rows.length === 0 && !s.last) throw new Refused('BadCount', 'a part of no row that is not the last')
+    w.u32(checkUint(s.rows.length, 0xffffffff, 'count of rows'))
     for (const row of s.rows) {
       putRowKey(w, row.key)
       putPosition(w, row.version.epoch, row.version.seq)
@@ -204,7 +219,10 @@ export const readSnap = (flags: number, body: Uint8Array): Snap => {
   if (r.u16() !== ROWS) throw new Refused('BadCode', 'a picture format other than 1')
   const last = (flags & LAST) !== 0
   const place = last ? readSlots(r, false) : null
-  const count = r.varintOrBig()
+  const count = r.u32()
+  // A part of no row says nothing unless it is the last, whose place says where the picture
+  // stands; with or without it, a picture would have two forms.
+  if (count === 0 && !last) throw new Refused('BadCount', 'a part of no row that is not the last')
   const rows: Row[] = []
   for (let i = 0; i < count; i++) {
     const key = readRowKey(r)
@@ -232,6 +250,7 @@ export const putDelta = (w: Writer, d: Delta): void => {
     for (const run of d.runs) {
       wide = isWide(run.timeStep, 'time step') || wide
       w.varint(wide ? 0 : run.timeStep)
+      if (run.records.length === 0) throw new Refused('BadCount', 'a run of no record')
       w.varint(run.records.length)
       for (const rec of run.records) putRecord(w, rec)
     }
@@ -254,6 +273,8 @@ export const readDelta = (body: Uint8Array): Delta => {
   for (let i = 0; i < count; i++) {
     const timeStep = r.varintOrBig()
     const n = r.varintOrBig()
+    // A run is one batch, and a leader seals no batch of no record (5.3 field 7).
+    if (n === 0) throw new Refused('BadCount', 'a run of no record')
     const records: LogRecord[] = []
     // Each record takes two bytes at least, so a count past the bytes left ends in PastEnd.
     for (let k = 0; k < n; k++) records.push(readRecordLoose(r))

@@ -6,7 +6,7 @@ import { Reader, Writer, type Why } from '../src/codec/num.ts'
 import { readMessage } from '../src/codec/frame.ts'
 import { type Hello, type Ping, putHello, putPing, readHello, readPing } from '../src/codec/link.ts'
 import { type Ask, type AskNumbers, putAsk, readAsk } from '../src/codec/ask.ts'
-import { type Answer, type CheckAnswer, putAnswer, readAnswer } from '../src/codec/answer.ts'
+import { type Answer, type CheckAnswer, type Group, putAnswer, readAnswer } from '../src/codec/answer.ts'
 import { hex, bytes, refuses, write } from './bytes.ts'
 
 /** Writes a message with `put`, then reads it back whole with `read`. */
@@ -81,7 +81,7 @@ test('ASK: each kind round trips, a deriver\'s numbers as bigints past 2^53', ()
   const check = { name: 'orders', version: 1, incarnation: 0 }
   const asks: Ask[] = [
     ask({}),
-    ask({ check, copy: 2 ** 53 - 1, timeLeft: 0, stage: 2 }),
+    ask({ check, copy: 2 ** 53 - 1, timeLeft: 0 }),
     ask({ numbers: marks(2n ** 64n - 1n, 2n ** 53n + 1n, 0n), item: { kind: 'write', write: { change: { type: 'insert', rows: ['l'], path: [], at: 2, value: 7 }, guard: { kind: 'absent' }, marked: true } } }),
     ask({ numbers: marks(77055n, 76801n, 76801n), item: { kind: 'mark', slot: 4095 } }),
     ask({ kind: 'call', rows: ['u1'], path: ['cart', 0], item: null, call: { method: 'add', arg: { n: [1, undefined] } } }),
@@ -104,6 +104,8 @@ test('ASK: the writer refuses in the read\'s order, and leaves the writer as it 
     [ask({ ask: -1 }), 'Unencodable', 'a negative ask number'],
     [ask({ resource: new Uint8Array(4) }), 'Unencodable', 'a short resource id'],
     [ask({ stage: 3 }), 'BadCode', 'stage 3'],
+    [ask({ stage: 1 }), 'NotZero', 'stage 1, named but not built'],
+    [ask({ stage: 2 }), 'NotZero', 'stage 2, named but not built'],
     [ask({ numbers: { mark: true, stream: 9n, number: 1n, floor: 1n, before: 0n } }), 'BadMark', 'marks on a plain stream'],
     [ask({ numbers: plain(DERIVER, 1, 1, 0) }), 'BadMark', 'plain numbers on a deriver\'s stream'],
     [ask({ numbers: plain(1n << 64n, 1, 1, 0) }), 'Unencodable', 'a stream past 64 bits'],
@@ -182,7 +184,7 @@ test('ANSWER: each code\'s fields round trip, and only with their code', () => {
     { ...base, skipped: true },
     { ...base, result: { value: undefined } },
     { ...base, result: { value: { total: 12 } } },
-    { ...base, stage: 2, methods: 2 ** 53 - 1 },
+    { ...base, methods: 2 ** 53 - 1 },
     { ...base, code: 141, retryAfter: 0, where: '10.0.0.2:7000' },
     { ...base, code: 140, retryAfter: 250 },
     { ...base, code: 75, retryAfter: 100 },
@@ -190,7 +192,8 @@ test('ANSWER: each code\'s fields round trip, and only with their code', () => {
     { ...base, code: 56, reason: 'threw' },
     { ...base, code: 144 },
     { ...base, code: 1 },
-    { ...base, code: 255 },
+    { ...base, code: 26 },
+    { ...base, code: 146 },
     { ...base, check },
     { ...base, code: 50, current: { epoch: 0, seq: 80 }, check },
     { ...base, version: { epoch: 0, seq: 77 }, check },
@@ -205,6 +208,11 @@ test('ANSWER: each code\'s fields round trip, and only with their code', () => {
     [{ ...base, result: { value: 1 }, version: { epoch: 0, seq: 1 } }, 'BadFlags', 'a result with a version'],
     [{ ...base, code: 124, check }, 'BadFlags', 'a check\'s answer with wrong-cluster'],
     [{ ...base, stage: 3 }, 'BadCode', 'stage 3'],
+    [{ ...base, stage: 1 }, 'NotZero', 'stage 1, named but not built'],
+    [{ ...base, stage: 2 }, 'NotZero', 'stage 2, named but not built'],
+    [{ ...base, code: 27 }, 'BadCode', 'code 27, which 11.7 does not name'],
+    [{ ...base, code: 255 }, 'BadCode', 'code 255'],
+    [{ ...base, code: 147, skipped: true }, 'BadCode', 'an unnamed code before the flags'],
     [{ ...base, code: 256 }, 'Unencodable', 'code 256'],
     [{ ...base, retryAfter: 5 }, 'Unencodable', 'a retry after with done'],
     [{ ...base, code: 140 }, 'Unencodable', 'no-leader with no retry after'],
@@ -219,13 +227,23 @@ test('ANSWER: each code\'s fields round trip, and only with their code', () => {
     [{ ...base, check: { ...check, layout: [{ first: 0, len: 0, group: 0 }] } }, 'BadLayout', 'a run of no slot'],
     [{ ...base, check: { ...check, layout: [{ first: 0, len: 2049, group: 0 }, { first: 2048, len: 2048, group: 1 }] } }, 'BadLayout', 'runs that overlap'],
     [{ ...base, check: { ...check, layout: [{ first: 2048, len: 1, group: 0 }, { first: 0, len: 1, group: 1 }] } }, 'BadLayout', 'runs that fall'],
-    [{ ...base, check: { ...check, layout: [{ first: 4095, len: 2, group: 0 }] } }, 'BadLayout', 'a run past slot 4,095'],
-    [{ ...base, check: { ...check, layout: [{ first: 1, len: 2 ** 53, group: 0 }] } }, 'BadLayout', 'a run past 2^53'],
+    [{ ...base, check: { ...check, layout: [{ first: 0, len: 4097, group: 0 }] } }, 'BadLayout', 'a run past slot 4,095'],
+    [{ ...base, check: { ...check, layout: [{ first: 0, len: 2048, group: 0 }, { first: 2048, len: 2 ** 53, group: 1 }] } }, 'BadLayout', 'a run past 2^53'],
+    [{ ...base, check: { ...check, layout: [] } }, 'BadLayout', 'no run'],
+    [{ ...base, check: { ...check, layout: [{ first: 0, len: 2048, group: 0 }] } }, 'BadLayout', 'a layout short of slot 4,096'],
+    [{ ...base, check: { ...check, layout: [{ first: 1, len: 4095, group: 0 }] } }, 'BadLayout', 'a layout that starts past slot 0'],
+    [{ ...base, check: { ...check, layout: [{ first: 0, len: 2000, group: 0 }, { first: 2001, len: 2095, group: 1 }] } }, 'BadLayout', 'a gap'],
+    [{ ...base, check: { ...check, layout: [{ first: 0, len: 2048, group: 0 }, { first: 2048, len: 2048, group: 0 }] } }, 'BadLayout', 'two touching runs of one group'],
+    [{ ...base, check: { ...check, layout: [{ first: 0, len: 4096, group: 2 }] } }, 'BadLayout', 'a run whose group is not listed'],
+    [{ ...base, check: { ...check, groups: [check.groups[1] as Group, check.groups[0] as Group] } }, 'BadLayout', 'groups that fall'],
+    [{ ...base, check: { ...check, groups: [check.groups[0] as Group, check.groups[0] as Group, check.groups[1] as Group] } }, 'BadLayout', 'a group twice'],
+    [{ ...base, check: { ...check, groups: [{ ...(check.groups[0] as Group), members: [...(check.groups[0] as Group).members].reverse() }, check.groups[1] as Group] } }, 'BadLayout', 'members that fall'],
+    [{ ...base, check: { ...check, groups: [{ ...(check.groups[0] as Group), leader: 0, members: [{ peer: 4n, id: id(1), address: 'a' }, { peer: 4n, id: id(2), address: 'b' }] }, check.groups[1] as Group] } }, 'BadLayout', 'one peer id twice'],
     [{ ...base, check: { ...check, groups: [{ number: 0, incarnation: 0, leader: 1, members: [] }] } }, 'BadCode', 'a leader hint past the members'],
     [{ ...base, check: { ...check, incarnation: 2 ** 53 } }, 'UnsafeNumber', 'an incarnation past 2^53'],
     [{ ...base, check: { ...check, groups: [{ number: 0, incarnation: 0, leader: 255, members: [{ peer: -1n, id: id(1), address: 'a' }] }] } }, 'Unencodable', 'a negative peer id'],
-    // wire's names before UnsafeNumber.
-    [{ ...base, code: 140, retryAfter: 2 ** 53, check: { ...check, layout: [] , groups: [{ number: 0, incarnation: 0, leader: 3, members: [] }] } }, 'BadCode', 'a bad leader hint, with a retry after past 2^53'],
+    // wire's names before UnsafeNumber, and a group's own fault before a run's unlisted group.
+    [{ ...base, code: 140, retryAfter: 2 ** 53, check: { ...check, groups: [{ number: 0, incarnation: 0, leader: 3, members: [] }] } }, 'BadCode', 'a bad leader hint, with a retry after past 2^53'],
   ]
   for (const [a, why, what] of cases) putRefuses(putAnswer, a, why, what)
 })
@@ -233,21 +251,48 @@ test('ANSWER: each code\'s fields round trip, and only with their code', () => {
 test('ANSWER: the read refuses by wire\'s names, in wire\'s order', () => {
   // Ask 3, stage, code, then the fields the flags and the code say.
   refuses(() => readAnswer(0, body('03' + '03' + '00' + '00')), 'BadCode')
+  refuses(() => readAnswer(0, body('03' + '01' + '00' + '00')), 'NotZero')
+  refuses(() => readAnswer(0, body('03' + '02' + '1b' + '00')), 'NotZero')
+  refuses(() => readAnswer(0, body('03' + '00' + '1b' + '00')), 'BadCode')
+  refuses(() => readAnswer(1, body('03' + '00' + '93' + '00')), 'BadCode')
+  refuses(() => readAnswer(0, body('03' + '00' + 'ff' + '00')), 'BadCode')
   refuses(() => readAnswer(1, body('03' + '00' + '32' + '0050' + '00')), 'BadFlags')
   refuses(() => readAnswer(16, body('03' + '00' + '00' + '00')), 'BadFlags')
   refuses(() => readAnswer(0, body('03' + '00' + '00' + '00' + '00')), 'Trailing')
   // A check's answer: resource, version 1, incarnation 0, no method, the layout, the groups.
-  const check = (layout: string, groups = '00'): Uint8Array => body('03' + '00' + '00' + '00' + '07'.repeat(16) + '01' + '00' + '00' + layout + groups)
-  assert.equal(readAnswer(2, check('01' + '0000' + '8020' + '0000' + '00000000'))?.check?.layout[0]?.len, 4096)
+  // A run: its first slot (u16), its length (varint), its group (u16), four zero bytes. A group:
+  // its number (u16), its incarnation, its members, its leader hint.
+  const run = (first: string, len: string, group: string): string => first + len + group + '00000000'
+  const whole = '01' + run('0000', '8020', '0000')
+  const group = (number: string, members = '00', leader = 'ff'): string => number + '00' + members + leader
+  const member = (peer: string): string => peer + '07'.repeat(16) + '0161'
+  const check = (layout: string, groups = '01' + group('0000')): Uint8Array => body('03' + '00' + '00' + '00' + '07'.repeat(16) + '01' + '00' + '00' + layout + groups)
+  assert.equal(readAnswer(2, check(whole))?.check?.layout[0]?.len, 4096)
   refuses(() => readAnswer(2, check('01' + '0000' + '8020' + '0000' + '00000001')), 'NotZero')
-  refuses(() => readAnswer(2, check('01' + '0100' + '8020' + '0000' + '00000000')), 'BadLayout')
-  // A run whose first slot and length add up past 2^64: BadLayout (client DESIGN 3.3, C3's pick 4).
-  refuses(() => readAnswer(2, check('01' + '0100' + 'ffffffffffffffffff01' + '0000' + '00000000')), 'BadLayout')
-  refuses(() => readAnswer(2, check('01' + '0000' + 'ffffffffffffffffff02' + '0000' + '00000000')), 'BigVarint')
+  refuses(() => readAnswer(2, check('01' + run('0100', 'ff1f', '0000'))), 'BadLayout')
+  refuses(() => readAnswer(2, check('01' + run('0000', '8010', '0000'))), 'BadLayout')
+  refuses(() => readAnswer(2, check('00')), 'BadLayout')
+  refuses(() => readAnswer(2, check('02' + run('0000', '8010', '0000') + run('0008', '8010', '0000'))), 'BadLayout')
+  // A run past the slots left, its length near 2^64: BadLayout, with nothing summed first.
+  refuses(() => readAnswer(2, check('02' + run('0000', '8010', '0000') + run('0008', '9cffffffffffffffff01', '0100'), '02' + group('0000') + group('0100'))), 'BadLayout')
+  refuses(() => readAnswer(2, check('01' + run('0000', 'ffffffffffffffffff02', '0000'))), 'BigVarint')
   // The slot version's NotZero is seen before the run's layout.
   refuses(() => readAnswer(2, check('01' + '0000' + '00' + '0000' + '00000001')), 'NotZero')
-  refuses(() => readAnswer(2, check('00', '01' + '0000' + '00' + '00' + '00')), 'BadCode')
-  assert.equal(readAnswer(2, check('00', '01' + '0000' + '00' + '00' + 'ff'))?.check?.groups[0]?.leader, 255)
+  refuses(() => readAnswer(2, check(whole, '01' + group('0000', '00', '00'))), 'BadCode')
+  assert.equal(readAnswer(2, check(whole))?.check?.groups[0]?.leader, 255)
+  // Groups rise; members rise by peer id; each run's group is listed.
+  const halves = '02' + run('0000', '8010', '0000') + run('0008', '8010', '0100')
+  assert.equal(readAnswer(2, check(halves, '02' + group('0000') + group('0100')))?.check?.groups.length, 2)
+  refuses(() => readAnswer(2, check(halves, '02' + group('0100') + group('0000'))), 'BadLayout')
+  refuses(() => readAnswer(2, check(halves, '03' + group('0000') + group('0000') + group('0100'))), 'BadLayout')
+  refuses(() => readAnswer(2, check(halves, '01' + group('0000'))), 'BadLayout')
+  refuses(() => readAnswer(2, check(whole, '01' + group('0000', '02' + member('0200000000000000') + member('0100000000000000')))), 'BadLayout')
+  refuses(() => readAnswer(2, check(whole, '01' + group('0000', '02' + member('0100000000000000') + member('0100000000000000')))), 'BadLayout')
+  assert.equal(readAnswer(2, check(whole, '01' + group('0000', '02' + member('0100000000000000') + member('0200000000000000'), '01')))?.check?.groups[0]?.members.length, 2)
+  // A run whose group is unlisted is found only once every group is read, so a later group's
+  // own fault comes first, as in wire.
+  refuses(() => readAnswer(2, check('01' + run('0000', '8020', '0500'), '02' + group('0000') + group('0100', '00', '00'))), 'BadCode')
+  refuses(() => readAnswer(2, check('01' + run('0000', '8020', '0500'), '02' + group('0100') + group('0000'))), 'BadLayout')
   refuses(() => readAnswer(2, body('03' + '00' + '00' + '00' + '07'.repeat(16) + '01' + '00' + '01' + '00' + '00')), 'NotZero')
   // A retry after past 2^53: refused UnsafeNumber, but a trailing byte is named first.
   const wide = (tail: string): Uint8Array => write((w) => { w.raw(bytes('03' + '00' + '8c')); w.varintBig(2n ** 53n); w.raw(bytes('00' + tail)) })
