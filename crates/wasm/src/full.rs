@@ -1,0 +1,438 @@
+//! The full-stack world's exports (server/DESIGN.md 2.1, as built at S4a):
+//! what `world/run.ts` drives the world through. Plain numbers, and two
+//! buffers in the module's memory: one JavaScript writes (`full_in`) and
+//! one it reads (`full_out_ptr`, `full_out_len`).
+//!
+//! - `full_begin(config, seed_lo, seed_hi)` begins a seed: 0 `base`, 1
+//!   `solo`. One world a configuration is kept and reset in place.
+//! - `full_step() -> kind | endpoint << 8`: the next outside step (0 `End`,
+//!   1 `Start`, 2 `Turn`, 3 `Deliver`, 4 `ClientTick`).
+//! - `full_stand_in()` runs the Rust driver on the last outside step.
+//! - `full_life(server)`, `full_life_seed_lo/hi(server)`, `full_now_lo/hi()`
+//!   (world time, in milliseconds).
+//! - `full_line(server, kind, len) -> f64`: one line call, its tape event's
+//!   kind and its body, the first `len` bytes of the input buffer. A take or
+//!   a read leaves the bytes it filled in the output buffer. The result is a
+//!   whole number below 2^53, or -1 when the server is down. Bytes that are
+//!   not one line call trap.
+//! - `full_next(client) -> len`: the client's next event in the output
+//!   buffer (a kind byte, 1 up, 2 down, 3 a frame; the link as a `u32`;
+//!   then a frame's bytes), 0 when there is none. `full_dial(client, link,
+//!   len)` dials the address in the input buffer, `full_send(client, link,
+//!   len)` sends the frame there, `full_close(client, link)` closes. A
+//!   client is named by its endpoint, as `full_step` names it.
+//! - `full_heal()`: its first call in a seed starts the heal (no new
+//!   writes, every cut ended, every server restarted); each later call adds
+//!   one calm tick, and traps past the configuration's. JavaScript steps to
+//!   `End` after each. `full_settled() -> 0 | 1`. `full_finish() ->
+//!   events` runs `finish`. `full_hash_lo/hi()`, and `full_count(which)`:
+//!   0 the heal's calm ticks, 1 crashes, 2 cuts, 3 messages lost, 4 leader
+//!   gains, as the native seed line prints them.
+//! - `full_seed(config, seed_lo, seed_hi) -> events` runs one seed whole
+//!   with the Rust driver.
+//! - `full_tape(server, life) -> len`: the life's tape since the last read,
+//!   in the output buffer. `full_tapes() -> ptr`: the trap table, three
+//!   `u64` a server (its tape's address, its length before the step under
+//!   way, the end of the room kept for that step), at one address for the
+//!   instance, read after a trap with no call.
+//!
+//! A panic traps as before, its text at `p2_panic_ptr` and `p2_panic_len`;
+//! after a trap the instance is spent.
+
+use crate::{halves, hook_panics, whole};
+use sim::exec::{Exec, Outcome, Outside};
+use sim::full::{FullConfig, FullWorld, Refusal};
+use sim::full_client::{finish, heal_more, heal_start, run_full_seed, settled, Driver};
+use std::cell::RefCell;
+
+/// One configuration's world and its Rust driver.
+#[derive(Debug)]
+struct One {
+    exec: Exec<FullWorld>,
+    driver: Driver,
+}
+
+/// The state behind the exports.
+#[derive(Debug)]
+struct Full {
+    /// One world a configuration, by its index, made when first begun.
+    worlds: [Option<One>; 2],
+    /// The configuration in use: the world that holds the trap table.
+    current: usize,
+    /// The last outside step, for `full_stand_in`.
+    last: Option<Outside>,
+    /// The heal's calm ticks so far; none before `full_heal`.
+    healed: Option<u32>,
+    /// The last seed's outcome.
+    outcome: Outcome,
+    input: Vec<u8>,
+    output: Vec<u8>,
+}
+
+impl Full {
+    /// The world of `config`, made if new, and made the one in use: the
+    /// trap table moves to it, so its address stays the instance's.
+    fn take_up(&mut self, config: u32) -> &mut One {
+        let k = usize::try_from(config).expect("a configuration index fits");
+        assert!(k < 2, "full: a configuration index is 0 (base) or 1 (solo), not {config}");
+        if self.worlds[k].is_none() {
+            let cfg = if k == 0 { FullConfig::BASE } else { FullConfig::SOLO };
+            self.worlds[k] = Some(One { exec: Exec::new(FullWorld::new(cfg)), driver: Driver::new(cfg) });
+        }
+        if k != self.current {
+            if let [Some(a), Some(b)] = &mut self.worlds {
+                a.exec.world_mut().swap_trap(b.exec.world_mut());
+            }
+            self.current = k;
+        }
+        self.worlds[k].as_mut().expect("made above")
+    }
+
+    /// The world in use.
+    fn one(&mut self) -> &mut One {
+        let k = self.current;
+        self.worlds[k].as_mut().expect("full: no seed begun")
+    }
+}
+
+thread_local! {
+    static FULL: RefCell<Full> = const { RefCell::new(Full {
+        worlds: [None, None],
+        current: 0,
+        last: None,
+        healed: None,
+        outcome: Outcome { events: 0, hash: 0 },
+        input: Vec::new(),
+        output: Vec::new(),
+    }) };
+}
+
+fn with<T>(f: impl FnOnce(&mut Full) -> T) -> T {
+    hook_panics();
+    FULL.with_borrow_mut(f)
+}
+
+fn len32(n: usize) -> u32 {
+    u32::try_from(n).expect("a length fits 32 bits")
+}
+
+fn ix(n: u32) -> usize {
+    usize::try_from(n).expect("a u32 fits a usize")
+}
+
+// Why each export below is sound: `no_mangle` gives the function a fixed
+// symbol name, which is `unsafe` only because two symbols of one name would
+// clash. The names here start with `full_`, and no other symbol of the
+// module does. Each function takes and returns plain numbers only; a
+// pointer it returns is an address JavaScript reads or writes through its
+// view of the module's memory, never one this side reads through.
+
+/// Makes the input buffer `len` bytes long and gives its address.
+// SAFETY: the name `full_in` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_in(len: u32) -> *mut u8 {
+    with(|f| {
+        f.input.clear();
+        f.input.resize(ix(len), 0);
+        f.input.as_mut_ptr()
+    })
+}
+
+/// The output buffer's address.
+// SAFETY: the name `full_out_ptr` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_out_ptr() -> *const u8 {
+    with(|f| f.output.as_ptr())
+}
+
+/// The output buffer's length.
+// SAFETY: the name `full_out_len` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_out_len() -> u32 {
+    with(|f| len32(f.output.len()))
+}
+
+/// Begins a seed of configuration `config`.
+// SAFETY: the name `full_begin` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_begin(config: u32, seed_lo: u32, seed_hi: u32) {
+    with(|f| {
+        f.last = None;
+        f.healed = None;
+        let one = f.take_up(config);
+        let seed = whole(seed_lo, seed_hi);
+        let chaos = one.exec.world().config().chaos;
+        one.exec.begin(seed, chaos);
+        one.driver.reset(seed);
+    });
+}
+
+/// The next outside step: its kind, and its endpoint above the low byte.
+// SAFETY: the name `full_step` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_step() -> u32 {
+    with(|f| {
+        let step = f.one().exec.step();
+        f.last = Some(step);
+        match step {
+            Outside::End => 0,
+            Outside::Start { server } => 1 | server << 8,
+            Outside::Turn { server } => 2 | server << 8,
+            Outside::Deliver { client } => 3 | client << 8,
+            Outside::ClientTick { client } => 4 | client << 8,
+        }
+    })
+}
+
+/// Runs the Rust driver on the last outside step.
+// SAFETY: the name `full_stand_in` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_stand_in() {
+    with(|f| {
+        let step = f.last.expect("full: no outside step to stand in for");
+        let one = f.one();
+        one.driver.on(&mut one.exec, step);
+    });
+}
+
+/// A server's life.
+// SAFETY: the name `full_life` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_life(server: u32) -> u32 {
+    with(|f| f.one().exec.world().life(server))
+}
+
+/// The low half of a server's life's seed.
+// SAFETY: the name `full_life_seed_lo` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_life_seed_lo(server: u32) -> u32 {
+    with(|f| halves(f.one().exec.world().life_seed(server)).0)
+}
+
+/// The high half of a server's life's seed.
+// SAFETY: the name `full_life_seed_hi` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_life_seed_hi(server: u32) -> u32 {
+    with(|f| halves(f.one().exec.world().life_seed(server)).1)
+}
+
+/// The low half of world time, in milliseconds.
+// SAFETY: the name `full_now_lo` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_now_lo() -> u32 {
+    with(|f| halves(f.one().exec.world().now_ms()).0)
+}
+
+/// The high half of world time, in milliseconds.
+// SAFETY: the name `full_now_hi` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_now_hi() -> u32 {
+    with(|f| halves(f.one().exec.world().now_ms()).1)
+}
+
+/// One line call: its kind, and its body in the input buffer.
+// SAFETY: the name `full_line` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_line(server: u32, kind: u32, len: u32) -> f64 {
+    with(|f| {
+        let kind = u8::try_from(kind).expect("full: a line call's kind is a byte");
+        let body = f.input.get(..ix(len)).expect("full: the body is in the input buffer").to_vec();
+        let k = f.current;
+        let (one, output) = (f.worlds[k].as_mut().expect("full: no seed begun"), &mut f.output);
+        let r = one.exec.act(|w, out| w.line_call(server, kind, &body, output, out));
+        match r {
+            Ok(n) => {
+                assert!(n < 1 << 53, "full: a line call's result {n} is past 2^53");
+                // Below 2^53, the conversion is exact.
+                #[allow(clippy::cast_precision_loss, clippy::as_conversions)]
+                let n = n as f64;
+                n
+            }
+            Err(Refusal::Down) => {
+                output.clear();
+                -1.0
+            }
+            Err(Refusal::Bytes(why)) => panic!("full: the line refuses the call: {why}"),
+        }
+    })
+}
+
+/// The client's next event, in the output buffer; its length, 0 for none.
+// SAFETY: the name `full_next` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_next(client: u32) -> u32 {
+    with(|f| {
+        let k = f.current;
+        let (one, output) = (f.worlds[k].as_mut().expect("full: no seed begun"), &mut f.output);
+        if one.exec.world_mut().client_next_bytes(client, output) {
+            len32(output.len())
+        } else {
+            0
+        }
+    })
+}
+
+/// A client dials the address in the input buffer as its link `link`.
+// SAFETY: the name `full_dial` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_dial(client: u32, link: u32, len: u32) {
+    with(|f| {
+        let address = f.input.get(..ix(len)).expect("full: the address is in the input buffer").to_vec();
+        f.one().exec.act(|w, out| w.client_dial(client, link, &address, out));
+    });
+}
+
+/// A client sends the frame in the input buffer on its link `link`.
+// SAFETY: the name `full_send` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_send(client: u32, link: u32, len: u32) {
+    with(|f| {
+        let frame = f.input.get(..ix(len)).expect("full: the frame is in the input buffer").to_vec();
+        f.one().exec.act(|w, out| w.client_send(client, link, &frame, out));
+    });
+}
+
+/// A client closes its link `link`.
+// SAFETY: the name `full_close` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_close(client: u32, link: u32) {
+    with(|f| f.one().exec.act(|w, out| w.client_close(client, link, out)));
+}
+
+/// Starts the heal, or adds one calm tick to it.
+// SAFETY: the name `full_heal` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_heal() {
+    with(|f| {
+        let healed = f.healed;
+        let one = f.one();
+        let n = match healed {
+            None => {
+                heal_start(&mut one.exec, &mut one.driver);
+                0
+            }
+            Some(n) => {
+                heal_more(&mut one.exec, &one.driver, n + 1);
+                n + 1
+            }
+        };
+        f.healed = Some(n);
+    });
+}
+
+/// Whether the seed settled: 1 or 0.
+// SAFETY: the name `full_settled` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_settled() -> u32 {
+    with(|f| {
+        let one = f.one();
+        u32::from(settled(&one.exec, &one.driver))
+    })
+}
+
+/// Ends the seed with `finish`. Returns the number of events.
+// SAFETY: the name `full_finish` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_finish() -> u32 {
+    with(|f| {
+        let one = f.one();
+        let o = finish(&mut one.exec, &one.driver);
+        f.outcome = o;
+        u32::try_from(o.events).expect("the event count fits 32 bits")
+    })
+}
+
+/// Runs one seed whole with the Rust driver. Returns the number of events.
+// SAFETY: the name `full_seed` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_seed(config: u32, seed_lo: u32, seed_hi: u32) -> u32 {
+    with(|f| {
+        f.last = None;
+        f.healed = None;
+        let one = f.take_up(config);
+        let o = run_full_seed(&mut one.exec, &mut one.driver, whole(seed_lo, seed_hi));
+        f.outcome = o;
+        u32::try_from(o.events).expect("the event count fits 32 bits")
+    })
+}
+
+/// The low half of the last seed's trace hash.
+// SAFETY: the name `full_hash_lo` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_hash_lo() -> u32 {
+    with(|f| halves(f.outcome.hash).0)
+}
+
+/// The high half of the last seed's trace hash.
+// SAFETY: the name `full_hash_hi` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_hash_hi() -> u32 {
+    with(|f| halves(f.outcome.hash).1)
+}
+
+/// One count of the last seed, as the native seed line prints them: 0 the
+/// heal's calm ticks, 1 crashes, 2 cuts, 3 messages lost, 4 leader gains.
+// SAFETY: the name `full_count` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_count(which: u32) -> u32 {
+    with(|f| {
+        let c = f.one().exec.world().counters;
+        let n = match which {
+            0 => c.heal,
+            1 => c.crashes,
+            2 => c.cuts,
+            3 => c.lost,
+            4 => c.gains,
+            _ => panic!("full: no count {which}"),
+        };
+        u32::try_from(n).expect("a count fits 32 bits")
+    })
+}
+
+/// A life's tape since its last read, in the output buffer; its length.
+// SAFETY: the name `full_tape` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_tape(server: u32, life: u32) -> u32 {
+    with(|f| {
+        let k = f.current;
+        let (one, output) = (f.worlds[k].as_mut().expect("full: no seed begun"), &mut f.output);
+        output.clear();
+        output.extend_from_slice(one.exec.world_mut().tape_since(server, life));
+        len32(output.len())
+    })
+}
+
+/// The trap table's address, one for the instance.
+// SAFETY: the name `full_tapes` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_tapes() -> *const u64 {
+    with(|f| {
+        let k = u32::try_from(f.current).expect("an index fits");
+        f.take_up(k).exec.world().trap_table().as_ptr()
+    })
+}

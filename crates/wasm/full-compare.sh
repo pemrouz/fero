@@ -1,0 +1,60 @@
+#!/bin/sh
+# The native and WASM compare of the full-stack world (server/DESIGN.md 2.1,
+# as built at S4a): seeds 1 to COUNT of `base` and of `solo`, run by the
+# native runner (`sim-run full`), by the WASM build with the Rust driver
+# inside (`full.mjs ... seed`) and by the WASM build driven one outside step
+# at a time from JavaScript (`full.mjs ... steps`). Every seed line must be
+# the same three times, and no seed red.
+#
+#   sh crates/wasm/full-compare.sh     builds both, compares; ends "ok wasm full compare"
+#
+#   COUNT  seeds a configuration. Default 100.
+#   WORK   where the seed lines go. Default a fresh temporary folder,
+#          removed at the end; a folder given is kept.
+#
+# It needs Rust with the wasm32-unknown-unknown target and Node 22. Builds go
+# to CARGO_TARGET_DIR, or target/ at the root.
+set -u
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/../.." && pwd)
+COUNT=${COUNT:-100}
+case "$COUNT" in *[!0-9]*|'') echo "FAILED wasm full compare: COUNT is a number"; exit 1 ;; esac
+TARGET=${CARGO_TARGET_DIR:-$ROOT/target}
+if [ -z "${WORK:-}" ]; then
+  WORK=$(mktemp -d)
+  trap 'rm -rf "$WORK"' EXIT
+  trap 'exit 1' INT TERM
+fi
+mkdir -p "$WORK"
+W32=wasm32-unknown-unknown
+
+cargo build -q --release --manifest-path "$ROOT/Cargo.toml" --target-dir "$TARGET" -p sim-run || { echo "FAILED wasm full compare: the native build"; exit 1; }
+cargo build -q --release --manifest-path "$ROOT/Cargo.toml" --target-dir "$TARGET" -p wasm --target $W32 || { echo "FAILED wasm full compare: the WASM build"; exit 1; }
+WASM="$TARGET/$W32/release/fero_sim.wasm"
+
+fail=0
+: > "$WORK/native.txt"
+for c in base solo; do
+  "$TARGET/release/sim-run" full $c 1 "$COUNT" 2> /dev/null > "$WORK/native-$c.txt" || fail=1
+  grep -E "^$c [0-9]+ " "$WORK/native-$c.txt" >> "$WORK/native.txt"
+  grep -h '^FAIL' "$WORK/native-$c.txt"
+done
+for m in seed steps; do
+  node "$HERE/full.mjs" "$WASM" base,solo 1 "$COUNT" $m > "$WORK/wasm-$m-all.txt" || fail=1
+  grep -E '^(base|solo) [0-9]+ ' "$WORK/wasm-$m-all.txt" > "$WORK/wasm-$m.txt"
+  grep -h '^FAIL' "$WORK/wasm-$m-all.txt"
+done
+want=$((2 * COUNT))
+got=$(wc -l < "$WORK/native.txt" | tr -d ' ')
+if [ "$fail" -ne 0 ] || [ "$got" -ne "$want" ]; then
+  echo "FAILED wasm full compare: a side was red or short ($got of $want native lines)"
+  exit 1
+fi
+for m in seed steps; do
+  if ! cmp -s "$WORK/native.txt" "$WORK/wasm-$m.txt"; then
+    echo "FAILED wasm full compare: native and WASM ($m) lines differ"
+    diff "$WORK/native.txt" "$WORK/wasm-$m.txt" | head -20
+    exit 1
+  fi
+done
+echo "ok wasm full compare: $want seeds, base and solo 1 to $COUNT, native, WASM and WASM by steps lines equal"

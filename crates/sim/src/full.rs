@@ -454,6 +454,14 @@ impl FullWorld {
         &t[ix64(from)..]
     }
 
+    /// Gives this world's trap table to `other`, and takes `other`'s: the
+    /// WASM module keeps one world a configuration, and one table for the
+    /// instance, at one address, in the world in use. A `Vec` moved keeps
+    /// its heap address.
+    pub fn swap_trap(&mut self, other: &mut FullWorld) {
+        core::mem::swap(&mut self.trap, &mut other.trap);
+    }
+
     /// A life's whole tape.
     #[must_use]
     pub fn tape(&self, server: u32, life: u32) -> &[u8] {
@@ -1066,6 +1074,33 @@ impl FullWorld {
         }
     }
 
+    /// One line call given as its tape event's kind and body (the WASM
+    /// export `full_line`'s form). `filled` ends as the bytes a take or a
+    /// read filled, and empty for the other calls.
+    ///
+    /// # Errors
+    /// As [`FullWorld::line`].
+    pub fn line_call(
+        &mut self,
+        server: u32,
+        kind: u8,
+        body: &[u8],
+        filled: &mut Vec<u8>,
+        out: &mut Out<'_, Msg>,
+    ) -> Result<u64, Refusal> {
+        let mut event = Vec::with_capacity(body.len() + 11);
+        event.push(kind);
+        wire::num::put_varint(&mut event, len64(body));
+        event.extend_from_slice(body);
+        let result = self.line(server, &event, filled, out)?;
+        if kind == wire::tape::kind::TAKE || kind == wire::tape::kind::READ {
+            filled.truncate(ix64(result.min(len64(filled))));
+        } else {
+            filled.clear();
+        }
+        Ok(result)
+    }
+
     /// A resource opened in this life: a copy of each of its two groups.
     fn start_copies(&mut self, server: u32, number: u64, name: &str, out: &mut Out<'_, Msg>) {
         let id = resource_id(PROJECT, name);
@@ -1089,6 +1124,24 @@ impl FullWorld {
     /// The client's next event, if any.
     pub fn client_next(&mut self, client: u32) -> Option<ClientEvent> {
         self.clients[ix(client - self.cfg.servers)].inbox.pop_front()
+    }
+
+    /// The client's next event in the WASM export `full_next`'s form: a
+    /// byte for its kind (1 up, 2 down, 3 a frame), its link as a `u32` low
+    /// byte first, then a frame's bytes. False, `bytes` empty, when there is
+    /// none.
+    pub fn client_next_bytes(&mut self, client: u32, bytes: &mut Vec<u8>) -> bool {
+        bytes.clear();
+        let Some(e) = self.client_next(client) else { return false };
+        let (kind, link, frame) = match e {
+            ClientEvent::Up { link } => (1, link, Vec::new()),
+            ClientEvent::Down { link } => (2, link, Vec::new()),
+            ClientEvent::Frame { link, bytes } => (3, link, bytes),
+        };
+        bytes.push(kind);
+        bytes.extend_from_slice(&link.to_le_bytes());
+        bytes.extend_from_slice(&frame);
+        true
     }
 
     /// A client dials `address` as its link `link`. An address no server
@@ -1565,6 +1618,35 @@ mod tests {
     use super::*;
     use crate::exec::Exec;
     use crate::full_client::{run_full_seed, Driver};
+
+    /// A client's events in the WASM export's form: its first is the up of
+    /// the link it dialed, then the server's `HELLO` frame on it; the
+    /// world's own form gives the same.
+    #[test]
+    fn a_client_s_events_come_out_in_the_export_s_form() {
+        let cfg = FullConfig::SOLO;
+        let mut e = Exec::new(FullWorld::new(cfg));
+        let mut d = Driver::new(cfg);
+        e.begin(1, cfg.chaos);
+        d.reset(1);
+        let client = loop {
+            match e.step() {
+                crate::exec::Outside::Deliver { client } => break client,
+                crate::exec::Outside::End => panic!("no delivery"),
+                o => d.on(&mut e, o),
+            }
+        };
+        let mut b = Vec::new();
+        assert!(e.world_mut().client_next_bytes(client, &mut b));
+        assert_eq!(b[0], 1, "up");
+        let link = u32::from_le_bytes([b[1], b[2], b[3], b[4]]);
+        assert_eq!(b.len(), 5);
+        assert!(e.world_mut().client_next_bytes(client, &mut b));
+        assert_eq!((b[0], u32::from_le_bytes([b[1], b[2], b[3], b[4]])), (3, link), "its first frame");
+        let f = frame::read(&b[5..], frame::CAP).expect("a frame");
+        assert_eq!(f.messages().next().map(|m| m.verb), Some(frame::HELLO));
+        assert!(!e.world_mut().client_next_bytes(client, &mut b) && b.is_empty(), "none left");
+    }
 
     /// Each life's tape reads whole, its header naming the life and the
     /// server, and the trap table names the last life's tape and the room

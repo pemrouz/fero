@@ -841,28 +841,51 @@ pub fn run_full_seed(exec: &mut Exec<FullWorld>, d: &mut Driver, seed: u64) -> O
 /// # Panics
 /// When it does not settle in the configuration's calm ticks.
 pub fn heal(exec: &mut Exec<FullWorld>, d: &mut Driver) {
-    let cfg = *exec.world().config();
+    heal_start(exec, d);
+    d.run_to_end(exec);
+    let mut n = 0;
+    while !settled(exec, d) {
+        n += 1;
+        heal_more(exec, d, n);
+        d.run_to_end(exec);
+    }
+}
+
+/// The heal's start: no new writes, every cut ended and every server
+/// restarted, with no calm tick yet. Then a driver steps to `End`.
+pub fn heal_start(exec: &mut Exec<FullWorld>, d: &mut Driver) {
     d.heal();
     exec.set_chaos(Chaos { ticks: exec.now(), ..Chaos::CALM });
     exec.heal();
-    d.run_to_end(exec);
-    let mut left = cfg.heal_ticks;
-    while exec.world().unsettled().is_some() || !d.settled() {
-        if left == 0 {
-            let open = exec.world().open_asks();
-            assert!(
-                open.is_empty(),
-                "monitor: node-asks: asks with no answer after {} calm ticks: {open:?}",
-                cfg.heal_ticks
-            );
-            let why = exec.world().unsettled().or_else(|| d.unsettled()).unwrap_or_default();
-            panic!("monitor: finish: not settled after {} calm ticks: {why}", cfg.heal_ticks);
-        }
-        left -= 1;
-        exec.set_chaos(Chaos { ticks: exec.now() + 1, ..Chaos::CALM });
-        d.run_to_end(exec);
+    exec.world_mut().counters.heal = 0;
+}
+
+/// Whether the seed settled: every copy of a group on a server up at one
+/// index, and every write the clients made with its final answer.
+#[must_use]
+pub fn settled(exec: &Exec<FullWorld>, d: &Driver) -> bool {
+    exec.world().unsettled().is_none() && d.settled()
+}
+
+/// The heal's `n`th calm tick, from 1. Then a driver steps to `End`.
+///
+/// # Panics
+/// Past the configuration's calm ticks: `node-asks` if an ask is still
+/// open, else `finish`.
+pub fn heal_more(exec: &mut Exec<FullWorld>, d: &Driver, n: u32) {
+    let cfg = *exec.world().config();
+    if n > cfg.heal_ticks {
+        let open = exec.world().open_asks();
+        assert!(
+            open.is_empty(),
+            "monitor: node-asks: asks with no answer after {} calm ticks: {open:?}",
+            cfg.heal_ticks
+        );
+        let why = exec.world().unsettled().or_else(|| d.unsettled()).unwrap_or_default();
+        panic!("monitor: finish: not settled after {} calm ticks: {why}", cfg.heal_ticks);
     }
-    exec.world_mut().counters.heal = u64::from(cfg.heal_ticks - left);
+    exec.world_mut().counters.heal = u64::from(n);
+    exec.set_chaos(Chaos { ticks: exec.now() + 1, ..Chaos::CALM });
 }
 
 /// `finish`: the world's rows and versions, and no ask left open.

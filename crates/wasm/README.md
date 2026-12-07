@@ -15,9 +15,10 @@ JavaScript on the simulator's side.
 The exports, the import and the shape of a batch are in
 [src/lib.rs](src/lib.rs) and in [probes/p2](../../probes/p2/README.md).
 
-The module holds the simulator, the probe P2 world and, since step B10 of
-the kernel's design, the leader-path world on the kernel's path, so the
-kernel and `wire` run inside it. BUILD 2.1 gives this crate the flow crates
+The module holds the simulator, the probe P2 world, since step B10 of
+the kernel's design the leader-path world on the kernel's path, so the
+kernel and `wire` run inside it, and since the server's step S4a the
+full-stack world, with Node and `flow`. BUILD 2.1 gives this crate the flow crates
 too, as they arrive.
 
 ## The leader-path entry, and the native and WASM compare
@@ -56,6 +57,31 @@ number the compiler infers, so this compare is their backstop (the design's
 with `sim`'s `trap-width` feature, which hashes a length as a machine-sized
 number into the trace, and wants the lines to differ, with every seed run
 on both sides. Its build goes to `trap/` inside the target folder.
+
+## The full-stack world's exports
+
+Since the server's step S4a ([server/DESIGN.md](../../server/DESIGN.md) 2.1), the module also
+holds the full-stack world: each server's Node with its groups and `flow`, a Raft drive, and
+links that carry Node's frames. Its exports start with `full_` and are listed in
+[src/full.rs](src/full.rs). They are what `world/run.ts` (S4b) drives the world through: the
+next outside step (`full_step`), a line call given as its tape event's kind and body
+(`full_line`), a client's events and its dial, send and close, the heal, `finish`, the tapes and
+the trap table (three `u64` a server, at one address for the instance, read after a trap with no
+call). Until S4b, `full_stand_in` runs the Rust driver on the last outside step, and
+`full_seed` runs a seed whole with it. Plain numbers and two buffers in the module's memory, one
+JavaScript writes and one it reads. No new kind of `unsafe` comes with them: each export names
+its symbol, with the same reason as the others.
+
+[full.mjs](full.mjs) prints the seed lines of `base` and `solo` through the module, the lines
+`sim-run full` prints: with the Rust driver inside (`seed`), or driven from JavaScript one
+outside step at a time (`steps`: the opens and the takes through `full_line`, the clients by
+the stand-in, then the heal), checking that the trap table stays at one address across seeds and
+configurations. [full-compare.sh](full-compare.sh) builds both, runs seeds 1 to `COUNT` (100)
+of each configuration native, as WASM and as WASM by steps, and wants every line the same three
+times and no seed red. It ends `ok wasm full compare: 200 seeds, base and solo 1 to 100, native,
+WASM and WASM by steps lines equal`.
+
+    sh crates/wasm/full-compare.sh
 
 ## Build it
 
