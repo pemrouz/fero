@@ -48,10 +48,11 @@ This page designs slice 1a's client and the live link, both halves, before their
 
 ```
 client/src/   index.ts (the open)  client.ts (step object)  world.ts (clock, ids, sockets, timers)
-              rule.ts (marker)  fault.ts (fault printer)  data.ts (the one seam onto data 5)
+              rule.ts (marker)  rule-env.ts (RULE_OFF, loaded by a runner)  fault.ts (fault printer)
+              data.ts (the one seam onto data 5)
               lens write session route lease call link select fold connect get positions error
               codec/ num text crc version slot value change record frame ask answer flow
-client/test/  node --test; golden.test.ts reads crates/wire/golden
+client/test/  node --test; golden.test.ts reads crates/wire/golden; walls.ts checks section 1's walls
 crates/flow/  lib.rs (the door)  subs.rs  ring.rs  delta.rs  snap.rs  log.rs  queue.rs
 crates/wire/  new: frame.rs, link.rs, flow.rs; ask.rs grows to the whole ASK and ANSWER
 ```
@@ -287,7 +288,7 @@ Timed: a version's text read at epoch 0 and at a raised epoch, in TypeScript, ag
 
 The kernel's page's twelve (its 5.4), the server page's, and:
 
-18. `node --test --experimental-strip-types client/test` ends with no failure; section 1's walls are in it, beside spec/RECORDER.md's clock lint.
+18. `node --test --experimental-strip-types 'client/test/*.test.ts'` ends with no failure (Node 22 takes no folder there); section 1's walls are in it, beside spec/RECORDER.md's clock lint, which it runs. And `node tools/typecheck.mjs client` ends `ok typecheck`: a strict check by TypeScript's `tsc`, which allows only syntax Node's type stripping can erase; the server page's gate 15 uses the same tool.
 19. The codec guard's first half (3.3), over the golden files of the forms built so far: C2, C2m and C3 each add theirs to the list.
 20. Touched TypeScript rules bite: for each id whose `rule(…)` a diff adds or moves, its event table or the seeds with `RULE_OFF=<id>[:rust|:ts]` go red (the kernel's gate 10's twin, in the server page's gate 17's form).
 21. `flow` rides the kernel's gates 1, 2, 4, 7 and 10; `tools/kernel-switch.mjs` sees it in the kernel's graph, where its `switch` must be off (kernel DESIGN 1.3).
@@ -312,6 +313,8 @@ Small commits, each green on 5.6. Sizes are lines with tests, guesses.
 | C7 | the lease: register, renews, a lapse's `conflict`, on a scripted server | C4; the client model's lapse | C-open's renews, C-answer's lapse | 300 |
 | C8 | the call through the stack | the kernel's stage D (D4 after card 0009); the server page's S7 | call seeds; CL7 | 300 |
 | C9 | `lapse` in the world; 5.4's plants; Porcupine on every seed; the 1,000-seed reading | C6 to C8; the server page's S5b, which takes C7; the client model | `lapse`, M-lease; 5.4 caught; reach counts | 500 |
+
+**Where the build is.** C1 is done (2026-12-07): `client/package.json` and `tsconfig.json`; `rule.ts`, P6's marker as it was, and `rule-env.ts`, which reads `RULE_OFF=<id>[:rust|:ts]` and switches the TypeScript half unless the suffix is `:rust`; `world.ts`, the one file with the wall clock, a clock that never goes back, random bytes and a live timer, each the world's once a world is installed, and `seeded`, the bytes a seed gives; `fault.ts`, the fault printer; the walls of section 1 as `client/test/walls.ts`, each planted break caught; and `tools/typecheck.mjs`. `world.2`'s marker is the server page's (its J11), so C1 leaves its site in `world.ts` to that page's step.
 
 Other pages wait here on F1, for the deriver's read (its R4), and on C4, for own asks (the server page's S5a, the deriver's R1), which need a session's id and stream code, not its lease (pick 13); and on C7, for a server life's lease (the server page's S5b). **The client model** (spec/slices.json: a stall check, a lapse not yet committed, two resources on one link) runs outside this page. Two resources on one link must pass before C6 merges; if not, a link per resource, and only C3, C4's open and F1 change. The lapse must pass before C7; if not, the server page's step changes, not the client's.
 
