@@ -292,8 +292,8 @@ export class Issuer {
     const waiting = out.waiting ?? []
     out.waiting = null
     out.joined = true
-    // Sequences start at 1, so record 0 is none: no bare mark names it.
-    if (r > 1) this.#bare(out, r - 1)
+    // Sequences start at 1, so record 0 is none: no bare mark names it. Off, no bare marks, this one too.
+    if (r > 1) rule('derive-loop.4', () => { this.#bare(out, r - 1) })
     for (const e of waiting) this.#send(out, e)
   }
 
