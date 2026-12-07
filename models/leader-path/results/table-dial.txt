@@ -1,7 +1,7 @@
 # The table dial's check (the page's stage-D reading, point 4; crates/kernel/DESIGN.md 5.3).
 # Each seed, 1 to 100, of each configuration on the model's path, with the table dial on, then off.
 # A line holds the seeds run, those whose events or trace hash differ, and the digest of the seeds with the dial on.
-# Run on 2026-12-07 at commit e4e27a2a, on one shared box with 4 cores.
+# Run on 2026-12-07 at the commit "feat(sim-run): lead-dial, the check of the model's table dial", on one shared box with 4 cores.
 # sim-run lead-dial --option kag-c0
 dial base kag-c0: 100 seeds, 0 differ, digest 42ef101a90932708
 dial lag kag-c0: 100 seeds, 0 differ, digest 1cb49eb9d961db5b
