@@ -27,7 +27,7 @@ use std::path::Path;
 use wire::ask::{put_ask_write, Guard};
 use wire::batch::{self, Head};
 use wire::change::{put_change, put_steps, Step, Type};
-use wire::record::{put_change_record, put_outcome_record, Body, Numbers, Outcome};
+use wire::record::{put_change_record, put_mark_record, put_outcome_record, Body, Numbers, Outcome};
 use wire::value::{put_value, Value};
 use wire::{Keys, Reader, Refused};
 
@@ -178,21 +178,27 @@ fn the_record_writers_keep_the_buffer_s_block() {
         put_change_record(&mut buf, seq, &N, &c);
         put_outcome_record(&mut buf, seq, &N, &row, Outcome::Refusal(50));
         put_outcome_record(&mut buf, seq, &N, &c.rows(), Outcome::Nothing);
+        // A deriver's bare mark: `N`'s stream has bit 63 set.
+        put_mark_record(&mut buf, seq, &N, 9);
     }
     assert!(buf.len() > 1_000);
     assert_eq!((buf.as_ptr(), buf.capacity()), (place, room));
     // And the reads give back every record, in place.
     let mut r = Reader::new(&buf);
-    let mut changes = 0;
+    let (mut changes, mut marks) = (0, 0);
     while let Ok(rec) = r.record(&mut Keys::new()) {
-        if let Body::Change { change, .. } = rec.body {
-            // A read part is a slice of the bytes read, not a copy.
-            assert!(buf.as_ptr_range().contains(&change.bytes().as_ptr()));
-            changes += 1;
+        match rec.body {
+            Body::Change { change, .. } => {
+                // A read part is a slice of the bytes read, not a copy.
+                assert!(buf.as_ptr_range().contains(&change.bytes().as_ptr()));
+                changes += 1;
+            }
+            Body::Mark { slot: 9, .. } => marks += 1,
+            _ => {}
         }
     }
     assert!(r.is_done());
-    assert_eq!(changes, 20);
+    assert_eq!((changes, marks), (20, 20));
 }
 
 #[test]
