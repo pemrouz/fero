@@ -12,12 +12,17 @@
 // `Line`; the table is SHAPES 10.1's; the layer page is the server page, whose 2.6 sketches
 // `Line` with each method's call number.
 //
-// How: the file declares `Line` once, as `export interface Line {`. Each method stands alone on
-// its line, with, in the comment just above it, `// N: <the call's name in 10.1>:`. The check
-// holds that every method has one such tag; that each tag's number is a row of 10.1's table and
-// its name that row's; that the methods are 2.6's, each with 2.6's number and signature; that
-// every row is a method but the calls that wait for a later slice (DEFERRED, each with its name
-// in 10.1 and why); and that no method's name is used twice.
+// How: the file declares `Line` once, in code, as `export interface Line {`. Each method stands
+// alone on its line, with no comment after it, and in the comment just above it `// N: <the
+// call's name in 10.1>:`. The check holds that every method has one such tag; that each tag's
+// number is a row of 10.1's table and its name that row's; that the methods are 2.6's, each
+// with 2.6's number and signature; that every row is a method but the calls that wait for a
+// later slice (DEFERRED, each with its name in 10.1 and why); that no method's name is used
+// twice; that every row of 10.1's table starts with a plain number; and that `ReadQuery`'s forms
+// are call 6's, in order. What text cannot see, the type check holds: the file names, in
+// `Holds<Exact<...>>`, `Line`'s keys (wherever an interface adds to it), what `line()` gives,
+// what `installLine` takes and `ReadQuery`'s forms; this check holds those lists to the methods
+// and the forms.
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -34,22 +39,38 @@ const DEFERRED = new Map([[4, { name: 'read health', why: 'read health comes in 
 // A signature with its spaces taken out, so two that differ only in spacing are one.
 const sig = s => s.replace(/\s+/g, ' ').replace(/\s*([(),:|=>[\]{};<?])\s*/g, '$1').trim()
 
+// What stands at the top of `s`, outside any (), [], {} or <> (an arrow's `>` closes nothing).
+const top = s => {
+  let depth = 0, out = ''
+  for (let k = 0; k < s.length; k++) {
+    const c = s[k]
+    if ('([{<'.includes(c)) depth++
+    else if (')]}'.includes(c) || (c === '>' && s[k - 1] !== '=')) depth = Math.max(0, depth - 1)
+    else if (depth === 0) out += c
+  }
+  return out
+}
+
 // SHAPES 10.1's calls: number -> name, from its table.
 export function shapesCalls(text) {
   const from = text.indexOf('### 10.1 ')
-  if (from < 0) return { calls: new Map(), problems: [`${SHAPES}: no section 10.1`] }
+  if (from < 0) return { calls: new Map(), forms: [], problems: [`${SHAPES}: no section 10.1`] }
   const end = text.indexOf('\n### ', from + 1)
   const calls = new Map()
   const problems = []
+  const forms = []
   for (const row of text.slice(from, end < 0 ? undefined : end).split('\n')) {
-    const m = /^\|\s*(\d+)\s*\|\s*([^|]*?)\s*\|/.exec(row)
-    if (!m) continue
+    if (!row.trim().startsWith('|') || /^\|\s*#\s*\|/.test(row) || /^\|[-\s|:]+$/.test(row)) continue
+    const m = /^\|\s*(\d+)\s*\|\s*([^|]*?)\s*\|([^|]*)\|/.exec(row)
+    if (!m) { problems.push(`${SHAPES} 10.1: a row of the table whose first cell is not a plain number: ${row.slice(0, 40)}`); continue }
     const n = Number(m[1])
     if (calls.has(n)) problems.push(`${SHAPES} 10.1: call ${n} is in the table twice`)
     calls.set(n, m[2].toLowerCase())
+    // Call 6's forms, from what goes in: "(1) by key, ...; (2) by number, ...; (3) a pass, ...".
+    if (n === 6) for (const f of m[3].matchAll(/\((\d)\) (?:by |a )?([a-z]+)/g)) forms.push(`${f[1]}:${f[2]}`)
   }
   if (!calls.size) problems.push(`${SHAPES} 10.1: no table of calls`)
-  return { calls, problems }
+  return { calls, forms, problems }
 }
 
 // The server page's 2.6 sketch of `Line`: name -> { n, sig }, each line's methods with the
@@ -68,8 +89,9 @@ export function sketch(text) {
     if (!m) { problems.push(`${DESIGN} 2.6: a line of the sketch with no call number: ${l.trim()}`); continue }
     for (const part of m[1].split(';').map(x => x.trim()).filter(Boolean)) {
       const name = /^([A-Za-z_$][\w$]*)\(/.exec(part)
-      if (!name) { problems.push(`${DESIGN} 2.6: not a method: ${part}`); continue }
-      if (methods.has(name[1])) problems.push(`${DESIGN} 2.6: \`${name[1]}\` is a method twice`)
+      if (!name) { problems.push(`${DESIGN} 2.6: not a method of the sketch: ${part}`); continue }
+      if (top(part).includes(',')) problems.push(`${DESIGN} 2.6: \`${name[1]}\` runs into another method after a comma`)
+      if (methods.has(name[1])) problems.push(`${DESIGN} 2.6: \`${name[1]}\` is a method of the sketch twice`)
       methods.set(name[1], { n: Number(m[2]), sig: sig(part) })
     }
   }
@@ -82,7 +104,8 @@ export function lineMethods(text) {
   const decls = [...code.matchAll(/(?<![\w$])(?:interface|type|class|enum|namespace|module|function|const|let|var)\s+Line(?![\w$])/g)]
   const problems = []
   if (decls.length > 1) problems.push(`${LINE}: declares \`Line\` ${decls.length} times, not once`)
-  const start = /^export interface Line \{$/m.exec(text)
+  // Found in code, so a copy in a comment is no `Line`.
+  const start = /^export interface Line \{$/m.exec(code)
   if (!start) return { methods: [], problems: [...problems, `${LINE}: no \`export interface Line {\``] }
   const lines = text.slice(start.index).split('\n')
   const at = text.slice(0, start.index).split('\n').length
@@ -97,7 +120,8 @@ export function lineMethods(text) {
     const m = /^([A-Za-z_$][\w$]*)\s*(\??)\s*\(/.exec(l)
     if (!m) { problems.push(`${LINE}:${at + k}: not a method of \`Line\`: ${l}`); tags = []; continue }
     if (m[2]) problems.push(`${LINE}:${at + k}: \`${m[1]}\` may not be optional: a call is always there`)
-    if (/[;{}]|\/\/|\/\*/.test(l)) problems.push(`${LINE}:${at + k}: \`${m[1]}\` does not stand alone on its line: one method a line, and nothing after it`)
+    if (/\/\/|\/\*/.test(l)) problems.push(`${LINE}:${at + k}: \`${m[1]}\` has a comment after it: its words go in the tag above`)
+    if (/[;,]/.test(top(l))) problems.push(`${LINE}:${at + k}: \`${m[1]}\` does not stand alone on its line: one method a line`)
     if (tags.length !== 1) problems.push(`${LINE}:${at + k}: \`${m[1]}\` has ${tags.length} tags \`// N: <call>:\` above it, not 1`)
     methods.push({ name: m[1], line: at + k, sig: sig(l), ...(tags[0] ?? { n: NaN, said: '' }) })
     tags = []
@@ -105,12 +129,40 @@ export function lineMethods(text) {
   return { methods, problems }
 }
 
+// The lists the file asks the type check to hold, and `ReadQuery`'s forms: { keys, forms,
+// holds, problems }. `keys` is the names in `Holds<Exact<keyof Line, ...>>`.
+export function typeLists(text) {
+  const code = mask(text, false)
+  const problems = []
+  const union = s => [...s.matchAll(/'([^']*)'/g)].map(m => m[1])
+  const raw = re => { const m = re.exec(code); return m ? text.slice(m.index, m.index + m[0].length) : null }
+  const keys = raw(/Holds<Exact<keyof Line,[^>]*>>/)
+  const formsHeld = raw(/Holds<Exact<ReadQuery\['form'\],[^>]*>>/)
+  for (const [what, re] of [['what line() gives', /Holds<Exact<ReturnType<typeof line>, Line>>/], ['what installLine takes', /Holds<Exact<Parameters<typeof installLine>, \[l: Line\]>>/]]) {
+    if (!re.test(code)) problems.push(`${LINE}: no \`Holds<Exact<...>>\` of ${what}`)
+  }
+  if (keys === null) problems.push(`${LINE}: no \`Holds<Exact<keyof Line, ...>>\` naming its methods`)
+  if (formsHeld === null) problems.push(`${LINE}: no \`Holds<Exact<ReadQuery['form'], ...>>\` naming its forms`)
+  if (!/type Holds<T extends true> = T/.test(code) || !/type Exact<A, B> = \[A\] extends \[B\] \? \(\[B\] extends \[A\] \? true : false\) : false/.test(code)) {
+    problems.push(`${LINE}: \`Holds\` or \`Exact\` is not the check's own`)
+  }
+  const query = /^export type ReadQuery =([\s\S]*?)\n\n/m.exec(code)
+  const forms = query ? [...text.slice(query.index, query.index + query[0].length).matchAll(/(?:\/\*\* (\d): [^\n]*\n\s*)?\| \{ form: '([^']*)'/g)].map(m => `${m[1] ?? '?'}:${m[2]}`) : []
+  if (!query) problems.push(`${LINE}: no \`export type ReadQuery =\``)
+  return { keys: keys === null ? null : union(keys.replace(/^[^,]*,/, '')), held: formsHeld === null ? null : union(formsHeld.replace(/^[^,]*\],/, '')), forms, problems }
+}
+
 // The check over the three texts: a list of problems, empty when they agree.
 export function check(shapesText, designText, lineText) {
-  const { calls, problems } = shapesCalls(shapesText)
+  const { calls, forms: shapesForms, problems } = shapesCalls(shapesText)
   const drawn = sketch(designText)
   const got = lineMethods(lineText)
-  problems.push(...drawn.problems, ...got.problems)
+  const lists = typeLists(lineText)
+  problems.push(...drawn.problems, ...got.problems, ...lists.problems)
+  const same = (a, b) => a.length === b.length && a.every((x, k) => x === b[k])
+  if (!same(lists.forms, shapesForms)) problems.push(`${LINE}: \`ReadQuery\`'s forms are ${lists.forms.join(', ') || 'none'}, but SHAPES 10.1 call 6's are ${shapesForms.join(', ') || 'none'}`)
+  if (lists.held !== null && !same([...lists.held].sort(), lists.forms.map(f => f.slice(2)).sort())) problems.push(`${LINE}: the type check holds \`ReadQuery\`'s forms as ${lists.held.join(', ')}, not ${lists.forms.map(f => f.slice(2)).join(', ')}`)
+  if (lists.keys !== null && !same([...lists.keys].sort(), got.methods.map(m => m.name).sort())) problems.push(`${LINE}: the type check holds \`Line\`'s keys as ${lists.keys.join(', ')}, not its methods ${got.methods.map(m => m.name).join(', ')}`)
   for (const [n, { name }] of DEFERRED) {
     if (!calls.has(n)) problems.push(`call ${n} is deferred, but SHAPES 10.1 does not give it`)
     else if (calls.get(n) !== name) problems.push(`call ${n} is deferred as "${name}", but SHAPES 10.1 names it "${calls.get(n)}"`)
@@ -119,8 +171,8 @@ export function check(shapesText, designText, lineText) {
   const sketched = new Set()
   for (const [name, { n }] of drawn.methods) {
     sketched.add(n)
-    if (!calls.has(n)) problems.push(`${DESIGN} 2.6: \`${name}\` is call ${n}, which SHAPES 10.1 does not give`)
-    if (DEFERRED.has(n)) problems.push(`${DESIGN} 2.6: \`${name}\` is call ${n}, which is deferred (${DEFERRED.get(n).why})`)
+    if (!calls.has(n)) problems.push(`${DESIGN} 2.6 draws \`${name}\` as call ${n}, which SHAPES 10.1 does not give`)
+    if (DEFERRED.has(n)) problems.push(`${DESIGN} 2.6 draws \`${name}\` as call ${n}, which is deferred (${DEFERRED.get(n).why})`)
   }
   for (const [n, name] of calls) {
     if (!sketched.has(n) && !DEFERRED.has(n)) problems.push(`SHAPES 10.1 call ${n}, "${name}", is no method of ${DESIGN} 2.6's sketch`)
@@ -136,7 +188,7 @@ export function check(shapesText, designText, lineText) {
     if (Number.isNaN(m.n)) continue
     if (drawnAs && m.n !== drawnAs.n) problems.push(`${LINE}:${m.line}: \`${m.name}\` is call ${m.n} here, but 2.6 makes it call ${drawnAs.n}`)
     const name = calls.get(m.n)
-    if (name === undefined) problems.push(`${LINE}:${m.line}: \`${m.name}\` is call ${m.n}, which SHAPES 10.1 does not give`)
+    if (name === undefined) problems.push(`${LINE}:${m.line}: \`${m.name}\`'s tag names call ${m.n}, which SHAPES 10.1 does not give`)
     else if (!m.said.startsWith(`${name}:`)) problems.push(`${LINE}:${m.line}: \`${m.name}\`'s tag names call ${m.n} "${m.said.split(':')[0]}", but SHAPES 10.1 names it "${name}"`)
     if (DEFERRED.has(m.n)) problems.push(`${LINE}:${m.line}: call ${m.n} is deferred (${DEFERRED.get(m.n).why}); take it out of DEFERRED in tools/line-check.mjs`)
   }
@@ -180,7 +232,26 @@ function selftest() {
   const plants = [
     ['a method with no tag', 'has 0 tags', L('  // 2: take:', '  // take:')],
     ['a method added with no tag', 'is not in server/DESIGN.md 2.6', L('  // 2: take:', '  // a helper, no call of 10.1\n  helper(): void\n  // 2: take:')],
-    ['a tag SHAPES does not give', 'which SHAPES 10.1 does not give', L('  // 2: take:', '  // 9: take:')],
+    ['a tag SHAPES does not give', '`take`\'s tag names call 9, which SHAPES 10.1 does not give', L('  // 2: take:', '  // 9: take:')],
+    ['a tag above something not a method', '`take` has 0 tags', L('  // 2: take:', '  // 2: take: the size.\n  readonly size: number\n  // two:')],
+    ['a comment after a method', '`take` has a comment after it', L('  take(buf: Uint8Array): number', '  take(buf: Uint8Array): number // and peek')],
+    ['a block comment after a method', '`take` has a comment after it', L('  take(buf: Uint8Array): number', '  take(buf: Uint8Array): number /* x */')],
+    ['two methods on one line, by a comma', '`take` does not stand alone', L('  take(buf: Uint8Array): number', '  take(buf: Uint8Array): number, peek(buf: Uint8Array): number')],
+    ['a copy of Line in a comment, and the real one grows', '`peek` is not in server/DESIGN.md 2.6', [shapes, design, swap(swap(line, 'export interface Line {', '/*\nexport interface Line {\n}\n*/\nexport interface Line {'), '  // 2: take:', '  // 2: take: again.\n  peek(buf: Uint8Array): number\n  // 2: take:')]],
+    ['no type check of what line() gives', 'of what line() gives', L('  Holds<Exact<ReturnType<typeof line>, Line>>,\n', '')],
+    ['no type check of what installLine takes', 'of what installLine takes', L('  Holds<Exact<Parameters<typeof installLine>, [l: Line]>>,\n', '')],
+    ['no type check of the keys', 'naming its methods', L(/ {2}Holds<Exact<keyof Line,[^\n]*\n/, '')],
+    ['no type check of the forms', 'naming its forms', L(/ {2}Holds<Exact<ReadQuery\['form'\],[^\n]*\n/, '')],
+    ['a key the type check holds that is no method', 'holds `Line`\'s keys as', L("'open' | 'close'>>", "'open' | 'close' | 'peek'>>")],
+    ['a form the type check holds that is no form', 'holds `ReadQuery`\'s forms as', L("'count' | 'marks'>>", "'count' | 'marks' | 'moon'>>")],
+    ['a Holds of its own', 'is not the check\'s own', L('type Holds<T extends true> = T', 'type Holds<T> = T')],
+    ['a form added to ReadQuery', '`ReadQuery`\'s forms are', L("  | { form: 'count' }", "  | { form: 'count' }\n  | { form: 'moon' }")],
+    ['a form renamed in 10.1', 'but SHAPES 10.1 call 6\'s are', S('(2) by number, row numbers', '(2) by place, row numbers')],
+    ['a row of 10.1 in bold', 'whose first cell is not a plain number', S('| 8 | open or close a resource |', '| **9** | read the moon | A buffer | Moon rows | S |\n| 8 | open or close a resource |')],
+    ['a row of 10.1 behind a space', 'whose first cell is not a plain number', S('| 8 | open or close a resource |', ' | 9 | read the moon | A buffer | Moon rows | S |\n| 8 | open or close a resource |')],
+    ['two methods on a line of 2.6, by a comma', '`take` runs into another method after a comma', D('take(buf: Uint8Array): number    ', 'take(buf: Uint8Array): number, peek(buf: Uint8Array): number')],
+    ['not a method in 2.6', 'not a method of the sketch', D('number                                // 5', 'number; readonly size: number      // 5')],
+    ['a method twice in 2.6', 'is a method of the sketch twice', D('number                                // 5', 'number; take(buf: Uint8Array): number // 5')],
     ['a call left out', '`take`, 2.6\'s call 2, is no method', L(TAKE, '')],
     ['a deferred call put in', 'is deferred', L('  // 5: drain the recorder:', '  // 4: read health: the health rows.\n  readHealth(buf: Uint8Array): number\n  // 5: drain the recorder:')],
     ['a tag naming another call', 'but SHAPES 10.1 names it', L('  // 6: read rows:', '  // 6: read row:')],
@@ -201,7 +272,8 @@ function selftest() {
     ['a line of 2.6 with no number', 'with no call number', D('number                                // 5', 'number')],
     ['no sketch in 2.6', 'no sketch', D('export interface Line {\n  handIn', 'export interface Lines {\n  handIn')],
     ['a call added to 10.1', 'is no method of server/DESIGN.md 2.6\'s sketch', S('| 8 | open or close a resource |', '| 9 | read the moon | A buffer | Moon rows | S |\n| 8 | open or close a resource |')],
-    ['a call gone from 10.1', '`sub` is call 3, which SHAPES 10.1 does not give', S(/\n\| 3 \| open or close a subscription \|[^\n]*/, '')],
+    ['a call gone from 10.1', '`sub`\'s tag names call 3, which SHAPES 10.1 does not give', S(/\n\| 3 \| open or close a subscription \|[^\n]*/, '')],
+    ['a call gone from 10.1, seen from 2.6', '2.6 draws `sub` as call 3, which SHAPES 10.1 does not give', S(/\n\| 3 \| open or close a subscription \|[^\n]*/, '')],
     ['a call renamed in 10.1', 'but SHAPES 10.1 names it "hand over"', S('| 1 | hand in |', '| 1 | hand over |')],
     ['the deferred call renamed in 10.1', 'deferred as "read health", but SHAPES 10.1 names it', S('| 4 | read health |', '| 4 | read wealth |')],
     ['the deferred call gone from 10.1', 'call 4 is deferred, but SHAPES 10.1 does not give it', S(/\n\| 4 \| read health \|[^\n]*/, '')],
@@ -215,12 +287,23 @@ function selftest() {
     const got = check(s, d, l).problems
     if (!got.some(p => p.includes(says))) missed.push(`${what}: the check gave ${got.length ? got.join('; ') : 'nothing'}, not "${says}"`)
   }
+  // Forms that differ only in spacing or case pass.
+  const allowed = [
+    ['spaces in 2.6', D('drainTape(buf: Uint8Array): number', 'drainTape( buf : Uint8Array ) : number')],
+    ['spaces in the file', L('  take(buf: Uint8Array): number', '  take(buf:Uint8Array):number')],
+    ['capitals in 10.1', S('| 1 | hand in |', '| 1 | Hand In |')],
+    ['an arrow inside a generic, in both', [shapes, swap(design, 'take(buf: Uint8Array): number    ', 'take(buf: Uint8Array): Map<(a: number) => void, number>'), swap(line, '  take(buf: Uint8Array): number', '  take(buf: Uint8Array): Map<(a: number) => void, number>')]],
+  ]
+  for (const [what, [s, d, l]] of allowed) {
+    const got = check(s, d, l).problems
+    if (got.length) missed.push(`${what} is allowed, but the check gave ${got.join('; ')}`)
+  }
   if (missed.length) {
     console.log(`FAILED line-check --selftest: ${missed.length} case${missed.length === 1 ? '' : 's'} went wrong`)
     for (const m of missed) console.log('  - ' + m)
     return 1
   }
-  console.log(`ok line-check --selftest: ${plants.length} plants, each fails the check for its own reason; the real texts pass`)
+  console.log(`ok line-check --selftest: ${plants.length} plants, each fails the check for its own reason; ${allowed.length} allowed forms and the real texts pass`)
   return 0
 }
 

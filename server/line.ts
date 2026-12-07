@@ -84,3 +84,16 @@ export const line = (): Line => {
   if (installed === null) throw new Error('fero: no line is installed')
   return installed
 }
+
+// What the text of this file cannot show, the type check holds (the server page's gate 13):
+// `Line` has these methods and no more, wherever an interface adds to it; the install takes a
+// `Line` and line() gives one, no more; a read has call 6's five forms. The line check holds
+// these lists to the methods above and to SHAPES 10.1.
+type Exact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
+type Holds<T extends true> = T
+export type LineHolds = [
+  Holds<Exact<keyof Line, 'handIn' | 'take' | 'sub' | 'drainTape' | 'read' | 'listen' | 'open' | 'close'>>,
+  Holds<Exact<ReturnType<typeof line>, Line>>,
+  Holds<Exact<Parameters<typeof installLine>, [l: Line]>>,
+  Holds<Exact<ReadQuery['form'], 'key' | 'number' | 'pass' | 'count' | 'marks'>>,
+]
