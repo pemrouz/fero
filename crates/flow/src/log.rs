@@ -90,7 +90,7 @@ impl Links {
         let to = g.log_to();
         s.state = State::Log;
         s.feed = Some(Feed { to, next: None, started: false, cursor: seqs });
-        g.members.insert((link, sub));
+        g.join((link, sub), s.part());
         fx.list.push(Effect::NeedLog { link, sub, group: no, to });
     }
 

@@ -5,7 +5,7 @@
 //! writer time, its count of records, and the slots
 //! it touched, each with the last sequence it gave that slot, rising by
 //! slot. It keeps the parts of its partitions that subscribers have needed
-//! ([`crate::part`]). The ring keeps entries in offset order and numbers
+//! ([`crate::part`]), only those that hold a record. The ring keeps entries in offset order and numbers
 //! them from 0 as they come; a subscriber's place in it is an entry's
 //! number ([`crate::RingAt`]).
 //!
@@ -25,8 +25,10 @@ use wire::batch::Checked;
 use wire::crc::crc32;
 use wire::num::ix;
 
+use crate::delta::slot_of;
 use crate::effect::slice;
 use crate::part::{partition_of, Part};
+use crate::Group;
 
 /// One applied batch, held whole.
 #[derive(Debug)]
@@ -53,8 +55,10 @@ pub(crate) struct Entry {
     /// The records' CRC, worked out the first time a run shares them.
     pub(crate) crc: Cell<Option<u32>>,
     /// Each partition's part a subscriber has needed, by the partition's
-    /// first step: none where the batch holds no record of it.
-    pub(crate) parts: RefCell<BTreeMap<Vec<u8>, Option<Rc<Part>>>>,
+    /// first step, each holding a record.
+    pub(crate) parts: RefCell<BTreeMap<Vec<u8>, Rc<Part>>>,
+    /// Whether a second walk built every partition's part.
+    pub(crate) whole: Cell<bool>,
 }
 
 impl Entry {
@@ -76,26 +80,41 @@ impl Entry {
         }
     }
 
-    /// The part of the partition whose first step is `key` and whose slot
-    /// is `slot`: made from the batch the first time a subscriber needs it,
-    /// unless the walk that read the batch made it then, and kept, so it is
-    /// made once. None when the batch holds no record of the partition.
-    pub(crate) fn part(&self, key: &[u8], slot: u16) -> Option<Rc<Part>> {
+    /// The part of the partition whose first step is `key`, of a batch of
+    /// group `g`, or none when the batch holds no record of it. The walk
+    /// that read the batch built it if `g` held the partition then; else
+    /// the first need of it walks the batch once more and builds every
+    /// partition's part, so no later need walks it again.
+    pub(crate) fn part(&self, key: &[u8], g: &Group) -> Option<Rc<Part>> {
         if let Some(p) = self.parts.borrow().get(key) {
-            return p.clone();
+            return Some(Rc::clone(p));
         }
-        let (mut records, mut count) = (Vec::new(), 0u32);
+        if self.whole.get() || g.covers(key, self.n) {
+            return None;
+        }
+        g.walks.set(g.walks.get() + 1);
+        let mut all: BTreeMap<&[u8], (Vec<u8>, u32, u16)> = BTreeMap::new();
         // The batch was read strictly when it was applied, so it opens; were
-        // it ever not to, the part holds no record.
+        // it ever not to, no part holds a record.
         if let Ok(b) = wire::batch::open(&self.batch, self.checked) {
-            for rec in b.records().filter(|r| partition_of(r) == Some(key)) {
-                records.extend_from_slice(rec.bytes);
-                count += 1;
+            for rec in b.records() {
+                if let (Some(k), Some(slot)) = (partition_of(&rec), slot_of(&rec, g.mask)) {
+                    let p = all.entry(k).or_insert_with(|| (Vec::new(), 0, slot));
+                    p.0.extend_from_slice(rec.bytes);
+                    p.1 += 1;
+                }
             }
         }
-        let part = Part::new(records, count, slot, &self.touched, self.time);
-        self.parts.borrow_mut().insert(key.to_vec(), part.clone());
-        part
+        let mut parts = self.parts.borrow_mut();
+        for (k, (records, count, slot)) in all {
+            if !parts.contains_key(k) {
+                if let Some(p) = Part::new(records, count, slot, &self.touched, self.time) {
+                    parts.insert(k.to_vec(), p);
+                }
+            }
+        }
+        self.whole.set(true);
+        parts.get(key).cloned()
     }
 
     /// Whether the batch holds a record past `cursor` in any slot it

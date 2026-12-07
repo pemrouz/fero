@@ -150,9 +150,8 @@ impl Links {
             let _ = put_end(&mut msg, sub, BACKPRESSURE, None, None);
             queued += len64(&msg);
             s.queue.push_back(Item::Msg(msg));
-            let group = s.group;
-            if let Some(g) = self.groups.get_mut(&group) {
-                g.members.remove(&(link, sub));
+            if let Some(g) = self.groups.get_mut(&s.group) {
+                g.leave((link, sub), s.part().map(|p| p.0));
             }
         }
         let l = self.links.entry(link).or_default();
@@ -389,7 +388,7 @@ impl Links {
         }
         let g = self.groups.get(&s.group)?;
         for e in g.ring.from(s.next) {
-            if let Some(run) = Run::of(s, e) {
+            if let Some(run) = Run::of(s, e, g) {
                 match judge(&t, &run, 0) {
                     Stop::Done => {
                         t.plan.add(&run);

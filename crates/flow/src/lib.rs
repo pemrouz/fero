@@ -60,10 +60,11 @@ mod snap;
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cell::Cell;
 
 use rule::rule;
 use wire::flow::{BAD_CURSOR, LOG, ONE_READ, PARTITION, RETRY, STATE, WHOLE};
-use wire::num::ix;
+use wire::num::{ix, len64};
 use wire::slot::SLOTS;
 use wire::value::Keys;
 use wire::Refused;
@@ -198,6 +199,11 @@ pub struct Counts {
     pub parts: u64,
     /// The most any link's queue ever held, in bytes (CL5).
     pub peak: u64,
+    /// Batches walked a second time for their parts: a later subscriber
+    /// needed a partition's part of a batch walked before the partition
+    /// was held, and that walk built every partition's part of it, so a
+    /// batch is walked at most twice (client DESIGN 2.10, F2's pick 3).
+    pub walks: u64,
 }
 
 /// Where a subscription stands.
@@ -236,6 +242,13 @@ pub(crate) struct Sub {
     pub(crate) feed: Option<log::Feed>,
 }
 
+impl Sub {
+    /// A partition's link's partition, by first step, and its slot.
+    pub(crate) fn part(&self) -> Option<(&[u8], u16)> {
+        (self.selector == PARTITION).then_some((self.key.as_slice(), self.key_slot))
+    }
+}
+
 /// One group of a resource.
 #[derive(Debug)]
 pub(crate) struct Group {
@@ -257,6 +270,21 @@ pub(crate) struct Group {
     pub(crate) members: BTreeSet<(LinkId, u64)>,
     /// The index of the last entry applied.
     pub(crate) applied: Option<u64>,
+    /// The partitions its members hold, by first step.
+    pub(crate) held: BTreeMap<Vec<u8>, Held>,
+    /// Batches walked a second time for their parts.
+    pub(crate) walks: Cell<u64>,
+}
+
+/// A partition some members of a group hold.
+#[derive(Debug)]
+pub(crate) struct Held {
+    /// Its slot.
+    pub(crate) slot: u16,
+    /// How many members hold it.
+    pub(crate) subs: u64,
+    /// The number of the first ring entry whose walk built its part.
+    pub(crate) since: u64,
 }
 
 impl Group {
@@ -274,6 +302,8 @@ impl Group {
             ring: Ring::new(),
             members: BTreeSet::new(),
             applied: None,
+            held: BTreeMap::new(),
+            walks: Cell::new(0),
         }
     }
 
@@ -285,6 +315,38 @@ impl Group {
     /// The slot's last applied sequence, as flow knows it.
     pub(crate) fn seen(&self, slot: u16) -> u64 {
         self.seen.get(ix(u32::from(slot))).copied().unwrap_or(0)
+    }
+
+    /// A subscription joins the members; a partition's link holds its
+    /// partition from the next batch on.
+    pub(crate) fn join(&mut self, at: (LinkId, u64), part: Option<(&[u8], u16)>) {
+        if !self.members.insert(at) {
+            return;
+        }
+        if let Some((key, slot)) = part {
+            let since = self.ring.end();
+            self.held.entry(key.to_vec()).or_insert(Held { slot, subs: 0, since }).subs += 1;
+        }
+    }
+
+    /// A subscription leaves the members; its partition is held while
+    /// another member holds it.
+    pub(crate) fn leave(&mut self, at: (LinkId, u64), part: Option<&[u8]>) {
+        if !self.members.remove(&at) {
+            return;
+        }
+        let Some(key) = part else { return };
+        let Some(h) = self.held.get_mut(key) else { return };
+        h.subs = h.subs.saturating_sub(1);
+        if h.subs == 0 {
+            self.held.remove(key);
+        }
+    }
+
+    /// Whether the walk that read ring entry `n` built the parts of the
+    /// partition `key`: it was held, without a break, since before `n`.
+    pub(crate) fn covers(&self, key: &[u8], n: u64) -> bool {
+        self.held.get(key).is_some_and(|h| n >= h.since)
     }
 
     /// The slot's floor.
@@ -365,7 +427,18 @@ impl Links {
     /// The counts the counted pins read.
     #[must_use]
     pub fn counts(&self) -> Counts {
-        self.counts
+        Counts { walks: self.groups.values().map(|g| g.walks.get()).sum(), ..self.counts }
+    }
+
+    /// How many partitions' parts the batch at `at` keeps, and their
+    /// bytes, while its ring holds it: a gauge of what the parts add to
+    /// the ring, at most the batch's own bytes.
+    #[must_use]
+    pub fn parts(&self, at: RingAt) -> (u64, u64) {
+        self.groups.get(&at.group).and_then(|g| g.ring.get(at.n)).map_or((0, 0), |e| {
+            let parts = e.parts.borrow();
+            (u64::try_from(parts.len()).unwrap_or(u64::MAX), parts.values().map(|p| len64(&p.records)).sum())
+        })
     }
 
     /// The bytes of the batch at `at`, while its ring holds it: what Node
@@ -574,8 +647,8 @@ impl Links {
             if let Some(s) = self.subs.get_mut(&(link, sub)) {
                 s.state = State::Picture;
             }
-            if let Some(g) = self.groups.get_mut(&no) {
-                g.members.insert((link, sub));
+            if let (Some(g), Some(s)) = (self.groups.get_mut(&no), self.subs.get(&(link, sub))) {
+                g.join((link, sub), s.part());
             }
             fx.list.push(Effect::NeedPicture { link, sub, group: no });
             return;
@@ -585,8 +658,8 @@ impl Links {
         } else {
             g.ring.first_past(g.ring.first(), &self.cursor)
         };
-        if let Some(g) = self.groups.get_mut(&no) {
-            g.members.insert((link, sub));
+        if let (Some(g), Some(s)) = (self.groups.get_mut(&no), self.subs.get(&(link, sub))) {
+            g.join((link, sub), s.part());
         }
         self.catch_up(link, sub, no, from, fx);
     }
@@ -605,7 +678,7 @@ impl Links {
     pub(crate) fn drop_sub(&mut self, link: LinkId, sub: u64) {
         let Some(s) = self.subs.remove(&(link, sub)) else { return };
         if let Some(g) = self.groups.get_mut(&s.group) {
-            g.members.remove(&(link, sub));
+            g.leave((link, sub), s.part().map(|p| p.0));
         }
         if let Some(l) = self.links.get_mut(&link) {
             l.queued = l.queued.saturating_sub(s.queue.iter().map(Item::cost).sum());

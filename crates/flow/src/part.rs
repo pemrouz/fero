@@ -7,10 +7,16 @@
 //! `"5"` and the number 5, which share a slot, are two partitions. They
 //! are copied once from the batch, in order and each whole, into a
 //! [`Part`] the batch keeps and every subscriber of the partition shares
-//! (`subscribe.32`). A bare mark names an output slot and no partition,
-//! and a kind a reader may skip names none, so neither is in a part; each
-//! still counts in its slot's last sequence, which the part's slot touched
-//! names, so the subscriber's cursor moves past them.
+//! (`subscribe.32`). A bare mark names an output slot and no partition, so
+//! it is in no part, but it counts in its slot's last sequence, which the
+//! part's slot touched names, so the subscriber's cursor moves past it. A
+//! kind a reader may skip names neither, and moves no cursor.
+//!
+//! The group keeps the partitions its members hold. The walk that reads
+//! an applied batch builds their parts; a part a later subscriber needs,
+//! of a batch walked before its partition was held, is built in one more
+//! walk of that batch, which builds every partition's part. A batch keeps
+//! only the parts that hold a record, so its parts hold at most its bytes.
 //!
 //! A [`Run`] is what one subscriber gets of one batch: the batch's records
 //! as the ring holds them, for a whole resource's subscription, or its
@@ -26,7 +32,7 @@ use wire::num::{len64, Reader};
 use wire::record::{Body, Record};
 
 use crate::ring::Entry;
-use crate::Sub;
+use crate::{Group, Sub};
 
 /// One partition's records of one batch.
 #[derive(Debug)]
@@ -89,12 +95,12 @@ pub(crate) enum Run {
 }
 
 impl Run {
-    /// The run `s` gets of `e`, or none: a batch that touched no slot is no
-    /// run of a `DELTA`, and a batch with no record of a partition's is no
-    /// run on its link.
-    pub(crate) fn of(s: &Sub, e: &Rc<Entry>) -> Option<Run> {
-        if s.selector == wire::flow::PARTITION {
-            return e.part(&s.key, s.key_slot).map(Run::Part);
+    /// The run `s`, a member of group `g`, gets of `e`, or none: a batch
+    /// that touched no slot is no run of a `DELTA`, and a batch with no
+    /// record of a partition's is no run on its link.
+    pub(crate) fn of(s: &Sub, e: &Rc<Entry>, g: &Group) -> Option<Run> {
+        if let Some((key, _)) = s.part() {
+            return e.part(key, g).map(Run::Part);
         }
         if e.touched.is_empty() {
             return None;
@@ -220,7 +226,8 @@ mod tests {
             feed: None,
         };
         let e = l.groups.get(&G).and_then(|g| g.ring.get(0)).unwrap();
-        let run = Run::of(&sub, e).unwrap();
+        let g = l.groups.get(&G).unwrap();
+        let run = Run::of(&sub, e, g).unwrap();
         assert_eq!(run.count(), 1);
         assert_eq!(run.time(), 5);
         assert_eq!(Rc::strong_count(e), 1, "the run holds the batch");

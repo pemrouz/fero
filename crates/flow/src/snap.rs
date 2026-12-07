@@ -125,7 +125,7 @@ impl Picture<'_> {
         if s.selector == ONE_READ {
             s.state = State::Ending;
             if let Some(g) = self.links.groups.get_mut(&self.group) {
-                g.members.remove(&(link, sub));
+                g.leave((link, sub), s.part().map(|p| p.0));
             }
             self.links.queue_end(link, sub, ENDED, None);
         } else if s.state == State::Picture {

@@ -32,13 +32,13 @@
 //! go. A batch that touched no slot (its records are all of kinds a reader
 //! may skip) is no run of a `DELTA`: a `DELTA` names at least one slot.
 
+use alloc::collections::BTreeMap;
 use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
 
 use rule::rule;
 use wire::batch::{open, read, Checked};
-use wire::flow::PARTITION;
 use wire::flow::{begin_delta, put_run, RETRY};
 use wire::frame::{end_message, MESSAGE_HEAD};
 use wire::num::{ix, len64, varint_len};
@@ -80,28 +80,20 @@ impl Links {
                 return;
             }
         };
-        // The partitions a live subscriber of the group holds, each with its
-        // slot, by first step; and their parts, as the walk fills them.
-        let mut held: Vec<(&[u8], u16)> = g
-            .members
-            .iter()
-            .filter_map(|m| self.subs.get(m))
-            .filter(|s| s.selector == PARTITION && s.state == State::Live)
-            .map(|s| (s.key.as_slice(), s.key_slot))
-            .collect();
-        held.sort_unstable();
-        held.dedup_by(|a, b| a.0 == b.0);
-        let mut parts: Vec<(Vec<u8>, u32)> = held.iter().map(|_| (Vec::new(), 0)).collect();
+        // The parts of the partitions the group's members hold, as the walk
+        // fills them, by first step: each one's records, count and slot. A
+        // record's partition is read only while some member holds one.
+        let any_held = !g.held.is_empty();
+        let mut parts: BTreeMap<&[u8], (Vec<u8>, u32, u16)> = BTreeMap::new();
         // The walk: each record's slot and sequence, and each record of a
         // partition held, into its part.
         self.scratch.clear();
         for rec in b.records() {
-            if let Some(key) = partition_of(&rec) {
-                if let Ok(k) = held.binary_search_by(|&(h, _)| h.cmp(key)) {
-                    if let Some((bytes, count)) = parts.get_mut(k) {
-                        bytes.extend_from_slice(rec.bytes);
-                        *count += 1;
-                    }
+            if let Some(key) = partition_of(&rec).filter(|_| any_held) {
+                if let Some(h) = g.held.get(key) {
+                    let p = parts.entry(key).or_insert_with(|| (Vec::new(), 0, h.slot));
+                    p.0.extend_from_slice(rec.bytes);
+                    p.1 += 1;
                 }
             }
             if let Some(slot) = slot_of(&rec, g.mask) {
@@ -135,11 +127,10 @@ impl Links {
             off = g.ring.end().checked_sub(1).and_then(|n| g.ring.get(n)).map_or_else(Vec::new, |e| e.touched.clone())
         );
         let records = b.records_bytes();
-        let made = held
-            .iter()
-            .zip(parts)
-            .map(|(&(key, slot), (bytes, count))| {
-                (key.to_vec(), Part::new(bytes, count, slot, &touched, b.head().time))
+        let made = parts
+            .into_iter()
+            .filter_map(|(key, (bytes, count, slot))| {
+                Part::new(bytes, count, slot, &touched, b.head().time).map(|p| (key.to_vec(), p))
             })
             .collect();
         let entry = Entry {
@@ -154,6 +145,7 @@ impl Links {
             touched,
             crc: Cell::new(None),
             parts: RefCell::new(made),
+            whole: Cell::new(false),
         };
         let mut dropped = Vec::new();
         let (cap, floor) = (self.dials.ring_cap, &mut g.floor);
@@ -206,11 +198,12 @@ impl Links {
     /// passed.
     fn keep(&mut self, link: LinkId, sub: u64, d: &Rc<Entry>) {
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
+        let Some(g) = self.groups.get(&s.group) else { return };
         if link.local || s.state != State::Live || s.next != d.n {
             return;
         }
         s.next = d.n + 1;
-        if let Some(run) = Run::of(s, d) {
+        if let Some(run) = Run::of(s, d, g) {
             self.enqueue(link, sub, Item::Run(run));
         }
     }
@@ -238,6 +231,7 @@ impl Links {
     fn fault(&mut self, no: GroupNo, why: wire::Refused, fx: &mut Effects) {
         let Some(g) = self.groups.get_mut(&no) else { return };
         g.broken = true;
+        g.held.clear();
         let members: Vec<(LinkId, u64)> = core::mem::take(&mut g.members).into_iter().collect();
         for (link, sub) in members {
             self.drop_sub(link, sub);
