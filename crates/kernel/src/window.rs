@@ -144,6 +144,7 @@ impl Window {
     /// and `flags` SHAPES 10.6's. While something listens it carries the
     /// row's bytes, unless bit 3 or bit 5 is set. Gives whether it made
     /// one.
+    #[inline]
     pub(crate) fn notice(&mut self, p: &Place, big: &Big, row: u32, flags: u8) -> bool {
         let version = p.applied();
         if !self.listening {

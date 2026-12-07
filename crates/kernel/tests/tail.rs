@@ -774,6 +774,41 @@ mod counted {
         assert_eq!((f.from_parts, f.hashes, f.apply_reads), (0, 3, 3));
     }
 
+    /// The leader's apply reaches a steady record's place once, to write
+    /// it: the fold, the log end's meeting and the notice all work on the
+    /// place in hand, and only a record that changed nothing reads its
+    /// place for the version before it. Counted inside the two ways to a
+    /// place, whoever calls them (PK7's counters).
+    #[test]
+    fn the_leaders_apply_reaches_a_steady_records_place_once() {
+        let mut t = T::new(&OPTS, 1);
+        t.judge(&[set("x", &[], Value::Int(1), 1), set("y", &[], Value::Int(2), 2)]);
+        t.seal_append(1, 1);
+        t.commit(1);
+        t.apply(1);
+        // Whole sets, a field write and a remove of rows that have places.
+        t.judge(&[
+            set("x", &[], obj(&[("a", Value::Int(3))]), 3),
+            set("y", &[], Value::Int(4), 4),
+            set("x", &["a"], Value::Int(5), 5),
+            remove("y", &[], 6),
+        ]);
+        t.seal_append(2, 2);
+        t.commit(2);
+        let (reads, writes) = (t.c.reads(), t.c.writes());
+        assert_eq!(t.apply(2), 4);
+        assert_eq!((t.c.reads() - reads, t.c.writes() - writes), (0, 4), "places read and written by four records");
+        // A remove of nothing changes no row: it reads its place once, for
+        // the version its kept answer names, and writes none.
+        t.judge(&[remove("y", &[], 7)]);
+        t.seal_append(3, 3);
+        t.commit(3);
+        let (reads, writes) = (t.c.reads(), t.c.writes());
+        assert_eq!(t.apply(3), 0);
+        assert_eq!((t.c.reads() - reads, t.c.writes() - writes), (1, 0), "a remove of nothing");
+        assert_eq!(rows(&t.g, &t.c).len(), 1);
+    }
+
     /// What a run of steady records counted: the counts after less the
     /// counts before.
     fn less(a: Touched, b: Touched) -> Touched {

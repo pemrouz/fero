@@ -441,6 +441,31 @@ fn bytes_a_longer_value_left_are_never_read() {
 }
 
 #[test]
+fn a_log_end_not_past_a_record_meets_the_applied_facts() {
+    // The apply of the record of version `v` brings the log end to the
+    // applied facts unless the judge moved it past `v`: the version and
+    // the presence both, for a row there and for one taken out.
+    let mut big = Big::new();
+    for here in [true, false] {
+        for (end, end_here) in [(v(1, 4), true), (v(1, 5), false), (v(1, 6), true), (v(2, 0), false)] {
+            let mut p = made(&mut big, b"key", b"0123");
+            p.set_applied(v(1, 5), here);
+            p.set_end(end, end_here);
+            let mut want = p;
+            if want.end() <= v(1, 5) {
+                want.set_end(want.applied(), want.here_applied());
+            }
+            p.meet_end(v(1, 5));
+            for k in 0..16 {
+                assert_eq!(p.word(k), want.word(k), "word {k}: here {here}, the log end {end:?} {end_here}");
+            }
+            let past = end > v(1, 5);
+            assert_eq!((p.end(), p.here_at_end()), if past { (end, end_here) } else { (v(1, 5), here) });
+        }
+    }
+}
+
+#[test]
 fn a_place_is_given_to_one_key_once() {
     let mut big = Big::new();
     let mut p = made(&mut big, b"first", b"1");

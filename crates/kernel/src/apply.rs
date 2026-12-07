@@ -307,21 +307,34 @@ impl Group {
         time.apply(b.time);
         touch!(self.tally, time, 8);
         let mut made = 0u32;
+        // What a change reaches, borrowed once for the batch.
+        let mut rows = Rows {
+            share,
+            index,
+            big,
+            fold: &mut room.fold,
+            overlay,
+            window,
+            #[cfg(feature = "tally")]
+            touched: &mut self.tally.touched,
+        };
         for r in tail.front_rows() {
             let v = version(e.index, r.seq);
             seq.apply(r.slot, r.seq);
             // Where the key is now: a key that left the overlay since it was
             // judged has the place its overlay entry names.
             let spot = match r.spot {
-                Spot::Overlay(o) => overlay.moved(o).map_or(Spot::Overlay(o), Spot::Row),
+                Spot::Overlay(o) => rows.overlay.moved(o).map_or(Spot::Overlay(o), Spot::Row),
                 s => s,
             };
-            let before = match spot {
-                Spot::Row(p) => c.place(p).applied(),
-                Spot::Overlay(_) | Spot::None => Version::ZERO,
+            // Only a record that changed nothing names the row's version
+            // before it, so only such a record reads the place for it.
+            let before = match (r.kind, spot) {
+                (Kind::Nothing | Kind::Refusal(_), Spot::Row(p)) => c.place(p).applied(),
+                _ => Version::ZERO,
             };
-            touch!(self.tally, seqs, 8);
-            touch!(self.tally, streams, 8 + size::<Kept>());
+            touch!(rows, seqs, 8);
+            touch!(rows, streams, 8 + size::<Kept>());
             note(streams, r.sid, r.floor, kept_of(r.kind, r.number, v, before, e.index));
             let (ty, bytes) = match r.kind {
                 Kind::Update(bytes) => (Type::Update, bytes),
@@ -342,16 +355,6 @@ impl Group {
                 // field write the judge took on a row not there, with
                 // `judged-writes.6` off. It changes nothing, as from bytes.
                 Spot::None => continue,
-            };
-            let mut rows = Rows {
-                share,
-                index,
-                big,
-                fold: &mut room.fold,
-                overlay,
-                window,
-                #[cfg(feature = "tally")]
-                touched: &mut self.tally.touched,
             };
             made += u32::from(rows.change(c, to, &[], ty, path, value, bytes, v));
         }
@@ -421,10 +424,19 @@ impl Rows<'_> {
                 // A log end the judge moved past this record stays; a
                 // follower's is never past it, and meets the applied
                 // facts.
-                if p.end() <= v {
-                    p.set_end(p.applied(), p.here_applied());
+                p.meet_end(v);
+                // The notice is made from the place in hand, with no
+                // second look for it.
+                #[cfg(feature = "tally")]
+                if !p.is_inline() {
+                    self.touched.big += 1;
                 }
-                (r, folded)
+                let Folded::Moved { same } = folded else { return false };
+                // Only a whole remove takes the row out: a field remove
+                // leaves it there.
+                let gone = !p.here_applied();
+                let flags = ty.code() | if same { Notice::SAME } else { 0 } | if gone { Notice::GONE } else { 0 };
+                return self.window.notice(p, self.big, r, flags);
             }
             To::Overlay(o) => {
                 // The key leaves the overlay for a place of its own, with

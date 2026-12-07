@@ -90,6 +90,9 @@ const IN: u64 = 1 << 58;
 const BA: u64 = 1 << 59;
 const BP: u64 = 1 << 60;
 
+// `Place::meet_end` copies `PA` up into `PE` by one shift.
+const _: () = assert!(PE == PA << 1);
+
 /// Word 4's two lengths.
 const VALUE_LEN: u64 = (1 << 32) - 1;
 const KEY_SHIFT: u32 = 32;
@@ -230,6 +233,20 @@ impl Place {
     pub fn set_applied(&mut self, v: Version, here: bool) {
         self.w[ix(VA)] = v.number();
         self.set_flag(PA, here);
+    }
+
+    /// Brings a log end that is not past `v` to the applied facts, the
+    /// version and the presence both: what the apply of the record of
+    /// version `v` leaves, unless the judge has moved the log end past it.
+    /// A version's order is its number's (`wire`'s `Version`), so the two
+    /// words compare as they sit.
+    pub fn meet_end(&mut self, v: Version) {
+        if self.w[ix(VE)] <= v.number() {
+            self.w[ix(VE)] = self.w[ix(VA)];
+            // `PE` is the bit above `PA`.
+            let m = self.w[ix(META)];
+            self.w[ix(META)] = (m & !PE) | ((m & PA) << 1);
+        }
     }
 
     /// Sets the version and the presence at the log end.
