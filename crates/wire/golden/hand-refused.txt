@@ -4,6 +4,6 @@
 07 00 00 00  # SHAPES 10.2 field 2 link: u32, 7
 03           # SHAPES 10.2 field 2 ask number: 3
 02           # SHAPES 10.2 field 3 outcome 2: the app code refused, so fields 4 and 5 follow
-34           # SHAPES 10.2 field 4 refusal code: 52, rule in SHAPES 11.7's draft numbers; carried as its byte
+34           # SHAPES 10.2 field 4 refusal code: 52, rule in SHAPES 11.7's draft numbers: a code 11.7 names, and not threw, so no change follows
 07 02 6e 6f  # SHAPES 10.2 field 5 the reason, as SHAPES 4: tag 7 text, "no"
 00           # SHAPES 10.2 field 6 count: 0, always there, after a refusal too
