@@ -107,7 +107,7 @@ test('a message a client is never sent closes its link: an ASK, an END, a second
   const msgs = [
     bytesOf((w) => putAsk(w, {
       ask: 0, kind: 'hint', resource: new Uint8Array(16), check: { name: 'x', version: 1, incarnation: 0 },
-      numbers: { stream: 1n, number: 0, floor: 0, before: 0 }, copy: 0, timeLeft: 0, stage: 0, rows: [], path: [], item: null, call: null,
+      numbers: { stream: 1n, number: 0, floor: 0, before: 0 }, copy: 0, callId: 0, timeLeft: 0, stage: 0, rows: [], path: [], item: null, call: null,
     })),
     bytesOf((w) => putEnd(w, { sub: 1, code: 143, where: null, earliest: null })),
     bytesOf((w) => putHello(w, { project: PROJECT, version: 1, lowest: 1, role: 'member', member: new Uint8Array(16).fill(9), nonce: new Uint8Array(16) })),

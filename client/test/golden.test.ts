@@ -40,7 +40,7 @@ const GOLDEN = new URL('../../crates/wire/golden/', import.meta.url)
  * At least this many files are checked: every file of SHAPES 1 to 5 and an ask's items, at M1
  * (124), and since C3 every link message's, frame's and cursor's file of W1 (111).
  */
-const BUILT_AT_LEAST = 328
+const BUILT_AT_LEAST = 335
 
 type J = any
 
@@ -206,7 +206,7 @@ const askOf = (m: J): Ask => {
   return {
     ask: Number(m.ask), kind: m.kind, resource: idOf(m.resource),
     check: nullOr(m.check, (c: J) => ({ name: c.name, version: Number(c.version), incarnation: Number(c.incarnation) })),
-    numbers, copy: Number(m.copy), timeLeft: Number(m.time_left), stage: Number(m.stage),
+    numbers, copy: Number(m.copy), callId: Number(m.call_id), timeLeft: Number(m.time_left), stage: Number(m.stage),
     rows: m.rows.map(stepOf), path: m.path.map(stepOf),
     item: m.items.length === 0 ? null : itemOf(m.items[0]),
     call: nullOr(m.call, (c: J) => ({ method: c.method, arg: valueOf(c.arg) })),
@@ -216,7 +216,7 @@ const askJson = (a: Ask): J => ({
   ask: String(a.ask), kind: a.kind, resource: hex(a.resource),
   check: nullOr(a.check, (c) => ({ name: c.name, version: String(c.version), incarnation: String(c.incarnation) })),
   stream: String(a.numbers.stream), number: String(a.numbers.number), floor: String(a.numbers.floor),
-  copy: String(a.copy), time_left: String(a.timeLeft), before: String(a.numbers.before), stage: String(a.stage),
+  copy: String(a.copy), call_id: String(a.callId), time_left: String(a.timeLeft), before: String(a.numbers.before), stage: String(a.stage),
   rows: a.rows.map(stepJson), path: a.path.map(stepJson), count: a.item === null ? '0' : '1',
   items: a.item === null ? [] : [itemJson(a.item)],
   call: nullOr(a.call, (c) => ({ method: c.method, arg: valueJson(c.arg) })),

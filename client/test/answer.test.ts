@@ -509,6 +509,30 @@ test('a new life counts its attempts from 1 again (SHAPES 7.5 field 19)', async 
   assert.equal(b1.attempt, `${streamHex(0x7cn)}-1`)
 })
 
+test('each copy carries its attempt\'s call id in field 19, the same on every copy; a hint carries 0 (SHAPES 7.5 field 19)', async () => {
+  const { s, f } = await manual()
+  const k = keyIn(0)
+  const h = f.set([k], 1)
+  await settle()
+  const first = s.last()
+  await answer(s, first, { code: 91 })
+  s.tick(s.client.span)
+  const again = s.last()
+  assert.notEqual(again, first, 'the write went again')
+  const c = (f.data as Any)[k].ping(1) as Handle<unknown>
+  await settle()
+  const call = s.last()
+  assert.equal(call.ask.kind, 'call')
+  assert.deepEqual([first.ask.copy, first.ask.callId, again.ask.copy, again.ask.callId, call.ask.callId], [0, 1, 1, 1, 2])
+  const hints = s.kind('hint')
+  assert.ok(hints.length > 0, 'the open sent a hint')
+  assert.ok(hints.every((g) => g.ask.callId === 0), 'a hint\'s call id is 0')
+  await answer(s, again, { version: { epoch: 0, seq: 1 } })
+  await answer(s, call, { result: null })
+  await h
+  await c
+})
+
 test('a deriver\'s marked write: its numbers are marks, and a conflict on copy 0 is logged, no hole (srchi-marks.6)', async () => {
   const { s, res } = await manual()
   const st = s.client.stream(MARK_STREAM | 3n)

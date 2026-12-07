@@ -539,7 +539,7 @@ export class Client {
     const head: Omit<AskHead, 'ask'> = {
       kind: 'hint', resource: ZERO16, check: { name: res.name, version: VERSION, incarnation: 0 },
       numbers: { stream: this.session.id, number: 0, floor: 0, before: 0 },
-      copy: h.copies++, timeLeft: this.span, stage: 0, rows: [], path: [],
+      copy: h.copies++, callId: 0, timeLeft: this.span, stage: 0, rows: [], path: [],
     }
     link.ask(head, null, { attempt: null, copy: head.copy, left: false, hint: h })
     link.checked.add(res.name)
@@ -577,6 +577,8 @@ export class Client {
       check: link.checked.has(res.name) ? null : { name: res.name, version: VERSION, incarnation: res.incarnation },
       numbers: this.#numbers(a),
       copy,
+      // The call id, taken at issue: the same on every copy (SHAPES 7.5 field 19).
+      callId: a.call,
       timeLeft: a.kind === 'call' ? Math.max(0, Math.floor(a.made + CALL_MS - this.#now)) : this.span,
       stage: 0,
       rows: a.rows.slice(),

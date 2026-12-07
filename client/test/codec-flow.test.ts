@@ -38,10 +38,14 @@ test('SUB: every selector and mode slice 1 reads round trips; the rest are refus
     sub({}), sub({ cursor: [at(3, 0, 7), at(9, 1, 2)], group: 65535, sub: 2 ** 53 - 1 }),
     sub({ selector: ONE_READ, key: ['u1'] }), sub({ selector: ONE_READ, key: [7] }),
     sub({ mode: LOG, cursor: [at(7, 0, 300)] }),
+    sub({ selector: PARTITION, key: ['eu'] }), sub({ selector: PARTITION, key: ['eu'], cursor: [at(4095, 2, 9)] }),
   ]) assert.deepEqual(again(putSub, (_, b) => readSub(b), s), s)
   const cases: [Sub, Why, string][] = [
     [sub({ selector: 4 }), 'BadCode', 'selector 4'],
-    [sub({ selector: PARTITION, key: ['eu'] }), 'BadCode', 'selector 2, until the owner rules on it'],
+    [sub({ selector: PARTITION, key: ['eu'], mode: LOG }), 'BadCode', 'a partition\'s link in log mode'],
+    [sub({ selector: PARTITION, key: ['eu'], cursor: [at(3, 0, 1), at(9, 0, 1)] }), 'BadCursor', 'a partition\'s cursor of two slots'],
+    [sub({ selector: PARTITION, key: ['eu', 7], cursor: [at(3, 0, 1), at(9, 0, 1)] }), 'BadCount', 'a key of two steps before a cursor of two slots, as wire'],
+    [sub({ selector: PARTITION }), 'Unencodable', 'a partition\'s link with no key'],
     [sub({ selector: ONE_READ, key: ['eu', 7] }), 'BadCount', 'a partition\'s key of two steps'],
     [sub({ mode: 3 }), 'BadCode', 'mode 3'],
     [sub({ selector: ONE_READ, mode: LOG, key: ['u1'] }), 'BadCode', 'a one-time read in log mode'],
@@ -59,7 +63,15 @@ test('SUB: every selector and mode slice 1 reads round trips; the rest are refus
   const body = (selmode: string, rest: string): Uint8Array => bytes('01' + '07'.repeat(16) + selmode + '0000' + rest)
   refuses(() => readSub(body('0401', '00')), 'BadCode')
   refuses(() => readSub(body('0302', '00' + '0101027531')), 'BadCode')
-  refuses(() => readSub(body('0201', '00' + '0101027531')), 'BadCode')
+  refuses(() => readSub(body('0202', '00' + '0101027531')), 'BadCode')
+  // A partition's link (selector 2): its key, then a cursor of one slot at most, named after the key.
+  const two = '02' + '0300' + '0007' + '0900' + '0001'
+  assert.deepEqual(readSub(body('0201', '01' + '0300' + '0007' + '0101027531')).key, ['u1'])
+  refuses(() => readSub(body('0201', two + '0101027531')), 'BadCursor')
+  refuses(() => readSub(body('0201', two + '00')), 'EmptyKey')
+  refuses(() => readSub(body('0201', two + '02' + '01027531' + '0207')), 'BadCount')
+  refuses(() => readSub(body('0201', '00' + '0101027531' + '00')), 'Trailing')
+  refuses(() => readSub(body('0201', two + '0101027531' + '00')), 'BadCursor')
   refuses(() => readSub(body('0301', '00' + '00')), 'EmptyKey')
   refuses(() => readSub(body('0301', '00' + '02' + '01027531' + '0207')), 'BadCount')
   refuses(() => readSub(body('0301', '00' + '02' + '01027531' + '0207' + '00')), 'BadCount')
