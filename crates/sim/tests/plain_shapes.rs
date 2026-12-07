@@ -617,7 +617,10 @@ fn the_plain_codec_writes_and_reads_every_golden_case() {
     }
     assert_eq!(seen.len(), FORMS.len(), "a form has no golden file");
     assert!(good > 0 && bad > 0, "{good} good and {bad} bad cases");
-    assert!(good + bad >= 124, "only {} of the files are the plain codec's", good + bad);
+    // A floor, at what the codec read when a hand-in's last file was added:
+    // 95 good cases and 91 bad. A file that leaves, or a form the codec
+    // stops reading, falls under it.
+    assert!(good + bad >= 186, "only {} of the files are the plain codec's", good + bad);
     assert!(elsewhere < files.len(), "{elsewhere} files left to other readers");
 }
 
