@@ -14,6 +14,7 @@ kernel rules.
     cargo run -q --release -p sim-run -- lead-sweep --option <O> [--shard i/n] [--from S] [--count N] [--configs a,b] [--control] [--heal N] [--writes-only] [--path model|kernel]
     cargo run -q --release -p sim-run -- lead-cover --option <O> [--control] [--sweep-only] [--configs a,b] [--count N] [--writes-only] [--path model|kernel] <files...>
     cargo run -q --release -p sim-run -- kernel-events [--off <id>]
+    cargo run -q --release -p sim-run -- full <config> <start> <count> [--plant <id>] [--readers]
 
 `lead` runs the leader-path model ([models/leader-path](../../models/leader-path/README.md)): one
 line per seed (seed, events, trace hash), then `ok lead <config> <O>: <count> seeds`. A seed whose
@@ -173,6 +174,18 @@ by `RULE_HIT_FILE` is made the first time that rule's marker is reached. `RULE_O
 switch themselves before each call into the kernel, and a switch once set is never read from the
 environment. A rule is switched off only by `--off`.
 
+`full` runs seeds of the full-stack world (server/DESIGN.md 2.1, as built at S4a: each server's
+Node with its groups and `flow`, a Raft drive, links that carry Node's frames) under the Rust
+driver and its scripted clients, the stand-ins for `world/run.ts` and the TypeScript client. The
+configurations are `base` and `solo`, writes only. One line a seed, `<config> <seed> <events>
+<hash> heal <n> crashes <n> cuts <n> lost <n> gains <n>`, then `ok full <config>: <count> seeds`; a
+red seed stops the run with `FAIL full <config> seed <s>: <the monitor's message>` and exit code 1.
+`--plant <id>` switches one rule off before each Node step. `--readers` gives each life local
+readers (call 3) and a ring capped at one byte, which keeps one batch, so they are fed the log
+below it. On its error stream it
+prints a seed's outside steps, Node steps, events and native time: the Rust half's share of the
+drain, provisional on this box.
+
 [models/leader-path/run.sh](../../models/leader-path/run.sh) runs all of it and ends `ok leader-path`.
 `HEAL=N` runs its sweeps and plants at that heal and writes the run to `results/heal-N/`, never to
 `results/`. `WRITES_ONLY=1` runs the writes-only reading instead: the scripts, the sweep, the cover
@@ -200,7 +213,7 @@ catches a part (a monitor of its row, a kernel fault naming an id the row names,
 that the two paths' files are never summed as one, when `kernel-events --off` says a rule
 bites, and that a mode run inside a test leaves the test binary's panic hook as it was (the runner
 quiets it, so a seed's panic is reported on one line; in a test that would hide every later
-failure's message). `tests/kernel.rs` runs the runner as a process: a writes-only seed runs whole on
+failure's message), and that `full` refuses a configuration it does not hold. `tests/kernel.rs` runs the runner as a process: a writes-only seed runs whole on
 the kernel's path, a `listen` seed's among them (since step B8; until then each stopped at the
 take), the model's path prints the same with and without `--path model`, a sweep on the kernel's
 path says so and goes green, the writes-only scripts pass on the kernel's path with no plant,

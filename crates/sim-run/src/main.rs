@@ -92,6 +92,8 @@
 //! and `lead-plants` takes it out of each part's environment.
 
 use sim::exec::{Chaos, Exec, Outcome};
+use sim::full::{FullConfig, FullWorld};
+use sim::full_client::{run_full_seed, Driver};
 use sim::kernel_events::{Table, TABLES};
 use sim::lead::{
     cover_value, run_lead_seed, Config, Counters, KernelPlantRow, LeadWorld, Path, PathTally, Plant, Plantable,
@@ -1677,6 +1679,74 @@ fn line(seed: u64, o: Outcome) {
     println!("{seed} {} {:016x}", o.events, o.hash);
 }
 
+/// `full <config> <start> <count> [--plant <id>] [--readers]`: seeds of the
+/// full-stack world (server/DESIGN.md 2.1, as built at S4a) under the Rust
+/// driver. One seed line each, `<config> <seed> <events> <hash> heal <n>`
+/// and the chaos drawn, then `ok full <config>: <count> seeds`. On its error
+/// stream: the sums, and the Rust half's share of the drain (7.1 risk 1),
+/// provisional on any box but the quiet machine: outside steps and Node
+/// steps a seed, and native time a seed.
+fn full(args: &[String]) -> ExitCode {
+    let num = |i: usize| args.get(i).and_then(|s| s.parse::<u64>().ok());
+    let (Some(name), Some(start), Some(count)) = (args.get(1), num(2), num(3)) else {
+        eprintln!("usage: sim-run full <config> <start> <count> [--plant <id>] [--readers]");
+        return ExitCode::from(2);
+    };
+    let Some(cfg) = FullConfig::named(name) else {
+        eprintln!("sim-run full: no configuration {name}; there are {:?}", FullConfig::ALL);
+        return ExitCode::from(2);
+    };
+    let plant: Option<&'static str> = flag(args, "--plant").map(|id| &*String::leak(id.to_string()));
+    let readers = args.iter().any(|a| a == "--readers");
+    quiet_hook();
+    let new = || {
+        let mut w = FullWorld::new(cfg);
+        w.set_plant(plant);
+        if readers {
+            w.set_ring_cap(1);
+        }
+        let mut d = Driver::new(cfg);
+        d.set_readers(readers);
+        (Exec::new(w), d)
+    };
+    let (mut exec, mut d) = new();
+    let (mut outside, mut node_steps, mut events) = (0u64, 0u64, 0u64);
+    let started = Instant::now();
+    for seed in start..start + count {
+        match catch_unwind(AssertUnwindSafe(|| run_full_seed(&mut exec, &mut d, seed))) {
+            Ok(o) => {
+                let c = exec.world().counters;
+                println!(
+                    "{name} {seed} {} {:016x} heal {} crashes {} cuts {} lost {} gains {}",
+                    o.events, o.hash, c.heal, c.crashes, c.cuts, c.lost, c.gains
+                );
+                let s = d.steps;
+                outside += s.starts + s.turns + s.delivers + s.client_ticks;
+                node_steps += c.node_steps;
+                events += o.events;
+            }
+            Err(p) => {
+                println!("FAIL full {name} seed {seed}: {}", panic_text(p.as_ref()));
+                return ExitCode::from(1);
+            }
+        }
+    }
+    let n = count.max(1);
+    let micros = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+    eprintln!(
+        "a seed (provisional): outside steps {}, Node steps {}, events {}, native time {} us",
+        outside / n,
+        node_steps / n,
+        events / n,
+        micros / n
+    );
+    match plant {
+        Some(id) => println!("ok full {name}: {count} seeds, {id} off"),
+        None => println!("ok full {name}: {count} seeds"),
+    }
+    ExitCode::SUCCESS
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
@@ -1688,6 +1758,7 @@ fn main() -> ExitCode {
         Some("lead-sweep") => return lead_sweep(&args),
         Some("lead-cover") => return lead_cover(&args),
         Some("kernel-events") => return kernel_events(&args),
+        Some("full") => return full(&args),
         _ => {}
     }
     let num = |i: usize| args.get(i).and_then(|s| s.parse::<u64>().ok());
@@ -2106,6 +2177,14 @@ mod tests {
         let _ = catch_unwind(|| std::panic::panic_any(OWN));
         drop(std::panic::take_hook());
         assert!(SEEN.load(Ordering::Relaxed), "a mode replaced the test binary's panic hook");
+    }
+
+    #[test]
+    fn full_refuses_a_configuration_it_does_not_hold_and_runs_one_it_does() {
+        let two = code(ExitCode::from(2));
+        assert_eq!(code(full(&args(&["full", "leader", "1", "1"]))), two);
+        assert_eq!(code(full(&args(&["full", "base", "1"]))), two);
+        assert_eq!(code(full(&args(&["full", "solo", "1", "2"]))), code(ExitCode::SUCCESS));
     }
 
     #[test]
