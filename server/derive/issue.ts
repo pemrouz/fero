@@ -1,0 +1,421 @@
+// The deriver's issuer (server/derive/DESIGN.md 2.2, 2.3, 2.5, 2.6; R1's picks in its 6.1): one
+// life's marked writes, joins and bare marks, issued through the client's step object, as the
+// server page's pick 14 has own asks use the client's session and stream code.
+//
+// A reader name `name` has a name part `h`, the low 51 bits of FNV-1a 64 over its UTF-8. Each
+// source slot `s` has one stream, `sid(h, s)`: bit 63, then `h`, then `s` in the low 12 bits,
+// the same in every life and process, so its high mark at an output slot is the reader's mark
+// there. A write `fn` makes for record `q` of slot `s` is numbered `q × 256 + w`, `w` its place
+// among the record's writes to that output slot; the 257th is refused where issued.
+//
+// Before the first write from `s` to an output slot `o` the reader has not joined, the issuer
+// writes the joined-slot row `j:{s}:{o}` to `#groups` and holds the write, and every later one
+// from `s` to `o`, until the row is answered; then a bare mark for the record before goes, and
+// the writes, in order. The loop awaits the running record's joins before the next record.
+//
+// A bare mark (`q × 256 + 255`) goes to a joined slot a record left idle, so the slot does not
+// hold the restart point back: only for a record `fn` has run, only to a slot with no write of
+// the slot's stream waiting, and when the reader is caught up or 64 records have run there.
+//
+// Writes are not awaited by the loop. A refusal on the row is final and raises the mark: its
+// handle rejects, and if nobody awaited it, it prints one line. Any other failure ends the
+// life, so the record runs again from the marks and no output is lost.
+import { rule } from '../../client/src/rule.ts'
+import { type Client, type Resource } from '../../client/src/client.ts'
+import { type Stream, neverLogged } from '../../client/src/session.ts'
+import { type Ack, Handle, type Issued } from '../../client/src/write.ts'
+import { FeroError, codeNumber, refused } from '../../client/src/error.ts'
+import { clean } from '../../client/src/fault.ts'
+import { Writer } from '../../client/src/codec/num.ts'
+import { putUtf8, utf8Len } from '../../client/src/codec/text.ts'
+import { MARK_STREAM } from '../../client/src/codec/record.ts'
+import { SLOTS, slotOfStep } from '../../client/src/codec/slot.ts'
+import { type Step } from '../../client/src/codec/change.ts'
+
+/** How many marked writes one record may make to one output slot (`srchi-marks.10`). */
+export const WRITES_MAX = 256
+
+/** How many records of a source slot run between bare marks to an idle slot while behind (pick 13; a dial). */
+export const BARE_EVERY = 64
+
+/** The low 51 bits. */
+const NAME_MASK = (1n << 51n) - 1n
+const FNV_START = 0xcbf29ce484222325n
+const FNV_PRIME = 0x100000001b3n
+const U64 = (1n << 64n) - 1n
+
+/** A reader name's name part: the low 51 bits of FNV-1a 64 over its UTF-8 (2.2). A name with no UTF-8 form is refused. */
+export const namePart = (name: string): bigint => {
+  const w = new Writer()
+  putUtf8(w, name, utf8Len(name))
+  let h = FNV_START
+  for (let i = 0; i < w.n; i++) h = ((h ^ BigInt(w.b[i] as number)) * FNV_PRIME) & U64
+  return h & NAME_MASK
+}
+
+/** The stream of a reader's source slot `s`: bit 63, the name part, the slot (`stream-numbers.1`; SHAPES 7.5 field 5). */
+export const sid = (h: bigint, s: number): bigint => {
+  if (!(Number.isInteger(s) && s >= 0 && s < SLOTS)) throw new RangeError(`fero: a source slot below 4,096, not ${s}`)
+  return MARK_STREAM | ((h & NAME_MASK) << 12n) | BigInt(s)
+}
+
+/** The partition of a reader's rows in `#groups`: the target, a slash, the name part in hex (2.3; pick 3 of 6.1). */
+export const partitionOf = (target: string, h: bigint): string => `${target}/${h.toString(16)}`
+
+/** A joined-slot row's key in its partition. */
+export const joinRow = (s: number, o: number): string => `j:${s}:${o}`
+
+/**
+ * The streams of one reader in one process, one per source slot, made at their first use and
+ * kept across its lives (pick 4 of 6.1). Each new issuer starts each kept stream again under
+ * its own id, so its first ask to each slot names 0 before it (`stream-numbers.3`).
+ */
+export class Streams {
+  readonly h: bigint
+  readonly #client: Client
+  readonly #kept = new Map<number, Stream>()
+  /** The issuer of the running life, which must stop before the next starts (pick 20). */
+  live: Issuer | null = null
+
+  constructor(client: Client, h: bigint) {
+    this.#client = client
+    this.h = h & NAME_MASK
+  }
+
+  /** Source slot `s`'s stream. */
+  get(s: number): Stream {
+    let st = this.#kept.get(s)
+    if (st === undefined) {
+      st = this.#client.stream(sid(this.h, s))
+      this.#kept.set(s, st)
+    }
+    return st
+  }
+
+  /** A new life: each kept stream starts again under its own id. */
+  newLife(): void {
+    for (const st of this.#kept.values()) st.newLife(st.id)
+  }
+}
+
+/** What a life gives its issuer. */
+export interface IssuerOpts {
+  /** The client's step object, whose session writes the joins and whose streams the marks go on. */
+  client: Client
+  /** The target, as the step object holds it. */
+  target: Resource
+  /** `#groups`, as the step object holds it. */
+  groups: Resource
+  /** The reader name, for the printed line. */
+  name: string
+  streams: Streams
+  /** The joined set `J` the life read (2.3): pairs of a source slot and an output slot. */
+  joined: Iterable<readonly [number, number]>
+  /** The home slot, joined for every source slot (`joined-slots.2`). */
+  home: number
+  /** Ends the life with an error: a marked write's, a join's or a bare mark's failure (`derive-loop.9`). */
+  end: (e: unknown) => void
+  /** Takes the one line a refusal nobody awaited prints (`derive-loop.3`); stderr by default. */
+  say?: (line: string) => void
+}
+
+/** A write the hook took, with its number and the handle `fn` got. */
+interface Entry { readonly w: Issued, readonly number: bigint, readonly handle: Handle<Ack> }
+
+/** Per source slot and output slot: what the issuer keeps. */
+interface Out {
+  readonly s: number
+  readonly o: number
+  /** Whether `(s, o)` is in `J`. */
+  joined: boolean
+  /** The writes waiting behind its join, while a join is out. */
+  waiting: Entry[] | null
+  /** The last number given here in this life, a write's or a bare mark's; 0 for none. */
+  last: bigint
+  /** Writes issued here and not yet answered. */
+  open: number
+  /** The last record that wrote here in this life, or 0. */
+  wrote: number
+  /** Records of `s` run since its last write or bare mark. */
+  since: number
+}
+
+/** The record `fn` runs, while its hook takes writes. */
+interface Rec {
+  readonly s: number
+  readonly q: number
+  active: boolean
+  /** Per output slot, its writes so far. */
+  readonly count: Map<number, number>
+  /** Its joins, answered or not. */
+  readonly joins: Promise<void>[]
+}
+
+/** The issuer of one life (2.1 steps 7 and 8). */
+export class Issuer {
+  readonly #client: Client
+  readonly #target: Resource
+  readonly #groups: Resource
+  readonly #name: string
+  readonly #streams: Streams
+  readonly #home: number
+  readonly #end: (e: unknown) => void
+  readonly #say: (line: string) => void
+  readonly #partition: string
+  /** Per source slot, per output slot. */
+  readonly #outs = new Map<number, Map<number, Out>>()
+  /** Per source slot, the newest record queued, for `derive-loop.5`'s off form. */
+  readonly #queued = new Map<number, number>()
+  #rec: Rec | null = null
+  /** The error the life ended with, once it has. */
+  #stopped: { e: unknown } | null = null
+  readonly #stop: Promise<never>
+  #onStop: (e: unknown) => void = () => undefined
+  /** What this life sent: joins, bare marks and marked writes issued (5.6's counted pins). */
+  readonly counts = { joins: 0, bares: 0, writes: 0 }
+
+  constructor(o: IssuerOpts) {
+    if (o.streams.live !== null && !o.streams.live.stopped) throw new Error('fero: a deriver\'s life starts only once the one before has stopped')
+    this.#client = o.client
+    this.#target = o.target
+    this.#groups = o.groups
+    this.#name = o.name
+    this.#streams = o.streams
+    this.#home = o.home
+    this.#end = o.end
+    this.#say = o.say ?? ((line) => { console.error(line) })
+    this.#partition = partitionOf(o.target.name, o.streams.h)
+    this.#stop = new Promise<never>((_, err) => { this.#onStop = err })
+    this.#stop.catch(() => undefined)
+    for (const [s, slot] of o.joined) this.#out(s, slot).joined = true
+    o.streams.newLife()
+    o.streams.live = this
+  }
+
+  /** Whether the life has ended. */
+  get stopped(): boolean { return this.#stopped !== null }
+
+  /** `(s, o)`'s state, made at its first use; home is joined for every source slot. */
+  #out(s: number, o: number): Out {
+    let outs = this.#outs.get(s)
+    if (outs === undefined) {
+      outs = new Map()
+      this.#outs.set(s, outs)
+    }
+    let out = outs.get(o)
+    if (out === undefined) {
+      out = { s, o, joined: o === this.#home, waiting: null, last: 0n, open: 0, wrote: 0, since: 0 }
+      outs.set(o, out)
+    }
+    return out
+  }
+
+  /** Whether `(s, o)` is in the life's joined set now. */
+  joined(s: number, o: number): boolean { return this.#outs.get(s)?.get(o)?.joined === true || o === this.#home }
+
+  /** The newest record of source slot `s` the reader has queued. */
+  queued(s: number, q: number): void {
+    if (q > (this.#queued.get(s) ?? 0)) this.#queued.set(s, q)
+  }
+
+  /**
+   * Record `q` of source slot `s` starts: the hook `e` carries while `fn(e)` runs (2.1 step 7).
+   * It takes the writes `fn` makes on the target with `{ from: e }` until `end()`.
+   */
+  begin(s: number, q: number): (w: Issued) => unknown {
+    if (!(Number.isSafeInteger(q) && q > 0)) throw new RangeError(`fero: a source sequence from 1, not ${q}`)
+    sid(this.#streams.h, s)
+    if (this.#rec !== null) this.#rec.active = false
+    const rec: Rec = { s, q, active: true, count: new Map(), joins: [] }
+    this.#rec = rec
+    return (w) => this.#take(rec, w)
+  }
+
+  /** The running record's `fn` has settled: its hook takes nothing more. */
+  end(): void {
+    if (this.#rec !== null) this.#rec.active = false
+  }
+
+  /** Resolves once every join the running record needs is answered; rejects if the life ends first. */
+  async settled(): Promise<void> {
+    const joins = this.#rec?.joins ?? []
+    await Promise.race([Promise.all(joins), this.#stop])
+    if (this.#stopped !== null) throw this.#stopped.e
+  }
+
+  /** A write `fn` made with `{ from: e }`, checked and encoded where it was made. */
+  #take(rec: Rec, w: Issued): unknown {
+    const name = w.resource
+    if (!rec.active || this.#stopped !== null) {
+      return refused('bad-arg', name, { key: w.text, detail: 'a from: e after its record\'s fn settled', hint: 'Write with from: e only while fn(e) runs, and await nothing after it ends.' })
+    }
+    if (name !== this.#target.name) {
+      return refused('bad-arg', name, { key: w.text, detail: `a from: e on ${name}, where the deriver writes ${this.#target.name}`, hint: 'Write with from: e only to the deriver\'s target.' })
+    }
+    const o = slotOfStep(w.rows[0] as Step)
+    const n = rec.count.get(o) ?? 0
+    // Off, no cap: the 257th write runs into the next record's numbers.
+    if (rule('srchi-marks.10', () => n >= WRITES_MAX, false)) {
+      return refused('too-many-outputs', name, { key: w.text, detail: `a record's write ${n + 1} to one output slot`, hint: 'Make at most 256 writes to one output slot from one record.' })
+    }
+    rec.count.set(o, n + 1)
+    const q = BigInt(rec.q)
+    // Off, no write number: every write of a record to one slot takes the same number.
+    const number = rule('srchi-marks.9', () => q * 256n + BigInt(n), q * 256n)
+    const e: Entry = { w, number, handle: new Handle<Ack>(name) }
+    const out = this.#out(rec.s, o)
+    out.wrote = rec.q
+    if (!out.joined && out.waiting === null) this.#join(rec, out)
+    if (out.joined) this.#send(out, e)
+    else (out.waiting as Entry[]).push(e)
+    return e.handle
+  }
+
+  /** Writes `(s, o)`'s joined-slot row, and holds the slot's writes until it is answered (`joined-slots.1`). */
+  #join(rec: Rec, out: Out): void {
+    out.waiting = []
+    this.counts.joins++
+    const h = this.#client.write(this.#groups, [this.#partition, joinRow(out.s, out.o)], 'update', { s: out.s, o: out.o }, undefined)
+    // Off, the join is sent and not awaited: the writes go at once.
+    const awaited = rule('joined-slots.1', () => true, false)
+    if (!awaited) this.#joined(rec.q, out)
+    const answered = (h instanceof FeroError ? Promise.reject(h) : Promise.resolve(h as PromiseLike<unknown>)).then(
+      () => { if (awaited) this.#joined(rec.q, out) },
+      (e: unknown) => { this.#fail(e) },
+    )
+    if (awaited) rec.joins.push(answered)
+  }
+
+  /** `(s, o)` joined: a bare mark for the record before `r`, then the writes that waited, in order. */
+  #joined(r: number, out: Out): void {
+    if (this.#stopped !== null) return
+    const waiting = out.waiting ?? []
+    out.waiting = null
+    out.joined = true
+    // Sequences start at 1, so record 0 is none: no bare mark names it.
+    if (r > 1) this.#bare(out, r - 1)
+    for (const e of waiting) this.#send(out, e)
+  }
+
+  /** Issues one marked write on its source slot's stream, with its number. */
+  #send(out: Out, e: Entry): void {
+    if (this.#stopped !== null) return
+    let h: Handle<Ack> | FeroError
+    try {
+      h = this.#client.writeGiven(this.#target, e.w, { stream: this.#streams.get(out.s), number: e.number })
+    } catch (err) {
+      e.handle.end(false, err)
+      this.#fail(err)
+      return
+    }
+    if (e.number > out.last) out.last = e.number
+    if (h instanceof FeroError) {
+      this.#answered(e, h)
+      return
+    }
+    this.counts.writes++
+    out.open++
+    h.then(
+      (ack) => { out.open--; e.handle.end(true, ack) },
+      (err: unknown) => { out.open--; this.#answered(e, err) },
+    )
+  }
+
+  /**
+   * A marked write's failure (2.6). A refusal on the row is final and raised the mark: its handle
+   * rejects, and if nobody awaited it, one line (`derive-loop.3`). Any other failure ends the life.
+   */
+  #answered(e: Entry, err: unknown): void {
+    e.handle.end(false, err)
+    if (this.#stopped !== null) return
+    if (err instanceof FeroError && err.outcome === 'refused' && onRow(err)) {
+      // Off, nothing is printed.
+      if (!e.handle.awaited) rule('derive-loop.3', () => { this.#say(refusedLine(this.#name, err)) })
+      return
+    }
+    this.#fail(err)
+  }
+
+  /**
+   * Record `q` of source slot `s` has run: `fn` settled and its joins were answered. A pass then
+   * sends the bare marks it is due (2.5; pick 9 of 6.1).
+   */
+  ran(s: number, q: number, caughtUp: boolean): void {
+    if (this.#stopped !== null) return
+    this.#out(s, this.#home)
+    for (const out of this.#outs.get(s)?.values() ?? []) {
+      if (out.wrote === q) out.since = 0
+      else out.since++
+    }
+    // Off, no bare marks.
+    rule('derive-loop.4', () => { this.#pass(s, q, caughtUp) })
+  }
+
+  /** The bare marks due for source slot `s` after record `q`. */
+  #pass(s: number, q: number, caughtUp: boolean): void {
+    for (const out of this.#outs.get(s)?.values() ?? []) {
+      if (!out.joined || out.wrote === q || out.open > 0 || out.waiting !== null) continue
+      // Off, it names the newest record queued, which fn may not have run.
+      const named = rule('derive-loop.5', () => q, Math.max(q, this.#queued.get(s) ?? q))
+      if (BigInt(named) * 256n + 255n <= out.last) continue
+      if (!caughtUp && out.since < BARE_EVERY) continue
+      this.#bare(out, named)
+    }
+  }
+
+  /** A bare mark for record `q` at `(s, o)`: `q × 256 + 255` on the source slot's stream. */
+  #bare(out: Out, q: number): void {
+    const n = BigInt(q) * 256n + 255n
+    let h: Handle<Ack> | FeroError
+    try {
+      h = this.#client.mark(this.#target, this.#streams.get(out.s), out.o, n)
+    } catch (err) {
+      this.#fail(err)
+      return
+    }
+    out.last = n
+    out.since = 0
+    if (h instanceof FeroError) {
+      this.#fail(h)
+      return
+    }
+    this.counts.bares++
+    h.then(() => undefined, (err: unknown) => { this.#fail(err) })
+  }
+
+  /** A failure that is not a refusal on the row: the life ends with it (`derive-loop.9`). */
+  #fail(e: unknown): void {
+    if (this.#stopped !== null) return
+    this.stop(e)
+    this.#end(e)
+  }
+
+  /**
+   * The life ends (2.1 step 9): each write waiting behind a join rejects with `e`, and nothing
+   * more is issued. Writes already issued are the client's; the next life's start on their
+   * stream ends them.
+   */
+  stop(e: unknown): void {
+    if (this.#stopped !== null) return
+    this.#stopped = { e }
+    if (this.#rec !== null) this.#rec.active = false
+    for (const outs of this.#outs.values()) {
+      for (const out of outs.values()) {
+        const waiting = out.waiting ?? []
+        out.waiting = null
+        for (const w of waiting) w.handle.end(false, e)
+      }
+    }
+    this.#onStop(e)
+  }
+}
+
+/** Whether a refusal was logged on the row, so it raised the mark: any but those that leave no record (pick 8 of 6.1). */
+const onRow = (e: FeroError): boolean => {
+  const n = codeNumber(e.code)
+  return n >= 0 && !neverLogged(n) && e.code !== 'wrong-cluster' && e.code !== 'fenced' && e.code !== 'forbidden'
+}
+
+/** The one line a refused marked write nobody awaited prints (`derive-loop.3`). */
+const refusedLine = (name: string, e: FeroError): string =>
+  `fero: derive ${clean(name, 80)}: a marked write to ${clean(e.resource, 80)}${e.key === undefined ? '' : ` at ${clean(e.key.join('/'), 120)}`} was refused ${e.code}, and nothing awaited it; the loop goes on`
