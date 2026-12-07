@@ -8,8 +8,10 @@
 // rows (`open.2`'s client half).
 //
 // The handle is `{ name, data, set, remove, destroy }`: `data` is the root lens (lens.ts), `set`
-// and `remove` the array forms (API 3.4). `destroy()` answers the writes and calls in flight
-// `destroyed` (`open.6`'s client half). `get` and `connect` are step C5's.
+// and `remove` the array forms (API 3.4). Each open gives a handle of its own, and `destroy()`
+// closes that one alone: it answers that handle's writes and calls in flight `destroyed`, and
+// the resource ends at its last handle (`open.6`'s client half). `get` and `connect` are not
+// built yet.
 //
 // The open runs on a client: the one `useClient` names for the process, or the one its third
 // argument names. Nothing live makes one in C4 (pick 3): the world's runner will from C6, and
@@ -99,16 +101,17 @@ const pathOf = (name: string, path: unknown): readonly unknown[] | FeroError =>
 /** A resource's handle on `c`. */
 const handleOf = (c: Client, res: Resource): Opened => {
   const name = res.name
+  const holder = c.hold(res)
   const host: LensHost = {
     name,
     write: (steps, verb, value, opts, assign) => {
-      const r = c.write(res, steps, verb === 'set' ? 'update' : 'remove', value, opts)
+      const r = c.write(holder, steps, verb === 'set' ? 'update' : 'remove', value, opts)
       if (!(r instanceof FeroError)) return r
       if (assign) throw r
       return ended(name, false, r)
     },
     call: (steps, method, arg) => {
-      const r = c.call(res, steps, method, arg)
+      const r = c.call(holder, steps, method, arg)
       return r instanceof FeroError ? ended(name, false, r) : r
     },
   }
@@ -123,8 +126,8 @@ const handleOf = (c: Client, res: Resource): Opened => {
     remove: (path, opts) => write(path, 'remove', undefined, opts),
     destroy: () => {
       // Off, the writes and calls in flight are left waiting.
-      rule('open.6', () => c.answerDestroyed(res))
-      return Promise.resolve(c.destroy(res))
+      rule('open.6', () => c.answerDestroyed(holder))
+      return Promise.resolve(c.release(holder))
     },
   }
 }

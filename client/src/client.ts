@@ -56,9 +56,18 @@ export interface Resource {
   learned: boolean
   /** Its open was told `learned` or `failed`. */
   told: boolean
+  /** Its handles not destroyed: the resource ends at its last (`open.6`). */
+  handles: number
   destroyed: boolean
   readonly listeners: ((e: OpenEvent) => void)[]
 }
+
+/** One handle of a resource, as each open gives one: its destroy() closes it alone (`open.6`). */
+export interface Holder { readonly res: Resource, closed: boolean }
+
+/** The resource an issue names, and the handle that issued it, if one did. */
+const whose = (at: Resource | Holder): { res: Resource, holder: Holder | null } =>
+  'res' in at ? { res: at.res, holder: at } : { res: at, holder: null }
 
 /**
  * One open's hint (2.2 step 3): an ASK of kind 5 with the resource check, to a seed. Its states
@@ -154,7 +163,7 @@ export class Client {
   }
 
   #register(name: string, seeds: readonly string[]): Resource {
-    const res: Resource = { name, seeds: seeds.slice(), id: ZERO16, incarnation: 0, routes: null, learned: false, told: false, destroyed: false, listeners: [] }
+    const res: Resource = { name, seeds: seeds.slice(), id: ZERO16, incarnation: 0, routes: null, learned: false, told: false, handles: 0, destroyed: false, listeners: [] }
     this.#resources.set(name, res)
     this.#hints.push({ res, turn: 0, copies: 0, state: 'new', at: this.#now, wait: null })
     return res
@@ -190,10 +199,11 @@ export class Client {
    * what the deriver's hook gives (pick 14). `given` is a caller-supplied stream and its number
    * (pick 19); a session's number is taken here.
    */
-  write(res: Resource, steps: readonly unknown[], type: 'update' | 'remove', value: unknown, opts: unknown,
+  write(at: Resource | Holder, steps: readonly unknown[], type: 'update' | 'remove', value: unknown, opts: unknown,
     given?: { stream: Stream, number: bigint }): unknown {
+    const { res, holder } = whose(at)
     const name = res.name
-    if (res.destroyed) return refused('destroyed', name, { detail: 'a write on a destroyed handle' })
+    if (res.destroyed || holder?.closed === true) return refused('destroyed', name, { detail: 'a write on a destroyed handle' })
     const o = optsOf(name, opts)
     if (o instanceof FeroError) return o
     const guard = guardOf(name, o.cond)
@@ -218,12 +228,13 @@ export class Client {
       const b = encodeWrite(name, key, change, guard, marked, this.tally)
       return b instanceof FeroError ? body : b
     }
-    return this.#issue(res, 'write', stream, slot, given?.number, marked, body, again, [], [], key.text)
+    return this.#issue(res, holder, 'write', stream, slot, given?.number, marked, body, again, [], [], key.text)
   }
 
   /** A deriver's bare mark (SHAPES 7.5 field 14) of its output slot `slot`, on its stream. */
-  mark(res: Resource, stream: Stream, slot: number, number: bigint): Handle<Ack> | FeroError {
-    if (res.destroyed) return refused('destroyed', res.name, { detail: 'a mark on a destroyed handle' })
+  mark(at: Resource | Holder, stream: Stream, slot: number, number: bigint): Handle<Ack> | FeroError {
+    const { res, holder } = whose(at)
+    if (res.destroyed || holder?.closed === true) return refused('destroyed', res.name, { detail: 'a mark on a destroyed handle' })
     if (!stream.mark) throw new RangeError('fero: a bare mark goes on a deriver\'s stream, bit 63 set')
     if (!(Number.isInteger(slot) && slot >= 0 && slot < SLOTS)) throw new RangeError(`fero: an output slot below 4,096, not ${slot}`)
     const body = encodeMark(res.name, slot, this.tally)
@@ -232,16 +243,17 @@ export class Client {
       const b = encodeMark(res.name, slot, this.tally)
       return b instanceof FeroError ? body : b
     }
-    return this.#issue(res, 'mark', stream, slot, number, true, body, again, [], [], []) as Handle<Ack>
+    return this.#issue(res, holder, 'mark', stream, slot, number, true, body, again, [], [], []) as Handle<Ack>
   }
 
   /**
    * A method call at issue (2.6): its path, its one encode, then its number in the session's
    * stream, or none on the root. Gives its handle, or a FeroError when a check at issue refuses it.
    */
-  call(res: Resource, steps: readonly unknown[], method: string, arg: unknown): Handle<unknown> | FeroError {
+  call(at: Resource | Holder, steps: readonly unknown[], method: string, arg: unknown): Handle<unknown> | FeroError {
+    const { res, holder } = whose(at)
     const name = res.name
-    if (res.destroyed) return refused('destroyed', name, { detail: 'a call on a destroyed handle' })
+    if (res.destroyed || holder?.closed === true) return refused('destroyed', name, { detail: 'a call on a destroyed handle' })
     let rows: Step[] = []
     let path: Step[] = []
     let text: string[] = []
@@ -259,10 +271,10 @@ export class Client {
       return b instanceof FeroError ? body : b
     }
     const slot = rows.length === 0 ? null : slotOfStep(rows[0] as Step)
-    return this.#issue(res, 'call', this.session, slot, undefined, false, body, again, rows, path, text) as Handle<unknown>
+    return this.#issue(res, holder, 'call', this.session, slot, undefined, false, body, again, rows, path, text) as Handle<unknown>
   }
 
-  #issue(res: Resource, kind: Attempt['kind'], stream: Stream, slot: number | null, given: bigint | undefined, marked: boolean,
+  #issue(res: Resource, holder: Holder | null, kind: Attempt['kind'], stream: Stream, slot: number | null, given: bigint | undefined, marked: boolean,
     body: Attempt['body'], again: Attempt['again'], rows: Step[], path: Step[], key: readonly string[]): Handle<unknown> {
     let number = 0n
     if (slot !== null) {
@@ -277,7 +289,7 @@ export class Client {
     const a: Attempt = {
       kind, stream, slot, number, call, marked, body, again, rows, path, key,
       name: { stream: stream.id, slot, number, call },
-      resource: res.name, made: this.#now, copies: 0, state: 'new', at: this.#now, wait: null, left: false, last: null,
+      resource: res.name, holder, made: this.#now, copies: 0, state: 'new', at: this.#now, wait: null, left: false, last: null,
       end: (ok, value) => handle.end(ok, value),
     }
     this.#open.push(a)
@@ -288,24 +300,46 @@ export class Client {
   /** A caller-supplied stream (pick 19): its caller names its id and gives its numbers. */
   stream(id: bigint): Stream { return new Stream(id, true) }
 
-  // ---- Destroy (`open.6`'s half) ----
+  // ---- Handles and destroy (`open.6`'s half) ----
+
+  /** A new handle of `res`, as an open gives one. */
+  hold(res: Resource): Holder {
+    res.handles++
+    return { res, closed: false }
+  }
 
   /**
-   * Answers the resource's writes and calls in flight `destroyed` (pick 6): outcome `unknown`
-   * once a copy left, `refused` before; each number is a hole.
+   * Answers the writes and calls in flight of handle `h` `destroyed` (pick 6): outcome `unknown`
+   * once a copy left, `refused` before; each number is a hole. At the resource's last handle,
+   * every attempt of the resource still in flight, any handle's or none's.
    */
-  answerDestroyed(res: Resource): void {
+  answerDestroyed(h: Holder): void {
+    if (h.closed) return
+    const last = h.res.handles <= 1
     for (const a of this.#open) {
-      if (a.state === 'done' || a.resource !== res.name) continue
+      if (a.state === 'done' || !(a.holder === h || (last && a.resource === h.res.name))) continue
       const error = new FeroError({ code: 'destroyed', outcome: a.left ? 'unknown' : 'refused', resource: a.resource, key: a.key, attempt: a.name, detail: 'destroy() while it was in flight' })
       this.#end(a, false, error, true)
     }
   }
 
   /**
-   * Ends the resource's handle: a later write is refused `destroyed` at issue. A link is shared
-   * (`links.1`), so the links close only when the last resource is destroyed. Gives whether it
-   * was open.
+   * Closes handle `h` alone: a later write on it is refused `destroyed` at issue. The resource
+   * ends at its last handle (`open.6`). Gives whether `h` was open.
+   */
+  release(h: Holder): boolean {
+    if (h.closed) return false
+    h.closed = true
+    h.res.handles--
+    if (h.res.handles <= 0) this.destroy(h.res)
+    return true
+  }
+
+  /**
+   * Ends a resource: a later write on it is refused `destroyed` at issue. A link is shared
+   * (`links.1`), so the links close only when the last resource ends; then `#sessions` is
+   * forgotten too, and the next open starts again as the first did (2.2 step 4). Gives whether
+   * it was open.
    */
   destroy(res: Resource): boolean {
     if (res.destroyed) return false
@@ -314,6 +348,8 @@ export class Client {
     this.#hints = this.#hints.filter((h) => h.res !== res)
     this.#emit(res, { kind: 'failed', error: refused('destroyed', res.name, { detail: 'destroy() before the open resolved' }) })
     if ([...this.#resources.keys()].every((n) => n === SESSIONS)) {
+      this.#resources.delete(SESSIONS)
+      this.#hints = []
       for (const link of this.#links.values()) {
         link.state = 'closed'
         link.forget()

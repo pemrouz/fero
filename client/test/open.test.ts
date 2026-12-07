@@ -219,6 +219,56 @@ test('a write destroy() refused before it left never leaves later', async () => 
   assert.deepEqual(s.got.slice(n).map((g) => [g.address, g.ask.kind]), [], 'no copy left after destroy()')
 })
 
+test('destroy() closes its handle alone: another handle of the name writes on (open.6)', async () => {
+  const s = new Script()
+  const f1 = await opened(s)
+  const f2 = await opened(s)
+  s.auto.writes = false
+  const w = f2.set([keyIn(0)], 1)
+  await settle()
+  assert.equal(await f1.destroy(), true)
+  assert.equal(await settled(w), false, 'the other handle\'s write in flight is not answered')
+  assert.equal(await codeOf(f1.set([keyIn(0)], 2)), 'destroyed', 'the destroyed handle writes no more')
+  const n = s.kind('write').length
+  const later = f2.set([keyIn(0, 1)], 3)
+  await settle()
+  assert.equal(s.kind('write').length, n + 1, 'the other handle writes on')
+  s.reply(s.kind('write')[0]!, { version: { epoch: 0, seq: 1 } })
+  s.reply(s.last(), { version: { epoch: 0, seq: 2 } })
+  s.flush()
+  assert.deepEqual([await codeOf(w), await codeOf(later)], ['resolved', 'resolved'])
+  assert.equal(await f1.destroy(), false, 'a second destroy of the same handle')
+  assert.deepEqual(s.closed, [], 'a handle is left, so no link closes')
+})
+
+test('destroy() answers only its own handle\'s writes in flight; the resource ends at its last handle', async () => {
+  const s = new Script()
+  const f1 = await opened(s)
+  const f2 = await opened(s)
+  s.auto.writes = false
+  const w1 = f1.set([keyIn(0)], 1)
+  const w2 = f2.set([keyIn(0, 1)], 2)
+  const raw = s.client.write(s.client.resource('orders', ['a']), [keyIn(0, 2)], 'update', 3, undefined) as PromiseLike<unknown>
+  await settle()
+  await f1.destroy()
+  assert.deepEqual([await codeOf(w1), await settled(w2), await settled(raw)], ['destroyed', false, false])
+  await f2.destroy()
+  assert.deepEqual([await codeOf(w2), await codeOf(raw)], ['destroyed', 'destroyed'], 'the last handle ends the resource and every write of it')
+  s.pump()
+  assert.deepEqual(s.closed.sort(), [s.linkTo('a')], 'the last handle of the last resource closes the links')
+})
+
+test('once the last resource ends, the next open starts again: its hint and #sessions\' go on a new link', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  await f.destroy()
+  s.pump()
+  const n = s.kind('hint').length
+  const g = await opened(s, 'users', { hosts: 'a' })
+  assert.equal(g.name, 'users')
+  assert.deepEqual(s.kind('hint').slice(n).map((x) => x.ask.check?.name), ['users', SESSIONS])
+})
+
 test('the links close when the last resource is destroyed, not before', async () => {
   const s = new Script()
   const f = await opened(s)

@@ -211,6 +211,8 @@ export interface Attempt {
   readonly name: AttemptName
   /** The resource's name. */
   readonly resource: string
+  /** The handle that issued it, if one did: its destroy() answers it (`open.6`). */
+  readonly holder: object | null
   /** When it was made, on the client's clock. */
   readonly made: number
   /** Copies put on a link; the latest is `copies - 1`. */
