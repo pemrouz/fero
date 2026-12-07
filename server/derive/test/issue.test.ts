@@ -544,3 +544,18 @@ test('a bare mark names the record fn ran, never a newer one queued (derive-loop
   assert.deepEqual(sent(l.s).map((x) => [x[1], x[2]]).sort(), [[HOME, 5n * 256n + 255n], [O0, 5n * 256n + 255n]].sort())
   assert.deepEqual(l.ends, [])
 })
+
+test('a life with no home slot, as joined-slots.2 switched off leaves it, bare-marks only its joined slots', async () => {
+  const l = await life({ joined: [[1, O0]] })
+  l.iss.stop(new Error('replaced'))
+  const none = new Issuer({
+    client: l.s.client, target: l.target, groups: l.groups, name: l.name, streams: l.streams, joined: [[1, O0]], home: null,
+    end: (e) => { l.ends.push(e) }, say: (line) => { l.said.push(line) },
+  })
+  none.ran(1, 5, true)
+  none.ran(2, 5, true)
+  await go(l.s)
+  assert.deepEqual(sent(l.s).map((x) => [x[0], x[1], x[2]]), [['bare', O0, 5n * 256n + 255n]], 'no home, and nothing for a source slot with no join')
+  assert.equal(none.joined(1, HOME), false)
+  assert.deepEqual(l.ends, [])
+})

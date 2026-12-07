@@ -46,8 +46,8 @@ export interface Local {
 
 /** What a life's start gives the loop. */
 export interface Restart {
-  /** The home slot `o_h`, joined for every source slot. */
-  readonly home: number
+  /** The home slot `o_h`, joined for every source slot; null only with `joined-slots.2` switched off. */
+  readonly home: number | null
   /** The joined set `J`, as (source slot, output slot) pairs. */
   readonly joined: readonly (readonly [number, number])[]
   /** Per source slot, its lowest mark `M(s)`; a source slot with no entry reads 0. */
@@ -100,7 +100,7 @@ export const cursorOf = (m: bigint): bigint => {
  * `srchi-marks.11`), a slot with no mark reading 0. A source slot with no stream and no join has
  * no entry.
  */
-export const lowest = (h: bigint, marks: Iterable<MarkAt>, joined: Iterable<readonly [number, number]>, home: number): Map<number, bigint> => {
+export const lowest = (h: bigint, marks: Iterable<MarkAt>, joined: Iterable<readonly [number, number]>, home: number | null): Map<number, bigint> => {
   // Per source slot, per output slot, its mark.
   const at = new Map<number, Map<number, bigint>>()
   for (const m of marks) {
@@ -119,7 +119,7 @@ export const lowest = (h: bigint, marks: Iterable<MarkAt>, joined: Iterable<read
   const of = (s: number): Set<number> => {
     let set = slots.get(s)
     if (set === undefined) {
-      set = new Set([home])
+      set = new Set(home === null ? [] : [home])
       slots.set(s, set)
     }
     return set
@@ -165,22 +165,24 @@ const answered = async (h: unknown): Promise<Ack> => {
 export const restart = async (o: RestartOpts): Promise<Restart> => {
   const { client, groups, target, name, h, local } = o
   const partition = partitionOf(target, h)
-  const home = homeSlot(name)
+  // Off, the life has no home slot: no home row, no barrier, and no home in the lowest or in the
+  // issuer's bare marks (joined-slots.2; 6.2 pick 3).
+  const home = rule('joined-slots.2', () => homeSlot(name), null)
   // 1. The marks, first: each rests on joins committed before the home row below.
   const marks = [...local.marks(h)]
-  // 2. Home and the barrier; off, neither (joined-slots.2).
+  // 2. Home and the barrier.
   const barrier = async (): Promise<void> => {
-    await rule('joined-slots.2', async () => {
-      let ack = await answered(client.write(groups, [partition, homeRow(name)], 'update', { slot: home }, undefined))
-      // A done that was skipped gives no version to wait for: the row is written again (6.2 pick 3).
-      while (ack.version === undefined) ack = await answered(client.write(groups, [partition, homeRow(name)], 'update', { slot: home }, undefined))
-      const want = readVersionText(ack.version)
-      for (;;) {
-        const seen = local.row(partition, homeRow(name))
-        if (seen !== null && atOrPast(seen.version, want)) return
-        await local.taken()
-      }
-    }, undefined)
+    if (home === null) return
+    const write = (): Promise<Ack> => answered(client.write(groups, [partition, homeRow(name)], 'update', { slot: home }, undefined))
+    let ack = await write()
+    // A done that was skipped gives no version to wait for: the row is written again (6.2 pick 3).
+    while (ack.version === undefined) ack = await write()
+    const want = readVersionText(ack.version)
+    for (;;) {
+      const seen = local.row(partition, homeRow(name))
+      if (seen !== null && atOrPast(seen.version, want)) return
+      await local.taken()
+    }
   }
   await barrier()
   // 3. The claim on the name part: the first name keeps it.

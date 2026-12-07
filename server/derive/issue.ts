@@ -111,8 +111,8 @@ export interface IssuerOpts {
   streams: Streams
   /** The joined set `J` the life read (2.3): pairs of a source slot and an output slot. */
   joined: Iterable<readonly [number, number]>
-  /** The home slot, joined for every source slot (`joined-slots.2`). */
-  home: number
+  /** The home slot, joined for every source slot (`joined-slots.2`); null only with that rule switched off. */
+  home: number | null
   /** Ends the life with an error: a marked write's, a join's or a bare mark's failure (`derive-loop.9`). */
   end: (e: unknown) => void
   /** Takes the one line a refusal nobody awaited prints (`derive-loop.3`); stderr by default. */
@@ -158,7 +158,7 @@ export class Issuer {
   readonly #groups: Resource
   readonly #name: string
   readonly #streams: Streams
-  readonly #home: number
+  readonly #home: number | null
   readonly #end: (e: unknown) => void
   readonly #say: (line: string) => void
   readonly #partition: string
@@ -346,7 +346,7 @@ export class Issuer {
    */
   ran(s: number, q: number, caughtUp: boolean): void {
     if (this.#stopped !== null) return
-    this.#out(s, this.#home)
+    if (this.#home !== null) this.#out(s, this.#home)
     for (const out of this.#outs.get(s)?.values() ?? []) {
       if (out.wrote === q) out.since = 0
       else out.since++
