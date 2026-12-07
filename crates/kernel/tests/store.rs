@@ -345,6 +345,47 @@ fn a_field_edit_of_the_same_length_touches_only_the_words_it_covers() {
     assert_eq!(read(&q, &big), (key, want));
 }
 
+/// The 88 bytes of a place's words 5 to 15, as they sit.
+fn held(p: &Place) -> Vec<u8> {
+    (5..16).flat_map(|k| p.word(k).to_le_bytes()).collect()
+}
+
+#[test]
+fn a_write_at_any_start_of_any_length_keeps_every_other_byte() {
+    // A write puts the part word at its start and the part word at its end
+    // by one load each where it holds eight bytes or more, and byte by byte
+    // where it is shorter. Either way it writes its own bytes and keeps
+    // every other byte of the 88: here every start and every length of an
+    // edit in place, and every length of a whole value, against the same
+    // write made on plain bytes.
+    let mut big = Big::new();
+    for klen in [1, 3, 7, 8, 9, 15, 16, 21] {
+        let key = run(b'k', klen);
+        let full = run(0x80, 88 - klen);
+        for at in 0..88 - klen {
+            for len in 0..=88 - klen - at {
+                let mut p = made(&mut big, &key, &full);
+                let mut want = held(&p);
+                let bytes = run(1, len);
+                let from = usize::try_from(klen + at).unwrap();
+                want[from..from + bytes.len()].copy_from_slice(&bytes);
+                p.write_at(&mut big, at, &bytes);
+                assert_eq!(held(&p), want, "key {klen}, an edit of {len} at {at}");
+            }
+        }
+        for len in 0..=88 - klen {
+            let mut p = made(&mut big, &key, &full);
+            let mut want = held(&p);
+            let value = run(1, len);
+            let from = usize::try_from(klen).unwrap();
+            want[from..from + value.len()].copy_from_slice(&value);
+            p.set_value(&mut big, &value);
+            assert_eq!(held(&p), want, "key {klen}, a value of {len}");
+            assert_eq!(read(&p, &big), (key.clone(), value));
+        }
+    }
+}
+
 #[test]
 fn an_edit_past_the_value_is_refused() {
     let mut big = Big::new();

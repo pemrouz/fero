@@ -468,15 +468,24 @@ fn low_bytes(n: u32) -> u64 {
 }
 
 /// Writes `bytes` into `words` from byte `at`, keeping every other byte of
-/// the words it touches.
+/// the words it touches. Where `bytes` holds a whole word or more, the
+/// part word at its start is cut from its first eight bytes and the part
+/// word at its end from its last eight, one load each, with no copy
+/// through a buffer on the stack.
 fn put(words: &mut [u64], at: u32, bytes: &[u8]) {
     let mut at = at;
     let mut rest = bytes;
     let lead = at % 8;
     if lead != 0 && !rest.is_empty() {
-        let (head, tail) = rest.split_at(ix((8 - lead).min(len32(rest).unwrap_or(u32::MAX))));
+        let n = (8 - lead).min(len32(rest).unwrap_or(u32::MAX));
+        let (head, tail) = rest.split_at(ix(n));
         let k = ix(at / 8);
-        words[k] = merge(words[k], lead, head);
+        words[k] = match bytes.first_chunk::<8>() {
+            // With eight bytes or more, the head fills the word's rest:
+            // `lead + n` is 8, and the shift drops the bytes past it.
+            Some(first) => (words[k] & low_bytes(lead)) | (u64::from_le_bytes(*first) << (8 * lead)),
+            None => merge(words[k], lead, head),
+        };
         at += 8 - lead;
         rest = tail;
     }
@@ -490,7 +499,13 @@ fn put(words: &mut [u64], at: u32, bytes: &[u8]) {
     let tail = eights.remainder();
     if !tail.is_empty() {
         let k = ix(at / 8);
-        words[k] = merge(words[k], 0, tail);
+        let t = len32(tail).unwrap_or(0);
+        words[k] = match bytes.last_chunk::<8>() {
+            // `t` is 1 to 7 here: the last eight bytes end with the tail,
+            // and the shift brings the tail down to the word's start.
+            Some(last) => (words[k] & !low_bytes(t)) | (u64::from_le_bytes(*last) >> (8 * (8 - t))),
+            None => merge(words[k], 0, tail),
+        };
     }
 }
 
