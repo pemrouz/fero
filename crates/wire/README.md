@@ -299,9 +299,10 @@ list is `[{"slot":"3","at":{"epoch":"0","seq":"7"}},...]`):
 - `ping`: `clock`, `draining`, `retiring`.
 - `ask`: `ask`, `kind` (`write`, `call` or `hint`), `resource`, `check`
   (`name`, `version`, `incarnation`), `stream`, `number`, `floor`,
-  `copy`, `call_id`, `time_left`, `before`, `stage`, `rows` and `path` (field 12's
-  two lists), `count`, `items` (each `["write",{change, guard, mark}]` as
-  an `ask-write` file's, or `["mark","9"]`), `call` (`method`, `arg`).
+  `copy`, `call_id`, `time_left`, `before`, `stage`, `rows` and `path`
+  (field 12's two lists), `count`, `items` (each
+  `["write",{change, guard, mark}]` as an `ask-write` file's, or
+  `["mark","9"]`), `call` (`method`, `arg`).
 - `answer`: `ask`, `stage`, `code`, `version`, `skipped`, `retry_after`,
   `where`, `current`, `reason`, `result`, `methods`, `check`
   (`resource`, `version`, `incarnation`, `layout` of `first`, `len` and
