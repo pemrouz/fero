@@ -69,6 +69,9 @@ const BYTE_WORDS: u32 = 11;
 /// Where the words of bytes start.
 const BYTES_AT: u32 = WORDS - BYTE_WORDS;
 
+/// The words of bytes in the place's first cache line, after the facts.
+const LINE_WORDS: u32 = WORDS / 2 - BYTES_AT;
+
 /// The facts' words.
 const VA: u32 = 0;
 const VE: u32 = 1;
@@ -533,19 +536,28 @@ fn merge(w: u64, from: u32, bytes: &[u8]) -> u64 {
     u64::from_le_bytes(b)
 }
 
-/// Appends `len` bytes of `words`, from byte `at`, to `out`. The words that
-/// hold them are copied to a buffer on the stack, and the bytes appended
-/// from it in one copy, not one a word: every read of a row inline pays
-/// this. `words` are a place's 11 words of bytes, so the buffer holds
-/// [`INLINE`]. A read of no bytes, such as an empty value, returns at once.
+/// Appends `len` bytes of `words`, from byte `at`, to `out`. The words are
+/// copied to a buffer on the stack, and the bytes appended from it in one
+/// copy, not one a word: every read of a row inline pays this. The copy to
+/// the stack is of a fixed count of words, so it is a few wide moves with
+/// no loop: the three words of the place's first cache line when the bytes
+/// end there, so a short row's read stays on that line, else all eleven.
+/// `words` are a place's 11 words of bytes, so the buffer holds [`INLINE`].
+/// A read of no bytes, such as an empty value, returns at once.
 fn get(words: &[u64], at: u32, len: u32, out: &mut Vec<u8>) {
     if len == 0 {
         return;
     }
     let end = at + len;
     let mut b = [0; ix(INLINE)];
-    for k in at / 8..end.div_ceil(8) {
-        b[ix(8 * k)..ix(8 * k + 8)].copy_from_slice(&words[ix(k)].to_le_bytes());
+    if end <= 8 * LINE_WORDS {
+        for (to, w) in b.chunks_exact_mut(8).zip(&words[..ix(LINE_WORDS)]) {
+            to.copy_from_slice(&w.to_le_bytes());
+        }
+    } else {
+        for (to, w) in b.chunks_exact_mut(8).zip(&words[..ix(BYTE_WORDS)]) {
+            to.copy_from_slice(&w.to_le_bytes());
+        }
     }
     out.extend_from_slice(&b[ix(at)..ix(end)]);
 }

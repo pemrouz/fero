@@ -387,6 +387,27 @@ fn a_write_at_any_start_of_any_length_keeps_every_other_byte() {
 }
 
 #[test]
+fn a_read_gives_a_rows_bytes_whichever_cache_line_they_end_in() {
+    // A read copies a fixed count of the place's words to the stack: the
+    // three of its first cache line when the bytes end there, else all
+    // eleven. Every key length with every value length beside it, across
+    // that line's edge at byte 24, reads back whole: the key, the value,
+    // and the value appended after bytes a buffer already holds.
+    let mut big = Big::new();
+    for klen in 1..=40 {
+        let key = run(b'k', klen);
+        for vlen in 0..=88 - klen {
+            let value = run(0x30, vlen);
+            let p = made(&mut big, &key, &value);
+            assert_eq!(read(&p, &big), (key.clone(), value.clone()), "key {klen}, value {vlen}");
+            let mut out = vec![7, 7];
+            p.copy_value(&big, &mut out);
+            assert_eq!(out, [&[7, 7][..], &value].concat(), "key {klen}, value {vlen}, appended");
+        }
+    }
+}
+
+#[test]
 fn an_edit_past_the_value_is_refused() {
     let mut big = Big::new();
     let mut p = made(&mut big, b"key", b"0123");
