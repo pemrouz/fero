@@ -1,0 +1,7 @@
+= {"form":"end","sub":"1","code":"141","where":"10.0.0.3:7000","earliest":null}
+33                                         # SHAPES 7.2 field 1 verb: 0x33, END (11.1)
+00                                         # SHAPES 7.2 field 2 flags: none named; zero
+10 00 00 00                                # SHAPES 7.2 field 3 length: u32, 16 bytes of body
+01                                         # SHAPES 7.6 END field 1 sub number: 1
+8d                                         # SHAPES 7.6 END field 2 code: 141, moved (11.7)
+0d 31 30 2e 30 2e 30 2e 33 3a 37 30 30 30  # SHAPES 7.6 END field 3 where: text, "10.0.0.3:7000"

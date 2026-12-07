@@ -1,0 +1,11 @@
+= {"form":"end","sub":"1","code":"104","where":null,"earliest":[{"slot":"3","at":{"epoch":"0","seq":"2"}},{"slot":"9","at":{"epoch":"2","seq":"0"}}]}
+33           # SHAPES 7.2 field 1 verb: 0x33, END (11.1)
+00           # SHAPES 7.2 field 2 flags: none named; zero
+0b 00 00 00  # SHAPES 7.2 field 3 length: u32, 11 bytes of body
+01           # SHAPES 7.6 END field 1 sub number: 1
+68           # SHAPES 7.6 END field 2 code: 104, expired (11.7)
+02           # SHAPES 7.6 END field 4 earliest, as SHAPES 3.3 fields 4 to 6: count, 2
+03 00        # SHAPES 7.6 END field 4 earliest, as SHAPES 3.3 fields 4 to 6: slot, u16, 3
+00 02        # SHAPES 7.6 END field 4 earliest, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 2
+09 00        # SHAPES 7.6 END field 4 earliest, as SHAPES 3.3 fields 4 to 6: slot, u16, 9
+02 00        # SHAPES 7.6 END field 4 earliest, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 2, sequence 0

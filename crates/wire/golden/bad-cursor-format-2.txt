@@ -1,0 +1,7 @@
+= {"form":"cursor","refused":"BadCode"}
+02                                               # SHAPES 3.3 field 1 format: 2
+07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 3.3 field 2 resource id: id16
+00                                               # SHAPES 3.3 field 3 incarnation: 0
+01                                               # SHAPES 3.3 fields 4 to 6: count, 1
+00 00                                            # SHAPES 3.3 fields 4 to 6: slot, u16, 0
+00 01                                            # SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 1

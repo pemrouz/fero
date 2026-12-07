@@ -1,0 +1,11 @@
+= {"form":"cursor","resource":"07070707070707070707070707070707","incarnation":"2","slots":[{"slot":"0","at":{"epoch":"0","seq":"1"}},{"slot":"9","at":{"epoch":"0","seq":"0"}},{"slot":"4095","at":{"epoch":"3","seq":"300"}}]}
+01                                               # SHAPES 3.3 field 1 format: 1, the one layout
+07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 3.3 field 2 resource id: id16
+02                                               # SHAPES 3.3 field 3 incarnation: 2
+03                                               # SHAPES 3.3 fields 4 to 6: count, 3
+00 00                                            # SHAPES 3.3 fields 4 to 6: slot, u16, 0
+00 01                                            # SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 1
+09 00                                            # SHAPES 3.3 fields 4 to 6: slot, u16, 9
+00 00                                            # SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 0
+ff 0f                                            # SHAPES 3.3 fields 4 to 6: slot, u16, 4095
+03 ac 02                                         # SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 3, sequence 300

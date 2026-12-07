@@ -1,0 +1,5 @@
+= {"form":"ping","refused":"BadFlags"}
+03                       # SHAPES 7.2 field 1 verb: 0x03, PING (11.1)
+04                       # SHAPES 7.2 field 2 flags: bit 2, which PING does not name
+08 00 00 00              # SHAPES 7.2 field 3 length: u32, 8 bytes of body
+01 00 00 00 00 00 00 00  # SHAPES 7.3 PING field 1 clock: u64, 1 ms since 1970

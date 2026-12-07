@@ -211,8 +211,9 @@ so two readers may name bytes with more than one fault differently, as
 outcome key's step against the outcome); they must still refuse the same
 bytes. Every file has a case there, and every case a file. The
 simulator's plain codec reads the same files with a reader of its own
-(`crates/sim/tests/plain_shapes.rs`, since step A5), and later the
-TypeScript client will too.
+(`crates/sim/tests/plain_shapes.rs`, since step A5), and the
+TypeScript client's codec does too. The link messages' files are told
+apart below.
 
 The meaning line is there so a reader in another language can check
 what it read without this crate's table. Its form: an object whose
@@ -255,6 +256,49 @@ Three files hold the forms where a codec most often breaks.
 floor 300, each a `varint` of more than one byte, and the stream is
 2^53 + 1, which a JavaScript number does not hold exactly, so a client
 must read it as a `bigint`. `batch-long` holds the two.
+
+### The link messages' files
+
+The files of the link messages (SHAPES 3.3, 7.1 to 7.6) are named
+`frame-`, `msg-` and `cursor-`, each also after `bad-`: a frame, one
+whole message (its verb, flags and length, then its body) and a whole
+cursor. `tests/golden_link.rs` holds their cases; `tests/golden.rs` and
+the plain codec leave them out, since the simulator's links carry no
+frame, and the client's codec is their second reader. Both the bytes and
+the meaning lines were made from SHAPES's tables by a script outside the
+repo that shares no code with this crate: it writes each field's bytes
+from the page, the CRCs with a common library's CRC-32, and takes an
+ask's writes and a `DELTA`'s records from the files above, bytes and
+meanings as they stand. So this test reads each file's bytes, prints what
+the read gave as a meaning line, and compares it with the file's; then
+writes what the read gave and compares the bytes.
+
+Their meaning lines, by form (`null` where a field is absent; a `slots`
+list is `[{"slot":"3","at":{"epoch":"0","seq":"7"}},...]`):
+- `frame`: `version`, then `messages`, each `verb`, `flags` (as numbers)
+  and `body` (hex); a frame's reader walks the messages but reads no body.
+- `cursor`: `resource` (hex), `incarnation`, `slots`.
+- `hello`: `project`, `version`, `lowest`, `role` (`member` or
+  `client`), `member` and `nonce` (hex).
+- `ping`: `clock`, `draining`, `retiring`.
+- `ask`: `ask`, `kind` (`write`, `call` or `hint`), `resource`, `check`
+  (`name`, `version`, `incarnation`), `stream`, `number`, `floor`,
+  `copy`, `time_left`, `before`, `stage`, `rows` and `path` (field 12's
+  two lists), `count`, `items` (each `["write",{change, guard, mark}]` as
+  an `ask-write` file's, or `["mark","9"]`), `call` (`method`, `arg`).
+- `answer`: `ask`, `stage`, `code`, `version`, `skipped`, `retry_after`,
+  `where`, `current`, `reason`, `result`, `methods`, `check`
+  (`resource`, `version`, `incarnation`, `layout` of `first`, `len` and
+  `group`, `groups` of `number`, `incarnation`, `members` of `peer`, `id`
+  and `address`, and `leader`). The flags are not in the line: the
+  fields say them.
+- `sub`: `sub`, `resource`, `selector`, `mode`, `group`, `cursor`
+  (slots), `key`.
+- `snap`: `sub`, `first`, `last`, `place` (slots), `rows`, each `key`,
+  `version` and `value`. The format is 1, the only one.
+- `delta`: `sub`, `touched` (slots), `runs`, each `time_step` and
+  `records`, each as a `record` file's.
+- `end`: `sub`, `code`, `where`, `earliest` (slots).
 
 The slot's two files carry the page's check values (SHAPES 2). The
 simulator's world takes its slot from the same hash, and

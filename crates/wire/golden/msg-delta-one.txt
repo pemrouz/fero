@@ -1,0 +1,20 @@
+= {"form":"delta","sub":"2","touched":[{"slot":"0","at":{"epoch":"0","seq":"1"}}],"runs":[{"time_step":"0","records":[{"seq":"8","more":"","numbers":{"stream":"9","number":"6","floor":"6"},"mark":false,"body":["change",{"type":"insert","rows":[["text","l"]],"path":[],"at":["number","2"],"value":["int","7"]}],"tail":""}]}]}
+32                       # SHAPES 7.2 field 1 verb: 0x32, DELTA (11.1)
+00                       # SHAPES 7.2 field 2 flags: none named; zero
+1f 00 00 00              # SHAPES 7.2 field 3 length: u32, 31 bytes of body
+02                       # SHAPES 7.6 DELTA field 1 sub number: 2
+01                       # SHAPES 7.6 DELTA field 2 slots touched: count, 1
+00 00                    # SHAPES 7.6 DELTA field 2 slots touched: slot, u16, 0
+00 01                    # SHAPES 7.6 DELTA field 2 slots touched: position, as SHAPES 3.1: epoch 0, sequence 1
+01                       # SHAPES 7.6 DELTA field 3 runs: 1
+00                       # SHAPES 7.6 DELTA field 4 time step: 0 ms
+01                       # SHAPES 7.6 DELTA field 5 count: 1 record
+15                       # SHAPES 5.2 field 1 length: 21 bytes follow
+21                       # SHAPES 5.2 field 2 kind: type 1 insert, record kind 0, bit 5 at follows
+08                       # SHAPES 5.2 field 4 slot sequence: 8
+09 00 00 00 00 00 00 00  # SHAPES 5.2 field 5 stream: u64, 9
+06                       # SHAPES 5.2 field 6 number: 6
+06                       # SHAPES 5.2 field 7 floor: 6
+01 01 01 6c 00           # SHAPES 5.2 field 11 the change, as SHAPES 5.1: row key "l", no field path
+02 02                    # SHAPES 5.2 field 11 the change, as SHAPES 5.1 field 3 at: number 2
+05 0e                    # SHAPES 5.2 field 11 the change, as SHAPES 5.1: the value, int 7

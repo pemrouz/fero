@@ -1,0 +1,9 @@
+= {"form":"frame","refused":"BadVerb"}
+f5           # SHAPES 7.1 field 1 magic: 0xf5, a fero v5 frame
+01           # SHAPES 7.1 field 2 protocol version: 1
+00 00        # SHAPES 7.1 field 3 reserved: u16, 0
+06 00 00 00  # SHAPES 7.1 field 4 body length: u32, 6
+a3 e8 d4 e3  # SHAPES 7.1 field 5 header checksum: crc over fields 1 to 4 and the messages, 0xe3d4e8a3
+40           # SHAPES 7.2 field 1 verb: 0x40, not one 11.1 lists
+00           # SHAPES 7.2 field 2 flags: none
+00 00 00 00  # SHAPES 7.2 field 3 length: u32, 0 bytes of body

@@ -1,0 +1,12 @@
+= {"form":"sub","sub":"5","resource":"07070707070707070707070707070707","selector":"1","mode":"2","group":"0","cursor":[{"slot":"7","at":{"epoch":"0","seq":"300"}}],"key":null}
+30                                               # SHAPES 7.2 field 1 verb: 0x30, SUB (11.1)
+00                                               # SHAPES 7.2 field 2 flags: none
+1b 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 27 bytes of body
+05                                               # SHAPES 7.6 SUB field 1 sub number: 5
+07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 7.6 SUB field 2 resource id: id16
+01                                               # SHAPES 7.6 SUB field 3 selector kind: 1 (11.8)
+02                                               # SHAPES 7.6 SUB field 4 mode: 2, log
+00 00                                            # SHAPES 7.6 SUB field 5 group number: u16, 0
+01                                               # SHAPES 7.6 SUB field 6 cursor, as SHAPES 3.3 fields 4 to 6: count, 1
+07 00                                            # SHAPES 7.6 SUB field 6 cursor, as SHAPES 3.3 fields 4 to 6: slot, u16, 7
+00 ac 02                                         # SHAPES 7.6 SUB field 6 cursor, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 300

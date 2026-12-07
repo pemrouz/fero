@@ -2,22 +2,23 @@
 //! messages reads, and each read message written again gives its bytes
 //! back, so a message has one legal form; each refusal is by name and
 //! leaves nothing half read; and seeded mutations of the corpus are read
-//! strictly, refused by name or read in their one legal form. Frames: a
-//! frame read gives its messages back; one sealed around a spliced part
-//! has the checksum of the frame written whole; and each header and walk
-//! refusal is by name.
+//! strictly, refused by name or read in their one legal form. A frame of
+//! the corpus reads back each message; `tests/frame.rs` checks the frame
+//! itself.
 
+mod link_common;
+
+use link_common::again;
 use wire::answer::{self, put_answer, put_check_answer, Answer, Group, Member, Run as LayoutRun};
 use wire::ask::{
-    self, begin_ask, put_ask_mark, put_ask_marked_write, put_ask_write, put_call, put_item, AskHead, AskKind, Check,
-    Guard, NO_PATH,
+    begin_ask, put_ask_mark, put_ask_marked_write, put_ask_write, put_call, AskHead, AskKind, Check, Guard, NO_PATH,
 };
 use wire::change::{put_change, put_key, Step, Type};
 use wire::crc::crc32;
 use wire::flow::{self, begin_delta, begin_snap, put_end, put_row, put_run, put_sub};
 use wire::frame::{self, begin, end_message, seal, ANSWER, ASK, CAP, DELTA, END, HELLO, PING, SNAP, SUB};
-use wire::link::{self, put_hello, put_ping, Hello, Ping, Role};
-use wire::num::{len64, put_u32, put_varint};
+use wire::link::{put_hello, put_ping, Hello, Ping, Role};
+use wire::num::{put_u32, put_varint};
 use wire::record::{put_change_record, put_mark_record, Numbers, MARK_STREAM};
 use wire::value::{put_value, Value};
 use wire::{Keys, Reader, Refused, Version};
@@ -226,85 +227,6 @@ fn corpus() -> Vec<Vec<u8>> {
     put_end(&mut m, 1, flow::EXPIRED, None, Some(&[(3, v(0, 2))])).unwrap();
     all.push(core::mem::take(&mut m));
     all
-}
-
-/// Reads one whole message and writes it again from what the read gave.
-fn again(bytes: &[u8]) -> Result<Vec<u8>, Refused> {
-    let mut r = Reader::new(bytes);
-    let msg = r.message()?;
-    if !r.is_done() {
-        return Err(Refused::Trailing);
-    }
-    let mut keys = Keys::new();
-    let mut out = Vec::new();
-    match msg.verb {
-        HELLO => put_hello(&mut out, &link::hello(msg.body)?)?,
-        PING => put_ping(&mut out, link::ping(msg.flags, msg.body)?)?,
-        ASK => {
-            let a = ask::ask(msg.flags, msg.body, &mut keys)?;
-            let mut path = Vec::new();
-            path.extend_from_slice(a.rows.bytes());
-            path.extend_from_slice(a.path.bytes());
-            let head = AskHead {
-                ask: a.ask,
-                kind: a.kind,
-                resource: a.resource,
-                check: a.check,
-                stream: a.stream,
-                number: a.number,
-                floor: a.floor,
-                copy: a.copy,
-                time_left: a.time_left,
-                before: a.before,
-                stage: a.stage,
-                path: &path,
-                count: a.count,
-            };
-            let at = begin_ask(&mut out, &head);
-            if let Some(item) = a.item {
-                put_item(&mut out, &item);
-            }
-            if let Some(call) = a.call {
-                put_call(&mut out, call.method, call.arg);
-            }
-            end_message(&mut out, at, 0)?;
-        }
-        ANSWER => put_answer(&mut out, &answer::answer(msg.flags, msg.body, &mut keys)?)?,
-        SUB => {
-            let s = flow::sub(msg.body)?;
-            let cursor: Vec<_> = s.cursor.collect();
-            let key: Option<Vec<Step<'_>>> = s.key.map(Iterator::collect);
-            put_sub(&mut out, s.sub, &s.resource, s.selector, s.mode, s.group, &cursor, key.as_deref())?;
-        }
-        SNAP => {
-            let s = flow::snap(msg.flags, msg.body, &mut keys)?;
-            let place: Vec<_> = s.place.map(Iterator::collect).unwrap_or_default();
-            let at = begin_snap(&mut out, s.sub, s.first, s.last, &place, s.rows.left());
-            for row in s.rows {
-                put_row(&mut out, row.key.bytes(), row.version, row.value);
-            }
-            end_message(&mut out, at, 0)?;
-        }
-        DELTA => {
-            let d = flow::delta(msg.body, &mut keys)?;
-            let touched: Vec<_> = d.touched.collect();
-            let runs: Vec<_> = d.runs.collect();
-            let at = begin_delta(&mut out, d.sub, &touched, len64(&runs));
-            for run in runs {
-                put_run(&mut out, run.time_step, run.count);
-                assert_eq!(len64(&run.records().collect::<Vec<_>>()), run.count);
-                out.extend_from_slice(run.bytes);
-            }
-            end_message(&mut out, at, 0)?;
-        }
-        END => {
-            let e = flow::end(msg.body)?;
-            let earliest: Option<Vec<_>> = e.earliest.map(Iterator::collect);
-            put_end(&mut out, e.sub, e.code, e.moved_to, earliest.as_deref())?;
-        }
-        other => panic!("the walk let verb {other:#04x} through"),
-    }
-    Ok(out)
 }
 
 #[test]

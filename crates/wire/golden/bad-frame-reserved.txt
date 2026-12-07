@@ -1,0 +1,10 @@
+= {"form":"frame","refused":"NotZero"}
+f5                       # SHAPES 7.1 field 1 magic: 0xf5, a fero v5 frame
+01                       # SHAPES 7.1 field 2 protocol version: 1
+01 00                    # SHAPES 7.1 field 3 reserved: u16, 1
+0e 00 00 00              # SHAPES 7.1 field 4 body length: u32, 14
+6a a9 99 70              # SHAPES 7.1 field 5 header checksum: crc over fields 1 to 4 and the messages, 0x7099a96a
+03                       # SHAPES 7.2 field 1 verb: 0x03, PING (11.1)
+00                       # SHAPES 7.2 field 2 flags: PING field 2: none
+08 00 00 00              # SHAPES 7.2 field 3 length: u32, 8 bytes of body
+00 68 e5 cf 8b 01 00 00  # SHAPES 7.3 PING field 1 clock: u64, 1,700,000,000,000 ms since 1970
