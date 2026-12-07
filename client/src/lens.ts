@@ -8,7 +8,8 @@
 // `at` is slice 4's (`lens.4`), refused `bad-path`; `changes`, `past` and `batch` (slice 4) and
 // `scan` (slice 8) are refused `no-such-method` with no trip (2.11). Any other called step is
 // a method call (2.6). An assignment is `set` with no answer, and `delete` is `remove`: a
-// refusal at issue throws there and then (pick 21).
+// refusal at issue throws there and then (pick 21). `String(lens)` and a template give the
+// lens's path, its resource's name first, dot-joined (API 3.4), and send nothing.
 import { rule } from './rule.ts'
 import { refused } from './error.ts'
 
@@ -18,8 +19,11 @@ const PROBES = new Set(['then', 'toJSON', 'constructor', '$$typeof', 'asymmetric
 /** The verbs a lens knows; any other called step is a method call. */
 const VERBS = new Set(['set', 'remove', 'get', 'connect'])
 
-/** Verbs of later slices, refused where they are called, with no trip (2.11). */
-const LATER: Readonly<Record<string, number>> = { changes: 4, past: 4, batch: 4, scan: 8 }
+/**
+ * Verbs of later slices, refused where they are called, with no trip (2.11). A Map, so a name
+ * `Object.prototype` holds, such as `toString`, is not found in it.
+ */
+const LATER: ReadonlyMap<string, number> = new Map([['changes', 4], ['past', 4], ['batch', 4], ['scan', 8]])
 
 /** The one key a lens answers that is not a step: it says the value is a lens, and keeps nothing. */
 const IS_LENS = Symbol('fero.lens')
@@ -52,6 +56,8 @@ export const lens = (host: LensHost, path: readonly string[]): unknown => {
   return new Proxy(target, {
     get(_t, key) {
       if (key === IS_LENS) return true
+      // `${lens}` and String(lens) give its path, the resource's name first, dot-joined (API 3.4).
+      if (key === Symbol.toPrimitive) return () => [host.name, ...frozen].join('.')
       if (typeof key !== 'string') return undefined
       // Off, a probe name reads as a step like any other.
       if (PROBES.has(key) && rule('lens.3', () => true, false)) return undefined
@@ -80,7 +86,7 @@ export const lens = (host: LensHost, path: readonly string[]): unknown => {
         case 'get': case 'connect': throw new Error(`fero: ${verb}() comes with the client's step C5`)
         case 'at': throw refused('bad-path', host.name, { key: steps, detail: 'at()', hint: 'Step with the lens itself: at() comes in slice 4.' })
         default: {
-          const later = LATER[verb]
+          const later = LATER.get(verb)
           if (later !== undefined) throw refused('no-such-method', host.name, { key: steps, detail: `${verb}()`, hint: `${verb}() comes in slice ${later}.` })
           return host.call(steps, verb, args[0])
         }

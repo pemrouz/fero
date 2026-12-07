@@ -72,6 +72,33 @@ test('the seven probe names read undefined, so awaiting a lens gives it back (le
   assert.equal(await lens, lens)
 })
 
+test('String(lens) and a template give its path, the name first, dot-joined, and send nothing (API 3.4)', async () => {
+  const s = new Script()
+  const f = await opened(s, 'shop')
+  s.drive = false
+  const lens = (f.data as Any).widgets.stock
+  const asks = s.got.length
+  assert.equal(String(lens), 'shop.widgets.stock')
+  assert.equal(`${lens}`, 'shop.widgets.stock')
+  assert.equal(lens + '', 'shop.widgets.stock')
+  assert.equal(String(f.data), 'shop')
+  s.pump()
+  assert.equal(s.got.length, asks, 'no ask was sent')
+})
+
+test('a step named as Object.prototype names a key is a method call, never a later verb with a garbled hint', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  for (const m of ['toString', 'hasOwnProperty', 'valueOf', '__proto__', 'isPrototypeOf']) {
+    const h = (f.data as Any)[k][m](1)
+    assert.equal(typeof h.then, 'function', m)
+    await settle()
+    const g = s.last()
+    assert.deepEqual([g.ask.kind, g.ask.call?.method], ['call', m], m)
+  }
+})
+
 test('a number step becomes its text, so every form makes one record (write-surface.1)', async () => {
   const s = new Script()
   const f = await opened(s)
