@@ -11,7 +11,8 @@
 //!
 //! Each answer a group gives goes as an `ANSWER` on its reply's link, a
 //! refusal too (`slot-table.3`), with field 12 when the ask's check passed.
-//! The kernel's `LEFT_OUT`, which no `ANSWER` carries, goes as `bad-shape`,
+//! The kernel's `LEFT_OUT`, which no `ANSWER` carries, goes as `bad-shape`
+//! until the owner names its code (crates/kernel/DESIGN.md 7.3 item 15),
 //! and a `moved` naming no server as `no-leader`.
 
 use alloc::vec::Vec;
@@ -155,6 +156,8 @@ impl Node {
                 continue;
             }
             let (code, server) = match (a.code, a.server) {
+                // Until the owner's card names the code (the kernel page's
+                // 7.3 item 15).
                 (LEFT_OUT, _) => (BAD_SHAPE, None),
                 (MOVED, Some(n)) => (MOVED, Some(n)),
                 (MOVED, None) => (NO_LEADER, None),

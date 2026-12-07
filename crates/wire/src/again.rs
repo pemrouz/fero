@@ -74,10 +74,10 @@ pub fn ask(flags: u8, body: &[u8], out: &mut Vec<u8>) -> Result<(), Refused> {
         a.varint()?; // and the incarnation
     }
     a.copy(8)?; // field 5: the stream
-                // Fields 6 to 8, then 19, the call id, which comes after field 8 in
-                // the strict read's order, then 9 and 10: each a `varint`. A call id
-                // its kind forbids (0 on a write or a call, not 0 on a hint) stays in
-                // what this writes, for the strict read to name.
+                // Fields 6 to 8, then 19, the call id, which comes after field 8 in the
+                // strict read's order, then 9 and 10: each a `varint`. A call id its
+                // kind forbids (0 on a write or a call, not 0 on a hint) stays in what
+                // this writes, for the strict read to name.
     a.varint()?; // field 6: the number
     a.varint()?; // field 7: the floor
     a.varint()?; // field 8: the copy number
