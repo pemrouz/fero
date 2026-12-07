@@ -829,6 +829,26 @@ const CASES: &[(&str, Case)] = &[
     ),
     ("record-long", Good(Meaning::Record(RECORD_LONG))),
     ("record-wide-numbers", Good(Meaning::Record(RECORD_WIDE))),
+    // A handler's write to its own group, in the slot leader's own stream
+    // (SHAPES 5.2 fields 5 and 7): stream 0, numbered by the slot sequence
+    // the record takes, with its floor that number.
+    (
+        "record-own-stream",
+        Good(Meaning::Record(R {
+            seq: 12,
+            more: &[],
+            numbers: Some(Numbers { stream: 0, number: 12, floor: 12 }),
+            mark: false,
+            body: RB::Change(C {
+                ty: Type::Update,
+                rows: &[U1],
+                path: &[Step::Text("name")],
+                at: None,
+                value: Some(V::Text("ab")),
+            }),
+            tail: &[],
+        })),
+    ),
     ("bad-record-no-stream", Bad(Form::Record, Refused::PastEnd)),
     ("bad-record-kind-3", Bad(Form::Record, Refused::MustUnderstand)),
     ("bad-record-type-3", Bad(Form::Record, Refused::MustUnderstand)),

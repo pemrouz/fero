@@ -371,6 +371,10 @@ floor 300, each a `varint` of more than one byte, and the stream is
 2^53 + 1, which a JavaScript number does not hold exactly, so a client
 must read it as a `bigint`. `batch-long` holds the two.
 
+`record-own-stream` is a handler's write to its own group, in the slot
+leader's own stream (SHAPES 5.2 fields 5 and 7): its stream is 0, its
+number the slot sequence the record takes, 12, and its floor that number.
+
 ### The link messages' files
 
 The files of the link messages (SHAPES 3.3, 7.1 to 7.6) are named
