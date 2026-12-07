@@ -11,13 +11,18 @@
 // whose promise is made at the first `then`: a refusal nobody awaits makes no rejection.
 // (5) It resolves at its answer, once the write has committed (`subscribe.24`), with its
 // version (`subscribe.26`); under a live selection it waits for the fold, which is C5's.
+//
+// A version reaches app code as its text, and comes back from it as text (SHAPES 3.2: "the
+// same text is used everywhere", an answer's version and `if: { version }` among them). The
+// client keeps a version's two parts inside and makes no number of it, so a version past
+// 2^53 is no fault here.
 import { rule } from './rule.ts'
-import { Refused, SAFE_END } from './codec/num.ts'
+import { Refused } from './codec/num.ts'
 import { type AskBody, type Guard, encodeAskItem } from './codec/ask.ts'
 import { type Change, type ChangeType, type Step } from './codec/change.ts'
 import { CAP } from './codec/frame.ts'
 import { DEPTH_MAX } from './codec/value.ts'
-import { SEQ_BITS } from './codec/version.ts'
+import { readVersionText } from './codec/version.ts'
 import { type AttemptName, attemptText } from './owner.ts'
 import { FeroError, refused } from './error.ts'
 
@@ -40,14 +45,17 @@ export const stepOf = (s: unknown): unknown =>
   // Off, a number step stays a number.
   typeof s === 'number' ? rule<unknown>('write-surface.1', () => String(s), s) : s
 
-/** The committed answer to a write (API 6's Ack). Its attempt's text is read through owner.ts. */
+/**
+ * The committed answer to a write (API 6's Ack). Its version is the version's text, `38S9`
+ * (SHAPES 3.2), as `if: { version }` takes it back. Its attempt's text is read through owner.ts.
+ */
 export class Ack {
   readonly key: readonly string[]
-  readonly version?: number
+  readonly version?: string
   readonly skipped?: true
   readonly #name: AttemptName | null
 
-  constructor(key: readonly string[], version: number | undefined, skipped: boolean, name: AttemptName | null) {
+  constructor(key: readonly string[], version: string | undefined, skipped: boolean, name: AttemptName | null) {
     this.key = key
     if (version !== undefined) this.version = version
     if (skipped) this.skipped = true
@@ -158,16 +166,26 @@ export const keyAtIssue = (resource: string, steps: readonly unknown[], ask: Wri
   return { rows: made.slice(0, 1) as Step[], path: made.slice(1) as Step[], text }
 }
 
-/** A version guard from `opts.if` (2.11: `version` only), or a FeroError `bad-arg`. */
+/**
+ * A version guard from `opts.if` (2.11: `version` only), or a FeroError: `bad-arg` for an `if`
+ * that is not `{ version }`; `bad-position` for a version that is not one version's one text,
+ * read strictly (SHAPES 3.2; a number, the old form, included).
+ */
 export const guardOf = (resource: string, cond: unknown): Guard | FeroError => {
   if (cond === undefined) return { kind: 'none' }
   const keys = cond !== null && typeof cond === 'object' ? Object.keys(cond) : []
-  const v = keys.length === 1 && keys[0] === 'version' ? (cond as { version: unknown }).version : undefined
-  if (!(typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < SAFE_END)) {
-    return refused('bad-arg', resource, { detail: 'an if that is not { version }', hint: 'Use if: { version }; the other conditions come in slice 4.' })
+  if (!(keys.length === 1 && keys[0] === 'version')) {
+    return refused('bad-arg', resource, { detail: 'an if that is not { version }', hint: 'Use if: { version }: the other conditions are not built yet.' })
   }
-  const epoch = Math.floor(v / 2 ** SEQ_BITS)
-  return { kind: 'version', version: { epoch, seq: v - epoch * 2 ** SEQ_BITS } }
+  const v = (cond as { version: unknown }).version
+  try {
+    if (typeof v !== 'string') throw new Refused('BadVersionText', `a version of ${typeof v}, not its text`)
+    const { epoch, seq } = readVersionText(v)
+    return { kind: 'version', version: { epoch, seq } }
+  } catch (e) {
+    if (!(e instanceof Refused)) throw e
+    return refused('bad-position', resource, { detail: `if: { version }: ${e.message}` })
+  }
 }
 
 /** The options a write takes in slice 1: `if: { version }` and a deriver's `from` (2.11). */

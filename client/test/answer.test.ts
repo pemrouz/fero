@@ -10,6 +10,7 @@ import { FeroError } from '../src/error.ts'
 import { OwnerQuestion, answerForTests, streamHex } from '../src/owner.ts'
 import { type Ack, type Handle } from '../src/write.ts'
 import { MARK_STREAM } from '../src/codec/record.ts'
+import { versionText } from '../src/codec/version.ts'
 import { slotOfText } from '../src/codec/slot.ts'
 import { type Got, type Reply, Script, keyIn, layout, opened, settle, settled } from './script.ts'
 
@@ -62,7 +63,8 @@ test('done resolves a write with its version; done and skipped, with skipped and
   await answer(s, s.got[s.got.length - 2]!, { version: { epoch: 0, seq: 9 } })
   await answer(s, s.last(), { skipped: true })
   const [x, y] = [await a, await b]
-  assert.deepEqual([x.version, x.skipped], [9, undefined])
+  assert.deepEqual([x.version, x.skipped], [versionText(0, 9), undefined])
+  assert.equal(x.version, '19', 'the version is its text (SHAPES 3.2)')
   assert.deepEqual([y.version, y.skipped], [undefined, true])
 })
 
@@ -92,7 +94,7 @@ test('gap: the write goes again at once with every lower open write of its strea
   await answer(s, s.got[n - 2]!, { code: 144 })
   assert.deepEqual(sent(s, n), [[1, 1, 'a'], [2, 1, 'a'], [3, 1, 'a']])
   await answer(s, s.last(), { version: { epoch: 0, seq: 3 } })
-  assert.equal((await w3).version, 3)
+  assert.equal((await w3).version, versionText(0, 3))
 })
 
 test('gap on a call: it goes again alone; gap on a write leaves a lower call that is out', async () => {
@@ -136,7 +138,7 @@ test('no-leader: again after retry-after, to the group\'s next member (route-sma
   await answer(s, s.last(), { code: 140, retryAfter: 0 })
   assert.deepEqual(sent(s, n), [[1, 1, 'b'], [1, 2, 'c']])
   await answer(s, s.last(), { version: { epoch: 0, seq: 1 } })
-  assert.equal((await h).version, 1)
+  assert.equal((await h).version, versionText(0, 1))
 })
 
 test('a block-140 code never reaches app code: no-leader and retry are never final (route-smart.2)', async () => {
@@ -213,7 +215,7 @@ test('a refusal on a later copy is logged: no hole', async () => {
   await answer(s, s.last(), { code: 142, retryAfter: 0 })
   await answer(s, s.last(), { code: 50, current: { epoch: 0, seq: 4 } })
   const e = await rejection(h) as FeroError
-  assert.deepEqual([e.code, e.current], ['conflict', 4])
+  assert.deepEqual([e.code, e.current], ['conflict', versionText(0, 4)], 'current is a version\'s text')
   f.set([k], 2)
   await settle()
   assert.equal(s.last().ask.numbers.before, 1)
@@ -251,7 +253,7 @@ test('only the latest copy\'s answer counts (client-sessions.1)', async () => {
   await answer(s, first, { code: 19 })
   assert.equal(await settled(h), false, 'copy 0\'s answer is not taken')
   await answer(s, second, { version: { epoch: 0, seq: 2 } })
-  assert.equal((await h).version, 2)
+  assert.equal((await h).version, versionText(0, 2))
 })
 
 test('two resources keep their own numbers in a slot: a write to the second names 0 before it', async () => {

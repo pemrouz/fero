@@ -22,7 +22,7 @@ import { type Change, type Step } from './codec/change.ts'
 import { ANSWER, HELLO, PING, VERSION, type Message } from './codec/frame.ts'
 import { readHello, readPing } from './codec/link.ts'
 import { SLOTS, slotOfStep } from './codec/slot.ts'
-import { versionNumber } from './codec/version.ts'
+import { versionText } from './codec/version.ts'
 import { Link } from './link.ts'
 import { Routes, notNow } from './route.ts'
 import { type Attempt, Stream, gapAgain, isLatest, leftOut, sessionId } from './session.ts'
@@ -561,7 +561,7 @@ export class Client {
       case DONE:
         if (a.kind === 'call') this.#end(a, true, ans.result?.value, false)
         else {
-          const version = ans.version === null ? undefined : versionNumber(ans.version.epoch, ans.version.seq)
+          const version = ans.version === null ? undefined : versionText(ans.version.epoch, ans.version.seq)
           this.#end(a, true, new Ack(a.key, version, ans.skipped, a.name), false)
         }
         return
@@ -607,7 +607,7 @@ export class Client {
     return fromWire(ans.code, {
       outcome, resource: a.resource, key: a.key, attempt: a.name,
       ...(ans.retryAfter === null ? {} : { retryAfter: ans.retryAfter }),
-      ...(ans.current === null ? {} : { current: versionNumber(ans.current.epoch, ans.current.seq) }),
+      ...(ans.current === null ? {} : { current: versionText(ans.current.epoch, ans.current.seq) }),
       ...(ans.reason === null ? {} : { reason: ans.reason }),
     })
   }

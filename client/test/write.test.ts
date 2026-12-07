@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { FeroError } from '../src/error.ts'
 import { FROM, type Issued } from '../src/write.ts'
 import { CAP } from '../src/codec/frame.ts'
+import { versionText } from '../src/codec/version.ts'
 import { type AskItem } from '../src/codec/ask.ts'
 import { Script, keyIn, opened, settle, settled } from './script.ts'
 
@@ -179,7 +180,7 @@ test('what slice 1 leaves out is refused where it is called, with its slice', as
   throwsCode(() => lens.scan(), 'no-such-method', /slice 8/)
   assert.throws(() => lens.get(), /C5/)
   assert.throws(() => lens.connect(() => {}), /C5/)
-  for (const opts of [{ ttl: 5 }, { while: 'session' }, { once: 'x' }, { timeout: 5 }, { if: { equals: 1 } }, { if: { version: 1.5 } }, { from: {} }, 5]) {
+  for (const opts of [{ ttl: 5 }, { while: 'session' }, { once: 'x' }, { timeout: 5 }, { if: { equals: 1 } }, { if: { version: '11', equals: 1 } }, { from: {} }, 5]) {
     const e = await fails(f.set(['k'], 1, opts))
     assert.equal(e.code, 'bad-arg', JSON.stringify(opts))
   }
@@ -189,11 +190,25 @@ test('what slice 1 leaves out is refused where it is called, with its slice', as
   await h
 })
 
-test('a version guard goes out as field 15 kind 1, its epoch and sequence', async () => {
+test('a version guard takes the version\'s text and goes out as field 15 kind 1, its epoch and sequence (SHAPES 3.2)', async () => {
   const s = new Script()
   const f = await opened(s)
-  await f.set([keyIn(0)], 1, { if: { version: 2 ** 47 + 5 } })
+  await f.set([keyIn(0)], 1, { if: { version: versionText(1, 5) } })
   assert.deepEqual(lastWrite(s).write.guard, { kind: 'version', version: { epoch: 1, seq: 5 } })
+  await f.set([keyIn(0)], 1, { if: { version: versionText(65_535, 2 ** 47 - 1) } })
+  assert.deepEqual(lastWrite(s).write.guard, { kind: 'version', version: { epoch: 65_535, seq: 2 ** 47 - 1 } }, 'past 2^53 too: no number is made')
+})
+
+test('a version guard that is not one version\'s one text is refused bad-position at issue, and nothing is sent', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const n = s.kind('write').length
+  for (const v of [2 ** 47 + 5, 5, '', '5', '15X', '205', '1I', '1i', '1 ', 'ZZZZZZZZZZZZZZ', null, undefined, {}, 5n]) {
+    const e = await fails(f.set([keyIn(0)], 1, { if: { version: v } }))
+    assert.deepEqual([e.code, e.outcome], ['bad-position', 'refused'], String(v))
+    assert.ok(e.hint.length > 0)
+  }
+  assert.equal(s.kind('write').length, n)
 })
 
 test('a write resolves at its answer, once committed, with its version (subscribe.24, .26)', async () => {
@@ -209,7 +224,8 @@ test('a write resolves at its answer, once committed, with its version (subscrib
   s.flush()
   const ack = await h
   assert.deepEqual(ack.key, [k, 'n'])
-  assert.equal(ack.version, 2 ** 47 + 3)
+  assert.equal(ack.version, versionText(1, 3), 'the version\'s text, not a number')
+  assert.equal(typeof ack.version, 'string')
   assert.equal(ack.skipped, undefined)
 })
 

@@ -64,7 +64,8 @@ const HINTS: Readonly<Record<string, string>> = {
   'invalid-key': 'Use another key: an empty step and the names Object.prototype has cannot be stored.',
   'unencodable': 'Write plain data: null, booleans, whole numbers of 32 bits, text, arrays, bytes and plain objects, at most 60 deep.',
   'bad-path': 'Write a row or a field of one; the root takes no write.',
-  'bad-arg': 'Leave the option or argument out: it is not built in this slice.',
+  'bad-arg': 'Leave the option or argument out: it is not built yet.',
+  'bad-position': 'Pass a version as fero gave it, its text, such as ack.version.',
   'too-large': 'Write less in one write: it must fit one frame.',
   'no-such-method': 'Call a method the resource declares.',
   'conflict': 'Read the row, then write again with if: { version } of what you read.',
@@ -100,7 +101,8 @@ export interface ErrorParts {
   key?: readonly string[]
   attempt?: AttemptName | null
   retryAfter?: number
-  current?: number
+  /** The version the leader holds, as its text (SHAPES 3.2). */
+  current?: string
   reason?: string
   cause?: Code
   path?: readonly PropertyKey[]
@@ -116,7 +118,8 @@ export class FeroError extends Error {
   readonly resource: string
   readonly key?: readonly string[]
   readonly retryAfter?: number
-  readonly current?: number
+  /** The version the leader holds, as its text (SHAPES 3.2), on `conflict` and `fenced`. */
+  readonly current?: string
   readonly reason?: string
   readonly cause?: Code
   readonly path?: readonly PropertyKey[]
