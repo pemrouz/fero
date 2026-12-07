@@ -224,8 +224,9 @@ pub enum Refused {
     BadCursor,
     /// An ask whose count of writes does not fit its kind (SHAPES 7.5 field
     /// 13): 1 for a write, 0 for a call and a hint, in slice 1; a `SUB`'s
-    /// partition key of more than one step (7.6 field 7); or a `DELTA` of
-    /// no run, or with a run of no record.
+    /// partition key of more than one step (7.6 field 7); a picture's part
+    /// of no row that is not its last; or a `DELTA` of no run, or with a
+    /// run of no record.
     BadCount,
     /// A resource check answer's layout not in its one legal form (SHAPES
     /// 7.5 field 12), the whole map: a run of no slot, a gap, an overlap, a

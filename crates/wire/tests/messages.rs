@@ -802,6 +802,10 @@ fn each_refusal_is_named() {
     cases.push((msg(SNAP, 3, &[1, 2, 0, 1, 0, 0, 0, 0]), Refused::BadCode));
     cases.push((msg(SNAP, 3, &[1, 1, 0, 0, 0]), Refused::BadCursor));
     cases.push((msg(SNAP, 1, &[1, 1, 0, 1, 0, 0, 0, 1, 1, 1, b'a', 0, 1, 2, 1, 1]), Refused::Trailing));
+    // A first part and a middle part of no row: only the last may hold
+    // none.
+    cases.push((msg(SNAP, 1, &[1, 1, 0, 0, 0, 0, 0]), Refused::BadCount));
+    cases.push((msg(SNAP, 0, &[1, 1, 0, 0, 0, 0, 0]), Refused::BadCount));
     // DELTA: no slot touched; no run; a run of no record; a record a
     // reader must understand.
     cases.push((msg(DELTA, 0, &[1, 0, 1, 0, 0]), Refused::BadCursor));

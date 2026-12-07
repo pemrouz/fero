@@ -15,9 +15,9 @@
 //! **`SNAP`**, a picture: the sub number, the format (`u16`, 1), the part
 //! in the flags (bit 0 first, bit 1 last), the picture's place (3.3 fields
 //! 4 to 6) with the last part only, the count of rows (`u32`, fixed so a
-//! writer fills it in last, as a batch's count), then
-//! each row: its key (a row-key list), its version (a position) and its
-//! bytes (`bytes` holding one value).
+//! writer fills it in last, as a batch's count; at least 1 but in the last
+//! part), then each row: its key (a row-key list), its version (a
+//! position) and its bytes (`bytes` holding one value).
 //!
 //! **`DELTA`**: the sub number, the slots touched (3.3 fields 4 to 6, at
 //! least one), the count of runs (`varint`, at least one), then each run: a
@@ -340,7 +340,8 @@ pub struct Snap<'a> {
 ///
 /// # Errors
 /// [`Refused::BadCode`] for a format other than 1; as [`Reader::slots`]
-/// for the place, which holds at least one slot; [`Refused::EmptyKey`] for
+/// for the place, which holds at least one slot; [`Refused::BadCount`] for
+/// a part of no row that is not the last; [`Refused::EmptyKey`] for
 /// a row key with no step; [`Refused::Trailing`] for a row's bytes that
 /// hold more than one value, or bytes after the last row; and as the
 /// readers of each field.
@@ -353,6 +354,13 @@ pub fn snap<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Snap<'a>, 
     let last = flags & LAST != 0;
     let place = if last { Some(r.slots(Empty::Refused)?) } else { None };
     let count = u64::from(r.u32()?);
+    // A part that is not the last holds a row or more: one of no row says
+    // nothing, and a picture with or without it would be two forms. The
+    // last part may hold none, since its place still says where the
+    // picture stands.
+    if count == 0 && !last {
+        return Err(Refused::BadCount);
+    }
     let first = r;
     for _ in 0..count {
         r.snap_row(Some(keys))?;

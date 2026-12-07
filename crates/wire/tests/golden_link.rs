@@ -180,6 +180,8 @@ const CASES: &[&str] = &[
     "bad-msg-snap-row-no-key",
     "bad-msg-snap-flag",
     "bad-msg-snap-trailing",
+    "bad-msg-snap-first-empty",
+    "bad-msg-snap-middle-empty",
     "bad-msg-snap-row-key-twice",
     "msg-delta",
     "msg-delta-one",
