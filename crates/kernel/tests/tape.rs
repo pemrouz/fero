@@ -587,3 +587,70 @@ fn the_copies_fail_on_their_rows() {
         assert!(text.contains(&format!("{row}: the tape holds other bytes")), "{id} off fails elsewhere:\n{text}");
     }
 }
+
+/// A row of S3's review: the digest of steps that send a frame, propose a
+/// batch and fill a take's buffer, against this file's own hash; the seven
+/// inputs above have none of the three.
+#[test]
+fn the_digest_folds_frames_proposals_and_filled_bytes() {
+    use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Check, Guard, NO_PATH};
+    start();
+    let mut node = Node::new(&OPTS);
+    let mut tape = Tape::new(&HEADER, 1);
+    let mut out = NodeOut::default();
+    let mut h = Hash(0xcbf2_9ce4_8422_2325);
+    let id = resource_id("shop", "orders");
+    let part = (0u32..).map(|n| format!("p{n}")).find(|p| wire::slot::slot_of(p.as_bytes(), 4095) < 2048).unwrap();
+    let mut msgs = Vec::new();
+    for (ask, kind) in [(0u64, AskKind::Hint), (1, AskKind::Write)] {
+        let write = kind == AskKind::Write;
+        let head = AskHead {
+            ask,
+            kind,
+            resource: [0; 16],
+            check: Some(Check { name: "orders", version: 1, incarnation: 0 }),
+            stream: 5,
+            number: u64::from(write),
+            floor: 0,
+            copy: 0,
+            time_left: 1000,
+            before: 0,
+            stage: 0,
+            path: NO_PATH,
+            count: u64::from(write),
+        };
+        let at = begin_ask(&mut msgs, &head);
+        if write {
+            let mut v = Vec::new();
+            wire::value::put_value(&mut v, &wire::value::Value::Int(1));
+            let rows = [wire::change::Step::Text(&part), wire::change::Step::Text("r")];
+            put_ask_write(&mut msgs, wire::change::Type::Update, &rows, &[], None, Some(&v), Guard::None);
+        }
+        wire::frame::end_message(&mut msgs, at, 0).unwrap();
+    }
+    let mut f = Vec::new();
+    wire::frame::begin(&mut f);
+    f.extend_from_slice(&msgs);
+    wire::frame::seal(&mut f, 1, &[]).unwrap();
+    let client = hello("shop", Role::Client, [0; 16]);
+    node.step(NodeIn::Line(LineCall::Open { name: "orders", options: &[8, 0] }), &mut tape, &mut out);
+    h.step(&out, &[]);
+    assert_eq!(tape.digest(), h.0, "open");
+    let gained = Fact::Gained { term: 1, tail: &[], first: 0 };
+    node.step(NodeIn::Raft { resource: id, group: 0, fact: gained }, &mut tape, &mut out);
+    h.step(&out, &[]);
+    assert_eq!(tape.digest(), h.0, "gain");
+    node.step(NodeIn::LinkUp { link: 1, hello: &client }, &mut tape, &mut out);
+    h.step(&out, &[]);
+    assert_eq!(tape.digest(), h.0, "link up");
+    node.step(NodeIn::Frame { link: 1, bytes: &f }, &mut tape, &mut out);
+    assert_eq!((out.frames.len(), out.proposals.len()), (1, 1), "a hint's answer out and a batch proposed");
+    h.step(&out, &[]);
+    assert_eq!(tape.digest(), h.0, "a frame out and a batch proposed");
+    let mut buf = vec![0u8; 4096];
+    node.step(NodeIn::Line(LineCall::Take(&mut buf)), &mut tape, &mut out);
+    let line = usize::try_from(out.line).unwrap();
+    assert!(line > 0);
+    h.step(&out, &buf[..line]);
+    assert_eq!(tape.digest(), h.0, "a take's bytes");
+}
