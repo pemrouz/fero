@@ -56,13 +56,16 @@ use rule::rule;
 use wire::flow::{BAD_CURSOR, EXPIRED, LOG, ONE_READ, RETRY, STATE};
 use wire::num::ix;
 use wire::value::Keys;
-use wire::Version;
+use wire::{Refused, Version};
 
 pub use effect::{Effect, Effects, Piece, Records, Span};
 pub use snap::Picture;
 
 use queue::{Item, Link};
 use ring::Ring;
+
+/// The most slots a resource hashes into, as the kernel's groups.
+const SLOTS_MAX: u32 = 1 << 16;
 
 /// The epoch of every version in slice 1: a record's version is its slot
 /// sequence under epoch 0 (`row-version.1`), so a cursor of another epoch
@@ -296,8 +299,16 @@ impl Links {
 
     /// Makes a group, before its first input; a group already made stays
     /// as it is.
-    pub fn group(&mut self, no: GroupNo, opts: GroupOpts) {
+    ///
+    /// # Errors
+    /// [`Refused::BadSlot`] when `opts.slots` is not a power of two from 1
+    /// to 65,536, as the kernel's groups hold.
+    pub fn group(&mut self, no: GroupNo, opts: GroupOpts) -> Result<(), Refused> {
+        if !opts.slots.is_power_of_two() || opts.slots > SLOTS_MAX {
+            return Err(Refused::BadSlot);
+        }
         self.groups.entry(no).or_insert_with(|| Group::new(opts));
+        Ok(())
     }
 
     /// The counts the counted pins read.
@@ -324,6 +335,13 @@ impl Links {
     #[must_use]
     pub fn ring(&self, group: GroupNo) -> (u64, u64) {
         self.groups.get(&group).map_or((0, 0), |g| (g.ring.len(), g.ring.bytes()))
+    }
+
+    /// How many subscriptions a group serves: live ones, and those waiting
+    /// for a picture.
+    #[must_use]
+    pub fn members(&self, group: GroupNo) -> u64 {
+        self.groups.get(&group).map_or(0, |g| u64::try_from(g.members.len()).unwrap_or(u64::MAX))
     }
 
     /// Whether a subscription is there, in any state.

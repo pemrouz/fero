@@ -58,6 +58,8 @@ pub const ROWS: &[(&str, Row)] = &[
     ("picture_left_unended_ends_itself", picture_left_unended_ends_itself),
     ("picture_row_says_when_to_stop", picture_row_says_when_to_stop),
     ("applied_with_the_mark_is_opened", applied_with_the_mark_is_opened),
+    ("group_of_bad_slots_is_refused", group_of_bad_slots_is_refused),
+    ("members_count_the_group_s_subscriptions", members_count_the_group_s_subscriptions),
 ];
 
 /// An end on the local link: sub, code, and the earliest place's slots and
@@ -939,4 +941,32 @@ fn applied_with_the_mark_is_opened() -> Result<(), String> {
     same("records", seqs_of(&sealed(&mut l, L1)?, 1), vec![1])?;
     let fx = step(&mut l, Input::Applied { group: G, batch: &b2, applied: 2, checked: Some(mark) });
     same("other bytes", kinds(&fx), vec!["fault"])
+}
+
+/// A group's slots are a power of two from 1 to 65,536, as the kernel's
+/// groups hold.
+fn group_of_bad_slots_is_refused() -> Result<(), String> {
+    let mut l = links();
+    for (k, slots) in (10u16..).zip([0, 3, 4095, 1 << 17]) {
+        let got = l.group(GroupNo { res: 1, group: k }, GroupOpts { resource: RES, slots });
+        same("refused", got, Err(wire::Refused::BadSlot))?;
+    }
+    for (k, slots) in (20u16..).zip([1, 1 << 16]) {
+        same("taken", l.group(GroupNo { res: 1, group: k }, GroupOpts { resource: RES, slots }), Ok(()))?;
+    }
+    Ok(())
+}
+
+/// A group's count of subscriptions: the live ones and those waiting for
+/// a picture; an ended one leaves it.
+fn members_count_the_group_s_subscriptions() -> Result<(), String> {
+    let mut l = links();
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    sub(&mut l, L1, 1, &[(a, 0)]);
+    sub(&mut l, L1, 2, &[]);
+    log_sub(&mut l, 3, &[]);
+    same("members", l.members(G), 3)?;
+    step(&mut l, Input::End { link: L1, sub: 1 });
+    same("after an end", l.members(G), 2)
 }

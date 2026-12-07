@@ -83,7 +83,7 @@ pub fn slot(key: &str) -> u16 {
 pub fn links_with(dials: Dials) -> Links {
     let mut l = Links::new(dials);
     for g in [G, G2] {
-        l.group(g, GroupOpts { resource: RES, slots: 4096 });
+        l.group(g, GroupOpts { resource: RES, slots: 4096 }).unwrap();
     }
     l
 }

@@ -126,10 +126,10 @@ impl Links {
         }
     }
 
-    /// Gives one batch to one subscription, if it is live.
+    /// Gives one batch to one subscription of group `no`, if it is live.
     pub(crate) fn hand(&mut self, link: LinkId, sub: u64, no: GroupNo, e: &Rc<Entry>, fx: &mut Effects) {
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
-        if s.state != State::Live {
+        if s.state != State::Live || s.group != no {
             return;
         }
         if link.local {
