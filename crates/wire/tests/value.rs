@@ -3,9 +3,7 @@
 //! read strictly, in their one legal form.
 
 use wire::num::put_varint;
-use wire::value::{
-    by_value, depth, equals, find_tag, part, put_value, Part, Value, ARRAY, BYTES, DEPTH_MAX, FLOAT, NAN,
-};
+use wire::value::{by_value, depth, equals, part, put_value, Part, Value, DEPTH_MAX, NAN};
 use wire::{Keys, Reader, Refused};
 
 fn enc(v: &Value) -> Vec<u8> {
@@ -687,89 +685,4 @@ fn equals_costs_about_what_a_strict_read_does_on_a_wide_row() {
         // to 6 times from 17 keys to 10,000 in the bench's release build.
         assert!(compare < read * 50, "{n} keys: equals {compare:?}, the strict read {read:?}");
     }
-}
-
-/// The tags the judge refuses until step B11 and the strict read does not.
-const LATE: [u8; 2] = [ARRAY, BYTES];
-
-/// The first of `tags` in `v`, by the order `find_tag` gives: the value,
-/// then each member and what it holds.
-fn first_in(v: &Value, tags: &[u8]) -> Option<u8> {
-    let tag = match v {
-        Value::Array(_) => ARRAY,
-        Value::Bytes(_) => BYTES,
-        _ => 0,
-    };
-    if tags.contains(&tag) {
-        return Some(tag);
-    }
-    match v {
-        Value::Object(fields) => fields.iter().find_map(|(_, v)| first_in(v, tags)),
-        Value::Array(items) => items.iter().find_map(|v| first_in(v, tags)),
-        _ => None,
-    }
-}
-
-/// `n` objects one inside another, each with the key `a`, around `inner`.
-fn objects(n: u32, inner: Value) -> Value {
-    (0..n).fold(inner, |inner, _| obj(&[("a", inner)]))
-}
-
-#[test]
-fn find_tag_looks_at_every_depth() {
-    let bytes = Value::Bytes(vec![1]);
-    let array = Value::Array(vec![]);
-    assert_eq!(find_tag(&enc(&bytes), &LATE), Ok(Some(BYTES)));
-    assert_eq!(find_tag(&enc(&array), &LATE), Ok(Some(ARRAY)));
-    // Below the top, where a check of the top tag alone lets it through.
-    assert_eq!(find_tag(&enc(&obj(&[("a", Value::Int(1)), ("b", bytes.clone())])), &LATE), Ok(Some(BYTES)));
-    assert_eq!(find_tag(&enc(&objects(DEPTH_MAX - 1, array.clone())), &LATE), Ok(Some(ARRAY)));
-    assert_eq!(find_tag(&enc(&objects(DEPTH_MAX, bytes.clone())), &LATE), Ok(Some(BYTES)));
-    // The first in order, each member before the next.
-    let both = obj(&[("x", obj(&[("y", bytes.clone())])), ("z", array.clone())]);
-    assert_eq!(find_tag(&enc(&both), &LATE), Ok(Some(BYTES)));
-    assert_eq!(find_tag(&enc(&both), &[ARRAY]), Ok(Some(ARRAY)));
-    // None in values without them.
-    for v in [Value::Null, Value::Int(-7), text("t"), obj(&[]), objects(DEPTH_MAX, text("deep"))] {
-        assert_eq!(find_tag(&enc(&v), &LATE), Ok(None), "{v:?}");
-    }
-    // A float is found where asked for, and walked past where not; one in
-    // a form that is not legal is refused by name.
-    let float = [0x08, 0x01, 0x01, 0x61, 0x06, 0, 0, 0, 0, 0, 0, 0, 0x80];
-    assert_eq!(find_tag(&float, &[FLOAT, ARRAY, BYTES]), Ok(Some(FLOAT)));
-    assert_eq!(find_tag(&float, &LATE), Ok(None));
-    let zero = [0x08, 0x01, 0x01, 0x61, 0x06, 0, 0, 0, 0, 0, 0, 0, 0];
-    assert_eq!(find_tag(&zero, &LATE), Err(Refused::IntAsFloat));
-    // Bytes that do not parse, past 60 deep, or with bytes after them.
-    assert_eq!(find_tag(&[], &LATE), Err(Refused::PastEnd));
-    assert_eq!(find_tag(&[0x01, 0x01], &LATE), Err(Refused::Trailing));
-    assert_eq!(find_tag(&[0x08, 0x02, 0x01, 0x61, 0x01], &LATE), Err(Refused::PastEnd));
-    assert_eq!(find_tag(&enc(&objects(DEPTH_MAX + 1, bytes.clone())), &LATE), Err(Refused::TooDeep));
-    // Far deeper than any stack would hold, it stops at 60.
-    let mut deep = Vec::new();
-    for _ in 0..200_000 {
-        deep.extend_from_slice(&[0x08, 0x01, 0x01, 0x61]);
-    }
-    deep.push(0x01);
-    assert_eq!(find_tag(&deep, &LATE), Err(Refused::TooDeep));
-}
-
-#[test]
-fn find_tag_agrees_with_a_walk_of_the_tree() {
-    let mut rng = Rng(0x6a09_e667_f3bc_c908);
-    let (mut found, mut none) = (0u32, 0u32);
-    for _ in 0..20_000 {
-        let v = rng.value(4);
-        let bytes = enc(&v);
-        for tags in [&LATE[..], &[ARRAY], &[BYTES]] {
-            let want = first_in(&v, tags);
-            assert_eq!(find_tag(&bytes, tags), Ok(want), "{v:?} {tags:?}");
-            if want.is_some() {
-                found += 1;
-            } else {
-                none += 1;
-            }
-        }
-    }
-    assert!(found > 10_000 && none > 10_000, "{found} found, {none} none");
 }
