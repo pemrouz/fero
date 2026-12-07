@@ -19,9 +19,10 @@
 //! ask. **One legal form**: bits 0, 2 and 3 only with code 0; bit 0 with
 //! bit 3 clear; bits 2 and 3 not both; bit 1 never with `wrong-cluster`
 //! (124), since a failed check is answered with it clear. Flags that do not
-//! fit are refused ([`Refused::BadFlags`]). A refusal code is not checked
-//! against 11.7's list, as a record's outcome code is not: it decides only
-//! which of fields 6 to 9 follow.
+//! fit are refused ([`Refused::BadFlags`]). The code is 0 or one of the 72
+//! 11.7 names ([`is_named`]), else [`Refused::BadCode`]: the code decides
+//! which of fields 6 to 9 follow, so a reader cannot step over one it does
+//! not know (SHAPES 11.11 rule 2: it must understand it).
 //!
 //! **Field 12**, in order: the resource id (`id16`); the protocol version
 //! (`u8`); the home group's incarnation (`varint`); the method table, a
@@ -70,6 +71,13 @@ pub const DONE: u8 = 0;
 pub const WRONG_CLUSTER: u8 = 124;
 /// A leader hint that names no member.
 pub const NO_LEADER_HINT: u8 = 255;
+
+/// Whether a code is 0, done, or one of the 72 refusal codes SHAPES 11.7
+/// names.
+#[must_use]
+pub const fn is_named(code: u8) -> bool {
+    matches!(code, 0..=26 | 50..=59 | 70..=75 | 90..=93 | 100..=109 | 120..=128 | 140..=146)
+}
 
 /// Whether a code carries field 6, retry after: `no-leader`, `moved`,
 /// `retry` and the "not now" codes, 70 to 89.
@@ -469,9 +477,9 @@ pub fn put_answer(out: &mut Vec<u8>, a: &Answer<'_>) -> Result<(), Refused> {
 ///
 /// # Errors
 /// [`Refused::BadFlags`] for flags that do not fit the code, or each other;
-/// [`Refused::BadCode`] for a stage past 2; [`Refused::Trailing`] for bytes
-/// after the last field; and as [`Reader::check_answer`] and the readers of
-/// each field.
+/// [`Refused::BadCode`] for a stage past 2 or a code 11.7 does not name;
+/// [`Refused::Trailing`] for bytes after the last field; and as
+/// [`Reader::check_answer`] and the readers of each field.
 pub fn answer<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Answer<'a>, Refused> {
     let mut r = Reader::new(body);
     let ask = r.varint()?;
@@ -480,6 +488,9 @@ pub fn answer<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Answer<'
         return Err(Refused::BadCode);
     }
     let code = r.u8()?;
+    if !is_named(code) {
+        return Err(Refused::BadCode);
+    }
     let done_only = SKIPPED | HAS_RESULT | HAS_VERSION;
     if (code != DONE && flags & done_only != 0)
         || (flags & SKIPPED != 0 && flags & HAS_VERSION != 0)

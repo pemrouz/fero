@@ -383,6 +383,49 @@ fn a_layout_run_of_any_length_is_refused_not_a_panic() {
     }
 }
 
+/// An `ANSWER` reads with code 0 or each of the 72 codes SHAPES 11.7
+/// names, each with the fields its code calls for, and with no other code.
+#[test]
+fn an_answer_takes_each_code_eleven_seven_names_and_no_other() {
+    // 11.7's blocks, as the page lists them, name by name.
+    let names: [&[u8]; 7] = [
+        &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26],
+        &[50, 51, 52, 53, 54, 55, 56, 57, 58, 59],
+        &[70, 71, 72, 73, 74, 75],
+        &[90, 91, 92, 93],
+        &[100, 101, 102, 103, 104, 105, 106, 107, 108, 109],
+        &[120, 121, 122, 123, 124, 125, 126, 127, 128],
+        &[140, 141, 142, 143, 144, 145, 146],
+    ];
+    assert_eq!(names.iter().map(|b| b.len()).sum::<usize>(), 72);
+    for code in 0..=u8::MAX {
+        let named = code == 0 || names.iter().any(|b| b.contains(&code));
+        assert_eq!(answer::is_named(code), named, "code {code}");
+        let mut m = Vec::new();
+        let a = Answer {
+            ask: 3,
+            stage: 0,
+            code,
+            version: None,
+            skipped: false,
+            retry_after: None,
+            moved_to: None,
+            current: None,
+            reason: None,
+            result: None,
+            methods: 0,
+            check: None,
+        };
+        put_answer(&mut m, &a).unwrap();
+        let got = again(&m);
+        if named {
+            assert_eq!(got, Ok(m), "code {code}");
+        } else {
+            assert_eq!(got, Err(Refused::BadCode), "code {code}");
+        }
+    }
+}
+
 /// A message's bytes: `verb`, `flags`, then `body`, its length made right.
 fn msg(verb: u8, flags: u8, body: &[u8]) -> Vec<u8> {
     let mut m = vec![verb, flags];
