@@ -121,7 +121,7 @@ Shape state: **draft**. Built in slice 1.
 
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
-| 1 | format | `u8` | The cursor layout's version | N |
+| 1 | format | `u8` | The cursor layout's version: 1 in slice 1 | N |
 | 2 | resource id | `id16` | A cursor of another resource is refused `bad-cursor` | S (field) |
 | 3 | incarnation | `varint` | The resource's incarnation. A cursor from before a restore is refused `bad-cursor` | S (field), P (encoding) |
 | 4 | count | `varint` | How many slots follow, at most 4,096 | P |
@@ -455,7 +455,7 @@ A room write, a deriver's bump and the admin asks take their fields in their own
 |---|---|---|---|---|
 | 1 | ask number | `varint` | Which ask this answers | S (rule), N (field) |
 | 2 | stage | `u8` | Section 11.6: received, replicated, or the committed result | S (LAYERS 7), P (codes) |
-| 3 | code | `u8` | 0 for done, else a refusal code of section 11.7 | S (names), O question 19 |
+| 3 | code | `u8` | 0 for done, else a refusal code of section 11.7. The code says which fields follow, so it is must-understand (11.11): a code that is neither 0 nor one of 11.7's does not decode | S (names), O question 19 |
 | 4 | version | a position, 3.1; with flag bit 3 | The row's version at this write: on a done answer to a write, but for a skipped one and a bare mark's | S (`ack.version`, V5-13), P (encoding) |
 | 5 | skipped | flag bit 0 | A write at or below its stream's high mark whose answer is no longer kept: handled before, not applied | S (`stream-numbers.8`), P (encoding) |
 | 6 | retry after | `varint` milliseconds; with `no-leader`, `moved`, `retry` and the "not now" codes (70 to 89), and only with them | When to try again; 0 for at once | S (field), P (encoding) |
@@ -464,7 +464,7 @@ A room write, a deriver's bump and the admin asks take their fields in their own
 | 9 | reason | `text`; with `rule`, `invalid`, `schema`, `threw`, and only with them | The author's own words | S (field), P (encoding) |
 | 10 | result | a value; with flag bit 2, on a done answer to a call | What the method returned | S (field), question 2 |
 | 11 | method table version | `varint`, in every answer; 0 until `methods.6` (slice 4) | A newer number tells the client to fetch the table again | S (a reading of LAYERS 7), O question 26 |
-| 12 | resource check answer | when flag bit 1 is set, in order: (1) the resource id `id16`; (2) the protocol version `u8`; (3) the home group's incarnation `varint`; (4) the method table: a `varint` count, 0 until `methods.6` (slice 4); (5) the layout: a `varint` count of runs, each a slot table run as section 8 draws it: first slot `u16`, length `varint`, group number `u16`, then the slot's version as four zero bytes until question 13 settles it; (6) the groups: a `varint` count, each as section 8's group record: group number `u16`, incarnation `varint`, a `varint` count of members, each its peer id `u64`, member id `id16` and address `text`; then the leader hint, a member index `u8`, 255 for none | Answers field 4 of the ask, on the answer to a hint or to a write that carried the check, whatever the write's code but `wrong-cluster`. Slice 1 has no home log records (section 8), so the answer carries the layout. About 250 bytes for two groups of three *(arithmetic, 8-byte addresses)*, once a link a resource. It stays after slice 2 (BUILD 3.2 guard 2) | N (slice 1's form), O question 26 |
+| 12 | resource check answer | when flag bit 1 is set, in order: (1) the resource id `id16`; (2) the protocol version `u8`; (3) the home group's incarnation `varint`; (4) the method table: a `varint` count, 0 until `methods.6` (slice 4); (5) the layout: a `varint` count of runs, each a slot table run as section 8 draws it: first slot `u16`, length `varint`, group number `u16`, then the slot's version as four zero bytes until question 13 settles it; (6) the groups: a `varint` count, each as section 8's group record: group number `u16`, incarnation `varint`, a `varint` count of members, each its peer id `u64`, member id `id16` and address `text`; then the leader hint, a member index `u8`, 255 for none. The layout is the whole map, in one legal form: its runs start at slot 0, each where the last ended, and end at exactly 4,096; two touching runs never name one group; and every run's group is in (6), whose group numbers rise strictly. It names the home group's slots too, though section 2 says the home group is 0, since a map that could name them or leave them out would have two forms for one meaning. In each group, the members rise strictly by peer id, so a group has one form and its leader hint one index | Answers field 4 of the ask, on the answer to a hint or to a write that carried the check, whatever the write's code but `wrong-cluster`. Slice 1 has no home log records (section 8), so the answer carries the layout. About 250 bytes for two groups of three *(arithmetic, 8-byte addresses)*, once a link a resource. It stays after slice 2 (BUILD 3.2 guard 2) | N (slice 1's form), O question 26 |
 
 **The answer's flags and order** (a draft, for slice 1's codec). The bytes say which fields follow, so a reader needs no memory of the ask. Bit 0: skipped (field 5). Bit 1: the resource check's answer follows (field 12). Bit 2: a result follows (field 10). Bit 3: a version follows (field 4). Fields 1 to 3 and 11 are in every answer; the others follow in the table's order when their bit or code says so. One legal form: bits 0, 2 and 3 only with code 0; bit 0 with bit 3 clear; bits 2 and 3 not both; bit 1 never with `wrong-cluster`, since a failed check is answered with it clear. A check that passed puts field 12 on the ask's answer whatever its code: a write that carried the check and met `conflict` still tells the client the layout.
 
@@ -484,7 +484,7 @@ Slice 1 builds one selector: a whole resource, with resume from the ring. Fan-ou
 | 4 | mode | `u8` | 1 `state`: a picture, then changes. 2 `log`: records from a place. In slice 1, mode 2 comes only from a reader in the server's own process (10.1 call 3); over a link it is slice 4's | S (a mode), P (codes) |
 | 5 | group number | `u16` | Which group's part of the resource this link serves | N, question 6 |
 | 6 | cursor | as 3.3 fields 4 to 6 | Where the reader is. Empty for "from now" | S |
-| 7 | selector body | by kind: for kinds 2 and 3, a partition's key as 5.1's row-key list (a `varint` count, then the steps); later, a view's method and argument, a page, a scan's pin | | S (partition), O for the later kinds |
+| 7 | selector body | by kind: for kinds 2 and 3, a partition's key as 5.1's row-key list of exactly one step, the partition (`record-key.1`): a count of 1, then the step; later, a view's method and argument, a page, a scan's pin | | S (partition), O for the later kinds |
 
 **`SNAP`**, a picture: the rows at one place. It names its format and holds rows as key, version and bytes, never a dump of one engine's objects (V5-21 item 1). The subscriber clears its view, puts in the rows, then sets its cursor *(checked: `subscribe.11`, `subscribe.12`, `subscribe.13`)*.
 
@@ -492,9 +492,9 @@ Slice 1 builds one selector: a whole resource, with resume from the ring. Fan-ou
 |---|---|---|---|---|
 | 1 | sub number | `varint` | | N |
 | 2 | format | `u16` | Section 11.9. 1 is "rows as key, version and bytes" | S (a picture names its format), P (size) |
-| 3 | part | the message's flags (7.2 field 2), no body byte: bit 0 first, bit 1 last; a picture in one part sets both | A picture too big for one frame comes in parts, between a first and a last | S (begin and end markers, DESIGN-V5 4.1), P (encoding) |
+| 3 | part | the message's flags (7.2 field 2), no body byte: bit 0 first, bit 1 last; a picture in one part sets both. A part of no row is refused but the last, which may hold none, since its cursor says where the picture stands; an empty resource's picture is one part, first and last, of no row | A picture too big for one frame comes in parts, between a first and a last | S (begin and end markers, DESIGN-V5 4.1), P (encoding) |
 | 4 | cursor | as 3.3 fields 4 to 6; with flag bit 1, the last part | The picture's place, one position per slot it covers | S |
-| 5 | count | `varint` | Rows in this part | P |
+| 5 | count | `u32` | Rows in this part. Fixed size, so a server can fill it in last, as a batch's count (5.3 field 8), and need not hold a part's rows before it writes them | P |
 | 6 | per row: key | as the row key's list of 5.1 field 2: a `varint` count, then the steps | The row's key | S (field), P (encoding: this page's two lists, question 34) |
 | 7 | per row: version | a position | The row's version | S |
 | 8 | per row: bytes | `bytes`, holding a value | The row | S (field), question 2 |
@@ -507,7 +507,7 @@ Slice 1 builds one selector: a whole resource, with resume from the ring. Fan-ou
 | 2 | slots touched | `varint` count, then per slot: slot `u16`, epoch `varint`, last sequence `varint` | The position of each slot this frame touched | S (field, V5-13), P (encoding), question 8 |
 | 3 | runs | `varint` | How many runs follow. A run is one batch: its records are the batch's, in order and unchanged | N |
 | 4 | per run: time step | `varint`, milliseconds | The run's writer time less the last writer time sent on this subscription; on a subscription's first run, milliseconds since 1970. Never below 0: a subscription serves one group, and a group's writer time never goes back (`writer-time.3`) | S (field: `subscribe.41`, the API's `e.time`), P (encoding) |
-| 5 | per run: count | `varint` | Records in the run | P |
+| 5 | per run: count | `varint` | Records in the run, at least 1: a leader seals no batch of no record (5.3 field 7) | P |
 | 6 | per run: records | as 5.2, the log's own bytes | Each with its slot sequence, so each record's version | S (records with slot sequences), O question 17 |
 
 Why runs *(reasoned)*: the API gives every log entry its batch's writer time (`e.time`), and a record's own bytes do not hold it; the batch header does. A run costs one time step and one count, 2 to 5 bytes a batch: the step is 1 byte under 128 ms, 2 under 16 s and 3 under 35 minutes, and the count 1 byte up to 127 records and 2 up to 16,383. A subscription's first step is 6 bytes, once. A `u64` on each record would cost 8 bytes a record. At 256 records a batch a run is under 0.02 bytes a record; at one record a batch, a quiet resource, it is 2 to 4 bytes a record. The fan-out already sends whole batches, so Rust keeps one last time per subscription and cuts no record.
@@ -769,7 +769,7 @@ Change types: 0 update, 1 insert, 2 remove. All three are must-understand, and s
 | 1 | `received` | The leader has appended the write | second |
 | 2 | `replicated` | A majority holds it in memory | second |
 
-A stage is a progress report. It changes nothing the servers do (V5-11). Only a plain write may take an early stage.
+A stage is a progress report. It changes nothing the servers do (V5-11). Only a plain write may take an early stage. Until stages 1 and 2 are built, an `ASK`'s field 11 is 0 and an `ANSWER`'s stage is 0, and a stage of 1 or 2 does not decode. What an early answer carries, and whether "a plain write" leaves out a guarded or a marked one, are drawn when the stages are built.
 
 ### 11.7 Refusal codes
 
