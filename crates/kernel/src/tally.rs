@@ -49,6 +49,14 @@ pub struct Tally {
     /// Finds of the stream table, counted inside the find: the judge one
     /// for each ask, the apply one for each record with a row (CP3).
     pub stream_finds: u64,
+    /// Finds of the stream table the judge's warming made, before the
+    /// step's first ask is judged: the table's own count of finds, read
+    /// as the warming starts and as it ends. The judge makes its finds
+    /// there, in a pass of their own, so their cache misses overlap
+    /// (DESIGN 5.6, cut 2); a test wants it to rise as `stream_finds` does
+    /// over judged steps, so a find moved back beside an ask's judgement
+    /// shows.
+    pub warm_stream_finds: u64,
     /// Records the judge wrote into the open batch, counted there.
     pub records: u64,
     /// Bytes the judge wrote into the open batch, counted at each record's

@@ -100,6 +100,9 @@ pub(crate) struct Warm {
     /// Each ask's first key index entry of that hash, with where a find
     /// goes on past it, or its hole.
     found: alloc::vec::Vec<Warmed>,
+    /// Each ask's slot and its stream's number in the stream table, in
+    /// order: the ask's one find of the stream table (CP3).
+    streams: alloc::vec::Vec<(u16, u32)>,
     /// What touching the places read, kept so the reads stay.
     touched: u64,
 }
@@ -109,7 +112,7 @@ impl Warm {
     #[cfg(feature = "tally")]
     pub(crate) fn room(&self) -> u64 {
         use crate::tally::cap;
-        cap(&self.hashes) + cap(&self.order) + cap(&self.found)
+        cap(&self.hashes) + cap(&self.order) + cap(&self.found) + cap(&self.streams)
     }
 }
 
@@ -124,9 +127,13 @@ impl Group {
 
     /// The passes of the warming.
     fn warm(&mut self, c: &Chunks, asks: &[Ask<'_>]) {
-        let Group { index, warm, .. } = self;
+        let mask = u16::try_from(self.opts.slots - 1).expect("kernel: at most 65,536 slots");
+        #[cfg(feature = "tally")]
+        let finds = self.streams.finds;
+        let Group { index, warm, streams, .. } = self;
         warm.hashes.clear();
         warm.found.clear();
+        warm.streams.clear();
         for a in asks {
             warm.hashes.push(index.hash(key_of(a)));
         }
@@ -142,17 +149,34 @@ impl Group {
             }
         }
         warm.touched ^= acc;
+        // The streams, as the keys: each ask's slot, then its find in the
+        // stream table, each pass over all the asks before the next. A
+        // find reads the table's entry and then the stream's record, to
+        // compare its name, which loads the line the judge reads its mark
+        // from; no ask's find waits on another's, so their misses overlap.
+        for a in asks {
+            // By reference: a change is large, and a copy of it is a call.
+            let ch = &a.parts.write.change;
+            // The slot from the partition's step alone. Off, from the whole
+            // row key, so two rows of one partition may part.
+            let slot = rule!("record-key.1", ch.slot(mask), off = wire::slot::slot_of(ch.rows().bytes(), mask));
+            warm.streams.push((slot, 0));
+        }
+        for (s, a) in warm.streams.iter_mut().zip(asks) {
+            s.1 = streams.find(s.0, a.parts.stream);
+        }
+        #[cfg(feature = "tally")]
+        {
+            self.tally.warm_stream_finds += self.streams.finds - finds;
+        }
     }
 
     /// Judges the `k`th ask of the step.
     fn judge(&mut self, c: &mut Chunks, ask: &Ask<'_>, k: u32, fx: &mut Effects) {
         let p = &ask.parts;
         let ch = p.write.change;
-        let mask = u16::try_from(self.opts.slots - 1).expect("kernel: at most 65,536 slots");
-        // The slot from the partition's step alone. Off, from the whole row
-        // key, so two rows of one partition may part.
-        let slot = rule!("record-key.1", ch.slot(mask), off = wire::slot::slot_of(ch.rows().bytes(), mask));
-        let sid = self.streams.find(slot, p.stream);
+        // The slot and the stream, found in the warming.
+        let (slot, sid) = self.warm.streams[ix(k)];
         touch!(self.tally, streams, 0);
         let mark = self.streams.mark(sid);
         // A repeat is never judged again. Off, it is judged as new.

@@ -878,4 +878,42 @@ mod counted {
         assert_eq!(j.g.key_index().table(t), (5, 16), "two keys put, in a table grown before the step");
         assert_eq!(j.waiting().len(), 6, "every ask taken");
     }
+
+    /// Cut 2 (DESIGN 5.6): the judge makes every find of the stream table
+    /// in its warming, in a pass over the step's asks before the first of
+    /// them is judged, so one ask's find waits on no other ask's judgement
+    /// and their cache misses overlap. The table counts its own finds, and
+    /// the warming reads that count as it starts and as it ends: so the
+    /// finds made in the warming are every find the step made, one an ask,
+    /// whatever the ask's end. A find moved back beside an ask's judgement
+    /// leaves the warming's count behind.
+    #[test]
+    fn the_judge_finds_its_streams_in_the_warming() {
+        let rows = ["arow", "brow", "crow", "drow", "erow"];
+        let mut j = J::new();
+        let t = j.g.tally();
+        assert_eq!((t.stream_finds, t.warm_stream_finds), (0, 0));
+        // Takes of new keys and of keys the overlay holds, in one step.
+        let asks: Vec<A> =
+            (1..=10).map(|n| set(rows[usize::try_from(n % 5).unwrap()], &[], Value::Int(1), n)).collect();
+        j.judge(&asks);
+        let t = j.g.tally();
+        assert_eq!((t.stream_finds, t.warm_stream_finds), (10, 10), "ten asks, each found in the warming");
+        // Asks that end before the key is read are found there too: a
+        // repeat, a gap, a write slice 1 leaves out; and a refusal.
+        j.judge(&[
+            set("arow", &[], Value::Int(2), 3),
+            set("arow", &[], Value::Int(2), 20).before(15),
+            set("arow", &[], Value::Int(2), 11).odd(Odd::Insert),
+            set("brow", &[], Value::Int(2), 12).before(10).guard(99),
+        ]);
+        let t = j.g.tally();
+        assert_eq!(t.gaps, 1, "one gap");
+        assert_eq!(t.conflicts, 1, "one refusal");
+        assert_eq!((t.stream_finds, t.warm_stream_finds), (14, 14), "four more, each in the warming");
+        // A step of one ask.
+        j.judge(&[set("crow", &[], Value::Int(3), 13).before(10)]);
+        let t = j.g.tally();
+        assert_eq!((t.stream_finds, t.warm_stream_finds), (15, 15));
+    }
 }
