@@ -66,7 +66,10 @@ Built in step B2. The apply reaches them since step B4.
 - `place.rs`: one **place**, a row's fixed spot, 128 bytes held as sixteen
   `u64` words (DESIGN 2.3). Words 0 to 4 are the row's facts: the version
   as applied, the version at the log end, the take mark (step B8), the long
-  row's buffer, and the two lengths with the flags. Words 5 to 15 hold 88
+  row's buffer, and the two lengths with the flags, two of them since step
+  B11 for bytes: whether bytes may sit in the applied value (`ba`, kept by
+  the apply) and whether a record judged past it may hold bytes (`bp`,
+  kept by the judge and a gain's fold). Words 5 to 15 hold 88
   bytes: the key's first bytes always, and the value after the key when
   both fit. The words are lean: a key is packed once (`KeyWords`) and
   compared word by word, a write touches only the words it covers, a
@@ -202,8 +205,17 @@ Built in step B5.
   2. what slice 1 leaves out, refused at once with an internal code
      (`judge::LEFT_OUT`, 255, never sent): a count of writes not 1, a mark,
      a guard past `version`, an insert or an order step, a name every
-     JavaScript value inherits, an array or bytes at any depth, a write
-     that would nest past 60. Nothing changes, not even the mark;
+     JavaScript value inherits, a write that would nest past 60. Nothing
+     changes, not even the mark. Floats, arrays and bytes are taken since
+     step B11, with no walk of the value: the strict read says which tags
+     a change holds (`Change::holds`). Once the key's facts are found, one
+     more ask is left out the same way, on a row there: a field write that
+     may step below bytes by a name that is not an index or `length`,
+     which `wire`'s edits refuse and `data` 5 does not. The judge reads
+     the applied value, and only when `ba` says bytes may sit there; where
+     a record judged but not applied may hold bytes (`bp`, or the
+     overlay's flag), it leaves out every field write of that key until
+     the apply catches up (DESIGN 2.5, 7.2);
   3. a field write to a row not there at the log end is refused
      `absent-row` (`judged-writes.6`);
   4. the version guard against the log-end version, else (0, 0)
@@ -268,7 +280,9 @@ Built in step B5.
 above it with a gap, a repeat until the floor drops its answer, a stale
 guard first sent and resent, a repeat that waits until its kept answer
 commits, a field write to a row not there, a remove
-of nothing, each thing left out, a new key in the overlay until its first
+of nothing, each thing left out, floats, arrays and bytes taken at any
+depth, a field write below bytes left out each way it is read (the applied
+value, a judged record, the overlay, a gain's fold), a new key in the overlay until its first
 record applies, a log end kept through an apply of part of what was
 judged, an applied entry's numbers, sequences and time, and asks
 given in one step judged as if one at a time. With the `tally` feature it

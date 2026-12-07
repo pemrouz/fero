@@ -20,7 +20,7 @@ The forms come in slice 1a, a few at a time, in the order of the kernel's
 | `src/crc.rs` | 1, 5.3, 7.1 | CRC-32/IEEE, slice-by-8, its tables built at compile time; `combine`, the CRC of two runs of bytes from the CRC of each and the second's length, for a frame's checksum over parts that several links share |
 | `src/version.rs` | 3.1, 3.2 | a version: as a position (two varints) and as a number below 2^63; the epoch and sequence split as one constant, `SEQ_BITS` (question 7, the owner's) |
 | `src/slot.rs` | 2 | a partition's slot: FNV-1a 64 over its payload, masked |
-| `src/value.rs` | 1, 4 | a value: tags 1 to 5 and 7 to 10, written, read strictly (one legal form: an int within `i32`, no key twice, at most 60 deep; past 16 keys, an object's keys are sorted in the caller's room, `Keys`), stepped over, walked one level at a time, compared deeply, and searched for a tag at any depth (`find_tag`, for the judge's refusal of tags 9 and 10 until B11); the float (tag 6) is refused by name until step B11 |
+| `src/value.rs` | 1, 4 | a value: tags 1 to 10, written, read strictly (one legal form: an int within `i32`, no key twice, at most 60 deep; past 16 keys, an object's keys are sorted in the caller's room, `Keys`), stepped over, walked one level at a time, compared deeply, and searched for a tag at any depth (`find_tag`); the float (tag 6) since step B11, its 8 bytes read as bits, never as a float, in its one legal form (a NaN only as `0x7FF8000000000000`, refused `OtherNan` in other bits; no whole number of `i32` but -0, refused `IntAsFloat`), so two values `by_value` takes are the same by `Object.is` exactly when their bytes are. The walk that reads a value also gives the tags it met at any depth (`Reader::value_tags`), which a change keeps (`Change::holds`), so the kernel needs no second walk to know a value holds bytes |
 | `src/edit.rs` | 4 | `set_at` and `remove_at`: a field set or removed inside a value's bytes, each giving `Changed` or `Same`, by `data` 5's laws (NOTES 50) and its three edges (the kernel's design, 3.6); a step that names what a value inherits is refused; a path is a slice of steps or a change's `Steps`, walked in place (`FieldPath`); `leaf_span`, where a field write's old leaf sits, for a write in place (2.3) |
 | `src/change.rs` | 5.1 | a change: its key as two lists of steps (each step a tag, 1 text or 2 number, then its payload), `at`, the value; a number step at or past 2^53 refused by name (`StepTooBig`), and a row key with no step (`EmptyKey`); the key's slot |
 | `src/record.rs` | 5.2 | a record: written straight into a batch's buffer, its length worked out first, and read strictly in place; a change, an outcome (a key, then 1 a refusal and its code, 2 a remove of nothing, 3 a call taken) or a deriver's bare mark, which names its output slot (`put_mark_record`); bit 6 on exactly the records of a deriver's stream (bit 63), from the stream alone when written, and either without the other refused at the read (`BadMark`); kinds 5 and 6 stepped over, and kinds 3, 4 and 7 and change type 3 refused as things a reader must understand (11.11); the bytes after the known fields kept as the record's tail |
@@ -30,7 +30,8 @@ The forms come in slice 1a, a few at a time, in the order of the kernel's
 
 Tags 9 and 10 (an array and bytes) came in step A3, ahead of the
 design's B11, because the edits' laws need values that hold them. Step A4
-brought the change, the record, the batch and the ask's parts.
+brought the change, the record, the batch and the ask's parts, and step
+B11 the float.
 
 ## Changes, records, batches and asks
 
@@ -158,7 +159,14 @@ gives a `Refused` that names what was wrong (`PastEnd`, `LongVarint`,
 `NotUtf8` and so on), and leaves the reader where it was. `tests/strict.rs`
 checks this over seeded random bytes, and that an accepted read took
 exactly the bytes the writer gives for what it read: a value has one legal
-form.
+form. `tests/fuzz.rs`, the fuzz loop (the kernel's design, 3.5; step B11),
+checks it over values of every tag, the float's edges among them, and over
+changes, records, ask writes and batches, as written, mutated and as
+random bytes: nothing panics, a refusal leaves the reader where it was,
+an accepted value is in its one form and every reader takes the same bytes
+with the same tags, and `equals`, `by_value` and `Object.is` agree. It runs
+40,000 rounds in the gates; `WIRE_FUZZ_ROUNDS` and `WIRE_FUZZ_SEED` run it
+long.
 
 ## Golden files
 
