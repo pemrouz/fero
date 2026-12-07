@@ -125,7 +125,7 @@ test('ASK: the writer refuses in the read\'s order, and leaves the writer as it 
     [{ ...call, rows: [], path: ['cart'] }, 'EmptyKey', 'a field path with no row'],
     [{ ...call, rows: [] }, 'NotZero', 'a root call\'s numbers'],
     [{ ...call, call: null }, 'Unencodable', 'a call with no method'],
-    [{ ...call, call: { method: 'x', arg: 0.5 } }, 'FloatNotYet', 'a float argument'],
+    [{ ...call, call: { method: 'x', arg: 'a\ud800' } }, 'NotUtf8', 'a lone surrogate argument'],
     [{ ...hint, check: null }, 'BadFlags', 'a hint without its check'],
     [{ ...hint, item: ask({}).item }, 'BadCount', 'an item on a hint'],
     [{ ...hint, resource: R }, 'NotZero', 'a hint\'s resource'],
@@ -137,11 +137,11 @@ test('ASK: the writer refuses in the read\'s order, and leaves the writer as it 
     [ask({ copy: 2 ** 53, item: null }), 'BadCount', 'no item, with a copy number past 2^53'],
     [ask({ timeLeft: 2 ** 53, path: ['x'] }), 'NotZero', 'a write\'s path, with a time left past 2^53'],
     [ask({ check: { ...check, incarnation: 2 ** 53 }, numbers: marks(1n, 1n, 0n) }), 'BadMark', 'a plain write on a deriver\'s stream, with an incarnation past 2^53'],
-    [{ ...call, numbers: plain(9n, 2 ** 53, 0, 0), call: { method: 'x', arg: 0.5 } }, 'FloatNotYet', 'a float argument, with a number past 2^53'],
+    [{ ...call, numbers: plain(9n, 2 ** 53, 0, 0), call: { method: 'x', arg: 'a\ud800' } }, 'NotUtf8', 'a lone surrogate argument, with a number past 2^53'],
     [ask({ copy: 2 ** 53 }), 'UnsafeNumber', 'a copy number past 2^53'],
     [ask({ timeLeft: 2 ** 53 }), 'UnsafeNumber', 'a time left past 2^53'],
     // The read takes the item before it checks the item's bit 6 against the stream.
-    [ask({ item: { kind: 'write', write: { change: { type: 'update', rows: ['u1'], path: [], at: null, value: 0.5 }, guard: { kind: 'none' }, marked: true } } }), 'FloatNotYet', 'the item\'s own fault before BadMark'],
+    [ask({ item: { kind: 'write', write: { change: { type: 'update', rows: ['u1'], path: [], at: null, value: 'a\ud800' }, guard: { kind: 'none' }, marked: true } } }), 'NotUtf8', 'the item\'s own fault before BadMark'],
     [ask({ item: { kind: 'mark', slot: 4096 } }), 'BadSlot', 'a bare mark\'s slot before BadMark'],
     [ask({ check: { ...check, incarnation: 2 ** 53 } }), 'UnsafeNumber', 'an incarnation past 2^53'],
   ]
@@ -218,7 +218,7 @@ test('ASK: an item or a call encoded once goes after a fresh head on each copy, 
   ] as [AskHead, AskBody | null, Why, string][]) headRefuses(hh, body, why, what)
   assert.ok(Object.isFrozen(item) && Object.isFrozen(callBody), 'an encoded body can be changed')
   // The body is checked once, where it is encoded.
-  refuses(() => encodeAskItem({ kind: 'write', write: { change: { type: 'update', rows: ['u1'], path: [], at: null, value: 0.5 }, guard: { kind: 'none' } } }), 'FloatNotYet')
+  refuses(() => encodeAskItem({ kind: 'write', write: { change: { type: 'update', rows: ['u1'], path: [], at: null, value: 'a\ud800' }, guard: { kind: 'none' } } }), 'NotUtf8')
   refuses(() => encodeAskItem({ kind: 'mark', slot: 4096 }), 'BadSlot')
   refuses(() => encodeAskCall({ method: 'a\ud800', arg: 1 }), 'NotUtf8')
   refuses(() => encodeAskCall({ method: 'add', arg: 2n }), 'Unencodable')
@@ -340,7 +340,7 @@ test('ANSWER: each code\'s fields round trip, and only with their code', () => {
     [{ ...base, code: 140, retryAfter: 2 ** 53 }, 'UnsafeNumber', 'a retry after past 2^53'],
     [{ ...base, methods: 2 ** 53 }, 'UnsafeNumber', 'a method table version past 2^53'],
     [{ ...base, skipped: 1 as unknown as boolean }, 'Unencodable', 'skipped that is not true or false'],
-    [{ ...base, result: { value: 1.5 } }, 'FloatNotYet', 'a float result'],
+    [{ ...base, result: { value: 'a\ud800' } }, 'NotUtf8', 'a lone surrogate result'],
     [{ ...base, check: { ...check, layout: [{ first: 0, len: 0, group: 0 }] } }, 'BadLayout', 'a run of no slot'],
     [{ ...base, check: { ...check, layout: [{ first: 0, len: 2049, group: 0 }, { first: 2048, len: 2048, group: 1 }] } }, 'BadLayout', 'runs that overlap'],
     [{ ...base, check: { ...check, layout: [{ first: 2048, len: 1, group: 0 }, { first: 0, len: 1, group: 1 }] } }, 'BadLayout', 'runs that fall'],
