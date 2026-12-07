@@ -20,7 +20,7 @@
 |---|---|---|
 | 1 | Two worlds: the leader-path world stays native; the full-stack world is new, WASM under Node | BUILD 2.5's T2, T3 |
 | 2 | JavaScript drives a seed, through a resumable `Exec::step` | Rust cannot wait on a promise in a WASM call *(reasoned)* |
-| 3 | A JavaScript step ends after one macrotask | Microtasks run first, in order *(reasoned)* |
+| 3 | A JavaScript step ends after one macrotask | Microtasks run first *(reasoned)* |
 | 4 | Each process its own state and `data` Runtime; the runner sets the current one | One heap for all |
 | 5 | Time: a fixed start + tick × 1 ms, moving only between steps | TEST-02 |
 | 6 | Ids: a seed per life; a run's from it and the call's link and ask number | No two calls share one (2.2) |
@@ -30,14 +30,14 @@
 | 10 | No system record logged in slice 1 (E7); the layout and leaders ride the open's check answer (E8) | Their rules are slice 2's *(checked: the ledger)* |
 | 11 | A resource id is a fixed hash of project and name | No create yet |
 | 12 | `server/line.ts`, one interface: the world fills it in 1a, the addon in 1b | BUILD 3.2 guard 3 |
-| 13 | Own asks go down in call 1 beside hand-ins; answers come up as a new kind 9 | `links.1`: no socket of the main thread's |
+| 13 | Own asks go down in call 1 beside hand-ins; answers come up as a new kind 9 | `links.1`: the main thread has no socket |
 | 14 | Own asks use the client's session and stream code; a life registers and renews its session like a client | "Each process has one session" *(checked: API 7)* |
 | 15 | A run's writes to its own group's slots are hand-ins; the rest own asks | `stream-numbers.12`, `.15` |
 | 16 | A turn: leadership, notices, answers, log items, calls, opened; the drain; one hand-in | Handlers read what listeners were told (`row-store.3`) |
 | 17 | TEST-01's world is `solo`, as REQUIREMENTS words it; `base`'s numbers recorded beside | P2 read three servers |
 | 18 | `server/` imports `client/` and `data`, never `world/`; `client/` never imports `server/` | A browser loads `client/` alone |
 | 19 | Node owns one `flow::Links` and calls it inside `Node::step`; `kernel` gains the edge to `flow` | Every input `flow` reads is then on the tape (`input-recorder.1`) |
-| 20 | Call 3 in 1a: a local `SUB` in log mode, for the deriver | No socket of the main thread's (`links.1`) |
+| 20 | Call 3 in 1a: a local `SUB` in log mode, for the deriver | No main-thread socket (`links.1`) |
 | 21 | The lapse writer is Rust, in Node | Its table and clock are Node's (2.12) |
 | 22 | A server open with `copies` or `standbys` unlike the world's, or a `data` seed: refused `config` (SHAPES 11.7, 120), naming the key and the slice | SHAPES 11.7 owes the names to this page |
 | 23 | An id with halves: a plant a half; caught when every half is | A joint switch hides a half |
@@ -86,7 +86,7 @@ for (let ev = wasm.step(); ev.kind !== END; ev = wasm.step()) {
 - **A crash** falls between steps. A restart is a new life, seed and session (`client-sessions.2`); Node, rows and `flow`'s ring are remade from committed entries (2.11).
 - **The seed line**: configuration, seed, `ok` or the first red monitor and its tick, the trace hash, and the chaos drawn (crashes, cuts, messages lost, leader changes).
 - **Tape exports**: each server's tape since the last read; each tape's pointer and length at an address fixed at reset, for a trap (the recorder page's 2.5).
-- **1,000 seeds**: `node world/run.ts --config <c> --seeds <a>..<b> --shard <i>/<n>`, sharded over cores (V5-32).
+- **1,000 seeds**: `node world/run.ts --config <c> --seeds <a>..<b> --shard <i>/<n>` (V5-32).
 
 ### 2.2 Time and ids
 
@@ -208,7 +208,7 @@ D1 to D3 are DESIGN 6's stage D table; D2 must answer each handed-in write, as t
 
 ### 2.10 Open, destroy, spawn
 
-`fero(name)` on Node is `server/open.ts`'s: a server marker (`server: true`, `listen`, `dir`, a `data` seed, `methods`) opens a server, else a client (`open.1`); a browser's is the client's. A server's open makes call 8 and resolves on kind 10, sent once both groups are held and applied (`open.2`); pick 22 first. `destroy()` ends links, answers writes in flight `destroyed` (`open.6`); the last handle transfers each group it leads (`raft-leader-transfer.2`, 1b's) and closes its copies. `fero.spawn` (`spawn.1`) is 1b's.
+`fero(name)` on Node is `server/open.ts`'s: a server marker (`server: true`, `listen`, `dir`, a `data` seed, `methods`) opens a server, else a client (`open.1`); a browser's is the client's. A server's open makes call 8 and resolves on kind 10, sent once both groups are held and applied (`open.2`); pick 22 first. `destroy()` ends links, answers writes in flight `destroyed` (`open.6`); the last handle transfers each group it leads (`raft-leader-transfer.2`, 1b's; `.1` is the Raft port's, run by the world) and closes its copies. `fero.spawn` (`spawn.1`) is 1b's.
 
 ### 2.11 Links, frames and `flow`
 
