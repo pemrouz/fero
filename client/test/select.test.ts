@@ -12,6 +12,7 @@ import { BACKPRESSURE, BAD_CURSOR, ENDED, EXPIRED, MOVED, ONE_READ, PARTITION, R
 import { type LogRecord, MARK_STREAM } from '../src/codec/record.ts'
 import { slotOfText } from '../src/codec/slot.ts'
 import { versionText } from '../src/codec/version.ts'
+import { putValue } from '../src/codec/value.ts'
 import { type ServerSub, Script, EPOCH_MS, frameOf, groupOfSlot, keyIn, opened, settle, settled } from './script.ts'
 
 /** The lens and handles as app code holds them, untyped. */
@@ -235,6 +236,115 @@ test('a picture part out of turn closes the link: a part with none begun, a firs
     assert.ok(s.closed.includes(w0.link), bad)
     assert.equal(s.faults.length, 1, bad)
   }
+})
+
+/** A value's bytes, as a row's bytes hold it (SHAPES 4). */
+const valueBytes = (v: unknown): Uint8Array => {
+  const w = new Writer(64)
+  putValue(w, v)
+  return w.copy()
+}
+
+test('a row cut across parts is joined, then goes in with its picture as one change (SHAPES question 27; subscribe.37)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  s.put({ [J]: { n: 2 } })
+  const k = keeper()
+  const h = f.data.connect(k.fn)
+  await h.ready
+  await settle()
+  s.auto.subs = false
+  const w0 = whole(s, 0)
+  s.end(w0.link, { sub: w0.sub.sub, code: RETRY, where: null, earliest: null })
+  await go(s)
+  s.tick(AGAIN_MS)
+  await settle()
+  const again = whole(s, 0)
+  // K's row, 12 bytes, in three pieces: its head ends the first part, a piece alone is the
+  // second, and its last piece begins the third, which then ends with J's head, cut too; J's
+  // last piece begins the last part.
+  const row = valueBytes('abcdefghij')
+  const row2 = valueBytes('klmnopqrst')
+  assert.equal(row.length, 12)
+  const sub = again.sub.sub
+  s.snap(again.link, { sub, first: true, last: false, cut: true, place: null, rows: [], head: { key: [K], version: { epoch: 0, seq: 5 }, whole: 12, piece: row.subarray(0, 5) } })
+  await go(s)
+  s.snap(again.link, { sub, first: false, last: false, cut: true, place: null, piece: row.subarray(5, 9), rows: [] })
+  await go(s)
+  s.snap(again.link, { sub, first: false, last: false, cut: true, place: null, piece: row.subarray(9), rows: [], head: { key: [J], version: { epoch: 0, seq: 6 }, whole: 12, piece: row2.subarray(0, 6) } })
+  await go(s)
+  assert.deepEqual(h.value[K], { n: 1 }, 'nothing goes in before the last part')
+  assert.equal(k.got.length, 1)
+  s.snap(again.link, { sub, first: false, last: true, place: placeOf(s, 0, { [slot(K)]: 5, [slot(J)]: 6 }), piece: row2.subarray(6), rows: [] })
+  await go(s)
+  assert.equal(h.value[K], 'abcdefghij', 'the rows joined')
+  assert.equal(h.value[J], 'klmnopqrst')
+  assert.deepEqual(k.got.map((x) => x.c.diff.map((e: Any) => e.type + ':' + e.key)), [[`add:${K}`, `add:${J}`], [`update:${K}`, `update:${J}`]], 'one change')
+  assert.deepEqual([s.faults.length, s.closed.length], [0, 0])
+})
+
+test('a cut row\'s pieces that do not follow a cut, or do not come to its whole length exactly, close the link (2.10, the reader\'s half)', async () => {
+  const row = valueBytes('abcdefghij')
+  const head = { key: [K], version: { epoch: 0, seq: 5 }, whole: 12, piece: row.subarray(0, 5) }
+  const cases: Record<string, [RegExp, (p: (m: Any) => void, place: Any) => void]> = {
+    'a piece with no row cut before it': [/piece with no row cut before it/, (p, place) => {
+      p({ first: true, last: false, place: null, rows: [{ key: [J], version: { epoch: 0, seq: 1 }, value: 1 }] })
+      p({ first: false, last: true, place, piece: row.subarray(5), rows: [] })
+    }],
+    'a cut with no piece after it': [/row cut with no piece after it/, (p, place) => {
+      p({ first: true, last: false, cut: true, place: null, rows: [], head })
+      p({ first: false, last: true, place, rows: [{ key: [J], version: { epoch: 0, seq: 1 }, value: 1 }] })
+    }],
+    'a middle piece that brings the row to its whole length': [/middle piece that brings its row to its whole length/, (p, place) => {
+      p({ first: true, last: false, cut: true, place: null, rows: [], head })
+      p({ first: false, last: false, cut: true, place: null, piece: row.subarray(5), rows: [] })
+      p({ first: false, last: true, place, piece: new Uint8Array([0]), rows: [] })
+    }],
+    'a last piece that leaves the row short': [/last piece that brings its row to 11 of 12 bytes/, (p, place) => {
+      p({ first: true, last: false, cut: true, place: null, rows: [], head })
+      p({ first: false, last: true, place, piece: row.subarray(5, 11), rows: [] })
+    }],
+    'a last piece past the whole length': [/last piece that brings its row to 13 of 12 bytes/, (p, place) => {
+      p({ first: true, last: false, cut: true, place: null, rows: [], head })
+      p({ first: false, last: true, place, piece: new Uint8Array([...row.subarray(5), 0]), rows: [] })
+    }],
+    'joined bytes past one value': [/Trailing|past its value/, (p, place) => {
+      p({ first: true, last: false, cut: true, place: null, rows: [], head: { ...head, whole: 13 } })
+      p({ first: false, last: true, place, piece: new Uint8Array([...row.subarray(5), 0]), rows: [] })
+    }],
+  }
+  for (const [what, [why, parts]] of Object.entries(cases)) {
+    const { s, f } = await start()
+    s.put({ [K]: { n: 1 } })
+    s.auto.subs = false
+    const h = f.data.connect()
+    await settle()
+    const w0 = whole(s, 0)
+    s.answer(whole(s, 1))
+    parts((m) => s.snap(w0.link, { sub: w0.sub.sub, ...m }), placeOf(s, 0))
+    await go(s)
+    assert.ok(s.closed.includes(w0.link), what)
+    assert.equal(s.faults.length, 1, what)
+    assert.match(String(s.faults[0]), why, what)
+    assert.equal(await settled(h.ready), false, `${what}: no row goes in`)
+  }
+})
+
+test('a cut row whose joined bytes hold a must-understand value takes a fresh picture, as a whole row\'s does (11.11)', async () => {
+  const { s, f } = await start()
+  s.auto.subs = false
+  f.data.connect()
+  await settle()
+  const w0 = whole(s, 0)
+  s.answer(whole(s, 1))
+  const subs = s.subs.length
+  // Tag 11 and up reads as bytes the client must understand (SHAPES 4).
+  s.snap(w0.link, { sub: w0.sub.sub, first: true, last: false, cut: true, place: null, rows: [], head: { key: [K], version: { epoch: 0, seq: 1 }, whole: 2, piece: new Uint8Array([11]) } })
+  s.snap(w0.link, { sub: w0.sub.sub, first: false, last: true, place: placeOf(s, 0), piece: new Uint8Array([0]), rows: [] })
+  await go(s)
+  assert.equal(s.subs.length, subs + 1, 'again once')
+  assert.equal(whole(s, 0).sub.cursor.length, 0, 'with an empty cursor')
+  assert.equal(s.closed.length, 0, 'the link stays')
 })
 
 test('a picture\'s place that names another group\'s slot, or a row its place does not name, closes the link', async () => {
@@ -1330,6 +1440,26 @@ test('a picture cut after its first part, by END backpressure or a lost link, le
   assert.equal(await settled(g.ready), true, 'the next picture is taken')
   assert.deepEqual(plain(g.value), { [K]: { n: 1 } })
   assert.deepEqual(t.s.faults, [])
+})
+
+test('a picture cut inside a cut row, by a lost link, leaves no piece behind: the next picture is taken whole (subscribe.37)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  s.auto.subs = false
+  const g = f.data.connect()
+  await settle()
+  const w0 = whole(s, 0)
+  s.answer(whole(s, 1))
+  s.snap(w0.link, { sub: w0.sub.sub, first: true, last: false, cut: true, place: null, rows: [], head: { key: [K], version: { epoch: 0, seq: 1 }, whole: 12, piece: valueBytes('abcdefghij').subarray(0, 5) } })
+  await go(s)
+  s.drop(w0.link)
+  await settle()
+  s.auto.subs = true
+  s.tick(AGAIN_MS)
+  await settle()
+  assert.equal(await settled(g.ready), true, 'the next picture is taken')
+  assert.deepEqual(plain(g.value), { [K]: { n: 1 } })
+  assert.deepEqual(s.faults, [])
 })
 
 test('a lost link sends again a subscription whose picture had not come (subscribe.18)', async () => {
