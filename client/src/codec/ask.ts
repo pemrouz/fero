@@ -1,6 +1,6 @@
-// One item of an ask (SHAPES 7.5 fields 14 and 15): a write, the change a client asks the
-// leader to make and what must hold for the leader to take it, or a deriver's bare mark. The
-// twin of wire's ask.rs. The whole ASK frame comes with the link messages (step C3).
+// An ASK (SHAPES 7.5), and one item of it (fields 14 and 15): a write, the change a client asks
+// the leader to make and what must hold for the leader to take it, or a deriver's bare mark.
+// The twin of wire's ask.rs. The whole ASK is at the end of this file (step C3).
 //
 // | # | Field | Bytes |
 // |---|---|---|
@@ -26,13 +26,15 @@
 // own: the kind byte 0x48 (record kind 2, bit 6, change type 0, no `at`, no more flags), then
 // its output slot as a u16, with no key, change or guard. `readAskItem` reads either form, as
 // wire's `ask_item`; `readAskWrite` reads a write alone and refuses a bare mark (BadKind).
-import { Reader, Writer, Refused } from './num.ts'
+import { Reader, Writer, Refused, SAFE_END, checkUint, isWide } from './num.ts'
 import { SLOTS } from './slot.ts'
 import { readText, putText } from './text.ts'
 import { readValue, putValue } from './value.ts'
 import { type Parts, putPosition, readPosition } from './version.ts'
-import { type Change, HAS_AT, HAS_MARK, HAS_MORE, changeBits, putChange, readChange, typeOf } from './change.ts'
+import { type Change, type Step, HAS_AT, HAS_MARK, HAS_MORE, changeBits, putChange, putSteps, readChange, readSteps, typeOf } from './change.ts'
 import { KIND_CHANGE, KIND_MARK, isMarkStream, readOutputSlot, recordKind } from './record.ts'
+import { ASK, beginMessage, checkFlags, endMessage } from './frame.ts'
+import { checkId16, isZeroId, readId16 } from './cursor.ts'
 
 /** A write's guard (field 15). Judged at the leader and never logged. */
 export type Guard =
@@ -184,4 +186,224 @@ export const readAskItem = (r: Reader): AskItem => {
 export const checkMark = (stream: bigint, item: AskItem): void => {
   const marked = item.kind === 'mark' || item.write.marked === true
   if (isMarkStream(stream) !== marked) throw new Refused('BadMark', 'bit 6 against the ask\'s stream')
+}
+
+// **The whole ASK** (SHAPES 7.5), its fields in the table's order:
+//
+// | # | Field | Bytes |
+// |---|---|---|
+// | 1 | ask number | varint: this link's count of its asks |
+// | 2 | ask kind | u8: 1 a write, 2 a call, 5 a hint (3 and 4 have no fields drawn yet: BadCode) |
+// | 3 | resource id | id16; zero on a hint |
+// | 4 | resource check | with flag bit 0: the resource's name as text, the protocol version as a u8, the home group's incarnation as a varint |
+// | 5 | stream | u64, a bigint |
+// | 6, 7 | number, floor | varints |
+// | 8 | copy number | varint |
+// | 9 | time left | varint, milliseconds |
+// | 10 | number before | varint |
+// | 11 | stage wanted | u8, 0 to 2 (11.6; BadCode past 2) |
+// | 12 | path | a key's two lists; both empty on a write and a hint |
+// | 13 | count | varint: 1 on a write, 0 on a call and a hint (BadCount otherwise) |
+// | 14, 15 | a write's one item | as above |
+// | 18 | a call's method and argument | text, then a value |
+//
+// By kind, as wire reads it: a write has its one item, whose bit 6 must agree with the
+// stream's bit 63 (checkMark, BadMark); a call has its method and argument, and a root call (no
+// row key) 0 in fields 6, 7 and 10 (NotZero), and no field path without a row key (EmptyKey); a
+// hint carries the check (BadFlags without it), and fields 3, 6, 7, 10 and its path are 0
+// (NotZero). Fields 6, 7 and 10 are bigints on a deriver's stream, where they are marks, and
+// JavaScript numbers on any other, as a record's numbers are. Every whole number kept as a
+// JavaScript number is refused UnsafeNumber from 2^53 once every other check has passed. The
+// count is not a field here: it is 1 when the ask has an item, else 0.
+
+/** An ASK's kind (field 2), of those slice 1 reads. */
+export type AskKind = 'write' | 'call' | 'hint'
+
+/** An ask's resource check (field 4). The incarnation is 0 on a first contact. */
+export interface Check { name: string, version: number, incarnation: number }
+
+/** A call's method and argument (field 18). */
+export interface Call { method: string, arg: unknown }
+
+/**
+ * An ask's stream and its numbers (fields 5, 6, 7 and 10). On a deriver reader's stream (bit 63)
+ * the numbers are marks, bigints, and `mark` is true; on any other they are JavaScript numbers
+ * below 2^53. A read gives `mark` only when it is true.
+ */
+export type AskNumbers =
+  | { mark?: false, stream: bigint, number: number, floor: number, before: number }
+  | { mark: true, stream: bigint, number: bigint, floor: bigint, before: bigint }
+
+/** An ASK. `item` is a write's one item, null on a call and a hint; `call` is a call's field 18. */
+export interface Ask {
+  ask: number
+  kind: AskKind
+  resource: Uint8Array
+  check: Check | null
+  numbers: AskNumbers
+  copy: number
+  timeLeft: number
+  stage: number
+  rows: Step[]
+  path: Step[]
+  item: AskItem | null
+  call: Call | null
+}
+
+/** ASK's flag bit 0: the resource check (field 4) follows field 3. */
+export const HAS_CHECK = 1
+/** The highest answer stage SHAPES 11.6 names: 2, `replicated`. */
+export const STAGE_MAX = 2
+
+const kindCode = (kind: AskKind): number => {
+  switch (kind) {
+    case 'write': return 1
+    case 'call': return 2
+    case 'hint': return 5
+    default: throw new Refused('Unencodable', `an ask of kind ${String(kind)}`)
+  }
+}
+
+const isZero = (n: number | bigint): boolean => n === 0 || n === 0n
+
+/** Puts an item of an ask: a write or a bare mark. A refusal leaves the writer as it was. */
+export const putAskItem = (w: Writer, item: AskItem): void => {
+  if (item.kind === 'write') putAskWrite(w, item.write)
+  else if (item.kind === 'mark') putAskMark(w, item.slot)
+  else throw new Refused('Unencodable', 'an item that is neither a write nor a mark')
+}
+
+/** Puts an ASK message in its one legal form. A refusal leaves the writer as it was. */
+export const putAsk = (w: Writer, a: Ask): void => {
+  const start = w.n
+  try {
+    const at = beginMessage(w, ASK, a.check === null ? 0 : HAS_CHECK)
+    let wide = isWide(a.ask, 'ask number')
+    w.varint(wide ? 0 : a.ask)
+    w.u8(kindCode(a.kind))
+    const resource = checkId16(a.resource, 'resource id')
+    w.raw(resource)
+    if (a.check !== null) {
+      putText(w, a.check.name)
+      w.u8(checkUint(a.check.version, 0xff, 'protocol version'))
+      wide = isWide(a.check.incarnation, 'incarnation') || wide
+      w.varint(wide ? 0 : a.check.incarnation)
+    }
+    const nb = a.numbers
+    if (!(typeof nb.stream === 'bigint' && nb.stream >= 0n && nb.stream < 1n << 64n)) throw new Refused('Unencodable', `a stream of ${String(nb.stream)}`)
+    // The numbers' form follows the stream: marks on a deriver reader's stream, and only there.
+    if (isMarkStream(nb.stream) !== (nb.mark === true)) throw new Refused('BadMark', 'numbers whose mark is not the stream\'s bit 63')
+    w.u64(nb.stream)
+    const mark = (v: bigint, what: string): void => {
+      if (!(typeof v === 'bigint' && v >= 0n && v < 1n << 64n)) throw new Refused('Unencodable', `a mark's ${what} of ${String(v)}`)
+      w.varintBig(v)
+    }
+    const plain = (v: number, what: string): void => {
+      wide = isWide(v, what) || wide
+      w.varint(wide ? 0 : v)
+    }
+    if (nb.mark === true) { mark(nb.number, 'number'); mark(nb.floor, 'floor') } else { plain(nb.number, 'number'); plain(nb.floor, 'floor') }
+    plain(a.copy, 'copy number')
+    plain(a.timeLeft, 'time left')
+    if (nb.mark === true) mark(nb.before, 'number before')
+    else plain(nb.before, 'number before')
+    if (checkUint(a.stage, 0xff, 'stage') > STAGE_MAX) throw new Refused('BadCode', `stage ${a.stage}`)
+    w.u8(a.stage)
+    putSteps(w, a.rows)
+    putSteps(w, a.path)
+    w.varint(a.item === null ? 0 : 1)
+    const noPath = a.rows.length === 0 && a.path.length === 0
+    switch (a.kind) {
+      case 'write':
+        if (a.item === null) throw new Refused('BadCount', 'a write with no item')
+        if (!noPath) throw new Refused('NotZero', 'a write\'s path')
+        putAskItem(w, a.item)
+        checkMark(nb.stream, a.item)
+        if (a.call !== null) throw new Refused('Unencodable', 'a call on a write')
+        break
+      case 'call':
+        if (a.item !== null) throw new Refused('BadCount', 'an item on a call')
+        if (a.rows.length === 0 && a.path.length !== 0) throw new Refused('EmptyKey')
+        if (a.rows.length === 0 && !(isZero(nb.number) && isZero(nb.floor) && isZero(nb.before))) throw new Refused('NotZero', 'a root call\'s numbers')
+        if (a.call === null) throw new Refused('Unencodable', 'a call with no method')
+        putText(w, a.call.method)
+        putValue(w, a.call.arg)
+        break
+      default:
+        if (a.check === null) throw new Refused('BadFlags', 'a hint without its check')
+        if (a.item !== null) throw new Refused('BadCount', 'an item on a hint')
+        if (!isZeroId(resource) || !isZero(nb.number) || !isZero(nb.floor) || !isZero(nb.before) || !noPath) throw new Refused('NotZero', 'a hint\'s fields')
+        if (a.call !== null) throw new Refused('Unencodable', 'a call on a hint')
+    }
+    if (wide) throw new Refused('UnsafeNumber', 'a number of 2^53 or more')
+    endMessage(w, at)
+  } catch (e) {
+    w.n = start
+    throw e
+  }
+}
+
+/** An ASK's body and flags, read strictly, in its one legal form. */
+export const readAsk = (flags: number, body: Uint8Array): Ask => {
+  checkFlags(ASK, flags)
+  const r = new Reader(body)
+  const ask = r.varintOrBig()
+  let kind: AskKind
+  switch (r.u8()) {
+    case 1: kind = 'write'; break
+    case 2: kind = 'call'; break
+    case 5: kind = 'hint'; break
+    default: throw new Refused('BadCode', 'an ask kind other than 1, 2 or 5')
+  }
+  const resource = readId16(r)
+  let check: Check | null = null
+  if (flags & HAS_CHECK) {
+    const name = readText(r)
+    const version = r.u8()
+    check = { name, version, incarnation: r.varintOrBig() }
+  }
+  const stream = r.u64()
+  const marked = isMarkStream(stream)
+  const number = marked ? r.varintBig() : r.varintOrBig()
+  const floor = marked ? r.varintBig() : r.varintOrBig()
+  const copy = r.varintOrBig()
+  const timeLeft = r.varintOrBig()
+  const before = marked ? r.varintBig() : r.varintOrBig()
+  const numbers = (marked
+    ? { mark: true, stream, number, floor, before }
+    : { stream, number, floor, before }) as AskNumbers
+  const stage = r.u8()
+  if (stage > STAGE_MAX) throw new Refused('BadCode', `stage ${stage}`)
+  const rows = readSteps(r)
+  const path = readSteps(r)
+  const count = r.varintOrBig()
+  const noPath = rows.length === 0 && path.length === 0
+  let item: AskItem | null = null
+  let call: Call | null = null
+  switch (kind) {
+    case 'write':
+      if (count !== 1) throw new Refused('BadCount', 'a write\'s count other than 1')
+      if (!noPath) throw new Refused('NotZero', 'a write\'s path')
+      item = readAskItem(r)
+      checkMark(stream, item)
+      break
+    case 'call': {
+      if (count !== 0) throw new Refused('BadCount', 'a call\'s count other than 0')
+      if (rows.length === 0 && path.length !== 0) throw new Refused('EmptyKey')
+      if (rows.length === 0 && !(isZero(number) && isZero(floor) && isZero(before))) throw new Refused('NotZero', 'a root call\'s numbers')
+      const method = readText(r)
+      call = { method, arg: readValue(r) }
+      break
+    }
+    default:
+      if (check === null) throw new Refused('BadFlags', 'a hint without its check')
+      if (count !== 0) throw new Refused('BadCount', 'a hint\'s count other than 0')
+      if (!isZeroId(resource) || !isZero(number) || !isZero(floor) || !isZero(before) || !noPath) throw new Refused('NotZero', 'a hint\'s fields')
+  }
+  if (!r.done()) throw new Refused('Trailing')
+  const safe = (v: number | bigint): boolean => typeof v === 'bigint' || v < SAFE_END
+  if (!(ask < SAFE_END && (check === null || check.incarnation < SAFE_END) && safe(number) && safe(floor) && safe(before) && copy < SAFE_END && timeLeft < SAFE_END)) {
+    throw new Refused('UnsafeNumber', 'a number of 2^53 or more')
+  }
+  return { ask, kind, resource, check, numbers, copy, timeLeft, stage, rows, path, item, call }
 }
