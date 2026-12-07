@@ -145,6 +145,8 @@ export class Client {
   #open: Attempt[] = []
   /** The ids its streams hold, the session's among them: one stream an id (`#own`). */
   readonly #ids = new Set<bigint>()
+  /** Its own streams: an attempt rides only one of them, whose ids `#ids` keeps apart. */
+  readonly #mine = new WeakSet<Stream>()
   #dial: Drained['dial'] = []
   #close: Drained['close'] = []
 
@@ -308,8 +310,11 @@ export class Client {
 
   #issue(res: Resource, holder: Holder | null, kind: Attempt['kind'], stream: Stream, slot: number | null, given: bigint | undefined, marked: boolean,
     body: Attempt['body'], again: Attempt['again'], rows: Step[], path: Step[], key: readonly string[]): Handle<unknown> {
+    // Another client's stream keeps its ids apart from that client's alone, and its new life
+    // would end none of this client's attempts: refused here, before any state changes.
+    if (!this.#mine.has(stream)) throw new RangeError('fero: a stream this client did not make; take one from its stream()')
     // A call id is a JavaScript number, so a life's ids end below 2^53: refused here, never in a drain.
-    if (stream.calls >= 2 ** 53 - 1) throw new RangeError('fero: a stream\'s call ids end below 2^53 in one life; begin a new life')
+    if (stream.calls >= 2 ** 53 - 1) throw new RangeError('fero: a stream\'s call ids end below 2^53 in one life; a caller\'s stream takes a new life')
     let number = 0n
     if (slot !== null) {
       if (given === undefined) number = stream.take(res.name, slot)
@@ -342,6 +347,7 @@ export class Client {
   #own(s: Stream): Stream {
     if (this.#ids.has(s.id)) throw new RangeError(`fero: stream ${streamHex(s.id)} is held by another stream of this client`)
     this.#ids.add(s.id)
+    this.#mine.add(s)
     s.onId = (next) => {
       if (this.#ids.has(next)) throw new RangeError(`fero: stream ${streamHex(next)} is held by a stream of this client; a new life takes a new id`)
       this.#ids.delete(s.id)

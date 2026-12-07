@@ -512,6 +512,17 @@ test('one id, one stream: a second stream or a new life on an id the client hold
   assert.deepEqual([s.last().ask.numbers.stream, s.last().ask.callId], [0x7cn, 1])
 })
 
+test('a stream another client made is refused at issue: its ids and its lives are that client\'s', async () => {
+  const { s, res } = await manual()
+  const b = new Script()
+  const foreign = b.client.stream(0x55n)
+  const deriver = b.client.stream(MARK_STREAM | 0x55n)
+  assert.throws(() => s.client.write(res, [keyIn(0)], 'update', 1, undefined, { stream: foreign, number: 1n }), /did not make/)
+  assert.throws(() => s.client.mark(res, deriver, 3000, 1n), /did not make/)
+  await settle()
+  assert.deepEqual([s.kind('write').length, s.client.open.length, foreign.calls, foreign.open('orders', slotOfText(keyIn(0)))], [0, 0, 0, []], 'nothing was issued or taken')
+})
+
 test('a stream\'s call ids end below 2^53 in one life: the next attempt is refused at issue, so no drain throws', async () => {
   const { s, res } = await manual()
   const st = s.client.stream(0x7en)
