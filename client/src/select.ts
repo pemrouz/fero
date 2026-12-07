@@ -73,11 +73,24 @@ export class FlowFault extends Error {
   }
 }
 
-/** A subscription that stops for good (pick 9): one named fault, and its handles told nothing. */
+/**
+ * The code a one-time read that stops with no wire code of its own rejects with: 11.7's
+ * `ended` (block 100, "a read threw, or a link ended"). For a must-understand item, what the app
+ * is told is question 33's, the owner's; until it is answered, this named refusal keeps the case
+ * out (2.14 pick 15's amendment; 7.3 item 5).
+ */
+export const READ_ENDED = 102
+
+/**
+ * A subscription that stops for good (pick 9): one named fault, and its handles told nothing.
+ * `code` is the 11.7 code a one-time read rejects with (`error-shape.1`).
+ */
 export class Stopped extends Error {
-  constructor(what: string) {
+  readonly code: number
+  constructor(what: string, code = READ_ENDED) {
     super(`fero: a live link stopped: ${what}`)
     this.name = 'Stopped'
+    this.code = code
   }
 }
 
@@ -1035,7 +1048,13 @@ export class Selections {
     const sel = s.sel
     if (sel.kind === 'read') {
       sel.reads.onetime.delete(sel)
-      if (!sel.done) sel.err(e)
+      // Every failure an app sees is a FeroError (`error-shape.1`): the stop's code, refused.
+      if (!sel.done) {
+        sel.err(fromWire(e.code, {
+          outcome: 'refused', resource: sel.reads.name, key: [sel.key], detail: `the one-time read: ${e.message.replace(/^fero: a live link stopped: /, '')}`,
+          ...(e.code === READ_ENDED ? { hint: 'The server holds a value or a key there that this client cannot read, so get() cannot answer it.' } : {}),
+        }))
+      }
     } else if (sel.kind === 'whole') {
       sel.stopped.add(s.group)
       this.#uncover(sel, s.group)
@@ -1053,10 +1072,13 @@ export class Selections {
     }
   }
 
-  /** The check on `link` for `res` was refused for good: each subscription waiting on it stops. */
-  refusedCheck(net: Net, res: Resource, link: Wire, why: Error): void {
+  /**
+   * The check on `link` for `res` was refused for good, with the wire's `code`: each
+   * subscription waiting on it stops, and a one-time read rejects with that code.
+   */
+  refusedCheck(net: Net, res: Resource, link: Wire, code: number): void {
     for (const s of [...this.#all]) {
-      if (s.state === 'wait' && s.waitOn === link && s.sel.reads.res === res) this.#stop(net, s, new Stopped(`its check on ${link.address}: ${why.message}`))
+      if (s.state === 'wait' && s.waitOn === link && s.sel.reads.res === res) this.#stop(net, s, new Stopped(`its check on ${link.address}: ${codeName(code) ?? code}`, code))
     }
   }
 

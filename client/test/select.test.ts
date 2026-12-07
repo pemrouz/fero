@@ -1023,3 +1023,53 @@ test('a partition that reads a whole behind this process\'s floor is ready once 
   await ack
   await ackJ
 })
+
+// ---- get()'s failures are FeroErrors (error-shape.1) ----
+
+test('a one-time read whose check is refused on its link rejects with that code, a FeroError, outcome refused', async () => {
+  const { s, f } = await start()
+  s.auto.subs = false
+  const g = f.data[K].get()
+  await settle()
+  const r = subOf(s, ONE_READ, K)
+  s.wrongCluster.add('orders')
+  s.end(r.link, { sub: r.sub.sub, code: MOVED, where: r.address === 'c' ? 'b' : 'c', earliest: null })
+  await go(s)
+  s.tick(AGAIN_MS)
+  await settle()
+  const e = await Promise.resolve(g).then(() => null, (x: unknown) => x)
+  assert.ok(e instanceof FeroError && e.code === 'wrong-cluster' && e.outcome === 'refused', String(e))
+  assert.deepEqual(e.key, [K])
+})
+
+test('a one-time read that stops with no wire code, a must-understand item in its fresh picture or a key with a number step, rejects ended, a FeroError, and prints one fault line', async () => {
+  for (const bad of ['must', 'number'] as const) {
+    const { s, f } = await start()
+    s.auto.subs = false
+    const g = f.data[K].get()
+    await settle()
+    if (bad === 'must') {
+      // A row whose value carries a tag this client does not know: twice, the second in the fresh picture.
+      const picture = (ss: ServerSub): Uint8Array => {
+        const out = new Writer(64)
+        putSnap(out, { sub: ss.sub.sub, first: true, last: true, place: [{ slot: slot(K), at: { epoch: 0, seq: 1 } }], rows: [{ key: [K], version: { epoch: 0, seq: 1 }, value: new Uint8Array([0xab, 0xcd]) }] })
+        const b = out.copy()
+        b[b.findIndex((x, i) => x === 10 && b[i + 1] === 2 && b[i + 2] === 0xab)] = 11
+        return b
+      }
+      s.deliver(subOf(s, ONE_READ, K).link, frameOf(picture(subOf(s, ONE_READ, K))))
+      await settle()
+      s.deliver(subOf(s, ONE_READ, K).link, frameOf(picture(subOf(s, ONE_READ, K))))
+      await settle()
+    } else {
+      const r = subOf(s, ONE_READ, K)
+      s.snap(r.link, { sub: r.sub.sub, first: true, last: true, place: [{ slot: slot(K), at: { epoch: 0, seq: 1 } }], rows: [{ key: [K, 5], version: { epoch: 0, seq: 1 }, value: 1 }] })
+      await go(s)
+    }
+    const e = await Promise.resolve(g).then(() => null, (x: unknown) => x)
+    assert.ok(e instanceof FeroError && e.code === 'ended' && e.outcome === 'refused', `${bad}: ${String(e)}`)
+    assert.deepEqual(e.key, [K], bad)
+    assert.equal(s.faults.length, 1, `${bad}: one named fault`)
+    assert.equal(s.closed.length, 0, `${bad}: the link stays`)
+  }
+})

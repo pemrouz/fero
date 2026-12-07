@@ -879,7 +879,7 @@ export class Client {
         return
       }
       h.state = 'done'
-      this.reads.refusedCheck(this.#net, res, link, fromWire(ans.code, { outcome: 'refused', resource: res.name, detail: 'a check on a live link\'s server' }))
+      this.reads.refusedCheck(this.#net, res, link, ans.code)
       return
     }
     if (ans.code === RETRY || ans.code === NO_LEADER || ans.code === MOVED || (ans.code >= 70 && ans.code < 90)) {
