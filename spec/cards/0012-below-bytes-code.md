@@ -45,7 +45,7 @@ Since V5-48 the judge refuses a field write only when, at the log end, its path 
 
 **A.** It adds no name users must learn, and the family it names, a path the row's shape rules out, is the one slice 4 already answers with `bad-shape`, whose own refusal turns on the row in the same way. Logging the refusal on a resend, by the rule the other refusals already keep, closes the split copies, which C leaves open and B closes only at the cost of a second name. Its cost is a rule text change and one rule record in slice 1's budget; how the rule splits (two ids, or the whole rule into slice 1) is yours with it.
 
-Budget line under (A), with the rule split in two ids (V5-50 item 4):
+*Added with the answer, 2026-12-07, not part of the question as asked:* the budget line under (A), with the rule split in two ids (V5-50 item 4), which the ledger gate reads:
 
 ```
 budget 0012: layers L0 86 L1 218 L2 115 L3 146 L4 107 L5 110 D 56 | slices S0 0 S1 269 S2 132 S3 58 S4 142 S5 78 S6 84 S7 22 S8 54 | whole 838 | headroom 5 %
