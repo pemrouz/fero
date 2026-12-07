@@ -54,6 +54,7 @@ const FILES: &[&str] = &[
     "big.rs",
     "chunks.rs",
     "window.rs",
+    "bytelog.rs",
 ];
 
 /// The items of a file the scan leaves out, by the line that starts each

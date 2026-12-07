@@ -288,6 +288,7 @@ impl Group {
             warm: self.warm.room(),
             share: self.share.room(),
             window: self.window.room(),
+            log: self.log.room(),
         }
     }
 
@@ -298,8 +299,9 @@ impl Group {
         // The two tables count their own finds, where they are made, the
         // key index its hashes and the apply's room its reads, inside
         // them, the stream table the streams it hands out and the slots'
-        // table the sequences read or written, and the open batch what it
-        // writes, as it writes.
+        // table the sequences read or written, the open batch what it
+        // writes, as it writes, and the bytes log what its checks walk and
+        // fold.
         let w = self.open.wrote;
         Tally {
             index_finds: self.index.finds(),
@@ -312,6 +314,8 @@ impl Group {
             apply_reads: self.room.reads,
             streams_reached: self.streams.handed(),
             slots_reached: self.seq.reached(),
+            log_walked: self.log.walked,
+            log_folded: self.log.folded,
             touched: self.tally.touched.plus(self.tail.touched).plus(self.window.touched),
             ..self.tally
         }

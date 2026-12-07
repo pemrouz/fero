@@ -10,17 +10,20 @@
 
 #![allow(dead_code)]
 
+pub mod log;
 pub mod rows;
 
-use core::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+
+use alloc::collections::BTreeMap;
 
 use flow::{Dials, Effect, Effects, GroupNo, GroupOpts, Input, LinkId, Links, Span};
 use wire::batch::Head;
 use wire::change::{put_steps, Step};
-use wire::flow::{put_sub, LOG, ONE_READ, STATE, WHOLE};
+use wire::flow::{put_sub, LOG, ONE_READ, PARTITION, STATE, WHOLE};
 use wire::frame::{DELTA, END, SNAP};
 use wire::num::{put_int, put_u64, put_varint};
-use wire::record::{put_mark_record, Numbers};
+use wire::record::{put_mark_record, put_outcome_record, Numbers, Outcome};
 use wire::value::Keys;
 use wire::Version;
 
@@ -33,6 +36,7 @@ pub const G2: GroupNo = GroupNo { res: 0, group: 2 };
 pub const L1: LinkId = LinkId { no: 1, local: false };
 pub const L2: LinkId = LinkId { no: 2, local: false };
 pub const L3: LinkId = LinkId { no: 3, local: false };
+pub const L4: LinkId = LinkId { no: 4, local: false };
 pub const LOCAL: LinkId = LinkId { no: 0, local: true };
 /// A writer time, and the one twelve milliseconds on.
 pub const T: u64 = 1_700_000_000_000;
@@ -123,6 +127,35 @@ pub fn rec(seq: u64, key: &str, v: i64) -> Vec<u8> {
     out
 }
 
+/// A record of a whole-row set of the partition the number `n` names, at
+/// slot sequence `seq`.
+pub fn rec_number(seq: u64, n: u64, v: i64) -> Vec<u8> {
+    let mut rest = vec![0u8];
+    put_varint(&mut rest, seq);
+    put_u64(&mut rest, 9);
+    put_varint(&mut rest, seq);
+    put_varint(&mut rest, seq);
+    put_steps(&mut rest, &[Step::Number(n)]);
+    put_steps(&mut rest, &[]);
+    rest.push(5);
+    put_int(&mut rest, v);
+    let mut out = Vec::new();
+    put_varint(&mut out, wire::num::len64(&rest));
+    out.extend_from_slice(&rest);
+    out
+}
+
+/// An outcome with no change, a remove of nothing, on the row of partition
+/// `key`, at slot sequence `seq`.
+pub fn outcome(seq: u64, key: &str) -> Vec<u8> {
+    let mut list = Vec::new();
+    put_steps(&mut list, &[Step::Text(key)]);
+    let row = wire::num::Reader::new(&list).steps().unwrap();
+    let mut out = Vec::new();
+    put_outcome_record(&mut out, seq, &Numbers { stream: 9, number: seq, floor: seq }, &row, Outcome::Nothing);
+    out
+}
+
 /// A bare mark at slot sequence `seq` of output slot `slot`.
 pub fn mark(seq: u64, slot: u16) -> Vec<u8> {
     let mut out = Vec::new();
@@ -153,9 +186,10 @@ pub fn batch_of(records: &[u8], count: u32, time: u64) -> Vec<u8> {
     out
 }
 
-/// The index of the next entry applied: rising across every row, as the
-/// log's indexes rise.
-static INDEX: AtomicU64 = AtomicU64::new(1);
+/// The index of the next entry applied, a group: each group's rising by
+/// one from entry to entry, as Node feeds every committed index, and
+/// across every row.
+static INDEX: Mutex<BTreeMap<GroupNo, u64>> = Mutex::new(BTreeMap::new());
 
 /// `Applied` for `G`, at the next index.
 pub fn apply(l: &mut Links, batch: &[u8]) -> Effects {
@@ -164,10 +198,23 @@ pub fn apply(l: &mut Links, batch: &[u8]) -> Effects {
 
 /// `Applied` for `group`, at the next index.
 pub fn apply_in(l: &mut Links, group: GroupNo, batch: &[u8]) -> Effects {
-    let applied = INDEX.fetch_add(1, Ordering::Relaxed);
+    let applied = {
+        let mut ix = INDEX.lock().map_err(|_| ()).expect("the index lock");
+        let next = ix.entry(group).or_insert(1);
+        *next += 1;
+        *next - 1
+    };
     let mut fx = Effects::new();
     l.step(Input::Applied { group, batch, applied, checked: None }, &mut fx);
     fx
+}
+
+/// What the ring's cap counts for `batch` alone, its parts aside: its
+/// bytes, its slots touched and its entry (F2's pick 4).
+pub fn held(batch: &[u8]) -> u64 {
+    let mut l = links();
+    apply_at(&mut l, batch, 1);
+    l.ring(G).1
 }
 
 /// `Applied` for `G` at index `applied`.
@@ -228,6 +275,11 @@ pub fn twin(key: &str) -> String {
 /// A log `SUB` on the local link.
 pub fn log_sub(l: &mut Links, sub: u64, cursor: &[(u16, u64)]) -> Effects {
     sub_with(l, LOCAL, SubArgs { sub, mode: LOG, cursor, ..SubArgs::default() })
+}
+
+/// A `SUB` of one partition's link, `key`.
+pub fn part_sub(l: &mut Links, link: LinkId, sub: u64, key: &str, cursor: &[(u16, u64)]) -> Effects {
+    sub_with(l, link, SubArgs { sub, selector: PARTITION, cursor, key: Some(key), ..SubArgs::default() })
 }
 
 /// A one-time read of partition `key`.
@@ -338,6 +390,8 @@ pub fn kinds(fx: &Effects) -> Vec<&'static str> {
             Effect::Batch { .. } => "batch",
             Effect::Ended { .. } => "ended",
             Effect::NeedPicture { .. } => "picture",
+            Effect::NeedLog { .. } => "need-log",
+            Effect::Past { .. } => "past",
             Effect::Close { .. } => "close",
             Effect::Fault { .. } => "fault",
         })
@@ -349,6 +403,14 @@ pub fn key(key: &str) -> Vec<u8> {
     let mut out = Vec::new();
     put_steps(&mut out, &[Step::Text(key)]);
     out
+}
+
+/// What the ring's cap counts for a part of partition `key` that holds
+/// `records`: their bytes, the partition's step (its key's list but the
+/// count before it) and the part (F2's pick 4).
+pub fn part_cost(key: &str, records: &[&[u8]]) -> u64 {
+    let step = wire::num::len64(&self::key(key)) - 1;
+    records.iter().map(|r| wire::num::len64(r)).sum::<u64>() + step + flow::PART_COST
 }
 
 /// A value's bytes: the number `v`.

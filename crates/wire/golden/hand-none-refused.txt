@@ -1,0 +1,9 @@
+= {"form":"hand-in","resource":"00000000000000000000000000000000","group":"0","link":"7","ask":"3","outcome":["refused","56",["text","boom"]],"changes":[]}
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  # SHAPES 10.2 field 1 group: the resource id, 16 bytes, zero
+00 00              # SHAPES 10.2 field 1 group: the group number, u16, 0; all 18 bytes are zero, so this is group "none", a root call's end
+07 00 00 00        # SHAPES 10.2 field 2 link: u32, 7
+03                 # SHAPES 10.2 field 2 ask number: 3
+02                 # SHAPES 10.2 field 3 outcome 2: the app code refused, so fields 4 and 5 follow
+38                 # SHAPES 10.2 field 4 refusal code: 56, threw in SHAPES 11.7's draft numbers
+07 04 62 6f 6f 6d  # SHAPES 10.2 field 5 the reason, as SHAPES 4: tag 7 text, "boom"
+00                 # SHAPES 10.2 field 6 count: 0; a root call hands down no change, after threw too

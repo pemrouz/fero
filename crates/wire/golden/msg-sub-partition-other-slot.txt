@@ -1,0 +1,13 @@
+= {"form":"sub","sub":"7","resource":"07070707070707070707070707070707","selector":"2","mode":"1","group":"0","cursor":[{"slot":"2035","at":{"epoch":"0","seq":"4"}}],"key":[["text","eu"]]}
+30                                               # SHAPES 7.2 field 1 verb: 0x30, SUB (11.1)
+00                                               # SHAPES 7.2 field 2 flags: none
+1f 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 31 bytes of body
+07                                               # SHAPES 7.6 SUB field 1 sub number: 7
+07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 7.6 SUB field 2 resource id: id16
+02                                               # SHAPES 7.6 SUB field 3 selector kind: 2 (11.8)
+01                                               # SHAPES 7.6 SUB field 4 mode: 1, state
+00 00                                            # SHAPES 7.6 SUB field 5 group number: u16, 0
+01                                               # SHAPES 7.6 SUB field 6 cursor, as SHAPES 3.3 fields 4 to 6: count, 1
+f3 07                                            # SHAPES 7.6 SUB field 6 cursor, as SHAPES 3.3 fields 4 to 6: slot, u16, 2035
+00 04                                            # SHAPES 7.6 SUB field 6 cursor, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 4
+01 01 02 65 75                                   # SHAPES 7.6 SUB field 7 selector body: the partition's row key, 1 step

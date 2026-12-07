@@ -1,0 +1,430 @@
+// C-write (client DESIGN 5.3): the lens, each check at issue, one encode, the handle, and what
+// slice 1 leaves out at issue (2.11). Each marker of lens.ts and write.ts has a test here, or in
+// answer.test.ts, that goes red with it switched off (gate 20).
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { FeroError, codeName, refused } from '../src/error.ts'
+import { FROM, HEAD_MOST, type Issued } from '../src/write.ts'
+import { open } from '../src/index.ts'
+import { CAP } from '../src/codec/frame.ts'
+import { versionText } from '../src/codec/version.ts'
+import { type AskItem, encodeAskItem } from '../src/codec/ask.ts'
+import { Script, keyIn, opened, settle, settled } from './script.ts'
+
+/** The lens as app code holds it, untyped. */
+type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
+
+/** What a handle rejects with, or 'resolved'. */
+const fails = async (p: PromiseLike<unknown>): Promise<FeroError> => {
+  assert.ok(await settled(p), 'the handle has not ended')
+  try {
+    await p
+  } catch (e) {
+    if (e instanceof FeroError) return e
+    throw e
+  }
+  throw new Error('it resolved')
+}
+
+/** The write of the last ASK sent. */
+const lastWrite = (s: Script): AskItem & { kind: 'write' } => {
+  const item = s.last().ask.item
+  assert.ok(item !== null && item.kind === 'write')
+  return item
+}
+
+/** A value nested `n` deep. */
+const deep = (n: number): unknown => {
+  let v: unknown = 1
+  for (let i = 0; i < n; i++) v = { v }
+  return v
+}
+
+/** `fn` throws a FeroError of `code`, its hint matching `hint`. */
+const throwsCode = (fn: () => unknown, code: string, hint?: RegExp): void => {
+  assert.throws(fn, (e: unknown) => e instanceof FeroError && e.code === code && (hint === undefined || hint.test(e.hint)))
+}
+
+test('a step keeps nothing and sends nothing, over a million steps (lens.1)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const frames = s.frames.length
+  const encodes = s.client.tally.encodes
+  const data = f.data as Any
+  for (let i = 0; i < 500_000; i++) void data.a.b
+  await settle()
+  assert.equal(s.frames.length, frames)
+  assert.equal(s.client.tally.encodes, encodes)
+  assert.equal(s.client.open.length, 0)
+  assert.equal(s.woken, false)
+})
+
+test('a call reads its last step as the verb: a.set.set(5) writes the field set (lens.2)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  await (f.data as Any)[k].set.set(5)
+  assert.deepEqual(lastWrite(s).write.change, { type: 'update', rows: [k], path: ['set'], at: null, value: 5 })
+  await (f.data as Any)[k].remove.remove()
+  assert.deepEqual(lastWrite(s).write.change, { type: 'remove', rows: [k], path: ['remove'], at: null, value: undefined })
+})
+
+test('the seven probe names read undefined, so awaiting a lens gives it back (lens.3)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const lens = (f.data as Any).k
+  for (const p of ['then', 'toJSON', 'constructor', '$$typeof', 'asymmetricMatch', 'nodeType', 'subscribe']) assert.equal(lens[p], undefined, p)
+  assert.equal(await lens, lens)
+})
+
+test('String(lens) and a template give its path, the name first, dot-joined, and send nothing (API 3.4)', async () => {
+  const s = new Script()
+  const f = await opened(s, 'shop')
+  s.drive = false
+  const lens = (f.data as Any).widgets.stock
+  const asks = s.got.length
+  assert.equal(String(lens), 'shop.widgets.stock')
+  assert.equal(`${lens}`, 'shop.widgets.stock')
+  assert.equal(lens + '', 'shop.widgets.stock')
+  assert.equal(String(f.data), 'shop')
+  s.pump()
+  assert.equal(s.got.length, asks, 'no ask was sent')
+})
+
+test('a step named as Object.prototype names a key is a method call, never a later verb with a garbled hint', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  for (const m of ['toString', 'hasOwnProperty', 'valueOf', '__proto__', 'isPrototypeOf']) {
+    const h = (f.data as Any)[k][m](1)
+    assert.equal(typeof h.then, 'function', m)
+    await settle()
+    const g = s.last()
+    assert.deepEqual([g.ask.kind, g.ask.call?.method], ['call', m], m)
+  }
+})
+
+test('an operator called on the root is refused no-such-method with no trip; on a row it is a method call (2.11)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  s.drive = false
+  const ops = ['eq', 'in', 'gt', 'gte', 'lt', 'lte', 'between', 'az', 'za', 'by', 'group', 'distinct', 'length',
+    'sum', 'avg', 'min', 'max', 'median', 'filter', 'map', 'limit', 'reverse', 'byFn', 'lookup']
+  assert.equal(ops.length, 24)
+  const asks = s.got.length
+  for (const op of ops) throwsCode(() => (f.data as Any)[op]('x'), 'no-such-method', /not built yet/)
+  s.pump()
+  assert.equal(s.got.length, asks, 'no ask was sent')
+  s.drive = true
+  const k = keyIn(0)
+  void (f.data as Any)[k].filter(1)
+  await settle()
+  assert.deepEqual([s.last().ask.kind, s.last().ask.call?.method], ['call', 'filter'])
+})
+
+test('a number step becomes its text, so every form makes one record (write-surface.1)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  await f.set([5, 'n', 7], 1)
+  const a = lastWrite(s).write.change
+  await (f.data as Any)['5'].n['7'].set(1)
+  const b = lastWrite(s).write.change
+  ;(f.data as Any)['5'].n['7'] = 1
+  await settle()
+  const c = lastWrite(s).write.change
+  assert.deepEqual(a.rows, ['5'])
+  assert.deepEqual(a, b)
+  assert.deepEqual(a, c)
+})
+
+test('a write is encoded once, and each copy puts a fresh head before its bytes (write-surface.2; CL2)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  s.auto.writes = false
+  const before = s.client.tally.encodes
+  const h = f.set([keyIn(0)], { n: 1 })
+  await settle()
+  s.reply(s.last(), { code: 142 })
+  s.flush()
+  await settle()
+  s.reply(s.last(), { code: 144 })
+  s.flush()
+  s.tick(1)
+  await settle()
+  const copies = s.kind('write')
+  assert.deepEqual(copies.map((g) => g.ask.copy), [0, 1, 2])
+  for (const g of copies) assert.deepEqual(g.ask.item, copies[0]!.ask.item)
+  s.reply(s.last(), { code: 0, version: { epoch: 0, seq: 1 } })
+  s.flush()
+  await h
+  assert.equal(s.client.tally.encodes - before, 1, 'one encode over all three copies')
+})
+
+test('the checks at issue refuse, send nothing and take no number (write-surface.3)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  assert.equal((await fails(f.set(['', 'x'], 1))).code, 'invalid-key')
+  assert.equal((await fails(f.set([k, ''], 1))).code, 'invalid-key')
+  assert.equal((await fails(f.set(['constructor'], 1))).code, 'invalid-key')
+  assert.equal((await fails(f.set([k, 'toString'], 1))).code, 'invalid-key')
+  assert.equal((await fails(f.set([k, '__proto__'], 1))).code, 'invalid-key')
+  assert.equal((await fails(f.set([k, true], 1))).code, 'invalid-key')
+  assert.equal((await fails(f.set([k, ...Array(10).fill('p')], deep(55)))).code, 'unencodable')
+  const e = await fails(f.remove([k, '']))
+  assert.deepEqual([e.code, e.outcome, e.resource], ['invalid-key', 'refused', 'orders'])
+  assert.equal(s.kind('write').length, 0, 'nothing sent')
+  await f.set([k], 1)
+  assert.equal(s.last().ask.numbers.number, 1, 'no number taken by a refusal')
+})
+
+test('the root takes no write: bad-path', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  assert.equal((await fails(f.set([], 1))).code, 'bad-path')
+  assert.throws(() => (f.data as Any)(), (e: unknown) => e instanceof FeroError && e.code === 'bad-path')
+  assert.equal((await fails(f.set('a' as never, 1))).code, 'bad-path', 'a path that is not an array')
+})
+
+test('an assignment throws a refusal at issue, and so does delete', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  assert.throws(() => { (f.data as Any)[''] = 1 }, (e: unknown) => e instanceof FeroError && e.code === 'invalid-key')
+  assert.throws(() => { (f.data as Any).k.n = 1n }, (e: unknown) => e instanceof FeroError && e.code === 'unencodable')
+  assert.throws(() => { delete (f.data as Any).k[''] }, (e: unknown) => e instanceof FeroError && e.code === 'invalid-key')
+  ;(f.data as Any).k.n = 5
+  delete (f.data as Any).k.m
+  await settle()
+  const [set, remove] = s.kind('write').map((g) => (g.ask.item as { write: { change: unknown } }).write.change)
+  assert.deepEqual(set, { type: 'update', rows: ['k'], path: ['n'], at: null, value: 5 })
+  assert.deepEqual(remove, { type: 'remove', rows: ['k'], path: ['m'], at: null, value: undefined })
+})
+
+test('what the codec refuses is unencodable; a float goes out; set(fn) is bad-arg', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  for (const v of [1n, new Date(0), new Map(), Symbol('s'), f.data, { a: 'a\ud800' }]) assert.equal((await fails(f.set([k], v))).code, 'unencodable', String(typeof v))
+  assert.equal((await fails(f.set([k], () => 1))).code, 'bad-arg')
+  assert.equal(s.kind('write').length, 0)
+  const hint = (await fails(f.set([k], 1n))).hint
+  assert.doesNotMatch(hint, /whole numbers|32 bits/, 'the hint names every number, as the codec writes them')
+  assert.match(hint, /bigint/)
+  for (const v of [1.5, -0, NaN, -Infinity, 2 ** 40, { a: [1, { b: 2.5 }] }]) {
+    await f.set([k], v)
+    assert.deepEqual(lastWrite(s).write.change.value, v, `${String(v)} goes out as it was written`)
+  }
+  await f.set([k], [1, 'two', new Uint8Array([3])])
+  assert.deepEqual(lastWrite(s).write.change.value, [1, 'two', new Uint8Array([3])], 'arrays and bytes go out')
+})
+
+test('a key with no text form and a call path with no UTF-8 form are refusals at issue, never a throw (error-shape.1)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const bare = Object.create(null) as object
+  const loud = { toString: (): string => { throw new Error('no text') } }
+  for (const step of [bare, loud]) {
+    assert.equal((await fails(f.set([step as never], 1))).code, 'invalid-key')
+    assert.equal((await fails(f.remove([step as never]))).code, 'invalid-key')
+  }
+  const e = await fails((f.data as Any).k['a\ud800'].m() as PromiseLike<unknown>)
+  assert.equal([e.code, e.outcome].join(' '), 'unencodable refused')
+  assert.equal((await fails(f.set(['k', 'a\ud800'], 1))).code, 'unencodable', 'as a write with the same step')
+  assert.equal(s.kind('call').length + s.kind('write').length, 0, 'nothing went out')
+})
+
+test('an item that would not fit one frame is too-large', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  assert.equal((await fails(f.set([keyIn(0)], 'x'.repeat(CAP)))).code, 'too-large')
+})
+
+/** The bytes of a write of `value` at row `k`, as encoded once at issue. */
+const itemBytes = (k: string, value: unknown): number =>
+  encodeAskItem({ kind: 'write', write: { change: { type: 'update', rows: [k], path: [], at: null, value }, guard: { kind: 'none' }, marked: false } }).bytes.length
+
+test('too-large counts the whole ASK: its head at its most, the resource\'s name in the check, and the item, against the frame cap', async () => {
+  const s = new Script()
+  const name = 'n'.repeat(3000)
+  const f = await opened(s, name)
+  const k = keyIn(0)
+  const head = HEAD_MOST + 2 + 3000 + 2
+  // A string of n bytes takes n and its length's varint, 4 bytes at this size.
+  let n = CAP - head - 64
+  n += CAP - (head + itemBytes(k, 'x'.repeat(n)))
+  assert.equal(head + itemBytes(k, 'x'.repeat(n)), CAP, 'a write whose ASK is at most the cap')
+  assert.equal((await fails(f.set([k], 'x'.repeat(n + 1)))).code, 'too-large', 'one byte past the cap, the name counted')
+  s.auto.writes = false
+  const w = f.set([k], 'x'.repeat(n))
+  await settle()
+  assert.equal(s.kind('write').length, 1, 'at the cap, it is sent')
+  assert.ok(s.frames[s.frames.length - 1]!.bytes.length - 12 <= CAP)
+  assert.equal(await settled(w), false)
+})
+
+test('too-large counts a call\'s path, which rides its head; the client goes on after it', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  s.drive = false
+  const c = (f.data as Any)['x'.repeat(5000)].m('y'.repeat(CAP - 2000))
+  assert.equal((await fails(c)).code, 'too-large')
+  const w = f.set([keyIn(0)], 1)
+  assert.doesNotThrow(() => s.pump())
+  assert.equal(await settled(w), true, 'a later write goes and is answered')
+})
+
+test('a name whose hint would not fit one frame is refused bad-name at open', async () => {
+  const s = new Script()
+  const p = open('n'.repeat(CAP), { hosts: 'a' }, s.client)
+  assert.equal(await settled(p), true, 'refused at once')
+  const e = await p.then(() => null, (x: unknown) => x)
+  assert.ok(e instanceof FeroError)
+  assert.equal(e.code, 'bad-name')
+  assert.equal(s.drains.length, 0, 'nothing was sent')
+})
+
+test('what slice 1 leaves out is refused where it is called, and its hint says it is not built yet', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const lens = (f.data as Any).k
+  throwsCode(() => lens.at('x'), 'bad-path', /not built yet/)
+  throwsCode(() => lens.changes(), 'no-such-method', /not built yet/)
+  throwsCode(() => lens.past(), 'no-such-method', /not built yet/)
+  throwsCode(() => lens.batch([]), 'no-such-method', /not built yet/)
+  throwsCode(() => lens.scan(), 'no-such-method', /not built yet/)
+  // get's and connect's options: get() and connect() themselves are built (select.test.ts).
+  const g = await fails(lens.get({ consistency: 'any' }))
+  assert.equal(g.code, 'bad-arg')
+  assert.match(g.hint, /not built yet/)
+  throwsCode(() => lens.connect({ signal: null }), 'bad-target', /not built yet/)
+  throwsCode(() => lens.connect(5), 'bad-arg', /not built yet/)
+  for (const opts of [{ ttl: 5 }, { while: 'session' }, { once: 'x' }, { timeout: 5 }, { if: { equals: 1 } }, { if: { version: '11', equals: 1 } }, { from: {} }, 5]) {
+    const e = await fails(f.set(['k'], 1, opts))
+    assert.equal(e.code, 'bad-arg', JSON.stringify(opts))
+  }
+  const h = f.set(['k'], 1)
+  assert.equal((await fails(h.received)).code, 'bad-arg')
+  assert.equal((await fails(h.replicated)).code, 'bad-arg')
+  await h
+})
+
+test('no hint or message a user reads names a build step or a slice', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const lens = (f.data as Any).k
+  const texts: string[] = []
+  const take = (e: unknown): void => {
+    if (e instanceof FeroError) texts.push(e.hint, e.message)
+    else if (e instanceof Error) texts.push(e.message)
+  }
+  const tryIt = (fn: () => unknown): void => { try { fn() } catch (e) { take(e) } }
+  for (const fn of [() => lens.at('x'), () => lens.changes(), () => lens.past(), () => lens.batch([]), () => lens.scan(),
+    () => lens.connect({ until: 1 }), () => lens.connect(5), () => (f.data as Any).filter(1)]) tryIt(fn)
+  take(await fails(lens.get({ consistency: 'any' })))
+  for (const w of [f.set(['k'], 1n), f.set(['k'], () => 1), f.set(['k'], 1, { ttl: 1 }), f.set(['k'], 1, { if: { equals: 1 } })]) take(await fails(w))
+  const h = f.set(['k'], 1)
+  take(await fails(h.received))
+  take(await fails(h.replicated))
+  await h
+  for (const opts of [{ hosts: 'a', rendezvous: 'x' }, { hosts: 'a', hold: 'all' }, {}]) {
+    take(await open('x', opts as Any, s.client).then(() => null, (e: unknown) => e))
+  }
+  take(await open('x', { hosts: 'a' }).then(() => null, (e: unknown) => e))
+  for (let n = 0; n < 256; n++) {
+    const name = codeName(n)
+    if (name !== null) take(refused(name, 'r'))
+  }
+  // A link fault's text, which the fault printer shows: a SUB, which a client is never sent.
+  s.bytes(s.last().link, Uint8Array.of(0x30, 0, 0, 0, 0, 0))
+  s.flush()
+  assert.ok(s.faults.length > 0)
+  for (const e of s.faults) take(e)
+  assert.ok(texts.length > 80)
+  for (const t of texts) assert.doesNotMatch(t, /\b(slice|step) ?[0-9A-Z]|\b[A-Z][0-9]+[a-z]?\b/, t)
+})
+
+test('a version guard takes the version\'s text and goes out as field 15 kind 1, its epoch and sequence (SHAPES 3.2)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  await f.set([keyIn(0)], 1, { if: { version: versionText(1, 5) } })
+  assert.deepEqual(lastWrite(s).write.guard, { kind: 'version', version: { epoch: 1, seq: 5 } })
+  await f.set([keyIn(0)], 1, { if: { version: versionText(65_535, 2 ** 47 - 1) } })
+  assert.deepEqual(lastWrite(s).write.guard, { kind: 'version', version: { epoch: 65_535, seq: 2 ** 47 - 1 } }, 'past 2^53 too: no number is made')
+})
+
+test('a version guard that is not one version\'s one text is refused bad-position at issue, and nothing is sent', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const n = s.kind('write').length
+  for (const v of [2 ** 47 + 5, 5, '', '5', '15X', '205', '1I', '1i', '1 ', 'ZZZZZZZZZZZZZZ', null, undefined, {}, 5n]) {
+    const e = await fails(f.set([keyIn(0)], 1, { if: { version: v } }))
+    assert.deepEqual([e.code, e.outcome], ['bad-position', 'refused'], String(v))
+    assert.ok(e.hint.length > 0)
+  }
+  assert.equal(s.kind('write').length, n)
+})
+
+test('a write resolves at its answer, once committed, with its version (subscribe.24, .26)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  s.auto.writes = false
+  const k = keyIn(1)
+  const h = f.set([k, 'n'], 1)
+  await settle()
+  assert.equal(s.kind('write').length, 1)
+  assert.equal(await settled(h), false, 'sent, not answered')
+  s.reply(s.last(), { code: 0, version: { epoch: 1, seq: 3 } })
+  s.flush()
+  const ack = await h
+  assert.deepEqual(ack.key, [k, 'n'])
+  assert.equal(ack.version, versionText(1, 3), 'the version\'s text, not a number')
+  assert.equal(typeof ack.version, 'string')
+  assert.equal(ack.skipped, undefined)
+})
+
+test('a refusal nobody awaits makes no rejection: the promise is made at the first then', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  let unhandled = 0
+  const count = (): void => { unhandled++ }
+  process.on('unhandledRejection', count)
+  try {
+    f.set([''], 1)
+    void f.set(['k'], 1, { ttl: 1 })
+    // A stage not built is a handle too: read and never awaited, it makes no rejection.
+    const h = f.set(['k'], 1)
+    void h.received
+    void h.replicated
+    await new Promise((r) => setImmediate(r))
+    await new Promise((r) => setImmediate(r))
+  } finally {
+    process.off('unhandledRejection', count)
+  }
+  assert.equal(unhandled, 0)
+})
+
+test('a deriver\'s from hands the write, checked and encoded, to its hook; nothing is sent', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  let got: Issued | null = null
+  const e = { [FROM]: (w: Issued) => { got = w; return 'taken' } }
+  const r = f.set(['k', 'n'], 2, { from: e }) as unknown
+  assert.equal(r, 'taken')
+  const w = got as unknown as Issued
+  assert.deepEqual(w.change, { type: 'update', rows: ['k'], path: ['n'], at: null, value: 2 })
+  assert.equal(w.body.kind, 'item')
+  await settle()
+  assert.equal(s.kind('write').length, 0)
+  assert.equal((await fails(f.set([''], 2, { from: e }))).code, 'invalid-key', 'the checks come first')
+})
+
+test('a write takes the next number in its slot, from 1 (stream-numbers.1)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  f.set([k, 'a'], 1)
+  f.set([k, 'b'], 2)
+  f.set([keyIn(0, 1)], 3)
+  await settle()
+  assert.deepEqual(s.kind('write').map((g) => g.ask.numbers.number), [1, 2, 1])
+})

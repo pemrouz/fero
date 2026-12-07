@@ -107,6 +107,7 @@ macro_rules! touch {
 mod apply;
 mod batch;
 pub mod big;
+mod bytelog;
 pub mod chunks;
 pub mod effect;
 mod end;

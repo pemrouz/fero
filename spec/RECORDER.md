@@ -118,8 +118,9 @@ impl Tape {
 | A frame from a client or member link: `PING`, `ASK`, `ANSWER`, `SUB`, `END`; from 1b the Raft verbs. A `HELLO` in a frame is a second one, which closes the link (the server page 2.11) | 1a, 1b | 1, frame received: the link and the whole frame; a frame's batches by pointer (2.3) |
 | A link up or down (`NodeIn::LinkUp`, `LinkDown`); the peer's first `HELLO` comes in link up | 1a, 1b | 9, with the peer's `HELLO`, whose role is the link's member flag; 10 |
 | A tick: the world's time in 1a, the steady and wall clocks in 1b | 1a, 1b | 3. In 1a both clocks are world time (the server page 2.2), so writer time is on the tape |
-| A Raft fact: appended, committed, an entry to apply, gained with its tail, lost, dropped, cut | 1a, a stand-in (pick 5) | 18, new (TE3): the entries by pointer |
+| A Raft fact: appended, committed, an entry to apply, gained with its tail, lost, dropped, cut, the leader known | 1a, a stand-in (pick 5) | 18, new (TE3): the entries by pointer |
 | Bytes a link sent (`NodeIn::Sent`, for `flow`'s queue) | 1a; 1b by 7.2 item 2 | 20, new (TE2) |
+| The log read below the ring: `LogFrom` and each `Past` Node feeds `flow` (the server page 2.11; V5-49 item 4) | 1a, 1b | 21, new (TE9): a `Past`'s batch by pointer |
 | Call 1, hand in: runs' writes and own asks | 1a, 1b | 8: the buffer whole (TE1) |
 | Call 2, take | 1a, 1b | 11 |
 | Call 3, a local subscription's `SUB` or `END` (the server page's E9) | 1a, 1b | 19, new (TE2) |
@@ -253,12 +254,13 @@ Built in 1b; 1a fixes the bytes and the code at the door.
 **Draft edits, stage 0 (R0.1)**, made before any code in SHAPES's form; a draft changes with no card (SHAPES 0).
 - **TE1, 10.4 kind 8**: "writes handed in" is call 1's buffer as handed in (10.2's items and the server page's own asks, its E4), not a journal pointer: the batches do not exist before the kernel steps on them (`input-recorder.1`).
 - **TE2, 10.4 and 11.10**: new kinds 14, an open or close of a resource (call 8's input, as the server page's E5 gives it); 15, a drain of the tape (the buffer's size); 16, a read of health (the buffer's size; built in 1b); 19, a local subscription (call 3's input: the link `u32`, then the `SUB` or `END` body, 7.6); 20, bytes sent on a link (the link `u32`, the count `varint`).
-- **TE3, 10.4 and 11.10**: kind 18, a Raft fact, while Raft sits outside the kernel: the group (18 bytes), a fact code `u8` (1 appended, 2 committed, 3 an entry to apply, 4 gained, 5 lost, 6 dropped, 7 cut), its numbers (index, term, target) as `varint`s, then its entries as a journal pointer. Written in 1a only, a stand-in counted in slice 1's stand-in count; retired in 1b, and the number is not used again.
+- **TE3, 10.4 and 11.10**: kind 18, a Raft fact, while Raft sits outside the kernel: the group (18 bytes), a fact code `u8` (1 appended, 2 committed, 3 an entry to apply, 4 gained, 5 lost, 6 dropped, 7 cut, 8 the leader known, its term and target, added at the server page's S3), its numbers (index, term, target) as `varint`s, then its entries as a journal pointer. Written in 1a only, a stand-in counted in slice 1's stand-in count; retired in 1b, and the number is not used again.
 - **TE4, 10.4 and 11.10**: kind 17, the effects digest, not an input: the count of inputs so far `u64`, the digest `u64` (2.4); "the kernel's effects are not on the tape" gains "but their digest".
 - **TE5, 10.4**: a journal pointer names only batches the journal holds; in 1a they are written before its event, and a batch the step does not write is never named by one (1b's form for a follower's `APPEND` stays open, 7.2 item 1).
 - **TE6, 10.4**: a tape is one life's. Under a test world the header's lease epoch is the life and its member id the world's id for the server.
 - **TE7, question 23, for slice 1**: the tape has no checksum of its own; a torn last event at a file's end is cut on read, as a torn journal row is (`journal.5`). The window is a size in bytes, a dial of the shell, with no config key in slice 1 (pick 19).
 - **TE8, 10.4 "a read of rows"**: the body is the read's form `u8` (1 by key, 2 by row number, 3 a pass from a cursor with an optional partition, 4 a count, 5 marks by a reader's name part), then that form's input as the server page's E6 gives it.
+- **TE9, 10.4 and 11.10** (V5-49 item 4): kind 21, a log read: the link `u32`, the sub number `varint`, then a form `u8`: 1, where the log starts, the log's first kept index and the cut's positions (slot `u16`, sequence `varint`, after a `varint` count); 2, an entry, its index `varint` and its batch as a journal pointer, count 0 for an entry with no batch. The entries come from outside the kernel (the world's Raft log in 1a, the journal in 1b), so they are inputs (`input-recorder.1`).
 
 **Questions.** Closes 23 for slice 1 (TE7). Needs 11 (etcd's messages on the Raft verbs) only in 1b, when member frames reach the tape.
 
@@ -361,9 +363,10 @@ Small commits, each green on 5.5. Sizes are lines with tests, each a guess.
 
 | Step | Commit | Green | Size | Waits on |
 |---|---|---|---|---|
-| R0.1 | SHAPES TE1 to TE8 | `ledger-gate` | text | nothing |
+| R0.1 | SHAPES TE1 to TE8; TE9 at V5-49 | `ledger-gate` | text | nothing |
 | R0.2 | STATUS lines (7.4) | `ledger-gate` | text | nothing |
 | R1 | `wire::tape`: header, framing, each kind, the strict reader, a running FNV-1a; goldens | `wire`'s tests | 450 | nothing: starts now |
+| R1b | `wire::tape`: kind 21, a log read, both forms, and its goldens (TE9); SHAPES 11.10's list gains 21 in the same change, since `wire`'s tests hold the list to the reader | `wire`'s tests | 100 | R1; before the server page's S3f records it |
 | R2 | `tools/clock-lint.mjs` and `--selftest` | gate 22 | 150 | nothing: starts now; it reads what S1 and C1 write |
 | R3 | `kernel::tape`; `Node::step` records every input, line calls among them; markers `.1`, `.2`, `.3`, `.6`; the digest; the event tables. It lands inside the server page's S3, so Node is taped from its first commit | the tables; RP1 to RP4 bite there | 600 | R1; with the server page's S3 |
 | R4 | the world's side: tapes, the trap table, the stand-in journal, a red seed's trace, the hash; `tape-read`, `tape-calls`, `same-bytes` with `--again` | 200 `base` and `solo` seeds green; RC3; RP8 | 500 | the server page's S4 |
@@ -407,7 +410,7 @@ Small commits, each green on 5.5. Sizes are lines with tests, each a guess.
 
 ### 7.4 The builder's lines to log in stage 0
 
-Section 0's picks, a line each; TE1 to TE8; this page draws the 1a dashboard.
+Section 0's picks, a line each; TE1 to TE9; this page draws the 1a dashboard.
 
 ---
 

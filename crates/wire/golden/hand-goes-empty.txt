@@ -1,0 +1,7 @@
+= {"form":"hand-in","resource":"00000000000000000000000000000000","group":"1","link":"7","ask":"3","outcome":["goes"],"changes":[]}
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  # SHAPES 10.2 field 1 group: the resource id, 16 bytes, zero as the simulator's groups have
+01 00        # SHAPES 10.2 field 1 group: the group number, u16, 1
+07 00 00 00  # SHAPES 10.2 field 2 link: u32, 7
+03           # SHAPES 10.2 field 2 ask number: 3
+00           # SHAPES 10.2 field 3 outcome 0: the handler goes on
+00           # SHAPES 10.2 field 6 count: 0; a hand-in of a group that says nothing, which JavaScript hands none of, and its bytes still read

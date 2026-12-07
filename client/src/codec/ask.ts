@@ -204,6 +204,7 @@ const markAgrees = (stream: bigint, marked: boolean): void => {
 // | 5 | stream | u64, a bigint |
 // | 6, 7 | number, floor | varints |
 // | 8 | copy number | varint |
+// | 19 | call id | varint, after field 8: the writer's count of its attempts under field 5's id, from 1; 0 on a hint |
 // | 9 | time left | varint, milliseconds |
 // | 10 | number before | varint |
 // | 11 | stage wanted | u8: 0 in slice 1; 1 and 2 are named but not built (NotZero), past 2 BadCode (11.6) |
@@ -215,8 +216,9 @@ const markAgrees = (stream: bigint, marked: boolean): void => {
 // By kind, as wire reads it: a write has its one item, whose bit 6 must agree with the
 // stream's bit 63 (checkMark, BadMark); a call has its method and argument, and a root call (no
 // row key) 0 in fields 6, 7 and 10 (NotZero), and no field path without a row key (EmptyKey); a
-// hint carries the check (BadFlags without it), and fields 3, 6, 7, 10 and its path are 0
-// (NotZero). Fields 6, 7 and 10 are bigints on a deriver's stream, where they are marks, and
+// hint carries the check (BadFlags without it), and fields 3, 6, 7, 10 and 19 and its path are 0
+// (NotZero). A write's and a call's call id counts from 1, so 0 there is BadCount, checked with
+// the count (V5-49 item 2). Fields 6, 7 and 10 are bigints on a deriver's stream, where they are marks, and
 // JavaScript numbers on any other, as a record's numbers are. Every whole number kept as a
 // JavaScript number is refused UnsafeNumber from 2^53 once every other check has passed. The
 // count is not a field here: it is 1 when the ask has an item, else 0.
@@ -224,7 +226,7 @@ const markAgrees = (stream: bigint, marked: boolean): void => {
 // **Resends** (`write-surface.2`; client DESIGN 2.3 step 3). A write's item and a call's method
 // and argument are checked and encoded once where they are issued, and those bytes are kept:
 // `encodeAskItem` and `encodeAskCall` give them. Each copy then puts a fresh head before them:
-// `beginAsk` puts fields 1 to 13, with every check above and the item's bit 6 against the
+// `beginAsk` puts fields 1 to 13 and 19, with every check above and the item's bit 6 against the
 // head's stream, `putAskBody` puts the kept bytes as they stand, and `endMessage` ends the
 // message, as wire's `begin_ask`, `put_item` and `put_call` do. `putAsk` is the one-shot form,
 // on the same head writer, its item and call put in place, so their faults come in the read's
@@ -256,6 +258,8 @@ export interface Ask {
   check: Check | null
   numbers: AskNumbers
   copy: number
+  /** Field 19: the call id, from 1 on a write and a call; 0 on a hint. */
+  callId: number
   timeLeft: number
   stage: number
   rows: Step[]
@@ -264,7 +268,7 @@ export interface Ask {
   call: Call | null
 }
 
-/** An ASK's head, fields 1 to 12, to put before a body encoded once: an ask but its item and call. */
+/** An ASK's head, fields 1 to 12 and 19, to put before a body encoded once: an ask but its item and call. */
 export type AskHead = Omit<Ask, 'item' | 'call'>
 
 /**
@@ -334,7 +338,7 @@ const putCall = (w: Writer, call: Call): void => {
 }
 
 /**
- * Puts the message's head and fields 1 to 13, the count 1 when `hasItem`, else 0, with every
+ * Puts the message's head and fields 1 to 13 and 19, the count 1 when `hasItem`, else 0, with every
  * check of those fields and each kind's checks that come before its item or call, in the
  * read's order. Gives where the message starts, and whether a number kept as a JavaScript
  * number is 2^53 or more, for the caller to refuse once its own checks pass.
@@ -369,6 +373,7 @@ const askHead = (w: Writer, a: AskHead, hasItem: boolean): { at: number, wide: b
   }
   if (nb.mark === true) { mark(nb.number, 'number'); mark(nb.floor, 'floor') } else { plain(nb.number, 'number'); plain(nb.floor, 'floor') }
   plain(a.copy, 'copy number')
+  plain(a.callId, 'call id')
   plain(a.timeLeft, 'time left')
   if (nb.mark === true) mark(nb.before, 'number before')
   else plain(nb.before, 'number before')
@@ -380,17 +385,19 @@ const askHead = (w: Writer, a: AskHead, hasItem: boolean): { at: number, wide: b
   switch (a.kind) {
     case 'write':
       if (!hasItem) throw new Refused('BadCount', 'a write with no item')
+      if (a.callId === 0) throw new Refused('BadCount', 'a write\'s call id of 0')
       if (!noPath) throw new Refused('NotZero', 'a write\'s path')
       break
     case 'call':
       if (hasItem) throw new Refused('BadCount', 'an item on a call')
+      if (a.callId === 0) throw new Refused('BadCount', 'a call\'s call id of 0')
       if (a.rows.length === 0 && a.path.length !== 0) throw new Refused('EmptyKey')
       if (a.rows.length === 0 && !(isZero(nb.number) && isZero(nb.floor) && isZero(nb.before))) throw new Refused('NotZero', 'a root call\'s numbers')
       break
     default:
       if (a.check === null) throw new Refused('BadFlags', 'a hint without its check')
       if (hasItem) throw new Refused('BadCount', 'an item on a hint')
-      if (!isZeroId(resource) || !isZero(nb.number) || !isZero(nb.floor) || !isZero(nb.before) || !noPath) throw new Refused('NotZero', 'a hint\'s fields')
+      if (!isZeroId(resource) || !isZero(nb.number) || !isZero(nb.floor) || !isZero(nb.before) || a.callId !== 0 || !noPath) throw new Refused('NotZero', 'a hint\'s fields')
   }
   return { at, wide }
 }
@@ -411,7 +418,7 @@ export const encodeAskCall = (call: Call): AskBody => {
 }
 
 /**
- * Begins an ASK and puts its head, fields 1 to 13, before `body`, an item or a call encoded
+ * Begins an ASK and puts its head, fields 1 to 13 and 19, before `body`, an item or a call encoded
  * once, or null for a hint: the twin of wire's `begin_ask`. The count is 1 when the body is an
  * item, else 0. It makes every check putAsk makes of the head, refuses a body the kind does not
  * take as the read names it (an item on a call or a hint, or none on a write, BadCount), checks
@@ -507,6 +514,7 @@ export const readAsk = (flags: number, body: Uint8Array): Ask => {
   const number = marked ? r.varintBig() : r.varintOrBig()
   const floor = marked ? r.varintBig() : r.varintOrBig()
   const copy = r.varintOrBig()
+  const callId = r.varintOrBig()
   const timeLeft = r.varintOrBig()
   const before = marked ? r.varintBig() : r.varintOrBig()
   const numbers = (marked
@@ -521,13 +529,13 @@ export const readAsk = (flags: number, body: Uint8Array): Ask => {
   let call: Call | null = null
   switch (kind) {
     case 'write':
-      if (count !== 1) throw new Refused('BadCount', 'a write\'s count other than 1')
+      if (count !== 1 || callId === 0) throw new Refused('BadCount', count !== 1 ? 'a write\'s count other than 1' : 'a write\'s call id of 0')
       if (!noPath) throw new Refused('NotZero', 'a write\'s path')
       item = readAskItem(r)
       checkMark(stream, item)
       break
     case 'call': {
-      if (count !== 0) throw new Refused('BadCount', 'a call\'s count other than 0')
+      if (count !== 0 || callId === 0) throw new Refused('BadCount', count !== 0 ? 'a call\'s count other than 0' : 'a call\'s call id of 0')
       if (rows.length === 0 && path.length !== 0) throw new Refused('EmptyKey')
       if (rows.length === 0 && !(isZero(number) && isZero(floor) && isZero(before))) throw new Refused('NotZero', 'a root call\'s numbers')
       const method = readText(r)
@@ -537,12 +545,12 @@ export const readAsk = (flags: number, body: Uint8Array): Ask => {
     default:
       if (check === null) throw new Refused('BadFlags', 'a hint without its check')
       if (count !== 0) throw new Refused('BadCount', 'a hint\'s count other than 0')
-      if (!isZeroId(resource) || !isZero(number) || !isZero(floor) || !isZero(before) || !noPath) throw new Refused('NotZero', 'a hint\'s fields')
+      if (!isZeroId(resource) || !isZero(number) || !isZero(floor) || !isZero(before) || callId !== 0 || !noPath) throw new Refused('NotZero', 'a hint\'s fields')
   }
   if (!r.done()) throw new Refused('Trailing')
   const safe = (v: number | bigint): boolean => typeof v === 'bigint' || v < SAFE_END
-  if (!(ask < SAFE_END && (check === null || check.incarnation < SAFE_END) && safe(number) && safe(floor) && safe(before) && copy < SAFE_END && timeLeft < SAFE_END)) {
+  if (!(ask < SAFE_END && (check === null || check.incarnation < SAFE_END) && safe(number) && safe(floor) && safe(before) && copy < SAFE_END && callId < SAFE_END && timeLeft < SAFE_END)) {
     throw new Refused('UnsafeNumber', 'a number of 2^53 or more')
   }
-  return { ask, kind, resource, check, numbers, copy, timeLeft, stage, rows, path, item, call }
+  return { ask, kind, resource, check, numbers, copy, callId, timeLeft, stage, rows, path, item, call }
 }

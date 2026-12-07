@@ -16,7 +16,7 @@
 //   (`globalThis.fetch`), and only world.ts holds a socket's or a loader's name as a string's
 //   whole text (`globalThis['fetch']`, `process['binding']`);
 // - no file names `WeakRef` or `FinalizationRegistry` (`link-ends.1`: the collector never
-//   ends a link).
+//   ends a link);
 // In client/test: an import never reaches server/, world/ or crates/ (a test reads crates'
 // golden files as files, never as code), no file is a link, and an import is a path written
 // plainly, loaded by an import, as in client/src, a loader's name as a string included (but in
@@ -118,6 +118,15 @@ const unplain = (s: string): string | null =>
   s.includes('\\') ? 'a backslash' : s.includes('%') ? 'a percent sign'
     : /[^A-Za-z0-9._/@:-]/.test(s) ? 'a character other than letters, digits and . _ / @ : -'
       : !s.startsWith('node:') && /^(?:\/|[A-Za-z][\w+.-]*:)/.test(s) ? 'a root or a scheme' : null
+
+/** A string's text with its escapes read, as JavaScript reads them: `answer\u0046orTests` is the setter's name. */
+export const unescape = (raw: string): string =>
+  raw.replace(/\\(?:u\{([0-9a-fA-F]+)\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|(\r\n|[\s\S]))/g, (_m, cp: string | undefined, u: string | undefined, x: string | undefined, c: string | undefined) => {
+    if (cp !== undefined) return String.fromCodePoint(parseInt(cp, 16))
+    if (u !== undefined || x !== undefined) return String.fromCharCode(parseInt((u ?? x) as string, 16))
+    const plain: Record<string, string> = { n: '\n', r: '\r', t: '\t', b: '\b', f: '\f', v: '\v', 0: '\0', '\n': '', '\r\n': '' }
+    return plain[c as string] ?? (c as string)
+  })
 
 /** The walls of client/src, checked over `dir`. */
 export const srcWalls = (dir: string): Break[] => {
