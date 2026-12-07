@@ -142,7 +142,8 @@ pub enum Input<'a> {
     /// A subscriber's `END`.
     End { link: LinkId, sub: u64 },
     /// The fold applied a committed entry: its bytes (empty for Raft's own
-    /// entry at a new term) and its index. A replay's entries come so too.
+    /// entry at a new term) and its index, rising. A replay's entries come
+    /// so too.
     Applied { group: GroupNo, batch: &'a [u8], applied: u64 },
     /// The network took this many bytes of the link.
     Sent { link: LinkId, bytes: u64 },
@@ -212,7 +213,7 @@ pub(crate) struct Group {
     /// The slots the last batch touched (`positions.1`'s off form).
     pub(crate) last_touched: Vec<(u16, u64)>,
     /// The index of the last entry applied.
-    pub(crate) applied: u64,
+    pub(crate) applied: Option<u64>,
 }
 
 impl Group {
@@ -230,7 +231,7 @@ impl Group {
             ring: Ring::new(),
             members: BTreeSet::new(),
             last_touched: Vec::new(),
-            applied: 0,
+            applied: None,
         }
     }
 

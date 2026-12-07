@@ -54,6 +54,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("ring_drop_raises_every_touched_slot", ring_drop_raises_every_touched_slot),
     ("one_time_read_keeps_its_partition_only", one_time_read_keeps_its_partition_only),
     ("local_batches_right_after_drops", local_batches_right_after_drops),
+    ("applied_entry_again_is_skipped", applied_entry_again_is_skipped),
 ];
 
 /// An end on the local link: sub, code, and the earliest place's slots and
@@ -871,4 +872,17 @@ fn local_batches_right_after_drops() -> Result<(), String> {
         same("bytes", at.first().and_then(|&at| l.batch(at)).map(<[u8]>::to_vec), Some(b))?;
     }
     Ok(())
+}
+
+/// An entry applied again (an index at or below the last) is not served
+/// twice.
+fn applied_entry_again_is_skipped() -> Result<(), String> {
+    let mut l = links();
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    sub(&mut l, L1, 1, &[(a, 0)]);
+    let b = u1(1, T);
+    apply_at(&mut l, &b, 7);
+    apply_at(&mut l, &b, 7);
+    same("records", seqs_of(&sealed(&mut l, L1)?, 1), vec![1])
 }

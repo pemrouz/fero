@@ -40,10 +40,14 @@ use crate::{GroupNo, LinkId, Links, RingAt, State, EPOCH};
 
 impl Links {
     /// The fold applied a committed entry. An empty one, Raft's own at a new
-    /// term, holds no batch.
+    /// term, holds no batch. An index at or below the last one applied is an
+    /// entry flow has had, and is skipped.
     pub(crate) fn applied(&mut self, no: GroupNo, batch: &[u8], applied: u64, fx: &mut Effects) {
         let Some(g) = self.groups.get_mut(&no) else { return };
-        g.applied = g.applied.max(applied);
+        if g.applied.is_some_and(|last| applied <= last) {
+            return;
+        }
+        g.applied = Some(applied);
         if batch.is_empty() || g.broken {
             return;
         }
