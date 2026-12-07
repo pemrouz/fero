@@ -7,10 +7,11 @@ import fs from 'node:fs'
 import { AGAIN_MS, Client, GAP_MS, SESSIONS, WRITE_MS } from '../src/client.ts'
 import { CALL_MS } from '../src/call.ts'
 import { FeroError, codeName, streamHex } from '../src/error.ts'
-import { HEAD_MOST } from '../src/write.ts'
+import { HEAD_MOST, nameBytes, stepBytes } from '../src/write.ts'
 import { open } from '../src/index.ts'
 import { isNamed } from '../src/codec/answer.ts'
-import { CAP, HELLO, readFrame } from '../src/codec/frame.ts'
+import { CAP, HELLO, endMessage, readFrame } from '../src/codec/frame.ts'
+import { type AskHead, beginAsk, encodeAskItem } from '../src/codec/ask.ts'
 import { putPing, readHello } from '../src/codec/link.ts'
 import { Writer } from '../src/codec/num.ts'
 import { MARK_STREAM } from '../src/codec/record.ts'
@@ -60,9 +61,25 @@ test('the dials hold the page\'s values: the resend span 1,000 to 2,000 ms, 200 
   // 2.4: a write never sent within 10 s fails timeout. Pick 0's 8: a call's deadline is 10 s.
   assert.equal(WRITE_MS, 10_000)
   assert.equal(CALL_MS, 10_000)
-  // SHAPES 1: 2^22 bytes of body. Pick 13: the head at its widest is 96 bytes.
+  // SHAPES 1: 2^22 bytes of body.
   assert.equal(CAP, 4_194_304)
-  assert.equal(HEAD_MOST, 6 + 8 + 1 + 16 + 1 + 8 + 8 + 10 + 10 + 8 + 8 + 10 + 1 + 1)
+})
+
+test('pick 13: the widest head the writer puts is HEAD_MOST bytes, its check\'s name and its path apart', () => {
+  // Every field at its widest, as the writer puts it, so a field the head gains cannot pass the
+  // bound unseen: JavaScript numbers at 2^53 - 1, a deriver's marks at 2^64 - 1, the call id too.
+  const W = 2 ** 53 - 1
+  const M = 2n ** 64n - 1n
+  const head: AskHead = {
+    ask: W, kind: 'write', resource: new Uint8Array(16).fill(7), check: { name: 'x', version: 255, incarnation: W },
+    numbers: { mark: true, stream: MARK_STREAM | 9n, number: M, floor: M, before: M },
+    copy: W, callId: W, timeLeft: W, stage: 0, rows: [], path: [],
+  }
+  // beginAsk puts the message's head and fields 1 to 13 and 19; the body goes after, as it stands.
+  const w = new Writer(0)
+  const at = beginAsk(w, head, encodeAskItem({ kind: 'mark', slot: 4095 }))
+  endMessage(w, at)
+  assert.equal(w.n - nameBytes('x')! - stepBytes([], []), HEAD_MOST)
 })
 
 test('a write\'s copy and a hint carry the client\'s span as their time left (field 9)', async () => {

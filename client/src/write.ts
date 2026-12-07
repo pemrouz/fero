@@ -34,11 +34,12 @@ const INHERITED = new Set(['__defineGetter__', 'constructor', '__defineSetter__'
 /** The most an item may take, so its ASK fits one frame with room for the head (pick 13). */
 /**
  * The most bytes an ASK takes but its check's name, its path and its body: the message's head
- * (6) and SHAPES 7.5 fields 1 to 13 at their widest (8 + 1 + 16 + 1 + 8 + 8 + 10 + 10 + 8 + 8 +
- * 10 + 1 + 1). The name, the path and the body are counted as they are, so `too-large` refuses
- * at issue any ask whose message would pass one frame's cap, on any copy.
+ * (6) and SHAPES 7.5 fields 1 to 13 and 19 at their widest (8 + 1 + 16 + 1 + 8 + 8 + 10 + 10 +
+ * 8 + 8 + 8 + 10 + 1 + 1, the call id the third 8). The name, the path and the body are counted
+ * as they are, so `too-large` refuses at issue any ask whose message would pass one frame's cap,
+ * on any copy. `gaps.test.ts` holds it to the widest head the writer puts.
  */
-export const HEAD_MOST = 96
+export const HEAD_MOST = 104
 
 /** The bytes a resource's name takes in an ask's check: its length, then its UTF-8; null when it has none. */
 export const nameBytes = (name: string): number | null => {
