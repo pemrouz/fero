@@ -120,8 +120,10 @@ test('a message a client is never sent closes its link: an ASK, an END, a second
 })
 
 test('the server\'s HELLO must name the client\'s project and role 1, else the link closes', async () => {
-  for (const [project, role] of [['other', 'member'], [PROJECT, 'client']] as const) {
+  for (const [project, role, why] of [['other', 'member', /a HELLO of the project other/], [PROJECT, 'client', /a HELLO of a client/]] as const) {
     const s = new Script({ serverProject: project })
+    // No hint is answered, so the one fault is the HELLO's, not an answer before it.
+    s.auto.hints = false
     if (role === 'client') {
       s.auto.hello = false
       void opened(s)
@@ -133,8 +135,10 @@ test('the server\'s HELLO must name the client\'s project and role 1, else the l
       void opened(s)
       await settle()
     }
-    assert.ok(s.closed.includes(s.linkTo('a')) || s.faults.length === 1, `${project} ${role}`)
+    s.pump()
+    assert.ok(s.closed.includes(s.linkTo('a')), `${project} ${role}: the link closed`)
     assert.equal(s.faults.length, 1)
+    assert.match(String(s.faults[0]), why)
   }
 })
 
