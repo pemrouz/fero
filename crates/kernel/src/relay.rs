@@ -80,8 +80,9 @@ impl Node {
     /// Forwards the client's copy `a`, which came on `origin` with `flags`
     /// and `body`, on the member link `to`: an `ASK` with Node's next ask
     /// number on that link, no check, the resource's id, and every other
-    /// field as it came, the call id (field 19) among them. Node forwards in the step it reads the ask, so it
-    /// held it no time, and field 9 goes as it came (SHAPES 7.5 field 9).
+    /// field as it came, the call id (field 19) among them. Node forwards
+    /// in the step it reads the ask, so it held it no time, and field 9
+    /// goes as it came (SHAPES 7.5 field 9).
     /// Whether it forwarded: a copy whose message would pass the frame's
     /// cap is not forwarded, takes no ask number and keeps no entry, and
     /// its caller refuses it at once (server/DESIGN.md 2.5, step 6).
