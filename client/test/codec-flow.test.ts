@@ -1,0 +1,249 @@
+// SUB, SNAP, DELTA and END (SHAPES 7.6), beyond the golden files: each form round trips, each
+// refusal by name, in wire's order, and a DELTA's must-understand record under `subscribe.42`.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { Reader, Writer, type Why } from '../src/codec/num.ts'
+import { readMessage } from '../src/codec/frame.ts'
+import { type SlotAt } from '../src/codec/cursor.ts'
+import { type LogRecord, putRecord } from '../src/codec/record.ts'
+import { switchOff, switchAllOn, offHits } from '../src/rule.ts'
+import {
+  type Sub, type Snap, type Delta, type End, LOG, ONE_READ, PARTITION, STATE, WHOLE,
+  putSub, putSnap, putDelta, putEnd, readSub, readSnap, readDelta, readEnd,
+} from '../src/codec/flow.ts'
+import { hex, bytes, refuses, write } from './bytes.ts'
+
+/** Writes a message with `put`, then reads it back whole with `read`. */
+const again = <T>(put: (w: Writer, v: T) => void, read: (flags: number, body: Uint8Array) => T, v: T): T => {
+  const r = new Reader(write((w) => put(w, v)))
+  const m = readMessage(r)
+  assert.ok(r.done(), 'bytes after the message')
+  return read(m.flags, m.body)
+}
+
+/** Asserts `put` refuses `v` as `why` and leaves the writer as it was. */
+const putRefuses = <T>(put: (w: Writer, v: T) => void, v: T, why: Why, what = ''): void => {
+  const w = new Writer()
+  w.raw(bytes('aabb'))
+  refuses(() => put(w, v), why, what)
+  assert.equal(hex(w.bytes()), 'aabb', `${what}: a refused write left bytes`)
+}
+
+const R = new Uint8Array(16).fill(7)
+const at = (slot: number, epoch: number, seq: number): SlotAt => ({ slot, at: { epoch, seq } })
+
+test('SUB: every selector and mode slice 1 reads round trips; the rest are refused', () => {
+  const sub = (over: Partial<Sub>): Sub => ({ sub: 1, resource: R, selector: WHOLE, mode: STATE, group: 0, cursor: [], key: null, ...over })
+  for (const s of [
+    sub({}), sub({ cursor: [at(3, 0, 7), at(9, 1, 2)], group: 65535, sub: 2 ** 53 - 1 }),
+    sub({ selector: ONE_READ, key: ['u1'] }), sub({ selector: ONE_READ, key: [7] }),
+    sub({ mode: LOG, cursor: [at(7, 0, 300)] }),
+  ]) assert.deepEqual(again(putSub, (_, b) => readSub(b), s), s)
+  const cases: [Sub, Why, string][] = [
+    [sub({ selector: 4 }), 'BadCode', 'selector 4'],
+    [sub({ selector: PARTITION, key: ['eu'] }), 'BadCode', 'selector 2, until the owner rules on it'],
+    [sub({ selector: ONE_READ, key: ['eu', 7] }), 'BadCount', 'a partition\'s key of two steps'],
+    [sub({ mode: 3 }), 'BadCode', 'mode 3'],
+    [sub({ selector: ONE_READ, mode: LOG, key: ['u1'] }), 'BadCode', 'a one-time read in log mode'],
+    [sub({ selector: 256 }), 'Unencodable', 'selector 256'],
+    [sub({ group: 65536 }), 'Unencodable', 'group 65,536'],
+    [sub({ key: ['u1'] }), 'Unencodable', 'a key on a whole resource'],
+    [sub({ selector: ONE_READ }), 'Unencodable', 'a one-time read with no key'],
+    [sub({ selector: ONE_READ, key: [] }), 'EmptyKey', 'an empty key'],
+    [sub({ cursor: [at(9, 0, 1), at(3, 0, 1)] }), 'BadCursor', 'slots that fall'],
+    [sub({ sub: 2 ** 53 }), 'UnsafeNumber', 'a sub number past 2^53'],
+    [sub({ sub: 2 ** 53, selector: 4 }), 'BadCode', 'wire\'s name before UnsafeNumber'],
+  ]
+  for (const [s, why, what] of cases) putRefuses(putSub, s, why, what)
+  // The read: the selector and mode, then the cursor, then the key, then nothing after.
+  const body = (selmode: string, rest: string): Uint8Array => bytes('01' + '07'.repeat(16) + selmode + '0000' + rest)
+  refuses(() => readSub(body('0401', '00')), 'BadCode')
+  refuses(() => readSub(body('0302', '00' + '0101027531')), 'BadCode')
+  refuses(() => readSub(body('0201', '00' + '0101027531')), 'BadCode')
+  refuses(() => readSub(body('0301', '00' + '00')), 'EmptyKey')
+  refuses(() => readSub(body('0301', '00' + '02' + '01027531' + '0207')), 'BadCount')
+  refuses(() => readSub(body('0301', '00' + '02' + '01027531' + '0207' + '00')), 'BadCount')
+  refuses(() => readSub(body('0101', '00' + '00')), 'Trailing')
+  refuses(() => readSub(body('0101', '02' + '0300' + '0007' + '0300' + '0008')), 'BadCursor')
+  refuses(() => readSub(write((w) => { w.varintBig(2n ** 53n); w.raw(body('0101', '00').subarray(1)) })), 'UnsafeNumber')
+  refuses(() => readSub(write((w) => { w.varintBig(2n ** 53n); w.raw(body('0101', '00' + '00').subarray(1)) })), 'Trailing')
+  refuses(() => readSub(write((w) => { w.varintBig(2n ** 53n); w.raw(body('0301', '00' + '00').subarray(1)) })), 'EmptyKey')
+})
+
+test('SNAP: each part round trips; the place rides with the last part alone', () => {
+  const snap = (over: Partial<Snap>): Snap => ({ sub: 1, first: true, last: true, place: [at(3, 0, 7)], rows: [], ...over })
+  const big = { text: 'x'.repeat(300), list: Array.from({ length: 70 }, (_, i) => i) }
+  for (const s of [
+    snap({}), snap({ first: false, last: false, place: null, rows: [{ key: ['u2'], version: { epoch: 1, seq: 3 }, value: null }] }),
+    snap({ rows: [{ key: ['u1'], version: { epoch: 0, seq: 7 }, value: { a: 1 } }, { key: ['#groups', 7], version: { epoch: 0, seq: 1 }, value: undefined }] }),
+    snap({ first: false, rows: [{ key: ['big'], version: { epoch: 0, seq: 9 }, value: big }] }),
+  ]) assert.deepEqual(again(putSnap, readSnap, s), s)
+  const cases: [Snap, Why, string][] = [
+    [snap({ place: null }), 'Unencodable', 'a last part with no place'],
+    [snap({ last: false }), 'Unencodable', 'a place on a part that is not the last'],
+    [snap({ place: [] }), 'BadCursor', 'an empty place'],
+    [snap({ rows: [{ key: [], version: { epoch: 0, seq: 1 }, value: 1 }] }), 'EmptyKey', 'a row with no key'],
+    [snap({ rows: [{ key: ['u1'], version: { epoch: 0, seq: 2 ** 47 }, value: 1 }] }), 'SeqTooBig', 'a version past its split'],
+    [snap({ rows: [{ key: ['u1'], version: { epoch: 0, seq: 1 }, value: 0.5 }] }), 'FloatNotYet', 'a float'],
+    [snap({ first: 1 as unknown as boolean }), 'Unencodable', 'a part that is not true or false'],
+    [snap({ last: false, place: null }), 'BadCount', 'a part of no row that is not the last'],
+    [snap({ first: false, last: false, place: null }), 'BadCount', 'a middle part of no row'],
+    [snap({ sub: 2 ** 53 }), 'UnsafeNumber', 'a sub number past 2^53'],
+    [snap({ sub: 2 ** 53, rows: [{ key: ['u1'], version: { epoch: 0, seq: 1 }, value: 0.5 }] }), 'FloatNotYet', 'a float, with a sub number past 2^53'],
+    [snap({ sub: 2 ** 53, last: false, place: null }), 'BadCount', 'a part of no row, with a sub number past 2^53'],
+  ]
+  for (const [s, why, what] of cases) putRefuses(putSnap, s, why, what)
+  // The read: the format, the place on the last part, the count of rows (a u32), then each
+  // row's key, version and one value.
+  const keyVersion = '01' + '01' + '02' + '7531' + '0007'
+  const one = '01000000'
+  refuses(() => readSnap(3, bytes('01' + '0200' + '01' + '0300' + '0007' + '00000000')), 'BadCode')
+  refuses(() => readSnap(3, bytes('01' + '0100' + '00' + '00000000')), 'BadCursor')
+  refuses(() => readSnap(0, bytes('01' + '0100' + one + '00' + '0007' + '0101')), 'EmptyKey')
+  refuses(() => readSnap(0, bytes('01' + '0100' + one + keyVersion + '03' + '0101' + '01')), 'Trailing')
+  refuses(() => readSnap(0, bytes('01' + '0100' + one + keyVersion + '01' + '0c')), 'BadTag')
+  refuses(() => readSnap(0, bytes('01' + '0100' + one + keyVersion + '05' + '01')), 'PastEnd')
+  refuses(() => readSnap(4, bytes('01' + '0100' + '00000000')), 'BadFlags')
+  refuses(() => readSnap(0, bytes('01' + '0100' + '00000000')), 'BadCount')
+  refuses(() => readSnap(1, bytes('01' + '0100' + '00000000')), 'BadCount')
+  refuses(() => readSnap(0, bytes('01' + '0100' + '000000')), 'PastEnd')
+  assert.equal(readSnap(3, bytes('01' + '0100' + '01' + '0300' + '0007' + '00000000')).rows.length, 0)
+  assert.equal(readSnap(0, bytes('01' + '0100' + one + keyVersion + '01' + '01')).rows.length, 1)
+  // A sub number of 2^53: refused UnsafeNumber, once a trailing byte and a row's fault are named.
+  const wide = (rest: string): Uint8Array => write((w) => { w.varintBig(2n ** 53n); w.raw(bytes('0100' + rest)) })
+  refuses(() => readSnap(0, wide(one + keyVersion + '01' + '01')), 'UnsafeNumber')
+  refuses(() => readSnap(0, wide(one + keyVersion + '01' + '01' + '00')), 'Trailing')
+  refuses(() => readSnap(0, wide(one + keyVersion + '01' + '0c')), 'BadTag')
+})
+
+const rec = (seq: number, value: unknown = 'ab'): LogRecord => ({
+  seq, more: new Uint8Array(0), tail: new Uint8Array(0),
+  body: { kind: 'change', numbers: { stream: 9n, number: 3, floor: 2 }, change: { type: 'update', rows: ['u1'], path: ['name'], at: null, value } },
+})
+const DERIVER = (1n << 63n) | 7n
+const bareMark = (seq: number, number: bigint): LogRecord => ({
+  seq, more: new Uint8Array(0), tail: new Uint8Array(0), body: { kind: 'mark', numbers: { mark: true, stream: DERIVER, number, floor: number }, slot: 9 },
+})
+
+test('DELTA: runs of records round trip, a deriver\'s marks among them', () => {
+  const delta = (over: Partial<Delta>): Delta => ({ sub: 1, touched: [at(3, 0, 7)], runs: [{ timeStep: 1700000000000, records: [rec(5)] }], ...over })
+  for (const d of [
+    delta({}),
+    delta({ touched: [at(0, 0, 1), at(4095, 2, 2 ** 47 - 1)], runs: [{ timeStep: 0, records: [rec(4)] }, { timeStep: 12, records: [rec(6), bareMark(7, 2n ** 64n - 1n)] }, { timeStep: 2 ** 53 - 1, records: [rec(2 ** 53 - 1, 'x'.repeat(200))] }] }),
+  ]) assert.deepEqual(again(putDelta, (_, b) => readDelta(b), d), d)
+  const cases: [Delta, Why, string][] = [
+    [delta({ runs: [] }), 'BadCount', 'a DELTA of no run'],
+    [delta({ touched: [] }), 'BadCursor', 'no slot touched'],
+    [delta({ runs: [{ timeStep: 0, records: [] }] }), 'BadCount', 'a run of no record'],
+    [delta({ runs: [{ timeStep: 0, records: [rec(1)] }, { timeStep: 0, records: [] }] }), 'BadCount', 'a later run of no record'],
+    [delta({ runs: [{ timeStep: -1, records: [rec(1)] }] }), 'Unencodable', 'a time step below 0'],
+    [delta({ runs: [{ timeStep: 2 ** 53, records: [rec(1)] }] }), 'UnsafeNumber', 'a time step past 2^53'],
+    [delta({ runs: [{ timeStep: 0, records: [rec(2 ** 53)] }] }), 'UnsafeNumber', 'a slot sequence past 2^53'],
+    [delta({ runs: [{ timeStep: 0, records: [rec(1, 0.5)] }] }), 'FloatNotYet', 'a float in a record'],
+    [delta({ sub: 2 ** 53, runs: [] }), 'BadCount', 'wire\'s name before UnsafeNumber'],
+    // A record's number past 2^53 is refused at the message's end, as the read refuses it, so
+    // the record's own later fault, a later run's and a later record's are named first.
+    [delta({ runs: [{ timeStep: 0, records: [{ ...rec(2 ** 53), body: { ...rec(1).body, change: { type: 'update', rows: ['\ud800'], path: [], at: null, value: 1 } } as LogRecord['body'] }] }] }), 'NotUtf8', 'a slot sequence past 2^53 in a record whose key is not UTF-8'],
+    [delta({ runs: [{ timeStep: 0, records: [rec(2 ** 53)] }, { timeStep: 0, records: [] }] }), 'BadCount', 'a slot sequence past 2^53, then a run of no record'],
+    [delta({ runs: [{ timeStep: 0, records: [rec(2 ** 53), rec(1, 0.5)] }] }), 'FloatNotYet', 'a slot sequence past 2^53, then a float'],
+    [delta({ runs: [{ timeStep: 0, records: [{ ...rec(1), body: { kind: 'change', numbers: { stream: 9n, number: 2 ** 53, floor: 2 ** 53 }, change: { type: 'update', rows: ['u1'], path: [], at: null, value: 1 } } }] }, { timeStep: 0, records: [] }] }), 'BadCount', 'a number and floor past 2^53, then a run of no record'],
+    [delta({ runs: [{ timeStep: 0, records: [{ ...rec(1), body: { kind: 'change', numbers: { stream: 9n, number: 2 ** 53, floor: 2 }, change: { type: 'update', rows: ['u1'], path: [], at: null, value: 1 } } }] }] }), 'UnsafeNumber', 'a number past 2^53'],
+    [delta({ runs: [{ timeStep: 2 ** 53, records: [rec(1)] }, { timeStep: 0, records: [] }] }), 'BadCount', 'a time step past 2^53, then a run of no record'],
+    [delta({ sub: 2 ** 53, runs: [{ timeStep: 0, records: [rec(1, 0.5)] }] }), 'FloatNotYet', 'a sub number past 2^53, then a float'],
+  ]
+  for (const [d, why, what] of cases) putRefuses(putDelta, d, why, what)
+})
+
+test('DELTA: the read refuses by wire\'s names, and a number past 2^53 only at its end', () => {
+  const recBytes = hex(write((w) => putRecord(w, rec(5))))
+  // Sub 1, slot 3 at (0, 7), then the runs.
+  const delta = (runs: string): Uint8Array => bytes('01' + '01' + '0300' + '0007' + runs)
+  assert.equal(readDelta(delta('01' + '00' + '01' + recBytes)).runs[0]?.records.length, 1)
+  refuses(() => readDelta(delta('00')), 'BadCount')
+  refuses(() => readDelta(delta('01' + '00' + '00')), 'BadCount')
+  refuses(() => readDelta(delta('02' + '00' + '01' + recBytes + '00' + '00')), 'BadCount')
+  refuses(() => readDelta(bytes('01' + '00' + '01' + '00' + '00')), 'BadCursor')
+  refuses(() => readDelta(delta('01' + '00' + '02' + recBytes)), 'PastEnd')
+  refuses(() => readDelta(delta('01' + '00' + '01' + recBytes + '00')), 'Trailing')
+  // A run's time step of 2^53, and a record's slot sequence of 2^53: wire reads both; the client
+  // refuses them, but only once every record and the trailing bytes are checked.
+  const wideStep = (tail: string): Uint8Array => write((w) => { w.raw(delta('01')); w.varintBig(2n ** 53n); w.raw(bytes('01' + recBytes + tail)) })
+  refuses(() => readDelta(wideStep('')), 'UnsafeNumber')
+  refuses(() => readDelta(wideStep('00')), 'Trailing')
+  const wideSeq = write((w) => {
+    const inner = write((v) => { v.u8(0); v.varintBig(2n ** 53n); v.u64(9n); v.varint(1); v.varint(1); v.raw(bytes('0101027531' + '00' + '01')) })
+    w.raw(delta('02' + '00' + '01'))
+    w.varint(inner.length)
+    w.raw(inner)
+    w.raw(bytes('00' + '01' + '03' + '0c' + '0000'))
+  })
+  // The second run's record is a kind 3, must-understand: wire's name wins over the first's 2^53.
+  refuses(() => readDelta(wideSeq), 'MustUnderstand')
+  // A sub number, a record's slot sequence, its number and its floor of 2^53, each alone:
+  // UnsafeNumber, but only once a byte after the runs is named Trailing.
+  const W53 = '8080808080808010'
+  const one = (f: { sub?: string, seq?: string, number?: string, floor?: string }, tail = ''): Uint8Array => {
+    const inner = bytes('00' + (f.seq ?? '05') + '0900000000000000' + (f.number ?? '03') + (f.floor ?? '02') + '0101027531' + '00' + '01')
+    return bytes((f.sub ?? '01') + '01' + '0300' + '0007' + '01' + '00' + '01' + hex(Uint8Array.of(inner.length)) + hex(inner) + tail)
+  }
+  assert.equal(readDelta(one({})).runs[0]?.records[0]?.seq, 5)
+  for (const f of [{ sub: W53 }, { seq: W53 }, { number: W53 }, { floor: W53 }]) {
+    refuses(() => readDelta(one(f)), 'UnsafeNumber', JSON.stringify(f))
+    refuses(() => readDelta(one(f, '00')), 'Trailing', JSON.stringify(f))
+  }
+})
+
+test('C-codec: a DELTA\'s must-understand record stops the read, and with subscribe.42 switched off is stepped over', () => {
+  // One run: a record of kind 3 (an expiry, slice 4), then a plain change.
+  const kind3 = '04' + '0c' + '05' + 'aabb'
+  const body = bytes('01' + '01' + '0300' + '0007' + '01' + '00' + '02' + kind3 + hex(write((w) => putRecord(w, rec(5)))))
+  refuses(() => readDelta(body), 'MustUnderstand')
+  try {
+    switchOff('subscribe.42')
+    const d = readDelta(body)
+    assert.deepEqual(d.runs[0]?.records.map((r) => r.body.kind), ['skipped', 'change'])
+    assert.deepEqual(d.runs[0]?.records[0]?.body, { kind: 'skipped', code: 3, bits: 0 })
+    assert.ok(offHits() > 0, 'the marker was not reached')
+  } finally { switchAllOn() }
+  // Change type 3 in a record of a kind a reader may skip still stops it (SHAPES 11.11 rule 3).
+  refuses(() => readDelta(bytes('01' + '01' + '0300' + '0007' + '01' + '00' + '01' + '02' + '17' + '05')), 'MustUnderstand')
+})
+
+test('the flow writers refuse a text that is not a string, and a list that is not a list, as Unencodable', () => {
+  putRefuses(putEnd, { sub: 1, code: 141, where: 5 as unknown as string, earliest: null }, 'Unencodable', 'a where that is a number')
+  const delta: Delta = { sub: 1, touched: [at(3, 0, 7)], runs: [{ timeStep: 0, records: [rec(5)] }] }
+  putRefuses(putDelta, { ...delta, runs: {} as unknown as Delta['runs'] }, 'Unencodable', 'runs that are not a list')
+  putRefuses(putDelta, { ...delta, runs: [{ timeStep: 0, records: 'r' as unknown as LogRecord[] }] }, 'Unencodable', 'records that are not a list')
+  putRefuses(putDelta, { ...delta, touched: 3 as unknown as SlotAt[] }, 'Unencodable', 'slots that are not a list')
+  putRefuses(putSub, { sub: 1, resource: R, selector: ONE_READ, mode: STATE, group: 0, cursor: [], key: 'u1' as unknown as string[] }, 'Unencodable', 'a key that is a string')
+  putRefuses(putSnap, { sub: 1, first: true, last: true, place: [at(3, 0, 7)], rows: [{ key: 'u1' as unknown as string[], version: { epoch: 0, seq: 1 }, value: 1 }] }, 'Unencodable', 'a row key that is a string')
+})
+
+test('END: each code round trips with its fields, and only with them', () => {
+  const end = (over: Partial<End>): End => ({ sub: 1, code: 143, where: null, earliest: null, ...over })
+  for (const e of [
+    end({}), end({ code: 72, sub: 4 }), end({ code: 142 }), end({ code: 105 }), end({ code: 106 }), end({ code: 107 }),
+    end({ code: 141, where: '10.0.0.3:7000' }), end({ code: 141, where: '' }),
+    end({ code: 104, earliest: [at(3, 0, 2), at(9, 2, 0)] }),
+  ]) assert.deepEqual(again(putEnd, (_, b) => readEnd(b), e), e)
+  const cases: [End, Why, string][] = [
+    [end({ code: 50 }), 'BadCode', 'code 50'],
+    [end({ code: 0 }), 'BadCode', 'code 0'],
+    [end({ code: 300 }), 'Unencodable', 'code 300'],
+    [end({ where: 'x' }), 'Unencodable', 'a where with end'],
+    [end({ code: 141 }), 'Unencodable', 'moved with no where'],
+    [end({ code: 104 }), 'Unencodable', 'expired with no earliest place'],
+    [end({ earliest: [at(1, 0, 1)] }), 'Unencodable', 'an earliest place with end'],
+    [end({ code: 104, earliest: [] }), 'BadCursor', 'an empty earliest place'],
+    [end({ sub: 2 ** 53 }), 'UnsafeNumber', 'a sub number past 2^53'],
+    [end({ sub: 2 ** 53, code: 50 }), 'BadCode', 'code 50, with a sub number past 2^53'],
+    [end({ sub: 2 ** 53, code: 104, earliest: [] }), 'BadCursor', 'an empty earliest place, with a sub number past 2^53'],
+  ]
+  for (const [e, why, what] of cases) putRefuses(putEnd, e, why, what)
+  refuses(() => readEnd(bytes('01' + '32')), 'BadCode')
+  refuses(() => readEnd(bytes('01' + '68' + '00')), 'BadCursor')
+  refuses(() => readEnd(bytes('01' + '8f' + '00')), 'Trailing')
+  refuses(() => readEnd(bytes('01' + '8d')), 'PastEnd')
+  refuses(() => readEnd(write((w) => { w.varintBig(2n ** 53n); w.u8(143) })), 'UnsafeNumber')
+  refuses(() => readEnd(write((w) => { w.varintBig(2n ** 53n); w.u8(143); w.u8(0) })), 'Trailing')
+})

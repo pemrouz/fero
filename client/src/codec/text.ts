@@ -100,8 +100,9 @@ export const putBytes = (w: Writer, b: Uint8Array): void => {
   w.raw(b)
 }
 
-/** A text: its UTF-8 length, then its UTF-8. */
+/** A text: its UTF-8 length, then its UTF-8. Anything but a string is refused Unencodable. */
 export const putText = (w: Writer, s: string): void => {
+  if (typeof s !== 'string') throw new Refused('Unencodable', `a text that is a ${typeof s}`)
   const len = utf8Len(s)
   w.varint(len)
   putUtf8(w, s, len)

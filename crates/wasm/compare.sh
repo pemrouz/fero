@@ -16,7 +16,8 @@
 #   SHARD  the shard of each configuration's seeds 1 to 1,000, as
 #          lead-sweep's --shard takes it. Default 0/10: 100 seeds a
 #          configuration, 800 in all.
-#   WORK   where the seed lines go. Default a fresh temporary folder.
+#   WORK   where the seed lines go. Default a fresh temporary folder,
+#          removed at the end; a folder given is kept.
 #
 # It needs Rust with the wasm32-unknown-unknown target and Node 22. Builds go
 # to CARGO_TARGET_DIR, or target/ at the root (the trap's to trap/ inside
@@ -27,7 +28,11 @@ ROOT=$(cd "$HERE/../.." && pwd)
 SHARD=${SHARD:-0/10}
 case "$SHARD" in *[!0-9/]*|/*|*/|*/*/*|'') echo "FAILED wasm compare: SHARD is i/n"; exit 1 ;; esac
 TARGET=${CARGO_TARGET_DIR:-$ROOT/target}
-WORK=${WORK:-$(mktemp -d)}
+if [ -z "${WORK:-}" ]; then
+  WORK=$(mktemp -d)
+  trap 'rm -rf "$WORK"' EXIT
+  trap 'exit 1' INT TERM
+fi
 mkdir -p "$WORK"
 W32=wasm32-unknown-unknown
 
@@ -134,8 +139,18 @@ case "${1:-check}" in
     case_ 'one side red' 0 1 "$L" "$L" '' "$R2" 1 '1 red seeds, 0 native and 1 WASM'
     case_ 'the lines differ' 0 0 "$L" 'base 1 10 00000000000000aa 3\n' '' '' 1 'lines differ'
     case_ 'no seed ran' 0 0 '' '' '' '' 1 'no seed ran'
+    # A run given no WORK leaves no folder behind, even when it fails.
+    t=$(mktemp -d)
+    TMPDIR=$t WORK='' sh "$0" none > /dev/null 2>&1
+    if [ -z "$(ls -A "$t")" ]; then
+      echo "ok case its own temporary folder is removed at the end"
+    else
+      echo "FAIL case its own temporary folder is left behind: $(ls -A "$t")"
+      bad=$((bad + 1))
+    fi
+    rm -rf "$t"
     if [ "$bad" != 0 ]; then echo "FAILED wasm compare selftest: $bad cases"; exit 1; fi
-    echo "ok wasm compare selftest: 8 cases"
+    echo "ok wasm compare selftest: 9 cases"
     ;;
   *) echo "usage: sh crates/wasm/compare.sh [check|trap|selftest]"; exit 2 ;;
 esac

@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Reader, Writer } from '../src/codec/num.ts'
 import { type Change } from '../src/codec/change.ts'
-import { type Guard, type AskItem, putAskWrite, readAskWrite, putAskMark, readAskItem, checkMark } from '../src/codec/ask.ts'
+import { type Guard, type AskItem, putAskWrite, readAskWrite, putAskMark, readAskItem, checkMark, readStage } from '../src/codec/ask.ts'
 import { hex, bytes, refuses, readRefuses, write } from './bytes.ts'
 
 test('asks: every guard round trips, marked or not', () => {
@@ -100,4 +100,15 @@ test('asks: change type 3 is refused before any other fault in a write\'s kind b
     readRefuses(b, readAskWrite, 'BadKind')
     readRefuses(b, readAskItem, 'BadKind')
   }
+})
+
+test('a stage is read as wire reads it, and a refused stage leaves the reader where it was', () => {
+  const r = new Reader(bytes('00ee'))
+  assert.equal(readStage(r), 0)
+  assert.equal(r.at, 1)
+  readRefuses(bytes('01'), readStage, 'NotZero')
+  readRefuses(bytes('02ee'), readStage, 'NotZero')
+  readRefuses(bytes('03'), readStage, 'BadCode')
+  readRefuses(bytes('ff'), readStage, 'BadCode')
+  readRefuses(bytes(''), readStage, 'PastEnd')
 })
