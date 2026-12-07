@@ -134,13 +134,13 @@ fn the_scripts_with_calls_pass_on_the_kernels_path_but_the_one_the_free_list_owe
 fn the_event_tables_are_green_and_a_rule_no_marker_holds_does_not_bite() {
     let (code, out) = run(&["kernel-events"]);
     assert_eq!(code, Some(0));
-    assert!(out.ends_with("ok kernel-events: 26 of 26 tables green\n"), "{out}");
+    assert!(out.ends_with("ok kernel-events: 30 of 30 tables green\n"), "{out}");
     // No marker holds this id, so switched off it changes nothing: no table
     // goes red, and the run says the rule does not bite.
     let (code, out) = run(&["kernel-events", "--off", "no-such-rule.1"]);
     assert_eq!(code, Some(1));
     assert!(out.contains("table new-copy (E12): green, and green with no-such-rule.1 off\n"), "{out}");
-    assert!(out.ends_with("FAIL kernel-events --off no-such-rule.1: no table goes red, of 26\n"), "{out}");
+    assert!(out.ends_with("FAIL kernel-events --off no-such-rule.1: no table goes red, of 30\n"), "{out}");
 }
 
 #[test]
@@ -158,7 +158,8 @@ fn each_rule_step_b4_marks_bites_in_the_apply_tables() {
     // off: a take record writes no row. Of step D2's six tables of
     // hand-ins, one goes red, with `row-store.1` off: it sets one row twice
     // and reads the rows after, so that id turns 10 red. The other two ids
-    // are about field writes, and a table of hand-ins applies none.
+    // are about field writes, and a table of hand-ins applies none. Step
+    // D3's four tables stay green with each off: none reads a row.
     for id in ["fold-all.1", "row-version.1", "row-store.1"] {
         let (code, out) = run(&["kernel-events", "--off", id]);
         assert_eq!(code, Some(0), "{out}");
@@ -178,7 +179,7 @@ fn each_rule_step_b4_marks_bites_in_the_apply_tables() {
             }
         };
         assert!(
-            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 26 tables red\n")),
+            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 30 tables red\n")),
             "{id}: {out}"
         );
     }
@@ -253,22 +254,29 @@ fn each_rule_step_b7_marks_bites_in_its_events_table() {
     // write that waited beside the call, or the log end built again. Since
     // step D2 so do a hand-in's tables at a drop and at a loss: each reads
     // the `unknown` of a handed-in write, or the sequences a new call
+    // takes on the log end built again. Since step D3 so do its tables
+    // that end in a loss or hold a drop: two read the `unknown` of a write
+    // that waited at a loss, and the drop's reads the sequence a write
     // takes on the log end built again.
     let ids: [(&str, &[&str]); 4] = [
-        ("writer-judging.3", &["call-drop (E5)", "loss (E9)", "call-loss (E9)", "hand-loss (E9)"]),
+        (
+            "writer-judging.3",
+            &["retry-part (E2)", "call-drop (E5)", "loss (E9)", "call-loss (E9)", "hand-loss (E9)", "retry-loss (E9)"],
+        ),
         (
             "writer-judging.5",
             &[
                 "drop (E5)",
                 "call-drop (E5)",
                 "hand-drop (E5)",
+                "retry-drop (E5)",
                 "gain (E8)",
                 "loss (E9)",
                 "call-loss (E9)",
                 "hand-loss (E9)",
             ],
         ),
-        ("writer-judging.11", &["drop (E5)", "call-drop (E5)", "hand-drop (E5)"]),
+        ("writer-judging.11", &["drop (E5)", "call-drop (E5)", "hand-drop (E5)", "retry-drop (E5)"]),
         ("row-store.9", &["apply-rows (E7)", "gain (E8)", "loss (E9)", "cut (E10)"]),
     ];
     for (id, tables) in ids {
@@ -280,7 +288,7 @@ fn each_rule_step_b7_marks_bites_in_its_events_table() {
         assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
         let reds = tables.len();
         assert!(
-            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 26 tables red\n")),
+            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 30 tables red\n")),
             "{id}: {out}"
         );
     }
@@ -298,7 +306,7 @@ fn each_rule_step_b8_marks_bites_in_its_events_table() {
         assert_eq!(code, Some(0), "{out}");
         assert!(out.contains(&format!("table {table}: green, and red with {id} off: ")), "{id}: {out}");
         assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
-        assert!(out.ends_with(&format!("ok kernel-events --off {id}: it bites: 1 of 26 tables red\n")), "{id}: {out}");
+        assert!(out.ends_with(&format!("ok kernel-events --off {id}: it bites: 1 of 30 tables red\n")), "{id}: {out}");
     }
 }
 
@@ -348,10 +356,12 @@ fn each_rule_step_d2_marks_bites_in_a_hand_ins_table() {
     // in its call's stream under its call's number, so it is a repeat,
     // in every table that hands a write in for a running call; a hand-in
     // whose call does not run is judged all the same, in every table with
-    // a late hand-in on a copy that leads. A new copy stays green.
+    // a late hand-in on a copy that leads. A new copy stays green. Since
+    // step D3 its table of the rule hands a write in too, and goes red
+    // with `stream-numbers.12` off.
     let ids: [(&str, &[&str]); 3] = [
         ("writer-judging.9", &["hand (E3)"]),
-        ("stream-numbers.12", &["hand (E3)", "hand-threw (E3)", "hand-drop (E5)", "hand-loss (E9)"]),
+        ("stream-numbers.12", &["retry (E2)", "hand (E3)", "hand-threw (E3)", "hand-drop (E5)", "hand-loss (E9)"]),
         ("stream-numbers.13", &["hand-late (E3)", "hand-drop (E5)", "hand-loss (E9)"]),
     ];
     for (id, tables) in ids {
@@ -363,7 +373,7 @@ fn each_rule_step_d2_marks_bites_in_a_hand_ins_table() {
         assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
         let reds = tables.len();
         assert!(
-            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 26 tables red\n")),
+            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 30 tables red\n")),
             "{id}: {out}"
         );
     }
@@ -375,6 +385,68 @@ fn each_rule_step_d2_marks_bites_in_a_hand_ins_table() {
     let end =
         "table hand-end (E3): green, and red with writer-judging.10 off: the call taken second, ended first, waits: ";
     assert!(out.contains(end), "{out}");
+}
+
+#[test]
+fn the_rule_step_d3_marks_bites_in_its_four_tables_and_in_no_older_one() {
+    // Step D3 (the kernel's design, 5.2 and 5.4 gate 10). It writes one
+    // site, `stream-numbers.16`'s: off, an ask behind a live call is not
+    // refused `retry`, and the steps below judge it. Each of step D3's
+    // four tables goes red at its first refusal, where the ask is taken
+    // instead, and no older table goes red: 4 of 30. A new copy stays
+    // green.
+    let id = "stream-numbers.16";
+    let (code, out) = run(&["kernel-events", "--off", id]);
+    assert_eq!(code, Some(0), "{out}");
+    let first = [
+        ("retry (E2)", "writer 1's next write to `p`, behind its live call"),
+        ("retry-part (E2)", "its write to `p`, behind its live call"),
+        ("retry-drop (E5)", "writer 1's write behind its call"),
+        ("retry-loss (E9)", "its write behind the call"),
+    ];
+    for (table, refusal) in first {
+        let red = format!("table {table}: green, and red with {id} off: {refusal}: `retry` at once, ");
+        assert!(out.contains(&red), "{table}: {out}");
+    }
+    assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{out}");
+    assert!(out.ends_with(&format!("ok kernel-events --off {id}: it bites: 4 of 30 tables red\n")), "{out}");
+    // An older id switched off turns a table of step D3's red where the
+    // table reads what that id holds; each was read before it was pinned
+    // here. The stream check, the slot's sequence, a call's take record
+    // and an answer's wait for its commit are read by all four. The two
+    // that give a tail to a drop or to a gain read its checksum. The one
+    // with a hand-in reads its stream. The two that end in a loss with a
+    // write waiting read its `unknown`; and the drop's reads the log end
+    // built again.
+    let all = ["retry (E2)", "retry-part (E2)", "retry-drop (E5)", "retry-loss (E9)"];
+    let older: [(&str, &[&str]); 10] = [
+        ("stream-numbers.4", &all),
+        ("record-key.1", &all),
+        ("slot-sequence.1", &all),
+        ("stream-numbers.5", &all),
+        ("writer-judging.10", &all),
+        ("batch-checksum.1", &["retry-drop (E5)", "retry-loss (E9)"]),
+        ("stream-numbers.12", &["retry (E2)"]),
+        ("writer-judging.3", &["retry-part (E2)", "retry-loss (E9)"]),
+        ("writer-judging.5", &["retry-drop (E5)"]),
+        ("writer-judging.11", &["retry-drop (E5)"]),
+    ];
+    for (id, tables) in older {
+        let (code, out) = run(&["kernel-events", "--off", id]);
+        assert_eq!(code, Some(0), "{out}");
+        for table in all {
+            let red = out.contains(&format!("table {table}: green, and red with {id} off: "));
+            assert_eq!(red, tables.contains(&table), "{id}, {table}: {out}");
+        }
+    }
+    // The ids that are about applied rows, notices and reads turn none of
+    // the four red: no table of step D3's reads a row.
+    for id in ["fold-all.1", "row-version.1", "row-store.1", "row-store.3", "row-store.4"] {
+        let (_, out) = run(&["kernel-events", "--off", id]);
+        for table in all {
+            assert!(out.contains(&format!("table {table}: green, and green with {id} off\n")), "{id}, {table}: {out}");
+        }
+    }
 }
 
 #[test]
