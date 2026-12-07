@@ -128,6 +128,8 @@ Shape state: **draft**. Built in slice 1.
 | 5 | per slot: slot | `u16` | Which slot | P |
 | 6 | per slot: position | as 3.1 | The reader's place in that slot | S (field) |
 
+**One legal form** (a draft, for slice 1's codec). A count of at most 4,096; slots strictly rising, so none twice, each below 4,096; each position within 3.1's bound. A count of 0 is legal only where a shape says so, as a `SUB`'s "from now" (7.6). The slots touched of a `DELTA` (7.6 field 2) follow the same rules, with at least one slot.
+
 As text, a cursor is these bytes in base64url: 28 to 35 characters for one partition *(checked: API 3.10, E-56)*, 4 to 13 KB for a whole resource *(reasoned there)*. Slots in a run could be packed tighter; that is question 29.
 
 Rules that depend on section 3: `slot-sequence`, `fence-tokens`, `subscribe`, `restore-mark` (later), `srchi-marks`, `slot-move`, `lock-rows`.
@@ -346,10 +348,10 @@ One link joins a pair of machines and serves every group and resource they share
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
 | 1 | magic | `u8`: `0xF5` | Says "a fero v5 frame" | N |
-| 2 | protocol version | `u8` | The sender's protocol version, on every frame | S (`cluster-version.1`), P (size) |
+| 2 | protocol version | `u8` | The sender's protocol version, on every frame. 1 in slice 1 | S (`cluster-version.1`), P (size) |
 | 3 | reserved | `u16` | Zero | N |
-| 4 | body length | `u32` | Bytes of all the messages. A frame over its cap ends the link | P |
-| 5 | header checksum | `crc` | Over fields 1 to 4 and over each message's bytes that no batch checksum covers | S (the frame header has its own checksum), O question 10 for its reach |
+| 4 | body length | `u32` | Bytes of all the messages. A frame over its cap ends the link. A reader is given its cap by its caller; slice 1 gives 2^22 bytes, section 1's 4 MB, the largest frame there is (a catch-up frame), and question 27 settles the exact counts of section 1's limits | P |
+| 5 | header checksum | `crc` | One CRC over fields 1 to 4, then over each message's bytes in order, leaving out only the bytes of each batch (5.3) a message carries, which have their own checksum: the batches of an `APPEND`, and later of a `REPAIRED`. A `DELTA`'s records are not a batch, so it covers them (question 10) | S (the frame header has its own checksum), O question 10 for its reach |
 | 6 | messages | 7.2, one after another | | S |
 
 ### 7.2 A message
@@ -357,7 +359,7 @@ One link joins a pair of machines and serves every group and resource they share
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
 | 1 | verb | `u8` | Section 11.1 | S (20 verbs), P (codes) |
-| 2 | flags | `u8` | By verb. A bit a verb does not name must be zero | P |
+| 2 | flags | `u8` | By verb. A bit a verb does not name must be zero: a message with one does not decode (`links.3`). A `SUB` names none in slice 1 | P |
 | 3 | length | `u32` | Bytes of the body. Fixed size, so it can be filled in last | P |
 | 4 | body | by verb | Sections 7.3 to 7.6 | |
 
@@ -381,7 +383,7 @@ A receiver that meets a verb it does not know ends the link *(reasoned: fail clo
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
 | 1 | clock | `u64`, milliseconds since 1970 | The sender's clock, for writer time | S (field), P (size and unit) |
-| 2 | says of itself | flags: bit 0 draining, bit 1 retiring | What the sender says of itself | S (field), P (encoding) |
+| 2 | says of itself | the message's flags (7.2 field 2), no body byte: bit 0 draining, bit 1 retiring | What the sender says of itself | S (field), P (encoding) |
 
 **`DOOR`** carries the handshake's proofs: each side's proof covers both nonces the two `HELLO`s carried, so it cannot be replayed or sent back *(checked: `cluster-credentials.1`, `cluster-credentials.2`)*. The nonces ride `HELLO`, not `DOOR`, as in v4's door, which saves a round trip on every new link. **`DIAG`** serves the debugger. Both are built in slice 7. Their other fields are O (question 28).
 
@@ -441,6 +443,8 @@ Rules that depend on it: `raft-log`, `raft-term-vote`, `raft-commit`, `raft-conf
 | 17 | not used | | Was a write's mark, as 5.2 fields 8 to 10. A marked write is now bit 6 of its kind byte with the ask's stream and number (fields 5 and 6). The number is not reused | dropped |
 | 18 | call: method and argument | `text`, then a value | For ask kind 2 | S (field), P (encoding) |
 
+**The ask's order and flags** (a draft, for slice 1's codec). The fields come in the table's order. Fields 1 to 3 and 5 to 13 are in every ask; field 4 only with flag bit 0. Then field 13's writes, each field 14 then field 15 (16 is not drafted; 17 is dropped); then field 18, for a call. A write (kind 1) has a count of 1 in slice 1, a call (kind 2) and a hint (kind 5) a count of 0. Kinds 3 and 4 have no fields drawn yet, so a slice 1 reader does not decode them. Flag bit 0: the resource check (field 4). Bit 1 is kept for the trace context of slice 7.
+
 **The ask's numbers** (fields 5, 6, 7 and 10; question 9, closed for slice 1). An ask other than a root call is one step of one stream: one write or one call, with one number. The four fields are always present, each at its place in the table's order: field 5 a `u64`, least significant byte first, and fields 6, 7 and 10 each a shortest-form `varint` (section 1). They are the four numbers the leader-path model's ask carries, `stream`, `number`, `floor` and `before` *(checked: `crates/sim/src/lead.rs`, `Ask`)*. How an ask of more than one write (field 13 above 1) takes its numbers is not drafted: slice 1's kernel refuses such an ask by name until the slice's page says how its writes are numbered and judged (`crates/kernel/DESIGN.md`, 2.5).
 
 A room write, a deriver's bump and the admin asks take their fields in their own slices (O). So does the W3C trace context OPS-11(b) wants on every ask: it takes flag bit 1 when slice 7 drafts it.
@@ -452,15 +456,17 @@ A room write, a deriver's bump and the admin asks take their fields in their own
 | 1 | ask number | `varint` | Which ask this answers | S (rule), N (field) |
 | 2 | stage | `u8` | Section 11.6: received, replicated, or the committed result | S (LAYERS 7), P (codes) |
 | 3 | code | `u8` | 0 for done, else a refusal code of section 11.7 | S (names), O question 19 |
-| 4 | version | a position, 3.1; when done | The row's version at this write | S (`ack.version`, V5-13), P (encoding) |
+| 4 | version | a position, 3.1; with flag bit 3 | The row's version at this write: on a done answer to a write, but for a skipped one and a bare mark's | S (`ack.version`, V5-13), P (encoding) |
 | 5 | skipped | flag bit 0 | A write at or below its stream's high mark whose answer is no longer kept: handled before, not applied | S (`stream-numbers.8`), P (encoding) |
-| 6 | retry after | `varint` milliseconds; with `no-leader`, `moved`, `retry` and the "not now" codes | When to try again | S (field), P (encoding) |
-| 7 | where | `text`, an address; with `moved` | The server to ask instead | S (field), P (encoding) |
-| 8 | current | a position; with `conflict` and `fenced` | The version or token the leader holds | S (field), P (encoding) |
-| 9 | reason | `text`; with `rule`, `invalid`, `schema`, `threw` | The author's own words | S (field), P (encoding) |
-| 10 | result | a value; for a call | What the method returned | S (field), question 2 |
-| 11 | method table version | `varint` | A newer number tells the client to fetch the table again | S (a reading of LAYERS 7), O question 26 |
-| 12 | resource check answer | when flag bit 1 is set, in order: (1) the resource id `id16`; (2) the protocol version `u8`; (3) the home group's incarnation `varint`; (4) the method table: a `varint` count, 0 until `methods.6` (slice 4); (5) the layout: a `varint` count of runs, each a slot table run as section 8 draws it: first slot `u16`, length `varint`, group number `u16`, then the slot's version as four zero bytes until question 13 settles it; (6) the groups: a `varint` count, each as section 8's group record: group number `u16`, incarnation `varint`, a `varint` count of members, each its peer id `u64`, member id `id16` and address `text`; then the leader hint, a member index `u8`, 255 for none | Answers field 4 of the ask, on a done answer to a hint or to a write that carried the check. Slice 1 has no home log records (section 8), so the answer carries the layout. About 250 bytes for two groups of three *(arithmetic, 8-byte addresses)*, once a link a resource. It stays after slice 2 (BUILD 3.2 guard 2) | N (slice 1's form), O question 26 |
+| 6 | retry after | `varint` milliseconds; with `no-leader`, `moved`, `retry` and the "not now" codes (70 to 89), and only with them | When to try again; 0 for at once | S (field), P (encoding) |
+| 7 | where | `text`, an address; with `moved`, and only with it | The server to ask instead | S (field), P (encoding) |
+| 8 | current | a position; with `conflict` and `fenced`, and only with them | The version or token the leader holds | S (field), P (encoding) |
+| 9 | reason | `text`; with `rule`, `invalid`, `schema`, `threw`, and only with them | The author's own words | S (field), P (encoding) |
+| 10 | result | a value; with flag bit 2, on a done answer to a call | What the method returned | S (field), question 2 |
+| 11 | method table version | `varint`, in every answer; 0 until `methods.6` (slice 4) | A newer number tells the client to fetch the table again | S (a reading of LAYERS 7), O question 26 |
+| 12 | resource check answer | when flag bit 1 is set, in order: (1) the resource id `id16`; (2) the protocol version `u8`; (3) the home group's incarnation `varint`; (4) the method table: a `varint` count, 0 until `methods.6` (slice 4); (5) the layout: a `varint` count of runs, each a slot table run as section 8 draws it: first slot `u16`, length `varint`, group number `u16`, then the slot's version as four zero bytes until question 13 settles it; (6) the groups: a `varint` count, each as section 8's group record: group number `u16`, incarnation `varint`, a `varint` count of members, each its peer id `u64`, member id `id16` and address `text`; then the leader hint, a member index `u8`, 255 for none | Answers field 4 of the ask, on the answer to a hint or to a write that carried the check, whatever the write's code but `wrong-cluster`. Slice 1 has no home log records (section 8), so the answer carries the layout. About 250 bytes for two groups of three *(arithmetic, 8-byte addresses)*, once a link a resource. It stays after slice 2 (BUILD 3.2 guard 2) | N (slice 1's form), O question 26 |
+
+**The answer's flags and order** (a draft, for slice 1's codec). The bytes say which fields follow, so a reader needs no memory of the ask. Bit 0: skipped (field 5). Bit 1: the resource check's answer follows (field 12). Bit 2: a result follows (field 10). Bit 3: a version follows (field 4). Fields 1 to 3 and 11 are in every answer; the others follow in the table's order when their bit or code says so. One legal form: bits 0, 2 and 3 only with code 0; bit 0 with bit 3 clear; bits 2 and 3 not both; bit 1 never with `wrong-cluster`, since a failed check is answered with it clear. A check that passed puts field 12 on the ask's answer whatever its code: a write that carried the check and met `conflict` still tells the client the layout.
 
 Rules that depend on it: `stream-numbers`, `client-sessions`, `caller-keys`, `writer-judging`, `slot-table`, `route-smart`, `route-forward`, `srchi-marks`, `fence-tokens`, `ack-stages` (later), `cluster-version`, `soft-directory`, `restore-mark` (later).
 
@@ -486,8 +492,8 @@ Slice 1 builds one selector: a whole resource, with resume from the ring. Fan-ou
 |---|---|---|---|---|
 | 1 | sub number | `varint` | | N |
 | 2 | format | `u16` | Section 11.9. 1 is "rows as key, version and bytes" | S (a picture names its format), P (size) |
-| 3 | part | flags: bit 0 first, bit 1 last | A picture too big for one frame comes in parts, between a first and a last | S (begin and end markers, DESIGN-V5 4.1), P (encoding) |
-| 4 | cursor | as 3.3 fields 4 to 6; in the last part | The picture's place, one position per slot it covers | S |
+| 3 | part | the message's flags (7.2 field 2), no body byte: bit 0 first, bit 1 last; a picture in one part sets both | A picture too big for one frame comes in parts, between a first and a last | S (begin and end markers, DESIGN-V5 4.1), P (encoding) |
+| 4 | cursor | as 3.3 fields 4 to 6; with flag bit 1, the last part | The picture's place, one position per slot it covers | S |
 | 5 | count | `varint` | Rows in this part | P |
 | 6 | per row: key | as the row key's list of 5.1 field 2: a `varint` count, then the steps | The row's key | S (field), P (encoding: this page's two lists, question 34) |
 | 7 | per row: version | a position | The row's version | S |
@@ -513,7 +519,7 @@ Why runs *(reasoned)*: the API gives every log entry its batch's writer time (`e
 | 1 | sub number | `varint` | | N |
 | 2 | code | `u8` | Section 11.7: `moved`, `expired`, `retry`, `end`, `backpressure` (a link past its byte cap, before it is cut, `subscribe.31`), `bad-cursor`, and for views `redeployed`, `view-too-big` | S (names), O question 19 |
 | 3 | where | `text`; with `moved` | The server that serves it now | S (field), P (encoding) |
-| 4 | earliest | a cursor; with `expired` | The oldest place still kept | S (field), P (encoding) |
+| 4 | earliest | as 3.3 fields 4 to 6, as `SUB` field 6; with `expired`, and only with it | The oldest place still kept | S (field), P (encoding) |
 
 **`CREDIT`** paces a link. It is built in slice 4. In slice 1 a slow link is cut with `END backpressure` on each of its subscriptions (question 18, closed for slice 1). Fields: sub number, credits as a `varint` (O).
 
