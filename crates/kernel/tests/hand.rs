@@ -587,6 +587,44 @@ fn a_handed_in_write_to_another_slot_takes_that_slots_sequence() {
 }
 
 #[test]
+fn a_handed_in_write_for_a_slot_the_log_does_not_hold_open_is_moved_at_once_and_the_run_goes_on() {
+    // `slot-table.1`, held without a switch, as an ask's write's
+    // (`tests/judge.rs`; DESIGN 2.5 step 0). Of its two slots the group
+    // holds only the call's partition's.
+    let mine = u32::from(slot_of(P.as_bytes(), 1));
+    let mut t = T { g: group(&GroupOpts { held: (mine, 1), ..OPTS }), ..T::follower() };
+    t.gain(2, &[]);
+    let q = other_partition();
+    let c = t.running("y");
+    // The second of three changes is for the other slot. It is answered
+    // `moved` at once, with the call's token and its number in the run,
+    // though the first one's answer waits.
+    let ws = [set(1, "a", 1), set(2, "a", 1).part(q), set(3, "b", 2)];
+    assert_eq!(t.hand(c, End::Goes, &ws), [refused(c, MOVED)]);
+    assert_eq!(t.hands(), [(0, 2)]);
+    assert!(t.fx.answers.iter().all(|a| a.server.is_none()), "the group names no server");
+    #[cfg(feature = "tally")]
+    {
+        use kernel::Verdict::{Moved, Taken};
+        assert_eq!(t.judged(), [(Taken(v(2)), Some(2), 2), (Moved, None, 0), (Taken(v(3)), Some(3), 3)]);
+    }
+    // Nothing of the other slot changes, and the two for the slot held
+    // are logged as ever.
+    let other = format!("slot: {}", 1 - mine);
+    let of_other: Vec<String> = t.whole_end().into_iter().filter(|e| e.contains(&other)).collect();
+    assert_eq!(of_other, [format!("Seq {{ slot: {}, seq: 0 }}", 1 - mine)], "the other slot's sequence, still 0");
+    assert_eq!(t.waiting(), [(done(c, 2), 1), (done(c, 3), 3)]);
+    // The run goes on: its end waits for its records and then answers.
+    assert!(t.hand(c, End::Ended(Value::Int(9)), &[]).is_empty());
+    let data = t.seal();
+    assert_eq!(record_bytes(&data), [own_record(&ws[0], 2), own_record(&ws[2], 3)]);
+    let term = t.term.unwrap();
+    t.step(Input::Appended { index: 2, term });
+    assert_eq!(t.commit(2), [done(c, 2), done(c, 3), ended(c, 0)]);
+    assert_eq!(t.ends(), [(2, bytes(&Value::Int(9)))]);
+}
+
+#[test]
 fn a_run_of_numbers_may_skip_and_a_hand_in_with_nothing_says_nothing() {
     let mut t = T::new(2);
     let c = t.running("y");

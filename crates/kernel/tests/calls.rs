@@ -421,6 +421,30 @@ fn a_call_that_meets_gap_is_refused_at_once_and_nothing_is_kept() {
 }
 
 #[test]
+fn a_call_for_a_slot_the_log_does_not_hold_open_is_moved_at_once_and_none_runs() {
+    // `slot-table.1`, held without a switch, as a write's (`tests/judge.rs`;
+    // DESIGN 2.5 step 0). Of two slots the group holds only the one the
+    // calls' partitions do not hash to.
+    let mine = u32::from(slot_of(b"p", 1));
+    let mut t = T { g: group(&GroupOpts { held: (1 - mine, 1), ..OPTS }), ..T::follower() };
+    t.gain(2, &[]);
+    let end = t.end();
+    for c in [call("a", 1), call("b", 2).copy(1)] {
+        assert_eq!(t.judge(c), [refused(c, MOVED)], "moved goes at once, on every copy");
+        assert!(t.fx.answers.iter().all(|a| a.server.is_none()), "the group names no server");
+        #[cfg(feature = "tally")]
+        assert_eq!(t.judged(), [(kernel::Verdict::Moved, None, 0)]);
+    }
+    assert_eq!((t.end(), t.g.open().1, t.waiting()), (end, 0, vec![]), "no take record, and the stream is not found");
+    assert!(t.take().is_empty(), "no call to hand up");
+    assert_eq!(t.lose(), [], "and none runs");
+    // A group that holds the slot takes the same call.
+    let mut k = T { g: group(&GroupOpts { held: (mine, 1), ..OPTS }), ..T::follower() };
+    k.gain(2, &[]);
+    assert_eq!((k.judge(call("a", 1)), k.g.open().1), (vec![], 1));
+}
+
+#[test]
 fn a_calls_floor_drops_the_answers_kept_below_it() {
     let mut t = T::new(2);
     // A write, then a call of the same writer whose floor is past the
