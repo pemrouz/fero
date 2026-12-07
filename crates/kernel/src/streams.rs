@@ -213,8 +213,10 @@ impl Layer {
 
     /// Notes a record of number `k.number` with the writer's `floor`: the
     /// mark rises to it unless `raise` is off, the answers below the floor
-    /// go, and its answer is kept.
-    pub(crate) fn note(&mut self, mut spill: SpillOf<'_>, floor: u64, k: Kept, raise: bool) {
+    /// go, and its answer is kept. Gives whether it went the long way, by
+    /// the walk, which this file's tests count.
+    #[inline]
+    pub(crate) fn note(&mut self, spill: SpillOf<'_>, floor: u64, k: Kept, raise: bool) -> bool {
         self.noted = true;
         if raise {
             self.mark = self.mark.max(k.number);
@@ -222,6 +224,21 @@ impl Layer {
         // An answer is kept until the writer's floor passes it. Off, every
         // answer kept before goes.
         let keep = rule!("stream-numbers.9", floor, off = u64::MAX);
+        // The steady note: one answer at home, none in the spill, and the
+        // floor past it. It goes and the new one takes its room, as the
+        // walk of every other note would leave them.
+        if self.n == 1 && !self.more && self.home[0].number < keep {
+            self.home[0] = k;
+            return false;
+        }
+        self.note_any(spill, keep, k);
+        true
+    }
+
+    /// Every other note: the answers below `keep` go, and `k` is kept in
+    /// its place by number.
+    #[inline(never)]
+    fn note_any(&mut self, mut spill: SpillOf<'_>, keep: u64, k: Kept) {
         while self.n > 0 && self.home[0].number < keep {
             self.pop_front(&mut spill);
         }
@@ -351,6 +368,9 @@ pub(crate) struct Streams {
     /// cell.
     #[cfg(feature = "tally")]
     handed: core::cell::Cell<u64>,
+    /// How many notes went the long way, in this file's tests.
+    #[cfg(test)]
+    walks: u64,
 }
 
 /// The first size of the index.
@@ -376,6 +396,8 @@ impl Streams {
             finds: 0,
             #[cfg(feature = "tally")]
             handed: core::cell::Cell::new(0),
+            #[cfg(test)]
+            walks: 0,
         }
     }
 
@@ -407,6 +429,18 @@ impl Streams {
     #[cfg(not(feature = "tally"))]
     #[inline]
     fn hand(&self, _: u64) {}
+
+    /// Counts a note that went the long way, by the walk, in this file's
+    /// tests: a steady note, whose floor passes the one answer its layer
+    /// holds, goes the short way and counts none.
+    #[cfg(test)]
+    fn walk(&mut self, walked: bool) {
+        self.walks += u64::from(walked);
+    }
+
+    #[cfg(not(test))]
+    #[inline]
+    fn walk(&mut self, _: bool) {}
 
     /// How many streams the table holds, as a count of streams handed out.
     fn every(&self) -> u64 {
@@ -453,10 +487,12 @@ impl Streams {
 
     /// Notes a record in a layer of the stream numbered `id`
     /// ([`Layer::note`]).
+    #[inline]
     pub(crate) fn note(&mut self, id: u32, side: Side, floor: u64, k: Kept, raise: bool) {
         self.hand(1);
         let spill = SpillOf { spills: self.spills.as_mut_slice(), id, side };
-        self.list[ix(id)].layer(side).note(spill, floor, k, raise);
+        let walked = self.list[ix(id)].layer(side).note(spill, floor, k, raise);
+        self.walk(walked);
     }
 
     /// The answer a layer of the stream numbered `id` keeps for `number`.
@@ -766,6 +802,41 @@ mod tests {
             }
             assert_eq!(s.kept(id, Side::End, 1_000).map(|k| k.at), Some(1_000), "settled");
         }
+    }
+
+    /// The steady note's short way, counted: once each layer holds one
+    /// answer, a note whose floor passes it puts the new answer in its room
+    /// and walks nothing, on both layers of every stream. A note whose
+    /// floor does not pass it goes the long way and counts, so the count
+    /// can rise.
+    #[test]
+    fn a_steady_note_takes_the_short_way() {
+        let mut s = Streams::new();
+        let ids: Vec<u32> = (0..64u16).map(|slot| s.find(slot, 7)).collect();
+        for &id in &ids {
+            s.note(id, Side::End, 1, kept(1), true);
+            s.note(id, Side::Applied, 1, Kept { at: 1, ..kept(1) }, true);
+        }
+        // A layer's first note finds no answer to replace: the long way.
+        assert_eq!(s.walks, 128);
+        for n in 2..=1_000u64 {
+            for &id in &ids {
+                s.note(id, Side::End, n, kept(n), true);
+                s.note(id, Side::Applied, n, Kept { at: n, ..kept(n) }, true);
+            }
+        }
+        assert_eq!(s.walks, 128, "a steady note walked");
+        for &id in &ids {
+            for side in [Side::End, Side::Applied] {
+                let held: Vec<u64> = s.each(id, side).map(|k| k.number).collect();
+                assert_eq!(held, [1_000], "the new answer in the old one's room");
+            }
+            assert_eq!((s.mark(id), s.get(id).applied.mark), (1_000, 1_000));
+        }
+        // A floor that does not pass the answer kept: both stay, by the walk.
+        s.note(ids[0], Side::End, 1_000, kept(1_001), true);
+        assert_eq!(s.walks, 129);
+        assert_eq!(s.each(ids[0], Side::End).map(|k| k.number).collect::<Vec<_>>(), [1_000, 1_001]);
     }
 
     /// CP10's layout: a kept answer is 32 bytes, and a stream two cache
