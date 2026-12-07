@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const env = path.resolve(here, '../src/rule-env.ts')
-const FILES = ['open', 'write', 'answer', 'link'].map((f) => path.join(here, `${f}.test.ts`))
+const FILES = ['open', 'write', 'answer', 'link', 'gaps'].map((f) => path.join(here, `${f}.test.ts`))
 
 /** The 24 ids C4's files mark (2.12 pick 12). */
 export const IDS = [

@@ -1,0 +1,344 @@
+// What C4's second review found no test for (client DESIGN 2.12): the dials against the page's
+// values, the code table against SHAPES 11.7, the outcomes, the holes, the checks at issue, the
+// links, the opens and a few small points. Each test goes red on the mistake it names.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { AGAIN_MS, Client, GAP_MS, SESSIONS, WRITE_MS } from '../src/client.ts'
+import { CALL_MS } from '../src/call.ts'
+import { FeroError, codeName } from '../src/error.ts'
+import { streamHex } from '../src/owner.ts'
+import { HEAD_MOST } from '../src/write.ts'
+import { open } from '../src/index.ts'
+import { isNamed } from '../src/codec/answer.ts'
+import { CAP, HELLO, readFrame } from '../src/codec/frame.ts'
+import { readHello } from '../src/codec/link.ts'
+import { MARK_STREAM } from '../src/codec/record.ts'
+import { type Got, type Reply, Script, keyIn, layout, opened, settle, settled } from './script.ts'
+
+/** The lens as app code holds it, untyped. */
+type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
+
+/** A script with an open resource, whose writes and calls it does not answer by itself. */
+const manual = async (name = 'orders'): Promise<{ s: Script, f: Awaited<ReturnType<typeof opened>> }> => {
+  const s = new Script()
+  const f = await opened(s, name)
+  s.auto.writes = false
+  s.auto.calls = false
+  return { s, f }
+}
+
+/** Answers `g` and lets the client take it. */
+const answer = async (s: Script, g: Got, r: Reply = {}): Promise<void> => {
+  s.reply(g, r)
+  s.flush()
+  await settle()
+}
+
+/** What a handle rejects with: it must have ended by now. */
+const rejection = async (p: PromiseLike<unknown>): Promise<FeroError> => {
+  assert.ok(await settled(p), 'the handle has not ended')
+  const e = await Promise.resolve(p).then(() => null, (x: unknown) => x)
+  assert.ok(e instanceof FeroError, `not a FeroError: ${String(e)}`)
+  return e
+}
+
+// ---- The dials, against the values the page writes ----
+
+test('the dials hold the page\'s values: the resend span 1,000 to 2,000 ms, 200 ms after a lost dial, 10 s to send a write, 10 s a call, the frame cap and the head', () => {
+  // Pick 8: the resend span, drawn once per client from the world's bytes.
+  const spans = new Set<number>()
+  for (let i = 0; i < 300; i++) {
+    const c = new Client({ project: 'p', wake: () => {} })
+    assert.ok(Number.isInteger(c.span) && c.span >= 1000 && c.span <= 2000, `a span of ${c.span}`)
+    spans.add(c.span)
+  }
+  assert.ok(spans.size > 100, 'the span is drawn, not fixed')
+  // Pick 5 and pick 8: 200 ms after a lost link or a failed dial; the gap's next tick.
+  assert.equal(AGAIN_MS, 200)
+  assert.equal(GAP_MS, 1)
+  // 2.4: a write never sent within 10 s fails timeout. Pick 0's 8: a call's deadline is 10 s.
+  assert.equal(WRITE_MS, 10_000)
+  assert.equal(CALL_MS, 10_000)
+  // SHAPES 1: 2^22 bytes of body. Pick 13: the head at its widest is 96 bytes.
+  assert.equal(CAP, 4_194_304)
+  assert.equal(HEAD_MOST, 6 + 8 + 1 + 16 + 1 + 8 + 8 + 10 + 10 + 8 + 8 + 10 + 1 + 1)
+})
+
+test('a write\'s copy and a hint carry the client\'s span as their time left (field 9)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  await f.set([keyIn(0)], 1)
+  assert.equal(s.kind('write')[0]!.ask.timeLeft, s.client.span)
+  assert.ok(s.kind('hint').every((g) => g.ask.timeLeft === s.client.span))
+})
+
+// ---- The code table, against SHAPES 11.7 read as the spec writes it ----
+
+/** SHAPES 11.7's codes, read from spec/SHAPES.md's table, not from the client. */
+const shapesCodes = (): Map<number, string> => {
+  const text = fs.readFileSync(new URL('../../spec/SHAPES.md', import.meta.url), 'utf8')
+  const from = text.indexOf('### 11.7 Refusal codes')
+  const to = text.indexOf('### 11.8', from)
+  assert.ok(from > 0 && to > from, 'SHAPES 11.7 was not found')
+  const codes = new Map<number, string>()
+  for (const line of text.slice(from, to).split('\n')) {
+    if (!/^\| \d+ to \d+ \|/.test(line)) continue
+    const cell = line.split('|')[3] ?? ''
+    for (const m of cell.matchAll(/(\d+) `([a-z-]+)`/g)) codes.set(Number(m[1]), m[2] as string)
+  }
+  return codes
+}
+
+test('the client names each code as SHAPES 11.7 does, all 72, and the codec reads those and done alone', () => {
+  const codes = shapesCodes()
+  assert.equal(codes.size, 72)
+  for (let n = 0; n < 256; n++) {
+    assert.equal(codeName(n), codes.get(n) ?? null, `code ${n}`)
+    assert.equal(isNamed(n), n === 0 || codes.has(n), `the codec on code ${n}`)
+  }
+})
+
+// ---- Outcomes ----
+
+test('on copy 0, the may-have-committed codes (90 to 99) reject unknown, and every other refusal refused (pick 17)', async () => {
+  const { s, f } = await manual()
+  // unknown (91) on a write is not final: the write goes again (2.4); a call takes it below.
+  const codes = [...shapesCodes().keys()].filter((n) => n < 140 && n !== 91)
+  for (const code of codes) {
+    const h = f.set([keyIn(0)], 1)
+    await settle()
+    await answer(s, s.last(), { code })
+    const e = await rejection(h)
+    assert.deepEqual([e.code, e.outcome], [codeName(code), code >= 90 && code < 100 ? 'unknown' : 'refused'], `code ${code}`)
+  }
+  for (const code of [90, 91, 92, 93, 50, 22, 75]) {
+    const c = (f.data as Any)[keyIn(0)].m(1)
+    await settle()
+    await answer(s, s.last(), { code })
+    const e = await rejection(c)
+    assert.deepEqual([e.code, e.outcome], [codeName(code), code >= 90 ? 'unknown' : 'refused'], `a call's code ${code}`)
+  }
+})
+
+test('a refusal\'s retry-after reaches the FeroError', async () => {
+  const { s, f } = await manual()
+  const h = f.set([keyIn(0)], 1)
+  await settle()
+  await answer(s, s.last(), { code: 75, retryAfter: 1234 })
+  assert.equal((await rejection(h)).retryAfter, 1234)
+})
+
+test('a hint answered a not-now code (70 to 89) goes again after its retry-after, not before', async () => {
+  const s = new Script()
+  s.auto.hints = false
+  const p = open('orders', { hosts: ['a', 'b'] }, s.client)
+  s.pump()
+  const g = s.kind('hint').find((x) => x.ask.check?.name === 'orders')!
+  s.reply(g, { code: 75, retryAfter: 300 })
+  s.flush()
+  s.pump()
+  const copies = (): number => s.kind('hint').filter((x) => x.ask.check?.name === 'orders').length
+  s.tick(299)
+  assert.equal(copies(), 1, 'not before its retry-after')
+  s.tick(1)
+  assert.equal(copies(), 2)
+  assert.equal(s.kind('hint').at(-1)!.address === 'a' || s.kind('hint').at(-2)!.address === 'a', true, 'to the same seed')
+  s.auto.hints = true
+  for (const h of s.kind('hint')) if (!h.answered) s.reply(h)
+  s.flush()
+  s.pump()
+  assert.equal((await p).name, 'orders')
+})
+
+// ---- Holes ----
+
+test('a write that times out never sent is a hole: the next write in its slot names 0 before it', async () => {
+  const { s, f } = await manual()
+  s.hold.add('b')
+  const k = keyIn(1)
+  const h = f.set([k], 1)
+  await settle()
+  s.tick(WRITE_MS)
+  assert.equal((await rejection(h)).code, 'timeout')
+  f.set([k], 2)
+  s.up(s.linkTo('b'))
+  s.pump()
+  const w = s.kind('write').at(-1)!
+  assert.deepEqual([w.ask.numbers.number, w.ask.numbers.before], [2, 0])
+})
+
+test('a write destroy() ends after a copy left is a hole: the next write in its slot names 0 before it', async () => {
+  const { s, f } = await manual()
+  const k = keyIn(0)
+  f.set([k], 1)
+  await settle()
+  await f.destroy()
+  const g = await opened(s)
+  s.auto.writes = false
+  g.set([k], 2)
+  await settle()
+  const w = s.kind('write').at(-1)!
+  assert.deepEqual([w.ask.numbers.number, w.ask.numbers.before], [2, 0])
+})
+
+test('a call out with no answer is never sent again, however long it waits', async () => {
+  const { s, f } = await manual()
+  void (f.data as Any)[keyIn(0)].m(1)
+  await settle()
+  const n = s.kind('call').length
+  for (let i = 0; i < 4; i++) s.tick(s.client.span)
+  assert.equal(s.kind('call').length, n)
+})
+
+test('gap sends again its write and the lower open writes of its slot, never a higher one', async () => {
+  const { s, f } = await manual()
+  const k = keyIn(0)
+  f.set([k, 'a'], 1)
+  f.set([k, 'b'], 2)
+  f.set([k, 'c'], 3)
+  await settle()
+  const n = s.got.length
+  await answer(s, s.got[n - 2]!, { code: 144 })
+  s.tick(GAP_MS)
+  assert.deepEqual(s.got.slice(n).map((g) => g.ask.numbers.number), [1, 2])
+})
+
+// ---- Checks at issue ----
+
+test('each of Object.prototype\'s twelve names is invalid-key, in the row key and in the path; nothing is sent', async () => {
+  const { s, f } = await manual()
+  const names = ['__defineGetter__', '__defineSetter__', '__lookupGetter__', '__lookupSetter__', '__proto__', 'constructor',
+    'hasOwnProperty', 'isPrototypeOf', 'propertyIsEnumerable', 'toLocaleString', 'toString', 'valueOf']
+  assert.deepEqual(names.slice().sort(), Object.getOwnPropertyNames(Object.prototype).sort())
+  const n = s.got.length
+  for (const name of names) {
+    assert.equal((await rejection(f.set([name], 1))).code, 'invalid-key', name)
+    assert.equal((await rejection(f.set([keyIn(0), 'x', name], 1))).code, 'invalid-key', name)
+  }
+  await settle()
+  assert.equal(s.got.length, n)
+})
+
+test('a field write nests to 60 with its path and value together, and no further', async () => {
+  const { s, f } = await manual()
+  const nest = (d: number): unknown => {
+    let v: unknown = 1
+    for (let i = 0; i < d; i++) v = { x: v }
+    return v
+  }
+  const path = Array.from({ length: 10 }, (_, i) => `f${i}`)
+  const ok = f.set([keyIn(0), ...path], nest(50))
+  await settle()
+  assert.equal(await settled(ok), false, 'path 10 and value 50 make 60, which goes out')
+  assert.equal(s.kind('write').length, 1)
+  assert.equal((await rejection(f.set([keyIn(0), ...path], nest(51)))).code, 'unencodable')
+  assert.equal((await rejection(f.set([keyIn(0)], nest(61)))).code, 'unencodable')
+})
+
+test('a bare mark goes only on a deriver\'s stream, bit 63 set', async () => {
+  const { s } = await manual()
+  const res = s.client.resource('orders', ['a'])
+  assert.throws(() => s.client.mark(res, s.client.session, 0, 1n), RangeError)
+  const d = s.client.stream(MARK_STREAM | 5n)
+  assert.doesNotThrow(() => s.client.mark(res, d, 0, 1n))
+})
+
+// ---- Links ----
+
+test('each link\'s HELLO carries a fresh nonce', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  f.set([keyIn(0)], 1)
+  f.set([keyIn(1)], 2)
+  await settle()
+  const nonces = s.frames.flatMap((x) => readFrame(x.bytes).messages.filter((m) => m.verb === HELLO).map((m) => streamHexOf(readHello(m.body).nonce)))
+  assert.ok(nonces.length >= 2)
+  assert.equal(new Set(nonces).size, nonces.length)
+})
+
+/** Bytes as hex, to compare. */
+const streamHexOf = (b: Uint8Array): string => [...b].map((x) => x.toString(16).padStart(2, '0')).join('')
+
+test('the client wakes its driver once until the drain comes, however many asks it makes', () => {
+  let wakes = 0
+  const c = new Client({ project: 'shop', wake: () => { wakes++ } })
+  const res = c.resource('orders', ['a'])
+  assert.equal(wakes, 1)
+  for (let i = 0; i < 5; i++) c.write(res, [keyIn(0)], 'update', i, undefined)
+  c.tick(5)
+  assert.equal(wakes, 1, 'once until the drain')
+  c.drain()
+  c.write(res, [keyIn(0)], 'update', 9, undefined)
+  assert.equal(wakes, 2)
+})
+
+test('a turn\'s messages stay in one frame up to the cap: the frame is not split early', async () => {
+  const { s, f } = await manual()
+  s.drive = false
+  const big = 'x'.repeat(Math.floor(CAP / 2) - 4096)
+  f.set([keyIn(0)], big)
+  f.set([keyIn(0, 1)], big)
+  s.pump()
+  const frames = s.drains.at(-1)!.frames
+  assert.equal(frames.length, 1)
+  assert.ok(frames[0]!.bytes.length - 12 > CAP - 10_000, 'near the cap, in one frame')
+})
+
+// ---- Opens and routing ----
+
+test('#sessions\' hint is sent once, however many resources open', async () => {
+  const s = new Script()
+  await opened(s, 'orders')
+  await opened(s, 'users')
+  await opened(s, 'items')
+  assert.equal(s.kind('hint').filter((g) => g.ask.check?.name === SESSIONS).length, 1)
+})
+
+test('a failure of #sessions\' hint ends every open waiting on it', async () => {
+  const s = new Script()
+  s.wrongCluster.add(SESSIONS)
+  const p = open('orders', { hosts: 'a' }, s.client)
+  const q = open('users', { hosts: 'a' }, s.client)
+  s.pump()
+  for (const x of [p, q]) {
+    const e = await rejection(x)
+    assert.equal(e.code, 'wrong-cluster')
+  }
+})
+
+test('a newer check\'s answer is taken: its leader hint routes the next write', async () => {
+  const { s, f } = await manual()
+  const k = keyIn(0)
+  f.set([k], 1)
+  await settle()
+  assert.equal(s.last().address, 'a')
+  s.check = layout(2, 1)
+  // The answer carries a check when the ask did; this one is put by hand.
+  await answer(s, s.last(), { version: { epoch: 0, seq: 1 }, check: { ...layout(2, 1), resource: s.idOf('orders') } })
+  f.set([k], 2)
+  await settle()
+  assert.equal(s.last().address, 'c')
+})
+
+// ---- Small points ----
+
+test('a stream\'s hex is 16 digits, zeros first', () => {
+  assert.equal(streamHex(1n), '0000000000000001')
+  assert.equal(streamHex(0xabcn), '0000000000000abc')
+  assert.equal(streamHex((1n << 64n) - 1n), 'ffffffffffffffff')
+})
+
+test('a copy\'s bytes are the bytes made at issue: a value changed after issue does not change them (write-surface.2)', async () => {
+  const { s, f } = await manual()
+  const v: { n: number, list: number[] } = { n: 1, list: [1, 2] }
+  f.set([keyIn(0)], v)
+  await settle()
+  const at = s.kind('write').length
+  v.n = 99
+  v.list.push(3)
+  s.tick(s.client.span)
+  assert.equal(s.kind('write').length, at + 1, 'a second copy went')
+  assert.deepEqual(s.kind('write').at(-1)!.ask.item, s.kind('write').at(-2)!.ask.item)
+  assert.deepEqual((s.kind('write').at(-1)!.ask.item as Any).write.change.value, { n: 1, list: [1, 2] })
+})
