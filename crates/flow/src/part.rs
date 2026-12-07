@@ -12,11 +12,12 @@
 //! part's slot touched names, so the subscriber's cursor moves past it. A
 //! kind a reader may skip names neither, and moves no cursor.
 //!
-//! The group keeps the partitions its members hold. The walk that reads
-//! an applied batch builds their parts; a part a later subscriber needs,
-//! of a batch walked before its partition was held, is built in one more
-//! walk of that batch, which builds every partition's part. A batch keeps
-//! only the parts that hold a record, so its parts hold at most its bytes.
+//! The group keeps the partitions its members hold, each hold numbered as
+//! it begins. The walk that reads an applied batch builds their parts; a
+//! part a later subscriber needs, of a batch last walked before its
+//! partition's hold began, is built in one more walk of that batch, which
+//! builds the part of every partition held then. A batch keeps only the
+//! parts that hold a record, so its parts' records are at most its own.
 //!
 //! A [`Run`] is what one subscriber gets of one batch: the batch's records
 //! as the ring holds them, for a whole resource's subscription, or its

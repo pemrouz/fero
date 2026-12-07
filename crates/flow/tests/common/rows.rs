@@ -90,7 +90,8 @@ pub const ROWS: &[(&str, Row)] = &[
     ("partition_run_keeps_outcomes_not_marks", partition_run_keeps_outcomes_not_marks),
     ("partition_is_its_step_tag_and_bytes", partition_is_its_step_tag_and_bytes),
     ("partition_keeps_only_parts_with_records", partition_keeps_only_parts_with_records),
-    ("partition_walks_a_batch_at_most_twice", partition_walks_a_batch_at_most_twice),
+    ("partition_walks_once_a_hold", partition_walks_once_a_hold),
+    ("partition_late_walk_builds_only_held_parts", partition_late_walk_builds_only_held_parts),
     ("part_touched_is_its_own_slot", part_touched_is_its_own_slot),
     ("part_takes_a_row_key_of_two_steps", part_takes_a_row_key_of_two_steps),
     ("spliced_partition_frame_is_the_whole_frame", spliced_partition_frame_is_the_whole_frame),
@@ -1807,27 +1808,60 @@ fn partition_keeps_only_parts_with_records() -> Result<(), String> {
 }
 
 /// F2's pick 3: the walk that reads a batch builds the parts of the
-/// partitions held; a later subscriber's need, of a batch walked before
-/// its partition was held, walks it once more for every partition, so no
-/// later need, of any partition, walks it again.
-fn partition_walks_a_batch_at_most_twice() -> Result<(), String> {
+/// partitions held; a later need, of a batch last walked before its
+/// partition's hold began, walks it once more and builds the part of every
+/// partition held then. Subscribers that join in one step share that walk,
+/// one of a partition held since needs none, and one of a partition held
+/// later walks the batch again.
+fn partition_walks_once_a_hold() -> Result<(), String> {
     let mut l = links();
-    let (a, b, c) = (slot("u1"), slot("u2"), slot("u3"));
-    load(&mut l, &[(a, 0), (b, 0), (c, 0)]);
+    let (a, b, c, d) = (slot("u1"), slot("u2"), slot("u3"), slot("u4"));
+    load(&mut l, &[(a, 0), (b, 0), (c, 0), (d, 0)]);
     part_sub(&mut l, L1, 1, "u1", &[(a, 0)]);
     for seq in 1..=3 {
-        apply(&mut l, &batch(&[rec(seq, "u1", 1), rec(seq, "u2", 1), rec(seq, "u3", 1)], T));
+        apply(&mut l, &batch(&[rec(seq, "u1", 1), rec(seq, "u2", 1), rec(seq, "u3", 1), rec(seq, "u4", 1)], T));
     }
     seal(&mut l);
     same("held from the start", l.counts().walks, 0)?;
     part_sub(&mut l, L2, 1, "u2", &[(b, 0)]);
-    let want = Msg::Delta { sub: 1, touched: vec![(b, 3)], runs: vec![(T, vec![1]), (0, vec![2]), (0, vec![3])] };
-    same("late", sealed(&mut l, L2)?, vec![want])?;
-    same("a second walk of each batch", l.counts().walks, 3)?;
     part_sub(&mut l, L3, 1, "u3", &[(c, 0)]);
-    part_sub(&mut l, L3, 2, "u2", &[(b, 0)]);
-    seal(&mut l);
-    same("no third walk", l.counts().walks, 3)
+    let fx = seal(&mut l);
+    let want = |sub: u64, s: u16| Msg::Delta {
+        sub,
+        touched: vec![(s, 3)],
+        runs: vec![(T, vec![1]), (0, vec![2]), (0, vec![3])],
+    };
+    same("late, u2", decode(&frame_of(&fx, L2)?)?, vec![want(1, b)])?;
+    same("late, u3", decode(&frame_of(&fx, L3)?)?, vec![want(1, c)])?;
+    same("one walk of each batch for both", l.counts().walks, 3)?;
+    same("u1's, u2's and u3's parts", l.parts(RingAt { group: G, n: 0 }).0, 3)?;
+    part_sub(&mut l, L4, 1, "u2", &[(b, 0)]);
+    same("held since", sealed(&mut l, L4)?, vec![want(1, b)])?;
+    same("no walk for a partition held since", l.counts().walks, 3)?;
+    part_sub(&mut l, L4, 2, "u4", &[(d, 0)]);
+    let got = sealed(&mut l, L4)?;
+    same("held later", got, vec![want(2, d)])?;
+    same("a walk of each batch for it", l.counts().walks, 6)
+}
+
+/// F2's pick 3: a late walk builds the parts of the partitions held, and
+/// none of a partition no member holds: a subscriber of a partition with
+/// no record in the ring walks it and leaves no part behind.
+fn partition_late_walk_builds_only_held_parts() -> Result<(), String> {
+    let mut l = links();
+    let a = slot("u1");
+    let w = twin("u1");
+    load(&mut l, &[(a, 0)]);
+    for seq in 1..=3 {
+        apply(&mut l, &batch(&[rec(seq, "u1", 1)], T));
+    }
+    part_sub(&mut l, L1, 1, &w, &[(a, 0)]);
+    same("nothing to send", kinds(&seal(&mut l)), Vec::<&str>::new())?;
+    same("a walk of each batch", l.counts().walks, 3)?;
+    for n in 0..3 {
+        same("no part of a partition no one holds", l.parts(RingAt { group: G, n }), (0, 0))?;
+    }
+    Ok(())
 }
 
 /// F2's pick (partition) 1: a part's slots touched is its partition's

@@ -199,10 +199,11 @@ pub struct Counts {
     pub parts: u64,
     /// The most any link's queue ever held, in bytes (CL5).
     pub peak: u64,
-    /// Batches walked a second time for their parts: a later subscriber
-    /// needed a partition's part of a batch walked before the partition
-    /// was held, and that walk built every partition's part of it, so a
-    /// batch is walked at most twice (client DESIGN 2.10, F2's pick 3).
+    /// Batches walked again for their parts: a subscriber needed a
+    /// partition's part of a batch last walked before the partition's hold
+    /// began, and that walk built the part of every partition held then,
+    /// so subscribers that join together share one walk (client DESIGN
+    /// 2.10, F2's pick 3).
     pub walks: u64,
 }
 
@@ -272,7 +273,10 @@ pub(crate) struct Group {
     pub(crate) applied: Option<u64>,
     /// The partitions its members hold, by first step.
     pub(crate) held: BTreeMap<Vec<u8>, Held>,
-    /// Batches walked a second time for their parts.
+    /// How many holds of a partition have begun: a partition comes to be
+    /// held when its first member joins, and again after its last leaves.
+    pub(crate) holds: u64,
+    /// Batches walked again for their parts.
     pub(crate) walks: Cell<u64>,
 }
 
@@ -283,8 +287,9 @@ pub(crate) struct Held {
     pub(crate) slot: u16,
     /// How many members hold it.
     pub(crate) subs: u64,
-    /// The number of the first ring entry whose walk built its part.
-    pub(crate) since: u64,
+    /// The number of this hold, the group's count of holds when it began:
+    /// a walk of a batch made since builds the partition's part.
+    pub(crate) hold: u64,
 }
 
 impl Group {
@@ -303,6 +308,7 @@ impl Group {
             members: BTreeSet::new(),
             applied: None,
             held: BTreeMap::new(),
+            holds: 0,
             walks: Cell::new(0),
         }
     }
@@ -318,14 +324,18 @@ impl Group {
     }
 
     /// A subscription joins the members; a partition's link holds its
-    /// partition from the next batch on.
+    /// partition, a new hold if no member held it.
     pub(crate) fn join(&mut self, at: (LinkId, u64), part: Option<(&[u8], u16)>) {
         if !self.members.insert(at) {
             return;
         }
         if let Some((key, slot)) = part {
-            let since = self.ring.end();
-            self.held.entry(key.to_vec()).or_insert(Held { slot, subs: 0, since }).subs += 1;
+            let next = self.holds + 1;
+            let h = self.held.entry(key.to_vec()).or_insert(Held { slot, subs: 0, hold: next });
+            if h.hold == next {
+                self.holds = next;
+            }
+            h.subs += 1;
         }
     }
 
@@ -343,10 +353,11 @@ impl Group {
         }
     }
 
-    /// Whether the walk that read ring entry `n` built the parts of the
-    /// partition `key`: it was held, without a break, since before `n`.
-    pub(crate) fn covers(&self, key: &[u8], n: u64) -> bool {
-        self.held.get(key).is_some_and(|h| n >= h.since)
+    /// Whether a walk of a batch made when `walked` holds had begun built
+    /// the part of the partition `key`: it is held, by a hold begun by
+    /// then.
+    pub(crate) fn covers(&self, key: &[u8], walked: u64) -> bool {
+        self.held.get(key).is_some_and(|h| h.hold <= walked)
     }
 
     /// The slot's floor.

@@ -4,8 +4,8 @@
 //! An entry is one applied batch: its bytes as the log holds them, its
 //! writer time, its count of records, and the slots
 //! it touched, each with the last sequence it gave that slot, rising by
-//! slot. It keeps the parts of its partitions that subscribers have needed
-//! ([`crate::part`]), only those that hold a record. The ring keeps entries in offset order and numbers
+//! slot. It keeps the parts of the partitions its group's members held
+//! when it was walked ([`crate::part`]), only those that hold a record. The ring keeps entries in offset order and numbers
 //! them from 0 as they come; a subscriber's place in it is an entry's
 //! number ([`crate::RingAt`]).
 //!
@@ -54,11 +54,13 @@ pub(crate) struct Entry {
     pub(crate) touched: Vec<(u16, u64)>,
     /// The records' CRC, worked out the first time a run shares them.
     pub(crate) crc: Cell<Option<u32>>,
-    /// Each partition's part a subscriber has needed, by the partition's
-    /// first step, each holding a record.
+    /// The parts a walk of it built, of the partitions held then, by the
+    /// partition's first step, each holding a record.
     pub(crate) parts: RefCell<BTreeMap<Vec<u8>, Rc<Part>>>,
-    /// Whether a second walk built every partition's part.
-    pub(crate) whole: Cell<bool>,
+    /// The group's count of holds begun when a walk of it last built
+    /// parts: a partition whose hold began by then has its part built, or
+    /// has no record here.
+    pub(crate) walked: Cell<u64>,
 }
 
 impl Entry {
@@ -83,13 +85,14 @@ impl Entry {
     /// The part of the partition whose first step is `key`, of a batch of
     /// group `g`, or none when the batch holds no record of it. The walk
     /// that read the batch built it if `g` held the partition then; else
-    /// the first need of it walks the batch once more and builds every
-    /// partition's part, so no later need walks it again.
+    /// the first need of it walks the batch once more and builds the part
+    /// of every partition `g` holds now, so subscribers that joined
+    /// together share the walk, and no partition held since walks it again.
     pub(crate) fn part(&self, key: &[u8], g: &Group) -> Option<Rc<Part>> {
         if let Some(p) = self.parts.borrow().get(key) {
             return Some(Rc::clone(p));
         }
-        if self.whole.get() || g.covers(key, self.n) {
+        if g.covers(key, self.walked.get()) {
             return None;
         }
         g.walks.set(g.walks.get() + 1);
@@ -98,7 +101,8 @@ impl Entry {
         // it ever not to, no part holds a record.
         if let Ok(b) = wire::batch::open(&self.batch, self.checked) {
             for rec in b.records() {
-                if let (Some(k), Some(slot)) = (partition_of(&rec), slot_of(&rec, g.mask)) {
+                let Some(k) = partition_of(&rec).filter(|&k| k == key || g.held.contains_key(k)) else { continue };
+                if let Some(slot) = slot_of(&rec, g.mask) {
                     let p = all.entry(k).or_insert_with(|| (Vec::new(), 0, slot));
                     p.0.extend_from_slice(rec.bytes);
                     p.1 += 1;
@@ -113,7 +117,7 @@ impl Entry {
                 }
             }
         }
-        self.whole.set(true);
+        self.walked.set(g.holds);
         parts.get(key).cloned()
     }
 

@@ -36,6 +36,7 @@ pub const G2: GroupNo = GroupNo { res: 0, group: 2 };
 pub const L1: LinkId = LinkId { no: 1, local: false };
 pub const L2: LinkId = LinkId { no: 2, local: false };
 pub const L3: LinkId = LinkId { no: 3, local: false };
+pub const L4: LinkId = LinkId { no: 4, local: false };
 pub const LOCAL: LinkId = LinkId { no: 0, local: true };
 /// A writer time, and the one twelve milliseconds on.
 pub const T: u64 = 1_700_000_000_000;

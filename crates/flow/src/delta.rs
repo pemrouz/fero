@@ -155,7 +155,7 @@ impl Links {
             touched,
             crc: Cell::new(None),
             parts: RefCell::new(made),
-            whole: Cell::new(false),
+            walked: Cell::new(g.holds),
         };
         let mut dropped = Vec::new();
         let (cap, floor) = (self.dials.ring_cap, &mut g.floor);
