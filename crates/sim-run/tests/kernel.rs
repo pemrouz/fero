@@ -1040,3 +1040,365 @@ fn a_kernel_plant_reached_and_not_caught_is_missed() {
          FAILED lead plants kag-c0: 0 of 1 rule ids caught, writes-only, kernel path\n"
     );
 }
+
+// Step D4: the page's record with calls on the kernel's path (the kernel's
+// design, 4.2 and 5.3; models/leader-path, "The frame of the kernel's
+// record with calls").
+
+/// Runs the runner with `args` and `RULE_HIT_FILE` naming a fresh file:
+/// its exit code, its standard output, and whether the file was made.
+fn run_part(args: &[&str]) -> (Option<i32>, String, bool) {
+    let name: String = args.iter().map(|a| a.replace('.', "-")).collect::<Vec<_>>().join("-");
+    let hit = std::env::temp_dir().join(format!("sim-run-test-hit-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_file(&hit);
+    let out = Command::new(env!("CARGO_BIN_EXE_sim-run"))
+        .args(args)
+        .env_remove("RULE_OFF")
+        .env("RULE_HIT_FILE", &hit)
+        .output()
+        .expect("the runner runs");
+    let made = hit.exists();
+    let _ = std::fs::remove_file(&hit);
+    (out.status.code(), String::from_utf8(out.stdout).expect("the runner prints text"), made)
+}
+
+#[test]
+fn each_row_the_record_with_calls_changes_or_adds_bites_in_every_part() {
+    // The seven rows of the design's 4.2 ("At D4"): each part, its
+    // configuration's seeds or its script, in a process of its own with
+    // the id off, as `lead-plants` runs it. Each reaches the id's marker
+    // and is caught by a monitor of its row. The first catch of each part
+    // is pinned.
+    let parts = [
+        ("stream-numbers.5", "base", "part caught monitor by append at seed 1\n"),
+        ("stream-numbers.5", "tail", "part caught monitor by append at seed 1\n"),
+        ("stream-numbers.5", "late-hand-in", "part caught monitor by append\n"),
+        ("stream-numbers.8", "tail", "part caught monitor by answers at seed 1\n"),
+        ("stream-numbers.8", "call-unknown", "part caught monitor by answers\n"),
+        ("writer-judging.10", "base", "part caught monitor by answers at seed 1\n"),
+        ("writer-judging.10", "calls", "part caught monitor by answers at seed 1\n"),
+        ("writer-judging.10", "answer-timing", "part caught monitor by answers\n"),
+        ("stream-numbers.12", "calls", "part caught monitor by judge at seed 1\n"),
+        ("stream-numbers.13", "calls", "part caught monitor by judge at seed 2\n"),
+        ("stream-numbers.13", "late-hand-in", "part caught monitor by judge\n"),
+        ("writer-judging.9", "calls", "part caught monitor by judge at seed 1\n"),
+        ("writer-judging.9", "sell-race", "part caught monitor by judge\n"),
+        ("stream-numbers.16", "calls", "part caught monitor by judge at seed 1\n"),
+        ("stream-numbers.16", "call-behind", "part caught monitor by judge\n"),
+    ];
+    for (id, part, line) in parts {
+        let (code, out, made) = run_part(&["kernel-plant", id, part, "--option", "kag-c0"]);
+        assert_eq!((code, out.as_str()), (Some(0), line), "{id} on {part}");
+        assert!(made, "{id} on {part}: the part's process reached the marker");
+    }
+}
+
+#[test]
+fn a_row_of_stage_d_is_no_row_writes_only_and_a_writes_only_world_never_reaches_it() {
+    // The writes-only reading keeps stage B's 29 rows: the four ids of
+    // stage D are no rows there, and `tail` is no part of
+    // `stream-numbers.5`'s row.
+    for (id, part) in [("stream-numbers.16", "calls"), ("stream-numbers.12", "calls"), ("stream-numbers.5", "tail")] {
+        let (code, out, made) = run_part(&["kernel-plant", id, part, "--option", "kag-c0", "--writes-only"]);
+        assert_eq!((code, out.as_str(), made), (Some(2), "", false), "{id} on {part}");
+    }
+    // Stage B's own part of `stream-numbers.5` still runs writes-only.
+    let (code, out, made) =
+        run_part(&["kernel-plant", "stream-numbers.5", "base", "--option", "kag-c0", "--writes-only"]);
+    assert_eq!((code, made), (Some(0), true), "{out}");
+    assert!(out.starts_with("part caught monitor by "), "{out}");
+    // The control takes no kernel plant.
+    let (code, out, made) = run_part(&["kernel-plant", "stream-numbers.16", "calls", "--option", "ka-c0"]);
+    assert_eq!((code, out.as_str(), made), (Some(2), "", false));
+}
+
+#[test]
+fn the_plants_with_calls_run_a_row_and_the_worlds_plant_and_count_both() {
+    // `lead-plants --path kernel` with calls: a rule id's row, each part
+    // in its own process, then a plant of the world's with every rule on,
+    // by its own row on the page.
+    let (code, out) =
+        run(&["lead-plants", "--option", "kag-c0", "--path", "kernel", "--only", "stream-numbers.16,s13"]);
+    assert_eq!(code, Some(0), "{out}");
+    assert_eq!(
+        out,
+        "caught stream-numbers.16 (s19): calls: by judge at seed 1; call-behind: by judge\n\
+         caught s13 stream-numbers.15 caught by finish at seed 1 of calls; scenario nested: caught by finish\n\
+         ok lead plants kag-c0: 1 of 1 rule ids caught, 1 of 1 of the client's and the world's plants caught, kernel path\n"
+    );
+    // The row that carries two of the page's plants, X5 and s15, on three
+    // parts.
+    let (code, out) = run(&["lead-plants", "--option", "kag-c0", "--path", "kernel", "--only", "writer-judging.10"]);
+    assert_eq!(code, Some(0), "{out}");
+    assert_eq!(
+        out,
+        "caught writer-judging.10 (X5, s15): base: by answers at seed 1; calls: by answers at seed 1; answer-timing: by answers\n\
+         ok lead plants kag-c0: 1 of 1 rule ids caught, 0 of 0 of the client's and the world's plants caught, kernel path\n"
+    );
+    // A part not caught in the seeds tried fails the run: X4's row is
+    // first caught at seed 2 of `calls`.
+    let (code, out) =
+        run(&["lead-plants", "--option", "kag-c0", "--path", "kernel", "--only", "stream-numbers.13", "--max", "1"]);
+    assert_eq!(code, Some(1), "{out}");
+    assert_eq!(
+        out,
+        "missed stream-numbers.13 (X4): calls: reached, not caught in 1 seeds; late-hand-in: by judge\n\
+         FAILED lead plants kag-c0: 0 of 1 rule ids caught, 0 of 0 of the client's and the world's plants caught, kernel path\n"
+    );
+}
+
+#[test]
+fn the_control_runs_the_clients_two_plants_and_no_kernel_plant() {
+    // `ka-c0` on the kernel's path: `stream-numbers.16` off for the whole
+    // run, so no kernel plant. Of the three plants that switch nothing,
+    // s13 does not apply to the control.
+    let (code, out) = run(&["lead-plants", "--option", "ka-c0", "--path", "kernel"]);
+    assert_eq!(code, Some(0), "{out}");
+    assert_eq!(
+        out,
+        "caught s01 stream-numbers.14 caught by finish at seed 1 of links; scenario call-unknown: caught by finish\n\
+         caught s02 stream-numbers.14 caught by streams at seed 1 of links; scenario call-unknown: caught by streams\n\
+         ok lead plants ka-c0: 2 of 2 of the client's and the world's plants caught, no kernel plant under the control, kernel path\n"
+    );
+    // The same two under the pick, where s13 applies too.
+    let (code, out) = run(&["lead-plants", "--option", "kag-c0", "--path", "kernel", "--only", "s01,s02"]);
+    assert_eq!(code, Some(0), "{out}");
+    assert!(
+        out.ends_with(
+            "ok lead plants kag-c0: 0 of 0 rule ids caught, 2 of 2 of the client's and the world's plants caught, kernel path\n"
+        ),
+        "{out}"
+    );
+}
+
+#[test]
+fn the_cost_behind_a_call_is_read_on_the_kernels_path() {
+    // `lead-path --path kernel` (condition 6 of the stage-D reading): the
+    // pick refuses the two writes behind the live call `retry` until it
+    // ends, the model's cost; the control takes them at once.
+    let (code, out) = run(&["lead-path", "--option", "kag-c0", "--path", "kernel"]);
+    assert_eq!(code, Some(0), "{out}");
+    assert_eq!(
+        out,
+        "path kag-c0 write-p copies 4 commits 4 ticks 13; write-q copies 4 commits 4 ticks 13; cost 12\n\
+         ok lead path, kernel path\n"
+    );
+    let (code, out) = run(&["lead-path", "--option", "ka-c0", "--path", "kernel"]);
+    assert_eq!(code, Some(0), "{out}");
+    assert_eq!(
+        out,
+        "path ka-c0 write-p copies 1 commits 1 ticks 4; write-q copies 1 commits 1 ticks 4; cost 0\n\
+         ok lead path, kernel path\n"
+    );
+    // The model's path prints as before.
+    let (code, model) = run(&["lead-path", "--option", "kag-c0"]);
+    assert_eq!(code, Some(0), "{model}");
+    assert!(model.ends_with("; cost 12\nok lead path\n"), "{model}");
+    // No other option runs on the kernel's path.
+    let (code, out) = run(&["lead-path", "--option", "ka-c1", "--path", "kernel"]);
+    assert_eq!((code, out.as_str()), (Some(2), ""));
+}
+
+/// A file of this test run's own, holding `text`.
+fn kept(name: &str, text: &str) -> std::path::PathBuf {
+    let file = std::env::temp_dir().join(format!("sim-run-test-{}-{name}", std::process::id()));
+    std::fs::write(&file, text).expect("the file is written");
+    file
+}
+
+#[test]
+fn the_scripts_run_is_read_as_the_record_reads_it() {
+    // The scripts' run on the kernel's path ends `FAILED ... 20 of 21`
+    // with exit 1. `lead-scripts-read` reads its lines and passes only on
+    // exactly that, under each option.
+    for o in ["kag-c0", "ka-c0"] {
+        let (code, out) = run(&["lead-scripts", "--option", o, "--path", "kernel"]);
+        assert_eq!(code, Some(1), "{out}");
+        let file = kept(&format!("scripts-{o}"), &out);
+        let path = file.to_str().expect("a path of text");
+        let (code, read) = run(&["lead-scripts-read", "--option", o, path]);
+        assert_eq!(code, Some(0), "{read}");
+        assert_eq!(
+            read,
+            format!("ok lead scripts-read {o}: 20 of 21 pass, and remove-add-write fails for the free list alone, kernel path\n")
+        );
+        // The other option's run is not this option's.
+        let other = if o == "kag-c0" { "ka-c0" } else { "kag-c0" };
+        let (code, read) = run(&["lead-scripts-read", "--option", other, path]);
+        assert_eq!(code, Some(1), "{read}");
+        assert!(read.starts_with(&format!("FAILED lead scripts-read {other}: its last line is not ")), "{read}");
+        // A run with a second script failing is bad.
+        let worse = out.replacen("scenario chain: passes: ", "FAIL scenario chain: ", 1);
+        assert_ne!(worse, out);
+        std::fs::write(&file, worse).expect("the file is written");
+        let (code, read) = run(&["lead-scripts-read", "--option", o, path]);
+        assert_eq!(code, Some(1), "{read}");
+        assert!(read.starts_with(&format!("FAILED lead scripts-read {o}: a line that is not a pass")), "{read}");
+        let _ = std::fs::remove_file(&file);
+    }
+    // The model's path's run, 21 of 21 and more lines with plants, is not
+    // the kernel's record.
+    let (code, model) = run(&["lead-scripts", "--option", "kag-c0", "--writes-only"]);
+    assert_eq!(code, Some(0), "{model}");
+    let file = kept("scripts-model", &model);
+    let (code, read) = run(&["lead-scripts-read", "--option", "kag-c0", file.to_str().expect("a path of text")]);
+    let _ = std::fs::remove_file(&file);
+    assert_eq!(code, Some(1), "{read}");
+}
+
+#[test]
+fn a_sweep_with_calls_on_the_kernels_path_counts_the_call_asks_judged_a_repeat() {
+    // The stage-D reading's point 3: the runner prints the count. One
+    // line a configuration in a shard, on the kernel's path with calls
+    // only; `lead-cover` sums them and fails on a count above 0 or a
+    // shard with none.
+    let sweep = |more: &[&str]| {
+        let mut a = vec!["lead-sweep", "--option", "kag-c0", "--configs", "calls,links", "--count", "6"];
+        a.extend(more);
+        run(&a)
+    };
+    let (code, out) = sweep(&["--path", "kernel"]);
+    assert_eq!(code, Some(0), "{out}");
+    let repeats: Vec<&str> = out.lines().filter(|l| l.starts_with("repeats ")).collect();
+    assert_eq!(repeats.len(), 2, "one line a configuration: {out}");
+    for (line, config) in repeats.iter().zip(["calls", "links"]) {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        assert_eq!(words.len(), 8, "{line}");
+        assert_eq!((words[1], words[2], words[4], words[6]), (config, "asks", "seeds", "first"), "{line}");
+        assert!(words[3].parse::<u64>().is_ok() && words[5].parse::<u64>().is_ok(), "{line}");
+    }
+    // The model's path prints no such line, so no line of its files
+    // moves; nor does a writes-only sweep on the kernel's path.
+    let (_, model) = sweep(&[]);
+    assert!(model.lines().all(|l| !l.starts_with("repeats ")), "{model}");
+    let (_, wo) = sweep(&["--path", "kernel", "--writes-only"]);
+    assert!(wo.lines().all(|l| !l.starts_with("repeats ")), "{wo}");
+    // The cover sums the shard's counts.
+    let cover = |file: &std::path::Path| {
+        run(&[
+            "lead-cover",
+            "--option",
+            "kag-c0",
+            "--path",
+            "kernel",
+            "--sweep-only",
+            "--configs",
+            "calls,links",
+            "--count",
+            "6",
+            file.to_str().expect("a path of text"),
+        ])
+    };
+    let file = kept("sweep-repeats", &out);
+    let (code, read) = cover(&file);
+    let lines: Vec<&str> = read.lines().collect();
+    let counted: Vec<&&str> = lines.iter().filter(|l| l.starts_with("repeats ")).collect();
+    assert_eq!(counted.len(), 2, "{read}");
+    assert!(counted[0].starts_with("repeats calls kag-c0: call asks judged a repeat "), "{read}");
+    assert!(counted[0].contains(" of 6 seeds; the first such seed: "), "{read}");
+    let none = lines.iter().all(|l| !l.starts_with("repeats ") || l.contains("judged a repeat 0, in 0 of 6 seeds"));
+    if none {
+        assert_eq!(code, Some(0), "{read}");
+        assert_eq!(lines.last(), Some(&"ok lead repeats kag-c0: 0 call asks judged a repeat in 12 seeds, kernel path"));
+    } else {
+        assert_eq!(code, Some(1), "{read}");
+        assert!(lines.last().is_some_and(|l| l.starts_with("FAIL lead repeats kag-c0: ")), "{read}");
+    }
+    // A shard whose count is above 0 fails the cover, sweep-only too.
+    let planted: String = out
+        .lines()
+        .map(|l| if l.starts_with("repeats calls ") { "repeats calls asks 2 seeds 1 first 4" } else { l })
+        .map(|l| format!("{l}\n"))
+        .collect();
+    std::fs::write(&file, planted).expect("the file is written");
+    let (code, read) = cover(&file);
+    assert_eq!(code, Some(1), "{read}");
+    assert!(
+        read.contains(
+            "repeats calls kag-c0: call asks judged a repeat 2, in 1 of 6 seeds; the first such seed: seed 4\n"
+        ),
+        "{read}"
+    );
+    assert!(read.contains("FAIL lead repeats kag-c0: "), "{read}");
+    assert!(read.contains(" call asks judged a repeat in "), "{read}");
+    assert!(read.contains("calls seed 4"), "{read}");
+    assert!(!read.contains("ok lead repeats"), "{read}");
+    // A shard with no count fails it too.
+    let gone: String = out.lines().filter(|l| !l.starts_with("repeats links ")).map(|l| format!("{l}\n")).collect();
+    std::fs::write(&file, gone).expect("the file is written");
+    let (code, read) = cover(&file);
+    let _ = std::fs::remove_file(&file);
+    assert_eq!(code, Some(1), "{read}");
+    assert!(
+        read.contains("FAIL lead repeats kag-c0: links has a count from 0 of its 1 shards, kernel path\n"),
+        "{read}"
+    );
+    assert!(!read.contains("ok lead repeats"), "{read}");
+}
+
+#[test]
+fn the_cover_with_calls_on_the_kernels_path_reads_31_minima() {
+    // Condition 5 of the stage-D reading: 31 of the page's 33, since the
+    // free list's two wait for slice 3. A few seeds meet few minima, so
+    // the cover fails here; what is pinned is which minima it reads.
+    for (o, control) in [("kag-c0", false), ("ka-c0", true)] {
+        let mut sweep = vec!["lead-sweep", "--option", o, "--count", "3", "--path", "kernel"];
+        let mut cover = vec!["lead-cover", "--option", o, "--count", "3", "--path", "kernel"];
+        if control {
+            sweep.push("--control");
+            cover.push("--control");
+        }
+        let (code, out) = run(&sweep);
+        assert_eq!(code, Some(0), "{out}");
+        let file = kept(&format!("sweep-cover-{o}"), &out);
+        cover.push(file.to_str().expect("a path of text"));
+        let (code, read) = run(&cover);
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(code, Some(1), "three seeds meet few minima: {read}");
+        let minima: Vec<&str> = read.lines().filter(|l| l.starts_with("minimum ")).collect();
+        assert_eq!(minima.len(), 31, "{read}");
+        assert!(!read.contains("minimum places-given") && !read.contains("minimum places-held"), "{read}");
+        assert_eq!(read.contains("minimum control-order in calls: "), control, "{read}");
+        assert_eq!(read.contains("minimum ok-then-change "), !control, "the one under test: {read}");
+        let last = read.lines().last().expect("a last line");
+        assert!(last.starts_with(&format!("FAILED lead cover {o}: ")), "{read}");
+        assert!(last.ends_with(" of 31 minima met, kernel path"), "{read}");
+        assert!(read.contains(&format!("ok lead sweep {o}: 24 seeds, 0 red, kernel path\n")), "{read}");
+        assert!(
+            read.contains(&format!("ok lead repeats {o}: 0 call asks judged a repeat in 24 seeds, kernel path\n")),
+            "{read}"
+        );
+    }
+    // The model's path reads the page's 33, as before.
+    let (_, out) = run(&["lead-sweep", "--option", "kag-c0", "--count", "3"]);
+    let file = kept("sweep-cover-model", &out);
+    let (_, read) = run(&["lead-cover", "--option", "kag-c0", "--count", "3", file.to_str().expect("a path of text")]);
+    let _ = std::fs::remove_file(&file);
+    assert_eq!(read.lines().filter(|l| l.starts_with("minimum ")).count(), 33, "{read}");
+    let counts = read.lines().any(|l| l.starts_with("repeats ") || l.contains("lead repeats"));
+    assert!(!counts, "the model's path counts none: {read}");
+}
+
+#[test]
+fn a_seed_replayed_on_the_kernels_path_prints_its_count_of_call_asks_judged_a_repeat() {
+    // `lead` prints the count on its error stream on the kernel's path,
+    // and nothing of it on the model's, whose lines do not move.
+    let lead = |more: &[&str]| {
+        let mut a = vec!["lead", "calls", "1", "2", "--option", "kag-c0"];
+        a.extend(more);
+        let out = Command::new(env!("CARGO_BIN_EXE_sim-run"))
+            .args(&a)
+            .env_remove("RULE_OFF")
+            .env_remove("RULE_HIT_FILE")
+            .output()
+            .expect("the runner runs");
+        (out.status.code(), String::from_utf8(out.stderr).expect("the runner prints text"))
+    };
+    let (code, err) = lead(&["--path", "kernel"]);
+    assert_eq!(code, Some(0), "{err}");
+    let line = err.lines().find(|l| l.starts_with("call asks judged a repeat: ")).expect("the count's line");
+    assert!(line["call asks judged a repeat: ".len()..].parse::<u64>().is_ok(), "{line}");
+    let (code, err) = lead(&[]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(!err.contains("judged a repeat"), "{err}");
+}

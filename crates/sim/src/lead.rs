@@ -1942,6 +1942,11 @@ pub const MINIMA_WRITES_ONLY: [&str; 19] = [
     "proposals-dropped",
 ];
 
+/// The free list's two minima, which the kernel's path does not read
+/// until slice 3 builds the free list (models/leader-path, "Stage D: the
+/// page's record with the kernel", condition 5: 31 of the 33).
+pub const MINIMA_FREE_LIST: [&str; 2] = ["places-given", "places-held"];
+
 /// The value of each minimum's counter in a run's counts and tally, by the
 /// minimum's id; `proposals-dropped` is the scripted scenario's own count.
 #[must_use]
@@ -2025,6 +2030,12 @@ pub struct LeadWorld<P: Path + Plantable> {
     /// The tallies of paths a restart replaced.
     gone_tally: PathTally,
     pub counters: Counters,
+    /// The call asks a leader's copy judged at or below their stream's
+    /// mark in this seed: the verdict `Repeat`, or `Waits` on a path that
+    /// builds the table of running calls. The kernel's record must read 0
+    /// in every seed (models/leader-path, the stage-D reading, point 3).
+    /// Kept apart from `counters`, whose print is one of the model's lines.
+    pub call_repeats: u64,
     /// Answers a step made, waiting to be sent.
     answers: Vec<AnswerOut>,
     /// Each server's stand-in main thread, of this life.
@@ -2416,6 +2427,7 @@ impl<P: Path + Plantable> LeadWorld<P> {
             drop_answers: Vec::new(),
             gone_tally: PathTally::default(),
             counters: Counters::default(),
+            call_repeats: 0,
             answers: Vec::new(),
             stand_ins: Vec::new(),
             run_sessions: BTreeMap::new(),
@@ -2919,6 +2931,7 @@ impl<P: Path + Plantable> LeadWorld<P> {
             plain,
             watch,
             counters,
+            call_repeats,
             answers,
             currents,
             notes,
@@ -2939,6 +2952,7 @@ impl<P: Path + Plantable> LeadWorld<P> {
         mark_ask(ask_marks, (ask.session, ask.link_ask), &t0, &c.path.tally());
         let (want_j, want) = plain.judge(group, server, ask, &tail, commit);
         counters.judged += 1;
+        *call_repeats += u64::from(ask.body.is_call() && matches!(j.verdict, Verdict::Repeat | Verdict::Waits));
         hash_verdict(out.trace, j.verdict);
         watch.judge(server, group, (ask.origin, ask.link_ask, ask.copy, ask.number), j, want_j);
         // The log end this ask was judged on has committed when this step
@@ -4124,6 +4138,7 @@ impl<P: Path + Plantable> World for LeadWorld<P> {
         self.drop_answers.clear();
         self.gone_tally = PathTally::default();
         self.counters = Counters::default();
+        self.call_repeats = 0;
         self.answers.clear();
         self.stand_ins.clear();
         self.run_sessions.clear();
