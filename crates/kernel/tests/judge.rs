@@ -194,7 +194,12 @@ struct J {
 
 impl J {
     fn new() -> J {
-        let mut j = J { g: group(&OPTS), c: Chunks::new(), fx: Effects::new(), entries: Vec::new() };
+        J::with(&OPTS)
+    }
+
+    /// A group of the shape `o`, which leads in term 1.
+    fn with(o: &GroupOpts) -> J {
+        let mut j = J { g: group(o), c: Chunks::new(), fx: Effects::new(), entries: Vec::new() };
         j.g.step(&mut j.c, Input::Gained { term: 1, tail: &[] }, &mut j.fx);
         j
     }
@@ -605,6 +610,39 @@ fn a_bare_mark_to_a_slot_not_held_or_on_a_plain_stream_is_left_out() {
     assert_eq!(streams, 0, "no stream made for a slot not held");
     #[cfg(feature = "tally")]
     assert_eq!(j.g.tally().stream_finds, 0);
+}
+
+/// A bare mark's slot is bounded by the 4,096 slots `wire` reads too, not
+/// by the group's count alone: in a group of 8,192 slots a bare mark to
+/// slot 4,096 or past it is left out before its stream is found, so it
+/// puts no record that no copy can read (`BadSlot`); one to slot 4,095 is
+/// taken, and its sealed batch applies on a follower from its bytes (the
+/// deriver's design, 2.9, call 2, since stage M's review).
+#[test]
+fn a_bare_mark_past_the_slots_wire_reads_is_left_out_in_a_wide_group() {
+    let wide = GroupOpts { slots: 8192, ..OPTS };
+    let bare = |slot: u16| set("x", &[], Value::Null, 255).stream(DERIVER).odd(Odd::Bare(slot)).before(0);
+    let mut j = J::with(&wide);
+    for slot in [4096, 4097, 8191] {
+        j.judge(&[bare(slot)]);
+        assert_eq!(j.now(), [(255, 0, LEFT_OUT, None, None, false)], "slot {slot}");
+    }
+    let mut streams = 0;
+    j.g.log_end(&j.c, &mut |e| streams += u32::from(matches!(e, EndItem::Mark { .. })));
+    assert_eq!((j.records(), streams), (0, 0), "no record and no stream");
+    j.judge(&[bare(4095)]);
+    assert_eq!(j.waiting(), [(255, 0, 0, None, None, false)], "the last slot `wire` reads is taken");
+    j.seal(1, 0);
+    let mut f = group(&wide);
+    let (mut c, mut fx) = (Chunks::new(), Effects::new());
+    f.step(&mut c, Input::Apply(Entry { index: 1, term: 1, data: &j.entries[0].1 }), &mut fx);
+    let mut marks = Vec::new();
+    f.table(&mut |t| {
+        if let TableItem::Mark { slot, stream, mark } = t {
+            marks.push((slot, stream, mark));
+        }
+    });
+    assert_eq!(marks, [(4095, DERIVER, 255)], "a follower applies it from its bytes");
 }
 
 #[test]

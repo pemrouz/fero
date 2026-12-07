@@ -43,7 +43,8 @@
 //! step 1; then its take, a record of its own, kind 2 (`srchi-marks.12`).
 //! It has no key, so the warming passes over it: one stream-table probe,
 //! no key index probe. A bare mark to a slot the group's resource does not
-//! have is left out before its stream is found.
+//! have, or past the 4,096 `wire` reads, is left out before its stream is
+//! found.
 //!
 //! **A final refusal** (`client-sessions.7`): a first send's leaves no
 //! record, and its answer rests on the log end it was judged on (DESIGN
@@ -434,9 +435,10 @@ impl Group {
     /// Its answer is done with no version.
     fn bare(&mut self, ask: &Ask<'_>, slot: u16, fx: &mut Effects) {
         let p = &ask.parts;
-        // A slot the group's resource does not have is left out before the
-        // stream table, so no stream is made (the deriver's design, 2.9).
-        if u32::from(slot) >= self.opts.slots {
+        // A slot the group's resource does not have, or one past the 4,096
+        // a record's slot holds, is left out before the stream table, so
+        // no stream is made (the deriver's design, 2.9).
+        if u32::from(slot) >= self.opts.bare_slots() {
             leave_out(ask, 0, fx);
             return;
         }

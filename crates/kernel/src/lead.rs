@@ -252,8 +252,8 @@ impl Group {
     /// When its bytes do not read as a batch, when its head does not match
     /// the entry, this group or `base`, on an insert, which no judge takes,
     /// on a call taken, which no judge takes before stage D, and on a bare
-    /// mark to a slot past the group's count, which no judge of this group
-    /// takes.
+    /// mark to a slot past the group's count or `wire`'s 4,096, which no
+    /// judge of this group takes.
     fn fold_entry(&mut self, c: &mut Chunks, e: Entry<'_>, base: u64) -> u64 {
         if e.data.is_empty() {
             return base;
@@ -282,10 +282,10 @@ impl Group {
                 // tail row lets an entry this copy leads in apply it from
                 // the row (the deriver's design, 2.9).
                 assert!(
-                    u32::from(slot) < opts.slots,
+                    u32::from(slot) < opts.bare_slots(),
                     "srchi-marks.12: entry {}'s bare mark names slot {slot}, past this group's {}",
                     e.index,
-                    opts.slots
+                    opts.bare_slots()
                 );
                 seq.set_end(slot, seq.end(slot).max(rec.seq));
                 let sid = streams.find(slot, numbers.stream);
