@@ -560,10 +560,10 @@ impl Node {
 }
 
 /// The id of a resource of `name` in `project` (server/DESIGN.md 2.5, call
-/// 8): FNV-1a 64 over the project's UTF-8, the byte 0 and the name's UTF-8,
-/// then the same with the byte 1 after the name, each hash low byte first.
-/// So the same project and name give the same id on every server and in
-/// every life.
+/// 8): FNV-1a 64 over the project's UTF-8, the byte 0, the name's UTF-8 and
+/// the byte 0, then over the same bytes with that last byte 1, each hash
+/// low byte first. So the same project and name give the same id on every
+/// server and in every life.
 #[must_use]
 pub fn resource_id(project: &str, name: &str) -> [u8; 16] {
     let mut input = Vec::with_capacity(project.len() + name.len() + 2);
@@ -625,5 +625,14 @@ mod tests {
         assert_ne!(resource_id("shop", "orders"), resource_id("shop", "order"));
         assert_ne!(resource_id("shop", "orders"), resource_id("shopo", "rders"));
         assert_ne!(resource_id("shop", "orders")[..8], resource_id("shop", "orders")[8..]);
+    }
+
+    /// One id's value, worked out apart from this code: FNV-1a 64 of
+    /// `shop`, 0, `orders`, 0 is 0xa621_412b_e1e4_f08e, and with the last
+    /// byte 1 it is 0xa621_422b_e1e4_f241; each goes low byte first.
+    #[test]
+    fn a_resource_id_has_the_value_the_page_gives() {
+        let want = [0x8e, 0xf0, 0xe4, 0xe1, 0x2b, 0x41, 0x21, 0xa6, 0x41, 0xf2, 0xe4, 0xe1, 0x2b, 0x42, 0x21, 0xa6];
+        assert_eq!(resource_id("shop", "orders"), want);
     }
 }
