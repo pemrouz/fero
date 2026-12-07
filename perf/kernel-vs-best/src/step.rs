@@ -1117,7 +1117,11 @@ pub(crate) fn first_green(
 /// step's asks there too, so `kernel-client` and `best-client` run the
 /// same round, then only the client's part of `steps` steps more: its asks
 /// made, and the last step's answers heard again. A side's count less its
-/// client's is the step's alone.
+/// client's is the step's alone. `follower` and `follower-leader` run
+/// PK4's frame at one writer: a leader and its follower through one
+/// untimed round, then `steps` steps more, where only `follower` has the
+/// follower apply each step's batch from its bytes and take; so
+/// `follower`'s count less `follower-leader`'s is the follower's alone.
 pub(crate) fn count(a: &Asks, side: &str, writers: u64, steps: usize) {
     assert!(steps <= STEPS, "at most {STEPS} steps");
     match side {
@@ -1149,6 +1153,25 @@ pub(crate) fn count(a: &Asks, side: &str, writers: u64, steps: usize) {
             }
             println!("count: {side}, {steps} steps after a round, {} asks taken", b.taken);
         }
-        _ => panic!("count: the side is kernel, kernel-client, best or best-client, not {side}"),
+        "follower" | "follower-leader" => {
+            let mut kf = Follower::new();
+            let (mut l, mut cl) = Leader::new(1, ROWS, Shape::Whole, |l| {
+                kf.follow(l);
+            });
+            let mut part = [0u64; 8];
+            for k in 0..STEPS + steps {
+                let from = (k % STEPS) * STEP;
+                cl.make(a, from, STEP);
+                l.step(&cl.src, &cl.spans, from, &mut part);
+                cl.hear(a, from, &l.answers);
+                if k < STEPS || side == "follower" {
+                    black_box(kf.follow(&l));
+                }
+            }
+            println!("count: {side}, {steps} steps after a round, {} asks taken", l.taken);
+        }
+        _ => panic!(
+            "count: the side is kernel, kernel-client, best, best-client, follower or follower-leader, not {side}"
+        ),
     }
 }
