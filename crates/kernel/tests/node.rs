@@ -55,6 +55,14 @@
 //!   items and its end as kind 11, each batch though the ring dropped it;
 //!   a reader below the ring fed the log; and a call 3 on a local link
 //!   other than 0, the caller's fault.
+//! - N-flow's rows from S3f's review: `Sent` over frames and steps, two
+//!   links' frames in one seal, `Loaded`'s slots, sequences and moment, a
+//!   group with nothing committed, an `expired` item's places, group 1's
+//!   items and picture, the feeds at an `END`, a `SUB`, a close, a second
+//!   `NeedLog` and a later `LogFrom`, Node's own close, the cap between
+//!   Node's bytes and `flow`'s, the take's order and wake with local
+//!   items, call 3's two faults of form, and a leader's applied bytes that
+//!   `flow` cannot read.
 //!
 //! Each of N1 to N11, N17 and N18 is switched off in a copy of this test
 //! binary, which must fail (the kernel's DESIGN 5.4, gate 10).
@@ -2351,13 +2359,15 @@ impl T {
         self.commit_w(link, &W { part: p.into(), ..w(number, 0, number).plain() }, index)
     }
 
-    /// As [`T::commit`], the write `w`, at `index`.
+    /// As [`T::commit`], the write `w`, at `index`, in the group its
+    /// partition's slot names, which this copy leads in term 1.
     fn commit_w(&mut self, link: u32, w: &W, index: u64) -> Vec<u8> {
+        let g = u16::from(slot(&w.part) >= 2048);
         assert_eq!(self.frame(link, &framed(&w.bytes(), 1)), []);
         let batch = self.proposed().remove(0).1;
-        self.raft(0, Fact::Appended { index, term: 1 });
-        self.raft(0, Fact::Committed { index });
-        self.raft(0, Fact::Apply { entry: Entry { index, term: 1, data: &batch }, first: index });
+        self.raft(g, Fact::Appended { index, term: 1 });
+        self.raft(g, Fact::Committed { index });
+        self.raft(g, Fact::Apply { entry: Entry { index, term: 1, data: &batch }, first: index });
         batch
     }
 
@@ -2439,6 +2449,11 @@ impl T {
 
     fn feeds(&self) -> Vec<Feed> {
         self.node.feeds().copied().collect()
+    }
+
+    /// The kinds of a take's items, in order.
+    fn kinds(&mut self) -> Vec<u8> {
+        items(&self.take(1 << 20)).into_iter().map(|i| i.0).collect()
     }
 }
 
@@ -2661,6 +2676,379 @@ fn n_flow_a_reader_below_the_ring_is_fed_the_log() {
     // A read for no feed.
     t.log(9, LogRead::From { first: 1, cut: &[] });
     assert_eq!((t.feeds(), t.local()), (vec![], vec![]));
+    t.done();
+}
+
+// N-flow's rows from S3f's review: each holds what a planted mistake in
+// Node's glue let through (server/DESIGN.md 5.3).
+
+/// `Sent` shares out the bytes of more than one frame, over more than one
+/// step: a frame of Node's alone, then one of Node's and `flow`'s; a count
+/// that ends in Node's bytes gives `flow` nothing, bytes taken before are
+/// not counted again, and the part of a count past what was handed is
+/// passed over, so the next frame is counted from its own start.
+#[test]
+fn n_flow_sent_shares_out_the_bytes_of_frames_over_steps() {
+    let mut t = T::cluster();
+    t.raft(1, Fact::Committed { index: 0 });
+    t.client(3);
+    let three = LinkId { no: 3, local: false };
+    t.frame(3, &framed(&hint(10).bytes(), 1));
+    let first = u64::try_from(t.out.frames[0].1.len()).unwrap();
+    t.frame(3, &framed(&[hint(11).bytes(), whole(1, 1)].concat(), 1));
+    assert_eq!(t.out.frames.len(), 1);
+    let len = u64::try_from(t.out.frames[0].1.len()).unwrap();
+    let theirs = t.node.flow().waiting(three);
+    let ours = len - theirs;
+    t.step(NodeIn::Sent { link: 3, count: first + ours - 1 });
+    assert_eq!(t.node.flow().waiting(three), theirs, "Node's bytes of two frames are Node's");
+    t.step(NodeIn::Sent { link: 3, count: 6 });
+    assert_eq!(t.node.flow().waiting(three), theirs - 5);
+    t.step(NodeIn::Sent { link: 3, count: 5 });
+    assert_eq!(t.node.flow().waiting(three), theirs - 10, "bytes taken before are not counted again");
+    t.step(NodeIn::Sent { link: 3, count: 2 * len });
+    assert_eq!(t.node.flow().waiting(three), 0);
+    // A picture again: its frame's 12 header bytes are Node's.
+    t.frame(3, &framed(&whole(2, 1), 1));
+    let next = t.node.flow().waiting(three);
+    assert!(next > 0);
+    t.step(NodeIn::Sent { link: 3, count: 13 });
+    assert_eq!(t.node.flow().waiting(three), next - 1, "a frame after an over-count is counted from its start");
+    t.done();
+}
+
+/// Two links each get a `DELTA` in one step: each frame is sealed over its
+/// own shared parts alone, so each reads.
+#[test]
+fn n_flow_two_links_get_their_deltas_in_one_step() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.client(3);
+    t.client(4);
+    let p = part(0);
+    t.commit(3, &p, 1);
+    t.frame(3, &framed(&whole(1, 0), 1));
+    t.frame(4, &framed(&whole(1, 0), 1));
+    t.commit(3, &p, 2);
+    // The apply's step: one frame a link, both sealed in one flush.
+    assert_eq!(t.flows(4), [vec![F::Delta { sub: 1, seqs: vec![2] }]]);
+    assert_eq!(t.flows(3), [vec![F::Delta { sub: 1, seqs: vec![2] }]]);
+    t.done();
+}
+
+/// A group is loaded with its own half of the slots alone: a cursor of
+/// group 0 that names a slot of group 1's half ends `bad-cursor`.
+#[test]
+fn n_flow_a_cursor_of_the_other_group_s_slot_ends_bad_cursor() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.client(3);
+    t.commit(3, &part(0), 1);
+    let s = sub_msg(1, id(), wire::flow::WHOLE, wire::flow::STATE, 0, &[(2048, 0)], None);
+    t.frame(3, &framed(&s, 1));
+    assert_eq!(t.flows(3), [vec![F::End { sub: 1, code: wire::flow::BAD_CURSOR }]]);
+    t.done();
+}
+
+/// `Loaded` comes after the `Applied` of the index the first `Committed`
+/// named, with each slot's sequence: a cursor at 0 catches up from the
+/// ring, and one at the fold's sequence waits for the next batch.
+#[test]
+fn n_flow_loaded_comes_after_its_apply_with_each_slot_s_sequence() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.client(3);
+    let p = part(0);
+    t.commit(3, &p, 1);
+    let s = slot(&p);
+    t.frame(3, &framed(&sub_msg(1, id(), wire::flow::WHOLE, wire::flow::STATE, 0, &[(s, 0)], None), 1));
+    assert_eq!(t.flows(3), [vec![F::Delta { sub: 1, seqs: vec![1] }]], "the ring holds the batch at 1");
+    t.frame(3, &framed(&sub_msg(2, id(), wire::flow::WHOLE, wire::flow::STATE, 0, &[(s, 1)], None), 1));
+    assert_eq!(t.flows(3), Vec::<Vec<F>>::new(), "the fold is at the cursor");
+    t.done();
+}
+
+/// A group is loaded at the first `Committed`'s index, though its commit
+/// runs ahead of its apply.
+#[test]
+fn n_flow_a_group_loads_though_its_commit_runs_ahead_of_its_apply() {
+    let mut t = T::cluster();
+    t.client(3);
+    t.raft(1, Fact::Committed { index: 1 });
+    t.raft(1, Fact::Committed { index: 2 });
+    t.raft(1, Fact::Apply { entry: Entry { index: 1, term: 1, data: &[] }, first: 0 });
+    t.frame(3, &framed(&whole(1, 1), 1));
+    assert_eq!(t.flows(3), [vec![F::Snap { sub: 1, rows: vec![], last: true }]]);
+    t.done();
+}
+
+/// A group with nothing committed is loaded at its first `Committed
+/// { index: 0 }`, with nothing to apply: a `SUB` before it ends `retry`,
+/// and one after it gets its picture.
+#[test]
+fn n_flow_a_group_with_nothing_committed_loads_at_its_first_committed() {
+    let mut t = T::cluster();
+    t.client(3);
+    t.frame(3, &framed(&whole(1, 1), 1));
+    assert_eq!(t.flows(3), [vec![F::End { sub: 1, code: END_RETRY }]]);
+    t.raft(1, Fact::Committed { index: 0 });
+    t.frame(3, &framed(&whole(2, 1), 1));
+    assert_eq!(t.flows(3), [vec![F::Snap { sub: 2, rows: vec![], last: true }]]);
+    t.done();
+}
+
+/// An `expired` kind 11 item carries the cut's places.
+#[test]
+fn n_flow_an_expired_item_carries_the_cut_s_places() {
+    let mut t = T::dialed(Dials { ring_cap: 1, ..DIALS });
+    t.gain(0, 1);
+    t.client(3);
+    let p = part(0);
+    for n in 1..4 {
+        t.commit(3, &p, n);
+    }
+    let s = slot(&p);
+    t.call3(&reader(4, &[(s, 0)]));
+    t.log(4, LogRead::From { first: 2, cut: &[(s, 1)] });
+    let got = items(&t.take(1 << 20));
+    let (_, body) = got.iter().find(|i| i.0 == 11).unwrap();
+    let mut r = wire::num::Reader::new(body);
+    assert_eq!(r.varint().unwrap(), 4);
+    let e = wire::flow::end(r.rest()).unwrap();
+    assert_eq!(e.code, END_EXPIRED);
+    let places: Vec<(u16, u64)> = e.earliest.unwrap().into_iter().map(|(sl, v)| (sl, v.seq())).collect();
+    assert_eq!(places, [(s, 1)]);
+    t.done();
+}
+
+/// A local reader of group 1 gets kind 1 items whose 18 group bytes name
+/// group 1, low byte first.
+#[test]
+fn n_flow_a_reader_of_group_1_gets_items_naming_group_1() {
+    let mut t = T::cluster();
+    t.gain(1, 1);
+    t.client(3);
+    t.commit_w(3, &w(1, 1, 1).plain(), 1);
+    t.call3(&sub_msg(3, id(), wire::flow::WHOLE, wire::flow::LOG, 1, &[], None));
+    let b = t.commit_w(3, &w(2, 1, 2).plain(), 2);
+    let got = items(&t.take(1 << 20));
+    let (_, body) = got.iter().find(|i| i.0 == 1).unwrap();
+    let mut r = wire::num::Reader::new(body);
+    assert_eq!(r.varint().unwrap(), 3);
+    let rest = r.rest();
+    assert_eq!(rest[..18], group_bytes(1), "a batch's group");
+    assert_eq!(rest[18..], b[..]);
+    t.done();
+}
+
+/// A feed ends at its reader's `END`, and a `SUB` that uses its number
+/// again starts a fresh one, not the old feed's next index.
+#[test]
+fn n_flow_a_feed_ends_at_an_end_and_starts_fresh_at_a_sub() {
+    let mut t = T::dialed(Dials { ring_cap: 1, ..DIALS });
+    t.gain(0, 1);
+    t.client(3);
+    let p = part(0);
+    let b: Vec<Vec<u8>> = (1..4).map(|n| t.commit(3, &p, n)).collect();
+    let s = slot(&p);
+    let feed = |next, owed| Feed { link: 0, sub: 3, resource: 1, group: 0, to: 3, next, owed };
+    t.call3(&reader(3, &[(s, 0)]));
+    t.call3(&end_msg(3));
+    assert_eq!(t.feeds(), [], "an END ends the feed");
+    t.call3(&reader(3, &[(s, 0)]));
+    t.log(3, LogRead::From { first: 1, cut: &[] });
+    t.log(3, LogRead::Past { index: 1, batch: &b[0], chain: 1 });
+    assert_eq!(t.feeds(), [feed(Some(2), false)]);
+    t.call3(&reader(3, &[(s, 0)]));
+    assert_eq!(t.feeds(), [feed(None, true)], "a SUB of the same number starts a fresh feed");
+    t.done();
+}
+
+/// A feed ends at its resource's close, and a read of the log for it
+/// after the close is passed over.
+#[test]
+fn n_flow_a_feed_ends_at_its_resource_s_close() {
+    let mut t = T::dialed(Dials { ring_cap: 1, ..DIALS });
+    t.gain(0, 1);
+    t.client(3);
+    let p = part(0);
+    let b: Vec<Vec<u8>> = (1..4).map(|n| t.commit(3, &p, n)).collect();
+    t.call3(&reader(3, &[(slot(&p), 0)]));
+    assert_eq!(t.feeds().len(), 1);
+    t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
+    assert_eq!(t.feeds(), [], "a close ends its resource's feeds");
+    t.log(3, LogRead::From { first: 1, cut: &[] });
+    t.log(3, LogRead::Past { index: 1, batch: &b[0], chain: 1 });
+    assert_eq!((t.feeds(), t.local()), (vec![], vec![]), "a read for a feed that ended is passed over");
+    t.done();
+}
+
+/// A ring that drops a batch while a reader is fed the log moves the
+/// feed's end to the ring's new first, and owes a `LogFrom` again.
+#[test]
+fn n_flow_a_second_need_log_moves_the_feed_and_owes_a_log_from() {
+    let mut t = T::dialed(Dials { ring_cap: 1, ..DIALS });
+    t.gain(0, 1);
+    t.client(3);
+    let p = part(0);
+    for n in 1..4 {
+        t.commit(3, &p, n);
+    }
+    t.call3(&reader(3, &[(slot(&p), 0)]));
+    t.log(3, LogRead::From { first: 1, cut: &[] });
+    t.commit(3, &p, 4);
+    assert_eq!(t.feeds(), [Feed { link: 0, sub: 3, resource: 1, group: 0, to: 4, next: Some(1), owed: true }]);
+    t.done();
+}
+
+/// A `LogFrom` again whose first kept index is past the feed's next (the
+/// log was cut meanwhile) moves the feed's next to it, as `flow`'s.
+#[test]
+fn n_flow_a_log_from_past_the_next_index_moves_the_feed() {
+    let mut t = T::dialed(Dials { ring_cap: 1, ..DIALS });
+    t.gain(0, 1);
+    t.client(3);
+    let p = part(0);
+    for n in 1..4 {
+        t.commit(3, &p, n);
+    }
+    let s = slot(&p);
+    t.call3(&reader(3, &[(s, 1)]));
+    t.log(3, LogRead::From { first: 1, cut: &[] });
+    t.commit(3, &p, 4);
+    t.log(3, LogRead::From { first: 2, cut: &[(s, 1)] });
+    assert_eq!(t.feeds(), [Feed { link: 0, sub: 3, resource: 1, group: 0, to: 4, next: Some(2), owed: false }]);
+    t.done();
+}
+
+/// A link Node closes itself drops its subscriptions in `flow`.
+#[test]
+fn n_flow_node_s_own_close_drops_the_link_s_subscriptions() {
+    let mut t = T::cluster();
+    t.raft(1, Fact::Committed { index: 0 });
+    t.client(3);
+    t.frame(3, &framed(&whole(1, 1), 1));
+    let three = LinkId { no: 3, local: false };
+    assert!(t.node.flow().has(three, 1));
+    assert!(t.was_up(3), "a SNAP from a client closes its link bad-shape");
+    assert!(!t.node.flow().has(three, 1), "Node's own close drops the link's subscriptions");
+    t.done();
+}
+
+/// Node's answers near the cap and a picture of `flow`'s go in two frames,
+/// each under the cap, the second the picture alone.
+#[test]
+fn n_flow_node_s_and_flow_s_bytes_past_the_cap_go_in_two_frames() {
+    let mut t = T::cluster();
+    t.raft(1, Fact::Committed { index: 0 });
+    t.client(3);
+    let base = 1u64 << 15;
+    t.frame(3, &framed(&hint(base).bytes(), 1));
+    let one = u64::try_from(t.out.frames[0].1.len()).unwrap() - u64::from(frame::HEAD);
+    let n = (u64::from(frame::CAP) - 64) / one;
+    let mut bytes: Vec<u8> = (0..n).flat_map(|k| hint(base + 1 + k).bytes()).collect();
+    bytes.extend(whole(1, 1));
+    t.frame(3, &framed(&bytes, 1));
+    for (_, f) in &t.out.frames {
+        assert_eq!(frame::read(f, frame::CAP).err(), None, "a frame past the cap");
+    }
+    let got = t.flows(3);
+    assert_eq!(got.len(), 2, "two frames");
+    assert!(matches!(got[1][..], [F::Snap { sub: 1, last: true, .. }]), "{:?}", got[1]);
+    t.done();
+}
+
+/// A picture of group 1 holds group 1's rows.
+#[test]
+fn n_flow_a_picture_of_group_1_holds_its_rows() {
+    let mut t = T::cluster();
+    t.gain(1, 1);
+    t.raft(0, Fact::Committed { index: 0 });
+    t.client(3);
+    t.commit_w(3, &w(1, 1, 1).plain(), 1);
+    t.frame(3, &framed(&whole(1, 1), 1));
+    assert_eq!(t.flows(3), [vec![F::Snap { sub: 1, rows: vec![part(1)], last: true }]]);
+    t.done();
+}
+
+/// A take gives a local reader's items after the notices and before an
+/// open's item: a leadership event (kind 3), a notice (7), a batch (1),
+/// then the resource held and applied (10).
+#[test]
+fn n_flow_a_take_gives_local_items_after_notices_and_before_an_open() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.raft(1, Fact::Committed { index: 0 });
+    t.client(3);
+    let p = part(0);
+    t.commit(3, &p, 1);
+    t.call3(&reader(3, &[]));
+    t.commit(3, &p, 2);
+    assert_eq!(t.kinds(), [3, 7, 1, 10]);
+    t.done();
+}
+
+/// A local item alone wakes the main thread: a kind 11 from a call 3 makes
+/// no notice.
+#[test]
+fn n_flow_a_local_item_alone_wakes_the_main_thread() {
+    let mut t = T::cluster();
+    t.take(1 << 20);
+    t.call3(&reader(3, &[]));
+    assert!(t.out.wake, "a kind 11 item waits");
+    assert_eq!(t.local(), [(11, 3, vec![END_RETRY])]);
+    t.done();
+}
+
+/// A call 3 whose message carries a flag does not read: the caller's
+/// fault, a panic after its record.
+#[test]
+fn n_flow_a_call_3_with_a_flag_panics_after_its_record() {
+    let mut t = T::cluster();
+    let mut m = reader(3, &[]);
+    m[1] = 1;
+    let (said, grew) = fault(&mut t, NodeIn::Line(LineCall::Sub { link: 0, message: &m }));
+    assert!(said.contains("call 3 whose message does not read"), "{said}");
+    let mut want = Vec::new();
+    tape::put_event(&mut want, &tape::Event::Sub { link: 0, message: &m });
+    assert_eq!(grew, want, "the call is on the tape before it panics");
+    t.done();
+}
+
+/// A call 3 that is not one message by its length panics before its
+/// record, since the tape could not read it.
+#[test]
+fn n_flow_a_call_3_not_one_message_by_its_length_panics_before_its_record() {
+    let mut t = T::cluster();
+    let mut m = reader(3, &[]);
+    m.push(0);
+    let (said, grew) = fault(&mut t, NodeIn::Line(LineCall::Sub { link: 0, message: &m }));
+    assert!(said.contains("not one SUB or END message by its length"), "{said}");
+    assert_eq!(grew, Vec::<u8>::new(), "nothing on the tape");
+    t.done();
+}
+
+/// On a leader, `flow`'s read is the only check of the applied bytes: the
+/// leader applies its own batch from its tail rows, so an entry whose
+/// checksum is wrong applies, and `flow` faults. The fault is not one of
+/// the log, and the group serves no more.
+#[test]
+fn n_flow_a_leader_s_applied_bytes_flow_cannot_read_are_node_s_fault() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.client(3);
+    let wr = w(1, 0, 1).plain();
+    assert_eq!(t.frame(3, &framed(&wr.bytes(), 1)), []);
+    let mut batch = t.proposed().remove(0).1;
+    // Its checksum, the last 4 bytes, wrong: the tail rows still hold.
+    *batch.last_mut().unwrap() ^= 1;
+    t.raft(0, Fact::Appended { index: 1, term: 1 });
+    t.raft(0, Fact::Committed { index: 1 });
+    t.raft(0, Fact::Apply { entry: Entry { index: 1, term: 1, data: &batch }, first: 1 });
+    let [f] = t.node.faults() else { panic!("{:?}", t.node.faults()) };
+    assert!(matches!(f, FlowFault { resource: 1, group: 0, why: Cause::Bytes(_), log: false }), "{f:?}");
+    t.frame(3, &framed(&whole(1, 0), 1));
+    assert_eq!(t.flows(3), [vec![F::End { sub: 1, code: END_RETRY }]], "the group serves no more");
     t.done();
 }
 
