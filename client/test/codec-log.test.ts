@@ -87,15 +87,15 @@ test('records: the writer refuses what the read would refuse', () => {
   }
 })
 
-test('records: a mark is not taken yet, and a number past 2^53 is refused only after wire\'s checks', () => {
+test('records: bit 6 must match the stream, and a number past 2^53 is refused only after wire\'s checks', () => {
   const plain = write((w) => putRecord(w, rec()))
   const marked = plain.slice()
   marked[1] = (marked[1] as number) | 0x40
-  readRefuses(marked, readRecord, 'MarkNotYet')
-  // A bare mark with its mark bit: read up to the mark, then not taken yet; without it, BadKind.
+  readRefuses(marked, readRecord, 'BadMark')
+  // A bare mark's kind byte on a plain stream: BadMark after the numbers; without bit 6, BadKind.
   const bare = write((w) => putRecord(w, rec()))
   bare[1] = 0x48
-  readRefuses(bare, readRecord, 'MarkNotYet')
+  readRefuses(bare, readRecord, 'BadMark')
   bare[1] = 0x08
   readRefuses(bare, readRecord, 'BadKind')
   // A slot sequence of 2^53: wire takes it; the client refuses it by its own name.
@@ -214,12 +214,55 @@ test('records: a number or floor of 2^53 or more is refused UnsafeNumber', () =>
   assert.equal((readRecord(new Reader(wide(2n ** 53n - 1n, 2n ** 53n - 1n))).body as { numbers: { floor: number } }).numbers.floor, 2 ** 53 - 1)
 })
 
-test('records: a mark is refused where wire reads it, after the numbers', () => {
+test('records: bit 6 is checked where wire checks it, after the numbers', () => {
   const b = write((w) => putRecord(w, rec()))
   b[1] = (b[1] as number) | 0x40
   const cut = b.slice(0, 6)
   cut[0] = 5
   readRefuses(cut, readRecord, 'PastEnd')
+})
+
+const DERIVER = (1n << 63n) | (0x10d39cf61f152e4an & ((1n << 51n) - 1n)) << 12n | 7n
+
+test('records: a deriver\'s stream marks its change, outcome and bare mark, and no other stream does', () => {
+  const numbers = { stream: DERIVER, number: 300 * 256 + 1, floor: 300 * 256 + 1 }
+  const change = rec({ body: { kind: 'change', numbers, change: { type: 'update', rows: ['u1'], path: [], at: null, value: 5 } } })
+  const outcome = rec({ body: { kind: 'outcome', numbers, rows: ['u1'], outcome: { kind: 'refusal', code: 7 } } })
+  const bare = rec({ body: { kind: 'mark', numbers: { ...numbers, number: 300 * 256 + 255, floor: 300 * 256 + 255 }, slot: 9 } })
+  for (const r of [change, outcome, bare]) {
+    const b = write((w) => putRecord(w, r))
+    assert.equal((b[1] as number) & 0x40, 0x40, 'bit 6 is not set on a deriver\'s record')
+    assert.deepEqual(readRecord(new Reader(b)), r)
+  }
+  assert.equal(hex(write((w) => putRecord(w, { ...bare, seq: 7 }))), '1248' + '07' + '07a0e452f161cfb9' + 'ffd904' + 'ffd904' + '0900', 'not record-bare-mark\'s bytes')
+  // A plain stream never sets bit 6.
+  assert.equal((write((w) => putRecord(w, rec()))[1] as number) & 0x40, 0)
+})
+
+test('records: the writer refuses a bare mark it cannot write as one', () => {
+  const w = new Writer()
+  w.u8(1)
+  const bare = (stream: bigint, slot: number): LogRecord => rec({ body: { kind: 'mark', numbers: { stream, number: 255, floor: 255 }, slot } })
+  refuses(() => putRecord(w, bare(9n, 9)), 'BadMark')
+  refuses(() => putRecord(w, bare(DERIVER, 4096)), 'BadSlot')
+  refuses(() => putRecord(w, bare(DERIVER, -1)), 'Unencodable')
+  refuses(() => putRecord(w, bare(DERIVER, 0.5)), 'Unencodable')
+  assert.equal(w.n, 1)
+})
+
+test('records: a bare mark\'s slot past 4,095, and a mark past 2^53, are refused by name', () => {
+  const bare = write((w) => putRecord(w, rec({ body: { kind: 'mark', numbers: { stream: DERIVER, number: 255, floor: 255 }, slot: 4095 } })))
+  const past = bare.slice()
+  past[past.length - 1] = 0x10
+  past[past.length - 2] = 0x00
+  readRefuses(past, readRecord, 'BadSlot')
+  // A source sequence of 2^45 makes a mark of 2^53: wire takes it; the client refuses it by its own name.
+  const wide = write((w) => {
+    const inner = write((v) => { v.u8(0x48); v.varint(1); v.u64(DERIVER); v.varintBig(2n ** 53n + 255n); v.varint(0); v.u16(9) })
+    w.varint(inner.length)
+    w.raw(inner)
+  })
+  readRefuses(wide, readRecord, 'UnsafeNumber')
 })
 
 test('records: the tail and the more flags are copies, never views of the frame', () => {
