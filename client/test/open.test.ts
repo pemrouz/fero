@@ -10,7 +10,7 @@ import { binds, install, seeded, uninstall } from '../src/world.ts'
 import { readFrame, HELLO, ASK } from '../src/codec/frame.ts'
 import { readHello } from '../src/codec/link.ts'
 import { readAsk } from '../src/codec/ask.ts'
-import { Script, keyIn, opened, settled } from './script.ts'
+import { Script, keyIn, opened, settle, settled } from './script.ts'
 
 /** A rejection's FeroError code, or the error itself when it is not one. */
 const codeOf = async (p: PromiseLike<unknown>): Promise<unknown> => {
@@ -202,6 +202,21 @@ test('destroy() answers writes in flight destroyed: unknown once a copy left, re
   const later = await f.set([keyIn(0)], 3).then(() => null, (x: unknown) => x) as FeroError
   assert.equal(later.code, 'destroyed')
   assert.equal(await f.destroy(), false, 'a second destroy')
+})
+
+test('a write destroy() refused before it left never leaves later', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  await opened(s, 'users')
+  s.hold.add('b')
+  const h = f.set([keyIn(1)], 1)
+  await settle()
+  await f.destroy()
+  assert.deepEqual(await codeOf(h), 'destroyed')
+  const n = s.got.length
+  s.up(s.linkTo('b'))
+  await settle()
+  assert.deepEqual(s.got.slice(n).map((g) => [g.address, g.ask.kind]), [], 'no copy left after destroy()')
 })
 
 test('the links close when the last resource is destroyed, not before', async () => {

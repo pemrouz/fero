@@ -167,8 +167,11 @@ export const sessionId = (): bigint => {
 /** What an attempt is: a write, a deriver's bare mark, or a call. */
 export type AttemptKind = 'write' | 'mark' | 'call'
 
-/** Where an attempt stands. */
-export type AttemptState = 'new' | 'out' | 'again' | 'done'
+/**
+ * Where an attempt stands: made; waiting for its link to come up; a copy out; to go again at
+ * `at`; or ended.
+ */
+export type AttemptState = 'new' | 'wait' | 'out' | 'again' | 'done'
 
 /**
  * One attempt (client DESIGN, Words): one write, bare mark or call, encoded once at issue and
@@ -205,6 +208,8 @@ export interface Attempt {
   state: AttemptState
   /** When an attempt in 'again' goes, or when a write's copy out goes again with no answer. */
   at: number
+  /** The link it waits on, in 'wait': a copy is put only on a link that is up. */
+  wait: number | null
   /** Whether any copy left the client (a link's frame took it). */
   left: boolean
   /** The code of its last answer, for question 1's (B). */

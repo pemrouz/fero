@@ -4,9 +4,11 @@
 // Its first message is the client's HELLO (SHAPES 7.3): the client's project, protocol 1,
 // lowest 1, role 2, member id zero and 16 fresh nonce bytes (`links.2`'s client half). Each
 // ASK put on it takes the link's next ask number (field 1), and an answer is taken only on the
-// link its ask went out on. The messages of one turn leave in one frame, or in more only past
-// the frame cap (`write-surface.13`). A frame the codec refuses, by its checksum or any read,
-// closes the link (`links.3`); client.ts closes it.
+// link its ask went out on. An ask is put only on a link that is up, in the drain that seals
+// it, so no copy waits on a link: one that would outlive its attempt could leave after the
+// attempt ended. The messages of one turn leave in one frame, or in more only past the frame
+// cap (`write-surface.13`). A frame the codec refuses, by its checksum or any read, closes the
+// link (`links.3`); client.ts closes it.
 import { rule } from './rule.ts'
 import { randomBytes } from './world.ts'
 import { Writer } from './codec/num.ts'
@@ -50,8 +52,12 @@ export class Link {
     this.#ends.push(this.#out.n)
   }
 
-  /** Puts one ASK, a fresh head before a body encoded once (`write-surface.2`), and records it. */
+  /**
+   * Puts one ASK, a fresh head before a body encoded once (`write-surface.2`), and records it.
+   * Only on a link that is up: the drain that puts it seals it.
+   */
   ask(head: Omit<AskHead, 'ask'>, body: AskBody | null, sent: Sent): number {
+    if (this.state !== 'up') throw new Error(`fero: an ask put on link ${this.id}, which is not up`)
     const ask = this.next
     const at = beginAsk(this.#out, { ...head, ask }, body)
     if (body !== null) putAskBody(this.#out, body)
@@ -98,9 +104,6 @@ export class Link {
     this.#pending = []
     return frames
   }
-
-  /** The asks put since the last seal, which have not left. */
-  unsent(): readonly Sent[] { return this.#pending }
 
   /** Forgets every message not sealed: the link closed before they left. */
   forget(): void {

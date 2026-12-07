@@ -5,7 +5,8 @@
 // the links to dial, each link's frame for the turn, and the links to close. A write or a call
 // asks for a drain once through `wake`, which the driver gives (`queueMicrotask` live, the
 // step's end in the world, the scripted server in tests). Every copy is put on its link inside
-// `drain()`, so one frame a link a turn is made in one place (`write-surface.13`, link.ts).
+// `drain()`, and only on a link that is up, so one frame a link a turn is made in one place
+// (`write-surface.13`, link.ts) and no copy waits on a link for its attempt to end before it.
 //
 // It holds the links, one per address (`links.1`); the resources, each with its routes; the
 // hints of the open (2.2); and the attempts not ended, in the order made. An attempt is
@@ -59,8 +60,11 @@ export interface Resource {
   readonly listeners: ((e: OpenEvent) => void)[]
 }
 
-/** One open's hint (2.2 step 3): an ASK of kind 5 with the resource check, to a seed. */
-interface Hint { readonly res: Resource, turn: number, copies: number, state: 'new' | 'out' | 'again' | 'done', at: number }
+/**
+ * One open's hint (2.2 step 3): an ASK of kind 5 with the resource check, to a seed. Its states
+ * are an attempt's: made, waiting on a link that is dialing, out, to go again at `at`, done.
+ */
+interface Hint { readonly res: Resource, turn: number, copies: number, state: 'new' | 'wait' | 'out' | 'again' | 'done', at: number, wait: number | null }
 
 /** What a drain gives the driver: links to dial, frames to send, links to close. */
 export interface Drained {
@@ -152,7 +156,7 @@ export class Client {
   #register(name: string, seeds: readonly string[]): Resource {
     const res: Resource = { name, seeds: seeds.slice(), id: ZERO16, incarnation: 0, routes: null, learned: false, told: false, destroyed: false, listeners: [] }
     this.#resources.set(name, res)
-    this.#hints.push({ res, turn: 0, copies: 0, state: 'new', at: this.#now })
+    this.#hints.push({ res, turn: 0, copies: 0, state: 'new', at: this.#now, wait: null })
     return res
   }
 
@@ -273,7 +277,7 @@ export class Client {
     const a: Attempt = {
       kind, stream, slot, number, call, marked, body, again, rows, path, key,
       name: { stream: stream.id, slot, number, call },
-      resource: res.name, made: this.#now, copies: 0, state: 'new', at: this.#now, left: false, last: null,
+      resource: res.name, made: this.#now, copies: 0, state: 'new', at: this.#now, wait: null, left: false, last: null,
       end: (ok, value) => handle.end(ok, value),
     }
     this.#open.push(a)
@@ -324,12 +328,18 @@ export class Client {
 
   // ---- The driver's inputs ----
 
-  /** A link the driver dialed is up: its messages go at the next drain. */
+  /** A link the driver dialed is up: what waits on it, and its HELLO, go at the next drain. */
   up(id: number): void {
     const link = this.#links.get(id)
     if (link === undefined || link.state !== 'dialing') return
     link.state = 'up'
-    if (link.waiting()) this.#poke()
+    for (const x of [...this.#hints, ...this.#open]) {
+      if (x.state !== 'wait' || x.wait !== id) continue
+      x.state = 'again'
+      x.at = this.#now
+      x.wait = null
+    }
+    this.#poke()
   }
 
   /** A link is down: each ask on it is lost, and goes again by 2.4's last row. */
@@ -437,6 +447,11 @@ export class Client {
   #sendHint(h: Hint): void {
     const res = h.res
     const link = this.#linkTo(res.seeds[h.turn % res.seeds.length] as string)
+    if (link.state !== 'up') {
+      h.state = 'wait'
+      h.wait = link.id
+      return
+    }
     const head: Omit<AskHead, 'ask'> = {
       kind: 'hint', resource: ZERO16, check: { name: res.name, version: VERSION, incarnation: 0 },
       numbers: { stream: this.session.id, number: 0, floor: 0, before: 0 },
@@ -447,7 +462,10 @@ export class Client {
     h.state = 'out'
   }
 
-  /** Puts one copy of `a` on the link its routing names, with a fresh head. */
+  /**
+   * Puts one copy of `a` on the link its routing names, with a fresh head; or, while that link
+   * dials, leaves `a` waiting on it, with no copy put.
+   */
   #send(a: Attempt): void {
     const res = this.#resources.get(a.resource)
     if (res === undefined || res.routes === null) return
@@ -458,6 +476,11 @@ export class Client {
       ? callTarget(group !== null, () => routes.target(group as number), any)
       : routes.target(group as number)
     const link = this.#linkTo(address)
+    if (link.state !== 'up') {
+      a.state = 'wait'
+      a.wait = link.id
+      return
+    }
     const copy = a.copies++
     const head: Omit<AskHead, 'ask'> = {
       kind: a.kind === 'call' ? 'call' : 'write',
@@ -631,15 +654,30 @@ export class Client {
   }
 
   /**
-   * A link is lost (2.4's last row; pick 8). A hint goes to the next seed after 200 ms. A copy
-   * that never left goes again as it was, not counted. A write's copy out goes again at once to
-   * the group's next guess; a call's is final, `unknown`, and its number a hole (`stream-numbers.14`).
+   * A link is lost (2.4's last row; pick 8). A hint goes to the next seed after 200 ms. What
+   * waited on the link while it dialed goes again as it was, to the group's next guess, no copy
+   * of it having been put. A write's copy out goes again at once to the group's next guess; a
+   * call's is final, `unknown`, and its number a hole (`stream-numbers.14`).
    */
   #lose(link: Link): void {
     link.state = 'closed'
     link.forget()
     this.#links.delete(link.id)
     if (this.#byAddress.get(link.address) === link) this.#byAddress.delete(link.address)
+    for (const h of this.#hints) {
+      if (h.state !== 'wait' || h.wait !== link.id) continue
+      h.state = 'again'
+      h.wait = null
+      h.turn++
+      h.at = this.#now + HINT_AGAIN_MS
+    }
+    for (const a of this.#open) {
+      if (a.state !== 'wait' || a.wait !== link.id) continue
+      a.wait = null
+      const routes = this.#resources.get(a.resource)?.routes ?? null
+      if (a.slot !== null && routes !== null) routes.next(routes.groupOf(a.slot), link.address)
+      this.#again(a, 0)
+    }
     for (const sent of link.asks.values()) {
       if (sent.attempt === null) {
         const h = sent.hint as Hint
@@ -654,10 +692,7 @@ export class Client {
       const res = this.#resources.get(a.resource)
       const routes = res?.routes ?? null
       if (a.slot !== null && routes !== null) routes.next(routes.groupOf(a.slot), link.address)
-      if (!sent.left) {
-        a.copies--
-        this.#again(a, 0)
-      } else if (a.kind !== 'call') this.#again(a, 0)
+      if (a.kind !== 'call') this.#again(a, 0)
       else if (unknownIsFinal()) {
         this.#end(a, false, new FeroError({ code: 'unknown', outcome: 'unknown', resource: a.resource, key: a.key, attempt: a.name, detail: 'its link was lost after a copy left' }), true)
       } else this.#again(a, 0)

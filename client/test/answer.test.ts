@@ -389,6 +389,45 @@ test('a write never sent within 10 s fails timeout, refused, and its number is a
   assert.deepEqual(s.client.session.open(slotOfText(k)), [])
 })
 
+test('a write refused timeout never leaves later: no copy waits on a link that is still dialing', async () => {
+  const { s, f } = await manual()
+  s.hold.add('b')
+  const h = f.set([keyIn(1)], 1)
+  await settle()
+  s.tick(WRITE_MS)
+  assert.deepEqual(await codeOf(h), ['timeout', 'refused'])
+  const n = s.got.length
+  s.up(s.linkTo('b'))
+  await settle()
+  assert.deepEqual(sent(s, n), [], 'no copy left after the refusal')
+})
+
+test('a call refused timeout, never sent, never leaves later', async () => {
+  const { s, f } = await manual()
+  s.hold.add('b')
+  const c = (f.data as Any)[keyIn(1)].ping(1) as Handle<unknown>
+  await settle()
+  s.tick(CALL_MS)
+  assert.deepEqual(await codeOf(c), ['timeout', 'refused'])
+  const n = s.got.length
+  s.up(s.linkTo('b'))
+  await settle()
+  assert.deepEqual(sent(s, n), [], 'no copy left after the refusal')
+})
+
+test('a write waiting on a dialing link goes as copy 0 once the link is up', async () => {
+  const { s, f } = await manual()
+  s.hold.add('b')
+  const h = f.set([keyIn(1)], 1)
+  await settle()
+  assert.equal(s.kind('write').length, 0)
+  s.up(s.linkTo('b'))
+  await settle()
+  assert.deepEqual(sent(s, 0).filter((x) => x[2] === 'b'), [[1, 0, 'b']])
+  await answer(s, s.last(), { version: { epoch: 0, seq: 1 } })
+  assert.equal(await settled(h), true)
+})
+
 test('a sent write waits past 10 s: it ends only at a definite answer', async () => {
   const { s, f } = await manual()
   const h = f.set([keyIn(0)], 1)
