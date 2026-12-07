@@ -2,7 +2,7 @@
 
 Nothing is built yet. These pages are what the build is steered by.
 
-1. [SYSTEM.md](SYSTEM.md): what fero v5 is, on one screen. [SHAPES.md](SHAPES.md): the shapes in bytes, a draft. [ROWSTORE.md](ROWSTORE.md): how a server's row store keeps its rows, settled on paper before its code.
+1. [SYSTEM.md](SYSTEM.md): what fero v5 is, on one screen. [SHAPES.md](SHAPES.md): the shapes in bytes, a draft. [ROWSTORE.md](ROWSTORE.md): how a server's row store keeps its rows, settled on paper before its code. [RECORDER.md](RECORDER.md): the recorder, its tape, one trace format for simulated and real runs, and replay, settled on paper before its code.
 2. [ledger.json](ledger.json): every first-build rule, one record each, sorted by layer then id. [later.json](later.json): rules kept for after the first build. [retired.json](retired.json): ids that were given up and are never used again.
 3. [slices.json](slices.json): the nine slices, 0 to 8, each with its rule count, its models, its pins and what the owner sees and runs.
 4. [budget.json](budget.json): the most rule records each layer, each slice and the whole may hold. It was set by [cards/0001-budget.md](cards/0001-budget.md), the first question for the owner, and accepted as V5-25. [cards/0002-models.md](cards/0002-models.md) raised slice 3 to 58 (V5-36), [cards/0006-budgets.md](cards/0006-budgets.md) raised row D to 56, L2 to 110, slice 1 to 262 and the whole to 833 (V5-43), and [cards/0008-call-stream.md](cards/0008-call-stream.md) raised L2 to 115, slice 1 to 266 and the whole to 838 (V5-44). The budget is on the margins only; no cell of the grid has one.
