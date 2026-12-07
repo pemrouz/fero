@@ -1,6 +1,7 @@
 //! PK1's frame since step B9a: the kernel's whole leader step against
 //! best's whole step, like for like, at a million rows, at 1, 8 and 64
-//! writers (crates/kernel/DESIGN.md 5.6).
+//! writers (crates/kernel/DESIGN.md 5.6); and since step B10 the frames of
+//! PK2 to PK6 beside it.
 //!
 //! The kernel's step goes through its one door, each part timed alone:
 //!
@@ -68,6 +69,12 @@
 //! twice that costs less than the glue beside it, does not show (the bench's
 //! README).
 //!
+//! The same frame, [`whole`], runs PK2 at 10,000 rows and PK3 with field
+//! writes on rows of two fields (since step B10). Beside it,
+//! [`follower_frame`] times PK4, a follower's apply from bytes against
+//! best's, and [`lag_frame`] PK6, the apply four batches late against the
+//! apply at once (DESIGN 5.6).
+//!
 //! `count` runs one side for a set number of steps after a whole untimed
 //! round, for cachegrind's counts a record (the bench's README).
 
@@ -77,6 +84,7 @@ use std::time::Instant;
 use best::judge::{self, Judge, Verdicts, ASK_WRITE, GUARD_VERSION, NO_ROW, REFUSED};
 use best::kernel::{Batcher, Op};
 use best::rows::Rows;
+use best::store::{Span, Store};
 use best::store2::Store2;
 use best::value::{put_text, put_varint};
 use kernel::{Ask, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
@@ -87,10 +95,14 @@ use wire::{Keys, Reader, Version};
 use super::{median, nanos, ns_of, thousandths, times_of, verdict, Asks, PK1_BAR, RECORDS, ROWS, STEP, STEPS};
 
 /// The writers PK1 is read at.
-const WRITERS: [u64; 3] = [1, 8, 64];
+pub(crate) const WRITERS: [u64; 3] = [1, 8, 64];
 /// The group's slots: so many that a writer's stream entries do not all
 /// stay in the cache.
 const SLOTS: u32 = 4_096;
+/// PK6's lag: the batches sealed and appended before one commit.
+const LAG: usize = 4;
+/// PK2's rows.
+pub(crate) const ROWS_PK2: u32 = 10_000;
 /// Timed rounds, after one untimed. Odd, so the median is one round's.
 const ROUNDS: usize = 21;
 /// The parts of the kernel's step, in order.
@@ -127,6 +139,30 @@ fn put_row(out: &mut Vec<u8>, n: u32) {
     out.extend_from_slice(&[4, b't', b'a', b'g', b's', 7, 2, b'a', b'b']);
 }
 
+/// PK3's row of two fields, `{ name: 'user', n }`.
+fn put_row2(out: &mut Vec<u8>, n: u32) {
+    out.extend_from_slice(&[8, 2, 4, b'n', b'a', b'm', b'e', 7, 4, b'u', b's', b'e', b'r', 1, b'n']);
+    best::value::put_int(out, n);
+}
+
+/// What a frame's rows hold and what its asks write: PK1's whole-row sets
+/// of `put_row`, or PK3's field writes of `n` on rows of `put_row2`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shape {
+    Whole,
+    Field,
+}
+
+impl Shape {
+    /// Row `n` as the frame's rows hold it.
+    fn row(self, out: &mut Vec<u8>, n: u32) {
+        match self {
+            Shape::Whole => put_row(out, n),
+            Shape::Field => put_row2(out, n),
+        }
+    }
+}
+
 /// The value record `c` of a round sets: best's feeder's.
 fn value_of(c: usize) -> u32 {
     judge::value_of(u64::try_from(c).expect("a record's number"), false)
@@ -146,6 +182,7 @@ fn recycle<'b>(mut v: Vec<Ask<'_>>) -> Vec<Ask<'b>> {
 /// The kernel's client: the version each row's last answer named, and the
 /// step's asks as SHAPES 7.5's bytes. Outside the clock.
 struct KernelClient {
+    shape: Shape,
     heard: Vec<Version>,
     src: Vec<u8>,
     spans: Vec<(usize, usize)>,
@@ -154,9 +191,10 @@ struct KernelClient {
 }
 
 impl KernelClient {
-    fn new() -> KernelClient {
+    fn new(rows: u32, shape: Shape) -> KernelClient {
         KernelClient {
-            heard: vec![Version::ZERO; ix(ROWS)],
+            shape,
+            heard: vec![Version::ZERO; ix(rows)],
             src: Vec::with_capacity(STEP * 64),
             spans: Vec::with_capacity(STEP),
             value: Vec::with_capacity(64),
@@ -164,19 +202,26 @@ impl KernelClient {
         }
     }
 
-    /// One ask: a whole-row set of `key` to `put_row(n)`, guarded by the
-    /// version last heard for the row.
-    fn put(&mut self, key: &str, n: u32, guard: Version) {
+    /// One ask, guarded by the version last heard for the row: with
+    /// `field` and PK3's shape a field write of `n` to the number `n`, else
+    /// a whole-row set of `key` to row `n` of the shape.
+    fn put(&mut self, key: &str, n: u32, guard: Version, field: bool) {
         self.value.clear();
-        put_row(&mut self.value, n);
+        let path: &[Step<'_>] = if field && self.shape == Shape::Field {
+            best::value::put_int(&mut self.value, n);
+            &[Step::Text("n")]
+        } else {
+            self.shape.row(&mut self.value, n);
+            &[]
+        };
         let mut r = Reader::new(&self.value);
-        assert!(r.value(&mut self.keys).is_ok() && r.is_done(), "a row's value reads strictly");
+        assert!(r.value(&mut self.keys).is_ok() && r.is_done(), "a value reads strictly");
         let at = self.src.len();
         put_ask_write(
             &mut self.src,
             Type::Update,
             &[Step::Text(key)],
-            &[],
+            path,
             None,
             Some(&self.value),
             Guard::Version(guard),
@@ -184,14 +229,14 @@ impl KernelClient {
         self.spans.push((at, self.src.len()));
     }
 
-    /// The asks of records `from` to `from + STEP` of the round.
-    fn make(&mut self, a: &Asks, from: usize) {
+    /// The asks of records `from` to `from + count` of the round.
+    fn make(&mut self, a: &Asks, from: usize, count: usize) {
         self.src.clear();
         self.spans.clear();
-        for c in from..from + STEP {
+        for c in from..from + count {
             let (k0, k1) = a.keys[c];
             let key = core::str::from_utf8(&a.src[k0..k1]).expect("a key is text");
-            self.put(key, value_of(c), self.heard[ix(a.rows[c])]);
+            self.put(key, value_of(c), self.heard[ix(a.rows[c])], true);
         }
     }
 
@@ -220,13 +265,17 @@ struct Leader {
     asks: Vec<Ask<'static>>,
     answers: Vec<(u32, Option<Version>)>,
     taken: u64,
+    /// PK6's batches sealed and appended, not yet committed.
+    held: Vec<Vec<u8>>,
 }
 
 impl Leader {
-    /// A group that leads in term 1, holding `u0` to `u{ROWS-1}`, each set
-    /// once by the writers in turn, through the door, and its client, who
-    /// has heard each row's version (not timed).
-    fn new(writers: u64) -> (Leader, KernelClient) {
+    /// A group that leads in term 1, holding `u0` to `u{rows-1}` of the
+    /// shape, each set once by the writers in turn, through the door, and
+    /// its client, who has heard each row's version (not timed). `after`
+    /// sees the leader after each step of that, its sealed batch in
+    /// `buffer`.
+    fn new(writers: u64, rows: u32, shape: Shape, mut after: impl FnMut(&Leader)) -> (Leader, KernelClient) {
         let opts = GroupOpts { resource: [0; 16], group: 0, slots: SLOTS };
         let mut l = Leader {
             writers,
@@ -240,18 +289,20 @@ impl Leader {
             asks: Vec::with_capacity(STEP),
             answers: Vec::with_capacity(STEP),
             taken: 0,
+            held: Vec::new(),
         };
         l.g.step(&mut l.c, Input::Gained { term: 1, tail: &[] }, &mut l.fx);
-        let mut cl = KernelClient::new();
+        let mut cl = KernelClient::new(rows, shape);
         let mut t = [0u64; 8];
-        for from in (0..ROWS).step_by(STEP) {
+        for from in (0..rows).step_by(STEP) {
             cl.src.clear();
             cl.spans.clear();
-            let to = (from + u32::try_from(STEP).expect("a step")).min(ROWS);
+            let to = (from + u32::try_from(STEP).expect("a step")).min(rows);
             for i in from..to {
-                cl.put(&format!("u{i}"), i, Version::ZERO);
+                cl.put(&format!("u{i}"), i, Version::ZERO, false);
             }
             l.step(&cl.src, &cl.spans, 0, &mut t);
+            after(&l);
             for &(k, v) in &l.answers {
                 cl.heard[ix(from + k)] = v.expect("every row is set once");
             }
@@ -267,17 +318,7 @@ impl Leader {
     /// take hands on one notice for each ask taken, with no bytes.
     fn step(&mut self, src: &[u8], spans: &[(usize, usize)], from: usize, t: &mut [u64; 8]) {
         let t0 = Instant::now();
-        let mut asks = recycle(core::mem::take(&mut self.asks));
-        for (k, &(a0, a1)) in spans.iter().enumerate() {
-            let write = Reader::new(&src[a0..a1]).ask_write(&mut self.keys).expect("an ask reads");
-            let w = u64::try_from(from + k).expect("a record's number") % self.writers;
-            let n = &mut self.numbers[usize::try_from(w).expect("a writer")];
-            *n += 1;
-            let parts =
-                AskParts { stream: w + 1, number: *n, floor: n.saturating_sub(8), copy: 0, before: 0, count: 1, write };
-            let tag = u32::try_from(k).expect("an ask's place in its step");
-            asks.push(Ask { reply: Reply { link: 1, tag, ask: *n, session: 3 }, parts });
-        }
+        let asks = self.read(src, spans, from, 0);
         let t1 = Instant::now();
         self.g.step(&mut self.c, Input::Asks(&asks), &mut self.fx);
         let t2 = Instant::now();
@@ -320,6 +361,78 @@ impl Leader {
     }
 }
 
+impl Leader {
+    /// The ask read: the asks `spans` names in `src`, the first of them
+    /// record `from + tag` of the round and answered with `tag`, the next
+    /// with `tag + 1`, and so on, each with its writer's next number.
+    fn read<'s>(&mut self, src: &'s [u8], spans: &[(usize, usize)], from: usize, tag: usize) -> Vec<Ask<'s>> {
+        let mut asks = recycle(core::mem::take(&mut self.asks));
+        for (k, &(a0, a1)) in spans.iter().enumerate() {
+            let write = Reader::new(&src[a0..a1]).ask_write(&mut self.keys).expect("an ask reads");
+            let w = u64::try_from(from + tag + k).expect("a record's number") % self.writers;
+            let n = &mut self.numbers[usize::try_from(w).expect("a writer")];
+            *n += 1;
+            let parts =
+                AskParts { stream: w + 1, number: *n, floor: n.saturating_sub(8), copy: 0, before: 0, count: 1, write };
+            let tag = u32::try_from(tag + k).expect("an ask's place in its steps");
+            asks.push(Ask { reply: Reply { link: 1, tag, ask: *n, session: 3 }, parts });
+        }
+        asks
+    }
+
+    /// PK6's step: the asks of [`LAG`] steps, `spans` naming `LAG * STEP`
+    /// of them in `src`, each step's read, judged, sealed and appended in
+    /// turn; then one commit for all of them, the batches applied from
+    /// their tail rows at once, oldest first, and one take. Each part's
+    /// time is added to `t` as [`Leader::step`] adds it; the CRC is not
+    /// timed alone here.
+    fn step_lag(&mut self, src: &[u8], spans: &[(usize, usize)], from: usize, t: &mut [u64; 8]) {
+        self.held.resize_with(LAG, Vec::new);
+        for j in 0..LAG {
+            let t0 = Instant::now();
+            let asks = self.read(src, &spans[j * STEP..(j + 1) * STEP], from, j * STEP);
+            let t1 = Instant::now();
+            self.g.step(&mut self.c, Input::Asks(&asks), &mut self.fx);
+            let t2 = Instant::now();
+            core::mem::swap(&mut self.fx.batch, &mut self.held[j]);
+            self.g.step(&mut self.c, Input::Seal { clock: self.index }, &mut self.fx);
+            core::mem::swap(&mut self.fx.batch, &mut self.held[j]);
+            let t3 = Instant::now();
+            self.index += 1;
+            self.g.step(&mut self.c, Input::Appended { index: self.index, term: 1 }, &mut self.fx);
+            let t4 = Instant::now();
+            self.asks = recycle(asks);
+            for (k, (a, b)) in [(t0, t1), (t1, t2), (t2, t3), (t3, t4)].into_iter().enumerate() {
+                t[k] += nanos(b - a);
+            }
+        }
+        let t4 = Instant::now();
+        self.g.step(&mut self.c, Input::Committed { index: self.index }, &mut self.fx);
+        let t5 = Instant::now();
+        // The caller hears the answers here, outside the clock.
+        self.answers.clear();
+        for a in &self.fx.answers {
+            self.answers.push((a.reply.tag, if a.code == 0 { a.version } else { None }));
+        }
+        let t6 = Instant::now();
+        let first = self.index + 1 - u64::try_from(LAG).expect("a few");
+        for (j, data) in self.held.iter().enumerate() {
+            let e = Entry { index: first + u64::try_from(j).expect("a few"), term: 1, data };
+            self.g.step(&mut self.c, Input::Apply(e), &mut self.fx);
+        }
+        let t7 = Instant::now();
+        self.g.step(&mut self.c, Input::Take, &mut self.fx);
+        let t8 = Instant::now();
+        let taken = self.answers.iter().filter(|a| a.1.is_some()).count();
+        assert!(self.answers.len() == spans.len(), "every ask answered at the commit");
+        assert!(self.fx.notices.len() == taken && self.fx.arena.is_empty(), "a notice an ask taken, with no bytes");
+        self.taken += u64::try_from(taken).expect("a count");
+        for (k, (a, b)) in [(t4, t5), (t6, t7), (t7, t8)].into_iter().enumerate() {
+            t[k + 4] += nanos(b - a);
+        }
+    }
+}
+
 /// `steps` steps of the round's asks through the kernel: each part's time,
 /// the CRC's alone, the client's, and the round's whole.
 fn kernel_round(l: &mut Leader, cl: &mut KernelClient, a: &Asks, steps: usize) -> [u64; 10] {
@@ -329,7 +442,7 @@ fn kernel_round(l: &mut Leader, cl: &mut KernelClient, a: &Asks, steps: usize) -
     for k in 0..steps {
         let from = k * STEP;
         let m0 = Instant::now();
-        cl.make(a, from);
+        cl.make(a, from, STEP);
         let m1 = Instant::now();
         l.step(&cl.src, &cl.spans, from, &mut part);
         let h0 = Instant::now();
@@ -346,20 +459,30 @@ fn kernel_round(l: &mut Leader, cl: &mut KernelClient, a: &Asks, steps: usize) -
 /// asks in best's own form (its `Feeder::make`'s whole-row set). Outside
 /// the clock.
 struct BestClient {
+    shape: Shape,
     heard: Vec<u64>,
     src: Vec<u8>,
 }
 
 impl BestClient {
-    /// One ask: tag `k`, call id `call`, a whole-row set of `key` to
-    /// `put_row(n)`, guarded by `guard`.
-    fn put(&mut self, k: usize, call: usize, key: &[u8], n: u32, guard: u64) {
+    /// One ask: tag `k`, call id `call`, guarded by `guard`: with `field`
+    /// and PK3's shape a field write of `n` to the number `n`, its path two
+    /// text steps, else a whole-row set of `key` to row `n` of the shape.
+    fn put(&mut self, k: usize, call: usize, key: &[u8], n: u32, guard: u64, field: bool) {
         self.src.push(ASK_WRITE);
         put_varint(&mut self.src, u64::try_from(k).expect("a tag"));
         put_varint(&mut self.src, u64::try_from(call).expect("a call id"));
-        self.src.extend_from_slice(&[0, 1, 1]);
-        put_text(&mut self.src, key);
-        put_row(&mut self.src, n);
+        if field && self.shape == Shape::Field {
+            self.src.extend_from_slice(&[0, 2, 1]);
+            put_text(&mut self.src, key);
+            self.src.push(1);
+            put_text(&mut self.src, b"n");
+            best::value::put_int(&mut self.src, n);
+        } else {
+            self.src.extend_from_slice(&[0, 1, 1]);
+            put_text(&mut self.src, key);
+            self.shape.row(&mut self.src, n);
+        }
         self.src.push(GUARD_VERSION);
         put_varint(&mut self.src, guard);
     }
@@ -370,7 +493,7 @@ impl BestClient {
             let c = from + k;
             let (k0, k1) = a.keys[c];
             let guard = self.heard[ix(a.rows[c])];
-            self.put(k, c + 1, &a.src[k0..k1], value_of(c), guard);
+            self.put(k, c + 1, &a.src[k0..k1], value_of(c), guard, true);
         }
     }
 
@@ -399,26 +522,23 @@ struct BestSide {
     dst: Vec<u8>,
     clock: u64,
     taken: u64,
+    /// With `keep`, a copy of each step's batches, made outside the step's
+    /// clock, for PK4's follower; else empty.
+    keep: bool,
+    kept: Vec<Vec<u8>>,
 }
 
 impl BestSide {
-    /// Best's store of `u0` to `u{ROWS-1}` as `make_store` makes it with
+    /// Best's store of `u0` to `u{rows-1}` as `make_store` makes it with
     /// `O_SLOTS`, `O_WARM2` and `O_LEAN`, each row then set once through
-    /// best's own pieces to `put_row(i)` with `tags` a text, so both sides
-    /// hold the same rows; and its client, who has heard each row's version
-    /// (not timed).
-    fn new() -> (BestSide, BestClient) {
-        let mut st = Store2::with_capacity(ix(ROWS));
-        st.fill(ROWS);
-        st.notify = true;
-        st.shadowing = true;
-        st.logend_here = true;
-        st.warm_mode = 1;
-        st.lean = true;
-        st.slot_notes = false;
+    /// best's own pieces to row `i` of the shape, with `tags` a text, so
+    /// both sides hold the same rows; and its client, who has heard each
+    /// row's version (not timed). With `keep`, each step keeps a copy of
+    /// its batches, and `after` sees them after each step of that.
+    fn new(rows: u32, shape: Shape, keep: bool, mut after: impl FnMut(&BestSide)) -> (BestSide, BestClient) {
         let mut b = BestSide {
-            st,
-            judge: Judge::new(ix(ROWS), false, false),
+            st: best_store(rows),
+            judge: Judge::new(ix(rows), false, false),
             batcher: Batcher::default(),
             asks: Vec::with_capacity(STEP),
             keys: Vec::with_capacity(STEP),
@@ -430,16 +550,19 @@ impl BestSide {
             dst: vec![0; NOTICE_ROOM],
             clock: 0,
             taken: 0,
+            keep,
+            kept: Vec::new(),
         };
-        let mut cl = BestClient { heard: vec![0; ix(ROWS)], src: Vec::with_capacity(STEP * 64) };
+        let mut cl = BestClient { shape, heard: vec![0; ix(rows)], src: Vec::with_capacity(STEP * 64) };
         let mut t = [0u64; 5];
-        for from in (0..ROWS).step_by(STEP) {
+        for from in (0..rows).step_by(STEP) {
             cl.src.clear();
-            let to = (from + u32::try_from(STEP).expect("a step")).min(ROWS);
+            let to = (from + u32::try_from(STEP).expect("a step")).min(rows);
             for i in from..to {
-                cl.put(ix(i - from), ix(i) + 1, format!("u{i}").as_bytes(), i, 0);
+                cl.put(ix(i - from), ix(i) + 1, format!("u{i}").as_bytes(), i, 0, false);
             }
             b.step(&cl.src, &mut t);
+            after(&b);
             for &(k, seq) in &b.v.answers {
                 assert!(seq != REFUSED, "every row is set once");
                 cl.heard[ix(from) + usize::try_from(k).expect("a tag")] = seq;
@@ -485,6 +608,10 @@ impl BestSide {
         self.st.end_batch();
         let t4 = Instant::now();
         let noticed = self.st.noticed;
+        if self.keep {
+            self.kept.clear();
+            self.kept.extend(self.batches.iter().cloned());
+        }
         let t5 = Instant::now();
         let n = self.st.take(&mut self.dst).expect("a step's notices fit");
         self.batcher.pool.append(&mut self.batches);
@@ -499,6 +626,20 @@ impl BestSide {
             t[k] += nanos(b - a);
         }
     }
+}
+
+/// Best's store of `u0` to `u{rows-1}`, as `make_store` makes it with
+/// `O_SLOTS`, `O_WARM2` and `O_LEAN`: notices on, lean.
+fn best_store(rows: u32) -> Store2 {
+    let mut st = Store2::with_capacity(ix(rows));
+    st.fill(rows);
+    st.notify = true;
+    st.shadowing = true;
+    st.logend_here = true;
+    st.warm_mode = 1;
+    st.lean = true;
+    st.slot_notes = false;
+    st
 }
 
 /// `steps` steps of the round's asks through best: each part's time, the
@@ -540,11 +681,11 @@ fn best_rest(t: &[u64; 7]) -> i64 {
 /// timed alone and seal, and best's glue, picoseconds a record: the glue
 /// from 0 to [`REST_BAR`], and the CRC timed alone under the seal and that
 /// bar. Gives the line to print, and whether it holds.
-fn clock_check(kernel: &[(i64, i64, i64)], best: i64) -> (String, bool) {
+fn clock_check(writers: &[u64], kernel: &[(i64, i64, i64)], best: i64) -> (String, bool) {
     let glue = |rest: i64| (0..=REST_BAR).contains(&rest);
     let mut ok = glue(best);
     let mut line = Vec::new();
-    for (w, &(rest, crc, seal)) in WRITERS.iter().zip(kernel) {
+    for (w, &(rest, crc, seal)) in writers.iter().zip(kernel) {
         ok &= glue(rest) && crc <= seal + REST_BAR;
         line.push(format!("kernel {w} glue {}, CRC alone {} (seal {})", ns_of(rest), ns_of(crc), ns_of(seal)));
     }
@@ -558,23 +699,21 @@ fn kernel_clock(t: &[u64; 10]) -> (i64, i64, i64) {
 }
 
 /// After the untimed round: every row's value the same in each kernel group
-/// and in best's store, and each form took the same asks.
-fn check_agree(leaders: &[(Leader, KernelClient)], b: &BestSide) {
-    let (mut rows, mut out) = (Vec::new(), Vec::new());
-    for i in 0..ROWS {
+/// and in best's store, and each form took the same asks, refused by their
+/// guard at most `most` in 10,000.
+fn check_agree(groups: &[(&Group, &Chunks, u64)], b: &Store2, taken: u64, rows: u32, most: u64) {
+    let (mut path, mut out) = (Vec::new(), Vec::new());
+    for i in 0..rows {
         let key = format!("u{i}");
-        rows.clear();
-        put_steps(&mut rows, &[Step::Text(&key)]);
-        let theirs = b.st.read(key.as_bytes()).expect("best holds the row");
-        for (l, _) in leaders {
-            let (_, ours) = l.g.read(&l.c, &rows, &mut out).expect("the kernel holds the row");
-            assert!(ours == theirs, "{key}: the kernel with {} writers and best differ", l.writers);
+        path.clear();
+        put_steps(&mut path, &[Step::Text(&key)]);
+        let theirs = b.read(key.as_bytes()).expect("best holds the row");
+        for &(g, c, w) in groups {
+            let (_, ours) = g.read(c, &path, &mut out).expect("the kernel holds the row");
+            assert!(ours == theirs, "{key}: the kernel with {w} writers and best differ");
         }
     }
-    for (l, _) in leaders {
-        assert!(l.taken == b.taken, "the kernel with {} writers took {}, best {}", l.writers, l.taken, b.taken);
-    }
-    assert!(b.taken * 1000 >= RECORDS * 999 && b.taken < RECORDS, "a few in 10,000 refused, {} taken", b.taken);
+    assert!(taken * 10_000 >= RECORDS * (10_000 - most) && taken < RECORDS, "{taken} taken of {RECORDS}");
 }
 
 /// Nanoseconds over a round's records, as picoseconds a record.
@@ -582,71 +721,105 @@ fn ps(ns: u64) -> i64 {
     i64::try_from(ns * 1000 / RECORDS).unwrap_or(i64::MAX)
 }
 
-/// PK1: the kernel's whole step at each writer count over best's, in turn,
-/// round by round. Gives whether each count is under the bar.
-pub(crate) fn frame(a: &Asks) -> bool {
+/// The median of a frame's rounds' ratios, and their lowest and highest,
+/// in thousandths.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Ratio {
+    pub(crate) median: i64,
+    pub(crate) low: i64,
+    pub(crate) high: i64,
+}
+
+impl Ratio {
+    fn of(ratios: Vec<i64>) -> Ratio {
+        let (low, high) = (ratios.iter().min().copied().unwrap_or(0), ratios.iter().max().copied().unwrap_or(0));
+        Ratio { median: median(ratios), low, high }
+    }
+}
+
+/// What a whole-step frame read: at each writer count, the kernel's whole
+/// step over best's; and the CRC alone over the first count's batches, in
+/// picoseconds a record, the median of the rounds (PK5).
+pub(crate) struct Whole {
+    pub(crate) ratios: Vec<(u64, Ratio)>,
+    pub(crate) crc: i64,
+    pub(crate) clock: bool,
+}
+
+/// A whole-step frame: the kernel's whole step at each writer count of
+/// `writers` over best's, in turn, round by round, on `rows` rows of the
+/// shape. PK1's lines are printed as they were since step B9a; another
+/// pin's lines start with its name.
+pub(crate) fn whole(pin: &str, a: &Asks, rows: u32, writers: &[u64], shape: Shape, most: u64) -> Whole {
+    let pre = if pin == "PK1" { String::new() } else { format!("{pin} ") };
     let made = Instant::now();
-    let mut leaders: Vec<(Leader, KernelClient)> = WRITERS.iter().map(|&w| Leader::new(w)).collect();
-    let (mut best, mut bc) = BestSide::new();
+    let mut leaders: Vec<(Leader, KernelClient)> =
+        writers.iter().map(|&w| Leader::new(w, rows, shape, |_| {})).collect();
+    let (mut best, mut bc) = BestSide::new(rows, shape, false, |_| {});
     println!(
-        "PK1 frame: made {} groups of {ROWS} rows through the door and best's store through its pieces in {} ms (not \
-         timed)",
-        WRITERS.len(),
+        "{pin} frame: made {} group{} of {rows} rows through the door and best's store through its pieces in {} ms \
+         (not timed)",
+        writers.len(),
+        if writers.len() == 1 { "" } else { "s" },
         made.elapsed().as_millis()
     );
     // One untimed round of each, then the check, then the timed rounds in
     // turn.
     let first: Vec<[u64; 10]> = leaders.iter_mut().map(|(l, cl)| kernel_round(l, cl, a, STEPS)).collect();
     let first_best = best_round(&mut best, &mut bc, a, STEPS);
-    check_agree(&leaders, &best);
-    let (line, held) = clock_check(&first.iter().map(kernel_clock).collect::<Vec<_>>(), best_rest(&first_best));
+    let groups: Vec<(&Group, &Chunks, u64)> = leaders.iter().map(|(l, _)| (&l.g, &l.c, l.writers)).collect();
+    check_agree(&groups, &best.st, best.taken, rows, most);
+    for (l, _) in &leaders {
+        assert!(l.taken == best.taken, "the kernel with {} writers took {}, best {}", l.writers, l.taken, best.taken);
+    }
+    let (line, held) =
+        clock_check(writers, &first.iter().map(kernel_clock).collect::<Vec<_>>(), best_rest(&first_best));
     assert!(
         held,
         "the clock check: some of the step runs outside its clock, or is counted twice ({line}; glue from 0 to {} \
          a record)",
         ns_of(REST_BAR)
     );
-    println!("clock check: after the untimed round, a record: {line} (glue from 0 to {})", ns_of(REST_BAR));
+    println!("{pre}clock check: after the untimed round, a record: {line} (glue from 0 to {})", ns_of(REST_BAR));
     println!(
-        "step check: after a round of each form, all {ROWS} rows agree in value, kernel and best, and each form took \
-         {} of {RECORDS} asks, the rest refused by their version guard",
+        "{pre}step check: after a round of each form, all {rows} rows agree in value, kernel and best, and each form \
+         took {} of {RECORDS} asks, the rest refused by their version guard",
         best.taken
     );
-    let forms = WRITERS.len() + 1;
-    let mut kt: Vec<Vec<[u64; 10]>> = vec![Vec::new(); WRITERS.len()];
+    let forms = writers.len() + 1;
+    let mut kt: Vec<Vec<[u64; 10]>> = vec![Vec::new(); writers.len()];
     let mut bt: Vec<[u64; 7]> = Vec::new();
     for r in 0..ROUNDS {
         let mut line = Vec::new();
         for k in 0..forms {
             let at = (r + k) % forms;
-            if at < WRITERS.len() {
+            if at < writers.len() {
                 let (l, cl) = &mut leaders[at];
                 kt[at].push(kernel_round(l, cl, a, STEPS));
             } else {
                 bt.push(best_round(&mut best, &mut bc, a, STEPS));
             }
         }
-        for (w, t) in WRITERS.iter().zip(&kt) {
+        for (w, t) in writers.iter().zip(&kt) {
             line.push(format!("kernel {w} {}", ns_of(ps(t[r][..7].iter().sum()))));
         }
         line.push(format!("best {}", ns_of(ps(bt[r][..5].iter().sum()))));
-        println!("step round {r:2}: {}", line.join(", "));
+        println!("{pre}step round {r:2}: {}", line.join(", "));
     }
     let best_whole = median(bt.iter().map(|b| ps(b[..5].iter().sum())).collect());
     let best_parts: Vec<String> = (0..BEST_PARTS.len())
         .map(|p| format!("{} {}", BEST_PARTS[p], ns_of(median(bt.iter().map(|b| ps(b[p])).collect()))))
         .collect();
-    println!("best's whole step: median {} a record; {}", ns_of(best_whole), best_parts.join(", "));
-    let mut ok = true;
-    for (w, t) in WRITERS.iter().zip(&kt) {
+    println!("{pre}best's whole step: median {} a record; {}", ns_of(best_whole), best_parts.join(", "));
+    for (w, t) in writers.iter().zip(&kt) {
         let whole = median(t.iter().map(|p| ps(p[..7].iter().sum())).collect());
         let parts: Vec<String> = (0..PARTS.len())
             .map(|p| format!("{} {}", PARTS[p], ns_of(median(t.iter().map(|x| ps(x[p])).collect()))))
             .collect();
         let crc = median(t.iter().map(|x| ps(x[K_CRC])).collect());
         println!(
-            "kernel's whole step, {w:2} writer{}: median {} a record; {}; of the seal, the CRC alone {} (timed again \
-             outside the step's clock)",
+            "{pre}kernel's whole step, {w:2} writer{}: median {} a record; {}; of the seal, the CRC alone {} (timed \
+             again outside the step's clock)",
             if *w == 1 { " " } else { "s" },
             ns_of(whole),
             parts.join(", "),
@@ -660,29 +833,265 @@ pub(crate) fn frame(a: &Asks) -> bool {
             (m(|c| c.0), m(|c| c.1), m(|c| c.2))
         })
         .collect();
-    let (line, held) = clock_check(&kernel, median(bt.iter().map(best_rest).collect()));
-    ok &= verdict(
-        &format!("clock check, the median of the rounds, a record: {line} (glue from 0 to {})", ns_of(REST_BAR)),
+    let (line, held) = clock_check(writers, &kernel, median(bt.iter().map(best_rest).collect()));
+    let clock = verdict(
+        &format!("{pre}clock check, the median of the rounds, a record: {line} (glue from 0 to {})", ns_of(REST_BAR)),
         held,
     );
-    for (w, t) in WRITERS.iter().zip(&kt) {
-        let ratios: Vec<i64> =
-            t.iter().zip(&bt).map(|(p, b)| thousandths(p[..7].iter().sum(), b[..5].iter().sum())).collect();
-        let (low, high) = (ratios.iter().min().copied().unwrap_or(0), ratios.iter().max().copied().unwrap_or(0));
-        let pk1 = median(ratios);
+    let ratios = writers
+        .iter()
+        .zip(&kt)
+        .map(|(&w, t)| {
+            let r = t.iter().zip(&bt).map(|(p, b)| thousandths(p[..7].iter().sum(), b[..5].iter().sum())).collect();
+            (w, Ratio::of(r))
+        })
+        .collect();
+    let crc = median(kt[0].iter().map(|x| ps(x[K_CRC])).collect());
+    Whole { ratios, crc, clock }
+}
+
+/// PK1 or PK2's line at each writer count, against the bar 1.8. Gives
+/// whether each count is under it.
+pub(crate) fn whole_verdicts(pin: &str, what: &str, w: &Whole) -> bool {
+    let mut ok = true;
+    for &(writers, r) in &w.ratios {
         ok &= verdict(
             &format!(
-                "PK1 at {w:2} writer{}: the kernel's whole step over best's, median {} times (rounds {} to {}; bar {})",
-                if *w == 1 { " " } else { "s" },
-                times_of(pk1),
-                times_of(low),
-                times_of(high),
+                "{pin} at {writers:2} writer{}: {what}, median {} times (rounds {} to {}; bar {})",
+                if writers == 1 { " " } else { "s" },
+                times_of(r.median),
+                times_of(r.low),
+                times_of(r.high),
                 times_of(PK1_BAR)
             ),
-            pk1 <= PK1_BAR,
+            r.median <= PK1_BAR,
         );
     }
     ok
+}
+
+/// PK4's follower: a group that never leads, which applies from their bytes
+/// the batches a leading group seals, and its chunks and effects.
+struct Follower {
+    g: Group,
+    c: Chunks,
+    fx: Effects,
+    index: u64,
+}
+
+impl Follower {
+    fn new() -> Follower {
+        let opts = GroupOpts { resource: [0; 16], group: 0, slots: SLOTS };
+        Follower { g: Group::new(&opts), c: Chunks::new(), fx: Effects::new(), index: 0 }
+    }
+
+    /// Applies the batch the leader sealed last, from its bytes, then
+    /// takes. Gives the notices the take handed on.
+    fn follow(&mut self, l: &Leader) -> usize {
+        self.index += 1;
+        assert!(self.index == l.index, "the follower applies each entry in turn");
+        let e = Entry { index: l.index, term: 1, data: &l.buffer };
+        self.g.step(&mut self.c, Input::Apply(e), &mut self.fx);
+        self.g.step(&mut self.c, Input::Take, &mut self.fx);
+        self.fx.notices.len()
+    }
+}
+
+/// Best's follower: its store, as the leader's is made, which applies the
+/// leader's batches from their bytes as its own apply thread does
+/// (`engine.rs`): `Store::spans`, then `apply_spans` between `begin_batch`
+/// and `end_batch`; then its take.
+struct BestFollower {
+    st: Store2,
+    spans: Vec<Span>,
+    dst: Vec<u8>,
+}
+
+impl BestFollower {
+    fn follow(&mut self, batches: &[Vec<u8>]) -> u64 {
+        let before = self.st.counts().0;
+        self.st.begin_batch();
+        for b in batches {
+            Store::spans(b, &mut self.spans).expect("a batch reads");
+            self.st.apply_spans(b, &self.spans);
+        }
+        self.st.end_batch();
+        self.st.take(&mut self.dst).expect("a step's notices fit");
+        self.st.counts().0 - before
+    }
+}
+
+/// PK4: a follower's apply from bytes, the kernel's over best's, at one
+/// writer and a million rows, in turn, round by round. Each side's leader
+/// judges and seals the step outside the clock; then its follower applies
+/// the step's batches and takes, inside it.
+pub(crate) fn follower_frame(a: &Asks) -> Ratio {
+    let made = Instant::now();
+    let mut kf = Follower::new();
+    let (mut l, mut cl) = Leader::new(1, ROWS, Shape::Whole, |l| {
+        kf.follow(l);
+    });
+    let mut bf = BestFollower { st: best_store(ROWS), spans: Vec::new(), dst: vec![0; NOTICE_ROOM] };
+    let (mut b, mut bc) = BestSide::new(ROWS, Shape::Whole, true, |b| {
+        bf.follow(&b.kept);
+    });
+    println!(
+        "PK4 frame: made a leading group and a follower of {ROWS} rows through the door, and best's leader and \
+         follower through its pieces, in {} ms (not timed)",
+        made.elapsed().as_millis()
+    );
+    let mut t = [0u64; 8];
+    let mut bt = [0u64; 5];
+    // One round of each, untimed, then the check, then the rounds in turn.
+    let mut kround = |l: &mut Leader, cl: &mut KernelClient, kf: &mut Follower| {
+        let mut ns = 0;
+        let mut noticed = 0;
+        for k in 0..STEPS {
+            let from = k * STEP;
+            cl.make(a, from, STEP);
+            l.step(&cl.src, &cl.spans, from, &mut t);
+            cl.hear(a, from, &l.answers);
+            let f0 = Instant::now();
+            noticed += kf.follow(l);
+            ns += nanos(f0.elapsed());
+        }
+        (ns, noticed)
+    };
+    let mut bround = |b: &mut BestSide, bc: &mut BestClient, bf: &mut BestFollower| {
+        let mut ns = 0;
+        let mut applied = 0;
+        for k in 0..STEPS {
+            let from = k * STEP;
+            bc.make(a, from);
+            b.step(&bc.src, &mut bt);
+            bc.hear(a, from, &b.v.answers);
+            let f0 = Instant::now();
+            applied += bf.follow(&b.kept);
+            ns += nanos(f0.elapsed());
+        }
+        (ns, applied)
+    };
+    let (_, noticed) = kround(&mut l, &mut cl, &mut kf);
+    let (_, applied) = bround(&mut b, &mut bc, &mut bf);
+    check_agree(&[(&kf.g, &kf.c, 1)], &bf.st, b.taken, ROWS, 10);
+    assert!(l.taken == b.taken, "the kernel took {}, best {}", l.taken, b.taken);
+    let noticed = u64::try_from(noticed).expect("a count");
+    assert!(noticed == l.taken && applied == b.taken, "each follower applied each record taken");
+    println!(
+        "PK4 check: after a round of each form, all {ROWS} rows agree in value, the kernel's follower and best's, and \
+         each follower applied the {} records its leader took",
+        b.taken
+    );
+    let (mut kns, mut bns, mut ratios) = (Vec::new(), Vec::new(), Vec::new());
+    for r in 0..ROUNDS {
+        let (k, bb) = if r % 2 == 0 {
+            let k = kround(&mut l, &mut cl, &mut kf).0;
+            (k, bround(&mut b, &mut bc, &mut bf).0)
+        } else {
+            let bb = bround(&mut b, &mut bc, &mut bf).0;
+            (kround(&mut l, &mut cl, &mut kf).0, bb)
+        };
+        println!("PK4 round {r:2}: kernel's follower {}, best's {}", ns_of(ps(k)), ns_of(ps(bb)));
+        kns.push(ps(k));
+        bns.push(ps(bb));
+        ratios.push(thousandths(k, bb));
+    }
+    println!(
+        "PK4 apply from bytes and take, a record: the kernel's follower median {}, best's {}",
+        ns_of(median(kns)),
+        ns_of(median(bns))
+    );
+    Ratio::of(ratios)
+}
+
+/// PK6: the kernel at one writer with the commit [`LAG`] batches late, its
+/// apply's time a record over the same kernel's with the commit at once,
+/// in turn, round by round.
+pub(crate) fn lag_frame(a: &Asks) -> Ratio {
+    let made = Instant::now();
+    let (mut now, mut ncl) = Leader::new(1, ROWS, Shape::Whole, |_| {});
+    let (mut late, mut lcl) = Leader::new(1, ROWS, Shape::Whole, |_| {});
+    println!(
+        "PK6 frame: made two groups of {ROWS} rows through the door in {} ms (not timed)",
+        made.elapsed().as_millis()
+    );
+    let lag_round = |l: &mut Leader, cl: &mut KernelClient| {
+        let mut t = [0u64; 8];
+        for k in 0..STEPS / LAG {
+            let from = k * STEP * LAG;
+            cl.make(a, from, STEP * LAG);
+            l.step_lag(&cl.src, &cl.spans, from, &mut t);
+            cl.hear(a, from, &l.answers);
+        }
+        t
+    };
+    let now_round = |l: &mut Leader, cl: &mut KernelClient| {
+        let t = kernel_round(l, cl, a, STEPS);
+        let mut p = [0u64; 8];
+        p.copy_from_slice(&t[..8]);
+        p
+    };
+    now_round(&mut now, &mut ncl);
+    lag_round(&mut late, &mut lcl);
+    // With the lag, a second ask of a row within the four steps is refused
+    // by its guard, which a step at once takes: so the two groups' rows part
+    // a little, and only what each took is checked.
+    for l in [&now, &late] {
+        assert!(l.taken * 10_000 >= RECORDS * 9_990 && l.taken < RECORDS, "{} taken of {RECORDS}", l.taken);
+    }
+    println!(
+        "PK6 check: after a round of each form, each answered every ask and handed on a notice for each it took: \
+         {RECORDS} asks, with the lag {} taken, with none {}",
+        late.taken, now.taken
+    );
+    let (mut ratios, mut na, mut la) = (Vec::new(), Vec::new(), Vec::new());
+    for r in 0..ROUNDS {
+        let (n, l) = if r % 2 == 0 {
+            let n = now_round(&mut now, &mut ncl);
+            (n, lag_round(&mut late, &mut lcl))
+        } else {
+            let l = lag_round(&mut late, &mut lcl);
+            (now_round(&mut now, &mut ncl), l)
+        };
+        println!(
+            "PK6 round {r:2}: the apply with the commit at once {}, {LAG} batches late {}; whole step {} and {}",
+            ns_of(ps(n[5])),
+            ns_of(ps(l[5])),
+            ns_of(ps(n[..7].iter().sum())),
+            ns_of(ps(l[..7].iter().sum()))
+        );
+        na.push(ps(n[5]));
+        la.push(ps(l[5]));
+        ratios.push(thousandths(l[5], n[5]));
+    }
+    println!(
+        "PK6 apply a record: with the commit at once median {}, {LAG} batches late {}",
+        ns_of(median(na)),
+        ns_of(median(la))
+    );
+    Ratio::of(ratios)
+}
+
+/// A pin pinned from its first green reading (DESIGN 5.6): its line, read
+/// against its bar once the bar is written, or as the reading the bar
+/// comes from until then. Gives whether it holds.
+pub(crate) fn first_green(
+    pin: &str,
+    what: &str,
+    reading: &str,
+    value: i64,
+    bar: Option<i64>,
+    shown: fn(i64) -> String,
+) -> bool {
+    match bar {
+        Some(bar) => verdict(&format!("{pin} {what}: {reading} (bar {})", shown(bar)), value <= bar),
+        None => {
+            println!(
+                "read {pin} {what}: {reading} (no bar yet: it is pinned from its first green reading, DESIGN 5.6)"
+            );
+            true
+        }
+    }
 }
 
 /// One side alone for cachegrind: its store made and one untimed round
@@ -696,21 +1105,21 @@ pub(crate) fn count(a: &Asks, side: &str, writers: u64, steps: usize) {
     assert!(steps <= STEPS, "at most {STEPS} steps");
     match side {
         "kernel" | "kernel-client" => {
-            let (mut l, mut cl) = Leader::new(writers);
+            let (mut l, mut cl) = Leader::new(writers, ROWS, Shape::Whole, |_| {});
             kernel_round(&mut l, &mut cl, a, STEPS);
             if side == "kernel" {
                 kernel_round(&mut l, &mut cl, a, steps);
             } else {
                 let last = (STEPS - 1) * STEP;
                 for k in 0..steps {
-                    cl.make(a, k * STEP);
+                    cl.make(a, k * STEP, STEP);
                     cl.hear(a, last, black_box(&l.answers));
                 }
             }
             println!("count: {side} with {writers} writers, {steps} steps after a round, {} asks taken", l.taken);
         }
         "best" | "best-client" => {
-            let (mut b, mut cl) = BestSide::new();
+            let (mut b, mut cl) = BestSide::new(ROWS, Shape::Whole, false, |_| {});
             best_round(&mut b, &mut cl, a, STEPS);
             if side == "best" {
                 best_round(&mut b, &mut cl, a, steps);

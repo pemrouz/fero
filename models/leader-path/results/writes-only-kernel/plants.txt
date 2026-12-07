@@ -1,0 +1,31 @@
+caught writer-judging.1 (M1, G1): base: by judge at seed 1; lag-two-writes: by judge; remove-tail: by judge
+caught judged-writes.4 (M1p, G2): base: by judge at seed 1; remove-tail: by judge
+caught fold-all.2 (M1o): base: by judge at seed 1; new-key-tail: by judge
+caught slot-sequence.1 (M1s): base: by judge at seed 1
+caught stream-numbers.4 (M1m): links: by judge at seed 1
+caught stream-numbers.5: base: by append at seed 1
+caught stream-numbers.6: links: by judge at seed 1
+caught stream-numbers.7: links: by judge at seed 1
+caught stream-numbers.8 (s10): tail: by answers at seed 1
+caught stream-numbers.9: links: by rows at seed 1
+caught client-sessions.7: base: by judge at seed 1
+caught judged-writes.1: base: by judge at seed 1
+caught judged-writes.6 (G3): base: by judge at seed 1; remove-tail: by judge
+caught record-key.1: base: by judge at seed 1
+caught writer-time.3: base: by append at seed 34
+caught batch-checksum.1: base: by append at seed 1
+caught writer-judging.2 (X5): base: by answers at seed 1; answer-timing: by answers
+caught writer-judging.10 (X5): base: by answers at seed 1; answer-timing: by answers
+caught writer-judging.3 (X6): tail: by answers at seed 1; answer-timing: by answers
+caught writer-judging.5 (M2, M2r, X3): tail: by gain at seed 1; cut: by gain at seed 1; gain-fold: by gain; cut-and-replace: by gain
+caught writer-judging.11 (D1): transfer-drop: by gain
+caught row-store.1 (X1, X2): base: by judge at seed 1; new-key-tail: by judge
+caught row-store.2: base: by the minimum: from-parts 0 with the id off and 76434 with every rule on, the floor 2000 over 200 seeds
+caught row-store.9 (M3): cut: by a kernel fault naming row-store.2 at seed 1; cut-and-replace: by a kernel fault naming row-store.2
+caught fold-all.1 (X7): base: by rows at seed 1; field-97: by rows
+caught row-version.1: base: by rows at seed 1
+caught row-store.3 (M6): listen: by reads at seed 1; read-between: by reads
+caught row-store.4 (M7): listen: by mirror at seed 1; listen-window: by mirror
+stage B: 17 of 17 ids with page plants caught
+T4: 28 of 28 switchable ids caught, 26 of them by a monitor in every part; the bar is 24: met
+ok lead plants kag-c0: 28 of 28 rule ids caught, writes-only, kernel path

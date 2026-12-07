@@ -177,10 +177,16 @@ environment. A rule is switched off only by `--off`.
 `HEAL=N` runs its sweeps and plants at that heal and writes the run to `results/heal-N/`, never to
 `results/`. `WRITES_ONLY=1` runs the writes-only reading instead: the scripts, the sweep, the cover
 and the plants with `--writes-only`, no `call-behind` path and no deep sweep, into
-`results/writes-only-model/`, never `results/`.
+`results/writes-only-model/`, never `results/`, with `scripts.txt`, every line of the scripts' run.
+`CORE=kernel` (since step B10) adds `--path kernel` to each mode the script runs; until stage D
+builds calls it runs only with `WRITES_ONLY=1` and `OPTIONS=kag-c0`, and writes the kernel's
+writes-only record to `results/writes-only-kernel/`, never to the model's files.
 
 The lines of `seeds` are what probe P2's byte check compares with the WASM
-build's: [probes/p2](../../probes/p2/README.md).
+build's: [probes/p2](../../probes/p2/README.md). Since step B10 the seed lines of `lead-sweep
+--option kag-c0 --path kernel --writes-only` are compared the same way, with the kernel inside:
+[crates/wasm/compare.sh](../wasm/README.md) runs a shard of each configuration native and as WASM
+and wants every line the same (the kernel's design, 5.4 gate 4).
 
 It is a crate of its own so that the `sim` library stays free of `std`.
 
