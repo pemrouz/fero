@@ -138,7 +138,9 @@ impl Links {
         let made = held
             .iter()
             .zip(parts)
-            .map(|(&(key, slot), (bytes, count))| (key.to_vec(), Part::new(bytes, count, slot, &touched)))
+            .map(|(&(key, slot), (bytes, count))| {
+                (key.to_vec(), Part::new(bytes, count, slot, &touched, b.head().time))
+            })
             .collect();
         let entry = Entry {
             n: g.ring.end(),

@@ -93,7 +93,7 @@ impl Entry {
                 count += 1;
             }
         }
-        let part = Part::new(records, count, slot, &self.touched);
+        let part = Part::new(records, count, slot, &self.touched, self.time);
         self.parts.borrow_mut().insert(key.to_vec(), part.clone());
         part
     }

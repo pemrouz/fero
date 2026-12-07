@@ -14,7 +14,8 @@
 //!
 //! A [`Run`] is what one subscriber gets of one batch: the batch's records
 //! as the ring holds them, for a whole resource's subscription, or its
-//! partition's part.
+//! partition's part. A part's run holds the part alone, not its batch, so
+//! a run waiting in a queue keeps alive only the bytes the queue counts.
 
 use alloc::rc::Rc;
 use alloc::vec::Vec;
@@ -36,20 +37,23 @@ pub(crate) struct Part {
     pub(crate) count: u32,
     /// The partition's slot, at the batch's last sequence in that slot.
     pub(crate) touched: [(u16, u64); 1],
+    /// The batch's writer time.
+    pub(crate) time: u64,
     /// The records' CRC, worked out the first time a run shares them.
     pub(crate) crc: Cell<Option<u32>>,
 }
 
 impl Part {
     /// The part of `count` records, of the partition whose slot is `slot`
-    /// in a batch that touched `touched`; none when it holds no record.
-    pub(crate) fn new(records: Vec<u8>, count: u32, slot: u16, touched: &[(u16, u64)]) -> Option<Rc<Part>> {
+    /// in a batch that touched `touched` and was written at `time`; none
+    /// when it holds no record.
+    pub(crate) fn new(records: Vec<u8>, count: u32, slot: u16, touched: &[(u16, u64)], time: u64) -> Option<Rc<Part>> {
         if count == 0 {
             return None;
         }
         // The batch holds a record of the partition, so it touched its slot.
         let seq = touched.iter().find(|&&(s, _)| s == slot).map_or(0, |&(_, q)| q);
-        Some(Rc::new(Part { records, count, touched: [(slot, seq)], crc: Cell::new(None) }))
+        Some(Rc::new(Part { records, count, touched: [(slot, seq)], time, crc: Cell::new(None) }))
     }
 }
 
@@ -76,9 +80,12 @@ pub(crate) fn partition_of<'a>(rec: &Record<'a>) -> Option<&'a [u8]> {
 /// What one subscriber gets of one batch: its records whole, or one
 /// partition's part.
 #[derive(Clone, Debug)]
-pub(crate) struct Run {
-    pub(crate) entry: Rc<Entry>,
-    pub(crate) part: Option<Rc<Part>>,
+pub(crate) enum Run {
+    /// The batch's records, as the ring holds them.
+    Whole(Rc<Entry>),
+    /// One partition's part of the batch, which holds what the run needs,
+    /// so the batch may go once the ring drops it.
+    Part(Rc<Part>),
 }
 
 impl Run {
@@ -87,45 +94,62 @@ impl Run {
     /// run on its link.
     pub(crate) fn of(s: &Sub, e: &Rc<Entry>) -> Option<Run> {
         if s.selector == wire::flow::PARTITION {
-            let part = e.part(&s.key, s.key_slot)?;
-            return Some(Run { entry: Rc::clone(e), part: Some(part) });
+            return e.part(&s.key, s.key_slot).map(Run::Part);
         }
         if e.touched.is_empty() {
             return None;
         }
-        Some(Run { entry: Rc::clone(e), part: None })
+        Some(Run::Whole(Rc::clone(e)))
     }
 
     /// Its records' bytes.
     pub(crate) fn records(&self) -> &[u8] {
-        self.part.as_ref().map_or_else(|| self.entry.records(), |p| &p.records)
+        match self {
+            Run::Whole(e) => e.records(),
+            Run::Part(p) => &p.records,
+        }
     }
 
     /// How many bytes its records take.
     pub(crate) fn records_len(&self) -> u64 {
-        self.part.as_ref().map_or(self.entry.records_len, |p| len64(&p.records))
+        match self {
+            Run::Whole(e) => e.records_len,
+            Run::Part(p) => len64(&p.records),
+        }
     }
 
     /// How many records it holds.
     pub(crate) fn count(&self) -> u32 {
-        self.part.as_ref().map_or(self.entry.count, |p| p.count)
+        match self {
+            Run::Whole(e) => e.count,
+            Run::Part(p) => p.count,
+        }
     }
 
     /// Its batch's writer time.
     pub(crate) fn time(&self) -> u64 {
-        self.entry.time
+        match self {
+            Run::Whole(e) => e.time,
+            Run::Part(p) => p.time,
+        }
     }
 
     /// The slots it touched, rising, each at the batch's last sequence in
     /// it: the batch's, or a part's one slot.
     pub(crate) fn touched(&self) -> &[(u16, u64)] {
-        self.part.as_ref().map_or(&self.entry.touched, |p| &p.touched)
+        match self {
+            Run::Whole(e) => &e.touched,
+            Run::Part(p) => &p.touched,
+        }
     }
 
     /// Its records' CRC, working it out if no run of them has yet; whether
     /// this call worked it out.
     pub(crate) fn crc_made(&self) -> (u32, bool) {
-        let Some(p) = &self.part else { return self.entry.crc_made() };
+        let p = match self {
+            Run::Whole(e) => return e.crc_made(),
+            Run::Part(p) => p,
+        };
         match p.crc.get() {
             Some(c) => (c, false),
             None => {
@@ -134,5 +158,71 @@ impl Run {
                 (c, true)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::collections::VecDeque;
+    use alloc::vec;
+
+    use wire::change::{put_steps, Step};
+    use wire::flow::{PARTITION, STATE};
+    use wire::num::{put_int, put_u64, put_varint};
+
+    use super::*;
+    use crate::{Effects, GroupNo, GroupOpts, Input, Links, State};
+
+    const G: GroupNo = GroupNo { res: 0, group: 1 };
+
+    /// A batch of one whole-row set of partition `key`, at sequence 1.
+    fn one(key: &str) -> Vec<u8> {
+        let mut rest = vec![0u8];
+        put_varint(&mut rest, 1);
+        put_u64(&mut rest, 9);
+        put_varint(&mut rest, 1);
+        put_varint(&mut rest, 1);
+        put_steps(&mut rest, &[Step::Text(key)]);
+        put_steps(&mut rest, &[]);
+        rest.push(5);
+        put_int(&mut rest, 1);
+        let mut out = Vec::new();
+        wire::batch::begin(&mut out);
+        put_varint(&mut out, len64(&rest));
+        out.extend_from_slice(&rest);
+        let head = wire::batch::Head { resource: [7; 16], group: 1, term: 1, base: 1, time: 5 };
+        wire::batch::seal(&mut out, &head, 1).unwrap();
+        out
+    }
+
+    /// F2's pick 4: a part's run keeps its part alive, not its batch, so a
+    /// slow partition's queue holds alive only the bytes it counts.
+    #[test]
+    fn a_part_s_run_holds_the_part_alone() {
+        let mut l = Links::default();
+        l.group(G, GroupOpts { resource: [7; 16], slots: 4096 }).unwrap();
+        let b = one("u1");
+        let mut fx = Effects::new();
+        l.step(Input::Applied { group: G, batch: &b, applied: 1, checked: None }, &mut fx);
+        let mut list = Vec::new();
+        put_steps(&mut list, &[Step::Text("u1")]);
+        let key = first_step(&list).unwrap().to_vec();
+        let sub = Sub {
+            group: G,
+            mode: STATE,
+            selector: PARTITION,
+            key,
+            key_slot: 0,
+            state: State::Live,
+            last_time: None,
+            next: 0,
+            queue: VecDeque::new(),
+            feed: None,
+        };
+        let e = l.groups.get(&G).and_then(|g| g.ring.get(0)).unwrap();
+        let run = Run::of(&sub, e).unwrap();
+        assert_eq!(run.count(), 1);
+        assert_eq!(run.time(), 5);
+        assert_eq!(Rc::strong_count(e), 1, "the run holds the batch");
     }
 }
