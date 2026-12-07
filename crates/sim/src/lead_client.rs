@@ -682,6 +682,13 @@ fn value(bits: u64, whole: bool, depth: u32) -> Val {
     }
 }
 
+/// A bytes value of 1 to 3 bytes from 64 bits: its length from byte 6, its
+/// bytes from byte 4 on.
+fn bytes(bits: u64) -> Val {
+    let b = bits.to_le_bytes();
+    Val::Bytes(b[4..5 + ix(u32::from(b[6] % 3))].to_vec())
+}
+
 /// A key of `group`'s fixed keys, other than `k`, in the same slot as `k`:
 /// in another partition if `other_part`, else any row but `k`.
 fn same_slot(k: &Key, other_part: bool, bits: u64) -> Key {
@@ -796,7 +803,11 @@ impl Maker {
         let (key, path, kind) = if kind < m.set || call {
             (key, Vec::new(), ChangeKind::Set(value(vbits, true, 0)))
         } else if kind < m.set + m.field {
-            (key, field, ChangeKind::Set(value(vbits, false, 0)))
+            // In `bytes`, a field write of one step writes bytes one time in
+            // two, by the value draw's top bit (V5-51).
+            let v =
+                if cfg.bytes && field.len() == 1 && vbits >> 63 == 0 { bytes(vbits) } else { value(vbits, false, 0) };
+            (key, field, ChangeKind::Set(v))
         } else if kind < m.set + m.field + m.remove {
             let path = if fpick.is_multiple_of(4) { field } else { Vec::new() };
             (key, path, ChangeKind::Remove)
