@@ -17,11 +17,6 @@
 //   whole text (`globalThis['fetch']`, `process['binding']`);
 // - no file names `WeakRef` or `FinalizationRegistry` (`link-ends.1`: the collector never
 //   ends a link);
-// - no file but owner.ts names `answerForTests`, in code or as a string's whole text, its
-//   escapes read (`'answer\u0046orTests'`), and none takes owner.ts whole: no `import * as`,
-//   no `export *` and no `import()` of it. A name built at run time then has no object to be
-//   looked up on, so only tests answer card 0011's questions before the owner does (client
-//   DESIGN 2.12 pick 10). `ownerWall` checks the same over server/'s product code.
 // In client/test: an import never reaches server/, world/ or crates/ (a test reads crates'
 // golden files as files, never as code), no file is a link, and an import is a path written
 // plainly, loaded by an import, as in client/src, a loader's name as a string included (but in
@@ -46,14 +41,6 @@ const SOCKETS = /(?<![\w$])(?:WebSocket|WebSocketStream|XMLHttpRequest|EventSour
 const COLLECTOR = /(?<![\w$])(?:WeakRef|FinalizationRegistry)(?![\w$])/g
 const LOADERS = /(?<![\w$])(?:require|createRequire|getBuiltinModule|_linkedBinding|dlopen)(?![\w$])|(?<![\w$])process\s*(?:\?\.|\.)\s*binding(?![\w$])/g
 const SOCKET_MODULES = new Set(['net', 'tls', 'dgram', 'http', 'https', 'http2', 'dns', 'undici', 'ws'])
-/** The test-only setter of card 0011's answers (client/src/owner.ts): named in owner.ts alone. */
-const OWNER_SETTER = /(?<![\w$])answerForTests(?![\w$])/g
-/** The forms that take a module whole: `import * as`, `export *`, `import()`; the path is group 2. */
-const WHOLE = [
-  /(?<![\w$.])import\s+(?:type\s+)?(?:[\w$]+\s*,\s*)?\*\s*as\s+[\w$]+\s*from\s*(['"])([^'"\n]*)\1/g,
-  /(?<![\w$.])export\s+(?:type\s+)?\*(?:\s*as\s+(?:[\w$]+|'[^'\n]*'|"[^"\n]*"))?\s*from\s*(['"])([^'"\n]*)\1/g,
-  /(?<![\w$.])import\s*\(\s*(['"])([^'"\n]*)\1/g,
-]
 /** The socket and loader names, as a string's whole text: `globalThis['fetch']`. */
 const SOCKET_NAMES = new Set(['WebSocket', 'WebSocketStream', 'XMLHttpRequest', 'EventSource', 'RTCPeerConnection', 'WebTransport', 'fetch'])
 const LOADER_NAMES = new Set(['require', 'createRequire', 'getBuiltinModule', '_linkedBinding', 'dlopen', 'binding'])
@@ -141,36 +128,6 @@ export const unescape = (raw: string): string =>
     return plain[c as string] ?? (c as string)
   })
 
-/**
- * Card 0011's seam (client DESIGN 2.12 pick 10): no source under `dir` but `owner`, the absolute
- * path of client/src/owner.ts, names `answerForTests` in code or as a string's whole text, its
- * escapes read; and none takes owner.ts whole, by `import * as`, `export *` or `import()`, so
- * a name built at run time has no object to be looked up on. With `tests`, folders named
- * `test` and files named `*.test.ts` are tests, which may answer the questions, and are not
- * read; client/src has none, so there every file is read.
- */
-export const ownerWall = (dir: string, owner: string, tests = false): Break[] => {
-  const breaks: Break[] = []
-  for (const file of sources(dir)) {
-    if (tests && (file.split(path.sep).includes('test') || /\.test\.[cm]?[jt]sx?$/.test(file))) continue
-    const at = path.join(dir, file)
-    if (at === owner) continue
-    const code = fs.readFileSync(at, 'utf8')
-    const { text, quoted } = read(code)
-    const say = (what: string): void => { breaks.push({ file, what }) }
-    if (inCode(text, quoted, OWNER_SETTER).length > 0 || strings(code, quoted).some((s) => unescape(s) === 'answerForTests')) {
-      say('names answerForTests, which only tests call, outside owner.ts')
-    }
-    for (const re of WHOLE) {
-      for (const m of inCode(text, quoted, re)) {
-        const s = m[2] ?? ''
-        if ((s.startsWith('./') || s.startsWith('../')) && path.resolve(path.dirname(at), s) === owner) say(`takes owner.ts whole (${m[0].trim()})`)
-      }
-    }
-  }
-  return breaks
-}
-
 /** The walls of client/src, checked over `dir`. */
 export const srcWalls = (dir: string): Break[] => {
   const breaks: Break[] = []
@@ -215,8 +172,6 @@ export const srcWalls = (dir: string): Break[] => {
     const collector = inCode(text, quoted, COLLECTOR)[0]
     if (collector !== undefined) say(`names ${collector[0]}`)
   }
-  // Only tests answer card 0011's questions before the owner does (client DESIGN 2.12 pick 10).
-  breaks.push(...ownerWall(dir, path.join(dir, 'owner.ts')))
   return breaks
 }
 

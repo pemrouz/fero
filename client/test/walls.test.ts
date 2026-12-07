@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { ownerWall, srcWalls, testWalls, sources, specifiers } from './walls.ts'
+import { srcWalls, testWalls, sources, specifiers } from './walls.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const client = path.resolve(here, '..')
@@ -69,20 +69,6 @@ const PLANTS: Array<[string, string, string]> = [
   ['process.binding named as a string', 'lens.ts', "const b = (process as any)['binding']('tcp_wrap')\n"],
   ['a tab in an import path', 'lens.ts', "import { x } from './.\t./.\t./server/line.ts'\n"],
   ['a space in an import path', 'lens.ts', "import { x } from './ ../server/line.ts'\n"],
-  ['the owner setter outside owner.ts', 'lens.ts', "import { answerForTests } from './owner.ts'\nanswerForTests({ callDeadline: 'unknown' })\n"],
-  ['the owner setter named as a string', 'lens.ts', "import * as o from './owner.ts'\n(o as any)['answerForTests']({ attemptText: 'call-id' })\n"],
-  // Roads to the owner setter a second review found; each must be caught.
-  ['owner.ts taken whole, the name built', 'lens.ts', "import * as o from './owner.ts'\n;(o as any)['answer' + 'ForTests']({ callDeadline: 'unknown' })\n"],
-  ['owner.ts taken whole, its values walked', 'lens.ts', "import * as o from './owner.ts'\nfor (const f of Object.values(o)) if (typeof f === 'function') (f as any)({ callDeadline: 'unknown' })\n"],
-  ['owner.ts exported whole', 'index.ts', "export * from './owner.ts'\n"],
-  ['owner.ts exported whole as a name', 'index.ts', "export * as o from './owner.ts'\n"],
-  ['owner.ts taken whole beside a default', 'lens.ts', "import d, * as o from './owner.ts'\n"],
-  ['owner.ts taken whole from a folder below', 'codec/num.ts', "import * as o from '../owner.ts'\n"],
-  ['the owner setter as a template', 'lens.ts', "import { callDeadline } from './owner.ts'\nconst k = `answerForTests`\n"],
-  ['the owner setter escaped in a string', 'lens.ts', "const k = 'answer\\u0046orTests'\n"],
-  ['the owner setter escaped by \\x', 'lens.ts', "const k = \"answer\\x46orTests\"\n"],
-  ['the owner setter escaped by \\u{}', 'lens.ts', "const k = 'answer\\u{46}orTests'\n"],
-  ['owner.ts by import()', 'lens.ts', "const o: any = await import('./owner.ts')\n;o['answer' + 'ForTests']({})\n"],
 ]
 
 const copy = (): string => {
@@ -123,40 +109,6 @@ for (const [name, file, line] of PLANTS) {
     try {
       fs.appendFileSync(path.join(dir, file), line)
       assert.ok(srcWalls(dir).length > 0, `${name} passed the walls`)
-    } finally { fs.rmSync(dir, { recursive: true, force: true }) }
-  })
-}
-
-test('server/\'s product code never names the owner setter, nor takes client/src/owner.ts whole', () => {
-  const server = path.join(root, 'server')
-  assert.ok(sources(server).some((f) => !f.includes('test')), 'the check read no product source of server/')
-  assert.deepEqual(ownerWall(server, path.join(src, 'owner.ts'), true), [])
-})
-
-// The server's check, on a fake tree: a clean product file passes, a test may answer the
-// questions, and each plant in product code is caught.
-const SERVER_PLANTS: Array<[string, string]> = [
-  ['the setter by name', "import { answerForTests } from '../client/src/owner.ts'\n"],
-  ['owner.ts taken whole', "import * as o from '../client/src/owner.ts'\n"],
-  ['owner.ts exported whole', "export * from '../client/src/owner.ts'\n"],
-  ['owner.ts by import()', "const o = await import('../client/src/owner.ts')\n"],
-  ['the setter escaped', "const k = 'answer\\u0046orTests'\n"],
-]
-
-for (const [name, line] of SERVER_PLANTS) {
-  test(`a planted break of server/'s owner wall is caught: ${name}`, () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'walls-server-'))
-    const server = path.join(dir, 'server')
-    const owner = path.join(dir, 'client', 'src', 'owner.ts')
-    fs.mkdirSync(path.join(server, 'test'), { recursive: true })
-    fs.mkdirSync(path.dirname(owner), { recursive: true })
-    try {
-      fs.writeFileSync(owner, 'export const answerForTests = (): void => {}\n')
-      fs.writeFileSync(path.join(server, 'line.ts'), "import { callDeadline } from '../client/src/owner.ts'\nexport const x = callDeadline\n")
-      fs.writeFileSync(path.join(server, 'test', 'line.test.ts'), "import { answerForTests } from '../../client/src/owner.ts'\nanswerForTests()\n")
-      assert.deepEqual(ownerWall(server, owner, true), [], 'the clean tree broke the wall')
-      fs.appendFileSync(path.join(server, 'line.ts'), line)
-      assert.ok(ownerWall(server, owner, true).length > 0, `${name} passed server/'s owner wall`)
     } finally { fs.rmSync(dir, { recursive: true, force: true }) }
   })
 }

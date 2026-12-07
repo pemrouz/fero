@@ -8,10 +8,18 @@
 // `moved`, `retry`, `gap`...): the client acts on it by itself, and it never reaches app code
 // but as a `timeout`'s cause (M-inside; client DESIGN 2.12 pick 17).
 //
-// An attempt's text (the `attempt` field) is card 0011's question 2: it is read through
-// owner.ts, which throws a fault naming the question until the owner answers it (pick 10).
+// An attempt's text (the `attempt` field of a FeroError and an Ack) is its stream id in 16 hex
+// digits, a dash, then its call id (SHAPES 2; client DESIGN 2.6, V5-49 item 2).
 import { rule } from './rule.ts'
-import { type AttemptName, attemptText } from './owner.ts'
+
+/** What names one attempt: the stream it rides and its call id, from 1 in the stream's life (SHAPES 7.5 field 19). */
+export interface AttemptName { stream: bigint, call: number }
+
+/** A stream's 8 bytes as 16 hex digits. */
+export const streamHex = (stream: bigint): string => stream.toString(16).padStart(16, '0')
+
+/** An attempt's text: the stream in hex, a dash, the call id (SHAPES 2). */
+export const attemptText = (a: AttemptName): string => `${streamHex(a.stream)}-${a.call}`
 
 /** SHAPES 11.7's names, by number. */
 const NAMES: Readonly<Record<number, string>> = {
@@ -93,7 +101,7 @@ export const hintOf = (code: Code): string => {
   return 'fero acts on this code by itself.'
 }
 
-/** What a FeroError carries. `attempt` names the attempt; its text is read through owner.ts. */
+/** What a FeroError carries. `attempt` names the attempt, shown as its text. */
 export interface ErrorParts {
   code: Code
   outcome: Outcome
@@ -143,7 +151,7 @@ export class FeroError extends Error {
     this.#attempt = p.attempt ?? null
   }
 
-  /** The attempt's text (card 0011 question 2): undefined for none, a fault until the owner answers. */
+  /** The attempt's text, or undefined when it was refused before it was an attempt. */
   get attempt(): string | undefined {
     return this.#attempt === null ? undefined : attemptText(this.#attempt)
   }

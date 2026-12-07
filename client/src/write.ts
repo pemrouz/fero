@@ -24,8 +24,7 @@ import { utf8Len } from './codec/text.ts'
 import { CAP } from './codec/frame.ts'
 import { DEPTH_MAX } from './codec/value.ts'
 import { readVersionText } from './codec/version.ts'
-import { type AttemptName, attemptText } from './owner.ts'
-import { FeroError, refused } from './error.ts'
+import { type AttemptName, FeroError, attemptText, refused } from './error.ts'
 
 /** `Object.prototype`'s own names, as `wire`'s INHERITED lists them: a key the fold cannot take. */
 // 'constructor' is not first: the clock lint reads a quoted 'constructor' just after [ as an index.
@@ -78,7 +77,7 @@ export const stepOf = (s: unknown): unknown =>
 
 /**
  * The committed answer to a write (API 6's Ack). Its version is the version's text, `38S9`
- * (SHAPES 3.2), as `if: { version }` takes it back. Its attempt's text is read through owner.ts.
+ * (SHAPES 3.2), as `if: { version }` takes it back. Its attempt is shown as its text (SHAPES 2).
  */
 export class Ack {
   readonly key: readonly string[]
@@ -93,7 +92,7 @@ export class Ack {
     this.#name = name
   }
 
-  /** The attempt's text (card 0011 question 2): undefined for none, a fault until the owner answers. */
+  /** The attempt's text: the stream in hex, a dash, the call id (SHAPES 2). */
   get attempt(): string | undefined {
     return this.#name === null ? undefined : attemptText(this.#name)
   }

@@ -1,13 +1,12 @@
 // C-answer (client DESIGN 5.3): 2.4's table row by row, for a write, a call and a caller-supplied
-// stream; each hole case; a new life; the deadlines; and card 0011's two questions, each path
-// run unset and under both options through answerForTests (2.12 pick 10). Each marker of
+// stream; each hole case; a new life; the deadlines, a call's `timeout` (`error-shape.3`); and an
+// attempt's text, its stream and call id (V5-49; client DESIGN 2.13). Each marker of
 // session.ts, call.ts, route.ts and error.ts has a test here that goes red with it switched off.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { AGAIN_MS, GAP_MS, SESSIONS, WRITE_MS, type Resource } from '../src/client.ts'
 import { CALL_MS } from '../src/call.ts'
-import { FeroError } from '../src/error.ts'
-import { OwnerQuestion, answerForTests, streamHex } from '../src/owner.ts'
+import { FeroError, streamHex } from '../src/error.ts'
 import { type Ack, type Handle } from '../src/write.ts'
 import { MARK_STREAM } from '../src/codec/record.ts'
 import { versionText } from '../src/codec/version.ts'
@@ -497,22 +496,17 @@ test('a copy answered not taken clears only itself: after it, a lost copy and a 
   assert.deepEqual(await codeOf(h), ['wrong-cluster', 'unknown'], 'copy 1 left with no answer, so it may have been taken')
 })
 
-test('a new life counts its attempts from 1 again (card 0011 question 2\'s (B))', async () => {
-  answerForTests({ attemptText: 'call-id' })
-  try {
-    const { s, res } = await manual()
-    s.auto.writes = true
-    const st = s.client.stream(0x7bn)
-    const k = keyIn(0)
-    await (s.client.write(res, [k], 'update', 1, undefined, { stream: st, number: 1n }) as Handle<Ack>)
-    const a2 = await (s.client.write(res, [k], 'update', 1, undefined, { stream: st, number: 2n }) as Handle<Ack>)
-    assert.equal(a2.attempt, `${streamHex(0x7bn)}-2`)
-    st.newLife(0x7cn)
-    const b1 = await (s.client.write(res, [k], 'update', 1, undefined, { stream: st, number: 1n }) as Handle<Ack>)
-    assert.equal(b1.attempt, `${streamHex(0x7cn)}-1`)
-  } finally {
-    answerForTests({ attemptText: null })
-  }
+test('a new life counts its attempts from 1 again (SHAPES 7.5 field 19)', async () => {
+  const { s, res } = await manual()
+  s.auto.writes = true
+  const st = s.client.stream(0x7bn)
+  const k = keyIn(0)
+  await (s.client.write(res, [k], 'update', 1, undefined, { stream: st, number: 1n }) as Handle<Ack>)
+  const a2 = await (s.client.write(res, [k], 'update', 1, undefined, { stream: st, number: 2n }) as Handle<Ack>)
+  assert.equal(a2.attempt, `${streamHex(0x7bn)}-2`)
+  st.newLife(0x7cn)
+  const b1 = await (s.client.write(res, [k], 'update', 1, undefined, { stream: st, number: 1n }) as Handle<Ack>)
+  assert.equal(b1.attempt, `${streamHex(0x7cn)}-1`)
 })
 
 test('a deriver\'s marked write: its numbers are marks, and a conflict on copy 0 is logged, no hole (srchi-marks.6)', async () => {
@@ -697,92 +691,40 @@ const pastDeadline = async (last?: Reply): Promise<{ s: Script, f: Awaited<Retur
   return { s, f, e: await rejection(c), k }
 }
 
-test('card 0011 question 1, unset: a call past its deadline after a copy left meets the owner\'s question, and its number is a hole', async () => {
-  answerForTests({ callDeadline: null })
+test('a call past its deadline after a copy left: timeout, outcome unknown, its last answer\'s code as its cause; its number a hole (error-shape.3)', async () => {
   const { s, f, e, k } = await pastDeadline()
-  assert.ok(e instanceof OwnerQuestion)
-  assert.deepEqual([e.card, e.question], ['0011', 1])
-  assert.match(e.message, /card 0011 question 1/)
+  assert.ok(e instanceof FeroError)
+  assert.deepEqual([e.code, e.outcome, e.cause], ['timeout', 'unknown', 'unknown'])
   f.set([k], 2)
   await settle()
-  assert.equal(s.last().ask.numbers.before, 0)
+  assert.equal(s.last().ask.numbers.before, 0, 'the call\'s number is a hole')
+  const after = (await pastDeadline({ code: 142, retryAfter: 60_000 })).e
+  assert.ok(after instanceof FeroError)
+  assert.deepEqual([after.code, after.outcome, after.cause], ['timeout', 'unknown', 'retry'])
 })
 
-test('card 0011 question 1, option (A): unknown, outcome unknown', async () => {
-  answerForTests({ callDeadline: 'unknown' })
-  try {
-    const { e } = await pastDeadline()
-    assert.ok(e instanceof FeroError)
-    assert.deepEqual([e.code, e.outcome, e.cause], ['unknown', 'unknown', undefined])
-  } finally {
-    answerForTests({ callDeadline: null })
-  }
-})
-
-test('card 0011 question 1, option (B): timeout, outcome unknown, the last answer\'s code as its cause', async () => {
-  answerForTests({ callDeadline: 'timeout' })
-  try {
-    const none = (await pastDeadline()).e
-    assert.ok(none instanceof FeroError)
-    assert.deepEqual([none.code, none.outcome, none.cause], ['timeout', 'unknown', 'unknown'])
-    const after = (await pastDeadline({ code: 142, retryAfter: 60_000 })).e
-    assert.ok(after instanceof FeroError)
-    assert.deepEqual([after.code, after.outcome, after.cause], ['timeout', 'unknown', 'retry'])
-  } finally {
-    answerForTests({ callDeadline: null })
-  }
-})
-
-test('card 0011 question 2, unset: reading an attempt\'s text meets the owner\'s question', async () => {
-  answerForTests({ attemptText: null })
+test('an attempt\'s text is its stream in hex and its call id, its count of attempts from 1, a root call\'s too (SHAPES 2)', async () => {
   const s = new Script()
   const f = await opened(s)
-  const ack = await f.set([keyIn(0)], 1)
-  assert.throws(() => ack.attempt, (e: unknown) => e instanceof OwnerQuestion && e.question === 2)
+  await f.set([keyIn(0)], 1)
+  await f.set([keyIn(1)], 1)
+  const ack = await f.set([keyIn(0)], 2)
+  const hex = streamHex(s.client.session.id)
+  assert.equal(hex.length, 16)
+  assert.equal(ack.attempt, `${hex}-3`)
   s.auto.writes = false
-  const h = f.set([keyIn(0)], 2)
+  const h = f.set([keyIn(0)], 3)
   await settle()
   await answer(s, s.last(), { code: 19 })
   const e = await rejection(h) as FeroError
-  assert.equal(e.code, 'invalid', 'every other path runs')
-  assert.throws(() => e.attempt, OwnerQuestion)
-})
-
-test('card 0011 question 2, option (A): the stream in hex, the slot and the number; a root call has none', async () => {
-  answerForTests({ attemptText: 'slot-number' })
-  try {
-    const s = new Script()
-    const f = await opened(s)
-    const k = keyIn(0)
-    await f.set([k], 1)
-    const ack = await f.set([k], 2)
-    const hex = streamHex(s.client.session.id)
-    assert.equal(hex.length, 16)
-    assert.equal(ack.attempt, `${hex}-${slotOfText(k)}-2`)
-    s.auto.calls = false
-    const root = (f.data as Any).ping(1) as Handle<unknown>
-    await settle()
-    assert.deepEqual([s.last().ask.rows, s.last().ask.numbers.number], [[], 0])
-    await answer(s, s.last(), { code: 22 })
-    const e = await rejection(root) as FeroError
-    assert.deepEqual([e.code, e.attempt], ['no-such-method', undefined])
-  } finally {
-    answerForTests({ attemptText: null })
-  }
-})
-
-test('card 0011 question 2, option (B): the stream in hex and the call id, its count of attempts from 1', async () => {
-  answerForTests({ attemptText: 'call-id' })
-  try {
-    const s = new Script()
-    const f = await opened(s)
-    await f.set([keyIn(0)], 1)
-    await f.set([keyIn(1)], 1)
-    const ack = await f.set([keyIn(0)], 2)
-    assert.equal(ack.attempt, `${streamHex(s.client.session.id)}-3`)
-  } finally {
-    answerForTests({ attemptText: null })
-  }
+  assert.deepEqual([e.code, e.attempt], ['invalid', `${hex}-4`])
+  s.auto.calls = false
+  const root = (f.data as Any).ping(1) as Handle<unknown>
+  await settle()
+  assert.deepEqual([s.last().ask.rows, s.last().ask.numbers.number], [[], 0])
+  await answer(s, s.last(), { code: 22 })
+  const r = await rejection(root) as FeroError
+  assert.deepEqual([r.code, r.attempt], ['no-such-method', `${hex}-5`])
 })
 
 test('a path call goes to its slot\'s leader; a root call to any linked server, with 0 in its numbers (methods.1)', async () => {

@@ -17,9 +17,9 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const env = path.resolve(here, '../src/rule-env.ts')
 const FILES = ['open', 'write', 'answer', 'link', 'gaps'].map((f) => path.join(here, `${f}.test.ts`))
 
-/** The 24 ids C4's files mark (2.12 pick 12). */
+/** The 25 ids C4's and C4b's files mark (2.12 pick 12, 2.13 pick 6). */
 export const IDS = [
-  'lens.2', 'lens.3', 'write-surface.1', 'write-surface.2', 'write-surface.3', 'write-surface.13', 'links.3', 'error-shape.1',
+  'lens.2', 'lens.3', 'write-surface.1', 'write-surface.2', 'write-surface.3', 'write-surface.13', 'links.3', 'error-shape.1', 'error-shape.3',
   'client-sessions.1', 'client-sessions.2', 'client-sessions.7', 'stream-numbers.1', 'stream-numbers.2', 'stream-numbers.3',
   'stream-numbers.6', 'stream-numbers.9', 'stream-numbers.14', 'methods.1', 'route-smart.1', 'route-smart.2',
   'open.1', 'open.2', 'open.6', 'world.1',

@@ -24,8 +24,7 @@ import { randomBytes } from './world.ts'
 import { type AskBody } from './codec/ask.ts'
 import { type Step } from './codec/change.ts'
 import { MARK_STREAM } from './codec/record.ts'
-import { ABSENT_ROW, CONFLICT } from './error.ts'
-import { type AttemptName } from './owner.ts'
+import { ABSENT_ROW, CONFLICT, type AttemptName } from './error.ts'
 
 /** Per resource and slot: what a stream keeps. Each list rises. */
 interface Slot { last: bigint, open: bigint[], made: bigint[] }
@@ -49,7 +48,7 @@ export class Stream {
   id: bigint
   /** Whether its caller gives its numbers (pick 19); else this stream makes them, from 1. */
   readonly given: boolean
-  /** Its count of its attempts in this life: each attempt's call id (SHAPES 2; card 0011 question 2's (B)). */
+  /** Its count of its attempts in this life: each attempt's call id (SHAPES 2, 7.5 field 19). */
   calls = 0
   /** Its count of lives: an attempt of an older life is ended, never sent under the new id. */
   life = 0
@@ -207,7 +206,7 @@ export interface Attempt {
   readonly slot: number | null
   /** Its number in the stream; 0 for a root call. */
   readonly number: bigint
-  /** Its call id: the stream's count of its attempts (card 0011 question 2's (B)). */
+  /** Its call id: the stream's count of its attempts in this life, from 1 (SHAPES 7.5 field 19). */
   readonly call: number
   /** The stream's life it was made in. */
   readonly life: number
@@ -222,7 +221,7 @@ export interface Attempt {
   readonly path: readonly Step[]
   /** The key app code named, for its Ack and FeroError. */
   readonly key: readonly string[]
-  /** What names it in an Ack and a FeroError, fixed at issue (card 0011 question 2). */
+  /** What names it in an Ack and a FeroError, fixed at issue (SHAPES 2). */
   readonly name: AttemptName
   /** The resource's name. */
   readonly resource: string

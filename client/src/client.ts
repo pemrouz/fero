@@ -318,7 +318,7 @@ export class Client {
     const call = ++stream.calls
     const a: Attempt = {
       kind, stream, slot, number, call, life: stream.life, marked, body, again, rows, path, key,
-      name: { stream: stream.id, slot, number, call },
+      name: { stream: stream.id, call },
       resource: res.name, holder, made: this.#now, copies: 0, state: 'new', at: this.#now, wait: null, left: false, clear: false, unsure: false, last: null, turn: 0,
       end: (ok, value) => handle.end(ok, value),
     }
