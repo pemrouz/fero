@@ -1,0 +1,198 @@
+//! A cursor (SHAPES 3.3): where a reader is, one position per slot.
+//!
+//! | # | Field | Bytes |
+//! |---|---|---|
+//! | 1 | format | `u8`: 1, the one layout slice 1 reads |
+//! | 2 | resource id | `id16` |
+//! | 3 | incarnation | `varint` |
+//! | 4 | count | `varint`, at most 4,096 |
+//! | 5 | per slot: slot | `u16`, below 4,096 |
+//! | 6 | per slot: position | as 3.1 |
+//!
+//! Fields 4 to 6 alone, the slots, also stand inside messages: a `SUB`'s
+//! cursor and an `END`'s earliest place, a `SNAP`'s place and a `DELTA`'s
+//! slots touched (7.6). They are read with [`Reader::slots`], the whole
+//! cursor with [`Reader::cursor`].
+//!
+//! **One legal form.** A count of at most 4,096; slots strictly rising, so
+//! none twice, each below 4,096 ([`Refused::BadSlot`]); each position
+//! within 3.1's bound ([`Refused::EpochTooBig`], [`Refused::SeqTooBig`]). A
+//! count of 0 is legal only where a shape says so, as a `SUB`'s "from now":
+//! the caller says whether it may be empty ([`Empty`]). A count past 4,096,
+//! slots out of order and a count of 0 where none is allowed are refused as
+//! [`Refused::BadCursor`]. The whole cursor's format must be 1
+//! ([`Refused::BadCode`]): SHAPES names no other.
+
+use alloc::vec::Vec;
+
+use crate::num::{put_u16, put_varint, Reader};
+use crate::slot::SLOTS;
+use crate::version::{put_position, Version};
+use crate::Refused;
+
+/// The one cursor layout slice 1 reads and writes (field 1).
+pub const FORMAT: u8 = 1;
+
+/// Whether a run of slots may hold none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Empty {
+    /// A count of 0 is legal: a `SUB`'s "from now".
+    Allowed,
+    /// At least one slot: a whole cursor, a `SNAP`'s place, an `END`'s
+    /// earliest place and a `DELTA`'s slots touched.
+    Refused,
+}
+
+/// Appends fields 4 to 6: the count, then each slot and its position, as
+/// given. It writes what it is given; the strict read is the check.
+pub fn put_slots(out: &mut Vec<u8>, slots: &[(u16, Version)]) {
+    put_varint(out, crate::num::len64(slots));
+    for &(slot, at) in slots {
+        put_u16(out, slot);
+        put_position(out, at);
+    }
+}
+
+/// Appends a whole cursor: format 1, the resource id, the incarnation, then
+/// the slots ([`put_slots`]).
+pub fn put_cursor(out: &mut Vec<u8>, resource: &[u8; 16], incarnation: u64, slots: &[(u16, Version)]) {
+    out.push(FORMAT);
+    out.extend_from_slice(resource);
+    put_varint(out, incarnation);
+    put_slots(out, slots);
+}
+
+/// Fields 4 to 6, read strictly, in place: a walk over the slots and their
+/// positions. It is made only by [`Reader::slots`], so every entry reads.
+#[derive(Clone, Copy, Debug)]
+pub struct Slots<'a> {
+    left: u64,
+    r: Reader<'a>,
+    bytes: &'a [u8],
+}
+
+/// Two runs are equal when they hold the same bytes and the same entries
+/// are left to walk.
+impl PartialEq for Slots<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.left == other.left && self.bytes == other.bytes && self.r.rest() == other.r.rest()
+    }
+}
+
+impl Eq for Slots<'_> {}
+
+impl<'a> Slots<'a> {
+    /// How many entries are left to walk: all of them, for a run not walked.
+    #[inline]
+    #[must_use]
+    pub const fn left(&self) -> u64 {
+        self.left
+    }
+
+    /// The run's bytes, its count first, as they were read.
+    #[inline]
+    #[must_use]
+    pub const fn bytes(&self) -> &'a [u8] {
+        self.bytes
+    }
+}
+
+impl Iterator for Slots<'_> {
+    type Item = (u16, Version);
+
+    fn next(&mut self) -> Option<(u16, Version)> {
+        if self.left == 0 {
+            return None;
+        }
+        // The run was read strictly, so this read gives an entry. Were it
+        // ever to fail, the walk ends; it never panics.
+        let mut r = self.r;
+        match (r.u16(), r.position()) {
+            (Ok(slot), Ok(at)) => {
+                self.r = r;
+                self.left -= 1;
+                Some((slot, at))
+            }
+            _ => {
+                self.left = 0;
+                None
+            }
+        }
+    }
+}
+
+/// A whole cursor, read strictly (SHAPES 3.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cursor<'a> {
+    /// Field 2.
+    pub resource: [u8; 16],
+    /// Field 3.
+    pub incarnation: u64,
+    /// Fields 4 to 6.
+    pub slots: Slots<'a>,
+}
+
+impl<'a> Reader<'a> {
+    /// A resource id, 16 bytes (SHAPES 1 `id16`).
+    ///
+    /// # Errors
+    /// [`Refused::PastEnd`] for fewer than 16 bytes.
+    pub fn id16(&mut self) -> Result<[u8; 16], Refused> {
+        let mut r = *self;
+        let mut id = [0; 16];
+        id.copy_from_slice(r.take(16)?);
+        *self = r;
+        Ok(id)
+    }
+
+    /// Fields 4 to 6 of a cursor: the count, then each slot and its
+    /// position, in one legal form; `empty` says whether a count of 0 is.
+    ///
+    /// # Errors
+    /// [`Refused::BadCursor`] for a count past 4,096, a count of 0 where
+    /// none is allowed, or slots that do not strictly rise;
+    /// [`Refused::BadSlot`] for a slot of 4,096 or more; and as
+    /// [`Reader::varint`], [`Reader::u16`] and [`Reader::position`].
+    pub fn slots(&mut self, empty: Empty) -> Result<Slots<'a>, Refused> {
+        let mut r = *self;
+        let count = r.varint()?;
+        if count > u64::from(SLOTS) || (count == 0 && empty == Empty::Refused) {
+            return Err(Refused::BadCursor);
+        }
+        let first = r;
+        let mut last: Option<u16> = None;
+        for _ in 0..count {
+            let slot = r.u16()?;
+            if slot >= SLOTS {
+                return Err(Refused::BadSlot);
+            }
+            if last.is_some_and(|l| slot <= l) {
+                return Err(Refused::BadCursor);
+            }
+            last = Some(slot);
+            r.position()?;
+        }
+        let entries = Reader::new(r.since(first));
+        let bytes = r.since(*self);
+        *self = r;
+        Ok(Slots { left: count, r: entries, bytes })
+    }
+
+    /// A whole cursor (SHAPES 3.3): format 1, the resource id, the
+    /// incarnation, then at least one slot.
+    ///
+    /// # Errors
+    /// [`Refused::BadCode`] for a format other than 1, and as
+    /// [`Reader::slots`] with no count of 0.
+    pub fn cursor(&mut self) -> Result<Cursor<'a>, Refused> {
+        let mut r = *self;
+        if r.u8()? != FORMAT {
+            return Err(Refused::BadCode);
+        }
+        let resource = r.id16()?;
+        let incarnation = r.varint()?;
+        let slots = r.slots(Empty::Refused)?;
+        *self = r;
+        Ok(Cursor { resource, incarnation, slots })
+    }
+}

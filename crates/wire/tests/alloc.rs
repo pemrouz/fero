@@ -35,7 +35,7 @@ use wire::value::{put_value, Value};
 use wire::{Keys, Reader, Refused};
 
 /// The files the writers and reads of values, changes, records, batches,
-/// asks and frames run through, and the edits an apply runs, which walk a
+/// asks, frames and cursors run through, and the edits an apply runs, which walk a
 /// change's path in place.
 const FILES: &[&str] = &[
     "num.rs",
@@ -50,6 +50,7 @@ const FILES: &[&str] = &[
     "batch.rs",
     "ask.rs",
     "frame.rs",
+    "cursor.rs",
 ];
 
 /// The items of a file the scan leaves out, by the line that starts each

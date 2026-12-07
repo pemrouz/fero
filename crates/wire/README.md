@@ -2,10 +2,10 @@
 
 The bytes of [SHAPES](../../spec/SHAPES.md), and nothing else. This crate
 writes and reads the byte forms the page fixes: numbers and text, a
-partition's slot, a version, a value, a change, a record, a batch and its
-checksum, the parts of an ask the judge reads, and a frame on a link. It
-also holds the edit laws on value bytes: setting or removing a field
-inside a value.
+partition's slot, a version, a cursor, a value, a change, a record, a
+batch and its checksum, the parts of an ask the judge reads, and a frame
+on a link. It also holds the edit laws on value bytes: setting or
+removing a field inside a value.
 
 It holds no state and makes no decision. The kernel decides and calls this
 crate for bytes, so the rule markers live in the [kernel](../kernel), and
@@ -28,6 +28,7 @@ The forms come in slice 1a, a few at a time, in the order of the kernel's
 | `src/batch.rs` | 1, 5.3 | a batch: `begin` reserves the 51-byte head, records go in place, `seal` fills the length and the count and adds one CRC over the rest; the read takes one Raft entry's bytes and checks, in order, the length, the CRC, the head, then each record strictly; once read, its records are walked by their structure, never strictly again, and `open` takes bytes read before, with the mark the read gave (`Checked`), checking only the length and the head and that the bytes carry the mark's length and checksum |
 | `src/ask.rs` | 7.5 | the parts of an ask the judge reads, `AskParts`: the stream, the number, the floor, the copy number, the number before, the count, and one write (the kind byte, the change's bytes as a slice of the frame, the guard, and whether bit 6 marks it a deriver's); `ask_item` reads an item that may instead be a deriver's bare mark, kind byte `0x48` and its output slot, which `AskParts` does not carry until the kernel takes marks (the deriver's design, M2); `check_mark`, the rule that bit 6 and the stream's bit 63 agree, for the whole ask's reader; the whole `ASK` comes with the link messages |
 | `src/frame.rs` | 7.1, 7.2 | a frame: `begin` reserves the 12-byte header, each message goes in place (`begin_message`, `end_message`, its length filled last), `seal` fills the header and one CRC over it and the messages; a part several frames share, such as a `DELTA`'s records, can be left as a gap and named by a `Splice`, whose CRC `seal` combines in; `head` reads the header alone, `read` a whole frame: the header, the cap its caller gives, the CRC, then the walk of each message's verb, flags and length; a verb listed but not read yet (`DOOR`, `DIAG`, the Raft family, `CREDIT`) is refused as `VerbNotYet`, one not listed as `BadVerb`, and a flag bit the verb does not name as `BadFlags` |
+| `src/cursor.rs` | 3.3 | a cursor, and its run of slots that messages hold (`slots`): a count of at most 4,096, slots strictly rising and below 4,096, each with a position; a count of 0 only where the caller allows it (a `SUB`'s "from now"); format 1 |
 
 Tags 9 and 10 (an array and bytes) came in step A3, ahead of the
 design's B11, because the edits' laws need values that hold them. Step A4

@@ -1,11 +1,11 @@
 //! The bytes of SHAPES (`spec/SHAPES.md`), and nothing else.
 //!
 //! This crate writes and reads the byte forms the page fixes: numbers and
-//! text (SHAPES 1), a partition's slot (2), a version (3.1, 3.2), a value
-//! (4), a change, a record and a batch (5.1 to 5.3) with its checksum, the
-//! parts of an ask the judge reads (7.5), and a frame on a link (7.1, 7.2).
-//! It also holds the edit laws on value bytes: setting or removing a field
-//! inside a value.
+//! text (SHAPES 1), a partition's slot (2), a version (3.1, 3.2), a cursor
+//! (3.3), a value (4), a change, a record and a batch (5.1 to 5.3) with its
+//! checksum, the parts of an ask the judge reads (7.5), and a frame on a
+//! link (7.1, 7.2). It also holds the edit laws on value bytes: setting or
+//! removing a field inside a value.
 //!
 //! It holds no state, makes no decision and knows no rule: the kernel decides
 //! and calls this crate for bytes. So the rule markers live in the kernel,
@@ -30,7 +30,8 @@
 //!   its change, its guard and its mark;
 //! - `frame`: a frame on a link and the walk of its messages; a frame
 //!   sealed over parts that several frames share. The messages' bodies
-//!   come next.
+//!   come next;
+//! - `cursor`: a cursor, and its run of slots that messages hold.
 //!
 //! Every read is strict. It never panics and never reads past the end of its
 //! bytes: it gives a [`Refused`] that names what was wrong, and leaves the
@@ -51,6 +52,7 @@ pub mod ask;
 pub mod batch;
 pub mod change;
 pub mod crc;
+pub mod cursor;
 pub mod edit;
 pub mod frame;
 pub mod num;
@@ -189,4 +191,10 @@ pub enum Refused {
     /// A message with a flag bit its verb does not name (SHAPES 7.2 field
     /// 2, `links.3`).
     BadFlags,
+    /// A code its field does not name: a cursor's format (SHAPES 3.3).
+    BadCode,
+    /// A cursor's slots not in their one legal form (SHAPES 3.3): a count
+    /// past 4,096, slots that do not strictly rise, or a count of 0 where
+    /// the shape gives at least one slot.
+    BadCursor,
 }
