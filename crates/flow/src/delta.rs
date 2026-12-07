@@ -19,7 +19,9 @@
 //! which are the batch's records as the ring holds them, shared by every
 //! subscriber with no copy (`subscribe.32`). A run's time step is its
 //! writer time less the last one sent on the subscription, on its first
-//! run the writer time itself (`subscribe.41`, SHAPES 7.6 field 4).
+//! run the writer time itself (`subscribe.41`, SHAPES 7.6 field 4). A
+//! batch that touched no slot (its records are all of kinds a reader may
+//! skip) is no run of a `DELTA`: a `DELTA` names at least one slot.
 
 use alloc::rc::Rc;
 use alloc::vec::Vec;
@@ -134,7 +136,9 @@ impl Links {
         }
         if link.local {
             fx.list.push(Effect::Batch { link, sub, at: RingAt { group: no, n: e.n } });
-        } else {
+        } else if !e.touched.is_empty() {
+            // A batch that touched no slot is no run: a `DELTA` names at
+            // least one slot.
             self.enqueue(link, sub, Item::Run(Rc::clone(e)));
         }
     }

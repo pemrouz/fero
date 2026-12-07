@@ -42,6 +42,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("spliced_frame_is_the_whole_frame", spliced_frame_is_the_whole_frame),
     ("sub_number_used_again_replaces", sub_number_used_again_replaces),
     ("big_picture_goes_in_parts", big_picture_goes_in_parts),
+    ("skippable_only_batch_makes_no_delta", skippable_only_batch_makes_no_delta),
     ("gap_of_one_raises_the_floor", gap_of_one_raises_the_floor),
     ("loaded_one_past_raises_the_floor", loaded_one_past_raises_the_floor),
     ("message_past_the_budget_goes_alone", message_past_the_budget_goes_alone),
@@ -700,6 +701,26 @@ fn ends_in(msgs: &[Msg]) -> Vec<(u64, u8)> {
             _ => None,
         })
         .collect()
+}
+
+/// A batch of records a reader may skip touches no slot slice 1 reads: no
+/// state subscriber gets an empty `DELTA`, and a log reader still gets the
+/// batch whole.
+fn skippable_only_batch_makes_no_delta() -> Result<(), String> {
+    let mut l = links();
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    sub(&mut l, L1, 1, &[(a, 0)]);
+    log_sub(&mut l, 1, &[]);
+    let fx = apply(&mut l, &batch_of(&[2, 5 << 2, 1], 1, T));
+    same("local", batches(&fx).len(), 1)?;
+    let fx = seal(&mut l);
+    for (_, b) in frames(&fx) {
+        decode(&b)?;
+    }
+    apply(&mut l, &u1(1, T));
+    let msgs = sealed(&mut l, L1)?;
+    same("next", seqs_of(&msgs, 1), vec![1])
 }
 
 /// A gap of one sequence raises the floor.
