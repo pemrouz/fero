@@ -2,10 +2,11 @@
 //! Each outcome round trips, each refusal is by name and leaves the reader
 //! where it was, the numbers in the run start at 1 and rise, a marked write
 //! and a bare mark are refused, group "none" hands down only an end, a
-//! change goes into a record whole, the walk over a read hand-in gives what
-//! the strict read gave, and seeded random hand-ins, bytes mutated from
-//! them and random bytes are read strictly: refused by name, or read in
-//! their one legal form.
+//! refusal's code is one SHAPES 11.7 names and only `threw` comes with
+//! changes, a change goes into a record whole, the walk over a read hand-in
+//! gives what the strict read gave, and seeded random hand-ins, bytes
+//! mutated from them and random bytes are read strictly: refused by name,
+//! or read in their one legal form.
 
 use wire::ask::{put_ask_mark, put_ask_marked_write, put_ask_write, put_guard, Guard, Write};
 use wire::change::{put_change, Step, Type};
@@ -21,6 +22,25 @@ const HEAD: Head = Head { resource: [0; 16], group: 1, link: 7, ask: 3 };
 const AT_OUTCOME: usize = 23;
 const U1: [Step<'static>; 1] = [Step::Text("u1")];
 const NULL: [u8; 1] = [0x01];
+
+/// The refusal codes SHAPES 11.7 names, typed from its table number by
+/// number, block by block: 72 of them. This list is the test's own; it
+/// takes nothing from `wire::answer`, so the two are held against each
+/// other below.
+#[rustfmt::skip]
+const NAMED: [u8; 72] = [
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
+    50, 51, 52, 53, 54, 55, 56, 57, 58, 59,
+    70, 71, 72, 73, 74, 75,
+    90, 91, 92, 93,
+    100, 101, 102, 103, 104, 105, 106, 107, 108, 109,
+    120, 121, 122, 123, 124, 125, 126, 127, 128,
+    140, 141, 142, 143, 144, 145, 146,
+];
+/// `threw` in SHAPES 11.7's table: the one code that comes with changes.
+const THREW: u8 = 56;
+/// `rule` in SHAPES 11.7's table: a named code that is not `threw`.
+const RULE: u8 = 52;
 
 /// One write's bytes, laid out field by field: the kind byte, the change
 /// and the guard.
@@ -44,6 +64,10 @@ fn again(h: &HandIn<'_>) -> Vec<u8> {
     }
     out
 }
+
+/// A hand-in's changes, each as its number in the run and a write already
+/// in bytes.
+type Changes = Vec<(u64, Vec<u8>)>;
 
 /// A hand-in's bytes: its head, its outcome, and each change as its number
 /// in the run and a write already in bytes.
@@ -90,8 +114,9 @@ fn each_outcome_round_trips_with_and_without_changes() {
         Outcome::Goes,
         Outcome::Ended(&[0x02]),
         Outcome::Ended(&object),
-        Outcome::Refused { code: 56, reason: &reason },
-        Outcome::Refused { code: 255, reason: &NULL },
+        Outcome::Refused { code: THREW, reason: &reason },
+        Outcome::Refused { code: RULE, reason: &NULL },
+        Outcome::Refused { code: 146, reason: &object },
     ];
     let ab = [0x07, 0x02, 0x61, 0x62];
     let guarded = write_bytes(Type::Update, &U1, &[Step::Text("name")], Some(&ab), Guard::Version(v(1, 300)));
@@ -99,8 +124,13 @@ fn each_outcome_round_trips_with_and_without_changes() {
     let lists: [&[(u64, Vec<u8>)]; 3] =
         [&[], &[(1, u1_null())], &[(1, guarded.clone()), (300, remove.clone()), (u64::MAX, u1_null())]];
     let head = Head { resource: *b"0123456789abcdef", group: 0xfffe, link: u32::MAX, ask: 1 << 40 };
-    for (code, outcome) in [0u8, 1, 1, 2, 2].into_iter().zip(outcomes) {
+    for (code, outcome) in [0u8, 1, 1, 2, 2, 2].into_iter().zip(outcomes) {
         for changes in lists {
+            // Of the refusals, only `threw` comes with changes.
+            if matches!(outcome, Outcome::Refused { code, .. } if code != THREW) && !changes.is_empty() {
+                assert_eq!(refusal_of(&lay(&head, outcome, changes)), Refused::BadHand);
+                continue;
+            }
             let bytes = lay(&head, outcome, changes);
             // The outcome sits after the 18 bytes of the group, the link's
             // 4 and the ask number's varint, here 6 bytes.
@@ -262,7 +292,12 @@ fn group_none_hands_down_only_an_end() {
     assert!(none.no_group());
     // Its one legal form: outcome 1 or 2, and no change.
     let reason = [0x07, 0x02, 0x6e, 0x6f];
-    for outcome in [Outcome::Ended(&[0x02]), Outcome::Ended(&reason), Outcome::Refused { code: 56, reason: &reason }] {
+    for outcome in [
+        Outcome::Ended(&[0x02]),
+        Outcome::Ended(&reason),
+        Outcome::Refused { code: THREW, reason: &reason },
+        Outcome::Refused { code: 22, reason: &reason },
+    ] {
         let bytes = lay(&none, outcome, &[]);
         assert_eq!(bytes[..18], [0; 18]);
         let h = hand::read(&bytes, &mut Keys::new()).unwrap();
@@ -297,20 +332,121 @@ fn group_none_hands_down_only_an_end() {
 }
 
 #[test]
-fn a_refusal_code_is_carried_as_its_byte() {
-    // Every code but 0 reads, with changes or without: which code may come
-    // with changes turns on the codes' numbers (SHAPES question 19), so the
-    // kernel checks it, not this reader.
-    for code in 1..=u8::MAX {
-        for changes in [&[][..], &[(1, u1_null())][..]] {
+fn a_refusal_code_is_one_shapes_11_7_names_and_only_threw_brings_changes() {
+    // The test's own table and wire's agree on every byte: 0 is done, and
+    // no refusal.
+    assert!(NAMED.contains(&THREW) && NAMED.contains(&RULE) && !NAMED.contains(&0));
+    assert_eq!((THREW, wire::answer::DONE), (wire::answer::THREW, 0));
+    for code in 0..=u8::MAX {
+        assert_eq!(wire::answer::is_named(code), code == 0 || NAMED.contains(&code), "code {code}");
+    }
+    let object = [0x08, 0x01, 0x01, 0x61, 0x05, 0x02];
+    for code in 0..=u8::MAX {
+        // With no change: a code 11.7 names reads, with any reason; 0 and a
+        // code it does not name are refused. The count is still there.
+        for reason in [&NULL[..], &object] {
+            let bytes = lay(&HEAD, Outcome::Refused { code, reason }, &[]);
+            assert_eq!(bytes[bytes.len() - 1], 0x00);
+            if NAMED.contains(&code) {
+                let h = hand::read(&bytes, &mut Keys::new()).unwrap();
+                assert_eq!((h.outcome(), h.count()), (Outcome::Refused { code, reason }, 0));
+                assert_eq!(again(&h), bytes);
+            } else {
+                assert_eq!(refusal_of(&bytes), Refused::BadHand, "code {code}");
+            }
+        }
+        // With a change, or two: only `threw` reads.
+        for changes in [&[(1, u1_null())][..], &[(3, u1_null()), (9, u1_null())]] {
             let bytes = lay(&HEAD, Outcome::Refused { code, reason: &NULL }, changes);
-            let h = hand::read(&bytes, &mut Keys::new()).unwrap();
-            assert_eq!(h.outcome(), Outcome::Refused { code, reason: &NULL });
-            assert_eq!(h.writes().count(), changes.len());
+            if code == THREW {
+                let h = hand::read(&bytes, &mut Keys::new()).unwrap();
+                assert_eq!(h.outcome(), Outcome::Refused { code, reason: &NULL });
+                assert_eq!(h.writes().count(), changes.len());
+                assert_eq!(again(&h), bytes);
+            } else {
+                assert_eq!(refusal_of(&bytes), Refused::BadHand, "code {code} with changes");
+            }
         }
     }
-    let bytes = lay(&HEAD, Outcome::Refused { code: 0, reason: &NULL }, &[]);
-    assert_eq!(hand::read(&bytes, &mut Keys::new()), Err(Refused::BadHand));
+    // A code that is not named is refused at the code, before its reason is
+    // read: a reason that does not read, or bytes that end there, change
+    // nothing. A named code's reason is read, and its fault named.
+    for code in [0u8, 27, 49, 60, 69, 76, 89, 94, 99, 110, 119, 129, 139, 147, 200, 255] {
+        for rest in [&[][..], &[0x00], &[0x07, 0x01, 0xff, 0x00], &[0x01]] {
+            let mut bytes = lay(&HEAD, Outcome::Goes, &[])[..AT_OUTCOME].to_vec();
+            bytes.extend_from_slice(&[0x02, code]);
+            bytes.extend_from_slice(rest);
+            assert_eq!(refusal_of(&bytes), Refused::BadHand, "code {code}, then {rest:02x?}");
+        }
+    }
+    for (rest, why) in [
+        (&[][..], Refused::PastEnd),
+        (&[0x00], Refused::BadTag),
+        (&[0x07, 0x01, 0xff, 0x00], Refused::NotUtf8),
+        (&[0x01], Refused::PastEnd),
+    ] {
+        let mut bytes = lay(&HEAD, Outcome::Goes, &[])[..AT_OUTCOME].to_vec();
+        bytes.extend_from_slice(&[0x02, RULE]);
+        bytes.extend_from_slice(rest);
+        assert_eq!(refusal_of(&bytes), why, "`rule`, then {rest:02x?}");
+    }
+    // A change after a code that is not `threw` is refused at the count,
+    // whatever follows it: a count past the bytes, a change that does not
+    // read. After `threw` the same bytes are read on, and their fault named.
+    for (after_count, threw) in [
+        (&[0x01][..], Refused::PastEnd),
+        (&[0x05, 0x01], Refused::PastEnd),
+        (&[0x01, 0x00, 0x00], Refused::BadHand),
+        (&[0x01, 0x01, 0x80], Refused::BadKind),
+        (&[0x80, 0x00], Refused::LongVarint),
+    ] {
+        for (code, why) in [(RULE, Refused::BadHand), (THREW, threw)] {
+            let mut bytes = lay(&HEAD, Outcome::Refused { code, reason: &NULL }, &[]);
+            bytes.pop();
+            bytes.extend_from_slice(after_count);
+            // A count that does not read is refused as a count, before the
+            // rule on changes.
+            let why = if after_count == [0x80, 0x00] { Refused::LongVarint } else { why };
+            assert_eq!(refusal_of(&bytes), why, "code {code}, then {after_count:02x?}");
+        }
+    }
+}
+
+/// Every hand-in a method sends (server/DESIGN.md 2.9, steps 4 to 8) reads:
+/// a yield with its writes, an end with its value, a throw with the writes
+/// since the last yield, and a root call's end, with group "none". A loss
+/// (step 7) sends nothing down.
+#[test]
+fn every_hand_in_a_method_sends_reads() {
+    let ok = [0x07, 0x02, 0x6f, 0x6b];
+    let boom = [0x07, 0x04, 0x62, 0x6f, 0x6f, 0x6d];
+    let guarded = write_bytes(Type::Update, &U1, &[Step::Text("name")], Some(&ok), Guard::Version(v(1, 300)));
+    let none = Head::of_no_group(7, 3);
+    let sent: [(&Head, Outcome<'_>, Changes); 9] = [
+        // Step 4, a yield: outcome 0 with the turn's writes, numbered.
+        (&HEAD, Outcome::Goes, vec![(1, u1_null())]),
+        (&HEAD, Outcome::Goes, vec![(2, guarded.clone()), (3, u1_null())]),
+        // Step 5, the end: outcome 1 with the value, alone or with the
+        // writes since the last yield; `undefined` when it returned nothing.
+        (&HEAD, Outcome::Ended(&ok), vec![]),
+        (&HEAD, Outcome::Ended(&[0x02]), vec![(4, guarded.clone())]),
+        // Step 6, a throw: outcome 2, `threw`, and the writes since the
+        // last yield, or none.
+        (&HEAD, Outcome::Refused { code: THREW, reason: &boom }, vec![(5, u1_null()), (6, guarded)]),
+        (&HEAD, Outcome::Refused { code: THREW, reason: &boom }, vec![]),
+        // Step 8, a root call: its end with group "none", a value or a
+        // throw, and no change.
+        (&none, Outcome::Ended(&ok), vec![]),
+        (&none, Outcome::Ended(&[0x02]), vec![]),
+        (&none, Outcome::Refused { code: THREW, reason: &boom }, vec![]),
+    ];
+    for (head, outcome, changes) in sent {
+        let bytes = lay(head, outcome, &changes);
+        let h = hand::read(&bytes, &mut Keys::new()).unwrap();
+        assert_eq!((h.head(), h.outcome()), (*head, outcome));
+        assert!(h.writes().map(|w| w.number).eq(changes.iter().map(|(number, _)| *number)));
+        assert_eq!(again(&h), bytes);
+    }
 }
 
 #[test]
@@ -330,6 +466,21 @@ fn each_refusal_is_named_and_leaves_the_reader_where_it_was() {
     let mut bad = ok[..AT_OUTCOME].to_vec();
     bad.extend_from_slice(&[0x02, 0x00]);
     cases.push((bad, Refused::BadHand));
+    // A refusal code SHAPES 11.7 does not name: past the last name of a
+    // block, and past every block; with a reason, and with the bytes ending
+    // there.
+    for code in [27u8, 60, 147, 255] {
+        cases.push((lay(&HEAD, Outcome::Refused { code, reason: &NULL }, &[]), Refused::BadHand));
+        let mut bad = ok[..AT_OUTCOME].to_vec();
+        bad.extend_from_slice(&[0x02, code]);
+        cases.push((bad, Refused::BadHand));
+    }
+    // A change after a named code that is not `threw`: one, and two.
+    for code in [RULE, 19, 1, 146] {
+        cases.push((lay(&HEAD, Outcome::Refused { code, reason: &NULL }, &[(1, u1_null())]), Refused::BadHand));
+        let two = [(1, u1_null()), (2, u1_null())];
+        cases.push((lay(&HEAD, Outcome::Refused { code, reason: &NULL }, &two), Refused::BadHand));
+    }
     // A value that does not read: the return value, then the reason.
     for (value, why) in [
         (&[0x00][..], Refused::BadTag),
@@ -592,8 +743,9 @@ impl Rng {
     }
 
     /// A hand-in in bytes, legal by SHAPES 10.2: its numbers start at 1 or
-    /// above and rise by a step that is often more than 1, and group "none"
-    /// comes only with an end and no change.
+    /// above and rise by a step that is often more than 1, group "none"
+    /// comes only with an end and no change, and a refusal has a code SHAPES
+    /// 11.7 names, with changes only after `threw`.
     fn hand_in(&mut self) -> Vec<u8> {
         let mut resource = [0u8; 16];
         if self.below(2) == 0 {
@@ -606,13 +758,17 @@ impl Rng {
             ask: self.pick(&[0, 1, 127, 128, 300, 1 << 32, u64::MAX]),
         };
         let none = head.no_group();
+        // A refusal's code is one SHAPES 11.7 names, `threw` half the time.
+        let code = if self.below(2) == 0 { THREW } else { self.pick(&NAMED) };
         let outcome = match self.below(3) {
             0 if !none => Outcome::Goes,
             1 => Outcome::Ended(self.value()),
-            _ => Outcome::Refused { code: u8::try_from(1 + self.below(255)).unwrap(), reason: self.value() },
+            _ => Outcome::Refused { code, reason: self.value() },
         };
         let mut number = self.pick(&[0, 0, 1, 126, 299, (1 << 32) - 1]);
-        let count = if none { 0 } else { self.below(4) };
+        // Of the refusals, only `threw` comes with changes.
+        let bare = none || matches!(outcome, Outcome::Refused { code, .. } if code != THREW);
+        let count = if bare { 0 } else { self.below(4) };
         let changes: Vec<(u64, Vec<u8>)> = (0..count)
             .map(|_| {
                 number += self.pick(&[1, 1, 2, 128, 1 << 40]);
@@ -626,8 +782,9 @@ impl Rng {
 /// Reads `bytes` both ways and checks them against each other: a refused
 /// read moves nothing, an accepted one took the one legal form of what it
 /// read, and all of `bytes` is one hand-in only when nothing is left. What
-/// reads holds SHAPES 10.2's own laws: rising numbers from 1, no mark, and
-/// group "none" only with an end and no change.
+/// reads holds SHAPES 10.2's own laws: rising numbers from 1, no mark,
+/// group "none" only with an end and no change, and a refusal code SHAPES
+/// 11.7 names, with changes only after `threw`.
 fn read_strictly(bytes: &[u8]) -> bool {
     let mut r = Reader::new(bytes);
     let whole = hand::read(bytes, &mut Keys::new());
@@ -645,6 +802,10 @@ fn read_strictly(bytes: &[u8]) -> bool {
             }
             if h.head().no_group() {
                 assert!(h.outcome() != Outcome::Goes && h.count() == 0, "{bytes:02x?}: group none");
+            }
+            if let Outcome::Refused { code, .. } = h.outcome() {
+                assert!(NAMED.contains(&code), "{bytes:02x?}: a code SHAPES 11.7 does not name");
+                assert!(code == THREW || h.count() == 0, "{bytes:02x?}: changes after a code that is not `threw`");
             }
             true
         }
@@ -708,10 +869,32 @@ fn random_bytes_are_read_strictly_as_a_hand_in() {
     let links: [&[&[u8]]; 2] = [&[&[0x07, 0, 0, 0], &[0xff; 4]], &[&[0x07, 0, 0]]];
     let asks: [&[&[u8]]; 2] = [&[&[0x00], &[0x03], &[0xac, 0x02]], &[&[0x80, 0x00], &[0x80], &[]]];
     // The outcome with the fields it brings: none, a value, a code and a
-    // value.
+    // value. Among the codes that read, `threw` (0x38) twice, and `rule`
+    // (0x34) and `empty` (0x92), which read only when no change follows;
+    // among those that do not, 0, and 27 and 255, which SHAPES 11.7 does
+    // not name.
     let outcomes: [&[&[u8]]; 2] = [
-        &[&[0x00], &[0x01, 0x01], &[0x01, 0x05, 0x02], &[0x02, 0x38, 0x07, 0x01, 0x61], &[0x02, 0xff, 0x02]],
-        &[&[0x03], &[0x02, 0x00, 0x01], &[0x01], &[0x01, 0x06], &[0x01, 0x00], &[0x02], &[0x00, 0x01], &[]],
+        &[
+            &[0x00],
+            &[0x01, 0x01],
+            &[0x01, 0x05, 0x02],
+            &[0x02, 0x38, 0x07, 0x01, 0x61],
+            &[0x02, 0x38, 0x02],
+            &[0x02, 0x34, 0x01],
+            &[0x02, 0x92, 0x02],
+        ],
+        &[
+            &[0x03],
+            &[0x02, 0x00, 0x01],
+            &[0x02, 0x1b, 0x01],
+            &[0x02, 0xff, 0x02],
+            &[0x01],
+            &[0x01, 0x06],
+            &[0x01, 0x00],
+            &[0x02],
+            &[0x00, 0x01],
+            &[],
+        ],
     ];
     let counts: [&[&[u8]]; 2] = [&[&[0x00], &[0x01], &[0x02]], &[&[0x80, 0x00], &[0xff, 0x01], &[0x03]]];
     // A change's number in the run: for the first change and for the
@@ -759,4 +942,52 @@ fn random_bytes_are_read_strictly_as_a_hand_in() {
     }
     // Both ways were taken often enough for the check to mean something.
     assert!(accepted > 20_000 && refused > 20_000, "{accepted} accepted, {refused} refused");
+}
+
+/// The code drawn from the whole byte, on a hand-in that is legal in every
+/// other field: it reads only as SHAPES 10.2 says, by the test's own table
+/// of SHAPES 11.7's names. With no change, a named code reads; with a
+/// change, only `threw` does; all else is refused `BadHand`.
+#[test]
+fn a_code_drawn_from_the_whole_byte_reads_only_as_the_page_says() {
+    let mut rng = Rng(0x0123_4567_89ab_cdef);
+    let (mut bare, mut threw, mut unnamed, mut with_changes) = (0u32, 0u32, 0u32, 0u32);
+    for _ in 0..200_000 {
+        let head = Head {
+            resource: [rng.pick(&[0, 0xa5]); 16],
+            group: rng.pick(&[0, 1, 300, u16::MAX]),
+            link: rng.pick(&[0, 7, u32::MAX]),
+            ask: rng.pick(&[0, 1, 300, u64::MAX]),
+        };
+        let none = head.no_group();
+        let code = u8::try_from(rng.below(256)).unwrap();
+        let count = if none { 0 } else { rng.below(3) };
+        let mut number = rng.pick(&[0, 5, 1 << 40]);
+        let changes: Vec<(u64, Vec<u8>)> = (0..count)
+            .map(|_| {
+                number += rng.pick(&[1, 2, 300]);
+                (number, rng.write())
+            })
+            .collect();
+        let outcome = Outcome::Refused { code, reason: rng.value() };
+        let bytes = lay(&head, outcome, &changes);
+        let reads = NAMED.contains(&code) && (count == 0 || code == THREW);
+        if reads {
+            let h = hand::read(&bytes, &mut Keys::new()).unwrap();
+            assert_eq!((h.outcome(), h.count()), (outcome, count));
+            assert_eq!(again(&h), bytes);
+            bare += u32::from(count == 0 && code != THREW);
+            threw += u32::from(count != 0);
+        } else {
+            assert_eq!(refusal_of(&bytes), Refused::BadHand, "code {code} with {count} changes");
+            unnamed += u32::from(!NAMED.contains(&code));
+            with_changes += u32::from(NAMED.contains(&code));
+        }
+        assert_eq!(read_strictly(&bytes), reads);
+    }
+    // Each way was taken often enough to mean something: a named code with
+    // no change, `threw` with changes, a code that is not named, and a
+    // named code that is not `threw` with changes.
+    assert!(bare > 10_000 && threw > 100 && unnamed > 100_000 && with_changes > 10_000);
+    assert!(bare + threw + unnamed + with_changes <= 200_000);
 }

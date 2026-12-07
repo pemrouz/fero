@@ -199,9 +199,13 @@ by the code that read it before.
 `tests/hand.rs` checks each outcome with and without changes, each
 refusal by name, that a refused read leaves the reader where it was, that
 every part read is a slice of the bytes, and that the walk gives what the
-strict read gave. Two seeded tests read random bytes, and good bytes with
-one byte changed, cut or added: each is refused by name or is the one
-legal form. `tests/alloc.rs` scans `hand.rs` and checks that the writers
+strict read gave. It holds every refusal code of the byte against a table
+of its own, typed from SHAPES 11.7: a named code reads, only `threw` reads
+with changes, and `answer::is_named` names the same codes. Every hand-in
+a method sends (server/DESIGN.md 2.9) reads. Three seeded tests read
+random bytes, good bytes with one byte changed, cut or added, and good
+hand-ins whose code is drawn from the whole byte: each is refused by name
+or is the one legal form. `tests/alloc.rs` scans `hand.rs` and checks that the writers
 keep the buffer's block and the read a warm room's. The golden files of
 the form `hand-in` (`golden/hand-*.txt` and `golden/bad-hand-*.txt`, 35
 files) are read by `tests/golden.rs` and by the simulator's plain codec,

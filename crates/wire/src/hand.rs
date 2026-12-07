@@ -9,9 +9,9 @@
 //! | 1 | group | 18 bytes: the resource id, 16, then the group number as a `u16`; all 18 zero for group "none", a root call's |
 //! | 2 | link and ask number | a `u32`, then a `varint`: the ask this answers |
 //! | 3 | outcome | `u8`: 0 the handler goes on, 1 it ended, 2 the app code refused |
-//! | 4 | refusal code | `u8`, only after outcome 2; never 0 |
+//! | 4 | refusal code | `u8`, only after outcome 2; a code SHAPES 11.7 names, never 0 |
 //! | 5 | reason or result | a value, only after outcome 1 (the return value) or 2 (the reason) |
-//! | 6 | changes | a `varint` count, always there, 0 when no change follows; then each change: its number in the run, a `varint` from 1, then one write as SHAPES 7.5 fields 14 and 15 |
+//! | 6 | changes | a `varint` count, always there, 0 when no change follows, and 0 after a refusal code other than `threw`; then each change: its number in the run, a `varint` from 1, then one write as SHAPES 7.5 fields 14 and 15 |
 //!
 //! The fields come in this order, each at its place, with nothing between
 //! them. Fields 4 and 5 carry no flag of their own: the outcome alone says
@@ -43,11 +43,16 @@
 //! ([`Refused::BadHand`]). Any other 18 bytes name a group; whether that
 //! group exists is the caller's to know.
 //!
-//! **The refusal code is carried, not read.** Its number is SHAPES question
-//! 19's. This file gives the code as the byte it is and reads nothing into
-//! it past 0, which means done (SHAPES 11.7), so no refusal has it. The
-//! rule that only `threw` comes with changes needs `threw`'s number, so the
-//! kernel checks it, not this file.
+//! **The refusal code is one SHAPES 11.7 names, and only `threw` comes
+//! with changes.** The read holds both ([`Refused::BadHand`]). A hand-in's
+//! code goes out in an `ANSWER`, whose reader refuses a code 11.7 does not
+//! name ([`crate::answer::is_named`]), so a hand-in's must be one it names;
+//! and never 0, which means done, so no refusal has it. After a code other
+//! than `threw` ([`crate::answer::THREW`]) no change follows: the count is
+//! there and is 0. The read goes by 11.7's draft numbers as `answer.rs`
+//! holds them, and if SHAPES question 19 moves one, it moves there. A
+//! reason follows every code, also one whose `ANSWER` has no reason field
+//! ([`crate::answer::has_reason`]): what becomes of it is not drawn yet.
 //!
 //! **The writers** append to a buffer the caller gives: [`put_hand_in`]
 //! writes fields 1 to 5 and the count, then each change is its number
@@ -73,6 +78,7 @@
 
 use alloc::vec::Vec;
 
+use crate::answer::{is_named, DONE, THREW};
 use crate::ask::Write;
 use crate::num::{put_u16, put_u32, put_varint, Reader};
 use crate::value::Keys;
@@ -129,8 +135,9 @@ pub enum Outcome<'a> {
     Ended(&'a [u8]),
     /// 2: the app code refused.
     Refused {
-        /// Field 4: the code the app code gave, as the byte it is (SHAPES
-        /// 11.7; its number is question 19's). Never 0 in a hand-in read.
+        /// Field 4: the code the app code gave, by SHAPES 11.7's draft
+        /// numbers. In a hand-in read it is one 11.7 names, never 0, and
+        /// [`THREW`] if a change follows.
         code: u8,
         /// Field 5: the reason, a value.
         reason: &'a [u8],
@@ -291,8 +298,10 @@ impl<'a> Reader<'a> {
     ///
     /// # Errors
     /// [`Refused::BadHand`] for an outcome other than 0 to 2, for a refusal
-    /// code of 0, for a change's number of 0 or not above the number before
-    /// it, and for group "none" with outcome 0 or with a change;
+    /// code of 0 or one SHAPES 11.7 does not name, for a change after a
+    /// refusal code other than `threw`, for a change's number of 0 or not
+    /// above the number before it, and for group "none" with outcome 0 or
+    /// with a change;
     /// [`Refused::BadMark`] for a marked write, once the write has read;
     /// [`Refused::PastEnd`] for bytes that end inside a field or before the
     /// count of changes does; and as [`Reader::varint`], [`Reader::value`]
@@ -314,13 +323,19 @@ impl<'a> Reader<'a> {
             OUTCOME_GOES => Outcome::Goes,
             OUTCOME_ENDED => Outcome::Ended(r.value(keys)?),
             OUTCOME_REFUSED => match r.u8()? {
-                0 => return Err(Refused::BadHand),
+                // A refusal's code is one 11.7 names: 0 means done, and an
+                // `ANSWER` carries no other.
+                code if code == DONE || !is_named(code) => return Err(Refused::BadHand),
                 code => Outcome::Refused { code, reason: r.value(keys)? },
             },
             _ => return Err(Refused::BadHand),
         };
         let count = r.varint()?;
         if none && count != 0 {
+            return Err(Refused::BadHand);
+        }
+        // Only `threw` comes with changes: after any other code, none.
+        if count != 0 && matches!(outcome, Outcome::Refused { code, .. } if code != THREW) {
             return Err(Refused::BadHand);
         }
         let first = r;
