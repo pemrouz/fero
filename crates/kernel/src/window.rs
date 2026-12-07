@@ -121,6 +121,10 @@ impl Window {
     /// Saves `p` as the last take left it, before the open window's first
     /// edit of it, and marks it. A place the open window already edited, or
     /// made, is marked already and saves nothing.
+    ///
+    /// Inlined by hint since stage M's review: M2's code made the compiler
+    /// stop inlining it on its own (the kernel's design 6).
+    #[inline]
     pub(crate) fn save(&mut self, p: &mut Place, big: &Big) {
         if p.mark() == self.number {
             return;
@@ -144,6 +148,10 @@ impl Window {
     /// and `flags` SHAPES 10.6's. While something listens it carries the
     /// row's bytes, unless bit 3 or bit 5 is set. Gives whether it made
     /// one.
+    ///
+    /// Inlined by hint since stage M's review: M2's code made the compiler
+    /// stop inlining it on its own (the kernel's design 6).
+    #[inline]
     pub(crate) fn notice(&mut self, p: &Place, big: &Big, row: u32, flags: u8) -> bool {
         let version = p.applied();
         if !self.listening {

@@ -442,7 +442,11 @@ pub struct KeyWords<'k> {
 
 impl<'k> KeyWords<'k> {
     /// `key`, packed.
+    ///
+    /// Inlined by hint since stage M's review: M2's code made the compiler
+    /// stop inlining it on its own (the kernel's design 6).
     #[must_use]
+    #[inline]
     pub fn pack(key: &'k [u8]) -> KeyWords<'k> {
         let len = len32(key).unwrap_or(u32::MAX);
         let mut w = [0; 11];
