@@ -59,6 +59,8 @@ Every shape is built from these. They are one draft pick together (question 1).
 
 Why "only the shortest form": a client's record bytes become part of a batch only after a strict decode shows them canonical *(checked: LAYERS 1.4, build note PA-5)*. One legal form per value makes that check a plain decode.
 
+**Bytes that are not the legal form** (`links.5`, `links.3`). Some bytes have one meaning in a form that is not legal: a `varint` longer than its shortest form, and a float holding a whole number (section 4). A leader reads them and encodes them again before the kernel sees them, so the batch holds only the legal form. Other bytes have no single meaning: an object that names a key twice, a tag 5 past what tag 5 holds, an unknown tag, kind or guard. They do not decode, and the frame closes its link with a code (`links.3`). Each section that draws a form says which bytes are which.
+
 **Limits** *(checked: LAYERS 1.4; API 8)*. A Raft batch is at most 1 MB. A catch-up frame is at most 4 MB, sent in chunks of 64 KB or less. A frame that carries many groups is cut at 1 MB. A record is at most 1 MB. A row is at most 64 MB. A value nests at most 60 deep. All S. How a record of nearly 1 MB fits a batch of 1 MB is question 27.
 
 ## 2. Names: who and what
@@ -156,7 +158,9 @@ The same probe found two faster forms, which slice 1's codec takes: an encoder t
 | 9 | array | `varint` count, then each value | P |
 | 10 | bytes | `bytes` | P |
 
-A value that would not arrive unchanged (a bigint, a function, a `Date`, a `Map`, deeper than 60) is refused `unencodable` before it is sent *(checked: API 8)*. On a server the row store holds each row's value in this form, and a field write edits it in place (`row-store.1`).
+A value that would not arrive unchanged (a bigint, a function, a `Date`, a `Map`, deeper than 60) is refused `unencodable` before it is sent *(checked: API 8)*.
+
+**One legal form** (section 1; `links.5`). A float (tag 6) that holds a whole number within ±2^31, other than -0, has one meaning in a form that is not legal: it is tag 5's. Once the kernel builds floats (its step B11), a leader encodes such a value again as tag 5. An object that names a key twice, and a tag 5 past ±2^31, have no single meaning, so they do not decode (`links.3`): JavaScript would keep only one of the two keys, and tag 5 holds only whole numbers within ±2^31. On a server the row store holds each row's value in this form, and a field write edits it in place (`row-store.1`).
 
 Rules that depend on it: `fold-version`, `row-store`, and every rule that compares a value at the leader (the `equals` guard, V5-15).
 
