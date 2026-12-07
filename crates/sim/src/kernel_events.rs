@@ -1867,7 +1867,8 @@ enum Turn {
     Goes,
     /// It ended, with this return value.
     Ended(Value),
-    /// The app code refused, with this code byte and this reason.
+    /// The app code refused, with this code, one SHAPES 11.7 names, and
+    /// this reason.
     Refused(u8, Value),
 }
 
@@ -2096,7 +2097,7 @@ fn hand_table(b: &mut Bench) -> Result<(), String> {
     want(got.is_empty(), &format!("the call has left, so a later loss answers nothing: {got:?}"))
 }
 
-/// E3 and E6, the end alone (2.8). A call whose take record has committed
+/// E3 and E6, the end alone (2.5). A call whose take record has committed
 /// is ended by a hand-in with no change: its answer goes in that step,
 /// with its value, and no judgement is made. Two more calls are taken
 /// into the open batch and handed up, and each is ended the same way, the
@@ -2154,15 +2155,16 @@ fn hand_end_table(b: &mut Bench) -> Result<(), String> {
     want(got.is_empty(), &format!("no call runs, so a loss answers nothing: {got:?}"))
 }
 
-/// E3, a `threw` with writes before it (2.8). A hand-in that goes on
-/// holds one set; the next has outcome 2, with a code and a reason, and
-/// one more set. Both sets are taken: the writes made before the throw
-/// stay (`methods.10`). The commit sends both writes' answers, then the
-/// call's: the code as the hand-in gave it, with the reason's bytes. The
-/// apply writes both rows. A second call refused with another code SHAPES
-/// 11.7 names (`rule`), and no change, is answered with that code at once:
-/// the kernel reads nothing into the code. A code 11.7 does not name never
-/// reaches the kernel: the reader of the bytes refuses the hand-in.
+/// E3, a `threw` with writes before it (2.5). A hand-in that goes on
+/// holds one set; the next has outcome 2, with the code `threw` and a
+/// reason, and one more set. Both sets are taken: the writes made before
+/// the throw stay (`methods.10`). The commit sends both writes' answers,
+/// then the call's: the code as the hand-in gave it, with the reason's
+/// bytes. The apply writes both rows. A second call refused with another
+/// code SHAPES 11.7 names (`rule`), and no change, is answered with that
+/// code at once: the kernel reads nothing into the code. A code 11.7 does
+/// not name never reaches the kernel: the reader of the bytes refuses the
+/// hand-in.
 fn hand_threw_table(b: &mut Bench) -> Result<(), String> {
     gain(b, 1);
     apply(b, 1, 1, &[]);

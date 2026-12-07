@@ -155,7 +155,8 @@ A hand-in is what one turn of one ask's app code hands down to the kernel
 turn ended, and the changes the handler made, each with its number in the
 run. The kernel's stage D reads one at its door (the kernel's design, 2.4
 and section 6, step D2). `src/hand.rs` holds the bytes only. The kernel's
-half of step D2 is not built.
+half of step D2 is `crates/kernel/src/hand.rs`: it reads a hand-in with
+`hand::read`, judges its changes and ends its call.
 
 The writers lay a hand-in in parts. `put_hand_in` writes fields 1 to 5 and
 the count of changes. The caller then writes each change: `put_number`,

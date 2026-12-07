@@ -49,6 +49,13 @@
 //! 2 ends the run, after its changes: the call's answer leaves once every
 //! record of the run has committed (`calls.rs`, `writer-judging.10`).
 //!
+//! **A refusal's code** (outcome 2) goes out in the call's answer as the
+//! hand-in gave it. The kernel reads nothing into it. The read holds both
+//! of its rules (SHAPES 10.2, field 4): the code is one SHAPES 11.7
+//! names, and only `threw` comes with changes. So a code 11.7 does not
+//! name never gets past the read, and neither does a change after
+//! another code.
+//!
 //! [`Input::HandIn`]: crate::Input::HandIn
 
 use rule::rule;

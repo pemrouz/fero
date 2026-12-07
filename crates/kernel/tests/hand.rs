@@ -9,8 +9,11 @@
 //!   is taken, and a refusal is a first send's, which logs nothing;
 //! - a write to another slot takes that slot's sequence and stream;
 //! - the end: the call's answer with its value once every record of the
-//!   run has committed, at once when all have; a refusal's code carried
-//!   as given with its reason; two ends on one entry in the order taken;
+//!   run has committed, at once when all have; a refusal's code, one
+//!   SHAPES 11.7 names, sent as the hand-in gave it, with its reason,
+//!   and with changes only after `threw` (the reader of the bytes holds
+//!   both, and the kernel reads nothing into the code); two ends on one
+//!   entry in the order taken;
 //! - a hand-in after the end is the run's, and a second end takes the
 //!   first one's place;
 //! - an end for a call no take has handed up, and a commit that answers a

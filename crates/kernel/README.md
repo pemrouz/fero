@@ -556,10 +556,12 @@ rules, each written before its code.
   committed (`writer-judging.10`, its second site; off: at the end): at
   once when all have, else at the commit that reaches the newest one.
   It goes to the reply token and the copy number of the ask taken, with
-  code 0 or the refusal's code as the hand-in gave it. `Effects::ends`
-  names it by its place, with its value's bytes in `Effects::results`.
-  One commit answers the calls it frees in the order taken. The value
-  waits in a buffer that is used again.
+  code 0 or the refusal's code as the hand-in gave it. The kernel reads
+  nothing into that code: the read holds it to SHAPES 11.7's names and
+  lets only `threw` come with changes. `Effects::ends` names it by its
+  place, with its value's bytes in `Effects::results`. One commit
+  answers the calls it frees in the order taken. The value waits in a
+  buffer that is used again.
 - **A drop and a loss.** A call whose newest record, its take record or
   a handed-in write's, is in the batch dropped or in the open batch
   behind it answers `unknown` and leaves, ended or not. A call whose
