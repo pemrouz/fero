@@ -77,6 +77,34 @@ fn a_seed_gives_the_same_trace_twice_and_in_a_world_used_before() {
     assert_eq!(run_full_seed(&mut s, &mut t, 5), solo, "solo, again");
 }
 
+/// Seed 1 of `base`, of `solo` and of `base` with readers keep their
+/// recorded lines, `sim-run full`'s form, as P2's first seeds keep theirs
+/// (`p2.rs`): `full-compare.sh` holds the WASM build to the native one,
+/// both built from the same code, so only a pin sees a change in Rust that
+/// moves the world's trace.
+#[test]
+fn the_first_seeds_keep_their_recorded_lines() {
+    let want = [
+        (FullConfig::BASE, false, "base 1 10523 1e00c67bf519a165 heal 6 crashes 9 cuts 11 lost 144 gains 18"),
+        (FullConfig::SOLO, false, "solo 1 1694 6a25de4f2ff52086 heal 16 crashes 6 cuts 0 lost 35 gains 12"),
+        (FullConfig::BASE, true, "base 1 10782 1b6539eac2989bfb heal 6 crashes 9 cuts 11 lost 144 gains 18"),
+    ];
+    for (cfg, readers, line) in want {
+        let (mut e, mut d) = world(cfg);
+        if readers {
+            e.world_mut().set_ring_cap(1);
+            d.set_readers(true);
+        }
+        let o = run_full_seed(&mut e, &mut d, 1);
+        let c = e.world().counters;
+        let got = format!(
+            "{} 1 {} {:016x} heal {} crashes {} cuts {} lost {} gains {}",
+            cfg.name, o.events, o.hash, c.heal, c.crashes, c.cuts, c.lost, c.gains
+        );
+        assert_eq!(got, line, "readers {readers}");
+    }
+}
+
 #[test]
 fn base_seeds_are_green_and_reach_the_chaos_and_the_scripted_frames() {
     let sum = run(FullConfig::BASE, 1, 30, false);
