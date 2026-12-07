@@ -214,7 +214,18 @@ holds each order. The server's design, 2.1, says why.
   under `ka-c0` and the plain model's `retry` off, where no judgement
   may be `Retry` and every older kind must still come. The rule switch
   is one for a process, so the control runs in a copy of the test's
-  binary, alone on one thread.
+  binary, alone on one thread. Since a review of step D2 the lead's run
+  with calls and its run with hand-ins are each made a second time with
+  the plain model (`lead_plain.rs`) beside both paths, its table dial
+  off, each seed at a stream of its own: the kernel must give the plain
+  model's judgement for each ask and each handed-in write, its batch at
+  each seal byte for byte, and its answers at once, at a commit, at a
+  drop and at a loss, as sets. Those two runs judge nothing between a
+  seal and its append or drop, where the plain model cannot judge. The
+  judge's test stays on the model's path alone. And a unit test of the
+  adapter (`lead_kernel.rs`) holds a call taken again under one name in
+  a term, after a drop took its first take record: its hand-ins go down
+  under the token taken last.
 
 `tests/rules.rs` reads the source and fails if a rule is broken. It reads a
 file as the compiler does: a word in a string, a character or a comment is

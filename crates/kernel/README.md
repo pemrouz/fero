@@ -347,6 +347,8 @@ also saves a copy of the row and nothing more. `tests/alloc.rs` holds
 CP1: a scan of the files a record runs through for words that make a
 heap block, the conversions `Vec::from`, `from_iter` and `.into()`
 among them, and `Vec::<`, `Default::default` and a slice's `.repeat(`,
+and, since a review of step D2, for words that give a block back
+(`shrink_to_fit`, `shrink_to`, `split_off`, `drop(`),
 with a test that it can fail, and, with the `tally` feature, every buffer's room
 through 8,000 steps of steady records, which must not grow after the
 warm-up it names. The simulator's event tables for E5, E6 and E7 from tail
@@ -578,7 +580,14 @@ taken; a refusal's code and reason; a hand-in after the end, and a
 second end; the late hand-ins; a copy that never led; a drop, with a
 refused write that waited and an ended call whose record went, each
 `unknown`; a loss; each panic; and, with the `tally` feature, the kept
-values' room used again. `tests/alloc.rs` takes a call and ends one by a hand-in in
+values' room used again. Since a review of step D2 it also holds: an
+ask from outside that names stream 0, a set and a call, each left out
+while a handed-in write still passes; an end for a call no take has
+handed up yet, after which a take hands up only the calls not yet
+handed up; a commit that answers an ended call while a newer call
+waits to go up; and, with `tally`, a kept value's buffer that comes
+back after a second end, a loss and a drop, so the calls' room is the
+same each round. `tests/alloc.rs` takes a call and ends one by a hand-in in
 each step of its steady run (CP1). The simulator's six hand-in tables
 and its seeded tests with hand-ins against the model's path drive them
 too ([sim](../sim/README.md)).
