@@ -36,11 +36,15 @@ export const leafAt = (row: unknown, path: readonly Step[]): unknown => {
 /** The value of a row's field, or of the row, from the store, frozen. */
 export const valueHere = (store: Store, key: string, path: readonly Step[]): unknown => leafAt(freeze(store.row(key)), path)
 
-/** A plain object of every row the store holds, each frozen: a ready whole resource's `get()`. */
+/**
+ * A plain object of every row the store holds, frozen with each row: a ready whole resource's
+ * `get()`. A key is set as an own property, so a key such as `__proto__` is a row, not the
+ * object's prototype.
+ */
 export const everyRow = (store: Store): Record<string, unknown> => {
   const out: Record<string, unknown> = {}
   for (const k of store.keys()) Object.defineProperty(out, k, { value: freeze(store.row(k)), enumerable: true, writable: false, configurable: false })
-  return out
+  return Object.freeze(out)
 }
 
 /** The refusal of `get()` on the root with no whole resource held (7.3 item 6). */

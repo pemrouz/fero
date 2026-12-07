@@ -68,7 +68,10 @@ export const store = (rt: Rt, refused: (why: unknown) => void): Store => {
 /**
  * A value frozen deeply, as a row is when it is first handed to app code (API 3.10). A part
  * frozen already was frozen deeply, children first, so the walk stops there. A view of bytes
- * cannot be frozen, so it stays as it is.
+ * cannot be frozen: JavaScript refuses to freeze a typed array that holds bytes, and Node 22 has
+ * no immutable buffer. A copy for each read would break `data-store.5` (two reads, one object),
+ * and a table of copies kept by row would break `fold-all.6`, so it stays as it is: the row
+ * around it is frozen, its bytes are not (2.14 pick 3's amendment; 7.2 item 15).
  */
 export const freeze = <T>(v: T): T => {
   if (v === null || typeof v !== 'object' || Object.isFrozen(v) || ArrayBuffer.isView(v)) return v

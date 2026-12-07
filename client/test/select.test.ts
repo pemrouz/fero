@@ -1133,3 +1133,15 @@ test('a later connect on a selection one of whose subscriptions stopped takes th
     assert.deepEqual(p.value, { n: 2 })
   }
 })
+
+test('get() on the root gives a frozen object: no row can be added, removed or put in its place', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  const w = f.data.connect()
+  await w.ready
+  const all = await f.data.get()
+  assert.ok(Object.isFrozen(all), 'the object itself, not only its rows')
+  assert.throws(() => { all[J] = 1 }, TypeError)
+  assert.throws(() => { delete all[K] }, TypeError)
+  assert.ok(Object.isFrozen(all[K]))
+})
