@@ -48,7 +48,7 @@ use common::group;
 
 const RES: [u8; 16] = [5; 16];
 /// Two slots, as the simulator's world has.
-const OPTS: GroupOpts = GroupOpts { resource: RES, group: 1, slots: 2 };
+const OPTS: GroupOpts = GroupOpts { resource: RES, group: 1, slots: 2, held: (0, 2) };
 
 fn v(seq: u64) -> Version {
     Version::new(0, seq).unwrap()
@@ -191,7 +191,12 @@ struct J {
 
 impl J {
     fn new() -> J {
-        let mut j = J { g: group(&OPTS), c: Chunks::new(), fx: Effects::new(), entries: Vec::new() };
+        J::with(&OPTS)
+    }
+
+    /// A group made with `o`, leading in term 1.
+    fn with(o: &GroupOpts) -> J {
+        let mut j = J { g: group(o), c: Chunks::new(), fx: Effects::new(), entries: Vec::new() };
         j.g.step(&mut j.c, Input::Gained { term: 1, tail: &[] }, &mut j.fx);
         j
     }
@@ -411,6 +416,38 @@ fn a_number_before_above_the_mark_is_refused_gap_at_once_and_changes_nothing() {
     assert_eq!(j.mark(), Some(3));
     #[cfg(feature = "tally")]
     assert_eq!(j.g.tally().gaps, 1);
+}
+
+#[test]
+fn a_write_to_a_slot_the_log_does_not_hold_open_is_moved_at_once_and_changes_nothing() {
+    // `slot-table.1`, held without a switch (DESIGN 4.3). Of two slots the
+    // group holds only the one partition "p" does not hash to.
+    let mine = u32::from(slot_of(b"p", 1));
+    let mut j = J::with(&GroupOpts { held: (1 - mine, 1), ..OPTS });
+    let end = j.end();
+    let asks = [set("x", &[], Value::Int(1), 1), set("y", &[], Value::Int(2), 2).copy(1)];
+    j.judge(&asks);
+    let moved = |number, copy| (number, copy, 141, None, None, false);
+    assert_eq!(j.now(), [moved(1, 0), moved(2, 1)], "moved goes at once, on every copy");
+    assert!(j.fx.answers.iter().all(|a| a.server.is_none()), "the group names no server");
+    assert_eq!((j.records(), j.end(), j.mark(), j.waiting()), (0, end, None, vec![]), "nothing changes");
+    #[cfg(feature = "tally")]
+    assert_eq!(j.verdicts(), [kernel::Verdict::Moved, kernel::Verdict::Moved]);
+    // A group that holds the slot takes the same writes.
+    let mut k = J::with(&GroupOpts { held: (mine, 1), ..OPTS });
+    k.judge(&asks);
+    assert_eq!((k.now(), k.waiting()), (vec![], vec![done(1, 0, 1), done(2, 1, 2)]));
+}
+
+#[test]
+fn a_group_holds_a_run_of_one_slot_or_more_inside_its_slots() {
+    for held in [(0, 0), (2, 1), (1, 2), (0, 3), (u32::MAX, 2)] {
+        let made = std::panic::catch_unwind(|| group(&GroupOpts { held, ..OPTS }));
+        assert!(made.is_err(), "{held:?} made a group");
+    }
+    for held in [(0, 1), (1, 1), (0, 2)] {
+        let _ = group(&GroupOpts { held, ..OPTS });
+    }
 }
 
 #[test]

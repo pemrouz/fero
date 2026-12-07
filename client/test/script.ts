@@ -274,8 +274,13 @@ export class Script {
       else this.reply(g, { code: 0 })
     } else if (a.kind === 'write' && this.auto.writes) {
       const item = a.item
-      if (item === null || item.kind === 'mark') {
+      if (item === null) {
         this.reply(g, { code: 0, version: { epoch: 0, seq: this.nextSeq(slotOfAsk(a), a.resource) } })
+        return
+      }
+      // A bare mark's done carries no version (SHAPES 7.5 field 4).
+      if (item.kind === 'mark') {
+        this.reply(g, { code: 0 })
         return
       }
       // A write done commits as one batch of one record, whose DELTA follows the ANSWER.

@@ -159,16 +159,20 @@ export class Stream {
   /**
    * A new life under a new id: its numbers are forgotten, and each slot's first ask names 0
    * before it (`stream-numbers.3`). The old life's open attempts end `unknown` (2.7): none goes
-   * out under the new id, where its number could be one the new life gives again.
+   * out under the new id, where its number could be one the new life gives again. A caller's
+   * stream may keep its id, as a deriver's does in every life (2.15 pick 4): its count of
+   * attempts then goes on, so no two attempts of the id share a text (SHAPES 2).
    */
   newLife(id: bigint): void {
     checkId(id)
+    const same = id === this.id
+    if (same && !this.given) throw new RangeError('fero: a session\'s new life takes a new id')
     this.onId?.(id)
     this.#prior.clear()
     for (const [res, slots] of this.#slots) this.#prior.set(res, new Map([...slots].map(([slot, s]) => [slot, s.last])))
     this.#slots.clear()
     this.id = id
-    this.calls = 0
+    if (!same) this.calls = 0
     this.life++
     this.onLife?.()
   }

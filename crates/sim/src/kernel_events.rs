@@ -54,7 +54,7 @@ impl Bench {
     /// world's two slots.
     #[must_use]
     pub fn new() -> Bench {
-        let o = GroupOpts { resource: [0; 16], group: 0, slots: SLOTS };
+        let o = GroupOpts { resource: [0; 16], group: 0, slots: SLOTS, held: (0, SLOTS) };
         Bench { chunks: Chunks::new(), g: Group::new(&o), fx: Effects::new() }
     }
 

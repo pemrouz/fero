@@ -82,12 +82,19 @@ impl Group {
     /// A new group with nothing applied: a first start or a restart.
     ///
     /// # Panics
-    /// If `o.slots` is not a power of two from 1 to 65,536.
+    /// If `o.slots` is not a power of two from 1 to 65,536, or `o.held` is
+    /// empty or passes the last slot.
     #[must_use]
     pub fn new(o: &GroupOpts) -> Group {
         assert!(
             o.slots.is_power_of_two() && o.slots <= SLOTS_MAX,
             "kernel: a group's slots are a power of two from 1 to 65,536, not {}",
+            o.slots
+        );
+        let (first, count) = o.held;
+        assert!(
+            count >= 1 && first < o.slots && count <= o.slots - first,
+            "kernel: a group holds a run of one slot or more inside its {} slots, not {count} from {first}",
             o.slots
         );
         Group {

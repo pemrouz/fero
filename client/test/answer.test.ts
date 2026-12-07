@@ -7,11 +7,11 @@ import assert from 'node:assert/strict'
 import { AGAIN_MS, GAP_MS, SESSIONS, WRITE_MS, type Resource } from '../src/client.ts'
 import { CALL_MS } from '../src/call.ts'
 import { FeroError, streamHex } from '../src/error.ts'
-import { type Ack, type Handle } from '../src/write.ts'
+import { type Ack, FROM, GROUPS, type Handle, type Issued } from '../src/write.ts'
 import { MARK_STREAM } from '../src/codec/record.ts'
 import { versionText } from '../src/codec/version.ts'
 import { slotOfText } from '../src/codec/slot.ts'
-import { type Got, type Reply, Script, keyIn, layout, opened, settle, settled } from './script.ts'
+import { type Got, type Reply, Script, keyIn, layout, opened, settle, settled, slotOfAsk } from './script.ts'
 
 /** The lens as app code holds it, untyped. */
 type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -579,7 +579,6 @@ test('one id, one stream: a second stream or a new life on an id the client hold
   assert.throws(() => s.client.stream(s.client.session.id), /held by another stream/, 'the session\'s id')
   const other = s.client.stream(0x7cn)
   assert.throws(() => st.newLife(0x7cn), /a new life takes a new id/)
-  assert.throws(() => st.newLife(0x7bn), /a new life takes a new id/, 'its own id again')
   assert.throws(() => st.newLife(-1n), /8 bytes/)
   assert.throws(() => st.newLife(2n ** 64n), /8 bytes/)
   // A refused new life leaves the stream and the client's ids as they were.
@@ -970,3 +969,114 @@ test('a wrong method name is sent, and comes back no-such-method', async () => {
   await answer(s, s.last(), { code: 22 })
   assert.deepEqual(await codeOf(c), ['no-such-method', 'refused'])
 })
+
+// ---- The deriver's asks (2.15) ----
+
+test('a handle says whether it was awaited: its promise is made at the first then (2.15 pick 1)', async () => {
+  const { s, f } = await manual()
+  const a = f.set([keyIn(0)], 1) as Handle<Ack>
+  const b = f.set([keyIn(0)], 2) as Handle<Ack>
+  assert.deepEqual([a.awaited, b.awaited], [false, false])
+  void b.then(() => undefined, () => undefined)
+  assert.deepEqual([a.awaited, b.awaited], [false, true])
+  await settle()
+  for (const g of s.got.slice(-2)) s.reply(g, { code: 50 })
+  s.flush()
+  await settle()
+  assert.deepEqual([a.settled, a.awaited], [true, false], 'a refusal nobody awaited stays unawaited')
+})
+
+test('#groups is held at depth 2: a key\'s first two steps are its row, routed by the first (2.15 pick 2)', async () => {
+  const { s } = await manual()
+  const g = s.client.resource(GROUPS, ['a'])
+  s.client.listen(g, () => undefined)
+  await settle()
+  const part = 'totals/1f'
+  const h = s.client.write(g, [part, 'j:3:5'], 'update', { s: 3, o: 5 }, undefined) as Handle<Ack>
+  await settle()
+  const ask = s.last().ask
+  assert.equal(ask.item?.kind, 'write')
+  const w = ask.item?.kind === 'write' ? ask.item.write : null
+  assert.deepEqual([w?.change.rows, w?.change.path], [[part, 'j:3:5'], []])
+  assert.equal(slotOfAsk(ask), slotOfText(part), 'its slot is its partition\'s')
+  await answer(s, s.last(), { version: { epoch: 0, seq: 1 } })
+  assert.deepEqual((await h).key, [part, 'j:3:5'])
+  // A field of a row, under its two steps.
+  s.client.write(g, [part, 'j:3:5', 'o'], 'update', 6, undefined)
+  await settle()
+  const v = s.last().ask.item
+  assert.deepEqual(v?.kind === 'write' ? [v.write.change.rows, v.write.change.path] : null, [[part, 'j:3:5'], ['o']])
+  // One step is no row of #groups; a user resource stays at depth 1.
+  const one = s.client.write(g, [part], 'update', 1, undefined)
+  assert.ok(one instanceof FeroError)
+  assert.equal(one.code, 'bad-path')
+  s.client.write(s.client.resource('orders', ['a']), ['k', 'n'], 'update', 1, undefined)
+  await settle()
+  const u = s.last().ask.item
+  assert.deepEqual(u?.kind === 'write' ? [u.write.change.rows, u.write.change.path] : null, [['k'], ['n']])
+})
+
+test('a write the hook took goes out later on a reader\'s stream with its number, marked, its key\'s text in its Ack (2.15 pick 3)', async () => {
+  const { s, f, res } = await manual()
+  let took: Issued | null = null
+  const e = { [FROM]: (w: Issued) => { took = w; return 'held' } }
+  assert.equal(f.set([keyIn(0), 'n'], 7, { from: e }), 'held')
+  const w = took as unknown as Issued
+  assert.deepEqual(w.text, [keyIn(0), 'n'])
+  assert.equal(w.body.kind === 'item' ? w.body.marked : null, true, 'the hook\'s encode is marked: only a deriver\'s e carries a hook')
+  await settle()
+  const n = s.got.length
+  const st = s.client.stream(MARK_STREAM | 0x123n)
+  const h = s.client.writeGiven(res, w, { stream: st, number: 3n * 256n + 1n }) as Handle<Ack>
+  await settle()
+  assert.equal(s.got.length, n + 1)
+  const ask = s.last().ask
+  assert.deepEqual([ask.numbers.stream, ask.numbers.number, ask.numbers.before], [MARK_STREAM | 0x123n, 3n * 256n + 1n, 0n])
+  assert.equal(ask.item?.kind === 'write' ? ask.item.write.marked : null, true, 'bit 6')
+  await answer(s, s.last(), { version: { epoch: 0, seq: 2 } })
+  assert.deepEqual((await h).key, [keyIn(0), 'n'])
+  // A plain stream, or another resource, is refused.
+  assert.throws(() => s.client.writeGiven(res, w, { stream: s.client.stream(0x55n), number: 4n }), /a deriver's stream/)
+  assert.throws(() => s.client.writeGiven(s.client.resource('other', ['a']), w, { stream: st, number: 900n }), RangeError)
+})
+
+test('a write the hook took is encoded once, at the hook: it sends what fn handed in, whatever its value holds later (2.15 pick 3; write-surface.2)', async () => {
+  const { s, f, res } = await manual()
+  let took: Issued | null = null
+  const e = { [FROM]: (w: Issued) => { took = w; return 'held' } }
+  const v = { n: 1, inner: { m: [1] } }
+  const before = s.client.tally.encodes
+  f.set([keyIn(0)], v, { from: e })
+  v.n = 2
+  v.inner.m.push(2)
+  const h = s.client.writeGiven(res, took as unknown as Issued, { stream: s.client.stream(MARK_STREAM | 0x9n), number: 256n }) as Handle<Ack>
+  await settle()
+  const item = s.last().ask.item
+  assert.deepEqual(item?.kind === 'write' ? item.write.change.value : null, { n: 1, inner: { m: [1] } })
+  assert.equal(s.client.tally.encodes - before, 1, 'one encode, at the hook')
+  // The destroyed resource's refusal comes at issue.
+  await f.destroy()
+  const late = s.client.writeGiven(res, took as unknown as Issued, { stream: s.client.stream(MARK_STREAM | 0xan), number: 512n })
+  assert.ok(late instanceof FeroError)
+  assert.equal(late.code, 'destroyed')
+  void h
+})
+
+test('a caller\'s stream may start a new life under its own id: numbers forgotten, old attempts ended, its count of attempts going on (2.15 pick 4)', async () => {
+  const { s, res } = await manual()
+  const st = s.client.stream(MARK_STREAM | 0x77n)
+  const k = keyIn(0)
+  const a = s.client.write(res, [k], 'update', 1, undefined, { stream: st, number: 300n }) as Handle<Ack>
+  await settle()
+  assert.equal(s.last().ask.callId, 1)
+  st.newLife(MARK_STREAM | 0x77n)
+  assert.deepEqual(await codeOf(a), ['unknown', 'unknown'], 'the old life\'s open attempt ends')
+  s.client.write(res, [k], 'update', 2, undefined, { stream: st, number: 300n })
+  await settle()
+  const ask = s.last().ask
+  assert.deepEqual([ask.numbers.stream, ask.numbers.number, ask.numbers.before, ask.callId], [MARK_STREAM | 0x77n, 300n, 0n, 2], 'the same number again, 0 before it, the next call id')
+  assert.equal(st.life, 1)
+  // A session's new life takes a new id.
+  assert.throws(() => s.client.session.newLife(s.client.session.id), /a session's new life takes a new id/)
+})
+

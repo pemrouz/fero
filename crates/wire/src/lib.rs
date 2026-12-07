@@ -30,6 +30,9 @@
 //! - `ask`: the parts of an ask the judge reads, and one write's bytes,
 //!   its change, its guard and its mark; and the whole `ASK`, written and
 //!   read strictly;
+//! - `again`: the read that encodes again (`links.5`): an `ASK`'s body
+//!   in a form with one meaning that is not the legal one, written in its
+//!   legal form for the strict read;
 //! - `frame`: a frame on a link and the walk of its messages; a frame
 //!   sealed over parts that several frames share;
 //! - `cursor`: a cursor, and its run of slots that messages hold;
@@ -44,9 +47,10 @@
 //!   its changes, each its number in the run and one write as an ask holds
 //!   it (the kernel's stage D).
 //!
-//! Every read is strict. It never panics and never reads past the end of its
-//! bytes: it gives a [`Refused`] that names what was wrong, and leaves the
-//! reader where it was.
+//! Every read is strict but `again`'s, which takes more forms and writes
+//! the legal one. None panics or reads past the end of its bytes: each
+//! gives a [`Refused`] that names what was wrong, and a strict read leaves
+//! the reader where it was.
 //!
 //! Rules this crate keeps: no `std`, no `unsafe`, no dependency, no hashed
 //! containers, no floats, no build-time setting or file read while building,
@@ -59,6 +63,7 @@
 
 extern crate alloc;
 
+pub mod again;
 pub mod answer;
 pub mod ask;
 pub mod batch;

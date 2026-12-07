@@ -178,12 +178,15 @@ test('a call whose parts do not read whole and strictly is refused before the st
   refused(() => l.read(1, { form: 'pass', cursor: 0, partition: bytes(1, 2, 7, 0) }, buf), /partition key that does not read \(Trailing\)/)
   refused(() => l.listen(1, true, [bytes(1, 1, 1, 0x61, 1, 1, 1), bytes(0x62)]), /field path that does not read \(Trailing\)/)
   // Options: a float not in its one form (a whole i32, a NaN with its sign set), two values,
-  // tag 0, a key twice, a text cut short, too deep.
+  // tag 0, a tag past the base set (with its body, and with none), a key twice, a text cut
+  // short, too deep.
   const opts = (o: Uint8Array): (() => unknown) => () => l.open('o', o)
   refused(opts(bytes(6, 0, 0, 0, 0, 0, 0, 0xf0, 0x3f)), /value of options that does not read \(IntAsFloat\)/)
   refused(opts(bytes(6, 0, 0, 0, 0, 0, 0, 0xf8, 0xff)), /value of options that does not read \(OtherNan\)/)
   refused(opts(bytes(1, 1)), /\(Trailing\)/)
   refused(opts(bytes(0)), /\(BadTag\)/)
+  refused(opts(bytes(11, 1, 0)), /value of options that does not read \(MustUnderstand\)/)
+  refused(opts(bytes(11)), /\(PastEnd\)/)
   refused(opts(bytes(8, 2, 1, 0x61, 1, 1, 0x61, 1)), /\(DuplicateKey\)/)
   refused(opts(bytes(7, 3, 0x61)), /\(PastEnd\)/)
   refused(opts(Uint8Array.from([...Array<number[]>(61).fill([9, 1]).flat(), 1])), /\(TooDeep\)/)
