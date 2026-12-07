@@ -56,6 +56,7 @@ use alloc::vec::Vec;
 use rule::rule;
 use wire::flow::{BAD_CURSOR, EXPIRED, LOG, ONE_READ, RETRY, STATE};
 use wire::num::ix;
+use wire::slot::SLOTS;
 use wire::value::Keys;
 use wire::{Refused, Version};
 
@@ -64,9 +65,6 @@ pub use snap::Picture;
 
 use queue::{Item, Link};
 use ring::Ring;
-
-/// The most slots a resource hashes into, as the kernel's groups.
-const SLOTS_MAX: u32 = 1 << 16;
 
 /// The epoch of every version in slice 1: a record's version is its slot
 /// sequence under epoch 0 (`row-version.1`), so a cursor of another epoch
@@ -129,7 +127,8 @@ pub struct GroupOpts {
     /// The resource's id, as a `SUB` names it (SHAPES 7.6 field 2).
     pub resource: [u8; 16],
     /// How many slots the resource's partitions hash into, as the kernel's
-    /// `GroupOpts::slots`: a power of two, at most 65,536.
+    /// `GroupOpts::slots`: a power of two, at most 4,096, the wire's
+    /// count.
     pub slots: u32,
 }
 
@@ -305,9 +304,10 @@ impl Links {
     ///
     /// # Errors
     /// [`Refused::BadSlot`] when `opts.slots` is not a power of two from 1
-    /// to 65,536, as the kernel's groups hold.
+    /// to 4,096: a resource's slots on the wire are below 4,096 (SHAPES 2,
+    /// `wire::slot::SLOTS`), so a reader refuses any slot past them.
     pub fn group(&mut self, no: GroupNo, opts: GroupOpts) -> Result<(), Refused> {
-        if !opts.slots.is_power_of_two() || opts.slots > SLOTS_MAX {
+        if !opts.slots.is_power_of_two() || opts.slots > u32::from(SLOTS) {
             return Err(Refused::BadSlot);
         }
         self.groups.entry(no).or_insert_with(|| Group::new(opts));

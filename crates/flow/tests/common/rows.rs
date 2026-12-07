@@ -1060,15 +1060,15 @@ fn applied_with_the_mark_is_opened() -> Result<(), String> {
     same("other bytes", kinds(&fx), vec!["fault"])
 }
 
-/// A group's slots are a power of two from 1 to 65,536, as the kernel's
-/// groups hold.
+/// A group's slots are a power of two from 1 to 4,096: a slot on the
+/// wire is below 4,096.
 fn group_of_bad_slots_is_refused() -> Result<(), String> {
     let mut l = links();
-    for (k, slots) in (10u16..).zip([0, 3, 4095, 1 << 17]) {
+    for (k, slots) in (10u16..).zip([0, 3, 4095, 8192, 1 << 16, 1 << 17]) {
         let got = l.group(GroupNo { res: 1, group: k }, GroupOpts { resource: RES, slots });
         same("refused", got, Err(wire::Refused::BadSlot))?;
     }
-    for (k, slots) in (20u16..).zip([1, 1 << 16]) {
+    for (k, slots) in (20u16..).zip([1, 2, 4096]) {
         same("taken", l.group(GroupNo { res: 1, group: k }, GroupOpts { resource: RES, slots }), Ok(()))?;
     }
     Ok(())
