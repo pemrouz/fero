@@ -31,6 +31,7 @@ use wire::change::{put_change, put_steps, Step, Type};
 use wire::crc::crc32;
 use wire::flow::{self, begin_delta, begin_snap, end_snap, put_end, put_row, put_run, put_sub};
 use wire::frame::{self, Splice};
+use wire::hand::{self, put_hand_in, put_number};
 use wire::link::{self, put_hello, put_ping, Hello, Ping, Role};
 use wire::num::len64;
 use wire::record::{put_change_record, put_mark_record, put_outcome_record, Body, Numbers, Outcome};
@@ -38,8 +39,9 @@ use wire::value::{put_value, Value};
 use wire::{Keys, Reader, Refused, Version};
 
 /// The files the writers and reads of values, changes, records, batches,
-/// asks and the link messages run through, frames and cursors included,
-/// and the edits an apply runs, which walk a change's path in place.
+/// asks, hand-ins and the link messages run through, frames and cursors
+/// included, and the edits an apply runs, which walk a change's path in
+/// place.
 const FILES: &[&str] = &[
     "num.rs",
     "edit.rs",
@@ -57,6 +59,7 @@ const FILES: &[&str] = &[
     "link.rs",
     "answer.rs",
     "flow.rs",
+    "hand.rs",
 ];
 
 /// The items of a file the scan leaves out, by the line that starts each
@@ -66,6 +69,11 @@ const LEFT_OUT: &[(&str, &str, &str)] = &[
     ("value.rs", "use alloc::string::String;", "the tree's text, below"),
     ("value.rs", "pub enum Value {", "a value as a tree, which no strict read makes; `value_tree` makes one"),
     ("value.rs", "fn tree(r: &mut Reader<'_>) -> Result<Value, Refused> {", "makes the tree"),
+    (
+        "value.rs",
+        "pub fn value_tree(&mut self) -> Result<Value, Refused> {",
+        "reads a value as a tree, with a room of its own; no strict read and no walk calls it",
+    ),
     ("value.rs", "pub struct Keys {", "the room for keys: the caller's, as the buffer is"),
     ("value.rs", "pub const fn new() -> Self {", "an empty room: `Vec::new` takes no block"),
     (
@@ -76,8 +84,12 @@ const LEFT_OUT: &[(&str, &str, &str)] = &[
 ];
 
 /// Words that make or may make a heap block of their own. The stable sorts
-/// make a buffer; `sort_unstable` sorts in place.
+/// make a buffer; `sort_unstable` sorts in place. A room for keys made
+/// inside a read takes a block once a wide object fills it, and no caller
+/// could keep it warm: so the room is always the caller's, and a walk by
+/// structure, such as a hand-in's over its changes, has none.
 const MAKES: &[&str] = &[
+    "Keys::new",
     "vec!",
     "Vec::new",
     "with_capacity",
@@ -361,6 +373,59 @@ fn the_link_message_writers_keep_the_buffer_s_block_and_the_reads_a_warm_room() 
     }
 }
 
+#[test]
+fn the_hand_in_writers_keep_the_buffer_s_block() {
+    let head = hand::Head { resource: [9; 16], group: 300, link: u32::MAX, ask: 1 << 40 };
+    let mut buf: Vec<u8> = Vec::with_capacity(4096);
+    let (place, room) = (buf.as_ptr(), buf.capacity());
+    // Twenty hand-ins end to end, of each outcome, each with two changes
+    // whose numbers rise.
+    for turn in 0..20_u64 {
+        let outcome = match turn % 3 {
+            0 => hand::Outcome::Goes,
+            1 => hand::Outcome::Ended(&[0x05, 0x0e]),
+            _ => hand::Outcome::Refused { code: 56, reason: &[0x07, 0x02, b'n', b'o'] },
+        };
+        put_hand_in(&mut buf, &head, outcome, 2);
+        put_number(&mut buf, turn + 1);
+        put_ask_write(
+            &mut buf,
+            Type::Update,
+            &[Step::Text("eu"), Step::Text("u1")],
+            &[Step::Text("a")],
+            None,
+            Some(&[0x05, 0x02]),
+            Guard::Equals(&[0x01]),
+        );
+        put_number(&mut buf, (turn + 1) << 33);
+        put_ask_write(&mut buf, Type::Remove, &[Step::Text("u1")], &[], None, None, Guard::None);
+    }
+    assert!(buf.len() > 1_000);
+    assert_eq!((buf.as_ptr(), buf.capacity()), (place, room));
+    // And the reads give back every hand-in, in place, with no room for
+    // keys ever taken: no value here is wide.
+    let mut keys = Keys::new();
+    let mut r = Reader::new(&buf);
+    let (mut hands, mut changes) = (0, 0);
+    while let Ok(h) = r.hand_in(&mut keys) {
+        // A read part is a slice of the bytes read, not a copy.
+        let within = |part: &[u8]| buf.as_ptr_range().contains(&part.as_ptr());
+        assert!(within(h.bytes()) && within(h.writes().bytes()));
+        match h.outcome() {
+            hand::Outcome::Goes => {}
+            hand::Outcome::Ended(v) | hand::Outcome::Refused { reason: v, .. } => assert!(within(v)),
+        }
+        for w in h.writes() {
+            assert!(within(w.write.change.bytes()));
+            changes += 1;
+        }
+        hands += 1;
+    }
+    assert!(r.is_done());
+    assert_eq!((hands, changes), (20, 40));
+    assert_eq!(keys.capacity(), 0);
+}
+
 /// The bytes of a value.
 fn enc(v: &Value) -> Vec<u8> {
     let mut out = Vec::new();
@@ -394,7 +459,8 @@ fn a_warm_room_keeps_its_block_for_objects_of_any_width() {
     for shape in &shapes {
         let v = enc(shape);
         // The value at a key, alone and as the operand of an `equals`
-        // guard; in a record; in a batch of 8 records.
+        // guard; in a record; in a batch of 8 records; and in a hand-in, as
+        // its return value and in each of its two changes.
         let mut change = Vec::new();
         put_change(&mut change, &[Step::Text("u1")], &[Step::Text("a")], None, Some(&v));
         let mut ask = Vec::new();
@@ -407,6 +473,13 @@ fn a_warm_room_keeps_its_block_for_objects_of_any_width() {
             Some(&v),
             Guard::Equals(&v),
         );
+        let mut handed = Vec::new();
+        let to = hand::Head { resource: [0; 16], group: 1, link: 7, ask: 3 };
+        put_hand_in(&mut handed, &to, hand::Outcome::Ended(&v), 2);
+        for number in 1..=2 {
+            put_number(&mut handed, number);
+            handed.extend_from_slice(&ask);
+        }
         let mut keys = Keys::new();
         let c = Reader::new(&change).change(Type::Update, false, &mut keys).unwrap();
         let mut record = Vec::new();
@@ -432,6 +505,8 @@ fn a_warm_room_keeps_its_block_for_objects_of_any_width() {
             assert!(Reader::new(&record).record(keys).is_ok());
             assert_eq!(batch::read(&entry, keys).unwrap().count(), 8);
             assert!(Reader::new(&ask).ask_write(keys).is_ok());
+            // The hand-in's read takes the room; its walk takes none.
+            assert_eq!(hand::read(&handed, keys).unwrap().writes().count(), 2);
             assert_eq!(Reader::new(&twice).value(keys), Err(Refused::DuplicateKey));
         };
         read_all(&mut keys);
