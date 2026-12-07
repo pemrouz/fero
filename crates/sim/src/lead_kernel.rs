@@ -21,8 +21,13 @@
 //!
 //! Before each call it arms the rule switch: every rule on, or the one
 //! rule a plant turns off. Since step B9 that plant is
-//! [`Plant::RuleOff`], one id of the design's 4.1 (`KERNEL_PLANTS`); the
-//! page's own plants are the model's path's, and the adapter refuses them.
+//! [`Plant::RuleOff`], one id of the design's 4.1 and 4.2 (`KERNEL_PLANTS`,
+//! and with calls `KERNEL_PLANTS_CALLS`). The page's own plants are the
+//! model's path's, and the adapter refuses them by name, but for three
+//! that are not a path's at all: the client's s01 and s02 and the world's
+//! s13 (`KERNEL_WORLD_PLANTS`). Since step D4 it takes those as no
+//! switch: every rule stays on, and the client or the world carries the
+//! plant.
 //!
 //! What is built: the door, at step B1 of the kernel's build (DESIGN 6),
 //! the apply from the log's bytes, at step B4, the judge, at step B5, at
@@ -82,7 +87,9 @@
 //! refusal: a copy made under it arms `stream-numbers.16` off for the
 //! whole run, and the kernel judges such an ask by the steps below (the
 //! kernel's design, 2.5 and 2.9). The switch holds one id, so a copy
-//! under the control takes no kernel plant: it refuses one by name.
+//! under the control takes no kernel plant: it refuses one by name. The
+//! client's and the world's plants switch nothing, so it takes them, and
+//! the control's rule stays off.
 //!
 //! It shares no code with the plain model (`tests/rules.rs` checks).
 
@@ -100,7 +107,7 @@ use wire::{Keys, Reader};
 use crate::lead::{Answer, AnswerOut, Ask, AskBody, Bytes, CallId, CallUp, Change, ChangeKind, ClientRule, EndItem};
 use crate::lead::{Guard, HandIn, HandOutcome, Judged, Kernel, Key, LogEntry, Notice, NumberedVisit, Path, PathTally};
 use crate::lead::{Plant, Plantable, RowVisit, StreamOption, TableItem, Taken, Val, Verdict, Version};
-use crate::lead::{DONE, RESOURCE, SLOTS, THREW};
+use crate::lead::{DONE, KERNEL_WORLD_PLANTS, RESOURCE, SLOTS, THREW};
 use crate::num::{ix, len32, len64};
 
 /// The option the kernel builds: `kag-c0`. The kernel's path runs it, and
@@ -392,10 +399,13 @@ fn kernel_ask<'a>(ask: &Ask, write: &'a [u8], keys: &mut Keys) -> kernel::Ask<'a
 impl Plantable for KernelPath {
     /// The kernel's plants switch one rule id off (step B9). The page's
     /// plants are the model's path's own forms, so the kernel refuses them
-    /// by name, and no run passes with a plant it never planted. Under
-    /// the control `ka-c0` the switch already holds the control's rule, so
-    /// a kernel plant is refused by name there too; no plant leaves the
-    /// control as it is.
+    /// by name, and no run passes with a plant it never planted. Three of
+    /// the page's plants are no path's: the client carries s01 and s02 and
+    /// the world s13 (`KERNEL_WORLD_PLANTS`), so the kernel takes them as
+    /// no switch, with every rule on (step D4; the kernel's design, 4.2).
+    /// Under the control `ka-c0` the switch already holds the control's
+    /// rule, so a kernel plant is refused by name there too; the control's
+    /// rule stays off whatever plant the world carries.
     fn set_plant(&mut self, p: Plant) {
         self.off = match p {
             Plant::None => None,
@@ -403,6 +413,7 @@ impl Plantable for KernelPath {
                 "the kernel's path: the kernel plant {id} is not read under the control ka-c0, which runs with {CONTROL_OFF} off; the switch holds one rule id"
             ),
             Plant::RuleOff(id) => Some(id),
+            p if KERNEL_WORLD_PLANTS.contains(&p) => None,
             _ => panic!("the kernel's path: the plant {} is the model's path's; the kernel's plants switch a rule id off (KERNEL_PLANTS)", p.id()),
         };
     }
@@ -1641,5 +1652,38 @@ mod tests {
         let run = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| q.set_plant(Plant::S19)));
         assert!(run.is_err(), "the page's plant is the model's path's");
         assert_eq!(KernelPath::new_copy(0, 1, BUILT).armed(), None, "kag-c0 runs with every rule on");
+    }
+
+    #[test]
+    fn the_clients_and_the_worlds_plants_switch_nothing_and_every_other_page_plant_is_refused() {
+        // Step D4: s01 and s02 are the client's and s13 the world's, so the
+        // kernel's path takes them with every rule on, and under the
+        // control with the control's rule still off. Every other plant of
+        // the page is a form of the model's path, refused by name under
+        // both options. Nothing is called here, so no rule is switched in
+        // this test run.
+        extern crate std;
+        use crate::lead::PLANTS;
+        for plant in KERNEL_WORLD_PLANTS {
+            let mut p = KernelPath::new_copy(0, 1, BUILT);
+            p.set_plant(Plant::RuleOff("writer-time.3"));
+            p.set_plant(plant);
+            assert_eq!(p.armed(), None, "{}: no switch, and the plant before it is gone", plant.id());
+            let mut q = KernelPath::new_copy(0, 1, StreamOption::CONTROL);
+            q.set_plant(plant);
+            assert_eq!(q.armed(), Some(CONTROL_OFF), "{}: the control's rule stays off", plant.id());
+        }
+        let mut refused = 0;
+        for row in PLANTS.iter().filter(|r| !KERNEL_WORLD_PLANTS.contains(&r.plant)) {
+            for opt in [BUILT, StreamOption::CONTROL] {
+                let mut p = KernelPath::new_copy(0, 1, opt);
+                let run = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| p.set_plant(row.plant)));
+                let text = run.expect_err("a plant of the model's path is refused");
+                let text = text.downcast_ref::<String>().expect("a panic's text");
+                assert!(text.contains(&std::format!("the plant {} is the model's path's", row.id)), "{text}");
+                refused += 1;
+            }
+        }
+        assert_eq!(refused, 2 * (PLANTS.len() - KERNEL_WORLD_PLANTS.len()), "every other row of the page, under both");
     }
 }

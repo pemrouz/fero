@@ -1001,11 +1001,86 @@ pub const KERNEL_PLANTS: [KernelPlantRow; 29] = [
     KernelPlantRow { if_reached: true, ..kernel_row("shape-rule.3", &[], &["bytes"], &[], &["judge"]) },
 ];
 
+/// A stage-B row as it runs with calls: itself, but for the three rows
+/// that gain a page plant's row or script there (the kernel's design, 4.2,
+/// "At D4"). `stream-numbers.5` is joined with s03's row, `tail` and its
+/// script; `stream-numbers.8` gains s10's own script, which makes calls,
+/// and is counted whether reached or not; `writer-judging.10` is joined
+/// with s15's row, `calls` and the `calls` monitor.
+const fn with_calls(r: KernelPlantRow) -> KernelPlantRow {
+    match r.id.as_bytes() {
+        b"stream-numbers.5" => KernelPlantRow {
+            plants: &["s03"],
+            configs: &["base", "tail"],
+            scripts: &["late-hand-in"],
+            monitors: &["judge", "append", "calls", "streams", "finish"],
+            ..r
+        },
+        b"stream-numbers.8" => KernelPlantRow { scripts: &["call-unknown"], if_reached: false, ..r },
+        b"writer-judging.10" => {
+            KernelPlantRow { plants: &["X5", "s15"], configs: &["base", "calls"], monitors: &["answers", "calls"], ..r }
+        }
+        _ => r,
+    }
+}
+
+/// The kernel's plants with calls: the 33 rows of the leader-path page's
+/// record on the kernel's path (the kernel's design, 4.2, "At D4"; the
+/// page, "The frame of the kernel's record with calls"), fixed on both
+/// pages before their first run. Stage B's 29 rows in their order, each as
+/// `with_calls` gives it, then stage D's four ids in 4.2's order, each the
+/// row of its page plant. Every part of every row runs with calls and
+/// server code. A row is the union of the rows of the page's plants it
+/// carries. `tests/kernel_plants_page.rs` reads both pages and wants this
+/// table the same.
+pub const KERNEL_PLANTS_CALLS: [KernelPlantRow; 33] = {
+    let mut rows = [KERNEL_PLANTS[0]; 33];
+    let mut i = 0;
+    while i < KERNEL_PLANTS.len() {
+        rows[i] = with_calls(KERNEL_PLANTS[i]);
+        i += 1;
+    }
+    rows[29] = kernel_row("stream-numbers.12", &["s04"], &["calls"], &[], &["judge", "calls", "streams"]);
+    rows[30] = kernel_row(
+        "stream-numbers.13",
+        &["X4"],
+        &["calls"],
+        &["late-hand-in"],
+        &["judge", "calls", "streams", "answers"],
+    );
+    rows[31] = kernel_row("writer-judging.9", &["M5"], &["calls"], &["sell-race"], &["judge", "guard"]);
+    rows[32] = kernel_row("stream-numbers.16", &["s19"], &["calls"], &["call-behind"], &["order", "judge"]);
+    rows
+};
+
+/// The page's plants that switch nothing in the kernel and still run on
+/// its path with calls: the client's (s01, s02) and the world's (s13).
+/// Each runs with every rule on, by its own row of `PLANTS` (the kernel's
+/// design, 4.2 and 4.4). The kernel's path takes these as no switch.
+pub const KERNEL_WORLD_PLANTS: [Plant; 3] = [Plant::S01, Plant::S02, Plant::S13];
+
 impl KernelPlantRow {
-    /// A kernel plant's row by its rule id.
+    /// A stage-B row by its rule id: the writes-only reading's.
     #[must_use]
     pub fn named(id: &str) -> Option<&'static KernelPlantRow> {
         KERNEL_PLANTS.iter().find(|r| r.id == id)
+    }
+
+    /// The table a run reads: stage B's rows writes-only, else the rows
+    /// with calls.
+    #[must_use]
+    pub fn table(writes_only: bool) -> &'static [KernelPlantRow] {
+        if writes_only {
+            &KERNEL_PLANTS
+        } else {
+            &KERNEL_PLANTS_CALLS
+        }
+    }
+
+    /// A row of the table a run reads, by its rule id.
+    #[must_use]
+    pub fn named_in(writes_only: bool, id: &str) -> Option<&'static KernelPlantRow> {
+        KernelPlantRow::table(writes_only).iter().find(|r| r.id == id)
     }
 
     /// The plant the world carries for this row.
