@@ -95,7 +95,7 @@ impl Group {
     /// On a copy that leads already ([`crate::Input::Lost`] comes first),
     /// while an answer waits on a record judged before the gain, and at
     /// each fault the fold of an entry names (`batch-checksum.1`, a head
-    /// that does not match, an insert, a call taken).
+    /// that does not match, an insert; a take record is none since D1).
     pub(crate) fn gained(&mut self, c: &mut Chunks, term: u64, tail: &[Entry<'_>]) {
         assert!(
             self.term.is_none(),
