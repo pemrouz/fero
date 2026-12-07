@@ -14,9 +14,11 @@
 //!   its subscriptions, and the link closes after the frame that carries
 //!   them. The reader comes back with its cursor;
 //! - runs are framed only while the bytes held, with the `DELTA`'s own,
-//!   stay within it; past it they wait for the network to take some bytes.
-//!   A link that holds runs back with nothing framed that the network has
-//!   not taken can never move, so it is past its cap too.
+//!   stay within it; past it that subscription's runs wait for the network
+//!   to take some bytes, and the other subscriptions' go on. A round that
+//!   holds runs back and frames nothing, with nothing framed that the
+//!   network has not taken, leaves no `Sent` to come and make room: the
+//!   link cannot move on its own, so it is past its cap too.
 //!
 //! The ring's cap bounds what a slow reader can owe before it is cut: once
 //! the ring drops batches it was owed, they count in its link's queue.
@@ -222,7 +224,7 @@ impl Links {
         let first_piece = len64(&fx.pieces);
         let mut used = 0u64;
         let mut full = false;
-        // Runs wait once the cap holds one back; messages still go.
+        // Whether the cap held some subscription's runs back.
         let mut held_back = false;
         let mut last = None;
         let mut subs: Vec<u64> = self.subs.range((link, 0)..=(link, u64::MAX)).map(|(&(_, s), _)| s).collect();
@@ -250,7 +252,7 @@ impl Links {
                     }
                     continue;
                 }
-                if held_back || !self.has_runs(link, sub) {
+                if !self.has_runs(link, sub) {
                     break;
                 }
                 let Some(t) = self.take(link, sub, used) else { break };
@@ -277,7 +279,12 @@ impl Links {
                         full = true;
                         break;
                     }
-                    Stop::Cap => held_back = true,
+                    Stop::Cap => {
+                        // This subscription's runs wait; the next one's
+                        // may fit.
+                        held_back = true;
+                        break;
+                    }
                 }
             }
             if let Some(s) = self.subs.get(&(link, sub)) {
@@ -297,7 +304,7 @@ impl Links {
             fx.list.push(Effect::Frame { link, pieces });
         } else if held_back && self.links.get(&link).is_some_and(|l| l.sent == 0) {
             // Nothing framed and nothing for the network to take, so no
-            // `Sent` will make room: the runs held back can never go.
+            // `Sent` will come to make room for the runs held back.
             self.overflow(link);
             self.frame(link, fx);
             return;

@@ -66,6 +66,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("members_count_the_group_s_subscriptions", members_count_the_group_s_subscriptions),
     ("cap_is_judged_on_the_delta_bytes", cap_is_judged_on_the_delta_bytes),
     ("dropped_batch_still_owed_is_kept", dropped_batch_still_owed_is_kept),
+    ("a_held_back_sub_does_not_stop_another", a_held_back_sub_does_not_stop_another),
 ];
 
 /// An end on the local link: sub, code, and the earliest place's slots and
@@ -1125,5 +1126,37 @@ fn dropped_batch_still_owed_is_kept() -> Result<(), String> {
     }
     same("ring", l.ring(G).0, 1)?;
     hold(l.waiting(L1) > 0, "the dropped batches count in the link")?;
-    same("records", seqs_of(&sealed(&mut l, L1)?, 1), vec![1, 2, 3])
+    let msgs = sealed(&mut l, L1)?;
+    same("one DELTA a round", msgs.len(), 1)?;
+    same("records", seqs_of(&msgs, 1), vec![1, 2, 3])
+}
+
+/// `subscribe.31`: the cap holding one subscription's runs back does not
+/// stop another's on the same link, and a link that can still move is not
+/// cut. Sub 2 holds a batch the ring dropped; sub 1's run would pass the
+/// cap, sub 2's do not, and sub 1's go once the network takes them.
+fn a_held_back_sub_does_not_stop_another() -> Result<(), String> {
+    let a = slot("u1");
+    let one = wire::num::len64(&u1(1, T));
+    let records = one - u64::from(wire::batch::EMPTY);
+    let mut l = links();
+    load(&mut l, &[(a, 0)]);
+    sub(&mut l, L1, 1, &[(a, 0)]);
+    apply(&mut l, &u1(1, T));
+    let fx = seal(&mut l);
+    let len1 = fx.frame_len(pieces_of(&fx, L1).ok_or("no frame")?);
+    let cap = records + 16 + len1 - 1;
+    let mut l = links_with(Dials { ring_cap: one, queue_cap: cap, ..Dials::default() });
+    load(&mut l, &[(a, 0)]);
+    apply(&mut l, &u1(1, T));
+    sub(&mut l, L1, 2, &[(a, 0)]);
+    sub(&mut l, L1, 1, &[(a, 1)]);
+    apply(&mut l, &u1(2, T));
+    let fx = seal(&mut l);
+    hold(!fx.list.contains(&Effect::Close { link: L1 }), "the link was cut")?;
+    let msgs = decode(&frame_of(&fx, L1)?)?;
+    same("sub 2", seqs_of(&msgs, 2), vec![1, 2])?;
+    same("sub 1 waits", seqs_of(&msgs, 1), vec![])?;
+    step(&mut l, Input::Sent { link: L1, bytes: fx.frame_len(pieces_of(&fx, L1).ok_or("no frame")?) });
+    same("then sub 1", seqs_of(&sealed(&mut l, L1)?, 1), vec![2])
 }
