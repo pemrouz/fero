@@ -20,7 +20,7 @@ marker with the rule's id.
 ## The door
 
 `Links::group` makes a group before its first input, and refuses a slot
-count the kernel's groups refuse. `Links::step` takes one input and gives
+count that is not a power of two from 1 to 4,096, the wire's. `Links::step` takes one input and gives
 effects in buffers Node owns; `Links::seal` ends Node's step. Both clear
 the effects first.
 
@@ -79,11 +79,12 @@ messages and what was framed and not yet taken, under a byte cap
 (`subscribe.31`). A remote subscription's runs wait in the ring, from its
 place there, and cost the link nothing until a seal frames them; a seal
 adds a run to a `DELTA` only while the link stays within its cap, and the
-rest wait for `Sent`. A batch the ring drops while a subscription is still
+rest of that subscription's runs wait for `Sent` while the others go on. A batch the ring drops while a subscription is still
 owed it moves into that subscription's queue and counts. Past the cap,
 every waiting item goes, each subscription ends `backpressure`, and the
-link closes; so too when runs are held back with nothing in flight. A
-link's subscriptions take turns in its frames.
+link closes; so too when a round holds runs back and frames nothing with
+nothing in flight, since no `Sent` will come to make room. A link past its
+cap takes no new `SUB`. A link's subscriptions take turns in its frames.
 
 The dials, each a guess: the ring's cap 4 MiB, the queue's 8 MiB, a
 picture's part 1 MiB, and the bytes of flow's messages a frame takes, 2 MiB
@@ -93,7 +94,10 @@ of the frame's 4 MiB.
 
 `tests/flow.rs` runs the F-flow event table (`tests/common/rows.rs`): each
 row a few inputs in one state and what flow must give, six of them byte for
-byte against `wire`'s golden files. `tests/plants.rs` switches each of the
+byte against `wire`'s golden files. One row runs 120 seeded rounds of
+batches, joins and the network taking a link's bytes, and checks that each
+subscription gets every record from where it joined, once and in order,
+and that no link passes its cap. `tests/plants.rs` switches each of the
 twelve markers off in turn and checks that a row it names goes red, and
 that every marker has a plant. `tests/rules.rs` reads the source for what
 the crate must not use.
