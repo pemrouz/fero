@@ -42,7 +42,7 @@ Each shape below says which slice first builds it. A shape that slice 1 does not
 
 **One caution.** The record settles what most fields mean. It settles almost no sizes: it was written about rules, and the bytes were left for this page *(checked: BUILD 1.1, READY section 3)*. So most rows are P, and each P is a proposal for slice 1 to test. The thin path is the test of the shapes *(checked: BUILD 3.1)*.
 
-**The count today** *(counted by a script over the field tables of sections 1 to 10; a row with two letters counts as its least settled one, and letters in brackets are left out; a row with no letter, such as a dropped one, is not counted; recounted 2026-12-07)*: 253 rows. 31 are S, 120 are P, 60 are N, and 42 are O. So 211 rows have a value to build against, and 42 wait on a question of section 12.
+**The count today** *(counted by a script over the field tables of sections 1 to 10; a row with two letters counts as its least settled one, and letters in brackets are left out; a row with no letter, such as a dropped one, is not counted; recounted 2026-12-07, after V5-49's field 19)*: 254 rows. 31 are S, 121 are P, 60 are N, and 42 are O. So 212 rows have a value to build against, and 42 wait on a question of section 12.
 
 ## 1. The basic encodings
 
@@ -77,8 +77,8 @@ Why "only the shortest form": a client's record bytes become part of a batch onl
 | member id | `id16` | One server process's dir. It is the disk incarnation: a new or wiped disk can never repeat one | S (128 bits, DESIGN-V5 4.1), question 5 for its use as the member's name |
 | peer id | `u64` | The id the ported Raft uses for a voter or learner, as etcd's does | O, question 5 |
 | session id | `u64` | One client process's life. A restarted process takes a new one | O, question 5 |
-| call id | `varint` | A session's count of its attempts. It only rises | S (field), P (encoding) |
-| attempt id | session id, then call id | Names one write attempt, so a retry is never applied twice | S |
+| call id | `varint` | A writer's count of its attempts under one stream id (7.5 field 5) in its life, from 1. It only rises. The `ASK` carries it (7.5 field 19, V5-49 item 2) | S (field), P (encoding) |
+| attempt id | the stream id, then the call id | Names one attempt, a write's, a bare mark's or a call's, for people: a `FeroError`'s text is the stream id in hex, a dash, then the call id (question 29). Stream numbers, not it, keep a copy from being applied twice (`stream-numbers.7`) | S (V5-49 item 2) |
 
 **The slot's hash** (a draft, hard to undo: section 0). The partition is a key's first step (5.1 field 2; `record-key.1`). Its slot is FNV-1a 64 over that step's payload, with no tag and no length: a text's UTF-8 bytes, or a number's `varint`. FNV-1a 64 starts at `0xcbf29ce484222325` and, for each byte, takes the XOR with the byte, then multiplies by `0x100000001b3`, keeping the low 64 bits. The slot is the hash's low 12 bits, for 4,096 slots, so no division is needed. A client must route the same way, the TypeScript client included, so the hash is written here and not left to the code. The simulator's world, with 2 slots, takes the low bit of the same hash *(checked: `crates/sim/src/lead.rs`, `slot_of`)*.
 
@@ -425,15 +425,16 @@ Rules that depend on it: `raft-log`, `raft-term-vote`, `raft-commit`, `raft-conf
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
 | 1 | ask number | `varint` | This link's count of its asks. The answer names it. An answer is taken only on the link its ask went out on | S (rule), N (field) |
-| 2 | ask kind | `u8` | 1 a write, 2 a call, 3 an `alter`, 4 a recover, 5 a hint. A hint asks only for the resource check's answer: it carries field 4, and fields 3, 6, 7, 10 and 13 are 0 | S (the kinds), P (codes) |
+| 2 | ask kind | `u8` | 1 a write, 2 a call, 3 an `alter`, 4 a recover, 5 a hint. A hint asks only for the resource check's answer: it carries field 4, and fields 3, 6, 7, 10, 13 and 19 are 0 | S (the kinds), P (codes) |
 | 3 | resource id | `id16`; zero on a client's first contact | Which resource | S (field), P (encoding) |
 | 4 | resource check | when flag bit 0 is set: resource name `text`, protocol version `u8`, home group incarnation `varint`, 0 on a first contact | Rides a resource's first `ASK` on a link: a hint (kind 5) before a first `SUB`, or the first write. In slice 1 it never rides a `SUB` (7.6 field 2). A check that fails (a name not held, a version not spoken, another incarnation) is answered `wrong-cluster` with flag bit 1 clear, and the ask goes no further. In slice 1, with one version and no incarnation raised, only a test script fails one *(reasoned)* | S (a reading of LAYERS 7, not modelled), O question 26 |
 | 5 | stream | `u64` | The writer's stream (`stream-numbers.1`): the id of the session that made the ask, a client's or a server life's own, of a run's stream (`stream-numbers.15`), or of a deriver reader's stream, bit 63 set, as 5.2 field 5. With the slot of the ask's partition (section 2) it names one stream. The same on every copy. A root call has no partition, so no slot and no stream: it carries its session's id here and 0 in fields 6, 7 and 10 | S (field: V5-30, `stream-numbers.1`), P (size, as 5.2 field 5; question 9, closed for the ask), O question 5 (who makes a session's id) |
 | 6 | number | `varint` | The ask's number in its stream, a write's or a call's: rising in the order the writer makes them (`stream-numbers.1`, `stream-numbers.2`), from 1 on a session's or a run's stream. A deriver's numbers are its marks (5.2 field 6), so they skip. The same on every copy, so the leader knows a resend as a repeat (`stream-numbers.7`, `stream-numbers.8`). The leader copies it into the record (5.2 field 6) | S (field, `stream-numbers.2`), P (encoding; question 9, closed for the ask) |
 | 7 | floor | `varint` | The writer's lowest number in this stream not yet answered, so at most field 6 (`stream-numbers.9`). Worked out again for each copy, so a later copy may carry a higher floor. The leader copies the taken copy's floor into the record (5.2 field 7) | S (field, `stream-numbers.9`), P (encoding; question 9, closed for the ask) |
 | 8 | copy number | `varint` | 0 for a first send, then 1, 2, … The client takes only the answer to its latest copy | S (field), P (0 means "not sent before") |
+| 19 | call id | `varint` | The writer's count of its attempts under field 5's id in its life, from 1 (section 2): with field 5 it names one attempt, a call on a whole resource too. The same on every copy. 0 on a hint. The leader does not judge it; the tape keeps it with the frame (10.4), so a `FeroError`'s text names what a server's trace holds. It sits here, after field 8, in the table's order; field numbers are never moved or reused | S (field, V5-49 item 2), P (encoding) |
 | 9 | time left | `varint`, milliseconds | The attempt's budget. Every hop takes off the time it held it | S (field), P (encoding) |
-| 10 | number before | `varint` | The last number below field 6 that this writer made in this stream and that was neither refused outside the log (a first send's refusal leaves no record, `client-sessions.7`) nor answered `unknown` (`stream-numbers.2`, `stream-numbers.14`). 0 before the writer's first ask to this slot in its life (`stream-numbers.3`). Worked out again for each copy, since a number can drop out between copies. The leader takes the ask only if the stream's high mark is at or above it and below field 6 (`stream-numbers.4`), and refuses `gap` when it is above the mark (`stream-numbers.6`), so writes sent together commit in the order made. Judged at the leader and not logged (5.2) | S (field, `stream-numbers.2`), P (encoding; question 9, closed for the ask) |
+| 10 | number before | `varint` | The last number below field 6 that this writer made in this stream and that was neither refused outside the log (a first send's refusal leaves no record, `client-sessions.7`, but a marked write's refusal on the row does, `srchi-marks.6`: V5-49 item 5) nor a call answered `unknown` (`stream-numbers.2`, `stream-numbers.14`; a write so answered goes again with the same number, so its number stays: V5-49 item 6). 0 before the writer's first ask to this slot in its life (`stream-numbers.3`). Worked out again for each copy, since a number can drop out between copies. The leader takes the ask only if the stream's high mark is at or above it and below field 6 (`stream-numbers.4`), and refuses `gap` when it is above the mark (`stream-numbers.6`), so writes sent together commit in the order made. Judged at the leader and not logged (5.2) | S (field, `stream-numbers.2`), P (encoding; question 9, closed for the ask) |
 | 11 | stage wanted | `u8` | Section 11.6. Built second; 0 in the first step | S (field), P (encoding) |
 | 12 | path | as a key, 5.1 field 2, two lists; both counts 0 for a root call, a write and a hint | For a call, the lens's path. The leader refuses a path the method did not declare, `bad-path` | S (field), P (encoding) |
 | 13 | count | `varint` | How many writes follow. They share one partition, or the ask is refused `cross-partition` | P |
@@ -443,7 +444,7 @@ Rules that depend on it: `raft-log`, `raft-term-vote`, `raft-commit`, `raft-conf
 | 17 | not used | | Was a write's mark, as 5.2 fields 8 to 10. A marked write is now bit 6 of its kind byte with the ask's stream and number (fields 5 and 6). The number is not reused | dropped |
 | 18 | call: method and argument | `text`, then a value | For ask kind 2 | S (field), P (encoding) |
 
-**The ask's order and flags** (a draft, for slice 1's codec). The fields come in the table's order. Fields 1 to 3 and 5 to 13 are in every ask; field 4 only with flag bit 0. Then field 13's writes, each field 14 then field 15 (16 is not drafted; 17 is dropped); then field 18, for a call. A write (kind 1) has a count of 1 in slice 1, a call (kind 2) and a hint (kind 5) a count of 0. Kinds 3 and 4 have no fields drawn yet, so a slice 1 reader does not decode them. Flag bit 0: the resource check (field 4). Bit 1 is kept for the trace context of slice 7.
+**The ask's order and flags** (a draft, for slice 1's codec). The fields come in the table's order. Fields 1 to 3, 5 to 8, 19 and 9 to 13 are in every ask, in that order; field 4 only with flag bit 0. Then field 13's writes, each field 14 then field 15 (16 is not drafted; 17 is dropped); then field 18, for a call. A write (kind 1) has a count of 1 in slice 1, a call (kind 2) and a hint (kind 5) a count of 0. Kinds 3 and 4 have no fields drawn yet, so a slice 1 reader does not decode them. Flag bit 0: the resource check (field 4). Bit 1 is kept for the trace context of slice 7.
 
 **The ask's numbers** (fields 5, 6, 7 and 10; question 9, closed for slice 1). An ask other than a root call is one step of one stream: one write or one call, with one number. The four fields are always present, each at its place in the table's order: field 5 a `u64`, least significant byte first, and fields 6, 7 and 10 each a shortest-form `varint` (section 1). They are the four numbers the leader-path model's ask carries, `stream`, `number`, `floor` and `before` *(checked: `crates/sim/src/lead.rs`, `Ask`)*. How an ask of more than one write (field 13 above 1) takes its numbers is not drafted: slice 1's kernel refuses such an ask by name until the slice's page says how its writes are numbered and judged (`crates/kernel/DESIGN.md`, 2.5).
 
@@ -472,7 +473,7 @@ Rules that depend on it: `stream-numbers`, `client-sessions`, `caller-keys`, `wr
 
 ### 7.6 The flow family (L3)
 
-Slice 1 builds one selector: a whole resource, with resume from the ring. Fan-out sends committed bytes from the log to links inside Rust, many records per socket write *(checked: BUILD 2.2, 3.4)*.
+Slice 1 builds three selectors: the whole resource, one partition (since V5-49 item 3) and a one-time read. A state link resumes from the ring; a log reader in the server's own process resumes from the ring or, below its floor, from the group's log (since V5-49 item 4). Fan-out sends committed bytes from the log to links inside Rust, many records per socket write *(checked: BUILD 2.2, 3.4)*.
 
 **`SUB`**.
 
@@ -481,9 +482,9 @@ Slice 1 builds one selector: a whole resource, with resume from the ring. Fan-ou
 | 1 | sub number | `varint` | This link's count of its subscriptions. Later frames name it | N |
 | 2 | resource id | `id16` | Which resource. In slice 1 no resource check rides a `SUB`: a hint `ASK` goes first on a new link (7.5 field 4), and a `SUB` with a flag bit set does not decode (`links.3`) | S (field) |
 | 3 | selector kind | `u8` | Section 11.8: the whole resource, a partition, and later kinds | S (the kinds), P (codes) |
-| 4 | mode | `u8` | 1 `state`: a picture, then changes. 2 `log`: records from a place. In slice 1, mode 2 comes only from a reader in the server's own process (10.1 call 3); over a link it is slice 4's | S (a mode), P (codes) |
+| 4 | mode | `u8` | 1 `state`: a picture, then changes. 2 `log`: records from a place. In slice 1, mode 2 comes only from a reader in the server's own process (10.1 call 3); over a link it is slice 4's. A place below the ring's floor is read from the group's log (V5-49 item 4); only a place the log no longer holds ends `expired` | S (a mode), P (codes) |
 | 5 | group number | `u16` | Which group's part of the resource this link serves | N, question 6 |
-| 6 | cursor | as 3.3 fields 4 to 6 | Where the reader is. Empty for "from now" | S |
+| 6 | cursor | as 3.3 fields 4 to 6 | Where the reader is. Empty for "from now". For a partition (kind 2), it names the partition's slot alone | S |
 | 7 | selector body | by kind: for kinds 2 and 3, a partition's key as 5.1's row-key list of exactly one step, the partition (`record-key.1`): a count of 1, then the step; later, a view's method and argument, a page, a scan's pin | | S (partition), O for the later kinds |
 
 **`SNAP`**, a picture: the rows at one place. It names its format and holds rows as key, version and bytes, never a dump of one engine's objects (V5-21 item 1). The subscriber clears its view, puts in the rows, then sets its cursor *(checked: `subscribe.11`, `subscribe.12`, `subscribe.13`)*.
@@ -504,8 +505,8 @@ Slice 1 builds one selector: a whole resource, with resume from the ring. Fan-ou
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
 | 1 | sub number | `varint` | | N |
-| 2 | slots touched | `varint` count, then per slot: slot `u16`, epoch `varint`, last sequence `varint` | The position of each slot this frame touched | S (field, V5-13), P (encoding), question 8 |
-| 3 | runs | `varint` | How many runs follow. A run is one batch: its records are the batch's, in order and unchanged | N |
+| 2 | slots touched | `varint` count, then per slot: slot `u16`, epoch `varint`, last sequence `varint` | The position of each slot this frame touched. On a partition's link, the partition's slot alone, at the slot's last sequence in the frame's batches, the records of other partitions in that slot counted, so the cursor moves past them | S (field, V5-13), P (encoding), question 8 |
+| 3 | runs | `varint` | How many runs follow. A run is one batch: on a whole-resource link its records are the batch's, in order and unchanged; on a partition's link (selector 2) they are the batch's records of that partition, in order, each unchanged, and a batch with none of them is no run | N |
 | 4 | per run: time step | `varint`, milliseconds | The run's writer time less the last writer time sent on this subscription; on a subscription's first run, milliseconds since 1970. Never below 0: a subscription serves one group, and a group's writer time never goes back (`writer-time.3`) | S (field: `subscribe.41`, the API's `e.time`), P (encoding) |
 | 5 | per run: count | `varint` | Records in the run, at least 1: a leader seals no batch of no record (5.3 field 7) | P |
 | 6 | per run: records | as 5.2, the log's own bytes | Each with its slot sequence, so each record's version | S (records with slot sequences), O question 17 |
@@ -792,7 +793,7 @@ The names and their groups are settled *(checked: API section 8)*. The numbers a
 | Code | Selector | First slice |
 |---|---|---|
 | 1 | the whole resource | 1 |
-| 2 | one partition | 4 |
+| 2 | one partition | 1 (V5-49 item 3) |
 | 3 | a one-time read: a `SUB` in state mode that ends after its picture (`subscribe.28`); its body is the partition's key, as 5.1's row-key list (`get.1`) | 1 |
 | 4 | a log read from a place | 4 |
 | 5 | a served view | 5 |
@@ -873,7 +874,7 @@ Each closes by a model, a probe of slice 0, a timing in slice 1, or an owner's c
 | 26 | Where do the resource check and the method table ride? The record's reading is not modelled | On a resource's first `ASK` on a link, and its answer (7.5 fields 4 and 12). In slice 1 a hint `ASK` goes before a first `SUB`, and no check rides a `SUB`. The answer carries the layout and the groups, since slice 1 has no home log records | **Slice 1**: slice 1's client model takes two resources on one link, since its path already has two (`orders` and the deriver's `totals`). If it fails, only the server's answer site and this draft move (server/DESIGN.md, 3) |
 | 27 | A record may be 1 MB and a batch 1 MB. What is the largest record that fits a batch with its header, and is a bigger one cut across frames or refused? | Refused `too-large` | Slice 1 |
 | 28 | The fields of `DOOR` and `DIAG`; how a frame sits in a WebSocket message; what TLS changes in "encode once" | One frame per WebSocket message; the rest not drafted | Slice 1b's TLS timing; slice 7 |
-| 29 | The text of an attempt id; a tighter cursor for runs of slots | Session in hex, a dash, the call id; no run packing | Slice 1; the read-cost timing |
+| 29 | The text of an attempt id; a tighter cursor for runs of slots | **The text, closed by V5-49 item 2**: the stream id in hex, a dash, the call id, which every `ASK` carries (7.5 field 19). The cursor: no run packing | Slice 1; the read-cost timing |
 | 30 | Does a mark name its reader as text in every record, or by a number set once? | **Closed for slice 1: a number set once, the stream id** (5.2 field 5). One name holds each name part for good: a `claim:{h}` row, written once under a version guard of 0, names it, and a life that finds another name there stops before its first record (server/derive/DESIGN.md 2.3). A marked record is now a plain one's size, about 12 bytes less near sequence 300 *(reasoned from the field widths)* | Closed 2026-12-07 for slice 1, with the deriver page's counted pin on bytes per record (its 5.6). E-61's run under stream numbers (its 5.5) checks the three rules again before the deriver's sign-off |
 | 31 | Does a `moved` answer, and an `END` with code `moved`, carry the slot's row and its version, so that a client that keeps only the newest row (`slot-table.6`) takes it? Which version does a target that gave a move up name (`slot-move.23`)? A leader's refusal during a transfer is a `moved` with no row, whose `where` a client takes as the leader of the slot's group (`route-smart.1`, `writer-judging.11`; 2026-12-03). So if a slot that moved is answered with no row too, the client cannot tell the two apart, and the transfer's refusal needs a code of its own | Not drafted | A model of versioned routes with a give-up, slice 3 |
 | 32 | How does a picture list the slots its group handed off and where each went (`subscribe.39`)? | Not drafted | Slice 3 |
