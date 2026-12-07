@@ -74,7 +74,7 @@ else {
 if (card && budget && slices && budget.status.startsWith('proposed') && !card.includes('```\n' + renderGrid(ledger, slices, budget, later) + '\n```')) fail(`the open budget card's picture is not what node tools/grid.mjs prints today`)
 
 // 5: no page names a rule that does not exist. A rule id on a page is written in backticks: `slot-move.4`.
-const pages = ['SYSTEM.md', 'SHAPES.md', 'ROWSTORE.md', 'L0.md', 'L1.md', 'L2.md', 'L3.md', 'L4.md', 'L5.md', 'README.md', 'NOTES.md'].filter(p => exists(spec(p)))
+const pages = ['SYSTEM.md', 'SHAPES.md', 'ROWSTORE.md', 'RECORDER.md', 'L0.md', 'L1.md', 'L2.md', 'L3.md', 'L4.md', 'L5.md', 'README.md', 'NOTES.md'].filter(p => exists(spec(p)))
 if (exists(spec('cards'))) for (const f of fs.readdirSync(spec('cards')).sort()) if (f.endsWith('.md')) pages.push('cards/' + f)
 let named = 0
 for (const p of pages) {

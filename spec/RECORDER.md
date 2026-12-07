@@ -1,0 +1,384 @@
+# The recorder and its trace: the design for slice 1, before its code
+
+The recorder of kernel inputs, its tape, and the one trace format simulated and real runs write: a design, not code. Code and commits cite it by section, as "RECORDER 2.4".
+
+## Before you read
+
+**What it designs.** The recorder: every kernel input on a tape, whole and in order, before the kernel steps on it; bulk bytes by a pointer into the journal; each line call recorded like a frame; a fault that stops only after the last inputs are written (`input-recorder.1`, `.2`, `.3`, `.5`, `.6`); in 1a in the simulator and 1b on real threads. One trace format (TEST-08). Replay of a tape as a failing seed (OPS-11(d), E-42) and of one method call (NOTES 40). TEST-02's lint and check. The viewer and the dashboard (BUILD 3.4).
+
+**What it does not design.** Node, the world, its runner and seed line, the `Line`, time and ids: [the server page](../server/DESIGN.md). `client/src/world.ts` and the client's histories: [the client page](../client/DESIGN.md). The deriver: [the deriver page](../server/derive/DESIGN.md). The kernel's door and groups: [the kernel page](../crates/kernel/DESIGN.md). Slice 1b's journal, links and threads, past what the recorder needs. V5-4's timeline viewer (`timeline-merge.1`, `.2`, slice 7): this viewer follows one write by position and merges no timelines.
+
+**Marks.** *(counted)*, *(checked: file)*, *(measured: where)*, *(reasoned)*, *(a guess)*: every size, dial and time is a guess. This page ran nothing, so *(measured)* names another's run. Line numbers as on 2026-12-07.
+
+**Pages it cites.** BUILD, LAYERS, REQUIREMENTS: `docs/v5-space/*.md` on the `design` branch; **E-42**: `docs/v5-space/experiments/E42-recorder/README.md` there. SHAPES, NOTES, ROWSTORE, the ledger, slices.json: this folder. V5-n: [docs/DECISIONS.md](../docs/DECISIONS.md).
+
+**Words.**
+- **The kernel**, here: everything behind Node's one entry, `Node::step` (the server page 2.5): Node, its groups and the `flow::Links` Node owns and calls (its 2.11); from 1b, Raft too. It has no I/O, clock, thread or randomly ordered map (BUILD 2.4), so its effects are a function of its inputs.
+- **An input**: one thing the kernel steps on: a frame, a tick, a line call, a Raft fact in 1a, an I/O completion in 1b. **The tape**: one life's inputs, in SHAPES 10.4's bytes; **an event**, one entry on it. **A life**: a process from start to stop or crash.
+- **A journal pointer**: a first chain number and a count, naming journal rows. **The stand-in journal**: 1a's copy of a server's journal, as SHAPES 6.3's rows.
+- **The effects digest**: a running hash of what the kernel handed out, on the tape for a replay to compare (2.4). **The trace**: a run's tapes, journals and, under a world, clients' histories (2.6). **Replay**: a fresh kernel fed a tape's inputs, its effects compared with the digests.
+
+---
+
+## 0. The picks, one line each
+
+| # | Pick | Why |
+|---|---|---|
+| 1 | The recorder sits at the kernel's one way in, `Node::step`: it puts the input on a `Tape` the caller owns, then steps; a line call comes in as `NodeIn::Line` | One door (the kernel page pick 3); 1a and 1b run the same code (BUILD 3.2 guard 3) |
+| 2 | "The kernel" is Node, its groups and `flow`, which Node calls in its step; Raft from 1b | A replay makes every effect again, `DELTA`s too *(reasoned)* |
+| 3 | One trace format: the tape; a run's trace is its tapes, journals and, under a world, clients' histories; effects never stored | TEST-08; SHAPES 10.4 |
+| 4 | The simulator's trace hash is a view: the seed line hashes the trace; the leader-path and P2 worlds keep theirs | The kernel page's gates 5, 6 |
+| 5 | Raft's facts are a 1a-only tape kind (18), with `NodeIn::Raft`: the kernel page pick 1's exception, counted in slice 1's stand-in count, 0 at its end (BUILD 3.2 guard 3) | Raft sits outside Node in 1a (the server page pick 8) |
+| 6 | Bulk bytes in 1a by pointer into a stand-in journal per server, as SHAPES 6.3's rows | `input-recorder.3` from 1a; final shapes first (BUILD 3.2) |
+| 7 | A hand-in recorded whole | No journal holds it before the step; TE1 |
+| 8 | Reads and the drain recorded, as `input-recorder.6` says; RC2 counts their share (NOTES 52); narrowing the rule is a card only if wanted | The rule as written |
+| 9 | A digest every `every` inputs: 1 under a world, 1,024 live *(a guess)* | A replay compares, as in E-42 |
+| 10 | The tape is the caller's, so a panic leaves every input on it, read even after a WASM trap | `input-recorder.5`; 1b's shell flushes the same buffer |
+| 11 | In 1b the shell writes tape files, not JavaScript | No main-thread time (BUILD 2.2) |
+| 12 | Call 5 kept: it copies the events since the last drain; no product caller in slice 1 | The world reads tapes by its exports |
+| 13 | Replay: a `sim` world, one Node, no network, native and WASM | E-42's method |
+| 14 | One call replayed under a world: the handler alone, fed by the replayed kernel | NOTES 40 |
+| 15 | TEST-02's lint: one tool, `tools/clock-lint.mjs`; clock, random and timer names only in `client/src/world.ts` | BUILD 2.4 |
+| 16 | TEST-02's check: two processes alike, and seeds A, B, A in one | A, B, A catches state left between seeds |
+| 17, 18 | The viewer and dashboard: commands in `world/` that print lines and write one plain page each; a drawn timeline, or a page running a seed in the browser (about 1,000 more lines, *a guess*), is a card only if wanted | The least BUILD 3.4 asks |
+| 19 | The tape's window: a size in bytes, a shell dial, no config key in slice 1 (TE7); a key is a card only if wanted | Question 23 as drafted |
+| 20 | No client recorder: no slice-1 rule records one, so a real run's viewer runs from the ask's arrival to the `DELTA` leaving; one is a card only if wanted | The ledger as written |
+| 21 | RC1's bar: tape and journal together at most 2 × the journal's bytes | E-42's threshold *(checked)* |
+
+---
+
+## 1. Where it sits
+
+| Piece | 1a | 1b |
+|---|---|---|
+| The tape's bytes: header, framing, each kind's body, a strict reader, a running FNV-1a | `crates/wire/src/tape.rs` | the same |
+| Recording and the digest: `Tape` | `crates/kernel/src/tape.rs`, called first in `node.rs`'s `step` | the same, on the kernel thread |
+| The buffer's owner | the world (`crates/sim/src/full.rs`), drained after each outside step | the shell (2.12) |
+| Bulk bytes | the stand-in journal, `crates/sim/src/full_journal.rs` | the journal |
+| The fault path | `world/run.ts` | the shell's panic hook, in `io` |
+| Replay | `crates/sim/src/replay.rs`, which joins `DRIVES_THE_KERNEL` at R5 *(checked: crates/sim/tests/rules.rs:435)*; an entry in `crates/wasm`; `world/replay.ts` | the same, with 1b's Node |
+| One call replayed alone | `world/replay-call.ts` | a live tape's call: slice 4 (2.8) |
+| TEST-02's lint and check | `tools/clock-lint.mjs`; `world/run.ts --again` | the same |
+| The viewer, the dashboard | `world/view.ts`, `world/dash.ts` | the same, over a real run's dirs |
+
+**Walls, each a test.**
+1. `wire::tape` keeps `wire`'s rules (no dependency, `no_std`); `kernel::tape` the kernel's (no I/O, clock or `unsafe`).
+2. The kernel never reads its tape: the event tables run each step with and without it and compare (5.2), so the recorder cannot change what it records, and RT1's on and off are like for like.
+3. The recorder reads only the input it records and the effects the step handed out.
+4. No product code reads a tape: a scan of `client/`, `server/` and `crates/kernel` finds no reader of `wire::tape` but `kernel::tape`'s writer.
+5. No JavaScript on the recorder's path in 1b.
+
+---
+
+## 2. How it works
+
+### 2.1 Recording at the door
+
+```rust
+// kernel/src/tape.rs
+pub struct Tape { pub buf: Vec<u8>, inputs: u64, every: u32, digest: u64 }
+impl Tape {
+    pub fn new(every: u32) -> Tape;                       // every: inputs between two digest events
+    fn put(&mut self, kind: u8, body: &dyn Fn(&mut Vec<u8>)); // kind u8, varint length, body (wire::tape)
+    fn seen(&mut self, out: &NodeOut, filled: &[u8]);     // folds the step's effects and the bytes a line call filled; every `every` inputs, event 17
+}
+// kernel/src/node.rs: the server page's sketch (2.5); every input, a line call (NodeIn::Line) among them
+impl Node { pub fn step(&mut self, i: NodeIn<'_>, tape: &mut Tape, out: &mut NodeOut); }
+```
+
+The order inside it, fixed:
+1. **Record.** The input goes on the tape whole: its kind, its length, its body (2.2), for every input (`input-recorder.1`), and for every line call, a read and a drain among them, before Node chooses where the call goes (`input-recorder.6`). A read is a view in the kernel, not a door input (the kernel page 2.4), so `NodeIn::Line` is its one way in, and the only place a read can be recorded.
+2. **Step.** Node's code takes the input: calls 1, 2, 7 and 8 go to the door, call 3 to `flow`, call 6 is served from the views. For call 5 nothing more: the caller copies the tape bytes since its last drain, since the tape is the caller's.
+3. **Digest.** `seen` folds the effects into the digest (2.4): `out`, and for a line call the buffer it carried, filled up to `out.line` (the server page 2.5), since take items, read results and calls up go there, not into `out`.
+
+The tape is a parameter, not Node's field: a panic in step 2 leaves the input on a buffer outside Node (2.5). `step` clears `out` and keeps its room, as the kernel's door does (the kernel page 2.4). The tape is in Node from its first commit (the server page's S3), so no Node code runs untaped.
+
+### 2.2 What each input becomes
+
+| Input | Half | Tape event (SHAPES 10.4 and 11.10, after stage 0's edits) |
+|---|---|---|
+| A frame from a client or member link: `PING`, `ASK`, `ANSWER`, `SUB`, `END`; from 1b the Raft verbs. A `HELLO` in a frame is a second one, which closes the link (the server page 2.11) | 1a, 1b | 1, frame received: the link and the whole frame; a frame's batches by pointer (2.3) |
+| A link up or down (`NodeIn::LinkUp`, `LinkDown`); the peer's first `HELLO` comes in link up | 1a, 1b | 9, with the peer's `HELLO`, whose role is the link's member flag; 10 |
+| A tick: the world's time in 1a, the steady and wall clocks in 1b | 1a, 1b | 3. In 1a both clocks are world time (the server page 2.2), so writer time is on the tape |
+| A Raft fact: appended, committed, an entry to apply, gained with its tail, lost, dropped, cut | 1a, a stand-in (pick 5) | 18, new (TE3): the entries by pointer |
+| Bytes a link sent (`NodeIn::Sent`, for `flow`'s queue) | 1a; 1b by 7.2 item 2 | 20, new (TE2) |
+| Call 1, hand in: runs' writes and own asks | 1a, 1b | 8: the buffer whole (TE1) |
+| Call 2, take | 1a, 1b | 11 |
+| Call 3, a local subscription's `SUB` or `END` (the server page's E9) | 1a, 1b | 19, new (TE2) |
+| Call 5, drain the recorder | 1a (the world's `Line`), 1b | 15, new (TE2) |
+| Call 6, read rows, in E6's five forms | 1a, 1b | 13 (TE8) |
+| Call 7, listen | 1a, 1b | 12 |
+| Call 8, open or close a resource (the server page's E5) | 1a, 1b | 14, new (TE2) |
+| Call 4, read health | 1b | 16, new (TE2) |
+| Fsync done, boot replay, bad batch found | 1b | 4, 6, 7 |
+
+A tape file is one life's: SHAPES 6.2's header, file kind 3, with the life in the lease epoch's field under a world (TE6), then events. A row number on a read event is safe to replay, since a replay places rows the same way *(checked: SHAPES 10.1)*.
+
+### 2.3 Bulk bytes by reference
+
+Bulk bytes are batches (SHAPES 5.3) that the journal holds in arrival order (`input-recorder.3`). Everything else goes on the tape whole: an `ASK` is an input of a few hundred bytes and is not in the journal before the step *(reasoned)*.
+
+- **1a.** The world keeps, per server, a stand-in journal: each batch Raft persists there, in order, as a SHAPES 6.3 row of kind 1 with its chain number and group (terms and votes stay Raft's). It survives a crash, as the memory disk does. A Raft fact's entries go on the tape as a journal pointer; the world persists an entry before it hands Node the fact, so a pointer names rows already written *(reasoned)*, which `tape-read` checks on every seed.
+- **1b.** A follower's `APPEND` carries batches the journal writes after the step, so they are not there when recorded. The draft: the event names the chain numbers they get if written, and a batch the step does not write goes on the tape whole, right after (7.2 item 1).
+- **The window** (`input-recorder.4`, slice 2): the journal keeps what the tape points at. Slice 1 never cuts the journal (SHAPES question 3's draft), so every pointer holds in slice 1 *(reasoned)*.
+
+### 2.4 The effects digest
+
+- **What it folds**: every effect a step hands out, in order: answers, frames out, sealed batches, notices, take items, read results, calls up, the listener flag, `flow`'s frames. Bytes under a checksum the kernel made enter as that checksum *(reasoned; RT1 times it)*.
+- **When**: every `every` inputs, event 17 holds the count of inputs so far and the digest so far; and once more at a clean stop. Under a world `every` is 1, so a replay names the first input whose effects differ.
+- **The hash**: FNV-1a 64, which `wire` already has *(checked: crates/wire/src/slot.rs:32)* and the simulator's trace uses *(checked: crates/sim/src/trace.rs)*, made running.
+- It is not a check against a torn file: the tape has no checksum of its own in slice 1 (TE7).
+
+### 2.5 A fault
+
+A kernel fault panics with its rule id in the text (the kernel page 2.4). By 2.1's order its input is already on the tape, and the tape is outside Node.
+
+- **1a, native**: the panic unwinds, since the release profile sets no `panic = "abort"` *(checked: Cargo.toml)*. The runner catches it, writes the trace, prints the text, exits 1.
+- **1a, WASM**: a panic traps the module; its memory stays readable. The table of tape pointers and lengths at an address fixed at reset (the server page 2.1) lets the runner read each tape's tail, write the trace, print the text and exit 1. The whole world stops, so a write surviving a fault is 1b's test (R11).
+- **1b**: the shell's panic hook hands the recorder's buffer to the system in one write, with no fsync, then aborts with the text on stderr (`input-recorder.5`'s site). Raft's state on disk makes the stop safe (BUILD 4.3).
+- **The test**, in both halves: an entry whose batch checksum is wrong reaches the apply, which faults naming `batch-checksum.1` (the kernel page 4.1). The tape's last event must be that input, and the replay must fault there with the same text: the crash arrives as a seed (BUILD 4.3).
+
+### 2.6 One trace format
+
+| Part | Simulated (1a) | Real (1b) |
+|---|---|---|
+| Each server life's tape | SHAPES 10.4, from the world's buffers | SHAPES 10.4 files, `tape-<epoch>-<first event number>` *(checked: SHAPES 6.1)* |
+| The bulk bytes | the stand-in journal, SHAPES 6.3's rows | the journal's segments (SHAPES 6.6) |
+| The clients' ends | the client harness's history lines (the client page 5.2) | none: no slice-1 rule records a client |
+| The seed | the seed line (the server page 2.1) | none |
+
+One reader reads both; a real dir is a trace as it stands. 1a's tapes hold kind 18 where 1b's hold member frames (7.1 item 2).
+
+**The simulator's trace hash is a view of the trace.** Today it is an FNV-1a hash over every step's events, never stored *(checked: crates/sim/src/trace.rs, exec.rs)*; the leader-path and P2 worlds keep theirs (no Node; the kernel page's gates 5, 6, and its pick 26 stands). The full-stack seed line prints one hash over the executive's trace, then each server's tapes and stand-in journal, then each client's history, in endpoint order. So TEST-02's "same bytes" is "same hash", and a mismatch is found by comparing kept traces event by event. A trace is kept for a red seed or with `--keep`, else hashed and dropped.
+
+### 2.7 Replay of a tape, as a failing seed
+
+`crates/sim/src/replay.rs` is a world of one server and no network. It makes a fresh Node, hands it the tape's events in order through `Node::step`, reads each pointer's rows from the trace's journal, folds the effects into its own digest and compares at each event 17. It ends `same`, `differs at input n`, or `fault at input n` with the text. It runs native and as WASM; `world/replay.ts` runs it on a trace.
+
+Three readings, fixed now:
+1. **Fidelity**: every server tape of the 1,000-seed reading replays `same` (E-42: 18 of 18 *(measured: E-42)*).
+2. **The check can fail**: on 100 tapes *(a guess)*, two neighbouring inputs swapped; at least one replay must differ, and the share is recorded. In E-42 an event a step late changed a follower's effects in 8 of 10 cases and the leader's in 0 to 2 *(measured: E-42)*.
+3. **A fault** replays to the same input and text (2.5).
+
+**As a failing seed.** A kept trace joins `world/seeds/` with a line saying what it shows (a fault and its text, or the red monitor). Every change replays each kept trace and wants that line; a fix's commit changes the line and says why, as the kernel page's gate 6 allows. The replay's speed is recorded (E-42: 75 to 115 times the run's *(measured: E-42)*).
+
+### 2.8 Replay of one method call
+
+The question NOTES 40 leaves for slice 1: can one call be run again alone, from the recorder? Under a world, yes *(reasoned)*:
+
+1. Replay the server's tape (2.7) to the take whose items hold the call (SHAPES 10.3 kind 2).
+2. Make a fresh `data` Runtime whose backing reads the replayed kernel, and a `ctx` as the server page's run makes it (`methods.2`): `ctx.now()` is world time when called (the server page 2.2), so the replay sets it at each take it resumes from, from the tick before that take; `ctx.id()` comes from the life's seed and the call's link and ask number in its kind 2 item (`world.5`). The life's seed comes from the run seed, the server and the life, which the seed line and the tape's header give (TE6).
+3. Run the app's handler, capturing each write and own ask it makes and its end as hand-in items (SHAPES 10.2, numbered as the server page's E1 and E2).
+4. At each `await` of its own write, replay on to the take whose kind 9 item answers it, by the call's link, ask number and the write's number in the run; move `ctx.now()` to that take, resolve it and run on. Its reads are served by the replayed kernel, as of the last take replayed (`row-store.3`).
+5. Compare the captured items, byte for byte, with that run's items in the tape's hand-in events, and its end with the recorded end.
+
+It shows a handler is a function of its argument, its `ctx` and the rows as of its takes; one that keeps state between calls does not replay alone, and the replay names the first item that differs. The kernel's replay never needs JavaScript's clock: a live `fero.now()` reaches the kernel only inside a hand-in or an `ASK`, both recorded whole. Only this replay needs the ids, so a live tape's call waits for slice 4, where a method's ids come from the recorded input (NOTES 40).
+
+### 2.9 TEST-02: the lint and the check
+
+**The lint**, `node tools/clock-lint.mjs`, ends `ok clock-lint`.
+- It reads every `.ts`, `.mts`, `.js`, `.mjs` file under `client/src/` and `server/` but `server/test/`, comments and strings blanked by `rule-scan`'s `mask` *(checked: tools/rule-scan.mjs exports it)*.
+- Outside `client/src/world.ts` it fails on `Date`, `performance`, `hrtime`, `uptime`, `Math.random`, `crypto`, `getRandomValues`, `randomUUID`, `setTimeout`, `setInterval`, `setImmediate`, an import of `crypto`, `perf_hooks` or `timers` (with or without `node:`), `eval` and `Function(`.
+- The server page's wall 3 (its gate 14) and the client page's wall on `world.ts` call it; the client's ban on `net` stays its own.
+- Its limits: a name built at run time (`globalThis['Da' + 'te']`) and code it does not read; `data` 5 reads `performance.now()` only in devtools hooks fero never installs *(checked: `data-5` kernel/runtime.ts:239, 263)*. The check is the net for both.
+- `--selftest` plants each word in a copy of a clean fixture and wants red each time, `ok` on the clean copy.
+
+**The check**, on the full-stack world:
+1. **Two processes**: `node world/run.ts --config <c> --seeds 1..200` twice gives the same seed lines (the server page's gate 16).
+2. **A, B, A in one process**: `--again` runs each seed, the next, then the first again, and wants its two lines equal. Two processes running the same seeds in the same order make the same mistakes, so a counter at module level that a reset leaves alone passes check 1 *(reasoned)*; check 2 catches it.
+3. **What makes it bite**: `base` and `methods` write `fero.now()` and `fero.id()` into some rows, and a handler writes `ctx.now()` and `ctx.id()` (the server page's J11, J12), so the values reach asks and hand-ins, so the tapes and the hash. Writer time is in every batch, from the ticks.
+4. On a mismatch the runner names the first event that differs: process, life, number, kind.
+
+### 2.10 The viewer
+
+`node world/view.ts <trace> [--write <client>:<n>] [--html <file>]` replays each server's tape (2.7) and prints one write's hops (by default the first answered `done`), a line each: world time, time since the call, process, what happened, position. Every hop is found by an identity, never by time: the attempt (session, stream, number), the ask (link, ask number), the record's position (slot, epoch, sequence), the deriver's mark.
+
+1. **The call**: the client's history line for the attempt (the client page 5.2).
+2. **The ask arrives**: the leader's frame event whose `ASK` carries that stream and number, on that client's link.
+3. **Judged and sealed**: the leader's replay seals a batch holding the record; its position is the write's.
+4. **On the leader's disk**: 1a, the Raft fact "appended" for that batch; 1b, the fsync done that covers its row.
+5. **At each follower**: 1a, that follower's Raft fact applying the entry; 1b, the `APPEND` received and its fsync done first.
+6. **Committed**, then **folded** on each copy: the apply's notice at that position.
+7. **The answer**: the `ANSWER` on the client's link with that ask number, whose version is the position; then the client's history line.
+8. **The second client**: the `DELTA` whose run holds that position, from the server that serves its `SUB`; then its callback, from the client's line naming that position.
+9. **The deriver**: on the server where it runs, the take whose kind 1 item holds the batch with that position (its local subscription, the server page's call 3; the deriver page's 2.1); the deriver's write going down, whose mark names the record's sequence (`srchi-marks.9`; the mark's bytes are the deriver page's); its record in `totals`, and its answer.
+
+`--html` writes the same lines as one plain page with no outside files. A real run has no world, so there the viewer runs from hop 2 to the `DELTA` leaving.
+
+**TEST-08's viewer test**, `world/test/view.test.ts`: on fixed `base` seeds, for each write answered `done`, it finds its input (a client's frame, or a hand-in or own ask), its ask (in a sealed batch, by stream and number), its records (one position, the same on every copy and in every `DELTA`) and its answer (whose version is that position), each once and in time order. It reads only tapes and journals, so it runs on a real run's dirs (R14).
+
+### 2.11 The dashboard
+
+`node world/dash.ts <seed lines> [--html <file>]` reads a sweep's seed lines (their fields are the server page's 2.1). It prints, by configuration, the seeds run, green and red; the chaos in words, from the configuration's `Chaos` settings (a crash in 2 % of ticks for 3 to 12 ticks, and so on) and its scripted event (a leader killed, a partition, a retry landing twice); and each red seed's viewer command. `--html` writes the same as one plain page, with a box where a typed seed shows its line, its chaos and its viewer command.
+
+### 2.12 1b, on real threads
+
+Built in 1b; 1a fixes the bytes and the code at the door.
+- **The writer.** The kernel thread fills the tape; a writer thread hands full buffers to the system as files, no fsync, as E-42 did, rolled at a size and kept to a window in bytes (TE7).
+- **Whole frames.** The link threads hand the kernel only whole frames, and the recorder records at the door, so a socket chunk never reaches the tape (`input-recorder.2`). E-42's follower parser depended on chunk edges *(checked: E-42)*; R14 splits frames at every byte on a real socket.
+- **Other threads.** Hand-ins, listens, opens and closes reach the kernel thread as inputs. A take and a read run on the main thread (ROWSTORE part 2), and `flow` moves onto the link threads (the client page 1). The draft: those reach the tape through one queue, in call order, each naming the take it reads as of (7.2 item 2).
+- **Raft moves into Node** (the kernel and server pages' move): kind 18 retires, and member frames go on the tape as frames, batches by pointer. That needs SHAPES 7.4's bytes and question 11.
+
+---
+
+## 3. Bytes
+
+**Read and written.** SHAPES 6.2, 6.3 (the stand-in), 7.1, 10.1, 10.2, 10.4, 11.4 (file kind 3), 11.10.
+
+**Draft edits, stage 0 (R0.1)**, made before any code in SHAPES's form; a draft changes with no card (SHAPES 0).
+- **TE1, 10.4 kind 8**: "writes handed in" is call 1's buffer as handed in (10.2's items and the server page's own asks, its E4), not a journal pointer: the batches do not exist before the kernel steps on them (`input-recorder.1`).
+- **TE2, 10.4 and 11.10**: new kinds 14, an open or close of a resource (call 8's input, as the server page's E5 gives it); 15, a drain of the tape (the buffer's size); 16, a read of health (the buffer's size; built in 1b); 19, a local subscription (call 3's input: the link `u32`, then the `SUB` or `END` body, 7.6); 20, bytes sent on a link (the link `u32`, the count `varint`).
+- **TE3, 10.4 and 11.10**: kind 18, a Raft fact, while Raft sits outside the kernel: the group (18 bytes), a fact code `u8` (1 appended, 2 committed, 3 an entry to apply, 4 gained, 5 lost, 6 dropped, 7 cut), its numbers (index, term, target) as `varint`s, then its entries as a journal pointer. Written in 1a only, a stand-in counted in slice 1's stand-in count; retired in 1b, and the number is not used again.
+- **TE4, 10.4 and 11.10**: kind 17, the effects digest, not an input: the count of inputs so far `u64`, the digest `u64` (2.4); "the kernel's effects are not on the tape" gains "but their digest".
+- **TE5, 10.4**: a journal pointer names only batches the journal holds; in 1a they are written before its event, and a batch the step does not write is never named by one (1b's form for a follower's `APPEND` stays open, 7.2 item 1).
+- **TE6, 10.4**: a tape is one life's. Under a test world the header's lease epoch is the life and its member id the world's id for the server.
+- **TE7, question 23, for slice 1**: the tape has no checksum of its own; a torn last event at a file's end is cut on read, as a torn journal row is (`journal.5`). The window is a size in bytes, a dial of the shell, with no config key in slice 1 (pick 19).
+- **TE8, 10.4 "a read of rows"**: the body is the read's form `u8` (1 by key, 2 by row number, 3 a pass from a cursor with an optional partition, 4 a count, 5 marks by a reader's name part), then that form's input as the server page's E6 gives it.
+
+**Questions.** Closes 23 for slice 1 (TE7). Needs 11 (etcd's messages on the Raft verbs) only in 1b, when member frames reach the tape.
+
+---
+
+## 4. Rules
+
+### 4.1 Ids held here
+
+All are slice 1 in the ledger *(checked)*. Rust sites use `rule!` (the kernel page's form). This page has no TypeScript site; the TypeScript form is the server page's 4.1.
+
+| Id | Site | Off form | Half |
+|---|---|---|---|
+| `input-recorder.1` | `kernel/src/node.rs`: `step`'s first act | value: the input put on the tape after the step | 1a |
+| `input-recorder.2` | `kernel/src/tape.rs`: a frame's event | value: the frame put on as two events, its header, then its messages | 1a; 1b adds the split-socket test |
+| `input-recorder.3` | `kernel/src/tape.rs`: a Raft fact's entries (1a); a frame's batches (1b) | value: the bytes whole | 1a |
+| `input-recorder.6` | `kernel/src/node.rs`: `step`'s record of a `NodeIn::Line` | block: the call not recorded | 1a |
+| `input-recorder.5` | the shell's panic hook, in `io` | block: the process stops with no write | 1b. In 1a it is held by 2.1's order and the caller's buffer, and checked by the fault table (5.2) |
+
+Five ids; four switch in 1a and five by 1b *(counted)*. T4's 85 % (BUILD 2.5) asks 4 of 4 at 1a and 5 of 5 at 1b *(arithmetic: 3.4 and 4.25, rounded up)*; the server page's 4.4 counts them in the slice's tally. `input-recorder.4` is slice 2's (2.3).
+
+### 4.2 Ids leaned on, by owner
+
+- **The server page**: `world.2` and `world.5` (its plants J11 and J12, which this page's `same-bytes` catches); `main-wake.1`; `methods.2`, `.10`; `writer-judging.10`'s half in JavaScript; `stream-numbers.15`.
+- **The kernel page**: `batch-checksum.1` (the planted fault); `fold-all.3` (the fold reads no clock); `writer-time.3`; `row-store.3` (a read as of the last take, which is why it replays).
+- **The deriver page**: `srchi-marks.9` (the mark the viewer follows).
+- **1b's page**: `journal.1` (one stream, in order: why a pointer names arrival order); `journal.5`.
+
+---
+
+## 5. Tests
+
+### 5.1 Monitors over the 1,000 full-stack seeds
+
+The configurations, `still` among them, are the server page's one table (its 5.1), each run in the plant runner.
+
+| Monitor | Checks | When | Catches |
+|---|---|---|---|
+| `tape-read` | every tape and stand-in journal reads strictly: the header; each event, with nothing after its body; each frame event one whole frame by SHAPES 7.1's length; a kind 18's entries only as a pointer; each pointer naming rows the journal holds, in 1a written before its event | every seed | `input-recorder.2`, `.3` |
+| `tape-calls` | per server, the line calls the world's `Line` made, by number and in order, equal the tape's call events | every seed | `input-recorder.6` |
+| `replay` | each server tape replays `same` (2.7) | every seed of the 1,000-seed reading; a shard in the loop | `input-recorder.1` at a fault; `.6` for a call that changes the kernel |
+| `same-bytes` | TEST-02: two processes, and A, B, A (2.9) | gate 16's 200 seeds; the whole reading nightly | `world.2`, `world.5`, state left between seeds |
+| the viewer test | TEST-08 (2.10) | fixed seeds in the loop; every `base` seed nightly | a line-up by time or by half an identity |
+
+F-02, F-04, TEST-13, the total and the deriver's output are the other pages' monitors and read no tape; this page gives each red seed a trace to open and replay.
+
+### 5.2 Event tables
+
+`crates/kernel/tests/tape.rs`, one input a row, with no world: the tape bytes wanted exactly, from `wire`'s golden files. Each `NodeIn` kind; each line call, a read and a drain among them; a Raft fact with entries (a pointer, never the bytes); with `every` 1 a digest after each input, and with `every` 3 one after each third; each step's effects equal with the tape and without (wall 2); and **the fault table**: an entry with a wrong batch checksum makes the apply fault, and the tape's last event is that input, whole. `crates/wire/golden/` gains the header and one file a kind, and `bad-` files: a frame event that is not one frame, a pointer with a count of 0, an unknown kind.
+
+### 5.3 Planted mistakes, fixed now
+
+A plant counts only on a seed that is green with no plant.
+
+| Plant | What | Caught by |
+|---|---|---|
+| RP1 | `input-recorder.1` off: an input recorded after the step | the fault table; the fault seed's replay does not fault |
+| RP2 | `.2` off: a frame recorded in chunks | `tape-read`; RC2 (two events for one input) |
+| RP3 | `.3` off: bulk bytes copied whole | `tape-read`: a kind 18 event whose entries are not one pointer; RC1 on `still` |
+| RP4 | `.6` off: a crossing not recorded | `tape-calls`; `replay` |
+| RP5 | `.5` off: a fault that stops before the last write | 1b: R11's test (the tape ends before the faulting input). 1a's twin in `world/`: the runner drops the tail; the trace replays with no fault |
+| RP6 | a clock read outside the one file: `Date.now()` in a fixture under `server/` | `clock-lint --selftest` |
+| RP7 | a clock read the lint cannot see: `globalThis['Da' + 'te'].now()` written into a row by a scenario's server code | `same-bytes` |
+| RP8 | a counter at module level in `server/`, not cleared by a reset, used in an id | `same-bytes`' A, B, A |
+| RP9 | two neighbouring inputs of a tape swapped | `replay` differs on at least one of 100 tapes |
+| RP10 | the viewer joins an answer to its ask by the ask number alone | the viewer test: two clients' ask numbers start alike |
+| RP11 | a handler that counts its calls in a module variable | the replay of one call differs, and names the item |
+| J11, J12 | the server page's `world.2`, `world.5` off | `same-bytes` |
+
+### 5.4 Pins
+
+**Counted, in 1a** (BUILD 2.3), on `still`: one client, no chaos, 10,000 whole-row sets with values of 100 B, then of 10 KB *(sizes a guess)*. A call of the recorder is one event put on the tape.
+- **RC1, bytes a record** (OPS-11(d)'s counted pin, its bytes). Bars derived from the rules: a follower's tape bytes a batch do not change with its values' size (`input-recorder.3`); the leader's are its `ASK` frames' bytes and a part that does not grow with the values; and tape and journal together at most 2 × the journal's bytes (pick 21). The share is recorded (E-42: 0.15 % to 0.4 % *(measured: E-42)*).
+- **RC2, events a record** (its calls). Bar derived: one event an input, plus one digest every `every` inputs. Read and recorded: the share of reads and drains, in events and bytes, beside a listener's first picture, a full pass of many reads: NOTES 52's count.
+- **RC3**: on every seed, `tape-calls`' counts.
+
+**Timed and recorded, in 1b**, on the quiet machine:
+- **RT1** (the timed pin): commit p99 with the recorder on against off, A B A B, in PERF-08's frame. PERF-08 is judged with the recorder on, as it ships; the difference is recorded. A bar of its own is 7.3's owner point.
+- **RT2** (the SHOULD half): 24 hours at a steady load: the recorder's share of a core (on against off), its bytes a day, and the disk budget stated (the tape's window and the journal kept for it). Recorded, not judged *(checked: slices.json)*. E-42 read 1.1 % to 1.7 % of a core at 50,000 appends a second *(measured: E-42)*.
+
+### 5.5 Gates on every change
+
+The kernel page's 1 to 12, the server page's 13 to 17 and the client page's 18 to 21, then (the deriver page's are 27 on):
+
+22. `node tools/clock-lint.mjs` ends `ok clock-lint`, and `--selftest` passes; the walls gates of the server and client pages run it.
+23. `cargo test`: `wire`'s tape goldens and the tape event tables.
+24. From R4, on gate 16's 200 seeds: `tape-read`, `tape-calls` and `same-bytes`, both forms. From R5, `replay` on a shard: inside the 30-second loop if it fits, else nightly, as the kernel page's gate 8 says.
+25. From R7, the viewer test on three fixed `base` seeds *(a guess)*.
+26. Touched rules bite: `--off <id>` for each id of 4.1 whose marker a diff adds or moves (the kernel page's gate 10; the server page's gate 17 in the world).
+
+---
+
+## 6. Order of work
+
+Small commits, each green on 5.5. Sizes are lines with tests, each a guess.
+
+| Step | Commit | Green | Size | Waits on |
+|---|---|---|---|---|
+| R0.1 | SHAPES TE1 to TE8 | `ledger-gate` | text | nothing |
+| R0.2 | STATUS lines (7.4) | `ledger-gate` | text | nothing |
+| R1 | `wire::tape`: header, framing, each kind, the strict reader, a running FNV-1a; goldens | `wire`'s tests | 450 | nothing: starts now |
+| R2 | `tools/clock-lint.mjs` and `--selftest` | gate 22 | 150 | nothing: starts now; it reads what S1 and C1 write |
+| R3 | `kernel::tape`; `Node::step` records every input, line calls among them; markers `.1`, `.2`, `.3`, `.6`; the digest; the event tables. It lands inside the server page's S3, so Node is taped from its first commit | the tables; RP1 to RP4 bite there | 600 | R1; with the server page's S3 |
+| R4 | the world's side: tapes, the trap table, the stand-in journal, a red seed's trace, the hash; `tape-read`, `tape-calls`, `same-bytes` with `--again` | 200 `base` and `solo` seeds green; RC3; RP8 | 500 | the server page's S4 |
+| R5 | replay: `replay.rs`, its WASM entry, `world/replay.ts`, `world/seeds/`; the fault seed | `replay` on every seed; RP9; RP5's 1a twin | 450 | R3, R4 |
+| R6 | RC1 and RC2 on `still`; NOTES 52's count | the pins read | 200 | R4; the server page's S6 for reads |
+| R7 | the viewer and TEST-08's test | the test on fixed seeds; RP10 | 700 | R5; the client page's C6; the deriver; the server page's S3f (call 3, hop 9) and S5a (own asks, a server's write), not stage D |
+| R8 | the dashboard | its page from the 1,000-seed sweep | 250 | the server page's S8 |
+| R9 | the replay of one method call | every call of 50 `methods` seeds *(a guess)* replays `same`; RP11 | 400 | the server page's S7; the kernel's D1 and D2 |
+| R10 | 1b: the shell's recorder (2.12) | 1a's reader reads a real process's tapes | | 1b's shell |
+| R11 | 1b: `input-recorder.5`'s hook; a planted fault, three processes, a hard kill; nothing acknowledged lost (BUILD 4.3) | RP5 | | R10 |
+| R12 | 1b: member frames' batches by pointer; 7.2 item 1 | RC1 on real followers | | R10; Raft in Node |
+| R13 | 1b: RT1 and RT2 | recorded | | the quiet machine |
+| R14 | 1b: TEST-08 on a real run's dirs; a real tape replayed `same`; the split-socket test; 7.2 item 2 | | | R10 to R12 |
+
+1a is about 3,650 lines *(a guess)*. R1 and R2 start now; R3 goes in with Node, R4 waits on the full-stack world, R7 on the client's link and the deriver, R9 on the method. The 1b steps are named, not sized: 1b's page sizes them.
+
+---
+
+## 7. Risks, open points and owner points
+
+### 7.1 Risks
+
+1. **The recorder's cost in the world.** A digest after every input may push TEST-01's 200 seeds past 1 s; P2 read 287 ms with no recorder *(measured, provisional: V5-31, the probe sheet)*. If so, the world raises `every`, and a replay names a stretch of inputs, not one. R4 measures it.
+2. **TEST-08 is whole only in 1b.** 1a's tapes hold kind 18 where 1b's hold member frames; if Raft's move into Node slips, they differ by that kind, and the viewer reads both.
+3. **The digest on 1b's kernel thread.** PK1 is already past its bar (STATUS, 2026-12-06). RT1 times the digest; its reach is the builder's dial (2.4).
+4. **Reads on the tape.** A listener's first picture is many reads (NOTES 52); RC2 counts it.
+5. **A WASM trap ends the whole seed** (2.5): R11 shows a write surviving a fault, in 1b.
+
+### 7.2 Open points (the builder's, a line each in STATUS)
+
+1. **A follower's `APPEND` whose batches the step does not write** (2.3): the draft is a pointer, then the bytes whole after the step. Closes at R12.
+2. **The order of inputs from threads other than the kernel's** in 1b: the main thread's calls and `flow` on the link threads, `Sent` too (2.12). Closes at R14, beside ROWSTORE's mark model (slices.json, slice 1).
+3. **`every` and the window's size**: dials, set from R4 and from RT1 and RT2.
+
+### 7.3 Owner points (V5-40)
+
+1. **RT1's bar and OPS-11(d)'s number, due in 1b.** OPS-11(d)'s SHOULD half is on for 24 h at 3 % of a core or less within a stated disk budget; slices.json records it, not judges it *(checked)*. (A) No bar of its own: PERF-08 is judged with the recorder on, RT1's difference and RT2's share are recorded: no new speed bar, but a slow recorder shows only through PERF-08. (B) RT2's 3 % of a core becomes a judged bar in 1b: a speed bar, so the owner's; E-42 read 1.1 % to 1.7 % *(measured: E-42)*, so it would likely hold. (C) A bar on RT1's difference, such as commit p99 at most 5 % worse with the recorder on *(a guess)*: closest to what users feel, but a new number. This page leans to (A) until 1b's first reading.
+
+### 7.4 The builder's lines to log in stage 0
+
+Section 0's picks, a line each; TE1 to TE8; this page draws the 1a dashboard.
+
+---
+
+## Sources
+
+BUILD 2.1 to 2.5, 3.2, 3.4, 4.3, 6.1; LAYERS 0.4, 4.4; REQUIREMENTS TEST-01, TEST-02, TEST-08, OPS-11, DEV-07, DEV-08; E-42; SHAPES 0, 6, 7, 10, 11, 12; ROWSTORE 2, 7; NOTES 40, 52; slices.json; the ledger; the server, client, kernel and deriver pages; `crates/sim`, `crates/wire`, `crates/wasm`; probe P2; `tools/rule-scan.mjs`; `data`'s `data-5`; STATUS.
