@@ -794,7 +794,7 @@ fn each_refusal_is_named() {
     assert!(again(&members(&[1, 2])).is_ok());
     cases.push((members(&[2, 1]), Refused::BadLayout));
     cases.push((members(&[1, 1]), Refused::BadLayout));
-    // SUB: a selector, a partition's, a mode, a one-time read in log mode,
+    // SUB: a selector, a partition's link, a mode, a one-time read in log mode,
     // an empty key, a cursor out of order, a slot past 4,095, a count past
     // 4,096.
     let sub = |selector: u8, mode: u8, cursor: &[u8], key: &[u8]| {
@@ -807,8 +807,15 @@ fn each_refusal_is_named() {
     };
     assert!(again(&sub(1, 1, &[0], &[])).is_ok());
     cases.push((sub(4, 1, &[0], &[]), Refused::BadCode));
-    // A partition's link, with its key: slice 4's.
-    cases.push((sub(2, 1, &[0], &[1, 1, 1, b'a']), Refused::BadCode));
+    // A partition's link (V5-49 item 3): state mode, its key, its cursor
+    // its one slot or none; its log read is not built, and a cursor of two
+    // slots never fits.
+    assert!(again(&sub(2, 1, &[0], &[1, 1, 1, b'a'])).is_ok());
+    assert!(again(&sub(2, 1, &[1, 3, 0, 0, 1], &[1, 1, 1, b'a'])).is_ok());
+    cases.push((sub(2, 2, &[0], &[1, 1, 1, b'a']), Refused::BadCode));
+    cases.push((sub(2, 1, &[2, 3, 0, 0, 1, 9, 0, 0, 1], &[1, 1, 1, b'a']), Refused::BadCursor));
+    cases.push((sub(2, 1, &[0], &[0]), Refused::EmptyKey));
+    cases.push((sub(2, 1, &[0], &[2, 1, 1, b'a', 1, 1, b'b']), Refused::BadCount));
     cases.push((sub(1, 3, &[0], &[]), Refused::BadCode));
     cases.push((sub(3, 2, &[0], &[1, 1, 1, b'a']), Refused::BadCode));
     cases.push((sub(3, 1, &[0], &[0]), Refused::EmptyKey));

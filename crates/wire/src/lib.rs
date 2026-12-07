@@ -225,8 +225,9 @@ pub enum Refused {
     /// leader hint past its members.
     BadCode,
     /// A cursor's slots not in their one legal form (SHAPES 3.3): a count
-    /// past 4,096, slots that do not strictly rise, or a count of 0 where
-    /// the shape gives at least one slot.
+    /// past 4,096, slots that do not strictly rise, a count of 0 where the
+    /// shape gives at least one slot, or more than one slot in a
+    /// partition's `SUB` (7.6 field 6).
     BadCursor,
     /// An ask whose count of writes does not fit its kind (SHAPES 7.5 field
     /// 13): 1 for a write, 0 for a call and a hint, in slice 1; a write's or

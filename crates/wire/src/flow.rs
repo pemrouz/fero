@@ -5,12 +5,14 @@
 //! cursor's slots (3.3 fields 4 to 6, empty for "from now"), then the
 //! selector's body: for kinds 2 and 3, a partition's key as 5.1's row-key
 //! list of exactly one step, the partition (`record-key.1`). No flag in
-//! slice 1. Selector kinds read here: 1 the whole resource and 3 a
-//! one-time read, which is a `SUB` in state mode (11.8); modes 1 `state`
-//! and 2 `log`. Kind 2, one partition's link, is slice 4's in 11.8, so it
-//! is refused in slice 1 as a code this field does not name, whatever the
-//! owner answers on `connect` below a resource's root (client DESIGN 7.3
-//! item 3); its body would be a partition's key, as kind 3's is.
+//! slice 1. Selector kinds read here (11.8): 1 the whole resource, 2 one
+//! partition's link (since V5-49 item 3) and 3 a one-time read; modes 1
+//! `state` and 2 `log`. Kinds 2 and 3 are state mode alone: a one-time
+//! read is a `SUB` in state mode, and a partition's log read is not built
+//! in slice 1 (7.6 field 4), so until it is it does not decode. A
+//! partition's cursor names its slot alone (7.6 field 6), so it holds one
+//! slot at most; whether that slot is the partition's is the server's to
+//! check, which knows the group's count of slots.
 //!
 //! **`SNAP`**, a picture: the sub number, the format (`u16`, 1), the part
 //! in the flags (bit 0 first, bit 1 last), the picture's place (3.3 fields
@@ -71,8 +73,8 @@ use crate::Refused;
 
 /// Selector kind 1: the whole resource.
 pub const WHOLE: u8 = 1;
-/// Selector kind 2: one partition's link, slice 4's (11.8). The reader
-/// refuses it in slice 1.
+/// Selector kind 2: one partition's link, in state mode (11.8; V5-49 item
+/// 3).
 pub const PARTITION: u8 = 2;
 /// Selector kind 3: a one-time read of one partition, in state mode.
 pub const ONE_READ: u8 = 3;
@@ -111,15 +113,16 @@ pub struct Sub<'a> {
     pub sub: u64,
     /// Field 2.
     pub resource: [u8; 16],
-    /// Field 3: 1 or 3.
+    /// Field 3: 1, 2 or 3.
     pub selector: u8,
     /// Field 4: 1 or 2.
     pub mode: u8,
     /// Field 5.
     pub group: u16,
-    /// Field 6: the cursor's slots; none for "from now".
+    /// Field 6: the cursor's slots; none for "from now". For selector kind
+    /// 2, one slot at most.
     pub cursor: Slots<'a>,
-    /// Field 7: for selector kind 3, the partition's key: one step.
+    /// Field 7: for selector kinds 2 and 3, the partition's key: one step.
     pub key: Option<Steps<'a>>,
 }
 
@@ -167,19 +170,22 @@ fn row_key<'a>(r: &mut Reader<'a>) -> Result<Steps<'a>, Refused> {
 /// refused any.
 ///
 /// # Errors
-/// [`Refused::BadCode`] for a selector kind other than 1 or 3 (2, a
-/// partition's link, is slice 4's), a mode other than 1 or 2, or a
-/// one-time read in log mode; [`Refused::EmptyKey`] for a partition's key
-/// with no step, [`Refused::BadCount`] for one of more than one step;
-/// [`Refused::Trailing`]; and as
-/// [`Reader::slots`] and the readers of each field.
+/// [`Refused::BadCode`] for a selector kind other than 1, 2 or 3, a mode
+/// other than 1 or 2, or a partition's link or a one-time read in log
+/// mode; [`Refused::EmptyKey`] for a partition's key with no step,
+/// [`Refused::BadCount`] for one of more than one step;
+/// [`Refused::BadCursor`] for a partition's link whose cursor names more
+/// than one slot; [`Refused::Trailing`]; and as [`Reader::slots`] and the
+/// readers of each field.
 pub fn sub(body: &[u8]) -> Result<Sub<'_>, Refused> {
     let mut r = Reader::new(body);
     let sub = r.varint()?;
     let resource = r.take16()?;
     let selector = r.u8()?;
     let mode = r.u8()?;
-    if !matches!(selector, WHOLE | ONE_READ) || !matches!(mode, STATE | LOG) || (selector == ONE_READ && mode != STATE)
+    if !matches!(selector, WHOLE | PARTITION | ONE_READ)
+        || !matches!(mode, STATE | LOG)
+        || (selector != WHOLE && mode != STATE)
     {
         return Err(Refused::BadCode);
     }
@@ -190,6 +196,10 @@ pub fn sub(body: &[u8]) -> Result<Sub<'_>, Refused> {
     let key = if selector == WHOLE { None } else { Some(row_key(&mut r)?) };
     if key.is_some_and(|k| k.left() != 1) {
         return Err(Refused::BadCount);
+    }
+    // A partition's cursor names the partition's slot alone (7.6 field 6).
+    if selector == PARTITION && cursor.left() > 1 {
+        return Err(Refused::BadCursor);
     }
     if !r.is_done() {
         return Err(Refused::Trailing);
