@@ -694,6 +694,9 @@ const CASES: &[(&str, Case)] = &[
     ("bad-record-mark-no-bit", Bad(Form::Record, Refused::BadMark)),
     ("bad-record-mark-plain-stream", Bad(Form::Record, Refused::BadMark)),
     ("bad-record-bare-mark-no-bit", Bad(Form::Record, Refused::BadKind)),
+    ("bad-record-bare-mark-plain-stream", Bad(Form::Record, Refused::BadMark)),
+    ("bad-record-outcome-mark-plain-stream", Bad(Form::Record, Refused::BadMark)),
+    ("bad-record-outcome-mark-no-bit", Bad(Form::Record, Refused::BadMark)),
     ("bad-record-flags-zero", Bad(Form::Record, Refused::EmptyFlags)),
     ("bad-record-change-past-length", Bad(Form::Record, Refused::PastEnd)),
     ("batch-empty", Good(Meaning::Batch(HEAD, &[]))),
@@ -749,6 +752,9 @@ const CASES: &[(&str, Case)] = &[
     ("ask-mark", Good(Meaning::AskMark(9))),
     ("bad-ask-mark-slot", Bad(Form::AskMark, Refused::BadSlot)),
     ("bad-ask-mark-no-bit", Bad(Form::AskMark, Refused::BadKind)),
+    ("bad-ask-mark-type", Bad(Form::AskMark, Refused::BadKind)),
+    ("bad-ask-mark-at", Bad(Form::AskMark, Refused::BadKind)),
+    ("bad-ask-mark-more", Bad(Form::AskMark, Refused::BadKind)),
     ("bad-ask-mark-type-3", Bad(Form::AskMark, Refused::MustUnderstand)),
     ("bad-ask-guard-7", Bad(Form::AskWrite, Refused::BadGuard)),
     ("bad-ask-kind-outcome", Bad(Form::AskWrite, Refused::BadKind)),
@@ -1105,8 +1111,9 @@ fn read<'a>(form: Form, r: &mut Reader<'a>) -> Result<Meaning<'a>, Refused> {
         }
         Form::Value => Meaning::Decoded(r.value_tree()?),
         Form::Change => {
-            // As an ask's write reads it: a kind byte of record kind 0 with
-            // no mark and no more flags, then the change.
+            // A change alone, as in an ask's write: a kind byte of record
+            // kind 0 with no more flags, then the change. Bit 6 is refused
+            // too: a change alone has no stream for a mark to agree with.
             let mut c = *r;
             let kind = c.u8()?;
             if record_kind(kind) != KIND_CHANGE || kind & (HAS_MARK | HAS_MORE) != 0 {
