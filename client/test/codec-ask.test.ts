@@ -83,3 +83,21 @@ test('asks: a change of an unknown type writes nothing', () => {
     assert.equal(w.n, 1)
   }
 })
+
+test('asks: change type 3 is refused before any other fault in a write\'s kind byte', () => {
+  // The write after the kind byte: row key "u1", a field path of 0 steps, the value null, no
+  // guard; 0x83 carries an empty more-flags byte first. SHAPES 11.11 rule 3: a code a reader
+  // must understand wins over the record kind and bit 7, as wire's ask_write reads it.
+  const body = '010102753100' + '01' + '00'
+  for (const kind of [0x03, 0x07, 0x0b, 0x0f, 0x43, 0x47, 0x83, 0xc7]) {
+    const b = bytes(hex(Uint8Array.of(kind)) + (kind & 0x80 ? '01' : '') + body)
+    readRefuses(b, readAskWrite, 'MustUnderstand')
+    readRefuses(b, readAskItem, 'MustUnderstand')
+  }
+  // The same bytes without type 3 keep their own faults.
+  for (const kind of [0x04, 0x0c, 0x44, 0x80, 0xc4]) {
+    const b = bytes(hex(Uint8Array.of(kind)) + (kind & 0x80 ? '01' : '') + body)
+    readRefuses(b, readAskWrite, 'BadKind')
+    readRefuses(b, readAskItem, 'BadKind')
+  }
+})

@@ -26,7 +26,7 @@ import { type Guard, putAskMark, putAskWrite, readAskItem, readAskWrite } from '
 const GOLDEN = new URL('../../crates/wire/golden/', import.meta.url)
 
 /** At least this many files are checked: every file of SHAPES 1 to 5 and an ask's items, at M1. */
-const BUILT_AT_LEAST = 122
+const BUILT_AT_LEAST = 124
 
 type J = any
 

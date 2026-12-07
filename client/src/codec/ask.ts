@@ -14,7 +14,8 @@
 // taken unguarded.
 //
 // A write's kind byte has record kind 0 and bit 7 clear: an ask's more flags have no fields
-// yet. Another record kind, or bit 7, is refused BadKind; change type 3 MustUnderstand. The
+// yet. Change type 3 is refused MustUnderstand before anything else in the byte (SHAPES 11.11
+// rule 3); then another record kind, or bit 7, is refused BadKind. The
 // change's bytes are a record's field 11 as they stand, so the leader copies them once, and a
 // resend puts a fresh head before the same bytes (write-surface.2).
 //
@@ -132,8 +133,11 @@ export const readAskWrite = (r: Reader): AskWrite => {
   const at = r.at
   try {
     const kind = r.u8()
+    // Change type 3 wins over any other fault in the byte, as in a record (SHAPES 11.11
+    // rule 3): a must-understand code first, then the record kind and bit 7.
+    const type = typeOf(kind)
     if (recordKind(kind) !== KIND_CHANGE || kind & HAS_MORE) throw new Refused('BadKind')
-    const change = readChange(r, typeOf(kind), (kind & HAS_AT) !== 0)
+    const change = readChange(r, type, (kind & HAS_AT) !== 0)
     const guard = readGuard(r)
     return { change, guard, marked: (kind & HAS_MARK) !== 0 }
   } catch (e) {
