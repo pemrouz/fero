@@ -7,9 +7,9 @@
 //! last sequence the batch gave it. The same walk keeps each slot's last
 //! sequence applied, and raises a slot's floor when its sequences skip,
 //! since the ring then misses a record of the slot. It also copies the
-//! records of each partition a live subscriber of the group holds into
-//! that partition's part ([`crate::part`]), so a batch is walked once
-//! whatever its subscribers hold.
+//! records of each partition a member of the group holds (live, or
+//! waiting for its picture) into that partition's part ([`crate::part`]),
+//! so the apply walks a batch once whatever its subscribers hold.
 //!
 //! **The hand-out** (`subscribe.6`): the batch joins the ring, then each
 //! live subscription of the group gets it, in order: a local one as an

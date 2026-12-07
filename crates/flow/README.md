@@ -47,7 +47,7 @@ the effects first.
 | `NeedLog` | A log reader is below the ring: gives `LogFrom` at once, then feeds the group's committed entries below log index `to` as `Past`, oldest first, a few a step under `Dials::past_cap` (`Links::dials`). A second one for the same reader moves the feed's end. |
 | `Past` | Log mode: the batch the last `Past` fed goes up whole; copies it into a kind 1 item. |
 | `Close` | Closes the link `backpressure`, after the frame before it. |
-| `Fault` | A committed batch did not read. It never happens: the kernel read the same bytes. For an applied batch the group serves no more; for a fed one, that reader alone ended `retry`. |
+| `Fault` | Node gave what flow cannot take; it never happens. Its `Cause`: bytes that did not read, or an index `Applied` skipped. After an `Applied`, every subscription of the group ended `retry` and the group serves no more; after a `LogFrom` or a `Past`, that reader alone ended `retry`. |
 
 **A `SUB`** ends `bad-cursor` when it names another resource, a mode the
 link does not take in slice 1 (log mode only on the local link), a cursor of
@@ -69,12 +69,18 @@ Then:
 **The ring** keeps a group's last batches under a byte cap, with each
 slot's floor: the highest sequence of the slot it may not hold. A floor
 rises when the ring drops a batch, and when the fold took records flow
-never saw.
+never saw. The cap counts what the ring keeps: each batch's bytes, 16
+bytes for each slot it touched and 256 for its entry, and each part's
+records and partition key and 160 for the part, fixed charges for what a
+64-bit build lays out, so the ring drops the same batches on every
+machine (`Links::ring`). A part a later walk builds counts from then, and
+the ring drops to fit at its next batch. Node feeds `Applied` for every
+committed index, so the ring has no hole: an index past the next is a
+`Fault` of the group.
 
 **The log read below the ring** (`src/log.rs`): `NeedLog`'s `to` is the log
 index of the ring's first entry, one past the last applied when the ring
-holds none, 0 when none was, and past any index `Applied` skipped, since
-the ring has a hole there. `LogFrom` ends the reader `expired` when a
+holds none, 0 when none was. `LogFrom` ends the reader `expired` when a
 cursor slot (0 for one it leaves out) is below its position at the cut,
 with the cut's positions, or when the log starts past `to`, with the
 ring's floors. Each `Past` from `first` on is read strictly; none goes up
@@ -82,8 +88,9 @@ before the first with a record past the cursor, and from it on each batch
 goes up whole (`subscribe.6`); an empty entry goes nowhere. A replayed
 index is passed over; one past the next, or a `Past` before `LogFrom`,
 ends the reader `retry` (`subscribe.7`); one that does not read, or a
-`LogFrom` whose cut flow cannot read, ends it `retry` with a `Fault`. Once every index below `to` is fed, the reader
-joins the ring at its first entry at or past `to`. A ring drop during the
+`LogFrom` whose cut flow cannot read, ends it `retry` with a `Fault`.
+Once every index below `to` is fed, the reader joins the ring at its
+first entry at or past `to`. A ring drop during the
 feed raises `to`, with `NeedLog` again; a later `LogFrom` that finds the
 log cut past the feed's next index ends a reader that had a batch go up
 `expired`, and checks one that had not as at the first. A `LogFrom` or
@@ -93,14 +100,16 @@ log cut past the feed's next index ends a reader that had a batch go up
 of its partition: a change or an outcome whose row key's first step is the
 partition's, tag and bytes both. They are copied once into a part the
 batch keeps, shared by every subscriber of the partition, its checksum
-worked out once. The group keeps the partitions its members hold; the walk
-that reads a batch's slots builds their parts, and reads a record's
-partition only while one is held. A part a later subscriber needs, of a
-batch walked before its partition was held, is built in one more walk of
-that batch, which builds every partition's part, so a batch is walked at
-most twice (`Counts::walks`). A batch keeps only the parts that hold a
-record, at most its own bytes (`Links::parts`), and a part's run holds
-the part alone, not its batch. A part names the partition's slot alone, at
+worked out once. The group keeps the partitions its members hold, each
+hold numbered as it begins; the walk that reads a batch's slots builds
+their parts, reads a record's partition only while one is held, and
+notes how many holds had begun. A part a later subscriber needs, of a
+batch last walked before its partition's hold began, is built in one
+more walk of that batch, which builds the part of every partition held
+then, so subscribers that join in one step share a walk and a partition
+no member holds gets no part (`Counts::walks`). A batch keeps only the
+parts that hold a record (`Links::parts`), and a part's run holds the
+part alone, not its batch. A part names the partition's slot alone, at
 the batch's last sequence there, so a bare mark there moves the cursor
 too; a kind a reader may skip names no slot. A batch with no record of the
 partition is no run.
@@ -130,8 +139,8 @@ link closes; so too when a round holds runs back and frames nothing with
 nothing in flight, since no `Sent` will come to make room. A link past its
 cap takes no new `SUB`. A link's subscriptions take turns in its frames.
 
-The dials, each a guess: the ring's cap 4 MiB (it counts batches alone, as
-a batch's parts hold at most its bytes), the queue's 8 MiB, a picture's
+The dials, each a guess: the ring's cap 4 MiB (it counts what the ring
+keeps, as above), the queue's 8 MiB, a picture's
 part 1 MiB, the bytes of flow's messages a frame takes, 2 MiB of the
 frame's 4 MiB, and the bytes of `Past` Node feeds a reader a step, 1 MiB.
 
@@ -150,7 +159,8 @@ is owed once and in order, and ends `expired` only when the log no longer
 holds one. `tests/plants.rs` switches each of the
 twelve markers off in turn and checks that a row it names goes red, and
 that every marker has a plant. `tests/rules.rs` reads the source for what
-the crate must not use.
+the crate must not use. Two unit tests in the source hold a part's run to
+its part alone, and the ring's charges to what a 64-bit build lays out.
 
 ```
 cargo test --release -p flow
