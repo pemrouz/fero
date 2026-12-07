@@ -509,6 +509,13 @@ impl FullWorld {
         s.tapes.push(Tape::new(&Header { epoch: u64::from(s.life), member: member_id(server) }, 1));
         s.read.push(0);
         s.up = true;
+        // The trap table names the new life's tape at once, with no step
+        // under way: an empty room, so a trap before its first step reads
+        // none of the old life's tape as this one's.
+        let t = &s.tapes.last().expect("pushed above").buf;
+        let (ptr, len) = (crate::num::addr(t.as_ptr()), len64(t));
+        let at = ix(3 * server);
+        self.trap[at..at + 3].copy_from_slice(&[ptr, len, len]);
     }
 
     // ---- Node's steps ----
@@ -1683,7 +1690,7 @@ impl World for FullWorld {
 mod tests {
     use super::*;
     use crate::exec::Exec;
-    use crate::full_client::{run_full_seed, Driver};
+    use crate::full_client::{finish, heal, Driver};
     use kernel::flow::Dials;
 
     /// A client's events in the WASM export's form: its first is the up of
@@ -1790,25 +1797,44 @@ mod tests {
     }
 
     /// Each life's tape reads whole, its header naming the life and the
-    /// server, and the trap table names the last life's tape and the room
-    /// kept for its last step.
+    /// server, and the trap table names the last life's tape: its length
+    /// before the step is where the last step's record starts (its input's
+    /// event, then the digest's), and the room kept for that step holds it. Every server crashes before the
+    /// heal, so each has a second life whatever the seed's chaos drew.
     #[test]
     fn each_life_s_tape_reads_whole_and_the_trap_table_names_the_last() {
         let cfg = FullConfig::BASE;
         let mut e = Exec::new(FullWorld::new(cfg));
         let mut d = Driver::new(cfg);
-        let _ = run_full_seed(&mut e, &mut d, 3);
+        e.begin(3, cfg.chaos);
+        d.reset(3);
+        d.run_to_end(&mut e);
+        let now = e.now();
+        for s in 0..cfg.servers {
+            let _ = e.crash_now(s, now);
+        }
+        heal(&mut e, &mut d);
+        let _ = finish(&mut e, &d);
         let w = e.world();
         let mut keys = wire::Keys::new();
         for s in 0..cfg.servers {
             assert!(w.life(s) > 1, "server {s} restarted at the heal");
+            let mut last = 0;
             for life in 1..=w.life(s) {
-                let mut r = wire::num::Reader::new(w.tape(s, life));
+                let t = w.tape(s, life);
+                let start = wire::num::Reader::new(t);
+                let mut r = start;
                 let h = r.tape_header().expect("a tape's header reads");
                 assert_eq!((h.epoch, h.member), (u64::from(life), member_id(s)));
                 let mut n = 0;
                 while !r.is_done() {
-                    let _ = r.tape_event_in(&mut keys).expect("each event of a tape reads");
+                    let at = len64(r.since(start));
+                    let e = r.tape_event_in(&mut keys).expect("each event of a tape reads");
+                    // A step's record is its input's event, then the
+                    // digest's (kind 17).
+                    if !matches!(e, Event::Digest { .. }) {
+                        last = at;
+                    }
                     n += 1;
                 }
                 assert!(n > 0, "server {s} life {life}: a tape with no event");
@@ -1816,7 +1842,32 @@ mod tests {
             let t = w.tape(s, w.life(s));
             let trap = &w.trap_table()[ix(3 * s)..ix(3 * s + 3)];
             assert_eq!(trap[0], crate::num::addr(t.as_ptr()));
+            assert_eq!(trap[1], last, "server {s}: the row's length before the step is where its last record starts");
             assert!(trap[1] < len64(t) && len64(t) <= trap[2], "{trap:?} {}", len64(t));
         }
+    }
+
+    /// A restart points its server's row of the trap table at the new
+    /// life's tape at once, with an empty room, before the life's first
+    /// step (the recorder page 2.5).
+    #[test]
+    fn a_restart_points_its_trap_row_at_the_new_life_s_tape() {
+        let cfg = FullConfig::SOLO;
+        let mut e = Exec::new(FullWorld::new(cfg));
+        let mut d = Driver::new(cfg);
+        e.begin(1, cfg.chaos);
+        d.reset(1);
+        while !(e.world().servers[0].up && e.world().counters.node_steps > 20) {
+            match e.step() {
+                crate::exec::Outside::End => panic!("server 0 never made 20 steps"),
+                o => d.on(&mut e, o),
+            }
+        }
+        let now = e.now();
+        assert!(e.crash_now(0, now) && e.restart_now(0));
+        let w = e.world();
+        let t = w.tape(0, w.life(0));
+        let header = len64(t);
+        assert_eq!(w.trap_table()[..3], [crate::num::addr(t.as_ptr()), header, header]);
     }
 }
