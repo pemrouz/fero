@@ -6,14 +6,23 @@ use sim::exec::Exec;
 use sim::full::{FullConfig, FullWorld};
 use sim::full_client::{run_full_seed, Driver};
 
-/// The plants, each with the monitor that must catch it.
-const PLANTS: [(&str, &str); 6] = [
-    ("slot-table.3", "node-asks"),
-    ("cluster-version.1", "frames"),
-    ("links.1", "frames"),
-    ("links.2", "world"),
-    ("links.3", "frames"),
-    ("links.5", "frames"),
+/// The plants, each with the monitor that must catch it and a piece of
+/// that monitor's text, so a row fails when another check of the same
+/// monitor catches it first.
+const PLANTS: [(&str, &str, &str); 9] = [
+    ("slot-table.3", "node-asks", "with no answer after"),
+    ("cluster-version.1", "frames", "a frame of version 0"),
+    ("links.1", "frames", "two member links up to one peer"),
+    ("links.2", "world", "names project"),
+    ("links.3", "frames", "after a frame it must refuse"),
+    ("links.5", "frames", "on a frame it must take"),
+    // N1, on `base` though 4.2 names `leader`: a copy dropped, not
+    // refused, is an ask open when the seed ends.
+    ("route-forward.1", "node-asks", "with no answer at the end"),
+    // N4: a copy forwarded again has no answer by its deadline.
+    ("client-sessions.14", "node-asks", "has no answer at its deadline"),
+    // The kernel's site: a leader's answers go before their commit.
+    ("writer-judging.10", "finish", "told `done` at"),
 ];
 
 /// The first seed of `cfg` a plant of `id` turns red, and its text.
@@ -43,14 +52,17 @@ fn first_red(cfg: FullConfig, id: &'static str, seeds: u64, readers: bool) -> Op
 
 /// A plant the reader watch catches, with local readers below a small
 /// ring: each batch of the group to each subscription.
-const READER_PLANTS: [(&str, &str); 1] = [("subscribe.6", "flow")];
+const READER_PLANTS: [(&str, &str, &str); 1] = [("subscribe.6", "flow", "skipped the batch")];
 
 #[test]
 fn each_base_plant_is_caught_by_its_monitor() {
     let rows = PLANTS.iter().map(|r| (r, false)).chain(READER_PLANTS.iter().map(|r| (r, true)));
-    for (&(id, monitor), readers) in rows {
+    for (&(id, monitor, piece), readers) in rows {
         let red = first_red(FullConfig::BASE, id, 20, readers);
         let (seed, text) = red.unwrap_or_else(|| panic!("{id}: no seed of 20 red"));
-        assert!(text.starts_with(&format!("monitor: {monitor}:")), "{id}: seed {seed} red by another: {text}");
+        assert!(
+            text.starts_with(&format!("monitor: {monitor}:")) && text.contains(piece),
+            "{id}: seed {seed} red by another check: {text}"
+        );
     }
 }
