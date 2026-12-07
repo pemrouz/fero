@@ -31,7 +31,7 @@ pub enum Refused {
     BigVarint,
     /// A text that is not UTF-8.
     NotUtf8,
-    /// A value tag that is not a value (0, or 11 and up).
+    /// Value tag 0, which is never a value (SHAPES 11.2).
     BadTag,
     /// A float (tag 6) that holds a whole number of `i32` other than -0,
     /// whose one form is tag 5 (SHAPES 4).
@@ -53,7 +53,9 @@ pub enum Refused {
     EmptyKey,
     /// Kind bits that do not fit together, or that the form never has.
     BadKind,
-    /// A kind or type a reader must understand and this one does not.
+    /// A kind or type a reader must understand and this one does not, or a
+    /// value tag past the base set, 11 and up, whose body fits (SHAPES
+    /// 11.2, 11.11).
     MustUnderstand,
     /// An outcome that is not 1 to 3, a refusal code of 0, or an outcome's
     /// key with a field-path step.
@@ -423,7 +425,15 @@ impl<'a> Reader<'a> {
                 Ok(Value::Array(items))
             }
             10 => Ok(Value::Bytes(self.bytes()?)),
-            _ => Err(Refused::BadTag),
+            0 => Err(Refused::BadTag),
+            _ => {
+                // Past the base set (SHAPES 11.2): a length, then a body
+                // that no layout reads yet. Every value tag must be
+                // understood, so once the body is there it is refused.
+                let n = self.varint()?;
+                self.take(n)?;
+                Err(Refused::MustUnderstand)
+            }
         }
     }
 
@@ -1018,6 +1028,16 @@ mod tests {
         let mut b = Vec::new();
         put_ask_write(&mut b, &AskWrite { change, guard: Guard::Version(past), mark: false });
         assert_eq!(Reader::new(&b).ask_write(), Err(Refused::SeqTooBig));
+    }
+
+    #[test]
+    fn a_value_tag_past_the_base_set_must_be_understood() {
+        assert_eq!(Reader::new(&[0x00]).value(), Err(Refused::BadTag));
+        assert_eq!(Reader::new(&[0x0b, 0x00]).value(), Err(Refused::MustUnderstand));
+        assert_eq!(Reader::new(&[0xff, 0x02, 0xaa, 0xbb]).value(), Err(Refused::MustUnderstand));
+        assert_eq!(Reader::new(&[0x09, 0x01, 0x0d, 0x00]).value(), Err(Refused::MustUnderstand));
+        assert_eq!(Reader::new(&[0x0b]).value(), Err(Refused::PastEnd));
+        assert_eq!(Reader::new(&[0x0c, 0x03, 0xaa]).value(), Err(Refused::PastEnd));
     }
 
     #[test]

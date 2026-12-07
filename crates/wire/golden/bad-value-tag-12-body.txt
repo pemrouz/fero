@@ -1,0 +1,4 @@
+= {"form":"value","refused":"MustUnderstand"}
+0c     # SHAPES 11.2 value tag 12, a blob reference: past the base set, so its length follows; it must be understood (11.11); refused
+02     # SHAPES 11.2 its body's length, a varint, 2
+aa bb  # SHAPES 11.2 its body, which no layout reads yet

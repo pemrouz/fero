@@ -31,9 +31,15 @@
 //! **One legal form.** A value has one form in bytes, so a strict read shows
 //! bytes canonical (SHAPES 1). The strict read, [`Reader::value`], refuses
 //! by name, and leaves the reader where it was:
-//! - a tag SHAPES 4 does not give, 0 or 11 and up ([`Refused::BadTag`]).
-//!   Tags 11 to 13 are kept by name with no layout yet, and every value tag
-//!   must be understood (SHAPES 11.2), so all of them are refused here;
+//! - tag 0, which is never a value ([`Refused::BadTag`]);
+//! - a tag past the base set, 11 and up ([`PAST_BASE`]), whose body's
+//!   length fits ([`Refused::MustUnderstand`]). Such a tag is followed by a
+//!   `varint` length of its body, so a reader can step over it, but every
+//!   value tag must be understood (SHAPES 11.2, 11.11), and this reader
+//!   knows none past the base set: tags 11 to 13 are kept by name with no
+//!   layout yet. A length or body that does not read is refused as a
+//!   `bytes` read refuses it (a length longer than its shortest form, or
+//!   bytes that end too soon);
 //! - a float that holds a whole number of `i32` other than -0
 //!   ([`Refused::IntAsFloat`]): tag 5 is its one legal form;
 //! - a NaN in other bits than [`NAN`] ([`Refused::OtherNan`]): `Object.is`
@@ -94,6 +100,11 @@ pub const OBJECT: u8 = 8;
 pub const ARRAY: u8 = 9;
 /// Tag 10: `bytes`.
 pub const BYTES: u8 = 10;
+/// The first tag past the base set (SHAPES 11.2). A tag from it up is
+/// followed by a `varint` length of its body; this reader knows none of
+/// them, and every value tag must be understood, so each whose body's
+/// length fits is refused, [`Refused::MustUnderstand`].
+pub const PAST_BASE: u8 = 11;
 
 /// The one legal form of a NaN (SHAPES 4): the quiet NaN, its sign clear,
 /// with no payload.
@@ -400,7 +411,19 @@ fn walk(r: &mut Reader<'_>, around: u32, mut check: Check<'_>) -> Result<Walked,
             }
             Ok(Walked::around(tag, inner))
         }
+        PAST_BASE.. => Err(past_base(r)),
         _ => Err(Refused::BadTag),
+    }
+}
+
+/// A value of a tag past the base set, its tag read: why it is refused. Its
+/// body's length and the body are read as `bytes` are, so a body that does
+/// not fit is refused as bytes that end too soon are; one that fits, as a
+/// tag this reader must understand and does not (SHAPES 11.2, 11.11).
+fn past_base(r: &mut Reader<'_>) -> Refused {
+    match r.bytes() {
+        Ok(_) => Refused::MustUnderstand,
+        Err(e) => e,
     }
 }
 
@@ -452,8 +475,10 @@ impl<'a> Reader<'a> {
     /// # Errors
     /// [`Refused::BadTag`], [`Refused::IntAsFloat`], [`Refused::OtherNan`],
     /// [`Refused::IntTooBig`], [`Refused::DuplicateKey`] and
-    /// [`Refused::TooDeep`] for a value SHAPES 4 makes illegal, and as [`Reader::varint`] and [`Reader::text`] for
-    /// its parts. A refused read leaves the reader where it was.
+    /// [`Refused::TooDeep`] for a value SHAPES 4 makes illegal,
+    /// [`Refused::MustUnderstand`] for a tag past the base set, and as
+    /// [`Reader::varint`] and [`Reader::text`] for its parts. A refused read
+    /// leaves the reader where it was.
     #[inline]
     pub fn value(&mut self, keys: &mut Keys) -> Result<&'a [u8], Refused> {
         self.walked(Check::Strict(keys)).map(|(v, _)| v)
@@ -563,6 +588,7 @@ fn tree(r: &mut Reader<'_>) -> Result<Value, Refused> {
             }
             Value::Array(items)
         }
+        PAST_BASE.. => return Err(past_base(r)),
         _ => return Err(Refused::BadTag),
     })
 }
@@ -615,6 +641,7 @@ pub fn part(v: &[u8]) -> Result<Part<'_>, Refused> {
         BYTES => Part::Bytes(r.bytes()?),
         OBJECT => Part::Object(Fields { left: r.varint()?, r }),
         ARRAY => Part::Array(Items { left: r.varint()?, r }),
+        PAST_BASE.. => return Err(past_base(&mut r)),
         _ => return Err(Refused::BadTag),
     })
 }

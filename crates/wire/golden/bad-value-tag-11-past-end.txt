@@ -1,0 +1,4 @@
+= {"form":"value","refused":"PastEnd"}
+0b  # SHAPES 11.2 value tag 11, a sealed value: past the base set, so its length follows
+03  # SHAPES 11.2 its body's length, a varint, 3
+aa  # SHAPES 11.2 its body: one byte, then the bytes end before it does; refused, as bytes that end too soon are
