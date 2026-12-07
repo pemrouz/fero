@@ -7,7 +7,9 @@
 //! 4. hand over each message that is due, in the order it was sent;
 //! 5. maybe one client write;
 //! 6. tick each live server;
-//! 7. tick each client, in a world that has clients.
+//! 7. tick each client, in a world that has clients;
+//! 8. in a world whose starts run outside, give a turn to each live server
+//!    whose main thread a step woke ([`World::woken`]).
 //!
 //! Every choice comes from the seed. Every step is hashed into the trace:
 //! first the event, then what the world did because of it, then the fate of
@@ -25,11 +27,15 @@
 //!
 //! A world may run some steps **outside**, in JavaScript, which Rust cannot
 //! wait on in a WASM call. [`Exec::step`] runs the seed until the next such
-//! step and says which; the caller runs it and calls again. So far one kind
-//! comes, a life's start ([`Outside::Start`]), in a world that says its
-//! starts run outside ([`World::starts_outside`]): after [`Exec::begin`],
-//! for each server, and after each restart. [`Exec::tick`] runs the same
-//! code for a world with no outside step (the server's design, 2.1).
+//! step and says which; the caller runs it and calls again. A life's start
+//! ([`Outside::Start`]) comes in a world that says its starts run outside
+//! ([`World::starts_outside`]): after [`Exec::begin`], for each server, and
+//! after each restart; such a world also gives each woken server its turn
+//! ([`Outside::Turn`]). A world whose clients run outside
+//! ([`World::clients_outside`]) stops after each message it hands a client
+//! ([`Outside::Deliver`]) and after each client's tick
+//! ([`Outside::ClientTick`]). [`Exec::tick`] runs the same code for a world
+//! with no outside step (the server's design, 2.1, as built at S2 and S4a).
 
 use crate::net::{Envelope, Net, MAX_DELAY};
 use crate::num::ix;
@@ -141,6 +147,14 @@ pub enum Outside {
     /// A life of `server` starts: its app code runs. A step after `begin`
     /// and after each restart.
     Start { server: u32 },
+    /// The main thread of `server` takes its turn: a step woke it since
+    /// its last turn (phase 8).
+    Turn { server: u32 },
+    /// A message reached `client`, whose code runs outside: the world has
+    /// filed it (phase 4).
+    Deliver { client: u32 },
+    /// `client` has ticked, and its code runs outside (phase 7).
+    ClientTick { client: u32 },
     /// The run has ticked the chaos's `ticks`. Call [`Exec::end`] for its
     /// outcome.
     End,
@@ -165,6 +179,35 @@ pub trait World {
     /// `begin`. False unless a world says so.
     fn starts_outside(&self) -> bool {
         false
+    }
+    /// True if a client's code runs outside Rust: [`Exec::step`] stops with
+    /// [`Outside::Deliver`] after each message it hands a client, and with
+    /// [`Outside::ClientTick`] after each client's tick, and the loops that
+    /// refuse a world whose starts run outside refuse this one too. Read at
+    /// [`Exec::new`] and at each `begin`. False unless a world says so.
+    fn clients_outside(&self) -> bool {
+        false
+    }
+    /// In a world whose starts run outside, asked in phase 8 of each tick
+    /// for each live server: whether a step woke its main thread since the
+    /// world was last asked. True gives the server a turn
+    /// ([`Outside::Turn`]). False unless a world says so.
+    fn woken(&mut self, server: u32) -> bool {
+        let _ = server;
+        false
+    }
+    /// A message the chaos lost, or one the network could not deliver, its
+    /// receiver down or its path cut. Dropped unless a world says otherwise.
+    /// It draws nothing and adds nothing to the trace.
+    fn dropped(&mut self, from: u32, to: u32, msg: Self::Msg) {
+        let _ = (from, to, msg);
+    }
+    /// A server's links are cut until the tick `until`, all of them or, for
+    /// `peers`, those to other servers: by the chaos, [`Exec::cut_now`] or
+    /// [`Exec::cut_peers_now`]. An `until` at or before `now` ends a cut.
+    /// Nothing unless a world says otherwise.
+    fn cut(&mut self, server: u32, now: u32, until: u32, peers: bool) {
+        let _ = (server, now, until, peers);
     }
     /// Back to the first state, for this seed.
     fn reset(&mut self, seed: u64);
@@ -211,6 +254,7 @@ const T_END: u8 = 0x0b;
 const T_CLIENT_TICK: u8 = 0x0c;
 const T_CUT_PEERS: u8 = 0x0d;
 const T_START: u8 = 0x0e;
+const T_TURN: u8 = 0x0f;
 
 /// Where a run stands between two calls of [`Exec::step`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -220,6 +264,13 @@ enum At {
     /// In phase 3 of the tick that is running, about to look at server
     /// `next`.
     Restarts { next: u32 },
+    /// In phase 4, with the messages still to hand over in `due`, the next
+    /// one last.
+    Messages,
+    /// In phase 7, about to tick the client at endpoint `next`.
+    Clients { next: u32 },
+    /// In phase 8, about to look at server `next`.
+    Turns { next: u32 },
 }
 
 /// The executive around one world.
@@ -238,6 +289,8 @@ pub struct Exec<W: World> {
     due: Vec<Envelope<W::Msg>>,
     /// The world's answer to [`World::starts_outside`].
     outside: bool,
+    /// The world's answer to [`World::clients_outside`].
+    clients_out: bool,
     /// Where the run stands.
     at: At,
     /// The starts not yet given, in the order they came.
@@ -253,6 +306,7 @@ impl<W: World> Exec<W> {
         let alive = vec![true; ix(n + k)];
         let down_until = vec![0; ix(n + k)];
         let outside = world.starts_outside();
+        let clients_out = world.clients_outside();
         Exec {
             world,
             chaos: Chaos::CALM,
@@ -266,6 +320,7 @@ impl<W: World> Exec<W> {
             outbox: Vec::new(),
             due: Vec::new(),
             outside,
+            clients_out,
             at: At::Between,
             starts: VecDeque::new(),
         }
@@ -337,6 +392,7 @@ impl<W: World> Exec<W> {
         self.starts.clear();
         self.world.reset(seed);
         self.outside = self.world.starts_outside();
+        self.clients_out = self.world.clients_outside();
         self.trace.u8(T_SEED);
         self.trace.varint(seed);
         if self.outside {
@@ -357,15 +413,30 @@ impl<W: World> Exec<W> {
                 self.trace.varint(u64::from(server));
                 return Outside::Start { server };
             }
-            match self.at {
-                At::Between => {
-                    if self.now >= self.chaos.ticks {
-                        return Outside::End;
-                    }
-                    self.open_tick();
-                }
-                At::Restarts { next } => self.restarts(next),
+            if self.at == At::Between && self.now >= self.chaos.ticks {
+                return Outside::End;
             }
+            if let Some(o) = self.advance() {
+                return o;
+            }
+        }
+    }
+
+    /// Runs the tick from where it stands to the next stop: a phase's end,
+    /// or a step outside, which it gives.
+    fn advance(&mut self) -> Option<Outside> {
+        match self.at {
+            At::Between => {
+                self.open_tick();
+                None
+            }
+            At::Restarts { next } => {
+                self.restarts(next);
+                None
+            }
+            At::Messages => self.messages(),
+            At::Clients { next } => self.clients(next),
+            At::Turns { next } => self.turns(next),
         }
     }
 
@@ -379,13 +450,17 @@ impl<W: World> Exec<W> {
     pub fn tick(&mut self) {
         self.refuse_outside("tick");
         self.open_tick();
-        self.restarts(0);
+        while self.at != At::Between {
+            let none = self.advance();
+            debug_assert!(none.is_none(), "a world with no outside step stopped for one");
+        }
     }
 
     /// Only [`Exec::step`] drives a world whose starts run outside: the
     /// other loops would run it with no app code.
     fn refuse_outside(&self, by: &str) {
         assert!(!self.outside, "a world whose starts run outside runs by `Exec::step`, not `Exec::{by}`");
+        assert!(!self.clients_out, "a world whose clients run outside runs by `Exec::step`, not `Exec::{by}`");
     }
 
     /// Phases 1 and 2 of a tick: maybe a crash, maybe a cut.
@@ -415,13 +490,15 @@ impl<W: World> Exec<W> {
             self.trace.u8(T_CUT);
             self.trace.varint(u64::from(s));
             self.trace.varint(u64::from(until));
+            self.world.cut(s, now, until, false);
         }
         self.at = At::Restarts { next: 0 };
     }
 
     /// Phase 3 from server `from`: restarts each server whose time down has
     /// ended. In a world whose starts run outside, it stops after each
-    /// restart, with its start to give; else it goes on to close the tick.
+    /// restart, with its start to give; else it takes the messages due and
+    /// moves to phase 4.
     fn restarts(&mut self, from: u32) {
         let now = self.now;
         for s in from..self.world.servers() {
@@ -437,28 +514,37 @@ impl<W: World> Exec<W> {
                 }
             }
         }
-        self.close_tick();
+        let mut due = core::mem::take(&mut self.due);
+        self.net.take_due(now, &mut due);
+        // Handed over from the back, so in the order they were sent.
+        due.reverse();
+        self.due = due;
+        self.at = At::Messages;
     }
 
-    /// Phases 4 to 7 of a tick: messages, a client write, the servers' and
-    /// the clients' ticks.
-    fn close_tick(&mut self) {
+    /// Phases 4 to 6 of a tick: the messages, a client write, the servers'
+    /// ticks. In a world whose clients run outside, phase 4 stops after each
+    /// message it hands a client.
+    fn messages(&mut self) -> Option<Outside> {
         let n = self.world.servers();
         let now = self.now;
         let c = self.chaos;
-        let mut due = core::mem::take(&mut self.due);
-        self.net.take_due(now, &mut due);
-        for e in due.drain(..) {
+        while let Some(e) = self.due.pop() {
             let open = self.alive[ix(e.to)] && self.net.is_open(e.from, e.to, now);
             self.trace.u8(if open { T_DELIVER } else { T_UNDELIVERED });
             self.trace.varint(u64::from(e.from));
             self.trace.varint(u64::from(e.to));
             self.trace.u64(e.digest);
             if open {
-                self.act(|w, out| w.deliver(e.from, e.to, e.msg, out));
+                let (from, to) = (e.from, e.to);
+                self.act(|w, out| w.deliver(from, to, e.msg, out));
+                if self.clients_out && to >= n {
+                    return Some(Outside::Deliver { client: to });
+                }
+            } else {
+                self.world.dropped(e.from, e.to, e.msg);
             }
         }
-        self.due = due;
 
         if self.rng.chance(c.write_per_1000) {
             self.trace.u8(T_CLIENT);
@@ -473,12 +559,49 @@ impl<W: World> Exec<W> {
                 self.act(|w, out| w.tick(s, out));
             }
         }
-        for client in n..n + self.world.clients() {
+        self.at = At::Clients { next: n };
+        None
+    }
+
+    /// Phase 7 from the client at endpoint `from`. In a world whose clients
+    /// run outside, it stops after each client's tick.
+    fn clients(&mut self, from: u32) -> Option<Outside> {
+        let end = self.world.servers() + self.world.clients();
+        for client in from..end {
             self.trace.u8(T_CLIENT_TICK);
             self.trace.varint(u64::from(client));
             self.act(|w, out| w.tick_client(client, out));
+            if self.clients_out {
+                self.at = At::Clients { next: client + 1 };
+                return Some(Outside::ClientTick { client });
+            }
         }
-        self.now = now + 1;
+        if self.outside {
+            self.at = At::Turns { next: 0 };
+        } else {
+            self.close_tick();
+        }
+        None
+    }
+
+    /// Phase 8 from server `from`: a turn for each live server the world
+    /// says a step woke. Only a world whose starts run outside has it.
+    fn turns(&mut self, from: u32) -> Option<Outside> {
+        for s in from..self.world.servers() {
+            if self.alive[ix(s)] && self.world.woken(s) {
+                self.trace.u8(T_TURN);
+                self.trace.varint(u64::from(s));
+                self.at = At::Turns { next: s + 1 };
+                return Some(Outside::Turn { server: s });
+            }
+        }
+        self.close_tick();
+        None
+    }
+
+    /// The tick's end: the clock moves on.
+    fn close_tick(&mut self) {
+        self.now += 1;
         self.at = At::Between;
     }
 
@@ -512,6 +635,7 @@ impl<W: World> Exec<W> {
         self.trace.u8(T_CUT);
         self.trace.varint(u64::from(server));
         self.trace.varint(u64::from(until));
+        self.world.cut(server, self.now, until, false);
     }
 
     /// Cuts a server's links to other servers at once, until the tick
@@ -523,6 +647,7 @@ impl<W: World> Exec<W> {
         self.trace.u8(T_CUT_PEERS);
         self.trace.varint(u64::from(server));
         self.trace.varint(u64::from(until));
+        self.world.cut(server, self.now, until, true);
     }
 
     /// Restarts a server that is down, at once. The same effect and trace as
@@ -594,7 +719,9 @@ impl<W: World> Exec<W> {
             self.trace.varint(u64::from(m.to));
             self.trace.u64(m.digest);
             self.trace.varint(u64::from(delay));
-            if !lost {
+            if lost {
+                self.world.dropped(m.from, m.to, m.msg);
+            } else {
                 self.net.send(self.now, delay, Envelope { from: m.from, to: m.to, digest: m.digest, msg: m.msg });
             }
         }
@@ -637,6 +764,15 @@ mod tests {
         crashed: Vec<u32>,
         restarted: Vec<u32>,
         outside: bool,
+        /// Whether the client's code runs outside.
+        clients_out: bool,
+        /// The servers a delivery woke since phase 8 last asked.
+        woke: Vec<u32>,
+        /// Messages sent, and those the executive dropped.
+        sent: u64,
+        dropped: u64,
+        /// Each cut the world was told of: server, now, until, peers.
+        cuts: Vec<(u32, u32, u32, bool)>,
         log: Vec<Ev>,
     }
 
@@ -662,6 +798,11 @@ mod tests {
         fn hello(&mut self, server: u32, out: &mut Out<'_, u32>) {
             self.log.push(Ev::Start(server, out.now));
             out.send(server, 1 - server, 4, 0);
+            self.sent += 1;
+        }
+
+        fn clients_out() -> Tiny {
+            Tiny { clients_out: true, ..Tiny::default() }
         }
     }
 
@@ -676,8 +817,22 @@ mod tests {
         fn starts_outside(&self) -> bool {
             self.outside
         }
+        fn clients_outside(&self) -> bool {
+            self.clients_out
+        }
+        fn woken(&mut self, server: u32) -> bool {
+            let was = self.woke.contains(&server);
+            self.woke.retain(|&s| s != server);
+            was
+        }
+        fn dropped(&mut self, _from: u32, _to: u32, _msg: u32) {
+            self.dropped += 1;
+        }
+        fn cut(&mut self, server: u32, now: u32, until: u32, peers: bool) {
+            self.cuts.push((server, now, until, peers));
+        }
         fn reset(&mut self, _seed: u64) {
-            *self = Tiny { outside: self.outside, ..Tiny::default() };
+            *self = Tiny { outside: self.outside, clients_out: self.clients_out, ..Tiny::default() };
         }
         fn tick(&mut self, server: u32, out: &mut Out<'_, u32>) {
             assert!(out.now < 100_000, "the run did not end by tick 100,000");
@@ -686,6 +841,7 @@ mod tests {
             if server == 0 {
                 out.send(0, 1, 1, 0);
                 out.send(0, 2, 2, 0);
+                self.sent += 2;
             }
         }
         fn tick_client(&mut self, client: u32, out: &mut Out<'_, u32>) {
@@ -693,10 +849,16 @@ mod tests {
             self.ticks.push((client, out.now));
             self.log.push(Ev::Tick(client, out.now));
             out.send(client, 0, 3, 0);
+            self.sent += 1;
         }
         fn deliver(&mut self, from: u32, to: u32, _msg: u32, _out: &mut Out<'_, u32>) {
             *self.got.entry((from, to)).or_insert(0) += 1;
             self.log.push(Ev::Deliver(from, to));
+            // In a world whose clients run outside, a message from the
+            // client wakes its server's main thread.
+            if self.clients_out && from == 2 && !self.woke.contains(&to) {
+                self.woke.push(to);
+            }
         }
         fn client(&mut self, _rng: &mut Rng, _out: &mut Out<'_, u32>) {}
         fn crash(&mut self, server: u32) {
@@ -828,6 +990,7 @@ mod tests {
                     app(e, server);
                 }
                 Outside::End => return starts,
+                Outside::Turn { .. } | Outside::Deliver { .. } | Outside::ClientTick { .. } => {}
             }
         }
         panic!("the run did not end in 100,000 steps");
@@ -1192,5 +1355,148 @@ mod tests {
     #[should_panic(expected = "a world whose starts run outside runs by `Exec::step`, not `Exec::tick`")]
     fn tick_refuses_an_outside_world_before_any_begin() {
         Exec::new(Tiny::outside()).tick();
+    }
+    /// Steps to the end, collecting every outside step but the starts.
+    fn steps(e: &mut Exec<Tiny>) -> Vec<(Outside, u32)> {
+        let mut got = Vec::new();
+        for _ in 0..100_000 {
+            match e.step() {
+                Outside::End => return got,
+                Outside::Start { .. } => {}
+                o => got.push((o, e.now())),
+            }
+        }
+        panic!("the run did not end in 100,000 steps");
+    }
+
+    #[test]
+    fn a_world_whose_clients_run_outside_stops_after_each_delivery_and_tick() {
+        let mut e = Exec::new(Tiny::clients_out());
+        e.begin(1, calm(3));
+        let got = steps(&mut e);
+        // Server 0 sends to the client at each tick, with one tick of
+        // delay: a delivery in ticks 1 and 2, before the client's tick.
+        let want = [
+            (Outside::ClientTick { client: 2 }, 0),
+            (Outside::Deliver { client: 2 }, 1),
+            (Outside::ClientTick { client: 2 }, 1),
+            (Outside::Deliver { client: 2 }, 2),
+            (Outside::ClientTick { client: 2 }, 2),
+        ];
+        assert_eq!(got, want);
+        // Each stop comes after the world's own call, in the tick's order.
+        let at = e.world().log.iter().position(|&v| v == Ev::Deliver(0, 2));
+        assert!(at.is_some_and(|i| e.world().log[i + 1] == Ev::Deliver(2, 0)), "{:?}", e.world().log);
+    }
+
+    #[test]
+    fn stopping_for_the_clients_moves_no_byte_of_the_trace() {
+        let mut out = Exec::new(Tiny::clients_out());
+        let mut inside = Exec::new(Tiny::default());
+        for seed in 1..=20 {
+            out.begin(seed, Chaos::P2);
+            let stops = steps(&mut out);
+            assert!(!stops.is_empty());
+            assert_eq!(out.end(), inside.run_seed(seed, Chaos::P2), "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn a_woken_server_gets_its_turn_after_the_clients_ticks() {
+        let mut e = Exec::new(Tiny { clients_out: true, ..Tiny::outside() });
+        e.begin(1, calm(3));
+        let got = steps(&mut e);
+        // The client sends to server 0 at each tick; it lands in the next.
+        let want = [
+            (Outside::ClientTick { client: 2 }, 0),
+            (Outside::Deliver { client: 2 }, 1),
+            (Outside::ClientTick { client: 2 }, 1),
+            (Outside::Turn { server: 0 }, 1),
+            (Outside::Deliver { client: 2 }, 2),
+            (Outside::ClientTick { client: 2 }, 2),
+            (Outside::Turn { server: 0 }, 2),
+        ];
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn a_turn_puts_its_tag_and_server_in_the_trace_and_a_server_down_has_none() {
+        // Twins: in `b` server 0 is woken by hand in tick 0, in `a` not.
+        let mut a = Exec::new(Tiny::outside());
+        let mut b = Exec::new(Tiny::outside());
+        a.begin(1, calm(1));
+        b.begin(1, calm(1));
+        assert_eq!(skip(&mut a), [0, 1]);
+        assert_eq!((b.step(), b.step()), (Outside::Start { server: 0 }, Outside::Start { server: 1 }));
+        b.world_mut().woke.push(0);
+        assert_eq!(b.step(), Outside::Turn { server: 0 });
+        assert_eq!(b.now(), 0, "the turn is inside the tick");
+        // `a` ended where `b` stands but for the turn's tag and server.
+        let mut t = a.trace;
+        t.u8(0x0f);
+        t.varint(0);
+        assert_eq!(b.trace_value(), t.value());
+        assert_eq!(b.step(), Outside::End);
+        // A server down has no turn, though woken.
+        let mut c = Exec::new(Tiny::outside());
+        c.begin(1, calm(2));
+        assert_eq!((c.step(), c.step()), (Outside::Start { server: 0 }, Outside::Start { server: 1 }));
+        assert!(c.crash_now(1, u32::MAX));
+        c.world_mut().woke.push(1);
+        assert_eq!(c.step(), Outside::End);
+        assert!(c.restart_now(1));
+        c.set_chaos(calm(3));
+        assert_eq!(c.step(), Outside::Start { server: 1 });
+        assert_eq!(c.step(), Outside::Turn { server: 1 }, "up again, it has the turn it waited for");
+        assert_eq!(c.now(), 2);
+    }
+
+    #[test]
+    fn every_message_is_delivered_dropped_or_still_on_its_way() {
+        let chaos = Chaos { client_loss_per_1000: 100, ..Chaos::P2 };
+        let mut e = Exec::new(Tiny::default());
+        let mut dropped = 0;
+        for seed in 1..=40 {
+            e.begin(seed, chaos);
+            e.run();
+            let w = e.world();
+            let got: u64 = w.got.values().map(|&n| u64::from(n)).sum();
+            assert_eq!(w.sent, got + w.dropped + e.net.in_flight(), "seed {seed}");
+            dropped += w.dropped;
+        }
+        assert!(dropped > 0);
+    }
+
+    #[test]
+    fn the_world_is_told_of_each_cut() {
+        let mut e = Exec::new(Tiny::default());
+        e.begin(1, calm(5));
+        e.tick();
+        e.cut_now(0, 4);
+        e.cut_peers_now(1, 3);
+        e.heal();
+        assert_eq!(e.world().cuts, [(0, 1, 4, false), (1, 1, 3, true), (0, 1, 1, false), (1, 1, 1, true)]);
+        // The chaos's own cuts too.
+        let mut told = 0;
+        for seed in 1..=20 {
+            e.begin(seed, Chaos::P2);
+            e.run();
+            told += e.world().cuts.len();
+        }
+        assert!(told > 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "a world whose clients run outside runs by `Exec::step`, not `Exec::tick`")]
+    fn tick_refuses_a_world_whose_clients_run_outside() {
+        Exec::new(Tiny::clients_out()).tick();
+    }
+
+    #[test]
+    #[should_panic(expected = "a world whose clients run outside runs by `Exec::step`, not `Exec::run_seed`")]
+    fn run_seed_refuses_a_world_that_says_its_clients_run_outside_after_new() {
+        let mut e = Exec::new(Tiny::default());
+        e.world_mut().clients_out = true;
+        let _ = e.run_seed(1, calm(1));
     }
 }
