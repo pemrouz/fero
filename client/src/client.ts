@@ -843,7 +843,8 @@ export class Client {
         return
     }
     // Another refusal: block 90's codes may have committed; so may an earlier copy, when a refusal
-    // that adds no record (bad-shape, or 70 to 89, not now) answers a later one (pick 17).
+    // that adds no record (70 to 89, not now) answers a later one (pick 17). `bad-shape` is logged
+    // on a resend since V5-50, so it is final on any copy, as `conflict` is.
     const outcome = (ans.code >= 90 && ans.code < 100) || (a.unsure && neverLogged(ans.code)) ? 'unknown' : 'refused'
     this.#end(a, false, this.#refusal(a, ans, outcome), leftOut(sent.copy, a, ans.code))
   }

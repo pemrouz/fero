@@ -332,7 +332,7 @@ test('a not-now code on a later copy makes its number a hole: the server never l
   assert.deepEqual([s.last().ask.numbers.number, s.last().ask.numbers.before], [2, 0], 'no later write names it before')
 })
 
-test('bad-shape, Node\'s answer for the judge\'s left-out write, on copy 0: refused and a hole (the server page 2.5)', async () => {
+test('bad-shape, the kernel\'s answer for a field write below bytes, on copy 0: refused and a hole (client-sessions.7; V5-50)', async () => {
   const { s, f } = await manual()
   const k = keyIn(0)
   const h = f.set([k, 'b', 'x'], 1)
@@ -344,7 +344,7 @@ test('bad-shape, Node\'s answer for the judge\'s left-out write, on copy 0: refu
   assert.deepEqual([s.last().ask.numbers.number, s.last().ask.numbers.before], [2, 0])
 })
 
-test('bad-shape on a later copy, after a copy that may have been taken: outcome unknown, and a hole (pick 17; the server page 2.5)', async () => {
+test('bad-shape on a later copy, after a copy that may have been taken: refused, and no hole (client-sessions.7; V5-50)', async () => {
   const { s, f } = await manual()
   const k = keyIn(1)
   const h = f.set([k, 'b', 'x'], 1)
@@ -353,13 +353,13 @@ test('bad-shape on a later copy, after a copy that may have been taken: outcome 
   await settle()
   assert.deepEqual([s.last().address, s.last().ask.copy], ['c', 1])
   await answer(s, s.last(), { code: 5 })
-  assert.deepEqual(await codeOf(h), ['bad-shape', 'unknown'], 'copy 0 left and was never answered: the judge may still take it')
+  assert.deepEqual(await codeOf(h), ['bad-shape', 'refused'], 'the resend\'s refusal is logged: copy 0, if it comes, meets it')
   f.set([k], 2)
   await settle()
-  assert.deepEqual([s.last().ask.numbers.number, s.last().ask.numbers.before], [2, 0], 'no later write names it before')
+  assert.deepEqual([s.last().ask.numbers.number, s.last().ask.numbers.before], [2, 1], 'the logged refusal is no hole')
 })
 
-test('bad-shape on a later copy, every earlier copy answered not taken: outcome refused, and a hole', async () => {
+test('bad-shape on a later copy, every earlier copy answered not taken: refused, and no hole (V5-50)', async () => {
   const { s, f } = await manual()
   const k = keyIn(0)
   const h = f.set([k, 'b', 'x'], 1)
@@ -370,10 +370,10 @@ test('bad-shape on a later copy, every earlier copy answered not taken: outcome 
   assert.deepEqual(await codeOf(h), ['bad-shape', 'refused'])
   f.set([k], 2)
   await settle()
-  assert.deepEqual([s.last().ask.numbers.number, s.last().ask.numbers.before], [2, 0])
+  assert.deepEqual([s.last().ask.numbers.number, s.last().ask.numbers.before], [2, 1])
 })
 
-test('a call\'s later copy answered bad-shape: refused, and its number a hole', async () => {
+test('a call\'s later copy answered bad-shape: refused, and no hole (V5-50)', async () => {
   const { s, f } = await manual()
   const k = keyIn(0)
   const c = (f.data as Any)[k].ping(1) as Handle<unknown>
@@ -387,7 +387,7 @@ test('a call\'s later copy answered bad-shape: refused, and its number a hole', 
   assert.deepEqual(await codeOf(c), ['bad-shape', 'refused'])
   f.set([k], 2)
   await settle()
-  assert.deepEqual([s.last().ask.numbers.number, s.last().ask.numbers.before], [2, 0])
+  assert.deepEqual([s.last().ask.numbers.number, s.last().ask.numbers.before], [2, 1])
 })
 
 test('only the latest copy\'s answer counts (client-sessions.1)', async () => {

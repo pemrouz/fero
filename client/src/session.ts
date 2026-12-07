@@ -24,7 +24,7 @@ import { randomBytes } from './world.ts'
 import { type AskBody } from './codec/ask.ts'
 import { type Step } from './codec/change.ts'
 import { MARK_STREAM } from './codec/record.ts'
-import { ABSENT_ROW, BAD_SHAPE, CONFLICT, type AttemptName } from './error.ts'
+import { ABSENT_ROW, CONFLICT, type AttemptName } from './error.ts'
 
 /** Per resource and slot: what a stream keeps. Each list rises. */
 interface Slot { last: bigint, open: bigint[], made: bigint[] }
@@ -265,11 +265,12 @@ export const isLatest = (copy: number, a: Attempt): boolean =>
   rule('client-sessions.1', () => copy === a.copies - 1, true)
 
 /**
- * Whether a refusal adds no record on any copy (the server page's 2.5): `bad-shape`, Node's
- * answer for the kernel's `LEFT_OUT`, and a not-now code (70 to 89), which the leader gives
- * before it reads the stream table.
+ * Whether a refusal adds no record on any copy (the server page's 2.5): a not-now code (70 to
+ * 89), which the leader gives before it reads the stream table. Not `bad-shape`: since V5-50
+ * the kernel answers it for a field write below bytes (`shape-rule.3`) and logs it on a resend,
+ * as any final refusal (`client-sessions.7`), so it reads as `conflict` does.
  */
-export const neverLogged = (code: number): boolean => code === BAD_SHAPE || (code >= 70 && code < 90)
+export const neverLogged = (code: number): boolean => code >= 70 && code < 90
 
 /**
  * Whether a refusal on `copy` was left out of the log, so its number is a hole: a first send's
