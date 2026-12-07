@@ -1,0 +1,75 @@
+//! Each of flow's rule markers bites (client DESIGN 4.2 and 5.4; the
+//! kernel's gate 10 in flow's form): with the rule switched off, the rows of
+//! the F-flow event table that name it go red, and with every rule on they
+//! are green.
+//!
+//! The switch is one number for the whole process, so this binary has one
+//! test, which switches each rule off in turn.
+
+mod common;
+
+use core::panic::AssertUnwindSafe;
+use std::panic::catch_unwind;
+
+/// Each id with a switch in flow, and a row its off form must turn red.
+const PLANTS: &[(&str, &str)] = &[
+    ("subscribe.1", "state_sub_before_loaded_retries"),
+    ("subscribe.2", "state_cursor_past_fold_retries"),
+    ("subscribe.4", "log_sub_before_loaded_retries"),
+    ("subscribe.5", "log_cursor_past_fold_retries"),
+    ("subscribe.7", "state_sub_before_loaded_retries"),
+    ("subscribe.27", "end_drops_the_subscription"),
+    ("subscribe.31", "full_queue_ends_backpressure_and_closes"),
+    ("subscribe.32", "records_part_built_once"),
+    ("subscribe.37", "big_picture_goes_in_parts"),
+    ("subscribe.41", "time_steps_from_the_last_sent"),
+    ("subscribe.6", "every_subscriber_gets_each_batch"),
+    ("positions.1", "slots_touched_from_the_records"),
+];
+
+/// The rows that are red now, a panic counted as red.
+fn red() -> Vec<&'static str> {
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    let red = common::rows::ROWS
+        .iter()
+        .filter(|(_, row)| !matches!(catch_unwind(AssertUnwindSafe(row)), Ok(Ok(()))))
+        .map(|(name, _)| *name)
+        .collect();
+    std::panic::set_hook(hook);
+    red
+}
+
+#[test]
+fn each_marker_bites() {
+    rule::switch_all_on();
+    assert_eq!(red(), Vec::<&str>::new(), "red with every rule on");
+    let mut missed = Vec::new();
+    for &(id, row) in PLANTS {
+        rule::switch_off(id);
+        let red = red();
+        rule::switch_all_on();
+        if !red.contains(&row) {
+            missed.push(format!("{id}: {row} stayed green (red: {red:?})"));
+        }
+    }
+    assert!(missed.is_empty(), "plants not caught:\n{}", missed.join("\n"));
+}
+
+/// Every id the source marks is in the list above, and each listed id is
+/// marked: a marker added without a plant fails here.
+#[test]
+fn every_marker_has_a_plant() {
+    let src = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
+    let mut ids = Vec::new();
+    for f in std::fs::read_dir(src).unwrap() {
+        let text = std::fs::read_to_string(f.unwrap().path()).unwrap();
+        for part in text.split("rule!(\"").skip(1) {
+            ids.push(part.split('"').next().unwrap().to_string());
+        }
+    }
+    ids.sort();
+    let mut planted: Vec<String> = PLANTS.iter().map(|(id, _)| id.to_string()).collect();
+    planted.sort();
+    assert_eq!(ids, planted);
+}

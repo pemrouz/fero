@@ -1,0 +1,330 @@
+//! The F-flow event table (client DESIGN 5.3): each row one input or a few,
+//! in one state, and what flow must give. A row returns `Err` naming what
+//! it found when flow gives something else, so a planted mistake can be
+//! told by the rows it turns red (tests/plants.rs).
+//!
+//! Frames are checked byte for byte against `wire`'s golden files where a
+//! golden file draws the message: `msg-delta` (two runs, the second's
+//! time step from the first), `msg-delta-one` (a step of 0), `msg-snap-whole`
+//! and `msg-end` (a one-time read), `msg-end-retry`, `msg-end-backpressure`.
+
+#![allow(dead_code)]
+
+pub mod rows;
+
+use flow::{Dials, Effect, Effects, GroupNo, GroupOpts, Input, LinkId, Links, Span};
+use wire::batch::Head;
+use wire::change::{put_steps, Step};
+use wire::flow::{put_sub, LOG, ONE_READ, STATE, WHOLE};
+use wire::frame::{DELTA, END, SNAP};
+use wire::num::{put_int, put_u64, put_varint};
+use wire::record::{put_mark_record, Numbers};
+use wire::value::Keys;
+use wire::Version;
+
+/// The resource every row serves.
+pub const RES: [u8; 16] = [7; 16];
+/// The group every row serves.
+pub const G: GroupNo = GroupNo { res: 0, group: 1 };
+/// Remote links, and the local link.
+pub const L1: LinkId = LinkId { no: 1, local: false };
+pub const L2: LinkId = LinkId { no: 2, local: false };
+pub const L3: LinkId = LinkId { no: 3, local: false };
+pub const LOCAL: LinkId = LinkId { no: 0, local: true };
+/// A writer time, and the one twelve milliseconds on.
+pub const T: u64 = 1_700_000_000_000;
+
+pub type Row = fn() -> Result<(), String>;
+
+/// A bytes check: `Err` with both sides when they differ.
+pub fn same<A: core::fmt::Debug + PartialEq>(what: &str, got: A, want: A) -> Result<(), String> {
+    if got == want {
+        Ok(())
+    } else {
+        Err(format!("{what}: got {got:?}, want {want:?}"))
+    }
+}
+
+/// A check: `Err(what)` when false.
+pub fn hold(ok: bool, what: &str) -> Result<(), String> {
+    if ok {
+        Ok(())
+    } else {
+        Err(what.to_string())
+    }
+}
+
+/// A golden file's bytes: each line's hex, before its comment.
+pub fn golden(name: &str) -> Vec<u8> {
+    let path = format!("{}/../wire/golden/{name}.txt", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let mut out = Vec::new();
+    for line in text.lines().filter(|l| !l.starts_with('=')) {
+        let hex = line.split('#').next().unwrap_or("");
+        out.extend(hex.split_whitespace().map(|b| u8::from_str_radix(b, 16).unwrap()));
+    }
+    out
+}
+
+/// A golden message's body, after its six bytes of head.
+pub fn body(msg: &[u8]) -> &[u8] {
+    &msg[6..]
+}
+
+/// The slot of a partition named by a text.
+pub fn slot(key: &str) -> u16 {
+    wire::slot::slot_of(key.as_bytes(), wire::slot::SLOT_MASK)
+}
+
+/// Links with group `G` of 4,096 slots.
+pub fn links_with(dials: Dials) -> Links {
+    let mut l = Links::new(dials);
+    l.group(G, GroupOpts { resource: RES, slots: 4096 });
+    l
+}
+
+pub fn links() -> Links {
+    links_with(Dials::default())
+}
+
+/// `Loaded` for `G`: each slot and its applied sequence.
+pub fn load(l: &mut Links, slots: &[(u16, u64)]) -> Effects {
+    let (s, q): (Vec<u16>, Vec<u64>) = slots.iter().copied().unzip();
+    let mut fx = Effects::new();
+    l.step(Input::Loaded { group: G, slots: &s, seqs: &q }, &mut fx);
+    fx
+}
+
+/// A record of a whole-row set of partition `key` to the number `v`, at
+/// slot sequence `seq`.
+pub fn rec(seq: u64, key: &str, v: i64) -> Vec<u8> {
+    let mut rest = vec![0u8];
+    put_varint(&mut rest, seq);
+    put_u64(&mut rest, 9);
+    put_varint(&mut rest, seq);
+    put_varint(&mut rest, seq);
+    put_steps(&mut rest, &[Step::Text(key)]);
+    put_steps(&mut rest, &[]);
+    rest.push(5);
+    put_int(&mut rest, v);
+    let mut out = Vec::new();
+    put_varint(&mut out, wire::num::len64(&rest));
+    out.extend_from_slice(&rest);
+    out
+}
+
+/// A bare mark at slot sequence `seq` of output slot `slot`.
+pub fn mark(seq: u64, slot: u16) -> Vec<u8> {
+    let mut out = Vec::new();
+    let stream = (1 << 63) | (5 << 12) | 7;
+    put_mark_record(&mut out, seq, &Numbers { stream, number: 300 * 256 + 255, floor: 300 * 256 + 255 }, slot);
+    out
+}
+
+/// A batch of these records, written at `time`.
+pub fn batch(recs: &[Vec<u8>], time: u64) -> Vec<u8> {
+    let mut out = Vec::new();
+    wire::batch::begin(&mut out);
+    for r in recs {
+        out.extend_from_slice(r);
+    }
+    let head = Head { resource: RES, group: 1, term: 1, base: 1, time };
+    wire::batch::seal(&mut out, &head, u32::try_from(recs.len()).unwrap()).unwrap();
+    out
+}
+
+/// A batch from records' bytes as they are, with their count.
+pub fn batch_of(records: &[u8], count: u32, time: u64) -> Vec<u8> {
+    let mut out = Vec::new();
+    wire::batch::begin(&mut out);
+    out.extend_from_slice(records);
+    let head = Head { resource: RES, group: 1, term: 1, base: 1, time };
+    wire::batch::seal(&mut out, &head, count).unwrap();
+    out
+}
+
+/// `Applied` for `G`.
+pub fn apply(l: &mut Links, batch: &[u8]) -> Effects {
+    let mut fx = Effects::new();
+    l.step(Input::Applied { group: G, batch, applied: 1 }, &mut fx);
+    fx
+}
+
+/// A `SUB` on `link`: its bytes written, read back strictly, then stepped.
+pub struct SubArgs<'a> {
+    pub sub: u64,
+    pub resource: [u8; 16],
+    pub selector: u8,
+    pub mode: u8,
+    pub cursor: &'a [(u16, u64)],
+    pub key: Option<&'a str>,
+}
+
+impl Default for SubArgs<'_> {
+    fn default() -> Self {
+        SubArgs { sub: 1, resource: RES, selector: WHOLE, mode: STATE, cursor: &[], key: None }
+    }
+}
+
+pub fn sub_with(l: &mut Links, link: LinkId, a: SubArgs<'_>) -> Effects {
+    let cursor: Vec<(u16, Version)> = a.cursor.iter().map(|&(s, q)| (s, Version::new(0, q).unwrap())).collect();
+    sub_versions(l, link, a, &cursor)
+}
+
+pub fn sub_versions(l: &mut Links, link: LinkId, a: SubArgs<'_>, cursor: &[(u16, Version)]) -> Effects {
+    let key = a.key.map(|k| [Step::Text(k)]);
+    let mut msg = Vec::new();
+    put_sub(&mut msg, a.sub, &a.resource, a.selector, a.mode, 1, cursor, key.as_ref().map(|k| &k[..])).unwrap();
+    let s = wire::flow::sub(body(&msg)).unwrap();
+    let mut fx = Effects::new();
+    l.step(Input::Sub { link, group: G, sub: s }, &mut fx);
+    fx
+}
+
+/// A state `SUB` of the whole resource.
+pub fn sub(l: &mut Links, link: LinkId, sub: u64, cursor: &[(u16, u64)]) -> Effects {
+    sub_with(l, link, SubArgs { sub, cursor, ..SubArgs::default() })
+}
+
+/// A log `SUB` on the local link.
+pub fn log_sub(l: &mut Links, sub: u64, cursor: &[(u16, u64)]) -> Effects {
+    sub_with(l, LOCAL, SubArgs { sub, mode: LOG, cursor, ..SubArgs::default() })
+}
+
+/// A one-time read of partition `key`.
+pub fn read_one(l: &mut Links, link: LinkId, sub: u64, key: &str, cursor: &[(u16, u64)]) -> Effects {
+    sub_with(l, link, SubArgs { sub, selector: ONE_READ, cursor, key: Some(key), ..SubArgs::default() })
+}
+
+pub fn step(l: &mut Links, i: Input<'_>) -> Effects {
+    let mut fx = Effects::new();
+    l.step(i, &mut fx);
+    fx
+}
+
+pub fn seal(l: &mut Links) -> Effects {
+    let mut fx = Effects::new();
+    l.seal(&mut fx);
+    fx
+}
+
+/// Each frame of a seal: its link, and flow's messages with the shared
+/// parts in place.
+pub fn frames(fx: &Effects) -> Vec<(LinkId, Vec<u8>)> {
+    fx.list
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Frame { link, pieces } => {
+                let mut out = Vec::new();
+                fx.messages(*pieces, &mut out);
+                Some((*link, out))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The one frame of a seal for `link`, or `Err`.
+pub fn frame_of(fx: &Effects, link: LinkId) -> Result<Vec<u8>, String> {
+    let all: Vec<Vec<u8>> = frames(fx).into_iter().filter(|(l, _)| *l == link).map(|(_, b)| b).collect();
+    match all.len() {
+        1 => Ok(all.into_iter().next().unwrap_or_default()),
+        n => Err(format!("{n} frames for link {}", link.no)),
+    }
+}
+
+/// The span of the frame for `link`.
+pub fn pieces_of(fx: &Effects, link: LinkId) -> Option<Span> {
+    fx.list.iter().find_map(|e| match e {
+        Effect::Frame { link: l, pieces } if *l == link => Some(*pieces),
+        _ => None,
+    })
+}
+
+/// A message a client reads, decoded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Msg {
+    Delta { sub: u64, touched: Vec<(u16, u64)>, runs: Vec<(u64, Vec<u64>)> },
+    Snap { sub: u64, first: bool, last: bool, place: Option<Vec<(u16, u64)>>, rows: Vec<(Vec<u8>, u64, Vec<u8>)> },
+    End { sub: u64, code: u8, earliest: Option<Vec<(u16, u64)>> },
+}
+
+/// Reads flow's messages as a client does, strictly: each message whole,
+/// each `DELTA`'s runs as each record's sequence.
+pub fn decode(bytes: &[u8]) -> Result<Vec<Msg>, String> {
+    let mut frame = Vec::new();
+    wire::frame::begin(&mut frame);
+    frame.extend_from_slice(bytes);
+    wire::frame::seal(&mut frame, 1, &[]).map_err(|e| format!("seal: {e:?}"))?;
+    let f = wire::frame::read(&frame, wire::frame::CAP).map_err(|e| format!("frame: {e:?}"))?;
+    let mut keys = Keys::new();
+    let mut out = Vec::new();
+    for m in f.messages() {
+        match m.verb {
+            DELTA => {
+                let d = wire::flow::delta(m.body, &mut keys).map_err(|e| format!("delta: {e:?}"))?;
+                let touched = d.touched.map(|(s, v)| (s, v.seq())).collect();
+                let runs = d.runs.map(|r| (r.time_step, r.records().map(|x| x.seq).collect())).collect();
+                out.push(Msg::Delta { sub: d.sub, touched, runs });
+            }
+            SNAP => {
+                let s = wire::flow::snap(m.flags, m.body, &mut keys).map_err(|e| format!("snap: {e:?}"))?;
+                let place = s.place.map(|p| p.map(|(s, v)| (s, v.seq())).collect());
+                let rows = s.rows.map(|r| (r.key.bytes().to_vec(), r.version.seq(), r.value.to_vec())).collect();
+                out.push(Msg::Snap { sub: s.sub, first: s.first, last: s.last, place, rows });
+            }
+            END => {
+                let e = wire::flow::end(m.body).map_err(|e| format!("end: {e:?}"))?;
+                let earliest = e.earliest.map(|p| p.map(|(s, v)| (s, v.seq())).collect());
+                out.push(Msg::End { sub: e.sub, code: e.code, earliest });
+            }
+            v => return Err(format!("verb {v:#x}")),
+        }
+    }
+    Ok(out)
+}
+
+/// The messages of the one frame a seal gives `link`.
+pub fn sealed(l: &mut Links, link: LinkId) -> Result<Vec<Msg>, String> {
+    let fx = seal(l);
+    decode(&frame_of(&fx, link)?)
+}
+
+/// The effects of a step, but frames, by kind.
+pub fn kinds(fx: &Effects) -> Vec<&'static str> {
+    fx.list
+        .iter()
+        .map(|e| match e {
+            Effect::Frame { .. } => "frame",
+            Effect::Batch { .. } => "batch",
+            Effect::Ended { .. } => "ended",
+            Effect::NeedPicture { .. } => "picture",
+            Effect::Close { .. } => "close",
+            Effect::Fault { .. } => "fault",
+        })
+        .collect()
+}
+
+/// The key list's bytes of partition `key`.
+pub fn key(key: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    put_steps(&mut out, &[Step::Text(key)]);
+    out
+}
+
+/// A value's bytes: the number `v`.
+pub fn int(v: i64) -> Vec<u8> {
+    let mut out = vec![5];
+    put_int(&mut out, v);
+    out
+}
+
+/// Walks rows into the picture of `sub` on `link`, then ends it.
+pub fn picture(l: &mut Links, link: LinkId, sub: u64, rows: &[(&str, u64, i64)]) -> Result<(), String> {
+    let mut p = l.picture(link, sub).ok_or("no picture waits")?;
+    for &(k, seq, v) in rows {
+        p.row(&key(k), Version::new(0, seq).unwrap(), &int(v));
+    }
+    p.end();
+    Ok(())
+}

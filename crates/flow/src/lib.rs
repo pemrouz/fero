@@ -1,0 +1,542 @@
+//! `flow`: the server's half of the live link (client DESIGN 2.10).
+//!
+//! A server sends each group's committed batches to the subscriptions that
+//! hold them. A subscription in **state mode**, from a client over a link,
+//! gets a picture (`SNAP`) when it needs one, then each later batch as a run
+//! of a `DELTA`. One in **log mode**, from a reader in the server's own
+//! process over the local link, gets each later batch whole, in offset
+//! order, as a value Node hands up, and no picture. `END` ends either.
+//!
+//! One [`Links`] serves every group of a server process. Node owns it and
+//! feeds it inside its own step, so a replay makes every message again. Its
+//! door is the kernel's shape: [`Links::step`] takes one [`Input`] and gives
+//! [`Effects`] in buffers Node owns; [`Links::seal`] ends Node's step with
+//! one frame for each remote link that has messages waiting.
+//!
+//! - `lib`: the door, the groups and the subscriptions: a `SUB`'s checks
+//!   (`subscribe.1`, `.2`, `.4`, `.5`, `.7`) and where it joins, a
+//!   subscriber's `END` (`subscribe.27`), a link down, bytes sent;
+//! - `ring`: a group's last batches under a byte cap, with each slot's
+//!   floor;
+//! - `delta`: an applied batch walked once for the slots it touched
+//!   (`positions.1`) and handed to every subscriber of its group
+//!   (`subscribe.6`), and the `DELTA` each subscriber gets a round, its runs'
+//!   records shared (`subscribe.32`) and its time steps its own
+//!   (`subscribe.41`);
+//! - `snap`: the picture, written from Node's walk of a group's rows, cut
+//!   into parts under a cap (`subscribe.37`); a one-time read ends after it
+//!   (`subscribe.28`), and the picture names the place its rows are good at
+//!   (`subscribe.3`);
+//! - `queue`: each remote link's send queue under a byte cap
+//!   (`subscribe.31`), and the round's frames;
+//! - `effect`: what a call gives back.
+//!
+//! Rules this crate keeps, as the kernel does: no `std`, no `unsafe`, no
+//! I/O; it depends on `wire` and `rule` only; no hashed containers, no
+//! floats, and no machine-sized type named in any file: a position comes
+//! from `wire`'s number bridge. Nothing reads a clock: a batch's writer time
+//! is its own. `tests/rules.rs` reads the source and fails if a rule is
+//! broken.
+
+#![no_std]
+
+extern crate alloc;
+
+mod delta;
+pub mod effect;
+mod queue;
+mod ring;
+mod snap;
+
+use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
+use alloc::vec;
+use alloc::vec::Vec;
+
+use rule::rule;
+use wire::flow::{BAD_CURSOR, EXPIRED, LOG, ONE_READ, RETRY, STATE};
+use wire::num::ix;
+use wire::value::Keys;
+use wire::Version;
+
+pub use effect::{Effect, Effects, Piece, Records, Span};
+pub use snap::Picture;
+
+use queue::{Item, Link};
+use ring::Ring;
+
+/// The epoch of every version in slice 1: a record's version is its slot
+/// sequence under epoch 0 (`row-version.1`), so a cursor of another epoch
+/// is not this server's.
+pub const EPOCH: u32 = 0;
+
+/// The ring's byte cap, a dial: 4 MiB, a guess (client DESIGN 2.10).
+pub const RING_CAP: u64 = 4 << 20;
+/// A remote link's send queue's byte cap, a dial: 8 MiB, a guess.
+pub const QUEUE_CAP: u64 = 8 << 20;
+/// A picture's part is cut once its rows pass this many bytes, a dial.
+pub const PART_CAP: u64 = 1 << 20;
+/// The bytes of flow's messages a frame takes, a dial: half the 4 MiB a
+/// frame may hold (`wire::frame::CAP`), so Node's own messages fit beside
+/// them. A message larger still goes alone.
+pub const FRAME_BUDGET: u64 = 2 << 20;
+
+/// The dials, each a guess the build may tune.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Dials {
+    pub ring_cap: u64,
+    pub queue_cap: u64,
+    pub part_cap: u64,
+    pub frame_budget: u64,
+}
+
+impl Default for Dials {
+    fn default() -> Dials {
+        Dials { ring_cap: RING_CAP, queue_cap: QUEUE_CAP, part_cap: PART_CAP, frame_budget: FRAME_BUDGET }
+    }
+}
+
+/// A link: Node's number for it, and whether it is the local link, the
+/// readers in the server's own process (call 3, the server page's E9). Flow
+/// gives a local link values, not frames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LinkId {
+    pub no: u32,
+    pub local: bool,
+}
+
+/// A group of a resource this process holds: Node's number for the
+/// resource, and the group's number in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct GroupNo {
+    pub res: u32,
+    pub group: u16,
+}
+
+/// An entry of a group's ring: the group, and the entry's number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RingAt {
+    pub group: GroupNo,
+    pub n: u64,
+}
+
+/// What a group is, given once before its first input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GroupOpts {
+    /// The resource's id, as a `SUB` names it (SHAPES 7.6 field 2).
+    pub resource: [u8; 16],
+    /// How many slots the resource's partitions hash into, as the kernel's
+    /// `GroupOpts::slots`: a power of two, at most 65,536.
+    pub slots: u32,
+}
+
+/// One input, through [`Links::step`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Input<'a> {
+    /// The fold holds every committed entry it has (at the open, or after a
+    /// restart's replay): the group's slots, rising, and each one's applied
+    /// sequence, from the kernel's `Group::table`. Nothing is served before
+    /// it (`subscribe.1`, `subscribe.4`).
+    Loaded { group: GroupNo, slots: &'a [u16], seqs: &'a [u64] },
+    /// A `SUB`, read strictly, for a group Node holds.
+    Sub { link: LinkId, group: GroupNo, sub: wire::flow::Sub<'a> },
+    /// A subscriber's `END`.
+    End { link: LinkId, sub: u64 },
+    /// The fold applied a committed entry: its bytes (empty for Raft's own
+    /// entry at a new term) and its index. A replay's entries come so too.
+    Applied { group: GroupNo, batch: &'a [u8], applied: u64 },
+    /// The network took this many bytes of the link.
+    Sent { link: LinkId, bytes: u64 },
+    /// The link is gone.
+    Down { link: LinkId },
+}
+
+/// Counts the counted pins read (client DESIGN 5.5).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    /// Applied batches that joined a ring.
+    pub batches: u64,
+    /// Records parts built: a CRC worked out over a batch's records, once
+    /// for every subscriber that shares them (CL4).
+    pub parts: u64,
+    /// The most any link's queue ever held, in bytes (CL5).
+    pub peak: u64,
+}
+
+/// Where a subscription stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum State {
+    /// Waiting for Node's walk of its picture.
+    Picture,
+    /// Getting each batch.
+    Live,
+    /// Ended: its queue drains, its `END` last, then it is gone.
+    Ending,
+}
+
+/// One subscription.
+#[derive(Debug)]
+pub(crate) struct Sub {
+    pub(crate) group: GroupNo,
+    pub(crate) mode: u8,
+    pub(crate) selector: u8,
+    /// For a one-time read: the partition's step, as its bytes.
+    pub(crate) key: Vec<u8>,
+    /// For a one-time read: the partition's slot.
+    pub(crate) key_slot: u16,
+    pub(crate) state: State,
+    /// The writer time of the last run sent on it.
+    pub(crate) last_time: Option<u64>,
+    /// What waits to go, in order: remote links only.
+    pub(crate) queue: VecDeque<Item>,
+}
+
+/// One group of a resource.
+#[derive(Debug)]
+pub(crate) struct Group {
+    pub(crate) opts: GroupOpts,
+    pub(crate) mask: u16,
+    pub(crate) loaded: bool,
+    /// A batch did not read: the group serves no more.
+    pub(crate) broken: bool,
+    /// Whether each slot is the group's, from `Loaded`.
+    pub(crate) owned: Vec<bool>,
+    /// The group's slots, rising.
+    pub(crate) slots: Vec<u16>,
+    /// Each slot's last sequence the fold applied, as flow knows it.
+    pub(crate) seen: Vec<u64>,
+    /// Each slot's floor (see `ring`).
+    pub(crate) floor: Vec<u64>,
+    pub(crate) ring: Ring,
+    /// Its subscriptions, in order.
+    pub(crate) members: BTreeSet<(LinkId, u64)>,
+    /// The slots the last batch touched (`positions.1`'s off form).
+    pub(crate) last_touched: Vec<(u16, u64)>,
+    /// The index of the last entry applied.
+    pub(crate) applied: u64,
+}
+
+impl Group {
+    fn new(opts: GroupOpts) -> Group {
+        let n = ix(opts.slots);
+        Group {
+            opts,
+            mask: u16::try_from(opts.slots.saturating_sub(1)).unwrap_or(u16::MAX),
+            loaded: false,
+            broken: false,
+            owned: vec![false; n],
+            slots: Vec::new(),
+            seen: vec![0; n],
+            floor: vec![0; n],
+            ring: Ring::new(),
+            members: BTreeSet::new(),
+            last_touched: Vec::new(),
+            applied: 0,
+        }
+    }
+
+    /// Whether `slot` is the group's.
+    pub(crate) fn owns(&self, slot: u16) -> bool {
+        self.owned.get(ix(u32::from(slot))).copied().unwrap_or(false)
+    }
+
+    /// The slot's last applied sequence, as flow knows it.
+    pub(crate) fn seen(&self, slot: u16) -> u64 {
+        self.seen.get(ix(u32::from(slot))).copied().unwrap_or(0)
+    }
+
+    /// The slot's floor.
+    pub(crate) fn floor(&self, slot: u16) -> u64 {
+        self.floor.get(ix(u32::from(slot))).copied().unwrap_or(0)
+    }
+}
+
+/// The server's half of every live link of one process.
+#[derive(Debug)]
+pub struct Links {
+    pub(crate) dials: Dials,
+    pub(crate) groups: BTreeMap<GroupNo, Group>,
+    pub(crate) subs: BTreeMap<(LinkId, u64), Sub>,
+    pub(crate) links: BTreeMap<LinkId, Link>,
+    /// The room a batch's read keeps a wide object's keys in.
+    pub(crate) keys: Keys,
+    /// Scratch: slots and sequences, for a walk or a merge.
+    pub(crate) scratch: Vec<(u16, u64)>,
+    /// Scratch: a cursor's sequence for each slot.
+    pub(crate) cursor: Vec<u64>,
+    /// Scratch: a picture part's rows.
+    pub(crate) rows: Vec<u8>,
+    pub(crate) counts: Counts,
+}
+
+impl Default for Links {
+    fn default() -> Links {
+        Links::new(Dials::default())
+    }
+}
+
+impl Links {
+    /// No group yet, with these dials.
+    #[must_use]
+    pub fn new(dials: Dials) -> Links {
+        Links {
+            dials,
+            groups: BTreeMap::new(),
+            subs: BTreeMap::new(),
+            links: BTreeMap::new(),
+            keys: Keys::new(),
+            scratch: Vec::new(),
+            cursor: Vec::new(),
+            rows: Vec::new(),
+            counts: Counts::default(),
+        }
+    }
+
+    /// Makes a group, before its first input; a group already made stays
+    /// as it is.
+    pub fn group(&mut self, no: GroupNo, opts: GroupOpts) {
+        self.groups.entry(no).or_insert_with(|| Group::new(opts));
+    }
+
+    /// The counts the counted pins read.
+    #[must_use]
+    pub fn counts(&self) -> Counts {
+        self.counts
+    }
+
+    /// The bytes of the batch at `at`, while its ring holds it: what Node
+    /// copies into a kind 1 item for a [`Effect::Batch`].
+    #[must_use]
+    pub fn batch(&self, at: RingAt) -> Option<&[u8]> {
+        Some(&self.groups.get(&at.group)?.ring.get(at.n)?.batch)
+    }
+
+    /// Each slot's floor in a group's ring, for the group's slots: the
+    /// oldest place still kept.
+    #[must_use]
+    pub fn floors(&self, group: GroupNo) -> Vec<(u16, u64)> {
+        self.groups.get(&group).map_or_else(Vec::new, |g| g.slots.iter().map(|&s| (s, g.floor(s))).collect())
+    }
+
+    /// How many batches a group's ring holds, and their bytes.
+    #[must_use]
+    pub fn ring(&self, group: GroupNo) -> (u64, u64) {
+        self.groups.get(&group).map_or((0, 0), |g| (g.ring.len(), g.ring.bytes()))
+    }
+
+    /// Whether a subscription is there, in any state.
+    #[must_use]
+    pub fn has(&self, link: LinkId, sub: u64) -> bool {
+        self.subs.contains_key(&(link, sub))
+    }
+
+    /// The bytes waiting on a remote link: queued and sent but not taken.
+    #[must_use]
+    pub fn waiting(&self, link: LinkId) -> u64 {
+        self.links.get(&link).map_or(0, Link::held)
+    }
+
+    /// One input. It clears `fx` first.
+    pub fn step(&mut self, input: Input<'_>, fx: &mut Effects) {
+        fx.clear();
+        match input {
+            Input::Loaded { group, slots, seqs } => self.loaded(group, slots, seqs),
+            Input::Sub { link, group, sub } => self.sub(link, group, &sub, fx),
+            Input::End { link, sub } => {
+                // The subscription is dropped from its group and nothing
+                // more goes on it, its waiting messages with it. Off, it
+                // stays and goes on getting batches.
+                rule!("subscribe.27", {
+                    self.drop_sub(link, sub);
+                });
+            }
+            Input::Applied { group, batch, applied } => self.applied(group, batch, applied, fx),
+            Input::Sent { link, bytes } => self.sent(link, bytes),
+            Input::Down { link } => self.down(link),
+        }
+    }
+
+    /// The fold is loaded: the group's slots and each one's applied
+    /// sequence. A slot whose sequence is past the last one flow saw had
+    /// records applied that the ring never held, so its floor rises to it.
+    fn loaded(&mut self, no: GroupNo, slots: &[u16], seqs: &[u64]) {
+        let Some(g) = self.groups.get_mut(&no) else { return };
+        g.owned.iter_mut().for_each(|o| *o = false);
+        g.slots.clear();
+        for (&slot, &seq) in slots.iter().zip(seqs) {
+            let at = ix(u32::from(slot));
+            let (Some(owned), Some(seen), Some(floor)) = (g.owned.get_mut(at), g.seen.get_mut(at), g.floor.get_mut(at))
+            else {
+                continue;
+            };
+            if !*owned {
+                g.slots.push(slot);
+            }
+            *owned = true;
+            if seq > *seen {
+                *floor = (*floor).max(seq);
+            }
+            *seen = seq;
+        }
+        g.slots.sort_unstable();
+        g.loaded = true;
+    }
+
+    /// A `SUB`. Its checks, in order: a `SUB` naming another resource, a
+    /// mode the link does not take in slice 1 (log mode only on the local
+    /// link, state mode only on a remote one), or a cursor of another epoch
+    /// ends `bad-cursor`; a group not loaded ends `retry`, since its slots
+    /// are not known yet; a cursor slot not the group's, or a one-time read
+    /// of a partition not the group's, ends `bad-cursor`; a fold behind the
+    /// cursor in some slot ends `retry`. Then it joins: see
+    /// [`Links::join`].
+    fn sub(&mut self, link: LinkId, no: GroupNo, s: &wire::flow::Sub<'_>, fx: &mut Effects) {
+        // A number already live on the link names a new subscription: the
+        // old one is dropped, with no `END`.
+        self.drop_sub(link, s.sub);
+        if self.links.get(&link).is_some_and(|l| l.closing) {
+            return;
+        }
+        let Some(g) = self.groups.get(&no) else {
+            self.retry(link, s.sub, no, fx);
+            return;
+        };
+        let log = s.mode == LOG;
+        let key_slot = s.key.and_then(|k| k.slot(g.mask)).unwrap_or(0);
+        let bad = s.resource != g.opts.resource
+            || log != link.local
+            || !(s.mode == STATE || log)
+            || s.cursor.into_iter().any(|(_, v)| v.epoch() != EPOCH);
+        if bad {
+            self.end_new(link, s.sub, no, BAD_CURSOR, None, fx);
+            return;
+        }
+        let unloaded = !g.loaded || g.broken;
+        // A server serves only from a fold it has loaded: a picture
+        // (`subscribe.1`), and records in log mode (`subscribe.4`). Off, the
+        // subscription is served all the same.
+        let wait =
+            if log { rule!("subscribe.4", unloaded, off = false) } else { rule!("subscribe.1", unloaded, off = false) };
+        if wait {
+            self.retry(link, s.sub, no, fx);
+            return;
+        }
+        // The group's slots are known once it is loaded.
+        if s.cursor.into_iter().any(|(slot, _)| !g.owns(slot)) || (s.selector == ONE_READ && !g.owns(key_slot)) {
+            self.end_new(link, s.sub, no, BAD_CURSOR, None, fx);
+            return;
+        }
+        let behind = s.cursor.into_iter().any(|(slot, v)| v.seq() > g.seen(slot));
+        // Only once the fold has reached the cursor in every slot: a picture
+        // (`subscribe.2`), and records, which go only up to the fold
+        // (`subscribe.5`). Off, it is served from where the fold is.
+        let wait =
+            if log { rule!("subscribe.5", behind, off = false) } else { rule!("subscribe.2", behind, off = false) };
+        if wait {
+            self.retry(link, s.sub, no, fx);
+            return;
+        }
+        let key = s.key.map_or_else(Vec::new, |k| step_bytes(k.bytes()).to_vec());
+        let sub = Sub {
+            group: no,
+            mode: s.mode,
+            selector: s.selector,
+            key,
+            key_slot,
+            state: State::Live,
+            last_time: None,
+            queue: VecDeque::new(),
+        };
+        self.subs.insert((link, s.sub), sub);
+        self.join(link, s.sub, no, s.cursor, fx);
+    }
+
+    /// Where a subscription that passed its checks joins. The cursor's
+    /// sequences are set out by slot, a slot it leaves out at 0.
+    ///
+    /// - State mode: a one-time read, an empty cursor, or a cursor below
+    ///   the ring's floor in some slot of the group, needs a picture
+    ///   ([`Effect::NeedPicture`]); else it joins at the ring's first batch
+    ///   with a record past the cursor and gets every batch from there.
+    /// - Log mode: an empty cursor joins at the ring's end, from now; a
+    ///   cursor at or above the floor in every slot joins as above; else it
+    ///   ends `expired`, with the ring's floors as the earliest place.
+    fn join(&mut self, link: LinkId, sub: u64, no: GroupNo, cursor: wire::cursor::Slots<'_>, fx: &mut Effects) {
+        let Some(g) = self.groups.get(&no) else { return };
+        let Some(s) = self.subs.get(&(link, sub)) else { return };
+        let (log, one_read) = (s.mode == LOG, s.selector == ONE_READ);
+        self.cursor.clear();
+        self.cursor.resize(ix(g.opts.slots), 0);
+        for (slot, v) in cursor {
+            if let Some(c) = self.cursor.get_mut(ix(u32::from(slot))) {
+                *c = v.seq();
+            }
+        }
+        let below =
+            g.slots.iter().any(|&slot| self.cursor.get(ix(u32::from(slot))).is_some_and(|&c| c < g.floor(slot)));
+        let from = if cursor.left() == 0 && log {
+            g.ring.end()
+        } else if one_read || cursor.left() == 0 || (below && !log) {
+            if let Some(s) = self.subs.get_mut(&(link, sub)) {
+                s.state = State::Picture;
+            }
+            if let Some(g) = self.groups.get_mut(&no) {
+                g.members.insert((link, sub));
+            }
+            fx.list.push(Effect::NeedPicture { link, sub, group: no });
+            return;
+        } else if below {
+            self.scratch.clear();
+            self.scratch.extend(g.slots.iter().map(|&s| (s, g.floor(s))));
+            self.subs.remove(&(link, sub));
+            let places: Vec<(u16, Version)> =
+                self.scratch.iter().filter_map(|&(s, f)| Version::new(EPOCH, f).ok().map(|v| (s, v))).collect();
+            self.end_new(link, sub, no, EXPIRED, Some(&places), fx);
+            return;
+        } else {
+            g.ring.first_past(&self.cursor)
+        };
+        if let Some(g) = self.groups.get_mut(&no) {
+            g.members.insert((link, sub));
+        }
+        self.catch_up(link, sub, no, from, fx);
+    }
+
+    /// Ends a subscription that cannot be served yet with `retry`, and the
+    /// subscriber goes elsewhere with its cursor. Off, it is dropped with no
+    /// `END`.
+    fn retry(&mut self, link: LinkId, sub: u64, no: GroupNo, fx: &mut Effects) {
+        self.subs.remove(&(link, sub));
+        rule!("subscribe.7", {
+            self.end_new(link, sub, no, RETRY, None, fx);
+        });
+    }
+
+    /// Drops a subscription and what waits on it, with no `END`.
+    pub(crate) fn drop_sub(&mut self, link: LinkId, sub: u64) {
+        let Some(s) = self.subs.remove(&(link, sub)) else { return };
+        if let Some(g) = self.groups.get_mut(&s.group) {
+            g.members.remove(&(link, sub));
+        }
+        if let Some(l) = self.links.get_mut(&link) {
+            l.queued = l.queued.saturating_sub(s.queue.iter().map(Item::cost).sum());
+        }
+    }
+
+    /// The link is gone: its subscriptions and its queue with it.
+    fn down(&mut self, link: LinkId) {
+        let subs: Vec<u64> = self.subs.range((link, 0)..=(link, u64::MAX)).map(|(&(_, s), _)| s).collect();
+        for sub in subs {
+            self.drop_sub(link, sub);
+        }
+        self.links.remove(&link);
+    }
+}
+
+/// The bytes of a one-step key's step: the list's bytes after its count.
+fn step_bytes(list: &[u8]) -> &[u8] {
+    let mut r = wire::num::Reader::new(list);
+    match r.varint() {
+        Ok(_) => r.rest(),
+        Err(_) => &[],
+    }
+}
