@@ -777,10 +777,12 @@ fn a_commit_that_answers_an_ended_call_leaves_a_newer_call_to_go_up() {
     assert!(t.take().is_empty(), "once");
     // The same when no take handed up the call that ended: of two calls
     // taken into one open batch, either ends and waits, the commit
-    // answers it, and the take after hands up the other alone.
-    for first in [true, false] {
-        let c = t.call("c");
-        let d = t.call("d");
+    // answers it, and the take after hands up the other alone. The calls
+    // of each round are on rows, and so partitions, of their own: one of
+    // the first round still runs in the second.
+    for (first, [one, two]) in [(true, ["c", "d"]), (false, ["e", "f"])] {
+        let c = t.call(one);
+        let d = t.call(two);
         let (gone, stays) = if first { (c, d) } else { (d, c) };
         assert!(t.hand(gone, End::Ended(Value::Int(6)), &[]).is_empty(), "the end waits for the take record");
         assert_eq!(t.through(), [ended(gone, 0)]);

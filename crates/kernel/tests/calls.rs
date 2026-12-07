@@ -547,9 +547,12 @@ fn a_call_not_yet_handed_up_whose_batch_drops_never_goes_up() {
 fn the_running_calls_room_is_used_again() {
     let mut t = T::new(2);
     let mut room = 0;
+    // Each call is on a row, and so a partition, of its own: forty calls
+    // of one stream run at once.
+    let rows: Vec<&'static str> = (1..=40).map(|n| &*Box::leak(format!("a{n}").into_boxed_str())).collect();
     for term in 2..6 {
-        for n in 1..=40 {
-            let _ = t.judge(call("a", n));
+        for (row, n) in rows.iter().zip(1..) {
+            let _ = t.judge(call(row, n));
         }
         assert_eq!(t.take().len(), 40);
         if term == 2 {
