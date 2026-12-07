@@ -323,8 +323,11 @@ mod room {
     const PER: u64 = 8;
     /// Batches committed but not yet applied: the apply lags.
     const LAG: usize = 2;
-    /// The stream the calls are in, past the writers', and the link they
-    /// come up on.
+    /// The first of the two streams the calls are in, past the writers',
+    /// and the link they come up on. The calls go in the two streams in
+    /// turn: a call behind a live call of its own stream to its own
+    /// partition is refused `retry` (`stream-numbers.16`), and each call is
+    /// taken while the call of the step before still runs.
     const CALL_STREAM: u64 = 5;
     const CALL_LINK: u32 = 7;
     /// The most bytes of text a call's value holds.
@@ -485,7 +488,8 @@ mod room {
                 })
                 .collect();
             self.g.step(&mut self.c, Input::Asks(&asks), &mut self.fx);
-            // A call, in its own stream, on a known key's row.
+            // A call, in the other of the calls' two streams than the call
+            // before it, on a known key's row.
             self.calls += 1;
             let token = Reply { link: CALL_LINK, tag: 2, ask: self.calls, session: 3 };
             let key = rows(self.calls % KEYS);
@@ -493,7 +497,7 @@ mod room {
             put_steps(&mut path, &[Step::Text(&key[0]), Step::Text(&key[1])]);
             let ask = CallAsk {
                 reply: token,
-                stream: CALL_STREAM,
+                stream: CALL_STREAM + self.calls % 2,
                 number: self.calls,
                 floor: self.calls.saturating_sub(8),
                 copy: 0,
