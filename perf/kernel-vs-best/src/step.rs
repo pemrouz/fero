@@ -90,7 +90,7 @@ use best::store::{Span, Store};
 use best::store2::Store2;
 use best::value::{put_text, put_varint};
 use kernel::{Ask, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
-use wire::ask::{put_ask_write, AskParts, Guard};
+use wire::ask::{put_ask_write, AskParts, Guard, Item};
 use wire::change::{put_steps, Step, Type};
 use wire::{Keys, Reader, Version};
 
@@ -374,8 +374,15 @@ impl Leader {
             let w = u64::try_from(from + tag + k).expect("a record's number") % self.writers;
             let n = &mut self.numbers[usize::try_from(w).expect("a writer")];
             *n += 1;
-            let parts =
-                AskParts { stream: w + 1, number: *n, floor: n.saturating_sub(8), copy: 0, before: 0, count: 1, write };
+            let parts = AskParts {
+                stream: w + 1,
+                number: *n,
+                floor: n.saturating_sub(8),
+                copy: 0,
+                before: 0,
+                count: 1,
+                item: Item::Write(write),
+            };
             let tag = u32::try_from(tag + k).expect("an ask's place in its steps");
             asks.push(Ask { reply: Reply { link: 1, tag, ask: *n, session: 3 }, parts });
         }

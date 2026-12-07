@@ -77,6 +77,9 @@ pub(crate) enum Kind {
     Nothing,
     /// A resend's refusal, logged with its code (`client-sessions.7`).
     Refusal(u8),
+    /// A deriver's bare mark: no key, no place and no change, only its
+    /// slot and numbers (`srchi-marks.12`).
+    Mark,
 }
 
 /// Some bytes of a batch: where they start and how many there are.
@@ -118,6 +121,8 @@ impl Row {
         let (code, version, current) = match self.kind {
             Kind::Update(_) | Kind::Remove | Kind::Nothing => (0, Some(self.version), None),
             Kind::Refusal(code) => (code, None, (code == CONFLICT).then_some(self.version)),
+            // Done, with no version: a bare mark changes no row.
+            Kind::Mark => (0, None, None),
         };
         Answer { reply, copy, code, version, current, skipped: false, server: None }
     }
@@ -197,9 +202,12 @@ impl Tail {
             // A resend's refusal leaves once its record has committed.
             // Off, it goes at once (the leader-path page's plant X5).
             Kind::Refusal(_) => rule!("writer-judging.2", true, off = false),
-            // A taken write's answer, and a remove of nothing's, leave once
-            // their record has committed. Off, they go at once (X5).
-            Kind::Update(_) | Kind::Remove | Kind::Nothing => rule!("writer-judging.10", true, off = false),
+            // A taken write's answer, a remove of nothing's and a bare
+            // mark's leave once their record has committed. Off, they go
+            // at once (X5).
+            Kind::Update(_) | Kind::Remove | Kind::Nothing | Kind::Mark => {
+                rule!("writer-judging.10", true, off = false)
+            }
         };
         if waits {
             row.reply = Some((reply, copy));

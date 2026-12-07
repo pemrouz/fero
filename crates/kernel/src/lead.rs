@@ -393,7 +393,7 @@ fn len_of(b: &[u8]) -> u32 {
 mod tests {
     use alloc::vec::Vec;
 
-    use wire::ask::{put_ask_write, AskParts, Guard};
+    use wire::ask::{put_ask_write, AskParts, Guard, Item};
     use wire::change::{Step, Type};
     use wire::value::{put_value, Value};
     use wire::{Keys, Reader, Version};
@@ -473,7 +473,15 @@ mod tests {
                 numbers[s] += 1;
                 let n = numbers[s];
                 let write = Reader::new(b).ask_write(&mut keys).unwrap();
-                let parts = AskParts { stream: a.4, number: n, floor: 0, copy: a.5, before: n - 1, count: 1, write };
+                let parts = AskParts {
+                    stream: a.4,
+                    number: n,
+                    floor: 0,
+                    copy: a.5,
+                    before: n - 1,
+                    count: 1,
+                    item: Item::Write(write),
+                };
                 Ask { reply: Reply { link: 1, tag: 1, ask: n, session: 1 }, parts }
             })
             .collect();

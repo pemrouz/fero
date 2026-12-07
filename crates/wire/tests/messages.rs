@@ -512,8 +512,8 @@ fn a_key_twice_is_refused_in_each_message_that_holds_a_value() {
 }
 
 /// An ask's parts, the fields the judge reads, are the ask's own for a
-/// write whose item is a write, and there are none for a bare mark, a call
-/// or a hint.
+/// write, whose item is a write or a bare mark, and there are none for a
+/// call or a hint.
 #[test]
 fn an_asks_parts_are_its_fields_for_a_write_alone() {
     let read = |bytes: &[u8], each: &mut dyn FnMut(ask::Ask<'_>)| {
@@ -521,12 +521,12 @@ fn an_asks_parts_are_its_fields_for_a_write_alone() {
         assert_eq!(msg.verb, ASK);
         each(ask::ask(msg.flags, msg.body, &mut Keys::new()).unwrap());
     };
-    let mut asks = 0;
+    let (mut asks, mut marks) = (0, 0);
     for bytes in corpus().iter().filter(|m| m[0] == ASK) {
         read(bytes, &mut |a| {
             asks += 1;
             match a.item {
-                Some(Item::Write(write)) => {
+                Some(item) => {
                     let want = AskParts {
                         stream: a.stream,
                         number: a.number,
@@ -534,15 +534,16 @@ fn an_asks_parts_are_its_fields_for_a_write_alone() {
                         copy: a.copy,
                         before: a.before,
                         count: a.count,
-                        write,
+                        item,
                     };
                     assert_eq!(a.parts(), Some(want));
+                    marks += usize::from(matches!(item, Item::Mark(_)));
                 }
-                _ => assert_eq!(a.parts(), None),
+                None => assert_eq!(a.parts(), None),
             }
         });
     }
-    assert!(asks >= 6, "{asks} asks");
+    assert!(asks >= 6 && marks >= 1, "{asks} asks, {marks} bare marks");
 }
 
 /// A refused read of a message's head, or of a resource check's answer,

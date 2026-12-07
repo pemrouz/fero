@@ -222,8 +222,9 @@ impl Item<'_> {
 
 /// The parts of one ask that the judge reads (SHAPES 7.5), filled by the
 /// link thread's frame reader (slice 1b) or, in slice 1a, by the
-/// simulator's world. Slice 1 judges writes; a call's parts (ask kind 2,
-/// fields 12 and 18) come with stage D.
+/// simulator's world. Slice 1 judges writes and a deriver's bare marks
+/// (the deriver's design, M2); a call's parts (ask kind 2, fields 12 and
+/// 18) come with stage D.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AskParts<'a> {
     /// Field 5: the writer's stream.
@@ -241,8 +242,9 @@ pub struct AskParts<'a> {
     /// ask of more than one by name, until the slice's page says how its
     /// writes are numbered and judged (the kernel's design, 2.5).
     pub count: u64,
-    /// Fields 14 and 15 of the first write.
-    pub write: Write<'a>,
+    /// Fields 14 and 15 of the first item: a write, or a deriver's bare
+    /// mark.
+    pub item: Item<'a>,
 }
 
 impl<'a> Reader<'a> {
@@ -498,22 +500,22 @@ pub struct Ask<'a> {
 }
 
 impl<'a> Ask<'a> {
-    /// The parts the judge reads, for a write whose item is a write; `None`
-    /// for a call, a hint, and a bare mark, which the judge takes only from
-    /// the kernel's marks step (the deriver's design, M2).
+    /// The parts the judge reads, for a write: its item a write or a
+    /// deriver's bare mark (the deriver's design, M2); `None` for a call
+    /// and a hint.
     #[must_use]
     pub const fn parts(&self) -> Option<AskParts<'a>> {
         match self.item {
-            Some(Item::Write(write)) => Some(AskParts {
+            Some(item) => Some(AskParts {
                 stream: self.stream,
                 number: self.number,
                 floor: self.floor,
                 copy: self.copy,
                 before: self.before,
                 count: self.count,
-                write,
+                item,
             }),
-            _ => None,
+            None => None,
         }
     }
 }

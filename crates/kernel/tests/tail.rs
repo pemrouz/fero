@@ -184,7 +184,7 @@ impl T {
                     copy: a.copy,
                     before: a.before,
                     count: 1,
-                    write,
+                    item: wire::ask::Item::Write(write),
                 };
                 kernel::Ask { reply: Reply { link: 3, tag: 4, ask: a.number, session: 1 }, parts }
             })
@@ -309,7 +309,15 @@ fn a_seal_on_a_copy_that_leads_in_no_term_panics() {
     let a = set("x", &[], Value::Int(1), 1);
     let bytes = a.write();
     let write = Reader::new(&bytes).ask_write(&mut Keys::new()).unwrap();
-    let parts = wire::ask::AskParts { stream: 1, number: 1, floor: 0, copy: 0, before: 0, count: 1, write };
+    let parts = wire::ask::AskParts {
+        stream: 1,
+        number: 1,
+        floor: 0,
+        copy: 0,
+        before: 0,
+        count: 1,
+        item: wire::ask::Item::Write(write),
+    };
     let ask = kernel::Ask { reply: Reply { link: 1, tag: 1, ask: 1, session: 1 }, parts };
     g.step(&mut c, Input::Asks(&[ask]), &mut fx);
     let text = panic_text(|| g.step(&mut c, Input::Seal { clock: 1 }, &mut fx));

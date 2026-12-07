@@ -326,7 +326,9 @@ impl Group {
             let (ty, bytes) = match r.kind {
                 Kind::Update(bytes) => (Type::Update, bytes),
                 Kind::Remove => (Type::Remove, false),
-                Kind::Nothing | Kind::Refusal(_) => continue,
+                // A bare mark changes no row: its slot's sequence and its
+                // stream are noted, and it makes no notice.
+                Kind::Nothing | Kind::Refusal(_) | Kind::Mark => continue,
             };
             let path = match Reader::new(span(e, r.path)).steps() {
                 Ok(p) => p,
@@ -535,6 +537,7 @@ fn kept_of(kind: Kind, number: u64, v: Version, before: Version, index: u64) -> 
         Kind::Update(_) | Kind::Remove => (0, Some(v), None),
         Kind::Nothing => (0, Some(before), None),
         Kind::Refusal(code) => (code, None, (code == CONFLICT).then_some(before)),
+        Kind::Mark => (0, None, None),
     };
     Kept::new(number, code, false, version, current, index)
 }

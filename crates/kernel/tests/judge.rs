@@ -36,9 +36,9 @@ extern crate alloc;
 use alloc::collections::BTreeMap;
 use kernel::judge::{ABSENT_ROW, CONFLICT, GAP, LEFT_OUT};
 use kernel::{Answer, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem};
-use wire::ask::{put_ask_write, AskParts, Guard};
+use wire::ask::{put_ask_write, AskParts, Guard, Item};
 use wire::change::{put_steps, Step, Type};
-use wire::record::{HAS_MARK, MARK_STREAM};
+use wire::record::{Body, HAS_MARK, MARK_STREAM};
 use wire::slot::slot_of;
 use wire::value::{put_value, Value, DEPTH_MAX};
 use wire::{Keys, Reader, Refused, Version};
@@ -82,6 +82,9 @@ enum Odd {
     At,
     /// A mark.
     Mark,
+    /// A deriver's bare mark in place of the write, for this output slot:
+    /// no key, no change, no guard.
+    Bare(u16),
 }
 
 /// One ask on the row `["p", row]` in stream 1, with its numbers.
@@ -173,7 +176,7 @@ impl A {
         put_ask_write(&mut out, ty, &rows, &path, at, value.as_deref(), guard);
         if matches!(self.odd, Odd::Mark) {
             // A marked write (SHAPES 7.5 field 14): bit 6 of its kind byte,
-            // a deriver's write, which slice 1 leaves out until stage M.
+            // a deriver's write, judged as any write since stage M's M2.
             out[0] |= HAS_MARK;
         }
         out
@@ -204,7 +207,10 @@ impl J {
             .iter()
             .zip(&bytes)
             .map(|(a, b)| {
-                let write = Reader::new(b).ask_write(&mut keys).expect("a test's write reads strictly");
+                let item = match a.odd {
+                    Odd::Bare(slot) => Item::Mark(slot),
+                    _ => Item::Write(Reader::new(b).ask_write(&mut keys).expect("a test's write reads strictly")),
+                };
                 let parts = AskParts {
                     stream: a.stream,
                     number: a.number,
@@ -212,7 +218,7 @@ impl J {
                     copy: a.copy,
                     before: a.before,
                     count: a.count,
-                    write,
+                    item,
                 };
                 kernel::Ask { reply: Reply { link: 3, tag: 4, ask: a.number, session: 1 }, parts }
             })
@@ -516,16 +522,89 @@ fn a_count_above_1_and_a_mark_are_left_out() {
     left_out(&[set("x", &[], Value::Int(2), 2).count(0)]);
 }
 
-/// A deriver's ask is left out until the kernel takes marks (stage M),
-/// whether it is marked as the law asks (bit 6 on a bit-63 stream) or not:
-/// a write on a deriver's stream would make a record with bit 6.
+/// A deriver reader's stream: bit 63, a name part, source slot 7.
+const DERIVER: u64 = MARK_STREAM | (0x3_9cf6_1f15_2e4a << 12) | 7;
+
+/// Since stage M's M2 a deriver's write is judged as any write: marked as
+/// the law asks, bit 6 on a bit-63 stream, it is taken, and its record
+/// carries bit 6 and the reader's stream. One whose bit 6 does not match
+/// its stream's bit 63 is left out, as the whole ask's read refuses it
+/// (`check_mark`): the record writers set bit 6 from the stream, so an
+/// unmarked write on a deriver's stream would make a record with bit 6
+/// (the deriver's design, 2.9). A marked write on a plain stream is left
+/// out above.
 #[test]
-fn a_deriver_s_stream_is_left_out_marked_or_not() {
-    let deriver = MARK_STREAM | (0x3_9cf6_1f15_2e4a << 12) | 7;
-    left_out(&[
-        set("x", &[], Value::Int(2), 1).stream(deriver),
-        set("x", &[], Value::Int(2), 1).stream(deriver).odd(Odd::Mark),
-    ]);
+fn a_deriver_s_marked_write_is_taken_and_an_unmarked_one_left_out() {
+    left_out(&[set("x", &[], Value::Int(2), 1).stream(DERIVER)]);
+    let mut j = J::new();
+    let number = 5 * 256 + 1;
+    j.judge(&[set("x", &[], Value::Int(2), number).stream(DERIVER).odd(Odd::Mark).before(0)]);
+    assert_eq!(j.waiting(), [done(number, 0, 1)], "taken, its answer waits for the commit");
+    let (bytes, count) = j.g.open();
+    let rec = Reader::new(bytes).record(&mut Keys::new()).expect("the record reads strictly");
+    assert_eq!((count, rec.bytes[1] & HAS_MARK), (1, HAS_MARK), "one record, with bit 6");
+    let Body::Change { numbers, .. } = rec.body else { panic!("a change record: {:?}", rec.body) };
+    assert_eq!((numbers.stream, numbers.number), (DERIVER, number));
+    // A copy at the mark is a repeat: its kept answer, no second record.
+    j.judge(&[set("x", &[], Value::Int(2), number).stream(DERIVER).odd(Odd::Mark).before(0).copy(1)]);
+    assert_eq!((j.records(), j.waiting()[1]), (1, done(number, 1, 1)));
+}
+
+/// A bare mark has no key: the warming hashes, gives room to, finds and
+/// touches only the asks with one, so a bare mark makes one stream-table
+/// probe and no key index probe (CP3), and asks with and without bare
+/// marks among them, one a step or all in one, give the same answers,
+/// records and log end (the deriver's design, 2.9).
+#[test]
+fn a_bare_mark_is_judged_with_no_key_and_one_stream_probe() {
+    let slot = 1;
+    let bare = |number: u64, before: u64| {
+        set("x", &[], Value::Null, number).stream(DERIVER).odd(Odd::Bare(slot)).before(before)
+    };
+    let asks = [
+        set("x", &[], Value::Int(1), 1),
+        bare(256 + 255, 0),
+        set("y", &[], Value::Int(2), 2),
+        bare(2 * 256 + 255, 256 + 255),
+        set("x", &["a"], Value::Int(3), 3),
+        bare(2 * 256 + 255, 256 + 255).copy(1),
+    ];
+    let mut all = J::new();
+    all.judge(&asks);
+    let mut one = J::new();
+    let mut at_once = Vec::new();
+    for a in &asks {
+        one.judge(core::slice::from_ref(a));
+        at_once.extend(one.now());
+    }
+    assert_eq!((at_once, one.waiting(), one.g.open(), one.end()), (all.now(), all.waiting(), all.g.open(), all.end()));
+    assert_eq!(all.records(), 5, "three writes and two bare marks; the copy is a repeat");
+    let w = all.waiting();
+    assert_eq!(w[1], (256 + 255, 0, 0, None, None, false), "a bare mark is done with no version");
+    assert_eq!(w[5], (2 * 256 + 255, 1, 0, None, None, false), "its copy waits on its kept answer");
+    #[cfg(feature = "tally")]
+    {
+        let t = all.g.tally();
+        assert_eq!((t.index_finds, t.hashes, t.stream_finds), (3, 3, 6), "keys found for the writes alone");
+    }
+}
+
+/// A bare mark to a slot the group's resource does not have is left out
+/// before the stream table, so it makes no stream, no record and no mark;
+/// and one on a plain stream, or two items in one ask, is left out as a
+/// write's would be (the deriver's design, 2.9). None panics.
+#[test]
+fn a_bare_mark_to_a_slot_not_held_or_on_a_plain_stream_is_left_out() {
+    let bare = |slot: u16| set("x", &[], Value::Null, 255).stream(DERIVER).odd(Odd::Bare(slot)).before(0);
+    let slot = 1;
+    left_out(&[bare(2), bare(4095), bare(u16::MAX), bare(slot).stream(1), bare(slot).count(2)]);
+    let mut j = J::new();
+    j.judge(&[bare(2)]);
+    let mut streams = 0;
+    j.g.log_end(&j.c, &mut |e| streams += u32::from(matches!(e, EndItem::Mark { .. })));
+    assert_eq!(streams, 0, "no stream made for a slot not held");
+    #[cfg(feature = "tally")]
+    assert_eq!(j.g.tally().stream_finds, 0);
 }
 
 #[test]

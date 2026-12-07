@@ -253,7 +253,7 @@ mod room {
     use alloc::collections::VecDeque;
 
     use kernel::{Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
-    use wire::ask::{put_ask_write, AskParts, Guard};
+    use wire::ask::{put_ask_write, AskParts, Guard, Item};
     use wire::change::{Step, Type};
     use wire::value::{put_value, Value};
     use wire::{Keys, Reader};
@@ -378,7 +378,15 @@ mod room {
                     // removed row leaves the mark where it was, and the
                     // writer's next ask is not refused `gap` for it.
                     let floor = n.saturating_sub(8);
-                    let parts = AskParts { stream: s + 1, number: *n, floor, copy: 0, before: 0, count: 1, write };
+                    let parts = AskParts {
+                        stream: s + 1,
+                        number: *n,
+                        floor,
+                        copy: 0,
+                        before: 0,
+                        count: 1,
+                        item: Item::Write(write),
+                    };
                     kernel::Ask { reply: Reply { link: 1, tag: 2, ask: *n, session: 3 }, parts }
                 })
                 .collect();

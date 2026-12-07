@@ -188,7 +188,7 @@ impl T {
                     copy: a.copy,
                     before: a.before,
                     count: 1,
-                    write,
+                    item: wire::ask::Item::Write(write),
                 };
                 kernel::Ask { reply: Reply { link: 3, tag: 4, ask: a.number, session: 1 }, parts }
             })

@@ -32,7 +32,7 @@ use crate::num::ix;
 use kernel::chunks::CHUNK;
 use kernel::judge::{ABSENT_ROW, CONFLICT, GAP};
 use kernel::{Answer, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem, Verdict};
-use wire::ask::{put_ask_write, AskParts, Guard};
+use wire::ask::{put_ask_write, AskParts, Guard, Item};
 use wire::batch::{begin, seal, Head};
 use wire::change::{put_change, put_steps, Step, Type};
 use wire::record::{put_change_record, put_outcome_record, Body, Numbers, Outcome};
@@ -291,7 +291,7 @@ fn judge(b: &mut Bench, asks: &[Ask<'_>]) {
     for (a, w) in asks.iter().zip(&writes) {
         let write = Reader::new(w).ask_write(&mut keys).expect("a table's write reads back");
         let (stream, number, floor, copy, before) = (1, a.number, a.floor, a.copy, a.before);
-        let parts = AskParts { stream, number, floor, copy, before, count: 1, write };
+        let parts = AskParts { stream, number, floor, copy, before, count: 1, item: Item::Write(write) };
         list.push(kernel::Ask { reply: Reply { link: 0, tag: 0, ask: a.number, session: 1 }, parts });
     }
     b.step(Input::Asks(&list));

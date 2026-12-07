@@ -183,11 +183,14 @@ fn the_parts_carry_what_the_judge_reads() {
     let mut bytes = Vec::new();
     put_ask_write(&mut bytes, Type::Update, &[Step::Text("u1")], &[], None, Some(&[0x01]), Guard::None);
     let write = Reader::new(&bytes).ask_write(&mut Keys::new()).unwrap();
-    let parts = AskParts { stream: 9, number: 5, floor: 3, copy: 2, before: 4, count: 1, write };
+    let parts = AskParts { stream: 9, number: 5, floor: 3, copy: 2, before: 4, count: 1, item: Item::Write(write) };
     // Copied by value: the parts are slices of the frame's bytes.
     let copy = parts;
     assert_eq!(copy, parts);
-    assert_eq!((copy.copy, copy.count, copy.write.change.slot(1)), (2, 1, parts.write.change.slot(1)));
+    assert_eq!((copy.copy, copy.count, copy.item), (2, 1, Item::Write(write)));
+    // A bare mark's parts carry its item, its output slot, and no write.
+    let mark = AskParts { stream: MARK_STREAM | 7, item: Item::Mark(4095), ..parts };
+    assert_eq!((mark.item, mark.item.marked()), (Item::Mark(4095), true));
 }
 
 #[test]
