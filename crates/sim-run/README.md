@@ -130,11 +130,15 @@ listen and the reads among them, so a writes-only seed runs whole: `lead base 1 
 --writes-only --path kernel` ends `ok lead base kag-c0: 2 seeds, writes-only, kernel path`, and
 `lead-scripts --option kag-c0 --writes-only --path kernel` ends `ok lead scripts kag-c0: 10 of 10,
 writes-only, kernel path`. With calls, `lead-scripts --option kag-c0 --path kernel` ends `FAILED
-lead scripts kag-c0: 11 of 21, kernel path`: the 9 scripts with a call stop at their first call
-(step D1), and `remove-add-write` fails since the free list it needs is the model's alone (slice 3).
+lead scripts kag-c0: 11 of 21, kernel path`. Since step D1 the kernel takes a call, so a script
+with a call runs on until its first hand-in, where 7 stop (step D2); `call-behind` and `nest-pipe`
+stop at the `judge` monitor on an ask behind a live call, which the plain model refuses `retry`
+and the kernel takes until step D3; and `remove-add-write` fails since the free list it needs is
+the model's alone (slice 3). A whole seed with calls stops red the same two ways.
 On the kernel's path `lead-cover` needs `--path kernel` too, or it fails the sweep's files as run on
 the other path. Only `kag-c0` is built for the kernel, and on the kernel's path a model's plant is
-refused by name, and a call and a hand-in each stop the seed with the step that builds them.
+refused by name, and a hand-in stops the seed with the step that builds it (a call is judged since
+step D1).
 
 `lead-plants --path kernel` (since step B9; the design, 4.5 and B9's row) runs `sim`'s `KERNEL_PLANTS`,
 one row for each of the 28 rule ids the kernel can switch off, writes-only on `kag-c0`, the one option

@@ -8,6 +8,10 @@
 //! - an ask's write into SHAPES 7.5's bytes, read back strictly with
 //!   `wire`, and its reply token from the world's names for where the
 //!   answer goes;
+//! - a call's ask into the parts the kernel's judge reads of it, its row
+//!   key written as SHAPES 5.1's list and read back strictly, and a call a
+//!   take hands up, which names only its reply token, back into the
+//!   world's ask;
 //! - the kernel's answers, judgements, notices and view items into the
 //!   world's;
 //! - the log's entries into the kernel's views over their bytes.
@@ -30,26 +34,30 @@
 //! seal (DESIGN 2.4). [`KernelPath::open`] and [`KernelPath::waiting`] show
 //! a test the open batch and the answers waiting. A take hands on its
 //! notices with their bytes copied out of the arena, and a read hands on
-//! its bytes copied out of the buffer it lends the kernel. The hand-in's
+//! its bytes copied out of the buffer it lends the kernel. At step D1 a
+//! call is judged, by the kernel's own input for it, and a take hands on
+//! the calls the kernel hands up: the adapter keeps the ask of each call
+//! the kernel took, by its reply token, until a loss. The hand-in's
 //! function is not built yet, so a run stops at a hand-in, with a panic
 //! that names the input and the step that builds it. The adapter accepts
 //! only `kag-c0`, the option stage B builds, with or without calls, since a
-//! copy is made with no configuration: a call and the hand-in's bytes are
-//! each a named panic until their step, so stage B's runs are writes-only
-//! because the run asks for it.
+//! copy is made with no configuration: the hand-in's bytes are a named
+//! panic until their step, so a whole seed runs writes-only, because the
+//! run asks for it, and a seed with calls stops at its first hand-in.
 //!
 //! It shares no code with the plain model (`tests/rules.rs` checks).
 
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use kernel::{Chunks, Effects, Group, GroupOpts, Input, Reply};
+use kernel::{CallAsk, Chunks, Effects, Group, GroupOpts, Input, Reply};
 use wire::ask::{put_ask_write, AskParts};
 use wire::change::{Step, Type};
 use wire::value::{put_value, Value};
 use wire::{Keys, Reader};
 
-use crate::lead::{Answer, AnswerOut, Ask, AskBody, Bytes, ChangeKind, ClientRule, EndItem, Guard, HandIn};
+use crate::lead::{Answer, AnswerOut, Ask, AskBody, Bytes, CallUp, ChangeKind, ClientRule, EndItem, Guard, HandIn};
 use crate::lead::{Judged, Kernel, Key, LogEntry, Notice, NumberedVisit, Path, PathTally, Plant, Plantable};
 use crate::lead::{RowVisit, StreamOption, TableItem, Taken, Val, Verdict, Version, SLOTS};
 use crate::num::ix;
@@ -60,11 +68,6 @@ pub const RESOURCE: [u8; 16] = [0; 16];
 
 /// The one option the kernel's path runs before stage D: `kag-c0`.
 pub const BUILT: StreamOption = StreamOption { kernel: Kernel::Kag, client: ClientRule::C0 };
-
-/// The panic of a part of the kernel's path not built yet.
-fn not_built(what: &str, step: &str) -> ! {
-    panic!("the kernel's path: {what} is not built yet; step {step} builds it (DESIGN 6)")
-}
 
 /// One copy of one group, run by the kernel.
 #[derive(Debug)]
@@ -80,6 +83,13 @@ pub struct KernelPath {
     keys: Keys,
     /// The rule a plant switches off on this copy (`Plant::RuleOff`).
     off: Option<&'static str>,
+    /// The world's number of this group, which a call handed up names.
+    group: u32,
+    /// The ask of each call the kernel took in the term this copy leads
+    /// in, by its reply token: a call the kernel hands up names only that
+    /// token, and the world wants the ask. A loss empties it; until then
+    /// the kernel's own set says which calls run.
+    calls: BTreeMap<Reply, Ask>,
 }
 
 impl KernelPath {
@@ -133,9 +143,24 @@ impl KernelPath {
     /// step hands on all the asks it took, so the kernel warms them
     /// together and judges each at the log end the asks before it left. One
     /// judgement an ask, in order; the answers that go at once go in `out`.
+    /// A call comes to the kernel by its own input, so each run of writes
+    /// between two calls is one step, and each call a step of its own.
     /// The world judges one ask a call; a test gives several here.
     pub fn judge_all(&mut self, asks: &[Ask], out: &mut Vec<AnswerOut>) -> Vec<Judged> {
         self.arm();
+        let mut js = Vec::with_capacity(asks.len());
+        for run in asks.chunk_by(|a, b| !a.body.is_call() && !b.body.is_call()) {
+            if run[0].body.is_call() {
+                js.push(self.call(&run[0], out));
+            } else {
+                js.extend(self.writes(run, out));
+            }
+        }
+        js
+    }
+
+    /// One step of writes: `asks`, none a call, warmed together.
+    fn writes(&mut self, asks: &[Ask], out: &mut Vec<AnswerOut>) -> Vec<Judged> {
         let writes: Vec<Vec<u8>> = asks
             .iter()
             .map(|a| {
@@ -152,12 +177,43 @@ impl KernelPath {
         assert_eq!(j.len(), asks.len(), "the kernel's path: each ask gives one judgement");
         j
     }
+
+    /// E2: one call through the door, by its own input: the parts the
+    /// judge reads of it, its row key as SHAPES 5.1's list. When the
+    /// kernel takes it, its ask is kept for the take that hands it up.
+    fn call(&mut self, ask: &Ask, out: &mut Vec<AnswerOut>) -> Judged {
+        // A root call has no row; the world sends none to a group's kernel.
+        let key = ask.body.key().expect("the kernel's path: a root call is never judged by a group's kernel");
+        let mut scratch = core::mem::take(&mut self.scratch);
+        scratch.clear();
+        wire::change::put_steps(&mut scratch, &key_steps(key));
+        let rows = Reader::new(&scratch).steps().expect("the kernel's path: a call's row key reads back as SHAPES 5.1");
+        let given = CallAsk {
+            reply: reply_of(ask),
+            stream: ask.stream,
+            number: ask.number,
+            floor: ask.floor,
+            copy: u64::from(ask.copy),
+            before: ask.before,
+            rows,
+        };
+        door(&mut self.g, &mut self.chunks, &mut self.fx, Input::Call(given));
+        self.scratch = scratch;
+        self.answers(out);
+        let mut j = self.judged();
+        assert_eq!(j.len(), 1, "the kernel's path: one call gives one judgement");
+        let j = j.remove(0);
+        if j.verdict == Verdict::Call {
+            self.calls.insert(reply_of(ask), ask.clone());
+        }
+        j
+    }
 }
 
 /// A world's ask's write as SHAPES 7.5's bytes, into `out`; `value` is room
 /// for its value's bytes.
 fn write_of(ask: &Ask, out: &mut Vec<u8>, value: &mut Vec<u8>) {
-    let AskBody::Write(c) = &ask.body else { not_built("a call", "D1") };
+    let AskBody::Write(c) = &ask.body else { panic!("the kernel's path: a call is judged by its own input") };
     let rows = key_steps(&c.key);
     let path: Vec<Step<'_>> = c.path.iter().map(|s| Step::Text(text(s))).collect();
     let (ty, value) = match &c.kind {
@@ -225,11 +281,16 @@ impl Path for KernelPath {
             value: Vec::new(),
             keys: Keys::new(),
             off: None,
+            group: u32::from(group),
+            calls: BTreeMap::new(),
         }
     }
 
     fn judge(&mut self, ask: &Ask, out: &mut Vec<AnswerOut>) -> Judged {
         self.arm();
+        if ask.body.is_call() {
+            return self.call(ask, out);
+        }
         let mut scratch = core::mem::take(&mut self.scratch);
         scratch.clear();
         write_of(ask, &mut scratch, &mut self.value);
@@ -292,6 +353,8 @@ impl Path for KernelPath {
         self.arm();
         self.step(Input::Lost);
         self.answers(out);
+        // No call of the term runs on: the kernel answered each above.
+        self.calls.clear();
     }
 
     fn cut(&mut self, from: u64) {
@@ -337,11 +400,19 @@ impl Path for KernelPath {
     fn take(&mut self) -> Taken {
         self.arm();
         self.step(Input::Take);
-        if !self.fx.calls.is_empty() {
-            not_built("a call handed up", "D1");
-        }
         let notices = self.fx.notices.iter().map(|n| notice(n, &self.fx.arena)).collect();
-        Taken { notices, listened: self.fx.listened, calls: Vec::new() }
+        // Each call handed up, as the world's: the ask the kernel took,
+        // found again by its reply token, this group and the term.
+        let calls = self
+            .fx
+            .calls
+            .iter()
+            .map(|c| {
+                let ask = self.calls.get(&c.reply).expect("the kernel's path: a call handed up is one this copy took");
+                CallUp { ask: ask.clone(), group: self.group, term: c.term }
+            })
+            .collect();
+        Taken { notices, listened: self.fx.listened, calls }
     }
 
     fn taken(&self) -> u64 {
@@ -858,8 +929,12 @@ mod tests {
             );
         }
         unread(&Effects::new(), "Cut", 0);
+        let none = [0u8];
+        let rows = Reader::new(&none).steps().expect("a list of no step");
+        let call = CallAsk { reply, stream: 1, number: 1, floor: 0, copy: 0, before: 0, rows };
         let names = [
             (Input::Asks(&[]), "Asks"),
+            (Input::Call(call), "Call"),
             (Input::HandIn(&[]), "HandIn"),
             (Input::Seal { clock: 0 }, "Seal"),
             (Input::Appended { index: 0, term: 0 }, "Appended"),
@@ -883,8 +958,12 @@ mod tests {
         // (the kernel's design, 2.9). A mask too wide would let an effect
         // given at the wrong input pass unseen; one too narrow stops a run
         // that is right.
+        let none = [0u8];
+        let rows = Reader::new(&none).steps().expect("a list of no step");
+        let call = CallAsk { reply: Reply::default(), stream: 1, number: 1, floor: 0, copy: 0, before: 0, rows };
         let calls = [
             ("judge", Input::Asks(&[]), ANSWERS | JUDGED),
+            ("judge, a call", Input::Call(call), ANSWERS | JUDGED),
             ("hand_in", Input::HandIn(&[]), ANSWERS | JUDGED),
             ("batch", Input::Seal { clock: 0 }, BATCH),
             ("appended", Input::Appended { index: 0, term: 0 }, 0),
@@ -996,6 +1075,58 @@ mod tests {
             assert_eq!(p.open(), (Vec::new(), 0), "the open batch is empty");
             p.appended(n, 1);
         }
+    }
+
+    /// The world's call on the row `p/r`, number `number` of stream 77.
+    fn called(number: u64, link_ask: u64) -> Ask {
+        let call = crate::lead::Call {
+            method: crate::lead::Method::Empty,
+            path: Some(key("p", Some("r"))),
+            other: None,
+            pick: 0,
+        };
+        Ask { link_ask, number, before: number - 1, body: AskBody::Call(call), ..guarded(Guard::None) }
+    }
+
+    #[test]
+    fn a_call_is_judged_by_its_own_input_and_a_take_hands_its_ask_on() {
+        // Step D1: the call's take logs the take record, answers nothing,
+        // and the next take hands up the world's ask, this group and the
+        // term, once.
+        let mut p = KernelPath::new_copy(0, 3, BUILT);
+        p.gained(2, &[]);
+        let mut out = Vec::new();
+        let first = called(1, 9);
+        let j = p.judge(&first, &mut out);
+        let one = Version { epoch: 0, seq: 1 };
+        assert_eq!(j, Judged { verdict: Verdict::Call, stamped: Some(one), mark: 1 });
+        assert_eq!((out.len(), p.open().1), (0, 1), "no answer; the take record alone");
+        // A copy is a repeat: no second record, and no second call up.
+        let copy = Ask { copy: 1, ..first.clone() };
+        assert_eq!(p.judge(&copy, &mut out).verdict, Verdict::Repeat);
+        assert_eq!((out.len(), p.open().1), (0, 1));
+        // Several asks at once: the writes around a call are steps of
+        // their own, and each ask gives its judgement, in order.
+        let write = |number, link_ask| Ask { number, before: number - 1, link_ask, ..guarded(Guard::None) };
+        let asks = [write(2, 10), called(3, 11), write(4, 12), write(5, 13)];
+        let js = p.judge_all(&asks, &mut out);
+        let verdicts: Vec<Verdict> = js.iter().map(|j| j.verdict).collect();
+        let v = |seq| Version { epoch: 0, seq };
+        assert_eq!(verdicts, [Verdict::Taken(v(2)), Verdict::Call, Verdict::Taken(v(4)), Verdict::Taken(v(5))]);
+        let t = p.take();
+        let up = |ask: &Ask| CallUp { ask: ask.clone(), group: 3, term: 2 };
+        assert_eq!(t.calls, [up(&first), up(&asks[1])]);
+        assert!(p.take().calls.is_empty(), "a call goes up once");
+        // A loss answers `unknown` each answer that waited, in the order
+        // judged, the call's copy among them, then each running call; and
+        // none runs after.
+        p.lost(&mut out);
+        let codes: Vec<(u64, u32, u8)> =
+            out.iter().map(|o| (o.answer.link_ask, o.answer.copy, o.answer.code)).collect();
+        let unknown = crate::lead::UNKNOWN;
+        let waited = [(9, 1, unknown), (10, 0, unknown), (12, 0, unknown), (13, 0, unknown)];
+        assert_eq!(codes, [waited.as_slice(), &[(9, 0, unknown), (11, 0, unknown)]].concat());
+        assert!(p.calls.is_empty());
     }
 
     #[test]
