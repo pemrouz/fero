@@ -891,9 +891,9 @@ const COPY_SITES: [(&str, &str, usize, &str); 17] = [
     ("batch.rs", "put_change_record", 2, "the one copy of a change, brought in and called"),
     ("batch.rs", "put_outcome_record", 2, "a record with no change, which copies its row key, brought in and called"),
     ("batch.rs", "put_u32", 2, "the seal's checksum, brought in and written after the records: four bytes, not a change"),
-    ("judge.rs", "Vec", 4, "the warming's four lists: the asks' hashes, the same sorted with their places, the finds, and each ask's slot and stream"),
-    ("judge.rs", "vec", 4, "the path that names each of those `Vec`s"),
-    ("judge.rs", "push", 8, "into those lists, the step's answers and judgements, which hold numbers, and the tail row, which holds numbers and where the change sits in the batch"),
+    ("judge.rs", "Vec", 3, "the warming's three lists: the asks' hashes, the same sorted with their places, and the finds"),
+    ("judge.rs", "vec", 3, "the path that names each of those `Vec`s"),
+    ("judge.rs", "push", 7, "into those lists, the step's answers and judgements, which hold numbers, and the tail row, which holds numbers and where the change sits in the batch"),
     (
         "judge.rs",
         "put",
