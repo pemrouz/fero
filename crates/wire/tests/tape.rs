@@ -244,6 +244,7 @@ const CASES: &[(&str, Case)] = &[
             no_batch: NO_ENTRY,
         }),
     ),
+    ("bad-tape-raft-pointer-wraps", BadEvent(Bad::TooBig)),
     ("bad-tape-raft-lost-term", BadEvent(Bad::Fact)),
     ("bad-tape-raft-cut-target", BadEvent(Bad::Fact)),
     ("bad-tape-raft-dropped-target-wide", BadEvent(Bad::Fact)),
@@ -810,8 +811,16 @@ fn a_tails_entries_with_no_batch_read_back_and_must_sit_inside_it_in_order() {
         assert_eq!(raft_fact(f, 10, p, &list(&[(10, 3), (200, 3), (313, 3)])), Err(Bad::Fact), "past the tail");
         assert_eq!(raft_fact(f, 10, p, &list(&[(10, 3), (200, 3), (200, 3)])), Err(Bad::Fact), "twice");
         assert_eq!(raft_fact(f, 10, p, &list(&[(200, 3), (10, 3), (312, 3)])), Err(Bad::Fact), "out of order");
-        assert_eq!(raft_fact(f, u64::MAX, NONE, &list(&[(u64::MAX, 3)])), Err(Bad::Fact), "a tail past the last index");
-        assert_eq!(raft_fact(f, u64::MAX - 1, NONE, &list(&[(u64::MAX - 1, 3)])), Ok(()));
+        // A tail may end at the last index, u64::MAX, and no further.
+        assert_eq!(raft_fact(f, u64::MAX, NONE, &list(&[(u64::MAX, 3)])), Ok(()), "a tail at the last index");
+        assert_eq!(raft_fact(f, u64::MAX - 1, NONE, &list(&[(u64::MAX - 1, 3), (u64::MAX, 3)])), Ok(()));
+        let one = Pointer { first: 40, count: 1 };
+        assert_eq!(raft_fact(f, u64::MAX, one, &list(&[(u64::MAX, 3)])), Err(Bad::Fact), "a tail past the last index");
+        assert_eq!(raft_fact(f, u64::MAX - 1, one, &list(&[(u64::MAX, 3)])), Ok(()));
+        assert_eq!(raft_fact(f, u64::MAX - 1, one, &list(&[(u64::MAX - 1, 3)])), Ok(()));
+        // A tail's pointer may not run past the last chain number either.
+        let wraps = Pointer { first: u64::MAX, count: 2 };
+        assert_eq!(raft_fact(f, 10, wraps, &list(&[])), Err(Bad::TooBig), "a tail's pointer that wraps");
         assert_eq!(raft_fact(f, 10, p, &[]), Err(Bad::Field(Refused::PastEnd)), "a tail says its list");
     }
     // Only gained and dropped carry the list; on the others it is a byte too many.

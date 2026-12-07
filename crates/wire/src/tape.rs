@@ -733,15 +733,19 @@ impl<'a> Reader<'a> {
     fn no_batch(&mut self, from: u64, batches: u64) -> Result<&'a [u8], Bad> {
         let start = *self;
         let count = self.varint()?;
-        let end = from.checked_add(batches).and_then(|n| n.checked_add(count)).ok_or(Bad::Fact)?;
-        let mut next = from;
+        // The tail's last place, `from + places - 1`, must fit a `u64`; it
+        // may be `u64::MAX` itself, as a journal pointer's last may.
+        let places = batches.checked_add(count).ok_or(Bad::Fact)?;
+        let last = from.checked_add(places.saturating_sub(1)).ok_or(Bad::Fact)?;
+        // The least index the next entry may have; none past `u64::MAX`.
+        let mut next = Some(from);
         for _ in 0..count {
             let index = self.varint()?;
             self.varint()?;
-            if index < next || index >= end {
-                return Err(Bad::Fact);
+            match next {
+                Some(least) if index >= least && index <= last => next = index.checked_add(1),
+                _ => return Err(Bad::Fact),
             }
-            next = index + 1;
         }
         Ok(self.since(start))
     }
