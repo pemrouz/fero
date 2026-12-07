@@ -91,3 +91,25 @@ test('a part of a call that does not read is refused as wire names it in an even
   assert.equal(why(11, bytes(1, 1)), 'Trailing')
   assert.equal(why(9, bytes()), 'Kind')
 })
+
+test('a value\'s edges read as wire reads them', () => {
+  const value = (b: Uint8Array): string | null => whole(b, r => r.value())
+  const text = (s: string): number[] => { const b = new TextEncoder().encode(s); return [b.length, ...b] }
+  const object = (keys: string[], last: number[] = [1]): Uint8Array =>
+    Uint8Array.from([8, keys.length, ...keys.flatMap((k, i) => [...text(k), ...(i === keys.length - 1 ? last : [1])])])
+  // An int's zigzag form up to 2^32 - 1 is an i32 (its least, -2^31).
+  assert.equal(value(bytes(5, 0xff, 0xff, 0xff, 0xff, 0x0f)), null)
+  // Keys are their bytes: a leading U+FEFF, another normal form and `__proto__` are keys of their own.
+  assert.equal(value(object(['﻿a', 'a'])), null)
+  assert.equal(value(object(['é', 'é', '__proto__'])), null)
+  // Among the first 16 keys a key named twice is refused at once; past them, when the object
+  // ends, so an error in a later value is the one named.
+  const keys = Array.from({ length: 16 }, (_, k) => `k${k}`)
+  assert.equal(value(object(['a', 'a', 'b'], [0])), 'DuplicateKey')
+  assert.equal(value(object([...keys, 'k0'])), 'DuplicateKey')
+  assert.equal(value(object([...keys, 'k0', 'z'], [0])), 'BadTag')
+  assert.equal(value(object([...keys, 'k0', 'z'], [7, 2, 0x61])), 'PastEnd')
+  assert.equal(value(object([...keys, 'k16', 'z'])), null)
+  // A row number in a read by number is any varint; the reader holds no bound on it.
+  assert.deepEqual(readCall(13, bytes(1, 1, 2, 1, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01)).operands, '018080808080808080' + '01')
+})

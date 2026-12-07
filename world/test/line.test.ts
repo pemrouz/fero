@@ -11,6 +11,7 @@ import type { ReadQuery } from '../../server/line.ts'
 import {
   KIND, roomInput, subInput, readInput, listenInput, openInput, closeInput, handInInput, lineOver,
 } from '../line.ts'
+import { Refused } from '../bytes.ts'
 
 const golden = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../crates/wire/golden')
 
@@ -199,4 +200,25 @@ test('a step is never given an input the tape reader refuses, whatever the encod
   l.listen(5, true, [PATH_A, PATH_A])
   l.open('orders', OPTIONS)
   assert.equal(inputs.length, 3)
+})
+
+test('a refusal of the tape reader stops the call before the step', () => {
+  let stepped = 0
+  const l = lineOver(() => ++stepped, () => { throw new Refused('Form') })
+  assert.throws(() => l.read(1, { form: 'count' }, new Uint8Array(1)), /the tape's reader refuses \(Form\)/)
+  assert.throws(() => l.take(new Uint8Array(1)), /the tape's reader refuses/)
+  assert.equal(stepped, 0)
+})
+
+test('edges the encoders must keep: a message inside a larger buffer, wide numbers, a Buffer', () => {
+  const big = bytes(9, 9, 0x30, 0, 1, 0, 0, 0, 7, 9)
+  assert.deepEqual([...subInput(big.subarray(2, 9))], [0, 0, 0, 0, 0x30, 0, 1, 0, 0, 0, 7])
+  assert.deepEqual([...readInput(1, { form: 'number', numbers: [2 ** 32, 2 ** 53 - 1] }, 1)],
+    [1, 1, 2, 2, 0x80, 0x80, 0x80, 0x80, 0x10, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x0f])
+  assert.deepEqual([...readInput(1, { form: 'count' }, 2 ** 20)], [1, 0x80, 0x80, 0x40, 4])
+  const buf = Buffer.from([1, 2, 3])
+  const seen: Uint8Array[] = []
+  lineOver((_k, input) => { seen.push(input); return 0 }).handIn(buf, 3)
+  buf[0] = 9
+  assert.deepEqual([...(seen[0] ?? [])], [1, 2, 3])
 })

@@ -18,6 +18,12 @@ const no = (why: string): never => { throw new Refused(why) }
 
 /** SHAPES 1: a value nests at most 60 deep. */
 const DEPTH_MAX = 60
+/**
+ * An object's first 16 keys are compared as each is read; a later key that names one again is
+ * found when the object ends, as wire does (value.rs, `fields`), so an error inside a later
+ * value is the one named.
+ */
+const FEW_KEYS = 16
 /** SHAPES 5.1: a number step is below 2^53. */
 const STEP_MAX = 2n ** 53n - 1n
 /** The largest zigzag form of an `i32`. */
@@ -96,14 +102,16 @@ export class Reader {
         if (around >= DEPTH_MAX) no('TooDeep')
         const count = this.varint()
         const keys = new Set<string>()
+        let twice = false
         for (let k = 0n; k < count; k++) {
           if (tag === 8) {
             const key = this.text()
-            if (keys.has(key)) no('DuplicateKey')
+            if (keys.has(key)) { if (keys.size < FEW_KEYS) no('DuplicateKey'); twice = true }
             keys.add(key)
           }
           this.value(around + 1)
         }
+        if (twice) no('DuplicateKey')
         return
       }
       default: no('BadTag')

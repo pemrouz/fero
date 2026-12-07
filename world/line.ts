@@ -142,18 +142,22 @@ export const closeInput = (res: number): Uint8Array => new Out().u8(2).varint(re
  */
 export const handInInput = (buf: Uint8Array, len: number): Uint8Array => {
   if (!Number.isInteger(len) || len < 0 || len > buf.length) refuse(`a length of ${len} past the buffer's ${buf.length}`)
-  return buf.slice(0, len)
+  // A Buffer's slice is a view: Uint8Array.from copies whatever kind of array is given.
+  return Uint8Array.from(buf.subarray(0, len))
 }
 
-/** Reads a call's input as the tape's reader reads its event, or refuses the call. */
-const read = (kind: number, input: Uint8Array): Uint8Array => {
-  try { readCall(kind, input) } catch (e) { if (e instanceof Refused) refuse(`an input the tape's reader refuses (${e.why})`); throw e }
+/** Reads a call's input with `reader`, as the tape reads its event, or refuses the call. */
+const read = (reader: typeof readCall, kind: number, input: Uint8Array): Uint8Array => {
+  try { reader(kind, input) } catch (e) { if (e instanceof Refused) refuse(`an input the tape's reader refuses (${e.why})`); throw e }
   return input
 }
 
-/** The line over a step that takes each call in bytes. */
-export const lineOver = (step: LineStep): Line => {
-  const call = (kind: number, input: Uint8Array, buf: Uint8Array | null): number => step(kind, read(kind, input), buf)
+/**
+ * The line over a step that takes each call in bytes. Each input is read first by `reader`, the
+ * tape's reader of a line call; a test gives another to see that a refusal stops the call.
+ */
+export const lineOver = (step: LineStep, reader: typeof readCall = readCall): Line => {
+  const call = (kind: number, input: Uint8Array, buf: Uint8Array | null): number => step(kind, read(reader, kind, input), buf)
   return {
     handIn: (buf, len) => call(KIND.handIn, handInInput(buf, len), null),
     take: buf => call(KIND.take, roomInput(buf.length), buf),
