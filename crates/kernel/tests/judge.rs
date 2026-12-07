@@ -12,8 +12,10 @@
 //!   version;
 //! - what slice 1 leaves out, refused at once by the internal code and
 //!   changing nothing: a count above 1, a mark, the guards past `version`,
-//!   an insert, an order step, a name every JavaScript value inherits, an
-//!   array or bytes at any depth, a write that would nest past 60;
+//!   an insert, an order step, a name every JavaScript value inherits, a
+//!   write that would nest past 60, and a field write that may step below
+//!   bytes by a name that is not an index or `length`;
+//! - floats, arrays and bytes taken at any depth (step B11);
 //! - a new key's facts in the overlay until its first record applies, when
 //!   it moves to a place of its own;
 //! - with the `tally` feature, the judgements and two counted pins: CP2,
@@ -540,16 +542,95 @@ fn a_name_every_value_inherits_is_left_out_on_any_step() {
     ]);
 }
 
+/// Since step B11 the judge takes floats, arrays and bytes at any depth,
+/// and the apply stores them as written.
 #[test]
-fn an_array_or_bytes_at_any_depth_is_left_out() {
-    let arr = Value::Array(vec![Value::Int(1)]);
+fn floats_arrays_and_bytes_are_taken_at_any_depth() {
+    let arr = Value::Array(vec![Value::Int(1), Value::Float(wire::value::NAN)]);
     let bytes = Value::Bytes(vec![1, 2]);
-    left_out(&[
-        set("x", &[], arr.clone(), 2),
-        set("x", &["b"], bytes.clone(), 2),
-        set("x", &[], obj(&[("a", obj(&[("b", arr)]))]), 2),
-        set("x", &["b"], obj(&[("c", bytes)]), 2),
+    let minus_zero = Value::Float(1 << 63);
+    let mut j = J::new();
+    j.judge(&[
+        set("x", &[], arr.clone(), 1),
+        set("y", &[], obj(&[("a", obj(&[("b", arr.clone())]))]), 2),
+        set("y", &["c"], obj(&[("d", minus_zero.clone())]), 3),
+        set("y", &["b"], bytes.clone(), 4),
+        set("z", &[], minus_zero.clone(), 5),
     ]);
+    assert_eq!(j.now(), []);
+    let sent = j.seal_and_apply(1, 9);
+    assert_eq!(sent, (1..=5).map(|n| done(n, 0, n)).collect::<Vec<_>>());
+    let mut held = Vec::new();
+    j.g.rows(&j.c, &mut |k, _, b| held.push((k.to_vec(), b.to_vec())));
+    let y = obj(&[("a", obj(&[("b", arr.clone())])), ("c", obj(&[("d", minus_zero.clone())])), ("b", bytes)]);
+    assert_eq!(held, [(key("x"), enc(&arr)), (key("y"), enc(&y)), (key("z"), enc(&minus_zero))]);
+}
+
+/// A field write that steps below bytes by a name that is not an index or
+/// `length` is left out: `wire`'s edits refuse it (`Inherited`) where
+/// `data` 5 spreads the bytes into keys (the kernel's design, 3.6, 7.2).
+/// The judge holds no log-end value, so where a record judged past the
+/// applied value may hold bytes it leaves out every field write of that
+/// key until the apply meets the log end; then it reads the applied value.
+#[test]
+fn a_field_write_below_bytes_by_a_name_is_left_out() {
+    let bytes = || Value::Bytes(vec![1, 2]);
+    let mut j = J::new();
+    j.judge(&[set("x", &[], obj(&[("b", bytes())]), 1), set("y", &[], obj(&[]), 2)]);
+    j.seal_and_apply(1, 9);
+    // Settled: the applied value is read. Below the bytes by a name, left
+    // out; beside them, over them, or by `length`, taken.
+    let end = j.end();
+    for (n, path) in [(3, &["b", "c"][..]), (3, &["b", "c", "d"][..])] {
+        j.judge(&[set("x", path, Value::Int(1), n)]);
+        assert_eq!(j.now(), [(n, 0, LEFT_OUT, None, None, false)], "{path:?}");
+        assert_eq!((j.records(), j.end()), (0, end.clone()), "{path:?} changed nothing");
+    }
+    j.judge(&[set("x", &["b", "length"], Value::Int(1), 3)]);
+    j.judge(&[set("x", &["a"], Value::Int(1), 4)]);
+    assert_eq!(j.now(), []);
+    // Bytes judged into y and not yet applied: every field write of y is
+    // left out, even one beside them, until the apply meets the log end.
+    j.judge(&[set("y", &["b"], bytes(), 5), set("y", &["c"], Value::Int(1), 6)]);
+    assert_eq!(j.now(), [(6, 0, LEFT_OUT, None, None, false)]);
+    assert_eq!(j.seal_and_apply(2, 9), [done(3, 0, 3), done(4, 0, 4), done(5, 0, 5)]);
+    j.judge(&[set("y", &["c"], Value::Int(1), 6), set("y", &["b", "c"], Value::Int(1), 7)]);
+    assert_eq!(j.now(), [(7, 0, LEFT_OUT, None, None, false)]);
+    // A key only the overlay holds, whose record holds bytes: left out.
+    // One whose record holds none: taken.
+    j.judge(&[
+        set("z", &[], obj(&[("b", bytes())]), 7),
+        set("w", &[], obj(&[]), 8),
+        set("z", &["a"], Value::Int(1), 9),
+        set("w", &["a", "b"], Value::Int(1), 9),
+    ]);
+    assert_eq!(j.now(), [(9, 0, LEFT_OUT, None, None, false)]);
+    assert_eq!(j.seal_and_apply(3, 9), [done(6, 0, 6), done(7, 0, 7), done(8, 0, 8), done(9, 0, 9)]);
+    // A whole-row set with no bytes, applied, clears the applied value's
+    // flag; a remove below bytes is no write, and is taken.
+    j.judge(&[set("x", &[], obj(&[("b", obj(&[]))]), 10), remove("z", &["b", "c"], 11)]);
+    assert_eq!(j.seal_and_apply(4, 9), [done(10, 0, 10), done(11, 0, 11)]);
+    j.judge(&[set("x", &["b", "c"], Value::Int(1), 12)]);
+    assert_eq!(j.now(), []);
+    assert_eq!(j.seal_and_apply(5, 9), [done(12, 0, 12)]);
+}
+
+/// A copy that gains a term folds the tail's records into its log end, and
+/// one that holds bytes leaves out the key's field writes, as the judge's
+/// own would (DESIGN 2.6).
+#[test]
+fn a_gain_folds_bytes_judged_in_the_tail() {
+    let mut j = J::new();
+    j.judge(&[set("x", &[], obj(&[]), 1), set("y", &[], obj(&[]), 2)]);
+    j.seal_and_apply(1, 9);
+    j.judge(&[set("x", &["b"], Value::Bytes(vec![1]), 3), set("y", &["b"], Value::Int(1), 4)]);
+    j.seal(2, 9);
+    let (_, data) = j.entries.pop().unwrap();
+    let tail = [Entry { index: 2, term: 1, data: &data }];
+    j.g.step(&mut j.c, Input::Lost, &mut j.fx);
+    j.g.step(&mut j.c, Input::Gained { term: 3, tail: &tail }, &mut j.fx);
+    j.judge(&[set("x", &["c"], Value::Int(1), 5), set("y", &["c"], Value::Int(1), 5)]);
+    assert_eq!(j.now(), [(5, 0, LEFT_OUT, None, None, false)]);
 }
 
 #[test]

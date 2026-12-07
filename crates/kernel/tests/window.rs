@@ -237,6 +237,33 @@ fn a_listener_comes_and_goes_at_the_next_take() {
     assert_eq!((n, listened), (vec![], false), "an empty window");
 }
 
+/// The float in its one form (SHAPES 4): a NaN written over a NaN leaves
+/// the leaf, or the whole row, as it was (bit 3), and -0 written over 0, or
+/// 0 over -0, changes it, as `Object.is` reads them (SHAPES 10.6). The
+/// kernel holds no float: it compares the bytes, which one form makes
+/// `Object.is` (step B11).
+#[test]
+fn a_nan_over_a_nan_is_as_it_was_and_minus_zero_is_not_zero() {
+    let mut r = Run::new();
+    let (u, same) = (Type::Update.code(), Notice::SAME);
+    let (nan, minus_zero, zero) = (Value::Float(wire::value::NAN), Value::Float(1 << 63), Value::Int(0));
+    let x = |v: &Value| Value::Object(vec![("x".into(), v.clone())]);
+    r.apply(&[
+        set(0, &[], &x(&nan)),
+        set(0, &["x"], &nan),
+        set(0, &["x"], &minus_zero),
+        set(0, &["x"], &minus_zero),
+        set(0, &["x"], &zero),
+        set(0, &["x"], &minus_zero),
+    ]);
+    r.apply(&[set(1, &[], &nan), set(1, &[], &nan), set(1, &[], &minus_zero), set(1, &[], &zero), set(1, &[], &zero)]);
+    let (n, _) = r.take();
+    let flags: Vec<u8> = n.iter().map(|w| w.0).collect();
+    assert_eq!(flags, [u, u | same, u, u | same, u, u, u, u | same, u, u, u | same]);
+    assert_eq!(r.read(0).map(|(_, b)| b), Some(enc(&x(&minus_zero))));
+    assert_eq!(r.read(1).map(|(_, b)| b), Some(enc(&zero)));
+}
+
 /// A small seeded source of numbers.
 struct Seeded(u64);
 
