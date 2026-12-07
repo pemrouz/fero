@@ -1651,6 +1651,23 @@ fn r19b_the_leader_keeps_the_member_link_up() {
     p.done();
 }
 
+/// The recheck of S3's fixes: a copy whose message is exactly the frame's
+/// cap is forwarded, since the cap itself is legal (`frame::read` refuses
+/// only a frame past it); the forward's frame body is the cap, to the byte.
+#[test]
+fn r19d_a_copy_at_the_cap_is_forwarded() {
+    let mut t = T::cluster();
+    t.transfer(0);
+    t.member(2, PEER);
+    t.client(1);
+    assert_eq!(t.frame(1, &framed(&big_write(), 1)), []);
+    let f = t.frame_to(2);
+    let read = frame::read(&f, frame::CAP).unwrap();
+    assert_eq!(read.head.len, frame::CAP);
+    assert_eq!(read.messages().count(), 1);
+    t.done();
+}
+
 /// A relayed answer that would pass the frame's cap goes back as `unknown`,
 /// with field 12, never sealed past the cap.
 #[test]
@@ -2147,5 +2164,27 @@ fn r28_fact_8_s_faults_panic_after_their_record() {
     let (said, _) =
         fault(&mut t, NodeIn::Raft { resource: id(), group: 1, fact: Fact::Leader { term: 5, leader: Some(0) } });
     assert!(said.contains("term 5 is below"), "{said}");
+    t.done();
+}
+
+/// The recheck of S3's fixes: Raft's word on who leads outlasts this copy's
+/// own gain and loss. A copy forwarded before the gain is answered `moved`
+/// after the loss; the client hears it, but the leader known stays the
+/// one the facts gave (none, since no target was named while leading), so
+/// the next copy is refused `no-leader`, not sent where the relayed word
+/// points.
+#[test]
+fn r29_raft_s_word_outlasts_a_gain_and_a_loss() {
+    let mut t = T::cluster();
+    t.member(2, PEER);
+    t.member(3, OTHER);
+    t.client(1);
+    t.leads(0, 1, Some(1));
+    assert_eq!(t.send(1, &[w(7, 0, 1)]), [q(2, 0, 1)]);
+    t.gain(0, 2);
+    assert_eq!(t.fact(0, Fact::Lost), []);
+    let back = t.messages(2, &answer_msg(0, MOVED, None, Some("other:3")));
+    assert_eq!(back, [a(1, 7, MOVED).to("other:3").hints(NONE).sent()]);
+    assert_eq!(t.send(1, &[W { copy: 1, ..w(8, 0, 1) }]), [a(1, 8, NO_LEADER).hints(NONE).sent()]);
     t.done();
 }
