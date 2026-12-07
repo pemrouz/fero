@@ -1,0 +1,9 @@
+= {"form":"hand-in","refused":"BadHand"}
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  # SHAPES 10.2 field 1 group: the resource id, 16 bytes, zero as the simulator's groups have
+01 00        # SHAPES 10.2 field 1 group: the group number, u16, 1
+07 00 00 00  # SHAPES 10.2 field 2 link: u32, 7
+03           # SHAPES 10.2 field 2 ask number: 3
+02           # SHAPES 10.2 field 3 outcome 2: the app code refused, so fields 4 and 5 follow
+3c           # SHAPES 10.2 field 4 refusal code: 60, in the block 50 to 69 but past its last name, 59 no-answerer; SHAPES 11.7 names no code 60, so no ANSWER could carry it; refused
+07 02 6e 6f  # SHAPES 10.2 field 5 the reason, as SHAPES 4: tag 7 text, "no"
+00           # SHAPES 10.2 field 6 count: 0

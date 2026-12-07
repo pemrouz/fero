@@ -1,0 +1,12 @@
+= {"form":"hand-in","refused":"BadHand"}
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  # SHAPES 10.2 field 1 group: the resource id, 16 bytes, zero as the simulator's groups have
+01 00              # SHAPES 10.2 field 1 group: the group number, u16, 1
+07 00 00 00        # SHAPES 10.2 field 2 link: u32, 7
+03                 # SHAPES 10.2 field 2 ask number: 3
+00                 # SHAPES 10.2 field 3 outcome 0: the handler goes on
+01                 # SHAPES 10.2 field 6 count: 1 change
+00                 # SHAPES 10.2 field 6 the change's number in the run: 0, and the numbers start at 1; refused
+00                 # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 kind byte: type 0 update, record kind 0
+01 01 02 75 31 00  # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: row key "u1", field path of 0 steps
+01                 # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: the value, null
+00                 # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 15 guard kind 0: none

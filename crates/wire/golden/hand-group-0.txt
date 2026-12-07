@@ -1,0 +1,12 @@
+= {"form":"hand-in","resource":"0102030405060708090a0b0c0d0e0f10","group":"0","link":"7","ask":"3","outcome":["goes"],"changes":[{"number":"1","change":{"type":"update","rows":[["text","u1"]],"path":[],"at":null,"value":["null"]},"guard":["none"]}]}
+01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10  # SHAPES 10.2 field 1 group: the resource id, 16 bytes, not zero
+00 00              # SHAPES 10.2 field 1 group: the group number, u16, 0, the home group; the 18 bytes are not all zero, so they name a group, not "none"
+07 00 00 00        # SHAPES 10.2 field 2 link: u32, 7
+03                 # SHAPES 10.2 field 2 ask number: 3
+00                 # SHAPES 10.2 field 3 outcome 0: the handler goes on, which group "none" could not
+01                 # SHAPES 10.2 field 6 count: 1 change, which group "none" could not hold
+01                 # SHAPES 10.2 field 6 the change's number in the run: 1
+00                 # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 kind byte: type 0 update, record kind 0
+01 01 02 75 31 00  # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: row key "u1", field path of 0 steps
+01                 # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: the value, null
+00                 # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 15 guard kind 0: none

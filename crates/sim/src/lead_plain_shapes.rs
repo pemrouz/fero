@@ -2,14 +2,18 @@
 //! simulator, never shipped (the kernel's design, 3.4).
 //!
 //! It is written from the tables of `spec/SHAPES.md` (sections 1, 2, 3.1,
-//! 4, 5.1 to 5.3 and 7.5's write), and shares no code with the `wire`
-//! crate (`tests/rules.rs` checks). The point is two readers by different
-//! roads: a mistake `wire` makes should not be made here too. So it is
-//! built another way on purpose. Values, changes and records are trees that
-//! own their bytes. A record's body is written into a buffer of its own and
-//! its length put in front; a batch is written whole and then its length and
-//! checksum are added. The CRC goes one bit at a time with no table. An
-//! object's keys are checked for a repeat with a sorted set.
+//! 4, 5.1 to 5.3, 7.5's write and 10.2's hand-in), and shares no code with
+//! the `wire` crate (`tests/rules.rs` checks). The point is two readers by
+//! different roads: a mistake `wire` makes should not be made here too. So
+//! it is built another way on purpose. Values, changes and records are trees
+//! that own their bytes. A record's body is written into a buffer of its own
+//! and its length put in front; a batch is written whole and then its length
+//! and checksum are added. The CRC goes one bit at a time with no table. An
+//! object's keys are checked for a repeat with a sorted set. A hand-in is
+//! read whole into a tree first, and the tree is judged against the page's
+//! laws after. The refusal codes are a list of names with their numbers,
+//! typed from SHAPES 11.7's table ([`CODES`]), and `threw` is found in it
+//! by its name.
 //!
 //! Every read is strict: SHAPES allows one form for each meaning, and a
 //! read refuses any other with a [`Refused`] that names why. The names are
@@ -62,7 +66,8 @@ pub enum Refused {
     EmptyFlags,
     /// A bare mark's output slot past 4,095.
     BadSlot,
-    /// A kind byte's bit 6 that does not match the stream's bit 63.
+    /// A kind byte's bit 6 that does not match the stream's bit 63. In a
+    /// hand-in, a change with bit 6 set: a hand-in holds no mark.
     BadMark,
     /// A batch whose length is not the bytes it came in.
     BadLength,
@@ -70,7 +75,8 @@ pub enum Refused {
     BadCrc,
     /// A batch whose entry kind is not 0 (records).
     BadEntryKind,
-    /// Bytes left after a batch's last record.
+    /// Bytes left after a batch's last record, or after a hand-in's last
+    /// change.
     Trailing,
     /// A guard kind that no guard has.
     BadGuard,
@@ -78,6 +84,12 @@ pub enum Refused {
     EpochTooBig,
     /// A position's sequence past the version's split (SHAPES 3.1, 3.2).
     SeqTooBig,
+    /// A hand-in whose own fields do not fit (SHAPES 10.2): an outcome that
+    /// is not 0 to 2, a refusal code of 0 or one SHAPES 11.7 does not name,
+    /// a change after a refusal code other than `threw`, a change's number
+    /// of 0 or not above the one before it, or group "none" with outcome 0
+    /// or with a change.
+    BadHand,
 }
 
 /// One step of a key (SHAPES 5.1 field 2): a text or a number below 2^53.
@@ -206,6 +218,123 @@ pub struct AskWrite {
     pub change: Change,
     pub guard: Guard,
     pub mark: bool,
+}
+
+/// How one turn of an ask's app code ended (SHAPES 10.2 fields 3 to 5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Turn {
+    /// Outcome 0: the handler goes on. Neither field 4 nor field 5.
+    Goes,
+    /// Outcome 1: the handler or the rule ended, with its return value.
+    Ended(Value),
+    /// Outcome 2: the app code refused, with its code and its reason.
+    Refused(u8, Value),
+}
+
+/// A hand-in (SHAPES 10.2): what one turn of one ask's app code hands
+/// down. `group` is field 1 as its 18 bytes, the resource id and then the
+/// group number; all zero is group "none". `link` and `ask` name the ask it
+/// answers. Each change is its number in the run, then one write as an ask
+/// holds it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HandIn {
+    pub group: [u8; 18],
+    pub link: u32,
+    pub ask: u64,
+    pub turn: Turn,
+    pub changes: Vec<(u64, AskWrite)>,
+}
+
+/// SHAPES 11.7's refusal codes: each number with its name, row by row of
+/// the page's table, 72 in all. 0 is not among them: it means done.
+/// `tests/plain_shapes.rs` reads the page's table and holds this list to
+/// it.
+pub const CODES: [(u8, &str); 72] = [
+    // 1 to 49: fix the call.
+    (1, "invalid-key"),
+    (2, "unencodable"),
+    (3, "bad-key"),
+    (4, "bad-path"),
+    (5, "bad-shape"),
+    (6, "bad-name"),
+    (7, "bad-arg"),
+    (8, "field-ttl"),
+    (9, "bad-target"),
+    (10, "bad-position"),
+    (11, "too-large"),
+    (12, "room-too-large"),
+    (13, "cross-partition"),
+    (14, "no-rows"),
+    (15, "absent-row"),
+    (16, "absent-path"),
+    (17, "sparse-hole"),
+    (18, "schema"),
+    (19, "invalid"),
+    (20, "methods-only"),
+    (21, "forbidden"),
+    (22, "no-such-method"),
+    (23, "derived"),
+    (24, "too-many-outputs"),
+    (25, "stale-client"),
+    (26, "no-undo"),
+    // 50 to 69: an expected answer.
+    (50, "conflict"),
+    (51, "fenced"),
+    (52, "rule"),
+    (53, "rule-threw"),
+    (54, "rule-timeout"),
+    (55, "call-diverged"),
+    (56, "threw"),
+    (57, "locked"),
+    (58, "limited"),
+    (59, "no-answerer"),
+    // 70 to 89: not now.
+    (70, "read-only"),
+    (71, "disk-full"),
+    (72, "backpressure"),
+    (73, "too-many-views"),
+    (74, "too-many-keys"),
+    (75, "busy"),
+    // 90 to 99: it may have committed.
+    (90, "timeout"),
+    (91, "unknown"),
+    (92, "destroyed"),
+    (93, "restored"),
+    // 100 to 119: a read threw, or a link ended.
+    (100, "not-held"),
+    (101, "not-ready"),
+    (102, "ended"),
+    (103, "aborted"),
+    (104, "expired"),
+    (105, "bad-cursor"),
+    (106, "redeployed"),
+    (107, "view-too-big"),
+    (108, "scan-lost"),
+    (109, "schema-changed"),
+    // 120 to 139: at open, to an admin, or in health.
+    (120, "config"),
+    (121, "config-differs"),
+    (122, "dir-held"),
+    (123, "wrong-project"),
+    (124, "wrong-cluster"),
+    (125, "bucket-collision"),
+    (126, "no-server-here"),
+    (127, "unbound"),
+    (128, "admin-only"),
+    // 140 to 159: inside fero only.
+    (140, "no-leader"),
+    (141, "moved"),
+    (142, "retry"),
+    (143, "end"),
+    (144, "gap"),
+    (145, "stale-attempt"),
+    (146, "empty"),
+];
+
+/// The name SHAPES 11.7 gives a refusal code, if it names it.
+#[must_use]
+pub fn code_name(code: u8) -> Option<&'static str> {
+    CODES.iter().find(|(number, _)| *number == code).map(|(_, name)| *name)
 }
 
 /// SHAPES 1: a value nests at most this deep.
@@ -663,6 +792,81 @@ pub fn read_batch(entry: &[u8]) -> Result<(Head, Vec<Record>), Refused> {
     Ok((Head { resource, group, term, base, time }, records))
 }
 
+/// One hand-in (SHAPES 10.2), from bytes that hold one and nothing else.
+/// It goes in two steps. First the bytes are read whole into a tree, field
+/// by field in the table's order; only what stops that read is refused
+/// there: an outcome that says no field layout, a part that does not read,
+/// or bytes left over. Then the tree is judged against the page's laws
+/// ([`hand_in_fault`]). So bytes that hold two faults may be refused by
+/// the name of the later one; a golden file holds one.
+pub fn read_hand_in(bytes: &[u8]) -> Result<HandIn, Refused> {
+    let mut r = Reader::new(bytes);
+    let mut group = [0u8; 18];
+    group.copy_from_slice(r.take(18)?);
+    let link = r.u32()?;
+    let ask = r.varint()?;
+    // The outcome says which of fields 4 and 5 follow it.
+    let turn = match r.byte()? {
+        0 => Turn::Goes,
+        1 => Turn::Ended(r.value()?),
+        2 => {
+            let code = r.byte()?;
+            Turn::Refused(code, r.value()?)
+        }
+        _ => return Err(Refused::BadHand),
+    };
+    // The count is always there. A change takes a byte at least, so a
+    // count past the bytes ends in a refusal.
+    let count = r.varint()?;
+    let mut changes = Vec::new();
+    for _ in 0..count {
+        let number = r.varint()?;
+        changes.push((number, r.ask_write()?));
+    }
+    if r.left() != 0 {
+        return Err(Refused::Trailing);
+    }
+    let hand = HandIn { group, link, ask, turn, changes };
+    match hand_in_fault(&hand) {
+        Some(why) => Err(why),
+        None => Ok(hand),
+    }
+}
+
+/// What SHAPES 10.2's laws find wrong in a hand-in read whole, if
+/// anything. The laws: a refusal's code is one SHAPES 11.7 names, so never
+/// 0, which means done; only `threw` comes with changes, so after any other
+/// code there is none; the numbers in the run start at 1 and rise; a
+/// hand-in holds no mark; and group "none", all 18 bytes zero, hands down
+/// only an end, with no change.
+#[must_use]
+pub fn hand_in_fault(h: &HandIn) -> Option<Refused> {
+    if let Turn::Refused(code, _) = &h.turn {
+        match code_name(*code) {
+            // A code the page does not name, 0 among them.
+            None => return Some(Refused::BadHand),
+            Some("threw") => {}
+            // Any other name: no changes follow it.
+            Some(_) if !h.changes.is_empty() => return Some(Refused::BadHand),
+            Some(_) => {}
+        }
+    }
+    // The first number is 1 or more, and each later one is above the one
+    // before it, so none is 0.
+    let numbers: Vec<u64> = h.changes.iter().map(|(number, _)| *number).collect();
+    if numbers.first() == Some(&0) || numbers.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return Some(Refused::BadHand);
+    }
+    if h.changes.iter().any(|(_, write)| write.mark) {
+        return Some(Refused::BadMark);
+    }
+    let none = h.group.iter().all(|b| *b == 0);
+    if none && (h.turn == Turn::Goes || !h.changes.is_empty()) {
+        return Some(Refused::BadHand);
+    }
+    None
+}
+
 /// SHAPES 1 `u16`, least significant byte first.
 pub fn put_u16(out: &mut Vec<u8>, v: u16) {
     out.extend_from_slice(&v.to_le_bytes());
@@ -906,6 +1110,32 @@ pub fn put_ask_write(out: &mut Vec<u8>, w: &AskWrite) {
 pub fn put_ask_mark(out: &mut Vec<u8>, slot: u16) {
     out.push((2 << 2) | HAS_MARK);
     put_u16(out, slot);
+}
+
+/// One hand-in, whole (SHAPES 10.2): the group's 18 bytes, the ask, how
+/// the turn ended, the count, then each change's number and write. It
+/// writes what it is given, legal or not.
+pub fn put_hand_in(out: &mut Vec<u8>, h: &HandIn) {
+    out.extend_from_slice(&h.group);
+    put_u32(out, h.link);
+    put_varint(out, h.ask);
+    match &h.turn {
+        Turn::Goes => out.push(0),
+        Turn::Ended(result) => {
+            out.push(1);
+            put_value(out, result);
+        }
+        Turn::Refused(code, reason) => {
+            out.push(2);
+            out.push(*code);
+            put_value(out, reason);
+        }
+    }
+    put_varint(out, len64(&h.changes));
+    for (number, write) in &h.changes {
+        put_varint(out, *number);
+        put_ask_write(out, write);
+    }
 }
 
 /// One batch, whole: the head and the records, then the length in front
