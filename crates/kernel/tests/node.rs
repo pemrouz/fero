@@ -1575,3 +1575,21 @@ fn r21_a_relayed_moved_naming_this_server_names_no_leader_before_its_gain() {
     assert_eq!(t.send(1, &[W { kind: AskKind::Hint, ..w(9, 0, 1) }]), [a(1, 9, DONE).hints(ME_0).sent()]);
     t.done();
 }
+
+/// Finding 10 (b) of S3's review: a deadline made before the first tick of
+/// a life counts from that tick, so the first tick does not answer a copy
+/// that has had no time.
+#[test]
+fn r20_a_deadline_made_before_the_first_tick_counts_from_it() {
+    let mut t = T::cluster();
+    t.transfer(0);
+    t.member(2, PEER);
+    t.client(1);
+    assert_eq!(t.send(1, &[w(7, 0, 1)]), [q(2, 0, 1)]);
+    assert_eq!(t.tick(10_000), [], "the first tick of a life answered unknown");
+    // A deadline made after the first tick counts from the last tick.
+    assert_eq!(t.send(1, &[w(8, 0, 2)]), [q(2, 1, 2)]);
+    assert_eq!(t.tick(10_999), []);
+    assert_eq!(t.tick(11_000), [a(1, 7, UNKNOWN).hints(PEER_0).sent(), a(1, 8, UNKNOWN).hints(PEER_0).sent()]);
+    t.done();
+}

@@ -258,8 +258,10 @@ pub struct Node {
     pub(crate) by_peer: Vec<u32>,
     /// This server's number.
     pub(crate) me: u32,
-    /// The last tick's steady clock, in milliseconds.
+    /// The last tick's steady clock, in milliseconds; 0 before the first.
     pub(crate) now: u64,
+    /// Whether a `Tick` has come in this life.
+    pub(crate) ticked: bool,
     /// The last tick's wall clock, in milliseconds since 1970.
     pub(crate) wall: u64,
     /// The open resources, by number.
@@ -324,6 +326,7 @@ impl Node {
             by_peer,
             me,
             now: 0,
+            ticked: false,
             wall: 0,
             resources: BTreeMap::new(),
             ids: BTreeMap::new(),
@@ -400,6 +403,12 @@ impl Node {
             NodeIn::Tick { steady_ns, wall_ms } => {
                 self.now = *steady_ns / 1_000_000;
                 self.wall = *wall_ms;
+                // A deadline made before the first tick of a life counts
+                // from it (server/DESIGN.md 2.5, "The relays").
+                if !self.ticked {
+                    self.ticked = true;
+                    self.relays.clocked(self.now);
+                }
                 self.deadlines(out);
             }
             NodeIn::Raft { resource, group, fact } => self.fact(resource, *group, fact, out),

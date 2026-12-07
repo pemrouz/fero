@@ -36,7 +36,8 @@ pub(crate) struct Relay {
     /// The resource's number and the group the write goes to.
     pub(crate) resource: u64,
     pub(crate) group: u16,
-    /// When the copy's time is up, on the steady clock in milliseconds.
+    /// When the copy's time is up, on the steady clock in milliseconds;
+    /// before the first tick of a life, counted from 0 until that tick.
     pub(crate) deadline: u64,
     /// The client's `ASK` body as it came, and its flags, for N4's off form,
     /// which forwards it again.
@@ -63,6 +64,15 @@ impl Relays {
     /// Ends each entry of a resource closed.
     pub(crate) fn closed(&mut self, resource: u64) {
         self.entries.retain(|_, e| e.resource != resource);
+    }
+
+    /// At the first tick of a life, at `now`: each deadline made before it,
+    /// when no clock had been read and so counted from 0, counts from this
+    /// tick.
+    pub(crate) fn clocked(&mut self, now: u64) {
+        for e in self.entries.values_mut() {
+            e.deadline = e.deadline.saturating_add(now);
+        }
     }
 }
 
