@@ -512,7 +512,9 @@ built").
   it is; its `LEFT_OUT`, what slice 1 still leaves out, goes as
   `bad-shape` only on a session's first send, and a resend or an ask on a
   deriver's stream gets no answer, the strict reading Node keeps until
-  slice 1's end (V5-51). No message past the frame's cap is ever sealed.
+  slice 1's end (V5-51). None of Node's own messages past the frame's
+  cap is ever sealed; one `flow` message alone still can be, in a frame
+  of its own (open, server/DESIGN.md 7.2).
 - `relay.rs`: the relays. A forwarded copy carries every field of the
   client's but its ask number, its check and its resource id, the call id
   (field 19) among them, and keeps an entry by its member link and Node's
