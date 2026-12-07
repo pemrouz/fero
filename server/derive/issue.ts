@@ -297,9 +297,12 @@ export class Issuer {
     for (const e of waiting) this.#send(out, e)
   }
 
-  /** Issues one marked write on its source slot's stream, with its number. */
+  /** Issues one marked write on its source slot's stream, with its number; once the life has ended, rejects it (pick 10). */
   #send(out: Out, e: Entry): void {
-    if (this.#stopped !== null) return
+    if (this.#stopped !== null) {
+      e.handle.end(false, this.#stopped.e)
+      return
+    }
     let h: Handle<Ack> | FeroError
     try {
       h = this.#client.writeGiven(this.#target, e.w, { stream: this.#streams.get(out.s), number: e.number })

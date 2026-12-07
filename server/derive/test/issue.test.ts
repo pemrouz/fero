@@ -404,6 +404,23 @@ test('a refusal that leaves no record ends the life: wrong-cluster and a not-now
   }
 })
 
+test('writes a join released that are not yet sent when the life ends reject with its error (pick 10)', async () => {
+  const l = await life({ manual: true })
+  const e = hookOf(l, 4, 7)
+  const a = l.t.set([K0], 1, { from: e })
+  const b = l.t.set([K0, 'n'], 2, { from: e })
+  await go(l.s)
+  const [j] = l.s.got.filter((g) => g.ask.kind === 'write') as [Got]
+  // The target goes while the join is out: the join's bare mark is refused at issue, and the life ends.
+  await l.t.destroy()
+  l.s.reply(j, { code: 0, version: { epoch: 0, seq: 1 } })
+  l.s.flush()
+  await go(l.s)
+  assert.equal((l.ends[0] as FeroError | undefined)?.code, 'destroyed')
+  assert.equal((await rejection(a)).code, 'destroyed')
+  assert.equal((await rejection(b)).code, 'destroyed')
+})
+
 // ---- R-bare ----
 
 test('caught up, a record that wrote nothing to a joined slot or home gives each a bare mark (q, 255) (derive-loop.4)', async () => {
