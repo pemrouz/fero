@@ -884,7 +884,7 @@ const COPY_WORDS: [&str; 36] = [
 /// times, and why none of them is a second copy of a change. A word named
 /// more or fewer times than this, or one not listed, turns the scan red, so
 /// a new copy is seen, and is given its reason here or taken out.
-const COPY_SITES: [(&str, &str, usize, &str); 18] = [
+const COPY_SITES: [(&str, &str, usize, &str); 19] = [
     ("batch.rs", "Vec", 2, "the open batch's bytes, brought in and held"),
     ("batch.rs", "vec", 1, "the path that brings `Vec` in"),
     ("batch.rs", "put", 1, "`Open::put` itself, which writes one record"),
@@ -892,8 +892,14 @@ const COPY_SITES: [(&str, &str, usize, &str); 18] = [
     ("batch.rs", "put_outcome_record", 2, "a record with no change, which copies its row key, brought in and called"),
     ("batch.rs", "put_mark_record", 2, "a bare mark, which copies no change and no key, only its numbers and slot, brought in and called"),
     ("batch.rs", "put_u32", 2, "the seal's checksum, brought in and written after the records: four bytes, not a change"),
-    ("judge.rs", "Vec", 3, "the warming's three lists: the asks' hashes, the same sorted with their places, and the finds"),
-    ("judge.rs", "vec", 3, "the path that names each of those `Vec`s"),
+    (
+        "judge.rs",
+        "Vec",
+        4,
+        "the warming's four lists: the asks' hashes, the same sorted with their places, the finds, and, in a step with a bare mark, the places of the asks with a key",
+    ),
+    ("judge.rs", "vec", 4, "the path that names each of those `Vec`s"),
+    ("judge.rs", "extend", 1, "the places of a step's asks with a key, numbers, into the warming's last list"),
     ("judge.rs", "push", 8, "into those lists, the step's answers (a write's and a bare mark's) and judgements, which hold numbers, and the tail row, which holds numbers and where the change sits in the batch"),
     (
         "judge.rs",

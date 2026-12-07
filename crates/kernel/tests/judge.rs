@@ -677,6 +677,35 @@ fn a_leaders_marks_are_a_followers_after_a_left_out_write_and_a_gap() {
     assert_eq!(marks(&j.g), marks(&f), "the leader's, as the follower's");
 }
 
+/// The warming counts each key of a step once when a bare mark stands
+/// among its asks: the room it gives the key index reads each keyed ask's
+/// key by its place among the asks with a key (`keyed`, through the
+/// warming's map of those places). Four keys there, then a step of a bare
+/// mark, four new keys of the same table and the first of them again: one
+/// an ask that is nine, so the table's room is counted key by key, and
+/// eight keys grow it once, to 16 slots. A key read by its place among all
+/// the asks would make the bare mark's empty key one more, and the table
+/// would grow twice.
+#[test]
+fn a_bare_mark_in_a_step_that_grows_a_table_leaves_each_key_counted_once() {
+    let t = kernel::index::hash(&key("g0")) >> 26;
+    let rows: Vec<&'static str> = (0..)
+        .map(|i| &*String::leak(format!("g{i}")))
+        .filter(|r| kernel::index::hash(&key(r)) >> 26 == t)
+        .take(8)
+        .collect();
+    let mut j = J::new();
+    let first: Vec<A> = rows[..4].iter().zip(1..).map(|(r, n)| set(r, &[], Value::Int(1), n)).collect();
+    j.judge(&first);
+    assert_eq!(j.g.key_index().table(t), (4, 8), "four keys, at most half full");
+    let mut step = vec![set("x", &[], Value::Null, 256 + 255).stream(DERIVER).odd(Odd::Bare(1)).before(0)];
+    step.extend(rows[4..].iter().zip(5..).map(|(r, n)| set(r, &[], Value::Int(1), n)));
+    step.push(set(rows[4], &["a"], Value::Int(2), 9));
+    j.judge(&step);
+    assert_eq!(j.g.key_index().table(t), (8, 16), "room for eight keys: grown once");
+    assert_eq!(j.waiting().len(), 10, "every ask taken");
+}
+
 #[test]
 fn the_guards_past_version_an_insert_and_an_order_step_are_left_out() {
     let mut asks: Vec<A> = (2..=6).map(|g| set("x", &[], Value::Int(2), 2).odd(Odd::Guard(g))).collect();

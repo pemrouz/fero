@@ -115,6 +115,9 @@ pub(crate) struct Warm {
     /// Each ask's first key index entry of that hash, with where a find
     /// goes on past it, or its hole.
     found: alloc::vec::Vec<Warmed>,
+    /// In a step with a bare mark, the place among the step's asks of
+    /// each ask with a key, in order; filled only in such a step.
+    keyed: alloc::vec::Vec<u32>,
     /// What touching the places read, kept so the reads stay.
     touched: u64,
 }
@@ -124,7 +127,7 @@ impl Warm {
     #[cfg(feature = "tally")]
     pub(crate) fn room(&self) -> u64 {
         use crate::tally::cap;
-        cap(&self.hashes) + cap(&self.order) + cap(&self.found)
+        cap(&self.hashes) + cap(&self.order) + cap(&self.found) + cap(&self.keyed)
     }
 }
 
@@ -156,7 +159,12 @@ impl Group {
             warm.hashes.push(index.hash(key));
         }
         let all = warm.hashes.len() == asks.len();
-        index.reserve(&warm.hashes, &mut warm.order, |i, j| keyed(asks, all, i) == keyed(asks, all, j));
+        if !all {
+            warm.keyed.clear();
+            warm.keyed.extend((0u32..).zip(asks).filter_map(|(i, a)| key_of(a).map(|_| i)));
+        }
+        let at = &warm.keyed;
+        index.reserve(&warm.hashes, &mut warm.order, |i, j| keyed(asks, all, at, i) == keyed(asks, all, at, j));
         for &h in &warm.hashes {
             warm.found.push(index.first(h));
         }
@@ -509,11 +517,12 @@ fn key_of<'a>(a: &Ask<'a>) -> Option<&'a [u8]> {
     }
 }
 
-/// The `i`th key of a step's asks, counting only the asks with a key;
-/// `all` when every ask has one, so it is the `i`th ask's.
-fn keyed<'a>(asks: &[Ask<'a>], all: bool, i: u32) -> &'a [u8] {
-    let key = if all { key_of(&asks[ix(i)]) } else { asks.iter().filter_map(key_of).nth(ix(i)) };
-    key.unwrap_or_default()
+/// The `i`th key of a step's asks, counting only the asks with a key:
+/// the `i`th ask's when `all` of them have one, else the ask at `at`'s
+/// `i`th place.
+fn keyed<'a>(asks: &[Ask<'a>], all: bool, at: &[u32], i: u32) -> &'a [u8] {
+    let place = if all { i } else { at[ix(i)] };
+    key_of(&asks[ix(place)]).unwrap_or_default()
 }
 
 /// Whether slice 1 leaves out `p`'s write `w`: the judge refuses it by
