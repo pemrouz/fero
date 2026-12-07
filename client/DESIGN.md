@@ -309,11 +309,11 @@ Small commits, each green on 5.6. Sizes are lines with tests, guesses.
 | F1 | `flow`: both modes, the ring, the queue, the link step, its `rule!` sites | W1 | F-flow; CL4, CL5 | 1,500 |
 | C5 | selections, fold, commit objects, `connect`, `get` | C3; `data` 5's pre-release (`lane()` with versions, the version column) | C-select, C-fold; CL3, CL6 | 1,300 |
 | C6 | client and `flow` in the full-stack world; harness, histories, monitors | the server page's S4 (the world), S3f (Node with `flow`); the kernel's stage B | writes-only seeds; F-02, F-04, `total` | 800 |
-| C7 | the lease and the lapse | the server page's S5b (sessions, the leader's half); the client model's lapse | `lapse`; M-lease | 300 |
+| C7 | the lease: register, renews, a lapse's `conflict`, on a scripted server | C4; the client model's lapse | C-open's renews, C-answer's lapse | 300 |
 | C8 | the call through the stack | the kernel's stage D (D4 after card 0009); the server page's S7 | call seeds; CL7 | 300 |
-| C9 | 5.4's plants; Porcupine on every seed; the 1,000-seed reading | C6 to C8; the client model | 5.4 caught; reach counts | 500 |
+| C9 | `lapse` in the world; 5.4's plants; Porcupine on every seed; the 1,000-seed reading | C6 to C8; the server page's S5b, which takes C7; the client model | `lapse`, M-lease; 5.4 caught; reach counts | 500 |
 
-Other pages wait here on F1, for the deriver's read (its R4), and on C4, for own asks (the server page's S5a, the deriver's R1), which need a session's id and stream code, not its lease (pick 13). **The client model** (spec/slices.json: a stall check, a lapse not yet committed, two resources on one link) runs outside this page. Two resources on one link must pass before C6 merges; if not, a link per resource, and only C3, C4's open and F1 change. The lapse must pass before C7; if not, the server page's step changes, not the client's.
+Other pages wait here on F1, for the deriver's read (its R4), and on C4, for own asks (the server page's S5a, the deriver's R1), which need a session's id and stream code, not its lease (pick 13); and on C7, for a server life's lease (the server page's S5b). **The client model** (spec/slices.json: a stall check, a lapse not yet committed, two resources on one link) runs outside this page. Two resources on one link must pass before C6 merges; if not, a link per resource, and only C3, C4's open and F1 change. The lapse must pass before C7; if not, the server page's step changes, not the client's.
 
 ## 7. Risks, open points and owner points
 
