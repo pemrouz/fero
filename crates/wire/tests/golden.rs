@@ -954,6 +954,18 @@ const CASES: &[(&str, Case)] = &[
         })),
     ),
     (
+        "hand-guard-equals",
+        Good(Meaning::Hand(H {
+            head: HAND,
+            outcome: HO::Goes,
+            changes: &[(
+                1,
+                C { ty: Type::Update, rows: &[U1], path: &[Step::Text("a")], at: None, value: Some(V::Int(2)) },
+                Guard::Equals(&[0x05, 0x02]),
+            )],
+        })),
+    ),
+    (
         "hand-insert-at",
         Good(Meaning::Hand(H {
             head: HAND,
@@ -1028,10 +1040,13 @@ const CASES: &[(&str, Case)] = &[
     ("bad-hand-none-threw-change", Bad(Form::Hand, Refused::BadHand)),
     ("bad-hand-trailing", Bad(Form::Hand, Refused::Trailing)),
     ("bad-hand-count-past", Bad(Form::Hand, Refused::PastEnd)),
+    ("bad-hand-count-long", Bad(Form::Hand, Refused::LongVarint)),
     ("bad-hand-ends-no-value", Bad(Form::Hand, Refused::BadTag)),
     ("bad-hand-goes-value", Bad(Form::Hand, Refused::PastEnd)),
     ("bad-hand-write-more-flags", Bad(Form::Hand, Refused::BadKind)),
     ("bad-hand-write-key-twice", Bad(Form::Hand, Refused::DuplicateKey)),
+    ("bad-hand-result-key-twice", Bad(Form::Hand, Refused::DuplicateKey)),
+    ("bad-hand-reason-not-utf8", Bad(Form::Hand, Refused::NotUtf8)),
     ("bad-hand-number-long", Bad(Form::Hand, Refused::LongVarint)),
 ];
 
