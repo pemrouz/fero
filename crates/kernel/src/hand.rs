@@ -34,8 +34,9 @@
 //! moves the stream's state. Else an outside ask numbered above a
 //! slot's sequence would make each later handed-in write to that slot a
 //! repeat, never logged, and one at the number of a handler's record would
-//! be told that record's answer. SHAPES 5.2 still owes who may write under
-//! the id (the design, 7.2).
+//! be told that record's answer. SHAPES 5.2 field 5 says that only a
+//! handler's write goes in that stream; the link's refusal of such an ask
+//! by name is still owed (the design, 7.2).
 //!
 //! **Its answer** is an answer like any other, with the call's token and
 //! copy 0, and [`Effects::hands`] names it with the change's number in
@@ -70,8 +71,8 @@ use crate::judge::{count, judged, LEFT_OUT};
 use crate::lead::UNKNOWN;
 
 /// The id of a slot leader's own stream, in which a handler's writes to
-/// its own group go (`stream-numbers.12`): the model's pick. SHAPES 5.2
-/// still owes it (the design, 7.2).
+/// its own group go (`stream-numbers.12`): the model's pick, which SHAPES
+/// 5.2 drafts (its field 5).
 pub(crate) const OWN: u64 = 0;
 
 impl Group {

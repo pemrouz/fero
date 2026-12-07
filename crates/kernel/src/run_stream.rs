@@ -22,7 +22,9 @@
 //! and `gap`, before a call's take and before everything a write goes
 //! through after. A write and a call from outside are checked alike
 //! (`judge.rs`, `calls.rs`). A hand-in's write is not: it is the run's
-//! own. When no call runs the check is one test and no walk. While calls
+//! own. When no call runs the check makes no walk: it is one test in the
+//! source, and as compiled a write's path tests the hand-in's flag and
+//! then the running calls' count (DESIGN 2.5, point 3). While calls
 //! run, an ask walks them once: each run's stream is compared first, then
 //! its end, then its partition's name.
 //!
@@ -103,7 +105,8 @@ impl Group {
         mark: u64,
         fx: &mut Effects,
     ) -> bool {
-        // The one test an ask pays when no call runs.
+        // The test an ask pays when no call runs. As compiled, a write's
+        // path reads the hand-in's flag before it.
         if self.calls.none() {
             return false;
         }

@@ -71,7 +71,9 @@
 //!   a call runs and its handler has not ended, a later ask of its writer
 //!   to its partition, a write or a call, is refused `retry` at once and
 //!   changes nothing. Each running call keeps its partition's name for
-//!   it. An ask pays one test when no call runs;
+//!   it. With no call running an ask walks nothing: the check is one
+//!   test in the source, and as compiled a plain write pays two, the
+//!   hand-in's flag and then the running calls' count;
 //! - `node`, `line`, `link`, `tape` (the server's step S3a, with the
 //!   recorder's R3): [`Node`], a server's kernel state above its groups.
 //!   [`Node::step`] puts each [`NodeIn`] on the [`Tape`] before it runs it
@@ -92,10 +94,12 @@
 //!   subscription and a read in forms 3 to 5 panic after their record,
 //!   naming the step that builds them.
 //!
-//! Every input is built. What comes next is stage D's record on the
-//! kernel's path (DESIGN 6, D4), which is test code. Bytes come from the
-//! `wire` crate. Each rule's code is wrapped in a `rule!` marker with the
-//! rule's id.
+//! Every input of the group's door ([`Group::step`]) is built. Node's
+//! line does not take every call yet: its call for a hand-in still
+//! panics, naming the step that builds it, S5a (`line.rs`). What comes
+//! next is stage D's record on the kernel's path (DESIGN 6, D4), which is
+//! test code. Bytes come from the `wire` crate. Each rule's code is
+//! wrapped in a `rule!` marker with the rule's id.
 //!
 //! Rules this crate keeps: no `std`, no `unsafe`, no I/O; it depends on
 //! `wire` and `rule` only; no hashed containers, no floats, and no `usize`
