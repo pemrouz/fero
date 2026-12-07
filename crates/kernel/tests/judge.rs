@@ -38,7 +38,7 @@ use kernel::judge::{ABSENT_ROW, BAD_SHAPE, CONFLICT, GAP, LEFT_OUT};
 use kernel::{Answer, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem};
 use wire::ask::{put_ask_write, AskParts, Guard, Item};
 use wire::change::{put_steps, Step, Type};
-use wire::record::{Body, HAS_MARK, MARK_STREAM};
+use wire::record::{Body, Outcome, HAS_MARK, MARK_STREAM};
 use wire::slot::slot_of;
 use wire::value::{put_value, Value, DEPTH_MAX};
 use wire::{Keys, Reader, Refused, Version};
@@ -677,6 +677,28 @@ fn a_bare_mark_to_a_slot_the_log_does_not_hold_open_is_moved_at_once() {
     let mut k = J::with(&GroupOpts { held: (1, 1), ..OPTS });
     k.judge(&[bare(1)]);
     assert_eq!((k.now(), k.waiting()), (vec![], vec![(255, 0, 0, None, None, false)]));
+}
+
+/// A deriver's marked write below bytes is refused `bad-shape`, a refusal
+/// on the row since V5-50, so it is logged on every copy, its first send
+/// too, with bit 6, and raises the mark, as `conflict` and `absent-row` are
+/// (`srchi-marks.6`; the deriver's design, 2.6 and 2.9). A session's first
+/// send leaves no record (the test above it).
+#[test]
+fn a_marked_write_below_bytes_is_refused_bad_shape_and_logged_on_its_first_send() {
+    let mut j = J::new();
+    j.judge(&[set("x", &[], obj(&[("b", Value::Bytes(vec![1, 2]))]), 1)]);
+    j.seal_and_apply(1, 9);
+    let number = 5 * 256 + 1;
+    j.judge(&[set("x", &["b", "c"], Value::Int(1), number).stream(DERIVER).odd(Odd::Mark).before(0)]);
+    assert_eq!(j.now(), [], "its refusal waits on its record");
+    let (bytes, count) = j.g.open();
+    let rec = Reader::new(bytes).record(&mut Keys::new()).expect("the record reads strictly");
+    assert_eq!((count, rec.bytes[1] & HAS_MARK), (1, HAS_MARK), "one record, with bit 6");
+    let Body::Outcome { numbers, outcome, .. } = rec.body else { panic!("an outcome record: {:?}", rec.body) };
+    assert_eq!((numbers.stream, numbers.number, outcome), (DERIVER, number, Outcome::Refusal(BAD_SHAPE)));
+    let sent = j.seal_and_apply(2, 9);
+    assert_eq!(sent, [(number, 0, BAD_SHAPE, None, None, false)], "refused once its record commits");
 }
 
 /// A bare mark's slot is bounded by the 4,096 slots `wire` reads too, not
