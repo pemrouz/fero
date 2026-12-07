@@ -104,10 +104,11 @@ const midText = (a: number, b: number): string => {
   }
 }
 
-// The length digit and the digits above the low nine, made once for each value they take: a
-// slot's epoch changes seldom, so its texts share them.
-let lastHigh = -1
-let lastHead = ''
+// The length digit and the digits above the low nine, made once for each value they take and
+// kept in 256 places by that value's low bits: a slot's epoch changes seldom, and a client with
+// a few groups meets a few epochs in turn, so their texts share them.
+const HEAD_HIGH = new Int32Array(256).fill(-1)
+const HEADS: string[] = new Array<string>(256).fill('')
 
 /**
  * A version's text. The number is split into its low 45 bits, nine digits, and the 18 above
@@ -121,13 +122,16 @@ export const versionText = (epoch: number, seq: number): string => {
   const a = Math.floor(low / LOW_SPLIT) // the top four of the nine, 20 bits
   const b = low % LOW_SPLIT // the last five, 25 bits
   if (high === 0) return a === 0 ? shortText(b) : midText(a, b)
-  if (high !== lastHigh) {
-    let head = ''
-    for (let h = high; h > 0; h >>>= 5) head = (ALPHABET[h & 31] as string) + head
-    lastHigh = high
-    lastHead = (ALPHABET[head.length + LOW_DIGITS] as string) + head
+  const at = high & 255
+  let head = HEADS[at] as string
+  if (HEAD_HIGH[at] !== high) {
+    let h = ''
+    for (let x = high; x > 0; x >>>= 5) h = (ALPHABET[x & 31] as string) + h
+    head = (ALPHABET[h.length + LOW_DIGITS] as string) + h
+    HEAD_HIGH[at] = high
+    HEADS[at] = head
   }
-  return lastHead + fromUnits(d(a, 3), d(a, 2), d(a, 1), d(a, 0), d(b, 4), d(b, 3), d(b, 2), d(b, 1), d(b, 0))
+  return head + fromUnits(d(a, 3), d(a, 2), d(a, 1), d(a, 0), d(b, 4), d(b, 3), d(b, 2), d(b, 1), d(b, 0))
 }
 
 /**

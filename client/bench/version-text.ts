@@ -7,7 +7,9 @@
 //   node --experimental-strip-types client/bench/version-text.ts
 //
 // Each case works on 4,096 versions of one slot spread over its epoch, in rounds of
-// 1,000,000, after a warm-up; a line gives the middle round of nine. A reading from a box
+// 1,000,000, after a warm-up; a line gives the middle round of nine. The last case takes two
+// slots at raised epochs in turn, as a client with two groups meets them, so a text's cost is
+// timed when the digits above the low nine change from one text to the next. A reading from a box
 // that is not quiet is provisional (V5-41, V5-47): the bar is judged on the owner's machine.
 import { readVersionText, versionText, type Parts } from '../src/codec/version.ts'
 
@@ -32,8 +34,9 @@ const timed = (f: () => void): number => {
   return ((performance.now() - t0) * 1e6) / N
 }
 
-const made = (epoch: number, list: number[]) => () => {
-  for (let i = 0; i < N; i++) sink += versionText(epoch, list[i & 4095] as number).length
+const made = (epochs: readonly number[], list: number[]) => () => {
+  const e = epochs.length
+  for (let i = 0; i < N; i++) sink += versionText(epochs[i % e] as number, list[i & 4095] as number).length
 }
 const read = (texts: string[]) => () => {
   const out: Parts = { epoch: 0, seq: 0 }
@@ -48,9 +51,13 @@ const middle = (f: () => void): [number, number, number] => {
 
 let worst = 0
 const list = seqs()
-for (const [name, epoch] of [['epoch 0', 0], ['raised epoch 1,000', 1000], ['raised epoch 65,535', 65535]] as const) {
-  const texts = list.map((s) => versionText(epoch, s))
-  for (const [how, f] of [['made', made(epoch, list)], ['read', read(texts)]] as const) {
+const CASES: ReadonlyArray<readonly [string, readonly number[]]> = [
+  ['epoch 0', [0]], ['raised epoch 1,000', [1000]], ['raised epoch 65,535', [65535]],
+  ['raised epochs 1,000 and 65,535 in turn', [1000, 65535]],
+]
+for (const [name, epochs] of CASES) {
+  const texts = list.map((s, i) => versionText(epochs[i % epochs.length] as number, s))
+  for (const [how, f] of [['made', made(epochs, list)], ['read', read(texts)]] as const) {
     const [mid, lo, hi] = middle(f)
     worst = Math.max(worst, mid)
     console.log(`version text ${how}, ${name}: ${mid.toFixed(1)} ns (runs ${lo.toFixed(1)} to ${hi.toFixed(1)}), bar ${BAR_NS} ns`)

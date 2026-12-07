@@ -184,4 +184,11 @@ test('a version\'s text is the number in Crockford base 32, made and read, again
       assert.deepEqual(readVersionText(t), { epoch, seq })
     }
   }
+  // Epochs in turn whose digits above the low nine share their low 8 bits (1,000 and 1,064),
+  // and others in turn, so a text never takes another epoch's kept digits.
+  for (let i = 0; i < 4000; i++) {
+    const epoch = [1000, 1064, 1001, 65535, 1000 + 64 * (i % 7)][i % 5] as number
+    const seq = seqs[i % seqs.length] as number
+    assert.equal(versionText(epoch, seq), ref(epoch, seq), `${epoch} ${seq} in turn`)
+  }
 })
