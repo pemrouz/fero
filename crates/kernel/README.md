@@ -532,8 +532,8 @@ rules, each written before its code.
   sequence and its floor that number (`stream-numbers.12`; off: the
   call's stream and number, so it is a repeat). Its guard is the one it
   carries and no other (`writer-judging.9`; off: no guard). Stream 0 and
-  that floor are the model's picks: SHAPES 5.2 still owes them (DESIGN
-  7.2).
+  that floor are the model's picks, which SHAPES 5.2 drafts (its fields
+  5 and 7).
 - **The own stream is a hand-in's alone.** An ask from outside that
   names stream 0, a write or a call, is left out: refused at once by
   the code that never ships (255), before the stream check, with no
