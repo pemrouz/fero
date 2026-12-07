@@ -1096,6 +1096,39 @@ mod counted {
         assert_eq!(j.g.key_index().table(t), (5, 16), "two keys put, in a table grown before the step");
         assert_eq!(j.waiting().len(), 6, "every ask taken");
     }
+
+    /// The bytes log's memory is bounded (DESIGN 2.5; found at B11b's
+    /// review): a log that never empties, since one record of a key with
+    /// bytes always waits unapplied, still lets its front go, and moves
+    /// its live part down once the part let go passes half its buffer. So
+    /// its room stays flat over a long run, where without that move it
+    /// grows by each record's bytes for as long as the run lasts.
+    #[test]
+    fn the_bytes_logs_room_stays_flat_while_a_record_always_waits() {
+        let mut j = J::new();
+        j.judge(&[set("x", &[], obj(&[]), 1)]);
+        j.seal_and_apply(1, 9);
+        let mut index = 1;
+        let mut rooms = Vec::new();
+        for i in 0..4000_u64 {
+            j.judge(&[set("x", &["b"], Value::Bytes(vec![7; 1000]), 1).stream(100 + i)]);
+            assert_eq!(j.records(), 1, "taken");
+            index += 1;
+            j.seal(index, 9);
+            j.commit(index);
+            // The entry before goes; this one waits.
+            if index > 2 {
+                j.apply(index - 1);
+            }
+            if i % 1000 == 999 {
+                rooms.push(j.g.room().log);
+            }
+        }
+        // Two records of about 1,000 bytes live at most, and the check's
+        // two fold buffers: a few times that, the same at each reading.
+        assert!(rooms.iter().all(|&r| r == rooms[0]), "the log's room moves: {rooms:?}");
+        assert!(rooms[0] < 16_000, "the log's room passes a few records: {rooms:?}");
+    }
 }
 
 /// The values a seeded run writes: ints, the one NaN and -0, bytes, arrays
