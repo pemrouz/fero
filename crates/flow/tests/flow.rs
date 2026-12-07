@@ -2,6 +2,8 @@
 //! 5.3). Its rows are in `common/rows.rs`, so that `plants.rs` can run them
 //! with one rule switched off.
 
+extern crate alloc;
+
 mod common;
 
 #[test]

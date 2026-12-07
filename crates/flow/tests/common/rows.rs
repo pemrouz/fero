@@ -1,5 +1,7 @@
 //! The rows of the F-flow event table. Each names the rule it holds.
 
+use alloc::collections::BTreeMap;
+
 use flow::{Dials, Effect, Effects, Input, Piece, RingAt};
 use wire::flow::{BAD_CURSOR, EXPIRED, LOG, RETRY};
 use wire::frame::Splice;
@@ -67,6 +69,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("cap_is_judged_on_the_delta_bytes", cap_is_judged_on_the_delta_bytes),
     ("dropped_batch_still_owed_is_kept", dropped_batch_still_owed_is_kept),
     ("a_held_back_sub_does_not_stop_another", a_held_back_sub_does_not_stop_another),
+    ("delta_length_is_exact", delta_length_is_exact),
     ("sub_on_a_closing_link_is_not_taken", sub_on_a_closing_link_is_not_taken),
     ("last_subscriber_behind_gets_each_batch", last_subscriber_behind_gets_each_batch),
 ];
@@ -1168,6 +1171,43 @@ fn named_rows(n: i64) -> Vec<(&'static str, u64, i64)> {
     (0..n).map(|i| (&*format!("r{i}").leak(), 0, i)).collect()
 }
 
+/// CL5: a link holds exactly its frames' bytes, so a `DELTA`'s length is
+/// known byte for byte: sub numbers of one, two and three bytes, over a
+/// hundred slots merged, a merged slot's sequence crossing 127 to 128, run
+/// counts past 127 and time steps from 0 to past 2^21.
+fn delta_length_is_exact() -> Result<(), String> {
+    let keys: Vec<String> = (0..150).map(|i| format!("p{i}")).collect();
+    let mut seqs: BTreeMap<u16, u64> = keys.iter().map(|k| (slot(k), 125)).collect();
+    let mut l = links();
+    let at: Vec<(u16, u64)> = seqs.iter().map(|(&s, &q)| (s, q)).collect();
+    load(&mut l, &at);
+    for (link, no) in [(L1, 1), (L2, 127), (L3, 128), (L1, 16_384)] {
+        sub(&mut l, link, no, &at);
+    }
+    let mut r = Seeds(0x1234_5678_9abc_def1);
+    let mut time = T;
+    for count in [3, 140, 1, 200, 17, 129] {
+        for _ in 0..count {
+            let mut recs = Vec::new();
+            for _ in 0..=r.below(2) {
+                let k = &keys[wire::num::ix64(r.below(150))];
+                let q = seqs.entry(slot(k)).or_default();
+                *q += 1;
+                recs.push(rec(*q, k, 1));
+            }
+            time += [0, 1, 127, 128, 20_000, 3_000_000][wire::num::ix64(r.below(6))];
+            apply(&mut l, &batch(&recs, time));
+        }
+        let fx = seal(&mut l);
+        for link in [L1, L2, L3] {
+            let n = fx.frame_len(pieces_of(&fx, link).ok_or("no frame")?);
+            same("held", l.waiting(link), n)?;
+            step(&mut l, Input::Sent { link, bytes: n });
+        }
+    }
+    Ok(())
+}
+
 /// `subscribe.31`: a link past its cap takes no new subscription, and a
 /// `SUB` that names one of its numbers leaves that number's `END
 /// backpressure` to go.
@@ -1185,6 +1225,18 @@ fn sub_on_a_closing_link_is_not_taken() -> Result<(), String> {
     let want = vec![end(1, wire::flow::BACKPRESSURE), end(2, wire::flow::BACKPRESSURE)];
     same("ends", decode(&frame_of(&fx, L1)?)?, want)?;
     hold(fx.list.contains(&Effect::Close { link: L1 }), "closed")
+}
+
+/// A small seeded number source, for the seeded rows.
+struct Seeds(u64);
+
+impl Seeds {
+    fn below(&mut self, n: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % n
+    }
 }
 
 /// `subscribe.6`: the group's last subscriber gets each batch though it is

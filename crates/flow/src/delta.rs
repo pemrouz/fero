@@ -294,8 +294,10 @@ impl Plan {
             + self.run_bytes
     }
 
-    /// Its length with `e` as its next run.
-    pub(crate) fn len_with(&self, e: &Entry) -> u64 {
+    /// The slots and their bytes in the head once `e` joins: one count of
+    /// bytes, which both the length a run would give and the run's adding
+    /// read, so they cannot differ.
+    fn merged(&self, e: &Entry) -> (u64, u64) {
         let (mut slots, mut bytes) = (len64(&self.touched), self.touched_bytes);
         for &(slot, seq) in &e.touched {
             let Ok(v) = Version::new(EPOCH, seq) else { continue };
@@ -313,30 +315,42 @@ impl Plan {
                 }
             }
         }
-        let run = vlen(time_step(self.last_time, e.time)) + vlen(u64::from(e.count)) + e.records_len;
-        u64::from(MESSAGE_HEAD) + vlen(self.sub) + vlen(slots) + bytes + vlen(self.runs + 1) + self.run_bytes + run
+        (slots, bytes)
+    }
+
+    /// The bytes of `e` as the next run: its step, its count and its
+    /// records.
+    fn run_len(&self, e: &Entry) -> u64 {
+        vlen(time_step(self.last_time, e.time)) + vlen(u64::from(e.count)) + e.records_len
+    }
+
+    /// Its length with `e` as its next run.
+    pub(crate) fn len_with(&self, e: &Entry) -> u64 {
+        let (slots, bytes) = self.merged(e);
+        u64::from(MESSAGE_HEAD)
+            + vlen(self.sub)
+            + vlen(slots)
+            + bytes
+            + vlen(self.runs + 1)
+            + self.run_bytes
+            + self.run_len(e)
     }
 
     /// Adds `e` as its next run.
     pub(crate) fn add(&mut self, e: &Entry) {
+        self.touched_bytes = self.merged(e).1;
+        self.run_bytes += self.run_len(e);
         for &(slot, seq) in &e.touched {
             let Ok(v) = Version::new(EPOCH, seq) else { continue };
             match self.touched.binary_search_by_key(&slot, |&(s, _)| s) {
                 Ok(k) => {
                     if let Some(old) = self.touched.get_mut(k) {
-                        if v.seq() > old.1.seq() {
-                            self.touched_bytes = self.touched_bytes - slot_bytes(old.1) + slot_bytes(v);
-                            old.1 = v;
-                        }
+                        old.1 = old.1.max(v);
                     }
                 }
-                Err(k) => {
-                    self.touched_bytes += slot_bytes(v);
-                    self.touched.insert(k, (slot, v));
-                }
+                Err(k) => self.touched.insert(k, (slot, v)),
             }
         }
-        self.run_bytes += vlen(time_step(self.last_time, e.time)) + vlen(u64::from(e.count)) + e.records_len;
         self.last_time = Some(self.last_time.map_or(e.time, |last| last.max(e.time)));
         self.runs += 1;
     }
