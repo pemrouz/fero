@@ -1,6 +1,6 @@
 //! The kernel's plants in `sim` are the ones its two pages write out.
 //!
-//! The kernel's design (crates/kernel/DESIGN.md, 4.1) fixes the 28 rule ids
+//! The kernel's design (crates/kernel/DESIGN.md, 4.1) fixes the 29 rule ids
 //! the kernel's switch turns off, each with the page's plants it carries
 //! and what must catch it. The leader-path page (models/leader-path,
 //! "Stage B: writes-only") fixes, before any run of them, where each runs:
@@ -92,7 +92,7 @@ struct Paged {
 
 /// The design's 4.1 table, in its order.
 fn design_rows(design: &str) -> Vec<Paged> {
-    let lines = part(design, "### 4.1 Stage B: 28 switchable ids", "### 4.2");
+    let lines = part(design, "### 4.1 Stage B: 29 switchable ids", "### 4.2");
     let mut out = Vec::new();
     for c in cells(&lines) {
         assert_eq!(c.len(), 5, "a row of 4.1 has five cells: {c:?}");
@@ -230,7 +230,7 @@ fn pages() -> (String, String) {
 #[test]
 fn the_kernels_plants_are_the_pages() {
     let (design, page) = pages();
-    assert_eq!(design_rows(&design).len(), 28, "4.1 lists 28 ids");
+    assert_eq!(design_rows(&design).len(), 29, "4.1 lists 29 ids");
     let found = gaps(&design, &page, &KERNEL_PLANTS);
     assert!(found.is_empty(), "KERNEL_PLANTS and the pages differ:\n{}", found.join("\n"));
 }

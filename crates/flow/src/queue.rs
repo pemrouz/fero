@@ -30,7 +30,6 @@
 //! link's frame starts with the one after the last that went in its frame
 //! before, so a busy one does not starve the others.
 
-use alloc::rc::Rc;
 use alloc::vec::Vec;
 
 use rule::rule;
@@ -40,15 +39,15 @@ use wire::Version;
 
 use crate::delta::Plan;
 use crate::effect::{Effect, Effects};
-use crate::ring::Entry;
+use crate::part::Run;
 use crate::{GroupNo, LinkId, Links, State, Sub};
 
 /// One thing waiting in a subscription's queue.
 #[derive(Debug)]
 pub(crate) enum Item {
-    /// A batch the ring dropped before the subscription got it, as a run
-    /// of a `DELTA`.
-    Run(Rc<Entry>),
+    /// A batch the ring dropped before the subscription got it, as the run
+    /// of a `DELTA` the subscription gets of it.
+    Run(Run),
     /// A whole message of flow's own.
     Msg(Vec<u8>),
 }
@@ -59,10 +58,11 @@ const RUN_HEAD: u64 = 16;
 
 impl Item {
     /// Its bytes, as the queue counts them: a message's own; a run's
-    /// records and the most its step and count take.
+    /// records (a batch's, or a partition's part of it) and the most its
+    /// step and count take.
     pub(crate) fn cost(&self) -> u64 {
         match self {
-            Item::Run(e) => e.records_len + RUN_HEAD,
+            Item::Run(run) => run.records_len() + RUN_HEAD,
             Item::Msg(m) => len64(m),
         }
     }
@@ -106,7 +106,7 @@ enum Stop {
 #[derive(Debug)]
 struct Take {
     plan: Plan,
-    runs: Vec<Rc<Entry>>,
+    runs: Vec<Run>,
     queued: u64,
     cost: u64,
     next: u64,
@@ -150,9 +150,8 @@ impl Links {
             let _ = put_end(&mut msg, sub, BACKPRESSURE, None, None);
             queued += len64(&msg);
             s.queue.push_back(Item::Msg(msg));
-            let group = s.group;
-            if let Some(g) = self.groups.get_mut(&group) {
-                g.members.remove(&(link, sub));
+            if let Some(g) = self.groups.get_mut(&s.group) {
+                g.leave((link, sub), s.part().map(|p| p.0));
             }
         }
         let l = self.links.entry(link).or_default();
@@ -187,6 +186,7 @@ impl Links {
             last_time: None,
             next: 0,
             queue: alloc::collections::VecDeque::new(),
+            feed: None,
         };
         self.subs.insert((link, sub), s);
         self.queue_end(link, sub, code, earliest);
@@ -338,7 +338,8 @@ impl Links {
     /// is empty, those in its group's ring from its place there, each while
     /// the `DELTA` stays within the frame's budget (its first run in an
     /// empty frame goes whatever its size) and the bytes the link would
-    /// hold stay within its cap. A batch that touched no slot is passed.
+    /// hold stay within its cap. A batch that is no run for it is passed:
+    /// one that touched no slot, or that holds no record of its partition.
     fn take(&self, link: LinkId, sub: u64, used: u64) -> Option<Take> {
         let s = self.subs.get(&(link, sub))?;
         let (budget, cap) = (self.dials.frame_budget, self.dials.queue_cap);
@@ -352,7 +353,7 @@ impl Links {
             stop: Stop::Done,
         };
         // Whether `e`, whose queue cost is `cost`, joins the `DELTA`.
-        let judge = |t: &Take, e: &Entry, cost: u64| -> Stop {
+        let judge = |t: &Take, e: &Run, cost: u64| -> Stop {
             let len = t.plan.len_with(e);
             if (used > 0 || t.plan.runs() > 0) && used.saturating_add(len) > budget {
                 return Stop::Budget;
@@ -372,7 +373,7 @@ impl Links {
             match judge(&t, e, item.cost()) {
                 Stop::Done => {
                     t.plan.add(e);
-                    t.runs.push(Rc::clone(e));
+                    t.runs.push(e.clone());
                     t.queued += 1;
                     t.cost += item.cost();
                 }
@@ -387,11 +388,11 @@ impl Links {
         }
         let g = self.groups.get(&s.group)?;
         for e in g.ring.from(s.next) {
-            if !e.touched.is_empty() {
-                match judge(&t, e, 0) {
+            if let Some(run) = Run::of(s, e, g) {
+                match judge(&t, &run, 0) {
                     Stop::Done => {
-                        t.plan.add(e);
-                        t.runs.push(Rc::clone(e));
+                        t.plan.add(&run);
+                        t.runs.push(run);
                     }
                     stop => {
                         t.stop = stop;

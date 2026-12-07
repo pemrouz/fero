@@ -14,6 +14,12 @@ wasm32, inside the simulator's WASM build, but nothing in that module calls
 it yet: the module's byte ABI reaches only probe P2's world, so the linker
 drops the kernel's code (DESIGN 7.2).
 
+Above its groups, a server's kernel state is **Node**: since the server's
+step S3a it takes a server's inputs, links and frames, and records each on
+the tape before it steps on it; since S3b it opens resources as groups,
+routes asks to them, relays answers and takes the Raft facts and the line's
+calls into them (below, "Node, the tape and the links").
+
 Its parts come in slice 1a, one file at a time, each rule in its code
 wrapped in a `rule!` marker with the rule's id. Their design, and the order
 they come in, is [DESIGN.md](DESIGN.md); code cites it by section, as
@@ -57,7 +63,9 @@ step D2, and `retry` behind a live call, step D3 (below).
 
 `tests/door.rs` holds the door:
 a step clears the effects first, the hand-in's parts among them, a group's slots are a power of two from 1
-to 65,536, and a new group shows no row, only a sequence of 0 for each
+to 65,536, and it holds one run of them open (`GroupOpts.held`: the judge
+answers a write to any other slot `moved` at once, `slot-table.1`, held by
+a unit test in `tests/judge.rs`), and a new group shows no row, only a sequence of 0 for each
 slot and a writer time of 0, as ModelPath's new copy does (`lead_path.rs`).
 
 ## The row store's parts
@@ -209,16 +217,17 @@ Built in step B5.
      JavaScript value inherits, a write that would nest past 60. Nothing
      changes, not even the mark. Floats, arrays and bytes are taken since
      step B11, with no walk of the value: the strict read says which tags
-     a change holds (`Change::holds`). Once the key's facts are found, one
-     more ask is left out the same way, on a row there: a field write that
-     may step below bytes by a name that is not an index or `length`,
-     which `wire`'s edits refuse and `data` 5 does not. The judge reads
-     the applied value, and only when `ba` says bytes may sit there; where
-     a record judged but not applied may hold bytes (`bp`, or the
-     overlay's flag), it leaves out every field write of that key until
-     the apply catches up (DESIGN 2.5, 7.2);
-  3. a field write to a row not there at the log end is refused
-     `absent-row` (`judged-writes.6`);
+     a change holds (`Change::holds`);
+  3. once the key's facts are found, on a row there, a field write whose
+     path steps below bytes by a name that is not an index or `length`,
+     which `wire`'s edits refuse and `data` 5 does not, is refused
+     `bad-shape` (`shape-rule.3`, since V5-50; it was left out before).
+     The judge reads the log end exactly: the applied value, walked only
+     when `ba` says bytes may sit there, and where a record judged but not
+     applied may hold bytes (`bp`, or the overlay's flag), the key's
+     records through the bytes log (DESIGN 2.5); then a field write to a
+     row not there at the log end is refused `absent-row`
+     (`judged-writes.6`);
   4. the version guard against the log-end version, else (0, 0)
      (`judged-writes.1`); a failed one is refused `conflict` with the
      version the row holds;
@@ -227,7 +236,8 @@ Built in step B5.
   6. the take: the record into the open batch, the key's log-end facts on
      its place, or in the overlay for a key with no place yet, the mark
      raised and the answer kept.
-- A final refusal (`client-sessions.7`): a first send's leaves no record
+- A final refusal (`client-sessions.7`: `conflict`, `absent-row` and
+  `bad-shape`): a first send's leaves no record
   and its answer rests on the log end it was judged on; a resend's is
   logged as an outcome record.
 - An answer that rests on the open batch's records waits in the group
@@ -282,8 +292,9 @@ above it with a gap, a repeat until the floor drops its answer, a stale
 guard first sent and resent, a repeat that waits until its kept answer
 commits, a field write to a row not there, a remove
 of nothing, each thing left out, floats, arrays and bytes taken at any
-depth, a field write below bytes left out each way it is read (the applied
-value, a judged record, the overlay, a gain's fold), a new key in the overlay until its first
+depth, a field write below bytes refused `bad-shape` each way it is read
+(the applied value, a judged record, the overlay, a gain's fold) and
+logged on a resend, so a late earlier copy gets the kept refusal, a new key in the overlay until its first
 record applies, a log end kept through an apply of part of what was
 judged, an applied entry's numbers, sequences and time, and asks
 given in one step judged as if one at a time; and a seeded run, with
@@ -651,6 +662,94 @@ them too ([sim](../sim/README.md)). `tests/alloc.rs`'s steady run (CP1)
 takes each of its calls behind the one before, so it is red since this
 step, until its draw changes ([STATUS](../../STATUS.md), open bugs).
 
+## Node, the tape and the links
+
+Built in the server's step S3a, with the recorder's step R3, and S3b
+([server/DESIGN.md](../../server/DESIGN.md) 2.4, 2.5 and 2.11, and
+[spec/RECORDER.md](../../spec/RECORDER.md) 2.1 to 2.4 and 5.2, each "as
+built").
+
+- `node.rs`: `Node`, a server's kernel state above its groups.
+  `Node::step(NodeIn, &mut Tape, &mut NodeOut)` is its one way in: it puts
+  the input on the tape whole (`input-recorder.1`), runs Node's code, then
+  folds the step's effects into the tape's digest. An input is a link up
+  (with the peer's `HELLO`), a link down, a frame, bytes sent, a tick, a
+  Raft fact (1a's stand-in, with its batches' chain number in the
+  stand-in journal) or a call over the line. `Node::hello` gives Node's
+  own `HELLO` frame for a link, with a nonce made from the life's seed and
+  the link's number; `Node::asks` the last step's asks in their legal
+  form; `Node::resource` an open resource's number by name and
+  `Node::group` a group by number. All are views: they change nothing and
+  are not on the tape. `NodeOpts.members` is the cluster, a server's
+  number its place there. Since S3b a Raft fact goes to its group's door,
+  but the leader known (fact code 8, since S3c), which Node keeps: the
+  leader its Raft names, or who leads next while this copy leads, Raft's
+  word winning over a relayed `moved` or `no-leader`; and each step ends with a seal of each group this copy leads whose last
+  batch has its place, its batch proposed, then the frames out, then the
+  wake: the main thread is woken when Node holds an item and the main
+  thread has taken since the last wake (`main-wake.1`). An open resource is
+  two groups of 4,096 slots, split at 2,048, over one `Chunks`; its id is
+  `resource_id(project, name)`.
+- `line.rs`: the line's calls (SHAPES 10.1) as Node takes them. A call
+  that fills a buffer carries it. A take gathers the leadership events,
+  each group's notices and each resource held and applied, as items
+  (SHAPES 10.3 kinds 3, 7 and 10), and hands whole items; a read gives
+  forms 1 and 2 as of the last take (`Group::read_row`, `Group::key_at`);
+  a listen switches both groups; an open and a close make and forget a
+  resource. A drain does nothing in Node. A hand-in, a local
+  subscription and a read in forms 3 to 5 panic after their record
+  (`input-recorder.6`), naming the step that builds them.
+- `route.rs`: each `ASK` of a frame, in order: its resource check
+  (`wrong-cluster` when it fails), a hint answered at once, a call and a
+  bare mark dropped until S7 and M2, and a write routed by its slot: to
+  the judge when this copy leads its group, forwarded once to the leader
+  known when it came from a client and its forwarded copy fits the
+  frame's cap, and else refused at once, `moved` or `no-leader`
+  (`route-forward.1`). Each answer a group gives goes as an `ANSWER`, a
+  refusal too (`slot-table.3`), with field 12 when the ask's check passed,
+  whose hint names this server only while it leads; the kernel's
+  `LEFT_OUT` goes as `bad-shape`. No message past the frame's cap is ever
+  sealed.
+- `relay.rs`: the relays. A forwarded copy carries every field of the
+  client's but its ask number, its check and its resource id, the call id
+  (field 19) among them, and keeps an entry by its member link and Node's
+  ask number there; the leader's answer goes back under
+  the client's ask number, a `moved` with its `where` (`route-forward.2`)
+  and never forwarded again (`client-sessions.14`), and one that would
+  pass the frame's cap as `unknown`; at the deadline, the answer is
+  `unknown` (`route-forward.3`), and a deadline made before a life's
+  first tick counts from that tick.
+- `tape.rs`: the tape: its header first, then one event an input, each
+  written with `wire::tape`'s writer, a frame whole (`input-recorder.2`)
+  and a Raft fact's batches by one journal pointer (`input-recorder.3`);
+  after each step the effects folded into a running FNV-1a 64 digest, in
+  RECORDER 2.4's order, and the digest put on every `every` steps and once
+  more at a clean stop. `Tape::off` records and folds nothing.
+- `link.rs`: the links and frames. One link a peer, a member's keyed by
+  its id, so a newer link from a member closes its older one `ended`
+  (`links.1`); a peer's `HELLO` read strictly, of version 1 and of this
+  project, else the link closes `bad-shape` or `wrong-project`
+  (`links.2`); a frame read whole, its version 1 and each message's body
+  strictly, before any of it goes on, else the link closes `bad-shape`
+  (`links.3`), a second `HELLO`, a `SNAP`, a `DELTA` and an `ANSWER` on a
+  client link among the faults; an `ASK` in a form with one meaning
+  written in its legal form with `wire::again` (`links.5`); a frame's
+  asks, and a member's answers, kept in order for the routing and the
+  relays; and the one frame sealer, which writes Node's version
+  (`cluster-version.1`).
+
+`tests/tape.rs` holds the tape's tables: each input Node takes goes on the
+tape as `wire`'s golden file of its event says, byte for byte; the header
+and a tape of two inputs; the digest worked out apart, with `every` 1 and
+3; a tape off changes no effect (wall 2); and the fault table, whose last
+event is the input that panicked, a batch with a wrong checksum among them.
+`tests/node.rs` holds N-link and N-frame: every link message of `wire`'s
+golden files in a frame, on a client link and on a member link, every
+frame file, and every `again-` file; and N-route, N-relay, N-refuse and
+N-wake, on a cluster of three. With the `switch` feature each of the
+fifteen markers above is switched off in a copy of its test binary, which
+must fail.
+
 ## Rules the crate keeps
 
 - `#![no_std]`, with `alloc`. It depends on `wire` and `rule` only, with no
@@ -758,5 +857,7 @@ kernel` alone as well (DESIGN 5.4, gate 2).
     node tools/kernel-switch.mjs
 
 The second line runs `row-store.1`'s bite test too; alone, it is
-`cargo test --release -p kernel --features switch --test store`. The
+`cargo test --release -p kernel --features switch --test store`. It
+runs the bites of Node's fifteen markers too, in `tests/node.rs` and
+`tests/tape.rs`; alone, `--features switch --test node --test tape`. The
 third is CP1 alone, as DESIGN 5.4's gate 12 runs it.

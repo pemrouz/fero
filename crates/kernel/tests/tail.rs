@@ -44,7 +44,7 @@ use wire::{Keys, Reader, Refused, Version};
 mod common;
 use common::group;
 
-const OPTS: GroupOpts = GroupOpts { resource: [5; 16], group: 3, slots: 2 };
+const OPTS: GroupOpts = GroupOpts { resource: [5; 16], group: 3, slots: 2, held: (0, 2) };
 
 fn v(seq: u64) -> Version {
     Version::new(0, seq).unwrap()
@@ -390,7 +390,7 @@ fn golden(name: &str) -> Vec<u8> {
 /// 2 at offset 5.
 #[test]
 fn the_judge_and_the_seal_write_wires_golden_batch_three() {
-    let o = GroupOpts { resource: [0; 16], group: 1, slots: 1 };
+    let o = GroupOpts { resource: [0; 16], group: 1, slots: 1, held: (0, 1) };
     let mut t = T::new(&o, 2);
     // Four records first, so the golden's take sequences 5 to 7 and start
     // at offset 5, with stream 9's mark at 2.
@@ -790,6 +790,7 @@ mod counted {
             saved: a.saved - b.saved,
             batches: a.batches - b.batches,
             time: a.time - b.time,
+            log: a.log - b.log,
             bytes: a.bytes - b.bytes,
         }
     }

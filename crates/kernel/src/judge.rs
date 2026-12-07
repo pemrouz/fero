@@ -20,8 +20,10 @@
 //!    order step, a field path naming what a JavaScript value inherits,
 //!    value tags 9 and 10 at any depth (6 never reads), a write that would
 //!    nest past 60. Nothing changes, not even the mark;
-//! 3. the shape check: a field write to a row not there at the log end is
-//!    refused `absent-row` (`judged-writes.6`);
+//! 3. the shape checks: a field write whose path steps below bytes by a
+//!    name that is not an index or `length` at the log end is refused
+//!    `bad-shape` (`shape-rule.3`, V5-50); a field write to a row not there
+//!    at the log end is refused `absent-row` (`judged-writes.6`);
 //! 4. the version guard against the log-end version, else (0, 0)
 //!    (`judged-writes.1`); a failed one is refused `conflict` with the
 //!    version the row holds;
@@ -38,7 +40,8 @@
 //! 1, an ask behind a live run of its writer's call to its partition is
 //! refused `retry` (`run_stream.rs`; DESIGN 2.5 step 4).
 //!
-//! **A final refusal** (`client-sessions.7`): a first send's leaves no
+//! **A final refusal** (`client-sessions.7`: `conflict`, `absent-row` and
+//! `bad-shape`): a first send's leaves no
 //! record, and its answer rests on the log end it was judged on (DESIGN
 //! 2.5): the open batch if it holds records, else the newest batch not yet
 //! committed, else it goes at once; a resend's is logged as an outcome
@@ -58,10 +61,11 @@ use wire::{Refused, Version};
 use crate::batch::{Put, Written};
 use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects, Reply, Verdict};
-use crate::end::{after, bytes_after, end_of, At, Store, Warmed};
+use crate::end::{after, end_of, logs, At, Store, Warmed};
 use crate::group::Group;
 use crate::index::Id;
 use crate::input::Ask;
+use crate::lead::MOVED;
 use crate::place::{KeyWords, INLINE};
 use crate::streams::{committed, Kept, Side};
 use crate::tail::{Kind, Row, Spot, BATCH};
@@ -76,6 +80,9 @@ pub const LEFT_OUT: u8 = 255;
 
 /// Done (SHAPES 11.7: 0).
 const DONE: u8 = 0;
+/// `bad-shape`: since V5-50, a field write below bytes by a name
+/// (`shape-rule.3`).
+pub const BAD_SHAPE: u8 = 5;
 /// `absent-row`.
 pub const ABSENT_ROW: u8 = 15;
 /// `conflict`.
@@ -112,6 +119,13 @@ impl Sent {
     /// An answer to the ask.
     fn answer(&self, code: u8, version: Option<Version>, current: Option<Version>, skipped: bool) -> Answer {
         Answer { reply: self.reply, copy: self.copy, code, version, current, skipped, server: None }
+    }
+
+    /// An answer that goes at once, with no record and no change to the
+    /// log end: `gap`, or `moved` for a slot the group's log does not hold
+    /// open.
+    fn at_once(&self, code: u8, fx: &mut Effects) {
+        fx.answers.push(self.answer(code, None, None, false));
     }
 }
 
@@ -190,6 +204,17 @@ impl Group {
         // key, so two rows of one partition may part.
         let slot =
             rule!("record-key.1", rows.slot(mask).unwrap_or_default(), off = wire::slot::slot_of(rows.bytes(), mask));
+        // `slot-table.1`: a group takes a write, and a call, only for a slot
+        // its log holds open; any other is `moved`, at once, with no record,
+        // naming no server, before its stream is found. No switch: a unit
+        // test holds it (DESIGN 4.3), and Node routes by the layout, so in
+        // slice 1 none comes (server/DESIGN.md 2.4).
+        let (first, count) = self.opts.held;
+        if u32::from(slot).wrapping_sub(first) >= count {
+            s.at_once(MOVED, fx);
+            judged(fx, Verdict::Moved, None, 0);
+            return None;
+        }
         let sid = self.streams.find(slot, s.stream);
         touch!(self.tally, streams, 0);
         let mark = self.streams.mark(sid);
@@ -202,7 +227,7 @@ impl Group {
         // Off, no gap check.
         if rule!("stream-numbers.6", s.before > mark, off = false) {
             count!(self, gaps);
-            fx.answers.push(s.answer(GAP, None, None, false));
+            s.at_once(GAP, fx);
             judged(fx, Verdict::Gap, None, mark);
             return None;
         }
@@ -241,10 +266,12 @@ impl Group {
             }
         }
         let numbers = Numbers { stream: p.stream, number: p.number, floor: p.floor };
-        // A field write that may step below bytes by a name that is not an
-        // index or `length` is left out, as `left_out`'s asks are (2.5).
-        if !whole && !remove && end.here && self.below_bytes(c, end.at, ch.path()) {
-            leave_out(ask, mark, fx);
+        // A field write whose path steps below bytes by a name that is not
+        // an index or `length` at the log end: refused `bad-shape`, a final
+        // refusal, logged on a resend (2.5, V5-50). Off, the field write is
+        // taken, and the apply's fold refuses it and changes nothing.
+        if rule!("shape-rule.3", !whole && !remove && end.here && self.below_bytes(c, end.at, ch.path()), off = false) {
+            self.refuse(ask, slot, sid, &numbers, spot_of(end.at), BAD_SHAPE, end.version, mark, fx);
             return;
         }
         // The shape check, before the guard: a field write to a row not
@@ -275,32 +302,41 @@ impl Group {
         let v = version_of(w.seq);
         let mut spot = spot_of(end.at);
         let holds = ch.holds(BYTES);
+        // Whether the change goes into the bytes log (2.5).
+        let mut logged = false;
         if let Some((ve, here)) = after(end.here, whole, remove, v) {
             match end.at {
                 At::Row(r) => {
                     let p = c.place_mut(r);
                     let settled = p.end() == p.applied();
-                    let bytes = bytes_after(p.bytes_pending(), settled, whole, remove, holds);
+                    logged = logs(p.bytes_applied(), p.bytes_pending(), settled, holds);
                     p.set_end(ve, here);
-                    p.set_bytes_pending(bytes);
+                    p.set_bytes_pending(logged);
                     // Word 1 and word 4 (DESIGN 2.3).
                     touch!(self.tally, places, 16);
                 }
                 At::Overlay(o) => {
-                    let bytes = bytes_after(self.overlay.bytes(o), false, whole, remove, holds);
+                    logged = logs(false, self.overlay.bytes(o), false, holds);
                     self.overlay.set_end(o, ve, here);
-                    self.overlay.set_bytes(o, bytes);
+                    self.overlay.set_bytes(o, logged);
                     touch!(self.tally, overlay, 0);
                 }
                 At::Hole(hole) => {
+                    logged = holds;
                     let id = self.overlay.put(key.key(), h, ve, here);
-                    self.overlay.set_bytes(id, holds);
+                    self.overlay.set_bytes(id, logged);
                     self.index.put(hole, Id::Overlay(id));
                     spot = Spot::Overlay(id);
                     touch!(self.tally, overlay, 0);
                     touch!(self.tally, index, 0);
                 }
             }
+        }
+        if logged {
+            let wrote = self.log.log(self.tail.pushed(), spot, whole, ch.path().bytes(), ch.value());
+            touch!(self.tally, log, wrote);
+            #[cfg(not(feature = "tally"))]
+            let _ = wrote;
         }
         let at = self.tail.open_mark();
         let kept = Kept::new(p.number, DONE, false, Some(v), None, at);
@@ -490,28 +526,35 @@ fn left_out(p: &AskParts<'_>) -> bool {
 
 impl Group {
     /// Whether a field write on a key there at the log end, found at `at`,
-    /// may step below bytes by a name that is not an index or `length`,
+    /// steps below bytes by a name that is not an index or `length` there,
     /// which `wire`'s edits refuse (`Inherited`) and `data` 5 does not
-    /// (3.6, 7.2). The judge holds no log-end value, so it reads the
-    /// applied value, and refuses whenever a record judged past it may hold
-    /// bytes: a key in the overlay, or a place whose `bp` is set while its
-    /// log end is past its applied version. With neither, and no bytes in
-    /// the applied value (`ba` clear), it walks nothing. So it never takes
-    /// such a write, and may refuse one the log end would take.
-    fn below_bytes<'s>(&self, c: &Chunks, at: At, path: impl wire::edit::FieldPath<'s>) -> bool {
+    /// (DESIGN 2.5, 3.6). The log end is the applied value and every record
+    /// judged past it, in order. A key whose records past the applied
+    /// version are logged (`bp`, or the overlay's flag) is read through the
+    /// bytes log; else the applied value is read, walked only when it may
+    /// hold bytes (`ba`). So the judge refuses exactly what the log end
+    /// refuses (V5-48).
+    fn below_bytes<'s>(&mut self, c: &Chunks, at: At, path: impl wire::edit::FieldPath<'s>) -> bool {
+        let Group { log, big, overlay, .. } = self;
         match at {
             At::Row(r) => {
                 let p = c.place(r);
+                let mut room = [0; ix(INLINE)];
                 if p.bytes_pending() && p.end() != p.applied() {
-                    return true;
+                    let applied = p.here_applied().then(|| p.value_in(big, &mut room));
+                    let mine = |s: Spot| match s {
+                        Spot::Row(x) => x == r,
+                        Spot::Overlay(o) => overlay.moved(o) == Some(r),
+                        Spot::None => false,
+                    };
+                    return log.below(Spot::Row(r), mine, applied, path);
                 }
                 if !p.bytes_applied() {
                     return false;
                 }
-                let mut room = [0; ix(INLINE)];
-                matches!(leaf_at(p.value_in(&self.big, &mut room), path), Err(Refused::Inherited))
+                matches!(leaf_at(p.value_in(big, &mut room), path), Err(Refused::Inherited))
             }
-            At::Overlay(o) => self.overlay.bytes(o),
+            At::Overlay(o) => overlay.bytes(o) && log.below(Spot::Overlay(o), |s| s == Spot::Overlay(o), None, path),
             At::Hole(_) => false,
         }
     }

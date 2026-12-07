@@ -7,6 +7,7 @@
 use crate::apply::Room;
 use crate::batch::Open;
 use crate::big::Big;
+use crate::bytelog::Log;
 use crate::calls::Calls;
 use crate::chunks::{Chunks, Share};
 use crate::effect::Effects;
@@ -74,6 +75,7 @@ pub struct Group {
     /// The calls taken in the term this copy leads in whose run has not
     /// ended (step D1).
     pub(crate) calls: Calls,
+    pub(crate) log: Log,
     #[cfg(feature = "tally")]
     pub(crate) tally: Tally,
 }
@@ -82,12 +84,19 @@ impl Group {
     /// A new group with nothing applied: a first start or a restart.
     ///
     /// # Panics
-    /// If `o.slots` is not a power of two from 1 to 65,536.
+    /// If `o.slots` is not a power of two from 1 to 65,536, or `o.held` is
+    /// empty or passes the last slot.
     #[must_use]
     pub fn new(o: &GroupOpts) -> Group {
         assert!(
             o.slots.is_power_of_two() && o.slots <= SLOTS_MAX,
             "kernel: a group's slots are a power of two from 1 to 65,536, not {}",
+            o.slots
+        );
+        let (first, count) = o.held;
+        assert!(
+            count >= 1 && first < o.slots && count <= o.slots - first,
+            "kernel: a group holds a run of one slot or more inside its {} slots, not {count} from {first}",
             o.slots
         );
         Group {
@@ -110,6 +119,7 @@ impl Group {
             tail: Tail::default(),
             warm: Warm::default(),
             calls: Calls::default(),
+            log: Log::default(),
             #[cfg(feature = "tally")]
             tally: Tally::default(),
         }

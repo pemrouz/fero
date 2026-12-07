@@ -35,7 +35,7 @@ mod common;
 use common::group;
 
 const RES: [u8; 16] = [7; 16];
-const OPTS: GroupOpts = GroupOpts { resource: RES, group: 3, slots: 16 };
+const OPTS: GroupOpts = GroupOpts { resource: RES, group: 3, slots: 16, held: (0, 16) };
 const NUMBERS: Numbers = Numbers { stream: 9, number: 1, floor: 0 };
 
 fn enc(v: &Value) -> Vec<u8> {

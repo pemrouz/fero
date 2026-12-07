@@ -24,7 +24,7 @@ mod common;
 use common::group;
 
 fn opts(slots: u32) -> GroupOpts {
-    GroupOpts { resource: [7; 16], group: 0, slots }
+    GroupOpts { resource: [7; 16], group: 0, slots, held: (0, slots) }
 }
 
 /// The message a closure panicked with, or none if it returned.
@@ -108,7 +108,7 @@ fn slots_are_a_power_of_two_up_to_65536() {
 /// once and finds nothing, counted too (CP3, CP4).
 #[test]
 fn a_new_group_shows_nothing_but_its_slots_and_time_at_0() {
-    let o = GroupOpts { resource: [3; 16], group: 5, slots: 64 };
+    let o = GroupOpts { resource: [3; 16], group: 5, slots: 64, held: (0, 64) };
     let g = group(&o);
     let c = Chunks::new();
     #[cfg(feature = "tally")]

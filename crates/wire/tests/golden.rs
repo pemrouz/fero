@@ -565,7 +565,11 @@ const CASES: &[(&str, Case)] = &[
     ("value-deep-60", Good(Meaning::Nested(60))),
     ("bad-value-deep-61", Bad(Form::Value, Refused::TooDeep)),
     ("bad-value-tag-0", Bad(Form::Value, Refused::BadTag)),
-    ("bad-value-tag-11", Bad(Form::Value, Refused::BadTag)),
+    ("bad-value-tag-11", Bad(Form::Value, Refused::MustUnderstand)),
+    ("bad-value-tag-12-body", Bad(Form::Value, Refused::MustUnderstand)),
+    ("bad-value-tag-255", Bad(Form::Value, Refused::MustUnderstand)),
+    ("bad-value-tag-13-nested", Bad(Form::Value, Refused::MustUnderstand)),
+    ("bad-value-tag-11-past-end", Bad(Form::Value, Refused::PastEnd)),
     ("value-float", Good(Meaning::Value(V::Float(0x3ff8_0000_0000_0000)))),
     ("value-float-nan", Good(Meaning::Value(V::Float(0x7ff8_0000_0000_0000)))),
     ("value-float-minus-zero", Good(Meaning::Value(V::Float(0x8000_0000_0000_0000)))),
@@ -852,6 +856,7 @@ const CASES: &[(&str, Case)] = &[
     ("bad-record-no-stream", Bad(Form::Record, Refused::PastEnd)),
     ("bad-record-kind-3", Bad(Form::Record, Refused::MustUnderstand)),
     ("bad-record-type-3", Bad(Form::Record, Refused::MustUnderstand)),
+    ("bad-record-value-tag-11", Bad(Form::Record, Refused::MustUnderstand)),
     ("bad-record-skip-type-3", Bad(Form::Record, Refused::MustUnderstand)),
     ("bad-record-outcome-at", Bad(Form::Record, Refused::BadKind)),
     ("bad-record-mark-slot", Bad(Form::Record, Refused::BadSlot)),
@@ -1485,8 +1490,10 @@ fn every_golden_case_encodes_to_its_bytes_and_decodes_to_its_meaning() {
 /// Golden files whose cases live in another test file, by the start of
 /// their names, each with that file.
 const ELSEWHERE: &[&str] = &[
-    "tape-",     // tests/tape.rs: the recorder's tape (SHAPES 10.4)
-    "bad-tape-", // tests/tape.rs
+    "tape-",      // tests/tape.rs: the recorder's tape (SHAPES 10.4)
+    "bad-tape-",  // tests/tape.rs
+    "again-",     // tests/again.rs: the read that encodes again (`links.5`)
+    "bad-again-", // tests/again.rs
 ];
 
 /// Every record file's length (SHAPES 5.2 field 1) counts the bytes after

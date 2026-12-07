@@ -1,0 +1,21 @@
+cachegrind's counts of PK4's frame, a follower's apply from bytes and its take, at step B11b: instructions and misses a record, counted, not timed
+bench: each commit's bench built as `run.sh` builds it as built, with one count mode added outside the repo for this reading: PK4's frame (`step::follower_frame`'s leader at one writer and its follower) run untimed, a whole round first, then 400 steps with the follower, and again with the follower left out
+tool: valgrind 3.22.0, cachegrind with its cache model on and its last level set to 2 MiB, 16-way, 64-byte lines (--LL=2097152,16,64), as in cachegrind-b11b.txt
+how: the run with the follower less the run without it, so the 102,387 records the follower applied in those 400 steps, its apply from bytes and its take alone
+
+the commits counted:
+  3ffbb6b1: the base, step B11 merged
+  63c66a95: step B11b, the exact refusal and its bytes log
+  742c9101: B11b's fixes, the check's kept folds (the bound of DESIGN 2.5)
+
+== the follower's apply from bytes and take, a record
+  commit          Ir  D1 misses  LL misses
+  3ffbb6b1    5744.6     10.916      4.846
+  63c66a95    5758.9     10.912      4.842
+  742c9101    5771.8     10.913      4.842
+
+== against the base
+  63c66a95: instructions +14.3 (+0.25 %), D1 misses -0.004, LL misses -0.004
+  742c9101: instructions +27.2 (+0.47 %), D1 misses -0.002, LL misses -0.003
+
+PK4's frame writes whole rows with no bytes, so the follower logs nothing: what it pays is the bytes log's follow at each entry and a larger group. The change adds work to a follower's apply, a little: under half a percent of its instructions, and no miss. That cannot make the +7.7 % rise one review's three as-built pairs in turn read (4.490 against 4.169, provisional); the counts do not say where that rise came from, so it stays a provisional finding for the owner's laptop (V5-48).

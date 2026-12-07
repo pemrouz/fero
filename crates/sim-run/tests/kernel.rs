@@ -215,6 +215,18 @@ fn each_rule_step_b5_marks_bites_in_the_judges_table() {
 }
 
 #[test]
+fn shape_rule_3_bites_in_the_judges_table_alone() {
+    // Step B11c's marker (V5-50; the kernel's design, 4.1 and 5.4 gate 10):
+    // switched off, a field write below bytes is taken, which turns E4's
+    // table red and no other, since no other table writes bytes.
+    let id = "shape-rule.3";
+    let (code, out) = run(&["kernel-events", "--off", id]);
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.contains(&format!("table judge (E4): green, and red with {id} off: ")), "{out}");
+    assert!(out.ends_with(&format!("ok kernel-events --off {id}: it bites: 1 of 30 tables red\n")), "{out}");
+}
+
+#[test]
 fn each_rule_step_b6_marks_bites_in_its_events_table() {
     // Step B6's markers (the kernel's design, 5.4 gate 10), each switched
     // off, and the table of its event that goes red: the seal's for

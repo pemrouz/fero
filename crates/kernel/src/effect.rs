@@ -153,6 +153,9 @@ pub enum Verdict {
     Retry,
     /// At or below the stream's mark: answered from what the log holds.
     Repeat,
+    /// A slot the group's log does not hold open: `moved`, at once, naming
+    /// no server (`slot-table.1`).
+    Moved,
     /// This copy does not lead.
     NoLeader,
     /// A call taken: its number is logged and it goes up at the next take.
@@ -164,7 +167,8 @@ pub enum Verdict {
 
 /// A judgement, for the simulator's `judge` monitor: the verdict, the
 /// position stamped on the record put in the open batch (none if none was),
-/// and the stream's mark after it. Only with the `tally` feature.
+/// and the stream's mark after it, 0 for a slot moved, which finds no
+/// stream. Only with the `tally` feature.
 #[cfg(feature = "tally")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Judged {

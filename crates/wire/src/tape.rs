@@ -42,8 +42,10 @@
 //! entries, as the kernel's door takes them: an entry to apply (one batch at
 //! most), gained (its tail) and dropped (the tail that remains). Gained and
 //! dropped then list the tail's entries that hold no batch, by index and
-//! term, so a replay puts each batch at its index. The other four facts
-//! hold no batch.
+//! term, so a replay puts each batch at its index. The other five facts
+//! hold no batch: appended, committed, lost, cut, and the leader known
+//! (code 8, since S3c), which says who this copy now knows leads and in
+//! which term.
 //!
 //! The bytes follow SHAPES as stage 0 left it for slice 1a (TE1 to TE8 and
 //! 10.1's inputs in bytes), with 10.4's Raft fact and its bounds as
@@ -165,6 +167,15 @@ pub struct Pointer {
     pub count: u64,
 }
 
+impl From<(u64, u64)> for Pointer {
+    /// The pointer to `count` rows from chain number `first`. So a caller
+    /// can make one without naming the type: the kernel's walls keep the
+    /// word for an address.
+    fn from((first, count): (u64, u64)) -> Self {
+        Pointer { first, count }
+    }
+}
+
 /// A Raft fact's code (TE3).
 pub mod fact {
     /// Entries appended to this copy's log, by index and term; no batch.
@@ -183,6 +194,9 @@ pub mod fact {
     pub const DROPPED: u8 = 6;
     /// The log cut; no batch.
     pub const CUT: u8 = 7;
+    /// The leader this copy now knows, and the term; no batch. Raft gives
+    /// it whenever the copy's leader or term changes (SHAPES 10.4).
+    pub const LEADER: u8 = 8;
 }
 
 /// One event of a tape: an input the kernel stepped on, or the digest.
@@ -303,7 +317,7 @@ pub enum Event<'a> {
     Raft {
         /// The group the fact is about.
         group: Group,
-        /// The fact's code, 1 to 7 ([`fact`]).
+        /// The fact's code, 1 to 8 ([`fact`]).
         fact: u8,
         /// Its index; 0 when the fact has none.
         index: u64,
@@ -363,10 +377,10 @@ pub enum Bad {
     /// A journal pointer with a count of 0 outside a Raft fact, or one of
     /// count 0 with a first chain number other than 0.
     EmptyPointer,
-    /// A Raft fact whose code is not 1 to 7; a number the fact has not
+    /// A Raft fact whose code is not 1 to 8; a number the fact has not
     /// ([`fact_numbers`]) other than 0, a target past [`MOST_TARGET`], or an
     /// empty tail's index other than 0; one that holds no batch (appended,
-    /// committed, lost, cut) with entries; an entry to apply with more than
+    /// committed, lost, cut, the leader known) with entries; an entry to apply with more than
     /// one; or a tail's entries with no batch out of order or outside the
     /// tail.
     Fact,
@@ -435,7 +449,7 @@ fn put_pointer(out: &mut Vec<u8>, p: &Pointer) {
 
 /// Whether a Raft fact carries entries, as the kernel's door takes them
 /// (SHAPES 10.4): an entry to apply, a gained leader's tail, and the tail
-/// that remains after a drop. The other four facts' pointer has a count
+/// that remains after a drop. The other five facts' pointer has a count
 /// of 0.
 #[must_use]
 pub const fn fact_has_entries(code: u8) -> bool {
@@ -448,20 +462,23 @@ pub const fn fact_has_entries(code: u8) -> bool {
 /// starts); committed and cut an index; dropped an index, where its tail
 /// starts, and its target, the server a leader transfer goes to as Raft
 /// names it, the server's number plus one, 0 for no transfer, so at most
-/// 2^32 ([`MOST_TARGET`]); lost none. A number a fact has not is 0, and so
-/// is a tail's index when the tail is empty.
+/// 2^32 ([`MOST_TARGET`]); lost none; the leader known its term and its
+/// target, the leader this copy now knows, as Raft names it too, 0 for
+/// none. A number a fact has not is 0, and so is a tail's index when the
+/// tail is empty.
 #[must_use]
 pub const fn fact_numbers(code: u8) -> [bool; 3] {
     match code {
         fact::APPENDED | fact::APPLY | fact::GAINED => [true, true, false],
         fact::COMMITTED | fact::CUT => [true, false, false],
         fact::DROPPED => [true, false, true],
+        fact::LEADER => [false, true, true],
         _ => [false, false, false],
     }
 }
 
-/// The most a dropped fact's target can be: Raft's id for the last server,
-/// its number `u32::MAX` plus one.
+/// The most a target can be, a dropped fact's or the leader known's: Raft's
+/// id for the last server, its number `u32::MAX` plus one.
 pub const MOST_TARGET: u64 = 1 << 32;
 
 /// Whether a Raft fact is a tail, gained or dropped, and so says which of
@@ -871,7 +888,7 @@ fn body<'a>(k: u8, b: &mut Reader<'a>, keys: &mut Keys) -> Result<Event<'a>, Bad
         kind::RAFT => {
             let group = b.group()?;
             let fact = b.u8()?;
-            if !(fact::APPENDED..=fact::CUT).contains(&fact) {
+            if !(fact::APPENDED..=fact::LEADER).contains(&fact) {
                 return Err(Bad::Fact);
             }
             let index = b.varint()?;

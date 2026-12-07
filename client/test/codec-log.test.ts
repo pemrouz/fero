@@ -129,7 +129,7 @@ test('records: bit 6 must match the stream, and a number past 2^53 is refused on
   }
   readRefuses(wide('0101027531' + '00' + '01'), readRecord, 'UnsafeNumber')
   // The same, with a bad value after it: wire's name wins.
-  readRefuses(wide('0101027531' + '00' + '0c'), readRecord, 'BadTag')
+  readRefuses(wide('0101027531' + '00' + '00'), readRecord, 'BadTag')
   readRefuses(bytes('031c0000'), readRecord, 'MustUnderstand')
   readRefuses(bytes('02' + '0000'), readRecord, 'PastEnd')
 })
@@ -187,7 +187,7 @@ test('batches: the writer refuses a head it cannot write, and the read keeps wir
   new DataView(wide.buffer).setUint32(26, 0x200000, true)
   refuses(() => readBatch(fix(wide.slice())), 'UnsafeNumber')
   const bent = wide.slice()
-  bent[bent.length - 8] = 0x0c
+  bent[bent.length - 8] = 0x00
   refuses(() => readBatch(fix(bent)), 'BadTag')
   refuses(() => readBatch(bytes('0000')), 'PastEnd')
   // A record's slot sequence of 2^53 in a batch: refused once the batch's records all read.
@@ -196,7 +196,7 @@ test('batches: the writer refuses a head it cannot write, and the read keeps wir
   assert.equal(hex(wideRecord.subarray(at, at + 8)), 'ffffffffffffff0f')
   wideRecord[at + 7] = 0x10
   refuses(() => readBatch(fix(wideRecord.slice())), 'UnsafeNumber')
-  wideRecord[wideRecord.length - 8] = 0x0c
+  wideRecord[wideRecord.length - 8] = 0x00
   refuses(() => readBatch(fix(wideRecord)), 'BadTag')
   // The head's resource id is a copy, never a view of the entry.
   const entry = write((w) => putBatch(w, head, []))

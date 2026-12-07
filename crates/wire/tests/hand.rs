@@ -484,7 +484,7 @@ fn each_refusal_is_named_and_leaves_the_reader_where_it_was() {
     // A value that does not read: the return value, then the reason.
     for (value, why) in [
         (&[0x00][..], Refused::BadTag),
-        (&[0x0b][..], Refused::BadTag),
+        (&[0x0b][..], Refused::MustUnderstand),
         (&[0x06, 0, 0, 0, 0, 0, 0, 0, 0][..], Refused::IntAsFloat),
         (&[0x07, 0x01, 0xff][..], Refused::NotUtf8),
         (&[0x08, 0x02, 0x01, 0x61, 0x01, 0x01, 0x61, 0x01][..], Refused::DuplicateKey),

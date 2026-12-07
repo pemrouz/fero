@@ -37,7 +37,7 @@ use wire::{Keys, Reader, Version};
 mod common;
 use common::group;
 
-const OPTS: GroupOpts = GroupOpts { resource: [6; 16], group: 1, slots: 2 };
+const OPTS: GroupOpts = GroupOpts { resource: [6; 16], group: 1, slots: 2, held: (0, 2) };
 
 /// SHAPES 11.7's codes a loss, a drop and the stream check give.
 const UNKNOWN: u8 = 91;

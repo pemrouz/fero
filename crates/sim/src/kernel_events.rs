@@ -38,7 +38,7 @@ use alloc::vec::Vec;
 use crate::lead::{MOVED, NO_LEADER, RESOURCE, RETRY, SLOTS, THREW, UNKNOWN};
 use crate::num::{ix, len64};
 use kernel::chunks::CHUNK;
-use kernel::judge::{ABSENT_ROW, CONFLICT, GAP};
+use kernel::judge::{ABSENT_ROW, BAD_SHAPE, CONFLICT, GAP};
 use kernel::{Answer, CallAsk, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem, Verdict};
 use wire::ask::{put_ask_write, AskParts, Guard};
 use wire::batch::{begin, seal, Head};
@@ -63,7 +63,7 @@ impl Bench {
     /// the world's two slots.
     #[must_use]
     pub fn new() -> Bench {
-        let o = GroupOpts { resource: RESOURCE, group: 0, slots: SLOTS };
+        let o = GroupOpts { resource: RESOURCE, group: 0, slots: SLOTS, held: (0, SLOTS) };
         Bench { chunks: Chunks::new(), g: Group::new(&o), fx: Effects::new() }
     }
 
@@ -668,7 +668,10 @@ fn asks(b: &mut Bench) -> Result<(), String> {
 /// a place keeps a log end past its record, and a key leaving the overlay
 /// takes the overlay's facts (2.6 of the kernel's design). Each batch is
 /// sealed, appended, committed and applied the leader's way (E5 to E7),
-/// and a commit sends every answer waiting on its batch.
+/// and a commit sends every answer waiting on its batch. Since V5-50 (step
+/// B11c), a field write below bytes by a name refused `bad-shape` as a
+/// final refusal: a first send's resting with no record, a resend's logged,
+/// and a late first copy given the kept refusal (`shape-rule.3`).
 fn judge_table(b: &mut Bench) -> Result<(), String> {
     let v = version;
     gain(b, 1);
@@ -778,7 +781,27 @@ fn judge_table(b: &mut Bench) -> Result<(), String> {
         "n's whole set applied alone: its place holds the field write's version",
     )?;
     judge(b, &[set("n", &["a"], Value::Int(2), 14).guard(13)]);
-    want_judged(b, &[Verdict::Taken(v(14))], &[], "a write guarded by n's log-end version")
+    want_judged(b, &[Verdict::Taken(v(14))], &[], "a write guarded by n's log-end version")?;
+    // A field write below bytes by a name that is not an index or `length`
+    // (`shape-rule.3`, V5-50): refused `bad-shape`, a final refusal. A
+    // first send's logs nothing and rests on the open batch; a resend's is
+    // logged and raises the mark, so a late first copy is a repeat that
+    // gets the kept refusal.
+    let bytes = Value::Object(vec![(String::from("b"), Value::Bytes(vec![1, 2]))]);
+    judge(b, &[set("q", &[], bytes, 15)]);
+    want_judged(b, &[Verdict::Taken(v(15))], &[], "a row holding bytes")?;
+    let below = set("q", &["b", "c"], Value::Int(1), 16);
+    let held = records(b);
+    judge(b, core::slice::from_ref(&below));
+    want_judged(b, &[Verdict::Refused(BAD_SHAPE)], &[], "a field write below bytes, first sent")?;
+    want(records(b) == held && end_mark(b) == Some(15), "a first send's bad-shape logs nothing")?;
+    want_waiting(b, &[(16, 0, BAD_SHAPE, None, None, false)], "it rests on the open batch")?;
+    judge(b, &[below.clone().copy(1)]);
+    want_judged(b, &[Verdict::Refused(BAD_SHAPE)], &[], "the write below bytes resent")?;
+    want(records(b) == held + 1 && end_mark(b) == Some(16), "a resend's bad-shape is logged")?;
+    judge(b, &[below.copy(0)]);
+    want_judged(b, &[Verdict::Repeat], &[], "the late first copy")?;
+    want_waiting(b, &[(16, 0, BAD_SHAPE, None, None, false)], "it gets the kept refusal")
 }
 
 /// E5, the seal and the batch's place in the log. A seal of no record

@@ -18,14 +18,13 @@
 //! makes the whole frame with the parts copied in, for a test or a caller
 //! that does not splice.
 
-use alloc::rc::Rc;
 use alloc::vec::Vec;
 
 use wire::frame::{begin, seal, Splice};
 use wire::num::{ix64, len64};
 use wire::{Refused, Version};
 
-use crate::ring::Entry;
+use crate::part::Run;
 use crate::{GroupNo, LinkId, RingAt};
 
 /// Where some items sit in one of [`Effects`]' lists, or some bytes in
@@ -36,24 +35,27 @@ pub struct Span {
     pub len: u64,
 }
 
-/// A batch's records, as the ring holds them: the shared part of every
-/// `DELTA` run of that batch (`subscribe.32`). It keeps the batch's bytes
-/// alive while a queue or a frame still holds it, after the ring has
+/// A batch's records, as the ring holds them, or one partition's records
+/// of it, copied once: the shared part of every `DELTA` run of that batch,
+/// or of that batch and partition (`subscribe.32`). It keeps the bytes
+/// alive while a queue or a frame still holds them, after the ring has
 /// dropped the batch.
 #[derive(Clone, Debug)]
-pub struct Records(pub(crate) Rc<Entry>);
+pub struct Records(pub(crate) Run);
 
 impl Records {
-    /// The records' bytes, SHAPES 5.3 field 9, as the log holds them.
+    /// The records' bytes: SHAPES 5.3 field 9 as the log holds them, or a
+    /// partition's records of it, each whole, in order.
     #[must_use]
     pub fn bytes(&self) -> &[u8] {
         self.0.records()
     }
 
-    /// Their CRC, worked out once for the batch, whoever shares it.
+    /// Their CRC, worked out once for the batch, or for the batch and
+    /// partition, whoever shares it.
     #[must_use]
     pub fn crc(&self) -> u32 {
-        self.0.crc()
+        self.0.crc_made().0
     }
 }
 
@@ -83,12 +85,35 @@ pub enum Effect {
     /// A picture is needed: Node walks the group's rows into
     /// [`crate::Links::picture`] in this same step.
     NeedPicture { link: LinkId, sub: u64, group: GroupNo },
+    /// A log reader is below the ring: Node gives [`crate::Input::LogFrom`]
+    /// at once, then feeds the group's committed entries below log index
+    /// `to` as [`crate::Input::Past`]. A second one for the same reader
+    /// moves the feed's end.
+    NeedLog { link: LinkId, sub: u64, group: GroupNo, to: u64 },
+    /// The local link: the batch the last [`crate::Input::Past`] fed goes up
+    /// whole to the reader; Node copies the bytes it fed into a kind 1
+    /// item.
+    Past { link: LinkId, sub: u64 },
     /// Close this link (`backpressure`), after the frame given before it.
     Close { link: LinkId },
-    /// A committed batch did not read. It never happens: the kernel read the
-    /// same bytes. Every subscription of the group ended `retry`, and the
-    /// group serves no more.
-    Fault { group: GroupNo, why: Refused },
+    /// Node gave what flow cannot take; it never happens. After an
+    /// `Applied`, a batch that did not read (the kernel read the same
+    /// bytes) or an index past the next: every subscription of the group
+    /// ended `retry`, and the group serves no more. After a `LogFrom` or a
+    /// `Past`, its slots and sequences or its entry did not read: that
+    /// reader alone ended `retry`.
+    Fault { group: GroupNo, why: Cause },
+}
+
+/// Why flow gave [`Effect::Fault`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cause {
+    /// Bytes flow could not read, and why.
+    Bytes(Refused),
+    /// `Applied` skipped an index: Node feeds every committed index, in
+    /// order, so the ring would have a hole flow cannot see into. The last
+    /// index applied, and the one given.
+    Skipped { last: u64, applied: u64 },
 }
 
 /// What one call gave back. The caller owns the buffers and reads them

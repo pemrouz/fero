@@ -1,0 +1,24 @@
+cachegrind's counts of PK1's frame at step B11b, the exact below-bytes refusal: instructions and last-level misses a record, counted, not timed
+bench: each commit's bench built as `run.sh` builds it as built: the workspace's release profile, no link-time optimisation
+tool: valgrind 3.22.0, cachegrind with its cache model on and its last level set to 2 MiB, 16-way, 64-byte lines (--LL=2097152,16,64), as in cachegrind-b9a.txt
+how: `kernel-vs-best count kernel <writers> 0` and `... 200`, less the same for `kernel-client`, so 51,200 records of the step alone; the bench's second CRC pass is left in on both sides, so the counts compare the two commits, not best
+
+the commits counted:
+  3ffbb6b1: the base, step B11 merged
+  840d3f2c: the exact refusal and its bytes log
+
+== the kernel's step alone, a record
+  commit    writers       Ir  LL misses
+  3ffbb6b1        1   4708.9      3.773
+  3ffbb6b1        8   4714.5      5.554
+  3ffbb6b1       64   4712.6      6.180
+  840d3f2c        1   4719.5      3.771
+  840d3f2c        8   4725.1      5.554
+  840d3f2c       64   4723.2      6.181
+
+== the change, against its base
+   1 writers: instructions +10.6, LL misses -0.002
+   8 writers: instructions +10.6, LL misses +0.000
+  64 writers: instructions +10.6, LL misses +0.001
+
+PK1's frame writes whole rows with no bytes, so no record is logged: what it pays is the flag read and the empty log's checks at the take and the apply.

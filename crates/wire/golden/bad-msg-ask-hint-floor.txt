@@ -1,7 +1,7 @@
 = {"form":"ask","refused":"NotZero"}
 20                                               # SHAPES 7.2 field 1 verb: 0x20, ASK (11.1)
 01                                               # SHAPES 7.2 field 2 flags: bit 0, the resource check follows
-2d 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 45 bytes of body
+2e 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 46 bytes of body
 03                                               # SHAPES 7.5 ASK field 1 ask number: 3
 05                                               # SHAPES 7.5 ASK field 2 ask kind: 5, hint
 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  # SHAPES 7.5 ASK field 3 resource id: id16, zero
@@ -12,6 +12,7 @@
 00                                               # SHAPES 7.5 ASK field 6 number: 0
 01                                               # SHAPES 7.5 ASK field 7 floor: 1
 00                                               # SHAPES 7.5 ASK field 8 copy number: 0
+00                                               # SHAPES 7.5 ASK field 19 call id: 0, a hint's
 88 27                                            # SHAPES 7.5 ASK field 9 time left: 5000 ms
 00                                               # SHAPES 7.5 ASK field 10 number before: 0
 00                                               # SHAPES 7.5 ASK field 11 stage wanted: 0

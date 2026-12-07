@@ -30,6 +30,9 @@
 //! - `ask`: the parts of an ask the judge reads, and one write's bytes,
 //!   its change, its guard and its mark; and the whole `ASK`, written and
 //!   read strictly;
+//! - `again`: the read that encodes again (`links.5`): an `ASK`'s body
+//!   in a form with one meaning that is not the legal one, written in its
+//!   legal form for the strict read;
 //! - `frame`: a frame on a link and the walk of its messages; a frame
 //!   sealed over parts that several frames share;
 //! - `cursor`: a cursor, and its run of slots that messages hold;
@@ -44,9 +47,10 @@
 //!   its changes, each its number in the run and one write as an ask holds
 //!   it (the kernel's stage D).
 //!
-//! Every read is strict. It never panics and never reads past the end of its
-//! bytes: it gives a [`Refused`] that names what was wrong, and leaves the
-//! reader where it was.
+//! Every read is strict but `again`'s, which takes more forms and writes
+//! the legal one. None panics or reads past the end of its bytes: each
+//! gives a [`Refused`] that names what was wrong, and a strict read leaves
+//! the reader where it was.
 //!
 //! Rules this crate keeps: no `std`, no `unsafe`, no dependency, no hashed
 //! containers, no floats, no build-time setting or file read while building,
@@ -59,6 +63,7 @@
 
 extern crate alloc;
 
+pub mod again;
 pub mod answer;
 pub mod ask;
 pub mod batch;
@@ -104,9 +109,9 @@ pub enum Refused {
     SeqTooBig,
     /// A version's number of 2^63 or more (SHAPES 3.2: below 2^63).
     NumberTooBig,
-    /// A value tag SHAPES 4 does not give: 0, or 11 and up. Tags 11 to 13
-    /// are kept by name with no layout yet, and every value tag must be
-    /// understood (SHAPES 11.2).
+    /// Value tag 0, which is never a value (SHAPES 11.2). A tag past the
+    /// base set, 11 and up, whose body's length fits, is
+    /// [`Refused::MustUnderstand`].
     BadTag,
     /// A float, value tag 6, that holds a whole number of `i32` other than
     /// -0: tag 5 is its one legal form (SHAPES 4), so the float is not.
@@ -153,8 +158,10 @@ pub enum Refused {
     /// partition first (`record-key.1`).
     EmptyKey,
     /// A code a reader must understand and this one does not know yet:
-    /// change type 3, or record kind 3 (an expiry, slice 4), 4 (a system
-    /// record, whose bodies are not drawn yet) or 7 (SHAPES 11.3, 11.11).
+    /// change type 3, record kind 3 (an expiry, slice 4), 4 (a system
+    /// record, whose bodies are not drawn yet) or 7 (SHAPES 11.3, 11.11),
+    /// or a value tag past the base set, 11 and up, whose body's length fits
+    /// (11.2; tags 11 to 13 are kept by name with no layout yet).
     MustUnderstand,
     /// A kind byte whose bits do not fit together (SHAPES 5.2): an outcome
     /// or a bare mark with a change type or `at`, or a bare mark with bit 6
@@ -200,7 +207,7 @@ pub enum Refused {
     BadMagic,
     /// A field the shape says is zero that is not: a frame's reserved
     /// field (7.1 field 3), a client's member id (7.3 `HELLO` field 5), a
-    /// hint's fields 3, 6, 7 and 10, a write's or a hint's path, a root
+    /// hint's fields 3, 6, 7, 10 and 19, a write's or a hint's path, a root
     /// call's fields 6, 7 and 10, an ask's or an answer's stage of 1 or 2,
     /// not built yet (7.5, 11.6), a resource check answer's method count,
     /// and a layout run's slot version (7.5 field 12), until the slices
@@ -225,20 +232,22 @@ pub enum Refused {
     BadFlags,
     /// A code its field does not name: a `HELLO`'s role, an ask's kind (3,
     /// an `alter`, and 4, a recover, have no fields drawn yet), a stage, an
-    /// `ANSWER`'s code (0 or one 11.7 names), a selector kind (2, a
-    /// partition's link, is slice 4's) or mode, a picture's format,
-    /// an `END`'s code, a cursor's format (SHAPES 3.3, 7, 11), or a group's
-    /// leader hint past its members.
+    /// `ANSWER`'s code (0 or one 11.7 names), a selector kind other than 1
+    /// to 3, a mode, a partition's link or a one-time read in log mode, a
+    /// picture's format, an `END`'s code, a cursor's format (SHAPES 3.3, 7,
+    /// 11), or a group's leader hint past its members.
     BadCode,
     /// A cursor's slots not in their one legal form (SHAPES 3.3): a count
-    /// past 4,096, slots that do not strictly rise, or a count of 0 where
-    /// the shape gives at least one slot.
+    /// past 4,096, slots that do not strictly rise, a count of 0 where the
+    /// shape gives at least one slot, or more than one slot in a
+    /// partition's `SUB` (7.6 field 6).
     BadCursor,
     /// An ask whose count of writes does not fit its kind (SHAPES 7.5 field
-    /// 13): 1 for a write, 0 for a call and a hint, in slice 1; a `SUB`'s
-    /// partition key of more than one step (7.6 field 7); a picture's part
-    /// of no row that is not its last; or a `DELTA` of no run, or with a
-    /// run of no record.
+    /// 13): 1 for a write, 0 for a call and a hint, in slice 1; a write's or
+    /// a call's call id of 0 (field 19, a count of attempts from 1); a
+    /// `SUB`'s partition key of more than one step (7.6 field 7); a
+    /// picture's part of no row that is not its last; or a `DELTA` of no
+    /// run, or with a run of no record.
     BadCount,
     /// A resource check answer's layout not in its one legal form (SHAPES
     /// 7.5 field 12), the whole map: a run of no slot, a gap, an overlap, a

@@ -76,7 +76,7 @@ const marks = (number: bigint, floor: bigint, before: bigint): AskNumbers => ({ 
 const R = id(7)
 
 const ask = (over: Partial<Ask>): Ask => ({
-  ask: 3, kind: 'write', resource: R, check: null, numbers: plain(9n, 4, 2, 3), copy: 0, timeLeft: 5000, stage: 0,
+  ask: 3, kind: 'write', resource: R, check: null, numbers: plain(9n, 4, 2, 3), copy: 0, callId: over.kind === 'hint' ? 0 : 7, timeLeft: 5000, stage: 0,
   rows: [], path: [], call: null,
   item: { kind: 'write', write: { change: { type: 'update', rows: ['u1'], path: ['name'], at: null, value: 'ab' }, guard: { kind: 'version', version: { epoch: 1, seq: 300 } }, marked: false } },
   ...over,
@@ -86,7 +86,7 @@ test('ASK: each kind round trips, a deriver\'s numbers as bigints past 2^53', ()
   const check = { name: 'orders', version: 1, incarnation: 0 }
   const asks: Ask[] = [
     ask({}),
-    ask({ check, copy: 2 ** 53 - 1, timeLeft: 0 }),
+    ask({ check, copy: 2 ** 53 - 1, callId: 2 ** 53 - 1, timeLeft: 0 }),
     ask({ numbers: marks(2n ** 64n - 1n, 2n ** 53n + 1n, 0n), item: { kind: 'write', write: { change: { type: 'insert', rows: ['l'], path: [], at: 2, value: 7 }, guard: { kind: 'absent' }, marked: true } } }),
     ask({ numbers: marks(77055n, 76801n, 76801n), item: { kind: 'mark', slot: 4095 } }),
     ask({ kind: 'call', rows: ['u1'], path: ['cart', 0], item: null, call: { method: 'add', arg: { n: [1, undefined] } } }),
@@ -130,6 +130,18 @@ test('ASK: the writer refuses in the read\'s order, and leaves the writer as it 
     [{ ...hint, item: ask({}).item }, 'BadCount', 'an item on a hint'],
     [{ ...hint, resource: R }, 'NotZero', 'a hint\'s resource'],
     [{ ...hint, numbers: plain(9n, 1, 0, 0) }, 'NotZero', 'a hint\'s number'],
+    [{ ...hint, callId: 1 }, 'NotZero', 'a hint\'s call id'],
+    [ask({ callId: 0 }), 'BadCount', 'a write\'s call id of 0'],
+    [{ ...call, callId: 0 }, 'BadCount', 'a call\'s call id of 0'],
+    [ask({ callId: 0, path: ['x'] }), 'BadCount', 'a write\'s call id of 0 before its path'],
+    [ask({ callId: 2 ** 53 }), 'UnsafeNumber', 'a call id past 2^53'],
+    [{ ...hint, callId: 2 ** 53 }, 'NotZero', 'a hint\'s call id past 2^53: wire\'s name first'],
+    // A call id of 0 is named with the count, before every later check of a call or a hint.
+    [{ ...call, rows: [], callId: 0 }, 'BadCount', 'a root call\'s call id of 0 before its numbers'],
+    [{ ...call, rows: [], path: ['cart'], callId: 0 }, 'BadCount', 'a call\'s call id of 0 before a field path with no row'],
+    [{ ...call, callId: 0, call: { method: 'x', arg: 'a\ud800' } }, 'BadCount', 'a call\'s call id of 0 before its argument'],
+    [{ ...hint, check: null, callId: 1 }, 'BadFlags', 'a hint without its check, before its call id'],
+    [{ ...hint, item: ask({}).item, callId: 1 }, 'BadCount', 'an item on a hint, before its call id'],
     [{ ...hint, call: { method: 'x', arg: 1 } }, 'Unencodable', 'a call on a hint'],
     // The read's order: BadCount before BadMark, and wire's names before UnsafeNumber.
     [ask({ ask: 2 ** 53, item: null }), 'BadCount', 'no item, with an ask number past 2^53'],
@@ -205,6 +217,9 @@ test('ASK: an item or a call encoded once goes after a fresh head on each copy, 
     [{ ...headOf(hint), check: null }, item, 'BadFlags', 'a hint without its check, with an item'],
     [{ ...h, stage: 3 }, item, 'BadCode', 'stage 3'],
     [{ ...h, path: ['x'] }, item, 'NotZero', 'a write\'s path'],
+    [{ ...h, callId: 0, path: ['x'] }, item, 'BadCount', 'a write\'s call id of 0, before its path'],
+    [{ ...headOf(call), rows: [], callId: 0 }, callBody, 'BadCount', 'a root call\'s call id of 0, before its numbers'],
+    [{ ...headOf(hint), check: null, callId: 1 }, null, 'BadFlags', 'a hint without its check, before its call id'],
     [{ ...h, copy: 2 ** 53 }, item, 'UnsafeNumber', 'a copy number past 2^53'],
     [{ ...h, timeLeft: 2 ** 53 }, markedItem, 'BadMark', 'wire\'s name before UnsafeNumber'],
     [h, { kind: 'item', bytes: item.bytes } as unknown as AskBody, 'Unencodable', 'an item with no bit 6 said'],
@@ -226,9 +241,9 @@ test('ASK: an item or a call encoded once goes after a fresh head on each copy, 
 })
 
 test('ASK: the read refuses by wire\'s names, in wire\'s order', () => {
-  // A hint: ask 3, kind 5, a zero resource, the check, stream 9, 0, 0, copy 0, 5000 ms, 0, stage 0, no path, count 0.
-  const hint = (kind = '05', resource = '00'.repeat(16), numbers = '000000', count = '00', tail = ''): Uint8Array =>
-    body('03' + kind + resource + '066f726465727301' + '00' + '0900000000000000' + numbers.slice(0, 4) + '00' + '8827' + numbers.slice(4) + '00' + '0000' + count + tail)
+  // A hint: ask 3, kind 5, a zero resource, the check, stream 9, 0, 0, copy 0, call id 0, 5000 ms, 0, stage 0, no path, count 0.
+  const hint = (kind = '05', resource = '00'.repeat(16), numbers = '000000', count = '00', tail = '', callId = '00'): Uint8Array =>
+    body('03' + kind + resource + '066f726465727301' + '00' + '0900000000000000' + numbers.slice(0, 4) + '00' + callId + '8827' + numbers.slice(4) + '00' + '0000' + count + tail)
   assert.equal(readAsk(1, hint()).kind, 'hint')
   refuses(() => readAsk(0, hint()), 'BadFlags')
   refuses(() => readAsk(2, hint()), 'BadFlags')
@@ -238,28 +253,34 @@ test('ASK: the read refuses by wire\'s names, in wire\'s order', () => {
   refuses(() => readAsk(1, hint('05', '00'.repeat(16), '010000')), 'NotZero')
   refuses(() => readAsk(1, hint('05', '00'.repeat(16), '000000', '01')), 'BadCount')
   refuses(() => readAsk(1, hint('05', '00'.repeat(16), '000000', '00', '00')), 'Trailing')
+  // A hint's call id other than 0 (field 19), as wire names it: NotZero, after its count.
+  refuses(() => readAsk(1, hint('05', '00'.repeat(16), '000000', '00', '', '01')), 'NotZero')
+  refuses(() => readAsk(1, hint('05', '00'.repeat(16), '000000', '01', '', '01')), 'BadCount')
   // A hint without its check, as the walk gave the flags: its fields shift, so it is read
   // without one and refused BadFlags when every field read.
-  const noCheck = body('03' + '05' + '00'.repeat(16) + '0900000000000000' + '0000' + '00' + '8827' + '00' + '00' + '0000' + '00')
+  const noCheck = body('03' + '05' + '00'.repeat(16) + '0900000000000000' + '0000' + '00' + '00' + '8827' + '00' + '00' + '0000' + '00')
   refuses(() => readAsk(0, noCheck), 'BadFlags')
   // A hint with no check and a count of 1: wire names the missing check first.
-  refuses(() => readAsk(0, body('03' + '05' + '00'.repeat(16) + '0900000000000000' + '0000' + '00' + '8827' + '00' + '00' + '0000' + '01')), 'BadFlags')
-  // A write: ask 3, stream 9, number 4, floor 2, copy 0, 5000 ms, before 3, stage 0, then its
-  // path, its count and its item. A count other than 1 is named before a path, as wire has it.
+  refuses(() => readAsk(0, body('03' + '05' + '00'.repeat(16) + '0900000000000000' + '0000' + '00' + '00' + '8827' + '00' + '00' + '0000' + '01')), 'BadFlags')
+  // A write: ask 3, stream 9, number 4, floor 2, copy 0, call id 7, 5000 ms, before 3, stage 0,
+  // then its path, its count and its item. A count other than 1, or a call id of 0, is named
+  // before a path, as wire has it.
   const item = hex(encodeAskItem({ kind: 'write', write: { change: { type: 'update', rows: ['u1'], path: [], at: null, value: 1 }, guard: { kind: 'none' } } }).bytes)
-  const writeAsk = (path: string, count: string): Uint8Array =>
-    body('03' + '01' + '07'.repeat(16) + '0900000000000000' + '0402' + '00' + '8827' + '03' + '00' + path + count + item)
+  const writeAsk = (path: string, count: string, callId = '07'): Uint8Array =>
+    body('03' + '01' + '07'.repeat(16) + '0900000000000000' + '0402' + '00' + callId + '8827' + '03' + '00' + path + count + item)
   assert.equal(readAsk(0, writeAsk('0000', '01')).kind, 'write')
   refuses(() => readAsk(0, writeAsk('0101027531' + '00', '02')), 'BadCount')
   refuses(() => readAsk(0, writeAsk('0000' + '', '02')), 'BadCount')
   refuses(() => readAsk(0, writeAsk('0101027531' + '00', '01')), 'NotZero')
+  refuses(() => readAsk(0, writeAsk('0000', '01', '00')), 'BadCount')
+  refuses(() => readAsk(0, writeAsk('0101027531' + '00', '01', '00')), 'BadCount')
   // A plain stream's number past 2^53: wire reads it; the client refuses it, but only after
   // the trailing bytes.
   // A call: row "u1", no field path, count 0, method "add", argument 3.
   const wide = (number: bigint, tail: string): Uint8Array => write((w) => {
     w.raw(bytes('03' + '02' + '07'.repeat(16) + '0900000000000000'))
     w.varintBig(number)
-    w.raw(bytes('02' + '00' + '8827' + '03' + '00' + '0101027531' + '00' + '00' + '03616464' + '0506' + tail))
+    w.raw(bytes('02' + '00' + '07' + '8827' + '03' + '00' + '0101027531' + '00' + '00' + '03616464' + '0506' + tail))
   })
   assert.deepEqual(readAsk(0, wide(2n ** 53n - 1n, '')).call, { method: 'add', arg: 3 })
   refuses(() => readAsk(0, wide(2n ** 53n, '')), 'UnsafeNumber')
@@ -272,12 +293,23 @@ test('ASK: the read refuses by wire\'s names, in wire\'s order', () => {
   // Each other field kept as a JavaScript number: 2^53 is refused UnsafeNumber, and only once
   // every check of wire's has passed, so a byte after the call is named Trailing first.
   const W53 = '8080808080808010'
-  const call = (f: { ask?: string, incarnation?: string, copy?: string, time?: string }, tail = ''): [number, Uint8Array] => [
+  interface CallBytes { ask?: string, incarnation?: string, numbers?: string, copy?: string, callId?: string, time?: string, rows?: string, path?: string, method?: string }
+  const call = (f: CallBytes, tail = ''): [number, Uint8Array] => [
     f.incarnation === undefined ? 0 : 1,
-    body((f.ask ?? '03') + '02' + '07'.repeat(16) + (f.incarnation === undefined ? '' : '066f726465727301' + f.incarnation) + '0900000000000000' + '0000'
-      + (f.copy ?? '00') + (f.time ?? '8827') + '00' + '00' + '0101027531' + '00' + '00' + '03616464' + '0506' + tail),
+    body((f.ask ?? '03') + '02' + '07'.repeat(16) + (f.incarnation === undefined ? '' : '066f726465727301' + f.incarnation) + '0900000000000000' + (f.numbers ?? '0000')
+      + (f.copy ?? '00') + (f.callId ?? '07') + (f.time ?? '8827') + '00' + '00' + (f.rows ?? '0101027531') + (f.path ?? '00') + '00' + (f.method ?? '03616464') + '0506' + tail),
   ]
-  for (const f of [{ ask: W53 }, { incarnation: W53 }, { copy: W53 }, { time: W53 }]) {
+  // A call id of 0 is BadCount, read with the count, before a root call's numbers, a field path
+  // with no row and the method, as wire reads it; each with a call id of 7 meets its own name.
+  for (const [f, why] of [
+    [{ rows: '00', numbers: '0400' }, 'NotZero'],
+    [{ rows: '00', path: '0101027531' }, 'EmptyKey'],
+    [{ method: '02c328' }, 'NotUtf8'],
+  ] as [CallBytes, Why][]) {
+    refuses(() => readAsk(...call(f)), why, JSON.stringify(f))
+    refuses(() => readAsk(...call({ ...f, callId: '00' })), 'BadCount', `${JSON.stringify(f)} with a call id of 0`)
+  }
+  for (const f of [{ ask: W53 }, { incarnation: W53 }, { copy: W53 }, { callId: W53 }, { time: W53 }]) {
     const [flags, good] = call(Object.fromEntries(Object.keys(f).map((k) => [k, '01'])))
     assert.equal(readAsk(flags, good).call?.method, 'add')
     refuses(() => readAsk(...call(f)), 'UnsafeNumber', JSON.stringify(f))

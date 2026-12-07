@@ -1,3 +1,3 @@
-= {"form":"value","refused":"BadTag"}
-0b  # SHAPES 11.2 value tag 11, a sealed value: kept by name with no layout, must be understood; refused
-00  # SHAPES 11.2 its body length, a varint, 0
+= {"form":"value","refused":"MustUnderstand"}
+0b  # SHAPES 11.2 value tag 11, a sealed value: past the base set, so its length follows; kept by name with no layout, it must be understood (11.11); refused
+00  # SHAPES 11.2 its body's length, a varint, 0

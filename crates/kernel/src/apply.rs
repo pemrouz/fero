@@ -168,6 +168,7 @@ impl Group {
         // same, as at any entry.
         if e.data.is_empty() {
             self.tail.applied(e.index, &mut self.overlay);
+            self.log.follow(self.tail.popped(), self.tail.pushed());
             return;
         }
         let term = self.term;
@@ -199,6 +200,8 @@ impl Group {
         // A follower's log end is its applied state.
         self.next_end = self.next_end.max(self.next);
         self.tail.applied(e.index, &mut self.overlay);
+        // The bytes log lets go the records whose rows went (DESIGN 2.5).
+        self.log.follow(self.tail.popped(), self.tail.pushed());
     }
 
     /// Applies an entry from its own bytes.
@@ -581,7 +584,7 @@ mod tests {
 
     use crate::{Chunks, Effects, Entry, Group, GroupOpts, Input, Notice};
 
-    const OPTS: GroupOpts = GroupOpts { resource: [7; 16], group: 0, slots: 16 };
+    const OPTS: GroupOpts = GroupOpts { resource: [7; 16], group: 0, slots: 16, held: (0, 16) };
 
     /// One record on row `"r"`: its type, its field path, and its value's
     /// bytes or none.

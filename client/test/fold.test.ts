@@ -1,0 +1,325 @@
+// C-fold (client DESIGN 5.3; 2.14 picks 3, 12 to 14): the fold into `data` 5, versions, `prev`,
+// the commit object, the first call and throws; with CL3's count of `lane()` calls and commit
+// objects per run. Each test goes red on the mistake it names.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { FeroError } from '../src/error.ts'
+import { Reader } from '../src/codec/num.ts'
+import { readCursor } from '../src/codec/cursor.ts'
+import { type LogRecord } from '../src/codec/record.ts'
+import { type Change } from '../src/codec/change.ts'
+import { slotOfText } from '../src/codec/slot.ts'
+import { versionText } from '../src/codec/version.ts'
+import { type ServerSub, Script, EPOCH_MS, keyIn, opened, settle, settled } from './script.ts'
+
+/** The lens and handles as app code holds them, untyped. */
+type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
+
+const K = keyIn(0)
+const J = keyIn(0, 1)
+const X = keyIn(1)
+const slot = slotOfText
+const NONE = new Uint8Array(0)
+const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '../src')
+
+/** A script with `orders` open and its whole resource connected with `fn`, ready. */
+const ready = async (fn?: (v: unknown, c: Any) => void): Promise<{ s: Script, f: Any, h: Any }> => {
+  const s = new Script()
+  const f: Any = await opened(s)
+  const h = f.data.connect(fn)
+  await h.ready
+  await settle()
+  return { s, f, h }
+}
+
+/** The latest SUB of the whole resource's group 0. */
+const w0 = (s: Script): ServerSub => s.subs.filter((x) => x.sub.selector === 1 && x.sub.group === 0).at(-1)!
+
+/** A change record at `seq`. */
+const rec = (seq: number, c: Partial<Change> & { rows: string[] }): LogRecord =>
+  ({ seq, more: NONE, body: { kind: 'change', numbers: { stream: 1n, number: seq, floor: 0 }, change: { type: 'update', path: [], at: null, value: undefined, ...c } }, tail: NONE })
+
+/** One DELTA on group 0's subscription: its runs, each a time step and records; its slots touched from the records. */
+const delta = async (s: Script, runs: { step: number, records: LogRecord[] }[]): Promise<void> => {
+  const ss = w0(s)
+  const last = new Map<number, number>()
+  for (const r of runs) for (const x of r.records) {
+    const b = x.body
+    if (b.kind === 'change') last.set(slot(b.change.rows[0] as string), x.seq)
+  }
+  const touched = [...last].sort((a, b) => a[0] - b[0]).map(([sl, seq]) => ({ slot: sl, at: { epoch: 0, seq } }))
+  s.delta(ss.link, { sub: ss.sub.sub, touched, runs: runs.map((r) => ({ timeStep: r.step, records: r.records })) })
+  s.flush()
+  await settle()
+}
+
+/** A callback that keeps what it is handed. */
+const keeper = (): { fn: (v: unknown, c: Any) => void, got: { v: unknown, c: Any }[] } => {
+  const got: { v: unknown, c: Any }[] = []
+  return { fn: (v, c) => { got.push({ v, c }) }, got }
+}
+
+test('a run\'s change records go to lane() in one call with their versions, one commit object, one entry per changed row (fold-all.1; CL3)', async () => {
+  const k = keeper()
+  const { s, h } = await ready(k.fn)
+  const lanes = s.client.folds.lanes
+  const commits = s.client.folds.commits
+  await delta(s, [{ step: EPOCH_MS, records: [rec(1, { rows: [K], value: { n: 1, m: 1 } }), rec(2, { rows: [K], path: ['n'], value: 2 }), rec(1, { rows: [J], value: 'j' })] }])
+  assert.equal(s.client.folds.lanes - lanes, 1, 'one lane() call a run')
+  assert.equal(s.client.folds.commits - commits, 1, 'one commit object a run')
+  assert.deepEqual(h.value[K], { n: 2, m: 1 }, 'the field write folded')
+  assert.equal(h.value[J], 'j')
+  const c = k.got.at(-1)!.c
+  assert.equal(c.first, false)
+  assert.deepEqual(c.diff.map((e: Any) => [e.type, e.key, e.partition, e.version]), [['add', K, K, versionText(0, 2)], ['add', J, J, versionText(0, 1)]])
+  assert.deepEqual(c.diff[0].row, { n: 2, m: 1 })
+  assert.equal(c.version, undefined, 'a whole\'s commit names no version')
+  assert.equal(seqOf(c.cursor, slot(K)), 2, 'its cursor: the place right after it')
+  assert.ok(Object.isFrozen(c) && Object.isFrozen(c.diff) && Object.isFrozen(c.diff[0]) && Object.isFrozen(c.diff[0].row))
+})
+
+/** The sequence a cursor's text names for `s`. */
+const seqOf = (text: string, s: number): number | undefined =>
+  readCursor(new Reader(new Uint8Array(Buffer.from(text, 'base64url')))).slots.find((x) => x.slot === s)?.at.seq
+
+test('prev is the row before the run, by reference; a run that changes no row is no commit and calls no one (commit-object.2)', async () => {
+  const k = keeper()
+  const { s, h } = await ready(k.fn)
+  await delta(s, [{ step: EPOCH_MS, records: [rec(1, { rows: [K], value: { n: 1 } })] }])
+  const before = h.value[K]
+  assert.equal(h.value[K], before, 'two reads of an unchanged row give one object')
+  await delta(s, [{ step: 1, records: [rec(2, { rows: [K], path: ['n'], value: 5 })] }])
+  const c = k.got.at(-1)!.c
+  assert.equal(c.diff[0].type, 'update')
+  assert.equal(c.diff[0].prev, before, 'prev is the old row')
+  assert.deepEqual(c.diff[0].row, { n: 5 })
+  const calls = k.got.length
+  const commits = s.client.folds.commits
+  await delta(s, [{ step: 1, records: [rec(3, { rows: [K], type: 'remove', path: ['none'] })] }])
+  assert.equal(k.got.length, calls, 'nothing changed: no call')
+  assert.equal(s.client.folds.commits, commits)
+  await delta(s, [{ step: 1, records: [rec(4, { rows: [K], type: 'remove' })] }])
+  const r = k.got.at(-1)!.c.diff[0]
+  assert.deepEqual([r.type, r.row, r.prev], ['remove', undefined, { n: 5 }])
+})
+
+test('one commit object per selection per commit, shared by every link on it; a partition\'s holds its entry and its version (commit-object.1)', async () => {
+  const a = keeper()
+  const b = keeper()
+  const p = keeper()
+  const { s, f } = await ready(a.fn)
+  f.data.connect(b.fn)
+  f.data[K].connect(p.fn)
+  await settle()
+  const commits = s.client.folds.commits
+  await delta(s, [{ step: EPOCH_MS, records: [rec(1, { rows: [K], value: 1 }), rec(1, { rows: [J], value: 2 })] }])
+  assert.equal(a.got.at(-1)!.c, b.got.at(-1)!.c, 'one object')
+  assert.equal(s.client.folds.commits - commits, 2, 'the whole\'s and the partition\'s')
+  const pc = p.got.at(-1)!.c
+  assert.deepEqual(pc.diff.map((e: Any) => e.key), [K])
+  assert.equal(pc.version, versionText(0, 1))
+  assert.equal(pc.time, EPOCH_MS)
+})
+
+test('time: a subscription\'s first run\'s step is milliseconds since 1970, each later one adds its step; each run is a commit of its own (subscribe.41, connect.3)', async () => {
+  const k = keeper()
+  const { s } = await ready(k.fn)
+  const calls = k.got.length
+  await delta(s, [{ step: EPOCH_MS, records: [rec(1, { rows: [K], value: 1 })] }, { step: 5, records: [rec(2, { rows: [K], value: 2 })] }])
+  assert.deepEqual(k.got.slice(calls).map((x) => [x.v === undefined, x.c.time, x.c.diff[0].row]), [[false, EPOCH_MS, 1], [false, EPOCH_MS + 5, 2]])
+  await delta(s, [{ step: 10, records: [rec(3, { rows: [K], value: 3 })] }])
+  assert.equal(k.got.at(-1)!.c.time, EPOCH_MS + 15)
+  // The script's own DELTAs: a write's run carries the script's clock.
+  s.now = 1234
+  const t = keeper()
+  const r = await ready(t.fn)
+  r.s.now = 1234
+  await r.f.set([K], 1)
+  assert.equal(t.got.at(-1)!.c.time, EPOCH_MS + 1234)
+})
+
+test('the first call: a microtask after connect() returns, its own commit with the rows held as adds; it may end its own link (link-ends.4)', async () => {
+  const { s, f } = await ready()
+  await f.set([K], { n: 1 })
+  await f.set([X], { n: 2 })
+  const got: Any[] = []
+  let h: Any = null
+  h = f.data.connect((v: Any, c: Any) => {
+    got.push([Object.keys(v).sort(), c.first, c.diff.map((e: Any) => [e.type, e.key]).sort(), c.time])
+    h.disconnect()
+  })
+  assert.equal(got.length, 0, 'not inside connect()')
+  await Promise.resolve()
+  assert.equal(got.length, 1, 'a microtask later')
+  assert.deepEqual(got[0], [[K, X].sort(), true, [['add', K], ['add', X]].sort(), undefined])
+  await f.set([K], { n: 3 })
+  assert.equal(got.length, 1, 'it ended its own link: no call after')
+  assert.equal(s.printed.length, 0)
+  // A link on a field is called only when its value changes.
+  const n: unknown[] = []
+  f.data[K].n.connect((v: unknown) => { n.push(v) })
+  await settle()
+  await f.set([K, 'm'], 1)
+  await f.set([K, 'n'], 4)
+  assert.deepEqual(n, [3, 4])
+})
+
+test('the handle: value throws not-ready until the picture is in, then is the store\'s; ready, closed, cursor and a bound disconnect; no then (connect.1, .2, .5)', async () => {
+  const s = new Script()
+  const f: Any = await opened(s)
+  s.auto.subs = false
+  const h = f.data[K].connect()
+  await settle()
+  assert.throws(() => h.value, (e: unknown) => e instanceof FeroError && e.code === 'not-ready')
+  assert.throws(() => h.cursor, (e: unknown) => e instanceof FeroError && e.code === 'not-ready')
+  assert.equal('then' in h, false)
+  assert.equal(await h, h, 'awaiting a handle gives it, unread')
+  assert.throws(() => h[Symbol.asyncIterator](), (e: unknown) => e instanceof FeroError && e.code === 'bad-path')
+  s.answer(s.subs[0]!)
+  s.flush()
+  assert.equal(await h.ready, h)
+  assert.equal(h.value, undefined, 'no row')
+  assert.equal(seqOf(h.cursor, slot(K)), 0)
+  const off = h.disconnect
+  off()
+  off()
+  await h.closed
+  assert.throws(() => f.data[K].connect(5), (e: unknown) => e instanceof FeroError && e.code === 'bad-arg')
+})
+
+test('a throwing callback is one printer line; the link and the fold go on (fault.1)', async () => {
+  let calls = 0
+  const { s, h } = await ready((_v, c) => {
+    calls++
+    if (!c.first) throw new Error('app code threw')
+  })
+  await delta(s, [{ step: EPOCH_MS, records: [rec(1, { rows: [K], value: 1 })] }])
+  await delta(s, [{ step: 1, records: [rec(2, { rows: [K], value: 2 })] }])
+  assert.equal(calls, 3)
+  assert.equal(s.printed.length, 2)
+  assert.equal(s.faults.length, 0)
+  assert.equal(s.closed.length, 0)
+  assert.equal(h.value[K], 2)
+})
+
+test('a record data refuses goes to the fault sink and the rest of the run folds (fold-all.4)', async () => {
+  const { s, h } = await ready()
+  await delta(s, [{ step: EPOCH_MS, records: [rec(1, { rows: [K], type: 'insert', path: ['x'], value: 1 }), rec(1, { rows: [J], value: 'j' })] }])
+  assert.equal(h.value[J], 'j')
+  assert.equal(s.faults.length, 1, 'data\'s refusal, named')
+  assert.equal(s.closed.length, 0, 'the link stays')
+  await delta(s, [{ step: 1, records: [rec(2, { rows: [J], value: 'k' })] }])
+  assert.equal(h.value[J], 'k')
+})
+
+test('rows are frozen when handed out; one store per resource, fed by every selection (whole-hold.1)', async () => {
+  const { s, f, h } = await ready()
+  await f.set([K], { n: { m: 1 } })
+  const p = f.data[K].connect()
+  await p.ready
+  assert.equal(p.value, h.value[K], 'the partition and the whole read one row')
+  assert.ok(Object.isFrozen(p.value) && Object.isFrozen(p.value.n))
+  assert.throws(() => { p.value.n.m = 2 }, TypeError)
+  assert.throws(() => { h.value[K] = 1 }, TypeError)
+  await opened(s, 'items')
+  assert.deepEqual(s.client.reads.held('items'), [], 'another resource, another store')
+  assert.equal(await settled(p.closed), false)
+})
+
+test('the store is written only by fold.ts, and only data.ts imports data; nothing in the client is weak (write-surface.10, link-ends.1)', () => {
+  for (const name of fs.readdirSync(SRC)) {
+    if (!name.endsWith('.ts')) continue
+    const text = fs.readFileSync(join(SRC, name), 'utf8')
+    if (name !== 'fold.ts') assert.ok(!/\.apply\(/.test(text), `${name} writes a store`)
+    if (name !== 'data.ts') assert.ok(!/from 'data'/.test(text), `${name} imports data`)
+    assert.ok(!/WeakRef|FinalizationRegistry/.test(text), `${name} leans on the collector`)
+  }
+})
+
+// ---- C5's review: what its two reviews found, each test red on the code before its fix ----
+
+test('a read of the store makes no data handle: one kept per key ever read would grow without end; two reads give one object (data-store.5)', async () => {
+  const { runtime, store } = await import('../src/data.ts')
+  const st = store(runtime(), () => {})
+  const keys = Array.from({ length: 2000 }, (_, i) => `r${i}`)
+  st.apply(keys.map((k) => ({ type: 0, key: [k], value: { k } })), keys.map((_, i) => i + 1), true)
+  // Every data handle is a Proxy: count the ones made while the rows are read.
+  const real = globalThis.Proxy
+  let made = 0
+  globalThis.Proxy = new real(real, { construct: (t, args, nt) => { made++; return Reflect.construct(t, args, nt) } })
+  let same = true
+  try {
+    for (const k of keys) same &&= st.row(k) === st.row(k)
+  } finally {
+    globalThis.Proxy = real
+  }
+  assert.equal(made, 0, 'no handle made, so none kept')
+  assert.ok(same, 'two reads of an unchanged row give the same object')
+  assert.deepEqual(st.row('r7'), { k: 'r7' })
+  assert.equal(st.row('none'), undefined)
+})
+
+test('a run is one data commit, whatever its records: the Runtime\'s count rises by one a run (data-lane.2; CL3)', async () => {
+  const { s } = await ready()
+  const before = s.client.rt.seq
+  await delta(s, [{ step: EPOCH_MS, records: [rec(1, { rows: [K], value: { n: 1 } }), rec(2, { rows: [K], path: ['n'], value: 5 }), rec(1, { rows: [J], value: 'j' })] }])
+  assert.equal(s.client.rt.seq - before, 1, 'one commit for three records')
+  await delta(s, [{ step: 1, records: [rec(3, { rows: [K], value: 3 })] }, { step: 1, records: [rec(2, { rows: [J], value: 'k' })] }])
+  assert.equal(s.client.rt.seq - before, 3, 'one a run')
+})
+
+test('each record keeps its own version: after a run of K at 1, K.n at 2 and J at 1, a new link\'s first commit names K at 2 and J at 1 (data-store.2)', async () => {
+  const { s, f } = await ready()
+  await delta(s, [{ step: EPOCH_MS, records: [rec(1, { rows: [K], value: { n: 1 } }), rec(2, { rows: [K], path: ['n'], value: 5 }), rec(1, { rows: [J], value: 'j' })] }])
+  let first: Any = null
+  f.data.connect((_v: unknown, c: Any) => { first = c })
+  await settle()
+  assert.deepEqual(Object.fromEntries(first.diff.map((e: Any) => [e.key, e.version])), { [K]: versionText(0, 2), [J]: versionText(0, 1) })
+})
+
+test('a throw in a first call is one printer line; a throw in one link\'s call skips none of the others\' (fault.1)', async () => {
+  const { s, f } = await ready()
+  let threw = false
+  const caught = (): void => { threw = true }
+  process.once('uncaughtException', caught)
+  try {
+    f.data.connect(() => { throw new Error('the first call threw') })
+    await settle()
+  } finally {
+    process.removeListener('uncaughtException', caught)
+  }
+  assert.equal(threw, false, 'never thrown out of the microtask')
+  assert.equal(s.printed.length, 1)
+  const got: string[] = []
+  f.data.connect((_v: unknown, c: Any) => { if (!c.first) throw new Error('x') })
+  f.data.connect((_v: unknown, c: Any) => { if (!c.first) got.push('b') })
+  await settle()
+  await f.set([K], 1)
+  assert.deepEqual(got, ['b'], 'the link after the throwing one is called')
+})
+
+test('connect then disconnect before the first microtask: no call, and closed resolves', async () => {
+  const { f } = await ready()
+  let calls = 0
+  const h = f.data.connect(() => { calls++ })
+  h.disconnect()
+  await settle()
+  assert.equal(calls, 0)
+  assert.equal(await settled(h.closed), true)
+})
+
+test('a partition\'s first commit holds its own row alone, with its version (commit-object.1)', async () => {
+  const { s, f } = await ready()
+  await f.set([K], { n: 1 })
+  await f.set([J], { n: 2 })
+  await f.set([K], { n: 3 })
+  let first: Any = null
+  f.data[K].connect((_v: unknown, c: Any) => { first = c })
+  await settle()
+  assert.deepEqual(first.diff.map((e: Any) => [e.type, e.key, e.version]), [['add', K, versionText(0, 2)]])
+  assert.equal(first.version, versionText(0, 2))
+  assert.equal(s.faults.length, 0)
+})

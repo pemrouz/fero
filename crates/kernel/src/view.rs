@@ -215,6 +215,13 @@ impl Group {
     /// yet was not there.
     #[must_use]
     pub fn read<'a>(&'a self, c: &'a Chunks, key: &[u8], out: &'a mut Vec<u8>) -> Option<(Version, &'a [u8])> {
+        self.read_row(c, key, out).map(|(_, version, bytes)| (version, bytes))
+    }
+
+    /// [`Group::read`], with the row's number too (SHAPES 10.1 call 6,
+    /// form 1).
+    #[must_use]
+    pub fn read_row<'a>(&'a self, c: &'a Chunks, key: &[u8], out: &'a mut Vec<u8>) -> Option<(u32, Version, &'a [u8])> {
         let kw = KeyWords::pack(key);
         let found = self.index.find(self.index.hash(key), |id| match id {
             Id::Row(r) => c.place(r).key_is(&self.big, &kw),
@@ -223,8 +230,8 @@ impl Group {
         let Ok(Id::Row(r)) = found else { return None };
         let p = c.place(r);
         match self.window.then_by_key(p) {
-            Then::Now => p.here_applied().then(|| (p.applied(), p.value(&self.big, out))),
-            Then::Saved(s) => s.here.then(|| (s.version, self.window.bytes_of(&s))),
+            Then::Now => p.here_applied().then(|| (r, p.applied(), p.value(&self.big, out))),
+            Then::Saved(s) => s.here.then(|| (r, s.version, self.window.bytes_of(&s))),
             Then::Not => None,
         }
     }
@@ -290,6 +297,7 @@ impl Group {
             share: self.share.room(),
             window: self.window.room(),
             calls: self.calls.room(),
+            log: self.log.room(),
         }
     }
 
@@ -300,8 +308,9 @@ impl Group {
         // The two tables count their own finds, where they are made, the
         // key index its hashes and the apply's room its reads, inside
         // them, the stream table the streams it hands out and the slots'
-        // table the sequences read or written, and the open batch what it
-        // writes, as it writes.
+        // table the sequences read or written, the open batch what it
+        // writes, as it writes, and the bytes log what its checks walk and
+        // fold.
         let w = self.open.wrote;
         Tally {
             index_finds: self.index.finds(),
@@ -314,6 +323,8 @@ impl Group {
             apply_reads: self.room.reads,
             streams_reached: self.streams.handed(),
             slots_reached: self.seq.reached(),
+            log_walked: self.log.walked,
+            log_folded: self.log.folded,
             touched: self.tally.touched.plus(self.tail.touched).plus(self.window.touched),
             ..self.tally
         }

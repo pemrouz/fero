@@ -425,7 +425,7 @@ impl Path for KernelPath {
         let group = u16::try_from(group).expect("a group number fits 16 bits");
         KernelPath {
             chunks: Chunks::new(),
-            g: Group::new(&GroupOpts { resource: RESOURCE, group, slots: SLOTS }),
+            g: Group::new(&GroupOpts { resource: RESOURCE, group, slots: SLOTS, held: (0, SLOTS) }),
             fx: Effects::new(),
             scratch: Vec::new(),
             value: Vec::new(),
@@ -824,6 +824,8 @@ fn verdict(v: kernel::Verdict) -> Verdict {
         kernel::Verdict::Gap => Verdict::Gap,
         kernel::Verdict::Retry => Verdict::Retry,
         kernel::Verdict::Repeat => Verdict::Repeat,
+        // The simulator's groups hold every slot, so none is moved.
+        kernel::Verdict::Moved => unreachable!("kernel: a slot moved in a group that holds every slot"),
         kernel::Verdict::NoLeader => Verdict::NoLeader,
         kernel::Verdict::Call => Verdict::Call,
         kernel::Verdict::Dropped => Verdict::Dropped,
