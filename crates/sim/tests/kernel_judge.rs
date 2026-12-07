@@ -53,11 +53,9 @@
 //!
 //! Since step D1 both runs are made again with calls among the writes
 //! (the kernel's design, 2.5): a call on a row, a copy of a call sent
-//! before, a call past a gap. The model's path then runs as the kernel
-//! does at that step: under `ka-c0`, whose judge is `kag-c0`'s without the
-//! `retry` behind a live call, which the kernel builds at step D3, and
-//! with the table dial off, as every kernel run has it, so a copy of a
-//! taken call is a repeat in both. Every judgement, answer, record and
+//! before, a call past a gap. The model's path then runs with the table
+//! dial off, as every kernel run has it, so a copy of a taken call is a
+//! repeat in both. Every judgement, answer, record and
 //! count is compared as for a write: the take record is in the batch byte
 //! for byte, a copy's `skipped` waits for the take record's commit and
 //! goes with it, and after it goes at once. A take follows each ask or
@@ -84,6 +82,17 @@
 //! taken and the model in the order of its table. The test counts each
 //! kind and fails if one never came.
 //!
+//! Since step D3 both paths run under `kag-c0` in every run, with calls
+//! or without (the kernel's design, 2.5, "`retry` behind a live call"). A
+//! later ask of a writer to a partition where its call still runs, a
+//! write or a call, is refused `retry` at once on both paths and changes
+//! nothing. A copy of it is judged afresh: refused again while the call's
+//! handler has not ended, and judged by the steps below once it has. The
+//! test counts a write refused so, a call refused so, a copy refused
+//! again, and in the runs with hand-ins a refused ask that is taken when
+//! sent again, and fails if one never came. In the runs with calls and no
+//! hand-in no handler ends, so no refused ask is taken there.
+//!
 //! It names no `wire` or `kernel` item: the kernel is reached through its
 //! path, and SHAPES's records through the plain codec.
 
@@ -99,6 +108,7 @@ use sim::lead_plain_shapes::{
 
 /// The refusal codes the model gives (SHAPES 11.7).
 const GAP: u8 = 144;
+const RETRY: u8 = 142;
 const ABSENT_ROW: u8 = 15;
 const UNKNOWN: u8 = 91;
 const THREW: u8 = 56;
@@ -188,6 +198,17 @@ struct Seen {
     /// Hand-ins judged for a call whose handler had ended and whose answer
     /// still waited.
     after_end: u64,
+    /// Since step D3. Asks refused `retry` behind a live call: writes and
+    /// calls.
+    retry_write: u64,
+    retry_call: u64,
+    /// Copies of an ask refused `retry` that were refused `retry` again,
+    /// and those taken, as a write or as a call.
+    retry_again: u64,
+    retry_then_taken: u64,
+    /// The asks of the run under way that were refused `retry` when last
+    /// judged, each by its session and its link ask number.
+    refused: Vec<(u64, u64)>,
 }
 
 /// One ask as it was sent: its session, its link ask number and its copy.
@@ -580,15 +601,11 @@ fn end_of<P: Path>(p: &P, model: bool) -> Vec<EndItem> {
 }
 
 /// The two paths of one copy that leads in term 1 with nothing applied:
-/// the model's and the kernel's. The kernel's is `kag-c0`, the one option
-/// it builds. Without calls the model's is `kag-c0` too. With calls the
-/// model runs as the kernel does at step D1: under `ka-c0`, whose judge is
-/// `kag-c0`'s without the `retry` behind a live call (the kernel's step
-/// D3), and with the table dial off, as on every kernel run.
+/// the model's and the kernel's, both under `kag-c0`. With calls the
+/// model runs with the table dial off, as on every kernel run.
 fn leaders(calls: bool) -> (ModelPath, KernelPath) {
     let kag = StreamOption::parse("kag-c0").expect("kag-c0 is an option");
-    let ka = StreamOption::parse("ka-c0").expect("ka-c0 is an option");
-    let mut m = ModelPath::new_copy(0, 1, if calls { ka } else { kag });
+    let mut m = ModelPath::new_copy(0, 1, kag);
     if calls {
         m.set_call_table(false);
     }
@@ -622,6 +639,7 @@ fn note_version(versions: &mut Vec<(Key, Version)>, a: &Ask, j: &Judged) {
 /// `hands`, a hand-in follows an ask now and then.
 fn run(seed: u64, n: u32, calls: bool, hands: bool, seen: &mut Seen) {
     let (mut m, mut k) = leaders(calls);
+    seen.refused.clear();
     let mut d = Draw(seed);
     let mut writers: Vec<Writer1> = (0..3).map(|_| Writer1::default()).collect();
     let mut versions: Vec<(Key, Version)> = Vec::new();
@@ -693,6 +711,14 @@ fn count_skipped(out: &[AnswerOut]) -> u64 {
 
 /// Counts what one judgement was, by the model's word.
 fn note(seen: &mut Seen, j: &Judged, a: &Ask, out: &[AnswerOut]) {
+    // An ask refused `retry` when last judged: refused again, or judged by
+    // the steps below now that the run is not live.
+    let id = (a.session, a.link_ask);
+    let again = seen.refused.iter().position(|r| *r == id);
+    if let (Some(i), false) = (again, j.verdict == Verdict::Retry) {
+        seen.refused.remove(i);
+        seen.retry_then_taken += u64::from(matches!(j.verdict, Verdict::Taken(_) | Verdict::Call));
+    }
     match j.verdict {
         Verdict::Taken(_) => seen.taken += 1,
         Verdict::Nothing(_) => seen.nothing += 1,
@@ -715,6 +741,15 @@ fn note(seen: &mut Seen, j: &Judged, a: &Ask, out: &[AnswerOut]) {
         Verdict::Call => {
             assert!(a.body.is_call() && out.is_empty(), "a call's take answers nothing, {a:?}");
             seen.calls += 1;
+        }
+        Verdict::Retry => {
+            assert_eq!(out.iter().map(|o| o.answer.code).collect::<Vec<u8>>(), [RETRY], "retry goes at once");
+            seen.retry_call += u64::from(a.body.is_call());
+            seen.retry_write += u64::from(!a.body.is_call());
+            match again {
+                Some(_) => seen.retry_again += 1,
+                None => seen.refused.push(id),
+            }
         }
         v => panic!("the model judged {v:?} for {a:?}"),
     }
@@ -887,6 +922,7 @@ fn commit_both(
 fn run_steps(seed: u64, steps: u32, how: Asks, most: u64, seen: &mut Seen, stepped: &mut Stepped) {
     let Asks { keys, calls, hands, .. } = how;
     let (mut m, mut k) = leaders(calls);
+    seen.refused.clear();
     let (taken, up) = (seen.calls, seen.up);
     let mut si = StandIn::default();
     let mut d = Draw(seed.wrapping_mul(0x2545_f491_4f6c_dd1d));
@@ -1066,7 +1102,8 @@ fn steps_of_many_asks_on_many_keys_give_the_models_answers_and_rows() {
 #[test]
 fn calls_and_copies_of_taken_calls_give_the_models_answers_and_records() {
     // Step D1: both runs again, with calls among the writes, against the
-    // model's path as the kernel runs at that step (`leaders`).
+    // model's path with the table dial off (`leaders`). Since step D3 an
+    // ask behind a live call is refused `retry` in both.
     let mut seen = Seen::default();
     let mut stepped = Stepped::default();
     for seed in 1..=60 {
@@ -1089,6 +1126,9 @@ fn calls_and_copies_of_taken_calls_give_the_models_answers_and_records() {
         ("a call refused gap", seen.call_gap),
         ("a copy of a call that waits for the take record's commit", seen.call_waits),
         ("a copy of a call told at once, after that commit", seen.call_at_once),
+        ("a write refused retry behind a live call", seen.retry_write),
+        ("a call refused retry behind a live call", seen.retry_call),
+        ("a copy of an ask refused retry, refused again", seen.retry_again),
         ("taken", seen.taken),
         ("a remove of nothing", seen.nothing),
         ("gap", seen.gap),
@@ -1113,8 +1153,9 @@ fn calls_and_copies_of_taken_calls_give_the_models_answers_and_records() {
 #[test]
 fn hand_ins_ends_and_throws_give_the_models_answers_and_records() {
     // Step D2: both runs again, with hand-ins of the calls handed up,
-    // against the model's path as the kernel runs at that step
-    // (`leaders`).
+    // against the model's path with the table dial off (`leaders`). A
+    // handler ends here, so an ask refused `retry` is taken when sent
+    // again after it.
     let mut seen = Seen::default();
     let mut stepped = Stepped::default();
     for seed in 1..=60 {
@@ -1138,6 +1179,10 @@ fn hand_ins_ends_and_throws_give_the_models_answers_and_records() {
         ("a call that threw", seen.threw),
         ("a commit that answered two calls", seen.ends_together),
         ("a hand-in after the handler's end", seen.after_end),
+        ("a write refused retry behind a live call", seen.retry_write),
+        ("a call refused retry behind a live call", seen.retry_call),
+        ("a copy of an ask refused retry, refused again", seen.retry_again),
+        ("an ask refused retry that is taken when sent again", seen.retry_then_taken),
         ("a call taken", seen.calls),
         ("a call handed up", seen.up),
         ("a copy of a call that waits for the take record's commit", seen.call_waits),

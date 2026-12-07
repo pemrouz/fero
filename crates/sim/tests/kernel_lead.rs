@@ -39,9 +39,7 @@
 //! came.
 //!
 //! Since step D1 the same run is made again with calls among the writes
-//! (the kernel's design, 2.5 and 2.7). The model's path then runs as the
-//! kernel does at that step: under `ka-c0`, whose judge is `kag-c0`'s
-//! without the `retry` behind a live call (the kernel's step D3), and with
+//! (the kernel's design, 2.5 and 2.7). The model's path then runs with
 //! the table dial off, as every kernel run has it. A loss answers each
 //! running call `unknown` after the answers that waited; a dropped batch
 //! answers `unknown` each call whose take record it or the open batch
@@ -74,8 +72,9 @@
 //!
 //! The runs with calls and the runs with hand-ins are each made a second
 //! time with the plain model beside both paths (the kernel's design, 2.5,
-//! "The seeded lead test and the plain model"), its `retry` and its table
-//! dial off, as the model's path has them here. The test drives it as the
+//! "The seeded lead test and the plain model"), its table dial off and,
+//! since step D3, its `retry` on, as the model's path has them here. The
+//! test drives it as the
 //! world does: each ask and each hand-in with the judging copy's commit
 //! index and its log past the plain model's base, each seal, append, drop,
 //! commit and loss, and each entry once, the first time a copy applies it.
@@ -90,6 +89,16 @@
 //! run with the plain model draws from a stream of its own. Every kind a
 //! run without the plain model must see, its run with it must see too,
 //! but for the asks judged between a seal and its append or drop.
+//!
+//! Since step D3 both paths run under `kag-c0` in every run (the kernel's
+//! design, 2.5, "`retry` behind a live call"). A later ask of a writer to
+//! a partition where its call still runs on the leader, a write or a
+//! call, is refused `retry` at once and changes nothing. A copy of it is
+//! judged afresh: refused again while the run is live, and judged by the
+//! steps below once the handler ended or the run left, at a loss or at a
+//! drop. Each run with calls counts a write refused so, a call refused
+//! so, a copy refused again and a refused ask that is taken when sent
+//! again, and fails if one never came.
 //!
 //! It names no `wire` or `kernel` item: the kernel is reached through its
 //! path, and a key's bytes through the plain codec.
@@ -279,13 +288,11 @@ struct Copy {
 }
 
 impl Copy {
-    /// The kernel's path is `kag-c0`, the one option it builds. Without
-    /// calls the model's is `kag-c0` too. With calls the model runs as the
-    /// kernel does at step D1: under `ka-c0`, with the table dial off.
+    /// Both paths run under `kag-c0`. With calls the model runs with the
+    /// table dial off, as on every kernel run.
     fn new(server: u32, calls: bool) -> Copy {
         let kag = StreamOption::parse("kag-c0").expect("kag-c0 is an option");
-        let ka = StreamOption::parse("ka-c0").expect("ka-c0 is an option");
-        let mut m = ModelPath::new_copy(server, 1, if calls { ka } else { kag });
+        let mut m = ModelPath::new_copy(server, 1, kag);
         if calls {
             m.set_call_table(false);
         }
@@ -311,8 +318,8 @@ impl Copy {
 /// the world does: each ask and each hand-in with the judging copy's
 /// commit index and its log past the plain model's base; each seal,
 /// append, drop, commit and loss; and each entry once, the first time a
-/// copy applies it. It is the model `ka-c0` judges by, with the table dial
-/// off, as the model's path is here.
+/// copy applies it. Its table dial is off and its `retry` behind a live
+/// call on, as the model's path has them here.
 struct Beside {
     p: Plain,
     /// The highest index folded into it.
@@ -323,6 +330,7 @@ impl Beside {
     fn new() -> Beside {
         let mut p = Plain::new(GROUPS, <KernelPath as Path>::BYTES);
         p.call_table(false);
+        p.retry_behind_calls(true);
         Beside { p, applied: 0 }
     }
 
@@ -426,6 +434,14 @@ struct Seen {
     ended_lost: u64,
     ended_dropped: u64,
     ended_stayed: u64,
+    /// Since step D3. Asks refused `retry` behind a live call: writes and
+    /// calls.
+    retry_write: u64,
+    retry_call: u64,
+    /// Copies of an ask refused `retry` that were refused `retry` again,
+    /// and those taken, as a write or as a call.
+    retry_again: u64,
+    retry_then_taken: u64,
 }
 
 /// One ask as it was sent: its session, its link ask number and its copy.
@@ -433,6 +449,9 @@ type Sent = (u64, u64, u32);
 
 /// The refusal a copy that can no longer end a run gives (SHAPES 11.7).
 const UNKNOWN: u8 = 91;
+
+/// The refusal of an ask behind its writer's live call (SHAPES 11.7).
+const RETRY: u8 = 142;
 
 /// The answers of a loss, of a drop or of a commit on the two paths, `ko`
 /// the kernel's and `mo` the model's: those that waited, in the same
@@ -493,6 +512,9 @@ struct Calls {
     taken: Vec<Sent>,
     running: Vec<Sent>,
     ended: Vec<Sent>,
+    /// The asks refused `retry` when last judged, each by its session and
+    /// its link ask number.
+    refused: Vec<(u64, u64)>,
 }
 
 impl Calls {
@@ -666,6 +688,7 @@ fn run(seed: u64, steps: u32, calls: bool, hands: bool, plain: bool, seen: &mut 
                     calls,
                     taken: &mut runs.taken,
                     running: &mut runs.running,
+                    refused: &mut runs.refused,
                     beside: beside.as_mut().map(|b| (b, server(l), commit)),
                 };
                 w.few(&mut c[l], seen, &at);
@@ -693,6 +716,7 @@ fn run(seed: u64, steps: u32, calls: bool, hands: bool, plain: bool, seen: &mut 
                             calls,
                             taken: &mut runs.taken,
                             running: &mut runs.running,
+                            refused: &mut runs.refused,
                             beside: None,
                         };
                         window = w.few(&mut c[l], seen, &format!("{at}, after the seal"));
@@ -886,6 +910,8 @@ struct Judge<'a> {
     calls: bool,
     taken: &'a mut Vec<Sent>,
     running: &'a mut Vec<Sent>,
+    /// The asks refused `retry` when last judged.
+    refused: &'a mut Vec<(u64, u64)>,
     /// The plain model, when it runs beside, with the judging copy's
     /// number and its commit index.
     beside: Option<(&'a mut Beside, u32, u64)>,
@@ -911,8 +937,26 @@ impl Judge<'_> {
                 assert_eq!(as_set(&ko), as_set(&po), "the answers given at once against the plain model, {at}");
             }
             note(&mj, &a, self.writers, self.versions, seen);
+            // An ask refused `retry` when last judged: refused again, or
+            // judged by the steps below now that the run is not live.
+            let sent = (a.session, a.link_ask);
+            let again = self.refused.iter().position(|r| *r == sent);
+            if let (Some(i), false) = (again, mj.verdict == Verdict::Retry) {
+                self.refused.remove(i);
+                seen.retry_then_taken += u64::from(matches!(mj.verdict, Verdict::Taken(_) | Verdict::Call));
+            }
             let id = (a.session, a.link_ask, a.copy);
             match mj.verdict {
+                Verdict::Retry => {
+                    let codes: Vec<u8> = ko.iter().map(|o| o.answer.code).collect();
+                    assert_eq!(codes, [RETRY], "retry goes at once, and alone, {at}");
+                    seen.retry_call += u64::from(a.body.is_call());
+                    seen.retry_write += u64::from(!a.body.is_call());
+                    match again {
+                        Some(_) => seen.retry_again += 1,
+                        None => self.refused.push(sent),
+                    }
+                }
                 Verdict::Call => {
                     assert!(
                         !self.taken.contains(&id) && ko.is_empty(),
@@ -972,7 +1016,7 @@ fn gains_losses_drops_and_cuts_give_the_models_answers_and_rows() {
 #[test]
 fn calls_at_gains_losses_and_drops_give_the_models_answers_and_rows() {
     // Step D1: the same runs with calls among the writes, against the
-    // model's path as the kernel runs at that step (`Copy::new`). They
+    // model's path with the table dial off (`Copy::new`). They
     // are made twice: against the model's path alone, with asks judged
     // between a seal and its append or drop; and with the plain model
     // beside, which cannot judge there (`run`).
@@ -989,6 +1033,10 @@ fn calls_at_gains_losses_and_drops_give_the_models_answers_and_rows() {
             ("a running call answered unknown at a drop", seen.calls_dropped),
             ("a copy of a call answered unknown at a drop", seen.copies_dropped),
             ("a call that stayed through a drop", seen.stayed),
+            ("a write refused retry behind a live call", seen.retry_write),
+            ("a call refused retry behind a live call", seen.retry_call),
+            ("a copy of an ask refused retry, refused again", seen.retry_again),
+            ("an ask refused retry that is taken when sent again", seen.retry_then_taken),
             ("a take", seen.taken),
             ("a gain", seen.gains),
             ("a gain with records to fold", seen.folded),
@@ -1015,7 +1063,7 @@ fn calls_at_gains_losses_and_drops_give_the_models_answers_and_rows() {
 #[test]
 fn hand_ins_at_gains_losses_and_drops_give_the_models_answers_and_rows() {
     // Step D2: the same runs with hand-ins of the calls handed up, against
-    // the model's path as the kernel runs at that step (`Copy::new`). They
+    // the model's path with the table dial off (`Copy::new`). They
     // are made twice, as the runs with calls are: against the model's path
     // alone, and with the plain model beside.
     for plain in [false, true] {
@@ -1055,6 +1103,10 @@ fn hand_ins(plain: bool) {
         ("a running call answered unknown at a loss", seen.calls_lost),
         ("a running call answered unknown at a drop", seen.calls_dropped),
         ("a call that stayed through a drop", seen.stayed),
+        ("a write refused retry behind a live call", seen.retry_write),
+        ("a call refused retry behind a live call", seen.retry_call),
+        ("a copy of an ask refused retry, refused again", seen.retry_again),
+        ("an ask refused retry that is taken when sent again", seen.retry_then_taken),
         ("a take", seen.taken),
         ("a gain with records to fold", seen.folded),
         ("a gain of a copy that led before", seen.again),

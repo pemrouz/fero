@@ -5,7 +5,9 @@
 //! through the stream check a write goes through, the same code and the
 //! same markers (`judge.rs`): at or below its stream's mark it is a
 //! repeat, with a number before above the mark it is refused `gap`. Past
-//! both it is taken: the take record goes into the open batch
+//! both, a call behind a live run of its stream to its partition is
+//! refused `retry` (`run_stream.rs`). Else it is taken: the take record
+//! goes into the open batch
 //! (`stream-numbers.5`), an outcome with no change (SHAPES 5.2, record
 //! kind 1) that holds the slot's next sequence, the call's stream, number
 //! and floor, its path's row steps and the outcome byte 3. The same step
@@ -22,7 +24,10 @@
 //! in, [`Calls`] keeps its reply token, its copy number and what the
 //! newest record of its run rests on, in the order taken, in room it uses
 //! again. The newest record is the take record, until a hand-in logs one
-//! (`hand.rs`). A call leaves three ways:
+//! (`hand.rs`). It also keeps the call's stream and the name of its
+//! partition, which the check for a live run reads (`run_stream.rs`): the
+//! names sit in one buffer, end to end in the order taken, and when a call
+//! leaves, the names after its own move down. A call leaves three ways:
 //! - its handler's end, which comes in a hand-in: its answer, with the
 //!   return value or the refusal's reason, once every record of its run
 //!   has committed (`writer-judging.10`);
@@ -50,6 +55,7 @@
 use alloc::vec::Vec;
 
 use rule::rule;
+use wire::change::Steps;
 use wire::num::{ix, len32};
 use wire::record::{Numbers, Outcome};
 use wire::Version;
@@ -61,6 +67,7 @@ use crate::hand::{leave_out_own, OWN};
 use crate::input::CallAsk;
 use crate::judge::{count, judged, version_of, Sent};
 use crate::lead::UNKNOWN;
+use crate::run_stream::Part;
 use crate::streams::{Kept, Side};
 use crate::tail::{Bytes, Kind, Row, Spot, Tail, BATCH};
 #[cfg(feature = "tally")]
@@ -93,9 +100,13 @@ struct Run {
     /// The last number in the run a hand-in gave; 0 before the first.
     last: u64,
     /// The call's stream and number. `stream-numbers.12`'s off form reads
-    /// them, and nothing else does yet.
+    /// both, and the check for a live run reads the stream
+    /// (`run_stream.rs`).
     stream: u64,
     number: u64,
+    /// Where the name of the call's partition sits in [`Calls::names`]:
+    /// its first byte, and how many bytes.
+    name: (u32, u32),
     /// How its handler ended, once it has, while the answer waits.
     end: Option<End>,
 }
@@ -125,6 +136,9 @@ pub(crate) struct Calls {
     values: Vec<Vec<u8>>,
     /// The buffers of `values` that no end holds.
     free: Vec<u32>,
+    /// The names of the partitions the running calls are on
+    /// (`run_stream.rs`), end to end in the order taken.
+    names: Vec<u8>,
 }
 
 impl Calls {
@@ -132,7 +146,49 @@ impl Calls {
     #[cfg(feature = "tally")]
     pub(crate) fn room(&self) -> u64 {
         use crate::tally::cap;
-        cap(&self.runs) + cap(&self.values) + cap(&self.free) + self.values.iter().map(cap).sum::<u64>()
+        let values = cap(&self.values) + cap(&self.free) + self.values.iter().map(cap).sum::<u64>();
+        cap(&self.runs) + values + cap(&self.names)
+    }
+
+    /// Whether no call runs.
+    #[inline]
+    pub(crate) fn none(&self) -> bool {
+        self.runs.is_empty()
+    }
+
+    /// Whether a run of a call of `stream` to the partition `part` is
+    /// live: among the running calls, its handler not ended
+    /// (`run_stream.rs`). Each run's stream is compared first, then its
+    /// end, then its partition's name.
+    pub(crate) fn live(&self, stream: u64, part: &Part<'_>) -> bool {
+        self.runs.iter().any(|r| {
+            let (from, len) = r.name;
+            r.stream == stream && r.end.is_none() && part.is(&self.names[ix(from)..ix(from + len)])
+        })
+    }
+
+    /// Keeps the name of the partition of `rows`, the row key of a call
+    /// taken, after the names kept: where it sits.
+    fn name(&mut self, rows: &Steps<'_>) -> (u32, u32) {
+        let fits = "kernel: the running calls' partition names fit 2^32 bytes";
+        let from = len32(&self.names).expect(fits);
+        if let Some(part) = Part::of(rows) {
+            part.keep(&mut self.names);
+        }
+        (from, len32(&self.names).expect(fits) - from)
+    }
+
+    /// Calls left: the name of each call that stays moves down, so the
+    /// names sit end to end again, in the order taken.
+    fn close_up(&mut self) {
+        let mut end = 0;
+        for r in &mut self.runs {
+            let (from, len) = r.name;
+            self.names.copy_within(ix(from)..ix(from + len), ix(end));
+            r.name.0 = end;
+            end += len;
+        }
+        self.names.truncate(ix(end));
     }
 
     /// The running call a hand-in names by `link` and `ask`, the link and
@@ -193,7 +249,9 @@ impl Calls {
         if ix(i) >= self.runs.len() - ix(self.fresh) {
             self.fresh -= 1;
         }
-        self.runs.remove(ix(i))
+        let r = self.runs.remove(ix(i));
+        self.close_up();
+        r
     }
 
     /// A buffer of [`Calls::values`] that no end holds: one given back, or
@@ -254,6 +312,9 @@ impl Calls {
         }
         self.runs.truncate(kept);
         self.fresh = fresh;
+        if kept < all {
+            self.close_up();
+        }
     }
 
     /// E13: each call taken since the last take and still running goes up,
@@ -282,6 +343,7 @@ impl Calls {
             }
         }
         self.runs.clear();
+        self.names.clear();
         self.fresh = 0;
         self.ended = 0;
     }
@@ -315,13 +377,18 @@ impl Calls {
         }
         self.runs.truncate(kept);
         self.fresh = fresh;
+        if kept < all {
+            self.close_up();
+        }
     }
 }
 
 impl Group {
-    /// E2: judges one call at the log end: the stream check, then its
-    /// take. A call that names the slot leader's own stream is left out
-    /// before the stream check, and starts no run (`hand.rs`).
+    /// E2: judges one call at the log end: the stream check, then the
+    /// check for a live run of its stream to its partition, which refuses
+    /// it `retry` (`run_stream.rs`), then its take. A call that names the
+    /// slot leader's own stream is left out before the stream check, and
+    /// starts no run (`hand.rs`).
     ///
     /// # Panics
     /// On a call with no row step, a root call, which no group's kernel
@@ -346,7 +413,10 @@ impl Group {
             before: call.before,
             call: true,
         };
-        let Some((slot, sid, _)) = self.stream(&call.rows, &sent, fx) else { return };
+        let Some((slot, sid, mark)) = self.stream(&call.rows, &sent, fx) else { return };
+        if self.behind(&call.rows, &sent, false, mark, fx) {
+            return;
+        }
         let (link, ask) = (call.reply.link, call.reply.ask);
         assert!(
             self.calls.find(link, ask).is_none(),
@@ -387,7 +457,8 @@ impl Group {
         self.streams.note(sid, Side::End, call.floor, kept, true);
         touch!(self.tally, streams, 8 + size::<Kept>());
         let (stream, number) = (call.stream, call.number);
-        self.calls.runs.push(Run { reply: call.reply, copy: call.copy, on, last: 0, stream, number, end: None });
+        let name = self.calls.name(&call.rows);
+        self.calls.runs.push(Run { reply: call.reply, copy: call.copy, on, last: 0, stream, number, name, end: None });
         self.calls.fresh += 1;
         judged(fx, Verdict::Call, stamped, call.number);
     }

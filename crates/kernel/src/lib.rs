@@ -7,7 +7,7 @@
 //! Raft itself is driven from outside: the kernel takes Raft's facts (an
 //! index, a term, a commit) as plain numbers and the log's entries as bytes.
 //!
-//! Built so far (DESIGN 6, steps B1, B2, B4 to B8, D1 and D2):
+//! Built so far (DESIGN 6, steps B1, B2, B4 to B8 and D1 to D3):
 //! - `input`, `effect`, `group`: the door. [`Group::step`] is the one way
 //!   in that changes a group; it matches the [`Input`] and calls one
 //!   function, and gives back [`Effects`] in buffers the caller owns.
@@ -66,11 +66,17 @@
 //!   slot leader's stream (`stream-numbers.12`), and a hand-in whose call
 //!   does not run here dropped as late (`stream-numbers.13`). Only a
 //!   hand-in's write is judged in that stream: an ask from outside that
-//!   names it is left out.
+//!   names it is left out;
+//! - `run_stream`: `retry` behind a live call (`stream-numbers.16`). While
+//!   a call runs and its handler has not ended, a later ask of its writer
+//!   to its partition, a write or a call, is refused `retry` at once and
+//!   changes nothing. Each running call keeps its partition's name for
+//!   it. An ask pays one test when no call runs.
 //!
-//! What comes next: `retry` behind a live call. Bytes come from the `wire`
-//! crate. Each rule's code is wrapped in a `rule!` marker with the rule's
-//! id.
+//! Every input is built. What comes next is stage D's record on the
+//! kernel's path (DESIGN 6, D4), which is test code. Bytes come from the
+//! `wire` crate. Each rule's code is wrapped in a `rule!` marker with the
+//! rule's id.
 //!
 //! Rules this crate keeps: no `std`, no `unsafe`, no I/O; it depends on
 //! `wire` and `rule` only; no hashed containers, no floats, and no `usize`
@@ -116,6 +122,7 @@ pub mod judge;
 mod lead;
 mod overlay;
 pub mod place;
+mod run_stream;
 mod seq;
 mod streams;
 mod tail;

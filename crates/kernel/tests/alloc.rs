@@ -53,6 +53,7 @@ const FILES: &[&str] = &[
     "effect.rs",
     "judge.rs",
     "calls.rs",
+    "run_stream.rs",
     "hand.rs",
     "end.rs",
     "batch.rs",

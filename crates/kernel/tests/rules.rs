@@ -837,9 +837,11 @@ fn kernel_source_keeps_the_rules() {
 /// take record copies its row key once, by the same writer. So is a
 /// hand-in (`hand.rs`): it hands each change to the judge as an ask of one
 /// write, read in place, and copies none of its bytes.
+/// So is the check for a live run (`run_stream.rs`): it reads an ask's row
+/// key in place, and copies only the partition's name of a call taken.
 /// `group.rs` only hands the asks on; every other file gets from the judge
 /// a key, a hash or numbers, never the change.
-const TAKE_FILES: [&str; 5] = ["batch.rs", "calls.rs", "hand.rs", "judge.rs", "tail.rs"];
+const TAKE_FILES: [&str; 6] = ["batch.rs", "calls.rs", "hand.rs", "judge.rs", "run_stream.rs", "tail.rs"];
 
 /// Words that copy bytes, or make or fill a buffer to copy them into: a
 /// call that copies a slice, a collection built, a value pushed, a type
@@ -889,7 +891,7 @@ const COPY_WORDS: [&str; 36] = [
 /// times, and why none of them is a second copy of a change. A word named
 /// more or fewer times than this, or one not listed, turns the scan red, so
 /// a new copy is seen, and is given its reason here or taken out.
-const COPY_SITES: [(&str, &str, usize, &str); 23] = [
+const COPY_SITES: [(&str, &str, usize, &str); 28] = [
     ("batch.rs", "Vec", 2, "the open batch's bytes, brought in and held"),
     ("batch.rs", "vec", 1, "the path that brings `Vec` in"),
     ("batch.rs", "put", 1, "`Open::put` itself, which writes one record"),
@@ -899,9 +901,10 @@ const COPY_SITES: [(&str, &str, usize, &str); 23] = [
     (
         "calls.rs",
         "Vec",
-        6,
+        7,
         "brought in; the running calls, a token and numbers each; the buffers of the values kept for ends that \
-         wait, the list of them and a new one; and the list of those free",
+         wait, the list of them and a new one; the list of those free; and the names of the running calls' \
+         partitions",
     ),
     ("calls.rs", "vec", 1, "the path that brings `Vec` in"),
     (
@@ -920,6 +923,13 @@ const COPY_SITES: [(&str, &str, usize, &str); 23] = [
     ),
     ("calls.rs", "put", 1, "the take record into the open batch, which copies the call's row key: a call holds no change"),
     (
+        "calls.rs",
+        "copy_within",
+        1,
+        "the name of a running call's partition moved down when a call before it leaves: a row key's first step, \
+         never a change",
+    ),
+    (
         "hand.rs",
         "push",
         2,
@@ -937,6 +947,21 @@ const COPY_SITES: [(&str, &str, usize, &str); 23] = [
     ),
     ("judge.rs", "pack", 1, "the row key packed into words on the stack, to compare: the key, not the change"),
     ("judge.rs", "repeat", 2, "the judge's own `repeat`, for an ask at or below its mark, defined and called"),
+    ("run_stream.rs", "Vec", 2, "brought in, and the buffer of the running calls' partition names a name is put into"),
+    ("run_stream.rs", "vec", 1, "the path that brings `Vec` in"),
+    (
+        "run_stream.rs",
+        "push",
+        2,
+        "the tag of a taken call's partition name, and the `retry` answer: a byte, and a token with a code",
+    ),
+    (
+        "run_stream.rs",
+        "extend_from_slice",
+        1,
+        "the payload of a taken call's partition name, the first step of its row key: a call holds no change, \
+         and a write's key is only compared",
+    ),
     ("tail.rs", "VecDeque", 5, "the tail rows and batch rows, brought in, held, and read by two helpers"),
     ("tail.rs", "Vec", 3, "the rests, brought in and held, and the room a drop builds them again in"),
     ("tail.rs", "vec", 1, "the path that brings `Vec` in"),

@@ -74,10 +74,9 @@
 //!
 //! The adapter accepts only `kag-c0`, the option stage B builds, with or
 //! without calls, since a copy is made with no configuration. An ask
-//! behind a live call is refused `retry` on `kag-c0`, and the kernel
-//! judges it as any other ask until step D3: a whole seed runs
-//! writes-only, because the run asks for it, and a seed with calls stops
-//! at the first such ask.
+//! behind a live call is refused `retry` on `kag-c0`, and since step D3
+//! the kernel refuses it so (`stream-numbers.16`): a whole seed runs
+//! writes-only when the run asks for it, and with calls.
 //!
 //! It shares no code with the plain model (`tests/rules.rs` checks).
 

@@ -34,8 +34,9 @@
 //! A call comes by its own input and goes through step 1 here, the same
 //! code and the same markers as a write ([`Group::stream`]); its take is in
 //! `calls.rs`. No table of running calls is built in slice 1, so a copy of
-//! a taken call is a repeat like any other (DESIGN 2.5 step 1). A live
-//! run's `retry` is stage D's last step.
+//! a taken call is a repeat like any other (DESIGN 2.5 step 1). Past step
+//! 1, an ask behind a live run of its writer's call to its partition is
+//! refused `retry` (`run_stream.rs`; DESIGN 2.5 step 4).
 //!
 //! **A final refusal** (`client-sessions.7`): a first send's leaves no
 //! record, and its answer rests on the log end it was judged on (DESIGN
@@ -150,7 +151,7 @@ impl Group {
                 crate::hand::leave_out_own(ask.reply, ask.parts.copy, fx);
                 continue;
             }
-            self.judge(c, ask, k, fx);
+            self.judge(c, ask, k, own, fx);
         }
     }
 
@@ -208,13 +209,17 @@ impl Group {
         Some((slot, sid, mark))
     }
 
-    /// Judges the `k`th ask of the step.
-    fn judge(&mut self, c: &mut Chunks, ask: &Ask<'_>, k: u32, fx: &mut Effects) {
+    /// Judges the `k`th ask of the step. `own`: it is a hand-in's write,
+    /// which the check for a live run passes over (`run_stream.rs`).
+    fn judge(&mut self, c: &mut Chunks, ask: &Ask<'_>, k: u32, own: bool, fx: &mut Effects) {
         let p = &ask.parts;
         let ch = p.write.change;
         let sent =
             Sent { reply: ask.reply, copy: p.copy, stream: p.stream, number: p.number, before: p.before, call: false };
         let Some((slot, sid, mark)) = self.stream(&ch.rows(), &sent, fx) else { return };
+        if self.behind(&ch.rows(), &sent, own, mark, fx) {
+            return;
+        }
         if left_out(p) {
             leave_out(ask, mark, fx);
             return;

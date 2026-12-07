@@ -67,9 +67,9 @@
 //! design, 6). Since step B8 a writes-only seed or
 //! script runs whole on the kernel's path. Since step D2 the kernel has
 //! built every input, a call's and a hand-in's among them, so no run
-//! stops at an input. A seed or a script with calls runs on until an ask
-//! behind a live call, which the plain model refuses `retry` and the
-//! kernel takes until step D3: the `judge` monitor stops it there.
+//! stops at an input. Since step D3 the kernel refuses an ask behind a
+//! live call `retry`, as the plain model does under `kag-c0`, so a seed
+//! or a script with calls runs whole too.
 //!
 //! `lead-plants --path kernel` (step B9) runs `KERNEL_PLANTS`, one row a
 //! rule id of the design's 4.1, writes-only on `kag-c0`, the one option the
@@ -2126,18 +2126,17 @@ mod tests {
     }
 
     #[test]
-    fn a_seed_on_the_kernels_path_runs_whole_or_stops_red() {
+    fn a_seed_on_the_kernels_path_runs_whole() {
         // Since step B8 every input a writes-only seed gives is built, so
         // such a seed runs whole on the kernel's path. Since step D1 the
-        // kernel takes a call, and since step D2 a hand-in. A seed that
-        // draws a call still stops red, and the run with it: at an ask
-        // behind a live call, which the plain model refuses `retry` and
-        // the kernel takes until step D3. (tests/kernel.rs reads the lines
-        // they print.)
+        // kernel takes a call, since step D2 a hand-in, and since step D3
+        // it refuses an ask behind a live call `retry`, as the plain model
+        // does under `kag-c0`: a seed that draws calls runs whole too.
+        // (tests/kernel.rs reads the lines they print.)
         let a = args(&["lead", "base", "1", "1", "--option", "kag-c0", "--writes-only", "--path", "kernel"]);
         assert_eq!(code(lead(&a)), code(ExitCode::SUCCESS));
         let a = args(&["lead", "calls", "1", "1", "--option", "kag-c0", "--path", "kernel"]);
-        assert_eq!(code(lead(&a)), code(ExitCode::from(1)));
+        assert_eq!(code(lead(&a)), code(ExitCode::SUCCESS));
     }
 
     #[test]
