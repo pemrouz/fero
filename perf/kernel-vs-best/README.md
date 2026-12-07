@@ -610,6 +610,30 @@ Step B10 sets the rest of DESIGN 5.6's timed pins, each frame run after PK1's, i
 
 Until their bars were written, PK3 to PK6 printed a `read` line with no verdict. Since their bars (DESIGN 5.6's table, below) each prints `ok` or `FAIL` against its bar, as PK8 does.
 
+## Readings at step B10
+
+Six kept runs at `089ac47`, through `run.sh`, nothing uncommitted, no build running at the start of any: three as built (`b10-1.txt` to `b10-3.txt`), the first green reading of PK3 to PK6, and three with link-time optimisation (`b10-lto-1.txt` to `b10-lto-3.txt`) for PK1 and PK2, which are read both ways. Each run is green by DESIGN 5.6's rule: `calls.mjs` passes, every check holds, and only PK1's and PK2's lines fail. All numbers here are from the shared cloud box and are provisional (V5-41, V5-47 item 4).
+
+| Pin | As built, three runs | With link-time optimisation | Bar |
+|---|---|---|---|
+| PK1, 1 / 8 / 64 writers | 2.381, 2.381, 2.370 / 2.963, 3.004, 2.964 / 3.878, 4.236, 3.852 | 2.364, 2.295, 2.375 / 2.971, 2.938, 3.162 / 4.054, 4.054, 4.296 | 1.8 at each |
+| PK2, 1 / 8 / 64 writers | 3.025, 3.041, 3.022 / 3.777, 3.801, 3.826 / 4.866, 4.729, 4.900 | 3.150, 3.172, 3.223 / 3.727, 4.039, 4.228 / 5.150, 5.106, 5.963 | 1.8 at each |
+| PK3 | 2.341, 2.331, 2.437 | 2.313, 2.429, 2.281 | 2.437, pinned from the first column |
+| PK4 | 4.234, 4.278, 4.270 | 4.140, 4.183, 4.122 | 4.278 |
+| PK5, ns a record | 31.9, 32.1, 31.8 | 32.0, 31.9, 32.0 | 32.2 |
+| PK6 | 1.268, 1.192, 1.160 | 1.265, 1.190, 1.219 | 1.268 |
+
+- **PK2 is past its bar at every count, both ways**, by more than PK1 is. At 10,000 rows best's whole step falls from about 180 ns a record to about 113, since its rows and its one table sit in the cache, while the kernel's falls only from about 425 to 342 at one writer. Most of what the kernel pays over best does not shrink with fewer rows: the strict ask read (about 105 ns against best's 40), the CRC (about 30 ns, best's checksum is 0), the commit (12 ns) and the judge's streams and kept answers, which best does not have (the judge 140 ns against best's 49). So PK2's ratio is higher than PK1's, a finding: it joins PK1's open point (DESIGN 7.2), and the cuts ranked for PK1 are its cuts too.
+- **PK3**, field writes on two-field rows, reads about as PK1 does at one writer. The kernel's apply of a field write costs about twice its whole-row set (120 to 130 ns against 60), where best's grows from 25 to 46.
+- **PK4**, a follower's apply from bytes and its take, reads about 4.2 times best's: about 800 ns a record against best's 190. It reads the batch strictly and checks its CRC, hashes each key in a pass of its own, finds each row and its stream, keeps each answer and makes each notice, where best's `apply_spans` writes spans into slots it already knows *(reasoned from the code; not counted)*. Its bar is pinned at that reading; where the time goes is not split yet (DESIGN 7.2).
+- **PK5** is the CRC alone, about 32 ns a record at about 60 bytes a record.
+- **PK6**, the apply four batches late over the apply at once, reads 1.16 to 1.27 as built, and its rounds spread from about 1.0 to 1.9 in a run. Its bar is the highest of the three runs, as the rule says, so it sits at the top of what three runs showed, and a later run on this box with nothing changed may read above it. Such a run fails, and is looked into as any bar passed; the bar is not loosened.
+
+**After the bars, at B10's code** (`a7ad6c9`, six scratch runs through `run.sh`, not kept, three of B10's code and three with the warming below, in turn; provisional):
+- **PK5 failed once**: one run of B10's code read 32.2 ns a record against its bar of 32.2, with nothing changed; the other five read 31.9 to 32.1. The CRC is fixed work, so this is the box moving the line by its last digit. As said for PK6, a bar at the top of three runs is passed now and then with nothing changed; the run fails, and the bar is not loosened. PK3, PK4 and PK6 held in all six.
+- **The apply from bytes' warming, weighed** (DESIGN B6's row): a pass after the hash pass that makes each record's key index find and reads two words of its place, as the judge's warming does, took the kernel's follower from 818 to 840 ns a record to 519 to 522, PK4 from 4.14 to 4.24 to 2.64 to 2.70; nothing else moved past its spread. It is not kept: as tried it makes each find twice. The built form, the apply taking the warming's find on as the judge does, is an open point (DESIGN 7.2).
+- **PK1 at 64 writers** reads 3.86 to 3.96 in these runs and 3.85 to 4.24 in the kept B10 runs, above the 3.64 to 3.76 that B9a's cuts' five kept runs read at `a9d4211`; three runs at `a9d4211` on the same day read 3.93 to 3.98, so the rise is the box's, not the code's.
+
 ## `equals` on wide rows
 
 `wire::value::equals` on an object of `n` keys against the same keys in reverse order, timed against the strict read of the reversed one, with a warm room for its keys. Many calls are timed in each block, the two in turn, 15 rounds; the reading is the median of the rounds' ratios.
