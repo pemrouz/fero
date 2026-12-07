@@ -25,8 +25,9 @@ Built so far: the door, step B1 of DESIGN 6, the row store's parts,
 step B2, the fold and the apply from bytes, step B4, the judge with
 its tables and the open batch, step B5, the seal, the tail, the
 commit and the apply from tail rows, step B6, the gain, the loss,
-the drop and the cut, step B7, and the take, the listen and the reads
-as of the last take, step B8 (below).
+the drop and the cut, step B7, the take, the listen and the reads
+as of the last take, step B8, and a deriver's marks, stage M's M2 and
+M3 (below).
 
 - `Group::step(chunks, input, effects)` is the one way in that changes a
   group. It clears the `Effects` it is given (keeping their room), matches
@@ -41,7 +42,7 @@ as of the last take, step B8 (below).
   `kernel: Input::<name> is not built yet; step <step> builds it (DESIGN 6)`,
   so a run that reaches it stops there and says which step comes next.
 - The read views (`rows`, `table`, `log_end`, `read`, `read_pass`,
-  `key_at`, and `tally` with that feature) take `&self` and show nothing
+  `key_at`, `marks`, and `tally` with that feature) take `&self` and show nothing
   until a step builds the state they read. `rows` shows the applied rows
   since step B4. Since step B8, `read` (by key), `key_at` (by row number)
   and `read_pass` (every row) show the rows as the last take left them. Since step B5, `table` shows the applied layer of the
@@ -203,9 +204,11 @@ Built in step B5.
      dropped that answer (`.9`); one whose number before is above the mark
      is refused `gap` at once (`.6`);
   2. what slice 1 leaves out, refused at once with an internal code
-     (`judge::LEFT_OUT`, 255, never sent): a count of writes not 1, a mark,
-     a guard past `version`, an insert or an order step, a name every
-     JavaScript value inherits, a write that would nest past 60. Nothing
+     (`judge::LEFT_OUT`, 255, never sent): a count of items not 1, a bit 6
+     that does not match the stream's bit 63 (a deriver's marked write is
+     judged since stage M's M2: below), a guard past `version`, an insert
+     or an order step, a name every JavaScript value inherits, a write
+     that would nest past 60. Nothing
      changes, not even the mark. Floats, arrays and bytes are taken since
      step B11, with no walk of the value: the strict read says which tags
      a change holds (`Change::holds`). Once the key's facts are found, one
@@ -445,6 +448,42 @@ listening, no notice has bytes and the arena stays empty; with a
 listener, the arena holds exactly each changed row's bytes. The
 simulator's E13 tables and its seeds on the kernel's path drive them too
 ([sim](../sim/README.md)).
+
+## A deriver's marks
+
+Built in stage M's M2 and M3, with the deriver's design
+([server/derive/DESIGN.md](../../server/derive/DESIGN.md) 2.9). A
+deriver's reader writes on a stream of its own, bit 63 set and its name's
+part in bits 12 to 62, and its numbers are its marks.
+
+- **A marked write**, bit 6 on a bit-63 stream, is judged as any write; its
+  record carries bit 6, which `wire`'s record writer sets from the stream.
+  A bit 6 that does not match the stream's bit 63 is left out, as the
+  whole ask's read refuses it.
+- **A bare mark**, an item with an output slot and no change, takes its own
+  path (`judge.rs`'s `bare`): its slot from the item, a slot at or past the
+  group's count left out before the stream table, then the repeat and
+  `gap` checks, then a record of its own, kind 2, with no key
+  (`srchi-marks.12`; `batch.rs`'s `Put::Mark`, `tail.rs`'s `Kind::Mark`).
+  Its answer is done with no version, sent when its record commits. The
+  warming passes over it, so it makes one stream probe and no key index
+  probe (CP3).
+- **Its apply**, from tail rows or from bytes, raises its slot's sequence
+  and its stream's mark, keeps its answer and makes no notice; a gain's
+  and a drop's fold give it a tail row. A committed bare mark to a slot at or
+  past the count is a kernel fault, and the panic names `srchi-marks.12`.
+- **`marks(h, f)`**, a view, gives each deriver's stream of name part `h`
+  with its slot and its applied mark, 0 until the apply notes it, never a
+  mark still in the tail (`srchi-marks.14`, in `streams.rs`'s `marks_of`,
+  which PK7 counts as a walk of every stream). Its form at the WASM seam
+  comes with the server's step S6.
+- Not built: `srchi-marks.6`, a marked write's refusal logged on its first
+  send too. It waits on the owner's answer to card 0011's question 5;
+  until then a marked write's refusal is placed as any write's.
+
+`tests/judge.rs`, `tests/lead.rs` and `apply.rs`'s and `streams.rs`'s
+unit tests hold them; the simulator's tables KM1 to KM7 but KM3 drive them
+through the door ([sim](../sim/README.md)).
 
 ## Rules the crate keeps
 
