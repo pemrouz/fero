@@ -119,6 +119,7 @@ pub mod judge;
 mod lead;
 pub mod line;
 mod link;
+mod live;
 pub mod node;
 mod overlay;
 pub mod place;
@@ -139,12 +140,16 @@ pub use chunks::{Chunks, Share};
 #[cfg(feature = "tally")]
 pub use effect::Judged;
 pub use effect::{Answer, CallUp, Effects, Notice, Reply, Span, Verdict};
+/// The live link's server half, which Node owns (server/DESIGN.md 2.11):
+/// its dials, causes and views, for Node's callers.
+pub use flow;
 pub use group::Group;
 pub use index::Index;
 pub use input::{Ask, Entry, GroupOpts, Input};
 pub use line::LineCall;
 pub use link::{Asks, BAD_SHAPE, ENDED, VERSION, WRONG_PROJECT};
-pub use node::{resource_id, Fact, Node, NodeIn, NodeOpts, NodeOut};
+pub use live::{Feed, FlowFault};
+pub use node::{resource_id, Fact, LogRead, Node, NodeIn, NodeOpts, NodeOut};
 pub use place::{KeyWords, Place};
 #[cfg(feature = "tally")]
 pub use tally::Tally;

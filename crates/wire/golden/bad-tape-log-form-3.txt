@@ -1,0 +1,7 @@
+= {"form":"tape-event","refused":"LogRead"}
+15                       # SHAPES 10.4 field 1 kind: 21, a log read (11.10)
+07                       # SHAPES 10.4 field 2 length: varint, 7 bytes of body
+00 00 00 00              # SHAPES 10.4 body: the link u32, local link 0
+03                       # SHAPES 10.4 body: the sub number varint, 3
+03                       # SHAPES 10.4 body: the form u8, 3, which SHAPES does not give (1 where the log starts, 2 an entry); refused
+07                       # SHAPES 10.4 body: a byte after it

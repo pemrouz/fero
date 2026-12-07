@@ -282,8 +282,24 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-sub-verb-0x32", BadEvent(Bad::NotOneMessage)),
     ("bad-tape-sub-length", BadEvent(Bad::NotOneMessage)),
     ("tape-sent", Case::Event(Event::Sent { link: 3, count: 1500 })),
+    (
+        "tape-log-from",
+        Case::Event(Event::LogFrom { link: 0, sub: 3, first: 120, cut: &[2, 7, 0, 0xac, 0x02, 0x01, 0x08, 5] }),
+    ),
+    ("tape-log-from-uncut", Case::Event(Event::LogFrom { link: 0, sub: 300, first: 1, cut: &[0] })),
+    ("tape-log-past", Case::Event(Event::Past { link: 5, sub: 3, index: 200, entry: Pointer { first: 40, count: 1 } })),
+    ("tape-log-past-empty", Case::Event(Event::Past { link: 0, sub: 3, index: 7, entry: NONE })),
+    ("bad-tape-log-form-0", BadEvent(Bad::LogRead)),
+    ("bad-tape-log-form-3", BadEvent(Bad::LogRead)),
+    ("bad-tape-log-cut-falls", BadEvent(Bad::LogRead)),
+    ("bad-tape-log-cut-twice", BadEvent(Bad::LogRead)),
+    ("bad-tape-log-cut-slot", BadEvent(Bad::LogRead)),
+    ("bad-tape-log-cut-short", BadEvent(Bad::Field(Refused::PastEnd))),
+    ("bad-tape-log-trailing", BadEvent(Bad::Trailing)),
+    ("bad-tape-log-past-two", BadEvent(Bad::LogRead)),
+    ("bad-tape-log-past-pointer-first", BadEvent(Bad::EmptyPointer)),
     ("bad-tape-kind-0", BadEvent(Bad::Kind)),
-    ("bad-tape-kind-21", BadEvent(Bad::Kind)),
+    ("bad-tape-kind-22", BadEvent(Bad::Kind)),
     ("bad-tape-trailing", BadEvent(Bad::Trailing)),
     ("bad-tape-length-long", BadEvent(Bad::Field(Refused::LongVarint))),
     (
@@ -389,6 +405,20 @@ mod json {
             Event::Sent { link, count } => {
                 format!("{{\"kind\":\"sent\",\"link\":{},\"count\":{}}}", num(link), num(count))
             }
+            Event::LogFrom { link, sub, first, cut } => format!(
+                "{{\"kind\":\"log-from\",\"link\":{},\"sub\":{},\"first\":{},\"cut\":{}}}",
+                num(link),
+                num(sub),
+                num(first),
+                hex(cut)
+            ),
+            Event::Past { link, sub, index, entry } => format!(
+                "{{\"kind\":\"past\",\"link\":{},\"sub\":{},\"index\":{},\"entry\":{}}}",
+                num(link),
+                num(sub),
+                num(index),
+                pointer(entry)
+            ),
         }
     }
 
@@ -597,8 +627,16 @@ fn one_of_each() -> Vec<Event<'static>> {
         Event::Sub { link: 0, message: &[0x30, 0, 3, 0, 0, 0, 2, 1, 0] },
         Event::Sub { link: 0, message: &[0x33, 0, 0, 0, 0, 0] },
         Event::Sent { link: 3, count: 1 << 30 },
+        Event::LogFrom { link: 0, sub: 1 << 40, first: u64::MAX, cut: CUT_EDGES },
+        Event::LogFrom { link: u32::MAX, sub: 0, first: 0, cut: &[0] },
+        Event::Past { link: 0, sub: 3, index: u64::MAX, entry: Pointer { first: u64::MAX, count: 1 } },
+        Event::Past { link: 1, sub: 3, index: 0, entry: NONE },
     ]
 }
+
+/// A cut at its edges: slots 0 and 4,095, the first and the last, with a
+/// sequence of 0 and the largest a `varint` holds.
+const CUT_EDGES: &[u8] = &[2, 0, 0, 0, 0xff, 0x0f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01];
 
 #[test]
 fn every_kind_is_written_with_the_length_it_says_and_read_back() {
@@ -696,7 +734,9 @@ fn a_wrong_byte_is_refused_where_it_is_not_cut() {
 
 #[test]
 fn a_refused_event_leaves_the_reader_where_it_was() {
-    for bytes in [&[0u8][..], &[21, 0], &[1, 3, 0, 0, 0], &[2, 9, 1, 0, 0, 0, 0, 0, 0, 0, 0], &[10, 5, 1, 0, 0, 0, 0]] {
+    for bytes in
+        [&[0u8][..], &[22, 0], &[21, 0], &[1, 3, 0, 0, 0], &[2, 9, 1, 0, 0, 0, 0, 0, 0, 0, 0], &[10, 5, 1, 0, 0, 0, 0]]
+    {
         let mut r = Reader::new(bytes);
         assert!(r.tape_event().is_err(), "{bytes:?}");
         assert_eq!(r.rest(), bytes);
@@ -879,5 +919,59 @@ fn a_tails_entries_with_no_batch_read_back_and_must_sit_inside_it_in_order() {
     assert_eq!(raft_fact(fact::APPLY, 10, Pointer { first: 40, count: 2 }, &[]), Err(Bad::Fact));
     for f in [fact::APPENDED, fact::COMMITTED, fact::LOST, fact::CUT, fact::LEADER] {
         assert_eq!(raft_fact(f, 10, Pointer { first: 40, count: 1 }, &[]), Err(Bad::Fact));
+    }
+}
+
+/// Writes a `LogFrom` of these positions, then reads it.
+fn log_from(positions: &[(u16, u64)]) -> Result<Vec<(u16, u64)>, Bad> {
+    let mut cut = Vec::new();
+    tape::put_cut(&mut cut, positions);
+    let mut out = Vec::new();
+    put_event(&mut out, &Event::LogFrom { link: 0, sub: 3, first: 1, cut: &cut });
+    match Reader::new(&out).tape_event()? {
+        Event::LogFrom { cut, .. } => Ok(tape::cut(cut).collect()),
+        e => panic!("read back as {e:?}"),
+    }
+}
+
+#[test]
+fn a_cut_names_each_slot_once_rising_inside_the_slots_and_an_entry_one_batch_at_most() {
+    // A cut reads back position for position, any sequence a `varint` holds.
+    for good in [&[][..], &[(0, 0)], &[(0, 1), (1, u64::MAX)], &[(7, 300), (2049, 5), (4095, 1 << 47)]] {
+        assert_eq!(log_from(good), Ok(good.to_vec()), "{good:?}");
+    }
+    let all: Vec<(u16, u64)> = (0..4096).map(|s| (s, u64::from(s))).collect();
+    assert_eq!(log_from(&all), Ok(all.clone()));
+    // Slots that fall or repeat, or one past 4,095, are refused.
+    for bad in [&[(9, 1), (8, 1)][..], &[(9, 1), (9, 2)], &[(4096, 1)], &[(0, 1), (u16::MAX, 1)], &[(5, 1), (0, 1)]] {
+        assert_eq!(log_from(bad), Err(Bad::LogRead), "{bad:?}");
+    }
+    // An entry holds one batch at most; none has a first chain number of 0.
+    let past = |entry: Pointer| {
+        let mut out = Vec::new();
+        put_event(&mut out, &Event::Past { link: 0, sub: 3, index: 9, entry });
+        Reader::new(&out).tape_event().map(|_| ())
+    };
+    assert_eq!(past(Pointer { first: 0, count: 0 }), Ok(()));
+    assert_eq!(past(Pointer { first: 7, count: 1 }), Ok(()));
+    assert_eq!(past(Pointer { first: u64::MAX, count: 1 }), Ok(()));
+    assert_eq!(past(Pointer { first: 7, count: 2 }), Err(Bad::LogRead));
+    assert_eq!(past(Pointer { first: 7, count: 0 }), Err(Bad::EmptyPointer));
+    // Each form, and only those, is read.
+    for f in 0..=255u8 {
+        let mut out = vec![kind::LOG, 6, 0, 0, 0, 0, 3, f];
+        if f == tape::log::FROM {
+            out[1] = 8;
+            out.extend_from_slice(&[1, 0]);
+        }
+        if f == tape::log::PAST {
+            out[1] = 16;
+            out.extend_from_slice(&[9, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        }
+        let read = Reader::new(&out).tape_event();
+        assert_eq!(read.is_ok(), f == tape::log::FROM || f == tape::log::PAST, "form {f}: {read:?}");
+        if read.is_err() {
+            assert_eq!(read, Err(Bad::LogRead), "form {f}");
+        }
     }
 }

@@ -19,6 +19,9 @@ switch = ["rule/switch"]
 tally = []
 
 [dependencies]
+# The server's half of the live link, which Node owns from step S3f
+# (server/DESIGN.md 2.11).
+flow = { path = "../flow" }
 rule = { path = "../rule" }
 wire = { path = "../wire" }
 
