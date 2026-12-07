@@ -101,7 +101,10 @@ fn each_rule_step_b4_marks_bites_in_the_apply_tables() {
     // notices or the rows after, and each goes red with each of the three
     // off: 7, 8 and 9. Since `srchi-marks.6` was built, the table of a
     // deriver's refusals reads a leader's rows after its apply too, so
-    // `row-store.1` turns 10 red.
+    // `row-store.1` turns 10 red. Since stage M's review the table of a
+    // deriver's bare marks applies a step of writes and a bare mark on the
+    // leader and a follower and reads the rows after, so each of the three
+    // turns it red too: 8, 9 and 11.
     for id in ["fold-all.1", "row-version.1", "row-store.1"] {
         let (code, out) = run(&["kernel-events", "--off", id]);
         assert_eq!(code, Some(0), "{out}");
@@ -113,9 +116,9 @@ fn each_rule_step_b4_marks_bites_in_the_apply_tables() {
             assert!(out.contains(&format!("table {table}: green, and red with {id} off: ")), "{id}: {out}");
         }
         let reds = match id {
-            "fold-all.1" => 7,
-            "row-version.1" => 8,
-            _ => 10,
+            "fold-all.1" => 8,
+            "row-version.1" => 9,
+            _ => 11,
         };
         assert!(
             out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 22 tables red\n")),
@@ -237,17 +240,27 @@ fn each_rule_stage_m_marks_bites_in_the_deriver_s_tables() {
     // reach these sites: the tables are their gate. `client-sessions.7`
     // shares `srchi-marks.6`'s expression, and with it off KM3's unmarked
     // first send is logged. Since stage M's review KM6 meets a `gap`, so
-    // `stream-numbers.6` turns it red too. A new copy stays green.
-    let ids: [(&str, &[&str], usize); 7] = [
+    // `stream-numbers.6` turns it red too; and KM1 holds a deriver's marked
+    // remove of a row not there, so `judged-writes.4` turns it red, and a
+    // copy of that remove after the commit, so `stream-numbers.7` does too.
+    // A new copy stays green.
+    let ids: [(&str, &[&str], usize); 8] = [
         ("srchi-marks.6", &["mark-refused (KM3)"], 1),
         ("client-sessions.7", &["mark-refused (KM3)"], 6),
         ("srchi-marks.12", &["mark-bare (KM4)", "marks-of (KM6)", "mark-new-leader (KM7)"], 3),
         ("srchi-marks.14", &["marks-of (KM6)"], 1),
         ("stream-numbers.6", &["mark-bare (KM4)", "marks-of (KM6)"], 5),
+        ("judged-writes.4", &["mark-write (KM1)"], 8),
         (
             "stream-numbers.7",
-            &["mark-repeat (KM2)", "mark-refused (KM3)", "mark-bare (KM4)", "mark-new-leader (KM7)"],
-            8,
+            &[
+                "mark-write (KM1)",
+                "mark-repeat (KM2)",
+                "mark-refused (KM3)",
+                "mark-bare (KM4)",
+                "mark-new-leader (KM7)",
+            ],
+            9,
         ),
         (
             "writer-judging.10",

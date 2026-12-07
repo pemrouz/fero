@@ -1632,7 +1632,11 @@ fn mark_done(number: u64, copy: u64) -> Said {
 /// KM1 (the deriver's design, 5.4): a marked write above the mark is
 /// judged as any write (stage M's M2). Its record carries bit 6 and the
 /// reader's stream; the mark rises at the log end, then at the apply,
-/// and a follower's apply of the same bytes raises its own.
+/// and a follower's apply of the same bytes raises its own. A marked
+/// remove of a row not there is logged as any remove of nothing
+/// (`judged-writes.4`), an outcome record with bit 6 that raises the mark,
+/// done at the commit with the row's version as it stands, and a copy
+/// after the commit gets that answer at once.
 fn mark_write(b: &mut Bench) -> Result<(), String> {
     let mut f = Bench::new();
     gain(b, 1);
@@ -1646,13 +1650,29 @@ fn mark_write(b: &mut Bench) -> Result<(), String> {
     let what = format!("one change record, bit 6 set, the reader's stream and mark: {got:?}");
     want(got == [(HAS_MARK, 0, deriver(7), n, None)], &what)?;
     want(mark_in(b, p, deriver(7), false) == Some(n), "the mark at the log end")?;
+    // A marked remove of a row never there: a record with no change.
+    let n2 = 4 * 256;
+    let nothing = Ask { stream: deriver(7), marked: true, before: n, ..remove("y", &[], n2) };
+    judge(b, core::slice::from_ref(&nothing));
+    want_judged(b, &[Verdict::Nothing(Version::ZERO)], &[], "a marked remove of a row not there")?;
+    let got = open_records(b, "the open batch")?;
+    let what = format!("a second record, an outcome with bit 6, the reader's stream and number: {got:?}");
+    let outcome = (HAS_MARK | (KIND_OUTCOME << 2), KIND_OUTCOME, deriver(7), n2, None);
+    want(got.len() == 2 && got.get(1) == Some(&outcome), &what)?;
+    want(mark_in(b, p, deriver(7), false) == Some(n2), "the remove raised the mark at the log end")?;
+    want(end_row(b, "y").is_none(), "and made no row")?;
+    let what = "both answers wait for the commit, the remove's with the version as it stands";
+    want(waiting(b) == [done(n, 0, 1), done(n2, 0, 0)], what)?;
     want(mark_in(b, p, deriver(7), true).is_none(), "no applied mark before the apply")?;
     let (sent, data) = seal_through(b, 2, 1, 1);
-    want(sent == [done(n, 0, 1)], &format!("the commit sends it done: {sent:?}"))?;
-    want(mark_in(b, p, deriver(7), true) == Some(n), "the applied mark after the apply")?;
+    want(sent == [done(n, 0, 1), done(n2, 0, 0)], &format!("the commit sends both done: {sent:?}"))?;
+    want(mark_in(b, p, deriver(7), true) == Some(n2), "the applied mark after the apply")?;
     apply(&mut f, 2, 1, &data);
-    want(mark_in(&f, p, deriver(7), true) == Some(n), "a follower's applied mark from the same bytes")?;
-    want(table_of(&f) == table_of(b) && rows_of(&f) == rows_of(b), "the follower's tables and rows are the leader's")
+    want(mark_in(&f, p, deriver(7), true) == Some(n2), "a follower's applied mark from the same bytes")?;
+    want(table_of(&f) == table_of(b) && rows_of(&f) == rows_of(b), "the follower's tables and rows are the leader's")?;
+    judge(b, &[nothing.copy(1)]);
+    want_judged(b, &[Verdict::Repeat], &[done(n2, 1, 0)], "a copy after the commit gets its kept answer at once")?;
+    want(records(b) == 0, "no record for a copy")
 }
 
 /// KM2: a copy of a marked write at or below the mark is a repeat, never
@@ -1768,6 +1788,8 @@ fn mark_refused(b: &mut Bench) -> Result<(), String> {
 /// and once the floor passes it is `skipped`. Its apply, from tail rows
 /// or from bytes, raises its slot's sequence and its mark and makes no
 /// notice. A slot the group does not have is left out, with no stream.
+/// A bare mark takes its own slot's sequence, slot 1's as well as slot
+/// 0's, and in a step among keyed writes it leaves each write its own key.
 fn mark_bare(b: &mut Bench) -> Result<(), String> {
     let mut f = Bench::new();
     gain(b, 1);
@@ -1810,7 +1832,38 @@ fn mark_bare(b: &mut Bench) -> Result<(), String> {
     want_judged(b, &[Verdict::Refused(LEFT_OUT)], &[left], "a slot past the group's count is left out")?;
     let streams = marks(b, NAME);
     want(streams.iter().all(|m| m.0 != past), &format!("no stream made for it: {streams:?}"))?;
-    want(records(b) == 1, "one record open: the second bare mark")
+    want(records(b) == 1, "one record open: the second bare mark")?;
+    // A bare mark to slot 1, after a plain write there, takes slot 1's
+    // next sequence; slot 0's stays.
+    let (p, np) = (p_slot(), 3 * 256 + 255);
+    let ps = u16::try_from(p).unwrap_or_default();
+    judge(b, &[set("w", &[], Value::Int(1), 1)]);
+    want_judged(b, &[Verdict::Taken(version(1))], &[], "a plain write to slot 1")?;
+    judge(b, &[bare(ps, np, 0)]);
+    want_judged(b, &[Verdict::Taken(version(2))], &[], "a bare mark to slot 1 takes slot 1's sequence")?;
+    let what = "slot 1's sequence rose, slot 0's did not";
+    want(seq_in(b, p, false) == Some(2) && seq_in(b, qs, false) == Some(2), what)?;
+    want(mark_in(b, p, deriver(7), false) == Some(np), "its mark in slot 1 at the log end")?;
+    let (sent, e3) = seal_through(b, 3, 1, 2);
+    let last = [done(1, 0, 1), mark_done(np, 0)];
+    want(sent.ends_with(&last), &format!("the commit sends both done: {sent:?}"))?;
+    want(seq_in(b, p, true) == Some(2) && seq_in(b, qs, true) == Some(2), "the applied sequences of both slots")?;
+    want(mark_in(b, p, deriver(7), true) == Some(np), "the applied mark in slot 1")?;
+    // One step: a write to a new key, a bare mark, and a field write to
+    // the key guarded by the first write's version.
+    let nq = 5 * 256 + 255;
+    let step = [set("v", &[], obj(&[("a", 1)]), 2), bare(q, nq, n2), set("v", &["a"], Value::Int(2), 3).guard(3)];
+    judge(b, &step);
+    let what = "a write, a bare mark, and a guarded field write to the same key";
+    want_judged(b, &[Verdict::Taken(version(3)), Verdict::Taken(version(3)), Verdict::Taken(version(4))], &[], what)?;
+    let (sent, e4) = seal_through(b, 4, 1, 3);
+    let what = format!("the commit sends each done, in order: {sent:?}");
+    want(sent == [done(2, 0, 3), mark_done(nq, 0), done(3, 0, 4)], &what)?;
+    want(seq_in(b, p, true) == Some(4) && seq_in(b, qs, true) == Some(3), "the applied sequences after the step")?;
+    want_rows(b, &[("v", 4, obj(&[("a", 2)])), ("w", 1, Value::Int(1))], "the rows after the step")?;
+    apply(&mut f, 3, 1, &e3);
+    apply(&mut f, 4, 1, &e4);
+    want(table_of(&f) == table_of(b) && rows_of(&f) == rows_of(b), "the follower's tables and rows are the leader's")
 }
 
 /// The body of an `ASK` with `stream` and one write, marked or not, read
