@@ -586,8 +586,9 @@ fn each_refusal_is_named() {
         cases.push((check_answer(0, runs, 255), Refused::BadLayout));
     }
     cases.push((check_answer(0, &[(0, 4096, 0, 0)], 0), Refused::BadCode));
-    // SUB: a selector, a mode, a one-time read in log mode, an empty key,
-    // a cursor out of order, a slot past 4,095, a count past 4,096.
+    // SUB: a selector, a partition's, a mode, a one-time read in log mode,
+    // an empty key, a cursor out of order, a slot past 4,095, a count past
+    // 4,096.
     let sub = |selector: u8, mode: u8, cursor: &[u8], key: &[u8]| {
         let mut b = vec![1];
         b.extend_from_slice(&RES);
@@ -598,6 +599,8 @@ fn each_refusal_is_named() {
     };
     assert!(again(&sub(1, 1, &[0], &[])).is_ok());
     cases.push((sub(4, 1, &[0], &[]), Refused::BadCode));
+    // A partition's link, with its key: slice 4's, until the owner rules.
+    cases.push((sub(2, 1, &[0], &[1, 1, 1, b'a']), Refused::BadCode));
     cases.push((sub(1, 3, &[0], &[]), Refused::BadCode));
     cases.push((sub(3, 2, &[0], &[1, 1, 1, b'a']), Refused::BadCode));
     cases.push((sub(3, 1, &[0], &[0]), Refused::EmptyKey));

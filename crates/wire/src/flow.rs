@@ -5,8 +5,12 @@
 //! cursor's slots (3.3 fields 4 to 6, empty for "from now"), then the
 //! selector's body: for kinds 2 and 3, a partition's key as 5.1's row-key
 //! list. No flag in slice 1. Selector kinds read here: 1 the whole
-//! resource, 2 one partition (slice 4's, its body drawn) and 3 a one-time
-//! read, which is a `SUB` in state mode (11.8); modes 1 `state` and 2 `log`.
+//! resource and 3 a one-time read, which is a `SUB` in state mode (11.8);
+//! modes 1 `state` and 2 `log`. Kind 2, one partition's link, is slice 4's
+//! in 11.8, and whether slice 1 takes it is an owner's question (client
+//! DESIGN 7.3 item 3), so until it is answered kind 2 is refused as a code
+//! this field does not name; its body would be a partition's key, as kind
+//! 3's is.
 //!
 //! **`SNAP`**, a picture: the sub number, the format (`u16`, 1), the part
 //! in the flags (bit 0 first, bit 1 last), the picture's place (3.3 fields
@@ -56,7 +60,8 @@ use crate::Refused;
 
 /// Selector kind 1: the whole resource.
 pub const WHOLE: u8 = 1;
-/// Selector kind 2: one partition (slice 4).
+/// Selector kind 2: one partition (slice 4). The reader refuses it until
+/// the owner rules whether slice 1 takes it.
 pub const PARTITION: u8 = 2;
 /// Selector kind 3: a one-time read of one partition, in state mode.
 pub const ONE_READ: u8 = 3;
@@ -95,7 +100,7 @@ pub struct Sub<'a> {
     pub sub: u64,
     /// Field 2.
     pub resource: [u8; 16],
-    /// Field 3: 1, 2 or 3.
+    /// Field 3: 1 or 3.
     pub selector: u8,
     /// Field 4: 1 or 2.
     pub mode: u8,
@@ -103,7 +108,7 @@ pub struct Sub<'a> {
     pub group: u16,
     /// Field 6: the cursor's slots; none for "from now".
     pub cursor: Slots<'a>,
-    /// Field 7: for selector kinds 2 and 3, the partition's key.
+    /// Field 7: for selector kind 3, the partition's key.
     pub key: Option<Steps<'a>>,
 }
 
@@ -151,8 +156,9 @@ fn row_key<'a>(r: &mut Reader<'a>) -> Result<Steps<'a>, Refused> {
 /// refused any.
 ///
 /// # Errors
-/// [`Refused::BadCode`] for a selector kind other than 1 to 3, a mode other
-/// than 1 or 2, or a one-time read in log mode; [`Refused::EmptyKey`] for a
+/// [`Refused::BadCode`] for a selector kind other than 1 or 3 (2, a
+/// partition's link, waits for the owner), a mode other than 1 or 2, or a
+/// one-time read in log mode; [`Refused::EmptyKey`] for a
 /// partition's key with no step; [`Refused::Trailing`]; and as
 /// [`Reader::slots`] and the readers of each field.
 pub fn sub(body: &[u8]) -> Result<Sub<'_>, Refused> {
@@ -161,9 +167,7 @@ pub fn sub(body: &[u8]) -> Result<Sub<'_>, Refused> {
     let resource = r.take16()?;
     let selector = r.u8()?;
     let mode = r.u8()?;
-    if !matches!(selector, WHOLE | PARTITION | ONE_READ)
-        || !matches!(mode, STATE | LOG)
-        || (selector == ONE_READ && mode != STATE)
+    if !matches!(selector, WHOLE | ONE_READ) || !matches!(mode, STATE | LOG) || (selector == ONE_READ && mode != STATE)
     {
         return Err(Refused::BadCode);
     }
