@@ -8,14 +8,34 @@
 //! Node takes a call as given. A call that fills a buffer carries it, and
 //! `NodeOut::line` says how many bytes it filled.
 //!
-//! As built at S3a, Node does nothing with a drain, since the caller copies
-//! the tape, and every other call panics after its record, naming the step
-//! that builds it (server/DESIGN.md 6).
+//! As built at S3b (server/DESIGN.md 2.5): a take gathers the items in
+//! pick 16's order and hands whole items; a read gives forms 1 and 2 as of
+//! the last take; a listen switches both groups' notices; an open makes a
+//! resource's two groups, and a close forgets them. Node does nothing with
+//! a drain, since the caller copies the tape. A hand-in and a local
+//! subscription panic after their record, naming the step that builds
+//! them, and so do a read's forms 3 to 5.
 
-use wire::num::{ix64, len64};
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use wire::num::{ix, ix64, len64, put_u16, put_u32, put_varint};
 use wire::tape::Event;
+use wire::version::put_position;
+use wire::Reader;
 
-use crate::node::NodeOut;
+use crate::chunks::Chunks;
+use crate::input::Input;
+use crate::node::{made, resource_id, Node, NodeOut, Resource, SPLIT};
+use crate::route::LAYOUT;
+
+/// SHAPES 10.3's item kinds Node makes at S3b.
+const LEADERSHIP: u8 = 3;
+const NOTICES: u8 = 7;
+const OPENED: u8 = 10;
+
+/// The low 12 bits of a partition's hash: its slot of 4,096 (SHAPES 2).
+const MASK: u16 = 4095;
 
 /// One call over the line: calls 1 to 3 and 5 to 8 of SHAPES 10.1. Call 4,
 /// read health, is 1b's.
@@ -103,19 +123,252 @@ impl LineCall<'_> {
     }
 }
 
-/// Takes a call, after its record. As built at S3a a drain does nothing in
-/// Node and fills nothing; every other call panics, naming its step.
-pub(crate) fn take(call: &mut LineCall<'_>, out: &mut NodeOut) {
-    match call {
-        LineCall::Drain { .. } => out.line = 0,
-        LineCall::HandIn(_) => not_built("HandIn", "S5a"),
-        LineCall::Sub { .. } => not_built("Sub", "S3f"),
-        LineCall::Take(_) => not_built("Take", "S3b"),
-        LineCall::Read { .. } => not_built("Read", "S3b"),
-        LineCall::Listen { .. } => not_built("Listen", "S3b"),
-        LineCall::Open { .. } => not_built("Open", "S3b"),
-        LineCall::Close { .. } => not_built("Close", "S3b"),
+impl Node {
+    /// Takes a call, after its record.
+    pub(crate) fn call(&mut self, call: &mut LineCall<'_>, out: &mut NodeOut) {
+        match call {
+            LineCall::Drain { .. } => out.line = 0,
+            LineCall::HandIn(_) => not_built("HandIn", "S5a"),
+            LineCall::Sub { .. } => not_built("Sub", "S3f"),
+            LineCall::Take(buf) => out.line = self.take(buf),
+            LineCall::Read { resource, form, operands, buf } => out.line = self.read(*resource, *form, operands, buf),
+            LineCall::Listen { resource, on, .. } => self.listen(*resource, *on),
+            LineCall::Open { name, .. } => out.line = self.open(name),
+            LineCall::Close { resource } => self.close(*resource),
+        }
     }
+
+    /// Call 8, an open: the resource's number, made the first time its
+    /// name is opened, with its id and its two groups over one `Chunks`.
+    /// Node reads nothing in the options at S3b.
+    fn open(&mut self, name: &str) -> u64 {
+        if let Some(&number) = self.names.get(name) {
+            return number;
+        }
+        let id = resource_id(&self.project, name);
+        assert!(!self.ids.contains_key(&id), "kernel: two names of one project hash to one resource id");
+        let number = self.next;
+        self.next += 1;
+        let groups = [made(id, 0), made(id, 1)];
+        let r = Resource { id, name: String::from(name), chunks: Chunks::new(), groups, opened: false };
+        self.resources.insert(number, r);
+        self.ids.insert(id, number);
+        self.names.insert(String::from(name), number);
+        number
+    }
+
+    /// Call 8, a close: the resource and its groups go, with what waits on
+    /// them.
+    fn close(&mut self, number: u64) {
+        let r = self
+            .resources
+            .remove(&number)
+            .expect("kernel: a close of a resource not open is the caller's fault (server/DESIGN.md 2.5)");
+        self.ids.remove(&r.id);
+        self.names.remove(&r.name);
+        self.relays.closed(number);
+        self.leads.retain(|l| l.resource != number);
+    }
+
+    /// Call 7, a listen: both groups' notices switch at the next take.
+    fn listen(&mut self, number: u64, on: bool) {
+        let r = self
+            .resources
+            .get_mut(&number)
+            .expect("kernel: a listen to a resource not open is the caller's fault (server/DESIGN.md 2.5)");
+        for h in &mut r.groups {
+            h.g.step(&mut r.chunks, Input::Listen(on), &mut self.fx);
+        }
+    }
+
+    /// Call 6, a read, as of the last take, in forms 1 and 2; the bytes it
+    /// filled in `buf`, or 0 when they do not fit.
+    fn read(&mut self, number: u64, form: u8, operands: &[u8], buf: &mut [u8]) -> u64 {
+        let r = self
+            .resources
+            .get(&number)
+            .expect("kernel: a read of a resource not open is the caller's fault (server/DESIGN.md 2.5)");
+        let mut o = core::mem::take(&mut self.msg);
+        o.clear();
+        let mut rd = Reader::new(operands);
+        let bad = "kernel: a read's operands that do not read are the caller's fault";
+        let (mut room, mut key_room) = (Vec::new(), Vec::new());
+        match form {
+            // By key: per key, 1, its row number, version and bytes, or 0.
+            1 => {
+                for _ in 0..rd.varint().expect(bad) {
+                    let key = rd.steps().expect(bad);
+                    let slot = key.slot(MASK).expect("kernel: a read's key holds its partition");
+                    let h = &r.groups[ix(u32::from(u32::from(slot) >= SPLIT))];
+                    match h.g.read_row(&r.chunks, key.bytes(), &mut room) {
+                        Some((row, version, bytes)) => {
+                            o.push(1);
+                            put_varint(&mut o, u64::from(row));
+                            put_position(&mut o, version);
+                            o.extend_from_slice(bytes);
+                        }
+                        None => o.push(0),
+                    }
+                }
+            }
+            // By number: per number, its place's key (a count of 0 for no
+            // place), then 1 with the version and bytes, or 0.
+            2 => {
+                let mut key = Vec::new();
+                for _ in 0..rd.varint().expect(bad) {
+                    // A number past a `u32` names no place.
+                    let row = u32::try_from(rd.varint().expect(bad)).ok();
+                    let mut found = None;
+                    for h in row.map_or(&r.groups[..0], |_| &r.groups[..]) {
+                        if let Some(k) = h.g.key_at(&r.chunks, row.unwrap_or_default(), &mut key_room) {
+                            key.clear();
+                            key.extend_from_slice(k);
+                            found = Some(h);
+                            break;
+                        }
+                    }
+                    let Some(h) = found else {
+                        put_varint(&mut o, 0);
+                        continue;
+                    };
+                    o.extend_from_slice(&key);
+                    match h.g.read(&r.chunks, &key, &mut room) {
+                        Some((version, bytes)) => {
+                            o.push(1);
+                            put_position(&mut o, version);
+                            o.extend_from_slice(bytes);
+                        }
+                        None => o.push(0),
+                    }
+                }
+            }
+            3 | 4 => not_built("Read in forms 3 and 4", "S6"),
+            5 => not_built("Read in form 5", "M2"),
+            _ => panic!("kernel: a read in form {form} is the caller's fault (SHAPES 10.1 call 6)"),
+        }
+        assert!(rd.is_done(), "{bad}");
+        let filled = if len64(&o) <= len64(buf) {
+            buf[..o.len()].copy_from_slice(&o);
+            len64(&o)
+        } else {
+            0
+        };
+        self.msg = o;
+        filled
+    }
+
+    /// Call 2, a take: whole items, in order, as many as fit in `buf`; the
+    /// bytes it filled. With none left from an earlier take it gathers
+    /// first.
+    fn take(&mut self, buf: &mut [u8]) -> u64 {
+        if self.handed >= len64(&self.items) {
+            self.gather();
+        }
+        let (start, end) = (self.handed, len64(&self.items));
+        let room = len64(buf);
+        let mut at = start;
+        while at < end {
+            let k = ix64(at);
+            let len = u32::from_le_bytes([self.items[k + 1], self.items[k + 2], self.items[k + 3], self.items[k + 4]]);
+            let next = at + 5 + u64::from(len);
+            if next - start > room {
+                break;
+            }
+            at = next;
+        }
+        if at == start && start < end {
+            let k = ix64(start);
+            let len = u32::from_le_bytes([self.items[k + 1], self.items[k + 2], self.items[k + 3], self.items[k + 4]]);
+            panic!(
+                "kernel: a take of {room} bytes cannot hold the next item, {} bytes long: the caller's fault \
+                 (server/DESIGN.md 2.5)",
+                u64::from(len) + 5
+            );
+        }
+        buf[..ix64(at - start)].copy_from_slice(&self.items[ix64(start)..ix64(at)]);
+        self.handed = at;
+        at - start
+    }
+
+    /// Gathers the items a take hands (pick 16's order): the leadership
+    /// events, then each group's notices, in resource number and group
+    /// order, then each resource held and applied since.
+    fn gather(&mut self) {
+        let mut items = core::mem::take(&mut self.items);
+        items.clear();
+        self.handed = 0;
+        for l in core::mem::take(&mut self.leads) {
+            let Some(r) = self.resources.get(&l.resource) else { continue };
+            item(&mut items, LEADERSHIP, |b| {
+                put_group(b, &r.id, l.group);
+                b.push(u8::from(l.gained));
+                put_varint(b, l.term);
+            });
+        }
+        for r in self.resources.values_mut() {
+            for h in &mut r.groups {
+                h.g.step(&mut r.chunks, Input::Take, &mut self.fx);
+                h.made = false;
+                let fx = &self.fx;
+                if fx.notices.is_empty() {
+                    continue;
+                }
+                let group = h.g.opts().group;
+                item(&mut items, NOTICES, |b| {
+                    put_group(b, &r.id, group);
+                    for n in &fx.notices {
+                        b.push(n.flags);
+                        put_varint(b, u64::from(n.row));
+                        put_position(b, n.version);
+                        if let Some(s) = n.bytes {
+                            b.extend_from_slice(&fx.arena[ix(s.at)..ix(s.at) + ix(s.len)]);
+                        }
+                    }
+                });
+            }
+        }
+        for (&number, r) in &mut self.resources {
+            if !r.ready() {
+                continue;
+            }
+            r.opened = true;
+            let mut rows = 0u64;
+            for h in &r.groups {
+                h.g.read_pass(&r.chunks, &mut |_, _, _, _| rows += 1);
+            }
+            item(&mut items, OPENED, |b| {
+                put_varint(b, number);
+                b.extend_from_slice(&r.id);
+                put_varint(b, len64(&LAYOUT));
+                for run in &LAYOUT {
+                    put_u16(b, run.first);
+                    put_varint(b, run.len);
+                    put_u16(b, run.group);
+                    b.extend_from_slice(&[0; 4]);
+                }
+                put_varint(b, rows);
+            });
+        }
+        self.items = items;
+    }
+}
+
+/// Appends one item (SHAPES 10.3): its kind, its body's length as a `u32`,
+/// and the body `body` writes.
+fn item(out: &mut Vec<u8>, kind: u8, body: impl FnOnce(&mut Vec<u8>)) {
+    out.push(kind);
+    let at = out.len();
+    put_u32(out, 0);
+    body(out);
+    let len = u32::try_from(out.len() - at - 4).expect("kernel: an item's body is under 4 GiB");
+    out[at..at + 4].copy_from_slice(&len.to_le_bytes());
+}
+
+/// A group as SHAPES 10.4 writes it: the resource id, then the group's
+/// number as a `u16`: 18 bytes.
+fn put_group(out: &mut Vec<u8>, id: &[u8; 16], group: u16) {
+    out.extend_from_slice(id);
+    put_u16(out, group);
 }
 
 /// The panic of a call whose function is not built yet, as the door's.

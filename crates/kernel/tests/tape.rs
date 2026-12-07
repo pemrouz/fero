@@ -2,15 +2,19 @@
 //! input a row, with no world.
 //!
 //! - Each input Node takes goes on the tape as `wire`'s golden file of its
-//!   event says, byte for byte; a call or a fact Node does not take yet
-//!   panics after its record, and its row checks the same bytes.
+//!   event says, byte for byte; a call Node does not take yet, and a call
+//!   or a fact that names a resource a new Node has not opened, panics
+//!   after its record, and its row checks the same bytes (as built at
+//!   S3b). A read, a listen and a close of a resource opened go on the
+//!   tape as their events.
 //! - The header goes first; a tape of two inputs is `tape-file.txt`.
 //! - The digest folds each step's effects in RECORDER 2.4's order, worked
 //!   out here with a hash of this file's own, and goes on every `every`
 //!   steps, and once more at a clean stop.
 //! - Wall 2: each step's effects are the same with a tape and without.
 //! - The fault table: after an input that panics, the tape's last event is
-//!   that input, whole.
+//!   that input, whole; among them the apply of a batch whose checksum is
+//!   wrong (`batch-checksum.1`).
 //!
 //! Every tape a row writes reads whole with `wire::tape::read`. Each of
 //! `input-recorder.1`, `.2`, `.3` and `.6` is switched off in a copy of
@@ -25,7 +29,8 @@ use std::fs;
 use std::panic::catch_unwind;
 use std::path::Path;
 
-use kernel::{Entry, Fact, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape};
+use kernel::{resource_id, Entry, Fact, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape};
+use wire::answer::Member;
 use wire::link::{put_hello, Hello, Role};
 use wire::tape::{self, Event, Header};
 
@@ -39,7 +44,10 @@ const HEADER: Header = Header { epoch: 3, member: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10
 /// A header's bytes: SHAPES 6.2.
 const HEADER_LEN: usize = 36;
 
-const OPTS: NodeOpts<'static> = NodeOpts { project: "shop", member: [1; 16], seed: [7; 16] };
+/// A cluster of one: this server.
+const MEMBERS: [Member<'static>; 1] = [Member { peer: 1, id: [1; 16], address: "me:1" }];
+
+const OPTS: NodeOpts<'static> = NodeOpts { project: "shop", member: [1; 16], seed: [7; 16], members: &MEMBERS };
 
 /// Every rule on, then, in a copy of this binary, the one its caller names
 /// off.
@@ -101,7 +109,8 @@ fn read<'a>(form: u8, operands: &'a [u8], buf: &'a mut [u8]) -> NodeIn<'a> {
 const BATCH: &[u8] = &[0xb0, 0xb1, 0xb2];
 
 /// Each golden file of an input Node takes, with the input it records, and
-/// whether Node panics on it at S3a.
+/// whether Node panics on it on a new Node: as built at S3b, a call not
+/// built yet, and a call or a fact naming a resource not open.
 #[test]
 fn each_input_goes_on_the_tape_as_its_golden_file() {
     let frame = hex("f501000006000000aabbccdd030000000000");
@@ -123,7 +132,7 @@ fn each_input_goes_on_the_tape_as_its_golden_file() {
         ("tape-sent", NodeIn::Sent { link: 3, count: 1500 }, false),
         ("tape-tick", NodeIn::Tick { steady_ns: 5_000_000, wall_ms: 1_700_000_000_005 }, false),
         ("tape-hand-in", NodeIn::Line(LineCall::HandIn(&[1, 2, 3, 4, 5])), true),
-        ("tape-take", NodeIn::Line(LineCall::Take(&mut take)), true),
+        ("tape-take", NodeIn::Line(LineCall::Take(&mut take)), false),
         ("tape-drain", NodeIn::Line(LineCall::Drain { room: 4096 }), false),
         ("tape-read-key", read(1, &ops[0], r1), true),
         ("tape-read-number", read(2, &ops[1], r2), true),
@@ -133,7 +142,7 @@ fn each_input_goes_on_the_tape_as_its_golden_file() {
         ("tape-read-marks", read(5, &ops[5], r6), true),
         ("tape-listen", NodeIn::Line(LineCall::Listen { resource: 3, on: true, fields: &[1, 1, 1, 1, 0x61] }), true),
         ("tape-listen-off", NodeIn::Line(LineCall::Listen { resource: 3, on: false, fields: &[0] }), true),
-        ("tape-open", NodeIn::Line(LineCall::Open { name: "orders", options: &[8, 1, 1, 0x61, 5, 2] }), true),
+        ("tape-open", NodeIn::Line(LineCall::Open { name: "orders", options: &[8, 1, 1, 0x61, 5, 2] }), false),
         ("tape-close", NodeIn::Line(LineCall::Close { resource: 300 }), true),
         ("tape-sub", NodeIn::Line(LineCall::Sub { link: 0, message: &[0x30, 0, 3, 0, 0, 0, 2, 1, 0] }), true),
         ("tape-sub-end", NodeIn::Line(LineCall::Sub { link: 0, message: &[0x33, 0, 0, 0, 0, 0] }), true),
@@ -317,18 +326,25 @@ fn a_tape_off_records_nothing_and_changes_no_effect() {
 /// Runs `inputs` on a new Node until one panics, and gives the tape's
 /// events and whether one panicked.
 fn until_a_panic(inputs: Vec<NodeIn<'_>>) -> (Vec<Vec<u8>>, bool) {
+    let (events, said) = said_until_a_panic(inputs);
+    (events, said.is_some())
+}
+
+/// As [`until_a_panic`], with what the panic said.
+fn said_until_a_panic(inputs: Vec<NodeIn<'_>>) -> (Vec<Vec<u8>>, Option<String>) {
     start();
     let mut node = Node::new(&OPTS);
     let mut tape = Tape::new(&HEADER, 1 << 20);
     let mut out = NodeOut::default();
-    let mut panicked = false;
+    let mut said = None;
     for i in inputs {
-        if catch_unwind(AssertUnwindSafe(|| node.step(i, &mut tape, &mut out))).is_err() {
-            panicked = true;
+        if let Err(e) = catch_unwind(AssertUnwindSafe(|| node.step(i, &mut tape, &mut out))) {
+            let text = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()));
+            said = Some(text.unwrap_or_default());
             break;
         }
     }
-    (events(&tape), panicked)
+    (events(&tape), said)
 }
 
 /// An event's bytes.
@@ -341,15 +357,23 @@ fn event(e: &Event<'_>) -> Vec<u8> {
 #[test]
 fn the_fault_table_ends_with_the_input_that_panicked() {
     let up = hello("shop", Role::Client, [0; 16]);
-    let mut buf = [0u8; 8];
-    let rows: Vec<(Vec<NodeIn<'_>>, Event<'_>)> = vec![
+    let hand = [1u8, 2, 3];
+    // The planted row: a batch whose checksum's last byte is flipped,
+    // applied as group 0's first entry (`batch-checksum.1`).
+    let id = resource_id("shop", "orders");
+    let mut bad = sealed(&id);
+    *bad.last_mut().unwrap() ^= 1;
+    let entry = Entry { index: 1, term: 1, data: &bad };
+    let rows: Vec<(Vec<NodeIn<'_>>, Event<'_>, &str)> = vec![
         (
             vec![NodeIn::LinkUp { link: 1, hello: &up }, NodeIn::LinkUp { link: 1, hello: &up }],
             Event::LinkUp { link: 1, hello: &up },
+            "which is up",
         ),
         (
-            vec![NodeIn::Tick { steady_ns: 1, wall_ms: 2 }, NodeIn::Line(LineCall::Take(&mut buf))],
-            Event::Take { room: 8 },
+            vec![NodeIn::Tick { steady_ns: 1, wall_ms: 2 }, NodeIn::Line(LineCall::HandIn(&hand))],
+            Event::HandIn(&hand),
+            "HandIn is not built yet",
         ),
         (
             vec![
@@ -365,14 +389,114 @@ fn the_fault_table_ends_with_the_input_that_panicked() {
                 entries: (0, 0).into(),
                 no_batch: &[],
             },
+            "a resource not open",
+        ),
+        (
+            vec![
+                NodeIn::Line(LineCall::Open { name: "orders", options: &[8, 0] }),
+                NodeIn::Raft { resource: id, group: 0, fact: Fact::Committed { index: 1 } },
+                NodeIn::Raft { resource: id, group: 0, fact: Fact::Apply { entry, first: 7 } },
+            ],
+            Event::Raft {
+                group: tape::Group { resource: id, group: 0 },
+                fact: tape::fact::APPLY,
+                index: 1,
+                term: 1,
+                target: 0,
+                entries: (7, 1).into(),
+                no_batch: &[],
+            },
+            "batch-checksum.1: entry 1 does not read as a batch: BadCrc",
         ),
     ];
-    for (n, (inputs, last)) in rows.into_iter().enumerate() {
-        let (events, panicked) = until_a_panic(inputs);
-        assert!(panicked, "row {n}: nothing panicked");
-        assert_eq!(events.len(), 2, "row {n}: not both inputs on the tape");
+    for (n, (inputs, last, why)) in rows.into_iter().enumerate() {
+        let count = inputs.len();
+        let (events, said) = said_until_a_panic(inputs);
+        let said = said.unwrap_or_else(|| panic!("row {n}: nothing panicked"));
+        assert!(said.contains(why), "row {n}: the panic said {said:?}");
+        assert_eq!(events.len(), count, "row {n}: not every input on the tape");
         assert_eq!(events.last().unwrap(), &event(&last), "row {n}: the last event is not the input that panicked");
     }
+}
+
+/// A batch of one record, as a leader of group 0 of the resource `id`
+/// seals it: a write judged on a Node that leads, sealed at its step's
+/// end.
+fn sealed(id: &[u8; 16]) -> Vec<u8> {
+    start();
+    let mut node = Node::new(&OPTS);
+    let (mut tape, mut out) = (Tape::off(), NodeOut::default());
+    node.step(NodeIn::Line(LineCall::Open { name: "orders", options: &[8, 0] }), &mut tape, &mut out);
+    let gained = Fact::Gained { term: 1, tail: &[], first: 0 };
+    node.step(NodeIn::Raft { resource: *id, group: 0, fact: gained }, &mut tape, &mut out);
+    let h = hello("shop", Role::Client, [0; 16]);
+    node.step(NodeIn::LinkUp { link: 1, hello: &h }, &mut tape, &mut out);
+    let mut ask = Vec::new();
+    let head = wire::ask::AskHead {
+        ask: 0,
+        kind: wire::ask::AskKind::Write,
+        resource: *id,
+        check: None,
+        stream: 5,
+        number: 1,
+        floor: 0,
+        copy: 0,
+        time_left: 1000,
+        before: 0,
+        stage: 0,
+        path: wire::ask::NO_PATH,
+        count: 1,
+    };
+    let at = wire::ask::begin_ask(&mut ask, &head);
+    // A partition of group 0: slot below 2,048.
+    let p = (b'a'..=b'z').find(|c| wire::slot::slot_of(&[*c], 4095) < 2048).unwrap();
+    let p = [p];
+    let rows = [wire::change::Step::Text(core::str::from_utf8(&p).unwrap()), wire::change::Step::Text("r")];
+    wire::ask::put_ask_write(
+        &mut ask,
+        wire::change::Type::Update,
+        &rows,
+        &[],
+        None,
+        Some(&[1]),
+        wire::ask::Guard::None,
+    );
+    wire::frame::end_message(&mut ask, at, 0).unwrap();
+    let mut f = Vec::new();
+    wire::frame::begin(&mut f);
+    f.extend_from_slice(&ask);
+    wire::frame::seal(&mut f, 1, &[]).unwrap();
+    node.step(NodeIn::Frame { link: 1, bytes: &f }, &mut tape, &mut out);
+    assert_eq!(out.proposals.len(), 1, "the write's batch goes to Raft at its step's end");
+    out.proposals.remove(0).2
+}
+
+/// A read, a listen and a close of a resource opened go on the tape as
+/// their events, after the open's.
+#[test]
+fn a_read_a_listen_and_a_close_of_a_resource_open_go_on_the_tape() {
+    start();
+    let mut node = Node::new(&OPTS);
+    let mut tape = Tape::new(&HEADER, 1 << 20);
+    let mut out = NodeOut::default();
+    let mut buf = [0u8; 64];
+    let ops = hex("0201010275310102ac02");
+    node.step(NodeIn::Line(LineCall::Open { name: "orders", options: &[8, 0] }), &mut tape, &mut out);
+    assert_eq!(out.line, 1);
+    node.step(
+        NodeIn::Line(LineCall::Read { resource: 1, form: 1, operands: &ops, buf: &mut buf }),
+        &mut tape,
+        &mut out,
+    );
+    node.step(NodeIn::Line(LineCall::Listen { resource: 1, on: true, fields: &[0] }), &mut tape, &mut out);
+    node.step(NodeIn::Line(LineCall::Close { resource: 1 }), &mut tape, &mut out);
+    let want = [
+        Event::Open { name: "orders", options: &[8, 0] },
+        Event::Read { resource: 1, room: 64, form: 1, operands: &ops },
+        Event::Listen { resource: 1, on: true, fields: &[0] },
+        Event::Close { resource: 1 },
+    ];
+    assert_eq!(events(&tape), want.iter().map(event).collect::<Vec<_>>());
 }
 
 #[test]

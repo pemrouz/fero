@@ -1,5 +1,7 @@
-//! Node's links and frames (server/DESIGN.md 5.3, as built at S3a): the
-//! tables N-link and N-frame, one input a row, with no world.
+//! Node's links and frames (server/DESIGN.md 5.3, as built at S3a) and its
+//! routing, relays, refusals and wake (as built at S3b): the tables N-link,
+//! N-frame, N-route, N-relay, N-refuse and N-wake, one input a row, with no
+//! world, on a Node of a cluster of three whose Raft facts a row hands in.
 //!
 //! - N-link: a client's and a member's `HELLO` bring a link up; another
 //!   project closes it `wrong-project`; a `HELLO` that does not read, or of
@@ -13,9 +15,25 @@
 //!   in a form with one meaning is kept in its legal form, from `wire`'s
 //!   `again-` files; a frame past the cap, of another version, or with a
 //!   byte flipped closes the link.
+//! - N-route: a hint and a write whose check passed get field 12; a check
+//!   that fails gets `wrong-cluster` alone; a write at the leader is judged
+//!   there, its batch proposed at the step's end and its answer sent at its
+//!   commit; each write goes to the group its slot names; a call and a
+//!   bare mark are dropped.
+//! - N-relay: a client's write to a group another server leads is
+//!   forwarded once on that server's member link, and its answer comes
+//!   back under the client's own ask number; a relayed `moved` keeps its
+//!   `where`; a relayed refusal goes back and the copy is not forwarded
+//!   again; a deadline answers `unknown`; a late answer, and one for a
+//!   client gone, go nowhere.
+//! - N-refuse: no leader known, or a relayed copy here, is refused at once;
+//!   the judge's refusals go out, the left-out code as `bad-shape`; a loss
+//!   answers `unknown` and a drop `moved` to its target or `no-leader`.
+//! - N-wake: a wake when an item waits and the main thread has taken since
+//!   the last; none at a take; the take's items in order, whole.
 //!
-//! Each of N6 and N8 to N11 is switched off in a copy of this test binary,
-//! which must fail (the kernel's DESIGN 5.4, gate 10).
+//! Each of N1 to N11 is switched off in a copy of this test binary, which
+//! must fail (the kernel's DESIGN 5.4, gate 10).
 
 #[allow(dead_code)]
 mod common;
@@ -25,20 +43,36 @@ use std::fs;
 use std::panic::catch_unwind;
 use std::path::Path;
 
-use kernel::{Node, NodeIn, NodeOpts, NodeOut, Tape, BAD_SHAPE, ENDED, WRONG_PROJECT};
-use wire::frame::{self, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB};
+use kernel::{
+    resource_id, Entry, Fact, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape, BAD_SHAPE, ENDED, WRONG_PROJECT,
+};
+use wire::answer::Member;
+use wire::ask::{begin_ask, put_ask_mark, put_ask_write, put_call, AskHead, AskKind, Check, Guard, NO_PATH};
+use wire::change::{Step, Type};
+use wire::frame::{self, end_message, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB};
 use wire::link::{put_hello, Hello, Role};
 use wire::tape::{self, Header};
+use wire::value::{put_value, Value};
+use wire::{Keys, Version};
 
 /// Set in a copy of this test binary to the rule id the copy switches off.
 #[cfg(feature = "switch")]
 const OFF: &str = "KERNEL_NODE_TEST_OFF";
 
-const OPTS: NodeOpts<'static> = NodeOpts { project: "shop", member: [1; 16], seed: [7; 16] };
-
 /// A member of the cluster, and another.
 const PEER: [u8; 16] = [9; 16];
 const OTHER: [u8; 16] = [8; 16];
+
+/// The cluster: this server is number 0, `PEER` 1 and `OTHER` 2. By peer
+/// id they come `PEER`, `OTHER`, this server, so a check's answer names
+/// them in that order.
+const MEMBERS: [Member<'static>; 3] = [
+    Member { peer: 30, id: [1; 16], address: "me:1" },
+    Member { peer: 10, id: PEER, address: "peer:2" },
+    Member { peer: 20, id: OTHER, address: "other:3" },
+];
+
+const OPTS: NodeOpts<'static> = NodeOpts { project: "shop", member: [1; 16], seed: [7; 16], members: &MEMBERS };
 
 /// Every rule on, then, in a copy of this binary, the one its caller names
 /// off.
@@ -115,8 +149,6 @@ impl T {
     /// Steps on one input and gives the links it closed.
     fn step(&mut self, i: NodeIn<'_>) -> Vec<(u32, u8)> {
         self.node.step(i, &mut self.tape, &mut self.out);
-        // Node makes no frame, proposal or wake at S3a.
-        assert!(self.out.frames.is_empty() && self.out.proposals.is_empty() && !self.out.wake);
         self.out.closed.clone()
     }
 
@@ -505,4 +537,837 @@ fn n10_links_3_off_bites() {
 #[test]
 fn n11_links_5_off_bites() {
     bites("links.5", "n_frame_again_files_keep_the_legal_form");
+}
+// S3b: the routing, the relays, the refusals and the wake, on a cluster of
+// three (`MEMBERS`) with one resource open.
+
+/// The resource the rows open.
+const NAME: &str = "orders";
+
+/// Its id.
+fn id() -> [u8; 16] {
+    resource_id("shop", NAME)
+}
+
+/// SHAPES 11.7's codes these rows read.
+const DONE: u8 = 0;
+const LEFT_OUT_AS: u8 = 5;
+const ABSENT_ROW: u8 = 15;
+const CONFLICT: u8 = 50;
+const UNKNOWN: u8 = 91;
+const WRONG_CLUSTER: u8 = 124;
+const NO_LEADER: u8 = 140;
+const MOVED: u8 = 141;
+const GAP: u8 = 144;
+
+/// The leader hints of field 12 when no leader is known, and when this
+/// server leads group 0: it is third by peer id.
+const NONE: [u8; 2] = [255, 255];
+const ME_0: [u8; 2] = [2, 255];
+/// When `PEER`, first by peer id, leads group 0.
+const PEER_0: [u8; 2] = [0, 255];
+
+/// A partition whose slot falls in group `g`'s half.
+fn part(g: u16) -> String {
+    (b'a'..=b'z')
+        .map(|c| String::from(char::from(c)))
+        .find(|p| u16::from(wire::slot::slot_of(p.as_bytes(), 4095) >= 2048) == g)
+        .expect("a letter for each half")
+}
+
+/// A guard a row's write carries.
+#[derive(Clone, Copy, Debug)]
+enum G {
+    None,
+    Version(u64),
+    /// Left out in slice 1: the judge answers it `LEFT_OUT`.
+    Absent,
+}
+
+/// One ask a row sends.
+#[derive(Clone, Debug)]
+struct W {
+    ask: u64,
+    kind: AskKind,
+    part: String,
+    field: Option<&'static str>,
+    check: Option<(&'static str, u8, u64)>,
+    resource: [u8; 16],
+    stream: u64,
+    number: u64,
+    before: u64,
+    copy: u64,
+    time: u64,
+    guard: G,
+    mark: bool,
+    value: i32,
+}
+
+/// A write to `["<a partition of group g>", "r"]`, ask `ask` on its link,
+/// number `number` in stream 5, with a check that passes.
+fn w(ask: u64, g: u16, number: u64) -> W {
+    W {
+        ask,
+        kind: AskKind::Write,
+        part: part(g),
+        field: None,
+        check: Some((NAME, 1, 0)),
+        resource: [0; 16],
+        stream: 5,
+        number,
+        before: number - 1,
+        copy: 0,
+        time: 1000,
+        guard: G::None,
+        mark: false,
+        value: 1,
+    }
+}
+
+impl W {
+    /// With no check: field 3 names the resource.
+    fn plain(self) -> W {
+        W { check: None, resource: id(), ..self }
+    }
+
+    /// The `ASK` message's bytes, read back strictly.
+    fn bytes(&self) -> Vec<u8> {
+        let write = self.kind == AskKind::Write;
+        let stream = if self.mark { self.stream | 1 << 63 } else { self.stream };
+        let head = AskHead {
+            ask: self.ask,
+            kind: self.kind,
+            resource: self.resource,
+            check: self.check.map(|(name, version, incarnation)| Check { name, version, incarnation }),
+            stream,
+            number: if write { self.number } else { 0 },
+            floor: 0,
+            copy: self.copy,
+            time_left: self.time,
+            before: if write { self.before } else { 0 },
+            stage: 0,
+            path: NO_PATH,
+            count: u64::from(write),
+        };
+        let mut out = Vec::new();
+        let at = begin_ask(&mut out, &head);
+        let mut v = Vec::new();
+        match self.kind {
+            AskKind::Write if self.mark => put_ask_mark(&mut out, 7),
+            AskKind::Write => {
+                put_value(&mut v, &Value::Int(self.value));
+                let path: Vec<Step<'_>> = self.field.iter().map(|f| Step::Text(f)).collect();
+                let guard = match self.guard {
+                    G::None => Guard::None,
+                    G::Version(seq) => Guard::Version(Version::new(0, seq).unwrap()),
+                    G::Absent => Guard::Absent,
+                };
+                let rows = [Step::Text(&self.part), Step::Text("r")];
+                put_ask_write(&mut out, Type::Update, &rows, &path, None, Some(&v), guard);
+            }
+            AskKind::Call => {
+                put_value(&mut v, &Value::Null);
+                put_call(&mut out, "m", &v);
+            }
+            AskKind::Hint => {}
+        }
+        end_message(&mut out, at, 0).unwrap();
+        wire::ask::ask(out[1], &out[6..], &mut Keys::new()).expect("a row's ask reads strictly");
+        out
+    }
+}
+
+/// An `ANSWER` a member sends: ask `ask`, `code`, a version's sequence when
+/// done, `where` with `moved`.
+fn answer_msg(ask: u64, code: u8, version: Option<u64>, moved_to: Option<&str>) -> Vec<u8> {
+    let a = wire::answer::Answer {
+        ask,
+        stage: 0,
+        code,
+        version: version.map(|s| Version::new(0, s).unwrap()),
+        skipped: false,
+        retry_after: None,
+        moved_to,
+        current: None,
+        reason: None,
+        result: None,
+        methods: 0,
+        check: None,
+    };
+    let mut out = Vec::new();
+    wire::answer::put_answer(&mut out, &a).unwrap();
+    out
+}
+
+/// An answer Node sent, as a row reads it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct A {
+    link: u32,
+    ask: u64,
+    code: u8,
+    /// The version's sequence, on a done answer.
+    version: Option<u64>,
+    /// The current version's sequence, on a `conflict`.
+    current: Option<u64>,
+    skipped: bool,
+    retry: Option<u64>,
+    to: Option<String>,
+    /// Field 12's two leader hints.
+    hints: Option<[u8; 2]>,
+}
+
+/// An ask Node forwarded, as a row reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Q {
+    link: u32,
+    ask: u64,
+    resource: [u8; 16],
+    check: bool,
+    stream: u64,
+    number: u64,
+    copy: u64,
+    time: u64,
+}
+
+/// A message Node sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Sent {
+    A(A),
+    Q(Q),
+}
+
+/// Answer `ask` on `link` with `code`, every other field as a row starts
+/// it: `retry` 0 where the code carries it.
+fn a(link: u32, ask: u64, code: u8) -> A {
+    let retry = wire::answer::has_retry(code).then_some(0);
+    A { link, ask, code, retry, ..A::default() }
+}
+
+impl A {
+    fn hints(self, hints: [u8; 2]) -> A {
+        A { hints: Some(hints), ..self }
+    }
+    fn version(self, seq: u64) -> A {
+        A { version: Some(seq), ..self }
+    }
+    fn to(self, address: &str) -> A {
+        A { to: Some(address.into()), ..self }
+    }
+    fn sent(self) -> Sent {
+        Sent::A(self)
+    }
+}
+
+impl T {
+    /// A Node with `NAME` open as resource 1.
+    fn cluster() -> T {
+        let mut t = T::new();
+        assert_eq!(t.open(NAME), 1);
+        t
+    }
+
+    fn open(&mut self, name: &str) -> u64 {
+        self.step(NodeIn::Line(LineCall::Open { name, options: &[8, 0] }));
+        self.out.line
+    }
+
+    /// A Raft fact for group `g` of `NAME`, and what it sent.
+    fn fact(&mut self, g: u16, fact: Fact<'_>) -> Vec<Sent> {
+        self.step(NodeIn::Raft { resource: id(), group: g, fact });
+        self.sent()
+    }
+
+    /// This copy leads group `g` in `term`, with no tail.
+    fn gain(&mut self, g: u16, term: u64) {
+        assert_eq!(self.fact(g, Fact::Gained { term, tail: &[], first: 0 }), []);
+    }
+
+    /// A client's link `link` comes up.
+    fn client(&mut self, link: u32) {
+        assert_eq!(self.up(link, Role::Client, [0; 16]), []);
+    }
+
+    /// A member's link `link` comes up.
+    fn member(&mut self, link: u32, id: [u8; 16]) {
+        assert_eq!(self.up(link, Role::Member, id), []);
+    }
+
+    /// One frame of `asks` on `link`, and what Node sent.
+    fn send(&mut self, link: u32, asks: &[W]) -> Vec<Sent> {
+        let bytes: Vec<u8> = asks.iter().flat_map(W::bytes).collect();
+        self.messages(link, &bytes)
+    }
+
+    /// One frame of `messages` on `link`, and what Node sent.
+    fn messages(&mut self, link: u32, messages: &[u8]) -> Vec<Sent> {
+        assert_eq!(self.frame(link, &framed(messages, 1)), []);
+        self.sent()
+    }
+
+    /// A tick at `ms` on the steady clock, and what Node sent.
+    fn tick(&mut self, ms: u64) -> Vec<Sent> {
+        self.step(NodeIn::Tick { steady_ns: ms * 1_000_000, wall_ms: 1_700_000_000_000 + ms });
+        self.sent()
+    }
+
+    /// A take into `room` bytes: what it filled.
+    fn take(&mut self, room: usize) -> Vec<u8> {
+        let mut buf = vec![0; room];
+        self.step(NodeIn::Line(LineCall::Take(&mut buf)));
+        assert!(!self.out.wake, "a take woke the main thread");
+        buf.truncate(usize::try_from(self.out.line).unwrap());
+        buf
+    }
+
+    /// The batches the last step proposed, each its group.
+    fn proposed(&self) -> Vec<(u16, Vec<u8>)> {
+        self.out
+            .proposals
+            .iter()
+            .map(|(r, g, b)| {
+                assert_eq!(*r, id());
+                (*g, b.clone())
+            })
+            .collect()
+    }
+
+    /// The last step's frames, each message read.
+    fn sent(&self) -> Vec<Sent> {
+        let mut out = Vec::new();
+        let mut keys = Keys::new();
+        for (link, f) in &self.out.frames {
+            let read = frame::read(f, frame::CAP).unwrap();
+            assert_eq!(read.head.version, 1, "every frame carries version 1");
+            for m in read.messages() {
+                match m.verb {
+                    ANSWER => {
+                        let r = wire::answer::answer(m.flags, m.body, &mut keys).unwrap();
+                        let hints = r.check.map(|c| {
+                            assert_eq!(c.resource, id());
+                            let h: Vec<u8> = c.groups.map(|g| g.leader).collect();
+                            [h[0], h[1]]
+                        });
+                        out.push(Sent::A(A {
+                            link: *link,
+                            ask: r.ask,
+                            code: r.code,
+                            version: r.version.map(|v| v.seq()),
+                            current: r.current.map(|v| v.seq()),
+                            skipped: r.skipped,
+                            retry: r.retry_after,
+                            to: r.moved_to.map(String::from),
+                            hints,
+                        }));
+                    }
+                    ASK => {
+                        let q = wire::ask::ask(m.flags, m.body, &mut keys).unwrap();
+                        out.push(Sent::Q(Q {
+                            link: *link,
+                            ask: q.ask,
+                            resource: q.resource,
+                            check: q.check.is_some(),
+                            stream: q.stream,
+                            number: q.number,
+                            copy: q.copy,
+                            time: q.time_left,
+                        }));
+                    }
+                    v => panic!("Node sent verb {v:#x}"),
+                }
+            }
+        }
+        out
+    }
+
+    /// This copy leads group `g` in term 1, takes a write from client link
+    /// 9 and seals it, then a leader transfer to `PEER` drops the batch
+    /// and this copy loses: `PEER` is the leader known.
+    fn transfer(&mut self, g: u16) {
+        self.gain(g, 1);
+        self.client(9);
+        assert_eq!(self.send(9, &[w(0, g, 1).plain()]), []);
+        assert_eq!(self.proposed().len(), 1);
+        let moved = self.fact(g, Fact::Dropped { target: Some(1), tail: &[], first: 0 });
+        assert_eq!(moved, [a(9, 0, MOVED).to("peer:2").sent()]);
+        assert_eq!(self.fact(g, Fact::Lost), []);
+    }
+}
+
+/// The forwarded copy of a client's write `ask` number `number`, as the
+/// row's `w` makes it, with Node's ask number `n` on member link `link`.
+fn q(link: u32, n: u64, number: u64) -> Sent {
+    Sent::Q(Q { link, ask: n, resource: id(), check: false, stream: 5, number, copy: 0, time: 1000 })
+}
+
+// N-route.
+
+#[test]
+fn n_route_a_hint_gets_done_and_field_12() {
+    let mut t = T::cluster();
+    t.client(1);
+    let hint = W { kind: AskKind::Hint, ..w(4, 0, 1) };
+    assert_eq!(t.send(1, core::slice::from_ref(&hint)), [a(1, 4, DONE).hints(NONE).sent()]);
+    // Field 12 whole: the id, version 1, incarnation 0, no method, the
+    // layout's two runs at 2,048, and both groups with the three servers
+    // by peer id.
+    let (_, f) = &t.out.frames[0];
+    let read = frame::read(f, frame::CAP).unwrap();
+    let m = read.messages().next().unwrap();
+    let r = wire::answer::answer(m.flags, m.body, &mut Keys::new()).unwrap();
+    let c = r.check.unwrap();
+    assert_eq!((c.resource, c.version, c.incarnation), (id(), 1, 0));
+    let runs: Vec<_> = c.layout.map(|r| (r.first, r.len, r.group)).collect();
+    assert_eq!(runs, [(0, 2048, 0), (2048, 2048, 1)]);
+    for (n, g) in c.groups.enumerate() {
+        assert_eq!((g.number, g.incarnation), (u16::try_from(n).unwrap(), 0));
+        let peers: Vec<(u64, &str)> = g.members.map(|m| (m.peer, m.address)).collect();
+        assert_eq!(peers, [(10, "peer:2"), (20, "other:3"), (30, "me:1")]);
+    }
+    // Once this copy leads group 0, the hint names it.
+    t.gain(0, 1);
+    assert_eq!(t.send(1, &[hint]), [a(1, 4, DONE).hints(ME_0).sent()]);
+    t.done();
+}
+
+#[test]
+fn n_route_a_check_that_fails_gets_wrong_cluster_alone() {
+    let mut t = T::cluster();
+    t.client(1);
+    let other = resource_id("shop", "other");
+    let bad = [
+        W { check: Some(("other", 1, 0)), ..w(0, 0, 1) },
+        W { check: Some((NAME, 2, 0)), ..w(1, 0, 1) },
+        W { check: Some((NAME, 1, 1)), ..w(2, 0, 1) },
+        W { resource: other, ..w(3, 0, 1) },
+        W { resource: other, ..w(4, 0, 1).plain() },
+        W { resource: [0; 16], ..w(5, 0, 1).plain() },
+    ];
+    let want: Vec<Sent> = (0..6).map(|n| a(1, n, WRONG_CLUSTER).sent()).collect();
+    assert_eq!(t.send(1, &bad), want);
+    // A check whose field 3 is the id passes, and so does no check with
+    // the id: no leader is known, and only the check's answer has field 12.
+    let good = [W { resource: id(), ..w(6, 0, 1) }, w(7, 0, 1).plain()];
+    let want = [a(1, 6, NO_LEADER).hints(NONE).sent(), a(1, 7, NO_LEADER).sent()];
+    assert_eq!(t.send(1, &good), want);
+    t.done();
+}
+
+#[test]
+fn n_route_a_write_at_the_leader_is_answered_at_its_commit() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.client(1);
+    // Judged here; its batch goes to Raft at the step's end.
+    assert_eq!(t.send(1, &[w(0, 0, 1)]), []);
+    let first = t.proposed();
+    assert_eq!(first.iter().map(|p| p.0).collect::<Vec<_>>(), [0]);
+    // A second write waits in the open batch while the first waits for
+    // its place.
+    assert_eq!(t.send(1, &[w(1, 0, 2).plain()]), []);
+    assert_eq!(t.proposed(), []);
+    assert_eq!(t.fact(0, Fact::Appended { index: 1, term: 1 }), []);
+    assert_eq!(t.proposed().len(), 1, "the next batch goes once the last has its place");
+    // Each answer goes at its commit: field 12 for the check alone.
+    assert_eq!(t.fact(0, Fact::Committed { index: 1 }), [a(1, 0, DONE).version(1).hints(ME_0).sent()]);
+    assert_eq!(t.fact(0, Fact::Appended { index: 2, term: 1 }), []);
+    assert_eq!(t.fact(0, Fact::Committed { index: 2 }), [a(1, 1, DONE).version(2).sent()]);
+    // The commit of a batch to a client gone sends nothing.
+    assert_eq!(t.send(1, &[w(2, 0, 3)]), []);
+    assert_eq!(t.step(NodeIn::LinkDown { link: 1 }), []);
+    assert_eq!(t.fact(0, Fact::Appended { index: 3, term: 1 }), []);
+    assert_eq!(t.fact(0, Fact::Committed { index: 3 }), []);
+    t.done();
+}
+
+#[test]
+fn n_route_each_write_goes_to_the_group_its_slot_names() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.gain(1, 1);
+    t.client(1);
+    assert_eq!(t.send(1, &[w(0, 1, 1), w(1, 0, 1)]), []);
+    assert_eq!(t.proposed().iter().map(|p| p.0).collect::<Vec<_>>(), [0, 1]);
+    // Each batch holds its group's write: group 0's names group 0.
+    for (g, batch) in t.proposed() {
+        assert_eq!(&batch[4..20], &id(), "group {g}'s batch names the resource");
+    }
+    assert_eq!(t.fact(1, Fact::Appended { index: 1, term: 1 }), []);
+    assert_eq!(t.fact(1, Fact::Committed { index: 1 }), [a(1, 0, DONE).version(1).hints([2, 2]).sent()]);
+    t.done();
+}
+
+#[test]
+fn n_route_a_call_and_a_bare_mark_are_dropped() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.client(1);
+    let call = W { kind: AskKind::Call, ..w(0, 0, 1) };
+    let mark = W { mark: true, check: None, resource: id(), ..w(1, 0, 1) };
+    assert_eq!(t.send(1, &[call, mark]), []);
+    assert_eq!(t.proposed(), []);
+    t.done();
+}
+
+// N-relay.
+
+#[test]
+fn n_relay_a_client_s_write_is_forwarded_once_and_its_answer_comes_back() {
+    let mut t = T::cluster();
+    t.transfer(0);
+    t.member(2, PEER);
+    t.client(1);
+    assert_eq!(t.send(1, &[w(7, 0, 1)]), [q(2, 0, 1)]);
+    assert_eq!(t.messages(2, &answer_msg(0, DONE, Some(3), None)), [a(1, 7, DONE).version(3).hints(PEER_0).sent()]);
+    // The entry is gone: a late copy of the answer goes nowhere.
+    assert_eq!(t.messages(2, &answer_msg(0, DONE, Some(3), None)), []);
+    // The next copy takes the link's next number, with no check.
+    assert_eq!(t.send(1, &[w(8, 0, 2).plain()]), [q(2, 1, 2)]);
+    assert_eq!(
+        t.messages(2, &answer_msg(1, CONFLICT, None, None)),
+        [A { current: Some(0), ..a(1, 8, CONFLICT) }.sent()]
+    );
+    t.done();
+}
+
+#[test]
+fn n_relay_a_moved_keeps_its_where_and_no_copy_goes_again() {
+    let mut t = T::cluster();
+    t.transfer(0);
+    t.member(2, PEER);
+    t.client(1);
+    assert_eq!(t.send(1, &[w(7, 0, 1)]), [q(2, 0, 1)]);
+    // `OTHER` leads now: the client hears where, and sends its next copy
+    // itself.
+    let moved = t.messages(2, &answer_msg(0, MOVED, None, Some("other:3")));
+    assert_eq!(moved, [a(1, 7, MOVED).to("other:3").hints([1, 255]).sent()]);
+    // `OTHER` is the leader known: the next copy goes there once its link
+    // is up, and a `no-leader` from it goes back as it came.
+    t.member(3, OTHER);
+    assert_eq!(t.send(1, &[W { copy: 1, ..w(8, 0, 1) }]), [Sent::Q(Q { copy: 1, ..qq(3, 0, 1) })]);
+    assert_eq!(t.messages(3, &answer_msg(0, NO_LEADER, None, None)), [a(1, 8, NO_LEADER).hints(NONE).sent()]);
+    // No leader is known now.
+    assert_eq!(t.send(1, &[W { copy: 2, ..w(9, 0, 1) }]), [a(1, 9, NO_LEADER).hints(NONE).sent()]);
+    t.done();
+}
+
+/// The `Q` of `q`.
+fn qq(link: u32, n: u64, number: u64) -> Q {
+    match q(link, n, number) {
+        Sent::Q(q) => q,
+        Sent::A(_) => unreachable!(),
+    }
+}
+
+#[test]
+fn n_relay_a_deadline_answers_unknown() {
+    let mut t = T::cluster();
+    t.transfer(0);
+    t.member(2, PEER);
+    t.client(1);
+    assert_eq!(t.tick(5), []);
+    assert_eq!(t.send(1, &[w(7, 0, 1)]), [q(2, 0, 1)]);
+    assert_eq!(t.tick(1004), []);
+    assert_eq!(t.tick(1005), [a(1, 7, UNKNOWN).hints(PEER_0).sent()]);
+    assert_eq!(t.messages(2, &answer_msg(0, DONE, Some(3), None)), [], "a late answer goes nowhere");
+    // A member link down: the entry waits for its deadline.
+    assert_eq!(t.send(1, &[w(8, 0, 2)]), [q(2, 1, 2)]);
+    assert_eq!(t.step(NodeIn::LinkDown { link: 2 }), []);
+    assert_eq!(t.sent(), []);
+    assert_eq!(t.tick(2005), [a(1, 8, UNKNOWN).hints(PEER_0).sent()]);
+    t.done();
+}
+
+#[test]
+fn n_relay_a_client_gone_ends_its_entries() {
+    let mut t = T::cluster();
+    t.transfer(0);
+    t.member(2, PEER);
+    t.client(1);
+    assert_eq!(t.send(1, &[w(7, 0, 1)]), [q(2, 0, 1)]);
+    assert_eq!(t.step(NodeIn::LinkDown { link: 1 }), []);
+    assert_eq!(t.messages(2, &answer_msg(0, DONE, Some(3), None)), []);
+    assert_eq!(t.tick(5000), []);
+    t.done();
+}
+
+// N-refuse.
+
+#[test]
+fn n_refuse_with_no_leader_known_at_once() {
+    let mut t = T::cluster();
+    t.client(1);
+    assert_eq!(t.send(1, &[w(0, 0, 1)]), [a(1, 0, NO_LEADER).hints(NONE).sent()]);
+    // The leader known, with its member link down: `moved` to it.
+    t.transfer(1);
+    assert_eq!(t.send(1, &[w(1, 1, 1)]), [a(1, 1, MOVED).to("peer:2").hints([255, 0]).sent()]);
+    t.done();
+}
+
+#[test]
+fn n_refuse_a_relayed_copy_this_copy_does_not_lead() {
+    let mut t = T::cluster();
+    t.member(2, PEER);
+    // A member's copy is never forwarded again: `no-leader`, or `moved`
+    // to the leader known.
+    assert_eq!(t.send(2, &[w(0, 0, 1).plain()]), [a(2, 0, NO_LEADER).sent()]);
+    t.transfer(0);
+    t.member(3, OTHER);
+    assert_eq!(t.send(3, &[w(0, 0, 1).plain()]), [a(3, 0, MOVED).to("peer:2").sent()]);
+    t.done();
+}
+
+#[test]
+fn n_refuse_the_judge_s_refusals_go_out() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.client(1);
+    let asks = [
+        // A stale guard, a field write to a row not there, what slice 1
+        // leaves out, and a number before past the mark, each in a stream
+        // of its own.
+        W { guard: G::Version(5), stream: 1, ..w(0, 0, 1) },
+        W { field: Some("f"), stream: 2, ..w(1, 0, 1) },
+        W { guard: G::Absent, stream: 3, ..w(2, 0, 1) },
+        W { stream: 4, ..w(3, 0, 3) },
+    ];
+    let want = [
+        A { current: Some(0), ..a(1, 0, CONFLICT) }.hints(ME_0).sent(),
+        a(1, 1, ABSENT_ROW).hints(ME_0).sent(),
+        a(1, 2, LEFT_OUT_AS).hints(ME_0).sent(),
+        a(1, 3, GAP).hints(ME_0).sent(),
+    ];
+    assert_eq!(t.send(1, &asks), want);
+    assert_eq!(t.proposed(), []);
+    t.done();
+}
+
+#[test]
+fn n_refuse_a_loss_answers_unknown_and_a_drop_moved_or_no_leader() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.client(1);
+    assert_eq!(t.send(1, &[w(0, 0, 1)]), []);
+    assert_eq!(t.fact(0, Fact::Lost), [a(1, 0, UNKNOWN).hints(NONE).sent()]);
+    t.gain(0, 2);
+    assert_eq!(t.send(1, &[W { copy: 1, ..w(1, 0, 1) }]), []);
+    assert_eq!(t.proposed().len(), 1);
+    let none = t.fact(0, Fact::Dropped { target: None, tail: &[], first: 0 });
+    assert_eq!(none, [a(1, 1, NO_LEADER).hints(ME_0).sent()]);
+    assert_eq!(t.send(1, &[W { copy: 2, ..w(2, 0, 1) }]), []);
+    let moved = t.fact(0, Fact::Dropped { target: Some(2), tail: &[], first: 0 });
+    assert_eq!(moved, [a(1, 2, MOVED).to("other:3").hints(ME_0).sent()]);
+    // `OTHER` leads once this copy loses.
+    assert_eq!(t.fact(0, Fact::Lost), []);
+    assert_eq!(t.send(1, &[W { copy: 3, ..w(3, 0, 1) }]), [a(1, 3, MOVED).to("other:3").hints([1, 255]).sent()]);
+    t.done();
+}
+
+// N-wake and the calls.
+
+/// Items as a take gives them: each its kind and body.
+fn items(mut b: &[u8]) -> Vec<(u8, Vec<u8>)> {
+    let mut out = Vec::new();
+    while !b.is_empty() {
+        let len = usize::try_from(u32::from_le_bytes(b[1..5].try_into().unwrap())).unwrap();
+        out.push((b[0], b[5..5 + len].to_vec()));
+        b = &b[5 + len..];
+    }
+    out
+}
+
+/// A group's 18 bytes.
+fn group_bytes(g: u16) -> Vec<u8> {
+    let mut b = id().to_vec();
+    b.extend_from_slice(&g.to_le_bytes());
+    b
+}
+
+/// A version's bytes, a position of epoch 0.
+fn position(seq: u64) -> Vec<u8> {
+    let mut b = Vec::new();
+    wire::version::put_position(&mut b, Version::new(0, seq).unwrap());
+    b
+}
+
+/// N7 (`main-wake.1`): a wake only once the main thread has taken.
+#[test]
+fn n_wake_once_the_main_thread_has_taken_since_the_last() {
+    let mut t = T::cluster();
+    assert!(!t.out.wake, "an open makes no item");
+    t.gain(0, 1);
+    assert!(t.out.wake, "a leadership item wakes the main thread");
+    t.tick(1);
+    assert!(!t.out.wake, "no wake again before a take");
+    assert_eq!(items(&t.take(1 << 16)).iter().map(|i| i.0).collect::<Vec<_>>(), [3]);
+    assert_eq!(t.take(1 << 16), [], "nothing new");
+    t.tick(2);
+    assert!(!t.out.wake, "no item, no wake");
+    t.gain(1, 1);
+    assert!(t.out.wake, "a take came since the last wake");
+    t.done();
+}
+
+/// Steps a cluster through a write to group 0 applied, and both groups
+/// held and applied: what a take then gives.
+fn applied() -> T {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.gain(1, 1);
+    t.client(1);
+    assert_eq!(t.send(1, &[w(0, 0, 1)]), []);
+    let batch = t.proposed().remove(0).1;
+    t.fact(0, Fact::Appended { index: 1, term: 1 });
+    t.fact(0, Fact::Committed { index: 1 });
+    t.fact(0, Fact::Apply { entry: Entry { index: 1, term: 1, data: &batch }, first: 1 });
+    t.fact(1, Fact::Committed { index: 0 });
+    t
+}
+
+#[test]
+fn n_wake_a_take_hands_its_items_in_order_and_whole() {
+    let mut t = applied();
+    let got = items(&t.take(1 << 16));
+    let gained = |g: u16| [group_bytes(g), vec![1, 1]].concat();
+    // One notice, with no bytes: nothing listens. Then the open's item:
+    // its number, its id, the two runs and its one row.
+    // Flags 0, an update (SHAPES 5.1's change type 0), and row 0.
+    let notice = [group_bytes(0), vec![0, 0], position(1)].concat();
+    let runs = [&[2u8][..], &[0, 0, 0x80, 0x10, 0, 0, 0, 0, 0, 0], &[0, 8, 0x80, 0x10, 1, 0, 0, 0, 0, 0]].concat();
+    let opened = [vec![1], id().to_vec(), runs, vec![1]].concat();
+    assert_eq!(got, [(3, gained(0)), (3, gained(1)), (7, notice.clone()), (10, opened.clone())]);
+    // The same items, through a buffer that holds one at a time.
+    let mut t = applied();
+    let lens: Vec<usize> = got.iter().map(|i| i.1.len() + 5).collect();
+    for (n, item) in got.iter().enumerate() {
+        let one = t.take(lens[n]);
+        assert_eq!(items(&one), core::slice::from_ref(item));
+    }
+    assert_eq!(t.take(64), []);
+    // A buffer that cannot hold the next item, though empty, is the
+    // caller's fault, after its record.
+    let mut t = applied();
+    let mut small = [0u8; 8];
+    let r = catch_unwind(AssertUnwindSafe(|| {
+        t.node.step(NodeIn::Line(LineCall::Take(&mut small)), &mut t.tape, &mut t.out)
+    }));
+    assert!(r.is_err());
+    let events: Vec<_> = tape::read(&t.tape.buf).unwrap().iter().collect();
+    assert!(matches!(events.last(), Some(tape::Event::Take { room: 8 })));
+    t.done();
+}
+
+/// A read's operands: a count, then each key as a row-key list.
+fn keys(list: &[&str]) -> Vec<u8> {
+    let mut b = vec![u8::try_from(list.len()).unwrap()];
+    for p in list {
+        wire::change::put_steps(&mut b, &[Step::Text(p), Step::Text("r")]);
+    }
+    b
+}
+
+impl T {
+    /// Call 6 on resource 1, in `form`, into 256 bytes: what it filled.
+    fn read(&mut self, form: u8, operands: &[u8]) -> Vec<u8> {
+        let mut buf = vec![0; 256];
+        self.step(NodeIn::Line(LineCall::Read { resource: 1, form, operands, buf: &mut buf }));
+        buf.truncate(usize::try_from(self.out.line).unwrap());
+        buf
+    }
+}
+
+#[test]
+fn n_wake_reads_are_as_of_the_last_take_and_a_listen_brings_bytes() {
+    let mut t = applied();
+    let (p, q) = (part(0), part(1));
+    // Before a take, the row was not there yet.
+    assert_eq!(t.read(1, &keys(&[&p, &q])), [0, 0]);
+    t.take(1 << 16);
+    let mut value = Vec::new();
+    put_value(&mut value, &Value::Int(1));
+    let row = [vec![1, 0], position(1), value.clone()].concat();
+    assert_eq!(t.read(1, &keys(&[&p, &q])), [row, vec![0]].concat());
+    // By number: row 0 is that row; row 7 names no place.
+    let mut key = Vec::new();
+    wire::change::put_steps(&mut key, &[Step::Text(&p), Step::Text("r")]);
+    assert_eq!(t.read(2, &[2, 0, 7]), [key, vec![1], position(1), value.clone(), vec![0]].concat());
+    // A read that does not fit fills nothing.
+    let mut tiny = [0u8; 2];
+    t.step(NodeIn::Line(LineCall::Read { resource: 1, form: 1, operands: &keys(&[&p]), buf: &mut tiny }));
+    assert_eq!(t.out.line, 0);
+    // A listen: the next take switches, so the write after it carries its
+    // bytes.
+    t.step(NodeIn::Line(LineCall::Listen { resource: 1, on: true, fields: &[0] }));
+    assert_eq!(t.out.line, 0);
+    t.take(1 << 16);
+    assert_eq!(t.send(1, &[W { value: 2, ..w(1, 0, 2) }]), []);
+    let batch = t.proposed().remove(0).1;
+    t.fact(0, Fact::Appended { index: 2, term: 1 });
+    t.fact(0, Fact::Committed { index: 2 });
+    t.fact(0, Fact::Apply { entry: Entry { index: 2, term: 1, data: &batch }, first: 2 });
+    let mut two = Vec::new();
+    put_value(&mut two, &Value::Int(2));
+    let notice = [group_bytes(0), vec![0, 0], position(2), two].concat();
+    assert_eq!(items(&t.take(1 << 16)), [(7, notice)]);
+    t.done();
+}
+
+#[test]
+fn n_wake_an_open_gives_one_number_a_name_and_a_close_forgets_it() {
+    let mut t = T::cluster();
+    assert_eq!(t.open(NAME), 1, "the same name, the same number");
+    assert_eq!(t.open("other"), 2);
+    assert_eq!((t.node.resource(NAME), t.node.resource("none")), (Some(1), None));
+    let (g, _) = t.node.group(1, 1).unwrap();
+    assert_eq!((g.opts().resource, g.opts().slots, g.opts().held), (id(), 4096, (2048, 2048)));
+    t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
+    assert!(t.node.resource(NAME).is_none() && t.node.group(1, 0).is_none());
+    assert_eq!(t.open(NAME), 3, "a number is never used again");
+    // A close of a resource not open, a read of one, and a fact for one,
+    // are the caller's faults.
+    for bad in [
+        NodeIn::Line(LineCall::Close { resource: 1 }),
+        NodeIn::Line(LineCall::Listen { resource: 1, on: true, fields: &[0] }),
+        NodeIn::Raft { resource: [0; 16], group: 0, fact: Fact::Lost },
+        NodeIn::Raft { resource: id(), group: 2, fact: Fact::Lost },
+    ] {
+        let r = catch_unwind(AssertUnwindSafe(|| t.node.step(bad, &mut t.tape, &mut t.out)));
+        assert!(r.is_err());
+    }
+    t.done();
+}
+
+#[cfg(feature = "switch")]
+#[test]
+fn n1_route_forward_1_off_bites() {
+    bites("route-forward.1", "n_refuse_with_no_leader_known_at_once");
+}
+
+#[cfg(feature = "switch")]
+#[test]
+fn n2_route_forward_2_off_bites() {
+    bites("route-forward.2", "n_relay_a_moved_keeps_its_where_and_no_copy_goes_again");
+}
+
+#[cfg(feature = "switch")]
+#[test]
+fn n3_route_forward_3_off_bites() {
+    bites("route-forward.3", "n_relay_a_deadline_answers_unknown");
+}
+
+#[cfg(feature = "switch")]
+#[test]
+fn n4_client_sessions_14_off_bites() {
+    bites("client-sessions.14", "n_relay_a_moved_keeps_its_where_and_no_copy_goes_again");
+}
+
+#[cfg(feature = "switch")]
+#[test]
+fn n5_slot_table_3_off_bites() {
+    bites("slot-table.3", "n_refuse_the_judge_s_refusals_go_out");
+}
+
+#[cfg(feature = "switch")]
+#[test]
+fn n7_main_wake_1_off_bites() {
+    bites("main-wake.1", "n_wake_once_the_main_thread_has_taken_since_the_last");
 }

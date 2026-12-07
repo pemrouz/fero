@@ -8,8 +8,10 @@
 //! one is written in its legal form before anything reads it (`links.5`).
 //! Every frame Node makes carries its protocol version (`cluster-version.1`).
 //!
-//! `flow`, which takes `SUB`, `END` and `Sent`, comes at S3f; the routing
-//! of asks and the relays of answers at S3b.
+//! A frame's asks, and the answers a member sends to relayed asks, are
+//! kept in the order they came, for the routing (`route.rs`) and the
+//! relays (`relay.rs`). `flow`, which takes `SUB`, `END` and `Sent`, comes
+//! at S3f.
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -45,19 +47,20 @@ struct Link {
     member: [u8; 16],
 }
 
-/// The links that are up, the last frame's asks in their legal form, and
-/// the room the frame read reuses.
+/// The links that are up, the last frame's asks in their legal form and
+/// its answers, and the room the frame read reuses.
 #[derive(Debug, Default)]
 pub(crate) struct Links {
     /// Each link that is up, by its number.
     up: BTreeMap<u32, Link>,
     /// Each member's one link, by the member's id (`links.1`).
     members: BTreeMap<[u8; 16], u32>,
-    /// The asks of the last step, their legal bodies one after another.
+    /// The asks and answers of the last step, their legal bodies one
+    /// after another.
     asks: Vec<u8>,
-    /// Each ask of the last step: its link, its flags, and where its body
+    /// Each of them: its link, its verb, its flags, and where its body
     /// starts and ends in `asks`.
-    spans: Vec<(u32, u8, u64, u64)>,
+    spans: Vec<Kept>,
     /// The room the read that encodes again writes into.
     room: Vec<u8>,
     /// The room the strict reads keep a wide object's keys in.
@@ -146,9 +149,13 @@ impl Links {
         f.messages().all(|m| match m.verb {
             PING => wire::link::ping(m.flags, m.body).is_ok(),
             ASK => self.take_ask(link, m.flags, m.body),
-            // An answer to a relayed ask comes only from a member; the
-            // relays take it at S3b.
-            ANSWER => role == Role::Member && wire::answer::answer(m.flags, m.body, &mut self.keys).is_ok(),
+            // An answer to a relayed ask comes only from a member, for the
+            // relays.
+            ANSWER => {
+                role == Role::Member
+                    && wire::answer::answer(m.flags, m.body, &mut self.keys).is_ok()
+                    && self.keep(link, ANSWER, m.flags, m.body)
+            }
             // Held for `flow`, at S3f.
             SUB => wire::flow::sub(m.body).is_ok(),
             END => wire::flow::end(m.body).is_ok(),
@@ -184,7 +191,15 @@ impl Links {
             }
             Err(_) => return false,
         }
-        self.spans.push((link, flags, from, len64(&self.asks)));
+        self.spans.push(Kept { link, verb: ASK, flags, from, to: len64(&self.asks) });
+        true
+    }
+
+    /// Keeps a message's body as it came.
+    fn keep(&mut self, link: u32, verb: u8, flags: u8, body: &[u8]) -> bool {
+        let from = len64(&self.asks);
+        self.asks.extend_from_slice(body);
+        self.spans.push(Kept { link, verb, flags, from, to: len64(&self.asks) });
         true
     }
 
@@ -192,6 +207,45 @@ impl Links {
     pub(crate) fn asks(&self) -> Asks<'_> {
         Asks { links: self, at: 0 }
     }
+
+    /// Lends out the last step's asks and answers, with where each sits,
+    /// so the routing can read them while it changes Node; [`Links::lend_back`]
+    /// gives them back.
+    pub(crate) fn lend(&mut self) -> (Vec<u8>, Vec<Kept>) {
+        (core::mem::take(&mut self.asks), core::mem::take(&mut self.spans))
+    }
+
+    /// Takes back what [`Links::lend`] lent.
+    pub(crate) fn lend_back(&mut self, asks: Vec<u8>, spans: Vec<Kept>) {
+        self.asks = asks;
+        self.spans = spans;
+    }
+
+    /// The kind of the peer on `link`, when it is up.
+    pub(crate) fn role(&self, link: u32) -> Option<Role> {
+        self.up.get(&link).map(|l| l.role)
+    }
+
+    /// Whether `link` is up.
+    pub(crate) fn is_up(&self, link: u32) -> bool {
+        self.up.contains_key(&link)
+    }
+
+    /// The link of the member whose id is `member`, when one is up.
+    pub(crate) fn member(&self, member: &[u8; 16]) -> Option<u32> {
+        self.members.get(member).copied()
+    }
+}
+
+/// One message kept from the last step's frame: its link, its verb, its
+/// flags, and where its body starts and ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Kept {
+    pub(crate) link: u32,
+    pub(crate) verb: u8,
+    pub(crate) flags: u8,
+    pub(crate) from: u64,
+    pub(crate) to: u64,
 }
 
 /// The asks of the last step, each its link, its flags and its body in
@@ -206,9 +260,13 @@ impl<'a> Iterator for Asks<'a> {
     type Item = (u32, u8, &'a [u8]);
 
     fn next(&mut self) -> Option<Self::Item> {
-        let &(link, flags, from, to) = self.links.spans.get(wire::num::ix(self.at))?;
-        self.at += 1;
-        Some((link, flags, &self.links.asks[wire::num::ix64(from)..wire::num::ix64(to)]))
+        loop {
+            let k = *self.links.spans.get(wire::num::ix(self.at))?;
+            self.at += 1;
+            if k.verb == ASK {
+                return Some((k.link, k.flags, &self.links.asks[wire::num::ix64(k.from)..wire::num::ix64(k.to)]));
+            }
+        }
     }
 }
 

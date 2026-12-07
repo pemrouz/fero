@@ -1,24 +1,34 @@
 //! Node: a server's kernel state above its groups (server/DESIGN.md 2.5,
-//! as built at S3a).
+//! as built at S3a and S3b).
 //!
 //! [`Node::step`] is the one way in. It puts the input on the tape whole
 //! first (`input-recorder.1`), then runs Node's code, then folds the
-//! step's effects into the tape's digest (spec/RECORDER.md 2.1). Node's
-//! code at S3a is the links and the frames (`link.rs`); the routing of
-//! asks, the relays, the wake, the calls into groups and the Raft facts
-//! into groups come at S3b, and `flow` at S3f. An input whose code is not
-//! built yet panics after its record, naming the step that builds it, as
-//! the door does.
+//! step's effects into the tape's digest (spec/RECORDER.md 2.1).
+//!
+//! Node's code: the links and the frames (`link.rs`); the routing of asks
+//! and the answers out (`route.rs`); the relays (`relay.rs`); the line's
+//! calls (`line.rs`); and here, the Raft facts into groups, the seal at
+//! each step's end and the wake. `flow` comes at S3f. An input whose code
+//! is not built yet panics after its record, naming the step that builds
+//! it, as the door does.
 
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use rule::rule;
-use wire::tape::{Event, Group};
+use wire::answer::Member;
+use wire::num::ix;
+use wire::slot::fnv1a64;
+use wire::tape::{Event, Group as TapeGroup};
 
-use crate::input::Entry;
-use crate::line::{self, LineCall};
+use crate::chunks::Chunks;
+use crate::effect::Effects;
+use crate::group::Group;
+use crate::input::{Entry, GroupOpts, Input};
+use crate::line::LineCall;
 use crate::link::{self, Asks, Links};
+use crate::relay::Relays;
 use crate::tape::Tape;
 
 /// What Node is, given once when it is made.
@@ -31,6 +41,11 @@ pub struct NodeOpts<'a> {
     /// 16 bytes for this life's `HELLO` nonces: under a world the life's
     /// seed, in 1b bytes the shell reads from a random source once a life.
     pub seed: [u8; 16],
+    /// The cluster's servers, in the order of their server numbers: a
+    /// server's number is its place here, the number a `moved` and a
+    /// `Dropped` target name. This server's member id is among them. In 1a
+    /// every server holds every group (server/DESIGN.md 2.4).
+    pub members: &'a [Member<'a>],
 }
 
 /// One input to Node, through [`Node::step`]. Each is one tape event
@@ -162,29 +177,181 @@ impl NodeOut {
     }
 }
 
+/// Every server group's slot count: SHAPES 2's 4,096 (server/DESIGN.md
+/// 2.4).
+pub(crate) const SLOTS: u32 = 4096;
+
+/// Where a resource's two groups split its slots: group 0 holds the slots
+/// below, group 1 the rest (server/DESIGN.md 2.4).
+pub(crate) const SPLIT: u32 = 2048;
+
+/// One server of the cluster, as Node keeps it.
+#[derive(Debug)]
+pub(crate) struct Server {
+    /// Its peer id.
+    pub(crate) peer: u64,
+    /// Its member id.
+    pub(crate) id: [u8; 16],
+    /// Its address.
+    pub(crate) address: String,
+}
+
+/// One group of an open resource, and what Node keeps beside it.
+#[derive(Debug)]
+pub(crate) struct Held {
+    /// The group.
+    pub(crate) g: Group,
+    /// The term this copy leads in, from `Gained` to `Lost`.
+    pub(crate) term: Option<u64>,
+    /// Whether a sealed batch waits for its `Appended`.
+    pub(crate) waits: bool,
+    /// The last commit index Raft gave.
+    pub(crate) commit: Option<u64>,
+    /// Whether an apply made a notice since the last take.
+    pub(crate) made: bool,
+    /// The server known to lead the group, by its number.
+    pub(crate) leader: Option<u32>,
+    /// The target of a `Dropped` since the gain: the leader known once
+    /// this copy loses.
+    pub(crate) target: Option<u32>,
+}
+
+/// One open resource: its id, its name, its two groups over one `Chunks`,
+/// and whether its kind 10 item was queued.
+#[derive(Debug)]
+pub(crate) struct Resource {
+    pub(crate) id: [u8; 16],
+    pub(crate) name: String,
+    pub(crate) chunks: Chunks,
+    pub(crate) groups: [Held; 2],
+    pub(crate) opened: bool,
+}
+
+impl Resource {
+    /// Whether both groups are held and applied and the kind 10 item is not
+    /// queued yet (`open.2`'s Rust half).
+    pub(crate) fn ready(&self) -> bool {
+        !self.opened && self.groups.iter().all(|h| h.commit.is_some_and(|c| h.g.applied() >= c))
+    }
+}
+
+/// A leadership event, waiting for the next take's kind 3 item.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Lead {
+    pub(crate) resource: u64,
+    pub(crate) group: u16,
+    pub(crate) gained: bool,
+    pub(crate) term: u64,
+}
+
 /// A server's kernel state above its groups.
 #[derive(Debug)]
 pub struct Node {
-    project: String,
-    member: [u8; 16],
-    seed: [u8; 16],
-    links: Links,
+    pub(crate) project: String,
+    pub(crate) member: [u8; 16],
+    pub(crate) seed: [u8; 16],
+    pub(crate) links: Links,
+    /// The cluster, in server number order.
+    pub(crate) cluster: Vec<Server>,
+    /// The cluster's server numbers in rising peer id: the order of a
+    /// group's members in a resource check's answer (SHAPES 7.5 field 12).
+    pub(crate) by_peer: Vec<u32>,
+    /// This server's number.
+    pub(crate) me: u32,
+    /// The last tick's steady clock, in milliseconds.
+    pub(crate) now: u64,
+    /// The last tick's wall clock, in milliseconds since 1970.
+    pub(crate) wall: u64,
+    /// The open resources, by number.
+    pub(crate) resources: BTreeMap<u64, Resource>,
+    /// Their numbers by id, and by name.
+    pub(crate) ids: BTreeMap<[u8; 16], u64>,
+    pub(crate) names: BTreeMap<String, u64>,
+    /// The next resource number: from 1, never used twice in a life.
+    pub(crate) next: u64,
+    /// One step's effects, reused.
+    pub(crate) fx: Effects,
+    /// The relays: the copies forwarded and waiting for their answer.
+    pub(crate) relays: Relays,
+    /// This step's messages, by link: a frame begun for each.
+    pub(crate) sending: BTreeMap<u32, Vec<u8>>,
+    /// Leadership events since the last gathering.
+    pub(crate) leads: Vec<Lead>,
+    /// The items gathered at a take, and how many of their bytes went.
+    pub(crate) items: Vec<u8>,
+    pub(crate) handed: u64,
+    /// Whether the main thread has taken since the last wake.
+    pub(crate) taken: bool,
+    /// Room for one message, and for a check's answer.
+    pub(crate) msg: Vec<u8>,
+    pub(crate) check: Vec<u8>,
+    /// The room the strict reads keep a wide object's keys in.
+    pub(crate) keys: wire::Keys,
 }
 
 impl Node {
-    /// A new Node, with no link up.
+    /// A new Node, with no link up and no resource open.
+    ///
+    /// # Panics
+    /// When `o.members` does not hold this server's member id, or holds a
+    /// member id or a peer id twice.
     #[must_use]
     pub fn new(o: &NodeOpts<'_>) -> Node {
-        Node { project: String::from(o.project), member: o.member, seed: o.seed, links: Links::default() }
+        let cluster: Vec<Server> =
+            o.members.iter().map(|m| Server { peer: m.peer, id: m.id, address: String::from(m.address) }).collect();
+        let count = u32::try_from(cluster.len()).expect("kernel: a cluster of fewer than 2^32 servers");
+        let me = (0..count)
+            .find(|&n| cluster[ix(n)].id == o.member)
+            .expect("kernel: NodeOpts.members holds this server's member id (server/DESIGN.md 2.5)");
+        let mut by_peer: Vec<u32> = (0..count).collect();
+        by_peer.sort_by_key(|&n| cluster[ix(n)].peer);
+        for (k, pair) in by_peer.windows(2).enumerate() {
+            let (a, b) = (&cluster[ix(pair[0])], &cluster[ix(pair[1])]);
+            assert!(a.peer != b.peer, "kernel: two servers of the cluster share peer id {} ({k})", a.peer);
+        }
+        for (k, s) in cluster.iter().enumerate() {
+            assert!(
+                cluster.iter().skip(k + 1).all(|t| t.id != s.id),
+                "kernel: two servers of the cluster share a member id"
+            );
+        }
+        Node {
+            project: String::from(o.project),
+            member: o.member,
+            seed: o.seed,
+            links: Links::default(),
+            cluster,
+            by_peer,
+            me,
+            now: 0,
+            wall: 0,
+            resources: BTreeMap::new(),
+            ids: BTreeMap::new(),
+            names: BTreeMap::new(),
+            next: 1,
+            fx: Effects::new(),
+            relays: Relays::default(),
+            sending: BTreeMap::new(),
+            leads: Vec::new(),
+            items: Vec::new(),
+            handed: 0,
+            taken: true,
+            msg: Vec::new(),
+            check: Vec::new(),
+            keys: wire::Keys::new(),
+        }
     }
 
     /// Steps on one input: records it, runs it, folds its effects.
     ///
     /// # Panics
     /// On a `Frame` whose bytes are not one frame by their length field,
-    /// before its record: the tape could not read it. On a `LinkUp` for a
-    /// link that is up, after its record: the caller's fault. On an input
-    /// whose code is not built yet, after its record, naming its step.
+    /// before its record: the tape could not read it. After its record, on
+    /// a caller's fault (server/DESIGN.md 2.5): a `LinkUp` for a link that
+    /// is up; a read, a listen or a close of a resource not open; a Raft
+    /// fact for a group not open, or one the kernel's door refuses; a take
+    /// too small for the next item. On an input whose code is not built
+    /// yet, after its record, naming its step.
     pub fn step(&mut self, input: NodeIn<'_>, tape: &mut Tape, out: &mut NodeOut) {
         out.clear();
         let mut input = input;
@@ -216,19 +383,140 @@ impl Node {
         tape.seen(out, filled);
     }
 
-    /// Node's code for one input.
+    /// Node's code for one input, then the step's end: the seal, the frames
+    /// out and the wake.
     fn run(&mut self, input: &mut NodeIn<'_>, out: &mut NodeOut) {
         self.links.clear();
+        let mut take = false;
         match input {
             NodeIn::LinkUp { link, hello } => self.links.up(*link, hello, &self.project, out),
             NodeIn::LinkDown { link } => self.links.down(*link),
-            NodeIn::Frame { link, bytes } => self.links.frame(*link, bytes, out),
-            // `flow` takes `Sent` at S3f; the relays read the time at S3b.
-            NodeIn::Sent { .. } | NodeIn::Tick { .. } => {}
-            NodeIn::Raft { .. } => {
-                panic!("kernel: NodeIn::Raft is not built yet; step S3b builds it (server/DESIGN.md 6)")
+            NodeIn::Frame { link, bytes } => {
+                self.links.frame(*link, bytes, out);
+                self.route(out);
             }
-            NodeIn::Line(call) => line::take(call, out),
+            // `flow` takes `Sent` at S3f.
+            NodeIn::Sent { .. } => {}
+            NodeIn::Tick { steady_ns, wall_ms } => {
+                self.now = *steady_ns / 1_000_000;
+                self.wall = *wall_ms;
+                self.deadlines(out);
+            }
+            NodeIn::Raft { resource, group, fact } => self.fact(resource, *group, fact, out),
+            NodeIn::Line(call) => {
+                take = matches!(call, LineCall::Take(_));
+                self.call(call, out);
+            }
+        }
+        self.relays.ended(&self.links);
+        self.seal(out);
+        self.flush(out);
+        self.wake(take, out);
+    }
+
+    /// A Raft fact into its group (server/DESIGN.md 2.5, "Raft facts into
+    /// groups").
+    fn fact(&mut self, id: &[u8; 16], group: u16, fact: &Fact<'_>, out: &mut NodeOut) {
+        let number = *self
+            .ids
+            .get(id)
+            .expect("kernel: a Raft fact for a resource not open is the caller's fault (server/DESIGN.md 2.5)");
+        assert!(
+            group < 2,
+            "kernel: a Raft fact for group {group}; a resource has groups 0 and 1 (server/DESIGN.md 2.4)"
+        );
+        if let Fact::Dropped { target: Some(t), .. } = fact {
+            assert!(
+                ix(*t) < self.cluster.len(),
+                "kernel: a Dropped whose target {t} is past the cluster's list is the caller's fault"
+            );
+        }
+        let me = self.me;
+        let r = self.resources.get_mut(&number).expect("kernel: an id names an open resource");
+        let h = &mut r.groups[ix(u32::from(group))];
+        let fx = &mut self.fx;
+        match *fact {
+            Fact::Appended { index, term } => {
+                h.g.step(&mut r.chunks, Input::Appended { index, term }, fx);
+                h.waits = false;
+            }
+            Fact::Committed { index } => {
+                h.g.step(&mut r.chunks, Input::Committed { index }, fx);
+                h.commit = Some(index);
+            }
+            Fact::Apply { entry, .. } => {
+                h.g.step(&mut r.chunks, Input::Apply(entry), fx);
+                h.made |= fx.made > 0;
+            }
+            Fact::Gained { term, tail, .. } => {
+                h.g.step(&mut r.chunks, Input::Gained { term, tail }, fx);
+                h.term = Some(term);
+                h.waits = false;
+                h.leader = Some(me);
+                h.target = None;
+                self.leads.push(Lead { resource: number, group, gained: true, term });
+            }
+            Fact::Lost => {
+                let term = h.term.unwrap_or(0);
+                h.g.step(&mut r.chunks, Input::Lost, fx);
+                h.term = None;
+                h.waits = false;
+                h.leader = h.target.take();
+                self.leads.push(Lead { resource: number, group, gained: false, term });
+            }
+            Fact::Dropped { target, tail, .. } => {
+                h.g.step(&mut r.chunks, Input::Dropped { target, tail }, fx);
+                h.waits = false;
+                if target.is_some() {
+                    h.target = target;
+                }
+            }
+            Fact::Cut { from } => h.g.step(&mut r.chunks, Input::Cut { from }, fx),
+        }
+        self.answers(number, out);
+    }
+
+    /// At the step's end, each group this copy leads whose sealed batch
+    /// does not wait for its place seals its open batch, stamped with the
+    /// last tick's wall clock; a batch goes to Raft.
+    fn seal(&mut self, out: &mut NodeOut) {
+        for r in self.resources.values_mut() {
+            for h in &mut r.groups {
+                if h.term.is_none() || h.waits {
+                    continue;
+                }
+                h.g.step(&mut r.chunks, Input::Seal { clock: self.wall }, &mut self.fx);
+                if !self.fx.batch.is_empty() {
+                    let o = h.g.opts();
+                    out.proposals.push((o.resource, o.group, core::mem::take(&mut self.fx.batch)));
+                    h.waits = true;
+                }
+            }
+        }
+    }
+
+    /// Whether Node holds an item for the main thread: one gathered and
+    /// not taken, a leadership event, a notice since the last take, or a
+    /// resource held and applied.
+    fn holds(&self) -> bool {
+        wire::num::len64(&self.items) > self.handed
+            || !self.leads.is_empty()
+            || self.resources.values().any(|r| r.ready() || r.groups.iter().any(|h| h.made))
+    }
+
+    /// `main-wake.1`, the Rust half: at the end of every step but a take,
+    /// the main thread is woken when Node holds an item and the main thread
+    /// has taken since the last wake. A take marks that it has taken.
+    fn wake(&mut self, take: bool, out: &mut NodeOut) {
+        if take {
+            self.taken = true;
+            return;
+        }
+        // Off, a wake at every step that holds an item (N7).
+        let taken = rule!("main-wake.1", self.taken, off = true);
+        if taken && self.holds() {
+            out.wake = true;
+            self.taken = false;
         }
     }
 
@@ -246,6 +534,48 @@ impl Node {
     pub fn asks(&self) -> Asks<'_> {
         self.links.asks()
     }
+
+    /// The number of the open resource of `name`, if one is. A view.
+    #[must_use]
+    pub fn resource(&self, name: &str) -> Option<u64> {
+        self.names.get(name).copied()
+    }
+
+    /// A group of an open resource, by the resource's number. A view, for
+    /// tests and the world's monitors.
+    #[must_use]
+    pub fn group(&self, resource: u64, group: u16) -> Option<(&Group, &Chunks)> {
+        let r = self.resources.get(&resource)?;
+        r.groups.get(ix(u32::from(group))).map(|h| (&h.g, &r.chunks))
+    }
+}
+
+/// The id of a resource of `name` in `project` (server/DESIGN.md 2.5, call
+/// 8): FNV-1a 64 over the project's UTF-8, the byte 0 and the name's UTF-8,
+/// then the same with the byte 1 after the name, each hash low byte first.
+/// So the same project and name give the same id on every server and in
+/// every life.
+#[must_use]
+pub fn resource_id(project: &str, name: &str) -> [u8; 16] {
+    let mut input = Vec::with_capacity(project.len() + name.len() + 2);
+    input.extend_from_slice(project.as_bytes());
+    input.push(0);
+    input.extend_from_slice(name.as_bytes());
+    input.push(0);
+    let last = input.len() - 1;
+    let mut id = [0; 16];
+    for (half, i) in id.chunks_exact_mut(8).zip([0u8, 1]) {
+        input[last] = i;
+        half.copy_from_slice(&fnv1a64(&input).to_le_bytes());
+    }
+    id
+}
+
+/// A resource's group `group`, made: 4,096 slots, its half of them held.
+pub(crate) fn made(id: [u8; 16], group: u16) -> Held {
+    let first = u32::from(group) * SPLIT;
+    let o = GroupOpts { resource: id, group, slots: SLOTS, held: (first, SPLIT) };
+    Held { g: Group::new(&o), term: None, waits: false, commit: None, made: false, leader: None, target: None }
 }
 
 /// Puts an input on the tape whole.
@@ -256,7 +586,7 @@ fn record(input: &NodeIn<'_>, tape: &mut Tape) {
         NodeIn::Frame { link, bytes } => tape.frame(*link, bytes),
         NodeIn::Sent { link, count } => tape.put(&Event::Sent { link: *link, count: *count }),
         NodeIn::Tick { steady_ns, wall_ms } => tape.put(&Event::Tick { steady_ns: *steady_ns, wall_ms: *wall_ms }),
-        NodeIn::Raft { resource, group, fact } => tape.fact(Group { resource: *resource, group: *group }, fact),
+        NodeIn::Raft { resource, group, fact } => tape.fact(TapeGroup { resource: *resource, group: *group }, fact),
         // `input-recorder.6`: a call over the line is recorded like a
         // frame. Off, it is not recorded.
         NodeIn::Line(call) => rule!("input-recorder.6", {
@@ -273,5 +603,18 @@ fn one_frame(bytes: &[u8]) -> bool {
             u64::from(u32::from_le_bytes([a, b, c, d])) + u64::from(wire::frame::HEAD) == wire::num::len64(bytes)
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resource_id;
+
+    #[test]
+    fn a_resource_id_is_the_same_for_the_same_project_and_name() {
+        assert_eq!(resource_id("shop", "orders"), resource_id("shop", "orders"));
+        assert_ne!(resource_id("shop", "orders"), resource_id("shop", "order"));
+        assert_ne!(resource_id("shop", "orders"), resource_id("shopo", "rders"));
+        assert_ne!(resource_id("shop", "orders")[..8], resource_id("shop", "orders")[8..]);
     }
 }
