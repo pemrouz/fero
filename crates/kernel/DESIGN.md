@@ -253,6 +253,7 @@ impl Group {
 
 ModelPath's order, held under `writer-judging.7` *(checked: lead_path.rs `judge`, `rules`, `refuse`)*:
 
+0. *since the server's S3b*, the kernel's own first step, which ModelPath has no twin of: a write to a slot outside the run the group holds (`GroupOpts.held`, 2.10) is `moved`, at once, with no record, no change to the log end and no server named, before its stream is found, as `gap` is (`slot-table.1`, held by a unit test with no switch, 4.3) *(checked: judge.rs `judge`, 156-166)*. ModelPath's worlds name one group that holds every slot, so they never take it;
 1. a copy of a call whose run is live in this term waits for that run's answer (stage D; `stream-numbers.8`'s second site);
 2. at or below the stream's log-end mark: a repeat, answered from its kept answer once that has committed, or `skipped` once not kept (`stream-numbers.4`, `.7`, `.8`);
 3. `before` above the mark: `gap`, at once (`stream-numbers.6`);
