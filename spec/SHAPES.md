@@ -42,7 +42,7 @@ Each shape below says which slice first builds it. A shape that slice 1 does not
 
 **One caution.** The record settles what most fields mean. It settles almost no sizes: it was written about rules, and the bytes were left for this page *(checked: BUILD 1.1, READY section 3)*. So most rows are P, and each P is a proposal for slice 1 to test. The thin path is the test of the shapes *(checked: BUILD 3.1)*.
 
-**The count today** *(counted by a script over the field tables of sections 1 to 10; a row with two letters counts as its least settled one, and letters in brackets are left out; a row with no letter, such as a dropped one, is not counted; recounted 2026-12-03)*: 246 rows. 33 are S, 122 are P, 48 are N, and 43 are O. So 203 rows have a value to build against, and 43 wait on a question of section 12.
+**The count today** *(counted by a script over the field tables of sections 1 to 10; a row with two letters counts as its least settled one, and letters in brackets are left out; a row with no letter, such as a dropped one, is not counted; recounted 2026-12-07)*: 253 rows. 31 are S, 120 are P, 60 are N, and 42 are O. So 211 rows have a value to build against, and 42 wait on a question of section 12.
 
 ## 1. The basic encodings
 
