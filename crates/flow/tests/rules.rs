@@ -84,17 +84,53 @@ fn the_check_can_fail() {
     assert!(!names("my_usize_like", "usize"));
 }
 
+/// The names a `Cargo.toml` depends on outside its tests: every section
+/// that names dependencies (plain, build, per target, or one dependency a
+/// section) but `dev-dependencies`.
+fn deps(toml: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut section = String::new();
+    for line in toml.lines().map(str::trim) {
+        if let Some(head) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            section = head.trim().to_string();
+            // `[dependencies.name]` names one dependency in its header.
+            for kind in ["dependencies.", "build-dependencies."] {
+                if let Some(name) = section.strip_prefix(kind) {
+                    out.push(name.to_string());
+                }
+            }
+            continue;
+        }
+        let parts: Vec<&str> = section.split('.').collect();
+        let named = parts.iter().any(|p| *p == "dependencies" || *p == "build-dependencies");
+        let whole = parts.last().is_some_and(|p| *p == "dependencies" || *p == "build-dependencies");
+        if named && whole && !line.is_empty() && !line.starts_with('#') {
+            out.push(line.split('=').next().unwrap_or("").trim().to_string());
+        }
+    }
+    out.sort();
+    out
+}
+
 #[test]
 fn it_depends_on_wire_and_rule_only() {
     let toml = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
-    let deps = toml.split("[dependencies]").nth(1).unwrap().split('[').next().unwrap();
-    let names: Vec<&str> = deps
-        .lines()
-        .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
-        .map(|l| l.split('=').next().unwrap().trim())
-        .collect();
-    assert_eq!(names, ["rule", "wire"]);
+    assert_eq!(deps(&toml), ["rule", "wire"]);
     assert!(toml.contains("[lints]\nworkspace = true"));
     assert!(!toml.contains("default ="));
     assert!(!toml.contains("build ="));
+}
+
+#[test]
+fn the_dependency_check_can_fail() {
+    let base = "[dependencies]\nrule = { path = \"../rule\" }\nwire = { path = \"../wire\" }\n";
+    assert_eq!(deps(base), ["rule", "wire"]);
+    assert_eq!(deps(&format!("{base}[dev-dependencies]\nx = \"1\"\n")), ["rule", "wire"]);
+    for more in [
+        "[build-dependencies]\nx = \"1\"\n",
+        "[target.'cfg(unix)'.dependencies]\nx = \"1\"\n",
+        "[dependencies.x]\nversion = \"1\"\n",
+    ] {
+        assert_eq!(deps(&format!("{base}{more}")), ["rule", "wire", "x"], "{more}");
+    }
 }
