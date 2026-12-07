@@ -7,9 +7,12 @@ is the server's page, [server/DESIGN.md](../../server/DESIGN.md) 2.11.
 
 A **subscription** comes in a `SUB` (SHAPES 7.6). In **state mode**, from a
 client over a link, it gets a picture (`SNAP`) when it needs one, then each
-later batch as a run of a `DELTA`. In **log mode**, from a reader in the
-server's own process over the local link, it gets each later batch whole,
-in offset order, and no picture. `END` ends either, from either side.
+later batch as a run of a `DELTA`: of the whole resource, or, on a
+partition's link (selector 2), of the batch's records of that partition.
+In **log mode**, from a reader in the server's own process over the local
+link, it gets each later batch whole, in offset order, and no picture; a
+reader below the ring is first fed the log below it by Node. `END` ends
+either, from either side.
 
 It has no I/O, no clock and no `unsafe`, and is `no_std`, as the kernel
 is: Node owns one `Links` for the whole process and feeds it inside its own
@@ -32,6 +35,8 @@ the effects first.
 | `Applied` | Opens the batch with the kernel's read mark when Node passes one, or reads it once; notes each slot it touched and that slot's last sequence (`positions.1`), puts it in the group's ring, and gives it to every live subscription of the group (`subscribe.6`): on the local link at once, a remote one from the ring at a seal. Raft's empty entry is skipped, and so is an index at or below the last one applied. |
 | `Sent` | The network took this many bytes of flow's frames on the link: their pieces' bytes (`Effects::frame_len`), not Node's own messages beside them. |
 | `Down` | Drops the link's subscriptions and its queue. |
+| `LogFrom` | After `NeedLog`, at once: the log's first kept index and each slot's position at the cut below it. Ends the reader `expired` where the log no longer holds its place; else its feed starts there. |
+| `Past` | One entry of the log below the ring for a reader, read strictly: see the log read below. |
 
 | Effect | What Node does |
 |---|---|
@@ -39,33 +44,65 @@ the effects first.
 | `Batch` | Log mode: copies the batch out at once (`Links::batch`) into a kind 1 item. |
 | `Ended` | Log mode: the subscription ended; a kind 11 item. |
 | `NeedPicture` | Walks the group's rows into `Links::picture` in the same step, stopping early when `row` gives false, then ends the picture; a picture dropped unended ends all the same. |
+| `NeedLog` | A log reader is below the ring: gives `LogFrom` at once, then feeds the group's committed entries below log index `to` as `Past`, oldest first, a few a step under `Dials::past_cap` (`Links::dials`). A second one for the same reader moves the feed's end. |
+| `Past` | Log mode: the batch the last `Past` fed goes up whole; copies it into a kind 1 item. |
 | `Close` | Closes the link `backpressure`, after the frame before it. |
-| `Fault` | A committed batch did not read. It never happens: the kernel read the same bytes. |
+| `Fault` | A committed batch did not read. It never happens: the kernel read the same bytes. For an applied batch the group serves no more; for a fed one, that reader alone ended `retry`. |
 
 **A `SUB`** ends `bad-cursor` when it names another resource, a mode the
 link does not take in slice 1 (log mode only on the local link), a cursor of
-another epoch, a cursor slot that is not the group's, or a one-time read of
-a partition that is not the group's. It ends `retry` while the group is not
+another epoch, a cursor slot that is not the group's, a partition that is
+not the group's (a partition's link or a one-time read), or a partition's
+cursor slot that is not the partition's. It ends `retry` while the group is not
 loaded (`subscribe.1`, `subscribe.4`) or its fold is behind the cursor in
 some slot (`subscribe.2`, `subscribe.5`); the `END` is `subscribe.7`'s.
 Then:
 
 - state mode: a one-time read, an empty cursor, or a cursor below the
   ring's floor in some slot needs a picture; else it joins the ring at its
-  first batch with a record past the cursor;
+  first batch with a record past the cursor. A partition's link reads its
+  own slot alone, its floor and its cursor;
 - log mode: an empty cursor joins at the ring's end; a cursor at or above
-  the floor in every slot joins as above; else it ends `expired`, with the
-  ring's floors as the earliest place.
+  the floor in every slot joins as above; else it needs the log below the
+  ring (`NeedLog`).
 
 **The ring** keeps a group's last batches under a byte cap, with each
 slot's floor: the highest sequence of the slot it may not hold. A floor
 rises when the ring drops a batch, and when the fold took records flow
 never saw.
 
+**The log read below the ring** (`src/log.rs`): `NeedLog`'s `to` is the log
+index of the ring's first entry, one past the last applied when the ring
+holds none, 0 when none was. `LogFrom` ends the reader `expired` when a
+cursor slot (0 for one it leaves out) is below its position at the cut,
+with the cut's positions, or when the log starts past `to`, with the
+ring's floors. Each `Past` from `first` on is read strictly; none goes up
+before the first with a record past the cursor, and from it on each batch
+goes up whole (`subscribe.6`); an empty entry goes nowhere. A replayed
+index is passed over; one past the next, or a `Past` before `LogFrom`,
+ends the reader `retry` (`subscribe.7`); one that does not read ends it
+`retry` with a `Fault`. Once every index below `to` is fed, the reader
+joins the ring at its first entry at or past `to`. A ring drop during the
+feed raises `to`, with `NeedLog` again; a later `LogFrom` that finds the
+log cut past the feed's next index ends a reader that had a batch go up
+`expired`, and checks one that had not as at the first. A `LogFrom` or
+`Past` for a reader not reading the log is passed over.
+
+**A partition's link** (`src/part.rs`) gets, of each batch, the records
+of its partition: a change or an outcome whose row key's first step is the
+partition's, tag and bytes both. They are copied once into a part the
+batch keeps, shared by every subscriber of the partition, its checksum
+worked out once; the walk that reads a batch's slots builds the parts live
+subscribers hold, and a later subscriber's part is built when first
+needed. A part names the partition's slot alone, at the batch's last
+sequence there, so a bare mark or a skipped kind there moves the cursor
+too. A batch with no record of the partition is no run.
+
 **A `DELTA`** is one a subscriber a round: the runs it has waiting, the
 slots they touched, each run's time step from the last one sent on the
 subscription (`subscribe.41`) and its count, and each run's records as the
-ring holds them, shared by every subscriber with no copy (`subscribe.32`).
+ring holds them or its partition's part, shared by every subscriber with
+no copy (`subscribe.32`).
 Its length is known byte for byte as each run joins it. A batch that
 touched no slot is no run.
 
@@ -86,18 +123,24 @@ link closes; so too when a round holds runs back and frames nothing with
 nothing in flight, since no `Sent` will come to make room. A link past its
 cap takes no new `SUB`. A link's subscriptions take turns in its frames.
 
-The dials, each a guess: the ring's cap 4 MiB, the queue's 8 MiB, a
-picture's part 1 MiB, and the bytes of flow's messages a frame takes, 2 MiB
-of the frame's 4 MiB.
+The dials, each a guess: the ring's cap 4 MiB (it counts batches alone, as
+a batch's parts hold at most its bytes), the queue's 8 MiB, a picture's
+part 1 MiB, the bytes of flow's messages a frame takes, 2 MiB of the
+frame's 4 MiB, and the bytes of `Past` Node feeds a reader a step, 1 MiB.
 
 ## Tests
 
-`tests/flow.rs` runs the F-flow event table (`tests/common/rows.rs`): each
-row a few inputs in one state and what flow must give, six of them byte for
-byte against `wire`'s golden files. One row runs 120 seeded rounds of
-batches, joins and the network taking a link's bytes, and checks that each
-subscription gets every record from where it joined, once and in order,
-and that no link passes its cap. `tests/plants.rs` switches each of the
+`tests/flow.rs` runs the F-flow event table (`tests/common/rows.rs`, and
+the log read's rows in `tests/common/log.rs`): each row a few inputs in one
+state and what flow must give, six of them byte for byte against `wire`'s
+golden files. One row runs 120 seeded rounds of batches, joins, partition
+links and the network taking a link's bytes, and checks that each
+subscription gets every record of its selection from where it joined, once
+and in order, and that no link passes its cap. Another runs 150 seeded
+rounds of log readers on a small ring, Node feeding them from a model log
+that is cut now and then, and checks that each reader gets every batch it
+is owed once and in order, and ends `expired` only when the log no longer
+holds one. `tests/plants.rs` switches each of the
 twelve markers off in turn and checks that a row it names goes red, and
 that every marker has a plant. `tests/rules.rs` reads the source for what
 the crate must not use.
