@@ -206,6 +206,13 @@ export class Client {
   /** The client's time: its last tick's. */
   get now(): number { return this.#now }
 
+  /** How many subscription numbers its links keep, so a late frame is known (for the tests). */
+  get numbered(): number {
+    let n = 0
+    for (const link of this.#links.values()) n += link.subs.size
+    return n
+  }
+
   /** The attempts not ended, in the order made. */
   get open(): readonly Attempt[] { return this.#open.filter((a) => a.state !== 'done') }
 

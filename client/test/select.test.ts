@@ -853,3 +853,34 @@ test('destroy() inside a callback, with a second DELTA for the same subscription
   assert.deepEqual(s.closed, [])
   assert.equal(s.client.reads.live, 0)
 })
+
+test('a link forgets a subscription once it ended: one-time reads, a disconnect and a subscription sent again keep no number past its next; a late frame for a forgotten number is dropped', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  for (let i = 0; i < 20; i++) assert.deepEqual(await f.data[K].get(), { n: 1 })
+  assert.equal(s.client.numbered, 0, 'each read ended, its number forgotten')
+  const r = subOf(s, ONE_READ, K)
+  // A late frame for a forgotten number: dropped, with no fault.
+  s.end(r.link, { sub: r.sub.sub, code: ENDED, where: null, earliest: null })
+  await go(s)
+  assert.deepEqual([s.faults.length, s.closed.length], [0, 0])
+  const h = f.data.connect()
+  await h.ready
+  assert.equal(s.client.numbered, 2, 'one SUB per group')
+  for (let i = 0; i < 6; i++) {
+    const w0 = whole(s, 0)
+    s.end(w0.link, { sub: w0.sub.sub, code: RETRY, where: null, earliest: null })
+    await go(s)
+    s.tick(AGAIN_MS)
+    await settle()
+  }
+  assert.ok(s.client.numbered <= 3, `a subscription sent again keeps its number before, no more: ${s.client.numbered}`)
+  h.disconnect()
+  await settle()
+  assert.equal(s.client.numbered, 0, 'the selection ended: its numbers forgotten')
+  // A number the link never named is still a fault.
+  const link = whole(s, 1).link
+  s.end(link, { sub: 99, code: ENDED, where: null, earliest: null })
+  await go(s)
+  assert.ok(s.closed.includes(link))
+})

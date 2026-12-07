@@ -111,6 +111,12 @@ class Sub {
   fresh = false
   /** Its last run's writer time. */
   lastTime: number | null = null
+  /**
+   * The number it held before its present one, on a link still up: its link keeps that entry
+   * too, so a late frame for it finds this subscription (`subscribe.10`'s off form takes it so).
+   * A link keeps no other number of it, and none once it ends (C5's review).
+   */
+  prev: { link: Wire, no: number } | null = null
 
   constructor(sel: Sel, group: number) {
     this.sel = sel
@@ -376,6 +382,34 @@ export class Selections {
     this.#endMsg(s)
     s.state = 'ended'
     this.#all.delete(s)
+    this.#unname(s)
+  }
+
+  /**
+   * A subscription that ended for good: its links forget its numbers, so a link keeps no
+   * subscription it no longer serves, nor the selection and store behind it. A late frame for
+   * a number it forgot is told from one it never named by the link's count (C5's review).
+   */
+  #unname(s: Sub): void {
+    if (s.link !== null && s.no >= 0 && s.link.subs.get(s.no) === s) s.link.subs.delete(s.no)
+    if (s.prev !== null && s.prev.link.subs.get(s.prev.no) === s) s.prev.link.subs.delete(s.prev.no)
+    s.prev = null
+  }
+
+  /**
+   * A subscription leaves its number and goes on under another: its link keeps that number for
+   * a late frame, and forgets the one before it; on a link that is down, it keeps none.
+   */
+  #leave(s: Sub): void {
+    if (s.link !== null && s.no >= 0) {
+      if (s.prev !== null && s.prev.link.subs.get(s.prev.no) === s) s.prev.link.subs.delete(s.prev.no)
+      s.prev = null
+      if (s.link.state === 'up') s.prev = { link: s.link, no: s.no }
+      else if (s.link.subs.get(s.no) === s) s.link.subs.delete(s.no)
+    }
+    s.link = null
+    s.no = -1
+    s.parts = null
   }
 
   /** Puts `END` for the subscription's number, if it is out on a link that is up. */
@@ -480,7 +514,7 @@ export class Selections {
     s.asked = false
     s.next = null
     s.awaiting = cursor.length === 0 || sel.kind === 'read'
-    s.parts = null
+    // A picture's parts were let go when it left its last number (#leave).
     s.lastTime = null
   }
 
@@ -503,7 +537,12 @@ export class Selections {
   message(net: Net, link: Wire, m: Message): void {
     const no = subNumber(m.body)
     const s = link.subs.get(no) as Sub | undefined
-    if (s === undefined) fault(`a frame for subscription ${no}, which this link never named`)
+    if (s === undefined) {
+      // A number the link named and forgot is a subscription this client ended: its frames in
+      // flight may still come, and are dropped. One it never named is a fault.
+      if (no < link.nextSub) return
+      fault(`a frame for subscription ${no}, which this link never named`)
+    }
     const sub = s as Sub
     if (!sub.names(link, no)) {
       // A frame for a subscription this client ended or sent elsewhere: dropped. Off, a picture
@@ -828,6 +867,7 @@ export class Selections {
   #readOver(s: Sub, read: Read): void {
     s.state = 'ended'
     this.#all.delete(s)
+    this.#unname(s)
     read.reads.onetime.delete(read)
   }
 
@@ -841,10 +881,8 @@ export class Selections {
     // Leave that server. Off, it may go back there.
     if (from !== undefined) rule('subscribe.18', () => { s.left.add(from) })
     s.next = where
-    s.link = null
-    s.no = -1
+    this.#leave(s)
     s.waitOn = null
-    s.parts = null
     s.state = 'again'
     s.at = net.now + AGAIN_MS
   }
@@ -863,9 +901,7 @@ export class Selections {
     this.#endMsg(s)
     s.next = s.link?.address ?? null
     s.fresh = true
-    s.link = null
-    s.no = -1
-    s.parts = null
+    this.#leave(s)
     s.state = 'new'
   }
 
@@ -875,6 +911,8 @@ export class Selections {
     this.#endMsg(s)
     s.state = 'stopped'
     this.#all.delete(s)
+    this.#unname(s)
+    s.parts = null
     net.fault(-1, e)
     const sel = s.sel
     if (sel.kind === 'read') {
