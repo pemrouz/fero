@@ -1,9 +1,9 @@
-= {"form":"frame","version":"1","messages":[{"verb":"3","flags":"0","body":"0068e5cf8b010000"},{"verb":"51","flags":"0","body":"018f"},{"verb":"32","flags":"1","body":"030107070707070707070707070707070707066f726465727301000900000000000000040200882703000000010001010275310101046e616d65070261620101ac02"}]}
+= {"form":"frame","version":"1","messages":[{"verb":"3","flags":"0","body":"0068e5cf8b010000"},{"verb":"51","flags":"0","body":"018f"},{"verb":"32","flags":"1","body":"030107070707070707070707070707070707066f72646572730100090000000000000004020007882703000000010001010275310101046e616d65070261620101ac02"}]}
 f5                                               # SHAPES 7.1 field 1 magic: 0xf5, a fero v5 frame
 01                                               # SHAPES 7.1 field 2 protocol version: 1
 00 00                                            # SHAPES 7.1 field 3 reserved: u16, 0
-5e 00 00 00                                      # SHAPES 7.1 field 4 body length: u32, 94
-f7 57 8e b9                                      # SHAPES 7.1 field 5 header checksum: crc over fields 1 to 4 and the messages, 0xb98e57f7
+5f 00 00 00                                      # SHAPES 7.1 field 4 body length: u32, 95
+87 b3 68 ee                                      # SHAPES 7.1 field 5 header checksum: crc over fields 1 to 4 and the messages, 0xee68b387
 03                                               # SHAPES 7.2 field 1 verb: 0x03, PING (11.1)
 00                                               # SHAPES 7.2 field 2 flags: PING field 2: none
 08 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 8 bytes of body
@@ -15,7 +15,7 @@ f7 57 8e b9                                      # SHAPES 7.1 field 5 header che
 8f                                               # SHAPES 7.6 END field 2 code: 143, end (11.7)
 20                                               # SHAPES 7.2 field 1 verb: 0x20, ASK (11.1)
 01                                               # SHAPES 7.2 field 2 flags: bit 0, the resource check follows
-42 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 66 bytes of body
+43 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 67 bytes of body
 03                                               # SHAPES 7.5 ASK field 1 ask number: 3
 01                                               # SHAPES 7.5 ASK field 2 ask kind: 1, write
 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 7.5 ASK field 3 resource id: id16
@@ -26,6 +26,7 @@ f7 57 8e b9                                      # SHAPES 7.1 field 5 header che
 04                                               # SHAPES 7.5 ASK field 6 number: 4
 02                                               # SHAPES 7.5 ASK field 7 floor: 2
 00                                               # SHAPES 7.5 ASK field 8 copy number: 0
+07                                               # SHAPES 7.5 ASK field 19 call id: 7
 88 27                                            # SHAPES 7.5 ASK field 9 time left: 5000 ms
 03                                               # SHAPES 7.5 ASK field 10 number before: 3
 00                                               # SHAPES 7.5 ASK field 11 stage wanted: 0

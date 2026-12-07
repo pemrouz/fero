@@ -48,6 +48,8 @@ fn ask_head(kind: AskKind, count: u64) -> AskHead<'static> {
         number: 4,
         floor: 2,
         copy: 0,
+        // A hint carries 0; every other ask its attempt's count, from 1.
+        call_id: if matches!(kind, AskKind::Hint) { 0 } else { 7 },
         time_left: 5000,
         before: 3,
         stage: 0,
@@ -653,6 +655,18 @@ fn each_refusal_is_named() {
     put_ask_write(&mut pathed, Type::Remove, &[Step::Text("u1")], &[], None, None, Guard::None);
     end_message(&mut pathed, at, 0).unwrap();
     cases.push((pathed, Refused::NotZero));
+    // A write's and a call's call id of 0: a count of attempts starts at 1
+    // (SHAPES 7.5 field 19).
+    let mut unnamed = Vec::new();
+    let at = begin_ask(&mut unnamed, &AskHead { call_id: 0, ..ask_head(AskKind::Write, 1) });
+    put_ask_write(&mut unnamed, Type::Remove, &[Step::Text("u1")], &[], None, None, Guard::None);
+    end_message(&mut unnamed, at, 0).unwrap();
+    cases.push((unnamed, Refused::BadCount));
+    let mut unnamed = Vec::new();
+    let at = begin_ask(&mut unnamed, &AskHead { call_id: 0, ..ask_head(AskKind::Call, 0) });
+    put_call(&mut unnamed, "ping", &value(&Value::Null));
+    end_message(&mut unnamed, at, 0).unwrap();
+    cases.push((unnamed, Refused::BadCount));
     // A root call with a number; a call with field steps and no row key.
     let mut root = Vec::new();
     let at = begin_ask(&mut root, &AskHead { number: 1, floor: 0, before: 0, ..ask_head(AskKind::Call, 0) });
@@ -677,6 +691,15 @@ fn each_refusal_is_named() {
     let mut hint = Vec::new();
     let check = Some(Check { name: "orders", version: 1, incarnation: 0 });
     let at = begin_ask(&mut hint, &AskHead { check, number: 0, floor: 0, before: 0, ..ask_head(AskKind::Hint, 0) });
+    end_message(&mut hint, at, 0).unwrap();
+    cases.push((hint, Refused::NotZero));
+    // A hint is no attempt, so its call id is 0.
+    let mut hint = Vec::new();
+    let check = Some(Check { name: "orders", version: 1, incarnation: 0 });
+    let at = begin_ask(
+        &mut hint,
+        &AskHead { resource: [0; 16], check, number: 0, floor: 0, before: 0, call_id: 1, ..ask_head(AskKind::Hint, 0) },
+    );
     end_message(&mut hint, at, 0).unwrap();
     cases.push((hint, Refused::NotZero));
     // Stages 1 and 2 on each kind of ask, and on an answer: named, not

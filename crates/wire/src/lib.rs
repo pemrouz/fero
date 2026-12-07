@@ -194,7 +194,7 @@ pub enum Refused {
     BadMagic,
     /// A field the shape says is zero that is not: a frame's reserved
     /// field (7.1 field 3), a client's member id (7.3 `HELLO` field 5), a
-    /// hint's fields 3, 6, 7 and 10, a write's or a hint's path, a root
+    /// hint's fields 3, 6, 7, 10 and 19, a write's or a hint's path, a root
     /// call's fields 6, 7 and 10, an ask's or an answer's stage of 1 or 2,
     /// not built yet (7.5, 11.6), a resource check answer's method count,
     /// and a layout run's slot version (7.5 field 12), until the slices
@@ -229,8 +229,9 @@ pub enum Refused {
     /// the shape gives at least one slot.
     BadCursor,
     /// An ask whose count of writes does not fit its kind (SHAPES 7.5 field
-    /// 13): 1 for a write, 0 for a call and a hint, in slice 1; a `SUB`'s
-    /// partition key of more than one step (7.6 field 7); a picture's part
+    /// 13): 1 for a write, 0 for a call and a hint, in slice 1; a write's or
+    /// a call's call id of 0 (field 19, a count of attempts from 1); a
+    /// `SUB`'s partition key of more than one step (7.6 field 7); a picture's part
     /// of no row that is not its last; or a `DELTA` of no run, or with a
     /// run of no record.
     BadCount,
