@@ -475,10 +475,10 @@ Slice 1 builds one selector: a whole resource, with resume from the ring. Fan-ou
 | 1 | sub number | `varint` | This link's count of its subscriptions. Later frames name it | N |
 | 2 | resource id | `id16` | Which resource. In slice 1 no resource check rides a `SUB`: a hint `ASK` goes first on a new link (7.5 field 4), and a `SUB` with a flag bit set does not decode (`links.3`) | S (field) |
 | 3 | selector kind | `u8` | Section 11.8: the whole resource, a partition, and later kinds | S (the kinds), P (codes) |
-| 4 | mode | `u8` | 1 `state`: a picture, then changes. 2 `log`: records from a place | S (a mode), P (codes) |
+| 4 | mode | `u8` | 1 `state`: a picture, then changes. 2 `log`: records from a place. In slice 1, mode 2 comes only from a reader in the server's own process (10.1 call 3); over a link it is slice 4's | S (a mode), P (codes) |
 | 5 | group number | `u16` | Which group's part of the resource this link serves | N, question 6 |
 | 6 | cursor | as 3.3 fields 4 to 6 | Where the reader is. Empty for "from now" | S |
-| 7 | selector body | by kind: a partition's key; later, a view's method and argument, a page, a scan's pin | | S (partition), O for the later kinds |
+| 7 | selector body | by kind: for kinds 2 and 3, a partition's key as 5.1's row-key list (a `varint` count, then the steps); later, a view's method and argument, a page, a scan's pin | | S (partition), O for the later kinds |
 
 **`SNAP`**, a picture: the rows at one place. It names its format and holds rows as key, version and bytes, never a dump of one engine's objects (V5-21 item 1). The subscriber clears its view, puts in the rows, then sets its cursor *(checked: `subscribe.11`, `subscribe.12`, `subscribe.13`)*.
 
@@ -499,7 +499,7 @@ Slice 1 builds one selector: a whole resource, with resume from the ring. Fan-ou
 |---|---|---|---|---|
 | 1 | sub number | `varint` | | N |
 | 2 | slots touched | `varint` count, then per slot: slot `u16`, epoch `varint`, last sequence `varint` | The position of each slot this frame touched | S (field, V5-13), P (encoding), question 8 |
-| 3 | runs | `varint` | How many runs follow. A run is the records of one batch | N |
+| 3 | runs | `varint` | How many runs follow. A run is one batch: its records are the batch's, in order and unchanged | N |
 | 4 | per run: time step | `varint`, milliseconds | The run's writer time less the last writer time sent on this subscription; on a subscription's first run, milliseconds since 1970. Never below 0: a subscription serves one group, and a group's writer time never goes back (`writer-time.3`) | S (field: `subscribe.41`, the API's `e.time`), P (encoding) |
 | 5 | per run: count | `varint` | Records in the run | P |
 | 6 | per run: records | as 5.2, the log's own bytes | Each with its slot sequence, so each record's version | S (records with slot sequences), O question 17 |
@@ -511,11 +511,11 @@ Why runs *(reasoned)*: the API gives every log entry its batch's writer time (`e
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
 | 1 | sub number | `varint` | | N |
-| 2 | code | `u8` | Section 11.7: `moved`, `expired`, `retry`, `end`, and for views `redeployed`, `view-too-big` | S (names), O question 19 |
+| 2 | code | `u8` | Section 11.7: `moved`, `expired`, `retry`, `end`, `backpressure` (a link past its byte cap, before it is cut, `subscribe.31`), `bad-cursor`, and for views `redeployed`, `view-too-big` | S (names), O question 19 |
 | 3 | where | `text`; with `moved` | The server that serves it now | S (field), P (encoding) |
 | 4 | earliest | a cursor; with `expired` | The oldest place still kept | S (field), P (encoding) |
 
-**`CREDIT`** paces a link. It is built in slice 4. In slice 1 a slow link is cut with a code (question 18). Fields: sub number, credits as a `varint` (O).
+**`CREDIT`** paces a link. It is built in slice 4. In slice 1 a slow link is cut with `END backpressure` on each of its subscriptions (question 18, closed for slice 1). Fields: sub number, credits as a `varint` (O).
 
 Rules that depend on it: `subscribe`, `slot-sequence`, `slot-move`, `admission-credits`, `fold-version`, `restore-mark` (later), `meta-directory`, `client-sessions` (a writer's read of `#sessions`).
 
@@ -775,7 +775,7 @@ The names and their groups are settled *(checked: API section 8)*. The numbers a
 | 120 to 139 | At open, to an admin, or in health | 120 `config`, 121 `config-differs`, 122 `dir-held`, 123 `wrong-project`, 124 `wrong-cluster`, 125 `bucket-collision`, 126 `no-server-here`, 127 `unbound`, 128 `admin-only` |
 | 140 to 159 | Inside fero only: the client acts on them by itself | 140 `no-leader`, 141 `moved`, 142 `retry`, 143 `end`, 144 `gap`, 145 `stale-attempt`, 146 `empty` |
 
-72 names. 0 means "done". Slice 1 can meet these on a wire *(reasoned from BUILD 3.4's "in" column)*: `conflict`, `absent-row`, `too-large`, `unencodable`, `cross-partition`, `no-such-method`, `threw`, `unknown`, `timeout`, `bad-cursor`, `expired`, `wrong-project`, `wrong-cluster`, `no-leader`, `moved`, `retry`, `end`, `gap`, `stale-attempt`. Since V5-30 no rule makes `stale-attempt`: a copy below the floor answers `skipped` (`stream-numbers.8`); whether the code goes is slice 1's codec's call. Each thing slice 1 leaves out is a named refusal too; their names are owed to the slice's page.
+72 names. 0 means "done". Slice 1 can meet these on a wire *(reasoned from BUILD 3.4's "in" column)*: `conflict`, `absent-row`, `too-large`, `unencodable`, `cross-partition`, `no-such-method`, `threw`, `unknown`, `timeout`, `bad-cursor`, `expired`, `wrong-project`, `wrong-cluster`, `no-leader`, `moved`, `retry`, `end`, `gap`, `backpressure`. Since V5-30 no rule makes `stale-attempt`: a copy below the floor answers `skipped` (`stream-numbers.8`), and slice 1 never sends it. Its number stays taken, since numbers are never reused. Each thing slice 1 leaves out is a named refusal too; their names are owed to the slice's page.
 
 ### 11.8 Selector kinds and modes
 
@@ -783,7 +783,7 @@ The names and their groups are settled *(checked: API section 8)*. The numbers a
 |---|---|---|
 | 1 | the whole resource | 1 |
 | 2 | one partition | 4 |
-| 3 | a one-time read | 4 |
+| 3 | a one-time read: a `SUB` in state mode that ends after its picture (`subscribe.28`); its body is the partition's key, as 5.1's row-key list (`get.1`) | 1 |
 | 4 | a log read from a place | 4 |
 | 5 | a served view | 5 |
 | 6 | a page | 5 |
@@ -844,7 +844,7 @@ Each closes by a model, a probe of slice 0, a timing in slice 1, or an owner's c
 | 7 | How are a version's 63 bits split between epoch and sequence? (The alphabet is settled: Crockford's base 32, CONNECT 3.) `data` 5 keeps a row's version in a 64-bit float column, exact only up to 2^53; with 16 and 47, a version passes 2^53 once a slot's epoch reaches 64. So either the split keeps versions under 2^53, or `data` keeps two 32-bit columns, or a bigint form | 16 and 47 | **Slice 1**: a timed pin ([slices.json](slices.json)) reads a version's text for a slot at epoch 0 and at a raised one, and the split stands unless it misses. E-62 missed its 50 ns bar once a slot had moved, when a move raised the epoch, and came back near it with the epoch's digits made once per slot. Now only a recovery, a lost give-up (`slot-table.11`) and a restore raise the epoch *(reasoned)*, and 47 bits keep a mark's 2^45 room (3.2) |
 | 8 | Where does a slot's epoch ride: in every record, once per batch, or only in the slot's open entry and once per slot in a `DELTA`? | The open entry and the `DELTA` | The slot move's model (slice 3); it is on the list of fields open past slice 1 |
 | 9 | Write numbering: one number per stream, or the five high marks (P5)? Which fields does a record and an `ASK` carry for it? | **One number per stream: settled by P5 (V5-30).** A write carries its stream, its number, the number before it and the floor (`stream-numbers.2`, `stream-numbers.9`). **Closed for slice 1.** A record carries its stream `u64`, its number `varint` and the floor `varint` (5.2 fields 5 to 7). An `ASK` carries its stream `u64`, its number `varint`, the floor `varint` and the number before `varint` (7.5 fields 5, 6, 7 and 10), as the leader-path model's ask does. The number before is judged at the leader and not logged | Closed 2026-12-03 for slice 1's kernel: a record, then the ask, before the ask's golden files. Closed 2026-12-07 for a deriver reader's stream: bit 63, the name part, the source slot (5.2 field 5). Still owed: the ids of a slot leader's and a run's streams (5.2 field 5), by the kernel's stage D, and how an ask of more than one write takes its numbers (7.5) |
-| 10 | Does the frame's checksum cover message bodies that hold no batch? | Yes: everything but batch bytes, which have their own | Slice 1's link timing; the decoder's fuzz test |
+| 10 | Does the frame's checksum cover message bodies that hold no batch? | Yes: everything but batch bytes, which have their own. A `DELTA`'s records are not a batch (7.6), so the frame's checksum covers them. Slice 1 builds on this reading | Slice 1's link timing; the decoder's fuzz test |
 | 11 | How do etcd's message types map onto the seven Raft verbs (heartbeat, its answer, read index, snapshot status)? Is the follower's early report a flag on `APPENDED` or a verb? What are a member change's bytes? What do `QUIET`, `REPAIR` and `REPAIRED` carry? | Flags on `APPEND` and `APPENDED`; etcd's own member change | P1's port; the repair model with lost and doubled messages (slice 2); the answer-stage step |
 | 12 | Do the directory's announce, take back and look up need verbs of their own? | Not drafted | The model of founding and the directory together (slice 2) |
 | 13 | The bytes of the home log's records: settings, the slot table's version, the fold version, the move entries and the carried set. Do a move's order and its `ready` need a verb? | Not drafted beyond section 8 | The one-commit slot move's model (READY M6), slice 3 |
@@ -852,8 +852,8 @@ Each closes by a model, a probe of slice 0, a timing in slice 1, or an owner's c
 | 15 | How big is a journal segment, how many are made ahead, and what does its name carry? | 64 MiB *(a guess)*; one ahead; the epoch and the first chain number | P7 on real disks |
 | 16 | Are the lock file, the boot record and the resource id file text or binary? | The lock is one line of text, as v4's; the others are binary with a checksum | Slice 1 (the lock's rules are v4's code and tests) |
 | 17 | Does a `DELTA` carry the log's record bytes untouched, session and call ids included, or a form made for readers? | Untouched; old clients cope by 11.11 | **The bytes: slice 1**, by PERF-11's pin. **The privacy half stays open past slice 3**, plainly because no reader is untrusted before the door: v5 runs on a trusted network until slice 7 (V5-24 item 2), and the door's model is owed there. If it finds a reader must not learn a writer's stream, the likely fix is a rule that ties a stream to the link that made it, not a byte change *(reasoned)* |
-| 18 | Which code cuts a slow link in slice 1, before credits exist? `busy` has two meanings in the record | Not picked | Slice 1's page; an owner's card for `busy` |
-| 19 | Does a refusal travel as a number or as its name? Which codes never travel? | A number, one byte | Slice 1's codec guard |
+| 18 | Which code cuts a slow link in slice 1, before credits exist? `busy` has two meanings in the record | **Closed for slice 1: `backpressure`**, on an `END` for each of the link's subscriptions, then the link closes (`subscribe.31`) | Closed 2026-12-07 for slice 1 (client/DESIGN.md 3.2). `busy`'s two meanings stay an owner's card |
+| 19 | Does a refusal travel as a number or as its name? Which codes never travel? | A number, one byte. Slice 1 builds on this reading (client/DESIGN.md 3.2) | Slice 1's codec guard |
 | 20 | How is an op encoded? Slice 1 builds no op: its one conditional write is the `version` guard (7.5 field 15) | Not drafted | Slice 4, with `judged-writes.2` |
 | 21 | Where do a row's expiry time and `while: 'session'` ride in a record? | **Closed here**: more-flags bits 0 and 1; the expiry time is a field after the change (5.2 field 12), and `while: 'session'` needs none | **Slice 1**: fixed for the build with the record; slice 4 builds them |
 | 22 | How are L2's tables laid out in a snapshot? How is a big picture or snapshot cut into parts, and is each part checked? | Rows in blocks with a checksum each; tables not drafted | Slice 2; each table's own model |
