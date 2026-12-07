@@ -470,6 +470,7 @@ fn value_of(v: &Val) -> Value {
         Val::Bool(b) => Value::Bool(*b),
         Val::Int(n) => Value::Int(*n),
         Val::Text(t) => Value::Text(text(t)),
+        Val::Bytes(b) => Value::Bytes(b.clone()),
         Val::Obj(fs) => Value::Object(fs.iter().map(|(k, v)| (text(k), value_of(v))).collect()),
     }
 }
