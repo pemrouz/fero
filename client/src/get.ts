@@ -47,6 +47,15 @@ export const everyRow = (store: Store): Record<string, unknown> => {
   return Object.freeze(out)
 }
 
-/** The refusal of `get()` on the root with no whole resource held (7.3 item 6). */
-export const notHeld = (resource: string): FeroError =>
-  refused('not-held', resource, { detail: 'get() of every row with no whole resource held', hint: 'connect() the root and read its value: a one-time read of every row is not built yet.' })
+/**
+ * The refusal of `get()` on the root with no whole resource held (7.3 item 6), or with one whose
+ * subscription of group `stopped` stopped behind this process's floor there (2.14 pick 15's
+ * recheck amendment).
+ */
+export const notHeld = (resource: string, stopped: number | null = null): FeroError =>
+  stopped === null
+    ? refused('not-held', resource, { detail: 'get() of every row with no whole resource held', hint: 'connect() the root and read its value: a one-time read of every row is not built yet.' })
+    : refused('not-held', resource, {
+      detail: `get() of every row: the whole resource's live link stopped for group ${stopped}, behind a position this process has seen there`,
+      hint: 'connect() the root again: it takes the stopped group as a fresh picture, and get() answers once it is in.',
+    })

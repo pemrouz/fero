@@ -48,6 +48,16 @@ export class Positions {
     return true
   }
 
+  /** Each slot where a selection's place is behind the position seen, or has none. */
+  behind(places: Places): number[] {
+    const out: number[] = []
+    for (const [slot, p] of this.#at) {
+      const at = places.get(slot)
+      if (at === null || past(p, at)) out.push(slot)
+    }
+    return out
+  }
+
   /** A one-time read's cursor: its slot at the highest position seen, its floor; empty when none was seen. */
   floor(slot: number): SlotAt[] {
     const p = this.#at.get(slot)

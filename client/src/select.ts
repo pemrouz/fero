@@ -522,10 +522,9 @@ export class Selections {
     const routes = res.routes
     if (routes === null) return Promise.reject(new Error('fero: a read before its resource\'s layout is known'))
     if (rows.length === 0) {
-      const w = reads.whole
-      if (w === null || w.done || !w.ready) return Promise.reject(notHeld(res.name))
-      // M-mono: the whole answers once its place in every slot is at the floor this process holds.
-      if (reads.positions.reached(w.places)) return Promise.resolve(everyRow(reads.store))
+      const now = this.#rootRead(reads)
+      if (now === 'answer') return Promise.resolve(everyRow(reads.store))
+      if (now !== 'wait') return Promise.reject(notHeld(res.name, now.stopped))
       return new Promise<unknown>((ok, err) => { reads.waiting.push({ ok, err }) })
     }
     const key = rows[0] as string
@@ -797,21 +796,39 @@ export class Selections {
   }
 
   /**
-   * A selection's cursor moved or it ended: the root reads that wait are answered once the
-   * whole is at the floor, or refused once no whole is ready; then the writes are told.
+   * A selection's cursor moved, it stopped or it ended: the root reads that wait are answered or
+   * refused once `#rootRead` says so; then the writes are told.
    */
   #told(net: Net, reads: Reads): void {
     if (reads.waiting.length > 0) {
-      const w = reads.whole
-      const gone = w === null || w.done || !w.ready
-      if (gone || reads.positions.reached(w.places)) {
+      const now = this.#rootRead(reads)
+      if (now !== 'wait') {
         for (const x of reads.waiting.splice(0)) {
-          if (gone) x.err(notHeld(reads.name))
-          else x.ok(everyRow(reads.store))
+          if (now === 'answer') x.ok(everyRow(reads.store))
+          else x.err(notHeld(reads.name, now.stopped))
         }
       }
     }
     net.moved(reads.name)
+  }
+
+  /**
+   * What a root `get()` does now (M-mono). It answers once the ready whole's place in every slot
+   * is at the floor this process holds, and waits while some slot is behind. It is refused
+   * `not-held` with no ready whole, or where a slot behind the floor is a stopped group's, whose
+   * place never moves, so the wait would never end (2.14 pick 15's recheck amendment).
+   */
+  #rootRead(reads: Reads): 'answer' | 'wait' | { stopped: number | null } {
+    const w = reads.whole
+    if (w === null || w.done || !w.ready) return { stopped: null }
+    if (reads.positions.reached(w.places)) return 'answer'
+    if (w.stopped.size > 0) {
+      for (const slot of reads.positions.behind(w.places)) {
+        const g = reads.res.routes?.groupOf(slot)
+        if (g !== undefined && w.stopped.has(g)) return { stopped: g }
+      }
+    }
+    return 'wait'
   }
 
   /** A selection is ready: each link's first call is queued. */

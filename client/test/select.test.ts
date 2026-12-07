@@ -1515,3 +1515,50 @@ test('a partition the whole hands over to again reads it from the floor it holds
   assert.deepEqual(p.value, { n: 3 })
   assert.deepEqual(k.got.map((x) => x.v), [{ n: 3 }], 'the app never saw the row at 2')
 })
+
+test('get() on the root with a stopped group behind the floor is refused not-held, a FeroError, at once or while it waits (pick 15)', async () => {
+  const notHeld = (e: unknown): boolean => e instanceof FeroError && e.code === 'not-held' && e.outcome === 'refused' && /connect\(\) the root again/.test(e.hint ?? '')
+  // The group stops; then a write in it raises the floor past its place.
+  {
+    const { s, f } = await start()
+    s.put({ [K]: { n: 1 } })
+    const w = f.data.connect()
+    await w.ready
+    const w0 = whole(s, 0)
+    s.end(w0.link, { sub: w0.sub.sub, code: BAD_CURSOR, where: null, earliest: null })
+    await go(s)
+    await f.set([K], { n: 2 })
+    const all = f.data.get()
+    assert.equal(await settled(all), true, 'it does not wait for a place that never moves')
+    await assert.rejects(Promise.resolve(all), notHeld)
+  }
+  // A root get waits for the floor; then the group stops.
+  {
+    const { s, f } = await start()
+    s.put({ [K]: { n: 1 } })
+    const w = f.data.connect()
+    await w.ready
+    s.auto.deltas = false
+    await settle()
+    f.set([K], { n: 2 })
+    await settle()
+    const all = f.data.get()
+    assert.equal(await settled(all), false, 'it waits for the whole to reach the floor')
+    const w0 = whole(s, 0)
+    s.end(w0.link, { sub: w0.sub.sub, code: BAD_CURSOR, where: null, earliest: null })
+    await go(s)
+    assert.equal(await settled(all), true, 'the stop refuses it')
+    await assert.rejects(Promise.resolve(all), notHeld)
+  }
+  // A stopped group at the floor: the whole's rows, as its value shows them.
+  {
+    const { s, f } = await start()
+    s.put({ [K]: { n: 1 } })
+    const w = f.data.connect()
+    await w.ready
+    const w1 = whole(s, 1)
+    s.end(w1.link, { sub: w1.sub.sub, code: BAD_CURSOR, where: null, earliest: null })
+    await go(s)
+    assert.deepEqual(plain(await f.data.get()), { [K]: { n: 1 } })
+  }
+})
