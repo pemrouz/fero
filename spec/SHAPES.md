@@ -608,7 +608,7 @@ Shape state: **draft**. Built in slice 1, in the simulator first.
 
 Every kernel input is recorded whole, in order, before the kernel steps on it. An input is a whole frame, never a socket chunk. Bulk bytes are recorded as a pointer into the journal, which holds them in arrival order, and the journal keeps what the tape's window points at *(checked: `input-recorder`; E-42)*. A recorded run replays in the simulator.
 
-A tape file is a file header (6.2), then events.
+A tape file is a file header (6.2), then events. A tape is one life's: one process's, from its start to its end. Under a test world, which has no dir, the header's lease epoch names the life, and its member id is the world's id for the server.
 
 | # | Field | Bytes | Meaning | State |
 |---|---|---|---|---|
@@ -619,17 +619,24 @@ A tape file is a file header (6.2), then events.
 | Kind | Body | State |
 |---|---|---|
 | frame received | link `u32`, then the frame's bytes; for a frame that carries batches, the batches are left out and field "journal pointer" stands in | S |
-| journal pointer | first chain number `u64`, count `varint` | S (by reference), P (encoding) |
+| journal pointer | first chain number `u64`, count `varint`. It names only batches the journal holds. In slice 1a they are written before the pointer's event, and a batch the step does not write is never named by one; slice 1b's form for a follower's `APPEND` stays open (spec/RECORDER.md 7.2 item 1) | S (by reference), P (encoding) |
 | tick | the steady clock in nanoseconds `u64`; the wall clock in milliseconds `u64` | S (a tick is an input), P (encoding) |
 | fsync done | the journal byte offset the fsync started from: the durable mark | S |
 | store call done | call number `varint`, result code `u8` | S (the input), slice 2 or later |
 | boot replay | the last chain number read `u64` | S (the input), P |
 | bad batch found | group, offset `u64` | S (the input), P |
-| writes handed in | a journal pointer to the batches they became | P |
+| writes handed in | call 1's buffer as it was handed in: 10.2's writes and the main thread's own asks (10.1 call 1). Not a journal pointer: the batches do not exist before the kernel steps on the input (`input-recorder.1`) | N |
 | link up, link down | link `u32`; for up, the peer's `HELLO` body | N |
-| a take, a listen, a read of rows | the call's input (10.1): a take's buffer size; a listen's resource, flag and fields; a read's keys or row numbers. A take and a listen change what the kernel sends next; a read changes nothing, but every crossing is an input (`input-recorder.6`) | N (V5-42) |
+| a take, a listen, a read of rows | the call's input (10.1): a take's buffer size; a listen's resource, flag and fields; a read's form `u8` (1 by key, 2 by row number, 3 a pass from a cursor, with or without one partition, 4 a count, 5 marks by a reader's name part), then that form's input as call 6 takes it. A take and a listen change what the kernel sends next; a read changes nothing, but every crossing is an input (`input-recorder.6`) | N (V5-42) |
+| an open or close of a resource | call 8's input (10.1) | N |
+| a drain of the tape | the buffer's size `varint` (call 5) | N |
+| a read of health | the buffer's size `varint` (call 4). Built in slice 1b, with call 4 | N |
+| the effects digest | not an input: the count of inputs so far `u64`, then the digest so far `u64`, a running FNV-1a 64 over every effect the kernel handed out, in order (spec/RECORDER.md 2.4). A replay makes the effects again and compares the digest | N |
+| a Raft fact | while Raft sits outside the kernel: the group (18 bytes), a fact code `u8` (1 appended, 2 committed, 3 an entry to apply, 4 leadership gained, 5 leadership lost, 6 dropped, 7 cut), its numbers (index, term, target) as `varint`s, then its entries as a journal pointer. Written in slice 1a only, a stand-in counted in slice 1's count of stand-ins; retired in slice 1b, and its number is not used again | N |
+| a local subscription | call 3's input: the link `u32`, then the `SUB` or `END` body (7.6) | N |
+| bytes sent on a link | the link `u32`, then the count of bytes `varint`, for `flow`'s queue on that link | N |
 
-Whether the tape carries its own checksums, and how long its window is, is question 23. The kernel's effects are not on the tape: a replay makes them again and compares.
+In slice 1 the tape has no checksum of its own: a torn last event at a file's end is cut on read, as a torn journal row is (`journal.5`). Its window is a size in bytes, a dial of the shell, with no config key in slice 1 (question 23, closed for slice 1). The kernel's effects are not on the tape, but their digest is (the effects digest): a replay makes them again and compares.
 
 ### 10.5 Health
 
@@ -787,7 +794,7 @@ Modes: 1 `state`, 2 `log`.
 
 ### 11.10 Tape event kinds
 
-1 frame received, 2 journal pointer, 3 tick, 4 fsync done, 5 store call done, 6 boot replay, 7 bad batch found, 8 writes handed in, 9 link up, 10 link down, 11 a take, 12 a listen, 13 a read of rows.
+1 frame received, 2 journal pointer, 3 tick, 4 fsync done, 5 store call done, 6 boot replay, 7 bad batch found, 8 writes handed in, 9 link up, 10 link down, 11 a take, 12 a listen, 13 a read of rows, 14 an open or close of a resource, 15 a drain of the tape, 16 a read of health, 17 the effects digest (not an input), 18 a Raft fact (a stand-in of slice 1a; retired in slice 1b, and the number is not used again), 19 a local subscription, 20 bytes sent on a link.
 
 ### 11.11 How the bytes clients read grow
 
@@ -844,7 +851,7 @@ Each closes by a model, a probe of slice 0, a timing in slice 1, or an owner's c
 | 20 | How is an op encoded? Slice 1 builds no op: its one conditional write is the `version` guard (7.5 field 15) | Not drafted | Slice 4, with `judged-writes.2` |
 | 21 | Where do a row's expiry time and `while: 'session'` ride in a record? | **Closed here**: more-flags bits 0 and 1; the expiry time is a field after the change (5.2 field 12), and `while: 'session'` needs none | **Slice 1**: fixed for the build with the record; slice 4 builds them |
 | 22 | How are L2's tables laid out in a snapshot? How is a big picture or snapshot cut into parts, and is each part checked? | Rows in blocks with a checksum each; tables not drafted | Slice 2; each table's own model |
-| 23 | Does the tape checksum its events? How long is its window, and which config key sets it? | No checksum of its own in slice 1; the window is not picked | Slice 1's two recorder pins |
+| 23 | Does the tape checksum its events? How long is its window, and which config key sets it? | **Closed for slice 1: no checksum of its own**; a torn last event at a file's end is cut on read, as a torn journal row is (`journal.5`). The window is a size in bytes, a dial of the shell, with no config key in slice 1 (10.4) | Closed 2026-12-07 for slice 1 (spec/RECORDER.md, its pick 19). Slice 1's two recorder pins time the window; a checksum or a config key comes back only on their evidence |
 | 24 | What exactly crosses the line: the log's own batch bytes, or a leaner form for the fold? Who stamps writer time? | **Closed by V5-42 and probe P4-perf.** On a server the fold is the kernel's: notices cross (10.6), lean while nothing listens, and an ask to run crosses, with its row only for a write with a synchronous app rule, from slice 4 (10.3); committed batches cross only for a log reader in this process. The kernel stamps writer time (`writer-time.2`, `writer-time.3`), so no clock reading crosses | Closed 2026-11-30 |
 | 25 | Which raw health numbers does Rust hand up, and in what layout? | Section 10.5 | Slice 1 (the least), slice 2 (whole, OPS-02) |
 | 26 | Where do the resource check and the method table ride? The record's reading is not modelled | On the first `ASK` or `SUB` for a resource on a link, and its answer | **Slice 1**: slice 1's client model takes two resources on one link, since its path already has two (`orders` and the deriver's `totals`) |
