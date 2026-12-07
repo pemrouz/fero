@@ -9,6 +9,7 @@
 use crate::apply::Room;
 use crate::batch::Open;
 use crate::big::Big;
+use crate::bytelog::Log;
 use crate::chunks::{Chunks, Share};
 use crate::effect::Effects;
 use crate::index::Index;
@@ -72,6 +73,7 @@ pub struct Group {
     pub(crate) tail: Tail,
     /// The judge's warming room.
     pub(crate) warm: Warm,
+    pub(crate) log: Log,
     #[cfg(feature = "tally")]
     pub(crate) tally: Tally,
 }
@@ -107,6 +109,7 @@ impl Group {
             open: Open::default(),
             tail: Tail::default(),
             warm: Warm::default(),
+            log: Log::default(),
             #[cfg(feature = "tally")]
             tally: Tally::default(),
         }

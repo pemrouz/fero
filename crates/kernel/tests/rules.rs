@@ -833,8 +833,11 @@ fn kernel_source_keeps_the_rules() {
 /// open batch it writes each record into, and the tail, whose row holds
 /// where the change's path and value sit in the batch, never their bytes.
 /// `group.rs` only hands the asks on; every other file gets from the judge
-/// a key, a hash or numbers, never the change.
-const TAKE_FILES: [&str; 3] = ["batch.rs", "judge.rs", "tail.rs"];
+/// a key, a hash or numbers, never the change. The bytes log copies a
+/// change a second time, only for a key whose row or record may hold bytes,
+/// which CP2's frame does not reach (DESIGN 2.5); its sites are listed so a
+/// new one is seen.
+const TAKE_FILES: [&str; 4] = ["batch.rs", "bytelog.rs", "judge.rs", "tail.rs"];
 
 /// Words that copy bytes, or make or fill a buffer to copy them into: a
 /// call that copies a slice, a collection built, a value pushed, a type
@@ -884,13 +887,24 @@ const COPY_WORDS: [&str; 36] = [
 /// times, and why none of them is a second copy of a change. A word named
 /// more or fewer times than this, or one not listed, turns the scan red, so
 /// a new copy is seen, and is given its reason here or taken out.
-const COPY_SITES: [(&str, &str, usize, &str); 17] = [
+const COPY_SITES: [(&str, &str, usize, &str); 23] = [
     ("batch.rs", "Vec", 2, "the open batch's bytes, brought in and held"),
     ("batch.rs", "vec", 1, "the path that brings `Vec` in"),
     ("batch.rs", "put", 1, "`Open::put` itself, which writes one record"),
     ("batch.rs", "put_change_record", 2, "the one copy of a change, brought in and called"),
     ("batch.rs", "put_outcome_record", 2, "a record with no change, which copies its row key, brought in and called"),
     ("batch.rs", "put_u32", 2, "the seal's checksum, brought in and written after the records: four bytes, not a change"),
+    ("bytelog.rs", "VecDeque", 2, "the log's items, brought in and held: numbers and spans"),
+    ("bytelog.rs", "vec", 1, "the path that brings `Vec` in"),
+    ("bytelog.rs", "Vec", 4, "brought in, the log's bytes, and the check's two rooms to fold in"),
+    (
+        "bytelog.rs",
+        "extend_from_slice",
+        4,
+        "the second copy of a change, only of a key whose row or record may hold bytes (DESIGN 2.5, outside CP2's frame), and the check's start value",
+    ),
+    ("bytelog.rs", "copy_within", 1, "the live bytes moved down once the dead front passes half the buffer"),
+    ("bytelog.rs", "set_at", 2, "the check's fold of a logged field write, brought in and called"),
     ("judge.rs", "Vec", 3, "the warming's three lists: the asks' hashes, the same sorted with their places, and the finds"),
     ("judge.rs", "vec", 3, "the path that names each of those `Vec`s"),
     ("judge.rs", "push", 7, "into those lists, the step's answers and judgements, which hold numbers, and the tail row, which holds numbers and where the change sits in the batch"),

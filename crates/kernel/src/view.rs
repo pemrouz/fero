@@ -281,6 +281,7 @@ impl Group {
             warm: self.warm.room(),
             share: self.share.room(),
             window: self.window.room(),
+            log: self.log.room(),
         }
     }
 

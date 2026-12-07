@@ -790,6 +790,7 @@ mod counted {
             saved: a.saved - b.saved,
             batches: a.batches - b.batches,
             time: a.time - b.time,
+            log: a.log - b.log,
             bytes: a.bytes - b.bytes,
         }
     }

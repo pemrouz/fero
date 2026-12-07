@@ -572,9 +572,11 @@ fn floats_arrays_and_bytes_are_taken_at_any_depth() {
 /// A field write that steps below bytes by a name that is not an index or
 /// `length` is left out: `wire`'s edits refuse it (`Inherited`) where
 /// `data` 5 spreads the bytes into keys (the kernel's design, 3.6, 7.2).
-/// The judge holds no log-end value, so where a record judged past the
-/// applied value may hold bytes it leaves out every field write of that
-/// key until the apply meets the log end; then it reads the applied value.
+/// Since the owner's answer V5-48 the judge refuses exactly what the log
+/// end refuses (DESIGN 2.5): settled, it reads the applied value; with
+/// records of the key judged and not yet applied, it reads them through
+/// the bytes log, so a write beside bytes, or below bytes a later record
+/// replaced, is taken.
 #[test]
 fn a_field_write_below_bytes_by_a_name_is_left_out() {
     let bytes = || Value::Bytes(vec![1, 2]);
@@ -592,35 +594,63 @@ fn a_field_write_below_bytes_by_a_name_is_left_out() {
     j.judge(&[set("x", &["b", "length"], Value::Int(1), 3)]);
     j.judge(&[set("x", &["a"], Value::Int(1), 4)]);
     assert_eq!(j.now(), []);
-    // Bytes judged into y and not yet applied: every field write of y is
-    // left out, even one beside them, until the apply meets the log end.
+    // Bytes judged into y and not yet applied: a write beside them is
+    // taken, one below them by a name left out, and so is one below
+    // bytes inside an array.
     j.judge(&[set("y", &["b"], bytes(), 5), set("y", &["c"], Value::Int(1), 6)]);
-    assert_eq!(j.now(), [(6, 0, LEFT_OUT, None, None, false)]);
-    assert_eq!(j.seal_and_apply(2, 9), [done(3, 0, 3), done(4, 0, 4), done(5, 0, 5)]);
-    j.judge(&[set("y", &["c"], Value::Int(1), 6), set("y", &["b", "c"], Value::Int(1), 7)]);
+    assert_eq!(j.now(), []);
+    j.judge(&[set("y", &["b", "c"], Value::Int(1), 7)]);
     assert_eq!(j.now(), [(7, 0, LEFT_OUT, None, None, false)]);
-    // A key only the overlay holds, whose record holds bytes: left out.
-    // One whose record holds none: taken.
+    j.judge(&[set("y", &["d"], Value::Array(vec![bytes()]), 7), set("y", &["d", "0", "e"], Value::Int(1), 8)]);
+    assert_eq!(j.now(), [(8, 0, LEFT_OUT, None, None, false)]);
+    assert_eq!(j.records(), 5);
+    j.seal_and_apply(2, 9);
+    // Applied, the bytes sit in y's applied value. A record judged past it
+    // that puts an object in their place makes a write below it legal at
+    // the log end: taken.
+    j.judge(&[set("y", &["b"], obj(&[]), 8), set("y", &["b", "c"], Value::Int(1), 9)]);
+    assert_eq!(j.now(), []);
+    // A key only the overlay holds, whose record holds bytes: a write
+    // beside them taken, one below them left out. One whose record holds
+    // none: taken.
     j.judge(&[
-        set("z", &[], obj(&[("b", bytes())]), 7),
-        set("w", &[], obj(&[]), 8),
-        set("z", &["a"], Value::Int(1), 9),
-        set("w", &["a", "b"], Value::Int(1), 9),
+        set("z", &[], obj(&[("b", bytes())]), 10),
+        set("w", &[], obj(&[]), 11),
+        set("z", &["a"], Value::Int(1), 12),
+        set("w", &["a", "b"], Value::Int(1), 13),
+        set("z", &["b", "c"], Value::Int(1), 14),
     ]);
-    assert_eq!(j.now(), [(9, 0, LEFT_OUT, None, None, false)]);
-    assert_eq!(j.seal_and_apply(3, 9), [done(6, 0, 6), done(7, 0, 7), done(8, 0, 8), done(9, 0, 9)]);
+    assert_eq!(j.now(), [(14, 0, LEFT_OUT, None, None, false)]);
+    assert_eq!(j.records(), 6);
+    j.seal_and_apply(3, 9);
     // A whole-row set with no bytes, applied, clears the applied value's
     // flag; a remove below bytes is no write, and is taken.
-    j.judge(&[set("x", &[], obj(&[("b", obj(&[]))]), 10), remove("z", &["b", "c"], 11)]);
-    assert_eq!(j.seal_and_apply(4, 9), [done(10, 0, 10), done(11, 0, 11)]);
-    j.judge(&[set("x", &["b", "c"], Value::Int(1), 12)]);
+    j.judge(&[set("x", &[], obj(&[("b", obj(&[]))]), 14), remove("z", &["b", "c"], 15)]);
+    j.seal_and_apply(4, 9);
+    j.judge(&[set("x", &["b", "c"], Value::Int(1), 16)]);
     assert_eq!(j.now(), []);
-    assert_eq!(j.seal_and_apply(5, 9), [done(12, 0, 12)]);
+    j.seal_and_apply(5, 9);
+}
+
+/// The owner's answer V5-48: a legal field write beside bytes judged and
+/// not yet applied goes through, where step B11's judge left it out, and
+/// so does one below where bytes were, once a record judged past them
+/// replaced them (DESIGN 2.5, 7.3 item 14).
+#[test]
+fn a_write_beside_bytes_not_yet_applied_is_taken() {
+    let mut j = J::new();
+    j.judge(&[set("x", &[], obj(&[("a", Value::Int(1))]), 1)]);
+    j.seal_and_apply(1, 9);
+    j.judge(&[set("x", &["b"], Value::Bytes(vec![1]), 2), set("x", &["c"], Value::Int(1), 3)]);
+    assert_eq!((j.now(), j.records()), (vec![], 2), "a write beside bytes not yet applied is taken");
+    j.seal_and_apply(2, 9);
+    j.judge(&[set("x", &["b"], Value::Int(2), 4), set("x", &["b", "c"], Value::Int(1), 5)]);
+    assert_eq!((j.now(), j.records()), (vec![], 2), "a write below bytes a later record replaced is taken");
 }
 
 /// A copy that gains a term folds the tail's records into its log end, and
-/// one that holds bytes leaves out the key's field writes, as the judge's
-/// own would (DESIGN 2.6).
+/// logs those of a key with bytes as the judge's own would, so it refuses
+/// exactly what the log end refuses (DESIGN 2.5, 2.6).
 #[test]
 fn a_gain_folds_bytes_judged_in_the_tail() {
     let mut j = J::new();
@@ -632,8 +662,14 @@ fn a_gain_folds_bytes_judged_in_the_tail() {
     let tail = [Entry { index: 2, term: 1, data: &data }];
     j.g.step(&mut j.c, Input::Lost, &mut j.fx);
     j.g.step(&mut j.c, Input::Gained { term: 3, tail: &tail }, &mut j.fx);
-    j.judge(&[set("x", &["c"], Value::Int(1), 5), set("y", &["c"], Value::Int(1), 5)]);
-    assert_eq!(j.now(), [(5, 0, LEFT_OUT, None, None, false)]);
+    j.judge(&[
+        set("x", &["c"], Value::Int(1), 5),
+        set("y", &["c"], Value::Int(1), 6),
+        set("x", &["b", "c"], Value::Int(1), 7),
+        set("y", &["b", "c"], Value::Int(1), 7),
+    ]);
+    assert_eq!(j.now(), [(7, 0, LEFT_OUT, None, None, false)]);
+    assert_eq!(j.records(), 3);
 }
 
 #[test]
@@ -996,7 +1032,7 @@ fn drawn(pick: u64) -> Value {
     }
 }
 
-/// The below-bytes refusal is sound, over seeded runs (DESIGN 2.3's `ba`
+/// The below-bytes refusal is exact, over seeded runs (DESIGN 2.3's `ba`
 /// and `bp`, 2.5; added at B11's review): the judge never takes a write
 /// that the log end would refuse. Each run writes to three rows, with paths
 /// of up to three names among `a`, `b`, `c`, `0`, `1` and `length`, values
@@ -1007,13 +1043,13 @@ fn drawn(pick: u64) -> Value {
 /// judge takes must be one those edits take there (but a remove of an
 /// array's item or `length`, which the fold refuses on both sides alike,
 /// as STATUS's builder's line of 2026-12-04 says), and once every batch
-/// has applied, the rows the kernel holds are the rows of the fold. A
-/// write left out must be one the fold refuses, or one the judge cannot
-/// yet tell apart (a field write of a key with bytes judged and not
-/// applied, which B11 keeps cautious until the owner answers DESIGN 7.3 item 14).
-/// `JUDGE_SEEDS` sets the runs, 300 in the gates.
+/// has applied, the rows the kernel holds are the rows of the fold. Since
+/// the owner's answer V5-48 it holds the judge the other way too: a write
+/// left out must be one the log end refuses, a field write below bytes by
+/// a name there or a path with a name every value inherits, never one it
+/// takes (DESIGN 2.5). `JUDGE_SEEDS` sets the runs, 300 in the gates.
 #[test]
-fn seeded_judge_takes_no_write_the_log_end_refuses() {
+fn seeded_judge_refuses_exactly_what_the_log_end_refuses() {
     use wire::edit::{leaf_at, names_inherited, remove_at, set_at, Edit};
     let seeds: u64 = std::env::var("JUDGE_SEEDS").ok().map_or(300, |s| s.parse().expect("JUDGE_SEEDS is a number"));
     let (mut taken, mut refused_rightly) = (0_u64, 0_u64);
@@ -1078,9 +1114,12 @@ fn seeded_judge_takes_no_write_the_log_end_refuses() {
                         };
                     } else if j.now().iter().any(|w| w.2 == LEFT_OUT) {
                         let truth = cur.as_deref().map(|c| leaf_at(c, &steps[..]));
-                        if matches!(truth, Some(Err(_))) || names_inherited(&steps[..]) {
-                            refused_rightly += 1;
-                        }
+                        let below = !rm && !path.is_empty() && matches!(truth, Some(Err(Refused::Inherited)));
+                        assert!(
+                            below || names_inherited(&steps[..]),
+                            "seed {seed}: left out {row} {path:?}, which the log end takes"
+                        );
+                        refused_rightly += 1;
                     }
                 }
                 7 | 8 => {
@@ -1118,4 +1157,100 @@ fn seeded_judge_takes_no_write_the_log_end_refuses() {
     // The runs reach both sides: writes taken, and writes the log end
     // refuses left out.
     assert!(taken > seeds * 20 && refused_rightly > seeds, "taken {taken}, refused rightly {refused_rightly}");
+}
+
+/// What the judge's below-bytes check rests on (DESIGN 2.5): where bytes
+/// sit at the log end, and so whether a field write steps below them by a
+/// name, depends only on the records judged once the key's row or a
+/// record of it might hold bytes, never on the value before them, as long
+/// as that value holds no bytes. So two values with no bytes, folded with
+/// the same records by `wire`'s edits, give the same verdict on every
+/// path, and on every record on the way. Seeded, over values that hold
+/// texts at the root and below, arrays, numbers, null and objects.
+#[test]
+fn where_bytes_sit_does_not_depend_on_a_value_with_none() {
+    use wire::edit::{leaf_at, remove_at, set_at, Edit};
+    let seeds: u64 = std::env::var("JUDGE_SEEDS").ok().map_or(300, |s| s.parse().expect("JUDGE_SEEDS is a number"));
+    let names = ["a", "b", "c", "0", "1", "5", "length"];
+    let mut met = 0_u64;
+    for seed in 1..=seeds * 10 {
+        let mut s = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        let mut rnd = move |n: u64| {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            s % n
+        };
+        // A value with no bytes, `deep` levels at most.
+        fn plain(rnd: &mut dyn FnMut(u64) -> u64, names: &[&str], deep: u32) -> Value {
+            match if deep == 0 { rnd(4) } else { rnd(7) } {
+                0 => Value::Int(1),
+                1 => Value::Text("ab".into()),
+                2 => Value::Null,
+                3 => Value::Bool(true),
+                4 => Value::Array((0..rnd(3)).map(|_| plain(rnd, names, deep - 1)).collect()),
+                _ => {
+                    let mut f: Vec<(String, Value)> = Vec::new();
+                    for _ in 0..rnd(4) {
+                        let k = names[usize::try_from(rnd(6)).unwrap()];
+                        if !f.iter().any(|(n, _)| n == k) {
+                            f.push((k.into(), plain(rnd, names, deep - 1)));
+                        }
+                    }
+                    Value::Object(f)
+                }
+            }
+        }
+        let path = |rnd: &mut dyn FnMut(u64) -> u64, most: u64| -> Vec<&'static str> {
+            (0..rnd(most)).map(|_| names[usize::try_from(rnd(7)).unwrap()]).collect()
+        };
+        let below = |row: &Option<Vec<u8>>, p: &[&str]| -> bool {
+            let steps: Vec<Step<'_>> = p.iter().map(|n| Step::Text(n)).collect();
+            row.as_deref().is_some_and(|r| matches!(leaf_at(r, &steps[..]), Err(Refused::Inherited)))
+        };
+        let mut rows = [Some(enc(&plain(&mut rnd, &names, 3))), Some(enc(&plain(&mut rnd, &names, 3)))];
+        for _ in 0..12 {
+            let p = path(&mut rnd, 4);
+            let whole = p.is_empty();
+            let rm = rnd(5) == 0;
+            let value = drawn(rnd(9));
+            // The judge takes no field change on a row not there, and no
+            // field write below bytes by a name: both rows agree on both.
+            assert_eq!(rows[0].is_some(), rows[1].is_some(), "seed {seed}");
+            if !whole && rows[0].is_none() {
+                continue;
+            }
+            assert_eq!(below(&rows[0], &p), below(&rows[1], &p), "seed {seed}: a record {p:?} on the way");
+            if !whole && !rm && below(&rows[0], &p) {
+                continue;
+            }
+            let steps: Vec<Step<'_>> = p.iter().map(|n| Step::Text(n)).collect();
+            for row in &mut rows {
+                *row = if whole {
+                    (!rm).then(|| enc(&value))
+                } else {
+                    let cur = row.take().unwrap();
+                    let mut out = Vec::new();
+                    let r = if rm {
+                        remove_at(&cur, &steps[..], &mut out)
+                    } else {
+                        set_at(&cur, &steps[..], &enc(&value), &mut out)
+                    };
+                    Some(match r {
+                        Ok(Edit::Changed) => out,
+                        // A refusal at the fold changes nothing, on both
+                        // sides alike.
+                        Ok(Edit::Same) | Err(_) => cur,
+                    })
+                };
+            }
+            for _ in 0..4 {
+                let w = path(&mut rnd, 5);
+                let (x, y) = (below(&rows[0], &w), below(&rows[1], &w));
+                assert_eq!(x, y, "seed {seed}: a write to {w:?}");
+                met += u64::from(x);
+            }
+        }
+    }
+    assert!(met > seeds, "writes below bytes met: {met}");
 }
