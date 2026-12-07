@@ -1,0 +1,11 @@
+= {"form":"tape-event","refused":"Fact"}
+12                       # SHAPES 10.4 field 1 kind: 18, a Raft fact (11.10)
+23                       # SHAPES 10.4 field 2 length: varint, 35 bytes of body
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  # SHAPES 10.4 body: group, SHAPES 2: the resource id, 16 bytes, zero as in the simulator
+01 00                    # SHAPES 10.4 body: group, SHAPES 2: the group number u16, 1
+08                       # SHAPES 10.4 body: the fact code u8, 8, the leader known; its target is 2^32 + 1, past Raft's id for the last server (its u32 number plus one), so refused
+00                       # SHAPES 10.4 body: its index varint, 0
+03                       # SHAPES 10.4 body: its term varint, 3
+81 80 80 80 10           # SHAPES 10.4 body: its target varint, 4294967297
+00 00 00 00 00 00 00 00  # SHAPES 10.4 body: its entries, a journal pointer: first chain number u64, 0
+00                       # SHAPES 10.4 body: its entries: count varint, 0
