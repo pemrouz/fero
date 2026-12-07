@@ -266,9 +266,9 @@ export class Client {
     body: Attempt['body'], again: Attempt['again'], rows: Step[], path: Step[], key: readonly string[]): Handle<unknown> {
     let number = 0n
     if (slot !== null) {
-      if (given === undefined) number = stream.take(slot)
+      if (given === undefined) number = stream.take(res.name, slot)
       else {
-        stream.give(slot, given)
+        stream.give(res.name, slot, given)
         number = given
       }
     }
@@ -503,8 +503,8 @@ export class Client {
   #numbers(a: Attempt): AskNumbers {
     const s = a.stream
     if (a.slot === null) return { stream: s.id, number: 0, floor: 0, before: 0 }
-    const floor = s.floor(a.slot, a.number)
-    const before = s.before(a.slot, a.number)
+    const floor = s.floor(a.resource, a.slot, a.number)
+    const before = s.before(a.resource, a.slot, a.number)
     if (s.mark) return { mark: true, stream: s.id, number: a.number, floor, before }
     return { stream: s.id, number: Number(a.number), floor: Number(floor), before: Number(before) }
   }
@@ -649,7 +649,7 @@ export class Client {
   #end(a: Attempt, ok: boolean, value: unknown, hole: boolean): void {
     if (a.state === 'done') return
     a.state = 'done'
-    if (a.slot !== null) a.stream.settle(a.slot, a.number, hole)
+    if (a.slot !== null) a.stream.settle(a.resource, a.slot, a.number, hole)
     a.end(ok, value)
   }
 

@@ -4,7 +4,7 @@
 // session.ts, call.ts, route.ts and error.ts has a test here that goes red with it switched off.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { WRITE_MS, type Resource } from '../src/client.ts'
+import { SESSIONS, WRITE_MS, type Resource } from '../src/client.ts'
 import { CALL_MS } from '../src/call.ts'
 import { FeroError } from '../src/error.ts'
 import { OwnerQuestion, answerForTests, streamHex } from '../src/owner.ts'
@@ -254,6 +254,54 @@ test('only the latest copy\'s answer counts (client-sessions.1)', async () => {
   assert.equal((await h).version, 2)
 })
 
+test('two resources keep their own numbers in a slot: a write to the second names 0 before it', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const u = await opened(s, 'users')
+  s.auto.writes = false
+  const k = keyIn(0)
+  f.set([k], 1)
+  await settle()
+  await answer(s, s.last(), { version: { epoch: 0, seq: 1 } })
+  const h = u.set([k], 2)
+  await settle()
+  const n = s.got.length
+  assert.deepEqual([s.last().ask.numbers.number, s.last().ask.numbers.before, s.last().ask.numbers.floor], [1, 0, 1], 'users\' first write to the slot')
+  await answer(s, s.last(), { version: { epoch: 0, seq: 1 } })
+  assert.equal((await h).key[0], k)
+  assert.deepEqual(sent(s, n), [])
+})
+
+test('gap sends again only the lower open writes of the same resource\'s stream', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const u = await opened(s, 'users')
+  s.auto.writes = false
+  const k = keyIn(0)
+  f.set([k], 1)
+  u.set([k, 'a'], 2)
+  u.set([k, 'b'], 3)
+  await settle()
+  const [, u1, u2] = s.got.slice(-3)
+  const n = s.got.length
+  await answer(s, u2!, { code: 144 })
+  s.tick(1)
+  assert.deepEqual(s.got.slice(n).map((g) => [g.ask.check?.name ?? null, g.ask.resource[0], g.ask.numbers.number]), [[null, u1!.ask.resource[0], 1], [null, u1!.ask.resource[0], 2]])
+})
+
+test('each resource\'s asks carry its own resource id (field 3)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const u = await opened(s, 'users')
+  await f.set([keyIn(0)], 1)
+  const a = s.last().ask.resource
+  await u.set([keyIn(0)], 1)
+  const b = s.last().ask.resource
+  assert.deepEqual([a[0], b[0]], [s.idOf('orders')[0], s.idOf('users')[0]])
+  assert.notEqual(a[0], b[0])
+  assert.notEqual(b[0], s.idOf(SESSIONS)[0])
+})
+
 test('each client takes a new session id (client-sessions.2)', () => {
   const a = new Script().client.session.id
   const b = new Script().client.session.id
@@ -386,7 +434,7 @@ test('a write never sent within 10 s fails timeout, refused, and its number is a
   assert.equal(await settled(h), false)
   s.tick(1)
   assert.deepEqual(await codeOf(h), ['timeout', 'refused'])
-  assert.deepEqual(s.client.session.open(slotOfText(k)), [])
+  assert.deepEqual(s.client.session.open('orders', slotOfText(k)), [])
 })
 
 test('a write refused timeout never leaves later: no copy waits on a link that is still dialing', async () => {

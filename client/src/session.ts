@@ -1,8 +1,11 @@
 // A writer's stream (client DESIGN 2.4): a session's, or one whose caller names its id and
-// numbers (a deriver's reader, bit 63 set; client DESIGN 2.12 pick 19). One stream per slot:
-// the stream id with the slot of the ask's partition names it (SHAPES 7.5 field 5).
+// numbers (a deriver's reader, bit 63 set; client DESIGN 2.12 pick 19). The stream id with the
+// slot of the ask's partition names one stream (SHAPES 7.5 field 5) in one resource: each
+// resource has its own groups and their own stream tables (the server page's 2.4; the kernel's
+// streams.rs), so two resources that share a session share its id and nothing else. A stream
+// here keeps its numbers per resource and slot.
 //
-// Per slot a stream keeps the last number it made, its open numbers (made, with no final
+// Per resource and slot a stream keeps the last number it made, its open numbers (made, with no final
 // answer yet), and the made numbers a later number before may name: those at or above the
 // lowest open one, and the highest one below it. A hole, a number that will never be in the
 // log, is taken out of that list, so no later ask names it as its number before and meets
@@ -24,7 +27,7 @@ import { MARK_STREAM } from './codec/record.ts'
 import { ABSENT_ROW, CONFLICT } from './error.ts'
 import { type AttemptName } from './owner.ts'
 
-/** Per slot: what a stream keeps. Each list rises. */
+/** Per resource and slot: what a stream keeps. Each list rises. */
 interface Slot { last: bigint, open: bigint[], made: bigint[] }
 
 /** Puts `n` into a rising list. */
@@ -48,9 +51,10 @@ export class Stream {
   readonly given: boolean
   /** Its count of its attempts in this life: each attempt's call id (SHAPES 2; card 0011 question 2's (B)). */
   calls = 0
-  #slots = new Map<number, Slot>()
-  /** Per slot, the last number of the life before this one. */
-  #prior = new Map<number, bigint>()
+  /** Per resource, per slot. */
+  #slots = new Map<string, Map<number, Slot>>()
+  /** Per resource and slot, the last number of the life before this one. */
+  #prior = new Map<string, Map<number, bigint>>()
 
   constructor(id: bigint, given: boolean) {
     if (!(typeof id === 'bigint' && id >= 0n && id < 1n << 64n)) throw new RangeError('fero: a stream id is 8 bytes, a bigint')
@@ -61,18 +65,23 @@ export class Stream {
   /** Whether its numbers are a deriver's marks: bit 63 of its id. */
   get mark(): boolean { return (this.id & MARK_STREAM) !== 0n }
 
-  #slot(slot: number): Slot {
-    let s = this.#slots.get(slot)
+  #slot(res: string, slot: number): Slot {
+    let slots = this.#slots.get(res)
+    if (slots === undefined) {
+      slots = new Map()
+      this.#slots.set(res, slots)
+    }
+    let s = slots.get(slot)
     if (s === undefined) {
       s = { last: 0n, open: [], made: [] }
-      this.#slots.set(slot, s)
+      slots.set(slot, s)
     }
     return s
   }
 
-  /** A session's next number in `slot`, taken at issue, rising in the order made (`stream-numbers.1`). */
-  take(slot: number): bigint {
-    const s = this.#slot(slot)
+  /** A session's next number in resource `res`'s `slot`, taken at issue, rising in the order made (`stream-numbers.1`). */
+  take(res: string, slot: number): bigint {
+    const s = this.#slot(res, slot)
     // Off, the last number is used again.
     const n = rule('stream-numbers.1', () => s.last + 1n, s.last)
     s.last = n
@@ -81,9 +90,9 @@ export class Stream {
     return n
   }
 
-  /** A caller's number in `slot`: it must rise past every number this life made there. */
-  give(slot: number, n: bigint): void {
-    const s = this.#slot(slot)
+  /** A caller's number in resource `res`'s `slot`: it must rise past every number this life made there. */
+  give(res: string, slot: number, n: bigint): void {
+    const s = this.#slot(res, slot)
     if (!(typeof n === 'bigint' && n > 0n && n < 1n << 64n)) throw new RangeError('fero: a caller\'s number is a bigint from 1 below 2^64')
     if (n <= s.last) throw new RangeError(`fero: a caller's number must rise in its slot: ${n} after ${s.last}`)
     s.last = n
@@ -92,11 +101,11 @@ export class Stream {
   }
 
   /**
-   * The number before `n` in `slot` (SHAPES 7.5 field 10): the highest number this life made
-   * below it that is not a hole, else 0, as at a life's first ask to the slot.
+   * The number before `n` in resource `res`'s `slot` (SHAPES 7.5 field 10): the highest number
+   * this life made below it that is not a hole, else 0, as at a life's first ask to the slot.
    */
-  before(slot: number, n: bigint): bigint {
-    const s = this.#slot(slot)
+  before(res: string, slot: number, n: bigint): bigint {
+    const s = this.#slot(res, slot)
     // Off, the number less 1, holes and skips ignored.
     return rule('stream-numbers.2', () => {
       let b: bigint | null = null
@@ -105,13 +114,13 @@ export class Stream {
         b = m
       }
       // Off, a new life names its old life's last number in the slot.
-      return b ?? rule('stream-numbers.3', () => 0n, this.#prior.get(slot) ?? 0n)
+      return b ?? rule('stream-numbers.3', () => 0n, this.#prior.get(res)?.get(slot) ?? 0n)
     }, n - 1n)
   }
 
-  /** The floor of `n` in `slot` (SHAPES 7.5 field 7): the lowest open number, so at most `n`. */
-  floor(slot: number, n: bigint): bigint {
-    const s = this.#slot(slot)
+  /** The floor of `n` in resource `res`'s `slot` (SHAPES 7.5 field 7): the lowest open number, so at most `n`. */
+  floor(res: string, slot: number, n: bigint): bigint {
+    const s = this.#slot(res, slot)
     // Off, the floor is the ask's own number.
     return rule('stream-numbers.9', () => {
       const low = s.open[0]
@@ -119,9 +128,9 @@ export class Stream {
     }, n)
   }
 
-  /** `n` takes its final answer; a hole when it will never be in the log. */
-  settle(slot: number, n: bigint, hole: boolean): void {
-    const s = this.#slot(slot)
+  /** `n` in resource `res`'s `slot` takes its final answer; a hole when it will never be in the log. */
+  settle(res: string, slot: number, n: bigint, hole: boolean): void {
+    const s = this.#slot(res, slot)
     drop(s.open, n)
     if (hole) drop(s.made, n)
     // Keep the made numbers at or above the lowest open one, and the highest below it.
@@ -131,12 +140,13 @@ export class Stream {
     if (i > 1) s.made.splice(0, i - 1)
   }
 
-  /** The open numbers of `slot`, lowest first. */
-  open(slot: number): readonly bigint[] { return this.#slot(slot).open }
+  /** The open numbers of resource `res`'s `slot`, lowest first. */
+  open(res: string, slot: number): readonly bigint[] { return this.#slot(res, slot).open }
 
   /** A new life under a new id: its numbers are forgotten, and each slot's first ask names 0 before it (`stream-numbers.3`). */
   newLife(id: bigint): void {
-    for (const [slot, s] of this.#slots) this.#prior.set(slot, s.last)
+    this.#prior.clear()
+    for (const [res, slots] of this.#slots) this.#prior.set(res, new Map([...slots].map(([slot, s]) => [slot, s.last])))
     this.#slots.clear()
     this.id = id
     this.calls = 0
@@ -234,11 +244,11 @@ export const leftOut = (copy: number, a: Attempt, code: number): boolean =>
 
 /**
  * On `gap` for `a`, the attempts that go again with it, in order (`stream-numbers.6`'s writer
- * half): every lower open write or bare mark of its stream and slot, whether its copy is out
- * or it waits to go again. A call whose copy is out is not sent again: a leader may have taken
- * it. `open` is the client's open attempts, in the order made.
+ * half): every lower open write or bare mark of its stream, its resource and its slot, whether
+ * its copy is out or it waits to go again. A call whose copy is out is not sent again: a leader
+ * may have taken it. `open` is the client's open attempts, in the order made.
  */
 export const gapAgain = (a: Attempt, open: readonly Attempt[]): Attempt[] =>
   // Off, only the refused attempt goes again.
-  rule('stream-numbers.6', () => open.filter((b) => b !== a && b.stream === a.stream && b.slot === a.slot
+  rule('stream-numbers.6', () => open.filter((b) => b !== a && b.stream === a.stream && b.resource === a.resource && b.slot === a.slot
     && b.number < a.number && (b.state === 'again' || (b.state === 'out' && b.kind !== 'call'))), [])

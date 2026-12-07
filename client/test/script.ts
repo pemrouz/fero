@@ -22,7 +22,7 @@ export const MEMBERS = ['a', 'b', 'c'] as const
 /** 16 bytes, each `n`. */
 const id16 = (n: number): Uint8Array => new Uint8Array(16).fill(n)
 
-/** The layout the script answers a check with, its leaders given as member indexes. */
+/** The layout the script answers a check with, its leaders given as member indexes. Its resource id is replaced by the name's own (Script.idOf). */
 export const layout = (lead0 = 0, lead1 = 1): CheckAnswer => {
   const members = MEMBERS.map((address, i) => ({ peer: BigInt(i + 1), id: id16(i + 1), address }))
   return {
@@ -82,6 +82,7 @@ export class Script {
   #queued = false
   readonly #ends = new Map<number, End>()
   readonly #seq = new Map<number, number>()
+  readonly #ids = new Map<string, number>()
   readonly #serverProject: string
 
   constructor(opts: ScriptOptions = {}) {
@@ -202,6 +203,19 @@ export class Script {
     }
   }
 
+  /**
+   * The resource id the script gives the name `name`: each name its own, 0x5e for `orders`, so an
+   * ask that carries another resource's id is seen.
+   */
+  idOf(name: string): Uint8Array {
+    let n = this.#ids.get(name)
+    if (n === undefined) {
+      n = name === 'orders' ? 0x5e : 0x60 + this.#ids.size
+      this.#ids.set(name, n)
+    }
+    return id16(n)
+  }
+
   /** The next version's sequence in the group of `slot`. */
   nextSeq(slot: number): number {
     const g = groupOfSlot(slot)
@@ -224,11 +238,12 @@ export class Script {
    */
   reply(g: Got, r: Reply = {}): void {
     const code = r.code ?? 0
+    const check = g.ask.check !== null && code !== 124 ? { ...this.check, resource: this.idOf(g.ask.check.name) } : null
     const ans: Answer = {
       ask: g.ask.ask, stage: 0, code, version: null, skipped: false,
       retryAfter: hasRetry(code) ? 0 : null, where: hasWhere(code) ? 'c' : null,
       current: hasCurrent(code) ? { epoch: 0, seq: 1 } : null, reason: hasReason(code) ? 'a reason' : null,
-      result: null, methods: 0, check: g.ask.check !== null && code !== 124 ? this.check : null,
+      result: null, methods: 0, check,
       ...r,
     }
     const end = this.#ends.get(g.link) as End
