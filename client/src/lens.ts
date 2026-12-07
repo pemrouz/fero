@@ -25,6 +25,17 @@ const VERBS = new Set(['set', 'remove', 'get', 'connect'])
  */
 const LATER: ReadonlyMap<string, number> = new Map([['changes', 4], ['past', 4], ['batch', 4], ['scan', 8]])
 
+/**
+ * The operators (API 3.9's list, the `OpName` of its types): fero's own names on the root lens,
+ * where no method may take them (API's `Taken`). Not built yet, so a call of one on the root is
+ * refused `no-such-method` with no trip (2.11). On a row, at depth 1, they are free names, so
+ * there a call of one is a method call.
+ */
+const OPS: ReadonlySet<string> = new Set([
+  'eq', 'in', 'gt', 'gte', 'lt', 'lte', 'between', 'az', 'za', 'by', 'group', 'distinct', 'length',
+  'sum', 'avg', 'min', 'max', 'median', 'filter', 'map', 'limit', 'reverse', 'byFn', 'lookup',
+])
+
 /** The one key a lens answers that is not a step: it says the value is a lens, and keeps nothing. */
 const IS_LENS = Symbol('fero.lens')
 
@@ -88,6 +99,7 @@ export const lens = (host: LensHost, path: readonly string[]): unknown => {
         default: {
           const later = LATER.get(verb)
           if (later !== undefined) throw refused('no-such-method', host.name, { key: steps, detail: `${verb}()`, hint: `${verb}() comes in slice ${later}.` })
+          if (steps.length === 0 && OPS.has(verb)) throw refused('no-such-method', host.name, { detail: `the operator ${verb}()`, hint: 'Read the rows with get() or connect(): operators are not built yet.' })
           return host.call(steps, verb, args[0])
         }
       }

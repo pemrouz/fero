@@ -40,6 +40,11 @@ const deep = (n: number): unknown => {
   return v
 }
 
+/** `fn` throws a FeroError of `code`, its hint matching `hint`. */
+const throwsCode = (fn: () => unknown, code: string, hint?: RegExp): void => {
+  assert.throws(fn, (e: unknown) => e instanceof FeroError && e.code === code && (hint === undefined || hint.test(e.hint)))
+}
+
 test('a step keeps nothing and sends nothing, over a million steps (lens.1)', async () => {
   const s = new Script()
   const f = await opened(s)
@@ -97,6 +102,24 @@ test('a step named as Object.prototype names a key is a method call, never a lat
     const g = s.last()
     assert.deepEqual([g.ask.kind, g.ask.call?.method], ['call', m], m)
   }
+})
+
+test('an operator called on the root is refused no-such-method with no trip; on a row it is a method call (2.11)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  s.drive = false
+  const ops = ['eq', 'in', 'gt', 'gte', 'lt', 'lte', 'between', 'az', 'za', 'by', 'group', 'distinct', 'length',
+    'sum', 'avg', 'min', 'max', 'median', 'filter', 'map', 'limit', 'reverse', 'byFn', 'lookup']
+  assert.equal(ops.length, 24)
+  const asks = s.got.length
+  for (const op of ops) throwsCode(() => (f.data as Any)[op]('x'), 'no-such-method', /not built yet/)
+  s.pump()
+  assert.equal(s.got.length, asks, 'no ask was sent')
+  s.drive = true
+  const k = keyIn(0)
+  void (f.data as Any)[k].filter(1)
+  await settle()
+  assert.deepEqual([s.last().ask.kind, s.last().ask.call?.method], ['call', 'filter'])
 })
 
 test('a number step becomes its text, so every form makes one record (write-surface.1)', async () => {
@@ -243,9 +266,6 @@ test('what slice 1 leaves out is refused where it is called, with its slice', as
   const s = new Script()
   const f = await opened(s)
   const lens = (f.data as Any).k
-  const throwsCode = (fn: () => unknown, code: string, hint?: RegExp): void => {
-    assert.throws(fn, (e: unknown) => e instanceof FeroError && e.code === code && (hint === undefined || hint.test(e.hint)))
-  }
   throwsCode(() => lens.at('x'), 'bad-path', /slice 4/)
   throwsCode(() => lens.changes(), 'no-such-method', /slice 4/)
   throwsCode(() => lens.past(), 'no-such-method', /slice 4/)
