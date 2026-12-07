@@ -884,3 +884,27 @@ test('a link forgets a subscription once it ended: one-time reads, a disconnect 
   await go(s)
   assert.ok(s.closed.includes(link))
 })
+
+test('a write whose record lands in a DELTA\'s first run resolves then, though a later run of that DELTA is a gap or a skipped record', async () => {
+  for (const later of ['gap', 'skipped'] as const) {
+    const { s, f } = await start()
+    const h = f.data.connect()
+    await h.ready
+    s.auto.deltas = false
+    const w = f.set([K], { n: 1 })
+    await settle()
+    assert.equal(await settled(w), false, `${later}: it waits for the selection`)
+    // No answer to the SUB that follows: the write must resolve by the DELTA alone.
+    s.auto.subs = false
+    const w0 = whole(s, 0)
+    const second: LogRecord = later === 'gap' ? change(J, 3, 'gap') : { seq: 1, more: NONE, body: { kind: 'skipped', code: 5, bits: 0 }, tail: NONE }
+    s.delta(w0.link, {
+      sub: w0.sub.sub, touched: [{ slot: slot(K), at: { epoch: 0, seq: 1 } }, { slot: slot(J), at: { epoch: 0, seq: later === 'gap' ? 3 : 1 } }],
+      runs: [{ timeStep: EPOCH_MS, records: [change(K, 1, { n: 1 })] }, { timeStep: 1, records: [second] }],
+    })
+    await go(s)
+    assert.deepEqual(h.value[K], { n: 1 }, `${later}: the first run is in`)
+    assert.equal(s.ends.length, 1, `${later}: the second run sends the subscription again`)
+    assert.equal(await settled(w), true, `${later}: its version is in the store, so it resolves now`)
+  }
+})

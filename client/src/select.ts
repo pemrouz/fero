@@ -726,77 +726,82 @@ export class Selections {
       listed.set(t.slot, t.at)
     }
     reads.positions.seeAll(d.touched)
-    const part = live.kind === 'part'
-    const each = perRun()
-    const merged: Entry[] = []
-    let time: number | undefined
-    for (const run of d.runs) {
-      time = timeOf(s.lastTime, run.timeStep)
-      s.lastTime = time
-      const moved = new Map<number, Parts>()
-      let taken: Taken[] = []
-      for (const rec of run.records) {
-        const slot = this.#slotOf(s, rec)
-        if (slot < 0) {
-          this.#fresh(s)
-          return
+    // Every way out of the runs, a gap, a fresh picture and a fault among them, may come after a
+    // run that folded a write's version: the writes waiting on this selection are told then too
+    // (`subscribe.25`; C5's review).
+    try {
+      const part = live.kind === 'part'
+      const each = perRun()
+      const merged: Entry[] = []
+      let time: number | undefined
+      for (const run of d.runs) {
+        time = timeOf(s.lastTime, run.timeStep)
+        s.lastTime = time
+        const moved = new Map<number, Parts>()
+        let taken: Taken[] = []
+        for (const rec of run.records) {
+          const slot = this.#slotOf(s, rec)
+          if (slot < 0) {
+            this.#fresh(s)
+            return
+          }
+          const top = listed.get(slot)
+          if (top === undefined) return fault(`a record of slot ${slot}, which its DELTA does not list`)
+          const v = { epoch: top.epoch, seq: rec.seq }
+          const at = moved.get(slot) ?? live.places.get(slot) ?? ZERO
+          if (!past(v, at)) {
+            // At or below the cursor: applied already, dropped (`selection.3`). Off, applied again.
+            if (rule('selection.3', () => true, false)) continue
+          } else if (part) {
+            if (past(v, top)) fault('a record past its slot\'s listed sequence')
+          } else if (!(v.epoch === at.epoch && v.seq === at.seq + 1)) {
+            // Past the next: a gap (`subscribe.14`). Off, it is taken all the same.
+            if (rule('subscribe.14', () => true, false)) {
+              this.#again(net, s, null, true)
+              return
+            }
+          }
+          moved.set(slot, v)
+          if (rec.body.kind === 'change') taken.push({ change: rec.body.change, version: v })
         }
-        const top = listed.get(slot)
-        if (top === undefined) return fault(`a record of slot ${slot}, which its DELTA does not list`)
-        const v = { epoch: top.epoch, seq: rec.seq }
-        const at = moved.get(slot) ?? live.places.get(slot) ?? ZERO
-        if (!past(v, at)) {
-          // At or below the cursor: applied already, dropped (`selection.3`). Off, applied again.
-          if (rule('selection.3', () => true, false)) continue
-        } else if (part) {
-          if (past(v, top)) fault('a record past its slot\'s listed sequence')
-        } else if (!(v.epoch === at.epoch && v.seq === at.seq + 1)) {
-          // Past the next: a gap (`subscribe.14`). Off, it is taken all the same.
-          if (rule('subscribe.14', () => true, false)) {
+        if (live.kind === 'whole') taken = this.#owned(reads, taken)
+        const entries = fold(reads.folder, runWrite(taken))
+        this.#move(live, moved)
+        if (each) {
+          this.#notify(net, reads, entries, time)
+          // A callback may have ended the selection, or the resource: its later runs are not
+          // folded, and nothing more is done for it, so no row comes back after its rows were
+          // removed and no partition is handed over to it (C5's review).
+          if (s.state !== 'live') return
+        } else for (const e of entries) merged.push(e)
+      }
+      if (!each) {
+        this.#notify(net, reads, merged, time)
+        if (s.state !== 'live') return
+      }
+      if (part) {
+        // A partition's cursor moves to its slot's listed sequence, the other partitions' records counted.
+        const ahead = new Map<number, Parts>()
+        for (const [slot, at] of listed) if (past(at, live.places.get(slot) ?? ZERO)) ahead.set(slot, at)
+        this.#move(live, ahead)
+      } else {
+        for (const [slot, at] of listed) {
+          if (past(at, live.places.get(slot) ?? ZERO)) {
             this.#again(net, s, null, true)
             return
           }
         }
-        moved.set(slot, v)
-        if (rec.body.kind === 'change') taken.push({ change: rec.body.change, version: v })
-      }
-      if (live.kind === 'whole') taken = this.#owned(reads, taken)
-      const entries = fold(reads.folder, runWrite(taken))
-      this.#move(live, moved)
-      if (each) {
-        this.#notify(net, reads, entries, time)
-        // A callback may have ended the selection, or the resource: its later runs are not
-        // folded, and nothing more is done for it, so no row comes back after its rows were
-        // removed and no partition is handed over to it (C5's review).
-        if (s.state !== 'live') return
-      } else for (const e of entries) merged.push(e)
-    }
-    if (!each) {
-      this.#notify(net, reads, merged, time)
-      if (s.state !== 'live') return
-    }
-    if (part) {
-      // A partition's cursor moves to its slot's listed sequence, the other partitions' records counted.
-      const ahead = new Map<number, Parts>()
-      for (const [slot, at] of listed) if (past(at, live.places.get(slot) ?? ZERO)) ahead.set(slot, at)
-      this.#move(live, ahead)
-    } else {
-      for (const [slot, at] of listed) {
-        if (past(at, live.places.get(slot) ?? ZERO)) {
-          this.#again(net, s, null, true)
-          net.moved(reads.name)
-          return
+        // A partition with its own SUB hands over once the whole has reached it (pick 10).
+        for (const p of reads.parts.values()) {
+          if (p.done || p.sub === null || p.group !== s.group) continue
+          const mine = p.places.get(p.slot)
+          const theirs = live.places.get(p.slot)
+          if (mine === null || (theirs !== null && atOrPast(theirs, mine))) this.#handOver(p)
         }
       }
-      // A partition with its own SUB hands over once the whole has reached it (pick 10).
-      for (const p of reads.parts.values()) {
-        if (p.done || p.sub === null || p.group !== s.group) continue
-        const mine = p.places.get(p.slot)
-        const theirs = live.places.get(p.slot)
-        if (mine === null || (theirs !== null && atOrPast(theirs, mine))) this.#handOver(p)
-      }
+    } finally {
+      net.moved(reads.name)
     }
-    net.moved(reads.name)
   }
 
   /** Each slot's cursor moves to its last record taken (`subscribe.16`). Off, it stays. */
