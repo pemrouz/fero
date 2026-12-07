@@ -35,7 +35,7 @@ This page designs slice 1a's client and the live link, both halves, before their
 17. **A slow link**: a byte cap per link; past it `END backpressure`, then close (`subscribe.31`; question 18).
 18. **Resume**: from `flow`'s ring above its floor; else a picture (`subscribe.20`).
 19. **A local reader**: `flow`'s log mode, whole batches; below the ring's floor, `END expired`.
-20. **Left out**: refused where issued, with an 11.7 code that fits and a hint naming the slice (SHAPES 11.7 leaves these to the slice's page).
+20. **Left out**: refused where issued, with an 11.7 code that fits and a hint naming the slice (SHAPES 11.7 leaves these to the slice's page). *Amended at B11's merge:* but for a field write below bytes by a name, which the server leaves out by the row it holds, so the client sends it and takes the server's refusal (2.11).
 21. **A refusal at issue**: the handle rejects; an assignment throws, as API 3.6 does for `backpressure` (V5-17).
 22. **The marker**: one file, `client/src/rule.ts` (4.1).
 23. **TEST-13**: JSON-line histories, checked by Porcupine (REQUIREMENTS names it) on every seed of the 1,000; a fast check in the loop.
@@ -104,7 +104,7 @@ An answer counts only if it names the ask's latest copy (`client-sessions.1`):
 | another refusal | reject; a hole if it left no record (below) | the same |
 | link lost | again, to the next guess | `unknown` and a hole if a copy was out |
 
-**Holes.** A refusal left out of the log makes its number a hole, on either kind of stream, so no later ask names it before and meets `gap` for ever (`stream-numbers.2`). Left out: a copy 0's refusal (`client-sessions.7`'s writer half), but for a marked write's refusal on the row (`conflict`, `absent-row`), logged on every copy (`srchi-marks.6`); the kernel's `LEFT_OUT` on any copy *(checked: judge.rs:170 to 174)*; `fenced` and `forbidden`, none in slice 1. A logged refusal makes no hole.
+**Holes.** A refusal left out of the log makes its number a hole, on either kind of stream, so no later ask names it before and meets `gap` for ever (`stream-numbers.2`). Left out: a copy 0's refusal (`client-sessions.7`'s writer half), but for a marked write's refusal on the row (`conflict`, `absent-row`), logged on every copy (`srchi-marks.6`); the kernel's `LEFT_OUT` on any copy *(checked: judge.rs's `leave_out`, which both of the judge's left-out steps call, and which adds no record)*; `fenced` and `forbidden`, none in slice 1. A logged refusal makes no hole.
 
 A write never sent within 10 s fails `timeout`, outcome `refused` (E15); a sent write ends only at a definite answer, its session's lapse (`unknown`) or `destroy()` (API 7).
 
@@ -177,7 +177,7 @@ A `LinkId` says whether the link is local; for a local link `flow` gives values,
 
 ### 2.11 What is left out, each by name
 
-Refused where issued, with a hint naming its slice and an 11.7 code that fits (the builder's pick): `config` for an open key (`hold: 'all'`, `open.3`, any key but `server: false` and the seeds); `bad-arg` for an option or argument (`get`'s options, `get.3` to `.5`; every `if` but `version`; `set(fn)`; `from` but a running deriver's (the deriver's page 2.1); `received`, `replicated`); `bad-target` for `until` and `signal` (`link-ends.3`, `.5`); `bad-path` for `connect` below the root, `f.at` (`lens.4`), a `for await` loop (`connect.4`) and a user row key of more than one step; `no-such-method` for `changes`, `past`, `scan`, views, operators, rooms and `batch` (`write-surface.5` to `.9`). Each has an event-table row.
+Refused where issued, with a hint naming its slice and an 11.7 code that fits (the builder's pick): `config` for an open key (`hold: 'all'`, `open.3`, any key but `server: false` and the seeds); `bad-arg` for an option or argument (`get`'s options, `get.3` to `.5`; every `if` but `version`; `set(fn)`; `from` but a running deriver's (the deriver's page 2.1); `received`, `replicated`); `bad-target` for `until` and `signal` (`link-ends.3`, `.5`); `bad-path` for `connect` below the root, `f.at` (`lens.4`), a `for await` loop (`connect.4`) and a user row key of more than one step; `no-such-method` for `changes`, `past`, `scan`, views, operators, rooms and `batch` (`write-surface.5` to `.9`). Each has an event-table row. *Amended at B11's merge:* one write the judge leaves out cannot be refused where issued: a field write that may step below bytes by a name that is not an index or `length`. Whether it is left out turns on the row the server holds, and, for a moment after bytes are written, on records judged and not yet applied (kernel DESIGN 2.5), none of which the client sees. So the client sends it, and takes the answer as any refusal: the handle rejects with the code the server answers, and the number is a hole, since the refusal adds no record on any copy (2.4). Which 11.7 code Node answers for it is the server page's to name; whether a legal write beside bytes not yet applied may be refused at all is the owner's (kernel DESIGN 7.3 item 14).
 
 ## 3. Bytes
 
@@ -186,7 +186,7 @@ Refused where issued, with a hint naming its slice and an 11.7 code that fits (t
 | SHAPES | Writes | Reads |
 |---|---|---|
 | 1, 3 | all; a version's text with its length character | all, strictly |
-| 4 | every tag but 6: a number that is not a whole number of i32 (a fraction, -0, or one past i32, such as a time in milliseconds) is refused by name until B11 brings tag 6 *(checked: kernel DESIGN 2.5)* | every tag but 6, refused the same way |
+| 4 | every tag: a whole number of i32 as tag 5, any other number as tag 6, -0 and the numbers past i32 among them; a NaN goes out in its one form, `0x7FF8000000000000`, whatever bits the engine holds it in, as a leader encodes it again (`links.5`) *(amended at B11's merge; checked: SHAPES 4)* | every tag; a float in any other form is refused by `wire`'s names, `OtherNan` and `IntAsFloat` |
 | 5.1, 5.2 | a change, inside an `ASK`; depth-2 keys for a system resource | kinds 0 to 2, bit 6, a bare mark's slot (the deriver's E2, E3); steps over 5 and 6; stops at must-understand |
 | 7.1 to 7.3 | frames, `HELLO` | frames, `HELLO` |
 | 7.5 | `ASK` kinds 1, 2 and 5: fields 1 to 3, 5 to 10, 12 to 15, 18; 4 on a resource's first `ASK` on a link; 11 = 0; 13 = 1 for a write, 0 for a call or a hint; a marked write and a bare mark as the deriver's E5 draws them | `ANSWER` fields 1 to 10 and 12 |
