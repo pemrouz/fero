@@ -389,6 +389,9 @@ test('a bare mark takes the next call id, as a write does (SHAPES 7.5 field 19)'
   for (const g of asks) await answer(s, g, g.ask.item?.kind === 'mark' ? {} : { version: { epoch: 0, seq: 1 } })
   const hex = streamHex(MARK_STREAM | 0x31n)
   assert.deepEqual([(await w).attempt, (await m).attempt], [`${hex}-1`, `${hex}-2`])
+  s.client.write(res, [keyIn(0)], 'update', 2, undefined, { stream: st, number: 3n << 20n })
+  await settle()
+  assert.equal(s.last().ask.callId, 3, 'the mark moved the count on')
 })
 
 test('gap sends again only the lower open writes of the same resource\'s stream', async () => {
@@ -497,6 +500,9 @@ test('a caller\'s number on a plain stream is refused at issue from 2^53, so no 
 test('one id, one stream: a second stream or a new life on an id the client holds is refused, so no two attempts share a text (SHAPES 2)', async () => {
   const { s, res } = await manual()
   const st = s.client.stream(0x7bn)
+  const k = keyIn(0)
+  s.client.write(res, [k], 'update', 1, undefined, { stream: st, number: 5n })
+  await settle()
   assert.throws(() => s.client.stream(0x7bn), /held by another stream/)
   assert.throws(() => s.client.stream(s.client.session.id), /held by another stream/, 'the session\'s id')
   const other = s.client.stream(0x7cn)
@@ -504,10 +510,16 @@ test('one id, one stream: a second stream or a new life on an id the client hold
   assert.throws(() => st.newLife(0x7bn), /a new life takes a new id/, 'its own id again')
   assert.throws(() => st.newLife(-1n), /8 bytes/)
   assert.throws(() => st.newLife(2n ** 64n), /8 bytes/)
-  assert.equal(st.id, 0x7bn, 'a refused new life leaves the stream as it was')
+  // A refused new life leaves the stream and the client's ids as they were.
+  assert.deepEqual([st.id, st.life, st.open('orders', slotOfText(k))], [0x7bn, 0, [5n]])
+  assert.throws(() => s.client.stream(0x7bn), /held by another stream/, 'the id is still held')
+  s.client.write(res, [k], 'update', 2, undefined, { stream: st, number: 6n })
+  await settle()
+  assert.deepEqual([s.last().ask.numbers.stream, s.last().ask.numbers.before, s.last().ask.callId], [0x7bn, 5, 2], 'its numbers and count kept')
   st.newLife(0x7dn)
+  assert.throws(() => s.client.stream(0x7dn), /held by another stream/, 'the new life holds its new id')
   assert.doesNotThrow(() => s.client.stream(0x7bn), 'the old id is free once its stream moved on')
-  s.client.write(res, [keyIn(0)], 'update', 1, undefined, { stream: other, number: 1n })
+  s.client.write(res, [k], 'update', 1, undefined, { stream: other, number: 1n })
   await settle()
   assert.deepEqual([s.last().ask.numbers.stream, s.last().ask.callId], [0x7cn, 1])
 })

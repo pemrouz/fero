@@ -48,6 +48,10 @@ test('SUB: every selector and mode slice 1 reads round trips; the rest are refus
     [sub({ selector: PARTITION, key: ['eu'], cursor: [at(3, 0, 1), at(9, 0, 1)] }), 'BadCursor', 'a partition\'s cursor of two slots'],
     [sub({ selector: PARTITION, key: ['eu', 7], cursor: [at(3, 0, 1), at(9, 0, 1)] }), 'BadCursor', 'a cursor of two slots before a key of two steps, as wire reads them'],
     [sub({ selector: PARTITION, key: ['eu', 7] }), 'BadCount', 'a partition\'s key of two steps'],
+    // The cursor's own checks come first: its count of slots is checked once every slot is put.
+    [sub({ selector: PARTITION, key: ['eu'], cursor: [at(3, 0, 1), at(4096, 0, 1)] }), 'BadSlot', 'a second slot of 4,096 before a cursor of two slots'],
+    [sub({ selector: PARTITION, key: ['eu'], cursor: [at(3, 0, 1), at(1.5, 0, 1)] }), 'Unencodable', 'a second slot that is no u16 before a cursor of two slots'],
+    [sub({ selector: PARTITION, key: ['eu'], cursor: [at(9, 0, 1), at(3, 0, 1)] }), 'BadCursor', 'a falling cursor of two slots'],
     [sub({ selector: PARTITION, cursor: [at(3, 0, 1), at(9, 0, 1)] }), 'BadCursor', 'a cursor of two slots before a missing key'],
     [sub({ sub: 2 ** 53, selector: PARTITION, key: ['eu'], cursor: [at(3, 0, 1), at(9, 0, 1)] }), 'BadCursor', 'wire\'s BadCursor before UnsafeNumber'],
     [sub({ selector: PARTITION }), 'Unencodable', 'a partition\'s link with no key'],
@@ -78,6 +82,10 @@ test('SUB: every selector and mode slice 1 reads round trips; the rest are refus
   refuses(() => readSub(body('0201', two + '00')), 'BadCursor')
   refuses(() => readSub(body('0201', two + '02' + '01027531' + '0207')), 'BadCursor')
   refuses(() => readSub(body('0201', two)), 'BadCursor')
+  // The cursor's own checks come first, as wire reads every slot before it counts them.
+  refuses(() => readSub(body('0201', '02' + '0300' + '0007' + '09')), 'PastEnd')
+  refuses(() => readSub(body('0201', '02' + '0300' + '0007' + '0010' + '0001' + '0101027531')), 'BadSlot')
+  refuses(() => readSub(body('0201', '02' + '0900' + '0007' + '0300' + '0001' + '0101027531')), 'BadCursor')
   refuses(() => readSub(body('0201', '00' + '00')), 'EmptyKey')
   refuses(() => readSub(body('0201', '00' + '02' + '01027531' + '0207')), 'BadCount')
   refuses(() => readSub(body('0201', '00' + '0101027531' + '00')), 'Trailing')
