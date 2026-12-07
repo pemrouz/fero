@@ -20,9 +20,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use sim::lead_plain_shapes::{
-    crc32, put_ask_mark, put_ask_write, put_batch, put_bytes, put_change, put_int, put_outcome, put_position,
-    put_record, put_u16, put_u32, put_u64, put_value, put_varint, read_batch, slot, AskWrite, Body, Change, Guard,
-    Head, Numbers, Outcome, Position, Reader, Record, Refused, Step, Type, Value,
+    crc32, hand_in_fault, put_ask_mark, put_ask_write, put_batch, put_bytes, put_change, put_hand_in, put_int,
+    put_outcome, put_position, put_record, put_u16, put_u32, put_u64, put_value, put_varint, read_batch, read_hand_in,
+    slot, AskWrite, Body, Change, Guard, HandIn, Head, Numbers, Outcome, Position, Reader, Record, Refused, Step, Turn,
+    Type, Value,
 };
 
 /// JSON, as the golden files use it: strings, arrays, objects (their keys
@@ -341,6 +342,31 @@ enum Meaning {
     Batch(Head, Vec<Record>),
     AskWrite(AskWrite),
     AskMark(u16),
+    HandIn(HandIn),
+}
+
+/// A hand-in from its JSON (SHAPES 10.2). Field 1 is the resource id and
+/// then the group number as a `u16`, least significant byte first. A
+/// change there has no `mark` field: a hand-in holds no mark.
+fn hand_in(j: &J) -> HandIn {
+    let f = fields(j, &["form", "resource", "group", "link", "ask", "outcome", "changes"]);
+    let mut group = hex(f[1]);
+    assert_eq!(group.len(), 16, "a resource id is 16 bytes");
+    group.extend_from_slice(&u16::try_from(num(f[2])).unwrap().to_le_bytes());
+    let turn = match tagged(f[5]) {
+        ("goes", []) => Turn::Goes,
+        ("ended", [result]) => Turn::Ended(value(result)),
+        ("refused", [code, reason]) => Turn::Refused(u8::try_from(num(code)).unwrap(), value(reason)),
+        other => panic!("a hand-in's outcome: {other:?}"),
+    };
+    let changes = arr(f[6])
+        .iter()
+        .map(|c| {
+            let c = fields(c, &["number", "change", "guard"]);
+            (num(c[0]), AskWrite { change: change(c[1]), guard: guard(c[2]), mark: false })
+        })
+        .collect();
+    HandIn { group: group.try_into().unwrap(), link: u32::try_from(num(f[3])).unwrap(), ask: num(f[4]), turn, changes }
 }
 
 /// A case's meaning from its JSON: the form, then the form's fields.
@@ -391,6 +417,7 @@ fn meaning(form: &str, j: &J) -> Meaning {
             Meaning::AskWrite(AskWrite { change: change(f[1]), guard: guard(f[2]), mark: mark(f[3]) })
         }
         "ask-mark" => Meaning::AskMark(u16::try_from(num(one("slot"))).unwrap()),
+        "hand-in" => Meaning::HandIn(hand_in(j)),
         other => panic!("the form `{other}`"),
     }
 }
@@ -426,6 +453,7 @@ fn write(m: &Meaning) -> Vec<u8> {
         Meaning::Batch(h, rs) => out = put_batch(h, rs),
         Meaning::AskWrite(w) => put_ask_write(&mut out, w),
         Meaning::AskMark(slot) => put_ask_mark(&mut out, *slot),
+        Meaning::HandIn(h) => put_hand_in(&mut out, h),
     }
     out
 }
@@ -436,6 +464,10 @@ fn read(form: &str, bytes: &[u8]) -> Result<Meaning, Refused> {
     if form == "batch" {
         let (h, rs) = read_batch(bytes)?;
         return Ok(Meaning::Batch(h, rs));
+    }
+    if form == "hand-in" {
+        // A hand-in is all the bytes: one left over is a refusal of its own.
+        return Ok(Meaning::HandIn(read_hand_in(bytes)?));
     }
     let mut r = Reader::new(bytes);
     let m = match form {
@@ -505,7 +537,7 @@ fn golden_dir() -> PathBuf {
 }
 
 /// Every form the files hold; each must have a case.
-const FORMS: [&str; 18] = [
+const FORMS: [&str; 19] = [
     "varint",
     "int",
     "u16",
@@ -524,12 +556,13 @@ const FORMS: [&str; 18] = [
     "batch",
     "ask-write",
     "ask-mark",
+    "hand-in",
 ];
 
 /// Forms of golden files the plain codec leaves to other readers, each
 /// with its reader. The plain model has no codec for them: the simulator
 /// writes no tape, and its links carry no frame.
-const ELSEWHERE: [&str; 14] = [
+const ELSEWHERE: [&str; 13] = [
     "tape-header", // the recorder's tape: crates/wire/tests/tape.rs
     "tape-event",  // crates/wire/tests/tape.rs
     "tape",        // crates/wire/tests/tape.rs
@@ -543,7 +576,6 @@ const ELSEWHERE: [&str; 14] = [
     "snap",
     "delta",
     "end",
-    "hand-in", // a hand-in (SHAPES 10.2): crates/wire/tests/golden.rs
 ];
 
 #[test]
@@ -615,6 +647,91 @@ fn the_check_can_fail() {
     let text = fs::read_to_string(golden_dir().join("bad-value-deep-61.txt")).unwrap();
     let bytes = bytes_of("bad-value-deep-61.txt", &text);
     assert_eq!(read("value", &bytes[2..]), Ok(Meaning::Value(deep(60))));
+}
+
+/// SHAPES 10.2's laws bite on the plain codec's own bytes too. Each good
+/// hand-in file's meaning is bent past one law at a time, written by the
+/// plain writer, and must be refused by the plain reader, by name.
+#[test]
+fn a_hand_in_bent_past_one_law_is_refused_by_name() {
+    let refused = |h: &HandIn, why: Refused, what: &str| {
+        let mut bytes = Vec::new();
+        put_hand_in(&mut bytes, h);
+        assert_eq!(hand_in_fault(h), Some(why), "{what}: the law does not name it");
+        assert_eq!(read_hand_in(&bytes), Err(why), "{what}: the bytes are read");
+    };
+    let (mut files, mut bent) = (0, 0);
+    for file in fs::read_dir(golden_dir()).unwrap().map(|e| e.unwrap().path()) {
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        let text = fs::read_to_string(&file).unwrap();
+        let j = Json::parse(text.lines().next().unwrap().strip_prefix("= ").unwrap());
+        let J::Obj(top) = &j else { panic!("{name}:1: the meaning is not an object") };
+        if s(&top[0].1) != "hand-in" || top.iter().any(|(k, _)| k == "refused") {
+            continue;
+        }
+        let h = hand_in(&j);
+        assert_eq!(hand_in_fault(&h), None, "{name}: a good file breaks a law");
+        files += 1;
+        // A refusal with code 0.
+        refused(&HandIn { turn: Turn::Refused(0, Value::Null), ..h.clone() }, Refused::BadHand, &name);
+        bent += 1;
+        // Group "none" that goes on, and group "none" with a change.
+        refused(
+            &HandIn { group: [0; 18], turn: Turn::Goes, changes: Vec::new(), ..h.clone() },
+            Refused::BadHand,
+            &name,
+        );
+        bent += 1;
+        let Some((number, write)) = h.changes.last().cloned() else { continue };
+        refused(&HandIn { group: [0; 18], turn: Turn::Ended(Value::Undefined), ..h.clone() }, Refused::BadHand, &name);
+        // The last change again, under its own number and under a lower one.
+        for again in [number, number - 1] {
+            let mut b = h.clone();
+            b.changes.push((again, write.clone()));
+            refused(&b, Refused::BadHand, &name);
+        }
+        // A first number of 0.
+        let mut b = h.clone();
+        b.changes.truncate(1);
+        b.changes[0].0 = 0;
+        refused(&b, Refused::BadHand, &name);
+        // A marked write.
+        let mut b = h.clone();
+        b.changes.last_mut().unwrap().1.mark = true;
+        refused(&b, Refused::BadMark, &name);
+        bent += 5;
+    }
+    assert!(files >= 14 && bent > 60, "{files} good hand-in files, bent {bent} ways");
+}
+
+/// Field 6's count is a `varint`, and so is each number: a hand-in of 300
+/// changes has a count of two bytes, and numbers of two bytes from 128 on.
+/// No golden file is that long, so the plain codec's own bytes are checked
+/// here against the page.
+#[test]
+fn a_hand_in_of_300_changes_has_a_count_of_two_bytes() {
+    let text = fs::read_to_string(golden_dir().join("hand-goes-one.txt")).unwrap();
+    let mut h = hand_in(&Json::parse(text.lines().next().unwrap().strip_prefix("= ").unwrap()));
+    let one = bytes_of("hand-goes-one.txt", &text);
+    // The file is 24 bytes of fields 1 to 3, a count of one byte, a number
+    // of one byte, then the write.
+    let (head, write) = (&one[..24], &one[26..]);
+    let w = h.changes[0].1.clone();
+    h.changes = (1..=300).map(|number| (number, w.clone())).collect();
+    let mut bytes = Vec::new();
+    put_hand_in(&mut bytes, &h);
+    let mut want = head.to_vec();
+    want.extend_from_slice(&[0xac, 0x02]);
+    for number in 1..=300u16 {
+        if number < 128 {
+            want.push(u8::try_from(number).unwrap());
+        } else {
+            want.extend_from_slice(&[0x80 | u8::try_from(number % 128).unwrap(), u8::try_from(number / 128).unwrap()]);
+        }
+        want.extend_from_slice(write);
+    }
+    assert_eq!(bytes, want, "300 changes are written as other bytes");
+    assert_eq!(read_hand_in(&bytes), Ok(h), "300 changes are read as another hand-in");
 }
 
 /// `n` arrays of one item, nested, around a null.
