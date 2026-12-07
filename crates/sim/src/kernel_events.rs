@@ -1705,7 +1705,11 @@ fn call_gap_table(b: &mut Bench) -> Result<(), String> {
 /// record was appended before the drop stays, and goes up. Two such calls
 /// stay here, their take records in one entry: a take handed the first up
 /// before the drop, so the take after the drop hands up the second alone,
-/// and the first never again.
+/// and the first never again. A copy of a call whose answer is kept no
+/// more, since a later write's floor passed its number, is a repeat told
+/// `skipped`, which rests on the log end it was judged on, here the batch
+/// sealed: at the drop it is `unknown` too, as any answer to a call's
+/// copy, and not `moved`.
 fn call_drop_table(b: &mut Bench) -> Result<(), String> {
     gain(b, 1);
     apply(b, 1, 1, &[]);
@@ -1720,17 +1724,24 @@ fn call_drop_table(b: &mut Bench) -> Result<(), String> {
     let e2 = seal_open(b, 3);
     b.step(Input::Appended { index: 2, term: 1 });
     // The batch that will be dropped: a plain write, and a call's take
-    // record.
-    let write = set("y", &[], Value::Int(1), 3);
+    // record. The write's floor is past the first call's number, so the
+    // answer kept for that number goes.
+    let write = set("y", &[], Value::Int(1), 3).floor(2);
     judge(b, core::slice::from_ref(&write));
     let gone = called("z", 4);
     call(b, &gone);
     let _ = seal_open(b, 4);
     // Judged after the seal: a copy of that call, which waits on the take
-    // record in the batch sealed, and a call whose take record is in the
-    // open batch behind it.
+    // record in the batch sealed; a copy of the first call, a repeat with
+    // no answer kept, whose `skipped` rests on the batch sealed; and a
+    // call whose take record is in the open batch behind it.
     call(b, &gone.copy(1));
     want_judged(b, &[Verdict::Repeat], &[], "a copy of the call in the batch sealed")?;
+    call(b, &stays.copy(1));
+    want_judged(b, &[Verdict::Repeat], &[], "a copy of the first call, whose answer is kept no more")?;
+    let w = waiting_to(b);
+    let rests = [(0, done(3, 0, 3)), (1, skipped(4, 1)), (1, skipped(1, 1))];
+    want(w == rests, &format!("the write's answer waits, then each copy's `skipped`: {w:?}"))?;
     call(b, &called("w", 5));
     want_call(b, 5, 5, "a call judged after the seal")?;
     b.step(Input::Dropped { target: Some(2), tail: &[Entry { index: 2, term: 1, data: &e2 }] });
@@ -1738,10 +1749,11 @@ fn call_drop_table(b: &mut Bench) -> Result<(), String> {
     let wanted = [
         (0, (3, 0, MOVED, None, None, false), Some(2)),
         (1, unknown(4, 1), None),
+        (1, unknown(1, 1), None),
         (0, unknown(4, 0), None),
         (0, unknown(5, 0), None),
     ];
-    let what = "the write is `moved` with the target; the call's copy, then the two calls, are `unknown` with none";
+    let what = "the write is `moved` with the target; the two copies, then the two calls, are `unknown` with none";
     want(got == wanted, &format!("{what}: {got:?}"))?;
     let what = "the take after the drop hands up the call that stays and had not gone up, alone";
     want_up(b, &[later], 1, what)?;
