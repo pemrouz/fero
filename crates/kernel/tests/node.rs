@@ -2494,6 +2494,9 @@ fn n_flow_a_sub_waits_for_the_fold_then_gets_its_picture_and_its_deltas() {
     t.commit(3, &p, 4);
     assert_eq!(t.flows(3), Vec::<Vec<F>>::new());
     // A resource not open, and a group past the resource's two.
+    // Group 1 is loaded, so a group 2 `SUB` sent to group 1 would get a
+    // picture, not `retry`.
+    t.raft(1, Fact::Committed { index: 0 });
     let other = sub_msg(5, [5; 16], wire::flow::WHOLE, wire::flow::STATE, 0, &[], None);
     t.frame(3, &framed(&[other, whole(6, 2)].concat(), 1));
     assert_eq!(t.flows(3), [vec![F::End { sub: 5, code: END_RETRY }, F::End { sub: 6, code: END_RETRY }]]);
@@ -2613,6 +2616,21 @@ fn n_flow_a_call_3_on_another_local_link_panics_after_its_record() {
     tape::put_event(&mut want, &tape::Event::Sub { link: 1, message: &m });
     assert_eq!(grew, want, "the call is on the tape before it panics");
     assert!(!t.node.flow().has(LinkId { no: 1, local: true }, 3), "flow never took it");
+    t.done();
+}
+
+/// The same for a local `END`: a call 3 on local link 1 is the caller's
+/// fault whatever its message, so an `END` there never reaches `flow`.
+#[test]
+fn n_flow_a_call_3_end_on_another_local_link_panics_after_its_record() {
+    let mut t = T::cluster();
+    t.raft(0, Fact::Committed { index: 0 });
+    let m = end_msg(3);
+    let (said, grew) = fault(&mut t, NodeIn::Line(LineCall::Sub { link: 1, message: &m }));
+    assert!(said.contains("not local link 0"), "{said}");
+    let mut want = Vec::new();
+    tape::put_event(&mut want, &tape::Event::Sub { link: 1, message: &m });
+    assert_eq!(grew, want, "the call is on the tape before it panics");
     t.done();
 }
 
