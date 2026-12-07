@@ -100,16 +100,16 @@ What it designs: the kernel's judge, row store and apply, in Rust. No I/O, deter
 | `sim-run` | changed | std | `sim`, `rule` (`switch-env`) | `--path model\|kernel`, `--writes-only`, `kernel-events`, `lead-plants --only <id>` | none |
 | `wasm` | compiles the kernel for wasm32 inside `sim`; no entry of its byte ABI reaches it yet (7.2) | | | no change of its own | as today |
 
-BUILD 2.1 gives the kernel the deps `wire` and `raft` *(checked: BUILD 2.1)*. In 1a the world drives Raft, so the kernel gains the `raft` edge in 1b *(reasoned)*. `flow`, `io` and `node` are not in 1a.
+BUILD 2.1 gives the kernel the deps `wire` and `raft` *(checked: BUILD 2.1)*. In 1a the world drives Raft, so the kernel gains the `raft` edge in 1b *(reasoned)*. `io` is not in 1a. Node and `flow` are, since slice 1a's other pages were designed (2.10): Node in the kernel crate from the server page's step S3, and `flow`, a crate of its own on `wire` and `rule`, as the kernel's one new dependency from its step S3f.
 
 ### 1.2 The walls, as tests
 
-Edges: `sim → kernel → wire`, `kernel → rule`, `sim → raft`. The kernel never names a `sim` type, so there is no cycle *(reasoned)*.
+Edges: `sim → kernel → wire`, `kernel → rule`, `sim → raft`; from S3f `kernel → flow → wire` and `flow → rule` (2.10). The kernel never names a `sim` type, so there is no cycle *(reasoned)*.
 
 | Test | Checks |
 |---|---|
 | `crates/wire/tests/rules.rs` | no `std`, no hashed std containers, no floats, no `unsafe`, no `usize`/`isize` outside `src/num.rs`, no dependency |
-| `crates/kernel/tests/rules.rs` | the same; deps exactly `wire` and `rule`; no file names `sim`, `raft`, a clock or a random source (holds `fold-all.3` and part of `writer-judging.4`); no `static`, atomic, lock or address (CP7, since B1's review) |
+| `crates/kernel/tests/rules.rs` | the same; deps exactly `wire` and `rule`, and `flow` from S3f (2.10); no file names `sim`, `raft`, a clock or a random source (holds `fold-all.3` and part of `writer-judging.4`); no `static`, atomic, lock or address (CP7, since B1's review) |
 | `crates/sim/tests/rules.rs` | deps `raft`, `kernel`, `wire`, `rule`; `lead_plain.rs` and `lead_plain_shapes.rs` name none of `kernel`, `wire`, `lead_path`, `lead_kernel`; `lead_path.rs` and `lead_kernel.rs` name neither `lead_plain` nor `lead_plain_shapes`; no other file but `lead_kernel.rs` and `kernel_events.rs` names `kernel` or `wire`; `lead.rs` and `num.rs` make no `use` public and name no module of the path side. Today it keeps the plain model and the path apart *(checked: sim's rules.rs `shared_code`, `bridges` and `broken_in`)* |
 
 The kernel's and wire's walls hold more than this table: build-time settings, included files, `#[path]`, a crate root outside `src/lib.rs`, typed and float literals, and any `cfg` that reads more than a feature or `test` *(checked: each crate's `tests/rules.rs`; STATUS's walls line)*.
@@ -173,7 +173,7 @@ Cargo unifies features over one build, so a workspace-wide `cargo build` or `car
 | `calls.rs` | the take record, the running calls, a copy of a live call waiting, calls handed up, call answers | `stream-numbers.5` (call site), `.8` (second site), `writer-judging.10` (call site) | D1 |
 | `hand.rs` | hand-ins: own guard only, the slot leader's stream, late ones dropped | `writer-judging.9`, `stream-numbers.12`, `.13` | D2 |
 | `run_stream.rs` | `retry` while a run of the writer's call to the partition is live | `stream-numbers.16` | D3 |
-| (stage M) | marks: a marked write's take, a refusal that raises a mark, a bare mark's entry | `srchi-marks.6`, `.9`, `.10`, `.12`; `.11` and `.14` are reads (`marks(name)`) | with the deriver's design |
+| (stage M) | marks, as server/derive/DESIGN.md 2.9 draws them: a marked write's take and its refusal's log in `judge.rs`; a bare mark's way through `judge.rs`, `batch.rs`, `tail.rs` and `apply.rs`; `marks_of` in `streams.rs`, a read-only walk that PK7 counts and `tests/rules.rs`'s scan lists; call 6's marks form in `view.rs` | `srchi-marks.6`, `.12` in the judge; `.14` at `marks_of`. `.9`, `.10` and `.11` have no kernel site: the kernel treats a number as opaque, and the lowest mark is TypeScript's. This row put `.9` and `.10` at the judge and `.11` among the reads until the deriver's page *(checked: server/derive/DESIGN.md 2.9)* | M2, M3 |
 
 One `Group` per `Path` value, since `Path` is one per copy per group. `Chunks` is passed into `step` and the views, never held, so two groups can share one with no shared state between steps *(reasoned)*.
 
@@ -335,6 +335,22 @@ pub struct KernelPath { chunks: kernel::Chunks, g: kernel::Group, fx: kernel::Ef
 
 At the start of every `Path` call it arms the switch: `rule::switch_off(id)` if this copy is planted, else `rule::switch_all_on()`. The plant runner runs a planted world and a clean world one after the other on one thread *(checked: sim-run main.rs; no thread is spawned)*, so arming per call keeps both right *(reasoned)*. Under `ka-c0` it arms `stream-numbers.16` off for the whole run. Plain answers are rebuilt from `Reply`; only calls need the map. After each step it checks that the kernel filled only the parts of `Effects` that `Path` call hands on (answers where the call has an `out`, judgements at an ask or a hand-in, the batch at a seal, notices, their bytes, calls and the listener's flag at a take, `made` at an apply), and stops the run by name otherwise, so an effect put out at the wrong input is never dropped unseen *(built: B1's review)*. One function gives each input's mask and every call steps through it, so a test pins every call's mask *(built: B4)*.
 
+### 2.10 What slice 1a's other pages add (asked at their stage 0)
+
+Four pages design the rest of slice 1a beside this one: server/DESIGN.md (Node and the main thread), client/DESIGN.md (the client and `flow`), server/derive/DESIGN.md (the deriver and stage M) and spec/RECORDER.md (the tape). This page holds the kernel's side of each. None lands before B10 and B11; each names the step that builds it.
+
+- **Node.** In the kernel crate, in `node.rs`, `route.rs`, `relay.rs`, `link.rs`, `sessions.rs` and `line.rs`, with `tape.rs` for the tape (the server page's 1 and 2.5; the recorder page's R3). `Node::step(input, &mut Tape, out)` tapes each input first, then routes it to a `Group::step` or to `flow`. It keeps this crate's walls: no I/O, clock, randomness or `unsafe`. The server page's S3 builds it, with the recorder page's R3.
+- **`flow`** (the client page's 2.10): the live link's server half, a crate of its own, `no_std` on `wire` and `rule`, never on the kernel. Node owns one `flow::Links` and calls it inside its step, so every frame and batch it takes is a Node input on the tape (`input-recorder.1`). The kernel's one new dependency, at the server page's S3f (1.1, 1.2).
+- **`GroupOpts` names the slots its log holds open** (`slot-table.1`, 4.3): it names none today *(checked: input.rs:15)*. A layout in 1a is fixed at the open, groups 0 and 1 split at slot 2,048 (the server page's 2.4). At S3.
+- **A lapse committed in `#sessions`** (`client-sessions.5`, `.9`): a door input naming a session, which Node feeds every other group it holds on applying a lease row's remove; that group's judge then answers the session's waiting attempts `unknown` and takes none of its later ones. A bit-63 stream has no lease and skips the check (the server page's 2.12). At its S5b, which the owed client model and `#sessions` majority model gate.
+- **Call 6's five forms** (SHAPES 10.1): by key, a row's number, version and bytes; by row number, the key, whether a row is there, then version and bytes; a pass from a cursor, over one partition or the whole resource; a count; a reader's marks by its name part (stage M). Today's `read`, `key_at` and `read_pass` (2.4) give the first, part of the second and a pass with no cursor. At the server page's S6.
+- **The row before.** Notice flag bit 2 with field 5, the row as `data` was last told it, on a row's first notice in a take while something listens; a length of 0 for no row, which SHAPES 10.6 carries as the byte 0. No bit 2 today *(checked: effect.rs:55)*; `commit-object.2`'s `prev` needs it (7.2, "The bytes before on a row's first notice in a take"). At S6.
+- **Kind 8 at the take that turns listening on** (`row-store.4`'s own words; SHAPES 10.3 kind 8; the server page's pick 24). That take gives one read-again item a row the window changed, with its saved copy's bytes or no row, in place of the window's lean notices; today `Take` switches the listener only for the window after *(checked: window.rs:18, :25)*. About 150 lines *(a guess)*. The drop past a set size stays slice 2's (`row-store.8`). At S6.
+- **D2 answers each handed-in write**, as the model does *(checked: lead_path.rs:1524)*, so a handler's writes hear their answers (SHAPES 10.3 kind 9).
+- **`wire`'s read that encodes again** (`links.5`; SHAPES 1 and 4): beside the strict read, which stays, a read that takes a form with one meaning that is not the legal one, a long `varint`, and from B11 a float holding a whole number within ±2^31 other than -0, and gives the legal form. Node reads each `ASK` with it (the server page's 2.11). At S3.
+- **Bit 63** is a deriver reader's (SHAPES 5.2 field 5); stage D keeps it clear on every stream it makes (6, D4).
+- **Stage M** is the deriver page's (2.2's row, 3.2, 6).
+
 ---
 
 ## 3. Bytes
@@ -352,7 +368,7 @@ The kernel writes SHAPES bytes from its first commit (BUILD 3.2). Stage 0.4 firs
 | record fields 1, 2, 4 | length, kind, sequence | the same | as SHAPES; kind bits 5 to 7 never set in slice 1 |
 | field 3, more flags | none | only with bit 7 | never written |
 | fields 5 to 7 | stream `u64`, number, floor | O, question 9 | stream `u64`, number `varint`, floor `varint`: question 9 answered for slice 1 |
-| fields 8 to 10, mark | none | with bit 6 | read strictly; written from stage M. 5.2's "how a bare mark shows its slot is not drafted yet" stays owed, by stage M |
+| fields 8 to 10, mark | none | with bit 6 | dropped at SHAPES's stage 0 for slice 1a's pages (2026-12-07): a mark is bit 6 with fields 5 and 6 on a bit-63 stream, and a bare mark's field 11 is its slot. `wire` reads them from stage M's M1, which makes `left_out` read bit 6 where it read `w.mark` (judge.rs:410); the kernel writes them from M2 |
 | field 11 | path, value | 5.1; "for an outcome, its key alone" | for an outcome: the key, then the outcome `u8` (pick 9) |
 | batch field 1 | none | `u32` | as SHAPES |
 | field 2, group | none | 18 bytes | as SHAPES; the sim's resource id is zero |
@@ -465,7 +481,8 @@ At the end: 32 switchable ids *(counted: 28 + 4)*. T4's 85 % (BUILD 2.5) means a
 
 - `writer-judging.7`, the order: one stage list in `judge.rs`, and the `judge` monitor, since the plain model judges in the same order. A swapped-order off form is an option if T4 needs it.
 - `fold-all.3` and `writer-judging.4`: by structure, held by `kernel/tests/rules.rs`.
-- `slot-table.1`: every slot is open in slice 1; a unit test only.
+- `slot-table.1`: every slot is open in slice 1; a unit test only. From the server page's S3, `GroupOpts` names the slots a group's log holds open (2.10), so a group answers `moved` for a slot another group holds; no slot moves in slice 1, so no `retry` is answered.
+- `slot-table.2`: the leader appends a write it takes and answers it once it commits. Its site is `writer-judging.2`'s, in `tail.rs`, the same act read from the slot table's side; it takes no switch of its own unless T4 needs one (the server page's tally gives it to this page).
 - `writer-time.1`, `.2`: 1b; `Path::batch` gives one clock *(checked: lead.rs)*.
 - `raft-leader-transfer.2`: 1b, where the kernel drives Raft and reads `lead_transferee` *(checked: crates/raft/src/status.rs:56)*; in 1a, 2.7 gives the same answer.
 
@@ -710,7 +727,7 @@ Small commits, each green on 5.4. Sizes are lines of Rust with tests and goldens
 
 B11 is off the path to green and lands before 1a ends: BUILD 3.2 allows no stand-in at a slice's end *(checked)*.
 
-**Stage M. Marks**, with the deriver's design (later in 1a). `srchi-marks.6`, `.9`, `.10`, `.12` at the judge and the apply; `.11`, `.14` at reads. Its sites, event tables and plants come from E-61 with that design. It closes SHAPES 5.2's bare-mark slot first. Size: not guessed here.
+**Stage M. Marks**, as server/derive/DESIGN.md designs them (its 2.9, its steps M1 to M3, its sizes, all guesses): M1, `wire`'s bit 6, the five mark goldens again and the one line of `judge.rs` that reads a write's mark, beside the client page's W1, about 200 lines; M2, `judge.rs`, `batch.rs` and `tail.rs`, a marked write's take, `srchi-marks.6` and a bare mark's take, about 300; M3, `apply.rs`, `streams.rs` and `view.rs`, a bare mark's apply, `marks_of` and call 6's marks form, about 150. M1 waits on SHAPES's stage 0, done on 2026-12-07 (SHAPES 5.2 now draws a bare mark's slot); M2 on M1, on B11, since both edit the judge, and on card 0011's question 5; M3 on M2. Its sites, event tables (M1 to M7) and plants are that page's 4.1 and 5.4, from E-61.
 
 **Stage D. Calls and the stream, on a branch, last**
 
@@ -719,7 +736,7 @@ B11 is off the path to green and lands before 1a ends: BUILD 3.2 allows no stand
 | D1 | `calls.rs`: the take record, running calls, a copy of a live call waiting, calls up at take, call answers | call event tables | 400 |
 | D2 | `wire::hand`, `hand.rs`. The adapter's `new_copy` drops the server id today; a hand-in's answers go to the server, as in ModelPath, so `KernelPath` keeps the id from D2 on *(added at the check of B1's fixes)* | hand-in tables | 450 |
 | D3 | `run_stream.rs` | its table; s19 | 150 |
-| D4 | the page's record for `kag-c0` with `ka-c0` | 5.3's stage-D gate. **Merges only once models/call-stream meets DEV-03's 85 %, or the owner answers card 0009** (the owed run gave 74.0 % as built on 2026-12-03, short of the bar) *(checked: STATUS 2026-12-03)* | runs |
+| D4 | the page's record for `kag-c0` with `ka-c0`. Every stream stage D makes keeps bit 63 clear, the slot leader's own and a run's, since bit 63 marks a deriver reader's stream (SHAPES 5.2 field 5) | 5.3's stage-D gate. **Merges only once models/call-stream meets DEV-03's 85 %, or the owner answers card 0009** (the owed run gave 74.0 % as built on 2026-12-03, short of the bar) *(checked: STATUS 2026-12-03)* | runs |
 
 In all about 9,250 lines *(guess: 360 in stage 0, 2,200 in A, 5,700 in B, 1,000 in D; stage M not counted. B's 5,000 became 5,450, and the total about 8,600 became about 9,000, when B8's guess rose to about 900 at B6's review; B's became 5,700, and the total about 9,250, when B10's row took the WASM entry, about 250, at B8's review)*. The D branch was to start once B6 lands; it cannot, since it starts with D1, and D1 waits on three things *(corrected at B6's review)*. The owner's answer to card 0009's call 1, which settles whether slice 1 holds a table of running calls at all (STATUS, "For the owner"). B8's take, since a call goes up to the main thread at a take (`Taken`'s calls), and the take is B8's: met, since B8 has built it *(B8's review)*. And D2's hand-in, since a call's answer comes back through it, with the handler's last turn (`HandIn`'s outcome); so D1's call answers land with D2, or D1 builds them against a hand-in made by hand in its tables. So the branch starts once the owner has answered call 1, now that B8 has landed, rebased as B moves. The 85 % is the only thing the branch's merge waits on (D4).
 
