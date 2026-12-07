@@ -297,6 +297,34 @@ test('records: a mark past 2^53 reads whole, as a bigint, up to 2^64 - 1', () =>
   readRefuses(plain, readRecord, 'UnsafeNumber')
 })
 
+test('records: BadMark is refused before the body is read, as wire refuses it', () => {
+  // Bit 6 on a plain stream with a bad value after: BadMark, not BadTag.
+  const bad = write((w) => putRecord(w, rec({}, { value: 1 })))
+  bad[1] = (bad[1] as number) | 0x40
+  bad[bad.length - 2] = 0x0c
+  readRefuses(bad, readRecord, 'BadMark')
+  // A bare mark on a plain stream with a slot past 4,095: BadMark, not BadSlot.
+  const bare = write((w) => {
+    const inner = write((v) => { v.u8(0x48); v.varint(1); v.u64(9n); v.varint(255); v.varint(255); v.u16(4096) })
+    w.varint(inner.length)
+    w.raw(inner)
+  })
+  readRefuses(bare, readRecord, 'BadMark')
+})
+
+test('records: a bare mark\'s kind byte takes no type, no at, and may take more flags', () => {
+  const head = (kind: number, more = ''): Uint8Array => write((w) => {
+    const inner = write((v) => { v.u8(kind); v.raw(bytes(more)); v.varint(7); v.u64(DERIVER); v.varint(255); v.varint(255); v.u16(9) })
+    w.varint(inner.length)
+    w.raw(inner)
+  })
+  for (const kind of [0x49, 0x4a, 0x68, 0x69]) readRefuses(head(kind), readRecord, 'BadKind')
+  readRefuses(head(0x4b), readRecord, 'MustUnderstand')
+  const withMore = rec({ seq: 7, more: bytes('01'), body: { kind: 'mark', numbers: { mark: true, stream: DERIVER, number: 255n, floor: 255n }, slot: 9 } })
+  assert.equal(hex(head(0xc8, '01')), hex(write((w) => putRecord(w, withMore))))
+  assert.deepEqual(readRecord(new Reader(head(0xc8, '01'))), withMore)
+})
+
 test('records: the tail and the more flags are copies, never views of the frame', () => {
   const frame = write((w) => putRecord(w, rec({ more: bytes('01'), tail: bytes('aabb') })))
   const got = readRecord(new Reader(frame))
