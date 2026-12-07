@@ -1,0 +1,406 @@
+//! Each remote link's send queue, and the round's frames.
+//!
+//! What waits to go on a link: messages of flow's own in its
+//! subscriptions' queues (a picture's parts, an `END`), and each live
+//! subscription's runs, which wait in the group's ring from the
+//! subscription's place there and cost the link nothing until they are
+//! framed. A batch the ring drops before a subscription got it moves into
+//! that subscription's queue. The link counts the bytes in its queues and
+//! the bytes framed that the network has not taken yet
+//! ([`crate::Input::Sent`]). That count has a cap (`subscribe.31`):
+//!
+//! - an item that would take a queue past it is not added; instead every
+//!   waiting item of the link is dropped, `END backpressure` goes on each of
+//!   its subscriptions, and the link closes after the frame that carries
+//!   them. The reader comes back with its cursor;
+//! - runs are framed only while the bytes held, with the `DELTA`'s own,
+//!   stay within it; past it that subscription's runs wait for the network
+//!   to take some bytes, and the other subscriptions' go on. A round that
+//!   holds runs back and frames nothing, with nothing framed that the
+//!   network has not taken, leaves no `Sent` to come and make room: the
+//!   link cannot move on its own, so it is past its cap too.
+//!
+//! The ring's cap bounds what a slow reader can owe before it is cut: once
+//! the ring drops batches it was owed, they count in its link's queue.
+//!
+//! **The seal** makes one frame for each remote link with something to
+//! send. A subscription's messages go first, each as it is, then its runs
+//! as one `DELTA`. A frame takes messages up to the frame budget, at least
+//! one; the rest wait for the next round. The subscriptions take turns: a
+//! link's frame starts with the one after the last that went in its frame
+//! before, so a busy one does not starve the others.
+
+use alloc::rc::Rc;
+use alloc::vec::Vec;
+
+use rule::rule;
+use wire::flow::{put_end, BACKPRESSURE};
+use wire::num::len64;
+use wire::Version;
+
+use crate::delta::Plan;
+use crate::effect::{Effect, Effects};
+use crate::ring::Entry;
+use crate::{GroupNo, LinkId, Links, State, Sub};
+
+/// One thing waiting in a subscription's queue.
+#[derive(Debug)]
+pub(crate) enum Item {
+    /// A batch the ring dropped before the subscription got it, as a run
+    /// of a `DELTA`.
+    Run(Rc<Entry>),
+    /// A whole message of flow's own.
+    Msg(Vec<u8>),
+}
+
+/// The bytes a run adds beside its records, at most: its time step and
+/// its count, each a `varint`.
+const RUN_HEAD: u64 = 16;
+
+impl Item {
+    /// Its bytes, as the queue counts them: a message's own; a run's
+    /// records and the most its step and count take.
+    pub(crate) fn cost(&self) -> u64 {
+        match self {
+            Item::Run(e) => e.records_len + RUN_HEAD,
+            Item::Msg(m) => len64(m),
+        }
+    }
+}
+
+/// A remote link's counts.
+#[derive(Debug, Default)]
+pub(crate) struct Link {
+    /// Bytes waiting in its subscriptions' queues.
+    pub(crate) queued: u64,
+    /// Bytes framed that the network has not taken yet.
+    pub(crate) sent: u64,
+    /// Past its cap: it closes after its next frame.
+    pub(crate) closing: bool,
+    /// The last subscription that went in its last frame: the next frame
+    /// starts after it.
+    pub(crate) after: Option<u64>,
+}
+
+impl Link {
+    /// The bytes the link holds: waiting, and framed but not taken.
+    pub(crate) fn held(&self) -> u64 {
+        self.queued.saturating_add(self.sent)
+    }
+}
+
+/// Why a subscription's runs stopped joining a `DELTA`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stop {
+    /// No run is left, or a message waits before the next.
+    Done,
+    /// The frame's budget is spent.
+    Budget,
+    /// The link's cap holds the next run back.
+    Cap,
+}
+
+/// A subscription's next `DELTA`, as planned: its runs, how many of them
+/// come from its queue and their cost there, and its place in the ring
+/// after them.
+#[derive(Debug)]
+struct Take {
+    plan: Plan,
+    runs: Vec<Rc<Entry>>,
+    queued: u64,
+    cost: u64,
+    next: u64,
+    stop: Stop,
+}
+
+impl Links {
+    /// Adds an item to a subscription's queue, under its link's cap.
+    pub(crate) fn enqueue(&mut self, link: LinkId, sub: u64, item: Item) {
+        let cap = self.dials.queue_cap;
+        let l = self.links.entry(link).or_default();
+        if l.closing {
+            return;
+        }
+        let held = l.held().saturating_add(item.cost());
+        // A link's queue never passes its cap: past it, the link is cut.
+        // Off, it grows without one.
+        if rule!("subscribe.31", held > cap, off = false) {
+            self.overflow(link);
+            return;
+        }
+        let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
+        l.queued = l.queued.saturating_add(item.cost());
+        self.counts.peak = self.counts.peak.max(l.held());
+        s.queue.push_back(item);
+    }
+
+    /// A link past its cap: every waiting item is dropped, each
+    /// subscription ends `backpressure`, and the link closes after its next
+    /// frame.
+    pub(crate) fn overflow(&mut self, link: LinkId) {
+        let subs: Vec<u64> = self.subs.range((link, 0)..=(link, u64::MAX)).map(|(&(_, s), _)| s).collect();
+        let mut queued = 0u64;
+        for sub in subs {
+            let Some(s) = self.subs.get_mut(&(link, sub)) else { continue };
+            // Its waiting items go, an `END` not yet sent among them, so
+            // every subscription of the link gets this one.
+            s.queue.clear();
+            s.state = State::Ending;
+            let mut msg = Vec::new();
+            let _ = put_end(&mut msg, sub, BACKPRESSURE, None, None);
+            queued += len64(&msg);
+            s.queue.push_back(Item::Msg(msg));
+            let group = s.group;
+            if let Some(g) = self.groups.get_mut(&group) {
+                g.members.remove(&(link, sub));
+            }
+        }
+        let l = self.links.entry(link).or_default();
+        l.queued = queued;
+        l.closing = true;
+    }
+
+    /// Ends a subscription that never joined, or was dropped: on the local
+    /// link an [`Effect::Ended`] at once; on a remote link an `END` waiting
+    /// on a subscription that is ending.
+    pub(crate) fn end_new(
+        &mut self,
+        link: LinkId,
+        sub: u64,
+        group: GroupNo,
+        code: u8,
+        earliest: Option<&[(u16, Version)]>,
+        fx: &mut Effects,
+    ) {
+        if link.local {
+            let earliest = earliest.map(|e| fx.note_places(e));
+            fx.list.push(Effect::Ended { link, sub, code, earliest });
+            return;
+        }
+        let s = Sub {
+            group,
+            mode: 0,
+            selector: 0,
+            key: Vec::new(),
+            key_slot: 0,
+            state: State::Ending,
+            last_time: None,
+            next: 0,
+            queue: alloc::collections::VecDeque::new(),
+        };
+        self.subs.insert((link, sub), s);
+        self.queue_end(link, sub, code, earliest);
+    }
+
+    /// Puts an `END` last on a subscription's queue; it goes, and the
+    /// subscription with it, at a seal.
+    pub(crate) fn queue_end(&mut self, link: LinkId, sub: u64, code: u8, earliest: Option<&[(u16, Version)]>) {
+        let mut msg = Vec::new();
+        let _ = put_end(&mut msg, sub, code, None, earliest);
+        self.enqueue(link, sub, Item::Msg(msg));
+    }
+
+    /// The network took `bytes` of flow's on the link.
+    pub(crate) fn sent(&mut self, link: LinkId, bytes: u64) {
+        if let Some(l) = self.links.get_mut(&link) {
+            l.sent = l.sent.saturating_sub(bytes);
+        }
+    }
+
+    /// The round's frames: one for each remote link with something to send,
+    /// then [`Effect::Close`] after the frame of a link past its cap. It
+    /// clears `fx` first.
+    pub fn seal(&mut self, fx: &mut Effects) {
+        fx.clear();
+        let links: Vec<LinkId> = self.links.keys().copied().collect();
+        for link in links {
+            self.frame(link, fx);
+        }
+    }
+
+    /// One link's frame.
+    fn frame(&mut self, link: LinkId, fx: &mut Effects) {
+        let budget = self.dials.frame_budget;
+        let first_piece = len64(&fx.pieces);
+        let mut used = 0u64;
+        let mut full = false;
+        // Whether the cap held some subscription's runs back.
+        let mut held_back = false;
+        let mut last = None;
+        let mut subs: Vec<u64> = self.subs.range((link, 0)..=(link, u64::MAX)).map(|(&(_, s), _)| s).collect();
+        if let Some(after) = self.links.get(&link).and_then(|l| l.after) {
+            let k = subs.partition_point(|&s| s <= after);
+            subs.rotate_left(k);
+        }
+        for sub in subs {
+            while let Some(s) = self.subs.get_mut(&(link, sub)) {
+                if let Some(Item::Msg(m)) = s.queue.front() {
+                    let n = len64(m);
+                    if used > 0 && used.saturating_add(n) > budget {
+                        full = true;
+                        break;
+                    }
+                    let Some(Item::Msg(m)) = s.queue.pop_front() else { break };
+                    let from = len64(&fx.bytes);
+                    fx.bytes.extend_from_slice(&m);
+                    fx.cut(from);
+                    used += n;
+                    last = Some(sub);
+                    if let Some(l) = self.links.get_mut(&link) {
+                        l.queued = l.queued.saturating_sub(n);
+                        l.sent = l.sent.saturating_add(n);
+                    }
+                    continue;
+                }
+                if !self.has_runs(link, sub) {
+                    break;
+                }
+                let Some(t) = self.take(link, sub, used) else { break };
+                if let Some(s) = self.subs.get_mut(&(link, sub)) {
+                    for _ in 0..t.queued {
+                        s.queue.pop_front();
+                    }
+                    s.next = t.next;
+                }
+                if !t.runs.is_empty() {
+                    self.write_delta(link, sub, &t.plan, &t.runs, fx);
+                    let n = t.plan.len();
+                    used += n;
+                    last = Some(sub);
+                    if let Some(l) = self.links.get_mut(&link) {
+                        l.queued = l.queued.saturating_sub(t.cost);
+                        l.sent = l.sent.saturating_add(n);
+                        self.counts.peak = self.counts.peak.max(l.held());
+                    }
+                }
+                match t.stop {
+                    Stop::Done => {}
+                    Stop::Budget => {
+                        full = true;
+                        break;
+                    }
+                    Stop::Cap => {
+                        // This subscription's runs wait; the next one's
+                        // may fit.
+                        held_back = true;
+                        break;
+                    }
+                }
+            }
+            if let Some(s) = self.subs.get(&(link, sub)) {
+                if s.state == State::Ending && s.queue.is_empty() {
+                    self.subs.remove(&(link, sub));
+                }
+            }
+            if full {
+                break;
+            }
+        }
+        let pieces = fx.pieces_since(first_piece);
+        if pieces.len > 0 {
+            if let Some(l) = self.links.get_mut(&link) {
+                l.after = last;
+            }
+            fx.list.push(Effect::Frame { link, pieces });
+        } else if held_back && self.links.get(&link).is_some_and(|l| l.sent == 0) {
+            // Nothing framed and nothing for the network to take, so no
+            // `Sent` will come to make room for the runs held back.
+            self.overflow(link);
+            self.frame(link, fx);
+            return;
+        }
+        let waiting = self.subs.range((link, 0)..=(link, u64::MAX)).any(|(_, s)| !s.queue.is_empty());
+        if self.links.get(&link).is_some_and(|l| l.closing) && !waiting {
+            fx.list.push(Effect::Close { link });
+            let subs: Vec<u64> = self.subs.range((link, 0)..=(link, u64::MAX)).map(|(&(_, s), _)| s).collect();
+            for sub in subs {
+                self.drop_sub(link, sub);
+            }
+            self.links.remove(&link);
+        }
+    }
+
+    /// Whether a subscription has runs to send: one in its queue, or, live
+    /// on a remote link, a batch in its ring from its place there.
+    fn has_runs(&self, link: LinkId, sub: u64) -> bool {
+        let Some(s) = self.subs.get(&(link, sub)) else { return false };
+        if matches!(s.queue.front(), Some(Item::Run(_))) {
+            return true;
+        }
+        s.queue.is_empty()
+            && !link.local
+            && s.state == State::Live
+            && self.groups.get(&s.group).is_some_and(|g| s.next < g.ring.end())
+    }
+
+    /// Plans a subscription's next `DELTA` in a frame that holds `used`
+    /// bytes already: the runs waiting in its queue, then, once its queue
+    /// is empty, those in its group's ring from its place there, each while
+    /// the `DELTA` stays within the frame's budget (its first run in an
+    /// empty frame goes whatever its size) and the bytes the link would
+    /// hold stay within its cap. A batch that touched no slot is passed.
+    fn take(&self, link: LinkId, sub: u64, used: u64) -> Option<Take> {
+        let s = self.subs.get(&(link, sub))?;
+        let (budget, cap) = (self.dials.frame_budget, self.dials.queue_cap);
+        let held = self.links.get(&link).map_or(0, Link::held);
+        let mut t = Take {
+            plan: Plan::new(sub, s.last_time),
+            runs: Vec::new(),
+            queued: 0,
+            cost: 0,
+            next: s.next,
+            stop: Stop::Done,
+        };
+        // Whether `e`, whose queue cost is `cost`, joins the `DELTA`.
+        let judge = |t: &Take, e: &Entry, cost: u64| -> Stop {
+            let len = t.plan.len_with(e);
+            if (used > 0 || t.plan.runs() > 0) && used.saturating_add(len) > budget {
+                return Stop::Budget;
+            }
+            let after = held.saturating_sub(t.cost + cost).saturating_add(len);
+            // Runs go only while the link stays within its cap. Off, they
+            // go whatever it holds.
+            if rule!("subscribe.31", after > cap, off = false) {
+                return Stop::Cap;
+            }
+            Stop::Done
+        };
+        for item in &s.queue {
+            let Item::Run(e) = item else {
+                return Some(t);
+            };
+            match judge(&t, e, item.cost()) {
+                Stop::Done => {
+                    t.plan.add(e);
+                    t.runs.push(Rc::clone(e));
+                    t.queued += 1;
+                    t.cost += item.cost();
+                }
+                stop => {
+                    t.stop = stop;
+                    return Some(t);
+                }
+            }
+        }
+        if link.local || s.state != State::Live {
+            return Some(t);
+        }
+        let g = self.groups.get(&s.group)?;
+        for e in g.ring.from(s.next) {
+            if !e.touched.is_empty() {
+                match judge(&t, e, 0) {
+                    Stop::Done => {
+                        t.plan.add(e);
+                        t.runs.push(Rc::clone(e));
+                    }
+                    stop => {
+                        t.stop = stop;
+                        return Some(t);
+                    }
+                }
+            }
+            t.next = e.n + 1;
+        }
+        Some(t)
+    }
+}

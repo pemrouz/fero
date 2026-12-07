@@ -28,6 +28,22 @@ const FEW_KEYS = 16
 const STEP_MAX = 2n ** 53n - 1n
 /** The largest zigzag form of an `i32`. */
 const INT_MAX = 2n ** 32n - 1n
+/** SHAPES 4: the one legal form of a NaN, the quiet NaN with its sign clear and no payload. */
+const NAN = 0x7ff8000000000000n
+
+/**
+ * SHAPES 4: a float in its one legal form, from its 8 bytes. It reads the float by its value,
+ * where wire reads its bits (value.rs, `float_form`), so the golden files hold two ways to one
+ * answer: a NaN only in the bits `NAN`, else `OtherNan`; a whole number of `i32` other than -0,
+ * whose one form is tag 5, `IntAsFloat`; every other float, -0, the infinities and the
+ * subnormals among them, as it stands.
+ */
+const float = (b: Uint8Array): void => {
+  const view = new DataView(b.buffer, b.byteOffset, 8)
+  const v = view.getFloat64(0, true)
+  if (Number.isNaN(v)) { if (view.getBigUint64(0, true) !== NAN) no('OtherNan'); return }
+  if (Number.isInteger(v) && v >= -(2 ** 31) && v <= 2 ** 31 - 1 && !Object.is(v, -0)) no('IntAsFloat')
+}
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 /** Bytes read from the front; a refusal says why, by wire's name. */
@@ -95,7 +111,7 @@ export class Reader {
     switch (tag) {
       case 1: case 2: case 3: case 4: return
       case 5: if (this.varint() > INT_MAX) no('IntTooBig'); return
-      case 6: no('FloatNotYet'); return
+      case 6: float(this.take(8n)); return
       case 7: this.text(); return
       case 10: this.bytes(); return
       case 8: case 9: {

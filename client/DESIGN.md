@@ -141,36 +141,40 @@ Before that call the fold reads each touched row through `data`, as `prev` (`dat
 
 ### 2.10 The server's half: `flow`
 
-One `Links` per server process, owned by its Node, with a door like the kernel's; when Node feeds it, and its walk of a picture's rows, are the server page's (its 2.11).
+One `Links` per server process, owned by its Node, with a door like the kernel's; when Node feeds it, and its walk of a picture's rows, are the server page's (its 2.11). As built at F1 *(checked: `flow` at f5f7ad50, lib.rs and effect.rs)*:
 
 ```rust
+pub struct GroupOpts { pub resource: [u8; 16], pub slots: u32 /* a power of two, 1 to 4,096 */ }
 pub enum Input<'a> {
     Loaded  { group: GroupNo, slots: &'a [u16], seqs: &'a [u64] },
-    Sub     { link: LinkId, sub: u32, sel: Selector<'a>, mode: Mode, group: GroupNo, cursor: Cursor<'a> },
-    End     { link: LinkId, sub: u32 },
-    Applied { group: GroupNo, batch: &'a [u8], applied: u64 },
-    Sent    { link: LinkId, bytes: usize },
+    Sub     { link: LinkId, group: GroupNo, sub: wire::flow::Sub<'a> },  // wire's strict read of the SUB, whole
+    End     { link: LinkId, sub: u64 },
+    Applied { group: GroupNo, batch: &'a [u8], applied: u64, checked: Option<wire::batch::Checked> },
+    Sent    { link: LinkId, bytes: u64 },                                 // flow's frame bytes only
     Down    { link: LinkId },
 }
 pub enum Effect {
-    Frame { link: LinkId, parts: Parts },
-    Batch { link: LinkId, sub: u32, at: RingAt },                            // log mode; Node copies it out at once
-    Ended { link: LinkId, sub: u32, code: u8, earliest: Option<CursorBuf> }, // local link
-    NeedPicture { link: LinkId, sub: u32, group: GroupNo },
+    Frame { link: LinkId, pieces: Span },
+    Batch { link: LinkId, sub: u64, at: RingAt },                         // log mode; Node copies it out at once
+    Ended { link: LinkId, sub: u64, code: u8, earliest: Option<Span> },   // local link
+    NeedPicture { link: LinkId, sub: u64, group: GroupNo },
     Close { link: LinkId },
+    Fault { group: GroupNo, why: Refused },                               // never: the kernel read the same bytes
 }
-// Links::step(&mut self, Input, &mut Effects); Links::seal(&mut self, &mut Effects)
+// Links::new(Dials); Links::group(no, GroupOpts) -> Result<(), Refused>, before the group's first input;
+// Links::step(&mut self, Input, &mut Effects) and Links::seal(&mut self, &mut Effects), each clearing the effects first;
+// Links::batch(RingAt) -> Option<&[u8]> for a log reader's bytes; Links::picture(link, sub) -> Option<Picture> to write a picture
 ```
 
 A `LinkId` says whether the link is local; for a local link `flow` gives values, not frame bytes, which Node hands up as items of kind 1 and 11 (the server page's E9).
 
 - **Serving waits for `Loaded`.** A batch joins the ring whenever it comes, replayed ones included; nothing is served to any subscriber before its group's `Loaded` (`subscribe.4`), and only up to the applied offset (`subscribe.5`).
-- **A `SUB` in state mode.** The fold must be loaded (`subscribe.1`) and at or past the cursor in every slot (`subscribe.2`), else `END retry` (`subscribe.7`); a cursor of another resource or epoch gets `END bad-cursor`. Every cursor at or above the ring's floor, the subscription joins at the ring's first batch with a record past a cursor. Else `NeedPicture`: Node walks `Group::rows` into `flow`'s `SnapWriter` in the same step, each slot's sequence from `Group::table` *(checked: view.rs:117, :133)* (`subscribe.3`), sent in parts under a cap (`subscribe.37`). A kind 3 read walks one partition, then `END end` (`subscribe.28`).
+- **A `SUB` in state mode.** The fold must be loaded (`subscribe.1`) and at or past the cursor in every slot (`subscribe.2`), else `END retry` (`subscribe.7`), as before its group's `Loaded`, when the group's slots are not yet known. A cursor of another resource, of an epoch but 0 (`row-version.1`) or naming a slot not the group's, a one-time read of a partition not the group's, and a mode the link does not take in slice 1 (log mode on a remote link, state mode on the local link) get `END bad-cursor`; a slot a cursor leaves out reads as sequence 0. Every cursor at or above the ring's floor, the subscription joins at the ring's first batch with a record past a cursor. Else `NeedPicture`: Node walks `Group::rows` into `flow`'s `SnapWriter` in the same step, each slot's sequence from `Group::table` *(checked: view.rs:117, :133)* (`subscribe.3`), sent in parts under a cap (`subscribe.37`). A kind 3 read walks one partition, then `END end` (`subscribe.28`).
 - **A `SUB` in log mode** (mode 2, selector 1), from a local link only in slice 1. The same checks; every cursor at or above its slot's floor, it joins as above and gets each later batch whole, in offset order (`subscribe.4` to `.6`); any below, `END expired`, its field 4 the ring's floors as a cursor (SHAPES 7.6). No picture. The reader's next move (`derive-loop.6` to `.8`) is the deriver's.
-- **An applied batch**: one walk hashes each record's partition, or reads a bare mark's field 11, for the slots touched (`positions.1`). The batch joins the ring; the group's shared part (the run's count and the batch's records as they are) is built once (`subscribe.32`); each state subscriber gets its head (sub number, slots touched, runs, its first time step, `subscribe.41`) and a reference to it (`subscribe.6`).
+- **An applied batch**: one walk hashes each record's partition, or reads a bare mark's field 11, for the slots touched (`positions.1`). The batch joins the ring. Its shared part is its records exactly as the ring holds them, never copied (`subscribe.32`): the run's count is not in those bytes, and putting it in front would copy them once, so the count (1 to 5 bytes) goes beside the time step in each subscriber's own bytes, with its head (sub number, slots touched, runs, its first time step, `subscribe.41`) and a reference to the shared part (`subscribe.6`). The checksum over a batch's records is worked out at most once a batch, the first time a run shares them (CL4's count). A batch that touched no slot is no `DELTA` run, since a run names at least one; a log reader still gets it.
 - **The ring** keeps a group's last batches under a byte cap *(a dial: 4 MB, a guess)*, with each slot's floor: the slot's highest sequence in a batch it dropped. A restart feeds `Applied` for each replayed entry, then `Loaded` (the server page 2.11), so the ring refills up to its cap before anything is served.
-- **The queue**, one per link, has a byte cap *(a dial: 8 MB, a guess)*; past it `flow` drops the unsent messages, sends `END backpressure` on each subscription and closes the link (`subscribe.31`). A subscriber's `END` drops it (`subscribe.27`).
-- **The link step**, `seal`, makes one frame per remote link a round; Node calls it at its step's end and stamps the protocol version (`cluster-version.1`, the server page's).
+- **The queue**, one per link, has a byte cap *(a dial: 8 MB, a guess)* on the bytes the link holds: queued, and framed but not yet taken (`subscribe.31`). A remote subscription keeps a place in its group's ring, and its runs cost the link nothing until a seal frames them. A seal plans each `DELTA` run by run at its exact length and adds a run while the frame keeps to its budget and the link's held bytes keep to the cap; the rest of that subscription's runs wait for `Sent`, and the link's other subscriptions go on, taking turns. A round that holds runs back, frames nothing and has nothing in flight leaves no `Sent` to come, so the link is past its cap: `flow` drops the unsent messages, sends `END backpressure` on each subscription and closes the link. A batch the ring drops while a subscription is still owed it moves into that subscription's queue and counts, so a reader a ring behind is cut so too. A `SUB` on a link past its cap is not taken, and the `END backpressure` of the number it names still goes. A subscriber's `END` drops it (`subscribe.27`).
+- **The link step**, `seal`, makes one frame per remote link a round; Node calls it at its step's end and stamps the protocol version (`cluster-version.1`, the server page's). A frame takes `flow`'s messages up to 2 MB, half the frame cap, so Node's own messages fit beside them. `Sent` counts `flow`'s bytes only (`Effects::frame_len`), not Node's messages in the same frame.
 
 ### 2.11 What is left out, each by name
 
@@ -259,7 +263,7 @@ All slice 1 *(checked: the ledger)*. Each file names the event table its ids are
 - fold.ts, C-fold: `subscribe.15` (a run folded twice; F-04); `commit-object.1` (an object per link; CL3); `.2` (`prev` is the new row; `total`); `fold-all.1`, half (a field write dropped; M-rows); `fold-all.4`, half (a throw in the `lane()` call goes up into `deliver`); `connect.3` (one call per frame; CL3). data.ts: `whole-hold.1`, half (none).
 - connect.ts, C-fold: `connect.1`, `.5`, `link-ends.1` (none; `link-ends.1` is the `WeakRef` wall); `connect.2` (`undefined` before ready); `link-ends.4` (the first call synchronous); `fault.1`, half (the throw goes up into `deliver`). get.ts, C-select: `get.1` (the `SUB` kept); `get.2` (always a trip; CL6). codec/record.ts, C-codec: `subscribe.42` (an unknown must-understand code stepped over).
 
-**`flow`**, F-flow: lib.rs: `subscribe.1`, `.2` (served anyway; F-04 if reached); `.4` (served before `Loaded`; F-04 if reached); `.5` (taken past the applied offset; F-04 if reached); `.7` (dropped with no `END`; M-finish if reached). snap.rs: `subscribe.3` (none). delta.rs: `positions.1` (slots touched from the round before; CL3); `subscribe.6` (a group's last subscriber skipped; M-flow); `.32` (the records part built per subscriber; its frames are byte-equal, so its catch is CL4's count). queue.rs: `subscribe.31` (no cap; CL5).
+**`flow`**, F-flow: lib.rs: `subscribe.1`, `.2` (served anyway; F-04 if reached); `.4` (served before `Loaded`; F-04 if reached); `.5` (switched on a log `SUB`'s check that the fold has reached its cursor: off, the `SUB` joins where the fold is, which the reader sees as taken past the applied offset; F-04 if reached); `.7` (dropped with no `END`; M-finish if reached). snap.rs: `subscribe.3` (none). delta.rs: `positions.1` (slots touched from the round before; CL3); `subscribe.6` (a group's last remote subscriber's place moved past the batch, and past any batch still waiting before it; M-flow); `.32` (the records part built per subscriber; its frames are byte-equal, so its catch is CL4's count). queue.rs: `subscribe.31` (no cap; CL5).
 
 **Both**, planted in both tables: `subscribe.27` (no `END` sent; the sub stays), `.28` (none), `.37` (each part applied as it comes; one part whatever its size; M-cover if reached), `.41` (time steps all 0; M-time).
 
@@ -361,16 +365,17 @@ Other pages wait here on F1, for the deriver's read (its R4), and on C4, for own
 
 ### 7.2 Open points (the builder's, a line each in STATUS)
 
-1. `flow`'s two caps: set by C6's `slow`, read again at PERF-11.
+1. `flow`'s dials (the ring 4 MB, the queue 8 MB, a picture's part 1 MB, a frame's budget 2 MB): set by C6's `slow`, read again at PERF-11.
 2. The CRC combine against a pass, at PERF-11's first run.
 3. Whether writes wait for the lease's commit: the `#sessions` majority model (BUILD 5 item 12).
 4. A number step in a key the client reads: no TypeScript writer makes one; the client ends the selection with a named fault until question 34 settles.
 5. Porcupine's cost a seed, measured at C9.
 6. SHAPES 4's encoder that builds one function per list of keys: closed for slice 1 by SHAPES 4, which now says slice 1's codec loops over a value's keys, as the clock lint refuses code made from text. The client's codec speed is advisory in slice 1 (BUILD 3.4).
-7. A `Proxy` value (C4's review; 2.12 pick 20): the client writes a `Proxy` of a plain object as the object it shows, so it drops a clause of `write-surface.3`. Node can tell one, a browser cannot. Closes when this page decides to check it in Node alone, through `world.ts`, or the clause is restated.
-8. Arrays and bytes in a write (C4's review; pick 13): they go out, and the judge leaves them out until B11 with `LEFT_OUT`, which no `ANSWER` carries. Closes when the server page names the 11.7 code Node answers for it.
-9. A write answered `unknown` (C4's review): `stream-numbers.14` and SHAPES 7.5 field 10 read as if any `unknown` makes a hole, but 2.4 and the models send a write again with the same number, and only a call's `unknown` is a hole. Closes when the ledger's text names the call alone.
-10. A not-now refusal (70 to 89) of a later copy (C4's review; pick 17): the client makes no hole, so the server must log it, or later writes in the slot meet `gap` for ever. Closes when the server page says it logs it.
+7. A picture larger than a link's queue cap cannot be served in slice 1a: Node walks it whole in one step, its parts pass the cap, and the link closes `backpressure` each time. A later step can walk a picture in pieces from a held place, or slice 4's `CREDIT` can pace it; until then the queue dial bounds a whole resource's picture, and 1b's real runs must lift it.
+8. A `Proxy` value (C4's review; 2.12 pick 20): the client writes a `Proxy` of a plain object as the object it shows, so it drops a clause of `write-surface.3`. Node can tell one, a browser cannot. Closes when this page decides to check it in Node alone, through `world.ts`, or the clause is restated.
+9. Arrays and bytes in a write (C4's review; pick 13): they go out, and the judge leaves them out until B11 with `LEFT_OUT`, which no `ANSWER` carries. Closes when the server page names the 11.7 code Node answers for it.
+10. A write answered `unknown` (C4's review): `stream-numbers.14` and SHAPES 7.5 field 10 read as if any `unknown` makes a hole, but 2.4 and the models send a write again with the same number, and only a call's `unknown` is a hole. Closes when the ledger's text names the call alone.
+11. A not-now refusal (70 to 89) of a later copy (C4's review; pick 17): the client makes no hole, so the server must log it, or later writes in the slot meet `gap` for ever. Closes when the server page says it logs it.
 
 ### 7.3 Owner points
 

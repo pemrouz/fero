@@ -1,0 +1,29 @@
+[package]
+name = "flow"
+version = "0.0.0"
+description = "The server's half of the live link: committed batches to subscribers, as pictures, DELTAs and ENDs. No I/O, deterministic, no_std."
+license = "Apache-2.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[features]
+# A test build: flow's rule markers can be switched off one at a time. A
+# build that ships must never have it.
+switch = ["rule/switch"]
+
+[dependencies]
+rule = { path = "../rule" }
+wire = { path = "../wire" }
+
+[dev-dependencies]
+# The tests switch markers off one at a time (tests/plants.rs). A
+# dev-dependency's features reach only the test build, never the graph of a
+# crate that depends on flow.
+rule = { path = "../rule", features = ["switch"] }
+
+[lints]
+workspace = true

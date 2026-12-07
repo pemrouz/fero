@@ -1,0 +1,155 @@
+//! A group's ring (client DESIGN 2.10): its last committed batches, under a
+//! byte cap, with each slot's floor.
+//!
+//! An entry is one applied batch: its bytes as the log holds them, its
+//! writer time, its count of records, and the slots it touched, each with
+//! the last sequence it gave that slot, rising by slot. The ring keeps
+//! entries in offset order and numbers them from 0 as they come; a
+//! subscriber's place in it is an entry's number ([`crate::RingAt`]).
+//!
+//! **A slot's floor** is the highest sequence of the slot that the ring may
+//! not hold: a cursor at or above it in every slot can be served from the
+//! ring alone. It rises when the ring drops a batch that touched the slot,
+//! and when flow learns that the fold took records of the slot that flow
+//! never saw (a gap in the slot's sequences, or a `Loaded` past them), as
+//! at a restart whose replay starts after the log's first entry.
+
+use alloc::collections::VecDeque;
+use alloc::rc::Rc;
+use alloc::vec::Vec;
+use core::cell::Cell;
+
+use wire::crc::crc32;
+use wire::num::ix;
+
+use crate::effect::slice;
+
+/// One applied batch, held whole.
+#[derive(Debug)]
+pub(crate) struct Entry {
+    /// Its number in its group's ring.
+    pub(crate) n: u64,
+    /// The batch's bytes, SHAPES 5.3, as the log holds them.
+    pub(crate) batch: Vec<u8>,
+    /// Where its records start in `batch`, and how many bytes they take.
+    pub(crate) records_at: u64,
+    pub(crate) records_len: u64,
+    /// SHAPES 5.3 field 8: how many records.
+    pub(crate) count: u32,
+    /// SHAPES 5.3 field 6: its writer time, milliseconds since 1970.
+    pub(crate) time: u64,
+    /// The slots it touched, rising, each with the last sequence it gave
+    /// the slot (`positions.1`).
+    pub(crate) touched: Vec<(u16, u64)>,
+    /// The records' CRC, worked out the first time a run shares them.
+    pub(crate) crc: Cell<Option<u32>>,
+}
+
+impl Entry {
+    /// The records' bytes.
+    pub(crate) fn records(&self) -> &[u8] {
+        slice(&self.batch, self.records_at, self.records_len)
+    }
+
+    /// The records' CRC, working it out if no run has yet; whether this
+    /// call worked it out.
+    pub(crate) fn crc_made(&self) -> (u32, bool) {
+        match self.crc.get() {
+            Some(c) => (c, false),
+            None => {
+                let c = crc32(self.records());
+                self.crc.set(Some(c));
+                (c, true)
+            }
+        }
+    }
+
+    /// The records' CRC.
+    pub(crate) fn crc(&self) -> u32 {
+        self.crc_made().0
+    }
+
+    /// Whether the batch holds a record past `cursor` in any slot it
+    /// touched: `cursor` gives each slot's sequence, by slot.
+    pub(crate) fn past(&self, cursor: &[u64]) -> bool {
+        self.touched.iter().any(|&(slot, seq)| cursor.get(ix(u32::from(slot))).is_none_or(|&c| seq > c))
+    }
+}
+
+/// A group's ring.
+#[derive(Debug)]
+pub(crate) struct Ring {
+    /// The entries, oldest first.
+    entries: VecDeque<Rc<Entry>>,
+    /// The number the next entry takes.
+    next: u64,
+    /// The bytes of the batches held.
+    bytes: u64,
+}
+
+impl Ring {
+    pub(crate) fn new() -> Ring {
+        Ring { entries: VecDeque::new(), next: 0, bytes: 0 }
+    }
+
+    /// The number the next entry takes: one past the last entry's.
+    pub(crate) fn end(&self) -> u64 {
+        self.next
+    }
+
+    /// The number of the oldest entry held, or the end when none is.
+    pub(crate) fn first(&self) -> u64 {
+        self.entries.front().map_or(self.next, |e| e.n)
+    }
+
+    /// The entry numbered `n`, while the ring holds it.
+    pub(crate) fn get(&self, n: u64) -> Option<&Rc<Entry>> {
+        let k = n.checked_sub(self.first())?;
+        self.entries.get(wire::num::ix64(k))
+    }
+
+    /// The entries from number `n` on, oldest first.
+    pub(crate) fn from(&self, n: u64) -> impl Iterator<Item = &Rc<Entry>> {
+        let skip = n.saturating_sub(self.first());
+        self.entries.iter().skip(wire::num::ix64(skip))
+    }
+
+    /// The number of the first entry with a record past `cursor`, or the
+    /// end when none has one.
+    pub(crate) fn first_past(&self, cursor: &[u64]) -> u64 {
+        self.entries.iter().find(|e| e.past(cursor)).map_or(self.next, |e| e.n)
+    }
+
+    /// Takes the next applied batch, numbered [`Ring::end`], then drops the
+    /// oldest entries while the bytes held pass `cap`, never the newest.
+    /// Each dropped entry raises the floor of each slot it touched to the
+    /// last sequence it gave the slot, and joins `dropped`, oldest first, so
+    /// a subscription still owed it can keep it.
+    pub(crate) fn push(&mut self, e: Entry, cap: u64, floor: &mut [u64], dropped: &mut Vec<Rc<Entry>>) -> Rc<Entry> {
+        let e = Rc::new(e);
+        self.bytes = self.bytes.saturating_add(wire::num::len64(&e.batch));
+        self.next += 1;
+        self.entries.push_back(Rc::clone(&e));
+        while self.bytes > cap && self.entries.len() > 1 {
+            let Some(old) = self.entries.pop_front() else { break };
+            self.bytes = self.bytes.saturating_sub(wire::num::len64(&old.batch));
+            for &(slot, seq) in &old.touched {
+                if let Some(f) = floor.get_mut(ix(u32::from(slot))) {
+                    *f = (*f).max(seq);
+                }
+            }
+            dropped.push(old);
+        }
+        e
+    }
+
+    /// How many bytes of batches the ring holds.
+    pub(crate) fn bytes(&self) -> u64 {
+        self.bytes
+    }
+
+    /// How many entries the ring holds.
+    pub(crate) fn len(&self) -> u64 {
+        wire::num::len64(self.entries.as_slices().0) + wire::num::len64(self.entries.as_slices().1)
+    }
+}

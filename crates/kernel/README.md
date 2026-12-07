@@ -66,7 +66,10 @@ Built in step B2. The apply reaches them since step B4.
 - `place.rs`: one **place**, a row's fixed spot, 128 bytes held as sixteen
   `u64` words (DESIGN 2.3). Words 0 to 4 are the row's facts: the version
   as applied, the version at the log end, the take mark (step B8), the long
-  row's buffer, and the two lengths with the flags. Words 5 to 15 hold 88
+  row's buffer, and the two lengths with the flags, two of them since step
+  B11 for bytes: whether bytes may sit in the applied value (`ba`, kept by
+  the apply) and whether a record judged past it may hold bytes (`bp`,
+  kept by the judge and a gain's fold). Words 5 to 15 hold 88
   bytes: the key's first bytes always, and the value after the key when
   both fit. The words are lean: a key is packed once (`KeyWords`) and
   compared word by word, a write touches only the words it covers, a
@@ -202,8 +205,17 @@ Built in step B5.
   2. what slice 1 leaves out, refused at once with an internal code
      (`judge::LEFT_OUT`, 255, never sent): a count of writes not 1, a mark,
      a guard past `version`, an insert or an order step, a name every
-     JavaScript value inherits, an array or bytes at any depth, a write
-     that would nest past 60. Nothing changes, not even the mark;
+     JavaScript value inherits, a write that would nest past 60. Nothing
+     changes, not even the mark. Floats, arrays and bytes are taken since
+     step B11, with no walk of the value: the strict read says which tags
+     a change holds (`Change::holds`). Once the key's facts are found, one
+     more ask is left out the same way, on a row there: a field write that
+     may step below bytes by a name that is not an index or `length`,
+     which `wire`'s edits refuse and `data` 5 does not. The judge reads
+     the applied value, and only when `ba` says bytes may sit there; where
+     a record judged but not applied may hold bytes (`bp`, or the
+     overlay's flag), it leaves out every field write of that key until
+     the apply catches up (DESIGN 2.5, 7.2);
   3. a field write to a row not there at the log end is refused
      `absent-row` (`judged-writes.6`);
   4. the version guard against the log-end version, else (0, 0)
@@ -268,11 +280,17 @@ Built in step B5.
 above it with a gap, a repeat until the floor drops its answer, a stale
 guard first sent and resent, a repeat that waits until its kept answer
 commits, a field write to a row not there, a remove
-of nothing, each thing left out, a new key in the overlay until its first
+of nothing, each thing left out, floats, arrays and bytes taken at any
+depth, a field write below bytes left out each way it is read (the applied
+value, a judged record, the overlay, a gain's fold), a new key in the overlay until its first
 record applies, a log end kept through an apply of part of what was
 judged, an applied entry's numbers, sequences and time, and asks
-given in one step judged as if one at a time. With the `tally` feature it
-counts CP2 and CP3. The simulator's event tables for E2 and E4, and a
+given in one step judged as if one at a time; and a seeded run, with
+floats, arrays and bytes, judged, sealed and applied at random points,
+checks that the judge takes no write the log end refuses, against a log
+end folded with `wire`'s edits beside it (since B11's review, which found
+four bugs in the bytes flags that only such a run caught). With the
+`tally` feature it counts CP2 and CP3. The simulator's event tables for E2 and E4, and a
 seeded test against the model's path, ask by ask and then in steps of
 several asks with part of what was judged applied, on nine keys and on
 1,200, drive the judge too ([sim](../sim/README.md)).
@@ -421,7 +439,8 @@ left it, long rows and rows made or removed since included, and with the
 `tally` feature one copy a row edited in the window; a listener comes and
 goes at the next take, with each notice's flags, row, version and bytes
 exact; and a seeded run against a plain model of rows that keeps a copy
-of its rows at each take. `window.rs`'s own tests count CP5: with nothing
+of its rows at each take, whose field writes hold ints, floats, bytes and
+arrays. `window.rs`'s own tests count CP5: with nothing
 listening, no notice has bytes and the arena stays empty; with a
 listener, the arena holds exactly each changed row's bytes. The
 simulator's E13 tables and its seeds on the kernel's path drive them too

@@ -45,6 +45,30 @@ seed. A world with no clients and no script, such as P2's, runs byte for
 byte as before *(measured: `sim-run seeds 1 1000` and `fresh 1 1000` gave the
 same lines before and after these were added)*.
 
+## Steps run outside
+
+A world may run some steps outside Rust, in JavaScript, which Rust cannot
+wait on inside a WASM call. `Exec::step` runs the seed until the next such
+step and returns it (`Outside`); the caller runs it, acting on the world
+through `Exec::act`, and calls again. The end is looked for only between
+ticks: `End` comes when the tick about to run has reached the chaos's
+`ticks`, and a restart or a new chaos with a later `ticks` lets the run go
+on, which is how a caller acts between ticks. `run` steps to the end, and
+`run_seed` is `begin`, `run`, `end`; `tick` runs one tick through the same
+code. All three refuse a world whose starts run outside. So far one kind of
+step comes: a life's start (`Outside::Start`), in a
+world whose `starts_outside` says so. Each server starts after `begin`; in
+phase 3, each restart stops the run for its start before the next server's
+restart and the tick's messages; a restart made between steps gives its
+start at the next step, and a crash between steps takes back a start not yet
+given for that server. A start puts its own tag and server into the trace
+when it is given. P2's world and
+the model's say no, so they run as before *(measured at step S2 of the
+server's design: `sim-run seeds` and `fresh` 1 to 1,000 and the model's
+fixed seed block gave the same lines as the build before)*, and a test in
+`p2.rs` pins P2's first three seed lines. A toy world in `exec.rs`'s tests
+holds each order. The server's design, 2.1, says why.
+
 ## Rules the crate keeps
 
 - `#![no_std]`, with `alloc`. No outside crates. It depends on `raft`,

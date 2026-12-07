@@ -109,3 +109,18 @@ pub(crate) fn after(here: bool, whole: bool, remove: bool, v: Version) -> Option
         (true, true) | (false, _) => here.then_some((v, !(whole && remove))),
     }
 }
+
+/// Whether a record judged past a key's applied version may hold bytes
+/// (value tag 10), once a change is judged whose value `holds` them:
+/// `before` is what was said before it, and `settled` says no record was
+/// judged past the applied version then, so `before` says nothing. A
+/// whole-row set or a whole remove replaces what the records before it
+/// left; a field change adds to it. Never false while such a record holds
+/// bytes; it may be true with none left (DESIGN 2.5).
+pub(crate) fn bytes_after(before: bool, settled: bool, whole: bool, remove: bool, holds: bool) -> bool {
+    if whole {
+        !remove && holds
+    } else {
+        (before && !settled) || holds
+    }
+}
