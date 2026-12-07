@@ -522,6 +522,10 @@ export class Selections {
     s.state = 'ended'
     this.#all.delete(s)
     this.#unname(s)
+    // A handle the app keeps after its disconnect reaches the subscription: its picture's rows so
+    // far, and a half-joined row, go now.
+    s.parts = null
+    s.cutRow = null
   }
 
   /**
