@@ -28,6 +28,15 @@ test('asks: every guard round trips, and a mark is not taken yet', () => {
   assert.equal(w.n, 0)
 })
 
+test('asks: a mark is refused only where its fields would be read, after the guard', () => {
+  const change: Change = { type: 'update', rows: ['u1'], path: [], at: null, value: 1 }
+  const b = write((w) => putAskWrite(w, { change, guard: { kind: 'none' } }))
+  b[0] = (b[0] as number) | 0x40
+  b[b.length - 1] = 7
+  readRefuses(b, readAskWrite, 'BadGuard')
+  readRefuses(b.subarray(0, 3), readAskWrite, 'PastEnd')
+})
+
 test('asks: a change of an unknown type writes nothing', () => {
   const w = new Writer()
   w.u8(1)

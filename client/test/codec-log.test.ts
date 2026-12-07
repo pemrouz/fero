@@ -202,3 +202,29 @@ test('C-codec: subscribe.42 switched off steps over a must-understand code, and 
   } finally { switchAllOn() }
   readRefuses(kind3, readRecord, 'MustUnderstand')
 })
+
+test('records: a number or floor of 2^53 or more is refused UnsafeNumber', () => {
+  const wide = (number: bigint, floor: bigint): Uint8Array => {
+    const inner = write((w) => { w.u8(0); w.varint(5); w.u64(9n); w.varintBig(number); w.varintBig(floor); w.raw(bytes('0101027531' + '00' + '01')) })
+    return write((w) => { w.varint(inner.length); w.raw(inner) })
+  }
+  readRefuses(wide(2n ** 53n, 1n), readRecord, 'UnsafeNumber')
+  readRefuses(wide(1n, 2n ** 53n), readRecord, 'UnsafeNumber')
+  assert.equal((readRecord(new Reader(wide(2n ** 53n - 1n, 2n ** 53n - 1n))).body as { numbers: { floor: number } }).numbers.floor, 2 ** 53 - 1)
+})
+
+test('records: a mark is refused where wire reads it, after the numbers', () => {
+  const b = write((w) => putRecord(w, rec()))
+  b[1] = (b[1] as number) | 0x40
+  const cut = b.slice(0, 6)
+  cut[0] = 5
+  readRefuses(cut, readRecord, 'PastEnd')
+})
+
+test('records: the tail and the more flags are copies, never views of the frame', () => {
+  const frame = write((w) => putRecord(w, rec({ more: bytes('01'), tail: bytes('aabb') })))
+  const got = readRecord(new Reader(frame))
+  frame.fill(0)
+  assert.equal(hex(got.tail), 'aabb')
+  assert.equal(hex(got.more), '01')
+})

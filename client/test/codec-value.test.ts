@@ -70,3 +70,14 @@ test('values: the read refuses float, a wide int, a bad tag and depth past 60', 
   readRefuses(bytes('0901'.repeat(DEPTH_MAX + 1) + '01'), readValue, 'TooDeep')
   assert.equal(readValue(new Reader(bytes('0901'.repeat(DEPTH_MAX) + '01'))) !== undefined, true)
 })
+
+test('values: objects 61 deep are refused as arrays are, both ways', () => {
+  readRefuses(bytes('08010161'.repeat(DEPTH_MAX + 1) + '01'), readValue, 'TooDeep')
+  assert.ok(readValue(new Reader(bytes('08010161'.repeat(DEPTH_MAX) + '01'))) !== undefined)
+})
+
+test('values: a repeat in the 16th key of an object of 16 is refused at once', () => {
+  const keys = Array.from({ length: 15 }, (_, i) => '01' + hex(Uint8Array.of(97 + i)) + '01').join('')
+  readRefuses(bytes('08' + '10' + keys + '0161' + '01'), readValue, 'DuplicateKey')
+  readRefuses(bytes('08' + '11' + keys + '0161' + '01' + '0162' + '0c'), readValue, 'DuplicateKey')
+})

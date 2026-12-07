@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Reader, Writer, varintLen } from '../src/codec/num.ts'
-import { putText, readText, utf8Len } from '../src/codec/text.ts'
+import { putText, readText, readBytes, utf8Len } from '../src/codec/text.ts'
 import { crc32 } from '../src/codec/crc.ts'
 import { slotOfBytes, slotOfNumber, slotOfText } from '../src/codec/slot.ts'
 import { versionNumber, partsOf, versionText, readVersionText, putPosition, readPosition } from '../src/codec/version.ts'
@@ -138,8 +138,50 @@ test('text: a leading U+FEFF is kept, and what is not UTF-8 is refused', () => {
   assert.equal(readText(new Reader(write((w) => putText(w, long)))), long)
 })
 
+test('a run of bytes or a text whose length is 2^53 or more ends past the bytes, as wire says', () => {
+  for (const len of [2n ** 53n, 2n ** 64n - 1n]) {
+    const b = write((w) => { w.varintBig(len); w.raw(bytes('6162')) })
+    readRefuses(b, readText, 'PastEnd')
+    readRefuses(b, readBytes, 'PastEnd')
+  }
+})
+
+test('a writer that starts empty grows for a wide varint, a u64 and a long text', () => {
+  for (const v of [2 ** 52 + 1, 2 ** 53 - 1]) assert.equal(new Reader(write((w) => w.varint(v))).varint(), v)
+  assert.equal(new Reader(write((w) => w.varintBig(2n ** 64n - 1n))).varintBig(), 2n ** 64n - 1n)
+  assert.equal(new Reader(write((w) => w.u64n(2 ** 53 - 1))).u64OrBig(), 2 ** 53 - 1)
+  const long = 'x'.repeat(5000)
+  assert.equal(readText(new Reader(write((w) => putText(w, long)))), long)
+})
+
+test('a version number is split only below 2^53', () => {
+  refuses(() => partsOf(2 ** 53), 'UnsafeNumber')
+  refuses(() => partsOf(-1), 'UnsafeNumber')
+  refuses(() => partsOf(1.5), 'UnsafeNumber')
+  assert.deepEqual(partsOf(2 ** 53 - 1), { epoch: 63, seq: 2 ** 47 - 1 })
+})
+
 test('a number with no step form has no slot', () => {
   for (const n of [1.5, -1, -0.5, NaN, Infinity, -Infinity]) refuses(() => slotOfNumber(n), 'BadStep', String(n))
   for (const n of [2 ** 53, 2 ** 64]) refuses(() => slotOfNumber(n), 'StepTooBig', String(n))
   assert.equal(slotOfNumber(-0), slotOfNumber(0))
+})
+
+test('a version\'s text is the number in Crockford base 32, made and read, against a bigint reference', () => {
+  const crockford = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+  const plain = '0123456789abcdefghijklmnopqrstuv'
+  const ref = (epoch: number, seq: number): string => {
+    const digits = ((BigInt(epoch) << 47n) | BigInt(seq)).toString(32).split('').map((c) => crockford[plain.indexOf(c)]).join('')
+    return crockford[digits.length] + digits
+  }
+  const next = lcg(5)
+  const seqs = [0, 1, 31, 32, 1023, 1024, 2 ** 25 - 1, 2 ** 25, 2 ** 45 - 1, 2 ** 45, 2 ** 47 - 1]
+  for (let i = 0; i < 3000; i++) seqs.push((next() * 2 ** 16 + (next() & 0xffff)) % 2 ** (1 + (i % 47)))
+  for (const epoch of [0, 1, 3, 4, 63, 64, 1000, 2 ** 16 - 1]) {
+    for (const seq of seqs) {
+      const t = versionText(epoch, seq)
+      assert.equal(t, ref(epoch, seq), `${epoch} ${seq}`)
+      assert.deepEqual(readVersionText(t), { epoch, seq })
+    }
+  }
 })
