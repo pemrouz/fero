@@ -46,7 +46,7 @@ export interface Line {
   take(buf: Uint8Array): number
   // 3: open or close a subscription: one SUB or END message as SHAPES 7.2 draws it, on local
   // link 0. Gives a sub number, or a code.
-  sub(message: Uint8Array): number
+  sub(body: Uint8Array): number
   // 5: drain the recorder: the tape's events since the last drain (SHAPES 10.4), into buf.
   // Gives how many bytes.
   drainTape(buf: Uint8Array): number
