@@ -8,9 +8,10 @@ kernel rules.
     cargo run -q --release -p sim-run -- time  <start> <count> <reps>   # times the seeds, one line per repeat
     cargo run -q --release -p sim-run -- lead <config> <start> <count> --option <O> [--plant <P>] [--heal N] [--writes-only] [--path model|kernel]
     cargo run -q --release -p sim-run -- lead-plants --option <O> [--max N] [--only id,...] [--heal N] [--writes-only] [--path model|kernel]
-    cargo run -q --release -p sim-run -- kernel-plant <id> <part> --option kag-c0 --writes-only [--max N] [--heal N]
+    cargo run -q --release -p sim-run -- kernel-plant <id> <part> --option kag-c0 [--writes-only] [--max N] [--heal N]
     cargo run -q --release -p sim-run -- lead-scripts --option <O> [--writes-only] [--path model|kernel]
-    cargo run -q --release -p sim-run -- lead-path --option <O>
+    cargo run -q --release -p sim-run -- lead-scripts-read --option <O> <file>
+    cargo run -q --release -p sim-run -- lead-path --option <O> [--path model|kernel]
     cargo run -q --release -p sim-run -- lead-sweep --option <O> [--shard i/n] [--from S] [--count N] [--configs a,b] [--control] [--heal N] [--writes-only] [--path model|kernel]
     cargo run -q --release -p sim-run -- lead-cover --option <O> [--control] [--sweep-only] [--configs a,b] [--count N] [--writes-only] [--path model|kernel] <files...>
     cargo run -q --release -p sim-run -- lead-dial --option <O> [--from S] [--count N] [--configs a,b]
@@ -122,8 +123,8 @@ kernel` after each configuration, and `lead-cover` fails a sweep whose shards ra
 (`FAIL lead sweep <O>: base has 1 of its 2 shards run on the model's path`), so the two paths' files
 are never summed as one. On the kernel's path `lead-scripts` runs each scenario with no plant only,
 since the kernel's plants run their scripts in `lead-plants` (since step B9), and `lead-cover` reads the minimum on `transfer-drop`
-from that script run on the kernel's path (since step B7). `lead-path` refuses the kernel's path until
-stage D (the design, 6) and exits 2 having run nothing. Since step B8 every input a writes-only seed gives is built, the take, the
+from that script run on the kernel's path (since step B7). Since step D4 `lead-path` takes the kernel's path too, for `kag-c0` and for
+the control: it prints the path's line and ends `ok lead path, kernel path`. Since step B8 every input a writes-only seed gives is built, the take, the
 listen and the reads among them, so a writes-only seed runs whole: `lead base 1 2 --option kag-c0
 --writes-only --path kernel` ends `ok lead base kag-c0: 2 seeds, writes-only, kernel path`, and
 `lead-scripts --option kag-c0 --writes-only --path kernel` ends `ok lead scripts kag-c0: 10 of 10,
@@ -139,9 +140,10 @@ control `ka-c0` too, as `kag-c0` with `stream-numbers.16` switched off for the w
 option is refused by name. On the kernel's path a model's plant is refused by name, and so is a
 kernel plant under the control, since the switch holds one rule id.
 
-`lead-plants --path kernel` (since step B9; the design, 4.5 and B9's row) runs `sim`'s `KERNEL_PLANTS`,
-one row for each of the 28 rule ids the kernel can switch off, writes-only on `kag-c0`, the one option
-the kernel's path builds before stage D. `--only` names rule ids. Each part of a row, a configuration's
+`lead-plants --path kernel` (since step B9; the design, 4.5 and B9's row) runs the kernel's plants,
+one row for each rule id the kernel can switch off, on `kag-c0`: with `--writes-only` `sim`'s
+`KERNEL_PLANTS`, stage B's 29 rows, and since step D4, with calls, `KERNEL_PLANTS_CALLS`, the 33 rows
+of the page's record (the design, 4.2; below). `--only` names rule ids. Each part of a row, a configuration's
 seeds or a script, runs in a process of its own, `sim-run kernel-plant <id> <part>`, with the id
 switched off and `RULE_HIT_FILE` naming a fresh file, which the `rule` crate makes the first time the
 id's marker is reached with the id off. So a part counts as caught only if its own process reached the
@@ -162,6 +164,51 @@ kernel path` only when every row run is caught, and otherwise `FAILED`, with exi
 Since the owner's answer on that point (V5-47), with four rows widened after the run, it ends `ok`, 28 of 28, and every
 run is read by its last line and exit code, as the design's 5.4 gate 10 says. A part's process ends with one line, `part
 caught <by> ...` (exit 0) or `part missed ...` (exit 1).
+
+**With calls (since step D4; the design, 4.2 and 5.3;
+[models/leader-path](../../models/leader-path/README.md), "The frame of the kernel's record with
+calls").** Without `--writes-only`, `lead-plants --path kernel --option kag-c0` reads the 33 rows
+with calls, each part in a process of its own as above, with calls and server code: stage B's 29,
+three of them joined with the row of the page plant they gain (`stream-numbers.5` with s03,
+`stream-numbers.8` with s10's own script and counted whether reached or not, `writer-judging.10`
+with s15), then `stream-numbers.12`, `stream-numbers.13`, `writer-judging.9` and
+`stream-numbers.16`. `kernel-plant <id> <part>` takes a part of the table the run reads: a row with
+calls without `--writes-only`, a stage-B row with it. Then it runs the page's plants that switch
+nothing in the kernel, the client's s01 and s02 and the world's s13, on the kernel's path with every
+rule on, in its own process, each by its row on the page as a plant runs on the model's path, with
+the model's line (`caught s13 stream-numbers.15 caught by finish at seed 1 of calls; scenario
+nested: caught by finish`); `--only` takes those three ids too. Without `--only` it prints the count
+of the page's plants (`the page's plants: 30 of 30 caught: 27 of 27 on kernel switches, 3 of 3 of
+the client's and the world's`; a plant on a switch is caught when every row that carries it is),
+then T4 of the 33 rows, whose bar is 29. It ends `ok lead plants kag-c0: 33 of 33 rule ids caught,
+3 of 3 of the client's and the world's plants caught, kernel path`, or `FAILED` with exit 1 when a
+row is missed or one of the three is not caught by a monitor of its row. For the control,
+`lead-plants --path kernel --option ka-c0` runs s01 and s02 alone (s13 does not apply to it) and no
+kernel plant, since the control's one switch is in use, and ends `ok lead plants ka-c0: 2 of 2 of
+the client's and the world's plants caught, no kernel plant under the control, kernel path`;
+`kernel-plant` refuses the control.
+
+On the kernel's path with calls, `lead-sweep` also prints `repeats <config> asks <N> seeds <K>
+first <S>` after each configuration: the call asks a leader's copy judged a repeat in the shard's
+seeds, the seeds with one, and the first such seed or `none`. `lead-cover --path kernel` sums them:
+a line `repeats <config> <O>: call asks judged a repeat N, in K of S seeds; the first such seed:
+...` after each configuration's `order` line, and after the sweep's last line `ok lead repeats <O>:
+0 call asks judged a repeat in <S> seeds, kernel path`. A count above 0, or a shard with no count,
+gives `FAIL lead repeats ...` lines and fails the cover, with `--sweep-only` too (the stage-D
+reading's point 3: no call may be judged a repeat). `lead` prints the count of its seeds on its
+error stream, on the kernel's path only. The model's path prints none of these lines. There
+`lead-cover` reads 31 minima, the page's 33 less the free list's two (`places-given`,
+`places-held`), which wait for slice 3; for the control, those less the one under test, with the
+control's own check.
+
+`lead-scripts-read --option <O> <file>` reads the lines of a `lead-scripts --option <O> --path
+kernel` run with calls, kept in a file, as the kernel's record reads them. That run ends `FAILED
+lead scripts <O>: 20 of 21, kernel path` with exit 1, since `remove-add-write` needs the free list.
+The read passes only on exactly that: each of the page's other 20 scripts passes, the one `FAIL`
+line is `remove-add-write`'s, holding the removed place back, and the last line is that one. Then
+it ends `ok lead scripts-read <O>: 20 of 21 pass, and remove-add-write fails for the free list
+alone, kernel path`; anything else ends `FAILED lead scripts-read <O>: ...` with what it found, and
+exit 1.
 
 `lead-dial` is the check of the model's table dial (the kernel's design, 5.3;
 [models/leader-path](../../models/leader-path/README.md), the stage-D reading's point 4). The dial,
@@ -196,9 +243,13 @@ environment. A rule is switched off only by `--off`.
 `results/`. `WRITES_ONLY=1` runs the writes-only reading instead: the scripts, the sweep, the cover
 and the plants with `--writes-only`, no `call-behind` path and no deep sweep, into
 `results/writes-only-model/`, never `results/`, with `scripts.txt`, every line of the scripts' run.
-`CORE=kernel` (since step B10) adds `--path kernel` to each mode the script runs; until stage D
-builds calls it runs only with `WRITES_ONLY=1` and `OPTIONS=kag-c0`, and writes the kernel's
-writes-only record to `results/writes-only-kernel/`, never to the model's files.
+`CORE=kernel` (since step B10) adds `--path kernel` to each mode the script runs, and its record
+never goes to the model's files. With `WRITES_ONLY=1` it runs only `OPTIONS=kag-c0` and writes the
+kernel's writes-only record to `results/writes-only-kernel/`. Since step D4, with calls, it runs
+`kag-c0` and the control `ka-c0` alone and writes the kernel's record to `results/kernel/`: there
+the scripts' runs, 20 of 21, are judged by `lead-scripts-read` and kept whole in `scripts.txt`, the
+`repeats` lines go to `runs.txt`, and `lead-path` and the deep sweep's cover run on the kernel's
+path too.
 
 The lines of `seeds` are what probe P2's byte check compares with the WASM
 build's: [probes/p2](../../probes/p2/README.md). Since step B10 the seed lines of `lead-sweep
@@ -212,7 +263,9 @@ It is a crate of its own so that the `sim` library stays free of `std`.
 checks that its seeds add up and that its shards ran one reading, the monitors the writes-only
 reading asks for, decision E13's rule for a plant's catch, that a plant counted only if reached
 fails when a seed reached it and none caught it, that `lead-plants --only` and `lead-path`
-refuse what the run does not hold, the path dial and the modes that refuse the kernel's path,
+refuse what the run does not hold, the path dial, that `lead-path` takes the kernel's path and every mode refuses a path that is not one,
+what the kernel's plants refuse with calls, writes-only and under the control, how the page's plants are counted by every row that carries them,
+how a scripts run reads as the record only when the free list's script alone fails, how the counts of call asks judged a repeat are summed and must be none,
 how a kernel plant's part reads with and without its hit file, a row read from its parts, and what
 catches a part (a monitor of its row, a kernel fault naming an id the row names, or nothing),
 that the two paths' files are never summed as one, when `kernel-events --off` says a rule
@@ -239,3 +292,14 @@ Each rule step B8 marks turns its own table red, and only it: `row-store.3` the 
 `row-store.4` the listener's (E13). Since step B9 it also runs `kernel-plant` and `lead-plants --path
 kernel` as processes: a part proves its hit file, a whole row passes, and an id caught only outside
 its row fails the run.
+Since step D4 it runs the record's modes with calls the same way: each part of the seven
+rows that change or are new is caught by a monitor of its row in a process that reached the marker,
+with its first catch pinned; a row of stage D is no row writes-only, and the control takes no
+kernel plant; `lead-plants` with calls runs a row and one of the world's plants and counts both,
+and fails when a part is not caught in the seeds tried; the control runs s01 and s02 alone;
+`lead-path --path kernel` reads a cost of 12 under `kag-c0` and none under the control;
+`lead-scripts-read` passes on each option's own run and fails on the other's, on a run with a
+second script failing and on the model's; a sweep with calls on the kernel's path prints its
+`repeats` lines, the model's path and a writes-only sweep print none, and the cover fails on a
+count above 0 and on a shard with none; the cover with calls reads 31 minima on the kernel's path
+and 33 on the model's; and `lead` prints the count on its error stream on the kernel's path alone.
