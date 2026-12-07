@@ -258,8 +258,8 @@ const readNumbers = (r: Reader): Numbers => {
 
 /**
  * One record, read strictly, as wire reads it, but for the numbers it keeps as JavaScript
- * numbers: one past 2^53 reads as Infinity, for `checkSafe` to refuse once every other check
- * is made.
+ * numbers (the slot sequence, and a plain stream's number and floor): one past 2^53 reads as
+ * Infinity, for `checkSafe` to refuse once every other check is made. A mark's are bigints.
  */
 export const readRecordLoose = (r: Reader): LogRecord => {
   const at = r.at

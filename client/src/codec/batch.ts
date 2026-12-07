@@ -18,9 +18,9 @@
 // (BadCrc), before any other field is trusted; then the head, an entry kind other than 0
 // (BadEntryKind: a member change's bytes are open), every record as record.ts reads it, and
 // bytes after the counted records (Trailing). The term, base and time are JavaScript numbers,
-// and one at 2^53 or more, like a record's slot sequence, number or floor, is refused
-// UnsafeNumber once every check wire makes has passed. A batch given holds only records that
-// read; nothing is read twice.
+// and one at 2^53 or more, like a record's slot sequence or a plain stream's number or floor,
+// is refused UnsafeNumber once every check wire makes has passed. A batch given holds only
+// records that read; nothing is read twice.
 //
 // **The writer** puts the head, the records and the checksum, and refuses what the read
 // refuses. The 1 MB cap is not checked here (SHAPES question 27), nor whether the group, term,

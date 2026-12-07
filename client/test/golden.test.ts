@@ -6,7 +6,7 @@
 // Files are read as wire's own golden test reads them: the first line is `= ` and the meaning
 // as one line of JSON; each line after is hex bytes, then `#` and the SHAPES field. A file of
 // a form the codec does not build yet (the link messages, the tape) is counted as not built.
-// A record's "mark" is bit 6 of its kind byte, which the client's writer sets from the stream:
+// A record's "mark" is bit 6 of its kind byte, which the client's writer sets from its numbers:
 // for kinds 0 to 2 a good file's mark must match its stream's bit 63, and a skipped record
 // keeps it among its kind byte's bits.
 import { test } from 'node:test'
