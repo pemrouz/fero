@@ -289,7 +289,7 @@ export class Client {
     const a: Attempt = {
       kind, stream, slot, number, call, marked, body, again, rows, path, key,
       name: { stream: stream.id, slot, number, call },
-      resource: res.name, holder, made: this.#now, copies: 0, state: 'new', at: this.#now, wait: null, left: false, last: null,
+      resource: res.name, holder, made: this.#now, copies: 0, state: 'new', at: this.#now, wait: null, left: false, clear: false, unsure: false, last: null,
       end: (ok, value) => handle.end(ok, value),
     }
     this.#open.push(a)
@@ -517,6 +517,9 @@ export class Client {
       a.wait = link.id
       return
     }
+    // A copy before this one may have been taken unless its answer said it was not.
+    if (a.copies > 0 && !a.clear) a.unsure = true
+    a.clear = false
     const copy = a.copies++
     const head: Omit<AskHead, 'ask'> = {
       kind: a.kind === 'call' ? 'call' : 'write',
@@ -603,18 +606,21 @@ export class Client {
         return
       case GAP: {
         // Again at once; a write with every lower open write of its stream, in order (`stream-numbers.6`).
+        a.clear = true
         const more = a.kind === 'call' ? [] : gapAgain(a, this.#open)
         for (const b of [a, ...more]) this.#again(b, 0)
         return
       }
       case RETRY: case NO_LEADER:
         if (notNow(res?.routes ?? null, group, ans.code, NO_LEADER, link.address)) {
+          a.clear = true
           this.#again(a, ans.retryAfter ?? 0)
           return
         }
         break
       case MOVED:
         if (group !== null && ans.where !== null) res?.routes?.moved(group, ans.where)
+        a.clear = true
         this.#again(a, ans.retryAfter ?? 0)
         return
       case UNKNOWN:
@@ -629,12 +635,14 @@ export class Client {
         this.#again(a, 0)
         return
       case WRONG_CLUSTER:
-        // A failed check: the ask went no further, so its number is a hole on any copy (pick 9).
-        this.#end(a, false, this.#refusal(a, ans, 'refused'), true)
+        // A failed check: the ask went no further, so its number is a hole on any copy (pick 9);
+        // but a copy before it may have been taken (pick 17).
+        this.#end(a, false, this.#refusal(a, ans, a.unsure ? 'unknown' : 'refused'), true)
         return
     }
-    // Another refusal: block 90's codes may have committed once a copy left; the rest did not.
-    const outcome = ans.code >= 90 && ans.code < 100 ? 'unknown' : 'refused'
+    // Another refusal: block 90's codes may have committed; so may an earlier copy, when a code
+    // the leader gives before it reads the stream (70 to 89, not now) answers a later one (pick 17).
+    const outcome = (ans.code >= 90 && ans.code < 100) || (a.unsure && ans.code >= 70 && ans.code < 90) ? 'unknown' : 'refused'
     this.#end(a, false, this.#refusal(a, ans, outcome), leftOut(sent.copy, a, ans.code))
   }
 

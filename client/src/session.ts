@@ -224,6 +224,10 @@ export interface Attempt {
   wait: number | null
   /** Whether any copy left the client (a link's frame took it). */
   left: boolean
+  /** Whether the latest copy was answered that it was not taken (`retry`, `no-leader`, `moved`, `gap`). */
+  clear: boolean
+  /** Whether a copy before the latest left and may have been taken: no answer said it was not. */
+  unsure: boolean
   /** The code of its last answer, for question 1's (B). */
   last: number | null
   /** Ends its handle. */

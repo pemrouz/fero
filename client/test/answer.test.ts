@@ -242,6 +242,42 @@ test('wrong-cluster on any copy: final, and a hole', async () => {
   assert.equal(s.last().ask.numbers.before, 0)
 })
 
+test('wrong-cluster on a later copy, after a copy that may have been taken: outcome unknown', async () => {
+  const { s, f } = await manual()
+  const h = f.set([keyIn(1)], 1)
+  await settle()
+  s.drop(s.linkTo('b'))
+  await settle()
+  assert.deepEqual([s.last().address, s.last().ask.copy], ['c', 1])
+  await answer(s, s.last(), { code: 124 })
+  assert.deepEqual(await codeOf(h), ['wrong-cluster', 'unknown'], 'copy 0 left and was never answered')
+})
+
+test('a not-now code (70 to 89) on a later copy: outcome unknown once an earlier copy may have been taken, and its retry-after', async () => {
+  const { s, f } = await manual()
+  const h = f.set([keyIn(0)], 1)
+  await settle()
+  s.tick(s.client.span)
+  assert.equal(s.last().ask.copy, 1, 'copy 0 had no answer in the resend span')
+  await answer(s, s.last(), { code: 75, retryAfter: 120 })
+  const e = await rejection(h) as FeroError
+  assert.deepEqual([e.code, e.outcome, e.retryAfter], ['busy', 'unknown', 120])
+})
+
+test('a not-now code on copy 0: outcome refused, its retry-after, and a hole', async () => {
+  const { s, f } = await manual()
+  const k = keyIn(0)
+  const h = f.set([k], 1)
+  await settle()
+  await answer(s, s.last(), { code: 72, retryAfter: 30 })
+  const e = await rejection(h) as FeroError
+  assert.deepEqual([e.code, e.outcome, e.retryAfter], ['backpressure', 'refused', 30])
+  assert.match(e.hint, /retryAfter/)
+  f.set([k], 2)
+  await settle()
+  assert.deepEqual([s.last().ask.numbers.number, s.last().ask.numbers.before], [2, 0])
+})
+
 test('only the latest copy\'s answer counts (client-sessions.1)', async () => {
   const { s, f } = await manual()
   const h = f.set([keyIn(0)], 1)
