@@ -238,3 +238,26 @@ test('the store is written only by fold.ts, and only data.ts imports data; nothi
     assert.ok(!/WeakRef|FinalizationRegistry/.test(text), `${name} leans on the collector`)
   }
 })
+
+// ---- C5's review: what its two reviews found, each test red on the code before its fix ----
+
+test('a read of the store makes no data handle: one kept per key ever read would grow without end; two reads give one object (data-store.5)', async () => {
+  const { runtime, store } = await import('../src/data.ts')
+  const st = store(runtime(), () => {})
+  const keys = Array.from({ length: 2000 }, (_, i) => `r${i}`)
+  st.apply(keys.map((k) => ({ type: 0, key: [k], value: { k } })), keys.map((_, i) => i + 1), true)
+  // Every data handle is a Proxy: count the ones made while the rows are read.
+  const real = globalThis.Proxy
+  let made = 0
+  globalThis.Proxy = new real(real, { construct: (t, args, nt) => { made++; return Reflect.construct(t, args, nt) } })
+  let same = true
+  try {
+    for (const k of keys) same &&= st.row(k) === st.row(k)
+  } finally {
+    globalThis.Proxy = real
+  }
+  assert.equal(made, 0, 'no handle made, so none kept')
+  assert.ok(same, 'two reads of an unchanged row give the same object')
+  assert.deepEqual(st.row('r7'), { k: 'r7' })
+  assert.equal(st.row('none'), undefined)
+})
