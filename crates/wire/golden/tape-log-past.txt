@@ -1,0 +1,9 @@
+= {"form":"tape-event","event":{"kind":"past","link":"5","sub":"3","index":"200","entry":{"first":"40","count":"1"}}}
+15                       # SHAPES 10.4 field 1 kind: 21, a log read (11.10)
+11                       # SHAPES 10.4 field 2 length: varint, 17 bytes of body
+05 00 00 00              # SHAPES 10.4 body: the link u32, local link 5
+03                       # SHAPES 10.4 body: the sub number varint, 3
+02                       # SHAPES 10.4 body: the form u8, 2, an entry (Past)
+c8 01                    # SHAPES 10.4 body: the entry's index varint, 200
+28 00 00 00 00 00 00 00  # SHAPES 10.4 body: its batch, a journal pointer: first chain number u64, 40
+01                       # SHAPES 10.4 body: its batch: count varint, 1
