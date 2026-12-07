@@ -20,8 +20,9 @@
 //!   an empty entry, Raft's own, goes nowhere. Each is read strictly, as
 //!   Node's log gives no mark. An index below the next is a replay, and is
 //!   passed over; one past it, or a `Past` before `LogFrom`, ends the
-//!   reader `retry` (`subscribe.7`); a batch that does not read ends it
-//!   `retry` with [`Effect::Fault`], and the group is served on.
+//!   reader `retry` (`subscribe.7`); a batch that does not read, or a
+//!   `LogFrom` whose cut flow cannot read, ends it `retry` with
+//!   [`Effect::Fault`], and the group is served on.
 //! - **The join**: once every index below `to` is fed, the reader joins
 //!   the ring at its first entry at or past `to`, as at F1 from there.
 //!   While the feed goes on, a batch the ring drops raises `to` to the
@@ -42,7 +43,7 @@ use rule::rule;
 use wire::batch::read;
 use wire::flow::EXPIRED;
 use wire::num::ix;
-use wire::Version;
+use wire::{Refused, Version};
 
 use crate::delta::slot_of;
 use crate::effect::{Effect, Effects};
@@ -108,14 +109,24 @@ impl Links {
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
         let no = s.group;
         let (State::Log, Some(f)) = (s.state, s.feed.as_mut()) else { return };
+        // The cut's positions, each a place a version can name, one for each
+        // slot; else flow cannot read them, and the reader ends `retry`.
+        let cut: Result<Vec<(u16, Version)>, Refused> = if slots.len() == seqs.len() {
+            slots.iter().zip(seqs).map(|(&slot, &seq)| Version::new(EPOCH, seq).map(|v| (slot, v))).collect()
+        } else {
+            Err(Refused::BadCount)
+        };
+        let cut = match cut {
+            Ok(cut) => cut,
+            Err(why) => {
+                self.retry(link, sub, no, fx);
+                fx.list.push(Effect::Fault { group: no, why });
+                return;
+            }
+        };
         // The log starts past the next index the feed takes: entries the
         // reader has not had are gone, unless its cursor is past them all.
         if f.next.is_none_or(|next| first > next) {
-            let cut: Vec<(u16, Version)> = slots
-                .iter()
-                .zip(seqs)
-                .filter_map(|(&slot, &seq)| Version::new(EPOCH, seq).ok().map(|v| (slot, v)))
-                .collect();
             let below = cut.iter().any(|&(slot, v)| f.at(slot) < v.seq());
             if f.started || below {
                 if cut.is_empty() {

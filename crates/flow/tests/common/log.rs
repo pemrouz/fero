@@ -271,6 +271,24 @@ pub fn log_to_is_past_an_index_applied_skipped() -> Result<(), String> {
     says(&past(&mut l, 1, &u1(2, T), 2), &["past 1", "batch 1"])
 }
 
+/// F2's pick 6: a `LogFrom` flow cannot read, its slots and sequences of
+/// two lengths or a sequence no version can name, ends the reader `retry`
+/// with a fault, and the group is served on.
+pub fn log_from_that_does_not_read_retries() -> Result<(), String> {
+    let (mut l, a, b) = three();
+    log_sub(&mut l, 1, &[(a, 0)]);
+    let fx = step(&mut l, Input::LogFrom { link: LOCAL, sub: 1, first: 1, slots: &[a, b], seqs: &[1] });
+    same("two lengths", ended(&fx), vec![(1, RETRY, None)])?;
+    hold(matches!(fx.list.last(), Some(Effect::Fault { group, .. }) if *group == G), "a fault")?;
+    log_sub(&mut l, 2, &[(a, 0)]);
+    let fx = log_from(&mut l, 2, 1, &[(a, wire::version::SEQ_MAX + 1)]);
+    same("past a version", ended(&fx), vec![(2, RETRY, None)])?;
+    hold(matches!(fx.list.last(), Some(Effect::Fault { group, .. }) if *group == G), "a fault")?;
+    same("members", l.members(G), 0)?;
+    let fx = log_sub(&mut l, 3, &[(a, 2)]);
+    same("served on", batches(&fx), vec![RingAt { group: G, n: 2 }])
+}
+
 /// The ring holds no entry, the fold having taken records the ring never
 /// held: `to` is one past the last index applied, and 0 when none was.
 pub fn log_to_when_the_ring_is_empty() -> Result<(), String> {
