@@ -1,0 +1,57 @@
+cachegrind's counts of PK1's frame at the cut round, the stack of small cuts: instructions and cache misses a record, counted, not timed
+bench: each commit's bench built as `run.sh` builds it as built: the workspace's release profile, no line tables, no link-time optimisation, so a count names its function by its symbol and code inlined into a function counts as that function's
+tool: valgrind 3.22.0, cachegrind with its cache model on and its last level set to 2 MiB, 16-way, 64-byte lines (--LL=2097152,16,64), as in cachegrind-b9a.txt
+how: as in cachegrind-b9a.txt: `kernel-vs-best count kernel 1 0` and `... 200`, less the same for `kernel-client`, so 51,200 records of the step alone; half of `wire::crc::update` is taken out, the bench's second CRC pass outside the step's clock
+rule: DESIGN 5.6 (c): the median time saved as built at the aimed count is at most the instructions saved times the base's time an instruction plus the last-level misses saved times the base's time a miss, each the base's whole step over that count; a count that rises takes its rise off. A stack keeps (c) as a whole, and each part shows in its own counts
+where: each commit was counted on a commit of the same code, made before the aim's commit, whose tree differs only in crates/kernel/DESIGN.md and STATUS.md (checked with git diff); the counted commit is named first, the branch's second
+
+the commits counted, in the stack's order, at 1 writer, the count the stack aims at:
+  e9a6f666 = 3ef5afc2: the base: step B11 merged into v5 (e9a6f666); 3ef5afc2, the base of the kept runs, adds the aim to two pages only
+  3a08c55b = f524559d: the judge takes its ask's change by reference
+  c5f70997 = 8abe2663: varints pushed straight in, a record's room asked once
+  977d05ec = 09d6ac5d: a place's part words put by one load, the ask read inline
+  67233446 = 1b760eb4: a steady note puts its answer in the old one's room
+  7e221918 = b5ffdc5e: the leader's apply works on the place in hand
+  7126ea2a = 0528865f: a place's read copies a fixed count of words
+  e370d8db = e800e239: the commit looks at an empty side list once, a steady settle finds its answer at home
+  1e7300b9 = 0e1b554c: a text that is only checked is tested as ASCII, a short one in one word, no str made; the stack's top, the cut of the kept runs
+
+== the kernel's step alone, a record, 1 writer
+  commit         Ir  L1 misses  LL misses (read, write)
+  e9a6f666   4545.1      42.31  3.771 (3.418, 0.354)
+  3a08c55b   4513.1      41.79  3.771 (3.418, 0.354)
+  c5f70997   4436.1      41.72  3.772 (3.418, 0.353)
+  977d05ec   4366.6      41.88  3.773 (3.419, 0.354)
+  67233446   4272.2      42.57  3.774 (3.420, 0.355)
+  7e221918   4210.2      42.52  3.776 (3.421, 0.355)
+  7126ea2a   4141.2      42.31  3.773 (3.420, 0.353)
+  e370d8db   4102.4      42.40  3.774 (3.420, 0.355)
+  1e7300b9   3908.9      42.43  3.776 (3.421, 0.355)
+
+== each part's own counts, against the commit before it
+  e9a6f666 to 3a08c55b: instructions   -32.0, LL misses  0.000
+      moved most, of the 30 functions listed for each commit: __memcpy_avx_unaligned_erms -30.0
+  3a08c55b to c5f70997: instructions   -77.0, LL misses +0.001
+      moved most, of the 30 functions listed for each commit: wire::num::put_varint -143.0 (in the 30 listed on one side only, so inlined or below the 30 on the other); wire::record::put_head +120.0; __memcpy_avx_unaligned_erms -54.0; wire::record::put_change_record +35.0 (in the 30 listed on one side only, so inlined or below the 30 on the other)
+  c5f70997 to 977d05ec: instructions   -69.5, LL misses +0.001
+      moved most, of the 30 functions listed for each commit: <wire::num::Reader>::ask_write -79.0 (in the 30 listed on one side only, so inlined or below the 30 on the other); __memcpy_avx_unaligned_erms -77.6; <kernel_vs_best::step::Leader>::read +61.0; <kernel::streams::Streams>::settle +46.0 (in the 30 listed on one side only, so inlined or below the 30 on the other)
+  977d05ec to 67233446: instructions   -94.4, LL misses +0.001
+      moved most, of the 30 functions listed for each commit: <kernel::streams::Streams>::note -180.2 (in the 30 listed on one side only, so inlined or below the 30 on the other); <kernel::apply::Rows>::change::<wire::change::Steps> -103.0; <kernel::window::Window>::save +69.0 (in the 30 listed on one side only, so inlined or below the 30 on the other); kernel::fold::fold::<wire::change::Steps> +58.0 (in the 30 listed on one side only, so inlined or below the 30 on the other)
+  67233446 to 7e221918: instructions   -62.0, LL misses +0.002
+      moved most, of the 30 functions listed for each commit: <kernel::window::Window>::notice -40.0 (in the 30 listed on one side only, so inlined or below the 30 on the other); kernel::judge::left_out +38.0 (in the 30 listed on one side only, so inlined or below the 30 on the other); <kernel::apply::Rows>::change::<wire::change::Steps> -26.0; <kernel::group::Group>::step -22.0
+  7e221918 to 7126ea2a: instructions   -69.0, LL misses -0.003
+      moved most, of the 30 functions listed for each commit: kernel::place::get -106.0 (in the 30 listed on one side only, so inlined or below the 30 on the other); <kernel::place::Place>::copy_value +63.0 (in the 30 listed on one side only, so inlined or below the 30 on the other)
+  7126ea2a to e370d8db: instructions   -38.8, LL misses +0.001
+      moved most, of the 30 functions listed for each commit: <kernel::streams::Streams>::settle -46.0 (in the 30 listed on one side only, so inlined or below the 30 on the other); <kernel::window::Window>::notice +37.0 (in the 30 listed on one side only, so inlined or below the 30 on the other); <kernel::tail::Tail>::committed +6.3
+  e370d8db to 1e7300b9: instructions  -193.5, LL misses +0.002
+      moved most, of the 30 functions listed for each commit: core::str::converts::from_utf8 -386.4 (in the 30 listed on one side only, so inlined or below the 30 on the other); <wire::num::Reader>::text_bytes +285.0 (in the 30 listed on one side only, so inlined or below the 30 on the other); <wire::num::Reader>::steps +173.0; <wire::num::Reader>::key -101.0 (in the 30 listed on one side only, so inlined or below the 30 on the other)
+
+== the stack as a whole
+  e9a6f666 to 1e7300b9: instructions -636.2, L1 misses +0.12, LL misses +0.005; the parts' sum -636.2
+
+== rule (c) at the stack's aimed count, as built
+  the base's step 536.9 ns a record at 1 writer (median of in-turn-3ef5afc2-1.txt to -5.txt), 4545.1 instructions and 3.771 LL misses,
+    so 0.1181 ns an instruction and 142.38 ns a miss; saved 636.2 instructions and -0.005 misses, so at most 75.2 - 0.7 = 74.4 ns
+    the median time saved as built: 83.8 ns (536.9 to 453.1, the stack's the median of in-turn-0e1b554c-1.txt to -5.txt): (c) on the whole stack does not hold
+    each part's own counts fall (above), so each shows in its counts
+  the stack is not kept by rule (b) either, which fails at 1 writer with link-time optimisation (the README, "Readings at the cut round"), whatever (c) reads
