@@ -137,6 +137,7 @@ test('SNAP: each part round trips; the place rides with the last part alone', ()
     [snap({ last: false, cut: true, place: null, head: { key: ['u3'], version: { epoch: 0, seq: 9 }, whole: 12, piece: new Uint8Array(0) } }), 'BadLength', 'a first piece of no byte'],
     [snap({ last: false, cut: true, place: null, head: { key: ['u3'], version: { epoch: 0, seq: 9 }, whole: 2, piece: bytes('0701') } }), 'BadLength', 'a first piece as long as its row'],
     [snap({ last: false, cut: true, place: null, head: { key: ['u3'], version: { epoch: 0, seq: 9 }, whole: 2 ** 26 + 1, piece: bytes('07') } }), 'TooBig', 'a row past 64 MiB'],
+    [snap({ last: false, cut: true, place: null, head: { key: ['u3'], version: { epoch: 0, seq: 9 }, whole: 2 ** 53, piece: bytes('07') } }), 'TooBig', 'a row of 2^53 bytes, as the read names it'],
   ]
   for (const [s, why, what] of cases) putRefuses(putSnap, s, why, what)
   // The read: the format, the place on the last part, the count of rows (a u32), then each
@@ -158,6 +159,11 @@ test('SNAP: each part round trips; the place rides with the last part alone', ()
   refuses(() => readSnap(8, bytes('01' + '0100' + '00000000' + '00')), 'BadLength')
   refuses(() => readSnap(5, bytes('01' + '0100' + one + keyVersion + '808080808001' + '0107')), 'TooBig')
   refuses(() => readSnap(5, bytes('01' + '0100' + one + keyVersion + '02' + '0207')), 'PastEnd')
+  // TooBig comes right after the whole length, before the piece is read; an empty leading
+  // piece is BadLength before the rows are read.
+  refuses(() => readSnap(5, bytes('01' + '0100' + one + keyVersion + '81808020')), 'TooBig')
+  refuses(() => readSnap(5, bytes('01' + '0100' + one + keyVersion + '8180802000')), 'TooBig')
+  refuses(() => readSnap(8, bytes('01' + '0100' + one + '00')), 'BadLength')
   refuses(() => readSnap(0, bytes('01' + '0100' + '00000000')), 'BadCount')
   refuses(() => readSnap(1, bytes('01' + '0100' + '00000000')), 'BadCount')
   refuses(() => readSnap(0, bytes('01' + '0100' + '000000')), 'PastEnd')

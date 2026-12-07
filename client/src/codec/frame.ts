@@ -65,7 +65,7 @@ const U32_MAX = 0xffffffff
 /**
  * The flag bits a verb read here names: PING's state (bit 0 draining, bit 1 retiring), ASK's
  * resource check (bit 0; bit 1 is kept for slice 7's trace context, so it is not named yet),
- * ANSWER's four, and SNAP's part (bit 0 first, bit 1 last). HELLO, SUB, DELTA and END name
+ * ANSWER's four, and SNAP's part (bit 0 first, bit 1 last, bit 2 cut, bit 3 piece). HELLO, SUB, DELTA and END name
  * none. VerbNotYet for a verb SHAPES 11.1 lists that is not read here, BadVerb for one it does
  * not list.
  */

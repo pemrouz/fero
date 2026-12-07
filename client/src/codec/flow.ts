@@ -249,7 +249,8 @@ export const putSnap = (w: Writer, s: SnapOut): void => {
       const h = head
       putRowKey(w, h.key)
       putPosition(w, h.version.epoch, h.version.seq)
-      if (checkUint(h.whole, Number.MAX_SAFE_INTEGER, 'whole length') > ROW_CAP) throw new Refused('TooBig', 'a row past 64 MiB')
+      // Any whole number past the cap is TooBig, as the read names it, however large.
+      if (checkUint(h.whole, Infinity, 'whole length') > ROW_CAP) throw new Refused('TooBig', 'a row past 64 MiB')
       w.varint(h.whole)
       putPiece(w, h.piece)
       if (h.piece.length >= h.whole) throw new Refused('BadLength', 'a first piece as long as its row or longer')
