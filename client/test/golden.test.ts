@@ -6,9 +6,9 @@
 // Files are read as wire's own golden test reads them: the first line is `= ` and the meaning
 // as one line of JSON; each line after is hex bytes, then `#` and the SHAPES field. A file of
 // a form the codec does not build yet (the link messages, the tape) is counted as not built.
-// A file that holds a mark is skipped until the client takes the marks' bytes: by name (every
-// file the marks step makes has "mark" in its name) or by its meaning, a mark that is neither
-// null nor false.
+// A record's "mark" is bit 6 of its kind byte, which the client's writer sets from its numbers:
+// for kinds 0 to 2 a good file's mark must match its stream's bit 63, and a skipped record
+// keeps it among its kind byte's bits.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -19,14 +19,14 @@ import { slotOfBytes, slotOfNumber, slotOfText } from '../src/codec/slot.ts'
 import { putPosition, readPosition } from '../src/codec/version.ts'
 import { putValue, readValue } from '../src/codec/value.ts'
 import { type Change, type Step, HAS_AT, HAS_MARK, HAS_MORE, changeBits, putChange, readChange, typeOf } from '../src/codec/change.ts'
-import { type LogRecord, type Outcome, putOutcome, putRecord, readOutcome, readRecord, recordKind } from '../src/codec/record.ts'
+import { type LogRecord, type Numbers, type Outcome, isMarkStream, putOutcome, putRecord, readOutcome, readRecord, recordKind } from '../src/codec/record.ts'
 import { type Head, putBatch, readBatch } from '../src/codec/batch.ts'
-import { type Guard, putAskWrite, readAskWrite } from '../src/codec/ask.ts'
+import { type Guard, putAskMark, putAskWrite, readAskItem, readAskWrite } from '../src/codec/ask.ts'
 
 const GOLDEN = new URL('../../crates/wire/golden/', import.meta.url)
 
-/** At least this many files are checked: 95 of SHAPES 1 to 5, and 8 of an ask's write. */
-const BUILT_AT_LEAST = 103
+/** At least this many files are checked: every file of SHAPES 1 to 5 and an ask's items, at M1. */
+const BUILT_AT_LEAST = 124
 
 type J = any
 
@@ -114,19 +114,27 @@ const outcomeOf = (j: J): Outcome => j[0] === 'refusal' ? { kind: 'refusal', cod
 const outcomeJson = (o: Outcome): J => o.kind === 'refusal' ? ['refusal', String(o.code)] : [o.kind]
 
 const recordOf = (j: J): LogRecord => {
-  const n = j.numbers === null ? null : { stream: BigInt(j.numbers.stream), number: Number(j.numbers.number), floor: Number(j.numbers.floor) }
+  assert.equal(typeof j.mark, 'boolean', 'a record\'s mark is true or false')
+  const n: Numbers | null = j.numbers === null ? null
+    : j.mark === true ? { mark: true, stream: BigInt(j.numbers.stream), number: BigInt(j.numbers.number), floor: BigInt(j.numbers.floor) }
+    : { stream: BigInt(j.numbers.stream), number: Number(j.numbers.number), floor: Number(j.numbers.floor) }
+  if (n !== null) assert.equal(j.mark, isMarkStream(n.stream), 'a good record\'s mark is not its stream\'s bit 63')
   const body = j.body[0] === 'change' ? { kind: 'change' as const, numbers: n!, change: changeOf(j.body[1]) }
     : j.body[0] === 'outcome' ? { kind: 'outcome' as const, numbers: n!, rows: j.body[1].map(stepOf), outcome: outcomeOf(j.body[2]) }
-    : { kind: 'skipped' as const, code: Number(j.body[1]), bits: 0 }
+    : j.body[0] === 'mark' ? { kind: 'mark' as const, numbers: n!, slot: Number(j.body[1]) }
+    : { kind: 'skipped' as const, code: Number(j.body[1]), bits: j.mark === true ? HAS_MARK : 0 }
   return { seq: Number(j.seq), more: unhex(j.more), body, tail: unhex(j.tail) }
 }
 const recordJson = (r: LogRecord): J => {
   const b = r.body
   const numbers = b.kind === 'skipped' ? null : { stream: String(b.numbers.stream), number: String(b.numbers.number), floor: String(b.numbers.floor) }
+  const mark = b.kind === 'skipped' ? (b.bits & HAS_MARK) !== 0 : b.numbers.mark === true
+  if (b.kind !== 'skipped') assert.equal(mark, isMarkStream(b.numbers.stream), 'numbers read whose mark is not the stream\'s bit 63')
   const body = b.kind === 'change' ? ['change', changeJson(b.change)]
     : b.kind === 'outcome' ? ['outcome', b.rows.map(stepJson), outcomeJson(b.outcome)]
+    : b.kind === 'mark' ? ['mark', String(b.slot)]
     : ['skipped', String(b.code)]
-  return { seq: String(r.seq), more: hex(r.more), numbers, mark: null, body, tail: hex(r.tail) }
+  return { seq: String(r.seq), more: hex(r.more), numbers, mark, body, tail: hex(r.tail) }
 }
 
 const partsOf = (j: J) => ({ epoch: Number(j.epoch), seq: Number(j.seq) })
@@ -254,27 +262,32 @@ const FORMS: Record<string, Form> = {
     },
   },
   'ask-write': {
-    write: (w, m) => putAskWrite(w, { change: changeOf(m.change), guard: guardOf(m.guard) }),
+    write: (w, m) => putAskWrite(w, { change: changeOf(m.change), guard: guardOf(m.guard), marked: m.mark }),
     read: (r) => {
       const a = readAskWrite(r)
-      return { change: changeJson(a.change), guard: guardJson(a.guard), mark: null }
+      return { change: changeJson(a.change), guard: guardJson(a.guard), mark: a.marked }
+    },
+  },
+  'ask-mark': {
+    write: (w, m) => putAskMark(w, Number(m.slot)),
+    read: (r) => {
+      const item = readAskItem(r)
+      assert.equal(item.kind, 'mark', 'an ask-mark file read as a write')
+      return { slot: String((item as { slot: number }).slot) }
     },
   },
 }
 
-/** A meaning with its "form" taken off, and a mark of false read as null, as the codec gives it. */
+/** A meaning with its "form" taken off, as the codec gives it back. */
 const plain = (m: J): J => {
   const { form: _form, ...rest } = m
-  const noMark = (r: J): J => r.mark === false ? { ...r, mark: null } : r
-  if (rest.record !== undefined) rest.record = noMark(rest.record)
-  if (rest.records !== undefined) rest.records = rest.records.map(noMark)
-  return 'mark' in rest ? noMark(rest) : rest
+  return rest
 }
 
-/** Whether a meaning holds a mark: one that is neither null nor false, in a record or a write. */
+/** Whether a meaning holds a mark, in a record, a write or a bare mark: counted, so the check sees them. */
 const holdsMark = (m: J): boolean => {
-  const has = (r: J): boolean => r !== null && typeof r === 'object' && 'mark' in r && r.mark !== null && r.mark !== false
-  return has(m) || has(m.record) || (Array.isArray(m.records) && m.records.some(has))
+  const has = (r: J): boolean => r !== null && typeof r === 'object' && r.mark === true
+  return m.form === 'ask-mark' || has(m) || has(m.record) || (Array.isArray(m.records) && m.records.some(has))
 }
 
 const files = readdirSync(GOLDEN).filter((f) => f.endsWith('.txt')).sort()
@@ -289,7 +302,7 @@ test('every golden file of a form the codec builds encodes to its bytes, decodes
     const { meaning, bytes } = parse(file, readFileSync(new URL(file, GOLDEN), 'utf8'))
     const form = FORMS[meaning.form as string]
     if (form === undefined) { notBuilt.push(name); continue }
-    if (name.includes('mark') || holdsMark(meaning)) { marks.push(name); continue }
+    if (holdsMark(meaning) || name.includes('mark')) marks.push(name)
     const r = new Reader(bytes)
     if (typeof meaning.refused === 'string') {
       assert.throws(() => form.read(r), (e: unknown) => {
@@ -309,12 +322,11 @@ test('every golden file of a form the codec builds encodes to its bytes, decodes
     checkedForms.push(meaning.form)
   }
   assert.ok(checked.length >= BUILT_AT_LEAST, `only ${checked.length} files checked, of ${BUILT_AT_LEAST} at least`)
-  for (const name of ['record-mark', 'record-bare-mark', 'ask-write-mark', 'bad-record-mark-slot', 'bad-change-kind-mark']) {
-    assert.ok(!checked.includes(name), `${name} holds a mark and was checked`)
-  }
+  // Since M1, 19 files hold a mark or name one; every one is checked (C2m).
+  assert.ok(marks.length >= 19, `only ${marks.length} files with a mark checked, of 19 at least`)
   const formsChecked = new Set(checkedForms)
   for (const form of Object.keys(FORMS)) assert.ok(formsChecked.has(form), `no file of form ${form} was checked`)
-  console.log(`golden: ${checked.length} checked, ${marks.length} with a mark skipped, ${notBuilt.length} of forms not built yet`)
+  console.log(`golden: ${checked.length} checked, ${marks.length} of them with a mark, ${notBuilt.length} of forms not built yet`)
 })
 
 test('the golden reader refuses a line that is not bytes and a SHAPES field', () => {

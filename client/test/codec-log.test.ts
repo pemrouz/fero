@@ -6,7 +6,7 @@ import { Reader, Writer, type Why } from '../src/codec/num.ts'
 import { crc32 } from '../src/codec/crc.ts'
 import { type Change, type Step, putChange, readChange, putStep, putSteps, putKey, readKey } from '../src/codec/change.ts'
 import { switchOff, switchAllOn, offHits } from '../src/rule.ts'
-import { type LogRecord, putRecord, readRecord } from '../src/codec/record.ts'
+import { type LogRecord, putRecord, readRecord, readOutputSlot } from '../src/codec/record.ts'
 import { type Head, putBatch, readBatch } from '../src/codec/batch.ts'
 import { hex, bytes, refuses, readRefuses, write } from './bytes.ts'
 
@@ -59,7 +59,7 @@ test('records: the length is right at every size, in a writer of any room', () =
 
 test('records: more flags, a tail, a wide stream and the skipped kinds round trip', () => {
   const r1 = rec({ more: bytes('8101'), tail: bytes('aabb') })
-  r1.body = { kind: 'change', numbers: { stream: 2n ** 64n - 1n, number: 2 ** 53 - 1, floor: 0 }, change: { type: 'remove', rows: [1, 'b'], path: [], at: null, value: undefined } }
+  r1.body = { kind: 'change', numbers: { stream: 2n ** 63n - 1n, number: 2 ** 53 - 1, floor: 0 }, change: { type: 'remove', rows: [1, 'b'], path: [], at: null, value: undefined } }
   const r2: LogRecord = { seq: 2 ** 53 - 1, more: new Uint8Array(0), body: { kind: 'skipped', code: 6, bits: 0x61 }, tail: bytes('0102') }
   const r3: LogRecord = { seq: 0, more: new Uint8Array(0), body: { kind: 'outcome', numbers: { stream: 1n, number: 1, floor: 1 }, rows: ['eu', 'u1'], outcome: { kind: 'call-taken' } }, tail: new Uint8Array(0) }
   for (const r of [r1, r2, r3]) assert.deepEqual(readRecord(new Reader(write((w) => putRecord(w, r)))), r)
@@ -87,15 +87,15 @@ test('records: the writer refuses what the read would refuse', () => {
   }
 })
 
-test('records: a mark is not taken yet, and a number past 2^53 is refused only after wire\'s checks', () => {
+test('records: bit 6 must match the stream, and a number past 2^53 is refused only after wire\'s checks', () => {
   const plain = write((w) => putRecord(w, rec()))
   const marked = plain.slice()
   marked[1] = (marked[1] as number) | 0x40
-  readRefuses(marked, readRecord, 'MarkNotYet')
-  // A bare mark with its mark bit: read up to the mark, then not taken yet; without it, BadKind.
+  readRefuses(marked, readRecord, 'BadMark')
+  // A bare mark's kind byte on a plain stream: BadMark after the numbers; without bit 6, BadKind.
   const bare = write((w) => putRecord(w, rec()))
   bare[1] = 0x48
-  readRefuses(bare, readRecord, 'MarkNotYet')
+  readRefuses(bare, readRecord, 'BadMark')
   bare[1] = 0x08
   readRefuses(bare, readRecord, 'BadKind')
   // A slot sequence of 2^53: wire takes it; the client refuses it by its own name.
@@ -214,12 +214,129 @@ test('records: a number or floor of 2^53 or more is refused UnsafeNumber', () =>
   assert.equal((readRecord(new Reader(wide(2n ** 53n - 1n, 2n ** 53n - 1n))).body as { numbers: { floor: number } }).numbers.floor, 2 ** 53 - 1)
 })
 
-test('records: a mark is refused where wire reads it, after the numbers', () => {
+test('records: bit 6 is checked where wire checks it, after the numbers', () => {
   const b = write((w) => putRecord(w, rec()))
   b[1] = (b[1] as number) | 0x40
   const cut = b.slice(0, 6)
   cut[0] = 5
   readRefuses(cut, readRecord, 'PastEnd')
+})
+
+const DERIVER = (1n << 63n) | (0x10d39cf61f152e4an & ((1n << 51n) - 1n)) << 12n | 7n
+
+test('records: a deriver\'s stream marks its change, outcome and bare mark, and no other stream does', () => {
+  const numbers = { mark: true, stream: DERIVER, number: 300n * 256n + 1n, floor: 300n * 256n + 1n } as const
+  const change = rec({ body: { kind: 'change', numbers, change: { type: 'update', rows: ['u1'], path: [], at: null, value: 5 } } })
+  const outcome = rec({ body: { kind: 'outcome', numbers, rows: ['u1'], outcome: { kind: 'refusal', code: 7 } } })
+  const bare = rec({ body: { kind: 'mark', numbers: { ...numbers, number: 300n * 256n + 255n, floor: 300n * 256n + 255n }, slot: 9 } })
+  for (const r of [change, outcome, bare]) {
+    const b = write((w) => putRecord(w, r))
+    assert.equal((b[1] as number) & 0x40, 0x40, 'bit 6 is not set on a deriver\'s record')
+    assert.deepEqual(readRecord(new Reader(b)), r)
+  }
+  assert.equal(hex(write((w) => putRecord(w, { ...bare, seq: 7 }))), '1248' + '07' + '07a0e452f161cfb9' + 'ffd904' + 'ffd904' + '0900', 'not record-bare-mark\'s bytes')
+  // A plain stream never sets bit 6.
+  assert.equal((write((w) => putRecord(w, rec()))[1] as number) & 0x40, 0)
+})
+
+test('records: the writer refuses numbers whose mark is not the stream\'s, and a bare mark it cannot write as one', () => {
+  const w = new Writer()
+  w.u8(1)
+  const marks = (stream: bigint) => ({ mark: true as const, stream, number: 255n, floor: 255n })
+  const bare = (numbers: LogRecord['body'] extends infer B ? B extends { kind: 'mark', numbers: infer N } ? N : never : never, slot: number): LogRecord => rec({ body: { kind: 'mark', numbers, slot } })
+  refuses(() => putRecord(w, bare({ stream: 9n, number: 255, floor: 255 }, 9)), 'BadMark')
+  refuses(() => putRecord(w, bare(marks(9n), 9)), 'BadMark')
+  refuses(() => putRecord(w, bare({ stream: DERIVER, number: 255, floor: 255 }, 9)), 'BadMark')
+  refuses(() => putRecord(w, bare(marks(DERIVER), 4096)), 'BadSlot')
+  refuses(() => putRecord(w, bare(marks(DERIVER), -1)), 'Unencodable')
+  refuses(() => putRecord(w, bare(marks(DERIVER), 0.5)), 'Unencodable')
+  refuses(() => putRecord(w, bare({ ...marks(DERIVER), number: 1n << 64n }, 9)), 'Unencodable')
+  refuses(() => putRecord(w, bare({ ...marks(DERIVER), floor: 5 as unknown as bigint }, 9)), 'Unencodable')
+  // The writer's order: BadMark before BadSlot and before a slot sequence of 2^53.
+  refuses(() => putRecord(w, bare({ stream: 9n, number: 255, floor: 255 }, 4096)), 'BadMark')
+  refuses(() => putRecord(w, { ...bare({ stream: 9n, number: 255, floor: 255 }, 9), seq: 2 ** 53 }), 'BadMark')
+  // `mark: false` says the same as no mark.
+  const plainFalse: LogRecord = rec({ body: { kind: 'change', numbers: { mark: false, stream: 9n, number: 3, floor: 2 }, change: { type: 'update', rows: ['u1'], path: ['name'], at: null, value: 'ab' } } })
+  assert.equal(hex(write((v) => putRecord(v, plainFalse))), hex(write((v) => putRecord(v, rec()))))
+  // A change or outcome: numbers that say mark on a plain stream, or not on a deriver's.
+  refuses(() => putRecord(w, rec({ body: { kind: 'change', numbers: marks(9n), change: { type: 'update', rows: ['u'], path: [], at: null, value: 1 } } })), 'BadMark')
+  refuses(() => putRecord(w, rec({ body: { kind: 'outcome', numbers: { stream: DERIVER, number: 1, floor: 1 }, rows: ['u'], outcome: { kind: 'nothing' } } })), 'BadMark')
+  assert.equal(w.n, 1)
+})
+
+test('records: a bare mark\'s slot past 4,095 is refused, and every slot round trips', () => {
+  const bareAt = (slot: number, number = 255n): LogRecord => rec({ body: { kind: 'mark', numbers: { mark: true, stream: DERIVER, number, floor: number }, slot } })
+  for (const slot of [0, 255, 256, 4095]) {
+    const b = write((w) => putRecord(w, bareAt(slot)))
+    assert.deepEqual(readRecord(new Reader(b)), bareAt(slot))
+  }
+  const past = write((w) => putRecord(w, bareAt(4095)))
+  past[past.length - 1] = 0x10
+  past[past.length - 2] = 0x00
+  readRefuses(past, readRecord, 'BadSlot')
+  // A slot past 4,095 is refused before a slot sequence of 2^53, as wire refuses it.
+  const wideSeq = write((w) => {
+    const inner = write((v) => { v.u8(0x48); v.varintBig(2n ** 53n); v.u64(DERIVER); v.varint(255); v.varint(255); v.u16(4096) })
+    w.varint(inner.length)
+    w.raw(inner)
+  })
+  readRefuses(wideSeq, readRecord, 'BadSlot')
+  // The output slot's own read leaves the reader where it was.
+  const r = new Reader(bytes('0010'))
+  refuses(() => readOutputSlot(r), 'BadSlot')
+  assert.equal(r.at, 0)
+})
+
+test('records: a mark past 2^53 reads whole, as a bigint, up to 2^64 - 1', () => {
+  // A source sequence past 2^45 makes a mark past 2^53 (server/derive/DESIGN.md 2.2).
+  for (const number of [2n ** 53n + 1n, 2n ** 53n + 255n, 2n ** 64n - 1n]) {
+    const numbers = { mark: true, stream: DERIVER, number, floor: number } as const
+    // A marked change and outcome as well as a bare mark: most records on a derived slot are changes.
+    for (const body of [
+      { kind: 'change', numbers, change: { type: 'update', rows: ['u1'], path: [], at: null, value: 5 } },
+      { kind: 'outcome', numbers, rows: ['u1'], outcome: { kind: 'nothing' } },
+      { kind: 'mark', numbers, slot: 9 },
+    ] as const) {
+      const r = rec({ body: body as LogRecord['body'] })
+      const b = write((w) => putRecord(w, r))
+      assert.deepEqual(readRecord(new Reader(b)), r)
+    }
+  }
+  // A plain stream's number of 2^53 is still the client's UnsafeNumber.
+  const plain = write((w) => {
+    const inner = write((v) => { v.u8(0); v.varint(1); v.u64(9n); v.varintBig(2n ** 53n); v.varint(0); v.raw(bytes('0101027531' + '00' + '01')) })
+    w.varint(inner.length)
+    w.raw(inner)
+  })
+  readRefuses(plain, readRecord, 'UnsafeNumber')
+})
+
+test('records: BadMark is refused before the body is read, as wire refuses it', () => {
+  // Bit 6 on a plain stream with a bad value after: BadMark, not BadTag.
+  const bad = write((w) => putRecord(w, rec({}, { value: 1 })))
+  bad[1] = (bad[1] as number) | 0x40
+  bad[bad.length - 2] = 0x0c
+  readRefuses(bad, readRecord, 'BadMark')
+  // A bare mark on a plain stream with a slot past 4,095: BadMark, not BadSlot.
+  const bare = write((w) => {
+    const inner = write((v) => { v.u8(0x48); v.varint(1); v.u64(9n); v.varint(255); v.varint(255); v.u16(4096) })
+    w.varint(inner.length)
+    w.raw(inner)
+  })
+  readRefuses(bare, readRecord, 'BadMark')
+})
+
+test('records: a bare mark\'s kind byte takes no type, no at, and may take more flags', () => {
+  const head = (kind: number, more = ''): Uint8Array => write((w) => {
+    const inner = write((v) => { v.u8(kind); v.raw(bytes(more)); v.varint(7); v.u64(DERIVER); v.varint(255); v.varint(255); v.u16(9) })
+    w.varint(inner.length)
+    w.raw(inner)
+  })
+  for (const kind of [0x49, 0x4a, 0x68, 0x69]) readRefuses(head(kind), readRecord, 'BadKind')
+  readRefuses(head(0x4b), readRecord, 'MustUnderstand')
+  const withMore = rec({ seq: 7, more: bytes('01'), body: { kind: 'mark', numbers: { mark: true, stream: DERIVER, number: 255n, floor: 255n }, slot: 9 } })
+  assert.equal(hex(head(0xc8, '01')), hex(write((w) => putRecord(w, withMore))))
+  assert.deepEqual(readRecord(new Reader(head(0xc8, '01'))), withMore)
 })
 
 test('records: the tail and the more flags are copies, never views of the frame', () => {

@@ -9,18 +9,18 @@
 // - int: a signed number as a varint through zigzag (0, -1, 1, -2, ... become 0, 1, 2, 3).
 //
 // A read never reads past the end. It throws a Refused that names what was wrong, with the
-// same names as wire's, and leaves the reader where it was. Four names are the client's own:
+// same names as wire's, and leaves the reader where it was. Three names are the client's own:
 // UnsafeNumber, a whole number read as a JavaScript number that is 2^53 or more, which such a
-// number cannot hold exactly; MarkNotYet (record.ts); Unencodable, a JavaScript value with no
-// form in bytes (value.ts); and BadVersionText (version.ts).
+// number cannot hold exactly; Unencodable, a JavaScript value with no form in bytes
+// (value.ts); and BadVersionText (version.ts).
 
-/** Why bytes were refused: wire's names (crates/wire/src/lib.rs), and the client's own four. */
+/** Why bytes were refused: wire's names (crates/wire/src/lib.rs), and the client's own three. */
 export type Why =
   | 'PastEnd' | 'LongVarint' | 'BigVarint' | 'NotUtf8' | 'EpochTooBig' | 'SeqTooBig' | 'NumberTooBig'
   | 'BadTag' | 'FloatNotYet' | 'IntTooBig' | 'DuplicateKey' | 'TooDeep' | 'Trailing'
-  | 'BadStep' | 'StepTooBig' | 'EmptyKey' | 'MustUnderstand' | 'BadKind' | 'EmptyFlags' | 'BadSlot'
+  | 'BadStep' | 'StepTooBig' | 'EmptyKey' | 'MustUnderstand' | 'BadKind' | 'BadMark' | 'EmptyFlags' | 'BadSlot'
   | 'BadOutcome' | 'BadLength' | 'BadCrc' | 'BadEntryKind' | 'BadGuard'
-  | 'UnsafeNumber' | 'MarkNotYet' | 'Unencodable' | 'BadVersionText'
+  | 'UnsafeNumber' | 'Unencodable' | 'BadVersionText'
 
 /** Bytes, or a value to write, that the codec refuses, by name. */
 export class Refused extends Error {
