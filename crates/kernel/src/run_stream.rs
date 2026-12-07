@@ -85,18 +85,29 @@ impl<'a> Part<'a> {
 
 impl Group {
     /// Step 4 of the judge's order, for an ask past the stream check:
-    /// `rows` is its row key, `s` what the stream check read of it, and
+    /// `rows` gives its row key, `s` what the stream check read of it, and
     /// `mark` its stream's log-end mark. `own`: the ask is a hand-in's
     /// write, the run's own, which is never refused here. True when the
     /// ask is refused `retry`: it is answered and judged, and the caller
     /// judges it no further.
+    ///
+    /// `rows` is a closure, called only past the test that no call runs:
+    /// a row key's steps handed in ready were copied before that test, on
+    /// every write (DESIGN 2.5, point 3).
     #[inline]
-    pub(crate) fn behind(&self, rows: &Steps<'_>, s: &Sent, own: bool, mark: u64, fx: &mut Effects) -> bool {
+    pub(crate) fn behind<'a>(
+        &self,
+        rows: impl FnOnce() -> Steps<'a>,
+        s: &Sent,
+        own: bool,
+        mark: u64,
+        fx: &mut Effects,
+    ) -> bool {
         // The one test an ask pays when no call runs.
-        if self.calls.none() || own {
+        if self.calls.none() {
             return false;
         }
-        self.refuse_behind(rows, s, mark, fx)
+        !own && self.refuse_behind(&rows(), s, mark, fx)
     }
 
     /// The walk of the running calls, and the refusal.

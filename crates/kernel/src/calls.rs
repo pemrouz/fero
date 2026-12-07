@@ -414,7 +414,7 @@ impl Group {
             call: true,
         };
         let Some((slot, sid, mark)) = self.stream(&call.rows, &sent, fx) else { return };
-        if self.behind(&call.rows, &sent, false, mark, fx) {
+        if self.behind(|| call.rows, &sent, false, mark, fx) {
             return;
         }
         let (link, ask) = (call.reply.link, call.reply.ask);

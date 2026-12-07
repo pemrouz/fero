@@ -217,7 +217,7 @@ impl Group {
         let sent =
             Sent { reply: ask.reply, copy: p.copy, stream: p.stream, number: p.number, before: p.before, call: false };
         let Some((slot, sid, mark)) = self.stream(&ch.rows(), &sent, fx) else { return };
-        if self.behind(&ch.rows(), &sent, own, mark, fx) {
+        if self.behind(|| ch.rows(), &sent, own, mark, fx) {
             return;
         }
         if left_out(p) {
