@@ -816,6 +816,8 @@ fn each_refusal_is_named() {
     cases.push((sub(2, 1, &[2, 3, 0, 0, 1, 9, 0, 0, 1], &[1, 1, 1, b'a']), Refused::BadCursor));
     cases.push((sub(2, 1, &[0], &[0]), Refused::EmptyKey));
     cases.push((sub(2, 1, &[0], &[2, 1, 1, b'a', 1, 1, b'b']), Refused::BadCount));
+    // The cursor is read and checked before the key.
+    cases.push((sub(2, 1, &[2, 3, 0, 0, 1, 9, 0, 0, 1], &[2, 1, 1, b'a', 1, 1, b'b']), Refused::BadCursor));
     cases.push((sub(1, 3, &[0], &[]), Refused::BadCode));
     cases.push((sub(3, 2, &[0], &[1, 1, 1, b'a']), Refused::BadCode));
     cases.push((sub(3, 1, &[0], &[0]), Refused::EmptyKey));

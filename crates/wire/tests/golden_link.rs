@@ -169,6 +169,7 @@ const CASES: &[&str] = &[
     "bad-msg-sub-partition-log",
     "bad-msg-sub-partition-two-slots",
     "bad-msg-sub-partition-two-steps",
+    "bad-msg-sub-partition-two-slots-two-steps",
     "bad-msg-sub-selector-4",
     "bad-msg-sub-mode-3",
     "bad-msg-sub-one-read-log",
