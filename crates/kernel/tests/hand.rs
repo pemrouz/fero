@@ -782,6 +782,64 @@ fn a_drop_answers_unknown_for_what_went_and_an_end_on_an_entry_appended_waits_fo
 }
 
 #[test]
+fn a_refused_handed_in_write_that_waits_is_unknown_at_a_drop_and_never_moved() {
+    let mut t = T::new(2);
+    let c = t.running("y");
+    // The batch that will be dropped holds a plain write. Two handed-in
+    // writes are judged after its seal and refused: a field write to a
+    // row not there, and a stale guard. Each refusal rests on that batch.
+    let (plain, said) = t.plain("m");
+    assert!(said.is_empty());
+    let dropped = t.seal();
+    assert_eq!(records(&dropped), [(2, 1, plain, 0, true)]);
+    let ws = [set(1, "b", 1).field("f"), set(2, "b", 1).guard(4)];
+    assert!(t.hand(c, End::Goes, &ws).is_empty(), "a refusal waits for the log end it was judged on");
+    let conflict = (c.0, c.1, 0, CONFLICT, None, Some(0));
+    let waits = [((1, plain, 0, 0, Some(2), None), 0), (refused(c, ABSENT_ROW), 1), (conflict, 2)];
+    assert_eq!(t.waiting(), waits);
+    assert!(t.seal().is_empty(), "a refusal logs no record");
+    // The drop: the plain write may go to the target. A handed-in write
+    // may not, refused or taken: its handler runs here, so it is
+    // `unknown`, with no server.
+    let unknown = (c.0, c.1, 0, UNKNOWN, None, None);
+    let said = t.drop_batch(2);
+    assert_eq!(said, [((1, plain, 0, MOVED, None, None), Some(2)), (unknown, None), (unknown, None)]);
+    assert_eq!(t.hands(), [(1, 1), (2, 2)]);
+    assert!(t.waiting().is_empty());
+    // The call's newest record is its take record, which committed: it
+    // still runs, and a loss answers it.
+    assert_eq!(t.lose(), [ended(c, UNKNOWN)]);
+}
+
+#[test]
+fn an_ended_call_whose_newest_record_is_dropped_is_unknown_and_gets_no_value() {
+    let mut t = T::new(2);
+    let c = t.running("y");
+    let d = t.running("z");
+    // C's write is in the batch that will be dropped, D's in the open
+    // batch behind it, and both handlers have ended: each end waits for
+    // its write's record.
+    assert!(t.hand(c, End::Ended(Value::Int(1)), &[set(1, "a", 1)]).is_empty());
+    assert!(!t.seal().is_empty());
+    assert!(t.hand(d, End::Ended(Value::Int(2)), &[set(1, "b", 2)]).is_empty());
+    // The drop: each write is `unknown`, then each call, in the order
+    // taken. An ended call is `unknown` like any other, with no value.
+    let unknown = |call: Call| (call.0, call.1, 0, UNKNOWN, None, None);
+    let said = t.drop_batch(2);
+    let want = [(unknown(c), None), (unknown(d), None), (ended(c, UNKNOWN), None), (ended(d, UNKNOWN), None)];
+    assert_eq!(said, want);
+    assert_eq!(t.hands(), [(0, 1), (1, 1)]);
+    assert!(t.ends().is_empty(), "`unknown` has no value");
+    // Both left: no take hands one up, a hand-in of either is late, and a
+    // loss answers nothing.
+    assert!(t.take().is_empty());
+    assert_eq!(t.hand(c, End::Goes, &[set(2, "a", 2)]), [unknown(c)]);
+    assert_eq!(t.hand(d, End::Ended(Value::Int(3)), &[set(2, "b", 3)]), [unknown(d)]);
+    assert!(t.ends().is_empty());
+    assert!(t.lose().is_empty());
+}
+
+#[test]
 fn a_loss_answers_unknown_for_each_handed_in_write_that_waits_then_for_each_call() {
     let mut t = T::new(2);
     let a = t.running("a");
