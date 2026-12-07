@@ -200,6 +200,7 @@ test('a write to a slot not joined waits for its join; at its done a bare mark f
   await go(l.s)
   assert.deepEqual(sent(l.s), [['join', P, joinRow(4, O0)]], 'only the join goes')
   assert.equal(l.iss.joined(4, O0), false)
+  assert.equal(l.iss.joined(4, HOME), true, 'home is joined for every source slot, before any write')
   const join = l.s.got.find((g) => g.ask.kind === 'write') as Got
   const g0 = l.s.got.length
   let done = false

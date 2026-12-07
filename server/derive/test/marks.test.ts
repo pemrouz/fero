@@ -183,6 +183,8 @@ test('the lowest is over each source slot\'s joined slots and home, a slot with 
   assert.throws(() => lowest(H, [at(1, 4096, 1, 255)], [], H0), /a mark at slot 4096/)
   assert.deepEqual([...lowest(H, [at(1, H0, 9, 255), at(1, H0, 4, 255)], [], H0)], [[1, 4n * 256n + 255n]], 'two marks at one slot: the lower')
   assert.deepEqual([...lowest(H, [at(1, H0, 4, 255), at(1, H0, 9, 255)], [], H0)], [[1, 4n * 256n + 255n]], 'in either order')
+  // No home slot (joined-slots.2 off): a mark at the home slot's number counts for nothing.
+  assert.deepEqual([...lowest(H, [at(1, A, 5, 255), at(1, H0, 2, 255)], [[1, A]], null)], [[1, 5n * 256n + 255n]], 'no home: over the joined slots alone')
 })
 
 test('a joined-slot row reads as two whole slots below 4,096; other rows are left alone (pick 5)', () => {
@@ -434,19 +436,43 @@ test('a claim answered done but skipped is no win: the barrier again, then the c
   assert.equal(((await why(p)) as FeroError).code, 'config')
 })
 
-test('a home write answered done but skipped is written again: the barrier needs a version (pick 3)', async () => {
+test('a home write answered done but skipped is written again, as often as it is: the barrier needs a version (pick 3)', async () => {
   const { s, g } = await server()
   const p = start(s, g)
-  s.pump()
-  await settle()
-  const home = s.got.find((x) => x.ask.kind === 'write')
-  assert.ok(home !== undefined)
-  s.reply(home, { code: 0, skipped: true })
-  s.flush()
+  const homes = (): typeof s.got => s.got.filter((x) => x.ask.item?.kind === 'write' && x.ask.item.write.change.rows[1] === homeRow(NAME))
+  // The first two home writes are answered skipped, one after the other.
+  for (let i = 0; i < 2; i++) {
+    s.pump()
+    await settle()
+    const home = homes()[i]
+    assert.ok(home !== undefined && !home.answered, `home write ${i + 1} sent`)
+    s.reply(home, { code: 0, skipped: true })
+    s.flush()
+    await settle()
+  }
   await drive(s, g, [p])
   await p
-  assert.equal(g.log.filter((x) => x === `write ${homeRow(NAME)}`).length, 1, 'the second home write, which the store judged')
-  assert.equal(s.got.filter((x) => x.ask.item?.kind === 'write' && x.ask.item.write.change.rows[1] === homeRow(NAME)).length, 2)
+  assert.equal(g.log.filter((x) => x === `write ${homeRow(NAME)}`).length, 1, 'the third home write, which the store judged')
+  assert.equal(homes().length, 3)
+})
+
+test('the claim\'s write throwing what is not a FeroError ends the start with it, after one try (pick 4)', async () => {
+  const { s, g } = await server()
+  const write = s.client.write.bind(s.client)
+  let claims = 0
+  const boom = new TypeError('a fault in the client')
+  s.client.write = (...a: Parameters<typeof write>): ReturnType<typeof write> => {
+    if ((a[1] as readonly string[])[1] === claimRow(H)) {
+      claims++
+      throw boom
+    }
+    return write(...a)
+  }
+  const p = start(s, g)
+  p.catch(() => undefined)
+  await drive(s, g, [p])
+  assert.equal(await why(p), boom)
+  assert.equal(claims, 1)
 })
 
 test('the home slot is the slot of the name\'s text; the rows\' keys', () => {
