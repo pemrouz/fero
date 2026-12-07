@@ -330,6 +330,53 @@ test('a cut row\'s pieces that do not follow a cut, or do not come to its whole 
   }
 })
 
+test('a cut row completed in a part that then holds whole rows, then a part of whole rows: each row goes in (2.10, the reader\'s half)', async () => {
+  const { s, f } = await start()
+  s.auto.subs = false
+  const h = f.data.connect()
+  await settle()
+  const w0 = whole(s, 0)
+  s.answer(whole(s, 1))
+  const row = valueBytes('abcdefghij')
+  const sub = w0.sub.sub
+  s.snap(w0.link, { sub, first: true, last: false, cut: true, place: null, rows: [], head: { key: [K], version: { epoch: 0, seq: 5 }, whole: 12, piece: row.subarray(0, 5) } })
+  s.snap(w0.link, { sub, first: false, last: false, place: null, piece: row.subarray(5), rows: [{ key: [J], version: { epoch: 0, seq: 1 }, value: 2 }] })
+  s.snap(w0.link, { sub, first: false, last: true, place: placeOf(s, 0, { [slot(K)]: 5, [slot(J)]: 1, [slot(M)]: 1 }), rows: [{ key: [M], version: { epoch: 0, seq: 1 }, value: 3 }] })
+  await go(s)
+  assert.deepEqual(s.faults, [])
+  assert.equal(await settled(h.ready), true)
+  assert.deepEqual([h.value[K], h.value[J], h.value[M]], ['abcdefghij', 2, 3])
+})
+
+test('a partition\'s picture and a one-time read whose row is cut take the row joined (2.10, the reader\'s half)', async () => {
+  const row = valueBytes('abcdefghij')
+  const parts = (s: Script, x: ServerSub): void => {
+    s.snap(x.link, { sub: x.sub.sub, first: true, last: false, cut: true, place: null, rows: [], head: { key: [K], version: { epoch: 0, seq: 5 }, whole: 12, piece: row.subarray(0, 5) } })
+    s.snap(x.link, { sub: x.sub.sub, first: false, last: true, place: [{ slot: slot(K), at: { epoch: 0, seq: 5 } }], piece: row.subarray(5), rows: [] })
+  }
+  {
+    const { s, f } = await start()
+    s.auto.subs = false
+    const p = f.data[K].connect()
+    await settle()
+    parts(s, subOf(s, PARTITION, K))
+    await go(s)
+    assert.deepEqual(s.faults, [])
+    assert.equal(await settled(p.ready), true)
+    assert.equal(p.value, 'abcdefghij')
+  }
+  {
+    const { s, f } = await start()
+    s.auto.subs = false
+    const g = f.data[K].get()
+    await settle()
+    parts(s, subOf(s, ONE_READ, K))
+    await go(s)
+    assert.deepEqual(s.faults, [])
+    assert.equal(await g, 'abcdefghij')
+  }
+})
+
 test('a cut row whose joined bytes hold a must-understand value takes a fresh picture, as a whole row\'s does (11.11)', async () => {
   const { s, f } = await start()
   s.auto.subs = false
