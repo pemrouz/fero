@@ -1,0 +1,207 @@
+commit 3ef5afc2
+toolchain rustc 1.97.0 (2d8144b78 2026-07-07)
+link-time optimisation fat
+words: Place::set_value 1
+bytes: PlaceBytes::set_value 1
+ok calls: the two place forms make the same 1 call in their timed rounds
+start 2026-12-07 10:36:35 UTC
+builds at start: 0 cargo, rustc or valgrind processes on the box
+kernel-vs-best: step B9a, PK1 on the whole step (crates/kernel/DESIGN.md 5.6)
+kernel: switch off, tally off (CP6); best: keys hashed first, no huge pages asked, notices off in the store frame and on, lean, in PK1's
+box: 4 cores, load 1.00 1.00 1.00
+store frame: 1000000 rows; 256 whole-row sets a step, 2000 steps a round (512000 records); 21 rounds, the forms in turn
+made: asks and four stores in 1370 ms (not timed)
+check: after a round of each form, all 1000000 rows agree in value and version
+round  0: words 132.7 ns, bytes 129.4 ns, best 135.1 ns, cold 365.9 ns
+round  1: words 135.2 ns, bytes 99.6 ns, best 126.1 ns, cold 436.5 ns
+round  2: words 123.4 ns, bytes 100.0 ns, best 128.1 ns, cold 410.1 ns
+round  3: words 123.6 ns, bytes 112.3 ns, best 145.4 ns, cold 383.5 ns
+round  4: words 126.4 ns, bytes 111.8 ns, best 152.6 ns, cold 444.8 ns
+round  5: words 138.1 ns, bytes 120.1 ns, best 118.1 ns, cold 376.5 ns
+round  6: words 138.7 ns, bytes 114.6 ns, best 147.9 ns, cold 386.6 ns
+round  7: words 135.6 ns, bytes 144.9 ns, best 139.7 ns, cold 410.4 ns
+round  8: words 151.2 ns, bytes 115.0 ns, best 121.5 ns, cold 395.5 ns
+round  9: words 126.9 ns, bytes 108.6 ns, best 115.6 ns, cold 378.3 ns
+round 10: words 133.2 ns, bytes 110.0 ns, best 135.5 ns, cold 422.5 ns
+round 11: words 132.5 ns, bytes 119.6 ns, best 119.1 ns, cold 399.1 ns
+round 12: words 130.0 ns, bytes 108.9 ns, best 118.7 ns, cold 396.5 ns
+round 13: words 131.7 ns, bytes 117.0 ns, best 119.4 ns, cold 401.1 ns
+round 14: words 127.6 ns, bytes 121.7 ns, best 116.8 ns, cold 395.0 ns
+round 15: words 135.5 ns, bytes 115.1 ns, best 123.5 ns, cold 400.6 ns
+round 16: words 135.4 ns, bytes 121.1 ns, best 118.8 ns, cold 413.1 ns
+round 17: words 148.1 ns, bytes 111.0 ns, best 133.1 ns, cold 405.7 ns
+round 18: words 145.9 ns, bytes 153.4 ns, best 176.4 ns, cold 454.9 ns
+round 19: words 156.5 ns, bytes 170.8 ns, best 161.5 ns, cold 478.1 ns
+round 20: words 172.4 ns, bytes 118.6 ns, best 128.7 ns, cold 416.1 ns
+form words: median 135.2 ns a record (low 123.4 ns, high 172.4 ns)
+form bytes: median 115.1 ns a record (low 99.6 ns, high 170.8 ns)
+form best : median 128.1 ns a record (low 115.6 ns, high 176.4 ns)
+form cold : median 401.1 ns a record (low 365.9 ns, high 478.1 ns)
+part frame, words over best: median 1.092 times (no bar since B9a: PK1 is read on the whole step, below)
+ok PK8 words minus bytes: median 17.9 ns a record, 1.149 times (bar 48.0 ns more)
+cold over words: median 3.044 times (no bar: what warming is worth here)
+ok equals, 17 keys reversed: median 1465.9 ns a call, the strict read 672.5 ns, 2.154 times (bar under 50.000)
+ok equals, 64 keys reversed: median 6508.8 ns a call, the strict read 2417.6 ns, 2.740 times (bar under 50.000)
+ok equals, 300 keys reversed: median 48328.3 ns a call, the strict read 10946.1 ns, 3.937 times (bar under 50.000)
+ok equals, 10000 keys reversed: median 2588595.8 ns a call, the strict read 474963.0 ns, 5.450 times (bar under 50.000)
+spread u{i}          10000 keys:  8 of 64 tables empty; fewest 0, most 580 a table (even 156)
+spread user:{i}      10000 keys: 12 of 64 tables empty; fewest 0, most 500 a table (even 156)
+spread {i:08}        10000 keys:  8 of 64 tables empty; fewest 0, most 670 a table (even 156)
+spread uuid-like     10000 keys:  0 of 64 tables empty; fewest 136, most 187 a table (even 156)
+spread u64 be        10000 keys: 62 of 64 tables empty; fewest 0, most 6984 a table (even 156)
+spread u64 le        10000 keys:  0 of 64 tables empty; fewest 137, most 171 a table (even 156)
+spread u32 be        10000 keys: 63 of 64 tables empty; fewest 0, most 10000 a table (even 156)
+spread u{i}        1000000 keys:  0 of 64 tables empty; fewest 12720, most 18950 a table (even 15625)
+spread user:{i}    1000000 keys:  0 of 64 tables empty; fewest 12506, most 19200 a table (even 15625)
+spread {i:08}      1000000 keys:  0 of 64 tables empty; fewest 13090, most 18350 a table (even 15625)
+spread uuid-like   1000000 keys:  0 of 64 tables empty; fewest 15355, most 15871 a table (even 15625)
+spread u64 be      1000000 keys: 37 of 64 tables empty; fewest 0, most 95399 a table (even 15625)
+spread u64 le      1000000 keys:  0 of 64 tables empty; fewest 15550, most 15717 a table (even 15625)
+spread u32 be      1000000 keys: 43 of 64 tables empty; fewest 0, most 120372 a table (even 15625)
+sizes at 1000000 rows: 977 chunks of 1024 places (122 MiB); the key index 2621440 slots (20 MiB), 32768 to 65536 a table
+long rows: 10000 rows set to 200 bytes, then back to 30: 10000 buffers made, 0 held, 10000 spare, keeping 2048890 bytes of room for no row
+PK1 frame: made 3 groups of 1000000 rows through the door and best's store through its pieces in 3561 ms (not timed)
+clock check: after the untimed round, a record: kernel 1 glue 3.9 ns, CRC alone 32.0 ns (seal 32.9 ns); kernel 8 glue 3.8 ns, CRC alone 30.6 ns (seal 31.2 ns); kernel 64 glue 3.9 ns, CRC alone 30.8 ns (seal 32.2 ns); best glue 0.8 ns (glue from 0 to 15.0 ns)
+step check: after a round of each form, all 1000000 rows agree in value, kernel and best, and each form took 511923 of 512000 asks, the rest refused by their version guard
+step round  0: kernel 1 406.4 ns, kernel 8 600.5 ns, kernel 64 863.0 ns, best 181.0 ns
+step round  1: kernel 1 465.7 ns, kernel 8 556.6 ns, kernel 64 834.6 ns, best 189.8 ns
+step round  2: kernel 1 437.1 ns, kernel 8 571.8 ns, kernel 64 963.9 ns, best 256.5 ns
+step round  3: kernel 1 552.9 ns, kernel 8 713.8 ns, kernel 64 741.0 ns, best 205.1 ns
+step round  4: kernel 1 495.6 ns, kernel 8 628.7 ns, kernel 64 833.6 ns, best 186.5 ns
+step round  5: kernel 1 459.5 ns, kernel 8 641.4 ns, kernel 64 725.1 ns, best 194.9 ns
+step round  6: kernel 1 458.6 ns, kernel 8 572.0 ns, kernel 64 847.0 ns, best 200.8 ns
+step round  7: kernel 1 442.5 ns, kernel 8 628.1 ns, kernel 64 833.7 ns, best 193.4 ns
+step round  8: kernel 1 421.1 ns, kernel 8 541.2 ns, kernel 64 857.1 ns, best 201.5 ns
+step round  9: kernel 1 490.7 ns, kernel 8 669.8 ns, kernel 64 731.8 ns, best 237.0 ns
+step round 10: kernel 1 491.1 ns, kernel 8 625.3 ns, kernel 64 852.1 ns, best 199.9 ns
+step round 11: kernel 1 465.9 ns, kernel 8 649.7 ns, kernel 64 865.6 ns, best 190.0 ns
+step round 12: kernel 1 483.2 ns, kernel 8 649.9 ns, kernel 64 960.3 ns, best 313.0 ns
+step round 13: kernel 1 542.6 ns, kernel 8 565.0 ns, kernel 64 801.2 ns, best 214.7 ns
+step round 14: kernel 1 497.4 ns, kernel 8 640.7 ns, kernel 64 847.0 ns, best 207.6 ns
+step round 15: kernel 1 468.3 ns, kernel 8 765.2 ns, kernel 64 879.0 ns, best 189.8 ns
+step round 16: kernel 1 525.5 ns, kernel 8 713.2 ns, kernel 64 844.3 ns, best 210.8 ns
+step round 17: kernel 1 646.9 ns, kernel 8 729.0 ns, kernel 64 958.9 ns, best 259.7 ns
+step round 18: kernel 1 580.7 ns, kernel 8 702.8 ns, kernel 64 841.9 ns, best 191.1 ns
+step round 19: kernel 1 463.8 ns, kernel 8 704.3 ns, kernel 64 826.4 ns, best 198.5 ns
+step round 20: kernel 1 460.1 ns, kernel 8 606.0 ns, kernel 64 705.3 ns, best 193.7 ns
+best's whole step: median 199.9 ns a record; ask read 46.3 ns, judge 125.3 ns, close 0.3 ns, apply 27.6 ns, take 0.3 ns
+kernel's whole step,  1 writer : median 468.3 ns a record; ask read 128.0 ns, judge 225.7 ns, seal 39.2 ns, appended 0.2 ns, committed 12.3 ns, apply 71.5 ns, take 0.2 ns; of the seal, the CRC alone 38.1 ns (timed again outside the step's clock)
+kernel's whole step,  8 writers: median 640.7 ns a record; ask read 125.0 ns, judge 373.0 ns, seal 37.8 ns, appended 0.2 ns, committed 12.7 ns, apply 81.3 ns, take 0.2 ns; of the seal, the CRC alone 36.6 ns (timed again outside the step's clock)
+kernel's whole step, 64 writers: median 844.3 ns a record; ask read 132.0 ns, judge 569.7 ns, seal 38.2 ns, appended 0.3 ns, committed 13.9 ns, apply 88.7 ns, take 0.3 ns; of the seal, the CRC alone 36.5 ns (timed again outside the step's clock)
+ok clock check, the median of the rounds, a record: kernel 1 glue 4.3 ns, CRC alone 38.1 ns (seal 39.2 ns); kernel 8 glue 4.8 ns, CRC alone 36.6 ns (seal 37.8 ns); kernel 64 glue 5.1 ns, CRC alone 36.5 ns (seal 38.2 ns); best glue 0.9 ns (glue from 0 to 15.0 ns)
+FAIL PK1 at  1 writer : the kernel's whole step over best's, median 2.395 times (rounds 1.543 to 3.038; bar 1.800)
+FAIL PK1 at  8 writers: the kernel's whole step over best's, median 3.128 times (rounds 2.076 to 4.029; bar 1.800)
+FAIL PK1 at 64 writers: the kernel's whole step over best's, median 4.161 times (rounds 3.068 to 4.765; bar 1.800)
+FAIL PK5 the CRC alone over PK1's sealed batches at 1 writer: median 38.1 ns a record (bar 32.2 ns)
+PK2 frame: made 3 groups of 10000 rows through the door and best's store through its pieces in 23 ms (not timed)
+PK2 clock check: after the untimed round, a record: kernel 1 glue 4.0 ns, CRC alone 34.5 ns (seal 35.6 ns); kernel 8 glue 4.1 ns, CRC alone 33.9 ns (seal 34.7 ns); kernel 64 glue 5.2 ns, CRC alone 34.0 ns (seal 35.8 ns); best glue 0.8 ns (glue from 0 to 15.0 ns)
+PK2 step check: after a round of each form, all 10000 rows agree in value, kernel and best, and each form took 505371 of 512000 asks, the rest refused by their version guard
+PK2 step round  0: kernel 1 356.5 ns, kernel 8 522.1 ns, kernel 64 677.3 ns, best 127.5 ns
+PK2 step round  1: kernel 1 367.8 ns, kernel 8 470.9 ns, kernel 64 614.4 ns, best 137.8 ns
+PK2 step round  2: kernel 1 324.0 ns, kernel 8 404.8 ns, kernel 64 543.3 ns, best 105.8 ns
+PK2 step round  3: kernel 1 483.4 ns, kernel 8 489.7 ns, kernel 64 704.4 ns, best 107.2 ns
+PK2 step round  4: kernel 1 414.5 ns, kernel 8 694.9 ns, kernel 64 703.7 ns, best 170.8 ns
+PK2 step round  5: kernel 1 377.9 ns, kernel 8 583.7 ns, kernel 64 663.2 ns, best 126.0 ns
+PK2 step round  6: kernel 1 396.0 ns, kernel 8 557.2 ns, kernel 64 583.1 ns, best 107.3 ns
+PK2 step round  7: kernel 1 622.3 ns, kernel 8 538.6 ns, kernel 64 609.5 ns, best 192.7 ns
+PK2 step round  8: kernel 1 345.7 ns, kernel 8 448.4 ns, kernel 64 613.6 ns, best 196.4 ns
+PK2 step round  9: kernel 1 323.7 ns, kernel 8 462.5 ns, kernel 64 577.0 ns, best 112.5 ns
+PK2 step round 10: kernel 1 324.6 ns, kernel 8 442.7 ns, kernel 64 577.9 ns, best 113.9 ns
+PK2 step round 11: kernel 1 344.1 ns, kernel 8 435.7 ns, kernel 64 600.5 ns, best 126.7 ns
+PK2 step round 12: kernel 1 472.7 ns, kernel 8 618.5 ns, kernel 64 656.4 ns, best 104.6 ns
+PK2 step round 13: kernel 1 353.4 ns, kernel 8 398.6 ns, kernel 64 633.9 ns, best 121.9 ns
+PK2 step round 14: kernel 1 351.5 ns, kernel 8 467.6 ns, kernel 64 616.2 ns, best 121.3 ns
+PK2 step round 15: kernel 1 312.1 ns, kernel 8 489.8 ns, kernel 64 769.7 ns, best 114.2 ns
+PK2 step round 16: kernel 1 498.8 ns, kernel 8 644.2 ns, kernel 64 688.3 ns, best 134.5 ns
+PK2 step round 17: kernel 1 417.0 ns, kernel 8 556.9 ns, kernel 64 711.0 ns, best 163.1 ns
+PK2 step round 18: kernel 1 418.7 ns, kernel 8 494.8 ns, kernel 64 624.3 ns, best 109.1 ns
+PK2 step round 19: kernel 1 400.4 ns, kernel 8 501.2 ns, kernel 64 735.9 ns, best 120.3 ns
+PK2 step round 20: kernel 1 361.4 ns, kernel 8 419.9 ns, kernel 64 696.8 ns, best 112.1 ns
+PK2 best's whole step: median 121.3 ns a record; ask read 44.4 ns, judge 50.2 ns, close 0.2 ns, apply 25.8 ns, take 0.2 ns
+PK2 kernel's whole step,  1 writer : median 367.8 ns a record; ask read 118.3 ns, judge 142.1 ns, seal 36.6 ns, appended 0.2 ns, committed 11.8 ns, apply 58.1 ns, take 0.2 ns; of the seal, the CRC alone 36.2 ns (timed again outside the step's clock)
+PK2 kernel's whole step,  8 writers: median 489.8 ns a record; ask read 121.4 ns, judge 255.6 ns, seal 35.8 ns, appended 0.2 ns, committed 12.2 ns, apply 66.0 ns, take 0.2 ns; of the seal, the CRC alone 35.0 ns (timed again outside the step's clock)
+PK2 kernel's whole step, 64 writers: median 633.9 ns a record; ask read 116.9 ns, judge 397.5 ns, seal 35.2 ns, appended 0.2 ns, committed 12.5 ns, apply 70.5 ns, take 0.2 ns; of the seal, the CRC alone 34.1 ns (timed again outside the step's clock)
+ok PK2 clock check, the median of the rounds, a record: kernel 1 glue 4.1 ns, CRC alone 36.2 ns (seal 36.6 ns); kernel 8 glue 4.4 ns, CRC alone 35.0 ns (seal 35.8 ns); kernel 64 glue 4.3 ns, CRC alone 34.1 ns (seal 35.2 ns); best glue 0.7 ns (glue from 0 to 15.0 ns)
+FAIL PK2 at  1 writer : the kernel's whole step over best's at 10000 rows, median 2.898 times (rounds 1.760 to 4.519; bar 1.800)
+FAIL PK2 at  8 writers: the kernel's whole step over best's at 10000 rows, median 4.067 times (rounds 2.283 to 5.913; bar 1.800)
+FAIL PK2 at 64 writers: the kernel's whole step over best's at 10000 rows, median 5.134 times (rounds 3.124 to 6.737; bar 1.800)
+PK3 frame: made 1 group of 1000000 rows through the door and best's store through its pieces in 2042 ms (not timed)
+PK3 clock check: after the untimed round, a record: kernel 1 glue 5.3 ns, CRC alone 24.8 ns (seal 26.2 ns); best glue 1.1 ns (glue from 0 to 15.0 ns)
+PK3 step check: after a round of each form, all 1000000 rows agree in value, kernel and best, and each form took 511923 of 512000 asks, the rest refused by their version guard
+PK3 step round  0: kernel 1 679.0 ns, best 286.8 ns
+PK3 step round  1: kernel 1 498.5 ns, best 195.3 ns
+PK3 step round  2: kernel 1 518.7 ns, best 240.1 ns
+PK3 step round  3: kernel 1 725.0 ns, best 245.5 ns
+PK3 step round  4: kernel 1 805.2 ns, best 222.5 ns
+PK3 step round  5: kernel 1 534.4 ns, best 222.8 ns
+PK3 step round  6: kernel 1 473.8 ns, best 201.2 ns
+PK3 step round  7: kernel 1 690.9 ns, best 208.9 ns
+PK3 step round  8: kernel 1 440.3 ns, best 175.2 ns
+PK3 step round  9: kernel 1 534.4 ns, best 216.3 ns
+PK3 step round 10: kernel 1 447.3 ns, best 198.2 ns
+PK3 step round 11: kernel 1 610.7 ns, best 211.7 ns
+PK3 step round 12: kernel 1 643.2 ns, best 241.6 ns
+PK3 step round 13: kernel 1 484.8 ns, best 186.6 ns
+PK3 step round 14: kernel 1 554.7 ns, best 222.7 ns
+PK3 step round 15: kernel 1 497.4 ns, best 236.5 ns
+PK3 step round 16: kernel 1 486.7 ns, best 196.1 ns
+PK3 step round 17: kernel 1 457.3 ns, best 197.7 ns
+PK3 step round 18: kernel 1 544.6 ns, best 326.5 ns
+PK3 step round 19: kernel 1 724.9 ns, best 317.5 ns
+PK3 step round 20: kernel 1 515.0 ns, best 194.2 ns
+PK3 best's whole step: median 216.3 ns a record; ask read 27.7 ns, judge 135.4 ns, close 0.3 ns, apply 53.6 ns, take 0.3 ns
+PK3 kernel's whole step,  1 writer : median 534.4 ns a record; ask read 81.7 ns, judge 258.2 ns, seal 25.7 ns, appended 0.2 ns, committed 12.7 ns, apply 146.4 ns, take 0.2 ns; of the seal, the CRC alone 24.9 ns (timed again outside the step's clock)
+ok PK3 clock check, the median of the rounds, a record: kernel 1 glue 4.5 ns, CRC alone 24.9 ns (seal 25.7 ns); best glue 0.9 ns (glue from 0 to 15.0 ns)
+FAIL PK3 field writes on 2-field rows, the kernel's whole step over best's at 1 writer: median 2.481 times (rounds 1.668 to 3.617) (bar 2.437)
+PK4 frame: made a leading group and a follower of 1000000 rows through the door, and best's leader and follower through its pieces, in 2842 ms (not timed)
+PK4 check: after a round of each form, all 1000000 rows agree in value, the kernel's follower and best's, and each follower applied the 511923 records its leader took
+PK4 round  0: kernel's follower 924.8 ns, best's 236.6 ns
+PK4 round  1: kernel's follower 938.1 ns, best's 215.5 ns
+PK4 round  2: kernel's follower 901.6 ns, best's 281.3 ns
+PK4 round  3: kernel's follower 983.3 ns, best's 245.9 ns
+PK4 round  4: kernel's follower 926.6 ns, best's 217.4 ns
+PK4 round  5: kernel's follower 960.8 ns, best's 262.9 ns
+PK4 round  6: kernel's follower 853.8 ns, best's 232.9 ns
+PK4 round  7: kernel's follower 940.6 ns, best's 225.4 ns
+PK4 round  8: kernel's follower 974.4 ns, best's 251.8 ns
+PK4 round  9: kernel's follower 974.4 ns, best's 246.6 ns
+PK4 round 10: kernel's follower 1317.5 ns, best's 323.0 ns
+PK4 round 11: kernel's follower 1028.5 ns, best's 332.6 ns
+PK4 round 12: kernel's follower 1085.6 ns, best's 256.4 ns
+PK4 round 13: kernel's follower 966.5 ns, best's 206.1 ns
+PK4 round 14: kernel's follower 1124.7 ns, best's 252.9 ns
+PK4 round 15: kernel's follower 1236.0 ns, best's 236.4 ns
+PK4 round 16: kernel's follower 1040.8 ns, best's 203.7 ns
+PK4 round 17: kernel's follower 1014.6 ns, best's 226.1 ns
+PK4 round 18: kernel's follower 1042.5 ns, best's 213.8 ns
+PK4 round 19: kernel's follower 1085.4 ns, best's 234.2 ns
+PK4 round 20: kernel's follower 1015.3 ns, best's 269.6 ns
+PK4 apply from bytes and take, a record: the kernel's follower median 983.3 ns, best's 236.6 ns
+ok PK4 a follower's apply from bytes and take, the kernel's over best's: median 4.173 times (rounds 3.092 to 5.227) (bar 4.278)
+PK6 frame: made two groups of 1000000 rows through the door in 1641 ms (not timed)
+PK6 check: after a round of each form, each answered every ask and handed on a notice for each it took, and the lag's guards refused more: 512000 asks, with the lag 511730 taken, with none 511923
+PK6 round  0: the apply with the commit at once 81.5 ns, 4 batches late 118.5 ns; whole step 554.4 ns and 548.7 ns
+PK6 round  1: the apply with the commit at once 72.0 ns, 4 batches late 93.4 ns; whole step 489.6 ns and 486.3 ns
+PK6 round  2: the apply with the commit at once 99.3 ns, 4 batches late 110.8 ns; whole step 631.1 ns and 564.7 ns
+PK6 round  3: the apply with the commit at once 75.6 ns, 4 batches late 136.2 ns; whole step 500.2 ns and 631.5 ns
+PK6 round  4: the apply with the commit at once 82.8 ns, 4 batches late 112.7 ns; whole step 542.9 ns and 566.8 ns
+PK6 round  5: the apply with the commit at once 89.1 ns, 4 batches late 99.2 ns; whole step 590.6 ns and 548.6 ns
+PK6 round  6: the apply with the commit at once 96.3 ns, 4 batches late 130.9 ns; whole step 611.2 ns and 620.7 ns
+PK6 round  7: the apply with the commit at once 113.0 ns, 4 batches late 106.2 ns; whole step 716.3 ns and 558.9 ns
+PK6 round  8: the apply with the commit at once 114.3 ns, 4 batches late 98.1 ns; whole step 717.6 ns and 549.4 ns
+PK6 round  9: the apply with the commit at once 97.6 ns, 4 batches late 176.7 ns; whole step 624.3 ns and 817.4 ns
+PK6 round 10: the apply with the commit at once 55.9 ns, 4 batches late 65.1 ns; whole step 388.6 ns and 401.4 ns
+PK6 round 11: the apply with the commit at once 79.1 ns, 4 batches late 152.8 ns; whole step 522.3 ns and 644.3 ns
+PK6 round 12: the apply with the commit at once 108.8 ns, 4 batches late 68.8 ns; whole step 683.3 ns and 427.1 ns
+PK6 round 13: the apply with the commit at once 96.0 ns, 4 batches late 108.0 ns; whole step 624.2 ns and 593.4 ns
+PK6 round 14: the apply with the commit at once 68.6 ns, 4 batches late 105.1 ns; whole step 478.5 ns and 538.5 ns
+PK6 round 15: the apply with the commit at once 67.1 ns, 4 batches late 96.8 ns; whole step 448.7 ns and 520.7 ns
+PK6 round 16: the apply with the commit at once 69.3 ns, 4 batches late 80.4 ns; whole step 462.6 ns and 477.8 ns
+PK6 round 17: the apply with the commit at once 70.7 ns, 4 batches late 82.6 ns; whole step 465.2 ns and 483.6 ns
+PK6 round 18: the apply with the commit at once 82.9 ns, 4 batches late 98.7 ns; whole step 551.2 ns and 497.0 ns
+PK6 round 19: the apply with the commit at once 80.0 ns, 4 batches late 135.4 ns; whole step 537.9 ns and 660.7 ns
+PK6 round 20: the apply with the commit at once 79.0 ns, 4 batches late 113.5 ns; whole step 520.5 ns and 613.4 ns
+PK6 apply a record: with the commit at once median 81.5 ns, 4 batches late 106.2 ns
+FAIL PK6 the apply 4 batches late over the apply at once, the kernel against itself: median 1.295 times (rounds 0.632 to 1.931) (bar 1.268)
+huge pages: system always [madvise] never, this process AnonHugePages 0 kB
+FAIL kernel-vs-best: a reading above went over its bar, a finding to look into, never a reason to loosen
