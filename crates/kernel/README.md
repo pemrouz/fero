@@ -26,8 +26,8 @@ step B2, the fold and the apply from bytes, step B4, the judge with
 its tables and the open batch, step B5, the seal, the tail, the
 commit and the apply from tail rows, step B6, the gain, the loss,
 the drop and the cut, step B7, the take, the listen and the reads
-as of the last take, step B8, a call's take, step D1, and the hand-in,
-step D2 (below).
+as of the last take, step B8, a call's take, step D1, the hand-in,
+step D2, and `retry` behind a live call, step D3 (below).
 
 - `Group::step(chunks, input, effects)` is the one way in that changes a
   group. It clears the `Effects` it is given (keeping their room), matches
@@ -487,9 +487,9 @@ Built in step D1, the first step of stage D.
   applied mark and keeps `skipped`; it writes no row and makes no
   notice. A gain's fold of one does the same at the log end and makes no
   running call.
-- **Until step D3** the kernel judges an ask behind a live call as any
-  other ask: `retry` behind a live call is not built yet, which is the
-  control `ka-c0`'s form.
+- **An ask behind a live call** is refused `retry` since step D3
+  (below). Until then the kernel judged it as any other ask, which is
+  the control `ka-c0`'s form.
 
 `tests/calls.rs` holds them, through the door: a call's take, with its
 record's bytes, its mark and its going up at the next take; a follower's
@@ -582,6 +582,65 @@ each step of its steady run (CP1). The simulator's six hand-in tables
 and its seeded tests with hand-ins against the model's path drive them
 too ([sim](../sim/README.md)).
 
+## `retry` behind a live call
+
+Built in step D3, the last step of stage D's code. DESIGN 2.5 has the
+rules, each written before its code.
+
+- `run_stream.rs`: while a run of a writer's call to a partition is
+  **live**, a later ask of that writer to that partition is refused
+  `retry` (SHAPES 11.7's 142), at once (`stream-numbers.16`; off: the
+  ask is judged by the steps below, as any other). A writer is a stream.
+  A run is live while it is among the running calls and no hand-in has
+  ended it. So it is live from its take until its handler's end, not
+  until its answer leaves, and a run gone at a loss or at a drop holds
+  nothing back. The running calls hold only the calls taken in the term
+  the copy leads in, so a call taken under an earlier leader is never
+  live.
+- **A partition's name** is the tag and the payload of the first step of
+  a row key (SHAPES 5.1). Two partitions can share a slot, so the slot
+  alone would refuse too much; and a text step and a number step can
+  hold the same bytes, so the tag is part of the name. Each running call
+  keeps its partition's name beside its stream (`calls.rs`). The names
+  sit end to end in one buffer of the running calls' own, in the order
+  taken, and when a call leaves, the names after it move down. The room
+  is used again.
+- **Where the check sits.** It is step 4 of the judge's order (DESIGN
+  2.5): after the stream check's repeat and `gap`, before a call's take,
+  before the asks slice 1 leaves out and before the shape check. A write
+  and a call from outside are checked alike. A hand-in's write is never
+  checked: it is the run's own.
+- **The answer** goes to the ask's own reply token and copy number, with
+  no version and no server, and rests on nothing. The judgement is
+  `Retry`, with no stamp and the stream's mark as it stands. Nothing
+  changes: no record, no sequence, no mark, no kept answer, no tail row,
+  and for a call no run. So a copy of the ask is judged afresh: `retry`
+  again while the run is live, and by the steps below once it is not.
+- **The cost.** With no call running the check is one test, that the
+  running calls are empty, and no walk. While calls run, an ask from
+  outside walks them once: a run's stream is compared first, then
+  whether its handler has ended, then its name's bytes.
+- **The control.** With `stream-numbers.16` off for a whole run the
+  kernel is the leader-path page's control `ka-c0`. Off in a run of
+  `kag-c0` it is that page's plant s19.
+
+`tests/run_stream.rs` holds them, through the door: the refusal field by
+field, and that it changes nothing the door shows; a copy of a refused
+ask, judged afresh; a run live until its handler's end and not until its
+answer leaves; another writer and another partition, which wait for
+nothing; a name of many bytes, of no byte and of a number, and a text
+and a number of one byte; each run's own name when another run leaves; a
+run gone at a loss, and a call of an earlier term; a run gone at a drop,
+and one that stays; a repeat and a `gap`, answered first; an ask slice 1
+leaves out, refused `retry` first; a hand-in's write, never refused,
+also under `stream-numbers.12`'s off form, in a copy of the test's
+binary; the rule switched off; and, with the `tally` feature, the names'
+room given back each way a call leaves. The simulator's four `retry`
+tables and its seeded tests under `kag-c0` and under the control drive
+them too ([sim](../sim/README.md)). `tests/alloc.rs`'s steady run (CP1)
+takes each of its calls behind the one before, so it is red since this
+step, until its draw changes ([STATUS](../../STATUS.md), open bugs).
+
 ## Rules the crate keeps
 
 - `#![no_std]`, with `alloc`. It depends on `wire` and `rule` only, with no
@@ -617,9 +676,9 @@ too ([sim](../sim/README.md)).
   the two builds) or `debug_assertions`, and no `cfg_select!`. The native
   build is 64-bit and the WASM build 32-bit, and the two must run the same
   code.
-- The take copies an ask's change once (CP2 of DESIGN 5.5). In its four
-  files, `judge.rs`, `batch.rs`, `tail.rs` and `calls.rs`, a word that
-  copies bytes or makes a
+- The take copies an ask's change once (CP2 of DESIGN 5.5). In its six
+  files, `judge.rs`, `batch.rs`, `tail.rs`, `calls.rs`, `hand.rs` and
+  `run_stream.rs`, a word that copies bytes or makes a
   buffer (`to_vec`, `extend_from_slice`, `push`, `Vec`, `wire`'s writers
   and the like) stands only at the sites the check lists, each with how
   many times and why it is no second copy. A copy into a buffer of its

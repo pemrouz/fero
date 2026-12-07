@@ -128,15 +128,16 @@ listen and the reads among them, so a writes-only seed runs whole: `lead base 1 
 --writes-only --path kernel` ends `ok lead base kag-c0: 2 seeds, writes-only, kernel path`, and
 `lead-scripts --option kag-c0 --writes-only --path kernel` ends `ok lead scripts kag-c0: 10 of 10,
 writes-only, kernel path`. With calls, `lead-scripts --option kag-c0 --path kernel` ends `FAILED
-lead scripts kag-c0: 18 of 21, kernel path`. Since step D1 the kernel takes a call, and since step
-D2 a hand-in, so every input is built and a script with a call runs past its hand-ins: the 7 that
-stopped at their first hand-in pass. `call-behind` and `nest-pipe`
-stop at the `judge` monitor on an ask behind a live call, which the plain model refuses `retry`
-and the kernel takes until step D3; and `remove-add-write` fails since the free list it needs is
-the model's alone (slice 3). A whole seed with calls stops red at the first such ask.
+lead scripts kag-c0: 20 of 21, kernel path`, and exits 1. Since step D1 the kernel takes a call,
+since step D2 a hand-in, and since step D3 it refuses an ask behind a live call `retry`, as the
+plain model does, so `call-behind` and `nest-pipe` pass too. Only `remove-add-write` fails, since
+the free list it needs is the model's alone (slice 3). A whole seed with calls runs to its end:
+`lead calls 1 2 --option kag-c0 --path kernel` ends `ok lead calls kag-c0: 2 seeds, kernel path`.
 On the kernel's path `lead-cover` needs `--path kernel` too, or it fails the sweep's files as run on
-the other path. Only `kag-c0` is built for the kernel, and on the kernel's path a model's plant is
-refused by name (a call is judged since step D1, and a hand-in since step D2).
+the other path. `kag-c0` is built for the kernel, and since step D3 the kernel's path runs the
+control `ka-c0` too, as `kag-c0` with `stream-numbers.16` switched off for the whole run; any other
+option is refused by name. On the kernel's path a model's plant is refused by name, and so is a
+kernel plant under the control, since the switch holds one rule id.
 
 `lead-plants --path kernel` (since step B9; the design, 4.5 and B9's row) runs `sim`'s `KERNEL_PLANTS`,
 one row for each of the 28 rule ids the kernel can switch off, writes-only on `kag-c0`, the one option
