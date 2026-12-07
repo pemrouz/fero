@@ -118,7 +118,7 @@ const put = (w: Writer, v: unknown, around: number): void => {
   }
 }
 
-/** Puts a JavaScript value. A refusal may leave part of it written: the caller drops the writer's tail. */
+/** Puts a JavaScript value. A refusal leaves the writer as it was. */
 export const putValue = (w: Writer, v: unknown): void => {
   const n = w.n
   try {

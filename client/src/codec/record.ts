@@ -160,7 +160,7 @@ export const putRecord = (w: Writer, rec: LogRecord): void => {
       const nb = body.numbers
       checkNumber(nb.number, 'number')
       checkNumber(nb.floor, 'floor')
-      if (!(nb.stream >= 0n && nb.stream < 1n << 64n)) throw new Refused('Unencodable', `a stream of ${nb.stream}`)
+      if (!(typeof nb.stream === 'bigint' && nb.stream >= 0n && nb.stream < 1n << 64n)) throw new Refused('Unencodable', `a stream of ${String(nb.stream)}`)
       w.u64(nb.stream)
       w.varint(nb.number)
       w.varint(nb.floor)
