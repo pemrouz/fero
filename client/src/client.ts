@@ -130,7 +130,7 @@ export class Client {
     const print = printer()
     this.#fault = opts.fault ?? ((link, e) => print(`link ${link}`, e))
     this.#now = opts.now ?? 0
-    this.session = new Stream(sessionId(), false)
+    this.session = this.#own(new Stream(sessionId(), false))
     const b = randomBytes(2)
     this.span = 1000 + (((b[0] as number) | ((b[1] as number) << 8)) % 1001)
   }
@@ -287,7 +287,7 @@ export class Client {
     const handle = new Handle<unknown>(res.name)
     const call = ++stream.calls
     const a: Attempt = {
-      kind, stream, slot, number, call, marked, body, again, rows, path, key,
+      kind, stream, slot, number, call, life: stream.life, marked, body, again, rows, path, key,
       name: { stream: stream.id, slot, number, call },
       resource: res.name, holder, made: this.#now, copies: 0, state: 'new', at: this.#now, wait: null, left: false, clear: false, unsure: false, last: null,
       end: (ok, value) => handle.end(ok, value),
@@ -298,7 +298,24 @@ export class Client {
   }
 
   /** A caller-supplied stream (pick 19): its caller names its id and gives its numbers. */
-  stream(id: bigint): Stream { return new Stream(id, true) }
+  stream(id: bigint): Stream { return this.#own(new Stream(id, true)) }
+
+  /** Takes `s` as one of this client's streams: at its new life, its old life's open attempts end. */
+  #own(s: Stream): Stream {
+    s.onLife = () => this.#oldLives()
+    return s
+  }
+
+  /**
+   * Ends each open attempt of a stream's old life `unknown` (2.7), outcome `unknown` once a copy
+   * left and `refused` before. Its number is the old life's, forgotten, so it is no hole.
+   */
+  #oldLives(): void {
+    for (const a of this.#open) {
+      if (a.state === 'done' || a.life === a.stream.life) continue
+      this.#end(a, false, new FeroError({ code: 'unknown', outcome: a.left ? 'unknown' : 'refused', resource: a.resource, key: a.key, attempt: a.name, detail: 'its stream began a new life' }), false)
+    }
+  }
 
   // ---- Handles and destroy (`open.6`'s half) ----
 
@@ -695,7 +712,8 @@ export class Client {
   #end(a: Attempt, ok: boolean, value: unknown, hole: boolean): void {
     if (a.state === 'done') return
     a.state = 'done'
-    if (a.slot !== null) a.stream.settle(a.resource, a.slot, a.number, hole)
+    // An old life's number is forgotten with its life: it settles nothing in the new one.
+    if (a.slot !== null && a.life === a.stream.life) a.stream.settle(a.resource, a.slot, a.number, hole)
     a.end(ok, value)
   }
 

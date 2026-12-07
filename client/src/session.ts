@@ -51,6 +51,10 @@ export class Stream {
   readonly given: boolean
   /** Its count of its attempts in this life: each attempt's call id (SHAPES 2; card 0011 question 2's (B)). */
   calls = 0
+  /** Its count of lives: an attempt of an older life is ended, never sent under the new id. */
+  life = 0
+  /** Told at each new life: the client ends the old life's open attempts. */
+  onLife: (() => void) | null = null
   /** Per resource, per slot. */
   #slots = new Map<string, Map<number, Slot>>()
   /** Per resource and slot, the last number of the life before this one. */
@@ -143,13 +147,19 @@ export class Stream {
   /** The open numbers of resource `res`'s `slot`, lowest first. */
   open(res: string, slot: number): readonly bigint[] { return this.#slot(res, slot).open }
 
-  /** A new life under a new id: its numbers are forgotten, and each slot's first ask names 0 before it (`stream-numbers.3`). */
+  /**
+   * A new life under a new id: its numbers are forgotten, and each slot's first ask names 0
+   * before it (`stream-numbers.3`). The old life's open attempts end `unknown` (2.7): none goes
+   * out under the new id, where its number could be one the new life gives again.
+   */
   newLife(id: bigint): void {
     this.#prior.clear()
     for (const [res, slots] of this.#slots) this.#prior.set(res, new Map([...slots].map(([slot, s]) => [slot, s.last])))
     this.#slots.clear()
     this.id = id
     this.calls = 0
+    this.life++
+    this.onLife?.()
   }
 }
 
@@ -196,6 +206,8 @@ export interface Attempt {
   readonly number: bigint
   /** Its call id: the stream's count of its attempts (card 0011 question 2's (B)). */
   readonly call: number
+  /** The stream's life it was made in. */
+  readonly life: number
   /** Bit 6: a deriver's marked write, or a bare mark. */
   readonly marked: boolean
   /** The item or the call's method and argument, encoded once (`write-surface.2`). */

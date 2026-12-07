@@ -397,6 +397,41 @@ test('a new life: each slot\'s first ask names 0 before it (stream-numbers.3)', 
   assert.deepEqual([s.last().ask.numbers.stream, s.last().ask.numbers.number, s.last().ask.numbers.before], [0x7an, 7, 0])
 })
 
+test('a new life ends the old life\'s open asks unknown: none goes out under the new id, and a number given again is new', async () => {
+  const { s, res } = await manual()
+  const st = s.client.stream(0x77n)
+  const k = keyIn(0)
+  const h = s.client.write(res, [k], 'update', 1, undefined, { stream: st, number: 5n }) as Handle<Ack>
+  await settle()
+  st.newLife(0x99n)
+  assert.deepEqual(await codeOf(h), ['unknown', 'unknown'], 'its copy left, so it may have committed')
+  s.tick(s.client.span)
+  assert.equal(s.got.filter((g) => g.ask.numbers.stream === 0x99n).length, 0, 'the old life\'s write never goes under the new id')
+  const h2 = s.client.write(res, [k], 'update', 2, undefined, { stream: st, number: 5n }) as Handle<Ack>
+  await settle()
+  assert.deepEqual([s.last().ask.numbers.stream, s.last().ask.numbers.number, s.last().ask.copy, s.last().ask.numbers.before, s.last().ask.numbers.floor], [0x99n, 5, 0, 0, 5])
+  await answer(s, s.last(), { version: { epoch: 0, seq: 1 } })
+  assert.equal(await settled(h2), true)
+})
+
+test('a new life counts its attempts from 1 again (card 0011 question 2\'s (B))', async () => {
+  answerForTests({ attemptText: 'call-id' })
+  try {
+    const { s, res } = await manual()
+    s.auto.writes = true
+    const st = s.client.stream(0x7bn)
+    const k = keyIn(0)
+    await (s.client.write(res, [k], 'update', 1, undefined, { stream: st, number: 1n }) as Handle<Ack>)
+    const a2 = await (s.client.write(res, [k], 'update', 1, undefined, { stream: st, number: 2n }) as Handle<Ack>)
+    assert.equal(a2.attempt, `${streamHex(0x7bn)}-2`)
+    st.newLife(0x7cn)
+    const b1 = await (s.client.write(res, [k], 'update', 1, undefined, { stream: st, number: 1n }) as Handle<Ack>)
+    assert.equal(b1.attempt, `${streamHex(0x7cn)}-1`)
+  } finally {
+    answerForTests({ attemptText: null })
+  }
+})
+
 test('a deriver\'s marked write: its numbers are marks, and a conflict on copy 0 is logged, no hole (srchi-marks.6)', async () => {
   const { s, res } = await manual()
   const st = s.client.stream(MARK_STREAM | 3n)
