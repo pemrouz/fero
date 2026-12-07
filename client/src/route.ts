@@ -37,6 +37,12 @@ export class Routes {
     return g.leader ?? (g.members[g.turn % g.members.length] as string)
   }
 
+  /** The groups the layout names, rising. */
+  groups(): number[] { return [...this.#groups.keys()].sort((a, b) => a - b) }
+
+  /** A group's members' addresses, in the layout's order. */
+  members(group: number): readonly string[] { return this.#groups.get(group)?.members ?? [] }
+
   /** Every address the layout names, in its order. */
   addresses(): string[] { return [...new Set([...this.#groups.values()].flatMap((g) => g.members))] }
 

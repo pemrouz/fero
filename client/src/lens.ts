@@ -4,8 +4,8 @@
 // writes the field named `set`. The seven probe names read undefined on every lens, so a lens
 // is never a promise and awaiting one gives it back (`lens.3`).
 //
-// The verbs: `set(value, opts)` and `remove(opts)` write; `get` and `connect` are step C5's;
-// `at` is slice 4's (`lens.4`), refused `bad-path`; `changes`, `past` and `batch` (slice 4) and
+// The verbs: `set(value, opts)` and `remove(opts)` write; `get()` reads once and `connect()`
+// keeps a value live (client.ts, select.ts); `at` is slice 4's (`lens.4`), refused `bad-path`; `changes`, `past` and `batch` (slice 4) and
 // `scan` (slice 8) are refused `no-such-method` with no trip (2.11). Any other called step is
 // a method call (2.6). An assignment is `set` with no answer, and `delete` is `remove`: a
 // refusal at issue throws there and then (pick 21). `String(lens)` and a template give the
@@ -52,6 +52,10 @@ export interface LensHost {
   write(steps: readonly unknown[], verb: 'set' | 'remove', value: unknown, opts: unknown, assign: boolean): unknown
   /** A method call at `steps`. */
   call(steps: readonly unknown[], method: string, arg: unknown): unknown
+  /** `get()` at `steps`: a promise of the value. */
+  get(steps: readonly unknown[], args: readonly unknown[]): unknown
+  /** `connect()` at `steps`: a live link's handle. A refusal at issue throws. */
+  connect(steps: readonly unknown[], args: readonly unknown[]): unknown
 }
 
 /** Where the verb of a called lens sits: its last step. */
@@ -96,7 +100,8 @@ export const lens = (host: LensHost, path: readonly string[]): unknown => {
       switch (verb) {
         case 'set': return host.write(steps, 'set', args[0], args[1], false)
         case 'remove': return host.write(steps, 'remove', undefined, args[0], false)
-        case 'get': case 'connect': throw new Error(`fero: ${verb}() is not built yet`)
+        case 'get': return host.get(steps, args)
+        case 'connect': return host.connect(steps, args)
         case 'at': throw refused('bad-path', host.name, { key: steps, detail: 'at()', hint: 'Step with the lens itself: at() is not built yet.' })
         default: {
           if (LATER.has(verb)) throw refused('no-such-method', host.name, { key: steps, detail: `${verb}()`, hint: `${verb}() is not built yet.` })

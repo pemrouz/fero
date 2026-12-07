@@ -7,7 +7,8 @@
 // link its ask went out on. An ask is put only on a link that is up, in the drain that seals
 // it, so no copy waits on a link: one that would outlive its attempt could leave after the
 // attempt ended. The messages of one turn leave in one frame, or in more only past the frame
-// cap (`write-surface.13`). A frame the codec refuses, by its checksum or any read, closes the
+// cap (`write-surface.13`). The live link's `SUB`s and `END`s go the same way, each `SUB`
+// numbered by the link from 0 (SHAPES 7.6 field 1). A frame the codec refuses, by its checksum or any read, closes the
 // link (`links.3`); client.ts closes it.
 import { rule } from './rule.ts'
 import { randomBytes } from './world.ts'
@@ -39,6 +40,12 @@ export class Link {
   readonly asks = new Map<number, Sent>()
   /** The resources whose check rode an ASK here (2.2: "a check on another link"). */
   readonly checked = new Set<string>()
+  /** The resources whose check was answered here: a `SUB` goes only on such a link (2.2; 2.14 pick 6). */
+  readonly known = new Set<string>()
+  /** The next subscription number (SHAPES 7.6 field 1): from 0, and none is named twice. */
+  nextSub = 0
+  /** Each subscription this link ever named, by number, so a late frame of an ended one is known. */
+  readonly subs = new Map<number, object>()
   /** The messages not sealed yet, one after another, and where each ends. */
   readonly #out = new Writer(256)
   readonly #ends: number[] = []
@@ -67,6 +74,16 @@ export class Link {
     this.asks.set(ask, sent)
     this.#pending.push(sent)
     return ask
+  }
+
+  /**
+   * Puts one message of the live link, a `SUB` or an `END`, written whole by `put` (select.ts).
+   * Only on a link that is up: the drain that puts it seals it.
+   */
+  message(put: (w: Writer) => void): void {
+    if (this.state !== 'up') throw new Error(`fero: a message put on link ${this.id}, which is not up`)
+    put(this.#out)
+    this.#ends.push(this.#out.n)
   }
 
   /** Whether messages wait to leave. */

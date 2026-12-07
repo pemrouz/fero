@@ -292,8 +292,12 @@ test('what slice 1 leaves out is refused where it is called, and its hint says i
   throwsCode(() => lens.past(), 'no-such-method', /not built yet/)
   throwsCode(() => lens.batch([]), 'no-such-method', /not built yet/)
   throwsCode(() => lens.scan(), 'no-such-method', /not built yet/)
-  assert.throws(() => lens.get(), /get\(\) is not built yet/)
-  assert.throws(() => lens.connect(() => {}), /connect\(\) is not built yet/)
+  // get's and connect's options: get() and connect() themselves are built (select.test.ts).
+  const g = await fails(lens.get({ consistency: 'any' }))
+  assert.equal(g.code, 'bad-arg')
+  assert.match(g.hint, /not built yet/)
+  throwsCode(() => lens.connect({ signal: null }), 'bad-target', /not built yet/)
+  throwsCode(() => lens.connect(5), 'bad-arg', /not built yet/)
   for (const opts of [{ ttl: 5 }, { while: 'session' }, { once: 'x' }, { timeout: 5 }, { if: { equals: 1 } }, { if: { version: '11', equals: 1 } }, { from: {} }, 5]) {
     const e = await fails(f.set(['k'], 1, opts))
     assert.equal(e.code, 'bad-arg', JSON.stringify(opts))
@@ -315,7 +319,8 @@ test('no hint or message a user reads names a build step or a slice', async () =
   }
   const tryIt = (fn: () => unknown): void => { try { fn() } catch (e) { take(e) } }
   for (const fn of [() => lens.at('x'), () => lens.changes(), () => lens.past(), () => lens.batch([]), () => lens.scan(),
-    () => lens.get(), () => lens.connect(() => {}), () => (f.data as Any).filter(1)]) tryIt(fn)
+    () => lens.connect({ until: 1 }), () => lens.connect(5), () => (f.data as Any).filter(1)]) tryIt(fn)
+  take(await fails(lens.get({ consistency: 'any' })))
   for (const w of [f.set(['k'], 1n), f.set(['k'], () => 1), f.set(['k'], 1, { ttl: 1 }), f.set(['k'], 1, { if: { equals: 1 } })]) take(await fails(w))
   const h = f.set(['k'], 1)
   take(await fails(h.received))

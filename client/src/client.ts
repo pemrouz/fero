@@ -14,22 +14,29 @@
 // head; its answer is read by 2.4's table, the rows of it that are a stream's in session.ts
 // and the routing's in route.ts. A process has one client and one session, shared by every
 // resource it opens (API 7; pick 3).
+import { rule } from './rule.ts'
 import { randomBytes } from './world.ts'
-import { printer } from './fault.ts'
+import { type Printer, printer } from './fault.ts'
 import { type AskHead, type AskNumbers } from './codec/ask.ts'
 import { type Answer, type CheckAnswer, readAnswer } from './codec/answer.ts'
 import { type Change, type Step } from './codec/change.ts'
 import { Refused } from './codec/num.ts'
-import { ANSWER, HELLO, PING, VERSION, type Message } from './codec/frame.ts'
+import { ANSWER, DELTA, END as END_VERB, HELLO, PING, SNAP, VERSION, type Message } from './codec/frame.ts'
 import { readHello, readPing } from './codec/link.ts'
 import { SLOTS, slotOfStep } from './codec/slot.ts'
-import { versionText } from './codec/version.ts'
+import { type Parts, versionText } from './codec/version.ts'
 import { Link } from './link.ts'
 import { Routes, notNow } from './route.ts'
 import { type Attempt, Stream, gapAgain, isLatest, leftOut, sessionId } from './session.ts'
 import { Ack, Handle, type Tally, bodyOf, encodeMark, encodeWrite, guardOf, hookOf, keyAtIssue, optsOf, stepBytes } from './write.ts'
 import { CALL_MS, callTarget, encodeCall, pastDeadline, unknownIsFinal } from './call.ts'
 import { isLens } from './lens.ts'
+import { type Net, Selections } from './select.ts'
+import { type Rt, runtime } from './data.ts'
+import { type FoldTally } from './fold.ts'
+import { atOrPast } from './positions.ts'
+import { callbackOf } from './connect.ts'
+import { getArgs } from './get.ts'
 import { DONE, END, EMPTY, GAP, MOVED, NO_LEADER, RETRY, STALE_ATTEMPT, UNKNOWN, WRONG_CLUSTER, FeroError, NEVER_LEFT, codeName, fromWire, refused, streamHex } from './error.ts'
 
 /** A write never sent within this long fails `timeout`, outcome `refused` (2.4; E15). */
@@ -92,7 +99,15 @@ interface Hint {
   wait: number | null
   /** Where a `moved` answer sent it, until that link is lost; else its seeds, by turn. */
   to: string | null
+  /**
+   * A link's own hint, for a `SUB` that waits on that link for its resource's check (2.14
+   * pick 6): it goes on that link alone, its answer refuses no open, and it ends with the link.
+   */
+  fixed: Link | null
 }
+
+/** A write's `done` that waits for a selection here to reach its version (`subscribe.25`). */
+interface Parked { readonly a: Attempt, readonly at: Parts, readonly ack: Ack }
 
 /** What a drain gives the driver: links to dial, frames to send, links to close. */
 export interface Drained {
@@ -111,6 +126,8 @@ export interface ClientOptions {
   fault?: (link: number, e: unknown) => void
   /** The client's time at the start, in the world's monotonic milliseconds. */
   now?: number
+  /** Where a throw from app code's callback goes: the fault printer unless given (2.14 pick 18). */
+  print?: Printer
 }
 
 /** A link's fault: a message the client cannot take. Its link closes (pick 15). */
@@ -131,6 +148,12 @@ export class Client {
   readonly session: Stream
   /** Frames sealed and items encoded, for the counted pins (pick 18). */
   readonly tally: Tally = { encodes: 0, frames: 0 }
+  /** `lane()` calls and commit objects made, for the counted pins (2.14 pick 20). */
+  readonly folds: FoldTally = { lanes: 0, commits: 0 }
+  /** The client's one `data` Runtime (2.14 pick 3). */
+  readonly rt: Rt = runtime()
+  /** Its selections, over every resource it reads (select.ts). */
+  readonly reads = new Selections()
   /** A write's resend span, drawn once per client from the world's bytes, 1,000 to 2,000 ms (pick 8). */
   readonly span: number
   readonly #wake: () => void
@@ -149,6 +172,10 @@ export class Client {
   readonly #mine = new WeakSet<Stream>()
   #dial: Drained['dial'] = []
   #close: Drained['close'] = []
+  /** The writes' answers that wait for a selection (`subscribe.25`). */
+  #parked: Parked[] = []
+  /** What the selections are given (select.ts). */
+  readonly #net: Net
 
   constructor(opts: ClientOptions) {
     this.project = opts.project
@@ -159,6 +186,21 @@ export class Client {
     this.session = this.#own(new Stream(sessionId(), false))
     const b = randomBytes(2)
     this.span = 1000 + (((b[0] as number) | ((b[1] as number) << 8)) % 1001)
+    const clock = (): number => this.#now
+    const session = (): bigint => this.session.id
+    this.#net = {
+      get now() { return clock() },
+      get session() { return session() },
+      rt: this.rt,
+      tally: this.folds,
+      linkTo: (address) => this.#linkTo(address),
+      isUp: (address) => this.#byAddress.get(address)?.state === 'up',
+      hint: (res, link) => { this.#linkHint(res, link) },
+      poke: () => { this.#poke() },
+      fault: (link, e) => { this.#fault(link, e) },
+      print: opts.print ?? print,
+      moved: (res) => { this.#settle(res) },
+    }
   }
 
   /** The client's time: its last tick's. */
@@ -191,8 +233,15 @@ export class Client {
   #register(name: string, seeds: readonly string[]): Resource {
     const res: Resource = { name, seeds: seeds.slice(), id: ZERO16, incarnation: 0, routes: null, learned: false, told: false, handles: 0, destroyed: false, listeners: [] }
     this.#resources.set(name, res)
-    this.#hints.push({ res, turn: 0, copies: 0, state: 'new', at: this.#now, wait: null, to: null })
+    this.#hints.push({ res, turn: 0, copies: 0, state: 'new', at: this.#now, wait: null, to: null, fixed: null })
     return res
+  }
+
+  /** A hint with `res`'s check on `link` alone, unless one is out there (2.14 pick 6). */
+  #linkHint(res: Resource, link: Link): void {
+    if (this.#hints.some((h) => h.fixed === link && h.res === res && h.state !== 'done')) return
+    this.#hints.push({ res, turn: 0, copies: 0, state: 'new', at: this.#now, wait: null, to: null, fixed: link })
+    this.#poke()
   }
 
   #emit(res: Resource, e: OpenEvent): void {
@@ -336,6 +385,45 @@ export class Client {
     return handle
   }
 
+  /**
+   * `connect()` on the root or at `steps` (2.9; 2.14 picks 13 and 14): its handle. Its arguments
+   * and its key are checked at issue, and a refusal throws there (2.11).
+   */
+  connect(at: Resource | Holder, steps: readonly unknown[], args: readonly unknown[]): unknown {
+    const { res, holder } = whose(at)
+    const name = res.name
+    if (res.destroyed || holder?.closed === true) throw refused('destroyed', name, { detail: 'connect() on a destroyed handle' })
+    const fn = callbackOf(name, args)
+    if (fn instanceof FeroError) throw fn
+    const key = this.#readKey(name, steps)
+    if (key instanceof FeroError) throw key
+    return this.reads.connect(this.#net, res, key.rows, key.path, fn)
+  }
+
+  /** `get()` on the root or at `steps` (2.14 pick 15): a promise of the value. */
+  get(at: Resource | Holder, steps: readonly unknown[], args: readonly unknown[]): Promise<unknown> {
+    const { res, holder } = whose(at)
+    const name = res.name
+    if (res.destroyed || holder?.closed === true) return Promise.reject(refused('destroyed', name, { detail: 'get() on a destroyed handle' }))
+    const bad = getArgs(name, args)
+    if (bad !== null) return Promise.reject(bad)
+    const key = this.#readKey(name, steps)
+    if (key instanceof FeroError) return Promise.reject(key)
+    return this.reads.get(this.#net, res, key.rows, key.path)
+  }
+
+  /** A read's key: none on the root; else a row and a path, checked as a write's key is. */
+  #readKey(name: string, steps: readonly unknown[]): { rows: string[], path: string[] } | FeroError {
+    if (steps.length === 0) return { rows: [], path: [] }
+    const key = keyAtIssue(name, steps, { type: 'remove', value: undefined })
+    if (key instanceof FeroError) return key
+    // A lens's steps are text; a number step names no row a client reads (7.2 item 4).
+    if (![...key.rows, ...key.path].every((s) => typeof s === 'string')) {
+      return refused('invalid-key', name, { key: key.text, detail: 'a number step in a read' })
+    }
+    return { rows: key.rows as string[], path: key.path as string[] }
+  }
+
   /** A caller-supplied stream (pick 19): its caller names its id and gives its numbers. */
   stream(id: bigint): Stream { return this.#own(new Stream(id, true)) }
 
@@ -411,6 +499,7 @@ export class Client {
    */
   destroy(res: Resource): boolean {
     if (res.destroyed) return false
+    this.reads.destroyed(this.#net, res)
     res.destroyed = true
     this.#resources.delete(res.name)
     this.#hints = this.#hints.filter((h) => h.res !== res)
@@ -481,9 +570,9 @@ export class Client {
     if (this.#due()) this.#poke()
   }
 
-  /** Whether a hint or an attempt is due to go. */
+  /** Whether a hint, an attempt or a subscription is due to go. */
   #due(): boolean {
-    return this.#hints.some((h) => this.#hintDue(h)) || this.#open.some((a) => this.#attemptDue(a))
+    return this.#hints.some((h) => this.#hintDue(h)) || this.#open.some((a) => this.#attemptDue(a)) || this.reads.due(this.#now)
   }
 
   /** A hint is due when new, when its wait has passed, or when its copy out had no answer in the resend span. */
@@ -507,11 +596,13 @@ export class Client {
   }
 
   /**
-   * The turn's output: what is due is put on its link, the hints first and then the attempts in
-   * the order made; then each link that is up seals its messages into its frame.
+   * The turn's output: what is due is put on its link, the subscriptions' `END`s and `SUB`s
+   * first, then the hints and then the attempts in the order made; then each link that is up
+   * seals its messages into its frame.
    */
   drain(): Drained {
     this.#woken = false
+    this.reads.send(this.#net)
     for (const h of this.#hints) if (this.#hintDue(h)) this.#sendHint(h)
     for (const a of this.#open) if (this.#attemptDue(a)) this.#send(a)
     this.#hints = this.#hints.filter((h) => h.state !== 'done')
@@ -551,7 +642,11 @@ export class Client {
 
   #sendHint(h: Hint): void {
     const res = h.res
-    const link = this.#linkTo(h.to ?? res.seeds[h.turn % res.seeds.length] as string)
+    if (h.fixed !== null && h.fixed.state === 'closed') {
+      h.state = 'done'
+      return
+    }
+    const link = h.fixed ?? this.#linkTo(h.to ?? res.seeds[h.turn % res.seeds.length] as string)
     if (link.state !== 'up') {
       h.state = 'wait'
       h.wait = link.id
@@ -638,6 +733,10 @@ export class Client {
         if (link.peer === null) throw new LinkFault('an ANSWER before the server\'s HELLO')
         this.#answer(link, readAnswer(m.flags, m.body))
         return
+      case SNAP: case DELTA: case END_VERB:
+        if (link.peer === null) throw new LinkFault('a message of the live link before the server\'s HELLO')
+        this.reads.message(this.#net, link, m)
+        return
       case PING:
         if (link.peer === null) throw new LinkFault('a PING before the server\'s HELLO')
         readPing(m.flags, m.body)
@@ -664,7 +763,7 @@ export class Client {
         throw new LinkFault(`a hint answered ${codeName(ans.code) ?? ans.code}`)
       }
       link.asks.delete(ans.ask)
-      this.#hintAnswer(sent.hint as Hint, ans)
+      this.#hintAnswer(link, sent.hint as Hint, ans)
       return
     }
     const a = sent.attempt
@@ -673,7 +772,13 @@ export class Client {
     if (ans.code === DONE && a.kind === 'mark' && ans.version !== null) throw new LinkFault('a bare mark\'s done with a version')
     link.asks.delete(ans.ask)
     const res = this.#resources.get(a.resource)
-    if (ans.check !== null && res !== undefined) this.#learn(res, ans.check)
+    if (ans.check !== null && res !== undefined) {
+      this.#learn(res, ans.check)
+      link.known.add(res.name)
+    }
+    // A position seen: a write's version, a refusal's current version (2.14 pick 11).
+    const seen = ans.code === DONE ? ans.version : ans.current
+    if (seen !== null && res !== undefined && a.slot !== null) this.reads.positions(this.#net, res).see(a.slot, seen)
     if (a.state === 'done' || !isLatest(sent.copy, a)) return
     a.last = ans.code
     const group = a.slot === null || res === undefined || res.routes === null ? null : res.routes.groupOf(a.slot)
@@ -682,7 +787,16 @@ export class Client {
         if (a.kind === 'call') this.#end(a, true, ans.result?.value, false)
         else {
           const version = ans.version === null ? undefined : versionText(ans.version.epoch, ans.version.seq)
-          this.#end(a, true, new Ack(a.key, version, ans.skipped, a.name), false)
+          const ack = new Ack(a.key, version, ans.skipped, a.name)
+          const at = ans.version
+          // Under a selection here, it waits until the selection has its version (`subscribe.25`).
+          // Off, it resolves at its answer.
+          if (at !== null && rule('subscribe.25', () => this.#waits(a, at), false)) {
+            this.#end(a, true, ack, false, true)
+            this.#parked.push({ a, at, ack })
+          } else {
+            this.#end(a, true, ack, false)
+          }
         }
         return
       case GAP: {
@@ -737,14 +851,28 @@ export class Client {
     })
   }
 
-  #hintAnswer(h: Hint, ans: Answer): void {
+  #hintAnswer(link: Link, h: Hint, ans: Answer): void {
     if (h.state === 'done') return
     const res = h.res
     if (ans.code === DONE && ans.check !== null) {
       h.state = 'done'
       this.#learn(res, ans.check)
+      link.known.add(res.name)
       res.learned = true
       this.#tellLearned()
+      // A SUB that waited for this check may go.
+      if (this.reads.due(this.#now)) this.#poke()
+      return
+    }
+    if (h.fixed !== null) {
+      // A link's own hint: again on that link, or, refused, each subscription waiting on it stops.
+      if (ans.code === RETRY || ans.code === NO_LEADER || ans.code === MOVED || (ans.code >= 70 && ans.code < 90)) {
+        h.state = 'again'
+        h.at = this.#now + Math.max(ans.retryAfter ?? 0, AGAIN_MS)
+        return
+      }
+      h.state = 'done'
+      this.reads.refusedCheck(this.#net, res, link, fromWire(ans.code, { outcome: 'refused', resource: res.name, detail: 'a check on a live link\'s server' }))
       return
     }
     if (ans.code === RETRY || ans.code === NO_LEADER || ans.code === MOVED || (ans.code >= 70 && ans.code < 90)) {
@@ -775,13 +903,36 @@ export class Client {
     if (ms === 0) this.#poke()
   }
 
-  /** Ends `a`: its handle, and its number in its stream, a hole when it will never be in the log. */
-  #end(a: Attempt, ok: boolean, value: unknown, hole: boolean): void {
+  /**
+   * Ends `a`: its handle, and its number in its stream, a hole when it will never be in the log.
+   * `parked`: its handle is told later, by `#settle` (`subscribe.25`).
+   */
+  #end(a: Attempt, ok: boolean, value: unknown, hole: boolean, parked = false): void {
     if (a.state === 'done') return
     a.state = 'done'
     // An old life's number is forgotten with its life: it settles nothing in the new one.
     if (a.slot !== null && a.life === a.stream.life) a.stream.settle(a.resource, a.slot, a.number, hole)
-    a.end(ok, value)
+    if (!parked) a.end(ok, value)
+  }
+
+  /** Whether a write's `done` at `v` waits: a selection here holds its row and has not reached `v` (2.14 pick 16). */
+  #waits(a: Attempt, v: Parts): boolean {
+    if (a.slot === null) return false
+    const row = a.rows[0]
+    const at = this.reads.heldAt(a.resource, a.slot, typeof row === 'string' ? row : null)
+    return at !== null && !atOrPast(at, v)
+  }
+
+  /** A selection of `res` moved or ended: each write's answer that waited on it and need not now resolves. */
+  #settle(res: string): void {
+    if (this.#parked.length === 0) return
+    const go: Parked[] = []
+    this.#parked = this.#parked.filter((p) => {
+      if (p.a.resource !== res || this.#waits(p.a, p.at)) return true
+      go.push(p)
+      return false
+    })
+    for (const p of go) p.a.end(true, p.ack)
   }
 
   /**
@@ -796,6 +947,10 @@ export class Client {
     this.#links.delete(link.id)
     if (this.#byAddress.get(link.address) === link) this.#byAddress.delete(link.address)
     for (const h of this.#hints) {
+      if (h.fixed === link) {
+        h.state = 'done'
+        continue
+      }
       if (h.state !== 'wait' || h.wait !== link.id) continue
       h.state = 'again'
       h.wait = null
@@ -833,6 +988,7 @@ export class Client {
       } else this.#again(a, 0)
     }
     link.asks.clear()
+    this.reads.lost(this.#net, link)
     if (this.#due()) this.#poke()
   }
 }

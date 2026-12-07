@@ -10,8 +10,8 @@
 // The handle is `{ name, data, set, remove, destroy }`: `data` is the root lens (lens.ts), `set`
 // and `remove` the array forms (API 3.4). Each open gives a handle of its own, and `destroy()`
 // closes that one alone: it answers that handle's writes and calls in flight `destroyed`, and
-// the resource ends at its last handle (`open.6`'s client half). `get` and `connect` are not
-// built yet.
+// the resource ends at its last handle (`open.6`'s client half). `f.data.get()` and
+// `f.data.connect()` read through the lens (select.ts).
 //
 // The open runs on a client: the one `useClient` names for the process, or the one its third
 // argument names. Nothing live makes one in C4 (pick 3): the world's runner will from C6, and
@@ -28,7 +28,7 @@ const SERVER_KEYS = new Set(['listen', 'dir', 'data', 'methods', 'validation', '
 /** What a client's open takes in slice 1. */
 export interface OpenOptions { server?: false, hosts?: string | readonly string[] }
 
-/** A resource's handle, as a client holds it in C4. */
+/** A resource's handle, as a client holds it. */
 export interface Opened {
   readonly name: string
   /** The root lens. */
@@ -120,6 +120,8 @@ const handleOf = (c: Client, res: Resource): Opened => {
       const r = c.call(holder, steps, method, arg)
       return r instanceof FeroError ? ended(name, false, r) : r
     },
+    get: (steps, args) => c.get(holder, steps, args),
+    connect: (steps, args) => c.connect(holder, steps, args),
   }
   const write = (path: unknown, verb: 'set' | 'remove', value: unknown, opts: unknown): Handle<Ack> => {
     const steps = pathOf(name, path)
