@@ -17,7 +17,7 @@ The forms come in slice 1a, a few at a time, in the order of the kernel's
 |---|---|---|
 | `src/num.rs` | 1 | `u16`, `u32`, `u64`, `varint` (the shortest form only), zigzag; the strict `Reader`; the one bridge to `usize` |
 | `src/text.rs` | 1 | `bytes` and `text`: a length, then the bytes; text must be UTF-8 |
-| `src/crc.rs` | 1, 5.3 | CRC-32/IEEE, slice-by-8, its tables built at compile time |
+| `src/crc.rs` | 1, 5.3, 7.1 | CRC-32/IEEE, slice-by-8, its tables built at compile time; `combine`, the CRC of two runs of bytes from the CRC of each and the second's length, for a frame's checksum over parts that several links share |
 | `src/version.rs` | 3.1, 3.2 | a version: as a position (two varints) and as a number below 2^63; the epoch and sequence split as one constant, `SEQ_BITS` (question 7, the owner's) |
 | `src/slot.rs` | 2 | a partition's slot: FNV-1a 64 over its payload, masked |
 | `src/value.rs` | 1, 4 | a value: tags 1 to 5 and 7 to 10, written, read strictly (one legal form: an int within `i32`, no key twice, at most 60 deep; past 16 keys, an object's keys are sorted in the caller's room, `Keys`), stepped over, walked one level at a time, compared deeply, and searched for a tag at any depth (`find_tag`, for the judge's refusal of tags 9 and 10 until B11); the float (tag 6) is refused by name until step B11 |
