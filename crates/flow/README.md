@@ -73,15 +73,16 @@ never saw.
 
 **The log read below the ring** (`src/log.rs`): `NeedLog`'s `to` is the log
 index of the ring's first entry, one past the last applied when the ring
-holds none, 0 when none was. `LogFrom` ends the reader `expired` when a
+holds none, 0 when none was, and past any index `Applied` skipped, since
+the ring has a hole there. `LogFrom` ends the reader `expired` when a
 cursor slot (0 for one it leaves out) is below its position at the cut,
 with the cut's positions, or when the log starts past `to`, with the
 ring's floors. Each `Past` from `first` on is read strictly; none goes up
 before the first with a record past the cursor, and from it on each batch
 goes up whole (`subscribe.6`); an empty entry goes nowhere. A replayed
 index is passed over; one past the next, or a `Past` before `LogFrom`,
-ends the reader `retry` (`subscribe.7`); one that does not read ends it
-`retry` with a `Fault`. Once every index below `to` is fed, the reader
+ends the reader `retry` (`subscribe.7`); one that does not read, or a
+`LogFrom` whose cut flow cannot read, ends it `retry` with a `Fault`. Once every index below `to` is fed, the reader
 joins the ring at its first entry at or past `to`. A ring drop during the
 feed raises `to`, with `NeedLog` again; a later `LogFrom` that finds the
 log cut past the feed's next index ends a reader that had a batch go up
@@ -92,11 +93,17 @@ log cut past the feed's next index ends a reader that had a batch go up
 of its partition: a change or an outcome whose row key's first step is the
 partition's, tag and bytes both. They are copied once into a part the
 batch keeps, shared by every subscriber of the partition, its checksum
-worked out once; the walk that reads a batch's slots builds the parts live
-subscribers hold, and a later subscriber's part is built when first
-needed. A part names the partition's slot alone, at the batch's last
-sequence there, so a bare mark or a skipped kind there moves the cursor
-too. A batch with no record of the partition is no run.
+worked out once. The group keeps the partitions its members hold; the walk
+that reads a batch's slots builds their parts, and reads a record's
+partition only while one is held. A part a later subscriber needs, of a
+batch walked before its partition was held, is built in one more walk of
+that batch, which builds every partition's part, so a batch is walked at
+most twice (`Counts::walks`). A batch keeps only the parts that hold a
+record, at most its own bytes (`Links::parts`), and a part's run holds
+the part alone, not its batch. A part names the partition's slot alone, at
+the batch's last sequence there, so a bare mark there moves the cursor
+too; a kind a reader may skip names no slot. A batch with no record of the
+partition is no run.
 
 **A `DELTA`** is one a subscriber a round: the runs it has waiting, the
 slots they touched, each run's time step from the last one sent on the
