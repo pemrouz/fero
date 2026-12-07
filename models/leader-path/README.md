@@ -756,7 +756,7 @@ s10's own script, `call-unknown`, makes calls, so it runs in stage D. Here s10 r
 
 **s10's reading, changed (2026-12-03, before the kernel's first run).** The paragraph above lets s10 pass when a seed reaches it and no monitor catches it, so s10 could never fail here. The design's 4.1 says s10 counts only if reached, and that is the reading from now on. On ModelPath, a seed reaches s10 when, with the plant on, a repeat's kept answer waits on an entry not yet committed (the counter behind `repeats-tail`). Only there does the planted form act otherwise: a kept answer whose entry has committed goes at once, with the plant or without it *(checked: lead_path.rs, a repeat's branch, and `send`)*. So s10 still runs on `tail` writes-only seeds, and its line reads three ways. Caught by a monitor of its row: caught. Reached on a seed tried and never caught: a FAIL. Reached on no seed tried: "unproven: not reached", counted neither way. On the kernel, reach is its site's, as for every id (the design's 4.5). Nothing else in this reading changes. The model's stage-B plants run again by it before it stands, into results/writes-only-model/.
 
-The other 11 ids of the design's 4.1 have no page plant. On the kernel each gets the off form 4.1 fixes, with its monitors there and a configuration fixed now. ModelPath has no switch for them, so they run on the kernel only (step B9):
+The other 12 ids of the design's 4.1 have no page plant (11, and `shape-rule.3` since the fixes of the kernel's step B11c, below). On the kernel each gets the off form 4.1 fixes, with its monitors there and a configuration fixed now. ModelPath has no switch for them, so they run on the kernel only (step B9):
 
 | Ledger id | Configuration | Monitors (the design's 4.1) |
 |---|---|---|
@@ -771,8 +771,11 @@ The other 11 ids of the design's 4.1 have no page plant. On the kernel each gets
 | `batch-checksum.1` | `base` | append; a kernel fault naming `batch-checksum.1` (changed before the first run, below) |
 | `row-store.2` | `base` | the `from-parts` minimum; CP4 |
 | `row-version.1` | `base` | rows |
+| `shape-rule.3` | `base`, counted only if reached | judge |
 
 `links` is where gaps, repeats and late copies are read; the rest go to `base`, the page's mix with its faults.
+
+**`shape-rule.3`, added at the fixes of the kernel's step B11c (2026-12-07, before any run of it).** The owner's answer V5-50 gave the kernel a 29th switch, the refusal of a field write below bytes by a name. Its row runs on `base` and counts only if reached, as s10's does, with monitor `judge`, written before its run. This world's clients send no bytes, so it was written as never reached. *Read at its first run:* the marker is a guard that every field write to a row there reaches, so the row reads `missed: reached, not caught in 200 seeds`, since with no bytes its off form changes nothing. That is an open point for the owner (the design's 7.2).
 
 **Four rows widened after the kernel's first run (2026-12-06).** These came after step B9's run and were made by the owner's answer on T4, not by the builder (V5-47; the design's 4.1 and 7.2). Each of the four rows gained only the one monitor that caught it first in that run, and kept the monitors it named: `stream-numbers.6` and `record-key.1` gained `judge`, which compares each judgement as it is made; `stream-numbers.9` gained `rows`, which compares the stream table at each apply; and `writer-time.3` gained `append`, which compares each batch's bytes. No other row of either table changed.
 

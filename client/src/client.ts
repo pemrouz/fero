@@ -28,7 +28,7 @@ import { type Parts, versionText } from './codec/version.ts'
 import { Link } from './link.ts'
 import { Routes, notNow } from './route.ts'
 import { type Attempt, Stream, gapAgain, isLatest, leftOut, neverLogged, sessionId } from './session.ts'
-import { Ack, Handle, type Tally, bodyOf, encodeMark, encodeWrite, guardOf, hookOf, keyAtIssue, optsOf, stepBytes } from './write.ts'
+import { Ack, Handle, type Tally, bodyOf, encodeMark, encodeWrite, guardOf, hookOf, type Issued, keyAtIssue, optsOf, stepBytes } from './write.ts'
 import { CALL_MS, callTarget, encodeCall, pastDeadline, unknownIsFinal } from './call.ts'
 import { isLens } from './lens.ts'
 import { type Net, Selections } from './select.ts'
@@ -301,16 +301,41 @@ export class Client {
     if (key instanceof FeroError) return key
     const stream = given?.stream ?? this.session
     const change: Change = { type, rows: key.rows, path: key.path, at: null, value: type === 'remove' ? undefined : value }
-    const marked = stream.mark
+    // Only a deriver's e carries a hook, so the write it takes is marked, encoded once here (2.15 pick 3).
+    const marked = hook !== null || stream.mark
     const body = encodeWrite(name, key, change, guard, marked, this.tally)
     if (body instanceof FeroError) return body
-    if (hook !== null) return hook({ resource: name, rows: key.rows, path: key.path, change, guard, body })
+    if (hook !== null) return hook({ resource: name, rows: key.rows, path: key.path, text: key.text, change, guard, body })
     const slot = slotOfStep(key.rows[0] as Step)
     const again = (): typeof body => {
       const b = encodeWrite(name, key, change, guard, marked, this.tally)
       return b instanceof FeroError ? body : b
     }
     return this.#issue(res, holder, 'write', stream, slot, given?.number, marked, body, again, [], [], key.text)
+  }
+
+  /**
+   * A write the deriver's hook took (pick 14), issued later on a deriver's stream with its number
+   * (2.15 pick 3). Its checks were made at the hook, where `fn` wrote, and its bytes, marked, were
+   * encoded there once: they go as they are, so a write that waited behind a join sends what `fn`
+   * handed in then, not what its value holds now (`write-surface.2`).
+   */
+  writeGiven(at: Resource | Holder, w: Issued, given: { stream: Stream, number: bigint }): Handle<Ack> | FeroError {
+    const { res, holder } = whose(at)
+    const name = res.name
+    if (w.resource !== name) throw new RangeError(`fero: a write to ${w.resource} issued on ${name}`)
+    if (!given.stream.mark) throw new RangeError('fero: a write the hook took goes on a deriver\'s stream, bit 63 set')
+    const body = w.body
+    if (body.kind !== 'item' || !body.marked) throw new RangeError('fero: a write the hook took, encoded marked')
+    if (res.destroyed || holder?.closed === true) return refused('destroyed', name, { detail: 'a write on a destroyed handle' })
+    const key = { rows: w.rows, path: w.path, text: w.text }
+    const marked = true
+    const again = (): Attempt['body'] => {
+      const b = encodeWrite(name, key, w.change, w.guard, marked, this.tally)
+      return b instanceof FeroError ? body : b
+    }
+    const slot = slotOfStep(w.rows[0] as Step)
+    return this.#issue(res, holder, 'write', given.stream, slot, given.number, marked, body, again, [], [], key.text) as Handle<Ack>
   }
 
   /** A deriver's bare mark (SHAPES 7.5 field 14) of its output slot `slot`, on its stream. */
@@ -444,6 +469,7 @@ export class Client {
     this.#ids.add(s.id)
     this.#mine.add(s)
     s.onId = (next) => {
+      if (next === s.id) return
       if (this.#ids.has(next)) throw new RangeError(`fero: stream ${streamHex(next)} is held by a stream of this client; a new life takes a new id`)
       this.#ids.delete(s.id)
       this.#ids.add(next)
@@ -843,7 +869,8 @@ export class Client {
         return
     }
     // Another refusal: block 90's codes may have committed; so may an earlier copy, when a refusal
-    // that adds no record (bad-shape, or 70 to 89, not now) answers a later one (pick 17).
+    // that adds no record (70 to 89, not now) answers a later one (pick 17). `bad-shape` is logged
+    // on a resend since V5-50, so it is final on any copy, as `conflict` is.
     const outcome = (ans.code >= 90 && ans.code < 100) || (a.unsure && neverLogged(ans.code)) ? 'unknown' : 'refused'
     this.#end(a, false, this.#refusal(a, ans, outcome), leftOut(sent.copy, a, ans.code))
   }

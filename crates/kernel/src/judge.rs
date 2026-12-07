@@ -20,8 +20,10 @@
 //!    order step, a field path naming what a JavaScript value inherits,
 //!    value tags 9 and 10 at any depth (6 never reads), a write that would
 //!    nest past 60. Nothing changes, not even the mark;
-//! 3. the shape check: a field write to a row not there at the log end is
-//!    refused `absent-row` (`judged-writes.6`);
+//! 3. the shape checks: a field write whose path steps below bytes by a
+//!    name that is not an index or `length` at the log end is refused
+//!    `bad-shape` (`shape-rule.3`, V5-50); a field write to a row not there
+//!    at the log end is refused `absent-row` (`judged-writes.6`);
 //! 4. the version guard against the log-end version, else (0, 0)
 //!    (`judged-writes.1`); a failed one is refused `conflict` with the
 //!    version the row holds;
@@ -34,7 +36,8 @@
 //! A call, step 1 of the design's order, and a live run's `retry`, step 4,
 //! are stage D: no ask the door takes is a call yet.
 //!
-//! **A final refusal** (`client-sessions.7`): a first send's leaves no
+//! **A final refusal** (`client-sessions.7`: `conflict`, `absent-row` and
+//! `bad-shape`): a first send's leaves no
 //! record, and its answer rests on the log end it was judged on (DESIGN
 //! 2.5): the open batch if it holds records, else the newest batch not yet
 //! committed, else it goes at once; a resend's is logged as an outcome
@@ -73,6 +76,9 @@ pub const LEFT_OUT: u8 = 255;
 
 /// Done (SHAPES 11.7: 0).
 const DONE: u8 = 0;
+/// `bad-shape`: since V5-50, a field write below bytes by a name
+/// (`shape-rule.3`).
+pub const BAD_SHAPE: u8 = 5;
 /// `absent-row`.
 pub const ABSENT_ROW: u8 = 15;
 /// `conflict`.
@@ -202,10 +208,11 @@ impl Group {
         }
         let numbers = Numbers { stream: p.stream, number: p.number, floor: p.floor };
         // A field write whose path steps below bytes by a name that is not
-        // an index or `length` at the log end is left out, as `left_out`'s
-        // asks are (2.5).
-        if !whole && !remove && end.here && self.below_bytes(c, end.at, ch.path()) {
-            leave_out(ask, mark, fx);
+        // an index or `length` at the log end: refused `bad-shape`, a final
+        // refusal, logged on a resend (2.5, V5-50). Off, the field write is
+        // taken, and the apply's fold refuses it and changes nothing.
+        if rule!("shape-rule.3", !whole && !remove && end.here && self.below_bytes(c, end.at, ch.path()), off = false) {
+            self.refuse(ask, slot, sid, &numbers, spot_of(end.at), BAD_SHAPE, end.version, mark, fx);
             return;
         }
         // The shape check, before the guard: a field write to a row not

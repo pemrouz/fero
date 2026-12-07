@@ -11,9 +11,13 @@
 //!
 //! Each answer a group gives goes as an `ANSWER` on its reply's link, a
 //! refusal too (`slot-table.3`), with field 12 when the ask's check passed.
-//! The kernel's `LEFT_OUT`, which no `ANSWER` carries, goes as `bad-shape`
-//! until the owner names its code (crates/kernel/DESIGN.md 7.3 item 15),
-//! and a `moved` naming no server as `no-leader`.
+//! The kernel's own codes go as they are, its `bad-shape` below bytes
+//! (V5-50) among them. Its `LEFT_OUT`, which no `ANSWER` carries and which
+//! is never logged, goes as `bad-shape` only on a session's first send,
+//! where the client reads that as left out; a resend's, and an ask's on a
+//! deriver's stream, get no answer until the owner names the code
+//! (server/DESIGN.md 2.5, "After the owner's answer"; crates/kernel/
+//! DESIGN.md 7.3 item 6). A `moved` naming no server goes as `no-leader`.
 
 use alloc::vec::Vec;
 
@@ -24,6 +28,7 @@ use wire::ask::{ask as read_ask, Ask, AskKind};
 use wire::frame::{self, ANSWER, CAP, END, HEAD, SUB};
 use wire::link::Role;
 use wire::num::{ix, ix64, len64};
+use wire::record::MARK_STREAM;
 use wire::Reader;
 
 use crate::effect::Reply;
@@ -164,9 +169,12 @@ impl Node {
                 continue;
             }
             let (code, server) = match (a.code, a.server) {
-                // Until the owner's card names the code (the kernel page's
-                // 7.3 item 15).
-                (LEFT_OUT, _) => (BAD_SHAPE, None),
+                // `LEFT_OUT` is never logged, and the client reads
+                // `bad-shape` as left out only on a session's first send.
+                // Elsewhere no answer, until the owner names the code
+                // (server/DESIGN.md 2.5; the kernel page's 7.3 item 6).
+                (LEFT_OUT, _) if a.copy == 0 && a.reply.session & MARK_STREAM == 0 => (BAD_SHAPE, None),
+                (LEFT_OUT, _) => continue,
                 (MOVED, Some(n)) => (MOVED, Some(n)),
                 (MOVED, None) => (NO_LEADER, None),
                 (c, _) => (c, None),

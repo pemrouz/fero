@@ -159,16 +159,20 @@ export class Stream {
   /**
    * A new life under a new id: its numbers are forgotten, and each slot's first ask names 0
    * before it (`stream-numbers.3`). The old life's open attempts end `unknown` (2.7): none goes
-   * out under the new id, where its number could be one the new life gives again.
+   * out under the new id, where its number could be one the new life gives again. A caller's
+   * stream may keep its id, as a deriver's does in every life (2.15 pick 4): its count of
+   * attempts then goes on, so no two attempts of the id share a text (SHAPES 2).
    */
   newLife(id: bigint): void {
     checkId(id)
+    const same = id === this.id
+    if (same && !this.given) throw new RangeError('fero: a session\'s new life takes a new id')
     this.onId?.(id)
     this.#prior.clear()
     for (const [res, slots] of this.#slots) this.#prior.set(res, new Map([...slots].map(([slot, s]) => [slot, s.last])))
     this.#slots.clear()
     this.id = id
-    this.calls = 0
+    if (!same) this.calls = 0
     this.life++
     this.onLife?.()
   }
@@ -265,21 +269,23 @@ export const isLatest = (copy: number, a: Attempt): boolean =>
   rule('client-sessions.1', () => copy === a.copies - 1, true)
 
 /**
- * Whether a refusal adds no record on any copy (the server page's 2.5): `bad-shape`, Node's
- * answer for the kernel's `LEFT_OUT`, and a not-now code (70 to 89), which the leader gives
- * before it reads the stream table.
+ * Whether a refusal adds no record on any copy (the server page's 2.5): a not-now code (70 to
+ * 89), which the leader gives before it reads the stream table. Not `bad-shape`: since V5-50
+ * the kernel answers it for a field write below bytes (`shape-rule.3`) and logs it on a resend,
+ * as any final refusal (`client-sessions.7`), so it reads as `conflict` does.
  */
-export const neverLogged = (code: number): boolean => code === BAD_SHAPE || (code >= 70 && code < 90)
+export const neverLogged = (code: number): boolean => code >= 70 && code < 90
 
 /**
  * Whether a refusal on `copy` was left out of the log, so its number is a hole: a first send's
- * refusal (`client-sessions.7`'s writer half), but a marked write's refusal on the row, which
- * is logged on every copy (`srchi-marks.6`); and on any copy a refusal never logged. Any other
+ * refusal (`client-sessions.7`'s writer half), but a marked write's refusal on the row, `conflict`,
+ * `absent-row` or a shape check's `bad-shape` (`shape-rule.3`), which is logged on every copy
+ * (`srchi-marks.6`); and on any copy a refusal never logged. Any other
  * refusal on a later copy is logged.
  */
 export const leftOut = (copy: number, a: Attempt, code: number): boolean =>
   // Off, no refusal leaves a hole.
-  rule('client-sessions.7', () => (copy === 0 && !(a.marked && (code === CONFLICT || code === ABSENT_ROW))) || neverLogged(code), false)
+  rule('client-sessions.7', () => (copy === 0 && !(a.marked && (code === CONFLICT || code === ABSENT_ROW || code === BAD_SHAPE))) || neverLogged(code), false)
 
 /**
  * On `gap` for `a`, the attempts that go again with it, in order (`stream-numbers.6`'s writer
