@@ -290,7 +290,25 @@ impl Layer {
 
     /// The commit reached the record of `number`: its kept answer, if it
     /// still names the record by `from`, names it by `index` from now on.
-    pub(crate) fn settle(&mut self, mut spill: SpillOf<'_>, number: u64, from: u64, index: u64) {
+    /// Gives whether it went the long way, by the search, which this
+    /// file's tests count.
+    #[inline]
+    pub(crate) fn settle(&mut self, spill: SpillOf<'_>, number: u64, from: u64, index: u64) -> bool {
+        // The steady settle: the record's answer is the one at home.
+        if self.n == 1 && self.home[0].number == number {
+            if self.home[0].at == from {
+                self.home[0].at = index;
+            }
+            return false;
+        }
+        self.settle_any(spill, number, from, index);
+        true
+    }
+
+    /// Every other settle: the answer found by its number, at home or in
+    /// the spill.
+    #[inline(never)]
+    fn settle_any(&mut self, mut spill: SpillOf<'_>, number: u64, from: u64, index: u64) {
         let k = match self.home().iter().position(|h| h.number >= number) {
             Some(i) => &mut self.home[i],
             None if self.more => {
@@ -368,7 +386,7 @@ pub(crate) struct Streams {
     /// cell.
     #[cfg(feature = "tally")]
     handed: core::cell::Cell<u64>,
-    /// How many notes went the long way, in this file's tests.
+    /// How many notes and settles went the long way, in this file's tests.
     #[cfg(test)]
     walks: u64,
 }
@@ -430,9 +448,10 @@ impl Streams {
     #[inline]
     fn hand(&self, _: u64) {}
 
-    /// Counts a note that went the long way, by the walk, in this file's
+    /// Counts a note or a settle that went the long way, in this file's
     /// tests: a steady note, whose floor passes the one answer its layer
-    /// holds, goes the short way and counts none.
+    /// holds, and a steady settle, of the one answer its layer holds, go
+    /// the short way and count none.
     #[cfg(test)]
     fn walk(&mut self, walked: bool) {
         self.walks += u64::from(walked);
@@ -507,10 +526,12 @@ impl Streams {
 
     /// The commit reached a record of the stream numbered `id`
     /// ([`Layer::settle`]).
+    #[inline]
     pub(crate) fn settle(&mut self, id: u32, side: Side, number: u64, from: u64, index: u64) {
         self.hand(1);
         let spill = SpillOf { spills: self.spills.as_mut_slice(), id, side };
-        self.list[ix(id)].layer(side).settle(spill, number, from, index);
+        let walked = self.list[ix(id)].layer(side).settle(spill, number, from, index);
+        self.walk(walked);
     }
 
     /// Sets the stream numbered `id`'s log-end layer back to its applied
@@ -810,7 +831,7 @@ mod tests {
     /// floor does not pass it goes the long way and counts, so the count
     /// can rise.
     #[test]
-    fn a_steady_note_takes_the_short_way() {
+    fn a_steady_note_and_a_steady_settle_take_the_short_way() {
         let mut s = Streams::new();
         let ids: Vec<u32> = (0..64u16).map(|slot| s.find(slot, 7)).collect();
         for &id in &ids {
@@ -833,10 +854,30 @@ mod tests {
             }
             assert_eq!((s.mark(id), s.get(id).applied.mark), (1_000, 1_000));
         }
-        // A floor that does not pass the answer kept: both stay, by the walk.
-        s.note(ids[0], Side::End, 1_000, kept(1_001), true);
+        // A steady settle finds its answer at home, with no search.
+        for n in 1_001..=2_000u64 {
+            for &id in &ids {
+                s.note(id, Side::End, n, kept(n), true);
+                s.settle(id, Side::End, n, BATCH, n);
+                assert_eq!(s.kept(id, Side::End, n).map(|k| k.at), Some(n), "settled");
+                // Settled once, it names its entry: a second settle from
+                // the batch changes nothing.
+                s.settle(id, Side::End, n, BATCH, n + 5);
+                assert_eq!(s.kept(id, Side::End, n).map(|k| k.at), Some(n));
+            }
+        }
+        assert_eq!(s.walks, 128, "a steady settle searched");
+        // A settle of a number the layer does not hold at home searches.
+        s.settle(ids[0], Side::End, 1_999, BATCH, 9);
         assert_eq!(s.walks, 129);
-        assert_eq!(s.each(ids[0], Side::End).map(|k| k.number).collect::<Vec<_>>(), [1_000, 1_001]);
+        // A floor that does not pass the answer kept: both stay, by the walk.
+        s.note(ids[0], Side::End, 2_000, kept(2_001), true);
+        assert_eq!(s.walks, 130);
+        assert_eq!(s.each(ids[0], Side::End).map(|k| k.number).collect::<Vec<_>>(), [2_000, 2_001]);
+        // With two answers kept, a settle of either searches.
+        s.settle(ids[0], Side::End, 2_001, BATCH, 3);
+        assert_eq!(s.walks, 131);
+        assert_eq!(s.kept(ids[0], Side::End, 2_001).map(|k| k.at), Some(3));
     }
 
     /// CP10's layout: a kept answer is 32 bytes, and a stream two cache
