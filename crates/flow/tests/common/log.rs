@@ -112,8 +112,7 @@ pub fn log_feed_skips_up_to_the_cursor() -> Result<(), String> {
 /// 1, so the reader is not below it, and the feed starts at `to`.
 pub fn log_feed_with_nothing_past_joins_past_the_cursor() -> Result<(), String> {
     let (a, b) = (slot("u1"), slot("u2"));
-    let len = len64(&u1(1, T));
-    let mut l = links_with(Dials { ring_cap: 2 * len, ..Dials::default() });
+    let mut l = links_with(Dials { ring_cap: 2 * held(&u1(1, T)), ..Dials::default() });
     load(&mut l, &[(a, 0), (b, 0)]);
     apply_at(&mut l, &u1(1, T), 1);
     apply_at(&mut l, &u1(2, T), 2);

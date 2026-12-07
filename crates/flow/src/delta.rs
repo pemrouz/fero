@@ -49,7 +49,7 @@ use crate::effect::{Cause, Effect, Effects, Piece, Records};
 use crate::part::{partition_of, Part, Run};
 use crate::queue::Item;
 use crate::ring::Entry;
-use crate::{GroupNo, LinkId, Links, RingAt, State, EPOCH};
+use crate::{GroupNo, LinkId, Links, RingAt, State, ENTRY_COST, EPOCH, TOUCHED_COST};
 
 impl Links {
     /// The fold applied a committed entry. An empty one, Raft's own at a new
@@ -122,7 +122,8 @@ impl Links {
         self.scratch.sort_unstable();
         // Keep each slot's last sequence: the entries are sorted by slot,
         // then by sequence.
-        let mut touched: Vec<(u16, u64)> = Vec::with_capacity(self.scratch.len());
+        let slots = self.scratch.chunk_by(|x, y| x.0 == y.0).count();
+        let mut touched: Vec<(u16, u64)> = Vec::with_capacity(slots);
         for &(slot, seq) in &self.scratch {
             match touched.last_mut() {
                 Some(last) if last.0 == slot => last.1 = seq,
@@ -137,12 +138,13 @@ impl Links {
             off = g.ring.end().checked_sub(1).and_then(|n| g.ring.get(n)).map_or_else(Vec::new, |e| e.touched.clone())
         );
         let records = b.records_bytes();
-        let made = parts
+        let mut made: Vec<Rc<Part>> = parts
             .into_iter()
-            .filter_map(|(key, (bytes, count, slot))| {
-                Part::new(bytes, count, slot, &touched, b.head().time).map(|p| (key.to_vec(), p))
-            })
+            .filter_map(|(key, (bytes, count, slot))| Part::new(key, bytes, count, slot, &touched, b.head().time))
             .collect();
+        made.shrink_to_fit();
+        let cost =
+            len64(batch) + ENTRY_COST + TOUCHED_COST * len64(&touched) + made.iter().map(|p| p.cost()).sum::<u64>();
         let entry = Entry {
             n: g.ring.end(),
             index: applied,
@@ -156,6 +158,7 @@ impl Links {
             crc: Cell::new(None),
             parts: RefCell::new(made),
             walked: Cell::new(g.holds),
+            cost: Cell::new(cost),
         };
         let mut dropped = Vec::new();
         let (cap, floor) = (self.dials.ring_cap, &mut g.floor);

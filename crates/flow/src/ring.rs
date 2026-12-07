@@ -2,12 +2,18 @@
 //! byte cap, with each slot's floor.
 //!
 //! An entry is one applied batch: its bytes as the log holds them, its
-//! writer time, its count of records, and the slots
-//! it touched, each with the last sequence it gave that slot, rising by
-//! slot. It keeps the parts of the partitions its group's members held
-//! when it was walked ([`crate::part`]), only those that hold a record. The ring keeps entries in offset order and numbers
-//! them from 0 as they come; a subscriber's place in it is an entry's
-//! number ([`crate::RingAt`]).
+//! writer time, its count of records, and the slots it touched, each with
+//! the last sequence it gave that slot, rising by slot. It keeps the parts
+//! of the partitions its group's members held when it was walked
+//! ([`crate::part`]), only those that hold a record. The ring keeps entries
+//! in offset order and numbers them from 0 as they come; a subscriber's
+//! place in it is an entry's number ([`crate::RingAt`]).
+//!
+//! **The cap** counts what the ring keeps, not only its batches' bytes:
+//! each entry's [`Entry::cost`], its parts' among it, with a fixed charge
+//! for each entry, slot touched and part, as a 64-bit build lays them out
+//! (`crate::ENTRY_COST`, `crate::TOUCHED_COST`, `crate::PART_COST`). The
+//! same charges on every machine make the ring drop the same batches.
 //!
 //! **A slot's floor** is the highest sequence of the slot that the ring may
 //! not hold: a cursor at or above it in every slot can be served from the
@@ -29,6 +35,8 @@ use crate::delta::slot_of;
 use crate::effect::slice;
 use crate::part::{partition_of, Part};
 use crate::Group;
+#[cfg(doc)]
+use crate::{ENTRY_COST, TOUCHED_COST};
 
 /// One applied batch, held whole.
 #[derive(Debug)]
@@ -54,13 +62,18 @@ pub(crate) struct Entry {
     pub(crate) touched: Vec<(u16, u64)>,
     /// The records' CRC, worked out the first time a run shares them.
     pub(crate) crc: Cell<Option<u32>>,
-    /// The parts a walk of it built, of the partitions held then, by the
-    /// partition's first step, each holding a record.
-    pub(crate) parts: RefCell<BTreeMap<Vec<u8>, Rc<Part>>>,
+    /// The parts a walk of it built, of the partitions held then, each
+    /// holding a record, rising by the partition's first step, with no
+    /// room to spare.
+    pub(crate) parts: RefCell<Vec<Rc<Part>>>,
     /// The group's count of holds begun when a walk of it last built
     /// parts: a partition whose hold began by then has its part built, or
     /// has no record here.
     pub(crate) walked: Cell<u64>,
+    /// What the ring's cap counts for it: its batch's bytes,
+    /// [`TOUCHED_COST`] a slot touched, [`ENTRY_COST`], and each part's
+    /// cost; a part built while the ring holds it counts from then.
+    pub(crate) cost: Cell<u64>,
 }
 
 impl Entry {
@@ -89,8 +102,8 @@ impl Entry {
     /// of every partition `g` holds now, so subscribers that joined
     /// together share the walk, and no partition held since walks it again.
     pub(crate) fn part(&self, key: &[u8], g: &Group) -> Option<Rc<Part>> {
-        if let Some(p) = self.parts.borrow().get(key) {
-            return Some(Rc::clone(p));
+        if let Some(p) = self.find(key) {
+            return Some(p);
         }
         if g.covers(key, self.walked.get()) {
             return None;
@@ -109,16 +122,34 @@ impl Entry {
                 }
             }
         }
-        let mut parts = self.parts.borrow_mut();
-        for (k, (records, count, slot)) in all {
-            if !parts.contains_key(k) {
-                if let Some(p) = Part::new(records, count, slot, &self.touched, self.time) {
-                    parts.insert(k.to_vec(), p);
+        let mut added = 0u64;
+        {
+            let mut parts = self.parts.borrow_mut();
+            for (k, (records, count, slot)) in all {
+                if parts.binary_search_by(|p| p.key.as_slice().cmp(k)).is_err() {
+                    if let Some(p) = Part::new(k, records, count, slot, &self.touched, self.time) {
+                        added += p.cost();
+                        parts.push(p);
+                    }
                 }
             }
+            parts.sort_unstable_by(|x, y| x.key.cmp(&y.key));
+            parts.shrink_to_fit();
         }
         self.walked.set(g.holds);
-        parts.get(key).cloned()
+        // The parts count from now, while the ring holds the batch; the ring
+        // drops its oldest batches to fit at the next batch it takes.
+        self.cost.set(self.cost.get() + added);
+        if g.ring.get(self.n).is_some() {
+            g.ring.charge(added);
+        }
+        self.find(key)
+    }
+
+    /// Its part of partition `key`, if a walk built one.
+    pub(crate) fn find(&self, key: &[u8]) -> Option<Rc<Part>> {
+        let parts = self.parts.borrow();
+        parts.binary_search_by(|p| p.key.as_slice().cmp(key)).ok().and_then(|k| parts.get(k)).cloned()
     }
 
     /// Whether the batch holds a record past `cursor` in any slot it
@@ -135,13 +166,13 @@ pub(crate) struct Ring {
     entries: VecDeque<Rc<Entry>>,
     /// The number the next entry takes.
     next: u64,
-    /// The bytes of the batches held.
-    bytes: u64,
+    /// What the cap counts of the entries held: each one's cost.
+    bytes: Cell<u64>,
 }
 
 impl Ring {
     pub(crate) fn new() -> Ring {
-        Ring { entries: VecDeque::new(), next: 0, bytes: 0 }
+        Ring { entries: VecDeque::new(), next: 0, bytes: Cell::new(0) }
     }
 
     /// The number the next entry takes: one past the last entry's.
@@ -185,18 +216,19 @@ impl Ring {
     }
 
     /// Takes the next applied batch, numbered [`Ring::end`], then drops the
-    /// oldest entries while the bytes held pass `cap`, never the newest.
+    /// oldest entries while what the cap counts passes `cap`, never the
+    /// newest.
     /// Each dropped entry raises the floor of each slot it touched to the
     /// last sequence it gave the slot, and joins `dropped`, oldest first, so
     /// a subscription still owed it can keep it.
     pub(crate) fn push(&mut self, e: Entry, cap: u64, floor: &mut [u64], dropped: &mut Vec<Rc<Entry>>) -> Rc<Entry> {
         let e = Rc::new(e);
-        self.bytes = self.bytes.saturating_add(wire::num::len64(&e.batch));
+        self.charge(e.cost.get());
         self.next += 1;
         self.entries.push_back(Rc::clone(&e));
-        while self.bytes > cap && self.entries.len() > 1 {
+        while self.bytes.get() > cap && self.entries.len() > 1 {
             let Some(old) = self.entries.pop_front() else { break };
-            self.bytes = self.bytes.saturating_sub(wire::num::len64(&old.batch));
+            self.bytes.set(self.bytes.get().saturating_sub(old.cost.get()));
             for &(slot, seq) in &old.touched {
                 if let Some(f) = floor.get_mut(ix(u32::from(slot))) {
                     *f = (*f).max(seq);
@@ -207,13 +239,47 @@ impl Ring {
         e
     }
 
-    /// How many bytes of batches the ring holds.
+    /// What the cap counts of the entries held.
     pub(crate) fn bytes(&self) -> u64 {
-        self.bytes
+        self.bytes.get()
+    }
+
+    /// Counts `cost` more: a part built of an entry held.
+    pub(crate) fn charge(&self, cost: u64) {
+        self.bytes.set(self.bytes.get().saturating_add(cost));
     }
 
     /// How many entries the ring holds.
     pub(crate) fn len(&self) -> u64 {
         wire::num::len64(self.entries.as_slices().0) + wire::num::len64(self.entries.as_slices().1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ENTRY_COST, PART_COST};
+
+    /// F2's pick 4: the fixed charges cover what a 64-bit build lays out:
+    /// an entry with its `Rc`'s two counts and its place in the ring, which
+    /// may keep twice the room its entries take, and 16 bytes of the
+    /// allocator's own for each of its four blocks (the entry, its batch,
+    /// its slots touched, its list of parts); a part with its two counts,
+    /// its place in its batch's list, and 16 bytes for each of its three
+    /// blocks (the part, its records, its key).
+    #[test]
+    fn the_charges_cover_the_layout() {
+        if size_of::<&u8>() != 8 {
+            return;
+        }
+        let size = |n| u64::try_from(n).unwrap_or(u64::MAX);
+        let entry = size(size_of::<Entry>()) + 16 + 2 * 8 + 4 * 16;
+        let part = size(size_of::<Part>()) + 16 + 8 + 3 * 16;
+        assert!(entry <= ENTRY_COST, "an entry lays out {entry} bytes");
+        assert!(part <= PART_COST, "a part lays out {part} bytes");
+        assert!(
+            entry > ENTRY_COST / 2 && part > PART_COST / 2,
+            "an entry {entry}, a part {part}: the charges are loose"
+        );
     }
 }

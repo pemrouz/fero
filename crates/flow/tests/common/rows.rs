@@ -92,6 +92,8 @@ pub const ROWS: &[(&str, Row)] = &[
     ("partition_keeps_only_parts_with_records", partition_keeps_only_parts_with_records),
     ("partition_walks_once_a_hold", partition_walks_once_a_hold),
     ("partition_late_walk_builds_only_held_parts", partition_late_walk_builds_only_held_parts),
+    ("ring_counts_what_it_keeps", ring_counts_what_it_keeps),
+    ("late_parts_count_from_their_walk", late_parts_count_from_their_walk),
     ("part_touched_is_its_own_slot", part_touched_is_its_own_slot),
     ("part_takes_a_row_key_of_two_steps", part_takes_a_row_key_of_two_steps),
     ("spliced_partition_frame_is_the_whole_frame", spliced_partition_frame_is_the_whole_frame),
@@ -620,7 +622,7 @@ fn loaded_past_seen_raises_the_floor() -> Result<(), String> {
 
 /// The ring keeps its last batches under its cap, the newest always.
 fn ring_cap_drops_the_oldest() -> Result<(), String> {
-    let one = wire::num::len64(&u1(1, T));
+    let one = held(&u1(1, T));
     let mut l = links_with(Dials { ring_cap: 2 * one, ..Dials::default() });
     let a = slot("u1");
     load(&mut l, &[(a, 0)]);
@@ -762,7 +764,12 @@ fn ends_in(msgs: &[Msg]) -> Vec<(u64, u8)> {
 /// though their runs together pass the queue's cap.
 fn three_catch_ups_fit_one_link() -> Result<(), String> {
     let one = wire::num::len64(&u1(1, T));
-    let mut l = links_with(Dials { ring_cap: 6 * one, queue_cap: 4 * one, frame_budget: 2 * one, ..Dials::default() });
+    let mut l = links_with(Dials {
+        ring_cap: 6 * held(&u1(1, T)),
+        queue_cap: 4 * one,
+        frame_budget: 2 * one,
+        ..Dials::default()
+    });
     let a = slot("u1");
     load(&mut l, &[(a, 0)]);
     for seq in 1..=20 {
@@ -1023,7 +1030,7 @@ fn one_time_read_keeps_its_partition_only() -> Result<(), String> {
 /// The local link's batches are the right bytes after the ring drops
 /// some.
 fn local_batches_right_after_drops() -> Result<(), String> {
-    let one = wire::num::len64(&u1(1, T));
+    let one = held(&u1(1, T));
     let mut l = links_with(Dials { ring_cap: 2 * one, ..Dials::default() });
     load(&mut l, &[(slot("u1"), 0)]);
     log_sub(&mut l, 1, &[]);
@@ -1243,7 +1250,7 @@ fn named_rows(n: i64) -> Vec<(&'static str, u64, i64)> {
 /// keeps every one, in order.
 fn several_dropped_in_one_push_are_all_kept() -> Result<(), String> {
     let a = slot("u1");
-    let one = wire::num::len64(&u1(1, T));
+    let one = held(&u1(1, T));
     let mut l = links_with(Dials { ring_cap: 3 * one, ..Dials::default() });
     load(&mut l, &[(a, 0)]);
     sub(&mut l, L1, 1, &[(a, 0)]);
@@ -1802,7 +1809,7 @@ fn partition_keeps_only_parts_with_records() -> Result<(), String> {
     load(&mut l, &[(a, 1), (b, 0)]);
     let r = rec(2, "u1", 1);
     apply(&mut l, &batch(&[r.clone(), rec(1, "u2", 1)], T));
-    same("one part", l.parts(RingAt { group: G, n: 1 }), (1, wire::num::len64(&r)))?;
+    same("one part", l.parts(RingAt { group: G, n: 1 }), (1, part_cost("u1", &[&r])))?;
     apply(&mut l, &batch(&[rec(2, "u2", 1)], T));
     same("no part held has a record", l.parts(RingAt { group: G, n: 2 }), (0, 0))
 }
@@ -1842,6 +1849,48 @@ fn partition_walks_once_a_hold() -> Result<(), String> {
     let got = sealed(&mut l, L4)?;
     same("held later", got, vec![want(2, d)])?;
     same("a walk of each batch for it", l.counts().walks, 6)
+}
+
+/// F2's pick 4: the ring's cap counts what the ring keeps, not only its
+/// batches' bytes: each batch's bytes, 16 for each slot it touched and its
+/// entry, and each part's records, its partition's step and the part. So
+/// a ring of small batches, or of batches whose partitions are held, drops
+/// its oldest sooner than its bytes alone would say.
+fn ring_counts_what_it_keeps() -> Result<(), String> {
+    let mut l = links();
+    let (a, b) = (slot("u1"), slot("u2"));
+    hold(a != b, "two slots")?;
+    load(&mut l, &[(a, 0), (b, 0)]);
+    let first = batch(&[rec(1, "u1", 1), rec(1, "u2", 1)], T);
+    apply(&mut l, &first);
+    let plain = |b: &[u8]| wire::num::len64(b) + flow::ENTRY_COST + 2 * flow::TOUCHED_COST;
+    same("a batch of two slots", l.ring(G), (1, plain(&first)))?;
+    part_sub(&mut l, L1, 1, "u1", &[(a, 1)]);
+    part_sub(&mut l, L2, 1, "u2", &[(b, 1)]);
+    let (r1, r2) = (rec(2, "u1", 1), rec(2, "u2", 1));
+    let second = batch(&[r1.clone(), r2.clone()], T);
+    apply(&mut l, &second);
+    let parts = part_cost("u1", &[&r1]) + part_cost("u2", &[&r2]);
+    same("its parts", l.parts(RingAt { group: G, n: 1 }), (2, parts))?;
+    same("the ring", l.ring(G), (2, plain(&first) + plain(&second) + parts))
+}
+
+/// F2's pick 4: a part a late walk builds counts from then, while the ring
+/// holds its batch, and the ring drops its oldest batches to fit at the
+/// next batch it takes.
+fn late_parts_count_from_their_walk() -> Result<(), String> {
+    let (a, b) = (slot("u1"), slot("u2"));
+    let one = |seq| batch(&[rec(seq, "u1", 1), rec(seq, "u2", 1)], T);
+    let mut l = links_with(Dials { ring_cap: 3 * held(&one(1)), ..Dials::default() });
+    load(&mut l, &[(a, 0), (b, 0)]);
+    apply(&mut l, &one(1));
+    apply(&mut l, &one(2));
+    part_sub(&mut l, L1, 1, "u1", &[(a, 0)]);
+    seal(&mut l);
+    let part = part_cost("u1", &[&rec(1, "u1", 1)]);
+    same("counted from the walk", l.ring(G), (2, 2 * held(&one(1)) + 2 * part))?;
+    apply(&mut l, &one(3));
+    same("fit at the next batch", l.ring(G), (2, 2 * held(&one(1)) + 2 * part))
 }
 
 /// F2's pick 3: a late walk builds the parts of the partitions held, and

@@ -33,11 +33,13 @@ use wire::num::{len64, Reader};
 use wire::record::{Body, Record};
 
 use crate::ring::Entry;
-use crate::{Group, Sub};
+use crate::{Group, Sub, PART_COST};
 
 /// One partition's records of one batch.
 #[derive(Debug)]
 pub(crate) struct Part {
+    /// The partition's first step, as its bytes.
+    pub(crate) key: Vec<u8>,
     /// The records, each whole, its length first, in the batch's order.
     pub(crate) records: Vec<u8>,
     /// How many.
@@ -51,16 +53,30 @@ pub(crate) struct Part {
 }
 
 impl Part {
-    /// The part of `count` records, of the partition whose slot is `slot`
-    /// in a batch that touched `touched` and was written at `time`; none
-    /// when it holds no record.
-    pub(crate) fn new(records: Vec<u8>, count: u32, slot: u16, touched: &[(u16, u64)], time: u64) -> Option<Rc<Part>> {
+    /// The part of `count` records of partition `key`, whose slot is
+    /// `slot`, in a batch that touched `touched` and was written at `time`;
+    /// none when it holds no record. Its records keep no room to spare.
+    pub(crate) fn new(
+        key: &[u8],
+        mut records: Vec<u8>,
+        count: u32,
+        slot: u16,
+        touched: &[(u16, u64)],
+        time: u64,
+    ) -> Option<Rc<Part>> {
         if count == 0 {
             return None;
         }
+        records.shrink_to_fit();
         // The batch holds a record of the partition, so it touched its slot.
         let seq = touched.iter().find(|&&(s, _)| s == slot).map_or(0, |&(_, q)| q);
-        Some(Rc::new(Part { records, count, touched: [(slot, seq)], time, crc: Cell::new(None) }))
+        Some(Rc::new(Part { key: key.to_vec(), records, count, touched: [(slot, seq)], time, crc: Cell::new(None) }))
+    }
+
+    /// What the ring's cap counts for it: its records' and its key's bytes,
+    /// and [`PART_COST`].
+    pub(crate) fn cost(&self) -> u64 {
+        len64(&self.records) + len64(&self.key) + PART_COST
     }
 }
 

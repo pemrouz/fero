@@ -209,6 +209,14 @@ pub fn apply_in(l: &mut Links, group: GroupNo, batch: &[u8]) -> Effects {
     fx
 }
 
+/// What the ring's cap counts for `batch` alone, its parts aside: its
+/// bytes, its slots touched and its entry (F2's pick 4).
+pub fn held(batch: &[u8]) -> u64 {
+    let mut l = links();
+    apply_at(&mut l, batch, 1);
+    l.ring(G).1
+}
+
 /// `Applied` for `G` at index `applied`.
 pub fn apply_at(l: &mut Links, batch: &[u8], applied: u64) -> Effects {
     let mut fx = Effects::new();
@@ -395,6 +403,14 @@ pub fn key(key: &str) -> Vec<u8> {
     let mut out = Vec::new();
     put_steps(&mut out, &[Step::Text(key)]);
     out
+}
+
+/// What the ring's cap counts for a part of partition `key` that holds
+/// `records`: their bytes, the partition's step (its key's list but the
+/// count before it) and the part (F2's pick 4).
+pub fn part_cost(key: &str, records: &[&[u8]]) -> u64 {
+    let step = wire::num::len64(&self::key(key)) - 1;
+    records.iter().map(|r| wire::num::len64(r)).sum::<u64>() + step + flow::PART_COST
 }
 
 /// A value's bytes: the number `v`.

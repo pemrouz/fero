@@ -80,8 +80,21 @@ use ring::Ring;
 /// is not this server's.
 pub const EPOCH: u32 = 0;
 
-/// The ring's byte cap, a dial: 4 MiB, a guess (client DESIGN 2.10).
+/// The ring's byte cap, a dial: 4 MiB, a guess (client DESIGN 2.10). It
+/// counts what the ring keeps: each batch's bytes and the charges below.
 pub const RING_CAP: u64 = 4 << 20;
+/// What the ring's cap counts for each batch beside its bytes: its entry,
+/// the entry's two counts, its place in the ring and 16 bytes of the
+/// allocator's own for each of its four blocks, as a 64-bit build lays
+/// them out (F2's pick 4). A fixed number, so the ring drops the same
+/// batches on every machine.
+pub const ENTRY_COST: u64 = 256;
+/// What the ring's cap counts for each slot a batch touched.
+pub const TOUCHED_COST: u64 = 16;
+/// What the ring's cap counts for each part beside its records' and its
+/// partition's bytes: the part, its two counts, its place in its batch's
+/// list and 16 bytes for each of its three blocks.
+pub const PART_COST: u64 = 160;
 /// A remote link's send queue's byte cap, a dial: 8 MiB, a guess.
 pub const QUEUE_CAP: u64 = 8 << 20;
 /// A picture's part is cut once its rows pass this many bytes, a dial.
@@ -441,14 +454,14 @@ impl Links {
         Counts { walks: self.groups.values().map(|g| g.walks.get()).sum(), ..self.counts }
     }
 
-    /// How many partitions' parts the batch at `at` keeps, and their
-    /// bytes, while its ring holds it: a gauge of what the parts add to
-    /// the ring, at most the batch's own bytes.
+    /// How many partitions' parts the batch at `at` keeps, and what the
+    /// ring's cap counts for them, while its ring holds it: a gauge of what
+    /// the parts add to the ring.
     #[must_use]
     pub fn parts(&self, at: RingAt) -> (u64, u64) {
         self.groups.get(&at.group).and_then(|g| g.ring.get(at.n)).map_or((0, 0), |e| {
             let parts = e.parts.borrow();
-            (u64::try_from(parts.len()).unwrap_or(u64::MAX), parts.values().map(|p| len64(&p.records)).sum())
+            (len64(&parts), parts.iter().map(|p| p.cost()).sum())
         })
     }
 
@@ -466,7 +479,8 @@ impl Links {
         self.groups.get(&group).map_or_else(Vec::new, |g| g.slots.iter().map(|&s| (s, g.floor(s))).collect())
     }
 
-    /// How many batches a group's ring holds, and their bytes.
+    /// How many batches a group's ring holds, and what its cap counts of
+    /// them.
     #[must_use]
     pub fn ring(&self, group: GroupNo) -> (u64, u64) {
         self.groups.get(&group).map_or((0, 0), |g| (g.ring.len(), g.ring.bytes()))
