@@ -14,6 +14,10 @@ wasm32, inside the simulator's WASM build, but nothing in that module calls
 it yet: the module's byte ABI reaches only probe P2's world, so the linker
 drops the kernel's code (DESIGN 7.2).
 
+Above its groups, a server's kernel state is **Node**: since the server's
+step S3a it takes a server's inputs, links and frames, and records each on
+the tape before it steps on it (below, "Node, the tape and the links").
+
 Its parts come in slice 1a, one file at a time, each rule in its code
 wrapped in a `rule!` marker with the rule's id. Their design, and the order
 they come in, is [DESIGN.md](DESIGN.md); code cites it by section, as
@@ -445,6 +449,54 @@ listening, no notice has bytes and the arena stays empty; with a
 listener, the arena holds exactly each changed row's bytes. The
 simulator's E13 tables and its seeds on the kernel's path drive them too
 ([sim](../sim/README.md)).
+
+## Node, the tape and the links
+
+Built in the server's step S3a, with the recorder's step R3
+([server/DESIGN.md](../../server/DESIGN.md) 2.5 and 2.11, and
+[spec/RECORDER.md](../../spec/RECORDER.md) 2.1 to 2.4, each "as built").
+
+- `node.rs`: `Node`, a server's kernel state above its groups.
+  `Node::step(NodeIn, &mut Tape, &mut NodeOut)` is its one way in: it puts
+  the input on the tape whole (`input-recorder.1`), runs Node's code, then
+  folds the step's effects into the tape's digest. An input is a link up
+  (with the peer's `HELLO`), a link down, a frame, bytes sent, a tick, a
+  Raft fact (1a's stand-in, with its batches' chain number in the
+  stand-in journal) or a call over the line. `Node::hello` gives Node's
+  own `HELLO` frame for a link, with a nonce made from the life's seed and
+  the link's number; `Node::asks` the last step's asks in their legal
+  form. Both are views: they change nothing and are not on the tape. A
+  Raft fact panics after its record, naming step S3b.
+- `line.rs`: the line's calls (SHAPES 10.1) as Node takes them. A call
+  that fills a buffer carries it. A drain does nothing in Node; every
+  other call panics after its record (`input-recorder.6`), naming the step
+  that builds it.
+- `tape.rs`: the tape: its header first, then one event an input, each
+  written with `wire::tape`'s writer, a frame whole (`input-recorder.2`)
+  and a Raft fact's batches by one journal pointer (`input-recorder.3`);
+  after each step the effects folded into a running FNV-1a 64 digest, in
+  RECORDER 2.4's order, and the digest put on every `every` steps and once
+  more at a clean stop. `Tape::off` records and folds nothing.
+- `link.rs`: the links and frames. One link a peer, a member's keyed by
+  its id, so a newer link from a member closes its older one `ended`
+  (`links.1`); a peer's `HELLO` read strictly, of version 1 and of this
+  project, else the link closes `bad-shape` or `wrong-project`
+  (`links.2`); a frame read whole, its version 1 and each message's body
+  strictly, before any of it goes on, else the link closes `bad-shape`
+  (`links.3`), a second `HELLO`, a `SNAP`, a `DELTA` and an `ANSWER` on a
+  client link among the faults; an `ASK` in a form with one meaning
+  written in its legal form with `wire::again` (`links.5`); and the one
+  frame sealer, which writes Node's version (`cluster-version.1`).
+
+`tests/tape.rs` holds the tape's tables: each input Node takes goes on the
+tape as `wire`'s golden file of its event says, byte for byte; the header
+and a tape of two inputs; the digest worked out apart, with `every` 1 and
+3; a tape off changes no effect (wall 2); and the fault table, whose last
+event is the input that panicked. `tests/node.rs` holds N-link and N-frame:
+every link message of `wire`'s golden files in a frame, on a client link
+and on a member link, every frame file, and every `again-` file. With the
+`switch` feature each of the nine markers above is switched off in a copy
+of its test binary, which must fail.
 
 ## Rules the crate keeps
 

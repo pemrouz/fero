@@ -1,0 +1,210 @@
+//! The tape at Node's door (spec/RECORDER.md 2.1, as built at R3).
+//!
+//! Every input Node steps on goes on the tape whole, in SHAPES 10.4's
+//! form, before Node's code runs (`input-recorder.1`, in `node.rs`). After
+//! the step the effects are folded into a running FNV-1a 64 digest, and
+//! every `every` steps the digest goes on the tape too (event 17), so a
+//! replay can name the first input whose effects differ (RECORDER 2.4).
+//!
+//! The tape is the caller's, not Node's: a panic in Node's code leaves the
+//! input on a buffer outside Node (RECORDER 2.5). In 1a it is a buffer with
+//! no file: the caller copies `buf` from where it last drained.
+//!
+//! Every event is written with `wire::tape::put_event` and the header with
+//! `put_header`, so the kernel has no second writer of the tape's bytes.
+
+use alloc::vec::Vec;
+
+use rule::rule;
+use wire::num::{ix64, len64, put_varint, varint_len};
+use wire::tape::{fact, kind, put_event, put_header, Event, Fnv, Group, Header};
+
+use crate::input::Entry;
+use crate::node::{Fact, NodeOut};
+
+/// A tape: its bytes, the steps so far and the running digest.
+#[derive(Debug)]
+pub struct Tape {
+    /// The tape's bytes so far: the header, then the events. The caller
+    /// copies them out and may clear them.
+    pub buf: Vec<u8>,
+    /// The steps so far.
+    inputs: u64,
+    /// Steps between two digest events.
+    every: u32,
+    /// The running digest of the effects.
+    digest: Fnv,
+    /// Whether the tape records; [`Tape::off`] does not.
+    on: bool,
+}
+
+impl Tape {
+    /// A tape that starts with its header, and puts the digest on after
+    /// every `every` steps.
+    ///
+    /// # Panics
+    /// When `every` is 0.
+    #[must_use]
+    pub fn new(header: &Header, every: u32) -> Tape {
+        assert!(every > 0, "kernel: a tape puts its digest on every 1 step or more (spec/RECORDER.md 2.4)");
+        let mut buf = Vec::new();
+        put_header(&mut buf, header);
+        Tape { buf, inputs: 0, every, digest: Fnv::new(), on: true }
+    }
+
+    /// A tape that records nothing and folds nothing: a step's effects are
+    /// the same with it as with a tape (wall 2's test), and RT1 times the
+    /// two against each other.
+    #[must_use]
+    pub fn off() -> Tape {
+        Tape { buf: Vec::new(), inputs: 0, every: 1, digest: Fnv::new(), on: false }
+    }
+
+    /// The steps recorded so far.
+    #[must_use]
+    pub const fn inputs(&self) -> u64 {
+        self.inputs
+    }
+
+    /// The running digest so far.
+    #[must_use]
+    pub const fn digest(&self) -> u64 {
+        self.digest.value()
+    }
+
+    /// A clean stop: the digest goes on once more, if a step came since the
+    /// last time it went on.
+    pub fn stop(&mut self) {
+        if self.on && !self.inputs.is_multiple_of(u64::from(self.every)) {
+            self.put_digest();
+        }
+    }
+
+    /// Puts one input's event on the tape.
+    pub(crate) fn put(&mut self, e: &Event<'_>) {
+        if self.on {
+            put_event(&mut self.buf, e);
+        }
+    }
+
+    /// Puts a frame received on `link` on the tape.
+    pub(crate) fn frame(&mut self, link: u32, bytes: &[u8]) {
+        if !self.on {
+            return;
+        }
+        // `input-recorder.2`: the frame whole, as one event. Off, its 12
+        // header bytes go on as an event of their own, then the rest.
+        let first = rule!("input-recorder.2", bytes, off = bytes.get(..12).unwrap_or(bytes));
+        put_event(&mut self.buf, &Event::Frame { link, frame: first });
+        if let Some(rest) = bytes.get(first.len()..).filter(|r| !r.is_empty()) {
+            put_event(&mut self.buf, &Event::Frame { link, frame: rest });
+        }
+    }
+
+    /// Puts a Raft fact about `group` on the tape (kind 18): its numbers,
+    /// its batches as one pointer into the stand-in journal from `first`,
+    /// and for a tail the entries that hold no batch.
+    pub(crate) fn fact(&mut self, group: Group, f: &Fact<'_>) {
+        if !self.on {
+            return;
+        }
+        let none: &[Entry<'_>] = &[];
+        let (code, index, term, target, entries, first) = match f {
+            Fact::Appended { index, term } => (fact::APPENDED, *index, *term, 0, none, 0),
+            Fact::Committed { index } => (fact::COMMITTED, *index, 0, 0, none, 0),
+            Fact::Apply { entry, first } => {
+                (fact::APPLY, entry.index, entry.term, 0, core::slice::from_ref(entry), *first)
+            }
+            Fact::Gained { term, tail, first } => {
+                (fact::GAINED, tail.first().map_or(0, |e| e.index), *term, 0, *tail, *first)
+            }
+            Fact::Lost => (fact::LOST, 0, 0, 0, none, 0),
+            Fact::Dropped { target, tail, first } => {
+                let target = target.map_or(0, |t| u64::from(t) + 1);
+                (fact::DROPPED, tail.first().map_or(0, |e| e.index), 0, target, *tail, *first)
+            }
+            Fact::Cut { from } => (fact::CUT, *from, 0, 0, none, 0),
+        };
+        let batches = entries.iter().filter(|e| !e.data.is_empty()).fold(0u64, |n, _| n + 1);
+        let first = if batches == 0 { 0 } else { first };
+        // A tail's entries that hold no batch: Raft's own, by index and term.
+        let mut no_batch = Vec::new();
+        if matches!(f, Fact::Gained { .. } | Fact::Dropped { .. }) {
+            let own = entries.iter().filter(|e| e.data.is_empty());
+            put_varint(&mut no_batch, own.clone().fold(0u64, |n, _| n + 1));
+            for e in own {
+                put_varint(&mut no_batch, e.index);
+                put_varint(&mut no_batch, e.term);
+            }
+        }
+        let e = Event::Raft {
+            group,
+            fact: code,
+            index,
+            term,
+            target,
+            entries: (first, batches).into(),
+            no_batch: &no_batch,
+        };
+        // `input-recorder.3`: bulk bytes by reference, the pointer alone.
+        // Off, every batch's bytes go whole into the event, after its
+        // pointer.
+        let whole: &[Entry<'_>] = rule!("input-recorder.3", none, off = entries);
+        if whole.is_empty() {
+            put_event(&mut self.buf, &e);
+            return;
+        }
+        let mut one = Vec::new();
+        put_event(&mut one, &e);
+        let body = e.body_len();
+        let extra: u64 = whole.iter().map(|x| len64(x.data)).sum();
+        self.buf.push(kind::RAFT);
+        put_varint(&mut self.buf, body + extra);
+        self.buf.extend_from_slice(&one[ix64(1 + u64::from(varint_len(body)))..]);
+        for x in whole {
+            self.buf.extend_from_slice(x.data);
+        }
+    }
+
+    /// Folds a step's effects into the digest, in RECORDER 2.4's order, and
+    /// puts the digest on after every `every` steps. `filled` is the
+    /// caller's buffer up to `out.line`, for a take or a read.
+    pub(crate) fn seen(&mut self, out: &NodeOut, filled: &[u8]) {
+        if !self.on {
+            return;
+        }
+        let d = &mut self.digest;
+        // A frame enters as its header, which holds its length and its
+        // checksum.
+        d.fold_u64(len64(&out.frames));
+        for (link, frame) in &out.frames {
+            d.fold(&link.to_le_bytes());
+            d.fold(frame.get(..12).unwrap_or(frame));
+        }
+        d.fold_u64(len64(&out.closed));
+        for (link, code) in &out.closed {
+            d.fold(&link.to_le_bytes());
+            d.fold(&[*code]);
+        }
+        // A batch enters as its length and its last 4 bytes, its checksum.
+        d.fold_u64(len64(&out.proposals));
+        for (resource, group, batch) in &out.proposals {
+            d.fold(resource);
+            d.fold(&group.to_le_bytes());
+            d.fold_u64(len64(batch));
+            d.fold(batch.get(batch.len().saturating_sub(4)..).unwrap_or(batch));
+        }
+        d.fold_u64(out.line);
+        d.fold(&[u8::from(out.wake)]);
+        d.fold(filled);
+        self.inputs += 1;
+        if self.inputs.is_multiple_of(u64::from(self.every)) {
+            self.put_digest();
+        }
+    }
+
+    /// Puts the digest so far on the tape (event 17).
+    fn put_digest(&mut self) {
+        put_event(&mut self.buf, &Event::Digest { inputs: self.inputs, digest: self.digest.value() });
+    }
+}

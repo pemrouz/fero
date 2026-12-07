@@ -165,6 +165,15 @@ pub struct Pointer {
     pub count: u64,
 }
 
+impl From<(u64, u64)> for Pointer {
+    /// The pointer to `count` rows from chain number `first`. So a caller
+    /// can make one without naming the type: the kernel's walls keep the
+    /// word for an address.
+    fn from((first, count): (u64, u64)) -> Self {
+        Pointer { first, count }
+    }
+}
+
 /// A Raft fact's code (TE3).
 pub mod fact {
     /// Entries appended to this copy's log, by index and term; no batch.
