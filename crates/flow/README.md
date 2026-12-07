@@ -44,10 +44,10 @@ the effects first.
 | `Batch` | Log mode: copies the batch out at once (`Links::batch`) into a kind 1 item. |
 | `Ended` | Log mode: the subscription ended; a kind 11 item. |
 | `NeedPicture` | Walks the group's rows into `Links::picture` in the same step, stopping early when `row` gives false, then ends the picture; a picture dropped unended ends all the same. |
-| `NeedLog` | A log reader is below the ring: gives `LogFrom` at once, then feeds the group's committed entries below log index `to` as `Past`, oldest first, a few a step under `Dials::past_cap` (`Links::dials`). A second one for the same reader moves the feed's end. |
+| `NeedLog` | A log reader is below the ring: Node keeps a feed for it, shown in `Node::feeds()`. The world, reading that view, gives the `LogFrom` with its next inputs, then the group's committed entries below log index `to` as `Past`, oldest first, paced under `Dials::past_cap` (`Links::dials`), and Node hands each to flow. A second one for the same reader moves the feed's end and owes a `LogFrom` again. |
 | `Past` | Log mode: the batch the last `Past` fed goes up whole; copies it into a kind 1 item. |
 | `Close` | Closes the link `backpressure`, after the frame before it. |
-| `Fault` | Node gave what flow cannot take; it never happens. Its `Cause`: bytes that did not read, or an index `Applied` skipped. After an `Applied`, every subscription of the group ended `retry` and the group serves no more; after a `LogFrom` or a `Past`, that reader alone ended `retry`. |
+| `Fault` | Node gave what flow cannot take. It does happen: on a leader, flow's read is the only check of the applied bytes, since the kernel applies the leader's own batch from its rows; and a log read can give bytes flow cannot read. Node keeps each fault in `Node::faults()` and does not panic. Its `Cause`: bytes that did not read, or an index `Applied` skipped. After an `Applied`, every subscription of the group ended `retry` and the group serves no more; after a `LogFrom` or a `Past`, that reader alone ended `retry`. |
 
 **A `SUB`** ends `bad-cursor` when it names another resource, a mode the
 link does not take in slice 1 (log mode only on the local link), a cursor of
