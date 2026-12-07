@@ -166,14 +166,14 @@ pub fn apply(l: &mut Links, batch: &[u8]) -> Effects {
 pub fn apply_in(l: &mut Links, group: GroupNo, batch: &[u8]) -> Effects {
     let applied = INDEX.fetch_add(1, Ordering::Relaxed);
     let mut fx = Effects::new();
-    l.step(Input::Applied { group, batch, applied }, &mut fx);
+    l.step(Input::Applied { group, batch, applied, checked: None }, &mut fx);
     fx
 }
 
 /// `Applied` for `G` at index `applied`.
 pub fn apply_at(l: &mut Links, batch: &[u8], applied: u64) -> Effects {
     let mut fx = Effects::new();
-    l.step(Input::Applied { group: G, batch, applied }, &mut fx);
+    l.step(Input::Applied { group: G, batch, applied, checked: None }, &mut fx);
     fx
 }
 

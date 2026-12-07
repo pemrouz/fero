@@ -26,7 +26,7 @@ use alloc::vec::Vec;
 use core::cell::Cell;
 
 use rule::rule;
-use wire::batch::read;
+use wire::batch::{open, read, Checked};
 use wire::flow::{begin_delta, put_run, RETRY};
 use wire::frame::end_message;
 use wire::num::{ix, len64};
@@ -41,8 +41,17 @@ use crate::{GroupNo, LinkId, Links, RingAt, State, EPOCH};
 impl Links {
     /// The fold applied a committed entry. An empty one, Raft's own at a new
     /// term, holds no batch. An index at or below the last one applied is an
-    /// entry flow has had, and is skipped.
-    pub(crate) fn applied(&mut self, no: GroupNo, batch: &[u8], applied: u64, fx: &mut Effects) {
+    /// entry flow has had, and is skipped. With `checked`, the kernel's mark
+    /// that it read these bytes strictly, the batch is opened, not read
+    /// again.
+    pub(crate) fn applied(
+        &mut self,
+        no: GroupNo,
+        batch: &[u8],
+        applied: u64,
+        checked: Option<Checked>,
+        fx: &mut Effects,
+    ) {
         let Some(g) = self.groups.get_mut(&no) else { return };
         if g.applied.is_some_and(|last| applied <= last) {
             return;
@@ -51,7 +60,7 @@ impl Links {
         if batch.is_empty() || g.broken {
             return;
         }
-        let b = match read(batch, &mut self.keys) {
+        let b = match checked.map_or_else(|| read(batch, &mut self.keys), |c| open(batch, c)) {
             Ok(b) => b,
             Err(why) => {
                 self.fault(no, why, fx);

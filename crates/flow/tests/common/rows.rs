@@ -55,6 +55,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("one_time_read_keeps_its_partition_only", one_time_read_keeps_its_partition_only),
     ("local_batches_right_after_drops", local_batches_right_after_drops),
     ("applied_entry_again_is_skipped", applied_entry_again_is_skipped),
+    ("applied_with_the_mark_is_opened", applied_with_the_mark_is_opened),
 ];
 
 /// An end on the local link: sub, code, and the earliest place's slots and
@@ -885,4 +886,21 @@ fn applied_entry_again_is_skipped() -> Result<(), String> {
     apply_at(&mut l, &b, 7);
     apply_at(&mut l, &b, 7);
     same("records", seqs_of(&sealed(&mut l, L1)?, 1), vec![1])
+}
+
+/// With the kernel's mark a batch is opened, not read again, and the same
+/// run goes; a mark of other bytes is refused, as a batch that does not
+/// read is.
+fn applied_with_the_mark_is_opened() -> Result<(), String> {
+    let mut l = links();
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    sub(&mut l, L1, 1, &[(a, 0)]);
+    let (b1, b2) = (u1(1, T), u1(2, T));
+    let mark = wire::batch::read(&b1, &mut Keys::new()).map_err(|e| format!("{e:?}"))?.checked();
+    let fx = step(&mut l, Input::Applied { group: G, batch: &b1, applied: 1, checked: Some(mark) });
+    same("effects", kinds(&fx), vec![])?;
+    same("records", seqs_of(&sealed(&mut l, L1)?, 1), vec![1])?;
+    let fx = step(&mut l, Input::Applied { group: G, batch: &b2, applied: 2, checked: Some(mark) });
+    same("other bytes", kinds(&fx), vec!["fault"])
 }

@@ -143,8 +143,10 @@ pub enum Input<'a> {
     End { link: LinkId, sub: u64 },
     /// The fold applied a committed entry: its bytes (empty for Raft's own
     /// entry at a new term) and its index, rising. A replay's entries come
-    /// so too.
-    Applied { group: GroupNo, batch: &'a [u8], applied: u64 },
+    /// so too. With `checked`, the mark the kernel's strict read of these
+    /// bytes gave (`wire::batch::read`), flow opens the batch and does not
+    /// read it again; with none, it reads it.
+    Applied { group: GroupNo, batch: &'a [u8], applied: u64, checked: Option<wire::batch::Checked> },
     /// The network took this many bytes of the link.
     Sent { link: LinkId, bytes: u64 },
     /// The link is gone.
@@ -350,7 +352,7 @@ impl Links {
                     self.drop_sub(link, sub);
                 });
             }
-            Input::Applied { group, batch, applied } => self.applied(group, batch, applied, fx),
+            Input::Applied { group, batch, applied, checked } => self.applied(group, batch, applied, checked, fx),
             Input::Sent { link, bytes } => self.sent(link, bytes),
             Input::Down { link } => self.down(link),
         }
