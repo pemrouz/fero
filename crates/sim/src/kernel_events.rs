@@ -1872,11 +1872,17 @@ fn mark_left_out(b: &mut Bench) -> Result<(), String> {
 /// KM6: `marks` (call 6, `srchi-marks.14`) gives the deriver reader's
 /// streams of one name part, each with its applied mark, never the log
 /// end's: a stream of another name part and a plain stream are not given,
-/// a stream whose records are all in the tail shows 0, and a name part
-/// with no stream gives nothing.
+/// nor a stream whose records are all in the tail, and a name part with no
+/// stream gives nothing. Since stage M's review a stream is given only at
+/// a mark above 0, so the streams the leader's judge made for a marked
+/// write left out and for a `gap` are not given either: the leader gives
+/// what a follower of the same log gives.
 fn marks_of(b: &mut Bench) -> Result<(), String> {
+    let mut f = Bench::new();
     gain(b, 1);
-    apply(b, 1, 1, &[]);
+    for g in [&mut *b, &mut f] {
+        apply(g, 1, 1, &[]);
+    }
     let (p, q) = (u16::try_from(p_slot()).unwrap_or_default(), q_slot());
     let other = MARK_STREAM | ((NAME + 1) << 12) | 7;
     let (n, m) = (3 * 256, 4 * 256 + 255);
@@ -1889,8 +1895,9 @@ fn marks_of(b: &mut Bench) -> Result<(), String> {
             set("w", &[], Value::Int(3), 1).stream(NAME << 12),
         ],
     );
-    let (sent, _) = seal_through(b, 2, 1, 1);
+    let (sent, data) = seal_through(b, 2, 1, 1);
     want(sent.len() == 4, &format!("all four taken: {sent:?}"))?;
+    apply(&mut f, 2, 1, &data);
     let mut got = marks(b, NAME);
     got.sort_unstable();
     let mut wanted = vec![(p, deriver(7), n), (q, deriver(9), m)];
@@ -1899,9 +1906,23 @@ fn marks_of(b: &mut Bench) -> Result<(), String> {
     judge(b, &[marked("x", Value::Int(4), 6 * 256, n), marked("z", Value::Int(5), 7 * 256, 0).stream(deriver(11))]);
     let mut got = marks(b, NAME);
     got.sort_unstable();
-    wanted.push((p, deriver(11), 0));
-    wanted.sort_unstable();
-    want(got == wanted, &format!("marks in the tail are not given; a stream there alone shows 0: {got:?}"))?;
+    want(got == wanted, &format!("marks in the tail are not given, nor a stream there alone: {got:?}"))?;
+    let (left, gapped) = (8 * 256, 9 * 256);
+    judge(
+        b,
+        &[
+            marked("v", Value::Int(6), left, 0).stream(deriver(12)).count(2),
+            marked("u", Value::Int(7), gapped, left).stream(deriver(13)),
+        ],
+    );
+    let at_once = [(left, 0, LEFT_OUT, None, None, false), (gapped, 0, GAP, None, None, false)];
+    want(now(b) == at_once, &format!("a marked write left out, and a gap: {:?}", now(b)))?;
+    let mut got = marks(b, NAME);
+    got.sort_unstable();
+    want(got == wanted, &format!("the streams the judge made for them are not given: {got:?}"))?;
+    let mut follower = marks(&f, NAME);
+    follower.sort_unstable();
+    want(follower == got, &format!("a follower of the same log gives the same: {follower:?}"))?;
     let got = marks(b, NAME + 2);
     want(got.is_empty(), &format!("a name part with no stream gives nothing: {got:?}"))
 }

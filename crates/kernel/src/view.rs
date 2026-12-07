@@ -179,9 +179,10 @@ impl Group {
     /// A deriver's marks (call 6; the deriver's design, 2.9): each deriver
     /// reader's stream whose name part, bits 12 to 62, is `h`, as its slot,
     /// its stream and its applied mark, in the order the streams were made.
-    /// A stream no record of which has applied yet shows 0, and a mark
-    /// still in the tail is never given (`srchi-marks.14`). Call 6's form at
-    /// the WASM seam comes with the server's step S6.
+    /// A mark still in the tail is never given (`srchi-marks.14`), and a
+    /// stream is given only once a record of it has applied, so the marks
+    /// are the applied log's on any copy. Call 6's form at the WASM seam
+    /// comes with the server's step S6.
     pub fn marks(&self, h: u64, f: &mut dyn FnMut(u16, u64, u64)) {
         self.streams.marks_of(h, f);
     }

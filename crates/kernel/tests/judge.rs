@@ -645,6 +645,38 @@ fn a_bare_mark_past_the_slots_wire_reads_is_left_out_in_a_wide_group() {
     assert_eq!(marks, [(4095, DERIVER, 255)], "a follower applies it from its bytes");
 }
 
+/// A deriver's marks are its applied log's alone (`marks`; the deriver's
+/// design, 2.9, call 8): a leader whose judge made streams for a marked
+/// write left out and for a `gap`, neither of which put a record, gives
+/// the marks a follower of the same log gives, and no stream at mark 0.
+#[test]
+fn a_leaders_marks_are_a_followers_after_a_left_out_write_and_a_gap() {
+    let name = 0x3_9cf6_1f15_2e4a;
+    let ours = |source: u64| MARK_STREAM | (name << 12) | source;
+    let marked = |row: &'static str, number: u64, source: u64| {
+        set(row, &[], Value::Int(1), number).stream(ours(source)).odd(Odd::Mark).before(0)
+    };
+    let mut j = J::new();
+    j.judge(&[marked("x", 256, 7), marked("y", 256, 8).count(2), marked("z", 512, 9).before(256)]);
+    let at_once = [(256, 0, LEFT_OUT, None, None, false), (512, 0, GAP, None, None, false)];
+    assert_eq!((j.now(), j.records()), (at_once.to_vec(), 1), "one taken, one left out, one a gap");
+    j.seal(1, 0);
+    let data = j.entries[0].1.clone();
+    assert_eq!(j.commit(1), [done(256, 0, 1)]);
+    j.apply(1);
+    let mut f = group(&OPTS);
+    let (mut c, mut fx) = (Chunks::new(), Effects::new());
+    f.step(&mut c, Input::Apply(Entry { index: 1, term: 1, data: &data }), &mut fx);
+    let marks = |g: &Group| {
+        let mut out = Vec::new();
+        g.marks(name, &mut |slot, stream, mark| out.push((slot, stream, mark)));
+        out
+    };
+    let slot = slot_of(b"p", 1);
+    assert_eq!(marks(&f), [(slot, ours(7), 256)], "the follower's");
+    assert_eq!(marks(&j.g), marks(&f), "the leader's, as the follower's");
+}
+
 #[test]
 fn the_guards_past_version_an_insert_and_an_order_step_are_left_out() {
     let mut asks: Vec<A> = (2..=6).map(|g| set("x", &[], Value::Int(2), 2).odd(Odd::Guard(g))).collect();

@@ -236,13 +236,14 @@ fn each_rule_stage_m_marks_bites_in_the_deriver_s_tables() {
     // world sends no marked write and no bare mark, so `lead-plants` cannot
     // reach these sites: the tables are their gate. `client-sessions.7`
     // shares `srchi-marks.6`'s expression, and with it off KM3's unmarked
-    // first send is logged. A new copy stays green.
+    // first send is logged. Since stage M's review KM6 meets a `gap`, so
+    // `stream-numbers.6` turns it red too. A new copy stays green.
     let ids: [(&str, &[&str], usize); 7] = [
         ("srchi-marks.6", &["mark-refused (KM3)"], 1),
         ("client-sessions.7", &["mark-refused (KM3)"], 6),
         ("srchi-marks.12", &["mark-bare (KM4)", "marks-of (KM6)", "mark-new-leader (KM7)"], 3),
         ("srchi-marks.14", &["marks-of (KM6)"], 1),
-        ("stream-numbers.6", &["mark-bare (KM4)"], 4),
+        ("stream-numbers.6", &["mark-bare (KM4)", "marks-of (KM6)"], 5),
         (
             "stream-numbers.7",
             &["mark-repeat (KM2)", "mark-refused (KM3)", "mark-bare (KM4)", "mark-new-leader (KM7)"],

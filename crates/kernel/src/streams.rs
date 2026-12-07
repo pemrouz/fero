@@ -524,14 +524,20 @@ impl Streams {
     /// Each deriver reader's stream whose name part, bits 12 to 62, is
     /// `h`, given to `f` as its slot, its stream and its mark, in the order
     /// the streams were made (call 6; the deriver's design, 2.9). The mark
-    /// is the applied layer's, 0 where the apply has not noted the stream,
-    /// so a mark whose record is still in the tail is never read. A walk of
-    /// every stream, counted so (PK7).
+    /// is the applied layer's, so a mark whose record is still in the tail
+    /// is never read, and a stream is given only when its mark is above 0:
+    /// a real record's never is, and a leader's table also holds streams
+    /// its judge made for asks that put no record, which a follower of the
+    /// same log does not, so the view reads the applied log alone. A walk
+    /// of every stream, counted so (PK7).
     pub(crate) fn marks_of(&self, h: u64, f: &mut dyn FnMut(u16, u64, u64)) {
         self.hand(self.every());
         for s in self.list.iter().filter(|s| s.stream & MARK_STREAM != 0 && (s.stream & !MARK_STREAM) >> 12 == h) {
             // Committed marks only. Off, the log end's, tail included.
-            f(s.slot, s.stream, rule!("srchi-marks.14", s.applied.mark, off = s.end.mark));
+            let mark = rule!("srchi-marks.14", s.applied.mark, off = s.end.mark);
+            if mark != 0 {
+                f(s.slot, s.stream, mark);
+            }
         }
     }
 
@@ -764,8 +770,9 @@ mod tests {
     }
 
     /// A deriver's marks: only the bit-63 streams of the name part asked
-    /// for, each with its applied mark, 0 until the apply notes it, so a
-    /// mark the log end holds alone is never given (`srchi-marks.14`).
+    /// for, each with its applied mark, and none whose mark is 0, so a
+    /// mark the log end holds alone is never given (`srchi-marks.14`), nor
+    /// a stream found with no record noted.
     #[test]
     fn marks_of_gives_one_name_part_s_streams_with_their_applied_marks() {
         let (h, other) = (0x3_9cf6_1f15_2e4a_u64, 0x1_0000_0000_0001_u64);
@@ -775,6 +782,7 @@ mod tests {
         let b = s.find(3, ours(9));
         let c = s.find(1, MARK_STREAM | (other << 12) | 7);
         let plain = s.find(1, h << 12);
+        let _found = s.find(2, ours(11));
         for id in [a, b, c, plain] {
             s.note(id, Side::End, 0, kept(2 * 256 + 255), true);
         }
@@ -783,7 +791,7 @@ mod tests {
         }
         let mut got = Vec::new();
         s.marks_of(h, &mut |slot, stream, mark| got.push((slot, stream, mark)));
-        assert_eq!(got, [(1, ours(7), 256 + 255), (3, ours(9), 0)], "the log end's marks are not given");
+        assert_eq!(got, [(1, ours(7), 256 + 255)], "the log end's marks are not given, nor a mark of 0");
         got.clear();
         s.marks_of(h + 1, &mut |slot, stream, mark| got.push((slot, stream, mark)));
         assert!(got.is_empty(), "no stream of that name part");
