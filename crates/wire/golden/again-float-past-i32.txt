@@ -1,0 +1,19 @@
+= {"form":"again","legal":"20003b000000030207070707070707070707070707070707090000000000000004020088270300010102753101010463617274000361646406000000000000e041","strict":null}
+20                                               # SHAPES 7.2 field 1 verb: 0x20, ASK (11.1)
+00                                               # SHAPES 7.2 field 2 flags: none
+3b 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 59 bytes of body
+03                                               # SHAPES 7.5 ASK field 1 ask number: 3
+02                                               # SHAPES 7.5 ASK field 2 ask kind: 2, call
+07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 7.5 ASK field 3 resource id: id16
+09 00 00 00 00 00 00 00                          # SHAPES 7.5 ASK field 5 stream: u64, 0x9
+04                                               # SHAPES 7.5 ASK field 6 number: 4
+02                                               # SHAPES 7.5 ASK field 7 floor: 2
+00                                               # SHAPES 7.5 ASK field 8 copy number: 0
+88 27                                            # SHAPES 7.5 ASK field 9 time left: 5000 ms
+03                                               # SHAPES 7.5 ASK field 10 number before: 3
+00                                               # SHAPES 7.5 ASK field 11 stage wanted: 0
+01 01 02 75 31                                   # SHAPES 7.5 ASK field 12 path: the row key's list, 1 step
+01 01 04 63 61 72 74                             # SHAPES 7.5 ASK field 12 path: the field path's list, 1 step
+00                                               # SHAPES 7.5 ASK field 13 count: 0
+03 61 64 64                                      # SHAPES 7.5 ASK field 18 call: method, text, "add"
+06 00 00 00 00 00 00 e0 41                       # SHAPES 7.5 ASK field 18 call: argument, a value as SHAPES 4: float 2^31, past i32: legal as it stands
