@@ -60,6 +60,15 @@ const PLANTS: Array<[string, string, string]> = [
   ['an import whose path is a template', 'lens.ts', 'const m = await import(`../../server/line.ts`)\n'],
   ['a .cjs file', 'sock.cjs', "module.exports = 1\n"],
   ['a .js file', 'sock.js', 'export const x = 1\n'],
+  ['fetch after a dot', 'lens.ts', 'await globalThis.fetch(url)\n'],
+  ['fetch after ?.', 'lens.ts', 'await globalThis?.fetch(url)\n'],
+  ['fetch on self', 'lens.ts', 'await self.fetch(url)\n'],
+  ['a socket named as a string', 'lens.ts', "const S = (globalThis as any)['WebSocket']\n"],
+  ['fetch named as a string', 'lens.ts', "const f = (globalThis as any)[\"fetch\"]\n"],
+  ['a loader named as a string', 'lens.ts', "const net = (process as any)['getBuiltinModule']('node:net')\n"],
+  ['process.binding named as a string', 'lens.ts', "const b = (process as any)['binding']('tcp_wrap')\n"],
+  ['a tab in an import path', 'lens.ts', "import { x } from './.\t./.\t./server/line.ts'\n"],
+  ['a space in an import path', 'lens.ts', "import { x } from './ ../server/line.ts'\n"],
 ]
 
 const copy = (): string => {
@@ -84,6 +93,16 @@ test('a link inside client/src is a break, since the walls do not follow it', ()
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 })
 
+test('a node_modules folder inside client/src is read, as every folder is', () => {
+  const dir = copy()
+  try {
+    fs.mkdirSync(path.join(dir, 'node_modules'))
+    fs.writeFileSync(path.join(dir, 'node_modules', 'x.ts'), "import net from 'node:net'\n")
+    const breaks = srcWalls(dir)
+    assert.ok(breaks.some(b => b.file === path.join('node_modules', 'x.ts')), 'a file in node_modules passed the walls')
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
 for (const [name, file, line] of PLANTS) {
   test(`a planted break is caught: ${name}`, () => {
     const dir = copy()
@@ -102,6 +121,8 @@ const TEST_PLANTS: Array<[string, string]> = [
   ['an import from the root', "import { x } from '/srv/server/line.ts'\n"],
   ['a path with backslashes', "import { x } from '..\\\\..\\\\server/line.ts'\n"],
   ['native code', "import x from './addon.node'\n"],
+  ['a tab in an import path', "import { x } from '.\t./.\t./server/line.ts'\n"],
+  ['a loader named as a string', "const r = (m as any)['createRequire'](import.meta.url)\n"],
 ]
 
 for (const [name, line] of TEST_PLANTS) {
