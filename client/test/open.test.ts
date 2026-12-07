@@ -3,7 +3,7 @@
 // index.ts and world.ts has a test here that goes red with it switched off (gate 20).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { HINT_AGAIN_MS, SESSIONS } from '../src/client.ts'
+import { AGAIN_MS, SESSIONS } from '../src/client.ts'
 import { FeroError } from '../src/error.ts'
 import { open, useClient } from '../src/index.ts'
 import { binds, install, seeded, uninstall } from '../src/world.ts'
@@ -127,7 +127,7 @@ test('a hint whose link is lost goes to the next seed after 200 ms', async () =>
   const p = open('orders', { hosts: ['a', 'b'] }, s.client)
   s.pump()
   assert.deepEqual(s.drains.flatMap((d) => d.dial.map((x) => x.address)), ['a'])
-  s.tick(HINT_AGAIN_MS - 1)
+  s.tick(AGAIN_MS - 1)
   assert.deepEqual(s.drains.flatMap((d) => d.dial.map((x) => x.address)), ['a'])
   s.tick(1)
   assert.deepEqual(s.drains.flatMap((d) => d.dial.map((x) => x.address)), ['a', 'b'])
@@ -167,7 +167,7 @@ test('a hint\'s done with no check closes its link, and the hint goes to the nex
   s.flush()
   assert.equal(s.faults.length, 1)
   s.auto.hints = true
-  s.tick(HINT_AGAIN_MS)
+  s.tick(AGAIN_MS)
   assert.deepEqual(s.kind('hint').map((x) => [x.address, x.ask.check?.name]), [['a', 'orders'], ['a', SESSIONS], ['b', 'orders'], ['b', SESSIONS]])
   assert.equal((await p).name, 'orders')
 })

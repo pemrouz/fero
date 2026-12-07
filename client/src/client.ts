@@ -33,8 +33,17 @@ import { DONE, END, EMPTY, GAP, MOVED, NO_LEADER, RETRY, STALE_ATTEMPT, UNKNOWN,
 
 /** A write never sent within this long fails `timeout`, outcome `refused` (2.4; E15). */
 export const WRITE_MS = 10_000
-/** A hint whose link is lost goes to the next seed after this long (pick 5; a dial). */
-export const HINT_AGAIN_MS = 200
+/**
+ * A hint whose link is lost, and an attempt or a hint whose link's dial failed, go to the next
+ * guess after this long (picks 5 and 8; a dial), so a server that refuses every dial meets one
+ * dial a wait, never a storm of them with the clock still.
+ */
+export const AGAIN_MS = 200
+/**
+ * After `gap`, the writes go again this long after: at the client's next tick, never in the
+ * turn the answer came (pick 8), so a server that answers `gap` at once meets one copy a tick.
+ */
+export const GAP_MS = 1
 /** The system resource whose hint rides beside a client's first open (2.2 step 4). */
 export const SESSIONS = '#sessions'
 
@@ -625,7 +634,7 @@ export class Client {
         // Again at once; a write with every lower open write of its stream, in order (`stream-numbers.6`).
         a.clear = true
         const more = a.kind === 'call' ? [] : gapAgain(a, this.#open)
-        for (const b of [a, ...more]) this.#again(b, 0)
+        for (const b of [a, ...more]) this.#again(b, GAP_MS)
         return
       }
       case RETRY: case NO_LEADER:
@@ -719,8 +728,8 @@ export class Client {
 
   /**
    * A link is lost (2.4's last row; pick 8). A hint goes to the next seed after 200 ms. What
-   * waited on the link while it dialed goes again as it was, to the group's next guess, no copy
-   * of it having been put. A write's copy out goes again at once to the group's next guess; a
+   * waited on the link while it dialed goes again as it was, to the group's next guess, after
+   * 200 ms too, no copy of it having been put. A write's copy out goes again at once to the group's next guess; a
    * call's is final, `unknown`, and its number a hole (`stream-numbers.14`).
    */
   #lose(link: Link): void {
@@ -733,14 +742,14 @@ export class Client {
       h.state = 'again'
       h.wait = null
       h.turn++
-      h.at = this.#now + HINT_AGAIN_MS
+      h.at = this.#now + AGAIN_MS
     }
     for (const a of this.#open) {
       if (a.state !== 'wait' || a.wait !== link.id) continue
       a.wait = null
       const routes = this.#resources.get(a.resource)?.routes ?? null
       if (a.slot !== null && routes !== null) routes.next(routes.groupOf(a.slot), link.address)
-      this.#again(a, 0)
+      this.#again(a, AGAIN_MS)
     }
     for (const sent of link.asks.values()) {
       if (sent.attempt === null) {
@@ -748,7 +757,7 @@ export class Client {
         if (h.state !== 'out') continue
         h.state = 'again'
         h.turn++
-        h.at = this.#now + HINT_AGAIN_MS
+        h.at = this.#now + AGAIN_MS
         continue
       }
       const a = sent.attempt

@@ -98,6 +98,7 @@ test('a write is encoded once, and each copy puts a fresh head before its bytes 
   await settle()
   s.reply(s.last(), { code: 144 })
   s.flush()
+  s.tick(1)
   await settle()
   const copies = s.kind('write')
   assert.deepEqual(copies.map((g) => g.ask.copy), [0, 1, 2])

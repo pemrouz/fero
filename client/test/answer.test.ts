@@ -4,7 +4,7 @@
 // session.ts, call.ts, route.ts and error.ts has a test here that goes red with it switched off.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { SESSIONS, WRITE_MS, type Resource } from '../src/client.ts'
+import { AGAIN_MS, GAP_MS, SESSIONS, WRITE_MS, type Resource } from '../src/client.ts'
 import { CALL_MS } from '../src/call.ts'
 import { FeroError } from '../src/error.ts'
 import { OwnerQuestion, answerForTests, streamHex } from '../src/owner.ts'
@@ -82,7 +82,7 @@ test('a call resolves with its result; done and skipped reads as ok', async () =
   assert.equal(await b, undefined)
 })
 
-test('gap: the write goes again at once with every lower open write of its stream and slot, in order (stream-numbers.6)', async () => {
+test('gap: the write goes again at the next tick with every lower open write of its stream and slot, in order (stream-numbers.6)', async () => {
   const { s, f } = await manual()
   const k = keyIn(0)
   f.set([k, 'a'], 1)
@@ -92,6 +92,8 @@ test('gap: the write goes again at once with every lower open write of its strea
   await settle()
   const n = s.got.length
   await answer(s, s.got[n - 2]!, { code: 144 })
+  assert.deepEqual(sent(s, n), [], 'not in the turn the gap came')
+  s.tick(GAP_MS)
   assert.deepEqual(sent(s, n), [[1, 1, 'a'], [2, 1, 'a'], [3, 1, 'a']])
   await answer(s, s.last(), { version: { epoch: 0, seq: 3 } })
   assert.equal((await w3).version, versionText(0, 3))
@@ -107,11 +109,50 @@ test('gap on a call: it goes again alone; gap on a write leaves a lower call tha
   const [c1, w2, c3] = s.got.slice(-3)
   let n = s.got.length
   await answer(s, w2!, { code: 144 })
+  s.tick(GAP_MS)
   assert.deepEqual(sent(s, n), [[2, 1, 'a']], 'the call out is not sent again')
   n = s.got.length
   await answer(s, c3!, { code: 144 })
+  s.tick(GAP_MS)
   assert.deepEqual(sent(s, n), [[3, 1, 'a']], 'the call goes again alone')
   assert.equal(c1!.answered, false)
+})
+
+test('a write behind a call that is out meets gap again and again: one copy a tick, none in the same turn', async () => {
+  const { s, f } = await manual()
+  const k = keyIn(0)
+  ;(f.data as Any)[k].ping(1)
+  f.set([k], 2)
+  await settle()
+  for (let i = 0; i < 5; i++) {
+    const n = s.kind('write').length
+    await answer(s, s.last(), { code: 144 })
+    assert.equal(s.kind('write').length, n, 'not again in the turn the gap came')
+    s.tick(GAP_MS)
+    assert.equal(s.kind('write').length, n + 1, 'again at the next tick')
+  }
+  assert.equal(s.now, 5 * GAP_MS)
+})
+
+test('a failed dial waits before the next guess: no storm of dials with the clock still', async () => {
+  const { s, f } = await manual()
+  const h = f.set([keyIn(1)], 1)
+  await settle()
+  s.drive = false
+  for (const m of ['a', 'b', 'c']) s.refuse.add(m)
+  s.drop(s.linkTo('b'))
+  s.drop(s.linkTo('a'))
+  const from = s.drains.length
+  s.pump(1000)
+  const dials = s.drains.slice(from).flatMap((d) => d.dial).length
+  assert.deepEqual([dials, s.woken], [1, false], 'one dial, to the next guess, then a wait')
+  s.drive = true
+  s.refuse.clear()
+  s.tick(AGAIN_MS - 1)
+  assert.equal(s.drains.flatMap((d) => d.dial).length, 3, 'the two first links and c')
+  s.tick(1)
+  assert.deepEqual([s.last().address, s.last().ask.copy], ['a', 1])
+  assert.equal(await settled(h), false)
 })
 
 test('retry: again after retry-after, to the same guess (route-smart.2)', async () => {
@@ -323,7 +364,7 @@ test('gap sends again only the lower open writes of the same resource\'s stream'
   const [, u1, u2] = s.got.slice(-3)
   const n = s.got.length
   await answer(s, u2!, { code: 144 })
-  s.tick(1)
+  s.tick(GAP_MS)
   assert.deepEqual(s.got.slice(n).map((g) => [g.ask.check?.name ?? null, g.ask.resource[0], g.ask.numbers.number]), [[null, u1!.ask.resource[0], 1], [null, u1!.ask.resource[0], 2]])
 })
 
@@ -488,7 +529,7 @@ test('a lost link: a write\'s copy out goes again at once to the next guess', as
   await h
 })
 
-test('a lost link: a copy that never left goes again as it was, not counted', async () => {
+test('a failed dial: what waited on it goes again as it was, not counted, to the next guess after a wait', async () => {
   const { s, f } = await manual()
   s.hold.add('b')
   f.set([keyIn(1)], 1)
@@ -496,6 +537,8 @@ test('a lost link: a copy that never left goes again as it was, not counted', as
   assert.equal(s.kind('write').length, 0)
   s.drop(s.linkTo('b'))
   await settle()
+  assert.equal(s.kind('write').length, 0, 'not at once')
+  s.tick(AGAIN_MS)
   assert.deepEqual(sent(s, 0).filter((x) => x[2] !== 'a'), [[1, 0, 'c']])
 })
 
