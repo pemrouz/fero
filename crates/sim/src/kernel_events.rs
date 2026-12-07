@@ -1702,20 +1702,28 @@ fn call_gap_table(b: &mut Bench) -> Result<(), String> {
 /// calls leave the running calls: no take hands one up after, and a later
 /// loss answers them nothing. The log end is built again, so the call's
 /// number is free: the same call sent again is taken. A call whose take
-/// record was appended before the drop stays, and goes up.
+/// record was appended before the drop stays, and goes up. Two such calls
+/// stay here, their take records in one entry: a take handed the first up
+/// before the drop, so the take after the drop hands up the second alone,
+/// and the first never again.
 fn call_drop_table(b: &mut Bench) -> Result<(), String> {
     gain(b, 1);
     apply(b, 1, 1, &[]);
-    // Entry 2 holds the take record of a call that stays.
+    // Entry 2 holds the take records of two calls that stay. A take hands
+    // the first up before the drop; none comes between the second call's
+    // take and the drop.
     let stays = called("x", 1);
     call(b, &stays);
+    want_up(b, &[stays], 1, "the first call that stays goes up before the drop")?;
+    let later = called("v", 2);
+    call(b, &later);
     let e2 = seal_open(b, 3);
     b.step(Input::Appended { index: 2, term: 1 });
     // The batch that will be dropped: a plain write, and a call's take
     // record.
-    let write = set("y", &[], Value::Int(1), 2);
+    let write = set("y", &[], Value::Int(1), 3);
     judge(b, core::slice::from_ref(&write));
-    let gone = called("z", 3);
+    let gone = called("z", 4);
     call(b, &gone);
     let _ = seal_open(b, 4);
     // Judged after the seal: a copy of that call, which waits on the take
@@ -1723,34 +1731,35 @@ fn call_drop_table(b: &mut Bench) -> Result<(), String> {
     // open batch behind it.
     call(b, &gone.copy(1));
     want_judged(b, &[Verdict::Repeat], &[], "a copy of the call in the batch sealed")?;
-    call(b, &called("w", 4));
-    want_call(b, 4, 4, "a call judged after the seal")?;
+    call(b, &called("w", 5));
+    want_call(b, 5, 5, "a call judged after the seal")?;
     b.step(Input::Dropped { target: Some(2), tail: &[Entry { index: 2, term: 1, data: &e2 }] });
     let got: Vec<(u32, Said, Option<u32>)> = b.fx.answers.iter().map(|a| (a.reply.link, said(a), a.server)).collect();
     let wanted = [
-        (0, (2, 0, MOVED, None, None, false), Some(2)),
-        (1, unknown(3, 1), None),
-        (0, unknown(3, 0), None),
+        (0, (3, 0, MOVED, None, None, false), Some(2)),
+        (1, unknown(4, 1), None),
         (0, unknown(4, 0), None),
+        (0, unknown(5, 0), None),
     ];
     let what = "the write is `moved` with the target; the call's copy, then the two calls, are `unknown` with none";
     want(got == wanted, &format!("{what}: {got:?}"))?;
-    want_up(b, &[stays], 1, "the take after the drop hands up the call whose take record was appended, alone")?;
+    let what = "the take after the drop hands up the call that stays and had not gone up, alone";
+    want_up(b, &[later], 1, what)?;
     // The log end is built again without the batch, so the numbers after
-    // the first call's are free: the writer sends the write and the call
+    // the second call's are free: the writer sends the write and the call
     // again, and both are taken, at the same versions.
-    want(end_mark(b) == Some(1), "the mark is the number of the call that stays")?;
+    want(end_mark(b) == Some(2), "the mark is the number of the second call that stays")?;
     judge(b, core::slice::from_ref(&write));
-    want_judged(b, &[Verdict::Taken(version(2))], &[], "the write sent again")?;
+    want_judged(b, &[Verdict::Taken(version(3))], &[], "the write sent again")?;
     let again = gone.copy(2);
     call(b, &again);
-    want_call(b, 3, 3, "the same call sent again")?;
+    want_call(b, 4, 4, "the same call sent again")?;
     want_up(b, &[again], 1, "it goes up, as the copy taken")?;
-    // A loss answers the write that waits, then the two calls that run;
+    // A loss answers the write that waits, then the three calls that run;
     // the call that left with the open batch gets nothing.
     b.step(Input::Lost);
     let got = now_to(b);
-    let wanted = [(0, unknown(2, 0)), (0, unknown(1, 0)), (2, unknown(3, 2))];
+    let wanted = [(0, unknown(3, 0)), (0, unknown(1, 0)), (0, unknown(2, 0)), (2, unknown(4, 2))];
     want(got == wanted, &format!("a later loss answers the calls that run, and no call that left: {got:?}"))
 }
 
