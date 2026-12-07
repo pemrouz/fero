@@ -965,7 +965,18 @@ const COPY_SITES: [(&str, &str, usize, &str); 28] = [
     ("tail.rs", "VecDeque", 5, "the tail rows and batch rows, brought in, held, and read by two helpers"),
     ("tail.rs", "Vec", 3, "the rests, brought in and held, and the room a drop builds them again in"),
     ("tail.rs", "vec", 1, "the path that brings `Vec` in"),
-    ("tail.rs", "push", 7, "a tail row, a rest, a rest a drop keeps, and the answers sent: numbers, spans and tokens, never a change's bytes"),
+    (
+        "tail.rs",
+        "push",
+        7,
+        "each of the seven, in the file's order: `Tail::push` itself, which takes a tail row; in it, an answer sent \
+         at once when its rule is off; in `rest`, an answer sent at once when nothing is left to wait for; in \
+         `hold`, a rest kept; in `hand`, a handed-in write's own answer made a rest; in `committed`, a record's \
+         answer sent from its tail row; and in `drop_answers`, a rest a drop keeps. Each holds numbers, spans and \
+         tokens, never a change's bytes. Step D2 took one site out (a rest's answer at a commit goes by \
+         `Effects::give`, which is not in the take's files) and put `hand`'s in, so the count stayed 7 while its \
+         sites changed",
+    ),
     ("tail.rs", "copied", 2, "a batch row read out of its deque: numbers"),
 ];
 
