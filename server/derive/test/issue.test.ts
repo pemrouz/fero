@@ -421,6 +421,33 @@ test('writes a join released that are not yet sent when the life ends reject wit
   assert.equal((await rejection(b)).code, 'destroyed')
 })
 
+test('the partition is the target\'s, the name part the reader\'s; a record\'s hook ends when the next begins', async () => {
+  const l = await life({ name: 'by-user' })
+  const e1 = hookOf(l, 2, 1)
+  const e2 = hookOf(l, 2, 2)
+  const old = l.t.set([K0], 1, { from: e1 })
+  l.t.set([K0], 2, { from: e2 })
+  await go(l.s)
+  assert.equal((await rejection(old)).code, 'bad-arg', 'record 1\'s hook, after record 2 began')
+  assert.deepEqual(sent(l.s).map((x) => x.slice(0, 3)), [['join', `totals/${namePart('by-user').toString(16)}`, joinRow(2, O0)], ['bare', O0, 256n + 255n], ['write', O0, 2n * 256n]])
+  assert.equal(sent(l.s)[2]?.[3], sid(namePart('by-user'), 2))
+  assert.deepEqual(l.ends, [])
+})
+
+test('after a stop: a refusal prints nothing, and settled() rejects with the stop\'s error', async () => {
+  const l = await life({ joined: [[1, O0]], manual: true })
+  l.t.set([K0], 1, { from: hookOf(l, 1, 1) })
+  await go(l.s)
+  const w = l.s.last()
+  const why = new Error('stopped')
+  l.iss.stop(why)
+  l.s.reply(w, { code: 15 })
+  l.s.flush()
+  await go(l.s)
+  assert.deepEqual(l.said, [])
+  await assert.rejects(l.iss.settled(), (x: unknown) => x === why)
+})
+
 // ---- R-bare ----
 
 test('caught up, a record that wrote nothing to a joined slot or home gives each a bare mark (q, 255) (derive-loop.4)', async () => {
@@ -441,6 +468,7 @@ test('caught up, a record that wrote nothing to a joined slot or home gives each
   await go(l.s)
   assert.deepEqual(sent(l.s, g1), [])
   assert.equal(l.iss.counts.bares, 2)
+  assert.deepEqual(l.ends, [])
 })
 
 test('behind, an idle joined slot gets a bare mark only once 64 records have run since its last (derive-loop.4; pick 9)', async () => {
@@ -460,6 +488,7 @@ test('behind, an idle joined slot gets a bare mark only once 64 records have run
   for (let q = 66; q < 65 + BARE_EVERY; q++) l.iss.ran(1, q, false)
   await go(l.s)
   assert.deepEqual(sent(l.s, g0).map((x) => [x[0], x[1], x[2]]), [['write', O0, 65n * 256n], ['bare', HOME, 128n * 256n + 255n]])
+  assert.deepEqual(l.ends, [])
 })
 
 test('a slot with a write of its stream unanswered, or not joined, gets no bare mark (derive-loop.4; pick 9)', async () => {
@@ -484,6 +513,24 @@ test('a slot with a write of its stream unanswered, or not joined, gets no bare 
   assert.deepEqual(sent(l.s, g1).map((x) => [x[0], x[1], x[2]]).sort(), [['bare', HOME, 4n * 256n + 255n], ['bare', O0, 4n * 256n + 255n]].sort(),
     'answered, O0 is idle again')
   assert.ok(!sent(l.s).some((x) => x[0] === 'bare' && x[1] === O2))
+  assert.deepEqual(l.ends, [])
+})
+
+test('a slot whose write was refused on the row is idle again: it gets bare marks (derive-loop.4)', async () => {
+  const l = await life({ joined: [[1, O0]], manual: true })
+  const a = l.t.set([K0], 1, { from: hookOf(l, 1, 2) })
+  a.then(undefined, () => undefined)
+  l.iss.end()
+  await go(l.s)
+  l.s.reply(l.s.last(), { code: 50 })
+  l.s.flush()
+  await go(l.s)
+  assert.equal((await rejection(a)).code, 'conflict')
+  const g0 = l.s.got.length
+  l.iss.ran(1, 3, true)
+  await go(l.s)
+  assert.deepEqual(sent(l.s, g0).map((x) => [x[0], x[1], x[2]]).sort(), [['bare', HOME, 3n * 256n + 255n], ['bare', O0, 3n * 256n + 255n]].sort())
+  assert.deepEqual(l.ends, [])
 })
 
 test('a bare mark names the record fn ran, never a newer one queued (derive-loop.5)', async () => {
@@ -492,4 +539,5 @@ test('a bare mark names the record fn ran, never a newer one queued (derive-loop
   l.iss.ran(1, 5, true)
   await go(l.s)
   assert.deepEqual(sent(l.s).map((x) => [x[1], x[2]]).sort(), [[HOME, 5n * 256n + 255n], [O0, 5n * 256n + 255n]].sort())
+  assert.deepEqual(l.ends, [])
 })
