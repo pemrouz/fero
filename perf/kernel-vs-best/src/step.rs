@@ -90,7 +90,7 @@ use best::store::{Span, Store};
 use best::store2::Store2;
 use best::value::{put_text, put_varint};
 use kernel::{Ask, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
-use wire::ask::{put_ask_write, AskParts, Guard};
+use wire::ask::{put_ask_write, AskParts, Guard, Item};
 use wire::change::{put_steps, Step, Type};
 use wire::{Keys, Reader, Version};
 
@@ -374,8 +374,15 @@ impl Leader {
             let w = u64::try_from(from + tag + k).expect("a record's number") % self.writers;
             let n = &mut self.numbers[usize::try_from(w).expect("a writer")];
             *n += 1;
-            let parts =
-                AskParts { stream: w + 1, number: *n, floor: n.saturating_sub(8), copy: 0, before: 0, count: 1, write };
+            let parts = AskParts {
+                stream: w + 1,
+                number: *n,
+                floor: n.saturating_sub(8),
+                copy: 0,
+                before: 0,
+                count: 1,
+                item: Item::Write(write),
+            };
             let tag = u32::try_from(tag + k).expect("an ask's place in its steps");
             asks.push(Ask { reply: Reply { link: 1, tag, ask: *n, session: 3 }, parts });
         }
@@ -1110,7 +1117,11 @@ pub(crate) fn first_green(
 /// step's asks there too, so `kernel-client` and `best-client` run the
 /// same round, then only the client's part of `steps` steps more: its asks
 /// made, and the last step's answers heard again. A side's count less its
-/// client's is the step's alone.
+/// client's is the step's alone. `follower` and `follower-leader` run
+/// PK4's frame at one writer: a leader and its follower through one
+/// untimed round, then `steps` steps more, where only `follower` has the
+/// follower apply each step's batch from its bytes and take; so
+/// `follower`'s count less `follower-leader`'s is the follower's alone.
 pub(crate) fn count(a: &Asks, side: &str, writers: u64, steps: usize) {
     assert!(steps <= STEPS, "at most {STEPS} steps");
     match side {
@@ -1142,6 +1153,25 @@ pub(crate) fn count(a: &Asks, side: &str, writers: u64, steps: usize) {
             }
             println!("count: {side}, {steps} steps after a round, {} asks taken", b.taken);
         }
-        _ => panic!("count: the side is kernel, kernel-client, best or best-client, not {side}"),
+        "follower" | "follower-leader" => {
+            let mut kf = Follower::new();
+            let (mut l, mut cl) = Leader::new(1, ROWS, Shape::Whole, |l| {
+                kf.follow(l);
+            });
+            let mut part = [0u64; 8];
+            for k in 0..STEPS + steps {
+                let from = (k % STEPS) * STEP;
+                cl.make(a, from, STEP);
+                l.step(&cl.src, &cl.spans, from, &mut part);
+                cl.hear(a, from, &l.answers);
+                if k < STEPS || side == "follower" {
+                    black_box(kf.follow(&l));
+                }
+            }
+            println!("count: {side}, {steps} steps after a round, {} asks taken", l.taken);
+        }
+        _ => panic!(
+            "count: the side is kernel, kernel-client, best, best-client, follower or follower-leader, not {side}"
+        ),
     }
 }

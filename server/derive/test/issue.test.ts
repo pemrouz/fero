@@ -323,15 +323,34 @@ test('a refusal on the row that nobody awaited prints one line, once; the life g
   assert.equal(l.said.length, 1, 'once')
 })
 
+test('a shape check\'s bad-shape is a refusal on the row since V5-50: it rejects, prints if nobody awaited it, and the life goes on (srchi-marks.6; pick 8)', async () => {
+  const l = await life({ joined: [[1, O0], [1, O1]], manual: true })
+  const e = hookOf(l, 1, 1)
+  const quiet = l.t.set([K0, 'n', 'x'], 1, { from: e })
+  const heard = l.t.set([K1, 'n', 'x'], 1, { from: e })
+  let caught: unknown = null
+  heard.then(undefined, (x: unknown) => { caught = x })
+  await go(l.s)
+  for (const g of l.s.got.filter((x) => x.ask.kind === 'write')) l.s.reply(g, { code: 5 })
+  l.s.flush()
+  await go(l.s)
+  assert.deepEqual(l.ends, [], 'the life goes on: the refusal was logged and raised the mark')
+  assert.equal(l.iss.stopped, false)
+  assert.equal(l.said.length, 1, 'one line, for the write nobody awaited')
+  assert.match(l.said[0] as string, /^fero: derive totals: a marked write to totals at .+ was refused bad-shape, and nothing awaited it; the loop goes on$/)
+  assert.equal((caught as FeroError).code, 'bad-shape', 'the awaited one rejects, and prints nothing')
+  assert.equal(quiet.settled, true)
+})
+
 test('a refusal that leaves no record, or a bare mark\'s failure, ends the life (derive-loop.9; pick 8)', async () => {
   const l = await life({ joined: [[1, O0]], manual: true })
   const a = l.t.set([K0], 1, { from: hookOf(l, 1, 1) })
   a.then(undefined, () => undefined)
   await go(l.s)
-  l.s.reply(l.s.last(), { code: 5 })
+  l.s.reply(l.s.last(), { code: 51 })
   l.s.flush()
   await go(l.s)
-  assert.equal((l.ends[0] as FeroError).code, 'bad-shape')
+  assert.equal((l.ends[0] as FeroError).code, 'fenced')
   assert.deepEqual(l.said, [], 'not printed: the life ends instead')
   assert.equal(l.iss.stopped, true)
   // A bare mark's failure.
@@ -391,7 +410,7 @@ test('the client\'s own refusals of a write never sent, timeout and destroyed, e
   assert.deepEqual(d.said, [])
 })
 
-test('a refusal that leaves no record ends the life: wrong-cluster and a not-now code, as bad-shape does (derive-loop.9; pick 8)', async () => {
+test('a refusal that leaves no record ends the life: wrong-cluster and a not-now code, as fenced does (derive-loop.9; pick 8)', async () => {
   for (const code of [124, 72]) {
     const l = await life({ joined: [[1, O0]], manual: true })
     const a = l.t.set([K0], 1, { from: hookOf(l, 1, 1) })

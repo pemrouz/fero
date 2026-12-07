@@ -1,0 +1,9 @@
+= {"form":"tape-event","refused":"LogRead"}
+15                       # SHAPES 10.4 field 1 kind: 21, a log read (11.10)
+10                       # SHAPES 10.4 field 2 length: varint, 16 bytes of body
+00 00 00 00              # SHAPES 10.4 body: the link u32, local link 0
+03                       # SHAPES 10.4 body: the sub number varint, 3
+02                       # SHAPES 10.4 body: the form u8, 2, an entry (Past)
+07                       # SHAPES 10.4 body: the entry's index varint, 7
+28 00 00 00 00 00 00 00  # SHAPES 10.4 body: its batch, a journal pointer: first chain number u64, 40
+02                       # SHAPES 10.4 body: its batch: count varint, 2: an entry holds one batch at most; refused

@@ -10,15 +10,15 @@
 //!
 //! A frame's asks, and the answers a member sends to relayed asks, are
 //! kept in the order they came, for the routing (`route.rs`) and the
-//! relays (`relay.rs`). `flow`, which takes `SUB`, `END` and `Sent`, comes
-//! at S3f.
+//! relays (`relay.rs`), and since S3f its `SUB`s and `END`s, for `flow`
+//! (`live.rs`).
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use rule::rule;
 use wire::ask::ask;
-use wire::frame::{self, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB};
+use wire::frame::{self, Splice, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB};
 use wire::link::{put_hello, Hello, Role};
 use wire::num::len64;
 use wire::slot::fnv1a64;
@@ -117,7 +117,7 @@ impl Links {
     }
 
     /// Closes a link with `code`.
-    fn close(&mut self, link: u32, code: u8, out: &mut NodeOut) {
+    pub(crate) fn close(&mut self, link: u32, code: u8, out: &mut NodeOut) {
         self.down(link);
         out.closed.push((link, code));
     }
@@ -156,9 +156,9 @@ impl Links {
                     && wire::answer::answer(m.flags, m.body, &mut self.keys).is_ok()
                     && self.keep(link, ANSWER, m.flags, m.body)
             }
-            // Held for `flow`, at S3f.
-            SUB => wire::flow::sub(m.body).is_ok(),
-            END => wire::flow::end(m.body).is_ok(),
+            // Kept for `flow`, in the frame's order.
+            SUB => wire::flow::sub(m.body).is_ok() && self.keep(link, SUB, m.flags, m.body),
+            END => wire::flow::end(m.body).is_ok() && self.keep(link, END, m.flags, m.body),
             // A second `HELLO`, and what a server never takes.
             HELLO | SNAP | DELTA => false,
             // The frame's read refused every other verb.
@@ -277,7 +277,7 @@ pub(crate) fn hello(project: &str, member: [u8; 16], seed: &[u8; 16], link: u32,
     frame::begin(out);
     let h = Hello { project, version: VERSION, lowest: VERSION, role: Role::Member, member, nonce: nonce(seed, link) };
     put_hello(out, &h).expect("kernel: a project's name past 4 GiB does not fit a HELLO");
-    seal(out);
+    seal(out, &[]);
 }
 
 /// The nonce of `link`: FNV-1a 64 over the seed, the link's number and the
@@ -297,10 +297,11 @@ fn nonce(seed: &[u8; 16], link: u32) -> [u8; 16] {
 }
 
 /// Seals the frame begun in `out` with Node's version, the one sealer of
-/// every frame Node makes.
-pub(crate) fn seal(out: &mut [u8]) {
+/// every frame Node makes; `parts` are the shared parts of `flow`'s
+/// messages that go in its gaps (`wire::frame::seal`).
+pub(crate) fn seal(out: &mut [u8], parts: &[Splice]) {
     // `cluster-version.1`: every frame carries its sender's protocol
     // version. Off, version 0.
     let version = rule!("cluster-version.1", VERSION, off = 0);
-    frame::seal(out, version, &[]).expect("kernel: a frame Node makes fits its header");
+    frame::seal(out, version, parts).expect("kernel: a frame Node makes fits its header");
 }

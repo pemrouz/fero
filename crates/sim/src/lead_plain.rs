@@ -38,6 +38,7 @@ use alloc::vec::Vec;
 
 // Answer codes, as SHAPES 11.7 numbers them.
 const OK: u8 = 0;
+const BAD_SHAPE: u8 = 5;
 const ABSENT: u8 = 15;
 const CONFLICT: u8 = 50;
 const THREW: u8 = 56;
@@ -82,13 +83,47 @@ enum Tree {
     Int(i64),
     Text(Vec<u8>),
     Object(Vec<(Vec<u8>, Tree)>),
+    /// A `Uint8Array`, in the `bytes` configuration only.
+    Bytes(Vec<u8>),
 }
 
 impl Tree {
     /// The same value by JavaScript's `Object.is`: a primitive equal to a
-    /// primitive. Two objects never are.
+    /// primitive. Two objects never are, nor two bytes.
     fn same(&self, other: &Tree) -> bool {
-        !matches!(self, Tree::Object(_)) && self == other
+        !matches!(self, Tree::Object(_) | Tree::Bytes(_)) && self == other
+    }
+
+    /// Whether a field write at `path` steps below bytes by a name, which
+    /// `wire`'s edits refuse (`shape-rule.3`): a step whose parent holds
+    /// bytes. The world sends no index or `length` below bytes, whose
+    /// spread into keys this model does not hold, so it stops on one.
+    fn below_bytes(&self, path: &[Vec<u8>]) -> bool {
+        let mut cur = self;
+        for step in path {
+            match cur {
+                Tree::Bytes(_) => {
+                    let index = step == b"length" || (!step.is_empty() && step.iter().all(u8::is_ascii_digit));
+                    assert!(!index, "plain: the world writes no index or length below bytes");
+                    return true;
+                }
+                Tree::Object(fs) => match fs.iter().find(|(k, _)| k == step) {
+                    Some((_, v)) => cur = v,
+                    None => return false,
+                },
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    /// Whether the value holds bytes anywhere.
+    fn holds_bytes(&self) -> bool {
+        match self {
+            Tree::Bytes(_) => true,
+            Tree::Object(fs) => fs.iter().any(|(_, v)| v.holds_bytes()),
+            _ => false,
+        }
     }
 }
 
@@ -151,6 +186,7 @@ impl Reader<'_> {
                 let n = self.number();
                 Tree::Object((0..n).map(|_| (self.string(), self.tree())).collect())
             }
+            10 => Tree::Bytes(self.string()),
             t => panic!("plain: value tag {t} is not in the model"),
         }
     }
@@ -197,6 +233,10 @@ fn write_tree(out: &mut Vec<u8>, t: &Tree) {
             out.push(7);
             write_string(out, s);
         }
+        Tree::Bytes(b) => {
+            out.push(10);
+            write_string(out, b);
+        }
         Tree::Object(fs) => {
             out.push(8);
             write_number(out, len64(fs));
@@ -217,6 +257,7 @@ fn tree_of(v: &Val) -> Tree {
         Val::Bool(true) => Tree::True,
         Val::Int(i) => Tree::Int(i64::from(*i)),
         Val::Text(s) => Tree::Text(s.clone()),
+        Val::Bytes(b) => Tree::Bytes(b.clone()),
         Val::Obj(fs) => Tree::Object(fs.iter().map(|(k, v)| (k.clone(), tree_of(v))).collect()),
     }
 }
@@ -330,6 +371,7 @@ fn shapes_value(t: &Tree) -> Value {
         Tree::True => Value::Bool(true),
         Tree::Int(i) => Value::Int(i32::try_from(*i).expect("plain: an int past 32 bits has no SHAPES form")),
         Tree::Text(s) => Value::Text(s.clone()),
+        Tree::Bytes(b) => Value::Bytes(b.clone()),
         Tree::Object(fs) => Value::Object(fs.iter().map(|(k, v)| (k.clone(), shapes_value(v))).collect()),
     }
 }
@@ -342,8 +384,9 @@ fn tree_from(v: Value) -> Tree {
         Value::Bool(true) => Tree::True,
         Value::Int(i) => Tree::Int(i64::from(i)),
         Value::Text(s) => Tree::Text(s),
+        Value::Bytes(b) => Tree::Bytes(b),
         Value::Object(fs) => Tree::Object(fs.into_iter().map(|(k, v)| (k, tree_from(v))).collect()),
-        Value::Float(_) | Value::Array(_) | Value::Bytes(_) => {
+        Value::Float(_) | Value::Array(_) => {
             panic!("plain: a SHAPES value kind that is not in the model")
         }
     }
@@ -697,6 +740,41 @@ fn fold_value(values: &mut Values, here: bool, it: &Item) {
     }
 }
 
+/// Folds one record into one key's value, `None` when the row is not
+/// there: as [`fold_value`] does, for one key.
+fn fold_one(t: &mut Option<Tree>, it: &Item) {
+    if !it.change {
+        return;
+    }
+    match (it.path.is_empty(), &it.value, t.as_mut()) {
+        (true, Some(v), _) => *t = Some(v.clone()),
+        (true, None, _) => *t = None,
+        (false, Some(v), Some(x)) => write_at(x, &it.path, v.clone()),
+        (false, None, Some(x)) => remove_at(x, &it.path),
+        (false, _, None) => {}
+    }
+}
+
+/// Whether the write `c` is a field write whose path steps below bytes at
+/// a copy's log end: its key's value folded from the plain rows at `k`,
+/// then `tail`, then `items`, the records the copy accepted earlier in
+/// this step. Looked at only once a write held bytes (`seen`).
+fn below_at(g: &mut Group, seen: &mut bool, k: u64, tail: &[LogEntry], items: &[Item], c: &Change) -> bool {
+    let ChangeKind::Set(v) = &c.kind else { return false };
+    *seen |= tree_of(v).holds_bytes();
+    if !*seen || c.path.is_empty() {
+        return false;
+    }
+    let key = steps_of(&c.key);
+    let bytes = g.bytes;
+    let mut t = g.state_at(k).1.get(&key).cloned();
+    for e in tail.iter().filter(|e| !e.data.is_empty()) {
+        read(&e.data, bytes).1.iter().filter(|it| it.key == key).for_each(|it| fold_one(&mut t, it));
+    }
+    items.iter().filter(|it| it.key == key).for_each(|it| fold_one(&mut t, it));
+    t.is_some_and(|t| t.below_bytes(&c.path))
+}
+
 /// The plain model of one group.
 #[derive(Clone, Debug, Default)]
 struct Group {
@@ -846,9 +924,14 @@ enum Plan {
     Change,
 }
 
-fn plan(fact: Fact, c: &Change) -> Plan {
+fn plan(fact: Fact, c: &Change, below: bool) -> Plan {
     let whole = c.path.is_empty();
     let remove = matches!(c.kind, ChangeKind::Remove);
+    // A field write below bytes by a name, on a row there: `bad-shape`
+    // (`shape-rule.3`, V5-50), before `absent-row`.
+    if below && fact.here {
+        return Plan::Refuse(BAD_SHAPE, None);
+    }
     if !whole && !remove && !fact.here {
         return Plan::Refuse(ABSENT, None);
     }
@@ -929,6 +1012,9 @@ pub struct Plain {
     /// here waits for the run's answer. Off, it is asked again like any
     /// other.
     table: bool,
+    /// An ask it judged held bytes (the `bytes` configuration): from then
+    /// on a field write's log-end value is folded, to see bytes on its path.
+    bytes_seen: bool,
 }
 
 fn reply(ask: &Ask, s: Said) -> AnswerOut {
@@ -969,7 +1055,16 @@ impl Plain {
             g.snaps.push((Facts::default(), Values::new()));
             gs.push(g);
         }
-        Plain { bytes, groups: gs, mine: BTreeMap::new(), retry: false, at_end: false, first: false, table: true }
+        Plain {
+            bytes,
+            groups: gs,
+            mine: BTreeMap::new(),
+            retry: false,
+            at_end: false,
+            first: false,
+            table: true,
+            bytes_seen: false,
+        }
     }
 
     /// The stream option's kernel side (K-a-gap): a later ask of a writer to
@@ -1166,6 +1261,14 @@ impl Plain {
         commit: u64,
     ) -> (Judged, Vec<AnswerOut>) {
         self.prepare(group, server, tail, commit);
+        let below = match &ask.body {
+            AskBody::Write(c) => {
+                let k = self.base(group, commit);
+                let items = self.mine.get(&(server, group)).map_or(&[][..], |m| &m.items[..]);
+                below_at(&mut self.groups[ix(group)], &mut self.bytes_seen, k, tail, items, c)
+            }
+            AskBody::Call(_) => false,
+        };
         let (retry, at_end, first, table) = (self.retry, self.at_end, self.first, self.table);
         let m = self.mine.get_mut(&(server, group)).expect("prepared");
         let Mine { end, items, waits, runs, .. } = m;
@@ -1277,7 +1380,7 @@ impl Plain {
             }
         };
         let fact = facts.rows.get(&key).copied().unwrap_or(Fact { version: (0, 0), here: false });
-        let p = plan(fact, c);
+        let p = plan(fact, c, below);
         let (verdict, said) = match p {
             Plan::Refuse(code, current) => {
                 let verdict =
@@ -1348,8 +1451,10 @@ impl Plain {
             return (js, now);
         }
         self.prepare(group, server, tail, commit);
-        let at_end = self.at_end;
-        let m = self.mine.get_mut(&(server, group)).expect("prepared");
+        let k = self.base(group, commit);
+        let Plain { groups, mine, bytes_seen, at_end, .. } = self;
+        let at_end = *at_end;
+        let m = mine.get_mut(&(server, group)).expect("prepared");
         for (link, c) in &h.changes {
             let end = m.end.as_ref().expect("prepared");
             let facts = &end.facts;
@@ -1359,7 +1464,8 @@ impl Plain {
             let own = facts.lines.get(&(s, 0)).map_or(0, |l| l.mark);
             let fact = facts.rows.get(&key).copied().unwrap_or(Fact { version: (0, 0), here: false });
             let seq = facts.seqs[ix(s)] + 1;
-            let p = plan(fact, c);
+            let below = below_at(&mut groups[ix(group)], &mut *bytes_seen, k, tail, &m.items, c);
+            let p = plan(fact, c, below);
             let (verdict, said) = match p {
                 Plan::Refuse(code, current) => {
                     let verdict = if code == CONFLICT {

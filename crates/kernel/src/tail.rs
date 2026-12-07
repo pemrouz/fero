@@ -78,12 +78,16 @@ pub(crate) enum Kind {
     Remove,
     /// A remove of nothing: an outcome with no change (`judged-writes.4`).
     Nothing,
-    /// A resend's refusal, logged with its code (`client-sessions.7`).
+    /// A resend's refusal, logged with its code (`client-sessions.7`), or
+    /// a deriver's marked write's on any copy (`srchi-marks.6`).
     Refusal(u8),
     /// A call taken: the take record, an outcome with no change
     /// (`stream-numbers.5`). It names no place and no answer waits on it:
     /// a call's answer is its run's (`calls.rs`).
     Call,
+    /// A deriver's bare mark: no key, no place and no change, only its
+    /// slot and numbers (`srchi-marks.12`).
+    Mark,
 }
 
 /// Some bytes of a batch: where they start and how many there are.
@@ -128,6 +132,8 @@ impl Row {
             // A take record's row holds no reply, so no ask is answered
             // from it; a repeat of its call is told `skipped`.
             Kind::Call => (0, None, None, true),
+            // Done, with no version: a bare mark changes no row.
+            Kind::Mark => (0, None, None, false),
         };
         Answer { reply, copy, code, version, current, skipped, server: None }
     }
@@ -221,12 +227,15 @@ impl Tail {
     /// goes at once when its rule is off.
     pub(crate) fn push(&mut self, mut row: Row, reply: Reply, copy: u64, fx: &mut Effects) {
         let waits = match row.kind {
-            // A resend's refusal leaves once its record has committed.
+            // A logged refusal leaves once its record has committed.
             // Off, it goes at once (the leader-path page's plant X5).
             Kind::Refusal(_) => rule!("writer-judging.2", true, off = false),
-            // A taken write's answer, and a remove of nothing's, leave once
-            // their record has committed. Off, they go at once (X5).
-            Kind::Update(_) | Kind::Remove | Kind::Nothing => rule!("writer-judging.10", true, off = false),
+            // A taken write's answer, a remove of nothing's and a bare
+            // mark's leave once their record has committed. Off, they go
+            // at once (X5).
+            Kind::Update(_) | Kind::Remove | Kind::Nothing | Kind::Mark => {
+                rule!("writer-judging.10", true, off = false)
+            }
             // A take record comes by `push_call`: no answer is its own.
             Kind::Call => panic!("kernel: a take record's tail row has no answer of its own to wait or go"),
         };

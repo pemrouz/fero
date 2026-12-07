@@ -223,7 +223,7 @@ impl T {
             copy: a.copy,
             before: a.before,
             count: a.count,
-            write,
+            item: wire::ask::Item::Write(write),
         };
         self.step(Input::Asks(&[kernel::Ask { reply: a.reply(), parts }]));
         self.now()

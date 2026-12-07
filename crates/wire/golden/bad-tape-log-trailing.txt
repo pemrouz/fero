@@ -1,0 +1,9 @@
+= {"form":"tape-event","refused":"Trailing"}
+15                       # SHAPES 10.4 field 1 kind: 21, a log read (11.10)
+09                       # SHAPES 10.4 field 2 length: varint, 9 bytes of body
+00 00 00 00              # SHAPES 10.4 body: the link u32, local link 0
+03                       # SHAPES 10.4 body: the sub number varint, 3
+01                       # SHAPES 10.4 body: the form u8, 1, where the log starts (LogFrom)
+01                       # SHAPES 10.4 body: the log's first kept index varint, 1
+00                       # SHAPES 10.4 body: the cut's positions, a varint count, 0
+07                       # SHAPES 10.4 body: a byte after the last field; refused

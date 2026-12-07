@@ -31,7 +31,8 @@
 //!          nothing; 3 a call taken; 4 a call ended, K-b's end record)
 //! value    tag u8: 1 null, 2 undefined, 3 false, 4 true, 5 int (varint,
 //!          zigzag), 7 text, 8 object (varint count, then key as text and
-//!          value, in the order written)
+//!          value, in the order written), 10 bytes (as a text; the `bytes`
+//!          configuration only)
 //! ```
 //!
 //! A row's value is held as bytes, and a field write edits them, by
@@ -39,7 +40,11 @@
 //! row lacks writes nothing; a remove of a field that holds `undefined`
 //! removes nothing; a parent that is not an object becomes a clean `{}`; a
 //! new key goes after the others; the version moves even when the value
-//! does not.
+//! does not. Bytes, like an object, are never the same value as other
+//! bytes. A field write whose path steps below bytes by a name is refused
+//! `bad-shape` at the judge (`shape-rule.3`, V5-50), read from each key's
+//! log-end value, which a copy keeps for every key a record touched since
+//! its last gain; the world writes no index or `length` below bytes.
 //!
 //! Which reset is where. ROWSTORE part 6 lets a copy drop its judged tail's
 //! state when it loses its leadership or when it gains one; the model checks
@@ -58,7 +63,7 @@ use crate::lead::{
     HandOutcome, Judged, Kernel, Key, LogEntry, Notice, NumberedVisit, Path, PathTally, Plant, Plantable,
 };
 use crate::lead::{StreamOption, TableItem, Taken, Val, Verdict, Version};
-use crate::lead::{ABSENT_ROW, CONFLICT, DONE, GAP, MOVED, NO_LEADER, RETRY, THREW, UNKNOWN};
+use crate::lead::{ABSENT_ROW, BAD_SHAPE, CONFLICT, DONE, GAP, MOVED, NO_LEADER, RETRY, THREW, UNKNOWN};
 use crate::num::{ix, ix64, len32, len64};
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec;
@@ -71,6 +76,7 @@ const T_TRUE: u8 = 4;
 const T_INT: u8 = 5;
 const T_TEXT: u8 = 7;
 const T_OBJ: u8 = 8;
+const T_BYTES: u8 = 10;
 
 /// Change types, in a record's kind bits 0 to 1.
 const UPDATE: u8 = 0;
@@ -110,6 +116,10 @@ fn put_value(b: &mut Vec<u8>, v: &Val) {
         }
         Val::Text(s) => {
             b.push(T_TEXT);
+            put_text(b, s);
+        }
+        Val::Bytes(s) => {
+            b.push(T_BYTES);
             put_text(b, s);
         }
         Val::Obj(fs) => {
@@ -189,7 +199,7 @@ impl<'a> Cur<'a> {
             T_INT => {
                 let _ = self.varint();
             }
-            T_TEXT => {
+            T_TEXT | T_BYTES => {
                 let _ = self.text();
             }
             T_OBJ => {
@@ -247,10 +257,31 @@ fn set_at(v: &[u8], path: &[&[u8]], new: &[u8]) -> Option<Vec<u8>> {
     // when any step is missing or goes through a value that is not an
     // object. A write that leaves the leaf as it was changes nothing.
     let old = leaf(v, path).unwrap_or(&[T_UNDEF]);
-    if old == new && new[0] != T_OBJ {
+    if old == new && new[0] != T_OBJ && new[0] != T_BYTES {
         return None;
     }
     Some(copy_set(v, path, new))
+}
+
+/// Whether a field write at `path` steps below bytes in `v` by a name,
+/// which `wire`'s edits refuse (`shape-rule.3`).
+fn below_bytes(v: &[u8], path: &[Vec<u8>]) -> bool {
+    let mut cur = v;
+    for step in path {
+        match cur.first() {
+            Some(&T_BYTES) => {
+                let index = step == b"length" || (!step.is_empty() && step.iter().all(u8::is_ascii_digit));
+                assert!(!index, "the model's path: the world writes no index or length below bytes");
+                return true;
+            }
+            Some(&T_OBJ) => match leaf(cur, &[step.as_slice()]) {
+                Some(inner) => cur = inner,
+                None => return false,
+            },
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// Copies `v` with `new` at `path`. A parent that is not an object becomes
@@ -522,6 +553,10 @@ pub struct ModelPath {
     index: BTreeMap<Vec<u8>, u32>,
     /// R5: per key with no place, its log-end version and presence.
     overlay: BTreeMap<Vec<u8>, (Version, bool)>,
+    /// Each key a record touched since the last reset of the log end: its
+    /// value there, `None` when the row is not there. Read by the
+    /// below-bytes check (`shape-rule.3`).
+    end_vals: BTreeMap<Vec<u8>, Option<Vec<u8>>>,
     /// R6: per slot, the last sequence, applied and at the log end.
     seq_a: Vec<u64>,
     seq_e: Vec<u64>,
@@ -729,6 +764,27 @@ impl ModelPath {
         }
     }
 
+    /// A key's value at the log end, `None` when the row is not there.
+    fn end_bytes(&self, key: &[u8]) -> Option<&[u8]> {
+        match self.end_vals.get(key) {
+            Some(v) => v.as_deref(),
+            None => self.index.get(key).map(|&p| &self.places[ix(p)]).filter(|p| p.pa).map(|p| p.bytes.as_slice()),
+        }
+    }
+
+    /// Notes a change's value at the log end: a whole set's value, nothing
+    /// after a whole remove, else the field change made on the value there.
+    fn end_value(&mut self, key: &[u8], path: &[&[u8]], value: Option<&[u8]>) {
+        let old = self.end_bytes(key);
+        let new = match (path.is_empty(), value) {
+            (true, Some(b)) => Some(b.to_vec()),
+            (true, None) => None,
+            (false, Some(b)) => old.map(|o| set_at(o, path, b).unwrap_or_else(|| o.to_vec())),
+            (false, None) => old.map(|o| remove_at(o, path).unwrap_or_else(|| o.to_vec())),
+        };
+        self.end_vals.insert(key.to_vec(), new);
+    }
+
     /// The applied version of a key, or (0, 0).
     fn applied_of(&self, key: &[u8], place: Option<u32>) -> Version {
         match place {
@@ -774,8 +830,9 @@ impl ModelPath {
                 self.seq_e[ix(s)] = self.seq_e[ix(s)].max(r.seq);
                 note(&mut self.table_e, s, (r.stream, r.number, r.floor), ModelPath::ans_of(r, v0), At::Index(e.index));
             }
-            if let Body::Change { path, .. } = &r.body {
+            if let Body::Change { path, value } = &r.body {
                 let v = Version { epoch: 0, seq: r.seq };
+                self.end_value(r.key, path, *value);
                 if let Some((v, h)) = end_after(here, path.is_empty(), r.ctype == REMOVE, v) {
                     self.set_end(r.key, v, h);
                 }
@@ -786,6 +843,7 @@ impl ModelPath {
     /// E8's start: the log-end layers set back to the applied ones. The
     /// overlay is dropped at a loss (E9), not here.
     fn reset_end(&mut self) {
+        self.end_vals.clear();
         for p in &mut self.places {
             p.ve = p.va;
             p.pe = p.pa;
@@ -864,9 +922,13 @@ impl ModelPath {
                 for p in &c.path {
                     put_text(&mut r, p);
                 }
+                let mut value = Vec::new();
                 if let ChangeKind::Set(val) = &c.kind {
-                    put_value(&mut r, val);
+                    put_value(&mut value, val);
+                    r.extend_from_slice(&value);
                 }
+                let path: Vec<&[u8]> = c.path.iter().map(Vec::as_slice).collect();
+                self.end_value(key, &path, (!remove).then_some(value.as_slice()));
                 if let Some((v, h)) = end_after(end.1, whole, remove, v) {
                     self.set_end(key, v, h);
                 }
@@ -938,6 +1000,11 @@ impl ModelPath {
         }
         let end = (ve, pe, place);
         // @rule writer-judging.7: the shape check before the guard.
+        // @rule shape-rule.3: on a row there, a field write whose path steps
+        // below bytes by a name at the log end is refused bad-shape.
+        if !whole && !remove && pe && self.end_bytes(key).is_some_and(|v| below_bytes(v, &c.path)) {
+            return (Decide::Refuse(BAD_SHAPE), end);
+        }
         // @rule judged-writes.6 (G3): a field write to a row not there is
         // refused absent-row. (Planted mistake G3: it is taken.)
         if !whole && !remove && !pe && self.plant != Plant::G3 {
@@ -1394,6 +1461,7 @@ impl Path for ModelPath {
             places: Vec::new(),
             index: BTreeMap::new(),
             overlay: BTreeMap::new(),
+            end_vals: BTreeMap::new(),
             seq_a: vec![0; 2],
             seq_e: vec![0; 2],
             table_a: BTreeMap::new(),

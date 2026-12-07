@@ -37,6 +37,11 @@
 //!   answer goes at once, and every fifth call throws. The sum holds the
 //!   running calls' room and the effects that name a handed-in write's
 //!   answer and an end.
+//!   Since stage M's review, one round in four is followed by a step of
+//!   deriver's bare marks among removes of keys never made, so the
+//!   warming's map of keyed places is filled with 3 to 7 places and its
+//!   room is held too (DESIGN 5.5, CP1). Such a step takes its call and
+//!   ends the round's by a hand-in with no write, as any step.
 
 extern crate alloc;
 
@@ -307,9 +312,10 @@ mod room {
     use alloc::collections::VecDeque;
 
     use kernel::{CallAsk, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
-    use wire::ask::{put_ask_write, AskParts, Guard};
+    use wire::ask::{put_ask_write, AskParts, Guard, Item};
     use wire::change::{put_steps, Step, Type};
     use wire::hand::{put_hand_in, put_number, Head, Outcome};
+    use wire::record::MARK_STREAM;
     use wire::value::{put_value, Value};
     use wire::{Keys, Reader};
 
@@ -333,6 +339,14 @@ mod room {
     const CALL_LINK: u32 = 7;
     /// The most bytes of text a call's value holds.
     const VALUE: u64 = 64;
+    /// The deriver's streams (bit 63, a name part each) and the output
+    /// slots their bare marks name: each pair is a stream of its own.
+    const DERIVERS: [u64; 2] = [MARK_STREAM | (1 << 12), MARK_STREAM | (2 << 12)];
+    const OUTPUTS: u16 = 4;
+    /// The writer's stream of the removes of keys never made, beside the
+    /// steady writers' (1 to `STREAMS`), and the first such key.
+    const GONE: u64 = 9;
+    const NEVER: u64 = 1_000;
 
     /// A small seeded source of numbers.
     struct Seeded(u64);
@@ -378,6 +392,20 @@ mod room {
         key: u64,
         path: Vec<&'static str>,
         value: Option<Value>,
+    }
+
+    /// One ask of a step: a write on a steady writer's stream, a remove of
+    /// a key never made on `GONE`'s, or a deriver's bare mark, by its
+    /// deriver and its output slot.
+    enum A {
+        Write(W),
+        Gone(u64),
+        Mark(usize, u16),
+    }
+
+    /// A step of writes alone.
+    fn writes(w: Vec<W>) -> Vec<A> {
+        w.into_iter().map(A::Write).collect()
     }
 
     /// A steady write on a known key: most are whole sets of the three
@@ -448,6 +476,10 @@ mod room {
         c: Chunks,
         fx: Effects,
         numbers: [u64; STREAMS],
+        /// The numbers of `GONE`'s stream, and of each deriver's in each
+        /// output slot.
+        gone: u64,
+        marks: [[u64; OUTPUTS as usize]; DERIVERS.len()],
         index: u64,
         log: VecDeque<(u64, Vec<u8>)>,
         free: Vec<Vec<u8>>,
@@ -457,34 +489,46 @@ mod room {
     }
 
     impl Caller {
-        /// One step: `writes` judged; a call taken; the call the last
-        /// take handed up ended by a hand-in, as `run` says; all of it
-        /// sealed into a buffer from the free list, appended and
-        /// committed; then the batches more than `LAG` behind applied,
-        /// each buffer given back once applied; then a take, which hands
-        /// the new call up.
-        fn step(&mut self, r: &mut Seeded, writes: &[W], run: &Run) {
-            let bytes: Vec<Vec<u8>> = writes
+        /// One step: `asks` judged; a call taken; the call the last take
+        /// handed up ended by a hand-in, as `run` says; all of it sealed
+        /// into a buffer from the free list, appended and committed; then
+        /// the batches more than `LAG` behind applied, each buffer given
+        /// back once applied; then a take, which hands the new call up.
+        fn step(&mut self, r: &mut Seeded, asks: &[A], run: &Run) {
+            let bytes: Vec<Vec<u8>> = asks
                 .iter()
-                .map(|w| {
+                .map(|a| {
                     let mut out = Vec::new();
-                    put_write(&mut out, w);
+                    match a {
+                        A::Write(w) => put_write(&mut out, w),
+                        A::Gone(k) => put_write(&mut out, &W { ty: Type::Remove, key: *k, path: vec![], value: None }),
+                        A::Mark(..) => {}
+                    }
                     out
                 })
                 .collect();
             let mut keys = Keys::new();
-            let asks: Vec<kernel::Ask<'_>> = bytes
+            let asks: Vec<kernel::Ask<'_>> = asks
                 .iter()
-                .map(|b| {
-                    let s = r.below(u64::try_from(STREAMS).unwrap());
-                    let n = &mut self.numbers[usize::try_from(s).unwrap()];
+                .zip(&bytes)
+                .map(|(a, b)| {
+                    let (stream, n, item) = match *a {
+                        // A bare mark: a deriver's stream, its own number
+                        // in its output slot, and no change.
+                        A::Mark(d, slot) => (DERIVERS[d], &mut self.marks[d][usize::from(slot)], Item::Mark(slot)),
+                        A::Gone(_) => (GONE, &mut self.gone, Item::Write(Reader::new(b).ask_write(&mut keys).unwrap())),
+                        A::Write(_) => {
+                            let s = r.below(u64::try_from(STREAMS).unwrap());
+                            let n = &mut self.numbers[usize::try_from(s).unwrap()];
+                            (s + 1, n, Item::Write(Reader::new(b).ask_write(&mut keys).unwrap()))
+                        }
+                    };
                     *n += 1;
-                    let write = Reader::new(b).ask_write(&mut keys).unwrap();
                     // The number before is 0: a field write refused on a
                     // removed row leaves the mark where it was, and the
                     // writer's next ask is not refused `gap` for it.
-                    let floor = n.saturating_sub(8);
-                    let parts = AskParts { stream: s + 1, number: *n, floor, copy: 0, before: 0, count: 1, write };
+                    let parts =
+                        AskParts { stream, number: *n, floor: n.saturating_sub(8), copy: 0, before: 0, count: 1, item };
                     kernel::Ask { reply: Reply { link: 1, tag: 2, ask: *n, session: 3 }, parts }
                 })
                 .collect();
@@ -609,6 +653,8 @@ mod room {
             c: Chunks::new(),
             fx: Effects::new(),
             numbers: [0; STREAMS],
+            gone: 0,
+            marks: [[0; OUTPUTS as usize]; DERIVERS.len()],
             index: 0,
             log: VecDeque::with_capacity(LAG + 2),
             free: Vec::with_capacity(LAG + 2),
@@ -622,10 +668,20 @@ mod room {
         // takes a call, and each but the first ends one, with no write.
         let plain = Run { writes: Vec::new(), value: 0 };
         for k in 0..KEYS {
-            caller.step(&mut r, &[W { ty: Type::Update, key: k, path: vec![], value: Some(row(0, k)) }], &plain);
+            let made = W { ty: Type::Update, key: k, path: vec![], value: Some(row(0, k)) };
+            caller.step(&mut r, &writes(vec![made]), &plain);
         }
         for _ in 0..STREAMS * 4 {
-            caller.step(&mut r, &[W { ty: Type::Update, key: 0, path: vec![], value: Some(row(0, 0)) }], &plain);
+            let noted = W { ty: Type::Update, key: 0, path: vec![], value: Some(row(0, 0)) };
+            caller.step(&mut r, &writes(vec![noted]), &plain);
+        }
+        // Not steady: `GONE`'s stream noted, and each deriver's in each
+        // output slot.
+        caller.step(&mut r, &[A::Gone(NEVER)], &plain);
+        for d in 0..DERIVERS.len() {
+            for slot in 0..OUTPUTS {
+                caller.step(&mut r, &[A::Mark(d, slot)], &plain);
+            }
         }
         // Not steady: windows of the longest rows, one a step for as many
         // steps as the apply lags and three more, so each of the two
@@ -634,29 +690,46 @@ mod room {
         // random draw comes to it only now and then (DESIGN 6, B8's row).
         let longest = row(1, 39);
         for _ in 0..LAG + 3 {
-            let writes: Vec<W> =
+            let step =
                 (0..PER).map(|k| W { ty: Type::Update, key: k, path: vec![], value: Some(longest.clone()) }).collect();
             // And a run of the most writes, two, each a set of the longest
             // row, on two known keys past the window's own, whose end waits
             // with the longest value: the worst a steady run hands in.
             let most =
                 Run { writes: vec![handed(PER, longest.clone()), handed(PER + 1, longest.clone())], value: VALUE };
-            caller.step(&mut r, &writes, &most);
+            caller.step(&mut r, &writes(step), &most);
         }
         let places = caller.c.count();
         let mut last = caller.room();
         let mut grew = Vec::new();
         let mut n = 0;
         let mut here = vec![true; usize::try_from(KEYS).unwrap()];
+        // The bare marks' steps draw from a source of their own, so the
+        // steady writes are drawn as they were.
+        let mut m = Seeded(11);
         for round in 0..ROUNDS {
-            let writes: Vec<W> = (0..PER)
+            let step: Vec<W> = (0..PER)
                 .map(|_| {
                     n += 1;
                     steady(&mut r, n, &mut here)
                 })
                 .collect();
             let run = run(&mut runs, n);
-            caller.step(&mut r, &writes, &run);
+            caller.step(&mut r, &writes(step), &run);
+            // One round in four: a step of 1 to 4 bare marks at places
+            // drawn among 3 to 7 removes of keys never made.
+            if m.below(4) == 0 {
+                let mut asks: Vec<A> = (0..3 + m.below(5)).map(|k| A::Gone(NEVER + k)).collect();
+                for _ in 0..1 + m.below(4) {
+                    let at = usize::try_from(m.below(u64::try_from(asks.len()).unwrap() + 1)).unwrap();
+                    let d = usize::try_from(m.below(u64::try_from(DERIVERS.len()).unwrap())).unwrap();
+                    let slot = u16::try_from(m.below(u64::from(OUTPUTS))).unwrap();
+                    asks.insert(at, A::Mark(d, slot));
+                }
+                // The step takes its call and ends the round's with no
+                // write, so that call is answered at once.
+                caller.step(&mut m, &asks, &plain);
+            }
             let now = caller.room();
             if now != last {
                 grew.push((round, caller.g.room()));
@@ -664,6 +737,16 @@ mod room {
             }
         }
         assert_eq!(caller.c.count(), places, "steady records take no new chunk of places");
+        // The bare marks were taken, not left out: each deriver's applied
+        // mark in each output slot is its last number but those of the two
+        // batches the apply lags, at most 8.
+        for (d, sent) in caller.marks.iter().enumerate() {
+            let mut got = [0u64; OUTPUTS as usize];
+            caller.g.marks((DERIVERS[d] & !MARK_STREAM) >> 12, &mut |slot, _, mark| got[usize::from(slot)] = mark);
+            for (slot, (&mark, &n)) in got.iter().zip(sent).enumerate() {
+                assert!(mark > 0 && mark <= n && n - mark <= 8, "deriver {d}, slot {slot}: mark {mark} of {n} sent");
+            }
+        }
         let late: Vec<_> = grew.iter().filter(|(round, _)| *round >= WARM).collect();
         println!(
             "cp1 reading: {} rooms grew in {ROUNDS} rounds of {PER} records, the last in round {:?}",

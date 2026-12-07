@@ -19,6 +19,10 @@
 //!   seal, goes as `moved` naming the transfer's target, or `no-leader`;
 //!   each other answer waiting goes at its entry's commit; the log end is
 //!   the one a gain builds from the tail;
+//! - a bare mark (stage M) folds at a gain and at a drop as a record does:
+//!   its slot's sequence and its stream's mark at the log end, and a tail
+//!   row, so a copy of it is a repeat, the next batch starts past it, and
+//!   an entry the copy leads in applies it from its row;
 //! - a cut changes nothing;
 //! - a gain on a leader, a gain with answers waiting, a loss on a copy that
 //!   leads in no term and a drop with no batch waiting for its place panic.
@@ -72,6 +76,8 @@ struct A {
     before: u64,
     floor: u64,
     copy: u64,
+    /// A deriver's bare mark to this output slot in place of the write.
+    bare: Option<u16>,
 }
 
 /// A write of `value` to the row `["p", row]` at `path`, numbered `number`
@@ -87,7 +93,17 @@ fn set(row: &str, path: &[&str], value: Value, number: u64) -> A {
         before: number - 1,
         floor: 0,
         copy: 0,
+        bare: None,
     }
+}
+
+/// A deriver reader's stream: bit 63, a name part, source slot 7.
+const DERIVER: u64 = wire::record::MARK_STREAM | (0x3_9cf6_1f15_2e4a << 12) | 7;
+
+/// A deriver's bare mark to output slot `slot`, numbered `number` in
+/// [`DERIVER`] right after `before`.
+fn bare(slot: u16, number: u64, before: u64) -> A {
+    A { bare: Some(slot), stream: DERIVER, before, ..set("x", &[], Value::Null, number) }
 }
 
 /// A remove of the row `["p", row]` at `path`, numbered `number`.
@@ -180,7 +196,12 @@ impl T {
             .iter()
             .zip(&bytes)
             .map(|(a, b)| {
-                let write = Reader::new(b).ask_write(&mut keys).expect("a test's write reads strictly");
+                let item = match a.bare {
+                    Some(slot) => wire::ask::Item::Mark(slot),
+                    None => wire::ask::Item::Write(
+                        Reader::new(b).ask_write(&mut keys).expect("a test's write reads strictly"),
+                    ),
+                };
                 let parts = wire::ask::AskParts {
                     stream: a.stream,
                     number: a.number,
@@ -188,7 +209,7 @@ impl T {
                     copy: a.copy,
                     before: a.before,
                     count: 1,
-                    write,
+                    item,
                 };
                 kernel::Ask { reply: Reply { link: 3, tag: 4, ask: a.number, session: 1 }, parts }
             })
@@ -442,6 +463,66 @@ fn a_gain_builds_the_log_end_its_old_leader_judged_at() {
         }
         assert_eq!(end(&f), end(&lead), "seed {seed}: the log end after the same asks");
     }
+}
+
+/// A bare mark in the tail folds at a gain as any record does (the
+/// deriver's design, 2.9): the new leader's log end is the old one's, a
+/// copy of the bare mark waits on its kept answer, the next batch starts
+/// past it, and both entries applied leave the tables a follower's apply
+/// from bytes leaves.
+#[test]
+fn a_gain_folds_a_bare_mark_in_the_tail() {
+    let mut lead = T::new(&OPTS, 3);
+    lead.judge(&[set("a", &[], Value::Int(1), 1), bare(1, 255, 0), set("b", &[], Value::Int(2), 2)]);
+    lead.seal_append(7);
+    let mut f = T::follower(&OPTS);
+    f.log.clone_from(&lead.log);
+    f.gain(4, &lead.tail());
+    assert_eq!(end(&f), end(&lead), "the log end the gain built");
+    f.judge(&[bare(1, 255, 0).copy(1), bare(1, 2 * 256 + 255, 255)]);
+    assert!(f.now().is_empty(), "the copy waits on its kept answer");
+    assert_eq!(f.waiting(), [(255, 1, 0, None, None, false), (2 * 256 + 255, 0, 0, None, None, false)]);
+    let data = f.seal(9);
+    assert_eq!(read(&data, &mut Keys::new()).unwrap().head().base, 4, "past the three records folded");
+    f.append(2, data);
+    assert_eq!(f.commit(2).len(), 2, "both answers go at the commit");
+    f.apply(1);
+    f.apply(2);
+    let mut g = T::follower(&OPTS);
+    g.log.clone_from(&f.log);
+    g.commit(2);
+    g.apply(1);
+    g.apply(2);
+    assert_eq!(table(&f), table(&g), "from rows as from bytes");
+    assert!(table(&f).contains(&TableItem::Mark { slot: 1, stream: DERIVER, mark: 2 * 256 + 255 }));
+}
+
+/// A drop after an appended batch that holds a bare mark folds it again
+/// from the tail: the next batch sealed starts past it, and the appended
+/// entry applies from the rows the fold gave, as a follower's from bytes.
+#[test]
+fn a_drop_folds_a_bare_mark_appended_before_it() {
+    let mut lead = T::new(&OPTS, 3);
+    lead.judge(&[bare(0, 255, 0), set("a", &[], Value::Int(1), 1)]);
+    lead.seal_append(7);
+    lead.judge(&[set("b", &[], Value::Int(2), 2)]);
+    let dropped = lead.seal(8);
+    assert!(!dropped.is_empty());
+    assert_eq!(lead.drop_batch(None), [(2, 0, NO_LEADER, None, None, false)]);
+    lead.judge(&[set("b", &[], Value::Int(2), 2).copy(1), bare(0, 2 * 256 + 255, 255)]);
+    let data = lead.seal(9);
+    assert_eq!(read(&data, &mut Keys::new()).unwrap().head().base, 3, "past the two records appended");
+    lead.append(2, data);
+    lead.commit(2);
+    lead.apply(1);
+    lead.apply(2);
+    let mut g = T::follower(&OPTS);
+    g.log.clone_from(&lead.log);
+    g.commit(2);
+    g.apply(1);
+    g.apply(2);
+    assert_eq!(table(&lead), table(&g), "from rows as from bytes");
+    assert!(table(&g).contains(&TableItem::Mark { slot: 0, stream: DERIVER, mark: 2 * 256 + 255 }));
 }
 
 /// The apply keeps a leader's log end where it judged past a record

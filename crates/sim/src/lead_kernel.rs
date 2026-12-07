@@ -91,7 +91,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use kernel::{CallAsk, Chunks, Effects, Group, GroupOpts, Input, Reply};
-use wire::ask::{put_ask_write, AskParts};
+use wire::ask::{put_ask_write, AskParts, Item};
 use wire::change::{Step, Type};
 use wire::hand::{put_hand_in, put_number, Head, Outcome};
 use wire::value::{put_value, Value};
@@ -384,7 +384,7 @@ fn kernel_ask<'a>(ask: &Ask, write: &'a [u8], keys: &mut Keys) -> kernel::Ask<'a
         copy: u64::from(ask.copy),
         before: ask.before,
         count: 1,
-        write,
+        item: Item::Write(write),
     };
     kernel::Ask { reply: reply_of(ask), parts }
 }
@@ -744,6 +744,7 @@ fn value_of(v: &Val) -> Value {
         Val::Bool(b) => Value::Bool(*b),
         Val::Int(n) => Value::Int(*n),
         Val::Text(t) => Value::Text(text(t)),
+        Val::Bytes(b) => Value::Bytes(b.clone()),
         Val::Obj(fs) => Value::Object(fs.iter().map(|(k, v)| (text(k), value_of(v))).collect()),
     }
 }

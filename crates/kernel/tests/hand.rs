@@ -289,7 +289,15 @@ impl T {
         put_ask_write(&mut item, Type::Update, &[Step::Text(P), Step::Text(row)], &[], None, Some(&value), Guard::None);
         let mut keys = Keys::new();
         let write = Reader::new(&item).ask_write(&mut keys).expect("a test's write reads strictly");
-        let parts = wire::ask::AskParts { stream, number, floor: 0, copy: 0, before, count: 1, write };
+        let parts = wire::ask::AskParts {
+            stream,
+            number,
+            floor: 0,
+            copy: 0,
+            before,
+            count: 1,
+            item: wire::ask::Item::Write(write),
+        };
         let reply = Reply { link: 1, tag: 4, ask, session: 9 };
         self.step(Input::Asks(&[kernel::Ask { reply, parts }]));
         self.now()
@@ -1104,7 +1112,15 @@ fn an_ask_from_outside_in_the_slot_leaders_stream_is_left_out_and_a_handed_in_wr
     // A gap in stream 1, the own stream's, then stream 1's first write.
     for ((item, keys), (stream, number, before)) in items.iter().zip(&mut keys).zip([(1, 2, 1), (0, 1, 0), (1, 1, 0)]) {
         let write = Reader::new(item).ask_write(keys).expect("a test's write reads strictly");
-        let parts = wire::ask::AskParts { stream, number, floor: 0, copy: 0, before, count: 1, write };
+        let parts = wire::ask::AskParts {
+            stream,
+            number,
+            floor: 0,
+            copy: 0,
+            before,
+            count: 1,
+            item: wire::ask::Item::Write(write),
+        };
         asks.push(kernel::Ask { reply: Reply { link: 1, tag: 4, ask: 10 + number + stream, session: 9 }, parts });
     }
     t.step(Input::Asks(&asks));

@@ -10,9 +10,11 @@
 //!   comes from `wire`'s `num.rs`, the one bridge, so `usize` and `isize`
 //!   are never named in the kernel. (A second bridge would be a change to
 //!   the kernel's design, named here when made.)
-//! - it depends on `wire` and `rule` and nothing else, with no build script
-//!   and the workspace's lints; its features are `switch` (which turns on
-//!   `rule`'s switch) and `tally`, and none is on by default. The manifest
+//! - it depends on `wire`, `rule` and, since step S3f, `flow` (which keeps
+//!   like rules, read by its own `tests/rules.rs`), and nothing else, with
+//!   no build script and the workspace's lints; its features are `switch`
+//!   (which turns on `rule`'s switch) and `tally`, and none is on by
+//!   default. The manifest
 //!   has those tables and `[lib]`, which holds only `doctest = false`, so
 //!   the crate's root is `src/lib.rs`, where this scan reads;
 //! - no file names the simulator, Raft, a clock, a random source, a
@@ -894,12 +896,13 @@ const COPY_WORDS: [&str; 36] = [
 /// times, and why none of them is a second copy of a change. A word named
 /// more or fewer times than this, or one not listed, turns the scan red, so
 /// a new copy is seen, and is given its reason here or taken out.
-const COPY_SITES: [(&str, &str, usize, &str); 35] = [
+const COPY_SITES: [(&str, &str, usize, &str); 37] = [
     ("batch.rs", "Vec", 2, "the open batch's bytes, brought in and held"),
     ("batch.rs", "vec", 1, "the path that brings `Vec` in"),
     ("batch.rs", "put", 1, "`Open::put` itself, which writes one record"),
     ("batch.rs", "put_change_record", 2, "the one copy of a change, brought in and called"),
     ("batch.rs", "put_outcome_record", 2, "a record with no change, which copies its row key, brought in and called"),
+    ("batch.rs", "put_mark_record", 2, "a bare mark, which copies no change and no key, only its numbers and slot, brought in and called"),
     ("batch.rs", "put_u32", 2, "the seal's checksum, brought in and written after the records: four bytes, not a change"),
     ("bytelog.rs", "VecDeque", 2, "the log's items, brought in and held: numbers and spans"),
     ("bytelog.rs", "vec", 1, "the path that brings `Vec` in"),
@@ -951,17 +954,23 @@ const COPY_SITES: [(&str, &str, usize, &str); 35] = [
         "the `unknown` of a late hand-in's change, and the refusal of an outside ask that names the slot leader's \
          own stream: a token and a code each",
     ),
-    ("judge.rs", "Vec", 3, "the warming's three lists: the asks' hashes, the same sorted with their places, and the finds"),
-    ("judge.rs", "vec", 3, "the path that names each of those `Vec`s"),
-    ("judge.rs", "push", 7, "into those lists, the step's answers and judgements, which hold numbers, and the tail row, which holds numbers and where the change sits in the batch"),
+    (
+        "judge.rs",
+        "Vec",
+        4,
+        "the warming's four lists: the asks' hashes, the same sorted with their places, the finds, and, in a step with a bare mark, the places of the asks with a key",
+    ),
+    ("judge.rs", "vec", 4, "the path that names each of those `Vec`s"),
+    ("judge.rs", "extend", 1, "the places of a step's asks with a key, numbers, into the warming's last list"),
+    ("judge.rs", "push", 7, "into those lists, the step's answers (a write's and a bare mark's) and judgements, which hold numbers, and the tail row, which holds numbers and where the change sits in the batch"),
     (
         "judge.rs",
         "put",
-        5,
-        "three records into the open batch (a take, a logged refusal, a remove of nothing), one an ask, and a new key into the overlay and its entry into the key index",
+        6,
+        "four records into the open batch (a take, a logged refusal, a remove of nothing, a bare mark), one an ask, and a new key into the overlay and its entry into the key index",
     ),
     ("judge.rs", "pack", 1, "the row key packed into words on the stack, to compare: the key, not the change"),
-    ("judge.rs", "repeat", 2, "the judge's own `repeat`, for an ask at or below its mark, defined and called"),
+    ("judge.rs", "repeat", 3, "the judge's own `repeat`, for an ask at or below its mark, defined and called for a write and for a bare mark"),
     ("run_stream.rs", "Vec", 2, "brought in, and the buffer of the running calls' partition names a name is put into"),
     ("run_stream.rs", "vec", 1, "the path that brings `Vec` in"),
     (
@@ -1124,6 +1133,7 @@ fn the_copy_scan_can_fail() {
             "batch.rs: `put` 0 times, not 1",
             "batch.rs: `put_change_record` 0 times, not 2",
             "batch.rs: `put_outcome_record` 0 times, not 2",
+            "batch.rs: `put_mark_record` 0 times, not 2",
             "batch.rs: `put_u32` 0 times, not 2",
         ]
     );
@@ -1383,7 +1393,7 @@ const STREAM_FIELDS: [&str; 2] = ["list", "spills"];
 /// count, and `streams.rs`'s unit test
 /// `each_way_to_a_layer_counts_the_streams_it_hands_out` must call it, so
 /// each way is listed, counted and run.
-const STREAM_WAYS: [(&str, &str, &str); 9] = [
+const STREAM_WAYS: [(&str, &str, &str); 10] = [
     ("Streams", "get", "1"),
     ("Streams", "note", "1"),
     ("Streams", "kept", "1"),
@@ -1393,6 +1403,7 @@ const STREAM_WAYS: [(&str, &str, &str); 9] = [
     ("Streams", "mark", "1"),
     ("Streams", "all", "self.every()"),
     ("Streams", "reset_ends", "self.every()"),
+    ("Streams", "marks_of", "self.every()"),
 ];
 
 /// Each function of `streams.rs` that names a field of `STREAM_FIELDS`
@@ -1726,9 +1737,9 @@ fn every_test_file_makes_its_groups_through_common() {
 /// holds only `doctest = false`, since a `path` there takes the crate's
 /// root from any place, where the scan of `src/` never reads it. No build
 /// script, which runs on the building machine with `std`. The kernel
-/// depends on `wire` and `rule` only, with no feature of theirs turned on;
-/// its features are `switch` and `tally`, none on by default; it takes the
-/// workspace's lints.
+/// depends on `wire`, `rule` and `flow` only, with no feature of theirs
+/// turned on; its features are `switch` and `tally`, none on by default;
+/// it takes the workspace's lints.
 fn manifest_broken(manifest: &str) -> Vec<String> {
     let lines: Vec<&str> = manifest.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
     let tables: Vec<&str> = lines.iter().copied().filter(|l| l.starts_with('[')).collect();
@@ -1746,8 +1757,9 @@ fn manifest_broken(manifest: &str) -> Vec<String> {
         broken.push(format!("[lib] holds {:?}, not only `doctest = false`", table(manifest, "[lib]")));
     }
     let deps = sorted(table(manifest, "[dependencies]"));
-    if deps != ["rule = { path = \"../rule\" }", "wire = { path = \"../wire\" }"] {
-        broken.push(format!("the dependencies are {deps:?}, not wire and rule with no feature of theirs"));
+    let want = ["flow = { path = \"../flow\" }", "rule = { path = \"../rule\" }", "wire = { path = \"../wire\" }"];
+    if deps != want {
+        broken.push(format!("the dependencies are {deps:?}, not wire, rule and flow with no feature of theirs"));
     }
     let features = sorted(table(manifest, "[features]"));
     if features != ["switch = [\"rule/switch\"]", "tally = []"] {
@@ -1785,6 +1797,8 @@ fn the_manifest_check_can_fail() {
         planted("[lints]\n", "[dev-dependencies]\nsim = { path = \"../sim\" }\n\n[lints]\n"),
         planted("[lib]\n", "build = \"build.rs\"\n\n[lib]\n"),
         planted("wire = { path = \"../wire\" }", "wire = { path = \"../wire\", features = [\"x\"] }"),
+        planted("flow = { path = \"../flow\" }", "flow = { path = \"../flow\", features = [\"switch\"] }"),
+        planted("flow = { path = \"../flow\" }\n", ""),
         planted("tally = []", "tally = []\ndefault = [\"switch\"]"),
         planted("[lints]\nworkspace = true", "[lints]\nworkspace = false"),
     ];

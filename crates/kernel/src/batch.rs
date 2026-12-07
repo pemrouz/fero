@@ -29,7 +29,7 @@ use wire::batch::{begin, fill_head, Head};
 use wire::change::{Change, Steps};
 use wire::crc::crc32;
 use wire::num::{len32, len64, put_u32};
-use wire::record::{put_change_record, put_outcome_record, Numbers, Outcome};
+use wire::record::{put_change_record, put_mark_record, put_outcome_record, Numbers, Outcome};
 
 use crate::effect::Effects;
 use crate::group::Group;
@@ -43,6 +43,9 @@ pub(crate) enum Put<'a> {
     Change(&'a Change<'a>),
     /// An outcome with no change, on the row of these steps.
     Outcome(&'a Steps<'a>, Outcome),
+    /// A deriver's bare mark: no change and no key, its output slot alone
+    /// (record kind 2; the deriver's design, 2.9).
+    Mark(u16),
 }
 
 /// The open batch: its bytes, the head's room first, and how many records
@@ -69,7 +72,7 @@ pub(crate) struct Wrote {
 }
 
 /// What writing one record gave: the sequence it took, and where its field
-/// path and value sit in the batch (none for an outcome).
+/// path and value sit in the batch (none for an outcome or a bare mark).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Written {
     pub(crate) seq: u64,
@@ -111,6 +114,10 @@ impl Open {
             }
             Put::Outcome(row, o) => {
                 put_outcome_record(&mut self.bytes, s, &n, row, o);
+                (0, Bytes::default(), Bytes::default())
+            }
+            Put::Mark(to) => {
+                put_mark_record(&mut self.bytes, s, &n, to);
                 (0, Bytes::default(), Bytes::default())
             }
         };

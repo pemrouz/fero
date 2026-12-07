@@ -59,7 +59,7 @@
 //! [`Input::HandIn`]: crate::Input::HandIn
 
 use rule::rule;
-use wire::ask::{AskParts, Write};
+use wire::ask::{AskParts, Item, Write};
 use wire::hand::{read, Head, Outcome};
 
 use crate::chunks::Chunks;
@@ -185,7 +185,7 @@ impl Group {
         // leader-path page's plant M5).
         let guard = rule!("writer-judging.9", w.guard, off = wire::ask::Guard::None);
         let write = Write { change: w.change, guard, marked: w.marked };
-        let parts = AskParts { stream, number: n, floor, copy: 0, before: 0, count: 1, write };
+        let parts = AskParts { stream, number: n, floor, copy: 0, before: 0, count: 1, item: Item::Write(write) };
         let (answers, records, stand) = (fx.count(), self.open.count, self.tail.stand());
         self.asks(c, core::slice::from_ref(&Ask { reply, parts }), true, fx);
         if fx.count() > answers {

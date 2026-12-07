@@ -209,8 +209,9 @@ impl Group {
     /// # Panics
     /// When its bytes do not read as a batch, when the batch's head does
     /// not match the entry and this group, when a record's version has no
-    /// number, or on an insert, which no judge takes yet. Each is a kernel
-    /// fault, and the panic names it.
+    /// number, on an insert, which no judge takes yet, or on a bare mark to
+    /// a slot past the group's count or `wire`'s 4,096, which no judge of
+    /// this group takes. Each is a kernel fault, and the panic names it.
     fn apply_bytes(&mut self, c: &mut Chunks, e: Entry<'_>, fx: &mut Effects) {
         let Group { opts, next, share, index, big, window, room, overlay, seq, streams, time, .. } = self;
         let batch = match room.read(e.data) {
@@ -231,6 +232,24 @@ impl Group {
         let mut made = 0u32;
         let mut k = 0u32;
         for rec in batch.records() {
+            if let Body::Mark { numbers, slot } = rec.body {
+                // A bare mark changes no row: its slot's sequence and its
+                // stream are noted, as from tail rows, and it makes no
+                // notice (the deriver's design, 2.9).
+                assert!(
+                    u32::from(slot) < opts.bare_slots(),
+                    "srchi-marks.12: entry {}'s bare mark names slot {slot}, past this group's {}",
+                    e.index,
+                    opts.bare_slots()
+                );
+                seq.apply(slot, rec.seq);
+                let sid = streams.find(slot, numbers.stream);
+                touch!(self.tally, seqs, 8);
+                touch!(self.tally, streams, 8 + size::<Kept>());
+                let v = version(e.index, rec.seq);
+                note(streams, sid, numbers.floor, kept(&rec.body, numbers.number, v, Version::ZERO, e.index));
+                continue;
+            }
             let Some((row, numbers, change)) = parts(&rec.body) else { continue };
             let h = room.hashes[ix(k)];
             k += 1;
@@ -330,7 +349,9 @@ impl Group {
             let (ty, bytes) = match r.kind {
                 Kind::Update(bytes) => (Type::Update, bytes),
                 Kind::Remove => (Type::Remove, false),
-                Kind::Nothing | Kind::Refusal(_) | Kind::Call => continue,
+                // A bare mark changes no row: its slot's sequence and its
+                // stream are noted, and it makes no notice.
+                Kind::Nothing | Kind::Refusal(_) | Kind::Call | Kind::Mark => continue,
             };
             let path = match Reader::new(span(e, r.path)).steps() {
                 Ok(p) => p,
@@ -540,6 +561,7 @@ fn kept_of(kind: Kind, number: u64, v: Version, before: Version, index: u64) -> 
         Kind::Nothing => (0, Some(before), None, false),
         Kind::Refusal(code) => (code, None, (code == CONFLICT).then_some(before), false),
         Kind::Call => (0, None, None, true),
+        Kind::Mark => (0, None, None, false),
     };
     Kept::new(number, code, skipped, version, current, index)
 }
@@ -557,11 +579,13 @@ pub(crate) fn parts<'a>(body: &Body<'a>) -> Option<(Steps<'a>, Numbers, Option<C
 /// The answer kept for a record applied from entry `index`: a change's own
 /// version `v`; for a remove of nothing, the row's version `before` it;
 /// for a resend's refusal, its code, and for a `conflict` the version it
-/// named; for a call taken, `skipped`, since a call's answer is its run's.
+/// named; for a call taken, `skipped`, since a call's answer is its run's;
+/// for a bare mark, done with no version, since it changes no row.
 pub(crate) fn kept(body: &Body<'_>, number: u64, v: Version, before: Version, index: u64) -> Kept {
     let (code, version, current, skipped) = match *body {
         Body::Outcome { outcome: Outcome::Nothing, .. } => (0, Some(before), None, false),
         Body::Outcome { outcome: Outcome::CallTaken, .. } => (0, None, None, true),
+        Body::Mark { .. } => (0, None, None, false),
         Body::Outcome { outcome: Outcome::Refusal(code), .. } => {
             (code, None, (code == CONFLICT).then_some(before), false)
         }
@@ -578,10 +602,11 @@ mod tests {
     use wire::batch::{begin, seal, Head};
     use wire::change::{put_change, Type};
     use wire::edit::Step;
-    use wire::record::{put_change_record, Numbers};
+    use wire::record::{put_change_record, put_mark_record, Numbers, MARK_STREAM};
     use wire::value::{put_value, Value};
     use wire::{Keys, Reader, Version};
 
+    use crate::streams::Side;
     use crate::{Chunks, Effects, Entry, Group, GroupOpts, Input, Notice};
 
     const OPTS: GroupOpts = GroupOpts { resource: [7; 16], group: 0, slots: 16, held: (0, 16) };
@@ -608,6 +633,54 @@ mod tests {
 
     fn v(seq: u64) -> Version {
         Version::new(0, seq).unwrap()
+    }
+
+    /// A batch at `base` of term 1: one change on row `"r"`, then a
+    /// deriver's bare mark to output slot `slot`, numbered `number`.
+    fn with_bare_mark(base: u64, slot: u16, number: u64) -> Vec<u8> {
+        let mut out = batch(base, &[(Type::Update, &[][..], Some(&[5, 2][..]))]);
+        // The checksum off, to seal again with the bare mark.
+        out.truncate(out.len() - 4);
+        let stream = MARK_STREAM | (0x3_9cf6_1f15_2e4a << 12) | 7;
+        put_mark_record(&mut out, base + 1, &Numbers { stream, number, floor: 0 }, slot);
+        seal(&mut out, &Head { resource: OPTS.resource, group: 0, term: 1, base, time: 0 }, 2).unwrap();
+        out
+    }
+
+    /// A follower applies a bare mark from its entry's bytes as the leader
+    /// does from its tail rows: its slot's sequence and its stream's
+    /// applied mark, with a kept answer done and no version, and no notice
+    /// (the deriver's design, 2.9).
+    #[test]
+    fn a_bare_mark_from_bytes_raises_its_slot_and_mark_and_makes_no_notice() {
+        #[cfg(feature = "switch")]
+        rule::switch_all_on();
+        let mut g = Group::new(&OPTS);
+        let (mut c, mut fx) = (Chunks::new(), Effects::new());
+        let data = with_bare_mark(1, 3, 5 * 256 + 255);
+        g.step(&mut c, Input::Apply(Entry { index: 1, term: 1, data: &data }), &mut fx);
+        assert_eq!((fx.made, g.window.notices.len()), (1, 1), "the change's notice alone");
+        assert_eq!(g.seq.applied_all()[3], 2, "the bare mark's slot");
+        let stream = MARK_STREAM | (0x3_9cf6_1f15_2e4a << 12) | 7;
+        let sid = g.streams.find(3, stream);
+        let s = g.streams.get(sid);
+        assert_eq!((s.applied.noted, s.applied.mark), (true, 5 * 256 + 255));
+        let k = g.streams.kept(sid, Side::Applied, 5 * 256 + 255).expect("its answer kept");
+        assert_eq!((k.code, k.version(), k.current(), k.skipped, k.at), (0, None, None, false, 1));
+        assert_eq!(g.next, 3, "both records counted");
+    }
+
+    /// A committed entry whose bare mark names a slot past the group's count
+    /// is no batch this group's judge could write: a kernel fault, named.
+    #[test]
+    #[should_panic(expected = "srchi-marks.12: entry 1's bare mark names slot 16, past this group's 16")]
+    fn a_bare_mark_to_a_slot_past_the_count_is_a_named_fault() {
+        #[cfg(feature = "switch")]
+        rule::switch_all_on();
+        let mut g = Group::new(&OPTS);
+        let (mut c, mut fx) = (Chunks::new(), Effects::new());
+        let data = with_bare_mark(1, 16, 255);
+        g.step(&mut c, Input::Apply(Entry { index: 1, term: 1, data: &data }), &mut fx);
     }
 
     /// Each notice in the window: its flags, row and version, in order.
