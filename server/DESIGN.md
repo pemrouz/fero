@@ -149,7 +149,7 @@ export interface Line {
 export function installLine(l: Line): void                          // the world in 1a, the addon in 1b
 ```
 
-Every call but 4 (read health, with 1b's threads, SHAPES question 25) is in 1a. `world/` installs a `Line` over the WASM exports; product code has no branch. Each call is a Node input, on the tape (`input-recorder.6`).
+Every call but 4 (read health, with 1b's threads, SHAPES question 25) is in 1a. `world/` installs a `Line` over the WASM exports; product code has no branch. Each call is a Node input, on the tape (`input-recorder.6`). As built at S1: a row key and a field path cross as SHAPES 5.1's bytes (`RowKey`, `FieldPath`), made by the client's codec; `ReadQuery` is a form name with its operands; `line()` gives the line to product code, and `uninstallLine` takes it away between seeds; the install throws outside a world. `world/line.ts` writes each call's input in 10.1's bytes, the tape's body for it, and refuses one it cannot write before it is an input (spec/RECORDER.md 7.2 item 4).
 
 ### 2.7 The main thread's turn
 
@@ -391,9 +391,9 @@ F-02, F-04, TEST-13 and the total are the client page's (5.1, 5.2); the deriver'
 
 DESIGN 5.4's twelve; the client page's are 18 to 21, the recorder page's 22 to 26, the deriver page's 27 on.
 
-13. `node tools/line-check.mjs` ends `ok line-check`: `server/line.ts`'s calls are SHAPES 10.1's.
-14. `node tools/walls.mjs` ends `ok walls`: walls 1 to 4, wall 3 by the `clock-lint`.
-15. A strict type check of `server/` and `world/` (S1 picks the tool, with the client page).
+13. `node tools/line-check.mjs` ends `ok line-check`: `server/line.ts`'s calls are SHAPES 10.1's, each method tagged `// N: <the call's name in 10.1>:` above it, call 4 left to 1b. Its `--selftest` ends ok.
+14. `node tools/walls.mjs` ends `ok walls`: walls 1 to 4, wall 3 by the `clock-lint`. Its `--selftest` ends ok. Wall 2 is read so: in `server/` but `server/test/`, no file but `line.ts` puts a line in place (`installLine`, `uninstallLine`) or loads native code (a `.node` file, `dlopen`, `createRequire`), and no file but `backing.ts` imports `data` (the package, or a path that leaves the repo). Wall 4 is read so: no other file names `worldOn` or takes `world.ts` whole, and none takes its `install` or `uninstall`; `world/` and the test folders are left out.
+15. `node tools/typecheck.mjs server world` ends `ok typecheck`: the client page's tool (its gate 18), strict, each folder by its own `tsconfig.json`. With it, `node --test --experimental-strip-types 'server/test/*.test.ts' 'world/test/*.test.ts'` ends with no failure.
 16. From S4: `node world/run.ts --config base --seeds 1..200` ends `ok world`, and again with the same trace hashes (TEST-02).
 17. From S4: `RULE_OFF=<id>[:rust|:ts] node world/run.ts --plant <config>` turns red at the first catch, for each id or half a diff adds or moves.
 
