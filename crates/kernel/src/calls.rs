@@ -57,6 +57,7 @@ use wire::Version;
 use crate::batch::Put;
 use crate::effect::{Answer, CallUp, Effects, Reply, Verdict};
 use crate::group::Group;
+use crate::hand::{leave_out_own, OWN};
 use crate::input::CallAsk;
 use crate::judge::{count, judged, version_of, Sent};
 use crate::lead::UNKNOWN;
@@ -319,7 +320,8 @@ impl Calls {
 
 impl Group {
     /// E2: judges one call at the log end: the stream check, then its
-    /// take.
+    /// take. A call that names the slot leader's own stream is left out
+    /// before the stream check, and starts no run (`hand.rs`).
     ///
     /// # Panics
     /// On a call with no row step, a root call, which no group's kernel
@@ -332,6 +334,10 @@ impl Group {
             "kernel: a call with no row step is a root call, which no group's kernel takes (SHAPES 7.5 field 5)"
         );
         assert!(self.term.is_some(), "kernel: a call on a copy that leads in no term; Input::Gained comes first");
+        if call.stream == OWN {
+            leave_out_own(call.reply, call.copy, fx);
+            return;
+        }
         let sent = Sent {
             reply: call.reply,
             copy: call.copy,

@@ -75,7 +75,9 @@ pub enum Input<'a> {
     /// hashed first, then their key index entries touched, then both cache
     /// lines of their places, each pass over all the asks before the next,
     /// so the cache misses overlap (DESIGN 0 pick 3, 5.6 and B5's row).
-    /// Then each is judged in order at the log end.
+    /// Then each is judged in order at the log end. One that names the
+    /// slot leader's own stream, as a call that does, is left out: only a
+    /// hand-in's write goes in that stream (`hand.rs`).
     Asks(&'a [Ask<'a>]),
     /// E2: one call that reached this copy, which leads, judged at the log
     /// end as an ask is: a repeat, a `gap`, or its take, which puts the

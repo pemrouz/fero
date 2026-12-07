@@ -18,10 +18,24 @@
 //! by the judge's own code (`judge.rs`): each change is made an ask of one
 //! write and given to the judge, one at a time. Its stream is the slot
 //! leader's own, [`OWN`], and its number the slot's next sequence, the one
-//! its record takes, with its floor that number (`stream-numbers.12`), so
-//! it passes the stream check by construction. Its guard is the one the
-//! change carries (`writer-judging.9`). The rest is an ordinary write's,
-//! and a refusal is a first send's.
+//! its record takes, with its floor that number (`stream-numbers.12`).
+//! Only a hand-in's write is judged in that stream, so its mark is at or
+//! below the slot's sequence and the write passes the stream check by
+//! construction. Its guard is the one the change carries
+//! (`writer-judging.9`). The rest is an ordinary write's, and a refusal is
+//! a first send's.
+//!
+//! **The own stream is a hand-in's alone** (DESIGN 2.5, "An ask from
+//! outside in the own stream"). An ask that comes in by the door's ask
+//! inputs and names [`OWN`] is left out ([`leave_out_own`]): a write
+//! where the judge walks a step's asks (`judge.rs`), a call in `calls.rs`.
+//! It is refused at once by the code that never ships
+//! (`judge::LEFT_OUT`), before the stream check, so it neither reads nor
+//! moves the stream's state. Else an outside ask numbered above a
+//! slot's sequence would make each later handed-in write to that slot a
+//! repeat, never logged, and one at the number of a handler's record would
+//! be told that record's answer. SHAPES 5.2 still owes who may write under
+//! the id (the design, 7.2).
 //!
 //! **Its answer** is an answer like any other, with the call's token and
 //! copy 0, and [`Effects::hands`] names it with the change's number in
@@ -45,7 +59,7 @@ use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects, Reply, Verdict};
 use crate::group::Group;
 use crate::input::Ask;
-use crate::judge::{count, judged};
+use crate::judge::{count, judged, LEFT_OUT};
 use crate::lead::UNKNOWN;
 
 /// The id of a slot leader's own stream, in which a handler's writes to
@@ -166,7 +180,7 @@ impl Group {
         let write = Write { change: w.change, guard, marked: w.marked };
         let parts = AskParts { stream, number: n, floor, copy: 0, before: 0, count: 1, write };
         let (answers, records, stand) = (fx.count(), self.open.count, self.tail.stand());
-        self.asks(c, core::slice::from_ref(&Ask { reply, parts }), fx);
+        self.asks(c, core::slice::from_ref(&Ask { reply, parts }), true, fx);
         if fx.count() > answers {
             // Answered at once.
             fx.hand(answers, number);
@@ -178,6 +192,16 @@ impl Group {
             self.calls.logged(i, self.tail.open_mark());
         }
     }
+}
+
+/// Leaves out an ask from outside that names the own stream, a write or a
+/// call: refused at once by [`LEFT_OUT`], with no record and no change to
+/// the log end. Nothing of the stream is read, so the judgement's mark is
+/// 0. The world never sends one, so the path that calls this is cold.
+#[cold]
+pub(crate) fn leave_out_own(reply: Reply, copy: u64, fx: &mut Effects) {
+    fx.answers.push(Answer { reply, copy, code: LEFT_OUT, version: None, current: None, skipped: false, server: None });
+    judged(fx, Verdict::Refused(LEFT_OUT), None, 0);
 }
 
 /// The token of a hand-in with no running call: its link and ask number

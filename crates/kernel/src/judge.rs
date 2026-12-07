@@ -139,10 +139,17 @@ impl Warm {
 }
 
 impl Group {
-    /// E2, E4: warms the asks, then judges each in order.
-    pub(crate) fn asks(&mut self, c: &mut Chunks, asks: &[Ask<'_>], fx: &mut Effects) {
+    /// E2, E4: warms the asks, then judges each in order. `own`: they are
+    /// a hand-in's writes, the only asks judged in the slot leader's own
+    /// stream; an ask from outside that names it is left out before the
+    /// stream check (`hand.rs`; DESIGN 2.5).
+    pub(crate) fn asks(&mut self, c: &mut Chunks, asks: &[Ask<'_>], own: bool, fx: &mut Effects) {
         self.warm(c, asks);
         for (ask, k) in asks.iter().zip(0u32..) {
+            if ask.parts.stream == crate::hand::OWN && !own {
+                crate::hand::leave_out_own(ask.reply, ask.parts.copy, fx);
+                continue;
+            }
             self.judge(c, ask, k, fx);
         }
     }

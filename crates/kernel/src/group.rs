@@ -124,7 +124,7 @@ impl Group {
     pub fn step(&mut self, c: &mut Chunks, i: Input<'_>, fx: &mut Effects) {
         fx.clear();
         match i {
-            Input::Asks(asks) => self.asks(c, asks, fx),
+            Input::Asks(asks) => self.asks(c, asks, false, fx),
             Input::Call(call) => self.call(&call, fx),
             Input::HandIn(bytes) => self.hand_in(c, bytes, fx),
             Input::Seal { clock } => self.seal(clock, fx),

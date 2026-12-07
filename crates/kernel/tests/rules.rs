@@ -919,7 +919,13 @@ const COPY_SITES: [(&str, &str, usize, &str); 23] = [
          never a change",
     ),
     ("calls.rs", "put", 1, "the take record into the open batch, which copies the call's row key: a call holds no change"),
-    ("hand.rs", "push", 1, "the `unknown` of a late hand-in's change: a token and a code"),
+    (
+        "hand.rs",
+        "push",
+        2,
+        "the `unknown` of a late hand-in's change, and the refusal of an outside ask that names the slot leader's \
+         own stream: a token and a code each",
+    ),
     ("judge.rs", "Vec", 3, "the warming's three lists: the asks' hashes, the same sorted with their places, and the finds"),
     ("judge.rs", "vec", 3, "the path that names each of those `Vec`s"),
     ("judge.rs", "push", 7, "into those lists, the step's answers and judgements, which hold numbers, and the tail row, which holds numbers and where the change sits in the batch"),

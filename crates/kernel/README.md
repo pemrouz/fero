@@ -527,13 +527,21 @@ rules, each written before its code.
   answered. A loss empties the running calls, so a hand-in of a call of
   an earlier term is late.
 - **A handed-in write.** Each change is made an ask of one write and
-  given to the judge's own code, so the same lines judge it and a plain
-  write's path has no branch for it. Its stream is the slot leader's
-  own, stream 0, its number the slot's next sequence and its floor that
-  number (`stream-numbers.12`; off: the call's stream and number, so it
-  is a repeat). Its guard is the one it carries and no other
-  (`writer-judging.9`; off: no guard). Stream 0 and that floor are the
-  model's picks: SHAPES 5.2 still owes them (DESIGN 7.2).
+  given to the judge's own code, so the same lines judge it. Its stream
+  is the slot leader's own, stream 0, its number the slot's next
+  sequence and its floor that number (`stream-numbers.12`; off: the
+  call's stream and number, so it is a repeat). Its guard is the one it
+  carries and no other (`writer-judging.9`; off: no guard). Stream 0 and
+  that floor are the model's picks: SHAPES 5.2 still owes them (DESIGN
+  7.2).
+- **The own stream is a hand-in's alone.** An ask from outside that
+  names stream 0, a write or a call, is left out: refused at once by
+  the code that never ships (255), before the stream check, with no
+  record, so it neither reads nor moves that stream's state. Else an
+  outside ask could make a handler's write a repeat that is never
+  logged, or be told a handler's record's answer. A plain write pays
+  one compare of its stream's id for it. The model takes such an ask
+  as any other; the world never sends one (DESIGN 2.5).
 - **Its answer** is an `Answer` like any other, with the call's reply
   token and copy number 0. `Effects::hands` names it by its place among
   the answers, with the change's number in the run. One that waits is a

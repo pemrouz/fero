@@ -29,6 +29,7 @@
 use core::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 
+use kernel::judge::LEFT_OUT;
 use kernel::{Answer, CallAsk, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem};
 use wire::ask::{put_ask_write, Guard};
 use wire::batch::read;
@@ -49,6 +50,7 @@ const ABSENT_ROW: u8 = 15;
 const CONFLICT: u8 = 50;
 const UNKNOWN: u8 = 91;
 const MOVED: u8 = 141;
+const GAP: u8 = 144;
 
 /// The partition every test's rows are in, and one in the other slot.
 const P: &str = "p";
@@ -221,10 +223,17 @@ impl T {
     fn call_with(&mut self, reply: Reply, part: &'static str, row: &'static str) -> Vec<Said> {
         let number = self.next;
         self.next += 1;
+        self.call_in(1, number, reply, part, row)
+    }
+
+    /// A call on the row `[part, row]` given, in `stream` with `number`
+    /// and the number before it, and `reply` as its token: the answers at
+    /// once.
+    fn call_in(&mut self, stream: u64, number: u64, reply: Reply, part: &'static str, row: &'static str) -> Vec<Said> {
         let mut rows = Vec::new();
         put_steps(&mut rows, &[Step::Text(part), Step::Text(row)]);
         let rows = Reader::new(&rows).steps().expect("a test's row key reads strictly");
-        let ask = CallAsk { reply, stream: 1, number, floor: 0, copy: 2, before: number - 1, rows };
+        let ask = CallAsk { reply, stream, number, floor: 0, copy: 2, before: number - 1, rows };
         self.step(Input::Call(ask));
         self.now()
     }
@@ -245,15 +254,22 @@ impl T {
     fn plain(&mut self, row: &'static str) -> (u64, Vec<Said>) {
         let number = self.next;
         self.next += 1;
+        (number, self.outside(1, number, number - 1, number, row))
+    }
+
+    /// A write from outside, through the door's asks: a whole-row set of 7
+    /// on `["p", row]`, in `stream` with `number` and the number before
+    /// `before`, on link 1 with the ask number `ask`. The answers at once.
+    fn outside(&mut self, stream: u64, number: u64, before: u64, ask: u64, row: &'static str) -> Vec<Said> {
         let value = bytes(&Value::Int(7));
-        let mut ask = Vec::new();
-        put_ask_write(&mut ask, Type::Update, &[Step::Text(P), Step::Text(row)], &[], None, Some(&value), Guard::None);
+        let mut item = Vec::new();
+        put_ask_write(&mut item, Type::Update, &[Step::Text(P), Step::Text(row)], &[], None, Some(&value), Guard::None);
         let mut keys = Keys::new();
-        let write = Reader::new(&ask).ask_write(&mut keys).expect("a test's write reads strictly");
-        let parts = wire::ask::AskParts { stream: 1, number, floor: 0, copy: 0, before: number - 1, count: 1, write };
-        let reply = Reply { link: 1, tag: 4, ask: number, session: 9 };
+        let write = Reader::new(&item).ask_write(&mut keys).expect("a test's write reads strictly");
+        let parts = wire::ask::AskParts { stream, number, floor: 0, copy: 0, before, count: 1, write };
+        let reply = Reply { link: 1, tag: 4, ask, session: 9 };
         self.step(Input::Asks(&[kernel::Ask { reply, parts }]));
-        (number, self.now())
+        self.now()
     }
 
     fn call(&mut self, row: &'static str) -> Call {
@@ -389,6 +405,14 @@ impl T {
         });
         kept.sort_unstable();
         (mark, kept)
+    }
+
+    /// The whole log end as a set, each fact as its debug text.
+    fn whole_end(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        self.g.log_end(&self.c, &mut |e| out.push(format!("{e:?}")));
+        out.sort_unstable();
+        out
     }
 
     /// The applied tables, as a set.
@@ -869,6 +893,86 @@ fn a_loss_answers_unknown_for_each_handed_in_write_that_waits_then_for_each_call
     assert_eq!(t.take(), [d]);
     assert!(t.hand(d, End::Goes, &[set(1, "d", 1)]).is_empty());
     assert_eq!(records(&t.seal()), [(3, 1, 2, 0, false), (4, 0, 4, 4, true)]);
+}
+
+#[test]
+fn an_ask_from_outside_in_the_slot_leaders_stream_is_left_out_and_a_handed_in_write_still_passes() {
+    // DESIGN 2.5, "An ask from outside in the own stream": only a
+    // hand-in's write is judged in stream 0.
+    let left_out = |ask: u64, copy: u64| (1, ask, copy, LEFT_OUT, None, None);
+    let mut t = T::new(2);
+    let c = t.running("y");
+    let before = (t.whole_end(), t.rows());
+    assert_eq!(t.end_of(P, 0), (0, vec![]), "no hand-in yet: stream 0 holds nothing");
+    // An outside set in stream 0, numbered far above the slot's sequence,
+    // which is 1: left out at once, before the stream check.
+    assert_eq!(t.outside(0, 100, 0, 900, "z"), [left_out(900, 0)]);
+    #[cfg(feature = "tally")]
+    assert_eq!(t.judged(), [(kernel::Verdict::Refused(LEFT_OUT), None, 0)], "no stamp, and mark 0: no state is read");
+    assert!(t.hands().is_empty() && t.ends().is_empty() && t.waiting().is_empty());
+    assert_eq!(t.end_of(P, 0), (0, vec![]), "stream 0's mark is as it was");
+    assert_eq!((t.whole_end(), t.rows()), before, "the log end and the rows are as they were");
+    assert!(t.seal().is_empty(), "no record");
+    // So a running call's hand-in with one set is taken at the slot's
+    // next sequence, 2, logged and applied.
+    assert!(t.hand(c, End::Goes, &[set(1, "a", 1)]).is_empty());
+    #[cfg(feature = "tally")]
+    assert_eq!(t.judged(), [(kernel::Verdict::Taken(v(2)), Some(2), 2)]);
+    assert_eq!(t.waiting(), [(done(c, 2), 1)]);
+    let index = t.seal_append();
+    assert_eq!(records(&t.log.last().unwrap().2), [(2, 0, 2, 2, true)], "logged in stream 0, numbered 2");
+    assert_eq!(t.commit(index), [done(c, 2)]);
+    t.apply(index);
+    assert_eq!(t.rows(), [(key(P, "a"), 2, bytes(&Value::Int(1)))]);
+    let own = (2, vec![(2, 0, Some(v(2)))]);
+    assert_eq!(t.end_of(P, 0), own);
+    // An outside set in stream 0 at the number of that committed record,
+    // first with no number before and then with the one before it: left
+    // out, and not told the record's answer, done at sequence 2.
+    let stands = (t.whole_end(), t.rows());
+    for (ask, before) in [(901, 0), (902, 1)] {
+        assert_eq!(t.outside(0, 2, before, ask, "z"), [left_out(ask, 0)]);
+        #[cfg(feature = "tally")]
+        assert_eq!(t.judged(), [(kernel::Verdict::Refused(LEFT_OUT), None, 0)]);
+    }
+    // One right after the mark is left out too, so it takes no record's
+    // place in the stream.
+    assert_eq!(t.outside(0, 3, 2, 903, "z"), [left_out(903, 0)]);
+    // An outside call in stream 0 is left out the same way, to its own
+    // token and copy, and starts no run: no take hands it up, and a
+    // hand-in that names it is late.
+    let reply = Reply { link: 1, tag: 4, ask: 904, session: 9 };
+    assert_eq!(t.call_in(0, 3, reply, P, "z"), [left_out(904, 2)]);
+    #[cfg(feature = "tally")]
+    assert_eq!(t.judged(), [(kernel::Verdict::Refused(LEFT_OUT), None, 0)]);
+    assert!(t.take().is_empty(), "no call goes up");
+    assert_eq!(t.hand((1, 904), End::Goes, &[set(1, "z", 1)]), [(1, 904, 0, UNKNOWN, None, None)]);
+    assert!(t.seal().is_empty(), "none of them left a record");
+    assert_eq!((t.whole_end(), t.rows()), stands, "and the log end and the rows are as they were");
+    // A handed-in write still passes: the next one takes sequence 3.
+    assert!(t.hand(c, End::Goes, &[set(2, "b", 2)]).is_empty());
+    assert_eq!(t.waiting(), [(done(c, 3), 2)]);
+    assert_eq!(records(&t.seal()), [(3, 0, 3, 3, true)]);
+    // With an outside ask among a step's asks, the others are judged in
+    // their order, each answered in its place.
+    let mut t = T::new(2);
+    let value = bytes(&Value::Int(7));
+    let mut items = [Vec::new(), Vec::new(), Vec::new()];
+    for (item, row) in items.iter_mut().zip(["a", "b", "c"]) {
+        put_ask_write(item, Type::Update, &[Step::Text(P), Step::Text(row)], &[], None, Some(&value), Guard::None);
+    }
+    let mut keys = [Keys::new(), Keys::new(), Keys::new()];
+    let mut asks = Vec::new();
+    // A gap in stream 1, the own stream's, then stream 1's first write.
+    for ((item, keys), (stream, number, before)) in items.iter().zip(&mut keys).zip([(1, 2, 1), (0, 1, 0), (1, 1, 0)]) {
+        let write = Reader::new(item).ask_write(keys).expect("a test's write reads strictly");
+        let parts = wire::ask::AskParts { stream, number, floor: 0, copy: 0, before, count: 1, write };
+        asks.push(kernel::Ask { reply: Reply { link: 1, tag: 4, ask: 10 + number + stream, session: 9 }, parts });
+    }
+    t.step(Input::Asks(&asks));
+    assert_eq!(t.now(), [(1, 13, 0, GAP, None, None), left_out(11, 0)], "the gap, then the ask left out");
+    assert_eq!(t.waiting().len(), 1, "and the third is taken: its answer waits");
+    assert_eq!(records(&t.seal()), [(1, 1, 1, 0, true)]);
 }
 
 /// What a panic must leave as it was: the answers that wait, the open

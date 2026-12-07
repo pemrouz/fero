@@ -64,7 +64,9 @@
 //!   strictly from SHAPES 10.2's bytes: each write judged by the judge's
 //!   own code with only the guard it carries (`writer-judging.9`), in the
 //!   slot leader's stream (`stream-numbers.12`), and a hand-in whose call
-//!   does not run here dropped as late (`stream-numbers.13`).
+//!   does not run here dropped as late (`stream-numbers.13`). Only a
+//!   hand-in's write is judged in that stream: an ask from outside that
+//!   names it is left out.
 //!
 //! What comes next: `retry` behind a live call. Bytes come from the `wire`
 //! crate. Each rule's code is wrapped in a `rule!` marker with the rule's
