@@ -21,6 +21,12 @@
 //! Step B7 adds E5's dropped proposal, E8's gain, E9's loss and E10's cut.
 //! Step B8 adds E13's take, with and without a listener, and its reads as
 //! of the last take.
+//!
+//! Stage M's M2 and M3 add the deriver's design's kernel rows (its 5.4), a
+//! deriver's marked writes and bare marks through the same door. Their
+//! events are named `KM1` to `KM7`, so they do not clash with the
+//! leader-path page's planted mistakes M1 to M7; `KM3`, a marked write's
+//! refusal on a first send, is not written while `srchi-marks.6` waits.
 
 use alloc::format;
 use alloc::string::String;
@@ -30,12 +36,12 @@ use alloc::vec::Vec;
 use crate::lead::{MOVED, NO_LEADER, SLOTS, UNKNOWN};
 use crate::num::ix;
 use kernel::chunks::CHUNK;
-use kernel::judge::{ABSENT_ROW, CONFLICT, GAP};
+use kernel::judge::{ABSENT_ROW, CONFLICT, GAP, LEFT_OUT};
 use kernel::{Answer, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem, Verdict};
-use wire::ask::{put_ask_write, AskParts, Guard, Item};
+use wire::ask::{begin_ask, put_ask_marked_write, put_ask_write, AskHead, AskKind, AskParts, Guard, Item, NO_PATH};
 use wire::batch::{begin, seal, Head};
 use wire::change::{put_change, put_steps, Step, Type};
-use wire::record::{put_change_record, put_outcome_record, Body, Numbers, Outcome};
+use wire::record::{put_change_record, put_outcome_record, Body, Numbers, Outcome, HAS_MARK, MARK_STREAM};
 use wire::slot::slot_of;
 use wire::value::{put_value, Value};
 use wire::{Keys, Reader, Version};
@@ -79,8 +85,9 @@ pub struct Table {
     pub run: fn(&mut Bench) -> Result<(), String>,
 }
 
-/// Every table, in the page's order of events.
-pub const TABLES: [Table; 15] = [
+/// Every table, in the page's order of events, then the deriver's
+/// design's kernel rows.
+pub const TABLES: [Table; 21] = [
     Table { name: "asks", event: "E2", run: asks },
     Table { name: "judge", event: "E4", run: judge_table },
     Table { name: "seal", event: "E5", run: seal_table },
@@ -96,6 +103,12 @@ pub const TABLES: [Table; 15] = [
     Table { name: "take", event: "E13", run: take_table },
     Table { name: "listen", event: "E13", run: listen_table },
     Table { name: "reads", event: "E13", run: reads_table },
+    Table { name: "mark-write", event: "KM1", run: mark_write },
+    Table { name: "mark-repeat", event: "KM2", run: mark_repeat },
+    Table { name: "mark-bare", event: "KM4", run: mark_bare },
+    Table { name: "mark-left-out", event: "KM5", run: mark_left_out },
+    Table { name: "marks-of", event: "KM6", run: marks_of },
+    Table { name: "mark-new-leader", event: "KM7", run: mark_new_leader },
 ];
 
 /// Runs one table on a new bench: with every rule on, or with the rule
@@ -222,8 +235,8 @@ fn want_end_applied(b: &Bench, what: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// One ask of a table, in stream 1, on the row `["p", row]`: its write
-/// and its numbers.
+/// One ask of a table, in stream 1 unless it names another, on the row
+/// `["p", row]`: its write and its numbers.
 #[derive(Clone)]
 struct Ask<'a> {
     row: &'a str,
@@ -236,12 +249,55 @@ struct Ask<'a> {
     before: u64,
     floor: u64,
     copy: u64,
+    stream: u64,
+    /// Bit 6 of the write's kind byte: a deriver's marked write.
+    marked: bool,
+    /// A deriver's bare mark to this output slot, in place of the write.
+    bare: Option<u16>,
+    /// How many items the ask says it holds.
+    count: u64,
+    /// An `equals` guard in place of the version guard.
+    equals: bool,
 }
 
 /// A write of `value` at the field path `path` (a whole-row set when it is
 /// empty), numbered `number` right after `number - 1`.
 fn set<'a>(row: &'a str, path: &'a [&'a str], value: Value, number: u64) -> Ask<'a> {
-    Ask { row, path, value: Some(value), guard: None, number, before: number - 1, floor: 0, copy: 0 }
+    Ask {
+        row,
+        path,
+        value: Some(value),
+        guard: None,
+        number,
+        before: number - 1,
+        floor: 0,
+        copy: 0,
+        stream: 1,
+        marked: false,
+        bare: None,
+        count: 1,
+        equals: false,
+    }
+}
+
+/// A deriver reader's name part, bits 12 to 62 of its streams.
+const NAME: u64 = 0x3_9cf6_1f15_2e4a;
+
+/// The deriver reader's stream on source slot `source`.
+const fn deriver(source: u64) -> u64 {
+    MARK_STREAM | (NAME << 12) | source
+}
+
+/// A deriver's marked write of `value` to the whole row, numbered `number`
+/// in [`deriver`]`(7)` right after `before`.
+fn marked(row: &str, value: Value, number: u64, before: u64) -> Ask<'_> {
+    Ask { stream: deriver(7), marked: true, before, ..set(row, &[], value, number) }
+}
+
+/// A deriver's bare mark to output slot `slot`, numbered `number` in
+/// [`deriver`]`(7)` right after `before`.
+fn bare(slot: u16, number: u64, before: u64) -> Ask<'static> {
+    Ask { stream: deriver(7), bare: Some(slot), before, ..set("x", &[], Value::Null, number) }
 }
 
 /// A remove at `path`, the whole row's when it is empty.
@@ -262,17 +318,34 @@ impl Ask<'_> {
     fn floor(self, floor: u64) -> Self {
         Ask { floor, ..self }
     }
+    fn stream(self, stream: u64) -> Self {
+        Ask { stream, ..self }
+    }
+    fn marked(self, marked: bool) -> Self {
+        Ask { marked, ..self }
+    }
+    fn count(self, count: u64) -> Self {
+        Ask { count, ..self }
+    }
+    fn equals(self) -> Self {
+        Ask { equals: true, ..self }
+    }
 
-    /// The write's bytes (SHAPES 7.5 fields 14 and 15).
+    /// The write's bytes (SHAPES 7.5 fields 14 and 15), bit 6 set when it
+    /// is marked.
     fn write(&self) -> Vec<u8> {
         let value = self.value.as_ref().map(bytes);
         let ty = if self.value.is_some() { Type::Update } else { Type::Remove };
-        let guard = match self.guard {
-            Some(seq) => Guard::Version(version(seq)),
-            None => Guard::None,
+        let one = bytes(&Value::Int(1));
+        let guard = match (self.equals, self.guard) {
+            (true, _) => Guard::Equals(&one),
+            (false, Some(seq)) => Guard::Version(version(seq)),
+            (false, None) => Guard::None,
         };
+        let (rows, path) = (steps(&["p", self.row]), steps(self.path));
+        let put = if self.marked { put_ask_marked_write } else { put_ask_write };
         let mut out = Vec::new();
-        put_ask_write(&mut out, ty, &steps(&["p", self.row]), &steps(self.path), None, value.as_deref(), guard);
+        put(&mut out, ty, &rows, &path, None, value.as_deref(), guard);
         out
     }
 }
@@ -289,9 +362,12 @@ fn judge(b: &mut Bench, asks: &[Ask<'_>]) {
     let mut keys = Keys::new();
     let mut list = Vec::new();
     for (a, w) in asks.iter().zip(&writes) {
-        let write = Reader::new(w).ask_write(&mut keys).expect("a table's write reads back");
-        let (stream, number, floor, copy, before) = (1, a.number, a.floor, a.copy, a.before);
-        let parts = AskParts { stream, number, floor, copy, before, count: 1, item: Item::Write(write) };
+        let item = match a.bare {
+            Some(slot) => Item::Mark(slot),
+            None => Item::Write(Reader::new(w).ask_write(&mut keys).expect("a table's write reads back")),
+        };
+        let (stream, number, floor, copy, before, count) = (a.stream, a.number, a.floor, a.copy, a.before, a.count);
+        let parts = AskParts { stream, number, floor, copy, before, count, item };
         list.push(kernel::Ask { reply: Reply { link: 0, tag: 0, ask: a.number, session: 1 }, parts });
     }
     b.step(Input::Asks(&list));
@@ -1457,6 +1533,362 @@ fn reads_table(b: &mut Bench) -> Result<(), String> {
     want_reads(b, &third, "after the third take")
 }
 
+/// The other of the world's two slots from partition `p`'s: a bare mark's
+/// output slot that no row here takes, so its sequence counts bare marks.
+fn q_slot() -> u16 {
+    u16::try_from(p_slot() ^ 1).unwrap_or_default()
+}
+
+/// Stream `stream`'s mark in `slot`, applied or at the log end: none while
+/// that layer has not noted it.
+fn mark_in(b: &Bench, slot: u32, stream: u64, applied: bool) -> Option<u64> {
+    let mut found = None;
+    let mut see = |s: u32, st: u64, mark: u64| {
+        if (s, st) == (slot, stream) {
+            found = Some(mark);
+        }
+    };
+    if applied {
+        b.g.table(&mut |t| {
+            if let TableItem::Mark { slot: s, stream: st, mark } = t {
+                see(s, st, mark);
+            }
+        });
+    } else {
+        b.g.log_end(&b.chunks, &mut |e| {
+            if let EndItem::Mark { slot: s, stream: st, mark } = e {
+                see(s, st, mark);
+            }
+        });
+    }
+    found
+}
+
+/// Slot `slot`'s sequence, applied or at the log end.
+fn seq_in(b: &Bench, slot: u32, applied: bool) -> Option<u64> {
+    let mut found = None;
+    if applied {
+        b.g.table(&mut |t| {
+            if let TableItem::Seq { slot: s, seq } = t {
+                if s == slot {
+                    found = Some(seq);
+                }
+            }
+        });
+    } else {
+        b.g.log_end(&b.chunks, &mut |e| {
+            if let EndItem::Seq { slot: s, seq } = e {
+                if s == slot {
+                    found = Some(seq);
+                }
+            }
+        });
+    }
+    found
+}
+
+/// One record of the open batch, as a table reads it: its kind byte, its
+/// record kind, its stream and number, and a bare mark's slot.
+type Put = (u8, u8, u64, u64, Option<u16>);
+
+/// The open batch's records, each read strictly.
+fn open_records(b: &Bench, what: &str) -> Result<Vec<Put>, String> {
+    let (bytes, count) = b.g.open();
+    let mut r = Reader::new(bytes);
+    let mut keys = Keys::new();
+    let mut out = Vec::new();
+    for _ in 0..count {
+        let rec = r.record(&mut keys).map_err(|why| format!("{what}: a record does not read: {why:?}"))?;
+        let mut head = Reader::new(rec.bytes);
+        let _ = head.varint();
+        let kind = head.u8().unwrap_or_default();
+        let (numbers, slot) = match rec.body {
+            Body::Change { numbers, .. } | Body::Outcome { numbers, .. } => (numbers, None),
+            Body::Mark { numbers, slot } => (numbers, Some(slot)),
+            Body::Skipped { .. } => return Err(format!("{what}: a record of a kind a reader skips")),
+        };
+        out.push((kind, (kind >> 2) & 0b111, numbers.stream, numbers.number, slot));
+    }
+    Ok(out)
+}
+
+/// The deriver's marks of name part `h`, as `marks` gives them: each
+/// stream's slot, the stream and its mark.
+fn marks(b: &Bench, h: u64) -> Vec<(u16, u64, u64)> {
+    let mut out = Vec::new();
+    b.g.marks(h, &mut |slot, stream, mark| out.push((slot, stream, mark)));
+    out
+}
+
+/// A bare mark's answer: done, with no version.
+fn mark_done(number: u64, copy: u64) -> Said {
+    (number, copy, 0, None, None, false)
+}
+
+/// KM1 (the deriver's design, 5.4): a marked write above the mark is
+/// judged as any write (stage M's M2). Its record carries bit 6 and the
+/// reader's stream; the mark rises at the log end, then at the apply,
+/// and a follower's apply of the same bytes raises its own.
+fn mark_write(b: &mut Bench) -> Result<(), String> {
+    let mut f = Bench::new();
+    gain(b, 1);
+    for g in [&mut *b, &mut f] {
+        apply(g, 1, 1, &[]);
+    }
+    let (p, n) = (p_slot(), 3 * 256);
+    judge(b, &[marked("x", Value::Int(1), n, 0)]);
+    want_judged(b, &[Verdict::Taken(version(1))], &[], "a marked write is taken")?;
+    let got = open_records(b, "the open batch")?;
+    let what = format!("one change record, bit 6 set, the reader's stream and mark: {got:?}");
+    want(got == [(HAS_MARK, 0, deriver(7), n, None)], &what)?;
+    want(mark_in(b, p, deriver(7), false) == Some(n), "the mark at the log end")?;
+    want(mark_in(b, p, deriver(7), true).is_none(), "no applied mark before the apply")?;
+    let (sent, data) = seal_through(b, 2, 1, 1);
+    want(sent == [done(n, 0, 1)], &format!("the commit sends it done: {sent:?}"))?;
+    want(mark_in(b, p, deriver(7), true) == Some(n), "the applied mark after the apply")?;
+    apply(&mut f, 2, 1, &data);
+    want(mark_in(&f, p, deriver(7), true) == Some(n), "a follower's applied mark from the same bytes")?;
+    want(table_of(&f) == table_of(b) && rows_of(&f) == rows_of(b), "the follower's tables and rows are the leader's")
+}
+
+/// KM2: a copy of a marked write at or below the mark is a repeat, never
+/// judged again: its kept answer, done with its record's version, or,
+/// once the reader's floor passes it, `skipped`; no record either way.
+fn mark_repeat(b: &mut Bench) -> Result<(), String> {
+    gain(b, 1);
+    apply(b, 1, 1, &[]);
+    let (n1, n2, n3) = (3 * 256, 5 * 256, 7 * 256);
+    judge(b, &[marked("x", Value::Int(1), n1, 0), marked("y", Value::Int(2), n2, n1)]);
+    let (sent, _) = seal_through(b, 2, 1, 1);
+    want(sent == [done(n1, 0, 1), done(n2, 0, 2)], &format!("both taken: {sent:?}"))?;
+    judge(b, &[marked("y", Value::Int(2), n2, n1).copy(1)]);
+    want_judged(b, &[Verdict::Repeat], &[done(n2, 1, 2)], "a copy at the mark gets its kept answer")?;
+    judge(b, &[marked("z", Value::Int(3), n3, n2).floor(n2)]);
+    want_judged(b, &[Verdict::Taken(version(3))], &[], "a write whose floor passes the first")?;
+    judge(b, &[marked("x", Value::Int(1), n1, 0).copy(1)]);
+    let skipped = (n1, 1, 0, None, None, true);
+    want(verdicts(b) == [Verdict::Repeat], "a copy below the floor is a repeat")?;
+    want_waiting(b, &[skipped], "below the floor its answer is `skipped`, resting on the open batch")?;
+    want(records(b) == 1, "no record for a repeat")?;
+    want(mark_in(b, p_slot(), deriver(7), false) == Some(n3), "the mark stays at the newest number")
+}
+
+/// KM4: a bare mark (`srchi-marks.12`) is a record of its own, kind 2 with
+/// bit 6, its slot and its numbers, and no key. A number before above its
+/// mark is `gap`; a copy waits on its kept answer, done with no version,
+/// and once the floor passes it is `skipped`. Its apply, from tail rows
+/// or from bytes, raises its slot's sequence and its mark and makes no
+/// notice. A slot the group does not have is left out, with no stream.
+fn mark_bare(b: &mut Bench) -> Result<(), String> {
+    let mut f = Bench::new();
+    gain(b, 1);
+    for g in [&mut *b, &mut f] {
+        apply(g, 1, 1, &[]);
+    }
+    let (q, n, n2) = (q_slot(), 3 * 256 + 255, 4 * 256 + 255);
+    let qs = u32::from(q);
+    judge(b, &[bare(q, n, 0)]);
+    want_judged(b, &[Verdict::Taken(version(1))], &[], "a bare mark is taken")?;
+    let got = open_records(b, "the open batch")?;
+    let what = format!("one record of kind 2, bit 6, its slot and numbers: {got:?}");
+    want(got == [(HAS_MARK | (2 << 2), 2, deriver(7), n, Some(q))], &what)?;
+    want(mark_in(b, qs, deriver(7), false) == Some(n), "its mark at the log end")?;
+    want(seq_in(b, qs, false) == Some(1), "its slot's sequence at the log end")?;
+    judge(b, &[bare(q, n2, n + 1)]);
+    let what = "a number before above the mark";
+    want_judged(b, &[Verdict::Gap], &[(n2, 0, GAP, None, None, false)], what)?;
+    judge(b, &[bare(q, n, 0).copy(1)]);
+    want_judged(b, &[Verdict::Repeat], &[], "a copy before the commit waits")?;
+    want(waiting(b) == [mark_done(n, 0), mark_done(n, 1)], "both wait on the record's commit")?;
+    let notices = b.g.window().len();
+    let (sent, data) = seal_through(b, 2, 1, 1);
+    want(sent == [mark_done(n, 0), mark_done(n, 1)], &format!("the commit sends both, done: {sent:?}"))?;
+    want(b.fx.made == 0 && b.g.window().len() == notices, "no notice at its apply from tail rows")?;
+    want(b.g.tally().from_parts == 1, "the leader's own entry applies from its tail rows")?;
+    want(mark_in(b, qs, deriver(7), true) == Some(n), "its applied mark")?;
+    want(seq_in(b, qs, true) == Some(1), "its slot's applied sequence")?;
+    apply(&mut f, 2, 1, &data);
+    want(f.fx.made == 0 && f.g.window().is_empty(), "no notice at its apply from bytes")?;
+    want(mark_in(&f, qs, deriver(7), true) == Some(n), "a follower's applied mark")?;
+    want(table_of(&f) == table_of(b), "the follower's tables are the leader's")?;
+    judge(b, &[bare(q, n2, n).floor(n + 1)]);
+    want_judged(b, &[Verdict::Taken(version(2))], &[], "a bare mark whose floor passes the first")?;
+    judge(b, &[bare(q, n, 0).copy(2)]);
+    want_waiting(b, &[(n, 2, 0, None, None, true)], "a copy below the floor is `skipped`")?;
+    let past = u16::try_from(SLOTS).unwrap_or(u16::MAX);
+    judge(b, &[bare(past, 5 * 256 + 255, n2)]);
+    let left = (5 * 256 + 255, 0, LEFT_OUT, None, None, false);
+    want_judged(b, &[Verdict::Refused(LEFT_OUT)], &[left], "a slot past the group's count is left out")?;
+    let streams = marks(b, NAME);
+    want(streams.iter().all(|m| m.0 != past), &format!("no stream made for it: {streams:?}"))?;
+    want(records(b) == 1, "one record open: the second bare mark")
+}
+
+/// The body of an `ASK` with `stream` and one write, marked or not, read
+/// strictly as the shell reads a client's (SHAPES 7.5).
+fn read_ask(stream: u64, mark: bool) -> Result<(), wire::Refused> {
+    let mut m = Vec::new();
+    let head = AskHead {
+        ask: 1,
+        kind: AskKind::Write,
+        resource: [0; 16],
+        check: None,
+        stream,
+        number: 1,
+        floor: 0,
+        copy: 0,
+        time_left: 0,
+        before: 0,
+        stage: 0,
+        path: NO_PATH,
+        count: 1,
+    };
+    let at = begin_ask(&mut m, &head);
+    let put = if mark { put_ask_marked_write } else { put_ask_write };
+    put(&mut m, Type::Remove, &steps(&["p", "x"]), &[], None, None, Guard::None);
+    wire::frame::end_message(&mut m, at, 0)?;
+    let (flags, body) = (m.get(1).copied().unwrap_or_default(), m.get(6..).unwrap_or_default());
+    wire::ask::ask(flags, body, &mut Keys::new()).map(|_| ())
+}
+
+/// KM5: what slice 1 leaves out leaves no mark: a marked write with an
+/// `equals` guard is left out and the same number with a version guard is
+/// then taken; an ask of two items is left out. Bit 6 without bit 63, or
+/// bit 63 without bit 6, is refused `BadMark` by the whole ask's read, and
+/// left out at the judge, which may be given parts no such read checked.
+fn mark_left_out(b: &mut Bench) -> Result<(), String> {
+    gain(b, 1);
+    apply(b, 1, 1, &[]);
+    let n = 3 * 256;
+    let left = |n: u64| [(n, 0, LEFT_OUT, None, None, false)];
+    judge(b, &[marked("x", Value::Int(1), n, 0).equals()]);
+    want_judged(b, &[Verdict::Refused(LEFT_OUT)], &left(n), "an `equals` guard is left out")?;
+    want(mark_in(b, p_slot(), deriver(7), false).is_none(), "and raises no mark")?;
+    judge(b, &[marked("x", Value::Int(1), n, 0).guard(0)]);
+    want_judged(b, &[Verdict::Taken(version(1))], &[], "the same number with a version guard is taken")?;
+    judge(b, &[marked("y", Value::Int(2), n + 256, n).count(2)]);
+    want_judged(b, &[Verdict::Refused(LEFT_OUT)], &left(n + 256), "a count of 2 is left out")?;
+    let read = [read_ask(1, true), read_ask(deriver(7), false), read_ask(deriver(7), true), read_ask(1, false)];
+    let bad = Err(wire::Refused::BadMark);
+    let what = format!("the read refuses a bit 6 that does not match bit 63: {read:?}");
+    want(read == [bad, bad, Ok(()), Ok(())], &what)?;
+    judge(b, &[set("z", &[], Value::Int(3), 1).marked(true)]);
+    want_judged(b, &[Verdict::Refused(LEFT_OUT)], &left(1), "bit 6 on a plain stream is left out")?;
+    judge(b, &[marked("z", Value::Int(3), n + 256, n).marked(false)]);
+    want_judged(b, &[Verdict::Refused(LEFT_OUT)], &left(n + 256), "bit 63 with no bit 6 is left out")?;
+    want(records(b) == 1, "one record: the write taken")?;
+    want(mark_in(b, p_slot(), deriver(7), false) == Some(n), "the mark is the taken write's")
+}
+
+/// KM6: `marks` (call 6, `srchi-marks.14`) gives the deriver reader's
+/// streams of one name part, each with its applied mark, never the log
+/// end's: a stream of another name part and a plain stream are not given,
+/// a stream whose records are all in the tail shows 0, and a name part
+/// with no stream gives nothing.
+fn marks_of(b: &mut Bench) -> Result<(), String> {
+    gain(b, 1);
+    apply(b, 1, 1, &[]);
+    let (p, q) = (u16::try_from(p_slot()).unwrap_or_default(), q_slot());
+    let other = MARK_STREAM | ((NAME + 1) << 12) | 7;
+    let (n, m) = (3 * 256, 4 * 256 + 255);
+    judge(
+        b,
+        &[
+            marked("x", Value::Int(1), n, 0),
+            bare(q, m, 0).stream(deriver(9)),
+            marked("y", Value::Int(2), n, 0).stream(other),
+            set("w", &[], Value::Int(3), 1).stream(NAME << 12),
+        ],
+    );
+    let (sent, _) = seal_through(b, 2, 1, 1);
+    want(sent.len() == 4, &format!("all four taken: {sent:?}"))?;
+    let mut got = marks(b, NAME);
+    got.sort_unstable();
+    let mut wanted = vec![(p, deriver(7), n), (q, deriver(9), m)];
+    wanted.sort_unstable();
+    want(got == wanted, &format!("the name part's two streams, with their marks: {got:?}"))?;
+    judge(b, &[marked("x", Value::Int(4), 6 * 256, n), marked("z", Value::Int(5), 7 * 256, 0).stream(deriver(11))]);
+    let mut got = marks(b, NAME);
+    got.sort_unstable();
+    wanted.push((p, deriver(11), 0));
+    wanted.sort_unstable();
+    want(got == wanted, &format!("marks in the tail are not given; a stream there alone shows 0: {got:?}"))?;
+    let got = marks(b, NAME + 2);
+    want(got.is_empty(), &format!("a name part with no stream gives nothing: {got:?}"))
+}
+
+/// KM7: a deriver's records through a change of leader. A marked write and
+/// a bare mark in a tail lost with its leader are taken again by the next
+/// leader, whose marks are the applied ones; folded at a gain from a kept
+/// tail, their copies are repeats. A drop after an appended batch that
+/// holds a bare mark folds it again: the next batch starts past it, and
+/// the appended entry applies from the rows the fold gave.
+fn mark_new_leader(b: &mut Bench) -> Result<(), String> {
+    let (q, n, m) = (q_slot(), 3 * 256, 3 * 256 + 255);
+    let asks = [marked("x", Value::Int(1), n, 0), bare(q, m, 0)];
+    let again: Vec<Ask<'_>> = asks.iter().map(|a| a.clone().copy(1)).collect();
+    // A lost tail: the next leader takes both again.
+    let mut f = Bench::new();
+    gain(b, 1);
+    for g in [&mut *b, &mut f] {
+        apply(g, 1, 1, &[]);
+    }
+    judge(b, &asks);
+    let _ = seal_open(b, 1);
+    b.step(Input::Appended { index: 2, term: 1 });
+    b.step(Input::Lost);
+    want(mark_in(b, p_slot(), deriver(7), false).is_none(), "a loss sets the mark back to the applied layer")?;
+    gain_on(&mut f, 2, &[(2, 2, &[])]);
+    judge(&mut f, &again);
+    let taken = [Verdict::Taken(version(1)), Verdict::Taken(version(1))];
+    want_judged(&f, &taken, &[], "the next leader takes both again")?;
+    // A kept tail folded at a gain: their copies are repeats.
+    let mut old = Bench::new();
+    let mut g = Bench::new();
+    gain(&mut old, 1);
+    for c in [&mut old, &mut g] {
+        apply(c, 1, 1, &[]);
+    }
+    judge(&mut old, &asks);
+    let e2 = seal_open(&mut old, 1);
+    old.step(Input::Appended { index: 2, term: 1 });
+    gain_on(&mut g, 2, &[(2, 1, &e2), (3, 2, &[])]);
+    want(ends(&g) == ends(&old), &format!("the gain built the old leader's log end: {:?}", ends(&g)))?;
+    judge(&mut g, &again);
+    want_judged(&g, &[Verdict::Repeat, Verdict::Repeat], &[], "folded, their copies are repeats")?;
+    g.step(Input::Committed { index: 3 });
+    let sent = now(&g);
+    want(sent == [done(n, 1, 1), mark_done(m, 1)], &format!("the commit sends their kept answers: {sent:?}"))?;
+    apply(&mut g, 2, 1, &e2);
+    apply(&mut g, 3, 2, &[]);
+    let (gm, gq) = (mark_in(&g, p_slot(), deriver(7), true), mark_in(&g, u32::from(q), deriver(7), true));
+    want(gm == Some(n) && gq == Some(m), &format!("both applied marks: {gm:?} {gq:?}"))?;
+    // A drop after a batch holding a bare mark was appended.
+    let mut d = Bench::new();
+    gain(&mut d, 1);
+    apply(&mut d, 1, 1, &[]);
+    judge(&mut d, &[bare(q, m, 0)]);
+    let e2 = seal_open(&mut d, 1);
+    d.step(Input::Appended { index: 2, term: 1 });
+    judge(&mut d, &[set("y", &[], Value::Int(2), 1)]);
+    let _ = seal_open(&mut d, 2);
+    d.step(Input::Dropped { target: None, tail: &[Entry { index: 2, term: 1, data: &e2 }] });
+    judge(&mut d, &[set("y", &[], Value::Int(2), 1), bare(q, m + 256, m)]);
+    let e3 = seal_open(&mut d, 3);
+    let (base, ..) = sealed_parts(&e3, "the batch after the drop")?;
+    want(base == 2, &format!("the next batch starts past the bare mark: offset {base}"))?;
+    d.step(Input::Appended { index: 3, term: 1 });
+    d.step(Input::Committed { index: 3 });
+    apply(&mut d, 2, 1, &e2);
+    apply(&mut d, 3, 1, &e3);
+    want(d.g.tally().from_parts == 2, "both entries apply from tail rows, the fold's and the judge's")?;
+    let mut h = Bench::new();
+    for (i, t, data) in [(1, 1, &[][..]), (2, 1, &e2), (3, 1, &e3)] {
+        apply(&mut h, i, t, data);
+    }
+    want(table_of(&d) == table_of(&h) && rows_of(&d) == rows_of(&h), "a follower's tables and rows")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1471,6 +1903,9 @@ mod tests {
     #[test]
     fn each_table_names_one_event_of_the_page() {
         let events = ["E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10", "E11", "E12", "E13"];
+        // The deriver's design's kernel rows (its 5.4), named apart from
+        // the leader-path page's planted mistakes M1 to M7.
+        let events = [&events[..], &["KM1", "KM2", "KM4", "KM5", "KM6", "KM7"]].concat();
         for (k, t) in TABLES.iter().enumerate() {
             assert!(events.contains(&t.event), "table {} names {}", t.name, t.event);
             assert!(TABLES[..k].iter().all(|o| o.name != t.name), "two tables are named {}", t.name);

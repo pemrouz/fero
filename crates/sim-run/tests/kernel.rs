@@ -79,13 +79,13 @@ fn the_scripts_run_on_the_kernels_path_with_no_plant() {
 fn the_event_tables_are_green_and_a_rule_no_marker_holds_does_not_bite() {
     let (code, out) = run(&["kernel-events"]);
     assert_eq!(code, Some(0));
-    assert!(out.ends_with("ok kernel-events: 15 of 15 tables green\n"), "{out}");
+    assert!(out.ends_with("ok kernel-events: 21 of 21 tables green\n"), "{out}");
     // No marker holds this id, so switched off it changes nothing: no table
     // goes red, and the run says the rule does not bite.
     let (code, out) = run(&["kernel-events", "--off", "no-such-rule.1"]);
     assert_eq!(code, Some(1));
     assert!(out.contains("table new-copy (E12): green, and green with no-such-rule.1 off\n"), "{out}");
-    assert!(out.ends_with("FAIL kernel-events --off no-such-rule.1: no table goes red, of 15\n"), "{out}");
+    assert!(out.ends_with("FAIL kernel-events --off no-such-rule.1: no table goes red, of 21\n"), "{out}");
 }
 
 #[test]
@@ -116,7 +116,7 @@ fn each_rule_step_b4_marks_bites_in_the_apply_tables() {
             _ => 9,
         };
         assert!(
-            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 15 tables red\n")),
+            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 21 tables red\n")),
             "{id}: {out}"
         );
     }
@@ -185,11 +185,12 @@ fn each_rule_step_b7_marks_bites_in_its_events_table() {
     // site in the loss since B7, and the gain's, the loss's and the cut's
     // tables each apply an entry the copy did not judge in its term. The
     // loss's and the cut's go red only through the site in the loss, so
-    // here is where that site's marker bites (the kernel's design, 4.1). A
-    // new copy stays green.
+    // here is where that site's marker bites (the kernel's design, 4.1).
+    // Since stage M's M3 the table of a deriver's records through a change
+    // of leader reads a loss's log end too. A new copy stays green.
     let ids: [(&str, &[&str]); 4] = [
         ("writer-judging.3", &["loss (E9)"]),
-        ("writer-judging.5", &["drop (E5)", "gain (E8)", "loss (E9)"]),
+        ("writer-judging.5", &["drop (E5)", "gain (E8)", "loss (E9)", "mark-new-leader (KM7)"]),
         ("writer-judging.11", &["drop (E5)"]),
         ("row-store.9", &["apply-rows (E7)", "gain (E8)", "loss (E9)", "cut (E10)"]),
     ];
@@ -202,7 +203,7 @@ fn each_rule_step_b7_marks_bites_in_its_events_table() {
         assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
         let reds = tables.len();
         assert!(
-            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 15 tables red\n")),
+            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 21 tables red\n")),
             "{id}: {out}"
         );
     }
@@ -220,7 +221,32 @@ fn each_rule_step_b8_marks_bites_in_its_events_table() {
         assert_eq!(code, Some(0), "{out}");
         assert!(out.contains(&format!("table {table}: green, and red with {id} off: ")), "{id}: {out}");
         assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
-        assert!(out.ends_with(&format!("ok kernel-events --off {id}: it bites: 1 of 15 tables red\n")), "{id}: {out}");
+        assert!(out.ends_with(&format!("ok kernel-events --off {id}: it bites: 1 of 21 tables red\n")), "{id}: {out}");
+    }
+}
+
+#[test]
+fn each_rule_stage_m_marks_bites_in_the_deriver_s_tables() {
+    // Stage M's M2 and M3 markers, and the sites they gave older ids
+    // (the deriver's design, 5.4 gate 10), each switched off, and the
+    // deriver's tables that go red. The leader-path world sends no marked
+    // write and no bare mark, so `lead-plants` cannot reach these sites:
+    // the tables are their gate. A new copy stays green.
+    let ids: [(&str, &[&str]); 5] = [
+        ("srchi-marks.12", &["mark-bare (KM4)", "marks-of (KM6)", "mark-new-leader (KM7)"]),
+        ("srchi-marks.14", &["marks-of (KM6)"]),
+        ("stream-numbers.6", &["mark-bare (KM4)"]),
+        ("stream-numbers.7", &["mark-repeat (KM2)", "mark-bare (KM4)", "mark-new-leader (KM7)"]),
+        ("writer-judging.10", &["mark-write (KM1)", "mark-bare (KM4)", "mark-new-leader (KM7)"]),
+    ];
+    for (id, tables) in ids {
+        let (code, out) = run(&["kernel-events", "--off", id]);
+        assert_eq!(code, Some(0), "{out}");
+        for table in tables {
+            assert!(out.contains(&format!("table {table}: green, and red with {id} off: ")), "{id}: {out}");
+        }
+        assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
+        assert!(out.contains(&format!("ok kernel-events --off {id}: it bites: ")), "{id}: {out}");
     }
 }
 
