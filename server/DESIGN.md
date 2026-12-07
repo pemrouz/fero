@@ -422,8 +422,8 @@ A catch counts only on a seed green with no plant *(checked: the model's page)*.
 |---|---|---|---|---|
 | N1 | `route-forward.1` | `route.rs`: dropped, not refused | `leader` | N-route; `node-asks` |
 | N2 | `route-forward.2` | `relay.rs`: `where` cleared | `leader`, transfer mid-write | N-relay; `frames` if reached |
-| N3 | `route-forward.3` | `relay.rs`: `retry` | `methods`, leader dies after a forward | N-relay; none sure |
-| N4 | `client-sessions.14` | `relay.rs`: forwarded again | `part` | N-relay; `frames` |
+| N3 | `route-forward.3` | `relay.rs`: `retry` | `methods`, leader dies after a forward | N-relay; none sure, and none reached until the leader fact lands (2.5) |
+| N4 | `client-sessions.14` | `relay.rs`: forwarded again | `part` | N-relay; `frames` if reached: sure once the leader fact lands (2.5) |
 | N5 | `slot-table.3` | `route.rs`: refusal not sent | `base`, a failed guard | N-refuse; `node-asks` |
 | N6 | `cluster-version.1` | `link.rs`: version 0 | `base` | N-frame; `frames` |
 | N7, J13 | `main-wake.1` | `node.rs`: a wake with no take; `main.ts`: a take after hand-in | `base` | N-wake, J-turn; `turn` |
@@ -449,7 +449,7 @@ A catch counts only on a seed green with no plant *(checked: the model's page)*.
 | J3 | `writer-judging.10` (kernel's id) | `run.ts`: end before own asks answer | `methods`, `totals` | J-run; `run-writes` |
 | J9 | `fault.1` (client's id) | `main.ts`: no boundary | `base`, a throw | J-turn; `turn` |
 
-`links.2`, `.3`, `open.1`, `.2`, `.6`, `world.1`: this page's halves. **The 85 % line** *(counted)*: 26 switched ids, all with a table catch, 22 with a sure seeded catch and 2 if reached (N2, N15). A table counts as a named test (BUILD 2.5), as the deriver page counts. 85 % of 26 is 22.1: 23 *(arithmetic)*. At risk: N3 (s17 is K-b's alone, *checked: lead.rs:1097*) and J1.
+`links.2`, `.3`, `open.1`, `.2`, `.6`, `world.1`: this page's halves. **The 85 % line** *(counted)*: 26 switched ids, all with a table catch, 22 with a sure seeded catch and 2 if reached (N2, N15). A table counts as a named test (BUILD 2.5), as the deriver page counts. 85 % of 26 is 22.1: 23 *(arithmetic)*. At risk: N3 (s17 is K-b's alone, *checked: lead.rs:1097*) and J1. *Since S3's review* *(counted)*: until the fact that names the leader lands (2.5, asked of the design lane, needed before S4), no planned world forwards but after a scripted transfer, so N4's catch on `part` is not sure and N3's after a forward cannot be reached. So 21 have a sure seeded catch, 3 one if reached (N2, N4, N15) and 2 none sure (N3, J1): the line still holds by the tables, 26 of 26, but by seeded catches alone it needs two of the three reached. With the leader fact, N4's is sure again and the count is 22 as before.
 
 ### 4.3 Ids held without a switch
 
