@@ -29,6 +29,7 @@ import { type Step } from './codec/change.ts'
 import { type LogRecord } from './codec/record.ts'
 import { SLOTS, slotOfStep, slotOfText } from './codec/slot.ts'
 import { type Parts } from './codec/version.ts'
+import { readValue } from './codec/value.ts'
 import { type Printer } from './fault.ts'
 import { type Link as Wire } from './link.ts'
 import { type Rt, type Store, freeze, store as newStore } from './data.ts'
@@ -97,6 +98,56 @@ export class Stopped extends Error {
 
 function fault(what: string): never { throw new FlowFault(what) }
 
+/**
+ * A row of a picture cut across parts (SHAPES question 27): its key and version, its whole
+ * length, and its bytes so far, `n` of them, in a buffer that grows with them (2.10).
+ */
+interface Cut { readonly key: Step[], readonly version: Parts, readonly whole: number, bytes: Uint8Array, n: number }
+
+/**
+ * What a cut row's buffer starts at, at most: the buffer grows with the pieces, doubling, to its
+ * whole length at most, so a head of a few bytes cannot make the client hold 64 MiB at once.
+ */
+const CUT_START = 1 << 16
+
+/** A cut row's buffer, with room for `n` bytes: the same one, or one twice as big, to the whole length at most. */
+const room = (c: Cut, n: number): Uint8Array => {
+  if (n <= c.bytes.length) return c.bytes
+  const b = new Uint8Array(Math.min(c.whole, Math.max(n, c.bytes.length * 2)))
+  b.set(c.bytes.subarray(0, c.n))
+  return b
+}
+
+/**
+ * The row a part's leading piece completes, or null (2.10, "The reader's half of a cut row").
+ * The checks across parts that `wire` leaves to the reader close the link: a piece with no row
+ * cut before it, a cut with no piece after it, a middle piece that brings its row to its whole
+ * length or past it, and a last piece that does not bring it there exactly. The joined bytes
+ * are read as a whole row's are: exactly one value, a must-understand item as in any row.
+ */
+const join = (s: Sub, snap: Snap): Row | null => {
+  const c = s.cutRow
+  if (snap.piece === null) {
+    if (c !== null) fault('a picture\'s row cut with no piece after it')
+    return null
+  }
+  if (c === null) fault('a picture\'s piece with no row cut before it')
+  // A piece alone, flagged cut with no row begun in its part: the row goes on past it.
+  const middle = snap.cut && snap.head === null
+  const n = c.n + snap.piece.length
+  if (middle && n >= c.whole) fault('a picture\'s middle piece that brings its row to its whole length')
+  if (!middle && n !== c.whole) fault(`a picture's last piece that brings its row to ${n} of ${c.whole} bytes`)
+  c.bytes = room(c, n)
+  c.bytes.set(snap.piece, c.n)
+  c.n = n
+  if (middle) return null
+  s.cutRow = null
+  const r = new Reader(c.bytes)
+  const value = readValue(r)
+  if (!r.done()) throw new Refused('Trailing', 'a cut row\'s bytes past its value')
+  return { key: c.key, version: c.version, value }
+}
+
 type State = 'new' | 'wait' | 'out' | 'live' | 'again' | 'ended' | 'stopped'
 
 /** One subscription of a selection to one group. The same object goes again under a new number. */
@@ -121,6 +172,8 @@ class Sub {
   awaiting = false
   /** A picture's rows so far, from its first part. */
   parts: Row[] | null = null
+  /** A row of the picture cut across parts, being joined: its head and its bytes so far. */
+  cutRow: Cut | null = null
   /**
    * It goes with an empty cursor, for one fresh picture: again for a must-understand item, a
    * later connect's restart, or a partition not ready yet that the whole left. A must-understand
@@ -487,6 +540,10 @@ export class Selections {
     s.state = 'ended'
     this.#all.delete(s)
     this.#unname(s)
+    // A handle the app keeps after its disconnect reaches the subscription: its picture's rows so
+    // far, and a half-joined row, go now.
+    s.parts = null
+    s.cutRow = null
   }
 
   /**
@@ -514,6 +571,7 @@ export class Selections {
     s.link = null
     s.no = -1
     s.parts = null
+    s.cutRow = null
   }
 
   /** Puts `END` for the subscription's number, if it is out on a link that is up. */
@@ -685,11 +743,20 @@ export class Selections {
     if (snap.first) {
       if (s.parts !== null) fault('a picture\'s first part inside a picture')
       s.parts = []
+      s.cutRow = null
     } else if (s.parts === null) {
       fault('a picture\'s part with no first part before it')
     }
     const parts = s.parts as Row[]
+    const joined = join(s, snap)
+    if (joined !== null) parts.push(joined)
     for (const r of snap.rows) parts.push(r)
+    if (snap.head !== null) {
+      const h = snap.head
+      const bytes = new Uint8Array(Math.min(h.whole, Math.max(h.piece.length, CUT_START)))
+      bytes.set(h.piece)
+      s.cutRow = { key: h.key, version: h.version, whole: h.whole, bytes, n: h.piece.length }
+    }
     // Off, each part goes in as it comes, a picture of its own.
     const whole = rule('subscribe.37', () => true, false)
     if (whole && !snap.last) return
@@ -1109,6 +1176,7 @@ export class Selections {
     this.#all.delete(s)
     this.#unname(s)
     s.parts = null
+    s.cutRow = null
     net.fault(-1, e)
     const sel = s.sel
     if (sel.kind === 'read') {

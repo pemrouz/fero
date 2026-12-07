@@ -16,7 +16,10 @@ use wire::ask::{
 };
 use wire::change::{put_change, put_key, Step, Type};
 use wire::crc::crc32;
-use wire::flow::{self, begin_delta, begin_snap, end_snap, put_end, put_row, put_run, put_sub};
+use wire::flow::{
+    self, begin_delta, begin_part, begin_snap, end_snap, put_cut_row, put_end, put_piece, put_row, put_run, put_sub,
+    SnapPart,
+};
 use wire::frame::{self, begin, end_message, seal, ANSWER, ASK, CAP, DELTA, END, HELLO, PING, SNAP, SUB};
 use wire::link::{put_hello, put_ping, Hello, Ping, Role};
 use wire::num::{put_u32, put_varint};
@@ -213,6 +216,27 @@ fn corpus() -> Vec<Vec<u8>> {
     all.push(core::mem::take(&mut m));
     let at = begin_snap(&mut m, 1, false, true, &[(2035, v(0, 7)), (2470, v(1, 3))]);
     end_snap(&mut m, at, 0).unwrap();
+    all.push(core::mem::take(&mut m));
+    // A row cut across three parts (question 27): its head and first piece,
+    // a piece alone, then its last piece before a whole row.
+    let big = value(&Value::Text("abcdefghij".into()));
+    let mut key3 = Vec::new();
+    wire::change::put_steps(&mut key3, &[Step::Text("u3")]);
+    let whole = wire::num::len64(&big);
+    let part = |first, last, cut, piece| SnapPart { first, last, cut, piece };
+    let at = begin_part(&mut m, 1, part(true, false, true, false), &[]);
+    put_row(&mut m, &key, v(0, 7), &row);
+    put_cut_row(&mut m, &key3, v(0, 9), whole, &big[..5]);
+    end_snap(&mut m, at, 2).unwrap();
+    all.push(core::mem::take(&mut m));
+    let at = begin_part(&mut m, 1, part(false, false, true, true), &[]);
+    put_piece(&mut m, &big[5..9]);
+    end_snap(&mut m, at, 0).unwrap();
+    all.push(core::mem::take(&mut m));
+    let at = begin_part(&mut m, 1, part(false, true, false, true), &[(2035, v(0, 7))]);
+    put_piece(&mut m, &big[9..]);
+    put_row(&mut m, &key2, v(1, 3), &value(&Value::Null));
+    end_snap(&mut m, at, 1).unwrap();
     all.push(core::mem::take(&mut m));
 
     // A DELTA of two runs: a change, then a deriver's bare mark.
@@ -617,7 +641,8 @@ fn each_refusal_is_named() {
     for verb in [0x02, 0x04, 0x10, 0x12, 0x18, 0x34] {
         cases.push((msg(verb, 0, &[]), Refused::VerbNotYet));
     }
-    for (verb, flags) in [(HELLO, 1), (PING, 4), (ASK, 2), (ANSWER, 0x10), (SUB, 1), (SNAP, 4), (DELTA, 1), (END, 0x80)]
+    for (verb, flags) in
+        [(HELLO, 1), (PING, 4), (ASK, 2), (ANSWER, 0x10), (SUB, 1), (SNAP, 16), (DELTA, 1), (END, 0x80)]
     {
         cases.push((msg(verb, flags, &[]), Refused::BadFlags));
     }
@@ -882,6 +907,31 @@ fn each_refusal_is_named() {
     // none.
     cases.push((msg(SNAP, 1, &[1, 1, 0, 0, 0, 0, 0]), Refused::BadCount));
     cases.push((msg(SNAP, 0, &[1, 1, 0, 0, 0, 0, 0]), Refused::BadCount));
+    // The cut form (question 27): a piece in a first part, a cut in a last
+    // part; a cut part of no row and no piece; a piece of no byte; a cut
+    // row's first piece of no byte, or as long as its whole; a whole past
+    // 64 MiB.
+    let cut_row = |whole: &[u8], piece: &[u8]| {
+        let mut b = vec![1, 1, 0, 1, 0, 0, 0, 1, 1, 1, b'a', 0, 7];
+        b.extend_from_slice(whole);
+        b.extend_from_slice(piece);
+        b
+    };
+    cases.push((msg(SNAP, flow::FIRST | flow::PIECE, &[1, 1, 0, 0, 0, 0, 0, 1, 9]), Refused::BadFlags));
+    cases.push((msg(SNAP, flow::LAST | flow::CUT, &[1, 1, 0, 1, 3, 0, 0, 0, 0, 0, 0]), Refused::BadFlags));
+    cases.push((msg(SNAP, flow::CUT, &[1, 1, 0, 0, 0, 0, 0]), Refused::BadCount));
+    cases.push((msg(SNAP, flow::PIECE, &[1, 1, 0, 0, 0, 0, 0, 0]), Refused::BadLength));
+    cases.push((msg(SNAP, flow::CUT, &cut_row(&[12], &[0])), Refused::BadLength));
+    cases.push((msg(SNAP, flow::CUT, &cut_row(&[2], &[2, 1, 1])), Refused::BadLength));
+    cases.push((msg(SNAP, flow::CUT, &cut_row(&[0x81, 0x80, 0x80, 0x20], &[1, 1])), Refused::TooBig));
+    // A first piece's length decides it before its bytes are taken: one as
+    // long as its whole is refused by name in a body that ends early.
+    cases.push((msg(SNAP, flow::CUT, &cut_row(&[2], &[2, 1])), Refused::BadLength));
+    // A whole length past 64 MiB is refused as it is read, though the body
+    // ends there; an empty leading piece before any row, though the rows
+    // the count names are not there.
+    cases.push((msg(SNAP, flow::FIRST | flow::CUT, &cut_row(&[0x81, 0x80, 0x80, 0x20], &[])), Refused::TooBig));
+    cases.push((msg(SNAP, flow::PIECE, &[1, 1, 0, 1, 0, 0, 0, 0]), Refused::BadLength));
     // DELTA: no slot touched; no run; a run of no record; a record a
     // reader must understand.
     cases.push((msg(DELTA, 0, &[1, 0, 1, 0, 0]), Refused::BadCursor));

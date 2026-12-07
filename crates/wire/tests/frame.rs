@@ -87,7 +87,8 @@ fn the_walk_names_each_verb_s_flags() {
     for verb in 0..=255u8 {
         let named = match verb {
             HELLO | SUB | DELTA | END => Ok(0),
-            PING | SNAP => Ok(0b11),
+            PING => Ok(0b11),
+            SNAP => Ok(0b1111),
             ASK => Ok(1),
             ANSWER => Ok(0b1111),
             0x02 | 0x04 | 0x10..=0x18 | 0x34 => Err(Refused::VerbNotYet),
