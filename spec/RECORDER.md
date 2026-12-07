@@ -337,7 +337,7 @@ Small commits, each green on 5.5. Sizes are lines with tests, each a guess.
 | R0.1 | SHAPES TE1 to TE8; TE9 at V5-49 | `ledger-gate` | text | nothing |
 | R0.2 | STATUS lines (7.4) | `ledger-gate` | text | nothing |
 | R1 | `wire::tape`: header, framing, each kind, the strict reader, a running FNV-1a; goldens | `wire`'s tests | 450 | nothing: starts now |
-| R1b | `wire::tape`: kind 21, a log read, both forms, and its goldens (TE9) | `wire`'s tests | 100 | R1; before the server page's S3f records it |
+| R1b | `wire::tape`: kind 21, a log read, both forms, and its goldens (TE9); SHAPES 11.10's list gains 21 in the same change, since `wire`'s tests hold the list to the reader | `wire`'s tests | 100 | R1; before the server page's S3f records it |
 | R2 | `tools/clock-lint.mjs` and `--selftest` | gate 22 | 150 | nothing: starts now; it reads what S1 and C1 write |
 | R3 | `kernel::tape`; `Node::step` records every input, line calls among them; markers `.1`, `.2`, `.3`, `.6`; the digest; the event tables. It lands inside the server page's S3, so Node is taped from its first commit | the tables; RP1 to RP4 bite there | 600 | R1; with the server page's S3 |
 | R4 | the world's side: tapes, the trap table, the stand-in journal, a red seed's trace, the hash; `tape-read`, `tape-calls`, `same-bytes` with `--again` | 200 `base` and `solo` seeds green; RC3; RP8 | 500 | the server page's S4 |
