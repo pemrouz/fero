@@ -1,0 +1,8 @@
+= {"form":"answer","refused":"BadCode"}
+21           # SHAPES 7.2 field 1 verb: 0x21, ANSWER (11.1)
+00           # SHAPES 7.2 field 2 flags: none
+04 00 00 00  # SHAPES 7.2 field 3 length: u32, 4 bytes of body
+03           # SHAPES 7.5 ANSWER field 1 ask number: 3
+00           # SHAPES 7.5 ANSWER field 2 stage: 0
+45           # SHAPES 7.5 ANSWER field 3 code: 69
+00           # SHAPES 7.5 ANSWER field 11 method table version: 0

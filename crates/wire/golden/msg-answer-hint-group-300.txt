@@ -1,0 +1,36 @@
+= {"form":"answer","ask":"3","stage":"0","code":"0","version":null,"skipped":false,"retry_after":null,"where":null,"current":null,"reason":null,"result":null,"methods":"0","check":{"resource":"07070707070707070707070707070707","version":"1","incarnation":"0","layout":[{"first":"0","len":"2048","group":"0"},{"first":"2048","len":"2048","group":"300"}],"groups":[{"number":"0","incarnation":"0","members":[{"peer":"1","id":"01010101010101010101010101010101","address":"10.0.0.1:7000"},{"peer":"2","id":"02020202020202020202020202020202","address":"10.0.0.2:7000"},{"peer":"3","id":"03030303030303030303030303030303","address":"10.0.0.3:7000"}],"leader":"1"},{"number":"300","incarnation":"0","members":[{"peer":"3","id":"03030303030303030303030303030303","address":"10.0.0.3:7000"}],"leader":"255"}]}}
+21                                               # SHAPES 7.2 field 1 verb: 0x21, ANSWER (11.1)
+02                                               # SHAPES 7.2 field 2 flags: bit 1 check
+cf 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 207 bytes of body
+03                                               # SHAPES 7.5 ANSWER field 1 ask number: 3
+00                                               # SHAPES 7.5 ANSWER field 2 stage: 0
+00                                               # SHAPES 7.5 ANSWER field 3 code: 0, done
+00                                               # SHAPES 7.5 ANSWER field 11 method table version: 0
+07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 7.5 ANSWER field 12 resource check answer: (1) resource id, id16
+01                                               # SHAPES 7.5 ANSWER field 12 resource check answer: (2) protocol version, u8, 1
+00                                               # SHAPES 7.5 ANSWER field 12 resource check answer: (3) home group incarnation, 0
+00                                               # SHAPES 7.5 ANSWER field 12 resource check answer: (4) method table, count 0
+02                                               # SHAPES 7.5 ANSWER field 12 resource check answer: (5) layout, 2 runs
+00 00 80 10 00 00 00 00 00 00                    # SHAPES 7.5 ANSWER field 12 resource check answer: (5) run: first slot 0, 2048 slots, group 0, slot version 4 bytes
+00 08 80 10 2c 01 00 00 00 00                    # SHAPES 7.5 ANSWER field 12 resource check answer: (5) run: first slot 2048, 2048 slots, group 300, slot version 4 bytes
+02                                               # SHAPES 7.5 ANSWER field 12 resource check answer: (6) groups, 2
+00 00                                            # SHAPES 7.5 ANSWER field 12 resource check answer: (6) group number, u16, 0
+00                                               # SHAPES 7.5 ANSWER field 12 resource check answer: (6) its incarnation, 0
+03                                               # SHAPES 7.5 ANSWER field 12 resource check answer: (6) its members, 3 members
+01 00 00 00 00 00 00 00                          # SHAPES 7.5 ANSWER field 12 resource check answer: (6) member: peer id, u64, 1
+01 01 01 01 01 01 01 01 01 01 01 01 01 01 01 01  # SHAPES 7.5 ANSWER field 12 resource check answer: (6) member: member id, id16
+0d 31 30 2e 30 2e 30 2e 31 3a 37 30 30 30        # SHAPES 7.5 ANSWER field 12 resource check answer: (6) member: address, text, "10.0.0.1:7000"
+02 00 00 00 00 00 00 00                          # SHAPES 7.5 ANSWER field 12 resource check answer: (6) member: peer id, u64, 2
+02 02 02 02 02 02 02 02 02 02 02 02 02 02 02 02  # SHAPES 7.5 ANSWER field 12 resource check answer: (6) member: member id, id16
+0d 31 30 2e 30 2e 30 2e 32 3a 37 30 30 30        # SHAPES 7.5 ANSWER field 12 resource check answer: (6) member: address, text, "10.0.0.2:7000"
+03 00 00 00 00 00 00 00                          # SHAPES 7.5 ANSWER field 12 resource check answer: (6) member: peer id, u64, 3
+03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03  # SHAPES 7.5 ANSWER field 12 resource check answer: (6) member: member id, id16
+0d 31 30 2e 30 2e 30 2e 33 3a 37 30 30 30        # SHAPES 7.5 ANSWER field 12 resource check answer: (6) member: address, text, "10.0.0.3:7000"
+01                                               # SHAPES 7.5 ANSWER field 12 resource check answer: (6) leader hint: 1
+2c 01                                            # SHAPES 7.5 ANSWER field 12 resource check answer: (6) group number, u16, 300
+00                                               # SHAPES 7.5 ANSWER field 12 resource check answer: (6) its incarnation, 0
+01                                               # SHAPES 7.5 ANSWER field 12 resource check answer: (6) its members, 1 member
+03 00 00 00 00 00 00 00                          # SHAPES 7.5 ANSWER field 12 resource check answer: (6) member: peer id, u64, 3
+03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03  # SHAPES 7.5 ANSWER field 12 resource check answer: (6) member: member id, id16
+0d 31 30 2e 30 2e 30 2e 33 3a 37 30 30 30        # SHAPES 7.5 ANSWER field 12 resource check answer: (6) member: address, text, "10.0.0.3:7000"
+ff                                               # SHAPES 7.5 ANSWER field 12 resource check answer: (6) leader hint: 255, none

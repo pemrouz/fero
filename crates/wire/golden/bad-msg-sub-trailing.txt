@@ -1,0 +1,11 @@
+= {"form":"sub","refused":"Trailing"}
+30                                               # SHAPES 7.2 field 1 verb: 0x30, SUB (11.1)
+00                                               # SHAPES 7.2 field 2 flags: none
+17 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 23 bytes of body
+01                                               # SHAPES 7.6 SUB field 1 sub number: 1
+07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 7.6 SUB field 2 resource id: id16
+01                                               # SHAPES 7.6 SUB field 3 selector kind: 1 (11.8)
+01                                               # SHAPES 7.6 SUB field 4 mode: 1, state
+00 00                                            # SHAPES 7.6 SUB field 5 group number: u16, 0
+00                                               # SHAPES 7.6 SUB field 6 cursor, as SHAPES 3.3 fields 4 to 6: count, 0
+00                                               # SHAPES 7.2 field 4 body: a byte past the sub's last field

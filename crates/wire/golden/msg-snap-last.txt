@@ -1,0 +1,12 @@
+= {"form":"snap","sub":"1","first":false,"last":true,"place":[{"slot":"2035","at":{"epoch":"0","seq":"7"}},{"slot":"2470","at":{"epoch":"1","seq":"3"}}],"rows":[]}
+31           # SHAPES 7.2 field 1 verb: 0x31, SNAP (11.1)
+02           # SHAPES 7.2 field 2 flags: SNAP field 3 part: bit 1 last
+10 00 00 00  # SHAPES 7.2 field 3 length: u32, 16 bytes of body
+01           # SHAPES 7.6 SNAP field 1 sub number: 1
+01 00        # SHAPES 7.6 SNAP field 2 format: u16, 1, rows as key, version and bytes (11.9)
+02           # SHAPES 7.6 SNAP field 4 cursor, as SHAPES 3.3 fields 4 to 6: count, 2
+f3 07        # SHAPES 7.6 SNAP field 4 cursor, as SHAPES 3.3 fields 4 to 6: slot, u16, 2035
+00 07        # SHAPES 7.6 SNAP field 4 cursor, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 0, sequence 7
+a6 09        # SHAPES 7.6 SNAP field 4 cursor, as SHAPES 3.3 fields 4 to 6: slot, u16, 2470
+01 03        # SHAPES 7.6 SNAP field 4 cursor, as SHAPES 3.3 fields 4 to 6: position, as SHAPES 3.1: epoch 1, sequence 3
+00 00 00 00  # SHAPES 7.6 SNAP field 5 count: u32, 0 rows, filled in last

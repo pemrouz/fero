@@ -12,7 +12,9 @@
 //! file's bytes, and read the bytes back as the meaning, with no byte left.
 //! For a case the page makes illegal (`"refused"`), the plain codec must
 //! refuse the bytes with that name. Every file in the folder is read, so a
-//! new golden file is checked here the day it lands.
+//! new golden file is checked here the day it lands, but for the forms the
+//! plain model has no codec for (`ELSEWHERE`): the recorder's tape and the
+//! link messages.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -524,11 +526,22 @@ const FORMS: [&str; 18] = [
 ];
 
 /// Forms of golden files the plain codec leaves to other readers, each
-/// with its reader.
-const ELSEWHERE: [&str; 3] = [
+/// with its reader. The plain model has no codec for them: the simulator
+/// writes no tape, and its links carry no frame.
+const ELSEWHERE: [&str; 13] = [
     "tape-header", // the recorder's tape: crates/wire/tests/tape.rs
     "tape-event",  // crates/wire/tests/tape.rs
     "tape",        // crates/wire/tests/tape.rs
+    "frame",       // the link messages (SHAPES 3.3, 7.1 to 7.6): crates/wire/tests/golden_link.rs,
+    "cursor",      // and the client's codec is their second reader
+    "hello",
+    "ping",
+    "ask",
+    "answer",
+    "sub",
+    "snap",
+    "delta",
+    "end",
 ];
 
 #[test]
@@ -536,7 +549,7 @@ fn the_plain_codec_writes_and_reads_every_golden_case() {
     let mut files: Vec<PathBuf> = fs::read_dir(golden_dir()).unwrap().map(|e| e.unwrap().path()).collect();
     files.sort();
     assert!(files.len() >= 104, "found only {} golden files", files.len());
-    let (mut good, mut bad) = (0, 0);
+    let (mut good, mut bad, mut elsewhere) = (0, 0, 0);
     let mut seen: Vec<&str> = Vec::new();
     for file in &files {
         let name = file.file_name().unwrap().to_string_lossy().into_owned();
@@ -548,6 +561,7 @@ fn the_plain_codec_writes_and_reads_every_golden_case() {
         assert_eq!(top.first().map(|(k, _)| k.as_str()), Some("form"), "{name}:1: the first field is not `form`");
         let form = s(&top[0].1).to_string();
         if ELSEWHERE.contains(&form.as_str()) {
+            elsewhere += 1;
             continue;
         }
         let bytes = bytes_of(&name, &text);
@@ -569,6 +583,8 @@ fn the_plain_codec_writes_and_reads_every_golden_case() {
     }
     assert_eq!(seen.len(), FORMS.len(), "a form has no golden file");
     assert!(good > 0 && bad > 0, "{good} good and {bad} bad cases");
+    assert!(good + bad >= 124, "only {} of the files are the plain codec's", good + bad);
+    assert!(elsewhere < files.len(), "{elsewhere} files left to other readers");
 }
 
 #[test]

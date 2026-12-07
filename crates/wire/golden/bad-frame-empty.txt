@@ -1,0 +1,6 @@
+= {"form":"frame","refused":"BadLength"}
+f5           # SHAPES 7.1 field 1 magic: 0xf5, a fero v5 frame
+01           # SHAPES 7.1 field 2 protocol version: 1
+00 00        # SHAPES 7.1 field 3 reserved: u16, 0
+00 00 00 00  # SHAPES 7.1 field 4 body length: u32, 0
+f3 ce de 74  # SHAPES 7.1 field 5 header checksum: crc over fields 1 to 4 and the messages, 0x74decef3

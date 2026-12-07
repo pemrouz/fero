@@ -1,0 +1,19 @@
+= {"form":"ask","ask":"3","kind":"call","resource":"07070707070707070707070707070707","check":null,"stream":"9","number":"0","floor":"0","copy":"0","time_left":"5000","before":"0","stage":"0","rows":[],"path":[],"count":"0","items":[],"call":{"method":"ping","arg":["null"]}}
+20                                               # SHAPES 7.2 field 1 verb: 0x20, ASK (11.1)
+00                                               # SHAPES 7.2 field 2 flags: none
+2a 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 42 bytes of body
+03                                               # SHAPES 7.5 ASK field 1 ask number: 3
+02                                               # SHAPES 7.5 ASK field 2 ask kind: 2, call
+07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 7.5 ASK field 3 resource id: id16
+09 00 00 00 00 00 00 00                          # SHAPES 7.5 ASK field 5 stream: u64, 0x9
+00                                               # SHAPES 7.5 ASK field 6 number: 0
+00                                               # SHAPES 7.5 ASK field 7 floor: 0
+00                                               # SHAPES 7.5 ASK field 8 copy number: 0
+88 27                                            # SHAPES 7.5 ASK field 9 time left: 5000 ms
+00                                               # SHAPES 7.5 ASK field 10 number before: 0
+00                                               # SHAPES 7.5 ASK field 11 stage wanted: 0
+00                                               # SHAPES 7.5 ASK field 12 path: the row key's list, 0 steps
+00                                               # SHAPES 7.5 ASK field 12 path: the field path's list, 0 steps
+00                                               # SHAPES 7.5 ASK field 13 count: 0
+04 70 69 6e 67                                   # SHAPES 7.5 ASK field 18 call: method, text, "ping"
+01                                               # SHAPES 7.5 ASK field 18 call: argument, a value as SHAPES 4

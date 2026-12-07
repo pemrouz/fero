@@ -1,0 +1,5 @@
+= {"form":"cursor","refused":"BadCursor"}
+01                                               # SHAPES 3.3 field 1 format: 1, the one layout
+07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 3.3 field 2 resource id: id16
+00                                               # SHAPES 3.3 field 3 incarnation: 0
+81 20                                            # SHAPES 3.3 fields 4 to 6: count, 4097

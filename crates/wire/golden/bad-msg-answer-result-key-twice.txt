@@ -1,0 +1,9 @@
+= {"form":"answer","refused":"DuplicateKey"}
+21                       # SHAPES 7.2 field 1 verb: 0x21, ANSWER (11.1)
+04                       # SHAPES 7.2 field 2 flags: bit 2 result
+0c 00 00 00              # SHAPES 7.2 field 3 length: u32, 12 bytes of body
+03                       # SHAPES 7.5 ANSWER field 1 ask number: 3
+00                       # SHAPES 7.5 ANSWER field 2 stage: 0
+00                       # SHAPES 7.5 ANSWER field 3 code: 0, done
+08 02 01 61 01 01 61 01  # SHAPES 7.5 ANSWER field 10 result: a value as SHAPES 4
+00                       # SHAPES 7.5 ANSWER field 11 method table version: 0

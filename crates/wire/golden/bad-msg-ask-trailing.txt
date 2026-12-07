@@ -1,0 +1,22 @@
+= {"form":"ask","refused":"Trailing"}
+20                                               # SHAPES 7.2 field 1 verb: 0x20, ASK (11.1)
+00                                               # SHAPES 7.2 field 2 flags: none
+30 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 48 bytes of body
+03                                               # SHAPES 7.5 ASK field 1 ask number: 3
+01                                               # SHAPES 7.5 ASK field 2 ask kind: 1, write
+07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 7.5 ASK field 3 resource id: id16
+09 00 00 00 00 00 00 00                          # SHAPES 7.5 ASK field 5 stream: u64, 0x9
+04                                               # SHAPES 7.5 ASK field 6 number: 4
+02                                               # SHAPES 7.5 ASK field 7 floor: 2
+00                                               # SHAPES 7.5 ASK field 8 copy number: 0
+88 27                                            # SHAPES 7.5 ASK field 9 time left: 5000 ms
+03                                               # SHAPES 7.5 ASK field 10 number before: 3
+00                                               # SHAPES 7.5 ASK field 11 stage wanted: 0
+00                                               # SHAPES 7.5 ASK field 12 path: the row key's list, 0 steps
+00                                               # SHAPES 7.5 ASK field 12 path: the field path's list, 0 steps
+01                                               # SHAPES 7.5 ASK field 13 count: 1
+02                                               # SHAPES 7.5 field 14 kind byte, as SHAPES 5.2 field 2: type 2 remove, record kind 0
+01 01 02 75 31                                   # SHAPES 7.5 field 14 the change, as SHAPES 5.1: row key, 1 step, "u1"
+01 01 01 78                                      # SHAPES 7.5 field 14 the change, as SHAPES 5.1: field path, 1 step, "x"; no value on a remove
+00                                               # SHAPES 7.5 field 15 guard kind 0: none
+00                                               # SHAPES 7.2 field 4 body: a byte past the ask's last field

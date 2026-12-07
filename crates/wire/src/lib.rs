@@ -1,10 +1,12 @@
 //! The bytes of SHAPES (`spec/SHAPES.md`), and nothing else.
 //!
 //! This crate writes and reads the byte forms the page fixes: numbers and
-//! text (SHAPES 1), a partition's slot (2), a version (3.1, 3.2), a value
-//! (4), a change, a record and a batch (5.1 to 5.3) with its checksum, and
-//! the parts of an ask the judge reads (7.5). It also holds the edit laws on
-//! value bytes: setting or removing a field inside a value.
+//! text (SHAPES 1), a partition's slot (2), a version (3.1, 3.2), a cursor
+//! (3.3), a value (4), a change, a record and a batch (5.1 to 5.3) with its
+//! checksum, and on the wire a frame (7.1, 7.2) and the link messages of
+//! slice 1a (7.3, 7.5, 7.6), the parts of an ask the judge reads among
+//! them. It also holds the edit laws on value bytes: setting or removing a
+//! field inside a value.
 //!
 //! It holds no state, makes no decision and knows no rule: the kernel decides
 //! and calls this crate for bytes. So the rule markers live in the kernel,
@@ -26,8 +28,14 @@
 //! - `batch`: a batch, sealed in place under one checksum, and read
 //!   strictly from one Raft entry's bytes;
 //! - `ask`: the parts of an ask the judge reads, and one write's bytes,
-//!   its change, its guard and its mark. The frame reader comes with the
-//!   links, in slice 1b.
+//!   its change, its guard and its mark; and the whole `ASK`, written and
+//!   read strictly;
+//! - `frame`: a frame on a link and the walk of its messages; a frame
+//!   sealed over parts that several frames share;
+//! - `cursor`: a cursor, and its run of slots that messages hold;
+//! - `link`: `HELLO` and `PING`;
+//! - `answer`: `ANSWER`, and the resource check's answer it may carry;
+//! - `flow`: `SUB`, `SNAP`, `DELTA` and `END`;
 //! - `tape`: the recorder's tape (SHAPES 10.4): the file's header, each
 //!   event kind, the strict reader that cuts a torn last event, and a
 //!   running FNV-1a for the effects digest (`spec/RECORDER.md`).
@@ -47,11 +55,16 @@
 
 extern crate alloc;
 
+pub mod answer;
 pub mod ask;
 pub mod batch;
 pub mod change;
 pub mod crc;
+pub mod cursor;
 pub mod edit;
+pub mod flow;
+pub mod frame;
+pub mod link;
 pub mod num;
 pub mod record;
 pub mod slot;
@@ -171,4 +184,55 @@ pub enum Refused {
     /// An ask's guard kind of 7 or more (SHAPES 7.5 field 15): a frame that
     /// does not decode (`links.3`), never a write taken unguarded.
     BadGuard,
+    /// A frame whose first byte is not `0xF5` (SHAPES 7.1 field 1).
+    BadMagic,
+    /// A field the shape says is zero that is not: a frame's reserved
+    /// field (7.1 field 3), a client's member id (7.3 `HELLO` field 5), a
+    /// hint's fields 3, 6, 7 and 10, a write's or a hint's path, a root
+    /// call's fields 6, 7 and 10, an ask's or an answer's stage of 1 or 2,
+    /// not built yet (7.5, 11.6), a resource check answer's method count,
+    /// and a layout run's slot version (7.5 field 12), until the slices
+    /// that give them their bytes. A hint's field 13, its count, is
+    /// [`Refused::BadCount`].
+    NotZero,
+    /// A frame whose body is past the cap its reader's caller gives (SHAPES
+    /// 7.1 field 4): it ends the link.
+    TooBig,
+    /// A message whose verb SHAPES 11.1 does not list: it ends the link
+    /// (7.2).
+    BadVerb,
+    /// A message whose verb SHAPES 11.1 lists but this crate does not read
+    /// yet: `DOOR` and `DIAG` (slice 7), the Raft family, whose links come
+    /// in slice 1b, and `CREDIT` (slice 4).
+    VerbNotYet,
+    /// A message with a flag bit its verb does not name (SHAPES 7.2 field
+    /// 2, `links.3`), or flags that do not fit together: an `ANSWER`'s
+    /// skipped, result or version bit with a refusal code, skipped with a
+    /// version, a result with a version, or a check's answer with
+    /// `wrong-cluster` (7.5); a hint without its resource check.
+    BadFlags,
+    /// A code its field does not name: a `HELLO`'s role, an ask's kind (3,
+    /// an `alter`, and 4, a recover, have no fields drawn yet), a stage, an
+    /// `ANSWER`'s code (0 or one 11.7 names), a selector kind (2, a
+    /// partition's link, is slice 4's) or mode, a picture's format,
+    /// an `END`'s code, a cursor's format (SHAPES 3.3, 7, 11), or a group's
+    /// leader hint past its members.
+    BadCode,
+    /// A cursor's slots not in their one legal form (SHAPES 3.3): a count
+    /// past 4,096, slots that do not strictly rise, or a count of 0 where
+    /// the shape gives at least one slot.
+    BadCursor,
+    /// An ask whose count of writes does not fit its kind (SHAPES 7.5 field
+    /// 13): 1 for a write, 0 for a call and a hint, in slice 1; a `SUB`'s
+    /// partition key of more than one step (7.6 field 7); a picture's part
+    /// of no row that is not its last; or a `DELTA` of no run, or with a
+    /// run of no record.
+    BadCount,
+    /// A resource check answer's layout not in its one legal form (SHAPES
+    /// 7.5 field 12), the whole map: a run of no slot, a gap, an overlap, a
+    /// run past slot 4,095, a map that ends short, two touching runs of one
+    /// group, groups whose numbers do not strictly rise, a group whose
+    /// members do not strictly rise by peer id, or a run whose group is not
+    /// listed.
+    BadLayout,
 }

@@ -1,0 +1,11 @@
+= {"form":"frame","version":"2","messages":[{"verb":"51","flags":"0","body":"018f"}]}
+f5           # SHAPES 7.1 field 1 magic: 0xf5, a fero v5 frame
+02           # SHAPES 7.1 field 2 protocol version: 2
+00 00        # SHAPES 7.1 field 3 reserved: u16, 0
+08 00 00 00  # SHAPES 7.1 field 4 body length: u32, 8
+a4 55 65 99  # SHAPES 7.1 field 5 header checksum: crc over fields 1 to 4 and the messages, 0x996555a4
+33           # SHAPES 7.2 field 1 verb: 0x33, END (11.1)
+00           # SHAPES 7.2 field 2 flags: none named; zero
+02 00 00 00  # SHAPES 7.2 field 3 length: u32, 2 bytes of body
+01           # SHAPES 7.6 END field 1 sub number: 1
+8f           # SHAPES 7.6 END field 2 code: 143, end (11.7)

@@ -2,8 +2,9 @@
 
 The bytes of [SHAPES](../../spec/SHAPES.md), and nothing else. This crate
 writes and reads the byte forms the page fixes: numbers and text, a
-partition's slot, a version, a value, a change, a record, a batch and its
-checksum, and the parts of an ask the judge reads. It also holds the edit
+partition's slot, a version, a cursor, a value, a change, a record, a batch
+and its checksum, and on the wire a frame and the link messages of slice
+1a, the parts of an ask the judge reads among them. It also holds the edit
 laws on value bytes: setting or removing a field inside a value.
 
 It holds no state and makes no decision. The kernel decides and calls this
@@ -25,7 +26,12 @@ The forms come in slice 1a, a few at a time, in the order of the kernel's
 | `src/change.rs` | 5.1 | a change: its key as two lists of steps (each step a tag, 1 text or 2 number, then its payload), `at`, the value; a number step at or past 2^53 refused by name (`StepTooBig`), and a row key with no step (`EmptyKey`); the key's slot |
 | `src/record.rs` | 5.2 | a record: written straight into a batch's buffer, its length worked out first, and read strictly in place; a change, an outcome (a key, then 1 a refusal and its code, 2 a remove of nothing, 3 a call taken) or a deriver's bare mark, which names its output slot (`put_mark_record`); bit 6 on exactly the records of a deriver's stream (bit 63), from the stream alone when written, and either without the other refused at the read (`BadMark`); kinds 5 and 6 stepped over, and kinds 3, 4 and 7 and change type 3 refused as things a reader must understand (11.11); the bytes after the known fields kept as the record's tail |
 | `src/batch.rs` | 1, 5.3 | a batch: `begin` reserves the 51-byte head, records go in place, `seal` fills the length and the count and adds one CRC over the rest; the read takes one Raft entry's bytes and checks, in order, the length, the CRC, the head, then each record strictly; once read, its records are walked by their structure, never strictly again, and `open` takes bytes read before, with the mark the read gave (`Checked`), checking only the length and the head and that the bytes carry the mark's length and checksum |
-| `src/ask.rs` | 7.5 | the parts of an ask the judge reads, `AskParts`: the stream, the number, the floor, the copy number, the number before, the count, and one write (the kind byte, the change's bytes as a slice of the frame, the guard, and whether bit 6 marks it a deriver's); `ask_item` reads an item that may instead be a deriver's bare mark, kind byte `0x48` and its output slot, which `AskParts` does not carry until the kernel takes marks (the deriver's design, M2); `check_mark`, the rule that bit 6 and the stream's bit 63 agree, for the whole ask's reader; the frame around them is slice 1b's |
+| `src/ask.rs` | 7.5 | the parts of an ask the judge reads, `AskParts`: the stream, the number, the floor, the copy number, the number before, the count, and one write (the kind byte, the change's bytes as a slice of the frame, the guard, and whether bit 6 marks it a deriver's); `ask_item` reads an item that may instead be a deriver's bare mark, kind byte `0x48` and its output slot, which `AskParts` does not carry until the kernel takes marks (the deriver's design, M2); `check_mark`, the rule that bit 6 and the stream's bit 63 agree; and the whole `ASK`: `begin_ask`, `put_item` and `put_call` write it, `ask` reads it in its one legal form by kind (a write, a call or a hint), and `Ask::parts` gives the judge's parts of a write |
+| `src/frame.rs` | 7.1, 7.2 | a frame: `begin` reserves the 12-byte header, each message goes in place (`begin_message`, `end_message`, its length filled last), `seal` fills the header and one CRC over it and the messages; a part several frames share, such as a `DELTA`'s records, can be left as a gap and named by a `Splice`, whose CRC `seal` combines in; `head` reads the header alone, `read` a whole frame: the header, the cap its caller gives, the CRC, then the walk of each message's verb, flags and length; a verb listed but not read yet (`DOOR`, `DIAG`, the Raft family, `CREDIT`) is refused as `VerbNotYet`, one not listed as `BadVerb`, and a flag bit the verb does not name as `BadFlags` |
+| `src/cursor.rs` | 3.3 | a cursor, and its run of slots that messages hold (`slots`): a count of at most 4,096, slots strictly rising and below 4,096, each with a position; a count of 0 only where the caller allows it (a `SUB`'s "from now"); format 1, the one slice 1 reads |
+| `src/link.rs` | 7.3 | `HELLO` (a role of 1 or 2, a client's member id zero) and `PING` (the clock, and draining and retiring in its flags) |
+| `src/answer.rs` | 7.5 | `ANSWER` in its one legal form (a code 0 or one of 11.7's 72; which flags go with which code; fields 6 to 9 present exactly with the codes that carry them; field 11 in every answer), and the resource check's answer: the layout as the whole map (runs from slot 0 covering every slot once, in order, two touching runs never of one group, every run's group listed), and the groups, their numbers strictly rising, each with its members and a leader hint that names one of them or none |
+| `src/flow.rs` | 7.6 | `SUB` (selectors 1 and 3, with 2, a partition's link, refused as slice 4's; modes 1 and 2, the cursor, a one-time read's key of one step, the partition), `SNAP` (format 1, its part in its flags, its place with its last part, a `u32` count of rows filled in last, rows of key, version and one value), `DELTA` (the slots touched, at least one, then at least one run: a time step, a count of at least one and the records, each read strictly as 5.2, then walked by their structure) and `END` (the codes 7.6 names, `where` with `moved`, the earliest place with `expired`) |
 | `src/tape.rs` | 6.2, 10.1, 10.4, 11.10 | the recorder's tape (`spec/RECORDER.md`): the file's header (file kind 3, version 1), each event as a kind, a length and a body, written and read strictly, every call's input as 10.1 draws it (a listen's field paths, a read's operands by its form, an open's name and options); a frame, a `HELLO`, a `SUB` or `END` message and the hand-in buffer carried whole, a frame and a message checked only for being one whole one by their length; a Raft fact's batches by journal pointer (one at most for an entry to apply, none for the four facts that hold none), and for a gained or dropped tail its entries that hold no batch, by index and term, inside the tail; the whole file's read cuts a torn last event and says how many bytes it cut, and refuses any other wrong byte, saying where; a running FNV-1a 64 for the effects digest. Its reasons for refusal are its own, `tape::Bad`, with a field's refusal inside. Golden files `tape-*` and `bad-tape-*`, read by `tests/tape.rs` |
 
 Tags 9 and 10 (an array and bytes) came in step A3, ahead of the
@@ -90,7 +96,43 @@ nearly 1 MB fits a batch is SHAPES question 27, settled in slice 1.
 
 Each reader has a seeded test over random bytes and over bytes mutated
 from good ones: a read is refused by name, or it took the one legal form
-its writer gives (`tests/change.rs`, `record.rs`, `batch.rs`, `ask.rs`).
+its writer gives (`tests/change.rs`, `record.rs`, `batch.rs`, `ask.rs`,
+`frame.rs`, `messages.rs`).
+
+## The link messages
+
+A frame's reader checks what is the frame's: its header, the cap its
+caller gives, its checksum, then each message's verb, flags and length.
+It checks the checksum before it walks the messages, so a byte changed on
+the way is named `BadCrc`, not the fault it happens to make. Each verb's
+reader then takes the message's flags and body (`link::hello`,
+`ask::ask`, `answer::answer`, `flow::sub` and so on), checks its one
+legal form, and must take the whole body. Every part it gives back is a
+slice of the frame.
+
+Each writer appends one whole message, its length filled last. A
+`SNAP`'s rows are put in place between `begin_snap` and `end_snap`, which
+fills in their count, so a server writes rows as it reads them and never
+holds a part. A `DELTA`'s runs are put in place between `begin_delta` and
+`frame::end_message`, so a fan-out
+copies a run's records once, straight from the log's bytes, or leaves
+them out of the buffer and splices them in (`frame::Splice`): a run's
+count and records are one part for all the group's subscribers, while
+each subscriber's frame holds its own time step, and the frame's
+checksum takes the part's own CRC (`crc::combine`), so no link reads
+them again.
+
+`tests/messages.rs` holds a corpus with every message and form: each
+reads and, written again from what the read gave, gives the same bytes,
+so a message has one legal form. Each refusal has a case by name. Each
+byte of each message is changed to eight values, 40,000 seeded cuts,
+insertions and changes with the length made right are read, and seven
+huge whole numbers (up to 2^64 - 1, as ten-byte varints) are put in at
+every place: every one is refused by name or read in its one legal form,
+and none panics. `tests/frame.rs` does the
+same for frames, `tests/cursor.rs` for cursors, and `tests/alloc.rs`
+checks that the writers keep the buffer's block and the reads a warm
+room's.
 
 ## The edits and `data` 5
 
@@ -176,8 +218,9 @@ so two readers may name bytes with more than one fault differently, as
 outcome key's step against the outcome); they must still refuse the same
 bytes. Every file has a case there, and every case a file. The
 simulator's plain codec reads the same files with a reader of its own
-(`crates/sim/tests/plain_shapes.rs`, since step A5), and later the
-TypeScript client will too.
+(`crates/sim/tests/plain_shapes.rs`, since step A5), and the
+TypeScript client's codec does too. The link messages' files are told
+apart below.
 
 The meaning line is there so a reader in another language can check
 what it read without this crate's table. Its form: an object whose
@@ -220,6 +263,58 @@ Three files hold the forms where a codec most often breaks.
 floor 300, each a `varint` of more than one byte, and the stream is
 2^53 + 1, which a JavaScript number does not hold exactly, so a client
 must read it as a `bigint`. `batch-long` holds the two.
+
+### The link messages' files
+
+The files of the link messages (SHAPES 3.3, 7.1 to 7.6) are named
+`frame-`, `msg-` and `cursor-`, each also after `bad-`: a frame, one
+whole message (its verb, flags and length, then its body) and a whole
+cursor. `tests/golden_link.rs` holds their cases; `tests/golden.rs` and
+the plain codec leave them out, since the simulator's links carry no
+frame, and the client's codec is their second reader. Both the bytes and
+the meaning lines were made from SHAPES's tables by a script outside the
+repo that shares no code with this crate: it writes each field's bytes
+from the page, the CRCs with a common library's CRC-32, and takes an
+ask's writes and a `DELTA`'s records from the files above, bytes and
+meanings as they stand. So this test reads each file's bytes, prints what
+the read gave as a meaning line, and compares it with the file's; then
+writes what the read gave and compares the bytes.
+
+Their meaning lines, by form (`null` where a field is absent; a `slots`
+list is `[{"slot":"3","at":{"epoch":"0","seq":"7"}},...]`):
+- `frame`: `version`, then `messages`, each `verb`, `flags` (as numbers)
+  and `body` (hex); a frame's reader walks the messages but reads no body.
+- `cursor`: `resource` (hex), `incarnation`, `slots`.
+- `hello`: `project`, `version`, `lowest`, `role` (`member` or
+  `client`), `member` and `nonce` (hex).
+- `ping`: `clock`, `draining`, `retiring`.
+- `ask`: `ask`, `kind` (`write`, `call` or `hint`), `resource`, `check`
+  (`name`, `version`, `incarnation`), `stream`, `number`, `floor`,
+  `copy`, `time_left`, `before`, `stage`, `rows` and `path` (field 12's
+  two lists), `count`, `items` (each `["write",{change, guard, mark}]` as
+  an `ask-write` file's, or `["mark","9"]`), `call` (`method`, `arg`).
+- `answer`: `ask`, `stage`, `code`, `version`, `skipped`, `retry_after`,
+  `where`, `current`, `reason`, `result`, `methods`, `check`
+  (`resource`, `version`, `incarnation`, `layout` of `first`, `len` and
+  `group`, `groups` of `number`, `incarnation`, `members` of `peer`, `id`
+  and `address`, and `leader`). The flags are not in the line: the
+  fields say them.
+- `sub`: `sub`, `resource`, `selector`, `mode`, `group`, `cursor`
+  (slots), `key`.
+- `snap`: `sub`, `first`, `last`, `place` (slots), `rows`, each `key`,
+  `version` and `value`. The format is 1, the only one.
+- `delta`: `sub`, `touched` (slots), `runs`, each `time_step` and
+  `records`, each as a `record` file's.
+- `end`: `sub`, `code`, `where`, `earliest` (slots).
+
+One file holds two faults by need: `bad-frame-too-big` gives a body
+length past the cap and holds a short body, since a file of 4 MiB would
+serve no one. A reader checks the cap from the frame's head alone
+(`frame::head`), before it waits for the body, so every reader names it
+`TooBig`. A file's slots are its records' and rows' own (a partition's
+slot by SHAPES 2's hash, a bare mark's output slot), though no reader
+here checks that, so a client that checks its fold against the files
+learns true pairs.
 
 The slot's two files carry the page's check values (SHAPES 2). The
 simulator's world takes its slot from the same hash, and

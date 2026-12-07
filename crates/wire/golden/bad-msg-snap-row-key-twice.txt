@@ -1,0 +1,10 @@
+= {"form":"snap","refused":"DuplicateKey"}
+31                          # SHAPES 7.2 field 1 verb: 0x31, SNAP (11.1)
+01                          # SHAPES 7.2 field 2 flags: SNAP field 3 part: bit 0 first
+17 00 00 00                 # SHAPES 7.2 field 3 length: u32, 23 bytes of body
+01                          # SHAPES 7.6 SNAP field 1 sub number: 1
+01 00                       # SHAPES 7.6 SNAP field 2 format: u16, 1, rows as key, version and bytes (11.9)
+01 00 00 00                 # SHAPES 7.6 SNAP field 5 count: u32, 1 row, filled in last
+01 01 02 75 31              # SHAPES 7.6 SNAP field 6 key: the row key's list, 1 step
+00 07                       # SHAPES 7.6 SNAP field 7 version: a position, epoch 0, sequence 7
+08 08 02 01 61 01 01 61 01  # SHAPES 7.6 SNAP field 8 bytes: length 8, then a value as SHAPES 4

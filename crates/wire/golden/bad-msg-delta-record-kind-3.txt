@@ -1,0 +1,15 @@
+= {"form":"delta","refused":"MustUnderstand"}
+32           # SHAPES 7.2 field 1 verb: 0x32, DELTA (11.1)
+00           # SHAPES 7.2 field 2 flags: none named; zero
+0d 00 00 00  # SHAPES 7.2 field 3 length: u32, 13 bytes of body
+02           # SHAPES 7.6 DELTA field 1 sub number: 2
+01           # SHAPES 7.6 DELTA field 2 slots touched: count, 1
+0b 05        # SHAPES 7.6 DELTA field 2 slots touched: slot, u16, 1291
+00 08        # SHAPES 7.6 DELTA field 2 slots touched: position, as SHAPES 3.1: epoch 0, sequence 8
+01           # SHAPES 7.6 DELTA field 3 runs: 1
+00           # SHAPES 7.6 DELTA field 4 time step: 0 ms
+01           # SHAPES 7.6 DELTA field 5 count: 1 record
+03           # SHAPES 5.2 field 1 length: 3 bytes follow
+0c           # SHAPES 5.2 field 2 kind: record kind 3, an expiry, which a reader must understand and this one does not yet; refused
+05           # SHAPES 5.2 field 4 slot sequence: 5
+00           # SHAPES 5.2 a byte of the record
