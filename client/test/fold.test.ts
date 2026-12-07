@@ -261,3 +261,65 @@ test('a read of the store makes no data handle: one kept per key ever read would
   assert.deepEqual(st.row('r7'), { k: 'r7' })
   assert.equal(st.row('none'), undefined)
 })
+
+test('a run is one data commit, whatever its records: the Runtime\'s count rises by one a run (data-lane.2; CL3)', async () => {
+  const { s } = await ready()
+  const before = s.client.rt.seq
+  await delta(s, [{ step: EPOCH_MS, records: [rec(1, { rows: [K], value: { n: 1 } }), rec(2, { rows: [K], path: ['n'], value: 5 }), rec(1, { rows: [J], value: 'j' })] }])
+  assert.equal(s.client.rt.seq - before, 1, 'one commit for three records')
+  await delta(s, [{ step: 1, records: [rec(3, { rows: [K], value: 3 })] }, { step: 1, records: [rec(2, { rows: [J], value: 'k' })] }])
+  assert.equal(s.client.rt.seq - before, 3, 'one a run')
+})
+
+test('each record keeps its own version: after a run of K at 1, K.n at 2 and J at 1, a new link\'s first commit names K at 2 and J at 1 (data-store.2)', async () => {
+  const { s, f } = await ready()
+  await delta(s, [{ step: EPOCH_MS, records: [rec(1, { rows: [K], value: { n: 1 } }), rec(2, { rows: [K], path: ['n'], value: 5 }), rec(1, { rows: [J], value: 'j' })] }])
+  let first: Any = null
+  f.data.connect((_v: unknown, c: Any) => { first = c })
+  await settle()
+  assert.deepEqual(Object.fromEntries(first.diff.map((e: Any) => [e.key, e.version])), { [K]: versionText(0, 2), [J]: versionText(0, 1) })
+})
+
+test('a throw in a first call is one printer line; a throw in one link\'s call skips none of the others\' (fault.1)', async () => {
+  const { s, f } = await ready()
+  let threw = false
+  const caught = (): void => { threw = true }
+  process.once('uncaughtException', caught)
+  try {
+    f.data.connect(() => { throw new Error('the first call threw') })
+    await settle()
+  } finally {
+    process.removeListener('uncaughtException', caught)
+  }
+  assert.equal(threw, false, 'never thrown out of the microtask')
+  assert.equal(s.printed.length, 1)
+  const got: string[] = []
+  f.data.connect((_v: unknown, c: Any) => { if (!c.first) throw new Error('x') })
+  f.data.connect((_v: unknown, c: Any) => { if (!c.first) got.push('b') })
+  await settle()
+  await f.set([K], 1)
+  assert.deepEqual(got, ['b'], 'the link after the throwing one is called')
+})
+
+test('connect then disconnect before the first microtask: no call, and closed resolves', async () => {
+  const { f } = await ready()
+  let calls = 0
+  const h = f.data.connect(() => { calls++ })
+  h.disconnect()
+  await settle()
+  assert.equal(calls, 0)
+  assert.equal(await settled(h.closed), true)
+})
+
+test('a partition\'s first commit holds its own row alone, with its version (commit-object.1)', async () => {
+  const { s, f } = await ready()
+  await f.set([K], { n: 1 })
+  await f.set([J], { n: 2 })
+  await f.set([K], { n: 3 })
+  let first: Any = null
+  f.data[K].connect((_v: unknown, c: Any) => { first = c })
+  await settle()
+  assert.deepEqual(first.diff.map((e: Any) => [e.type, e.key, e.version]), [['add', K, versionText(0, 2)]])
+  assert.equal(first.version, versionText(0, 2))
+  assert.equal(s.faults.length, 0)
+})
