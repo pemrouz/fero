@@ -277,7 +277,12 @@ test('a lost link sends its subscriptions to another member with their cursors, 
   await h.ready
   await f.set([K], { n: 9 })
   const w0 = whole(s, 0)
+  assert.equal(w0.address, 'a', 'the one member linked when it went')
   s.drop(w0.link)
+  await settle()
+  // A write to group 0, whose leader is a, links to a again: the server it left is up, and is
+  // still not taken, whatever order the session's id gives the members.
+  const m = f.set([M], { n: 0 })
   await settle()
   s.tick(AGAIN_MS - 1)
   await settle()
@@ -294,6 +299,8 @@ test('a lost link sends its subscriptions to another member with their cursors, 
   s.put({ [K]: { n: 10 } })
   await settle()
   assert.deepEqual(h.value[K], { n: 10 }, 'resumed with no picture')
+  assert.deepEqual(h.value[M], { n: 0 })
+  await m
 })
 
 test('a record at or below its slot\'s cursor is dropped (selection.3)', async () => {
