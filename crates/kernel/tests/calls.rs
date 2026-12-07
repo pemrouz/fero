@@ -10,6 +10,8 @@
 //! - a copy of a taken call: a repeat, told `skipped` once the take record
 //!   has committed and never before; no table of running calls holds it;
 //! - a call that meets `gap`: refused at once, nothing logged or kept;
+//! - a call's floor: noted with its number, so the answers kept below it
+//!   go, at the log end at the take and applied after the apply;
 //! - a loss: each running call answers `unknown` after the answers that
 //!   waited, in the order taken, and none runs after; a gain folds a take
 //!   record and makes no running call;
@@ -46,21 +48,22 @@ fn v(seq: u64) -> Version {
 }
 
 /// One ask of stream 1 on the row `["p", row]`: a whole-row set of 7, or a
-/// call whose path is that row. Its number, the number before, and its
-/// copy; the reply token holds `link` so two asks of one number are told
-/// apart.
+/// call whose path is that row. Its number, the number before, its floor
+/// and its copy; the reply token holds `link` so two asks of one number
+/// are told apart.
 #[derive(Clone, Copy, Debug)]
 struct A {
     call: bool,
     row: &'static str,
     number: u64,
     before: u64,
+    floor: u64,
     copy: u64,
     link: u32,
 }
 
 fn set(row: &'static str, number: u64) -> A {
-    A { call: false, row, number, before: number - 1, copy: 0, link: 3 }
+    A { call: false, row, number, before: number - 1, floor: 0, copy: 0, link: 3 }
 }
 
 fn call(row: &'static str, number: u64) -> A {
@@ -70,6 +73,9 @@ fn call(row: &'static str, number: u64) -> A {
 impl A {
     fn copy(self, copy: u64) -> A {
         A { copy, link: 3 + u32::try_from(copy).unwrap(), ..self }
+    }
+    fn floor(self, floor: u64) -> A {
+        A { floor, ..self }
     }
     fn reply(&self) -> Reply {
         Reply { link: self.link, tag: 4, ask: self.number, session: 1 }
@@ -141,7 +147,7 @@ impl T {
                 reply: a.reply(),
                 stream: 1,
                 number: a.number,
-                floor: 0,
+                floor: a.floor,
                 copy: a.copy,
                 before: a.before,
                 rows,
@@ -166,7 +172,7 @@ impl T {
         let parts = wire::ask::AskParts {
             stream: 1,
             number: a.number,
-            floor: 0,
+            floor: a.floor,
             copy: a.copy,
             before: a.before,
             count: 1,
@@ -394,6 +400,30 @@ fn a_call_that_meets_gap_is_refused_at_once_and_nothing_is_kept() {
     assert_eq!(t.g.open().1, 1, "no take record");
     assert!(t.take().is_empty(), "no call to hand up");
     assert_eq!(t.lose(), [refused(set("a", 1), UNKNOWN)], "and none runs");
+}
+
+#[test]
+fn a_calls_floor_drops_the_answers_kept_below_it() {
+    let mut t = T::new(2);
+    // A write, then a call of the same writer whose floor is past the
+    // write's number: the writer needs the write's answer no more.
+    let (w, c) = (set("a", 1), call("a", 2).floor(2));
+    let _ = t.judge(w);
+    assert_eq!(t.end(), (1, vec![(1, 0, Some(v(1)), 0)]), "the write's answer is kept at the log end");
+    let _ = t.judge(c);
+    // The take notes the call's floor with its number: at the log end the
+    // write's answer goes (`stream-numbers.9`), and the call's stays.
+    assert_eq!(t.end(), (2, vec![(2, 0, None, 0)]), "the call's floor drops the answer kept below it");
+    // The take record holds the floor, so the apply drops that answer too,
+    // from the leader's rows and from a follower's bytes.
+    t.seal_append();
+    assert_eq!(t.commit(1), [done(w, 1)]);
+    let _ = t.apply(1);
+    assert_eq!(t.table(), (2, vec![(2, 0, None, 1)]), "applied from the leader's rows");
+    let mut f = T::follower();
+    f.log = t.log.clone();
+    let _ = f.apply(1);
+    assert_eq!(f.table(), (2, vec![(2, 0, None, 1)]), "applied from a follower's bytes");
 }
 
 #[test]
