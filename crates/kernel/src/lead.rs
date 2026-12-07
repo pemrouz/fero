@@ -401,7 +401,7 @@ mod tests {
     use crate::tail::{Batch, Row};
     use crate::{Ask, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
 
-    const OPTS: GroupOpts = GroupOpts { resource: [7; 16], group: 0, slots: 4 };
+    const OPTS: GroupOpts = GroupOpts { resource: [7; 16], group: 0, slots: 4, held: (0, 4) };
 
     /// One ask the test makes: its row, field path, value (none for a
     /// remove), guard's sequence, stream and copy.

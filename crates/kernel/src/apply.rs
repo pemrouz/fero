@@ -579,7 +579,7 @@ mod tests {
 
     use crate::{Chunks, Effects, Entry, Group, GroupOpts, Input, Notice};
 
-    const OPTS: GroupOpts = GroupOpts { resource: [7; 16], group: 0, slots: 16 };
+    const OPTS: GroupOpts = GroupOpts { resource: [7; 16], group: 0, slots: 16, held: (0, 16) };
 
     /// One record on row `"r"`: its type, its field path, and its value's
     /// bytes or none.
