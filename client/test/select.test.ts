@@ -1445,3 +1445,73 @@ test('a partition\'s picture: one holding another row closes the link and puts n
   assert.equal(p.value, undefined, 'removed')
   assert.deepEqual(t.s.client.reads.held('orders'), [])
 })
+
+// ---- C5's recheck: what it found; each test red on the code before its fix ----
+
+test('a partition not ready yet, reading a whole behind the floor, is ready once the whole ends or stops for its group: it takes one fresh picture, and a write under it resolves (selection.5)', async () => {
+  for (const how of ['disconnect', 'bad-cursor'] as const) {
+    const { s, f } = await start()
+    s.put({ [K]: { n: 1 } })
+    const w = f.data.connect()
+    await w.ready
+    s.auto.deltas = false
+    const ack = f.set([K], { n: 2 })
+    await settle()
+    const p = f.data[K].connect()
+    await settle()
+    assert.equal(await settled(p.ready), false, `${how}: the whole is behind the floor in K's slot`)
+    s.auto.deltas = true
+    if (how === 'disconnect') {
+      w.disconnect()
+    } else {
+      const w0 = whole(s, 0)
+      s.end(w0.link, { sub: w0.sub.sub, code: BAD_CURSOR, where: null, earliest: null })
+    }
+    await go(s)
+    s.tick(AGAIN_MS)
+    await settle()
+    assert.equal(await settled(p.ready), true, `${how}: its picture makes it ready`)
+    assert.deepEqual(p.value, { n: 2 }, how)
+    assert.equal(await settled(ack), true, `${how}: the write under it resolves`)
+    assert.deepEqual(subOf(s, PARTITION, K).sub.cursor, [], `${how}: one fresh picture, not the whole's place`)
+    const later = f.set([K], { n: 3 })
+    await settle()
+    assert.equal(await settled(later), true, `${how}: a later write resolves`)
+    assert.deepEqual(p.value, { n: 3 }, how)
+  }
+})
+
+test('a partition the whole hands over to again reads it from the floor it holds then, not the one it held before it left (selection.5)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  const a = f.data.connect()
+  await a.ready
+  s.auto.deltas = false
+  await settle()
+  f.set([K], { n: 2 })
+  await settle()
+  const k = keeper()
+  const p = f.data[K].connect(k.fn)
+  await settle()
+  // The whole ends before it reaches the floor, 2: the partition goes on its own, its picture held.
+  s.auto.subs = false
+  a.disconnect()
+  await settle()
+  // A write raises the floor to 3; then a new whole's picture comes from a copy at 2.
+  f.set([K], { n: 3 })
+  await settle()
+  const b = f.data.connect()
+  await settle()
+  s.answer(whole(s, 1))
+  const w0 = whole(s, 0)
+  s.snap(w0.link, { sub: w0.sub.sub, first: true, last: true, place: placeOf(s, 0, { [slot(K)]: 2 }), rows: [{ key: [K], version: { epoch: 0, seq: 2 }, value: { n: 2 } }] })
+  await go(s)
+  assert.equal(await settled(p.ready), false, 'the whole is at 2, behind the floor of 3')
+  w0.live = true
+  s.deltaOf(w0, [s.book().batches.at(-1)!])
+  await go(s)
+  await b.ready
+  await p.ready
+  assert.deepEqual(p.value, { n: 3 })
+  assert.deepEqual(k.got.map((x) => x.v), [{ n: 3 }], 'the app never saw the row at 2')
+})

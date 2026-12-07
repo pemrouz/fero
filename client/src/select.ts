@@ -18,7 +18,8 @@
 // the subscription elsewhere with its cursor (`subscribe.18`, `.20`); other ends stop it with a
 // named fault (pick 9). When the whole's picture of a group comes while a partition of it has
 // its own `SUB`, the two hand over so no row goes back (pick 10); when the whole ends, a
-// partition it covered subscribes again from the whole's place for its slot (`selection.5`).
+// partition it covered subscribes again from the whole's place for its slot, or, not ready
+// yet, for a fresh picture (`selection.5`).
 import { rule } from './rule.ts'
 import { Reader, Refused } from './codec/num.ts'
 import { type Message, DELTA, END as END_VERB, SNAP } from './codec/frame.ts'
@@ -120,7 +121,11 @@ class Sub {
   awaiting = false
   /** A picture's rows so far, from its first part. */
   parts: Row[] | null = null
-  /** It went again for a must-understand item: one more in its picture stops it. */
+  /**
+   * It goes with an empty cursor, for one fresh picture: again for a must-understand item, a
+   * later connect's restart, or a partition not ready yet that the whole left. A must-understand
+   * item in that picture stops it.
+   */
   fresh = false
   /** Its last run's writer time. */
   lastTime: number | null = null
@@ -301,9 +306,7 @@ export class Selections {
    */
   #restartPart(reads: Reads, p: Part): void {
     if (p.sub === null || p.sub.state !== 'stopped' || this.#covers(reads, p.group)) return
-    p.sub = new Sub(p, p.group)
-    p.sub.fresh = true
-    this.#all.add(p.sub)
+    this.#own(p).fresh = true
   }
 
   #newWhole(reads: Reads): Whole {
@@ -376,9 +379,11 @@ export class Selections {
   }
 
   /** A partition's own subscription. */
-  #own(p: Part): void {
-    p.sub = new Sub(p, p.group)
-    this.#all.add(p.sub)
+  #own(p: Part): Sub {
+    const s = new Sub(p, p.group)
+    p.sub = s
+    this.#all.add(s)
+    return s
   }
 
   /** What a link asks of its selection. */
@@ -450,7 +455,10 @@ export class Selections {
 
   /**
    * When the whole ends, or stops for group `g`, each partition it covered subscribes again from
-   * the whole's place for its slot, its row kept (`selection.5`).
+   * the whole's place for its slot, its row kept (`selection.5`). One not ready yet waited for
+   * the whole to reach its floor, which the whole will not do now, and only a picture makes a
+   * partition ready: it takes one fresh picture instead. Either way the floor it held for the
+   * whole's rows is let go, so a later handover reads the floor it holds then (C5's recheck).
    */
   #uncover(w: Whole, g: number | null): void {
     for (const p of w.reads.parts.values()) {
@@ -458,8 +466,10 @@ export class Selections {
       const at = w.places.get(p.slot)
       // Off, it is left with no SUB.
       rule('selection.5', () => {
-        if (at !== null) p.places.set(p.slot, at)
-        this.#own(p)
+        p.need.clear()
+        if (p.ready && at !== null) p.places.set(p.slot, at)
+        const s = this.#own(p)
+        if (!p.ready) s.fresh = true
       })
     }
   }
