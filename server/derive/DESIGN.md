@@ -132,6 +132,7 @@ crates/wire     record.rs, ask.rs (M1);  crates/kernel: judge, batch, tail, appl
 | `applied`, or the kept answer to a copy sent again | settles the write's promise | `stream-numbers.8` |
 | `skipped` | settles it as skipped (API 3.11's `Ack.skipped`) | `stream-numbers.8` |
 | `conflict`, `absent-row` (refused on the row) | rejects the promise; if no one has called `then` on it, prints one line, once. The loop goes on | `derive-loop.3`, `srchi-marks.6` |
+| `bad-shape` (refused on the row by a shape check, `shape-rule.3`, since V5-50; logged on every copy from M2, `srchi-marks.6`, so the client makes no hole of it) | ends the life with that error, as R1 built it (6.1 pick 8): safe, since its record runs again from the marks, and a refusal that comes back each life is 7.2 item 4 | `srchi-marks.6`, `derive-loop.9` |
 | `gap`, `unknown`, `moved`, `retry`, `no-leader` | sends the write again | the client page 2.4 |
 | `timeout`, `destroyed`, an internal code | ends the life with that error | `derive-loop.9` |
 
