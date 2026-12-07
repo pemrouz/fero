@@ -41,8 +41,12 @@
 // **The writer** puts the record whole, its length first, and refuses what the read refuses:
 // numbers that say `mark` on a stream without bit 63, or a stream with bit 63 in numbers that
 // do not, are refused BadMark, as is a bare mark on a plain stream (wire's writer puts that one
-// without bit 6, and wire's read refuses it as BadKind).
-import { Reader, Writer, Refused, SAFE_END, varintLen } from './num.ts'
+// without bit 6, and wire's read refuses it as BadKind). A slot sequence, number or floor of
+// 2^53 or more is refused UnsafeNumber only once every other check has passed, as the read
+// does: `putRecordLoose` writes 0 in its place and says so, and a caller that puts records
+// inside a batch or a DELTA refuses at its own end, so a later record's fault, or the
+// message's own, is named first.
+import { Reader, Writer, Refused, SAFE_END, isWide, varintLen } from './num.ts'
 import { SLOTS } from './slot.ts'
 import { rule } from '../rule.ts'
 import { type Change, type Step, HAS_AT, HAS_MARK, HAS_MORE, changeBits, putChange, putSteps, readChange, readKey, typeOf } from './change.ts'
@@ -161,16 +165,13 @@ const checkMarkNumber = (v: bigint, what: string): void => {
   if (!(typeof v === 'bigint' && v >= 0n && v < 1n << 64n)) throw new Refused('Unencodable', `a mark's ${what} of ${String(v)}`)
 }
 
-const checkNumber = (v: number, what: string): void => {
-  if (!(Number.isInteger(v) && v >= 0)) throw new Refused('Unencodable', `a ${what} of ${v}`)
-  if (v >= SAFE_END) throw new Refused('UnsafeNumber', `a ${what} of ${v}`)
-}
-
 /**
- * Puts a record whole, its length first. A skipped kind writes fields 1 to 4 and its tail. A
- * refusal leaves the writer as it was.
+ * Puts a record whole, its length first, as putRecord does, but for a slot sequence, or a plain
+ * stream's number or floor, of 2^53 or more: it writes 0 in its place and gives true, for its
+ * caller to refuse UnsafeNumber once the caller's own checks pass. A refusal leaves the writer
+ * as it was; so does the caller's, which drops these bytes.
  */
-export const putRecord = (w: Writer, rec: LogRecord): void => {
+export const putRecordLoose = (w: Writer, rec: LogRecord): boolean => {
   const start = w.n
   try {
     const body = rec.body
@@ -198,13 +199,13 @@ export const putRecord = (w: Writer, rec: LogRecord): void => {
       if (nb.mark === true) kind |= HAS_MARK
       if (body.kind === 'mark') checkSlot(body.slot)
     }
-    checkNumber(rec.seq, 'slot sequence')
+    let wide = isWide(rec.seq, 'slot sequence')
     // One byte kept for the length, which is most often one byte; moved over if it is longer.
     w.room(1)
     w.n++
     w.u8(kind)
     w.raw(rec.more)
-    w.varint(rec.seq)
+    w.varint(wide ? 0 : rec.seq)
     if (body.kind !== 'skipped') {
       const nb = body.numbers
       w.u64(nb.stream)
@@ -214,10 +215,11 @@ export const putRecord = (w: Writer, rec: LogRecord): void => {
         w.varintBig(nb.number)
         w.varintBig(nb.floor)
       } else {
-        checkNumber(nb.number, 'number')
-        checkNumber(nb.floor, 'floor')
-        w.varint(nb.number)
-        w.varint(nb.floor)
+        const number = isWide(nb.number, 'number')
+        const floor = isWide(nb.floor, 'floor')
+        wide = wide || number || floor
+        w.varint(number ? 0 : nb.number)
+        w.varint(floor ? 0 : nb.floor)
       }
       if (body.kind === 'change') putChange(w, body.change)
       else if (body.kind === 'outcome') putOutcome(w, body.rows, body.outcome)
@@ -232,9 +234,23 @@ export const putRecord = (w: Writer, rec: LogRecord): void => {
       w.n += k - 1
     }
     w.varintAt(start, len)
+    return wide
   } catch (e) {
     w.n = start
     throw e
+  }
+}
+
+/**
+ * Puts a record whole, its length first. A skipped kind writes fields 1 to 4 and its tail. A
+ * slot sequence, number or floor of 2^53 or more is refused UnsafeNumber once the record's
+ * other checks pass. A refusal leaves the writer as it was.
+ */
+export const putRecord = (w: Writer, rec: LogRecord): void => {
+  const start = w.n
+  if (putRecordLoose(w, rec)) {
+    w.n = start
+    throw new Refused('UnsafeNumber', 'a slot sequence, number or floor of 2^53 or more')
   }
 }
 

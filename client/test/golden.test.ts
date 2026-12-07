@@ -5,10 +5,16 @@
 //
 // Files are read as wire's own golden test reads them: the first line is `= ` and the meaning
 // as one line of JSON; each line after is hex bytes, then `#` and the SHAPES field. A file of
-// a form the codec does not build yet (the link messages, the tape) is counted as not built.
+// a form the codec does not build yet (the tape, which another lane brings) is counted as not
+// built, so a new form does not turn this gate red before its code exists.
 // A record's "mark" is bit 6 of its kind byte, which the client's writer sets from its numbers:
 // for kinds 0 to 2 a good file's mark must match its stream's bit 63, and a skipped record
 // keeps it among its kind byte's bits.
+//
+// Since step C3 the link messages' files are checked too (wire's tests/golden_link.rs): a frame,
+// whose read walks its messages but reads no body; a whole cursor; and one whole message, its
+// verb, flags and length, then its body, read by its verb's reader. A message's file must hold
+// that message and nothing more (Trailing), as wire's test reads it.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -21,12 +27,20 @@ import { putValue, readValue } from '../src/codec/value.ts'
 import { type Change, type Step, HAS_AT, HAS_MARK, HAS_MORE, changeBits, putChange, readChange, typeOf } from '../src/codec/change.ts'
 import { type LogRecord, type Numbers, type Outcome, isMarkStream, putOutcome, putRecord, readOutcome, readRecord, recordKind } from '../src/codec/record.ts'
 import { type Head, putBatch, readBatch } from '../src/codec/batch.ts'
-import { type Guard, putAskMark, putAskWrite, readAskItem, readAskWrite } from '../src/codec/ask.ts'
+import { type Ask, type AskItem, type AskNumbers, type Guard, putAsk, putAskMark, putAskWrite, readAsk, readAskItem, readAskWrite } from '../src/codec/ask.ts'
+import { type Message, CAP, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB, beginFrame, putMessage, readFrame, readMessage, sealFrame } from '../src/codec/frame.ts'
+import { type SlotAt, checkCursor, putCursor, readCursorLoose } from '../src/codec/cursor.ts'
+import { putHello, putPing, readHello, readPing } from '../src/codec/link.ts'
+import { type Answer, type CheckAnswer, putAnswer, readAnswer } from '../src/codec/answer.ts'
+import { type Delta, type Snap, type Sub, type End, putDelta, putEnd, putSnap, putSub, readDelta, readEnd, readSnap, readSub } from '../src/codec/flow.ts'
 
 const GOLDEN = new URL('../../crates/wire/golden/', import.meta.url)
 
-/** At least this many files are checked: every file of SHAPES 1 to 5 and an ask's items, at M1. */
-const BUILT_AT_LEAST = 124
+/**
+ * At least this many files are checked: every file of SHAPES 1 to 5 and an ask's items, at M1
+ * (124), and since C3 every link message's, frame's and cursor's file of W1 (111).
+ */
+const BUILT_AT_LEAST = 298
 
 type J = any
 
@@ -157,6 +171,117 @@ const guardJson = (g: Guard): J => {
   }
 }
 
+const idOf = (j: J): Uint8Array => unhex(j)
+const slotsOf = (j: J): SlotAt[] => (j as J[]).map((e) => ({ slot: Number(e.slot), at: partsOf(e.at) }))
+const slotsJson = (s: SlotAt[]): J => s.map((e) => ({ slot: String(e.slot), at: partsJson(e.at) }))
+const nullOr = <T, U>(v: T | null, f: (v: T) => U): U | null => (v === null ? null : f(v))
+
+const itemOf = (j: J): AskItem => j[0] === 'mark' ? { kind: 'mark', slot: Number(j[1]) }
+  : { kind: 'write', write: { change: changeOf(j[1].change), guard: guardOf(j[1].guard), marked: j[1].mark } }
+const itemJson = (i: AskItem): J => i.kind === 'mark' ? ['mark', String(i.slot)]
+  : ['write', { change: changeJson(i.write.change), guard: guardJson(i.write.guard), mark: i.write.marked }]
+
+const askOf = (m: J): Ask => {
+  const stream = BigInt(m.stream)
+  const numbers: AskNumbers = isMarkStream(stream)
+    ? { mark: true, stream, number: BigInt(m.number), floor: BigInt(m.floor), before: BigInt(m.before) }
+    : { stream, number: Number(m.number), floor: Number(m.floor), before: Number(m.before) }
+  assert.equal(Number(m.count), m.items.length, 'an ask\'s count is not its items\'')
+  return {
+    ask: Number(m.ask), kind: m.kind, resource: idOf(m.resource),
+    check: nullOr(m.check, (c: J) => ({ name: c.name, version: Number(c.version), incarnation: Number(c.incarnation) })),
+    numbers, copy: Number(m.copy), timeLeft: Number(m.time_left), stage: Number(m.stage),
+    rows: m.rows.map(stepOf), path: m.path.map(stepOf),
+    item: m.items.length === 0 ? null : itemOf(m.items[0]),
+    call: nullOr(m.call, (c: J) => ({ method: c.method, arg: valueOf(c.arg) })),
+  }
+}
+const askJson = (a: Ask): J => ({
+  ask: String(a.ask), kind: a.kind, resource: hex(a.resource),
+  check: nullOr(a.check, (c) => ({ name: c.name, version: String(c.version), incarnation: String(c.incarnation) })),
+  stream: String(a.numbers.stream), number: String(a.numbers.number), floor: String(a.numbers.floor),
+  copy: String(a.copy), time_left: String(a.timeLeft), before: String(a.numbers.before), stage: String(a.stage),
+  rows: a.rows.map(stepJson), path: a.path.map(stepJson), count: a.item === null ? '0' : '1',
+  items: a.item === null ? [] : [itemJson(a.item)],
+  call: nullOr(a.call, (c) => ({ method: c.method, arg: valueJson(c.arg) })),
+})
+
+const checkAnswerOf = (c: J): CheckAnswer => ({
+  resource: idOf(c.resource), version: Number(c.version), incarnation: Number(c.incarnation),
+  layout: c.layout.map((r: J) => ({ first: Number(r.first), len: Number(r.len), group: Number(r.group) })),
+  groups: c.groups.map((g: J) => ({
+    number: Number(g.number), incarnation: Number(g.incarnation), leader: Number(g.leader),
+    members: g.members.map((m: J) => ({ peer: BigInt(m.peer), id: idOf(m.id), address: m.address })),
+  })),
+})
+const checkAnswerJson = (c: CheckAnswer): J => ({
+  resource: hex(c.resource), version: String(c.version), incarnation: String(c.incarnation),
+  layout: c.layout.map((r) => ({ first: String(r.first), len: String(r.len), group: String(r.group) })),
+  groups: c.groups.map((g) => ({
+    number: String(g.number), incarnation: String(g.incarnation), leader: String(g.leader),
+    members: g.members.map((m) => ({ peer: String(m.peer), id: hex(m.id), address: m.address })),
+  })),
+})
+
+const answerOf = (m: J): Answer => ({
+  ask: Number(m.ask), stage: Number(m.stage), code: Number(m.code), version: nullOr(m.version, partsOf), skipped: m.skipped,
+  retryAfter: nullOr(m.retry_after, Number), where: m.where, current: nullOr(m.current, partsOf), reason: m.reason,
+  result: nullOr(m.result, (v: J) => ({ value: valueOf(v) })), methods: Number(m.methods), check: nullOr(m.check, checkAnswerOf),
+})
+const answerJson = (a: Answer): J => ({
+  ask: String(a.ask), stage: String(a.stage), code: String(a.code), version: nullOr(a.version, partsJson), skipped: a.skipped,
+  retry_after: nullOr(a.retryAfter, String), where: a.where, current: nullOr(a.current, partsJson), reason: a.reason,
+  result: nullOr(a.result, (r) => valueJson(r.value)), methods: String(a.methods), check: nullOr(a.check, checkAnswerJson),
+})
+
+const subOf = (m: J): Sub => ({
+  sub: Number(m.sub), resource: idOf(m.resource), selector: Number(m.selector), mode: Number(m.mode), group: Number(m.group),
+  cursor: slotsOf(m.cursor), key: nullOr(m.key, (k: J) => k.map(stepOf)),
+})
+const subJson = (s: Sub): J => ({
+  sub: String(s.sub), resource: hex(s.resource), selector: String(s.selector), mode: String(s.mode), group: String(s.group),
+  cursor: slotsJson(s.cursor), key: nullOr(s.key, (k) => k.map(stepJson)),
+})
+const snapOf = (m: J): Snap => ({
+  sub: Number(m.sub), first: m.first, last: m.last, place: nullOr(m.place, slotsOf),
+  rows: m.rows.map((r: J) => ({ key: r.key.map(stepOf), version: partsOf(r.version), value: valueOf(r.value) })),
+})
+const snapJson = (s: Snap): J => ({
+  sub: String(s.sub), first: s.first, last: s.last, place: nullOr(s.place, slotsJson),
+  rows: s.rows.map((r) => ({ key: r.key.map(stepJson), version: partsJson(r.version), value: valueJson(r.value) })),
+})
+const deltaOf = (m: J): Delta => ({
+  sub: Number(m.sub), touched: slotsOf(m.touched),
+  runs: m.runs.map((r: J) => ({ timeStep: Number(r.time_step), records: r.records.map(recordOf) })),
+})
+const deltaJson = (d: Delta): J => ({
+  sub: String(d.sub), touched: slotsJson(d.touched),
+  runs: d.runs.map((r) => ({ time_step: String(r.timeStep), records: r.records.map(recordJson) })),
+})
+const endOf = (m: J): End => ({ sub: Number(m.sub), code: Number(m.code), where: m.where, earliest: nullOr(m.earliest, slotsOf) })
+const endJson = (e: End): J => ({ sub: String(e.sub), code: String(e.code), where: e.where, earliest: nullOr(e.earliest, slotsJson) })
+
+/**
+ * A form for one whole message of verb `verb`: written by `put`; read as wire's golden test reads
+ * it, the message (its verb, flags and length), nothing after it, then its body by `read`. A
+ * refused read leaves the reader where it was.
+ */
+const message = <T>(verb: number, of: (m: J) => T, put: (w: Writer, v: T) => void, read: (m: Message) => T, json: (v: T) => J): Form => ({
+  write: (w, m) => put(w, of(m)),
+  read: (r) => {
+    const at = r.at
+    try {
+      const m = readMessage(r)
+      if (!r.done()) throw new Refused('Trailing')
+      assert.equal(m.verb, verb, 'a message of another verb')
+      return json(read(m))
+    } catch (e) {
+      r.at = at
+      throw e
+    }
+  },
+})
+
 const headOf = (j: J): Head => ({ resource: unhex(j.resource), group: Number(j.group), term: Number(j.term), base: Number(j.base), time: Number(j.time) })
 const headJson = (h: Head): J => ({ resource: hex(h.resource), group: String(h.group), term: String(h.term), base: String(h.base), time: String(h.time) })
 
@@ -276,6 +401,50 @@ const FORMS: Record<string, Form> = {
       return { slot: String((item as { slot: number }).slot) }
     },
   },
+  frame: {
+    write: (w, m) => {
+      beginFrame(w)
+      for (const x of m.messages) putMessage(w, { verb: Number(x.verb), flags: Number(x.flags), body: unhex(x.body) })
+      sealFrame(w, Number(m.version))
+    },
+    read: (r) => {
+      // A frame is one read of a stream's bytes: all that is left.
+      const f = readFrame(r.b.subarray(r.at, r.end), CAP)
+      r.at = r.end
+      return { version: String(f.version), messages: f.messages.map((x) => ({ verb: String(x.verb), flags: String(x.flags), body: hex(x.body) })) }
+    },
+  },
+  cursor: {
+    write: (w, m) => putCursor(w, { resource: idOf(m.resource), incarnation: Number(m.incarnation), slots: slotsOf(m.slots) }),
+    read: (r) => {
+      // As wire's golden reader: the cursor, then nothing after it (Trailing), then the client's
+      // own check of the incarnation, last.
+      const at = r.at
+      const c = readCursorLoose(r)
+      try {
+        if (!r.done()) throw new Refused('Trailing')
+        checkCursor(c)
+      } catch (e) {
+        r.at = at
+        throw e
+      }
+      return { resource: hex(c.resource), incarnation: String(c.incarnation), slots: slotsJson(c.slots) }
+    },
+  },
+  hello: message(HELLO,
+    (m) => ({ project: m.project, version: Number(m.version), lowest: Number(m.lowest), role: m.role, member: idOf(m.member), nonce: idOf(m.nonce) }),
+    putHello, (m) => readHello(m.body),
+    (h) => ({ project: h.project, version: String(h.version), lowest: String(h.lowest), role: h.role, member: hex(h.member), nonce: hex(h.nonce) })),
+  ping: message(PING,
+    (m) => ({ clock: Number(m.clock), draining: m.draining, retiring: m.retiring }),
+    putPing, (m) => readPing(m.flags, m.body),
+    (p) => ({ clock: String(p.clock), draining: p.draining, retiring: p.retiring })),
+  ask: message(ASK, askOf, putAsk, (m) => readAsk(m.flags, m.body), askJson),
+  answer: message(ANSWER, answerOf, putAnswer, (m) => readAnswer(m.flags, m.body), answerJson),
+  sub: message(SUB, subOf, putSub, (m) => readSub(m.body), subJson),
+  snap: message(SNAP, snapOf, putSnap, (m) => readSnap(m.flags, m.body), snapJson),
+  delta: message(DELTA, deltaOf, putDelta, (m) => readDelta(m.body), deltaJson),
+  end: message(END, endOf, putEnd, (m) => readEnd(m.body), endJson),
 }
 
 /** A meaning with its "form" taken off, as the codec gives it back. */
@@ -288,6 +457,8 @@ const plain = (m: J): J => {
 const holdsMark = (m: J): boolean => {
   const has = (r: J): boolean => r !== null && typeof r === 'object' && r.mark === true
   return m.form === 'ask-mark' || has(m) || has(m.record) || (Array.isArray(m.records) && m.records.some(has))
+    || (Array.isArray(m.runs) && m.runs.some((run: J) => run.records.some(has)))
+    || (Array.isArray(m.items) && m.items.some((i: J) => i[0] === 'mark' || i[1].mark === true))
 }
 
 const files = readdirSync(GOLDEN).filter((f) => f.endsWith('.txt')).sort()
@@ -297,6 +468,9 @@ test('every golden file of a form the codec builds encodes to its bytes, decodes
   const checkedForms: string[] = []
   const marks: string[] = []
   const notBuilt: string[] = []
+  // Each file's fault is kept and all are named at the end, so one run shows every file a
+  // change of wire's moved, not only the first.
+  const faults: string[] = []
   for (const file of files) {
     const name = file.slice(0, -4)
     const { meaning, bytes } = parse(file, readFileSync(new URL(file, GOLDEN), 'utf8'))
@@ -304,6 +478,7 @@ test('every golden file of a form the codec builds encodes to its bytes, decodes
     if (form === undefined) { notBuilt.push(name); continue }
     if (holdsMark(meaning) || name.includes('mark')) marks.push(name)
     const r = new Reader(bytes)
+    try {
     if (typeof meaning.refused === 'string') {
       assert.throws(() => form.read(r), (e: unknown) => {
         assert.ok(e instanceof Refused, `${name}: threw ${String(e)}, not a refusal`)
@@ -318,12 +493,18 @@ test('every golden file of a form the codec builds encodes to its bytes, decodes
       assert.deepEqual(form.read(r), plain(meaning), `${name}: the bytes decode to another meaning`)
       assert.ok(r.done(), `${name}: bytes are left after the meaning`)
     }
+    } catch (e) {
+      faults.push(e instanceof Error ? e.message : `${name}: ${String(e)}`)
+    }
     checked.push(name)
     checkedForms.push(meaning.form)
   }
+  assert.deepEqual(faults, [], `${faults.length} golden files fail`)
   assert.ok(checked.length >= BUILT_AT_LEAST, `only ${checked.length} files checked, of ${BUILT_AT_LEAST} at least`)
-  // Since M1, 19 files hold a mark or name one; every one is checked (C2m).
-  assert.ok(marks.length >= 19, `only ${marks.length} files with a mark checked, of 19 at least`)
+  // Since M1, 19 files hold a mark or name one; every one is checked (C2m). W1's reviewed end
+  // adds six: an ask's bare mark and marked write, their two mismatches, a DELTA's run with a
+  // bare mark, and a bare mark with an early stage.
+  assert.ok(marks.length >= 25, `only ${marks.length} files with a mark checked, of 25 at least`)
   const formsChecked = new Set(checkedForms)
   for (const form of Object.keys(FORMS)) assert.ok(formsChecked.has(form), `no file of form ${form} was checked`)
   console.log(`golden: ${checked.length} checked, ${marks.length} of them with a mark, ${notBuilt.length} of forms not built yet`)
