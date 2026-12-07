@@ -13,6 +13,9 @@
 //!   as given with its reason; two ends on one entry in the order taken;
 //! - a hand-in after the end is the run's, and a second end takes the
 //!   first one's place;
+//! - an end for a call no take has handed up, and a commit that answers a
+//!   call while a newer one waits for its take: each call not yet handed
+//!   up that still runs goes up, once, and no other;
 //! - a late hand-in: dropped, each change `unknown` at once, on a copy
 //!   that leads and on one that leads in no term;
 //! - a drop and a loss: a handed-in write's answer and a call whose newest
@@ -692,6 +695,81 @@ fn a_hand_in_after_the_end_is_the_runs_and_a_second_end_takes_the_first_ones_pla
     assert_eq!(t.ends(), [(2, bytes(&Value::Int(9)))], "the second end's value");
     // Answered, the call runs no more: the next hand-in is late.
     assert_eq!(t.hand(c, End::Goes, &[set(3, "a", 3)]), [(c.0, c.1, 0, UNKNOWN, None, None)]);
+}
+
+#[test]
+fn an_end_before_any_take_leaves_only_the_calls_not_yet_handed_up_to_go_up() {
+    // DESIGN 5.2's fixed test of an end before any take. A hand-in may
+    // name any running call, one no take has handed up among them.
+    let mut t = T::new(2);
+    // A's take record has committed and no take has run: its end is
+    // answered in that step, with its value, and no take hands it up.
+    let a = t.call("a");
+    assert!(t.through().is_empty());
+    let five = Value::Int(5);
+    assert_eq!(t.hand(a, End::Ended(five.clone()), &[]), [ended(a, 0)]);
+    assert_eq!(t.ends(), [(0, bytes(&five))]);
+    assert!(t.take().is_empty(), "a call answered before any take is not handed up");
+    // A call taken after goes up at the next take.
+    let b = t.call("b");
+    assert_eq!(t.take(), [b]);
+    assert!(t.take().is_empty(), "once");
+    // Three calls whose take records have committed: B handed up, C and D
+    // not. C's end is answered at once, and the take hands up D alone.
+    let c = t.call("c");
+    let d = t.call("d");
+    assert!(t.through().is_empty());
+    assert_eq!(t.hand(c, End::Ended(Value::Int(6)), &[]), [ended(c, 0)]);
+    assert_eq!(t.take(), [d], "the call not yet handed up that still runs");
+    // B, handed up long ago, ends while E waits for its take: E goes up.
+    let e = t.call("e");
+    assert_eq!(t.hand(b, End::Ended(Value::Int(7)), &[]), [ended(b, 0)]);
+    assert_eq!(t.take(), [e]);
+    // F's take record is in the open batch, so its end waits. F still
+    // runs: the take hands it up, once, and the commit answers it.
+    let f = t.call("f");
+    assert!(t.hand(f, End::Ended(Value::Int(8)), &[]).is_empty(), "the end waits for the take record");
+    assert_eq!(t.take(), [f], "a call whose end waits still runs");
+    assert!(t.take().is_empty(), "once");
+    let index = t.seal_append();
+    assert_eq!(t.commit(index), [ended(f, 0)]);
+    assert_eq!(t.ends(), [(0, bytes(&Value::Int(8)))]);
+    assert!(t.take().is_empty());
+    // D and E run on: a loss answers them alone.
+    assert_eq!(t.lose(), [ended(d, UNKNOWN), ended(e, UNKNOWN)]);
+}
+
+#[test]
+fn a_commit_that_answers_an_ended_call_leaves_a_newer_call_to_go_up() {
+    // DESIGN 5.2's fixed test of an end answered at a commit while a
+    // newer call waits for its take.
+    let mut t = T::new(2);
+    let a = t.running("a");
+    let five = Value::Int(5);
+    assert!(t.hand(a, End::Ended(five.clone()), &[set(1, "x", 1)]).is_empty(), "the end waits for the write's record");
+    // B is taken into the same open batch, and no take runs.
+    let b = t.call("b");
+    let index = t.seal_append();
+    assert_eq!(t.commit(index), [done(a, 2), ended(a, 0)]);
+    assert_eq!(t.ends(), [(1, bytes(&five))]);
+    t.apply(index);
+    assert_eq!(t.take(), [b], "the newer call still goes up");
+    assert!(t.take().is_empty(), "once");
+    // The same when no take handed up the call that ended: of two calls
+    // taken into one open batch, either ends and waits, the commit
+    // answers it, and the take after hands up the other alone.
+    for first in [true, false] {
+        let c = t.call("c");
+        let d = t.call("d");
+        let (gone, stays) = if first { (c, d) } else { (d, c) };
+        assert!(t.hand(gone, End::Ended(Value::Int(6)), &[]).is_empty(), "the end waits for the take record");
+        assert_eq!(t.through(), [ended(gone, 0)]);
+        assert_eq!(t.take(), [stays], "the other call alone");
+        assert!(t.take().is_empty(), "once");
+    }
+    // B and the two calls left run on: a loss answers each, in the order
+    // taken.
+    assert_eq!(t.lose().len(), 3);
 }
 
 #[test]
