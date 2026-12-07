@@ -117,7 +117,7 @@ const recordOf = (j: J): LogRecord => {
   const n = j.numbers === null ? null : { stream: BigInt(j.numbers.stream), number: Number(j.numbers.number), floor: Number(j.numbers.floor) }
   const body = j.body[0] === 'change' ? { kind: 'change' as const, numbers: n!, change: changeOf(j.body[1]) }
     : j.body[0] === 'outcome' ? { kind: 'outcome' as const, numbers: n!, rows: j.body[1].map(stepOf), outcome: outcomeOf(j.body[2]) }
-    : { kind: 'skipped' as const, code: Number(j.body[1]) }
+    : { kind: 'skipped' as const, code: Number(j.body[1]), bits: 0 }
   return { seq: Number(j.seq), more: unhex(j.more), body, tail: unhex(j.tail) }
 }
 const recordJson = (r: LogRecord): J => {

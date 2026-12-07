@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { Reader, Writer, type Why } from '../src/codec/num.ts'
 import { crc32 } from '../src/codec/crc.ts'
 import { type Change, type Step, putChange, readChange, putStep, putSteps, putKey, readKey } from '../src/codec/change.ts'
+import { switchOff, switchAllOn, offHits } from '../src/rule.ts'
 import { type LogRecord, putRecord, readRecord } from '../src/codec/record.ts'
 import { type Head, putBatch, readBatch } from '../src/codec/batch.ts'
 import { hex, bytes, refuses, readRefuses, write } from './bytes.ts'
@@ -59,7 +60,7 @@ test('records: the length is right at every size, in a writer of any room', () =
 test('records: more flags, a tail, a wide stream and the skipped kinds round trip', () => {
   const r1 = rec({ more: bytes('8101'), tail: bytes('aabb') })
   r1.body = { kind: 'change', numbers: { stream: 2n ** 64n - 1n, number: 2 ** 53 - 1, floor: 0 }, change: { type: 'remove', rows: [1, 'b'], path: [], at: null, value: undefined } }
-  const r2: LogRecord = { seq: 2 ** 53 - 1, more: new Uint8Array(0), body: { kind: 'skipped', code: 6 }, tail: bytes('0102') }
+  const r2: LogRecord = { seq: 2 ** 53 - 1, more: new Uint8Array(0), body: { kind: 'skipped', code: 6, bits: 0x61 }, tail: bytes('0102') }
   const r3: LogRecord = { seq: 0, more: new Uint8Array(0), body: { kind: 'outcome', numbers: { stream: 1n, number: 1, floor: 1 }, rows: ['eu', 'u1'], outcome: { kind: 'call-taken' } }, tail: new Uint8Array(0) }
   for (const r of [r1, r2, r3]) assert.deepEqual(readRecord(new Reader(write((w) => putRecord(w, r)))), r)
 })
@@ -71,7 +72,7 @@ test('records: the writer refuses what the read would refuse', () => {
     [rec({ more: bytes('00') }), 'EmptyFlags'],
     [rec({ more: bytes('81') }), 'Unencodable'],
     [rec({ more: bytes('0101') }), 'Unencodable'],
-    [{ ...rec(), body: { kind: 'skipped', code: 3 } }, 'MustUnderstand'],
+    [{ ...rec(), body: { kind: 'skipped', code: 3, bits: 0 } }, 'MustUnderstand'],
     [{ ...rec(), body: { kind: 'outcome', numbers: { stream: 1n, number: 1, floor: 1 }, rows: ['u1'], outcome: { kind: 'refusal', code: 0 } } }, 'BadOutcome'],
     [{ ...rec(), body: { kind: 'outcome', numbers: { stream: 1n, number: 1, floor: 1 }, rows: [], outcome: { kind: 'nothing' } } }, 'EmptyKey'],
     [{ ...rec(), body: { kind: 'change', numbers: { stream: 2n ** 64n, number: 1, floor: 1 }, change: { type: 'update', rows: ['u'], path: [], at: null, value: 1 } } }, 'Unencodable'],
@@ -182,4 +183,22 @@ test('changes: each key writer leaves the writer as it was when it refuses, and 
   const out: { rows: Step[], path: Step[] } = { rows: ['kept'], path: ['kept'] }
   readRefuses(bytes('0101016102'), (r) => readKey(r, out), 'PastEnd')
   assert.deepEqual(out, { rows: ['kept'], path: ['kept'] })
+})
+
+test('records: kinds 3, 4 and 7 and change type 3 must be understood, in wire\'s order', () => {
+  for (const kind of [0x0c, 0x10, 0x1c, 0x03, 0x07, 0x17]) readRefuses(bytes('03' + hex(Uint8Array.of(kind)) + '0000'), readRecord, 'MustUnderstand')
+  // An outcome with change type 3: the type is read first, as wire reads it.
+  readRefuses(bytes('03' + '07' + '0000'), readRecord, 'MustUnderstand')
+})
+
+test('C-codec: subscribe.42 switched off steps over a must-understand code, and on refuses it', () => {
+  const kind3 = bytes('04' + '0c' + '05' + 'aabb')
+  try {
+    switchOff('subscribe.42')
+    const r = new Reader(kind3)
+    assert.deepEqual(readRecord(r).body, { kind: 'skipped', code: 3, bits: 0 })
+    assert.ok(r.done())
+    assert.ok(offHits() > 0, 'the marker was not reached')
+  } finally { switchAllOn() }
+  readRefuses(kind3, readRecord, 'MustUnderstand')
 })

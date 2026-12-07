@@ -1,5 +1,6 @@
 // A record in the log (SHAPES 5.2): one write, or one fact about a writer's stream, inside a
-// batch. The twin of wire's record.rs, without marks: they come with the deriver's marks step.
+// batch. The twin of wire's record.rs as it reads today, without marks: the client takes the
+// marks' bytes at step C2m, after the deriver's M1 remakes them in wire.
 //
 // | # | Field | Bytes |
 // |---|---|---|
@@ -14,19 +15,21 @@
 //
 // **The kinds** (SHAPES 11.3): 0 a data change; 1 an outcome with no change, then 1 a resent
 // attempt's refusal and its code, 2 a remove of nothing, or 3 a call taken; 2 a bare mark. 5
-// and 6 may be skipped: only fields 1 to 4 are read, and the rest is the tail. 3, 4 and 7 must
-// be understood and are refused MustUnderstand (subscribe.42's client half: a code the client
-// does not know is never taken as one it does), as is change type 3 in a record of any kind.
+// and 6 may be skipped: only fields 1 to 4 are read, and the rest is the tail; the skipped
+// record keeps its kind byte's other bits, so it is written back as it came. 3, 4 and 7 must
+// be understood, as must change type 3 in a record of any kind: each is refused MustUnderstand,
+// never stepped over (`subscribe.42`'s codec half; the selection ends on it, at step C5).
 //
 // **The read** is strict, by wire's names and in wire's order, and leaves the reader where it
 // was: BadKind for the bits of a kind byte that do not fit together, EmptyFlags for a last
-// more-flags byte of 0, BadOutcome, PastEnd for a field past the record's length. A mark (bit
-// 6) is refused MarkNotYet where its fields would be read, until the client takes the marks'
-// bytes. The slot sequence, number and floor are JavaScript numbers: one at 2^53 or more is
-// refused UnsafeNumber, after every check wire makes, so bytes wire refuses get wire's name.
+// more-flags byte of 0, BadOutcome, PastEnd for a field past the record's length. Bit 6, a
+// mark, is refused MarkNotYet where wire reads a mark today, after the numbers. The slot
+// sequence, number and floor are JavaScript numbers: one at 2^53 or more is refused
+// UnsafeNumber, after every check wire makes, so bytes wire refuses get wire's name.
 //
 // **The writer** puts the record whole, its length first, and refuses what the read refuses.
 import { Reader, Writer, Refused, SAFE_END, varintLen } from './num.ts'
+import { rule } from '../rule.ts'
 import { type Change, type Step, HAS_AT, HAS_MARK, HAS_MORE, changeBits, putChange, putSteps, readChange, readKey, typeOf } from './change.ts'
 
 export const KIND_CHANGE = 0
@@ -46,7 +49,7 @@ export type Outcome = { kind: 'refusal', code: number } | { kind: 'nothing' } | 
 export type Body =
   | { kind: 'change', numbers: Numbers, change: Change }
   | { kind: 'outcome', numbers: Numbers, rows: Step[], outcome: Outcome }
-  | { kind: 'skipped', code: number }
+  | { kind: 'skipped', code: number, bits: number }
 
 /** A record. `more` is the more-flags bytes, empty when bit 7 is clear; `tail` the bytes stepped over. */
 export interface LogRecord { seq: number, more: Uint8Array, body: Body, tail: Uint8Array }
@@ -56,6 +59,9 @@ const OUTCOME_NOTHING = 2
 const OUTCOME_CALL_TAKEN = 3
 
 const NONE = new Uint8Array(0)
+
+/** The bits of a skipped record's kind byte kept with it: the change's type, `at` and the mark. */
+const SKIPPED_BITS = 3 | HAS_AT | HAS_MARK
 
 /** An outcome's field 11: the row's key with no field path, then the outcome. */
 export const putOutcome = (w: Writer, rows: readonly Step[], o: Outcome): void => {
@@ -136,7 +142,9 @@ export const putRecord = (w: Writer, rec: LogRecord): void => {
     else if (body.kind === 'outcome') kind = KIND_OUTCOME << 2
     else {
       if (body.code !== 5 && body.code !== 6) throw new Refused('MustUnderstand', `record kind ${body.code}`)
-      kind = body.code << 2
+      if (!(Number.isInteger(body.bits) && (body.bits & ~SKIPPED_BITS) === 0)) throw new Refused('Unencodable', `kind byte bits ${body.bits}`)
+      if ((body.bits & 3) === 3) throw new Refused('MustUnderstand', 'change type 3')
+      kind = (body.code << 2) | body.bits
     }
     if (rec.more.length > 0) {
       checkMore(rec.more)
@@ -189,14 +197,14 @@ export const readRecordLoose = (r: Reader): LogRecord => {
     const b = r.take(len)
     const inner = new Reader(b)
     const kind = inner.u8()
-    const type = typeOf(kind)
-    const code = recordKind(kind)
-    switch (code) {
-      case KIND_CHANGE: case 5: case 6: break
-      case KIND_OUTCOME: case KIND_MARK:
-        if (kind & (3 | HAS_AT) || (code === KIND_MARK && !(kind & HAS_MARK))) throw new Refused('BadKind')
-        break
-      default: throw new Refused('MustUnderstand', `record kind ${code}`)
+    let code = recordKind(kind)
+    if ((kind & 3) === 3 || code === 3 || code === 4 || code === 7) {
+      // A code the client does not know, marked must-understand: refused, never stepped over.
+      // Switched off, the record is stepped over as a kind a reader may skip.
+      rule('subscribe.42', () => { throw new Refused('MustUnderstand', (kind & 3) === 3 ? 'change type 3' : `record kind ${code}`) })
+      code = 5
+    } else if (code === KIND_OUTCOME || code === KIND_MARK) {
+      if (kind & (3 | HAS_AT) || (code === KIND_MARK && !(kind & HAS_MARK))) throw new Refused('BadKind')
     }
     let more = NONE
     if (kind & HAS_MORE) {
@@ -210,13 +218,13 @@ export const readRecordLoose = (r: Reader): LogRecord => {
     if (code === KIND_CHANGE || code === KIND_OUTCOME || code === KIND_MARK) {
       const numbers = readNumbers(inner)
       if (kind & HAS_MARK) throw new Refused('MarkNotYet', 'a record with a mark')
-      if (code === KIND_CHANGE) body = { kind: 'change', numbers, change: readChange(inner, type, (kind & HAS_AT) !== 0) }
+      if (code === KIND_CHANGE) body = { kind: 'change', numbers, change: readChange(inner, typeOf(kind), (kind & HAS_AT) !== 0) }
       else {
         const o = readOutcome(inner)
         body = { kind: 'outcome', numbers, rows: o.rows, outcome: o.outcome }
       }
     } else {
-      body = { kind: 'skipped', code }
+      body = { kind: 'skipped', code: recordKind(kind), bits: kind & SKIPPED_BITS }
     }
     return { seq, more, body, tail: b.slice(inner.at) }
   } catch (e) {
