@@ -72,11 +72,17 @@
 //! id with group 0 is group "none", which the kernel takes no hand-in
 //! for.
 //!
-//! The adapter accepts only `kag-c0`, the option stage B builds, with or
-//! without calls, since a copy is made with no configuration. An ask
-//! behind a live call is refused `retry` on `kag-c0`, and since step D3
-//! the kernel refuses it so (`stream-numbers.16`): a whole seed runs
-//! writes-only when the run asks for it, and with calls.
+//! **The options.** The adapter accepts `kag-c0`, the option the kernel
+//! builds, with or without calls, since a copy is made with no
+//! configuration. An ask behind a live call is refused `retry` on
+//! `kag-c0`, and since step D3 the kernel refuses it so
+//! (`stream-numbers.16`): a whole seed runs writes-only when the run asks
+//! for it, and with calls. It also accepts the control `ka-c0`
+//! ([`StreamOption::CONTROL`]), whose judge is `kag-c0`'s without that
+//! refusal: a copy made under it arms `stream-numbers.16` off for the
+//! whole run, and the kernel judges such an ask by the steps below (the
+//! kernel's design, 2.5 and 2.9). The switch holds one id, so a copy
+//! under the control takes no kernel plant: it refuses one by name.
 //!
 //! It shares no code with the plain model (`tests/rules.rs` checks).
 
@@ -97,8 +103,13 @@ use crate::lead::{Plant, Plantable, RowVisit, StreamOption, TableItem, Taken, Va
 use crate::lead::{DONE, RESOURCE, SLOTS, THREW};
 use crate::num::{ix, len32, len64};
 
-/// The one option the kernel's path runs before stage D: `kag-c0`.
+/// The option the kernel builds: `kag-c0`. The kernel's path runs it, and
+/// the control `ka-c0` beside it ([`CONTROL_OFF`]).
 pub const BUILT: StreamOption = StreamOption { kernel: Kernel::Kag, client: ClientRule::C0 };
+
+/// The rule a copy under the control `ka-c0` runs without, for the whole
+/// run: the `retry` behind a live call.
+pub const CONTROL_OFF: &str = "stream-numbers.16";
 
 /// Bit 31 of the link in a call's token. The other bits are the adapter's
 /// count of the calls it gave the copy, the place in [`KernelPath::tos`]
@@ -124,6 +135,9 @@ pub struct KernelPath {
     keys: Keys,
     /// The rule a plant switches off on this copy (`Plant::RuleOff`).
     off: Option<&'static str>,
+    /// Whether the copy runs under the control `ka-c0`: with no plant, it
+    /// runs with [`CONTROL_OFF`] off.
+    control: bool,
     /// The world's number of this group, which a call handed up names.
     group: u32,
     /// The ask of each call the kernel took in the term this copy leads
@@ -148,11 +162,18 @@ pub struct KernelPath {
 }
 
 impl KernelPath {
-    /// Arms the rule switch for this copy's call: the planted rule off, or
-    /// every rule on. A planted world and a clean one run one after the
-    /// other on one thread, so each call sets the switch it needs.
+    /// The rule this copy's calls run without: the planted rule; under
+    /// the control `ka-c0`, the control's; or none.
+    fn armed(&self) -> Option<&'static str> {
+        self.off.or(self.control.then_some(CONTROL_OFF))
+    }
+
+    /// Arms the rule switch for this copy's call: one rule off
+    /// ([`KernelPath::armed`]), or every rule on. A planted world, a
+    /// control and a clean one run one after the other on one thread, so
+    /// each call sets the switch it needs.
     fn arm(&self) {
-        match self.off {
+        match self.armed() {
             Some(id) => rule::switch_off(id),
             None => rule::switch_all_on(),
         }
@@ -371,10 +392,16 @@ fn kernel_ask<'a>(ask: &Ask, write: &'a [u8], keys: &mut Keys) -> kernel::Ask<'a
 impl Plantable for KernelPath {
     /// The kernel's plants switch one rule id off (step B9). The page's
     /// plants are the model's path's own forms, so the kernel refuses them
-    /// by name, and no run passes with a plant it never planted.
+    /// by name, and no run passes with a plant it never planted. Under
+    /// the control `ka-c0` the switch already holds the control's rule, so
+    /// a kernel plant is refused by name there too; no plant leaves the
+    /// control as it is.
     fn set_plant(&mut self, p: Plant) {
         self.off = match p {
             Plant::None => None,
+            Plant::RuleOff(id) if self.control => panic!(
+                "the kernel's path: the kernel plant {id} is not read under the control ka-c0, which runs with {CONTROL_OFF} off; the switch holds one rule id"
+            ),
             Plant::RuleOff(id) => Some(id),
             _ => panic!("the kernel's path: the plant {} is the model's path's; the kernel's plants switch a rule id off (KERNEL_PLANTS)", p.id()),
         };
@@ -389,8 +416,11 @@ impl Path for KernelPath {
     const CALL_TABLE: bool = false;
 
     fn new_copy(server: u32, group: u32, opt: StreamOption) -> KernelPath {
-        if opt != BUILT {
-            panic!("the kernel's path: the option {opt:?} is not built for the kernel; stage B builds kag-c0");
+        let control = opt == StreamOption::CONTROL;
+        if opt != BUILT && !control {
+            panic!(
+                "the kernel's path: the option {opt:?} is not built for the kernel; it builds kag-c0, and runs ka-c0 as its control"
+            );
         }
         let group = u16::try_from(group).expect("a group number fits 16 bits");
         KernelPath {
@@ -401,6 +431,7 @@ impl Path for KernelPath {
             value: Vec::new(),
             keys: Keys::new(),
             off: None,
+            control,
             group: u32::from(group),
             calls: BTreeMap::new(),
             server,
@@ -1582,5 +1613,30 @@ mod tests {
         assert_eq!(p.off, Some("writer-time.3"));
         p.set_plant(Plant::None);
         assert_eq!(p.off, None, "no plant: every rule on");
+        assert_eq!(p.armed(), None);
+    }
+
+    #[test]
+    fn a_copy_under_the_control_runs_without_the_retry_rule_and_takes_no_kernel_plant() {
+        // Step D3: `ka-c0` is `kag-c0` with `stream-numbers.16` off for
+        // the whole run. No plant leaves it so; a kernel plant would need
+        // a second id off, and is refused by name. Nothing is called here,
+        // so no rule is switched in this test run.
+        extern crate std;
+        let mut p = KernelPath::new_copy(0, 1, StreamOption::CONTROL);
+        assert_eq!(p.armed(), Some("stream-numbers.16"), "the control's rule is off from the start");
+        p.set_plant(Plant::None);
+        assert_eq!(p.armed(), Some("stream-numbers.16"), "no plant leaves the control as it is");
+        let run =
+            std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| p.set_plant(Plant::RuleOff("writer-time.3"))));
+        let text = run.expect_err("a kernel plant under the control is refused");
+        let text = text.downcast_ref::<String>().expect("a panic's text");
+        assert!(text.contains("the kernel plant writer-time.3 is not read under the control ka-c0"), "{text}");
+        // The model's path's plants are refused under the control as under
+        // `kag-c0`.
+        let mut q = KernelPath::new_copy(0, 1, StreamOption::CONTROL);
+        let run = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| q.set_plant(Plant::S19)));
+        assert!(run.is_err(), "the page's plant is the model's path's");
+        assert_eq!(KernelPath::new_copy(0, 1, BUILT).armed(), None, "kag-c0 runs with every rule on");
     }
 }

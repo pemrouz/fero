@@ -98,7 +98,20 @@
 //! steps below once the handler ended or the run left, at a loss or at a
 //! drop. Each run with calls counts a write refused so, a call refused
 //! so, a copy refused again and a refused ask that is taken when sent
-//! again, and fails if one never came.
+//! again, and fails if one never came. The test also reckons the rule
+//! itself, from the calls it reckons as running on the leader and not
+//! ended: an ask past the stream check must be refused `retry` when it is
+//! behind a live call, and never else.
+//!
+//! Each run with calls or hand-ins is made again as the control `ka-c0`,
+//! whose judge is `kag-c0`'s without that refusal: both paths run under
+//! it, the kernel's with `stream-numbers.16` switched off for the whole
+//! run, and the plain model beside with its `retry` off. The switch is
+//! one for a process, so the control's runs are made in a copy of this
+//! test binary, alone on one thread
+//! (`the_runs_with_calls_agree_as_the_control_ka_c0_too`). There no ask
+//! is refused `retry`, every other kind must still come, and an ask
+//! behind a live call must have been judged by the steps below.
 //!
 //! It names no `wire` or `kernel` item: the kernel is reached through its
 //! path, and a key's bytes through the plain codec.
@@ -111,6 +124,21 @@ use sim::lead_kernel::KernelPath;
 use sim::lead_path::ModelPath;
 use sim::lead_plain::Plain;
 use sim::lead_plain_shapes::{put_steps, Reader, Step};
+
+/// Set in a copy of this test binary that a test below makes: the copy
+/// runs one test as the control `ka-c0`.
+const CONTROL: &str = "SIM_KERNEL_LEAD_CONTROL";
+
+/// Whether this process is such a copy.
+fn control() -> bool {
+    std::env::var_os(CONTROL).is_some()
+}
+
+/// The option both paths run under: `kag-c0`, and in a copy made for the
+/// control, `ka-c0`.
+fn option() -> StreamOption {
+    StreamOption::parse(if control() { "ka-c0" } else { "kag-c0" }).expect("an option of the page's")
+}
 
 /// A seeded source of draws: splitmix64.
 struct Draw(u64);
@@ -288,15 +316,15 @@ struct Copy {
 }
 
 impl Copy {
-    /// Both paths run under `kag-c0`. With calls the model runs with the
-    /// table dial off, as on every kernel run.
+    /// Both paths run under `kag-c0`, or under the control `ka-c0` in a
+    /// copy of this binary made for it ([`option`]). With calls the model
+    /// runs with the table dial off, as on every kernel run.
     fn new(server: u32, calls: bool) -> Copy {
-        let kag = StreamOption::parse("kag-c0").expect("kag-c0 is an option");
-        let mut m = ModelPath::new_copy(server, 1, kag);
+        let mut m = ModelPath::new_copy(server, 1, option());
         if calls {
             m.set_call_table(false);
         }
-        Copy { m, k: KernelPath::new_copy(server, 1, kag), log: Vec::new() }
+        Copy { m, k: KernelPath::new_copy(server, 1, option()), log: Vec::new() }
     }
 
     /// The log past `after`, as each path reads it: the model's, then the
@@ -319,7 +347,8 @@ impl Copy {
 /// commit index and its log past the plain model's base; each seal,
 /// append, drop, commit and loss; and each entry once, the first time a
 /// copy applies it. Its table dial is off and its `retry` behind a live
-/// call on, as the model's path has them here.
+/// call on, as the model's path has them here; under the control its
+/// `retry` is off.
 struct Beside {
     p: Plain,
     /// The highest index folded into it.
@@ -330,7 +359,7 @@ impl Beside {
     fn new() -> Beside {
         let mut p = Plain::new(GROUPS, <KernelPath as Path>::BYTES);
         p.call_table(false);
-        p.retry_behind_calls(true);
+        p.retry_behind_calls(!control());
         Beside { p, applied: 0 }
     }
 
@@ -442,6 +471,9 @@ struct Seen {
     /// and those taken, as a write or as a call.
     retry_again: u64,
     retry_then_taken: u64,
+    /// Under the control only: asks behind a live call, as the test
+    /// reckons it, that the steps below judged.
+    behind_judged: u64,
 }
 
 /// One ask as it was sent: its session, its link ask number and its copy.
@@ -515,9 +547,20 @@ struct Calls {
     /// The asks refused `retry` when last judged, each by its session and
     /// its link ask number.
     refused: Vec<(u64, u64)>,
+    /// Each call taken: its stream and the partition it is on.
+    on: Vec<(Sent, u64, Vec<u8>)>,
 }
 
 impl Calls {
+    /// Whether `a` is behind a live call, as the test reckons it: a call
+    /// of its stream to its partition runs on the leader, and no hand-in
+    /// has ended it.
+    fn behind(&self, a: &Ask) -> bool {
+        let Some(key) = a.body.key() else { return false };
+        let live = |id: &Sent| self.running.contains(id) && !self.ended.contains(id);
+        self.on.iter().any(|(id, stream, part)| live(id) && *stream == a.stream && *part == key.partition)
+    }
+
     /// The calls `out` answers have left: gives how many of them had
     /// ended.
     fn left(&mut self, out: &[AnswerOut]) -> u64 {
@@ -686,9 +729,7 @@ fn run(seed: u64, steps: u32, calls: bool, hands: bool, plain: bool, seen: &mut 
                     versions: &mut versions,
                     link: &mut link,
                     calls,
-                    taken: &mut runs.taken,
-                    running: &mut runs.running,
-                    refused: &mut runs.refused,
+                    runs: &mut runs,
                     beside: beside.as_mut().map(|b| (b, server(l), commit)),
                 };
                 w.few(&mut c[l], seen, &at);
@@ -714,9 +755,7 @@ fn run(seed: u64, steps: u32, calls: bool, hands: bool, plain: bool, seen: &mut 
                             versions: &mut versions,
                             link: &mut link,
                             calls,
-                            taken: &mut runs.taken,
-                            running: &mut runs.running,
-                            refused: &mut runs.refused,
+                            runs: &mut runs,
                             beside: None,
                         };
                         window = w.few(&mut c[l], seen, &format!("{at}, after the seal"));
@@ -908,10 +947,8 @@ struct Judge<'a> {
     versions: &'a mut Vec<(Key, Version)>,
     link: &'a mut u64,
     calls: bool,
-    taken: &'a mut Vec<Sent>,
-    running: &'a mut Vec<Sent>,
-    /// The asks refused `retry` when last judged.
-    refused: &'a mut Vec<(u64, u64)>,
+    /// The calls as the test reckons them.
+    runs: &'a mut Calls,
     /// The plain model, when it runs beside, with the judging copy's
     /// number and its commit index.
     beside: Option<(&'a mut Beside, u32, u64)>,
@@ -940,10 +977,21 @@ impl Judge<'_> {
             // An ask refused `retry` when last judged: refused again, or
             // judged by the steps below now that the run is not live.
             let sent = (a.session, a.link_ask);
-            let again = self.refused.iter().position(|r| *r == sent);
+            let again = self.runs.refused.iter().position(|r| *r == sent);
             if let (Some(i), false) = (again, mj.verdict == Verdict::Retry) {
-                self.refused.remove(i);
+                self.runs.refused.remove(i);
                 seen.retry_then_taken += u64::from(matches!(mj.verdict, Verdict::Taken(_) | Verdict::Call));
+            }
+            // The test's own reckoning of the rule (`stream-numbers.16`).
+            // An ask past the stream check, so neither a repeat nor a
+            // `gap`, is refused `retry` when it is behind a live call and
+            // never else. Under the control it is never refused so: the
+            // steps below judge it, and the test counts it.
+            if !matches!(mj.verdict, Verdict::Repeat | Verdict::Gap) {
+                let behind = self.runs.behind(&a);
+                let retry = mj.verdict == Verdict::Retry;
+                assert_eq!(retry, behind && !control(), "retry when behind a live call, and only then, {at}");
+                seen.behind_judged += u64::from(behind && !retry);
             }
             let id = (a.session, a.link_ask, a.copy);
             match mj.verdict {
@@ -954,16 +1002,18 @@ impl Judge<'_> {
                     seen.retry_write += u64::from(!a.body.is_call());
                     match again {
                         Some(_) => seen.retry_again += 1,
-                        None => self.refused.push(sent),
+                        None => self.runs.refused.push(sent),
                     }
                 }
                 Verdict::Call => {
                     assert!(
-                        !self.taken.contains(&id) && ko.is_empty(),
+                        !self.runs.taken.contains(&id) && ko.is_empty(),
                         "a call is taken once and answers nothing, {at}"
                     );
-                    self.taken.push(id);
-                    self.running.push(id);
+                    self.runs.taken.push(id);
+                    self.runs.running.push(id);
+                    let key = a.body.key().expect("a call taken has a row");
+                    self.runs.on.push((id, a.stream, key.partition.clone()));
                     seen.calls += 1;
                 }
                 Verdict::Repeat if a.body.is_call() => seen.call_copies += 1,
@@ -1033,10 +1083,6 @@ fn calls_at_gains_losses_and_drops_give_the_models_answers_and_rows() {
             ("a running call answered unknown at a drop", seen.calls_dropped),
             ("a copy of a call answered unknown at a drop", seen.copies_dropped),
             ("a call that stayed through a drop", seen.stayed),
-            ("a write refused retry behind a live call", seen.retry_write),
-            ("a call refused retry behind a live call", seen.retry_call),
-            ("a copy of an ask refused retry, refused again", seen.retry_again),
-            ("an ask refused retry that is taken when sent again", seen.retry_then_taken),
             ("a take", seen.taken),
             ("a gain", seen.gains),
             ("a gain with records to fold", seen.folded),
@@ -1053,6 +1099,7 @@ fn calls_at_gains_losses_and_drops_give_the_models_answers_and_rows() {
             kinds.push(("an ask judged between a seal and its append", seen.window_appended));
             kinds.push(("an ask judged between a seal and its drop", seen.window_dropped));
         }
+        kinds.extend(retry_kinds(&seen));
         for (what, n) in kinds {
             assert!(n > 0, "no {what} came (the plain model beside: {plain}): {seen:?}");
         }
@@ -1078,7 +1125,7 @@ fn hand_ins(plain: bool) {
     for seed in 1..=200 {
         run(seed, 240, true, true, plain, &mut seen);
     }
-    let kinds = [
+    let mut kinds = vec![
         ("a hand-in judged", seen.hands),
         ("a handed-in write taken", seen.hand_taken),
         ("a handed-in remove of nothing", seen.hand_nothing),
@@ -1103,10 +1150,6 @@ fn hand_ins(plain: bool) {
         ("a running call answered unknown at a loss", seen.calls_lost),
         ("a running call answered unknown at a drop", seen.calls_dropped),
         ("a call that stayed through a drop", seen.stayed),
-        ("a write refused retry behind a live call", seen.retry_write),
-        ("a call refused retry behind a live call", seen.retry_call),
-        ("a copy of an ask refused retry, refused again", seen.retry_again),
-        ("an ask refused retry that is taken when sent again", seen.retry_then_taken),
         ("a take", seen.taken),
         ("a gain with records to fold", seen.folded),
         ("a gain of a copy that led before", seen.again),
@@ -1117,7 +1160,59 @@ fn hand_ins(plain: bool) {
         ("an apply from bytes on a leader", seen.earlier),
         ("an apply from tail rows", seen.from_parts),
     ];
+    kinds.extend(retry_kinds(&seen));
     for (what, n) in kinds {
         assert!(n > 0, "no {what} came (the plain model beside: {plain}): {seen:?}");
+    }
+}
+
+/// Step D3's kinds, which each run with calls must see. Under `kag-c0`:
+/// a write and a call refused `retry` behind a live call, a copy of one
+/// refused again, and a refused ask taken when sent again. Under the
+/// control `ka-c0` no ask is refused so (`Judge::few`), and an ask behind
+/// a live call must have been judged by the steps below.
+fn retry_kinds(seen: &Seen) -> Vec<(&'static str, u64)> {
+    if control() {
+        assert_eq!(seen.retry_write + seen.retry_call, 0, "the control refuses no ask retry: {seen:?}");
+        return vec![("an ask behind a live call judged by the steps below, as the control does", seen.behind_judged)];
+    }
+    assert_eq!(seen.behind_judged, 0, "under kag-c0 no ask behind a live call is judged further: {seen:?}");
+    vec![
+        ("a write refused retry behind a live call", seen.retry_write),
+        ("a call refused retry behind a live call", seen.retry_call),
+        ("a copy of an ask refused retry, refused again", seen.retry_again),
+        ("an ask refused retry that is taken when sent again", seen.retry_then_taken),
+    ]
+}
+
+/// The tests with calls, by name: each runs again as the control.
+const WITH_CALLS: [&str; 2] = [
+    "calls_at_gains_losses_and_drops_give_the_models_answers_and_rows",
+    "hand_ins_at_gains_losses_and_drops_give_the_models_answers_and_rows",
+];
+
+#[test]
+fn the_runs_with_calls_agree_as_the_control_ka_c0_too() {
+    // Step D3: each run with calls or hand-ins is made again with both
+    // paths, and the plain model where it runs beside, under the control
+    // `ka-c0`, whose judge is `kag-c0`'s without the `retry` behind a live
+    // call. The kernel's path runs the control with `stream-numbers.16`
+    // switched off, and the switch is one for a process: so each run is
+    // made in a copy of this test binary, alone on one thread. There no
+    // ask is refused `retry`, every other kind must still come, and asks
+    // behind a live call must be judged by the steps below.
+    if control() {
+        return;
+    }
+    for name in WITH_CALLS {
+        let out = std::process::Command::new(std::env::current_exe().expect("this test binary"))
+            .args(["--exact", name, "--test-threads", "1"])
+            .env(CONTROL, "1")
+            .env_remove("RULE_OFF")
+            .env_remove("RULE_HIT_FILE")
+            .output()
+            .expect("a copy of this test binary runs");
+        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success() && text.contains("test result: ok. 1 passed;"), "{name} as the control:\n{text}");
     }
 }

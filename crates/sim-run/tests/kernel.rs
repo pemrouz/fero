@@ -95,6 +95,42 @@ fn the_scripts_run_on_the_kernels_path_with_no_plant() {
 }
 
 #[test]
+fn a_seed_with_calls_runs_whole_on_the_kernels_path_as_the_pick_and_as_the_control() {
+    // Step D3: the kernel refuses an ask behind a live call `retry`, as
+    // the plain model does under `kag-c0`, so a seed with calls runs
+    // whole. Under the control `ka-c0` the kernel's path runs with
+    // `stream-numbers.16` off for the whole run, as that option's plain
+    // model judges, and a seed runs whole there too.
+    for option in ["kag-c0", "ka-c0"] {
+        let (code, out) = run(&["lead", "calls", "1", "2", "--option", option, "--path", "kernel"]);
+        assert_eq!(code, Some(0), "{option}: {out}");
+        assert!(out.ends_with(&format!("ok lead calls {option}: 2 seeds, kernel path\n")), "{option}: {out}");
+    }
+    // No other option is built for the kernel.
+    let (code, out) = run(&["lead", "calls", "1", "1", "--option", "kbg-c0", "--path", "kernel"]);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(out.contains("is not built for the kernel; it builds kag-c0, and runs ka-c0 as its control"), "{out}");
+}
+
+#[test]
+fn the_scripts_with_calls_pass_on_the_kernels_path_but_the_one_the_free_list_owes() {
+    // Step D3: 20 of the 21 scripts pass on the kernel's path with calls.
+    // `call-behind` and `nest-pipe`, which stopped at an ask behind a
+    // live call until the kernel refused it, pass. `remove-add-write`
+    // needs the free list, which is the model's alone until slice 3.
+    let (code, out) = run(&["lead-scripts", "--option", "kag-c0", "--path", "kernel"]);
+    assert_eq!(code, Some(1), "{out}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 22, "one line a script, no plant runs, and the last: {out}");
+    let fails: Vec<&&str> = lines.iter().filter(|l| l.starts_with("FAIL ")).collect();
+    assert_eq!(fails, [&"FAIL scenario remove-add-write: remove-add-write: the leader held the removed place back"]);
+    for script in ["call-behind", "nest-pipe"] {
+        assert!(lines.iter().any(|l| l.starts_with(&format!("scenario {script}: passes: "))), "{script}: {out}");
+    }
+    assert_eq!(lines.last(), Some(&"FAILED lead scripts kag-c0: 20 of 21, kernel path"));
+}
+
+#[test]
 fn the_event_tables_are_green_and_a_rule_no_marker_holds_does_not_bite() {
     let (code, out) = run(&["kernel-events"]);
     assert_eq!(code, Some(0));

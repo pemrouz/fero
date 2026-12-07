@@ -79,8 +79,8 @@ fn a_listener_takes_notices_and_the_stand_in_reads_between_takes() {
 
 #[test]
 fn the_kernels_path_runs_only_what_is_built() {
-    // Only kag-c0 is built for the kernel before stage D. A world makes
-    // its copies when a seed starts.
+    // Only kag-c0 is built for the kernel, and ka-c0 runs as its control
+    // (since step D3). A world makes its copies when a seed starts.
     let ka = StreamOption::parse("ka-c1").expect("ka-c1 is an option");
     let run = catch_unwind(AssertUnwindSafe(|| {
         let mut exec = Exec::new(LeadWorld::<KernelPath>::new(Config { writes_only: true, ..Config::BASE }, ka));
@@ -88,7 +88,7 @@ fn the_kernels_path_runs_only_what_is_built() {
     }));
     let err = run.expect_err("ka-c1 is not built for the kernel");
     let text = err.downcast_ref::<String>().expect("a panic's text");
-    assert!(text.contains("is not built for the kernel; stage B builds kag-c0"), "{text}");
+    assert!(text.contains("is not built for the kernel; it builds kag-c0, and runs ka-c0 as its control"), "{text}");
 }
 
 #[test]

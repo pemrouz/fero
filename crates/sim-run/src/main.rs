@@ -69,7 +69,10 @@
 //! built every input, a call's and a hand-in's among them, so no run
 //! stops at an input. Since step D3 the kernel refuses an ask behind a
 //! live call `retry`, as the plain model does under `kag-c0`, so a seed
-//! or a script with calls runs whole too.
+//! or a script with calls runs whole too. The control `ka-c0` runs on the
+//! kernel's path as well: its copies run with `stream-numbers.16` switched
+//! off for the whole run, and take no kernel plant (the switch holds one
+//! rule id).
 //!
 //! `lead-plants --path kernel` (step B9) runs `KERNEL_PLANTS`, one row a
 //! rule id of the design's 4.1, writes-only on `kag-c0`, the one option the
