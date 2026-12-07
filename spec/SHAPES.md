@@ -519,16 +519,16 @@ Rules that depend on it: `subscribe`, `slot-sequence`, `slot-move`, `admission-c
 
 ## 8. System records: the home log and every group's log
 
-Shape state: **draft**. Slice 1 builds the least of it: two groups fixed at founding and a fixed slot table. The rest opens in slices 2 and 3, and the slot move's entries and carried set are on the list of fields that stay open past slice 1 (section 0).
+Shape state: **draft**. Slice 1 writes none of it: its two groups and its slot table are fixed at founding and held in memory, and the open's answer carries the layout to a client (7.5 `ANSWER` field 12). The records open in slice 2, the moves in slice 3, and the slot move's entries and carried set are on the list of fields that stay open past slice 1 (section 0).
 
 A system record is a record of kind 4 (11.3); its first body byte says which (11.11). Most live in the home log and say how the resource is laid out. Some live in every group's log, because each group must take a change up at one offset of its own: the fold version (`fold-version.1`) and the settings version (`meta-catalog.5`). A slot move's entries live in the logs of the two groups it joins. So a reader of any group's log can meet kind 4, not only a reader of the home log.
 
 | Record | Log | Fields | Slice | State |
 |---|---|---|---|---|
-| settings | home | The first open's options as a value; the allowed code hashes; the write gate, open or read-only | 1 (options), 2 (the rest) | S (fields), O question 13 for the bytes |
+| settings | home | The first open's options as a value; the allowed code hashes; the write gate, open or read-only | 2 | S (fields), O question 13 for the bytes |
 | settings version taken up | every group | The settings version this group takes up from this offset (`meta-catalog.5`) | 2 | S (field), O question 13 |
-| slot table | home | Runs of: first slot `u16`, run length `varint`, group number `u16`, then the slot's version: epoch, move name, writer incarnation, step. Nothing at all while every slot is in the home group | 1 (fixed), 3 (moves) | S (run-length coded; 56 to 196 B, E-36), O question 13 |
-| group record | home | Per group: its members (peer id, member id, address), its leader as a hint, its incarnation | 1 | S (fields), P (bytes) |
+| slot table | home | Runs of: first slot `u16`, run length `varint`, group number `u16`, then the slot's version: epoch, move name, writer incarnation, step. Nothing at all while every slot is in the home group | 2 (fixed), 3 (moves) | S (run-length coded; 56 to 196 B, E-36), O question 13 |
+| group record | home | Per group: its members (peer id, member id, address), its leader as a hint, its incarnation | 2 | S (fields), P (bytes) |
 | version | home | The protocol version the resource's entries and frames use | 2 | S (field), P (`u8`) |
 | fold version | every group | `data`'s schedule version and fero's L2 version in force from this offset (`fold-version.1`) | 2 | S (field, OPS-12), O question 13 |
 | move entries | the source's and the target's | The early copy, the fence, the final copy with its `END`, an abort, a reopen; the carried set. The slot's row stays in the home log's slot table | 3 | O, question 13 |
@@ -735,7 +735,7 @@ A tag past this base set, 11 and up, is followed by a `varint` length of its bod
 | 1 | an outcome with no change: a resent attempt's refusal, a remove of nothing, or a call taken | 1 | may skip |
 | 2 | a bare mark | 1 | may skip |
 | 3 | an expiry: a remove the writer makes when writer time passes a row's end | 4 | must understand |
-| 4 | a system record (section 8), in the home log or in any group's log; its first body byte says which (11.11) | 1 | by its body code |
+| 4 | a system record (section 8), in the home log or in any group's log; its first body byte says which (11.11) | 2 | by its body code |
 | 5, 6 | not used: kept for kinds a client may skip | | may skip |
 | 7 | not used: kept for a kind a client must understand | | must understand |
 
@@ -787,7 +787,7 @@ The names and their groups are settled *(checked: API section 8)*. The numbers a
 | 6 | a page | 5 |
 | 7 | a partial's feed to its merger | 8 |
 | 8 | a scan's page | 8 |
-| 9 | the home group's records | 1 |
+| 9 | the home group's records | 2 |
 | 10 | a slot move's copy | 3 |
 
 Modes: 1 `state`, 2 `log`.
