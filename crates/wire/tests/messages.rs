@@ -927,6 +927,11 @@ fn each_refusal_is_named() {
     // A first piece's length decides it before its bytes are taken: one as
     // long as its whole is refused by name in a body that ends early.
     cases.push((msg(SNAP, flow::CUT, &cut_row(&[2], &[2, 1])), Refused::BadLength));
+    // A whole length past 64 MiB is refused as it is read, though the body
+    // ends there; an empty leading piece before any row, though the rows
+    // the count names are not there.
+    cases.push((msg(SNAP, flow::FIRST | flow::CUT, &cut_row(&[0x81, 0x80, 0x80, 0x20], &[])), Refused::TooBig));
+    cases.push((msg(SNAP, flow::PIECE, &[1, 1, 0, 1, 0, 0, 0, 0]), Refused::BadLength));
     // DELTA: no slot touched; no run; a run of no record; a record a
     // reader must understand.
     cases.push((msg(DELTA, 0, &[1, 0, 1, 0, 0]), Refused::BadCursor));
