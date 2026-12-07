@@ -15,8 +15,39 @@ JavaScript on the simulator's side.
 The exports, the import and the shape of a batch are in
 [src/lib.rs](src/lib.rs) and in [probes/p2](../../probes/p2/README.md).
 
-Today the module holds the simulator and the probe P2 world. BUILD 2.1 gives
-this crate the kernel, the wire and the flow crates too, as they arrive.
+The module holds the simulator, the probe P2 world and, since step B10 of
+the kernel's design, the leader-path world on the kernel's path, so the
+kernel and `wire` run inside it. BUILD 2.1 gives this crate the flow crates
+too, as they arrive.
+
+## The leader-path entry, and the native and WASM compare
+
+Four more exports run the leader-path world's writes-only reading of
+`kag-c0` on the kernel's path, one seed a call: `lead_seed(config, seed_lo,
+seed_hi) -> events`, `lead_hash_lo()`, `lead_hash_hi()` and `lead_heal()`.
+`config` indexes the page's eight configurations, `base` to `listen`. The
+world of one configuration is made once and reset for each seed, as the
+native runner does. A monitor that fails traps the call; `p2_panic_ptr()`
+and `p2_panic_len()` give its message, and the instance is spent after it.
+No new kind of `unsafe` comes with them: each export names its symbol, as
+P2's do, with the same reason.
+
+[lead.mjs](lead.mjs) prints the seed lines of a shard through the module,
+`<config> <seed> <events> <hash> <heal>`, the lines `sim-run lead-sweep`
+prints. [compare.sh](compare.sh) builds both, runs a writes-only shard of
+each configuration native and as WASM, and wants every line the same and no
+seed red. It is the second half of gate 4 (the kernel's design, 5.4), from
+step B10:
+
+    sh crates/wasm/compare.sh
+
+It ends `ok wasm compare: 800 seeds, shard 0/10 of each of 8
+configurations, native and WASM lines equal, writes-only, kernel path`.
+`SHARD` picks another shard. The walls' scans cannot see a machine-sized
+number the compiler infers, so this compare is their backstop (the design's
+7.1, risk 10). It can fail: `sh crates/wasm/compare.sh trap` builds both
+with `sim`'s `trap-width` feature, which hashes a length as a machine-sized
+number into the trace, and wants the lines to differ.
 
 ## Build it
 

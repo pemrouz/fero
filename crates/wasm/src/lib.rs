@@ -25,10 +25,28 @@
 //! - `p2_panic_ptr()`, `p2_panic_len()`: the message of a panic, as UTF-8. A
 //!   monitor that fails panics; the call traps; the message says why.
 //!
+//! The leader-path world on the kernel's path (step B10 of the kernel's
+//! design), so the native and the WASM builds can be compared with the
+//! kernel inside:
+//! - `lead_seed(config, seed_lo, seed_hi) -> events`: runs one seed of the
+//!   writes-only reading of `kag-c0` on the kernel's path, at the page's
+//!   heal, in configuration `config`, an index into `sim::lead::Config::ALL`
+//!   (0 `base` to 7 `listen`). One world a configuration is kept and reset
+//!   for each seed, as `sim-run lead-sweep` keeps one. A monitor that fails
+//!   panics and the call traps; the panic exports above give the message.
+//!   After a trap the instance is spent: make a new one.
+//! - `lead_hash_lo()`, `lead_hash_hi()`: the last seed's trace hash.
+//! - `lead_heal()`: the calm ticks the last seed's heal took.
+//!
+//! With these, a seed's line is the one `sim-run lead-sweep` prints:
+//! `<config> <seed> <events> <hash as 16 hex digits> <heal>`.
+//!
 //! `unsafe` here is only what an export and an import need. Each use says
 //! why it is sound.
 
 use sim::exec::{Chaos, Exec, Outcome};
+use sim::lead::{run_lead_seed, Config, LeadWorld};
+use sim::lead_kernel::{KernelPath, BUILT};
 use sim::p2::{fresh, BatchSink, P2World};
 use std::cell::{Cell, RefCell};
 
@@ -81,6 +99,21 @@ thread_local! {
     /// The message of the last panic.
     static PANIC: RefCell<String> = const { RefCell::new(String::new()) };
     static HOOKED: Cell<bool> = const { Cell::new(false) };
+    /// The leader-path world on the kernel's path, and the index of the
+    /// configuration it was made for.
+    static LEAD: RefCell<Option<(u32, Exec<LeadWorld<KernelPath>>)>> = const { RefCell::new(None) };
+    /// The last leader-path seed: its outcome and the calm ticks its heal
+    /// took.
+    static LEAD_LAST: Cell<(Outcome, u64)> = const { Cell::new((Outcome { events: 0, hash: 0 }, 0)) };
+}
+
+/// The writes-only reading's configuration at index `config` of
+/// `Config::ALL`, at the page's heal.
+fn lead_config(config: u32) -> Config {
+    let i = usize::try_from(config).expect("an index fits");
+    let name = Config::ALL.get(i).expect("a configuration index is below 8");
+    let c = Config::named(name).expect("every name of Config::ALL is a configuration");
+    Config { heal_ticks: Config::BASE.heal_ticks, writes_only: true, ..c }
 }
 
 /// Keeps a panic's message where JavaScript can read it after the trap.
@@ -104,8 +137,8 @@ fn events_u32(o: Outcome) -> u32 {
 
 // Why each export below is sound: `no_mangle` gives the function a fixed
 // symbol name, which is `unsafe` only because two symbols of one name would
-// clash. The names here start with `p2_`, and no other symbol of the module
-// does. Each function takes and returns plain numbers only.
+// clash. The names here start with `p2_` or `lead_`, and no other symbol of
+// the module does. Each function takes and returns plain numbers only.
 
 /// A new world for this seed, in place.
 // SAFETY: the name `p2_reset` is unique in the module; see the note above.
@@ -156,6 +189,50 @@ pub extern "C" fn p2_hash_lo() -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn p2_hash_hi() -> u32 {
     halves(LAST.get().hash).1
+}
+
+/// Runs one writes-only seed of `kag-c0` on the kernel's path, in the
+/// configuration at index `config` of `Config::ALL`. Returns the number of
+/// events.
+// SAFETY: the name `lead_seed` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn lead_seed(config: u32, seed_lo: u32, seed_hi: u32) -> u32 {
+    hook_panics();
+    let o = LEAD.with_borrow_mut(|lead| {
+        if lead.as_ref().is_none_or(|(c, _)| *c != config) {
+            *lead = Some((config, Exec::new(LeadWorld::<KernelPath>::new(lead_config(config), BUILT))));
+        }
+        let (_, exec) = lead.as_mut().expect("made above");
+        let o = run_lead_seed(exec, whole(seed_lo, seed_hi));
+        (o, exec.world().counters.heal)
+    });
+    LEAD_LAST.set(o);
+    u32::try_from(o.0.events).expect("the event count fits 32 bits")
+}
+
+/// The low half of the last leader-path seed's trace hash.
+// SAFETY: the name `lead_hash_lo` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn lead_hash_lo() -> u32 {
+    halves(LEAD_LAST.get().0.hash).0
+}
+
+/// The high half of the last leader-path seed's trace hash.
+// SAFETY: the name `lead_hash_hi` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn lead_hash_hi() -> u32 {
+    halves(LEAD_LAST.get().0.hash).1
+}
+
+/// The calm ticks the last leader-path seed's heal took.
+// SAFETY: the name `lead_heal` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn lead_heal() -> u32 {
+    u32::try_from(LEAD_LAST.get().1).expect("a heal's ticks fit 32 bits")
 }
 
 /// Where the last panic's message starts.
