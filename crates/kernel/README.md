@@ -687,7 +687,11 @@ them too ([sim](../sim/README.md)). `tests/alloc.rs`'s steady run (CP1)
 sends its calls in two streams in turn, so no call comes behind a live
 call of its own stream, and it is green. With one stream each call came
 behind the one before: the test was red from this step's code until
-that draw changed (DESIGN 5.5).
+that draw changed (DESIGN 5.5). Since the reviews of this step each of
+its steps also sends one ask behind the live call, in that call's
+stream and to its partition, and asserts the `retry`: so the steady
+state walks the running calls, compares a name and makes the refusal,
+with no room grown after the warm-up.
 
 ## A deriver's marks
 

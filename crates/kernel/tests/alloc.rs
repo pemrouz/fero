@@ -42,6 +42,11 @@
 //!   warming's map of keyed places is filled with 3 to 7 places and its
 //!   room is held too (DESIGN 5.5, CP1). Such a step takes its call and
 //!   ends the round's by a hand-in with no write, as any step.
+//!   Since the reviews of step D3, each step that starts with a call
+//!   running also sends one ask behind that call, in its stream and to
+//!   its partition, which must be refused `retry`: so the steady state
+//!   walks the running calls, compares a name and makes the refusal
+//!   (`stream-numbers.16`).
 
 extern crate alloc;
 
@@ -337,6 +342,9 @@ mod room {
     /// taken while the call of the step before still runs.
     const CALL_STREAM: u64 = 5;
     const CALL_LINK: u32 = 7;
+    /// `retry` (SHAPES 11.7), which an ask behind a live call is refused
+    /// with.
+    const RETRY: u8 = 142;
     /// The most bytes of text a call's value holds.
     const VALUE: u64 = 64;
     /// The deriver's streams (bit 63, a name part each) and the output
@@ -489,11 +497,13 @@ mod room {
     }
 
     impl Caller {
-        /// One step: `asks` judged; a call taken; the call the last take
-        /// handed up ended by a hand-in, as `run` says; all of it sealed
-        /// into a buffer from the free list, appended and committed; then
-        /// the batches more than `LAG` behind applied, each buffer given
-        /// back once applied; then a take, which hands the new call up.
+        /// One step: `asks` judged; one ask more behind the call the last
+        /// take handed up, refused `retry`; a call taken; the call the
+        /// last take handed up ended by a hand-in, as `run` says; all of
+        /// it sealed into a buffer from the free list, appended and
+        /// committed; then the batches more than `LAG` behind applied,
+        /// each buffer given back once applied; then a take, which hands
+        /// the new call up.
         fn step(&mut self, r: &mut Seeded, asks: &[A], run: &Run) {
             let bytes: Vec<Vec<u8>> = asks
                 .iter()
@@ -533,6 +543,32 @@ mod room {
                 })
                 .collect();
             self.g.step(&mut self.c, Input::Asks(&asks), &mut self.fx);
+            // Behind the live call: one ask more, a whole-row set on a
+            // known key, in the stream of the call the last take handed
+            // up, numbered right past that stream's mark. That call runs
+            // and its handler has not ended, and every known key is in
+            // the calls' one partition, so the ask is refused `retry`, at
+            // once, to its own token (`stream-numbers.16`). It leaves no
+            // record and moves no mark, so the step's batch is what it
+            // was.
+            if self.running.is_some() {
+                let mut item = Vec::new();
+                put_write(&mut item, &W { ty: Type::Update, key: 0, path: vec![], value: Some(row(0, 0)) });
+                let mut keys = Keys::new();
+                let token = Reply { link: 1, tag: 2, ask: self.calls + 1, session: 4 };
+                let parts = AskParts {
+                    stream: CALL_STREAM + self.calls % 2,
+                    number: self.calls + 1,
+                    floor: 0,
+                    copy: 0,
+                    before: 0,
+                    count: 1,
+                    item: Item::Write(Reader::new(&item).ask_write(&mut keys).unwrap()),
+                };
+                self.g.step(&mut self.c, Input::Asks(&[kernel::Ask { reply: token, parts }]), &mut self.fx);
+                let said: Vec<(Reply, u8)> = self.fx.answers.iter().map(|a| (a.reply, a.code)).collect();
+                assert_eq!(said, [(token, RETRY)], "the ask behind the live call is refused retry, at once");
+            }
             // A call, in the other of the calls' two streams than the call
             // before it, on a known key's row.
             self.calls += 1;
