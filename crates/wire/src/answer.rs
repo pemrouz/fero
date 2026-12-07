@@ -31,15 +31,24 @@
 //! ([`Refused::NotZero`]); the groups, a `varint` count, each a group
 //! number (`u16`), an incarnation (`varint`), a `varint` count of members,
 //! each a peer id (`u64`), a member id (`id16`) and an address (`text`),
-//! then the leader hint, a member index (`u8`), 255 for none. A layout's
-//! runs each hold a slot or more, rise, do not overlap and end by slot
-//! 4,095 ([`Refused::BadLayout`]); a leader hint is below its group's count
-//! of members, or 255 ([`Refused::BadCode`]).
+//! then the leader hint, a member index (`u8`), 255 for none.
+//!
+//! **The layout's one legal form** (a builder's reading of SHAPES 1, sent
+//! to the page): slice 1 has no slot table in a home log (SHAPES 8), so
+//! the answer is the client's whole map. (Section 8's table may leave out
+//! the slots of the home group, but field 12 names no home group's number,
+//! so a gap here could not be read.) Its runs cover slots 0 to 4,095
+//! once each, in order, from slot 0, each holding a slot or more; two runs
+//! next to each other name two groups, since one group's two runs would be
+//! a second form of one run; the groups' numbers strictly rise; and every
+//! run names a group the list holds. Any other layout is refused
+//! ([`Refused::BadLayout`]). A leader hint is below its group's count of
+//! members, or 255 ([`Refused::BadCode`]).
 
 use alloc::vec::Vec;
 
 use crate::frame::{begin_message, end_message, ANSWER};
-use crate::num::{put_u16, put_u64, put_varint, Reader};
+use crate::num::{ix, put_u16, put_u64, put_varint, Reader};
 use crate::slot::SLOTS;
 use crate::text::put_text;
 use crate::value::Keys;
@@ -322,9 +331,12 @@ impl<'a> Reader<'a> {
     ///
     /// # Errors
     /// [`Refused::NotZero`] for a method count or a slot version that is
-    /// not 0; [`Refused::BadLayout`] for a run of no slot, runs that do not
-    /// rise or overlap, or a run past slot 4,095; [`Refused::BadCode`] for a
-    /// leader hint past its members; and as the readers of each part.
+    /// not 0; [`Refused::BadLayout`] for a layout in any form but its one
+    /// legal form (a run of no slot, a gap, an overlap, a run past slot
+    /// 4,095, a layout that ends short, two touching runs of one group,
+    /// groups whose numbers do not strictly rise, or a run whose group is
+    /// not listed); [`Refused::BadCode`] for a leader hint past its
+    /// members; and as the readers of each part.
     pub fn check_answer(&mut self) -> Result<CheckAnswer<'a>, Refused> {
         let mut r = *self;
         let resource = r.take16()?;
@@ -333,24 +345,46 @@ impl<'a> Reader<'a> {
         if r.varint()? != 0 {
             return Err(Refused::NotZero);
         }
+        // The runs: each starts where the last ended, from slot 0, holds a
+        // slot or more, and names another group than the run before it;
+        // the last ends at slot 4,095. So the layout covers every slot once,
+        // in the one form with no run split in two.
         let runs = r.varint()?;
         let first = r;
         let mut next = 0u64;
+        let mut before: Option<u16> = None;
         for _ in 0..runs {
             let run = r.layout_run()?;
-            // A length past the slots left is refused before any sum, so a
-            // length near 2^64 cannot overflow it.
-            let room = u64::from(SLOTS).saturating_sub(u64::from(run.first));
-            if run.len == 0 || u64::from(run.first) < next || run.len > room {
+            if u64::from(run.first) != next || run.len == 0 || run.len > u64::from(SLOTS) - next {
                 return Err(Refused::BadLayout);
             }
-            next = u64::from(run.first) + run.len;
+            if before == Some(run.group) {
+                return Err(Refused::BadLayout);
+            }
+            before = Some(run.group);
+            next += run.len;
+        }
+        if next != u64::from(SLOTS) {
+            return Err(Refused::BadLayout);
         }
         let layout = Layout { left: runs, r: Reader::new(r.since(first)) };
+        // The groups, their numbers strictly rising; each run's group is
+        // one of them. A group's number is a `u16`, so one bit a number
+        // marks it listed.
         let count = r.varint()?;
         let first = r;
+        let mut listed = [0u64; 1024];
+        let mut last: Option<u16> = None;
         for _ in 0..count {
-            r.group_read()?;
+            let g = r.group_read()?;
+            if last.is_some_and(|l| g.number <= l) {
+                return Err(Refused::BadLayout);
+            }
+            last = Some(g.number);
+            listed[ix(u32::from(g.number >> 6))] |= 1 << (g.number & 63);
+        }
+        if layout.into_iter().any(|run| listed[ix(u32::from(run.group >> 6))] & (1 << (run.group & 63)) == 0) {
+            return Err(Refused::BadLayout);
         }
         let groups = Groups { left: count, r: Reader::new(r.since(first)) };
         let bytes = r.since(*self);

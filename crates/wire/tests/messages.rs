@@ -345,20 +345,41 @@ fn huge_numbers_anywhere_are_read_strictly() {
 }
 
 /// A layout run's length near 2^64, or a first slot past 4,095, is refused
-/// by name: the sum of the two is never made.
+/// by name: the sum of the first slot and the length is never made. Each
+/// layout is one run, or a run of slots 0 to 2,047 then the run tried.
 #[test]
 fn a_layout_run_of_any_length_is_refused_not_a_panic() {
-    for (first, len) in [(4095u16, u64::MAX - 100), (0, u64::MAX), (1, u64::MAX), (4096, 1), (u16::MAX, u64::MAX)] {
-        // Fields 1 to 3 and 11, then field 12: the resource, version 1,
-        // incarnation 0, no method, one run, then one group of no member.
-        let mut b = vec![3, 0, 0, 0];
-        b.extend_from_slice(&RES);
-        b.extend_from_slice(&[1, 0, 0, 1]);
-        b.extend_from_slice(&first.to_le_bytes());
-        put_varint(&mut b, len);
-        b.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
-        b.extend_from_slice(&[1, 0, 0, 0, 0, 255]);
-        assert_eq!(again(&msg(ANSWER, answer::HAS_CHECK, &b)), Err(Refused::BadLayout), "first {first}, length {len}");
+    let tried = [
+        (4095u16, u64::MAX - 100),
+        (0, u64::MAX),
+        (1, u64::MAX),
+        (2048, u64::MAX - 100),
+        (4096, 1),
+        (u16::MAX, u64::MAX),
+    ];
+    for (first, len) in tried.into_iter().chain([(2048, 2048)]) {
+        for lead in [false, true] {
+            // Fields 1 to 3 and 11, then field 12: the resource, version 1,
+            // incarnation 0, no method, the runs, then groups 0 and 1 of no
+            // member.
+            let mut b = vec![3, 0, 0, 0];
+            b.extend_from_slice(&RES);
+            b.extend_from_slice(&[1, 0, 0, if lead { 2 } else { 1 }]);
+            if lead {
+                b.extend_from_slice(&[0, 0, 0x80, 0x10, 0, 0, 0, 0, 0, 0]);
+            }
+            b.extend_from_slice(&first.to_le_bytes());
+            put_varint(&mut b, len);
+            b.extend_from_slice(&[1, 0, 0, 0, 0, 0]);
+            b.extend_from_slice(&[2, 0, 0, 0, 0, 255, 1, 0, 0, 0, 255]);
+            let got = again(&msg(ANSWER, answer::HAS_CHECK, &b));
+            if lead && (first, len) == (2048, 2048) {
+                // The legal layout these bytes are drawn from.
+                assert!(got.is_ok());
+            } else {
+                assert_eq!(got, Err(Refused::BadLayout), "first {first}, length {len}, lead {lead}");
+            }
+        }
     }
 }
 
@@ -466,27 +487,38 @@ fn each_refusal_is_named() {
     cases.push((ans(answer::HAS_CHECK, answer::WRONG_CLUSTER, &[0]), Refused::BadFlags));
     cases.push((msg(ANSWER, 0, &[3, 3, 0, 0]), Refused::BadCode));
     // A check's answer: methods, a slot version, a layout and a leader.
-    let check_answer = |methods: u8, runs: &[(u16, u8, u32)], leader: u8| {
+    // Each run is a first slot, a length, a group and a slot version; the
+    // one group listed is group 0.
+    let check_answer = |methods: u8, runs: &[(u16, u64, u16, u32)], leader: u8| {
         let mut b = vec![3, 0, 0, 0];
         b.extend_from_slice(&RES);
         b.extend_from_slice(&[1, 0, methods, u8::try_from(runs.len()).unwrap()]);
-        for &(first, len, version) in runs {
+        for &(first, len, group, version) in runs {
             b.extend_from_slice(&first.to_le_bytes());
-            b.push(len);
-            b.extend_from_slice(&[0, 0]);
+            put_varint(&mut b, len);
+            b.extend_from_slice(&group.to_le_bytes());
             b.extend_from_slice(&version.to_le_bytes());
         }
         b.extend_from_slice(&[1, 0, 0, 0, 0, leader]);
         msg(ANSWER, answer::HAS_CHECK, &b)
     };
-    assert!(again(&check_answer(0, &[(0, 16, 0)], 255)).is_ok());
-    cases.push((check_answer(1, &[(0, 16, 0)], 255), Refused::NotZero));
-    cases.push((check_answer(0, &[(0, 16, 1)], 255), Refused::NotZero));
-    cases.push((check_answer(0, &[(0, 0, 0)], 255), Refused::BadLayout));
-    cases.push((check_answer(0, &[(8, 16, 0), (0, 4, 0)], 255), Refused::BadLayout));
-    cases.push((check_answer(0, &[(0, 16, 0), (15, 4, 0)], 255), Refused::BadLayout));
-    cases.push((check_answer(0, &[(4090, 16, 0)], 255), Refused::BadLayout));
-    cases.push((check_answer(0, &[(0, 16, 0)], 0), Refused::BadCode));
+    assert!(again(&check_answer(0, &[(0, 4096, 0, 0)], 255)).is_ok());
+    cases.push((check_answer(1, &[(0, 4096, 0, 0)], 255), Refused::NotZero));
+    cases.push((check_answer(0, &[(0, 4096, 0, 1)], 255), Refused::NotZero));
+    for runs in [
+        &[(0, 0, 0, 0)][..],
+        &[],
+        &[(1, 4095, 0, 0)],
+        &[(0, 4095, 0, 0)],
+        &[(0, 4097, 0, 0)],
+        &[(0, 2049, 0, 0), (2048, 2048, 1, 0)],
+        &[(2048, 2048, 0, 0), (0, 2048, 1, 0)],
+        &[(0, 2048, 0, 0), (2048, 2048, 0, 0)],
+        &[(0, 4096, 1, 0)],
+    ] {
+        cases.push((check_answer(0, runs, 255), Refused::BadLayout));
+    }
+    cases.push((check_answer(0, &[(0, 4096, 0, 0)], 0), Refused::BadCode));
     // SUB: a selector, a mode, a one-time read in log mode, an empty key,
     // a cursor out of order, a slot past 4,095, a count past 4,096.
     let sub = |selector: u8, mode: u8, cursor: &[u8], key: &[u8]| {
