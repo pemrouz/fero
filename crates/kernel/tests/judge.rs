@@ -33,7 +33,7 @@ use kernel::judge::{ABSENT_ROW, CONFLICT, GAP, LEFT_OUT};
 use kernel::{Answer, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem};
 use wire::ask::{put_ask_write, AskParts, Guard};
 use wire::change::{put_steps, Step, Type};
-use wire::record::HAS_MARK;
+use wire::record::{HAS_MARK, MARK_STREAM};
 use wire::slot::slot_of;
 use wire::value::{put_value, Value, DEPTH_MAX};
 use wire::{Keys, Reader, Version};
@@ -94,6 +94,7 @@ struct A {
     copy: u64,
     count: u64,
     odd: Odd,
+    stream: u64,
 }
 
 /// A write of `value` to `row` at the field path `path`, numbered `number`
@@ -110,6 +111,7 @@ fn set(row: &'static str, path: &[&'static str], value: Value, number: u64) -> A
         copy: 0,
         count: 1,
         odd: Odd::None,
+        stream: 1,
     }
 }
 
@@ -133,6 +135,9 @@ impl A {
     }
     fn count(self, count: u64) -> A {
         A { count, ..self }
+    }
+    fn stream(self, stream: u64) -> A {
+        A { stream, ..self }
     }
     fn odd(self, odd: Odd) -> A {
         A { odd, ..self }
@@ -196,7 +201,7 @@ impl J {
             .map(|(a, b)| {
                 let write = Reader::new(b).ask_write(&mut keys).expect("a test's write reads strictly");
                 let parts = AskParts {
-                    stream: 1,
+                    stream: a.stream,
                     number: a.number,
                     floor: a.floor,
                     copy: a.copy,
@@ -504,6 +509,18 @@ fn a_count_above_1_and_a_mark_are_left_out() {
     left_out(&[set("x", &[], Value::Int(2), 2).count(2), set("x", &[], Value::Int(2), 2).odd(Odd::Mark)]);
     // A count of 0 is no ask's either.
     left_out(&[set("x", &[], Value::Int(2), 2).count(0)]);
+}
+
+/// A deriver's ask is left out until the kernel takes marks (stage M),
+/// whether it is marked as the law asks (bit 6 on a bit-63 stream) or not:
+/// a write on a deriver's stream would make a record with bit 6.
+#[test]
+fn a_deriver_s_stream_is_left_out_marked_or_not() {
+    let deriver = MARK_STREAM | (0x3_9cf6_1f15_2e4a << 12) | 7;
+    left_out(&[
+        set("x", &[], Value::Int(2), 1).stream(deriver),
+        set("x", &[], Value::Int(2), 1).stream(deriver).odd(Odd::Mark),
+    ]);
 }
 
 #[test]
