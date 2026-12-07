@@ -98,13 +98,13 @@ fn the_scripts_run_on_the_kernels_path_with_no_plant() {
 fn the_event_tables_are_green_and_a_rule_no_marker_holds_does_not_bite() {
     let (code, out) = run(&["kernel-events"]);
     assert_eq!(code, Some(0));
-    assert!(out.ends_with("ok kernel-events: 15 of 15 tables green\n"), "{out}");
+    assert!(out.ends_with("ok kernel-events: 20 of 20 tables green\n"), "{out}");
     // No marker holds this id, so switched off it changes nothing: no table
     // goes red, and the run says the rule does not bite.
     let (code, out) = run(&["kernel-events", "--off", "no-such-rule.1"]);
     assert_eq!(code, Some(1));
     assert!(out.contains("table new-copy (E12): green, and green with no-such-rule.1 off\n"), "{out}");
-    assert!(out.ends_with("FAIL kernel-events --off no-such-rule.1: no table goes red, of 15\n"), "{out}");
+    assert!(out.ends_with("FAIL kernel-events --off no-such-rule.1: no table goes red, of 20\n"), "{out}");
 }
 
 #[test]
@@ -118,7 +118,8 @@ fn each_rule_step_b4_marks_bites_in_the_apply_tables() {
     // loss's red as well, since each applies a batch and reads the rows
     // after: 6. Since step B8 the take's three tables apply and read the
     // notices or the rows after, and each goes red with each of the three
-    // off: 7, 8 and 9.
+    // off: 7, 8 and 9. Step D1's five tables of calls stay green with each
+    // off: a take record writes no row.
     for id in ["fold-all.1", "row-version.1", "row-store.1"] {
         let (code, out) = run(&["kernel-events", "--off", id]);
         assert_eq!(code, Some(0), "{out}");
@@ -135,7 +136,7 @@ fn each_rule_step_b4_marks_bites_in_the_apply_tables() {
             _ => 9,
         };
         assert!(
-            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 15 tables red\n")),
+            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 20 tables red\n")),
             "{id}: {out}"
         );
     }
@@ -205,11 +206,13 @@ fn each_rule_step_b7_marks_bites_in_its_events_table() {
     // tables each apply an entry the copy did not judge in its term. The
     // loss's and the cut's go red only through the site in the loss, so
     // here is where that site's marker bites (the kernel's design, 4.1). A
-    // new copy stays green.
+    // new copy stays green. Since step D1 a call's tables at a drop and at
+    // a loss go red with the first three too: each reads the answers of a
+    // write that waited beside the call, or the log end built again.
     let ids: [(&str, &[&str]); 4] = [
-        ("writer-judging.3", &["loss (E9)"]),
-        ("writer-judging.5", &["drop (E5)", "gain (E8)", "loss (E9)"]),
-        ("writer-judging.11", &["drop (E5)"]),
+        ("writer-judging.3", &["call-drop (E5)", "loss (E9)", "call-loss (E9)"]),
+        ("writer-judging.5", &["drop (E5)", "call-drop (E5)", "gain (E8)", "loss (E9)", "call-loss (E9)"]),
+        ("writer-judging.11", &["drop (E5)", "call-drop (E5)"]),
         ("row-store.9", &["apply-rows (E7)", "gain (E8)", "loss (E9)", "cut (E10)"]),
     ];
     for (id, tables) in ids {
@@ -221,7 +224,7 @@ fn each_rule_step_b7_marks_bites_in_its_events_table() {
         assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
         let reds = tables.len();
         assert!(
-            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 15 tables red\n")),
+            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 20 tables red\n")),
             "{id}: {out}"
         );
     }
@@ -239,8 +242,44 @@ fn each_rule_step_b8_marks_bites_in_its_events_table() {
         assert_eq!(code, Some(0), "{out}");
         assert!(out.contains(&format!("table {table}: green, and red with {id} off: ")), "{id}: {out}");
         assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
-        assert!(out.ends_with(&format!("ok kernel-events --off {id}: it bites: 1 of 15 tables red\n")), "{id}: {out}");
+        assert!(out.ends_with(&format!("ok kernel-events --off {id}: it bites: 1 of 20 tables red\n")), "{id}: {out}");
     }
+}
+
+#[test]
+fn each_rule_step_d1_marks_or_moves_bites_in_a_calls_table() {
+    // Step D1 (the kernel's design, 5.2 and 5.4 gate 10). It writes one
+    // site, `stream-numbers.5`'s in a call's take: off, no take record,
+    // and the table of a call taken goes red, as do the tables that take a
+    // call before what they show. It moves the stream check, which a call
+    // now goes through as a write does, with its three markers: off, the
+    // slot comes from the whole row key and the call is refused `gap`
+    // behind a write of another row; a copy of a taken call is taken
+    // again; a call past a gap is taken. The loss's, the drop's and the
+    // tail's markers run for a call's answers too. A new copy stays green.
+    let ids: [(&str, &[&str]); 8] = [
+        ("stream-numbers.5", &["call (E2)", "call-copy (E2)", "call-drop (E5)", "call-loss (E9)"]),
+        ("record-key.1", &["call (E2)"]),
+        ("stream-numbers.7", &["call-copy (E2)"]),
+        ("stream-numbers.6", &["call-gap (E2)"]),
+        ("writer-judging.3", &["call-loss (E9)"]),
+        ("writer-judging.5", &["call-drop (E5)", "call-loss (E9)"]),
+        ("writer-judging.11", &["call-drop (E5)"]),
+        ("writer-judging.10", &["call (E2)", "call-drop (E5)", "call-loss (E9)"]),
+    ];
+    for (id, tables) in ids {
+        let (code, out) = run(&["kernel-events", "--off", id]);
+        assert_eq!(code, Some(0), "{out}");
+        for table in tables {
+            assert!(out.contains(&format!("table {table}: green, and red with {id} off: ")), "{id}: {out}");
+        }
+        assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
+        assert!(out.contains(&format!("ok kernel-events --off {id}: it bites: ")), "{id}: {out}");
+    }
+    // The rule that makes a copy wait: off, a copy of a taken call is told
+    // `skipped` before the take record has committed.
+    let (_, out) = run(&["kernel-events", "--off", "stream-numbers.8"]);
+    assert!(out.contains("table call-copy (E2): green, and red with stream-numbers.8 off: "), "{out}");
 }
 
 #[test]
