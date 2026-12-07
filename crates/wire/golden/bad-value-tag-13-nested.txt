@@ -1,0 +1,6 @@
+= {"form":"value","refused":"MustUnderstand"}
+09     # SHAPES 4 tag 9 array
+02     # SHAPES 4 array: its count, 2
+05 02  # SHAPES 4 array: item 1, int 1
+0d     # SHAPES 11.2 array: item 2, value tag 13, a typed number array: past the base set, so its length follows; it must be understood (11.11); refused
+00     # SHAPES 11.2 its body's length, a varint, 0
