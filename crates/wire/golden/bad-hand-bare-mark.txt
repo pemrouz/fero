@@ -1,0 +1,10 @@
+= {"form":"hand-in","refused":"BadKind"}
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  # SHAPES 10.2 field 1 group: the resource id, 16 bytes, zero as the simulator's groups have
+01 00        # SHAPES 10.2 field 1 group: the group number, u16, 1
+07 00 00 00  # SHAPES 10.2 field 2 link: u32, 7
+03           # SHAPES 10.2 field 2 ask number: 3
+00           # SHAPES 10.2 field 3 outcome 0: the handler goes on
+01           # SHAPES 10.2 field 6 count: 1 change
+01           # SHAPES 10.2 field 6 the change's number in the run: 1
+48           # SHAPES 10.2 field 6 where a write's kind byte stands, as SHAPES 7.5 field 14: record kind 2 a bare mark, bit 6 a mark, which an ask may hold and a hand-in never; refused
+09 00        # SHAPES 7.5 field 14 a bare mark's output slot: u16, 9

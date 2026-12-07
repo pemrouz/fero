@@ -841,6 +841,21 @@ fn each_refusal_is_named() {
     cases.push((sub(2, 1, &[2, 3, 0, 0, 1, 9, 0, 0, 1], &[1, 1, 1, b'a']), Refused::BadCursor));
     cases.push((sub(2, 1, &[0], &[0]), Refused::EmptyKey));
     cases.push((sub(2, 1, &[0], &[2, 1, 1, b'a', 1, 1, b'b']), Refused::BadCount));
+    // The writer writes what it is given: two slots on a partition's link
+    // go out, and the reader refuses them.
+    let mut two = Vec::new();
+    put_sub(
+        &mut two,
+        5,
+        &RES,
+        flow::PARTITION,
+        flow::STATE,
+        0,
+        &[(3, v(0, 1)), (9, v(0, 1))],
+        Some(&[Step::Text("a")]),
+    )
+    .unwrap();
+    assert_eq!(again(&two), Err(Refused::BadCursor));
     // The cursor is read and checked before the key.
     cases.push((sub(2, 1, &[2, 3, 0, 0, 1, 9, 0, 0, 1], &[2, 1, 1, b'a', 1, 1, b'b']), Refused::BadCursor));
     // Only a partition's link names one slot: a one-time read's cursor is

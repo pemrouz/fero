@@ -10,7 +10,7 @@
 //! `state` and 2 `log`. Kinds 2 and 3 are state mode alone: a one-time
 //! read is a `SUB` in state mode (11.8), and slice 1 builds no partition's
 //! log read, since its one log reader, the deriver, reads its whole group
-//! (client DESIGN 2.10; the deriver's DESIGN 5), so until one is built it
+//! (client DESIGN 2.10; the deriver's DESIGN 2.1), so until one is built it
 //! does not decode. A partition's cursor names its slot alone (7.6 field
 //! 6), so it holds one slot at most, checked as the cursor is read; whether
 //! that slot is the partition's is `flow`'s to check, which knows the

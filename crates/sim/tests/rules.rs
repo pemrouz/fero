@@ -64,8 +64,8 @@
 //! defines, nor through a module `lead.rs` names that itself names the path
 //! (`lead_script` named `lead_path` until step B7, when it was made
 //! generic over the path): two such hops would pass, and only a
-//! reader of types would see them. Of the tests, only the slot test
-//! takes from `wire`.
+//! reader of types would see them. Of the tests, only the slot test and
+//! the test of a hand-in's two readers take from `wire`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1059,10 +1059,16 @@ fn the_shared_code_scan_can_fail() {
     assert_eq!(shared_code(&plain, open, &path), ["lead_plain_shapes.rs:1: a string or a comment that never closes"]);
 }
 
-/// The test files that name the crate `wire`, but the slot test, and those
-/// that name the crate `kernel`, any of them, as `file:line`. A test reaches
-/// the kernel only through the world's path (`sim::lead_kernel`), so a test
-/// that says it names no `wire` or `kernel` item is held to it.
+/// The two test files that may name the crate `wire`. The slot test holds
+/// the world's slot to the one SHAPES gives. The test of a hand-in's two
+/// readers holds `wire`'s reader and the plain codec's to each other: it
+/// reads the same bytes with both, and gives neither the other's code.
+const WIRE_TESTS: [&str; 2] = ["hand_readers.rs", "slot.rs"];
+
+/// The test files that name the crate `wire`, but [`WIRE_TESTS`]' two, and
+/// those that name the crate `kernel`, any of them, as `file:line`. A test
+/// reaches the kernel only through the world's path (`sim::lead_kernel`),
+/// so a test that says it names no `wire` or `kernel` item is held to it.
 fn wire_in_tests() -> Vec<String> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let mut files: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
@@ -1071,7 +1077,7 @@ fn wire_in_tests() -> Vec<String> {
     for file in &files {
         let name = file.file_name().unwrap().to_string_lossy().into_owned();
         let text = fs::read_to_string(file).unwrap();
-        if name != "slot.rs" {
+        if !WIRE_TESTS.contains(&name.as_str()) {
             out.extend(wire_in(&name, &text));
         }
         out.extend(named_in(&name, &text, "kernel"));
@@ -1098,16 +1104,33 @@ fn named_in(name: &str, text: &str, krate: &str) -> Vec<String> {
 }
 
 #[test]
-fn only_the_slot_test_takes_from_wire_and_none_from_kernel() {
+fn only_the_slot_and_two_readers_tests_take_from_wire_and_none_from_kernel() {
     // The plain codec's golden test and the world test that runs the plain
     // model in SHAPES's form read no `wire` code, so a mistake of wire's
     // cannot pass through them. The kernel's path tests reach the kernel
     // only through the world, so they name no `kernel` item either.
     let found = wire_in_tests();
-    assert!(found.is_empty(), "a test names wire (but the slot test) or kernel: {}", found.join(", "));
-    let slot = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/slot.rs")).unwrap();
+    assert!(
+        found.is_empty(),
+        "a test names wire (but the slot test and the two readers') or kernel: {}",
+        found.join(", ")
+    );
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let slot = fs::read_to_string(tests.join("slot.rs")).unwrap();
     let lines = lex(&slot).unwrap();
     assert!(lines.iter().any(|(_, bare)| names_crate(bare, "wire")), "the scan finds no wire in the slot test");
+    // The test of a hand-in's two readers takes two things from `wire`,
+    // each by one `use`: the hand-in's reader and the room for keys it
+    // reads into. Any other line that names `wire` there is reported.
+    let readers = fs::read_to_string(tests.join("hand_readers.rs")).unwrap();
+    let named = wire_in("hand_readers.rs", &readers);
+    let taken: Vec<&str> = readers
+        .lines()
+        .enumerate()
+        .filter(|(i, _)| named.contains(&format!("hand_readers.rs:{}", i + 1)))
+        .map(|(_, line)| line.trim())
+        .collect();
+    assert_eq!(taken, ["use wire::hand;", "use wire::Keys;"], "the two readers' test takes more from wire");
     // The crate in a `use` group, or renamed, is seen.
     let grouped = [
         "use {core::cmp::max, wire as w};",

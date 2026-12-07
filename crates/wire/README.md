@@ -3,9 +3,10 @@
 The bytes of [SHAPES](../../spec/SHAPES.md), and nothing else. This crate
 writes and reads the byte forms the page fixes: numbers and text, a
 partition's slot, a version, a cursor, a value, a change, a record, a batch
-and its checksum, and on the wire a frame and the link messages of slice
-1a, the parts of an ask the judge reads among them. It also holds the edit
-laws on value bytes: setting or removing a field inside a value.
+and its checksum, on the wire a frame and the link messages of slice 1a,
+the parts of an ask the judge reads among them, and a hand-in. It also
+holds the edit laws on value bytes: setting or removing a field inside a
+value.
 
 It holds no state and makes no decision. The kernel decides and calls this
 crate for bytes, so the rule markers live in the [kernel](../kernel), and
@@ -33,11 +34,12 @@ The forms come in slice 1a, a few at a time, in the order of the kernel's
 | `src/answer.rs` | 7.5 | `ANSWER` in its one legal form (a code 0 or one of 11.7's 72; which flags go with which code; fields 6 to 9 present exactly with the codes that carry them; field 11 in every answer), and the resource check's answer: the layout as the whole map (runs from slot 0 covering every slot once, in order, two touching runs never of one group, every run's group listed), and the groups, their numbers strictly rising, each with its members and a leader hint that names one of them or none |
 | `src/flow.rs` | 7.6 | `SUB` (selectors 1, 2 and 3: the whole resource, a partition's link and a one-time read, the last two in state mode alone, with the partition's key of one step, and a partition's link with a cursor of one slot at most; modes 1 and 2, the cursor), `SNAP` (format 1, its part in its flags, its place with its last part, a `u32` count of rows filled in last, rows of key, version and one value), `DELTA` (the slots touched, at least one, then at least one run: a time step, a count of at least one and the records, each read strictly as 5.2, then walked by their structure) and `END` (the codes 7.6 names, `where` with `moved`, the earliest place with `expired`) |
 | `src/tape.rs` | 6.2, 10.1, 10.4, 11.10 | the recorder's tape (`spec/RECORDER.md`): the file's header (file kind 3, version 1), each event as a kind, a length and a body, written and read strictly, every call's input as 10.1 draws it (a listen's field paths, a read's operands by its form, an open's name and options); a frame, a `HELLO`, a `SUB` or `END` message and the hand-in buffer carried whole, a frame and a message checked only for being one whole one by their length; a Raft fact's batches by journal pointer (one at most for an entry to apply, none for the four facts that hold none), and for a gained or dropped tail its entries that hold no batch, by index and term, inside the tail; the whole file's read cuts a torn last event and says how many bytes it cut, and refuses any other wrong byte, saying where; a running FNV-1a 64 for the effects digest. Its reasons for refusal are its own, `tape::Bad`, with a field's refusal inside. Golden files `tape-*` and `bad-tape-*`, read by `tests/tape.rs` |
+| `src/hand.rs` | 10.2 | a hand-in, what one turn of one ask's app code hands down: the group (18 bytes; all zero is group "none", a root call's end), the ask it answers, how the turn ended (0 goes on, 1 ended with its return value, 2 refused with its code and its reason), a count that is always there, then each change as its number in the run and one write of an ask; `put_hand_in` and `put_number` write it, with `ask::put_ask_write` for each write; the read is strict and in place and takes one legal form (`BadHand` for an outcome past 2, a refusal code of 0 or one SHAPES 11.7 does not name, a change after a code other than `threw`, a number of 0 or not above the one before it, and group "none" with outcome 0 or with a change; `BadMark` for a marked write; `BadKind` for a bare mark; `Trailing` for a byte after the last change, where the bytes hold one hand-in); once read, its changes are walked by their structure, with no room for keys |
 
 Tags 9 and 10 (an array and bytes) came in step A3, ahead of the
 design's B11, because the edits' laws need values that hold them. Step A4
-brought the change, the record, the batch and the ask's parts, and step
-B11 the float.
+brought the change, the record, the batch and the ask's parts, step
+B11 the float, and step D2's wire half the hand-in.
 
 ## Changes, records, batches and asks
 
@@ -74,6 +76,17 @@ its reader, the room's type and its maker, and the deep compare
 past 16. An item is left out from its first line to the bracket that
 closes it, so the room's other methods, its push and its sort, are
 scanned.
+No read makes a room for keys of its own: such a room takes a block at
+the first wide object, and no caller could keep it warm. The scan refuses
+every way to make one in the files it reads, by the shape of the code.
+`Keys` is named only as the room a caller gives (`&mut Keys`), in a `use`
+line that gives it no second name, and at the head of its own `impl`; no
+line says `default` but the few the test lists, none of which makes a
+room; none says `mem::`; and the room's `impl` says `Self` only in its
+one maker. So `Keys::new()`, `Keys::default()`, `Default::default()`, a
+literal, `mem::take` and a second name for the type are all refused, and
+the test plants each to show it. The scan reads text, so a maker in a
+file it does not read is not seen.
 It checks that a writer given a buffer with room keeps the buffer's
 block and capacity, and that a warm room keeps its block across reads
 of objects 17, 40 and 300 keys wide and of objects within objects.
@@ -98,7 +111,7 @@ nearly 1 MB fits a batch is SHAPES question 27, settled in slice 1.
 Each reader has a seeded test over random bytes and over bytes mutated
 from good ones: a read is refused by name, or it took the one legal form
 its writer gives (`tests/change.rs`, `record.rs`, `batch.rs`, `ask.rs`,
-`frame.rs`, `messages.rs`).
+`frame.rs`, `messages.rs`, `hand.rs`).
 
 ## The link messages
 
@@ -134,6 +147,84 @@ and none panics. `tests/frame.rs` does the
 same for frames, `tests/cursor.rs` for cursors, and `tests/alloc.rs`
 checks that the writers keep the buffer's block and the reads a warm
 room's.
+
+## A hand-in
+
+A hand-in is what one turn of one ask's app code hands down to the kernel
+(SHAPES 10.2): the group whose log takes it, the ask it answers, how the
+turn ended, and the changes the handler made, each with its number in the
+run. The kernel's stage D reads one at its door (the kernel's design, 2.4
+and section 6, step D2). `src/hand.rs` holds the bytes only. The kernel's
+half of step D2 is not built.
+
+The writers lay a hand-in in parts. `put_hand_in` writes fields 1 to 5 and
+the count of changes. The caller then writes each change: `put_number`,
+then `ask::put_ask_write`. The writers write what they are given, legal or
+not; the strict read is the check.
+
+The read takes one legal form. SHAPES 10.2 gives the reason for each law:
+
+- The outcome is 0, 1 or 2, and it says which fields follow it.
+- A refusal code is one SHAPES 11.7 names (`answer::is_named`), and never
+  0: it goes out in an `ANSWER`, whose reader refuses any other code. And
+  only `threw` comes with changes: after any other code the count is 0.
+  Both are refused `BadHand`. The read goes by 11.7's draft numbers, which
+  `answer.rs` holds; if SHAPES question 19 moves one, it moves there. The
+  count and the reason are still always in the bytes after outcome 2.
+- A change's number in the run is 1 or more, and above the number before
+  it in the same hand-in. The numbers may skip. That they also rise from
+  one hand-in of a run to the next is the kernel's to check: no hand-in
+  carries the run's last number.
+- A hand-in holds no mark. A marked write is refused `BadMark` and a bare
+  mark `BadKind`, the names they have in a record and an ask.
+- Group "none" is field 1 with all 18 bytes zero: a root call's end. It
+  hands down only an end, so outcome 1 or 2 and no change. The read
+  refuses the rest, so no caller has to remember it.
+- `hand::read` takes bytes that hold one hand-in, as the kernel's door is
+  given them, and refuses a byte after the last change (`Trailing`).
+  `Reader::hand_in` reads one from the front of longer bytes.
+
+One new name, `BadHand`, covers the faults of a hand-in's own fields, as
+`BadOutcome` does for a record's. Like every `Refused`, it names a fault
+in the bytes, inside one process. It is no refusal code of SHAPES 11.7.
+
+Once read, a hand-in's changes are walked by their structure
+(`HandIn::writes`). The read checked every value, so the walk checks none
+again and takes no room for keys. For that, `ask.rs` holds a twin of the
+strict read of an ask's write and one of its guard, which step over
+values (`ask_write_by_structure`). The strict readers stand apart from
+the twins and are as they were, so an ask on the plain write path is read
+by the code that read it before.
+
+The walk never panics. Were a twin ever to refuse what the strict read
+took, the walk would end early, with fewer changes than `count()` says,
+and name no fault. Every walk of the crate over bytes already read ends
+so (`batch.rs`, `change.rs`, `cursor.rs`, `flow.rs`), and this one
+follows them. It cannot happen: a `HandIn` is made only by the strict
+read, which read every change, and a twin steps over the bytes the
+strict reader checked. Three tests hold the walk's length to the count.
+`the_walk_gives_what_the_strict_read_gave` walks the values a twin
+steps over without the strict checks. The three seeded tests walk every
+hand-in they take, and fail on a walk that falls short. `tests/golden.rs`
+does the same for every good file.
+
+`tests/hand.rs` checks each outcome with and without changes, each
+refusal by name, that a refused read leaves the reader where it was, that
+every part read is a slice of the bytes, and that the walk gives what the
+strict read gave. It holds every refusal code of the byte against a table
+of its own, typed from SHAPES 11.7: a named code reads, only `threw` reads
+with changes, and `answer::is_named` names the same codes. Every hand-in
+a method sends (server/DESIGN.md 2.9) reads. Three seeded tests read
+random bytes, good bytes with one byte changed, cut or added, and good
+hand-ins whose code is drawn from the whole byte: each is refused by name
+or is the one legal form. `tests/alloc.rs` scans `hand.rs` and checks that the writers
+keep the buffer's block and the read a warm room's. The golden files of
+the form `hand-in` (`golden/hand-*.txt` and `golden/bad-hand-*.txt`, 39
+files) are read by `tests/golden.rs` and by the simulator's plain codec,
+whose reader is written from the page alone. The simulator also holds the
+two readers to each other over 1.2 million seeded hand-ins, legal and
+bent: they must take the same bytes and refuse the same bytes
+(`crates/sim/tests/hand_readers.rs`).
 
 ## The edits and `data` 5
 
@@ -224,8 +315,10 @@ refused by name. Each `bad-` file holds one fault, so every reader must
 name it as the file does. SHAPES fixes no order in which a reader checks,
 so two readers may name bytes with more than one fault differently, as
 `wire` and the plain codec do (a record's kind against its flags, an
-outcome key's step against the outcome); they must still refuse the same
-bytes. Every file has a case there, and every case a file. The
+outcome key's step against the outcome, and a hand-in, which `wire`
+checks as it reads and the plain codec reads whole and then judges); they
+must still refuse the same bytes. Every file has a case there, and every
+case a file. The
 simulator's plain codec reads the same files with a reader of its own
 (`crates/sim/tests/plain_shapes.rs`, since step A5), and the
 TypeScript client's codec does too. The link messages' files are told
@@ -242,7 +335,11 @@ value, a step, a guard, an outcome and a record's body are each an array
 whose first item names the kind: `["int","5"]`, `["text","u1"]`,
 `["object",[["a",["null"]]]]`. A record's and an ask write's `mark` is
 `true` when bit 6 is set, and a bare mark's body is `["mark","9"]`, its
-output slot; an ask's bare mark is its own form, `ask-mark`. The lines were first printed from the
+output slot; an ask's bare mark is its own form, `ask-mark`. A hand-in
+(`hand-in`) gives its group as `resource` and `group`, its outcome as
+`["goes"]`, `["ended", value]` or `["refused", code, value]`, and each
+change as its `number`, `change` and `guard`, with no `mark`: a hand-in
+holds none. The lines were first printed from the
 test's table of meanings, which is written by hand, and the test checks
 each file's line against that table (`tests/golden.rs`, module `json`).
 
@@ -299,9 +396,10 @@ list is `[{"slot":"3","at":{"epoch":"0","seq":"7"}},...]`):
 - `ping`: `clock`, `draining`, `retiring`.
 - `ask`: `ask`, `kind` (`write`, `call` or `hint`), `resource`, `check`
   (`name`, `version`, `incarnation`), `stream`, `number`, `floor`,
-  `copy`, `call_id`, `time_left`, `before`, `stage`, `rows` and `path` (field 12's
-  two lists), `count`, `items` (each `["write",{change, guard, mark}]` as
-  an `ask-write` file's, or `["mark","9"]`), `call` (`method`, `arg`).
+  `copy`, `call_id`, `time_left`, `before`, `stage`, `rows` and `path`
+  (field 12's two lists), `count`, `items` (each
+  `["write",{change, guard, mark}]` as an `ask-write` file's, or
+  `["mark","9"]`), `call` (`method`, `arg`).
 - `answer`: `ask`, `stage`, `code`, `version`, `skipped`, `retry_after`,
   `where`, `current`, `reason`, `result`, `methods`, `check`
   (`resource`, `version`, `incarnation`, `layout` of `first`, `len` and

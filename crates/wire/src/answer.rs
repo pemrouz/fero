@@ -69,6 +69,9 @@ pub const HAS_VERSION: u8 = 1 << 3;
 
 /// Code 0: done.
 pub const DONE: u8 = 0;
+/// `threw` (11.7): app code threw. In a hand-in it is the one refusal code
+/// that comes with changes (SHAPES 10.2 field 4).
+pub const THREW: u8 = 56;
 /// `wrong-cluster` (11.7): a failed resource check.
 pub const WRONG_CLUSTER: u8 = 124;
 /// A leader hint that names no member.
