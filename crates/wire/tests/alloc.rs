@@ -524,6 +524,7 @@ fn the_link_message_writers_keep_the_buffer_s_block_and_the_reads_a_warm_room() 
         number: 4,
         floor: 2,
         copy: 0,
+        call_id: 7,
         time_left: 5000,
         before: 3,
         stage: 0,
@@ -555,6 +556,7 @@ fn the_link_message_writers_keep_the_buffer_s_block_and_the_reads_a_warm_room() 
         frame::end_message(&mut buf, m, 0).unwrap();
         put_answer(&mut buf, &done).unwrap();
         put_sub(&mut buf, 1, &[7; 16], flow::WHOLE, flow::STATE, 0, &at, None).unwrap();
+        put_sub(&mut buf, 2, &[7; 16], flow::PARTITION, flow::STATE, 0, &at[..1], Some(&[Step::Text("u1")])).unwrap();
         let m = begin_snap(&mut buf, 1, true, true, &at);
         put_row(&mut buf, &key, at[0].1, &v);
         put_row(&mut buf, &key, at[1].1, &v);
@@ -588,7 +590,7 @@ fn the_link_message_writers_keep_the_buffer_s_block_and_the_reads_a_warm_room() 
             }
             n += 1;
         }
-        assert_eq!(n, 80);
+        assert_eq!(n, 90);
     };
     let mut keys = Keys::new();
     read_all(&mut keys);

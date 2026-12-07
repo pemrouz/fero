@@ -1,0 +1,3 @@
+= {"form":"value","refused":"MustUnderstand"}
+ff  # SHAPES 11.2 value tag 255: past the base set and kept for nothing, so its length follows; every value tag must be understood (11.11); refused
+00  # SHAPES 11.2 its body's length, a varint, 0

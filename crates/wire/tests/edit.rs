@@ -362,6 +362,8 @@ fn bytes_that_do_not_parse_are_refused_by_name() {
         (&[0x01, 0x01], Refused::Trailing),
         (&[0x06, 0, 0, 0, 0, 0, 0, 0, 0], Refused::IntAsFloat),
         (&[0x00], Refused::BadTag),
+        (&[0x0b, 0x00], Refused::MustUnderstand),
+        (&[0x08, 0x01, 0x01, 0x61, 0x0c, 0x00], Refused::MustUnderstand),
         (&[0x08, 0x01, 0x01, 0x61, 0x06], Refused::PastEnd),
         (&[0x08, 0x01, 0x01, 0x61, 0x06, 0, 0, 0, 0, 0, 0, 0xf8, 0xff], Refused::OtherNan),
         (&[0x09, 0x02, 0x01], Refused::PastEnd),

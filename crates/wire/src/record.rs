@@ -25,7 +25,9 @@
 //! [`Body::Skipped`]. 3 (an expiry, slice 4), 4 (a system record, whose
 //! bodies are not drawn yet: SHAPES question 13) and 7 must be understood,
 //! and this reader does not read them yet: [`Refused::MustUnderstand`].
-//! So is change type 3, the one free code, in a record of any kind.
+//! So is change type 3, the one free code, in a record of any kind, and a
+//! value tag past the base set, 11 and up, in a change's value (SHAPES
+//! 11.2).
 //!
 //! **Marks** (SHAPES 5.2 fields 2, 5 and 6; the deriver's design, 3). A
 //! deriver reader writes on a stream of its own: bit 63 set, the low 51 bits

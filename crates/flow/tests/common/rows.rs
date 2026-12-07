@@ -3,7 +3,7 @@
 use alloc::collections::BTreeMap;
 
 use flow::{Dials, Effect, Effects, Input, Piece, RingAt};
-use wire::flow::{BAD_CURSOR, EXPIRED, LOG, RETRY};
+use wire::flow::{BAD_CURSOR, LOG, RETRY};
 use wire::frame::Splice;
 use wire::value::Keys;
 use wire::Version;
@@ -25,7 +25,6 @@ pub const ROWS: &[(&str, Row)] = &[
     ("cursor_below_floor_gets_picture", cursor_below_floor_gets_picture),
     ("log_from_now", log_from_now),
     ("log_cursor_gets_batches_whole_in_order", log_cursor_gets_batches_whole_in_order),
-    ("log_below_floor_expires", log_below_floor_expires),
     ("batches_before_loaded_join_the_ring", batches_before_loaded_join_the_ring),
     ("end_drops_the_subscription", end_drops_the_subscription),
     ("every_subscriber_gets_each_batch", every_subscriber_gets_each_batch),
@@ -80,14 +79,57 @@ pub const ROWS: &[(&str, Row)] = &[
     ("sub_on_a_closing_link_is_not_taken", sub_on_a_closing_link_is_not_taken),
     ("seeded_runs_keep_every_record", seeded_runs_keep_every_record),
     ("last_subscriber_behind_gets_each_batch", last_subscriber_behind_gets_each_batch),
+    ("partition_gets_its_records_only", partition_gets_its_records_only),
+    ("partition_batch_without_it_is_no_run", partition_batch_without_it_is_no_run),
+    ("partition_part_built_once", partition_part_built_once),
+    ("partition_checks_end_bad_cursor", partition_checks_end_bad_cursor),
+    ("partition_picture_then_runs", partition_picture_then_runs),
+    ("partition_reads_its_own_floor", partition_reads_its_own_floor),
+    ("partition_dropped_batch_kept_as_its_part", partition_dropped_batch_kept_as_its_part),
+    ("partition_late_joiner_makes_its_part", partition_late_joiner_makes_its_part),
+    ("partition_run_keeps_outcomes_not_marks", partition_run_keeps_outcomes_not_marks),
+    ("partition_is_its_step_tag_and_bytes", partition_is_its_step_tag_and_bytes),
+    ("partition_keeps_only_parts_with_records", partition_keeps_only_parts_with_records),
+    ("partition_walks_once_a_hold", partition_walks_once_a_hold),
+    ("partition_late_walk_builds_only_held_parts", partition_late_walk_builds_only_held_parts),
+    ("partition_miss_walks_once_and_lets_go", partition_miss_walks_once_and_lets_go),
+    ("partition_held_through_overflow_and_down", partition_held_through_overflow_and_down),
+    ("partition_let_go_and_held_again", partition_let_go_and_held_again),
+    ("one_time_read_leaves_the_members", one_time_read_leaves_the_members),
+    ("ring_counts_what_it_keeps", ring_counts_what_it_keeps),
+    ("late_parts_count_from_their_walk", late_parts_count_from_their_walk),
+    ("part_touched_is_its_own_slot", part_touched_is_its_own_slot),
+    ("part_takes_a_row_key_of_two_steps", part_takes_a_row_key_of_two_steps),
+    ("spliced_partition_frame_is_the_whole_frame", spliced_partition_frame_is_the_whole_frame),
+    ("log_below_floor_needs_the_log", log::log_below_floor_needs_the_log),
+    ("log_feed_then_joins_the_ring", log::log_feed_then_joins_the_ring),
+    ("log_feed_skips_up_to_the_cursor", log::log_feed_skips_up_to_the_cursor),
+    ("log_feed_with_nothing_past_joins_past_the_cursor", log::log_feed_with_nothing_past_joins_past_the_cursor),
+    ("log_cut_past_the_cursor_expires", log::log_cut_past_the_cursor_expires),
+    ("log_first_past_to_expires", log::log_first_past_to_expires),
+    ("log_first_at_to_joins_at_once", log::log_first_at_to_joins_at_once),
+    ("log_drop_during_the_feed_moves_to", log::log_drop_during_the_feed_moves_to),
+    ("log_drop_before_log_from_moves_to", log::log_drop_before_log_from_moves_to),
+    ("log_feed_out_of_order_retries", log::log_feed_out_of_order_retries),
+    ("log_feed_replay_is_passed_over", log::log_feed_replay_is_passed_over),
+    ("log_feed_bad_batch_retries_and_faults", log::log_feed_bad_batch_retries_and_faults),
+    ("log_feed_empty_entry_goes_nowhere", log::log_feed_empty_entry_goes_nowhere),
+    ("log_to_when_the_ring_is_empty", log::log_to_when_the_ring_is_empty),
+    ("log_from_again_after_a_cut", log::log_from_again_after_a_cut),
+    ("log_feed_for_a_reader_not_reading_is_passed_over", log::log_feed_for_a_reader_not_reading_is_passed_over),
+    ("past_cap_is_a_dial", log::past_cap_is_a_dial),
+    ("log_from_that_does_not_read_retries", log::log_from_that_does_not_read_retries),
+    ("log_started_reader_joins_at_to", log::log_started_reader_joins_at_to),
+    ("applied_past_the_next_index_is_a_fault", log::applied_past_the_next_index_is_a_fault),
+    ("seeded_log_reads_keep_every_record", log::seeded_log_reads_keep_every_record),
 ];
 
 /// An end on the local link: sub, code, and the earliest place's slots and
 /// sequences.
-type Ended = (u64, u8, Option<Vec<(u16, u64)>>);
+pub(super) type Ended = (u64, u8, Option<Vec<(u16, u64)>>);
 
 /// The local link's ends of a step.
-fn ended(fx: &Effects) -> Vec<Ended> {
+pub(super) fn ended(fx: &Effects) -> Vec<Ended> {
     fx.list
         .iter()
         .filter_map(|e| match e {
@@ -100,7 +142,7 @@ fn ended(fx: &Effects) -> Vec<Ended> {
 }
 
 /// The local link's batches of a step.
-fn batches(fx: &Effects) -> Vec<RingAt> {
+pub(super) fn batches(fx: &Effects) -> Vec<RingAt> {
     fx.list
         .iter()
         .filter_map(|e| match e {
@@ -114,7 +156,7 @@ fn end(sub: u64, code: u8) -> Msg {
     Msg::End { sub, code, earliest: None }
 }
 
-fn u1(seq: u64, time: u64) -> Vec<u8> {
+pub(super) fn u1(seq: u64, time: u64) -> Vec<u8> {
     batch(&[rec(seq, "u1", 1)], time)
 }
 
@@ -334,21 +376,6 @@ fn log_cursor_gets_batches_whole_in_order() -> Result<(), String> {
     let b4 = u1(4, T);
     let fx = apply(&mut l, &b4);
     same("later", batches(&fx), vec![RingAt { group: G, n: 3 }])
-}
-
-/// Log mode below the floor ends `expired`, the earliest place the ring's
-/// floors.
-fn log_below_floor_expires() -> Result<(), String> {
-    let mut l = links_with(Dials { ring_cap: 1, ..Dials::default() });
-    let (a, b) = (slot("u1"), slot("u2"));
-    load(&mut l, &[(a, 0), (b, 0)]);
-    for seq in 1..=3 {
-        apply(&mut l, &u1(seq, T));
-    }
-    let fx = log_sub(&mut l, 1, &[(a, 1), (b, 0)]);
-    same("ended", ended(&fx), vec![(1, EXPIRED, Some(vec![(a, 2), (b, 0)]))])?;
-    let fx = log_sub(&mut l, 2, &[(a, 2), (b, 0)]);
-    same("at the floor", batches(&fx), vec![RingAt { group: G, n: 2 }])
 }
 
 /// `subscribe.4`: batches applied before `Loaded` join the ring and are
@@ -575,7 +602,7 @@ fn bad_batch_ends_the_group() -> Result<(), String> {
 }
 
 /// A slot's sequences that skip raise its floor: the ring never held the
-/// records between.
+/// records between, so a log reader below it needs the log.
 fn gap_raises_the_floor() -> Result<(), String> {
     let mut l = links();
     let a = slot("u1");
@@ -583,7 +610,7 @@ fn gap_raises_the_floor() -> Result<(), String> {
     apply(&mut l, &u1(3, T));
     same("floors", l.floors(G), vec![(a, 2)])?;
     let fx = log_sub(&mut l, 1, &[(a, 1)]);
-    same("below", ended(&fx), vec![(1, EXPIRED, Some(vec![(a, 2)]))])?;
+    same("below", kinds(&fx), vec!["need-log"])?;
     let fx = log_sub(&mut l, 2, &[(a, 2)]);
     same("at", batches(&fx), vec![RingAt { group: G, n: 0 }])
 }
@@ -599,7 +626,7 @@ fn loaded_past_seen_raises_the_floor() -> Result<(), String> {
 
 /// The ring keeps its last batches under its cap, the newest always.
 fn ring_cap_drops_the_oldest() -> Result<(), String> {
-    let one = wire::num::len64(&u1(1, T));
+    let one = held(&u1(1, T));
     let mut l = links_with(Dials { ring_cap: 2 * one, ..Dials::default() });
     let a = slot("u1");
     load(&mut l, &[(a, 0)]);
@@ -741,7 +768,12 @@ fn ends_in(msgs: &[Msg]) -> Vec<(u64, u8)> {
 /// though their runs together pass the queue's cap.
 fn three_catch_ups_fit_one_link() -> Result<(), String> {
     let one = wire::num::len64(&u1(1, T));
-    let mut l = links_with(Dials { ring_cap: 6 * one, queue_cap: 4 * one, frame_budget: 2 * one, ..Dials::default() });
+    let mut l = links_with(Dials {
+        ring_cap: 6 * held(&u1(1, T)),
+        queue_cap: 4 * one,
+        frame_budget: 2 * one,
+        ..Dials::default()
+    });
     let a = slot("u1");
     load(&mut l, &[(a, 0)]);
     for seq in 1..=20 {
@@ -845,7 +877,7 @@ fn gap_of_one_raises_the_floor() -> Result<(), String> {
     apply(&mut l, &u1(2, T));
     same("floors", l.floors(G), vec![(a, 1)])?;
     let fx = log_sub(&mut l, 1, &[(a, 0)]);
-    same("below", ended(&fx), vec![(1, EXPIRED, Some(vec![(a, 1)]))])
+    same("below", kinds(&fx), vec!["need-log"])
 }
 
 /// A `Loaded` one past what flow saw raises the floor.
@@ -1002,7 +1034,7 @@ fn one_time_read_keeps_its_partition_only() -> Result<(), String> {
 /// The local link's batches are the right bytes after the ring drops
 /// some.
 fn local_batches_right_after_drops() -> Result<(), String> {
-    let one = wire::num::len64(&u1(1, T));
+    let one = held(&u1(1, T));
     let mut l = links_with(Dials { ring_cap: 2 * one, ..Dials::default() });
     load(&mut l, &[(slot("u1"), 0)]);
     log_sub(&mut l, 1, &[]);
@@ -1222,7 +1254,7 @@ fn named_rows(n: i64) -> Vec<(&'static str, u64, i64)> {
 /// keeps every one, in order.
 fn several_dropped_in_one_push_are_all_kept() -> Result<(), String> {
     let a = slot("u1");
-    let one = wire::num::len64(&u1(1, T));
+    let one = held(&u1(1, T));
     let mut l = links_with(Dials { ring_cap: 3 * one, ..Dials::default() });
     load(&mut l, &[(a, 0)]);
     sub(&mut l, L1, 1, &[(a, 0)]);
@@ -1386,10 +1418,10 @@ fn sub_on_a_closing_link_is_not_taken() -> Result<(), String> {
 }
 
 /// A small seeded number source, for the seeded rows.
-struct Seeds(u64);
+pub(super) struct Seeds(pub(super) u64);
 
 impl Seeds {
-    fn below(&mut self, n: u64) -> u64 {
+    pub(super) fn below(&mut self, n: u64) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
@@ -1398,20 +1430,23 @@ impl Seeds {
 }
 
 /// What one subscription got in a seeded run: the first batch it is owed,
-/// the records' sequences it got, and whether it ended.
+/// the records' sequences it got, whether it ended, and, for a partition's
+/// link, the partition's number among the run's keys.
 struct Got {
     from: usize,
     seqs: Vec<u64>,
     ended: bool,
+    key: Option<usize>,
 }
 
 /// Seeded runs on three links with small dials, a seal each round: batches,
-/// subscriptions joining at the floor or at the fold, the network taking
-/// all, half or none of a link's bytes. Every frame reads strictly and,
-/// holding more than one message, keeps to its budget; no link holds past
-/// its cap; and in the end each subscription still live got every record
-/// from where it joined, once and in order, and one that was cut got a
-/// first part of them.
+/// subscriptions of the whole resource or of one partition, two of the
+/// partitions in one slot, joining at the floor or at the fold, the network
+/// taking all, half or none of a link's bytes. Every frame reads strictly
+/// and, holding more than one message, keeps to its budget; no link holds
+/// past its cap; and in the end each subscription still live got every
+/// record of its selection from where it joined, once and in order, and one
+/// that was cut got a first part of them.
 fn seeded_runs_keep_every_record() -> Result<(), String> {
     for seed in 1..=120u64 {
         let mut r = Seeds(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
@@ -1420,6 +1455,7 @@ fn seeded_runs_keep_every_record() -> Result<(), String> {
             queue_cap: 1500 + r.below(20_000),
             part_cap: 64,
             frame_budget: 60 + r.below(1500),
+            past_cap: flow::PAST_CAP,
         };
         seeded(&mut r, dials).map_err(|e| format!("seed {seed}, {dials:?}: {e}"))?;
     }
@@ -1428,11 +1464,11 @@ fn seeded_runs_keep_every_record() -> Result<(), String> {
 
 fn seeded(r: &mut Seeds, dials: Dials) -> Result<(), String> {
     let remote = |no: u64| LinkId { no: u32::try_from(no).unwrap_or(0), local: false };
-    let keys: Vec<String> = (0..12).map(|i| format!("s{i}")).collect();
+    let keys: Vec<String> = (0..11).map(|i| format!("s{i}")).chain([twin("s0")]).collect();
     let mut seqs: BTreeMap<u16, u64> = keys.iter().map(|k| (slot(k), 0)).collect();
     let mut l = links_with(dials);
     load(&mut l, &seqs.iter().map(|(&s, &q)| (s, q)).collect::<Vec<_>>());
-    let mut committed: Vec<Vec<(u16, u64)>> = Vec::new();
+    let mut committed: Vec<Vec<(u16, u64, usize)>> = Vec::new();
     let mut got: BTreeMap<(u32, u64), Got> = BTreeMap::new();
     let mut owed: BTreeMap<u32, u64> = BTreeMap::new();
     let (mut next_sub, mut time) = (1, T);
@@ -1442,11 +1478,12 @@ fn seeded(r: &mut Seeds, dials: Dials) -> Result<(), String> {
                 let n = if r.below(15) == 0 { 30 } else { 1 + r.below(4) };
                 let (mut recs, mut kept) = (Vec::new(), Vec::new());
                 for _ in 0..n {
-                    let k = &keys[wire::num::ix64(r.below(12))];
+                    let ki = wire::num::ix64(r.below(12));
+                    let k = &keys[ki];
                     let q = seqs.entry(slot(k)).or_default();
                     *q += 1;
                     recs.push(rec(*q, k, 1));
-                    kept.push((slot(k), *q));
+                    kept.push((slot(k), *q, ki));
                 }
                 time += r.below(300);
                 apply(&mut l, &batch(&recs, time));
@@ -1454,16 +1491,30 @@ fn seeded(r: &mut Seeds, dials: Dials) -> Result<(), String> {
             }
             5 if got.len() < 8 => {
                 let link = remote(1 + r.below(3));
-                let cursor = if r.below(2) == 0 { l.floors(G) } else { seqs.iter().map(|(&s, &q)| (s, q)).collect() };
-                let fx = sub(&mut l, link, next_sub, &cursor);
+                let mut cursor =
+                    if r.below(2) == 0 { l.floors(G) } else { seqs.iter().map(|(&s, &q)| (s, q)).collect() };
+                // Half are a partition's link, whose cursor names its slot.
+                let key = (r.below(2) == 0).then(|| wire::num::ix64(r.below(12)));
+                if let Some(ki) = key {
+                    cursor.retain(|&(s, _)| s == slot(&keys[ki]));
+                }
+                let fx = match key {
+                    Some(ki) => part_sub(&mut l, link, next_sub, &keys[ki], &cursor),
+                    None => sub(&mut l, link, next_sub, &cursor),
+                };
                 hold(fx.list.is_empty(), "a SUB at a kept place joins with no effect")?;
                 let at: BTreeMap<u16, u64> = cursor.into_iter().collect();
                 let from = committed
                     .iter()
-                    .position(|b| b.iter().any(|(s, q)| at.get(s).is_none_or(|c| q > c)))
+                    .position(|b| {
+                        b.iter().any(|&(s, q, _)| match key {
+                            Some(ki) => s == slot(&keys[ki]) && at.get(&s).is_none_or(|&c| q > c),
+                            None => at.get(&s).is_none_or(|&c| q > c),
+                        })
+                    })
                     .unwrap_or(committed.len());
                 let ended = !l.has(link, next_sub);
-                got.insert((link.no, next_sub), Got { from, seqs: Vec::new(), ended });
+                got.insert((link.no, next_sub), Got { from, seqs: Vec::new(), ended, key });
                 next_sub += 1;
             }
             5..=7 => {
@@ -1495,7 +1546,14 @@ fn seeded(r: &mut Seeds, dials: Dials) -> Result<(), String> {
         take_frames(&mut l, &fx, dials, &mut got, &mut owed)?;
     }
     for (k, g) in &got {
-        let want: Vec<u64> = committed.get(g.from..).unwrap_or(&[]).iter().flatten().map(|&(_, q)| q).collect();
+        let want: Vec<u64> = committed
+            .get(g.from..)
+            .unwrap_or(&[])
+            .iter()
+            .flatten()
+            .filter(|&&(_, _, ki)| g.key.is_none_or(|p| p == ki))
+            .map(|&(_, q, _)| q)
+            .collect();
         if g.ended {
             hold(want.starts_with(&g.seqs), &format!("sub {k:?}: a cut subscription got other records"))?;
         } else {
@@ -1568,4 +1626,474 @@ fn last_subscriber_behind_gets_each_batch() -> Result<(), String> {
     let fx = seal(&mut l);
     same("caught up", seqs_of(&decode(&frame_of(&fx, L1)?)?, 1), vec![2])?;
     same("behind", seqs_of(&decode(&frame_of(&fx, L3)?)?, 7), vec![1, 2])
+}
+
+/// `subscribe.6`, `positions.1`, a partition's link (selector 2; V5-49
+/// item 3): a run holds the batch's records of its partition alone, each
+/// whole and in order, and its slots touched name the partition's slot at
+/// the batch's last sequence there, another partition's records in the
+/// slot counted.
+fn partition_gets_its_records_only() -> Result<(), String> {
+    let mut l = links();
+    let (a, b) = (slot("u1"), slot("u2"));
+    let other = twin("u1");
+    load(&mut l, &[(a, 0), (b, 0)]);
+    part_sub(&mut l, L1, 1, "u1", &[(a, 0)]);
+    let recs = [rec(1, "u1", 1), rec(2, &other, 2), rec(1, "u2", 3), rec(3, "u1", 4), rec(4, &other, 5)];
+    apply(&mut l, &batch(&recs, T));
+    let fx = seal(&mut l);
+    let msgs = decode(&frame_of(&fx, L1)?)?;
+    same("delta", msgs, vec![Msg::Delta { sub: 1, touched: vec![(a, 4)], runs: vec![(T, vec![1, 3])] }])?;
+    // The run's records are the batch's own bytes, each whole.
+    let mut want = rec(1, "u1", 1);
+    want.extend(rec(3, "u1", 4));
+    let shared: Vec<Vec<u8>> = fx
+        .pieces
+        .iter()
+        .filter_map(|p| match p {
+            Piece::Shared(r) => Some(r.bytes().to_vec()),
+            Piece::Own(_) => None,
+        })
+        .collect();
+    same("records", shared, vec![want])
+}
+
+/// A batch with no record of a partition is no run on its link, though it
+/// touched the partition's slot; the next run's slots touched move past
+/// that batch's records too.
+fn partition_batch_without_it_is_no_run() -> Result<(), String> {
+    let mut l = links();
+    let a = slot("u1");
+    let other = twin("u1");
+    load(&mut l, &[(a, 0)]);
+    part_sub(&mut l, L1, 1, "u1", &[(a, 0)]);
+    apply(&mut l, &batch(&[rec(1, &other, 1)], T));
+    let fx = seal(&mut l);
+    hold(frame_of(&fx, L1).is_err(), "a frame for a batch with none of its records")?;
+    apply(&mut l, &batch(&[rec(2, "u1", 1), rec(3, &other, 1)], T + 5));
+    same("delta", sealed(&mut l, L1)?, vec![Msg::Delta { sub: 1, touched: vec![(a, 3)], runs: vec![(T + 5, vec![2])] }])
+}
+
+/// `subscribe.32`, CL4: a partition's records of a batch are copied once,
+/// whoever holds the partition, and their checksum is worked out once per
+/// batch and partition: two links of `u1`, one of `u2` and a whole
+/// resource's subscription share three parts of one batch.
+fn partition_part_built_once() -> Result<(), String> {
+    let mut l = links();
+    let (a, b) = (slot("u1"), slot("u2"));
+    load(&mut l, &[(a, 0), (b, 0)]);
+    part_sub(&mut l, L1, 1, "u1", &[(a, 0)]);
+    part_sub(&mut l, L2, 1, "u1", &[(a, 0)]);
+    part_sub(&mut l, L3, 1, "u2", &[(b, 0)]);
+    sub(&mut l, L3, 2, &[(a, 0), (b, 0)]);
+    apply(&mut l, &batch(&[rec(1, "u1", 1), rec(1, "u2", 2)], T));
+    let fx = seal(&mut l);
+    same("frames", frames(&fx).len(), 3)?;
+    let shared: Vec<&flow::Records> = fx
+        .pieces
+        .iter()
+        .filter_map(|p| match p {
+            Piece::Shared(r) => Some(r),
+            Piece::Own(_) => None,
+        })
+        .collect();
+    same("shared parts", shared.len(), 4)?;
+    // Two pieces share a part when their bytes are the same bytes, not a
+    // copy.
+    let distinct = (0..shared.len())
+        .filter(|&i| !(0..i).any(|j| shared[j].bytes().as_ptr() == shared[i].bytes().as_ptr()))
+        .count();
+    same("distinct parts", distinct, 3)?;
+    same("parts built", l.counts().parts, 3)
+}
+
+/// A partition's link whose partition is not the group's, or whose cursor
+/// names a slot that is not the partition's, ends `bad-cursor` (client
+/// DESIGN 2.10); its own slot is taken.
+fn partition_checks_end_bad_cursor() -> Result<(), String> {
+    let mut l = links();
+    let (a, b) = (slot("u1"), slot("u2"));
+    load(&mut l, &[(a, 0), (b, 0)]);
+    let away = (0..).map(|i| format!("p{i}")).find(|k| slot(k) != a && slot(k) != b).unwrap_or_default();
+    part_sub(&mut l, L1, 1, &away, &[]);
+    part_sub(&mut l, L1, 2, "u1", &[(b, 0)]);
+    part_sub(&mut l, L1, 3, "u1", &[(a, 0)]);
+    same("ends", sealed(&mut l, L1)?, vec![end(1, BAD_CURSOR), end(2, BAD_CURSOR)])?;
+    hold(l.has(L1, 3), "the partition's own slot is taken")
+}
+
+/// A partition's link from now: its picture holds its partition's rows
+/// alone and names its slot alone, at the fold's sequence; then it stays
+/// and gets its runs.
+fn partition_picture_then_runs() -> Result<(), String> {
+    let mut l = links();
+    let (a, b) = (slot("u1"), slot("u2"));
+    let other = twin("u1");
+    load(&mut l, &[(a, 3), (b, 1)]);
+    let fx = part_sub(&mut l, L1, 1, "u1", &[]);
+    same("effects", kinds(&fx), vec!["picture"])?;
+    picture(&mut l, L1, 1, &[("u1", 2, 1), (other.as_str(), 3, 2), ("u2", 1, 3)])?;
+    let want =
+        Msg::Snap { sub: 1, first: true, last: true, place: Some(vec![(a, 3)]), rows: vec![(key("u1"), 2, int(1))] };
+    same("picture", sealed(&mut l, L1)?, vec![want])?;
+    apply(&mut l, &batch(&[rec(4, "u1", 5), rec(2, "u2", 6)], T));
+    same("delta", sealed(&mut l, L1)?, vec![Msg::Delta { sub: 1, touched: vec![(a, 4)], runs: vec![(T, vec![4])] }])
+}
+
+/// A partition's link reads its own slot's floor alone: another slot's
+/// floor past the cursor, which sends a whole resource's subscription a
+/// picture, does not; its own slot's does.
+fn partition_reads_its_own_floor() -> Result<(), String> {
+    let mut l = links();
+    let (a, b) = (slot("u1"), slot("u2"));
+    load(&mut l, &[(a, 0), (b, 5)]);
+    let fx = part_sub(&mut l, L1, 1, "u1", &[(a, 0)]);
+    same("its own slot kept", kinds(&fx), Vec::<&str>::new())?;
+    let fx = sub(&mut l, L2, 1, &[(a, 0)]);
+    same("the whole resource, below another slot's floor", kinds(&fx), vec!["picture"])?;
+    load(&mut l, &[(a, 3), (b, 5)]);
+    let fx = part_sub(&mut l, L1, 2, "u1", &[(a, 1)]);
+    same("its own slot below its floor", kinds(&fx), vec!["picture"])
+}
+
+/// A batch the ring drops while a partition's link is owed it waits in its
+/// queue as its part, and counts the part's bytes, not the batch's.
+fn partition_dropped_batch_kept_as_its_part() -> Result<(), String> {
+    let (a, b) = (slot("u1"), slot("u2"));
+    let mut recs = vec![rec(1, "u1", 1)];
+    recs.extend((1..=20).map(|q| rec(q, "u2", 2)));
+    let first = batch(&recs, T);
+    let mut l = links_with(Dials { ring_cap: wire::num::len64(&first), ..Dials::default() });
+    load(&mut l, &[(a, 0), (b, 0)]);
+    part_sub(&mut l, L1, 1, "u1", &[(a, 0)]);
+    apply(&mut l, &first);
+    apply(&mut l, &batch(&[rec(2, "u1", 2)], T + 1));
+    // A run in the queue costs its records and the most its time step and
+    // count take, 16 bytes.
+    same("held", l.waiting(L1), wire::num::len64(&rec(1, "u1", 1)) + 16)?;
+    let want = Msg::Delta { sub: 1, touched: vec![(a, 2)], runs: vec![(T, vec![1]), (1, vec![2])] };
+    same("delta", sealed(&mut l, L1)?, vec![want])
+}
+
+/// A partition's link that joins after its batches were applied has their
+/// parts made when it first needs them, once for every subscriber of the
+/// partition.
+fn partition_late_joiner_makes_its_part() -> Result<(), String> {
+    let mut l = links();
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    apply(&mut l, &batch(&[rec(1, "u1", 1), rec(2, &twin("u1"), 2)], T));
+    part_sub(&mut l, L1, 1, "u1", &[(a, 0)]);
+    part_sub(&mut l, L2, 1, "u1", &[(a, 0)]);
+    let fx = seal(&mut l);
+    for link in [L1, L2] {
+        let want = Msg::Delta { sub: 1, touched: vec![(a, 2)], runs: vec![(T, vec![1])] };
+        same("delta", decode(&frame_of(&fx, link)?)?, vec![want])?;
+    }
+    same("parts built", l.counts().parts, 1)
+}
+
+/// F2's picks 3 and 4: a batch keeps only the parts that hold a record,
+/// of the partitions the group's members hold; none for a partition held
+/// that it has no record of, and none at all while no partition is held.
+fn partition_keeps_only_parts_with_records() -> Result<(), String> {
+    let mut l = links();
+    let (a, b) = (slot("u1"), slot("u2"));
+    load(&mut l, &[(a, 0), (b, 0)]);
+    apply(&mut l, &batch(&[rec(1, "u1", 1)], T));
+    same("none held", l.parts(RingAt { group: G, n: 0 }), (0, 0))?;
+    part_sub(&mut l, L1, 1, "u1", &[(a, 1)]);
+    part_sub(&mut l, L1, 2, "u1", &[(a, 1)]);
+    for k in 0..20 {
+        let key = format!("p{k}");
+        let ks = slot(&key);
+        load(&mut l, &[(a, 1), (b, 0), (ks, 0)]);
+        part_sub(&mut l, L2, 10 + k, &key, &[(ks, 0)]);
+    }
+    load(&mut l, &[(a, 1), (b, 0)]);
+    let r = rec(2, "u1", 1);
+    apply(&mut l, &batch(&[r.clone(), rec(1, "u2", 1)], T));
+    same("one part", l.parts(RingAt { group: G, n: 1 }), (1, part_cost("u1", &[&r])))?;
+    apply(&mut l, &batch(&[rec(2, "u2", 1)], T));
+    same("no part held has a record", l.parts(RingAt { group: G, n: 2 }), (0, 0))
+}
+
+/// F2's pick 3: the walk that reads a batch builds the parts of the
+/// partitions held; a later need, of a batch last walked before its
+/// partition's hold began, walks it once more and builds the part of every
+/// partition held then. Subscribers that join in one step share that walk,
+/// one of a partition held since needs none, and one of a partition held
+/// later walks the batch again.
+fn partition_walks_once_a_hold() -> Result<(), String> {
+    let mut l = links();
+    let (a, b, c, d) = (slot("u1"), slot("u2"), slot("u3"), slot("u4"));
+    load(&mut l, &[(a, 0), (b, 0), (c, 0), (d, 0)]);
+    part_sub(&mut l, L1, 1, "u1", &[(a, 0)]);
+    for seq in 1..=3 {
+        apply(&mut l, &batch(&[rec(seq, "u1", 1), rec(seq, "u2", 1), rec(seq, "u3", 1), rec(seq, "u4", 1)], T));
+    }
+    seal(&mut l);
+    same("held from the start", l.counts().walks, 0)?;
+    part_sub(&mut l, L2, 1, "u2", &[(b, 0)]);
+    part_sub(&mut l, L3, 1, "u3", &[(c, 0)]);
+    let fx = seal(&mut l);
+    let want = |sub: u64, s: u16| Msg::Delta {
+        sub,
+        touched: vec![(s, 3)],
+        runs: vec![(T, vec![1]), (0, vec![2]), (0, vec![3])],
+    };
+    same("late, u2", decode(&frame_of(&fx, L2)?)?, vec![want(1, b)])?;
+    same("late, u3", decode(&frame_of(&fx, L3)?)?, vec![want(1, c)])?;
+    same("one walk of each batch for both", l.counts().walks, 3)?;
+    same("u1's, u2's and u3's parts", l.parts(RingAt { group: G, n: 0 }).0, 3)?;
+    part_sub(&mut l, L4, 1, "u2", &[(b, 0)]);
+    same("held since", sealed(&mut l, L4)?, vec![want(1, b)])?;
+    same("no walk for a partition held since", l.counts().walks, 3)?;
+    part_sub(&mut l, L4, 2, "u4", &[(d, 0)]);
+    let got = sealed(&mut l, L4)?;
+    same("held later", got, vec![want(2, d)])?;
+    same("a walk of each batch for it", l.counts().walks, 6)
+}
+
+/// F2's pick 4: the ring's cap counts what the ring keeps, not only its
+/// batches' bytes: each batch's bytes, 16 for each slot it touched and its
+/// entry, and each part's records, its partition's step and the part. So
+/// a ring of small batches, or of batches whose partitions are held, drops
+/// its oldest sooner than its bytes alone would say.
+fn ring_counts_what_it_keeps() -> Result<(), String> {
+    let mut l = links();
+    let (a, b) = (slot("u1"), slot("u2"));
+    hold(a != b, "two slots")?;
+    load(&mut l, &[(a, 0), (b, 0)]);
+    let first = batch(&[rec(1, "u1", 1), rec(1, "u2", 1)], T);
+    apply(&mut l, &first);
+    let plain = |b: &[u8]| wire::num::len64(b) + flow::ENTRY_COST + 2 * flow::TOUCHED_COST;
+    same("a batch of two slots", l.ring(G), (1, plain(&first)))?;
+    part_sub(&mut l, L1, 1, "u1", &[(a, 1)]);
+    part_sub(&mut l, L2, 1, "u2", &[(b, 1)]);
+    let (r1, r2) = (rec(2, "u1", 1), rec(2, "u2", 1));
+    let second = batch(&[r1.clone(), r2.clone()], T);
+    apply(&mut l, &second);
+    let parts = part_cost("u1", &[&r1]) + part_cost("u2", &[&r2]);
+    same("its parts", l.parts(RingAt { group: G, n: 1 }), (2, parts))?;
+    same("the ring", l.ring(G), (2, plain(&first) + plain(&second) + parts))
+}
+
+/// F2's pick 4: a part a late walk builds counts from then, while the ring
+/// holds its batch, and the ring drops its oldest batches to fit at the
+/// next batch it takes.
+fn late_parts_count_from_their_walk() -> Result<(), String> {
+    let (a, b) = (slot("u1"), slot("u2"));
+    let one = |seq| batch(&[rec(seq, "u1", 1), rec(seq, "u2", 1)], T);
+    let mut l = links_with(Dials { ring_cap: 3 * held(&one(1)), ..Dials::default() });
+    load(&mut l, &[(a, 0), (b, 0)]);
+    apply(&mut l, &one(1));
+    apply(&mut l, &one(2));
+    part_sub(&mut l, L1, 1, "u1", &[(a, 0)]);
+    seal(&mut l);
+    let part = part_cost("u1", &[&rec(1, "u1", 1)]);
+    same("counted from the walk", l.ring(G), (2, 2 * held(&one(1)) + 2 * part))?;
+    apply(&mut l, &one(3));
+    same("fit at the next batch", l.ring(G), (2, 2 * held(&one(1)) + 2 * part))
+}
+
+/// F2's pick 3: a need of a partition held since before a batch walks
+/// nothing more; a need of one held later walks the batch once, however
+/// many subscribers of it join in the step; and the last subscriber's
+/// `END` lets the partition go, so the next batch keeps no part of it.
+fn partition_miss_walks_once_and_lets_go() -> Result<(), String> {
+    let mut l = links();
+    let a = slot("u1");
+    let w = twin("u1");
+    load(&mut l, &[(a, 0)]);
+    part_sub(&mut l, L1, 1, "u1", &[(a, 0)]);
+    apply(&mut l, &batch(&[rec(1, &w, 1)], T));
+    seal(&mut l);
+    same("a held partition's miss", l.counts().walks, 0)?;
+    apply(&mut l, &batch(&[rec(2, "u1", 1)], T));
+    part_sub(&mut l, L2, 1, &w, &[(a, 1)]);
+    part_sub(&mut l, L3, 1, &w, &[(a, 1)]);
+    seal(&mut l);
+    same("one more walk for both", l.counts().walks, 1)?;
+    step(&mut l, Input::End { link: L1, sub: 1 });
+    apply(&mut l, &batch(&[rec(3, "u1", 1)], T));
+    same("let go", l.parts(RingAt { group: G, n: 2 }), (0, 0))
+}
+
+/// A partition's link cut for its queue leaves its group at once, and a
+/// `Down` after does not leave again: the other link of the partition
+/// still holds it, so its next batch's part is built in the apply's walk,
+/// with no walk after.
+fn partition_held_through_overflow_and_down() -> Result<(), String> {
+    let a = slot("u1");
+    let b0 = batch(&[rec(1, "u1", 1)], T);
+    let mut l = links_with(Dials { ring_cap: wire::num::len64(&b0), queue_cap: 70, ..Dials::default() });
+    load(&mut l, &[(a, 0)]);
+    part_sub(&mut l, L1, 1, "u1", &[(a, 0)]);
+    part_sub(&mut l, L2, 1, "u1", &[(a, 0)]);
+    apply(&mut l, &b0);
+    seal(&mut l);
+    let w2 = l.waiting(L2);
+    step(&mut l, Input::Sent { link: L2, bytes: w2 });
+    apply(&mut l, &batch(&[rec(2, "u1", 1)], T));
+    seal(&mut l);
+    let w2 = l.waiting(L2);
+    step(&mut l, Input::Sent { link: L2, bytes: w2 });
+    apply(&mut l, &batch(&[rec(3, "u1", 1)], T));
+    same("L1 cut, L2 stays", l.members(G), 1)?;
+    step(&mut l, Input::Down { link: L1 });
+    same("members after the down", l.members(G), 1)?;
+    apply(&mut l, &batch(&[rec(4, "u1", 1)], T));
+    let msgs = sealed(&mut l, L2)?;
+    same("runs", msgs.len(), 1)?;
+    same("no walk after", l.counts().walks, 0)
+}
+
+/// A partition let go and held again is held from the second hold on: a
+/// batch applied while no one held it has its part made when a later
+/// subscriber needs it.
+fn partition_let_go_and_held_again() -> Result<(), String> {
+    let mut l = links();
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    part_sub(&mut l, L1, 1, "u1", &[(a, 0)]);
+    apply(&mut l, &batch(&[rec(1, "u1", 1)], T));
+    seal(&mut l);
+    step(&mut l, Input::End { link: L1, sub: 1 });
+    apply(&mut l, &batch(&[rec(2, "u1", 2)], T));
+    part_sub(&mut l, L2, 1, "u1", &[(a, 1)]);
+    same("delta", sealed(&mut l, L2)?, vec![Msg::Delta { sub: 1, touched: vec![(a, 2)], runs: vec![(T, vec![2])] }])
+}
+
+/// `subscribe.28`: a one-time read is a member of its group only until its
+/// picture ends.
+fn one_time_read_leaves_the_members() -> Result<(), String> {
+    let mut l = links();
+    load(&mut l, &[(slot("u1"), 2)]);
+    read_one(&mut l, L1, 1, "u1", &[]);
+    same("while its picture waits", l.members(G), 1)?;
+    picture(&mut l, L1, 1, &[("u1", 1, 1)])?;
+    seal(&mut l);
+    same("after", l.members(G), 0)
+}
+
+/// F2's pick 3: a late walk builds the parts of the partitions held, and
+/// none of a partition no member holds: a subscriber of a partition with
+/// no record in the ring walks it and leaves no part behind.
+fn partition_late_walk_builds_only_held_parts() -> Result<(), String> {
+    let mut l = links();
+    let a = slot("u1");
+    let w = twin("u1");
+    load(&mut l, &[(a, 0)]);
+    for seq in 1..=3 {
+        apply(&mut l, &batch(&[rec(seq, "u1", 1)], T));
+    }
+    part_sub(&mut l, L1, 1, &w, &[(a, 0)]);
+    same("nothing to send", kinds(&seal(&mut l)), Vec::<&str>::new())?;
+    same("a walk of each batch", l.counts().walks, 3)?;
+    for n in 0..3 {
+        same("no part of a partition no one holds", l.parts(RingAt { group: G, n }), (0, 0))?;
+    }
+    Ok(())
+}
+
+/// F2's pick (partition) 1: a part's slots touched is its partition's
+/// slot alone, at the batch's last sequence there, whichever slot of the
+/// batch is lower.
+fn part_touched_is_its_own_slot() -> Result<(), String> {
+    let mut l = links();
+    let (a, b) = (slot("u1"), slot("u2"));
+    hold(a < b, "u1's slot is below u2's")?;
+    load(&mut l, &[(a, 0), (b, 0)]);
+    part_sub(&mut l, L1, 1, "u2", &[(b, 0)]);
+    apply(&mut l, &batch(&[rec(1, "u1", 1), rec(2, "u1", 1), rec(3, "u1", 1), rec(1, "u2", 7)], T));
+    same("delta", sealed(&mut l, L1)?, vec![Msg::Delta { sub: 1, touched: vec![(b, 1)], runs: vec![(T, vec![1])] }])
+}
+
+/// A record whose row key has two steps (a system resource's, held at
+/// depth 2) is its first step's partition's.
+fn part_takes_a_row_key_of_two_steps() -> Result<(), String> {
+    let mut l = links();
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    part_sub(&mut l, L1, 1, "u1", &[(a, 0)]);
+    let mut rest = vec![0u8];
+    put_varint(&mut rest, 1);
+    put_u64(&mut rest, 9);
+    put_varint(&mut rest, 1);
+    put_varint(&mut rest, 1);
+    put_steps(&mut rest, &[Step::Text("u1"), Step::Text("x")]);
+    put_steps(&mut rest, &[]);
+    rest.push(5);
+    put_int(&mut rest, 3);
+    let mut deep = Vec::new();
+    put_varint(&mut deep, wire::num::len64(&rest));
+    deep.extend_from_slice(&rest);
+    apply(&mut l, &batch(&[deep], T));
+    same("delta", sealed(&mut l, L1)?, vec![Msg::Delta { sub: 1, touched: vec![(a, 1)], runs: vec![(T, vec![1])] }])
+}
+
+/// `subscribe.32` for a part: a partition's frame, spliced with each part
+/// in its gap and sealed over the parts' checksums, is the whole frame
+/// byte for byte, and reads.
+fn spliced_partition_frame_is_the_whole_frame() -> Result<(), String> {
+    let mut l = links();
+    let (a, b) = (slot("u1"), slot("u2"));
+    load(&mut l, &[(a, 0), (b, 0)]);
+    part_sub(&mut l, L1, 1, "u1", &[(a, 0)]);
+    apply(&mut l, &batch(&[rec(1, "u1", 1), rec(1, "u2", 2)], T));
+    apply(&mut l, &batch(&[rec(1, "u2", 3), rec(2, "u1", 4)], T + 1));
+    let fx = seal(&mut l);
+    let pieces = pieces_of(&fx, L1).ok_or("no frame")?;
+    let (mut out, mut splices) = (Vec::new(), Vec::<Splice>::new());
+    wire::frame::begin(&mut out);
+    fx.put_frame(pieces, &mut out, &mut splices);
+    wire::frame::seal(&mut out, 1, &splices).map_err(|e| format!("{e:?}"))?;
+    let parts: Vec<Vec<u8>> = fx
+        .frame(pieces)
+        .iter()
+        .filter_map(|p| match p {
+            Piece::Shared(r) => Some(r.bytes().to_vec()),
+            Piece::Own(_) => None,
+        })
+        .collect();
+    same("parts", parts.len(), 2)?;
+    let mut sent = Vec::new();
+    let mut from = 0;
+    for (s, part) in splices.iter().zip(&parts) {
+        sent.extend_from_slice(&out[from..wire::num::ix64(s.at)]);
+        sent.extend_from_slice(part);
+        from = wire::num::ix64(s.at);
+    }
+    sent.extend_from_slice(&out[from..]);
+    let mut whole = Vec::new();
+    fx.whole_frame(pieces, 1, &mut whole).map_err(|e| format!("{e:?}"))?;
+    same("bytes", sent.clone(), whole)?;
+    wire::frame::read(&sent, wire::frame::CAP).map_err(|e| format!("{e:?}"))?;
+    Ok(())
+}
+
+/// A bare mark names an output slot and no partition, so it is in no
+/// partition's run but counts in its slot's last sequence; an outcome
+/// (kind 1) on the partition's row is the partition's.
+fn partition_run_keeps_outcomes_not_marks() -> Result<(), String> {
+    let mut l = links();
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    part_sub(&mut l, L1, 1, "u1", &[(a, 0)]);
+    apply(&mut l, &batch(&[rec(1, "u1", 1), outcome(2, "u1"), mark(3, a)], T));
+    same("delta", sealed(&mut l, L1)?, vec![Msg::Delta { sub: 1, touched: vec![(a, 3)], runs: vec![(T, vec![1, 2])] }])
+}
+
+/// The text "5" and the number 53 share a slot, their payload one byte,
+/// 0x35, but are two partitions: a partition is its first step's tag and
+/// bytes both.
+fn partition_is_its_step_tag_and_bytes() -> Result<(), String> {
+    let mut l = links();
+    let a = slot("5");
+    same("one slot", wire::slot::slot_of(&[0x35], wire::slot::SLOT_MASK), a)?;
+    load(&mut l, &[(a, 0)]);
+    part_sub(&mut l, L1, 1, "5", &[(a, 0)]);
+    apply(&mut l, &batch(&[rec(1, "5", 1), rec_number(2, 53, 2)], T));
+    same("delta", sealed(&mut l, L1)?, vec![Msg::Delta { sub: 1, touched: vec![(a, 2)], runs: vec![(T, vec![1])] }])
 }

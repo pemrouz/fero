@@ -1,0 +1,114 @@
+// The lens (client DESIGN 2.3; API 3.4): a Proxy over a frozen path. A step makes a new lens
+// and does nothing else: it sends nothing and keeps no state (`lens.1`). A call reads its last
+// step as the verb (`lens.2`): `a.b.set(5)` is the verb `set` on `a.b`, and `a.b.set.set(5)`
+// writes the field named `set`. The seven probe names read undefined on every lens, so a lens
+// is never a promise and awaiting one gives it back (`lens.3`).
+//
+// The verbs: `set(value, opts)` and `remove(opts)` write; `get()` reads once and `connect()`
+// keeps a value live (client.ts, select.ts); `at` is slice 4's (`lens.4`), refused `bad-path`; `changes`, `past` and `batch` (slice 4) and
+// `scan` (slice 8) are refused `no-such-method` with no trip (2.11). Any other called step is
+// a method call (2.6). An assignment is `set` with no answer, and `delete` is `remove`: a
+// refusal at issue throws there and then (pick 21). `String(lens)` and a template give the
+// lens's path, its resource's name first, dot-joined (API 3.4), and send nothing. A hint a user
+// reads names no build step or slice: what is not built yet says so.
+import { rule } from './rule.ts'
+import { refused } from './error.ts'
+
+/** The seven probe names (`lens.3`). */
+const PROBES = new Set(['then', 'toJSON', 'constructor', '$$typeof', 'asymmetricMatch', 'nodeType', 'subscribe'])
+
+/** The verbs a lens knows; any other called step is a method call. */
+const VERBS = new Set(['set', 'remove', 'get', 'connect'])
+
+/**
+ * Verbs of later slices (`changes`, `past` and `batch` slice 4's, `scan` slice 8's), refused where
+ * they are called, with no trip (2.11). A Set, so a name `Object.prototype` holds, such as
+ * `toString`, is not found in it.
+ */
+const LATER: ReadonlySet<string> = new Set(['changes', 'past', 'batch', 'scan'])
+
+/**
+ * The operators (API 3.9's list, the `OpName` of its types): fero's own names on the root lens,
+ * where no method may take them (API's `Taken`). Not built yet, so a call of one on the root is
+ * refused `no-such-method` with no trip (2.11). On a row, at depth 1, they are free names, so
+ * there a call of one is a method call.
+ */
+const OPS: ReadonlySet<string> = new Set([
+  'eq', 'in', 'gt', 'gte', 'lt', 'lte', 'between', 'az', 'za', 'by', 'group', 'distinct', 'length',
+  'sum', 'avg', 'min', 'max', 'median', 'filter', 'map', 'limit', 'reverse', 'byFn', 'lookup',
+])
+
+/** The one key a lens answers that is not a step: it says the value is a lens, and keeps nothing. */
+const IS_LENS = Symbol('fero.lens')
+
+/** Whether `v` is a lens: a write of one is `unencodable`, not `set(fn)`. */
+export const isLens = (v: unknown): boolean =>
+  typeof v === 'function' && (v as unknown as { [IS_LENS]?: unknown })[IS_LENS] === true
+
+/** What a lens asks of its resource. */
+export interface LensHost {
+  readonly name: string
+  /** A write: `set` or `remove` at `steps`. An assignment gets no handle, and throws a refusal at issue. */
+  write(steps: readonly unknown[], verb: 'set' | 'remove', value: unknown, opts: unknown, assign: boolean): unknown
+  /** A method call at `steps`. */
+  call(steps: readonly unknown[], method: string, arg: unknown): unknown
+  /** `get()` at `steps`: a promise of the value. */
+  get(steps: readonly unknown[], args: readonly unknown[]): unknown
+  /** `connect()` at `steps`: a live link's handle. A refusal at issue throws. */
+  connect(steps: readonly unknown[], args: readonly unknown[]): unknown
+}
+
+/** Where the verb of a called lens sits: its last step. */
+const verbAt = (path: readonly string[]): number => {
+  const first = path.findIndex((s) => VERBS.has(s))
+  // Off, the first step named like a verb is the verb.
+  return rule('lens.2', () => path.length - 1, first < 0 ? path.length - 1 : first)
+}
+
+/** A lens over `path`. */
+export const lens = (host: LensHost, path: readonly string[]): unknown => {
+  const frozen = Object.freeze(path.slice())
+  // A function, so the lens can be called; it holds nothing.
+  const target = function lens(): void {}
+  return new Proxy(target, {
+    get(_t, key) {
+      if (key === IS_LENS) return true
+      // `${lens}` and String(lens) give its path, the resource's name first, dot-joined (API 3.4).
+      if (key === Symbol.toPrimitive) return () => [host.name, ...frozen].join('.')
+      if (typeof key !== 'string') return undefined
+      // Off, a probe name reads as a step like any other.
+      if (PROBES.has(key) && rule('lens.3', () => true, false)) return undefined
+      return lens(host, [...frozen, key])
+    },
+    set(_t, key, value) {
+      if (typeof key !== 'string') return false
+      host.write([...frozen, key], 'set', value, undefined, true)
+      return true
+    },
+    deleteProperty(_t, key) {
+      if (typeof key !== 'string') return false
+      host.write([...frozen, key], 'remove', undefined, undefined, true)
+      return true
+    },
+    defineProperty() { return false },
+    setPrototypeOf() { return false },
+    apply(_t, _this, args: unknown[]) {
+      if (frozen.length === 0) throw refused('bad-path', host.name, { detail: 'the lens of no step was called' })
+      const at = verbAt(frozen)
+      const verb = frozen[at] as string
+      const steps = frozen.slice(0, at)
+      switch (verb) {
+        case 'set': return host.write(steps, 'set', args[0], args[1], false)
+        case 'remove': return host.write(steps, 'remove', undefined, args[0], false)
+        case 'get': return host.get(steps, args)
+        case 'connect': return host.connect(steps, args)
+        case 'at': throw refused('bad-path', host.name, { key: steps, detail: 'at()', hint: 'Step with the lens itself: at() is not built yet.' })
+        default: {
+          if (LATER.has(verb)) throw refused('no-such-method', host.name, { key: steps, detail: `${verb}()`, hint: `${verb}() is not built yet.` })
+          if (steps.length === 0 && OPS.has(verb)) throw refused('no-such-method', host.name, { detail: `the operator ${verb}()`, hint: 'Read the rows with get() or connect(): operators are not built yet.' })
+          return host.call(steps, verb, args[0])
+        }
+      }
+    },
+  })
+}
