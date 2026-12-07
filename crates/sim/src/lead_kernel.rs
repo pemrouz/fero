@@ -44,7 +44,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use kernel::{Chunks, Effects, Group, GroupOpts, Input, Reply};
-use wire::ask::{put_ask_write, AskParts};
+use wire::ask::{put_ask_write, AskParts, Item};
 use wire::change::{Step, Type};
 use wire::value::{put_value, Value};
 use wire::{Keys, Reader};
@@ -187,7 +187,7 @@ fn kernel_ask<'a>(ask: &Ask, write: &'a [u8], keys: &mut Keys) -> kernel::Ask<'a
         copy: u64::from(ask.copy),
         before: ask.before,
         count: 1,
-        write,
+        item: Item::Write(write),
     };
     kernel::Ask { reply: reply_of(ask), parts }
 }

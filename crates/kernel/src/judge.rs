@@ -16,10 +16,11 @@
 //!    (`stream-numbers.4`, `.7`, `.8`); one whose number before is above
 //!    the mark is refused `gap` at once (`stream-numbers.6`);
 //! 2. what slice 1 leaves out, refused at once with [`LEFT_OUT`]: a count
-//!    of writes not 1, a mark, a guard past `version`, an insert or an
-//!    order step, a field path naming what a JavaScript value inherits,
-//!    value tags 9 and 10 at any depth (6 never reads), a write that would
-//!    nest past 60. Nothing changes, not even the mark;
+//!    of items not 1, a bit 6 that does not match the stream's bit 63, a
+//!    guard past `version`, an insert or an order step, a field path
+//!    naming what a JavaScript value inherits, value tags 9 and 10 at any
+//!    depth (6 never reads), a write that would nest past 60. Nothing
+//!    changes, not even the mark;
 //! 3. the shape checks: a field write whose path steps below bytes by a
 //!    name that is not an index or `length` at the log end is refused
 //!    `bad-shape` (`shape-rule.3`, V5-50); a field write to a row not there
@@ -36,21 +37,36 @@
 //! A call, step 1 of the design's order, and a live run's `retry`, step 4,
 //! are stage D: no ask the door takes is a call yet.
 //!
+//! **Marks** (the deriver's design, 2.9; stage M). A deriver's marked
+//! write, bit 6 on a stream with bit 63, is judged as any write; its
+//! record carries bit 6, which `wire`'s writer sets from the stream. A
+//! **bare mark**, an item with no change, only an output slot, takes its
+//! own path: its slot from the item, not from a key; the stream checks of
+//! step 1; then its take, a record of its own, kind 2 (`srchi-marks.12`).
+//! It has no key, so the warming passes over it: one stream-table probe,
+//! no key index probe. A bare mark to a slot the group's resource does not
+//! have, or past the 4,096 `wire` reads, is left out before its stream is
+//! found; one to a slot outside the run the group's log holds open is
+//! `moved` at once, as a write is (`slot-table.1`).
+//!
 //! **A final refusal** (`client-sessions.7`: `conflict`, `absent-row` and
 //! `bad-shape`): a first send's leaves no
 //! record, and its answer rests on the log end it was judged on (DESIGN
 //! 2.5): the open batch if it holds records, else the newest batch not yet
 //! committed, else it goes at once; a resend's is logged as an outcome
-//! record. A `skipped` rests the same way. Each record taken pushes a tail
-//! row, whose answer waits for its batch's commit (`tail.rs`), and its
-//! kept answer names that batch until the commit names its entry. A repeat
-//! whose kept answer has not committed waits on it (`stream-numbers.8`).
+//! record. A deriver's marked write refused on the row is logged on every
+//! copy, its first send too, so it raises the mark (`srchi-marks.6`; the
+//! deriver's design, 2.9). A `skipped` rests the same way. Each record
+//! taken pushes a tail row, whose answer waits for its batch's commit
+//! (`tail.rs`), and its kept answer names that batch until the commit
+//! names its entry. A repeat whose kept answer has not committed waits on
+//! it (`stream-numbers.8`).
 use rule::rule;
-use wire::ask::{AskParts, Guard};
+use wire::ask::{check_mark, AskParts, Guard, Item, Write};
 use wire::change::Type;
 use wire::edit::{leaf_at, names_inherited};
 use wire::num::ix;
-use wire::record::{Numbers, Outcome, MARK_STREAM};
+use wire::record::{Numbers, Outcome};
 use wire::value::{depth, BYTES, DEPTH_MAX};
 use wire::{Refused, Version};
 
@@ -107,6 +123,9 @@ pub(crate) struct Warm {
     /// Each ask's first key index entry of that hash, with where a find
     /// goes on past it, or its hole.
     found: alloc::vec::Vec<Warmed>,
+    /// In a step with a bare mark, the place among the step's asks of
+    /// each ask with a key, in order; filled only in such a step.
+    keyed: alloc::vec::Vec<u32>,
     /// What touching the places read, kept so the reads stay.
     touched: u64,
 }
@@ -116,7 +135,7 @@ impl Warm {
     #[cfg(feature = "tally")]
     pub(crate) fn room(&self) -> u64 {
         use crate::tally::cap;
-        cap(&self.hashes) + cap(&self.order) + cap(&self.found)
+        cap(&self.hashes) + cap(&self.order) + cap(&self.found) + cap(&self.keyed)
     }
 }
 
@@ -124,8 +143,16 @@ impl Group {
     /// E2, E4: warms the asks, then judges each in order.
     pub(crate) fn asks(&mut self, c: &mut Chunks, asks: &[Ask<'_>], fx: &mut Effects) {
         self.warm(c, asks);
-        for (ask, k) in asks.iter().zip(0u32..) {
-            self.judge(c, ask, k, fx);
+        // The warming's lists hold the asks with a key; `k` counts them.
+        let mut k = 0u32;
+        for ask in asks {
+            match &ask.parts.item {
+                Item::Write(w) => {
+                    self.judge(c, ask, w, k, fx);
+                    k += 1;
+                }
+                Item::Mark(slot) => self.bare(ask, *slot, fx),
+            }
         }
     }
 
@@ -134,10 +161,18 @@ impl Group {
         let Group { index, warm, .. } = self;
         warm.hashes.clear();
         warm.found.clear();
-        for a in asks {
-            warm.hashes.push(index.hash(key_of(a)));
+        // A bare mark has no key: it is not hashed, given room, found or
+        // touched.
+        for key in asks.iter().filter_map(key_of) {
+            warm.hashes.push(index.hash(key));
         }
-        index.reserve(&warm.hashes, &mut warm.order, |i, j| key_of(&asks[ix(i)]) == key_of(&asks[ix(j)]));
+        let all = warm.hashes.len() == asks.len();
+        if !all {
+            warm.keyed.clear();
+            warm.keyed.extend((0u32..).zip(asks).filter_map(|(i, a)| key_of(a).map(|_| i)));
+        }
+        let at = &warm.keyed;
+        index.reserve(&warm.hashes, &mut warm.order, |i, j| keyed(asks, all, at, i) == keyed(asks, all, at, j));
         for &h in &warm.hashes {
             warm.found.push(index.first(h));
         }
@@ -151,10 +186,11 @@ impl Group {
         warm.touched ^= acc;
     }
 
-    /// Judges the `k`th ask of the step.
-    fn judge(&mut self, c: &mut Chunks, ask: &Ask<'_>, k: u32, fx: &mut Effects) {
+    /// Judges `ask`, whose item is the write `w`, the `k`th of the step's
+    /// asks with a key.
+    fn judge(&mut self, c: &mut Chunks, ask: &Ask<'_>, w: &Write<'_>, k: u32, fx: &mut Effects) {
         let p = &ask.parts;
-        let ch = p.write.change;
+        let ch = w.change;
         let mask = u16::try_from(self.opts.slots - 1).expect("kernel: at most 65,536 slots");
         // The slot from the partition's step alone. Off, from the whole row
         // key, so two rows of one partition may part.
@@ -186,7 +222,7 @@ impl Group {
             judged(fx, Verdict::Gap, None, mark);
             return;
         }
-        if left_out(p) {
+        if left_out(p, w) {
             leave_out(ask, mark, fx);
             return;
         }
@@ -212,30 +248,30 @@ impl Group {
         // refusal, logged on a resend (2.5, V5-50). Off, the field write is
         // taken, and the apply's fold refuses it and changes nothing.
         if rule!("shape-rule.3", !whole && !remove && end.here && self.below_bytes(c, end.at, ch.path()), off = false) {
-            self.refuse(ask, slot, sid, &numbers, spot_of(end.at), BAD_SHAPE, end.version, mark, fx);
+            self.refuse(ask, w, slot, sid, &numbers, spot_of(end.at), BAD_SHAPE, end.version, mark, fx);
             return;
         }
         // The shape check, before the guard: a field write to a row not
         // there. Off, the field write is taken.
         if rule!("judged-writes.6", !whole && !remove && !end.here, off = false) {
             count!(self, absent);
-            self.refuse(ask, slot, sid, &numbers, spot_of(end.at), ABSENT_ROW, end.version, mark, fx);
+            self.refuse(ask, w, slot, sid, &numbers, spot_of(end.at), ABSENT_ROW, end.version, mark, fx);
             return;
         }
-        if let Guard::Version(g) = p.write.guard {
+        if let Guard::Version(g) = w.guard {
             if g == Version::ZERO && end.version == Version::ZERO {
                 count!(self, never_written);
             }
             // The guard is tested at the log end. Off, every guard passes.
             if rule!("judged-writes.1", g != end.version, off = false) {
                 count!(self, conflicts);
-                self.refuse(ask, slot, sid, &numbers, spot_of(end.at), CONFLICT, end.version, mark, fx);
+                self.refuse(ask, w, slot, sid, &numbers, spot_of(end.at), CONFLICT, end.version, mark, fx);
                 return;
             }
         }
         if remove && !end.here {
             count!(self, nothing);
-            self.nothing(ask, slot, sid, &numbers, spot_of(end.at), end.version, mark, fx);
+            self.nothing(ask, w, slot, sid, &numbers, spot_of(end.at), end.version, mark, fx);
             return;
         }
         let w = self.open.put(&mut self.seq, slot, &numbers, Put::Change(&ch));
@@ -345,13 +381,15 @@ impl Group {
         judged(fx, Verdict::Repeat, None, mark);
     }
 
-    /// A final refusal by `code`; `current` is the row's log-end version,
-    /// which a `conflict` names. A first send's leaves no record; a
-    /// resend's is logged.
+    /// A final refusal by `code` of `ask`, whose item is the write `w`;
+    /// `current` is the row's log-end version, which a `conflict` names. A
+    /// first send's leaves no record; a resend's is logged, and so is a
+    /// deriver's marked write's on any copy (`srchi-marks.6`).
     #[allow(clippy::too_many_arguments)]
     fn refuse(
         &mut self,
         ask: &Ask<'_>,
+        w: &Write<'_>,
         slot: u16,
         sid: u32,
         n: &Numbers,
@@ -366,15 +404,19 @@ impl Group {
             Some(v) => Verdict::Conflict(v),
             None => Verdict::Refused(code),
         };
-        // A first send's refusal is left out of the log. Off, every
-        // refusal is logged.
-        let logged = rule!("client-sessions.7", ask.parts.copy != 0, off = true);
+        // A deriver's marked write refused on the row is logged on every
+        // copy, the first included, so its mark commits with the refusal
+        // (`left_out` let through a bit 6 only on a bit-63 stream). Off, it
+        // is logged as a plain refusal. Any other first send's refusal is
+        // left out of the log. Off, every refusal is logged.
+        let logged = rule!("srchi-marks.6", w.marked, off = false)
+            || rule!("client-sessions.7", ask.parts.copy != 0, off = true);
         if !logged {
             self.rest(answer(ask, code, None, current, false), fx);
             judged(fx, verdict, None, mark);
             return;
         }
-        let rows = ask.parts.write.change.rows();
+        let rows = w.change.rows();
         let w = self.open.put(&mut self.seq, slot, n, Put::Outcome(&rows, Outcome::Refusal(code)));
         touch!(self.tally, seqs, 8);
         let kept = Kept::new(n.number, code, false, None, current, self.tail.open_mark());
@@ -384,13 +426,15 @@ impl Group {
         judged(fx, verdict, Some(version_of(w.seq)), n.number);
     }
 
-    /// A remove of a row not there at the log end: a record with no change,
-    /// answered done with the row's version as it stands. Off, nothing is
-    /// logged, and the answer rests on the log end (plant G2).
+    /// A remove of a row not there at the log end, `ask`'s write `w`: a
+    /// record with no change, answered done with the row's version as it
+    /// stands. Off, nothing is logged, and the answer rests on the log end
+    /// (plant G2).
     #[allow(clippy::too_many_arguments)]
     fn nothing(
         &mut self,
         ask: &Ask<'_>,
+        w: &Write<'_>,
         slot: u16,
         sid: u32,
         n: &Numbers,
@@ -411,7 +455,7 @@ impl Group {
             judged(fx, Verdict::Nothing(v), None, mark);
             return;
         }
-        let rows = ask.parts.write.change.rows();
+        let rows = w.change.rows();
         let w = self.open.put(&mut self.seq, slot, n, Put::Outcome(&rows, Outcome::Nothing));
         touch!(self.tally, seqs, 8);
         let at = self.tail.open_mark();
@@ -420,6 +464,70 @@ impl Group {
         touch!(self.tally, streams, 8 + size::<Kept>());
         self.keep(ask, slot, sid, n, Kind::Nothing, spot, w, v, fx);
         judged(fx, Verdict::Nothing(v), Some(version_of(w.seq)), n.number);
+    }
+
+    /// A deriver's bare mark for output slot `slot` (`srchi-marks.12`; the
+    /// deriver's design, 2.5 and 2.9): a mark with no change. It is judged
+    /// by a write's take rule on its stream and taken as a record of its
+    /// own, kind 2, with its slot and no key, so its mark commits with it.
+    /// Its answer is done with no version.
+    fn bare(&mut self, ask: &Ask<'_>, slot: u16, fx: &mut Effects) {
+        let p = &ask.parts;
+        // A slot the group's resource does not have, or one past the 4,096
+        // a record's slot holds, is left out before the stream table, so
+        // no stream is made (the deriver's design, 2.9).
+        if u32::from(slot) >= self.opts.bare_slots() {
+            leave_out(ask, 0, fx);
+            return;
+        }
+        // `slot-table.1`, as for a write: a bare mark for a slot outside
+        // the run the group's log holds open is `moved`, at once, with no
+        // record, before its stream is found. No switch, as the write's.
+        let (first, count) = self.opts.held;
+        if u32::from(slot).wrapping_sub(first) >= count {
+            at_once(ask, MOVED, fx);
+            judged(fx, Verdict::Moved, None, 0);
+            return;
+        }
+        let sid = self.streams.find(slot, p.stream);
+        touch!(self.tally, streams, 0);
+        let mark = self.streams.mark(sid);
+        // A repeat is never judged again. Off, it is judged as new.
+        if rule!("stream-numbers.7", p.number <= mark, off = false) {
+            self.repeat(ask, sid, mark, fx);
+            return;
+        }
+        // A number before above the mark: a number between is missing.
+        // Off, no gap check.
+        if rule!("stream-numbers.6", p.before > mark, off = false) {
+            count!(self, gaps);
+            at_once(ask, GAP, fx);
+            judged(fx, Verdict::Gap, None, mark);
+            return;
+        }
+        // One item an ask, and a bare mark is always marked, so its stream
+        // must be a deriver reader's, bit 63 set (`check_mark`).
+        if p.count != 1 || check_mark(p.stream, true).is_err() {
+            leave_out(ask, mark, fx);
+            return;
+        }
+        let numbers = Numbers { stream: p.stream, number: p.number, floor: p.floor };
+        let kept = Kept::new(p.number, DONE, false, None, None, self.tail.open_mark());
+        // The mark lands in a record of its own, so it commits with that
+        // record. Off, the log end's mark is raised and no record is put.
+        if !rule!("srchi-marks.12", true, off = false) {
+            self.streams.note(sid, Side::End, p.floor, kept, true);
+            self.rest(answer(ask, DONE, None, None, false), fx);
+            judged(fx, Verdict::Taken(Version::ZERO), None, p.number);
+            return;
+        }
+        let w = self.open.put(&mut self.seq, slot, &numbers, Put::Mark(slot));
+        touch!(self.tally, seqs, 8);
+        let v = version_of(w.seq);
+        self.streams.note(sid, Side::End, p.floor, kept, true);
+        touch!(self.tally, streams, 8 + size::<Kept>());
+        self.keep(ask, slot, sid, &numbers, Kind::Mark, Spot::None, w, Version::ZERO, fx);
+        judged(fx, Verdict::Taken(v), Some(v), p.number);
     }
 
     /// Sends an answer that rests on the log end it was judged on (DESIGN
@@ -439,19 +547,31 @@ fn spot_of(at: At) -> Spot {
     }
 }
 
-/// The bytes of an ask's row key: its change's row steps.
-fn key_of<'a>(a: &Ask<'a>) -> &'a [u8] {
-    a.parts.write.change.rows().bytes()
+/// The bytes of an ask's row key: its write's row steps. A bare mark has
+/// none.
+fn key_of<'a>(a: &Ask<'a>) -> Option<&'a [u8]> {
+    match &a.parts.item {
+        Item::Write(w) => Some(w.change.rows().bytes()),
+        Item::Mark(_) => None,
+    }
 }
 
-/// Whether slice 1 leaves this ask out: the judge refuses it by
-/// [`LEFT_OUT`] before it looks at the row. A deriver's ask, marked or on
-/// a deriver's stream (bit 63), is left out until the kernel takes marks
-/// (the deriver's design, step M2), so no record carries bit 6 before.
-fn left_out(p: &AskParts<'_>) -> bool {
-    let w = &p.write;
+/// The `i`th key of a step's asks, counting only the asks with a key:
+/// the `i`th ask's when `all` of them have one, else the ask at `at`'s
+/// `i`th place.
+fn keyed<'a>(asks: &[Ask<'a>], all: bool, at: &[u32], i: u32) -> &'a [u8] {
+    let place = if all { i } else { at[ix(i)] };
+    key_of(&asks[ix(place)]).unwrap_or_default()
+}
+
+/// Whether slice 1 leaves out `p`'s write `w`: the judge refuses it by
+/// [`LEFT_OUT`] before it looks at the row. A deriver's marked write is
+/// judged as any write, but a bit 6 that does not match the stream's bit
+/// 63 is left out, as the whole ask's read refuses it (`check_mark`): the
+/// record writers set bit 6 from the stream (the deriver's design, 2.9).
+fn left_out(p: &AskParts<'_>, w: &Write<'_>) -> bool {
     let ch = &w.change;
-    if p.count != 1 || w.marked || p.stream & MARK_STREAM != 0 || !matches!(w.guard, Guard::None | Guard::Version(_)) {
+    if p.count != 1 || check_mark(p.stream, w.marked).is_err() || !matches!(w.guard, Guard::None | Guard::Version(_)) {
         return true;
     }
     if ch.ty() == Type::Insert || ch.at().is_some() || names_inherited(ch.path()) {

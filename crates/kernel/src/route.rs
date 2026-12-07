@@ -25,7 +25,7 @@ use alloc::vec::Vec;
 use rule::rule;
 use wire::answer::{put_answer, put_check_answer, Answer as Said, Group as CheckGroup, Member, Run, NO_LEADER_HINT};
 use wire::answer::{DONE, WRONG_CLUSTER};
-use wire::ask::{ask as read_ask, Ask, AskKind};
+use wire::ask::{ask as read_ask, Ask, AskKind, Item};
 use wire::frame::{self, ANSWER, CAP, END, HEAD, SUB};
 use wire::link::Role;
 use wire::num::{ix, ix64, len64};
@@ -120,10 +120,13 @@ impl Node {
             AskKind::Call => return,
             AskKind::Write => {}
         }
-        // 3. A bare mark: dropped until M2.
+        // 3. A bare mark: still dropped here (server/DESIGN.md 2.5). The
+        // judge takes one since stage M's M2; routing it by the slot it
+        // carries is the server's step to take.
         let Some(parts) = a.parts() else { return };
+        let Item::Write(w) = &parts.item else { return };
         // 4. The slot and its group.
-        let group = u16::from(u32::from(parts.write.change.slot(MASK)) >= SPLIT);
+        let group = u16::from(u32::from(w.change.slot(MASK)) >= SPLIT);
         let h = &self.resources[&number].groups[ix(u32::from(group))];
         // 5. This copy leads: the judge.
         if h.term.is_some() {

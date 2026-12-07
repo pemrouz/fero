@@ -31,11 +31,17 @@
 //! The hash multiplies the stream, puts the slot in the low bits,
 //! multiplies again and starts at the top bits, so slots and streams that
 //! count up spread; a unit test pins how few entries finds step past.
+//!
+//! **A deriver's marks** (the deriver's design, 2.9; stage M). A deriver
+//! reader's stream has bit 63 set and its name's part in bits 12 to 62.
+//! [`Streams::marks_of`] gives each such stream of one name part with its
+//! applied mark, never the log end's (`srchi-marks.14`).
 use alloc::collections::VecDeque;
 use alloc::vec;
 use alloc::vec::Vec;
 use rule::rule;
 use wire::num::{ix, ix8, len32};
+use wire::record::MARK_STREAM;
 use wire::Version;
 
 use crate::tail::BATCH;
@@ -383,7 +389,8 @@ impl Streams {
     /// each way out of the table, whoever asked (PK7): one for each
     /// [`Streams::note`], [`Streams::kept`], [`Streams::settle`],
     /// [`Streams::reset_end`], [`Streams::each`] and [`Streams::mark`], and
-    /// every stream for each [`Streams::all`] and [`Streams::reset_ends`].
+    /// every stream for each [`Streams::all`], [`Streams::reset_ends`] and
+    /// [`Streams::marks_of`].
     /// Those are the only ways to a stream's layers but the tally's own
     /// measure of room and a `{:?}` of the table, which no step makes, so a
     /// walk of every stream's layers shows here, wherever it is made. A
@@ -512,6 +519,26 @@ impl Streams {
     pub(crate) fn all(&self) -> &[Stream] {
         self.hand(self.every());
         &self.list
+    }
+
+    /// Each deriver reader's stream whose name part, bits 12 to 62, is
+    /// `h`, given to `f` as its slot, its stream and its mark, in the order
+    /// the streams were made (call 6; the deriver's design, 2.9). The mark
+    /// is the applied layer's, so a mark whose record is still in the tail
+    /// is never read, and a stream is given only when its mark is above 0:
+    /// a real record's never is, and a leader's table also holds streams
+    /// its judge made for asks that put no record, which a follower of the
+    /// same log does not, so the view reads the applied log alone. A walk
+    /// of every stream, counted so (PK7).
+    pub(crate) fn marks_of(&self, h: u64, f: &mut dyn FnMut(u16, u64, u64)) {
+        self.hand(self.every());
+        for s in self.list.iter().filter(|s| s.stream & MARK_STREAM != 0 && (s.stream & !MARK_STREAM) >> 12 == h) {
+            // Committed marks only. Off, the log end's, tail included.
+            let mark = rule!("srchi-marks.14", s.applied.mark, off = s.end.mark);
+            if mark != 0 {
+                f(s.slot, s.stream, mark);
+            }
+        }
     }
 
     /// Sets every stream's log-end layer back to its applied one: a gain's
@@ -722,7 +749,7 @@ mod tests {
         }
         // A way's name, a call of it on stream 2, and the streams it hands out.
         type Way = (&'static str, fn(&mut Streams), u64);
-        let ways: [Way; 10] = [
+        let ways: [Way; 11] = [
             ("note", |s| s.note(2, Side::End, 0, kept(1), true), 1),
             ("kept", |s| assert!(s.kept(2, Side::End, 1).is_some()), 1),
             ("settle", |s| s.settle(2, Side::End, 1, BATCH, 4), 1),
@@ -733,12 +760,41 @@ mod tests {
             ("get, in tests", |s| assert_eq!(s.get(2).slot, 2), 1),
             ("all", |s| assert_eq!(s.all().len(), 5), 5),
             ("reset_ends", Streams::reset_ends, 5),
+            ("marks_of", |s| s.marks_of(0, &mut |_, _, _| ()), 5),
         ];
         for (way, walk, want) in ways {
             let was = s.handed();
             walk(&mut s);
             assert_eq!(s.handed() - was, want, "{way}");
         }
+    }
+
+    /// A deriver's marks: only the bit-63 streams of the name part asked
+    /// for, each with its applied mark, and none whose mark is 0, so a
+    /// mark the log end holds alone is never given (`srchi-marks.14`), nor
+    /// a stream found with no record noted.
+    #[test]
+    fn marks_of_gives_one_name_part_s_streams_with_their_applied_marks() {
+        let (h, other) = (0x3_9cf6_1f15_2e4a_u64, 0x1_0000_0000_0001_u64);
+        let mut s = Streams::new();
+        let ours = |slot: u64| MARK_STREAM | (h << 12) | slot;
+        let a = s.find(1, ours(7));
+        let b = s.find(3, ours(9));
+        let c = s.find(1, MARK_STREAM | (other << 12) | 7);
+        let plain = s.find(1, h << 12);
+        let _found = s.find(2, ours(11));
+        for id in [a, b, c, plain] {
+            s.note(id, Side::End, 0, kept(2 * 256 + 255), true);
+        }
+        for id in [a, c, plain] {
+            s.note(id, Side::Applied, 0, kept(256 + 255), true);
+        }
+        let mut got = Vec::new();
+        s.marks_of(h, &mut |slot, stream, mark| got.push((slot, stream, mark)));
+        assert_eq!(got, [(1, ours(7), 256 + 255)], "the log end's marks are not given, nor a mark of 0");
+        got.clear();
+        s.marks_of(h + 1, &mut |slot, stream, mark| got.push((slot, stream, mark)));
+        assert!(got.is_empty(), "no stream of that name part");
     }
 
     /// CP10's count: notes on both layers of 64 streams, each floor

@@ -1289,7 +1289,9 @@ fn n_refuse_the_judge_s_refusals_go_out() {
 /// logged, and the client reads `bad-shape` as logged on a resend and on a
 /// marked write, so Node sends `bad-shape` for it on a session's first
 /// send only, and no answer to a resend's or a marked write's
-/// (server/DESIGN.md 2.5, "After the owner's answer").
+/// (server/DESIGN.md 2.5, "After the owner's answer"). Since stage M's M2
+/// the judge takes a marked write as any write, so the marked write here
+/// is one slice 1 leaves out, by its guard, as the session's are.
 #[test]
 fn n_refuse_bad_shape_below_bytes_goes_out_and_left_out_only_on_a_first_send() {
     let mut t = T::cluster();
@@ -1308,7 +1310,7 @@ fn n_refuse_bad_shape_below_bytes_goes_out_and_left_out_only_on_a_first_send() {
     let left = [
         W { guard: G::Absent, stream: 8, ..w(2, 0, 1) },
         W { guard: G::Absent, stream: 9, copy: 1, ..w(3, 0, 1) },
-        W { marked: true, stream: 10, ..w(4, 0, 1) },
+        W { guard: G::Absent, marked: true, stream: 10, ..w(4, 0, 1) },
     ];
     assert_eq!(t.send(1, &left), [a(1, 2, LEFT_OUT_AS).hints(ME_0).sent()]);
     assert_eq!(t.proposed(), []);

@@ -889,12 +889,13 @@ const COPY_WORDS: [&str; 36] = [
 /// times, and why none of them is a second copy of a change. A word named
 /// more or fewer times than this, or one not listed, turns the scan red, so
 /// a new copy is seen, and is given its reason here or taken out.
-const COPY_SITES: [(&str, &str, usize, &str); 24] = [
+const COPY_SITES: [(&str, &str, usize, &str); 26] = [
     ("batch.rs", "Vec", 2, "the open batch's bytes, brought in and held"),
     ("batch.rs", "vec", 1, "the path that brings `Vec` in"),
     ("batch.rs", "put", 1, "`Open::put` itself, which writes one record"),
     ("batch.rs", "put_change_record", 2, "the one copy of a change, brought in and called"),
     ("batch.rs", "put_outcome_record", 2, "a record with no change, which copies its row key, brought in and called"),
+    ("batch.rs", "put_mark_record", 2, "a bare mark, which copies no change and no key, only its numbers and slot, brought in and called"),
     ("batch.rs", "put_u32", 2, "the seal's checksum, brought in and written after the records: four bytes, not a change"),
     ("bytelog.rs", "VecDeque", 2, "the log's items, brought in and held: numbers and spans"),
     ("bytelog.rs", "vec", 1, "the path that brings `Vec` in"),
@@ -908,17 +909,23 @@ const COPY_SITES: [(&str, &str, usize, &str); 24] = [
     ),
     ("bytelog.rs", "copy_within", 1, "the live bytes moved down once the dead front passes half the buffer"),
     ("bytelog.rs", "set_at", 2, "the check's fold of a logged field write, brought in and called"),
-    ("judge.rs", "Vec", 3, "the warming's three lists: the asks' hashes, the same sorted with their places, and the finds"),
-    ("judge.rs", "vec", 3, "the path that names each of those `Vec`s"),
-    ("judge.rs", "push", 7, "into those lists, the step's answers and judgements, which hold numbers, and the tail row, which holds numbers and where the change sits in the batch"),
+    (
+        "judge.rs",
+        "Vec",
+        4,
+        "the warming's four lists: the asks' hashes, the same sorted with their places, the finds, and, in a step with a bare mark, the places of the asks with a key",
+    ),
+    ("judge.rs", "vec", 4, "the path that names each of those `Vec`s"),
+    ("judge.rs", "extend", 1, "the places of a step's asks with a key, numbers, into the warming's last list"),
+    ("judge.rs", "push", 7, "into those lists, the step's answers (a write's and a bare mark's) and judgements, which hold numbers, and the tail row, which holds numbers and where the change sits in the batch"),
     (
         "judge.rs",
         "put",
-        5,
-        "three records into the open batch (a take, a logged refusal, a remove of nothing), one an ask, and a new key into the overlay and its entry into the key index",
+        6,
+        "four records into the open batch (a take, a logged refusal, a remove of nothing, a bare mark), one an ask, and a new key into the overlay and its entry into the key index",
     ),
     ("judge.rs", "pack", 1, "the row key packed into words on the stack, to compare: the key, not the change"),
-    ("judge.rs", "repeat", 2, "the judge's own `repeat`, for an ask at or below its mark, defined and called"),
+    ("judge.rs", "repeat", 3, "the judge's own `repeat`, for an ask at or below its mark, defined and called for a write and for a bare mark"),
     ("tail.rs", "VecDeque", 5, "the tail rows and batch rows, brought in, held, and read by two helpers"),
     ("tail.rs", "Vec", 3, "the rests, brought in and held, and the room a drop builds them again in"),
     ("tail.rs", "vec", 1, "the path that brings `Vec` in"),
@@ -1055,6 +1062,7 @@ fn the_copy_scan_can_fail() {
             "batch.rs: `put` 0 times, not 1",
             "batch.rs: `put_change_record` 0 times, not 2",
             "batch.rs: `put_outcome_record` 0 times, not 2",
+            "batch.rs: `put_mark_record` 0 times, not 2",
             "batch.rs: `put_u32` 0 times, not 2",
         ]
     );
@@ -1314,7 +1322,7 @@ const STREAM_FIELDS: [&str; 2] = ["list", "spills"];
 /// count, and `streams.rs`'s unit test
 /// `each_way_to_a_layer_counts_the_streams_it_hands_out` must call it, so
 /// each way is listed, counted and run.
-const STREAM_WAYS: [(&str, &str, &str); 9] = [
+const STREAM_WAYS: [(&str, &str, &str); 10] = [
     ("Streams", "get", "1"),
     ("Streams", "note", "1"),
     ("Streams", "kept", "1"),
@@ -1324,6 +1332,7 @@ const STREAM_WAYS: [(&str, &str, &str); 9] = [
     ("Streams", "mark", "1"),
     ("Streams", "all", "self.every()"),
     ("Streams", "reset_ends", "self.every()"),
+    ("Streams", "marks_of", "self.every()"),
 ];
 
 /// Each function of `streams.rs` that names a field of `STREAM_FIELDS`

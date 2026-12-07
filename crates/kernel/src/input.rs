@@ -29,6 +29,17 @@ pub struct GroupOpts {
     pub held: (u32, u32),
 }
 
+impl GroupOpts {
+    /// How many output slots a deriver's bare mark may name: the group's
+    /// slot count, but at most the 4,096 a record's slot holds, which
+    /// `wire` reads and no more (SHAPES 5.2 field 11). The judge leaves
+    /// out a bare mark past it, and the apply and a gain's fold read one
+    /// past it as a fault (the deriver's design, 2.9, call 2).
+    pub(crate) fn bare_slots(&self) -> u32 {
+        self.slots.min(u32::from(wire::slot::SLOTS))
+    }
+}
+
 /// One entry of the log as Raft holds it: its index, its term and its
 /// bytes. The bytes are a batch (SHAPES 5.3), or empty for Raft's own entry
 /// at a new term.

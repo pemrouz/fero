@@ -79,13 +79,13 @@ fn the_scripts_run_on_the_kernels_path_with_no_plant() {
 fn the_event_tables_are_green_and_a_rule_no_marker_holds_does_not_bite() {
     let (code, out) = run(&["kernel-events"]);
     assert_eq!(code, Some(0));
-    assert!(out.ends_with("ok kernel-events: 15 of 15 tables green\n"), "{out}");
+    assert!(out.ends_with("ok kernel-events: 22 of 22 tables green\n"), "{out}");
     // No marker holds this id, so switched off it changes nothing: no table
     // goes red, and the run says the rule does not bite.
     let (code, out) = run(&["kernel-events", "--off", "no-such-rule.1"]);
     assert_eq!(code, Some(1));
     assert!(out.contains("table new-copy (E12): green, and green with no-such-rule.1 off\n"), "{out}");
-    assert!(out.ends_with("FAIL kernel-events --off no-such-rule.1: no table goes red, of 15\n"), "{out}");
+    assert!(out.ends_with("FAIL kernel-events --off no-such-rule.1: no table goes red, of 22\n"), "{out}");
 }
 
 #[test]
@@ -99,7 +99,12 @@ fn each_rule_step_b4_marks_bites_in_the_apply_tables() {
     // loss's red as well, since each applies a batch and reads the rows
     // after: 6. Since step B8 the take's three tables apply and read the
     // notices or the rows after, and each goes red with each of the three
-    // off: 7, 8 and 9.
+    // off: 7, 8 and 9. Since `srchi-marks.6` was built, the table of a
+    // deriver's refusals reads a leader's rows after its apply too, so
+    // `row-store.1` turns 10 red. Since stage M's review the table of a
+    // deriver's bare marks applies a step of writes and a bare mark on the
+    // leader and a follower and reads the rows after, so each of the three
+    // turns it red too: 8, 9 and 11.
     for id in ["fold-all.1", "row-version.1", "row-store.1"] {
         let (code, out) = run(&["kernel-events", "--off", id]);
         assert_eq!(code, Some(0), "{out}");
@@ -111,12 +116,12 @@ fn each_rule_step_b4_marks_bites_in_the_apply_tables() {
             assert!(out.contains(&format!("table {table}: green, and red with {id} off: ")), "{id}: {out}");
         }
         let reds = match id {
-            "fold-all.1" => 7,
-            "row-version.1" => 8,
-            _ => 9,
+            "fold-all.1" => 8,
+            "row-version.1" => 9,
+            _ => 11,
         };
         assert!(
-            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 15 tables red\n")),
+            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 22 tables red\n")),
             "{id}: {out}"
         );
     }
@@ -160,7 +165,7 @@ fn shape_rule_3_bites_in_the_judges_table_alone() {
     let (code, out) = run(&["kernel-events", "--off", id]);
     assert_eq!(code, Some(0), "{out}");
     assert!(out.contains(&format!("table judge (E4): green, and red with {id} off: ")), "{out}");
-    assert!(out.ends_with(&format!("ok kernel-events --off {id}: it bites: 1 of 15 tables red\n")), "{out}");
+    assert!(out.ends_with(&format!("ok kernel-events --off {id}: it bites: 1 of 22 tables red\n")), "{out}");
 }
 
 #[test]
@@ -197,11 +202,12 @@ fn each_rule_step_b7_marks_bites_in_its_events_table() {
     // site in the loss since B7, and the gain's, the loss's and the cut's
     // tables each apply an entry the copy did not judge in its term. The
     // loss's and the cut's go red only through the site in the loss, so
-    // here is where that site's marker bites (the kernel's design, 4.1). A
-    // new copy stays green.
+    // here is where that site's marker bites (the kernel's design, 4.1).
+    // Since stage M's M3 the table of a deriver's records through a change
+    // of leader reads a loss's log end too. A new copy stays green.
     let ids: [(&str, &[&str]); 4] = [
         ("writer-judging.3", &["loss (E9)"]),
-        ("writer-judging.5", &["drop (E5)", "gain (E8)", "loss (E9)"]),
+        ("writer-judging.5", &["drop (E5)", "gain (E8)", "loss (E9)", "mark-new-leader (KM7)"]),
         ("writer-judging.11", &["drop (E5)"]),
         ("row-store.9", &["apply-rows (E7)", "gain (E8)", "loss (E9)", "cut (E10)"]),
     ];
@@ -214,7 +220,7 @@ fn each_rule_step_b7_marks_bites_in_its_events_table() {
         assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
         let reds = tables.len();
         assert!(
-            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 15 tables red\n")),
+            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 22 tables red\n")),
             "{id}: {out}"
         );
     }
@@ -232,7 +238,354 @@ fn each_rule_step_b8_marks_bites_in_its_events_table() {
         assert_eq!(code, Some(0), "{out}");
         assert!(out.contains(&format!("table {table}: green, and red with {id} off: ")), "{id}: {out}");
         assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
-        assert!(out.ends_with(&format!("ok kernel-events --off {id}: it bites: 1 of 15 tables red\n")), "{id}: {out}");
+        assert!(out.ends_with(&format!("ok kernel-events --off {id}: it bites: 1 of 22 tables red\n")), "{id}: {out}");
+    }
+}
+
+#[test]
+fn each_rule_stage_m_marks_bites_in_the_deriver_s_tables() {
+    // Stage M's M2 and M3 markers, `srchi-marks.6` since the owner's answer
+    // on card 0011 (V5-49 item 5), and the sites they gave older ids (the
+    // deriver's design, 5.4 gate 10), each switched off, the deriver's
+    // tables that go red, and how many tables go red in all. The leader-path
+    // world sends no marked write and no bare mark, so `lead-plants` cannot
+    // reach these sites: the tables are their gate. `client-sessions.7`
+    // shares `srchi-marks.6`'s expression, and with it off KM3's unmarked
+    // first send is logged. Since stage M's review KM6 meets a `gap`, so
+    // `stream-numbers.6` turns it red too; and KM1 holds a deriver's marked
+    // remove of a row not there, so `judged-writes.4` turns it red, and a
+    // copy of that remove after the commit, so `stream-numbers.7` does too.
+    // A new copy stays green.
+    let ids: [(&str, &[&str], usize); 8] = [
+        ("srchi-marks.6", &["mark-refused (KM3)"], 1),
+        ("client-sessions.7", &["mark-refused (KM3)"], 6),
+        ("srchi-marks.12", &["mark-bare (KM4)", "marks-of (KM6)", "mark-new-leader (KM7)"], 3),
+        ("srchi-marks.14", &["marks-of (KM6)"], 1),
+        ("stream-numbers.6", &["mark-bare (KM4)", "marks-of (KM6)"], 5),
+        ("judged-writes.4", &["mark-write (KM1)"], 8),
+        (
+            "stream-numbers.7",
+            &[
+                "mark-write (KM1)",
+                "mark-repeat (KM2)",
+                "mark-refused (KM3)",
+                "mark-bare (KM4)",
+                "mark-new-leader (KM7)",
+            ],
+            9,
+        ),
+        (
+            "writer-judging.10",
+            &["mark-write (KM1)", "mark-refused (KM3)", "mark-bare (KM4)", "mark-new-leader (KM7)"],
+            13,
+        ),
+    ];
+    for (id, tables, reds) in ids {
+        let (code, out) = run(&["kernel-events", "--off", id]);
+        assert_eq!(code, Some(0), "{out}");
+        for table in tables {
+            assert!(out.contains(&format!("table {table}: green, and red with {id} off: ")), "{id}: {out}");
+        }
+        assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
+        assert!(
+            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 22 tables red\n")),
+            "{id}: {out}"
+        );
+    }
+}
+
+#[test]
+fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
+    // Every id with a marker in the kernel's source (the kernel's design,
+    // 5.4 gate 10), switched off in turn, and the exact tables that go red:
+    // each named table red, and as many red in all as are named, so no
+    // other. The tests above pin the tables of each step's markers as they
+    // were built; this one pins every id's whole list, as measured on the
+    // kernel as it stands (since the second fix round of stage M's review,
+    // which found 14 ids checked only for biting at all). An id the
+    // kernel's source holds and this list does not, or the other way, is
+    // red too. A new copy stays green. Node's ids, in its own files, reach
+    // no group table: each is pinned as turning none red, and bites in a
+    // switched copy of `tests/node.rs` or `tests/tape.rs` instead (the
+    // kernel's README, "Node, the tape and the links").
+    let node_only: [&str; 15] = [
+        "client-sessions.14",
+        "cluster-version.1",
+        "input-recorder.1",
+        "input-recorder.2",
+        "input-recorder.3",
+        "input-recorder.6",
+        "links.1",
+        "links.2",
+        "links.3",
+        "links.5",
+        "main-wake.1",
+        "route-forward.1",
+        "route-forward.2",
+        "route-forward.3",
+        "slot-table.3",
+    ];
+    let pinned: [(&str, &[&str]); 32] = [
+        (
+            "batch-checksum.1",
+            &[
+                "seal (E5)",
+                "drop (E5)",
+                "apply-rows (E7)",
+                "gain (E8)",
+                "loss (E9)",
+                "mark-write (KM1)",
+                "mark-refused (KM3)",
+                "mark-bare (KM4)",
+                "marks-of (KM6)",
+                "mark-new-leader (KM7)",
+            ],
+        ),
+        (
+            "client-sessions.7",
+            &["asks (E2)", "judge (E4)", "commit (E6)", "gain (E8)", "loss (E9)", "mark-refused (KM3)"],
+        ),
+        (
+            "fold-all.1",
+            &[
+                "drop (E5)",
+                "apply-bytes (E7)",
+                "apply-rows (E7)",
+                "follower (E11)",
+                "take (E13)",
+                "listen (E13)",
+                "reads (E13)",
+                "mark-bare (KM4)",
+            ],
+        ),
+        (
+            "fold-all.2",
+            &[
+                "asks (E2)",
+                "judge (E4)",
+                "seal (E5)",
+                "drop (E5)",
+                "commit (E6)",
+                "apply-rows (E7)",
+                "gain (E8)",
+                "mark-bare (KM4)",
+            ],
+        ),
+        (
+            "judged-writes.1",
+            &["asks (E2)", "judge (E4)", "drop (E5)", "commit (E6)", "gain (E8)", "loss (E9)", "mark-refused (KM3)"],
+        ),
+        (
+            "judged-writes.4",
+            &[
+                "asks (E2)",
+                "judge (E4)",
+                "seal (E5)",
+                "commit (E6)",
+                "apply-rows (E7)",
+                "gain (E8)",
+                "loss (E9)",
+                "mark-write (KM1)",
+            ],
+        ),
+        ("judged-writes.6", &["judge (E4)", "loss (E9)", "mark-refused (KM3)"]),
+        (
+            "record-key.1",
+            &[
+                "asks (E2)",
+                "judge (E4)",
+                "seal (E5)",
+                "drop (E5)",
+                "commit (E6)",
+                "apply-rows (E7)",
+                "gain (E8)",
+                "loss (E9)",
+                "mark-write (KM1)",
+                "mark-repeat (KM2)",
+                "mark-refused (KM3)",
+                "mark-bare (KM4)",
+                "mark-left-out (KM5)",
+            ],
+        ),
+        (
+            "row-store.1",
+            &[
+                "judge (E4)",
+                "apply-bytes (E7)",
+                "apply-rows (E7)",
+                "gain (E8)",
+                "loss (E9)",
+                "follower (E11)",
+                "take (E13)",
+                "listen (E13)",
+                "reads (E13)",
+                "mark-refused (KM3)",
+                "mark-bare (KM4)",
+            ],
+        ),
+        ("row-store.2", &["drop (E5)", "apply-rows (E7)", "gain (E8)", "mark-bare (KM4)", "mark-new-leader (KM7)"]),
+        ("row-store.3", &["reads (E13)"]),
+        ("row-store.4", &["listen (E13)"]),
+        ("row-store.9", &["apply-rows (E7)", "gain (E8)", "loss (E9)", "cut (E10)"]),
+        (
+            "row-version.1",
+            &[
+                "drop (E5)",
+                "apply-bytes (E7)",
+                "apply-rows (E7)",
+                "gain (E8)",
+                "follower (E11)",
+                "take (E13)",
+                "listen (E13)",
+                "reads (E13)",
+                "mark-bare (KM4)",
+            ],
+        ),
+        ("shape-rule.3", &["judge (E4)"]),
+        (
+            "slot-sequence.1",
+            &[
+                "asks (E2)",
+                "judge (E4)",
+                "seal (E5)",
+                "drop (E5)",
+                "commit (E6)",
+                "apply-rows (E7)",
+                "gain (E8)",
+                "loss (E9)",
+                "mark-repeat (KM2)",
+                "mark-refused (KM3)",
+                "mark-bare (KM4)",
+            ],
+        ),
+        ("srchi-marks.12", &["mark-bare (KM4)", "marks-of (KM6)", "mark-new-leader (KM7)"]),
+        ("srchi-marks.14", &["marks-of (KM6)"]),
+        ("srchi-marks.6", &["mark-refused (KM3)"]),
+        (
+            "stream-numbers.4",
+            &[
+                "asks (E2)",
+                "judge (E4)",
+                "seal (E5)",
+                "drop (E5)",
+                "commit (E6)",
+                "apply-rows (E7)",
+                "gain (E8)",
+                "loss (E9)",
+                "mark-write (KM1)",
+                "mark-repeat (KM2)",
+                "mark-refused (KM3)",
+                "mark-bare (KM4)",
+                "mark-left-out (KM5)",
+                "mark-new-leader (KM7)",
+            ],
+        ),
+        (
+            "stream-numbers.5",
+            &[
+                "judge (E4)",
+                "seal (E5)",
+                "drop (E5)",
+                "apply-rows (E7)",
+                "gain (E8)",
+                "loss (E9)",
+                "mark-write (KM1)",
+                "mark-refused (KM3)",
+                "mark-bare (KM4)",
+                "marks-of (KM6)",
+                "mark-new-leader (KM7)",
+            ],
+        ),
+        ("stream-numbers.6", &["asks (E2)", "judge (E4)", "gain (E8)", "mark-bare (KM4)", "marks-of (KM6)"]),
+        (
+            "stream-numbers.7",
+            &[
+                "asks (E2)",
+                "judge (E4)",
+                "commit (E6)",
+                "gain (E8)",
+                "mark-write (KM1)",
+                "mark-repeat (KM2)",
+                "mark-refused (KM3)",
+                "mark-bare (KM4)",
+                "mark-new-leader (KM7)",
+            ],
+        ),
+        (
+            "stream-numbers.8",
+            &[
+                "asks (E2)",
+                "judge (E4)",
+                "commit (E6)",
+                "gain (E8)",
+                "mark-refused (KM3)",
+                "mark-bare (KM4)",
+                "mark-new-leader (KM7)",
+            ],
+        ),
+        (
+            "stream-numbers.9",
+            &["asks (E2)", "judge (E4)", "seal (E5)", "commit (E6)", "gain (E8)", "mark-refused (KM3)"],
+        ),
+        ("writer-judging.1", &["judge (E4)", "gain (E8)"]),
+        (
+            "writer-judging.10",
+            &[
+                "asks (E2)",
+                "judge (E4)",
+                "drop (E5)",
+                "commit (E6)",
+                "gain (E8)",
+                "loss (E9)",
+                "mark-write (KM1)",
+                "mark-repeat (KM2)",
+                "mark-refused (KM3)",
+                "mark-bare (KM4)",
+                "mark-left-out (KM5)",
+                "marks-of (KM6)",
+                "mark-new-leader (KM7)",
+            ],
+        ),
+        ("writer-judging.11", &["drop (E5)"]),
+        ("writer-judging.2", &["judge (E4)", "commit (E6)", "loss (E9)", "mark-refused (KM3)"]),
+        ("writer-judging.3", &["loss (E9)"]),
+        ("writer-judging.5", &["drop (E5)", "gain (E8)", "loss (E9)", "mark-new-leader (KM7)"]),
+        ("writer-time.3", &["seal (E5)"]),
+    ];
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../kernel/src");
+    let mut ids: Vec<String> = Vec::new();
+    for file in std::fs::read_dir(&src).expect("the kernel's source") {
+        let text = std::fs::read_to_string(file.expect("a source file").path()).expect("a source file reads");
+        for (at, _) in text.match_indices("rule!(") {
+            let rest = text[at + "rule!(".len()..].trim_start();
+            if let Some(id) = rest.strip_prefix('"').and_then(|r| r.split('"').next()) {
+                ids.push(id.to_string());
+            }
+        }
+    }
+    ids.sort();
+    ids.dedup();
+    let mut named: Vec<String> = pinned.iter().map(|(id, _)| (*id).to_string()).collect();
+    named.extend(node_only.iter().map(|id| (*id).to_string()));
+    named.sort();
+    assert_eq!(ids, named, "the kernel's ids with a marker, and the ids pinned here");
+    for id in node_only {
+        let (code, out) = run(&["kernel-events", "--off", id]);
+        assert_eq!(code, Some(1), "{out}");
+        assert!(out.ends_with(&format!("FAIL kernel-events --off {id}: no table goes red, of 22\n")), "{id}: {out}");
+    }
+    for (id, tables) in pinned {
+        let (code, out) = run(&["kernel-events", "--off", id]);
+        assert_eq!(code, Some(0), "{out}");
+        for table in tables {
+            assert!(out.contains(&format!("table {table}: green, and red with {id} off: ")), "{id}: {out}");
+        }
+        assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
+        let reds = tables.len();
+        assert!(
+            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 22 tables red\n")),
+            "{id}: {out}"
+        );
     }
 }
 

@@ -51,7 +51,10 @@
 //!
 //! `kernel-vs-best count <side> <writers> <steps>` runs one side of PK1's
 //! frame alone, untimed, for cachegrind's counts, or with `kernel-client`
-//! or `best-client` that side's client alone (the README).
+//! or `best-client` that side's client alone (the README). Since stage M's
+//! review `follower` and `follower-leader` run PK4's frame the same way,
+//! a follower's apply from bytes and take with its leader, or the leader
+//! alone after the round (`step.rs`).
 
 mod step;
 
@@ -729,7 +732,7 @@ fn count_mode() -> Option<ExitCode> {
     if args.first().map(String::as_str) != Some("count") {
         return None;
     }
-    let usage = "usage: kernel-vs-best count <kernel|kernel-client|best|best-client> <writers> <steps>";
+    let usage = "usage: kernel-vs-best count <kernel|kernel-client|best|best-client|follower|follower-leader> <writers> <steps>";
     let (Some(side), Some(w), Some(s)) = (args.get(1), args.get(2), args.get(3)) else {
         println!("{usage}");
         return Some(ExitCode::FAILURE);
