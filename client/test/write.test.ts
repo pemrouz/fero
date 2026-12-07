@@ -329,6 +329,11 @@ test('no hint or message a user reads names a build step or a slice', async () =
     const name = codeName(n)
     if (name !== null) take(refused(name, 'r'))
   }
+  // A link fault's text, which the fault printer shows: a SUB, which a client is never sent.
+  s.bytes(s.last().link, Uint8Array.of(0x30, 0, 0, 0, 0, 0))
+  s.flush()
+  assert.ok(s.faults.length > 0)
+  for (const e of s.faults) take(e)
   assert.ok(texts.length > 80)
   for (const t of texts) assert.doesNotMatch(t, /\b(slice|step) ?[0-9A-Z]|\b[A-Z][0-9]+[a-z]?\b/, t)
 })

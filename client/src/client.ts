@@ -620,7 +620,7 @@ export class Client {
         readPing(m.flags, m.body)
         return
       default:
-        throw new LinkFault(`a message of verb ${m.verb}, which C4 is never sent`)
+        throw new LinkFault(`a message of verb ${m.verb}, which this client does not read`)
     }
   }
 
