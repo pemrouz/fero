@@ -1740,10 +1740,9 @@ fn full(args: &[String]) -> ExitCode {
         events / n,
         micros / n
     );
-    match plant {
-        Some(id) => println!("ok full {name}: {count} seeds, {id} off"),
-        None => println!("ok full {name}: {count} seeds"),
-    }
+    let off = plant.map(|id| format!(", {id} off")).unwrap_or_default();
+    let readers = if readers { ", readers" } else { "" };
+    println!("ok full {name}: {count} seeds{off}{readers}");
     ExitCode::SUCCESS
 }
 
