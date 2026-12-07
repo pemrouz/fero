@@ -80,7 +80,7 @@ pub struct Tape { pub buf: Vec<u8>, inputs: u64, every: u32, digest: u64 }
 impl Tape {
     pub fn new(every: u32) -> Tape;                       // every: inputs between two digest events
     fn put(&mut self, kind: u8, body: &dyn Fn(&mut Vec<u8>)); // kind u8, varint length, body (wire::tape)
-    fn seen(&mut self, out: &NodeOut);                    // folds the step's effects; every `every` inputs, event 17
+    fn seen(&mut self, out: &NodeOut, filled: &[u8]);     // folds the step's effects and the bytes a line call filled; every `every` inputs, event 17
 }
 // kernel/src/node.rs: the server page's sketch (2.5); every input, a line call (NodeIn::Line) among them
 impl Node { pub fn step(&mut self, i: NodeIn<'_>, tape: &mut Tape, out: &mut NodeOut); }
@@ -89,7 +89,7 @@ impl Node { pub fn step(&mut self, i: NodeIn<'_>, tape: &mut Tape, out: &mut Nod
 The order inside it, fixed:
 1. **Record.** The input goes on the tape whole: its kind, its length, its body (2.2), for every input (`input-recorder.1`), and for every line call, a read and a drain among them, before Node chooses where the call goes (`input-recorder.6`). A read is a view in the kernel, not a door input (the kernel page 2.4), so `NodeIn::Line` is its one way in, and the only place a read can be recorded.
 2. **Step.** Node's code takes the input: calls 1, 2, 7 and 8 go to the door, call 3 to `flow`, call 6 is served from the views. For call 5 nothing more: the caller copies the tape bytes since its last drain, since the tape is the caller's.
-3. **Digest.** `seen` folds the effects into the digest (2.4).
+3. **Digest.** `seen` folds the effects into the digest (2.4): `out`, and for a line call the buffer it carried, filled up to `out.line` (the server page 2.5), since take items, read results and calls up go there, not into `out`.
 
 The tape is a parameter, not Node's field: a panic in step 2 leaves the input on a buffer outside Node (2.5). `step` clears `out` and keeps its room, as the kernel's door does (the kernel page 2.4). The tape is in Node from its first commit (the server page's S3), so no Node code runs untaped.
 
@@ -97,8 +97,8 @@ The tape is a parameter, not Node's field: a panic in step 2 leaves the input on
 
 | Input | Half | Tape event (SHAPES 10.4 and 11.10, after stage 0's edits) |
 |---|---|---|
-| A frame from a client or member link: `HELLO`, `PING`, `ASK`, `ANSWER`, `SUB`, `END`; from 1b the Raft verbs | 1a, 1b | 1, frame received: the link and the whole frame; a frame's batches by pointer (2.3) |
-| A link up or down (`NodeIn::LinkUp`, `LinkDown`) | 1a, 1b | 9, with the peer's `HELLO`, whose role is the link's member flag; 10 |
+| A frame from a client or member link: `PING`, `ASK`, `ANSWER`, `SUB`, `END`; from 1b the Raft verbs. A `HELLO` in a frame is a second one, which closes the link (the server page 2.11) | 1a, 1b | 1, frame received: the link and the whole frame; a frame's batches by pointer (2.3) |
+| A link up or down (`NodeIn::LinkUp`, `LinkDown`); the peer's first `HELLO` comes in link up | 1a, 1b | 9, with the peer's `HELLO`, whose role is the link's member flag; 10 |
 | A tick: the world's time in 1a, the steady and wall clocks in 1b | 1a, 1b | 3. In 1a both clocks are world time (the server page 2.2), so writer time is on the tape |
 | A Raft fact: appended, committed, an entry to apply, gained with its tail, lost, dropped, cut | 1a, a stand-in (pick 5) | 18, new (TE3): the entries by pointer |
 | Bytes a link sent (`NodeIn::Sent`, for `flow`'s queue) | 1a; 1b by 7.2 item 2 | 20, new (TE2) |
