@@ -709,41 +709,37 @@ pub fn put_position(out: &mut Vec<u8>, p: Position) {
 /// The NaN's one form (SHAPES 4).
 const NAN_BITS: u64 = 0x7ff8_0000_0000_0000;
 
-/// Whether a float's bits are its one form (SHAPES 4). Read here as a
-/// number, where `wire` reads the bits as bits: a NaN only in its one
-/// form, and a whole number of `i32` only as -0.
+/// Whether a float's bits are its one form (SHAPES 4): a NaN only in its
+/// one form, and a whole number of `i32` only as -0. Read here by another
+/// road than `wire`'s masks, and with no float, which the simulator never
+/// holds: the number is its significand times a power of two, whole when
+/// the significand divides by the power below the point.
 fn float_form(bits: u64) -> Result<(), Refused> {
-    let x = f64::from_bits(bits);
-    if x.is_nan() {
-        return if bits == NAN_BITS { Ok(()) } else { Err(Refused::OtherNan) };
+    let minus = bits >> 63 == 1;
+    let exp = (bits >> 52) & 0x7ff;
+    let frac = bits & ((1 << 52) - 1);
+    if exp == 0x7ff {
+        // An infinity, or a NaN.
+        return if frac == 0 || bits == NAN_BITS { Ok(()) } else { Err(Refused::OtherNan) };
     }
-    if x.is_sign_negative() && x == 0.0 {
+    if exp == 0 {
+        // A zero or a number below the normal ones: only 0 is whole.
+        return if frac == 0 && !minus { Err(Refused::IntAsFloat) } else { Ok(()) };
+    }
+    // 1.frac times 2^(exp - 1023): below 1, or 2^32 and past, is no i32.
+    let Some(e) = exp.checked_sub(1023).filter(|e| *e <= 31) else { return Ok(()) };
+    let significand = frac | (1 << 52);
+    let below = 1u64 << (52 - e);
+    if significand % below != 0 {
         return Ok(());
     }
-    if is_an_i32(x) {
+    let whole = significand / below;
+    let fits = if minus { whole <= 1 << 31 } else { whole < 1 << 31 };
+    if fits {
         Err(Refused::IntAsFloat)
     } else {
         Ok(())
     }
-}
-
-/// Whether some `i32` is the number `x`, found by halving the range, with
-/// no cast: `f64` holds every `i32` exactly.
-fn is_an_i32(x: f64) -> bool {
-    let (mut lo, mut hi) = (i64::from(i32::MIN), i64::from(i32::MAX));
-    while lo <= hi {
-        let mid = lo + (hi - lo) / 2;
-        let m = f64::from(i32::try_from(mid).expect("inside i32"));
-        if m == x {
-            return true;
-        }
-        if m < x {
-            lo = mid + 1;
-        } else {
-            hi = mid - 1;
-        }
-    }
-    false
 }
 
 /// SHAPES 4: one value.
