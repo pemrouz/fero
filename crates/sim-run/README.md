@@ -151,7 +151,7 @@ the marker and caught nothing, or was first caught outside its row, is a miss, a
 caught it (`reached, caught by judge at seed 1, outside its row: ...`); one that never reached the
 marker is `not reached`, and a catch in a process that never reached it fails the hit proof. A row is
 `caught` when every part is; `stream-numbers.8` and, since the kernel's B11c fixes, `shape-rule.3`, counted only if reached, are `unproven` when no part
-reached them. Without `--only` the run then prints the stage-B count (`stage B: N of 17 ids with page plants
+reached them (`shape-rule.3`'s marker is reached by every field write, so it reads missed until a world writes bytes; the design's 7.2). Without `--only` the run then prints the stage-B count (`stage B: N of 17 ids with page plants
 caught`) and the T4 line (`T4: N of 29 switchable ids caught, M of them by a monitor in every part;
 the bar is 25: met` or `NOT met`; the bar is 85 % of the rows, rounded up, worked out from their count). It ends `ok lead plants kag-c0: N of N rule ids caught, writes-only,
 kernel path` only when every row run is caught, and otherwise `FAILED`, with exit 1. At step B9 it ended `FAILED`, T4 at 23 of 28 (the design's 7.2, "T4 under its bar at stage B").
