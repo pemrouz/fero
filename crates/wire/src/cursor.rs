@@ -73,11 +73,12 @@ pub struct Slots<'a> {
     bytes: &'a [u8],
 }
 
-/// Two runs are equal when they hold the same bytes and the same entries
-/// are left to walk.
+/// Two walks are equal when the same entries, as the same bytes, are left,
+/// as the other walks of this crate compare: where each walk began does
+/// not count.
 impl PartialEq for Slots<'_> {
     fn eq(&self, other: &Self) -> bool {
-        self.left == other.left && self.bytes == other.bytes && self.r.rest() == other.r.rest()
+        self.left == other.left && self.r.rest() == other.r.rest()
     }
 }
 
