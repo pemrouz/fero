@@ -4,17 +4,31 @@
 //
 // Three members, a, b and c, peer ids 1, 2 and 3, hold two groups: group 0 holds slots 0 to
 // 2,047 and is led by a; group 1 holds the rest and is led by b. By itself the script answers
-// a hint with that layout, a write `done` at its group's next version, and a call `done` with
+// a hint with that layout, a write `done` at its slot's next version, and a call `done` with
 // the method's name; a test turns any of these off and answers as it says, with `reply`.
+//
+// It plays the live link's servers too (client DESIGN 2.14 pick 4). For each resource it keeps
+// the rows, each slot's last sequence and the batches, one per write it answered `done` and
+// one per `commit` a test makes. By itself it answers a `SUB` in state mode: an empty cursor by
+// one `SNAP` part, its place every slot of the group (the partition's slot, for selector 2); a
+// cursor by the batches past it, with no picture; a one-time read by its picture and
+// `END end`. Each batch committed after that goes to each live subscription as a `DELTA` of one
+// run, after the write's `ANSWER` in the same flush. A test turns these off (`auto.subs`,
+// `auto.deltas`) and writes its own `SNAP`, `DELTA` and `END` with `snap`, `delta` and `end`.
 import { Client, type Drained } from '../src/client.ts'
 import { type OpenOptions, type Opened, open } from '../src/index.ts'
 import { Writer } from '../src/codec/num.ts'
-import { ASK, HEAD, HELLO, MAGIC, VERSION, beginFrame, readFrame, sealFrame } from '../src/codec/frame.ts'
+import { ASK, END as END_VERB, HEAD, HELLO, MAGIC, SUB, VERSION, beginFrame, readFrame, sealFrame } from '../src/codec/frame.ts'
 import { crc32, crcUpdate } from '../src/codec/crc.ts'
 import { type Hello, putHello, readHello } from '../src/codec/link.ts'
 import { type Ask, readAsk } from '../src/codec/ask.ts'
 import { type Answer, type CheckAnswer, hasCurrent, hasReason, hasRetry, hasWhere, putAnswer } from '../src/codec/answer.ts'
 import { slotOfStep, slotOfText } from '../src/codec/slot.ts'
+import { type Change, type Step } from '../src/codec/change.ts'
+import { type LogRecord } from '../src/codec/record.ts'
+import { type Parts } from '../src/codec/version.ts'
+import { type SlotAt } from '../src/codec/cursor.ts'
+import { type Delta, type End as EndMsg, type Snap, type Sub as SubMsg, ENDED, ONE_READ, PARTITION, putDelta, putEnd, putSnap, readEnd, readSub } from '../src/codec/flow.ts'
 
 export const PROJECT = 'shop'
 export const MEMBERS = ['a', 'b', 'c'] as const
@@ -43,6 +57,42 @@ export const keyIn = (group: number, skip = 0): string => {
   }
 }
 
+/** A row the script's servers hold. */
+export interface HeldRow { version: Parts, value: unknown }
+
+/** One batch a group committed: its writer time, in milliseconds since 1970, and its records with their slots. */
+export interface Batch { group: number, time: number, recs: { slot: number, rec: LogRecord }[] }
+
+/** One resource on the script's servers: its rows, each slot's last sequence, its batches. */
+export class Book {
+  readonly rows = new Map<string, HeldRow>()
+  readonly seq = new Map<number, number>()
+  readonly batches: Batch[] = []
+}
+
+/** A subscription the script's servers hold: its link, its `SUB` as read, and where it stands. */
+export interface ServerSub { link: number, address: string, sub: SubMsg, book: Book, live: boolean, ended: boolean, lastTime: number | null }
+
+/** The writer time of the script's batches: milliseconds since 1970, from its clock. */
+export const EPOCH_MS = 1_700_000_000_000
+
+const NONE = new Uint8Array(0)
+
+/** A change's key text, at depth 1. */
+const keyOf = (rows: readonly Step[]): string => String(rows[0])
+
+/** A row with `change` applied, as a server applies it: a whole row or one field, copied along the path. */
+const applied = (row: unknown, path: readonly Step[], type: Change['type'], value: unknown): unknown => {
+  if (path.length === 0) return type === 'remove' ? undefined : value
+  const base = row !== null && typeof row === 'object' ? { ...(row as Record<string, unknown>) } : {}
+  const [first, ...rest] = path
+  const k = String(first)
+  const next = applied(base[k], rest, type, value)
+  if (next === undefined) delete base[k]
+  else base[k] = next
+  return base
+}
+
 /** One ASK the script was sent: the link, its server, and the ask as read. */
 export interface Got { link: number, address: string, ask: Ask, answered: boolean }
 
@@ -61,7 +111,7 @@ export interface ScriptOptions {
 export class Script {
   readonly client: Client
   /** Whether the script answers each kind by itself. */
-  readonly auto = { hello: true, hints: true, writes: true, calls: true }
+  readonly auto = { hello: true, hints: true, writes: true, calls: true, subs: true, deltas: true }
   /** Addresses whose dial fails at once, and those whose dial never comes up. */
   readonly refuse = new Set<string>()
   readonly hold = new Set<string>()
@@ -75,13 +125,21 @@ export class Script {
   readonly closed: number[] = []
   /** The client's faults, as its fault sink took them. */
   readonly faults: unknown[] = []
+  /** What app code's callbacks threw, as the client's printer took them. */
+  readonly printed: unknown[] = []
+  /** Every `SUB` the client sent, in order, as the servers hold it. */
+  readonly subs: ServerSub[] = []
+  /** Every `END` the client sent, in order. */
+  readonly ends: { link: number, address: string, end: EndMsg }[] = []
+  /** The epoch of the versions the servers give. */
+  epoch = 0
   now = 0
   /** Whether a wake drains the client a microtask later, as `queueMicrotask` does live. */
   drive = true
   #woken = false
   #queued = false
   readonly #ends = new Map<number, End>()
-  readonly #seq = new Map<number, number>()
+  readonly #books = new Map<string, Book>()
   readonly #ids = new Map<string, number>()
   readonly #serverProject: string
 
@@ -101,6 +159,7 @@ export class Script {
         }
       },
       fault: (_link, e) => { this.faults.push(e) },
+      print: (_where, e) => { this.printed.push(e) },
       now: 0,
     })
   }
@@ -182,6 +241,12 @@ export class Script {
         if (this.auto.hello) this.hello(link)
         continue
       }
+      if (m.verb === SUB || m.verb === END_VERB) {
+        if (end.hello === null) throw new Error('the client sent a live link\'s message before its HELLO')
+        if (m.verb === SUB) this.#sub(link, end, readSub(m.body))
+        else this.#unsub(link, end, readEnd(m.body))
+        continue
+      }
       if (m.verb !== ASK) throw new Error(`the client sent verb ${m.verb}`)
       if (end.hello === null) throw new Error('the client sent an ASK before its HELLO')
       const got: Got = { link, address: end.address, ask: readAsk(m.flags, m.body), answered: false }
@@ -197,7 +262,16 @@ export class Script {
       if (a.check !== null && this.wrongCluster.has(a.check.name)) this.reply(g, { code: 124 })
       else this.reply(g, { code: 0 })
     } else if (a.kind === 'write' && this.auto.writes) {
-      this.reply(g, { code: 0, version: { epoch: 0, seq: this.nextSeq(slotOfAsk(a)) } })
+      const item = a.item
+      if (item === null || item.kind === 'mark') {
+        this.reply(g, { code: 0, version: { epoch: 0, seq: this.nextSeq(slotOfAsk(a), a.resource) } })
+        return
+      }
+      // A write done commits as one batch of one record, whose DELTA follows the ANSWER.
+      const book = this.bookOf(a.resource)
+      const batch = this.#record(book, [item.write.change])
+      this.reply(g, { code: 0, version: { epoch: this.epoch, seq: (batch.recs[0] as { rec: LogRecord }).rec.seq } })
+      this.#fanOut(book, batch)
     } else if (a.kind === 'call' && this.auto.calls) {
       this.reply(g, { code: 0, result: { value: `${a.call?.method}:ok` } })
     }
@@ -216,13 +290,171 @@ export class Script {
     return id16(n)
   }
 
-  /** The next version's sequence in the group of `slot`. */
-  nextSeq(slot: number): number {
-    const g = groupOfSlot(slot)
-    const n = (this.#seq.get(g) ?? 0) + 1
-    this.#seq.set(g, n)
+  /** The next sequence in `slot` (3.1: a slot's own count), of the resource `id`, `orders` unless given. */
+  nextSeq(slot: number, id: Uint8Array = this.idOf('orders')): number {
+    const book = this.bookOf(id)
+    const n = (book.seq.get(slot) ?? 0) + 1
+    book.seq.set(slot, n)
     return n
   }
+
+  // ---- The live link's servers (2.14 pick 4) ----
+
+  /** The book of the resource whose id is `id`. */
+  bookOf(id: Uint8Array): Book {
+    const hex = Array.from(id, (b) => b.toString(16).padStart(2, '0')).join('')
+    let b = this.#books.get(hex)
+    if (b === undefined) {
+      b = new Book()
+      this.#books.set(hex, b)
+    }
+    return b
+  }
+
+  /** The book of the resource named `name`. */
+  book(name = 'orders'): Book { return this.bookOf(this.idOf(name)) }
+
+  /**
+   * A batch of `changes`, all of one group, committed on the resource `name`, as another
+   * writer's would be: each change takes its slot's next sequence. Each live subscription gets
+   * it as a `DELTA` unless `auto.deltas` is off. Its writer time is the script's clock.
+   */
+  commit(changes: readonly Change[], name = 'orders'): Batch {
+    const book = this.book(name)
+    const batch = this.#record(book, changes)
+    this.#fanOut(book, batch)
+    return batch
+  }
+
+  /** `commit` of whole rows: `{ key: value }`, a remove where the value is undefined. */
+  put(rows: Readonly<Record<string, unknown>>, name = 'orders'): Batch {
+    return this.commit(Object.entries(rows).map(([k, v]) => ({ type: v === undefined ? 'remove' : 'update', rows: [k], path: [], at: null, value: v })), name)
+  }
+
+  #record(book: Book, changes: readonly Change[]): Batch {
+    if (changes.length === 0) throw new Error('a batch of no change')
+    const group = groupOfSlot(slotOfStep(changes[0]!.rows[0] as Step))
+    const batch: Batch = { group, time: EPOCH_MS + this.now, recs: [] }
+    for (const change of changes) {
+      const slot = slotOfStep(change.rows[0] as Step)
+      if (groupOfSlot(slot) !== group) throw new Error('a batch of two groups')
+      const seq = (book.seq.get(slot) ?? 0) + 1
+      book.seq.set(slot, seq)
+      const k = keyOf(change.rows)
+      const row = applied(book.rows.get(k)?.value, change.path, change.type, change.value)
+      if (row === undefined) book.rows.delete(k)
+      else book.rows.set(k, { version: { epoch: this.epoch, seq }, value: row })
+      batch.recs.push({ slot, rec: { seq, more: NONE, body: { kind: 'change', numbers: { stream: 1n, number: seq, floor: 0 }, change }, tail: NONE } })
+    }
+    book.batches.push(batch)
+    return batch
+  }
+
+  /** Each live subscription of `book` that the batch touches gets it. */
+  #fanOut(book: Book, batch: Batch): void {
+    if (!this.auto.deltas) return
+    for (const ss of this.subs) if (ss.book === book && ss.live && !ss.ended) this.deltaOf(ss, [batch])
+  }
+
+  /** Whether a subscription's selection holds `slot` and `key`: its group, or its partition. */
+  #holds(ss: ServerSub, slot: number, key: string): boolean {
+    if (ss.sub.selector === PARTITION || ss.sub.selector === ONE_READ) return key === keyOf(ss.sub.key ?? [])
+    return groupOfSlot(slot) === ss.sub.group
+  }
+
+  /** A `SUB` came: kept, and answered unless `auto.subs` is off. */
+  #sub(link: number, end: End, sub: SubMsg): void {
+    const ss: ServerSub = { link, address: end.address, sub, book: this.bookOf(sub.resource), live: false, ended: false, lastTime: null }
+    // A sub number used again drops the subscription it named (flow's rule).
+    for (const o of this.subs) if (o.link === link && o.sub.sub === sub.sub) o.ended = true
+    this.subs.push(ss)
+    if (this.auto.subs) this.answer(ss)
+  }
+
+  /** The client's `END`: the subscription it names ends. */
+  #unsub(link: number, end: End, e: EndMsg): void {
+    this.ends.push({ link, address: end.address, end: e })
+    for (const ss of this.subs) if (ss.link === link && ss.sub.sub === e.sub) ss.ended = true
+  }
+
+  /** Answers a `SUB` as flow does: a picture, or the batches past its cursor; a one-time read, its picture and `END end`. */
+  answer(ss: ServerSub): void {
+    if (ss.sub.selector === ONE_READ) {
+      this.pictureOf(ss)
+      this.end(ss.link, { sub: ss.sub.sub, code: ENDED, where: null, earliest: null })
+      ss.ended = true
+      return
+    }
+    if (ss.sub.cursor.length === 0) {
+      this.pictureOf(ss)
+    } else {
+      const at = new Map(ss.sub.cursor.map((x) => [x.slot, x.at.seq]))
+      const past = (b: Batch): boolean => b.recs.some((r) => this.#holds(ss, r.slot, keyOf(this.#rowsOf(r.rec))) && r.rec.seq > (at.get(r.slot) ?? 0))
+      const from = ss.book.batches.findIndex((b) => b.group === ss.sub.group && past(b))
+      if (from >= 0) this.deltaOf(ss, ss.book.batches.slice(from).filter((b) => b.group === ss.sub.group))
+    }
+    ss.live = true
+  }
+
+  #rowsOf(rec: LogRecord): readonly Step[] {
+    const b = rec.body
+    return b.kind === 'change' ? b.change.rows : b.kind === 'outcome' ? b.rows : []
+  }
+
+  /** The place a subscription's picture names: each slot of its group, or its partition's slot. */
+  placeOf(ss: ServerSub): SlotAt[] {
+    const at = (slot: number): SlotAt => ({ slot, at: { epoch: this.epoch, seq: ss.book.seq.get(slot) ?? 0 } })
+    if (ss.sub.selector !== 1) return [at(slotOfStep(ss.sub.key?.[0] as Step))]
+    const out: SlotAt[] = []
+    for (let slot = 0; slot < 4096; slot++) if (groupOfSlot(slot) === ss.sub.group) out.push(at(slot))
+    return out
+  }
+
+  /** Puts a subscription's picture, one part: its rows and its place. */
+  pictureOf(ss: ServerSub): void {
+    const rows = [...ss.book.rows].filter(([k]) => this.#holds(ss, slotOfText(k), k)).map(([k, r]) => ({ key: [k], version: r.version, value: r.value }))
+    this.snap(ss.link, { sub: ss.sub.sub, first: true, last: true, place: this.placeOf(ss), rows })
+  }
+
+  /** Puts `batches` on a subscription's link as `DELTA`s, a run each; a partition's, its records alone. */
+  deltaOf(ss: ServerSub, batches: readonly Batch[]): void {
+    for (const b of batches) {
+      if (b.group !== ss.sub.group) continue
+      const recs = b.recs.filter((r) => this.#holds(ss, r.slot, keyOf(this.#rowsOf(r.rec))))
+      if (recs.length === 0) continue
+      // Slots touched: each slot's last sequence in the batch, the other partitions' records counted.
+      const last = new Map<number, number>()
+      for (const r of b.recs) if (recs.some((x) => x.slot === r.slot)) last.set(r.slot, Math.max(last.get(r.slot) ?? 0, r.rec.seq))
+      const touched = [...last].sort((x, y) => x[0] - y[0]).map(([slot, seq]) => ({ slot, at: { epoch: this.epoch, seq } }))
+      const step = ss.lastTime === null ? b.time : b.time - ss.lastTime
+      ss.lastTime = b.time
+      this.delta(ss.link, { sub: ss.sub.sub, touched, runs: [{ timeStep: step, records: recs.map((r) => r.rec) }] })
+    }
+  }
+
+  /** Puts a `SNAP` part on link `link`, for the next flush. */
+  snap(link: number, m: Snap): void {
+    const end = this.#ends.get(link) as End
+    putSnap(end.out, m)
+    end.waiting = true
+  }
+
+  /** Puts a `DELTA` on link `link`, for the next flush. */
+  delta(link: number, m: Delta): void {
+    const end = this.#ends.get(link) as End
+    putDelta(end.out, m)
+    end.waiting = true
+  }
+
+  /** Puts an `END` on link `link`, for the next flush. */
+  end(link: number, m: EndMsg): void {
+    const end = this.#ends.get(link) as End
+    putEnd(end.out, m)
+    end.waiting = true
+  }
+
+  /** The live subscriptions the servers hold, not ended. */
+  live(): ServerSub[] { return this.subs.filter((x) => !x.ended) }
 
   /** Puts the server's HELLO on link `link`. */
   hello(link: number, h: Partial<Hello> = {}): void {
