@@ -493,15 +493,20 @@ built").
   (`wrong-cluster` when it fails), a hint answered at once, a call and a
   bare mark dropped until S7 and M2, and a write routed by its slot: to
   the judge when this copy leads its group, forwarded once to the leader
-  known when it came from a client, and else refused at once, `moved` or
-  `no-leader` (`route-forward.1`). Each answer a group gives goes as an
-  `ANSWER`, a refusal too (`slot-table.3`), with field 12 when the ask's
-  check passed; the kernel's `LEFT_OUT` goes as `bad-shape`.
+  known when it came from a client and its forwarded copy fits the
+  frame's cap, and else refused at once, `moved` or `no-leader`
+  (`route-forward.1`). Each answer a group gives goes as an `ANSWER`, a
+  refusal too (`slot-table.3`), with field 12 when the ask's check passed,
+  whose hint names this server only while it leads; the kernel's
+  `LEFT_OUT` goes as `bad-shape`. No message past the frame's cap is ever
+  sealed.
 - `relay.rs`: the relays. A forwarded copy keeps an entry by its member
   link and Node's ask number there; the leader's answer goes back under
   the client's ask number, a `moved` with its `where` (`route-forward.2`)
-  and never forwarded again (`client-sessions.14`); at the deadline, the
-  answer is `unknown` (`route-forward.3`).
+  and never forwarded again (`client-sessions.14`), and one that would
+  pass the frame's cap as `unknown`; at the deadline, the answer is
+  `unknown` (`route-forward.3`), and a deadline made before a life's
+  first tick counts from that tick.
 - `tape.rs`: the tape: its header first, then one event an input, each
   written with `wire::tape`'s writer, a frame whole (`input-recorder.2`)
   and a Raft fact's batches by one journal pointer (`input-recorder.3`);
