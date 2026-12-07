@@ -20,7 +20,7 @@
 // refused BadCursor. The whole cursor's format must be 1 (BadCode): SHAPES names no other. The
 // incarnation is a JavaScript number, refused UnsafeNumber from 2^53 once every other check has
 // passed. Each writer refuses what its read refuses and leaves the writer as it was.
-import { Reader, Writer, Refused, SAFE_END, isWide } from './num.ts'
+import { Reader, Writer, Refused, SAFE_END, checkList, isWide } from './num.ts'
 import { SLOTS } from './slot.ts'
 import { type Parts, putPosition, readPosition } from './version.ts'
 
@@ -52,7 +52,7 @@ export const isZeroId = (id: Uint8Array): boolean => id.every((b) => b === 0)
 export const putSlots = (w: Writer, slots: readonly SlotAt[], allowEmpty: boolean): void => {
   const start = w.n
   try {
-    if (!Array.isArray(slots)) throw new Refused('Unencodable', 'slots that are not a list')
+    checkList(slots, 'slots')
     const count = slots.length
     if (count > SLOTS || (count === 0 && !allowEmpty)) throw new Refused('BadCursor')
     w.varint(count)

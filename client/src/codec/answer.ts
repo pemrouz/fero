@@ -41,7 +41,7 @@
 // what the read refuses, puts a field only with the code or flag that carries it (a field given
 // that the bytes cannot hold, or missing where they need one, is Unencodable), and leaves the
 // writer as it was.
-import { Reader, Writer, Refused, SAFE_END, checkUint, isWide } from './num.ts'
+import { Reader, Writer, Refused, SAFE_END, checkList, checkUint, isWide } from './num.ts'
 import { SLOTS } from './slot.ts'
 import { readText, putText } from './text.ts'
 import { readValue, putValue } from './value.ts'
@@ -128,6 +128,7 @@ const putCheckAnswer = (w: Writer, c: CheckAnswer): boolean => {
   let wide = isWide(c.incarnation, 'incarnation')
   w.varint(wide ? 0 : c.incarnation)
   w.varint(0)
+  checkList(c.layout, 'layout runs')
   w.varint(c.layout.length)
   let next = 0
   let before = -1
@@ -145,6 +146,7 @@ const putCheckAnswer = (w: Writer, c: CheckAnswer): boolean => {
     next += run.len
   }
   if (next !== SLOTS) throw new Refused('BadLayout', 'a layout that does not end at slot 4,096')
+  checkList(c.groups, 'groups')
   w.varint(c.groups.length)
   const listed = new Set<number>()
   let last = -1
@@ -153,6 +155,7 @@ const putCheckAnswer = (w: Writer, c: CheckAnswer): boolean => {
     w.u16(number)
     wide = isWide(g.incarnation, 'incarnation') || wide
     w.varint(wide ? 0 : g.incarnation)
+    checkList(g.members, 'members')
     w.varint(g.members.length)
     let peerBefore = -1n
     for (const m of g.members) {

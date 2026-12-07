@@ -26,7 +26,7 @@
 // refuses, in the read's order: a term, base or time, or a record's number, of 2^53 or more is
 // refused UnsafeNumber only once every record is put. The 1 MB cap is not checked here (SHAPES
 // question 27), nor whether the group, term, offset or time are right, which the leader judges.
-import { Reader, Writer, Refused, SAFE_END, isWide } from './num.ts'
+import { Reader, Writer, Refused, SAFE_END, checkList, isWide } from './num.ts'
 import { crc32 } from './crc.ts'
 import { type LogRecord, putRecordLoose, readRecordLoose, checkSafe } from './record.ts'
 
@@ -57,6 +57,7 @@ export const putBatch = (w: Writer, head: Head, records: readonly LogRecord[]): 
     const base = isWide(head.base, 'base offset')
     const time = isWide(head.time, 'writer time')
     let wide = term || base || time
+    checkList(records, 'records')
     if (records.length > U32_MAX) throw new Refused('BadLength')
     w.room(HEAD)
     w.n += HEAD

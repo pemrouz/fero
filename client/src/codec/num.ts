@@ -53,6 +53,11 @@ export const checkUint = (v: unknown, max: number, what: string): number => {
   return v
 }
 
+/** Checks `v` is a list to write: Unencodable if not, never a TypeError or a string's letters. */
+export const checkList = (v: unknown, what: string): void => {
+  if (!Array.isArray(v)) throw new Refused('Unencodable', `${what} that are not a list`)
+}
+
 /** How many bytes `v`, a whole number from 0 below 2^53, takes as a varint. */
 export const varintLen = (v: number): number => {
   if (v < 0x80) return 1

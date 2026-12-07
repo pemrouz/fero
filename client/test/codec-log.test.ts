@@ -8,6 +8,7 @@ import { type Change, type Step, putChange, readChange, putStep, putSteps, putKe
 import { switchOff, switchAllOn, offHits } from '../src/rule.ts'
 import { type LogRecord, putRecord, readRecord, readOutputSlot } from '../src/codec/record.ts'
 import { type Head, putBatch, readBatch } from '../src/codec/batch.ts'
+import { putText } from '../src/codec/text.ts'
 import { hex, bytes, refuses, readRefuses, write } from './bytes.ts'
 
 test('changes: the writer refuses what the read would refuse, and keeps its bytes', () => {
@@ -29,6 +30,22 @@ test('changes: the writer refuses what the read would refuse, and keeps its byte
     assert.equal(w.n, 1)
   }
   refuses(() => putStep(new Writer(), true as unknown as string), 'BadStep')
+  // A string is not a list of steps, and a number is not a text: each would have been written
+  // as other bytes, 'u1' as the two steps 'u' and '1', 5 as an empty text.
+  for (const put of [
+    (w: Writer) => putChange(w, c({ rows: 'u1' as unknown as Step[] })),
+    (w: Writer) => putChange(w, c({ path: 'name' as unknown as Step[] })),
+    (w: Writer) => putChange(w, c({ rows: undefined as unknown as Step[] })),
+    (w: Writer) => putKey(w, 'u1' as unknown as Step[], []),
+    (w: Writer) => putSteps(w, {} as unknown as Step[]),
+    (w: Writer) => putText(w, 5 as unknown as string),
+    (w: Writer) => putText(w, null as unknown as string),
+  ]) {
+    const w = new Writer()
+    w.u8(1)
+    refuses(() => put(w), 'Unencodable')
+    assert.equal(w.n, 1)
+  }
   const removed = write((w) => putChange(w, c({ type: 'remove', value: 'ignored' })))
   assert.deepEqual(readChange(new Reader(removed), 'remove', false), { type: 'remove', rows: ['u1'], path: [], at: null, value: undefined })
   const depth2: Change = { type: 'insert', rows: ['#groups', 7], path: ['m', 0], at: 2 ** 53 - 1, value: { a: [1, 'x'] } }
@@ -148,6 +165,7 @@ test('batches: the writer refuses a head it cannot write, and the read keeps wir
     [{ ...head, time: 2 ** 53 }, [rec({}, { value: 0.5 })], 'FloatNotYet'],
     [head, [rec({ seq: 2 ** 53 }), rec({}, { value: 0.5 })], 'FloatNotYet'],
     [head, [rec({ seq: 2 ** 53 }), rec()], 'UnsafeNumber'],
+    [head, {} as unknown as LogRecord[], 'Unencodable'],
   ] as [Head, LogRecord[], Why][]) {
     const w = new Writer()
     w.u8(1)

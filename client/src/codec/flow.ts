@@ -35,7 +35,7 @@
 // message has passed. Each writer puts a whole message, refuses what the read refuses, puts a
 // field only with the code or part that carries it (Unencodable otherwise), and leaves the
 // writer as it was.
-import { Reader, Writer, Refused, SAFE_END, checkUint, isWide, varintLen } from './num.ts'
+import { Reader, Writer, Refused, SAFE_END, checkList, checkUint, isWide, varintLen } from './num.ts'
 import { readBytes, readText, putText } from './text.ts'
 import { readValue, putValue } from './value.ts'
 import { type Parts, putPosition, readPosition } from './version.ts'
@@ -113,7 +113,7 @@ const readRowKey = (r: Reader): Step[] => {
 }
 
 const putRowKey = (w: Writer, key: readonly Step[]): void => {
-  if (!Array.isArray(key)) throw new Refused('Unencodable', 'a key that is not a list')
+  checkList(key, 'steps')
   if (key.length === 0) throw new Refused('EmptyKey')
   putSteps(w, key)
 }
@@ -195,7 +195,7 @@ export const putSnap = (w: Writer, s: Snap): void => {
     } else if (s.place !== null) {
       throw new Refused('Unencodable', 'a place on a part that is not the last')
     }
-    if (!Array.isArray(s.rows)) throw new Refused('Unencodable', 'rows that are not a list')
+    checkList(s.rows, 'rows')
     if (s.rows.length === 0 && !s.last) throw new Refused('BadCount', 'a part of no row that is not the last')
     w.u32(checkUint(s.rows.length, 0xffffffff, 'count of rows'))
     for (const row of s.rows) {
@@ -245,12 +245,14 @@ export const putDelta = (w: Writer, d: Delta): void => {
     let wide = isWide(d.sub, 'sub number')
     w.varint(wide ? 0 : d.sub)
     putSlots(w, d.touched, false)
+    checkList(d.runs, 'runs')
     if (d.runs.length === 0) throw new Refused('BadCount', 'a DELTA of no run')
     w.varint(d.runs.length)
     for (const run of d.runs) {
       const step = isWide(run.timeStep, 'time step')
       wide = wide || step
       w.varint(step ? 0 : run.timeStep)
+      checkList(run.records, 'records')
       if (run.records.length === 0) throw new Refused('BadCount', 'a run of no record')
       w.varint(run.records.length)
       // A record's number past 2^53 is refused at the message's end, as the read refuses it.

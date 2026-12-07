@@ -248,6 +248,36 @@ test('ANSWER: each code\'s fields round trip, and only with their code', () => {
   for (const [a, why, what] of cases) putRefuses(putAnswer, a, why, what)
 })
 
+test('the link writers refuse a text that is not a string, and a list that is not a list, as Unencodable', () => {
+  const NaS = 5 as unknown as string
+  const hello: Hello = { project: 'shop', version: 1, lowest: 1, role: 'client', member: ZERO, nonce: id(5) }
+  putRefuses(putHello, { ...hello, project: NaS }, 'Unencodable', 'a project that is a number')
+  const check = { name: 'orders', version: 1, incarnation: 0 }
+  const call = ask({ kind: 'call', rows: ['u1'], item: null, call: { method: 'add', arg: 1 } })
+  for (const [a, what] of [
+    [ask({ check: { ...check, name: NaS } }), 'a check\'s name'],
+    [{ ...call, call: { method: NaS, arg: 1 } }, 'a call\'s method'],
+    [ask({ item: { kind: 'write', write: { change: { type: 'update', rows: ['u1'], path: [], at: null, value: 1 }, guard: { kind: 'lock', name: NaS, token: { epoch: 0, seq: 1 } } } } }), 'a lock\'s name'],
+    // A string is not a list of steps: 'u1' would have been the two steps 'u' and '1'.
+    [{ ...call, rows: 'u1' as unknown as string[] }, 'a row key that is a string'],
+    [{ ...call, path: 7 as unknown as string[] }, 'a field path that is a number'],
+    [ask({ item: { kind: 'write', write: { change: { type: 'update', rows: 'u1' as unknown as string[], path: [], at: null, value: 1 }, guard: { kind: 'none' } } } }), 'a change\'s key that is a string'],
+  ] as [Ask, string][]) putRefuses(putAsk, a, 'Unencodable', what)
+  const base: Answer = { ask: 3, stage: 0, code: 0, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null }
+  const group: Group = { number: 0, incarnation: 0, leader: 0, members: [{ peer: 1n, id: id(1), address: 'a' }] }
+  const layout = [{ first: 0, len: 4096, group: 0 }]
+  const checkAnswer: CheckAnswer = { resource: R, version: 1, incarnation: 0, layout, groups: [group] }
+  assert.deepEqual(again(putAnswer, readAnswer, { ...base, check: checkAnswer }), { ...base, check: checkAnswer })
+  for (const [a, what] of [
+    [{ ...base, code: 141, retryAfter: 0, where: NaS }, 'a where that is a number'],
+    [{ ...base, code: 56, reason: NaS }, 'a reason that is a number'],
+    [{ ...base, check: { ...checkAnswer, groups: [{ ...group, members: [{ peer: 1n, id: id(1), address: NaS }] }] } }, 'an address that is a number'],
+    [{ ...base, check: { ...checkAnswer, layout: {} as unknown as typeof layout } }, 'a layout that is not a list'],
+    [{ ...base, check: { ...checkAnswer, groups: 'g' as unknown as Group[] } }, 'groups that are not a list'],
+    [{ ...base, check: { ...checkAnswer, groups: [{ ...group, members: undefined as unknown as Group['members'] }] } }, 'members that are not a list'],
+  ] as [Answer, string][]) putRefuses(putAnswer, a, 'Unencodable', what)
+})
+
 test('ANSWER: the read refuses by wire\'s names, in wire\'s order', () => {
   // Ask 3, stage, code, then the fields the flags and the code say.
   refuses(() => readAnswer(0, body('03' + '03' + '00' + '00')), 'BadCode')

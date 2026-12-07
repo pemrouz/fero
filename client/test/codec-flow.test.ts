@@ -186,6 +186,16 @@ test('C-codec: a DELTA\'s must-understand record stops the read, and with subscr
   refuses(() => readDelta(bytes('01' + '01' + '0300' + '0007' + '01' + '00' + '01' + '02' + '17' + '05')), 'MustUnderstand')
 })
 
+test('the flow writers refuse a text that is not a string, and a list that is not a list, as Unencodable', () => {
+  putRefuses(putEnd, { sub: 1, code: 141, where: 5 as unknown as string, earliest: null }, 'Unencodable', 'a where that is a number')
+  const delta: Delta = { sub: 1, touched: [at(3, 0, 7)], runs: [{ timeStep: 0, records: [rec(5)] }] }
+  putRefuses(putDelta, { ...delta, runs: {} as unknown as Delta['runs'] }, 'Unencodable', 'runs that are not a list')
+  putRefuses(putDelta, { ...delta, runs: [{ timeStep: 0, records: 'r' as unknown as LogRecord[] }] }, 'Unencodable', 'records that are not a list')
+  putRefuses(putDelta, { ...delta, touched: 3 as unknown as SlotAt[] }, 'Unencodable', 'slots that are not a list')
+  putRefuses(putSub, { sub: 1, resource: R, selector: ONE_READ, mode: STATE, group: 0, cursor: [], key: 'u1' as unknown as string[] }, 'Unencodable', 'a key that is a string')
+  putRefuses(putSnap, { sub: 1, first: true, last: true, place: [at(3, 0, 7)], rows: [{ key: 'u1' as unknown as string[], version: { epoch: 0, seq: 1 }, value: 1 }] }, 'Unencodable', 'a row key that is a string')
+})
+
 test('END: each code round trips with its fields, and only with them', () => {
   const end = (over: Partial<End>): End => ({ sub: 1, code: 143, where: null, earliest: null, ...over })
   for (const e of [
