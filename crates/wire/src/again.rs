@@ -21,10 +21,12 @@
 //! It refuses by name what has no single meaning, as the strict read names
 //! it: a `varint` of 2^64 or more, or of more than 10 bytes
 //! ([`Refused::BigVarint`]); a tag 5 past `i32` ([`Refused::IntTooBig`]);
-//! an unknown tag ([`Refused::BadTag`]), ask kind ([`Refused::BadCode`]),
-//! item kind ([`Refused::BadKind`], or [`Refused::MustUnderstand`] for
-//! change type 3), guard ([`Refused::BadGuard`]) or step tag
-//! ([`Refused::BadStep`]); a value nested deeper than [`DEPTH_MAX`]
+//! value tag 0 ([`Refused::BadTag`]), and a value tag of 11 and up whose
+//! body is there ([`Refused::MustUnderstand`], its length read in any
+//! form); an unknown ask kind ([`Refused::BadCode`]), item kind
+//! ([`Refused::BadKind`], or [`Refused::MustUnderstand`] for change type
+//! 3), guard ([`Refused::BadGuard`]) or step tag ([`Refused::BadStep`]);
+//! a value nested deeper than [`DEPTH_MAX`]
 //! ([`Refused::TooDeep`]), so its walk's depth is bounded; and bytes that
 //! end too soon ([`Refused::PastEnd`]).
 //!
@@ -41,7 +43,9 @@ use crate::ask::HAS_CHECK;
 use crate::change::{Type, STEP_NUMBER, STEP_TEXT};
 use crate::num::{put_int, put_varint, Reader};
 use crate::record::{record_kind, HAS_AT, HAS_MORE, KIND_CHANGE, KIND_MARK};
-use crate::value::{float_form, ARRAY, BYTES, DEPTH_MAX, FALSE, FLOAT, INT, NAN, NULL, OBJECT, TEXT, TRUE, UNDEFINED};
+use crate::value::{
+    float_form, ARRAY, BYTES, DEPTH_MAX, FALSE, FLOAT, INT, NAN, NULL, OBJECT, PAST_BASE, TEXT, TRUE, UNDEFINED,
+};
 use crate::Refused;
 
 /// Writes the legal form of an `ASK`'s body `body`, its flags `flags` as
@@ -251,6 +255,15 @@ impl Again<'_, '_> {
                     }
                     self.value(around + 1)?;
                 }
+            }
+            // A tag past the base set (SHAPES 11.2) has one meaning: a
+            // value this reader does not know. Its length is read in any
+            // form, as every `bytes` is, and its body must be there, so it
+            // is refused as the strict read refuses its legal form.
+            PAST_BASE.. => {
+                let n = self.read_varint()?;
+                self.r.take(n)?;
+                return Err(Refused::MustUnderstand);
             }
             _ => return Err(Refused::BadTag),
         }

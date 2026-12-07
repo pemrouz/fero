@@ -149,10 +149,12 @@ fn the_check_can_fail() {
     let (line, bytes) = golden("bad-again-tag-11");
     let (flags, body) = message("bad-again-tag-11", &bytes);
     assert_eq!(meaning(flags, &body), line);
-    assert_ne!(meaning(flags, &body), line.replace("BadTag", "BadGuard"));
+    assert_ne!(meaning(flags, &body), line.replace("MustUnderstand", "BadTag"));
     let mut b = body.clone();
-    let last = b.len() - 1;
-    b[last] = 0x01;
+    // The argument's tag, four bytes from the end: tag 11 made null.
+    let tag = b.len() - 4;
+    assert_eq!(b[tag], 0x0b);
+    b[tag] = 0x01;
     assert_ne!(meaning(flags, &b), line);
 }
 
