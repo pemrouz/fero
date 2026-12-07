@@ -1,8 +1,8 @@
-// The deriver's switch-off check for step R1 (server/derive/DESIGN.md 6.1 pick 11): runs R1's
+// The deriver's switch-off check (server/derive/DESIGN.md 6.1 pick 11, 6.2 pick 8): runs the
 // tests in server/derive/test/ once with every rule on, which must be green, then once per id
-// issue.ts marks under RULE_OFF=<id>:ts, in a process of its own with the client's rule-env.ts
-// loaded first. An id bites when some test goes red with it switched off. It names each id whose
-// run stays green, and each whose marker no test reached.
+// issue.ts and marks.ts mark under RULE_OFF=<id>:ts, each file in a process of its own with the
+// client's rule-env.ts loaded first. An id bites when some test goes red with it switched off.
+// It names each id whose run stays green, and each whose marker no test reached.
 //
 //   node --experimental-strip-types server/test/derive-bite.ts [id ...]
 //
@@ -16,10 +16,13 @@ import { fileURLToPath } from 'node:url'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const env = path.resolve(here, '../../client/src/rule-env.ts')
-const FILES = ['issue'].map((f) => path.resolve(here, '../derive/test', `${f}.test.ts`))
+const FILES = ['issue', 'marks'].map((f) => path.resolve(here, '../derive/test', `${f}.test.ts`))
 
-/** The ids of the deriver page's 4.1 that R1's issue.ts holds. */
-export const IDS = ['derive-loop.3', 'derive-loop.4', 'derive-loop.5', 'joined-slots.1', 'srchi-marks.9', 'srchi-marks.10']
+/** The ids of the deriver page's 4.1 that R1's issue.ts and R2's marks.ts hold. */
+export const IDS = [
+  'derive-loop.3', 'derive-loop.4', 'derive-loop.5', 'joined-slots.1', 'srchi-marks.9', 'srchi-marks.10',
+  'derive-loop.1', 'joined-slots.2', 'srchi-marks.11',
+]
 
 /** One file's run: its failed tests, or a note when it timed out or ended with no count. */
 const run = (file: string, off: string | null, hit: string): string | null => {
