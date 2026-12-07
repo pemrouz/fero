@@ -100,7 +100,7 @@ At one group's leader step, `trait Path` *(checked: lead.rs:613)*; this world st
 
 ### 2.4 Founding and the slot table
 
-A layout is fixed at the open: groups 0 and 1, split at slot 2,048; every world server votes, or the one with `listen: false` (`open.8`). The slot is FNV-1a 64 of the partition, low 12 bits *(checked: DESIGN pick 18)*. Same options give the same layout with no message *(reasoned)*. `#sessions` and `#groups` open through the same code when first needed (`system-resources.1`). A resource's groups share one `Chunks` (DESIGN pick 12; from 1a here), one store for both (`whole-hold.1`). `GroupOpts` names no slots today *(checked: crates/kernel/src/input.rs:15)*; it must, for `slot-table.1`'s `moved` (S0.2).
+A layout is fixed at the open: groups 0 and 1, split at slot 2,048; every world server votes, or the one with `listen: false` (`open.8`). The slot is FNV-1a 64 of the partition, low 12 bits *(checked: DESIGN pick 18)*. Same options give the same layout with no message *(reasoned)*. `#sessions` and `#groups` open through the same code when first needed (`system-resources.1`). A resource's groups share one `Chunks` (DESIGN pick 12; from 1a here), one store for both (`whole-hold.1`). `GroupOpts` gives the slot count but names no slot the group holds *(checked: crates/kernel/src/input.rs:15-24)*; it must, for `slot-table.1`'s `moved` (S0.2). Every server group's count is SHAPES 2's 4,096: the kernel's `GroupOpts` takes a power of two up to 65,536, and `flow`'s `Links::group` refuses one past 4,096, the wire's, so Node passes both the same 4,096 and only the simulator's worlds use fewer (2 slots) *(checked: group.rs:83-88; `flow` at f5f7ad50)*.
 
 ### 2.5 Node: the step, routing, relays, the wake
 
