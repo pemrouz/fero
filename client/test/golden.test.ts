@@ -29,7 +29,7 @@ import { type LogRecord, type Numbers, type Outcome, isMarkStream, putOutcome, p
 import { type Head, putBatch, readBatch } from '../src/codec/batch.ts'
 import { type Ask, type AskItem, type AskNumbers, type Guard, putAsk, putAskMark, putAskWrite, readAsk, readAskItem, readAskWrite } from '../src/codec/ask.ts'
 import { type Message, CAP, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB, beginFrame, putMessage, readFrame, readMessage, sealFrame } from '../src/codec/frame.ts'
-import { type SlotAt, putCursor, readCursor } from '../src/codec/cursor.ts'
+import { type SlotAt, checkCursor, putCursor, readCursorLoose } from '../src/codec/cursor.ts'
 import { putHello, putPing, readHello, readPing } from '../src/codec/link.ts'
 import { type Answer, type CheckAnswer, putAnswer, readAnswer } from '../src/codec/answer.ts'
 import { type Delta, type Snap, type Sub, type End, putDelta, putEnd, putSnap, putSub, readDelta, readEnd, readSnap, readSub } from '../src/codec/flow.ts'
@@ -417,7 +417,17 @@ const FORMS: Record<string, Form> = {
   cursor: {
     write: (w, m) => putCursor(w, { resource: idOf(m.resource), incarnation: Number(m.incarnation), slots: slotsOf(m.slots) }),
     read: (r) => {
-      const c = readCursor(r)
+      // As wire's golden reader: the cursor, then nothing after it (Trailing), then the client's
+      // own check of the incarnation, last.
+      const at = r.at
+      const c = readCursorLoose(r)
+      try {
+        if (!r.done()) throw new Refused('Trailing')
+        checkCursor(c)
+      } catch (e) {
+        r.at = at
+        throw e
+      }
       return { resource: hex(c.resource), incarnation: String(c.incarnation), slots: slotsJson(c.slots) }
     },
   },

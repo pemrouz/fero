@@ -19,7 +19,10 @@
 // be empty. A count past 4,096, slots out of order and a count of 0 where none is allowed are
 // refused BadCursor. The whole cursor's format must be 1 (BadCode): SHAPES names no other. The
 // incarnation is a JavaScript number, refused UnsafeNumber from 2^53 once every other check has
-// passed. Each writer refuses what its read refuses and leaves the writer as it was.
+// passed, its caller's too: `readCursorLoose` reads it as Infinity, the caller makes its own
+// checks (a cursor that is all of its bytes: Trailing), then `checkCursor` refuses it, as
+// `readRecordLoose` and `checkSafe` do for a record. Each writer refuses what its read refuses
+// and leaves the writer as it was.
 import { Reader, Writer, Refused, SAFE_END, checkList, isWide } from './num.ts'
 import { SLOTS } from './slot.ts'
 import { type Parts, putPosition, readPosition } from './version.ts'
@@ -115,20 +118,42 @@ export const putCursor = (w: Writer, c: Cursor): void => {
 }
 
 /**
- * A whole cursor, read strictly: BadCode for a format other than 1, then as readSlots with no
- * count of 0. A refused read leaves the reader where it was.
+ * A whole cursor, read strictly as wire reads it: BadCode for a format other than 1, then as
+ * readSlots with no count of 0. An incarnation of 2^53 or more reads as Infinity, for
+ * `checkCursor` to refuse once the caller's own checks are made. A refused read leaves the
+ * reader where it was.
  */
-export const readCursor = (r: Reader): Cursor => {
+export const readCursorLoose = (r: Reader): Cursor => {
   const at = r.at
   try {
     if (r.u8() !== FORMAT) throw new Refused('BadCode', 'a cursor format other than 1')
     const resource = readId16(r)
     const incarnation = r.varintOrBig()
     const slots = readSlots(r, false)
-    if (!(incarnation < SAFE_END)) throw new Refused('UnsafeNumber', 'an incarnation of 2^53 or more')
     return { resource, incarnation, slots }
   } catch (e) {
     r.at = at
     throw e
   }
+}
+
+/** Refuses UnsafeNumber for a cursor whose incarnation is 2^53 or more. */
+export const checkCursor = (c: Cursor): void => {
+  if (!(c.incarnation < SAFE_END)) throw new Refused('UnsafeNumber', 'an incarnation of 2^53 or more')
+}
+
+/**
+ * A whole cursor, read strictly, with nothing after it to check: readCursorLoose, then
+ * checkCursor. A refused read leaves the reader where it was.
+ */
+export const readCursor = (r: Reader): Cursor => {
+  const at = r.at
+  const c = readCursorLoose(r)
+  try {
+    checkCursor(c)
+  } catch (e) {
+    r.at = at
+    throw e
+  }
+  return c
 }

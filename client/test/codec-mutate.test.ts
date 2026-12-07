@@ -10,7 +10,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { Reader, Writer, Refused } from '../src/codec/num.ts'
 import { crc32, crcUpdate } from '../src/codec/crc.ts'
 import { ASK, ANSWER, DELTA, HEAD, HELLO, PING, SNAP, SUB, beginFrame, putMessage, readFrame, readMessage, sealFrame } from '../src/codec/frame.ts'
-import { putCursor, readCursor } from '../src/codec/cursor.ts'
+import { checkCursor, putCursor, readCursorLoose } from '../src/codec/cursor.ts'
 import { putHello, putPing, readHello, readPing } from '../src/codec/link.ts'
 import { putAsk, readAsk } from '../src/codec/ask.ts'
 import { putAnswer, readAnswer } from '../src/codec/answer.ts'
@@ -52,8 +52,10 @@ const readAs = (form: string, b: Uint8Array): ((w: Writer) => void) => {
     }
   }
   if (form === 'cursor') {
-    const c = unmoved(readCursor)
+    // As wire's golden reader: the cursor, then Trailing, then the client's own check, last.
+    const c = unmoved(readCursorLoose)
     if (!r.done()) throw new Refused('Trailing')
+    checkCursor(c)
     return (w) => putCursor(w, c)
   }
   const m = unmoved(readMessage)

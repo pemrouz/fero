@@ -2,10 +2,10 @@
 // the order of the read's, the cap, and what a refusal leaves.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Reader, Writer } from '../src/codec/num.ts'
+import { Reader, Writer, Refused } from '../src/codec/num.ts'
 import { crc32 } from '../src/codec/crc.ts'
 import { CAP, DOOR, CREDIT, HEAD, PING, END, SUB, VOTE, REPAIRED, beginFrame, putMessage, readFrame, readHead, readMessage, sealFrame } from '../src/codec/frame.ts'
-import { type SlotAt, putCursor, putSlots, readCursor, readSlots } from '../src/codec/cursor.ts'
+import { type SlotAt, checkCursor, putCursor, putSlots, readCursor, readCursorLoose, readSlots } from '../src/codec/cursor.ts'
 import { hex, bytes, refuses, readRefuses, write } from './bytes.ts'
 
 /** A PING, retiring, at 1,700,000,000,000 ms: its message as it stands. */
@@ -168,6 +168,24 @@ test('cursors: the read\'s order, and an incarnation past 2^53 refused last', ()
   const wide = (slots: string): Uint8Array => write((w) => { w.u8(1); w.raw(resource); w.varintBig(2n ** 53n); w.raw(bytes(slots)) })
   readRefuses(wide('01' + '0000' + '0001'), readCursor, 'UnsafeNumber')
   readRefuses(wide('00'), readCursor, 'BadCursor')
+  // A cursor that is all of its bytes, as wire's golden reader reads one: the cursor, then
+  // Trailing, then the incarnation. A byte after a cursor of incarnation 2^53 is Trailing, as
+  // wire names it; the client's own name comes only once that check has passed.
+  const whole = (b: Uint8Array): unknown => {
+    const r = new Reader(b)
+    const c = readCursorLoose(r)
+    if (!r.done()) throw new Refused('Trailing')
+    checkCursor(c)
+    return c
+  }
+  const incarnation53 = '01' + '01'.repeat(16) + '80808080808080' + '10' + '01' + '0000' + '0000'
+  refuses(() => whole(bytes(incarnation53 + 'ff')), 'Trailing')
+  refuses(() => whole(bytes(incarnation53)), 'UnsafeNumber')
+  readRefuses(bytes(incarnation53 + 'ff'), readCursor, 'UnsafeNumber')
+  const loose = new Reader(bytes(incarnation53 + 'ff'))
+  assert.equal(readCursorLoose(loose).incarnation, Infinity)
+  assert.equal(loose.at, 30)
+  readRefuses(bytes('02' + incarnation53.slice(2)), readCursorLoose, 'BadCode')
   refuses(() => putCursor(new Writer(), { resource, incarnation: 2 ** 53, slots: [at(0, 0, 0)] }), 'UnsafeNumber')
   refuses(() => putCursor(new Writer(), { resource, incarnation: 2 ** 53, slots: [] }), 'BadCursor')
   // The resource id is a copy, never a view of the bytes.
