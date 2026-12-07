@@ -720,6 +720,26 @@ fn a_write_below_bytes_is_refused_bad_shape_and_logged_on_a_resend() {
     assert_eq!(held, [(key("x"), enc(&obj(&[("b", obj(&[]))])))], "nothing below b was written");
 }
 
+/// The shape check comes before the version guard (`writer-judging.7`;
+/// DESIGN 2.5, steps 6 and 7): a field write below bytes by a name with a
+/// stale guard is refused `bad-shape`, with no current version, not
+/// `conflict`. Moving `shape-rule.3`'s check after the guard passed every
+/// other test (B11c's review, plant P9).
+#[test]
+fn a_write_below_bytes_with_a_stale_guard_is_refused_bad_shape_not_conflict() {
+    let mut j = J::new();
+    j.judge(&[set("x", &[], obj(&[("b", Value::Bytes(vec![1, 2]))]), 1)]);
+    j.seal_and_apply(1, 9);
+    // The row stands at (0, 1); the guards name (0, 5) and (0, 0), and
+    // then (0, 1), which holds. Each ask is a first send in a stream of
+    // its own.
+    for (s, g) in [(10, 5), (11, 0), (12, 1)] {
+        j.judge(&[set("x", &["b", "c"], Value::Int(1), 1).stream(s).guard(g)]);
+        assert_eq!(j.now(), [(1, 0, BAD_SHAPE, None, None, false)], "guard (0, {g})");
+    }
+    assert_eq!(j.records(), 0, "a first send's refusal logs nothing");
+}
+
 /// The owner's answer V5-48: a legal field write beside bytes judged and
 /// not yet applied goes through, where step B11's judge left it out, and
 /// so does one below where bytes were, once a record judged past them
