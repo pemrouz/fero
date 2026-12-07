@@ -918,8 +918,8 @@ export class Client {
   /** Whether a write's `done` at `v` waits: a selection here holds its row and has not reached `v` (2.14 pick 16). */
   #waits(a: Attempt, v: Parts): boolean {
     if (a.slot === null) return false
-    const row = a.rows[0]
-    const at = this.reads.heldAt(a.resource, a.slot, typeof row === 'string' ? row : null)
+    // A write's key rides in its body; its text names the row.
+    const at = this.reads.heldAt(a.resource, a.slot, a.key[0] ?? null)
     return at !== null && !atOrPast(at, v)
   }
 

@@ -516,16 +516,12 @@ export class Selections {
       else if (m.verb === DELTA) this.#delta(net, sub, readDelta(m.body))
       else this.#end(net, sub, readEnd(m.body))
     } catch (e) {
-      if (e instanceof Refused && e.why === 'MustUnderstand' && m.verb !== END_VERB) {
-        this.#must(net, sub)
-        return
-      }
-      if (e instanceof Unfoldable) {
-        this.#stop(net, sub, new Stopped(e.message.replace(/^fero: /, '')))
-        return
-      }
-      throw e
+      if (e instanceof Refused && e.why === 'MustUnderstand' && m.verb !== END_VERB) this.#must(net, sub)
+      else if (e instanceof Unfoldable) this.#stop(net, sub, new Stopped(e.message.replace(/^fero: /, '')))
+      else throw e
     }
+    // An END to send, or a subscription to send again at once, asks for a drain.
+    if (this.due(net.now)) net.poke()
   }
 
   /** Whether `slot` is the subscription's: its group's by the layout, or its partition's. */
@@ -905,8 +901,9 @@ export class Selections {
   heldAt(res: string, slot: number, key: string | null): Parts | null {
     const reads = this.#reads.get(res)
     if (reads === undefined) return null
+    // A number step's text names no partition: its slot is not the text's.
     const p = key === null ? undefined : reads.parts.get(key)
-    if (p !== undefined && !p.done && p.ready && p.sub !== null && p.sub.state !== 'stopped') return p.places.get(slot)
+    if (p !== undefined && p.slot === slot && !p.done && p.ready && p.sub !== null && p.sub.state !== 'stopped') return p.places.get(slot)
     const routes = reads.res.routes
     if (routes !== null && this.#covers(reads, routes.groupOf(slot))) return reads.whole?.places.get(slot) ?? null
     return null
@@ -931,4 +928,7 @@ export class Selections {
 
   /** How many subscriptions are not ended (for the tests). */
   get live(): number { return this.#all.size }
+
+  /** The keys of the rows the store of `res` holds (for the tests). */
+  held(res: string): string[] { return this.#reads.get(res)?.store.keys() ?? [] }
 }

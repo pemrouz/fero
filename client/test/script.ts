@@ -317,12 +317,13 @@ export class Script {
   /**
    * A batch of `changes`, all of one group, committed on the resource `name`, as another
    * writer's would be: each change takes its slot's next sequence. Each live subscription gets
-   * it as a `DELTA` unless `auto.deltas` is off. Its writer time is the script's clock.
+   * it as a `DELTA` at once, unless `auto.deltas` is off. Its writer time is the script's clock.
    */
   commit(changes: readonly Change[], name = 'orders'): Batch {
     const book = this.book(name)
     const batch = this.#record(book, changes)
     this.#fanOut(book, batch)
+    this.flush()
     return batch
   }
 

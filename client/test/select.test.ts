@@ -1,0 +1,785 @@
+// C-select (client DESIGN 5.3; 2.14 picks 5 to 11, 15 and 16): selections against the scripted
+// server. Pictures, DELTAs next, dropped and past a gap, kinds 1, 2 and the skipped ones, each
+// END, a lost link, a resume, the handover between a whole and a partition, `get`, and a write
+// under a selection; with CL3's count of SUBs and CL6. Each test goes red on the mistake it names.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { AGAIN_MS } from '../src/select.ts'
+import { FeroError } from '../src/error.ts'
+import { Reader, Writer } from '../src/codec/num.ts'
+import { type Cursor, readCursor } from '../src/codec/cursor.ts'
+import { BACKPRESSURE, BAD_CURSOR, ENDED, EXPIRED, MOVED, ONE_READ, PARTITION, REDEPLOYED, RETRY, STATE, VIEW_TOO_BIG, WHOLE, putDelta, putSnap } from '../src/codec/flow.ts'
+import { type LogRecord, MARK_STREAM } from '../src/codec/record.ts'
+import { slotOfText } from '../src/codec/slot.ts'
+import { versionText } from '../src/codec/version.ts'
+import { type ServerSub, Script, EPOCH_MS, frameOf, groupOfSlot, keyIn, opened, settle, settled } from './script.ts'
+
+/** The lens and handles as app code holds them, untyped. */
+type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
+
+/** Three keys of group 0, one of group 1. */
+const K = keyIn(0)
+const J = keyIn(0, 1)
+const M = keyIn(0, 2)
+const X = keyIn(1)
+const slot = slotOfText
+const NONE = new Uint8Array(0)
+
+/** A script with `orders` open. */
+const start = async (): Promise<{ s: Script, f: Any }> => {
+  const s = new Script()
+  const f = await opened(s)
+  return { s, f }
+}
+
+/** The messages the script has put go to the client; its drains and callbacks run. */
+const go = async (s: Script): Promise<void> => {
+  s.flush()
+  await settle()
+}
+
+/** The latest SUB of a whole resource's group `g`. */
+const whole = (s: Script, g: number): ServerSub => {
+  const x = s.subs.filter((y) => y.sub.selector === WHOLE && y.sub.group === g).at(-1)
+  assert.ok(x !== undefined, `no SUB of group ${g}`)
+  return x
+}
+
+/** The latest SUB of selector `sel` for `key`. */
+const subOf = (s: Script, sel: number, key: string): ServerSub => {
+  const x = s.subs.filter((y) => y.sub.selector === sel && y.sub.key?.[0] === key).at(-1)
+  assert.ok(x !== undefined, `no SUB of selector ${sel} for ${key}`)
+  return x
+}
+
+/** A cursor's text, read back. */
+const cursorOf = (text: string): Cursor => readCursor(new Reader(new Uint8Array(Buffer.from(text, 'base64url'))))
+
+/** The sequence a cursor names for `s`, if any. */
+const seqIn = (slots: Cursor['slots'], s: number): number | undefined => slots.find((x) => x.slot === s)?.at.seq
+
+/** A callback that keeps what it is handed. */
+const keeper = (): { fn: (v: unknown, c: Any) => void, got: { v: unknown, c: Any }[] } => {
+  const got: { v: unknown, c: Any }[] = []
+  return { fn: (v, c) => { got.push({ v: JSON.parse(JSON.stringify(v ?? null)), c }) }, got }
+}
+
+/** A change record of `key` at `seq`. */
+const change = (key: string, seq: number, value: unknown, path: string[] = []): LogRecord =>
+  ({ seq, more: NONE, body: { kind: 'change', numbers: { stream: 1n, number: seq, floor: 0 }, change: { type: 'update', rows: [key], path, at: null, value } }, tail: NONE })
+
+/** A DELTA of one run on `ss`'s link, its slots touched given. */
+const deltaOn = (s: Script, ss: ServerSub, touched: [number, number][], records: LogRecord[], step = 1): void => {
+  s.delta(ss.link, { sub: ss.sub.sub, touched: touched.map(([sl, seq]) => ({ slot: sl, at: { epoch: 0, seq } })), runs: [{ timeStep: step, records }] })
+}
+
+/** A whole resource's place for group `g`, every slot at the book's sequence but those given. */
+const placeOf = (s: Script, g: number, at: Record<number, number> = {}): { slot: number, at: { epoch: number, seq: number } }[] => {
+  const out = []
+  for (let sl = 0; sl < 4096; sl++) if (groupOfSlot(sl) === g) out.push({ slot: sl, at: { epoch: 0, seq: at[sl] ?? s.book().seq.get(sl) ?? 0 } })
+  return out
+}
+
+// ---- Selections and their SUBs (picks 5 and 6; CL3) ----
+
+test('a whole resource is one SUB per group, selector 1, state mode, an empty cursor; it is ready only once every group\'s picture is in', async () => {
+  const { s, f } = await start()
+  s.auto.subs = false
+  const h = f.data.connect()
+  await settle()
+  assert.deepEqual(s.subs.map((x) => [x.sub.selector, x.sub.mode, x.sub.group, x.sub.cursor.length, x.sub.key]), [[WHOLE, STATE, 0, 0, null], [WHOLE, STATE, 1, 0, null]])
+  assert.deepEqual([...s.subs[0]!.sub.resource], [...s.idOf('orders')], 'the resource id from its check')
+  assert.deepEqual(s.subs.map((x) => x.sub.sub), [0, 1], 'a link counts its subscriptions from 0')
+  s.answer(whole(s, 0))
+  await go(s)
+  assert.throws(() => h.value, (e: unknown) => e instanceof FeroError && e.code === 'not-ready', 'one group\'s picture is not the whole')
+  assert.equal(await settled(h.ready), false)
+  s.answer(whole(s, 1))
+  await go(s)
+  assert.equal(await h.ready, h)
+  assert.deepEqual(Object.keys(h.value), [])
+})
+
+test('a later connect shares the selection: no SUB for a second connect of the root or of a row inside it (CL3)', async () => {
+  const { s, f } = await start()
+  const a = f.data.connect()
+  const b = f.data.connect()
+  await a.ready
+  await b.ready
+  assert.equal(s.subs.length, 2, 'one SUB per group, for both')
+  f.data[K].connect()
+  f.data[X].n.connect()
+  await settle()
+  assert.equal(s.subs.length, 2, 'a partition inside the whole sends none')
+})
+
+test('a partition outside a whole sends one SUB of selector 2, its key and its slot\'s cursor; inside a whole whose picture of its group is in, none', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  const p = f.data[K].connect()
+  await p.ready
+  assert.equal(s.subs.length, 1)
+  const ss = subOf(s, PARTITION, K)
+  assert.deepEqual([ss.sub.mode, ss.sub.group, ss.sub.cursor.length], [STATE, groupOfSlot(slot(K)), 0])
+  assert.deepEqual(p.value, { n: 1 })
+  const w = f.data.connect()
+  await w.ready
+  f.data[J].connect()
+  await settle()
+  assert.equal(s.subs.filter((x) => x.sub.selector === PARTITION).length, 1, 'J sends no SUB: the whole holds its group')
+})
+
+test('a SUB goes only where the resource\'s check was answered: on a new link a hint goes first, and a hint refused there stops it with a named fault', async () => {
+  const { s, f } = await start()
+  s.auto.subs = false
+  const h = f.data.connect()
+  await settle()
+  const first = whole(s, 0)
+  s.end(first.link, { sub: first.sub.sub, code: RETRY, where: null, earliest: null })
+  await go(s)
+  s.tick(AGAIN_MS)
+  await settle()
+  const again = whole(s, 0)
+  assert.notEqual(again.address, first.address, 'it left that server')
+  const hints = s.kind('hint').filter((g) => g.address === again.address)
+  assert.equal(hints.length, 1, 'a hint with the check went first on the new link')
+  assert.equal(hints[0]!.ask.check?.name, 'orders')
+  // Now the group 1 subscription moves to a server whose check fails.
+  s.wrongCluster.add('orders')
+  const one = whole(s, 1)
+  s.end(one.link, { sub: one.sub.sub, code: MOVED, where: 'c' === again.address ? 'b' : 'c', earliest: null })
+  await go(s)
+  const before = s.subs.length
+  s.tick(AGAIN_MS)
+  await settle()
+  assert.equal(s.subs.length, before, 'no SUB where the check failed')
+  assert.ok(s.faults.some((e) => e instanceof Error && /check/.test(e.message)), 'one named fault')
+  assert.equal(await settled(h.ready), false)
+})
+
+// ---- Pictures (pick 7) ----
+
+test('a picture: held rows it lacks are removed, rows whose version differs are put, an unchanged row keeps its object (subscribe.11, .12)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  s.put({ [J]: { n: 2 } })
+  s.put({ [M]: { n: 3 } })
+  s.put({ [X]: { n: 4 } })
+  const k = keeper()
+  const h = f.data.connect(k.fn)
+  await h.ready
+  await settle()
+  const j = h.value[J]
+  s.auto.subs = false
+  const w0 = whole(s, 0)
+  s.end(w0.link, { sub: w0.sub.sub, code: RETRY, where: null, earliest: null })
+  await go(s)
+  s.tick(AGAIN_MS)
+  await settle()
+  const again = whole(s, 0)
+  assert.ok(again.sub.cursor.length > 0, 'it went with its cursor')
+  // The server answers with a picture: K changed, J the same, M gone.
+  const book = s.book()
+  s.snap(again.link, {
+    sub: again.sub.sub, first: true, last: true, place: placeOf(s, 0, { [slot(K)]: 9, [slot(M)]: 9 }),
+    rows: [{ key: [K], version: { epoch: 0, seq: 9 }, value: { n: 9 } }, { key: [J], version: book.rows.get(J)!.version, value: { n: 2 } }],
+  })
+  await go(s)
+  assert.deepEqual(Object.keys(h.value).sort(), [J, K, X].sort())
+  assert.equal(h.value[J], j, 'an unchanged row keeps its object')
+  assert.deepEqual(h.value[K], { n: 9 })
+  const last = k.got.at(-1)!.c
+  assert.deepEqual(last.diff.map((e: Any) => [e.type, e.key]).sort(), [['remove', M], ['update', K]].sort())
+  assert.equal(last.time, undefined, 'a picture has no time')
+  assert.equal(k.got.length, 2, 'one change')
+})
+
+test('a picture in parts goes in as one change, at its last part (subscribe.37)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  s.put({ [J]: { n: 2 } })
+  const k = keeper()
+  const h = f.data.connect(k.fn)
+  await h.ready
+  await settle()
+  s.auto.subs = false
+  const w0 = whole(s, 0)
+  s.end(w0.link, { sub: w0.sub.sub, code: RETRY, where: null, earliest: null })
+  await go(s)
+  s.tick(AGAIN_MS)
+  await settle()
+  const again = whole(s, 0)
+  s.snap(again.link, { sub: again.sub.sub, first: true, last: false, place: null, rows: [{ key: [K], version: { epoch: 0, seq: 5 }, value: { n: 5 } }] })
+  await go(s)
+  assert.deepEqual(h.value[K], { n: 1 }, 'nothing goes in before the last part')
+  assert.deepEqual(h.value[J], { n: 2 })
+  assert.equal(k.got.length, 1)
+  s.snap(again.link, { sub: again.sub.sub, first: false, last: true, place: placeOf(s, 0, { [slot(K)]: 5 }), rows: [{ key: [J], version: s.book().rows.get(J)!.version, value: { n: 2 } }] })
+  await go(s)
+  assert.deepEqual(h.value[K], { n: 5 })
+  assert.deepEqual(k.got.map((x) => x.c.diff.map((e: Any) => e.type + ':' + e.key)), [[`add:${K}`, `add:${J}`], [`update:${K}`]], 'one change, no row removed on the way')
+})
+
+test('a picture part out of turn closes the link: a part with none begun, a first inside one, a picture for a live subscription', async () => {
+  for (const bad of ['no-first', 'two-firsts', 'live'] as const) {
+    const { s, f } = await start()
+    s.auto.subs = bad === 'live'
+    f.data.connect()
+    await settle()
+    const w0 = whole(s, 0)
+    const part = (first: boolean, last: boolean): void => s.snap(w0.link, { sub: w0.sub.sub, first, last, place: last ? placeOf(s, 0) : null, rows: last ? [] : [{ key: [K], version: { epoch: 0, seq: 1 }, value: 1 }] })
+    if (bad === 'no-first') part(false, true)
+    if (bad === 'two-firsts') { part(true, false); part(true, true) }
+    if (bad === 'live') part(true, true)
+    await go(s)
+    assert.ok(s.closed.includes(w0.link), bad)
+    assert.equal(s.faults.length, 1, bad)
+  }
+})
+
+test('a picture\'s place that names another group\'s slot, or a row its place does not name, closes the link', async () => {
+  for (const bad of ['slot', 'row']) {
+    const { s, f } = await start()
+    s.auto.subs = false
+    f.data.connect()
+    await settle()
+    const w0 = whole(s, 0)
+    const place = bad === 'slot' ? [...placeOf(s, 0), { slot: slot(X), at: { epoch: 0, seq: 0 } }] : placeOf(s, 0).filter((x) => x.slot !== slot(K))
+    s.snap(w0.link, { sub: w0.sub.sub, first: true, last: true, place, rows: [{ key: [K], version: { epoch: 0, seq: 1 }, value: 1 }] })
+    await go(s)
+    assert.ok(s.closed.includes(w0.link), bad)
+  }
+})
+
+// ---- DELTAs (pick 8) ----
+
+test('the cursor: each slot takes the picture\'s place and moves with each record taken, as the server\'s positions (subscribe.13, .16)', async () => {
+  const { s, f } = await start()
+  for (let i = 0; i < 3; i++) s.put({ [K]: { n: i } })
+  s.put({ [X]: { n: 0 } })
+  const h = f.data.connect()
+  await h.ready
+  const c = cursorOf(h.cursor)
+  assert.equal(c.slots.length, 4096, 'every slot')
+  assert.deepEqual([seqIn(c.slots, slot(K)), seqIn(c.slots, slot(X)), seqIn(c.slots, slot(J))], [3, 1, 0])
+  assert.deepEqual([...c.resource], [...s.idOf('orders')])
+  await f.set([K], { n: 9 })
+  assert.equal(seqIn(cursorOf(h.cursor).slots, slot(K)), 4)
+  assert.equal(s.ends.length, 0, 'no gap')
+  assert.equal(s.subs.length, 2, 'CL3: no SUB again')
+})
+
+test('a lost link sends its subscriptions to another member with their cursors, the server\'s positions, after 200 ms (subscribe.18, .20; selection.2)', async () => {
+  const { s, f } = await start()
+  for (let i = 0; i < 3; i++) s.put({ [K]: { n: i } })
+  s.put({ [J]: { n: 0 } })
+  const h = f.data.connect()
+  await h.ready
+  await f.set([K], { n: 9 })
+  const w0 = whole(s, 0)
+  s.drop(w0.link)
+  await settle()
+  s.tick(AGAIN_MS - 1)
+  await settle()
+  assert.equal(s.subs.length, 2, 'not before 200 ms')
+  s.tick(1)
+  await settle()
+  const again = whole(s, 0)
+  assert.notEqual(again, w0)
+  assert.notEqual(again.address, w0.address, 'not the server it left')
+  assert.equal(seqIn(again.sub.cursor, slot(K)), 4, 'its slot\'s sequence, the server\'s')
+  assert.equal(seqIn(again.sub.cursor, slot(J)), 1)
+  assert.ok(again.sub.cursor.every((x) => groupOfSlot(x.slot) === 0), 'its group\'s slots alone')
+  assert.equal(again.sub.cursor.length, 2048)
+  s.put({ [K]: { n: 10 } })
+  await settle()
+  assert.deepEqual(h.value[K], { n: 10 }, 'resumed with no picture')
+})
+
+test('a record at or below its slot\'s cursor is dropped (selection.3)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  s.put({ [K]: { n: 2 } })
+  const k = keeper()
+  const h = f.data.connect(k.fn)
+  await h.ready
+  await settle()
+  s.deltaOf(whole(s, 0), [s.book().batches[0]!])
+  await go(s)
+  assert.deepEqual(h.value[K], { n: 2 })
+  assert.equal(k.got.length, 1, 'no call')
+  assert.equal(s.ends.length, 0)
+})
+
+test('a record past the next is a gap: END, and SUB again from the cursor, the record not taken (subscribe.14)', async () => {
+  const { s, f } = await start()
+  const h = f.data.connect()
+  await h.ready
+  s.auto.deltas = false
+  s.put({ [K]: { n: 1 } })
+  const b2 = s.put({ [K]: { n: 2 } })
+  const w0 = whole(s, 0)
+  s.deltaOf(w0, [b2])
+  await go(s)
+  assert.equal(h.value[K], undefined, 'not taken')
+  assert.deepEqual(s.ends.map((e) => [e.link, e.end.sub, e.end.code]), [[w0.link, w0.sub.sub, ENDED]])
+  s.tick(AGAIN_MS)
+  await settle()
+  const again = whole(s, 0)
+  assert.notEqual(again, w0)
+  assert.equal(seqIn(again.sub.cursor, slot(K)), 0)
+})
+
+test('after a DELTA, a listed slot whose cursor is behind is a gap', async () => {
+  const { s, f } = await start()
+  const h = f.data.connect()
+  await h.ready
+  const w0 = whole(s, 0)
+  deltaOn(s, w0, [[slot(K), 1], [slot(J), 4]], [change(K, 1, 1)], EPOCH_MS)
+  await go(s)
+  assert.equal(s.ends.length, 1)
+  assert.deepEqual(h.value[K], 1, 'the record before it was taken')
+})
+
+test('kinds 1 and 2 move the cursor only, with no lane() call; a marked change folds as any change', async () => {
+  const { s, f } = await start()
+  const h = f.data.connect()
+  await h.ready
+  const w0 = whole(s, 0)
+  const lanes = s.client.folds.lanes
+  const outcome: LogRecord = { seq: 1, more: NONE, body: { kind: 'outcome', numbers: { stream: 1n, number: 1, floor: 0 }, rows: [K], outcome: { kind: 'nothing' } }, tail: NONE }
+  const mark: LogRecord = { seq: 1, more: NONE, body: { kind: 'mark', numbers: { mark: true, stream: MARK_STREAM | 5n, number: 255n, floor: 0n }, slot: slot(J) }, tail: NONE }
+  deltaOn(s, w0, [[slot(K), 1], [slot(J), 1]], [outcome, mark], EPOCH_MS)
+  await go(s)
+  assert.equal(s.client.folds.lanes, lanes, 'a run of kinds 1 and 2 alone makes no call')
+  const c = cursorOf(h.cursor)
+  assert.deepEqual([seqIn(c.slots, slot(K)), seqIn(c.slots, slot(J))], [1, 1])
+  const marked: LogRecord = { seq: 2, more: NONE, body: { kind: 'change', numbers: { mark: true, stream: MARK_STREAM | 5n, number: 512n, floor: 0n }, change: { type: 'update', rows: [K], path: [], at: null, value: 7 } }, tail: NONE }
+  deltaOn(s, w0, [[slot(K), 2]], [marked])
+  await go(s)
+  assert.equal(h.value[K], 7)
+  assert.equal(s.ends.length, 0)
+  assert.equal(s.faults.length, 0)
+})
+
+test('a skipped record: on a whole link a fresh picture at once, at the same server; on a partition\'s link its cursor moves', async () => {
+  const { s, f } = await start()
+  const h = f.data.connect()
+  await h.ready
+  const w0 = whole(s, 0)
+  const skipped: LogRecord = { seq: 1, more: NONE, body: { kind: 'skipped', code: 5, bits: 0 }, tail: new Uint8Array([1, 2]) }
+  deltaOn(s, w0, [[slot(K), 1]], [skipped], EPOCH_MS)
+  await go(s)
+  const again = whole(s, 0)
+  assert.notEqual(again, w0)
+  assert.equal(again.address, w0.address)
+  assert.equal(again.sub.cursor.length, 0, 'a fresh picture')
+  assert.equal(s.ends.length, 1)
+  // A partition's link: the slot is the partition's.
+  const t = await start()
+  const p = t.f.data[K].connect()
+  await p.ready
+  const ps = subOf(t.s, PARTITION, K)
+  deltaOn(t.s, ps, [[slot(K), 3]], [{ ...skipped, seq: 3 }], EPOCH_MS)
+  await go(t.s)
+  assert.equal(seqIn(cursorOf(p.cursor).slots, slot(K)), 3)
+  assert.equal(t.s.ends.length, 0)
+})
+
+test('on a partition\'s link records skip sequences: one up to the listed sequence is taken and the cursor moves to it; past it, a bare mark, or another key closes the link', async () => {
+  const { s, f } = await start()
+  const p = f.data[K].connect()
+  await p.ready
+  const ps = subOf(s, PARTITION, K)
+  deltaOn(s, ps, [[slot(K), 7]], [change(K, 5, 'five')], EPOCH_MS)
+  await go(s)
+  assert.equal(p.value, 'five')
+  assert.equal(seqIn(cursorOf(p.cursor).slots, slot(K)), 7, 'the listed sequence, the other partitions\' records counted')
+  assert.equal(s.ends.length, 0)
+  for (const bad of ['past', 'mark', 'key'] as const) {
+    const t = await start()
+    const q = t.f.data[K].connect()
+    await q.ready
+    const qs = subOf(t.s, PARTITION, K)
+    const rec = bad === 'past' ? change(K, 9, 1)
+      : bad === 'mark' ? { seq: 2, more: NONE, body: { kind: 'mark', numbers: { mark: true, stream: MARK_STREAM | 5n, number: 255n, floor: 0n }, slot: slot(K) }, tail: NONE } as LogRecord
+        : change(J, 2, 1)
+    deltaOn(t.s, qs, [[slot(K), 3]], [rec], EPOCH_MS)
+    await go(t.s)
+    assert.ok(t.s.closed.includes(qs.link), bad)
+  }
+})
+
+test('a DELTA before its picture, a record of a slot it does not list or of another group, and a frame for a number the link never named close the link', async () => {
+  for (const bad of ['early', 'unlisted', 'group', 'number'] as const) {
+    const { s, f } = await start()
+    s.auto.subs = bad === 'early' ? false : true
+    const h = f.data.connect()
+    if (bad !== 'early') await h.ready
+    else await settle()
+    const w0 = whole(s, 0)
+    if (bad === 'early') deltaOn(s, w0, [[slot(K), 1]], [change(K, 1, 1)])
+    if (bad === 'unlisted') deltaOn(s, w0, [[slot(J), 1]], [change(K, 1, 1)])
+    if (bad === 'group') deltaOn(s, w0, [[slot(X), 1]], [change(X, 1, 1)])
+    if (bad === 'number') deltaOn(s, { ...w0, sub: { ...w0.sub, sub: 99 } }, [[slot(K), 1]], [change(K, 1, 1)])
+    await go(s)
+    assert.ok(s.closed.includes(w0.link), bad)
+    assert.equal(s.faults.length, 1, bad)
+  }
+})
+
+// ---- Ends (pick 9) ----
+
+test('END retry, backpressure and moved: again after 200 ms, at another member or where moved names; a frame for the old number is dropped (subscribe.10)', async () => {
+  for (const code of [RETRY, BACKPRESSURE, MOVED]) {
+    const { s, f } = await start()
+    s.put({ [K]: { n: 1 } })
+    const h = f.data.connect()
+    await h.ready
+    const w0 = whole(s, 0)
+    s.end(w0.link, { sub: w0.sub.sub, code, where: code === MOVED ? 'c' : null, earliest: null })
+    await go(s)
+    s.tick(AGAIN_MS - 1)
+    await settle()
+    assert.equal(s.subs.length, 2, `${code}: not before 200 ms`)
+    s.auto.subs = false
+    s.tick(1)
+    await settle()
+    const again = whole(s, 0)
+    assert.notEqual(again, w0, String(code))
+    if (code === MOVED) assert.equal(again.address, 'c')
+    else assert.notEqual(again.address, w0.address, String(code))
+    assert.ok(again.sub.cursor.length > 0, `${code}: with its cursor`)
+    // A picture for the old number, late: dropped.
+    s.snap(w0.link, { sub: w0.sub.sub, first: true, last: true, place: placeOf(s, 0), rows: [{ key: [K], version: { epoch: 0, seq: 9 }, value: 'stale' }] })
+    await go(s)
+    assert.deepEqual(h.value[K], { n: 1 }, `${code}: an old subscription's picture is not taken`)
+    assert.equal(s.faults.length, 0, String(code))
+    assert.equal(s.ends.length, 0, `${code}: the server ended it, so the client sends no END`)
+  }
+})
+
+test('END end, bad-cursor, expired, redeployed and view-too-big stop the subscription with one named fault; the handle keeps its value', async () => {
+  for (const code of [ENDED, BAD_CURSOR, EXPIRED, REDEPLOYED, VIEW_TOO_BIG]) {
+    const { s, f } = await start()
+    s.put({ [K]: { n: 1 } })
+    const h = f.data.connect()
+    await h.ready
+    const w0 = whole(s, 0)
+    s.end(w0.link, { sub: w0.sub.sub, code, where: null, earliest: code === EXPIRED ? [{ slot: slot(K), at: { epoch: 0, seq: 1 } }] : null })
+    await go(s)
+    s.tick(AGAIN_MS * 5)
+    await settle()
+    assert.equal(s.subs.length, 2, `${code}: not sent again`)
+    assert.equal(s.faults.length, 1, String(code))
+    assert.match(String(s.faults[0]), /stopped/)
+    assert.deepEqual(h.value[K], { n: 1 }, `${code}: the last value stays`)
+    assert.equal(s.closed.length, 0, `${code}: the link stays up`)
+    assert.equal(await settled(h.closed), false)
+  }
+})
+
+test('a must-understand record: a fresh picture at the same server; one in that picture too stops it with a named fault', async () => {
+  const { s, f } = await start()
+  const h = f.data.connect()
+  await h.ready
+  const w0 = whole(s, 0)
+  // A skipped record of kind 5, its kind byte made kind 3, which must be understood.
+  const w = new Writer(64)
+  putDelta(w, { sub: w0.sub.sub, touched: [{ slot: slot(K), at: { epoch: 0, seq: 1 } }], runs: [{ timeStep: 1, records: [{ seq: 1, more: NONE, body: { kind: 'skipped', code: 5, bits: 0 }, tail: NONE }] }] })
+  const delta = w.copy()
+  assert.equal(delta[delta.length - 2], 5 << 2)
+  delta[delta.length - 2] = 3 << 2
+  s.deliver(w0.link, frameOf(delta))
+  await settle()
+  const fresh = whole(s, 0)
+  assert.notEqual(fresh, w0)
+  assert.equal(fresh.address, w0.address)
+  assert.equal(fresh.sub.cursor.length, 0)
+  assert.equal(s.closed.length, 0, 'the link stays')
+  // Its picture holds a value of a tag past the base set: it stops.
+  s.auto.subs = false
+  const again = (): ServerSub => whole(s, 0)
+  s.end(fresh.link, { sub: fresh.sub.sub, code: RETRY, where: null, earliest: null })
+  await go(s)
+  s.tick(AGAIN_MS)
+  await settle()
+  const out = new Writer(64)
+  putSnap(out, { sub: again().sub.sub, first: true, last: true, place: placeOf(s, 0), rows: [{ key: [K], version: { epoch: 0, seq: 1 }, value: new Uint8Array([0xab, 0xcd]) }] })
+  const snap = out.copy()
+  const at = snap.findIndex((b, i) => b === 10 && snap[i + 1] === 2 && snap[i + 2] === 0xab)
+  snap[at] = 11
+  const subs = s.subs.length
+  s.deliver(again().link, frameOf(snap))
+  await settle()
+  assert.equal(s.subs.length, subs + 1, 'again once, with an empty cursor')
+  assert.equal(whole(s, 0).sub.cursor.length, 0)
+  s.deliver(whole(s, 0).link, frameOf(snapFor(snap, whole(s, 0).sub.sub)))
+  await settle()
+  assert.equal(s.subs.length, subs + 1, 'not again')
+  assert.ok(s.faults.some((e) => /must understand/.test(String(e))))
+  assert.equal(await settled(h.closed), false)
+})
+
+/** A SNAP's bytes with its sub number set to `n`, below 128. */
+const snapFor = (snap: Uint8Array, n: number): Uint8Array => {
+  const b = snap.slice()
+  // The message head is 6 bytes; the body starts with the sub number, one byte here.
+  b[6] = n
+  return b
+}
+
+test('a version past 2^53 or a number step in a key stops the subscription with a named fault, before anything folds', async () => {
+  for (const bad of ['version', 'step', 'picture'] as const) {
+    const { s, f } = await start()
+    // A partition's link, where a new epoch is no gap (pick 8), and a whole's.
+    s.auto.subs = bad !== 'picture'
+    const h = bad === 'version' ? f.data[K].connect() : f.data.connect()
+    if (bad !== 'picture') await h.ready
+    else await settle()
+    const ss = bad === 'version' ? subOf(s, PARTITION, K) : whole(s, 0)
+    const lanes = s.client.folds.lanes
+    const rec = bad === 'step'
+      ? { seq: 1, more: NONE, body: { kind: 'change', numbers: { stream: 1n, number: 1, floor: 0 }, change: { type: 'update', rows: [K], path: [3], at: null, value: 1 } }, tail: NONE } as LogRecord
+      : change(K, 1, 1)
+    if (bad === 'picture') s.snap(ss.link, { sub: ss.sub.sub, first: true, last: true, place: placeOf(s, 0), rows: [{ key: [K], version: { epoch: 64, seq: 1 }, value: 1 }] })
+    else s.delta(ss.link, { sub: ss.sub.sub, touched: [{ slot: slot(K), at: { epoch: bad === 'version' ? 64 : 0, seq: 1 } }], runs: [{ timeStep: 1, records: [rec] }] })
+    await go(s)
+    assert.equal(s.client.folds.lanes, lanes, bad)
+    assert.deepEqual(s.client.reads.held('orders'), [], bad)
+    assert.equal(s.faults.length, 1, bad)
+    assert.match(String(s.faults[0]), /stopped/, bad)
+    assert.equal(s.closed.length, 0, `${bad}: the network link stays`)
+    const n = s.subs.length
+    s.tick(AGAIN_MS * 3)
+    await settle()
+    assert.equal(s.subs.length, n, bad)
+  }
+})
+
+// ---- The handover (pick 10; selection.4, .5) ----
+
+test('the handover: a whole\'s picture behind a partition leaves its row; the whole\'s records at or below its cursor are dropped; once the whole reaches it, the partition ends its SUB', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  s.put({ [K]: { n: 2 } })
+  const k = keeper()
+  const p = f.data[K].connect(k.fn)
+  await p.ready
+  const ps = subOf(s, PARTITION, K)
+  s.auto.subs = false
+  const w = f.data.connect()
+  await settle()
+  s.answer(whole(s, 1))
+  const w0 = whole(s, 0)
+  s.snap(w0.link, { sub: w0.sub.sub, first: true, last: true, place: placeOf(s, 0, { [slot(K)]: 1 }), rows: [{ key: [K], version: { epoch: 0, seq: 1 }, value: { n: 1 } }] })
+  await go(s)
+  await w.ready
+  assert.deepEqual(p.value, { n: 2 }, 'no row goes back')
+  assert.deepEqual(w.value[K], { n: 2 })
+  assert.equal(s.ends.length, 0, 'the partition keeps its SUB')
+  w0.live = true
+  s.deltaOf(w0, [s.book().batches[1]!])
+  await go(s)
+  assert.deepEqual(p.value, { n: 2 })
+  assert.deepEqual(s.ends.map((e) => [e.link, e.end.sub]), [[ps.link, ps.sub.sub]], 'the whole reached it: the partition ends its SUB')
+  s.put({ [K]: { n: 3 } })
+  await settle()
+  assert.deepEqual(p.value, { n: 3 }, 'it reads the whole\'s rows')
+  assert.deepEqual(k.got.map((x) => x.v), [{ n: 2 }, { n: 3 }])
+})
+
+test('the handover at once: a whole\'s picture at or past the partition\'s cursor ends its SUB', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  const p = f.data[K].connect()
+  await p.ready
+  const ps = subOf(s, PARTITION, K)
+  const w = f.data.connect()
+  await w.ready
+  assert.deepEqual(s.ends.map((e) => [e.link, e.end.sub]), [[ps.link, ps.sub.sub]])
+  s.put({ [K]: { n: 2 } })
+  await settle()
+  assert.deepEqual(p.value, { n: 2 })
+})
+
+test('when the whole ends, a partition it covered subscribes again from the whole\'s place for its slot, its row kept (selection.5)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  s.put({ [K]: { n: 2 } })
+  s.put({ [J]: { n: 3 } })
+  const w = f.data.connect()
+  await w.ready
+  const p = f.data[K].connect()
+  await p.ready
+  assert.equal(s.subs.length, 2)
+  w.disconnect()
+  await settle()
+  const ps = subOf(s, PARTITION, K)
+  assert.deepEqual(ps.sub.cursor, [{ slot: slot(K), at: { epoch: 0, seq: 2 } }])
+  assert.deepEqual(p.value, { n: 2 })
+  assert.deepEqual(s.client.reads.held('orders'), [K], 'J, held by no selection now, is removed')
+  s.put({ [K]: { n: 4 } })
+  await settle()
+  assert.deepEqual(p.value, { n: 4 })
+})
+
+// ---- Ending a selection ----
+
+test('the last disconnect sends END on each subscription at once, and the rows no selection holds are removed; disconnect twice is safe (subscribe.27)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  s.put({ [X]: { n: 2 } })
+  const a = f.data.connect()
+  const b = f.data.connect()
+  await a.ready
+  a.disconnect()
+  await settle()
+  assert.equal(s.ends.length, 0, 'b still holds it')
+  b.disconnect()
+  b.disconnect()
+  await settle()
+  assert.deepEqual(s.ends.map((e) => [e.end.sub, e.end.code]).sort(), [[0, ENDED], [1, ENDED]])
+  assert.deepEqual(s.client.reads.held('orders'), [])
+  assert.equal(s.client.reads.live, 0)
+  await a.closed
+  await b.closed
+  const c = f.data.connect()
+  await c.ready
+  assert.equal(s.subs.length, 4, 'a new selection, new SUBs')
+})
+
+test('destroy ends the selections with their ENDs, settles their handles\' closed and refuses a read in flight destroyed', async () => {
+  const { s, f } = await start()
+  // A second resource keeps the links up.
+  await opened(s, 'items')
+  const h = f.data[K].connect()
+  await h.ready
+  s.auto.subs = false
+  const g = f.data[X].n.get()
+  await settle()
+  await f.destroy()
+  await settle()
+  await h.closed
+  const e = await Promise.resolve(g).then(() => null, (x: unknown) => x)
+  assert.ok(e instanceof FeroError && e.code === 'destroyed' && e.outcome === 'refused', String(e))
+  assert.equal(s.client.reads.live, 0)
+  assert.deepEqual(s.ends.map((x) => x.end.sub).sort(), s.subs.map((x) => x.sub.sub).sort(), 'an END for each SUB')
+})
+
+// ---- get() (pick 15) ----
+
+test('get on a row not held: one SUB of selector 3 with its slot\'s floor; its picture\'s row, frozen; nothing kept; END end settles it (get.1, positions.2, subscribe.28)', async () => {
+  const { s, f } = await start()
+  const ack = await f.set([K], { n: 1, deep: { x: 1 } })
+  assert.equal(ack.version, versionText(0, 1))
+  const v = await f.data[K].get()
+  assert.deepEqual(v, { n: 1, deep: { x: 1 } })
+  assert.ok(Object.isFrozen(v) && Object.isFrozen(v.deep), 'frozen deeply')
+  const r = subOf(s, ONE_READ, K)
+  assert.deepEqual([r.sub.mode, r.sub.group], [STATE, groupOfSlot(slot(K))])
+  assert.deepEqual(r.sub.cursor, [{ slot: slot(K), at: { epoch: 0, seq: 1 } }], 'its floor: the highest position seen')
+  assert.deepEqual(s.client.reads.held('orders'), [], 'nothing kept')
+  assert.equal(s.client.reads.live, 0, 'settled')
+  assert.equal(await f.data[K].deep.x.get(), 1)
+  assert.equal(await f.data[J].get(), undefined, 'no row')
+  assert.deepEqual(subOf(s, ONE_READ, J).sub.cursor, [], 'a slot never seen: no floor')
+  assert.equal(s.faults.length, 0)
+})
+
+test('get on a held row answers from the store with no trip (get.2; CL6)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  const w = f.data.connect()
+  await w.ready
+  const before = s.subs.length
+  assert.deepEqual(await f.data[K].get(), { n: 1 })
+  assert.equal(await f.data[K].n.get(), 1)
+  assert.equal(await f.data[J].get(), undefined)
+  assert.equal(s.subs.length, before, 'no trip')
+  const t = await start()
+  t.s.put({ [K]: { n: 1 } })
+  const p = t.f.data[K].connect()
+  await p.ready
+  const n = t.s.subs.length
+  assert.equal(await t.f.data[K].n.get(), 1)
+  assert.equal(t.s.subs.length, n, 'a ready partition holds it too')
+})
+
+test('get on the root: with the whole ready, a plain object of its rows, frozen; else not-held', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  const e = await Promise.resolve(f.data.get()).then(() => null, (x: unknown) => x)
+  assert.ok(e instanceof FeroError && e.code === 'not-held', String(e))
+  const w = f.data.connect()
+  await w.ready
+  const all = await f.data.get()
+  assert.deepEqual(all, { [K]: { n: 1 } })
+  assert.ok(Object.isFrozen(all[K]))
+})
+
+test('a one-time read goes again after 200 ms on retry or a lost link, and is refused with the code of any other END', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  s.auto.subs = false
+  const g = f.data[K].get()
+  await settle()
+  const r = subOf(s, ONE_READ, K)
+  s.end(r.link, { sub: r.sub.sub, code: RETRY, where: null, earliest: null })
+  await go(s)
+  s.tick(AGAIN_MS)
+  await settle()
+  const r2 = subOf(s, ONE_READ, K)
+  assert.notEqual(r2, r)
+  s.answer(r2)
+  await go(s)
+  assert.deepEqual(await g, { n: 1 })
+  const h = f.data[J].get()
+  await settle()
+  const r3 = subOf(s, ONE_READ, J)
+  s.end(r3.link, { sub: r3.sub.sub, code: VIEW_TOO_BIG, where: null, earliest: null })
+  await go(s)
+  const e = await Promise.resolve(h).then(() => null, (x: unknown) => x)
+  assert.ok(e instanceof FeroError && e.code === 'view-too-big' && e.outcome === 'refused', String(e))
+})
+
+// ---- A write under a selection (pick 16) ----
+
+test('a write under a selection resolves once the selection has its version, and shows then (subscribe.25, .26; write-surface.10)', async () => {
+  const { s, f } = await start()
+  const h = f.data.connect()
+  await h.ready
+  s.auto.deltas = false
+  let shown: unknown = 'not yet'
+  const w = f.set([K], { n: 1 })
+  w.then(() => { shown = h.value[K] })
+  await settle()
+  assert.ok(s.kind('write').at(-1)!.answered, 'its done came')
+  assert.equal(await settled(w), false, 'it waits for the selection')
+  assert.equal(h.value[K], undefined, 'no optimistic copy')
+  s.deltaOf(whole(s, 0), [s.book().batches.at(-1)!])
+  await go(s)
+  assert.equal((await w).version, versionText(0, 1))
+  assert.deepEqual(shown, { n: 1 }, 'it shows when it resolves')
+})
+
+test('a write resolves at its answer where no selection holds it, and when its holder ends first (subscribe.24)', async () => {
+  const { s, f } = await start()
+  s.auto.deltas = false
+  await f.set([K], 1)
+  const h = f.data.connect()
+  await h.ready
+  const w = f.set([K], 2)
+  await settle()
+  assert.equal(await settled(w), false)
+  h.disconnect()
+  await settle()
+  assert.equal(await settled(w), true, 'its holder ended: its answer came, so it resolves')
+  const p = f.data[X].connect()
+  await p.ready
+  const x = f.set([X], 3)
+  const y = f.set([J], 4)
+  await settle()
+  assert.equal(await settled(x), false, 'a ready partition holds X')
+  assert.equal(await settled(y), true, 'J is held by none')
+})
