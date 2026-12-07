@@ -54,7 +54,8 @@ test('values: a key named twice is found where wire finds it', () => {
   // Past 16 keys: at the object's end, so a bad value after the repeat is found first.
   const keys = (n: number): string => Array.from({ length: n }, (_, i) => '02' + hex(new TextEncoder().encode(String.fromCharCode(97 + (i % 26)) + String.fromCharCode(97 + Math.floor(i / 26)))) + '01').join('')
   const twice = '0261' + '61' + '01' // "aa" again
-  readRefuses(bytes('08' + '13' + keys(17) + twice + '0162' + '0c'), readValue, 'BadTag')
+  readRefuses(bytes('08' + '13' + keys(17) + twice + '0162' + '00'), readValue, 'BadTag')
+  readRefuses(bytes('08' + '13' + keys(17) + twice + '0162' + '0b00'), readValue, 'MustUnderstand')
   readRefuses(bytes('08' + '12' + keys(17) + twice), readValue, 'DuplicateKey')
   assert.equal(Object.keys(readValue(new Reader(bytes('08' + '11' + keys(17)))) as object).length, 17)
 })
@@ -105,7 +106,6 @@ test('values: the read refuses a float not in its one form, a wide int, a bad ta
   readRefuses(write((w) => { w.u8(5); w.varint(2 ** 32) }), readValue, 'IntTooBig')
   readRefuses(write((w) => { w.u8(5); w.varintBig(2n ** 64n - 1n) }), readValue, 'IntTooBig')
   readRefuses(bytes('00'), readValue, 'BadTag')
-  readRefuses(bytes('0b'), readValue, 'BadTag')
   readRefuses(bytes('0902' + '01'), readValue, 'PastEnd')
   readRefuses(bytes('0901'.repeat(DEPTH_MAX + 1) + '01'), readValue, 'TooDeep')
   assert.equal(readValue(new Reader(bytes('0901'.repeat(DEPTH_MAX) + '01'))) !== undefined, true)
@@ -119,5 +119,29 @@ test('values: objects 61 deep are refused as arrays are, both ways', () => {
 test('values: a repeat in the 16th key of an object of 16 is refused at once', () => {
   const keys = Array.from({ length: 15 }, (_, i) => '01' + hex(Uint8Array.of(97 + i)) + '01').join('')
   readRefuses(bytes('08' + '10' + keys + '0161' + '01'), readValue, 'DuplicateKey')
-  readRefuses(bytes('08' + '11' + keys + '0161' + '01' + '0162' + '0c'), readValue, 'DuplicateKey')
+  readRefuses(bytes('08' + '11' + keys + '0161' + '01' + '0162' + '00'), readValue, 'DuplicateKey')
+  readRefuses(bytes('08' + '11' + keys + '0161' + '01' + '0162' + '0b00'), readValue, 'DuplicateKey')
+})
+
+test('values: a tag past the base set must be understood, once its body reads as bytes do', () => {
+  // Tag 0 is never a value; 11 to 255 are followed by a length and a body, each refused MustUnderstand.
+  readRefuses(bytes('00'), readValue, 'BadTag')
+  for (const tag of ['0b', '0c', '0d', '7f', '80', 'ff']) {
+    readRefuses(bytes(tag + '00'), readValue, 'MustUnderstand')
+    readRefuses(bytes(tag + '03' + 'aabbcc'), readValue, 'MustUnderstand')
+    // A body that does not fit, or a length not in its shortest form, as a bytes read names it.
+    readRefuses(bytes(tag), readValue, 'PastEnd')
+    readRefuses(bytes(tag + '03' + 'aabb'), readValue, 'PastEnd')
+    readRefuses(bytes(tag + '8000'), readValue, 'LongVarint')
+  }
+  // Inside an array or an object, at any depth, and before a fault later in the walk.
+  readRefuses(bytes('0902' + '01' + '0b00'), readValue, 'MustUnderstand')
+  readRefuses(bytes('0802' + '0161' + '0d01ff' + '0161' + '01'), readValue, 'MustUnderstand')
+  readRefuses(bytes('0901'.repeat(DEPTH_MAX) + '0b00'), readValue, 'MustUnderstand')
+  readRefuses(bytes('0902' + '0b00' + '00'), readValue, 'MustUnderstand')
+  readRefuses(bytes('0902' + '00' + '0b00'), readValue, 'BadTag')
+  // The reader is left where it was.
+  const r = new Reader(bytes('0b0100'))
+  assert.throws(() => readValue(r))
+  assert.equal(r.at, 0)
 })

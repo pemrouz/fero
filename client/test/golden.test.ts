@@ -40,7 +40,7 @@ const GOLDEN = new URL('../../crates/wire/golden/', import.meta.url)
  * At least this many files are checked: every file of SHAPES 1 to 5 and an ask's items, at M1
  * (124), and since C3 every link message's, frame's and cursor's file of W1 (111).
  */
-const BUILT_AT_LEAST = 321
+const BUILT_AT_LEAST = 328
 
 type J = any
 
