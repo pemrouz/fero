@@ -11,7 +11,8 @@ mod link_common;
 use link_common::again;
 use wire::answer::{self, put_answer, put_check_answer, Answer, Group, Member, Run as LayoutRun};
 use wire::ask::{
-    begin_ask, put_ask_mark, put_ask_marked_write, put_ask_write, put_call, AskHead, AskKind, Check, Guard, NO_PATH,
+    self, begin_ask, put_ask_mark, put_ask_marked_write, put_ask_write, put_call, AskHead, AskKind, AskParts, Check,
+    Guard, Item, NO_PATH,
 };
 use wire::change::{put_change, put_key, Step, Type};
 use wire::crc::crc32;
@@ -426,6 +427,157 @@ fn an_answer_takes_each_code_eleven_seven_names_and_no_other() {
     }
 }
 
+/// An object with the key `a` twice, and its twin with `a` and `b`.
+const TWICE: [u8; 8] = [0x08, 2, 1, b'a', 0x01, 1, b'a', 0x01];
+const A_AND_B: [u8; 8] = [0x08, 2, 1, b'a', 0x01, 1, b'b', 0x01];
+
+/// A key twice in an object is refused by name in each message that holds
+/// a value: a call's argument, an answer's result, a picture's row and a
+/// `DELTA`'s record. Each is drawn first with keys `a` and `b`, which
+/// reads, so the refusal is the key twice alone.
+#[test]
+fn a_key_twice_is_refused_in_each_message_that_holds_a_value() {
+    let call = |arg: &[u8]| {
+        let mut m = Vec::new();
+        let mut path = Vec::new();
+        put_key(&mut path, &[Step::Text("u1")], &[]);
+        let at = begin_ask(&mut m, &AskHead { path: &path, ..ask_head(AskKind::Call, 0) });
+        put_call(&mut m, "add", arg);
+        end_message(&mut m, at, 0).unwrap();
+        m
+    };
+    let result = |value: &[u8]| {
+        let mut m = Vec::new();
+        let a = Answer {
+            ask: 3,
+            stage: 0,
+            code: 0,
+            version: None,
+            skipped: false,
+            retry_after: None,
+            moved_to: None,
+            current: None,
+            reason: None,
+            result: Some(value),
+            methods: 0,
+            check: None,
+        };
+        put_answer(&mut m, &a).unwrap();
+        m
+    };
+    let row = |value: &[u8]| {
+        let mut m = Vec::new();
+        let mut key = Vec::new();
+        put_key(&mut key, &[Step::Text("u1")], &[]);
+        // A row key is the row key's list alone: drop the empty path list.
+        key.pop();
+        let at = begin_snap(&mut m, 1, true, false, &[], 1);
+        put_row(&mut m, &key, v(0, 7), value);
+        end_message(&mut m, at, 0).unwrap();
+        m
+    };
+    // A record's change is read before it is written, so the twice form is
+    // made from the good one's bytes: `b` becomes `a`. A DELTA's records
+    // are not a batch, so no checksum of their own changes.
+    let mut change = Vec::new();
+    put_change(&mut change, &[Step::Text("u1")], &[], None, Some(&A_AND_B));
+    let c = Reader::new(&change).change(Type::Insert, false, &mut Keys::new()).unwrap();
+    let mut recs = Vec::new();
+    put_change_record(&mut recs, 7, &Numbers { stream: 9, number: 4, floor: 2 }, &c);
+    let mut delta = Vec::new();
+    let at = begin_delta(&mut delta, 1, &[(3, v(0, 7))], 1);
+    put_run(&mut delta, 0, 1);
+    delta.extend_from_slice(&recs);
+    end_message(&mut delta, at, 0).unwrap();
+    let twice_delta = {
+        let at = delta.windows(A_AND_B.len()).position(|w| w == A_AND_B).unwrap();
+        let mut d = delta.clone();
+        d[at + 6] = b'a';
+        assert_eq!(d[at..at + 8], TWICE);
+        d
+    };
+    for (good, bad) in [
+        (call(&A_AND_B), call(&TWICE)),
+        (result(&A_AND_B), result(&TWICE)),
+        (row(&A_AND_B), row(&TWICE)),
+        (delta, twice_delta),
+    ] {
+        assert_eq!(again(&good), Ok(good.clone()));
+        assert_eq!(again(&bad), Err(Refused::DuplicateKey), "{bad:02x?}");
+    }
+}
+
+/// An ask's parts, the fields the judge reads, are the ask's own for a
+/// write whose item is a write, and there are none for a bare mark, a call
+/// or a hint.
+#[test]
+fn an_asks_parts_are_its_fields_for_a_write_alone() {
+    let read = |bytes: &[u8], each: &mut dyn FnMut(ask::Ask<'_>)| {
+        let msg = Reader::new(bytes).message().unwrap();
+        assert_eq!(msg.verb, ASK);
+        each(ask::ask(msg.flags, msg.body, &mut Keys::new()).unwrap());
+    };
+    let mut asks = 0;
+    for bytes in corpus().iter().filter(|m| m[0] == ASK) {
+        read(bytes, &mut |a| {
+            asks += 1;
+            match a.item {
+                Some(Item::Write(write)) => {
+                    let want = AskParts {
+                        stream: a.stream,
+                        number: a.number,
+                        floor: a.floor,
+                        copy: a.copy,
+                        before: a.before,
+                        count: a.count,
+                        write,
+                    };
+                    assert_eq!(a.parts(), Some(want));
+                }
+                _ => assert_eq!(a.parts(), None),
+            }
+        });
+    }
+    assert!(asks >= 6, "{asks} asks");
+}
+
+/// A refused read of a message's head, or of a resource check's answer,
+/// leaves the reader where it was: each byte of the corpus changed three
+/// ways, and each cut.
+#[test]
+fn a_refused_message_or_check_answer_leaves_the_reader_where_it_was() {
+    let unmoved = |bytes: &[u8], read: &dyn Fn(&mut Reader<'_>) -> bool| {
+        let mut r = Reader::new(bytes);
+        if !read(&mut r) {
+            assert!(core::ptr::eq(r.rest(), bytes), "{bytes:02x?}");
+        }
+    };
+    let message = |r: &mut Reader<'_>| r.message().is_ok();
+    let check = |r: &mut Reader<'_>| r.check_answer().is_ok();
+    let mut checks = 0;
+    for bytes in corpus() {
+        // A check's answer starts after the answer's fields 1 to 3 and
+        // 11, four bytes in the corpus, past the message's head of six.
+        let has_check = bytes[0] == ANSWER && bytes[1] & answer::HAS_CHECK != 0;
+        checks += u32::from(has_check);
+        for i in 0..bytes.len() {
+            for mask in [0x01, 0x80, 0xff] {
+                let mut bad = bytes.clone();
+                bad[i] ^= mask;
+                unmoved(&bad, &message);
+                if has_check && i >= 10 {
+                    unmoved(&bad[10..], &check);
+                }
+            }
+            unmoved(&bytes[..i], &message);
+            if has_check && i >= 10 {
+                unmoved(&bytes[10..i], &check);
+            }
+        }
+    }
+    assert!(checks >= 1);
+}
+
 /// A message's bytes: `verb`, `flags`, then `body`, its length made right.
 fn msg(verb: u8, flags: u8, body: &[u8]) -> Vec<u8> {
     let mut m = vec![verb, flags];
@@ -467,6 +619,11 @@ fn each_refusal_is_named() {
     let kind_at = 1;
     cases.push((edit(4, kind_at, kind_at + 1, &[3]), Refused::BadCode));
     cases.push((edit(4, kind_at, kind_at + 1, &[4]), Refused::BadCode));
+    let mut late = Vec::new();
+    let at = begin_ask(&mut late, &AskHead { stage: 3, ..ask_head(AskKind::Write, 1) });
+    put_ask_write(&mut late, Type::Remove, &[Step::Text("u1")], &[], None, None, Guard::None);
+    end_message(&mut late, at, 0).unwrap();
+    cases.push((late, Refused::BadCode));
     // A bare mark on a session's stream: bit 6 without bit 63.
     let mut bare = Vec::new();
     let at = begin_ask(&mut bare, &ask_head(AskKind::Write, 1));
