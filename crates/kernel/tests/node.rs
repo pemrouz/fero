@@ -25,7 +25,8 @@
 //!   back under the client's own ask number; a relayed `moved` keeps its
 //!   `where`; a relayed refusal goes back and the copy is not forwarded
 //!   again; a deadline answers `unknown`; a late answer, and one for a
-//!   client gone, go nowhere.
+//!   client gone, go nowhere. Two Nodes, one forwarding to the other that
+//!   leads, carry a write and its answer end to end in their own bytes.
 //! - N-refuse: no leader known, or a relayed copy here, is refused at once;
 //!   the judge's refusals go out, the left-out code as `bad-shape`; a loss
 //!   answers `unknown` and a drop `moved` to its target or `no-leader`.
@@ -1088,6 +1089,55 @@ fn n_relay_a_client_gone_ends_its_entries() {
     assert_eq!(t.messages(2, &answer_msg(0, DONE, Some(3), None)), []);
     assert_eq!(t.tick(5000), []);
     t.done();
+}
+
+impl T {
+    /// A second Node of the same cluster: `PEER`, with `NAME` open as
+    /// resource 1.
+    fn peer() -> T {
+        start();
+        let opts = NodeOpts { member: PEER, seed: [6; 16], ..OPTS };
+        let tape = Tape::new(&Header { epoch: 1, member: PEER }, 1);
+        let mut t = T { node: Node::new(&opts), tape, out: NodeOut::default() };
+        assert_eq!(t.open(NAME), 1);
+        t
+    }
+
+    /// The one frame the last step sent, on `link`.
+    fn frame_to(&self, link: u32) -> Vec<u8> {
+        match &self.out.frames[..] {
+            [(l, f)] if *l == link => f.clone(),
+            f => panic!("the last step sent {f:?}, not one frame on link {link}"),
+        }
+    }
+}
+
+#[test]
+fn n_relay_two_nodes_carry_a_write_and_its_answer_end_to_end() {
+    // This server knows `PEER` leads group 0; `PEER` does.
+    let mut t = T::cluster();
+    t.transfer(0);
+    t.member(2, PEER);
+    t.client(1);
+    let mut p = T::peer();
+    p.gain(0, 1);
+    p.member(4, [1; 16]);
+    // The client's copy goes on to `PEER` in Node's own bytes, and `PEER`
+    // judges it there and proposes its batch.
+    assert_eq!(t.send(1, &[w(7, 0, 1)]), [q(2, 0, 1)]);
+    assert_eq!(p.frame(4, &t.frame_to(2)), []);
+    assert_eq!(p.sent(), []);
+    assert_eq!(p.proposed().len(), 1);
+    // At its commit `PEER` answers on the member link, under this server's
+    // ask number, with no field 12: the copy it took had no check.
+    assert_eq!(p.fact(0, Fact::Appended { index: 1, term: 1 }), []);
+    assert_eq!(p.fact(0, Fact::Committed { index: 1 }), [a(4, 0, DONE).version(1).sent()]);
+    // That answer, in `PEER`'s own bytes, goes back to the client under
+    // its ask number, with field 12.
+    assert_eq!(t.frame(2, &p.frame_to(4)), []);
+    assert_eq!(t.sent(), [a(1, 7, DONE).version(1).hints(PEER_0).sent()]);
+    t.done();
+    p.done();
 }
 
 // N-refuse.
