@@ -69,7 +69,7 @@ use wire::slot::SLOTS;
 use wire::value::Keys;
 use wire::Refused;
 
-pub use effect::{Effect, Effects, Piece, Records, Span};
+pub use effect::{Cause, Effect, Effects, Piece, Records, Span};
 pub use snap::Picture;
 
 use queue::{Item, Link};
@@ -270,9 +270,6 @@ pub(crate) struct Group {
     pub(crate) members: BTreeSet<(LinkId, u64)>,
     /// The index of the last entry applied.
     pub(crate) applied: Option<u64>,
-    /// The index of the first entry after the last one `Applied` skipped,
-    /// 0 when none was: the ring may have a hole below it.
-    pub(crate) hole: u64,
     /// The partitions its members hold, by first step.
     pub(crate) held: BTreeMap<Vec<u8>, Held>,
     /// Batches walked a second time for their parts.
@@ -305,7 +302,6 @@ impl Group {
             ring: Ring::new(),
             members: BTreeSet::new(),
             applied: None,
-            hole: 0,
             held: BTreeMap::new(),
             walks: Cell::new(0),
         }
@@ -360,11 +356,9 @@ impl Group {
 
     /// The log index a reader below the ring is fed up to: the ring's first
     /// entry's, or one past the last index applied when the ring holds
-    /// none, or 0 when none was; and past any index `Applied` skipped, as
-    /// the ring has a hole there flow cannot see into.
+    /// none, or 0 when none was.
     pub(crate) fn log_to(&self) -> u64 {
-        let to = self.ring.first_index().unwrap_or_else(|| self.applied.map_or(0, |a| a.saturating_add(1)));
-        to.max(self.hole)
+        self.ring.first_index().unwrap_or_else(|| self.applied.map_or(0, |a| a.saturating_add(1)))
     }
 }
 

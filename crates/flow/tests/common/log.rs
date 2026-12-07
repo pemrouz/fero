@@ -3,7 +3,7 @@
 //! entries below the ring by Node, `LogFrom` then `Past`, and joins the
 //! ring once it has them all. Each names the rule or the pick it holds.
 
-use flow::{Dials, Effect, Effects, Input, Links, RingAt};
+use flow::{Cause, Dials, Effect, Effects, Input, Links, RingAt};
 use wire::flow::{EXPIRED, RETRY};
 use wire::num::len64;
 
@@ -273,19 +273,43 @@ pub fn log_feed_empty_entry_goes_nowhere() -> Result<(), String> {
     says(&past(&mut l, 1, &[], 4), &["batch 2"])
 }
 
-/// F2's pick 6: where `Applied` skipped an index, the ring has a hole flow
-/// cannot see into, so `to` is past it and the reader is fed the log up
-/// to there, then joins the ring after the hole.
-pub fn log_to_is_past_an_index_applied_skipped() -> Result<(), String> {
+/// F2's pick 6: Node feeds `Applied` for every committed index, in order,
+/// so one past the next is a fault of Node's, which flow cannot serve
+/// across: the ring would have a hole no reader can be told of. Every
+/// reader of the group ends `retry`, whichever way it reads: one live at
+/// the ring's end, one fed the log below the ring, and a remote one
+/// waiting for its picture. None is handed the entry past the hole, and
+/// the group serves no more, so a reader at every floor that comes later,
+/// which would have joined the ring at the entry before the hole, is told
+/// `retry` too.
+pub fn applied_past_the_next_index_is_a_fault() -> Result<(), String> {
     let mut l = links();
-    let a = slot("u1");
-    load(&mut l, &[(a, 0)]);
+    let (a, b) = (slot("u1"), slot("u2"));
+    load(&mut l, &[(a, 0), (b, 0)]);
     apply_at(&mut l, &u1(1, T), 1);
-    apply_at(&mut l, &u1(3, T), 3);
-    says(&log_sub(&mut l, 1, &[(a, 0)]), &["need-log 1 to 3"])?;
-    log_from(&mut l, 1, 1, &[]);
-    says(&past(&mut l, 1, &u1(1, T), 1), &["past 1"])?;
-    says(&past(&mut l, 1, &u1(2, T), 2), &["past 1", "batch 1"])
+    apply_at(&mut l, &u1(2, T), 2);
+    says(&log_sub(&mut l, 1, &[(a, 2), (b, 0)]), &[])?;
+    let mut fed = links_with(Dials { ring_cap: 1, ..Dials::default() });
+    load(&mut fed, &[(a, 0), (b, 0)]);
+    apply_at(&mut fed, &u1(1, T), 1);
+    apply_at(&mut fed, &u1(2, T), 2);
+    says(&log_sub(&mut fed, 1, &[(a, 0), (b, 0)]), &["need-log 1 to 2"])?;
+    log_from(&mut fed, 1, 1, &[]);
+    sub(&mut l, L1, 3, &[]);
+    same("members before", (l.members(G), fed.members(G)), (2, 1))?;
+    let skipped = |fx: &Effects| matches!(fx.list.last(), Some(Effect::Fault { group, why: Cause::Skipped { last: 2, applied: 4 } }) if *group == G);
+    let fx = apply_at(&mut l, &u1(3, T), 4);
+    same("the live reader", ended(&fx), vec![(1, RETRY, None)])?;
+    hold(batches(&fx).is_empty(), "no batch past the hole")?;
+    hold(skipped(&fx), "a fault, the index skipped")?;
+    same("the picture's", sealed(&mut l, L1)?, vec![Msg::End { sub: 3, code: RETRY, earliest: None }])?;
+    let fx = apply_at(&mut fed, &u1(3, T), 4);
+    same("the fed reader", ended(&fx), vec![(1, RETRY, None)])?;
+    hold(skipped(&fx), "a fault, the index skipped")?;
+    says(&past(&mut fed, 1, &u1(1, T), 1), &[])?;
+    same("members after", (l.members(G), fed.members(G)), (0, 0))?;
+    same("served no more", ended(&log_sub(&mut l, 4, &[(a, 1), (b, 0)])), vec![(4, RETRY, None)])?;
+    says(&apply_at(&mut l, &u1(4, T), 5), &[])
 }
 
 /// F2's pick 6: a `LogFrom` flow cannot read, its slots and sequences of

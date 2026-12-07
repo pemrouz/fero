@@ -113,7 +113,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("past_cap_is_a_dial", log::past_cap_is_a_dial),
     ("log_from_that_does_not_read_retries", log::log_from_that_does_not_read_retries),
     ("log_started_reader_joins_at_to", log::log_started_reader_joins_at_to),
-    ("log_to_is_past_an_index_applied_skipped", log::log_to_is_past_an_index_applied_skipped),
+    ("applied_past_the_next_index_is_a_fault", log::applied_past_the_next_index_is_a_fault),
     ("seeded_log_reads_keep_every_record", log::seeded_log_reads_keep_every_record),
 ];
 

@@ -13,7 +13,9 @@
 pub mod log;
 pub mod rows;
 
-use core::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+
+use alloc::collections::BTreeMap;
 
 use flow::{Dials, Effect, Effects, GroupNo, GroupOpts, Input, LinkId, Links, Span};
 use wire::batch::Head;
@@ -183,9 +185,10 @@ pub fn batch_of(records: &[u8], count: u32, time: u64) -> Vec<u8> {
     out
 }
 
-/// The index of the next entry applied: rising across every row, as the
-/// log's indexes rise.
-static INDEX: AtomicU64 = AtomicU64::new(1);
+/// The index of the next entry applied, a group: each group's rising by
+/// one from entry to entry, as Node feeds every committed index, and
+/// across every row.
+static INDEX: Mutex<BTreeMap<GroupNo, u64>> = Mutex::new(BTreeMap::new());
 
 /// `Applied` for `G`, at the next index.
 pub fn apply(l: &mut Links, batch: &[u8]) -> Effects {
@@ -194,7 +197,12 @@ pub fn apply(l: &mut Links, batch: &[u8]) -> Effects {
 
 /// `Applied` for `group`, at the next index.
 pub fn apply_in(l: &mut Links, group: GroupNo, batch: &[u8]) -> Effects {
-    let applied = INDEX.fetch_add(1, Ordering::Relaxed);
+    let applied = {
+        let mut ix = INDEX.lock().map_err(|_| ()).expect("the index lock");
+        let next = ix.entry(group).or_insert(1);
+        *next += 1;
+        *next - 1
+    };
     let mut fx = Effects::new();
     l.step(Input::Applied { group, batch, applied, checked: None }, &mut fx);
     fx

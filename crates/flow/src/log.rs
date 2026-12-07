@@ -46,7 +46,7 @@ use wire::num::ix;
 use wire::{Refused, Version};
 
 use crate::delta::slot_of;
-use crate::effect::{Effect, Effects};
+use crate::effect::{Cause, Effect, Effects};
 use crate::{GroupNo, LinkId, Links, State, EPOCH};
 
 /// A log reader's feed, while it reads below the ring.
@@ -120,7 +120,7 @@ impl Links {
             Ok(cut) => cut,
             Err(why) => {
                 self.retry(link, sub, no, fx);
-                fx.list.push(Effect::Fault { group: no, why });
+                fx.list.push(Effect::Fault { group: no, why: Cause::Bytes(why) });
                 return;
             }
         };
@@ -183,7 +183,7 @@ impl Links {
                 }
                 Err(why) => {
                     self.retry(link, sub, no, fx);
-                    fx.list.push(Effect::Fault { group: no, why });
+                    fx.list.push(Effect::Fault { group: no, why: Cause::Bytes(why) });
                     return;
                 }
             }

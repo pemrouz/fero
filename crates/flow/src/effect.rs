@@ -96,11 +96,24 @@ pub enum Effect {
     Past { link: LinkId, sub: u64 },
     /// Close this link (`backpressure`), after the frame given before it.
     Close { link: LinkId },
-    /// A committed batch did not read. It never happens: the kernel read the
-    /// same bytes. Given for an applied batch, every subscription of the
-    /// group ended `retry`, and the group serves no more; for a batch fed
-    /// below the ring, that reader alone ended `retry`.
-    Fault { group: GroupNo, why: Refused },
+    /// Node gave what flow cannot take; it never happens. After an
+    /// `Applied`, a batch that did not read (the kernel read the same
+    /// bytes) or an index past the next: every subscription of the group
+    /// ended `retry`, and the group serves no more. After a `LogFrom` or a
+    /// `Past`, its slots and sequences or its entry did not read: that
+    /// reader alone ended `retry`.
+    Fault { group: GroupNo, why: Cause },
+}
+
+/// Why flow gave [`Effect::Fault`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cause {
+    /// Bytes flow could not read, and why.
+    Bytes(Refused),
+    /// `Applied` skipped an index: Node feeds every committed index, in
+    /// order, so the ring would have a hole flow cannot see into. The last
+    /// index applied, and the one given.
+    Skipped { last: u64, applied: u64 },
 }
 
 /// What one call gave back. The caller owns the buffers and reads them

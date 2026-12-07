@@ -45,7 +45,7 @@ use wire::num::{ix, len64, varint_len};
 use wire::record::{Body, Record};
 use wire::Version;
 
-use crate::effect::{Effect, Effects, Piece, Records};
+use crate::effect::{Cause, Effect, Effects, Piece, Records};
 use crate::part::{partition_of, Part, Run};
 use crate::queue::Item;
 use crate::ring::Entry;
@@ -54,9 +54,11 @@ use crate::{GroupNo, LinkId, Links, RingAt, State, EPOCH};
 impl Links {
     /// The fold applied a committed entry. An empty one, Raft's own at a new
     /// term, holds no batch. An index at or below the last one applied is an
-    /// entry flow has had, and is skipped. With `checked`, the kernel's mark
-    /// that it read these bytes strictly, the batch is opened, not read
-    /// again.
+    /// entry flow has had, and is skipped. Node feeds every committed index
+    /// in order, so one past the next is a fault: the entries between never
+    /// came, and the ring would have a hole no reader can be told of. With
+    /// `checked`, the kernel's mark that it read these bytes strictly, the
+    /// batch is opened, not read again.
     pub(crate) fn applied(
         &mut self,
         no: GroupNo,
@@ -66,22 +68,25 @@ impl Links {
         fx: &mut Effects,
     ) {
         let Some(g) = self.groups.get_mut(&no) else { return };
-        if g.applied.is_some_and(|last| applied <= last) {
+        let last = g.applied;
+        if last.is_some_and(|last| applied <= last) {
             return;
         }
-        // An index skipped: the entries between never came, so the ring has
-        // a hole below this one.
-        if g.applied.is_some_and(|last| applied > last.saturating_add(1)) {
-            g.hole = applied;
-        }
         g.applied = Some(applied);
-        if batch.is_empty() || g.broken {
+        if g.broken {
+            return;
+        }
+        if let Some(last) = last.filter(|&last| applied > last.saturating_add(1)) {
+            self.fault(no, Cause::Skipped { last, applied }, fx);
+            return;
+        }
+        if batch.is_empty() {
             return;
         }
         let b = match checked.map_or_else(|| read(batch, &mut self.keys), |c| open(batch, c)) {
             Ok(b) => b,
             Err(why) => {
-                self.fault(no, why, fx);
+                self.fault(no, Cause::Bytes(why), fx);
                 return;
             }
         };
@@ -231,9 +236,10 @@ impl Links {
         }
     }
 
-    /// A batch of the group did not read: every subscription of the group
-    /// ends `retry`, and the group serves no more.
-    fn fault(&mut self, no: GroupNo, why: wire::Refused, fx: &mut Effects) {
+    /// A batch of the group did not read, or `Applied` skipped an index:
+    /// every subscription of the group ends `retry`, and the group serves
+    /// no more.
+    fn fault(&mut self, no: GroupNo, why: Cause, fx: &mut Effects) {
         let Some(g) = self.groups.get_mut(&no) else { return };
         g.broken = true;
         g.held.clear();
