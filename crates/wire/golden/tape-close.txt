@@ -1,0 +1,5 @@
+= {"form":"tape-event","event":{"kind":"close","resource":"300"}}
+0e                       # SHAPES 10.4 field 1 kind: 14, an open or close of a resource (11.10)
+03                       # SHAPES 10.4 field 2 length: varint, 3 bytes of body
+02                       # SHAPES 10.4 body: call 8's input, 10.1: u8 2, to close
+ac 02                    # SHAPES 10.4 body: the resource number varint, 300

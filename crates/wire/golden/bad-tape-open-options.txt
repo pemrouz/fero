@@ -1,0 +1,6 @@
+= {"form":"tape-event","refused":"Field(BadTag)"}
+0e                       # SHAPES 10.4 field 1 kind: 14, an open or close of a resource (11.10)
+04                       # SHAPES 10.4 field 2 length: varint, 4 bytes of body
+01                       # SHAPES 10.4 body: call 8's input: u8 1, to open
+01 6f                    # SHAPES 10.4 body: the name, text: "o"
+00                       # SHAPES 10.4 body: the options as a value: tag 0, which SHAPES 4 does not give; refused

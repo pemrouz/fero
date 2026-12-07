@@ -550,7 +550,7 @@ pub fn ask<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Ask<'a>, Re
         5 => AskKind::Hint,
         _ => return Err(Refused::BadCode),
     };
-    let resource = r.id16()?;
+    let resource = r.take16()?;
     let check = if flags & HAS_CHECK != 0 {
         let name = r.text()?;
         let version = r.u8()?;

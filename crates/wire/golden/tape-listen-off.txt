@@ -1,0 +1,6 @@
+= {"form":"tape-event","event":{"kind":"listen","resource":"3","on":false,"fields":"00"}}
+0c                       # SHAPES 10.4 field 1 kind: 12, a listen (11.10)
+03                       # SHAPES 10.4 field 2 length: varint, 3 bytes of body
+03                       # SHAPES 10.4 body: call 7's input, 10.1: the resource number varint, 3
+00                       # SHAPES 10.4 body: call 7's input: u8 0, nothing listens
+00                       # SHAPES 10.4 body: call 7's input: a count of fields, 0, as always when nothing listens

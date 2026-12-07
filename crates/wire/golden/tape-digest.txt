@@ -1,0 +1,5 @@
+= {"form":"tape-event","event":{"kind":"digest","inputs":"9","digest":"81985529216486895"}}
+11                       # SHAPES 10.4 field 1 kind: 17, the effects digest (11.10)
+10                       # SHAPES 10.4 field 2 length: varint, 16 bytes of body
+09 00 00 00 00 00 00 00  # SHAPES 10.4 body: the count of inputs so far u64, 9
+ef cd ab 89 67 45 23 01  # SHAPES 10.4 body: the digest so far u64, 0x0123456789abcdef

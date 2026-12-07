@@ -35,7 +35,10 @@
 //! - `cursor`: a cursor, and its run of slots that messages hold;
 //! - `link`: `HELLO` and `PING`;
 //! - `answer`: `ANSWER`, and the resource check's answer it may carry;
-//! - `flow`: `SUB`, `SNAP`, `DELTA` and `END`.
+//! - `flow`: `SUB`, `SNAP`, `DELTA` and `END`;
+//! - `tape`: the recorder's tape (SHAPES 10.4): the file's header, each
+//!   event kind, the strict reader that cuts a torn last event, and a
+//!   running FNV-1a for the effects digest (`spec/RECORDER.md`).
 //!
 //! Every read is strict. It never panics and never reads past the end of its
 //! bytes: it gives a [`Refused`] that names what was wrong, and leaves the
@@ -65,6 +68,7 @@ pub mod link;
 pub mod num;
 pub mod record;
 pub mod slot;
+pub mod tape;
 pub mod text;
 pub mod value;
 pub mod version;

@@ -1,0 +1,8 @@
+= {"form":"tape-event","refused":"NotOneFrame"}
+01                       # SHAPES 10.4 field 1 kind: 1, frame received (11.10)
+17                       # SHAPES 10.4 field 2 length: varint, 23 bytes of body
+07 00 00 00              # SHAPES 10.4 body: link u32, 7
+f5 01 00 00              # SHAPES 10.4 body: the frame, SHAPES 7.1 fields 1 to 3: magic, protocol version 1, reserved
+06 00 00 00              # SHAPES 10.4 body: the frame, SHAPES 7.1 field 4 body length: u32, 6, but 7 bytes follow; refused
+aa bb cc dd              # SHAPES 10.4 body: the frame, SHAPES 7.1 field 5 checksum: not read by the tape
+03 00 00 00 00 00 00     # SHAPES 10.4 body: the frame, SHAPES 7.1 field 6 messages: 7 bytes

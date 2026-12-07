@@ -1,0 +1,5 @@
+= {"form":"tape-event","event":{"kind":"link-up","link":"2","hello":"010203"}}
+09                       # SHAPES 10.4 field 1 kind: 9, link up (11.10)
+07                       # SHAPES 10.4 field 2 length: varint, 7 bytes of body
+02 00 00 00              # SHAPES 10.4 body: link u32, 2
+01 02 03                 # SHAPES 10.4 body: the peer's HELLO body, 3 bytes, not read by the tape (7.3)

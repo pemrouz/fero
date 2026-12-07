@@ -1,0 +1,5 @@
+= {"form":"tape-event","refused":"OpenCode"}
+0e                       # SHAPES 10.4 field 1 kind: 14, an open or close of a resource (11.10)
+03                       # SHAPES 10.4 field 2 length: varint, 3 bytes of body
+03                       # SHAPES 10.4 body: call 8's input: u8 3, neither 1, open, nor 2, close; refused
+ac 02                    # SHAPES 10.4 body: a resource number varint, 300

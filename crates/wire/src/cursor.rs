@@ -133,11 +133,12 @@ pub struct Cursor<'a> {
 }
 
 impl<'a> Reader<'a> {
-    /// A resource id, 16 bytes (SHAPES 1 `id16`).
+    /// Sixteen bytes as they stand: an `id16` (SHAPES 1), such as a
+    /// resource or member id, or a `HELLO`'s nonce.
     ///
     /// # Errors
     /// [`Refused::PastEnd`] for fewer than 16 bytes.
-    pub fn id16(&mut self) -> Result<[u8; 16], Refused> {
+    pub fn take16(&mut self) -> Result<[u8; 16], Refused> {
         let mut r = *self;
         let mut id = [0; 16];
         id.copy_from_slice(r.take(16)?);
@@ -189,7 +190,7 @@ impl<'a> Reader<'a> {
         if r.u8()? != FORMAT {
             return Err(Refused::BadCode);
         }
-        let resource = r.id16()?;
+        let resource = r.take16()?;
         let incarnation = r.varint()?;
         let slots = r.slots(Empty::Refused)?;
         *self = r;

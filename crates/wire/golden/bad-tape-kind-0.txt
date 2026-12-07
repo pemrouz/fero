@@ -1,0 +1,3 @@
+= {"form":"tape-event","refused":"Kind"}
+00                       # SHAPES 10.4 field 1 kind: 0, which 11.10 does not give; refused
+00                       # SHAPES 10.4 field 2 length: varint, 0

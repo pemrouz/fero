@@ -292,7 +292,7 @@ impl<'a> Reader<'a> {
     fn member(&mut self) -> Result<Member<'a>, Refused> {
         let mut r = *self;
         let peer = r.u64()?;
-        let id = r.id16()?;
+        let id = r.take16()?;
         let address = r.text()?;
         *self = r;
         Ok(Member { peer, id, address })
@@ -327,7 +327,7 @@ impl<'a> Reader<'a> {
     /// leader hint past its members; and as the readers of each part.
     pub fn check_answer(&mut self) -> Result<CheckAnswer<'a>, Refused> {
         let mut r = *self;
-        let resource = r.id16()?;
+        let resource = r.take16()?;
         let version = r.u8()?;
         let incarnation = r.varint()?;
         if r.varint()? != 0 {

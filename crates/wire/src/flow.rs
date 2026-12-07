@@ -156,7 +156,7 @@ fn row_key<'a>(r: &mut Reader<'a>) -> Result<Steps<'a>, Refused> {
 pub fn sub(body: &[u8]) -> Result<Sub<'_>, Refused> {
     let mut r = Reader::new(body);
     let sub = r.varint()?;
-    let resource = r.id16()?;
+    let resource = r.take16()?;
     let selector = r.u8()?;
     let mode = r.u8()?;
     if !matches!(selector, WHOLE | PARTITION | ONE_READ)

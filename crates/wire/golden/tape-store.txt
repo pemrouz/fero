@@ -1,0 +1,5 @@
+= {"form":"tape-event","event":{"kind":"store","call":"300","code":"2"}}
+05                       # SHAPES 10.4 field 1 kind: 5, store call done (11.10)
+03                       # SHAPES 10.4 field 2 length: varint, 3 bytes of body
+ac 02                    # SHAPES 10.4 body: call number varint, 300
+02                       # SHAPES 10.4 body: result code u8, 2

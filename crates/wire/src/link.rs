@@ -126,11 +126,11 @@ pub fn hello(body: &[u8]) -> Result<Hello<'_>, Refused> {
         2 => Role::Client,
         _ => return Err(Refused::BadCode),
     };
-    let member = r.id16()?;
+    let member = r.take16()?;
     if role == Role::Client && member != [0; 16] {
         return Err(Refused::NotZero);
     }
-    let nonce = r.id16()?;
+    let nonce = r.take16()?;
     if !r.is_done() {
         return Err(Refused::Trailing);
     }

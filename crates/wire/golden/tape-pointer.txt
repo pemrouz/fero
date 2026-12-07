@@ -1,0 +1,5 @@
+= {"form":"tape-event","event":{"kind":"pointer","pointer":{"first":"40","count":"3"}}}
+02                       # SHAPES 10.4 field 1 kind: 2, journal pointer (11.10)
+09                       # SHAPES 10.4 field 2 length: varint, 9 bytes of body
+28 00 00 00 00 00 00 00  # SHAPES 10.4 body: first chain number u64, 40
+03                       # SHAPES 10.4 body: count varint, 3
