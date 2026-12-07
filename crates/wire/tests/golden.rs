@@ -1201,6 +1201,32 @@ fn every_golden_case_encodes_to_its_bytes_and_decodes_to_its_meaning() {
     }
 }
 
+/// Every record file's length (SHAPES 5.2 field 1) counts the bytes after
+/// it, refused files too, unless the length is the fault: so a refused
+/// file holds only the fault its name says, and a reader that checks the
+/// length first still meets that fault.
+#[test]
+fn every_record_file_s_length_counts_the_bytes_after_it() {
+    let length_faults = ["bad-record-no-stream", "bad-record-change-past-length"];
+    let mut checked = 0;
+    for (name, case) in CASES {
+        let form = match case {
+            Good(meaning) => meaning.form(),
+            Bad(form, _) => *form,
+        };
+        if !matches!(form, Form::Record) || length_faults.contains(name) {
+            continue;
+        }
+        let text = fs::read_to_string(golden_dir().join(format!("{name}.txt"))).unwrap();
+        let bytes = bytes_of(name, &text);
+        let mut r = Reader::new(&bytes);
+        let len = r.varint().unwrap_or_else(|e| panic!("{name}: no length: {e:?}"));
+        assert_eq!(len, r.left(), "{name}: the length does not count the bytes after it");
+        checked += 1;
+    }
+    assert!(checked > 20, "{checked} record files checked");
+}
+
 #[test]
 fn every_golden_file_has_a_case_and_every_case_a_file() {
     let mut files: Vec<String> =

@@ -1,5 +1,5 @@
 = {"form":"record","refused":"BadMark"}
-12                       # SHAPES 5.2 field 1 length: 18 bytes follow
+14                       # SHAPES 5.2 field 1 length: 20 bytes follow
 40                       # SHAPES 5.2 field 2 kind: type 0 update, record kind 0, bit 6 a mark, while the stream's bit 63 is clear; refused
 07                       # SHAPES 5.2 field 4 slot sequence: 7
 2a 00 00 00 00 00 00 00  # SHAPES 5.2 field 5 stream: u64, 42, a session's: bit 63 clear
