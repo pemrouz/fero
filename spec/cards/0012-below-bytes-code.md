@@ -1,6 +1,6 @@
 # Question 12. Which code does Node answer for a field write below bytes?
 
-**Answered 2026-12-07: option A, the recommended option, by the owner** (V5-50 in [DECISIONS](../../docs/DECISIONS.md)). How the rule splits was left to the builder, as the card says: two ids, `shape-rule.2` as written and a new id beside it in slice 1 for the bytes part (V5-50 item 2), with slice 1's budget 1 higher and slice 4's 1 lower.
+**Answered 2026-12-07: option A, the recommended option, by the owner** (V5-50 in [DECISIONS](../../docs/DECISIONS.md)). How the rule splits, which the card put to the owner, the owner left to the builder, who settled it under the answer: two ids, `shape-rule.2` as written and a new id beside it in slice 1 for the bytes part (V5-50 item 2), with slice 1's budget 1 higher and slice 4's 1 lower.
 
 **Open from 2026-12-07 until 2026-12-07.** One question, yours under V5-40: a name users read (SHAPES 11.7) and, with some options, a rule's text and a slice's budget. Raised by the client's lane with V5-48's answer; the kernel's page holds it as crates/kernel/DESIGN.md 7.3 item 15.
 
