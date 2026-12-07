@@ -93,11 +93,13 @@ for (let ev = wasm.step(); ev.kind !== END; ev = wasm.step()) {
 **As built at S2**, before its first run. `Outside` holds `Start` and `End`; `Turn`, `Deliver` and `ClientTick` come with the steps that make them (S4). A world says whether a life's start runs outside: `World::starts_outside`, false unless it says so, and false for P2's world and the model's. In a world that says so:
 
 1. `step` gives a `Start` for each server, 0 up, after `begin` and before tick 0's phase 1.
-2. In phase 3 it gives a server's `Start` right after that server's restart, before the next server's restart is looked at, so a life's app code runs before the tick's messages are handed over.
-3. A restart made between steps (`restart_now`, `heal`) gives its `Start` at the next `step`, before the run moves on. A crash between steps takes back a `Start` not yet given for that server: the life it was for is gone.
-4. A `Start` puts its own tag (`0x0e`) and the server into the trace when `step` gives it. It is not an event: the events count calls into a replica, and the app code's calls count themselves. The app code acts on the world between steps through `act`, as a script does.
+2. In phase 3 it gives a server's `Start` right after that server's restart, before the next server's restart is looked at, so a life's app code runs before Rust does anything more: the next restart, or the tick's messages.
+3. A restart made between steps (`restart_now`, `heal`) gives its `Start` at the next `step`, before the run moves on. Such restarts are the caller's and run whole at once, so several give their starts after them, in their order. A crash between steps takes back a `Start` not yet given for that server alone: the life it was for is gone.
+4. A crash made from a phase-3 start (`crash_now`) that ends in this tick keeps a server phase 3 has looked at down until `restart_now`, as a crash that ends in a tick already past does; a server still to come restarts in this tick, with its own start.
+5. A `Start` puts its own tag (`0x0e`) and the server into the trace when `step` gives it, not before, so a start taken back leaves no trace. It is not an event: the events count calls into a replica, and the app code's calls count themselves. The app code acts on the world between steps through `act`, as a script does.
+6. The world's answer is read again at each `begin`, and `begin` drops what a run left: starts not given, and a tick half run.
 
-In every world, `step` gives `End` when the tick about to run is the chaos's `ticks`, looked at only between ticks; it puts nothing into the trace, `end` stays the caller's, and a `step` after `End` gives `End` again. `tick` runs one tick through the same code as `step`, and refuses by name a world whose starts run outside, which only `step` can drive. `run_seed` is `begin`, `run`, `end`. So P2's seeds and the model's scripts, which tick, run through the new code, and gates 5 and 6 hold it to their bytes. The toy outside step is a world in `exec.rs`'s tests whose starts run outside and send a message through `act`. Its tests hold each order above, the trace's tag, a crash taking back a start, and the same hash for the same seed. The WASM export comes with the world (S4).
+In every world, `step` looks for the end only between ticks. `End` comes when the tick about to run has reached the chaos's `ticks`, read as a tick counted from `begin`. It puts nothing into the trace, and `end` stays the caller's. A `step` after `End` gives `End` again, unless a restart or a new chaos came between. So a caller that acts between ticks (a script, a heal, the `finish` settle) sets `ticks` to the tick it wants to stop at, with `set_chaos`, and steps on. A new chaos counts at once: mid-tick, for the rest of the tick that is running. `run` is `step` until `End`, and `run_seed` is `begin`, `run`, `end`. `tick` runs one tick through the same code. `tick`, `run` and `run_seed` refuse by name a world whose starts run outside, which only `step` can drive. So P2's seeds, through `run_seed`, and the model's seeds, which tick, run through the new code, and gates 5 and 6 hold it to their bytes; a test in `p2.rs` pins P2's first seeds' lines too. A world with no outside step never holds a start, whatever restarts it is given. The toy outside step is a world in `exec.rs`'s tests whose starts run outside and send a message through `act`. Its tests hold each sentence above, the trace's bytes for a start built by hand among them, and the same hash for the same seed. The WASM export comes with the world (S4).
 
 ### 2.2 Time and ids
 
@@ -426,7 +428,7 @@ DESIGN 5.4's twelve; the client page's are 18 to 21, the recorder page's 22 to 2
 | S7 | The method; J1 to J4, J12 | J-run; `methods` | 800 | S5a; D1, D2 (D3); card 0009 |
 | S8 | 1,000 seeds a config, every page's monitors and plants; T4; TEST-01 | all green; 23 of 26 | 700 | the sibling pages |
 
-About 7,250 lines *(a guess)*. S2 starts now. S5a frees the deriver page's R4 and the recorder page's R7 from stage D.
+About 7,250 lines *(a guess)*. S2 is built (2.1). S5a frees the deriver page's R4 and the recorder page's R7 from stage D.
 
 ---
 
@@ -446,6 +448,7 @@ About 7,250 lines *(a guess)*. S2 starts now. S5a frees the deriver page's R4 an
 - The plain model in this world: S4; if too dear, `judge` stays in the leader-path world.
 - App code's client-role resource in a server process, over the line or a socket (`links.1`): with the client page by S5.
 - A server's open outside a world throws until 1b.
+- Lives (2.1, as built at S2): the world counts a life at each reset and restart it is told of, not by the starts given, since a crash between steps takes a start back after its restart ran. S4's `Start` export carries that life's number, for its seed (`world.2`) and the tape's header. A crash and its restart can fall inside one step, so the world keeps a tape a life. S4.
 - Which lease binds a run stream and the slot leader's stream (2.12 item 6). Draft: the lease of the server life that runs them (API 7: a process has one session); a run stream's id must then name its life, since an `ASK` carries one id (7.5 field 5). Closes at S7, with stage D's D1 and D2.
 
 ### 7.3 Owner points (V5-40)
