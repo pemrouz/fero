@@ -255,7 +255,7 @@ enum In {
     Frame { link: u32, bytes: Vec<u8> },
     Raft { resource: [u8; 16], group: u16, fact: RaftFact },
     LogFrom { link: u32, sub: u64, first: u64 },
-    Past { link: u32, sub: u64, index: u64, batch: Vec<u8>, chain: u64 },
+    Past { link: u32, sub: u64, index: u64, batch: Vec<u8>, chain: u64, group: ([u8; 16], u16) },
 }
 
 /// One server.
@@ -663,7 +663,8 @@ impl FullWorld {
             let e =
                 disk.entry(next).unwrap_or_else(|| panic!("monitor: world: the log lacks entry {next} below a feed"));
             let chain = if e.data.is_empty() { 0 } else { self.journals[ix(server)].chain_of(id, f.group, next) };
-            return Some(In::Past { link: f.link, sub: f.sub, index: next, batch: e.data, chain });
+            let group = (id, f.group);
+            return Some(In::Past { link: f.link, sub: f.sub, index: next, batch: e.data, chain, group });
         }
         None
     }
@@ -683,15 +684,41 @@ impl FullWorld {
                 let read = LogRead::From { first, cut: &[] };
                 self.node_step(server, NodeIn::Log { link, sub, read }, 64, out);
             }
-            In::Past { link, sub, index, batch, chain } => {
+            In::Past { link, sub, index, batch, chain, group: (id, group) } => {
+                self.pointer(server, "a log read", (id, group, chain), core::iter::once((index, &batch[..])));
                 let read = LogRead::Past { index, batch: &batch, chain };
                 self.node_step(server, NodeIn::Log { link, sub, read }, 64 + len64(&batch), out);
             }
         }
     }
 
+    /// The `journal` monitor: a pointer handed Node names the rows the
+    /// server's journal holds for the fact's batches (server/DESIGN.md 5.2).
+    fn pointer<'a>(
+        &mut self,
+        server: u32,
+        what: &str,
+        (resource, group, first): ([u8; 16], u16, u64),
+        entries: impl Iterator<Item = (u64, &'a [u8])>,
+    ) {
+        self.monitor.counts.pointers += 1;
+        if let Err(why) = self.journals[ix(server)].names(resource, group, first, entries) {
+            panic!("monitor: journal: server {server} group {group}: {what}: {why}");
+        }
+    }
+
     /// A Raft fact, as Node's input.
     fn fact(&mut self, server: u32, resource: [u8; 16], group: u16, f: &RaftFact, out: &mut Out<'_, Msg>) {
+        let at = |first: u64| (resource, group, first);
+        match f {
+            RaftFact::Apply { entry, first } => {
+                self.pointer(server, "an apply", at(*first), core::iter::once((entry.index, &entry.data[..])));
+            }
+            RaftFact::Gained { tail, first, .. } | RaftFact::Dropped { tail, first, .. } => {
+                self.pointer(server, "a tail", at(*first), tail.iter().map(|e| (e.index, &e.data[..])));
+            }
+            _ => {}
+        }
         let (fact, room) = match f {
             RaftFact::Appended { index, term } => (Fact::Appended { index: *index, term: *term }, 64),
             RaftFact::Committed { index } => (Fact::Committed { index: *index }, 64),
@@ -1113,7 +1140,8 @@ impl FullWorld {
             out.trace.varint(disk.last());
             let mut made = Made::default();
             let s = &mut self.servers[ix(server)];
-            let c = Copy::start(server, id, group, &disk, jitter_seed(s.life_seed, &id, group), &mut made);
+            let jitter = jitter_seed(s.life_seed, &id, group);
+            let c = Copy::start(server, (id, group), &disk, jitter, &mut self.journals[ix(server)], &mut made);
             s.copies.push(c);
             self.take_made(server, id, group, made, out);
         }

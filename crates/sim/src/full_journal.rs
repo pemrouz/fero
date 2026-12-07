@@ -11,10 +11,14 @@
 //! times, with other groups' rows between them; the world puts a tail's
 //! batches in again, side by side, before it hands Node the fact, so one
 //! pointer names them (the recorder page's 7.2 item 5, its draft taken).
-//! R4 writes the rows in SHAPES 6.3's form and checks every pointer.
+//! The world's `journal` monitor checks each pointer it hands Node against
+//! the rows ([`Journal::names`]); R4 writes the rows in SHAPES 6.3's form
+//! and reads them from the tape.
 
 use crate::num::{ix64, len64};
 use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 /// One row: a batch as Raft saved it.
@@ -78,6 +82,39 @@ impl Journal {
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
     }
+
+    /// The `journal` monitor's check of one fact's pointer (server/DESIGN.md
+    /// 5.2): the entries that hold a batch, in order, are the rows from
+    /// `first` on, each of this resource, group and index, with these bytes;
+    /// a fact with no batch names 0.
+    ///
+    /// # Errors
+    /// What is wrong, in words.
+    pub fn names<'a>(
+        &self,
+        resource: [u8; 16],
+        group: u16,
+        first: u64,
+        entries: impl Iterator<Item = (u64, &'a [u8])>,
+    ) -> Result<(), String> {
+        let mut any = false;
+        for (chain, (index, bytes)) in (first..).zip(entries.filter(|e| !e.1.is_empty())) {
+            any = true;
+            let Some(row) = self.row(chain) else {
+                return Err(format!("index {index} names chain {chain}, which holds no row"));
+            };
+            if row.resource != resource || row.group != group || row.index != index || row.bytes != bytes {
+                return Err(format!(
+                    "index {index} names chain {chain}, the row of group {} index {}",
+                    row.group, row.index
+                ));
+            }
+        }
+        if !any && first != 0 {
+            return Err(format!("a fact with no batch names chain {first}"));
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -99,5 +136,26 @@ mod tests {
         assert_eq!(j.len(), 3);
         j.clear();
         assert!(j.is_empty() && j.row(1).is_none());
+    }
+
+    /// The `journal` check: a pointer names the rows of its batches, side
+    /// by side, and 0 when it has none.
+    #[test]
+    fn a_pointer_names_the_rows_of_its_batches_or_0() {
+        let mut j = Journal::default();
+        j.put([1; 16], 0, 2, b"a");
+        j.put([1; 16], 1, 2, b"x");
+        j.put([1; 16], 0, 3, b"b");
+        j.put([1; 16], 0, 2, b"a");
+        j.put([1; 16], 0, 3, b"b");
+        let es: [(u64, &[u8]); 3] = [(1, b""), (2, b"a"), (3, b"b")];
+        assert_eq!(j.names([1; 16], 0, 4, es.iter().copied()), Ok(()), "the tail put in again");
+        assert!(j.names([1; 16], 0, 1, es.iter().copied()).is_err(), "row 2 is another group's");
+        assert!(j.names([1; 16], 0, 0, es.iter().copied()).is_err(), "chain 0 holds no row");
+        assert!(j.names([1; 16], 0, 5, es.iter().copied()).is_err(), "past the last row");
+        assert!(j.names([1; 16], 1, 2, [(2, &b"x"[..])].into_iter()).is_ok());
+        assert!(j.names([1; 16], 1, 2, [(3, &b"x"[..])].into_iter()).is_err(), "another index");
+        assert!(j.names([1; 16], 0, 0, [(1, &b""[..])].into_iter()).is_ok(), "Raft's own entry");
+        assert!(j.names([1; 16], 0, 1, [(1, &b""[..])].into_iter()).is_err(), "no batch, a chain");
     }
 }

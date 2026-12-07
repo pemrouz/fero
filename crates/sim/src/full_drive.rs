@@ -218,8 +218,21 @@ impl Copy {
     /// a new `RawNode` on the disk, with `applied` 0, so it replays from
     /// index 1. Node is told the disk's term with no leader, since a new
     /// `RawNode` knows none, then the disk's commit index (fact 8, then
-    /// `Committed`); then what the first readies give.
-    pub fn start(server: u32, resource: [u8; 16], group: u16, disk: &Disk, jitter: u64, made: &mut Made) -> Copy {
+    /// `Committed`); then what the first readies give. The replay's
+    /// `Apply`s name their rows in the server's journal, which a start
+    /// reads and never writes: a new `RawNode`'s first ready holds only
+    /// committed entries, saved before.
+    ///
+    /// # Panics
+    /// If the start saved an entry.
+    pub fn start(
+        server: u32,
+        (resource, group): ([u8; 16], u16),
+        disk: &Disk,
+        jitter: u64,
+        journal: &mut Journal,
+        made: &mut Made,
+    ) -> Copy {
         let config = raft::Config {
             id: u64::from(server) + 1,
             election_tick: ELECTION_TICK,
@@ -259,7 +272,9 @@ impl Copy {
             applied: 0,
             proposed: None,
         };
-        c.drain_into(made, None);
+        let rows = journal.len();
+        c.drain_into(made, journal);
+        assert!(journal.len() == rows, "a copy's start saved an entry");
         c
     }
 
@@ -302,14 +317,14 @@ impl Copy {
     /// One tick of the copy's clock.
     pub fn tick(&mut self, journal: &mut Journal, made: &mut Made) {
         self.node.tick();
-        self.drain_into(made, Some(journal));
+        self.drain_into(made, journal);
     }
 
     /// A Raft message from another copy. A step may refuse one; etcd's
     /// loop drops it.
     pub fn step(&mut self, m: pb::Message, journal: &mut Journal, made: &mut Made) {
         let _ = self.node.step(m);
-        self.drain_into(made, Some(journal));
+        self.drain_into(made, journal);
     }
 
     /// A batch Node sealed. Raft takes it, and it shows in the log in the
@@ -328,7 +343,7 @@ impl Copy {
             }
             Err(e) => panic!("a proposal failed: {e:?}"),
         }
-        self.drain_into(made, Some(journal));
+        self.drain_into(made, journal);
     }
 
     /// The log past the applied index, its batches put in the journal
@@ -346,16 +361,10 @@ impl Copy {
         (tail, first)
     }
 
-    /// Every ready, in Node's order. `journal` is none only at a start,
-    /// before any entry can be saved: a new `RawNode`'s first ready holds
-    /// only committed entries already saved.
-    fn drain_into(&mut self, made: &mut Made, mut journal: Option<&mut Journal>) {
-        let mut scratch = Journal::default();
+    /// Every ready, in Node's order. Each batch saved goes in the server's
+    /// journal first, and each fact names its batches' rows there.
+    fn drain_into(&mut self, made: &mut Made, journal: &mut Journal) {
         while self.node.has_ready() {
-            let journal: &mut Journal = match journal.as_mut() {
-                Some(j) => j,
-                None => &mut scratch,
-            };
             let mut rd = self.node.ready();
             let st = self.node.basic_status();
             let term = st.hard_state.get_term();
@@ -420,7 +429,6 @@ impl Copy {
             }
             self.node.advance(rd);
         }
-        assert!(scratch.is_empty(), "a copy's start saved an entry");
     }
 }
 

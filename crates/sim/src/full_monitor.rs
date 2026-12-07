@@ -16,6 +16,9 @@
 //!   it by the first `Tick` at or past its deadline; no `ANSWER` on a client
 //!   link answers an ask that is not open.
 //! - `raft`: the model's [`RaftMonitor`], on each `Apply` and each gain.
+//! - `journal`: each journal pointer a Raft fact or a log read hands Node
+//!   names the rows of its batches. The world's (`full.rs`), since it holds
+//!   the journals.
 //! - `flow`: `Node::faults()` stays empty. Its watch of local readers is
 //!   the world's (`full.rs`), since it reads the disks.
 //!
@@ -120,6 +123,8 @@ pub struct Counts {
     pub legal_again: u64,
     pub other_project: u64,
     pub applies: u64,
+    /// Journal pointers the `journal` monitor checked.
+    pub pointers: u64,
 }
 
 /// What a server must do with a frame on a link: close it, or keep it with

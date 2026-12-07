@@ -34,6 +34,7 @@ impl Sum {
         self.monitor.legal_again += m.legal_again;
         self.monitor.other_project += m.other_project;
         self.monitor.answers += m.answers;
+        self.monitor.pointers += m.pointers;
         self.steps.turns += s.turns;
         self.steps.done += s.done;
         self.steps.refused += s.refused;
@@ -80,6 +81,9 @@ fn base_seeds_are_green_and_reach_the_chaos_and_the_scripted_frames() {
     assert!(m.forwards > 0 && m.answers > 0 && s.turns > 0, "{sum:?}");
     assert!(s.done > 1000 && s.refused > 0, "{sum:?}");
     assert!(s.snaps > 0 && s.deltas > 0, "{sum:?}");
+    // The `journal` monitor checked the pointers of every apply and tail,
+    // the replays after each restart among them.
+    assert!(m.pointers > 10_000, "{sum:?}");
     // The scripted frames: a byte flipped and a key named twice are
     // refused; a long `varint`, a whole `i32` as a float and a NaN in
     // another form are taken in their one legal form; another project's
@@ -102,5 +106,6 @@ fn local_readers_below_a_small_ring_are_fed_the_log() {
     for cfg in [FullConfig::BASE, FullConfig::SOLO] {
         let sum = run(cfg, 1, 10, true);
         assert!(sum.world.feeds > 100 && sum.world.local_batches > 100, "{}: {sum:?}", cfg.name);
+        assert!(sum.monitor.pointers > sum.world.feeds / 2, "{}: each log read's pointer checked: {sum:?}", cfg.name);
     }
 }
