@@ -151,9 +151,11 @@ fn a_bare_mark_is_its_kind_byte_and_its_slot() {
     cases.push((vec![0x48, 0x09], Refused::PastEnd));
     cases.push((vec![0x48], Refused::PastEnd));
     // A bare mark with bit 6 clear, a change type, `at` or more flags.
-    for kind in [0x08, 0x49, 0x4a, 0x4b, 0x68, 0xc8] {
+    for kind in [0x08, 0x49, 0x4a, 0x68, 0xc8] {
         cases.push((vec![kind, 0x09, 0x00], Refused::BadKind));
     }
+    // Change type 3 must be understood, as in a record (SHAPES 11.11).
+    cases.push((vec![0x4b, 0x09, 0x00], Refused::MustUnderstand));
     // Record kinds an ask has no item for: an outcome, kinds 3 to 7.
     for kind in [0x04, 0x44, 0x0c, 0x10, 0x14, 0x18, 0x1c, 0x5c] {
         cases.push((vec![kind, 0x09, 0x00], Refused::BadKind));

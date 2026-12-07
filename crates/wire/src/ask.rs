@@ -299,8 +299,9 @@ impl<'a> Reader<'a> {
     /// # Errors
     /// [`Refused::BadKind`] for a record kind other than 0 or 2, for more
     /// flags, and for a bare mark with a change type, `at` or bit 6 clear;
-    /// [`Refused::BadSlot`] for a bare mark's slot of 4,096 or more; and as
-    /// [`Reader::ask_write`] for a write.
+    /// [`Refused::MustUnderstand`] for change type 3, as a record's reader
+    /// refuses it; [`Refused::BadSlot`] for a bare mark's slot of 4,096 or
+    /// more; and as [`Reader::ask_write`] for a write.
     pub fn ask_item(&mut self, keys: &mut Keys) -> Result<Item<'a>, Refused> {
         let mut r = *self;
         let kind = r.u8()?;
@@ -308,6 +309,9 @@ impl<'a> Reader<'a> {
             let w = self.ask_write(keys)?;
             return Ok(Item::Write(w));
         }
+        // Change type 3 must be understood in a kind byte of any record
+        // kind, as a record's reader has it (SHAPES 11.11 rule 3).
+        Type::from_code(kind)?;
         if kind != (KIND_MARK << 2) | HAS_MARK {
             return Err(Refused::BadKind);
         }

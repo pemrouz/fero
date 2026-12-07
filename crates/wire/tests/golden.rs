@@ -749,6 +749,7 @@ const CASES: &[(&str, Case)] = &[
     ("ask-mark", Good(Meaning::AskMark(9))),
     ("bad-ask-mark-slot", Bad(Form::AskMark, Refused::BadSlot)),
     ("bad-ask-mark-no-bit", Bad(Form::AskMark, Refused::BadKind)),
+    ("bad-ask-mark-type-3", Bad(Form::AskMark, Refused::MustUnderstand)),
     ("bad-ask-guard-7", Bad(Form::AskWrite, Refused::BadGuard)),
     ("bad-ask-kind-outcome", Bad(Form::AskWrite, Refused::BadKind)),
     ("bad-ask-more-flags", Bad(Form::AskWrite, Refused::BadKind)),

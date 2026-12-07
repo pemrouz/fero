@@ -581,8 +581,11 @@ impl<'a> Reader<'a> {
 
     /// A bare mark as an ask's item (SHAPES 7.5 field 14): its kind byte,
     /// record kind 2 with bit 6 and nothing else, then its output slot.
+    /// Change type 3 must be understood here too (SHAPES 11.11 rule 3).
     pub fn ask_mark(&mut self) -> Result<u16, Refused> {
-        if self.byte()? != (2 << 2) | HAS_MARK {
+        let b = self.byte()?;
+        type_of(kind_of(b).ty)?;
+        if b != (2 << 2) | HAS_MARK {
             return Err(Refused::BadKind);
         }
         self.output_slot()
