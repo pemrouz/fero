@@ -206,8 +206,10 @@ export const restart = async (o: RestartOpts): Promise<Restart> => {
       if (!(e instanceof FeroError)) throw e
     }
     if (won) break
-    // Another life won the race, or the answer is not known: see what the copy holds after a barrier.
-    await barrier()
+    // Another life won the race, or the answer is not known: see what the copy holds after a
+    // barrier, or, with no home slot, after the next take.
+    if (home === null) await local.taken()
+    else await barrier()
   }
   // The joined set, after the barrier: every join committed before the home row.
   const joined: (readonly [number, number])[] = []
