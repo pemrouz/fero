@@ -682,6 +682,7 @@ export class Selections {
 
   #snap(net: Net, s: Sub, snap: Snap): void {
     if (s.state !== 'out') fault('a picture for a subscription that has its picture')
+    if (snap.cut || snap.piece !== null) fault('a picture\'s row cut across parts, which this client does not join yet')
     if (snap.first) {
       if (s.parts !== null) fault('a picture\'s first part inside a picture')
       s.parts = []

@@ -12,11 +12,18 @@
 // another slot reads.
 //
 // **SNAP**, a picture: the sub number, the format (u16, 1), the part in the flags (bit 0 first,
-// bit 1 last), the picture's place (3.3 fields 4 to 6, at least one slot) with the last part
-// only, the count of rows (u32, so a server can fill it last), then each row: its key (a
-// row-key list), its version (a position) and its bytes (`bytes` holding exactly one value). A
-// part that is not the last holds a row or more (BadCount); the last may hold none, since its
-// place still says where the picture stands.
+// bit 1 last, bit 2 cut, bit 3 piece), the picture's place (3.3 fields 4 to 6, at least one
+// slot) with the last part only, the count of rows (u32, so a server can fill it last), with bit
+// 3 the piece that goes on a row cut before (`bytes`, a byte or more: BadLength), then each row:
+// its key (a row-key list), its version (a position) and its bytes (`bytes` holding exactly one
+// value). With bit 2 and a count of one or more the last row is a cut row's head: its key, its
+// version, the row's whole length (varint, at most 64 MiB: TooBig) and its first piece (`bytes`,
+// a byte or more and shorter than the whole: BadLength); with bit 2 and no row, the leading piece
+// is a middle one. The count counts the rows that begin in the part. A first part with a piece,
+// or a last part that ends inside a row, is BadFlags, before the body. A part that is not the
+// last holds a row or a piece (BadCount); the last may hold none, since its place still says
+// where the picture stands. The checks across parts, that pieces follow a cut and come to its
+// whole length exactly, are the joining reader's (select.ts; SHAPES question 27).
 //
 // **DELTA**: the sub number, the slots touched (at least one), the count of runs (varint, at
 // least one), then each run: a time step (varint, milliseconds), a count of records (varint)
@@ -39,7 +46,7 @@
 // field only with the code or part that carries it (Unencodable otherwise), and leaves the
 // writer as it was.
 import { Reader, Writer, Refused, SAFE_END, checkList, checkUint, isWide, varintLen } from './num.ts'
-import { readBytes, readText, putText } from './text.ts'
+import { putBytes, readBytes, readText, putText } from './text.ts'
 import { readValue, putValue } from './value.ts'
 import { type Parts, putPosition, readPosition } from './version.ts'
 import { type Step, putSteps, readSteps } from './change.ts'
@@ -63,6 +70,12 @@ export const ROWS = 1
 export const FIRST = 1
 /** SNAP's flag bit 1: the picture's last part, which carries its place. */
 export const LAST = 2
+/** SNAP's flag bit 2: the part ends inside a row. */
+export const CUT = 4
+/** SNAP's flag bit 3: the part begins with the next piece of a row cut before. */
+export const PIECE = 8
+/** The largest row, in bytes: 64 MiB (SHAPES 1). A cut row's whole length past it does not decode. */
+export const ROW_CAP = 2 ** 26
 
 export const BACKPRESSURE = 72
 export const EXPIRED = 104
@@ -82,8 +95,21 @@ export interface Sub { sub: number, resource: Uint8Array, selector: number, mode
 /** One row of a picture: its key, its version and its value. */
 export interface Row { key: Step[], version: Parts, value: unknown }
 
-/** A SNAP: one part of a picture. `place` is given with the last part, and only then. */
-export interface Snap { sub: number, first: boolean, last: boolean, place: SlotAt[] | null, rows: Row[] }
+/** A cut row's head: its key, its version, its whole length in bytes, and its first piece. */
+export interface CutRow { key: Step[], version: Parts, whole: number, piece: Uint8Array }
+
+/**
+ * A SNAP: one part of a picture. `place` is given with the last part, and only then. `piece`
+ * (flag bit 3) goes on the row cut before. With `cut` (flag bit 2) the part ends inside a row:
+ * `head` is that row's head, after `rows`, or null when the part holds a piece alone and the row
+ * goes on past it.
+ */
+export interface Snap {
+  sub: number, first: boolean, last: boolean, cut: boolean, place: SlotAt[] | null, piece: Uint8Array | null, rows: Row[], head: CutRow | null
+}
+
+/** A SNAP to put: `cut`, `piece` and `head` may be left out for a part of whole rows alone. */
+export type SnapOut = Omit<Snap, 'cut' | 'piece' | 'head'> & { cut?: boolean, piece?: Uint8Array | null, head?: CutRow | null }
 
 /** One run of a DELTA: one batch's records, and its time step in milliseconds. */
 export interface Run { timeStep: number, records: LogRecord[] }
@@ -189,11 +215,17 @@ const putValueBytes = (w: Writer, v: unknown): void => {
 }
 
 /** Puts a SNAP message: one part of a picture. A refusal leaves the writer as it was. */
-export const putSnap = (w: Writer, s: Snap): void => {
+export const putSnap = (w: Writer, s: SnapOut): void => {
   const start = w.n
+  const cut = s.cut ?? false
+  const piece = s.piece ?? null
+  const head = s.head ?? null
   try {
-    if (typeof s.first !== 'boolean' || typeof s.last !== 'boolean') throw new Refused('Unencodable', 'a part that is not true or false')
-    const at = beginMessage(w, SNAP, (s.first ? FIRST : 0) | (s.last ? LAST : 0))
+    if (typeof s.first !== 'boolean' || typeof s.last !== 'boolean' || typeof cut !== 'boolean') throw new Refused('Unencodable', 'a part that is not true or false')
+    if ((s.first && piece !== null) || (s.last && cut)) throw new Refused('BadFlags', s.last && cut ? 'a last part that ends inside a row' : 'a first part with a piece')
+    if (!cut && head !== null) throw new Refused('Unencodable', 'a cut row on a part not flagged cut')
+    if (cut && head === null && s.rows.length > 0) throw new Refused('Unencodable', 'a cut part whose last row is whole')
+    const at = beginMessage(w, SNAP, (s.first ? FIRST : 0) | (s.last ? LAST : 0) | (cut ? CUT : 0) | (piece !== null ? PIECE : 0))
     const wide = isWide(s.sub, 'sub number')
     w.varint(wide ? 0 : s.sub)
     w.u16(ROWS)
@@ -204,12 +236,23 @@ export const putSnap = (w: Writer, s: Snap): void => {
       throw new Refused('Unencodable', 'a place on a part that is not the last')
     }
     checkList(s.rows, 'rows')
-    if (s.rows.length === 0 && !s.last) throw new Refused('BadCount', 'a part of no row that is not the last')
-    w.u32(checkUint(s.rows.length, 0xffffffff, 'count of rows'))
+    const count = s.rows.length + (head !== null ? 1 : 0)
+    if (count === 0 && !s.last && piece === null) throw new Refused('BadCount', 'a part of no row and no piece that is not the last')
+    w.u32(checkUint(count, 0xffffffff, 'count of rows'))
+    if (piece !== null) putPiece(w, piece)
     for (const row of s.rows) {
       putRowKey(w, row.key)
       putPosition(w, row.version.epoch, row.version.seq)
       putValueBytes(w, row.value)
+    }
+    if (head !== null) {
+      const h = head
+      putRowKey(w, h.key)
+      putPosition(w, h.version.epoch, h.version.seq)
+      if (checkUint(h.whole, Number.MAX_SAFE_INTEGER, 'whole length') > ROW_CAP) throw new Refused('TooBig', 'a row past 64 MiB')
+      w.varint(h.whole)
+      putPiece(w, h.piece)
+      if (h.piece.length >= h.whole) throw new Refused('BadLength', 'a first piece as long as its row or longer')
     }
     if (wide) throw new Refused('UnsafeNumber', 'a sub number of 2^53 or more')
     endMessage(w, at)
@@ -219,20 +262,58 @@ export const putSnap = (w: Writer, s: Snap): void => {
   }
 }
 
-/** A SNAP's body and flags, read strictly. A row's bytes must hold exactly one value (Trailing). */
+/** A piece of a cut row: its bytes, a byte or more (BadLength). */
+const putPiece = (w: Writer, b: Uint8Array): void => {
+  if (!(b instanceof Uint8Array)) throw new Refused('Unencodable', 'a piece that is not bytes')
+  if (b.length === 0) throw new Refused('BadLength', 'a piece of no byte')
+  putBytes(w, b)
+}
+
+/** A cut row's head: its key, version, whole length and first piece, which is not read as a value. */
+const readCutRow = (r: Reader): CutRow => {
+  const key = readRowKey(r)
+  const version = readPosition(r)
+  const whole = r.varintOrBig()
+  if (whole > ROW_CAP) throw new Refused('TooBig', 'a row past 64 MiB')
+  const piece = readBytes(r)
+  // A piece holds a byte or more, and a row whose first piece holds it whole is no cut row: the
+  // whole row's form is its one form.
+  if (piece.length === 0 || piece.length >= whole) throw new Refused('BadLength', 'a first piece of no byte, or as long as its row or longer')
+  return { key, version, whole, piece }
+}
+
+/**
+ * A SNAP's body and flags, read strictly. A row's bytes must hold exactly one value (Trailing);
+ * a cut row's first piece and a leading piece are bytes, joined by the reader of the picture.
+ */
 export const readSnap = (flags: number, body: Uint8Array): Snap => {
   checkFlags(SNAP, flags)
+  const first = (flags & FIRST) !== 0
+  const last = (flags & LAST) !== 0
+  const cut = (flags & CUT) !== 0
+  const piece = (flags & PIECE) !== 0
+  // No row is cut before the first part, and the last never ends inside one.
+  if ((first && piece) || (last && cut)) throw new Refused('BadFlags', last && cut ? 'a last part that ends inside a row' : 'a first part with a piece')
   const r = new Reader(body)
   const sub = r.varintOrBig()
   if (r.u16() !== ROWS) throw new Refused('BadCode', 'a picture format other than 1')
-  const last = (flags & LAST) !== 0
   const place = last ? readSlots(r, false) : null
   const count = r.u32()
-  // A part of no row says nothing unless it is the last, whose place says where the picture
-  // stands; with or without it, a picture would have two forms.
-  if (count === 0 && !last) throw new Refused('BadCount', 'a part of no row that is not the last')
+  // A part of no row and no piece says nothing unless it is the last, whose place says where the
+  // picture stands; with or without it, a picture would have two forms.
+  if (count === 0 && !last && !piece) throw new Refused('BadCount', 'a part of no row and no piece that is not the last')
+  let lead: Uint8Array | null = null
+  if (piece) {
+    lead = readBytes(r)
+    if (lead.length === 0) throw new Refused('BadLength', 'a piece of no byte')
+  }
   const rows: Row[] = []
+  let head: CutRow | null = null
   for (let i = 0; i < count; i++) {
+    if (cut && i + 1 === count) {
+      head = readCutRow(r)
+      break
+    }
     const key = readRowKey(r)
     const version = readPosition(r)
     const v = new Reader(readBytes(r))
@@ -242,7 +323,7 @@ export const readSnap = (flags: number, body: Uint8Array): Snap => {
   }
   if (!r.done()) throw new Refused('Trailing')
   if (!(sub < SAFE_END)) throw new Refused('UnsafeNumber', 'a sub number of 2^53 or more')
-  return { sub, first: (flags & FIRST) !== 0, last, place, rows }
+  return { sub, first, last, cut, place, piece: lead, rows, head }
 }
 
 /** Puts a DELTA message. A refusal leaves the writer as it was. */

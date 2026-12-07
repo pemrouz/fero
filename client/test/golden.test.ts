@@ -260,13 +260,25 @@ const subJson = (s: Sub): J => ({
   sub: String(s.sub), resource: hex(s.resource), selector: String(s.selector), mode: String(s.mode), group: String(s.group),
   cursor: slotsJson(s.cursor), key: nullOr(s.key, (k) => k.map(stepJson)),
 })
-const snapOf = (m: J): Snap => ({
-  sub: Number(m.sub), first: m.first, last: m.last, place: nullOr(m.place, slotsOf),
-  rows: m.rows.map((r: J) => ({ key: r.key.map(stepOf), version: partsOf(r.version), value: valueOf(r.value) })),
-})
+// A SNAP's meaning names `cut` and `piece` only when set; its cut row, last of its rows, has
+// `whole` and `piece` in place of `value`.
+const snapOf = (m: J): Snap => {
+  const all: J[] = m.rows
+  const cutRow = all.length > 0 && all[all.length - 1].whole !== undefined ? all[all.length - 1] : null
+  return {
+    sub: Number(m.sub), first: m.first, last: m.last, cut: m.cut === true, place: nullOr(m.place, slotsOf),
+    piece: m.piece === undefined ? null : unhex(m.piece),
+    rows: (cutRow === null ? all : all.slice(0, -1)).map((r: J) => ({ key: r.key.map(stepOf), version: partsOf(r.version), value: valueOf(r.value) })),
+    head: cutRow === null ? null : { key: cutRow.key.map(stepOf), version: partsOf(cutRow.version), whole: Number(cutRow.whole), piece: unhex(cutRow.piece) },
+  }
+}
 const snapJson = (s: Snap): J => ({
-  sub: String(s.sub), first: s.first, last: s.last, place: nullOr(s.place, slotsJson),
-  rows: s.rows.map((r) => ({ key: r.key.map(stepJson), version: partsJson(r.version), value: valueJson(r.value) })),
+  sub: String(s.sub), first: s.first, last: s.last, ...(s.cut ? { cut: true } : {}), place: nullOr(s.place, slotsJson),
+  ...(s.piece === null ? {} : { piece: hex(s.piece) }),
+  rows: [
+    ...s.rows.map((r) => ({ key: r.key.map(stepJson), version: partsJson(r.version), value: valueJson(r.value) })),
+    ...(s.head === null ? [] : [{ key: s.head.key.map(stepJson), version: partsJson(s.head.version), whole: String(s.head.whole), piece: hex(s.head.piece) }]),
+  ],
 })
 const deltaOf = (m: J): Delta => ({
   sub: Number(m.sub), touched: slotsOf(m.touched),

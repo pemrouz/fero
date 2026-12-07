@@ -72,7 +72,8 @@ const U32_MAX = 0xffffffff
 export const flagsNamed = (verb: number): number => {
   switch (verb) {
     case HELLO: case SUB: case DELTA: case END: return 0
-    case PING: case SNAP: return 0b11
+    case PING: return 0b11
+    case SNAP: return 0b1111
     case ASK: return 0b1
     case ANSWER: return 0b1111
     case DOOR: case DIAG: case CREDIT: throw new Refused('VerbNotYet')
