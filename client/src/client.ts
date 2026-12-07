@@ -548,7 +548,9 @@ export class Client {
       return
     }
     const a = sent.attempt
-    if (ans.code === DONE && a.kind !== 'call' && ans.version === null && !ans.skipped) throw new LinkFault('a write\'s done with no version')
+    // A version rides a done answer to a write, but for a skipped one and a bare mark's (SHAPES 7.5 field 4).
+    if (ans.code === DONE && a.kind === 'write' && ans.version === null && !ans.skipped) throw new LinkFault('a write\'s done with no version')
+    if (ans.code === DONE && a.kind === 'mark' && ans.version !== null) throw new LinkFault('a bare mark\'s done with a version')
     link.asks.delete(ans.ask)
     const res = this.#resources.get(a.resource)
     if (ans.check !== null && res !== undefined) this.#learn(res, ans.check)

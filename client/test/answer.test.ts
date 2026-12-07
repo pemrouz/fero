@@ -379,14 +379,28 @@ test('a deriver\'s marked write: its numbers are marks, and a conflict on copy 0
   assert.equal(s.last().ask.numbers.before, big, 'another refusal on copy 0 is a hole')
 })
 
-test('a deriver\'s bare mark goes by its output slot', async () => {
+test('a deriver\'s bare mark goes by its output slot; its done has no version (SHAPES 7.5 field 4)', async () => {
   const { s, res } = await manual()
   const st = s.client.stream(MARK_STREAM | 4n)
   const h = s.client.mark(res, st, 3000, 11n) as Handle<Ack>
   await settle()
   assert.deepEqual([s.last().address, s.last().ask.item], ['b', { kind: 'mark', slot: 3000 }])
-  await answer(s, s.last(), { version: { epoch: 0, seq: 5 } })
-  assert.equal((await h).version, 5)
+  await answer(s, s.last(), {})
+  assert.deepEqual([await settled(h), s.faults.length], [true, 0], 'the mark resolved, and no link closed')
+  const ack = await h
+  assert.deepEqual([ack.version, ack.skipped], [undefined, undefined])
+})
+
+test('a bare mark\'s done with a version is an answer it cannot get: its link closes', async () => {
+  const { s, res } = await manual()
+  const st = s.client.stream(MARK_STREAM | 5n)
+  const h = s.client.mark(res, st, 3000, 11n) as Handle<Ack>
+  await settle()
+  const g = s.last()
+  await answer(s, g, { version: { epoch: 0, seq: 5 } })
+  assert.equal(s.faults.length, 1)
+  assert.ok(s.closed.includes(g.link))
+  assert.equal(await settled(h), false, 'the mark goes again')
 })
 
 test('a lost link: a write\'s copy out goes again at once to the next guess', async () => {
