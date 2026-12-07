@@ -281,6 +281,7 @@ const files = readdirSync(GOLDEN).filter((f) => f.endsWith('.txt')).sort()
 
 test('every golden file of a form the codec builds encodes to its bytes, decodes to its meaning, or is refused by name', () => {
   const checked: string[] = []
+  const checkedForms: string[] = []
   const marks: string[] = []
   const notBuilt: string[] = []
   for (const file of files) {
@@ -305,14 +306,14 @@ test('every golden file of a form the codec builds encodes to its bytes, decodes
       assert.ok(r.done(), `${name}: bytes are left after the meaning`)
     }
     checked.push(name)
+    checkedForms.push(meaning.form)
   }
   assert.ok(checked.length >= BUILT_AT_LEAST, `only ${checked.length} files checked, of ${BUILT_AT_LEAST} at least`)
   for (const name of ['record-mark', 'record-bare-mark', 'ask-write-mark', 'bad-record-mark-slot', 'bad-change-kind-mark']) {
     assert.ok(!checked.includes(name), `${name} holds a mark and was checked`)
   }
-  for (const form of Object.keys(FORMS)) {
-    assert.ok(checked.some((n) => n.startsWith(form) || n.startsWith(`bad-${form}`)) || files.some((f) => f.startsWith(`${form}.`)), `no file of form ${form} was checked`)
-  }
+  const formsChecked = new Set(checkedForms)
+  for (const form of Object.keys(FORMS)) assert.ok(formsChecked.has(form), `no file of form ${form} was checked`)
   console.log(`golden: ${checked.length} checked, ${marks.length} with a mark skipped, ${notBuilt.length} of forms not built yet`)
 })
 
