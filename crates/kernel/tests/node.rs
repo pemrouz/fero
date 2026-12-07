@@ -31,7 +31,8 @@
 //!   the judge's refusals go out, the left-out code as `bad-shape`; a loss
 //!   answers `unknown` and a drop `moved` to its target or `no-leader`.
 //! - N-wake: a wake when an item waits and the main thread has taken since
-//!   the last; none at a take; the take's items in order, whole.
+//!   the last; none at a take; the take's items in order, whole; the
+//!   calls' caller's faults, each a panic after its record.
 //!
 //! - S3's review rows (`r01` to `r21`): the forwarded copy byte for byte,
 //!   a copy too big to forward refused at once and a relayed answer too
@@ -1380,8 +1381,8 @@ fn n_wake_an_open_gives_one_number_a_name_and_a_close_forgets_it() {
     t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
     assert!(t.node.resource(NAME).is_none() && t.node.group(1, 0).is_none());
     assert_eq!(t.open(NAME), 3, "a number is never used again");
-    // A close of a resource not open, a read of one, and a fact for one,
-    // are the caller's faults.
+    // A close of a resource not open, a listen to one, and a fact for
+    // one, are the caller's faults; the rows after this one hold the rest.
     for bad in [
         NodeIn::Line(LineCall::Close { resource: 1 }),
         NodeIn::Line(LineCall::Listen { resource: 1, on: true, fields: &[0] }),
@@ -1390,6 +1391,70 @@ fn n_wake_an_open_gives_one_number_a_name_and_a_close_forgets_it() {
     ] {
         let r = catch_unwind(AssertUnwindSafe(|| t.node.step(bad, &mut t.tape, &mut t.out)));
         assert!(r.is_err());
+    }
+    t.done();
+}
+
+/// Steps `bad`, which must panic, and gives its message and what the step
+/// put on the tape: a caller's fault is on the tape before Node panics.
+fn fault(t: &mut T, bad: NodeIn<'_>) -> (String, Vec<u8>) {
+    let before = t.tape.buf.len();
+    let r = catch_unwind(AssertUnwindSafe(|| t.node.step(bad, &mut t.tape, &mut t.out)));
+    let e = r.expect_err("the caller's fault panics");
+    let said = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| (*s).to_string()));
+    (said.unwrap(), t.tape.buf[before..].to_vec())
+}
+
+/// N-wake's caller's faults (S3's review, finding S6): a read of a
+/// resource not open, a read whose operands do not read, a read of no form
+/// from 1 to 5, forms 3 to 5 naming the step that builds them, and a
+/// `Dropped` whose target is past the cluster's list. Each panics after
+/// its record, the input whole as the step's one event. A read whose
+/// operands or form the tape's reader refuses leaves a tape that does not
+/// read: the line checks each call with that reader before the step, so
+/// only a caller past the line meets it (spec/RECORDER.md 7.2 item 4).
+#[test]
+fn n_wake_the_caller_s_faults_panic_after_their_record() {
+    let (p, q) = (part(0), part(1));
+    let mut pass = vec![0, 1];
+    wire::change::put_steps(&mut pass, &[Step::Text(&p), Step::Text("r")]);
+    let mark = (1u64 << 50).to_le_bytes().to_vec();
+    // The resource, the form, the operands, what the panic says, and
+    // whether the tape still reads.
+    let reads: [(u64, u8, Vec<u8>, &str, bool); 11] = [
+        (9, 1, keys(&[&p]), "a read of a resource not open", true),
+        (9, 2, vec![1, 0], "a read of a resource not open", true),
+        (1, 1, vec![1], "operands that do not read", false),
+        (1, 1, [keys(&[&p, &q]), vec![0]].concat(), "operands that do not read", false),
+        (1, 2, vec![2, 0], "operands that do not read", false),
+        (1, 6, vec![0], "a read in form 6", false),
+        (1, 0, vec![0], "a read in form 0", false),
+        (1, 3, pass, "step S6 builds it", true),
+        (1, 3, vec![0, 0], "step S6 builds it", true),
+        (1, 4, vec![], "step S6 builds it", true),
+        (1, 5, mark, "step M2 builds it", true),
+    ];
+    for (resource, form, operands, says, reads) in reads {
+        let mut t = applied();
+        let mut buf = vec![0; 256];
+        let call = LineCall::Read { resource, form, operands: &operands, buf: &mut buf };
+        let (said, grew) = fault(&mut t, NodeIn::Line(call));
+        assert!(said.contains(says), "form {form}: {said}");
+        let mut want = Vec::new();
+        tape::put_event(&mut want, &tape::Event::Read { resource, room: 256, form, operands: &operands });
+        assert_eq!(grew, want, "form {form}: the step's one event is the read, whole");
+        assert_eq!(tape::read(&t.tape.buf).is_ok(), reads, "form {form}");
+    }
+    let mut t = T::cluster();
+    let tail: &[Entry<'_>] = &[];
+    let dropped = Fact::Dropped { target: Some(3), tail, first: 0 };
+    let (said, grew) = fault(&mut t, NodeIn::Raft { resource: id(), group: 0, fact: dropped });
+    assert!(said.contains("target 3 is past the cluster's list"), "{said}");
+    match wire::Reader::new(&grew).tape_event() {
+        Ok(tape::Event::Raft { group, fact, target, .. }) => {
+            assert_eq!((group.resource, group.group, fact, target), (id(), 0, tape::fact::DROPPED, 4));
+        }
+        e => panic!("the step's one event is {e:?}"),
     }
     t.done();
 }
