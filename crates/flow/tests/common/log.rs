@@ -256,6 +256,21 @@ pub fn log_feed_empty_entry_goes_nowhere() -> Result<(), String> {
     says(&past(&mut l, 1, &[], 4), &["batch 2"])
 }
 
+/// F2's pick 6: where `Applied` skipped an index, the ring has a hole flow
+/// cannot see into, so `to` is past it and the reader is fed the log up
+/// to there, then joins the ring after the hole.
+pub fn log_to_is_past_an_index_applied_skipped() -> Result<(), String> {
+    let mut l = links();
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    apply_at(&mut l, &u1(1, T), 1);
+    apply_at(&mut l, &u1(3, T), 3);
+    says(&log_sub(&mut l, 1, &[(a, 0)]), &["need-log 1 to 3"])?;
+    log_from(&mut l, 1, 1, &[]);
+    says(&past(&mut l, 1, &u1(1, T), 1), &["past 1"])?;
+    says(&past(&mut l, 1, &u1(2, T), 2), &["past 1", "batch 1"])
+}
+
 /// The ring holds no entry, the fold having taken records the ring never
 /// held: `to` is one past the last index applied, and 0 when none was.
 pub fn log_to_when_the_ring_is_empty() -> Result<(), String> {

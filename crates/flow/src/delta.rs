@@ -69,6 +69,11 @@ impl Links {
         if g.applied.is_some_and(|last| applied <= last) {
             return;
         }
+        // An index skipped: the entries between never came, so the ring has
+        // a hole below this one.
+        if g.applied.is_some_and(|last| applied > last.saturating_add(1)) {
+            g.hole = applied;
+        }
         g.applied = Some(applied);
         if batch.is_empty() || g.broken {
             return;
