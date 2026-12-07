@@ -98,8 +98,25 @@ export class Stopped extends Error {
 
 function fault(what: string): never { throw new FlowFault(what) }
 
-/** A row of a picture cut across parts (SHAPES question 27): its key and version, its bytes, `n` of them in. */
-interface Cut { readonly key: Step[], readonly version: Parts, readonly bytes: Uint8Array, n: number }
+/**
+ * A row of a picture cut across parts (SHAPES question 27): its key and version, its whole
+ * length, and its bytes so far, `n` of them, in a buffer that grows with them (2.10).
+ */
+interface Cut { readonly key: Step[], readonly version: Parts, readonly whole: number, bytes: Uint8Array, n: number }
+
+/**
+ * What a cut row's buffer starts at, at most: the buffer grows with the pieces, doubling, to its
+ * whole length at most, so a head of a few bytes cannot make the client hold 64 MiB at once.
+ */
+const CUT_START = 1 << 16
+
+/** A cut row's buffer, with room for `n` bytes: the same one, or one twice as big, to the whole length at most. */
+const room = (c: Cut, n: number): Uint8Array => {
+  if (n <= c.bytes.length) return c.bytes
+  const b = new Uint8Array(Math.min(c.whole, Math.max(n, c.bytes.length * 2)))
+  b.set(c.bytes.subarray(0, c.n))
+  return b
+}
 
 /**
  * The row a part's leading piece completes, or null (2.10, "The reader's half of a cut row").
@@ -118,8 +135,9 @@ const join = (s: Sub, snap: Snap): Row | null => {
   // A piece alone, flagged cut with no row begun in its part: the row goes on past it.
   const middle = snap.cut && snap.head === null
   const n = c.n + snap.piece.length
-  if (middle && n >= c.bytes.length) fault('a picture\'s middle piece that brings its row to its whole length')
-  if (!middle && n !== c.bytes.length) fault(`a picture's last piece that brings its row to ${n} of ${c.bytes.length} bytes`)
+  if (middle && n >= c.whole) fault('a picture\'s middle piece that brings its row to its whole length')
+  if (!middle && n !== c.whole) fault(`a picture's last piece that brings its row to ${n} of ${c.whole} bytes`)
+  c.bytes = room(c, n)
   c.bytes.set(snap.piece, c.n)
   c.n = n
   if (middle) return null
@@ -735,9 +753,9 @@ export class Selections {
     for (const r of snap.rows) parts.push(r)
     if (snap.head !== null) {
       const h = snap.head
-      const bytes = new Uint8Array(h.whole)
+      const bytes = new Uint8Array(Math.min(h.whole, Math.max(h.piece.length, CUT_START)))
       bytes.set(h.piece)
-      s.cutRow = { key: h.key, version: h.version, bytes, n: h.piece.length }
+      s.cutRow = { key: h.key, version: h.version, whole: h.whole, bytes, n: h.piece.length }
     }
     // Off, each part goes in as it comes, a picture of its own.
     const whole = rule('subscribe.37', () => true, false)

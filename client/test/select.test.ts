@@ -377,6 +377,27 @@ test('a partition\'s picture and a one-time read whose row is cut take the row j
   }
 })
 
+test('a row past 64 KiB joins from its pieces, its buffer growing with them (2.10, the reader\'s half)', async () => {
+  const { s, f } = await start()
+  s.auto.subs = false
+  const h = f.data.connect()
+  await settle()
+  const w0 = whole(s, 0)
+  s.answer(whole(s, 1))
+  const text = Array.from({ length: 300_000 }, (_, i) => String.fromCharCode(97 + (i % 26))).join('')
+  const row = valueBytes(text)
+  const cut = [0, 1000, 70_000, 200_000, row.length]
+  const sub = w0.sub.sub
+  s.snap(w0.link, { sub, first: true, last: false, cut: true, place: null, rows: [], head: { key: [K], version: { epoch: 0, seq: 5 }, whole: row.length, piece: row.subarray(0, cut[1]) } })
+  s.snap(w0.link, { sub, first: false, last: false, cut: true, place: null, piece: row.subarray(cut[1], cut[2]), rows: [] })
+  s.snap(w0.link, { sub, first: false, last: false, cut: true, place: null, piece: row.subarray(cut[2], cut[3]), rows: [] })
+  s.snap(w0.link, { sub, first: false, last: true, place: placeOf(s, 0, { [slot(K)]: 5 }), piece: row.subarray(cut[3]), rows: [] })
+  await go(s)
+  assert.deepEqual(s.faults, [])
+  assert.equal(await settled(h.ready), true)
+  assert.equal(h.value[K], text)
+})
+
 test('a cut row whose joined bytes hold a must-understand value takes a fresh picture, as a whole row\'s does (11.11)', async () => {
   const { s, f } = await start()
   s.auto.subs = false
