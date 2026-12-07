@@ -276,11 +276,11 @@ const readCutRow = (r: Reader): CutRow => {
   const version = readPosition(r)
   const whole = r.varintOrBig()
   if (whole > ROW_CAP) throw new Refused('TooBig', 'a row past 64 MiB')
-  const piece = readBytes(r)
   // A piece holds a byte or more, and a row whose first piece holds it whole is no cut row: the
-  // whole row's form is its one form.
-  if (piece.length === 0 || piece.length >= whole) throw new Refused('BadLength', 'a first piece of no byte, or as long as its row or longer')
-  return { key, version, whole, piece }
+  // whole row's form is its one form. The piece's length says so before its bytes are taken.
+  const n = r.varintOrBig()
+  if (n === 0 || n >= whole) throw new Refused('BadLength', 'a first piece of no byte, or as long as its row or longer')
+  return { key, version, whole, piece: r.take(n) }
 }
 
 /**
@@ -305,8 +305,10 @@ export const readSnap = (flags: number, body: Uint8Array): Snap => {
   if (count === 0 && !last && !piece) throw new Refused('BadCount', 'a part of no row and no piece that is not the last')
   let lead: Uint8Array | null = null
   if (piece) {
-    lead = readBytes(r)
-    if (lead.length === 0) throw new Refused('BadLength', 'a piece of no byte')
+    // Its length says it holds a byte or more before its bytes are taken.
+    const n = r.varintOrBig()
+    if (n === 0) throw new Refused('BadLength', 'a piece of no byte')
+    lead = r.take(n)
   }
   const rows: Row[] = []
   let head: CutRow | null = null

@@ -158,7 +158,11 @@ test('SNAP: each part round trips; the place rides with the last part alone', ()
   refuses(() => readSnap(4, bytes('01' + '0100' + '00000000')), 'BadCount')
   refuses(() => readSnap(8, bytes('01' + '0100' + '00000000' + '00')), 'BadLength')
   refuses(() => readSnap(5, bytes('01' + '0100' + one + keyVersion + '808080808001' + '0107')), 'TooBig')
-  refuses(() => readSnap(5, bytes('01' + '0100' + one + keyVersion + '02' + '0207')), 'PastEnd')
+  // A piece's length is judged before its bytes are taken: one as long as its row is BadLength
+  // though the body ends early; a shorter one that runs past the body is PastEnd.
+  refuses(() => readSnap(5, bytes('01' + '0100' + one + keyVersion + '02' + '0207')), 'BadLength')
+  refuses(() => readSnap(5, bytes('01' + '0100' + one + keyVersion + '04' + '0307')), 'PastEnd')
+  refuses(() => readSnap(8, bytes('01' + '0100' + '00000000' + '0561')), 'PastEnd')
   // TooBig comes right after the whole length, before the piece is read; an empty leading
   // piece is BadLength before the rows are read.
   refuses(() => readSnap(5, bytes('01' + '0100' + one + keyVersion + '81808020')), 'TooBig')
