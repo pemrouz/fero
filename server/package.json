@@ -1,0 +1,10 @@
+{
+  "name": "fero-server",
+  "private": true,
+  "description": "fero v5's server: the line, the turn, items, the backing, runs and the open (server/DESIGN.md)",
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "test": "node --test --experimental-strip-types '**/*.test.ts'"
+  }
+}

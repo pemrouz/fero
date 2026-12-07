@@ -34,7 +34,8 @@
 //   - a string whose whole text, its escapes read, is one of the names above, `random` or
 //     `Function`, as in globalThis['Date'] or Reflect.get(globalThis, 'D\x61te'), or is
 //     `constructor` inside brackets;
-//   - a string whose whole text names crypto, perf_hooks, timers or vm, with or without `node:`,
+//   - a string whose whole text names crypto, perf_hooks, timers, vm, inspector, worker_threads,
+//     child_process, cluster or wasi, with or without `node:`,
 //     their subpaths too (timers/promises), or is a `data:` URL, wherever it stands: an import,
 //     require(), getBuiltinModule() or any other;
 //   - a `\u` escape in code outside a string: `D\u0061te` is the name Date;
@@ -67,7 +68,7 @@ const NAMES = ['Date', 'performance', 'hrtime', 'uptime', 'crypto', 'getRandomVa
   'PerformanceObserver', 'mtime', 'atime', 'ctime', 'birthtime', 'mtimeMs', 'atimeMs', 'ctimeMs', 'birthtimeMs',
   // more that are random: a fresh id, or the collector's timing; and one that runs text as code
   'createObjectURL', 'WeakRef', 'FinalizationRegistry', '_compile']
-const MODULES = /^(?:(?:node:)?(?:crypto|perf_hooks|timers|vm)(?:\/.*)?|data:.*)$/s
+const MODULES = /^(?:(?:node:)?(?:crypto|perf_hooks|timers|vm|inspector|worker_threads|child_process|cluster|wasi)(?:\/.*)?|data:.*)$/s
 // A relative path to a file of an ending the lint does not read as code.
 const ELSEWHERE = /^\.\.?\/.*\.(?!(?:ts|mts|cts|js|mjs|cjs|json)$)[A-Za-z0-9]+$/
 
@@ -206,6 +207,12 @@ const PLANTS = [
   ['the module node:timers/promises', 'server/main.ts', "export const p = import('node:timers/promises')"],
   ['the module timers', 'server/main.mjs', "const t = require('timers')"],
   ['the module node:vm', 'server/main.ts', "import vm from 'node:vm'"],
+  ['the module node:inspector', 'server/main.ts', "import { Session } from 'node:inspector'"],
+  ['the module inspector/promises', 'server/main.ts', "import { Session } from 'inspector/promises'"],
+  ['the module worker_threads', 'client/src/lens.ts', "import { Worker } from 'worker_threads'"],
+  ['the module node:child_process', 'server/main.ts', "import { execSync } from 'node:child_process'"],
+  ['the module cluster', 'server/main.ts', "export const c = import('cluster')"],
+  ['the module node:wasi', 'server/main.ts', "import { WASI } from 'node:wasi'"],
   ['the module timers', 'server/main.ts', "export const m = { note: 'timers' }"],
   ['the module node:crypto', 'server/main.ts', "import x from /* a comment well past eighty characters, so a fixed look-back is too short */ 'node:crypto'"],
   ['the module node:perf_hooks', 'server/main.ts', "export const p = (process as any).getBuiltinModule('node:perf_hooks')"],

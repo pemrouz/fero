@@ -1,0 +1,10 @@
+{
+  "name": "fero-world",
+  "private": true,
+  "description": "fero v5's test world: the runner, the line over the WASM build, client sockets, scenarios and monitors (server/DESIGN.md 1); test code, never shipped",
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "test": "node --test --experimental-strip-types '**/*.test.ts'"
+  }
+}

@@ -1,0 +1,244 @@
+cachegrind's counts of PK1's frame at the cut round, cut 2: instructions and cache misses a record, counted, not timed
+bench: each commit's bench built as `run.sh` builds it as built: the workspace's release profile, no line tables, no link-time optimisation, so a count names its function by its symbol and code inlined into a function counts as that function's
+tool: valgrind 3.22.0, cachegrind with its cache model on and its last level set to 2 MiB, 16-way, 64-byte lines (--LL=2097152,16,64), as in cachegrind-b9a.txt
+how: as in cachegrind-b9a.txt: `kernel-vs-best count kernel <writers> 0` and `... 200`, less the same for `kernel-client`, so 51,200 records of the step alone; half of `wire::crc::update` is taken out, the bench's second CRC pass outside the step's clock
+rule: DESIGN 5.6 (c): the median time saved as built at the aimed count is at most the instructions saved times the base's time an instruction plus the last-level misses saved times the base's time a miss, each the base's whole step over that count; a count that rises takes its rise off
+
+the commits counted:
+  094eadf: the base of cut 2: cut 1's code; 39af5909, the base of the kept runs, changes pages only, so its kernel code is the same
+  59de103: cut 2, the judge's slot and its find of the stream table made in the warming, in passes of their own; 273634c1, the cut of the kept runs, changes pages only. Not kept, and taken out of the code again
+
+== the kernel's step alone, a record
+  commit   writers       Ir  L1 misses  LL misses (read, write)
+  094eadf        1   5063.3      43.08      3.771 (3.417, 0.355)
+  094eadf        8   5068.9      43.01      5.554 (4.655, 0.899)
+  094eadf       64   5067.0      42.94      6.182 (5.191, 0.991)
+  59de103        1   5087.4      47.63      3.775 (3.421, 0.355)
+  59de103        8   5093.0      47.78      5.557 (4.656, 0.901)
+  59de103       64   5091.1      47.69      6.186 (5.195, 0.991)
+
+== the cut's own counts, against its base
+   1 writers: 094eadf to 59de103: instructions    +24.1, L1 misses  +4.55, LL misses  +0.004
+   8 writers: 094eadf to 59de103: instructions    +24.1, L1 misses  +4.77, LL misses  +0.003
+  64 writers: 094eadf to 59de103: instructions    +24.1, L1 misses  +4.75, LL misses  +0.004
+
+== the functions the cut's aim named or weighed, a record: instructions, last-level misses
+  commit   writers  <kernel::streams::Streams>::find  <kernel::streams::Streams>::note  <kernel::group::Group>::step
+  094eadf        1               Ir   66.0  LL 0.357               Ir  180.2  LL 0.353           Ir  591.5  LL 1.993
+  094eadf        8               Ir   71.5  LL 1.575               Ir  180.2  LL 0.901           Ir  591.5  LL 1.996
+  094eadf       64               Ir   69.5  LL 2.105               Ir  180.2  LL 0.995           Ir  591.5  LL 1.998
+  59de103        1               Ir   66.0  LL 0.357               Ir  180.2  LL 0.354           Ir  607.6  LL 1.994
+  59de103        8               Ir   71.5  LL 1.577               Ir  180.2  LL 0.901           Ir  607.6  LL 1.998
+  59de103       64               Ir   69.5  LL 2.106               Ir  180.2  LL 0.996           Ir  607.6  LL 1.998
+  the aim named `Streams::find` alone as the function whose misses the cut overlaps. Of the 30 functions listed below, two move their instructions: `Group::step` up 16.1 and `Rows::change` down 16.0; the rest of the rise of 24.1 is in functions below the 30
+
+== rule (c) at the cut's aimed count, as built
+  59de103 on 094eadf, aimed at 64 writers: the base's step 864.5 ns a record (median of in-turn-39af5909-1.txt to -5.txt), 5067.0 instructions and 6.182 LL misses,
+    so 0.1706 ns an instruction and 139.84 ns a miss; saved -24.1 instructions and -0.004 misses: both counts rise, so at most 0 - 4.1 - 0.6 = -4.7 ns: the counts bear no saving
+    the median time saved as built: 210.0 ns (864.5 to 654.5, the cut's the median of in-turn-273634c1-1.txt to -5.txt): (c) as written does not hold
+    a cut that makes misses overlap takes none out of these counts: cachegrind counts each miss, whether or not another is waited for beside it
+  the cut is not kept by rule (b), which fails at 1 writer as built (the README, "Readings at the cut round"), whatever (c) reads
+
+== 094eadf, 1 writer: the step alone, a record
+  Ir  5063.3  L1 misses  43.08  LL misses  3.771 (read 3.417, write 0.355)
+  by function, the 30 with the most instructions:
+    <kernel::group::Group>::step                                       Ir   591.5  LL misses  1.993
+    wire::value::walk                                                  Ir   451.0  LL misses  0.000
+    core::str::converts::from_utf8                                     Ir   386.4  LL misses  0.000
+    wire::value::find                                                  Ir   335.0  LL misses  0.000
+    __memcpy_avx_unaligned_erms                                        Ir   300.6  LL misses  0.000
+    wire::value::fields                                                Ir   295.0  LL misses  0.000
+    <kernel::apply::Rows>::change::<wire::change::Steps>               Ir   223.0  LL misses  0.000
+    <kernel::streams::Streams>::note                                   Ir   180.2  LL misses  0.353
+    wire::crc::update                                                  Ir   163.8  LL misses  0.000
+    kernel::place::put                                                 Ir   151.7  LL misses  0.000
+    wire::num::put_varint                                              Ir   143.0  LL misses  0.000
+    <kernel_vs_best::step::Leader>::step                               Ir   120.5  LL misses  0.000
+    <wire::num::Reader>::varint_long                                   Ir   109.7  LL misses  0.000
+    <kernel::tail::Tail>::committed                                    Ir   108.9  LL misses  0.000
+    <wire::num::Reader>::change_as                                     Ir   108.0  LL misses  0.000
+    kernel::place::get                                                 Ir   106.0  LL misses  0.000
+    <wire::num::Reader>::key                                           Ir   101.0  LL misses  0.000
+    <wire::num::Reader>::ask_write                                     Ir    93.0  LL misses  0.000
+    wire::record::put_head                                             Ir    92.0  LL misses  0.000
+    kernel::end::end_of                                                Ir    90.0  LL misses  0.000
+    <kernel::batch::Open>::put                                         Ir    89.0  LL misses  0.001
+    <wire::num::Reader>::guard                                         Ir    77.0  LL misses  0.000
+    <kernel::streams::Streams>::find                                   Ir    66.0  LL misses  0.357
+    <kernel::index::Index>::first                                      Ir    63.2  LL misses  1.024
+    <wire::num::Reader>::step                                          Ir    63.0  LL misses  0.000
+    kernel::judge::left_out                                            Ir    53.0  LL misses  0.000
+    <kernel::place::Place>::key_is                                     Ir    51.9  LL misses  0.000
+    kernel::fold::fold::<wire::change::Steps>                          Ir    51.0  LL misses  0.000
+    <wire::num::Reader>::steps                                         Ir    49.0  LL misses  0.000
+    <kernel::tail::Tail>::push                                         Ir    47.0  LL misses  0.000
+
+== 094eadf, 8 writers: the step alone, a record
+  Ir  5068.9  L1 misses  43.01  LL misses  5.554 (read 4.655, write 0.899)
+  by function, the 30 with the most instructions:
+    <kernel::group::Group>::step                                       Ir   591.5  LL misses  1.996
+    wire::value::walk                                                  Ir   451.0  LL misses  0.000
+    core::str::converts::from_utf8                                     Ir   386.4  LL misses  0.000
+    wire::value::find                                                  Ir   335.0  LL misses  0.000
+    __memcpy_avx_unaligned_erms                                        Ir   300.6  LL misses  0.000
+    wire::value::fields                                                Ir   295.0  LL misses  0.000
+    <kernel::apply::Rows>::change::<wire::change::Steps>               Ir   223.0  LL misses  0.000
+    <kernel::streams::Streams>::note                                   Ir   180.2  LL misses  0.901
+    wire::crc::update                                                  Ir   163.8  LL misses  0.000
+    kernel::place::put                                                 Ir   151.7  LL misses  0.000
+    wire::num::put_varint                                              Ir   143.0  LL misses  0.000
+    <kernel_vs_best::step::Leader>::step                               Ir   120.5  LL misses  0.000
+    <wire::num::Reader>::varint_long                                   Ir   109.7  LL misses  0.000
+    <kernel::tail::Tail>::committed                                    Ir   109.0  LL misses  0.000
+    <wire::num::Reader>::change_as                                     Ir   108.0  LL misses  0.000
+    kernel::place::get                                                 Ir   106.0  LL misses  0.000
+    <wire::num::Reader>::key                                           Ir   101.0  LL misses  0.000
+    <wire::num::Reader>::ask_write                                     Ir    93.0  LL misses  0.000
+    wire::record::put_head                                             Ir    92.0  LL misses  0.000
+    kernel::end::end_of                                                Ir    90.0  LL misses  0.000
+    <kernel::batch::Open>::put                                         Ir    89.0  LL misses  0.003
+    <wire::num::Reader>::guard                                         Ir    77.0  LL misses  0.000
+    <kernel::streams::Streams>::find                                   Ir    71.5  LL misses  1.575
+    <kernel::index::Index>::first                                      Ir    63.2  LL misses  1.027
+    <wire::num::Reader>::step                                          Ir    63.0  LL misses  0.000
+    kernel::judge::left_out                                            Ir    53.0  LL misses  0.000
+    <kernel::place::Place>::key_is                                     Ir    51.9  LL misses  0.000
+    kernel::fold::fold::<wire::change::Steps>                          Ir    51.0  LL misses  0.000
+    <wire::num::Reader>::steps                                         Ir    49.0  LL misses  0.000
+    <kernel::tail::Tail>::push                                         Ir    47.0  LL misses  0.000
+
+== 094eadf, 64 writers: the step alone, a record
+  Ir  5067.0  L1 misses  42.94  LL misses  6.182 (read 5.191, write 0.991)
+  by function, the 30 with the most instructions:
+    <kernel::group::Group>::step                                       Ir   591.5  LL misses  1.998
+    wire::value::walk                                                  Ir   451.0  LL misses  0.000
+    core::str::converts::from_utf8                                     Ir   386.4  LL misses  0.000
+    wire::value::find                                                  Ir   335.0  LL misses  0.000
+    __memcpy_avx_unaligned_erms                                        Ir   300.6  LL misses  0.000
+    wire::value::fields                                                Ir   295.0  LL misses  0.000
+    <kernel::apply::Rows>::change::<wire::change::Steps>               Ir   223.0  LL misses  0.000
+    <kernel::streams::Streams>::note                                   Ir   180.2  LL misses  0.995
+    wire::crc::update                                                  Ir   163.8  LL misses  0.000
+    kernel::place::put                                                 Ir   151.7  LL misses  0.000
+    wire::num::put_varint                                              Ir   143.0  LL misses  0.000
+    <kernel_vs_best::step::Leader>::step                               Ir   120.5  LL misses  0.000
+    <wire::num::Reader>::varint_long                                   Ir   109.7  LL misses  0.000
+    <kernel::tail::Tail>::committed                                    Ir   109.0  LL misses  0.000
+    <wire::num::Reader>::change_as                                     Ir   108.0  LL misses  0.000
+    kernel::place::get                                                 Ir   106.0  LL misses  0.000
+    <wire::num::Reader>::key                                           Ir   101.0  LL misses  0.000
+    <wire::num::Reader>::ask_write                                     Ir    93.0  LL misses  0.000
+    wire::record::put_head                                             Ir    92.0  LL misses  0.000
+    kernel::end::end_of                                                Ir    90.0  LL misses  0.000
+    <kernel::batch::Open>::put                                         Ir    89.0  LL misses  0.003
+    <wire::num::Reader>::guard                                         Ir    77.0  LL misses  0.000
+    <kernel::streams::Streams>::find                                   Ir    69.5  LL misses  2.105
+    <kernel::index::Index>::first                                      Ir    63.2  LL misses  1.028
+    <wire::num::Reader>::step                                          Ir    63.0  LL misses  0.000
+    kernel::judge::left_out                                            Ir    53.0  LL misses  0.000
+    <kernel::place::Place>::key_is                                     Ir    51.9  LL misses  0.000
+    kernel::fold::fold::<wire::change::Steps>                          Ir    51.0  LL misses  0.000
+    <wire::num::Reader>::steps                                         Ir    49.0  LL misses  0.000
+    <kernel::tail::Tail>::push                                         Ir    47.0  LL misses  0.000
+
+== 59de103, 1 writer: the step alone, a record
+  Ir  5087.4  L1 misses  47.63  LL misses  3.775 (read 3.421, write 0.355)
+  by function, the 30 with the most instructions:
+    <kernel::group::Group>::step                                       Ir   607.6  LL misses  1.994
+    wire::value::walk                                                  Ir   451.0  LL misses  0.000
+    core::str::converts::from_utf8                                     Ir   386.4  LL misses  0.000
+    wire::value::find                                                  Ir   335.0  LL misses  0.000
+    __memcpy_avx_unaligned_erms                                        Ir   300.6  LL misses  0.000
+    wire::value::fields                                                Ir   295.0  LL misses  0.000
+    <kernel::apply::Rows>::change::<wire::change::Steps>               Ir   207.0  LL misses  0.000
+    <kernel::streams::Streams>::note                                   Ir   180.2  LL misses  0.354
+    wire::crc::update                                                  Ir   163.8  LL misses  0.000
+    kernel::place::put                                                 Ir   151.7  LL misses  0.000
+    wire::num::put_varint                                              Ir   143.0  LL misses  0.000
+    <kernel_vs_best::step::Leader>::step                               Ir   120.5  LL misses  0.000
+    <wire::num::Reader>::varint_long                                   Ir   109.7  LL misses  0.000
+    <kernel::tail::Tail>::committed                                    Ir   108.9  LL misses  0.001
+    <wire::num::Reader>::change_as                                     Ir   108.0  LL misses  0.000
+    kernel::place::get                                                 Ir   106.0  LL misses  0.000
+    <wire::num::Reader>::key                                           Ir   101.0  LL misses  0.000
+    <wire::num::Reader>::ask_write                                     Ir    93.0  LL misses  0.000
+    wire::record::put_head                                             Ir    92.0  LL misses  0.000
+    kernel::end::end_of                                                Ir    90.0  LL misses  0.000
+    <kernel::batch::Open>::put                                         Ir    89.0  LL misses  0.001
+    <wire::num::Reader>::guard                                         Ir    77.0  LL misses  0.000
+    <kernel::streams::Streams>::find                                   Ir    66.0  LL misses  0.357
+    <kernel::index::Index>::first                                      Ir    63.2  LL misses  1.024
+    <wire::num::Reader>::step                                          Ir    63.0  LL misses  0.000
+    kernel::judge::left_out                                            Ir    53.0  LL misses  0.000
+    <kernel::place::Place>::key_is                                     Ir    51.9  LL misses  0.000
+    kernel::fold::fold::<wire::change::Steps>                          Ir    51.0  LL misses  0.000
+    <wire::num::Reader>::steps                                         Ir    49.0  LL misses  0.000
+    <kernel::tail::Tail>::push                                         Ir    47.0  LL misses  0.000
+
+== 59de103, 8 writers: the step alone, a record
+  Ir  5093.0  L1 misses  47.78  LL misses  5.557 (read 4.656, write 0.901)
+  by function, the 30 with the most instructions:
+    <kernel::group::Group>::step                                       Ir   607.6  LL misses  1.998
+    wire::value::walk                                                  Ir   451.0  LL misses  0.000
+    core::str::converts::from_utf8                                     Ir   386.4  LL misses  0.000
+    wire::value::find                                                  Ir   335.0  LL misses  0.000
+    __memcpy_avx_unaligned_erms                                        Ir   300.6  LL misses  0.000
+    wire::value::fields                                                Ir   295.0  LL misses  0.000
+    <kernel::apply::Rows>::change::<wire::change::Steps>               Ir   207.0  LL misses  0.000
+    <kernel::streams::Streams>::note                                   Ir   180.2  LL misses  0.901
+    wire::crc::update                                                  Ir   163.8  LL misses  0.000
+    kernel::place::put                                                 Ir   151.7  LL misses  0.000
+    wire::num::put_varint                                              Ir   143.0  LL misses  0.000
+    <kernel_vs_best::step::Leader>::step                               Ir   120.5  LL misses  0.000
+    <wire::num::Reader>::varint_long                                   Ir   109.7  LL misses  0.000
+    <kernel::tail::Tail>::committed                                    Ir   109.0  LL misses  0.001
+    <wire::num::Reader>::change_as                                     Ir   108.0  LL misses  0.000
+    kernel::place::get                                                 Ir   106.0  LL misses  0.000
+    <wire::num::Reader>::key                                           Ir   101.0  LL misses  0.000
+    <wire::num::Reader>::ask_write                                     Ir    93.0  LL misses  0.000
+    wire::record::put_head                                             Ir    92.0  LL misses  0.000
+    kernel::end::end_of                                                Ir    90.0  LL misses  0.000
+    <kernel::batch::Open>::put                                         Ir    89.0  LL misses  0.003
+    <wire::num::Reader>::guard                                         Ir    77.0  LL misses  0.000
+    <kernel::streams::Streams>::find                                   Ir    71.5  LL misses  1.577
+    <kernel::index::Index>::first                                      Ir    63.2  LL misses  1.028
+    <wire::num::Reader>::step                                          Ir    63.0  LL misses  0.000
+    kernel::judge::left_out                                            Ir    53.0  LL misses  0.000
+    <kernel::place::Place>::key_is                                     Ir    51.9  LL misses  0.000
+    kernel::fold::fold::<wire::change::Steps>                          Ir    51.0  LL misses  0.000
+    <wire::num::Reader>::steps                                         Ir    49.0  LL misses  0.000
+    <kernel::tail::Tail>::push                                         Ir    47.0  LL misses  0.000
+
+== 59de103, 64 writers: the step alone, a record
+  Ir  5091.1  L1 misses  47.69  LL misses  6.186 (read 5.195, write 0.991)
+  by function, the 30 with the most instructions:
+    <kernel::group::Group>::step                                       Ir   607.6  LL misses  1.998
+    wire::value::walk                                                  Ir   451.0  LL misses  0.000
+    core::str::converts::from_utf8                                     Ir   386.4  LL misses  0.000
+    wire::value::find                                                  Ir   335.0  LL misses  0.000
+    __memcpy_avx_unaligned_erms                                        Ir   300.6  LL misses  0.000
+    wire::value::fields                                                Ir   295.0  LL misses  0.000
+    <kernel::apply::Rows>::change::<wire::change::Steps>               Ir   207.0  LL misses  0.000
+    <kernel::streams::Streams>::note                                   Ir   180.2  LL misses  0.996
+    wire::crc::update                                                  Ir   163.8  LL misses  0.000
+    kernel::place::put                                                 Ir   151.7  LL misses  0.000
+    wire::num::put_varint                                              Ir   143.0  LL misses  0.000
+    <kernel_vs_best::step::Leader>::step                               Ir   120.5  LL misses  0.000
+    <wire::num::Reader>::varint_long                                   Ir   109.7  LL misses  0.000
+    <kernel::tail::Tail>::committed                                    Ir   109.0  LL misses  0.001
+    <wire::num::Reader>::change_as                                     Ir   108.0  LL misses  0.000
+    kernel::place::get                                                 Ir   106.0  LL misses  0.000
+    <wire::num::Reader>::key                                           Ir   101.0  LL misses  0.000
+    <wire::num::Reader>::ask_write                                     Ir    93.0  LL misses  0.000
+    wire::record::put_head                                             Ir    92.0  LL misses  0.000
+    kernel::end::end_of                                                Ir    90.0  LL misses  0.000
+    <kernel::batch::Open>::put                                         Ir    89.0  LL misses  0.006
+    <wire::num::Reader>::guard                                         Ir    77.0  LL misses  0.000
+    <kernel::streams::Streams>::find                                   Ir    69.5  LL misses  2.106
+    <kernel::index::Index>::first                                      Ir    63.2  LL misses  1.028
+    <wire::num::Reader>::step                                          Ir    63.0  LL misses  0.000
+    kernel::judge::left_out                                            Ir    53.0  LL misses  0.000
+    <kernel::place::Place>::key_is                                     Ir    51.9  LL misses  0.000
+    kernel::fold::fold::<wire::change::Steps>                          Ir    51.0  LL misses  0.000
+    <wire::num::Reader>::steps                                         Ir    49.0  LL misses  0.000
+    <kernel::tail::Tail>::push                                         Ir    47.0  LL misses  0.000

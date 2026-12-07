@@ -1,6 +1,6 @@
 // The mistakes `calls.mjs`, `run.sh` and the bench's own checks are there to
-// catch, planted one at a time in a copy of the bench, for PK1 and PK8
-// (crates/kernel/DESIGN.md 5.6).
+// catch, planted one at a time in a copy of the bench, for PK1, PK3, PK4,
+// PK6 and PK8 (crates/kernel/DESIGN.md 5.6).
 //
 // It copies what the bench builds from (the root manifest and toolchain
 // file, crates/kernel, wire and rule, probes/p4-perf/best and this folder,
@@ -10,7 +10,9 @@
 // pass both its checks, the store frame's and PK1's, and end `ok
 // kernel-vs-best`, or `FAIL kernel-vs-best` with PK1's lines the only ones
 // that fail: since step B9a PK1 reads the whole step, which is past its bar
-// until the cuts, and that is a finding, not a broken bench. Then it builds
+// until the cuts, and that is a finding, not a broken bench. Since step B10
+// PK2, PK1's frame at 10,000 rows against the same bar, is past it too, a
+// finding of its own, so its lines may fail beside PK1's. Then it builds
 // each plant below, where `calls.mjs` must end `FAIL calls`, or, for a
 // plant the call shape cannot show, the bench must stop at the check of
 // the frame the plant is in, the store frame's or PK1's, before any round
@@ -24,8 +26,16 @@
 // committed`. Each copy runs its own `calls.mjs` and `run.sh`, so a change
 // to either is tested.
 //
+// Since step B10's review three more plants sit in the frames of PK3, PK4
+// and PK6, one each, and each must be stopped by its own frame's check, by
+// that check's words, after the frame is made and before its check line or
+// any of its rounds: PK3's field write aimed at a field best does not
+// write, PK4's kernel follower applying nothing, and PK6's late batches
+// never applied. PK2's frame is PK1's code and check at fewer rows, and
+// PK5 is read in PK1's frame, so PK1's plants stand for them.
+//
 // Run it after a change to `calls.mjs`, to `run.sh`, to the bench's forms
-// or either place form, or to the toolchain. A plant whose text no longer
+// or either place form, to a frame or its check, or to the toolchain. A plant whose text no longer
 // matches fails by name: change the plant with the code. It ends
 // `ok plants` or `FAIL plants`. It needs git, cargo, node, nm and objdump,
 // and takes a few minutes.
@@ -95,7 +105,7 @@ const PLANTS = [
   {
     name: 'the kernel\'s asks with no version guard, as before step B9a',
     edits: [
-      [STEP, 'n: u32, guard: Version) {', 'n: u32, _guard: Version) {'],
+      [STEP, 'n: u32, guard: Version, field: bool) {', 'n: u32, _guard: Version, field: bool) {'],
       [STEP, 'Guard::Version(guard),', 'Guard::None,'],
     ],
     stepCheck: true,
@@ -109,7 +119,14 @@ const PLANTS = [
   },
   {
     name: 'the kernel\'s take left out',
-    edits: [[STEP, '        self.g.step(&mut self.c, Input::Take, &mut self.fx);\n', '']],
+    edits: [
+      [
+        STEP,
+        '        self.g.step(&mut self.c, Input::Apply(e), &mut self.fx);\n        let t7 = Instant::now();\n' +
+          '        self.g.step(&mut self.c, Input::Take, &mut self.fx);\n',
+        '        self.g.step(&mut self.c, Input::Apply(e), &mut self.fx);\n        let t7 = Instant::now();\n',
+      ],
+    ],
     stepCheck: true,
   },
   {
@@ -150,6 +167,34 @@ const PLANTS = [
     edits: [[STEP, 'let parts = [(t0, t1), (t1, t2), (t2, t3), (t3, t4), (t5, t6)];', 'let parts = [(t0, t1), (t0, t2), (t2, t3), (t3, t4), (t5, t6)];']],
     stepCheck: true,
     reason: CLOCK,
+  },
+  {
+    name: 'PK3\'s kernel asks writing a field best does not, `m` for `n`',
+    edits: [[STEP, '            &[Step::Text("n")]\n', '            &[Step::Text("m")]\n']],
+    frame: { pin: 'PK3', check: 'PK3 step check: ', round: 'PK3 step round ', reason: 'the kernel with 1 writers and best differ' },
+  },
+  {
+    name: 'PK4\'s kernel follower applying none of its leader\'s batches',
+    edits: [
+      [
+        STEP,
+        '        let e = Entry { index: l.index, term: 1, data: &l.buffer };\n' +
+          '        self.g.step(&mut self.c, Input::Apply(e), &mut self.fx);\n',
+        '        let _e = Entry { index: l.index, term: 1, data: &l.buffer };\n',
+      ],
+    ],
+    frame: { pin: 'PK4', check: 'PK4 check: ', round: 'PK4 round ', reason: 'the kernel holds the row' },
+  },
+  {
+    name: 'PK6\'s batches committed late and never applied',
+    edits: [
+      [
+        STEP,
+        '            self.g.step(&mut self.c, Input::Apply(e), &mut self.fx);\n        }\n        let t7 = Instant::now();\n',
+        '            let _ = e;\n        }\n        let t7 = Instant::now();\n',
+      ],
+    ],
+    frame: { pin: 'PK6', check: 'PK6 check: ', round: 'PK6 round ', reason: 'a notice an ask taken' },
   },
 ];
 
@@ -252,13 +297,13 @@ try {
     run.status === 1 &&
     run.last.startsWith('FAIL kernel-vs-best') &&
     failed.length > 0 &&
-    failed.every((l) => l.startsWith('FAIL PK1 at '))
+    failed.every((l) => l.startsWith('FAIL PK1 at ') || l.startsWith('FAIL PK2 at '))
   ) {
-    say(`ok no plant: the bench passes both checks and ends FAIL on PK1 alone, a finding: ${failed.join('; ')}`);
+    say(`ok no plant: the bench passes both checks and ends FAIL on PK1 and PK2 alone, a finding: ${failed.join('; ')}`);
   } else {
     ok = false;
     say(
-      `FAIL no plant: the bench should pass both checks and end ok, or FAIL on PK1 alone (exit ${run.status}; ` +
+      `FAIL no plant: the bench should pass both checks and end ok, or FAIL on PK1 and PK2 alone (exit ${run.status}; ` +
         `last line: ${run.last}; lines that fail: ${failed.join('; ') || 'none'})`,
     );
   }
@@ -283,6 +328,25 @@ try {
       } else {
         ok = false;
         say(`FAIL plant "${p.name}": the bench's check passes it (exit ${r.status}; last line: ${r.last})`);
+      }
+      continue;
+    }
+    if (p.frame) {
+      // Caught by its own frame's check: the frame was made, and the bench
+      // stops, by the check's words, before that frame's check line or any
+      // of its rounds.
+      const f = p.frame;
+      const r = bench();
+      const made = r.out.some((l) => l.startsWith(`${f.pin} frame: `));
+      const stopped = r.status !== 0 && made && !r.out.some((l) => l.startsWith(f.check) || l.startsWith(f.round));
+      if (stopped && r.err.includes(f.reason)) {
+        say(`caught by ${f.pin}'s check "${p.name}": it stops before any round of ${f.pin}'s frame is timed (exit ${r.status}, saying "${f.reason}")`);
+      } else {
+        ok = false;
+        say(
+          `FAIL plant "${p.name}": ${f.pin}'s check does not stop it by saying "${f.reason}" (exit ${r.status}; ` +
+            `frame made: ${made}; last line: ${r.last}; stderr: ${r.err.trim().split('\n').slice(-2).join(' / ')})`,
+        );
       }
       continue;
     }

@@ -1,0 +1,11 @@
+scenario lag-two-writes: passes: first Taken(Version { epoch: 0, seq: 2 }); second Conflict(Version { epoch: 0, seq: 2 }), judged while the first waited to apply
+scenario new-key-tail: passes: new key taken at Version { epoch: 0, seq: 1 }, again at Version { epoch: 0, seq: 2 } from the overlay, then Taken(Version { epoch: 0, seq: 3 }) once it had its place
+scenario remove-tail: passes: remove Version { epoch: 0, seq: 2 }; again: Nothing(Version { epoch: 0, seq: 2 }); field write: Refused(15)
+scenario gain-fold: passes: server 1 gained with three batches unapplied; the old guard: Conflict(Version { epoch: 0, seq: 4 })
+scenario cut-and-replace: passes: A (server 2) cut its tail, B (server 1) replaced it; A leads again and judged Taken(Version { epoch: 0, seq: 3 })
+scenario read-between: passes: read Some(Version { epoch: 0, seq: 1 }) as of the take, after a write
+scenario listen-window: passes: 5 notices taken with a listener
+scenario answer-timing: passes: leader 2 cut; its write and its refusal both went unknown; 5 copies
+scenario field-97: passes: 110 field writes applied by every copy
+scenario transfer-drop: passes: 1 proposals dropped during the transfer; the write was refused moved, naming server 0, then landed
+ok lead scripts kag-c0: 10 of 10, writes-only, kernel path
