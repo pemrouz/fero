@@ -207,7 +207,7 @@ The TypeScript marker is `rule('id', ...)` from `client/src/rule.ts` (the client
 | `derive-loop.8` | `derive.ts`, below the floor | jumps to the floor | `cut-one` | R-loop; D-fold (no stop, and the skipped records' outputs are missing) | `expire.stop`, `skip-ahead` |
 | `derive-loop.9` | `derive.ts`, at a life's end | the next life starts where this one last read (K16) | `part` | R-loop; D-once | K16 |
 | `joined-slots.1` | `issue.ts`, a write to a new slot | the join sent, not awaited | `crash` | R-issue; D-lost | `marks-joined`'s joins |
-| `joined-slots.2` | `derive.ts`, before the first record | no home row, no barrier | `base` | R-marks; D-done | `no-bare` on a slot with no output |
+| `joined-slots.2` | `marks.ts`, before the first record (6.2 pick 3) | no home row, no barrier | `base` | R-marks; D-done | `no-bare` on a slot with no output |
 | `srchi-marks.6` | `judge.rs`, `refuse` (2.9) | logged as a plain refusal: never on a first send | `crash` | M3; D-once (STAND) | `refuse.mark` |
 | `srchi-marks.9` | `issue.ts`, a number | `seq × 256`, no write number | `base` | R-issue; D-once | `no-wnum`, `read.number`, K06, K17 |
 | `srchi-marks.10` | `issue.ts`, the cap | no cap: `w` runs into the next record's numbers | `many` | R-issue; D-once | none |
@@ -324,6 +324,20 @@ Written before its code. Each is a builder's line (V5-40); where the pages leave
 11. *Tests.* `server/derive/test/issue.test.ts` holds R-issue and R-bare on the scripted server. `server/test/derive-bite.ts` runs them once per id of 4.1 that R1 holds, `derive-loop.3`, `.4`, `.5`, `joined-slots.1`, `srchi-marks.9` and `.10`, each switched off, and each must turn a test red. It sits in `server/test/`, not beside the tests, since it starts a process per run, and the clock lint reads every other folder of `server/`, `server/derive/test/` among them, and refuses that there (RECORDER 2.9).
 
 *R1's review amendment.* `derive-loop.4`'s off form is "no bare marks" (4.1), and 2.3 ties the bare mark a join's done sends to it, so the join's bare mark sits under the same id: off, neither is sent. `srchi-marks.9`'s off form gives a record's second write to a slot the first's number; the client's stream refuses a number that does not rise (a `RangeError`), so as built the life ends at such a record, every time, and no number is sent twice. R-issue catches it; in the world it shows as a deriver that makes no progress past that record, not as a second output, which R4 notes when it plants it (4.1's row is unchanged).
+
+
+### 6.2 R2's picks
+
+Written before its code. Each is a builder's line (V5-40); where the pages leave a choice, the pick says which reading it takes.
+
+1. *Scope.* `marks.ts` holds 2.1's steps 1 to 4 as one call, `restart()`: the marks, the home row and the barrier, the claim, the joined set, and a cursor per source slot. R3's loop calls it at each life's start and hands its joined set and home slot to the issuer (R1). It also gives `cursorOf` and the lowest alone, for their tests.
+2. *The seam.* It reads through `Local`, four reads: call 6's marks form (5) on the target, form 1 for one row of `#groups`, form 3 for one partition of `#groups`, and a promise that resolves after the next take. Forms 3 and 5 have no bytes yet (SHAPES 10.1 draws them as they are built: form 5 with M3), so `Local` takes them as values, and R3 or R4 puts it over the line once both are drawn. Until then R-marks runs on a hand-made `Local` beside the client's scripted server. Its writes, the home row and the claim, go through the client's step object on its session, as R1's joins do.
+3. *The barrier* (`joined-slots.2`). The life writes `home:{name}` whole, `{ slot: o_h }`, `o_h` the slot of the text `{name}`, awaits its `done`, then reads that row from the local copy after each take until the row's version is at or past the one the answer gave. Any other end of the home write ends the life with its error. The rule's site moves from `derive.ts` to here, since the barrier is this file's; its off form, no home row and no barrier, is as 4.1 gave it.
+4. *The claim.* After the barrier it reads `claim:{h}`. Its own name: on. Another name: `restart()` rejects `config`, naming both names and the target, and writes nothing more. None: it writes `{ name }` with `if: { version }` of version 0; at `done`, on; at any other end, the barrier again, then the claim read again. A round ends only once a write and a take have come, so no bound is set; a life that cannot write ends at its home write.
+5. *The joined set.* After the claim, from the partition's rows: each `j:{s}:{o}` row, `s` and `o` whole numbers below 4,096 in their shortest text, gives `(s, o)`; other rows are left alone; a `j:` row whose key does not read so is a fault, and `restart()` throws.
+6. *The lowest* (`srchi-marks.11`). For each source slot with a stream in the marks or a pair in `J`, `M(s)` is the lowest mark over `J(s)` and the home slot, 0 at a slot with none. A slot with neither has no entry, and reads 0. A mark whose stream is not `sid(h, s)` for its own low 12 bits is a fault.
+7. *The cursor* (`derive-loop.1`). `cursorOf(M)`: 0 for 0; `r` for `w` 255; else `r − 1`, 0 when `r` is 0, which no real mark gives. A `bigint`, since a mark past 2^61 names a sequence past 2^53.
+8. *Tests.* `server/derive/test/marks.test.ts` holds R-marks. Its `#groups` is a hand-made store behind the scripted server: it applies each write, honours the version-0 guard, and keeps a local copy that lags until the test takes. The plant with no rule id, the claim's guard dropped, is run by hand at R2's reviews: the race test, two names starting together, must go red. `server/test/derive-bite.ts` adds `derive-loop.1`, `joined-slots.2` and `srchi-marks.11`.
 
 ---
 
