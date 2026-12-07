@@ -43,7 +43,10 @@ export interface Opened {
 
 let current: Client | null = null
 
-/** Names the process's one client, which the open runs on unless given another; null takes it away. */
+/**
+ * Internal, not part of the API: names the process's one client, which the open runs on unless
+ * given another; null takes it away. The world's runner and tests call it; app code never does.
+ */
 export const useClient = (client: Client | null): void => { current = client }
 
 /** The fault an open meets with no client to run on. */

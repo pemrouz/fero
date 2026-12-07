@@ -120,7 +120,10 @@ class LinkFault extends Error {
   }
 }
 
-/** The client: the step object. */
+/**
+ * Internal, not part of the API: the client, the step object. App code reaches it only through
+ * `open`; the world's runner, the socket driver and tests drive it.
+ */
 export class Client {
   readonly project: string
   /** The process's session: its stream (2.4). */
