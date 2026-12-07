@@ -69,6 +69,8 @@ const PLANTS: Array<[string, string, string]> = [
   ['process.binding named as a string', 'lens.ts', "const b = (process as any)['binding']('tcp_wrap')\n"],
   ['a tab in an import path', 'lens.ts', "import { x } from './.\t./.\t./server/line.ts'\n"],
   ['a space in an import path', 'lens.ts', "import { x } from './ ../server/line.ts'\n"],
+  ['the owner setter outside owner.ts', 'lens.ts', "import { answerForTests } from './owner.ts'\nanswerForTests({ callDeadline: 'unknown' })\n"],
+  ['the owner setter named as a string', 'lens.ts', "import * as o from './owner.ts'\n(o as any)['answerForTests']({ attemptText: 'call-id' })\n"],
 ]
 
 const copy = (): string => {

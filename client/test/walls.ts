@@ -16,7 +16,9 @@
 //   (`globalThis.fetch`), and only world.ts holds a socket's or a loader's name as a string's
 //   whole text (`globalThis['fetch']`, `process['binding']`);
 // - no file names `WeakRef` or `FinalizationRegistry` (`link-ends.1`: the collector never
-//   ends a link).
+//   ends a link);
+// - no file but owner.ts names `answerForTests`, in code or as a string's whole text: only
+//   tests answer card 0011's questions before the owner does (client DESIGN 2.12 pick 10).
 // In client/test: an import never reaches server/, world/ or crates/ (a test reads crates'
 // golden files as files, never as code), no file is a link, and an import is a path written
 // plainly, loaded by an import, as in client/src, a loader's name as a string included (but in
@@ -42,6 +44,8 @@ const COLLECTOR = /(?<![\w$])(?:WeakRef|FinalizationRegistry)(?![\w$])/g
 const LOADERS = /(?<![\w$])(?:require|createRequire|getBuiltinModule|_linkedBinding|dlopen)(?![\w$])|(?<![\w$])process\s*(?:\?\.|\.)\s*binding(?![\w$])/g
 const SOCKET_MODULES = new Set(['net', 'tls', 'dgram', 'http', 'https', 'http2', 'dns', 'undici', 'ws'])
 /** The socket and loader names, as a string's whole text: `globalThis['fetch']`. */
+/** The test-only setter of card 0011's answers (client/src/owner.ts): named in owner.ts alone. */
+const OWNER_SETTER = /(?<![\w$])answerForTests(?![\w$])/g
 const SOCKET_NAMES = new Set(['WebSocket', 'WebSocketStream', 'XMLHttpRequest', 'EventSource', 'RTCPeerConnection', 'WebTransport', 'fetch'])
 const LOADER_NAMES = new Set(['require', 'createRequire', 'getBuiltinModule', '_linkedBinding', 'dlopen', 'binding'])
 
@@ -162,6 +166,10 @@ export const srcWalls = (dir: string): Break[] => {
     }
     const collector = inCode(text, quoted, COLLECTOR)[0]
     if (collector !== undefined) say(`names ${collector[0]}`)
+    // Only tests answer card 0011's questions before the owner does (client DESIGN 2.12 pick 10).
+    if (file !== 'owner.ts' && (inCode(text, quoted, OWNER_SETTER).length > 0 || strings(code, quoted).includes('answerForTests'))) {
+      say('names answerForTests, which only tests call, outside owner.ts')
+    }
   }
   return breaks
 }
