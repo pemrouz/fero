@@ -475,6 +475,30 @@ fn each_refusal_is_named() {
     let at = begin_ask(&mut hint, &AskHead { check, number: 0, floor: 0, before: 0, ..ask_head(AskKind::Hint, 0) });
     end_message(&mut hint, at, 0).unwrap();
     cases.push((hint, Refused::NotZero));
+    // An early stage on a bare mark, a call and a hint: only a write takes
+    // one (SHAPES 11.6). The write that does reads.
+    let mut early = Vec::new();
+    let at = begin_ask(&mut early, &AskHead { stage: 1, ..ask_head(AskKind::Write, 1) });
+    put_ask_write(&mut early, Type::Remove, &[Step::Text("u1")], &[], None, None, Guard::None);
+    end_message(&mut early, at, 0).unwrap();
+    assert!(again(&early).is_ok());
+    let mut early = Vec::new();
+    let at = begin_ask(&mut early, &AskHead { stream: DERIVER, stage: 2, ..ask_head(AskKind::Write, 1) });
+    put_ask_mark(&mut early, 9);
+    end_message(&mut early, at, 0).unwrap();
+    cases.push((early, Refused::NotZero));
+    let mut early = Vec::new();
+    let at = begin_ask(&mut early, &AskHead { path: &path, stage: 1, ..ask_head(AskKind::Call, 0) });
+    put_call(&mut early, "add", &value(&Value::Null));
+    end_message(&mut early, at, 0).unwrap();
+    cases.push((early, Refused::NotZero));
+    let mut early = Vec::new();
+    let at = begin_ask(
+        &mut early,
+        &AskHead { resource: [0; 16], check, number: 0, floor: 0, before: 0, stage: 1, ..ask_head(AskKind::Hint, 0) },
+    );
+    end_message(&mut early, at, 0).unwrap();
+    cases.push((early, Refused::NotZero));
     // ANSWER: each flag that does not fit.
     let ans = |flags: u8, code: u8, rest: &[u8]| {
         let mut body = vec![3, 0, code];
