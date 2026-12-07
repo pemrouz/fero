@@ -69,8 +69,16 @@ pub const ROWS: &[(&str, Row)] = &[
     ("cap_is_judged_on_the_delta_bytes", cap_is_judged_on_the_delta_bytes),
     ("dropped_batch_still_owed_is_kept", dropped_batch_still_owed_is_kept),
     ("a_held_back_sub_does_not_stop_another", a_held_back_sub_does_not_stop_another),
+    ("peak_is_the_most_held", peak_is_the_most_held),
+    ("ended_sub_frees_its_queued_parts", ended_sub_frees_its_queued_parts),
+    ("several_dropped_in_one_push_are_all_kept", several_dropped_in_one_push_are_all_kept),
+    ("kept_runs_leave_the_count_when_framed", kept_runs_leave_the_count_when_framed),
+    ("kept_run_is_not_counted_twice", kept_run_is_not_counted_twice),
     ("delta_length_is_exact", delta_length_is_exact),
+    ("budgets_and_caps_take_their_bound", budgets_and_caps_take_their_bound),
+    ("bad_batch_frees_what_waited", bad_batch_frees_what_waited),
     ("sub_on_a_closing_link_is_not_taken", sub_on_a_closing_link_is_not_taken),
+    ("seeded_runs_keep_every_record", seeded_runs_keep_every_record),
     ("last_subscriber_behind_gets_each_batch", last_subscriber_behind_gets_each_batch),
 ];
 
@@ -507,8 +515,10 @@ fn down_drops_the_link() -> Result<(), String> {
     load(&mut l, &[(a, 0)]);
     sub(&mut l, L1, 1, &[(a, 0)]);
     apply(&mut l, &u1(1, T));
+    seal(&mut l);
     step(&mut l, Input::Down { link: L1 });
     hold(!l.has(L1, 1), "gone")?;
+    same("its count", l.waiting(L1), 0)?;
     apply(&mut l, &u1(2, T));
     same("frames", frames(&seal(&mut l)), vec![])
 }
@@ -770,9 +780,13 @@ fn queue_never_passes_its_cap_on_real_bytes() -> Result<(), String> {
     load(&mut l, &slots);
     sub(&mut l, L1, 1, &[(slots[0].0, 0)]);
     apply(&mut l, &b);
-    seal(&mut l);
+    let fx = seal(&mut l);
     hold(l.waiting(L1) <= cap, &format!("held {} past the cap {cap}", l.waiting(L1)))?;
-    hold(l.counts().peak <= cap, &format!("peak {} past the cap {cap}", l.counts().peak))
+    hold(l.counts().peak <= cap, &format!("peak {} past the cap {cap}", l.counts().peak))?;
+    // It can never fit, and nothing is in flight to make room: the link is
+    // cut.
+    same("cut", decode(&frame_of(&fx, L1)?)?, vec![end(1, wire::flow::BACKPRESSURE)])?;
+    hold(fx.list.contains(&Effect::Close { link: L1 }), "closed")
 }
 
 /// A batch of records a reader may skip touches no slot slice 1 reads: no
@@ -959,6 +973,7 @@ fn overflow_ends_every_sub_of_the_link() -> Result<(), String> {
     let fx = seal(&mut l);
     let got = decode(&frame_of(&fx, L1)?)?;
     same("ends", ends_in(&got), (1..=3).map(|s| (s, wire::flow::BACKPRESSURE)).collect())?;
+    same("only the ends", got.len(), 3)?;
     hold(fx.list.contains(&Effect::Close { link: L1 }), "closed")
 }
 
@@ -1166,9 +1181,95 @@ fn a_held_back_sub_does_not_stop_another() -> Result<(), String> {
     same("then sub 1", seqs_of(&sealed(&mut l, L1)?, 1), vec![2])
 }
 
+/// CL5's count moves: after a frame, or parts queued, the peak is what
+/// its link held.
+fn peak_is_the_most_held() -> Result<(), String> {
+    let mut l = links();
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    sub(&mut l, L1, 1, &[(a, 0)]);
+    apply(&mut l, &u1(1, T));
+    same("before", l.counts().peak, 0)?;
+    let fx = seal(&mut l);
+    same("peak", l.counts().peak, fx.frame_len(pieces_of(&fx, L1).ok_or("no frame")?))?;
+    // A picture's parts, queued: the peak is what waits.
+    let mut l = links_with(Dials { part_cap: 16, ..Dials::default() });
+    load(&mut l, &[(a, 0)]);
+    sub(&mut l, L1, 1, &[]);
+    picture(&mut l, L1, 1, &named_rows(10))?;
+    hold(l.waiting(L1) > 0, "the parts wait")?;
+    same("queued", l.counts().peak, l.waiting(L1))
+}
+
+/// `subscribe.27`: an ended subscription's waiting parts leave its link's
+/// count.
+fn ended_sub_frees_its_queued_parts() -> Result<(), String> {
+    let mut l = links_with(Dials { part_cap: 16, ..Dials::default() });
+    load(&mut l, &[(slot("u1"), 0)]);
+    sub(&mut l, L1, 1, &[]);
+    picture(&mut l, L1, 1, &named_rows(10))?;
+    hold(l.waiting(L1) > 0, "the parts wait")?;
+    step(&mut l, Input::End { link: L1, sub: 1 });
+    same("after the end", l.waiting(L1), 0)
+}
+
 /// Rows `r0`, `r1`, ... at sequence 0, each its number.
 fn named_rows(n: i64) -> Vec<(&'static str, u64, i64)> {
     (0..n).map(|i| (&*format!("r{i}").leak(), 0, i)).collect()
+}
+
+/// The ring drops several batches in one push: a subscription owed them
+/// keeps every one, in order.
+fn several_dropped_in_one_push_are_all_kept() -> Result<(), String> {
+    let a = slot("u1");
+    let one = wire::num::len64(&u1(1, T));
+    let mut l = links_with(Dials { ring_cap: 3 * one, ..Dials::default() });
+    load(&mut l, &[(a, 0)]);
+    sub(&mut l, L1, 1, &[(a, 0)]);
+    for seq in 1..=3 {
+        apply(&mut l, &u1(seq, T));
+    }
+    let recs: Vec<Vec<u8>> = (4..=40).map(|s| rec(s, "u1", 1)).collect();
+    apply(&mut l, &batch(&recs, T));
+    same("ring", l.ring(G).0, 1)?;
+    same("records", seqs_of(&sealed(&mut l, L1)?, 1), (1..=40).collect())
+}
+
+/// Kept runs leave their link's count once framed: after a seal the link
+/// holds its frame's bytes, and nothing once the network takes them.
+fn kept_runs_leave_the_count_when_framed() -> Result<(), String> {
+    let a = slot("u1");
+    let one = wire::num::len64(&u1(1, T));
+    let mut l = links_with(Dials { ring_cap: one, ..Dials::default() });
+    load(&mut l, &[(a, 0)]);
+    sub(&mut l, L1, 1, &[(a, 0)]);
+    for seq in 1..=3 {
+        apply(&mut l, &u1(seq, T));
+    }
+    let fx = seal(&mut l);
+    let n = fx.frame_len(pieces_of(&fx, L1).ok_or("no frame")?);
+    same("held", l.waiting(L1), n)?;
+    step(&mut l, Input::Sent { link: L1, bytes: n });
+    same("taken", l.waiting(L1), 0)
+}
+
+/// `subscribe.31`: a kept run's cost in its queue is taken out as it is
+/// framed, not counted again beside its `DELTA`'s bytes: at a cap of the
+/// `DELTA`'s bytes, a kept run and a ring run go together.
+fn kept_run_is_not_counted_twice() -> Result<(), String> {
+    let a = slot("u1");
+    let one = wire::num::len64(&u1(1, T));
+    let ready = |cap: u64| {
+        let mut l = links_with(Dials { ring_cap: one, queue_cap: cap, ..Dials::default() });
+        load(&mut l, &[(a, 0)]);
+        sub(&mut l, L1, 1, &[(a, 0)]);
+        apply(&mut l, &u1(1, T));
+        apply(&mut l, &u1(2, T));
+        l
+    };
+    let fx = seal(&mut ready(1 << 20));
+    let len = fx.frame_len(pieces_of(&fx, L1).ok_or("no frame")?);
+    same("both", seqs_of(&sealed(&mut ready(len), L1)?, 1), vec![1, 2])
 }
 
 /// CL5: a link holds exactly its frames' bytes, so a `DELTA`'s length is
@@ -1208,6 +1309,63 @@ fn delta_length_is_exact() -> Result<(), String> {
     Ok(())
 }
 
+/// The frame budget and the queue cap each take a message of exactly their
+/// bytes; one byte less, and it does not fit.
+fn budgets_and_caps_take_their_bound() -> Result<(), String> {
+    let a = slot("u1");
+    let runs = |budget: u64| {
+        let mut l = links_with(Dials { frame_budget: budget, ..Dials::default() });
+        load(&mut l, &[(a, 0)]);
+        sub(&mut l, L1, 1, &[(a, 0)]);
+        apply(&mut l, &u1(1, T));
+        apply(&mut l, &u1(2, T));
+        l
+    };
+    let fx = seal(&mut runs(1 << 20));
+    let len = fx.frame_len(pieces_of(&fx, L1).ok_or("no frame")?);
+    same("runs at the budget", seqs_of(&sealed(&mut runs(len), L1)?, 1), vec![1, 2])?;
+    same("one byte less", seqs_of(&sealed(&mut runs(len - 1), L1)?, 1), vec![1])?;
+    // Two subscriptions refused before `Loaded`: an `END` each.
+    let ends = |dials: Dials| {
+        let mut l = links_with(dials);
+        sub(&mut l, L1, 1, &[]);
+        sub(&mut l, L1, 2, &[]);
+        l
+    };
+    let fx = seal(&mut ends(Dials::default()));
+    let two = fx.frame_len(pieces_of(&fx, L1).ok_or("no frame")?);
+    let at = Dials { frame_budget: two, ..Dials::default() };
+    same("ends at the budget", sealed(&mut ends(at), L1)?.len(), 2)?;
+    let less = Dials { frame_budget: two - 1, ..Dials::default() };
+    same("one byte less", sealed(&mut ends(less), L1)?.len(), 1)?;
+    let one_end = |cap: u64| {
+        let mut l = links_with(Dials { queue_cap: cap, ..Dials::default() });
+        sub(&mut l, L1, 1, &[]);
+        l
+    };
+    same("an end at the cap", sealed(&mut one_end(two / 2), L1)?, vec![end(1, RETRY)])?;
+    same("one byte less", sealed(&mut one_end(two / 2 - 1), L1)?, vec![end(1, wire::flow::BACKPRESSURE)])
+}
+
+/// A batch that does not read ends its group's subscriptions `retry`, and
+/// what waited on them leaves their link's count.
+fn bad_batch_frees_what_waited() -> Result<(), String> {
+    let mut l = links_with(Dials { part_cap: 16, ..Dials::default() });
+    let a = slot("u1");
+    load(&mut l, &[(a, 1)]);
+    sub(&mut l, L1, 1, &[]);
+    picture(&mut l, L1, 1, &named_rows(10))?;
+    hold(l.waiting(L1) > 0, "the parts wait")?;
+    let mut b = u1(2, T);
+    let last = b.len() - 1;
+    b[last] ^= 1;
+    apply(&mut l, &b);
+    let fx = seal(&mut l);
+    same("ended", decode(&frame_of(&fx, L1)?)?, vec![end(1, RETRY)])?;
+    step(&mut l, Input::Sent { link: L1, bytes: fx.frame_len(pieces_of(&fx, L1).ok_or("no frame")?) });
+    same("its count", l.waiting(L1), 0)
+}
+
 /// `subscribe.31`: a link past its cap takes no new subscription, and a
 /// `SUB` that names one of its numbers leaves that number's `END
 /// backpressure` to go.
@@ -1237,6 +1395,163 @@ impl Seeds {
         self.0 ^= self.0 << 17;
         self.0 % n
     }
+}
+
+/// What one subscription got in a seeded run: the first batch it is owed,
+/// the records' sequences it got, and whether it ended.
+struct Got {
+    from: usize,
+    seqs: Vec<u64>,
+    ended: bool,
+}
+
+/// Seeded runs on three links with small dials, a seal each round: batches,
+/// subscriptions joining at the floor or at the fold, the network taking
+/// all, half or none of a link's bytes. Every frame reads strictly and,
+/// holding more than one message, keeps to its budget; no link holds past
+/// its cap; and in the end each subscription still live got every record
+/// from where it joined, once and in order, and one that was cut got a
+/// first part of them.
+fn seeded_runs_keep_every_record() -> Result<(), String> {
+    for seed in 1..=120u64 {
+        let mut r = Seeds(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+        let dials = Dials {
+            ring_cap: 300 + r.below(3000),
+            queue_cap: 1500 + r.below(20_000),
+            part_cap: 64,
+            frame_budget: 60 + r.below(1500),
+        };
+        seeded(&mut r, dials).map_err(|e| format!("seed {seed}, {dials:?}: {e}"))?;
+    }
+    Ok(())
+}
+
+fn seeded(r: &mut Seeds, dials: Dials) -> Result<(), String> {
+    let remote = |no: u64| LinkId { no: u32::try_from(no).unwrap_or(0), local: false };
+    let keys: Vec<String> = (0..12).map(|i| format!("s{i}")).collect();
+    let mut seqs: BTreeMap<u16, u64> = keys.iter().map(|k| (slot(k), 0)).collect();
+    let mut l = links_with(dials);
+    load(&mut l, &seqs.iter().map(|(&s, &q)| (s, q)).collect::<Vec<_>>());
+    let mut committed: Vec<Vec<(u16, u64)>> = Vec::new();
+    let mut got: BTreeMap<(u32, u64), Got> = BTreeMap::new();
+    let mut owed: BTreeMap<u32, u64> = BTreeMap::new();
+    let (mut next_sub, mut time) = (1, T);
+    for _ in 0..300 {
+        match r.below(10) {
+            0..=4 => {
+                let n = if r.below(15) == 0 { 30 } else { 1 + r.below(4) };
+                let (mut recs, mut kept) = (Vec::new(), Vec::new());
+                for _ in 0..n {
+                    let k = &keys[wire::num::ix64(r.below(12))];
+                    let q = seqs.entry(slot(k)).or_default();
+                    *q += 1;
+                    recs.push(rec(*q, k, 1));
+                    kept.push((slot(k), *q));
+                }
+                time += r.below(300);
+                apply(&mut l, &batch(&recs, time));
+                committed.push(kept);
+            }
+            5 if got.len() < 8 => {
+                let link = remote(1 + r.below(3));
+                let cursor = if r.below(2) == 0 { l.floors(G) } else { seqs.iter().map(|(&s, &q)| (s, q)).collect() };
+                let fx = sub(&mut l, link, next_sub, &cursor);
+                hold(fx.list.is_empty(), "a SUB at a kept place joins with no effect")?;
+                let at: BTreeMap<u16, u64> = cursor.into_iter().collect();
+                let from = committed
+                    .iter()
+                    .position(|b| b.iter().any(|(s, q)| at.get(s).is_none_or(|c| q > c)))
+                    .unwrap_or(committed.len());
+                let ended = !l.has(link, next_sub);
+                got.insert((link.no, next_sub), Got { from, seqs: Vec::new(), ended });
+                next_sub += 1;
+            }
+            5..=7 => {
+                let link = 1 + r.below(3);
+                let o = owed.entry(u32::try_from(link).unwrap_or(0)).or_default();
+                let take = [*o, *o / 2, 0][wire::num::ix64(r.below(3))];
+                *o -= take;
+                step(&mut l, Input::Sent { link: remote(link), bytes: take });
+            }
+            _ => {}
+        }
+        let fx = seal(&mut l);
+        take_frames(&mut l, &fx, dials, &mut got, &mut owed)?;
+        for no in 1..=3 {
+            hold(l.waiting(remote(no)) <= dials.queue_cap, "a link held past its cap")?;
+        }
+        hold(l.counts().peak <= dials.queue_cap, "the peak passed the cap")?;
+    }
+    // The network takes everything, until nothing more goes.
+    for _ in 0..10_000 {
+        for no in 1..=3 {
+            let o = owed.insert(u32::try_from(no).unwrap_or(0), 0).unwrap_or(0);
+            step(&mut l, Input::Sent { link: remote(no), bytes: o });
+        }
+        let fx = seal(&mut l);
+        if fx.list.is_empty() {
+            break;
+        }
+        take_frames(&mut l, &fx, dials, &mut got, &mut owed)?;
+    }
+    for (k, g) in &got {
+        let want: Vec<u64> = committed.get(g.from..).unwrap_or(&[]).iter().flatten().map(|&(_, q)| q).collect();
+        if g.ended {
+            hold(want.starts_with(&g.seqs), &format!("sub {k:?}: a cut subscription got other records"))?;
+        } else {
+            same(&format!("sub {k:?}"), &g.seqs, &want)?;
+        }
+    }
+    Ok(())
+}
+
+/// Reads a seal's frames as each link's reader does, and counts what each
+/// link owes the network; a link closed goes down.
+fn take_frames(
+    l: &mut Links,
+    fx: &Effects,
+    dials: Dials,
+    got: &mut BTreeMap<(u32, u64), Got>,
+    owed: &mut BTreeMap<u32, u64>,
+) -> Result<(), String> {
+    for e in &fx.list {
+        match e {
+            Effect::Frame { link, pieces } => {
+                let mut b = Vec::new();
+                fx.messages(*pieces, &mut b);
+                let msgs = decode(&b)?;
+                let n = fx.frame_len(*pieces);
+                hold(msgs.len() == 1 || n <= dials.frame_budget, "a frame past its budget")?;
+                *owed.entry(link.no).or_default() += n;
+                for m in msgs {
+                    match m {
+                        Msg::Delta { sub, runs, .. } => {
+                            let g = got.get_mut(&(link.no, sub)).ok_or("a DELTA for no subscription")?;
+                            hold(!g.ended, "a DELTA after its END")?;
+                            g.seqs.extend(runs.into_iter().flat_map(|(_, q)| q));
+                        }
+                        Msg::End { sub, .. } => {
+                            if let Some(g) = got.get_mut(&(link.no, sub)) {
+                                g.ended = true;
+                            }
+                        }
+                        Msg::Snap { .. } => return Err("a picture no subscription asked for".into()),
+                    }
+                }
+            }
+            Effect::Close { link } => {
+                step(l, Input::Down { link: *link });
+                owed.insert(link.no, 0);
+                for (k, g) in got.iter_mut() {
+                    if k.0 == link.no {
+                        g.ended = true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// `subscribe.6`: the group's last subscriber gets each batch though it is
