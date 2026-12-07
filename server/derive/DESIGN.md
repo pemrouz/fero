@@ -111,7 +111,7 @@ crates/wire     record.rs, ask.rs (M1);  crates/kernel: judge, batch, tail, appl
 
 ### 2.4 `marks(name)`
 
-1. **Marks first.** Call 6's marks form (the server page's E6) takes `h` and gives `(output slot, stream, applied mark)` for each of the reader's streams, the stream's low 12 bits naming the source slot, in the local copies of `totals`' groups. Applied state only, so a leader's uncommitted tail never counts (`srchi-marks.14`; E-61 K14).
+1. **Marks first.** Call 6's marks form (the server page's E6) takes `h` and gives `(output slot, stream, applied mark)` for each of the reader's streams, the stream's low 12 bits naming the source slot, in the local copies of `totals`' groups. Applied state only, so a leader's uncommitted tail never counts (`srchi-marks.14`; E-61 K14), as it stands at the call, which may be past the main thread's last take: a mark only rises, so a later one is as safe (SHAPES 10.1 call 6).
 2. **Then the barrier and the joined set** (2.3).
 3. **The lowest** (`srchi-marks.11`). For each source slot `s`, `M(s)` is the lowest mark over `J(s)` and `o_h`; a slot with no stream reads 0.
 4. **The cursor.** `r = M >> 8`, `w = M & 255`. `M` 0: `c` is 0. `w` 255: record `r` is done, `c = r`. Else `c = r − 1`, and record `r` runs again; its taken writes get kept answers or `skipped`. E-61's K09 counted a record done on any mark, and broke DONE in 6 steps. Source sequences start at 1, so 0 is never a real mark *(reasoned)*.

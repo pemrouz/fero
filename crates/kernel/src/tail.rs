@@ -190,6 +190,17 @@ impl Tail {
         cap(&self.rows) + cap(&self.batches) + cap(&self.rests) + cap(&self.spare)
     }
 
+    /// How many tail rows were ever pushed: the place in the order judged
+    /// of the next row pushed.
+    pub(crate) fn pushed(&self) -> u64 {
+        self.pushed
+    }
+
+    /// How many tail rows were ever let go, from the front.
+    pub(crate) fn popped(&self) -> u64 {
+        self.popped
+    }
+
     /// What a record put in the open batch now rests on.
     pub(crate) fn open_mark(&self) -> u64 {
         BATCH | self.open

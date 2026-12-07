@@ -110,17 +110,15 @@ pub(crate) fn after(here: bool, whole: bool, remove: bool, v: Version) -> Option
     }
 }
 
-/// Whether a record judged past a key's applied version may hold bytes
-/// (value tag 10), once a change is judged whose value `holds` them:
-/// `before` is what was said before it, and `settled` says no record was
-/// judged past the applied version then, so `before` says nothing. A
-/// whole-row set or a whole remove replaces what the records before it
-/// left; a field change adds to it. Never false while such a record holds
-/// bytes; it may be true with none left (DESIGN 2.5).
-pub(crate) fn bytes_after(before: bool, settled: bool, whole: bool, remove: bool, holds: bool) -> bool {
-    if whole {
-        !remove && holds
-    } else {
-        (before && !settled) || holds
-    }
+/// Whether a change just taken on a key goes into the bytes log (DESIGN
+/// 2.5): when the key's applied value may hold bytes (`applied`, its
+/// `ba`), when its records judged past the applied version are logged
+/// already (`logged`, its `bp`, unless `settled` says no record was judged
+/// past the applied version, so `logged` says nothing), or when the
+/// change's value `holds` bytes. So once a key's row or a record of it may
+/// hold bytes, every later change of it is logged until the apply meets
+/// the log end, and the change before the first logged one held no bytes
+/// on a value with none. The key's `bp` becomes the answer.
+pub(crate) fn logs(applied: bool, logged: bool, settled: bool, holds: bool) -> bool {
+    applied || (logged && !settled) || holds
 }

@@ -74,10 +74,20 @@ fn each_illegal_value_is_refused_by_name_and_moves_nothing() {
         // differs: it does not check UTF-8 or keys that repeat.
         (&[], Refused::PastEnd, None),
         (&[0x00], Refused::BadTag, None),
-        (&[0x0b, 0x00], Refused::BadTag, None),
-        (&[0x0c, 0x00], Refused::BadTag, None),
-        (&[0x0d, 0x00], Refused::BadTag, None),
-        (&[0xff], Refused::BadTag, None),
+        // A tag past the base set: its body's length fits, so it must be
+        // understood; it does not fit, and it is bytes that end too soon.
+        (&[0x0b, 0x00], Refused::MustUnderstand, None),
+        (&[0x0c, 0x02, 0xaa, 0xbb], Refused::MustUnderstand, None),
+        (&[0x0d, 0x00], Refused::MustUnderstand, None),
+        (&[0xff, 0x00], Refused::MustUnderstand, None),
+        (&[0xff], Refused::PastEnd, None),
+        (&[0x0b, 0x02, 0xaa], Refused::PastEnd, None),
+        (&[0x0b, 0x80, 0x00], Refused::LongVarint, None),
+        (&[0x09, 0x02, 0x05, 0x02, 0x0d, 0x00], Refused::MustUnderstand, None),
+        (&[0x08, 0x01, 0x01, 0x61, 0x0b, 0x01, 0x00], Refused::MustUnderstand, None),
+        // The first fault met is the one named.
+        (&[0x09, 0x02, 0x0b, 0x00, 0x00], Refused::MustUnderstand, None),
+        (&[0x09, 0x02, 0x00, 0x0b, 0x00], Refused::BadTag, None),
         (&[0x06, 0, 0, 0, 0, 0, 0, 0xf8, 0xff], Refused::OtherNan, None),
         (&[0x06, 1, 0, 0, 0, 0, 0, 0xf0, 0x7f], Refused::OtherNan, None),
         (&[0x06, 0, 0, 0, 0, 0, 0, 0xf0, 0x3f], Refused::IntAsFloat, None),
@@ -320,6 +330,9 @@ fn a_walk_reads_one_level_at_a_time() {
     assert!(matches!(part(&[0x06, 0, 0, 0, 0, 0, 0, 0, 0]), Err(Refused::IntAsFloat)));
     assert!(matches!(part(&[0x06, 0, 0, 0, 0, 0, 0, 0xf8, 0xff]), Err(Refused::OtherNan)));
     assert!(matches!(part(&[0x00]), Err(Refused::BadTag)));
+    assert!(matches!(part(&[0x0b, 0x00]), Err(Refused::MustUnderstand)));
+    assert!(matches!(part(&[0xff, 0x01, 0xaa]), Err(Refused::MustUnderstand)));
+    assert!(matches!(part(&[0x0b]), Err(Refused::PastEnd)));
     // A walk over bytes cut short gives the refusal once, then ends.
     let cut = &bytes[..bytes.len() - 2];
     let Ok(Part::Object(fields)) = part(cut) else { panic!("not an object") };

@@ -17,7 +17,7 @@ import { putHello, putPing, readHello, readPing } from '../src/codec/link.ts'
 import { putAsk, readAsk } from '../src/codec/ask.ts'
 import { putAnswer, readAnswer } from '../src/codec/answer.ts'
 import { putDelta, putEnd, putSnap, putSub, readDelta, readEnd, readSnap, readSub } from '../src/codec/flow.ts'
-import { hex, lcg } from './bytes.ts'
+import { PAST_SAFE, hex, lcg } from './bytes.ts'
 
 const GOLDEN = new URL('../../crates/wire/golden/', import.meta.url)
 
@@ -89,7 +89,8 @@ test('every changed link form is refused by name or reads in its one legal form'
   let refused = 0
   let read = 0
   const names = new Map<string, number>()
-  const check = (file: string, form: string, b: Uint8Array): void => {
+  /** Reads `b`, and gives the refusal's name, or null when it read and wrote back the same bytes. */
+  const check = (file: string, form: string, b: Uint8Array): string | null => {
     let put: (w: Writer) => void
     try {
       put = readAs(form, b)
@@ -97,17 +98,21 @@ test('every changed link form is refused by name or reads in its one legal form'
       assert.ok(e instanceof Refused, `${file} ${hex(b)}: threw ${String(e)}, not a refusal`)
       names.set(e.why, (names.get(e.why) ?? 0) + 1)
       refused++
-      return
+      return e.why
     }
     const w = new Writer(0)
     assert.doesNotThrow(() => put(w), `${file} ${hex(b)}: read, but its writer refuses what was read`)
     assert.equal(hex(w.bytes()), hex(b), `${file}: read, then written as other bytes`)
     read++
+    return null
   }
   for (const file of files) {
     const { form: meaning, bytes } = load(file)
     const form = meaning === 'frame' || meaning === 'cursor' ? meaning : 'message'
-    check(file, form, bytes)
+    // The file as it stands reads, but where it holds a number past 2^53 the client keeps as a
+    // JavaScript number: then it is refused by the client's own name.
+    const name = file.slice(0, -4)
+    assert.equal(check(file, form, bytes), PAST_SAFE.has(name) ? 'UnsafeNumber' : null, `${file}: the good file as it stands`)
     for (let i = 0; i < bytes.length; i++) {
       const x = bytes[i] as number
       for (const v of [0, 1, 0x7f, 0x80, 0xff, x ^ 1, x ^ 0x80, (x + 1) & 0xff]) {

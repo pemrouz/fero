@@ -90,6 +90,12 @@ pub struct Tally {
     /// row, and a drop's fold two more a record, its sequence read and set;
     /// a walk of every slot shows here, wherever it is made.
     pub slots_reached: u64,
+    /// Records of the bytes log a below-bytes check walked, counted in
+    /// the check (DESIGN 2.5, "the bound").
+    pub log_walked: u64,
+    /// Field changes of the bytes log a check folded, each a copy of the
+    /// row, counted in the check: once a record between two applies.
+    pub log_folded: u64,
     /// The tables records and batches touched, and the bytes they wrote
     /// outside the batch (CP9).
     pub touched: Touched,
@@ -134,6 +140,10 @@ pub struct Touched {
     pub batches: u64,
     /// Writer time: stamped at a seal, and applied.
     pub time: u64,
+    /// The bytes log: a change logged on a key whose row or records may
+    /// hold bytes, with its path's and value's bytes (DESIGN 2.5). A record
+    /// of a key with no bytes, as in CP9's frames, touches none.
+    pub log: u64,
     /// The bytes those touches wrote outside the batch.
     pub bytes: u64,
 }
@@ -155,6 +165,7 @@ impl Touched {
             saved: self.saved + o.saved,
             batches: self.batches + o.batches,
             time: self.time + o.time,
+            log: self.log + o.log,
             bytes: self.bytes + o.bytes,
         }
     }
@@ -196,6 +207,9 @@ pub struct Room {
     /// bytes. A take swaps the notices and their bytes with the caller's
     /// effects, so a check sums those too.
     pub window: u64,
+    /// The bytes log: its records, their bytes and the check's two fold
+    /// buffers (DESIGN 2.5).
+    pub log: u64,
 }
 
 impl Room {
@@ -213,6 +227,7 @@ impl Room {
             + self.warm
             + self.share
             + self.window
+            + self.log
     }
 }
 

@@ -1,7 +1,7 @@
-= {"form":"ask","ask":"3","kind":"write","resource":"07070707070707070707070707070707","check":null,"stream":"13389027906301501447","number":"77055","floor":"76801","copy":"0","time_left":"5000","before":"76801","stage":"0","rows":[],"path":[],"count":"1","items":[["mark","9"]],"call":null}
+= {"form":"ask","ask":"3","kind":"write","resource":"07070707070707070707070707070707","check":null,"stream":"13389027906301501447","number":"77055","floor":"76801","copy":"0","call_id":"7","time_left":"5000","before":"76801","stage":"0","rows":[],"path":[],"count":"1","items":[["mark","9"]],"call":null}
 20                                               # SHAPES 7.2 field 1 verb: 0x20, ASK (11.1)
 00                                               # SHAPES 7.2 field 2 flags: none
-2d 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 45 bytes of body
+2e 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 46 bytes of body
 03                                               # SHAPES 7.5 ASK field 1 ask number: 3
 01                                               # SHAPES 7.5 ASK field 2 ask kind: 1, write
 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 7.5 ASK field 3 resource id: id16
@@ -9,6 +9,7 @@
 ff d9 04                                         # SHAPES 7.5 ASK field 6 number: 77055
 81 d8 04                                         # SHAPES 7.5 ASK field 7 floor: 76801
 00                                               # SHAPES 7.5 ASK field 8 copy number: 0
+07                                               # SHAPES 7.5 ASK field 19 call id: 7
 88 27                                            # SHAPES 7.5 ASK field 9 time left: 5000 ms
 81 d8 04                                         # SHAPES 7.5 ASK field 10 number before: 76801
 00                                               # SHAPES 7.5 ASK field 11 stage wanted: 0

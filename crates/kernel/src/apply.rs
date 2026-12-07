@@ -167,6 +167,7 @@ impl Group {
         // same, as at any entry.
         if e.data.is_empty() {
             self.tail.applied(e.index, &mut self.overlay);
+            self.log.follow(self.tail.popped(), self.tail.pushed());
             return;
         }
         let term = self.term;
@@ -198,6 +199,8 @@ impl Group {
         // A follower's log end is its applied state.
         self.next_end = self.next_end.max(self.next);
         self.tail.applied(e.index, &mut self.overlay);
+        // The bytes log lets go the records whose rows went (DESIGN 2.5).
+        self.log.follow(self.tail.popped(), self.tail.pushed());
     }
 
     /// Applies an entry from its own bytes.

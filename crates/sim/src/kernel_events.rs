@@ -1884,6 +1884,7 @@ fn read_ask(stream: u64, mark: bool) -> Result<(), wire::Refused> {
         stage: 0,
         path: NO_PATH,
         count: 1,
+        call_id: 1,
     };
     let at = begin_ask(&mut m, &head);
     let put = if mark { put_ask_marked_write } else { put_ask_write };

@@ -1,0 +1,13 @@
+= {"form":"hand-in","refused":"BadHand"}
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  # SHAPES 10.2 field 1 group: the resource id, 16 bytes, zero
+00 00              # SHAPES 10.2 field 1 group: the group number, u16, 0; all 18 bytes are zero, so this is group "none"
+07 00 00 00        # SHAPES 10.2 field 2 link: u32, 7
+03                 # SHAPES 10.2 field 2 ask number: 3
+01                 # SHAPES 10.2 field 3 outcome 1: the handler ended
+02                 # SHAPES 10.2 field 5 the return value, as SHAPES 4: tag 2 undefined
+01                 # SHAPES 10.2 field 6 count: 1 change, which no log could take: group "none" holds none; refused
+01                 # SHAPES 10.2 field 6 the change's number in the run: 1
+00                 # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 kind byte: type 0 update, record kind 0
+01 01 02 75 31 00  # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: row key "u1", field path of 0 steps
+01                 # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: the value, null
+00                 # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 15 guard kind 0: none

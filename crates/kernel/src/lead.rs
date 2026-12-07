@@ -65,7 +65,7 @@ use wire::Version;
 use crate::apply::{check_head, kept, parts, version};
 use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects};
-use crate::end::{after, bytes_after};
+use crate::end::{after, logs};
 use crate::group::Group;
 use crate::index::Id;
 use crate::input::Entry;
@@ -89,8 +89,8 @@ impl Group {
     ///
     /// # Panics
     /// On a copy that leads already ([`crate::Input::Lost`] comes first),
-    /// while an answer waits on a record judged before the gain, and at
-    /// each fault the fold of an entry names (`batch-checksum.1`, a head
+    /// while an answer waits on a record judged before the gain or a
+    /// record stays in the bytes log, and at each fault the fold of an entry names (`batch-checksum.1`, a head
     /// that does not match, an insert, a call taken).
     pub(crate) fn gained(&mut self, c: &mut Chunks, term: u64, tail: &[Entry<'_>]) {
         assert!(
@@ -107,6 +107,10 @@ impl Group {
         );
         // A loss left no tail row, unless `row-store.9` was switched off.
         self.tail.clear();
+        // A copy starts with the bytes log empty and a loss empties it, so
+        // a gain finds it empty: a record of a lost term never reaches the
+        // new term's judge (DESIGN 2.5).
+        assert!(self.log.is_empty(), "kernel: a gain of term {term} finds records in the bytes log; a loss empties it");
         self.reset_end(c, true);
         self.fold_tail(c, tail);
         self.term = Some(term);
@@ -145,6 +149,7 @@ impl Group {
             self.tail.keep_appended();
         }
         self.open.count = 0;
+        self.log.clear();
         self.next_end = self.next;
         self.term = None;
     }
@@ -170,12 +175,14 @@ impl Group {
             self.reset_end(c, false);
             self.drop_overlay();
             self.tail.clear_rows();
+            self.log.clear();
             self.open.count = 0;
             self.fold_tail(c, tail);
             built = true;
         });
         if !built {
             self.tail.pop_unplaced(&mut self.overlay);
+            self.log.follow(self.tail.popped(), self.tail.pushed());
             self.open.count = 0;
             self.next_end -= u64::from(d.rows);
         }
@@ -260,7 +267,7 @@ impl Group {
         }
         // Only this copy writes entries of the term it leads in.
         let mine = self.term == Some(e.term);
-        let Group { opts, index, big, room, overlay, seq, streams, time, tail, .. } = self;
+        let Group { opts, index, big, room, overlay, seq, streams, time, tail, log, .. } = self;
         let batch = match room.read(e.data) {
             Ok(b) => b,
             Err(why) => panic!("batch-checksum.1: entry {} of the tail does not read as a batch: {why:?}", e.index),
@@ -341,27 +348,34 @@ impl Group {
                         ),
                     };
                     let (whole, holds) = (ch.path().left() == 0, ch.holds(wire::value::BYTES));
+                    // Whether the change goes into the bytes log, as the
+                    // judge logs it (DESIGN 2.5).
+                    let mut logged = false;
                     if let Some((ve, there)) = after(here, whole, remove, v) {
                         match found {
                             Ok(Id::Row(r)) => {
                                 let p = c.place_mut(r);
                                 let settled = p.end() == p.applied();
-                                let bytes = bytes_after(p.bytes_pending(), settled, whole, remove, holds);
+                                logged = logs(p.bytes_applied(), p.bytes_pending(), settled, holds);
                                 p.set_end(ve, there);
-                                p.set_bytes_pending(bytes);
+                                p.set_bytes_pending(logged);
                             }
                             Ok(Id::Overlay(o)) => {
-                                let bytes = bytes_after(overlay.bytes(o), false, whole, remove, holds);
+                                logged = logs(false, overlay.bytes(o), false, holds);
                                 overlay.set_end(o, ve, there);
-                                overlay.set_bytes(o, bytes);
+                                overlay.set_bytes(o, logged);
                             }
                             Err(hole) => {
+                                logged = holds;
                                 let id = overlay.put(key, h, ve, there);
-                                overlay.set_bytes(id, holds);
+                                overlay.set_bytes(id, logged);
                                 index.put(hole, Id::Overlay(id));
                                 spot = Spot::Overlay(id);
                             }
                         }
+                    }
+                    if logged {
+                        log.log(tail.pushed(), spot, whole, ch.path().bytes(), ch.value());
                     }
                     // The change's bytes end the record, before any fields
                     // this reader steps over: its row key, its field path,

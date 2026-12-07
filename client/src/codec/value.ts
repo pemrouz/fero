@@ -26,7 +26,11 @@
 // it is issued (client DESIGN 2.3). The API's `unencodable` (API 7, 8) is any refusal of this
 // writer: Unencodable, TooDeep or NotUtf8.
 //
-// **Reading** is strict, one legal form, as wire's: a tag SHAPES 4 does not give (BadTag); a
+// **Reading** is strict, one legal form, as wire's: tag 0, which is never a value (BadTag); a
+// tag past the base set, 11 and up, whose body reads as bytes do (MustUnderstand: such a tag is
+// followed by a varint length of its body so a reader could step over it, but every value tag
+// must be understood, SHAPES 11.2 and 11.11, and this reader knows none; a length or body that
+// does not read is refused as a bytes read refuses it); a
 // float that holds a whole number of i32 other than -0, whose one form is tag 5's (IntAsFloat);
 // a NaN in other bits than 0x7FF8000000000000 (OtherNan); an int past i32 (IntTooBig); an object that names a key twice
 // (DuplicateKey: the first 16 keys at once, past 16 at the object's end, as wire finds them);
@@ -47,6 +51,8 @@ export const TEXT = 7
 export const OBJECT = 8
 export const ARRAY = 9
 export const BYTES = 10
+/** The first tag past the base set (SHAPES 11.2): a varint length of its body follows. */
+export const PAST_BASE = 11
 
 /** At most this many objects and arrays one inside another (SHAPES 1). */
 export const DEPTH_MAX = 60
@@ -210,7 +216,11 @@ const get = (r: Reader, around: number): unknown => {
       return a
     }
     case FLOAT: return readFloat(r)
-    default: throw new Refused('BadTag')
+    default:
+      if (tag < PAST_BASE) throw new Refused('BadTag')
+      // Read as bytes are, so a body that does not fit is refused as bytes that end too soon.
+      readBytes(r)
+      throw new Refused('MustUnderstand', `value tag ${tag}`)
   }
 }
 

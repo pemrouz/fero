@@ -48,6 +48,8 @@ fn ask_head(kind: AskKind, count: u64) -> AskHead<'static> {
         number: 4,
         floor: 2,
         copy: 0,
+        // A hint carries 0; every other ask its attempt's count, from 1.
+        call_id: if matches!(kind, AskKind::Hint) { 0 } else { 7 },
         time_left: 5000,
         before: 3,
         stage: 0,
@@ -101,10 +103,10 @@ fn corpus() -> Vec<Vec<u8>> {
     put_ask_mark(&mut m, 9);
     end_message(&mut m, at, 0).unwrap();
     all.push(core::mem::take(&mut m));
-    // A path call and a root call.
+    // A path call, its call id the top of its range, and a root call.
     let mut path = Vec::new();
     put_key(&mut path, &[Step::Text("u1")], &[Step::Text("cart")]);
-    let at = begin_ask(&mut m, &AskHead { path: &path, ..ask_head(AskKind::Call, 0) });
+    let at = begin_ask(&mut m, &AskHead { path: &path, call_id: u64::MAX, ..ask_head(AskKind::Call, 0) });
     put_call(&mut m, "add", &value(&Value::Int(3)));
     end_message(&mut m, at, 0).unwrap();
     all.push(core::mem::take(&mut m));
@@ -185,6 +187,11 @@ fn corpus() -> Vec<Vec<u8>> {
     put_sub(&mut m, 3, &RES, flow::ONE_READ, flow::STATE, 0, &[], Some(&[Step::Text("u1")])).unwrap();
     all.push(core::mem::take(&mut m));
     put_sub(&mut m, 4, &RES, flow::WHOLE, flow::LOG, 0, &[(7, v(0, 300))], None).unwrap();
+    all.push(core::mem::take(&mut m));
+    // A partition's link, from its slot and from now: "eu" is slot 655.
+    put_sub(&mut m, 5, &RES, flow::PARTITION, flow::STATE, 0, &[(655, v(0, 12))], Some(&[Step::Text("eu")])).unwrap();
+    all.push(core::mem::take(&mut m));
+    put_sub(&mut m, 6, &RES, flow::PARTITION, flow::STATE, 0, &[], Some(&[Step::Text("eu")])).unwrap();
     all.push(core::mem::take(&mut m));
 
     // Pictures: one part, and a first and a last part. A picture's place
@@ -654,6 +661,38 @@ fn each_refusal_is_named() {
     put_ask_write(&mut pathed, Type::Remove, &[Step::Text("u1")], &[], None, None, Guard::None);
     end_message(&mut pathed, at, 0).unwrap();
     cases.push((pathed, Refused::NotZero));
+    // A write's and a call's call id of 0: a count of attempts starts at 1
+    // (SHAPES 7.5 field 19).
+    let mut unnamed = Vec::new();
+    let at = begin_ask(&mut unnamed, &AskHead { call_id: 0, ..ask_head(AskKind::Write, 1) });
+    put_ask_write(&mut unnamed, Type::Remove, &[Step::Text("u1")], &[], None, None, Guard::None);
+    end_message(&mut unnamed, at, 0).unwrap();
+    cases.push((unnamed, Refused::BadCount));
+    let mut unnamed = Vec::new();
+    let at = begin_ask(&mut unnamed, &AskHead { call_id: 0, ..ask_head(AskKind::Call, 0) });
+    put_call(&mut unnamed, "ping", &value(&Value::Null));
+    end_message(&mut unnamed, at, 0).unwrap();
+    cases.push((unnamed, Refused::BadCount));
+    // A deriver's marked write counts its attempts as any write does.
+    let mut unnamed = Vec::new();
+    let at = begin_ask(&mut unnamed, &AskHead { stream: DERIVER, call_id: 0, ..ask_head(AskKind::Write, 1) });
+    put_ask_marked_write(&mut unnamed, Type::Remove, &[Step::Text("o:u1")], &[], None, None, Guard::None);
+    end_message(&mut unnamed, at, 0).unwrap();
+    cases.push((unnamed, Refused::BadCount));
+    // The call id is checked with the count, before the path: a write with
+    // a path, and a call with field steps and no row key.
+    let mut unnamed = Vec::new();
+    let at = begin_ask(&mut unnamed, &AskHead { call_id: 0, path: &path, ..ask_head(AskKind::Write, 1) });
+    put_ask_write(&mut unnamed, Type::Remove, &[Step::Text("u1")], &[], None, None, Guard::None);
+    end_message(&mut unnamed, at, 0).unwrap();
+    cases.push((unnamed, Refused::BadCount));
+    let mut no_row = Vec::new();
+    put_key(&mut no_row, &[], &[Step::Text("cart")]);
+    let mut unnamed = Vec::new();
+    let at = begin_ask(&mut unnamed, &AskHead { call_id: 0, path: &no_row, ..ask_head(AskKind::Call, 0) });
+    put_call(&mut unnamed, "add", &value(&Value::Null));
+    end_message(&mut unnamed, at, 0).unwrap();
+    cases.push((unnamed, Refused::BadCount));
     // A root call with a number; a call with field steps and no row key.
     let mut root = Vec::new();
     let at = begin_ask(&mut root, &AskHead { number: 1, floor: 0, before: 0, ..ask_head(AskKind::Call, 0) });
@@ -678,6 +717,15 @@ fn each_refusal_is_named() {
     let mut hint = Vec::new();
     let check = Some(Check { name: "orders", version: 1, incarnation: 0 });
     let at = begin_ask(&mut hint, &AskHead { check, number: 0, floor: 0, before: 0, ..ask_head(AskKind::Hint, 0) });
+    end_message(&mut hint, at, 0).unwrap();
+    cases.push((hint, Refused::NotZero));
+    // A hint is no attempt, so its call id is 0.
+    let mut hint = Vec::new();
+    let check = Some(Check { name: "orders", version: 1, incarnation: 0 });
+    let at = begin_ask(
+        &mut hint,
+        &AskHead { resource: [0; 16], check, number: 0, floor: 0, before: 0, call_id: 1, ..ask_head(AskKind::Hint, 0) },
+    );
     end_message(&mut hint, at, 0).unwrap();
     cases.push((hint, Refused::NotZero));
     // Stages 1 and 2 on each kind of ask, and on an answer: named, not
@@ -772,7 +820,7 @@ fn each_refusal_is_named() {
     assert!(again(&members(&[1, 2])).is_ok());
     cases.push((members(&[2, 1]), Refused::BadLayout));
     cases.push((members(&[1, 1]), Refused::BadLayout));
-    // SUB: a selector, a partition's, a mode, a one-time read in log mode,
+    // SUB: a selector, a partition's link, a mode, a one-time read in log mode,
     // an empty key, a cursor out of order, a slot past 4,095, a count past
     // 4,096.
     let sub = |selector: u8, mode: u8, cursor: &[u8], key: &[u8]| {
@@ -785,8 +833,35 @@ fn each_refusal_is_named() {
     };
     assert!(again(&sub(1, 1, &[0], &[])).is_ok());
     cases.push((sub(4, 1, &[0], &[]), Refused::BadCode));
-    // A partition's link, with its key: slice 4's.
-    cases.push((sub(2, 1, &[0], &[1, 1, 1, b'a']), Refused::BadCode));
+    // A partition's link (V5-49 item 3): state mode, its key, its cursor
+    // its one slot or none; its log read is not built, and a cursor of two
+    // slots never fits.
+    assert!(again(&sub(2, 1, &[0], &[1, 1, 1, b'a'])).is_ok());
+    assert!(again(&sub(2, 1, &[1, 3, 0, 0, 1], &[1, 1, 1, b'a'])).is_ok());
+    cases.push((sub(2, 2, &[0], &[1, 1, 1, b'a']), Refused::BadCode));
+    cases.push((sub(2, 1, &[2, 3, 0, 0, 1, 9, 0, 0, 1], &[1, 1, 1, b'a']), Refused::BadCursor));
+    cases.push((sub(2, 1, &[0], &[0]), Refused::EmptyKey));
+    cases.push((sub(2, 1, &[0], &[2, 1, 1, b'a', 1, 1, b'b']), Refused::BadCount));
+    // The writer writes what it is given: two slots on a partition's link
+    // go out, and the reader refuses them.
+    let mut two = Vec::new();
+    put_sub(
+        &mut two,
+        5,
+        &RES,
+        flow::PARTITION,
+        flow::STATE,
+        0,
+        &[(3, v(0, 1)), (9, v(0, 1))],
+        Some(&[Step::Text("a")]),
+    )
+    .unwrap();
+    assert_eq!(again(&two), Err(Refused::BadCursor));
+    // The cursor is read and checked before the key.
+    cases.push((sub(2, 1, &[2, 3, 0, 0, 1, 9, 0, 0, 1], &[2, 1, 1, b'a', 1, 1, b'b']), Refused::BadCursor));
+    // Only a partition's link names one slot: a one-time read's cursor is
+    // not limited.
+    assert!(again(&sub(3, 1, &[2, 3, 0, 0, 1, 9, 0, 0, 1], &[1, 1, 1, b'a'])).is_ok());
     cases.push((sub(1, 3, &[0], &[]), Refused::BadCode));
     cases.push((sub(3, 2, &[0], &[1, 1, 1, b'a']), Refused::BadCode));
     cases.push((sub(3, 1, &[0], &[0]), Refused::EmptyKey));

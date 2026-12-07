@@ -1,8 +1,8 @@
-= {"form":"sub","refused":"BadCode"}
+= {"form":"sub","sub":"6","resource":"07070707070707070707070707070707","selector":"2","mode":"1","group":"0","cursor":[],"key":[["text","eu"]]}
 30                                               # SHAPES 7.2 field 1 verb: 0x30, SUB (11.1)
 00                                               # SHAPES 7.2 field 2 flags: none
 1b 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 27 bytes of body
-04                                               # SHAPES 7.6 SUB field 1 sub number: 4
+06                                               # SHAPES 7.6 SUB field 1 sub number: 6
 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 7.6 SUB field 2 resource id: id16
 02                                               # SHAPES 7.6 SUB field 3 selector kind: 2 (11.8)
 01                                               # SHAPES 7.6 SUB field 4 mode: 1, state

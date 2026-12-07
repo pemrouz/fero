@@ -73,8 +73,10 @@ holds each order. The server's design, 2.1, says why.
 
 - `#![no_std]`, with `alloc`. No outside crates. It depends on `raft`,
   `kernel` (with its `switch` and `tally` features), `wire` and `rule`
-  (with its `switch`); a test also uses `wire`, to check that the world's
-  slot is the one SHAPES gives (`tests/slot.rs`). The manifest holds
+  (with its `switch`); two tests also use `wire`, one to check that the
+  world's slot is the one SHAPES gives (`tests/slot.rs`), one to hold a
+  hand-in's two readers to each other (`tests/hand_readers.rs`). The
+  manifest holds
   nothing more: no dev, build or target dependency, no crate under another
   name, no build script, and no `path` in `[lib]`, so the crate's root is
   `src/lib.rs`.
@@ -115,7 +117,9 @@ holds each order. The server's design, 2.1, says why.
   types would see it. Neither the plain model nor its codec names
   the `wire` or `kernel` crate, and no path-side file names the plain
   model or its codec.
-- Of the tests, only `tests/slot.rs` takes from `wire`. `tests/kernel_path.rs`
+- Of the tests, only `tests/slot.rs` and `tests/hand_readers.rs` take from
+  `wire`, and the second takes only a hand-in's reader and the room for
+  keys it reads into. `tests/kernel_path.rs`
   runs the kernel's path in the world and names no `wire` or `kernel` item:
   since step B8 a writes-only seed runs whole on it, three of `base` and
   one of each other configuration, with the same count of events and the
@@ -175,8 +179,9 @@ file as the compiler does: a word in a string, a character or a comment is
 not code, and a file whose string or block comment never closes is
 reported. It leaves out only a file's unit test module, so a test-only
 item, such as a method under `#[cfg(test)]`, never hides the shipped lines
-below it. It also reads the test files: none but the slot test names the
-`wire` crate, and none names the `kernel` crate (since step B1's review),
+below it. It also reads the test files: none but the slot test and the
+test of a hand-in's two readers names the `wire` crate, and none names
+the `kernel` crate (since step B1's review),
 so a test reaches the kernel only through `sim`'s own code: the world's
 path, or the event tables' public `kernel_events::Bench`, which holds a
 kernel group. It is a scan of words, as the `wire` check is: outside a
@@ -204,7 +209,13 @@ checks in its own order, so bytes with more than one fault may get
 another name from it than from `wire`; the two must refuse the same
 bytes *(measured once outside the repo, by the review of step A5's fixes:
 no input of more than 9 million was taken by one reader and refused by
-the other)*. `tests/shapes_world.rs` runs the world
+the other)*. For a hand-in the two are held to it on every run:
+`tests/hand_readers.rs` makes 1.2 million seeded hand-ins, each legal or
+bent past one or more of the page's laws on purpose, writes each with the
+plain writer, changes, cuts or adds a byte in one of four, and reads the
+bytes with both readers. They must take the same bytes and refuse the
+same bytes, and a hand-in bent past no law must be taken. A refusal's
+code is drawn from the whole byte. `tests/shapes_world.rs` runs the world
 with `Bytes::Shapes` before the kernel's path exists, on a test-only path
 that runs the model's path and speaks SHAPES at its edge: it turns each
 batch into SHAPES's form, finding the next offset from the log's bytes at a
