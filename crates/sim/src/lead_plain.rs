@@ -343,7 +343,9 @@ fn tree_from(v: Value) -> Tree {
         Value::Int(i) => Tree::Int(i64::from(i)),
         Value::Text(s) => Tree::Text(s),
         Value::Object(fs) => Tree::Object(fs.into_iter().map(|(k, v)| (k, tree_from(v))).collect()),
-        Value::Array(_) | Value::Bytes(_) => panic!("plain: a SHAPES value kind that is not in the model"),
+        Value::Float(_) | Value::Array(_) | Value::Bytes(_) => {
+            panic!("plain: a SHAPES value kind that is not in the model")
+        }
     }
 }
 

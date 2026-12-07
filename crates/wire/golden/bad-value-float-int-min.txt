@@ -1,0 +1,3 @@
+= {"form":"value","refused":"IntAsFloat"}
+06                       # SHAPES 4 tag 6 float
+00 00 00 00 00 00 e0 c1  # SHAPES 4 float: -2147483648, the smallest i32, 0xc1e0000000000000: refused

@@ -69,8 +69,8 @@ pub(crate) enum Spot {
 /// What a record is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
-    /// A change of type update: a whole-row set or a field write.
-    Update,
+    /// A change of type update: a whole-row set or a field write; true when its value holds bytes.
+    Update(bool),
     /// A change of type remove: a whole remove or a field remove.
     Remove,
     /// A remove of nothing: an outcome with no change (`judged-writes.4`).
@@ -116,7 +116,7 @@ impl Row {
     /// The answer this record gives the ask that made it.
     fn answer(&self, reply: Reply, copy: u64) -> Answer {
         let (code, version, current) = match self.kind {
-            Kind::Update | Kind::Remove | Kind::Nothing => (0, Some(self.version), None),
+            Kind::Update(_) | Kind::Remove | Kind::Nothing => (0, Some(self.version), None),
             Kind::Refusal(code) => (code, None, (code == CONFLICT).then_some(self.version)),
         };
         Answer { reply, copy, code, version, current, skipped: false, server: None }
@@ -199,7 +199,7 @@ impl Tail {
             Kind::Refusal(_) => rule!("writer-judging.2", true, off = false),
             // A taken write's answer, and a remove of nothing's, leave once
             // their record has committed. Off, they go at once (X5).
-            Kind::Update | Kind::Remove | Kind::Nothing => rule!("writer-judging.10", true, off = false),
+            Kind::Update(_) | Kind::Remove | Kind::Nothing => rule!("writer-judging.10", true, off = false),
         };
         if waits {
             row.reply = Some((reply, copy));

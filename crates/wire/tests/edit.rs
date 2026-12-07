@@ -360,9 +360,10 @@ fn bytes_that_do_not_parse_are_refused_by_name() {
         (&[0x08, 0x01], Refused::PastEnd),
         (&[0x08, 0x00, 0x01], Refused::Trailing),
         (&[0x01, 0x01], Refused::Trailing),
-        (&[0x06, 0, 0, 0, 0, 0, 0, 0, 0], Refused::FloatNotYet),
+        (&[0x06, 0, 0, 0, 0, 0, 0, 0, 0], Refused::IntAsFloat),
         (&[0x00], Refused::BadTag),
-        (&[0x08, 0x01, 0x01, 0x61, 0x06], Refused::FloatNotYet),
+        (&[0x08, 0x01, 0x01, 0x61, 0x06], Refused::PastEnd),
+        (&[0x08, 0x01, 0x01, 0x61, 0x06, 0, 0, 0, 0, 0, 0, 0xf8, 0xff], Refused::OtherNan),
         (&[0x09, 0x02, 0x01], Refused::PastEnd),
     ];
     for (row, why) in cases {
@@ -373,7 +374,8 @@ fn bytes_that_do_not_parse_are_refused_by_name() {
     // The new value is read too.
     let row = enc(&obj(&[]));
     assert_eq!(set_at(&row, &[s("x")][..], &[0x01, 0x01], &mut out), Err(Refused::Trailing));
-    assert_eq!(set_at(&row, &[s("x")][..], &[0x06], &mut out), Err(Refused::FloatNotYet));
+    assert_eq!(set_at(&row, &[s("x")][..], &[0x06], &mut out), Err(Refused::PastEnd));
+    assert_eq!(set_at(&row, &[s("x")][..], &[0x06, 0, 0, 0, 0, 0, 0, 0xf0, 0x3f], &mut out), Err(Refused::IntAsFloat));
     assert_eq!(set_at(&row, &[s("x")][..], &[], &mut out), Err(Refused::PastEnd));
     assert_eq!(out, [BEFORE]);
 }
@@ -466,6 +468,8 @@ enum Js {
     Null,
     Bool(bool),
     Num(i64),
+    /// A number that is not an int, as `f64::to_bits` gives it.
+    Float(u64),
     Text(Vec<u16>),
     Object(Vec<(String, Js)>),
     Array(Vec<Js>),
@@ -478,6 +482,7 @@ fn js(v: &Value) -> Js {
         Value::Undefined => Js::Undefined,
         Value::Bool(b) => Js::Bool(*b),
         Value::Int(i) => Js::Num(i64::from(*i)),
+        Value::Float(bits) => Js::Float(*bits),
         Value::Text(s) => Js::Text(s.encode_utf16().collect()),
         Value::Object(f) => Js::Object(f.iter().map(|(k, v)| (k.clone(), js(v))).collect()),
         Value::Array(a) => Js::Array(a.iter().map(js).collect()),
@@ -492,6 +497,7 @@ fn to_value(v: &Js) -> Value {
         Js::Null => Value::Null,
         Js::Bool(b) => Value::Bool(*b),
         Js::Num(n) => Value::Int(i32::try_from(*n).unwrap()),
+        Js::Float(bits) => Value::Float(*bits),
         Js::Text(u) => Value::Text(String::from_utf16_lossy(u)),
         Js::Object(f) => Value::Object(f.iter().map(|(k, v)| (k.clone(), to_value(v))).collect()),
         Js::Array(a) => Value::Array(a.iter().map(to_value).collect()),
@@ -548,9 +554,17 @@ fn leaf(row: &Js, path: &[String]) -> Js {
 }
 
 /// `Object.is`, for a new value: an object, an array or bytes written is
-/// never one already held.
+/// never one already held. Two floats are read as JavaScript reads them,
+/// as numbers: any two NaNs are the same, whatever their bits, and -0 is
+/// not 0 (an int here, so never a float).
 fn object_is(a: &Js, b: &Js) -> bool {
-    !is_object(a) && !is_object(b) && a == b
+    match (a, b) {
+        (Js::Float(x), Js::Float(y)) => {
+            let (x, y) = (f64::from_bits(*x), f64::from_bits(*y));
+            (x.is_nan() && y.is_nan()) || x.to_bits() == y.to_bits()
+        }
+        _ => !is_object(a) && !is_object(b) && a == b,
+    }
 }
 
 /// `shallowCopy` (199), as `pathCopy` calls it, with the kernel's split:
@@ -705,7 +719,17 @@ impl Rng {
             0 => Value::Null,
             1 => Value::Undefined,
             2 => Value::Bool(self.below(2) == 1),
-            3 | 4 => Value::Int(*self.pick(&[0, 1, 2, 3, -1, 200, 4096])),
+            3 => Value::Int(*self.pick(&[0, 1, 2, 3, -1, 200, 4096])),
+            // -0, a NaN, 1.5, the infinities, 2^31 and the largest number.
+            4 => Value::Float(*self.pick(&[
+                0x8000_0000_0000_0000,
+                0x7ff8_0000_0000_0000,
+                0x3ff8_0000_0000_0000,
+                0x7ff0_0000_0000_0000,
+                0xfff0_0000_0000_0000,
+                0x41e0_0000_0000_0000,
+                0x7fef_ffff_ffff_ffff,
+            ])),
             5 | 6 => t(self.pick(&["", "a", "ab", "\u{e9}", "a\u{1f600}", "length"])),
             7 => Value::Bytes(self.pick::<&[u8]>(&[&[], &[1], &[1, 2], &[0, 255, 3]]).to_vec()),
             8..=10 => {
@@ -1139,4 +1163,43 @@ fn a_change_read_from_bytes_edits_as_its_steps_do() {
         }
     }
     assert!(walked > 5_000, "{walked}");
+}
+
+/// The float's leaf, as `data` 5's `Object.is` reads it (SHAPES 4, 10.6;
+/// the kernel's design 7.2, closed at step B11): a NaN written over a NaN
+/// leaves the row as it was, and so does -0 over -0; -0 over 0 and 0 over
+/// -0 are changes. The strict read takes a NaN in one form of bits only,
+/// so a compare of bytes gives each of these, and no other NaN can be
+/// written over one.
+#[test]
+fn a_nan_over_a_nan_is_the_same_and_minus_zero_is_not_zero() {
+    let (nan, minus_zero, zero) = (Value::Float(0x7ff8_0000_0000_0000), Value::Float(0x8000_0000_0000_0000), n(0));
+    let leaf = [s("x")];
+    let cases = [
+        (&nan, &nan, Edit::Same),
+        (&minus_zero, &minus_zero, Edit::Same),
+        (&minus_zero, &zero, Edit::Changed),
+        (&zero, &minus_zero, Edit::Changed),
+        (&nan, &minus_zero, Edit::Changed),
+    ];
+    for (held, new, want) in cases {
+        let row = enc(&obj(&[("x", held.clone())]));
+        let mut out = Vec::new();
+        assert_eq!(set_at(&row, &leaf[..], &enc(new), &mut out), Ok(want), "{held:?} {new:?}");
+        assert_eq!(leaf_at(&row, &leaf[..]).unwrap().is(&enc(new)), want == Edit::Same, "{held:?} {new:?}");
+        let span = leaf_span(&row, &leaf[..], &enc(new)).unwrap();
+        assert_eq!(span == Span::Same, want == Edit::Same, "{held:?} {new:?}");
+        if want == Edit::Changed {
+            assert_eq!(out, enc(&obj(&[("x", new.clone())])));
+        }
+    }
+    // A NaN in another form never reads, so it is never written over one.
+    let row = enc(&obj(&[("x", nan.clone())]));
+    let other = enc(&Value::Float(0x7ff8_0000_0000_0001));
+    assert_eq!(set_at(&row, &leaf[..], &other, &mut Vec::new()), Err(Refused::OtherNan));
+    assert_eq!(leaf_span(&row, &leaf[..], &other), Err(Refused::OtherNan));
+    // Below a float, as below an int, a write makes a clean `{}`.
+    let mut out = Vec::new();
+    assert_eq!(set_at(&row, &[s("x"), s("y")][..], &enc(&n(1)), &mut out), Ok(Edit::Changed));
+    assert_eq!(out, enc(&obj(&[("x", obj(&[("y", n(1))]))])));
 }

@@ -45,20 +45,20 @@
 use rule::rule;
 use wire::ask::{AskParts, Guard};
 use wire::change::Type;
-use wire::edit::names_inherited;
+use wire::edit::{leaf_at, names_inherited};
 use wire::num::ix;
 use wire::record::{Numbers, Outcome, MARK_STREAM};
-use wire::value::{depth, find_tag, ARRAY, BYTES, DEPTH_MAX};
-use wire::Version;
+use wire::value::{depth, BYTES, DEPTH_MAX};
+use wire::{Refused, Version};
 
 use crate::batch::{Put, Written};
 use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects, Verdict};
-use crate::end::{after, end_of, At, Store, Warmed};
+use crate::end::{after, bytes_after, end_of, At, Store, Warmed};
 use crate::group::Group;
 use crate::index::Id;
 use crate::input::Ask;
-use crate::place::KeyWords;
+use crate::place::{KeyWords, INLINE};
 use crate::streams::{committed, Kept, Side};
 use crate::tail::{Kind, Row, Spot, BATCH};
 #[cfg(feature = "tally")]
@@ -169,8 +169,7 @@ impl Group {
             return;
         }
         if left_out(p) {
-            fx.answers.push(answer(ask, LEFT_OUT, None, None, false));
-            judged(fx, Verdict::Refused(LEFT_OUT), None, mark);
+            leave_out(ask, mark, fx);
             return;
         }
         let remove = ch.ty() == Type::Remove;
@@ -190,6 +189,12 @@ impl Group {
             }
         }
         let numbers = Numbers { stream: p.stream, number: p.number, floor: p.floor };
+        // A field write that may step below bytes by a name that is not an
+        // index or `length` is left out, as `left_out`'s asks are (2.5).
+        if !whole && !remove && end.here && self.below_bytes(c, end.at, ch.path()) {
+            leave_out(ask, mark, fx);
+            return;
+        }
         // The shape check, before the guard: a field write to a row not
         // there. Off, the field write is taken.
         if rule!("judged-writes.6", !whole && !remove && !end.here, off = false) {
@@ -217,19 +222,27 @@ impl Group {
         touch!(self.tally, seqs, 8);
         let v = version_of(w.seq);
         let mut spot = spot_of(end.at);
+        let holds = ch.holds(BYTES);
         if let Some((ve, here)) = after(end.here, whole, remove, v) {
             match end.at {
                 At::Row(r) => {
-                    c.place_mut(r).set_end(ve, here);
+                    let p = c.place_mut(r);
+                    let settled = p.end() == p.applied();
+                    let bytes = bytes_after(p.bytes_pending(), settled, whole, remove, holds);
+                    p.set_end(ve, here);
+                    p.set_bytes_pending(bytes);
                     // Word 1 and word 4 (DESIGN 2.3).
                     touch!(self.tally, places, 16);
                 }
                 At::Overlay(o) => {
+                    let bytes = bytes_after(self.overlay.bytes(o), false, whole, remove, holds);
                     self.overlay.set_end(o, ve, here);
+                    self.overlay.set_bytes(o, bytes);
                     touch!(self.tally, overlay, 0);
                 }
                 At::Hole(hole) => {
                     let id = self.overlay.put(key.key(), h, ve, here);
+                    self.overlay.set_bytes(id, holds);
                     self.index.put(hole, Id::Overlay(id));
                     spot = Spot::Overlay(id);
                     touch!(self.tally, overlay, 0);
@@ -242,7 +255,7 @@ impl Group {
         self.streams.note(sid, Side::End, p.floor, kept, true);
         // The mark and the kept answer.
         touch!(self.tally, streams, 8 + size::<Kept>());
-        let kind = if remove { Kind::Remove } else { Kind::Update };
+        let kind = if remove { Kind::Remove } else { Kind::Update(holds) };
         self.keep(ask, slot, sid, &numbers, kind, spot, w, v, fx);
         judged(fx, Verdict::Taken(v), Some(v), p.number);
     }
@@ -416,13 +429,39 @@ fn left_out(p: &AskParts<'_>) -> bool {
         return true;
     }
     let Some(value) = ch.value() else { return false };
-    if !matches!(find_tag(value, &[ARRAY, BYTES]), Ok(None)) {
-        return true;
-    }
     // A whole-row value read strictly nests 60 deep at most; a field write
     // adds an object for each step of its path.
     let steps = ch.path().left();
     steps > 0 && depth(value).map_or(true, |d| steps.saturating_add(u64::from(d)) > u64::from(DEPTH_MAX))
+}
+
+impl Group {
+    /// Whether a field write on a key there at the log end, found at `at`,
+    /// may step below bytes by a name that is not an index or `length`,
+    /// which `wire`'s edits refuse (`Inherited`) and `data` 5 does not
+    /// (3.6, 7.2). The judge holds no log-end value, so it reads the
+    /// applied value, and refuses whenever a record judged past it may hold
+    /// bytes: a key in the overlay, or a place whose `bp` is set while its
+    /// log end is past its applied version. With neither, and no bytes in
+    /// the applied value (`ba` clear), it walks nothing. So it never takes
+    /// such a write, and may refuse one the log end would take.
+    fn below_bytes<'s>(&self, c: &Chunks, at: At, path: impl wire::edit::FieldPath<'s>) -> bool {
+        match at {
+            At::Row(r) => {
+                let p = c.place(r);
+                if p.bytes_pending() && p.end() != p.applied() {
+                    return true;
+                }
+                if !p.bytes_applied() {
+                    return false;
+                }
+                let mut room = [0; ix(INLINE)];
+                matches!(leaf_at(p.value_in(&self.big, &mut room), path), Err(Refused::Inherited))
+            }
+            At::Overlay(o) => self.overlay.bytes(o),
+            At::Hole(_) => false,
+        }
+    }
 }
 
 /// A record's version: its slot sequence under epoch 0 (`row-version.1`).
@@ -431,6 +470,13 @@ fn version_of(seq: u64) -> Version {
         Ok(v) => v,
         Err(why) => panic!("row-version.1: a slot's sequence {seq} has no version: {why:?}"),
     }
+}
+
+/// Refuses `ask` at once by [`LEFT_OUT`], with no record and no change to
+/// the log end; `mark` is its stream's.
+fn leave_out(ask: &Ask<'_>, mark: u64, fx: &mut Effects) {
+    fx.answers.push(answer(ask, LEFT_OUT, None, None, false));
+    judged(fx, Verdict::Refused(LEFT_OUT), None, mark);
 }
 
 /// An answer to `ask`.
