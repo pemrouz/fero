@@ -604,5 +604,7 @@ kernel` alone as well (DESIGN 5.4, gate 2).
     node tools/kernel-switch.mjs
 
 The second line runs `row-store.1`'s bite test too; alone, it is
-`cargo test --release -p kernel --features switch --test store`. The
+`cargo test --release -p kernel --features switch --test store`. It
+runs the bites of Node's nine markers too, in `tests/node.rs` and
+`tests/tape.rs`; alone, `--features switch --test node --test tape`. The
 third is CP1 alone, as DESIGN 5.4's gate 12 runs it.
