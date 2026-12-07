@@ -547,7 +547,8 @@ impl Log {
 
 /// Seeded runs of log readers on a small ring: batches and Raft's empty
 /// entries applied, the log cut below the last applied index, readers from
-/// now, from the fold, from the floors or from an older place, some ended,
+/// now, from the fold, from the floors, from an older place or from a place
+/// of their own in each slot, some ended,
 /// Node feeding each a few entries a round. In the end each reader still
 /// there got every batch it is owed, once and in index order; one that
 /// ended `expired` got a first part of them, and ended only when the log
@@ -593,10 +594,13 @@ fn seeded_log(r: &mut Seeds, cap: u64) -> Result<(), String> {
             }
             5 if log.readers.len() < 10 => {
                 let applied = len64(&log.entries);
-                let mut cursor: Vec<(u16, u64)> = match r.below(4) {
+                let mut cursor: Vec<(u16, u64)> = match r.below(5) {
                     0 => Vec::new(),
                     1 => seqs.iter().map(|(&s, &q)| (s, q)).collect(),
                     2 => l.floors(G),
+                    // Each slot at its own place, so the cursor is ahead of
+                    // the log in some slots and behind in others.
+                    3 => seqs.iter().map(|(&s, &q)| (s, r.below(q + 1))).collect(),
                     _ => {
                         let mut at: BTreeMap<u16, u64> = seqs.keys().map(|&s| (s, 0)).collect();
                         for i in 1..=r.below(applied + 1) {
