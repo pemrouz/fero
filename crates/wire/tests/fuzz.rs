@@ -28,8 +28,11 @@
 //! and STATUS keeps the run. Any input it finds that fails is a bug, fixed
 //! with a test of its own that holds that input.
 
-use std::collections::BTreeMap;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+extern crate alloc;
+
+use alloc::collections::BTreeMap;
+use core::panic::AssertUnwindSafe;
+use std::panic::catch_unwind;
 
 use wire::ask::{put_ask_write, Guard};
 use wire::batch::{begin, read, seal, Head};
@@ -370,7 +373,11 @@ fn the_fuzz_loop() {
         check_frames(&noise, round, &mut seen);
         last = b;
     }
-    println!("fuzz: {rounds} rounds, {} reads taken, refused {:?}", seen.accepted, seen.refused);
+    // The reading of the run, which a long run's line in STATUS keeps.
+    #[allow(clippy::print_stdout)]
+    {
+        println!("fuzz: {rounds} rounds, {} reads taken, refused {:?}", seen.accepted, seen.refused);
+    }
     // The loop reaches the float's refusals and cuts short, so its checks
     // mean something there.
     if rounds >= 4_000 {
