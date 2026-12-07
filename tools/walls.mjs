@@ -4,33 +4,36 @@
 //   node tools/walls.mjs                 check the repo; ends "ok walls: ..."
 //   node tools/walls.mjs --root <dir>    check a copy laid out like the repo
 //   node tools/walls.mjs --selftest      plant each break in a small tree; every plant must
-//                                        break its wall and no other, every allowed form
+//                                        break its walls and no other, every allowed form
 //                                        must pass, and the clean tree must pass
 //
-// The four walls, as the server page draws them:
+// The four walls, as the server page draws them and its gate 14 reads them:
 //   1. server/ and client/ never import world/, the test world; client/ never imports server/,
-//      since a browser loads client/ alone.
+//      since a browser loads client/ alone; and no file but a test imports a test/ folder, since
+//      tests are the world's own.
 //   2. Only server/line.ts names the line: in server/, but its test/ folders, no other file puts
 //      one in place (installLine, uninstallLine, by name or by taking line.ts whole) or loads
-//      native code (a .node or .wasm file, a path into crates/, dlopen, createRequire,
-//      getBuiltinModule, or `process` used as anything but `process.<name>`), so the line has
-//      one way in. Only server/backing.ts imports `data`: the package, a path that leaves the
-//      repo, or a client file that re-exports one.
+//      native code (a .node or .wasm file, a path into crates/, a loader), so the line has one
+//      way in. Only server/backing.ts imports `data`: the package, a path that leaves the repo,
+//      or a client file that re-exports a name of data's that the server file takes.
 //   3. Only client/src/world.ts reads a clock, a random source or a timer: the recorder page's
 //      clock lint (tools/clock-lint.mjs), run here as it is.
 //   4. Only three places ask whether a world is on: client/src/world.ts, which says; server/
 //      line.ts, the line's install; server/open.ts, the open's binding check. No other file
-//      names `worldOn`. No file takes world.ts whole (`import * as`, `import()`, `export *`,
-//      as types too) or takes its `install` or `uninstall`, which put a world in place: the
-//      three that ask included. world/ and every test/ folder are the world's own and are left
-//      out of this wall.
+//      names `worldOn`, and in those it is only called or imported; `binds`, the binding check,
+//      is named only in world.ts and open.ts. No file takes world.ts whole (`import * as`,
+//      `import()`, `export *`, as types too) or takes its `install` or `uninstall`, the three
+//      that ask included. world/ and every test/ folder are the world's own and left out.
 //
-// What it reads ("read" below): every file of server/ and client/, hidden folders too. Code
-// there is .ts, and no file is a link. Each import names one plain string: a relative path
-// with no `\`, `%`, `?` or `#`, a Node built-in, or `data`. No `import()` or `require()` takes
-// a path made at run time, and no file names `Worker` or reaches a global by `[...]`, which
-// load code by a path it cannot read. A file outside the three folders that one of theirs
-// imports is followed, and its imports count as the importer's. Code is read through
+// What it reads ("read" below; in server/ but its tests, the loaders are wall 2's): every file of
+// server/ and client/. Each is .ts, .json or .md; none is a link, hidden, or in node_modules (in
+// world/ too). Each import names one plain string: a relative path with no `\`, `%`, `?` or `#`
+// that lands in server/ or client/ (world/ is wall 1's; crates/ and outside the repo are wall
+// 2's), a Node built-in, or `data`. No import() or require() takes a path made at run time. No
+// file but line.ts names a loader (Worker, SharedWorker, importScripts, createRequire,
+// getBuiltinModule, dlopen, or process's binding, _linkedBinding and mainModule); globalThis,
+// global, self, window and process are used only as `X.<name>`, and a built-in taken whole or by
+// default only so. A name taken in an import counts as a name named. Code is read through
 // rule-scan's `mask`, so a name in a comment or a string is no name.
 import fs from 'node:fs'
 import os from 'node:os'
@@ -44,42 +47,48 @@ import { lint as clockLint } from './clock-lint.mjs'
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const CHECKED = ['server', 'client']
 const CODE = /\.(?:[cm]?[jt]s|[jt]sx)$/
+const KEPT = /\.(?:json|md)$/
 const WORLD_FILE = 'client/src/world.ts'
 const LINE_FILE = 'server/line.ts'
+const OPEN_FILE = 'server/open.ts'
 const BACKING = 'server/backing.ts'
-const ASKS = new Set([WORLD_FILE, LINE_FILE, 'server/open.ts'])
+const ASKS = new Set([WORLD_FILE, LINE_FILE, OPEN_FILE])
+const BINDS = new Set([WORLD_FILE, OPEN_FILE])
 const TEST = /^(?:server|client)\/(?:.*\/)?test\//
 const BUILTIN = new Set(builtinModules)
-// Names in server/ that reach the line's install or native code, but in line.ts.
-const LINE_NAMES = ['installLine', 'uninstallLine', 'dlopen', 'createRequire', 'getBuiltinModule', 'Reflect']
-// Names in server/ and client/ that load code by a path the walls cannot read.
-const LOADERS = ['Worker', 'SharedWorker', 'importScripts']
-const GLOBALS = ['globalThis', 'global', 'self', 'window', 'process', 'module', 'require']
+const LOADERS = ['Worker', 'SharedWorker', 'importScripts', 'createRequire', 'getBuiltinModule', 'dlopen']
+const PROCESS_LOADERS = ['binding', '_linkedBinding', 'mainModule']
+const GLOBALS = ['globalThis', 'global', 'self', 'window', 'process']
 
 const under = (p, dir) => p !== null && (p === dir || p.startsWith(`${dir}/`))
 const lineOf = (text, at) => text.slice(0, at).split('\n').length
 
-// Every file under server/ and client/, as { files, links, other }: code files, links, and
-// code files that are not .ts; each a path from `root` with `/`.
+// Every file under server/ and client/, as { files, bad }: the .ts files, and [file, why] for each
+// file the walls do not read (a link, a hidden name, node_modules, code that is not .ts, any other
+// kind). world/ is walked for links, hidden names and node_modules only.
 export function sources(root) {
-  const files = [], links = [], other = []
-  const walk = rel => {
+  const files = [], bad = []
+  const walk = (rel, checked) => {
     for (const name of fs.readdirSync(path.join(root, rel))) {
-      if (name === 'node_modules') continue
       const r = `${rel}/${name}`
       const st = fs.lstatSync(path.join(root, r))
-      if (st.isSymbolicLink()) links.push(r)
-      else if (st.isDirectory()) walk(r)
-      else if (st.isFile() && CODE.test(name)) (name.endsWith('.ts') && !/\.[cm]ts$/.test(name) ? files : other).push(r)
+      if (st.isSymbolicLink()) bad.push([r, 'a link: the walls follow no link'])
+      else if (name.startsWith('.')) bad.push([r, 'a hidden file or folder: the type check and the tests skip it'])
+      else if (name === 'node_modules') bad.push([r, 'a node_modules folder: the walls read no package'])
+      else if (st.isDirectory()) walk(r, checked)
+      else if (!checked) continue
+      else if (name.endsWith('.ts') && !/\.[cm]ts$/.test(name)) files.push(r)
+      else if (CODE.test(name)) bad.push([r, 'code that is not .ts: server/ and client/ hold TypeScript as .ts'])
+      else if (!KEPT.test(name)) bad.push([r, 'a file that is not .ts, .json or .md'])
     }
   }
-  for (const r of CHECKED) if (fs.existsSync(path.join(root, r))) walk(r)
-  return { files: files.sort(), links: links.sort(), other: other.sort() }
+  for (const r of [...CHECKED, 'world']) if (fs.existsSync(path.join(root, r))) walk(r, r !== 'world')
+  return { files: files.sort(), bad: bad.sort((x, y) => x[0].localeCompare(y[0])) }
 }
 
 // The end of the string that starts at `k` (its opening quote), or -1 when it is no plain
 // literal (a template with `${`).
-const stringEnd = (src, strings, k) => {
+const stringEnd = (src, k) => {
   let end = k + 1
   while (end < src.length && src[end] !== src[k]) {
     if (src[end] === '\\') end++
@@ -89,61 +98,72 @@ const stringEnd = (src, strings, k) => {
   return end < src.length ? end : -1
 }
 
-// A file's code, which places are strings, what it imports, and where it loads a path made at
-// run time: { code, strings, imports: [{ spec, line, how, names, reexport }], runtime: [line] }.
-// `how` is 'static', 'whole' (import * as, export *) or 'dynamic' (import(), require()).
+// A list in braces, as [name, alias] pairs, quotes taken off a name, `type` taken off.
+const pairs = list => list.split(',').map(n => n.trim().replace(/^type\s+/, '')).filter(Boolean).map(n => {
+  const [name, alias] = n.split(/\s+as\s+/).map(x => x.trim().replace(/^(['"])(.*)\1$/s, '$2'))
+  return [name, alias ?? name]
+})
+
+// A file's code, which places are strings, its imports, its export lists and where it loads a
+// path made at run time: { code, strings, imports, exports, defaults, runtime }. Each import is
+// { spec, line, how, pairs, bound, span, reexport }: `how` is 'static', 'whole' (import * as,
+// export *) or 'dynamic' (import(), require()); `pairs` the names in braces as [name, alias];
+// `bound` its default or namespace binding; `span` where the statement stands in the code.
 export function read(src) {
   const strings = new Uint8Array(src.length)
   const code = mask(src, false, strings)
   const imports = []
   for (let k = 0; k < src.length; k++) {
     if (!strings[k] || (k > 0 && strings[k - 1]) || !`'"\``.includes(src[k])) continue
-    const from = Math.max(0, k - 600)
-    const before = code.slice(from, k)
-    let how = ''
-    if (/(?<![\w$.])(?:import|require)\s*\(\s*$/.test(before)) how = 'dynamic'
-    else if (/(?<![\w$.])import\s+(?:type\s+)?(?:[\w$]+\s*,\s*)?\*\s*as\s+[\w$]+\s+from\s*$/.test(before)) how = 'whole'
-    else if (/(?<![\w$.])export\s+(?:type\s+)?\*\s*(?:as\s+[\w$]+\s+)?from\s*$/.test(before)) how = 'whole'
-    else if (/(?<![\w$.])(?:from|import)\s*$/.test(before)) how = 'static'
+    const before = code.slice(0, k)
+    let how = '', m = null
+    if ((m = /(?<![\w$.])(?:import|require)\s*\(\s*$/.exec(before))) how = 'dynamic'
+    else if ((m = /(?<![\w$.])import\s+(?:type\s+)?(?:([\w$]+)\s*,\s*)?\*\s*as\s+([\w$]+)\s+from\s*$/.exec(before))) how = 'whole'
+    else if ((m = /(?<![\w$.])export\s+(?:type\s+)?\*\s*(?:as\s+([\w$]+)\s+)?from\s*$/.exec(before))) how = 'whole'
+    else if ((m = /(?<![\w$.])(?:import|export)\s+(?:type\s+)?(?:([\w$]+)\s*(?:,\s*)?)?(?:\{[^{}]*\}\s*)?from\s*$/.exec(before))) how = 'static'
+    else if ((m = /(?<![\w$.])import\s*$/.exec(before))) how = 'static'
     if (!how) continue
-    const end = stringEnd(src, strings, k)
+    const end = stringEnd(src, k)
     const spec = end < 0 ? null : src.slice(k + 1, end)
-    const reexport = /(?<![\w$.])export\s+(?:type\s+)?(?:\*\s*(?:as\s+[\w$]+\s+)?|\{[^{}]*\}\s*)from\s*$/.test(before)
+    const reexport = /^export/.test(m[0])
     const braces = /\{([^{}]*)\}\s*from\s*$/d.exec(before)
-    const raw = braces ? src.slice(from + braces.indices[1][0], from + braces.indices[1][1]) : ''
-    const names = raw.split(',').map(n => n.trim().replace(/^type\s+/, '').split(/\s+as\s+/)[0].trim().replace(/^(['"])(.*)\1$/s, '$2')).filter(Boolean)
-    imports.push({ spec, line: lineOf(code, k), how, names, reexport })
+    const list = braces && braces.index >= m.index ? pairs(code.slice(braces.indices[1][0], braces.indices[1][1])) : []
+    const named = /^(?:import|export)\s+(?:type\s+)?(?:\*\s*as\s+)?([\w$]+)/.exec(m[0])
+    const bound = how === 'dynamic' || !named || named[1] === 'from' ? null : named[1]
+    imports.push({ spec, line: lineOf(code, k), how, pairs: list, bound, span: [m.index, end < 0 ? k : end], reexport })
   }
+  // Export lists with no `from`, and `export default <name>`.
+  const exports = [...code.matchAll(/(?<![\w$.])export\s+(?:type\s+)?\{([^{}]*)\}(?!\s*from)/g)].flatMap(m => pairs(m[1]))
+  const defaults = [...code.matchAll(/(?<![\w$.])export\s+default\s+([\w$]+)\s*(?:;|$)/gm)].map(m => m[1])
   // An import() or require() whose argument is not one plain string.
   const runtime = []
   for (const m of code.matchAll(/(?<![\w$.])(?:import|require)\s*\(/g)) {
     if (strings[m.index]) continue
     let j = m.index + m[0].length
     while (/\s/.test(src[j] ?? '')) j++
-    const end = `'"\``.includes(src[j] ?? '') && strings[j] ? stringEnd(src, strings, j) : -1
+    const end = `'"\``.includes(src[j] ?? '') && strings[j] ? stringEnd(src, j) : -1
     let after = end + 1
     while (end >= 0 && /\s/.test(code[after] ?? '')) after++
     if (end < 0 || !/[),]/.test(code[after] ?? '')) runtime.push(lineOf(code, m.index))
   }
-  return { code, strings, imports, runtime }
+  return { code, strings, imports, exports, defaults, runtime }
 }
 
-// Each place `word` stands as a name in code, not in a string.
-const names = (code, strings, word) => [...code.matchAll(new RegExp(`(?<![\\w$])${word}(?![\\w$])`, 'g'))].filter(m => !strings[m.index])
+// Each place `word` stands as a name in code, not in a string: [index].
+const names = (code, strings, word) => [...code.matchAll(new RegExp(`(?<![\\w$])${word.replace('$', '\\$')}(?![\\w$])`, 'g'))].map(m => m.index).filter(i => !strings[i])
 
-// What a specifier is: { kind: 'path' | 'builtin' | 'data' | 'bad', to, why }. A path's `to`
-// is where it lands from `root`, through links, or null when it leaves the repo.
+// What a specifier is: { kind: 'path' | 'builtin' | 'data' | 'bad', to, why }. A path's `to` is
+// where it lands from the root, through links, or null when it leaves the repo.
 function resolve(root, file, spec) {
   if (spec === null) return { kind: 'bad', why: 'a path made at run time' }
   if (spec.includes('\\')) return { kind: 'bad', why: `${spec}, with an escape or a \`\\\`` }
   if (spec === '.' || spec === '..' || spec.startsWith('./') || spec.startsWith('../')) {
     if (/[%?#]/.test(spec)) return { kind: 'bad', why: `${spec}, with a \`%\`, \`?\` or \`#\`` }
-    const at = path.posix.normalize(path.posix.join(path.posix.dirname(file), spec))
-    if (at.startsWith('../')) return { kind: 'path', to: null }
-    let real = path.join(root, at)
-    try { real = fs.realpathSync(real) } catch { return { kind: 'path', to: at } }
-    const rel = path.relative(fs.realpathSync(root), real).split(path.sep).join('/')
-    return { kind: 'path', to: rel.startsWith('../') || path.isAbsolute(rel) ? null : rel }
+    const realRoot = fs.realpathSync(root)
+    let at = path.resolve(realRoot, path.dirname(file), spec)
+    try { at = fs.realpathSync(at) } catch { /* not there: where it would land */ }
+    const rel = path.relative(realRoot, at).split(path.sep).join('/')
+    return { kind: 'path', to: rel === '..' || rel.startsWith('../') || path.isAbsolute(rel) ? null : rel }
   }
   if (spec.startsWith('node:') || BUILTIN.has(spec)) return { kind: 'builtin' }
   if (spec === 'data' || spec.startsWith('data/')) return { kind: 'data' }
@@ -153,11 +173,10 @@ function resolve(root, file, spec) {
 // The walls over `root`: { files, problems }, each problem "wall N: file:line: what" or
 // "read: file:line: what".
 export function walls(root) {
-  const { files, links, other } = sources(root)
+  const { files, bad } = sources(root)
   const problems = []
   const say = (wall, file, line, what) => problems.push(`${typeof wall === 'number' ? `wall ${wall}` : wall}: ${file}:${line}: ${what}`)
-  for (const l of links) say('read', l, 1, 'a link: the walls follow no link')
-  for (const o of other) say('read', o, 1, 'code that is not .ts: server/ and client/ hold TypeScript as .ts')
+  for (const [f, why] of bad) say('read', f, 1, why)
   const cache = new Map()
   const parsed = f => {
     if (!cache.has(f)) {
@@ -167,87 +186,132 @@ export function walls(root) {
     }
     return cache.get(f)
   }
-  // A client file's re-exports, followed: whether they reach `data` or leave the repo.
-  const reexportsData = (f, seen = new Set()) => {
-    if (seen.has(f)) return false
-    seen.add(f)
-    for (const i of parsed(f)?.imports ?? []) {
-      if (!i.reexport) continue
+  // The names a file exports that carry `data`: '*' for all of them.
+  const dataNames = new Map()
+  const exportsOfData = f => {
+    if (dataNames.has(f)) return dataNames.get(f)
+    const out = new Set()
+    dataNames.set(f, out)
+    const me = parsed(f)
+    if (me === null) return out
+    const locals = new Set()
+    for (const i of me.imports) {
       const r = resolve(root, f, i.spec)
-      if (r.kind === 'data' || (r.kind === 'path' && r.to === null)) return true
-      if (r.kind === 'path' && r.to !== null && CODE.test(r.to) && reexportsData(r.to, seen)) return true
+      const isData = r.kind === 'data' || (r.kind === 'path' && r.to === null)
+      const inner = !isData && r.kind === 'path' && r.to !== null && CODE.test(r.to) ? exportsOfData(r.to) : new Set()
+      if (!i.reexport) {
+        if (isData) { for (const [, alias] of i.pairs) locals.add(alias); if (i.bound) locals.add(i.bound) }
+        continue
+      }
+      if (i.how === 'whole' && i.bound === null) { if (isData) out.add('*'); else for (const n of inner) out.add(n) }
+      else if (i.how === 'whole') { if (isData || inner.size) out.add(i.bound) }
+      else for (const [name, alias] of i.pairs) if (isData || inner.has(name) || inner.has('*')) out.add(alias)
     }
-    return false
+    for (const [name, alias] of me.exports) if (locals.has(name)) out.add(alias)
+    for (const name of me.defaults) if (locals.has(name)) out.add('default')
+    return out
+  }
+  // What a tool reaches past tools/ and Node's built-ins, following tools/ only: [{ to, why }],
+  // `to` a file it lands on, or `why` it cannot be followed.
+  const reached = (from, seen = new Set()) => {
+    if (seen.has(from)) return []
+    seen.add(from)
+    const me = parsed(from)
+    if (me === null) return []
+    const out = me.runtime.map(l => ({ why: `${from}:${l} loads a path made at run time` }))
+    for (const i of me.imports) {
+      const r = resolve(root, from, i.spec)
+      if (r.kind === 'bad') out.push({ why: `${from}:${i.line} imports ${r.why}` })
+      else if (r.kind === 'data' || (r.kind === 'path' && r.to === null)) out.push({ why: `${from}:${i.line} imports ${i.spec}` })
+      else if (r.kind === 'path' && under(r.to, 'tools')) out.push(...reached(r.to, seen))
+      else if (r.kind === 'path') out.push({ to: r.to })
+    }
+    return out
   }
   for (const f of files) {
     const me = parsed(f)
     const test = TEST.test(f)
     const inServer = under(f, 'server'), inClient = under(f, 'client')
     const product = inServer && !test
+    const loader = product ? 2 : 'read'
     const { code, strings } = me
     for (const line of me.runtime) say('read', f, line, 'loads a path made at run time: an import() or require() takes one plain string')
-    // The file's imports, and those of each file outside the three folders it reaches.
-    const all = me.imports.map(i => ({ ...i, via: null, from: f }))
-    const seen = new Set([f])
-    for (let k = 0; k < all.length; k++) {
-      const i = all[k]
-      const r = resolve(root, i.from, i.spec)
-      i.r = r
-      if (r.kind !== 'path' || r.to === null || seen.has(r.to)) continue
-      seen.add(r.to)
-      if (under(r.to, 'server') || under(r.to, 'client') || under(r.to, 'world') || !CODE.test(r.to)) continue
-      const hop = parsed(r.to)
-      if (hop === null) continue
-      const via = i.via ?? r.to
-      if (hop.runtime.length) say('read', f, i.line, `reaches ${r.to}, which loads a path made at run time`)
-      for (const j of hop.imports) all.push({ ...j, line: i.line, via, from: r.to })
-    }
-    for (const i of all) {
-      const { spec, line, how, names: took, r, via } = i
-      const through = via ? `, through ${via}` : ''
-      const verb = via ? 'reaches' : 'imports'
-      if (r.kind === 'bad') { say('read', f, line, `${verb} ${r.why}${through}: the walls cannot follow it`); continue }
-      for (const n of took) if (n.includes('\\')) say('read', f, line, `takes a name with an escape, ${n}`)
+    const taken = new Map() // name -> line, of every name taken in an import
+    for (const i of me.imports) {
+      const { spec, line, how } = i
+      const r = resolve(root, f, spec)
+      if (r.kind === 'bad') { say('read', f, line, `imports ${r.why}: the walls cannot follow it`); continue }
+      for (const [n] of i.pairs) { if (n.includes('\\')) say('read', f, line, `takes a name with an escape, ${n}`); if (!taken.has(n)) taken.set(n, line) }
       const to = r.kind === 'path' ? r.to : null
+      const took = i.pairs.map(([n]) => n)
       // Wall 1.
-      if (under(to, 'world')) say(1, f, line, `${verb} ${spec}, in world/${through}`)
-      if (inClient && under(to, 'server')) say(1, f, line, `${verb} ${spec}, in server/${through}`)
+      if (under(to, 'world')) say(1, f, line, `imports ${spec}, in world/`)
+      if (inClient && under(to, 'server')) say(1, f, line, `imports ${spec}, in server/`)
+      if (!test && to !== null && TEST.test(to)) say(1, f, line, `imports ${spec}, in a test folder: tests are the world's own`)
+      // Where an import may land: a test may also use a tool, whose imports are followed.
+      if (test && under(to, 'tools')) {
+        for (const hop of reached(to)) {
+          if (hop.to && under(hop.to, 'world')) say(1, f, line, `reaches ${hop.to}, in world/, through ${to}`)
+          else say('read', f, line, `uses ${to}, which ${hop.why ?? `reaches ${hop.to}`}: a tool a test uses reaches only tools/ and Node`)
+        }
+      } else if (to !== null && !under(to, 'server') && !under(to, 'client') && !under(to, 'world') && !(under(to, 'crates') && inServer)) {
+        say('read', f, line, `imports ${spec}, outside server/ and client/: the walls follow no file there`)
+      }
       // Wall 2.
       if (product && f !== LINE_FILE) {
-        if (/\.(?:node|wasm)$/.test(spec) || under(to, 'crates')) say(2, f, line, `loads native code, ${spec}, outside ${LINE_FILE}${through}`)
-        if (to === LINE_FILE && how !== 'static') say(2, f, line, `takes ${LINE_FILE} whole${through}, which reaches its install`)
-        for (const n of took) if (n === 'installLine' || n === 'uninstallLine') say(2, f, line, `takes \`${n}\`${through}, outside ${LINE_FILE}`)
+        if (/\.(?:node|wasm)$/.test(spec) || under(to, 'crates')) say(2, f, line, `loads native code, ${spec}, outside ${LINE_FILE}`)
+        if (to === LINE_FILE && how !== 'static') say(2, f, line, `takes ${LINE_FILE} whole, which reaches its install`)
+        for (const n of took) if (n === 'installLine' || n === 'uninstallLine') say(2, f, line, `takes \`${n}\`, outside ${LINE_FILE}`)
       }
       if (product && f !== BACKING) {
-        if (r.kind === 'data' || (r.kind === 'path' && to === null)) say(2, f, line, `${verb} ${spec}, \`data\`, outside ${BACKING}${through}`)
-        else if (under(to, 'client') && CODE.test(to) && reexportsData(to)) say(2, f, line, `${verb} ${spec}, which re-exports \`data\`, outside ${BACKING}${through}`)
+        if (r.kind === 'data' || (r.kind === 'path' && to === null)) say(2, f, line, `imports ${spec}, \`data\`, outside ${BACKING}`)
+        else if (under(to, 'client') && CODE.test(to)) {
+          const carried = exportsOfData(to)
+          const wants = how !== 'static' ? (carried.size > 0) : carried.has('*') ? took.length > 0 || i.bound !== null : took.some(n => carried.has(n)) || (i.bound !== null && carried.has('default'))
+          if (wants) say(2, f, line, `imports ${spec}, which re-exports \`data\`, outside ${BACKING}`)
+        }
       }
       // Wall 4.
       if (to === WORLD_FILE && !test && f !== WORLD_FILE) {
-        if (how !== 'static') say(4, f, line, `takes ${WORLD_FILE} whole${through}`)
-        for (const n of took) {
-          if (n === 'install' || n === 'uninstall') say(4, f, line, `takes \`${n}\` from ${WORLD_FILE}${through}, which only world/ and tests may`)
-          if (n === 'worldOn' && !ASKS.has(f)) say(4, f, line, `takes \`worldOn\`${through}, asking whether a world is on`)
+        if (how !== 'static') say(4, f, line, `takes ${WORLD_FILE} whole`)
+        for (const n of took) if (n === 'install' || n === 'uninstall') say(4, f, line, `takes \`${n}\` from ${WORLD_FILE}, which only world/ and tests may`)
+      }
+      // A built-in taken whole or by default is used only as `X.<name>`.
+      if (r.kind === 'builtin' && i.bound !== null) {
+        for (const at of names(code, strings, i.bound)) {
+          if (at >= i.span[0] && at <= i.span[1]) continue
+          if (!/^\s*(?:\?\.|\.)\s*[A-Za-z_$]/.test(code.slice(at + i.bound.length))) say(loader, f, lineOf(code, at), `uses \`${i.bound}\`, a built-in taken whole, as anything but \`${i.bound}.<name>\``)
         }
       }
     }
-    for (const w of LOADERS) for (const m of names(code, strings, w)) say('read', f, lineOf(code, m.index), `names \`${w}\`, which loads code by a path the walls cannot read`)
-    for (const g of GLOBALS) {
-      for (const m of code.matchAll(new RegExp(`(?<![\\w$])${g}\\s*(?:\\?\\.\\s*)?\\[`, 'g'))) {
-        if (!strings[m.index]) say('read', f, lineOf(code, m.index), `reaches \`${g}\` by \`[...]\`, a name the walls cannot read`)
+    // Each place a word is named: in code, or taken in an import.
+    const uses = word => [...names(code, strings, word).map(at => ({ at, line: lineOf(code, at) })), ...(taken.has(word) ? [{ at: -1, line: taken.get(word) }] : [])]
+    if (f !== LINE_FILE) {
+      for (const w of LOADERS) for (const u of uses(w)) say(loader, f, u.line, `names \`${w}\`, which loads code by a path the walls cannot read`)
+      for (const m of code.matchAll(new RegExp(`(?<![\\w$])process\\s*(?:\\?\\.|\\.)\\s*(${PROCESS_LOADERS.join('|')})(?![\\w$])`, 'g'))) {
+        if (!strings[m.index]) say(loader, f, lineOf(code, m.index), `names \`process.${m[1]}\`, which loads code by a path the walls cannot read`)
+      }
+      for (const g of GLOBALS) {
+        for (const at of names(code, strings, g)) {
+          if (!/^\s*(?:\?\.|\.)\s*[A-Za-z_$]/.test(code.slice(at + g.length))) say(loader, f, lineOf(code, at), `uses \`${g}\` as anything but \`${g}.<name>\`, which reaches a loader by any name`)
+        }
       }
     }
     if (product && f !== LINE_FILE) {
-      for (const w of LINE_NAMES) {
-        for (const m of names(code, strings, w)) say(2, f, lineOf(code, m.index), `names \`${w}\` outside ${LINE_FILE}`)
-      }
-      // `process` only as `process.<name>`: passed whole, it reaches dlopen by any name.
-      for (const m of names(code, strings, 'process')) {
-        const after = code.slice(m.index + 'process'.length)
-        if (!/^\s*(?:\?\.|\.)\s*[A-Za-z_$]/.test(after) && !/^\s*\[/.test(after)) say(2, f, lineOf(code, m.index), `uses \`process\` as a value, which reaches native code by any name`)
+      for (const w of ['installLine', 'uninstallLine']) for (const u of uses(w)) if (u.at >= 0) say(2, f, u.line, `names \`${w}\` outside ${LINE_FILE}`)
+    }
+    if (!test) {
+      for (const [word, allowed] of [['worldOn', ASKS], ['binds', BINDS]]) {
+        for (const u of uses(word)) {
+          if (!allowed.has(f)) { say(4, f, u.line, `names \`${word}\`, ${word === 'worldOn' ? 'asking whether a world is on' : 'the open\'s binding check'}`); continue }
+          if (f === WORLD_FILE || u.at < 0) continue
+          // Where it may be named, it is called or imported, never handed on.
+          const called = /^\s*\(/.test(code.slice(u.at + word.length))
+          const imported = /(?<![\w$.])import\s+(?:type\s+)?\{[^{}]*$/.test(code.slice(0, u.at))
+          if (!called && !imported) say(4, f, u.line, `hands \`${word}\` on: where it may be named, it is only called or imported`)
+        }
       }
     }
-    if (!ASKS.has(f) && !test) for (const m of names(code, strings, 'worldOn')) say(4, f, lineOf(code, m.index), `names \`worldOn\`, asking whether a world is on`)
   }
   // Wall 3: the clock lint, as it is.
   for (const p of clockLint(root).problems) problems.push(`wall 3: ${p}`)
@@ -291,9 +355,16 @@ const PLANTS = [
   [[1], 'client/src/lens.ts', { 'client/src/lens.ts': "export const m = import('../../server/main.ts')" }],
   [[1], 'client/test/x.test.ts', { 'client/test/x.test.ts': "import '../../server/main.ts'" }],
   [[1], 'client/src/lib/x.ts', { 'client/src/lib/x.ts': "export * from '../../../world/run.ts'" }],
-  [[1], 'server/.x/a.ts', { 'server/.x/a.ts': "import '../../world/run.ts'" }],
-  [[1], 'client/src/lens.ts', { 'tools/a.mjs': "export * from '../world/run.ts'", 'client/src/lens.ts': "import '../../tools/a.mjs'" }],
-  [[1], 'server/main.ts', { 'tools/a.mjs': "export * from './b.mjs'", 'tools/b.mjs': "export * from '../world/run.ts'", 'server/main.ts': "import '../tools/a.mjs'" }],
+  [[1], 'server/main.ts', { 'server/main.ts': `import { r } from${' '.repeat(700)}'../world/run.ts'` }],
+  [[1], 'server/main.ts', { 'server/main.ts': `export const r = import(${' '.repeat(700)}'../world/run.ts')` }],
+  [[1], 'server/main.ts', { 'server/main.ts': `import { r } from /*${'x'.repeat(700)}*/ '../world/run.ts'` }],
+  [[1], 'client/test/x.test.ts', { 'client/test/x.test.ts': "export const r = () => require('../../world/run.ts')" }],
+  [[1], 'server/test/x.test.ts', { 'server/test/x.test.ts': "import '../../../@ROOT@/world/run.ts'" }],
+  [[1], 'client/test/x.test.ts', { 'tools/w': { link: '../world' }, 'client/test/x.test.ts': "import '../../tools/w/run.ts'" }],
+  [[1], 'client/test/x.test.ts', { 'tools/a.mjs': "export * from './b.mjs'", 'tools/b.mjs': "export * from '../world/run.ts'", 'client/test/x.test.ts': "import '../../tools/a.mjs'" }],
+  [[1], 'server/line.ts', { 'server/line.ts': "import '../world/run.ts'" }],
+  [[1], 'client/src/lens.ts', { 'client/src/lens.ts': "import '../test/world.test.ts'" }],
+  [[1], 'server/main.ts', { 'server/x/test/h.ts': "export { installLine as put } from '../../line.ts'", 'server/main.ts': "import { put } from './x/test/h.ts'" }],
   // Wall 2.
   [[2], 'server/main.ts', { 'server/main.ts': 'export const go = (l: never) => installLine(l)' }],
   [[2], 'server/run.ts', { 'server/run.ts': "import { uninstallLine } from './line.ts'" }],
@@ -308,7 +379,19 @@ const PLANTS = [
   [[2], 'server/main.ts', { 'server/main.ts': "import { getBuiltinModule } from 'node:process'" }],
   [[2], 'server/main.ts', { 'server/main.ts': 'export const p = process' }],
   [[2], 'server/main.ts', { 'server/main.ts': "export const d = (process as any).dl" }],
-  [[2], 'server/main.ts', { 'server/main.ts': "export const g = Reflect.ownKeys(Object)" }],
+  [[2], 'server/main.ts', { 'server/main.ts': "export const g = Reflect.get(globalThis, 'x')" }],
+  [[2], 'server/main.ts', { 'server/main.ts': "export const d = process['dl' + 'open']" }],
+  [[2], 'server/main.ts', { 'server/main.ts': "import { 'createRequire' as c } from 'node:module'" }],
+  [[2], 'server/main.ts', { 'server/main.ts': "import { 'dlopen' as d } from 'node:process'" }],
+  [[2], 'server/main.ts', { 'server/main.ts': "import * as M from 'node:module'\nexport const r = M['create' + 'Require']" }],
+  [[2], 'server/main.ts', { 'server/main.ts': 'export const m = process.mainModule' }],
+  [[2], 'server/main.ts', { 'server/main.ts': "import { 'uninstallLine' as u } from './line.ts'" }],
+  [[2], 'server/latest/x.ts', { 'server/latest/x.ts': "import { installLine } from '../line.ts'" }],
+  [[2], 'server/backing.ts', { 'server/backing.ts': 'export const p = process' }],
+  [[2], 'server/open.ts', { 'server/open.ts': "import { installLine } from './line.ts'" }],
+  [[2], 'server/main.ts', { 'client/src/data.ts': "import { $ } from 'data'\nexport { $ }", 'server/main.ts': "import { $ } from '../client/src/data.ts'" }],
+  [[2], 'server/main.ts', { 'client/src/data.ts': "import D from 'data'\nexport default D", 'server/main.ts': "import D from '../client/src/data.ts'" }],
+  [[2], 'server/main.ts', { 'client/src/data.ts': "export * as d from 'data'", 'server/main.ts': "import { d } from '../client/src/data.ts'" }],
   [[2], 'server/main.ts', { 'server/main.ts': "import { $ } from 'data'" }],
   [[2], 'server/bad.ts', { 'server/bad.ts': "import { $ } from 'data'" }],
   [[2], 'server/items.ts', { 'server/items.ts': "export { mount } from 'data/seam'" }],
@@ -316,12 +399,23 @@ const PLANTS = [
   [[2], 'server/main.ts', { 'client/src/data.ts': "export { $ } from 'data'", 'server/main.ts': "import { $ } from '../client/src/data.ts'" }],
   [[2], 'server/main.ts', { 'client/src/data.ts': "export * from './more.ts'", 'client/src/more.ts': "export * from 'data'", 'server/main.ts': "import { $ } from '../client/src/data.ts'" }],
   [[2], 'server/main.ts', { 'client/src/data.ts': "export * from '../../../data/api/index.ts'", 'server/main.ts': "import { $ } from '../client/src/data.ts'" }],
-  [[2], 'server/main.ts', { 'tools/a.mjs': "export * from 'data'", 'server/main.ts': "import '../tools/a.mjs'" }],
+  [['read'], 'server/main.ts', { 'tools/a.mjs': "export * from 'data'", 'server/main.ts': "import '../tools/a.mjs'" }],
+  [['read'], 'server/main.ts', { 'tools/b.mjs': 'export const b = 1', 'server/main.ts': "import { b } from '../tools/b.mjs'" }],
+  [['read'], 'client/src/lens.ts', { 'tools/a.mjs': "export * from '../world/run.ts'", 'client/src/lens.ts': "import '../../tools/a.mjs'" }],
   // Wall 3.
   [[3], 'server/main.ts', { 'server/main.ts': 'export const t = Date.now()' }],
   [[3], 'client/src/lens.ts', { 'client/src/lens.ts': 'export const r = Math.random()' }],
   // Wall 4.
   [[4], 'server/main.ts', { 'server/main.ts': `import { worldOn } from '../${W}'` }],
+  [[4], 'server/main.ts', { 'server/main.ts': 'declare const worldOn: () => boolean\nexport const w = worldOn()' }],
+  [[4], 'server/open.ts', { 'server/open.ts': 'export { worldOn as on }' }],
+  [[4], 'server/line.ts', { 'server/line.ts': 'export const on = worldOn' }],
+  [[4], 'server/main.ts', { 'server/main.ts': `import { binds } from '../${W}'` }],
+  [[4], 'client/src/lens.ts', { 'client/src/lens.ts': 'declare const binds: (n: string) => boolean\nexport const b = binds(\'x\')' }],
+  [[4], 'server/main.ts', { 'server/main.ts': `import { install,${' '.repeat(700)}} from '../${W}'` }],
+  [[4], 'server/main.ts', { 'server/main.ts': `import { install /* put */ } from '../${W}'` }],
+  [[4], 'server/main.ts', { 'server/main.ts': `import {\n  now,\n  uninstall // away\n} from '../${W}'` }],
+  [[4], 'client/src/re.ts', { 'client/src/re.ts': "export type * from './world.ts'" }],
   [[4], 'server/main.ts', { 'server/main.ts': `import { 'worldOn' as on } from '../${W}'` }],
   [[4], 'client/src/lens.ts', { 'client/src/lens.ts': "export { worldOn as on } from './world.ts'" }],
   [[4], 'client/src/lens.ts', { 'client/src/lens.ts': "import * as w from './world.ts'" }],
@@ -341,6 +435,20 @@ const PLANTS = [
   [[4], 'server/line.ts', { 'server/line.ts': `import { install } from '../${W}'` }],
   // What the walls read.
   [['read'], 'server/w.ts', { 'server/w.ts': { link: '../world/run.ts' } }],
+  [['read'], 'server/.x', { 'server/.x/a.ts': "import '../../world/run.ts'" }],
+  [['read'], 'world/.scen', { 'world/.scen/a.ts': 'export const a: number = 1' }],
+  [['read'], 'server/node_modules', { 'server/node_modules/x/index.js': "export * from '../../../world/run.ts'", 'server/main.ts': "import './node_modules/x/index.js'" }],
+  [['read'], 'server/test/h', { 'server/test/h': "import '../../world/run.ts'" }],
+  [['read'], 'server/test/x.ts', { 'server/test/x.ts': "import { 'Worker' as W } from 'node:worker_threads'" }],
+  [['read'], 'client/test/x.ts', { 'client/test/x.ts': "import { createRequire } from 'node:module'" }],
+  [['read'], 'server/test/x.ts', { 'server/test/x.ts': "export const m = process.getBuiltinModule('node:module')" }],
+  [['read'], 'client/src/lens.ts', { 'client/src/lens.ts': "import P from 'node:process'\nexport const d = P['dl' + 'open']" }],
+  [['read'], 'client/src/lens.ts', { 'client/src/lens.ts': 'export const w = SharedWorker' }],
+  [['read'], 'client/src/lens.ts', { 'client/src/lens.ts': "export const w = (self as any).importScripts" }],
+  [['read'], 'client/test/x.test.ts', { 'client/test/x.test.ts': 'export const w = Worker' }],
+  [['read'], 'client/test/x.test.ts', { 'client/test/x.test.ts': "export const g = globalThis['x']" }],
+  [['read'], 'server/test/x.test.ts', { 'server/test/x.test.ts': "export const g = globalThis?.['x']" }],
+  [['read'], 'client/test/x.test.ts', { 'tools/a.mjs': "export * from 'data'", 'client/test/x.test.ts': "import '../../tools/a.mjs'" }],
   [['read'], 'server/lib', { 'server/lib': { link: '../world' } }],
   [['read'], 'server/a.mts', { 'server/a.mts': 'export const a = 1' }],
   [['read'], 'server/a.cts', { 'server/a.cts': 'export const a = 1' }],
@@ -358,7 +466,6 @@ const PLANTS = [
   [['read'], 'server/main.ts', { 'server/main.ts': "import '../world/run.ts#x'" }],
   [['read'], 'server/main.ts', { 'server/main.ts': "import '..\\\\world\\\\run.ts'" }],
   [['read'], 'server/main.ts', { 'server/main.ts': "import '../w\\x6frld/run.ts'" }],
-  [['read'], 'server/main.ts', { 'server/main.ts': "export const d = process['dl' + 'open']" }],
   [['read'], 'server/main.ts', { 'server/main.ts': `import { 'inst\\x61ll' as i } from '../${W}'` }],
   [['read'], 'server/main.ts', { 'server/main.ts': "import '/srv/world/run.ts'" }],
   [['read'], 'server/main.ts', { 'server/main.ts': "import 'file:///srv/world/run.ts'" }],
@@ -366,7 +473,7 @@ const PLANTS = [
   [['read'], 'client/src/lens.ts', { 'client/src/lens.ts': "import 'left-pad'" }],
   [['read'], 'client/src/lens.ts', { 'client/src/lens.ts': "export const w = new Worker(new URL('../../world/run.ts', import.meta.url))" }],
   [['read'], 'server/test/x.test.ts', { 'server/test/x.test.ts': "export const g = globalThis['x']" }],
-  [['read'], 'server/main.ts', { 'tools/a.mjs': 'export const f = (p) => import(p)', 'server/main.ts': "import '../tools/a.mjs'" }],
+  [['read'], 'client/test/x.test.ts', { 'tools/a.mjs': 'export const f = (p) => import(p)', 'client/test/x.test.ts': "import '../../tools/a.mjs'" }],
 ]
 const LET_IN = [
   ['a test in a deeper test folder', { 'server/derive/test/x.test.ts': CLEAN['server/test/line.test.ts'].replaceAll("'../", "'../../") }],
@@ -378,8 +485,10 @@ const LET_IN = [
   ['a type of the line', { 'server/main.ts': "import type { Line } from './line.ts'" }],
   ['a plain name from world.ts', { 'server/main.ts': `import { now } from '../${W}'` }],
   ['process by a name', { 'server/main.ts': 'export const e = process.env.X ?? process?.argv' }],
-  ['a built-in by its bare name', { 'server/main.ts': "import fs from 'fs'\nexport const f = fs" }],
-  ['a file outside the folders', { 'tools/b.mjs': 'export const b = 1', 'server/main.ts': "import { b } from '../tools/b.mjs'" }],
+  ['a built-in by its bare name', { 'server/main.ts': "import fs from 'fs'\nexport const f = fs.readFileSync" }],
+  ['a tool in a test', { 'tools/scan.mjs': "import fs from 'node:fs'\nexport * from './more.mjs'\nexport const s = fs", 'tools/more.mjs': 'export const m = 1', 'client/test/x.test.ts': "import { s } from '../../tools/scan.mjs'" }],
+  ['a client name that is not data\'s', { 'client/src/data.ts': "export { $ } from 'data'\nexport const fold = 1", 'client/src/index.ts': "export { fold } from './data.ts'", 'server/open.ts': "import { fold } from '../client/src/index.ts'" }],
+  ['the open calling the binding check', { 'server/open.ts': `import { binds } from '../${W}'\nexport const b = binds('x')` }],
   ['an import attribute', { 'server/main.ts': "export const j = import('./x.json', { with: { type: 'json' } })", 'server/x.json': '{}' }],
   ['the world reaching anything', { 'world/x.ts': "import { r } from './run.ts'\nexport const n = import(String(r))" }],
 ]
@@ -390,7 +499,7 @@ function plantTree(dir, extra) {
     fs.mkdirSync(path.dirname(at), { recursive: true })
     if (typeof text === 'object') return fs.symlinkSync(text.link, at)
     const before = fs.existsSync(at) ? fs.readFileSync(at, 'utf8') : ''
-    fs.writeFileSync(at, `${before}${text}\n`)
+    fs.writeFileSync(at, `${before}${text.replaceAll('@ROOT@', path.basename(dir))}\n`)
   }
   for (const [f, text] of Object.entries(CLEAN)) put(f, text)
   for (const [f, text] of Object.entries(extra)) put(f, text)
