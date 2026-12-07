@@ -9,9 +9,11 @@
 // with no mark reading 0; its cursor `c(s)` says which records are done: the loop reads from
 // above it.
 //
-// A mark is `q × 256 + w`: a marked write `w` of record `q`, or a bare mark, `w` 255, which says
-// record `q` is done. Any other `w` says record `q` may have more writes to come, so it runs
-// again, its taken writes getting kept answers or `skipped`.
+// A mark is `q × 256 + w`: a marked write `w` of record `q`, or a bare mark, `w` 255. The record a
+// mark names runs again at the next start, whatever `w` is (2.4 step 4): its taken writes get kept
+// answers or `skipped`, and a write it makes to a slot not yet joined joins it. A bare mark says
+// record `q` wrote nothing there, but the record's 256th write to a slot has a bare mark's number,
+// and may commit while the same record's join to another slot is still out.
 import { rule } from '../../client/src/rule.ts'
 import { type Client, type Resource } from '../../client/src/client.ts'
 import { type Ack, type Handle } from '../../client/src/write.ts'
@@ -81,15 +83,14 @@ export const claimRow = (h: bigint): string => `claim:${h.toString(16)}`
 const NEVER = versionText(0, 0)
 
 /**
- * A mark's cursor (2.4 step 4; `derive-loop.1`): records at or below it are done. `w` 255 is a
- * bare mark, record `r` done; any other `w` leaves record `r` to run again.
+ * A mark's cursor (2.4 step 4; `derive-loop.1`): records at or below it are done. The record the
+ * mark names, `r`, runs again, whatever its `w`.
  */
 export const cursorOf = (m: bigint): bigint => {
   if (m === 0n) return 0n
   const r = m >> 8n
-  // Off, a record is done at any w.
-  const done = rule('derive-loop.1', () => (m & 255n) === 255n, true)
-  if (done) return r
+  // Off, a record is done at any w: the cursor passes the record the mark names.
+  if (rule('derive-loop.1', () => false, true)) return r
   // No real mark is below 256: sequences start at 1.
   return r === 0n ? 0n : r - 1n
 }

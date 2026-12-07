@@ -134,15 +134,24 @@ const why = async (p: Promise<unknown>): Promise<unknown> => {
 
 // ---- The cursor and the lowest ----
 
-test('cursorOf: w 255 is the record done, any other w runs it again (derive-loop.1)', () => {
+test('cursorOf: the record a mark names runs again, whatever its w (derive-loop.1; 2.4 step 4)', () => {
   assert.equal(cursorOf(0n), 0n, 'no mark: from the start')
-  assert.equal(cursorOf(7n * 256n + 255n), 7n, 'a bare mark: record 7 done')
+  assert.equal(cursorOf(7n * 256n + 255n), 6n, 'w 255: record 7 again')
   assert.equal(cursorOf(7n * 256n + 0n), 6n, 'w 0: record 7 again')
   assert.equal(cursorOf(7n * 256n + 254n), 6n, 'w 254: record 7 again')
   assert.equal(cursorOf(1n * 256n + 3n), 0n, 'record 1 again: from the start')
   assert.equal(cursorOf(5n), 0n, 'no real mark is below 256')
   const big = (1n << 61n) + 3n
-  assert.equal(cursorOf(big * 256n + 255n), big, 'past 2^53, exact')
+  assert.equal(cursorOf(big * 256n + 255n), big - 1n, 'past 2^53, exact')
+})
+
+test('a record\'s 256th write to home shares a bare mark\'s number; its join to a new slot not committed, the record runs again (2.4 step 4)', () => {
+  // A life joined nothing but home. Record 1 made 256 writes to a row in the home slot, the last
+  // numbered 1 × 256 + 255, and one to a new slot, whose join was out when the life ended.
+  const home = 4000
+  const low = lowest(H, [at(1, home, 1, 255)], [], home)
+  assert.deepEqual([...low], [[1, 256n + 255n]])
+  assert.equal(cursorOf(low.get(1) as bigint), 0n, 'record 1 runs again, and its write to the new slot joins and goes')
 })
 
 test('the lowest is over each source slot\'s joined slots and home, a slot with no mark reading 0 (srchi-marks.11)', () => {
