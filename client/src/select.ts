@@ -520,7 +520,8 @@ export class Selections {
   get(net: Net, res: Resource, rows: readonly string[], path: readonly Step[]): Promise<unknown> {
     const reads = this.#of(net, res)
     const routes = res.routes
-    if (routes === null) return Promise.reject(new Error('fero: a read before its resource\'s layout is known'))
+    // An open resolves once the layout is learned (`open.2`), so only that rule's off form gets here.
+    if (routes === null) return Promise.reject(refused('not-ready', res.name, { detail: 'get() before the resource\'s layout is known', hint: 'Wait for open() to resolve, then read.' }))
     if (rows.length === 0) {
       const now = this.#rootRead(reads)
       if (now === 'answer') return Promise.resolve(everyRow(reads.store))
