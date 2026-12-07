@@ -345,7 +345,7 @@ Every slice-1 id once, with its counting page; split ids count where listed, cau
 
 | Page | Ids | Switched |
 |---|---|---|
-| Kernel (DESIGN 4) | `batch-checksum.1`; `client-sessions.7`; `fold-all.1` to `.3`; `judged-writes.1`, `.4`, `.6`; `record-key.1`; `row-store.1` to `.4`, `.9`; `row-version.1`; `slot-sequence.1`; `slot-table.1`, `.2`; `stream-numbers.4` to `.9`, `.12`, `.13`, `.16`; `writer-judging.1` to `.5`, `.7`, `.9` to `.11`; `writer-time.3`; with no switch, 1b's (its 4.3): `raft-leader-transfer.2`, `writer-time.1`, `.2` (40) | 32 |
+| Kernel (DESIGN 4) | `batch-checksum.1`; `client-sessions.7`; `fold-all.1` to `.3`; `judged-writes.1`, `.4`, `.6`; `record-key.1`; `row-store.1` to `.4`, `.9`; `row-version.1`; `shape-rule.3` (V5-50); `slot-sequence.1`; `slot-table.1`, `.2`; `stream-numbers.4` to `.9`, `.12`, `.13`, `.16`; `writer-judging.1` to `.5`, `.7`, `.9` to `.11`; `writer-time.3`; with no switch, 1b's (its 4.3): `raft-leader-transfer.2`, `writer-time.1`, `.2` (41) | 33 |
 | This page | `client-sessions.5`, `.9`, `.14`; `cluster-version.1`, `.4`; `fold-all.6`; `links.1` to `.3`, `.5`; `main-wake.1`; `methods.2`, `.10`; `open.1`, `.2`, `.6`, `.8`; `presence-rows.2`, `.3`; `route-forward.1` to `.3`; `slot-table.3`; `spawn.1` (1b's, 4.3); `stream-numbers.15`; `system-resources.1`; `world.1`, `.2`, `.5`; `writer-time.6` (30) | 26 |
 | Client (its 4.2) | `client-sessions.1`, `.2`; `commit-object.1`, `.2`; `connect.1` to `.3`, `.5`; `error-shape.1`, `.3`; `fault.1`; `fold-all.4`; `get.1`, `.2`; `hold.1`; `lens.1` to `.3`; `link-ends.1`, `.4`; `methods.1`; `positions.1`, `.2`; `presence-rows.1`; `route-smart.1`, `.2`; `selection.1` to `.5`; `stream-numbers.1` to `.3`, `.14`; every slice-1 `subscribe.*` id (26); `whole-hold.1`; `write-surface.1` to `.3`, `.10`, `.13` (67) | 56 (11 with none) |
 | Deriver (its 4.1) | `derive-loop.1` to `.9`; `joined-slots.1`, `.2`; `srchi-marks.6`, `.9` to `.12`, `.14` (17) | 17 |
@@ -354,7 +354,7 @@ Every slice-1 id once, with its counting page; split ids count where listed, cau
 | Slice 1b's page | `dir-lease.1` to `.18`; `journal.1` to `.9`, `.11`, `.12`, `.16` to `.18`; `link-pings.1`; `links.4`, `.6` to `.8` (37) | its own |
 | Raft port | every slice-1 `raft-*` id but `raft-leader-transfer.2`; `learners.1`, `.2` (74) | etcd's tests |
 
-281 ids *(counted: spec/ledger.json, slice 1; 278 before V5-49 moved `error-shape.3`, `selection.4` and `.5` here)*. The slice's line, at S8: 85 % of the first five rows' switched ids, 115 of 135 *(arithmetic: 0.85 × 135 = 114.75)*; each page also holds 85 % of its own.
+282 ids *(counted: spec/ledger.json, slice 1; 278 before V5-49 moved `error-shape.3`, `selection.4` and `.5` here, and 281 before V5-50 added `shape-rule.3`)*. The slice's line, at S8: 85 % of the first five rows' switched ids, 116 of 136 *(arithmetic: 0.85 × 136 = 115.6; 115 of 135 before V5-50)*; each page also holds 85 % of its own.
 
 ---
 
