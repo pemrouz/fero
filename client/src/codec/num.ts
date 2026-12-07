@@ -14,7 +14,7 @@
 // number cannot hold exactly; MarkNotYet (record.ts); Unencodable, a JavaScript value with no
 // form in bytes (value.ts); and BadVersionText (version.ts).
 
-/** Why bytes were refused: wire's names (crates/wire/src/lib.rs), and the client's own two. */
+/** Why bytes were refused: wire's names (crates/wire/src/lib.rs), and the client's own four. */
 export type Why =
   | 'PastEnd' | 'LongVarint' | 'BigVarint' | 'NotUtf8' | 'EpochTooBig' | 'SeqTooBig' | 'NumberTooBig'
   | 'BadTag' | 'FloatNotYet' | 'IntTooBig' | 'DuplicateKey' | 'TooDeep' | 'Trailing'

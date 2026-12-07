@@ -14,8 +14,9 @@
 //
 // The kind byte's record kind is 0 and its bit 7 is clear: an ask's more flags have no fields
 // yet. Another record kind, or bit 7, is refused BadKind; change type 3 MustUnderstand. Bit 6,
-// a mark after the guard, is refused MarkNotYet where the mark would be read, until the client
-// takes the marks' bytes. The change's bytes are a record's field 11 as they stand, so the
+// the mark, is refused MarkNotYet where wire reads a mark today, after the guard, until the
+// client takes the marks' bytes at step C2m (the deriver's M1 redraws them: SHAPES 7.5 no longer
+// has field 17). The change's bytes are a record's field 11 as they stand, so the
 // leader copies them once, and a resend puts a fresh head before the same bytes
 // (write-surface.2).
 import { Reader, Writer, Refused } from './num.ts'

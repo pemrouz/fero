@@ -19,8 +19,11 @@
 // else is refused Unencodable, by name and with what it was: a bigint, a symbol, a function,
 // an object of another kind (a date, a map, a set, another typed array or a Buffer, a class's instance), an
 // array with a hole, and a text with a lone surrogate (NotUtf8). An object is its own enumerable
-// string keys, as Object.keys gives them, each value read once. A Proxy cannot be told apart
-// from what it stands for here: the lens is refused where it is issued (client DESIGN 2.3).
+// string keys, as Object.keys gives them, each value read once; as in JSON, a symbol key, a
+// field that does not enumerate and an array's named fields are not part of a value, and are
+// left out. A Proxy cannot be told apart from what it stands for here: the lens is refused where
+// it is issued (client DESIGN 2.3). The API's `unencodable` (API 7, 8) is any refusal of this
+// writer: Unencodable, FloatNotYet, TooDeep or NotUtf8.
 //
 // **Reading** is strict, one legal form, as wire's: a tag SHAPES 4 does not give (BadTag); a
 // float (FloatNotYet); an int past i32 (IntTooBig); an object that names a key twice
