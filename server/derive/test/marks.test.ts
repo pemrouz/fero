@@ -173,6 +173,8 @@ test('the lowest is over each source slot\'s joined slots and home, a slot with 
   for (const [marks, joined, want] of rows) assert.deepEqual([...lowest(H, marks, joined, H0)].sort(), want, JSON.stringify(want.map(([s, m]) => [s, String(m)])))
   assert.throws(() => lowest(H, [{ slot: A, stream: sid(namePart('other'), 1), mark: 1n }], [], H0), /not one of name part/)
   assert.throws(() => lowest(H, [{ slot: A, stream: 1n, mark: 1n }], [], H0), /not one of name part/, 'bit 63 clear')
+  assert.deepEqual([...lowest(H, [at(1, H0, 9, 255), at(1, H0, 4, 255)], [], H0)], [[1, 4n * 256n + 255n]], 'two marks at one slot: the lower')
+  assert.deepEqual([...lowest(H, [at(1, H0, 4, 255), at(1, H0, 9, 255)], [], H0)], [[1, 4n * 256n + 255n]], 'in either order')
 })
 
 test('a joined-slot row reads as two whole slots below 4,096; other rows are left alone (pick 5)', () => {

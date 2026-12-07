@@ -38,9 +38,9 @@ export interface Local {
   marks(h: bigint): Iterable<MarkAt>
   /** Form 1 on `#groups`: the row `[partition, row]`, or null for none. */
   row(partition: string, row: string): GroupRow | null
-  /** Form 3 on `#groups`: one partition's rows, by their second step. */
+  /** Form 3 on `#groups`: one partition's rows, by their second step, every page of the pass read with no take between. */
   rows(partition: string): Iterable<readonly [string, unknown]>
-  /** Resolves after the next take, when the rows may have moved. */
+  /** Resolves after the next take, when the rows may have moved; rejects once the life stops, which ends the start. */
   taken(): Promise<void>
 }
 
@@ -112,7 +112,9 @@ export const lowest = (h: bigint, marks: Iterable<MarkAt>, joined: Iterable<read
       outs = new Map()
       at.set(s, outs)
     }
-    outs.set(m.slot, m.mark)
+    // Two marks for one stream at one slot count as the lower (6.2 pick 6).
+    const had = outs.get(m.slot)
+    if (had === undefined || m.mark < had) outs.set(m.slot, m.mark)
   }
   // Per source slot, its joined slots and home.
   const slots = new Map<number, Set<number>>()
