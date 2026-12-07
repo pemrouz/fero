@@ -415,19 +415,24 @@ mod room {
         value: u64,
     }
 
-    /// A handler's write: a whole set of a short row on one of the two
-    /// keys the handlers keep to themselves, past the known keys.
-    fn handed(k: u64, n: u64) -> W {
-        W { ty: Type::Update, key: KEYS + k, path: vec![], value: Some(row(0, n)) }
+    /// A handler's write: a whole set of `value` on known key `key`.
+    fn handed(key: u64, value: Value) -> W {
+        W { ty: Type::Update, key, path: vec![], value: Some(value) }
     }
 
-    /// A steady run: up to two writes, and a value of a drawn length. It
-    /// draws from a source of its own and writes short rows on keys of its
-    /// own, so the asks' draw and the long rows' buffers are what they
-    /// were before the calls came: those buffers' room falls off slowly,
-    /// and the warm-up below is measured on that draw.
+    /// A steady run: up to two writes, each a whole set of one of the
+    /// three kinds on a known key, and a value of a drawn length. It
+    /// draws from a source of its own, so the asks' draw is what it was
+    /// before the calls came. A handler's set may land on a key an ask
+    /// took out: it adds the row again, and the asks' next write to that
+    /// key is then a whole set too, which is never refused.
     fn run(r: &mut Seeded, n: u64) -> Run {
-        let writes = (0..r.below(3)).map(|_| handed(r.below(2), n)).collect();
+        let writes = (0..r.below(3))
+            .map(|_| {
+                let kind = r.below(3);
+                handed(r.below(KEYS), row(kind, n))
+            })
+            .collect();
         Run { writes, value: r.below(VALUE + 1) }
     }
 
@@ -569,18 +574,22 @@ mod room {
     /// room go round the long rows' free list, so their growth falls off
     /// slowly (DESIGN 6, B6's row), and a key index table may double once
     /// for a step whose keys all fall in it (CP3's room, 5.6). On this seed
-    /// the last room grew in round 1,908 of 60,000 *(measured once while
-    /// writing the test, again at step B8 with a take each step and the
-    /// windows of the longest rows first, and again at step D2 with a call
-    /// taken and a call ended each step)*; the test checks the 6,000
-    /// rounds after a warm-up of 2,000. Without those windows first, the
-    /// window's buffers last grew in round 2,225 of 8,000 *(measured at
-    /// B8)*: a window of steady records reaches its most bytes only when
-    /// the draw puts enough long rows in one step. With the handlers'
-    /// writes as whole sets of the three kinds on the known keys, the long
-    /// rows' buffers last grew in round 31,167 of 60,000 *(measured at
-    /// D2)*: more keys hold a long row at once only now and then. So the
-    /// handlers write short rows on keys of their own.
+    /// the last room grew in round 1,766 of 60,000 *(measured after a
+    /// review of step D2, with a call taken and a call ended each step and
+    /// the handlers' writes whole sets of the three kinds on the known
+    /// keys; it was round 1,908 before the calls' writes were drawn so,
+    /// measured while writing the test and again at step B8)*; the test
+    /// checks the 6,000 rounds after a warm-up of 2,000. Without the
+    /// windows of the longest rows first, the window's buffers last grew
+    /// in round 2,225 of 8,000 *(measured at B8)*: a window of steady
+    /// records reaches its most bytes only when the draw puts enough long
+    /// rows in one step. A handler's writes are the same: when those
+    /// windows' runs hand in short rows, the buffers a sealed batch goes
+    /// round in still grow in rounds 3,173, 4,004 and 4,478 *(measured
+    /// after that review)*. So each of those windows also ends a call
+    /// whose handler hands in two sets of the longest row. At step D2 the
+    /// draw was narrowed instead, to short rows on keys of the handlers'
+    /// own, after such a red run; it is put back (DESIGN 5.5).
     const ROUNDS: u64 = 8_000;
     const WARM: u64 = 2_000;
 
@@ -622,9 +631,11 @@ mod room {
         for _ in 0..LAG + 3 {
             let writes: Vec<W> =
                 (0..PER).map(|k| W { ty: Type::Update, key: k, path: vec![], value: Some(longest.clone()) }).collect();
-            // And a run of the most writes, on both of the handlers' keys,
-            // whose end waits with the longest value.
-            let most = Run { writes: vec![handed(0, 0), handed(1, 0)], value: VALUE };
+            // And a run of the most writes, two, each a set of the longest
+            // row, on two known keys past the window's own, whose end waits
+            // with the longest value: the worst a steady run hands in.
+            let most =
+                Run { writes: vec![handed(PER, longest.clone()), handed(PER + 1, longest.clone())], value: VALUE };
             caller.step(&mut r, &writes, &most);
         }
         let places = caller.c.count();
