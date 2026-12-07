@@ -473,8 +473,9 @@ part in bits 12 to 62, and its numbers are its marks.
   record carries bit 6, which `wire`'s record writer sets from the stream.
   A bit 6 that does not match the stream's bit 63 is left out, as the
   whole ask's read refuses it.
-- **A marked write refused on the row** (`conflict`, `absent-row`) is
-  logged on every copy, its first send too, so the refusal raises the
+- **A marked write refused on the row** (`conflict`, `absent-row`, and
+  since V5-50 a shape check's `bad-shape`, `shape-rule.3`) is logged on
+  every copy, its first send too, so the refusal raises the
   mark and a later copy gets it kept (`srchi-marks.6`, in `refuse`,
   beside `client-sessions.7`, since the owner read that rule as a limit,
   V5-49 item 5). Off, it is logged as a plain refusal, never on a first
@@ -482,8 +483,10 @@ part in bits 12 to 62, and its numbers are its marks.
 - **A bare mark**, an item with an output slot and no change, takes its own
   path (`judge.rs`'s `bare`): its slot from the item, a slot at or past the
   smaller of the group's count and `wire`'s 4,096 (`GroupOpts::bare_slots`,
-  since stage M's review) left out before the stream table, then the repeat and
-  `gap` checks, then a record of its own, kind 2, with no key
+  since stage M's review) left out before the stream table, a slot below
+  that bound outside the run the group's log holds open `moved` at once,
+  as a write's is (`slot-table.1`, since `v5`'s S3b came into stage M),
+  then the repeat and `gap` checks, then a record of its own, kind 2, with no key
   (`srchi-marks.12`; `batch.rs`'s `Put::Mark`, `tail.rs`'s `Kind::Mark`).
   Its answer is done with no version, sent when its record commits. The
   warming passes over it, so it makes one stream probe and no key index
@@ -544,7 +547,9 @@ built").
   (`input-recorder.6`), naming the step that builds them.
 - `route.rs`: each `ASK` of a frame, in order: its resource check
   (`wrong-cluster` when it fails), a hint answered at once, a call and a
-  bare mark dropped until S7 and M2, and a write routed by its slot: to
+  bare mark dropped (a call until S7; a bare mark, which the judge takes
+  since stage M's M2, until the server's step routes it by the slot it
+  carries), and a write routed by its slot: to
   the judge when this copy leads its group, forwarded once to the leader
   known when it came from a client and its forwarded copy fits the
   frame's cap, and else refused at once, `moved` or `no-leader`
