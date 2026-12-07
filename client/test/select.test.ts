@@ -1073,3 +1073,63 @@ test('a one-time read that stops with no wire code, a must-understand item in it
     assert.equal(s.closed.length, 0, `${bad}: the link stays`)
   }
 })
+
+test('a later connect on a selection one of whose subscriptions stopped takes that group, or that partition, again as one fresh picture (hold.1)', async () => {
+  // A whole stopped for group 0 before its picture: the next connect sends group 0 again.
+  {
+    const { s, f } = await start()
+    s.put({ [K]: { n: 1 } })
+    s.auto.subs = false
+    const a = f.data.connect()
+    await settle()
+    s.answer(whole(s, 1))
+    const w0 = whole(s, 0)
+    s.end(w0.link, { sub: w0.sub.sub, code: BAD_CURSOR, where: null, earliest: null })
+    await go(s)
+    assert.equal(s.faults.length, 1)
+    const b = f.data.connect()
+    await settle()
+    const again = whole(s, 0)
+    assert.notEqual(again, w0, 'a SUB for the group it lacks')
+    assert.deepEqual(again.sub.cursor, [], 'one fresh picture')
+    s.answer(again)
+    await go(s)
+    await a.ready
+    await b.ready
+    assert.deepEqual(b.value[K], { n: 1 })
+  }
+  // A ready whole stopped for group 0: the next connect takes it again, and catches up.
+  {
+    const { s, f } = await start()
+    s.put({ [K]: { n: 1 } })
+    const a = f.data.connect()
+    await a.ready
+    const w0 = whole(s, 0)
+    s.end(w0.link, { sub: w0.sub.sub, code: BAD_CURSOR, where: null, earliest: null })
+    await go(s)
+    s.put({ [K]: { n: 2 } })
+    await settle()
+    assert.deepEqual(a.value[K], { n: 1 }, 'stopped: it keeps its last value')
+    f.data.connect()
+    await settle()
+    assert.deepEqual(whole(s, 0).sub.cursor, [])
+    assert.deepEqual(a.value[K], { n: 2 }, 'the fresh picture is in')
+  }
+  // A partition whose own SUB stopped: the next connect on it takes it again.
+  {
+    const { s, f } = await start()
+    s.put({ [K]: { n: 1 } })
+    const p = f.data[K].connect()
+    await p.ready
+    const ps = subOf(s, PARTITION, K)
+    s.end(ps.link, { sub: ps.sub.sub, code: BAD_CURSOR, where: null, earliest: null })
+    await go(s)
+    s.put({ [K]: { n: 2 } })
+    await settle()
+    f.data[K].connect()
+    await settle()
+    assert.notEqual(subOf(s, PARTITION, K), ps)
+    assert.deepEqual(subOf(s, PARTITION, K).sub.cursor, [])
+    assert.deepEqual(p.value, { n: 2 })
+  }
+})

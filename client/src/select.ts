@@ -263,10 +263,12 @@ export class Selections {
     if (rows.length === 0) {
       const had = reads.whole
       sel = share && had !== null && !had.done ? had : this.#newWhole(reads)
+      if (sel === had) this.#restart(sel)
     } else {
       const key = rows[0] as string
       const had = reads.parts.get(key)
       sel = share && had !== undefined && !had.done ? had : this.#newPart(reads, key)
+      if (sel === had) this.#restartPart(reads, sel)
     }
     sel.holds++
     const link = new Link(this.#holder(net, sel), path, fn)
@@ -274,6 +276,34 @@ export class Selections {
     if (sel.ready) link.due()
     net.poke()
     return link.handle
+  }
+
+  /**
+   * A connect that shares a whole whose subscription of a group stopped takes that group again,
+   * as one fresh picture (`hold.1`: a connect takes each group it lacks as one picture). The
+   * group reads as lacking until its picture is in. What the handles already held were told of
+   * the stop stays the owner's (7.3 item 5).
+   */
+  #restart(w: Whole): void {
+    for (const g of [...w.stopped]) {
+      const s = new Sub(w, g)
+      s.fresh = true
+      w.subs.set(g, s)
+      this.#all.add(s)
+      w.stopped.delete(g)
+      w.has.delete(g)
+    }
+  }
+
+  /**
+   * The same for a partition whose own subscription stopped: one fresh picture, unless the whole
+   * reads its group now, whose handover (pick 10) takes it over.
+   */
+  #restartPart(reads: Reads, p: Part): void {
+    if (p.sub === null || p.sub.state !== 'stopped' || this.#covers(reads, p.group)) return
+    p.sub = new Sub(p, p.group)
+    p.sub.fresh = true
+    this.#all.add(p.sub)
   }
 
   #newWhole(reads: Reads): Whole {
