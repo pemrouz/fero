@@ -51,12 +51,28 @@
 //! table in `kernel_events.rs` does. The second run also bites the seal's
 //! `writer-time.3`, with a clock gone back (checked once by hand).
 //!
+//! Since step D1 both runs are made again with calls among the writes
+//! (the kernel's design, 2.5): a call on a row, a copy of a call sent
+//! before, a call past a gap. The model's path then runs as the kernel
+//! does at that step: under `ka-c0`, whose judge is `kag-c0`'s without the
+//! `retry` behind a live call, which the kernel builds at step D3, and
+//! with the table dial off, as every kernel run has it, so a copy of a
+//! taken call is a repeat in both. Every judgement, answer, record and
+//! count is compared as for a write: the take record is in the batch byte
+//! for byte, a copy's `skipped` waits for the take record's commit and
+//! goes with it, and after it goes at once. A take follows each ask or
+//! step, and both must hand up the same calls, each once. The test counts
+//! each kind and fails if one never came. `stream-numbers.5` switched off
+//! in the kernel's path bites there at the first call taken, whose
+//! judgement is stamped with nothing (checked once by hand when the calls
+//! were added).
+//!
 //! It names no `wire` or `kernel` item: the kernel is reached through its
 //! path, and SHAPES's records through the plain codec.
 
 use sim::lead::{
-    AnswerOut, Ask, AskBody, Change, ChangeKind, EndItem, Guard, Judged, Key, LogEntry, Path, StreamOption, TableItem,
-    Val, Verdict, Version, Writer,
+    AnswerOut, Ask, AskBody, Call, Change, ChangeKind, EndItem, Guard, Judged, Key, LogEntry, Method, Path, Plantable,
+    StreamOption, TableItem, Val, Verdict, Version, Writer,
 };
 use sim::lead_kernel::{KernelPath, RESOURCE};
 use sim::lead_path::ModelPath;
@@ -119,6 +135,15 @@ struct Seen {
     skipped: u64,
     records: u64,
     waiting: u64,
+    /// Calls taken, and calls handed up at a take.
+    calls: u64,
+    up: u64,
+    /// Calls refused `gap`.
+    call_gap: u64,
+    /// Copies of a call judged a repeat: those that waited for a commit,
+    /// and those answered at once.
+    call_waits: u64,
+    call_at_once: u64,
 }
 
 /// A value to write: an object with a field `f` most often, so that field
@@ -184,18 +209,23 @@ fn change(d: &mut Draw, keys: Keys, versions: &[(Key, Version)], world: bool) ->
     Change { key, path, kind, guard }
 }
 
+/// How a run draws its asks: the keys, whether no whole row is a text, as
+/// in the world, and whether calls come among the writes.
+#[derive(Clone, Copy, Debug)]
+struct Asks {
+    keys: Keys,
+    world: bool,
+    calls: bool,
+}
+
 /// The next ask of a seed: on one of three streams, a new write right after
 /// the stream's mark most often; else a write past a gap, or a copy of one
 /// sent before. Now and then the writer raises its floor, so that kept
-/// answers are dropped and a copy of one is answered `skipped`.
-fn ask(
-    d: &mut Draw,
-    keys: Keys,
-    writers: &mut [Writer1],
-    versions: &[(Key, Version)],
-    link: &mut u64,
-    world: bool,
-) -> Ask {
+/// answers are dropped and a copy of one is answered `skipped`. With
+/// calls, one new ask in five is a call on the key drawn, so a copy of one
+/// sent before is now and then a copy of a call.
+fn ask(d: &mut Draw, how: Asks, writers: &mut [Writer1], versions: &[(Key, Version)], link: &mut u64) -> Ask {
+    let Asks { keys, world, calls } = how;
     let s = d.below(u64::try_from(writers.len()).unwrap());
     let stream = s + 1;
     let w = &mut writers[usize::try_from(s).unwrap()];
@@ -211,6 +241,14 @@ fn ask(
     }
     *link += 1;
     let origin = u32::try_from(stream).unwrap();
+    // Without calls no draw is made here, so a seed's writes are the same
+    // as before calls came.
+    let body = if calls && d.below(5) == 0 {
+        let path = Some(change(d, keys, versions, world).key);
+        AskBody::Call(Call { method: Method::Empty, path, other: None, pick: 0 })
+    } else {
+        AskBody::Write(change(d, keys, versions, world))
+    };
     let a = Ask {
         group: 1,
         origin,
@@ -225,7 +263,7 @@ fn ask(
         number,
         before,
         floor: w.floor.min(before),
-        body: AskBody::Write(change(d, keys, versions, world)),
+        body,
     };
     w.sent.push(a.clone());
     a
@@ -293,7 +331,8 @@ fn records_of(model: &[u8]) -> (Vec<u8>, u32) {
                 let o = match c.byte() {
                     1 => Outcome::Refusal(c.byte()),
                     2 => Outcome::Nothing,
-                    n => panic!("outcome {n} is not a plain write's"),
+                    3 => Outcome::CallTaken,
+                    n => panic!("outcome {n} is not a write's or a call's take"),
                 };
                 Body::Outcome(rows, o)
             }
@@ -331,19 +370,53 @@ fn end_of<P: Path>(p: &P, model: bool) -> Vec<EndItem> {
     items
 }
 
-/// One seed's run: `n` asks, each judged by both paths and compared.
-fn run(seed: u64, n: u32, seen: &mut Seen) {
-    let opt = StreamOption::parse("kag-c0").expect("kag-c0 is an option");
-    let mut m = ModelPath::new_copy(0, 1, opt);
+/// The two paths of one copy that leads in term 1 with nothing applied:
+/// the model's and the kernel's. The kernel's is `kag-c0`, the one option
+/// it builds. Without calls the model's is `kag-c0` too. With calls the
+/// model runs as the kernel does at step D1: under `ka-c0`, whose judge is
+/// `kag-c0`'s without the `retry` behind a live call (the kernel's step
+/// D3), and with the table dial off, as on every kernel run.
+fn leaders(calls: bool) -> (ModelPath, KernelPath) {
+    let kag = StreamOption::parse("kag-c0").expect("kag-c0 is an option");
+    let ka = StreamOption::parse("ka-c0").expect("ka-c0 is an option");
+    let mut m = ModelPath::new_copy(0, 1, if calls { ka } else { kag });
+    if calls {
+        m.set_call_table(false);
+    }
     m.gained(1, &[]);
-    let mut k = KernelPath::new_copy(0, 1, opt);
+    let mut k = KernelPath::new_copy(0, 1, kag);
     k.gained(1, &[]);
+    (m, k)
+}
+
+/// A take on both paths: both hand up the same calls, in the order taken.
+/// Gives how many.
+fn take_both(m: &mut ModelPath, k: &mut KernelPath, at: &str) -> u64 {
+    let (mt, kt) = (m.take(), k.take());
+    assert_eq!(kt.calls, mt.calls, "the calls a take hands up, {at}");
+    u64::try_from(kt.calls.len()).unwrap()
+}
+
+/// A key's version after a take of a write, as the test's writers know it.
+fn note_version(versions: &mut Vec<(Key, Version)>, a: &Ask, j: &Judged) {
+    if let (AskBody::Write(c), Verdict::Taken(v)) = (&a.body, j.verdict) {
+        match versions.iter_mut().find(|(key, _)| *key == c.key) {
+            Some((_, kept)) => *kept = v,
+            None => versions.push((c.key.clone(), v)),
+        }
+    }
+}
+
+/// One seed's run: `n` asks, each judged by both paths and compared.
+fn run(seed: u64, n: u32, calls: bool, seen: &mut Seen) {
+    let (mut m, mut k) = leaders(calls);
     let mut d = Draw(seed);
     let mut writers: Vec<Writer1> = (0..3).map(|_| Writer1::default()).collect();
     let mut versions: Vec<(Key, Version)> = Vec::new();
     let mut link = 0;
+    let (taken, up) = (seen.calls, seen.up);
     for i in 0..n {
-        let a = ask(&mut d, Keys::Few, &mut writers, &versions, &mut link, false);
+        let a = ask(&mut d, Asks { keys: Keys::Few, world: false, calls }, &mut writers, &versions, &mut link);
         let (mut mo, mut ko) = (Vec::new(), Vec::new());
         let mj = m.judge(&a, &mut mo);
         let kj = k.judge(&a, &mut ko);
@@ -352,17 +425,15 @@ fn run(seed: u64, n: u32, seen: &mut Seen) {
         assert_eq!(ko, mo, "the answers given at once, {at}");
         assert_eq!(end_of(&k, false), end_of(&m, true), "the log end, {at}");
         assert_eq!(k.tally(), m.tally(), "the counts, {at}");
-        let AskBody::Write(c) = &a.body else { unreachable!("a plain write") };
         note(seen, &mj, &a, &mo);
         seen.skipped += count_skipped(&mo);
         writers[usize::try_from(a.stream - 1).unwrap()].mark = mj.mark;
-        if let Verdict::Taken(v) = mj.verdict {
-            match versions.iter_mut().find(|(key, _)| *key == c.key) {
-                Some((_, kept)) => *kept = v,
-                None => versions.push((c.key.clone(), v)),
-            }
+        note_version(&mut versions, &a, &mj);
+        if calls {
+            seen.up += take_both(&mut m, &mut k, &at);
         }
     }
+    assert_eq!(seen.up - up, seen.calls - taken, "seed {seed}: each call taken went up once");
     // Both seal: the kernel's batch is the model's in SHAPES's bytes. Then
     // it commits on both, and each lets go the answers that waited in the
     // kernel, in order.
@@ -409,13 +480,24 @@ fn note(seen: &mut Seen, j: &Judged, a: &Ask, out: &[AnswerOut]) {
         Verdict::Gap => {
             assert_eq!(out.first().map(|o| o.answer.code), Some(GAP), "gap goes at once");
             seen.gap += 1;
+            seen.call_gap += u64::from(a.body.is_call());
         }
         Verdict::Conflict(_) if j.logged() => seen.conflict_logged += 1,
         Verdict::Conflict(_) => seen.conflict_first += 1,
         Verdict::Refused(ABSENT_ROW) if j.logged() => seen.absent_logged += 1,
         Verdict::Refused(ABSENT_ROW) => seen.absent_first += 1,
-        Verdict::Repeat => seen.repeat += 1,
-        v => panic!("the model judged {v:?} for a plain write, {a:?}"),
+        Verdict::Repeat => {
+            seen.repeat += 1;
+            if a.body.is_call() {
+                seen.call_waits += u64::from(out.is_empty());
+                seen.call_at_once += u64::from(!out.is_empty());
+            }
+        }
+        Verdict::Call => {
+            assert!(a.body.is_call() && out.is_empty(), "a call's take answers nothing, {a:?}");
+            seen.calls += 1;
+        }
+        v => panic!("the model judged {v:?} for {a:?}"),
     }
 }
 
@@ -423,7 +505,7 @@ fn note(seen: &mut Seen, j: &Judged, a: &Ask, out: &[AnswerOut]) {
 fn the_kernels_judge_gives_the_models_answers_and_records() {
     let mut seen = Seen::default();
     for seed in 1..=60 {
-        run(seed, 160, &mut seen);
+        run(seed, 160, false, &mut seen);
     }
     let kinds = [
         ("taken", seen.taken),
@@ -572,14 +654,13 @@ fn commit_both(m: &mut ModelPath, k: &mut KernelPath, index: u64, at: &str) -> V
     let_go
 }
 
-/// One seed's run in steps: `steps` steps of one to `most` asks on `keys`,
-/// with seals and applies of part of what was judged between them.
-fn run_steps(seed: u64, steps: u32, keys: Keys, most: u64, seen: &mut Seen, stepped: &mut Stepped) {
-    let opt = StreamOption::parse("kag-c0").expect("kag-c0 is an option");
-    let mut m = ModelPath::new_copy(0, 1, opt);
-    m.gained(1, &[]);
-    let mut k = KernelPath::new_copy(0, 1, opt);
-    k.gained(1, &[]);
+/// One seed's run in steps: `steps` steps of one to `most` asks drawn as
+/// `how` says, with seals and applies of part of what was judged between
+/// them.
+fn run_steps(seed: u64, steps: u32, how: Asks, most: u64, seen: &mut Seen, stepped: &mut Stepped) {
+    let Asks { keys, calls, .. } = how;
+    let (mut m, mut k) = leaders(calls);
+    let (taken, up) = (seen.calls, seen.up);
     let mut d = Draw(seed.wrapping_mul(0x2545_f491_4f6c_dd1d));
     let mut writers: Vec<Writer1> = (0..3).map(|_| Writer1::default()).collect();
     let mut versions: Vec<(Key, Version)> = Vec::new();
@@ -590,7 +671,7 @@ fn run_steps(seed: u64, steps: u32, keys: Keys, most: u64, seen: &mut Seen, step
         let n = 1 + d.below(most);
         let mut asks = Vec::new();
         for _ in 0..n {
-            let a = ask(&mut d, keys, &mut writers, &versions, &mut link, true);
+            let a = ask(&mut d, how, &mut writers, &versions, &mut link);
             // In a step the writer sends on as if each ask before were
             // taken: a new number after its last.
             let w = &mut writers[usize::try_from(a.stream - 1).unwrap()];
@@ -625,15 +706,12 @@ fn run_steps(seed: u64, steps: u32, keys: Keys, most: u64, seen: &mut Seen, step
         for ((a, j), out) in asks.iter().zip(&mj).zip(&each) {
             note(seen, j, a, out);
             writers[usize::try_from(a.stream - 1).unwrap()].mark = j.mark;
-            let AskBody::Write(c) = &a.body else { unreachable!("a plain write") };
-            if let Verdict::Taken(v) = j.verdict {
-                match versions.iter_mut().find(|(key, _)| *key == c.key) {
-                    Some((_, kept)) => *kept = v,
-                    None => versions.push((c.key.clone(), v)),
-                }
-            }
+            note_version(&mut versions, a, j);
         }
         seen.skipped += count_skipped(&mo);
+        if calls {
+            seen.up += take_both(&mut m, &mut k, &at);
+        }
         // Now and then both seal what they judged since their last batch.
         if d.below(3) == 0 {
             let at = format!("seed {seed}, step {step}");
@@ -661,6 +739,7 @@ fn run_steps(seed: u64, steps: u32, keys: Keys, most: u64, seen: &mut Seen, step
     k.waiting(&mut waiting);
     let let_go = commit_both(&mut m, &mut k, seals.index, &format!("seed {seed}, the last commit"));
     assert_eq!(waiting, let_go, "seed {seed}: the answers waiting for the commit");
+    assert_eq!(seen.up - up, seen.calls - taken, "seed {seed}: each call taken went up once");
     let t = k.tally();
     stepped.end_differs += t.end_differs;
     stepped.overlay_only += t.overlay_only;
@@ -675,7 +754,7 @@ fn steps_of_asks_and_applies_of_part_give_the_models_answers_and_rows() {
     let mut seen = Seen::default();
     let mut stepped = Stepped::default();
     for seed in 1..=60 {
-        run_steps(seed, 40, Keys::Few, 8, &mut seen, &mut stepped);
+        run_steps(seed, 40, Asks { keys: Keys::Few, world: true, calls: false }, 8, &mut seen, &mut stepped);
     }
     let kinds = [
         ("taken", seen.taken),
@@ -710,7 +789,7 @@ fn steps_of_many_asks_on_many_keys_give_the_models_answers_and_rows() {
     let mut seen = Seen::default();
     let mut stepped = Stepped::default();
     for seed in 1..=8 {
-        run_steps(seed, 200, Keys::Many(400), 64, &mut seen, &mut stepped);
+        run_steps(seed, 200, Asks { keys: Keys::Many(400), world: true, calls: false }, 64, &mut seen, &mut stepped);
     }
     let kinds = [
         ("taken", seen.taken),
@@ -732,4 +811,44 @@ fn steps_of_many_asks_on_many_keys_give_the_models_answers_and_rows() {
         "no table had to grow: at most {} keys at once {seen:?} {stepped:?}",
         stepped.most_keys
     );
+}
+
+#[test]
+fn calls_and_copies_of_taken_calls_give_the_models_answers_and_records() {
+    // Step D1: both runs again, with calls among the writes, against the
+    // model's path as the kernel runs at that step (`leaders`).
+    let mut seen = Seen::default();
+    let mut stepped = Stepped::default();
+    for seed in 1..=60 {
+        run(seed, 160, true, &mut seen);
+    }
+    assert_eq!(seen.call_at_once, 0, "nothing commits in the first run, so every copy of a call waits");
+    for seed in 1..=60 {
+        run_steps(seed, 40, Asks { keys: Keys::Few, world: true, calls: true }, 8, &mut seen, &mut stepped);
+    }
+    let kinds = [
+        ("a call taken", seen.calls),
+        ("a call handed up", seen.up),
+        ("a call refused gap", seen.call_gap),
+        ("a copy of a call that waits for the take record's commit", seen.call_waits),
+        ("a copy of a call told at once, after that commit", seen.call_at_once),
+        ("taken", seen.taken),
+        ("a remove of nothing", seen.nothing),
+        ("gap", seen.gap),
+        ("conflict, first sent", seen.conflict_first),
+        ("conflict, resent and logged", seen.conflict_logged),
+        ("absent-row, first sent", seen.absent_first),
+        ("absent-row, resent and logged", seen.absent_logged),
+        ("a repeat", seen.repeat),
+        ("a repeat answered skipped", seen.skipped),
+        ("records", seen.records),
+        ("answers waiting", seen.waiting),
+        ("a step of several asks", stepped.many),
+        ("an apply behind the asks judged", stepped.behind),
+        ("a log end ahead of the applied facts", stepped.end_differs),
+        ("a key only the overlay held", stepped.overlay_only),
+    ];
+    for (what, n) in kinds {
+        assert!(n > 0, "no {what} came: {seen:?} {stepped:?}");
+    }
 }

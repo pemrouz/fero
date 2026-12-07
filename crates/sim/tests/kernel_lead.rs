@@ -38,12 +38,29 @@
 //! leader's applies from bytes and from tail rows, and fails if one never
 //! came.
 //!
+//! Since step D1 the same run is made again with calls among the writes
+//! (the kernel's design, 2.5 and 2.7). The model's path then runs as the
+//! kernel does at that step: under `ka-c0`, whose judge is `kag-c0`'s
+//! without the `retry` behind a live call (the kernel's step D3), and with
+//! the table dial off, as every kernel run has it. A loss answers each
+//! running call `unknown` after the answers that waited; a dropped batch
+//! answers `unknown` each call whose take record it or the open batch
+//! held, and a copy of a call that waited on them, while a write's answer
+//! names the target; a follower applies take records from bytes and a
+//! gain folds them. Both paths must give the same answers: those that
+//! waited in the same order, and the running calls' own as a set, since
+//! the kernel gives them in the order taken and the model in the order of
+//! its table. Now and then each copy takes, and both paths must hand up
+//! the same calls, so a call whose take record was dropped before a take
+//! goes up on neither. The test counts each kind and fails if one never
+//! came.
+//!
 //! It names no `wire` or `kernel` item: the kernel is reached through its
 //! path, and a key's bytes through the plain codec.
 
 use sim::lead::{
-    Ask, AskBody, Change, ChangeKind, EndItem, Guard, Judged, Key, LogEntry, Path, StreamOption, TableItem, Val,
-    Verdict, Version, Writer,
+    AnswerOut, Ask, AskBody, Call, Change, ChangeKind, EndItem, Guard, Judged, Key, LogEntry, Method, Path, Plantable,
+    StreamOption, TableItem, Val, Verdict, Version, Writer,
 };
 use sim::lead_kernel::KernelPath;
 use sim::lead_path::ModelPath;
@@ -114,14 +131,21 @@ fn change(d: &mut Draw, versions: &[(Key, Version)]) -> Change {
 
 /// The next ask: on one of three streams, a new write right after the
 /// stream's mark most often; else a write past a gap, or a copy of one sent
-/// before. Now and then the writer raises its floor.
-fn ask(d: &mut Draw, writers: &mut [Writer1], versions: &[(Key, Version)], link: &mut u64) -> Ask {
+/// before. Now and then the writer raises its floor. With `calls`, one new
+/// ask in five is a call on the key drawn, so a copy of one sent before is
+/// now and then a copy of a call.
+fn ask(d: &mut Draw, writers: &mut [Writer1], versions: &[(Key, Version)], link: &mut u64, calls: bool) -> Ask {
     let s = d.below(u64::try_from(writers.len()).unwrap());
     let stream = s + 1;
     let w = &mut writers[usize::try_from(s).unwrap()];
     let r = d.below(100);
     if r < 20 && !w.sent.is_empty() {
-        let at = usize::try_from(d.below(u64::try_from(w.sent.len()).unwrap())).unwrap();
+        let mut at = usize::try_from(d.below(u64::try_from(w.sent.len()).unwrap())).unwrap();
+        // With calls, half the copies are of the writer's last ask, so
+        // that a copy often meets a record not yet appended or committed.
+        if calls && d.below(2) == 0 {
+            at = w.sent.len() - 1;
+        }
         w.sent[at].copy += 1;
         return w.sent[at].clone();
     }
@@ -131,6 +155,13 @@ fn ask(d: &mut Draw, writers: &mut [Writer1], versions: &[(Key, Version)], link:
     }
     *link += 1;
     let origin = u32::try_from(stream).unwrap();
+    // Without calls no draw is made here, so a seed's writes are the same
+    // as before calls came.
+    let body = if calls && d.below(5) == 0 {
+        AskBody::Call(Call { method: Method::Empty, path: Some(change(d, versions).key), other: None, pick: 0 })
+    } else {
+        AskBody::Write(change(d, versions))
+    };
     let a = Ask {
         group: 1,
         origin,
@@ -145,7 +176,7 @@ fn ask(d: &mut Draw, writers: &mut [Writer1], versions: &[(Key, Version)], link:
         number,
         before,
         floor: w.floor.min(before),
-        body: AskBody::Write(change(d, versions)),
+        body,
     };
     w.sent.push(a.clone());
     a
@@ -211,9 +242,17 @@ struct Copy {
 }
 
 impl Copy {
-    fn new(server: u32) -> Copy {
-        let opt = StreamOption::parse("kag-c0").expect("kag-c0 is an option");
-        Copy { m: ModelPath::new_copy(server, 1, opt), k: KernelPath::new_copy(server, 1, opt), log: Vec::new() }
+    /// The kernel's path is `kag-c0`, the one option it builds. Without
+    /// calls the model's is `kag-c0` too. With calls the model runs as the
+    /// kernel does at step D1: under `ka-c0`, with the table dial off.
+    fn new(server: u32, calls: bool) -> Copy {
+        let kag = StreamOption::parse("kag-c0").expect("kag-c0 is an option");
+        let ka = StreamOption::parse("ka-c0").expect("ka-c0 is an option");
+        let mut m = ModelPath::new_copy(server, 1, if calls { ka } else { kag });
+        if calls {
+            m.set_call_table(false);
+        }
+        Copy { m, k: KernelPath::new_copy(server, 1, kag), log: Vec::new() }
     }
 
     /// The log past `after`, as each path reads it: the model's, then the
@@ -255,6 +294,45 @@ struct Seen {
     earlier: u64,
     /// Entries a leader applied from its tail rows.
     from_parts: u64,
+    /// Calls taken, and copies of a call judged a repeat.
+    calls: u64,
+    call_copies: u64,
+    /// Calls handed up at a take.
+    up: u64,
+    /// Running calls answered `unknown` at a loss, and at a drop.
+    calls_lost: u64,
+    calls_dropped: u64,
+    /// Copies of a call answered `unknown` at a drop.
+    copies_dropped: u64,
+    /// Calls that were running when a batch dropped, and stayed.
+    stayed: u64,
+}
+
+/// One ask as it was sent: its session, its link ask number and its copy.
+type Sent = (u64, u64, u32);
+
+/// The refusal a copy that can no longer end a run gives (SHAPES 11.7).
+const UNKNOWN: u8 = 91;
+
+/// The answers of a loss or of a drop on the two paths, `ko` the kernel's
+/// and `mo` the model's: those that waited, in the same order; then each
+/// running call's own `unknown`, to the ask taken (`taken` holds each),
+/// which the kernel gives in the order taken and the model in the order of
+/// its table, so as a set. Gives how many answers were a running call's.
+fn same_answers(ko: &[AnswerOut], mo: &[AnswerOut], taken: &[Sent], at: &str) -> u64 {
+    let own = |o: &AnswerOut| taken.contains(&(o.answer.session, o.answer.link_ask, o.answer.copy));
+    let split = |out: &[AnswerOut]| {
+        let cut = out.iter().position(own).unwrap_or(out.len());
+        assert!(out[cut..].iter().all(own), "the running calls answer after the answers that waited, {at}");
+        assert!(out[cut..].iter().all(|o| o.answer.code == UNKNOWN), "a running call answers `unknown`, {at}");
+        let mut calls = out[cut..].to_vec();
+        calls.sort();
+        (out[..cut].to_vec(), calls)
+    };
+    let (kernel, model) = (split(ko), split(mo));
+    assert_eq!(kernel.0, model.0, "the answers that waited, {at}");
+    assert_eq!(kernel.1, model.1, "the running calls' answers, {at}");
+    u64::try_from(kernel.1.len()).unwrap()
 }
 
 /// Both paths of `c` agree on what a step compares; the leader's on its
@@ -269,9 +347,14 @@ fn agree(c: &Copy, leads: bool, at: &str) {
     }
 }
 
-/// The run of one seed: `steps` steps on two copies.
-fn run(seed: u64, steps: u32, seen: &mut Seen) {
-    let mut c = [Copy::new(0), Copy::new(1)];
+/// The run of one seed: `steps` steps on two copies, with calls among the
+/// writes or without.
+fn run(seed: u64, steps: u32, calls: bool, seen: &mut Seen) {
+    let mut c = [Copy::new(0, calls), Copy::new(1, calls)];
+    // Each ask a leader judged taken as a call, and those of them that run
+    // on the leader now.
+    let mut taken: Vec<Sent> = Vec::new();
+    let mut running: Vec<Sent> = Vec::new();
     let mut d = Draw(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
     let mut writers: Vec<Writer1> = (0..3).map(|_| Writer1::default()).collect();
     let mut versions: Vec<(Key, Version)> = Vec::new();
@@ -285,7 +368,15 @@ fn run(seed: u64, steps: u32, seen: &mut Seen) {
         match lead {
             // The leader judges a few writes.
             Some(l) if r < 40 => {
-                let mut w = Judge { d: &mut d, writers: &mut writers, versions: &mut versions, link: &mut link };
+                let mut w = Judge {
+                    d: &mut d,
+                    writers: &mut writers,
+                    versions: &mut versions,
+                    link: &mut link,
+                    calls,
+                    taken: &mut taken,
+                    running: &mut running,
+                };
                 w.few(&mut c[l], seen, &at);
             }
             // The leader seals, and its batch is appended or dropped; now
@@ -297,8 +388,15 @@ fn run(seed: u64, steps: u32, seen: &mut Seen) {
                 if let (Some(model), Some(kernel)) = (mb, kb) {
                     let mut window = 0;
                     if d.below(3) == 0 {
-                        let mut w =
-                            Judge { d: &mut d, writers: &mut writers, versions: &mut versions, link: &mut link };
+                        let mut w = Judge {
+                            d: &mut d,
+                            writers: &mut writers,
+                            versions: &mut versions,
+                            link: &mut link,
+                            calls,
+                            taken: &mut taken,
+                            running: &mut running,
+                        };
                         window = w.few(&mut c[l], seen, &format!("{at}, after the seal"));
                     }
                     if d.below(5) == 0 {
@@ -308,7 +406,15 @@ fn run(seed: u64, steps: u32, seen: &mut Seen) {
                         let (mut mo, mut ko) = (Vec::new(), Vec::new());
                         c[l].m.dropped(target, &tm, &mut mo);
                         c[l].k.dropped(target, &tk, &mut ko);
-                        assert_eq!(ko, mo, "the answers of a dropped batch, {at}");
+                        let own = same_answers(&ko, &mo, &taken, &format!("a dropped batch, {at}"));
+                        seen.calls_dropped += own;
+                        let all = u64::try_from(ko.iter().filter(|o| o.answer.code == UNKNOWN).count()).unwrap();
+                        seen.copies_dropped += all - own;
+                        // The calls it answered left; the others run on.
+                        running.retain(|id| {
+                            !ko.iter().any(|o| (o.answer.session, o.answer.link_ask, o.answer.copy) == *id)
+                        });
+                        seen.stayed += u64::try_from(running.len()).unwrap();
                         if target.is_some() {
                             seen.moved += 1;
                         } else {
@@ -374,7 +480,10 @@ fn run(seed: u64, steps: u32, seen: &mut Seen) {
                     let (mut mo, mut ko) = (Vec::new(), Vec::new());
                     c[l].m.lost(&mut mo);
                     c[l].k.lost(&mut ko);
-                    assert_eq!(ko, mo, "the answers of a loss, {at}");
+                    let own = same_answers(&ko, &mo, &taken, &format!("a loss, {at}"));
+                    assert_eq!(own, u64::try_from(running.len()).unwrap(), "each running call answers at a loss, {at}");
+                    seen.calls_lost += own;
+                    running.clear();
                     seen.losses += u64::from(!ko.is_empty());
                     seen.unknown += u64::try_from(ko.len()).unwrap();
                     agree(&c[l], false, &format!("{at}, lost"));
@@ -396,6 +505,16 @@ fn run(seed: u64, steps: u32, seen: &mut Seen) {
                 lead = Some(n);
             }
         }
+        // Now and then each copy takes: both paths hand up the same calls,
+        // in the order taken. Without calls no draw is made and no take.
+        if calls && d.below(3) == 0 {
+            for (n, copy) in c.iter_mut().enumerate() {
+                let (mt, kt) = (copy.m.take(), copy.k.take());
+                assert_eq!(kt.calls, mt.calls, "the calls a take hands up, {at}, copy {n}");
+                assert!(kt.calls.is_empty() || lead == Some(n), "only the leader hands up a call, {at}, copy {n}");
+                seen.up += u64::try_from(kt.calls.len()).unwrap();
+            }
+        }
         for (n, copy) in c.iter().enumerate() {
             agree(copy, lead == Some(n), &format!("{at}, copy {n}"));
         }
@@ -403,21 +522,25 @@ fn run(seed: u64, steps: u32, seen: &mut Seen) {
 }
 
 /// What the leader's judge draws from: the draws, the writers, the keys'
-/// versions and the link's ask counter.
+/// versions and the link's ask counter; whether calls come among the
+/// writes, and the asks judged taken as a call.
 struct Judge<'a> {
     d: &'a mut Draw,
     writers: &'a mut Vec<Writer1>,
     versions: &'a mut Vec<(Key, Version)>,
     link: &'a mut u64,
+    calls: bool,
+    taken: &'a mut Vec<Sent>,
+    running: &'a mut Vec<Sent>,
 }
 
 impl Judge<'_> {
-    /// The leader `c` judges one to four writes on both paths, which must
+    /// The leader `c` judges one to four asks on both paths, which must
     /// agree; gives how many.
     fn few(&mut self, c: &mut Copy, seen: &mut Seen, at: &str) -> u64 {
         let n = self.d.below(4) + 1;
         for _ in 0..n {
-            let a = ask(self.d, self.writers, self.versions, self.link);
+            let a = ask(self.d, self.writers, self.versions, self.link, self.calls);
             let (mut mo, mut ko) = (Vec::new(), Vec::new());
             let mj = c.m.judge(&a, &mut mo);
             let kj = c.k.judge(&a, &mut ko);
@@ -425,17 +548,30 @@ impl Judge<'_> {
             assert_eq!(kj, mj, "the judgement, {at}");
             assert_eq!(ko, mo, "the answers given at once, {at}");
             note(&mj, &a, self.writers, self.versions, seen);
+            let id = (a.session, a.link_ask, a.copy);
+            match mj.verdict {
+                Verdict::Call => {
+                    assert!(
+                        !self.taken.contains(&id) && ko.is_empty(),
+                        "a call is taken once and answers nothing, {at}"
+                    );
+                    self.taken.push(id);
+                    self.running.push(id);
+                    seen.calls += 1;
+                }
+                Verdict::Repeat if a.body.is_call() => seen.call_copies += 1,
+                _ => {}
+            }
         }
         n
     }
 }
 
 /// Notes one judgement: the writer's mark as it said, the key's version
-/// after a take, and the count of takes.
+/// after a take of a write, and the count of those takes.
 fn note(j: &Judged, a: &Ask, writers: &mut [Writer1], versions: &mut Vec<(Key, Version)>, seen: &mut Seen) {
     writers[usize::try_from(a.stream - 1).unwrap()].mark = j.mark;
-    let AskBody::Write(c) = &a.body else { unreachable!("a plain write") };
-    if let Verdict::Taken(v) = j.verdict {
+    if let (AskBody::Write(c), Verdict::Taken(v)) = (&a.body, j.verdict) {
         seen.taken += 1;
         match versions.iter_mut().find(|(key, _)| *key == c.key) {
             Some((_, kept)) => *kept = v,
@@ -448,7 +584,7 @@ fn note(j: &Judged, a: &Ask, writers: &mut [Writer1], versions: &mut Vec<(Key, V
 fn gains_losses_drops_and_cuts_give_the_models_answers_and_rows() {
     let mut seen = Seen::default();
     for seed in 1..=120 {
-        run(seed, 160, &mut seen);
+        run(seed, 160, false, &mut seen);
     }
     let kinds = [
         ("a take", seen.taken),
@@ -468,4 +604,40 @@ fn gains_losses_drops_and_cuts_give_the_models_answers_and_rows() {
     for (what, n) in kinds {
         assert!(n > 0, "no {what} came: {seen:?}");
     }
+}
+
+#[test]
+fn calls_at_gains_losses_and_drops_give_the_models_answers_and_rows() {
+    // Step D1: the same runs with calls among the writes, against the
+    // model's path as the kernel runs at that step (`Copy::new`).
+    let mut seen = Seen::default();
+    for seed in 1..=120 {
+        run(seed, 160, true, &mut seen);
+    }
+    let kinds = [
+        ("a call taken", seen.calls),
+        ("a copy of a call judged a repeat", seen.call_copies),
+        ("a call handed up", seen.up),
+        ("a running call answered unknown at a loss", seen.calls_lost),
+        ("a running call answered unknown at a drop", seen.calls_dropped),
+        ("a copy of a call answered unknown at a drop", seen.copies_dropped),
+        ("a call that stayed through a drop", seen.stayed),
+        ("a take", seen.taken),
+        ("a gain", seen.gains),
+        ("a gain with records to fold", seen.folded),
+        ("a gain of a copy that led before", seen.again),
+        ("a loss with answers waiting", seen.losses),
+        ("a drop naming a target", seen.moved),
+        ("a drop naming no leader", seen.no_leader),
+        ("an ask judged between a seal and its append", seen.window_appended),
+        ("an ask judged between a seal and its drop", seen.window_dropped),
+        ("a cut", seen.cuts),
+        ("a cut of the copy's own entries", seen.cuts_own),
+        ("an apply from bytes on a leader", seen.earlier),
+        ("an apply from tail rows", seen.from_parts),
+    ];
+    for (what, n) in kinds {
+        assert!(n > 0, "no {what} came: {seen:?}");
+    }
+    assert!(seen.up < seen.calls, "no call left before a take handed it up: {seen:?}");
 }
