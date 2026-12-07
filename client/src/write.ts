@@ -246,8 +246,7 @@ export const encodeWrite = (resource: string, key: Key, change: Change, guard: G
     return body
   } catch (e) {
     if (!(e instanceof Refused)) throw e
-    const hint = e.why === 'FloatNotYet' ? 'Write a whole number of 32 bits: other numbers are not built yet.' : undefined
-    return refused('unencodable', resource, { key: key.text, detail: e.message, ...(hint === undefined ? {} : { hint }) })
+    return refused('unencodable', resource, { key: key.text, detail: e.message })
   }
 }
 

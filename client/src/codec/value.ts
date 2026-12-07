@@ -6,7 +6,7 @@
 // | 2 | undefined | none |
 // | 3, 4 | false, true | none |
 // | 5 | int | a varint through zigzag: a whole number of i32, never -0 |
-// | 6 | float | 8 bytes, IEEE 754: refused by name, both ways, until the kernel's step B11 |
+// | 6 | float | 8 bytes, IEEE 754, least significant byte first: a NaN only as 0x7FF8000000000000 |
 // | 7 | text | text |
 // | 8 | object | a varint count, then each key as text and its value, in the order JavaScript gives the keys |
 // | 9 | array | a varint count, then each value |
@@ -15,18 +15,20 @@
 // **Writing** a JavaScript value. Only what arrives unchanged has a form (API 7, 8): null,
 // undefined, booleans, numbers, strings, a Uint8Array, and arrays and plain objects of these,
 // at most 60 deep. A number is an int when it is a whole number of i32 other than -0; any other
-// number is a float, refused FloatNotYet until B11 brings tag 6 to wire and the kernel. Anything
-// else is refused Unencodable, by name and with what it was: a bigint, a symbol, a function,
+// number is a float (tag 6), -0, the infinities and the numbers past i32 among them, and a NaN
+// is put in its one form, 0x7FF8000000000000, whatever bits the engine holds it in (SHAPES 4).
+// Anything else is refused Unencodable, by name and with what it was: a bigint, a symbol, a function,
 // an object of another kind (a date, a map, a set, another typed array or a Buffer, a class's instance), an
 // array with a hole, and a text with a lone surrogate (NotUtf8). An object is its own enumerable
 // string keys, as Object.keys gives them, each value read once; as in JSON, a symbol key, a
 // field that does not enumerate and an array's named fields are not part of a value, and are
 // left out. A Proxy cannot be told apart from what it stands for here: the lens is refused where
 // it is issued (client DESIGN 2.3). The API's `unencodable` (API 7, 8) is any refusal of this
-// writer: Unencodable, FloatNotYet, TooDeep or NotUtf8.
+// writer: Unencodable, TooDeep or NotUtf8.
 //
 // **Reading** is strict, one legal form, as wire's: a tag SHAPES 4 does not give (BadTag); a
-// float (FloatNotYet); an int past i32 (IntTooBig); an object that names a key twice
+// float that holds a whole number of i32 other than -0, whose one form is tag 5's (IntAsFloat);
+// a NaN in other bits than 0x7FF8000000000000 (OtherNan); an int past i32 (IntTooBig); an object that names a key twice
 // (DuplicateKey: the first 16 keys at once, past 16 at the object's end, as wire finds them);
 // more than 60 objects and arrays one inside another (TooDeep); and as every read does, a
 // varint not in its shortest form, text that is not UTF-8 and bytes that end too soon. A key
@@ -60,6 +62,42 @@ const kindName = (v: object): string => Object.prototype.toString.call(v).slice(
 /** Whether a number is an int in bytes: a whole number of i32 other than -0. */
 export const isInt = (n: number): boolean => Number.isInteger(n) && n >= INT_MIN && n <= INT_MAX && !(n === 0 && 1 / n < 0)
 
+/** A NaN's one form's high word: 0x7FF8000000000000 is the quiet NaN, its sign clear, no payload. */
+const NAN_HIGH = 0x7ff80000
+/** The float's 8 bytes, read and written through one view. */
+const F64 = new DataView(new ArrayBuffer(8))
+
+/** Puts a float's 8 bytes, least significant first; a NaN in its one form, whatever bits it came in. */
+const putFloat = (w: Writer, n: number): void => {
+  if (Number.isNaN(n)) {
+    w.u32(0)
+    w.u32(NAN_HIGH)
+    return
+  }
+  F64.setFloat64(0, n, true)
+  w.u32(F64.getUint32(0, true))
+  w.u32(F64.getUint32(4, true))
+}
+
+/**
+ * A float's 8 bytes, read in their one legal form (SHAPES 4), as wire's `float_form` reads the
+ * bits: a NaN only as 0x7FF8000000000000 (OtherNan), and no whole number of i32 but -0, whose
+ * one form is tag 5's (IntAsFloat). The infinities, -0 and the subnormals are legal as they are.
+ */
+const readFloat = (r: Reader): number => {
+  const lo = r.u32()
+  const hi = r.u32()
+  if ((hi & 0x7ff00000) === 0x7ff00000 && ((hi & 0xfffff) !== 0 || lo !== 0)) {
+    if (hi === NAN_HIGH && lo === 0) return NaN
+    throw new Refused('OtherNan')
+  }
+  F64.setUint32(0, lo, true)
+  F64.setUint32(4, hi, true)
+  const n = F64.getFloat64(0, true)
+  if (isInt(n)) throw new Refused('IntAsFloat')
+  return n
+}
+
 /** Puts a value, `around` objects and arrays deep. */
 const put = (w: Writer, v: unknown, around: number): void => {
   switch (typeof v) {
@@ -68,9 +106,13 @@ const put = (w: Writer, v: unknown, around: number): void => {
       putText(w, v)
       return
     case 'number':
-      if (!isInt(v)) throw new Refused('FloatNotYet', `${v} is not a whole number of i32, and floats are not built yet`)
-      w.u8(INT)
-      w.int(v)
+      if (isInt(v)) {
+        w.u8(INT)
+        w.int(v)
+      } else {
+        w.u8(FLOAT)
+        putFloat(w, v)
+      }
       return
     case 'boolean':
       w.u8(v ? TRUE : FALSE)
@@ -167,7 +209,7 @@ const get = (r: Reader, around: number): unknown => {
       for (let i = 0; i < count; i++) a.push(get(r, around + 1))
       return a
     }
-    case FLOAT: throw new Refused('FloatNotYet')
+    case FLOAT: return readFloat(r)
     default: throw new Refused('BadTag')
   }
 }

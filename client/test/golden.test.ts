@@ -40,7 +40,7 @@ const GOLDEN = new URL('../../crates/wire/golden/', import.meta.url)
  * At least this many files are checked: every file of SHAPES 1 to 5 and an ask's items, at M1
  * (124), and since C3 every link message's, frame's and cursor's file of W1 (111).
  */
-const BUILT_AT_LEAST = 298
+const BUILT_AT_LEAST = 321
 
 type J = any
 
@@ -77,12 +77,28 @@ const parse = (name: string, text: string): { meaning: J, bytes: Uint8Array } =>
 
 // The meaning's JSON to the codec's JavaScript, and back.
 
+/** A float's bits, as 16 hex digits, to the number they are, and back; a NaN's bits are its one form. */
+const floatOf = (bits: string): number => {
+  const v = new DataView(new ArrayBuffer(8))
+  v.setBigUint64(0, BigInt('0x' + bits))
+  return v.getFloat64(0)
+}
+const floatBits = (n: number): string => {
+  if (Number.isNaN(n)) return '7ff8000000000000'
+  const v = new DataView(new ArrayBuffer(8))
+  v.setFloat64(0, n)
+  return v.getBigUint64(0).toString(16).padStart(16, '0')
+}
+/** Whether a number is tag 5's: a whole number of i32 other than -0. */
+const isI32 = (n: number): boolean => Number.isInteger(n) && n >= -(2 ** 31) && n < 2 ** 31 && !Object.is(n, -0)
+
 const valueOf = (j: J): unknown => {
   switch (j[0]) {
     case 'null': return null
     case 'undefined': return undefined
     case 'bool': return j[1]
     case 'int': return Number(j[1])
+    case 'float': return floatOf(j[1])
     case 'text': return j[1]
     case 'bytes': return unhex(j[1])
     case 'array': return (j[1] as J[]).map(valueOf)
@@ -99,7 +115,7 @@ const valueJson = (v: unknown): J => {
   if (v === null) return ['null']
   if (v === undefined) return ['undefined']
   if (typeof v === 'boolean') return ['bool', v]
-  if (typeof v === 'number') return ['int', String(v)]
+  if (typeof v === 'number') return isI32(v) ? ['int', String(v)] : ['float', floatBits(v)]
   if (typeof v === 'string') return ['text', v]
   if (v instanceof Uint8Array) return ['bytes', hex(v)]
   if (Array.isArray(v)) return ['array', v.map(valueJson)]

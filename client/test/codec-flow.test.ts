@@ -84,12 +84,12 @@ test('SNAP: each part round trips; the place rides with the last part alone', ()
     [snap({ place: [] }), 'BadCursor', 'an empty place'],
     [snap({ rows: [{ key: [], version: { epoch: 0, seq: 1 }, value: 1 }] }), 'EmptyKey', 'a row with no key'],
     [snap({ rows: [{ key: ['u1'], version: { epoch: 0, seq: 2 ** 47 }, value: 1 }] }), 'SeqTooBig', 'a version past its split'],
-    [snap({ rows: [{ key: ['u1'], version: { epoch: 0, seq: 1 }, value: 0.5 }] }), 'FloatNotYet', 'a float'],
+    [snap({ rows: [{ key: ['u1'], version: { epoch: 0, seq: 1 }, value: 'a\ud800' }] }), 'NotUtf8', 'a lone surrogate'],
     [snap({ first: 1 as unknown as boolean }), 'Unencodable', 'a part that is not true or false'],
     [snap({ last: false, place: null }), 'BadCount', 'a part of no row that is not the last'],
     [snap({ first: false, last: false, place: null }), 'BadCount', 'a middle part of no row'],
     [snap({ sub: 2 ** 53 }), 'UnsafeNumber', 'a sub number past 2^53'],
-    [snap({ sub: 2 ** 53, rows: [{ key: ['u1'], version: { epoch: 0, seq: 1 }, value: 0.5 }] }), 'FloatNotYet', 'a float, with a sub number past 2^53'],
+    [snap({ sub: 2 ** 53, rows: [{ key: ['u1'], version: { epoch: 0, seq: 1 }, value: 'a\ud800' }] }), 'NotUtf8', 'a lone surrogate, with a sub number past 2^53'],
     [snap({ sub: 2 ** 53, last: false, place: null }), 'BadCount', 'a part of no row, with a sub number past 2^53'],
   ]
   for (const [s, why, what] of cases) putRefuses(putSnap, s, why, what)
@@ -139,17 +139,17 @@ test('DELTA: runs of records round trip, a deriver\'s marks among them', () => {
     [delta({ runs: [{ timeStep: -1, records: [rec(1)] }] }), 'Unencodable', 'a time step below 0'],
     [delta({ runs: [{ timeStep: 2 ** 53, records: [rec(1)] }] }), 'UnsafeNumber', 'a time step past 2^53'],
     [delta({ runs: [{ timeStep: 0, records: [rec(2 ** 53)] }] }), 'UnsafeNumber', 'a slot sequence past 2^53'],
-    [delta({ runs: [{ timeStep: 0, records: [rec(1, 0.5)] }] }), 'FloatNotYet', 'a float in a record'],
+    [delta({ runs: [{ timeStep: 0, records: [rec(1, 'a\ud800')] }] }), 'NotUtf8', 'a lone surrogate in a record'],
     [delta({ sub: 2 ** 53, runs: [] }), 'BadCount', 'wire\'s name before UnsafeNumber'],
     // A record's number past 2^53 is refused at the message's end, as the read refuses it, so
     // the record's own later fault, a later run's and a later record's are named first.
     [delta({ runs: [{ timeStep: 0, records: [{ ...rec(2 ** 53), body: { ...rec(1).body, change: { type: 'update', rows: ['\ud800'], path: [], at: null, value: 1 } } as LogRecord['body'] }] }] }), 'NotUtf8', 'a slot sequence past 2^53 in a record whose key is not UTF-8'],
     [delta({ runs: [{ timeStep: 0, records: [rec(2 ** 53)] }, { timeStep: 0, records: [] }] }), 'BadCount', 'a slot sequence past 2^53, then a run of no record'],
-    [delta({ runs: [{ timeStep: 0, records: [rec(2 ** 53), rec(1, 0.5)] }] }), 'FloatNotYet', 'a slot sequence past 2^53, then a float'],
+    [delta({ runs: [{ timeStep: 0, records: [rec(2 ** 53), rec(1, 'a\ud800')] }] }), 'NotUtf8', 'a slot sequence past 2^53, then a lone surrogate'],
     [delta({ runs: [{ timeStep: 0, records: [{ ...rec(1), body: { kind: 'change', numbers: { stream: 9n, number: 2 ** 53, floor: 2 ** 53 }, change: { type: 'update', rows: ['u1'], path: [], at: null, value: 1 } } }] }, { timeStep: 0, records: [] }] }), 'BadCount', 'a number and floor past 2^53, then a run of no record'],
     [delta({ runs: [{ timeStep: 0, records: [{ ...rec(1), body: { kind: 'change', numbers: { stream: 9n, number: 2 ** 53, floor: 2 }, change: { type: 'update', rows: ['u1'], path: [], at: null, value: 1 } } }] }] }), 'UnsafeNumber', 'a number past 2^53'],
     [delta({ runs: [{ timeStep: 2 ** 53, records: [rec(1)] }, { timeStep: 0, records: [] }] }), 'BadCount', 'a time step past 2^53, then a run of no record'],
-    [delta({ sub: 2 ** 53, runs: [{ timeStep: 0, records: [rec(1, 0.5)] }] }), 'FloatNotYet', 'a sub number past 2^53, then a float'],
+    [delta({ sub: 2 ** 53, runs: [{ timeStep: 0, records: [rec(1, 'a\ud800')] }] }), 'NotUtf8', 'a sub number past 2^53, then a lone surrogate'],
   ]
   for (const [d, why, what] of cases) putRefuses(putDelta, d, why, what)
 })

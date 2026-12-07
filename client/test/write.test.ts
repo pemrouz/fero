@@ -190,7 +190,7 @@ test('an assignment throws a refusal at issue, and so does delete', async () => 
   const s = new Script()
   const f = await opened(s)
   assert.throws(() => { (f.data as Any)[''] = 1 }, (e: unknown) => e instanceof FeroError && e.code === 'invalid-key')
-  assert.throws(() => { (f.data as Any).k.n = 1.5 }, (e: unknown) => e instanceof FeroError && e.code === 'unencodable')
+  assert.throws(() => { (f.data as Any).k.n = 1n }, (e: unknown) => e instanceof FeroError && e.code === 'unencodable')
   assert.throws(() => { delete (f.data as Any).k[''] }, (e: unknown) => e instanceof FeroError && e.code === 'invalid-key')
   ;(f.data as Any).k.n = 5
   delete (f.data as Any).k.m
@@ -200,14 +200,17 @@ test('an assignment throws a refusal at issue, and so does delete', async () => 
   assert.deepEqual(remove, { type: 'remove', rows: ['k'], path: ['m'], at: null, value: undefined })
 })
 
-test('what the codec refuses is unencodable; a float says it is not built yet; set(fn) is bad-arg', async () => {
+test('what the codec refuses is unencodable; a float goes out; set(fn) is bad-arg', async () => {
   const s = new Script()
   const f = await opened(s)
   const k = keyIn(0)
-  for (const v of [1n, new Date(0), new Map(), Symbol('s'), f.data, 2 ** 40]) assert.equal((await fails(f.set([k], v))).code, 'unencodable', String(typeof v))
-  assert.match((await fails(f.set([k], 1.5))).hint, /not built yet/)
+  for (const v of [1n, new Date(0), new Map(), Symbol('s'), f.data, { a: 'a\ud800' }]) assert.equal((await fails(f.set([k], v))).code, 'unencodable', String(typeof v))
   assert.equal((await fails(f.set([k], () => 1))).code, 'bad-arg')
   assert.equal(s.kind('write').length, 0)
+  for (const v of [1.5, -0, NaN, -Infinity, 2 ** 40, { a: [1, { b: 2.5 }] }]) {
+    await f.set([k], v)
+    assert.deepEqual(lastWrite(s).write.change.value, v, `${String(v)} goes out as it was written`)
+  }
   await f.set([k], [1, 'two', new Uint8Array([3])])
   assert.deepEqual(lastWrite(s).write.change.value, [1, 'two', new Uint8Array([3])], 'arrays and bytes go out')
 })
@@ -295,7 +298,7 @@ test('no hint or message a user reads names a build step or a slice', async () =
   const tryIt = (fn: () => unknown): void => { try { fn() } catch (e) { take(e) } }
   for (const fn of [() => lens.at('x'), () => lens.changes(), () => lens.past(), () => lens.batch([]), () => lens.scan(),
     () => lens.get(), () => lens.connect(() => {}), () => (f.data as Any).filter(1)]) tryIt(fn)
-  for (const w of [f.set(['k'], 1.5), f.set(['k'], () => 1), f.set(['k'], 1, { ttl: 1 }), f.set(['k'], 1, { if: { equals: 1 } })]) take(await fails(w))
+  for (const w of [f.set(['k'], 1n), f.set(['k'], () => 1), f.set(['k'], 1, { ttl: 1 }), f.set(['k'], 1, { if: { equals: 1 } })]) take(await fails(w))
   const h = f.set(['k'], 1)
   take(await fails(h.received))
   take(await fails(h.replicated))
