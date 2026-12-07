@@ -2,7 +2,7 @@
 
 ## Before you read
 
-**What it designs.** Slice 1a's server (BUILD 3.4): (1) **the full-stack world**, one seed running the Rust half (executive, fake network, Raft, the kernel) and the TypeScript half (main threads with `data`, clients), BUILD 2.1's "one simulator, built twice", with its runner and the one table of configurations; (2) **a slice-1 server**: two groups, three fixed voters, a fixed slot table, as product code; (3) **Node**, the kernel's layer above the groups: links, frames, routing, relays, the calls into `flow`, the `#sessions` leader's half; (4) **the main thread**: the wake, the take, the backing, the method whole (V5-43 item 3); (5) **T4's tally** (4.4).
+**What it designs.** Slice 1a's server (BUILD 3.4): (1) **the full-stack world**: one seed running the Rust half (executive, network, Raft, the kernel) and the TypeScript half (main threads with `data`, clients), BUILD 2.1's "one simulator, built twice", with its runner and the one table of configurations; (2) **a slice-1 server**: two groups, three voters, a fixed slot table; (3) **Node**, above the groups: links, frames, routing, relays, the calls into `flow`, the `#sessions` leader's half; (4) **the main thread**: wake, take, backing, the method (V5-43 item 3); (5) **T4's tally** (4.4).
 
 **Not here.** The judge, row store, apply, stage D: [the kernel's page](../crates/kernel/DESIGN.md), **DESIGN**. The client, sessions, `flow`, F-02, F-04, TEST-13, the total: [the client page](../client/DESIGN.md). The deriver: [the deriver page](derive/DESIGN.md). The tape, trace, replay, viewer, clock lint: [the recorder page](../spec/RECORDER.md). `data`'s side of the backing: its BACKING.md. Slice 1b.
 
@@ -41,6 +41,8 @@
 | 21 | The lapse writer is Rust, in Node | Its table and clock are Node's (2.12) |
 | 22 | A server open with `copies` or `standbys` unlike the world's, or a `data` seed: refused `config` (SHAPES 11.7, 120), naming the key and the slice | SHAPES 11.7 owes the names to this page |
 | 23 | An id with halves: a plant a half; caught when every half is | A joint switch hides a half |
+| 24 | The take that turns listening on gives kind 8 items from the window's saved copies, not lean notices | `row-store.4` asks bytes from that take; no rule moves (2.8) |
+| 25 | An `ASK` in a form with one meaning is encoded again; one with no single meaning closes the link | `links.5`'s and `links.3`'s words, by SHAPES 1 and 4 (2.11) |
 
 ---
 
@@ -127,7 +129,7 @@ Every input goes through `step`, which tapes it first; a call that fills a buffe
 4. Its **answer** goes back; a `moved` keeps `where` (`route-forward.2`).
 5. **No answer by the deadline**: `unknown` (`route-forward.3`).
 6. **No leader known, or a relayed copy not led here**: refuse at once, `no-leader` or `moved` naming the leader known (`route-forward.1`); a link's kind is its `HELLO`'s role.
-7. **A resource check** (field 4) is answered in field 12 (E8).
+7. **A resource check** (field 4), on an `ASK` only: checked at the frame read; a pass puts field 12 on the answer this link gets, relayed or not; a failure answers `wrong-cluster` (E8).
 
 `CallUp` holds a token and a term *(checked: effect.rs:97)*; Node keeps each call's `ASK` by token for kind 2. **The wake** (`main-wake.1`, Rust half): `wake` is set when Node holds an item and the main thread has taken since the last wake; the world gives one turn that tick. SHAPES 10.7's 200 µs coalescing is under a tick, so off in 1a *(reasoned)*.
 
@@ -176,16 +178,16 @@ Items come in pick 16's order. Each listener and view runs in a fault boundary: 
 
 ### 2.8 The seam to `data`'s backing
 
-`server/backing.ts` implements `data`'s `RowBacking` (`bind`, `size`, `find`, `read`, `numOf`, `keyOf`, `pass`, `listen`) and drives its `Teller` (`begin`, `notice`, `again`, `end`) *(checked: BACKING 3)*; the open calls `backed(backing)` after kind 10. BACKING 13's asks:
+`server/backing.ts` implements `data`'s `RowBacking` (`bind`, `size`, `find`, `read`, `numOf`, `keyOf`, `pass`, `listen`) and drives its `Teller` (`begin`, `notice`, `again`, `end`) *(checked: BACKING 3)*; the open calls `backed(backing)` after kind 10. Where this page meets BACKING, nine points; BACKING 13's four asks are rows 3 to 6, all answered:
 
 | # | Item | Answer, or ask |
 |---|---|---|
 | 1 | Names | `backed()`, `RowBacking`, `Teller`; not `data` 4's `mount` |
-| 2 | Runtime | `data` keeps a module-level Runtime *(checked: `data-5` api/index.ts:60)*; three servers share a heap: **asked of `data`**, a backed source on a Runtime the caller passes |
+| 2 | Runtime | `data` keeps a module-level Runtime *(checked: `data-5` api/index.ts:60)*; a world puts three servers and the clients in one heap, with backed sources and the clients' `lane()` stores: **asked of `data`**, every source a process makes on a Runtime the caller passes |
 | 3 | B4, row before | **Asked of the kernel**: notice flag bit 2 with field 5 on a row's first notice in a take while something listens; zero bytes for no row, `plen` 0 (E10). No bit 2 today *(checked: effect.rs:55)*; `commit-object.2`'s `prev` needs it |
-| 4 | B5 | Needs kind 8, whose `row-store.8` is slice 2's: 7.3 |
+| 4 | B5 | Pick 24: that take gives one kind 8 item a row the window changed, with its saved copy's bytes or no row (E12). `row-store.4`'s words ask bytes from the first take after a listener comes, and `Take` switches only for the window after *(checked: DESIGN 2.4; window.rs:18, :25)*. **Asked of the kernel**. `row-store.8`, the drop past a set size, stays slice 2's |
 | 5 | `numOf`, `keyOf` | Call 6 by key gives the number (asked: `read` gives none, *checked: view.rs:209*); by number, the key of a place there or not, as `key_at` does *(checked: view.rs:247)*, for B6 |
-| 6 | B2 | Per resource and take with notices while listened: `begin`, a `notice` per record of both groups' kind 7 in take order, `end` (`data-backing.4`) |
+| 6 | B2 | Per resource and take with notices while listened: `begin`, a `notice` per record of both groups' kind 7 in take order (an `again` per kind 8 row, pick 24), `end` (`data-backing.4`) |
 | 7 | B1 | Call 6's pass gives a cursor; only `takeAll` takes, never inside a `data` call *(reasoned)* |
 | 8 | `size()` | Call 6's count, summed over groups (asked) |
 | 9 | Keys | A text key is one key step of tag 1 (SHAPES 5.1); `#groups` (depth 2, `data-store.6` slice 4) is not backed; the deriver reads it by call 6 |
@@ -196,7 +198,7 @@ Reads are frozen values as of the last take (`row-store.3`, `data-backing.6`), k
 
 The client's half is the client page's (`methods.1`). The server's:
 1. **Up**: the leader takes the call (`stream-numbers.5`); Node hands up `CallUp` (D1) with the `ASK` as kind 2.
-2. **Start**: `handler(arg, ctx)`, `ctx.at` the call's path, `ctx.data` the root (`methods.2`); its own stream (`stream-numbers.15`) and id seed.
+2. **Start**: `handler(arg, ctx)`, `ctx.at` the call's path, `ctx.data` the root (`methods.2`); its own stream (`stream-numbers.15`), an id `run.ts` makes with bit 63 clear, and its id seed.
 3. **Writes** to the run's group's slots join its next hand-in with only the author's guard (`writer-judging.9`); others are own asks in its stream (`stream-numbers.12`).
 4. **Yield**: at each `await` its writes go down in the turn's hand-in, outcome 0, numbered (E2); answers come as kind 9 (E1).
 5. **End**: once every own ask is answered, outcome 1 with the value (`writer-judging.10`'s half here); the kernel answers once the hand-ins commit.
@@ -219,9 +221,9 @@ Node owns one `flow::Links` (the client page 2.10) and calls it inside `step`, s
 **A frame**:
 1. The header (7.1): magic, version, length, header checksum. A failure or bad decode closes the link `bad-shape` (5); none of it goes on (`links.3`'s server half).
 2. An unknown verb, a second `HELLO`, a Raft verb, a `SNAP` or `DELTA` closes the link.
-3. An `ASK`'s change goes through `wire`'s strict read; one refused only for a long `varint` is read leniently and encoded again, as SHAPES and LAYERS 1.4 say (`links.5`). `wire` has only the strict read *(checked: wire/src/change.rs:35)*: the lenient read is asked (S0.2). Other refusals answer `bad-shape`.
+3. An `ASK` goes through `wire`'s strict read (`links.5`, pick 25). A form with one meaning that is not the legal one is encoded again before the kernel sees it: a long `varint` (SHAPES 1); from B11 a float holding a whole `i32` other than -0 (SHAPES 4). Bytes SHAPES gives no single meaning do not decode and close the link `bad-shape` (`links.3`), with no answer: a key named twice, which SHAPES 4 never draws and JavaScript reads as one of the two *(checked: value.rs:34-35)*; a tag 5 past ±2^31, outside what SHAPES 4 gives tag 5; an unknown tag, kind or guard (7.5 field 15); every other strict-read refusal but a float before B11, which no client writes then (the client page 3.1) and which gets the judge's internal left-out code, as tags 9 and 10 do (DESIGN 2.5), since SHAPES 4 gives it a meaning. `wire` has only the strict read *(checked: change.rs:35)*: the re-encoding read is asked (S0.2); E11 puts this in SHAPES.
 4. An `ANSWER` on a member link goes to its relay entry.
-5. `SUB`, `END` go to `flow` once Node holds the group. A check riding a `SUB` is answered on the first `SNAP` with E8's parts 1 to 4, given to `flow` with the `Sub`.
+5. `SUB`, `END` go to `flow` once Node holds the group. No check rides a `SUB` in slice 1 (E8): the client sends the hint `ASK` first on a new link (the client page 2.2).
 
 | When, in Node | `flow` input |
 |---|---|
@@ -230,7 +232,7 @@ Node owns one `flow::Links` (the client page 2.10) and calls it inside `step`, s
 | A client's `SUB`/`END`; call 3 on local link 0 | `Sub`, `End` |
 | `Sent`; `LinkDown` or a close | `Sent`; `Down` |
 
-`NeedPicture`: Node walks `Group::rows` into `flow`'s picture writer in the same `step` *(reasoned: no apply inside a picture)*. **The link step**, `seal`, ends each `step`: per link, `flow`'s messages and Node's make one frame; Node writes its header with its version (`cluster-version.1`) and the combined checksum. `flow`'s `Close` closes the link `backpressure`. **Local link 0**: log mode; each batch up whole as kind 1, its `END` as kind 11 (E9). **A restart** feeds `Applied` per replayed entry, then `Loaded`, so the ring refills *(reasoned)*.
+`NeedPicture`: Node walks `Group::rows` into `flow`'s picture writer in the same `step` *(reasoned: no apply inside a picture)*. **The link step**, `seal`, ends each `step`: per link, `flow`'s messages and Node's make one frame; Node writes its header with its version (`cluster-version.1`) and the combined checksum. `flow`'s `Close` closes the link `backpressure`. **Local link 0**: log mode; a `Batch` effect names a ring entry, which a small ring can drop before the main thread takes, so Node copies the batch into its kind 1 item when the effect comes; an `END` goes up as kind 11 (E9). **A restart** feeds `Applied` per replayed entry, then `Loaded`, so the ring refills *(reasoned)*; `flow` serves no subscriber before `Loaded` (`subscribe.4`, the client page 2.10).
 
 ### 2.12 `#sessions`: the leader's half
 
@@ -239,7 +241,8 @@ The client registers and renews its lease row (the client page 2.7, `presence-ro
 2. **End**: that writer time + `session.ms` (10 s, *checked: API 9*); it lapses once the writer time this copy would stamp passes it (`writer-time.6`).
 3. **Lapse writer** (`presence-rows.2`): at each `Tick`, a copy leading a `#sessions` group writes each due lapse as an entry, a remove guarded at the version held, so a renew committed first wins *(reasoned)*. A new leader lapses nothing until `election.ms` after its gain (`presence-rows.3`).
 4. **Its stream**: an id given at start, bit 63 clear, never registered; numbers from 1 a slot, the number before the highest answered, so never past the high mark (`stream-numbers.4`); an unanswered remove is made again while due *(reasoned)*.
-5. **A lapse commits** (`client-sessions.5`, `.9`): on applying a lease row's remove, Node feeds every other group it holds a door input naming the session; that group's judge then answers its attempts `unknown`. Fed only from an applied entry. `#sessions`' groups get none: a lapsed renew meets `conflict` (the client page 2.7). Bit-63 streams have no lease and skip the check *(reasoned)*.
+5. **A lapse commits** (`client-sessions.5`, `.9`): on applying a lease row's remove, Node feeds every other group it holds a door input naming the session; that group's judge then answers its attempts `unknown`. Fed only from an applied entry. `#sessions`' own groups need none: after its register a session's only attempt there is a renew guarded at a version, which meets `conflict` once the lapse removed the row, and a copy of the register is a repeat, never applied again (`stream-numbers.7`, `.8`) *(reasoned)*. Bit-63 streams have no lease and skip the check *(reasoned)*.
+6. **Run streams and the slot leader's stream** (`stream-numbers.15`, `.12`) are neither a session nor bit 63. `client-sessions.5` binds an attempt to "its session", and `stream-numbers.1` counts a run and a server's own code as writers beside a session, so which lease binds them is open (7.2).
 
 The door input and the judge's check are a kernel step (S0.2). **Gates**: the owed client model and `#sessions` majority model (slices.json); if the first fails, a leader waits for `#sessions`' commit (a kernel change); if the second, only the client's send changes.
 
@@ -247,7 +250,7 @@ The door input and the judge's check are a kernel step (S0.2). **Gates**: the ow
 
 ## 3. Bytes
 
-**Read and written**: SHAPES 2, 5.3, 7.1 to 7.3, 7.5, 7.6, 10.1 to 10.3, 10.6, 10.7; section 8 none (E7).
+**Read and written**: SHAPES 1, 2, 4, 5.3, 7.1 to 7.3, 7.5, 7.6, 10.1 to 10.3, 10.6, 10.7; section 8 none (E7).
 
 **Draft edits, stage 0 (S0.1)**; a draft changes with no card (SHAPES 0).
 - **E1, 10.3 kind 9 "answers"**: an own ask's link and ask number, or a call's and the write's number in the run; then an `ANSWER` body.
@@ -257,9 +260,11 @@ The door input and the judge's check are a kernel step (S0.2). **Gates**: the ow
 - **E5, call 8 "open or close a resource"; kind 10 "opened"**: resource number, id, layout as slot runs, row count.
 - **E6, call 6, five forms**: (1) by key: row number, version, bytes; (2) by number: the place's key, there or not, then version and bytes if there; (3) a pass from a cursor, optionally one partition, giving the next cursor; (4) a count; (5) marks: a reader's 51-bit name part in, its streams out as (output slot, stream, applied mark), the deriver page's form.
 - **E7, section 8 and 11.8**: settings, slot table and group record rows move to slice 2; selector kind 9 "first slice 2".
-- **E8, 7.5 kind 5 and field 12, the open's check.** *Ask*: kind 5 (a hint), flag bit 0, field 4 (name, protocol version, incarnation 0 at first contact); fields 3, 6, 7, 10, 13 zero; field 5 the session; field 12 two counts of 0. *Answer*: done, flag bit 1, field 12: (1) resource id `id16`; (2) protocol version `u8`; (3) home group incarnation `varint`; (4) methods: `varint` count, each name `text`; (5) layout: `varint` count of runs, each a section 8 slot table run (first slot `u16`, length `varint`, group `u16`, the slot's version as four zero bytes until question 13); (6) groups: `varint` count, then in order as section 8's group record (group `u16`, incarnation `varint`, `varint` member count, each peer id `u64`, member id `id16`, address `text`), then the leader hint as a member index `u8`, 255 none. An `ANSWER` holds all six parts, a `SNAP` (the client page's edit 3) parts 1 to 4. About 250 bytes for two groups of three *(arithmetic, 8-byte addresses)*, once a link a resource. It stays after slice 2 (BUILD 3.2 guard 2).
+- **E8, 7.5 kind 5 and field 12, the open's check.** *Ask*: kind 5 (a hint), flag bit 0, field 4 (name, protocol version, incarnation 0 at first contact); fields 3, 6, 7, 10, 13 zero; field 5 the session; field 12 two counts of 0. *Answer*: done, flag bit 1, field 12: (1) resource id `id16`; (2) protocol version `u8`; (3) home group incarnation `varint`; (4) methods: a `varint` count, 0 until `methods.6` (slice 4); (5) layout: `varint` count of runs, each a section 8 slot table run (first slot `u16`, length `varint`, group `u16`, the slot's version as four zero bytes until question 13); (6) groups: `varint` count, each as section 8's group record (group `u16`, incarnation `varint`, `varint` member count, each peer id `u64`, member id `id16`, address `text`), then the leader hint, a member index `u8`, 255 none. Only an `ANSWER` carries it, to a hint or a write that carried the check: no check rides a `SUB` in slice 1, and a `SUB` with one does not decode (`links.3`). *A failed check* (a name not held, a version not spoken, another incarnation) answers `wrong-cluster` (124; API 8: a peer of another resource), bit 1 clear, and the ask goes no further; in slice 1, with one version and no incarnation raised (`meta-directory.2` is slice 2's), only a script fails one *(reasoned)*. About 250 bytes for two groups of three *(arithmetic, 8-byte addresses)*, once a link a resource; it stays after slice 2 (BUILD 3.2 guard 2).
 - **E9, call 3; 10.3**: call 3 is slice 1's for a local subscriber: `SUB` mode 2, selector 1, from a cursor, on local link 0. Kind 1 gains the sub number first; new kind 11 "a subscription ended": sub number, `END` body. No rule's slice changes.
 - **E10, 10.6 field 5**: with bit 2, zero bytes say the row was not there.
+- **E11, 1 and 4, the one legal form** (`links.5`, `links.3`): a long `varint`, and from B11 a float holding a whole `i32` other than -0, have one meaning in a form not legal: a leader encodes them again. An object naming a key twice and a tag 5 past ±2^31 have none: they do not decode.
+- **E12, 10.3 kind 8**: also in slice 1, at the take that turns listening on, in place of that window's lean notices (pick 24); the drop past a set size stays slice 2's (`row-store.8`).
 
 **Open questions**: 26 closes with the client model's two resources on one link (only Node's answer site could move); 13 touches only E8's slot version.
 
@@ -295,7 +300,7 @@ A catch counts only on a seed green with no plant *(checked: the model's page)*.
 | N8 | `links.1` | `link.rs`: a link per resource | `base` | N-link; `frames` |
 | N9 | `links.2` | `link.rs`: other project's `HELLO` taken | `base`, scripted | N-link; `world` |
 | N10 | `links.3` | `link.rs`: a failed frame goes on | `base`, flipped byte | N-frame; `frames` |
-| N11 | `links.5` | `link.rs`: a long `varint` kept | `base`, scripted | N-frame; `frames` |
+| N11 | `links.5` | `link.rs`: a form with one meaning kept as sent | `base`, a long `varint`; from B11 a whole `i32` as a float | N-frame; `frames` |
 | N12 | `client-sessions.5` | the judge (asked), `sessions.rs`: attempt taken | `lapse` | N-sessions; `after-lapse` |
 | N13 | `client-sessions.9` | `sessions.rs`: fed at the lease's end | `lapse` | N-sessions; `after-lapse` |
 | N14 | `presence-rows.2` | `sessions.rs`: fed with no entry | `lapse` | N-sessions; `lapse-writer` |
@@ -326,16 +331,16 @@ Every slice-1 id once, with its counting page; split ids count where listed, cau
 
 | Page | Ids | Switched |
 |---|---|---|
-| Kernel (DESIGN 4) | `batch-checksum.1`; `client-sessions.7`; `fold-all.1` to `.3`; `judged-writes.1`, `.4`, `.6`; `record-key.1`; `row-store.1` to `.4`, `.9`; `row-version.1`; `slot-sequence.1`; `slot-table.1`, `.2`; `stream-numbers.4` to `.9`, `.12`, `.13`, `.16`; `writer-judging.1` to `.5`, `.7`, `.9` to `.11`; `writer-time.3` (37) | 32 |
-| This page | `client-sessions.5`, `.9`, `.14`; `cluster-version.1`, `.4`; `fold-all.6`; `links.1` to `.3`, `.5`; `main-wake.1`; `methods.2`, `.10`; `open.1`, `.2`, `.6`, `.8`; `presence-rows.2`, `.3`; `route-forward.1` to `.3`; `slot-table.3`; `stream-numbers.15`; `system-resources.1`; `world.1`, `.2`, `.5`; `writer-time.6` (29) | 26 |
-| Client (its 4.2) | `client-sessions.1`, `.2`; `commit-object.1`, `.2`; `connect.1` to `.3`, `.5`; `error-shape.1`; `fault.1`; `fold-all.4`; `get.1`, `.2`; `hold.1`; `lens.1` to `.3`; `link-ends.1`, `.4`; `methods.1`; `positions.1`, `.2`; `presence-rows.1`; `route-smart.1`, `.2`; `selection.1` to `.3`; `stream-numbers.1` to `.3`, `.14`; `subscribe.1` to `.7`, `.10` to `.16`, `.18`, `.20`, `.24` to `.28`, `.31`, `.32`, `.37`, `.41`, `.42`; `whole-hold.1`; `write-surface.1` to `.3`, `.10`, `.13` (64) | its 4.2 |
+| Kernel (DESIGN 4) | `batch-checksum.1`; `client-sessions.7`; `fold-all.1` to `.3`; `judged-writes.1`, `.4`, `.6`; `record-key.1`; `row-store.1` to `.4`, `.9`; `row-version.1`; `slot-sequence.1`; `slot-table.1`, `.2`; `stream-numbers.4` to `.9`, `.12`, `.13`, `.16`; `writer-judging.1` to `.5`, `.7`, `.9` to `.11`; `writer-time.3`; with no switch, 1b's (its 4.3): `raft-leader-transfer.2`, `writer-time.1`, `.2` (40) | 32 |
+| This page | `client-sessions.5`, `.9`, `.14`; `cluster-version.1`, `.4`; `fold-all.6`; `links.1` to `.3`, `.5`; `main-wake.1`; `methods.2`, `.10`; `open.1`, `.2`, `.6`, `.8`; `presence-rows.2`, `.3`; `route-forward.1` to `.3`; `slot-table.3`; `spawn.1` (1b's, 4.3); `stream-numbers.15`; `system-resources.1`; `world.1`, `.2`, `.5`; `writer-time.6` (30) | 26 |
+| Client (its 4.2) | `client-sessions.1`, `.2`; `commit-object.1`, `.2`; `connect.1` to `.3`, `.5`; `error-shape.1`; `fault.1`; `fold-all.4`; `get.1`, `.2`; `hold.1`; `lens.1` to `.3`; `link-ends.1`, `.4`; `methods.1`; `positions.1`, `.2`; `presence-rows.1`; `route-smart.1`, `.2`; `selection.1` to `.3`; `stream-numbers.1` to `.3`, `.14`; every slice-1 `subscribe.*` id (26); `whole-hold.1`; `write-surface.1` to `.3`, `.10`, `.13` (64) | 53 (11 with none) |
 | Deriver (its 4.1) | `derive-loop.1` to `.9`; `joined-slots.1`, `.2`; `srchi-marks.6`, `.9` to `.12`, `.14` (17) | 17 |
-| Recorder (its 4.1) | `input-recorder.1` to `.3`, `.6` (4) | 4 |
+| Recorder (its 4.1) | `input-recorder.1` to `.3`, `.5` (1b's), `.6` (5) | 4 (5 by 1b) |
 | `data` 5 | `data-backing.1` to `.6`; `data-lane.1` to `.3`; `data-store.2`, `.5` (11) | its suite |
-| Slice 1b | `dir-lease.1` to `.18`; `input-recorder.5`; `journal.1` to `.9`, `.11`, `.12`, `.16` to `.18`; `link-pings.1`; `links.4`, `.6` to `.8`; `raft-leader-transfer.2`; `spawn.1`; `writer-time.1`, `.2` (42) | 1b's page |
-| Raft port | `learners.1`, `.2`; `raft-commit.1` to `.8`; `raft-config.1` to `.5`, `.7` to `.14`; `raft-leader-transfer.1`, `.3` to `.6`; `raft-log.1` to `.10`; `raft-prevote-checkquorum.1` to `.6`; `raft-readindex.1` to `.3`; `raft-snapshot.1` to `.10`; `raft-term-vote.1` to `.17` (74) | etcd's tests |
+| Slice 1b's page | `dir-lease.1` to `.18`; `journal.1` to `.9`, `.11`, `.12`, `.16` to `.18`; `link-pings.1`; `links.4`, `.6` to `.8` (37) | its own |
+| Raft port | every slice-1 `raft-*` id but `raft-leader-transfer.2`; `learners.1`, `.2` (74) | etcd's tests |
 
-278 ids *(counted: spec/ledger.json, slice 1)*. The slice's line, at S8: 85 % of the first five rows' switched ids, rounded up; each page also holds 85 % of its own.
+278 ids *(counted: spec/ledger.json, slice 1)*. The slice's line, at S8: 85 % of the first five rows' switched ids, 113 of 132 *(arithmetic: 0.85 × 132 = 112.2)*; each page also holds 85 % of its own.
 
 ---
 
@@ -347,12 +352,13 @@ Every page's configurations; names unique, none a monitor's; all in the plant ru
 
 | Config | What it adds | Page |
 |---|---|---|
-| `base` | Three servers; `orders`, `totals`, `#sessions`, `#groups`; two clients; the deriver; writes, a whole-resource link with a total, a method. Scripted once a seed: a flipped byte, another project's `HELLO`, a long `varint` | here |
+| `base` | Three servers; `orders`, `totals`, `#sessions`, `#groups`; two clients; the deriver; writes, a whole-resource link with a total, a method. Scripted once a seed: a flipped byte, another project's `HELLO`, a long `varint`, a key named twice, from B11 a whole `i32` as a float | here |
 | `leader`, `part`, `twice` | A leader killed; a partition; a resend after `unknown` landing twice (BUILD 3.4) | here |
 | `methods` | TEST-09's cases; nested calls; a root call | here |
 | `solo` | One server, `listen: false`, app code in it: TEST-01's world | here |
 | `slow`, `lapse` | A client stops reading; a client paused past `session.ms` | the client page 5.1 |
 | `crash`, `two`, `cut`; scripts `tail-restart`, `many` | The deriver's server dies; two derivers; a small ring; K14; 257 writes | the deriver page 5.1 |
+| `cut-one` | One deriver, the small ring, paused past it: no twin's marks to jump to, so `derive-loop.8`'s stop is reached and its plant runs here | the deriver page 5.1 |
 | `still` | One client, no chaos, 10,000 whole-row sets | the recorder page 5.4 |
 
 ### 5.2 Monitors
@@ -361,7 +367,7 @@ F-02, F-04, TEST-13 and the total are the client page's (5.1, 5.2); the deriver'
 
 | Monitor | Checks |
 |---|---|
-| `frames` | each frame decodes, passes its checksum, carries its sender's version; one member hop at most; one link a pair; `moved` has `where`; batches' records canonical |
+| `frames` | each frame decodes, passes its checksum, carries its sender's version, or its link closes; one member hop at most; one link a pair; `moved` has `where`; batches' records canonical |
 | `node-asks` | each ask Node reads leaves as one answer or forward, answered back by the deadline |
 | `turn` | a turn only after a take; no take without a wake; the last take empty; one hand-in |
 | `open` | resolves after both groups are held and applied; role per resource |
@@ -375,17 +381,13 @@ F-02, F-04, TEST-13 and the total are the client page's (5.1, 5.2); the deriver'
 
 ### 5.3 Event tables
 
-`kernel/tests/node.rs`: N-route, N-relay, N-refuse, N-wake, N-link, N-frame, N-flow (2.11), N-sessions (2.12, a renew racing a lapse). `server/test/`: J-turn, J-run, J-open (pick 22 too), J-backing (2.8 on a stub `Line`).
+`kernel/tests/node.rs`: N-route, N-relay, N-refuse, N-wake, N-link, N-frame, N-flow (2.11), N-sessions (2.12, a renew racing a lapse). `server/test/`: J-turn, J-run, J-open (pick 22 too), J-backing (2.8 on a stub `Line`). The plants are 4.2's table.
 
-### 5.4 Plants
-
-4.2's table.
-
-### 5.5 Pins
+### 5.4 Pins
 
 **Counted** (slices.json's bars *(checked)*, read by `turn`): a plain write makes no crossing; one wake a step at most, takes stop at the first empty one; unlistened notices hold flags, row and version only; and *(reasoned)* one hand-in a turn, no `SUB` from a server's `connect()`, no JavaScript for a lapse. **Timed**: TEST-01 on `solo` as V5-31 reads it (a fresh world at most 5 ms at p99; 200 seeds at most 1 s); `base`'s recorded.
 
-### 5.6 Gates
+### 5.5 Gates
 
 DESIGN 5.4's twelve; the client page's are 18 to 21, the recorder page's 22 to 26, the deriver page's 27 on.
 
@@ -401,17 +403,17 @@ DESIGN 5.4's twelve; the client page's are 18 to 21, the recorder page's 22 to 2
 
 | Step | Commit | Green | Lines *(a guess)* | Waits on |
 |---|---|---|---|---|
-| S0.1 | SHAPES E1 to E10 | `ledger-gate` | text | nothing |
-| S0.2 | Asks of DESIGN before S3: Node's shape and files, the `flow` edge, `GroupOpts`' slots, call 6, bit 2, the lapse step, D2, `slot-table.2`'s site, `wire`'s lenient read. S3, S3f, S5b keep DESIGN's gates 1 to 12 | nothing yet | text | nothing |
-| S1 | `server/`, `world/`, `Line` | gates 13 to 15 | 300 | the client page's C1 |
+| S0.1 | SHAPES E1 to E12 | `ledger-gate` | text | nothing |
+| S0.2 | Asks of DESIGN before S3: Node's shape and files, the `flow` edge, `GroupOpts`' slots, call 6, bit 2, the lapse step, D2, `slot-table.2`'s site, `wire`'s re-encoding read (2.11), kind 8 at the take that turns listening on (pick 24). S3, S3f, S5b, S6 keep DESIGN's gates 1 to 12 | nothing yet | text | nothing |
+| S1 | `server/`, `world/`, `Line` | gates 13 to 15 | 300 | the client page's C1; the recorder page's R2 (gate 14's clock lint) |
 | S2 | `Exec::step` with `Start` | gates 5, 6; a toy outside step | 250 | nothing |
 | S3 | Node: the tape from its first write, links, frames, routing, relays, wake, calls 2, 6, 7, 8; N1 to N11 | N-route to N-frame | 1,300 | S0.2; the recorder page's R1 |
 | S3f | Node with `flow`, call 3, kinds 1, 11 | N-flow | 400 | S3; the client page's F1 |
 | S4 | The world, writes only; `solo` | 200 `base`, `solo` seeds green; gates 16, 17 | 1,500 | S2, S3 |
 | S5 | The turn and the open; J5 to J11, J13 | J-turn, J-open; counted pins | 700 | S4 |
-| S5a | Own asks, kind 9 (E1, E4); the life's session | own asks on `base` | 300 | S5; the client page's C4, C7 |
-| S5b | `#sessions`' leader half; N12 to N16 | N-sessions; `lapse` | 400 | S4; the kernel's lapse step; the two owed models |
-| S6 | The backing, calls 6, 7 | J-backing; `text-key` | 600 | `data` 5 on a passed Runtime; 7.3 |
+| S5a | Own asks, kind 9 (E1, E4), on the life's session id | own asks on `base` | 300 | S5; the client page's C4 (an id, not a committed lease: its pick 13) |
+| S5b | `#sessions`' leader half; a life's register and renew (pick 14); N12 to N16 | N-sessions; `lapse` | 400 | S5a; the client page's C7; the kernel's lapse step; the two owed models |
+| S6 | The backing, calls 6, 7 | J-backing; `text-key` | 600 | `data` 5 on a passed Runtime; the kernel's kind 8 (pick 24) |
 | S7 | The method; J1 to J4, J12 | J-run; `methods` | 800 | S5a; D1, D2 (D3); card 0009 |
 | S8 | 1,000 seeds a config, every page's monitors and plants; T4; TEST-01 | all green; 23 of 26 | 700 | the sibling pages |
 
@@ -435,7 +437,14 @@ About 7,250 lines *(a guess)*. S2 starts now. S5a frees the deriver page's R4 an
 - The plain model in this world: S4; if too dear, `judge` stays in the leader-path world.
 - App code's client-role resource in a server process, over the line or a socket (`links.1`): with the client page by S5.
 - A server's open outside a world throws until 1b.
+- Which lease binds a run stream and the slot leader's stream (2.12 item 6). Draft: the lease of the server life that runs them (API 7: a process has one session); a run stream's id must then name its life, since an `ASK` carries one id (7.5 field 5). Closes at S7, with stage D's D1 and D2.
 
 ### 7.3 Owner points (V5-40)
 
-1. **B5 and `row-store.8`.** NOTES 42's argument fails for the kernel as built: `Take` switches listening for the next window *(checked: DESIGN 2.4)*, so a listener attaching between takes gets the rows the window before changed with no row before. B5 needs, at that take, each such row with the bytes `data` last saw: kind 8, whose rule `row-store.8` is slice 2's. (A) Kind 8 in slice 1 only at that take, from the window's saved copies; no rule moves, but part of a slice-2 shape comes early; ~150 kernel lines *(a guess)*; `data` plans `again` already. (B) Move `row-store.8` to slice 1 whole, ending 1b's stand-in too (NOTES 55): ~300 lines *(a guess)*, one rule more against DESIGN 7.3's one spare. (C) Neither: a server listener attaching after the first take is refused by name until slice 2: no work, a limit users meet. This page leans to (A).
+None. B5 is pick 24 (2.8; about 150 kernel lines, *a guess*), since `row-store.4`'s words ask for it and NOTES 42's argument fails for the kernel as built. The other ways, `row-store.8` whole in slice 1 or a late listener refused, moved a rule or made a limit users meet, and are not taken.
+
+---
+
+## Sources
+
+BUILD, LAYERS 0.4, API 7 to 9, REQUIREMENTS (the `design` branch); SHAPES; ROWSTORE; NOTES 40 to 56; slices.json; the ledger; cards 0007, 0009; V5-31, V5-32, V5-42 to V5-44; DESIGN; `crates/kernel`, `crates/wire`, `crates/sim`, `crates/wasm`; P2; P6; `tools/rule-scan.mjs`; the model's page; the client, deriver and recorder pages; `data`'s `data-5` (BACKING, api/index.ts).
