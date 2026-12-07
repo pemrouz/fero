@@ -14,7 +14,8 @@ use alloc::collections::BTreeSet;
 use core::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 
-/// Each id with a switch in flow, and a row its off form must turn red.
+/// Each id with a switch in flow, and a row its off form must turn red; an
+/// id listed twice must turn both red.
 const PLANTS: &[(&str, &str)] = &[
     ("subscribe.1", "state_sub_before_loaded_retries"),
     ("subscribe.2", "state_cursor_past_fold_retries"),
@@ -27,6 +28,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("subscribe.37", "big_picture_goes_in_parts"),
     ("subscribe.41", "time_steps_from_the_last_sent"),
     ("subscribe.6", "every_subscriber_gets_each_batch"),
+    ("subscribe.6", "last_subscriber_behind_gets_each_batch"),
     ("positions.1", "slots_touched_from_the_records"),
 ];
 

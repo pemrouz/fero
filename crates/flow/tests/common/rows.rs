@@ -68,6 +68,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("dropped_batch_still_owed_is_kept", dropped_batch_still_owed_is_kept),
     ("a_held_back_sub_does_not_stop_another", a_held_back_sub_does_not_stop_another),
     ("sub_on_a_closing_link_is_not_taken", sub_on_a_closing_link_is_not_taken),
+    ("last_subscriber_behind_gets_each_batch", last_subscriber_behind_gets_each_batch),
 ];
 
 /// An end on the local link: sub, code, and the earliest place's slots and
@@ -1184,4 +1185,20 @@ fn sub_on_a_closing_link_is_not_taken() -> Result<(), String> {
     let want = vec![end(1, wire::flow::BACKPRESSURE), end(2, wire::flow::BACKPRESSURE)];
     same("ends", decode(&frame_of(&fx, L1)?)?, want)?;
     hold(fx.list.contains(&Effect::Close { link: L1 }), "closed")
+}
+
+/// `subscribe.6`: the group's last subscriber gets each batch though it is
+/// behind the others, its backlog still waiting in the ring.
+fn last_subscriber_behind_gets_each_batch() -> Result<(), String> {
+    let mut l = links();
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    sub(&mut l, L1, 1, &[(a, 0)]);
+    apply(&mut l, &u1(1, T));
+    seal(&mut l);
+    sub(&mut l, L3, 7, &[(a, 0)]);
+    apply(&mut l, &u1(2, T));
+    let fx = seal(&mut l);
+    same("caught up", seqs_of(&decode(&frame_of(&fx, L1)?)?, 1), vec![2])?;
+    same("behind", seqs_of(&decode(&frame_of(&fx, L3)?)?, 7), vec![1, 2])
 }

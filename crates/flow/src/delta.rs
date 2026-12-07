@@ -141,7 +141,8 @@ impl Links {
 
     /// Gives one batch to one subscription of group `no`, if it is live:
     /// on the local link at once. A remote one finds it in the ring at the
-    /// next seal; one that does not get it (`gets` false) is moved past it.
+    /// next seal; one that does not get it (`gets` false) has its place
+    /// moved past it, and past any batch before it still waiting.
     pub(crate) fn hand(&mut self, link: LinkId, sub: u64, no: GroupNo, e: &Rc<Entry>, gets: bool, fx: &mut Effects) {
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
         if s.state != State::Live || s.group != no {
@@ -151,8 +152,8 @@ impl Links {
             if gets {
                 fx.list.push(Effect::Batch { link, sub, at: RingAt { group: no, n: e.n } });
             }
-        } else if !gets && s.next == e.n {
-            s.next = e.n + 1;
+        } else if !gets {
+            s.next = s.next.max(e.n + 1);
         }
     }
 
