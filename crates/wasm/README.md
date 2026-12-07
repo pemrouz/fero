@@ -43,11 +43,16 @@ step B10:
 
 It ends `ok wasm compare: 800 seeds, shard 0/10 of each of 8
 configurations, native and WASM lines equal, writes-only, kernel path`.
-`SHARD` picks another shard. The walls' scans cannot see a machine-sized
+`SHARD` picks another shard. A red seed on either side fails it, with each
+side's count and every red line shown; so does a side that exits other than
+0 with no red line, and lines that differ. `sh crates/wasm/compare.sh
+selftest` checks that verdict alone, with no build, on eight cases made up
+for it, and ends `ok wasm compare selftest: 8 cases`. The walls' scans cannot see a machine-sized
 number the compiler infers, so this compare is their backstop (the design's
 7.1, risk 10). It can fail: `sh crates/wasm/compare.sh trap` builds both
 with `sim`'s `trap-width` feature, which hashes a length as a machine-sized
-number into the trace, and wants the lines to differ.
+number into the trace, and wants the lines to differ, with every seed run
+on both sides. Its build goes to `trap/` inside the target folder.
 
 ## Build it
 
