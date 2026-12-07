@@ -271,6 +271,9 @@ export type AskHead = Omit<Ask, 'item' | 'call'>
  * What follows an ASK's head, encoded once where it is issued and kept for resends
  * (`write-surface.2`): a write's one item (fields 14 and 15), with `marked`, its bit 6, for the
  * head's stream to agree with; or a call's method and argument (field 18). A hint has none.
+ * The bytes are trusted as encodeAskItem and encodeAskCall made them, which froze the object;
+ * beginAsk checks again only what a head must agree with: that an item has its kind byte, and
+ * that `marked` is that byte's bit 6, the bit it checks against the stream.
  */
 export type AskBody = { kind: 'item', marked: boolean, bytes: Uint8Array } | { kind: 'call', bytes: Uint8Array }
 
@@ -396,7 +399,7 @@ const askHead = (w: Writer, a: AskHead, hasItem: boolean): { at: number, wide: b
 export const encodeAskItem = (item: AskItem): AskBody => {
   const w = new Writer(64)
   putAskItem(w, item)
-  return { kind: 'item', marked: isMarked(item), bytes: w.copy() }
+  return Object.freeze({ kind: 'item', marked: isMarked(item), bytes: w.copy() })
 }
 
 /** Encodes a call's method and argument once (field 18), for heads to come before (`write-surface.2`). */
@@ -404,7 +407,7 @@ export const encodeAskCall = (call: Call): AskBody => {
   if (call === null || typeof call !== 'object') throw new Refused('Unencodable', 'a call that is not a method and an argument')
   const w = new Writer(64)
   putCall(w, call)
-  return { kind: 'call', bytes: w.copy() }
+  return Object.freeze({ kind: 'call', bytes: w.copy() })
 }
 
 /**
@@ -421,6 +424,10 @@ export const beginAsk = (w: Writer, h: AskHead, body: AskBody | null): number =>
   try {
     if (body !== null && !(body.bytes instanceof Uint8Array && (body.kind === 'call' || (body.kind === 'item' && typeof body.marked === 'boolean')))) {
       throw new Refused('Unencodable', 'a body that is not an encoded item or call')
+    }
+    // The head's stream is checked against the bit 6 the bytes carry, never a second copy of it.
+    if (body !== null && body.kind === 'item' && (body.bytes.length === 0 || body.marked !== (((body.bytes[0] as number) & HAS_MARK) !== 0))) {
+      throw new Refused('Unencodable', 'an item whose bit 6 is not its bytes\' own')
     }
     const { at, wide } = askHead(w, h, body !== null && body.kind === 'item')
     switch (h.kind) {

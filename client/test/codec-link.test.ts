@@ -140,6 +140,9 @@ test('ASK: the writer refuses in the read\'s order, and leaves the writer as it 
     [{ ...call, numbers: plain(9n, 2 ** 53, 0, 0), call: { method: 'x', arg: 0.5 } }, 'FloatNotYet', 'a float argument, with a number past 2^53'],
     [ask({ copy: 2 ** 53 }), 'UnsafeNumber', 'a copy number past 2^53'],
     [ask({ timeLeft: 2 ** 53 }), 'UnsafeNumber', 'a time left past 2^53'],
+    // The read takes the item before it checks the item's bit 6 against the stream.
+    [ask({ item: { kind: 'write', write: { change: { type: 'update', rows: ['u1'], path: [], at: null, value: 0.5 }, guard: { kind: 'none' }, marked: true } } }), 'FloatNotYet', 'the item\'s own fault before BadMark'],
+    [ask({ item: { kind: 'mark', slot: 4096 } }), 'BadSlot', 'a bare mark\'s slot before BadMark'],
     [ask({ check: { ...check, incarnation: 2 ** 53 } }), 'UnsafeNumber', 'an incarnation past 2^53'],
   ]
   for (const [a, why, what] of cases) putRefuses(putAsk, a, why, what)
@@ -206,7 +209,14 @@ test('ASK: an item or a call encoded once goes after a fresh head on each copy, 
     [{ ...h, timeLeft: 2 ** 53 }, markedItem, 'BadMark', 'wire\'s name before UnsafeNumber'],
     [h, { kind: 'item', bytes: item.bytes } as unknown as AskBody, 'Unencodable', 'an item with no bit 6 said'],
     [h, { kind: 'item', marked: false, bytes: [1] } as unknown as AskBody, 'Unencodable', 'a body that is not bytes'],
+    // A body made or changed by hand: the head checks the bit 6 its bytes carry, never a second
+    // copy of it, so it cannot write an ask the read refuses BadMark.
+    [h, { kind: 'item', marked: false, bytes: Uint8Array.of(0x48, 0, 0) }, 'Unencodable', 'a bare mark said unmarked'],
+    [headOf(marked), { ...item, marked: true }, 'Unencodable', 'a plain item said marked'],
+    [h, { kind: 'item', marked: false, bytes: new Uint8Array(0) }, 'Unencodable', 'an item of no bytes'],
+    [h, { kind: 'item', marked: true, bytes: Uint8Array.of(0x48, 0, 0) }, 'BadMark', 'a bare mark on a plain stream'],
   ] as [AskHead, AskBody | null, Why, string][]) headRefuses(hh, body, why, what)
+  assert.ok(Object.isFrozen(item) && Object.isFrozen(callBody), 'an encoded body can be changed')
   // The body is checked once, where it is encoded.
   refuses(() => encodeAskItem({ kind: 'write', write: { change: { type: 'update', rows: ['u1'], path: [], at: null, value: 0.5 }, guard: { kind: 'none' } } }), 'FloatNotYet')
   refuses(() => encodeAskItem({ kind: 'mark', slot: 4096 }), 'BadSlot')

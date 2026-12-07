@@ -95,6 +95,9 @@ test('records: the writer refuses what the read would refuse', () => {
     [{ ...rec(), body: { kind: 'change', numbers: { stream: 2n ** 64n, number: 1, floor: 1 }, change: { type: 'update', rows: ['u'], path: [], at: null, value: 1 } } }, 'Unencodable'],
     [{ ...rec(), body: { kind: 'change', numbers: { stream: 5 as unknown as bigint, number: 1, floor: 1 }, change: { type: 'update', rows: ['u'], path: [], at: null, value: 1 } } }, 'Unencodable'],
     [{ ...rec(), body: { kind: 'change', numbers: { stream: 1n, number: 2 ** 53, floor: 1 }, change: { type: 'update', rows: ['u'], path: [], at: null, value: 1 } } }, 'UnsafeNumber'],
+    // A floor alone past 2^53 on a plain stream: never written as 0.
+    [{ ...rec(), body: { kind: 'change', numbers: { stream: 1n, number: 1, floor: 2 ** 53 }, change: { type: 'update', rows: ['u'], path: [], at: null, value: 1 } } }, 'UnsafeNumber'],
+    [{ ...rec(), body: { kind: 'outcome', numbers: { stream: 1n, number: 1, floor: 2 ** 53 }, rows: ['u1'], outcome: { kind: 'nothing' } } }, 'UnsafeNumber'],
     // A number past 2^53 is refused only after the record's other checks, as the read has it.
     [rec({ seq: 2 ** 53 }, { rows: ['\ud800'] }), 'NotUtf8'],
     [rec({ seq: 2 ** 53 }, { value: 0.5 }), 'FloatNotYet'],
@@ -150,6 +153,8 @@ test('batches: the writer refuses a head it cannot write, and the read keeps wir
     [{ ...head, resource: new Uint8Array(15) }, 'Unencodable'],
     [{ ...head, group: 65536 }, 'Unencodable'],
     [{ ...head, term: 2 ** 53 }, 'UnsafeNumber'],
+    [{ ...head, base: 2 ** 53 }, 'UnsafeNumber'],
+    [{ ...head, time: 2 ** 53 }, 'UnsafeNumber'],
     [{ ...head, time: -1 }, 'Unencodable'],
   ] as [Head, Why][]) {
     const w = new Writer()
