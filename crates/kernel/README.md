@@ -672,6 +672,10 @@ ask, judged afresh; a run live until its handler's end and not until its
 answer leaves; another writer and another partition, which wait for
 nothing; a name of many bytes, of no byte and of a number, and a text
 and a number of one byte; each run's own name when another run leaves; a
+later run's name that moves down when an earlier run leaves, in three
+tests of calls that overlap for 60 rounds, one for each way a run leaves
+(an end answered at once, a commit, a drop), each way alone, which hold
+the answers and, with the `tally` feature, the names' room; a
 run gone at a loss, and a call of an earlier term; a run gone at a drop,
 and one that stays; a repeat and a `gap`, answered first; an ask slice 1
 leaves out, refused `retry` first; a hand-in's write, never refused,

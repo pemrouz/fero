@@ -14,6 +14,10 @@
 //!   tag, or whose name is a part of the live one's, or longer;
 //! - each run holds its own partition: when a run leaves, the others'
 //!   names still read true, by each way a run leaves;
+//! - a later run's name moves down when an earlier run leaves, by each
+//!   way alone, while calls overlap round after round: the later run's
+//!   partition still waits, the earlier's does not, and with the `tally`
+//!   feature the names take no more room;
 //! - a run gone at a loss or at a drop makes nothing wait, and a call
 //!   taken under an earlier leader is never live;
 //! - the stream check comes first: a repeat and a `gap` behind a live
@@ -772,6 +776,107 @@ fn a_hand_ins_write_in_its_calls_stream_is_not_refused_either() {
     }
     let (passed, text) = in_copy("a_hand_ins_write_is_never_refused_behind_a_live_call", "12");
     assert!(passed, "the copy with stream-numbers.12 off:\n{text}");
+}
+
+/// How the older of two overlapping runs leaves the running calls.
+#[derive(Clone, Copy, Debug)]
+enum Leaves {
+    /// Its handler ends with every record of its run committed: the call
+    /// is answered in the step of that hand-in (`Calls::leave`).
+    End,
+    /// Its handler ends in the hand-in that hands in a write, so the end
+    /// waits: the commit of that write answers it (`Calls::committed`).
+    Commit,
+    /// Its handler hands in a write and goes on, and the batch that holds
+    /// that write is dropped: its newest record went (`Calls::dropped`).
+    Drop,
+}
+
+/// Calls overlap for 60 rounds: each is taken while the call of the round
+/// before still runs, in a stream of its own, on one of five partitions
+/// whose names differ in length and in every byte, so a name read at a
+/// wrong place in the names' buffer is another name. In each round the
+/// older run leaves by `way`, and by no other, while the newer stays.
+/// Then the newer run's writer is behind on the newer run's partition,
+/// and the older run's writer is taken on the older's.
+///
+/// With the `tally` feature the running calls' room after each round past
+/// the tenth is the room after the tenth: when the older run leaves, the
+/// newer run's name moves down to the buffer's start (`Calls::close_up`).
+/// A name left where it was still reads true, so no answer says whether
+/// it moved; but then, with a later run always there, the names never
+/// close up and their buffer grows by a name a call (DESIGN 2.5). Each
+/// way runs alone, so no other way's close-up hides a name one way left.
+fn a_later_runs_name_moves_down(way: Leaves) {
+    let parts: Vec<Step<'static>> = [11usize, 23, 37, 49, 61]
+        .into_iter()
+        .zip('a'..)
+        .map(|(len, letter)| Step::Text(Box::leak(letter.to_string().repeat(len).into_boxed_str())))
+        .collect();
+    let mut t = T::new(2);
+    let mut older: Option<(A, Step<'static>)> = None;
+    #[cfg(feature = "tally")]
+    let mut room = 0;
+    for round in 0..60u64 {
+        let part = parts[usize::try_from(round).unwrap() % parts.len()];
+        // The call is number 1 of its stream, and its writer's next ask
+        // number 2.
+        let newer = call(10 + round, 1, part);
+        t.taken(newer);
+        if let Some((old, old_part)) = older {
+            match way {
+                Leaves::End => {
+                    // The newer call's take record commits; the older's
+                    // did a round ago, and its handler handed in nothing.
+                    t.through();
+                    assert_eq!(t.end(old), [ended(old, 0)], "round {round}: the end is answered at once");
+                }
+                Leaves::Commit => {
+                    assert_eq!(t.hand(old, 1, old_part, &["h"], true), [], "round {round}: the write and the end wait");
+                    assert_eq!(t.through().last(), Some(&ended(old, 0)), "round {round}: the commit answers the call");
+                }
+                Leaves::Drop => {
+                    // Every record so far commits, the older call's take
+                    // record among them. Then its handler's write is alone
+                    // in the batch dropped: the write is `unknown`, then
+                    // its call.
+                    t.through();
+                    assert_eq!(t.hand(old, 1, old_part, &["h"], false), [], "round {round}: the write waits");
+                    assert_eq!(t.seal_drop(), [ended(old, UNKNOWN); 2], "round {round}: the write, then its call");
+                }
+            }
+            // The newer run stays, live, and its name reads true where it
+            // sits now. The older run left: its partition waits no more.
+            t.behind(write(newer.stream, 2, part));
+            t.taken(write(old.stream, 2, old_part));
+        }
+        assert_eq!(t.take(), [newer.name()], "round {round}: the newer call goes up, once");
+        older = Some((newer, part));
+        #[cfg(feature = "tally")]
+        {
+            let now = t.g.room().calls;
+            if round == 9 {
+                room = now;
+                assert!(room > 0, "the running calls hold room");
+            }
+            assert!(round <= 9 || now == room, "round {round}: the names' room grew from {room} to {now}, {way:?}");
+        }
+    }
+}
+
+#[test]
+fn a_later_runs_name_moves_down_when_an_earlier_run_ends_at_once() {
+    a_later_runs_name_moves_down(Leaves::End);
+}
+
+#[test]
+fn a_later_runs_name_moves_down_when_a_commit_answers_an_earlier_run() {
+    a_later_runs_name_moves_down(Leaves::Commit);
+}
+
+#[test]
+fn a_later_runs_name_moves_down_when_a_drop_takes_an_earlier_run() {
+    a_later_runs_name_moves_down(Leaves::Drop);
 }
 
 #[cfg(feature = "tally")]
