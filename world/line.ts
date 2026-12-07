@@ -4,10 +4,12 @@
 // that takes a call in bytes: the WASM build's, once Node is in it (S3, S4).
 //
 // A call whose input cannot be written in 10.1's bytes is refused here, before it is an input,
-// so the tape holds only calls its reader reads (spec/RECORDER.md 7.2 item 4). Keys and field
-// paths come already as SHAPES 5.1's bytes; this side checks only that each names at least one
-// step. Their full read is Rust's, before Node takes the call (R3).
+// so the tape holds only calls its reader reads (spec/RECORDER.md 7.2 item 4). Keys, field
+// paths and options come already in bytes; each is read here whole and strictly, one by one,
+// so a key cannot run into the next. Then the input written is read as the tape's reader reads
+// its event (world/bytes.ts, held to wire's golden files). At R3 the line in Rust reads it too.
 import type { FieldList, Line, ReadQuery } from '../server/line.ts'
+import { Reader, readCall, Refused, whole } from './bytes.ts'
 
 /** Each call's tape kind (SHAPES 11.10). Close shares open's: its first byte says which. */
 export const KIND = { handIn: 8, take: 11, listen: 12, read: 13, open: 14, drainTape: 15, sub: 19 } as const
@@ -29,7 +31,11 @@ const refuse = (why: string): never => { throw new Error(`fero: a line call refu
 /** Bytes written in order, as SHAPES 1 draws its fields. */
 class Out {
   private b: number[] = []
-  u8(n: number): this { this.b.push(n); return this }
+  u8(n: number): this {
+    if (!Number.isInteger(n) || n < 0 || n > 0xff) refuse(`${n} is no byte`)
+    this.b.push(n)
+    return this
+  }
   /** A little-endian u32. */
   u32(n: number): this {
     if (!Number.isInteger(n) || n < 0 || n > 0xffffffff) refuse(`${n} is no u32`)
@@ -53,18 +59,23 @@ class Out {
   /** A text (SHAPES 1): its UTF-8 length, a varint, then its bytes. */
   text(s: string): this {
     const bytes = new TextEncoder().encode(s)
-    // A lone surrogate has no UTF-8: the encoder would write U+FFFD in its place.
-    if (new TextDecoder().decode(bytes) !== s) refuse('a name that is not well-formed text')
+    // A lone surrogate has no UTF-8: the encoder would write U+FFFD in its place. A leading
+    // U+FEFF is text (SHAPES 1), so the decoder keeps it.
+    if (new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes) !== s) refuse('a name that is not well-formed text')
     return this.varint(bytes.length).raw(bytes)
   }
   done(): Uint8Array { return Uint8Array.from(this.b) }
 }
 
-/** A row key or a field path must name at least one step: its first byte, the count, is not 0. */
-const steps = (what: string, list: Uint8Array): Uint8Array => {
-  if (list.length === 0 || list[0] === 0) refuse(`a ${what} of no step`)
-  return list
+/** Reads `bytes` whole by `read`, or refuses the call, saying what and why. */
+const one = (what: string, bytes: Uint8Array, read: (r: Reader) => unknown): Uint8Array => {
+  const why = whole(bytes, read)
+  if (why !== null) refuse(`a ${what} that does not read (${why === 'EmptyKey' ? 'no step' : why})`)
+  return bytes
 }
+
+/** A row key or a field path: one SHAPES 5.1 list of one step at least, and nothing after. */
+const steps = (what: string, list: Uint8Array): Uint8Array => one(what, list, r => r.rowKey())
 
 /** Call 2's and 5's input: the buffer's size. */
 export const roomInput = (room: number): Uint8Array => new Out().varint(room).done()
@@ -73,13 +84,15 @@ export const roomInput = (room: number): Uint8Array => new Out().varint(room).do
 export const subInput = (message: Uint8Array): Uint8Array => {
   const verb = message[0]
   if (verb !== SUB && verb !== END) refuse('a local subscription is a SUB or an END')
-  const len = message.length >= 6 ? new DataView(message.buffer, message.byteOffset + 2, 4).getUint32(0, true) : -1
+  if (message.length < 6) refuse('a message shorter than its head')
+  const len = new DataView(message.buffer, message.byteOffset + 2, 4).getUint32(0, true)
   if (len !== message.length - 6) refuse('a message not as long as its length says')
   return new Out().u32(0).raw(message).done()
 }
 
 /** Call 6's input. */
 export const readInput = (res: number, q: ReadQuery, room: number): Uint8Array => {
+  if (!Object.hasOwn(FORM, q.form)) refuse(`a read of no form, ${String(q.form)}`)
   const out = new Out().varint(res).varint(room).u8(FORM[q.form])
   switch (q.form) {
     case 'key':
@@ -117,26 +130,38 @@ export const listenInput = (res: number, on: boolean, fields: FieldList | null):
 /** Call 8's input to open: 1, the name, the options as a value. */
 export const openInput = (name: string, opts: Uint8Array): Uint8Array => {
   if (opts.length === 0) refuse('options that hold no value')
-  return new Out().u8(1).text(name).raw(opts).done()
+  return new Out().u8(1).text(name).raw(one('value of options', opts, r => r.value())).done()
 }
 
 /** Call 8's input to close: 2, the resource number. */
 export const closeInput = (res: number): Uint8Array => new Out().u8(2).varint(res).done()
 
-/** Call 1's input: the buffer's first `len` bytes, whole (SHAPES 10.2). */
+/**
+ * Call 1's input: the buffer's first `len` bytes, whole (SHAPES 10.2), copied, so what the
+ * tape keeps is what was handed in, whatever the caller writes to its buffer next.
+ */
 export const handInInput = (buf: Uint8Array, len: number): Uint8Array => {
   if (!Number.isInteger(len) || len < 0 || len > buf.length) refuse(`a length of ${len} past the buffer's ${buf.length}`)
-  return buf.subarray(0, len)
+  return buf.slice(0, len)
+}
+
+/** Reads a call's input as the tape's reader reads its event, or refuses the call. */
+const read = (kind: number, input: Uint8Array): Uint8Array => {
+  try { readCall(kind, input) } catch (e) { if (e instanceof Refused) refuse(`an input the tape's reader refuses (${e.why})`); throw e }
+  return input
 }
 
 /** The line over a step that takes each call in bytes. */
-export const lineOver = (step: LineStep): Line => ({
-  handIn: (buf, len) => step(KIND.handIn, handInInput(buf, len), null),
-  take: buf => step(KIND.take, roomInput(buf.length), buf),
-  sub: message => step(KIND.sub, subInput(message), null),
-  drainTape: buf => step(KIND.drainTape, roomInput(buf.length), buf),
-  read: (res, q, buf) => step(KIND.read, readInput(res, q, buf.length), buf),
-  listen: (res, on, fields) => { step(KIND.listen, listenInput(res, on, fields), null) },
-  open: (name, opts) => step(KIND.open, openInput(name, opts), null),
-  close: res => { step(KIND.open, closeInput(res), null) },
-})
+export const lineOver = (step: LineStep): Line => {
+  const call = (kind: number, input: Uint8Array, buf: Uint8Array | null): number => step(kind, read(kind, input), buf)
+  return {
+    handIn: (buf, len) => call(KIND.handIn, handInInput(buf, len), null),
+    take: buf => call(KIND.take, roomInput(buf.length), buf),
+    sub: body => call(KIND.sub, subInput(body), null),
+    drainTape: buf => call(KIND.drainTape, roomInput(buf.length), buf),
+    read: (res, q, buf) => call(KIND.read, readInput(res, q, buf.length), buf),
+    listen: (res, on, fields) => { call(KIND.listen, listenInput(res, on, fields), null) },
+    open: (name, opts) => call(KIND.open, openInput(name, opts), null),
+    close: res => { call(KIND.open, closeInput(res), null) },
+  }
+}

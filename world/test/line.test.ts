@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import type { ReadQuery } from '../../server/line.ts'
 import {
   KIND, roomInput, subInput, readInput, listenInput, openInput, closeInput, handInInput, lineOver,
 } from '../line.ts'
@@ -89,10 +90,10 @@ test('a call with no form in the bytes is refused before the step', () => {
   refused(() => l.sub(bytes(0x20, 0, 0, 0, 0, 0)), /a SUB or an END/)
   refused(() => l.sub(bytes(0x32, 0, 0, 0, 0, 0)), /a SUB or an END/)
   refused(() => l.sub(bytes(0x30, 0, 4, 0, 0, 0, 1, 2, 3)), /not as long/)
-  refused(() => l.sub(bytes(0x30, 0, 0)), /not as long/)
-  refused(() => l.read(1, { form: 'key', keys: [bytes(0)] }, buf), /row key of no step/)
-  refused(() => l.read(1, { form: 'key', keys: [bytes()] }, buf), /row key of no step/)
-  refused(() => l.read(1, { form: 'pass', cursor: 0, partition: bytes(0) }, buf), /partition key of no step/)
+  refused(() => l.sub(bytes(0x30, 0, 0)), /shorter than its head/)
+  refused(() => l.read(1, { form: 'key', keys: [bytes(0)] }, buf), /row key that does not read \(no step\)/)
+  refused(() => l.read(1, { form: 'key', keys: [bytes()] }, buf), /row key that does not read \(PastEnd\)/)
+  refused(() => l.read(1, { form: 'pass', cursor: 0, partition: bytes(0) }, buf), /partition key that does not read \(no step\)/)
   refused(() => l.read(1, { form: 'number', numbers: [1.5] }, buf), /no varint/)
   refused(() => l.read(1, { form: 'number', numbers: [-1] }, buf), /no varint/)
   refused(() => l.read(1, { form: 'pass', cursor: 2 ** 53, partition: null }, buf), /no varint/)
@@ -101,7 +102,7 @@ test('a call with no form in the bytes is refused before the step', () => {
   refused(() => l.read(-1, { form: 'count' }, buf), /no varint/)
   refused(() => l.listen(1, true, []), /whole row is null/)
   refused(() => l.listen(1, false, [PATH_A]), /while nothing listens/)
-  refused(() => l.listen(1, true, [bytes(0)]), /field path of no step/)
+  refused(() => l.listen(1, true, [bytes(0)]), /field path that does not read \(no step\)/)
   refused(() => l.open('o', bytes()), /hold no value/)
   refused(() => l.open('\ud800', OPTIONS), /well-formed/)
   refused(() => l.close(NaN), /no varint/)
@@ -117,4 +118,85 @@ test('a varint is written in its shortest form at each length', () => {
     [2 ** 53 - 1, [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x0f]]] as [number, number[]][]) {
     assert.deepEqual([...roomInput(n)], want, `${n}`)
   }
+})
+
+test('a number of 128 or more is a varint wherever 10.1 draws one, and a name is its UTF-8', () => {
+  const key = (n: number): Uint8Array => Uint8Array.from([1, 2, ...roomInput(n)])
+  const many = Array.from({ length: 130 }, (_, k) => k)
+  assert.deepEqual([...readInput(300, { form: 'count' }, 128)], [0xac, 0x02, 0x80, 0x01, 4])
+  assert.deepEqual([...readInput(1, { form: 'number', numbers: many }, 1)].slice(0, 5), [1, 1, 2, 0x82, 0x01])
+  assert.deepEqual([...readInput(1, { form: 'key', keys: many.map(key) }, 1)].slice(0, 7), [1, 1, 1, 0x82, 0x01, 1, 2])
+  const paths = many.map(() => PATH_A)
+  assert.deepEqual([...listenInput(200, true, paths)].slice(0, 6), [0xc8, 0x01, 1, 0x82, 0x01, 1])
+  assert.deepEqual([...closeInput(128)], [2, 0x80, 0x01])
+  assert.deepEqual([...readInput(1, { form: 'marks', name: 2 ** 51 - 1 }, 1)], [1, 1, 5, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x07, 0])
+  // A name past one byte a character, with a U+FEFF at the front, which is text (SHAPES 1).
+  const name = '﻿é€😀'
+  const utf8 = [0xef, 0xbb, 0xbf, 0xc3, 0xa9, 0xe2, 0x82, 0xac, 0xf0, 0x9f, 0x98, 0x80]
+  assert.deepEqual([...openInput(name, OPTIONS)], [1, utf8.length, ...utf8, ...OPTIONS])
+  const long = 'x'.repeat(200)
+  assert.deepEqual([...openInput(long, OPTIONS)].slice(0, 4), [1, 0xc8, 0x01, 0x78])
+})
+
+test('a hand-in takes the whole buffer when asked, and keeps a copy of what it took', () => {
+  const buf = bytes(1, 2, 3)
+  const seen: Uint8Array[] = []
+  const l = lineOver((_kind, input) => { seen.push(input); return 0 })
+  l.handIn(buf, 3)
+  buf[0] = 9
+  assert.deepEqual([...(seen[0] ?? [])], [1, 2, 3])
+})
+
+test('a call whose parts do not read whole and strictly is refused before the step', () => {
+  let stepped = 0
+  const l = lineOver(() => ++stepped)
+  const buf = new Uint8Array(8)
+  const key = (k: Uint8Array): (() => unknown) => () => l.read(1, { form: 'key', keys: [k] }, buf)
+  const refused = (f: () => unknown, why: RegExp): void => { assert.throws(f, why) }
+  // Messages: a head cut short, and verbs that are not a local subscription's.
+  refused(() => l.sub(bytes(0x30, 0, 0, 0, 0)), /shorter than its head/)
+  refused(() => l.sub(bytes(0x33, 0, 0, 0, 0)), /shorter than its head/)
+  refused(() => l.sub(bytes(0x21, 0, 0, 0, 0, 0)), /a SUB or an END/)
+  refused(() => l.sub(bytes(0x31, 0, 0, 0, 0, 0)), /a SUB or an END/)
+  refused(() => l.sub(bytes()), /a SUB or an END/)
+  // Numbers that are not whole, and a form that is not one.
+  refused(() => l.handIn(buf, 2.5), /past the buffer/)
+  refused(() => l.read(1, { form: 'marks', name: 1.5 }, buf), /no u64/)
+  refused(() => l.read(1.5, { form: 'count' }, buf), /no varint/)
+  refused(() => l.read(1, { form: 'six' } as unknown as ReadQuery, buf), /no form, six/)
+  refused(() => l.read(1, { form: 'toString' } as unknown as ReadQuery, buf), /no form, toString/)
+  // Keys: a count in a long form, a step tag 3, a number step of 2^53, text not UTF-8, bytes
+  // after the list, a list cut short, and two lists in one key that would read as two keys.
+  refused(key(bytes(0x81, 0x00, 2, 1)), /row key that does not read \(LongVarint\)/)
+  refused(key(bytes(1, 3, 1)), /\(BadStep\)/)
+  refused(key(bytes(1, 2, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x10)), /\(StepTooBig\)/)
+  refused(key(bytes(1, 1, 2, 0xc3, 0x28)), /\(NotUtf8\)/)
+  refused(key(bytes(1, 2, 7, 1)), /\(Trailing\)/)
+  refused(key(bytes(2, 2, 7)), /\(PastEnd\)/)
+  refused(key(bytes(1, 2, 7, 1, 2)), /\(Trailing\)/)
+  refused(() => l.read(1, { form: 'pass', cursor: 0, partition: bytes(1, 2, 7, 0) }, buf), /partition key that does not read \(Trailing\)/)
+  refused(() => l.listen(1, true, [bytes(1, 1, 1, 0x61, 1, 1, 1), bytes(0x62)]), /field path that does not read \(Trailing\)/)
+  // Options: a float, two values, tag 0, a key twice, a text cut short, too deep.
+  const opts = (o: Uint8Array): (() => unknown) => () => l.open('o', o)
+  refused(opts(bytes(6, 0, 0, 0, 0, 0, 0, 0xf8, 0x3f)), /value of options that does not read \(FloatNotYet\)/)
+  refused(opts(bytes(1, 1)), /\(Trailing\)/)
+  refused(opts(bytes(0)), /\(BadTag\)/)
+  refused(opts(bytes(8, 2, 1, 0x61, 1, 1, 0x61, 1)), /\(DuplicateKey\)/)
+  refused(opts(bytes(7, 3, 0x61)), /\(PastEnd\)/)
+  refused(opts(Uint8Array.from([...Array<number[]>(61).fill([9, 1]).flat(), 1])), /\(TooDeep\)/)
+  assert.equal(stepped, 0)
+  // The edges that are taken: 60 deep, and a U+FEFF name.
+  assert.equal(l.open('o', Uint8Array.from([...Array<number[]>(60).fill([9, 1]).flat(), 1])), 1)
+  assert.equal(l.open('﻿', OPTIONS), 2)
+})
+
+test('a step is never given an input the tape reader refuses, whatever the encoders let by', () => {
+  // The line reads each input as the tape does, after the encoder: a listen of resource 2^53
+  // cannot be written, and an input is never a step's unless the tape's reader reads it.
+  const inputs: Uint8Array[] = []
+  const l = lineOver((_k, input) => { inputs.push(input); return 0 })
+  l.read(5, { form: 'key', keys: [KEY_U1, KEY_300] }, new Uint8Array(1))
+  l.listen(5, true, [PATH_A, PATH_A])
+  l.open('orders', OPTIONS)
+  assert.equal(inputs.length, 3)
 })
