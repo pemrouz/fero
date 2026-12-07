@@ -12,6 +12,8 @@
 
 pub mod rows;
 
+use core::sync::atomic::{AtomicU64, Ordering};
+
 use flow::{Dials, Effect, Effects, GroupNo, GroupOpts, Input, LinkId, Links, Span};
 use wire::batch::Head;
 use wire::change::{put_steps, Step};
@@ -24,8 +26,9 @@ use wire::Version;
 
 /// The resource every row serves.
 pub const RES: [u8; 16] = [7; 16];
-/// The group every row serves.
+/// The group every row serves, and a second group of the same resource.
 pub const G: GroupNo = GroupNo { res: 0, group: 1 };
+pub const G2: GroupNo = GroupNo { res: 0, group: 2 };
 /// Remote links, and the local link.
 pub const L1: LinkId = LinkId { no: 1, local: false };
 pub const L2: LinkId = LinkId { no: 2, local: false };
@@ -76,10 +79,12 @@ pub fn slot(key: &str) -> u16 {
     wire::slot::slot_of(key.as_bytes(), wire::slot::SLOT_MASK)
 }
 
-/// Links with group `G` of 4,096 slots.
+/// Links with groups `G` and `G2`, each of 4,096 slots.
 pub fn links_with(dials: Dials) -> Links {
     let mut l = Links::new(dials);
-    l.group(G, GroupOpts { resource: RES, slots: 4096 });
+    for g in [G, G2] {
+        l.group(g, GroupOpts { resource: RES, slots: 4096 });
+    }
     l
 }
 
@@ -89,9 +94,14 @@ pub fn links() -> Links {
 
 /// `Loaded` for `G`: each slot and its applied sequence.
 pub fn load(l: &mut Links, slots: &[(u16, u64)]) -> Effects {
+    load_in(l, G, slots)
+}
+
+/// `Loaded` for `group`.
+pub fn load_in(l: &mut Links, group: GroupNo, slots: &[(u16, u64)]) -> Effects {
     let (s, q): (Vec<u16>, Vec<u64>) = slots.iter().copied().unzip();
     let mut fx = Effects::new();
-    l.step(Input::Loaded { group: G, slots: &s, seqs: &q }, &mut fx);
+    l.step(Input::Loaded { group, slots: &s, seqs: &q }, &mut fx);
     fx
 }
 
@@ -143,15 +153,33 @@ pub fn batch_of(records: &[u8], count: u32, time: u64) -> Vec<u8> {
     out
 }
 
-/// `Applied` for `G`.
+/// The index of the next entry applied: rising across every row, as the
+/// log's indexes rise.
+static INDEX: AtomicU64 = AtomicU64::new(1);
+
+/// `Applied` for `G`, at the next index.
 pub fn apply(l: &mut Links, batch: &[u8]) -> Effects {
+    apply_in(l, G, batch)
+}
+
+/// `Applied` for `group`, at the next index.
+pub fn apply_in(l: &mut Links, group: GroupNo, batch: &[u8]) -> Effects {
+    let applied = INDEX.fetch_add(1, Ordering::Relaxed);
     let mut fx = Effects::new();
-    l.step(Input::Applied { group: G, batch, applied: 1 }, &mut fx);
+    l.step(Input::Applied { group, batch, applied }, &mut fx);
+    fx
+}
+
+/// `Applied` for `G` at index `applied`.
+pub fn apply_at(l: &mut Links, batch: &[u8], applied: u64) -> Effects {
+    let mut fx = Effects::new();
+    l.step(Input::Applied { group: G, batch, applied }, &mut fx);
     fx
 }
 
 /// A `SUB` on `link`: its bytes written, read back strictly, then stepped.
 pub struct SubArgs<'a> {
+    pub group: GroupNo,
     pub sub: u64,
     pub resource: [u8; 16],
     pub selector: u8,
@@ -162,7 +190,7 @@ pub struct SubArgs<'a> {
 
 impl Default for SubArgs<'_> {
     fn default() -> Self {
-        SubArgs { sub: 1, resource: RES, selector: WHOLE, mode: STATE, cursor: &[], key: None }
+        SubArgs { group: G, sub: 1, resource: RES, selector: WHOLE, mode: STATE, cursor: &[], key: None }
     }
 }
 
@@ -174,16 +202,27 @@ pub fn sub_with(l: &mut Links, link: LinkId, a: SubArgs<'_>) -> Effects {
 pub fn sub_versions(l: &mut Links, link: LinkId, a: SubArgs<'_>, cursor: &[(u16, Version)]) -> Effects {
     let key = a.key.map(|k| [Step::Text(k)]);
     let mut msg = Vec::new();
-    put_sub(&mut msg, a.sub, &a.resource, a.selector, a.mode, 1, cursor, key.as_ref().map(|k| &k[..])).unwrap();
+    let no = a.group.group;
+    put_sub(&mut msg, a.sub, &a.resource, a.selector, a.mode, no, cursor, key.as_ref().map(|k| &k[..])).unwrap();
     let s = wire::flow::sub(body(&msg)).unwrap();
     let mut fx = Effects::new();
-    l.step(Input::Sub { link, group: G, sub: s }, &mut fx);
+    l.step(Input::Sub { link, group: a.group, sub: s }, &mut fx);
     fx
 }
 
 /// A state `SUB` of the whole resource.
 pub fn sub(l: &mut Links, link: LinkId, sub: u64, cursor: &[(u16, u64)]) -> Effects {
     sub_with(l, link, SubArgs { sub, cursor, ..SubArgs::default() })
+}
+
+/// A state `SUB` of the whole resource in `group`.
+pub fn sub_in(l: &mut Links, link: LinkId, group: GroupNo, sub: u64, cursor: &[(u16, u64)]) -> Effects {
+    sub_with(l, link, SubArgs { group, sub, cursor, ..SubArgs::default() })
+}
+
+/// A key other than `key` whose partition has the same slot.
+pub fn twin(key: &str) -> String {
+    (0..).map(|i| format!("k{i}")).find(|k| k != key && slot(k) == slot(key)).unwrap_or_default()
 }
 
 /// A log `SUB` on the local link.

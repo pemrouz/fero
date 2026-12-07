@@ -42,6 +42,18 @@ pub const ROWS: &[(&str, Row)] = &[
     ("spliced_frame_is_the_whole_frame", spliced_frame_is_the_whole_frame),
     ("sub_number_used_again_replaces", sub_number_used_again_replaces),
     ("big_picture_goes_in_parts", big_picture_goes_in_parts),
+    ("gap_of_one_raises_the_floor", gap_of_one_raises_the_floor),
+    ("loaded_one_past_raises_the_floor", loaded_one_past_raises_the_floor),
+    ("message_past_the_budget_goes_alone", message_past_the_budget_goes_alone),
+    ("sent_in_part_leaves_the_rest", sent_in_part_leaves_the_rest),
+    ("replaced_sub_leaves_nothing_waiting", replaced_sub_leaves_nothing_waiting),
+    ("close_waits_for_every_end", close_waits_for_every_end),
+    ("picture_place_is_the_fold_not_the_floor", picture_place_is_the_fold_not_the_floor),
+    ("picture_place_names_unwritten_slots", picture_place_names_unwritten_slots),
+    ("overflow_ends_every_sub_of_the_link", overflow_ends_every_sub_of_the_link),
+    ("ring_drop_raises_every_touched_slot", ring_drop_raises_every_touched_slot),
+    ("one_time_read_keeps_its_partition_only", one_time_read_keeps_its_partition_only),
+    ("local_batches_right_after_drops", local_batches_right_after_drops),
 ];
 
 /// An end on the local link: sub, code, and the earliest place's slots and
@@ -643,4 +655,220 @@ fn big_picture_goes_in_parts() -> Result<(), String> {
         matches!(last, Some(Msg::Snap { place: Some(ref p), .. }) if *p == vec![(a, 1), (b, 1)]),
         "the last part names the place",
     )
+}
+
+/// Sends every frame of a seal, as the network taking it all: each link's
+/// messages, and `Sent` for their bytes.
+fn drain(l: &mut Links) -> Vec<(LinkId, Vec<Msg>)> {
+    let fx = seal(l);
+    let mut out = Vec::new();
+    for e in &fx.list {
+        if let Effect::Frame { link, pieces } = e {
+            let mut b = Vec::new();
+            fx.messages(*pieces, &mut b);
+            out.push((*link, decode(&b).unwrap_or_default()));
+            let mut fx2 = Effects::new();
+            l.step(Input::Sent { link: *link, bytes: fx.frame_len(*pieces) }, &mut fx2);
+        }
+    }
+    out
+}
+
+/// Each record's sequence a link got, by sub, over the messages.
+fn seqs_of(msgs: &[Msg], sub: u64) -> Vec<u64> {
+    msgs.iter()
+        .filter_map(|m| match m {
+            Msg::Delta { sub: s, runs, .. } if *s == sub => {
+                Some(runs.iter().flat_map(|(_, r)| r.clone()).collect::<Vec<_>>())
+            }
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+fn ends_in(msgs: &[Msg]) -> Vec<(u64, u8)> {
+    msgs.iter()
+        .filter_map(|m| match m {
+            Msg::End { sub, code, .. } => Some((*sub, *code)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A gap of one sequence raises the floor.
+fn gap_of_one_raises_the_floor() -> Result<(), String> {
+    let mut l = links();
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    apply(&mut l, &u1(2, T));
+    same("floors", l.floors(G), vec![(a, 1)])?;
+    let fx = log_sub(&mut l, 1, &[(a, 0)]);
+    same("below", ended(&fx), vec![(1, EXPIRED, Some(vec![(a, 1)]))])
+}
+
+/// A `Loaded` one past what flow saw raises the floor.
+fn loaded_one_past_raises_the_floor() -> Result<(), String> {
+    let mut l = links();
+    let a = slot("u1");
+    apply(&mut l, &u1(1, T));
+    load(&mut l, &[(a, 2)]);
+    same("floors", l.floors(G), vec![(a, 2)])
+}
+
+/// A message larger than the frame budget still goes, alone.
+fn message_past_the_budget_goes_alone() -> Result<(), String> {
+    let mut l = links_with(Dials { frame_budget: 10, ..Dials::default() });
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    sub(&mut l, L1, 1, &[(a, 0)]);
+    for seq in 1..=3 {
+        apply(&mut l, &u1(seq, T));
+    }
+    for want in 1..=3 {
+        same("one run a frame", seqs_of(&sealed(&mut l, L1)?, 1), vec![want])?;
+    }
+    Ok(())
+}
+
+/// `Sent` for part of a frame leaves the rest counted.
+fn sent_in_part_leaves_the_rest() -> Result<(), String> {
+    let mut l = links();
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    sub(&mut l, L1, 1, &[(a, 0)]);
+    apply(&mut l, &u1(1, T));
+    let fx = seal(&mut l);
+    let n = fx.frame_len(pieces_of(&fx, L1).ok_or("no frame")?);
+    step(&mut l, Input::Sent { link: L1, bytes: n / 2 });
+    same("held", l.waiting(L1), n - n / 2)
+}
+
+/// A subscription replaced by a `SUB` of its number leaves nothing of
+/// its own waiting.
+fn replaced_sub_leaves_nothing_waiting() -> Result<(), String> {
+    let mut l = links();
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    sub(&mut l, L1, 1, &[(a, 0)]);
+    apply(&mut l, &u1(1, T));
+    sub(&mut l, L1, 1, &[]);
+    picture(&mut l, L1, 1, &[("u1", 1, 1)])?;
+    drain(&mut l);
+    same("held", l.waiting(L1), 0)
+}
+
+/// A link past its cap closes only once every subscription's `END` has
+/// gone.
+fn close_waits_for_every_end() -> Result<(), String> {
+    let mut l = links_with(Dials { frame_budget: 4, queue_cap: 200, part_cap: 16, ..Dials::default() });
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    for s in 1..=3 {
+        sub(&mut l, L1, s, &[(a, 0)]);
+    }
+    sub(&mut l, L1, 4, &[]);
+    let rows: Vec<(String, u64, i64)> = (0..40).map(|i| (format!("r{i}"), 0, i)).collect();
+    let rows: Vec<(&str, u64, i64)> = rows.iter().map(|(k, s, v)| (k.as_str(), *s, *v)).collect();
+    picture(&mut l, L1, 4, &rows)?;
+    let mut ends = Vec::new();
+    for _ in 0..10 {
+        let fx = seal(&mut l);
+        let closed = fx.list.contains(&Effect::Close { link: L1 });
+        if let Some(p) = pieces_of(&fx, L1) {
+            let mut b = Vec::new();
+            fx.messages(p, &mut b);
+            ends.extend(ends_in(&decode(&b)?));
+            step(&mut l, Input::Sent { link: L1, bytes: fx.frame_len(p) });
+        }
+        if closed {
+            same("ends", ends, (1..=4).map(|s| (s, wire::flow::BACKPRESSURE)).collect())?;
+            return Ok(());
+        }
+    }
+    Err(format!("no close; ends {ends:?}"))
+}
+
+/// `subscribe.3`: a picture's place is each slot at the fold's sequence,
+/// not the ring's floor.
+fn picture_place_is_the_fold_not_the_floor() -> Result<(), String> {
+    let mut l = links_with(Dials { ring_cap: 1, ..Dials::default() });
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    for seq in 1..=3 {
+        apply(&mut l, &u1(seq, T));
+    }
+    sub(&mut l, L1, 1, &[]);
+    picture(&mut l, L1, 1, &[("u1", 3, 1)])?;
+    let got = sealed(&mut l, L1)?;
+    hold(matches!(&got[..], [Msg::Snap { place: Some(p), .. }] if *p == vec![(a, 3)]), "the place is the fold's")
+}
+
+/// `subscribe.3`: a picture's place names every slot of the group, a slot
+/// never written at sequence 0.
+fn picture_place_names_unwritten_slots() -> Result<(), String> {
+    let mut l = links();
+    let (a, b) = (slot("u1"), slot("u2"));
+    load(&mut l, &[(a, 2), (b, 0)]);
+    sub(&mut l, L1, 1, &[]);
+    picture(&mut l, L1, 1, &[("u1", 2, 1)])?;
+    let got = sealed(&mut l, L1)?;
+    hold(matches!(&got[..], [Msg::Snap { place: Some(p), .. }] if *p == vec![(a, 2), (b, 0)]), "every slot")
+}
+
+/// `subscribe.31`: past the cap, every subscription of the link ends
+/// `backpressure`, whatever its group.
+fn overflow_ends_every_sub_of_the_link() -> Result<(), String> {
+    let mut l = links_with(Dials { queue_cap: 100, part_cap: 16, ..Dials::default() });
+    let (a, b) = (slot("u1"), slot("u2"));
+    load(&mut l, &[(a, 0)]);
+    load_in(&mut l, G2, &[(b, 0)]);
+    sub(&mut l, L1, 1, &[(a, 0)]);
+    sub_in(&mut l, L1, G2, 2, &[(b, 0)]);
+    sub(&mut l, L1, 3, &[]);
+    let rows: Vec<(String, u64, i64)> = (0..40).map(|i| (format!("r{i}"), 0, i)).collect();
+    let rows: Vec<(&str, u64, i64)> = rows.iter().map(|(k, s, v)| (k.as_str(), *s, *v)).collect();
+    picture(&mut l, L1, 3, &rows)?;
+    let fx = seal(&mut l);
+    let got = decode(&frame_of(&fx, L1)?)?;
+    same("ends", ends_in(&got), (1..=3).map(|s| (s, wire::flow::BACKPRESSURE)).collect())?;
+    hold(fx.list.contains(&Effect::Close { link: L1 }), "closed")
+}
+
+/// A dropped batch raises the floor of every slot it touched.
+fn ring_drop_raises_every_touched_slot() -> Result<(), String> {
+    let mut l = links_with(Dials { ring_cap: 1, ..Dials::default() });
+    let (a, b) = (slot("u1"), slot("u2"));
+    load(&mut l, &[(a, 0), (b, 0)]);
+    apply(&mut l, &batch(&[rec(1, "u1", 1), rec(1, "u2", 1)], T));
+    apply(&mut l, &u1(2, T));
+    same("floors", l.floors(G), vec![(a, 1), (b, 1)])
+}
+
+/// `subscribe.28`: a one-time read keeps its partition's rows, not every
+/// row of its slot.
+fn one_time_read_keeps_its_partition_only() -> Result<(), String> {
+    let mut l = links();
+    let other = twin("u1");
+    load(&mut l, &[(slot("u1"), 2)]);
+    read_one(&mut l, L1, 1, "u1", &[]);
+    picture(&mut l, L1, 1, &[("u1", 1, 1), (other.as_str(), 2, 2)])?;
+    let got = sealed(&mut l, L1)?;
+    hold(matches!(&got[0], Msg::Snap { rows, .. } if rows.len() == 1 && rows[0].0 == key("u1")), "only u1")
+}
+
+/// The local link's batches are the right bytes after the ring drops
+/// some.
+fn local_batches_right_after_drops() -> Result<(), String> {
+    let one = wire::num::len64(&u1(1, T));
+    let mut l = links_with(Dials { ring_cap: 2 * one, ..Dials::default() });
+    load(&mut l, &[(slot("u1"), 0)]);
+    log_sub(&mut l, 1, &[]);
+    for seq in 1..=5 {
+        let b = u1(seq, T + seq);
+        let fx = apply(&mut l, &b);
+        let at = batches(&fx);
+        same("bytes", at.first().and_then(|&at| l.batch(at)).map(<[u8]>::to_vec), Some(b))?;
+    }
+    Ok(())
 }
