@@ -41,7 +41,7 @@
 | 21 | The lapse writer is Rust, in Node | Its table and clock are Node's (2.12) |
 | 22 | A server open with `copies` or `standbys` unlike the world's, or a `data` seed: refused `config` (SHAPES 11.7, 120), naming the key and the slice | SHAPES 11.7 owes the names to this page |
 | 23 | An id with halves: a plant a half; caught when every half is | A joint switch hides a half |
-| 24 | The take that turns listening on gives kind 8 items from the window's saved copies, not lean notices | `row-store.4` asks bytes from that take; no rule moves (2.8) |
+| 24 | A take something listens to, whose window had nothing listening at any moment since the take before, gives kind 8 items from the window's saved copies, not lean notices: the take that turns listening on, or one after listening went off and came back | `row-store.4` asks bytes from that take; no rule moves (2.8) |
 | 25 | An `ASK` in a form with one meaning is encoded again; one with no single meaning closes the link | `links.5`'s and `links.3`'s words, by SHAPES 1 and 4 (2.11) |
 
 ---
@@ -185,8 +185,8 @@ Items come in pick 16's order. Each listener and view runs in a fault boundary: 
 | 1 | Names | `backed()`, `RowBacking`, `Teller`; not `data` 4's `mount` |
 | 2 | Runtime | A world puts three servers and the clients in one heap, with backed sources and the clients' `lane()` stores, so every source a process makes sits on a Runtime the caller passes. **Built in `data` 5** (its steps 1 to 3, `data-5` at ba7a827): `backed(backing, { runtime })` and `$(value, { runtime, name })`, whose options must be a plain object, never a Runtime in their place; `lane()`, `ingest()` and `mount()` commit on their target's Runtime. The module-level `batch()` and `runtime()` stay on `data`'s default Runtime, so code on another calls `rt.batch(fn)` |
 | 3 | B4, row before | **Asked of the kernel**: notice flag bit 2 with field 5 on a row's first notice in a take while something listens; zero bytes for no row, `plen` 0 (E10). No bit 2 today *(checked: effect.rs:55)*; `commit-object.2`'s `prev` needs it |
-| 4 | B5 | Pick 24: that take gives one kind 8 item a row the window changed, with its saved copy's bytes or no row (E12). `row-store.4`'s words ask bytes from the first take after a listener comes, and `Take` switches only for the window after *(checked: DESIGN 2.4; window.rs:18, :25)*. **Asked of the kernel**. Since its step 3's review `data` asks more: a read-again item for any take whose window had listening off at any moment, not only the take that turns it on. **Asked of the kernel** too; pick 24 stands until it answers. `row-store.8`, the drop past a set size, stays slice 2's |
-| 5 | `numOf`, `keyOf` | Call 6 by key gives the number (asked: `read` gives none, *checked: view.rs:209*); by number, the key of a place there or not, as `key_at` does *(checked: view.rs:247)*, for B6: `keyOf` of a removed row answers until the take that tells its remove has ended. Since `data`'s step 3, B6's converse is asked of the kernel too: a key keeps its place within a take |
+| 4 | B5 | Pick 24: that take gives one kind 8 item a row the window changed, with its saved copy's bytes or no row (E12). `row-store.4`'s words ask bytes from the first take after a listener comes, and `Take` switches only for the window after *(checked: DESIGN 2.4; window.rs:18, :25)*. **Asked of the kernel**. Since its step 3's review `data` asks more, and the kernel takes it (its 2.10): kind 8 comes at any take something listens to whose window had nothing listening at any moment since the take before, not only the take that turns listening on, with a flag beside the listen flag that says listening was off since the last take. Pick 24 says so. `row-store.8`, the drop past a set size, stays slice 2's |
+| 5 | `numOf`, `keyOf` | Call 6 by key gives the number (asked: `read` gives none, *checked: view.rs:209*); by number, the key of a place there or not, as `key_at` does *(checked: view.rs:247)*, for B6: `keyOf` of a removed row answers until the take that tells its remove has ended. Since `data`'s step 3, B6's converse holds too, and the kernel takes it (its 2.10): a key removed and added again within one take keeps its row number. In slice 1 a removed row keeps its place and key for good (spec/ROWSTORE.md part 6) |
 | 6 | B2 | Per resource and take with notices while listened: `begin`, a `notice` per record of both groups' kind 7 in take order (an `again` per kind 8 row, pick 24), `end` (`data-backing.4`): one commit with both groups' items. A lean take, with nothing listening, may be told with `begin` and `end` only, or not at all (B7) |
 | 7 | B1 | Call 6's pass gives a cursor; only `takeAll` takes, never inside a `data` call *(reasoned)* |
 | 8 | `size()` | Call 6's count, summed over groups (asked) |
@@ -264,7 +264,7 @@ The door input and the judge's check are a kernel step (S0.2). **Gates**: the ow
 - **E9, call 3; 10.3**: call 3 is slice 1's for a local subscriber: `SUB` mode 2, selector 1, from a cursor, on local link 0. Kind 1 gains the sub number first; new kind 11 "a subscription ended": sub number, `END` body. No rule's slice changes.
 - **E10, 10.6 field 5**: with bit 2, zero bytes say the row was not there.
 - **E11, 1 and 4, the one legal form** (`links.5`, `links.3`): a long `varint`, and from B11 a float holding a whole `i32` other than -0, have one meaning in a form not legal: a leader encodes them again. An object naming a key twice and a tag 5 past ±2^31 have none: they do not decode.
-- **E12, 10.3 kind 8**: also in slice 1, at the take that turns listening on, in place of that window's lean notices (pick 24); the drop past a set size stays slice 2's (`row-store.8`).
+- **E12, 10.3 kind 8**: also in slice 1, at a take something listens to whose window had nothing listening at any moment since the take before, in place of that window's notices (pick 24); the drop past a set size stays slice 2's (`row-store.8`).
 
 **Open questions**: 26 closes with the client model's two resources on one link (only Node's answer site could move); 13 touches only E8's slot version.
 
@@ -404,7 +404,7 @@ DESIGN 5.4's twelve; the client page's are 18 to 21, the recorder page's 22 to 2
 | Step | Commit | Green | Lines *(a guess)* | Waits on |
 |---|---|---|---|---|
 | S0.1 | SHAPES E1 to E12 | `ledger-gate` | text | nothing |
-| S0.2 | Asks of DESIGN before S3: Node's shape and files, the `flow` edge, `GroupOpts`' slots, call 6, bit 2, the lapse step, D2, `slot-table.2`'s site, `wire`'s re-encoding read (2.11), kind 8 at the take that turns listening on (pick 24). S3, S3f, S5b, S6 keep DESIGN's gates 1 to 12 | nothing yet | text | nothing |
+| S0.2 | Asks of DESIGN before S3: Node's shape and files, the `flow` edge, `GroupOpts`' slots, call 6, bit 2, the lapse step, D2, `slot-table.2`'s site, `wire`'s re-encoding read (2.11), kind 8 at a take whose window had nothing listening at any moment (pick 24). S3, S3f, S5b, S6 keep DESIGN's gates 1 to 12 | nothing yet | text | nothing |
 | S1 | `server/`, `world/`, `Line` | gates 13 to 15 | 300 | the client page's C1; the recorder page's R2 (gate 14's clock lint) |
 | S2 | `Exec::step` with `Start` | gates 5, 6; a toy outside step | 250 | nothing |
 | S3 | Node: the tape from its first write, links, frames, routing, relays, wake, calls 2, 6, 7, 8; N1 to N11 | N-route to N-frame | 1,300 | S0.2; the recorder page's R1 |
