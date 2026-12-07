@@ -1,0 +1,13 @@
+= {"form":"hand-in","resource":"00000000000000000000000000000000","group":"1","link":"7","ask":"3","outcome":["goes"],"changes":[{"number":"1","change":{"type":"insert","rows":[["text","l"]],"path":[],"at":["number","2"],"value":["int","7"]},"guard":["absent"]}]}
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  # SHAPES 10.2 field 1 group: the resource id, 16 bytes, zero as the simulator's groups have
+01 00           # SHAPES 10.2 field 1 group: the group number, u16, 1
+07 00 00 00     # SHAPES 10.2 field 2 link: u32, 7
+03              # SHAPES 10.2 field 2 ask number: 3
+00              # SHAPES 10.2 field 3 outcome 0: the handler goes on
+01              # SHAPES 10.2 field 6 count: 1 change
+01              # SHAPES 10.2 field 6 the change's number in the run: 1
+21              # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 kind byte: type 1 insert, record kind 0, bit 5 at follows; bits 6 and 7 clear
+01 01 01 6c 00  # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: row key "l", field path of 0 steps
+02 02           # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change, as SHAPES 5.1 field 3 at: number 2
+05 0e           # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: the value, int 7
+03              # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 15 guard kind 3: absent

@@ -21,6 +21,7 @@ use wire::ask::{put_ask_mark, put_ask_marked_write, put_ask_write, Guard, Item, 
 use wire::batch::{self, Head};
 use wire::change::{put_change, put_steps, Change, Step, Steps, Type};
 use wire::crc::crc32;
+use wire::hand::{self, put_hand_in, put_number, HandWrite};
 use wire::num::{len64, put_int, put_u16, put_u32, put_u64, put_varint};
 use wire::record::{
     put_change_record, put_mark_record, put_outcome, put_outcome_record, record_kind, Body, Numbers, Outcome, Record,
@@ -262,6 +263,61 @@ fn nested(n: u32) -> Value {
     (0..n).fold(Value::Null, |inner, _| Value::Array(vec![inner]))
 }
 
+/// How a hand-in's turn ended, as a golden case says it (SHAPES 10.2 fields
+/// 3 to 5): the return value, or the refusal code and the reason.
+#[derive(Clone, Debug, PartialEq)]
+enum HO<'a> {
+    Goes,
+    Ended(V<'a>),
+    Refused(u8, V<'a>),
+}
+
+/// How a hand-in's turn ended, as the reader gives it back.
+#[derive(Clone, Debug, PartialEq)]
+enum HOBack {
+    Goes,
+    Ended(Value),
+    Refused(u8, Value),
+}
+
+/// One change of a hand-in, as a golden case says it (SHAPES 10.2 field 6):
+/// its number in the run, then the write's change and its guard. It has no
+/// mark: a hand-in holds none.
+type HC<'a> = (u64, C<'a>, Guard<'a>);
+
+/// One change of a hand-in, as the reader gives it back.
+type HCBack<'a> = (u64, CBack<'a>, Guard<'a>);
+
+/// A hand-in as a golden case says it (SHAPES 10.2).
+#[derive(Clone, Debug, PartialEq)]
+struct H<'a> {
+    head: hand::Head,
+    outcome: HO<'a>,
+    changes: &'a [HC<'a>],
+}
+
+/// A hand-in as the reader gives it back.
+#[derive(Clone, Debug, PartialEq)]
+struct HBack<'a> {
+    head: hand::Head,
+    outcome: HOBack,
+    changes: Vec<HCBack<'a>>,
+}
+
+impl<'a> H<'a> {
+    fn back(&self) -> HBack<'a> {
+        HBack {
+            head: self.head,
+            outcome: match &self.outcome {
+                HO::Goes => HOBack::Goes,
+                HO::Ended(v) => HOBack::Ended(v.value()),
+                HO::Refused(code, v) => HOBack::Refused(*code, v.value()),
+            },
+            changes: self.changes.iter().map(|(n, c, g)| (*n, c.back(), *g)).collect(),
+        }
+    }
+}
+
 /// What a golden file's bytes say.
 #[derive(Clone, Debug, PartialEq)]
 enum Meaning<'a> {
@@ -309,6 +365,10 @@ enum Meaning<'a> {
     AskWriteBack(CBack<'a>, Guard<'a>, bool),
     /// A bare mark as an ask's item (SHAPES 7.5 field 14): its output slot.
     AskMark(u16),
+    /// A hand-in (SHAPES 10.2).
+    Hand(H<'a>),
+    /// A hand-in as the reader gives it back.
+    HandBack(HBack<'a>),
 }
 
 /// Which form a file's bytes are read as.
@@ -339,6 +399,8 @@ enum Form {
     AskWrite,
     /// A bare mark as an ask's item.
     AskMark,
+    /// A hand-in: all the bytes the kernel's door is given.
+    Hand,
 }
 
 /// A golden file's case: bytes that say a meaning, or bytes the page makes
@@ -440,6 +502,20 @@ const fn version(epoch: u32, seq: u64) -> Version {
 }
 /// A change to row `u1` that sets it to null: 7 bytes.
 const U1_NULL: C<'static> = C { ty: Type::Update, rows: &[U1], path: &[], at: None, value: Some(V::Null) };
+
+/// The head most hand-in files share: a zero resource id, group 1, link 7,
+/// ask 3. Its group's 18 bytes are not all zero, so they name a group.
+const HAND: hand::Head = hand::Head { resource: [0; 16], group: 1, link: 7, ask: 3 };
+
+/// The head of a root call's end: group "none", link 7, ask 3.
+const HAND_NONE: hand::Head = hand::Head::of_no_group(7, 3);
+
+/// A resource id that is not zero.
+const RESOURCE_1_TO_16: [u8; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+
+/// A change that sets field `name` of row `u1` to "ab".
+const U1_NAME: C<'static> =
+    C { ty: Type::Update, rows: &[U1], path: &[Step::Text("name")], at: None, value: Some(V::Text("ab")) };
 
 /// Every golden file, by name without `.txt`, and its case.
 const CASES: &[(&str, Case)] = &[
@@ -830,6 +906,133 @@ const CASES: &[(&str, Case)] = &[
     ("bad-ask-type-3", Bad(Form::AskWrite, Refused::MustUnderstand)),
     ("bad-ask-type-3-outcome", Bad(Form::AskWrite, Refused::MustUnderstand)),
     ("bad-ask-type-3-more", Bad(Form::AskWrite, Refused::MustUnderstand)),
+    ("hand-goes-one", Good(Meaning::Hand(H { head: HAND, outcome: HO::Goes, changes: &[(1, U1_NAME, Guard::None)] }))),
+    ("hand-goes-empty", Good(Meaning::Hand(H { head: HAND, outcome: HO::Goes, changes: &[] }))),
+    ("hand-ends-empty", Good(Meaning::Hand(H { head: HAND, outcome: HO::Ended(V::Undefined), changes: &[] }))),
+    (
+        "hand-ends-two",
+        Good(Meaning::Hand(H {
+            head: HAND,
+            outcome: HO::Ended(V::Int(7)),
+            changes: &[
+                (
+                    1,
+                    C {
+                        ty: Type::Update,
+                        rows: &[Step::Text("eu"), U1],
+                        path: &[],
+                        at: None,
+                        value: Some(V::Object(&[("a", V::Int(1))])),
+                    },
+                    Guard::None,
+                ),
+                (2, C { ty: Type::Remove, rows: &[U1], path: &[Step::Text("x")], at: None, value: None }, Guard::None),
+            ],
+        })),
+    ),
+    (
+        "hand-numbers-skip",
+        Good(Meaning::Hand(H {
+            head: HAND,
+            outcome: HO::Goes,
+            changes: &[
+                (2, U1_NULL, Guard::None),
+                (
+                    5,
+                    C { ty: Type::Update, rows: &[Step::Text("u2")], path: &[], at: None, value: Some(V::Bool(true)) },
+                    Guard::None,
+                ),
+            ],
+        })),
+    ),
+    (
+        "hand-guard-version",
+        Good(Meaning::Hand(H {
+            head: HAND,
+            outcome: HO::Goes,
+            changes: &[(1, U1_NAME, Guard::Version(version(1, 300)))],
+        })),
+    ),
+    (
+        "hand-insert-at",
+        Good(Meaning::Hand(H {
+            head: HAND,
+            outcome: HO::Goes,
+            changes: &[(
+                1,
+                C {
+                    ty: Type::Insert,
+                    rows: &[Step::Text("l")],
+                    path: &[],
+                    at: Some(Step::Number(2)),
+                    value: Some(V::Int(7)),
+                },
+                Guard::Absent,
+            )],
+        })),
+    ),
+    (
+        "hand-long-value",
+        Good(Meaning::Hand(H {
+            head: HAND,
+            outcome: HO::Ended(V::Text(
+                "abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij\
+                 abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij",
+            )),
+            changes: &[],
+        })),
+    ),
+    ("hand-refused", Good(Meaning::Hand(H { head: HAND, outcome: HO::Refused(52, V::Text("no")), changes: &[] }))),
+    (
+        "hand-threw",
+        Good(Meaning::Hand(H {
+            head: HAND,
+            outcome: HO::Refused(56, V::Text("boom")),
+            changes: &[(4, U1_NULL, Guard::None)],
+        })),
+    ),
+    (
+        "hand-wide-numbers",
+        Good(Meaning::Hand(H {
+            head: hand::Head { resource: RESOURCE_1_TO_16, group: 300, link: 0x0102_0304, ask: 300 },
+            outcome: HO::Ended(V::Int(-1)),
+            changes: &[(
+                1 << 32,
+                C { ty: Type::Remove, rows: &[Step::Number(300)], path: &[], at: None, value: None },
+                Guard::None,
+            )],
+        })),
+    ),
+    (
+        "hand-group-0",
+        Good(Meaning::Hand(H {
+            head: hand::Head { resource: RESOURCE_1_TO_16, group: 0, link: 7, ask: 3 },
+            outcome: HO::Goes,
+            changes: &[(1, U1_NULL, Guard::None)],
+        })),
+    ),
+    ("hand-none-ended", Good(Meaning::Hand(H { head: HAND_NONE, outcome: HO::Ended(V::Text("ok")), changes: &[] }))),
+    (
+        "hand-none-refused",
+        Good(Meaning::Hand(H { head: HAND_NONE, outcome: HO::Refused(56, V::Text("boom")), changes: &[] })),
+    ),
+    ("bad-hand-outcome-3", Bad(Form::Hand, Refused::BadHand)),
+    ("bad-hand-code-0", Bad(Form::Hand, Refused::BadHand)),
+    ("bad-hand-number-0", Bad(Form::Hand, Refused::BadHand)),
+    ("bad-hand-number-same", Bad(Form::Hand, Refused::BadHand)),
+    ("bad-hand-number-falls", Bad(Form::Hand, Refused::BadHand)),
+    ("bad-hand-marked-write", Bad(Form::Hand, Refused::BadMark)),
+    ("bad-hand-bare-mark", Bad(Form::Hand, Refused::BadKind)),
+    ("bad-hand-none-goes", Bad(Form::Hand, Refused::BadHand)),
+    ("bad-hand-none-change", Bad(Form::Hand, Refused::BadHand)),
+    ("bad-hand-none-threw-change", Bad(Form::Hand, Refused::BadHand)),
+    ("bad-hand-trailing", Bad(Form::Hand, Refused::Trailing)),
+    ("bad-hand-count-past", Bad(Form::Hand, Refused::PastEnd)),
+    ("bad-hand-ends-no-value", Bad(Form::Hand, Refused::BadTag)),
+    ("bad-hand-goes-value", Bad(Form::Hand, Refused::PastEnd)),
+    ("bad-hand-write-more-flags", Bad(Form::Hand, Refused::BadKind)),
+    ("bad-hand-write-key-twice", Bad(Form::Hand, Refused::DuplicateKey)),
+    ("bad-hand-number-long", Bad(Form::Hand, Refused::LongVarint)),
 ];
 
 impl Meaning<'_> {
@@ -853,6 +1056,7 @@ impl Meaning<'_> {
             Meaning::Batch(..) | Meaning::BatchBack(..) => Form::Batch,
             Meaning::AskWrite(..) | Meaning::AskWriteBack(..) => Form::AskWrite,
             Meaning::AskMark(_) => Form::AskMark,
+            Meaning::Hand(_) | Meaning::HandBack(_) => Form::Hand,
         }
     }
 
@@ -866,6 +1070,7 @@ impl Meaning<'_> {
             Meaning::Record(rec) => Meaning::RecordBack(rec.back()),
             Meaning::Batch(head, records) => Meaning::BatchBack(*head, records.iter().map(R::back).collect()),
             Meaning::AskWrite(c, guard, mark) => Meaning::AskWriteBack(c.back(), *guard, *mark),
+            Meaning::Hand(h) => Meaning::HandBack(h.back()),
             other => other.clone(),
         }
     }
@@ -931,11 +1136,36 @@ impl Meaning<'_> {
                 put_ask_marked_write(out, c.ty, c.rows, c.path, c.at, value.as_deref(), guard);
             }
             Meaning::AskMark(slot) => put_ask_mark(out, slot),
+            Meaning::Hand(ref h) => {
+                let mut value = Vec::new();
+                let outcome = match &h.outcome {
+                    HO::Goes => hand::Outcome::Goes,
+                    HO::Ended(v) => {
+                        put_value(&mut value, &v.value());
+                        hand::Outcome::Ended(&value)
+                    }
+                    HO::Refused(code, v) => {
+                        put_value(&mut value, &v.value());
+                        hand::Outcome::Refused { code: *code, reason: &value }
+                    }
+                };
+                put_hand_in(out, &h.head, outcome, len64(h.changes));
+                for (number, c, guard) in h.changes {
+                    let value = c.value.as_ref().map(|v| {
+                        let mut b = Vec::new();
+                        put_value(&mut b, &v.value());
+                        b
+                    });
+                    put_number(out, *number);
+                    put_ask_write(out, c.ty, c.rows, c.path, c.at, value.as_deref(), *guard);
+                }
+            }
             Meaning::ChangeBack(_)
             | Meaning::OutcomeBack(..)
             | Meaning::RecordBack(_)
             | Meaning::BatchBack(..)
-            | Meaning::AskWriteBack(..) => {
+            | Meaning::AskWriteBack(..)
+            | Meaning::HandBack(_) => {
                 unreachable!("a meaning read back is never written")
             }
         }
@@ -1002,6 +1232,28 @@ mod json {
         )
     }
 
+    /// A hand-in's fields: its head, how the turn ended, and each change
+    /// with its number in the run.
+    fn hand_fields(h: &H<'_>) -> String {
+        let outcome = match &h.outcome {
+            HO::Goes => "[\"goes\"]".into(),
+            HO::Ended(v) => format!("[\"ended\",{}]", value(&v.value())),
+            HO::Refused(code, v) => format!("[\"refused\",{},{}]", num(code), value(&v.value())),
+        };
+        let changes = h
+            .changes
+            .iter()
+            .map(|(n, c, g)| format!("{{\"number\":{},\"change\":{},\"guard\":{}}}", num(n), change(c), guard(*g)));
+        format!(
+            "\"resource\":{},\"group\":{},\"link\":{},\"ask\":{},\"outcome\":{outcome},\"changes\":{}",
+            hex(&h.head.resource),
+            num(h.head.group),
+            num(h.head.link),
+            num(h.head.ask),
+            list(changes),
+        )
+    }
+
     pub fn form(f: Form) -> &'static str {
         match f {
             Form::Varint => "varint",
@@ -1022,6 +1274,7 @@ mod json {
             Form::Batch => "batch",
             Form::AskWrite => "ask-write",
             Form::AskMark => "ask-mark",
+            Form::Hand => "hand-in",
         }
     }
 
@@ -1054,12 +1307,14 @@ mod json {
                         format!("\"change\":{},\"guard\":{},\"mark\":{m}", change(c), guard(*g))
                     }
                     Meaning::AskMark(slot) => format!("\"slot\":{}", num(slot)),
+                    Meaning::Hand(h) => hand_fields(h),
                     Meaning::Decoded(_)
                     | Meaning::ChangeBack(_)
                     | Meaning::OutcomeBack(..)
                     | Meaning::RecordBack(_)
                     | Meaning::BatchBack(..)
-                    | Meaning::AskWriteBack(..) => unreachable!("a case's meaning is never one read back"),
+                    | Meaning::AskWriteBack(..)
+                    | Meaning::HandBack(_) => unreachable!("a case's meaning is never one read back"),
                 },
             ),
         };
@@ -1134,6 +1389,26 @@ fn read<'a>(form: Form, r: &mut Reader<'a>) -> Result<Meaning<'a>, Refused> {
             Item::Mark(slot) => Meaning::AskMark(slot),
             Item::Write(_) => panic!("an ask-mark file holds a write"),
         },
+        Form::Hand => {
+            // A hand-in is all the bytes the kernel's door is given.
+            let h = hand::read(r.rest(), &mut Keys::new())?;
+            r.take(r.left())?;
+            let tree = |v: &[u8]| Reader::new(v).value_tree().unwrap();
+            let outcome = match h.outcome() {
+                hand::Outcome::Goes => HOBack::Goes,
+                hand::Outcome::Ended(v) => HOBack::Ended(tree(v)),
+                hand::Outcome::Refused { code, reason } => HOBack::Refused(code, tree(reason)),
+            };
+            let changes: Vec<HCBack<'a>> = h
+                .writes()
+                .map(|HandWrite { number, write }| {
+                    assert!(!write.marked, "the walk gave a marked write, and a hand-in holds no mark");
+                    (number, CBack::of(&write.change), write.guard)
+                })
+                .collect();
+            assert_eq!(len64(&changes), h.count(), "the walk gave fewer changes than the count");
+            Meaning::HandBack(HBack { head: h.head(), outcome, changes })
+        }
     })
 }
 
