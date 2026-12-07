@@ -18,14 +18,13 @@
 //! makes the whole frame with the parts copied in, for a test or a caller
 //! that does not splice.
 
-use alloc::rc::Rc;
 use alloc::vec::Vec;
 
 use wire::frame::{begin, seal, Splice};
 use wire::num::{ix64, len64};
 use wire::{Refused, Version};
 
-use crate::ring::Entry;
+use crate::part::Run;
 use crate::{GroupNo, LinkId, RingAt};
 
 /// Where some items sit in one of [`Effects`]' lists, or some bytes in
@@ -36,24 +35,27 @@ pub struct Span {
     pub len: u64,
 }
 
-/// A batch's records, as the ring holds them: the shared part of every
-/// `DELTA` run of that batch (`subscribe.32`). It keeps the batch's bytes
-/// alive while a queue or a frame still holds it, after the ring has
+/// A batch's records, as the ring holds them, or one partition's records
+/// of it, copied once: the shared part of every `DELTA` run of that batch,
+/// or of that batch and partition (`subscribe.32`). It keeps the bytes
+/// alive while a queue or a frame still holds them, after the ring has
 /// dropped the batch.
 #[derive(Clone, Debug)]
-pub struct Records(pub(crate) Rc<Entry>);
+pub struct Records(pub(crate) Run);
 
 impl Records {
-    /// The records' bytes, SHAPES 5.3 field 9, as the log holds them.
+    /// The records' bytes: SHAPES 5.3 field 9 as the log holds them, or a
+    /// partition's records of it, each whole, in order.
     #[must_use]
     pub fn bytes(&self) -> &[u8] {
         self.0.records()
     }
 
-    /// Their CRC, worked out once for the batch, whoever shares it.
+    /// Their CRC, worked out once for the batch, or for the batch and
+    /// partition, whoever shares it.
     #[must_use]
     pub fn crc(&self) -> u32 {
-        self.0.crc()
+        self.0.crc_made().0
     }
 }
 

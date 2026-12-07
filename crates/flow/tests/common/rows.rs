@@ -80,6 +80,16 @@ pub const ROWS: &[(&str, Row)] = &[
     ("sub_on_a_closing_link_is_not_taken", sub_on_a_closing_link_is_not_taken),
     ("seeded_runs_keep_every_record", seeded_runs_keep_every_record),
     ("last_subscriber_behind_gets_each_batch", last_subscriber_behind_gets_each_batch),
+    ("partition_gets_its_records_only", partition_gets_its_records_only),
+    ("partition_batch_without_it_is_no_run", partition_batch_without_it_is_no_run),
+    ("partition_part_built_once", partition_part_built_once),
+    ("partition_checks_end_bad_cursor", partition_checks_end_bad_cursor),
+    ("partition_picture_then_runs", partition_picture_then_runs),
+    ("partition_reads_its_own_floor", partition_reads_its_own_floor),
+    ("partition_dropped_batch_kept_as_its_part", partition_dropped_batch_kept_as_its_part),
+    ("partition_late_joiner_makes_its_part", partition_late_joiner_makes_its_part),
+    ("partition_run_keeps_outcomes_not_marks", partition_run_keeps_outcomes_not_marks),
+    ("partition_is_its_step_tag_and_bytes", partition_is_its_step_tag_and_bytes),
 ];
 
 /// An end on the local link: sub, code, and the earliest place's slots and
@@ -1398,20 +1408,23 @@ impl Seeds {
 }
 
 /// What one subscription got in a seeded run: the first batch it is owed,
-/// the records' sequences it got, and whether it ended.
+/// the records' sequences it got, whether it ended, and, for a partition's
+/// link, the partition's number among the run's keys.
 struct Got {
     from: usize,
     seqs: Vec<u64>,
     ended: bool,
+    key: Option<usize>,
 }
 
 /// Seeded runs on three links with small dials, a seal each round: batches,
-/// subscriptions joining at the floor or at the fold, the network taking
-/// all, half or none of a link's bytes. Every frame reads strictly and,
-/// holding more than one message, keeps to its budget; no link holds past
-/// its cap; and in the end each subscription still live got every record
-/// from where it joined, once and in order, and one that was cut got a
-/// first part of them.
+/// subscriptions of the whole resource or of one partition, two of the
+/// partitions in one slot, joining at the floor or at the fold, the network
+/// taking all, half or none of a link's bytes. Every frame reads strictly
+/// and, holding more than one message, keeps to its budget; no link holds
+/// past its cap; and in the end each subscription still live got every
+/// record of its selection from where it joined, once and in order, and one
+/// that was cut got a first part of them.
 fn seeded_runs_keep_every_record() -> Result<(), String> {
     for seed in 1..=120u64 {
         let mut r = Seeds(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
@@ -1428,11 +1441,11 @@ fn seeded_runs_keep_every_record() -> Result<(), String> {
 
 fn seeded(r: &mut Seeds, dials: Dials) -> Result<(), String> {
     let remote = |no: u64| LinkId { no: u32::try_from(no).unwrap_or(0), local: false };
-    let keys: Vec<String> = (0..12).map(|i| format!("s{i}")).collect();
+    let keys: Vec<String> = (0..11).map(|i| format!("s{i}")).chain([twin("s0")]).collect();
     let mut seqs: BTreeMap<u16, u64> = keys.iter().map(|k| (slot(k), 0)).collect();
     let mut l = links_with(dials);
     load(&mut l, &seqs.iter().map(|(&s, &q)| (s, q)).collect::<Vec<_>>());
-    let mut committed: Vec<Vec<(u16, u64)>> = Vec::new();
+    let mut committed: Vec<Vec<(u16, u64, usize)>> = Vec::new();
     let mut got: BTreeMap<(u32, u64), Got> = BTreeMap::new();
     let mut owed: BTreeMap<u32, u64> = BTreeMap::new();
     let (mut next_sub, mut time) = (1, T);
@@ -1442,11 +1455,12 @@ fn seeded(r: &mut Seeds, dials: Dials) -> Result<(), String> {
                 let n = if r.below(15) == 0 { 30 } else { 1 + r.below(4) };
                 let (mut recs, mut kept) = (Vec::new(), Vec::new());
                 for _ in 0..n {
-                    let k = &keys[wire::num::ix64(r.below(12))];
+                    let ki = wire::num::ix64(r.below(12));
+                    let k = &keys[ki];
                     let q = seqs.entry(slot(k)).or_default();
                     *q += 1;
                     recs.push(rec(*q, k, 1));
-                    kept.push((slot(k), *q));
+                    kept.push((slot(k), *q, ki));
                 }
                 time += r.below(300);
                 apply(&mut l, &batch(&recs, time));
@@ -1454,16 +1468,30 @@ fn seeded(r: &mut Seeds, dials: Dials) -> Result<(), String> {
             }
             5 if got.len() < 8 => {
                 let link = remote(1 + r.below(3));
-                let cursor = if r.below(2) == 0 { l.floors(G) } else { seqs.iter().map(|(&s, &q)| (s, q)).collect() };
-                let fx = sub(&mut l, link, next_sub, &cursor);
+                let mut cursor =
+                    if r.below(2) == 0 { l.floors(G) } else { seqs.iter().map(|(&s, &q)| (s, q)).collect() };
+                // Half are a partition's link, whose cursor names its slot.
+                let key = (r.below(2) == 0).then(|| wire::num::ix64(r.below(12)));
+                if let Some(ki) = key {
+                    cursor.retain(|&(s, _)| s == slot(&keys[ki]));
+                }
+                let fx = match key {
+                    Some(ki) => part_sub(&mut l, link, next_sub, &keys[ki], &cursor),
+                    None => sub(&mut l, link, next_sub, &cursor),
+                };
                 hold(fx.list.is_empty(), "a SUB at a kept place joins with no effect")?;
                 let at: BTreeMap<u16, u64> = cursor.into_iter().collect();
                 let from = committed
                     .iter()
-                    .position(|b| b.iter().any(|(s, q)| at.get(s).is_none_or(|c| q > c)))
+                    .position(|b| {
+                        b.iter().any(|&(s, q, _)| match key {
+                            Some(ki) => s == slot(&keys[ki]) && at.get(&s).is_none_or(|&c| q > c),
+                            None => at.get(&s).is_none_or(|&c| q > c),
+                        })
+                    })
                     .unwrap_or(committed.len());
                 let ended = !l.has(link, next_sub);
-                got.insert((link.no, next_sub), Got { from, seqs: Vec::new(), ended });
+                got.insert((link.no, next_sub), Got { from, seqs: Vec::new(), ended, key });
                 next_sub += 1;
             }
             5..=7 => {
@@ -1495,7 +1523,14 @@ fn seeded(r: &mut Seeds, dials: Dials) -> Result<(), String> {
         take_frames(&mut l, &fx, dials, &mut got, &mut owed)?;
     }
     for (k, g) in &got {
-        let want: Vec<u64> = committed.get(g.from..).unwrap_or(&[]).iter().flatten().map(|&(_, q)| q).collect();
+        let want: Vec<u64> = committed
+            .get(g.from..)
+            .unwrap_or(&[])
+            .iter()
+            .flatten()
+            .filter(|&&(_, _, ki)| g.key.is_none_or(|p| p == ki))
+            .map(|&(_, q, _)| q)
+            .collect();
         if g.ended {
             hold(want.starts_with(&g.seqs), &format!("sub {k:?}: a cut subscription got other records"))?;
         } else {
@@ -1568,4 +1603,194 @@ fn last_subscriber_behind_gets_each_batch() -> Result<(), String> {
     let fx = seal(&mut l);
     same("caught up", seqs_of(&decode(&frame_of(&fx, L1)?)?, 1), vec![2])?;
     same("behind", seqs_of(&decode(&frame_of(&fx, L3)?)?, 7), vec![1, 2])
+}
+
+/// `subscribe.6`, `positions.1`, a partition's link (selector 2; V5-49
+/// item 3): a run holds the batch's records of its partition alone, each
+/// whole and in order, and its slots touched name the partition's slot at
+/// the batch's last sequence there, another partition's records in the
+/// slot counted.
+fn partition_gets_its_records_only() -> Result<(), String> {
+    let mut l = links();
+    let (a, b) = (slot("u1"), slot("u2"));
+    let other = twin("u1");
+    load(&mut l, &[(a, 0), (b, 0)]);
+    part_sub(&mut l, L1, 1, "u1", &[(a, 0)]);
+    let recs = [rec(1, "u1", 1), rec(2, &other, 2), rec(1, "u2", 3), rec(3, "u1", 4), rec(4, &other, 5)];
+    apply(&mut l, &batch(&recs, T));
+    let fx = seal(&mut l);
+    let msgs = decode(&frame_of(&fx, L1)?)?;
+    same("delta", msgs, vec![Msg::Delta { sub: 1, touched: vec![(a, 4)], runs: vec![(T, vec![1, 3])] }])?;
+    // The run's records are the batch's own bytes, each whole.
+    let mut want = rec(1, "u1", 1);
+    want.extend(rec(3, "u1", 4));
+    let shared: Vec<Vec<u8>> = fx
+        .pieces
+        .iter()
+        .filter_map(|p| match p {
+            Piece::Shared(r) => Some(r.bytes().to_vec()),
+            Piece::Own(_) => None,
+        })
+        .collect();
+    same("records", shared, vec![want])
+}
+
+/// A batch with no record of a partition is no run on its link, though it
+/// touched the partition's slot; the next run's slots touched move past
+/// that batch's records too.
+fn partition_batch_without_it_is_no_run() -> Result<(), String> {
+    let mut l = links();
+    let a = slot("u1");
+    let other = twin("u1");
+    load(&mut l, &[(a, 0)]);
+    part_sub(&mut l, L1, 1, "u1", &[(a, 0)]);
+    apply(&mut l, &batch(&[rec(1, &other, 1)], T));
+    let fx = seal(&mut l);
+    hold(frame_of(&fx, L1).is_err(), "a frame for a batch with none of its records")?;
+    apply(&mut l, &batch(&[rec(2, "u1", 1), rec(3, &other, 1)], T + 5));
+    same("delta", sealed(&mut l, L1)?, vec![Msg::Delta { sub: 1, touched: vec![(a, 3)], runs: vec![(T + 5, vec![2])] }])
+}
+
+/// `subscribe.32`, CL4: a partition's records of a batch are copied once,
+/// whoever holds the partition, and their checksum is worked out once per
+/// batch and partition: two links of `u1`, one of `u2` and a whole
+/// resource's subscription share three parts of one batch.
+fn partition_part_built_once() -> Result<(), String> {
+    let mut l = links();
+    let (a, b) = (slot("u1"), slot("u2"));
+    load(&mut l, &[(a, 0), (b, 0)]);
+    part_sub(&mut l, L1, 1, "u1", &[(a, 0)]);
+    part_sub(&mut l, L2, 1, "u1", &[(a, 0)]);
+    part_sub(&mut l, L3, 1, "u2", &[(b, 0)]);
+    sub(&mut l, L3, 2, &[(a, 0), (b, 0)]);
+    apply(&mut l, &batch(&[rec(1, "u1", 1), rec(1, "u2", 2)], T));
+    let fx = seal(&mut l);
+    same("frames", frames(&fx).len(), 3)?;
+    let shared: Vec<&flow::Records> = fx
+        .pieces
+        .iter()
+        .filter_map(|p| match p {
+            Piece::Shared(r) => Some(r),
+            Piece::Own(_) => None,
+        })
+        .collect();
+    same("shared parts", shared.len(), 4)?;
+    // Two pieces share a part when their bytes are the same bytes, not a
+    // copy.
+    let distinct = (0..shared.len())
+        .filter(|&i| !(0..i).any(|j| shared[j].bytes().as_ptr() == shared[i].bytes().as_ptr()))
+        .count();
+    same("distinct parts", distinct, 3)?;
+    same("parts built", l.counts().parts, 3)
+}
+
+/// A partition's link whose partition is not the group's, or whose cursor
+/// names a slot that is not the partition's, ends `bad-cursor` (client
+/// DESIGN 2.10); its own slot is taken.
+fn partition_checks_end_bad_cursor() -> Result<(), String> {
+    let mut l = links();
+    let (a, b) = (slot("u1"), slot("u2"));
+    load(&mut l, &[(a, 0), (b, 0)]);
+    let away = (0..).map(|i| format!("p{i}")).find(|k| slot(k) != a && slot(k) != b).unwrap_or_default();
+    part_sub(&mut l, L1, 1, &away, &[]);
+    part_sub(&mut l, L1, 2, "u1", &[(b, 0)]);
+    part_sub(&mut l, L1, 3, "u1", &[(a, 0)]);
+    same("ends", sealed(&mut l, L1)?, vec![end(1, BAD_CURSOR), end(2, BAD_CURSOR)])?;
+    hold(l.has(L1, 3), "the partition's own slot is taken")
+}
+
+/// A partition's link from now: its picture holds its partition's rows
+/// alone and names its slot alone, at the fold's sequence; then it stays
+/// and gets its runs.
+fn partition_picture_then_runs() -> Result<(), String> {
+    let mut l = links();
+    let (a, b) = (slot("u1"), slot("u2"));
+    let other = twin("u1");
+    load(&mut l, &[(a, 3), (b, 1)]);
+    let fx = part_sub(&mut l, L1, 1, "u1", &[]);
+    same("effects", kinds(&fx), vec!["picture"])?;
+    picture(&mut l, L1, 1, &[("u1", 2, 1), (other.as_str(), 3, 2), ("u2", 1, 3)])?;
+    let want =
+        Msg::Snap { sub: 1, first: true, last: true, place: Some(vec![(a, 3)]), rows: vec![(key("u1"), 2, int(1))] };
+    same("picture", sealed(&mut l, L1)?, vec![want])?;
+    apply(&mut l, &batch(&[rec(4, "u1", 5), rec(2, "u2", 6)], T));
+    same("delta", sealed(&mut l, L1)?, vec![Msg::Delta { sub: 1, touched: vec![(a, 4)], runs: vec![(T, vec![4])] }])
+}
+
+/// A partition's link reads its own slot's floor alone: another slot's
+/// floor past the cursor, which sends a whole resource's subscription a
+/// picture, does not; its own slot's does.
+fn partition_reads_its_own_floor() -> Result<(), String> {
+    let mut l = links();
+    let (a, b) = (slot("u1"), slot("u2"));
+    load(&mut l, &[(a, 0), (b, 5)]);
+    let fx = part_sub(&mut l, L1, 1, "u1", &[(a, 0)]);
+    same("its own slot kept", kinds(&fx), Vec::<&str>::new())?;
+    let fx = sub(&mut l, L2, 1, &[(a, 0)]);
+    same("the whole resource, below another slot's floor", kinds(&fx), vec!["picture"])?;
+    load(&mut l, &[(a, 3), (b, 5)]);
+    let fx = part_sub(&mut l, L1, 2, "u1", &[(a, 1)]);
+    same("its own slot below its floor", kinds(&fx), vec!["picture"])
+}
+
+/// A batch the ring drops while a partition's link is owed it waits in its
+/// queue as its part, and counts the part's bytes, not the batch's.
+fn partition_dropped_batch_kept_as_its_part() -> Result<(), String> {
+    let (a, b) = (slot("u1"), slot("u2"));
+    let mut recs = vec![rec(1, "u1", 1)];
+    recs.extend((1..=20).map(|q| rec(q, "u2", 2)));
+    let first = batch(&recs, T);
+    let mut l = links_with(Dials { ring_cap: wire::num::len64(&first), ..Dials::default() });
+    load(&mut l, &[(a, 0), (b, 0)]);
+    part_sub(&mut l, L1, 1, "u1", &[(a, 0)]);
+    apply(&mut l, &first);
+    apply(&mut l, &batch(&[rec(2, "u1", 2)], T + 1));
+    // A run in the queue costs its records and the most its time step and
+    // count take, 16 bytes.
+    same("held", l.waiting(L1), wire::num::len64(&rec(1, "u1", 1)) + 16)?;
+    let want = Msg::Delta { sub: 1, touched: vec![(a, 2)], runs: vec![(T, vec![1]), (1, vec![2])] };
+    same("delta", sealed(&mut l, L1)?, vec![want])
+}
+
+/// A partition's link that joins after its batches were applied has their
+/// parts made when it first needs them, once for every subscriber of the
+/// partition.
+fn partition_late_joiner_makes_its_part() -> Result<(), String> {
+    let mut l = links();
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    apply(&mut l, &batch(&[rec(1, "u1", 1), rec(2, &twin("u1"), 2)], T));
+    part_sub(&mut l, L1, 1, "u1", &[(a, 0)]);
+    part_sub(&mut l, L2, 1, "u1", &[(a, 0)]);
+    let fx = seal(&mut l);
+    for link in [L1, L2] {
+        let want = Msg::Delta { sub: 1, touched: vec![(a, 2)], runs: vec![(T, vec![1])] };
+        same("delta", decode(&frame_of(&fx, link)?)?, vec![want])?;
+    }
+    same("parts built", l.counts().parts, 1)
+}
+
+/// A bare mark names an output slot and no partition, so it is in no
+/// partition's run but counts in its slot's last sequence; an outcome
+/// (kind 1) on the partition's row is the partition's.
+fn partition_run_keeps_outcomes_not_marks() -> Result<(), String> {
+    let mut l = links();
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    part_sub(&mut l, L1, 1, "u1", &[(a, 0)]);
+    apply(&mut l, &batch(&[rec(1, "u1", 1), outcome(2, "u1"), mark(3, a)], T));
+    same("delta", sealed(&mut l, L1)?, vec![Msg::Delta { sub: 1, touched: vec![(a, 3)], runs: vec![(T, vec![1, 2])] }])
+}
+
+/// The text "5" and the number 53 share a slot, their payload one byte,
+/// 0x35, but are two partitions: a partition is its first step's tag and
+/// bytes both.
+fn partition_is_its_step_tag_and_bytes() -> Result<(), String> {
+    let mut l = links();
+    let a = slot("5");
+    same("one slot", wire::slot::slot_of(&[0x35], wire::slot::SLOT_MASK), a)?;
+    load(&mut l, &[(a, 0)]);
+    part_sub(&mut l, L1, 1, "5", &[(a, 0)]);
+    apply(&mut l, &batch(&[rec(1, "5", 1), rec_number(2, 53, 2)], T));
+    same("delta", sealed(&mut l, L1)?, vec![Msg::Delta { sub: 1, touched: vec![(a, 2)], runs: vec![(T, vec![1])] }])
 }

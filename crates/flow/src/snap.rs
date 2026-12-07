@@ -15,11 +15,12 @@
 //! applied, the same numbers as the kernel's `Group::table`, since flow
 //! took them from `Loaded` and from each batch applied since.
 //!
-//! A one-time read (selector kind 3) keeps only the rows of its partition,
-//! covers only its partition's slot, and ends `END end` after its picture
-//! (`subscribe.28`). A whole resource's subscription then takes its place
-//! in its group's ring at the ring's end, since the picture holds every
-//! batch applied so far.
+//! A partition's link (selector kind 2) and a one-time read (kind 3) keep
+//! only the rows of their partition, a key whose first step is the
+//! partition's, and cover only its slot. A one-time read ends `END end`
+//! after its picture (`subscribe.28`). Any other subscription then takes
+//! its place in its group's ring at the ring's end, since the picture holds
+//! every batch applied so far.
 //!
 //! Both of those rules are held by the event table with no switch (client
 //! DESIGN 4.2: "none").
@@ -28,7 +29,7 @@ use alloc::vec::Vec;
 
 use rule::rule;
 use wire::change::put_step;
-use wire::flow::{begin_snap, end_snap, put_row, ENDED, ONE_READ};
+use wire::flow::{begin_snap, end_snap, put_row, ENDED, ONE_READ, WHOLE};
 use wire::num::{len64, Reader};
 use wire::Version;
 
@@ -75,9 +76,9 @@ impl Picture<'_> {
             return false;
         }
         let Some(s) = self.links.subs.get(&(self.link, self.sub)) else { return false };
-        if s.selector == ONE_READ {
+        if s.selector != WHOLE {
             // Only the partition's rows: a key whose first step is the
-            // one the read names.
+            // one the link or the read names.
             let mut r = Reader::new(key);
             let first = r.steps().ok().and_then(|mut k| k.next());
             self.step.clear();
@@ -100,8 +101,8 @@ impl Picture<'_> {
     }
 
     /// Ends the picture: [`Drop`] writes its last part, with its place. A
-    /// whole resource's subscription then gets each later batch; a one-time
-    /// read ends.
+    /// whole resource's subscription or a partition's link then gets each
+    /// later batch; a one-time read ends.
     pub fn end(self) {
         drop(self);
     }
@@ -146,10 +147,10 @@ impl Picture<'_> {
                     place.push((slot, v));
                 }
             };
-            if s.selector == ONE_READ {
-                add(s.key_slot);
-            } else {
+            if s.selector == WHOLE {
                 g.slots.iter().for_each(|&slot| add(slot));
+            } else {
+                add(s.key_slot);
             }
         }
         let mut msg = Vec::with_capacity(self.links.rows.len() + 64);

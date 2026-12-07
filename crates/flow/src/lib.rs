@@ -3,7 +3,8 @@
 //! A server sends each group's committed batches to the subscriptions that
 //! hold them. A subscription in **state mode**, from a client over a link,
 //! gets a picture (`SNAP`) when it needs one, then each later batch as a run
-//! of a `DELTA`. One in **log mode**, from a reader in the server's own
+//! of a `DELTA`: of the whole resource, or, on a partition's link, of the
+//! batch's records of that partition. One in **log mode**, from a reader in the server's own
 //! process over the local link, gets each later batch whole, in offset
 //! order, as a value Node hands up, and no picture. `END` ends either.
 //!
@@ -23,6 +24,9 @@
 //!   (`subscribe.6`), and the `DELTA` each subscriber gets a round, its runs'
 //!   records shared (`subscribe.32`), its time steps its own
 //!   (`subscribe.41`), and its length known as each run joins it;
+//! - `part`: a partition's records of a batch, copied once for every
+//!   subscriber of the partition, and the run a subscriber gets of a
+//!   batch;
 //! - `snap`: the picture, written from Node's walk of a group's rows, cut
 //!   into parts under a cap (`subscribe.37`); a one-time read ends after it
 //!   (`subscribe.28`), and the picture names the place its rows are good at
@@ -45,6 +49,7 @@ extern crate alloc;
 
 mod delta;
 pub mod effect;
+mod part;
 mod queue;
 mod ring;
 mod snap;
@@ -54,7 +59,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use rule::rule;
-use wire::flow::{BAD_CURSOR, EXPIRED, LOG, ONE_READ, RETRY, STATE};
+use wire::flow::{BAD_CURSOR, EXPIRED, LOG, ONE_READ, PARTITION, RETRY, STATE, WHOLE};
 use wire::num::ix;
 use wire::slot::SLOTS;
 use wire::value::Keys;
@@ -163,8 +168,9 @@ pub enum Input<'a> {
 pub struct Counts {
     /// Applied batches that joined a ring.
     pub batches: u64,
-    /// Records parts built: a CRC worked out over a batch's records, once
-    /// for every subscriber that shares them (CL4).
+    /// Records parts built: a CRC worked out over a batch's records, or
+    /// over a partition's records of a batch, once for every subscriber
+    /// that shares them (CL4).
     pub parts: u64,
     /// The most any link's queue ever held, in bytes (CL5).
     pub peak: u64,
@@ -187,9 +193,10 @@ pub(crate) struct Sub {
     pub(crate) group: GroupNo,
     pub(crate) mode: u8,
     pub(crate) selector: u8,
-    /// For a one-time read: the partition's step, as its bytes.
+    /// For a partition's link or a one-time read: the partition's step,
+    /// as its bytes.
     pub(crate) key: Vec<u8>,
-    /// For a one-time read: the partition's slot.
+    /// For a partition's link or a one-time read: the partition's slot.
     pub(crate) key_slot: u16,
     pub(crate) state: State,
     /// The writer time of the last run sent on it.
@@ -409,9 +416,10 @@ impl Links {
     /// mode the link does not take in slice 1 (log mode only on the local
     /// link, state mode only on a remote one), or a cursor of another epoch
     /// ends `bad-cursor`; a group not loaded ends `retry`, since its slots
-    /// are not known yet; a cursor slot not the group's, or a one-time read
-    /// of a partition not the group's, ends `bad-cursor`; a fold behind the
-    /// cursor in some slot ends `retry`. Then it joins: see
+    /// are not known yet; a cursor slot not the group's, a partition not
+    /// the group's (a partition's link or a one-time read), or a partition's
+    /// cursor slot that is not the partition's, ends `bad-cursor`; a fold
+    /// behind the cursor in some slot ends `retry`. Then it joins: see
     /// [`Links::join`].
     fn sub(&mut self, link: LinkId, no: GroupNo, s: &wire::flow::Sub<'_>, fx: &mut Effects) {
         // A link past its cap takes no new subscription; the `END
@@ -446,8 +454,12 @@ impl Links {
             self.retry(link, s.sub, no, fx);
             return;
         }
-        // The group's slots are known once it is loaded.
-        if s.cursor.into_iter().any(|(slot, _)| !g.owns(slot)) || (s.selector == ONE_READ && !g.owns(key_slot)) {
+        // The group's slots are known once it is loaded. A partition's
+        // cursor names the partition's slot alone.
+        if s.cursor.into_iter().any(|(slot, _)| !g.owns(slot))
+            || (s.selector != WHOLE && !g.owns(key_slot))
+            || (s.selector == PARTITION && s.cursor.into_iter().any(|(slot, _)| slot != key_slot))
+        {
             self.end_new(link, s.sub, no, BAD_CURSOR, None, fx);
             return;
         }
@@ -486,7 +498,10 @@ impl Links {
     /// - State mode: a one-time read, an empty cursor, or a cursor below
     ///   the ring's floor in some slot of the group, needs a picture
     ///   ([`Effect::NeedPicture`]); else it joins at the ring's first batch
-    ///   with a record past the cursor and gets every batch from there.
+    ///   with a record past the cursor and gets every batch from there. A
+    ///   partition's link reads its slot alone: below the slot's floor it
+    ///   needs a picture, else it joins at the first batch with a record
+    ///   past the cursor in that slot.
     /// - Log mode: an empty cursor joins at the ring's end, from now; a
     ///   cursor at or above the floor in every slot joins as above; else it
     ///   ends `expired`, with the ring's floors as the earliest place.
@@ -494,15 +509,21 @@ impl Links {
         let Some(g) = self.groups.get(&no) else { return };
         let Some(s) = self.subs.get(&(link, sub)) else { return };
         let (log, one_read) = (s.mode == LOG, s.selector == ONE_READ);
+        // A partition's link reads its own slot alone: every other slot
+        // stands past any batch.
+        let own = (s.selector == PARTITION).then_some(s.key_slot);
         self.cursor.clear();
-        self.cursor.resize(ix(g.opts.slots), 0);
+        self.cursor.resize(ix(g.opts.slots), if own.is_some() { u64::MAX } else { 0 });
+        if let Some(c) = own.and_then(|slot| self.cursor.get_mut(ix(u32::from(slot)))) {
+            *c = 0;
+        }
         for (slot, v) in cursor {
             if let Some(c) = self.cursor.get_mut(ix(u32::from(slot))) {
                 *c = v.seq();
             }
         }
-        let below =
-            g.slots.iter().any(|&slot| self.cursor.get(ix(u32::from(slot))).is_some_and(|&c| c < g.floor(slot)));
+        let is_below = |slot: u16| self.cursor.get(ix(u32::from(slot))).is_some_and(|&c| c < g.floor(slot));
+        let below = own.map_or_else(|| g.slots.iter().any(|&slot| is_below(slot)), is_below);
         let from = if cursor.left() == 0 && log {
             g.ring.end()
         } else if one_read || cursor.left() == 0 || (below && !log) {

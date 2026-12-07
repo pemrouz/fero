@@ -2,10 +2,12 @@
 //! byte cap, with each slot's floor.
 //!
 //! An entry is one applied batch: its bytes as the log holds them, its
-//! writer time, its count of records, and the slots it touched, each with
-//! the last sequence it gave that slot, rising by slot. The ring keeps
-//! entries in offset order and numbers them from 0 as they come; a
-//! subscriber's place in it is an entry's number ([`crate::RingAt`]).
+//! writer time, its count of records, and the slots
+//! it touched, each with the last sequence it gave that slot, rising by
+//! slot. It keeps the parts of its partitions that subscribers have needed
+//! ([`crate::part`]). The ring keeps entries in offset order and numbers
+//! them from 0 as they come; a subscriber's place in it is an entry's
+//! number ([`crate::RingAt`]).
 //!
 //! **A slot's floor** is the highest sequence of the slot that the ring may
 //! not hold: a cursor at or above it in every slot can be served from the
@@ -14,15 +16,17 @@
 //! never saw (a gap in the slot's sequences, or a `Loaded` past them), as
 //! at a restart whose replay starts after the log's first entry.
 
-use alloc::collections::VecDeque;
+use alloc::collections::{BTreeMap, VecDeque};
 use alloc::rc::Rc;
 use alloc::vec::Vec;
-use core::cell::Cell;
+use core::cell::{Cell, RefCell};
 
+use wire::batch::Checked;
 use wire::crc::crc32;
 use wire::num::ix;
 
 use crate::effect::slice;
+use crate::part::{partition_of, Part};
 
 /// One applied batch, held whole.
 #[derive(Debug)]
@@ -31,6 +35,9 @@ pub(crate) struct Entry {
     pub(crate) n: u64,
     /// The batch's bytes, SHAPES 5.3, as the log holds them.
     pub(crate) batch: Vec<u8>,
+    /// The mark of the strict read that took them, so a part's walk opens
+    /// them and does not read them again.
+    pub(crate) checked: Checked,
     /// Where its records start in `batch`, and how many bytes they take.
     pub(crate) records_at: u64,
     pub(crate) records_len: u64,
@@ -43,6 +50,9 @@ pub(crate) struct Entry {
     pub(crate) touched: Vec<(u16, u64)>,
     /// The records' CRC, worked out the first time a run shares them.
     pub(crate) crc: Cell<Option<u32>>,
+    /// Each partition's part a subscriber has needed, by the partition's
+    /// first step: none where the batch holds no record of it.
+    pub(crate) parts: RefCell<BTreeMap<Vec<u8>, Option<Rc<Part>>>>,
 }
 
 impl Entry {
@@ -64,9 +74,26 @@ impl Entry {
         }
     }
 
-    /// The records' CRC.
-    pub(crate) fn crc(&self) -> u32 {
-        self.crc_made().0
+    /// The part of the partition whose first step is `key` and whose slot
+    /// is `slot`: made from the batch the first time a subscriber needs it,
+    /// unless the walk that read the batch made it then, and kept, so it is
+    /// made once. None when the batch holds no record of the partition.
+    pub(crate) fn part(&self, key: &[u8], slot: u16) -> Option<Rc<Part>> {
+        if let Some(p) = self.parts.borrow().get(key) {
+            return p.clone();
+        }
+        let (mut records, mut count) = (Vec::new(), 0u32);
+        // The batch was read strictly when it was applied, so it opens; were
+        // it ever not to, the part holds no record.
+        if let Ok(b) = wire::batch::open(&self.batch, self.checked) {
+            for rec in b.records().filter(|r| partition_of(r) == Some(key)) {
+                records.extend_from_slice(rec.bytes);
+                count += 1;
+            }
+        }
+        let part = Part::new(records, count, slot, &self.touched);
+        self.parts.borrow_mut().insert(key.to_vec(), part.clone());
+        part
     }
 
     /// Whether the batch holds a record past `cursor` in any slot it

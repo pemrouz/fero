@@ -17,10 +17,10 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use flow::{Dials, Effect, Effects, GroupNo, GroupOpts, Input, LinkId, Links, Span};
 use wire::batch::Head;
 use wire::change::{put_steps, Step};
-use wire::flow::{put_sub, LOG, ONE_READ, STATE, WHOLE};
+use wire::flow::{put_sub, LOG, ONE_READ, PARTITION, STATE, WHOLE};
 use wire::frame::{DELTA, END, SNAP};
 use wire::num::{put_int, put_u64, put_varint};
-use wire::record::{put_mark_record, Numbers};
+use wire::record::{put_mark_record, put_outcome_record, Numbers, Outcome};
 use wire::value::Keys;
 use wire::Version;
 
@@ -120,6 +120,35 @@ pub fn rec(seq: u64, key: &str, v: i64) -> Vec<u8> {
     let mut out = Vec::new();
     put_varint(&mut out, wire::num::len64(&rest));
     out.extend_from_slice(&rest);
+    out
+}
+
+/// A record of a whole-row set of the partition the number `n` names, at
+/// slot sequence `seq`.
+pub fn rec_number(seq: u64, n: u64, v: i64) -> Vec<u8> {
+    let mut rest = vec![0u8];
+    put_varint(&mut rest, seq);
+    put_u64(&mut rest, 9);
+    put_varint(&mut rest, seq);
+    put_varint(&mut rest, seq);
+    put_steps(&mut rest, &[Step::Number(n)]);
+    put_steps(&mut rest, &[]);
+    rest.push(5);
+    put_int(&mut rest, v);
+    let mut out = Vec::new();
+    put_varint(&mut out, wire::num::len64(&rest));
+    out.extend_from_slice(&rest);
+    out
+}
+
+/// An outcome with no change, a remove of nothing, on the row of partition
+/// `key`, at slot sequence `seq`.
+pub fn outcome(seq: u64, key: &str) -> Vec<u8> {
+    let mut list = Vec::new();
+    put_steps(&mut list, &[Step::Text(key)]);
+    let row = wire::num::Reader::new(&list).steps().unwrap();
+    let mut out = Vec::new();
+    put_outcome_record(&mut out, seq, &Numbers { stream: 9, number: seq, floor: seq }, &row, Outcome::Nothing);
     out
 }
 
@@ -228,6 +257,11 @@ pub fn twin(key: &str) -> String {
 /// A log `SUB` on the local link.
 pub fn log_sub(l: &mut Links, sub: u64, cursor: &[(u16, u64)]) -> Effects {
     sub_with(l, LOCAL, SubArgs { sub, mode: LOG, cursor, ..SubArgs::default() })
+}
+
+/// A `SUB` of one partition's link, `key`.
+pub fn part_sub(l: &mut Links, link: LinkId, sub: u64, key: &str, cursor: &[(u16, u64)]) -> Effects {
+    sub_with(l, link, SubArgs { sub, selector: PARTITION, cursor, key: Some(key), ..SubArgs::default() })
 }
 
 /// A one-time read of partition `key`.
