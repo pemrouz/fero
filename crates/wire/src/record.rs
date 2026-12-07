@@ -41,8 +41,10 @@
 //! They take the change as a strict read gave it, so its bytes are copied
 //! once, whole, from the ask (the kernel's design, 5.5, CP2). They allocate
 //! nothing beyond the buffer they are given. They set bit 6 from the
-//! stream, so they write only the legal form. They write no more flags:
-//! slice 1 sets none.
+//! stream, so a record of a deriver's stream has it and no other does. A
+//! bare mark is always a mark: given a stream without bit 63,
+//! [`put_mark_record`] writes what it is given, and the read refuses it.
+//! They write no more flags: slice 1 sets none.
 //!
 //! **The read** is strict and in place: each part is a slice of the bytes
 //! read. Beyond what every read refuses, it refuses by name the bits of a

@@ -132,9 +132,11 @@ pub enum Refused {
     MustUnderstand,
     /// A kind byte whose bits do not fit together (SHAPES 5.2): an outcome
     /// or a bare mark with a change type or `at`, or a bare mark with bit 6
-    /// clear. In an ask's write, a record kind other than a data change or
-    /// a bare mark, or more flags, which an ask has no fields for yet
-    /// (SHAPES 7.5 field 14).
+    /// clear. In an ask's item (SHAPES 7.5 field 14), a record kind other
+    /// than a data change or a bare mark, or more flags, which an ask has no
+    /// fields for yet; a bare mark's kind byte is `0x48` and nothing else.
+    /// An ask's write alone ([`crate::Reader::ask_write`]) also refuses a
+    /// bare mark.
     BadKind,
     /// A kind byte's bit 6 that does not match its stream (SHAPES 5.2 field
     /// 2): bit 6 says the stream and number are a deriver reader's stream
