@@ -1097,9 +1097,97 @@ fn the_room_of_the_values_kept_for_ends_that_wait_is_used_again() {
         round(&mut t);
     }
     assert_eq!(t.g.room().calls, room, "the same room, round after round");
-    // A loss and a drop give a kept value's room back too.
+    // A loss with a value kept leaves the room as it is. Whether the
+    // buffer came back shows only when the next value is kept: the test
+    // below reads that, for each way a kept value leaves.
     let c = t.call("y");
     assert!(t.hand(c, End::Ended(value.clone()), &[]).is_empty());
     assert_eq!(t.lose(), [ended(c, UNKNOWN)]);
     assert_eq!(t.g.room().calls, room);
+}
+
+#[cfg(feature = "tally")]
+#[test]
+fn a_kept_values_buffer_comes_back_after_a_second_end_a_loss_and_a_drop() {
+    // A value kept for an end that waits leaves three ways besides the
+    // commit that answers its call: a second end takes its place, a loss
+    // ends its call, and a drop takes its call's newest record. Each must
+    // give the value's buffer back. A buffer not given back keeps its
+    // room, so the room right after shows nothing; the next value kept
+    // then takes a new buffer. So each round is made again and again, and
+    // the calls' room must be the same after every round.
+    const ROUNDS: usize = 12;
+    let value = Value::Text("x".repeat(100));
+    let same = |rooms: &[u64], what: &str| {
+        assert_eq!(rooms.len(), ROUNDS);
+        assert!(rooms[0] > 0, "{what}: a value was kept");
+        assert!(rooms.iter().all(|r| *r == rooms[0]), "{what}: the calls' room is not the same each round: {rooms:?}");
+    };
+    // A second end, then the commit that answers the call.
+    let mut t = T::new(2);
+    let mut rooms = Vec::new();
+    for _ in 0..ROUNDS {
+        let c = t.call("y");
+        assert_eq!(t.take(), [c]);
+        assert!(t.hand(c, End::Ended(value.clone()), &[]).is_empty(), "the end waits for the take record");
+        assert!(t.hand(c, End::Ended(value.clone()), &[]).is_empty(), "and the second end waits in its place");
+        assert_eq!(t.through(), [ended(c, 0)]);
+        rooms.push(t.g.room().calls);
+    }
+    same(&rooms, "after a second end");
+    // A loss with an end that waits, then a gain in the next term.
+    let mut t = T::new(2);
+    let mut rooms = Vec::new();
+    for term in (3..).take(ROUNDS) {
+        let c = t.call("y");
+        assert!(t.hand(c, End::Ended(value.clone()), &[]).is_empty());
+        assert_eq!(t.lose(), [ended(c, UNKNOWN)]);
+        rooms.push(t.g.room().calls);
+        // The take record went with the loss, so the call's number is
+        // free again.
+        t.next -= 1;
+        t.gain(term, &[]);
+    }
+    same(&rooms, "after a loss");
+    // A drop of the batch that holds an ended call's take record.
+    let mut t = T::new(2);
+    let mut rooms = Vec::new();
+    for _ in 0..ROUNDS {
+        let c = t.call("y");
+        assert!(t.hand(c, End::Ended(value.clone()), &[]).is_empty());
+        assert!(!t.seal().is_empty());
+        assert_eq!(t.drop_batch(2), [(ended(c, UNKNOWN), None)]);
+        rooms.push(t.g.room().calls);
+        t.next -= 1;
+    }
+    same(&rooms, "after a drop");
+    // The three ways and the commit in turn, on one copy: still the same
+    // room after each round.
+    let mut t = T::new(2);
+    let mut rooms = Vec::new();
+    for round in 0..ROUNDS {
+        let c = t.call("y");
+        assert!(t.hand(c, End::Ended(value.clone()), &[]).is_empty());
+        match round % 4 {
+            0 => assert_eq!(t.through(), [ended(c, 0)]),
+            1 => {
+                assert!(t.hand(c, End::Ended(value.clone()), &[]).is_empty());
+                assert_eq!(t.through(), [ended(c, 0)]);
+            }
+            2 => {
+                assert!(!t.seal().is_empty());
+                assert_eq!(t.drop_batch(2), [(ended(c, UNKNOWN), None)]);
+                t.next -= 1;
+            }
+            _ => {
+                assert_eq!(t.lose(), [ended(c, UNKNOWN)]);
+                t.next -= 1;
+                let (applied, term) = (t.g.applied(), 3 + u64::try_from(round).unwrap());
+                let tail: Vec<_> = t.log.iter().filter(|e| e.0 > applied).cloned().collect();
+                t.gain(term, &tail);
+            }
+        }
+        rooms.push(t.g.room().calls);
+    }
+    same(&rooms, "after each way in turn");
 }
