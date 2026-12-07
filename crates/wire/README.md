@@ -196,6 +196,18 @@ values (`ask_write_by_structure`). The strict readers stand apart from
 the twins and are as they were, so an ask on the plain write path is read
 by the code that read it before.
 
+The walk never panics. Were a twin ever to refuse what the strict read
+took, the walk would end early, with fewer changes than `count()` says,
+and name no fault. Every walk of the crate over bytes already read ends
+so (`batch.rs`, `change.rs`, `cursor.rs`, `flow.rs`), and this one
+follows them. It cannot happen: a `HandIn` is made only by the strict
+read, which read every change, and a twin steps over the bytes the
+strict reader checked. Three tests hold the walk's length to the count.
+`the_walk_gives_what_the_strict_read_gave` walks the values a twin
+steps over without the strict checks. The three seeded tests walk every
+hand-in they take, and fail on a walk that falls short. `tests/golden.rs`
+does the same for every good file.
+
 `tests/hand.rs` checks each outcome with and without changes, each
 refusal by name, that a refused read leaves the reader where it was, that
 every part read is a slice of the bytes, and that the walk gives what the
