@@ -188,10 +188,12 @@ pub enum Refused {
     BadMagic,
     /// A field the shape says is zero that is not: a frame's reserved
     /// field (7.1 field 3), a client's member id (7.3 `HELLO` field 5), a
-    /// hint's fields 3, 6, 7, 10 and 13, a write's or a hint's path, a root
-    /// call's fields 6, 7 and 10 (7.5), a resource check answer's method
-    /// count, and a layout run's slot version (7.5 field 12), until the
-    /// slices that give them their bytes.
+    /// hint's fields 3, 6, 7 and 10, a write's or a hint's path, a root
+    /// call's fields 6, 7 and 10, an early stage on anything but a write's
+    /// write (7.5 field 11, 11.6), a resource check answer's method count,
+    /// and a layout run's slot version (7.5 field 12), until the slices
+    /// that give them their bytes. A hint's field 13, its count, is
+    /// [`Refused::BadCount`].
     NotZero,
     /// A frame whose body is past the cap its reader's caller gives (SHAPES
     /// 7.1 field 4): it ends the link.
@@ -210,10 +212,11 @@ pub enum Refused {
     /// `wrong-cluster` (7.5); a hint without its resource check.
     BadFlags,
     /// A code its field does not name: a `HELLO`'s role, an ask's kind (3,
-    /// an `alter`, and 4, a recover, have no fields drawn yet), a stage, a
-    /// selector kind or mode, a picture's format, an `END`'s code, a
-    /// cursor's format (SHAPES 3.3, 7, 11), or a group's leader hint past
-    /// its members.
+    /// an `alter`, and 4, a recover, have no fields drawn yet), a stage, an
+    /// `ANSWER`'s code (0 or one 11.7 names), a selector kind (2, a
+    /// partition's link, waits for the owner) or mode, a picture's format,
+    /// an `END`'s code, a cursor's format (SHAPES 3.3, 7, 11), or a group's
+    /// leader hint past its members.
     BadCode,
     /// A cursor's slots not in their one legal form (SHAPES 3.3): a count
     /// past 4,096, slots that do not strictly rise, or a count of 0 where
@@ -221,10 +224,12 @@ pub enum Refused {
     BadCursor,
     /// An ask whose count of writes does not fit its kind (SHAPES 7.5 field
     /// 13): 1 for a write, 0 for a call and a hint, in slice 1; or a
-    /// `DELTA` of no run.
+    /// `DELTA` of no run, or with a run of no record.
     BadCount,
     /// A resource check answer's layout not in its one legal form (SHAPES
-    /// 7.5 field 12): a run of no slot, runs that overlap or do not rise,
-    /// or a run past slot 4,095.
+    /// 7.5 field 12), the whole map: a run of no slot, a gap, an overlap, a
+    /// run past slot 4,095, a map that ends short, two touching runs of one
+    /// group, groups whose numbers do not strictly rise, or a run whose
+    /// group is not listed.
     BadLayout,
 }
