@@ -10,7 +10,10 @@
 //!
 //! **The hand-out** (`subscribe.6`): the batch joins the ring, then each
 //! live subscription of the group gets it, in order: a local one as an
-//! [`Effect::Batch`] at once, a remote one as a run waiting in its queue.
+//! [`Effect::Batch`] at once; a remote one finds it in the ring at the next
+//! seal, from its place there (`queue`). A batch the ring drops while a
+//! remote subscription is still owed it moves to that subscription's queue,
+//! where it counts against its link's cap.
 //!
 //! **A `DELTA`** is made at the round's seal from the runs a subscriber has
 //! waiting: its head (the sub number, the slots its runs touched, each at
@@ -20,8 +23,10 @@
 //! subscriber with no copy (`subscribe.32`). A run's time step is its
 //! writer time less the last one sent on the subscription, on its first
 //! run the writer time itself (`subscribe.41`, SHAPES 7.6 field 4). A
-//! batch that touched no slot (its records are all of kinds a reader may
-//! skip) is no run of a `DELTA`: a `DELTA` names at least one slot.
+//! [`Plan`] knows a `DELTA`'s length, byte for byte, as each run joins it,
+//! so the frame's budget and the link's cap are judged on the bytes that
+//! go. A batch that touched no slot (its records are all of kinds a reader
+//! may skip) is no run of a `DELTA`: a `DELTA` names at least one slot.
 
 use alloc::rc::Rc;
 use alloc::vec::Vec;
@@ -30,8 +35,8 @@ use core::cell::Cell;
 use rule::rule;
 use wire::batch::{open, read, Checked};
 use wire::flow::{begin_delta, put_run, RETRY};
-use wire::frame::end_message;
-use wire::num::{ix, len64};
+use wire::frame::{end_message, MESSAGE_HEAD};
+use wire::num::{ix, len64, varint_len};
 use wire::record::{Body, Record};
 use wire::Version;
 
@@ -113,43 +118,73 @@ impl Links {
             touched,
             crc: Cell::new(None),
         };
+        let mut dropped = Vec::new();
         let (cap, floor) = (self.dials.ring_cap, &mut g.floor);
-        let e = g.ring.push(entry, cap, floor);
+        let e = g.ring.push(entry, cap, floor, &mut dropped);
         self.counts.batches += 1;
+        let members: Vec<(LinkId, u64)> = g.members.iter().copied().collect();
+        // A batch the ring dropped before a remote subscription got it
+        // waits in that subscription's queue instead.
+        for d in &dropped {
+            for &(link, sub) in &members {
+                self.keep(link, sub, d);
+            }
+        }
         // Every live subscription of the group gets the batch. Off, the
         // last one is skipped.
-        let members: Vec<(LinkId, u64)> = g.members.iter().copied().collect();
         let n = len64(&members);
         for (k, (link, sub)) in (0u64..).zip(members) {
-            if !rule!("subscribe.6", k < n, off = k + 1 < n) {
-                continue;
-            }
-            self.hand(link, sub, no, &e, fx);
+            let gets = rule!("subscribe.6", k < n, off = k + 1 < n);
+            self.hand(link, sub, no, &e, gets, fx);
         }
     }
 
-    /// Gives one batch to one subscription of group `no`, if it is live.
-    pub(crate) fn hand(&mut self, link: LinkId, sub: u64, no: GroupNo, e: &Rc<Entry>, fx: &mut Effects) {
+    /// Gives one batch to one subscription of group `no`, if it is live:
+    /// on the local link at once. A remote one finds it in the ring at the
+    /// next seal; one that does not get it (`gets` false) is moved past it.
+    pub(crate) fn hand(&mut self, link: LinkId, sub: u64, no: GroupNo, e: &Rc<Entry>, gets: bool, fx: &mut Effects) {
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
         if s.state != State::Live || s.group != no {
             return;
         }
         if link.local {
-            fx.list.push(Effect::Batch { link, sub, at: RingAt { group: no, n: e.n } });
-        } else if !e.touched.is_empty() {
-            // A batch that touched no slot is no run: a `DELTA` names at
-            // least one slot.
-            self.enqueue(link, sub, Item::Run(Rc::clone(e)));
+            if gets {
+                fx.list.push(Effect::Batch { link, sub, at: RingAt { group: no, n: e.n } });
+            }
+        } else if !gets && s.next == e.n {
+            s.next = e.n + 1;
         }
     }
 
-    /// A subscription joins its group's ring at entry `from`: it gets each
-    /// batch from there on, now.
+    /// A remote live subscription whose place in the ring is the batch the
+    /// ring just dropped keeps it, in its queue, and its place moves past
+    /// it. A batch that touched no slot is no run, so it is only passed.
+    fn keep(&mut self, link: LinkId, sub: u64, d: &Rc<Entry>) {
+        let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
+        if link.local || s.state != State::Live || s.next != d.n {
+            return;
+        }
+        s.next = d.n + 1;
+        if !d.touched.is_empty() {
+            self.enqueue(link, sub, Item::Run(Rc::clone(d)));
+        }
+    }
+
+    /// A subscription joins its group's ring at entry `from`: on the local
+    /// link it gets each batch from there on, now; a remote one's place in
+    /// the ring is set there, and the seals send the batches as its link
+    /// takes them.
     pub(crate) fn catch_up(&mut self, link: LinkId, sub: u64, no: GroupNo, from: u64, fx: &mut Effects) {
         let Some(g) = self.groups.get(&no) else { return };
+        if !link.local {
+            if let Some(s) = self.subs.get_mut(&(link, sub)) {
+                s.next = from;
+            }
+            return;
+        }
         let entries: Vec<Rc<Entry>> = g.ring.from(from).cloned().collect();
         for e in &entries {
-            self.hand(link, sub, no, e, fx);
+            self.hand(link, sub, no, e, true, fx);
         }
     }
 
@@ -166,35 +201,17 @@ impl Links {
         fx.list.push(Effect::Fault { group: no, why });
     }
 
-    /// Writes one `DELTA` for subscription `sub`, from the runs at the head
-    /// of `runs`, into `fx`: the head and each run's step and count as own
-    /// bytes, each run's records shared.
-    pub(crate) fn write_delta(&mut self, link: LinkId, sub: u64, runs: &[Rc<Entry>], fx: &mut Effects) {
+    /// Writes the `DELTA` `plan` planned for subscription `sub`, of `runs`,
+    /// into `fx`: the head and each run's step and count as own bytes, each
+    /// run's records shared.
+    pub(crate) fn write_delta(&mut self, link: LinkId, sub: u64, plan: &Plan, runs: &[Rc<Entry>], fx: &mut Effects) {
         let Some(s) = self.subs.get_mut(&(link, sub)) else { return };
-        // The slots touched: each run's, merged, each at its last sequence.
-        self.scratch.clear();
-        for e in runs {
-            self.scratch.extend_from_slice(&e.touched);
-        }
-        self.scratch.sort_unstable();
-        let mut touched: Vec<(u16, Version)> = Vec::with_capacity(self.scratch.len());
-        for &(slot, seq) in &self.scratch {
-            let Ok(v) = Version::new(EPOCH, seq) else { continue };
-            match touched.last_mut() {
-                Some(last) if last.0 == slot => last.1 = v,
-                _ => touched.push((slot, v)),
-            }
-        }
         let mut from = len64(&fx.bytes);
-        let at = begin_delta(&mut fx.bytes, sub, &touched, len64(runs));
+        let at = begin_delta(&mut fx.bytes, sub, &plan.touched, len64(runs));
         let mut shared = 0u64;
         for e in runs {
-            let step = s.last_time.map_or(e.time, |last| e.time.saturating_sub(last));
-            // Each run carries its writer time, as a step from the last one
-            // sent on this subscription. Off, every step is 0.
-            let step = rule!("subscribe.41", step, off = 0);
+            put_run(&mut fx.bytes, time_step(s.last_time, e.time), u64::from(e.count));
             s.last_time = Some(s.last_time.map_or(e.time, |last| last.max(e.time)));
-            put_run(&mut fx.bytes, step, u64::from(e.count));
             // The records go as the log's own bytes, built once for every
             // subscriber of the batch. Off, each subscriber's are its own,
             // byte for byte the same.
@@ -215,6 +232,112 @@ impl Links {
         // MiB, so it always fits its `u32`.
         let _ = end_message(&mut fx.bytes, at, shared);
         fx.cut(from);
+    }
+}
+
+/// A run's time step: its writer time less the last one sent on the
+/// subscription, or the time itself on the subscription's first run. Off,
+/// every step is 0.
+fn time_step(last: Option<u64>, time: u64) -> u64 {
+    let step = last.map_or(time, |last| time.saturating_sub(last));
+    rule!("subscribe.41", step, off = 0)
+}
+
+/// A `DELTA` being planned: the slots its runs touched, merged, and its
+/// exact length as each run joins it.
+#[derive(Debug)]
+pub(crate) struct Plan {
+    sub: u64,
+    /// The slots touched, rising, each at the last sequence its runs gave
+    /// it.
+    pub(crate) touched: Vec<(u16, Version)>,
+    /// Their bytes in the head: each slot's two, then its position.
+    touched_bytes: u64,
+    runs: u64,
+    /// The runs' bytes: each one's step and count, then its records.
+    run_bytes: u64,
+    /// The writer time the steps are taken from, as the runs go.
+    last_time: Option<u64>,
+}
+
+/// A slot's bytes in a `DELTA`'s head: the slot, then its position (epoch 0,
+/// one byte, then the sequence).
+fn slot_bytes(v: Version) -> u64 {
+    3 + u64::from(varint_len(v.seq()))
+}
+
+fn vlen(v: u64) -> u64 {
+    u64::from(varint_len(v))
+}
+
+impl Plan {
+    /// No run yet, for subscription `sub`, whose last run sent had writer
+    /// time `last_time`.
+    pub(crate) fn new(sub: u64, last_time: Option<u64>) -> Plan {
+        Plan { sub, touched: Vec::new(), touched_bytes: 0, runs: 0, run_bytes: 0, last_time }
+    }
+
+    /// How many runs it holds.
+    pub(crate) fn runs(&self) -> u64 {
+        self.runs
+    }
+
+    /// Its length: the message head, the sub number, the slots, the count
+    /// of runs and the runs.
+    pub(crate) fn len(&self) -> u64 {
+        u64::from(MESSAGE_HEAD)
+            + vlen(self.sub)
+            + vlen(len64(&self.touched))
+            + self.touched_bytes
+            + vlen(self.runs)
+            + self.run_bytes
+    }
+
+    /// Its length with `e` as its next run.
+    pub(crate) fn len_with(&self, e: &Entry) -> u64 {
+        let (mut slots, mut bytes) = (len64(&self.touched), self.touched_bytes);
+        for &(slot, seq) in &e.touched {
+            let Ok(v) = Version::new(EPOCH, seq) else { continue };
+            match self.touched.binary_search_by_key(&slot, |&(s, _)| s) {
+                Ok(k) => {
+                    if let Some(&(_, old)) = self.touched.get(k) {
+                        if v.seq() > old.seq() {
+                            bytes = bytes - slot_bytes(old) + slot_bytes(v);
+                        }
+                    }
+                }
+                Err(_) => {
+                    slots += 1;
+                    bytes += slot_bytes(v);
+                }
+            }
+        }
+        let run = vlen(time_step(self.last_time, e.time)) + vlen(u64::from(e.count)) + e.records_len;
+        u64::from(MESSAGE_HEAD) + vlen(self.sub) + vlen(slots) + bytes + vlen(self.runs + 1) + self.run_bytes + run
+    }
+
+    /// Adds `e` as its next run.
+    pub(crate) fn add(&mut self, e: &Entry) {
+        for &(slot, seq) in &e.touched {
+            let Ok(v) = Version::new(EPOCH, seq) else { continue };
+            match self.touched.binary_search_by_key(&slot, |&(s, _)| s) {
+                Ok(k) => {
+                    if let Some(old) = self.touched.get_mut(k) {
+                        if v.seq() > old.1.seq() {
+                            self.touched_bytes = self.touched_bytes - slot_bytes(old.1) + slot_bytes(v);
+                            old.1 = v;
+                        }
+                    }
+                }
+                Err(k) => {
+                    self.touched_bytes += slot_bytes(v);
+                    self.touched.insert(k, (slot, v));
+                }
+            }
+        }
+        self.run_bytes += vlen(time_step(self.last_time, e.time)) + vlen(u64::from(e.count)) + e.records_len;
+        self.last_time = Some(self.last_time.map_or(e.time, |last| last.max(e.time)));
+        self.runs += 1;
     }
 }
 

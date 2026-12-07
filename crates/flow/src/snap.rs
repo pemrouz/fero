@@ -17,8 +17,9 @@
 //!
 //! A one-time read (selector kind 3) keeps only the rows of its partition,
 //! covers only its partition's slot, and ends `END end` after its picture
-//! (`subscribe.28`). A whole resource's subscription then joins its group's
-//! ring at its end, since the picture holds every batch applied so far.
+//! (`subscribe.28`). A whole resource's subscription then takes its place
+//! in its group's ring at the ring's end, since the picture holds every
+//! batch applied so far.
 //!
 //! Both of those rules are held by the event table with no switch (client
 //! DESIGN 4.2: "none").
@@ -118,6 +119,7 @@ impl Picture<'_> {
         }
         let (link, sub) = (self.link, self.sub);
         self.part(true);
+        let end = self.links.groups.get(&self.group).map_or(0, |g| g.ring.end());
         let Some(s) = self.links.subs.get_mut(&(link, sub)) else { return };
         if s.selector == ONE_READ {
             s.state = State::Ending;
@@ -127,6 +129,7 @@ impl Picture<'_> {
             self.links.queue_end(link, sub, ENDED, None);
         } else if s.state == State::Picture {
             s.state = State::Live;
+            s.next = end;
         }
     }
 

@@ -21,14 +21,15 @@
 //! - `delta`: an applied batch walked once for the slots it touched
 //!   (`positions.1`) and handed to every subscriber of its group
 //!   (`subscribe.6`), and the `DELTA` each subscriber gets a round, its runs'
-//!   records shared (`subscribe.32`) and its time steps its own
-//!   (`subscribe.41`);
+//!   records shared (`subscribe.32`), its time steps its own
+//!   (`subscribe.41`), and its length known as each run joins it;
 //! - `snap`: the picture, written from Node's walk of a group's rows, cut
 //!   into parts under a cap (`subscribe.37`); a one-time read ends after it
 //!   (`subscribe.28`), and the picture names the place its rows are good at
 //!   (`subscribe.3`);
 //! - `queue`: each remote link's send queue under a byte cap
-//!   (`subscribe.31`), and the round's frames;
+//!   (`subscribe.31`), and the round's frames, in which a remote
+//!   subscription's runs are taken from the ring as its link takes bytes;
 //! - `effect`: what a call gives back.
 //!
 //! Rules this crate keeps, as the kernel does: no `std`, no `unsafe`, no
@@ -150,7 +151,9 @@ pub enum Input<'a> {
     /// bytes gave (`wire::batch::read`), flow opens the batch and does not
     /// read it again; with none, it reads it.
     Applied { group: GroupNo, batch: &'a [u8], applied: u64, checked: Option<wire::batch::Checked> },
-    /// The network took this many bytes of the link.
+    /// The network took this many bytes of flow's frames on the link: the
+    /// bytes of the frames' pieces ([`Effects::frame_len`]), not Node's own
+    /// messages beside them.
     Sent { link: LinkId, bytes: u64 },
     /// The link is gone.
     Down { link: LinkId },
@@ -192,6 +195,9 @@ pub(crate) struct Sub {
     pub(crate) state: State,
     /// The writer time of the last run sent on it.
     pub(crate) last_time: Option<u64>,
+    /// Live on a remote link: its place in its group's ring, the next
+    /// batch it is owed.
+    pub(crate) next: u64,
     /// What waits to go, in order: remote links only.
     pub(crate) queue: VecDeque<Item>,
 }
@@ -462,9 +468,13 @@ impl Links {
             key_slot,
             state: State::Live,
             last_time: None,
+            next: 0,
             queue: VecDeque::new(),
         };
         self.subs.insert((link, s.sub), sub);
+        if !link.local {
+            self.links.entry(link).or_default();
+        }
         self.join(link, s.sub, no, s.cursor, fx);
     }
 

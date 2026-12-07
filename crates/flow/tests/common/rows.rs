@@ -42,6 +42,8 @@ pub const ROWS: &[(&str, Row)] = &[
     ("spliced_frame_is_the_whole_frame", spliced_frame_is_the_whole_frame),
     ("sub_number_used_again_replaces", sub_number_used_again_replaces),
     ("big_picture_goes_in_parts", big_picture_goes_in_parts),
+    ("three_catch_ups_fit_one_link", three_catch_ups_fit_one_link),
+    ("queue_never_passes_its_cap_on_real_bytes", queue_never_passes_its_cap_on_real_bytes),
     ("skippable_only_batch_makes_no_delta", skippable_only_batch_makes_no_delta),
     ("a_busy_sub_does_not_starve_another", a_busy_sub_does_not_starve_another),
     ("gap_of_one_raises_the_floor", gap_of_one_raises_the_floor),
@@ -62,6 +64,8 @@ pub const ROWS: &[(&str, Row)] = &[
     ("applied_with_the_mark_is_opened", applied_with_the_mark_is_opened),
     ("group_of_bad_slots_is_refused", group_of_bad_slots_is_refused),
     ("members_count_the_group_s_subscriptions", members_count_the_group_s_subscriptions),
+    ("cap_is_judged_on_the_delta_bytes", cap_is_judged_on_the_delta_bytes),
+    ("dropped_batch_still_owed_is_kept", dropped_batch_still_owed_is_kept),
 ];
 
 /// An end on the local link: sub, code, and the earliest place's slots and
@@ -434,19 +438,31 @@ fn slots_touched_from_the_records() -> Result<(), String> {
     same("mark", sealed(&mut l, L1)?, vec![want])
 }
 
-/// `subscribe.31`, CL5: a link's queue never passes its cap; past it, `END
-/// backpressure` on each subscription (`msg-end-backpressure`), then the
-/// link closes.
+/// `subscribe.31`, CL5: a link's queue never passes its cap. A reader
+/// that takes nothing falls behind: its runs wait in the ring while its
+/// link holds what it was sent; once the ring drops a batch it was owed,
+/// the batch counts in its link's queue, and past the cap each of the
+/// link's subscriptions gets `END backpressure` (`msg-end-backpressure`),
+/// then the link closes. A link whose reader takes its bytes goes on.
 fn full_queue_ends_backpressure_and_closes() -> Result<(), String> {
     let cap = 60;
-    let mut l = links_with(Dials { queue_cap: cap, ..Dials::default() });
+    let one = wire::num::len64(&u1(1, T));
+    let mut l = links_with(Dials { queue_cap: cap, ring_cap: one, ..Dials::default() });
     let a = slot("u1");
     load(&mut l, &[(a, 0)]);
     sub(&mut l, L1, 4, &[(a, 0)]);
     sub(&mut l, L2, 1, &[(a, 0)]);
     apply(&mut l, &u1(1, T));
-    hold(l.waiting(L1) > 0, "the first batch waits")?;
+    let fx = seal(&mut l);
+    let taken = fx.frame_len(pieces_of(&fx, L2).ok_or("no frame for link 2")?);
+    step(&mut l, Input::Sent { link: L2, bytes: taken });
+    hold(l.waiting(L1) > 0, "the first batch is in flight")?;
     apply(&mut l, &u1(2, T));
+    let fx = seal(&mut l);
+    hold(pieces_of(&fx, L1).is_none(), "the cap holds the second run back")?;
+    let taken = fx.frame_len(pieces_of(&fx, L2).ok_or("no second frame for link 2")?);
+    step(&mut l, Input::Sent { link: L2, bytes: taken });
+    apply(&mut l, &u1(3, T));
     hold(l.counts().peak <= cap, "the queue never passed its cap")?;
     let fx = seal(&mut l);
     same("frame", frame_of(&fx, L1)?, golden("msg-end-backpressure"))?;
@@ -454,8 +470,8 @@ fn full_queue_ends_backpressure_and_closes() -> Result<(), String> {
     let frame = fx.list.iter().position(|e| matches!(e, Effect::Frame { link: L1, .. }));
     hold(close.is_some() && frame < close, "the link closes after its frame")?;
     hold(!l.has(L1, 4), "the subscription is gone")?;
-    same("other link", decode(&frame_of(&fx, L2)?)?.len(), 1)?;
-    apply(&mut l, &u1(3, T));
+    same("other link", seqs_of(&decode(&frame_of(&fx, L2)?)?, 1), vec![3])?;
+    apply(&mut l, &u1(4, T));
     same("after", frames(&seal(&mut l)).into_iter().filter(|(k, _)| *k == L1).count(), 0)
 }
 
@@ -702,6 +718,55 @@ fn ends_in(msgs: &[Msg]) -> Vec<(u64, u8)> {
             _ => None,
         })
         .collect()
+}
+
+/// `subscribe.31`: several subscriptions of one link that join the ring at
+/// its floor each get their runs as the network takes them, with no cut,
+/// though their runs together pass the queue's cap.
+fn three_catch_ups_fit_one_link() -> Result<(), String> {
+    let one = wire::num::len64(&u1(1, T));
+    let mut l = links_with(Dials { ring_cap: 6 * one, queue_cap: 4 * one, frame_budget: 2 * one, ..Dials::default() });
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    for seq in 1..=20 {
+        apply(&mut l, &u1(seq, T));
+    }
+    let floor = l.floors(G)[0].1;
+    for sub_no in 1..=3 {
+        sub(&mut l, L1, sub_no, &[(a, floor)]);
+    }
+    let mut all = Vec::new();
+    for _ in 0..40 {
+        for (link, msgs) in drain(&mut l) {
+            if link == L1 {
+                all.extend(msgs);
+            }
+        }
+    }
+    same("ends", ends_in(&all), vec![])?;
+    let want: Vec<u64> = (floor + 1..=20).collect();
+    for sub_no in 1..=3 {
+        same("records", seqs_of(&all, sub_no), want.clone())?;
+    }
+    Ok(())
+}
+
+/// CL5 on the bytes framed: a `DELTA` whose head is large (many slots
+/// touched) never takes the link past its cap.
+fn queue_never_passes_its_cap_on_real_bytes() -> Result<(), String> {
+    let keys: Vec<String> = (0..100).map(|i| format!("k{i}")).collect();
+    let slots: Vec<(u16, u64)> = keys.iter().map(|k| (slot(k), 0)).collect();
+    let recs: Vec<Vec<u8>> = keys.iter().map(|k| rec(1, k, 1)).collect();
+    let b = batch(&recs, T);
+    let records = wire::num::len64(&b) - 55;
+    let cap = records + 16;
+    let mut l = links_with(Dials { queue_cap: cap, ..Dials::default() });
+    load(&mut l, &slots);
+    sub(&mut l, L1, 1, &[(slots[0].0, 0)]);
+    apply(&mut l, &b);
+    seal(&mut l);
+    hold(l.waiting(L1) <= cap, &format!("held {} past the cap {cap}", l.waiting(L1)))?;
+    hold(l.counts().peak <= cap, &format!("peak {} past the cap {cap}", l.counts().peak))
 }
 
 /// A batch of records a reader may skip touches no slot slice 1 reads: no
@@ -1019,4 +1084,46 @@ fn members_count_the_group_s_subscriptions() -> Result<(), String> {
     same("members", l.members(G), 3)?;
     step(&mut l, Input::End { link: L1, sub: 1 });
     same("after an end", l.members(G), 2)
+}
+
+/// `subscribe.31`, CL5: the cap is judged on the bytes a `DELTA` takes, its
+/// head with them. At a cap of exactly those bytes both runs go; one byte
+/// less, the second waits until the network takes the first.
+fn cap_is_judged_on_the_delta_bytes() -> Result<(), String> {
+    let (a, b) = (slot("u1"), slot("u2"));
+    let ready = |cap: u64| {
+        let mut l = links_with(Dials { queue_cap: cap, ..Dials::default() });
+        load(&mut l, &[(a, 0), (b, 0)]);
+        sub(&mut l, L1, 1, &[(a, 0), (b, 0)]);
+        apply(&mut l, &u1(1, T));
+        apply(&mut l, &batch(&[rec(1, "u2", 1)], T + 300));
+        l
+    };
+    let fx = seal(&mut ready(1 << 20));
+    let len = fx.frame_len(pieces_of(&fx, L1).ok_or("no frame")?);
+    same("both", seqs_of(&decode(&frame_of(&fx, L1)?)?, 1), vec![1, 1])?;
+    same("at the cap", seqs_of(&sealed(&mut ready(len), L1)?, 1), vec![1, 1])?;
+    let mut l = ready(len - 1);
+    let fx = seal(&mut l);
+    same("one byte less", seqs_of(&decode(&frame_of(&fx, L1)?)?, 1), vec![1])?;
+    hold(l.counts().peak < len, "the link stayed within its cap")?;
+    hold(pieces_of(&seal(&mut l), L1).is_none(), "the second waits")?;
+    step(&mut l, Input::Sent { link: L1, bytes: fx.frame_len(pieces_of(&fx, L1).ok_or("no frame")?) });
+    same("then", seqs_of(&sealed(&mut l, L1)?, 1), vec![1])
+}
+
+/// A batch the ring drops before a remote subscription got it is kept in
+/// its queue: the subscription gets every batch, in order.
+fn dropped_batch_still_owed_is_kept() -> Result<(), String> {
+    let one = wire::num::len64(&u1(1, T));
+    let mut l = links_with(Dials { ring_cap: one, ..Dials::default() });
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    sub(&mut l, L1, 1, &[(a, 0)]);
+    for seq in 1..=3 {
+        apply(&mut l, &u1(seq, T));
+    }
+    same("ring", l.ring(G).0, 1)?;
+    hold(l.waiting(L1) > 0, "the dropped batches count in the link")?;
+    same("records", seqs_of(&sealed(&mut l, L1)?, 1), vec![1, 2, 3])
 }

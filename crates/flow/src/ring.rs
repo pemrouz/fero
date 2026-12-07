@@ -123,8 +123,9 @@ impl Ring {
     /// Takes the next applied batch, numbered [`Ring::end`], then drops the
     /// oldest entries while the bytes held pass `cap`, never the newest.
     /// Each dropped entry raises the floor of each slot it touched to the
-    /// last sequence it gave the slot.
-    pub(crate) fn push(&mut self, e: Entry, cap: u64, floor: &mut [u64]) -> Rc<Entry> {
+    /// last sequence it gave the slot, and joins `dropped`, oldest first, so
+    /// a subscription still owed it can keep it.
+    pub(crate) fn push(&mut self, e: Entry, cap: u64, floor: &mut [u64], dropped: &mut Vec<Rc<Entry>>) -> Rc<Entry> {
         let e = Rc::new(e);
         self.bytes = self.bytes.saturating_add(wire::num::len64(&e.batch));
         self.next += 1;
@@ -137,6 +138,7 @@ impl Ring {
                     *f = (*f).max(seq);
                 }
             }
+            dropped.push(old);
         }
         e
     }
