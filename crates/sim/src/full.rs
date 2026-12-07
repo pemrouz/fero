@@ -18,7 +18,8 @@
 //! end. The server dialed sends its own `HELLO` first; a server's end takes
 //! the other end's first frame apart, its `HELLO` into `LinkUp` and the
 //! rest, if any, as one frame sealed again. Frames reach their end in the
-//! order sent. A link ends when either side closes it, and at once when one
+//! order sent. A dial is place 0 of its dialer's direction, so an end the
+//! dialer sends before its dial lands waits behind it. A link ends when either side closes it, and at once when one
 //! of its messages is lost or cannot be delivered, and when its server is
 //! cut; each end still open is told. When a server crashes, its client
 //! links end at once, but a peer hears of a member link's end only after
@@ -223,6 +224,8 @@ impl EndAt {
 /// What travels in one direction of a link.
 #[derive(Debug)]
 enum Item {
+    /// The dial, place 0 of the dialer's direction.
+    Dial,
     Frame(Vec<u8>),
     Fin,
 }
@@ -788,6 +791,7 @@ impl FullWorld {
         match item {
             Item::Frame(bytes) => out.send(from, to, digest(&bytes), Msg::Frame { link: wl, seq, bytes }),
             Item::Fin => out.send(from, to, u64::from(seq), Msg::Fin { link: wl, seq }),
+            Item::Dial => out.send(from, to, u64::from(wl), Msg::Dial { link: wl }),
         }
     }
 
@@ -837,6 +841,14 @@ impl FullWorld {
     /// An item reached end `r` of link `wl`, in its order.
     fn take_item(&mut self, wl: u32, r: u32, item: Item, out: &mut Out<'_, Msg>) {
         let Some(l) = self.links.get_mut(&wl) else { return };
+        if matches!(item, Item::Dial) {
+            // Place 0 of the dialer's direction: the end dialed is made,
+            // and what the dialer sent after its dial is taken behind it.
+            if let EndAt::Server { server, link: None } = l.ends[ix(r)] {
+                self.accept(wl, server, out);
+            }
+            return;
+        }
         if l.gone[ix(r)] {
             if matches!(item, Item::Fin) {
                 self.links.remove(&wl);
@@ -898,7 +910,7 @@ impl FullWorld {
                 c.inbox.push_back(ClientEvent::Frame { link, bytes });
                 trace_client_in(out, client, 3, link);
             }
-            (EndAt::Server { link: None, .. }, _) => {}
+            (EndAt::Server { link: None, .. }, _) | (_, Item::Dial) => {}
         }
     }
 
@@ -943,7 +955,7 @@ impl FullWorld {
             out.trace.varint(u64::from(wl));
             out.trace.varint(u64::from(server));
             out.trace.varint(u64::from(peer));
-            out.send(server, peer, u64::from(wl), Msg::Dial { link: wl });
+            self.send_item(wl, server, Item::Dial, out);
         }
     }
 
@@ -1216,7 +1228,7 @@ impl FullWorld {
         out.trace.varint(u64::from(wl));
         out.trace.varint(u64::from(client));
         out.trace.varint(u64::from(server));
-        out.send(client, server, u64::from(wl), Msg::Dial { link: wl });
+        self.send_item(wl, client, Item::Dial, out);
     }
 
     /// A client sends a whole frame on its link; nothing on a link not up.
@@ -1581,7 +1593,7 @@ impl World for FullWorld {
             }
             Msg::Dial { link } => {
                 if to < self.cfg.servers {
-                    self.accept(link, to, out);
+                    self.arrive(link, to, 0, Item::Dial, out);
                     self.pump(to, out);
                 }
             }
@@ -1748,6 +1760,36 @@ mod tests {
             ClientEvent::Down { link: 91 },
         ];
         assert_eq!(got, want);
+    }
+
+    /// A client's end that outruns its dial waits behind the dial, place 0
+    /// of the client's direction, and then closes the server's end the
+    /// dial made: no link is left (server/DESIGN.md 2.1, the links).
+    #[test]
+    fn a_close_that_outruns_its_dial_closes_the_end_the_dial_makes() {
+        let cfg = FullConfig::SOLO;
+        let mut e = Exec::new(FullWorld::new(cfg));
+        let mut d = Driver::new(cfg);
+        e.begin(1, Chaos { ticks: 40, ..Chaos::CALM });
+        d.reset(1);
+        // The scripted client makes no write and no link of its own.
+        d.heal();
+        while e.world().counters.node_steps == 0 {
+            match e.step() {
+                crate::exec::Outside::End => panic!("no Node step"),
+                o => d.on(&mut e, o),
+            }
+        }
+        let c = cfg.servers;
+        // The dial takes three ticks and its end one, so the end lands first.
+        e.set_chaos(Chaos { ticks: 40, delay_min: 3, ..Chaos::CALM });
+        e.act(|w, out| w.client_dial(c, 500, b"s0", out));
+        e.set_chaos(Chaos { ticks: 40, ..Chaos::CALM });
+        e.act(|w, out| w.client_close(c, 500, out));
+        d.run_to_end(&mut e);
+        let w = e.world();
+        assert!(w.links.is_empty() && w.servers[0].ends.is_empty(), "{}", w.describe());
+        assert_eq!(w.counters.links_made, 1, "the dial made its link");
     }
 
     /// The log feed gives way to inputs waiting once `past_cap` bytes of
