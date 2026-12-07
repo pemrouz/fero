@@ -1449,6 +1449,56 @@ test('a partition\'s picture: one holding another row closes the link and puts n
 
 // ---- C5's recheck: what it found; each test red on the code before its fix ----
 
+test('a whole stopped for one group keeps that group\'s rows when another selection ends: its handles keep their last value (pick 3\'s amendment after the recheck; pick 9)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  s.put({ [X]: { n: 2 } })
+  const w = f.data.connect()
+  await w.ready
+  const w1 = whole(s, 1)
+  s.end(w1.link, { sub: w1.sub.sub, code: BAD_CURSOR, where: null, earliest: null })
+  await go(s)
+  await settle()
+  assert.deepEqual([w.value[K], w.value[X]], [{ n: 1 }, { n: 2 }], 'the stop keeps the last value')
+  // A partition of the other group, read from the whole, connected and let go.
+  const pk = f.data[K].connect()
+  await pk.ready
+  pk.disconnect()
+  await go(s)
+  await settle()
+  assert.deepEqual([w.value[K], w.value[X]], [{ n: 1 }, { n: 2 }], 'no log removed X: it stays')
+  assert.deepEqual(s.client.reads.held('orders').sort(), [K, X].sort())
+  // A partition of the stopped group, on its own SUB, let go: the whole still holds X.
+  const px = f.data[X].connect()
+  await px.ready
+  px.disconnect()
+  await go(s)
+  await settle()
+  assert.deepEqual(w.value[X], { n: 2 })
+  // A later connect takes the stopped group again as one fresh picture. Until it is in, another
+  // selection's end still keeps X; the picture then replaces the group's rows.
+  s.put({ [X]: undefined })
+  s.auto.subs = false
+  const w2 = f.data.connect()
+  await settle()
+  const pk2 = f.data[K].connect()
+  await pk2.ready
+  pk2.disconnect()
+  await go(s)
+  await settle()
+  assert.deepEqual(w.value[X], { n: 2 }, 'kept until the fresh picture is in')
+  s.answer(whole(s, 1))
+  await go(s)
+  await settle()
+  assert.equal(w.value[X], undefined, 'the fresh picture lacks X: removed')
+  // Once the whole ends, nothing holds them.
+  w2.disconnect()
+  w.disconnect()
+  await go(s)
+  await settle()
+  assert.deepEqual(s.client.reads.held('orders'), [])
+})
+
 test('a partition not ready yet, reading a whole behind the floor, is ready once the whole ends or stops for its group: it takes one fresh picture, and a write under it resolves (selection.5)', async () => {
   for (const how of ['disconnect', 'bad-cursor'] as const) {
     const { s, f } = await start()

@@ -445,11 +445,18 @@ export class Selections {
     this.#told(net, reads)
   }
 
-  /** Removes, as one change, the rows no selection holds (pick 3). */
+  /**
+   * Removes, as one change, the rows no selection holds (pick 3). A whole holds a group's rows
+   * once its picture is in, still once its subscription there stopped, since its handles keep
+   * their last value (pick 9), and while a later connect's fresh picture of the group is on its
+   * way, which replaces them (pick 3's amendment after C5's recheck).
+   */
   #prune(reads: Reads): void {
     const routes = reads.res.routes
     if (routes === null) return
-    const gone = reads.store.keys().filter((k) => !reads.parts.has(k) && !this.#covers(reads, routes.groupOf(slotOfText(k))))
+    const w = reads.whole
+    const holds = (g: number): boolean => w !== null && !w.done && (w.has.has(g) || w.subs.get(g)?.fresh === true)
+    const gone = reads.store.keys().filter((k) => !reads.parts.has(k) && !holds(routes.groupOf(slotOfText(k))))
     if (gone.length > 0) fold(reads.folder, pictureWrite(gone, []))
   }
 
