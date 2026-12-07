@@ -58,6 +58,7 @@ use crate::end::{after, end_of, logs, At, Store, Warmed};
 use crate::group::Group;
 use crate::index::Id;
 use crate::input::Ask;
+use crate::lead::MOVED;
 use crate::place::{KeyWords, INLINE};
 use crate::streams::{committed, Kept, Side};
 use crate::tail::{Kind, Row, Spot, BATCH};
@@ -152,6 +153,17 @@ impl Group {
         // The slot from the partition's step alone. Off, from the whole row
         // key, so two rows of one partition may part.
         let slot = rule!("record-key.1", ch.slot(mask), off = wire::slot::slot_of(ch.rows().bytes(), mask));
+        // `slot-table.1`: a group takes a write only for a slot its log
+        // holds open; any other is `moved`, at once, with no record, naming
+        // no server, before its stream is found. No switch: a unit test
+        // holds it (DESIGN 4.3), and Node routes by the layout, so in slice
+        // 1 none comes (server/DESIGN.md 2.4).
+        let (first, count) = self.opts.held;
+        if u32::from(slot).wrapping_sub(first) >= count {
+            at_once(ask, MOVED, fx);
+            judged(fx, Verdict::Moved, None, 0);
+            return;
+        }
         let sid = self.streams.find(slot, p.stream);
         touch!(self.tally, streams, 0);
         let mark = self.streams.mark(sid);
@@ -164,7 +176,7 @@ impl Group {
         // Off, no gap check.
         if rule!("stream-numbers.6", p.before > mark, off = false) {
             count!(self, gaps);
-            fx.answers.push(answer(ask, GAP, None, None, false));
+            at_once(ask, GAP, fx);
             judged(fx, Verdict::Gap, None, mark);
             return;
         }
@@ -499,6 +511,12 @@ fn leave_out(ask: &Ask<'_>, mark: u64, fx: &mut Effects) {
 /// An answer to `ask`.
 fn answer(ask: &Ask<'_>, code: u8, version: Option<Version>, current: Option<Version>, skipped: bool) -> Answer {
     Answer { reply: ask.reply, copy: ask.parts.copy, code, version, current, skipped, server: None }
+}
+
+/// An answer that goes at once, with no record and no change to the log
+/// end: `gap`, or `moved` for a slot the group's log does not hold open.
+fn at_once(ask: &Ask<'_>, code: u8, fx: &mut Effects) {
+    fx.answers.push(answer(ask, code, None, None, false));
 }
 
 /// The judgement the simulator's `judge` monitor reads, when the tally is

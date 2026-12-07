@@ -52,7 +52,26 @@
 //!   changed row's bytes while something listens (`row-store.4`), the
 //!   listener's switch for the next take, and a saved copy of each row
 //!   the window changed, so that a read sees the rows as of the last take
-//!   (`row-store.3`).
+//!   (`row-store.3`);
+//! - `node`, `line`, `link`, `tape` (the server's step S3a, with the
+//!   recorder's R3): [`Node`], a server's kernel state above its groups.
+//!   [`Node::step`] puts each [`NodeIn`] on the [`Tape`] before it runs it
+//!   (`input-recorder.1`, `.2`, `.3` and `.6`), then folds the step's
+//!   effects into the tape's digest; its links and frames keep `links.1`,
+//!   `.2`, `.3` and `.5` and `cluster-version.1`;
+//! - `route`, `relay`, and more of `node` and `line` (the server's step
+//!   S3b): each resource opened as two groups split at slot 2,048, each
+//!   holding its half (`slot-table.1`); each ask routed by its slot to the
+//!   group that holds it, judged where this copy leads, forwarded once to
+//!   the leader known from a client (`client-sessions.14`), and else
+//!   refused at once (`route-forward.1`); the judge's answers sent, a
+//!   refusal too (`slot-table.3`); the relays, which keep a `moved`'s
+//!   `where` and answer `unknown` at the deadline (`route-forward.2`,
+//!   `.3`); the Raft facts into groups, a seal at each step's end, the take
+//!   and its items, reads as of the last take, the listen, the open and
+//!   the close; and the wake (`main-wake.1`). A hand-in, a local
+//!   subscription and a read in forms 3 to 5 panic after their record,
+//!   naming the step that builds them.
 //!
 //! What comes next: calls and their stream. Bytes come from the `wire` crate. Each rule's
 //! code is wrapped in a `rule!` marker with the rule's id.
@@ -98,13 +117,19 @@ pub mod index;
 pub mod input;
 pub mod judge;
 mod lead;
+pub mod line;
+mod link;
+pub mod node;
 mod overlay;
 pub mod place;
+mod relay;
+mod route;
 mod seq;
 mod streams;
 mod tail;
 #[cfg(feature = "tally")]
 pub mod tally;
+pub mod tape;
 mod time;
 pub mod view;
 mod window;
@@ -117,9 +142,13 @@ pub use effect::{Answer, CallUp, Effects, Notice, Reply, Span, Verdict};
 pub use group::Group;
 pub use index::Index;
 pub use input::{Ask, Entry, GroupOpts, Input};
+pub use line::LineCall;
+pub use link::{Asks, BAD_SHAPE, ENDED, VERSION, WRONG_PROJECT};
+pub use node::{resource_id, Fact, Node, NodeIn, NodeOpts, NodeOut};
 pub use place::{KeyWords, Place};
 #[cfg(feature = "tally")]
 pub use tally::Tally;
+pub use tape::Tape;
 pub use view::{EndItem, NumberedVisit, RowVisit, TableItem};
 
 /// True when the kernel is built with its `switch` feature: a test build in

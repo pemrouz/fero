@@ -37,7 +37,7 @@ use wire::{Keys, Reader, Version};
 mod common;
 use common::group;
 
-const OPTS: GroupOpts = GroupOpts { resource: [5; 16], group: 3, slots: 2 };
+const OPTS: GroupOpts = GroupOpts { resource: [5; 16], group: 3, slots: 2, held: (0, 2) };
 
 /// SHAPES 11.7's codes a gain, a loss and a drop give.
 const UNKNOWN: u8 = 91;
@@ -735,7 +735,7 @@ fn since(was: [u64; 5], now: [u64; 5]) -> [u64; 5] {
 #[cfg(feature = "tally")]
 #[test]
 fn pk7_a_reset_puts_back_one_place_a_tail_row_at_most() {
-    let mut t = T::new(&GroupOpts { slots: 64, ..OPTS }, 1);
+    let mut t = T::new(&GroupOpts { slots: 64, held: (0, 64), ..OPTS }, 1);
     let keys: Vec<String> = (0..300).map(|i| format!("k{i}")).collect();
     let asks: Vec<A> = keys.iter().zip(10u64..).map(|(k, s)| set(k, &[], Value::Int(1), 1).stream(s)).collect();
     t.judge(&asks);

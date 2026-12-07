@@ -261,7 +261,7 @@ mod room {
 
     use super::common::group;
 
-    const OPTS: GroupOpts = GroupOpts { resource: [9; 16], group: 2, slots: 16 };
+    const OPTS: GroupOpts = GroupOpts { resource: [9; 16], group: 2, slots: 16, held: (0, 16) };
     /// Known keys, in one partition so one slot, and the writers' streams,
     /// numbered in that slot.
     const KEYS: u64 = 24;

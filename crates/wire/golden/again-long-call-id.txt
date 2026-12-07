@@ -1,0 +1,27 @@
+= {"form":"again","legal":"200143000000030107070707070707070707070707070707066f72646572730100090000000000000004020007882703000000010001010275310101046e616d65070261620101ac02","strict":null}
+20                                               # SHAPES 7.2 field 1 verb: 0x20, ASK (11.1)
+01                                               # SHAPES 7.2 field 2 flags: bit 0, the resource check follows
+44 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 68 bytes of body
+03                                               # SHAPES 7.5 ASK field 1 ask number: 3
+01                                               # SHAPES 7.5 ASK field 2 ask kind: 1, write
+07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 7.5 ASK field 3 resource id: id16
+06 6f 72 64 65 72 73                             # SHAPES 7.5 ASK field 4 resource check: name, text, "orders"
+01                                               # SHAPES 7.5 ASK field 4 resource check: protocol version, u8, 1
+00                                               # SHAPES 7.5 ASK field 4 resource check: home group incarnation, 0
+09 00 00 00 00 00 00 00                          # SHAPES 7.5 ASK field 5 stream: u64, 0x9
+04                                               # SHAPES 7.5 ASK field 6 number: 4
+02                                               # SHAPES 7.5 ASK field 7 floor: 2
+00                                               # SHAPES 7.5 ASK field 8 copy number: 0
+87 00                                            # SHAPES 7.5 ASK field 19 call id: 7, in a varint one byte too long (SHAPES 1)
+88 27                                            # SHAPES 7.5 ASK field 9 time left: 5000 ms
+03                                               # SHAPES 7.5 ASK field 10 number before: 3
+00                                               # SHAPES 7.5 ASK field 11 stage wanted: 0
+00                                               # SHAPES 7.5 ASK field 12 path: the row key's list, 0 steps
+00                                               # SHAPES 7.5 ASK field 12 path: the field path's list, 0 steps
+01                                               # SHAPES 7.5 ASK field 13 count: 1
+00                                               # SHAPES 7.5 field 14 kind byte, as SHAPES 5.2 field 2: type 0 update, record kind 0, no at, no mark, no more flags
+01 01 02 75 31                                   # SHAPES 7.5 field 14 the change, as SHAPES 5.1: row key, 1 step, "u1"
+01 01 04 6e 61 6d 65                             # SHAPES 7.5 field 14 the change, as SHAPES 5.1: field path, 1 step, "name"
+07 02 61 62                                      # SHAPES 7.5 field 14 the change, as SHAPES 5.1: the value, text "ab"
+01                                               # SHAPES 7.5 field 15 guard kind 1: version
+01 ac 02                                         # SHAPES 7.5 field 15 guard operand: a position, as SHAPES 3.1: epoch 1, sequence 300

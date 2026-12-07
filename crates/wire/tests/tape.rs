@@ -200,7 +200,7 @@ const CASES: &[(&str, Case)] = &[
             no_batch: NO_ENTRY,
         }),
     ),
-    ("bad-tape-raft-fact-8", BadEvent(Bad::Fact)),
+    ("bad-tape-raft-fact-9", BadEvent(Bad::Fact)),
     ("bad-tape-raft-committed-entries", BadEvent(Bad::Fact)),
     ("bad-tape-raft-appended-entries", BadEvent(Bad::Fact)),
     ("bad-tape-raft-apply-two", BadEvent(Bad::Fact)),
@@ -249,6 +249,33 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-raft-cut-target", BadEvent(Bad::Fact)),
     ("bad-tape-raft-dropped-target-wide", BadEvent(Bad::Fact)),
     ("bad-tape-raft-empty-tail-index", BadEvent(Bad::Fact)),
+    (
+        "tape-raft-leader",
+        Case::Event(Event::Raft {
+            group: G1,
+            fact: fact::LEADER,
+            index: 0,
+            term: 3,
+            target: 2,
+            entries: NONE,
+            no_batch: &[],
+        }),
+    ),
+    (
+        "tape-raft-leader-none",
+        Case::Event(Event::Raft {
+            group: G1,
+            fact: fact::LEADER,
+            index: 0,
+            term: 4,
+            target: 0,
+            entries: NONE,
+            no_batch: &[],
+        }),
+    ),
+    ("bad-tape-raft-leader-index", BadEvent(Bad::Fact)),
+    ("bad-tape-raft-leader-target-wide", BadEvent(Bad::Fact)),
+    ("bad-tape-raft-leader-entries", BadEvent(Bad::Fact)),
     ("tape-sub", Case::Event(Event::Sub { link: 0, message: &[0x30, 0, 3, 0, 0, 0, 2, 1, 0] })),
     ("tape-sub-end", Case::Event(Event::Sub { link: 0, message: &[0x33, 0, 0, 0, 0, 0] })),
     ("bad-tape-sub-verb", BadEvent(Bad::NotOneMessage)),
@@ -739,7 +766,16 @@ fn raft_numbers(fact: u8, numbers: [u64; 3], entries: Pointer, no_batch: &[u8]) 
 fn a_raft_fact_has_only_its_own_numbers() {
     let one = Pointer { first: 40, count: 1 };
     let tail = |f: u8| if tape::fact_is_tail(f) { NO_ENTRY } else { &[] };
-    let all = [fact::APPENDED, fact::COMMITTED, fact::APPLY, fact::GAINED, fact::LOST, fact::DROPPED, fact::CUT];
+    let all = [
+        fact::APPENDED,
+        fact::COMMITTED,
+        fact::APPLY,
+        fact::GAINED,
+        fact::LOST,
+        fact::DROPPED,
+        fact::CUT,
+        fact::LEADER,
+    ];
     let has = [
         [true, true, false],
         [true, false, false],
@@ -748,7 +784,9 @@ fn a_raft_fact_has_only_its_own_numbers() {
         [false; 3],
         [true, false, true],
         [true, false, false],
+        [false, true, true],
     ];
+    assert_eq!(all, [1, 2, 3, 4, 5, 6, 7, 8], "SHAPES 10.4's codes");
     for (f, has) in all.into_iter().zip(has) {
         assert_eq!(tape::fact_numbers(f), has, "fact {f}");
         // A tail that holds one batch, so its index may be other than 0.
@@ -766,6 +804,14 @@ fn a_raft_fact_has_only_its_own_numbers() {
     assert_eq!(most, u64::from(u32::MAX) + 1);
     assert_eq!(raft_numbers(fact::DROPPED, [5, 0, most], one, NO_ENTRY), Ok(()));
     assert_eq!(raft_numbers(fact::DROPPED, [5, 0, most + 1], one, NO_ENTRY), Err(Bad::Fact));
+    // The leader known's target is the same id, 0 for none, at any term.
+    assert_eq!(raft_numbers(fact::LEADER, [0, u64::MAX, most], NONE, &[]), Ok(()));
+    assert_eq!(raft_numbers(fact::LEADER, [0, 0, 0], NONE, &[]), Ok(()));
+    assert_eq!(raft_numbers(fact::LEADER, [0, 3, most + 1], NONE, &[]), Err(Bad::Fact));
+    // No code past the leader known, nor 0.
+    for f in [0, fact::LEADER + 1, u8::MAX] {
+        assert_eq!(raft_numbers(f, [0, 0, 0], NONE, &[]), Err(Bad::Fact), "fact {f}");
+    }
     for f in [fact::GAINED, fact::DROPPED] {
         assert_eq!(raft_numbers(f, [0, 0, 0], NONE, NO_ENTRY), Ok(()));
         assert_eq!(raft_numbers(f, [5, 0, 0], NONE, NO_ENTRY), Err(Bad::Fact), "an empty tail at 5");
@@ -824,14 +870,14 @@ fn a_tails_entries_with_no_batch_read_back_and_must_sit_inside_it_in_order() {
         assert_eq!(raft_fact(f, 10, p, &[]), Err(Bad::Field(Refused::PastEnd)), "a tail says its list");
     }
     // Only gained and dropped carry the list; on the others it is a byte too many.
-    for f in [fact::APPENDED, fact::COMMITTED, fact::APPLY, fact::LOST, fact::CUT] {
+    for f in [fact::APPENDED, fact::COMMITTED, fact::APPLY, fact::LOST, fact::CUT, fact::LEADER] {
         assert_eq!(raft_fact(f, 10, NONE, &[]), Ok(()));
         assert_eq!(raft_fact(f, 10, NONE, NO_ENTRY), Err(Bad::Trailing));
     }
-    // An entry to apply carries one batch at most; the four others none.
+    // An entry to apply carries one batch at most; the five others none.
     assert_eq!(raft_fact(fact::APPLY, 10, Pointer { first: 40, count: 1 }, &[]), Ok(()));
     assert_eq!(raft_fact(fact::APPLY, 10, Pointer { first: 40, count: 2 }, &[]), Err(Bad::Fact));
-    for f in [fact::APPENDED, fact::COMMITTED, fact::LOST, fact::CUT] {
+    for f in [fact::APPENDED, fact::COMMITTED, fact::LOST, fact::CUT, fact::LEADER] {
         assert_eq!(raft_fact(f, 10, Pointer { first: 40, count: 1 }, &[]), Err(Bad::Fact));
     }
 }
