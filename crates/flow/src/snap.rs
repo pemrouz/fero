@@ -4,12 +4,16 @@
 //! After an [`crate::Effect::NeedPicture`], Node walks the group's rows
 //! (the kernel's `Group::rows`) into the [`Picture`] that
 //! [`crate::Links::picture`] gives, in the same step, so no batch is applied
-//! inside a picture. Each row goes into the part being written; a part is
-//! cut once its rows pass the part cap, so a picture too big for one frame
-//! goes in parts between a first and a last (`subscribe.37`). The last part
-//! names the place: each slot the picture covers at the sequence flow knows
-//! the fold applied, the same numbers as the kernel's `Group::table`, since
-//! flow took them from `Loaded` and from each batch applied since.
+//! inside a picture. [`Picture::row`] says whether the picture still takes
+//! rows: once its link passes its cap it does not, and the walk can stop.
+//! A picture is ended by [`Picture::end`], or when it is dropped.
+//!
+//! Each row goes into the part being written; a part is cut once its rows
+//! pass the part cap, so a picture too big for one frame goes in parts
+//! between a first and a last (`subscribe.37`). The last part names the
+//! place: each slot the picture covers at the sequence flow knows the fold
+//! applied, the same numbers as the kernel's `Group::table`, since flow
+//! took them from `Loaded` and from each batch applied since.
 //!
 //! A one-time read (selector kind 3) keeps only the rows of its partition,
 //! covers only its partition's slot, and ends `END end` after its picture
@@ -62,12 +66,14 @@ impl Links {
 impl Picture<'_> {
     /// One row: its key's bytes (SHAPES 5.1's row-key list, its count
     /// first), its version and its value's bytes, as `Group::rows` gives
-    /// them.
-    pub fn row(&mut self, key: &[u8], version: Version, value: &[u8]) {
-        let Some(s) = self.links.subs.get(&(self.link, self.sub)) else { return };
-        if s.state != State::Picture {
-            return;
+    /// them. It gives whether the picture still takes rows: false once the
+    /// subscription has gone (its link passed its cap), and the walk can
+    /// stop.
+    pub fn row(&mut self, key: &[u8], version: Version, value: &[u8]) -> bool {
+        if !self.open() {
+            return false;
         }
+        let Some(s) = self.links.subs.get(&(self.link, self.sub)) else { return false };
         if s.selector == ONE_READ {
             // Only the partition's rows: a key whose first step is the
             // one the read names.
@@ -78,7 +84,7 @@ impl Picture<'_> {
                 put_step(&mut self.step, step);
             }
             if first.is_none() || self.step != s.key {
-                return;
+                return true;
             }
         }
         put_row(&mut self.links.rows, key, version, value);
@@ -89,16 +95,28 @@ impl Picture<'_> {
         if rule!("subscribe.37", full, off = false) {
             self.part(false);
         }
+        self.open()
     }
 
-    /// The last part, with the picture's place. A whole resource's
-    /// subscription then gets each later batch; a one-time read ends.
-    pub fn end(mut self) {
-        let (link, sub) = (self.link, self.sub);
-        let Some(s) = self.links.subs.get(&(link, sub)) else { return };
-        if s.state != State::Picture {
+    /// Ends the picture: [`Drop`] writes its last part, with its place. A
+    /// whole resource's subscription then gets each later batch; a one-time
+    /// read ends.
+    pub fn end(self) {
+        drop(self);
+    }
+
+    /// Whether the subscription still waits for this picture.
+    fn open(&self) -> bool {
+        self.links.subs.get(&(self.link, self.sub)).is_some_and(|s| s.state == State::Picture)
+    }
+
+    /// The last part, then the subscription goes live or, a one-time read,
+    /// ends.
+    fn finish(&mut self) {
+        if !self.open() {
             return;
         }
+        let (link, sub) = (self.link, self.sub);
         self.part(true);
         let Some(s) = self.links.subs.get_mut(&(link, sub)) else { return };
         if s.selector == ONE_READ {
@@ -140,5 +158,12 @@ impl Picture<'_> {
         self.rows = 0;
         self.first = false;
         self.links.enqueue(link, sub, Item::Msg(msg));
+    }
+}
+
+impl Drop for Picture<'_> {
+    /// A picture Node lets go ends as [`Picture::end`] ends it.
+    fn drop(&mut self) {
+        self.finish();
     }
 }

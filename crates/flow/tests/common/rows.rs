@@ -55,6 +55,8 @@ pub const ROWS: &[(&str, Row)] = &[
     ("one_time_read_keeps_its_partition_only", one_time_read_keeps_its_partition_only),
     ("local_batches_right_after_drops", local_batches_right_after_drops),
     ("applied_entry_again_is_skipped", applied_entry_again_is_skipped),
+    ("picture_left_unended_ends_itself", picture_left_unended_ends_itself),
+    ("picture_row_says_when_to_stop", picture_row_says_when_to_stop),
     ("applied_with_the_mark_is_opened", applied_with_the_mark_is_opened),
 ];
 
@@ -886,6 +888,40 @@ fn applied_entry_again_is_skipped() -> Result<(), String> {
     apply_at(&mut l, &b, 7);
     apply_at(&mut l, &b, 7);
     same("records", seqs_of(&sealed(&mut l, L1)?, 1), vec![1])
+}
+
+/// A picture Node lets go without ending it ends all the same.
+fn picture_left_unended_ends_itself() -> Result<(), String> {
+    let mut l = links();
+    let a = slot("u1");
+    load(&mut l, &[(a, 1)]);
+    sub(&mut l, L1, 1, &[]);
+    {
+        let mut p = l.picture(L1, 1).ok_or("no picture waits")?;
+        p.row(&key("u1"), Version::new(0, 1).unwrap(), &int(1));
+    }
+    hold(l.picture(L1, 1).is_none(), "no second picture")?;
+    let got = sealed(&mut l, L1)?;
+    hold(matches!(&got[..], [Msg::Snap { first: true, last: true, .. }]), "one whole picture")
+}
+
+/// `subscribe.31`: a picture whose parts take its link past its cap ends
+/// `backpressure`, and its rows say the walk can stop.
+fn picture_row_says_when_to_stop() -> Result<(), String> {
+    let mut l = links_with(Dials { queue_cap: 100, part_cap: 16, ..Dials::default() });
+    load(&mut l, &[(slot("u1"), 0)]);
+    sub(&mut l, L1, 1, &[]);
+    let mut p = l.picture(L1, 1).ok_or("no picture waits")?;
+    let mut taken = 0;
+    for i in 0..40 {
+        if !p.row(&key(&format!("r{i}")), Version::new(0, 1).unwrap(), &int(i)) {
+            break;
+        }
+        taken += 1;
+    }
+    p.end();
+    hold(taken < 40, "the walk stopped")?;
+    same("ends", ends_in(&sealed(&mut l, L1)?), vec![(1, wire::flow::BACKPRESSURE)])
 }
 
 /// With the kernel's mark a batch is opened, not read again, and the same
