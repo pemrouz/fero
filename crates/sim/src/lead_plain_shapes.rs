@@ -730,7 +730,7 @@ fn float_form(bits: u64) -> Result<(), Refused> {
     let Some(e) = exp.checked_sub(1023).filter(|e| *e <= 31) else { return Ok(()) };
     let significand = frac | (1 << 52);
     let below = 1u64 << (52 - e);
-    if significand % below != 0 {
+    if !significand.is_multiple_of(below) {
         return Ok(());
     }
     let whole = significand / below;
