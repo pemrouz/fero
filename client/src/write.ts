@@ -141,13 +141,17 @@ export class Handle<T> implements PromiseLike<T> {
     return this.#made().catch(err)
   }
 
-  /** Stage 1, not built in slice 1 (SHAPES 11.6; 2.11): a promise that rejects `bad-arg`. */
-  get received(): Promise<never> { return Promise.reject(this.#stage('received')) }
-  /** Stage 2, not built in slice 1: a promise that rejects `bad-arg`. */
-  get replicated(): Promise<never> { return Promise.reject(this.#stage('replicated')) }
+  /**
+   * Stage 1, not built in slice 1 (SHAPES 11.6; 2.11): a handle ended `bad-arg`. Like the write's
+   * own, its promise is made only when it is awaited, so a stage read and never awaited makes no
+   * unhandled rejection.
+   */
+  get received(): Handle<never> { return ended<never>(this.#resource, false, this.#stage('received')) }
+  /** Stage 2, not built in slice 1: a handle ended `bad-arg`, as `received`. */
+  get replicated(): Handle<never> { return ended<never>(this.#resource, false, this.#stage('replicated')) }
 
   #stage(name: string): FeroError {
-    return refused('bad-arg', this.#resource, { detail: `w.${name}`, hint: `Await the write itself: w.${name} comes with stages 1 and 2, after slice 1.` })
+    return refused('bad-arg', this.#resource, { detail: `w.${name}`, hint: `Await the write itself: w.${name} is not built yet.` })
   }
 }
 

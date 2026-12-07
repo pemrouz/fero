@@ -284,6 +284,10 @@ test('a refusal nobody awaits makes no rejection: the promise is made at the fir
   try {
     f.set([''], 1)
     void f.set(['k'], 1, { ttl: 1 })
+    // A stage not built is a handle too: read and never awaited, it makes no rejection.
+    const h = f.set(['k'], 1)
+    void h.received
+    void h.replicated
     await new Promise((r) => setImmediate(r))
     await new Promise((r) => setImmediate(r))
   } finally {
