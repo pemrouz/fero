@@ -1,0 +1,7 @@
+= {"form":"tape-event","refused":"TooBig"}
+0d                       # SHAPES 10.4 field 1 kind: 13, a read of rows (11.10)
+0b                       # SHAPES 10.4 field 2 length: varint, 11 bytes of body
+03                       # SHAPES 10.4 body: call 6's input, 10.1: the resource number varint, 3
+40                       # SHAPES 10.4 body: call 6's input: the buffer's size varint, 64
+05                       # SHAPES 10.4 body: call 6's input: the form u8, 5, marks
+00 00 00 00 00 00 08 00  # SHAPES 10.4 body: marks: the reader's name part u64, 2^51, past its 51 bits; refused

@@ -1,0 +1,6 @@
+= {"form":"tape-event","refused":"Field(NotUtf8)"}
+0e                       # SHAPES 10.4 field 1 kind: 14, an open or close of a resource (11.10)
+06                       # SHAPES 10.4 field 2 length: varint, 6 bytes of body
+01                       # SHAPES 10.4 body: call 8's input: u8 1, to open
+02 c3 28                 # SHAPES 10.4 body: the name, text: 2 bytes that are not UTF-8; refused
+08 00                    # SHAPES 10.4 body: the options as a value: tag 8 object, no field

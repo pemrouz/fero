@@ -1,0 +1,5 @@
+= {"form":"tape-event","event":{"kind":"tick","steady_ns":"5000000","wall_ms":"1700000000005"}}
+03                       # SHAPES 10.4 field 1 kind: 3, tick (11.10)
+10                       # SHAPES 10.4 field 2 length: varint, 16 bytes of body
+40 4b 4c 00 00 00 00 00  # SHAPES 10.4 body: the steady clock u64, 5,000,000 ns
+05 68 e5 cf 8b 01 00 00  # SHAPES 10.4 body: the wall clock u64, 1,700,000,000,005 ms since 1970

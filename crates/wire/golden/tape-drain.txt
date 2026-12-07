@@ -1,0 +1,4 @@
+= {"form":"tape-event","event":{"kind":"drain","room":"4096"}}
+0f                       # SHAPES 10.4 field 1 kind: 15, a drain of the tape (11.10)
+02                       # SHAPES 10.4 field 2 length: varint, 2 bytes of body
+80 20                    # SHAPES 10.4 body: call 5's input, 10.1: the buffer's size varint, 4,096

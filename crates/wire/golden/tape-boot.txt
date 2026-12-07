@@ -1,0 +1,4 @@
+= {"form":"tape-event","event":{"kind":"boot","last":"77"}}
+06                       # SHAPES 10.4 field 1 kind: 6, boot replay (11.10)
+08                       # SHAPES 10.4 field 2 length: varint, 8 bytes of body
+4d 00 00 00 00 00 00 00  # SHAPES 10.4 body: the last chain number read u64, 77

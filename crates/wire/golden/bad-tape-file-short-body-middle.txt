@@ -1,0 +1,19 @@
+= {"form":"tape","refused":"Field(PastEnd)","at":"36"}
+f5 46 45 52              # SHAPES 6.2 field 1 magic: "a fero v5 file"
+03                       # SHAPES 6.2 field 2 file kind: 3, a recorder tape (11.4)
+01 00                    # SHAPES 6.2 field 3 format version: u16, 1, as SHAPES 10.4 gives for slice 1
+00                       # SHAPES 6.2 field 4 reserved: zero
+03 00 00 00 00 00 00 00  # SHAPES 6.2 field 5 lease epoch: u64, 3; under a world, the life (10.4)
+01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10  # SHAPES 6.2 field 6 member id: 16 bytes; under a world, the world's id for the server
+cf 99 b8 3a              # SHAPES 6.2 field 7 checksum: crc over fields 1 to 6, 0x3ab899cf
+12                       # SHAPES 10.4 field 1 kind: 18, a Raft fact (11.10)
+1f                       # SHAPES 10.4 field 2 length: varint, 31 bytes of body
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  # SHAPES 10.4 body: group: the resource id, 16 bytes, zero
+01 00                    # SHAPES 10.4 body: group: the group number u16, 1
+06                       # SHAPES 10.4 body: the fact code u8, 6, dropped
+05 00 00                 # SHAPES 10.4 body: its index 5, term 0 and target 0, varints
+28 00 00 00 00 00 00 00  # SHAPES 10.4 body: its entries: first chain number u64, 40
+01                       # SHAPES 10.4 body: its entries: count varint, 1, then the body ends without the count of the tail's entries that hold no batch: whole and wrong, not torn
+0a                       # SHAPES 10.4 field 1 kind: 10, link down (11.10)
+04                       # SHAPES 10.4 field 2 length: varint, 4 bytes of body
+01 00 00 00              # SHAPES 10.4 body: link u32, 1

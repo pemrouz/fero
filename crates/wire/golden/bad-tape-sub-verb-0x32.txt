@@ -1,0 +1,6 @@
+= {"form":"tape-event","refused":"NotOneMessage"}
+13                       # SHAPES 10.4 field 1 kind: 19, a local subscription (11.10)
+0a                       # SHAPES 10.4 field 2 length: varint, 10 bytes of body
+00 00 00 00              # SHAPES 10.4 body: call 3's input: the link u32, 0
+32 00                    # SHAPES 10.4 body: the message, SHAPES 7.2: verb 0x32, between SUB (0x30) and END (0x33) but neither; refused
+00 00 00 00              # SHAPES 10.4 body: the message, SHAPES 7.2 field 3 length: u32, 0

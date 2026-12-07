@@ -1,0 +1,4 @@
+= {"form":"tape-event","event":{"kind":"hand-in","buffer":"0102030405"}}
+08                       # SHAPES 10.4 field 1 kind: 8, writes handed in (11.10)
+05                       # SHAPES 10.4 field 2 length: varint, 5 bytes of body
+01 02 03 04 05           # SHAPES 10.4 body: call 1's buffer as handed in, 5 bytes, whole and not read by the tape (10.1, 10.2)

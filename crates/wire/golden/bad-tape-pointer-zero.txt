@@ -1,0 +1,5 @@
+= {"form":"tape-event","refused":"EmptyPointer"}
+02                       # SHAPES 10.4 field 1 kind: 2, journal pointer (11.10)
+09                       # SHAPES 10.4 field 2 length: varint, 9 bytes of body
+00 00 00 00 00 00 00 00  # SHAPES 10.4 body: first chain number u64, 0
+00                       # SHAPES 10.4 body: count varint, 0: a pointer names rows, also with a first of 0, the form a Raft fact uses for none; refused

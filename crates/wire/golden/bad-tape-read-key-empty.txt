@@ -1,0 +1,8 @@
+= {"form":"tape-event","refused":"Field(EmptyKey)"}
+0d                       # SHAPES 10.4 field 1 kind: 13, a read of rows (11.10)
+05                       # SHAPES 10.4 field 2 length: varint, 5 bytes of body
+03                       # SHAPES 10.4 body: call 6's input, 10.1: the resource number varint, 3
+40                       # SHAPES 10.4 body: call 6's input: the buffer's size varint, 64
+01                       # SHAPES 10.4 body: call 6's input: the form u8, 1, by key
+01                       # SHAPES 10.4 body: by key: a varint count of keys, 1
+00                       # SHAPES 10.4 body: a row key with no step, which names no row; refused

@@ -1,0 +1,4 @@
+= {"form":"tape-event","event":{"kind":"health","room":"127"}}
+10                       # SHAPES 10.4 field 1 kind: 16, a read of health (11.10)
+01                       # SHAPES 10.4 field 2 length: varint, 1 bytes of body
+7f                       # SHAPES 10.4 body: call 4's input, 10.1: the buffer's size varint, 127

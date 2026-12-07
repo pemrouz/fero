@@ -517,6 +517,14 @@ const FORMS: [&str; 17] = [
     "ask-write",
 ];
 
+/// Forms of golden files the plain codec leaves to other readers, each
+/// with its reader.
+const ELSEWHERE: [&str; 3] = [
+    "tape-header", // the recorder's tape: crates/wire/tests/tape.rs
+    "tape-event",  // crates/wire/tests/tape.rs
+    "tape",        // crates/wire/tests/tape.rs
+];
+
 #[test]
 fn the_plain_codec_writes_and_reads_every_golden_case() {
     let mut files: Vec<PathBuf> = fs::read_dir(golden_dir()).unwrap().map(|e| e.unwrap().path()).collect();
@@ -533,6 +541,9 @@ fn the_plain_codec_writes_and_reads_every_golden_case() {
         let J::Obj(top) = &j else { panic!("{name}:1: the meaning is not an object") };
         assert_eq!(top.first().map(|(k, _)| k.as_str()), Some("form"), "{name}:1: the first field is not `form`");
         let form = s(&top[0].1).to_string();
+        if ELSEWHERE.contains(&form.as_str()) {
+            continue;
+        }
         let bytes = bytes_of(&name, &text);
         if let Some((_, why)) = top.iter().find(|(k, _)| k == "refused") {
             let _ = fields(&j, &["form", "refused"]);

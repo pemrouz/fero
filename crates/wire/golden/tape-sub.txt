@@ -1,0 +1,7 @@
+= {"form":"tape-event","event":{"kind":"sub","link":"0","message":"300003000000020100"}}
+13                       # SHAPES 10.4 field 1 kind: 19, a local subscription (11.10)
+0d                       # SHAPES 10.4 field 2 length: varint, 13 bytes of body
+00 00 00 00              # SHAPES 10.4 body: call 3's input, 10.1: the link u32, local link 0
+30 00                    # SHAPES 10.4 body: the message, SHAPES 7.2 fields 1 and 2: verb 0x30 SUB, flags 0
+03 00 00 00              # SHAPES 10.4 body: the message, SHAPES 7.2 field 3 length: u32, 3
+02 01 00                 # SHAPES 10.4 body: the message, SHAPES 7.2 field 4 body: 3 bytes, not read by the tape (7.6)

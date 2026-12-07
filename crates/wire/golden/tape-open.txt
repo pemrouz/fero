@@ -1,0 +1,7 @@
+= {"form":"tape-event","event":{"kind":"open","name":"orders","options":"080101610502"}}
+0e                       # SHAPES 10.4 field 1 kind: 14, an open or close of a resource (11.10)
+0e                       # SHAPES 10.4 field 2 length: varint, 14 bytes of body
+01                       # SHAPES 10.4 body: call 8's input, 10.1: u8 1, to open
+06 6f 72 64 65 72 73     # SHAPES 10.4 body: the name, text: "orders"
+08 01                    # SHAPES 10.4 body: the options as a value, SHAPES 4: tag 8 object, 1 field
+01 61 05 02              # SHAPES 10.4 body: the options: key "a", value int 1

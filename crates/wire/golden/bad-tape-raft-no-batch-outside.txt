@@ -1,0 +1,13 @@
+= {"form":"tape-event","refused":"Fact"}
+12                       # SHAPES 10.4 field 1 kind: 18, a Raft fact (11.10)
+22                       # SHAPES 10.4 field 2 length: varint, 34 bytes of body
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  # SHAPES 10.4 body: group, SHAPES 2: the resource id, 16 bytes, zero as in the simulator
+01 00                    # SHAPES 10.4 body: group, SHAPES 2: the group number u16, 1
+04                       # SHAPES 10.4 body: the fact code u8, 4, leadership gained
+05                       # SHAPES 10.4 body: its index varint, 5
+03                       # SHAPES 10.4 body: its term varint, 3
+00                       # SHAPES 10.4 body: its target varint, 0
+28 00 00 00 00 00 00 00  # SHAPES 10.4 body: its entries, a journal pointer: first chain number u64, 40
+02                       # SHAPES 10.4 body: its entries: count varint, 2: the tail's two batches
+01                       # SHAPES 10.4 body: the tail's entries that hold no batch: count varint, 1: the tail runs from index 5 for 3 places, to 7
+08 03                    # SHAPES 10.4 body: an entry that holds no batch: index varint, 8, and term varint, 3: past the tail; refused

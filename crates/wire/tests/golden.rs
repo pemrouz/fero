@@ -1173,10 +1173,20 @@ fn every_golden_case_encodes_to_its_bytes_and_decodes_to_its_meaning() {
     }
 }
 
+/// Golden files whose cases live in another test file, by the start of
+/// their names, each with that file.
+const ELSEWHERE: &[&str] = &[
+    "tape-",     // tests/tape.rs: the recorder's tape (SHAPES 10.4)
+    "bad-tape-", // tests/tape.rs
+];
+
 #[test]
 fn every_golden_file_has_a_case_and_every_case_a_file() {
-    let mut files: Vec<String> =
-        fs::read_dir(golden_dir()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    let mut files: Vec<String> = fs::read_dir(golden_dir())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|f| !ELSEWHERE.iter().any(|p| f.starts_with(p)))
+        .collect();
     files.sort();
     let mut cases: Vec<String> = CASES.iter().map(|(name, _)| format!("{name}.txt")).collect();
     cases.sort();
