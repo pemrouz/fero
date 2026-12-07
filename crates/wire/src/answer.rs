@@ -338,11 +338,13 @@ impl<'a> Reader<'a> {
         let mut next = 0u64;
         for _ in 0..runs {
             let run = r.layout_run()?;
-            let end = u64::from(run.first) + run.len;
-            if run.len == 0 || u64::from(run.first) < next || end > u64::from(SLOTS) {
+            // A length past the slots left is refused before any sum, so a
+            // length near 2^64 cannot overflow it.
+            let room = u64::from(SLOTS).saturating_sub(u64::from(run.first));
+            if run.len == 0 || u64::from(run.first) < next || run.len > room {
                 return Err(Refused::BadLayout);
             }
-            next = end;
+            next = u64::from(run.first) + run.len;
         }
         let layout = Layout { left: runs, r: Reader::new(r.since(first)) };
         let count = r.varint()?;

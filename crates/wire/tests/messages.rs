@@ -313,6 +313,55 @@ fn seeded_cuts_and_insertions_are_read_strictly() {
     assert!(read > 200 && refused > 10_000, "{read} read, {refused} refused");
 }
 
+/// Huge whole numbers put in at every place of every message, in place of
+/// one or two bytes or beside them: a byte change or a cut never makes a
+/// varint of ten bytes, and a count or a length near 2^64 is where a sum
+/// overflows. Each is refused by name or read in its one legal form; none
+/// panics.
+#[test]
+fn huge_numbers_anywhere_are_read_strictly() {
+    let (mut read, mut refused) = (0u32, 0u32);
+    for bytes in corpus() {
+        for i in 6..bytes.len() {
+            for n in [u64::MAX, u64::MAX - 100, 1 << 63, 1 << 53, 1 << 32, 1 << 16, 4097] {
+                let mut huge = Vec::new();
+                put_varint(&mut huge, n);
+                for cut in 0..3 {
+                    let mut bad = bytes.clone();
+                    let end = (i + cut).min(bad.len());
+                    bad.splice(i..end, huge.iter().copied());
+                    match again(&fixed(bad.clone())) {
+                        Ok(back) => {
+                            assert_eq!(back, fixed(bad), "read in another form");
+                            read += 1;
+                        }
+                        Err(_) => refused += 1,
+                    }
+                }
+            }
+        }
+    }
+    assert!(read > 100 && refused > 10_000, "{read} read, {refused} refused");
+}
+
+/// A layout run's length near 2^64, or a first slot past 4,095, is refused
+/// by name: the sum of the two is never made.
+#[test]
+fn a_layout_run_of_any_length_is_refused_not_a_panic() {
+    for (first, len) in [(4095u16, u64::MAX - 100), (0, u64::MAX), (1, u64::MAX), (4096, 1), (u16::MAX, u64::MAX)] {
+        // Fields 1 to 3 and 11, then field 12: the resource, version 1,
+        // incarnation 0, no method, one run, then one group of no member.
+        let mut b = vec![3, 0, 0, 0];
+        b.extend_from_slice(&RES);
+        b.extend_from_slice(&[1, 0, 0, 1]);
+        b.extend_from_slice(&first.to_le_bytes());
+        put_varint(&mut b, len);
+        b.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+        b.extend_from_slice(&[1, 0, 0, 0, 0, 255]);
+        assert_eq!(again(&msg(ANSWER, answer::HAS_CHECK, &b)), Err(Refused::BadLayout), "first {first}, length {len}");
+    }
+}
+
 /// A message's bytes: `verb`, `flags`, then `body`, its length made right.
 fn msg(verb: u8, flags: u8, body: &[u8]) -> Vec<u8> {
     let mut m = vec![verb, flags];

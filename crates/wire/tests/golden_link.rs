@@ -108,6 +108,7 @@ const CASES: &[&str] = &[
     "bad-msg-answer-runs-overlap",
     "bad-msg-answer-runs-fall",
     "bad-msg-answer-run-past-4095",
+    "bad-msg-answer-run-len-huge",
     "bad-msg-answer-leader",
     "msg-sub-cursor",
     "msg-sub-from-now",
