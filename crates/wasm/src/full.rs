@@ -22,8 +22,8 @@
 //!   len)` sends the frame there, `full_close(client, link)` closes. A
 //!   client is named by its endpoint, as `full_step` names it.
 //! - `full_heal()`: its first call in a seed starts the heal (no new
-//!   writes, every cut ended, every server restarted); each later call adds
-//!   one calm tick, and traps past the configuration's. JavaScript steps to
+//!   writes, every cut ended, each server down restarted); each later call
+//!   adds one calm tick, and traps past the configuration's. JavaScript steps to
 //!   `End` after each. `full_settled() -> 0 | 1`. `full_finish() ->
 //!   events` runs `finish`. `full_hash_lo/hi()`, and `full_count(which)`:
 //!   0 the heal's calm ticks, 1 crashes, 2 cuts, 3 messages lost, 4 leader

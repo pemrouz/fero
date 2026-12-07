@@ -820,7 +820,7 @@ impl Driver {
 }
 
 /// Runs one seed whole with the Rust driver: the chaos, then the heal (every
-/// cut ended, every server restarted, calm ticks until settled), then
+/// cut ended, each server down restarted, calm ticks until settled), then
 /// `finish`.
 ///
 /// # Panics
@@ -834,8 +834,8 @@ pub fn run_full_seed(exec: &mut Exec<FullWorld>, d: &mut Driver, seed: u64) -> O
     finish(exec, d)
 }
 
-/// The heal: every cut ended, every server restarted, then calm ticks, one
-/// at a time, until every write is answered and every copy of a group is
+/// The heal: every cut ended, each server down restarted, then calm ticks,
+/// one at a time, until every write is answered and every copy of a group is
 /// at one index.
 ///
 /// # Panics
@@ -851,8 +851,9 @@ pub fn heal(exec: &mut Exec<FullWorld>, d: &mut Driver) {
     }
 }
 
-/// The heal's start: no new writes, every cut ended and every server
-/// restarted, with no calm tick yet. Then a driver steps to `End`.
+/// The heal's start: no new writes, every cut ended and each server down
+/// restarted (`Exec::heal`; a server up keeps its life), with no calm tick
+/// yet. Then a driver steps to `End`.
 pub fn heal_start(exec: &mut Exec<FullWorld>, d: &mut Driver) {
     d.heal();
     exec.set_chaos(Chaos { ticks: exec.now(), ..Chaos::CALM });
