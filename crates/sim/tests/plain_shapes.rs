@@ -583,7 +583,7 @@ fn the_plain_codec_writes_and_reads_every_golden_case() {
     }
     assert_eq!(seen.len(), FORMS.len(), "a form has no golden file");
     assert!(good > 0 && bad > 0, "{good} good and {bad} bad cases");
-    assert!(good + bad >= 104, "only {} of the files are the plain codec's", good + bad);
+    assert!(good + bad >= 124, "only {} of the files are the plain codec's", good + bad);
     assert!(elsewhere < files.len(), "{elsewhere} files left to other readers");
 }
 
