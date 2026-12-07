@@ -8,9 +8,18 @@
 //! rows: once its link passes its cap it does not, and the walk can stop.
 //! A picture is ended by [`Picture::end`], or when it is dropped.
 //!
-//! Each row goes into the part being written; a part is cut once its rows
-//! pass the part cap, so a picture too big for one frame goes in parts
-//! between a first and a last (`subscribe.37`). The last part names the
+//! Each row goes into the part being written, and a part holds at most the
+//! part cap of bytes after its count, so a picture too big for one frame
+//! goes in parts between a first and a last (`subscribe.37`). A row that
+//! does not fit what is left of its part closes the part and goes whole
+//! into the next one, when it fits a part. A row larger than a part is cut
+//! (SHAPES question 27; client DESIGN 2.10): its key, its version, its
+//! whole length and its first piece end a part flagged cut, starting in
+//! the part being written when it has room for the head and a byte; its
+//! next pieces each begin the next part, flagged piece, alone in a part
+//! flagged both while the row goes on past it. So no message passes the
+//! frame cap, a row's pieces come in order with nothing between them, and
+//! the last part never ends inside a row. The last part names the
 //! place: each slot the picture covers at the sequence flow knows the fold
 //! applied, the same numbers as the kernel's `Group::table`, since flow
 //! took them from `Loaded` and from each batch applied since.
@@ -29,8 +38,8 @@ use alloc::vec::Vec;
 
 use rule::rule;
 use wire::change::put_step;
-use wire::flow::{begin_snap, end_snap, put_row, ENDED, ONE_READ, WHOLE};
-use wire::num::{len64, Reader};
+use wire::flow::{begin_part, end_snap, put_cut_row, put_piece, put_row, SnapPart, ENDED, ONE_READ, WHOLE};
+use wire::num::{ix64, len64, varint_len, Reader};
 use wire::Version;
 
 use crate::queue::Item;
@@ -47,6 +56,9 @@ pub struct Picture<'l> {
     rows: u32,
     /// Whether no part has gone yet.
     first: bool,
+    /// Whether the part being written begins with a piece of a row cut
+    /// before.
+    piece: bool,
     /// Scratch: a row key's first step, as bytes.
     step: Vec<u8>,
 }
@@ -61,7 +73,7 @@ impl Links {
         }
         let group = s.group;
         self.rows.clear();
-        Some(Picture { links: self, link, sub, group, rows: 0, first: true, step: Vec::new() })
+        Some(Picture { links: self, link, sub, group, rows: 0, first: true, piece: false, step: Vec::new() })
     }
 }
 
@@ -89,15 +101,81 @@ impl Picture<'_> {
                 return true;
             }
         }
+        // A big picture goes in parts under the part cap, and a row larger
+        // than a part is cut across parts. Off, one part whatever its size,
+        // and no row is cut.
+        if !rule!("subscribe.37", true, off = false) {
+            put_row(&mut self.links.rows, key, version, value);
+            self.rows += 1;
+            return self.open();
+        }
+        let cap = self.links.dials.part_cap;
+        let len = len64(key) + position_len(version) + bytes_len(len64(value));
+        let used = len64(&self.links.rows);
+        // A row larger than a part is cut, if its bytes are two or more; a
+        // shorter one is a long key, which a record bounds.
+        if len > cap && len64(value) >= 2 {
+            return self.cut(key, version, value);
+        }
+        // A row that does not fit what is left goes whole into the next part.
+        if used > 0 && used.saturating_add(len) > cap {
+            self.part(false, false);
+            if !self.open() {
+                return false;
+            }
+        }
         put_row(&mut self.links.rows, key, version, value);
         self.rows += 1;
-        // A part is cut once its rows pass the cap, so a big picture goes in
-        // parts. Off, one part whatever its size.
-        let full = len64(&self.links.rows) >= self.links.dials.part_cap || self.rows == u32::MAX;
-        if rule!("subscribe.37", full, off = false) {
-            self.part(false);
-        }
+        self.full();
         self.open()
+    }
+
+    /// Cuts a row larger than a part: its head and as much of its bytes as
+    /// the part has room for, a byte at least, then each next piece at the
+    /// start of the next part, until the rest fits a part; that last piece
+    /// begins the part that takes the next rows. It gives whether the
+    /// picture still takes rows.
+    fn cut(&mut self, key: &[u8], version: Version, value: &[u8]) -> bool {
+        let cap = self.links.dials.part_cap;
+        let whole = len64(value);
+        let head = len64(key) + position_len(version) + u64::from(varint_len(whole));
+        // The head and one byte of piece need room: else the part goes as
+        // it is, and the row starts the next.
+        if len64(&self.links.rows) > 0 && len64(&self.links.rows) + head + 2 > cap {
+            self.part(false, false);
+            if !self.open() {
+                return false;
+            }
+        }
+        let room = cap.saturating_sub(len64(&self.links.rows) + head);
+        let n = piece_room(room).clamp(1, whole - 1);
+        put_cut_row(&mut self.links.rows, key, version, whole, &value[..ix64(n)]);
+        self.rows += 1;
+        self.part(false, true);
+        let mut at = n;
+        while self.open() {
+            let left = whole - at;
+            let rest = &value[ix64(at)..];
+            self.piece = true;
+            if bytes_len(left) <= cap {
+                put_piece(&mut self.links.rows, rest);
+                self.full();
+                return self.open();
+            }
+            let m = piece_room(cap).clamp(1, left - 1);
+            put_piece(&mut self.links.rows, &rest[..ix64(m)]);
+            self.part(false, true);
+            at += m;
+        }
+        false
+    }
+
+    /// Writes the part being written once it is full: its bytes reach the
+    /// part cap, or its count is a `u32`'s last.
+    fn full(&mut self) {
+        if len64(&self.links.rows) >= self.links.dials.part_cap || self.rows == u32::MAX {
+            self.part(false, false);
+        }
     }
 
     /// Ends the picture: [`Drop`] writes its last part, with its place. A
@@ -119,7 +197,7 @@ impl Picture<'_> {
             return;
         }
         let (link, sub) = (self.link, self.sub);
-        self.part(true);
+        self.part(true, false);
         let end = self.links.groups.get(&self.group).map_or(0, |g| g.ring.end());
         let Some(s) = self.links.subs.get_mut(&(link, sub)) else { return };
         if s.selector == ONE_READ {
@@ -135,8 +213,9 @@ impl Picture<'_> {
     }
 
     /// Writes the part being written into the subscription's queue: its
-    /// rows, and with the last part the place.
-    fn part(&mut self, last: bool) {
+    /// leading piece and its rows, and with the last part the place. `cut`
+    /// says it ends inside a row.
+    fn part(&mut self, last: bool, cut: bool) {
         let (link, sub) = (self.link, self.sub);
         let Some(s) = self.links.subs.get(&(link, sub)) else { return };
         let Some(g) = self.links.groups.get(&self.group) else { return };
@@ -154,13 +233,15 @@ impl Picture<'_> {
             }
         }
         let mut msg = Vec::with_capacity(self.links.rows.len() + 64);
-        let at = begin_snap(&mut msg, sub, self.first, last, &place);
+        let part = SnapPart { first: self.first, last, cut, piece: self.piece };
+        let at = begin_part(&mut msg, sub, part, &place);
         msg.extend_from_slice(&self.links.rows);
         // A part holds fewer rows than a `u32` counts: it is cut first.
         let _ = end_snap(&mut msg, at, self.rows);
         self.links.rows.clear();
         self.rows = 0;
         self.first = false;
+        self.piece = false;
         self.links.enqueue(link, sub, Item::Msg(msg));
     }
 }
@@ -170,4 +251,20 @@ impl Drop for Picture<'_> {
     fn drop(&mut self) {
         self.finish();
     }
+}
+
+/// A position's bytes: its epoch and its sequence, each a `varint`.
+fn position_len(v: Version) -> u64 {
+    u64::from(varint_len(u64::from(v.epoch())) + varint_len(v.seq()))
+}
+
+/// The bytes of `bytes` holding `n` bytes: their length, then them.
+fn bytes_len(n: u64) -> u64 {
+    u64::from(varint_len(n)) + n
+}
+
+/// The most bytes a piece may hold in `room` bytes, its length among them.
+/// It may fall one short of the most, where the length's own size steps.
+fn piece_room(room: u64) -> u64 {
+    room.saturating_sub(u64::from(varint_len(room)))
 }
