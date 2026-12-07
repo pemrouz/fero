@@ -21,10 +21,10 @@
 // **Marks** (SHAPES 7.5 field 14; server/derive/DESIGN.md 3). A deriver's write sets bit 6 of
 // its kind byte (`marked`): the ask's stream is the reader's, bit 63 set, and its number the
 // mark. The stream is not in the item's bytes, so `checkMark` holds the rule that the two
-// agree, for the reader of the whole ask (C3). A **bare mark** is an item of its own: the kind
-// byte 0x48 (record kind 2, bit 6, change type 0, no `at`, no more flags), then its output slot
-// as a u16, with no key, change or guard. `readAskItem` reads either form, as wire's
-// `ask_item`; `readAskWrite` reads a write alone and refuses a bare mark (BadKind).
+// agree, for the reader and the writer of the whole ask (C3). A **bare mark** is an item of its
+// own: the kind byte 0x48 (record kind 2, bit 6, change type 0, no `at`, no more flags), then
+// its output slot as a u16, with no key, change or guard. `readAskItem` reads either form, as
+// wire's `ask_item`; `readAskWrite` reads a write alone and refuses a bare mark (BadKind).
 import { Reader, Writer, Refused } from './num.ts'
 import { SLOTS } from './slot.ts'
 import { readText, putText } from './text.ts'
