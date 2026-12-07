@@ -258,13 +258,15 @@ export const STAGE_MAX = 2
 /**
  * A stage (an ASK's field 11, an ANSWER's field 2), read: past 2 is a code 11.6 does not name
  * (BadCode); 1 and 2 are named but not built, so until they are the field is 0 and they do not
- * decode (NotZero), as wire reads it.
+ * decode (NotZero), as wire reads it. A refused read leaves the reader where it was.
  */
 export const readStage = (r: Reader): number => {
+  const at = r.at
   const stage = r.u8()
+  if (stage === 0) return stage
+  r.at = at
   if (stage > STAGE_MAX) throw new Refused('BadCode', `stage ${stage}`)
-  if (stage !== 0) throw new Refused('NotZero', `stage ${stage}, not built yet`)
-  return stage
+  throw new Refused('NotZero', `stage ${stage}, not built yet`)
 }
 
 /** A stage to write: refused as readStage refuses it. */
