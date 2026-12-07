@@ -663,7 +663,14 @@ rules, each written before its code.
   calls' count, five instructions, in each of the three builds gate 9
   reads (DESIGN 2.5, point 3). While calls run, an ask from
   outside walks them once: a run's stream is compared first, then
-  whether its handler has ended, then its name's bytes.
+  whether its handler has ended, then its name's bytes. Before the walk
+  the ask's own partition name is read from its row key, whether or not
+  a run has its stream: the first running call costs a taken plain write
+  about 244 instructions as built, counted outside the repo. A cut of
+  that read was counted under a rule written first and not kept (DESIGN
+  2.5, "The walk an outside ask pays"). When a run leaves, every staying
+  run's name is copied, so the names sit end to end: a cost named there
+  too, with no number.
 - **The control.** With `stream-numbers.16` off for a whole run the
   kernel is the leader-path page's control `ka-c0`. Off in a run of
   `kag-c0` it is that page's plant s19.
