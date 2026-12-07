@@ -1,0 +1,8 @@
+= {"form":"tape-event","event":{"kind":"listen","resource":"3","on":true,"fields":"0101010161"}}
+0c                       # SHAPES 10.4 field 1 kind: 12, a listen (11.10)
+07                       # SHAPES 10.4 field 2 length: varint, 7 bytes of body
+03                       # SHAPES 10.4 body: call 7's input, 10.1: the resource number varint, 3
+01                       # SHAPES 10.4 body: call 7's input: u8 1, something listens
+01                       # SHAPES 10.4 body: call 7's input: a varint count of fields, 1
+01                       # SHAPES 10.4 body: the field path as 5.1 draws it: a varint count of steps, 1
+01 01 61                 # SHAPES 10.4 body: the field path: step tag 1 text, then text "a"

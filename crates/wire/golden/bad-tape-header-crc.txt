@@ -1,0 +1,8 @@
+= {"form":"tape-header","refused":"HeaderCrc"}
+f5 46 45 52              # SHAPES 6.2 field 1 magic: "a fero v5 file"
+03                       # SHAPES 6.2 field 2 file kind: 3, a recorder tape (11.4)
+01 00                    # SHAPES 6.2 field 3 format version: u16, 1, as SHAPES 10.4 gives for slice 1
+00                       # SHAPES 6.2 field 4 reserved: zero
+03 00 00 00 00 00 00 00  # SHAPES 6.2 field 5 lease epoch: u64, 3; under a world, the life (10.4)
+01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10  # SHAPES 6.2 field 6 member id: 16 bytes; under a world, the world's id for the server
+ce 99 b8 3a              # SHAPES 6.2 field 7 checksum: crc over fields 1 to 6, 0x3ab899cf, with its lowest bit flipped; refused

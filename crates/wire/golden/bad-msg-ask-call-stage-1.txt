@@ -1,0 +1,19 @@
+= {"form":"ask","refused":"NotZero"}
+20                                               # SHAPES 7.2 field 1 verb: 0x20, ASK (11.1)
+00                                               # SHAPES 7.2 field 2 flags: none
+2d 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 45 bytes of body
+03                                               # SHAPES 7.5 ASK field 1 ask number: 3
+02                                               # SHAPES 7.5 ASK field 2 ask kind: 2, call
+07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 7.5 ASK field 3 resource id: id16
+09 00 00 00 00 00 00 00                          # SHAPES 7.5 ASK field 5 stream: u64, 0x9
+04                                               # SHAPES 7.5 ASK field 6 number: 4
+02                                               # SHAPES 7.5 ASK field 7 floor: 2
+00                                               # SHAPES 7.5 ASK field 8 copy number: 0
+88 27                                            # SHAPES 7.5 ASK field 9 time left: 5000 ms
+03                                               # SHAPES 7.5 ASK field 10 number before: 3
+01                                               # SHAPES 7.5 ASK field 11 stage wanted: 1
+01 01 02 75 31                                   # SHAPES 7.5 ASK field 12 path: the row key's list, 1 step
+00                                               # SHAPES 7.5 ASK field 12 path: the field path's list, 0 steps
+00                                               # SHAPES 7.5 ASK field 13 count: 0
+03 61 64 64                                      # SHAPES 7.5 ASK field 18 call: method, text, "add"
+01                                               # SHAPES 7.5 ASK field 18 call: argument, a value as SHAPES 4

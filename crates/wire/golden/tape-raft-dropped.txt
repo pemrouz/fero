@@ -1,0 +1,12 @@
+= {"form":"tape-event","event":{"kind":"raft","group":{"resource":"00000000000000000000000000000000","group":"1"},"fact":"6","index":"5","term":"0","target":"0","entries":{"first":"40","count":"1"},"no_batch":"00"}}
+12                       # SHAPES 10.4 field 1 kind: 18, a Raft fact (11.10)
+20                       # SHAPES 10.4 field 2 length: varint, 32 bytes of body
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  # SHAPES 10.4 body: group, SHAPES 2: the resource id, 16 bytes, zero as in the simulator
+01 00                    # SHAPES 10.4 body: group, SHAPES 2: the group number u16, 1
+06                       # SHAPES 10.4 body: the fact code u8, 6, dropped
+05                       # SHAPES 10.4 body: its index varint, 5
+00                       # SHAPES 10.4 body: its term varint, 0
+00                       # SHAPES 10.4 body: its target varint, 0
+28 00 00 00 00 00 00 00  # SHAPES 10.4 body: its entries, a journal pointer: first chain number u64, 40
+01                       # SHAPES 10.4 body: its entries: count varint, 1: the remaining tail's one batch, at index 5
+00                       # SHAPES 10.4 body: the tail's entries that hold no batch: count varint, 0: none

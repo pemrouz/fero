@@ -3,7 +3,7 @@
 //! | # | Field | Bytes | When |
 //! |---|---|---|---|
 //! | 1 | ask number | `varint` | always |
-//! | 2 | stage | `u8`, 0 to 2 (11.6) | always |
+//! | 2 | stage | `u8`, 0 until stages 1 and 2 are built (11.6) | always |
 //! | 3 | code | `u8`: 0 done, else a refusal code (11.7) | always |
 //! | 4 | version | a position | flag bit 3 |
 //! | 5 | skipped | flag bit 0, no byte | |
@@ -19,9 +19,10 @@
 //! ask. **One legal form**: bits 0, 2 and 3 only with code 0; bit 0 with
 //! bit 3 clear; bits 2 and 3 not both; bit 1 never with `wrong-cluster`
 //! (124), since a failed check is answered with it clear. Flags that do not
-//! fit are refused ([`Refused::BadFlags`]). A refusal code is not checked
-//! against 11.7's list, as a record's outcome code is not: it decides only
-//! which of fields 6 to 9 follow.
+//! fit are refused ([`Refused::BadFlags`]). The code is 0 or one of the 72
+//! 11.7 names ([`is_named`]), else [`Refused::BadCode`]: the code says
+//! which of fields 6 to 9 follow, so it is must-understand (SHAPES 7.5
+//! field 3, 11.11), and a new code comes with a new protocol version.
 //!
 //! **Field 12**, in order: the resource id (`id16`); the protocol version
 //! (`u8`); the home group's incarnation (`varint`); the method table, a
@@ -31,15 +32,26 @@
 //! ([`Refused::NotZero`]); the groups, a `varint` count, each a group
 //! number (`u16`), an incarnation (`varint`), a `varint` count of members,
 //! each a peer id (`u64`), a member id (`id16`) and an address (`text`),
-//! then the leader hint, a member index (`u8`), 255 for none. A layout's
-//! runs each hold a slot or more, rise, do not overlap and end by slot
-//! 4,095 ([`Refused::BadLayout`]); a leader hint is below its group's count
-//! of members, or 255 ([`Refused::BadCode`]).
+//! then the leader hint, a member index (`u8`), 255 for none.
+//!
+//! **The layout's one legal form** (SHAPES 7.5 field 12): the client's
+//! whole map. Section 8's slot table leaves out the slots of the home
+//! group, group 0; field 12 does not, since a map that could name group
+//! 0's slots or leave them out would have two forms, and the client routes
+//! from it with no rule for gaps. Its runs cover slots 0 to 4,095 once
+//! each, in order, from slot 0, each holding a slot or more; two runs next
+//! to each other name two groups, since one group's two runs would be a
+//! second form of one run; the groups' numbers strictly rise; and every
+//! run names a group the list holds. A group's members strictly rise by
+//! peer id, so one group has one form and its leader hint one index (a
+//! builder's reading, sent to SHAPES). Any other layout is refused
+//! ([`Refused::BadLayout`]). A leader hint is below its group's count of
+//! members, or 255 ([`Refused::BadCode`]).
 
 use alloc::vec::Vec;
 
 use crate::frame::{begin_message, end_message, ANSWER};
-use crate::num::{put_u16, put_u64, put_varint, Reader};
+use crate::num::{ix, put_u16, put_u64, put_varint, Reader};
 use crate::slot::SLOTS;
 use crate::text::put_text;
 use crate::value::Keys;
@@ -61,6 +73,13 @@ pub const DONE: u8 = 0;
 pub const WRONG_CLUSTER: u8 = 124;
 /// A leader hint that names no member.
 pub const NO_LEADER_HINT: u8 = 255;
+
+/// Whether a code is 0, done, or one of the 72 refusal codes SHAPES 11.7
+/// names.
+#[must_use]
+pub const fn is_named(code: u8) -> bool {
+    matches!(code, 0..=26 | 50..=59 | 70..=75 | 90..=93 | 100..=109 | 120..=128 | 140..=146)
+}
 
 /// Whether a code carries field 6, retry after: `no-leader`, `moved`,
 /// `retry` and the "not now" codes, 70 to 89.
@@ -292,7 +311,7 @@ impl<'a> Reader<'a> {
     fn member(&mut self) -> Result<Member<'a>, Refused> {
         let mut r = *self;
         let peer = r.u64()?;
-        let id = r.id16()?;
+        let id = r.take16()?;
         let address = r.text()?;
         *self = r;
         Ok(Member { peer, id, address })
@@ -305,8 +324,14 @@ impl<'a> Reader<'a> {
         let incarnation = r.varint()?;
         let count = r.varint()?;
         let first = r;
+        // The members strictly rise by peer id: one group, one form.
+        let mut before: Option<u64> = None;
         for _ in 0..count {
-            r.member()?;
+            let peer = r.member()?.peer;
+            if before.is_some_and(|b| peer <= b) {
+                return Err(Refused::BadLayout);
+            }
+            before = Some(peer);
         }
         let members = Members { left: count, r: Reader::new(r.since(first)) };
         let leader = r.u8()?;
@@ -322,33 +347,61 @@ impl<'a> Reader<'a> {
     ///
     /// # Errors
     /// [`Refused::NotZero`] for a method count or a slot version that is
-    /// not 0; [`Refused::BadLayout`] for a run of no slot, runs that do not
-    /// rise or overlap, or a run past slot 4,095; [`Refused::BadCode`] for a
-    /// leader hint past its members; and as the readers of each part.
+    /// not 0; [`Refused::BadLayout`] for a layout in any form but its one
+    /// legal form (a run of no slot, a gap, an overlap, a run past slot
+    /// 4,095, a layout that ends short, two touching runs of one group,
+    /// groups whose numbers do not strictly rise, a group whose members do
+    /// not strictly rise by peer id, or a run whose group is
+    /// not listed); [`Refused::BadCode`] for a leader hint past its
+    /// members; and as the readers of each part.
     pub fn check_answer(&mut self) -> Result<CheckAnswer<'a>, Refused> {
         let mut r = *self;
-        let resource = r.id16()?;
+        let resource = r.take16()?;
         let version = r.u8()?;
         let incarnation = r.varint()?;
         if r.varint()? != 0 {
             return Err(Refused::NotZero);
         }
+        // The runs: each starts where the last ended, from slot 0, holds a
+        // slot or more, and names another group than the run before it;
+        // the last ends at slot 4,095. So the layout covers every slot once,
+        // in the one form with no run split in two.
         let runs = r.varint()?;
         let first = r;
         let mut next = 0u64;
+        let mut before: Option<u16> = None;
         for _ in 0..runs {
             let run = r.layout_run()?;
-            let end = u64::from(run.first) + run.len;
-            if run.len == 0 || u64::from(run.first) < next || end > u64::from(SLOTS) {
+            if u64::from(run.first) != next || run.len == 0 || run.len > u64::from(SLOTS) - next {
                 return Err(Refused::BadLayout);
             }
-            next = end;
+            if before == Some(run.group) {
+                return Err(Refused::BadLayout);
+            }
+            before = Some(run.group);
+            next += run.len;
+        }
+        if next != u64::from(SLOTS) {
+            return Err(Refused::BadLayout);
         }
         let layout = Layout { left: runs, r: Reader::new(r.since(first)) };
+        // The groups, their numbers strictly rising; each run's group is
+        // one of them. A group's number is a `u16`, so one bit a number
+        // marks it listed.
         let count = r.varint()?;
         let first = r;
+        let mut listed = [0u64; 1024];
+        let mut last: Option<u16> = None;
         for _ in 0..count {
-            r.group_read()?;
+            let g = r.group_read()?;
+            if last.is_some_and(|l| g.number <= l) {
+                return Err(Refused::BadLayout);
+            }
+            last = Some(g.number);
+            listed[ix(u32::from(g.number >> 6))] |= 1 << (g.number & 63);
+        }
+        if layout.into_iter().any(|run| listed[ix(u32::from(run.group >> 6))] & (1 << (run.group & 63)) == 0) {
+            return Err(Refused::BadLayout);
         }
         let groups = Groups { left: count, r: Reader::new(r.since(first)) };
         let bytes = r.since(*self);
@@ -362,7 +415,7 @@ impl<'a> Reader<'a> {
 pub struct Answer<'a> {
     /// Field 1: which ask this answers.
     pub ask: u64,
-    /// Field 2: the stage, 0 to 2.
+    /// Field 2: the stage, 0 until stages 1 and 2 are built.
     pub stage: u8,
     /// Field 3: 0 done, else a refusal code.
     pub code: u8,
@@ -433,9 +486,10 @@ pub fn put_answer(out: &mut Vec<u8>, a: &Answer<'_>) -> Result<(), Refused> {
 ///
 /// # Errors
 /// [`Refused::BadFlags`] for flags that do not fit the code, or each other;
-/// [`Refused::BadCode`] for a stage past 2; [`Refused::Trailing`] for bytes
-/// after the last field; and as [`Reader::check_answer`] and the readers of
-/// each field.
+/// [`Refused::BadCode`] for a stage past 2 or a code 11.7 does not name;
+/// [`Refused::NotZero`] for stage 1 or 2, not built yet;
+/// [`Refused::Trailing`] for bytes after the last field; and as
+/// [`Reader::check_answer`] and the readers of each field.
 pub fn answer<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Answer<'a>, Refused> {
     let mut r = Reader::new(body);
     let ask = r.varint()?;
@@ -443,7 +497,15 @@ pub fn answer<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Answer<'
     if stage > crate::ask::STAGE_MAX {
         return Err(Refused::BadCode);
     }
+    // Stages 1 and 2 are named but not built: until they are, the stage
+    // is 0 and they do not decode (SHAPES 11.6).
+    if stage != 0 {
+        return Err(Refused::NotZero);
+    }
     let code = r.u8()?;
+    if !is_named(code) {
+        return Err(Refused::BadCode);
+    }
     let done_only = SKIPPED | HAS_RESULT | HAS_VERSION;
     if (code != DONE && flags & done_only != 0)
         || (flags & SKIPPED != 0 && flags & HAS_VERSION != 0)

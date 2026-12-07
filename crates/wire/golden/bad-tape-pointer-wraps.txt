@@ -1,0 +1,5 @@
+= {"form":"tape-event","refused":"TooBig"}
+02                       # SHAPES 10.4 field 1 kind: 2, journal pointer (11.10)
+09                       # SHAPES 10.4 field 2 length: varint, 9 bytes of body
+ff ff ff ff ff ff ff ff  # SHAPES 10.4 body: first chain number u64, 2^64 - 1, the last
+02                       # SHAPES 10.4 body: count varint, 2: the second row would be past the last chain number; refused

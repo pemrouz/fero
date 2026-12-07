@@ -1,0 +1,4 @@
+= {"form":"tape-event","refused":"Field(LongVarint)"}
+0a                       # SHAPES 10.4 field 1 kind: 10, link down (11.10)
+84 00                    # SHAPES 10.4 field 2 length: varint 4 in two bytes, not its shortest form (SHAPES 1); refused
+02 00 00 00              # SHAPES 10.4 body: link u32, 2

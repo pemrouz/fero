@@ -1,0 +1,6 @@
+= {"form":"end","sub":"1","code":"107","where":null,"earliest":null}
+33           # SHAPES 7.2 field 1 verb: 0x33, END (11.1)
+00           # SHAPES 7.2 field 2 flags: none named; zero
+02 00 00 00  # SHAPES 7.2 field 3 length: u32, 2 bytes of body
+01           # SHAPES 7.6 END field 1 sub number: 1
+6b           # SHAPES 7.6 END field 2 code: 107, view-too-big (11.7)

@@ -59,8 +59,11 @@ const CASES: &[&str] = &[
     "bad-msg-hello-role-3",
     "bad-msg-hello-client-member",
     "bad-msg-hello-flags",
+    "bad-msg-hello-trailing",
     "msg-ping",
     "msg-ping-draining-retiring",
+    "msg-ping-draining",
+    "msg-ping-retiring",
     "bad-msg-ping-flag-2",
     "bad-msg-ping-trailing",
     "msg-ask-write",
@@ -72,6 +75,8 @@ const CASES: &[&str] = &[
     "bad-msg-ask-kind-3",
     "bad-msg-ask-kind-4",
     "bad-msg-ask-stage-3",
+    "bad-msg-ask-write-stage-1",
+    "bad-msg-ask-write-stage-2",
     "bad-msg-ask-write-count-2",
     "bad-msg-ask-write-path",
     "bad-msg-ask-mark-plain-stream",
@@ -83,41 +88,85 @@ const CASES: &[&str] = &[
     "bad-msg-ask-call-root-number",
     "bad-msg-ask-hint-no-check",
     "bad-msg-ask-hint-resource",
+    "bad-msg-ask-hint-number",
+    "bad-msg-ask-hint-floor",
+    "bad-msg-ask-hint-before",
+    "bad-msg-ask-hint-row",
+    "bad-msg-ask-hint-path",
+    "bad-msg-ask-hint-count-1",
+    "bad-msg-ask-call-root-floor",
+    "bad-msg-ask-call-root-before",
+    "bad-msg-ask-call-arg-key-twice",
+    "bad-msg-ask-mark-stage-2",
+    "bad-msg-ask-call-stage-1",
+    "bad-msg-ask-hint-stage-1",
     "msg-answer-done",
     "msg-answer-skipped",
     "msg-answer-result",
-    "msg-answer-received",
     "msg-answer-moved",
     "msg-answer-no-leader",
     "msg-answer-busy",
     "msg-answer-conflict",
     "msg-answer-rule",
     "msg-answer-gap",
+    "msg-answer-fenced",
+    "msg-answer-retry",
+    "msg-answer-read-only",
+    "msg-answer-threw",
+    "msg-answer-invalid",
+    "msg-answer-schema",
+    "msg-answer-wrong-cluster",
+    "msg-answer-unknown",
+    "msg-answer-timeout",
     "msg-answer-hint",
     "msg-answer-conflict-check",
+    "msg-answer-hint-three-runs",
+    "msg-answer-hint-group-300",
     "bad-msg-answer-skipped-refused",
     "bad-msg-answer-version-refused",
     "bad-msg-answer-skipped-version",
     "bad-msg-answer-result-version",
     "bad-msg-answer-check-wrong-cluster",
     "bad-msg-answer-stage-3",
+    "bad-msg-answer-stage-1",
+    "bad-msg-answer-stage-2",
     "bad-msg-answer-trailing",
+    "bad-msg-answer-result-refused",
+    "bad-msg-answer-result-key-twice",
+    "bad-msg-answer-code-27",
+    "bad-msg-answer-code-69",
+    "bad-msg-answer-code-147",
+    "bad-msg-answer-code-255",
+    "bad-msg-answer-code-76",
+    "bad-msg-answer-code-89",
     "bad-msg-answer-check-methods",
     "bad-msg-answer-slot-version",
     "bad-msg-answer-run-empty",
     "bad-msg-answer-runs-overlap",
     "bad-msg-answer-runs-fall",
     "bad-msg-answer-run-past-4095",
+    "bad-msg-answer-run-len-huge",
+    "bad-msg-answer-runs-none",
+    "bad-msg-answer-runs-gap",
+    "bad-msg-answer-runs-short",
+    "bad-msg-answer-runs-one-group-twice",
+    "bad-msg-answer-run-group-unlisted",
+    "bad-msg-answer-run-group-64",
+    "bad-msg-answer-groups-fall",
+    "bad-msg-answer-groups-twice",
+    "bad-msg-answer-members-fall",
+    "bad-msg-answer-member-twice",
     "bad-msg-answer-leader",
     "msg-sub-cursor",
     "msg-sub-from-now",
     "msg-sub-one-read",
-    "msg-sub-partition",
     "msg-sub-log",
+    "bad-msg-sub-partition",
     "bad-msg-sub-selector-4",
     "bad-msg-sub-mode-3",
     "bad-msg-sub-one-read-log",
     "bad-msg-sub-key-empty",
+    "bad-msg-sub-one-read-two-steps",
     "bad-msg-sub-flag",
     "bad-msg-sub-cursor-twice",
     "bad-msg-sub-trailing",
@@ -130,17 +179,31 @@ const CASES: &[&str] = &[
     "bad-msg-snap-row-two-values",
     "bad-msg-snap-row-no-key",
     "bad-msg-snap-flag",
+    "bad-msg-snap-trailing",
+    "bad-msg-snap-first-empty",
+    "bad-msg-snap-middle-empty",
+    "bad-msg-snap-row-key-twice",
     "msg-delta",
     "msg-delta-one",
     "bad-msg-delta-no-slot",
     "bad-msg-delta-no-run",
+    "bad-msg-delta-run-empty",
     "bad-msg-delta-record-kind-3",
     "bad-msg-delta-runs-past",
+    "bad-msg-delta-trailing",
     "msg-end",
     "msg-end-backpressure",
     "msg-end-moved",
     "msg-end-expired",
+    "msg-end-retry",
+    "msg-end-bad-cursor",
+    "msg-end-redeployed",
+    "msg-end-view-too-big",
     "bad-msg-end-code-50",
+    "bad-msg-end-code-0",
+    "bad-msg-end-code-103",
+    "bad-msg-end-code-108",
+    "bad-msg-end-code-144",
     "bad-msg-end-expired-no-slot",
     "bad-msg-end-trailing",
 ];
@@ -195,6 +258,11 @@ fn record(rec: &Record<'_>) -> String {
         Body::Mark { numbers, slot } => (Some(numbers), format!("[\"mark\",{}]", num(slot))),
         Body::Skipped { kind } => (None, format!("[\"skipped\",{}]", num(kind))),
     };
+    // The record's reader keeps bit 6 and the stream's bit 63 together;
+    // a file whose two disagreed would print a mark its stream denies.
+    if let Some(n) = numbers {
+        assert_eq!(mark, n.is_mark(), "bit 6 against the stream's bit 63");
+    }
     let numbers = opt(numbers, |n| {
         format!("{{\"stream\":{},\"number\":{},\"floor\":{}}}", num(n.stream), num(n.number), num(n.floor))
     });
@@ -428,38 +496,59 @@ fn every_link_file_reads_as_its_meaning_and_writes_back_or_is_refused_by_name() 
     let (mut good, mut bad) = (0, 0);
     for name in CASES {
         let text = fs::read_to_string(golden_dir().join(format!("{name}.txt"))).unwrap();
-        let bytes = bytes_of(name, &text);
-        let line = meaning_of(name, &text);
-        let (form, refused) = form_of(line);
-        assert!(
-            ["frame", "cursor", "hello", "ping", "ask", "answer", "sub", "snap", "delta", "end"].contains(&form),
-            "{name}: the form `{form}`"
-        );
-        match refused {
-            None => {
-                assert!(!name.starts_with("bad-"), "{name}: a bad file with a meaning");
-                let (read_line, back) = read(form, &bytes).unwrap_or_else(|e| panic!("{name}: refused as {e:?}"));
-                assert_eq!(read_line, line, "{name}: the bytes are read as another meaning");
-                assert_eq!(back, bytes, "{name}: what was read is written as other bytes");
-                if form != "frame" && form != "cursor" {
-                    assert!(read_line.starts_with(&format!("{{\"form\":\"{form}\"")), "{name}: another verb");
-                }
-                good += 1;
-            }
-            Some(why) => {
-                assert!(name.starts_with("bad-"), "{name}: a refusal in a good file");
-                let got = read(form, &bytes).map(|_| ()).map_err(|e| format!("{e:?}"));
-                assert_eq!(got, Err(why.to_string()), "{name}: the bytes are not refused by that name");
-                if form == "cursor" {
-                    let mut r = Reader::new(&bytes);
-                    let _ = r.cursor();
-                    assert_eq!(r.rest(), &bytes[..], "{name}: a refused read moved the reader");
-                }
-                bad += 1;
-            }
+        match check(name, meaning_of(name, &text), &bytes_of(name, &text)) {
+            Ok(true) => good += 1,
+            Ok(false) => bad += 1,
+            Err(e) => panic!("{e}"),
         }
     }
     assert!(good > 40 && bad > 60, "{good} good and {bad} bad files");
+}
+
+/// The check of one file: its bytes read as its meaning line and are
+/// written back, or are refused by the name the line gives, leaving a
+/// cursor's reader where it was. Gives whether the file is a good one, or
+/// what is wrong with it.
+fn check(name: &str, line: &str, bytes: &[u8]) -> Result<bool, String> {
+    let (form, refused) = form_of(line);
+    if !["frame", "cursor", "hello", "ping", "ask", "answer", "sub", "snap", "delta", "end"].contains(&form) {
+        return Err(format!("{name}: the form `{form}`"));
+    }
+    match refused {
+        None => {
+            if name.starts_with("bad-") {
+                return Err(format!("{name}: a bad file with a meaning"));
+            }
+            let (read_line, back) = read(form, bytes).map_err(|e| format!("{name}: refused as {e:?}"))?;
+            if read_line != line {
+                return Err(format!("{name}: the bytes are read as another meaning:\n{read_line}\n{line}"));
+            }
+            if back != bytes {
+                return Err(format!("{name}: what was read is written as other bytes"));
+            }
+            if form != "frame" && form != "cursor" && !read_line.starts_with(&format!("{{\"form\":\"{form}\"")) {
+                return Err(format!("{name}: another verb"));
+            }
+            Ok(true)
+        }
+        Some(why) => {
+            if !name.starts_with("bad-") {
+                return Err(format!("{name}: a refusal in a good file"));
+            }
+            let got = read(form, bytes).map(|_| ()).map_err(|e| format!("{e:?}"));
+            if got != Err(why.to_string()) {
+                return Err(format!("{name}: the bytes are not refused by that name, but {got:?}"));
+            }
+            if form == "cursor" {
+                let mut r = Reader::new(bytes);
+                let _ = r.cursor();
+                if r.rest() != bytes {
+                    return Err(format!("{name}: a refused read moved the reader"));
+                }
+            }
+            Ok(false)
+        }
+    }
 }
 
 #[test]
@@ -477,17 +566,25 @@ fn every_link_file_has_a_case_and_every_case_a_file() {
 
 #[test]
 fn the_check_can_fail() {
-    // A meaning line one field off, and bytes one bit off, are seen.
+    // The check passes the file as it stands, then fails it for a meaning
+    // line one field off, for each byte one bit off, for a good file named
+    // as a bad one, and for a bad file given another refusal's name.
     let text = fs::read_to_string(golden_dir().join("msg-answer-hint.txt")).unwrap();
-    let bytes = bytes_of("msg-answer-hint", &text);
-    let (line, back) = read("answer", &bytes).unwrap();
-    assert_eq!(line, meaning_of("msg-answer-hint", &text));
-    assert_ne!(line.replace("\"leader\":\"1\"", "\"leader\":\"2\""), line);
-    assert_eq!(back, bytes);
-    let mut b = bytes.clone();
-    let last = b.len() - 1;
-    b[last] = 2;
-    assert_eq!(read("answer", &b).map(|_| ()), Err(Refused::BadCode));
+    let (line, bytes) = (meaning_of("msg-answer-hint", &text), bytes_of("msg-answer-hint", &text));
+    assert_eq!(check("msg-answer-hint", line, &bytes), Ok(true));
+    let off = line.replace("\"leader\":\"1\"", "\"leader\":\"2\"");
+    assert_ne!(off, line);
+    assert!(check("msg-answer-hint", &off, &bytes).is_err());
+    for i in 0..bytes.len() {
+        let mut b = bytes.clone();
+        b[i] ^= 1;
+        assert!(check("msg-answer-hint", line, &b).is_err(), "byte {i}");
+    }
+    assert!(check("bad-msg-answer-hint", line, &bytes).is_err());
+    let text = fs::read_to_string(golden_dir().join("bad-msg-answer-leader.txt")).unwrap();
+    let (line, bytes) = (meaning_of("bad-msg-answer-leader", &text), bytes_of("bad-msg-answer-leader", &text));
+    assert_eq!(check("bad-msg-answer-leader", line, &bytes), Ok(false));
+    assert!(check("bad-msg-answer-leader", &line.replace("BadCode", "BadLayout"), &bytes).is_err());
+    assert!(check("msg-answer-leader", line, &bytes).is_err());
     assert_eq!(form_of("{\"form\":\"sub\",\"refused\":\"BadCode\"}"), ("sub", Some("BadCode")));
-    assert_eq!(form_of(meaning_of("msg-answer-hint", &text)).1, None);
 }

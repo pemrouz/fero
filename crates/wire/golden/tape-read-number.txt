@@ -1,0 +1,8 @@
+= {"form":"tape-event","event":{"kind":"read","resource":"3","room":"64","form":"2","operands":"0300ac027f"}}
+0d                       # SHAPES 10.4 field 1 kind: 13, a read of rows (11.10)
+08                       # SHAPES 10.4 field 2 length: varint, 8 bytes of body
+03                       # SHAPES 10.4 body: call 6's input, 10.1: the resource number varint, 3
+40                       # SHAPES 10.4 body: call 6's input: the buffer's size varint, 64
+02                       # SHAPES 10.4 body: call 6's input: the form u8, 2, by row number
+03                       # SHAPES 10.4 body: by number: a varint count of row numbers, 3
+00 ac 02 7f              # SHAPES 10.4 body: the row numbers, varints: 0, 300, 127

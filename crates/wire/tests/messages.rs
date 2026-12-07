@@ -11,11 +11,12 @@ mod link_common;
 use link_common::again;
 use wire::answer::{self, put_answer, put_check_answer, Answer, Group, Member, Run as LayoutRun};
 use wire::ask::{
-    begin_ask, put_ask_mark, put_ask_marked_write, put_ask_write, put_call, AskHead, AskKind, Check, Guard, NO_PATH,
+    self, begin_ask, put_ask_mark, put_ask_marked_write, put_ask_write, put_call, AskHead, AskKind, AskParts, Check,
+    Guard, Item, NO_PATH,
 };
 use wire::change::{put_change, put_key, Step, Type};
 use wire::crc::crc32;
-use wire::flow::{self, begin_delta, begin_snap, put_end, put_row, put_run, put_sub};
+use wire::flow::{self, begin_delta, begin_snap, end_snap, put_end, put_row, put_run, put_sub};
 use wire::frame::{self, begin, end_message, seal, ANSWER, ASK, CAP, DELTA, END, HELLO, PING, SNAP, SUB};
 use wire::link::{put_hello, put_ping, Hello, Ping, Role};
 use wire::num::{put_u32, put_varint};
@@ -186,21 +187,25 @@ fn corpus() -> Vec<Vec<u8>> {
     put_sub(&mut m, 4, &RES, flow::WHOLE, flow::LOG, 0, &[(7, v(0, 300))], None).unwrap();
     all.push(core::mem::take(&mut m));
 
-    // Pictures: one part, and a first and a last part.
+    // Pictures: one part, and a first and a last part. A picture's place
+    // is its rows' slots at their versions: "u1" is slot 2,035 and "u2"
+    // slot 2,470 (FNV-1a 64, low 12 bits).
     let mut key = Vec::new();
     wire::change::put_steps(&mut key, &[Step::Text("u1")]);
+    let mut key2 = Vec::new();
+    wire::change::put_steps(&mut key2, &[Step::Text("u2")]);
     let row = value(&Value::Object(vec![("a".into(), Value::Int(1))]));
-    let at = begin_snap(&mut m, 1, true, true, &[(3, v(0, 7))], 1);
+    let at = begin_snap(&mut m, 1, true, true, &[(2035, v(0, 7))]);
     put_row(&mut m, &key, v(0, 7), &row);
-    end_message(&mut m, at, 0).unwrap();
+    end_snap(&mut m, at, 1).unwrap();
     all.push(core::mem::take(&mut m));
-    let at = begin_snap(&mut m, 1, true, false, &[], 2);
+    let at = begin_snap(&mut m, 1, true, false, &[]);
     put_row(&mut m, &key, v(0, 7), &row);
-    put_row(&mut m, &key, v(0, 8), &value(&Value::Null));
-    end_message(&mut m, at, 0).unwrap();
+    put_row(&mut m, &key2, v(1, 3), &value(&Value::Null));
+    end_snap(&mut m, at, 2).unwrap();
     all.push(core::mem::take(&mut m));
-    let at = begin_snap(&mut m, 1, false, true, &[(3, v(0, 9)), (4, v(0, 1))], 0);
-    end_message(&mut m, at, 0).unwrap();
+    let at = begin_snap(&mut m, 1, false, true, &[(2035, v(0, 7)), (2470, v(1, 3))]);
+    end_snap(&mut m, at, 0).unwrap();
     all.push(core::mem::take(&mut m));
 
     // A DELTA of two runs: a change, then a deriver's bare mark.
@@ -211,7 +216,9 @@ fn corpus() -> Vec<Vec<u8>> {
     put_change_record(&mut recs, 7, &Numbers { stream: 9, number: 4, floor: 2 }, &c);
     let split = recs.len();
     put_mark_record(&mut recs, 8, &Numbers { stream: DERIVER, number: 77055, floor: 76801 }, 9);
-    let at = begin_delta(&mut m, 1, &[(3, v(0, 7)), (9, v(0, 8))], 2);
+    // The slots touched are the records' own: the mark's output slot 9 at
+    // sequence 8, and "u1"'s slot 2,035 at sequence 7.
+    let at = begin_delta(&mut m, 1, &[(9, v(0, 8)), (2035, v(0, 7))], 2);
     put_run(&mut m, 1_700_000_000_000, 1);
     m.extend_from_slice(&recs[..split]);
     put_run(&mut m, 12, 1);
@@ -313,6 +320,268 @@ fn seeded_cuts_and_insertions_are_read_strictly() {
     assert!(read > 200 && refused > 10_000, "{read} read, {refused} refused");
 }
 
+/// Huge whole numbers put in at every place of every message, in place of
+/// one or two bytes or beside them: a byte change or a cut never makes a
+/// varint of ten bytes, and a count or a length near 2^64 is where a sum
+/// overflows. Each is refused by name or read in its one legal form; none
+/// panics.
+#[test]
+fn huge_numbers_anywhere_are_read_strictly() {
+    let (mut read, mut refused) = (0u32, 0u32);
+    for bytes in corpus() {
+        for i in 6..bytes.len() {
+            for n in [u64::MAX, u64::MAX - 100, 1 << 63, 1 << 53, 1 << 32, 1 << 16, 4097] {
+                let mut huge = Vec::new();
+                put_varint(&mut huge, n);
+                for cut in 0..3 {
+                    let mut bad = bytes.clone();
+                    let end = (i + cut).min(bad.len());
+                    bad.splice(i..end, huge.iter().copied());
+                    match again(&fixed(bad.clone())) {
+                        Ok(back) => {
+                            assert_eq!(back, fixed(bad), "read in another form");
+                            read += 1;
+                        }
+                        Err(_) => refused += 1,
+                    }
+                }
+            }
+        }
+    }
+    assert!(read > 100 && refused > 10_000, "{read} read, {refused} refused");
+}
+
+/// A layout run's length near 2^64, or a first slot past 4,095, is refused
+/// by name: the sum of the first slot and the length is never made. Each
+/// layout is one run, or a run of slots 0 to 2,047 then the run tried.
+#[test]
+fn a_layout_run_of_any_length_is_refused_not_a_panic() {
+    let tried = [
+        (4095u16, u64::MAX - 100),
+        (0, u64::MAX),
+        (1, u64::MAX),
+        (2048, u64::MAX - 100),
+        (4096, 1),
+        (u16::MAX, u64::MAX),
+    ];
+    for (first, len) in tried.into_iter().chain([(2048, 2048)]) {
+        for lead in [false, true] {
+            // Fields 1 to 3 and 11, then field 12: the resource, version 1,
+            // incarnation 0, no method, the runs, then groups 0 and 1 of no
+            // member.
+            let mut b = vec![3, 0, 0, 0];
+            b.extend_from_slice(&RES);
+            b.extend_from_slice(&[1, 0, 0, if lead { 2 } else { 1 }]);
+            if lead {
+                b.extend_from_slice(&[0, 0, 0x80, 0x10, 0, 0, 0, 0, 0, 0]);
+            }
+            b.extend_from_slice(&first.to_le_bytes());
+            put_varint(&mut b, len);
+            b.extend_from_slice(&[1, 0, 0, 0, 0, 0]);
+            b.extend_from_slice(&[2, 0, 0, 0, 0, 255, 1, 0, 0, 0, 255]);
+            let got = again(&msg(ANSWER, answer::HAS_CHECK, &b));
+            if lead && (first, len) == (2048, 2048) {
+                // The legal layout these bytes are drawn from.
+                assert!(got.is_ok());
+            } else {
+                assert_eq!(got, Err(Refused::BadLayout), "first {first}, length {len}, lead {lead}");
+            }
+        }
+    }
+}
+
+/// An `ANSWER` reads with code 0 or each of the 72 codes SHAPES 11.7
+/// names, each with the fields its code calls for, and with no other code.
+#[test]
+fn an_answer_takes_each_code_eleven_seven_names_and_no_other() {
+    // 11.7's blocks, as the page lists them, name by name.
+    let names: [&[u8]; 7] = [
+        &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26],
+        &[50, 51, 52, 53, 54, 55, 56, 57, 58, 59],
+        &[70, 71, 72, 73, 74, 75],
+        &[90, 91, 92, 93],
+        &[100, 101, 102, 103, 104, 105, 106, 107, 108, 109],
+        &[120, 121, 122, 123, 124, 125, 126, 127, 128],
+        &[140, 141, 142, 143, 144, 145, 146],
+    ];
+    assert_eq!(names.iter().map(|b| b.len()).sum::<usize>(), 72);
+    for code in 0..=u8::MAX {
+        let named = code == 0 || names.iter().any(|b| b.contains(&code));
+        assert_eq!(answer::is_named(code), named, "code {code}");
+        let mut m = Vec::new();
+        let a = Answer {
+            ask: 3,
+            stage: 0,
+            code,
+            version: None,
+            skipped: false,
+            retry_after: None,
+            moved_to: None,
+            current: None,
+            reason: None,
+            result: None,
+            methods: 0,
+            check: None,
+        };
+        put_answer(&mut m, &a).unwrap();
+        let got = again(&m);
+        if named {
+            assert_eq!(got, Ok(m), "code {code}");
+        } else {
+            assert_eq!(got, Err(Refused::BadCode), "code {code}");
+        }
+    }
+}
+
+/// An object with the key `a` twice, and its twin with `a` and `b`.
+const TWICE: [u8; 8] = [0x08, 2, 1, b'a', 0x01, 1, b'a', 0x01];
+const A_AND_B: [u8; 8] = [0x08, 2, 1, b'a', 0x01, 1, b'b', 0x01];
+
+/// A key twice in an object is refused by name in each message that holds
+/// a value: a call's argument, an answer's result, a picture's row and a
+/// `DELTA`'s record. Each is drawn first with keys `a` and `b`, which
+/// reads, so the refusal is the key twice alone.
+#[test]
+fn a_key_twice_is_refused_in_each_message_that_holds_a_value() {
+    let call = |arg: &[u8]| {
+        let mut m = Vec::new();
+        let mut path = Vec::new();
+        put_key(&mut path, &[Step::Text("u1")], &[]);
+        let at = begin_ask(&mut m, &AskHead { path: &path, ..ask_head(AskKind::Call, 0) });
+        put_call(&mut m, "add", arg);
+        end_message(&mut m, at, 0).unwrap();
+        m
+    };
+    let result = |value: &[u8]| {
+        let mut m = Vec::new();
+        let a = Answer {
+            ask: 3,
+            stage: 0,
+            code: 0,
+            version: None,
+            skipped: false,
+            retry_after: None,
+            moved_to: None,
+            current: None,
+            reason: None,
+            result: Some(value),
+            methods: 0,
+            check: None,
+        };
+        put_answer(&mut m, &a).unwrap();
+        m
+    };
+    let row = |value: &[u8]| {
+        let mut m = Vec::new();
+        let mut key = Vec::new();
+        wire::change::put_steps(&mut key, &[Step::Text("u1")]);
+        let at = begin_snap(&mut m, 1, true, false, &[]);
+        put_row(&mut m, &key, v(0, 7), value);
+        end_snap(&mut m, at, 1).unwrap();
+        m
+    };
+    // A record's change is read before it is written, so the twice form is
+    // made from the good one's bytes: `b` becomes `a`. A DELTA's records
+    // are not a batch, so no checksum of their own changes.
+    let mut change = Vec::new();
+    put_change(&mut change, &[Step::Text("u1")], &[], None, Some(&A_AND_B));
+    let c = Reader::new(&change).change(Type::Insert, false, &mut Keys::new()).unwrap();
+    let mut recs = Vec::new();
+    put_change_record(&mut recs, 7, &Numbers { stream: 9, number: 4, floor: 2 }, &c);
+    let mut delta = Vec::new();
+    let at = begin_delta(&mut delta, 1, &[(2035, v(0, 7))], 1);
+    put_run(&mut delta, 0, 1);
+    delta.extend_from_slice(&recs);
+    end_message(&mut delta, at, 0).unwrap();
+    let twice_delta = {
+        let at = delta.windows(A_AND_B.len()).position(|w| w == A_AND_B).unwrap();
+        let mut d = delta.clone();
+        d[at + 6] = b'a';
+        assert_eq!(d[at..at + 8], TWICE);
+        d
+    };
+    for (good, bad) in [
+        (call(&A_AND_B), call(&TWICE)),
+        (result(&A_AND_B), result(&TWICE)),
+        (row(&A_AND_B), row(&TWICE)),
+        (delta, twice_delta),
+    ] {
+        assert_eq!(again(&good), Ok(good.clone()));
+        assert_eq!(again(&bad), Err(Refused::DuplicateKey), "{bad:02x?}");
+    }
+}
+
+/// An ask's parts, the fields the judge reads, are the ask's own for a
+/// write whose item is a write, and there are none for a bare mark, a call
+/// or a hint.
+#[test]
+fn an_asks_parts_are_its_fields_for_a_write_alone() {
+    let read = |bytes: &[u8], each: &mut dyn FnMut(ask::Ask<'_>)| {
+        let msg = Reader::new(bytes).message().unwrap();
+        assert_eq!(msg.verb, ASK);
+        each(ask::ask(msg.flags, msg.body, &mut Keys::new()).unwrap());
+    };
+    let mut asks = 0;
+    for bytes in corpus().iter().filter(|m| m[0] == ASK) {
+        read(bytes, &mut |a| {
+            asks += 1;
+            match a.item {
+                Some(Item::Write(write)) => {
+                    let want = AskParts {
+                        stream: a.stream,
+                        number: a.number,
+                        floor: a.floor,
+                        copy: a.copy,
+                        before: a.before,
+                        count: a.count,
+                        write,
+                    };
+                    assert_eq!(a.parts(), Some(want));
+                }
+                _ => assert_eq!(a.parts(), None),
+            }
+        });
+    }
+    assert!(asks >= 6, "{asks} asks");
+}
+
+/// A refused read of a message's head, or of a resource check's answer,
+/// leaves the reader where it was: each byte of the corpus changed three
+/// ways, and each cut.
+#[test]
+fn a_refused_message_or_check_answer_leaves_the_reader_where_it_was() {
+    let unmoved = |bytes: &[u8], read: &dyn Fn(&mut Reader<'_>) -> bool| {
+        let mut r = Reader::new(bytes);
+        if !read(&mut r) {
+            assert!(core::ptr::eq(r.rest(), bytes), "{bytes:02x?}");
+        }
+    };
+    let message = |r: &mut Reader<'_>| r.message().is_ok();
+    let check = |r: &mut Reader<'_>| r.check_answer().is_ok();
+    let mut checks = 0;
+    for bytes in corpus() {
+        // A check's answer starts after the answer's fields 1 to 3 and
+        // 11, four bytes in the corpus, past the message's head of six.
+        let has_check = bytes[0] == ANSWER && bytes[1] & answer::HAS_CHECK != 0;
+        checks += u32::from(has_check);
+        for i in 0..bytes.len() {
+            for mask in [0x01, 0x80, 0xff] {
+                let mut bad = bytes.clone();
+                bad[i] ^= mask;
+                unmoved(&bad, &message);
+                if has_check && i >= 10 {
+                    unmoved(&bad[10..], &check);
+                }
+            }
+            unmoved(&bytes[..i], &message);
+            if has_check && i >= 10 {
+                unmoved(&bytes[10..i], &check);
+            }
+        }
+    }
+    assert!(checks >= 1);
+}
+
 /// A message's bytes: `verb`, `flags`, then `body`, its length made right.
 fn msg(verb: u8, flags: u8, body: &[u8]) -> Vec<u8> {
     let mut m = vec![verb, flags];
@@ -354,6 +623,11 @@ fn each_refusal_is_named() {
     let kind_at = 1;
     cases.push((edit(4, kind_at, kind_at + 1, &[3]), Refused::BadCode));
     cases.push((edit(4, kind_at, kind_at + 1, &[4]), Refused::BadCode));
+    let mut late = Vec::new();
+    let at = begin_ask(&mut late, &AskHead { stage: 3, ..ask_head(AskKind::Write, 1) });
+    put_ask_write(&mut late, Type::Remove, &[Step::Text("u1")], &[], None, None, Guard::None);
+    end_message(&mut late, at, 0).unwrap();
+    cases.push((late, Refused::BadCode));
     // A bare mark on a session's stream: bit 6 without bit 63.
     let mut bare = Vec::new();
     let at = begin_ask(&mut bare, &ask_head(AskKind::Write, 1));
@@ -405,6 +679,34 @@ fn each_refusal_is_named() {
     let at = begin_ask(&mut hint, &AskHead { check, number: 0, floor: 0, before: 0, ..ask_head(AskKind::Hint, 0) });
     end_message(&mut hint, at, 0).unwrap();
     cases.push((hint, Refused::NotZero));
+    // Stages 1 and 2 on each kind of ask, and on an answer: named, not
+    // built, so they do not decode (SHAPES 11.6).
+    for stage in [1, 2] {
+        let mut early = Vec::new();
+        let at = begin_ask(&mut early, &AskHead { stage, ..ask_head(AskKind::Write, 1) });
+        put_ask_write(&mut early, Type::Remove, &[Step::Text("u1")], &[], None, None, Guard::None);
+        end_message(&mut early, at, 0).unwrap();
+        cases.push((early, Refused::NotZero));
+        let mut early = Vec::new();
+        let at = begin_ask(&mut early, &AskHead { stream: DERIVER, stage, ..ask_head(AskKind::Write, 1) });
+        put_ask_mark(&mut early, 9);
+        end_message(&mut early, at, 0).unwrap();
+        cases.push((early, Refused::NotZero));
+        let mut early = Vec::new();
+        let at = begin_ask(&mut early, &AskHead { path: &path, stage, ..ask_head(AskKind::Call, 0) });
+        put_call(&mut early, "add", &value(&Value::Null));
+        end_message(&mut early, at, 0).unwrap();
+        cases.push((early, Refused::NotZero));
+        let mut early = Vec::new();
+        let at = begin_ask(
+            &mut early,
+            &AskHead { resource: [0; 16], check, number: 0, floor: 0, before: 0, stage, ..ask_head(AskKind::Hint, 0) },
+        );
+        end_message(&mut early, at, 0).unwrap();
+        cases.push((early, Refused::NotZero));
+        cases.push((msg(ANSWER, 0, &[3, stage, 0, 0]), Refused::NotZero));
+        cases.push((msg(ANSWER, 0, &[3, stage, 50, 0, 5, 0]), Refused::NotZero));
+    }
     // ANSWER: each flag that does not fit.
     let ans = |flags: u8, code: u8, rest: &[u8]| {
         let mut body = vec![3, 0, code];
@@ -414,32 +716,64 @@ fn each_refusal_is_named() {
     cases.push((ans(answer::SKIPPED, 50, &[0, 0, 0]), Refused::BadFlags));
     cases.push((ans(answer::HAS_VERSION | answer::SKIPPED, 0, &[0, 5, 0]), Refused::BadFlags));
     cases.push((ans(answer::HAS_VERSION | answer::HAS_RESULT, 0, &[0, 5, 1, 0]), Refused::BadFlags));
+    // A refusal with a result: only done carries one.
+    cases.push((ans(answer::HAS_RESULT, 50, &[0, 5, 1, 0]), Refused::BadFlags));
     cases.push((ans(answer::HAS_CHECK, answer::WRONG_CLUSTER, &[0]), Refused::BadFlags));
     cases.push((msg(ANSWER, 0, &[3, 3, 0, 0]), Refused::BadCode));
     // A check's answer: methods, a slot version, a layout and a leader.
-    let check_answer = |methods: u8, runs: &[(u16, u8, u32)], leader: u8| {
+    // Each run is a first slot, a length, a group and a slot version; the
+    // one group listed is group 0.
+    let check_answer = |methods: u8, runs: &[(u16, u64, u16, u32)], leader: u8| {
         let mut b = vec![3, 0, 0, 0];
         b.extend_from_slice(&RES);
         b.extend_from_slice(&[1, 0, methods, u8::try_from(runs.len()).unwrap()]);
-        for &(first, len, version) in runs {
+        for &(first, len, group, version) in runs {
             b.extend_from_slice(&first.to_le_bytes());
-            b.push(len);
-            b.extend_from_slice(&[0, 0]);
+            put_varint(&mut b, len);
+            b.extend_from_slice(&group.to_le_bytes());
             b.extend_from_slice(&version.to_le_bytes());
         }
         b.extend_from_slice(&[1, 0, 0, 0, 0, leader]);
         msg(ANSWER, answer::HAS_CHECK, &b)
     };
-    assert!(again(&check_answer(0, &[(0, 16, 0)], 255)).is_ok());
-    cases.push((check_answer(1, &[(0, 16, 0)], 255), Refused::NotZero));
-    cases.push((check_answer(0, &[(0, 16, 1)], 255), Refused::NotZero));
-    cases.push((check_answer(0, &[(0, 0, 0)], 255), Refused::BadLayout));
-    cases.push((check_answer(0, &[(8, 16, 0), (0, 4, 0)], 255), Refused::BadLayout));
-    cases.push((check_answer(0, &[(0, 16, 0), (15, 4, 0)], 255), Refused::BadLayout));
-    cases.push((check_answer(0, &[(4090, 16, 0)], 255), Refused::BadLayout));
-    cases.push((check_answer(0, &[(0, 16, 0)], 0), Refused::BadCode));
-    // SUB: a selector, a mode, a one-time read in log mode, an empty key,
-    // a cursor out of order, a slot past 4,095, a count past 4,096.
+    assert!(again(&check_answer(0, &[(0, 4096, 0, 0)], 255)).is_ok());
+    cases.push((check_answer(1, &[(0, 4096, 0, 0)], 255), Refused::NotZero));
+    cases.push((check_answer(0, &[(0, 4096, 0, 1)], 255), Refused::NotZero));
+    for runs in [
+        &[(0, 0, 0, 0)][..],
+        &[],
+        &[(1, 4095, 0, 0)],
+        &[(0, 4095, 0, 0)],
+        &[(0, 4097, 0, 0)],
+        &[(0, 2049, 0, 0), (2048, 2048, 1, 0)],
+        &[(2048, 2048, 0, 0), (0, 2048, 1, 0)],
+        &[(0, 2048, 0, 0), (2048, 2048, 0, 0)],
+        &[(0, 4096, 1, 0)],
+    ] {
+        cases.push((check_answer(0, runs, 255), Refused::BadLayout));
+    }
+    cases.push((check_answer(0, &[(0, 4096, 0, 0)], 0), Refused::BadCode));
+    // A group's members out of order, and one member twice: they strictly
+    // rise by peer id.
+    let members = |peers: &[u8]| {
+        let mut b = vec![3, 0, 0, 0];
+        b.extend_from_slice(&RES);
+        b.extend_from_slice(&[1, 0, 0, 1, 0, 0, 0x80, 0x20, 0, 0, 0, 0, 0, 0]);
+        b.extend_from_slice(&[1, 0, 0, 0, u8::try_from(peers.len()).unwrap()]);
+        for &p in peers {
+            b.extend_from_slice(&u64::from(p).to_le_bytes());
+            b.extend_from_slice(&[p; 16]);
+            b.extend_from_slice(&[1, b'a']);
+        }
+        b.push(255);
+        msg(ANSWER, answer::HAS_CHECK, &b)
+    };
+    assert!(again(&members(&[1, 2])).is_ok());
+    cases.push((members(&[2, 1]), Refused::BadLayout));
+    cases.push((members(&[1, 1]), Refused::BadLayout));
+    // SUB: a selector, a partition's, a mode, a one-time read in log mode,
+    // an empty key, a cursor out of order, a slot past 4,095, a count past
+    // 4,096.
     let sub = |selector: u8, mode: u8, cursor: &[u8], key: &[u8]| {
         let mut b = vec![1];
         b.extend_from_slice(&RES);
@@ -450,9 +784,13 @@ fn each_refusal_is_named() {
     };
     assert!(again(&sub(1, 1, &[0], &[])).is_ok());
     cases.push((sub(4, 1, &[0], &[]), Refused::BadCode));
+    // A partition's link, with its key: slice 4's.
+    cases.push((sub(2, 1, &[0], &[1, 1, 1, b'a']), Refused::BadCode));
     cases.push((sub(1, 3, &[0], &[]), Refused::BadCode));
     cases.push((sub(3, 2, &[0], &[1, 1, 1, b'a']), Refused::BadCode));
     cases.push((sub(3, 1, &[0], &[0]), Refused::EmptyKey));
+    // A one-time read's key of two steps: a partition's key is one step.
+    cases.push((sub(3, 1, &[0], &[2, 1, 1, b'a', 1, 1, b'b']), Refused::BadCount));
     cases.push((sub(1, 1, &[2, 9, 0, 0, 1, 3, 0, 0, 1], &[]), Refused::BadCursor));
     cases.push((sub(1, 1, &[2, 3, 0, 0, 1, 3, 0, 0, 1], &[]), Refused::BadCursor));
     cases.push((sub(1, 1, &[1, 0x00, 0x10, 0, 1], &[]), Refused::BadSlot));
@@ -463,10 +801,16 @@ fn each_refusal_is_named() {
     // hold two values.
     cases.push((msg(SNAP, 3, &[1, 2, 0, 1, 0, 0, 0, 0]), Refused::BadCode));
     cases.push((msg(SNAP, 3, &[1, 1, 0, 0, 0]), Refused::BadCursor));
-    cases.push((msg(SNAP, 1, &[1, 1, 0, 1, 1, 1, 1, b'a', 0, 1, 2, 1, 1]), Refused::Trailing));
-    // DELTA: no slot touched; no run; a record a reader must understand.
+    cases.push((msg(SNAP, 1, &[1, 1, 0, 1, 0, 0, 0, 1, 1, 1, b'a', 0, 1, 2, 1, 1]), Refused::Trailing));
+    // A first part and a middle part of no row: only the last may hold
+    // none.
+    cases.push((msg(SNAP, 1, &[1, 1, 0, 0, 0, 0, 0]), Refused::BadCount));
+    cases.push((msg(SNAP, 0, &[1, 1, 0, 0, 0, 0, 0]), Refused::BadCount));
+    // DELTA: no slot touched; no run; a run of no record; a record a
+    // reader must understand.
     cases.push((msg(DELTA, 0, &[1, 0, 1, 0, 0]), Refused::BadCursor));
     cases.push((msg(DELTA, 0, &[1, 1, 3, 0, 0, 1, 0]), Refused::BadCount));
+    cases.push((msg(DELTA, 0, &[1, 1, 3, 0, 0, 1, 1, 0, 0]), Refused::BadCount));
     cases.push((msg(DELTA, 0, &[1, 1, 3, 0, 0, 1, 1, 0, 1, 2, 0x0c, 1]), Refused::MustUnderstand));
     // END: a code it does not name; expired with no slot.
     cases.push((msg(END, 0, &[1, 50]), Refused::BadCode));

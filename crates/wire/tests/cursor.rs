@@ -24,6 +24,23 @@ fn raw(count: u64, slots: &[(u16, Version)]) -> Vec<u8> {
     out
 }
 
+/// A walk of slots compares by what is left to walk, as the crate's other
+/// walks do: a run of two walked one step equals a fresh run of the one
+/// slot it has left, and not a fresh run of both.
+#[test]
+fn a_walk_of_slots_compares_by_what_is_left() {
+    let two = raw(2, &[(3, v(0, 7)), (9, v(1, 2))]);
+    let mut walked = Reader::new(&two).slots(Empty::Refused).unwrap();
+    assert_eq!(walked.next(), Some((3, v(0, 7))));
+    let one = raw(1, &[(9, v(1, 2))]);
+    let mut fresh = Reader::new(&one).slots(Empty::Refused).unwrap();
+    assert_eq!(walked.left(), fresh.left());
+    assert_eq!(walked, fresh);
+    assert_ne!(walked, Reader::new(&two).slots(Empty::Refused).unwrap());
+    assert_eq!(walked.next(), fresh.next());
+    assert_eq!(walked, fresh);
+}
+
 #[test]
 fn a_whole_cursor_reads_back_what_was_written() {
     let slots = [(0, v(0, 1)), (9, v(0, 0)), (4095, v(3, 9))];

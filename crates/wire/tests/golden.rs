@@ -1103,6 +1103,13 @@ fn every_golden_case_encodes_to_its_bytes_and_decodes_to_its_meaning() {
     }
 }
 
+/// Golden files whose cases live in another test file, by the start of
+/// their names, each with that file.
+const ELSEWHERE: &[&str] = &[
+    "tape-",     // tests/tape.rs: the recorder's tape (SHAPES 10.4)
+    "bad-tape-", // tests/tape.rs
+];
+
 /// Every record file's length (SHAPES 5.2 field 1) counts the bytes after
 /// it, refused files too, unless the length is the fault: so a refused
 /// file holds only the fault its name says, and a reader that checks the
@@ -1135,7 +1142,7 @@ fn every_golden_file_has_a_case_and_every_case_a_file() {
     let mut files: Vec<String> = fs::read_dir(golden_dir())
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|name| !is_link(name))
+        .filter(|name| !is_link(name) && !ELSEWHERE.iter().any(|p| name.starts_with(p)))
         .collect();
     files.sort();
     let mut cases: Vec<String> = CASES.iter().map(|(name, _)| format!("{name}.txt")).collect();

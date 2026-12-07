@@ -6,7 +6,7 @@
 use wire::answer::{self, put_answer};
 use wire::ask::{self, begin_ask, put_call, put_item, AskHead};
 use wire::change::Step;
-use wire::flow::{self, begin_delta, begin_snap, put_end, put_row, put_run, put_sub};
+use wire::flow::{self, begin_delta, begin_snap, end_snap, put_end, put_row, put_run, put_sub};
 use wire::frame::{end_message, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB};
 use wire::link::{self, put_hello, put_ping};
 use wire::num::len64;
@@ -63,11 +63,13 @@ pub fn again(bytes: &[u8]) -> Result<Vec<u8>, Refused> {
         SNAP => {
             let s = flow::snap(msg.flags, msg.body, &mut keys)?;
             let place: Vec<_> = s.place.map(Iterator::collect).unwrap_or_default();
-            let at = begin_snap(&mut out, s.sub, s.first, s.last, &place, s.rows.left());
+            let at = begin_snap(&mut out, s.sub, s.first, s.last, &place);
+            let mut rows = 0;
             for row in s.rows {
                 put_row(&mut out, row.key.bytes(), row.version, row.value);
+                rows += 1;
             }
-            end_message(&mut out, at, 0)?;
+            end_snap(&mut out, at, rows)?;
         }
         DELTA => {
             let d = flow::delta(msg.body, &mut keys)?;

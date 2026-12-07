@@ -1,0 +1,15 @@
+= {"form":"tape","header":{"epoch":"3","member":"0102030405060708090a0b0c0d0e0f10"},"events":[{"kind":"tick","steady_ns":"1000000","wall_ms":"1700000000001"},{"kind":"link-down","link":"1"}],"torn":""}
+f5 46 45 52              # SHAPES 6.2 field 1 magic: "a fero v5 file"
+03                       # SHAPES 6.2 field 2 file kind: 3, a recorder tape (11.4)
+01 00                    # SHAPES 6.2 field 3 format version: u16, 1, as SHAPES 10.4 gives for slice 1
+00                       # SHAPES 6.2 field 4 reserved: zero
+03 00 00 00 00 00 00 00  # SHAPES 6.2 field 5 lease epoch: u64, 3; under a world, the life (10.4)
+01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10  # SHAPES 6.2 field 6 member id: 16 bytes; under a world, the world's id for the server
+cf 99 b8 3a              # SHAPES 6.2 field 7 checksum: crc over fields 1 to 6, 0x3ab899cf
+03                       # SHAPES 10.4 field 1 kind: 3, tick (11.10)
+10                       # SHAPES 10.4 field 2 length: varint, 16 bytes of body
+40 42 0f 00 00 00 00 00  # SHAPES 10.4 body: the steady clock u64, 1,000,000 ns
+01 68 e5 cf 8b 01 00 00  # SHAPES 10.4 body: the wall clock u64, 1,700,000,000,001 ms
+0a                       # SHAPES 10.4 field 1 kind: 10, link down (11.10)
+04                       # SHAPES 10.4 field 2 length: varint, 4 bytes of body
+01 00 00 00              # SHAPES 10.4 body: link u32, 1

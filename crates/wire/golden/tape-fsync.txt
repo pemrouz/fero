@@ -1,0 +1,4 @@
+= {"form":"tape-event","event":{"kind":"fsync","durable":"4096"}}
+04                       # SHAPES 10.4 field 1 kind: 4, fsync done (11.10)
+08                       # SHAPES 10.4 field 2 length: varint, 8 bytes of body
+00 10 00 00 00 00 00 00  # SHAPES 10.4 body: the durable mark u64, journal byte offset 4,096

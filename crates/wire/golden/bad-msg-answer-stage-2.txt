@@ -1,0 +1,9 @@
+= {"form":"answer","refused":"NotZero"}
+21           # SHAPES 7.2 field 1 verb: 0x21, ANSWER (11.1)
+00           # SHAPES 7.2 field 2 flags: none
+06 00 00 00  # SHAPES 7.2 field 3 length: u32, 6 bytes of body
+03           # SHAPES 7.5 ANSWER field 1 ask number: 3
+02           # SHAPES 7.5 ANSWER field 2 stage: 2
+32           # SHAPES 7.5 ANSWER field 3 code: 50
+00 05        # SHAPES 7.5 ANSWER field 8 current: a position, epoch 0, sequence 5
+00           # SHAPES 7.5 ANSWER field 11 method table version: 0

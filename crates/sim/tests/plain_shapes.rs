@@ -12,9 +12,9 @@
 //! file's bytes, and read the bytes back as the meaning, with no byte left.
 //! For a case the page makes illegal (`"refused"`), the plain codec must
 //! refuse the bytes with that name. Every file in the folder is read, so a
-//! new golden file is checked here the day it lands, but for the link
-//! messages' files (`ELSEWHERE`), whose forms the plain model has no codec
-//! for.
+//! new golden file is checked here the day it lands, but for the forms the
+//! plain model has no codec for (`ELSEWHERE`): the recorder's tape and the
+//! link messages.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -503,12 +503,6 @@ fn golden_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("wire").join("golden")
 }
 
-/// The forms of the link messages' files (SHAPES 3.3, 7.1 to 7.6), which
-/// the plain model has no codec for: the simulator's links carry no frame.
-/// `wire`'s `tests/golden_link.rs` checks them, and the client's codec is
-/// their second reader.
-const ELSEWHERE: [&str; 10] = ["frame", "cursor", "hello", "ping", "ask", "answer", "sub", "snap", "delta", "end"];
-
 /// Every form the files hold; each must have a case.
 const FORMS: [&str; 18] = [
     "varint",
@@ -529,6 +523,25 @@ const FORMS: [&str; 18] = [
     "batch",
     "ask-write",
     "ask-mark",
+];
+
+/// Forms of golden files the plain codec leaves to other readers, each
+/// with its reader. The plain model has no codec for them: the simulator
+/// writes no tape, and its links carry no frame.
+const ELSEWHERE: [&str; 13] = [
+    "tape-header", // the recorder's tape: crates/wire/tests/tape.rs
+    "tape-event",  // crates/wire/tests/tape.rs
+    "tape",        // crates/wire/tests/tape.rs
+    "frame",       // the link messages (SHAPES 3.3, 7.1 to 7.6): crates/wire/tests/golden_link.rs,
+    "cursor",      // and the client's codec is their second reader
+    "hello",
+    "ping",
+    "ask",
+    "answer",
+    "sub",
+    "snap",
+    "delta",
+    "end",
 ];
 
 #[test]
@@ -570,7 +583,7 @@ fn the_plain_codec_writes_and_reads_every_golden_case() {
     }
     assert_eq!(seen.len(), FORMS.len(), "a form has no golden file");
     assert!(good > 0 && bad > 0, "{good} good and {bad} bad cases");
-    assert!(good + bad >= 104, "only {} of the files are the plain codec's", good + bad);
+    assert!(good + bad >= 124, "only {} of the files are the plain codec's", good + bad);
     assert!(elsewhere < files.len(), "{elsewhere} files left to other readers");
 }
 

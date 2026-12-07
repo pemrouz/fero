@@ -4,20 +4,26 @@
 //! selector kind (`u8`), the mode (`u8`), the group number (`u16`), the
 //! cursor's slots (3.3 fields 4 to 6, empty for "from now"), then the
 //! selector's body: for kinds 2 and 3, a partition's key as 5.1's row-key
-//! list. No flag in slice 1. Selector kinds read here: 1 the whole
-//! resource, 2 one partition (slice 4's, its body drawn) and 3 a one-time
-//! read, which is a `SUB` in state mode (11.8); modes 1 `state` and 2 `log`.
+//! list of exactly one step, the partition (`record-key.1`). No flag in
+//! slice 1. Selector kinds read here: 1 the whole resource and 3 a
+//! one-time read, which is a `SUB` in state mode (11.8); modes 1 `state`
+//! and 2 `log`. Kind 2, one partition's link, is slice 4's in 11.8, so it
+//! is refused in slice 1 as a code this field does not name, whatever the
+//! owner answers on `connect` below a resource's root (client DESIGN 7.3
+//! item 3); its body would be a partition's key, as kind 3's is.
 //!
 //! **`SNAP`**, a picture: the sub number, the format (`u16`, 1), the part
 //! in the flags (bit 0 first, bit 1 last), the picture's place (3.3 fields
-//! 4 to 6) with the last part only, the count of rows (`varint`), then
-//! each row: its key (a row-key list), its version (a position) and its
-//! bytes (`bytes` holding one value).
+//! 4 to 6) with the last part only, the count of rows (`u32`, fixed so a
+//! writer fills it in last, as a batch's count; at least 1 but in the last
+//! part), then each row: its key (a row-key list), its version (a
+//! position) and its bytes (`bytes` holding one value).
 //!
 //! **`DELTA`**: the sub number, the slots touched (3.3 fields 4 to 6, at
 //! least one), the count of runs (`varint`, at least one), then each run: a
-//! time step (`varint`, milliseconds), a count of records (`varint`) and
-//! the records, as 5.2, the log's own bytes.
+//! time step (`varint`, milliseconds), a count of records (`varint`, at
+//! least one, since a run is one batch and a leader seals no batch of no
+//! record) and the records, as 5.2, the log's own bytes.
 //!
 //! **`END`**: the sub number, the code (`u8`): `moved` (141), `expired`
 //! (104), `retry` (142), `end` (143), `backpressure` (72), `bad-cursor`
@@ -27,25 +33,33 @@
 //!
 //! Each reader takes the whole body ([`Refused::Trailing`]) and refuses by
 //! name a code its field does not name ([`Refused::BadCode`]), a row key
-//! with no step ([`Refused::EmptyKey`]), and a `DELTA` of no run
-//! ([`Refused::BadCount`]); the slots read as [`Reader::slots`] says.
+//! with no step ([`Refused::EmptyKey`]), and a `DELTA` of no run or with a
+//! run of no record ([`Refused::BadCount`]); the slots read as
+//! [`Reader::slots`] says.
 //! Records are read strictly, as [`Reader::record`] reads them: a record
 //! kind or change type a reader must understand and does not stops the
 //! read ([`Refused::MustUnderstand`]), and the caller decides what a
 //! subscriber does then (11.11 rule 4).
 //!
-//! The writers put a message in place in a frame's buffer. A picture's and
-//! a `DELTA`'s message is begun ([`begin_snap`], [`begin_delta`]), its rows
-//! or runs appended ([`put_row`], [`put_run`] and the records' bytes), then
-//! ended with [`crate::frame::end_message`], which counts any records
-//! spliced in from a part several frames share ([`crate::frame::Splice`]).
+//! The writers put a message in place in a frame's buffer. A picture's
+//! message is begun ([`begin_snap`]), its rows appended as they come
+//! ([`put_row`]), then ended with [`end_snap`], which fills in the count of
+//! rows, so a server need not hold a part's rows before it writes them. A
+//! `DELTA`'s message is begun ([`begin_delta`]), its runs appended
+//! ([`put_run`] and the records' bytes), then ended with
+//! [`crate::frame::end_message`], which counts any records spliced in from a
+//! part several frames share ([`crate::frame::Splice`]).
+//! A run's time step is each subscription's own (the writer time less the
+//! last one sent on it, 7.6 field 4), so a fan-out writes the step in each
+//! subscriber's frame, and shares only the run's count and its records,
+//! the same bytes for every subscriber of the group, as one part.
 
 use alloc::vec::Vec;
 
 use crate::change::{put_steps, Step, Steps};
 use crate::cursor::{put_slots, Empty, Slots};
 use crate::frame::{begin_message, end_message, DELTA, END, SNAP, SUB};
-use crate::num::{put_u16, put_varint, Reader};
+use crate::num::{ix64, len64, put_u16, put_u32, put_varint, Reader};
 use crate::record::Record;
 use crate::text::{put_bytes, put_text};
 use crate::value::{Check, Keys};
@@ -54,7 +68,8 @@ use crate::Refused;
 
 /// Selector kind 1: the whole resource.
 pub const WHOLE: u8 = 1;
-/// Selector kind 2: one partition (slice 4).
+/// Selector kind 2: one partition's link, slice 4's (11.8). The reader
+/// refuses it in slice 1.
 pub const PARTITION: u8 = 2;
 /// Selector kind 3: a one-time read of one partition, in state mode.
 pub const ONE_READ: u8 = 3;
@@ -93,7 +108,7 @@ pub struct Sub<'a> {
     pub sub: u64,
     /// Field 2.
     pub resource: [u8; 16],
-    /// Field 3: 1, 2 or 3.
+    /// Field 3: 1 or 3.
     pub selector: u8,
     /// Field 4: 1 or 2.
     pub mode: u8,
@@ -101,7 +116,7 @@ pub struct Sub<'a> {
     pub group: u16,
     /// Field 6: the cursor's slots; none for "from now".
     pub cursor: Slots<'a>,
-    /// Field 7: for selector kinds 2 and 3, the partition's key.
+    /// Field 7: for selector kind 3, the partition's key: one step.
     pub key: Option<Steps<'a>>,
 }
 
@@ -149,46 +164,74 @@ fn row_key<'a>(r: &mut Reader<'a>) -> Result<Steps<'a>, Refused> {
 /// refused any.
 ///
 /// # Errors
-/// [`Refused::BadCode`] for a selector kind other than 1 to 3, a mode other
-/// than 1 or 2, or a one-time read in log mode; [`Refused::EmptyKey`] for a
-/// partition's key with no step; [`Refused::Trailing`]; and as
+/// [`Refused::BadCode`] for a selector kind other than 1 or 3 (2, a
+/// partition's link, is slice 4's), a mode other than 1 or 2, or a
+/// one-time read in log mode; [`Refused::EmptyKey`] for a partition's key
+/// with no step, [`Refused::BadCount`] for one of more than one step;
+/// [`Refused::Trailing`]; and as
 /// [`Reader::slots`] and the readers of each field.
 pub fn sub(body: &[u8]) -> Result<Sub<'_>, Refused> {
     let mut r = Reader::new(body);
     let sub = r.varint()?;
-    let resource = r.id16()?;
+    let resource = r.take16()?;
     let selector = r.u8()?;
     let mode = r.u8()?;
-    if !matches!(selector, WHOLE | PARTITION | ONE_READ)
-        || !matches!(mode, STATE | LOG)
-        || (selector == ONE_READ && mode != STATE)
+    if !matches!(selector, WHOLE | ONE_READ) || !matches!(mode, STATE | LOG) || (selector == ONE_READ && mode != STATE)
     {
         return Err(Refused::BadCode);
     }
     let group = r.u16()?;
     let cursor = r.slots(Empty::Allowed)?;
+    // A partition's key is exactly one step, the partition (7.6 field 7,
+    // `record-key.1`).
     let key = if selector == WHOLE { None } else { Some(row_key(&mut r)?) };
+    if key.is_some_and(|k| k.left() != 1) {
+        return Err(Refused::BadCount);
+    }
     if !r.is_done() {
         return Err(Refused::Trailing);
     }
     Ok(Sub { sub, resource, selector, mode, group, cursor, key })
 }
 
+/// Where a `SNAP` begun by [`begin_snap`] starts in its buffer, and where
+/// its count of rows goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SnapAt {
+    /// The message's first byte.
+    pub message: u64,
+    /// The count of rows (field 5), filled by [`end_snap`].
+    pub count: u64,
+}
+
 /// Begins a `SNAP` message and appends its head: the sub number, format 1,
 /// the part in the flags, the place with the last part (`place`, written
-/// only when `last` is set), and the count of rows that follow; gives where
-/// the message starts. The caller appends `count` rows ([`put_row`]) and
-/// ends the message.
-pub fn begin_snap(out: &mut Vec<u8>, sub: u64, first: bool, last: bool, place: &[(u16, Version)], count: u64) -> u64 {
+/// only when `last` is set), and room for the count of rows. The caller
+/// appends the rows as they come ([`put_row`]) and ends the message with
+/// [`end_snap`].
+pub fn begin_snap(out: &mut Vec<u8>, sub: u64, first: bool, last: bool, place: &[(u16, Version)]) -> SnapAt {
     let flags = if first { FIRST } else { 0 } | if last { LAST } else { 0 };
-    let at = begin_message(out, SNAP, flags);
+    let message = begin_message(out, SNAP, flags);
     put_varint(out, sub);
     put_u16(out, ROWS);
     if last {
         put_slots(out, place);
     }
-    put_varint(out, count);
-    at
+    let count = len64(out);
+    put_u32(out, 0);
+    SnapAt { message, count }
+}
+
+/// Ends a `SNAP` begun at `at`: fills in its count of rows, `rows`, then
+/// its length.
+///
+/// # Errors
+/// [`Refused::BadLength`] when no picture's head is at `at`, or the body
+/// passes a `u32`'s count of bytes.
+pub fn end_snap(out: &mut [u8], at: SnapAt, rows: u32) -> Result<(), Refused> {
+    let field = out.get_mut(ix64(at.count)..ix64(at.count + 4)).ok_or(Refused::BadLength)?;
+    field.copy_from_slice(&rows.to_le_bytes());
+    end_message(out, at.message, 0)
 }
 
 /// Appends one row of a picture: its key (a row-key list's bytes, as
@@ -297,7 +340,8 @@ pub struct Snap<'a> {
 ///
 /// # Errors
 /// [`Refused::BadCode`] for a format other than 1; as [`Reader::slots`]
-/// for the place, which holds at least one slot; [`Refused::EmptyKey`] for
+/// for the place, which holds at least one slot; [`Refused::BadCount`] for
+/// a part of no row that is not the last; [`Refused::EmptyKey`] for
 /// a row key with no step; [`Refused::Trailing`] for a row's bytes that
 /// hold more than one value, or bytes after the last row; and as the
 /// readers of each field.
@@ -309,7 +353,14 @@ pub fn snap<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Snap<'a>, 
     }
     let last = flags & LAST != 0;
     let place = if last { Some(r.slots(Empty::Refused)?) } else { None };
-    let count = r.varint()?;
+    let count = u64::from(r.u32()?);
+    // A part that is not the last holds a row or more: one of no row says
+    // nothing, and a picture with or without it would be two forms. The
+    // last part may hold none, since its place still says where the
+    // picture stands.
+    if count == 0 && !last {
+        return Err(Refused::BadCount);
+    }
     let first = r;
     for _ in 0..count {
         r.snap_row(Some(keys))?;
@@ -406,6 +457,12 @@ impl<'a> Reader<'a> {
         let mut r = *self;
         let time_step = r.varint()?;
         let count = r.varint()?;
+        // A run is one batch, and a leader seals no batch of no record
+        // (SHAPES 5.3 field 7): a run of none would be a second form of
+        // the same `DELTA` without it.
+        if count == 0 {
+            return Err(Refused::BadCount);
+        }
         let first = r;
         for _ in 0..count {
             match keys.as_deref_mut() {
@@ -435,7 +492,8 @@ pub struct Delta<'a> {
 ///
 /// # Errors
 /// As [`Reader::slots`] for the slots touched, which hold at least one;
-/// [`Refused::BadCount`] for no run; as [`Reader::record`] for each
+/// [`Refused::BadCount`] for no run or a run of no record; as
+/// [`Reader::record`] for each
 /// record; [`Refused::Trailing`] for bytes after the last run.
 pub fn delta<'a>(body: &'a [u8], keys: &mut Keys) -> Result<Delta<'a>, Refused> {
     let mut r = Reader::new(body);

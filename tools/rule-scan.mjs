@@ -42,6 +42,8 @@ export function mask(src, rust, strings) {
   let lastAt = -1 // where that character is
   const n = src.length
   const open = [] // TypeScript: per template `${ }` we are inside, how many `{` deep its code is
+  const parens = [] // TypeScript: per open `(`, whether it holds an if, while, for or with's condition
+  let condEnd = -1  // where the last `)` that closed such a condition is
   // A template's text from `j` on, the opening backtick or `}` at `from`: up to its closing
   // backtick, or into the code of its next `${`. Gives where the code goes on.
   const template = (from, j) => {
@@ -51,13 +53,24 @@ export function mask(src, rust, strings) {
   }
   // A `/` where a value is expected starts a regular expression: after an operator or an opening
   // bracket, at the start, or after a word that ends a statement or takes a value.
+  // A `/` after `++` or `--` divides (a postfix step), and so does one after TypeScript's `!`
+  // that says a value is not null (`n! / 2`); one after the `)` of a condition starts a regex
+  // (`if (ok) /x/.test(s)`, `for await (...) /x/`).
   const KEYWORDS = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw', 'case', 'do', 'else', 'yield', 'await'])
-  const regexHere = () => {
-    if (last === '' || '(,=:[!&|?{};<>+-*%~^'.includes(last)) return true
-    if (!word.test(last)) return false
+  const CONDITIONS = new Set(['if', 'while', 'for', 'with'])
+  // The word that ends at the last character of code, if it is one and no `.` comes before it.
+  const lastWord = () => {
+    if (!word.test(last)) return ''
     let a = lastAt
     while (a > 0 && word.test(src[a - 1])) a--
-    return KEYWORDS.has(src.slice(a, lastAt + 1)) && !(a > 0 && src[a - 1] === '.')
+    return a > 0 && src[a - 1] === '.' ? '' : src.slice(a, lastAt + 1)
+  }
+  const regexHere = () => {
+    if ((last === '+' || last === '-') && src[lastAt - 1] === last) return false
+    if (last === '!' && lastAt > 0 && (word.test(src[lastAt - 1]) || ')]'.includes(src[lastAt - 1]))) return false
+    if (last === ')') return lastAt === condEnd
+    if (last === '' || '(,=:[!&|?{};<>+-*%~^'.includes(last)) return true
+    return KEYWORDS.has(lastWord())
   }
   while (i < n) {
     const c = src[i], d = src[i + 1]
@@ -105,6 +118,16 @@ export function mask(src, rust, strings) {
       }
       if (src[j] === '/') { inString(i, j + 1); i = j + 1; last = '/'; lastAt = j; continue }
     }
+    if (!rust && c === '(') {
+      let w = lastWord()
+      if (w === 'await') { // for await (...)
+        let a = lastAt - w.length
+        while (a >= 0 && /\s/.test(src[a])) a--
+        w = a >= 2 && src.slice(a - 2, a + 1) === 'for' && !(a > 2 && word.test(src[a - 3])) ? 'for' : w
+      }
+      parens.push(CONDITIONS.has(w))
+    }
+    if (!rust && c === ')' && parens.pop()) condEnd = i
     if (c !== ' ' && c !== '\t' && c !== '\n' && c !== '\r') { last = c; lastAt = i }
     i++
   }
