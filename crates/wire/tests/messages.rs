@@ -16,7 +16,7 @@ use wire::ask::{
 };
 use wire::change::{put_change, put_key, Step, Type};
 use wire::crc::crc32;
-use wire::flow::{self, begin_delta, begin_snap, put_end, put_row, put_run, put_sub};
+use wire::flow::{self, begin_delta, begin_snap, end_snap, put_end, put_row, put_run, put_sub};
 use wire::frame::{self, begin, end_message, seal, ANSWER, ASK, CAP, DELTA, END, HELLO, PING, SNAP, SUB};
 use wire::link::{put_hello, put_ping, Hello, Ping, Role};
 use wire::num::{put_u32, put_varint};
@@ -195,17 +195,17 @@ fn corpus() -> Vec<Vec<u8>> {
     let mut key2 = Vec::new();
     wire::change::put_steps(&mut key2, &[Step::Text("u2")]);
     let row = value(&Value::Object(vec![("a".into(), Value::Int(1))]));
-    let at = begin_snap(&mut m, 1, true, true, &[(2035, v(0, 7))], 1);
+    let at = begin_snap(&mut m, 1, true, true, &[(2035, v(0, 7))]);
     put_row(&mut m, &key, v(0, 7), &row);
-    end_message(&mut m, at, 0).unwrap();
+    end_snap(&mut m, at, 1).unwrap();
     all.push(core::mem::take(&mut m));
-    let at = begin_snap(&mut m, 1, true, false, &[], 2);
+    let at = begin_snap(&mut m, 1, true, false, &[]);
     put_row(&mut m, &key, v(0, 7), &row);
     put_row(&mut m, &key2, v(1, 3), &value(&Value::Null));
-    end_message(&mut m, at, 0).unwrap();
+    end_snap(&mut m, at, 2).unwrap();
     all.push(core::mem::take(&mut m));
-    let at = begin_snap(&mut m, 1, false, true, &[(2035, v(0, 7)), (2470, v(1, 3))], 0);
-    end_message(&mut m, at, 0).unwrap();
+    let at = begin_snap(&mut m, 1, false, true, &[(2035, v(0, 7)), (2470, v(1, 3))]);
+    end_snap(&mut m, at, 0).unwrap();
     all.push(core::mem::take(&mut m));
 
     // A DELTA of two runs: a change, then a deriver's bare mark.
@@ -475,9 +475,9 @@ fn a_key_twice_is_refused_in_each_message_that_holds_a_value() {
         let mut m = Vec::new();
         let mut key = Vec::new();
         wire::change::put_steps(&mut key, &[Step::Text("u1")]);
-        let at = begin_snap(&mut m, 1, true, false, &[], 1);
+        let at = begin_snap(&mut m, 1, true, false, &[]);
         put_row(&mut m, &key, v(0, 7), value);
-        end_message(&mut m, at, 0).unwrap();
+        end_snap(&mut m, at, 1).unwrap();
         m
     };
     // A record's change is read before it is written, so the twice form is
@@ -781,7 +781,7 @@ fn each_refusal_is_named() {
     // hold two values.
     cases.push((msg(SNAP, 3, &[1, 2, 0, 1, 0, 0, 0, 0]), Refused::BadCode));
     cases.push((msg(SNAP, 3, &[1, 1, 0, 0, 0]), Refused::BadCursor));
-    cases.push((msg(SNAP, 1, &[1, 1, 0, 1, 1, 1, 1, b'a', 0, 1, 2, 1, 1]), Refused::Trailing));
+    cases.push((msg(SNAP, 1, &[1, 1, 0, 1, 0, 0, 0, 1, 1, 1, b'a', 0, 1, 2, 1, 1]), Refused::Trailing));
     // DELTA: no slot touched; no run; a run of no record; a record a
     // reader must understand.
     cases.push((msg(DELTA, 0, &[1, 0, 1, 0, 0]), Refused::BadCursor));

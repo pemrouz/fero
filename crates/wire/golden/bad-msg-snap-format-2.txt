@@ -1,10 +1,10 @@
 = {"form":"snap","refused":"BadCode"}
 31                    # SHAPES 7.2 field 1 verb: 0x31, SNAP (11.1)
 01                    # SHAPES 7.2 field 2 flags: SNAP field 3 part: bit 0 first
-12 00 00 00           # SHAPES 7.2 field 3 length: u32, 18 bytes of body
+15 00 00 00           # SHAPES 7.2 field 3 length: u32, 21 bytes of body
 01                    # SHAPES 7.6 SNAP field 1 sub number: 1
 02 00                 # SHAPES 7.6 SNAP field 2 format: u16, 2
-01                    # SHAPES 7.6 SNAP field 5 count: 1 row
+01 00 00 00           # SHAPES 7.6 SNAP field 5 count: u32, 1 row, filled in last
 01 01 02 75 31        # SHAPES 7.6 SNAP field 6 key: the row key's list, 1 step
 00 07                 # SHAPES 7.6 SNAP field 7 version: a position, epoch 0, sequence 7
 06 08 01 01 61 05 02  # SHAPES 7.6 SNAP field 8 bytes: length 6, then a value as SHAPES 4

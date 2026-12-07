@@ -14,7 +14,8 @@
 //!
 //! **`SNAP`**, a picture: the sub number, the format (`u16`, 1), the part
 //! in the flags (bit 0 first, bit 1 last), the picture's place (3.3 fields
-//! 4 to 6) with the last part only, the count of rows (`varint`), then
+//! 4 to 6) with the last part only, the count of rows (`u32`, fixed so a
+//! writer fills it in last, as a batch's count), then
 //! each row: its key (a row-key list), its version (a position) and its
 //! bytes (`bytes` holding one value).
 //!
@@ -40,11 +41,14 @@
 //! read ([`Refused::MustUnderstand`]), and the caller decides what a
 //! subscriber does then (11.11 rule 4).
 //!
-//! The writers put a message in place in a frame's buffer. A picture's and
-//! a `DELTA`'s message is begun ([`begin_snap`], [`begin_delta`]), its rows
-//! or runs appended ([`put_row`], [`put_run`] and the records' bytes), then
-//! ended with [`crate::frame::end_message`], which counts any records
-//! spliced in from a part several frames share ([`crate::frame::Splice`]).
+//! The writers put a message in place in a frame's buffer. A picture's
+//! message is begun ([`begin_snap`]), its rows appended as they come
+//! ([`put_row`]), then ended with [`end_snap`], which fills in the count of
+//! rows, so a server need not hold a part's rows before it writes them. A
+//! `DELTA`'s message is begun ([`begin_delta`]), its runs appended
+//! ([`put_run`] and the records' bytes), then ended with
+//! [`crate::frame::end_message`], which counts any records spliced in from a
+//! part several frames share ([`crate::frame::Splice`]).
 //! A run's time step is each subscription's own (the writer time less the
 //! last one sent on it, 7.6 field 4), so a fan-out writes the step in each
 //! subscriber's frame, and shares only the run's count and its records,
@@ -55,7 +59,7 @@ use alloc::vec::Vec;
 use crate::change::{put_steps, Step, Steps};
 use crate::cursor::{put_slots, Empty, Slots};
 use crate::frame::{begin_message, end_message, DELTA, END, SNAP, SUB};
-use crate::num::{put_u16, put_varint, Reader};
+use crate::num::{ix64, len64, put_u16, put_u32, put_varint, Reader};
 use crate::record::Record;
 use crate::text::{put_bytes, put_text};
 use crate::value::{Check, Keys};
@@ -190,21 +194,44 @@ pub fn sub(body: &[u8]) -> Result<Sub<'_>, Refused> {
     Ok(Sub { sub, resource, selector, mode, group, cursor, key })
 }
 
+/// Where a `SNAP` begun by [`begin_snap`] starts in its buffer, and where
+/// its count of rows goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SnapAt {
+    /// The message's first byte.
+    pub message: u64,
+    /// The count of rows (field 5), filled by [`end_snap`].
+    pub count: u64,
+}
+
 /// Begins a `SNAP` message and appends its head: the sub number, format 1,
 /// the part in the flags, the place with the last part (`place`, written
-/// only when `last` is set), and the count of rows that follow; gives where
-/// the message starts. The caller appends `count` rows ([`put_row`]) and
-/// ends the message.
-pub fn begin_snap(out: &mut Vec<u8>, sub: u64, first: bool, last: bool, place: &[(u16, Version)], count: u64) -> u64 {
+/// only when `last` is set), and room for the count of rows. The caller
+/// appends the rows as they come ([`put_row`]) and ends the message with
+/// [`end_snap`].
+pub fn begin_snap(out: &mut Vec<u8>, sub: u64, first: bool, last: bool, place: &[(u16, Version)]) -> SnapAt {
     let flags = if first { FIRST } else { 0 } | if last { LAST } else { 0 };
-    let at = begin_message(out, SNAP, flags);
+    let message = begin_message(out, SNAP, flags);
     put_varint(out, sub);
     put_u16(out, ROWS);
     if last {
         put_slots(out, place);
     }
-    put_varint(out, count);
-    at
+    let count = len64(out);
+    put_u32(out, 0);
+    SnapAt { message, count }
+}
+
+/// Ends a `SNAP` begun at `at`: fills in its count of rows, `rows`, then
+/// its length.
+///
+/// # Errors
+/// [`Refused::BadLength`] when no picture's head is at `at`, or the body
+/// passes a `u32`'s count of bytes.
+pub fn end_snap(out: &mut [u8], at: SnapAt, rows: u32) -> Result<(), Refused> {
+    let field = out.get_mut(ix64(at.count)..ix64(at.count + 4)).ok_or(Refused::BadLength)?;
+    field.copy_from_slice(&rows.to_le_bytes());
+    end_message(out, at.message, 0)
 }
 
 /// Appends one row of a picture: its key (a row-key list's bytes, as
@@ -325,7 +352,7 @@ pub fn snap<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Snap<'a>, 
     }
     let last = flags & LAST != 0;
     let place = if last { Some(r.slots(Empty::Refused)?) } else { None };
-    let count = r.varint()?;
+    let count = u64::from(r.u32()?);
     let first = r;
     for _ in 0..count {
         r.snap_row(Some(keys))?;

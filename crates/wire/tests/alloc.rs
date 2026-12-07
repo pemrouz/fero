@@ -29,7 +29,7 @@ use wire::ask::{self, begin_ask, put_ask_write, AskHead, AskKind, Check, Guard, 
 use wire::batch::{self, Head};
 use wire::change::{put_change, put_steps, Step, Type};
 use wire::crc::crc32;
-use wire::flow::{self, begin_delta, begin_snap, put_end, put_row, put_run, put_sub};
+use wire::flow::{self, begin_delta, begin_snap, end_snap, put_end, put_row, put_run, put_sub};
 use wire::frame::{self, Splice};
 use wire::link::{self, put_hello, put_ping, Hello, Ping, Role};
 use wire::num::len64;
@@ -316,10 +316,10 @@ fn the_link_message_writers_keep_the_buffer_s_block_and_the_reads_a_warm_room() 
         frame::end_message(&mut buf, m, 0).unwrap();
         put_answer(&mut buf, &done).unwrap();
         put_sub(&mut buf, 1, &[7; 16], flow::WHOLE, flow::STATE, 0, &at, None).unwrap();
-        let m = begin_snap(&mut buf, 1, true, true, &at, 2);
+        let m = begin_snap(&mut buf, 1, true, true, &at);
         put_row(&mut buf, &key, at[0].1, &v);
         put_row(&mut buf, &key, at[1].1, &v);
-        frame::end_message(&mut buf, m, 0).unwrap();
+        end_snap(&mut buf, m, 2).unwrap();
         let m = begin_delta(&mut buf, 1, &at, 1);
         put_run(&mut buf, 12, 4);
         buf.extend_from_slice(&records);
