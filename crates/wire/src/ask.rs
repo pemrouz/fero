@@ -531,17 +531,18 @@ pub const STAGE_MAX: u8 = 2;
 
 /// Reads an `ASK`'s body (SHAPES 7.5), `flags` as the frame's walk gave
 /// them, in its one legal form: fields 1 to 3, 4 with flag bit 0, 5 to 8,
-/// 19, 9 to 13, then a write's one item, or a call's method and argument. `keys` is the
-/// room the values keep a wide object's keys in ([`Keys`]).
+/// 19, 9 to 13, then a write's one item, or a call's method and argument.
+/// `keys` is the room the values keep a wide object's keys in ([`Keys`]).
 ///
 /// The form, by kind: a write has a count of 1, no path, and its item, a
 /// write or a bare mark, whose bit 6 must agree with the stream's bit 63
 /// ([`check_mark`]); a call has a count of 0 and its method and argument,
 /// and a root call (no row key) has 0 in fields 6, 7 and 10; a hint
 /// carries the resource check, and fields 3, 6, 7, 10, 13 and 19 and its
-/// path are 0. A write's and a call's call id (field 19) is a count from 1,
-/// so 0 there names no attempt (V5-49 item 2). Every kind has stage 0 in field 11: stages 1 and 2 are named
-/// but not built, and until they are they do not decode (SHAPES 11.6).
+/// path are 0. A write's and a call's call id (field 19) is a count from
+/// 1, so 0 there names no attempt (V5-49 item 2). Every kind has stage 0
+/// in field 11: stages 1 and 2 are named but not built, and until they are
+/// they do not decode (SHAPES 11.6).
 ///
 /// # Errors
 /// [`Refused::BadCode`] for a kind other than 1, 2 or 5, or a stage past

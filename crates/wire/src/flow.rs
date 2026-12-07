@@ -8,11 +8,13 @@
 //! slice 1. Selector kinds read here (11.8): 1 the whole resource, 2 one
 //! partition's link (since V5-49 item 3) and 3 a one-time read; modes 1
 //! `state` and 2 `log`. Kinds 2 and 3 are state mode alone: a one-time
-//! read is a `SUB` in state mode, and a partition's log read is not built
-//! in slice 1 (7.6 field 4), so until it is it does not decode. A
-//! partition's cursor names its slot alone (7.6 field 6), so it holds one
-//! slot at most; whether that slot is the partition's is the server's to
-//! check, which knows the group's count of slots.
+//! read is a `SUB` in state mode (11.8), and slice 1 builds no partition's
+//! log read, since its one log reader, the deriver, reads its whole group
+//! (client DESIGN 2.10; the deriver's DESIGN 5), so until one is built it
+//! does not decode. A partition's cursor names its slot alone (7.6 field
+//! 6), so it holds one slot at most, checked as the cursor is read; whether
+//! that slot is the partition's is `flow`'s to check, which knows the
+//! group's count of slots.
 //!
 //! **`SNAP`**, a picture: the sub number, the format (`u16`, 1), the part
 //! in the flags (bit 0 first, bit 1 last), the picture's place (3.3 fields
@@ -35,9 +37,10 @@
 //!
 //! Each reader takes the whole body ([`Refused::Trailing`]) and refuses by
 //! name a code its field does not name ([`Refused::BadCode`]), a row key
-//! with no step ([`Refused::EmptyKey`]), and a `DELTA` of no run or with a
-//! run of no record ([`Refused::BadCount`]); the slots read as
-//! [`Reader::slots`] says.
+//! with no step ([`Refused::EmptyKey`]), a partition's key of more than one
+//! step, and a `DELTA` of no run or with a run of no record
+//! ([`Refused::BadCount`]); the slots read as [`Reader::slots`] says, and a
+//! partition's cursor of more than one slot is [`Refused::BadCursor`].
 //! Records are read strictly, as [`Reader::record`] reads them, and a
 //! picture's row's value strictly or, with no room for keys given, by its
 //! structure. Either way a record kind, change type or value tag a reader
@@ -170,13 +173,13 @@ fn row_key<'a>(r: &mut Reader<'a>) -> Result<Steps<'a>, Refused> {
 /// refused any.
 ///
 /// # Errors
-/// [`Refused::BadCode`] for a selector kind other than 1, 2 or 3, a mode
-/// other than 1 or 2, or a partition's link or a one-time read in log
-/// mode; [`Refused::EmptyKey`] for a partition's key with no step,
-/// [`Refused::BadCount`] for one of more than one step;
-/// [`Refused::BadCursor`] for a partition's link whose cursor names more
-/// than one slot; [`Refused::Trailing`]; and as [`Reader::slots`] and the
-/// readers of each field.
+/// In the order the fields are read: [`Refused::BadCode`] for a selector
+/// kind other than 1, 2 or 3, a mode other than 1 or 2, or a partition's
+/// link or a one-time read in log mode; as [`Reader::slots`] for the
+/// cursor, and [`Refused::BadCursor`] for a partition's link whose cursor
+/// names more than one slot; [`Refused::EmptyKey`] for a partition's key
+/// with no step, [`Refused::BadCount`] for one of more than one step;
+/// [`Refused::Trailing`]; and as the readers of each field.
 pub fn sub(body: &[u8]) -> Result<Sub<'_>, Refused> {
     let mut r = Reader::new(body);
     let sub = r.varint()?;
@@ -191,15 +194,16 @@ pub fn sub(body: &[u8]) -> Result<Sub<'_>, Refused> {
     }
     let group = r.u16()?;
     let cursor = r.slots(Empty::Allowed)?;
+    // A partition's cursor names the partition's slot alone (7.6 field 6);
+    // a one-time read's is not limited.
+    if selector == PARTITION && cursor.left() > 1 {
+        return Err(Refused::BadCursor);
+    }
     // A partition's key is exactly one step, the partition (7.6 field 7,
     // `record-key.1`).
     let key = if selector == WHOLE { None } else { Some(row_key(&mut r)?) };
     if key.is_some_and(|k| k.left() != 1) {
         return Err(Refused::BadCount);
-    }
-    // A partition's cursor names the partition's slot alone (7.6 field 6).
-    if selector == PARTITION && cursor.left() > 1 {
-        return Err(Refused::BadCursor);
     }
     if !r.is_done() {
         return Err(Refused::Trailing);
