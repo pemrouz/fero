@@ -1,0 +1,23 @@
+= {"form":"ask","refused":"BadCount"}
+20                                               # SHAPES 7.2 field 1 verb: 0x20, ASK (11.1)
+00                                               # SHAPES 7.2 field 2 flags: none
+34 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 52 bytes of body
+03                                               # SHAPES 7.5 ASK field 1 ask number: 3
+01                                               # SHAPES 7.5 ASK field 2 ask kind: 1, write
+07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 7.5 ASK field 3 resource id: id16
+07 a0 e4 52 f1 61 cf b9                          # SHAPES 7.5 ASK field 5 stream: u64, 0xb9cf61f152e4a007, bit 63 a deriver reader's
+81 d8 04                                         # SHAPES 7.5 ASK field 6 number: 76801
+81 d8 04                                         # SHAPES 7.5 ASK field 7 floor: 76801
+00                                               # SHAPES 7.5 ASK field 8 copy number: 0
+00                                               # SHAPES 7.5 ASK field 19 call id: 0
+88 27                                            # SHAPES 7.5 ASK field 9 time left: 5000 ms
+00                                               # SHAPES 7.5 ASK field 10 number before: 0
+00                                               # SHAPES 7.5 ASK field 11 stage wanted: 0
+00                                               # SHAPES 7.5 ASK field 12 path: the row key's list, 0 steps
+00                                               # SHAPES 7.5 ASK field 12 path: the field path's list, 0 steps
+01                                               # SHAPES 7.5 ASK field 13 count: 1
+61                                               # SHAPES 7.5 field 14 kind byte, as SHAPES 5.2 field 2: type 1 insert, record kind 0, bit 5 at follows, bit 6 a mark: the ask's stream and number are a deriver's
+01 01 01 6c 00                                   # SHAPES 7.5 field 14 the change, as SHAPES 5.1: row key "l", field path of 0 steps
+02 02                                            # SHAPES 7.5 field 14 the change, as SHAPES 5.1 field 3 at: number 2
+05 0e                                            # SHAPES 7.5 field 14 the change, as SHAPES 5.1: the value, int 7
+03                                               # SHAPES 7.5 field 15 guard kind 3: absent; field 17 is dropped
