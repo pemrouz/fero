@@ -17,7 +17,7 @@
 /** Why bytes were refused: wire's names (crates/wire/src/lib.rs), and the client's own three. */
 export type Why =
   | 'PastEnd' | 'LongVarint' | 'BigVarint' | 'NotUtf8' | 'EpochTooBig' | 'SeqTooBig' | 'NumberTooBig'
-  | 'BadTag' | 'FloatNotYet' | 'IntTooBig' | 'DuplicateKey' | 'TooDeep' | 'Trailing'
+  | 'BadTag' | 'IntAsFloat' | 'OtherNan' | 'IntTooBig' | 'DuplicateKey' | 'TooDeep' | 'Trailing'
   | 'BadStep' | 'StepTooBig' | 'EmptyKey' | 'MustUnderstand' | 'BadKind' | 'BadMark' | 'EmptyFlags' | 'BadSlot'
   | 'BadOutcome' | 'BadLength' | 'BadCrc' | 'BadEntryKind' | 'BadGuard'
   | 'BadMagic' | 'NotZero' | 'TooBig' | 'BadVerb' | 'VerbNotYet' | 'BadFlags' | 'BadCode' | 'BadCursor'

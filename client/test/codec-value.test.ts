@@ -14,13 +14,12 @@ test('values: what has no form is refused by name, and the writer is left as it 
     return v
   }
   const cases: [unknown, Why][] = [
-    [1.5, 'FloatNotYet'], [-0, 'FloatNotYet'], [NaN, 'FloatNotYet'], [Infinity, 'FloatNotYet'], [2 ** 31, 'FloatNotYet'], [-(2 ** 31) - 1, 'FloatNotYet'],
     [1n, 'Unencodable'], [Symbol('s'), 'Unencodable'], [() => 1, 'Unencodable'],
     [new Map(), 'Unencodable'], [new Set(), 'Unencodable'], [new Point(), 'Unencodable'], [new Uint16Array(2), 'Unencodable'], [Buffer.from([1]), 'Unencodable'],
     [Object.create({ a: 1 }), 'Unencodable'], [[1, , 3], 'Unencodable'], [new ArrayBuffer(2), 'Unencodable'],
     ['a' + String.fromCharCode(0xd800), 'NotUtf8'], [{ [String.fromCharCode(0xdfff)]: 1 }, 'NotUtf8'],
     [deep(DEPTH_MAX + 1, null, (v) => [v]), 'TooDeep'], [deep(DEPTH_MAX + 1, null, (v) => ({ a: v })), 'TooDeep'],
-    [{ a: [1, { b: 2.5 }] }, 'FloatNotYet'],
+    [{ a: [1, { b: 'a' + String.fromCharCode(0xd800) }] }, 'NotUtf8'],
   ]
   for (const [v, why] of cases) {
     const w = new Writer()
@@ -60,8 +59,49 @@ test('values: a key named twice is found where wire finds it', () => {
   assert.equal(Object.keys(readValue(new Reader(bytes('08' + '11' + keys(17)))) as object).length, 17)
 })
 
-test('values: the read refuses float, a wide int, a bad tag and depth past 60', () => {
-  readRefuses(bytes('06' + '0000000000000000'), readValue, 'FloatNotYet')
+/** A float's 8 bytes, least significant first, from its bits as 16 hex digits. */
+const le = (bits: string): string => bits.match(/../g)!.reverse().join('')
+
+test('values: a float is tag 6 in its one form, and a NaN in its one form whatever bits it came in', () => {
+  const cases: [number, string][] = [
+    [1.5, '3ff8000000000000'], [-0, '8000000000000000'], [NaN, '7ff8000000000000'],
+    [Infinity, '7ff0000000000000'], [-Infinity, 'fff0000000000000'],
+    [2 ** 31, '41e0000000000000'], [-(2 ** 31) - 1, 'c1e0000000200000'],
+    [Number.MAX_VALUE, '7fefffffffffffff'], [Number.MIN_VALUE, '0000000000000001'], [-0.5, 'bfe0000000000000'],
+  ]
+  for (const [n, bits] of cases) {
+    const b = write((w) => putValue(w, n))
+    assert.equal(hex(b), '06' + le(bits), String(n))
+    assert.ok(Object.is(readValue(new Reader(b)), n), String(n))
+  }
+  // A whole number of i32 is tag 5's, 0 among them; -0 is a float.
+  assert.equal(hex(write((w) => putValue(w, 2 ** 31 - 1)))[1], '5')
+  assert.equal(hex(write((w) => putValue(w, 0))), '0500')
+  // A NaN whose engine bits carry a payload or a sign still goes out in its one form.
+  const v = new DataView(new ArrayBuffer(8))
+  for (const bits of [0x7ff8000000000001n, 0xfff8000000000000n, 0x7ff4000000000000n]) {
+    v.setBigUint64(0, bits)
+    const nan = v.getFloat64(0)
+    assert.ok(Number.isNaN(nan))
+    assert.equal(hex(write((w) => putValue(w, nan))), '06' + le('7ff8000000000000'))
+  }
+})
+
+test('values: the read refuses a float not in its one form, a wide int, a bad tag and depth past 60', () => {
+  // A NaN in any other bits: a payload, the sign, a signalling NaN.
+  for (const bits of ['7ff8000000000001', 'fff8000000000000', '7ff4000000000000', '7fffffffffffffff', 'fff0000000000001']) {
+    readRefuses(bytes('06' + le(bits)), readValue, 'OtherNan')
+  }
+  // A whole number of i32 other than -0: 0, 1, -1, the ends of i32, and one inside an array.
+  for (const bits of ['0000000000000000', '3ff0000000000000', 'bff0000000000000', '41dfffffffc00000', 'c1e0000000000000']) {
+    readRefuses(bytes('06' + le(bits)), readValue, 'IntAsFloat')
+  }
+  readRefuses(bytes('0901' + '06' + le('4000000000000000')), readValue, 'IntAsFloat')
+  readRefuses(bytes('06' + '00000000000000'), readValue, 'PastEnd')
+  // Legal as they stand: -0, the infinities, a subnormal, and a whole number just past i32.
+  for (const bits of ['8000000000000000', '7ff0000000000000', 'fff0000000000000', '0000000000000001', '41e0000000000000']) {
+    assert.equal(typeof readValue(new Reader(bytes('06' + le(bits)))), 'number', bits)
+  }
   readRefuses(write((w) => { w.u8(5); w.varint(2 ** 32) }), readValue, 'IntTooBig')
   readRefuses(write((w) => { w.u8(5); w.varintBig(2n ** 64n - 1n) }), readValue, 'IntTooBig')
   readRefuses(bytes('00'), readValue, 'BadTag')
