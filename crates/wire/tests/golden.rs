@@ -592,6 +592,7 @@ const CASES: &[(&str, Case)] = &[
         })),
     ),
     ("bad-change-float-nan", Bad(Form::Change, Refused::OtherNan)),
+    ("bad-change-field-float-nan", Bad(Form::Change, Refused::OtherNan)),
     ("bad-change-step-2-53", Bad(Form::Change, Refused::StepTooBig)),
     ("bad-change-step-tag-3", Bad(Form::Change, Refused::BadStep)),
     ("bad-change-no-row", Bad(Form::Change, Refused::EmptyKey)),
