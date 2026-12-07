@@ -1,7 +1,7 @@
 = {"form":"ask","refused":"NotZero"}
 20                                               # SHAPES 7.2 field 1 verb: 0x20, ASK (11.1)
 00                                               # SHAPES 7.2 field 2 flags: none
-2a 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 42 bytes of body
+2b 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 43 bytes of body
 03                                               # SHAPES 7.5 ASK field 1 ask number: 3
 02                                               # SHAPES 7.5 ASK field 2 ask kind: 2, call
 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 7.5 ASK field 3 resource id: id16
@@ -9,6 +9,7 @@
 01                                               # SHAPES 7.5 ASK field 6 number: 1
 00                                               # SHAPES 7.5 ASK field 7 floor: 0
 00                                               # SHAPES 7.5 ASK field 8 copy number: 0
+07                                               # SHAPES 7.5 ASK field 19 call id: 7
 88 27                                            # SHAPES 7.5 ASK field 9 time left: 5000 ms
 00                                               # SHAPES 7.5 ASK field 10 number before: 0
 00                                               # SHAPES 7.5 ASK field 11 stage wanted: 0

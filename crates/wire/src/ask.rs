@@ -372,7 +372,7 @@ pub struct Call<'a> {
     pub arg: &'a [u8],
 }
 
-/// Fields 1 to 13 of an `ASK`, to write: [`begin_ask`] takes them.
+/// Fields 1 to 13 and 19 of an `ASK`, to write: [`begin_ask`] takes them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AskHead<'a> {
     /// Field 1: this link's count of its asks.
@@ -391,6 +391,9 @@ pub struct AskHead<'a> {
     pub floor: u64,
     /// Field 8.
     pub copy: u64,
+    /// Field 19, after field 8: the call id, the writer's count of its
+    /// attempts under field 5's id, from 1; 0 on a hint.
+    pub call_id: u64,
     /// Field 9: milliseconds.
     pub time_left: u64,
     /// Field 10.
@@ -408,7 +411,8 @@ pub struct AskHead<'a> {
 /// call's path (SHAPES 7.5 field 12).
 pub const NO_PATH: &[u8] = &[0, 0];
 
-/// Begins an `ASK` message (SHAPES 7.5) and appends fields 1 to 13; gives
+/// Begins an `ASK` message (SHAPES 7.5) and appends fields 1 to 13 and 19,
+/// in the order 1 to 8, 19, then 9 to 13; gives
 /// where the message starts. The caller then appends each write
 /// ([`put_ask_write`], [`put_ask_marked_write`], [`put_ask_mark`]) and a
 /// call's method and argument ([`put_call`]), then ends the message with
@@ -429,6 +433,7 @@ pub fn begin_ask(out: &mut Vec<u8>, h: &AskHead<'_>) -> u64 {
     crate::num::put_varint(out, h.number);
     crate::num::put_varint(out, h.floor);
     crate::num::put_varint(out, h.copy);
+    crate::num::put_varint(out, h.call_id);
     crate::num::put_varint(out, h.time_left);
     crate::num::put_varint(out, h.before);
     out.push(h.stage);
@@ -479,6 +484,8 @@ pub struct Ask<'a> {
     pub floor: u64,
     /// Field 8.
     pub copy: u64,
+    /// Field 19, read after field 8: the call id; 0 on a hint alone.
+    pub call_id: u64,
     /// Field 9, milliseconds.
     pub time_left: u64,
     /// Field 10.
@@ -523,23 +530,25 @@ impl<'a> Ask<'a> {
 pub const STAGE_MAX: u8 = 2;
 
 /// Reads an `ASK`'s body (SHAPES 7.5), `flags` as the frame's walk gave
-/// them, in its one legal form: fields 1 to 3, 4 with flag bit 0, 5 to 13,
-/// then a write's one item, or a call's method and argument. `keys` is the
+/// them, in its one legal form: fields 1 to 3, 4 with flag bit 0, 5 to 8,
+/// 19, 9 to 13, then a write's one item, or a call's method and argument. `keys` is the
 /// room the values keep a wide object's keys in ([`Keys`]).
 ///
 /// The form, by kind: a write has a count of 1, no path, and its item, a
 /// write or a bare mark, whose bit 6 must agree with the stream's bit 63
 /// ([`check_mark`]); a call has a count of 0 and its method and argument,
 /// and a root call (no row key) has 0 in fields 6, 7 and 10; a hint
-/// carries the resource check, and fields 3, 6, 7, 10 and 13 and its path
-/// are 0. Every kind has stage 0 in field 11: stages 1 and 2 are named
+/// carries the resource check, and fields 3, 6, 7, 10, 13 and 19 and its
+/// path are 0. A write's and a call's call id (field 19) is a count from 1,
+/// so 0 there names no attempt (V5-49 item 2). Every kind has stage 0 in field 11: stages 1 and 2 are named
 /// but not built, and until they are they do not decode (SHAPES 11.6).
 ///
 /// # Errors
 /// [`Refused::BadCode`] for a kind other than 1, 2 or 5, or a stage past
 /// 2; [`Refused::NotZero`] for stage 1 or 2, not built yet;
 /// [`Refused::BadFlags`] for a hint without its check;
-/// [`Refused::BadCount`] for a count that does not fit the kind;
+/// [`Refused::BadCount`] for a count that does not fit the kind, or a call
+/// id of 0 on a write or a call;
 /// [`Refused::NotZero`] for a field above that must be 0;
 /// [`Refused::EmptyKey`] for a path with field steps and no row key;
 /// [`Refused::BadMark`] as [`check_mark`]; [`Refused::Trailing`] for bytes
@@ -565,6 +574,7 @@ pub fn ask<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Ask<'a>, Re
     let number = r.varint()?;
     let floor = r.varint()?;
     let copy = r.varint()?;
+    let call_id = r.varint()?;
     let time_left = r.varint()?;
     let before = r.varint()?;
     let stage = r.u8()?;
@@ -582,7 +592,7 @@ pub fn ask<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Ask<'a>, Re
     let no_path = rows.left() == 0 && path.left() == 0;
     let (item, call) = match kind {
         AskKind::Write => {
-            if count != 1 {
+            if count != 1 || call_id == 0 {
                 return Err(Refused::BadCount);
             }
             if !no_path {
@@ -593,7 +603,7 @@ pub fn ask<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Ask<'a>, Re
             (Some(item), None)
         }
         AskKind::Call => {
-            if count != 0 {
+            if count != 0 || call_id == 0 {
                 return Err(Refused::BadCount);
             }
             if rows.left() == 0 && path.left() != 0 {
@@ -613,7 +623,7 @@ pub fn ask<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Ask<'a>, Re
             if count != 0 {
                 return Err(Refused::BadCount);
             }
-            if resource != [0; 16] || number != 0 || floor != 0 || before != 0 || !no_path {
+            if resource != [0; 16] || number != 0 || floor != 0 || before != 0 || call_id != 0 || !no_path {
                 return Err(Refused::NotZero);
             }
             (None, None)
@@ -631,6 +641,7 @@ pub fn ask<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Ask<'a>, Re
         number,
         floor,
         copy,
+        call_id,
         time_left,
         before,
         stage,
