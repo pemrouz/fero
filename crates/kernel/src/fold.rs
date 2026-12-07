@@ -89,10 +89,6 @@ enum Way {
 /// it (SHAPES 10.6): only a value held by value can be, a null, a boolean,
 /// a number or a text. An object set over an equal one is a change, as at
 /// a leaf, and a set that makes the row never leaves it as it was.
-///
-/// Inlined by hint since stage M's review: M2's code made the compiler
-/// stop inlining it on its own (the kernel's design 6).
-#[inline]
 pub(crate) fn fold<'s>(
     place: &mut Place,
     big: &mut Big,
