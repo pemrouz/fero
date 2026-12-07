@@ -21,7 +21,7 @@ use rule::rule;
 use wire::answer::{put_answer, put_check_answer, Answer as Said, Group as CheckGroup, Member, Run, NO_LEADER_HINT};
 use wire::answer::{DONE, WRONG_CLUSTER};
 use wire::ask::{ask as read_ask, Ask, AskKind};
-use wire::frame::{self, ANSWER, CAP, HEAD};
+use wire::frame::{self, ANSWER, CAP, END, HEAD, SUB};
 use wire::link::Role;
 use wire::num::{ix, ix64, len64};
 use wire::Reader;
@@ -40,17 +40,25 @@ const MASK: u16 = 4095;
 const OWED: u32 = 1;
 
 impl Node {
-    /// Routes the last frame's asks, and takes its answers to the relays,
-    /// in the order they came; then each group with asks judges them.
+    /// Routes the last frame's asks, takes its answers to the relays and
+    /// its `SUB`s and `END`s to `flow` (since S3f), in the order they came;
+    /// then each group with asks judges them.
     pub(crate) fn route(&mut self, out: &mut NodeOut) {
         let (bytes, spans) = self.links.lend();
         let mut judge: Vec<(u64, u16, Judged<'_>)> = Vec::new();
         for k in &spans {
-            if k.verb == ANSWER {
-                self.relayed(*k, &bytes, out);
-                continue;
-            }
             let body = &bytes[ix64(k.from)..ix64(k.to)];
+            match k.verb {
+                ANSWER => {
+                    self.relayed(*k, &bytes, out);
+                    continue;
+                }
+                SUB | END => {
+                    self.remote_sub(k.link, k.verb, body);
+                    continue;
+                }
+                _ => {}
+            }
             let mut keys = core::mem::take(&mut self.keys);
             let a = read_ask(k.flags, body, &mut keys).expect("kernel: an ask kept reads, as it did at the frame");
             self.keys = keys;
@@ -266,22 +274,11 @@ impl Node {
             frame::begin(f);
         } else if len64(f) - u64::from(HEAD) + len64(msg) > u64::from(CAP) {
             let mut full = core::mem::take(f);
-            link::seal(&mut full);
+            link::seal(&mut full, &[]);
             out.frames.push((link, full));
             frame::begin(f);
         }
         f.extend_from_slice(msg);
-    }
-
-    /// At the step's end, this step's frames out, each sealed, by link,
-    /// to each link still up.
-    pub(crate) fn flush(&mut self, out: &mut NodeOut) {
-        for (link, mut f) in core::mem::take(&mut self.sending) {
-            if self.links.is_up(link) {
-                link::seal(&mut f);
-                out.frames.push((link, f));
-            }
-        }
     }
 }
 

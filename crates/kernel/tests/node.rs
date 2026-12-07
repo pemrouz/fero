@@ -45,9 +45,16 @@
 //!   follower forwarding to it, `no-leader` when it names none, one naming
 //!   this server, Raft's word over a relayed one, field 12's hint, who is
 //!   next while this copy leads, and the fact's two faults.
+//! - N-flow (as built at S3f): a client's `SUB` before the fold is loaded
+//!   ends `retry`, then gets its picture or its `DELTA`s, beside Node's
+//!   own answers in one frame; a partition's picture and a one-time read;
+//!   a link down, a queue past its cap closing its link `backpressure`,
+//!   and `Sent` giving `flow` its share; a local reader's batches as kind 1
+//!   items and its end as kind 11, each batch though the ring dropped it;
+//!   and a reader below the ring fed the log.
 //!
-//! Each of N1 to N11 is switched off in a copy of this test binary, which
-//! must fail (the kernel's DESIGN 5.4, gate 10).
+//! Each of N1 to N11, N17 and N18 is switched off in a copy of this test
+//! binary, which must fail (the kernel's DESIGN 5.4, gate 10).
 
 #[allow(dead_code)]
 mod common;
@@ -57,8 +64,10 @@ use std::fs;
 use std::panic::catch_unwind;
 use std::path::Path;
 
+use flow::{Cause, Dials, GroupNo, LinkId};
 use kernel::{
-    resource_id, Entry, Fact, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape, BAD_SHAPE, ENDED, WRONG_PROJECT,
+    resource_id, Entry, Fact, Feed, FlowFault, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Tape, BAD_SHAPE,
+    ENDED, WRONG_PROJECT,
 };
 use wire::answer::Member;
 use wire::ask::{begin_ask, put_ask_mark, put_ask_write, put_call, AskHead, AskKind, Check, Guard, NO_PATH};
@@ -86,7 +95,17 @@ const MEMBERS: [Member<'static>; 3] = [
     Member { peer: 20, id: OTHER, address: "other:3" },
 ];
 
-const OPTS: NodeOpts<'static> = NodeOpts { project: "shop", member: [1; 16], seed: [7; 16], members: &MEMBERS };
+const OPTS: NodeOpts<'static> =
+    NodeOpts { project: "shop", member: [1; 16], seed: [7; 16], members: &MEMBERS, dials: DIALS };
+
+/// `flow`'s own dials, as the world gives them.
+const DIALS: Dials = Dials {
+    ring_cap: flow::RING_CAP,
+    queue_cap: flow::QUEUE_CAP,
+    part_cap: flow::PART_CAP,
+    frame_budget: flow::FRAME_BUDGET,
+    past_cap: flow::PAST_CAP,
+};
 
 /// Every rule on, then, in a copy of this binary, the one its caller names
 /// off.
@@ -2187,4 +2206,436 @@ fn r29_raft_s_word_outlasts_a_gain_and_a_loss() {
     assert_eq!(back, [a(1, 7, MOVED).to("other:3").hints(NONE).sent()]);
     assert_eq!(t.send(1, &[W { copy: 1, ..w(8, 0, 1) }]), [a(1, 8, NO_LEADER).hints(NONE).sent()]);
     t.done();
+}
+
+// N-flow (server/DESIGN.md 2.11 and 5.3, as built at S3f).
+
+/// SHAPES 7.6's `END` codes these rows read.
+const END_RETRY: u8 = 142;
+const END_ENDED: u8 = 143;
+const END_EXPIRED: u8 = 104;
+const END_BACKPRESSURE: u8 = 72;
+
+/// What a subscriber's link got: each message of a frame Node sent on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum F {
+    /// Node's own answer.
+    Answer,
+    /// A picture's part: its sub number, its rows' first steps, whether
+    /// it is the last part.
+    Snap { sub: u64, rows: Vec<String>, last: bool },
+    /// A `DELTA`: its sub number, and each record's sequence.
+    Delta { sub: u64, seqs: Vec<u64> },
+    /// An `END`: its sub number and its code.
+    End { sub: u64, code: u8 },
+}
+
+/// Two partitions whose slots fall in group 0's half.
+fn parts0() -> (String, String) {
+    let mut p = (b'a'..=b'z').map(|c| String::from(char::from(c))).filter(|p| slot(p) < 2048);
+    (p.next().unwrap(), p.next().unwrap())
+}
+
+/// A partition's slot.
+fn slot(p: &str) -> u16 {
+    wire::slot::slot_of(p.as_bytes(), 4095)
+}
+
+/// A `SUB` message: `sub`, of `resource`, the selector, the mode, group
+/// `g`, a cursor of `(slot, sequence)`, and a partition's key.
+fn sub_msg(
+    sub: u64,
+    resource: [u8; 16],
+    selector: u8,
+    mode: u8,
+    g: u16,
+    cursor: &[(u16, u64)],
+    key: Option<&str>,
+) -> Vec<u8> {
+    let cursor: Vec<(u16, Version)> = cursor.iter().map(|&(s, q)| (s, Version::new(0, q).unwrap())).collect();
+    let step = key.map(|k| [Step::Text(k)]);
+    let mut m = Vec::new();
+    wire::flow::put_sub(&mut m, sub, &resource, selector, mode, g, &cursor, step.as_ref().map(|s| &s[..])).unwrap();
+    m
+}
+
+/// A whole resource's `SUB` in state mode, from now, of group `g`.
+fn whole(sub: u64, g: u16) -> Vec<u8> {
+    sub_msg(sub, id(), wire::flow::WHOLE, wire::flow::STATE, g, &[], None)
+}
+
+/// A local reader's `SUB`: log mode, the whole resource, group 0.
+fn reader(sub: u64, cursor: &[(u16, u64)]) -> Vec<u8> {
+    sub_msg(sub, id(), wire::flow::WHOLE, wire::flow::LOG, 0, cursor, None)
+}
+
+/// A subscriber's `END`.
+fn end_msg(sub: u64) -> Vec<u8> {
+    let mut m = Vec::new();
+    wire::flow::put_end(&mut m, sub, END_ENDED, None, None).unwrap();
+    m
+}
+
+impl T {
+    /// A Node with `dials`, `NAME` open as resource 1.
+    fn dialed(dials: Dials) -> T {
+        start();
+        let node = Node::new(&NodeOpts { dials, ..OPTS });
+        let mut t = T { node, tape: Tape::new(&Header { epoch: 1, member: [1; 16] }, 1), out: NodeOut::default() };
+        assert_eq!(t.open(NAME), 1);
+        t
+    }
+
+    /// A Raft fact for group `g` of `NAME`, whatever it sent.
+    fn raft(&mut self, g: u16, fact: Fact<'_>) {
+        self.step(NodeIn::Raft { resource: id(), group: g, fact });
+    }
+
+    /// Client link `link`'s write `n` to `[p, "r"]` of group 0, which this
+    /// copy leads in term 1, committed and applied at index `n`: its batch.
+    fn commit(&mut self, link: u32, p: &str, n: u64) -> Vec<u8> {
+        self.commit_at(link, p, n, n)
+    }
+
+    /// As [`T::commit`], the write number `number` in its stream, at
+    /// `index`.
+    fn commit_at(&mut self, link: u32, p: &str, number: u64, index: u64) -> Vec<u8> {
+        self.commit_w(link, &W { part: p.into(), ..w(number, 0, number).plain() }, index)
+    }
+
+    /// As [`T::commit`], the write `w`, at `index`.
+    fn commit_w(&mut self, link: u32, w: &W, index: u64) -> Vec<u8> {
+        assert_eq!(self.frame(link, &framed(&w.bytes(), 1)), []);
+        let batch = self.proposed().remove(0).1;
+        self.raft(0, Fact::Appended { index, term: 1 });
+        self.raft(0, Fact::Committed { index });
+        self.raft(0, Fact::Apply { entry: Entry { index, term: 1, data: &batch }, first: index });
+        batch
+    }
+
+    /// Call 3 on local link 0.
+    fn call3(&mut self, message: &[u8]) {
+        self.step(NodeIn::Line(LineCall::Sub { link: 0, message }));
+        assert_eq!(self.out.line, 0);
+    }
+
+    /// A read of the log for local reader `sub`.
+    fn log(&mut self, sub: u64, read: LogRead<'_>) {
+        self.step(NodeIn::Log { link: 0, sub, read });
+    }
+
+    /// The last step's frames on `link`, each its messages read, each
+    /// frame read whole: its checksum over `flow`'s shared parts in place,
+    /// and version 1.
+    fn flows(&self, link: u32) -> Vec<Vec<F>> {
+        let mut keys = Keys::new();
+        let mut out = Vec::new();
+        for (l, f) in &self.out.frames {
+            if *l != link {
+                continue;
+            }
+            let read = frame::read(f, frame::CAP).unwrap();
+            assert_eq!(read.head.version, 1, "every frame carries version 1");
+            let mut got = Vec::new();
+            for m in read.messages() {
+                got.push(match m.verb {
+                    ANSWER => F::Answer,
+                    SNAP => {
+                        let s = wire::flow::snap(m.flags, m.body, &mut keys).unwrap();
+                        let rows = s
+                            .rows
+                            .map(|r| match r.key.into_iter().next().unwrap() {
+                                Step::Text(t) => t.to_string(),
+                                s => panic!("a row key's first step {s:?}"),
+                            })
+                            .collect();
+                        F::Snap { sub: s.sub, rows, last: s.last }
+                    }
+                    DELTA => {
+                        let d = wire::flow::delta(m.body, &mut keys).unwrap();
+                        F::Delta { sub: d.sub, seqs: d.runs.flat_map(|r| r.records()).map(|r| r.seq).collect() }
+                    }
+                    END => {
+                        let e = wire::flow::end(m.body).unwrap();
+                        F::End { sub: e.sub, code: e.code }
+                    }
+                    v => panic!("Node sent verb {v:#x}"),
+                });
+            }
+            out.push(got);
+        }
+        out
+    }
+
+    /// A take's local items: each kind 1 item's sub number and batch, and
+    /// each kind 11 item's sub number and `END` code.
+    fn local(&mut self) -> Vec<(u8, u64, Vec<u8>)> {
+        items(&self.take(1 << 20))
+            .into_iter()
+            .filter(|i| i.0 == 1 || i.0 == 11)
+            .map(|(kind, body)| {
+                let mut r = wire::num::Reader::new(&body);
+                let sub = r.varint().unwrap();
+                let rest = r.rest();
+                if kind == 1 {
+                    assert_eq!(rest[..18], group_bytes(0), "a batch's group");
+                    (1, sub, rest[18..].to_vec())
+                } else {
+                    let e = wire::flow::end(rest).unwrap();
+                    assert_eq!(e.sub, sub);
+                    (11, sub, vec![e.code])
+                }
+            })
+            .collect()
+    }
+
+    fn feeds(&self) -> Vec<Feed> {
+        self.node.feeds().copied().collect()
+    }
+}
+
+/// N17 (`subscribe.4`'s Node half): a client's `SUB` before the group has
+/// applied what was committed at the open ends `retry`; then a picture,
+/// then each batch as a `DELTA` whose shared records sit in place under
+/// the frame's checksum, beside Node's own answer in one frame; an `END`
+/// stops them; a resource not open ends `retry`.
+#[test]
+fn n_flow_a_sub_waits_for_the_fold_then_gets_its_picture_and_its_deltas() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.client(3);
+    let p = part(0);
+    // Before any entry is applied, the fold is not loaded. Off (N17), its
+    // picture goes.
+    t.frame(3, &framed(&whole(1, 0), 1));
+    assert_eq!(t.flows(3), [vec![F::End { sub: 1, code: END_RETRY }]], "a SUB before the fold is loaded ends retry");
+    t.commit(3, &p, 1);
+    t.commit(3, &p, 2);
+    // A hint and a `SUB` from sequence 1 in one frame: the hint's answer,
+    // then the batch at sequence 2 out of the ring, in one frame.
+    let mut both = hint(10).bytes();
+    both.extend(sub_msg(2, id(), wire::flow::WHOLE, wire::flow::STATE, 0, &[(slot(&p), 1)], None));
+    t.frame(3, &framed(&both, 1));
+    assert_eq!(t.flows(3), [vec![F::Answer, F::Delta { sub: 2, seqs: vec![2] }]]);
+    // Each later batch, at its apply.
+    t.commit(3, &p, 3);
+    assert_eq!(t.flows(3), [vec![F::Delta { sub: 2, seqs: vec![3] }]]);
+    // From now: a picture of the one row, in one part.
+    t.frame(3, &framed(&whole(4, 0), 1));
+    assert_eq!(t.flows(3), [vec![F::Snap { sub: 4, rows: vec![p.clone()], last: true }]]);
+    // An `END` stops them.
+    t.frame(3, &framed(&[end_msg(2), end_msg(4)].concat(), 1));
+    t.commit(3, &p, 4);
+    assert_eq!(t.flows(3), Vec::<Vec<F>>::new());
+    // A resource not open, and a group past the resource's two.
+    let other = sub_msg(5, [5; 16], wire::flow::WHOLE, wire::flow::STATE, 0, &[], None);
+    t.frame(3, &framed(&[other, whole(6, 2)].concat(), 1));
+    assert_eq!(t.flows(3), [vec![F::End { sub: 5, code: END_RETRY }, F::End { sub: 6, code: END_RETRY }]]);
+    t.done();
+}
+
+/// A partition's picture holds its partition's rows alone; a one-time
+/// read ends `ended` after its picture.
+#[test]
+fn n_flow_a_partition_s_picture_and_a_one_time_read() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.client(3);
+    let (p, q) = parts0();
+    t.commit(3, &p, 1);
+    // A stream's numbers are a slot's: `q`'s write is the first of its own.
+    t.commit_w(3, &W { part: q.clone(), stream: 7, ..w(2, 0, 1).plain() }, 2);
+    let a = sub_msg(1, id(), wire::flow::PARTITION, wire::flow::STATE, 0, &[], Some(&p));
+    t.frame(3, &framed(&a, 1));
+    assert_eq!(t.flows(3), [vec![F::Snap { sub: 1, rows: vec![p.clone()], last: true }]]);
+    let b = sub_msg(2, id(), wire::flow::ONE_READ, wire::flow::STATE, 0, &[], Some(&q));
+    t.frame(3, &framed(&b, 1));
+    assert_eq!(
+        t.flows(3),
+        [vec![F::Snap { sub: 2, rows: vec![q.clone()], last: true }, F::End { sub: 2, code: END_ENDED }]]
+    );
+    t.done();
+}
+
+/// A link down drops its subscriptions; a queue past its cap closes its
+/// link `backpressure` after the frame of its `END` (`subscribe.31`'s Node
+/// half, with no switch); `Sent` gives `flow` its share of the bytes alone.
+#[test]
+fn n_flow_links_down_closes_and_bytes_sent() {
+    let mut t = T::cluster();
+    t.raft(1, Fact::Committed { index: 0 });
+    t.client(4);
+    t.frame(4, &framed(&whole(1, 1), 1));
+    let four = LinkId { no: 4, local: false };
+    assert!(t.node.flow().has(four, 1));
+    t.step(NodeIn::LinkDown { link: 4 });
+    assert!(!t.node.flow().has(four, 1), "a link down drops its subscriptions");
+    // The picture of group 1, empty, names its 2,048 slots: past a queue
+    // cap of 64 bytes.
+    let mut t = T::dialed(Dials { queue_cap: 64, ..DIALS });
+    t.raft(1, Fact::Committed { index: 0 });
+    t.client(3);
+    let closed = t.frame(3, &framed(&whole(1, 1), 1));
+    assert_eq!(t.flows(3), [vec![F::End { sub: 1, code: END_BACKPRESSURE }]]);
+    assert_eq!(closed, [(3, END_BACKPRESSURE)], "flow's Close closes the link backpressure");
+    assert!(!t.was_up(3));
+    // A hint and a `SUB` in one frame: the answer's bytes and the header
+    // are Node's, the picture's `flow`'s.
+    let mut t = T::cluster();
+    t.raft(1, Fact::Committed { index: 0 });
+    t.client(3);
+    t.frame(3, &framed(&[hint(10).bytes(), whole(1, 1)].concat(), 1));
+    assert_eq!(t.out.frames.len(), 1);
+    let len = u64::try_from(t.out.frames[0].1.len()).unwrap();
+    let three = LinkId { no: 3, local: false };
+    let theirs = t.node.flow().waiting(three);
+    let ours = len - theirs;
+    assert!(theirs > 4096 && ours > 12, "{ours} of Node's, {theirs} of flow's");
+    t.step(NodeIn::Sent { link: 3, count: ours - 1 });
+    assert_eq!(t.node.flow().waiting(three), theirs);
+    t.step(NodeIn::Sent { link: 3, count: 6 });
+    assert_eq!(t.node.flow().waiting(three), theirs - 5);
+    t.step(NodeIn::Sent { link: 3, count: len });
+    assert_eq!(t.node.flow().waiting(three), 0, "a count past what was handed is passed over");
+    t.done();
+}
+
+/// A local reader (call 3): from now, each later batch as a kind 1 item,
+/// whole and in order, none for Raft's own empty entry; before the fold
+/// is loaded, `retry` as a kind 11 item; an `END` stops them; a call 3
+/// that does not read panics after its record.
+#[test]
+fn n_flow_a_local_reader_gets_each_batch_as_a_kind_1_item() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.client(3);
+    let p = part(0);
+    t.call3(&reader(3, &[]));
+    assert_eq!(t.local(), [(11, 3, vec![END_RETRY])]);
+    t.commit(3, &p, 1);
+    t.call3(&reader(3, &[]));
+    let b2 = t.commit(3, &p, 2);
+    // Raft's own entry, empty.
+    t.raft(0, Fact::Committed { index: 3 });
+    t.raft(0, Fact::Apply { entry: Entry { index: 3, term: 1, data: &[] }, first: 0 });
+    let b4 = t.commit_at(3, &p, 3, 4);
+    assert_eq!(t.local(), [(1, 3, b2), (1, 3, b4)]);
+    t.call3(&end_msg(3));
+    t.commit_at(3, &p, 4, 5);
+    assert_eq!(t.local(), []);
+    // A body cut short, its length right: the caller's fault.
+    let (said, grew) = fault(&mut t, NodeIn::Line(LineCall::Sub { link: 0, message: &[0x30, 0, 1, 0, 0, 0, 0x80] }));
+    assert!(said.contains("call 3 whose message does not read"), "{said}");
+    let mut want = Vec::new();
+    tape::put_event(&mut want, &tape::Event::Sub { link: 0, message: &[0x30, 0, 1, 0, 0, 0, 0x80] });
+    assert_eq!(grew, want, "the call is on the tape before it panics");
+    t.done();
+}
+
+/// N18 (`subscribe.6`'s Node half): a reader gets every batch, though a
+/// ring of one batch drops each before the take. The reader is its group's
+/// first member, so `flow`'s own half of the id, off in the same copy,
+/// skips the second reader, not it.
+#[test]
+fn n_flow_a_reader_gets_every_batch_though_the_ring_drops_it() {
+    let mut t = T::dialed(Dials { ring_cap: 1, ..DIALS });
+    t.gain(0, 1);
+    t.client(3);
+    let p = part(0);
+    t.commit(3, &p, 1);
+    t.call3(&reader(3, &[]));
+    t.call3(&reader(4, &[]));
+    let batches: Vec<Vec<u8>> = (2..5).map(|n| t.commit(3, &p, n)).collect();
+    assert_eq!(t.node.flow().ring(GroupNo { res: 1, group: 0 }).0, 1, "the ring holds one batch");
+    let got: Vec<Vec<u8>> = t.local().into_iter().filter(|i| i.1 == 3).map(|i| i.2).collect();
+    assert_eq!(got, batches, "the first member gets every batch");
+    t.done();
+}
+
+/// A reader below the ring is fed the log: `Node::feeds()` says what to
+/// give, `LogFrom` then each `Past`; its batches come up as kind 1 items,
+/// then it joins the ring. A log cut past its place ends it `expired`, a
+/// `Past` past the next index `retry`, a `Past` that does not read is a
+/// fault of the log, and a read for no feed is passed over.
+#[test]
+fn n_flow_a_reader_below_the_ring_is_fed_the_log() {
+    let mut t = T::dialed(Dials { ring_cap: 1, ..DIALS });
+    t.gain(0, 1);
+    t.client(3);
+    let p = part(0);
+    let b: Vec<Vec<u8>> = (1..4).map(|n| t.commit(3, &p, n)).collect();
+    let s = slot(&p);
+    t.call3(&reader(3, &[(s, 0)]));
+    let feed = |sub, next, owed| Feed { link: 0, sub, resource: 1, group: 0, to: 3, next, owed };
+    assert_eq!(t.feeds(), [feed(3, None, true)]);
+    t.log(3, LogRead::From { first: 1, cut: &[] });
+    assert_eq!(t.feeds(), [feed(3, Some(1), false)]);
+    t.log(3, LogRead::Past { index: 1, batch: &b[0], chain: 1 });
+    assert_eq!(t.feeds(), [feed(3, Some(2), false)]);
+    t.log(3, LogRead::Past { index: 2, batch: &b[1], chain: 2 });
+    assert_eq!(t.feeds(), [], "every index below the ring fed, the reader joins it");
+    assert_eq!(t.local(), [(1, 3, b[0].clone()), (1, 3, b[1].clone()), (1, 3, b[2].clone())]);
+    // The log cut past the reader's place.
+    t.call3(&reader(4, &[(s, 0)]));
+    t.log(4, LogRead::From { first: 2, cut: &[(s, 1)] });
+    assert_eq!(t.feeds(), []);
+    assert_eq!(t.local(), [(11, 4, vec![END_EXPIRED])]);
+    // A `Past` past the next index.
+    t.call3(&reader(5, &[(s, 0)]));
+    t.log(5, LogRead::From { first: 1, cut: &[] });
+    t.log(5, LogRead::Past { index: 2, batch: &b[1], chain: 2 });
+    assert_eq!(t.local(), [(11, 5, vec![END_RETRY])]);
+    // A `Past` that does not read.
+    t.call3(&reader(6, &[(s, 0)]));
+    t.log(6, LogRead::From { first: 1, cut: &[] });
+    t.log(6, LogRead::Past { index: 1, batch: &[1, 2, 3], chain: 9 });
+    assert_eq!(t.local(), [(11, 6, vec![END_RETRY])]);
+    let [f] = t.node.faults() else { panic!("{:?}", t.node.faults()) };
+    assert!(matches!(f, FlowFault { resource: 1, group: 0, why: Cause::Bytes(_), log: true }), "{f:?}");
+    // A read for no feed.
+    t.log(9, LogRead::From { first: 1, cut: &[] });
+    assert_eq!((t.feeds(), t.local()), (vec![], vec![]));
+    t.done();
+}
+
+/// N17: `Loaded` at the open serves a `SUB` from a fold not loaded.
+#[cfg(feature = "switch")]
+#[test]
+fn n17_subscribe_4_node_s_half_off_bites() {
+    bites_saying(
+        "subscribe.4",
+        "n_flow_a_sub_waits_for_the_fold_then_gets_its_picture_and_its_deltas",
+        "a SUB before the fold is loaded ends retry",
+    );
+}
+
+/// N18: a batch copied at the take is lost when the ring dropped it.
+#[cfg(feature = "switch")]
+#[test]
+fn n18_subscribe_6_node_s_half_off_bites() {
+    bites_saying(
+        "subscribe.6",
+        "n_flow_a_reader_gets_every_batch_though_the_ring_drops_it",
+        "the first member gets every batch",
+    );
+}
+
+/// As [`bites`], and the copy fails where `says` says.
+#[cfg(feature = "switch")]
+fn bites_saying(id: &str, test: &str, says: &str) {
+    if std::env::var_os(OFF).is_some() {
+        return;
+    }
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--test-threads", "1"])
+        .env(OFF, id)
+        .env_remove("RULE_OFF")
+        .env_remove("RULE_HIT_FILE")
+        .output()
+        .unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(
+        !out.status.success() && text.contains(" 1 failed;") && text.contains(says),
+        "the copy with {id} off:\n{text}"
+    );
 }

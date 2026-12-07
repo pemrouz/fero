@@ -12,9 +12,11 @@
 //! pick 16's order and hands whole items; a read gives forms 1 and 2 as of
 //! the last take; a listen switches both groups' notices; an open makes a
 //! resource's two groups, and a close forgets them. Node does nothing with
-//! a drain, since the caller copies the tape. A hand-in and a local
-//! subscription panic after their record, naming the step that builds
-//! them, and so do a read's forms 3 to 5.
+//! a drain, since the caller copies the tape. A hand-in panics after its
+//! record, naming the step that builds it, and so do a read's forms 3 to
+//! 5. Since S3f a local subscription goes to `flow` on its local link
+//! (`live.rs`), and a take gathers its batches and ends, kinds 1 and 11,
+//! after the notices.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -129,7 +131,7 @@ impl Node {
         match call {
             LineCall::Drain { .. } => out.line = 0,
             LineCall::HandIn(_) => not_built("HandIn", "S5a"),
-            LineCall::Sub { .. } => not_built("Sub", "S3f"),
+            LineCall::Sub { link, message } => self.local_sub(*link, message),
             LineCall::Take(buf) => out.line = self.take(buf),
             LineCall::Read { resource, form, operands, buf } => out.line = self.read(*resource, *form, operands, buf),
             LineCall::Listen { resource, on, .. } => self.listen(*resource, *on),
@@ -154,6 +156,7 @@ impl Node {
         self.resources.insert(number, r);
         self.ids.insert(id, number);
         self.names.insert(String::from(name), number);
+        self.flow_open(number);
         number
     }
 
@@ -168,6 +171,7 @@ impl Node {
         self.names.remove(&r.name);
         self.relays.closed(number);
         self.leads.retain(|l| l.resource != number);
+        self.flow_close(number);
     }
 
     /// Call 7, a listen: both groups' notices switch at the next take.
@@ -292,7 +296,8 @@ impl Node {
 
     /// Gathers the items a take hands (pick 16's order): the leadership
     /// events, then each group's notices, in resource number and group
-    /// order, then each resource held and applied since.
+    /// order, then each local reader's batches and ends, in the order made,
+    /// then each resource held and applied since.
     fn gather(&mut self) {
         let mut items = core::mem::take(&mut self.items);
         items.clear();
@@ -327,6 +332,7 @@ impl Node {
                 });
             }
         }
+        self.gather_local(&mut items);
         for (&number, r) in &mut self.resources {
             if !r.ready() {
                 continue;

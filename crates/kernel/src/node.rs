@@ -7,10 +7,11 @@
 //!
 //! Node's code: the links and the frames (`link.rs`); the routing of asks
 //! and the answers out (`route.rs`); the relays (`relay.rs`); the line's
-//! calls (`line.rs`); and here, the Raft facts into groups, the seal at
-//! each step's end and the wake. `flow` comes at S3f. An input whose code
-//! is not built yet panics after its record, naming the step that builds
-//! it, as the door does.
+//! calls (`line.rs`); `flow`, the live link's server half, which Node owns
+//! and feeds since S3f (`live.rs`); and here, the Raft facts into groups,
+//! the seal at each step's end and the wake. An input whose code is not
+//! built yet panics after its record, naming the step that builds it, as
+//! the door does.
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -28,6 +29,7 @@ use crate::group::Group;
 use crate::input::{Entry, GroupOpts, Input};
 use crate::line::LineCall;
 use crate::link::{self, Asks, Links};
+use crate::live::{Feed, FlowFault, Out};
 use crate::relay::Relays;
 use crate::tape::Tape;
 
@@ -46,6 +48,9 @@ pub struct NodeOpts<'a> {
     /// `Dropped` target name. This server's member id is among them. In 1a
     /// every server holds every group (server/DESIGN.md 2.4).
     pub members: &'a [Member<'a>],
+    /// `flow`'s dials (server/DESIGN.md 2.11, as built at S3f): the world
+    /// gives `flow::Dials::default()`; a test gives smaller caps.
+    pub dials: flow::Dials,
 }
 
 /// One input to Node, through [`Node::step`]. Each is one tape event
@@ -96,6 +101,42 @@ pub enum NodeIn<'a> {
     },
     /// Tape 8, 11 to 15 and 19: a call over the line.
     Line(LineCall<'a>),
+    /// Tape 21: a read of a group's log for a local reader below the ring,
+    /// from outside the kernel (server/DESIGN.md 2.11, as built at S3f).
+    Log {
+        /// The reader's local link.
+        link: u32,
+        /// The reader's sub number.
+        sub: u64,
+        /// What the log gave.
+        read: LogRead<'a>,
+    },
+}
+
+/// What a group's log gives a reader below the ring (SHAPES 10.4's kind
+/// 21): where the log starts, or one entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogRead<'a> {
+    /// Where the log starts (`LogFrom`): its first kept index, and each
+    /// slot's position at the cut below it, as `(slot, sequence)`, the
+    /// slots rising and each below 4,096; none when the log was never cut.
+    From {
+        /// The log's first kept index.
+        first: u64,
+        /// The cut's positions.
+        cut: &'a [(u16, u64)],
+    },
+    /// One committed entry (`Past`): its index, its bytes (empty for
+    /// Raft's own entry at a new term) and its batch's chain number in the
+    /// stand-in journal, any number when it holds none.
+    Past {
+        /// The entry's index.
+        index: u64,
+        /// Its bytes.
+        batch: &'a [u8],
+        /// Its batch's chain number.
+        chain: u64,
+    },
 }
 
 /// A Raft fact (SHAPES 10.4's kind 18). An entry whose bytes are not empty
@@ -229,6 +270,11 @@ pub(crate) struct Held {
     /// The last term a `Gained` or a leader fact gave; a leader fact's
     /// term never falls below it.
     pub(crate) raft_term: Option<u64>,
+    /// The index the life's first `Committed` named: once it is applied,
+    /// `flow` is told the group is loaded.
+    pub(crate) loads: Option<u64>,
+    /// Whether `flow` was told so.
+    pub(crate) loaded: bool,
 }
 
 /// One open resource: its id, its name, its two groups over one `Chunks`,
@@ -304,6 +350,19 @@ pub struct Node {
     pub(crate) check: Vec<u8>,
     /// The room the strict reads keep a wide object's keys in.
     pub(crate) keys: wire::Keys,
+    /// The live link's server half, and its effects, reused.
+    pub(crate) flow: flow::Links,
+    pub(crate) ffx: flow::Effects,
+    /// The feeds of the log, by local link and sub number.
+    pub(crate) feeds: BTreeMap<(u32, u64), Feed>,
+    /// The faults `flow` gave.
+    pub(crate) faults: Vec<FlowFault>,
+    /// The items of kinds 1 and 11 waiting for a take, in the order made.
+    pub(crate) local: Vec<u8>,
+    /// N18's off form alone: batches to copy at the take, by their place.
+    pub(crate) later: Vec<(u64, flow::RingAt)>,
+    /// What each link was handed, and where `flow`'s bytes lie in it.
+    pub(crate) outs: BTreeMap<u32, Out>,
 }
 
 impl Node {
@@ -357,20 +416,30 @@ impl Node {
             msg: Vec::new(),
             check: Vec::new(),
             keys: wire::Keys::new(),
+            flow: flow::Links::new(o.dials),
+            ffx: flow::Effects::new(),
+            feeds: BTreeMap::new(),
+            faults: Vec::new(),
+            local: Vec::new(),
+            later: Vec::new(),
+            outs: BTreeMap::new(),
         }
     }
 
     /// Steps on one input: records it, runs it, folds its effects.
     ///
     /// # Panics
-    /// On a `Frame` whose bytes are not one frame by their length field,
-    /// before its record: the tape could not read it. After its record, on
+    /// On a `Frame` whose bytes are not one frame by their length field, a
+    /// call 3 whose message is not one `SUB` or `END` by its length, or a
+    /// log's cut whose slots do not rise below 4,096, before its record:
+    /// the tape could not read it. After its record, on
     /// a caller's fault (server/DESIGN.md 2.5): a `LinkUp` for a link that
     /// is up; a read, a listen or a close of a resource not open; a Raft
     /// fact for a group not open, or one the kernel's door refuses; a
     /// leader fact naming a server past the cluster's list, or whose term
-    /// falls; a take too small for the next item. On an input whose code is not built
-    /// yet, after its record, naming its step.
+    /// falls; a take too small for the next item; a call 3 whose message
+    /// does not read. On an input whose code is not built yet, after its
+    /// record, naming its step.
     pub fn step(&mut self, input: NodeIn<'_>, tape: &mut Tape, out: &mut NodeOut) {
         out.clear();
         let mut input = input;
@@ -379,6 +448,19 @@ impl Node {
                 one_frame(bytes),
                 "kernel: a Frame that is not one frame by its length field (SHAPES 7.1 field 4) is the caller's \
                  fault (server/DESIGN.md 2.5)"
+            );
+        }
+        if let NodeIn::Line(LineCall::Sub { message, .. }) = &input {
+            assert!(
+                one_message(message),
+                "kernel: a call 3 that is not one SUB or END message by its length (SHAPES 7.2) is the caller's \
+                 fault (server/DESIGN.md 2.11)"
+            );
+        }
+        if let NodeIn::Log { read: LogRead::From { cut, .. }, .. } = &input {
+            assert!(
+                cut.windows(2).all(|w| w[0].0 < w[1].0) && cut.iter().all(|c| u32::from(c.0) < SLOTS),
+                "kernel: a log's cut whose slots do not rise below 4,096 is the caller's fault (server/DESIGN.md 2.11)"
             );
         }
         // `input-recorder.1`: the input is recorded before Node steps on
@@ -409,13 +491,15 @@ impl Node {
         let mut take = false;
         match input {
             NodeIn::LinkUp { link, hello } => self.links.up(*link, hello, &self.project, out),
-            NodeIn::LinkDown { link } => self.links.down(*link),
+            NodeIn::LinkDown { link } => {
+                self.links.down(*link);
+                self.gone(*link);
+            }
             NodeIn::Frame { link, bytes } => {
                 self.links.frame(*link, bytes, out);
                 self.route(out);
             }
-            // `flow` takes `Sent` at S3f.
-            NodeIn::Sent { .. } => {}
+            NodeIn::Sent { link, count } => self.sent(*link, *count),
             NodeIn::Tick { steady_ns, wall_ms } => {
                 self.now = *steady_ns / 1_000_000;
                 self.wall = *wall_ms;
@@ -432,10 +516,11 @@ impl Node {
                 take = matches!(call, LineCall::Take(_));
                 self.call(call, out);
             }
+            NodeIn::Log { link, sub, read } => self.log(*link, *sub, read),
         }
-        self.relays.ended(&self.links);
         self.seal(out);
         self.flush(out);
+        self.relays.ended(&self.links);
         self.wake(take, out);
     }
 
@@ -474,6 +559,7 @@ impl Node {
             Fact::Committed { index } => {
                 h.g.step(&mut r.chunks, Input::Committed { index }, fx);
                 h.commit = Some(index);
+                h.loads.get_or_insert(index);
             }
             Fact::Apply { entry, .. } => {
                 h.g.step(&mut r.chunks, Input::Apply(entry), fx);
@@ -524,6 +610,11 @@ impl Node {
                 }
             }
         }
+        match *fact {
+            Fact::Apply { entry, .. } => self.applied(number, group, entry.data, entry.index),
+            Fact::Committed { .. } => self.load(number, group),
+            _ => {}
+        }
         self.answers(number, out);
     }
 
@@ -552,6 +643,8 @@ impl Node {
     fn holds(&self) -> bool {
         wire::num::len64(&self.items) > self.handed
             || !self.leads.is_empty()
+            || !self.local.is_empty()
+            || !self.later.is_empty()
             || self.resources.values().any(|r| r.ready() || r.groups.iter().any(|h| h.made))
     }
 
@@ -590,6 +683,28 @@ impl Node {
     #[must_use]
     pub fn resource(&self, name: &str) -> Option<u64> {
         self.names.get(name).copied()
+    }
+
+    /// The live link's server half. A view, for tests and the world's
+    /// monitors.
+    #[must_use]
+    pub fn flow(&self) -> &flow::Links {
+        &self.flow
+    }
+
+    /// Each feed of the log Node keeps for a local reader below the ring,
+    /// by its link and sub number: what the world gives next is a
+    /// `LogFrom` when one is owed, and else each `Past` from the feed's
+    /// next index up to its `to` (server/DESIGN.md 2.11, as built at S3f).
+    /// A view.
+    pub fn feeds(&self) -> impl Iterator<Item = &Feed> {
+        self.feeds.values()
+    }
+
+    /// The faults `flow` gave in this life, in order. A view.
+    #[must_use]
+    pub fn faults(&self) -> &[FlowFault] {
+        &self.faults
     }
 
     /// A group of an open resource, by the resource's number. A view, for
@@ -636,6 +751,8 @@ pub(crate) fn made(id: [u8; 16], group: u16) -> Held {
         target: None,
         heard: false,
         raft_term: None,
+        loads: None,
+        loaded: false,
     }
 }
 
@@ -653,6 +770,19 @@ fn record(input: &NodeIn<'_>, tape: &mut Tape) {
         NodeIn::Line(call) => rule!("input-recorder.6", {
             tape.put(&call.event());
         }),
+        NodeIn::Log { link, sub, read } => tape.log(*link, *sub, read),
+    }
+}
+
+/// Whether `message` is one `SUB` or `END` message by SHAPES 7.2's length
+/// field, the form a tape's local subscription event takes.
+fn one_message(message: &[u8]) -> bool {
+    match message {
+        &[verb, _, a, b, c, d, ..] if verb == wire::frame::SUB || verb == wire::frame::END => {
+            u64::from(u32::from_le_bytes([a, b, c, d])) + u64::from(wire::frame::MESSAGE_HEAD)
+                == wire::num::len64(message)
+        }
+        _ => false,
     }
 }
 

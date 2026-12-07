@@ -1,0 +1,450 @@
+//! Node with `flow`, the live link's server half (server/DESIGN.md 2.11, as
+//! built at S3f).
+//!
+//! Node owns one `flow::Links` and feeds it inside its own step, so every
+//! input `flow` reads is on the tape (`input-recorder.1`) and a replay
+//! makes every message again. Each group of an open resource is a `flow`
+//! group: Node gives it each applied entry (`Applied`), and `Loaded` once
+//! the entries committed at the open are applied (`subscribe.4`'s half).
+//! A `SUB` or `END` comes on a link or by call 3, on the local link; what
+//! `flow` gives back is read here: a batch or an end for a local reader
+//! becomes an item of kind 1 or 11 (`subscribe.6`'s half), a picture is
+//! walked from the group's rows, and a reader below the ring gets a feed
+//! of the log, which comes from outside the kernel as `NodeIn::Log`. At the
+//! step's end `flow`'s frames go after Node's own messages, and its
+//! `Close` closes a link `backpressure` (`subscribe.31`'s half, held by a
+//! row with no switch).
+
+use alloc::collections::VecDeque;
+use alloc::vec::Vec;
+
+use flow::{Cause, Effect, GroupNo, GroupOpts as FlowOpts, Input as FlowIn, LinkId};
+use rule::rule;
+use wire::flow::{put_end, BACKPRESSURE};
+use wire::frame::{self, CAP, END, HEAD, MESSAGE_HEAD, SUB};
+use wire::num::{ix, ix64, len64, put_u32, put_varint};
+use wire::Version;
+
+use crate::link;
+use crate::node::{LogRead, Node, NodeOut, SLOTS};
+use crate::view::TableItem;
+
+/// SHAPES 10.3's item kinds of a local reader: its batches, and its end.
+const BATCHES: u8 = 1;
+const ENDED: u8 = 11;
+
+/// A feed of a group's log for a local reader below the ring, as `flow`
+/// takes it: what the world gives next is a `LogFrom` when one is owed,
+/// and else each `Past` from `next` up to `to`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Feed {
+    /// The reader's local link.
+    pub link: u32,
+    /// The reader's sub number.
+    pub sub: u64,
+    /// The resource's number.
+    pub resource: u64,
+    /// The group's number in it.
+    pub group: u16,
+    /// The index the feed ends before: the ring's first entry's.
+    pub to: u64,
+    /// The next index `flow` takes; none before a `LogFrom`.
+    pub next: Option<u64>,
+    /// Whether a `LogFrom` is owed: one is given at each `NeedLog`.
+    pub owed: bool,
+}
+
+/// A fault `flow` gave: Node gave it what it cannot take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FlowFault {
+    /// The resource's number.
+    pub resource: u64,
+    /// The group's number in it.
+    pub group: u16,
+    /// Why.
+    pub why: Cause,
+    /// Whether it came after a `LogFrom` or a `Past`, a fault of the log:
+    /// that reader alone ended `retry`. Else it came after an `Applied`,
+    /// Node's own bug, and the group serves no more.
+    pub log: bool,
+}
+
+/// What one link was handed in `NodeOut::frames`, what the network took of
+/// it, and where `flow`'s bytes lie in that run of bytes, each `[from,
+/// to)`, the oldest first.
+#[derive(Debug, Default)]
+pub(crate) struct Out {
+    handed: u64,
+    taken: u64,
+    theirs: VecDeque<(u64, u64)>,
+}
+
+/// The bytes a `Past` fed, and its group: what a `Past` effect hands up.
+#[derive(Clone, Copy)]
+struct Fed<'a> {
+    group: GroupNo,
+    batch: &'a [u8],
+}
+
+/// A group's number in `flow`: the resource's number and the group's.
+pub(crate) fn group_no(number: u64, group: u16) -> GroupNo {
+    let res = u32::try_from(number).expect("kernel: a life opens fewer than 2^32 resources (server/DESIGN.md 2.11)");
+    GroupNo { res, group }
+}
+
+/// A remote link, as `flow` names it.
+fn remote(link: u32) -> LinkId {
+    LinkId { no: link, local: false }
+}
+
+impl Node {
+    /// At an open: the resource's two groups in `flow`, each told it is
+    /// loaded if it is.
+    pub(crate) fn flow_open(&mut self, number: u64) {
+        let id = self.resources.get(&number).expect("kernel: a resource just opened is open").id;
+        for group in 0..2 {
+            let opts = FlowOpts { resource: id, slots: SLOTS };
+            self.flow.group(group_no(number, group), opts).expect("kernel: 4,096 slots are a power of two");
+            self.load(number, group);
+        }
+    }
+
+    /// At a close: the feeds of its groups end. `flow`'s groups stay, since
+    /// `flow` has no input that drops one (server/DESIGN.md 7.2).
+    pub(crate) fn flow_close(&mut self, number: u64) {
+        self.feeds.retain(|_, f| f.resource != number);
+    }
+
+    /// `Loaded`, once a life, when the group has applied the index the
+    /// life's first `Committed` named: its slots and each one's sequence.
+    pub(crate) fn load(&mut self, number: u64, group: u16) {
+        let Some(r) = self.resources.get_mut(&number) else { return };
+        let h = &mut r.groups[ix(u32::from(group))];
+        if h.loaded {
+            return;
+        }
+        let replayed = h.loads.is_some_and(|c| h.g.applied() >= c);
+        // `subscribe.4`, Node's half (N17): `flow` is told the fold is
+        // loaded only once the entries committed at the open or a restart
+        // are applied. Off, at the open.
+        if !rule!("subscribe.4", replayed, off = true) {
+            return;
+        }
+        h.loaded = true;
+        let (first, count) = h.g.opts().held;
+        let (mut slots, mut seqs) = (Vec::new(), Vec::new());
+        h.g.table(&mut |item| {
+            if let TableItem::Seq { slot, seq } = item {
+                if slot >= first && slot - first < count {
+                    slots.push(u16::try_from(slot).expect("kernel: a slot is below 4,096"));
+                    seqs.push(seq);
+                }
+            }
+        });
+        self.flow.step(FlowIn::Loaded { group: group_no(number, group), slots: &slots, seqs: &seqs }, &mut self.ffx);
+        self.flowed(None, false);
+    }
+
+    /// After a group applied the entry at `index`: `Applied`, Raft's own
+    /// entries too, as empty bytes; then `Loaded`, if it is due.
+    pub(crate) fn applied(&mut self, number: u64, group: u16, batch: &[u8], index: u64) {
+        let input = FlowIn::Applied { group: group_no(number, group), batch, applied: index, checked: None };
+        self.flow.step(input, &mut self.ffx);
+        self.flowed(None, false);
+        self.load(number, group);
+    }
+
+    /// The group a `SUB` names: the number of its resource, 0 for one not
+    /// open, which names no `flow` group, so `flow` ends it `retry`.
+    fn named(&self, s: &wire::flow::Sub<'_>) -> GroupNo {
+        let res = self.ids.get(&s.resource).map_or(0, |&n| group_no(n, s.group).res);
+        GroupNo { res, group: s.group }
+    }
+
+    /// A `SUB` or an `END` that came on `link`, read strictly with its
+    /// frame.
+    pub(crate) fn remote_sub(&mut self, link: u32, verb: u8, body: &[u8]) {
+        let kept = "kernel: a SUB or END kept reads, as it did at the frame";
+        if verb == SUB {
+            let s = wire::flow::sub(body).expect(kept);
+            let group = self.named(&s);
+            self.flow.step(FlowIn::Sub { link: remote(link), group, sub: s }, &mut self.ffx);
+        } else {
+            let e = wire::flow::end(body).expect(kept);
+            self.flow.step(FlowIn::End { link: remote(link), sub: e.sub }, &mut self.ffx);
+        }
+        self.flowed(None, false);
+    }
+
+    /// Call 3: a local reader's `SUB` or `END` on the local link `link`.
+    /// Either ends the feed its number had.
+    pub(crate) fn local_sub(&mut self, link: u32, message: &[u8]) {
+        let bad = "kernel: a call 3 whose message does not read is the caller's fault (server/DESIGN.md 2.11)";
+        let body = message.get(ix(MESSAGE_HEAD)..).unwrap_or_default();
+        let local = LinkId { no: link, local: true };
+        match message {
+            [SUB, 0, ..] => {
+                let s = wire::flow::sub(body).expect(bad);
+                self.feeds.remove(&(link, s.sub));
+                let group = self.named(&s);
+                self.flow.step(FlowIn::Sub { link: local, group, sub: s }, &mut self.ffx);
+            }
+            [END, 0, ..] => {
+                let e = wire::flow::end(body).expect(bad);
+                self.feeds.remove(&(link, e.sub));
+                self.flow.step(FlowIn::End { link: local, sub: e.sub }, &mut self.ffx);
+            }
+            _ => panic!("{bad}"),
+        }
+        self.flowed(None, false);
+    }
+
+    /// A read of a group's log for the feed of `link` and `sub`. One for a
+    /// feed Node does not hold is passed over.
+    pub(crate) fn log(&mut self, link: u32, sub: u64, read: &LogRead<'_>) {
+        let Some(f) = self.feeds.get_mut(&(link, sub)) else { return };
+        let local = LinkId { no: link, local: true };
+        let group = group_no(f.resource, f.group);
+        match *read {
+            LogRead::From { first, cut } => {
+                f.owed = false;
+                if f.next.is_none_or(|n| first > n) {
+                    f.next = Some(first);
+                }
+                let slots: Vec<u16> = cut.iter().map(|c| c.0).collect();
+                let seqs: Vec<u64> = cut.iter().map(|c| c.1).collect();
+                self.flow.step(FlowIn::LogFrom { link: local, sub, first, slots: &slots, seqs: &seqs }, &mut self.ffx);
+                self.flowed(None, true);
+            }
+            LogRead::Past { index, batch, .. } => {
+                if f.next == Some(index) {
+                    f.next = Some(index + 1);
+                }
+                self.flow.step(FlowIn::Past { link: local, sub, batch, applied: index }, &mut self.ffx);
+                self.flowed(Some(Fed { group, batch }), true);
+            }
+        }
+        // Every index below `to` fed: the reader joined the ring.
+        if self.feeds.get(&(link, sub)).is_some_and(|f| f.next.is_some_and(|n| n >= f.to)) {
+            self.feeds.remove(&(link, sub));
+        }
+    }
+
+    /// Reads what the last call into `flow` gave, then clears it. `fed` is
+    /// what a `Past` fed; `log` says the call was a read of the log.
+    fn flowed(&mut self, fed: Option<Fed<'_>>, log: bool) {
+        let fx = core::mem::take(&mut self.ffx);
+        for e in &fx.list {
+            match *e {
+                Effect::Batch { sub, at, .. } => {
+                    // `subscribe.6`, Node's half (N18): the batch is copied
+                    // when its effect comes, since the ring can drop it
+                    // before the take. Off, its place is kept and the batch
+                    // copied at the take.
+                    if rule!("subscribe.6", true, off = false) {
+                        let id = self.id_of(at.group);
+                        let batch = self.flow.batch(at).expect("kernel: a Batch effect names a batch its ring holds");
+                        put_batch(&mut self.local, sub, &id, at.group.group, batch);
+                    } else {
+                        self.later.push((sub, at));
+                    }
+                }
+                Effect::Past { sub, .. } => {
+                    let f = fed.expect("kernel: a Past effect comes only after a Past");
+                    let id = self.id_of(f.group);
+                    put_batch(&mut self.local, sub, &id, f.group.group, f.batch);
+                }
+                Effect::Ended { link, sub, code, earliest } => {
+                    self.feeds.remove(&(link.no, sub));
+                    put_ended(&mut self.local, sub, code, earliest.map(|s| fx.places(s)));
+                }
+                Effect::NeedPicture { link, sub, group } => self.picture(link, sub, group),
+                Effect::NeedLog { link, sub, group, to } => {
+                    let fresh = Feed {
+                        link: link.no,
+                        sub,
+                        resource: u64::from(group.res),
+                        group: group.group,
+                        to,
+                        next: None,
+                        owed: true,
+                    };
+                    let f = self.feeds.entry((link.no, sub)).or_insert(fresh);
+                    f.to = f.to.max(to);
+                    f.owed = true;
+                }
+                Effect::Fault { group, why } => {
+                    self.faults.push(FlowFault { resource: u64::from(group.res), group: group.group, why, log });
+                }
+                // Only `Links::seal` gives these (`flush`).
+                Effect::Frame { .. } | Effect::Close { .. } => {}
+            }
+        }
+        self.ffx = fx;
+        self.ffx.clear();
+    }
+
+    /// The id of the resource a `flow` group is of.
+    fn id_of(&self, group: GroupNo) -> [u8; 16] {
+        self.resources.get(&u64::from(group.res)).expect("kernel: flow names a group of an open resource").id
+    }
+
+    /// A picture: the group's rows walked into `flow`'s writer in this
+    /// step, until it takes no more. A partition's and a one-time read's
+    /// walk the whole group, and `flow` keeps the partition's rows.
+    fn picture(&mut self, link: LinkId, sub: u64, group: GroupNo) {
+        let r = self.resources.get(&u64::from(group.res)).expect("kernel: flow asks a picture of an open resource");
+        let h = &r.groups[ix(u32::from(group.group))];
+        let Some(mut p) = self.flow.picture(link, sub) else { return };
+        let mut open = true;
+        h.g.rows(&r.chunks, &mut |key, version, value| {
+            if open {
+                open = p.row(key, version, value);
+            }
+        });
+        p.end();
+    }
+
+    /// The items a take gathers after the notices: each local reader's
+    /// batches and ends, in the order made.
+    pub(crate) fn gather_local(&mut self, items: &mut Vec<u8>) {
+        items.extend_from_slice(&self.local);
+        self.local.clear();
+        for (sub, at) in core::mem::take(&mut self.later) {
+            let id = self.id_of(at.group);
+            if let Some(batch) = self.flow.batch(at) {
+                put_batch(items, sub, &id, at.group.group, batch);
+            }
+        }
+    }
+
+    /// A link that went down: `flow` drops its subscriptions.
+    pub(crate) fn gone(&mut self, link: u32) {
+        self.flow.step(FlowIn::Down { link: remote(link) }, &mut self.ffx);
+        self.ffx.clear();
+        self.outs.remove(&link);
+    }
+
+    /// `Sent`: of the count, the bytes that fall on `flow`'s go to `flow`.
+    /// A count past what the link was handed is passed over.
+    pub(crate) fn sent(&mut self, link: u32, count: u64) {
+        let Some(o) = self.outs.get_mut(&link) else { return };
+        let end = o.taken.saturating_add(count).min(o.handed);
+        let mut share = 0;
+        while let Some(&(from, to)) = o.theirs.front() {
+            if from >= end {
+                break;
+            }
+            share += to.min(end) - from.max(o.taken);
+            if to > end {
+                break;
+            }
+            o.theirs.pop_front();
+        }
+        o.taken = end;
+        if share > 0 {
+            self.flow.step(FlowIn::Sent { link: remote(link), bytes: share }, &mut self.ffx);
+            self.ffx.clear();
+        }
+    }
+
+    /// At the step's end: `flow` is told of this step's closes and seals its
+    /// round; every frame goes out, `flow`'s messages after Node's own in a
+    /// link's frame, or in one of their own past the cap, each sealed with
+    /// their splices and its shared parts copied in; then `flow`'s closes.
+    pub(crate) fn flush(&mut self, out: &mut NodeOut) {
+        for k in 0..len64(&out.closed) {
+            let link = out.closed[ix64(k)].0;
+            self.gone(link);
+        }
+        self.flow.seal(&mut self.ffx);
+        let fx = core::mem::take(&mut self.ffx);
+        // Each frame that holds `flow`'s bytes: its place in `out.frames`,
+        // and where those bytes start in it and how many they are.
+        let mut theirs: Vec<(u64, u64, u64)> = Vec::new();
+        let mut closes = Vec::new();
+        let mut splices = Vec::new();
+        for e in &fx.list {
+            match *e {
+                Effect::Frame { link, pieces } if self.links.is_up(link.no) => {
+                    let len = fx.frame_len(pieces);
+                    let mut f = self.sending.remove(&link.no).unwrap_or_default();
+                    if f.is_empty() {
+                        frame::begin(&mut f);
+                    } else if len64(&f) - u64::from(HEAD) + len > u64::from(CAP) {
+                        link::seal(&mut f, &[]);
+                        out.frames.push((link.no, core::mem::take(&mut f)));
+                        frame::begin(&mut f);
+                    }
+                    let from = len64(&f);
+                    splices.clear();
+                    fx.put_frame(pieces, &mut f, &mut splices);
+                    link::seal(&mut f, &splices);
+                    f.truncate(ix64(from));
+                    fx.messages(pieces, &mut f);
+                    theirs.push((len64(&out.frames), from, len));
+                    out.frames.push((link.no, f));
+                }
+                Effect::Close { link } => closes.push(link.no),
+                _ => {}
+            }
+        }
+        self.ffx = fx;
+        self.ffx.clear();
+        for (link, mut f) in core::mem::take(&mut self.sending) {
+            if self.links.is_up(link) {
+                link::seal(&mut f, &[]);
+                out.frames.push((link, f));
+            }
+        }
+        let mut at = theirs.iter().peekable();
+        for (k, (link, f)) in (0u64..).zip(&out.frames) {
+            let o = self.outs.entry(*link).or_default();
+            if let Some(&(_, from, len)) = at.next_if(|t| t.0 == k) {
+                o.theirs.push_back((o.handed + from, o.handed + from + len));
+            }
+            o.handed += len64(f);
+        }
+        // `flow`'s `Close`, after the frame that holds each `END
+        // backpressure`: the link closes `backpressure` (`subscribe.31`,
+        // Node's half; no switch, server/DESIGN.md 4.3).
+        for link in closes {
+            if self.links.is_up(link) {
+                self.links.close(link, BACKPRESSURE, out);
+            }
+            self.gone(link);
+        }
+    }
+}
+
+/// Appends a kind 1 item: the sub number, the group (18 bytes), then the
+/// batch (SHAPES 10.3).
+fn put_batch(out: &mut Vec<u8>, sub: u64, id: &[u8; 16], group: u16, batch: &[u8]) {
+    out.push(BATCHES);
+    let at = len64(out);
+    put_u32(out, 0);
+    put_varint(out, sub);
+    out.extend_from_slice(id);
+    out.extend_from_slice(&group.to_le_bytes());
+    out.extend_from_slice(batch);
+    end_item(out, at);
+}
+
+/// Appends a kind 11 item: the sub number, then the `END` body (SHAPES
+/// 10.3, 7.6), its places with `expired`.
+fn put_ended(out: &mut Vec<u8>, sub: u64, code: u8, earliest: Option<&[(u16, Version)]>) {
+    out.push(ENDED);
+    let at = len64(out);
+    put_u32(out, 0);
+    put_varint(out, sub);
+    let mut msg = Vec::new();
+    put_end(&mut msg, sub, code, None, earliest).expect("kernel: an END fits its message");
+    out.extend_from_slice(&msg[ix(MESSAGE_HEAD)..]);
+    end_item(out, at);
+}
+
+/// Fills the length of the item whose length field is at `at`.
+fn end_item(out: &mut [u8], at: u64) {
+    let len = u32::try_from(len64(out) - at - 4).expect("kernel: an item's body is under 4 GiB");
+    out[ix64(at)..ix64(at + 4)].copy_from_slice(&len.to_le_bytes());
+}

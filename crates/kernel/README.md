@@ -18,7 +18,9 @@ Above its groups, a server's kernel state is **Node**: since the server's
 step S3a it takes a server's inputs, links and frames, and records each on
 the tape before it steps on it; since S3b it opens resources as groups,
 routes asks to them, relays answers and takes the Raft facts and the line's
-calls into them (below, "Node, the tape and the links").
+calls into them; since S3f it owns the live link's server half, the
+[flow](../flow) crate, and feeds it (below, "Node, the tape and the
+links").
 
 Its parts come in slice 1a, one file at a time, each rule in its code
 wrapped in a `rule!` marker with the rule's id. Their design, and the order
@@ -456,8 +458,8 @@ simulator's E13 tables and its seeds on the kernel's path drive them too
 
 ## Node, the tape and the links
 
-Built in the server's step S3a, with the recorder's step R3, and S3b
-([server/DESIGN.md](../../server/DESIGN.md) 2.4, 2.5 and 2.11, and
+Built in the server's step S3a, with the recorder's step R3, S3b and
+S3f ([server/DESIGN.md](../../server/DESIGN.md) 2.4, 2.5 and 2.11, and
 [spec/RECORDER.md](../../spec/RECORDER.md) 2.1 to 2.4 and 5.2, each "as
 built").
 
@@ -488,8 +490,10 @@ built").
   (SHAPES 10.3 kinds 3, 7 and 10), and hands whole items; a read gives
   forms 1 and 2 as of the last take (`Group::read_row`, `Group::key_at`);
   a listen switches both groups; an open and a close make and forget a
-  resource. A drain does nothing in Node. A hand-in, a local
-  subscription and a read in forms 3 to 5 panic after their record
+  resource. A drain does nothing in Node. Call 3, a local reader's `SUB`
+  or `END`, goes to `flow` (`live.rs`), and a take gathers each local
+  reader's batches and ends as items of kinds 1 and 11, after the
+  notices. A hand-in and a read in forms 3 to 5 panic after their record
   (`input-recorder.6`), naming the step that builds them.
 - `route.rs`: each `ASK` of a frame, in order: its resource check
   (`wrong-cluster` when it fails), a hint answered at once, a call and a
@@ -513,7 +517,8 @@ built").
   first tick counts from that tick.
 - `tape.rs`: the tape: its header first, then one event an input, each
   written with `wire::tape`'s writer, a frame whole (`input-recorder.2`)
-  and a Raft fact's batches by one journal pointer (`input-recorder.3`);
+  and a Raft fact's batches, and a log read's entry (kind 21, since S3f),
+  by one journal pointer (`input-recorder.3`, at both sites);
   after each step the effects folded into a running FNV-1a 64 digest, in
   RECORDER 2.4's order, and the digest put on every `every` steps and once
   more at a clean stop. `Tape::off` records and folds nothing.
@@ -527,8 +532,21 @@ built").
   client link among the faults; an `ASK` in a form with one meaning
   written in its legal form with `wire::again` (`links.5`); a frame's
   asks, and a member's answers, kept in order for the routing and the
-  relays; and the one frame sealer, which writes Node's version
-  (`cluster-version.1`).
+  relays; a `SUB` and an `END` read strictly and passed to `flow`; and
+  the one frame sealer, which writes Node's version
+  (`cluster-version.1`) and seals a frame over the parts `flow` shares.
+- `live.rs` (since S3f): Node with `flow`. One `flow::Links` a Node, made
+  with `NodeOpts.dials`, a `flow` group for each group of an open
+  resource, fed each applied entry in order, Raft's own empty ones too,
+  and told `Loaded` once the entries committed at the open are applied
+  (`subscribe.4`, Node's half). What `flow` gives back is read in the same
+  step: a local reader's batch copied into its item when its effect comes
+  (`subscribe.6`, Node's half), a picture walked from the group's rows, a
+  reader below the ring given a feed of the log, which the world reads
+  from `Node::feeds` and hands in as `NodeIn::Log`, and each fault kept
+  for `Node::faults`. At the step's end `flow`'s messages go after Node's
+  own in a link's frame, `Sent` gives `flow` the share of the bytes that
+  were its, and its `Close` closes a link `backpressure`.
 
 `tests/tape.rs` holds the tape's tables: each input Node takes goes on the
 tape as `wire`'s golden file of its event says, byte for byte; the header
@@ -537,15 +555,15 @@ and a tape of two inputs; the digest worked out apart, with `every` 1 and
 event is the input that panicked, a batch with a wrong checksum among them.
 `tests/node.rs` holds N-link and N-frame: every link message of `wire`'s
 golden files in a frame, on a client link and on a member link, every
-frame file, and every `again-` file; and N-route, N-relay, N-refuse and
-N-wake, on a cluster of three. With the `switch` feature each of the
-fifteen markers above is switched off in a copy of its test binary, which
-must fail.
+frame file, and every `again-` file; and N-route, N-relay, N-refuse,
+N-wake and N-flow, on a cluster of three. With the `switch` feature each
+of the seventeen markers above (`input-recorder.3` at both its sites) is
+switched off in a copy of its test binary, which must fail.
 
 ## Rules the crate keeps
 
-- `#![no_std]`, with `alloc`. It depends on `wire` and `rule` only, with no
-  build script. Its root is `src/lib.rs`: the manifest names no other path
+- `#![no_std]`, with `alloc`. It depends on `wire`, `rule` and `flow`
+  only, with no build script. Its root is `src/lib.rs`: the manifest names no other path
   for it, nor any other target.
 - No `unsafe`.
 - No `HashMap` or `HashSet`.
