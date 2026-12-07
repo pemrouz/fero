@@ -6,4 +6,4 @@
 82 d8 04                 # SHAPES 5.2 field 6 number: the mark, 300 x 256 + 2 = 76802
 81 d8 04                 # SHAPES 5.2 field 7 floor: 76801
 01 01 02 75 31 00        # SHAPES 5.2 field 11 outcome: its key, row "u1", no field path
-01 32                    # SHAPES 5.2 field 11 outcome 1, a marked write's refusal on the row, code 50 conflict
+01 32                    # SHAPES 5.2 field 11 outcome 1, a resent attempt's refusal, code 50 conflict
