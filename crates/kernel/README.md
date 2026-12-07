@@ -497,10 +497,12 @@ apply of a take record from its bytes; a copy's `skipped` at the take
 record's commit and not before; a call that meets `gap`, refused at once
 with nothing kept; a loss and a dropped batch, each answering `unknown`
 in the order taken; a call not yet handed up whose batch drops, which
-never goes up; with the `tally` feature, the running calls' room used
-again; and the panics for a root call and for a call on a copy that
-leads in no term. The simulator's five call tables and its seeded tests
-with calls against the model's path drive them too
+never goes up; a call's floor, which drops the answers kept below it,
+at the log end and then in the applied table, from the leader's rows
+and from a follower's bytes; with the `tally` feature, the running
+calls' room used again; and the panics for a root call and for a call
+on a copy that leads in no term. The simulator's five call tables and
+its seeded tests with calls against the model's path drive them too
 ([sim](../sim/README.md)).
 
 ## Rules the crate keeps
