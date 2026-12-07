@@ -171,7 +171,7 @@ fn a_mark_is_bit_6_with_a_marks_stream_on_each_kind() {
     let rec = Reader::new(&marked).record(&mut Keys::new()).unwrap();
     assert!(matches!(rec.body, Body::Change { numbers, .. } if numbers == M && numbers.is_mark()));
     assert_eq!(again(&rec), marked);
-    // An outcome: a marked write's refusal on the row (srchi-marks.6).
+    // An outcome on a deriver's stream: a refusal and its code.
     let rows = steps_bytes(&[Step::Number(1)]);
     let mut out = Vec::new();
     put_outcome_record(&mut out, 7, &M, &Reader::new(&rows).steps().unwrap(), Outcome::Refusal(50));

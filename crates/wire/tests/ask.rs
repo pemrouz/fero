@@ -211,6 +211,12 @@ fn each_refusal_is_named_and_leaves_the_reader_where_it_was() {
         (0x81, Refused::BadKind),
         (0x03, Refused::MustUnderstand),
         (0x23, Refused::MustUnderstand),
+        // Type 3 wins over another record kind or more flags in the same
+        // byte, as in a record (SHAPES 11.11 rule 3).
+        (0x07, Refused::MustUnderstand),
+        (0x0f, Refused::MustUnderstand),
+        (0x47, Refused::MustUnderstand),
+        (0x83, Refused::MustUnderstand),
     ] {
         let mut bad = ok.clone();
         bad[0] = kind;

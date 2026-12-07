@@ -158,7 +158,7 @@ pub enum Body<'a> {
         change: Change<'a>,
     },
     /// Kind 1: an outcome with no change. Bit 6 is set when `numbers` is a
-    /// mark: a marked write's refusal on the row (`srchi-marks.6`).
+    /// mark, a deriver reader's stream.
     Outcome {
         /// Fields 5 to 7.
         numbers: Numbers,

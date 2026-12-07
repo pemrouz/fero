@@ -1,0 +1,5 @@
+= {"form":"ask-write","refused":"MustUnderstand"}
+07                 # SHAPES 7.5 field 14 kind byte: change type 3 and record kind 1, an outcome; type 3, a code a reader must understand, wins over the kind (SHAPES 11.11 rule 3); refused
+01 01 02 75 31 00  # SHAPES 7.5 field 14 the change, as SHAPES 5.1: row key "u1", field path of 0 steps
+01                 # SHAPES 7.5 field 14 the change, as SHAPES 5.1: the value, null
+00                 # SHAPES 7.5 field 15 guard kind 0: none
