@@ -10,9 +10,14 @@
 //!   [`LEFT_OUT`] names, each with its reason: a new group's tables, and
 //!   what only a new key or a new stream runs (a table grown, a chunk of
 //!   places taken). So a record can make a heap call only by growing one
-//!   of the group's own buffers past its room. The scan matches words: it
-//!   cannot see a heap call spelled in a way it does not list, or made
-//!   through a type it does not name;
+//!   of the group's own buffers past its room. Nor does a word appear by
+//!   which a buffer gives its block back ([`GIVES_BACK`]): the second
+//!   check cannot see that, since a buffer that gives its block back and
+//!   takes one again holds the same room after each round. The scan
+//!   matches words: it cannot see a heap call spelled in a way it does
+//!   not list, or made through a type it does not name, nor a buffer let
+//!   go with the item that holds it (a list of buffers cut short, a field
+//!   written over);
 //! - with the `tally` feature, a group fed steady records: whole-row sets
 //!   whose values cross a place's 88 bytes both ways, wide rows of 20
 //!   keys, field writes of a leaf of its own length and of another, field
@@ -21,16 +26,17 @@
 //!   from its tail rows, the caller handing each sealed batch on by swap
 //!   and giving its buffer back once applied, and a take each step, with
 //!   something listening, so each notice carries its row's bytes and each
-//!   row edited in a window saves a copy. No buffer gives its block back,
-//!   so a heap call that grows one shows as more room
-//!   ([`kernel::Group::room`]). After a warm-up the test names, no room
-//!   grows. Since step B8 the sum holds the window's buffers and the
-//!   caller's effects, which a take swaps with them. Since step D2 each
-//!   step also takes a call and ends the call taken the step before, by
-//!   a hand-in with up to two writes: with a write the end waits for the
-//!   commit and its value is kept, with none the answer goes at once,
-//!   and every fifth call throws. The sum holds the running calls' room
-//!   and the effects that name a handed-in write's answer and an end.
+//!   row edited in a window saves a copy. No buffer gives its block back
+//!   (the scan holds that, by word), so a heap call that grows one shows
+//!   as more room ([`kernel::Group::room`]). After a warm-up the test
+//!   names, no room grows. Since step B8 the sum holds the window's
+//!   buffers and the caller's effects, which a take swaps with them.
+//!   Since step D2 each step also takes a call and ends the call taken
+//!   the step before, by a hand-in with up to two writes: with a write
+//!   the end waits for the commit and its value is kept, with none the
+//!   answer goes at once, and every fifth call throws. The sum holds the
+//!   running calls' room and the effects that name a handed-in write's
+//!   answer and an end.
 
 extern crate alloc;
 
@@ -138,6 +144,18 @@ const MAKES: &[&str] = &[
     "sort_by_cached_key(",
 ];
 
+/// Words by which a buffer gives its block back, or is let go with it,
+/// so that the next record makes a block anew. The room check below
+/// cannot see them: such a buffer holds the same room after each round,
+/// and no room when it is read empty. `mem::take`, `mem::replace` and
+/// `into_boxed` do the same and are in [`MAKES`]. `shrink_to` is listed
+/// beside `shrink_to_fit` though it is the start of that word, so each
+/// reads here as it is written in the code. A buffer let go with the item
+/// that holds it has no word of its own: a list of buffers cut short
+/// (`truncate`, `clear`, `pop`, `remove`, `drain`), or a field written
+/// over. The scan cannot see those.
+const GIVES_BACK: &[&str] = &["shrink_to_fit", "shrink_to", "split_off", "drop("];
+
 /// Text of a file that holds a word of [`MAKES`] and makes no heap block,
 /// passed over with its reason: the file, the text, why.
 const NOT_MAKES: &[(&str, &str, &str)] =
@@ -164,7 +182,8 @@ fn bracket_quoted(code: &str) -> bool {
 }
 
 /// The scan of one file's text: each line, outside the items left out,
-/// that holds a word of [`MAKES`], and how many items it left out.
+/// that holds a word of [`MAKES`] or of [`GIVES_BACK`], and how many items
+/// it left out.
 fn scan(file: &str, text: &str) -> (Vec<String>, usize) {
     let (mut found, mut left_out) = (Vec::new(), 0);
     let mut depth = 0i64;
@@ -193,6 +212,11 @@ fn scan(file: &str, text: &str) -> (Vec<String>, usize) {
         for word in MAKES {
             if code.contains(word) {
                 found.push(format!("{at}: `{word}` may make a heap block: {line}"));
+            }
+        }
+        for word in GIVES_BACK {
+            if code.contains(word) {
+                found.push(format!("{at}: `{word}` gives a heap block back: {line}"));
             }
         }
     }
@@ -242,6 +266,21 @@ fn the_heap_scan_can_fail() {
         let text = format!("fn judge(bytes: &[u8]) {{\n    {line}\n}}\n");
         let (found, _) = scan("judge.rs", &text);
         assert!(!found.is_empty(), "the scan missed `{line}`");
+    }
+    // Each line gives a buffer's block back, or lets the buffer go, so
+    // the next record would make a block anew with no room to show it:
+    // the scan finds each, by its own word.
+    let given_back = [
+        ("self.values[0].shrink_to_fit();", "shrink_to_fit"),
+        ("self.held.shrink_to(0);", "shrink_to"),
+        ("let rest = self.held.split_off(0);", "split_off"),
+        ("drop(held);", "drop("),
+    ];
+    for (line, word) in given_back {
+        let text = format!("fn judge(&mut self) {{\n    {line}\n}}\n");
+        let (found, _) = scan("judge.rs", &text);
+        let named = format!("`{word}` gives a heap block back");
+        assert!(found.iter().any(|f| f.contains(&named)), "the scan missed `{line}`");
     }
     // The same line in a comment, or in an item left out with its
     // reason, is passed over.
