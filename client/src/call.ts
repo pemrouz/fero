@@ -13,7 +13,7 @@ import { rule } from './rule.ts'
 import { Refused } from './codec/num.ts'
 import { type AskBody, encodeAskCall } from './codec/ask.ts'
 import { type Attempt } from './session.ts'
-import { FeroError, codeName, refused } from './error.ts'
+import { FeroError, NEVER_LEFT, codeName, refused } from './error.ts'
 import { type Tally, pastCap } from './write.ts'
 
 /** A call's deadline, from when it was made (pick 8; E15). */
@@ -55,7 +55,7 @@ export const pastDeadline = (a: Attempt): FeroError => {
   const on = rule('error-shape.3', () => true, false)
   // No copy left, so no answer came: the cause is `unknown` (V5-49 item 1).
   const cause = a.last === null ? 'unknown' : (codeName(a.last) ?? 'unknown')
-  if (!a.left) return refused('timeout', a.resource, { ...base, ...(on ? { cause } : {}), detail: 'no copy left the client' })
+  if (!a.left) return refused('timeout', a.resource, { ...base, ...(on ? { cause } : {}), hint: NEVER_LEFT, detail: 'no copy left the client' })
   const detail = 'no definite answer by the call\'s deadline'
   if (!on) return new FeroError({ ...base, code: 'unknown', outcome: 'unknown', detail })
   return new FeroError({ ...base, code: 'timeout', outcome: 'unknown', cause, detail })

@@ -217,6 +217,22 @@ test('a failed check answers wrong-cluster, and the open ends with it', async ()
   assert.deepEqual([e.code, e.outcome], ['wrong-cluster', 'refused'])
 })
 
+test('a check a server answers timeout keeps its code\'s hint: it left the client (C4b\'s recheck)', async () => {
+  const s = new Script()
+  s.auto.hints = false
+  const p = open('orders', { hosts: 'a' }, s.client)
+  s.pump()
+  const h = s.got.find((g) => g.ask.kind === 'hint')
+  assert.ok(h !== undefined, 'the open sent its hint')
+  s.reply(h, { code: 90 })
+  s.flush()
+  await settle()
+  const e = await p.then(() => null, (x: unknown) => x)
+  assert.ok(e instanceof FeroError)
+  assert.equal(e.code, 'timeout')
+  assert.doesNotMatch(e.hint, /never left/, 'a server answered it')
+})
+
 test('an open whose check failed is forgotten: a later open of the name starts again', async () => {
   const s = new Script()
   s.wrongCluster.add('orders')

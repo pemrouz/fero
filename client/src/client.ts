@@ -30,7 +30,7 @@ import { type Attempt, Stream, gapAgain, isLatest, leftOut, sessionId } from './
 import { Ack, Handle, type Tally, bodyOf, encodeMark, encodeWrite, guardOf, hookOf, keyAtIssue, optsOf, stepBytes } from './write.ts'
 import { CALL_MS, callTarget, encodeCall, pastDeadline, unknownIsFinal } from './call.ts'
 import { isLens } from './lens.ts'
-import { DONE, END, EMPTY, GAP, MOVED, NO_LEADER, RETRY, STALE_ATTEMPT, UNKNOWN, WRONG_CLUSTER, FeroError, codeName, fromWire, refused, streamHex } from './error.ts'
+import { DONE, END, EMPTY, GAP, MOVED, NO_LEADER, RETRY, STALE_ATTEMPT, UNKNOWN, WRONG_CLUSTER, FeroError, NEVER_LEFT, codeName, fromWire, refused, streamHex } from './error.ts'
 
 /** A write never sent within this long fails `timeout`, outcome `refused` (2.4; E15). */
 export const WRITE_MS = 10_000
@@ -469,7 +469,7 @@ export class Client {
       if (a.kind === 'call') {
         if (this.#now - a.made >= CALL_MS) this.#end(a, false, pastDeadline(a), true)
       } else if (!a.left && this.#now - a.made >= WRITE_MS) {
-        this.#end(a, false, refused('timeout', a.resource, { key: a.key, attempt: a.name, detail: 'never sent within 10 s' }), true)
+        this.#end(a, false, refused('timeout', a.resource, { key: a.key, attempt: a.name, hint: NEVER_LEFT, detail: 'never sent within 10 s' }), true)
       }
     }
     if (this.#due()) this.#poke()
