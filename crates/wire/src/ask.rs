@@ -323,6 +323,47 @@ impl<'a> Reader<'a> {
         *self = r;
         Ok(Item::Mark(slot))
     }
+
+    /// A guard, its operand read by its structure: for bytes
+    /// [`Reader::guard`] read strictly before. An `equals` guard's value is
+    /// stepped over with no UTF-8 check and no check for a key named twice.
+    /// Every other part is read as [`Reader::guard`] reads it.
+    fn guard_by_structure(&mut self) -> Result<Guard<'a>, Refused> {
+        let mut r = *self;
+        let guard = match r.u8()? {
+            GUARD_NONE => Guard::None,
+            GUARD_VERSION => Guard::Version(r.position()?),
+            GUARD_EQUALS => Guard::Equals(r.skip_value()?),
+            GUARD_ABSENT => Guard::Absent,
+            GUARD_PRESENT => Guard::Present,
+            GUARD_LOCK => {
+                let name = r.text()?;
+                Guard::Lock(name, r.position()?)
+            }
+            GUARD_EXPIRED => Guard::Expired,
+            _ => return Err(Refused::BadGuard),
+        };
+        *self = r;
+        Ok(guard)
+    }
+
+    /// One write of an ask, its values read by their structure: for bytes
+    /// [`Reader::ask_write`] read strictly before, such as a hand-in's
+    /// changes once the hand-in is read ([`crate::hand`]). It gives what
+    /// that read gave. The strict read stands apart from this one, so the
+    /// read of an ask on the plain write path is as it was.
+    pub(crate) fn ask_write_by_structure(&mut self) -> Result<Write<'a>, Refused> {
+        let mut r = *self;
+        let kind = r.u8()?;
+        let ty = Type::from_code(kind)?;
+        if record_kind(kind) != KIND_CHANGE || kind & HAS_MORE != 0 {
+            return Err(Refused::BadKind);
+        }
+        let change = r.change_as(ty, kind & HAS_AT != 0, crate::value::Check::Structure)?;
+        let guard = r.guard_by_structure()?;
+        *self = r;
+        Ok(Write { change, guard, marked: kind & HAS_MARK != 0 })
+    }
 }
 
 /// An `ASK`'s kind (SHAPES 7.5 field 2), of those slice 1 reads.
