@@ -414,12 +414,14 @@ impl Links {
     /// cursor in some slot ends `retry`. Then it joins: see
     /// [`Links::join`].
     fn sub(&mut self, link: LinkId, no: GroupNo, s: &wire::flow::Sub<'_>, fx: &mut Effects) {
-        // A number already live on the link names a new subscription: the
-        // old one is dropped, with no `END`.
-        self.drop_sub(link, s.sub);
+        // A link past its cap takes no new subscription; the `END
+        // backpressure` waiting on a number it names still goes.
         if self.links.get(&link).is_some_and(|l| l.closing) {
             return;
         }
+        // A number already live on the link names a new subscription: the
+        // old one is dropped, with no `END`.
+        self.drop_sub(link, s.sub);
         let Some(g) = self.groups.get(&no) else {
             self.retry(link, s.sub, no, fx);
             return;

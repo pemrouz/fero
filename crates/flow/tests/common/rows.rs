@@ -67,6 +67,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("cap_is_judged_on_the_delta_bytes", cap_is_judged_on_the_delta_bytes),
     ("dropped_batch_still_owed_is_kept", dropped_batch_still_owed_is_kept),
     ("a_held_back_sub_does_not_stop_another", a_held_back_sub_does_not_stop_another),
+    ("sub_on_a_closing_link_is_not_taken", sub_on_a_closing_link_is_not_taken),
 ];
 
 /// An end on the local link: sub, code, and the earliest place's slots and
@@ -1159,4 +1160,28 @@ fn a_held_back_sub_does_not_stop_another() -> Result<(), String> {
     same("sub 1 waits", seqs_of(&msgs, 1), vec![])?;
     step(&mut l, Input::Sent { link: L1, bytes: fx.frame_len(pieces_of(&fx, L1).ok_or("no frame")?) });
     same("then sub 1", seqs_of(&sealed(&mut l, L1)?, 1), vec![2])
+}
+
+/// Rows `r0`, `r1`, ... at sequence 0, each its number.
+fn named_rows(n: i64) -> Vec<(&'static str, u64, i64)> {
+    (0..n).map(|i| (&*format!("r{i}").leak(), 0, i)).collect()
+}
+
+/// `subscribe.31`: a link past its cap takes no new subscription, and a
+/// `SUB` that names one of its numbers leaves that number's `END
+/// backpressure` to go.
+fn sub_on_a_closing_link_is_not_taken() -> Result<(), String> {
+    let mut l = links_with(Dials { queue_cap: 100, part_cap: 16, ..Dials::default() });
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    sub(&mut l, L1, 1, &[(a, 0)]);
+    sub(&mut l, L1, 2, &[]);
+    picture(&mut l, L1, 2, &named_rows(40))?;
+    sub(&mut l, L1, 1, &[(a, 0)]);
+    sub(&mut l, L1, 9, &[(a, 0)]);
+    hold(!l.has(L1, 9), "no new subscription")?;
+    let fx = seal(&mut l);
+    let want = vec![end(1, wire::flow::BACKPRESSURE), end(2, wire::flow::BACKPRESSURE)];
+    same("ends", decode(&frame_of(&fx, L1)?)?, want)?;
+    hold(fx.list.contains(&Effect::Close { link: L1 }), "closed")
 }
