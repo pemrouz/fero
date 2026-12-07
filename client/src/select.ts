@@ -288,6 +288,21 @@ export class Selections {
     return p
   }
 
+  /**
+   * Who holds `key`'s row in `slot` here on purpose (2.14 picks 15 and 16): a partition's own
+   * subscription, else the whole's for the group, if it has not stopped. `at` is its place there,
+   * or null while its picture is pending; null when none holds it.
+   */
+  #holding(reads: Reads, key: string | null, slot: number): { at: Parts | null } | null {
+    // A number step's text names no partition: its slot is not the text's.
+    const p = key === null ? undefined : reads.parts.get(key)
+    if (p !== undefined && p.slot === slot && !p.done && p.sub !== null && p.sub.state !== 'stopped') return { at: p.ready ? p.places.get(slot) : null }
+    const w = reads.whole
+    const g = reads.res.routes?.groupOf(slot)
+    if (w === null || w.done || g === undefined || w.stopped.has(g)) return null
+    return { at: w.has.has(g) ? w.places.get(slot) : null }
+  }
+
   /** A partition's own subscription. */
   #own(p: Part): void {
     p.sub = new Sub(p, p.group)
@@ -430,8 +445,9 @@ export class Selections {
     }
     const key = rows[0] as string
     const slot = slotOfText(key)
-    const p = reads.parts.get(key)
-    const held = (p !== undefined && !p.done && p.ready) || this.#covers(reads, routes.groupOf(slot))
+    // The store answers where a holder's picture is in; a stopped subscription holds nothing (C5's review).
+    const h = this.#holding(reads, key, slot)
+    const held = h !== null && h.at !== null
     if (answersHere(held)) return Promise.resolve(valueHere(reads.store, key, path))
     return new Promise<unknown>((ok, err) => {
       const read: Read = { kind: 'read', reads, key, slot, path, sub: null as unknown as Sub, done: false, ok, err }
@@ -949,17 +965,12 @@ export class Selections {
 
   /**
    * Where a selection here holds `key`'s row in `slot` (pick 16): the place its holder has
-   * reached there, or null when none holds it.
+   * reached there, `at` null while its picture is pending, which holds a write too (C5's
+   * review); null when none holds it.
    */
-  heldAt(res: string, slot: number, key: string | null): Parts | null {
+  heldAt(res: string, slot: number, key: string | null): { at: Parts | null } | null {
     const reads = this.#reads.get(res)
-    if (reads === undefined) return null
-    // A number step's text names no partition: its slot is not the text's.
-    const p = key === null ? undefined : reads.parts.get(key)
-    if (p !== undefined && p.slot === slot && !p.done && p.ready && p.sub !== null && p.sub.state !== 'stopped') return p.places.get(slot)
-    const routes = reads.res.routes
-    if (routes !== null && this.#covers(reads, routes.groupOf(slot))) return reads.whole?.places.get(slot) ?? null
-    return null
+    return reads === undefined ? null : this.#holding(reads, key, slot)
   }
 
   /** The resource ended: its links end as at their last disconnect, and its reads in flight are refused. */

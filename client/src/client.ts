@@ -922,12 +922,15 @@ export class Client {
     if (!parked) a.end(ok, value)
   }
 
-  /** Whether a write's `done` at `v` waits: a selection here holds its row and has not reached `v` (2.14 pick 16). */
+  /**
+   * Whether a write's `done` at `v` waits: a selection here holds its row and has not reached
+   * `v` (2.14 pick 16), or holds it with its picture still to come, which may be behind `v`.
+   */
   #waits(a: Attempt, v: Parts): boolean {
     if (a.slot === null) return false
     // A write's key rides in its body; its text names the row.
-    const at = this.reads.heldAt(a.resource, a.slot, a.key[0] ?? null)
-    return at !== null && !atOrPast(at, v)
+    const held = this.reads.heldAt(a.resource, a.slot, a.key[0] ?? null)
+    return held !== null && (held.at === null || !atOrPast(held.at, v))
   }
 
   /** A selection of `res` moved or ended: each write's answer that waited on it and need not now resolves. */

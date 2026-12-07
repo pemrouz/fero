@@ -908,3 +908,36 @@ test('a write whose record lands in a DELTA\'s first run resolves then, though a
     assert.equal(await settled(w), true, `${later}: its version is in the store, so it resolves now`)
   }
 })
+
+test('a write under a selection whose picture is still to come waits for it, for a whole and for a partition (subscribe.25)', async () => {
+  for (const which of ['part', 'whole'] as const) {
+    const { s, f } = await start()
+    s.auto.subs = false
+    const h = which === 'part' ? f.data[K].connect() : f.data.connect()
+    await settle()
+    const w = f.set([K], 1)
+    await settle()
+    assert.ok(s.kind('write').at(-1)!.answered, `${which}: its done came`)
+    assert.equal(await settled(w), false, `${which}: it waits for the selection's picture`)
+    for (const ss of s.subs) if (!ss.live) s.answer(ss)
+    await go(s)
+    assert.equal(await settled(w), true, `${which}: the picture holds it`)
+    assert.equal(which === 'part' ? h.value : h.value[K], 1)
+  }
+})
+
+test('get() on a partition whose own SUB stopped makes a trip: a stopped subscription holds nothing', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  const p = f.data[K].connect()
+  await p.ready
+  const ps = subOf(s, PARTITION, K)
+  s.end(ps.link, { sub: ps.sub.sub, code: BAD_CURSOR, where: null, earliest: null })
+  await go(s)
+  s.put({ [K]: { n: 2 } })
+  await settle()
+  const before = s.subs.length
+  assert.deepEqual(await f.data[K].get(), { n: 2 }, 'the server\'s row, not the stopped one')
+  assert.equal(s.subs.length, before + 1, 'a trip')
+  assert.equal(subOf(s, ONE_READ, K).sub.selector, ONE_READ)
+})
