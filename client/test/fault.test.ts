@@ -70,9 +70,9 @@ test('a place skips fero\'s own frames and frames with no file', () => {
   assert.equal(placeIn('Error: x\n    at file:///a/b.js:1:2', []), 'file:///a/b.js:1:2')
 })
 
-test('past 64 stack reads at one place and kind, a stack is read once in 64 throws', () => {
+test('past 64 stack reads at one place and kind, about one throw in 64 has its stack read', () => {
   const { lines, say } = collect()
-  // 64 throws from 64 places: each read and printed.
+  // Each throw from its own line: a read stack is a new place, so a new line.
   const at = (i: number): Error => {
     const e = new TypeError('x')
     Object.defineProperty(e, 'stack', { value: `TypeError: x\n    at app (file:///app/a.ts:${i}:1)` })
@@ -80,12 +80,30 @@ test('past 64 stack reads at one place and kind, a stack is read once in 64 thro
   }
   for (let i = 1; i <= 64; i++) say('cb', at(i))
   assert.equal(lines.length, 64)
-  say('cb', at(65))
-  assert.equal(lines.length, 64, 'the 65th throw is not read')
-  for (let i = 66; i < 128; i++) say('cb', at(i))
-  assert.equal(lines.length, 64)
-  say('cb', at(128))
-  assert.equal(lines.length, 65, 'the 128th is read')
+  for (let i = 65; i <= 64 + 64_000; i++) say('cb', at(i))
+  const read = lines.length - 64
+  assert.ok(read >= 900 && read <= 1_100, `${read} stacks read in 64,000 throws, not about 1,000`)
+})
+
+test('a second bug interleaved with a first that throws on and on still gets its line', () => {
+  const at = (place: string): Error => {
+    const e = new TypeError('x')
+    Object.defineProperty(e, 'stack', { value: `TypeError: x\n    at app (file:///app/${place}:1:1)` })
+    return e
+  }
+  // A and B in turn, after A threw 500 times.
+  const one = collect()
+  for (let i = 0; i < 500; i++) one.say('cb', at('a.ts'))
+  for (let i = 0; i < 2_000 && one.lines.length < 2; i++) { one.say('cb', at('a.ts')); one.say('cb', at('b.ts')) }
+  assert.match(one.lines[1] ?? '', /b\.ts/, 'B in turn with A was never printed')
+  // B once, then A 63 times, turn after turn: B's throws all fall on one count modulo 64.
+  const two = collect()
+  for (let i = 0; i < 64; i++) two.say('cb', at('a.ts'))
+  for (let turn = 0; turn < 1_000 && two.lines.length < 2; turn++) {
+    two.say('cb', at('b.ts'))
+    for (let k = 0; k < 63; k++) two.say('cb', at('a.ts'))
+  }
+  assert.match(two.lines[1] ?? '', /b\.ts/, 'B once in 64 was never printed')
 })
 
 test('a second bug at a place and kind gets its line, even after a first bug threw on and on', () => {

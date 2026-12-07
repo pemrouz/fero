@@ -9,10 +9,12 @@
 // cleaned of control characters, and the printer never throws, whatever was thrown.
 //
 // It reads no clock, so the cap on reading stacks counts throws, not time: for one place and
-// kind a stack is read for each of the first 64 throws, then once in every 64, so a second bug
-// in the same place and kind still gets its line within 64 of its throws. An Error of another
-// realm counts as an Error. A thrown value that cannot even be looked at prints one line for
-// its place, as every bug does.
+// kind a stack is read for each of the first 64 throws, then for one throw in 64, picked by a
+// hash of the throw's count. A fixed step (every 64th) can fall on the first bug's throws for
+// ever when a second bug's throws come between them in a pattern; the hash does not line up
+// with a pattern, so the second bug gets its line after about 64 of its own throws, however
+// they fall. An Error of another realm counts as an Error. A thrown value that cannot even be
+// looked at prints one line for its place, as every bug does.
 
 /** Where a line goes: one call per line, with no line break in it. */
 export type Sink = (line: string) => void
@@ -22,7 +24,8 @@ export type Printer = (where: string, thrown: unknown) => void
 
 const KEYS_MAX = 1_000
 const STACK_READS = 64
-const STACK_EVERY = 64
+/** Past the first reads, a throw's stack is read when its count's hash has its top 6 bits clear: 1 in 64. */
+const PICK_SHIFT = 26
 const TEXT_MAX = 300
 
 /** A property of a thrown value, or undefined when reading it throws. */
@@ -122,7 +125,7 @@ export const printer = (write: Sink = line => console.error(line), own: readonly
         if (stacks.size >= KEYS_MAX) stacks.clear()
         const n = (stacks.get(head) ?? 0) + 1
         stacks.set(head, n)
-        if (n <= STACK_READS || n % STACK_EVERY === 0) {
+        if (n <= STACK_READS || Math.imul(n, 0x9e3779b1) >>> PICK_SHIFT === 0) {
           const stack = read(thrown, 'stack')
           if (typeof stack === 'string') place = placeIn(stack, own)
         } else {
