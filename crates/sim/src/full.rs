@@ -1725,7 +1725,7 @@ impl World for FullWorld {
 mod tests {
     use super::*;
     use crate::exec::Exec;
-    use crate::full_client::{finish, heal, Driver};
+    use crate::full_client::{finish, heal, run_full_seed, Driver};
     use kernel::flow::Dials;
 
     /// A client's events in the WASM export's form: its first is the up of
@@ -1813,6 +1813,134 @@ mod tests {
         let w = e.world();
         assert!(w.links.is_empty() && w.servers[0].ends.is_empty(), "{}", w.describe());
         assert_eq!(w.counters.links_made, 1, "the dial made its link");
+    }
+
+    /// A client's first frame of a `HELLO` and a `PING` reaches Node as
+    /// `LinkUp` with the `HELLO`, then the `PING` alone in one frame sealed
+    /// again, as a socket's reader would cut the `HELLO` off
+    /// (server/DESIGN.md 2.1, the links).
+    #[test]
+    fn a_first_frame_s_messages_after_the_hello_reach_node_as_one_frame() {
+        let cfg = FullConfig::SOLO;
+        let mut e = Exec::new(FullWorld::new(cfg));
+        let mut d = Driver::new(cfg);
+        e.begin(1, Chaos { ticks: 40, ..Chaos::CALM });
+        d.reset(1);
+        d.heal();
+        let c = cfg.servers;
+        let mut wl = None;
+        loop {
+            match e.step() {
+                crate::exec::Outside::End => panic!("the link never opened"),
+                o => d.on(&mut e, o),
+            }
+            let w = e.world();
+            if wl.is_none() && w.counters.node_steps > 0 {
+                wl = Some(w.next_link);
+                e.act(|w, out| w.client_dial(c, 500, b"s0", out));
+            } else if wl.is_some_and(|l| w.links.get(&l).is_some_and(|l| l.opened[0])) {
+                break;
+            }
+        }
+        let wl = wl.expect("dialed");
+        let EndAt::Server { link: Some(nl), .. } = e.world().links[&wl].ends[1] else { panic!("no server end") };
+        let mut f = Vec::new();
+        frame::begin(&mut f);
+        let h = wire::link::Hello {
+            project: PROJECT,
+            version: 1,
+            lowest: 1,
+            role: wire::link::Role::Client,
+            member: [0; 16],
+            nonce: [5; 16],
+        };
+        wire::link::put_hello(&mut f, &h).expect("a HELLO writes");
+        let ping = wire::link::Ping { clock: START_MS, draining: false, retiring: false };
+        wire::link::put_ping(&mut f, ping).expect("a PING writes");
+        frame::seal(&mut f, frame::VERSION, &[]).expect("a frame seals");
+        e.act(|w, out| w.client_send(c, 500, &f, out));
+        d.run_to_end(&mut e);
+        let mut keys = wire::Keys::new();
+        let mut r = wire::num::Reader::new(e.world().tape(0, 1));
+        let _ = r.tape_header().expect("a header");
+        let mut seen = Vec::new();
+        while !r.is_done() {
+            match r.tape_event_in(&mut keys).expect("an event") {
+                Event::LinkUp { link, .. } if link == nl => seen.push(String::from("up")),
+                Event::Frame { link, frame: bytes } if link == nl => {
+                    let f = frame::read(bytes, frame::CAP).expect("a frame Node took reads");
+                    let verbs: Vec<u8> = f.messages().map(|m| m.verb).collect();
+                    seen.push(format!("{verbs:?} v{}", f.head.version));
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(seen, ["up", "[3] v1"], "the HELLO went up alone, the PING after it in one frame");
+    }
+
+    /// A server's member link to a server that crashed stays up at the
+    /// server's peer until `HALF_OPEN_TICKS` pass, as a socket's keepalive
+    /// would, then ends there with a `LinkDown` (server/DESIGN.md 2.1, the
+    /// links). The link is quiet when the server crashes: both `HELLO`s
+    /// taken, nothing on its way, and no client writes, so no frame of the
+    /// peer's finds the server down and ends the link at once.
+    #[test]
+    fn a_peer_hears_of_a_crashed_server_s_member_link_after_the_keepalive() {
+        let cfg = FullConfig::BASE;
+        let mut e = Exec::new(FullWorld::new(cfg));
+        let mut d = Driver::new(cfg);
+        e.begin(1, Chaos { ticks: 200, ..Chaos::CALM });
+        d.reset(1);
+        d.heal();
+        let to_2 = |w: &FullWorld| {
+            w.servers[0].ends.iter().find_map(|(nl, wl)| {
+                let l = w.links.get(wl)?;
+                let quiet = l.opened == [true; 2] && l.next == [l.sent[1], l.sent[0]];
+                let up = w.servers[0].upped.contains(nl) && l.ends.iter().any(|e| e.endpoint() == 2);
+                (up && quiet).then_some((*nl, *wl))
+            })
+        };
+        while to_2(e.world()).is_none() {
+            match e.step() {
+                crate::exec::Outside::End => panic!("no member link from 0 to 2"),
+                o => d.on(&mut e, o),
+            }
+        }
+        let (nl, wl) = to_2(e.world()).expect("found above");
+        let crashed = e.now();
+        assert!(e.crash_now(2, crashed + 100));
+        let mut heard = None;
+        while heard.is_none() {
+            match e.step() {
+                crate::exec::Outside::End => panic!("server 0 never heard"),
+                o => d.on(&mut e, o),
+            }
+            if !e.world().links.contains_key(&wl) {
+                assert!(!e.world().servers[0].upped.contains(&nl), "server 0 was told");
+                heard = Some(e.now());
+            }
+        }
+        assert_eq!(heard, Some(crashed + HALF_OPEN_TICKS), "server 0 heard at the keepalive's tick");
+    }
+
+    /// With `flow`'s queue capped low, a subscriber's link closes
+    /// `backpressure` in the step whose frame holds its `END`s, and the
+    /// client takes the frame before the link's end: the world sends a
+    /// step's frames before its closes (server/DESIGN.md 2.1, the links).
+    #[test]
+    fn a_step_s_frames_go_before_its_closes() {
+        let cfg = FullConfig::BASE;
+        let (mut ends, mut seeds) = (0, 0);
+        for seed in 1..=10 {
+            let mut w = FullWorld::new(cfg);
+            w.set_dials(Dials { queue_cap: 4096, ..Dials::default() });
+            let mut e = Exec::new(w);
+            let mut d = Driver::new(cfg);
+            let _ = run_full_seed(&mut e, &mut d, seed);
+            ends += d.steps.ends;
+            seeds += u64::from(d.steps.ends > 0);
+        }
+        assert!(ends > 0 && seeds > 0, "{ends} ENDs");
     }
 
     /// The log feed gives way to inputs waiting once `past_cap` bytes of
