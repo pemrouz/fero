@@ -44,7 +44,11 @@ export class Link {
   readonly known = new Set<string>()
   /** The next subscription number (SHAPES 7.6 field 1): from 0, and none is named twice. */
   nextSub = 0
-  /** Each subscription this link ever named, by number, so a late frame of an ended one is known. */
+  /**
+   * The subscriptions this link names now, by number, and a subscription's number before its
+   * present one while a late frame for it may still come (select.ts). An ended subscription's
+   * number is forgotten; `nextSub` tells a number it forgot from one it never named.
+   */
   readonly subs = new Map<number, object>()
   /** The messages not sealed yet, one after another, and where each ends. */
   readonly #out = new Writer(256)

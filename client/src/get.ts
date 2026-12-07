@@ -1,11 +1,15 @@
 // `get()` (client DESIGN 2.9; 2.14 pick 15): a value read once.
 //
-// On a row or a field, with the partition held on purpose here (a ready selection of it, or the
-// whole resource's picture of its group in), the store answers, with no trip (`get.2`). Else
-// one `SUB` of selector 3, a one-time read, goes to a copy of the partition's group with the
-// slot's floor as its cursor (`positions.2`): its picture is the answer, `END end` follows it,
-// and nothing is kept (`get.1`, `subscribe.28`). select.ts sends it and reads its frames; this
-// file holds the checks and the two rules. `get`'s options are not built (2.11).
+// On a row or a field, the store answers, with no trip (`get.2`), where the partition is held
+// on purpose here (its own selection's subscription goes on, or the whole resource's picture of
+// its group is in and its subscription there has not stopped) and the holder's place for the
+// slot is at or past the floor, the highest position this process has seen there (M-mono).
+// Else one `SUB` of selector 3, a one-time read, goes to a copy of the partition's group with
+// that floor as its cursor (`positions.2`): its picture is the answer, `END end` follows it, and
+// nothing is kept (`get.1`, `subscribe.28`). On the root, the ready whole's rows once its place
+// is at the floor in every slot; refused `not-held` with no whole ready, or where a stopped
+// group is behind the floor. select.ts decides, sends and reads the frames; this file holds the
+// checks and the two rules. `get`'s options are not built (2.11).
 import { rule } from './rule.ts'
 import { type Store, freeze } from './data.ts'
 import { type Step } from './codec/change.ts'
