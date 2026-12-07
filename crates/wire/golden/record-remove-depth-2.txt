@@ -1,4 +1,4 @@
-= {"form":"record","record":{"seq":"300","more":"","numbers":{"stream":"9","number":"5","floor":"1"},"mark":null,"body":["change",{"type":"remove","rows":[["text","eu"],["text","u1"]],"path":[["text","x"]],"at":null,"value":null}],"tail":""}}
+= {"form":"record","record":{"seq":"300","more":"","numbers":{"stream":"9","number":"5","floor":"1"},"mark":false,"body":["change",{"type":"remove","rows":[["text","eu"],["text","u1"]],"path":[["text","x"]],"at":null,"value":null}],"tail":""}}
 1a                       # SHAPES 5.2 field 1 length: 26 bytes follow
 02                       # SHAPES 5.2 field 2 kind: type 2 remove, record kind 0
 ac 02                    # SHAPES 5.2 field 4 slot sequence: 300

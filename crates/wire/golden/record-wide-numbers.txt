@@ -1,4 +1,4 @@
-= {"form":"record","record":{"seq":"4294967296","more":"","numbers":{"stream":"9007199254740993","number":"70000","floor":"300"},"mark":null,"body":["change",{"type":"update","rows":[["text","u1"]],"path":[],"at":null,"value":["int","5"]}],"tail":""}}
+= {"form":"record","record":{"seq":"4294967296","more":"","numbers":{"stream":"9007199254740993","number":"70000","floor":"300"},"mark":false,"body":["change",{"type":"update","rows":[["text","u1"]],"path":[],"at":null,"value":["int","5"]}],"tail":""}}
 1b                       # SHAPES 5.2 field 1 length: 27 bytes follow
 00                       # SHAPES 5.2 field 2 kind: type 0 update, record kind 0 a data change, no at, no mark, no more flags
 80 80 80 80 10           # SHAPES 5.2 field 4 slot sequence: 2^32, 4,294,967,296, a varint of 5 bytes

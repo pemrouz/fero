@@ -56,8 +56,10 @@ pub enum Refused {
     BadOutcome,
     /// A last more-flags byte of 0.
     EmptyFlags,
-    /// A mark's slot past 4,095.
+    /// A bare mark's output slot past 4,095.
     BadSlot,
+    /// A kind byte's bit 6 that does not match the stream's bit 63.
+    BadMark,
     /// A batch whose length is not the bytes it came in.
     BadLength,
     /// A batch whose checksum is not the CRC of what it covers.
@@ -133,15 +135,6 @@ pub struct Numbers {
     pub floor: u64,
 }
 
-/// A mark (SHAPES 5.2 fields 8 to 10): the reader's name, the source
-/// slot, and the place.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Mark {
-    pub reader: Vec<u8>,
-    pub slot: u16,
-    pub place: u64,
-}
-
 /// What a record holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Body {
@@ -149,8 +142,8 @@ pub enum Body {
     Change(Change),
     /// Record kind 1: the row key, and the outcome.
     Outcome(Vec<Step>, Outcome),
-    /// Record kind 2: a bare mark.
-    Mark,
+    /// Record kind 2: a bare mark, and its output slot.
+    Mark(u16),
     /// Record kind 5 or 6, which a reader may skip: its bytes after the
     /// slot sequence are the tail.
     Skipped(u8),
@@ -158,13 +151,14 @@ pub enum Body {
 
 /// A record in the log (SHAPES 5.2). `numbers` is none only for a kind a
 /// reader skips. `more` holds the more-flags bytes; `tail` the bytes after
-/// the fields this reader knows, up to the record's length.
+/// the fields this reader knows, up to the record's length. `mark` is bit 6
+/// of the kind byte: the stream and number are a deriver reader's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Record {
     pub seq: u64,
     pub more: Vec<u8>,
     pub numbers: Option<Numbers>,
-    pub mark: Option<Mark>,
+    pub mark: bool,
     pub body: Body,
     pub tail: Vec<u8>,
 }
@@ -199,13 +193,13 @@ pub enum Guard {
     Expired,
 }
 
-/// One write of an ask (SHAPES 7.5 fields 14, 15 and 17): its change, its
-/// guard and its mark.
+/// One write of an ask (SHAPES 7.5 fields 14 and 15): its change, its
+/// guard, and bit 6 of its kind byte, a deriver's mark.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AskWrite {
     pub change: Change,
     pub guard: Guard,
-    pub mark: Option<Mark>,
+    pub mark: bool,
 }
 
 /// SHAPES 1: a value nests at most this deep.
@@ -498,14 +492,13 @@ impl<'a> Reader<'a> {
         Ok((rows, o))
     }
 
-    fn mark(&mut self) -> Result<Mark, Refused> {
-        let reader = self.text()?;
+    /// A bare mark's output slot (SHAPES 5.2 field 11, 7.5 field 14).
+    fn output_slot(&mut self) -> Result<u16, Refused> {
         let slot = self.u16()?;
         if u64::from(slot) >= SLOTS {
             return Err(Refused::BadSlot);
         }
-        let place = self.varint()?;
-        Ok(Mark { reader, slot, place })
+        Ok(slot)
     }
 
     /// One record (SHAPES 5.2): its length, then every field read inside
@@ -533,7 +526,7 @@ impl<'a> Reader<'a> {
         let seq = r.varint()?;
         if k.record == 5 || k.record == 6 {
             let tail = r.take(r.left())?.to_vec();
-            return Ok(Record { seq, more, numbers: None, mark: None, body: Body::Skipped(k.record), tail });
+            return Ok(Record { seq, more, numbers: None, mark: k.mark, body: Body::Skipped(k.record), tail });
         }
         if k.record > 2 {
             return Err(Refused::MustUnderstand);
@@ -543,21 +536,24 @@ impl<'a> Reader<'a> {
             return Err(Refused::BadKind);
         }
         let numbers = Numbers { stream: r.u64()?, number: r.varint()?, floor: r.varint()? };
-        let mark = if k.mark { Some(r.mark()?) } else { None };
+        // Bit 6 says the stream is a deriver reader's: bit 63 set.
+        if k.mark != (numbers.stream >> 63 == 1) {
+            return Err(Refused::BadMark);
+        }
         let body = match k.record {
             0 => Body::Change(r.change_after(k)?),
             1 => {
                 let (rows, o) = r.outcome()?;
                 Body::Outcome(rows, o)
             }
-            _ => Body::Mark,
+            _ => Body::Mark(r.output_slot()?),
         };
         let tail = r.take(r.left())?.to_vec();
-        Ok(Record { seq, more, numbers: Some(numbers), mark, body, tail })
+        Ok(Record { seq, more, numbers: Some(numbers), mark: k.mark, body, tail })
     }
 
-    /// One write of an ask (SHAPES 7.5 fields 14, 15 and 17): the kind
-    /// byte, the change, the guard, then the mark when the kind byte says.
+    /// One write of an ask (SHAPES 7.5 fields 14 and 15): the kind byte,
+    /// with bit 6 for a deriver's write, the change, then the guard.
     pub fn ask_write(&mut self) -> Result<AskWrite, Refused> {
         let k = kind_of(self.byte()?);
         type_of(k.ty)?;
@@ -580,8 +576,19 @@ impl<'a> Reader<'a> {
             6 => Guard::Expired,
             _ => return Err(Refused::BadGuard),
         };
-        let mark = if k.mark { Some(self.mark()?) } else { None };
-        Ok(AskWrite { change, guard, mark })
+        Ok(AskWrite { change, guard, mark: k.mark })
+    }
+
+    /// A bare mark as an ask's item (SHAPES 7.5 field 14): its kind byte,
+    /// record kind 2 with bit 6 and nothing else, then its output slot.
+    /// Change type 3 must be understood here too (SHAPES 11.11 rule 3).
+    pub fn ask_mark(&mut self) -> Result<u16, Refused> {
+        let b = self.byte()?;
+        type_of(kind_of(b).ty)?;
+        if b != (2 << 2) | HAS_MARK {
+            return Err(Refused::BadKind);
+        }
+        self.output_slot()
     }
 }
 
@@ -782,23 +789,17 @@ pub fn put_outcome(out: &mut Vec<u8>, rows: &[Step], o: Outcome) {
     }
 }
 
-fn put_mark(out: &mut Vec<u8>, m: &Mark) {
-    put_bytes(out, &m.reader);
-    put_u16(out, m.slot);
-    put_varint(out, m.place);
-}
-
 /// One record: its body in a buffer of its own, then its length and the
 /// body.
 pub fn put_record(out: &mut Vec<u8>, r: &Record) {
     let (bits, record) = match &r.body {
         Body::Change(c) => (change_kind(c), 0),
         Body::Outcome(..) => (0, 1),
-        Body::Mark => (0, 2),
+        Body::Mark(_) => (0, 2),
         Body::Skipped(k) => (0, *k),
     };
     let mut kind = bits | (record << 2);
-    if r.mark.is_some() {
+    if r.mark {
         kind |= HAS_MARK;
     }
     if !r.more.is_empty() {
@@ -813,21 +814,19 @@ pub fn put_record(out: &mut Vec<u8>, r: &Record) {
         put_varint(&mut body, n.number);
         put_varint(&mut body, n.floor);
     }
-    if let Some(m) = &r.mark {
-        put_mark(&mut body, m);
-    }
     match &r.body {
         Body::Change(c) => put_change_after(&mut body, c),
         Body::Outcome(rows, o) => put_outcome(&mut body, rows, *o),
-        Body::Mark | Body::Skipped(_) => {}
+        Body::Mark(slot) => put_u16(&mut body, *slot),
+        Body::Skipped(_) => {}
     }
     body.extend_from_slice(&r.tail);
     put_bytes(out, &body);
 }
 
-/// One write of an ask: the kind byte, the change, the guard, the mark.
+/// One write of an ask: the kind byte, the change, the guard.
 pub fn put_ask_write(out: &mut Vec<u8>, w: &AskWrite) {
-    out.push(change_kind(&w.change) | if w.mark.is_some() { HAS_MARK } else { 0 });
+    out.push(change_kind(&w.change) | if w.mark { HAS_MARK } else { 0 });
     put_change_after(out, &w.change);
     match &w.guard {
         Guard::None => out.push(0),
@@ -848,9 +847,13 @@ pub fn put_ask_write(out: &mut Vec<u8>, w: &AskWrite) {
         }
         Guard::Expired => out.push(6),
     }
-    if let Some(m) = &w.mark {
-        put_mark(out, m);
-    }
+}
+
+/// A bare mark as an ask's item: the kind byte, record kind 2 with bit 6,
+/// then the output slot.
+pub fn put_ask_mark(out: &mut Vec<u8>, slot: u16) {
+    out.push((2 << 2) | HAS_MARK);
+    put_u16(out, slot);
 }
 
 /// One batch, whole: the head and the records, then the length in front
@@ -941,7 +944,7 @@ mod tests {
         let change = Change { ty: Type::Remove, rows: vec![Step::Number(1)], path: Vec::new(), at: None, value: None };
         let past = Position { epoch: 0, seq: SEQS };
         let mut b = Vec::new();
-        put_ask_write(&mut b, &AskWrite { change, guard: Guard::Version(past), mark: None });
+        put_ask_write(&mut b, &AskWrite { change, guard: Guard::Version(past), mark: false });
         assert_eq!(Reader::new(&b).ask_write(), Err(Refused::SeqTooBig));
     }
 
@@ -969,12 +972,12 @@ mod tests {
         };
         let numbers = Some(Numbers { stream: 1 << 40, number: 2, floor: 1 });
         let records = vec![
-            Record { seq: 300, more: Vec::new(), numbers, mark: None, body: Body::Change(change), tail: Vec::new() },
+            Record { seq: 300, more: Vec::new(), numbers, mark: false, body: Body::Change(change), tail: Vec::new() },
             Record {
                 seq: 301,
                 more: Vec::new(),
                 numbers,
-                mark: None,
+                mark: false,
                 body: Body::Outcome(vec![Step::Text(b"u".to_vec())], Outcome::Refusal(50)),
                 tail: Vec::new(),
             },

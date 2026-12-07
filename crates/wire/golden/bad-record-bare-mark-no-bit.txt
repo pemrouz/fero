@@ -1,0 +1,8 @@
+= {"form":"record","refused":"BadKind"}
+0e                       # SHAPES 5.2 field 1 length: 14 bytes follow
+08                       # SHAPES 5.2 field 2 kind: type 0, record kind 2 a bare mark, bit 6 clear: a bare mark is always a mark; refused
+07                       # SHAPES 5.2 field 4 slot sequence: 7
+2a 00 00 00 00 00 00 00  # SHAPES 5.2 field 5 stream: u64, 42, a session's: bit 63 clear, so it agrees with bit 6 and the kind byte is the one fault
+05                       # SHAPES 5.2 field 6 number: 5
+05                       # SHAPES 5.2 field 7 floor: 5
+09 00                    # SHAPES 5.2 field 11 a bare mark's output slot: u16, 9

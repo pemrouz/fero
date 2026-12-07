@@ -66,3 +66,10 @@ test('rule-env.ts switches the id off and marks the hit', () => {
   assert.deepEqual(run('test.env:rust', true), { out: 'on', hit: false })
   assert.deepEqual(run('test.env', false), { out: 'not reached', hit: false })
 })
+
+test('an id is switched off whole, never as the start of a longer id', () => {
+  switchOff('test.rule.1')
+  assert.equal(rule('test.rule.14', () => 2, 1), 2, 'test.rule.14 went off with test.rule.1')
+  assert.equal(rule('test.rule.1', () => 2, 1), 1)
+  switchAllOn()
+})

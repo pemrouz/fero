@@ -4,14 +4,14 @@
 //! | # | Field | Bytes |
 //! |---|---|---|
 //! | 1 | length | `varint`: the bytes of the rest of the record |
-//! | 2 | kind | `u8`: bits 0 to 1 the change's type, bits 2 to 4 the record kind, bit 5 `at` follows, bit 6 a mark follows, bit 7 more flags follow |
+//! | 2 | kind | `u8`: bits 0 to 1 the change's type, bits 2 to 4 the record kind, bit 5 `at` follows, bit 6 a mark (fields 5 and 6 are a deriver reader's stream and mark), bit 7 more flags follow |
 //! | 3 | more flags | `u8`s, when bit 7 is set: each byte's bit 7 says one more follows |
 //! | 4 | slot sequence | `varint` |
 //! | 5 | stream | `u64` |
 //! | 6 | number | `varint` |
 //! | 7 | floor | `varint` |
-//! | 8 to 10 | mark | when bit 6 is set: the reader's name as `text`, the source slot as `u16`, the place as `varint` |
-//! | 11 | the change | as SHAPES 5.1; for an outcome, its key with no field-path step, then the outcome |
+//! | 8 to 10 | not used | dropped: the stream and number carry the mark |
+//! | 11 | the change | as SHAPES 5.1; for an outcome, its key with no field-path step, then the outcome; for a bare mark, its output slot as a `u16` |
 //! | 12 to 15 | the tail | the rest, up to the length: the more flags' fields, and what a newer writer adds |
 //!
 //! Fields 1, 2 and 4 are in every record (and 3 when bit 7 says so), so a
@@ -21,24 +21,36 @@
 //! **The kinds** (SHAPES 11.3). 0 a data change; 1 an outcome with no
 //! change, which is its key, then 1 a resent attempt's refusal and its code,
 //! 2 a remove of nothing, or 3 a call taken; 2 a bare mark, which has a mark
-//! and no change. 5 and 6 may be skipped: the read gives
+//! and no change, only its output slot. 5 and 6 may be skipped: the read gives
 //! [`Body::Skipped`]. 3 (an expiry, slice 4), 4 (a system record, whose
 //! bodies are not drawn yet: SHAPES question 13) and 7 must be understood,
 //! and this reader does not read them yet: [`Refused::MustUnderstand`].
 //! So is change type 3, the one free code, in a record of any kind.
 //!
+//! **Marks** (SHAPES 5.2 fields 2, 5 and 6; the deriver's design, 3). A
+//! deriver reader writes on a stream of its own: bit 63 set, the low 51 bits
+//! of the hash of its name in bits 12 to 62, and the source slot in bits 0
+//! to 11. Its numbers are its marks: the source record's sequence × 256 and
+//! the write's place among that record's writes to one output slot, 255 for
+//! a bare mark. Bit 6 of the kind byte says so, and it is set exactly when
+//! the stream's bit 63 is: a record where the two disagree is refused
+//! ([`Refused::BadMark`]). So a mark costs no byte beyond a plain record's.
+//!
 //! **The writers** put a record into an open batch's buffer, in place: the
 //! length first, worked out from the parts' sizes, then each field once.
 //! They take the change as a strict read gave it, so its bytes are copied
 //! once, whole, from the ask (the kernel's design, 5.5, CP2). They allocate
-//! nothing beyond the buffer they are given. They write no mark and no more
-//! flags: marks are written from stage M of the kernel's design, when the
-//! deriver's marks are built, and slice 1 sets no more flags.
+//! nothing beyond the buffer they are given. They set bit 6 from the
+//! stream, so a record of a deriver's stream has it and no other does. A
+//! bare mark is always a mark: given a stream without bit 63,
+//! [`put_mark_record`] writes what it is given, and the read refuses it.
+//! They write no more flags: slice 1 sets none.
 //!
 //! **The read** is strict and in place: each part is a slice of the bytes
 //! read. Beyond what every read refuses, it refuses by name the bits of a
-//! kind byte that do not fit together ([`Refused::BadKind`]), a last more
-//! flags byte of 0 ([`Refused::EmptyFlags`]), a mark's slot past 4,095
+//! kind byte that do not fit together ([`Refused::BadKind`]), a bit 6 that
+//! does not match the stream ([`Refused::BadMark`]), a last more flags byte
+//! of 0 ([`Refused::EmptyFlags`]), a bare mark's output slot past 4,095
 //! ([`Refused::BadSlot`]), a bad outcome ([`Refused::BadOutcome`]), and a
 //! field that runs past the record's length ([`Refused::PastEnd`]). The
 //! bytes after the fields it knows, up to the length, are given as the
@@ -48,7 +60,7 @@
 use alloc::vec::Vec;
 
 use crate::change::{Change, Steps, Type};
-use crate::num::{len64, put_u64, put_varint, varint_len, Reader};
+use crate::num::{len64, put_u16, put_u64, put_varint, varint_len, Reader};
 use crate::slot::SLOTS;
 use crate::value::{Check, Keys};
 use crate::Refused;
@@ -62,8 +74,14 @@ pub const KIND_MARK: u8 = 2;
 
 /// Kind byte bit 5: `at` follows in the change.
 pub const HAS_AT: u8 = 1 << 5;
-/// Kind byte bit 6: a mark follows the numbers.
+/// Kind byte bit 6: a mark. The record's stream (field 5) is a deriver
+/// reader's, and its number (field 6) is the reader's mark (SHAPES 5.2).
 pub const HAS_MARK: u8 = 1 << 6;
+
+/// A stream's bit 63: set on a deriver reader's stream, and on no other
+/// (SHAPES 5.2 field 5). Bit 6 of a kind byte is set exactly when the
+/// stream has it.
+pub const MARK_STREAM: u64 = 1 << 63;
 /// Kind byte bit 7: more flags follow the kind byte.
 pub const HAS_MORE: u8 = 1 << 7;
 
@@ -96,6 +114,16 @@ pub struct Numbers {
     pub floor: u64,
 }
 
+impl Numbers {
+    /// Whether the stream is a deriver reader's, bit 63 set: then the
+    /// number is a mark, and the kind byte's bit 6 must be set.
+    #[inline]
+    #[must_use]
+    pub const fn is_mark(&self) -> bool {
+        self.stream & MARK_STREAM != 0
+    }
+}
+
 /// What an outcome record says (SHAPES 5.2 field 11).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -119,48 +147,32 @@ impl Outcome {
     }
 }
 
-/// A mark (SHAPES 5.2 fields 8 to 10): a deriver's "this came from source
-/// record e".
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Mark<'a> {
-    /// Field 8: the deriver's or consumer's name.
-    pub reader: &'a str,
-    /// Field 9: the slot of the source record, below 4,096.
-    pub slot: u16,
-    /// Field 10: the source record's sequence × 256 + the write's number
-    /// within it.
-    pub place: u64,
-}
-
 /// What a record holds, by its kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Body<'a> {
-    /// Kind 0: a data change.
+    /// Kind 0: a data change. Bit 6 is set when `numbers` is a mark.
     Change {
         /// Fields 5 to 7.
         numbers: Numbers,
-        /// Fields 8 to 10, when bit 6 is set.
-        mark: Option<Mark<'a>>,
         /// Field 11.
         change: Change<'a>,
     },
-    /// Kind 1: an outcome with no change.
+    /// Kind 1: an outcome with no change. Bit 6 is set when `numbers` is a
+    /// mark, a deriver reader's stream.
     Outcome {
         /// Fields 5 to 7.
         numbers: Numbers,
-        /// Fields 8 to 10, when bit 6 is set.
-        mark: Option<Mark<'a>>,
         /// Field 11's key: the row's steps. Its field path has none.
         row: Steps<'a>,
         /// What happened.
         outcome: Outcome,
     },
-    /// Kind 2: a bare mark, with no change.
+    /// Kind 2: a bare mark, with no change. Its numbers are always a mark.
     Mark {
         /// Fields 5 to 7.
         numbers: Numbers,
-        /// Fields 8 to 10.
-        mark: Mark<'a>,
+        /// Field 11: the output slot, below 4,096.
+        slot: u16,
     },
     /// Kind 5 or 6, which a reader may skip: only fields 1 to 4 are read,
     /// and the rest is the tail.
@@ -187,12 +199,13 @@ pub struct Record<'a> {
 }
 
 /// Appends fields 1, 2 and 4 to 7: the length of a record whose fields after
-/// them take `rest` bytes, then the kind byte and the numbers.
+/// them take `rest` bytes, then the kind byte, with bit 6 set when the
+/// stream is a mark's, and the numbers.
 fn put_head(out: &mut Vec<u8>, kind: u8, seq: u64, n: &Numbers, rest: u64) {
     let len =
         1 + u64::from(varint_len(seq)) + 8 + u64::from(varint_len(n.number)) + u64::from(varint_len(n.floor)) + rest;
     put_varint(out, len);
-    out.push(kind);
+    out.push(if n.is_mark() { kind | HAS_MARK } else { kind });
     put_varint(out, seq);
     put_u64(out, n.stream);
     put_varint(out, n.number);
@@ -201,7 +214,7 @@ fn put_head(out: &mut Vec<u8>, kind: u8, seq: u64, n: &Numbers, rest: u64) {
 
 /// Appends a record of a data change (kind 0) to an open batch's buffer:
 /// slot sequence `seq`, the numbers `n`, and `change`, whose bytes it copies
-/// whole. It allocates nothing beyond `out`.
+/// whole; bit 6 when `n` is a mark. It allocates nothing beyond `out`.
 pub fn put_change_record(out: &mut Vec<u8>, seq: u64, n: &Numbers, change: &Change<'_>) {
     let at = if change.at().is_some() { HAS_AT } else { 0 };
     let kind = change.ty().code() | (KIND_CHANGE << 2) | at;
@@ -227,12 +240,22 @@ pub fn put_outcome(out: &mut Vec<u8>, row: &Steps<'_>, outcome: Outcome) {
 
 /// Appends a record of an outcome with no change (kind 1) to an open
 /// batch's buffer: slot sequence `seq`, the numbers `n`, the row `row` (a
-/// change's [`Change::rows`]: the key keeps no field path) and `outcome`.
-/// It allocates nothing beyond `out`.
+/// change's [`Change::rows`]: the key keeps no field path) and `outcome`;
+/// bit 6 when `n` is a mark. It allocates nothing beyond `out`.
 pub fn put_outcome_record(out: &mut Vec<u8>, seq: u64, n: &Numbers, row: &Steps<'_>, outcome: Outcome) {
     let rest = len64(row.bytes()) + 1 + outcome.len();
     put_head(out, KIND_OUTCOME << 2, seq, n, rest);
     put_outcome(out, row, outcome);
+}
+
+/// Appends a bare mark (kind 2) to an open batch's buffer: slot sequence
+/// `seq`, the numbers `n`, whose stream must be a mark's for the record to
+/// read, and the output slot `slot`, below 4,096. Bit 6 is set from `n`, so
+/// a stream without bit 63 gives bytes the read refuses. It allocates
+/// nothing beyond `out`.
+pub fn put_mark_record(out: &mut Vec<u8>, seq: u64, n: &Numbers, slot: u16) {
+    put_head(out, KIND_MARK << 2, seq, n, 2);
+    put_u16(out, slot);
 }
 
 impl<'a> Reader<'a> {
@@ -255,24 +278,6 @@ impl<'a> Reader<'a> {
         let flags = r.since(*self);
         *self = r;
         Ok(flags)
-    }
-
-    /// A mark: SHAPES 5.2 fields 8 to 10.
-    ///
-    /// # Errors
-    /// [`Refused::BadSlot`] for a slot of 4,096 or more, and as
-    /// [`Reader::text`], [`Reader::u16`] and [`Reader::varint`] for its
-    /// fields.
-    pub fn mark(&mut self) -> Result<Mark<'a>, Refused> {
-        let mut r = *self;
-        let reader = r.text()?;
-        let slot = r.u16()?;
-        if slot >= SLOTS {
-            return Err(Refused::BadSlot);
-        }
-        let place = r.varint()?;
-        *self = r;
-        Ok(Mark { reader, slot, place })
     }
 
     /// An outcome's field 11: its key, whose field path has no step, then
@@ -300,6 +305,21 @@ impl<'a> Reader<'a> {
         Ok((row, outcome))
     }
 
+    /// A bare mark's field 11: its output slot.
+    ///
+    /// # Errors
+    /// [`Refused::BadSlot`] for a slot of 4,096 or more, and as
+    /// [`Reader::u16`].
+    pub fn output_slot(&mut self) -> Result<u16, Refused> {
+        let mut r = *self;
+        let slot = r.u16()?;
+        if slot >= SLOTS {
+            return Err(Refused::BadSlot);
+        }
+        *self = r;
+        Ok(slot)
+    }
+
     /// Fields 5 to 7.
     fn numbers(&mut self) -> Result<Numbers, Refused> {
         let mut r = *self;
@@ -314,8 +334,9 @@ impl<'a> Reader<'a> {
     /// [`Refused::MustUnderstand`] for change type 3, in a record of any
     /// kind (SHAPES 11.11 rule 3 names no kind), and for record kinds 3, 4
     /// and 7; [`Refused::BadKind`] for an outcome or a bare mark with a
-    /// change type or `at`, and a bare mark with no mark;
-    /// [`Refused::EmptyFlags`], [`Refused::BadSlot`] and
+    /// change type or `at`, and a bare mark with bit 6 clear;
+    /// [`Refused::BadMark`] for a bit 6 that does not match the stream's
+    /// bit 63; [`Refused::EmptyFlags`], [`Refused::BadSlot`] and
     /// [`Refused::BadOutcome`] as above; [`Refused::PastEnd`] for a field
     /// that runs past the record's length or bytes that end before it; and
     /// as [`Reader::change`] for the change. A refused read leaves the
@@ -349,16 +370,16 @@ impl<'a> Reader<'a> {
         let seq = r.varint()?;
         let body = if code == KIND_CHANGE || code == KIND_OUTCOME || code == KIND_MARK {
             let numbers = r.numbers()?;
-            let mark = if kind & HAS_MARK != 0 { Some(r.mark()?) } else { None };
-            match (code, mark) {
-                (KIND_CHANGE, _) => Body::Change { numbers, mark, change: r.change_as(ty, kind & HAS_AT != 0, check)? },
-                (KIND_OUTCOME, _) => {
+            if numbers.is_mark() != (kind & HAS_MARK != 0) {
+                return Err(Refused::BadMark);
+            }
+            match code {
+                KIND_CHANGE => Body::Change { numbers, change: r.change_as(ty, kind & HAS_AT != 0, check)? },
+                KIND_OUTCOME => {
                     let (row, outcome) = r.outcome()?;
-                    Body::Outcome { numbers, mark, row, outcome }
+                    Body::Outcome { numbers, row, outcome }
                 }
-                (_, Some(mark)) => Body::Mark { numbers, mark },
-                // Refused above already: a bare mark with no mark.
-                (_, None) => return Err(Refused::BadKind),
+                _ => Body::Mark { numbers, slot: r.output_slot()? },
             }
         } else {
             Body::Skipped { kind: code }

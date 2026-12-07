@@ -1,0 +1,9 @@
+= {"form":"record","refused":"BadMark"}
+14                       # SHAPES 5.2 field 1 length: 20 bytes follow
+40                       # SHAPES 5.2 field 2 kind: type 0 update, record kind 0, bit 6 a mark, while the stream's bit 63 is clear; refused
+07                       # SHAPES 5.2 field 4 slot sequence: 7
+2a 00 00 00 00 00 00 00  # SHAPES 5.2 field 5 stream: u64, 42, a session's: bit 63 clear
+01                       # SHAPES 5.2 field 6 number: 1
+01                       # SHAPES 5.2 field 7 floor: 1
+01 01 02 75 31 00        # SHAPES 5.2 field 11 the change, as SHAPES 5.1: row key "u1", no field path
+05 0a                    # SHAPES 5.2 field 11 the change, as SHAPES 5.1: the value, int 5

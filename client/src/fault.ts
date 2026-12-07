@@ -8,8 +8,13 @@
 // one line, and a row's text cannot forge a new line. The text of the line is cut and
 // cleaned of control characters, and the printer never throws, whatever was thrown.
 //
-// It reads no clock, so the cap on reading stacks counts throws, not time: a stack is read
-// at most 64 times for one place and kind, then once in every 1,024 throws there.
+// It reads no clock, so the cap on reading stacks counts throws, not time: for one place and
+// kind a stack is read for each of the first 64 throws, then for one throw in 64, picked by a
+// hash of the throw's count. A fixed step (every 64th) can fall on the first bug's throws for
+// ever when a second bug's throws come between them in a pattern; the hash does not line up
+// with a pattern, so the second bug gets its line after about 64 of its own throws, however
+// they fall. An Error of another realm counts as an Error. A thrown value that cannot even be
+// looked at prints one line for its place, as every bug does.
 
 /** Where a line goes: one call per line, with no line break in it. */
 export type Sink = (line: string) => void
@@ -19,7 +24,8 @@ export type Printer = (where: string, thrown: unknown) => void
 
 const KEYS_MAX = 1_000
 const STACK_READS = 64
-const STACK_EVERY = 1_024
+/** Past the first reads, a throw's stack is read when its count's hash has its top 6 bits clear: 1 in 64. */
+const PICK_SHIFT = 26
 const TEXT_MAX = 300
 
 /** A property of a thrown value, or undefined when reading it throws. */
@@ -60,6 +66,15 @@ export const errText = (e: unknown): string => {
     return `a thrown ${kindOf(e)}`
   } catch {
     return 'a thrown value that could not be read'
+  }
+}
+
+/** Whether a thrown value is an Error, of this realm or another; false when it cannot be read. */
+const isError = (e: unknown): boolean => {
+  try {
+    return e instanceof Error || Object.prototype.toString.call(e) === '[object Error]'
+  } catch {
+    return false
   }
 }
 
@@ -106,11 +121,11 @@ export const printer = (write: Sink = line => console.error(line), own: readonly
     try {
       const head = `${clean(where, 80)}\0${kindOf(thrown)}`
       let place = ''
-      if (thrown instanceof Error) {
+      if (isError(thrown)) {
         if (stacks.size >= KEYS_MAX) stacks.clear()
         const n = (stacks.get(head) ?? 0) + 1
         stacks.set(head, n)
-        if (n <= STACK_READS || n % STACK_EVERY === 0) {
+        if (n <= STACK_READS || Math.imul(n, 0x9e3779b1) >>> PICK_SHIFT === 0) {
           const stack = read(thrown, 'stack')
           if (typeof stack === 'string') place = placeIn(stack, own)
         } else {
@@ -123,7 +138,13 @@ export const printer = (write: Sink = line => console.error(line), own: readonly
       seen.add(key)
       write(`fero: ${clean(where, 80)} threw (${clean(errText(thrown))}${place !== '' ? `, at ${clean(place)}` : ''}); fero carried on`)
     } catch {
-      try { write('fero: app code threw, and its error could not be printed; fero carried on') } catch { /* nothing more to do */ }
+      try {
+        const key = `${typeof where === 'string' ? where.slice(0, 80) : ''}\0unprintable`
+        if (seen.has(key)) return
+        if (seen.size >= KEYS_MAX) seen.clear()
+        seen.add(key)
+        write('fero: app code threw, and its error could not be printed; fero carried on')
+      } catch { /* nothing more to do */ }
     }
   }
 }

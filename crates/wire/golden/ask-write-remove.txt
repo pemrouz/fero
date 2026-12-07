@@ -1,4 +1,4 @@
-= {"form":"ask-write","change":{"type":"remove","rows":[["text","u1"]],"path":[["text","x"]],"at":null,"value":null},"guard":["none"],"mark":null}
+= {"form":"ask-write","change":{"type":"remove","rows":[["text","u1"]],"path":[["text","x"]],"at":null,"value":null},"guard":["none"],"mark":false}
 02              # SHAPES 7.5 field 14 kind byte, as SHAPES 5.2 field 2: type 2 remove, record kind 0
 01 01 02 75 31  # SHAPES 7.5 field 14 the change, as SHAPES 5.1: row key, 1 step, "u1"
 01 01 01 78     # SHAPES 7.5 field 14 the change, as SHAPES 5.1: field path, 1 step, "x"; no value on a remove

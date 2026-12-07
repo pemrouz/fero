@@ -1,4 +1,4 @@
-= {"form":"record","record":{"seq":"9","more":"01","numbers":{"stream":"9","number":"7","floor":"7"},"mark":null,"body":["change",{"type":"update","rows":[["text","u1"]],"path":[],"at":null,"value":["null"]}],"tail":"e807"}}
+= {"form":"record","record":{"seq":"9","more":"01","numbers":{"stream":"9","number":"7","floor":"7"},"mark":false,"body":["change",{"type":"update","rows":[["text","u1"]],"path":[],"at":null,"value":["null"]}],"tail":"e807"}}
 16                       # SHAPES 5.2 field 1 length: 22 bytes follow
 80                       # SHAPES 5.2 field 2 kind: type 0 update, record kind 0, bit 7 more flags follow
 01                       # SHAPES 5.2 field 3 more flags: bit 0 an expiry time follows; bit 7 clear, no more

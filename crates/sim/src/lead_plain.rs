@@ -473,7 +473,7 @@ fn read_shapes(data: &[u8]) -> (u64, Vec<Item>) {
 }
 
 fn item_from(r: Record) -> Item {
-    assert!(r.more.is_empty() && r.mark.is_none() && r.tail.is_empty(), "plain: a record field not in the model");
+    assert!(r.more.is_empty() && !r.mark && r.tail.is_empty(), "plain: a record field not in the model");
     let n = r.numbers.expect("plain: a record kind not in the model");
     let mut it = Item {
         change: true,
@@ -505,7 +505,7 @@ fn item_from(r: Record) -> Item {
                 Outcome::CallTaken => (3, 0),
             };
         }
-        Body::Mark | Body::Skipped(_) => panic!("plain: a record kind not in the model"),
+        Body::Mark(_) | Body::Skipped(_) => panic!("plain: a record kind not in the model"),
     }
     it
 }
@@ -526,7 +526,7 @@ fn record_of(it: &Item) -> Record {
         Body::Outcome(rows, o)
     };
     let numbers = Some(Numbers { stream: it.stream, number: it.number, floor: it.floor });
-    Record { seq: it.seq, more: Vec::new(), numbers, mark: None, body, tail: Vec::new() }
+    Record { seq: it.seq, more: Vec::new(), numbers, mark: false, body, tail: Vec::new() }
 }
 
 /// Writes a batch in SHAPES's form (5.3): the head names the group (with

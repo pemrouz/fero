@@ -1,4 +1,4 @@
-= {"form":"record","record":{"seq":"11","more":"","numbers":null,"mark":null,"body":["skipped","5"],"tail":"01020304"}}
+= {"form":"record","record":{"seq":"11","more":"","numbers":null,"mark":false,"body":["skipped","5"],"tail":"01020304"}}
 06           # SHAPES 5.2 field 1 length: 6 bytes follow
 14           # SHAPES 5.2 field 2 kind: type 0, record kind 5, which a reader may skip (SHAPES 11.3)
 0b           # SHAPES 5.2 field 4 slot sequence: 11, read so the cursor moves (SHAPES 11.11 rule 2)
