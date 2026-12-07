@@ -287,7 +287,9 @@ fn main() -> ExitCode {
         println!("ok kernel-vs-best (timed numbers provisional: V5-41)");
         ExitCode::SUCCESS
     } else {
-        println!("FAIL kernel-vs-best: a bar above is passed; a finding to look into, never a reason to loosen");
+        println!(
+            "FAIL kernel-vs-best: a reading above went over its bar, a finding to look into, never a reason to loosen"
+        );
         ExitCode::FAILURE
     }
 }

@@ -6,13 +6,18 @@
 // file, crates/kernel, wire and rule, probes/p4-perf/best and this folder,
 // as the working tree holds them) into a new folder of the system's
 // temporary space, which it removes at the end. There it builds the bench
-// with no plant, where `calls.mjs` must end `ok calls` and the bench must
-// pass both its checks, the store frame's and PK1's, and end `ok
-// kernel-vs-best`, or `FAIL kernel-vs-best` with PK1's lines the only ones
-// that fail: since step B9a PK1 reads the whole step, which is past its bar
-// until the cuts, and that is a finding, not a broken bench. Since step B10
-// PK2, PK1's frame at 10,000 rows against the same bar, is past it too, a
-// finding of its own, so its lines may fail beside PK1's. Then it builds
+// with no plant, where `calls.mjs` must end `ok calls` and the bench is
+// judged on its checks alone (`judgeNoPlant` below): every frame's check
+// holds and prints its line, every pin prints its verdict, and the bench
+// ends `ok kernel-vs-best` with exit 0, or `FAIL kernel-vs-best` with exit
+// 1 when its only failing lines are timed verdicts, a pin over its bar.
+// Those are shown as information, every pin alike, and do not fail this
+// tool: whether a timed line over its bar is a finding, noise or an open
+// point is gate 9's reading (crates/kernel/DESIGN.md 5.4), not this tool's,
+// whose task is to show that the checks catch their plants. A failed check
+// or clock check, a missing check or verdict line, or an exit that does not
+// match the lines fails it. `node perf/kernel-vs-best/plants.mjs selftest`
+// runs that judgement alone on made-up lines, with no build. Then it builds
 // each plant below, where `calls.mjs` must end `FAIL calls`, or, for a
 // plant the call shape cannot show, the bench must stop at the check of
 // the frame the plant is in, the store frame's or PK1's, before any round
@@ -31,7 +36,8 @@
 // that check's words, after the frame is made and before its check line or
 // any of its rounds: PK3's field write aimed at a field best does not
 // write, PK4's kernel follower applying nothing, and PK6's late batches
-// never applied. PK2's frame is PK1's code and check at fewer rows, and
+// never applied. Since the check of B10's fix round a second sits in PK6's
+// frame: its lag taken away, so the late side commits at once. PK2's frame is PK1's code and check at fewer rows, and
 // PK5 is read in PK1's frame, so PK1's plants stand for them.
 //
 // Run it after a change to `calls.mjs`, to `run.sh`, to the bench's forms
@@ -40,7 +46,7 @@
 // `ok plants` or `FAIL plants`. It needs git, cargo, node, nm and objdump,
 // and takes a few minutes.
 //
-// Usage: node perf/kernel-vs-best/plants.mjs
+// Usage: node perf/kernel-vs-best/plants.mjs [selftest]
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -196,7 +202,136 @@ const PLANTS = [
     ],
     frame: { pin: 'PK6', check: 'PK6 check: ', round: 'PK6 round ', reason: 'a notice an ask taken' },
   },
+  {
+    name: 'PK6\'s lag taken away, a lag of one batch, which is the commit at once',
+    edits: [[STEP, 'const LAG: usize = 4;', 'const LAG: usize = 1;']],
+    frame: { pin: 'PK6', check: 'PK6 check: ', round: 'PK6 round ', reason: 'the lag is not there' },
+  },
 ];
+
+// The lines each frame's check prints when it holds, as the bench prints
+// them: the store frame's, then PK1's, PK2's and PK3's (each a clock check
+// after the untimed round, a step check, and the clock check over the
+// rounds), PK4's and PK6's.
+const CHECKS = [
+  'check: ',
+  'clock check: ',
+  'step check: ',
+  'ok clock check, ',
+  'PK2 clock check: ',
+  'PK2 step check: ',
+  'ok PK2 clock check, ',
+  'PK3 clock check: ',
+  'PK3 step check: ',
+  'ok PK3 clock check, ',
+  'PK4 check: ',
+  'PK6 check: ',
+];
+// The pins whose verdict line, `ok` or `FAIL`, each run prints.
+const PINS = [
+  'PK8 ',
+  'PK1 at  1 writer ',
+  'PK1 at  8 writers',
+  'PK1 at 64 writers',
+  'PK5 ',
+  'PK2 at  1 writer ',
+  'PK2 at  8 writers',
+  'PK2 at 64 writers',
+  'PK3 ',
+  'PK4 ',
+  'PK6 ',
+];
+
+// A timed verdict: a pin's line or `equals`' line, read against its bar.
+// A clock check is a check, not a timed verdict.
+function timed(line) {
+  const rest = line.replace(/^(ok|FAIL) /, '');
+  return /^(ok|FAIL) (PK\d |equals, )/.test(line) && !/^PK\d clock check/.test(rest);
+}
+
+// The run with no plant, judged on its checks alone: { ok, lines }, where
+// `lines` are what to say. Every check line printed, the clock checks `ok`,
+// every pin's verdict printed, no line `FAIL` but a timed verdict, and the
+// exit as the last line says: 0 with `ok kernel-vs-best` and no timed line
+// failing, 1 with `FAIL kernel-vs-best` and at least one. The timed lines
+// that fail are said as information, every pin alike.
+function judgeNoPlant({ status, out }) {
+  const last = out[out.length - 1] ?? '';
+  const why = [];
+  const missing = CHECKS.filter((c) => !out.some((l) => l.startsWith(c)));
+  if (missing.length > 0) why.push(`no check line ${missing.map((c) => `"${c.trim()}"`).join(', ')}`);
+  const unread = PINS.filter((p) => !out.some((l) => timed(l) && l.replace(/^(ok|FAIL) /, '').startsWith(p)));
+  if (unread.length > 0) why.push(`no verdict for ${unread.map((p) => p.trim()).join(', ')}`);
+  const failed = out.filter((l) => l.startsWith('FAIL ') && !l.startsWith('FAIL kernel-vs-best'));
+  const broken = failed.filter((l) => !timed(l));
+  if (broken.length > 0) why.push(`a check fails: ${broken.join('; ')}`);
+  const over = failed.filter(timed);
+  const ends =
+    (status === 0 && last.startsWith('ok kernel-vs-best') && over.length === 0) ||
+    (status === 1 && last.startsWith('FAIL kernel-vs-best') && over.length > 0);
+  if (!ends) why.push(`exit ${status} with last line "${last}" and ${over.length} timed lines failing`);
+  if (why.length > 0) return { ok: false, lines: [`FAIL no plant: the bench's checks do not all hold: ${why.join('; ')}`] };
+  return {
+    ok: true,
+    lines: [
+      `ok no plant: the bench passes every check, each frame's and the clock checks, and ends ${last}`,
+      over.length === 0
+        ? 'timed, information only: every timed line holds its bar'
+        : `timed, information only (gate 9 reads them, crates/kernel/DESIGN.md 5.4): ${over.length} lines over their bar: ${over.join('; ')}`,
+    ],
+  };
+}
+
+// The judgement alone, on made-up runs: each case's lines, its exit, and
+// whether the judgement must take it.
+function selftest() {
+  const good = [
+    ...CHECKS.map((c) => `${c}made up`),
+    ...PINS.map((p) => `ok ${p}: made up (bar 1)`),
+    'ok equals, 17 keys reversed: made up (bar under 50.000)',
+  ];
+  // Each line named turned to FAIL; a pin's name does not name its clock
+  // check, which is named in full.
+  const hit = (l, p) => l.startsWith(`ok ${p}`) && (p.includes('clock check') || !l.includes('clock check'));
+  const over = (pins) => good.map((l) => (pins.some((p) => hit(l, p)) ? l.replace(/^ok /, 'FAIL ') : l));
+  const end = (lines, ok) => [...lines, ok ? 'ok kernel-vs-best (made up)' : 'FAIL kernel-vs-best: made up'];
+  const cases = [
+    ['every line ok', 0, end(good, true), true],
+    ['PK1 and PK2 over their bars', 1, end(over(['PK1 at', 'PK2 at']), false), true],
+    ['PK3 alone over its bar, noise', 1, end(over(['PK3 ']), false), true],
+    ['PK5 and PK6 over their bars', 1, end(over(['PK5 ', 'PK6 ']), false), true],
+    ['equals over its bar', 1, end(over(['equals, ']), false), true],
+    ['the clock check fails', 1, end(over(['clock check, ']), false), false],
+    ['PK2 clock check fails', 1, end(over(['PK2 clock check, ']), false), false],
+    ['PK6 check missing, the bench stopped', 101, good.filter((l) => !l.startsWith('PK6 check: ')), false],
+    ['PK4 verdict missing', 1, end(over(['PK1 at']).filter((l) => !l.startsWith('ok PK4 ')), false), false],
+    ['exit 1 with every line ok', 1, end(good, false), false],
+    ['exit 0 with a pin over its bar', 0, end(over(['PK3 ']), true), false],
+    ['exit 1 ending ok', 1, end(over(['PK1 at']), true), false],
+    ['another line fails', 1, end([...over(['PK1 at']), 'FAIL something else'], false), false],
+  ];
+  let bad = 0;
+  for (const [name, status, out, want] of cases) {
+    const got = judgeNoPlant({ status, out });
+    if (got.ok === want) console.log(`ok case ${name}`);
+    else {
+      bad += 1;
+      console.log(`FAIL case ${name}: wanted ${want ? 'ok' : 'FAIL'}, got ${got.lines.join(' / ')}`);
+    }
+  }
+  if (bad > 0) {
+    console.log(`FAIL plants selftest: ${bad} of ${cases.length} cases`);
+    process.exit(1);
+  }
+  console.log(`ok plants selftest: ${cases.length} cases`);
+  process.exit(0);
+}
+
+if (process.argv[2] === 'selftest') selftest();
+else if (process.argv.length > 2) {
+  console.log('usage: node perf/kernel-vs-best/plants.mjs [selftest]');
+  process.exit(2);
+}
 
 const tmp = mkdtempSync(join(tmpdir(), 'kernel-vs-best-plants-'));
 const target = join(tmp, 'target');
@@ -287,26 +422,9 @@ try {
     ok = false;
     say(`FAIL no plant: calls.mjs should pass and says: ${clean.last}`);
   }
-  const run = bench();
-  const checked = run.out.some((l) => l.startsWith('check: ')) && run.out.some((l) => l.startsWith('step check: '));
-  const failed = run.out.filter((l) => l.startsWith('FAIL ') && !l.startsWith('FAIL kernel-vs-best'));
-  if (checked && run.status === 0 && run.last.startsWith('ok kernel-vs-best')) {
-    say(`ok no plant: the bench passes both checks and ends ${run.last}`);
-  } else if (
-    checked &&
-    run.status === 1 &&
-    run.last.startsWith('FAIL kernel-vs-best') &&
-    failed.length > 0 &&
-    failed.every((l) => l.startsWith('FAIL PK1 at ') || l.startsWith('FAIL PK2 at '))
-  ) {
-    say(`ok no plant: the bench passes both checks and ends FAIL on PK1 and PK2 alone, a finding: ${failed.join('; ')}`);
-  } else {
-    ok = false;
-    say(
-      `FAIL no plant: the bench should pass both checks and end ok, or FAIL on PK1 and PK2 alone (exit ${run.status}; ` +
-        `last line: ${run.last}; lines that fail: ${failed.join('; ') || 'none'})`,
-    );
-  }
+  const judged = judgeNoPlant(bench());
+  ok &&= judged.ok;
+  for (const l of judged.lines) say(l);
   for (const p of PLANTS) {
     tree = copy();
     why = p.edits.map((e) => plant(tree, e)).find((w) => w);
@@ -391,7 +509,7 @@ try {
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }
-if (ok) say(`ok plants: ${PLANTS.length} of ${PLANTS.length} caught, the bench with no plant passes both checks, and run.sh marks a file not committed`);
+if (ok) say(`ok plants: ${PLANTS.length} of ${PLANTS.length} caught, the bench with no plant passes every check, and run.sh marks a file not committed`);
 else {
   say('FAIL plants');
   process.exit(1);

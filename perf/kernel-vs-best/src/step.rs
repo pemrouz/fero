@@ -1035,13 +1035,21 @@ pub(crate) fn lag_frame(a: &Asks) -> Ratio {
     lag_round(&mut late, &mut lcl);
     // With the lag, a second ask of a row within the four steps is refused
     // by its guard, which a step at once takes: so the two groups' rows part
-    // a little, and only what each took is checked.
+    // a little, and only what each took is checked. The same refusals show
+    // that the lag is there: a late side that took as many asks as the side
+    // at once would be committing at once, and PK6 would read near 1.0.
     for l in [&now, &late] {
         assert!(l.taken * 10_000 >= RECORDS * 9_990 && l.taken < RECORDS, "{} taken of {RECORDS}", l.taken);
     }
+    assert!(
+        late.taken < now.taken,
+        "the lag is not there: the late side took {} asks, the side at once {}",
+        late.taken,
+        now.taken
+    );
     println!(
-        "PK6 check: after a round of each form, each answered every ask and handed on a notice for each it took: \
-         {RECORDS} asks, with the lag {} taken, with none {}",
+        "PK6 check: after a round of each form, each answered every ask and handed on a notice for each it took, \
+         and the lag's guards refused more: {RECORDS} asks, with the lag {} taken, with none {}",
         late.taken, now.taken
     );
     let (mut ratios, mut na, mut la) = (Vec::new(), Vec::new(), Vec::new());

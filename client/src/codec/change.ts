@@ -25,7 +25,7 @@
 // lone surrogate); the row key must have a step (EmptyKey); the type must be one of the three
 // (Unencodable). These are a key's names: the lens refuses a bad key where it is issued
 // (write-surface.3), and the codec's refusal is the backstop.
-import { Reader, Writer, Refused, SAFE_END } from './num.ts'
+import { Reader, Writer, Refused, SAFE_END, checkList } from './num.ts'
 import { readText, putText } from './text.ts'
 import { readValue, putValue } from './value.ts'
 
@@ -94,6 +94,7 @@ const step = (w: Writer, s: Step): void => {
 }
 
 const steps = (w: Writer, list: readonly Step[]): void => {
+  checkList(list, 'steps')
   w.varint(list.length)
   for (const s of list) step(w, s)
 }
@@ -117,6 +118,7 @@ export const putSteps = (w: Writer, list: readonly Step[]): void => whole(w, () 
 
 /** A key: the row key's steps, which must name a row, then the field path's. */
 export const putKey = (w: Writer, rows: readonly Step[], path: readonly Step[]): void => {
+  checkList(rows, 'steps')
   if (rows.length === 0) throw new Refused('EmptyKey')
   whole(w, () => { steps(w, rows); steps(w, path) })
 }
@@ -128,6 +130,7 @@ export const putKey = (w: Writer, rows: readonly Step[], path: readonly Step[]):
  */
 export const putChange = (w: Writer, c: Change): void => {
   const remove = typeCode(c.type) === 2
+  checkList(c.rows, 'steps')
   if (c.rows.length === 0) throw new Refused('EmptyKey')
   whole(w, () => {
     steps(w, c.rows)

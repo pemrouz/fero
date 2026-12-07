@@ -20,6 +20,8 @@ export type Why =
   | 'BadTag' | 'FloatNotYet' | 'IntTooBig' | 'DuplicateKey' | 'TooDeep' | 'Trailing'
   | 'BadStep' | 'StepTooBig' | 'EmptyKey' | 'MustUnderstand' | 'BadKind' | 'BadMark' | 'EmptyFlags' | 'BadSlot'
   | 'BadOutcome' | 'BadLength' | 'BadCrc' | 'BadEntryKind' | 'BadGuard'
+  | 'BadMagic' | 'NotZero' | 'TooBig' | 'BadVerb' | 'VerbNotYet' | 'BadFlags' | 'BadCode' | 'BadCursor'
+  | 'BadCount' | 'BadLayout'
   | 'UnsafeNumber' | 'Unencodable' | 'BadVersionText'
 
 /** Bytes, or a value to write, that the codec refuses, by name. */
@@ -34,6 +36,27 @@ export class Refused extends Error {
 
 /** 2^53: the first whole number a JavaScript number does not hold exactly with its neighbours. */
 export const SAFE_END = 2 ** 53
+
+/**
+ * Checks `v`, a whole number a writer keeps as a JavaScript number, before it is written:
+ * Unencodable if it is not a whole number from 0. Gives true when it is 2^53 or more, so the
+ * writer refuses UnsafeNumber once its other checks pass, as the read does.
+ */
+export const isWide = (v: unknown, what: string): boolean => {
+  if (!(typeof v === 'number' && Number.isInteger(v) && v >= 0)) throw new Refused('Unencodable', `a ${what} of ${String(v)}`)
+  return v >= SAFE_END
+}
+
+/** Checks `v` is a whole number from 0 to `max`, a u8's or a u16's: Unencodable if not. */
+export const checkUint = (v: unknown, max: number, what: string): number => {
+  if (!(typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= max)) throw new Refused('Unencodable', `a ${what} of ${String(v)}`)
+  return v
+}
+
+/** Checks `v` is a list to write: Unencodable if not, never a TypeError or a string's letters. */
+export const checkList = (v: unknown, what: string): void => {
+  if (!Array.isArray(v)) throw new Refused('Unencodable', `${what} that are not a list`)
+}
 
 /** How many bytes `v`, a whole number from 0 below 2^53, takes as a varint. */
 export const varintLen = (v: number): number => {
