@@ -1,0 +1,329 @@
+//! The routing of asks and the answers out (server/DESIGN.md 2.5, as built
+//! at S3b, "An ask" and "Answers out").
+//!
+//! Each `ASK` of a frame, in the order its messages came, is checked
+//! (`wrong-cluster` for a check that fails), then routed by its slot to the
+//! group its layout names: judged there when this copy leads, forwarded
+//! once on the leader's member link when it came from a client and the
+//! leader is known (`relay.rs`), and else refused at once, `moved` naming
+//! the leader known or `no-leader` (`route-forward.1`). The asks for one
+//! group are judged together after the frame's last message.
+//!
+//! Each answer a group gives goes as an `ANSWER` on its reply's link, a
+//! refusal too (`slot-table.3`), with field 12 when the ask's check passed.
+//! The kernel's own codes go as they are, its `bad-shape` below bytes
+//! (V5-50) among them. Its `LEFT_OUT`, which no `ANSWER` carries and which
+//! is never logged, goes as `bad-shape` only on a session's first send,
+//! where the client reads that as left out; a resend's, and an ask's on a
+//! deriver's stream, get no answer until the owner names the code
+//! (server/DESIGN.md 2.5, "After the owner's answer"; crates/kernel/
+//! DESIGN.md 7.3 item 6). A `moved` naming no server goes as `no-leader`.
+
+use alloc::vec::Vec;
+
+use rule::rule;
+use wire::answer::{put_answer, put_check_answer, Answer as Said, Group as CheckGroup, Member, Run, NO_LEADER_HINT};
+use wire::answer::{DONE, WRONG_CLUSTER};
+use wire::ask::{ask as read_ask, Ask, AskKind, Item};
+use wire::frame::{self, ANSWER, CAP, HEAD};
+use wire::link::Role;
+use wire::num::{ix, ix64, len64};
+use wire::record::MARK_STREAM;
+use wire::Reader;
+
+use crate::effect::Reply;
+use crate::input::{Ask as Judged, Input};
+use crate::judge::LEFT_OUT;
+use crate::lead::{MOVED, NO_LEADER, UNKNOWN};
+use crate::link::{self, BAD_SHAPE, VERSION};
+use crate::node::{Held, Node, NodeOut, SLOTS, SPLIT};
+
+/// The low 12 bits of the slot's hash: the slot of 4,096 (SHAPES 2).
+const MASK: u16 = 4095;
+
+/// Bit 0 of a reply's tag: the answer carries field 12.
+const OWED: u32 = 1;
+
+impl Node {
+    /// Routes the last frame's asks, and takes its answers to the relays,
+    /// in the order they came; then each group with asks judges them.
+    pub(crate) fn route(&mut self, out: &mut NodeOut) {
+        let (bytes, spans) = self.links.lend();
+        let mut judge: Vec<(u64, u16, Judged<'_>)> = Vec::new();
+        for k in &spans {
+            if k.verb == ANSWER {
+                self.relayed(*k, &bytes, out);
+                continue;
+            }
+            let body = &bytes[ix64(k.from)..ix64(k.to)];
+            let mut keys = core::mem::take(&mut self.keys);
+            let a = read_ask(k.flags, body, &mut keys).expect("kernel: an ask kept reads, as it did at the frame");
+            self.keys = keys;
+            self.ask(k.link, k.flags, body, &a, &mut judge, out);
+        }
+        let mut groups: Vec<(u64, u16)> = judge.iter().map(|j| (j.0, j.1)).collect();
+        groups.sort_unstable();
+        groups.dedup();
+        let mut asks = Vec::new();
+        for (number, group) in groups {
+            asks.clear();
+            asks.extend(judge.iter().filter(|j| j.0 == number && j.1 == group).map(|j| j.2));
+            let r = self.resources.get_mut(&number).expect("kernel: a resource routed to is open");
+            r.groups[ix(u32::from(group))].g.step(&mut r.chunks, Input::Asks(&asks), &mut self.fx);
+            self.answers(number, out);
+        }
+        drop(asks);
+        drop(judge);
+        self.links.lend_back(bytes, spans);
+    }
+
+    /// One ask, from `link`: its check, its kind, its slot, and where it
+    /// goes (server/DESIGN.md 2.5, as built at S3b, "An ask", steps 1 to
+    /// 7). A write for a group this copy leads joins `judge`.
+    fn ask<'b>(
+        &mut self,
+        link: u32,
+        flags: u8,
+        body: &'b [u8],
+        a: &Ask<'b>,
+        judge: &mut Vec<(u64, u16, Judged<'b>)>,
+        out: &mut NodeOut,
+    ) {
+        // 1. The resource check, or field 3's id.
+        let found = match a.check {
+            Some(c) => self.names.get(c.name).copied().filter(|n| {
+                let id = self.resources[n].id;
+                c.version == VERSION && c.incarnation == 0 && (a.resource == [0; 16] || a.resource == id)
+            }),
+            None => self.ids.get(&a.resource).copied(),
+        };
+        let Some(number) = found else {
+            self.answer_code(link, a.ask, WRONG_CLUSTER, None, out);
+            return;
+        };
+        let owed = a.check.is_some();
+        // 2. A hint: done, with field 12. 3. A call: dropped until S7.
+        match a.kind {
+            AskKind::Hint => {
+                self.answer_code(link, a.ask, DONE, owed.then_some(number), out);
+                return;
+            }
+            AskKind::Call => return,
+            AskKind::Write => {}
+        }
+        // 3. A bare mark: still dropped here (server/DESIGN.md 2.5). The
+        // judge takes one since stage M's M2; routing it by the slot it
+        // carries is the server's step to take.
+        let Some(parts) = a.parts() else { return };
+        let Item::Write(w) = &parts.item else { return };
+        // 4. The slot and its group.
+        let group = u16::from(u32::from(w.change.slot(MASK)) >= SPLIT);
+        let h = &self.resources[&number].groups[ix(u32::from(group))];
+        // 5. This copy leads: the judge.
+        if h.term.is_some() {
+            let reply = Reply { link, tag: if owed { OWED } else { 0 }, ask: a.ask, session: a.stream };
+            judge.push((number, group, Judged { reply, parts }));
+            return;
+        }
+        let leader = h.leader.filter(|&l| l != self.me);
+        // 6. Another leads, known, and the ask came from a client: forward
+        // it once on the leader's member link.
+        // A copy whose forwarded message would pass the frame's cap is not
+        // forwarded, and goes to step 7.
+        if self.links.role(link) == Some(Role::Client) {
+            if let Some(to) = leader.and_then(|l| self.links.member(&self.cluster[ix(l)].id)) {
+                if self.forward(to, link, flags, body, a, owed, number, group, out) {
+                    return;
+                }
+            }
+        }
+        // 7. `route-forward.1`: refused at once, never dropped nor held.
+        // Off, dropped with no answer (N1).
+        if rule!("route-forward.1", false, off = true) {
+            return;
+        }
+        let (code, address) = match leader {
+            Some(l) => (MOVED, Some(self.cluster[ix(l)].address.clone())),
+            None => (NO_LEADER, None),
+        };
+        let said = Said { code, moved_to: address.as_deref(), ..said(a.ask, code) };
+        self.answer_with(link, &said, owed.then_some(number), out);
+    }
+
+    /// The answers the last group step of resource `number` gave, out:
+    /// each on its reply's link.
+    pub(crate) fn answers(&mut self, number: u64, out: &mut NodeOut) {
+        if self.fx.answers.is_empty() {
+            return;
+        }
+        let mut answers = core::mem::take(&mut self.fx.answers);
+        for a in &answers {
+            // `slot-table.3`: a refusal a leader gives goes as an answer.
+            // Off, it is not sent (N5).
+            if rule!("slot-table.3", false, off = a.code != DONE) {
+                continue;
+            }
+            let (code, server) = match (a.code, a.server) {
+                // `LEFT_OUT` is never logged, and the client reads
+                // `bad-shape` as left out only on a session's first send.
+                // Elsewhere no answer, until the owner names the code
+                // (server/DESIGN.md 2.5; the kernel page's 7.3 item 6).
+                (LEFT_OUT, _) if a.copy == 0 && a.reply.session & MARK_STREAM == 0 => (BAD_SHAPE, None),
+                (LEFT_OUT, _) => continue,
+                (MOVED, Some(n)) => (MOVED, Some(n)),
+                (MOVED, None) => (NO_LEADER, None),
+                (c, _) => (c, None),
+            };
+            let address = server.map(|n| self.cluster[ix(n)].address.clone());
+            let said = Said {
+                version: a.version,
+                current: a.current,
+                skipped: a.skipped,
+                moved_to: address.as_deref(),
+                ..said(a.reply.ask, code)
+            };
+            let owed = (a.reply.tag & OWED != 0).then_some(number);
+            self.answer_with(a.reply.link, &said, owed, out);
+        }
+        answers.clear();
+        self.fx.answers = answers;
+    }
+
+    /// An answer of `code` alone to ask `ask` on `link`, with field 12 for
+    /// resource `owed` when given.
+    pub(crate) fn answer_code(&mut self, link: u32, ask: u64, code: u8, owed: Option<u64>, out: &mut NodeOut) {
+        self.answer_with(link, &said(ask, code), owed, out);
+    }
+
+    /// `said` as an `ANSWER` on `link`, with field 12 for resource `owed`
+    /// when given, but never on `wrong-cluster`. One for a link that is not
+    /// up goes nowhere.
+    pub(crate) fn answer_with(&mut self, link: u32, said: &Said<'_>, owed: Option<u64>, out: &mut NodeOut) {
+        if !self.links.is_up(link) {
+            return;
+        }
+        let mut check = core::mem::take(&mut self.check);
+        let mut msg = core::mem::take(&mut self.msg);
+        msg.clear();
+        let owed = owed.filter(|_| said.code != WRONG_CLUSTER);
+        if let Some(number) = owed {
+            check.clear();
+            self.put_check(number, &mut check);
+        }
+        let read =
+            owed.map(|_| Reader::new(&check).check_answer().expect("kernel: a check's answer Node writes reads"));
+        let a = Said { check: read, ..*said };
+        put_answer(&mut msg, &a).expect("kernel: an answer fits a message");
+        // Only a relayed answer can pass the frame's cap: the leader's,
+        // with a long text or result, and the client's ask number and field
+        // 12 put on it. It goes back as `unknown`, never wrong when the copy
+        // may have been taken.
+        if !fits(&msg) {
+            msg.clear();
+            put_answer(&mut msg, &Said { check: read, ..self::said(a.ask, UNKNOWN) })
+                .expect("kernel: an answer fits a message");
+        }
+        self.send(link, &msg, out);
+        self.msg = msg;
+        self.check = check;
+    }
+
+    /// Resource `number`'s check answer (SHAPES 7.5 field 12): its id,
+    /// version 1, incarnation 0, the layout's two runs, and both groups of
+    /// incarnation 0 with every server of the cluster, in rising peer id,
+    /// and the leader known's place among them, or 255: this server only
+    /// while this copy leads.
+    fn put_check(&self, number: u64, out: &mut Vec<u8>) {
+        let r = &self.resources[&number];
+        let members: Vec<Member<'_>> = self
+            .by_peer
+            .iter()
+            .map(|&n| {
+                let s = &self.cluster[ix(n)];
+                Member { peer: s.peer, id: s.id, address: &s.address }
+            })
+            .collect();
+        // The hint names this server only while this copy leads: a relayed
+        // `moved` can name it before its `Gained` comes.
+        let hint = |h: &Held| {
+            h.leader
+                .filter(|&l| l != self.me || h.term.is_some())
+                .and_then(|l| self.by_peer.iter().position(|&n| n == l))
+                .and_then(|p| u8::try_from(p).ok())
+                .filter(|&p| p != NO_LEADER_HINT)
+                .unwrap_or(NO_LEADER_HINT)
+        };
+        let groups = [
+            CheckGroup { number: 0, incarnation: 0, members: &members, leader: hint(&r.groups[0]) },
+            CheckGroup { number: 1, incarnation: 0, members: &members, leader: hint(&r.groups[1]) },
+        ];
+        put_check_answer(out, &r.id, VERSION, 0, &LAYOUT, &groups);
+    }
+
+    /// Puts `msg`, one whole message, in this step's frame to `link`, or in
+    /// a new one when it would pass the frame's cap. One for a link that is
+    /// not up goes nowhere.
+    ///
+    /// # Panics
+    /// When `msg` alone passes the frame's cap: a frame past it is never
+    /// sealed, and every caller checks with [`fits`] first.
+    pub(crate) fn send(&mut self, link: u32, msg: &[u8], out: &mut NodeOut) {
+        assert!(fits(msg), "kernel: a message past the frame's cap is never sealed (server/DESIGN.md 2.5)");
+        if !self.links.is_up(link) {
+            return;
+        }
+        let f = self.sending.entry(link).or_default();
+        if f.is_empty() {
+            frame::begin(f);
+        } else if len64(f) - u64::from(HEAD) + len64(msg) > u64::from(CAP) {
+            let mut full = core::mem::take(f);
+            link::seal(&mut full);
+            out.frames.push((link, full));
+            frame::begin(f);
+        }
+        f.extend_from_slice(msg);
+    }
+
+    /// At the step's end, this step's frames out, each sealed, by link,
+    /// to each link still up.
+    pub(crate) fn flush(&mut self, out: &mut NodeOut) {
+        for (link, mut f) in core::mem::take(&mut self.sending) {
+            if self.links.is_up(link) {
+                link::seal(&mut f);
+                out.frames.push((link, f));
+            }
+        }
+    }
+}
+
+/// Whether `msg`, one whole message, fits a frame alone: a frame's body is
+/// at most the cap (SHAPES 7.1).
+pub(crate) fn fits(msg: &[u8]) -> bool {
+    len64(msg) <= u64::from(CAP)
+}
+
+/// The layout of every resource in 1a: group 0 holds slots 0 to 2,047,
+/// group 1 slots 2,048 to 4,095 (server/DESIGN.md 2.4).
+pub(crate) const LAYOUT: [Run; 2] = [Run { first: 0, len: 2048, group: 0 }, Run { first: 2048, len: 2048, group: 1 }];
+
+// The layout splits the slots where Node's groups do.
+const _: () = assert!(SPLIT == 2048 && SLOTS == 4096);
+
+/// An answer of `code` to ask `ask`, every other field empty: stage 0,
+/// method table version 0 (SHAPES 7.5 `ANSWER`).
+fn said<'a>(ask: u64, code: u8) -> Said<'a> {
+    Said {
+        ask,
+        stage: 0,
+        code,
+        version: None,
+        skipped: false,
+        retry_after: None,
+        moved_to: None,
+        current: None,
+        reason: None,
+        result: None,
+        methods: 0,
+        check: None,
+    }
+}

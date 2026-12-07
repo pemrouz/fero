@@ -157,6 +157,18 @@ fn each_rule_step_b5_marks_bites_in_the_judges_table() {
 }
 
 #[test]
+fn shape_rule_3_bites_in_the_judges_table_alone() {
+    // Step B11c's marker (V5-50; the kernel's design, 4.1 and 5.4 gate 10):
+    // switched off, a field write below bytes is taken, which turns E4's
+    // table red and no other, since no other table writes bytes.
+    let id = "shape-rule.3";
+    let (code, out) = run(&["kernel-events", "--off", id]);
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.contains(&format!("table judge (E4): green, and red with {id} off: ")), "{out}");
+    assert!(out.ends_with(&format!("ok kernel-events --off {id}: it bites: 1 of 22 tables red\n")), "{out}");
+}
+
+#[test]
 fn each_rule_step_b6_marks_bites_in_its_events_table() {
     // Step B6's markers (the kernel's design, 5.4 gate 10), each switched
     // off, and the table of its event that goes red: the seal's for
@@ -292,8 +304,28 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // kernel as it stands (since the second fix round of stage M's review,
     // which found 14 ids checked only for biting at all). An id the
     // kernel's source holds and this list does not, or the other way, is
-    // red too. A new copy stays green.
-    let pinned: [(&str, &[&str]); 31] = [
+    // red too. A new copy stays green. Node's ids, in its own files, reach
+    // no group table: each is pinned as turning none red, and bites in a
+    // switched copy of `tests/node.rs` or `tests/tape.rs` instead (the
+    // kernel's README, "Node, the tape and the links").
+    let node_only: [&str; 15] = [
+        "client-sessions.14",
+        "cluster-version.1",
+        "input-recorder.1",
+        "input-recorder.2",
+        "input-recorder.3",
+        "input-recorder.6",
+        "links.1",
+        "links.2",
+        "links.3",
+        "links.5",
+        "main-wake.1",
+        "route-forward.1",
+        "route-forward.2",
+        "route-forward.3",
+        "slot-table.3",
+    ];
+    let pinned: [(&str, &[&str]); 32] = [
         (
             "batch-checksum.1",
             &[
@@ -409,6 +441,7 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
                 "mark-bare (KM4)",
             ],
         ),
+        ("shape-rule.3", &["judge (E4)"]),
         (
             "slot-sequence.1",
             &[
@@ -532,8 +565,15 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     }
     ids.sort();
     ids.dedup();
-    let named: Vec<String> = pinned.iter().map(|(id, _)| (*id).to_string()).collect();
+    let mut named: Vec<String> = pinned.iter().map(|(id, _)| (*id).to_string()).collect();
+    named.extend(node_only.iter().map(|id| (*id).to_string()));
+    named.sort();
     assert_eq!(ids, named, "the kernel's ids with a marker, and the ids pinned here");
+    for id in node_only {
+        let (code, out) = run(&["kernel-events", "--off", id]);
+        assert_eq!(code, Some(1), "{out}");
+        assert!(out.ends_with(&format!("FAIL kernel-events --off {id}: no table goes red, of 22\n")), "{id}: {out}");
+    }
     for (id, tables) in pinned {
         let (code, out) = run(&["kernel-events", "--off", id]);
         assert_eq!(code, Some(0), "{out}");

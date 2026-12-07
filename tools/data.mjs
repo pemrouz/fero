@@ -17,7 +17,7 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 /** The data-5 commit fero's TypeScript is built and tested against. Moved only on purpose, in its own commit. */
-export const PIN = '64518fccb245b6f81271207847b055204862a347'
+export const PIN = '46610e4a742b0b003f3518cf824cd8e3959e680f'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const dir = path.resolve(process.env.DATA_DIR ?? path.join(root, '..', 'data'))

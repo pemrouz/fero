@@ -22,6 +22,11 @@ pub struct GroupOpts {
     /// power of two, so a slot is the hash masked, with no division. At
     /// most 65,536, since a slot is a `u16`.
     pub slots: u32,
+    /// The one run of slots the group's log holds open (`slot-table.1`):
+    /// its first slot and how many. The judge answers a write to any other
+    /// slot `moved` at once. A server's two groups split the 4,096 slots at
+    /// 2,048 (server/DESIGN.md 2.4); a group alone holds them all.
+    pub held: (u32, u32),
 }
 
 impl GroupOpts {

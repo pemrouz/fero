@@ -130,7 +130,11 @@ export class Reader {
         if (twice) no('DuplicateKey')
         return
       }
-      default: no('BadTag')
+      case 0: no('BadTag')
+      // A tag past the base set (SHAPES 11.2) is followed by a `bytes`, read
+      // as one (LongVarint, PastEnd); when it reads, the value is one this
+      // reader must understand and does not.
+      default: this.bytes(); no('MustUnderstand')
     }
   }
 

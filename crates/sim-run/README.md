@@ -29,7 +29,7 @@ other answer, and pairs checked after a definite answer. Then the calls with a r
 last answer and how many of them were told `unknown` (of every session, then of the clients), and
 the calls whose `ok` a relay passed back. Each pair is checked again at the end of
 the seed, once every copy has applied every entry, since an answer may leave before any copy has
-applied what it rests on. All eight configurations of the page are built.
+applied what it rests on. All eight configurations of the page are built. A ninth, `bytes` (V5-51), is named only by `lead` and the kernel's plant of `shape-rule.3`; no sweep runs it.
 
 `--heal N` sets the end-of-seed heal of `lead`, `lead-sweep` and `lead-plants`: after the
 configuration's ticks every link heals and every server restarts, and the seed has at most N calm
@@ -150,10 +150,10 @@ number scaled to the seeds tried with the id off, and meets it with every rule o
 the marker and caught nothing, or was first caught outside its row, is a miss, and the line names what
 caught it (`reached, caught by judge at seed 1, outside its row: ...`); one that never reached the
 marker is `not reached`, and a catch in a process that never reached it fails the hit proof. A row is
-`caught` when every part is; `stream-numbers.8`, counted only if reached, is `unproven` when no part
-reached it. Without `--only` the run then prints the stage-B count (`stage B: N of 17 ids with page plants
-caught`) and the T4 line (`T4: N of 28 switchable ids caught, M of them by a monitor in every part;
-the bar is 24: met` or `NOT met`). It ends `ok lead plants kag-c0: N of N rule ids caught, writes-only,
+`caught` when every part is; `stream-numbers.8` and, since the kernel's B11c fixes, `shape-rule.3`, counted only if reached, are `unproven` when no part
+reached them (`shape-rule.3`'s marker is reached by every field write; since V5-51 its row runs on `bytes`, a ninth configuration whose seeds write bytes and then a field write below them, so it is caught; the design's 4.1). Without `--only` the run then prints the stage-B count (`stage B: N of 17 ids with page plants
+caught`) and the T4 line (`T4: N of 29 switchable ids caught, M of them by a monitor in every part;
+the bar is 25: met` or `NOT met`; the bar is 85 % of the rows, rounded up, worked out from their count). It ends `ok lead plants kag-c0: N of N rule ids caught, writes-only,
 kernel path` only when every row run is caught, and otherwise `FAILED`, with exit 1. At step B9 it ended `FAILED`, T4 at 23 of 28 (the design's 7.2, "T4 under its bar at stage B").
 Since the owner's answer on that point (V5-47), with four rows widened after the run, it ends `ok`, 28 of 28, and every
 run is read by its last line and exit code, as the design's 5.4 gate 10 says. A part's process ends with one line, `part

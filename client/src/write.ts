@@ -2,7 +2,8 @@
 // encode and its handle.
 //
 // (1) The key: a user resource is held at depth 1, so a key's first step is its row and its
-// partition, the rest its field path. A number step becomes its text in every form, so
+// partition, the rest its field path; `#groups`, which only a server's own asks write, at depth
+// 2, its first two steps the row (2.15 pick 2). A number step becomes its text in every form, so
 // assignment, `lens.set(v)` and `f.set(path, v)` make one record (`write-surface.1`). (2) The
 // checks at issue (`write-surface.3`): `invalid-key`, `bad-path`, and a field write that nests
 // past 60; the codec's value writer is the last check, `unencodable`. Nothing is sent: a
@@ -68,8 +69,14 @@ export const pastCap = (name: string, steps: number, body: number): boolean =>
 /** The hook a deriver's `e` carries (the deriver's page 2.1 step 7): only derive.ts sets it. */
 export const FROM = Symbol('fero.from')
 
-/** A write, checked and encoded, as the deriver's hook takes it. */
-export interface Issued { resource: string, rows: Step[], path: Step[], change: Change, guard: Guard, body: AskBody }
+/** A write, checked and encoded, as the deriver's hook takes it; `text`, its key as text, names it in an Ack. */
+export interface Issued { resource: string, rows: Step[], path: Step[], text: string[], change: Change, guard: Guard, body: AskBody }
+
+/** fero's resource of joined slots, held at depth 2 (`record-key.1`; 2.15 pick 2). */
+export const GROUPS = '#groups'
+
+/** How many steps of a key are its row: 2 for `#groups`, 1 for every other resource. */
+export const depthOf = (resource: string): number => (resource === GROUPS ? 2 : 1)
 
 /** A step as app code gave it, made a key's step: a number becomes its text (`write-surface.1`). */
 export const stepOf = (s: unknown): unknown =>
@@ -124,6 +131,9 @@ export class Handle<T> implements PromiseLike<T> {
   /** Whether it has ended. */
   get settled(): boolean { return this.#state !== 0 }
 
+  /** Whether anyone has awaited it: its promise is made at the first `then` (2.15 pick 1). */
+  get awaited(): boolean { return this.#promise !== null }
+
   #made(): Promise<T> {
     if (this.#promise === null) {
       if (this.#state === 1) this.#promise = Promise.resolve(this.#value as T)
@@ -163,11 +173,11 @@ export const ended = <T>(resource: string, ok: boolean, value: unknown): Handle<
 }
 
 /** How deep a value nests: objects and arrays one inside another. Stops counting past the limit. */
-const depthOf = (v: unknown, around = 0): number => {
+const nestOf = (v: unknown, around = 0): number => {
   if (v === null || typeof v !== 'object' || around > DEPTH_MAX) return around
   let most = around + 1
   const items = Array.isArray(v) ? v : Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null ? Object.values(v as object) : []
-  for (const x of items) most = Math.max(most, depthOf(x, around + 1))
+  for (const x of items) most = Math.max(most, nestOf(x, around + 1))
   return most
 }
 
@@ -192,23 +202,25 @@ const textOf = (s: unknown): string => {
  * names is `invalid-key`; a field write whose path and value nest past 60 is `unencodable`.
  */
 export const keyAtIssue = (resource: string, steps: readonly unknown[], ask: WriteAsk): Key | FeroError => {
+  const depth = depthOf(resource)
   const made = steps.map(stepOf)
   // A step's text for a refusal: an object with no text form names its type, so nothing throws here.
   const text = made.map(textOf)
   // Off, nothing is checked at issue but what the codec refuses.
   const fault = rule('write-surface.3', () => {
     if (made.length === 0) return refused('bad-path', resource, { detail: 'a write at the root' })
+    if (made.length < depth) return refused('bad-path', resource, { key: text, detail: `a key of ${made.length} step, where a row of ${resource} takes ${depth}` })
     for (const s of made) {
       if (typeof s !== 'string' && typeof s !== 'number') return refused('invalid-key', resource, { key: text, detail: `a step of ${typeof s}` })
       if (s === '' || (typeof s === 'string' && INHERITED.has(s))) return refused('invalid-key', resource, { key: text, detail: s === '' ? 'an empty step' : `the step ${s}` })
     }
-    if (ask.type !== 'remove' && made.length - 1 + depthOf(ask.value) > DEPTH_MAX) {
+    if (ask.type !== 'remove' && made.length - depth + nestOf(ask.value) > DEPTH_MAX) {
       return refused('unencodable', resource, { key: text, detail: 'a field write nested past 60' })
     }
     return null
   }, null)
   if (fault !== null) return fault
-  return { rows: made.slice(0, 1) as Step[], path: made.slice(1) as Step[], text }
+  return { rows: made.slice(0, depth) as Step[], path: made.slice(depth) as Step[], text }
 }
 
 /**

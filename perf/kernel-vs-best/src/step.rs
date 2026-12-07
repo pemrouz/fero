@@ -278,7 +278,7 @@ impl Leader {
     /// sees the leader after each step of that, its sealed batch in
     /// `buffer`.
     fn new(writers: u64, rows: u32, shape: Shape, mut after: impl FnMut(&Leader)) -> (Leader, KernelClient) {
-        let opts = GroupOpts { resource: [0; 16], group: 0, slots: SLOTS };
+        let opts = GroupOpts { resource: [0; 16], group: 0, slots: SLOTS, held: (0, SLOTS) };
         let mut l = Leader {
             writers,
             g: Group::new(&opts),
@@ -890,7 +890,7 @@ struct Follower {
 
 impl Follower {
     fn new() -> Follower {
-        let opts = GroupOpts { resource: [0; 16], group: 0, slots: SLOTS };
+        let opts = GroupOpts { resource: [0; 16], group: 0, slots: SLOTS, held: (0, SLOTS) };
         Follower { g: Group::new(&opts), c: Chunks::new(), fx: Effects::new(), index: 0 }
     }
 

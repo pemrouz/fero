@@ -915,7 +915,7 @@ const COPY_SITES: [(&str, &str, usize, &str); 26] = [
     ),
     ("judge.rs", "vec", 4, "the path that names each of those `Vec`s"),
     ("judge.rs", "extend", 1, "the places of a step's asks with a key, numbers, into the warming's last list"),
-    ("judge.rs", "push", 8, "into those lists, the step's answers (a write's and a bare mark's) and judgements, which hold numbers, and the tail row, which holds numbers and where the change sits in the batch"),
+    ("judge.rs", "push", 7, "into those lists, the step's answers (a write's and a bare mark's) and judgements, which hold numbers, and the tail row, which holds numbers and where the change sits in the batch"),
     (
         "judge.rs",
         "put",

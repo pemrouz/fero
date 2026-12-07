@@ -79,6 +79,7 @@ const FILES: &[&str] = &[
     "record.rs",
     "batch.rs",
     "ask.rs",
+    "again.rs",
     "frame.rs",
     "cursor.rs",
     "link.rs",
@@ -90,6 +91,11 @@ const FILES: &[&str] = &[
 /// The items of a file the scan leaves out, by the line that starts each
 /// (its indent aside), and why.
 const LEFT_OUT: &[(&str, &str, &str)] = &[
+    (
+        "again.rs",
+        "struct Again<'a, 'o> {",
+        "holds the buffer the caller gives, `&mut Vec<u8>`, under a lifetime's name",
+    ),
     ("edit.rs", "const INHERITED: [&[u8]; 12] = [", "names as bytes: `toString` is a name here, not a type"),
     ("value.rs", "use alloc::string::String;", "the tree's text, below"),
     ("value.rs", "pub enum Value {", "a value as a tree, which no strict read makes; `value_tree` makes one"),
@@ -600,6 +606,44 @@ fn the_link_message_writers_keep_the_buffer_s_block_and_the_reads_a_warm_room() 
         read_all(&mut keys);
         assert_eq!(keys.capacity(), warm);
     }
+}
+
+#[test]
+fn the_read_that_encodes_again_keeps_the_buffer_s_block() {
+    // A call whose argument holds 40 fields, each a float holding a whole
+    // number, which the read writes as ints: the buffer it is given, with
+    // room, keeps its place and its capacity.
+    let arg = enc(&wide(40, &Value::Float(0x3ff0_0000_0000_0000)));
+    let head = AskHead {
+        ask: 3,
+        kind: AskKind::Call,
+        resource: [7; 16],
+        check: None,
+        stream: 9,
+        number: 4,
+        floor: 2,
+        copy: 0,
+        call_id: 300,
+        time_left: 5000,
+        before: 3,
+        stage: 0,
+        path: &[1, 1, 2, b'u', b'1', 0],
+        count: 0,
+    };
+    let mut sent = Vec::new();
+    let m = begin_ask(&mut sent, &head);
+    ask::put_call(&mut sent, "add", &arg);
+    frame::end_message(&mut sent, m, 0).unwrap();
+    let body = &sent[6..];
+    assert_eq!(ask::ask(0, body, &mut Keys::new()).err(), Some(Refused::IntAsFloat));
+    let mut buf: Vec<u8> = Vec::with_capacity(1 << 12);
+    let (place, room) = (buf.as_ptr(), buf.capacity());
+    for _ in 0..10 {
+        wire::again::ask(0, body, &mut buf).unwrap();
+        assert_eq!((buf.as_ptr(), buf.capacity()), (place, room));
+    }
+    assert!(buf.len() < body.len());
+    assert!(ask::ask(0, &buf, &mut Keys::new()).is_ok());
 }
 
 #[test]

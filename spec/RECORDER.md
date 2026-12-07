@@ -93,6 +93,24 @@ The order inside it, fixed:
 
 The tape is a parameter, not Node's field: a panic in step 2 leaves the input on a buffer outside Node (2.5). `step` clears `out` and keeps its room, as the kernel's door does (the kernel page 2.4). The tape is in Node from its first commit (the server page's S3), so no Node code runs untaped.
 
+**As built at R3**, before its first run, inside the server page's S3a:
+
+```rust
+// kernel/src/tape.rs, as built at R3
+pub struct Tape { pub buf: Vec<u8>, /* the inputs so far, `every`, the running digest, whether it records */ }
+impl Tape {
+    pub fn new(header: &Header, every: u32) -> Tape; // puts the header first (wire::tape::Header); `every` of 0 panics
+    pub fn off() -> Tape;                            // records and folds nothing: wall 2's test, and RT1's "off"
+    pub fn inputs(&self) -> u64;                     // the steps so far
+    pub fn digest(&self) -> u64;                     // the running digest
+    pub fn stop(&mut self);                          // a clean stop: event 17 once more, if a step came since the last
+}
+```
+- `put` and `seen` are the crate's own, so only Node writes a tape. Every event is put with `wire::tape::put_event`, in SHAPES 10.4's form, and the header with `put_header`; the kernel has no second writer of the tape's bytes.
+- `input-recorder.1`'s marker is the record at the head of `step`. Off, the input is recorded after Node's code, so a step that panics leaves no record of its input (RP1). The record of a `NodeIn::Line` is inside `input-recorder.6`'s marker; off, the call is not recorded at all (RP4).
+- A caller's fault that Node can see without stepping, a `Frame` whose bytes are not one frame by their length field, panics before the record, since the tape could not read that event (the server page 2.5, as built at S3a). Every other panic comes after the record.
+- In 1a the tape is a buffer, with no file. The caller (the world's `Line`, call 5) copies `buf` from where it last drained, and may clear it; the tape keeps no mark of a drain, so a drain changes nothing in Node. The file, how it is synced and the cut of a zero tail are the shell's, at R10 (7.1 item 6).
+
 ### 2.2 What each input becomes
 
 | Input | Half | Tape event (SHAPES 10.4 and 11.10, after stage 0's edits) |
@@ -115,6 +133,13 @@ The tape is a parameter, not Node's field: a panic in step 2 leaves the input on
 
 A tape file is one life's: SHAPES 6.2's header, file kind 3, with the life in the lease epoch's field under a world (TE6), then events. A row number on a read event is safe to replay, since a replay places rows the same way *(checked: SHAPES 10.1)*.
 
+**As built at R3**, each `NodeIn` (the server page 2.5, as built at S3a) is one event, its fields as given:
+- `Frame` is kind 1: the link and the bytes whole. `input-recorder.2`'s marker holds that; off, the frame goes on as two kind 1 events, its 12 header bytes, then the rest, and neither reads as one frame (RP2).
+- `LinkUp` is kind 9, with the `HELLO` body as given, read or not; `LinkDown` kind 10; `Sent` kind 20; `Tick` kind 3.
+- `Raft` is kind 18: the group, the fact's code, its index, term and target, its batches as one journal pointer from `first`, counting the entries whose bytes are not empty, and for a gain or a drop the tail's entries that hold no batch (`no_batch`). `input-recorder.3`'s marker holds the pointer. Off, the batches' bytes go whole into the event, after its pointer, so the event does not read (RP3).
+- *As built at S3c* (the server page's 2.5, "The leader known"): `Raft` takes fact code 8, the leader known (TE3, SHAPES 10.4), and `wire::tape` writes and reads it. Its event holds index 0, the term Raft gives with it, and the target as the leader this copy now knows, the server's number plus one, 0 for none, at most 2^32, as a drop's target; its pointer has a count of 0 and a first chain number of 0, and no list of entries with no batch follows, as for the four other facts that name no batch (SHAPES 10.4 says "four", written before code 8; the leader known names none either). The strict read refuses by name (`Fact`) a fact 8 with an index other than 0, with a target past 2^32, or with a pointer of a count other than 0, and a code of 9 and up, as it refused 8 before. Golden files: `tape-raft-leader` and `tape-raft-leader-none`, and `bad-tape-raft-leader-index`, `-leader-target-wide`, `-leader-entries` and `bad-tape-raft-fact-9`, which is `bad-tape-raft-fact-8` with its code moved on.
+- The calls: `HandIn` kind 8, the buffer whole; `Take` kind 11, its room the buffer's length; `Sub` kind 19; `Drain` kind 15; `Read` kind 13, its room the buffer's length; `Listen` kind 12; `Open` and `Close` kind 14. Node does not check a call's bytes: the line does, before the step (7.2 item 4).
+
 ### 2.3 Bulk bytes by reference
 
 Bulk bytes are batches (SHAPES 5.3) that the journal holds in arrival order (`input-recorder.3`). Everything else goes on the tape whole: an `ASK` is an input of a few hundred bytes and is not in the journal before the step *(reasoned)*.
@@ -129,6 +154,7 @@ Bulk bytes are batches (SHAPES 5.3) that the journal holds in arrival order (`in
 - **When**: every `every` inputs, event 17 holds the count of inputs so far and the digest so far; and once more at a clean stop. Under a world `every` is 1, so a replay names the first input whose effects differ.
 - **The hash**: FNV-1a 64, which `wire` already has *(checked: crates/wire/src/slot.rs:32)* and the simulator's trace uses *(checked: crates/sim/src/trace.rs)*, made running.
 - It is not a check against a torn file: the tape has no checksum of its own in slice 1 (TE7).
+- **As built at R3**, after each step `seen` folds, in this order, each number as its bytes, low byte first: the count of `out.frames`, then each frame's link (`u32`) and its 12 header bytes, which hold its length and its checksum (SHAPES 7.1); the count of `out.closed`, then each link and code; the count of `out.proposals`, then each one's resource id, group (`u16`), the batch's length (`u64`) and its last 4 bytes, its checksum (SHAPES 5.3 field 10); `out.line` (`u64`); `out.wake` (one byte); and, for a take or a read, the caller's buffer up to `out.line`, whole, since take items and read results have no checksum of their own. A step with no effect still folds its counts of 0, so the digest moves at every input. `inputs` counts steps. After the step whose count is a multiple of `every`, event 17 holds the count and the digest. `Tape::off` folds nothing.
 
 ### 2.5 A fault
 
@@ -286,6 +312,12 @@ F-02, F-04, TEST-13, the total and the deriver's output are the other pages' mon
 
 `crates/kernel/tests/tape.rs`, one input a row, with no world: the tape bytes wanted exactly, from `wire`'s golden files. Each `NodeIn` kind; each line call, a read and a drain among them; a Raft fact with entries (a pointer, never the bytes); with `every` 1 a digest after each input, and with `every` 3 one after each third; each step's effects equal with the tape and without (wall 2); and **the fault table**: an entry with a wrong batch checksum makes the apply fault, and the tape's last event is that input, whole. `crates/wire/golden/` gains the header and one file a kind, and `bad-` files: a frame event that is not one frame, a pointer with a count of 0, an unknown kind.
 
+**As built at R3**: each `tape-*.txt` of an input Node takes (kinds 1, 3, 8 to 15, 18 to 20) is a row: a Node steps on the input its meaning names, and the tape after its header must be that file's bytes, byte for byte; a call Node does not take yet panics after its record, and its row checks the same bytes. Kinds 2, 4 to 7 and 16 are 1b's inputs, with no `NodeIn`. The header is a row of its own (`tape-header.txt`). The digest rows work each fold out in the test from the step's `NodeOut`, with `every` 1 and 3, and with `stop`. Wall 2 runs a list of inputs twice, with a tape and with `Tape::off`, and each step's `NodeOut` must be the same. Every tape a row writes must read whole with `wire::tape::read`. **The fault table at R3** holds the panics Node has at S3a: a `LinkUp` for a link that is up, a call not built yet and a Raft fact; after each, the tape's last event is that input, whole. The planted fault named above, an entry whose batch checksum is wrong, needs the Raft facts in groups, so its row comes with the server page's S3b. RP1 to RP4 each bite in a copy of the test binary with their marker off.
+
+**As built at S3b**, before its first run: Node takes the Raft facts and calls 2, 6, 7 and 8 into groups (the server page's 2.5). Each golden row stays one input on a new Node. So the take and the open no longer panic; the reads, the listens, the close and the Raft facts name a resource the new Node has not opened, which is the caller's fault, and panic after their record, as `HandIn` and `Sub` do. A row of its own steps a read, a listen and a close on a resource it opened, and wants each on the tape as its event. **The fault table**'s take row becomes a call not built (`HandIn`), its Raft fact's row panics now for a resource not open, and it gains **its planted row**: a Node opens a resource, takes a `Committed` for its group 0, then an `Apply` whose entry holds a batch with one byte of its checksum flipped; the apply faults (`batch-checksum.1`), and the tape's last event is that fact, whole.
+
+**As built at S3c**: the leader known (fact code 8, 2.2) is a row like the other facts: a Node steps on it, and the tape after its header must be `tape-raft-leader.txt`'s bytes, byte for byte.
+
 ### 5.3 Planted mistakes, fixed now
 
 A plant counts only on a seed that is green with no plant.
@@ -365,14 +397,15 @@ Small commits, each green on 5.5. Sizes are lines with tests, each a guess.
 3. **The digest on 1b's kernel thread.** PK1 is already past its bar (STATUS, 2026-12-06). RT1 times the digest; its reach is the builder's dial (2.4).
 4. **Reads on the tape.** A listener's first picture is many reads (NOTES 52); RC2 counts it.
 5. **A WASM trap ends the whole seed** (2.5): R11 shows a write surviving a fault, in 1b.
-6. **A tape cut too far, or not at all.** The tape has no checksum (TE7), so a length byte gone wrong near the end can make the whole events after it read as one torn event, and they are cut. A machine that stops before its disk holds the file's last blocks can leave them zero; a zero kind is refused, not cut, so such a tape needs its zero tail cut by hand before a replay. R3 writes how the recorder syncs its file, and whether the replay cuts a zero tail.
+6. **A tape cut too far, or not at all.** The tape has no checksum (TE7), so a length byte gone wrong near the end can make the whole events after it read as one torn event, and they are cut. A machine that stops before its disk holds the file's last blocks can leave them zero; a zero kind is refused, not cut, so such a tape needs its zero tail cut by hand before a replay. R3 writes how the recorder syncs its file, and whether the replay cuts a zero tail. *As built at R3:* the kernel's tape is a buffer with no file (2.1, as built at R3), so in 1a nothing is synced and no tail is zero; this point moves to R10, the shell's recorder.
 
 ### 7.2 Open points (the builder's, a line each in STATUS)
 
 1. **A follower's `APPEND` whose batches the step does not write** (2.3): the draft is a pointer, then the bytes whole after the step. Closes at R12.
 2. **The order of inputs from threads other than the kernel's** in 1b: the main thread's calls and `flow` on the link threads, `Sent` too (2.12). Closes at R14, beside ROWSTORE's mark model (slices.json, slice 1).
 3. **`every` and the window's size**: dials, set from R4 and from RT1 and RT2.
-4. **A line call whose bytes do not read.** Step 1 of 2.1 tapes every line call before Node takes it, and `wire::tape` refuses an event whose call input is not 10.1's bytes (a read's form 6, an open's options holding a float, a `SUB` whose verb is another). So one such call would leave a tape no replay can read. The draft: the line checks each call's input with the tape's own reader before `Node::step`, and refuses a bad one to its caller with a code; it never reaches Node and is not an input. Closes at R3, with the server page's S3.
+4. **A line call whose bytes do not read.** Step 1 of 2.1 tapes every line call before Node takes it, and `wire::tape` refuses an event whose call input is not 10.1's bytes (a read's form 6, an open's options holding a float, a `SUB` whose verb is another). So one such call would leave a tape no replay can read. The draft: the line checks each call's input with the tape's own reader before `Node::step`, and refuses a bad one to its caller with a code; it never reaches Node and is not an input. Closes at R3, with the server page's S3. *Closed at R3, as drafted:* the world's line checks each call with the tape's reader before the step (the server page 2.6, as built at S1), and Node takes a `LineCall` as given and puts it on the tape whole. A frame is held the same way: the link layer gives Node only bytes it cut as one frame by their length field, and Node panics before the record on any other (the server page 2.5, as built at S3a).
+5. **A tail's batches under one pointer** (2.3; found at R3). A gain's or a drop's tail can hold batches the world persisted at different times, with other groups' batches between them in the server's one stand-in journal, but kind 18 names its batches by one pointer, `first` and a count. The draft: the world puts a tail's batches in the journal again, side by side, before it hands Node the fact, and the pointer names those rows; else kind 18 takes a list of pointers, which is a SHAPES edit. Closes at R4, with the world's journal.
 
 ### 7.3 Owner points (V5-40)
 

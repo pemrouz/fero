@@ -76,9 +76,9 @@
 //! panic is a monitor of its row or a kernel fault naming an id its row
 //! names, or, for `row-store.2`, when its minimum falls under its floor with
 //! the id off and meets it with every rule on. A row is caught when every
-//! part is; `stream-numbers.8`, counted only if reached, is "unproven" when
-//! no part reached it. The run ends with T4: the ids caught of 28, against
-//! the bar of 24.
+//! part is; `stream-numbers.8` and `shape-rule.3`, counted only if reached,
+//! are "unproven" when no part reached them. The run ends with T4: the ids
+//! caught of the 29, against 85 % of them rounded up, 25.
 //!
 //! `kernel-events` runs the kernel's event tables (the design, 5.2) with
 //! every rule on. With `--off <id>` it runs each table with every rule on
@@ -1480,8 +1480,8 @@ fn row_shown(parts: &[Part], if_reached: bool) -> RowShown {
     RowShown::Missed
 }
 
-/// T4's line (the kernel's design, 4.2 and 5.3): the ids caught of the 28
-/// switchable ones, against the bar of 24.
+/// T4's line (the kernel's design, 4.2 and 5.3): the ids caught of the
+/// switchable ones, against 85 % of them, rounded up.
 fn t4_line(caught: usize, by_monitor: usize) -> String {
     let all = KERNEL_PLANTS.len();
     let met = if caught >= T4_BAR { "met" } else { "NOT met" };
@@ -1490,9 +1490,10 @@ fn t4_line(caught: usize, by_monitor: usize) -> String {
     )
 }
 
-/// T4's bar at stage B's merge: 85 % of 28, rounded up (the kernel's
-/// design, 4.2).
-const T4_BAR: usize = 24;
+/// T4's bar: 85 % of the switchable ids, rounded up (the kernel's design,
+/// 4.2): 24 of 28 at stage B's merge, 25 of 29 since `shape-rule.3` joined
+/// at B11c's fixes.
+const T4_BAR: usize = (KERNEL_PLANTS.len() * 85).div_ceil(100);
 
 /// Runs one part of a kernel plant's row in a process of its own, with
 /// `RULE_HIT_FILE` naming a fresh file, and reads it.
@@ -2024,10 +2025,10 @@ mod tests {
         // The minimum's floor is the page's number scaled to the seeds tried.
         assert_eq!((floor_of(10_000, 200), floor_of(10_000, 1000), floor_of(10_000, 7)), (2000, 10_000, 70));
         assert_eq!(
-            t4_line(24, 20),
-            "T4: 24 of 28 switchable ids caught, 20 of them by a monitor in every part; the bar is 24: met"
+            t4_line(25, 20),
+            "T4: 25 of 29 switchable ids caught, 20 of them by a monitor in every part; the bar is 25: met"
         );
-        assert!(t4_line(23, 23).ends_with("the bar is 24: NOT met"));
+        assert!(t4_line(24, 24).ends_with("the bar is 25: NOT met"));
     }
 
     #[test]

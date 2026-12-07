@@ -60,6 +60,7 @@ const MAX_INFLIGHT_MSGS: i64 = 256;
 
 // Answer codes (SHAPES 11.7). 0 is done.
 pub const DONE: u8 = 0;
+pub const BAD_SHAPE: u8 = 5;
 pub const ABSENT_ROW: u8 = 15;
 pub const CONFLICT: u8 = 50;
 pub const THREW: u8 = 56;
@@ -123,6 +124,9 @@ pub enum Val {
     Int(i32),
     Text(Vec<u8>),
     Obj(Vec<(Vec<u8>, Val)>),
+    /// A `Uint8Array`, SHAPES 4's tag 10: drawn only in the `bytes`
+    /// configuration (V5-51).
+    Bytes(Vec<u8>),
 }
 
 /// The guard a write carries. Slice 1 judges only `version`.
@@ -912,15 +916,18 @@ const fn kernel_row(
     KernelPlantRow { id, plants, configs, scripts, monitors, faults: &[], minimum: None, if_reached: false }
 }
 
-/// The kernel's plants: the 28 switchable ids of the kernel's design's 4.1,
+/// The kernel's plants: the switchable ids of the kernel's design's 4.1,
 /// in its order, with the configurations and scripts the leader-path page's
 /// two tables of the kernel's ids give them ("Stage B: writes-only"), fixed
 /// before their first run. Four rows' monitors were widened after that run,
 /// each by the one monitor that caught it first, by the owner's answer on
 /// T4 (`stream-numbers.6`, `stream-numbers.9`, `record-key.1` and
-/// `writer-time.3`; the design's 4.1). `tests/kernel_plants_page.rs` reads
-/// both pages and wants this table the same.
-pub const KERNEL_PLANTS: [KernelPlantRow; 28] = [
+/// `writer-time.3`; the design's 4.1). Since B11c's fixes a 29th row,
+/// `shape-rule.3` (V5-50), counted only if reached; since V5-51 it runs on
+/// `bytes`, whose seeds write bytes and then a field write below them.
+/// `tests/kernel_plants_page.rs`
+/// reads both pages and wants this table the same.
+pub const KERNEL_PLANTS: [KernelPlantRow; 29] = [
     kernel_row(
         "writer-judging.1",
         &["M1", "G1"],
@@ -976,6 +983,7 @@ pub const KERNEL_PLANTS: [KernelPlantRow; 28] = [
     kernel_row("row-version.1", &[], &["base"], &[], &["rows"]),
     kernel_row("row-store.3", &["M6"], &["listen"], &["read-between"], &["reads"]),
     kernel_row("row-store.4", &["M7"], &["listen"], &["listen-window"], &["mirror"]),
+    KernelPlantRow { if_reached: true, ..kernel_row("shape-rule.3", &[], &["bytes"], &[], &["judge"]) },
 ];
 
 impl KernelPlantRow {
@@ -1252,6 +1260,10 @@ pub struct Config {
     /// seed changes only where it drew a call, and in `calls` where server
     /// code ran. The trace does not hold it.
     pub writes_only: bool,
+    /// A field write of one step draws a bytes value one time in two, from
+    /// bits its value draw already holds (V5-51; the `bytes`
+    /// configuration).
+    pub bytes: bool,
 }
 
 impl Config {
@@ -1299,6 +1311,7 @@ impl Config {
         call_timeout_span: 21,
         server_pair_per_1000: 0,
         writes_only: false,
+        bytes: false,
     };
 
     /// `lag`: `base`, with 1 to 6 ticks of delay and each copy holding
@@ -1359,6 +1372,12 @@ impl Config {
     /// reads by key a take.
     pub const LISTEN: Config = Config { name: "listen", listen: true, reads_per_take: 8, ..Config::BASE };
 
+    /// `bytes`: `base`, with a field write of one step drawing a bytes value
+    /// one time in two, so a later field write of two steps can step below
+    /// bytes by a name (V5-51). Not one of the page's eight: the kernel's
+    /// plant of `shape-rule.3` runs it.
+    pub const BYTES: Config = Config { name: "bytes", bytes: true, ..Config::BASE };
+
     /// The page's eight configurations, in its order.
     pub const ALL: [&'static str; 8] = ["base", "lag", "tail", "cut", "links", "calls", "free", "listen"];
 
@@ -1374,6 +1393,7 @@ impl Config {
             "calls" => Some(Config::CALLS),
             "free" => Some(Config::FREE),
             "listen" => Some(Config::LISTEN),
+            "bytes" => Some(Config::BYTES),
             _ => None,
         }
     }
@@ -2011,6 +2031,10 @@ fn hash_val(t: &mut Trace, v: &Val) {
         Val::Text(s) => {
             t.u8(7);
             t.bytes(s);
+        }
+        Val::Bytes(b) => {
+            t.u8(10);
+            t.bytes(b);
         }
         Val::Obj(fs) => {
             t.u8(8);

@@ -21,8 +21,10 @@
 //!    naming what a JavaScript value inherits, value tags 9 and 10 at any
 //!    depth (6 never reads), a write that would nest past 60. Nothing
 //!    changes, not even the mark;
-//! 3. the shape check: a field write to a row not there at the log end is
-//!    refused `absent-row` (`judged-writes.6`);
+//! 3. the shape checks: a field write whose path steps below bytes by a
+//!    name that is not an index or `length` at the log end is refused
+//!    `bad-shape` (`shape-rule.3`, V5-50); a field write to a row not there
+//!    at the log end is refused `absent-row` (`judged-writes.6`);
 //! 4. the version guard against the log-end version, else (0, 0)
 //!    (`judged-writes.1`); a failed one is refused `conflict` with the
 //!    version the row holds;
@@ -46,7 +48,8 @@
 //! have, or past the 4,096 `wire` reads, is left out before its stream is
 //! found.
 //!
-//! **A final refusal** (`client-sessions.7`): a first send's leaves no
+//! **A final refusal** (`client-sessions.7`: `conflict`, `absent-row` and
+//! `bad-shape`): a first send's leaves no
 //! record, and its answer rests on the log end it was judged on (DESIGN
 //! 2.5): the open batch if it holds records, else the newest batch not yet
 //! committed, else it goes at once; a resend's is logged as an outcome
@@ -73,6 +76,7 @@ use crate::end::{after, end_of, logs, At, Store, Warmed};
 use crate::group::Group;
 use crate::index::Id;
 use crate::input::Ask;
+use crate::lead::MOVED;
 use crate::place::{KeyWords, INLINE};
 use crate::streams::{committed, Kept, Side};
 use crate::tail::{Kind, Row, Spot, BATCH};
@@ -87,6 +91,9 @@ pub const LEFT_OUT: u8 = 255;
 
 /// Done (SHAPES 11.7: 0).
 const DONE: u8 = 0;
+/// `bad-shape`: since V5-50, a field write below bytes by a name
+/// (`shape-rule.3`).
+pub const BAD_SHAPE: u8 = 5;
 /// `absent-row`.
 pub const ABSENT_ROW: u8 = 15;
 /// `conflict`.
@@ -187,6 +194,17 @@ impl Group {
         // The slot from the partition's step alone. Off, from the whole row
         // key, so two rows of one partition may part.
         let slot = rule!("record-key.1", ch.slot(mask), off = wire::slot::slot_of(ch.rows().bytes(), mask));
+        // `slot-table.1`: a group takes a write only for a slot its log
+        // holds open; any other is `moved`, at once, with no record, naming
+        // no server, before its stream is found. No switch: a unit test
+        // holds it (DESIGN 4.3), and Node routes by the layout, so in slice
+        // 1 none comes (server/DESIGN.md 2.4).
+        let (first, count) = self.opts.held;
+        if u32::from(slot).wrapping_sub(first) >= count {
+            at_once(ask, MOVED, fx);
+            judged(fx, Verdict::Moved, None, 0);
+            return;
+        }
         let sid = self.streams.find(slot, p.stream);
         touch!(self.tally, streams, 0);
         let mark = self.streams.mark(sid);
@@ -199,7 +217,7 @@ impl Group {
         // Off, no gap check.
         if rule!("stream-numbers.6", p.before > mark, off = false) {
             count!(self, gaps);
-            fx.answers.push(answer(ask, GAP, None, None, false));
+            at_once(ask, GAP, fx);
             judged(fx, Verdict::Gap, None, mark);
             return;
         }
@@ -225,10 +243,11 @@ impl Group {
         }
         let numbers = Numbers { stream: p.stream, number: p.number, floor: p.floor };
         // A field write whose path steps below bytes by a name that is not
-        // an index or `length` at the log end is left out, as `left_out`'s
-        // asks are (2.5).
-        if !whole && !remove && end.here && self.below_bytes(c, end.at, ch.path()) {
-            leave_out(ask, mark, fx);
+        // an index or `length` at the log end: refused `bad-shape`, a final
+        // refusal, logged on a resend (2.5, V5-50). Off, the field write is
+        // taken, and the apply's fold refuses it and changes nothing.
+        if rule!("shape-rule.3", !whole && !remove && end.here && self.below_bytes(c, end.at, ch.path()), off = false) {
+            self.refuse(ask, w, slot, sid, &numbers, spot_of(end.at), BAD_SHAPE, end.version, mark, fx);
             return;
         }
         // The shape check, before the guard: a field write to a row not
@@ -472,7 +491,7 @@ impl Group {
         // Off, no gap check.
         if rule!("stream-numbers.6", p.before > mark, off = false) {
             count!(self, gaps);
-            fx.answers.push(answer(ask, GAP, None, None, false));
+            at_once(ask, GAP, fx);
             judged(fx, Verdict::Gap, None, mark);
             return;
         }
@@ -609,6 +628,12 @@ fn leave_out(ask: &Ask<'_>, mark: u64, fx: &mut Effects) {
 /// An answer to `ask`.
 fn answer(ask: &Ask<'_>, code: u8, version: Option<Version>, current: Option<Version>, skipped: bool) -> Answer {
     Answer { reply: ask.reply, copy: ask.parts.copy, code, version, current, skipped, server: None }
+}
+
+/// An answer that goes at once, with no record and no change to the log
+/// end: `gap`, or `moved` for a slot the group's log does not hold open.
+fn at_once(ask: &Ask<'_>, code: u8, fx: &mut Effects) {
+    fx.answers.push(answer(ask, code, None, None, false));
 }
 
 /// The judgement the simulator's `judge` monitor reads, when the tally is

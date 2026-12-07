@@ -562,7 +562,7 @@ const FORMS: [&str; 19] = [
 /// Forms of golden files the plain codec leaves to other readers, each
 /// with its reader. The plain model has no codec for them: the simulator
 /// writes no tape, and its links carry no frame.
-const ELSEWHERE: [&str; 13] = [
+const ELSEWHERE: [&str; 14] = [
     "tape-header", // the recorder's tape: crates/wire/tests/tape.rs
     "tape-event",  // crates/wire/tests/tape.rs
     "tape",        // crates/wire/tests/tape.rs
@@ -576,6 +576,7 @@ const ELSEWHERE: [&str; 13] = [
     "snap",
     "delta",
     "end",
+    "again", // the read that encodes again: crates/wire/tests/again.rs
 ];
 
 #[test]

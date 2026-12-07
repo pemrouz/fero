@@ -5,16 +5,16 @@
 //!   from its kept answer once that has committed, or `skipped` once the
 //!   writer's floor has dropped it;
 //!   one whose number before is above the mark is refused `gap` at once;
-//! - a final refusal: a stale guard's `conflict` and a field write's
-//!   `absent-row`, a first send's resting on the log end with no record, a
-//!   resend's logged as a record;
+//! - a final refusal: a stale guard's `conflict`, a field write's
+//!   `absent-row`, and since V5-50 a field write below bytes by a name that
+//!   is not an index or `length`, `bad-shape`; a first send's resting on
+//!   the log end with no record, a resend's logged as a record;
 //! - a remove of nothing: a record with no change, answered with the row's
 //!   version;
 //! - what slice 1 leaves out, refused at once by the internal code and
 //!   changing nothing: a count above 1, a mark, the guards past `version`,
 //!   an insert, an order step, a name every JavaScript value inherits, a
-//!   write that would nest past 60, and a field write that may step below
-//!   bytes by a name that is not an index or `length`;
+//!   and a write that would nest past 60;
 //! - floats, arrays and bytes taken at any depth (step B11);
 //! - a new key's facts in the overlay until its first record applies, when
 //!   it moves to a place of its own;
@@ -34,7 +34,7 @@
 extern crate alloc;
 
 use alloc::collections::BTreeMap;
-use kernel::judge::{ABSENT_ROW, CONFLICT, GAP, LEFT_OUT};
+use kernel::judge::{ABSENT_ROW, BAD_SHAPE, CONFLICT, GAP, LEFT_OUT};
 use kernel::{Answer, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem};
 use wire::ask::{put_ask_write, AskParts, Guard, Item};
 use wire::change::{put_steps, Step, Type};
@@ -48,7 +48,7 @@ use common::group;
 
 const RES: [u8; 16] = [5; 16];
 /// Two slots, as the simulator's world has.
-const OPTS: GroupOpts = GroupOpts { resource: RES, group: 1, slots: 2 };
+const OPTS: GroupOpts = GroupOpts { resource: RES, group: 1, slots: 2, held: (0, 2) };
 
 fn v(seq: u64) -> Version {
     Version::new(0, seq).unwrap()
@@ -197,7 +197,7 @@ impl J {
         J::with(&OPTS)
     }
 
-    /// A group of the shape `o`, which leads in term 1.
+    /// A group made with `o`, leading in term 1.
     fn with(o: &GroupOpts) -> J {
         let mut j = J { g: group(o), c: Chunks::new(), fx: Effects::new(), entries: Vec::new() };
         j.g.step(&mut j.c, Input::Gained { term: 1, tail: &[] }, &mut j.fx);
@@ -330,6 +330,14 @@ fn done(number: u64, copy: u64, seq: u64) -> Said {
     (number, copy, 0, Some(seq), None, false)
 }
 
+/// A first send's final refusal judged while the open batch holds records:
+/// it rests on that batch, so it goes with the batch's commit, not at once
+/// (DESIGN 2.5).
+fn rests(j: &J, refused: Said) {
+    assert!(!j.now().contains(&refused), "{refused:?} went at once");
+    assert!(j.waiting().contains(&refused), "{refused:?} does not wait on the open batch");
+}
+
 fn key(row: &str) -> Vec<u8> {
     let mut out = Vec::new();
     put_steps(&mut out, &[Step::Text("p"), Step::Text(row)]);
@@ -414,6 +422,38 @@ fn a_number_before_above_the_mark_is_refused_gap_at_once_and_changes_nothing() {
     assert_eq!(j.mark(), Some(3));
     #[cfg(feature = "tally")]
     assert_eq!(j.g.tally().gaps, 1);
+}
+
+#[test]
+fn a_write_to_a_slot_the_log_does_not_hold_open_is_moved_at_once_and_changes_nothing() {
+    // `slot-table.1`, held without a switch (DESIGN 4.3). Of two slots the
+    // group holds only the one partition "p" does not hash to.
+    let mine = u32::from(slot_of(b"p", 1));
+    let mut j = J::with(&GroupOpts { held: (1 - mine, 1), ..OPTS });
+    let end = j.end();
+    let asks = [set("x", &[], Value::Int(1), 1), set("y", &[], Value::Int(2), 2).copy(1)];
+    j.judge(&asks);
+    let moved = |number, copy| (number, copy, 141, None, None, false);
+    assert_eq!(j.now(), [moved(1, 0), moved(2, 1)], "moved goes at once, on every copy");
+    assert!(j.fx.answers.iter().all(|a| a.server.is_none()), "the group names no server");
+    assert_eq!((j.records(), j.end(), j.mark(), j.waiting()), (0, end, None, vec![]), "nothing changes");
+    #[cfg(feature = "tally")]
+    assert_eq!(j.verdicts(), [kernel::Verdict::Moved, kernel::Verdict::Moved]);
+    // A group that holds the slot takes the same writes.
+    let mut k = J::with(&GroupOpts { held: (mine, 1), ..OPTS });
+    k.judge(&asks);
+    assert_eq!((k.now(), k.waiting()), (vec![], vec![done(1, 0, 1), done(2, 1, 2)]));
+}
+
+#[test]
+fn a_group_holds_a_run_of_one_slot_or_more_inside_its_slots() {
+    for held in [(0, 0), (2, 1), (1, 2), (0, 3), (u32::MAX, 2)] {
+        let made = std::panic::catch_unwind(|| group(&GroupOpts { held, ..OPTS }));
+        assert!(made.is_err(), "{held:?} made a group");
+    }
+    for held in [(0, 1), (1, 1), (0, 2)] {
+        let _ = group(&GroupOpts { held, ..OPTS });
+    }
 }
 
 #[test]
@@ -620,7 +660,7 @@ fn a_bare_mark_to_a_slot_not_held_or_on_a_plain_stream_is_left_out() {
 /// deriver's design, 2.9, call 2, since stage M's review).
 #[test]
 fn a_bare_mark_past_the_slots_wire_reads_is_left_out_in_a_wide_group() {
-    let wide = GroupOpts { slots: 8192, ..OPTS };
+    let wide = GroupOpts { slots: 8192, held: (0, 8192), ..OPTS };
     let bare = |slot: u16| set("x", &[], Value::Null, 255).stream(DERIVER).odd(Odd::Bare(slot)).before(0);
     let mut j = J::with(&wide);
     for slot in [4096, 4097, 8191] {
@@ -748,39 +788,40 @@ fn floats_arrays_and_bytes_are_taken_at_any_depth() {
 }
 
 /// A field write that steps below bytes by a name that is not an index or
-/// `length` is left out: `wire`'s edits refuse it (`Inherited`) where
-/// `data` 5 spreads the bytes into keys (the kernel's design, 3.6, 7.2).
+/// `length` is refused `bad-shape` (since V5-50; it was left out before):
+/// `wire`'s edits refuse it (`Inherited`) where `data` 5 spreads the bytes
+/// into keys (the kernel's design, 3.6, 7.2).
 /// Since the owner's answer V5-48 the judge refuses exactly what the log
 /// end refuses (DESIGN 2.5): settled, it reads the applied value; with
 /// records of the key judged and not yet applied, it reads them through
 /// the bytes log, so a write beside bytes, or below bytes a later record
 /// replaced, is taken.
 #[test]
-fn a_field_write_below_bytes_by_a_name_is_left_out() {
+fn a_field_write_below_bytes_by_a_name_is_refused() {
     let bytes = || Value::Bytes(vec![1, 2]);
     let mut j = J::new();
     j.judge(&[set("x", &[], obj(&[("b", bytes())]), 1), set("y", &[], obj(&[]), 2)]);
     j.seal_and_apply(1, 9);
-    // Settled: the applied value is read. Below the bytes by a name, left
-    // out; beside them, over them, or by `length`, taken.
+    // Settled: the applied value is read. Below the bytes by a name,
+    // refused; beside them, over them, or by `length`, taken.
     let end = j.end();
     for (n, path) in [(3, &["b", "c"][..]), (3, &["b", "c", "d"][..])] {
         j.judge(&[set("x", path, Value::Int(1), n)]);
-        assert_eq!(j.now(), [(n, 0, LEFT_OUT, None, None, false)], "{path:?}");
+        assert_eq!(j.now(), [(n, 0, BAD_SHAPE, None, None, false)], "{path:?}");
         assert_eq!((j.records(), j.end()), (0, end.clone()), "{path:?} changed nothing");
     }
     j.judge(&[set("x", &["b", "length"], Value::Int(1), 3)]);
     j.judge(&[set("x", &["a"], Value::Int(1), 4)]);
     assert_eq!(j.now(), []);
     // Bytes judged into y and not yet applied: a write beside them is
-    // taken, one below them by a name left out, and so is one below
+    // taken, one below them by a name refused, and so is one below
     // bytes inside an array.
     j.judge(&[set("y", &["b"], bytes(), 5), set("y", &["c"], Value::Int(1), 6)]);
     assert_eq!(j.now(), []);
     j.judge(&[set("y", &["b", "c"], Value::Int(1), 7)]);
-    assert_eq!(j.now(), [(7, 0, LEFT_OUT, None, None, false)]);
+    rests(&j, (7, 0, BAD_SHAPE, None, None, false));
     j.judge(&[set("y", &["d"], Value::Array(vec![bytes()]), 7), set("y", &["d", "0", "e"], Value::Int(1), 8)]);
-    assert_eq!(j.now(), [(8, 0, LEFT_OUT, None, None, false)]);
+    rests(&j, (8, 0, BAD_SHAPE, None, None, false));
     assert_eq!(j.records(), 5);
     j.seal_and_apply(2, 9);
     // Applied, the bytes sit in y's applied value. A record judged past it
@@ -789,7 +830,7 @@ fn a_field_write_below_bytes_by_a_name_is_left_out() {
     j.judge(&[set("y", &["b"], obj(&[]), 8), set("y", &["b", "c"], Value::Int(1), 9)]);
     assert_eq!(j.now(), []);
     // A key only the overlay holds, whose record holds bytes: a write
-    // beside them taken, one below them left out. One whose record holds
+    // beside them taken, one below them refused. One whose record holds
     // none: taken.
     j.judge(&[
         set("z", &[], obj(&[("b", bytes())]), 10),
@@ -798,7 +839,7 @@ fn a_field_write_below_bytes_by_a_name_is_left_out() {
         set("w", &["a", "b"], Value::Int(1), 13),
         set("z", &["b", "c"], Value::Int(1), 14),
     ]);
-    assert_eq!(j.now(), [(14, 0, LEFT_OUT, None, None, false)]);
+    rests(&j, (14, 0, BAD_SHAPE, None, None, false));
     assert_eq!(j.records(), 6);
     j.seal_and_apply(3, 9);
     // A whole-row set with no bytes, applied, clears the applied value's
@@ -808,6 +849,68 @@ fn a_field_write_below_bytes_by_a_name_is_left_out() {
     j.judge(&[set("x", &["b", "c"], Value::Int(1), 16)]);
     assert_eq!(j.now(), []);
     j.seal_and_apply(5, 9);
+}
+
+/// The owner's answer V5-50 (card 0012): a field write below bytes by a
+/// name is refused `bad-shape` (5, `shape-rule.3`), a final refusal placed
+/// by `client-sessions.7` as `conflict` and `absent-row` are (DESIGN 2.5):
+/// a first send's leaves no record; a resend's is logged and answered once
+/// its record commits, so a late earlier copy, judged after the row has
+/// changed, gets the kept refusal and is not taken. Until V5-50 the judge
+/// answered its internal code, 255, on every copy and logged none, so that
+/// late copy was taken: two copies of one ask, two answers.
+#[test]
+fn a_write_below_bytes_is_refused_bad_shape_and_logged_on_a_resend() {
+    let mut j = J::new();
+    j.judge(&[set("x", &[], obj(&[("b", Value::Bytes(vec![1, 2]))]), 1)]);
+    j.seal_and_apply(1, 9);
+    let below = set("x", &["b", "c"], Value::Int(1), 2);
+    // A first send: refused at once, with no record, the mark left.
+    j.judge(core::slice::from_ref(&below));
+    assert_eq!(j.now(), [(2, 0, BAD_SHAPE, None, None, false)], "a first send's refusal goes at once");
+    assert_eq!((j.records(), j.mark()), (0, Some(1)), "a first send's refusal logs nothing");
+    // A resend: a record with no change, the mark raised, its answer
+    // waiting on that record.
+    j.judge(&[below.clone().copy(1)]);
+    assert_eq!(j.now(), [], "a resend's refusal waits on its record");
+    assert_eq!((j.records(), j.mark()), (1, Some(2)), "a resend's refusal is logged");
+    assert_eq!(j.waiting(), [(2, 1, BAD_SHAPE, None, None, false)]);
+    // Another writer puts an object over the bytes, so a write below
+    // them is legal at the log end now.
+    j.judge(&[set("x", &["b"], obj(&[]), 1).stream(20)]);
+    assert_eq!(j.records(), 2);
+    // The late earlier copy is a repeat: it gets the kept refusal.
+    j.judge(&[below.copy(0)]);
+    assert_eq!(j.records(), 2, "the late copy is not taken");
+    let sent = j.seal_and_apply(2, 9);
+    assert_eq!(
+        sent,
+        [(2, 1, BAD_SHAPE, None, None, false), done(1, 0, 3), (2, 0, BAD_SHAPE, None, None, false)],
+        "both copies refused bad-shape, once the refusal's record commits"
+    );
+    let mut held = Vec::new();
+    j.g.rows(&j.c, &mut |k, _, b| held.push((k.to_vec(), b.to_vec())));
+    assert_eq!(held, [(key("x"), enc(&obj(&[("b", obj(&[]))])))], "nothing below b was written");
+}
+
+/// The shape check comes before the version guard (`writer-judging.7`;
+/// DESIGN 2.5, steps 6 and 7): a field write below bytes by a name with a
+/// stale guard is refused `bad-shape`, with no current version, not
+/// `conflict`. Moving `shape-rule.3`'s check after the guard passed every
+/// other test (B11c's review, plant P9).
+#[test]
+fn a_write_below_bytes_with_a_stale_guard_is_refused_bad_shape_not_conflict() {
+    let mut j = J::new();
+    j.judge(&[set("x", &[], obj(&[("b", Value::Bytes(vec![1, 2]))]), 1)]);
+    j.seal_and_apply(1, 9);
+    // The row stands at (0, 1); the guards name (0, 5) and (0, 0), and
+    // then (0, 1), which holds. Each ask is a first send in a stream of
+    // its own.
+    for (s, g) in [(10, 5), (11, 0), (12, 1)] {
+        j.judge(&[set("x", &["b", "c"], Value::Int(1), 1).stream(s).guard(g)]);
+        assert_eq!(j.now(), [(1, 0, BAD_SHAPE, None, None, false)], "guard (0, {g})");
+    }
+    assert_eq!(j.records(), 0, "a first send's refusal logs nothing");
 }
 
 /// The owner's answer V5-48: a legal field write beside bytes judged and
@@ -846,7 +949,7 @@ fn a_gain_folds_bytes_judged_in_the_tail() {
         set("x", &["b", "c"], Value::Int(1), 7),
         set("y", &["b", "c"], Value::Int(1), 7),
     ]);
-    assert_eq!(j.now(), [(7, 0, LEFT_OUT, None, None, false)]);
+    rests(&j, (7, 0, BAD_SHAPE, None, None, false));
     assert_eq!(j.records(), 3);
 }
 
@@ -904,7 +1007,7 @@ fn a_drop_with_a_tail_logs_the_tails_bytes_again() {
         set("x", &["e", "f"], Value::Int(1), 1).stream(21),
         set("x", &["b", "c"], Value::Int(1), 1).stream(22),
     ]);
-    assert_eq!(j.now(), [(1, 0, LEFT_OUT, None, None, false)], "below b's bytes, left out");
+    rests(&j, (1, 0, BAD_SHAPE, None, None, false));
     assert_eq!(j.records(), 2, "beside them, and below e, which the drop took away, taken");
 }
 
@@ -1342,7 +1445,7 @@ mod counted {
         let folded = j.g.tally().log_folded - t.log_folded;
         assert!(folded < 3 * n, "{folded} folds in all: the kept value is folded once a record");
         j.judge(&[set("x", &["b", "c"], Value::Int(1), 1).stream(5000)]);
-        assert_eq!(j.now(), [(1, 0, LEFT_OUT, None, None, false)], "below the bytes, still left out");
+        rests(&j, (1, 0, BAD_SHAPE, None, None, false));
     }
 }
 
@@ -1375,9 +1478,9 @@ fn drawn(pick: u64) -> Value {
 /// as STATUS's builder's line of 2026-12-04 says), and once every batch
 /// has applied, the rows the kernel holds are the rows of the fold. Since
 /// the owner's answer V5-48 it holds the judge the other way too: a write
-/// left out must be one the log end refuses, a field write below bytes by
-/// a name there or a path with a name every value inherits, never one it
-/// takes (DESIGN 2.5). `JUDGE_SEEDS` sets the runs, 300 in the gates.
+/// refused must be one the log end refuses, a field write below bytes by a
+/// name there, refused `bad-shape` since V5-50, or a path with a name every
+/// value inherits, left out, never one it takes (DESIGN 2.5). `JUDGE_SEEDS` sets the runs, 300 in the gates.
 #[test]
 fn seeded_judge_refuses_exactly_what_the_log_end_refuses() {
     use wire::edit::{leaf_at, names_inherited, remove_at, set_at, Edit};
@@ -1408,7 +1511,7 @@ fn seeded_judge_refuses_exactly_what_the_log_end_refuses() {
                     let rm = rnd(8) == 0;
                     stream += 1;
                     let ask = if rm { remove(row, &path, 1) } else { set(row, &path, value.clone(), 1) };
-                    let before = j.records();
+                    let (before, waited) = (j.records(), j.waiting().len());
                     j.judge(&[ask.stream(stream)]);
                     let steps: Vec<Step<'_>> = path.iter().map(|p| Step::Text(p)).collect();
                     let cur = fold.get(row).cloned();
@@ -1442,12 +1545,22 @@ fn seeded_judge_refuses_exactly_what_the_log_end_refuses() {
                             Some(b) => fold.insert(row, b),
                             None => fold.remove(row),
                         };
-                    } else if j.now().iter().any(|w| w.2 == LEFT_OUT) {
+                    } else if let Some(code) = j
+                        .now()
+                        .iter()
+                        .chain(j.waiting().get(waited..).unwrap_or_default())
+                        .map(|w| w.2)
+                        .find(|&c| c == LEFT_OUT || c == BAD_SHAPE)
+                    {
+                        // A name every value inherits is left out from the
+                        // path alone; a write below bytes by a name is
+                        // refused `bad-shape` (V5-50).
                         let truth = cur.as_deref().map(|c| leaf_at(c, &steps[..]));
                         let below = !rm && !path.is_empty() && matches!(truth, Some(Err(Refused::Inherited)));
+                        let inherited = names_inherited(&steps[..]);
                         assert!(
-                            below || names_inherited(&steps[..]),
-                            "seed {seed}: left out {row} {path:?}, which the log end takes"
+                            if code == BAD_SHAPE { below && !inherited } else { inherited },
+                            "seed {seed}: refused {row} {path:?} with {code}, where the log end gives another answer"
                         );
                         refused_rightly += 1;
                     }
@@ -1485,7 +1598,7 @@ fn seeded_judge_refuses_exactly_what_the_log_end_refuses() {
         assert_eq!(held, want, "seed {seed}: the rows are the fold's");
     }
     // The runs reach both sides: writes taken, and writes the log end
-    // refuses left out.
+    // refuses refused.
     assert!(taken > seeds * 20 && refused_rightly > seeds, "taken {taken}, refused rightly {refused_rightly}");
 }
 

@@ -43,7 +43,7 @@ fn a_writes_only_seed_runs_whole_on_the_kernels_path_as_on_the_models() {
     for s in 1..=3 {
         assert_eq!(seed::<KernelPath>(base, s), seed::<ModelPath>(base, s), "seed {s} of base");
     }
-    for name in ["lag", "tail", "cut", "links", "calls", "free", "listen"] {
+    for name in ["lag", "tail", "cut", "links", "calls", "free", "listen", "bytes"] {
         let cfg = Config { writes_only: true, ..Config::named(name).expect("a configuration") };
         assert_eq!(seed::<KernelPath>(cfg, 1), seed::<ModelPath>(cfg, 1), "seed 1 of {name}");
     }

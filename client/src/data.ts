@@ -11,7 +11,7 @@
 // with one version a record (`data-lane.2`); fold.ts is the one writer. A row is read by key,
 // by reference, so two reads of an unchanged row give the same object (`data-store.5`), and its
 // version from the version column, never from the row (`data-store.2`).
-import { $, HOT, Runtime, lane, node, versionOf, type HotRecord } from 'data'
+import { $, HOT, Runtime, lane, rowOf, versionOf, type HotRecord } from 'data'
 
 /** A record as `lane()` takes it: the type's code (0 update, 1 insert, 2 remove), `[row, ...path]`, the value. */
 export type Rec = HotRecord
@@ -46,16 +46,15 @@ export const store = (rt: Rt, refused: (why: unknown) => void): Store => {
   const d = $({} as Record<string, unknown>, { runtime: rt, name: 'fero' })
   const guarded = lane(d, { onReject: (r) => refused(r.error) })
   const bare = lane(d)
-  // A row is read from the source's own node, `d[node]`, by key: the same read `d.get(key)`'s
-  // value makes, by reference. `d.get(key)` makes a child handle and keeps it for the source's
-  // life, one for each key ever read, so a store read by 100,000 keys kept 100,000 handles
-  // (C5's review). `data`'s types keep the node opaque, so its one read is named here.
-  const raw = d[node] as { get(key: string): unknown }
+  // A row is read with `rowOf(d, key)`, `data`'s read by key: the row `d.get(key)`'s value gives,
+  // by reference, with no handle kept, no node made and nothing subscribed. `d.get(key)` keeps a
+  // child handle for the source's life, one for each key ever read, so a store read by 100,000
+  // keys kept 100,000 handles (C5's review; 7.2 item 17).
   return {
     apply: (records, versions, safe) => {
       (safe ? guarded : bare)(records, versions)
     },
-    row: (key) => raw.get(key),
+    row: (key) => rowOf(d, key),
     version: (key) => versionOf(d, key),
     keys: () => {
       const out: string[] = []
