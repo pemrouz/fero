@@ -1,6 +1,8 @@
 # Question 11. Six small calls from slice 1a's design pages
 
-**Open from 2026-12-07.** The rest of slice 1a is now designed on paper, before its code: [server/DESIGN.md](../../server/DESIGN.md), [client/DESIGN.md](../../client/DESIGN.md), [server/derive/DESIGN.md](../../server/derive/DESIGN.md) and [spec/RECORDER.md](../RECORDER.md). Every other call in them is the builder's, logged in STATUS. These six are yours under V5-40: three change what users read, one is a promise, and two read a rule's text. Question 6 joined on 2026-12-07, found at the client's step C4. Each has a pick; each page's 7.3 has the detail.
+**Answered 2026-12-07: questions 1 to 4 B, by the owner; questions 5 and 6 A, and question 7 A, left to the builder, who took each pick** (V5-49 in [DECISIONS](../../docs/DECISIONS.md)). Question 7 was asked after questions 1 and 3 were answered, since together they move three rules into slice 1, past its ceiling.
+
+**Open from 2026-12-07 until 2026-12-07.** The rest of slice 1a is now designed on paper, before its code: [server/DESIGN.md](../../server/DESIGN.md), [client/DESIGN.md](../../client/DESIGN.md), [server/derive/DESIGN.md](../../server/derive/DESIGN.md) and [spec/RECORDER.md](../RECORDER.md). Every other call in them is the builder's, logged in STATUS. These six are yours under V5-40: three change what users read, one is a promise, and two read a rule's text. Question 6 joined on 2026-12-07, found at the client's step C4. Each has a pick; each page's 7.3 has the detail.
 
 Silence is never a yes. Until a question is answered, the step it names waits, and every other step goes on.
 
@@ -21,6 +23,16 @@ Silence is never a yes. Until a question is answered, the step it names waits, a
 4. (A) is the least code. Its cost is a stop a person must clear by hand if a deriver is down past the ring. (B) is the stronger promise, and is built in slice 4 anyway.
 5. (A) keeps both rules' words. (B) would change a rule's text.
 6. (A) is what both models checked and what the client built: fero settles the write by sending it again, which the stream's numbers make safe, so app code is not handed an `unknown` it cannot act on. (B) keeps the rule's words, at the cost of a change in the client and both models, and of an `unknown` app code must handle for a write.
+
+## Question 7, after questions 1 and 3
+
+Question 1's B moves `error-shape.3`, and question 3's B moves `selection.4` and `.5`, from slice 4 into slice 1. Slice 1 then holds 281 rules against a ceiling of 279 (266 and 5 % of headroom), so the ledger gate fails and the budget is the owner's (V5-40 item 1). (A), the pick: slice 1's line goes from 266 to 268 (ceiling 281) and slice 4's from 145 to 143 (ceiling 150, holding 149), the layers and the whole unchanged, since the rules only move. (B): keep the line; only `error-shape.3` fits, so `selection.4` and `.5` stay slice 4's, and a partition inside a whole-resource link opens a link of its own until then.
+
+Budget line under (A):
+
+```
+budget 0011: layers L0 86 L1 218 L2 115 L3 146 L4 107 L5 110 D 56 | slices S0 0 S1 268 S2 132 S3 58 S4 143 S5 78 S6 84 S7 22 S8 54 | whole 838 | headroom 5 %
+```
 
 ## Due later, for the weekly note
 

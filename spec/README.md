@@ -5,7 +5,7 @@ Nothing is built yet. These pages are what the build is steered by.
 1. [SYSTEM.md](SYSTEM.md): what fero v5 is, on one screen. [SHAPES.md](SHAPES.md): the shapes in bytes, a draft. [ROWSTORE.md](ROWSTORE.md): how a server's row store keeps its rows, settled on paper before its code. [RECORDER.md](RECORDER.md): the recorder, its tape, one trace format for simulated and real runs, and replay, settled on paper before its code.
 2. [ledger.json](ledger.json): every first-build rule, one record each, sorted by layer then id. [later.json](later.json): rules kept for after the first build. [retired.json](retired.json): ids that were given up and are never used again.
 3. [slices.json](slices.json): the nine slices, 0 to 8, each with its rule count, its models, its pins and what the owner sees and runs.
-4. [budget.json](budget.json): the most rule records each layer, each slice and the whole may hold. It was set by [cards/0001-budget.md](cards/0001-budget.md), the first question for the owner, and accepted as V5-25. [cards/0002-models.md](cards/0002-models.md) raised slice 3 to 58 (V5-36), [cards/0006-budgets.md](cards/0006-budgets.md) raised row D to 56, L2 to 110, slice 1 to 262 and the whole to 833 (V5-43), and [cards/0008-call-stream.md](cards/0008-call-stream.md) raised L2 to 115, slice 1 to 266 and the whole to 838 (V5-44). The budget is on the margins only; no cell of the grid has one.
+4. [budget.json](budget.json): the most rule records each layer, each slice and the whole may hold. It was set by [cards/0001-budget.md](cards/0001-budget.md), the first question for the owner, and accepted as V5-25. [cards/0002-models.md](cards/0002-models.md) raised slice 3 to 58 (V5-36), [cards/0006-budgets.md](cards/0006-budgets.md) raised row D to 56, L2 to 110, slice 1 to 262 and the whole to 833 (V5-43), and [cards/0008-call-stream.md](cards/0008-call-stream.md) raised L2 to 115, slice 1 to 266 and the whole to 838 (V5-44), and [cards/0011-slice1a-pages.md](cards/0011-slice1a-pages.md) raised slice 1 to 268 and lowered slice 4 to 143, as three rules moved between them (V5-49). The budget is on the margins only; no cell of the grid has one.
 5. [NOTES.md](NOTES.md): what the ledger leaves out and why, what was settled when it was put together, and every open question.
 6. [cards/](cards): the questions for the owner, one card each, asked one at a time (V5-40). A card rewritten before the owner answers keeps its earlier recommendation in view and says why it changed, or that it did not. Once answered, a card is kept as it was asked, and a later correction is a dated note at its end.
 
@@ -14,7 +14,7 @@ Nothing is built yet. These pages are what the build is steered by.
 Counted by the tools from `ledger.json`; the gate fails if these lines drift.
 
 Records by layer: L0 88, L1 227, L2 119, L3 151, L4 110, L5 110, D 57.
-Records by slice: S0 0, S1 278, S2 137, S3 57, S4 152, S5 78, S6 84, S7 22, S8 54.
+Records by slice: S0 0, S1 281, S2 137, S3 57, S4 149, S5 78, S6 84, S7 22, S8 54.
 
 ## The bars
 
