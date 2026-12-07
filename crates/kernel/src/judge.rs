@@ -31,8 +31,11 @@
 //!    the place, or in the overlay for a key with no place, the mark
 //!    raised and the answer kept.
 //!
-//! A call, step 1 of the design's order, and a live run's `retry`, step 4,
-//! are stage D: no ask the door takes is a call yet.
+//! A call comes by its own input and goes through step 1 here, the same
+//! code and the same markers as a write ([`Group::stream`]); its take is in
+//! `calls.rs`. No table of running calls is built in slice 1, so a copy of
+//! a taken call is a repeat like any other (DESIGN 2.5 step 1). A live
+//! run's `retry` is stage D's last step.
 //!
 //! **A final refusal** (`client-sessions.7`): a first send's leaves no
 //! record, and its answer rests on the log end it was judged on (DESIGN
@@ -44,7 +47,7 @@
 //! whose kept answer has not committed waits on it (`stream-numbers.8`).
 use rule::rule;
 use wire::ask::{AskParts, Guard};
-use wire::change::Type;
+use wire::change::{Steps, Type};
 use wire::edit::{leaf_at, names_inherited};
 use wire::num::ix;
 use wire::record::{Numbers, Outcome, MARK_STREAM};
@@ -53,7 +56,7 @@ use wire::{Refused, Version};
 
 use crate::batch::{Put, Written};
 use crate::chunks::Chunks;
-use crate::effect::{Answer, Effects, Verdict};
+use crate::effect::{Answer, Effects, Reply, Verdict};
 use crate::end::{after, bytes_after, end_of, At, Store, Warmed};
 use crate::group::Group;
 use crate::index::Id;
@@ -87,6 +90,28 @@ macro_rules! count {
             $g.tally.$field += 1;
         }
     };
+}
+pub(crate) use count;
+
+/// What the stream check reads of an ask, a write's or a call's: who its
+/// answer goes back to, its copy number, and its numbers (SHAPES 7.5
+/// fields 5, 6, 8 and 10). `call`: the ask is a call, so an answer of its
+/// own that rests on a batch is a call's copy's (DESIGN 2.7).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Sent {
+    pub(crate) reply: Reply,
+    pub(crate) copy: u64,
+    pub(crate) stream: u64,
+    pub(crate) number: u64,
+    pub(crate) before: u64,
+    pub(crate) call: bool,
+}
+
+impl Sent {
+    /// An answer to the ask.
+    fn answer(&self, code: u8, version: Option<Version>, current: Option<Version>, skipped: bool) -> Answer {
+        Answer { reply: self.reply, copy: self.copy, code, version, current, skipped, server: None }
+    }
 }
 
 /// The warming's room, reused step after step.
@@ -144,30 +169,46 @@ impl Group {
         warm.touched ^= acc;
     }
 
+    /// The stream check, the first step for a write and for a call alike
+    /// (DESIGN 2.5 steps 2 and 3): `rows` is the ask's row key, a write's
+    /// change's or a call's path's. An ask at or below its stream's mark is
+    /// a repeat, and one whose number before is above the mark is refused
+    /// `gap`; each is answered here, and the check gives nothing. For an
+    /// ask past both it gives the slot, the stream's number in the stream
+    /// table and its mark.
+    #[inline]
+    pub(crate) fn stream(&mut self, rows: &Steps<'_>, s: &Sent, fx: &mut Effects) -> Option<(u16, u32, u64)> {
+        let mask = u16::try_from(self.opts.slots - 1).expect("kernel: at most 65,536 slots");
+        // The slot from the partition's step alone. Off, from the whole row
+        // key, so two rows of one partition may part.
+        let slot =
+            rule!("record-key.1", rows.slot(mask).unwrap_or_default(), off = wire::slot::slot_of(rows.bytes(), mask));
+        let sid = self.streams.find(slot, s.stream);
+        touch!(self.tally, streams, 0);
+        let mark = self.streams.mark(sid);
+        // A repeat is never judged again. Off, it is judged as new.
+        if rule!("stream-numbers.7", s.number <= mark, off = false) {
+            self.repeat(s, sid, mark, fx);
+            return None;
+        }
+        // A number before above the mark: a number between is missing.
+        // Off, no gap check.
+        if rule!("stream-numbers.6", s.before > mark, off = false) {
+            count!(self, gaps);
+            fx.answers.push(s.answer(GAP, None, None, false));
+            judged(fx, Verdict::Gap, None, mark);
+            return None;
+        }
+        Some((slot, sid, mark))
+    }
+
     /// Judges the `k`th ask of the step.
     fn judge(&mut self, c: &mut Chunks, ask: &Ask<'_>, k: u32, fx: &mut Effects) {
         let p = &ask.parts;
         let ch = p.write.change;
-        let mask = u16::try_from(self.opts.slots - 1).expect("kernel: at most 65,536 slots");
-        // The slot from the partition's step alone. Off, from the whole row
-        // key, so two rows of one partition may part.
-        let slot = rule!("record-key.1", ch.slot(mask), off = wire::slot::slot_of(ch.rows().bytes(), mask));
-        let sid = self.streams.find(slot, p.stream);
-        touch!(self.tally, streams, 0);
-        let mark = self.streams.mark(sid);
-        // A repeat is never judged again. Off, it is judged as new.
-        if rule!("stream-numbers.7", p.number <= mark, off = false) {
-            self.repeat(ask, sid, mark, fx);
-            return;
-        }
-        // A number before above the mark: a number between is missing.
-        // Off, no gap check.
-        if rule!("stream-numbers.6", p.before > mark, off = false) {
-            count!(self, gaps);
-            fx.answers.push(answer(ask, GAP, None, None, false));
-            judged(fx, Verdict::Gap, None, mark);
-            return;
-        }
+        let sent =
+            Sent { reply: ask.reply, copy: p.copy, stream: p.stream, number: p.number, before: p.before, call: false };
+        let Some((slot, sid, mark)) = self.stream(&ch.rows(), &sent, fx) else { return };
         if left_out(p) {
             leave_out(ask, mark, fx);
             return;
@@ -295,23 +336,24 @@ impl Group {
     }
 
     /// An ask at or below its stream's mark: its kept answer once that has
-    /// committed, or `skipped` once it is not kept.
-    fn repeat(&mut self, ask: &Ask<'_>, sid: u32, mark: u64, fx: &mut Effects) {
+    /// committed, or `skipped` once it is not kept. A copy of a taken call
+    /// comes here too: its kept answer is the take record's `skipped`.
+    fn repeat(&mut self, s: &Sent, sid: u32, mark: u64, fx: &mut Effects) {
         count!(self, repeats);
-        match self.streams.kept(sid, Side::End, ask.parts.number) {
+        match self.streams.kept(sid, Side::End, s.number) {
             Some(k) => {
                 let commit = self.tail.commit;
                 if k.at & BATCH != 0 || k.at > commit {
                     count!(self, repeats_tail);
                 }
-                let a = answer(ask, k.code, k.version(), k.current(), k.skipped);
+                let a = s.answer(k.code, k.version(), k.current(), k.skipped);
                 if committed(&k, commit) {
                     fx.answers.push(a);
                 } else {
-                    self.tail.hold(a, k.at);
+                    self.tail.hold(a, k.at, s.call);
                 }
             }
-            None => self.rest(answer(ask, DONE, None, None, true), fx),
+            None => self.tail.rest(s.answer(DONE, None, None, true), self.open.count, s.call, fx),
         }
         judged(fx, Verdict::Repeat, None, mark);
     }
@@ -393,11 +435,11 @@ impl Group {
         judged(fx, Verdict::Nothing(v), Some(version_of(w.seq)), n.number);
     }
 
-    /// Sends an answer that rests on the log end it was judged on (DESIGN
-    /// 2.5): the open batch if it holds records, else the newest batch not
-    /// yet committed, else it goes at once.
+    /// Sends a write's answer that rests on the log end it was judged on
+    /// (DESIGN 2.5): the open batch if it holds records, else the newest
+    /// batch not yet committed, else it goes at once.
     fn rest(&mut self, a: Answer, fx: &mut Effects) {
-        self.tail.rest(a, self.open.count, fx);
+        self.tail.rest(a, self.open.count, false, fx);
     }
 }
 
@@ -465,7 +507,7 @@ impl Group {
 }
 
 /// A record's version: its slot sequence under epoch 0 (`row-version.1`).
-fn version_of(seq: u64) -> Version {
+pub(crate) fn version_of(seq: u64) -> Version {
     match Version::new(0, seq) {
         Ok(v) => v,
         Err(why) => panic!("row-version.1: a slot's sequence {seq} has no version: {why:?}"),
@@ -487,10 +529,10 @@ fn answer(ask: &Ask<'_>, code: u8, version: Option<Version>, current: Option<Ver
 /// The judgement the simulator's `judge` monitor reads, when the tally is
 /// built.
 #[cfg(feature = "tally")]
-fn judged(fx: &mut Effects, verdict: Verdict, stamped: Option<Version>, mark: u64) {
+pub(crate) fn judged(fx: &mut Effects, verdict: Verdict, stamped: Option<Version>, mark: u64) {
     fx.judged.push(crate::effect::Judged { verdict, stamped, mark });
 }
 
 #[cfg(not(feature = "tally"))]
 #[inline]
-fn judged(_: &mut Effects, _: Verdict, _: Option<Version>, _: u64) {}
+pub(crate) fn judged(_: &mut Effects, _: Verdict, _: Option<Version>, _: u64) {}

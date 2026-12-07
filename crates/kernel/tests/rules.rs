@@ -55,8 +55,9 @@
 //!   check does not run the kernel (the kernel's design, risk 10).
 //!
 //! - a change is copied from its ask once (CP2, DESIGN 5.5), by `wire`'s
-//!   record writer in `batch.rs`. The take's files, `judge.rs` and
-//!   `batch.rs`, name a word that copies bytes or makes a buffer to copy
+//!   record writer in `batch.rs`. The take's files (`TAKE_FILES`: the
+//!   judge, a call's take, the open batch and the tail) name a word that
+//!   copies bytes or makes a buffer to copy
 //!   them into (`COPY_WORDS`) only at the sites `COPY_SITES` lists, each
 //!   with how many times and why it makes no second copy. So a change
 //!   copied first into a buffer of its own, which the tally's counters
@@ -832,9 +833,11 @@ fn kernel_source_keeps_the_rules() {
 /// The files the take runs an ask's change through (CP2): the judge, the
 /// open batch it writes each record into, and the tail, whose row holds
 /// where the change's path and value sit in the batch, never their bytes.
+/// A call's take (`calls.rs`) is one too: a call holds no change, and its
+/// take record copies its row key once, by the same writer.
 /// `group.rs` only hands the asks on; every other file gets from the judge
 /// a key, a hash or numbers, never the change.
-const TAKE_FILES: [&str; 3] = ["batch.rs", "judge.rs", "tail.rs"];
+const TAKE_FILES: [&str; 4] = ["batch.rs", "calls.rs", "judge.rs", "tail.rs"];
 
 /// Words that copy bytes, or make or fill a buffer to copy them into: a
 /// call that copies a slice, a collection built, a value pushed, a type
@@ -884,13 +887,17 @@ const COPY_WORDS: [&str; 36] = [
 /// times, and why none of them is a second copy of a change. A word named
 /// more or fewer times than this, or one not listed, turns the scan red, so
 /// a new copy is seen, and is given its reason here or taken out.
-const COPY_SITES: [(&str, &str, usize, &str); 17] = [
+const COPY_SITES: [(&str, &str, usize, &str); 21] = [
     ("batch.rs", "Vec", 2, "the open batch's bytes, brought in and held"),
     ("batch.rs", "vec", 1, "the path that brings `Vec` in"),
     ("batch.rs", "put", 1, "`Open::put` itself, which writes one record"),
     ("batch.rs", "put_change_record", 2, "the one copy of a change, brought in and called"),
     ("batch.rs", "put_outcome_record", 2, "a record with no change, which copies its row key, brought in and called"),
     ("batch.rs", "put_u32", 2, "the seal's checksum, brought in and written after the records: four bytes, not a change"),
+    ("calls.rs", "Vec", 2, "the running calls, brought in and held: a token and two numbers each"),
+    ("calls.rs", "vec", 1, "the path that brings `Vec` in"),
+    ("calls.rs", "push", 4, "a running call, a call handed up, and the `unknown` of a loss and of a drop: tokens and numbers"),
+    ("calls.rs", "put", 1, "the take record into the open batch, which copies the call's row key: a call holds no change"),
     ("judge.rs", "Vec", 3, "the warming's three lists: the asks' hashes, the same sorted with their places, and the finds"),
     ("judge.rs", "vec", 3, "the path that names each of those `Vec`s"),
     ("judge.rs", "push", 7, "into those lists, the step's answers and judgements, which hold numbers, and the tail row, which holds numbers and where the change sits in the batch"),

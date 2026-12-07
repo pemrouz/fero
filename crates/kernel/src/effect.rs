@@ -91,8 +91,9 @@ impl Notice {
     }
 }
 
-/// A call handed up at a take (SHAPES 10.3 kind 2), with the term of the
-/// leadership that took it. Stage D fills it.
+/// A call handed up at a take (SHAPES 10.3 kind 2): the reply token of the
+/// ask taken, by which the caller finds its call again, and the term of
+/// the leadership that took it (`calls.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CallUp {
     pub reply: Reply,
@@ -125,9 +126,6 @@ pub enum Verdict {
     /// A hand-in dropped: this copy does not lead, or its call is not
     /// running in this term.
     Dropped,
-    /// A copy of a call whose run is live in this term: it waits for that
-    /// run's answer.
-    Waits,
 }
 
 /// A judgement, for the simulator's `judge` monitor: the verdict, the

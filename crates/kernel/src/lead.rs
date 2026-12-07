@@ -22,7 +22,8 @@
 //! (`row-store.9`). The term goes, so a seal panics until the next gain;
 //! the open batch's records go; the next batch sealed starts at the
 //! applied offset; and the tail's batch numbers count on, so none names a
-//! batch that went.
+//! batch that went. Each running call answers `unknown` after the answers
+//! that waited, and the set of running calls is empty (`calls.rs`).
 //!
 //! **A gain** (E8). Before any judgement the log end is built again
 //! (`writer-judging.5`). Every stream's log-end layer, every slot's
@@ -45,7 +46,10 @@
 //! **A dropped proposal** (E5, `writer-judging.11`). Raft dropped the
 //! newest batch sealed. Each answer resting on it, or on the open batch,
 //! goes now: `moved` naming the transfer's target, or `no-leader` when
-//! there is none. Each other answer waiting is kept as a rest on its
+//! there is none; an answer to a copy of a call goes as `unknown`, and so
+//! does each running call whose take record those batches held, which
+//! leaves the running calls (`calls.rs`). Each other answer waiting is
+//! kept as a rest on its
 //! entry's index. Then the log end is built again as at a gain: the reset
 //! of what the tail names, the overlay dropped, every tail row and batch
 //! row cleared, and the tail folded again. The stream table and the slots
@@ -134,6 +138,8 @@ impl Group {
                 a
             });
         });
+        // This term's running calls go: no run can end here any more.
+        self.calls.lost(fx);
         self.reset_end(c, false);
         self.drop_overlay();
         // Rows judged in this term never apply in another. Off, the rows
@@ -158,9 +164,18 @@ impl Group {
     /// fault the fold of an entry names.
     pub(crate) fn dropped(&mut self, c: &mut Chunks, target: Option<u32>, tail: &[Entry<'_>], fx: &mut Effects) {
         let code = if target.is_some() { MOVED } else { NO_LEADER };
-        let d = self.tail.drop_answers(&mut |a| {
-            fx.answers.push(Answer { code, version: None, current: None, skipped: false, server: target, ..a });
+        // A plain write's answer names the transfer's target; an answer to
+        // a copy of a call is `unknown` (DESIGN 2.7).
+        let d = self.tail.drop_answers(&mut |a, call| {
+            fx.answers.push(if call {
+                Answer { code: UNKNOWN, version: None, current: None, skipped: false, ..a }
+            } else {
+                Answer { code, version: None, current: None, skipped: false, server: target, ..a }
+            });
         });
+        // The calls whose take record went with the batch leave, while the
+        // batch rows still say which batches were appended.
+        self.calls.dropped(d.number, &self.tail, fx);
         // The log end is built again without the batch dropped. Off, the
         // log end it built stays: only its rows, and the open batch's,
         // leave the tail (the leader-path page's plant D1).
@@ -250,8 +265,8 @@ impl Group {
     ///
     /// # Panics
     /// When its bytes do not read as a batch, when its head does not match
-    /// the entry, this group or `base`, on an insert, which no judge takes,
-    /// and on a call taken, which no judge takes before stage D.
+    /// the entry, this group or `base`, and on an insert, which no judge
+    /// takes.
     fn fold_entry(&mut self, c: &mut Chunks, e: Entry<'_>, base: u64) -> u64 {
         if e.data.is_empty() {
             return base;
@@ -346,10 +361,13 @@ impl Group {
                     let current = if *code == CONFLICT { before } else { Version::ZERO };
                     (Kind::Refusal(*code), current, Bytes::default(), Bytes::default())
                 }
-                (None, _) => panic!(
-                    "kernel: entry {} holds a call taken, which no judge here takes before stage D (DESIGN 6, D1)",
-                    e.index
-                ),
+                // A take record names no place: its key is a call's path,
+                // and it changes no row. Its fold makes no running call:
+                // that call ran under the leader that took it.
+                (None, _) => {
+                    spot = Spot::None;
+                    (Kind::Call, Version::ZERO, Bytes::default(), Bytes::default())
+                }
             };
             if let Spot::Overlay(o) = spot {
                 overlay.hold(o);

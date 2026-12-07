@@ -391,7 +391,7 @@ const MADE: u8 = 1 << 4;
 /// mask here, so a test pins them all.
 const fn reads(i: &Input<'_>) -> u8 {
     match i {
-        Input::Asks(_) | Input::HandIn(_) => ANSWERS | JUDGED,
+        Input::Asks(_) | Input::Call(_) | Input::HandIn(_) => ANSWERS | JUDGED,
         Input::Seal { .. } => BATCH,
         Input::Dropped { .. } | Input::Committed { .. } | Input::Lost => ANSWERS,
         Input::Apply(_) => MADE,
@@ -412,6 +412,7 @@ fn door(g: &mut Group, c: &mut Chunks, fx: &mut Effects, i: Input<'_>) {
 fn input_name(i: &Input<'_>) -> &'static str {
     match i {
         Input::Asks(_) => "Asks",
+        Input::Call(_) => "Call",
         Input::HandIn(_) => "HandIn",
         Input::Seal { .. } => "Seal",
         Input::Appended { .. } => "Appended",
@@ -536,7 +537,6 @@ fn verdict(v: kernel::Verdict) -> Verdict {
         kernel::Verdict::NoLeader => Verdict::NoLeader,
         kernel::Verdict::Call => Verdict::Call,
         kernel::Verdict::Dropped => Verdict::Dropped,
-        kernel::Verdict::Waits => Verdict::Waits,
     }
 }
 

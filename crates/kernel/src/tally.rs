@@ -196,6 +196,8 @@ pub struct Room {
     /// bytes. A take swaps the notices and their bytes with the caller's
     /// effects, so a check sums those too.
     pub window: u64,
+    /// The running calls (step D1).
+    pub calls: u64,
 }
 
 impl Room {
@@ -213,6 +215,7 @@ impl Room {
             + self.warm
             + self.share
             + self.window
+            + self.calls
     }
 }
 

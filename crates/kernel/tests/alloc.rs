@@ -32,14 +32,16 @@ extern crate alloc;
 use std::fs;
 use std::path::Path;
 
-/// The files a record runs through: the door, the judge, the open batch
-/// and the seal, the tail, the apply and the fold, the window and the
-/// take, and the tables they read and write.
+/// The files a record runs through: the door, the judge, a call's take
+/// and the calls that run, the open batch and the seal, the tail, the
+/// apply and the fold, the window and the take, and the tables they read
+/// and write.
 const FILES: &[&str] = &[
     "group.rs",
     "input.rs",
     "effect.rs",
     "judge.rs",
+    "calls.rs",
     "end.rs",
     "batch.rs",
     "tail.rs",

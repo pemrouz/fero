@@ -9,6 +9,7 @@
 use crate::apply::Room;
 use crate::batch::Open;
 use crate::big::Big;
+use crate::calls::Calls;
 use crate::chunks::{Chunks, Share};
 use crate::effect::Effects;
 use crate::index::Index;
@@ -72,6 +73,9 @@ pub struct Group {
     pub(crate) tail: Tail,
     /// The judge's warming room.
     pub(crate) warm: Warm,
+    /// The calls taken in the term this copy leads in whose run has not
+    /// ended (step D1).
+    pub(crate) calls: Calls,
     #[cfg(feature = "tally")]
     pub(crate) tally: Tally,
 }
@@ -107,6 +111,7 @@ impl Group {
             open: Open::default(),
             tail: Tail::default(),
             warm: Warm::default(),
+            calls: Calls::default(),
             #[cfg(feature = "tally")]
             tally: Tally::default(),
         }
@@ -122,6 +127,7 @@ impl Group {
         fx.clear();
         match i {
             Input::Asks(asks) => self.asks(c, asks, fx),
+            Input::Call(call) => self.call(&call, fx),
             Input::HandIn(bytes) => self.hand_in(c, bytes, fx),
             Input::Seal { clock } => self.seal(clock, fx),
             Input::Appended { index, term } => self.appended(index, term),
@@ -136,7 +142,8 @@ impl Group {
         }
     }
 
-    // Each input's function: the judge's in `judge.rs`, the seal's in
+    // Each input's function: the judge's in `judge.rs`, a call's in
+    // `calls.rs`, the seal's in
     // `batch.rs`, the apply's in `apply.rs`, a gain's, a loss's, a drop's
     // and a cut's in `lead.rs`, and the rest below. One not built yet names
     // the step of DESIGN 6 that builds it, and that step gives it its body.
@@ -157,9 +164,11 @@ impl Group {
     }
 
     /// E13: the take (`window.rs`): the window handed on, and the reads
-    /// as of the applied state from now.
+    /// as of the applied state from now. Each call taken since the last
+    /// take and still running goes up (`calls.rs`).
     fn take(&mut self, fx: &mut Effects) {
         self.window.take(fx);
+        self.calls.take(self.term, fx);
         self.taken = self.applied;
     }
 

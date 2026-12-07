@@ -326,7 +326,7 @@ impl Group {
             let (ty, bytes) = match r.kind {
                 Kind::Update(bytes) => (Type::Update, bytes),
                 Kind::Remove => (Type::Remove, false),
-                Kind::Nothing | Kind::Refusal(_) => continue,
+                Kind::Nothing | Kind::Refusal(_) | Kind::Call => continue,
             };
             let path = match Reader::new(span(e, r.path)).steps() {
                 Ok(p) => p,
@@ -531,12 +531,13 @@ fn span<'e>(e: Entry<'e>, b: TailBytes) -> &'e [u8] {
 /// The answer kept for a tail row's record, as [`kept`] gives it for the
 /// same record read from bytes.
 fn kept_of(kind: Kind, number: u64, v: Version, before: Version, index: u64) -> Kept {
-    let (code, version, current) = match kind {
-        Kind::Update(_) | Kind::Remove => (0, Some(v), None),
-        Kind::Nothing => (0, Some(before), None),
-        Kind::Refusal(code) => (code, None, (code == CONFLICT).then_some(before)),
+    let (code, version, current, skipped) = match kind {
+        Kind::Update(_) | Kind::Remove => (0, Some(v), None, false),
+        Kind::Nothing => (0, Some(before), None, false),
+        Kind::Refusal(code) => (code, None, (code == CONFLICT).then_some(before), false),
+        Kind::Call => (0, None, None, true),
     };
-    Kept::new(number, code, false, version, current, index)
+    Kept::new(number, code, skipped, version, current, index)
 }
 
 /// A record's row steps, its numbers and its change, or `None` for a
