@@ -540,7 +540,8 @@ rules, each written before its code.
   record, so it neither reads nor moves that stream's state. Else an
   outside ask could make a handler's write a repeat that is never
   logged, or be told a handler's record's answer. A plain write pays
-  one compare of its stream's id for it. The model takes such an ask
+  one test of its stream's id for it, 1.0 to 9.0 instructions a record
+  by how the bench is built (DESIGN 7.2). The model takes such an ask
   as any other; the world never sends one (DESIGN 2.5).
 - **Its answer** is an `Answer` like any other, with the call's reply
   token and copy number 0. `Effects::hands` names it by its place among
