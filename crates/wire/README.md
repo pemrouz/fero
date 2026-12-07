@@ -76,6 +76,17 @@ its reader, the room's type and its maker, and the deep compare
 past 16. An item is left out from its first line to the bracket that
 closes it, so the room's other methods, its push and its sort, are
 scanned.
+No read makes a room for keys of its own: such a room takes a block at
+the first wide object, and no caller could keep it warm. The scan refuses
+every way to make one in the files it reads, by the shape of the code.
+`Keys` is named only as the room a caller gives (`&mut Keys`), in a `use`
+line that gives it no second name, and at the head of its own `impl`; no
+line says `default` but the few the test lists, none of which makes a
+room; none says `mem::`; and the room's `impl` says `Self` only in its
+one maker. So `Keys::new()`, `Keys::default()`, `Default::default()`, a
+literal, `mem::take` and a second name for the type are all refused, and
+the test plants each to show it. The scan reads text, so a maker in a
+file it does not read is not seen.
 It checks that a writer given a buffer with room keeps the buffer's
 block and capacity, and that a warm room keeps its block across reads
 of objects 17, 40 and 300 keys wide and of objects within objects.
