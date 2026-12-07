@@ -33,7 +33,14 @@ fn picture_of(l: &mut Links, sub: u64, rows: &[(Vec<u8>, u64, Vec<u8>)]) -> Resu
 /// network taking it all, each frame read under the frame cap; and the
 /// longest message's bytes.
 fn all_of(l: &mut Links) -> Result<(Vec<Msg>, u64), String> {
+    all_parts(l).map(|(msgs, longest, _)| (msgs, longest))
+}
+
+/// As [`all_of`], with each message's bytes after its count, for a `SNAP`.
+#[allow(clippy::type_complexity)]
+fn all_parts(l: &mut Links) -> Result<(Vec<Msg>, u64, Vec<Option<u64>>), String> {
     let mut msgs = Vec::new();
+    let mut after = Vec::new();
     let mut longest = 0;
     for _ in 0..10_000 {
         let fx = seal(l);
@@ -46,6 +53,7 @@ fn all_of(l: &mut Links) -> Result<(Vec<Msg>, u64), String> {
                 while !r.is_done() {
                     let m = r.message().map_err(|e| format!("message: {e:?}"))?;
                     longest = longest.max(len64(m.body) + u64::from(wire::frame::MESSAGE_HEAD));
+                    after.push(if m.verb == SNAP { Some(after_count(m.flags, m.body)?) } else { None });
                 }
                 msgs.extend(decode(&b)?);
                 let mut fx2 = Effects::new();
@@ -54,10 +62,39 @@ fn all_of(l: &mut Links) -> Result<(Vec<Msg>, u64), String> {
             }
         }
         if !any {
-            return Ok((msgs, longest));
+            return Ok((msgs, longest, after));
         }
     }
     Err("the link never empties".into())
+}
+
+/// A `SNAP`'s bytes after its count: its piece and its rows.
+fn after_count(flags: u8, body: &[u8]) -> Result<u64, String> {
+    let mut r = wire::num::Reader::new(body);
+    let head = |r: &mut wire::num::Reader<'_>| -> Result<(), Refused> {
+        r.varint()?;
+        r.u16()?;
+        if flags & wire::flow::LAST != 0 {
+            r.slots(wire::cursor::Empty::Refused)?;
+        }
+        r.u32()?;
+        Ok(())
+    };
+    head(&mut r).map_err(|e| format!("snap head: {e:?}"))?;
+    Ok(len64(r.rest()))
+}
+
+/// Whether a part past the part cap holds one thing no cut makes smaller:
+/// a piece of one byte, a cut row's head with a first piece of one byte,
+/// or a whole row whose bytes are under two, so not cut.
+fn alone(m: &Msg) -> bool {
+    let Msg::Snap { rows, piece, head, .. } = m else { return false };
+    match (&rows[..], piece, head) {
+        ([], Some(p), None) => p.len() == 1,
+        ([], None, Some(h)) => h.3.len() == 1,
+        ([row], None, None) => row.2.len() < 2,
+        _ => false,
+    }
 }
 
 /// `subscribe.37`: a row larger than a part is cut. Its head and first
@@ -98,30 +135,43 @@ pub fn big_row_is_cut_across_parts() -> Result<(), String> {
     same("place", place, Some(vec![(a, 1), (b, 1), (c, 1)]))
 }
 
-/// Seeded pictures of rows of many sizes under part caps from 24 to 300
-/// bytes: each joins to its rows exactly, and no message holds more than
-/// its part cap of bytes after its head.
+/// Seeded pictures of rows of many sizes, values of one byte and keys
+/// near the cap among them, under part caps from 0 to 300 bytes: each
+/// joins to its rows exactly, and no part holds more than its part cap of
+/// bytes after its count, but a part of one thing no cut makes smaller.
 pub fn cut_rows_join_whatever_the_cap() -> Result<(), String> {
-    for seed in 1..=200u64 {
+    for seed in 1..=300u64 {
         let mut r = Seeds(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
-        let part_cap = 24 + r.below(277);
+        let part_cap = if seed <= 30 { seed - 1 } else { r.below(301) };
         let mut l = links_with(Dials { part_cap, ..Dials::default() });
         let n = 1 + r.below(8);
         let rows: Vec<(Vec<u8>, u64, Vec<u8>)> = (0..n)
             .map(|i| {
-                let v = if r.below(3) == 0 { int(i64::try_from(i).unwrap()) } else { bytes_value(r.below(900), 1) };
-                (key(&format!("k{i}")), 1 + r.below(300), v)
+                let v = match r.below(4) {
+                    0 => int(i64::try_from(i).unwrap()),
+                    1 => vec![0x01],
+                    _ => bytes_value(r.below(900), 1),
+                };
+                let long = if r.below(4) == 0 {
+                    "x".repeat(usize::try_from(r.below(part_cap + 16)).unwrap())
+                } else {
+                    String::new()
+                };
+                (key(&format!("k{i}{long}")), 1 + r.below(300), v)
             })
             .collect();
+        let at = format!("seed {seed}, cap {part_cap}");
         load(&mut l, &[(0, 0)]);
         sub(&mut l, L1, 1, &[]);
         picture_of(&mut l, 1, &rows)?;
-        let (msgs, longest) = all_of(&mut l)?;
-        let (got, _) = joined(&msgs, 1).map_err(|e| format!("seed {seed}, cap {part_cap}: {e}"))?;
-        same(&format!("seed {seed}, cap {part_cap}: rows"), got, rows)?;
-        // A head: the message's own 6 bytes, the sub number, the format and
-        // the count, and the place of one slot.
-        hold(longest <= part_cap + 32, &format!("seed {seed}, cap {part_cap}: a message of {longest} bytes"))?;
+        let (msgs, _, after) = all_parts(&mut l)?;
+        let (got, _) = joined(&msgs, 1).map_err(|e| format!("{at}: {e}"))?;
+        same(&format!("{at}: rows"), got, rows)?;
+        for (m, after) in msgs.iter().zip(after) {
+            if after.is_some_and(|a| a > part_cap) {
+                hold(alone(m), &format!("{at}: a part of {after:?} bytes after its count: {m:?}"))?;
+            }
+        }
     }
     Ok(())
 }

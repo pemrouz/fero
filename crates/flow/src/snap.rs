@@ -157,7 +157,9 @@ impl Picture<'_> {
             let left = whole - at;
             let rest = &value[ix64(at)..];
             self.piece = true;
-            if bytes_len(left) <= cap {
+            // The rest fits a part, or is one byte, which a part cap below
+            // 2 bytes cannot hold either way.
+            if bytes_len(left) <= cap || left < 2 {
                 put_piece(&mut self.links.rows, rest);
                 self.full();
                 return self.open();

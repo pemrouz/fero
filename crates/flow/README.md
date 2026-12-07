@@ -166,8 +166,10 @@ above.
 `tests/flow.rs` runs the F-flow event table (`tests/common/rows.rs`, the
 log read's rows in `tests/common/log.rs`, and question 27's in
 `tests/common/cut.rs`, which join each picture's cut rows as a client
-does, strictly, and run 200 seeded pictures of rows of many sizes under
-part caps from 24 to 300 bytes): each row a few inputs in one
+does, strictly, and run 300 seeded pictures of rows of many sizes, values
+of one byte and keys near the cap among them, under part caps from 0 to
+300 bytes, each part held to its cap but a part of one thing no cut makes
+smaller): each row a few inputs in one
 state and what flow must give, six of them byte for byte against `wire`'s
 golden files. One row runs 120 seeded rounds of batches, joins, partition
 links and the network taking a link's bytes, and checks that each
