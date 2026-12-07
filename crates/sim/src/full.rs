@@ -309,6 +309,8 @@ pub struct Counters {
     pub links_made: u64,
     pub links_broken: u64,
     pub feeds: u64,
+    /// Inputs waiting that went before a feed, its `Past`s past `past_cap`.
+    pub paced: u64,
     pub local_batches: u64,
     pub local_ends: u64,
     pub heal: u64,
@@ -526,7 +528,8 @@ impl FullWorld {
                 })
                 .collect()
         };
-        let Srv { node, tapes, out: nout, .. } = &mut self.servers[ix(server)];
+        let Srv { node, tapes, out: nout, queue, .. } = &mut self.servers[ix(server)];
+        let waiting = !queue.is_empty();
         let tape = tapes.last_mut().expect("a life has a tape");
         let len = len64(&tape.buf);
         tape.buf.reserve(ix64(room));
@@ -552,7 +555,7 @@ impl FullWorld {
         out.trace.u8(kind);
         out.trace.u64(tape.digest());
         let role = |l: u32| roles.get(&l).copied();
-        self.monitor.step(server, &seen, nout, node, &role);
+        self.monitor.step(server, &seen, waiting, nout, node, &role);
         self.handed(server, out);
     }
 
@@ -628,7 +631,15 @@ impl FullWorld {
             if !s.up || s.node.is_none() {
                 return;
             }
-            let feed = if s.queue.is_empty() || s.past_run < self.dials.past_cap { self.feed(server) } else { None };
+            let feed = if s.queue.is_empty() || s.past_run < self.dials.past_cap {
+                self.feed(server)
+            } else {
+                // The inputs waiting go first; count it when a feed waits too.
+                if self.feed(server).is_some() {
+                    self.counters.paced += 1;
+                }
+                None
+            };
             let next = match feed {
                 Some(i) => {
                     if let In::Past { batch, .. } = &i {
@@ -713,6 +724,7 @@ impl FullWorld {
 
     /// A Raft fact, as Node's input.
     fn fact(&mut self, server: u32, resource: [u8; 16], group: u16, f: &RaftFact, out: &mut Out<'_, Msg>) {
+        self.monitor.fact(server, (resource, group), f);
         let at = |first: u64| (resource, group, first);
         match f {
             RaftFact::Apply { entry, first } => {
@@ -1032,6 +1044,7 @@ impl FullWorld {
             let s = &mut self.servers[ix(server)];
             if let Some(id) = s.numbers.remove(&number) {
                 s.copies.retain(|c| c.group().0 != id);
+                self.monitor.copies_end(server, id);
             }
         }
         self.pump(server, out);
@@ -1141,6 +1154,7 @@ impl FullWorld {
             out.trace.varint(u64::from(server));
             out.trace.varint(u64::from(group));
             out.trace.varint(disk.last());
+            self.monitor.copy_starts(server, (id, group), disk.hard());
             let mut made = Made::default();
             let s = &mut self.servers[ix(server)];
             let jitter = jitter_seed(s.life_seed, &id, group);
@@ -1423,6 +1437,9 @@ fn seen<'a>(i: &NodeIn<'a>) -> Seen<'a> {
         NodeIn::Raft { resource, group, fact: Fact::Gained { term, .. } } => {
             Seen::Gained { resource: *resource, group: *group, term: *term }
         }
+        NodeIn::Sent { link, count } => Seen::Sent { link: *link, count: *count },
+        NodeIn::Log { read: LogRead::Past { batch, .. }, .. } => Seen::Log { past: Some(len64(batch)) },
+        NodeIn::Log { .. } => Seen::Log { past: None },
         _ => Seen::Other,
     }
 }
@@ -1485,7 +1502,7 @@ impl World for FullWorld {
         self.next_link = 0;
         self.clients.clear();
         self.clients.resize_with(ix(self.cfg.clients), Cli::default);
-        self.monitor.reset();
+        self.monitor.reset(self.dials.past_cap);
         self.readers.clear();
         self.counters = Counters::default();
         for t in &mut self.trap {
@@ -1509,6 +1526,7 @@ impl World for FullWorld {
             self.break_link(wl);
         }
         self.pump(server, out);
+        self.monitor.sents(server);
         let s = &mut self.servers[ix(server)];
         let sent: Vec<(u32, u64)> = s.sent.iter().filter(|(_, n)| **n > 0).map(|(l, n)| (*l, *n)).collect();
         s.sent.clear();
@@ -1528,6 +1546,14 @@ impl World for FullWorld {
             c.tick(&mut self.journals[ix(server)], &mut made);
             self.take_made(server, resource, group, made, out);
             self.pump(server, out);
+        }
+        // `leader`: with the queue empty, each copy's Node was last told
+        // what its Raft knows.
+        let s = &self.servers[ix(server)];
+        if s.queue.is_empty() {
+            for c in &s.copies {
+                self.monitor.raft_word(server, c.group(), c.raft_word());
+            }
         }
         self.dial_members(server, out);
     }
@@ -1658,6 +1684,7 @@ mod tests {
     use super::*;
     use crate::exec::Exec;
     use crate::full_client::{run_full_seed, Driver};
+    use kernel::flow::Dials;
 
     /// A client's events in the WASM export's form: its first is the up of
     /// the link it dialed, then the server's `HELLO` frame on it; the
@@ -1686,6 +1713,52 @@ mod tests {
         let f = frame::read(&b[5..], frame::CAP).expect("a frame");
         assert_eq!(f.messages().next().map(|m| m.verb), Some(frame::HELLO));
         assert!(!e.world_mut().client_next_bytes(client, &mut b) && b.is_empty(), "none left");
+    }
+
+    /// The log feed gives way to inputs waiting once `past_cap` bytes of
+    /// `Past` have gone in a row, and `world` holds it: a reader from 0
+    /// below a ring of one byte, made when the log holds batches, with
+    /// inputs waiting behind its call.
+    #[test]
+    fn the_log_feed_gives_way_to_inputs_waiting_past_past_cap() {
+        let cfg = FullConfig::SOLO;
+        let mut w = FullWorld::new(cfg);
+        w.set_dials(Dials { past_cap: 1, ring_cap: 1, ..Dials::default() });
+        let mut e = Exec::new(w);
+        let mut d = Driver::new(cfg);
+        e.begin(1, cfg.chaos);
+        d.reset(1);
+        let id = resource_id(PROJECT, "orders");
+        let batches = |w: &FullWorld| {
+            let disk = w.disks.get(0, id, 0);
+            disk.map_or(0, |k| (1..=k.last()).filter(|i| k.entry(*i).is_some_and(|e| !e.data.is_empty())).count())
+        };
+        while !(e.world().servers[0].up && batches(e.world()) >= 4) {
+            match e.step() {
+                crate::exec::Outside::End => panic!("the log of `orders` never held 4 batches"),
+                o => d.on(&mut e, o),
+            }
+        }
+        let slot = ["p0", "p1", "p2", "p3", "p4", "p5"]
+            .iter()
+            .map(|p| wire::slot::slot_of(p.as_bytes(), 4095))
+            .find(|s| *s < 2048)
+            .expect("a partition in group 0");
+        let zero = wire::Version::new(0, 0).expect("version 0");
+        let mut m = Vec::new();
+        wire::flow::put_sub(&mut m, 7, &id, wire::flow::WHOLE, wire::flow::LOG, 0, &[(slot, zero)], None)
+            .expect("a SUB writes");
+        let before = e.world().counters;
+        e.act(|w, out| {
+            w.node_step(0, NodeIn::Line(LineCall::Sub { link: 0, message: &m }), 256, out);
+            w.watch(0, &m);
+            for _ in 0..3 {
+                w.servers[0].queue.push_back(In::LinkDown { link: 1 << 20 });
+            }
+            w.pump(0, out);
+        });
+        let c = e.world().counters;
+        assert!(c.feeds - before.feeds >= 4 && c.paced - before.paced >= 2, "{before:?} {c:?}");
     }
 
     /// Each life's tape reads whole, its header naming the life and the

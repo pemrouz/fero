@@ -296,6 +296,15 @@ impl Copy {
         self.applied
     }
 
+    /// What this copy's Raft knows now: its hard state's term and its soft
+    /// state's leader, by server number (the `leader` monitor's).
+    #[must_use]
+    pub fn raft_word(&self) -> (u64, Option<u32>) {
+        let st = self.node.basic_status();
+        let lead = st.soft_state.lead;
+        (st.hard_state.get_term(), (lead != 0).then(|| u32::try_from(lead - 1).expect("a server")))
+    }
+
     /// The copy's state in words, for a seed that does not settle.
     #[must_use]
     pub fn describe(&self) -> alloc::string::String {

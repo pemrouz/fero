@@ -10,7 +10,14 @@
 //!   member link never goes out on one (one member hop); a Node never holds
 //!   two member links up to one peer.
 //! - `world`: a `LinkUp` whose `HELLO` names another project closes its
-//!   link in that step.
+//!   link in that step; the world's own inputs tell Node the truth: each
+//!   `Sent` gives the bytes Node handed out on its link since the last, as
+//!   counted here from `out.frames`, every link with bytes handed out gets
+//!   one before the next `Tick`, and no `Past` goes before another input
+//!   waiting once `past_cap` bytes of `Past` have gone in a row.
+//! - `leader`: a copy's first facts are fact 8, with its disk's term and no
+//!   leader, then `Committed` with its disk's commit index; after each
+//!   server tick, the last fact 8 given each copy is what its Raft knows.
 //! - `node-asks`: each write or hint Node reads on a client link gets one
 //!   `ANSWER` on that link, unless the link goes first; a forwarded one gets
 //!   it by the first `Tick` at or past its deadline; no `ANSWER` on a client
@@ -24,6 +31,7 @@
 //!
 //! `finish` is the world's own, at the end of a seed (`full.rs`).
 
+use crate::full_drive::RaftFact;
 use crate::lead_monitor::RaftMonitor;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -60,6 +68,27 @@ struct Life {
     hops: BTreeSet<HopKey>,
     /// Member links up, each its peer's member id.
     members: BTreeMap<u32, [u8; 16]>,
+    /// Bytes of `out.frames` handed out on each link the world knows, since
+    /// the last `Sent` the world owes for it.
+    handed: BTreeMap<u32, u64>,
+    /// Bytes each link's next `Sent` must give, from the world's last count
+    /// ([`Monitor::sents`]); a link closed since may get its `Sent` or not.
+    due: BTreeMap<u32, (u64, bool)>,
+    /// Bytes of `Past` given in a row.
+    past_run: u64,
+    /// Each copy's start and facts, by resource and group.
+    copies: BTreeMap<([u8; 16], u16), Told>,
+}
+
+/// What the `leader` monitor knows of one copy in one life.
+#[derive(Clone, Copy, Debug)]
+struct Told {
+    /// Its disk's term and commit index at its start.
+    start: (u64, u64),
+    /// Facts given since its start.
+    given: u32,
+    /// The last fact 8 given: the term and the leader.
+    last: Option<(u64, Option<u32>)>,
 }
 
 /// What the monitors read of a step's input, copied out of it before the
@@ -93,6 +122,14 @@ pub enum Seen<'a> {
         group: u16,
         term: u64,
     },
+    Sent {
+        link: u32,
+        count: u64,
+    },
+    /// A log read: a `Past`'s bytes, or none for a `LogFrom`.
+    Log {
+        past: Option<u64>,
+    },
     Other,
 }
 
@@ -109,6 +146,8 @@ pub struct Monitor {
     lives: BTreeMap<u32, Life>,
     raft: BTreeMap<([u8; 16], u16), RaftMonitor>,
     keys: Keys,
+    /// `Dials::past_cap` of the world's Nodes.
+    past_cap: u64,
     /// Counts for the seed line and the tests.
     pub counts: Counts,
 }
@@ -125,6 +164,12 @@ pub struct Counts {
     pub applies: u64,
     /// Journal pointers the `journal` monitor checked.
     pub pointers: u64,
+    /// `Sent`s checked against the bytes handed out.
+    pub sents: u64,
+    /// Copies whose last fact 8 was checked against their Raft after a tick.
+    pub leaders: u64,
+    /// Copies whose first two facts were checked.
+    pub starts: u64,
 }
 
 /// What a server must do with a frame on a link: close it, or keep it with
@@ -186,11 +231,83 @@ fn key_of(a: &wire::ask::Ask<'_>) -> HopKey {
 }
 
 impl Monitor {
-    /// A new seed.
-    pub fn reset(&mut self) {
+    /// A new seed, whose Nodes have `past_cap` as their dial.
+    pub fn reset(&mut self, past_cap: u64) {
         self.lives.clear();
         self.raft.clear();
+        self.past_cap = past_cap;
         self.counts = Counts::default();
+    }
+
+    /// The world counts the bytes handed out on each link of a server, for
+    /// the `Sent`s it gives before the next `Tick`: each must give what was
+    /// handed out on its link until now.
+    pub fn sents(&mut self, server: u32) {
+        let life = self.lives.entry(server).or_default();
+        for (link, n) in core::mem::take(&mut life.handed) {
+            if n > 0 {
+                life.due.entry(link).or_insert((0, false)).0 += n;
+            }
+        }
+    }
+
+    /// A copy starts on a disk of this term and commit index (`leader`).
+    pub fn copy_starts(&mut self, server: u32, group: ([u8; 16], u16), (term, commit): (u64, u64)) {
+        let t = Told { start: (term, commit), given: 0, last: None };
+        self.lives.entry(server).or_default().copies.insert(group, t);
+    }
+
+    /// A resource closed: its copies go.
+    pub fn copies_end(&mut self, server: u32, resource: [u8; 16]) {
+        if let Some(life) = self.lives.get_mut(&server) {
+            life.copies.retain(|(r, _), _| *r != resource);
+        }
+    }
+
+    /// A Raft fact the world hands a copy's Node (`leader`): its first two
+    /// are fact 8, with its disk's term and no leader, then `Committed` with
+    /// its disk's commit index.
+    ///
+    /// # Panics
+    /// `monitor: leader: ...` when they are not, or for a copy not started.
+    pub fn fact(&mut self, server: u32, (resource, group): ([u8; 16], u16), f: &RaftFact) {
+        let life = self.lives.entry(server).or_default();
+        let Some(t) = life.copies.get_mut(&(resource, group)) else {
+            panic!("monitor: leader: server {server} group {group}: a fact for a copy not started: {f:?}");
+        };
+        let (term, commit) = t.start;
+        let ok = match t.given {
+            0 => *f == RaftFact::Leader { term, leader: None },
+            1 => *f == RaftFact::Committed { index: commit },
+            _ => true,
+        };
+        assert!(
+            ok,
+            "monitor: leader: server {server} group {group}: a copy's start gives fact 8 of term {term} with no leader, then `Committed` at {commit}; fact {} was {f:?}",
+            t.given
+        );
+        if t.given == 1 {
+            self.counts.starts += 1;
+        }
+        t.given += 1;
+        if let RaftFact::Leader { term, leader } = f {
+            t.last = Some((*term, *leader));
+        }
+    }
+
+    /// After a server's tick, with its queue empty (`leader`): the last
+    /// fact 8 given the copy is what its Raft knows, its term and leader.
+    ///
+    /// # Panics
+    /// `monitor: leader: ...` when it is not.
+    pub fn raft_word(&mut self, server: u32, (resource, group): ([u8; 16], u16), raft: (u64, Option<u32>)) {
+        let life = self.lives.entry(server).or_default();
+        let told = life.copies.get(&(resource, group)).and_then(|t| t.last);
+        assert!(
+            told == Some(raft),
+            "monitor: leader: server {server} group {group}: Node was last told {told:?}, Raft says {raft:?}"
+        );
+        self.counts.leaders += 1;
     }
 
     /// A server's life ended: what it held open goes with it.
@@ -206,15 +323,31 @@ impl Monitor {
 
     /// Checks one Node step. `role` gives a link's role, none for a link the
     /// world does not know (a local link, or one already gone).
+    /// `waiting` says whether other inputs waited in the server's queue
+    /// when this one went.
     pub fn step(
         &mut self,
         server: u32,
         input: &Seen<'_>,
+        waiting: bool,
         out: &NodeOut,
         node: &Node,
         role: &dyn Fn(u32) -> Option<Role>,
     ) {
         let life = self.lives.entry(server).or_default();
+        match input {
+            Seen::Log { past: Some(n) } => {
+                assert!(
+                    !waiting || life.past_run < self.past_cap,
+                    "monitor: world: server {server}: a log read went before inputs waiting after {} bytes of `Past` in a row, past {}",
+                    life.past_run,
+                    self.past_cap
+                );
+                life.past_run += n;
+            }
+            Seen::Log { past: None } => {}
+            _ => life.past_run = 0,
+        }
         let closed: BTreeSet<u32> = out.closed.iter().map(|c| c.0).collect();
         let mut read_now: Vec<(u32, u64, HopKey)> = Vec::new();
         match input {
@@ -235,6 +368,18 @@ impl Monitor {
             Seen::LinkDown { link } => {
                 life.open.retain(|(l, _), _| l != link);
                 life.members.remove(link);
+                life.handed.remove(link);
+                if let Some(d) = life.due.get_mut(link) {
+                    d.1 = true;
+                }
+            }
+            Seen::Sent { link, count } => {
+                let want = life.due.remove(link).map_or(0, |d| d.0);
+                assert!(
+                    *count == want,
+                    "monitor: world: server {server} link {link}: `Sent` gives {count} bytes, {want} were handed out since the last"
+                );
+                self.counts.sents += 1;
             }
             Seen::Frame { link, bytes } => {
                 if let Some(r) = role(*link) {
@@ -287,6 +432,10 @@ impl Monitor {
                 }
             }
             Seen::Tick { ms } => {
+                if let Some((link, (n, _))) = life.due.iter().find(|(_, d)| !d.1) {
+                    panic!("monitor: world: server {server} link {link}: {n} bytes handed out had no `Sent` before the tick");
+                }
+                life.due.clear();
                 let now = *ms;
                 life.now = Some(now);
                 for o in life.open.values_mut() {
@@ -310,11 +459,14 @@ impl Monitor {
                     u64::from(server) + 1,
                 );
             }
-            Seen::Other => {}
+            Seen::Log { .. } | Seen::Other => {}
         }
 
         // What the step sent.
         for (link, f) in &out.frames {
+            if role(*link).is_some() {
+                *life.handed.entry(*link).or_insert(0) += crate::num::len64(f);
+            }
             let read = frame::read(f, frame::CAP).unwrap_or_else(|r| {
                 panic!("monitor: frames: server {server} sent link {link} a frame that does not read: {r:?}")
             });
@@ -396,6 +548,10 @@ impl Monitor {
         for (link, _) in &out.closed {
             life.open.retain(|(l, _), _| l != link);
             life.members.remove(link);
+            life.handed.remove(link);
+            if let Some(d) = life.due.get_mut(link) {
+                d.1 = true;
+            }
         }
         if let Seen::Tick { .. } = input {
             let now = life.now.unwrap_or(0);
