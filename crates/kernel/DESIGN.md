@@ -261,7 +261,7 @@ ModelPath's order, held under `writer-judging.7` *(checked: lead_path.rs `judge`
 3. `before` above the mark: `gap`, at once (`stream-numbers.6`);
 4. a live run of this writer's call to this partition: `retry`, at once (`stream-numbers.16`, stage D, last);
 5. a call: the take (stage D);
-6. the shape check: a field write to a row not there at the log end is refused `absent-row` (`judged-writes.6`);
+6. the shape check: *since V5-50* first a field write whose path steps below bytes by a name that is not an index or `length` at the log end, refused `bad-shape` (`shape-rule.3`, below); then a field write to a row not there at the log end, refused `absent-row` (`judged-writes.6`);
 7. the version guard against the log-end version, else (0, 0) (`judged-writes.1`);
 8. a remove of nothing: a record with no change, answered done with the row's version as it stands (`judged-writes.4`);
 9. the take: the slot's next sequence from the log end, the record into the open batch, the log-end facts set (place, or the overlay for a new key), a tail row pushed, the mark raised, the answer kept.
