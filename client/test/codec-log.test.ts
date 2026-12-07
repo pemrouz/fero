@@ -1,0 +1,231 @@
+// The codec's changes, records and batches (SHAPES 5), beyond the golden files: each writer's
+// refusals, the record's length at every size, and the order of the read's checks.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { Reader, Writer, type Why } from '../src/codec/num.ts'
+import { crc32 } from '../src/codec/crc.ts'
+import { type Change, type Step, putChange, readChange, putStep, putSteps, putKey, readKey } from '../src/codec/change.ts'
+import { switchOff, switchAllOn, offHits } from '../src/rule.ts'
+import { type LogRecord, putRecord, readRecord } from '../src/codec/record.ts'
+import { type Head, putBatch, readBatch } from '../src/codec/batch.ts'
+import { hex, bytes, refuses, readRefuses, write } from './bytes.ts'
+
+test('changes: the writer refuses what the read would refuse, and keeps its bytes', () => {
+  const c = (over: Partial<Change>): Change => ({ type: 'update', rows: ['u1'], path: [], at: null, value: 1, ...over })
+  const cases: [Change, Why][] = [
+    [c({ rows: [] }), 'EmptyKey'],
+    [c({ rows: [2 ** 53] }), 'StepTooBig'],
+    [c({ path: [-1] }), 'BadStep'],
+    [c({ path: [1.5] }), 'BadStep'],
+    [c({ type: 'move' as unknown as Change['type'] }), 'Unencodable'],
+    [c({ at: 2 ** 53 }), 'StepTooBig'],
+    [c({ rows: ['a' + String.fromCharCode(0xd800)] }), 'NotUtf8'],
+    [c({ value: 0.5 }), 'FloatNotYet'],
+  ]
+  for (const [change, why] of cases) {
+    const w = new Writer()
+    w.u8(1)
+    refuses(() => putChange(w, change), why)
+    assert.equal(w.n, 1)
+  }
+  refuses(() => putStep(new Writer(), true as unknown as string), 'BadStep')
+  const removed = write((w) => putChange(w, c({ type: 'remove', value: 'ignored' })))
+  assert.deepEqual(readChange(new Reader(removed), 'remove', false), { type: 'remove', rows: ['u1'], path: [], at: null, value: undefined })
+  const depth2: Change = { type: 'insert', rows: ['#groups', 7], path: ['m', 0], at: 2 ** 53 - 1, value: { a: [1, 'x'] } }
+  assert.deepEqual(readChange(new Reader(write((w) => putChange(w, depth2))), 'insert', true), depth2)
+})
+
+const rec = (over: Partial<LogRecord> = {}, change: Partial<Change> = {}): LogRecord => ({
+  seq: 5, more: new Uint8Array(0), tail: new Uint8Array(0),
+  body: { kind: 'change', numbers: { stream: 9n, number: 3, floor: 2 }, change: { type: 'update', rows: ['u1'], path: ['name'], at: null, value: 'ab', ...change } },
+  ...over,
+})
+
+test('records: the length is right at every size, in a writer of any room', () => {
+  for (const room of [0, 1, 3, 64]) {
+    for (let n = 0; n < 300; n += 1) {
+      const r = rec({}, { value: 'x'.repeat(n) })
+      const w = new Writer(room)
+      w.u8(0xee)
+      putRecord(w, r)
+      const b = w.copy()
+      const reader = new Reader(b, 1)
+      assert.deepEqual(readRecord(reader), r, `a text of ${n}, room ${room}`)
+      assert.ok(reader.done())
+      assert.equal(b[0], 0xee)
+    }
+  }
+})
+
+test('records: more flags, a tail, a wide stream and the skipped kinds round trip', () => {
+  const r1 = rec({ more: bytes('8101'), tail: bytes('aabb') })
+  r1.body = { kind: 'change', numbers: { stream: 2n ** 64n - 1n, number: 2 ** 53 - 1, floor: 0 }, change: { type: 'remove', rows: [1, 'b'], path: [], at: null, value: undefined } }
+  const r2: LogRecord = { seq: 2 ** 53 - 1, more: new Uint8Array(0), body: { kind: 'skipped', code: 6, bits: 0x61 }, tail: bytes('0102') }
+  const r3: LogRecord = { seq: 0, more: new Uint8Array(0), body: { kind: 'outcome', numbers: { stream: 1n, number: 1, floor: 1 }, rows: ['eu', 'u1'], outcome: { kind: 'call-taken' } }, tail: new Uint8Array(0) }
+  for (const r of [r1, r2, r3]) assert.deepEqual(readRecord(new Reader(write((w) => putRecord(w, r)))), r)
+})
+
+test('records: the writer refuses what the read would refuse', () => {
+  const cases: [LogRecord, Why][] = [
+    [rec({ seq: 2 ** 53 }), 'UnsafeNumber'],
+    [rec({ seq: -1 }), 'Unencodable'],
+    [rec({ more: bytes('00') }), 'EmptyFlags'],
+    [rec({ more: bytes('81') }), 'Unencodable'],
+    [rec({ more: bytes('0101') }), 'Unencodable'],
+    [{ ...rec(), body: { kind: 'skipped', code: 3, bits: 0 } }, 'MustUnderstand'],
+    [{ ...rec(), body: { kind: 'outcome', numbers: { stream: 1n, number: 1, floor: 1 }, rows: ['u1'], outcome: { kind: 'refusal', code: 0 } } }, 'BadOutcome'],
+    [{ ...rec(), body: { kind: 'outcome', numbers: { stream: 1n, number: 1, floor: 1 }, rows: [], outcome: { kind: 'nothing' } } }, 'EmptyKey'],
+    [{ ...rec(), body: { kind: 'change', numbers: { stream: 2n ** 64n, number: 1, floor: 1 }, change: { type: 'update', rows: ['u'], path: [], at: null, value: 1 } } }, 'Unencodable'],
+    [{ ...rec(), body: { kind: 'change', numbers: { stream: 5 as unknown as bigint, number: 1, floor: 1 }, change: { type: 'update', rows: ['u'], path: [], at: null, value: 1 } } }, 'Unencodable'],
+    [{ ...rec(), body: { kind: 'change', numbers: { stream: 1n, number: 2 ** 53, floor: 1 }, change: { type: 'update', rows: ['u'], path: [], at: null, value: 1 } } }, 'UnsafeNumber'],
+  ]
+  for (const [r, why] of cases) {
+    const w = new Writer()
+    w.u8(3)
+    refuses(() => putRecord(w, r), why)
+    assert.equal(w.n, 1)
+  }
+})
+
+test('records: a mark is not taken yet, and a number past 2^53 is refused only after wire\'s checks', () => {
+  const plain = write((w) => putRecord(w, rec()))
+  const marked = plain.slice()
+  marked[1] = (marked[1] as number) | 0x40
+  readRefuses(marked, readRecord, 'MarkNotYet')
+  // A bare mark with its mark bit: read up to the mark, then not taken yet; without it, BadKind.
+  const bare = write((w) => putRecord(w, rec()))
+  bare[1] = 0x48
+  readRefuses(bare, readRecord, 'MarkNotYet')
+  bare[1] = 0x08
+  readRefuses(bare, readRecord, 'BadKind')
+  // A slot sequence of 2^53: wire takes it; the client refuses it by its own name.
+  const wide = (tail: string): Uint8Array => {
+    const inner = write((w) => { w.u8(0); w.varintBig(2n ** 53n); w.u64(9n); w.varint(1); w.varint(1); w.raw(bytes(tail)) })
+    return write((w) => { w.varint(inner.length); w.raw(inner) })
+  }
+  readRefuses(wide('0101027531' + '00' + '01'), readRecord, 'UnsafeNumber')
+  // The same, with a bad value after it: wire's name wins.
+  readRefuses(wide('0101027531' + '00' + '0c'), readRecord, 'BadTag')
+  readRefuses(bytes('031c0000'), readRecord, 'MustUnderstand')
+  readRefuses(bytes('02' + '0000'), readRecord, 'PastEnd')
+})
+
+const head: Head = { resource: new Uint8Array(16).fill(1), group: 3, term: 2, base: 5, time: 1700000000000 }
+
+test('batches: a round trip of many records, and a batch written after other bytes', () => {
+  const records = Array.from({ length: 40 }, (_, i) => rec({ seq: i }, { value: 'v'.repeat(i * 7) }))
+  const w = new Writer(0)
+  w.raw(bytes('abcd'))
+  putBatch(w, head, records)
+  const entry = w.copy().subarray(2)
+  assert.deepEqual(readBatch(entry), { head, records })
+  const empty = write((x) => putBatch(x, head, []))
+  assert.equal(empty.length, 55)
+  assert.deepEqual(readBatch(empty), { head, records: [] })
+})
+
+test('batches: the writer refuses a head it cannot write, and the read keeps wire\'s order', () => {
+  for (const [h, why] of [
+    [{ ...head, resource: new Uint8Array(15) }, 'Unencodable'],
+    [{ ...head, group: 65536 }, 'Unencodable'],
+    [{ ...head, term: 2 ** 53 }, 'UnsafeNumber'],
+    [{ ...head, time: -1 }, 'Unencodable'],
+  ] as [Head, Why][]) {
+    const w = new Writer()
+    w.u8(1)
+    refuses(() => putBatch(w, h, [rec()]), why)
+    assert.equal(w.n, 1)
+  }
+  const fix = (b: Uint8Array): Uint8Array => {
+    const n = b.length - 4
+    new DataView(b.buffer, b.byteOffset).setUint32(n, crc32(b, 0, n), true)
+    return b
+  }
+  // A term of 2^53, and a record with a bad tag: wire's name first.
+  const wide = write((w) => putBatch(w, head, [rec()]))
+  new DataView(wide.buffer).setUint32(26, 0x200000, true)
+  refuses(() => readBatch(fix(wide.slice())), 'UnsafeNumber')
+  const bent = wide.slice()
+  bent[bent.length - 8] = 0x0c
+  refuses(() => readBatch(fix(bent)), 'BadTag')
+  refuses(() => readBatch(bytes('0000')), 'PastEnd')
+  // A record's slot sequence of 2^53 in a batch: refused once the batch's records all read.
+  const wideRecord = write((w) => putBatch(w, head, [rec({ seq: 2 ** 53 - 1 }), rec()]))
+  const at = 51 + 2 // the head, then the record's length and kind
+  assert.equal(hex(wideRecord.subarray(at, at + 8)), 'ffffffffffffff0f')
+  wideRecord[at + 7] = 0x10
+  refuses(() => readBatch(fix(wideRecord.slice())), 'UnsafeNumber')
+  wideRecord[wideRecord.length - 8] = 0x0c
+  refuses(() => readBatch(fix(wideRecord)), 'BadTag')
+  // The head's resource id is a copy, never a view of the entry.
+  const entry = write((w) => putBatch(w, head, []))
+  const got = readBatch(entry)
+  entry[4] = 9
+  assert.equal(got.head.resource[0], 1)
+  const unfixed = write((w) => putBatch(w, head, [rec()]))
+  unfixed[30] = (unfixed[30] as number) ^ 1
+  refuses(() => readBatch(unfixed), 'BadCrc')
+})
+
+test('changes: each key writer leaves the writer as it was when it refuses, and a refused key read leaves its output', () => {
+  const lone = 'a' + String.fromCharCode(0xd800)
+  const cases: Array<[(w: Writer) => void, string]> = [
+    [(w) => putStep(w, lone), 'NotUtf8'],
+    [(w) => putSteps(w, ['a', -1]), 'BadStep'],
+    [(w) => putKey(w, ['a'], [2 ** 53]), 'StepTooBig'],
+    [(w) => putKey(w, ['a', lone], []), 'NotUtf8'],
+  ]
+  for (const [put, why] of cases) {
+    const w = new Writer()
+    w.raw(bytes('aabbcc'))
+    refuses(() => put(w), why as never)
+    assert.equal(hex(w.bytes()), 'aabbcc')
+  }
+  const out: { rows: Step[], path: Step[] } = { rows: ['kept'], path: ['kept'] }
+  readRefuses(bytes('0101016102'), (r) => readKey(r, out), 'PastEnd')
+  assert.deepEqual(out, { rows: ['kept'], path: ['kept'] })
+})
+
+test('records: kinds 3, 4 and 7 and change type 3 must be understood, in wire\'s order', () => {
+  for (const kind of [0x0c, 0x10, 0x1c, 0x03, 0x07, 0x17]) readRefuses(bytes('03' + hex(Uint8Array.of(kind)) + '0000'), readRecord, 'MustUnderstand')
+  // An outcome with change type 3: the type is read first, as wire reads it.
+  readRefuses(bytes('03' + '07' + '0000'), readRecord, 'MustUnderstand')
+})
+
+test('C-codec: subscribe.42 switched off steps over a must-understand code, and on refuses it', () => {
+  const kind3 = bytes('04' + '0c' + '05' + 'aabb')
+  try {
+    switchOff('subscribe.42')
+    const r = new Reader(kind3)
+    assert.deepEqual(readRecord(r).body, { kind: 'skipped', code: 3, bits: 0 })
+    assert.ok(r.done())
+    assert.ok(offHits() > 0, 'the marker was not reached')
+  } finally { switchAllOn() }
+  readRefuses(kind3, readRecord, 'MustUnderstand')
+})
+
+test('records: a number or floor of 2^53 or more is refused UnsafeNumber', () => {
+  const wide = (number: bigint, floor: bigint): Uint8Array => {
+    const inner = write((w) => { w.u8(0); w.varint(5); w.u64(9n); w.varintBig(number); w.varintBig(floor); w.raw(bytes('0101027531' + '00' + '01')) })
+    return write((w) => { w.varint(inner.length); w.raw(inner) })
+  }
+  readRefuses(wide(2n ** 53n, 1n), readRecord, 'UnsafeNumber')
+  readRefuses(wide(1n, 2n ** 53n), readRecord, 'UnsafeNumber')
+  assert.equal((readRecord(new Reader(wide(2n ** 53n - 1n, 2n ** 53n - 1n))).body as { numbers: { floor: number } }).numbers.floor, 2 ** 53 - 1)
+})
+
+test('records: a mark is refused where wire reads it, after the numbers', () => {
+  const b = write((w) => putRecord(w, rec()))
+  b[1] = (b[1] as number) | 0x40
+  const cut = b.slice(0, 6)
+  cut[0] = 5
+  readRefuses(cut, readRecord, 'PastEnd')
+})
+
+test('records: the tail and the more flags are copies, never views of the frame', () => {
+  const frame = write((w) => putRecord(w, rec({ more: bytes('01'), tail: bytes('aabb') })))
+  const got = readRecord(new Reader(frame))
+  frame.fill(0)
+  assert.equal(hex(got.tail), 'aabb')
+  assert.equal(hex(got.more), '01')
+})

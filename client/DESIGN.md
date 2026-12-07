@@ -48,10 +48,11 @@ This page designs slice 1a's client and the live link, both halves, before their
 
 ```
 client/src/   index.ts (the open)  client.ts (step object)  world.ts (clock, ids, sockets, timers)
-              rule.ts (marker)  fault.ts (fault printer)  data.ts (the one seam onto data 5)
+              rule.ts (marker)  rule-env.ts (RULE_OFF, loaded by a runner)  fault.ts (fault printer)
+              data.ts (the one seam onto data 5)
               lens write session route lease call link select fold connect get positions error
-              codec/ num text crc version slot value change record frame ask answer flow
-client/test/  node --test; golden.test.ts reads crates/wire/golden
+              codec/ num text crc version slot value change record batch frame ask answer flow
+client/test/  node --test; golden.test.ts reads crates/wire/golden; walls.ts checks section 1's walls
 crates/flow/  lib.rs (the door)  subs.rs  ring.rs  delta.rs  snap.rs  log.rs  queue.rs
 crates/wire/  new: frame.rs, link.rs, flow.rs; ask.rs grows to the whole ASK and ANSWER
 ```
@@ -181,7 +182,7 @@ Refused where issued, with a hint naming its slice and an 11.7 code that fits (t
 | SHAPES | Writes | Reads |
 |---|---|---|
 | 1, 3 | all; a version's text with its length character | all, strictly |
-| 4 | every tag; a non-integer number as tag 6, from B11 *(checked: kernel DESIGN 2.5)* | every tag |
+| 4 | every tag but 6: a number that is not a whole number of i32 (a fraction, -0, or one past i32, such as a time in milliseconds) is refused by name until B11 brings tag 6 *(checked: kernel DESIGN 2.5)* | every tag but 6, refused the same way |
 | 5.1, 5.2 | a change, inside an `ASK`; depth-2 keys for a system resource | kinds 0 to 2, bit 6, a bare mark's slot (the deriver's E2, E3); steps over 5 and 6; stops at must-understand |
 | 7.1 to 7.3 | frames, `HELLO` | frames, `HELLO` |
 | 7.5 | `ASK` kinds 1, 2 and 5: fields 1 to 3, 5 to 10, 12 to 15, 18; 4 on a resource's first `ASK` on a link; 11 = 0; 13 = 1, or 0 for a hint; a marked write and a bare mark as the deriver's E5 draws them | `ANSWER` fields 1 to 10 and 12 |
@@ -287,7 +288,7 @@ Timed: a version's text read at epoch 0 and at a raised epoch, in TypeScript, ag
 
 The kernel's page's twelve (its 5.4), the server page's, and:
 
-18. `node --test --experimental-strip-types client/test` ends with no failure; section 1's walls are in it, beside spec/RECORDER.md's clock lint.
+18. `node --test --experimental-strip-types 'client/test/*.test.ts'` ends with no failure (Node 22 takes no folder there); section 1's walls are in it, beside spec/RECORDER.md's clock lint, which it runs. And `node tools/typecheck.mjs client` ends `ok typecheck`: a strict check by TypeScript's `tsc`, which allows only syntax Node's type stripping can erase; the server page's gate 15 uses the same tool.
 19. The codec guard's first half (3.3), over the golden files of the forms built so far: C2, C2m and C3 each add theirs to the list.
 20. Touched TypeScript rules bite: for each id whose `rule(…)` a diff adds or moves, its event table or the seeds with `RULE_OFF=<id>[:rust|:ts]` go red (the kernel's gate 10's twin, in the server page's gate 17's form).
 21. `flow` rides the kernel's gates 1, 2, 4, 7 and 10; `tools/kernel-switch.mjs` sees it in the kernel's graph, where its `switch` must be off (kernel DESIGN 1.3).
@@ -304,7 +305,7 @@ Small commits, each green on 5.6. Sizes are lines with tests, guesses.
 | C2 | codec: numbers to batch (SHAPES 1 to 5) with depth-2 keys, and an ask's writes (7.5 fields 14, 15); the five mark files skipped | C1 | gate 19 on 103 files *(counted: 95 of SHAPES 1 to 5, 8 `ask-write` and `bad-ask`)* | 1,100 |
 | W1 | `wire`: frame, `HELLO`, `PING`, `ASK` with the hint, `ANSWER`, `SUB`, `SNAP`, `DELTA`, `END`, CRC combine, goldens | S0.1; beside the deriver's M1 (shared goldens) | `wire`'s goldens, fuzz | 1,200 |
 | C2m | codec: bit 6, a bare mark's slot and ask | the deriver's M1 | gate 19 on M1's files | 150 |
-| C3 | codec: frames and messages | W1 | gate 19 on W1's files | 600 |
+| C3 | codec: frames and messages, and the cursor (SHAPES 3.3) | W1 | gate 19 on W1's files | 600 |
 | C4 | lens, writes, sessions and caller-supplied streams, routing, the call, errors, the open, on a scripted server | C2, C3 | C-open, C-write, C-answer, C-link; CL1, CL2 | 1,500 |
 | F1 | `flow`: both modes, the ring, the queue, the link step, its `rule!` sites | W1 | F-flow; CL4, CL5 | 1,500 |
 | C5 | selections, fold, commit objects, `connect`, `get` | C3; `data` 5's pre-release (`lane()` with versions, the version column) | C-select, C-fold; CL3, CL6 | 1,300 |
@@ -312,6 +313,8 @@ Small commits, each green on 5.6. Sizes are lines with tests, guesses.
 | C7 | the lease: register, renews, a lapse's `conflict`, on a scripted server | C4; the client model's lapse | C-open's renews, C-answer's lapse | 300 |
 | C8 | the call through the stack | the kernel's stage D (D4 after card 0009); the server page's S7 | call seeds; CL7 | 300 |
 | C9 | `lapse` in the world; 5.4's plants; Porcupine on every seed; the 1,000-seed reading | C6 to C8; the server page's S5b, which takes C7; the client model | `lapse`, M-lease; 5.4 caught; reach counts | 500 |
+
+**Where the build is.** C1 is done (2026-12-07): `client/package.json` and `tsconfig.json`; `rule.ts`, P6's marker as it was, and `rule-env.ts`, which reads `RULE_OFF=<id>[:rust|:ts]` and switches the TypeScript half unless the suffix is `:rust`; `world.ts`, the one file with the wall clock, a clock that never goes back, random bytes and a live timer: under a world the clocks are the world's and the bytes the seed's, and the timer is refused, as the world's runner steps each process; `seeded`, the bytes a seed below 2^64 gives, each call's bytes running on from the last's; `fault.ts`, the fault printer, which reads a stack to find the app's place for the first 64 faults of a place and kind, then for one in 64 picked by a hash of the count so a second bug's throws cannot all miss, and prints a value it cannot read once a place; the walls of section 1 as `client/test/walls.ts`, reading every folder, a name after a dot or as a string's whole text, and only plain import paths, each planted break caught; and `tools/typecheck.mjs`. `world.2`'s marker is the server page's (its J11), so C1 leaves its site in `world.ts` to that page's step. The recorder's clock lint (spec/RECORDER.md 2.9) is in force over `client/src`, and gate 18 runs it. C1 is about 1,050 lines with tests, against the guess of 300: the walls and the printer's cases took most. C2 is done (2026-12-07): the codec in `client/src/codec/`, SHAPES 1, 2, 3.1, 3.2, 4 and 5 and an ask's write, each file the twin of `wire`'s, with `batch.ts` beside `record.ts` as `wire` keeps its own; the cursor (SHAPES 3.3) goes to C3, beside W1's goldens for it. Gate 19 checks 103 golden files and skips the five with the draft's mark fields. Its reads refuse with `wire`'s names in `wire`'s order; the client's own names are `UnsafeNumber` (a slot sequence, number, floor, term, base or time of 2^53 or more, refused only once every check `wire` makes has passed), `MarkNotYet` (bit 6, until C2m, raised where `wire` starts to read the mark, so a mark cut short is `MarkNotYet` where `wire` says `PastEnd`), `Unencodable` and `BadVersionText`. Its writers refuse what its reads refuse, a key's step included (`BadStep`, `StepTooBig`), and leave the writer as it was. `subscribe.42`'s codec half has its marker in `record.ts`: a must-understand change type or record kind ends the read with `MustUnderstand`, and with the rule switched off the record is skipped, which `codec-log.test.ts` checks (gate 20). E-62's bench is `client/bench/version-text.ts`: a text made and read back at epoch 0, at epochs 1,000 and 65,535, and at those two in turn, as a client with two groups meets them, its worst line against the 50 ns bar. Its readings, on a cloud box and so provisional (V5-47), miss: about 35 to 60 ns made at every line, 20 to 30 read at epoch 0, and 55 to 75 read at a raised epoch, the worst line, where a text made the old way, a digit at a time, took 300 ns. Question 7 stays open until a reading on the owner's machine. C2 is 1,510 lines and 922 of tests, against the guess of 1,100 with tests.
 
 Other pages wait here on F1, for the deriver's read (its R4), and on C4, for own asks (the server page's S5a, the deriver's R1), which need a session's id and stream code, not its lease (pick 13); and on C7, for a server life's lease (the server page's S5b). **The client model** (spec/slices.json: a stall check, a lapse not yet committed, two resources on one link) runs outside this page. Two resources on one link must pass before C6 merges; if not, a link per resource, and only C3, C4's open and F1 change. The lapse must pass before C7; if not, the server page's step changes, not the client's.
 
@@ -331,6 +334,7 @@ Other pages wait here on F1, for the deriver's read (its R4), and on C4, for own
 3. Whether writes wait for the lease's commit: the `#sessions` majority model (BUILD 5 item 12).
 4. A number step in a key the client reads: no TypeScript writer makes one; the client ends the selection with a named fault until question 34 settles.
 5. Porcupine's cost a seed, measured at C9.
+6. SHAPES 4's encoder that builds one function per list of keys: closed for slice 1 by SHAPES 4, which now says slice 1's codec loops over a value's keys, as the clock lint refuses code made from text. The client's codec speed is advisory in slice 1 (BUILD 3.4).
 
 ### 7.3 Owner points
 
