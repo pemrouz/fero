@@ -1,6 +1,8 @@
-// CRC-32/IEEE (SHAPES 1, 5.3): the reflected polynomial 0xedb88320, starting at all ones and
-// ending with all bits flipped. Slice-by-8, as wire's crc.rs, its eight tables made once at
-// load. The check value of "123456789" is 0xcbf43926.
+// CRC-32/IEEE (SHAPES 1, 5.3, 7.1): the reflected polynomial 0xedb88320, starting at all ones
+// and ending with all bits flipped. Slice-by-8, as wire's crc.rs, its eight tables made once at
+// load. The check value of "123456789" is 0xcbf43926. wire's `combine`, which joins two CRCs
+// without reading the bytes again, serves a server's fan-out, so the client leaves it out
+// (client DESIGN 3.3, C3's picks).
 
 const T = new Int32Array(256 * 8)
 for (let n = 0; n < 256; n++) {
@@ -17,8 +19,15 @@ for (let n = 0; n < 256; n++) {
 }
 
 /** The CRC of `b[from..to]`, as an unsigned number. */
-export const crc32 = (b: Uint8Array, from = 0, to = b.length): number => {
-  let c = ~0
+export const crc32 = (b: Uint8Array, from = 0, to = b.length): number => crcUpdate(0, b, from, to)
+
+/**
+ * A CRC carried on over more bytes: given `crc`, the CRC of some bytes, the CRC of those bytes
+ * then `b[from..to]`. A frame's checksum covers its header's first eight bytes and then its
+ * messages (SHAPES 7.1 field 5), with the checksum's own four bytes between them left out.
+ */
+export const crcUpdate = (crc: number, b: Uint8Array, from = 0, to = b.length): number => {
+  let c = ~crc
   let i = from
   for (; i + 8 <= to; i += 8) {
     const lo = c ^ ((b[i] as number) | ((b[i + 1] as number) << 8) | ((b[i + 2] as number) << 16) | ((b[i + 3] as number) << 24))
