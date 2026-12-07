@@ -1,0 +1,3 @@
+= {"form":"value","refused":"PastEnd"}
+06                    # SHAPES 4 tag 6 float
+00 00 00 00 00 f8 3f  # SHAPES 4 float: 7 of its 8 bytes, then the bytes end: refused

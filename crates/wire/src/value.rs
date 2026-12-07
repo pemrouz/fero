@@ -7,7 +7,7 @@
 //! | 3 | false | none |
 //! | 4 | true | none |
 //! | 5 | int | a `varint` through zigzag: a whole number of `i32`, never -0 |
-//! | 6 | float | 8 bytes, IEEE 754: refused by name until step B11 |
+//! | 6 | float | 8 bytes, IEEE 754, least significant byte first; one form for a NaN |
 //! | 7 | text | `text` |
 //! | 8 | object | a `varint` count, then each key as `text` and its value, in the order written |
 //! | 9 | array | a `varint` count, then each value |
@@ -16,10 +16,17 @@
 //! An object's keys stay in the order JavaScript gave them, and a new key
 //! goes after the others (SHAPES 4, question 2).
 //!
-//! Tags 9 and 10 come here, in step A3, though the kernel's design had them
+//! Tags 9 and 10 came here in step A3, though the kernel's design had them
 //! wait for step B11 with the float: the edits' laws (`edit.rs`) spread
 //! bytes into keys and stop below an array, and their tests need values
-//! that hold both. The float alone still waits.
+//! that hold both. The float came at step B11.
+//!
+//! **The float holds no float.** The crate has no float type: a float is
+//! its 8 bytes, read as a `u64` of bits, and its checks read the bits as
+//! bits. Its one legal form (SHAPES 4) makes two values held by value the
+//! same by `Object.is` exactly when their bytes are the same: a NaN is
+//! legal only as [`NAN`], so any two NaNs have the same bytes, and -0 is a
+//! float where 0 is an int, so the two never have the same bytes.
 //!
 //! **One legal form.** A value has one form in bytes, so a strict read shows
 //! bytes canonical (SHAPES 1). The strict read, [`Reader::value`], refuses
@@ -27,8 +34,10 @@
 //! - a tag SHAPES 4 does not give, 0 or 11 and up ([`Refused::BadTag`]).
 //!   Tags 11 to 13 are kept by name with no layout yet, and every value tag
 //!   must be understood (SHAPES 11.2), so all of them are refused here;
-//! - a float ([`Refused::FloatNotYet`]). Its own commit, step B11, brings
-//!   it, with its rule that a whole number of `i32` other than -0 is an int;
+//! - a float that holds a whole number of `i32` other than -0
+//!   ([`Refused::IntAsFloat`]): tag 5 is its one legal form;
+//! - a NaN in other bits than [`NAN`] ([`Refused::OtherNan`]): `Object.is`
+//!   reads any two NaNs as the same, so a NaN has one form;
 //! - an int past `i32` ([`Refused::IntTooBig`]): JavaScript's encoder writes
 //!   such a number as a float;
 //! - an object that names one key twice ([`Refused::DuplicateKey`]): a
@@ -53,8 +62,10 @@
 //! [`equals`] compares two values deeply, an object's keys in any order, as
 //! the `equals` guard does (`field-guards.1`). [`by_value`] says whether
 //! JavaScript compares a value by what it holds, as `Object.is` does, which
-//! the edits need. [`find_tag`] finds a tag at any depth of a value: the
-//! judge refuses tags 6, 9 and 10 until step B11, wherever they sit.
+//! the edits need. [`Reader::value_tags`] reads a value and says which
+//! tags it holds, at any depth, from the same walk: a change keeps them
+//! ([`crate::change::Change::holds`]), so the kernel knows whether a value
+//! holds bytes with no second walk.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -73,7 +84,7 @@ pub const FALSE: u8 = 3;
 pub const TRUE: u8 = 4;
 /// Tag 5: a whole number of `i32`, as a `varint` through zigzag.
 pub const INT: u8 = 5;
-/// Tag 6: a float. Refused by name until step B11.
+/// Tag 6: a float, its 8 bytes of IEEE 754 as a `u64`.
 pub const FLOAT: u8 = 6;
 /// Tag 7: a `text`.
 pub const TEXT: u8 = 7;
@@ -83,6 +94,17 @@ pub const OBJECT: u8 = 8;
 pub const ARRAY: u8 = 9;
 /// Tag 10: `bytes`.
 pub const BYTES: u8 = 10;
+
+/// The one legal form of a NaN (SHAPES 4): the quiet NaN, its sign clear,
+/// with no payload.
+pub const NAN: u64 = 0x7ff8_0000_0000_0000;
+
+/// A float's exponent bits, and the exponent of 1 in them.
+const EXP_BITS: u64 = 0x7ff;
+const EXP_ONE: u64 = 1023;
+
+/// A float's fraction: its low 52 bits.
+const FRACTION: u64 = (1 << 52) - 1;
 
 /// The most objects and arrays a value holds one inside another (SHAPES 1).
 /// A scalar nests 0 deep, `{}` and `[1]` 1 deep, `{"a": []}` 2 deep.
@@ -96,9 +118,9 @@ const FEW_KEYS: u32 = 16;
 
 /// A value as a tree, to write and to read back whole.
 ///
-/// The type cannot hold a float, and an int is an `i32`. It can hold a key
-/// twice, or nest deeper than [`DEPTH_MAX`]: [`put_value`] writes those
-/// bytes, and the strict read refuses them.
+/// An int is an `i32`, and a float its bits. It can hold a key twice, nest
+/// deeper than [`DEPTH_MAX`], or hold a float in a form that is not legal:
+/// [`put_value`] writes those bytes, and the strict read refuses them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Value {
     /// Tag 1.
@@ -109,6 +131,8 @@ pub enum Value {
     Bool(bool),
     /// Tag 5.
     Int(i32),
+    /// Tag 6: the float's bits, as `f64::to_bits` gives them.
+    Float(u64),
     /// Tag 7.
     Text(String),
     /// Tag 8: the fields, in their order.
@@ -129,6 +153,10 @@ pub fn put_value(out: &mut Vec<u8>, v: &Value) {
         Value::Int(n) => {
             out.push(INT);
             put_int(out, i64::from(*n));
+        }
+        Value::Float(bits) => {
+            out.push(FLOAT);
+            out.extend_from_slice(&bits.to_le_bytes());
         }
         Value::Text(s) => {
             out.push(TEXT);
@@ -157,18 +185,63 @@ pub fn put_value(out: &mut Vec<u8>, v: &Value) {
 }
 
 /// Whether JavaScript compares the value `v` by what it holds, as
-/// `Object.is` does: null, undefined, the booleans, an int and a text. An
-/// object, an array and bytes compare by which one they are, so one written
-/// is never one already held.
+/// `Object.is` does: null, undefined, the booleans, a number (an int or a
+/// float) and a text. An object, an array and bytes compare by which one
+/// they are, so one written is never one already held.
 ///
-/// A float, tag 6, waits for step B11 of the kernel's design, which settles
-/// how it compares: `Object.is` reads any two NaNs as the same, whatever
-/// bits they carry, so a compare of bytes holds for a float only if the
-/// strict read takes a NaN in one form of bits (the kernel's design, 7.2).
+/// Two values read strictly that this holds for are the same by
+/// `Object.is` exactly when their bytes are the same: a NaN has one legal
+/// form, so two NaNs have the same bytes, and -0 is a float where 0 is an
+/// int (SHAPES 4; the kernel's design 7.2, closed at step B11).
 #[inline]
 #[must_use]
 pub fn by_value(v: &[u8]) -> bool {
-    matches!(v.first(), Some(&(NULL | UNDEFINED | FALSE | TRUE | INT | TEXT)))
+    matches!(v.first(), Some(&(NULL | UNDEFINED | FALSE | TRUE | INT | FLOAT | TEXT)))
+}
+
+/// Whether the float of bits `bits` is in its one legal form (SHAPES 4),
+/// read from its bits alone: a NaN only as [`NAN`], and no whole number of
+/// `i32` but -0.
+///
+/// # Errors
+/// [`Refused::OtherNan`] for a NaN in other bits, and
+/// [`Refused::IntAsFloat`] for a whole number of `i32` other than -0.
+pub fn float_form(bits: u64) -> Result<(), Refused> {
+    let exp = (bits >> 52) & EXP_BITS;
+    let fraction = bits & FRACTION;
+    if exp == EXP_BITS {
+        // An infinity has no fraction; a NaN has one.
+        return if fraction == 0 || bits == NAN { Ok(()) } else { Err(Refused::OtherNan) };
+    }
+    if whole_i32(bits >> 63 == 1, exp, fraction) {
+        Err(Refused::IntAsFloat)
+    } else {
+        Ok(())
+    }
+}
+
+/// Whether the finite float of sign `minus`, exponent bits `exp` and
+/// fraction `fraction` is a whole number of `i32` other than -0. Its value
+/// is `1.fraction` times `2^(exp - 1023)`, or `0.fraction` times
+/// `2^-1022` when `exp` is 0.
+fn whole_i32(minus: bool, exp: u64, fraction: u64) -> bool {
+    if exp == 0 {
+        // A zero, or a number below the smallest normal one: only +0 is
+        // whole, and it is the int 0.
+        return fraction == 0 && !minus;
+    }
+    if exp < EXP_ONE {
+        // Between 0 and 1, not 0.
+        return false;
+    }
+    match exp - EXP_ONE {
+        // From 1 to below 2^31: whole when no bit of the fraction is worth
+        // less than 1.
+        e @ 0..=30 => fraction & ((1 << (52 - e)) - 1) == 0,
+        // From 2^31 to below 2^32: only -2^31 is an `i32`.
+        31 => minus && fraction == 0,
+        _ => false,
+    }
 }
 
 /// Room for the strict read's check that an object names no key twice.
@@ -260,44 +333,72 @@ impl Check<'_> {
     }
 }
 
+/// What a walk of one value found: how deep the value nests, and which
+/// tags it holds at any depth, tag `t` as bit `t`.
+#[derive(Clone, Copy, Debug, Default)]
+struct Walked {
+    deep: u32,
+    tags: u16,
+}
+
+impl Walked {
+    /// A value of tag `tag` that holds `inner`: one deeper, with its tags.
+    fn around(tag: u8, inner: Walked) -> Walked {
+        Walked { deep: inner.deep + 1, tags: inner.tags | bit(tag) }
+    }
+
+    /// Two members of one value, taken together.
+    fn with(self, other: Walked) -> Walked {
+        Walked { deep: self.deep.max(other.deep), tags: self.tags | other.tags }
+    }
+}
+
+/// Tag `tag`'s bit in [`Walked::tags`]: a value tag is 1 to 10.
+#[inline]
+const fn bit(tag: u8) -> u16 {
+    1 << (tag & 15)
+}
+
 /// Reads one value from the front of `r`, which sits inside `around`
-/// objects and arrays, and gives how deep the value itself nests. A refusal
-/// may leave `r` moved: callers walk a copy.
-fn walk(r: &mut Reader<'_>, around: u32, mut check: Check<'_>) -> Result<u32, Refused> {
-    match r.u8()? {
-        NULL | UNDEFINED | FALSE | TRUE => Ok(0),
+/// objects and arrays, and gives how deep the value itself nests and which
+/// tags it holds. A refusal may leave `r` moved: callers walk a copy.
+fn walk(r: &mut Reader<'_>, around: u32, mut check: Check<'_>) -> Result<Walked, Refused> {
+    let tag = r.u8()?;
+    let flat = Walked { deep: 0, tags: bit(tag) };
+    match tag {
+        NULL | UNDEFINED | FALSE | TRUE => Ok(flat),
         INT => {
             if r.varint()? > u64::from(u32::MAX) {
                 Err(Refused::IntTooBig)
             } else {
-                Ok(0)
+                Ok(flat)
             }
         }
-        FLOAT => Err(Refused::FloatNotYet),
+        FLOAT => float_form(r.u64()?).map(|()| flat),
         TEXT => {
             match check {
                 Check::Strict(_) => r.text().map(|_| ())?,
                 Check::Structure => r.bytes().map(|_| ())?,
             }
-            Ok(0)
+            Ok(flat)
         }
-        BYTES => r.bytes().map(|_| 0),
-        tag @ (OBJECT | ARRAY) => {
+        BYTES => r.bytes().map(|_| flat),
+        OBJECT | ARRAY => {
             if around >= DEPTH_MAX {
                 return Err(Refused::TooDeep);
             }
             let count = r.varint()?;
             if let (OBJECT, Check::Strict(keys)) = (tag, &mut check) {
-                return fields(r, around, count, keys).map(|deep| deep + 1);
+                return fields(r, around, count, keys).map(|inner| Walked::around(tag, inner));
             }
-            let mut deepest = 0;
+            let mut inner = Walked::default();
             for _ in 0..count {
                 if tag == OBJECT {
                     r.bytes()?;
                 }
-                deepest = deepest.max(walk(r, around + 1, check.inner())?);
+                inner = inner.with(walk(r, around + 1, check.inner())?);
             }
-            Ok(deepest + 1)
+            Ok(Walked::around(tag, inner))
         }
         _ => Err(Refused::BadTag),
     }
@@ -305,8 +406,8 @@ fn walk(r: &mut Reader<'_>, around: u32, mut check: Check<'_>) -> Result<u32, Re
 
 /// Reads an object's `count` fields strictly, from the front of `r`, after
 /// its count: each key a text, no key twice, each value strictly. Gives how
-/// deep the deepest value nests.
-fn fields(r: &mut Reader<'_>, around: u32, count: u64, keys: &mut Keys) -> Result<u32, Refused> {
+/// deep the deepest value nests, and the tags they hold.
+fn fields(r: &mut Reader<'_>, around: u32, count: u64, keys: &mut Keys) -> Result<Walked, Refused> {
     // The object's fields, and every byte after: a key kept in the room is
     // kept by where it sits in these.
     let all = r.rest();
@@ -314,7 +415,7 @@ fn fields(r: &mut Reader<'_>, around: u32, count: u64, keys: &mut Keys) -> Resul
     let mut few: [(&[u8], u64); ix(FEW_KEYS)] = [(&[], 0); ix(FEW_KEYS)];
     let mut seen = 0u64;
     let mark = keys.mark();
-    let mut deepest = 0;
+    let mut inner = Walked::default();
     for _ in 0..count {
         let key = r.text()?.as_bytes();
         let at = place(r, key);
@@ -335,12 +436,12 @@ fn fields(r: &mut Reader<'_>, around: u32, count: u64, keys: &mut Keys) -> Resul
             keys.keep(key, at);
         }
         seen += 1;
-        deepest = deepest.max(walk(r, around + 1, Check::Strict(keys))?);
+        inner = inner.with(walk(r, around + 1, Check::Strict(keys))?);
     }
     if seen > u64::from(FEW_KEYS) && keys.twice_since(mark, all) {
         return Err(Refused::DuplicateKey);
     }
-    Ok(deepest)
+    Ok(inner)
 }
 
 impl<'a> Reader<'a> {
@@ -349,13 +450,25 @@ impl<'a> Reader<'a> {
     /// reads keeps its block.
     ///
     /// # Errors
-    /// [`Refused::BadTag`], [`Refused::FloatNotYet`], [`Refused::IntTooBig`],
-    /// [`Refused::DuplicateKey`] and [`Refused::TooDeep`] for a value SHAPES
-    /// 4 makes illegal, and as [`Reader::varint`] and [`Reader::text`] for
+    /// [`Refused::BadTag`], [`Refused::IntAsFloat`], [`Refused::OtherNan`],
+    /// [`Refused::IntTooBig`], [`Refused::DuplicateKey`] and
+    /// [`Refused::TooDeep`] for a value SHAPES 4 makes illegal, and as [`Reader::varint`] and [`Reader::text`] for
     /// its parts. A refused read leaves the reader where it was.
     #[inline]
     pub fn value(&mut self, keys: &mut Keys) -> Result<&'a [u8], Refused> {
         self.walked(Check::Strict(keys)).map(|(v, _)| v)
+    }
+
+    /// One value, read as [`Reader::value`] reads it: its bytes, and which
+    /// tags it holds at any depth, its own among them, tag `t` as bit `t`
+    /// of the `u16`. The tags come from the read's own walk, so knowing
+    /// them costs no second walk (the kernel's design, 5.6, cut 3).
+    ///
+    /// # Errors
+    /// As [`Reader::value`].
+    #[inline]
+    pub fn value_tags(&mut self, keys: &mut Keys) -> Result<(&'a [u8], u16), Refused> {
+        self.walked(Check::Strict(keys)).map(|(v, w)| (v, w.tags))
     }
 
     /// Steps over one value by its structure, for bytes already read
@@ -370,11 +483,12 @@ impl<'a> Reader<'a> {
         self.walked(Check::Structure).map(|(v, _)| v)
     }
 
-    /// One value, read as `check` says: [`Reader::value`] or
-    /// [`Reader::skip_value`].
+    /// One value, read as `check` says, [`Reader::value`] or
+    /// [`Reader::skip_value`], with the tags it holds, as
+    /// [`Reader::value_tags`] gives them.
     #[inline]
-    pub(crate) fn value_as(&mut self, check: Check<'_>) -> Result<&'a [u8], Refused> {
-        self.walked(check).map(|(v, _)| v)
+    pub(crate) fn value_tags_as(&mut self, check: Check<'_>) -> Result<(&'a [u8], u16), Refused> {
+        self.walked(check).map(|(v, w)| (v, w.tags))
     }
 
     /// One value, read strictly, as a tree. It makes the tree, so it
@@ -390,70 +504,19 @@ impl<'a> Reader<'a> {
         Ok(tree)
     }
 
-    /// One value's bytes and how deep it nests. A strict read starts with
-    /// its room empty: a refused read may leave keys kept in it.
-    fn walked(&mut self, mut check: Check<'_>) -> Result<(&'a [u8], u32), Refused> {
+    /// One value's bytes, how deep it nests and which tags it holds. A
+    /// strict read starts with its room empty: a refused read may leave
+    /// keys kept in it.
+    fn walked(&mut self, mut check: Check<'_>) -> Result<(&'a [u8], Walked), Refused> {
         if let Check::Strict(keys) = &mut check {
             keys.kept.clear();
         }
         let mut r = *self;
-        let deep = walk(&mut r, 0, check)?;
+        let w = walk(&mut r, 0, check)?;
         let v = r.since(*self);
         *self = r;
-        Ok((v, deep))
+        Ok((v, w))
     }
-}
-
-/// The first tag of `tags` anywhere in the one value in `v`, read by
-/// structure: the value's own tag first, then each member in its order,
-/// and what a member holds before the member after it.
-///
-/// The judge refuses value tags 6, 9 and 10 until step B11 (the kernel's
-/// design, 2.5), and the top tag is not enough: an array or bytes can sit
-/// inside an object. The strict read refuses a float at every depth
-/// already, but reads arrays and bytes, so the judge asks this for tags 9
-/// and 10.
-///
-/// It stops at the first tag found, and reads no further.
-///
-/// # Errors
-/// As [`Reader::skip_value`] for what it walks before a tag is found, and
-/// [`Refused::Trailing`] when no tag is found and bytes follow the value.
-pub fn find_tag(v: &[u8], tags: &[u8]) -> Result<Option<u8>, Refused> {
-    let mut r = Reader::new(v);
-    let found = find(&mut r, 0, tags)?;
-    if found.is_none() && !r.is_done() {
-        return Err(Refused::Trailing);
-    }
-    Ok(found)
-}
-
-/// [`find_tag`] on the value at the front of `r`, which sits inside
-/// `around` objects and arrays. When nothing is found, `r` ends after the
-/// value.
-fn find(r: &mut Reader<'_>, around: u32, tags: &[u8]) -> Result<Option<u8>, Refused> {
-    let mut head = *r;
-    let tag = head.u8()?;
-    if tags.contains(&tag) {
-        return Ok(Some(tag));
-    }
-    if tag != OBJECT && tag != ARRAY {
-        walk(r, around, Check::Structure)?;
-        return Ok(None);
-    }
-    if around >= DEPTH_MAX {
-        return Err(Refused::TooDeep);
-    }
-    *r = head;
-    for _ in 0..r.varint()? {
-        if tag == OBJECT {
-            r.bytes()?;
-        }
-        if let Some(found) = find(r, around + 1, tags)? {
-            return Ok(Some(found));
-        }
-    }
-    Ok(None)
 }
 
 /// How deep the one value in `v` nests: how many objects and arrays it
@@ -464,9 +527,9 @@ fn find(r: &mut Reader<'_>, around: u32, tags: &[u8]) -> Result<Option<u8>, Refu
 /// the value.
 pub fn depth(v: &[u8]) -> Result<u32, Refused> {
     let mut r = Reader::new(v);
-    let (_, deep) = r.walked(Check::Structure)?;
+    let (_, w) = r.walked(Check::Structure)?;
     if r.is_done() {
-        Ok(deep)
+        Ok(w.deep)
     } else {
         Err(Refused::Trailing)
     }
@@ -480,6 +543,7 @@ fn tree(r: &mut Reader<'_>) -> Result<Value, Refused> {
         FALSE => Value::Bool(false),
         TRUE => Value::Bool(true),
         INT => Value::Int(i32::try_from(r.int()?).map_err(|_| Refused::IntTooBig)?),
+        FLOAT => Value::Float(r.u64()?),
         TEXT => Value::Text(String::from(r.text()?)),
         BYTES => Value::Bytes(r.bytes()?.to_vec()),
         OBJECT => {
@@ -499,7 +563,6 @@ fn tree(r: &mut Reader<'_>) -> Result<Value, Refused> {
             }
             Value::Array(items)
         }
-        FLOAT => return Err(Refused::FloatNotYet),
         _ => return Err(Refused::BadTag),
     })
 }
@@ -516,6 +579,8 @@ pub enum Part<'a> {
     Bool(bool),
     /// Tag 5.
     Int(i32),
+    /// Tag 6: the float's bits.
+    Float(u64),
     /// Tag 7.
     Text(&'a str),
     /// Tag 8.
@@ -526,8 +591,9 @@ pub enum Part<'a> {
     Bytes(&'a [u8]),
 }
 
-/// The head of the value at the front of `v`. A text is checked as UTF-8;
-/// an object's or an array's members are read as they are walked.
+/// The head of the value at the front of `v`. A text is checked as UTF-8,
+/// and a float's form; an object's or an array's members are read as they
+/// are walked.
 ///
 /// # Errors
 /// As [`Reader::skip_value`] for the head, and [`Refused::NotUtf8`] for a
@@ -540,11 +606,15 @@ pub fn part(v: &[u8]) -> Result<Part<'_>, Refused> {
         FALSE => Part::Bool(false),
         TRUE => Part::Bool(true),
         INT => Part::Int(i32::try_from(r.int()?).map_err(|_| Refused::IntTooBig)?),
+        FLOAT => {
+            let bits = r.u64()?;
+            float_form(bits)?;
+            Part::Float(bits)
+        }
         TEXT => Part::Text(r.text()?),
         BYTES => Part::Bytes(r.bytes()?),
         OBJECT => Part::Object(Fields { left: r.varint()?, r }),
         ARRAY => Part::Array(Items { left: r.varint()?, r }),
-        FLOAT => return Err(Refused::FloatNotYet),
         _ => return Err(Refused::BadTag),
     })
 }
@@ -682,6 +752,7 @@ fn same(a: &mut Reader<'_>, b: &mut Reader<'_>, around: u32) -> bool {
     match tag {
         NULL | UNDEFINED | FALSE | TRUE => true,
         INT => matches!((a.varint(), b.varint()), (Ok(x), Ok(y)) if x == y),
+        FLOAT => matches!((a.u64(), b.u64()), (Ok(x), Ok(y)) if x == y),
         TEXT | BYTES => matches!((a.bytes(), b.bytes()), (Ok(x), Ok(y)) if x == y),
         ARRAY => {
             let (Ok(n), Ok(m)) = (a.varint(), b.varint()) else { return false };

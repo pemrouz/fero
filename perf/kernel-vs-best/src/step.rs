@@ -38,8 +38,10 @@
 //! hears the answers, as best's own feeder does. So both sides judge a
 //! guard, and a second ask of one row in one step is refused on both alike,
 //! a few in 10,000. The keys and the draw are the pins' (`build_asks`); the
-//! rows hold `tags` as a text on both sides, since the judge refuses an
-//! array until step B11.
+//! rows hold `tags` as a text on both sides. That began because the judge
+//! refused an array until step B11; it takes one since, but the text stays,
+//! so every kept reading of PK1 and PK2, and the owner's round of cuts
+//! that reads them, is on one frame (the kernel's design, B11's row).
 //!
 //! The asks come from 1, 8 or 64 writers, one stream each, over a group of
 //! 4,096 slots, so the stream table holds a writer's entry in every slot it

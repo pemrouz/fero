@@ -1,0 +1,7 @@
+= {"form":"value","value":["object",[["a",["float","8000000000000000"]],["b",["float","7ff8000000000000"]]]]}
+08                       # SHAPES 4 tag 8 object
+02                       # SHAPES 4 object: its count, 2
+01 61                    # SHAPES 4 object: key 1, "a"
+06 00 00 00 00 00 00 00 80  # SHAPES 4 object: value 1, tag 6 float, -0
+01 62                    # SHAPES 4 object: key 2, "b"
+06 00 00 00 00 00 00 f8 7f  # SHAPES 4 object: value 2, tag 6 float, NaN in its one form

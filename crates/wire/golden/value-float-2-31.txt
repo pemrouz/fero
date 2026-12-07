@@ -1,0 +1,3 @@
+= {"form":"value","value":["float","41e0000000000000"]}
+06                       # SHAPES 4 tag 6 float
+00 00 00 00 00 00 e0 41  # SHAPES 4 float: 2147483648, 2^31, a whole number just past i32, so a float

@@ -1,0 +1,5 @@
+= {"form":"value","refused":"OtherNan"}
+09                       # SHAPES 4 tag 9 array
+01                       # SHAPES 4 array: its count, 1
+06                       # SHAPES 4 array: item 1, tag 6 float
+00 00 00 00 00 00 f8 ff  # SHAPES 4 float: a NaN with its sign set, inside the array: refused

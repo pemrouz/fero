@@ -1,0 +1,3 @@
+= {"form":"value","refused":"OtherNan"}
+06                       # SHAPES 4 tag 6 float
+01 00 00 00 00 00 f8 7f  # SHAPES 4 float: a NaN with a payload, 0x7ff8000000000001, not its one form: refused

@@ -229,8 +229,8 @@ fn each_refusal_is_named_and_leaves_the_reader_where_it_was() {
     cases.push((bad, Refused::EpochTooBig));
     let mut bad = ok.clone();
     bad.pop();
-    bad.extend_from_slice(&[0x02, 0x06]);
-    cases.push((bad, Refused::FloatNotYet));
+    bad.extend_from_slice(&[0x02, 0x06, 0, 0, 0, 0, 0, 0, 0, 0]);
+    cases.push((bad, Refused::IntAsFloat));
     let mut bad = ok.clone();
     bad.pop();
     bad.extend_from_slice(&[0x05, 0x01, 0xff, 0x00, 0x00]);

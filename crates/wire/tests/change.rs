@@ -141,7 +141,12 @@ fn each_refusal_is_named_and_leaves_the_reader_where_it_was() {
         (vec![0x02, 0x01, 0x01, 0x61], Type::Update, false, Refused::PastEnd),
         // An update with no value, and a value SHAPES 4 refuses.
         (vec![0x01, 0x01, 0x01, 0x61, 0x00], Type::Update, false, Refused::PastEnd),
-        (vec![0x01, 0x01, 0x01, 0x61, 0x00, 0x06], Type::Update, false, Refused::FloatNotYet),
+        (
+            vec![0x01, 0x01, 0x01, 0x61, 0x00, 0x06, 0, 0, 0, 0, 0, 0, 0xf8, 0xff],
+            Type::Update,
+            false,
+            Refused::OtherNan,
+        ),
         // `at` said, and not there.
         (vec![0x01, 0x01, 0x01, 0x61, 0x00], Type::Insert, true, Refused::PastEnd),
     ];
@@ -313,4 +318,31 @@ fn random_bytes_are_read_strictly_as_a_change() {
         }
     }
     assert!(accepted > 1_000, "{accepted} accepted");
+}
+
+/// A change says which value tags its value holds, at any depth, from the
+/// read's own walk: the kernel reads it to know whether a value holds
+/// bytes. A remove holds none.
+#[test]
+fn a_change_says_which_tags_its_value_holds() {
+    let u1 = [Step::Text("u1")];
+    let inner =
+        Value::Object(vec![("b".into(), Value::Bytes(vec![1])), ("f".into(), Value::Float(0x8000_0000_0000_0000))]);
+    let deep = Value::Array(vec![Value::Int(1), inner]);
+    let cases: [(Value, &[u8]); 4] = [
+        (Value::Int(1), &[5]),
+        (Value::Text("t".into()), &[7]),
+        (Value::Object(vec![("a".into(), Value::Null)]), &[8, 1]),
+        (deep, &[9, 5, 8, 10, 6]),
+    ];
+    for (v, tags) in cases {
+        let bytes = change_bytes(&u1, &[], None, Some(&enc(&v)));
+        let c = Reader::new(&bytes).change(Type::Update, false, &mut Keys::new()).unwrap();
+        for tag in 0..=20u8 {
+            assert_eq!(c.holds(tag), tags.contains(&tag), "{v:?} tag {tag}");
+        }
+    }
+    let bytes = change_bytes(&u1, &[Step::Text("x")], None, None);
+    let c = Reader::new(&bytes).change(Type::Remove, false, &mut Keys::new()).unwrap();
+    assert!((0..=20).all(|tag| !c.holds(tag)));
 }

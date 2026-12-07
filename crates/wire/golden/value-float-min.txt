@@ -1,0 +1,3 @@
+= {"form":"value","value":["float","0000000000000001"]}
+06                       # SHAPES 4 tag 6 float
+01 00 00 00 00 00 00 00  # SHAPES 4 float: the smallest number above 0, Number.MIN_VALUE, a subnormal, 0x0000000000000001

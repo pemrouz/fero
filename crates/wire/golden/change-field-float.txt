@@ -1,0 +1,7 @@
+= {"form":"change","type":"update","rows":[["text","u1"]],"path":[["text","x"]],"at":null,"value":["float","7ff8000000000000"]}
+00                          # SHAPES 5.1 field 1 type, in the kind byte of 5.2 field 2: type 0 update, record kind 0 a data change, no at, no mark, no more flags
+01                          # SHAPES 5.1 field 2 key: the row key's count, a varint, 1
+01 02 75 31                 # SHAPES 5.1 field 2 key: row step 1, tag 1 text, "u1"
+01                          # SHAPES 5.1 field 2 key: the field path's count, 1, so a field write
+01 01 78                    # SHAPES 5.1 field 2 key: path step 1, tag 1 text, "x"
+06 00 00 00 00 00 00 f8 7f  # SHAPES 5.1 field 4 value, as SHAPES 4: tag 6 float, NaN in its one form
