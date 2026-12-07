@@ -1,0 +1,9 @@
+= {"form":"record","record":{"seq":"8","more":"","numbers":{"stream":"13389027906301501447","number":"76802","floor":"76801"},"mark":true,"body":["outcome",[["text","u1"]],["refusal","50"]],"tail":""}}
+18                       # SHAPES 5.2 field 1 length: 24 bytes follow
+44                       # SHAPES 5.2 field 2 kind: type 0, record kind 1 an outcome with no change, bit 6 a mark
+08                       # SHAPES 5.2 field 4 slot sequence: 8
+07 a0 e4 52 f1 61 cf b9  # SHAPES 5.2 field 5 stream: u64, the deriver reader "totals" from source slot 7, bit 63 set
+82 d8 04                 # SHAPES 5.2 field 6 number: the mark, 300 x 256 + 2 = 76802
+81 d8 04                 # SHAPES 5.2 field 7 floor: 76801
+01 01 02 75 31 00        # SHAPES 5.2 field 11 outcome: its key, row "u1", no field path
+01 32                    # SHAPES 5.2 field 11 outcome 1, a resent attempt's refusal, code 50 conflict

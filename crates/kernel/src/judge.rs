@@ -47,7 +47,7 @@ use wire::ask::{AskParts, Guard};
 use wire::change::Type;
 use wire::edit::names_inherited;
 use wire::num::ix;
-use wire::record::{Numbers, Outcome};
+use wire::record::{Numbers, Outcome, MARK_STREAM};
 use wire::value::{depth, find_tag, ARRAY, BYTES, DEPTH_MAX};
 use wire::Version;
 
@@ -403,11 +403,13 @@ fn key_of<'a>(a: &Ask<'a>) -> &'a [u8] {
 }
 
 /// Whether slice 1 leaves this ask out: the judge refuses it by
-/// [`LEFT_OUT`] before it looks at the row.
+/// [`LEFT_OUT`] before it looks at the row. A deriver's ask, marked or on
+/// a deriver's stream (bit 63), is left out until the kernel takes marks
+/// (the deriver's design, step M2), so no record carries bit 6 before.
 fn left_out(p: &AskParts<'_>) -> bool {
     let w = &p.write;
     let ch = &w.change;
-    if p.count != 1 || w.mark.is_some() || !matches!(w.guard, Guard::None | Guard::Version(_)) {
+    if p.count != 1 || w.marked || p.stream & MARK_STREAM != 0 || !matches!(w.guard, Guard::None | Guard::Version(_)) {
         return true;
     }
     if ch.ty() == Type::Insert || ch.at().is_some() || names_inherited(ch.path()) {

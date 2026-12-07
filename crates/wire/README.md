@@ -17,15 +17,15 @@ The forms come in slice 1a, a few at a time, in the order of the kernel's
 |---|---|---|
 | `src/num.rs` | 1 | `u16`, `u32`, `u64`, `varint` (the shortest form only), zigzag; the strict `Reader`; the one bridge to `usize` |
 | `src/text.rs` | 1 | `bytes` and `text`: a length, then the bytes; text must be UTF-8 |
-| `src/crc.rs` | 1, 5.3 | CRC-32/IEEE, slice-by-8, its tables built at compile time |
+| `src/crc.rs` | 1, 5.3, 7.1 | CRC-32/IEEE, slice-by-8, its tables built at compile time; `combine`, the CRC of two runs of bytes from the CRC of each and the second's length, for a frame's checksum over parts that several links share |
 | `src/version.rs` | 3.1, 3.2 | a version: as a position (two varints) and as a number below 2^63; the epoch and sequence split as one constant, `SEQ_BITS` (question 7, the owner's) |
 | `src/slot.rs` | 2 | a partition's slot: FNV-1a 64 over its payload, masked |
 | `src/value.rs` | 1, 4 | a value: tags 1 to 5 and 7 to 10, written, read strictly (one legal form: an int within `i32`, no key twice, at most 60 deep; past 16 keys, an object's keys are sorted in the caller's room, `Keys`), stepped over, walked one level at a time, compared deeply, and searched for a tag at any depth (`find_tag`, for the judge's refusal of tags 9 and 10 until B11); the float (tag 6) is refused by name until step B11 |
 | `src/edit.rs` | 4 | `set_at` and `remove_at`: a field set or removed inside a value's bytes, each giving `Changed` or `Same`, by `data` 5's laws (NOTES 50) and its three edges (the kernel's design, 3.6); a step that names what a value inherits is refused; a path is a slice of steps or a change's `Steps`, walked in place (`FieldPath`); `leaf_span`, where a field write's old leaf sits, for a write in place (2.3) |
 | `src/change.rs` | 5.1 | a change: its key as two lists of steps (each step a tag, 1 text or 2 number, then its payload), `at`, the value; a number step at or past 2^53 refused by name (`StepTooBig`), and a row key with no step (`EmptyKey`); the key's slot |
-| `src/record.rs` | 5.2 | a record: written straight into a batch's buffer, its length worked out first, and read strictly in place; a change, an outcome (a key, then 1 a refusal and its code, 2 a remove of nothing, 3 a call taken) or a bare mark; the mark fields read but never written (stage M); kinds 5 and 6 stepped over, and kinds 3, 4 and 7 and change type 3 refused as things a reader must understand (11.11); the bytes after the known fields kept as the record's tail |
+| `src/record.rs` | 5.2 | a record: written straight into a batch's buffer, its length worked out first, and read strictly in place; a change, an outcome (a key, then 1 a refusal and its code, 2 a remove of nothing, 3 a call taken) or a deriver's bare mark, which names its output slot (`put_mark_record`); bit 6 on exactly the records of a deriver's stream (bit 63), from the stream alone when written, and either without the other refused at the read (`BadMark`); kinds 5 and 6 stepped over, and kinds 3, 4 and 7 and change type 3 refused as things a reader must understand (11.11); the bytes after the known fields kept as the record's tail |
 | `src/batch.rs` | 1, 5.3 | a batch: `begin` reserves the 51-byte head, records go in place, `seal` fills the length and the count and adds one CRC over the rest; the read takes one Raft entry's bytes and checks, in order, the length, the CRC, the head, then each record strictly; once read, its records are walked by their structure, never strictly again, and `open` takes bytes read before, with the mark the read gave (`Checked`), checking only the length and the head and that the bytes carry the mark's length and checksum |
-| `src/ask.rs` | 7.5 | the parts of an ask the judge reads, `AskParts`: the stream, the number, the floor, the copy number, the number before, the count, and one write (the kind byte, the change's bytes as a slice of the frame, the guard, a mark); the frame around them is slice 1b's |
+| `src/ask.rs` | 7.5 | the parts of an ask the judge reads, `AskParts`: the stream, the number, the floor, the copy number, the number before, the count, and one write (the kind byte, the change's bytes as a slice of the frame, the guard, and whether bit 6 marks it a deriver's); `ask_item` reads an item that may instead be a deriver's bare mark, kind byte `0x48` and its output slot, which `AskParts` does not carry until the kernel takes marks (the deriver's design, M2); `check_mark`, the rule that bit 6 and the stream's bit 63 agree, for the whole ask's reader; the frame around them is slice 1b's |
 | `src/tape.rs` | 6.2, 10.1, 10.4, 11.10 | the recorder's tape (`spec/RECORDER.md`): the file's header (file kind 3, version 1), each event as a kind, a length and a body, written and read strictly, every call's input as 10.1 draws it (a listen's field paths, a read's operands by its form, an open's name and options); a frame, a `HELLO`, a `SUB` or `END` message and the hand-in buffer carried whole, a frame and a message checked only for being one whole one by their length; a Raft fact's batches by journal pointer (one at most for an entry to apply, none for the four facts that hold none), and for a gained or dropped tail its entries that hold no batch, by index and term, inside the tail; the whole file's read cuts a torn last event and says how many bytes it cut, and refuses any other wrong byte, saying where; a running FNV-1a 64 for the effects digest. Its reasons for refusal are its own, `tape::Bad`, with a field's refusal inside. Golden files `tape-*` and `bad-tape-*`, read by `tests/tape.rs` |
 
 Tags 9 and 10 (an array and bytes) came in step A3, ahead of the
@@ -41,8 +41,10 @@ lists of steps read from different bytes compare equal when their own
 steps are the same.
 
 The record's writers append to the buffer a batch was begun in, and
-nothing else. They write no mark and no more-flags byte: the marks come
-with the deriver (stage M). The readers work in place, and every part
+nothing else. They write no more-flags byte. A deriver's records carry
+bit 6, its marks (SHAPES 5.2, "Marks in slice 1"): the writers set it
+from the stream number alone, so every record of a bit-63 stream has it
+and no other does. The readers work in place, and every part
 they give back is a slice of the bytes read. A strict read checks that
 no object names a key twice. It compares the first 16 keys of an object
 pair by pair on the stack. Past 16 it sorts the keys in a room the
@@ -186,7 +188,9 @@ decimal string, since some pass 2^53. Bytes are lowercase hex. A text is
 ASCII, with any other character as `\u` escapes of its UTF-16 units. A
 value, a step, a guard, an outcome and a record's body are each an array
 whose first item names the kind: `["int","5"]`, `["text","u1"]`,
-`["object",[["a",["null"]]]]`. The lines were first printed from the
+`["object",[["a",["null"]]]]`. A record's and an ask write's `mark` is
+`true` when bit 6 is set, and a bare mark's body is `["mark","9"]`, its
+output slot; an ask's bare mark is its own form, `ask-mark`. The lines were first printed from the
 test's table of meanings, which is written by hand, and the test checks
 each file's line against that table (`tests/golden.rs`, module `json`).
 

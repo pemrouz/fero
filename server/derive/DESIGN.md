@@ -153,7 +153,8 @@ Each change fits the door, judge, apply and reads as built; none adds an input o
 
 | File | Change | Rule |
 |---|---|---|
-| `judge.rs` | `left_out` (407) no longer refuses a marked write (bit 6, which M1 makes it read in place of `w.mark`, *checked: judge.rs:410*); one with count 1 and a version guard, or none, goes on to the row checks | none (a slice switch) |
+| `judge.rs` | `left_out` (409) no longer refuses a marked write or an ask on a deriver's stream: M1 made it read bit 6 (`w.marked`) and leave out every ask on a bit-63 stream, so no record carries bit 6 before M2 *(checked: judge.rs:412, at M1)*; M2 drops the bit-63 test. A marked write with count 1 and a version guard, or none, goes on to the row checks | none (a slice switch) |
+| `wire`'s `ask.rs` | `AskParts` carries `ask::Item`, a write or a bare mark, which M1 made, so a bare mark's ask reaches the judge | none |
 | `judge.rs` | In `refuse` (310), `logged` becomes `rule!("srchi-marks.6", marked, off = false) \|\| rule!("client-sessions.7", ask.parts.copy != 0, off = true)` | `srchi-marks.6` |
 | `judge.rs` | A new `bare` path for a kind-2 change: slot from the ask, not `record-key.1`'s key (154); `streams.find`, `mark`, the repeat and gap checks (159, 165) as for a write; `open.put(.., Put::Mark)`; kept answer done, no version | `srchi-marks.12` |
 | `batch.rs` | `Put::Mark` (41): kind 2, bit 6, fields 4 to 7 and the slot | none |
@@ -184,7 +185,7 @@ SHAPES edits, for S0.1; none is made here.
 
 **What it saves** *(reasoned from the field widths)*: fields 8 to 10 cost 12 bytes a record near sequence 300; a marked record is now a plain one's size; a bare mark is about 19 bytes.
 
-**E2 and E5 against the built `wire`.** They remove bytes `wire` reads today: record fields 8 to 10, with the refusal of a bare mark with no mark *(checked: crates/wire/src/record.rs:341 to 352)*, and ask field 17 *(checked: ask.rs:202)*. `Write` always holds a change *(checked: ask.rs:124)*, so M1 gives a bare-mark ask a form of its own, and makes `left_out` read bit 6 where it read `w.mark` (judge.rs:410), so marked writes stay left out until M2. M1 makes the five mark goldens again (`record-mark`, `record-bare-mark`, `ask-write-mark`, `bad-record-mark-slot`, `bad-change-kind-mark`), beside the client page's W1 and before its C2m, which reads them (its C2 skips them).
+**E2 and E5 against the built `wire`.** They remove bytes `wire` reads today: record fields 8 to 10, with the refusal of a bare mark with no mark *(checked: crates/wire/src/record.rs:341 to 352)*, and ask field 17 *(checked: ask.rs:202)*. `Write` always holds a change *(checked: ask.rs:124)*, so M1 gives a bare-mark ask a form of its own, `ask::Item`, and makes `left_out` read bit 6 where it read `w.mark`, and leave out every ask on a bit-63 stream, so no record carries bit 6 before M2 (judge.rs:412, at M1). M1 makes the mark goldens again, beside the client page's W1 and before its C2m, which reads them (its C2 skips them): 19 files hold marks at M1, with a new form, `ask-mark` *(counted at M1's review)*.
 
 ---
 
@@ -275,7 +276,7 @@ E-61 gave each life its own session; P5 leaves out "an old life of the deriver t
 
 **What 4,096 slots cost** *(reasoned from 5.1's scenario, with `K` source keys)*. Each `o:{k}` is nearly always its own target slot for `K` up to a few thousand, so joins, and streams at the leaders, come to about one per source key, plus one per (source slot, user) pair, plus one at home per source slot read (4,096 at most); each join is one `#groups` commit its key's first record waits for. Caught up, a record bare-marks one or two idle slots (home, at times a `u:` slot). The bound, 4,096 × 4,096 streams a name, needs every source slot to write every target slot.
 
-**Counted**, on every seed: a marked change record the size of a plain one (E2); a bare mark at most 24 bytes below sequence 2^21 *(reasoned: section 3)*; one `#groups` commit per (name, s, o) ever, one home write a life, one claim a name part; caught up, at most `|J(s)|` bare marks a record; behind, at most one per (s, o) per 64 records; no `fn` run, join or bare mark between lives. Joins and streams are read per seed against `K`. **Timed:** none in 1a; the record form's cost is 1b's to measure.
+**Counted**, on every seed: a marked change record the size of a plain one (E2); a bare mark at most 25 bytes below sequence 2^21, 24 after its length field, since its number and floor are 5-byte `varint`s there *(reasoned: section 3; corrected at M1's review)*; one `#groups` commit per (name, s, o) ever, one home write a life, one claim a name part; caught up, at most `|J(s)|` bare marks a record; behind, at most one per (s, o) per 64 records; no `fn` run, join or bare mark between lives. Joins and streams are read per seed against `K`. **Timed:** none in 1a; the record form's cost is 1b's to measure.
 
 ### 5.7 Gates
 
@@ -294,8 +295,8 @@ Sizes are lines with tests *(a guess)*.
 |---|---|---|---|---|
 | S0.1 | SHAPES E1 to E6, E9, E10 | `ledger-gate` | text | nothing |
 | S0.2 | The other pages' edits (7.4); DESIGN's stage-M row points here, `srchi-marks.9` to `.11` in TypeScript; STATUS lines | nothing yet | text | nothing |
-| M1 | `wire`: bit 6; fields 8 to 10 and ask field 17 removed; a bare mark's slot and ask form; the mismatch fault; the five goldens again; `left_out` reads bit 6 (judge.rs:410) | `wire`'s goldens and fuzz; DESIGN 5.4's gates | 200 | S0.1; beside the client page's W1, before its C2m |
-| M2 | `judge.rs`, `batch.rs`, `tail.rs`: marked asks, `srchi-marks.6`, a bare mark's take | M1 to M5; gate 10 on `.6`, `.12`; gate 11 | 300 | M1 |
+| M1 | `wire`: bit 6; fields 8 to 10 and ask field 17 removed; a bare mark's slot and ask form (`ask::Item`); the mismatch fault; the mark goldens again; `left_out` reads bit 6 and leaves out a bit-63 stream until M2 (judge.rs:412) | `wire`'s goldens and fuzz; DESIGN 5.4's gates | 200 | S0.1; beside the client page's W1, before its C2m |
+| M2 | `judge.rs`, `batch.rs`, `tail.rs`, and `wire`'s `ask.rs`: marked asks, `srchi-marks.6`, a bare mark's take; M1's bit-63 test in `left_out` goes, and `AskParts` carries `ask::Item`, so a bare mark's ask reaches the judge | M1 to M5; gate 10 on `.6`, `.12`; gate 11 | 300 | M1 |
 | M3 | `apply.rs`, `streams.rs`, `view.rs`: a bare mark's apply, `marks_of`, PK7's scan; call 6's form at the WASM seam | M6, M7; gate 10 on `.14` | 150 | M2 |
 | R1 | `issue.ts`: numbers, ids, the cap, joins, bare marks, the `from` hook, on a stub `Line` | R-issue, R-bare | 450 | the client page's C1 (the marker), C4 (the caller-supplied stream) |
 | R2 | `marks.ts`: marks, the barrier, the claim, cursors | R-marks | 250 | R1; M3's form, stubbed until M3 |

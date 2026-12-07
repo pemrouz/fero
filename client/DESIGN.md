@@ -202,7 +202,7 @@ A draft changes with no card *(checked: SHAPES 0)*; each is a builder's line:
 
 ### 3.3 Goldens and the codec guard
 
-`wire`'s 108 golden files *(counted: crates/wire/golden; 43 are `bad-`)* are the codec's oracle: `golden.test.ts` writes each meaning and compares bytes, reads each file and compares meaning, and refuses each `bad-` file, over the forms the codec has built so far (gate 19). Five hold the draft's mark fields *(counted: `record-mark`, `record-bare-mark`, `ask-write-mark`, `bad-record-mark-slot`, `bad-change-kind-mark`)*: the deriver's M1 makes them again, so C2 skips them and C2m reads M1's; W1 adds the messages' (6). `record-wide-numbers`' stream is 2^53 + 1, so a stream is 8 bytes on the client, never a `number`. The guard's second half, the two applies giving the same rows (`fold-all.1`; V5-23 item 3), is M-rows (risk 3).
+`wire`'s 124 golden files at the deriver's M1 *(counted: crates/wire/golden; 57 are `bad-`)* are the codec's oracle: `golden.test.ts` writes each meaning and compares bytes, reads each file and compares meaning, and refuses each `bad-` file, over the forms the codec has built so far (gate 19). 19 hold marks, made again at the deriver's M1 with a new form, `ask-mark`, and a record file's `mark` is now true or false *(counted at M1's review)*: C2 skips them and C2m reads them; W1 adds the messages' (6). `record-wide-numbers`' stream is 2^53 + 1, so a stream is 8 bytes on the client, never a `number`. The guard's second half, the two applies giving the same rows (`fold-all.1`; V5-23 item 3), is M-rows (risk 3).
 
 **Questions.** Read for slice 1 by 3.2: 5, 10, 18, 19. Still open: 7, 26 (the client model), 29, 33 (the owner's), 34 (a client holds user resources at depth 1).
 

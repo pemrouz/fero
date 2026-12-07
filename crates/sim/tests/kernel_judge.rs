@@ -300,7 +300,7 @@ fn records_of(model: &[u8]) -> (Vec<u8>, u32) {
             k => panic!("record kind {k}"),
         };
         assert_eq!(c.at, end, "a record's length");
-        put_record(&mut out, &Record { seq, more: Vec::new(), numbers, mark: None, body, tail: Vec::new() });
+        put_record(&mut out, &Record { seq, more: Vec::new(), numbers, mark: false, body, tail: Vec::new() });
     }
     assert_eq!(c.at, model.len(), "bytes after the records");
     (out, u32::try_from(count).unwrap())

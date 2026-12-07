@@ -14,14 +14,14 @@
 use std::fs;
 use std::path::Path;
 
-use wire::ask::{put_ask_write, put_guard, Guard, Write};
+use wire::ask::{put_ask_mark, put_ask_marked_write, put_ask_write, Guard, Item, Write};
 use wire::batch::{self, Head};
 use wire::change::{put_change, put_steps, Change, Step, Steps, Type};
 use wire::crc::crc32;
 use wire::num::{len64, put_int, put_u16, put_u32, put_u64, put_varint};
 use wire::record::{
-    put_change_record, put_outcome, put_outcome_record, record_kind, Body, Mark, Numbers, Outcome, Record, HAS_AT,
-    HAS_MARK, HAS_MORE, KIND_CHANGE,
+    put_change_record, put_mark_record, put_outcome, put_outcome_record, record_kind, Body, Numbers, Outcome, Record,
+    HAS_AT, HAS_MARK, HAS_MORE, KIND_CHANGE, MARK_STREAM,
 };
 use wire::slot::{slot_of, SLOT_MASK};
 use wire::text::{put_bytes, put_text};
@@ -123,18 +123,20 @@ impl<'a> CBack<'a> {
 enum RB<'a> {
     Change(C<'a>),
     Outcome(&'a [Step<'a>], Outcome),
-    Mark,
+    /// A bare mark's output slot.
+    Mark(u16),
     Skipped(u8),
 }
 
 /// A record as a golden case says it (SHAPES 5.2). `numbers` is `None`
-/// only for a kind a reader skips.
+/// only for a kind a reader skips. `mark` is bit 6 of the kind byte, which
+/// for kinds 0 to 2 must match the stream's bit 63.
 #[derive(Clone, Debug, PartialEq)]
 struct R<'a> {
     seq: u64,
     more: &'a [u8],
     numbers: Option<Numbers>,
-    mark: Option<Mark<'a>>,
+    mark: bool,
     body: RB<'a>,
     tail: &'a [u8],
 }
@@ -144,7 +146,7 @@ struct R<'a> {
 enum RBBack<'a> {
     Change(CBack<'a>),
     Outcome(Vec<Step<'a>>, Outcome),
-    Mark,
+    Mark(u16),
     Skipped(u8),
 }
 
@@ -154,18 +156,18 @@ struct RBack<'a> {
     seq: u64,
     more: &'a [u8],
     numbers: Option<Numbers>,
-    mark: Option<Mark<'a>>,
+    mark: bool,
     body: RBBack<'a>,
     tail: &'a [u8],
 }
 
 impl<'a> R<'a> {
-    /// Writes the record. One with no mark, no more flags and no tail is
-    /// written by wire's record writers; wire writes no mark and no more
-    /// flags, so the others are laid out here, field by field, from wire's
-    /// field writers.
+    /// Writes the record. One with no more flags and no tail is written by
+    /// wire's record writers, which set bit 6 from the stream; wire writes
+    /// no more flags, so the others are laid out here, field by field, from
+    /// wire's field writers.
     fn write(&self, out: &mut Vec<u8>) {
-        let plain = self.mark.is_none() && self.more.is_empty() && self.tail.is_empty();
+        let plain = self.more.is_empty() && self.tail.is_empty();
         match (&self.body, self.numbers, plain) {
             (RB::Change(c), Some(n), true) => {
                 let mut b = Vec::new();
@@ -179,16 +181,17 @@ impl<'a> R<'a> {
                 let steps = Reader::new(&b).steps().unwrap();
                 put_outcome_record(out, self.seq, &n, &steps, *outcome);
             }
+            (RB::Mark(slot), Some(n), true) => put_mark_record(out, self.seq, &n, *slot),
             _ => self.lay_out(out),
         }
     }
 
     fn lay_out(&self, out: &mut Vec<u8>) {
-        let flags = if self.mark.is_some() { HAS_MARK } else { 0 } | if self.more.is_empty() { 0 } else { HAS_MORE };
+        let flags = if self.mark { HAS_MARK } else { 0 } | if self.more.is_empty() { 0 } else { HAS_MORE };
         let mut inner = vec![match &self.body {
             RB::Change(c) => c.kind() | flags,
             RB::Outcome(..) => (1 << 2) | flags,
-            RB::Mark => (2 << 2) | flags,
+            RB::Mark(_) => (2 << 2) | flags,
             RB::Skipped(kind) => (kind << 2) | flags,
         }];
         inner.extend_from_slice(self.more);
@@ -198,11 +201,6 @@ impl<'a> R<'a> {
             put_varint(&mut inner, n.number);
             put_varint(&mut inner, n.floor);
         }
-        if let Some(m) = self.mark {
-            put_text(&mut inner, m.reader);
-            put_u16(&mut inner, m.slot);
-            put_varint(&mut inner, m.place);
-        }
         match &self.body {
             RB::Change(c) => c.write(&mut inner),
             RB::Outcome(rows, outcome) => {
@@ -210,7 +208,8 @@ impl<'a> R<'a> {
                 put_steps(&mut b, rows);
                 put_outcome(&mut inner, &Reader::new(&b).steps().unwrap(), *outcome);
             }
-            RB::Mark | RB::Skipped(_) => {}
+            RB::Mark(slot) => put_u16(&mut inner, *slot),
+            RB::Skipped(_) => {}
         }
         inner.extend_from_slice(self.tail);
         put_varint(out, len64(&inner));
@@ -226,7 +225,7 @@ impl<'a> R<'a> {
             body: match &self.body {
                 RB::Change(c) => RBBack::Change(c.back()),
                 RB::Outcome(rows, outcome) => RBBack::Outcome(rows.to_vec(), *outcome),
-                RB::Mark => RBBack::Mark,
+                RB::Mark(slot) => RBBack::Mark(*slot),
                 RB::Skipped(kind) => RBBack::Skipped(*kind),
             },
             tail: self.tail,
@@ -236,14 +235,19 @@ impl<'a> R<'a> {
 
 impl<'a> RBack<'a> {
     fn of(rec: &Record<'a>) -> Self {
-        let (numbers, mark, body) = match rec.body {
-            Body::Change { numbers, mark, change } => (Some(numbers), mark, RBBack::Change(CBack::of(&change))),
-            Body::Outcome { numbers, mark, row, outcome } => {
-                (Some(numbers), mark, RBBack::Outcome(row.collect(), outcome))
-            }
-            Body::Mark { numbers, mark } => (Some(numbers), Some(mark), RBBack::Mark),
-            Body::Skipped { kind } => (None, None, RBBack::Skipped(kind)),
+        let (numbers, body) = match rec.body {
+            Body::Change { numbers, change } => (Some(numbers), RBBack::Change(CBack::of(&change))),
+            Body::Outcome { numbers, row, outcome } => (Some(numbers), RBBack::Outcome(row.collect(), outcome)),
+            Body::Mark { numbers, slot } => (Some(numbers), RBBack::Mark(slot)),
+            Body::Skipped { kind } => (None, RBBack::Skipped(kind)),
         };
+        // Bit 6, from the kind byte the record's bytes hold after its length.
+        let mut r = Reader::new(rec.bytes);
+        r.varint().unwrap();
+        let mark = r.u8().unwrap() & HAS_MARK != 0;
+        if let Some(n) = numbers {
+            assert_eq!(mark, n.is_mark(), "bit 6 read back against its stream");
+        }
         RBack { seq: rec.seq, more: rec.more, numbers, mark, body, tail: rec.tail }
     }
 }
@@ -293,11 +297,13 @@ enum Meaning<'a> {
     Batch(Head, &'a [R<'a>]),
     /// A batch as the reader gives it back.
     BatchBack(Head, Vec<RBack<'a>>),
-    /// One write of an ask (SHAPES 7.5 fields 14, 15 and 17): its change,
-    /// its guard and its mark.
-    AskWrite(C<'a>, Guard<'a>, Option<Mark<'a>>),
+    /// One write of an ask (SHAPES 7.5 fields 14 and 15): its change, its
+    /// guard, and bit 6 of its kind byte, a deriver's mark.
+    AskWrite(C<'a>, Guard<'a>, bool),
     /// One write of an ask as the reader gives it back.
-    AskWriteBack(CBack<'a>, Guard<'a>, Option<Mark<'a>>),
+    AskWriteBack(CBack<'a>, Guard<'a>, bool),
+    /// A bare mark as an ask's item (SHAPES 7.5 field 14): its output slot.
+    AskMark(u16),
 }
 
 /// Which form a file's bytes are read as.
@@ -326,6 +332,8 @@ enum Form {
     Batch,
     /// One write of an ask.
     AskWrite,
+    /// A bare mark as an ask's item.
+    AskMark,
 }
 
 /// A golden file's case: bytes that say a meaning, or bytes the page makes
@@ -341,7 +349,10 @@ use Case::{Bad, Good};
 
 const U1: Step<'static> = Step::Text("u1");
 const N9: Numbers = Numbers { stream: 9, number: 3, floor: 2 };
-const TOTALS: Mark<'static> = Mark { reader: "totals", slot: 7, place: 300 * 256 + 1 };
+/// The stream of the deriver reader "totals" from source slot 7 (SHAPES 5.2
+/// field 5): bit 63, then in bits 12 to 62 the low 51 bits of FNV-1a 64 of
+/// "totals", 0x10d39cf61f152e4a, then the slot.
+const TOTALS: u64 = MARK_STREAM | (0x3_9cf6_1f15_2e4a << 12) | 7;
 /// The head of the golden batches: a zero resource id, as in the
 /// simulator, group 1, term 2, base offset 5, and a writer time.
 const HEAD: Head = Head { resource: [0; 16], group: 1, term: 2, base: 5, time: 1_700_000_000_000 };
@@ -350,7 +361,7 @@ const RECORD_LONG: R<'static> = R {
     seq: 5,
     more: &[],
     numbers: Some(N9),
-    mark: None,
+    mark: false,
     body: RB::Change(C {
         ty: Type::Update,
         rows: &[U1],
@@ -369,7 +380,7 @@ const RECORD_WIDE: R<'static> = R {
     seq: 1 << 32,
     more: &[],
     numbers: Some(Numbers { stream: (1 << 53) + 1, number: 70_000, floor: 300 }),
-    mark: None,
+    mark: false,
     body: RB::Change(C { ty: Type::Update, rows: &[U1], path: &[], at: None, value: Some(V::Int(5)) }),
     tail: &[],
 };
@@ -382,7 +393,7 @@ const THREE: &[R<'static>] = &[
         seq: 5,
         more: &[],
         numbers: Some(N9),
-        mark: None,
+        mark: false,
         body: RB::Change(C {
             ty: Type::Update,
             rows: &[U1],
@@ -396,7 +407,7 @@ const THREE: &[R<'static>] = &[
         seq: 6,
         more: &[],
         numbers: Some(Numbers { stream: 9, number: 4, floor: 4 }),
-        mark: None,
+        mark: false,
         body: RB::Outcome(&[U1], Outcome::Refusal(50)),
         tail: &[],
     },
@@ -404,7 +415,7 @@ const THREE: &[R<'static>] = &[
         seq: 7,
         more: &[],
         numbers: Some(Numbers { stream: 9, number: 5, floor: 1 }),
-        mark: None,
+        mark: false,
         body: RB::Change(C {
             ty: Type::Remove,
             rows: &[Step::Text("eu"), U1],
@@ -550,7 +561,7 @@ const CASES: &[(&str, Case)] = &[
             seq: 5,
             more: &[],
             numbers: Some(N9),
-            mark: None,
+            mark: false,
             body: RB::Change(C {
                 ty: Type::Update,
                 rows: &[U1],
@@ -567,7 +578,7 @@ const CASES: &[(&str, Case)] = &[
             seq: 6,
             more: &[],
             numbers: Some(Numbers { stream: 9, number: 4, floor: 4 }),
-            mark: None,
+            mark: false,
             body: RB::Outcome(&[U1], Outcome::Refusal(50)),
             tail: &[],
         })),
@@ -578,7 +589,7 @@ const CASES: &[(&str, Case)] = &[
             seq: 300,
             more: &[],
             numbers: Some(Numbers { stream: 9, number: 5, floor: 1 }),
-            mark: None,
+            mark: false,
             body: RB::Change(C {
                 ty: Type::Remove,
                 rows: &[Step::Text("eu"), U1],
@@ -595,7 +606,7 @@ const CASES: &[(&str, Case)] = &[
             seq: 8,
             more: &[],
             numbers: Some(Numbers { stream: 9, number: 6, floor: 6 }),
-            mark: None,
+            mark: false,
             body: RB::Change(C {
                 ty: Type::Insert,
                 rows: &[Step::Text("l")],
@@ -611,8 +622,8 @@ const CASES: &[(&str, Case)] = &[
         Good(Meaning::Record(R {
             seq: 7,
             more: &[],
-            numbers: Some(Numbers { stream: 42, number: 1, floor: 1 }),
-            mark: Some(TOTALS),
+            numbers: Some(Numbers { stream: TOTALS, number: 300 * 256 + 1, floor: 300 * 256 + 1 }),
+            mark: true,
             body: RB::Change(C { ty: Type::Update, rows: &[U1], path: &[], at: None, value: Some(V::Int(5)) }),
             tail: &[],
         })),
@@ -622,9 +633,20 @@ const CASES: &[(&str, Case)] = &[
         Good(Meaning::Record(R {
             seq: 7,
             more: &[],
-            numbers: Some(Numbers { stream: 42, number: 2, floor: 1 }),
-            mark: Some(Mark { place: 300 * 256 + 2, ..TOTALS }),
-            body: RB::Mark,
+            numbers: Some(Numbers { stream: TOTALS, number: 300 * 256 + 255, floor: 300 * 256 + 255 }),
+            mark: true,
+            body: RB::Mark(9),
+            tail: &[],
+        })),
+    ),
+    (
+        "record-outcome-mark",
+        Good(Meaning::Record(R {
+            seq: 8,
+            more: &[],
+            numbers: Some(Numbers { stream: TOTALS, number: 300 * 256 + 2, floor: 300 * 256 + 1 }),
+            mark: true,
+            body: RB::Outcome(&[U1], Outcome::Refusal(50)),
             tail: &[],
         })),
     ),
@@ -634,7 +656,7 @@ const CASES: &[(&str, Case)] = &[
             seq: 9,
             more: &[0x01],
             numbers: Some(Numbers { stream: 9, number: 7, floor: 7 }),
-            mark: None,
+            mark: false,
             body: RB::Change(U1_NULL),
             tail: &[0xe8, 0x07],
         })),
@@ -645,7 +667,7 @@ const CASES: &[(&str, Case)] = &[
             seq: 10,
             more: &[],
             numbers: Some(Numbers { stream: 9, number: 8, floor: 8 }),
-            mark: None,
+            mark: false,
             body: RB::Change(U1_NULL),
             tail: &[0xaa, 0xbb, 0xcc],
         })),
@@ -656,7 +678,7 @@ const CASES: &[(&str, Case)] = &[
             seq: 11,
             more: &[],
             numbers: None,
-            mark: None,
+            mark: false,
             body: RB::Skipped(5),
             tail: &[0x01, 0x02, 0x03, 0x04],
         })),
@@ -669,6 +691,12 @@ const CASES: &[(&str, Case)] = &[
     ("bad-record-skip-type-3", Bad(Form::Record, Refused::MustUnderstand)),
     ("bad-record-outcome-at", Bad(Form::Record, Refused::BadKind)),
     ("bad-record-mark-slot", Bad(Form::Record, Refused::BadSlot)),
+    ("bad-record-mark-no-bit", Bad(Form::Record, Refused::BadMark)),
+    ("bad-record-mark-plain-stream", Bad(Form::Record, Refused::BadMark)),
+    ("bad-record-bare-mark-no-bit", Bad(Form::Record, Refused::BadKind)),
+    ("bad-record-bare-mark-plain-stream", Bad(Form::Record, Refused::BadMark)),
+    ("bad-record-outcome-mark-plain-stream", Bad(Form::Record, Refused::BadMark)),
+    ("bad-record-outcome-mark-no-bit", Bad(Form::Record, Refused::BadMark)),
     ("bad-record-flags-zero", Bad(Form::Record, Refused::EmptyFlags)),
     ("bad-record-change-past-length", Bad(Form::Record, Refused::PastEnd)),
     ("batch-empty", Good(Meaning::Batch(HEAD, &[]))),
@@ -687,7 +715,7 @@ const CASES: &[(&str, Case)] = &[
         Good(Meaning::AskWrite(
             C { ty: Type::Update, rows: &[U1], path: &[Step::Text("name")], at: None, value: Some(V::Text("ab")) },
             Guard::Version(version(1, 300)),
-            None,
+            false,
         )),
     ),
     (
@@ -695,7 +723,7 @@ const CASES: &[(&str, Case)] = &[
         Good(Meaning::AskWrite(
             C { ty: Type::Remove, rows: &[U1], path: &[Step::Text("x")], at: None, value: None },
             Guard::None,
-            None,
+            false,
         )),
     ),
     (
@@ -703,10 +731,10 @@ const CASES: &[(&str, Case)] = &[
         Good(Meaning::AskWrite(
             C { ty: Type::Update, rows: &[U1], path: &[Step::Text("a")], at: None, value: Some(V::Int(2)) },
             Guard::Equals(&[0x05, 0x02]),
-            None,
+            false,
         )),
     ),
-    ("ask-write-lock", Good(Meaning::AskWrite(U1_NULL, Guard::Lock("l", version(0, 7)), None))),
+    ("ask-write-lock", Good(Meaning::AskWrite(U1_NULL, Guard::Lock("l", version(0, 7)), false))),
     (
         "ask-write-mark",
         Good(Meaning::AskWrite(
@@ -718,13 +746,22 @@ const CASES: &[(&str, Case)] = &[
                 value: Some(V::Int(7)),
             },
             Guard::Absent,
-            Some(TOTALS),
+            true,
         )),
     ),
+    ("ask-mark", Good(Meaning::AskMark(9))),
+    ("bad-ask-mark-slot", Bad(Form::AskMark, Refused::BadSlot)),
+    ("bad-ask-mark-no-bit", Bad(Form::AskMark, Refused::BadKind)),
+    ("bad-ask-mark-type", Bad(Form::AskMark, Refused::BadKind)),
+    ("bad-ask-mark-at", Bad(Form::AskMark, Refused::BadKind)),
+    ("bad-ask-mark-more", Bad(Form::AskMark, Refused::BadKind)),
+    ("bad-ask-mark-type-3", Bad(Form::AskMark, Refused::MustUnderstand)),
     ("bad-ask-guard-7", Bad(Form::AskWrite, Refused::BadGuard)),
     ("bad-ask-kind-outcome", Bad(Form::AskWrite, Refused::BadKind)),
     ("bad-ask-more-flags", Bad(Form::AskWrite, Refused::BadKind)),
     ("bad-ask-type-3", Bad(Form::AskWrite, Refused::MustUnderstand)),
+    ("bad-ask-type-3-outcome", Bad(Form::AskWrite, Refused::MustUnderstand)),
+    ("bad-ask-type-3-more", Bad(Form::AskWrite, Refused::MustUnderstand)),
 ];
 
 impl Meaning<'_> {
@@ -747,6 +784,7 @@ impl Meaning<'_> {
             Meaning::Record(_) | Meaning::RecordBack(_) => Form::Record,
             Meaning::Batch(..) | Meaning::BatchBack(..) => Form::Batch,
             Meaning::AskWrite(..) | Meaning::AskWriteBack(..) => Form::AskWrite,
+            Meaning::AskMark(_) => Form::AskMark,
         }
     }
 
@@ -808,7 +846,7 @@ impl Meaning<'_> {
                 }
                 batch::seal(out, &head, u32::try_from(records.len()).unwrap()).unwrap();
             }
-            Meaning::AskWrite(ref c, guard, None) => {
+            Meaning::AskWrite(ref c, guard, false) => {
                 let value = c.value.as_ref().map(|v| {
                     let mut b = Vec::new();
                     put_value(&mut b, &v.value());
@@ -816,16 +854,15 @@ impl Meaning<'_> {
                 });
                 put_ask_write(out, c.ty, c.rows, c.path, c.at, value.as_deref(), guard);
             }
-            // wire writes no mark, so a write with one is laid out here, field
-            // by field, from wire's field writers.
-            Meaning::AskWrite(ref c, guard, Some(m)) => {
-                out.push(c.kind() | HAS_MARK);
-                c.write(out);
-                put_guard(out, guard);
-                put_text(out, m.reader);
-                put_u16(out, m.slot);
-                put_varint(out, m.place);
+            Meaning::AskWrite(ref c, guard, true) => {
+                let value = c.value.as_ref().map(|v| {
+                    let mut b = Vec::new();
+                    put_value(&mut b, &v.value());
+                    b
+                });
+                put_ask_marked_write(out, c.ty, c.rows, c.path, c.at, value.as_deref(), guard);
             }
+            Meaning::AskMark(slot) => put_ask_mark(out, slot),
             Meaning::ChangeBack(_)
             | Meaning::OutcomeBack(..)
             | Meaning::RecordBack(_)
@@ -938,12 +975,6 @@ mod json {
         }
     }
 
-    fn mark(m: Option<Mark<'_>>) -> String {
-        m.map_or("null".into(), |m| {
-            format!("{{\"reader\":{},\"slot\":{},\"place\":{}}}", text(m.reader), num(m.slot), num(m.place))
-        })
-    }
-
     fn outcome(o: Outcome) -> String {
         match o {
             Outcome::Refusal(code) => format!("[\"refusal\",{}]", num(code)),
@@ -959,14 +990,14 @@ mod json {
         let body = match &r.body {
             RB::Change(c) => format!("[\"change\",{}]", change(c)),
             RB::Outcome(rows, o) => format!("[\"outcome\",{},{}]", steps(rows), outcome(*o)),
-            RB::Mark => "[\"mark\"]".into(),
+            RB::Mark(slot) => format!("[\"mark\",{}]", num(slot)),
             RB::Skipped(kind) => format!("[\"skipped\",{}]", num(kind)),
         };
         format!(
             "{{\"seq\":{},\"more\":{},\"numbers\":{numbers},\"mark\":{},\"body\":{body},\"tail\":{}}}",
             num(r.seq),
             hex(r.more),
-            mark(r.mark),
+            r.mark,
             hex(r.tail),
         )
     }
@@ -1001,6 +1032,7 @@ mod json {
             Form::Record => "record",
             Form::Batch => "batch",
             Form::AskWrite => "ask-write",
+            Form::AskMark => "ask-mark",
         }
     }
 
@@ -1030,8 +1062,9 @@ mod json {
                         format!("\"head\":{},\"records\":{}", head(h), list(rs.iter().map(record)))
                     }
                     Meaning::AskWrite(c, g, m) => {
-                        format!("\"change\":{},\"guard\":{},\"mark\":{}", change(c), guard(*g), mark(*m))
+                        format!("\"change\":{},\"guard\":{},\"mark\":{m}", change(c), guard(*g))
                     }
+                    Meaning::AskMark(slot) => format!("\"slot\":{}", num(slot)),
                     Meaning::Decoded(_)
                     | Meaning::ChangeBack(_)
                     | Meaning::OutcomeBack(..)
@@ -1080,8 +1113,9 @@ fn read<'a>(form: Form, r: &mut Reader<'a>) -> Result<Meaning<'a>, Refused> {
         }
         Form::Value => Meaning::Decoded(r.value_tree()?),
         Form::Change => {
-            // As an ask's write reads it: a kind byte of record kind 0 with
-            // no mark and no more flags, then the change.
+            // A change alone, as in an ask's write: a kind byte of record
+            // kind 0 with no more flags, then the change. Bit 6 is refused
+            // too: a change alone has no stream for a mark to agree with.
             let mut c = *r;
             let kind = c.u8()?;
             if record_kind(kind) != KIND_CHANGE || kind & (HAS_MARK | HAS_MORE) != 0 {
@@ -1104,9 +1138,13 @@ fn read<'a>(form: Form, r: &mut Reader<'a>) -> Result<Meaning<'a>, Refused> {
             Meaning::BatchBack(b.head(), records)
         }
         Form::AskWrite => {
-            let Write { change, guard, mark } = r.ask_write(&mut Keys::new())?;
-            Meaning::AskWriteBack(CBack::of(&change), guard, mark)
+            let Write { change, guard, marked } = r.ask_write(&mut Keys::new())?;
+            Meaning::AskWriteBack(CBack::of(&change), guard, marked)
         }
+        Form::AskMark => match r.ask_item(&mut Keys::new())? {
+            Item::Mark(slot) => Meaning::AskMark(slot),
+            Item::Write(_) => panic!("an ask-mark file holds a write"),
+        },
     })
 }
 
@@ -1179,6 +1217,32 @@ const ELSEWHERE: &[&str] = &[
     "tape-",     // tests/tape.rs: the recorder's tape (SHAPES 10.4)
     "bad-tape-", // tests/tape.rs
 ];
+
+/// Every record file's length (SHAPES 5.2 field 1) counts the bytes after
+/// it, refused files too, unless the length is the fault: so a refused
+/// file holds only the fault its name says, and a reader that checks the
+/// length first still meets that fault.
+#[test]
+fn every_record_file_s_length_counts_the_bytes_after_it() {
+    let length_faults = ["bad-record-change-past-length"];
+    let mut checked = 0;
+    for (name, case) in CASES {
+        let form = match case {
+            Good(meaning) => meaning.form(),
+            Bad(form, _) => *form,
+        };
+        if !matches!(form, Form::Record) || length_faults.contains(name) {
+            continue;
+        }
+        let text = fs::read_to_string(golden_dir().join(format!("{name}.txt"))).unwrap();
+        let bytes = bytes_of(name, &text);
+        let mut r = Reader::new(&bytes);
+        let len = r.varint().unwrap_or_else(|e| panic!("{name}: no length: {e:?}"));
+        assert_eq!(len, r.left(), "{name}: the length does not count the bytes after it");
+        checked += 1;
+    }
+    assert!(checked > 20, "{checked} record files checked");
+}
 
 #[test]
 fn every_golden_file_has_a_case_and_every_case_a_file() {

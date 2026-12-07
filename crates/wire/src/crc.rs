@@ -11,6 +11,16 @@
 //! outside the repo, so provisional (the kernel's design, 3.7). A faster
 //! form needs SIMD, so `unsafe` or an outside crate, and this crate takes
 //! neither.
+//!
+//! **Combining.** [`combine`] gives the CRC of `a` then `b` from the CRC of
+//! each and the length of `b`, without reading the bytes again. A frame's
+//! checksum covers bytes that several links share (SHAPES 7.1 field 5,
+//! question 10): the fan-out works out a shared part's CRC once, and each
+//! link's frame combines it with the CRCs of its own bytes (the client's
+//! design, 2.10, `subscribe.32`). The math is zlib's `crc32_combine`: the
+//! CRC of `a` is moved past `len(b)` zero bytes by a product with x^(8 len)
+//! modulo the polynomial, worked out from the powers x^(2^k) in a table
+//! built at compile time, then added to the CRC of `b`.
 
 use crate::num::{ix, ix8};
 
@@ -77,4 +87,60 @@ pub fn update(crc: u32, bytes: &[u8]) -> u32 {
         c = (c >> 8) ^ t[0][ix8(c.to_le_bytes()[0] ^ b)];
     }
     !c
+}
+
+/// `a` times `b` modulo the polynomial, both reflected: bit 31 is x^0.
+const fn mul(a: u32, b: u32) -> u32 {
+    let mut p = 0;
+    let mut b = b;
+    let mut k = 0;
+    while k < 32 {
+        if a & (1 << (31 - k)) != 0 {
+            p ^= b;
+        }
+        b = if b & 1 == 1 { (b >> 1) ^ POLY } else { b >> 1 };
+        k += 1;
+    }
+    p
+}
+
+/// How many powers [`POWERS`] holds: a length below 2^64 bytes is below
+/// 2^67 bits, so x^(2^k) for k from 0 to 66.
+const POWER_COUNT: u32 = 67;
+
+/// `POWERS[k]` is x^(2^k) modulo the polynomial, reflected.
+static POWERS: [u32; ix(POWER_COUNT)] = powers();
+
+/// Builds [`POWERS`], at compile time.
+const fn powers() -> [u32; ix(POWER_COUNT)] {
+    let mut t = [0u32; ix(POWER_COUNT)];
+    // x^1, reflected.
+    let mut p: u32 = 1 << 30;
+    let mut k: u32 = 0;
+    while k < POWER_COUNT {
+        t[ix(k)] = p;
+        p = mul(p, p);
+        k += 1;
+    }
+    t
+}
+
+/// The CRC-32/IEEE of `a` then `b`, given `crc_a`, the CRC of `a`, `crc_b`,
+/// the CRC of `b`, and `len_b`, the length of `b` in bytes. It reads no
+/// byte: its cost is one product for each bit set in `len_b`, and one more.
+#[must_use]
+pub fn combine(crc_a: u32, crc_b: u32, len_b: u64) -> u32 {
+    // x^(8 len_b), reflected: start at x^0 and take x^(2^k) for each bit of
+    // len_b, a byte being x^8 = x^(2^3).
+    let mut shift: u32 = 1 << 31;
+    let mut n = len_b;
+    let mut k: u32 = 3;
+    while n != 0 {
+        if n & 1 == 1 {
+            shift = mul(POWERS[ix(k)], shift);
+        }
+        n >>= 1;
+        k += 1;
+    }
+    mul(shift, crc_a) ^ crc_b
 }
