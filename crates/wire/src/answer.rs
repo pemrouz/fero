@@ -20,9 +20,9 @@
 //! bit 3 clear; bits 2 and 3 not both; bit 1 never with `wrong-cluster`
 //! (124), since a failed check is answered with it clear. Flags that do not
 //! fit are refused ([`Refused::BadFlags`]). The code is 0 or one of the 72
-//! 11.7 names ([`is_named`]), else [`Refused::BadCode`]: the code decides
-//! which of fields 6 to 9 follow, so a reader cannot step over one it does
-//! not know (SHAPES 11.11 rule 2: it must understand it).
+//! 11.7 names ([`is_named`]), else [`Refused::BadCode`]: the code says
+//! which of fields 6 to 9 follow, so it is must-understand (SHAPES 7.5
+//! field 3, 11.11), and a new code comes with a new protocol version.
 //!
 //! **Field 12**, in order: the resource id (`id16`); the protocol version
 //! (`u8`); the home group's incarnation (`varint`); the method table, a
@@ -44,7 +44,7 @@
 //! second form of one run; the groups' numbers strictly rise; and every
 //! run names a group the list holds. A group's members strictly rise by
 //! peer id, so one group has one form and its leader hint one index (a
-//! builder's reading, sent to the page). Any other layout is refused
+//! builder's reading, sent to SHAPES). Any other layout is refused
 //! ([`Refused::BadLayout`]). A leader hint is below its group's count of
 //! members, or 255 ([`Refused::BadCode`]).
 

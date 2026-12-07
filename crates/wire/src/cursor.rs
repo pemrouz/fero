@@ -21,9 +21,8 @@
 //! the caller says whether it may be empty ([`Empty`]). A count past 4,096,
 //! slots out of order and a count of 0 where none is allowed are refused as
 //! [`Refused::BadCursor`]. The whole cursor's format must be 1
-//! ([`Refused::BadCode`]): SHAPES 3.3 draws the format byte, "the cursor
-//! layout's version", but gives it no number yet, so 1 is a builder's pick
-//! for the one layout slice 1 reads, sent to the page as a draft edit.
+//! ([`Refused::BadCode`]): SHAPES 3.3's format byte, "the cursor layout's
+//! version", is 1 in slice 1.
 
 use alloc::vec::Vec;
 
