@@ -377,7 +377,7 @@ fn walk(r: &mut Reader<'_>, around: u32, mut check: Check<'_>) -> Result<Walked,
         FLOAT => float_form(r.u64()?).map(|()| flat),
         TEXT => {
             match check {
-                Check::Strict(_) => r.text().map(|_| ())?,
+                Check::Strict(_) => r.text_bytes().map(|_| ())?,
                 Check::Structure => r.bytes().map(|_| ())?,
             }
             Ok(flat)
@@ -417,7 +417,7 @@ fn fields(r: &mut Reader<'_>, around: u32, count: u64, keys: &mut Keys) -> Resul
     let mark = keys.mark();
     let mut inner = Walked::default();
     for _ in 0..count {
-        let key = r.text()?.as_bytes();
+        let key = r.text_bytes()?;
         let at = place(r, key);
         if seen < u64::from(FEW_KEYS) {
             let (before, from) = few.split_at_mut(ix64(seen));
