@@ -16,7 +16,8 @@
 #   WORK   where the seed lines go. Default a fresh temporary folder.
 #
 # It needs Rust with the wasm32-unknown-unknown target and Node 22. Builds go
-# to CARGO_TARGET_DIR (the trap's to a folder beside it).
+# to CARGO_TARGET_DIR, or target/ at the root (the trap's to trap/ inside
+# it, so it goes with the target folder and never sits in the tree).
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
@@ -64,7 +65,7 @@ case "${1:-check}" in
     echo "ok wasm compare: $n seeds, shard $SHARD of each of 8 configurations, native and WASM lines equal, writes-only, kernel path"
     ;;
   trap)
-    lines "$TARGET-trap" trap --features sim/trap-width
+    lines "$TARGET/trap" trap --features sim/trap-width
     case $? in 2) echo "FAILED wasm compare trap: a build failed"; exit 1 ;; esac
     d=$(paste -d' ' "$WORK/trap-native.txt" "$WORK/trap-wasm.txt" | awk '$1 != $6 || $2 != $7 || $3 != $8 || $4 != $9 || $5 != $10 { d++ } END { print d + 0 }')
     n=$(wc -l < "$WORK/trap-native.txt")
