@@ -43,6 +43,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("sub_number_used_again_replaces", sub_number_used_again_replaces),
     ("big_picture_goes_in_parts", big_picture_goes_in_parts),
     ("skippable_only_batch_makes_no_delta", skippable_only_batch_makes_no_delta),
+    ("a_busy_sub_does_not_starve_another", a_busy_sub_does_not_starve_another),
     ("gap_of_one_raises_the_floor", gap_of_one_raises_the_floor),
     ("loaded_one_past_raises_the_floor", loaded_one_past_raises_the_floor),
     ("message_past_the_budget_goes_alone", message_past_the_budget_goes_alone),
@@ -721,6 +722,34 @@ fn skippable_only_batch_makes_no_delta() -> Result<(), String> {
     apply(&mut l, &u1(1, T));
     let msgs = sealed(&mut l, L1)?;
     same("next", seqs_of(&msgs, 1), vec![1])
+}
+
+/// A subscription whose backlog fills every frame does not starve another
+/// on its link.
+fn a_busy_sub_does_not_starve_another() -> Result<(), String> {
+    let one = wire::num::len64(&u1(1, T));
+    let mut l = links_with(Dials { frame_budget: one + 10, ..Dials::default() });
+    let (a, b) = (slot("u1"), slot("u2"));
+    load(&mut l, &[(a, 0)]);
+    load_in(&mut l, G2, &[(b, 0)]);
+    sub(&mut l, L1, 1, &[(a, 0)]);
+    sub_in(&mut l, L1, G2, 2, &[(b, 0)]);
+    for seq in 1..=3 {
+        apply(&mut l, &u1(seq, T));
+    }
+    apply_in(&mut l, G2, &batch(&[rec(1, "u2", 1)], T));
+    for round in 0..20 {
+        // Three batches a round: more than a frame takes.
+        for k in 0..3 {
+            apply(&mut l, &u1(4 + 3 * round + k, T));
+        }
+        for (_, msgs) in drain(&mut l) {
+            if !seqs_of(&msgs, 2).is_empty() {
+                return Ok(());
+            }
+        }
+    }
+    Err("sub 2 never served in 20 rounds".into())
 }
 
 /// A gap of one sequence raises the floor.

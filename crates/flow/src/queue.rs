@@ -11,9 +11,11 @@
 //! cursor.
 //!
 //! **The seal** makes one frame for each remote link with something
-//! waiting, its subscriptions in order: a subscription's runs in a row go
-//! as one `DELTA`, and each message as it is. A frame takes items up to the
-//! frame budget, at least one; the rest wait for the next round.
+//! waiting: a subscription's runs in a row go as one `DELTA`, and each
+//! message as it is. A frame takes items up to the frame budget, at least
+//! one; the rest wait for the next round. The subscriptions take turns: a
+//! link's frame starts with the one after the last that went in its frame
+//! before, so a busy one does not starve the others.
 
 use alloc::rc::Rc;
 use alloc::vec::Vec;
@@ -58,6 +60,9 @@ pub(crate) struct Link {
     pub(crate) sent: u64,
     /// Past its cap: it closes after its next frame.
     pub(crate) closing: bool,
+    /// The last subscription that went in its last frame: the next frame
+    /// starts after it.
+    pub(crate) after: Option<u64>,
 }
 
 impl Link {
@@ -177,7 +182,12 @@ impl Links {
         let first_piece = len64(&fx.pieces);
         let mut used = 0u64;
         let mut full = false;
-        let subs: Vec<u64> = self.subs.range((link, 0)..=(link, u64::MAX)).map(|(&(_, s), _)| s).collect();
+        let mut last = None;
+        let mut subs: Vec<u64> = self.subs.range((link, 0)..=(link, u64::MAX)).map(|(&(_, s), _)| s).collect();
+        if let Some(after) = self.links.get(&link).and_then(|l| l.after) {
+            let k = subs.partition_point(|&s| s <= after);
+            subs.rotate_left(k);
+        }
         for sub in subs {
             while let Some(s) = self.subs.get_mut(&(link, sub)) {
                 let Some(front) = s.queue.front() else { break };
@@ -193,6 +203,7 @@ impl Links {
                         fx.bytes.extend_from_slice(&m);
                         fx.cut(from);
                         self.took(link, len64(&m));
+                        last = Some(sub);
                     }
                     Item::Run(_) => {
                         // The runs in a row, as many as fit, go as one DELTA.
@@ -210,6 +221,7 @@ impl Links {
                         let cost: u64 = runs.iter().map(|e| e.records_len + RUN_HEAD).sum();
                         self.write_delta(link, sub, &runs, fx);
                         self.took(link, cost);
+                        last = Some(sub);
                     }
                 }
                 if full {
@@ -230,6 +242,7 @@ impl Links {
             let bytes = fx.frame_len(pieces);
             if let Some(l) = self.links.get_mut(&link) {
                 l.sent = l.sent.saturating_add(bytes);
+                l.after = last;
             }
             fx.list.push(Effect::Frame { link, pieces });
         }
