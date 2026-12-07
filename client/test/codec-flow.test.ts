@@ -39,12 +39,17 @@ test('SUB: every selector and mode slice 1 reads round trips; the rest are refus
     sub({ selector: ONE_READ, key: ['u1'] }), sub({ selector: ONE_READ, key: [7] }),
     sub({ mode: LOG, cursor: [at(7, 0, 300)] }),
     sub({ selector: PARTITION, key: ['eu'] }), sub({ selector: PARTITION, key: ['eu'], cursor: [at(4095, 2, 9)] }),
+    // A one-time read's cursor may name many slots; only a partition's link holds one at most.
+    sub({ selector: ONE_READ, key: ['u1'], cursor: [at(3, 0, 1), at(9, 0, 1)] }),
   ]) assert.deepEqual(again(putSub, (_, b) => readSub(b), s), s)
   const cases: [Sub, Why, string][] = [
     [sub({ selector: 4 }), 'BadCode', 'selector 4'],
     [sub({ selector: PARTITION, key: ['eu'], mode: LOG }), 'BadCode', 'a partition\'s link in log mode'],
     [sub({ selector: PARTITION, key: ['eu'], cursor: [at(3, 0, 1), at(9, 0, 1)] }), 'BadCursor', 'a partition\'s cursor of two slots'],
-    [sub({ selector: PARTITION, key: ['eu', 7], cursor: [at(3, 0, 1), at(9, 0, 1)] }), 'BadCount', 'a key of two steps before a cursor of two slots, as wire'],
+    [sub({ selector: PARTITION, key: ['eu', 7], cursor: [at(3, 0, 1), at(9, 0, 1)] }), 'BadCursor', 'a cursor of two slots before a key of two steps, as wire reads them'],
+    [sub({ selector: PARTITION, key: ['eu', 7] }), 'BadCount', 'a partition\'s key of two steps'],
+    [sub({ selector: PARTITION, cursor: [at(3, 0, 1), at(9, 0, 1)] }), 'BadCursor', 'a cursor of two slots before a missing key'],
+    [sub({ sub: 2 ** 53, selector: PARTITION, key: ['eu'], cursor: [at(3, 0, 1), at(9, 0, 1)] }), 'BadCursor', 'wire\'s BadCursor before UnsafeNumber'],
     [sub({ selector: PARTITION }), 'Unencodable', 'a partition\'s link with no key'],
     [sub({ selector: ONE_READ, key: ['eu', 7] }), 'BadCount', 'a partition\'s key of two steps'],
     [sub({ mode: 3 }), 'BadCode', 'mode 3'],
@@ -64,14 +69,19 @@ test('SUB: every selector and mode slice 1 reads round trips; the rest are refus
   refuses(() => readSub(body('0401', '00')), 'BadCode')
   refuses(() => readSub(body('0302', '00' + '0101027531')), 'BadCode')
   refuses(() => readSub(body('0202', '00' + '0101027531')), 'BadCode')
-  // A partition's link (selector 2): its key, then a cursor of one slot at most, named after the key.
+  // A partition's link (selector 2): a cursor of one slot at most, checked as it is read, before
+  // the key, as wire checks it; a one-time read's cursor may name many.
   const two = '02' + '0300' + '0007' + '0900' + '0001'
   assert.deepEqual(readSub(body('0201', '01' + '0300' + '0007' + '0101027531')).key, ['u1'])
+  assert.equal(readSub(body('0301', two + '0101027531')).cursor.length, 2)
   refuses(() => readSub(body('0201', two + '0101027531')), 'BadCursor')
-  refuses(() => readSub(body('0201', two + '00')), 'EmptyKey')
-  refuses(() => readSub(body('0201', two + '02' + '01027531' + '0207')), 'BadCount')
+  refuses(() => readSub(body('0201', two + '00')), 'BadCursor')
+  refuses(() => readSub(body('0201', two + '02' + '01027531' + '0207')), 'BadCursor')
+  refuses(() => readSub(body('0201', two)), 'BadCursor')
+  refuses(() => readSub(body('0201', '00' + '00')), 'EmptyKey')
+  refuses(() => readSub(body('0201', '00' + '02' + '01027531' + '0207')), 'BadCount')
   refuses(() => readSub(body('0201', '00' + '0101027531' + '00')), 'Trailing')
-  refuses(() => readSub(body('0201', two + '0101027531' + '00')), 'BadCursor')
+  refuses(() => readSub(write((w) => { w.varintBig(2n ** 53n); w.raw(body('0201', two + '0101027531').subarray(1)) })), 'BadCursor')
   refuses(() => readSub(body('0301', '00' + '00')), 'EmptyKey')
   refuses(() => readSub(body('0301', '00' + '02' + '01027531' + '0207')), 'BadCount')
   refuses(() => readSub(body('0301', '00' + '02' + '01027531' + '0207' + '00')), 'BadCount')

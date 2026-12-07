@@ -7,8 +7,9 @@
 // read here (11.8): 1 the whole resource, 2 one partition's link (since V5-49 item 3) and 3 a
 // one-time read; modes 1 `state` and 2 `log`. Kinds 2 and 3 are state mode alone (BadCode in log
 // mode): a partition's log read is not built in slice 1. A partition's cursor names its slot
-// alone, so it holds one slot at most (BadCursor, checked after the key), as in wire; whether
-// that slot is the partition's is the server's to check.
+// alone, so it holds one slot at most (BadCursor, checked as the cursor is read, before the key,
+// as in wire); whether that slot is the partition's is the server's to check, so a cursor naming
+// another slot reads.
 //
 // **SNAP**, a picture: the sub number, the format (u16, 1), the part in the flags (bit 0 first,
 // bit 1 last), the picture's place (3.3 fields 4 to 6, at least one slot) with the last part
@@ -135,6 +136,8 @@ export const putSub = (w: Writer, s: Sub): void => {
     checkSelector(selector, mode)
     w.u16(checkUint(s.group, 0xffff, 'group number'))
     putSlots(w, s.cursor, true)
+    // A partition's cursor names the partition's slot alone (SHAPES 7.6 field 6), checked as it is put.
+    if (selector === PARTITION && s.cursor.length > 1) throw new Refused('BadCursor', 'a partition\'s cursor of more than one slot')
     if (selector === WHOLE) {
       if (s.key !== null) throw new Refused('Unencodable', 'a key on a whole resource\'s SUB')
     } else {
@@ -142,7 +145,6 @@ export const putSub = (w: Writer, s: Sub): void => {
       putRowKey(w, s.key)
       if (s.key.length !== 1) throw new Refused('BadCount', `a partition's key of ${s.key.length} steps`)
     }
-    if (selector === PARTITION && s.cursor.length > 1) throw new Refused('BadCursor', 'a partition\'s cursor of more than one slot')
     if (wide) throw new Refused('UnsafeNumber', 'a sub number of 2^53 or more')
     endMessage(w, at)
   } catch (e) {
@@ -161,9 +163,10 @@ export const readSub = (body: Uint8Array): Sub => {
   checkSelector(selector, mode)
   const group = r.u16()
   const cursor = readSlots(r, true)
-  const key = selector === WHOLE ? null : readPartitionKey(r)
-  // A partition's cursor names the partition's slot alone (SHAPES 7.6 field 6).
+  // A partition's cursor names the partition's slot alone (SHAPES 7.6 field 6), checked as it is
+  // read, before the key, as wire checks it.
   if (selector === PARTITION && cursor.length > 1) throw new Refused('BadCursor', 'a partition\'s cursor of more than one slot')
+  const key = selector === WHOLE ? null : readPartitionKey(r)
   if (!r.done()) throw new Refused('Trailing')
   if (!(sub < SAFE_END)) throw new Refused('UnsafeNumber', 'a sub number of 2^53 or more')
   return { sub, resource, selector, mode, group, cursor, key }

@@ -33,14 +33,16 @@ import { type SlotAt, checkCursor, putCursor, readCursorLoose } from '../src/cod
 import { putHello, putPing, readHello, readPing } from '../src/codec/link.ts'
 import { type Answer, type CheckAnswer, putAnswer, readAnswer } from '../src/codec/answer.ts'
 import { type Delta, type Snap, type Sub, type End, putDelta, putEnd, putSnap, putSub, readDelta, readEnd, readSnap, readSub } from '../src/codec/flow.ts'
+import { PAST_SAFE } from './bytes.ts'
 
 const GOLDEN = new URL('../../crates/wire/golden/', import.meta.url)
 
 /**
- * At least this many files are checked: every file of SHAPES 1 to 5 and an ask's items, at M1
- * (124), and since C3 every link message's, frame's and cursor's file of W1 (111).
+ * At least this many files are checked: every file of SHAPES 1 to 5 and an ask's items at M1
+ * (124), with W1's link messages, frames and cursors at C3 (298), the float's and a value tag of
+ * 11 and up since B11 (328), and W2's call id and partition's link at C4b (341).
  */
-const BUILT_AT_LEAST = 335
+const BUILT_AT_LEAST = 341
 
 type J = any
 
@@ -495,7 +497,14 @@ test('every golden file of a form the codec builds encodes to its bytes, decodes
     if (holdsMark(meaning) || name.includes('mark')) marks.push(name)
     const r = new Reader(bytes)
     try {
-    if (typeof meaning.refused === 'string') {
+    if (PAST_SAFE.has(name)) {
+      assert.equal(meaning.refused, undefined, `${name}: listed as past 2^53, but wire refuses it`)
+      assert.throws(() => form.read(r), (e: unknown) => e instanceof Refused && e.why === 'UnsafeNumber', `${name}: not refused UnsafeNumber`)
+      assert.equal(r.at, 0, `${name}: a refused read moved the reader`)
+      const w = new Writer(0)
+      assert.throws(() => form.write(w, meaning), (e: unknown) => e instanceof Refused && e.why === 'UnsafeNumber', `${name}: the writer took it`)
+      assert.equal(w.n, 0, `${name}: a refused write left bytes`)
+    } else if (typeof meaning.refused === 'string') {
       assert.throws(() => form.read(r), (e: unknown) => {
         assert.ok(e instanceof Refused, `${name}: threw ${String(e)}, not a refusal`)
         assert.equal(e.why, meaning.refused, `${name}: refused by another name`)
@@ -510,12 +519,15 @@ test('every golden file of a form the codec builds encodes to its bytes, decodes
       assert.ok(r.done(), `${name}: bytes are left after the meaning`)
     }
     } catch (e) {
-      faults.push(e instanceof Error ? e.message : `${name}: ${String(e)}`)
+      // A writer's refusal names no file, so the name goes before every fault that lacks it.
+      const text = e instanceof Error ? e.message : String(e)
+      faults.push(text.startsWith(`${name}:`) ? text : `${name}: ${text}`)
     }
     checked.push(name)
     checkedForms.push(meaning.form)
   }
   assert.deepEqual(faults, [], `${faults.length} golden files fail`)
+  for (const name of PAST_SAFE) assert.ok(checked.includes(name), `${name}: listed as past 2^53, but no such file was checked`)
   assert.ok(checked.length >= BUILT_AT_LEAST, `only ${checked.length} files checked, of ${BUILT_AT_LEAST} at least`)
   // Since M1, 19 files hold a mark or name one; every one is checked (C2m). W1's reviewed end
   // adds six: an ask's bare mark and marked write, their two mismatches, a DELTA's run with a
