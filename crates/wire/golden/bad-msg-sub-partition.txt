@@ -1,11 +1,11 @@
 = {"form":"sub","refused":"BadCode"}
 30                                               # SHAPES 7.2 field 1 verb: 0x30, SUB (11.1)
 00                                               # SHAPES 7.2 field 2 flags: none
-1d 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 29 bytes of body
+1b 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 27 bytes of body
 04                                               # SHAPES 7.6 SUB field 1 sub number: 4
 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 7.6 SUB field 2 resource id: id16
 02                                               # SHAPES 7.6 SUB field 3 selector kind: 2 (11.8)
 01                                               # SHAPES 7.6 SUB field 4 mode: 1, state
 00 00                                            # SHAPES 7.6 SUB field 5 group number: u16, 0
 00                                               # SHAPES 7.6 SUB field 6 cursor, as SHAPES 3.3 fields 4 to 6: count, 0
-02 01 02 65 75 02 07                             # SHAPES 7.6 SUB field 7 selector body: the partition's row key, 2 steps
+01 01 02 65 75                                   # SHAPES 7.6 SUB field 7 selector body: the partition's row key, 1 step

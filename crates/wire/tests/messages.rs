@@ -764,11 +764,13 @@ fn each_refusal_is_named() {
     };
     assert!(again(&sub(1, 1, &[0], &[])).is_ok());
     cases.push((sub(4, 1, &[0], &[]), Refused::BadCode));
-    // A partition's link, with its key: slice 4's, until the owner rules.
+    // A partition's link, with its key: slice 4's.
     cases.push((sub(2, 1, &[0], &[1, 1, 1, b'a']), Refused::BadCode));
     cases.push((sub(1, 3, &[0], &[]), Refused::BadCode));
     cases.push((sub(3, 2, &[0], &[1, 1, 1, b'a']), Refused::BadCode));
     cases.push((sub(3, 1, &[0], &[0]), Refused::EmptyKey));
+    // A one-time read's key of two steps: a partition's key is one step.
+    cases.push((sub(3, 1, &[0], &[2, 1, 1, b'a', 1, 1, b'b']), Refused::BadCount));
     cases.push((sub(1, 1, &[2, 9, 0, 0, 1, 3, 0, 0, 1], &[]), Refused::BadCursor));
     cases.push((sub(1, 1, &[2, 3, 0, 0, 1, 3, 0, 0, 1], &[]), Refused::BadCursor));
     cases.push((sub(1, 1, &[1, 0x00, 0x10, 0, 1], &[]), Refused::BadSlot));

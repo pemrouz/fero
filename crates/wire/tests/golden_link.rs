@@ -160,6 +160,7 @@ const CASES: &[&str] = &[
     "bad-msg-sub-mode-3",
     "bad-msg-sub-one-read-log",
     "bad-msg-sub-key-empty",
+    "bad-msg-sub-one-read-two-steps",
     "bad-msg-sub-flag",
     "bad-msg-sub-cursor-twice",
     "bad-msg-sub-trailing",

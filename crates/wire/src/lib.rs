@@ -214,7 +214,7 @@ pub enum Refused {
     /// A code its field does not name: a `HELLO`'s role, an ask's kind (3,
     /// an `alter`, and 4, a recover, have no fields drawn yet), a stage, an
     /// `ANSWER`'s code (0 or one 11.7 names), a selector kind (2, a
-    /// partition's link, waits for the owner) or mode, a picture's format,
+    /// partition's link, is slice 4's) or mode, a picture's format,
     /// an `END`'s code, a cursor's format (SHAPES 3.3, 7, 11), or a group's
     /// leader hint past its members.
     BadCode,
@@ -223,8 +223,9 @@ pub enum Refused {
     /// the shape gives at least one slot.
     BadCursor,
     /// An ask whose count of writes does not fit its kind (SHAPES 7.5 field
-    /// 13): 1 for a write, 0 for a call and a hint, in slice 1; or a
-    /// `DELTA` of no run, or with a run of no record.
+    /// 13): 1 for a write, 0 for a call and a hint, in slice 1; a `SUB`'s
+    /// partition key of more than one step (7.6 field 7); or a `DELTA` of
+    /// no run, or with a run of no record.
     BadCount,
     /// A resource check answer's layout not in its one legal form (SHAPES
     /// 7.5 field 12), the whole map: a run of no slot, a gap, an overlap, a
