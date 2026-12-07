@@ -360,6 +360,23 @@ test('a root call goes to a server whose link is up before it dials a seed', asy
   assert.equal(s.drains.flatMap((d) => d.dial.map((x) => x.address)).length, dials, 'no seed was dialed')
 })
 
+test('a root call with no link up turns through the seeds as its dials fail, never one seed for ever (pick 16)', async () => {
+  const s = new Script()
+  const f = await opened(s, 'orders', { hosts: ['a', 'b', 'c'] })
+  s.refuse.add('a')
+  s.drop(s.linkTo('a'))
+  s.pump()
+  const before = s.drains.flatMap((d) => d.dial.map((x) => x.address)).length
+  const h = (f.data as Any).ping(1) as Promise<unknown>
+  await settle()
+  for (let t = 0; t < 4; t++) s.tick(AGAIN_MS)
+  await settle()
+  const dials = s.drains.flatMap((d) => d.dial.map((x) => x.address)).slice(before)
+  assert.deepEqual(dials.slice(0, 2), ['a', 'b'], 'the dial after a failed one goes to the next seed')
+  assert.equal(await h, 'ping:ok')
+  assert.equal(s.kind('call').at(-1)?.address, 'b')
+})
+
 test('a PING before the server\'s HELLO closes the link', async () => {
   const s = new Script()
   s.auto.hello = false

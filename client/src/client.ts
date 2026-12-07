@@ -311,7 +311,7 @@ export class Client {
     const a: Attempt = {
       kind, stream, slot, number, call, life: stream.life, marked, body, again, rows, path, key,
       name: { stream: stream.id, slot, number, call },
-      resource: res.name, holder, made: this.#now, copies: 0, state: 'new', at: this.#now, wait: null, left: false, clear: false, unsure: false, last: null,
+      resource: res.name, holder, made: this.#now, copies: 0, state: 'new', at: this.#now, wait: null, left: false, clear: false, unsure: false, last: null, turn: 0,
       end: (ok, value) => handle.end(ok, value),
     }
     this.#open.push(a)
@@ -514,10 +514,10 @@ export class Client {
     return link
   }
 
-  /** Any server: a link that is up, else the resource's first seed (pick 16). */
-  #anyUp(res: Resource): string {
+  /** Any server: a link that is up, else the resource's seeds, by `turn` (pick 16). */
+  #anyUp(res: Resource, turn: number): string {
     for (const link of this.#links.values()) if (link.state === 'up') return link.address
-    return res.seeds[0] as string
+    return res.seeds[turn % res.seeds.length] as string
   }
 
   #sendHint(h: Hint): void {
@@ -549,7 +549,7 @@ export class Client {
     if (res === undefined || res.routes === null) return
     const routes = res.routes
     const group = a.slot === null ? null : routes.groupOf(a.slot)
-    const any = (): string => this.#anyUp(res)
+    const any = (): string => this.#anyUp(res, a.turn)
     const address = a.kind === 'call'
       ? callTarget(group !== null, () => routes.target(group as number), any)
       : routes.target(group as number)
@@ -777,6 +777,7 @@ export class Client {
       a.wait = null
       const routes = this.#resources.get(a.resource)?.routes ?? null
       if (a.slot !== null && routes !== null) routes.next(routes.groupOf(a.slot), link.address)
+      if (a.slot === null) a.turn++
       this.#again(a, AGAIN_MS)
     }
     for (const sent of link.asks.values()) {
@@ -794,6 +795,7 @@ export class Client {
       const res = this.#resources.get(a.resource)
       const routes = res?.routes ?? null
       if (a.slot !== null && routes !== null) routes.next(routes.groupOf(a.slot), link.address)
+      if (a.slot === null) a.turn++
       if (a.kind !== 'call') this.#again(a, 0)
       else if (unknownIsFinal()) {
         this.#end(a, false, new FeroError({ code: 'unknown', outcome: 'unknown', resource: a.resource, key: a.key, attempt: a.name, detail: 'its link was lost after a copy left' }), true)

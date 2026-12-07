@@ -245,6 +245,8 @@ export interface Attempt {
   unsure: boolean
   /** The code of its last answer, for question 1's (B). */
   last: number | null
+  /** A root call's turn through its resource's seeds while no link is up: each lost link turns it (pick 16). */
+  turn: number
   /** Ends its handle. */
   readonly end: (ok: boolean, value: unknown) => void
 }
