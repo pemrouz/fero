@@ -430,9 +430,11 @@ const INCLUDE: [&str; 3] = ["include", "include_bytes", "include_str"];
 
 /// The files of `src/` that may name the `kernel` and `wire` crates: the two
 /// the kernel's build adds that drive the kernel (the kernel's design, 1.1),
-/// and no other. So no other file can hand a plain-side file `wire`'s or
-/// the kernel's code, whatever the manifest says.
-const DRIVES_THE_KERNEL: [&str; 2] = ["lead_kernel.rs", "kernel_events.rs"];
+/// the three of the full-stack world that do (server/DESIGN.md 2.1, as
+/// built at S4a), and no other. So no other file can hand a plain-side file
+/// `wire`'s or the kernel's code, whatever the manifest says.
+const DRIVES_THE_KERNEL: [&str; 5] =
+    ["lead_kernel.rs", "kernel_events.rs", "full.rs", "full_client.rs", "full_monitor.rs"];
 
 /// What takes a macro across modules with no module named on the way: a
 /// macro so taken could carry one side's code into the other unseen.

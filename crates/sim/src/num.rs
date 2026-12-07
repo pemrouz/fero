@@ -26,3 +26,10 @@ pub fn len64<T>(s: &[T]) -> u64 {
 pub fn ix64(i: u64) -> usize {
     usize::try_from(i).expect("the position fits this machine")
 }
+
+/// An address in memory as a `u64`, for a table JavaScript reads after a
+/// trap (the full-stack world's tapes).
+#[must_use]
+pub fn addr(p: *const u8) -> u64 {
+    u64::try_from(p as usize).expect("an address fits a u64")
+}

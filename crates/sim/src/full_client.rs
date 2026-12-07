@@ -1,0 +1,877 @@
+//! The Rust driver of the full-stack world and its scripted client
+//! (server/DESIGN.md 2.1, as built at S4a): the stand-ins for
+//! `world/run.ts` and the TypeScript client until S4b. The driver takes
+//! each outside step through the same calls the WASM exports give: a life's
+//! start opens the configuration's resources (call 8), a turn takes into
+//! 1 MiB until a take gives 0 (call 2), and each client's delivery and tick
+//! run the scripted client, which dials, sends and closes through the
+//! world's client calls. At its tick a client first takes the events the
+//! world filed for it outside phase 4 (a down from a crash, a cut or a
+//! loss). With readers on (a test's dial), 20 ticks into each life each
+//! server takes a local reader for each group of `orders` (call 3).
+//!
+//! **The scripted client** keeps one link to each server it uses and sends
+//! each write as an `ASK` with the resource check (field 3 zero): a
+//! whole-row set of an integer on one of six partitions of a resource, one
+//! write at a time a slot, a version guard on one write in five, an old
+//! version on one in ten of those. It numbers each write as SHAPES 7.5
+//! says: a number a slot, the floor, the number before (a first send's
+//! refusal leaves a hole), a copy and a call id each attempt, and 40 ms
+//! left. It sends a copy again after 60 ticks with no answer; at once
+//! after `unknown`; to the server a `moved` names; and to the next server
+//! after `no-leader` or a link down. Client 0 also sends the hint for
+//! `orders` and a whole-resource `SUB` of each group, in state mode, and
+//! reads each `SNAP`, `DELTA` and `END` strictly. In `base`, client 1 sends
+//! the scripted frames once a seed: a byte flipped, another project's
+//! `HELLO`, a long `varint`, a key named twice, a whole `i32` as a float
+//! and a NaN in another form.
+
+use crate::exec::{Chaos, Exec, Outcome, Outside};
+use crate::full::{ClientEvent, FullConfig, FullWorld, Refusal, ADDRESSES, PROJECT};
+use crate::num::{ix, len32};
+use crate::rng::{mix, Rng};
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use wire::answer::answer;
+use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Check, Guard, NO_PATH};
+use wire::change::{put_steps, Step, Type};
+use wire::frame::{self, end_message, ANSWER, DELTA, END, SNAP};
+use wire::link::{put_hello, Hello, Role};
+use wire::tape::{put_event, Event};
+use wire::value::{put_value, Value};
+use wire::{Keys, Version};
+
+// SHAPES 11.7's codes the client reads.
+const DONE: u8 = 0;
+const CONFLICT: u8 = 50;
+const UNKNOWN: u8 = 91;
+const NO_LEADER: u8 = 140;
+const MOVED: u8 = 141;
+const RETRY: u8 = 142;
+const GAP: u8 = 144;
+
+/// Partitions a resource has, by name.
+const PARTS: [&str; 6] = ["p0", "p1", "p2", "p3", "p4", "p5"];
+
+/// A take's room.
+const TAKE_ROOM: u64 = 1 << 20;
+
+/// Ticks with no answer before a copy goes again.
+const RESEND_TICKS: u32 = 60;
+
+/// Field 9 of each write.
+const TIME_LEFT_MS: u64 = 40;
+
+/// The options of every open: an empty object (SHAPES 4).
+const OPTIONS: [u8; 2] = [8, 0];
+
+/// What the driver did, for the seed line and the drain's share.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Steps {
+    pub starts: u64,
+    pub turns: u64,
+    pub takes: u64,
+    pub delivers: u64,
+    pub client_ticks: u64,
+    pub writes: u64,
+    pub sends: u64,
+    pub done: u64,
+    pub refused: u64,
+    pub snaps: u64,
+    pub deltas: u64,
+    pub ends: u64,
+    pub scripted: u64,
+    pub readers: u64,
+}
+
+/// One write of the scripted client.
+#[derive(Clone, Debug)]
+struct Write {
+    resource: u32,
+    part: u32,
+    slot: u16,
+    value: Value,
+    guard: Option<Version>,
+    number: u64,
+    before: u64,
+    /// Copies sent so far.
+    copies: u64,
+    /// The writer's count of its attempts, this write's (field 19).
+    call: u64,
+    /// The server the next copy goes to.
+    target: u32,
+    /// The latest copy's link and ask number, while it is out.
+    out: Option<(u32, u64)>,
+    /// The tick the latest copy went, or when to send again.
+    at: u32,
+    /// Sent again at `at`, not waiting for an answer.
+    again: bool,
+    done: bool,
+    /// The codes of the answers it took, for a seed that does not settle.
+    codes: Vec<u8>,
+}
+
+/// A link of the scripted client.
+#[derive(Clone, Copy, Debug)]
+struct ClientLink {
+    server: u32,
+    up: bool,
+    /// A link for one scripted frame alone.
+    probe: bool,
+    next_ask: u64,
+}
+
+/// One scripted client.
+#[derive(Debug)]
+struct Scripted {
+    endpoint: u32,
+    index: u32,
+    servers: u32,
+    rng: Rng,
+    stream: u64,
+    /// Attempts made under the stream, for each write's call id.
+    attempts: u64,
+    links: BTreeMap<u32, ClientLink>,
+    next_link: u32,
+    writes: Vec<Write>,
+    /// Each slot's numbers: the last given, the holes.
+    numbers: BTreeMap<(u32, u16), (u64, BTreeSet<u64>)>,
+    /// Each row's versions known: the last and the one before.
+    known: BTreeMap<(u32, u32), (Version, Option<Version>)>,
+    /// The server thought to lead each resource's group.
+    lead: BTreeMap<(u32, u16), u32>,
+    /// Client 0: each group's live sub number, and the next one.
+    subs: [Option<(u32, u64)>; 2],
+    next_sub: u64,
+    sub_at: u32,
+    /// The scripted frames still to send, each at its tick.
+    script: Vec<(u32, u8)>,
+    acked: Vec<(String, Vec<u8>, Version)>,
+    keys: Keys,
+}
+
+impl Scripted {
+    fn new(endpoint: u32, index: u32, cfg: &FullConfig, seed: u64) -> Scripted {
+        let mut rng = Rng::new(mix(seed ^ 0x00c1_1e47 ^ (u64::from(index) << 32)));
+        let mut script = Vec::new();
+        if cfg.scripted && index == 1 {
+            for what in 0..6u8 {
+                script.push((50 + rng.below(250), what));
+            }
+            script.sort_unstable();
+        }
+        Scripted {
+            endpoint,
+            index,
+            servers: cfg.servers,
+            rng,
+            stream: (1 << 40) | u64::from(index),
+            attempts: 0,
+            links: BTreeMap::new(),
+            next_link: 0,
+            writes: Vec::new(),
+            numbers: BTreeMap::new(),
+            known: BTreeMap::new(),
+            lead: BTreeMap::new(),
+            subs: [None, None],
+            next_sub: 1,
+            sub_at: 0,
+            script,
+            acked: Vec::new(),
+            keys: Keys::new(),
+        }
+    }
+
+    /// Every write has its final answer.
+    fn settled(&self) -> bool {
+        self.writes.iter().all(|w| w.done)
+    }
+
+    /// The link up to a server, for writes; dials one when none is.
+    fn link_to(&mut self, server: u32, exec: &mut Exec<FullWorld>) -> Option<u32> {
+        if let Some((&l, c)) = self.links.iter().find(|(_, c)| c.server == server && !c.probe) {
+            return c.up.then_some(l);
+        }
+        let _ = self.dial(server, false, exec);
+        None
+    }
+
+    fn dial(&mut self, server: u32, probe: bool, exec: &mut Exec<FullWorld>) -> u32 {
+        let l = self.next_link;
+        self.next_link += 1;
+        self.links.insert(l, ClientLink { server, up: false, probe, next_ask: 0 });
+        let me = self.endpoint;
+        exec.act(|w, out| w.client_dial(me, l, ADDRESSES[ix(server)].as_bytes(), out));
+        l
+    }
+
+    fn send(&mut self, link: u32, messages: &[u8], exec: &mut Exec<FullWorld>) {
+        let mut f = Vec::new();
+        frame::begin(&mut f);
+        f.extend_from_slice(messages);
+        frame::seal(&mut f, frame::VERSION, &[]).expect("a frame seals");
+        let me = self.endpoint;
+        exec.act(|w, out| w.client_send(me, link, &f, out));
+    }
+
+    fn hello(&mut self, project: &str) -> Vec<u8> {
+        let mut nonce = [0u8; 16];
+        nonce[..8].copy_from_slice(&self.rng.next_u64().to_le_bytes());
+        nonce[8..].copy_from_slice(&self.rng.next_u64().to_le_bytes());
+        let mut m = Vec::new();
+        let h = Hello { project, version: 1, lowest: 1, role: Role::Client, member: [0; 16], nonce };
+        put_hello(&mut m, &h).expect("a HELLO writes");
+        m
+    }
+
+    /// The next ask number on a link.
+    fn ask_no(&mut self, link: u32) -> u64 {
+        let c = self.links.get_mut(&link).expect("a link of this client");
+        let n = c.next_ask;
+        c.next_ask += 1;
+        n
+    }
+
+    /// Takes what the world filed for this client.
+    fn deliver(&mut self, exec: &mut Exec<FullWorld>, cfg: &FullConfig, steps: &mut Steps) {
+        while let Some(e) = exec.world_mut().client_next(self.endpoint) {
+            match e {
+                ClientEvent::Up { link } => {
+                    let Some(c) = self.links.get_mut(&link) else { continue };
+                    c.up = true;
+                    let probe = c.probe;
+                    let h = self.hello(if probe { "other" } else { PROJECT });
+                    self.send(link, &h, exec);
+                    if probe {
+                        steps.scripted += 1;
+                    }
+                }
+                ClientEvent::Down { link } => {
+                    let Some(c) = self.links.remove(&link) else { continue };
+                    for w in &mut self.writes {
+                        if !w.done && w.out.is_some_and(|o| o.0 == link) {
+                            w.out = None;
+                            w.target = (c.server + 1) % self.servers;
+                            w.again = true;
+                            w.at = 0;
+                        }
+                    }
+                    for s in &mut self.subs {
+                        if s.is_some_and(|x| x.0 == link) {
+                            *s = None;
+                        }
+                    }
+                }
+                ClientEvent::Frame { link, bytes } => self.frame(link, &bytes, exec.now(), cfg, steps),
+            }
+        }
+    }
+
+    /// A frame from a server, each message read strictly.
+    fn frame(&mut self, link: u32, bytes: &[u8], now: u32, cfg: &FullConfig, steps: &mut Steps) {
+        let f = frame::read(bytes, frame::CAP).expect("a client reads every frame a server sends");
+        for m in f.messages() {
+            match m.verb {
+                frame::HELLO => {
+                    let _ = wire::link::hello(m.body).expect("a server's HELLO reads");
+                }
+                ANSWER => {
+                    let a = answer(m.flags, m.body, &mut self.keys).expect("an ANSWER reads");
+                    let moved = a.moved_to.and_then(|t| ADDRESSES.iter().position(|x| *x == t));
+                    let moved = moved.and_then(|k| u32::try_from(k).ok());
+                    self.answered(link, a.ask, a.code, a.version, a.current, moved, now, cfg, steps);
+                }
+                SNAP => {
+                    let _ = wire::flow::snap(m.flags, m.body, &mut self.keys).expect("a SNAP reads");
+                    steps.snaps += 1;
+                }
+                DELTA => {
+                    let _ = wire::flow::delta(m.body, &mut self.keys).expect("a DELTA reads");
+                    steps.deltas += 1;
+                }
+                END => {
+                    let e = wire::flow::end(m.body).expect("an END reads");
+                    steps.ends += 1;
+                    for s in &mut self.subs {
+                        if s.is_some_and(|x| x.1 == e.sub) {
+                            *s = None;
+                        }
+                    }
+                }
+                v => panic!("monitor: frames: a client got verb {v:#x}"),
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn answered(
+        &mut self,
+        link: u32,
+        ask: u64,
+        code: u8,
+        version: Option<Version>,
+        current: Option<Version>,
+        moved: Option<u32>,
+        now: u32,
+        cfg: &FullConfig,
+        steps: &mut Steps,
+    ) {
+        let Some(k) = self.writes.iter().position(|w| !w.done && w.out == Some((link, ask))) else { return };
+        let w = &mut self.writes[k];
+        w.out = None;
+        w.codes.push(code);
+        let group = u16::from(w.slot >= 2048);
+        match code {
+            NO_LEADER => {
+                w.target = (w.target + 1) % self.servers;
+                w.again = true;
+                w.at = now + 2;
+            }
+            MOVED => {
+                if let Some(t) = moved {
+                    w.target = t;
+                    self.lead.insert((w.resource, group), t);
+                }
+                w.again = true;
+                w.at = now + 1;
+            }
+            RETRY | GAP => {
+                w.again = true;
+                w.at = now + 1;
+            }
+            UNKNOWN => {
+                w.again = true;
+                w.at = now;
+            }
+            code => {
+                w.done = true;
+                let row = (w.resource, w.part);
+                if code == DONE {
+                    steps.done += 1;
+                    let v = version.expect("monitor: node-asks: a write told `done` has no version");
+                    let mut key = Vec::new();
+                    put_steps(&mut key, &[Step::Text(PARTS[ix(w.part)]), Step::Text("r")]);
+                    self.acked.push((String::from(cfg.resources[ix(w.resource)]), key, v));
+                    self.lead.insert((w.resource, group), w.target);
+                } else {
+                    steps.refused += 1;
+                }
+                if code == CONFLICT || code == DONE {
+                    if let Some(v) = version.or(current) {
+                        let prev = self.known.get(&row).map(|k| k.0);
+                        self.known.insert(row, (v, prev));
+                    }
+                }
+                // A first send's refusal is left out of the log: its number
+                // is a hole, and the next write names the one before it.
+                if code != DONE && w.copies == 1 {
+                    let (slot, number) = ((w.resource, w.slot), w.number);
+                    self.numbers.entry(slot).or_default().1.insert(number);
+                }
+            }
+        }
+    }
+
+    /// The client's tick: new writes, copies due, the subscriptions and
+    /// the scripted frames.
+    fn tick(&mut self, exec: &mut Exec<FullWorld>, cfg: &FullConfig, healing: bool, steps: &mut Steps) {
+        let now = exec.now();
+        if !healing && self.rng.chance(300) {
+            self.make(cfg, now, steps);
+        }
+        for k in 0..len32(&self.writes) {
+            let w = &self.writes[ix(k)];
+            if w.done {
+                continue;
+            }
+            let due = match w.out {
+                Some(_) => w.at + RESEND_TICKS <= now,
+                None => w.at <= now,
+            };
+            if !due {
+                continue;
+            }
+            let target = w.target;
+            let Some(link) = self.link_to(target, exec) else {
+                // Dialing: the copy goes when the link is up, unless the
+                // dial fails, which moves it on to the next server.
+                continue;
+            };
+            self.send_write(k, link, now, exec, steps);
+        }
+        if self.index == 0 && !healing {
+            self.subscribe(exec, cfg, now);
+        }
+        while self.script.first().is_some_and(|s| s.0 <= now) && !healing {
+            let (_, what) = self.script.remove(0);
+            self.scripted(what, exec, cfg, now, steps);
+        }
+    }
+
+    /// A new write on a free slot, if the one drawn is free.
+    fn make(&mut self, cfg: &FullConfig, now: u32, steps: &mut Steps) {
+        let resource = self.rng.below(u32::try_from(cfg.resources.len()).expect("a few resources"));
+        let part = self.rng.below(6);
+        let slot = wire::slot::slot_of(PARTS[ix(part)].as_bytes(), 4095);
+        if self.writes.iter().any(|w| !w.done && w.resource == resource && w.slot == slot) {
+            return;
+        }
+        let guard = if self.rng.chance(200) {
+            let known = self.known.get(&(resource, part)).copied();
+            if self.rng.chance(100) {
+                known.and_then(|k| k.1)
+            } else {
+                known.map(|k| k.0)
+            }
+        } else {
+            None
+        };
+        let value = Value::Int(i32::try_from(self.rng.below(1000)).expect("small"));
+        let group = u16::from(slot >= 2048);
+        let target = self.lead.get(&(resource, group)).copied().unwrap_or(self.index % self.servers);
+        steps.writes += 1;
+        self.attempts += 1;
+        self.writes.push(Write {
+            resource,
+            part,
+            slot,
+            value,
+            guard,
+            number: 0,
+            before: 0,
+            copies: 0,
+            call: self.attempts,
+            target,
+            out: None,
+            at: now,
+            again: false,
+            done: false,
+            codes: Vec::new(),
+        });
+    }
+
+    /// One copy of write `k` on `link`.
+    fn send_write(&mut self, k: u32, link: u32, now: u32, exec: &mut Exec<FullWorld>, steps: &mut Steps) {
+        let ask = self.ask_no(link);
+        let w = &mut self.writes[ix(k)];
+        if w.number == 0 {
+            let slot = (w.resource, w.slot);
+            let (last, holes) = self.numbers.entry(slot).or_default();
+            *last += 1;
+            w.number = *last;
+            let mut b = w.number - 1;
+            while b > 0 && holes.contains(&b) {
+                b -= 1;
+            }
+            w.before = b;
+        } else {
+            // The number before is worked out afresh: a hole may have come.
+            let (_, holes) = self.numbers.entry((w.resource, w.slot)).or_default();
+            let mut b = w.number - 1;
+            while b > 0 && holes.contains(&b) {
+                b -= 1;
+            }
+            w.before = b;
+        }
+        let copy = w.copies;
+        w.copies += 1;
+        w.out = Some((link, ask));
+        w.at = now;
+        w.again = false;
+        let name = exec.world().config().resources[ix(w.resource)];
+        let head = AskHead {
+            ask,
+            kind: AskKind::Write,
+            resource: [0; 16],
+            check: Some(Check { name, version: 1, incarnation: 0 }),
+            stream: self.stream,
+            number: w.number,
+            floor: w.number,
+            copy,
+            call_id: w.call,
+            time_left: TIME_LEFT_MS,
+            before: w.before,
+            stage: 0,
+            path: NO_PATH,
+            count: 1,
+        };
+        let mut m = Vec::new();
+        let at = begin_ask(&mut m, &head);
+        let mut v = Vec::new();
+        put_value(&mut v, &w.value);
+        let guard = w.guard.map_or(Guard::None, Guard::Version);
+        put_ask_write(
+            &mut m,
+            Type::Update,
+            &[Step::Text(PARTS[ix(w.part)]), Step::Text("r")],
+            &[],
+            None,
+            Some(&v),
+            guard,
+        );
+        end_message(&mut m, at, 0).expect("an ASK ends");
+        steps.sends += 1;
+        self.send(link, &m, exec);
+    }
+
+    /// Client 0's hint and whole-resource `SUB`s of `orders`, on its first
+    /// link up, again after an `END` or a link down, at most every 10 ticks.
+    fn subscribe(&mut self, exec: &mut Exec<FullWorld>, cfg: &FullConfig, now: u32) {
+        if self.subs.iter().all(Option::is_some) || now < self.sub_at {
+            return;
+        }
+        let Some((&link, _)) = self.links.iter().find(|(_, c)| c.up && !c.probe) else { return };
+        self.sub_at = now + 10;
+        let id = kernel::resource_id(PROJECT, cfg.resources[0]);
+        let mut ms = Vec::new();
+        let ask = self.ask_no(link);
+        let head = AskHead {
+            ask,
+            kind: AskKind::Hint,
+            resource: [0; 16],
+            check: Some(Check { name: cfg.resources[0], version: 1, incarnation: 0 }),
+            stream: self.stream,
+            number: 0,
+            floor: 0,
+            copy: 0,
+            call_id: 0,
+            time_left: TIME_LEFT_MS,
+            before: 0,
+            stage: 0,
+            path: NO_PATH,
+            count: 0,
+        };
+        let at = begin_ask(&mut ms, &head);
+        end_message(&mut ms, at, 0).expect("an ASK ends");
+        for g in 0..2u16 {
+            if self.subs[ix(u32::from(g))].is_none() {
+                let sub = self.next_sub;
+                self.next_sub += 1;
+                wire::flow::put_sub(&mut ms, sub, &id, wire::flow::WHOLE, wire::flow::STATE, g, &[], None)
+                    .expect("a SUB writes");
+                self.subs[ix(u32::from(g))] = Some((link, sub));
+            }
+        }
+        self.send(link, &ms, exec);
+    }
+
+    /// One scripted frame (server/DESIGN.md 5.1, `base`).
+    fn scripted(&mut self, what: u8, exec: &mut Exec<FullWorld>, cfg: &FullConfig, now: u32, steps: &mut Steps) {
+        let server = self.rng.below(self.servers);
+        if what == 1 {
+            // Another project's `HELLO`, on a link of its own.
+            let _ = self.dial(server, true, exec);
+            return;
+        }
+        if what == 4 || what == 5 {
+            // A whole `i32` as a float, and a NaN in another form: writes
+            // like any other, their values in a form with one meaning.
+            let bits: u64 = if what == 4 { 0x4000_0000_0000_0000 } else { 0x7ff8_0000_0000_0001 };
+            self.make(cfg, now, steps);
+            if let Some(w) = self.writes.last_mut().filter(|w| !w.done && w.number == 0) {
+                w.value = Value::Float(bits);
+                steps.scripted += 1;
+            }
+            return;
+        }
+        let Some((&link, _)) = self.links.iter().find(|(_, c)| c.up && !c.probe) else {
+            // No link up: the frame waits for a later tick.
+            self.script.insert(0, (now + 1, what));
+            return;
+        };
+        steps.scripted += 1;
+        let ask = self.ask_no(link);
+        let mut head = AskHead {
+            ask,
+            kind: AskKind::Hint,
+            resource: [0; 16],
+            check: Some(Check { name: cfg.resources[0], version: 1, incarnation: 0 }),
+            stream: self.stream + 2,
+            number: 0,
+            floor: 0,
+            copy: 0,
+            call_id: 0,
+            time_left: TIME_LEFT_MS,
+            before: 0,
+            stage: 0,
+            path: NO_PATH,
+            count: 0,
+        };
+        let mut m = Vec::new();
+        match what {
+            0 => {
+                // A byte flipped in a frame: the frame's checksum fails.
+                let at = begin_ask(&mut m, &head);
+                end_message(&mut m, at, 0).expect("an ASK ends");
+                let mut f = Vec::new();
+                frame::begin(&mut f);
+                f.extend_from_slice(&m);
+                frame::seal(&mut f, frame::VERSION, &[]).expect("a frame seals");
+                let last = f.len() - 1;
+                f[last] ^= 0x40;
+                let me = self.endpoint;
+                exec.act(|w, out| w.client_send(me, link, &f, out));
+                return;
+            }
+            2 => {
+                // A long `varint`: the ask number one byte longer than it
+                // needs. Its field 1 comes first in the body.
+                let at = begin_ask(&mut m, &head);
+                end_message(&mut m, at, 0).expect("an ASK ends");
+                let mut last = 6;
+                while m[last] & 0x80 != 0 {
+                    last += 1;
+                }
+                m[last] |= 0x80;
+                m.insert(last + 1, 0);
+                let len = u32::from_le_bytes([m[2], m[3], m[4], m[5]]) + 1;
+                m[2..6].copy_from_slice(&len.to_le_bytes());
+            }
+            _ => {
+                // A value naming a key twice: a write of its own stream,
+                // which no judge sees, since the server closes the link.
+                head.kind = AskKind::Write;
+                head.number = 1;
+                head.floor = 1;
+                head.call_id = 1;
+                head.count = 1;
+                let at = begin_ask(&mut m, &head);
+                let v =
+                    Value::Object(alloc::vec![(String::from("a"), Value::Int(1)), (String::from("a"), Value::Int(2)),]);
+                let mut vb = Vec::new();
+                put_value(&mut vb, &v);
+                put_ask_write(
+                    &mut m,
+                    Type::Update,
+                    &[Step::Text("p0"), Step::Text("r")],
+                    &[],
+                    None,
+                    Some(&vb),
+                    Guard::None,
+                );
+                end_message(&mut m, at, 0).expect("an ASK ends");
+            }
+        }
+        self.send(link, &m, exec);
+    }
+}
+
+/// The driver: the stand-in for `world/run.ts`.
+#[derive(Debug)]
+pub struct Driver {
+    cfg: FullConfig,
+    clients: Vec<Scripted>,
+    buf: Vec<u8>,
+    ev: Vec<u8>,
+    healing: bool,
+    /// Whether each life of each server gets local readers (call 3).
+    readers: bool,
+    /// For each server, the tick its life's readers are due, until made.
+    reader_at: Vec<Option<u32>>,
+    pub steps: Steps,
+}
+
+impl Driver {
+    #[must_use]
+    pub fn new(cfg: FullConfig) -> Driver {
+        Driver {
+            cfg,
+            clients: Vec::new(),
+            buf: Vec::new(),
+            ev: Vec::new(),
+            healing: false,
+            readers: false,
+            reader_at: Vec::new(),
+            steps: Steps::default(),
+        }
+    }
+
+    /// Local readers: 20 ticks into each life, each server takes a call 3
+    /// for each group of `orders`, in log mode, from 0 on one slot, so a
+    /// small ring has it fed the log below it.
+    pub fn set_readers(&mut self, on: bool) {
+        self.readers = on;
+    }
+
+    /// A new seed.
+    pub fn reset(&mut self, seed: u64) {
+        let cfg = self.cfg;
+        self.clients = (0..cfg.clients).map(|c| Scripted::new(cfg.servers + c, c, &cfg, seed)).collect();
+        self.healing = false;
+        self.reader_at = (0..cfg.servers).map(|_| None).collect();
+        self.steps = Steps::default();
+    }
+
+    /// No new writes from now on, only copies of those made.
+    pub fn heal(&mut self) {
+        self.healing = true;
+    }
+
+    /// Every client's writes have their final answers.
+    #[must_use]
+    pub fn settled(&self) -> bool {
+        self.clients.iter().all(Scripted::settled)
+    }
+
+    /// What is still open, for a seed that did not settle.
+    #[must_use]
+    pub fn unsettled(&self) -> Option<String> {
+        for c in &self.clients {
+            if let Some(w) = c.writes.iter().find(|w| !w.done) {
+                return Some(format!(
+                    "client {} write {} to server {} copies {} out {:?}: resource {} slot {} guard {:?} value {:?} codes {:?}",
+                    c.index, w.number, w.target, w.copies, w.out, w.resource, w.slot, w.guard, w.value, w.codes
+                ));
+            }
+        }
+        None
+    }
+
+    /// Each write told `done`: its resource's name, its row key and its
+    /// version.
+    #[must_use]
+    pub fn acked(&self) -> Vec<(String, Vec<u8>, Version)> {
+        self.clients.iter().flat_map(|c| c.acked.iter().cloned()).collect()
+    }
+
+    /// One line call through the world, as its tape event's bytes.
+    fn call(&mut self, exec: &mut Exec<FullWorld>, server: u32, e: &Event<'_>) -> u64 {
+        self.ev.clear();
+        put_event(&mut self.ev, e);
+        let (ev, buf) = (&self.ev, &mut self.buf);
+        match exec.act(|w, out| w.line(server, ev, buf, out)) {
+            Ok(n) => n,
+            Err(Refusal::Down) => 0,
+            Err(Refusal::Bytes(why)) => panic!("the driver made a call the line refuses: {why}"),
+        }
+    }
+
+    /// A local reader for each group of `orders`: call 3, in log mode, from
+    /// 0 on the slot of the first partition in the group.
+    fn local_readers(&mut self, exec: &mut Exec<FullWorld>, server: u32) {
+        let id = kernel::resource_id(PROJECT, self.cfg.resources[0]);
+        for group in 0..2u16 {
+            let mut slots = PARTS.iter().map(|p| wire::slot::slot_of(p.as_bytes(), 4095));
+            let Some(slot) = slots.find(|s| u16::from(*s >= 2048) == group) else { continue };
+            let zero = Version::new(0, 0).expect("version 0 is a version");
+            let mut m = Vec::new();
+            let (sub, whole, log) = (u64::from(group) + 1, wire::flow::WHOLE, wire::flow::LOG);
+            wire::flow::put_sub(&mut m, sub, &id, whole, log, group, &[(slot, zero)], None).expect("a SUB writes");
+            self.steps.readers += 1;
+            let _ = self.call(exec, server, &Event::Sub { link: 0, message: &m });
+        }
+    }
+
+    /// Runs one outside step.
+    pub fn on(&mut self, exec: &mut Exec<FullWorld>, step: Outside) {
+        match step {
+            Outside::Start { server } => {
+                self.steps.starts += 1;
+                for name in self.cfg.resources {
+                    let _ = self.call(exec, server, &Event::Open { name, options: &OPTIONS });
+                }
+                if self.readers {
+                    self.reader_at[ix(server)] = Some(exec.now() + 20);
+                }
+            }
+            Outside::Turn { server } => {
+                self.steps.turns += 1;
+                if self.reader_at[ix(server)].is_some_and(|t| t <= exec.now()) {
+                    self.reader_at[ix(server)] = None;
+                    self.local_readers(exec, server);
+                }
+                loop {
+                    self.steps.takes += 1;
+                    if self.call(exec, server, &Event::Take { room: TAKE_ROOM }) == 0 {
+                        break;
+                    }
+                }
+            }
+            Outside::Deliver { client } => {
+                self.steps.delivers += 1;
+                let cfg = self.cfg;
+                let k = ix(client - cfg.servers);
+                self.clients[k].deliver(exec, &cfg, &mut self.steps);
+            }
+            Outside::ClientTick { client } => {
+                self.steps.client_ticks += 1;
+                let cfg = self.cfg;
+                let k = ix(client - cfg.servers);
+                // A down event filed outside phase 4 (a crash, a cut, a loss,
+                // a dial no server takes) is taken first.
+                self.clients[k].deliver(exec, &cfg, &mut self.steps);
+                self.clients[k].tick(exec, &cfg, self.healing, &mut self.steps);
+            }
+            Outside::End => {}
+        }
+    }
+
+    /// Steps until the end, running each outside step.
+    pub fn run_to_end(&mut self, exec: &mut Exec<FullWorld>) {
+        loop {
+            match exec.step() {
+                Outside::End => return,
+                o => self.on(exec, o),
+            }
+        }
+    }
+}
+
+/// Runs one seed whole with the Rust driver: the chaos, then the heal (every
+/// cut ended, every server restarted, calm ticks until settled), then
+/// `finish`.
+///
+/// # Panics
+/// A monitor's failure, by its name.
+pub fn run_full_seed(exec: &mut Exec<FullWorld>, d: &mut Driver, seed: u64) -> Outcome {
+    let cfg = *exec.world().config();
+    exec.begin(seed, cfg.chaos);
+    d.reset(seed);
+    d.run_to_end(exec);
+    heal(exec, d);
+    finish(exec, d)
+}
+
+/// The heal: every cut ended, every server restarted, then calm ticks, one
+/// at a time, until every write is answered and every copy of a group is
+/// at one index.
+///
+/// # Panics
+/// When it does not settle in the configuration's calm ticks.
+pub fn heal(exec: &mut Exec<FullWorld>, d: &mut Driver) {
+    let cfg = *exec.world().config();
+    d.heal();
+    exec.set_chaos(Chaos { ticks: exec.now(), ..Chaos::CALM });
+    exec.heal();
+    d.run_to_end(exec);
+    let mut left = cfg.heal_ticks;
+    while exec.world().unsettled().is_some() || !d.settled() {
+        if left == 0 {
+            let open = exec.world().open_asks();
+            assert!(
+                open.is_empty(),
+                "monitor: node-asks: asks with no answer after {} calm ticks: {open:?}",
+                cfg.heal_ticks
+            );
+            let why = exec.world().unsettled().or_else(|| d.unsettled()).unwrap_or_default();
+            panic!("monitor: finish: not settled after {} calm ticks: {why}", cfg.heal_ticks);
+        }
+        left -= 1;
+        exec.set_chaos(Chaos { ticks: exec.now() + 1, ..Chaos::CALM });
+        d.run_to_end(exec);
+    }
+    exec.world_mut().counters.heal = u64::from(cfg.heal_ticks - left);
+}
+
+/// `finish`: the world's rows and versions, and no ask left open.
+///
+/// # Panics
+/// A monitor's failure, by its name.
+pub fn finish(exec: &mut Exec<FullWorld>, d: &Driver) -> Outcome {
+    exec.world().finish(&d.acked());
+    let open = exec.world().open_asks();
+    assert!(open.is_empty(), "monitor: node-asks: asks with no answer at the end: {open:?}");
+    exec.end()
+}
