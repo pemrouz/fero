@@ -142,6 +142,7 @@ const CASES: &[&str] = &[
     "msg-delta-one",
     "bad-msg-delta-no-slot",
     "bad-msg-delta-no-run",
+    "bad-msg-delta-run-empty",
     "bad-msg-delta-record-kind-3",
     "bad-msg-delta-runs-past",
     "msg-end",

@@ -16,8 +16,9 @@
 //!
 //! **`DELTA`**: the sub number, the slots touched (3.3 fields 4 to 6, at
 //! least one), the count of runs (`varint`, at least one), then each run: a
-//! time step (`varint`, milliseconds), a count of records (`varint`) and
-//! the records, as 5.2, the log's own bytes.
+//! time step (`varint`, milliseconds), a count of records (`varint`, at
+//! least one, since a run is one batch and a leader seals no batch of no
+//! record) and the records, as 5.2, the log's own bytes.
 //!
 //! **`END`**: the sub number, the code (`u8`): `moved` (141), `expired`
 //! (104), `retry` (142), `end` (143), `backpressure` (72), `bad-cursor`
@@ -27,8 +28,9 @@
 //!
 //! Each reader takes the whole body ([`Refused::Trailing`]) and refuses by
 //! name a code its field does not name ([`Refused::BadCode`]), a row key
-//! with no step ([`Refused::EmptyKey`]), and a `DELTA` of no run
-//! ([`Refused::BadCount`]); the slots read as [`Reader::slots`] says.
+//! with no step ([`Refused::EmptyKey`]), and a `DELTA` of no run or with a
+//! run of no record ([`Refused::BadCount`]); the slots read as
+//! [`Reader::slots`] says.
 //! Records are read strictly, as [`Reader::record`] reads them: a record
 //! kind or change type a reader must understand and does not stops the
 //! read ([`Refused::MustUnderstand`]), and the caller decides what a
@@ -406,6 +408,12 @@ impl<'a> Reader<'a> {
         let mut r = *self;
         let time_step = r.varint()?;
         let count = r.varint()?;
+        // A run is one batch, and a leader seals no batch of no record
+        // (SHAPES 5.3 field 7): a run of none would be a second form of
+        // the same `DELTA` without it.
+        if count == 0 {
+            return Err(Refused::BadCount);
+        }
         let first = r;
         for _ in 0..count {
             match keys.as_deref_mut() {
@@ -435,7 +443,8 @@ pub struct Delta<'a> {
 ///
 /// # Errors
 /// As [`Reader::slots`] for the slots touched, which hold at least one;
-/// [`Refused::BadCount`] for no run; as [`Reader::record`] for each
+/// [`Refused::BadCount`] for no run or a run of no record; as
+/// [`Reader::record`] for each
 /// record; [`Refused::Trailing`] for bytes after the last run.
 pub fn delta<'a>(body: &'a [u8], keys: &mut Keys) -> Result<Delta<'a>, Refused> {
     let mut r = Reader::new(body);

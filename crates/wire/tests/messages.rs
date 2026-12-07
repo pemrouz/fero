@@ -545,9 +545,11 @@ fn each_refusal_is_named() {
     cases.push((msg(SNAP, 3, &[1, 2, 0, 1, 0, 0, 0, 0]), Refused::BadCode));
     cases.push((msg(SNAP, 3, &[1, 1, 0, 0, 0]), Refused::BadCursor));
     cases.push((msg(SNAP, 1, &[1, 1, 0, 1, 1, 1, 1, b'a', 0, 1, 2, 1, 1]), Refused::Trailing));
-    // DELTA: no slot touched; no run; a record a reader must understand.
+    // DELTA: no slot touched; no run; a run of no record; a record a
+    // reader must understand.
     cases.push((msg(DELTA, 0, &[1, 0, 1, 0, 0]), Refused::BadCursor));
     cases.push((msg(DELTA, 0, &[1, 1, 3, 0, 0, 1, 0]), Refused::BadCount));
+    cases.push((msg(DELTA, 0, &[1, 1, 3, 0, 0, 1, 1, 0, 0]), Refused::BadCount));
     cases.push((msg(DELTA, 0, &[1, 1, 3, 0, 0, 1, 1, 0, 1, 2, 0x0c, 1]), Refused::MustUnderstand));
     // END: a code it does not name; expired with no slot.
     cases.push((msg(END, 0, &[1, 50]), Refused::BadCode));
