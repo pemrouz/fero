@@ -171,8 +171,9 @@ export const restart = async (o: RestartOpts): Promise<Restart> => {
   // 2. Home and the barrier; off, neither (joined-slots.2).
   const barrier = async (): Promise<void> => {
     await rule('joined-slots.2', async () => {
-      const ack = await answered(client.write(groups, [partition, homeRow(name)], 'update', { slot: home }, undefined))
-      if (ack.version === undefined) throw new Error('fero: a home row\'s done with no version')
+      let ack = await answered(client.write(groups, [partition, homeRow(name)], 'update', { slot: home }, undefined))
+      // A done that was skipped gives no version to wait for: the row is written again (6.2 pick 3).
+      while (ack.version === undefined) ack = await answered(client.write(groups, [partition, homeRow(name)], 'update', { slot: home }, undefined))
       const want = readVersionText(ack.version)
       for (;;) {
         const seen = local.row(partition, homeRow(name))
@@ -193,13 +194,16 @@ export const restart = async (o: RestartOpts): Promise<Restart> => {
         hint: `Give the deriver ${JSON.stringify(name)} another name: ${JSON.stringify(holder)} already derives into ${target} under the same name part.`,
       })
     }
+    let won = false
     try {
-      await answered(client.write(groups, [partition, claimRow(h)], 'update', { name }, { if: { version: NEVER } }))
-      break
-    } catch {
-      // Another life won the race, or the answer is not known: see what the copy holds after a barrier.
-      await barrier()
+      // A done that was skipped is no win: another copy's answer is gone, and it may have been a conflict.
+      won = (await answered(client.write(groups, [partition, claimRow(h)], 'update', { name }, { if: { version: NEVER } }))).version !== undefined
+    } catch (e) {
+      if (!(e instanceof FeroError)) throw e
     }
+    if (won) break
+    // Another life won the race, or the answer is not known: see what the copy holds after a barrier.
+    await barrier()
   }
   // The joined set, after the barrier: every join committed before the home row.
   const joined: (readonly [number, number])[] = []

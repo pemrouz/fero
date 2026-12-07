@@ -338,6 +338,42 @@ test('a claim race lost to conflict: the barrier again, then the winner\'s claim
   assert.equal(g.log.filter((x) => x === `write ${claimRow(H)}`).length, 1)
 })
 
+test('a claim answered done but skipped is no win: the barrier again, then the claim read again (pick 4)', async () => {
+  const { s, g } = await server()
+  const p = start(s, g)
+  p.catch(() => undefined)
+  const claimAsk = (): typeof s.got[number] | undefined => s.got.find((x) => !x.answered && x.ask.item?.kind === 'write' && x.ask.item.write.change.rows[1] === claimRow(H))
+  for (let i = 0; i < 20 && claimAsk() === undefined; i++) {
+    s.pump()
+    await settle()
+    g.answer()
+    await settle()
+    g.take()
+    await settle()
+  }
+  // Another name's claim is in; this life's claim is answered skipped, as a repeat whose kept answer is gone.
+  g.put(P, claimRow(H), { name: 'by-week' })
+  s.reply(claimAsk() as typeof s.got[number], { code: 0, skipped: true })
+  s.flush()
+  await drive(s, g, [p])
+  assert.equal(((await why(p)) as FeroError).code, 'config')
+})
+
+test('a home write answered done but skipped is written again: the barrier needs a version (pick 3)', async () => {
+  const { s, g } = await server()
+  const p = start(s, g)
+  s.pump()
+  await settle()
+  const home = s.got.find((x) => x.ask.kind === 'write')
+  assert.ok(home !== undefined)
+  s.reply(home, { code: 0, skipped: true })
+  s.flush()
+  await drive(s, g, [p])
+  await p
+  assert.equal(g.log.filter((x) => x === `write ${homeRow(NAME)}`).length, 1, 'the second home write, which the store judged')
+  assert.equal(s.got.filter((x) => x.ask.item?.kind === 'write' && x.ask.item.write.change.rows[1] === homeRow(NAME)).length, 2)
+})
+
 test('the home slot is the slot of the name\'s text; the rows\' keys', () => {
   assert.equal(homeSlot('by-day'), slotOfText('by-day'))
   assert.equal(homeRow('by-day'), 'home:by-day')
