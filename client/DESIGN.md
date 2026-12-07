@@ -185,7 +185,7 @@ Refused where issued, with a hint naming its slice and an 11.7 code that fits (t
 | 4 | every tag but 6: a number that is not a whole number of i32 (a fraction, -0, or one past i32, such as a time in milliseconds) is refused by name until B11 brings tag 6 *(checked: kernel DESIGN 2.5)* | every tag but 6, refused the same way |
 | 5.1, 5.2 | a change, inside an `ASK`; depth-2 keys for a system resource | kinds 0 to 2, bit 6, a bare mark's slot (the deriver's E2, E3); steps over 5 and 6; stops at must-understand |
 | 7.1 to 7.3 | frames, `HELLO` | frames, `HELLO` |
-| 7.5 | `ASK` kinds 1, 2 and 5: fields 1 to 3, 5 to 10, 12 to 15, 18; 4 on a resource's first `ASK` on a link; 11 = 0; 13 = 1, or 0 for a hint; a marked write and a bare mark as the deriver's E5 draws them | `ANSWER` fields 1 to 10 and 12 |
+| 7.5 | `ASK` kinds 1, 2 and 5: fields 1 to 3, 5 to 10, 12 to 15, 18; 4 on a resource's first `ASK` on a link; 11 = 0; 13 = 1 for a write, 0 for a call or a hint; a marked write and a bare mark as the deriver's E5 draws them | `ANSWER` fields 1 to 10 and 12 |
 | 7.6 | `SUB` kinds 1 and 3; `END` | `SNAP`, `DELTA`, `END` |
 | 11.11 | | its four rules (`subscribe.42`) |
 
