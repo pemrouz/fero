@@ -912,15 +912,17 @@ const fn kernel_row(
     KernelPlantRow { id, plants, configs, scripts, monitors, faults: &[], minimum: None, if_reached: false }
 }
 
-/// The kernel's plants: the 28 switchable ids of the kernel's design's 4.1,
+/// The kernel's plants: the switchable ids of the kernel's design's 4.1,
 /// in its order, with the configurations and scripts the leader-path page's
 /// two tables of the kernel's ids give them ("Stage B: writes-only"), fixed
 /// before their first run. Four rows' monitors were widened after that run,
 /// each by the one monitor that caught it first, by the owner's answer on
 /// T4 (`stream-numbers.6`, `stream-numbers.9`, `record-key.1` and
-/// `writer-time.3`; the design's 4.1). `tests/kernel_plants_page.rs` reads
-/// both pages and wants this table the same.
-pub const KERNEL_PLANTS: [KernelPlantRow; 28] = [
+/// `writer-time.3`; the design's 4.1). Since B11c's fixes a 29th row,
+/// `shape-rule.3` (V5-50), counted only if reached: no world here writes
+/// bytes, so it reads unproven until one does. `tests/kernel_plants_page.rs`
+/// reads both pages and wants this table the same.
+pub const KERNEL_PLANTS: [KernelPlantRow; 29] = [
     kernel_row(
         "writer-judging.1",
         &["M1", "G1"],
@@ -976,6 +978,7 @@ pub const KERNEL_PLANTS: [KernelPlantRow; 28] = [
     kernel_row("row-version.1", &[], &["base"], &[], &["rows"]),
     kernel_row("row-store.3", &["M6"], &["listen"], &["read-between"], &["reads"]),
     kernel_row("row-store.4", &["M7"], &["listen"], &["listen-window"], &["mirror"]),
+    KernelPlantRow { if_reached: true, ..kernel_row("shape-rule.3", &[], &["base"], &[], &["judge"]) },
 ];
 
 impl KernelPlantRow {
