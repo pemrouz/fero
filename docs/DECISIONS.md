@@ -362,3 +362,32 @@ Consequences:
 - PK1's open point (DESIGN 7.2) now ends for slice 1a after one bounded round of cuts and stays owed until slice 1b ends. The cut rule's (c), which cannot credit a cut that shortens a chain of waits, and the builder's line that keeps the small cuts out, were not part of this answer and stay with the owner.
 - DESIGN 5.6's table gives PK3 and PK4 the bar "the first green run, at B10; only tightens", and the open point on their bars closes.
 - The quiet machine leaves the owner's list. Timed numbers on the cloud box are still marked provisional.
+
+## V5-49 — Card 0011's answers: a call past its deadline answers `timeout` now; every attempt carries a call id; a partition's link and the deriver's read of the log come into slice 1; `client-sessions.7` reads as a limit; only a call's `unknown` leaves a hole; slice 1's budget grows by 2 (2026-12-07; card 0011)
+
+Context: [card 0011](../spec/cards/0011-slice1a-pages.md) asked six questions from slice 1a's four design pages (server, client, deriver, recorder), each with a pick (A). Question 2 was restated before any answer, with both options' costs, and question 6 joined it, both found at the client's step C4, which built questions 1 and 2's answers behind one seam each. Questions 1 and 3 each move rules from slice 4 into slice 1, past slice 1's ceiling, so question 7 asked for the room. The owner answered questions 1 to 4, and left 5 to 7 to the builder, who took each pick.
+
+Decision:
+1. **A method call past its deadline answers `timeout` in slice 1** (question 1, B). Its outcome is `refused` if no copy left the client and `unknown` once one did, and its `cause` is the code of the call's last answer, or `unknown` when none came (`error-shape.3`, which moves from slice 4 to slice 1). Its number is a hole either way (`stream-numbers.14`).
+2. **Every attempt carries a call id** (question 2, B). The `ASK` gains field 19, the call id: the writer's count of its attempts under field 5's id in its life, from 1, the same on every copy, and 0 on a hint. An attempt's text in a `FeroError` is that id in hex, a dash, then the call id, for every attempt, a call on a whole resource included. A change to a fixed byte shape, made by this answer. SHAPES question 29 closes for the attempt's text.
+3. **A partition's link comes into slice 1** (question 3, B): selector kind 2, and `connect` below a resource's root keeps the lens's partition live, as `connect.1` reads. `selection.4` and `.5` move from slice 4 to slice 1.
+4. **The deriver reads the log from a place in slice 1** (question 4, B). A log reader in the server's own process whose place is below the ring's floor is served from the group's log, not ended `expired`: in 1a from the world's Raft log, in 1b from the journal. No rule moves. `expired` is left for a place the log itself no longer holds.
+5. **`client-sessions.7` reads as a limit, not an order** (question 5, A). A refusal may be left out of the log only on an attempt's first send; a deriver's marked write refused on the row is logged even then (`srchi-marks.6`). Both rules keep their words, and SHAPES 7.5 field 10's note names the case.
+6. **Only a call answered `unknown` leaves a hole** (question 6, A). A write answered `unknown` goes again with the same number until a definite answer, as both models and the client do. `stream-numbers.14`'s text narrows to the call, still one sentence; no count moves.
+7. **Slice 1's budget grows by 2 and slice 4's shrinks by 2** (question 7, A): slice 1 from 266 to 268, slice 4 from 145 to 143, the layers and the whole unchanged, so the three rules of items 1 and 3 move.
+
+REJECTED:
+- Question 1, A, `unknown` now and `timeout` from slice 4: a code users see would change at slice 4.
+- Question 2, A, the session, the slot and the number: no byte change, but a call on a whole resource would be named by its session alone.
+- Question 3, A, the whole resource only until slice 4: `connect.1`'s partition would wait three slices.
+- Question 4, A, the ring's floor: a deriver down past the ring would stop, and its target be rebuilt by hand.
+- Question 5, B, "always left out on a first send", with the deriver's case written into the rule as an exception.
+- Question 6, B, the text as written: a write told `unknown` would end there with its number a hole, the client and both models would change, and app code would meet an `unknown` that sending again settles.
+- Question 7, B, keep the budget: the partition's link would come without `selection.4` and `.5`, so a partition inside a whole-resource link would open a link of its own.
+
+Consequences:
+- **Rules moved** (V5-40 item 1, budgets): `error-shape.3`, `selection.4` and `.5` to slice 1, which holds 281 against 281 with headroom; slice 4 holds 149 against 150; the whole 862 against 879 *(counted)*. budget.json and card 0011 hold the new line; slices.json follows the ledger.
+- **Bytes** (V5-40 item 1, fixed byte shapes): SHAPES 7.5 gains field 19 (item 2); 7.6 and 11.8 bring selector 2 into slice 1 (item 3), and 7.6's mode 2 reads below the ring for a reader in the server's own process (item 4). `wire`, the client's codec and their golden files follow.
+- **Ledger text**: `stream-numbers.14` (item 6). No other rule's text changes.
+- **Work** *(the card's guesses)*: the partition's link about 400 lines, across the client's C5 and `flow`; the log read about 400 lines in 1a, across Node, `flow` and the deriver, and 600 more in 1b. The pages' step tables carry them.
+- **What still waits on the owner**: the points under STATUS "Next".
