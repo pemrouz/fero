@@ -553,6 +553,9 @@ impl FullWorld {
         let node = node.as_mut().expect("a server up has a Node");
         nout.clear();
         node.step(input, tape, nout);
+        if nout.wake {
+            self.monitor.woke(server, out.now);
+        }
         assert!(
             crate::num::addr(tape.buf.as_ptr()) == self.trap[at] && len64(&tape.buf) <= len + room,
             "monitor: world: server {server}'s tape outgrew the room kept for a step of kind {kind}: {} bytes past {room}",
@@ -1375,6 +1378,23 @@ impl FullWorld {
         }
     }
 
+    /// `flow`, at `finish` with readers on: a server that made its local
+    /// readers of resource `name` in this life still holds one of each
+    /// group.
+    ///
+    /// # Panics
+    /// `monitor: flow: ...` when it holds none of a group.
+    pub fn holds_readers(&self, server: u32, name: &str) {
+        let id = resource_id(PROJECT, name);
+        for group in 0..2u16 {
+            let held = self.readers.iter().any(|(&(k, _), w)| k == server && w.id == id && w.group == group);
+            assert!(
+                held,
+                "monitor: flow: server {server} made its readers of {name} and holds none of group {group} at the end"
+            );
+        }
+    }
+
     /// The open asks the monitors still hold, for the end of a seed.
     #[must_use]
     pub fn open_asks(&self) -> Vec<(u32, u32, u64)> {
@@ -1535,6 +1555,7 @@ impl World for FullWorld {
     fn tick(&mut self, server: u32, out: &mut Out<'_, Msg>) {
         self.now = out.now;
         let now = self.now;
+        self.monitor.turn_due(server, now);
         let heard: Vec<u32> = self
             .links
             .iter()
@@ -1656,7 +1677,9 @@ impl World for FullWorld {
     }
 
     fn woken(&mut self, server: u32) -> bool {
-        core::mem::take(&mut self.servers[ix(server)].woke)
+        let woken = core::mem::take(&mut self.servers[ix(server)].woke);
+        self.monitor.asked(server, woken);
+        woken
     }
 
     fn dropped(&mut self, _from: u32, _to: u32, msg: Msg) {

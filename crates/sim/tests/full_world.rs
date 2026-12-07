@@ -38,6 +38,7 @@ impl Sum {
         self.monitor.sents += m.sents;
         self.monitor.leaders += m.leaders;
         self.monitor.starts += m.starts;
+        self.monitor.turns += m.turns;
         self.steps.turns += s.turns;
         self.steps.done += s.done;
         self.steps.refused += s.refused;
@@ -89,6 +90,8 @@ fn base_seeds_are_green_and_reach_the_chaos_and_the_scripted_frames() {
     // `leader` each copy's start and its last fact 8 at each tick.
     assert!(m.pointers > 10_000, "{sum:?}");
     assert!(m.sents > 1000 && m.starts > 300 && m.leaders > 10_000, "{sum:?}");
+    // `world` paid each wake with its turn.
+    assert!(m.turns > 1000 && m.turns == s.turns, "{sum:?}");
     // The scripted frames: a byte flipped and a key named twice are
     // refused; a long `varint`, a whole `i32` as a float and a NaN in
     // another form are taken in their one legal form; another project's

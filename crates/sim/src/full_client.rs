@@ -888,12 +888,22 @@ pub fn heal_more(exec: &mut Exec<FullWorld>, d: &Driver, n: u32) {
     exec.set_chaos(Chaos { ticks: exec.now() + 1, ..Chaos::CALM });
 }
 
-/// `finish`: the world's rows and versions, and no ask left open.
+/// `finish`: the world's rows and versions, with readers on the readers
+/// each server made still held, and no ask left open.
 ///
 /// # Panics
 /// A monitor's failure, by its name.
 pub fn finish(exec: &mut Exec<FullWorld>, d: &Driver) -> Outcome {
     exec.world().finish(&d.acked());
+    if d.readers {
+        // A life's start sets its readers due; a turn past that makes
+        // them, and leaves none due.
+        for (k, due) in (0..).zip(&d.reader_at) {
+            if due.is_none() {
+                exec.world().holds_readers(k, d.cfg.resources[0]);
+            }
+        }
+    }
     let open = exec.world().open_asks();
     assert!(open.is_empty(), "monitor: node-asks: asks with no answer at the end: {open:?}");
     exec.end()

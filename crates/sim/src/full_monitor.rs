@@ -14,7 +14,8 @@
 //!   `Sent` gives the bytes Node handed out on its link since the last, as
 //!   counted here from `out.frames`, every link with bytes handed out gets
 //!   one before the next `Tick`, and no `Past` goes before another input
-//!   waiting once `past_cap` bytes of `Past` have gone in a row.
+//!   waiting once `past_cap` bytes of `Past` have gone in a row; and each
+//!   wake Node sets gets its server a turn by the end of the next tick.
 //! - `leader`: a copy's first facts are fact 8, with its disk's term and no
 //!   leader, then `Committed` with its disk's commit index; after each
 //!   server tick, the last fact 8 given each copy is what its Raft knows.
@@ -78,6 +79,8 @@ struct Life {
     past_run: u64,
     /// Each copy's start and facts, by resource and group.
     copies: BTreeMap<([u8; 16], u16), Told>,
+    /// The tick of the first wake Node set since the server's last turn.
+    woken: Option<u32>,
 }
 
 /// What the `leader` monitor knows of one copy in one life.
@@ -170,6 +173,8 @@ pub struct Counts {
     pub leaders: u64,
     /// Copies whose first two facts were checked.
     pub starts: u64,
+    /// Turns given for a wake Node set, checked against it.
+    pub turns: u64,
 }
 
 /// What a server must do with a frame on a link: close it, or keep it with
@@ -308,6 +313,46 @@ impl Monitor {
             "monitor: leader: server {server} group {group}: Node was last told {told:?}, Raft says {raft:?}"
         );
         self.counts.leaders += 1;
+    }
+
+    /// Node set `out.wake` in a step at tick `now` (`world`): its server
+    /// owes a turn.
+    pub fn woke(&mut self, server: u32, now: u32) {
+        let _ = self.lives.entry(server).or_default().woken.get_or_insert(now);
+    }
+
+    /// Phase 8 asked whether `server` was woken, and the world said `woken`
+    /// (`world`): a wake Node set before the ask must say yes, and a turn
+    /// pays it.
+    ///
+    /// # Panics
+    /// `monitor: world: ...` when the world says no to a wake owed.
+    pub fn asked(&mut self, server: u32, woken: bool) {
+        let life = self.lives.entry(server).or_default();
+        if let Some(at) = life.woken {
+            assert!(
+                woken,
+                "monitor: world: server {server}: Node woke its main thread at tick {at}, and phase 8 gave no turn"
+            );
+        }
+        if woken {
+            life.woken = None;
+            self.counts.turns += 1;
+        }
+    }
+
+    /// A server's tick at `now` (`world`): a wake owed since before the
+    /// last tick has had its phase 8.
+    ///
+    /// # Panics
+    /// `monitor: world: ...` when one is still owed.
+    pub fn turn_due(&mut self, server: u32, now: u32) {
+        if let Some(at) = self.lives.get(&server).and_then(|l| l.woken) {
+            assert!(
+                at + 2 > now,
+                "monitor: world: server {server}: Node woke its main thread at tick {at}, and no turn came by tick {now}"
+            );
+        }
     }
 
     /// A server's life ended: what it held open goes with it.
