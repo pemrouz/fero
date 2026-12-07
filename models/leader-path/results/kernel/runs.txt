@@ -1,0 +1,66 @@
+FAIL scenario remove-add-write: remove-add-write: the leader held the removed place back
+FAILED lead scripts kag-c0: 20 of 21, kernel path
+ok lead scripts-read kag-c0: 20 of 21 pass, and remove-add-write fails for the free list alone, kernel path
+sweep base kag-c0: 1000 seeds, 0 red, digest 1f2f6c09b9c161eb, longest heal 102 of 200, over 200: 0
+order base kag-c0: broken after a definite answer 0, after another answer 0, pairs checked 25941472; earliest break after a definite answer: none; after another: none
+repeats base kag-c0: call asks judged a repeat 0, in 0 of 1000 seeds; the first such seed: none
+sweep calls kag-c0: 1000 seeds, 0 red, digest c93dd3d6f800f9f9, longest heal 103 of 200, over 200: 0
+order calls kag-c0: broken after a definite answer 0, after another answer 0, pairs checked 20715869; earliest break after a definite answer: none; after another: none
+repeats calls kag-c0: call asks judged a repeat 2, in 2 of 1000 seeds; the first such seed: seed 628
+sweep cut kag-c0: 1000 seeds, 0 red, digest 3300e41ff06f3c17, longest heal 96 of 200, over 200: 0
+order cut kag-c0: broken after a definite answer 0, after another answer 0, pairs checked 25384947; earliest break after a definite answer: none; after another: none
+repeats cut kag-c0: call asks judged a repeat 0, in 0 of 1000 seeds; the first such seed: none
+sweep free kag-c0: 1000 seeds, 0 red, digest 201842f676c37981, longest heal 104 of 200, over 200: 0
+order free kag-c0: broken after a definite answer 0, after another answer 0, pairs checked 25371599; earliest break after a definite answer: none; after another: none
+repeats free kag-c0: call asks judged a repeat 0, in 0 of 1000 seeds; the first such seed: none
+sweep lag kag-c0: 1000 seeds, 0 red, digest 59fe9712710d348f, longest heal 94 of 200, over 200: 0
+order lag kag-c0: broken after a definite answer 0, after another answer 0, pairs checked 25643828; earliest break after a definite answer: none; after another: none
+repeats lag kag-c0: call asks judged a repeat 60, in 58 of 1000 seeds; the first such seed: seed 18
+sweep links kag-c0: 1000 seeds, 0 red, digest 576ccf4c2063712b, longest heal 52 of 200, over 200: 0
+order links kag-c0: broken after a definite answer 0, after another answer 0, pairs checked 25025222; earliest break after a definite answer: none; after another: none
+repeats links kag-c0: call asks judged a repeat 28, in 27 of 1000 seeds; the first such seed: seed 33
+sweep listen kag-c0: 1000 seeds, 0 red, digest 54009ef3066ab39b, longest heal 103 of 200, over 200: 0
+order listen kag-c0: broken after a definite answer 0, after another answer 0, pairs checked 25966340; earliest break after a definite answer: none; after another: none
+repeats listen kag-c0: call asks judged a repeat 0, in 0 of 1000 seeds; the first such seed: none
+sweep tail kag-c0: 1000 seeds, 0 red, digest c284b51774b80abc, longest heal 98 of 200, over 200: 0
+order tail kag-c0: broken after a definite answer 0, after another answer 0, pairs checked 25095675; earliest break after a definite answer: none; after another: none
+repeats tail kag-c0: call asks judged a repeat 0, in 0 of 1000 seeds; the first such seed: none
+ok lead sweep kag-c0: 8000 seeds, 0 red, kernel path
+FAIL lead repeats kag-c0: 90 call asks judged a repeat in 87 of 8000 seeds, kernel path; the first of each configuration: calls seed 628, lag seed 18, links seed 33
+FAIL scenario remove-add-write: remove-add-write: the leader held the removed place back
+FAILED lead scripts ka-c0: 20 of 21, kernel path
+ok lead scripts-read ka-c0: 20 of 21 pass, and remove-add-write fails for the free list alone, kernel path
+sweep base ka-c0: 1000 seeds, 0 red, digest 9be7a0957467575c, longest heal 93 of 200, over 200: 0
+order base ka-c0: broken after a definite answer 31315, after another answer 14136, pairs checked 26095341; earliest break after a definite answer: seed 107 (tick 25); after another: seed 513 (tick 27)
+repeats base ka-c0: call asks judged a repeat 1, in 1 of 1000 seeds; the first such seed: seed 406
+sweep calls ka-c0: 1000 seeds, 0 red, digest d4d3ceab04366f56, longest heal 102 of 200, over 200: 0
+order calls ka-c0: broken after a definite answer 58763, after another answer 50021, pairs checked 21677156; earliest break after a definite answer: seed 105 (tick 22); after another: seed 319 (tick 27)
+repeats calls ka-c0: call asks judged a repeat 1, in 1 of 1000 seeds; the first such seed: seed 974
+sweep cut ka-c0: 1000 seeds, 0 red, digest cf43f264f4344521, longest heal 103 of 200, over 200: 0
+order cut ka-c0: broken after a definite answer 14217, after another answer 8421, pairs checked 25469400; earliest break after a definite answer: seed 92 (tick 26); after another: seed 876 (tick 29)
+repeats cut ka-c0: call asks judged a repeat 1, in 1 of 1000 seeds; the first such seed: seed 589
+sweep free ka-c0: 1000 seeds, 0 red, digest 71778c0106218b5a, longest heal 96 of 200, over 200: 0
+order free ka-c0: broken after a definite answer 32009, after another answer 14845, pairs checked 25541744; earliest break after a definite answer: seed 20 (tick 24); after another: seed 31 (tick 30)
+repeats free ka-c0: call asks judged a repeat 0, in 0 of 1000 seeds; the first such seed: none
+sweep lag ka-c0: 1000 seeds, 0 red, digest 193980201b6817fc, longest heal 102 of 200, over 200: 0
+order lag ka-c0: broken after a definite answer 22759, after another answer 18542, pairs checked 25827445; earliest break after a definite answer: seed 35 (tick 33); after another: seed 12 (tick 35)
+repeats lag ka-c0: call asks judged a repeat 34, in 34 of 1000 seeds; the first such seed: seed 31
+sweep links ka-c0: 1000 seeds, 0 red, digest 823e9bb503ebc7f5, longest heal 47 of 200, over 200: 0
+order links ka-c0: broken after a definite answer 15, after another answer 16567, pairs checked 25031997; earliest break after a definite answer: seed 941 (tick 98); after another: seed 187 (tick 28)
+repeats links ka-c0: call asks judged a repeat 24, in 24 of 1000 seeds; the first such seed: seed 80
+sweep listen ka-c0: 1000 seeds, 0 red, digest d3a65d5146c562d6, longest heal 97 of 200, over 200: 0
+order listen ka-c0: broken after a definite answer 31245, after another answer 14141, pairs checked 26113120; earliest break after a definite answer: seed 512 (tick 24); after another: seed 303 (tick 25)
+repeats listen ka-c0: call asks judged a repeat 1, in 1 of 1000 seeds; the first such seed: seed 279
+sweep tail ka-c0: 1000 seeds, 0 red, digest 2e27123dbd861686, longest heal 104 of 200, over 200: 0
+order tail ka-c0: broken after a definite answer 3458, after another answer 2490, pairs checked 25112949; earliest break after a definite answer: seed 20 (tick 28); after another: seed 952 (tick 30)
+repeats tail ka-c0: call asks judged a repeat 0, in 0 of 1000 seeds; the first such seed: none
+ok lead sweep ka-c0: 8000 seeds, 0 red, kernel path
+FAIL lead repeats ka-c0: 62 call asks judged a repeat in 62 of 8000 seeds, kernel path; the first of each configuration: base seed 406, calls seed 974, cut seed 589, lag seed 31, links seed 80, listen seed 279
+deep: sweep links kag-c0: 10000 seeds, 0 red, digest 78e3a9018427e4c0, longest heal 47 of 200, over 200: 0
+deep: order links kag-c0: broken after a definite answer 0, after another answer 0, pairs checked 249983405; earliest break after a definite answer: none; after another: none
+deep: repeats links kag-c0: call asks judged a repeat 205, in 202 of 10000 seeds; the first such seed: seed 1150
+deep: sweep tail kag-c0: 10000 seeds, 0 red, digest a716ae9a9ba42293, longest heal 104 of 200, over 200: 0
+deep: order tail kag-c0: broken after a definite answer 0, after another answer 0, pairs checked 250677980; earliest break after a definite answer: none; after another: none
+deep: repeats tail kag-c0: call asks judged a repeat 0, in 0 of 10000 seeds; the first such seed: none
+deep: ok lead sweep kag-c0: 20000 seeds, 0 red, kernel path
+deep: FAIL lead repeats kag-c0: 205 call asks judged a repeat in 202 of 20000 seeds, kernel path; the first of each configuration: links seed 1150

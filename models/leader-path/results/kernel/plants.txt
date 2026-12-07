@@ -1,0 +1,42 @@
+caught writer-judging.1 (M1, G1): base: by judge at seed 1; lag-two-writes: by judge; remove-tail: by judge
+caught judged-writes.4 (M1p, G2): base: by judge at seed 1; remove-tail: by judge
+caught fold-all.2 (M1o): base: by judge at seed 1; new-key-tail: by judge
+caught slot-sequence.1 (M1s): base: by judge at seed 1
+caught stream-numbers.4 (M1m): links: by judge at seed 1
+caught stream-numbers.5 (s03): base: by append at seed 1; tail: by append at seed 1; late-hand-in: by append
+caught stream-numbers.6: links: by judge at seed 1
+caught stream-numbers.7: links: by judge at seed 1
+caught stream-numbers.8 (s10): tail: by answers at seed 1; call-unknown: by answers
+caught stream-numbers.9: links: by rows at seed 1
+caught client-sessions.7: base: by judge at seed 1
+caught judged-writes.1: base: by judge at seed 1
+caught judged-writes.6 (G3): base: by judge at seed 1; remove-tail: by judge
+caught record-key.1: base: by judge at seed 1
+caught writer-time.3: base: by append at seed 8
+caught batch-checksum.1: base: by append at seed 1
+caught writer-judging.2 (X5): base: by answers at seed 1; answer-timing: by answers
+caught writer-judging.10 (X5, s15): base: by answers at seed 1; calls: by answers at seed 1; answer-timing: by answers
+caught writer-judging.3 (X6): tail: by answers at seed 1; answer-timing: by answers
+caught writer-judging.5 (M2, M2r, X3): tail: by gain at seed 1; cut: by gain at seed 1; gain-fold: by gain; cut-and-replace: by gain
+caught writer-judging.11 (D1): transfer-drop: by gain
+caught row-store.1 (X1, X2): base: by rows at seed 1; new-key-tail: by judge
+caught row-store.2: base: by the minimum: from-parts 0 with the id off and 68906 with every rule on, the floor 2000 over 200 seeds
+caught row-store.9 (M3): cut: by rows at seed 1; cut-and-replace: by a kernel fault naming row-store.2
+caught fold-all.1 (X7): base: by rows at seed 1; field-97: by rows
+caught row-version.1: base: by rows at seed 1
+caught row-store.3 (M6): listen: by reads at seed 1; read-between: by reads
+caught row-store.4 (M7): listen: by mirror at seed 1; listen-window: by mirror
+caught shape-rule.3: bytes: by judge at seed 5
+caught stream-numbers.12 (s04): calls: by judge at seed 1
+caught stream-numbers.13 (X4): calls: by judge at seed 2; late-hand-in: by judge
+caught writer-judging.9 (M5): calls: by judge at seed 1; sell-race: by judge
+caught stream-numbers.16 (s19): calls: by judge at seed 1; call-behind: by judge
+caught s01 stream-numbers.14 caught by finish at seed 1 of links; scenario call-unknown: caught by finish
+caught s02 stream-numbers.14 caught by streams at seed 1 of links; scenario call-unknown: caught by streams
+caught s13 stream-numbers.15 caught by finish at seed 1 of calls; scenario nested: caught by finish
+the page's plants: 30 of 30 caught: 27 of 27 on kernel switches, 3 of 3 of the client's and the world's
+T4: 33 of 33 switchable ids caught, 31 of them by a monitor in every part; the bar is 29: met
+ok lead plants kag-c0: 33 of 33 rule ids caught, 3 of 3 of the client's and the world's plants caught, kernel path
+caught s01 stream-numbers.14 caught by finish at seed 1 of links; scenario call-unknown: caught by finish
+caught s02 stream-numbers.14 caught by streams at seed 1 of links; scenario call-unknown: caught by streams
+ok lead plants ka-c0: 2 of 2 of the client's and the world's plants caught, no kernel plant under the control, kernel path
