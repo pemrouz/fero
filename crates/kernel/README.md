@@ -526,8 +526,10 @@ in the order taken; a call not yet handed up whose batch drops, which
 never goes up; a call's floor, which drops the answers kept below it,
 at the log end and then in the applied table, from the leader's rows
 and from a follower's bytes; with the `tally` feature, the running
-calls' room used again; the panics for a root call and for a call
-on a copy that leads in no term; and a call for a slot the group's log
+calls' room used again; the panics for a root call, for a call
+on a copy that leads in no term and, since the reviews of step D3, for
+a call whose row steps were walked (the slot and the partition are read
+from the list's next step); and a call for a slot the group's log
 does not hold open, `moved` at once, with no take record and none
 running (`slot-table.1`). The simulator's five call tables and
 its seeded tests with calls against the model's path drive them too
