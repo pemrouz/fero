@@ -1108,6 +1108,16 @@ mod tests {
         assert_eq!(e.now(), 5);
     }
 
+    /// A tick that left the run inside a tick would make every loop run
+    /// away, the end never looked for; this test fails at once, by name.
+    #[test]
+    fn a_tick_leaves_the_run_between_ticks() {
+        let mut e = Exec::new(Tiny::default());
+        e.begin(1, calm(2));
+        e.tick();
+        assert_eq!(e.at, At::Between);
+    }
+
     #[test]
     #[should_panic(expected = "a world whose starts run outside runs by Exec::step, not Exec::run")]
     fn run_refuses_a_world_whose_starts_run_outside() {
