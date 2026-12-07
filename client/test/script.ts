@@ -11,8 +11,9 @@
 // the rows, each slot's last sequence and the batches, one per write it answered `done` and
 // one per `commit` a test makes. By itself it answers a `SUB` in state mode: an empty cursor by
 // one `SNAP` part, its place every slot of the group (the partition's slot, for selector 2); a
-// cursor by the batches past it, with no picture; a one-time read by its picture and
-// `END end`. Each batch committed after that goes to each live subscription as a `DELTA` of one
+// cursor by the batches past it, with no picture (from the batch at the cursor, with
+// `overlap`); a one-time read by its picture and `END end`; a picture cut by `END backpressure`
+// after its first part, while `cuts` says. Each batch committed after that goes to each live subscription as a `DELTA` of one
 // run, after the write's `ANSWER` in the same flush. A test turns these off (`auto.subs`,
 // `auto.deltas`) and writes its own `SNAP`, `DELTA` and `END` with `snap`, `delta` and `end`.
 import { Client, type Drained } from '../src/client.ts'
@@ -28,7 +29,7 @@ import { type Change, type Step } from '../src/codec/change.ts'
 import { type LogRecord } from '../src/codec/record.ts'
 import { type Parts } from '../src/codec/version.ts'
 import { type SlotAt } from '../src/codec/cursor.ts'
-import { type Delta, type End as EndMsg, type Snap, type Sub as SubMsg, ENDED, ONE_READ, PARTITION, putDelta, putEnd, putSnap, readEnd, readSub } from '../src/codec/flow.ts'
+import { type Delta, type End as EndMsg, type Snap, type Sub as SubMsg, BACKPRESSURE, ENDED, ONE_READ, PARTITION, putDelta, putEnd, putSnap, readEnd, readSub } from '../src/codec/flow.ts'
 
 export const PROJECT = 'shop'
 export const MEMBERS = ['a', 'b', 'c'] as const
@@ -133,6 +134,16 @@ export class Script {
   readonly ends: { link: number, address: string, end: EndMsg }[] = []
   /** The epoch of the versions the servers give. */
   epoch = 0
+  /**
+   * Whether a resume starts at the batch that holds a record at its cursor, as flow's may: it
+   * sends whole batches from its ring, so the records at the cursor come again (2.8).
+   */
+  overlap = false
+  /**
+   * How many pictures to come are cut after their first part by `END backpressure`, as a
+   * slow link is cut (`subscribe.31`; the client page's 2.10).
+   */
+  cuts = 0
   now = 0
   /** Whether a wake drains the client a microtask later, as `queueMicrotask` does live. */
   drive = true
@@ -387,10 +398,16 @@ export class Script {
       return
     }
     if (ss.sub.cursor.length === 0) {
+      if (this.cuts > 0) {
+        this.cuts--
+        this.cutOf(ss)
+        return
+      }
       this.pictureOf(ss)
     } else {
       const at = new Map(ss.sub.cursor.map((x) => [x.slot, x.at.seq]))
-      const past = (b: Batch): boolean => b.recs.some((r) => this.#holds(ss, r.slot, keyOf(this.#rowsOf(r.rec))) && r.rec.seq > (at.get(r.slot) ?? 0))
+      const sends = (seq: number, slot: number): boolean => seq > (at.get(slot) ?? 0) || (this.overlap && seq === at.get(slot))
+      const past = (b: Batch): boolean => b.recs.some((r) => this.#holds(ss, r.slot, keyOf(this.#rowsOf(r.rec))) && sends(r.rec.seq, r.slot))
       const from = ss.book.batches.findIndex((b) => b.group === ss.sub.group && past(b))
       if (from >= 0) this.deltaOf(ss, ss.book.batches.slice(from).filter((b) => b.group === ss.sub.group))
     }
@@ -415,6 +432,14 @@ export class Script {
   pictureOf(ss: ServerSub): void {
     const rows = [...ss.book.rows].filter(([k]) => this.#holds(ss, slotOfText(k), k)).map(([k, r]) => ({ key: [k], version: r.version, value: r.value }))
     this.snap(ss.link, { sub: ss.sub.sub, first: true, last: true, place: this.placeOf(ss), rows })
+  }
+
+  /** Puts a subscription's picture's first part, its rows, then `END backpressure`: the picture is cut. */
+  cutOf(ss: ServerSub): void {
+    const rows = [...ss.book.rows].filter(([k]) => this.#holds(ss, slotOfText(k), k)).map(([k, r]) => ({ key: [k], version: r.version, value: r.value }))
+    this.snap(ss.link, { sub: ss.sub.sub, first: true, last: false, place: null, rows })
+    this.end(ss.link, { sub: ss.sub.sub, code: BACKPRESSURE, where: null, earliest: null })
+    ss.ended = true
   }
 
   /** Puts `batches` on a subscription's link as `DELTA`s, a run each; a partition's, its records alone. */
