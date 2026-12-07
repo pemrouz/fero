@@ -1,0 +1,221 @@
+// A write at issue (client DESIGN 2.3; 2.12 picks 13 and 14): its key, its checks, its one
+// encode and its handle.
+//
+// (1) The key: a user resource is held at depth 1, so a key's first step is its row and its
+// partition, the rest its field path. A number step becomes its text in every form, so
+// assignment, `lens.set(v)` and `f.set(path, v)` make one record (`write-surface.1`). (2) The
+// checks at issue (`write-surface.3`): `invalid-key`, `bad-path`, and a field write that nests
+// past 60; the codec's value writer is the last check, `unencodable`. Nothing is sent: a
+// verb's handle rejects, an assignment throws. (3) The item is encoded once, and every copy
+// puts a fresh head before those bytes (`write-surface.2`). (4) The handle is a PromiseLike
+// whose promise is made at the first `then`: a refusal nobody awaits makes no rejection.
+// (5) It resolves at its answer, once the write has committed (`subscribe.24`), with its
+// version (`subscribe.26`); under a live selection it waits for the fold, which is C5's.
+import { rule } from './rule.ts'
+import { Refused, SAFE_END } from './codec/num.ts'
+import { type AskBody, type Guard, encodeAskItem } from './codec/ask.ts'
+import { type Change, type ChangeType, type Step } from './codec/change.ts'
+import { CAP } from './codec/frame.ts'
+import { DEPTH_MAX } from './codec/value.ts'
+import { SEQ_BITS } from './codec/version.ts'
+import { type AttemptName, attemptText } from './owner.ts'
+import { FeroError, refused } from './error.ts'
+
+/** `Object.prototype`'s own names, as `wire`'s INHERITED lists them: a key the fold cannot take. */
+// 'constructor' is not first: the clock lint reads a quoted 'constructor' just after [ as an index.
+const INHERITED = new Set(['__defineGetter__', 'constructor', '__defineSetter__', 'hasOwnProperty', '__lookupGetter__',
+  '__lookupSetter__', 'isPrototypeOf', 'propertyIsEnumerable', 'toString', 'valueOf', '__proto__', 'toLocaleString'])
+
+/** The most an item may take, so its ASK fits one frame with room for the head (pick 13). */
+export const ITEM_MAX = CAP - 1024
+
+/** The hook a deriver's `e` carries (the deriver's page 2.1 step 7): only derive.ts sets it. */
+export const FROM = Symbol('fero.from')
+
+/** A write, checked and encoded, as the deriver's hook takes it. */
+export interface Issued { resource: string, rows: Step[], path: Step[], change: Change, guard: Guard, body: AskBody }
+
+/** A step as app code gave it, made a key's step: a number becomes its text (`write-surface.1`). */
+export const stepOf = (s: unknown): unknown =>
+  // Off, a number step stays a number.
+  typeof s === 'number' ? rule<unknown>('write-surface.1', () => String(s), s) : s
+
+/** The committed answer to a write (API 6's Ack). Its attempt's text is read through owner.ts. */
+export class Ack {
+  readonly key: readonly string[]
+  readonly version?: number
+  readonly skipped?: true
+  readonly #name: AttemptName | null
+
+  constructor(key: readonly string[], version: number | undefined, skipped: boolean, name: AttemptName | null) {
+    this.key = key
+    if (version !== undefined) this.version = version
+    if (skipped) this.skipped = true
+    this.#name = name
+  }
+
+  /** The attempt's text (card 0011 question 2): undefined for none, a fault until the owner answers. */
+  get attempt(): string | undefined {
+    return this.#name === null ? undefined : attemptText(this.#name)
+  }
+}
+
+/** A write's or a call's handle: a PromiseLike whose promise is made only when it is awaited (2.3 step 4). */
+export class Handle<T> implements PromiseLike<T> {
+  #state: 0 | 1 | 2 = 0
+  #value: unknown = undefined
+  #promise: Promise<T> | null = null
+  #ok: ((v: T) => void) | null = null
+  #err: ((e: unknown) => void) | null = null
+  readonly #resource: string
+
+  constructor(resource: string) { this.#resource = resource }
+
+  /** Ends the handle: once, with a value or an error. */
+  end(ok: boolean, value: unknown): void {
+    if (this.#state !== 0) return
+    this.#state = ok ? 1 : 2
+    this.#value = value
+    if (this.#promise !== null) {
+      if (ok) (this.#ok as (v: T) => void)(value as T)
+      else (this.#err as (e: unknown) => void)(value)
+    }
+  }
+
+  /** Whether it has ended. */
+  get settled(): boolean { return this.#state !== 0 }
+
+  #made(): Promise<T> {
+    if (this.#promise === null) {
+      if (this.#state === 1) this.#promise = Promise.resolve(this.#value as T)
+      else if (this.#state === 2) this.#promise = Promise.reject(this.#value)
+      else this.#promise = new Promise<T>((ok, err) => { this.#ok = ok; this.#err = err })
+    }
+    return this.#promise
+  }
+
+  then<A = T, B = never>(ok?: ((v: T) => A | PromiseLike<A>) | null, err?: ((e: unknown) => B | PromiseLike<B>) | null): Promise<A | B> {
+    return this.#made().then(ok, err)
+  }
+
+  catch<B = never>(err: (e: unknown) => B | PromiseLike<B>): Promise<T | B> {
+    return this.#made().catch(err)
+  }
+
+  /** Stage 1, not built in slice 1 (SHAPES 11.6; 2.11): a promise that rejects `bad-arg`. */
+  get received(): Promise<never> { return Promise.reject(this.#stage('received')) }
+  /** Stage 2, not built in slice 1: a promise that rejects `bad-arg`. */
+  get replicated(): Promise<never> { return Promise.reject(this.#stage('replicated')) }
+
+  #stage(name: string): FeroError {
+    return refused('bad-arg', this.#resource, { detail: `w.${name}`, hint: `Await the write itself: w.${name} comes with stages 1 and 2, after slice 1.` })
+  }
+}
+
+/** A handle that has ended already. */
+export const ended = <T>(resource: string, ok: boolean, value: unknown): Handle<T> => {
+  const h = new Handle<T>(resource)
+  h.end(ok, value)
+  return h
+}
+
+/** How deep a value nests: objects and arrays one inside another. Stops counting past the limit. */
+const depthOf = (v: unknown, around = 0): number => {
+  if (v === null || typeof v !== 'object' || around > DEPTH_MAX) return around
+  let most = around + 1
+  const items = Array.isArray(v) ? v : Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null ? Object.values(v as object) : []
+  for (const x of items) most = Math.max(most, depthOf(x, around + 1))
+  return most
+}
+
+/** What a write asks: its type and value, as a verb or an assignment gave them. */
+export interface WriteAsk { type: ChangeType, value: unknown }
+
+/** A write's key: its row key and field path. */
+export interface Key { rows: Step[], path: Step[], text: string[] }
+
+/**
+ * A write's key from its steps, and the checks at issue (`write-surface.3`): the root is
+ * `bad-path`; an empty step, a step that is not text after `stepOf`, or one of Object.prototype's
+ * names is `invalid-key`; a field write whose path and value nest past 60 is `unencodable`.
+ */
+export const keyAtIssue = (resource: string, steps: readonly unknown[], ask: WriteAsk): Key | FeroError => {
+  const made = steps.map(stepOf)
+  const text = made.map((s) => String(s))
+  // Off, nothing is checked at issue but what the codec refuses.
+  const fault = rule('write-surface.3', () => {
+    if (made.length === 0) return refused('bad-path', resource, { detail: 'a write at the root' })
+    for (const s of made) {
+      if (typeof s !== 'string' && typeof s !== 'number') return refused('invalid-key', resource, { key: text, detail: `a step of ${typeof s}` })
+      if (s === '' || (typeof s === 'string' && INHERITED.has(s))) return refused('invalid-key', resource, { key: text, detail: s === '' ? 'an empty step' : `the step ${s}` })
+    }
+    if (ask.type !== 'remove' && made.length - 1 + depthOf(ask.value) > DEPTH_MAX) {
+      return refused('unencodable', resource, { key: text, detail: 'a field write nested past 60' })
+    }
+    return null
+  }, null)
+  if (fault !== null) return fault
+  return { rows: made.slice(0, 1) as Step[], path: made.slice(1) as Step[], text }
+}
+
+/** A version guard from `opts.if` (2.11: `version` only), or a FeroError `bad-arg`. */
+export const guardOf = (resource: string, cond: unknown): Guard | FeroError => {
+  if (cond === undefined) return { kind: 'none' }
+  const keys = cond !== null && typeof cond === 'object' ? Object.keys(cond) : []
+  const v = keys.length === 1 && keys[0] === 'version' ? (cond as { version: unknown }).version : undefined
+  if (!(typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < SAFE_END)) {
+    return refused('bad-arg', resource, { detail: 'an if that is not { version }', hint: 'Use if: { version }; the other conditions come in slice 4.' })
+  }
+  const epoch = Math.floor(v / 2 ** SEQ_BITS)
+  return { kind: 'version', version: { epoch, seq: v - epoch * 2 ** SEQ_BITS } }
+}
+
+/** The options a write takes in slice 1: `if: { version }` and a deriver's `from` (2.11). */
+export const optsOf = (resource: string, opts: unknown): { cond: unknown, from: unknown } | FeroError => {
+  if (opts === undefined) return { cond: undefined, from: undefined }
+  if (opts === null || typeof opts !== 'object') return refused('bad-arg', resource, { detail: 'options that are not an object' })
+  for (const k of Object.keys(opts)) {
+    if (k !== 'if' && k !== 'from') return refused('bad-arg', resource, { detail: `the option ${k}`, hint: `Leave ${k} out: it comes in slice 4.` })
+  }
+  const o = opts as { if?: unknown, from?: unknown }
+  return { cond: o.if, from: o.from }
+}
+
+/** Counts of the client's work, for the counted pins (CL1, CL2). */
+export interface Tally { encodes: number, frames: number }
+
+/** The item of a write, encoded once (`write-surface.2`): a FeroError when the codec refuses it. */
+export const encodeWrite = (resource: string, key: Key, change: Change, guard: Guard, marked: boolean, tally: Tally): AskBody | FeroError => {
+  try {
+    tally.encodes++
+    const body = encodeAskItem({ kind: 'write', write: { change, guard, marked } })
+    if (body.bytes.length > ITEM_MAX) return refused('too-large', resource, { key: key.text, detail: `an item of ${body.bytes.length} bytes` })
+    return body
+  } catch (e) {
+    if (!(e instanceof Refused)) throw e
+    const hint = e.why === 'FloatNotYet' ? 'Write a whole number of 32 bits: other numbers come with the kernel\'s step B11.' : undefined
+    return refused('unencodable', resource, { key: key.text, detail: e.message, ...(hint === undefined ? {} : { hint }) })
+  }
+}
+
+/** A deriver's bare mark (SHAPES 7.5 field 14), encoded once: its output slot alone. */
+export const encodeMark = (resource: string, slot: number, tally: Tally): AskBody | FeroError => {
+  try {
+    tally.encodes++
+    return encodeAskItem({ kind: 'mark', slot })
+  } catch (e) {
+    if (!(e instanceof Refused)) throw e
+    return refused('bad-arg', resource, { detail: e.message })
+  }
+}
+
+/** The body a copy carries: the bytes encoded once at issue. */
+export const bodyOf = (body: AskBody, again: () => AskBody): AskBody =>
+  // Off, each copy encodes the write again from what app code handed in.
+  rule('write-surface.2', () => true, false) ? body : again()
+
+/** The deriver's hook on `from`, if it carries one. */
+export const hookOf = (from: unknown): ((w: Issued) => unknown) | null => {
+  const hook = from !== null && typeof from === 'object' ? (from as { [FROM]?: unknown })[FROM] : undefined
+  return typeof hook === 'function' ? hook as (w: Issued) => unknown : null
+}

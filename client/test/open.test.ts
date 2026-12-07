@@ -1,0 +1,238 @@
+// C-open (client DESIGN 5.3): the open's steps, a server's option, the hints, a failed check, a
+// check on another link, `destroy()` mid-write, and the world's bound names. Each marker of
+// index.ts and world.ts has a test here that goes red with it switched off (gate 20).
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { HINT_AGAIN_MS, SESSIONS } from '../src/client.ts'
+import { FeroError } from '../src/error.ts'
+import { open, useClient } from '../src/index.ts'
+import { binds, install, seeded, uninstall } from '../src/world.ts'
+import { readFrame, HELLO, ASK } from '../src/codec/frame.ts'
+import { readHello } from '../src/codec/link.ts'
+import { readAsk } from '../src/codec/ask.ts'
+import { Script, keyIn, opened, settled } from './script.ts'
+
+/** A rejection's FeroError code, or the error itself when it is not one. */
+const codeOf = async (p: PromiseLike<unknown>): Promise<unknown> => {
+  if (!await settled(p)) return 'waiting'
+  try {
+    await p
+    return 'resolved'
+  } catch (e) {
+    return e instanceof FeroError ? e.code : e
+  }
+}
+
+test('the first frame holds HELLO, the resource\'s hint, then #sessions\' hint; the open resolves when both are answered', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  assert.equal(f.name, 'orders')
+  assert.equal(s.frames.length, 1, 'one frame on the seed\'s link')
+  const frame = s.frames[0]!
+  assert.equal(frame.address, 'a', 'the first seed')
+  const ms = readFrame(frame.bytes).messages
+  assert.deepEqual(ms.map((m) => m.verb), [HELLO, ASK, ASK])
+  const hints = ms.slice(1).map((m) => readAsk(m.flags, m.body))
+  assert.deepEqual(hints.map((h) => [h.kind, h.check?.name, h.check?.version, h.check?.incarnation]), [['hint', 'orders', 1, 0], ['hint', SESSIONS, 1, 0]])
+  for (const h of hints) {
+    assert.equal(h.numbers.stream, s.client.session.id, 'field 5 is the session')
+    assert.deepEqual([h.numbers.number, h.numbers.floor, h.numbers.before, h.rows.length, h.path.length], [0, 0, 0, 0, 0])
+    assert.ok(h.resource.every((b) => b === 0), 'field 3 is zero on a hint')
+    assert.equal(h.timeLeft, s.client.span, 'field 9 is the resend span')
+  }
+})
+
+test('the client\'s HELLO: its project, protocol 1, lowest 1, role 2, member zero, 16 nonce bytes (links.2)', async () => {
+  const s = new Script({ project: 'p1' })
+  void open('orders', { hosts: 'a' }, s.client)
+  s.auto.hello = false
+  s.pump()
+  const h = readHello(readFrame(s.frames[0]!.bytes).messages[0]!.body)
+  assert.equal(h.project, 'p1')
+  assert.deepEqual([h.version, h.lowest, h.role], [1, 1, 'client'])
+  assert.ok(h.member.every((b) => b === 0))
+  assert.equal(h.nonce.length, 16)
+})
+
+test('the nonce is the world\'s bytes, so a seed gives the same HELLO twice', () => {
+  const hello = (): Uint8Array => {
+    install({ now: () => 0, fill: seeded(7n), binds: () => true })
+    try {
+      const s = new Script()
+      s.auto.hello = false
+      void open('orders', { hosts: 'a' }, s.client)
+      s.pump()
+      return readHello(readFrame(s.frames[0]!.bytes).messages[0]!.body).nonce
+    } finally {
+      uninstall()
+    }
+  }
+  assert.deepEqual(hello(), hello())
+})
+
+test('the open waits for both hints\' answers, not the server\'s HELLO (open.2)', async () => {
+  const s = new Script()
+  s.auto.hints = false
+  const p = open('orders', { hosts: ['a'] }, s.client)
+  s.pump()
+  assert.equal(await settled(p), false, 'a server reached, the layout not learned')
+  s.reply(s.kind('hint')[0]!)
+  s.flush()
+  assert.equal(await settled(p), false, 'the resource\'s hint answered, #sessions\' not')
+  s.reply(s.kind('hint')[1]!)
+  s.flush()
+  assert.equal(await settled(p), true)
+})
+
+test('a server\'s option on a client\'s open is refused config (open.1)', async () => {
+  for (const opts of [{ server: true }, { listen: ':0' }, { methods: {} }, { dir: '/tmp/x' }, { rows: {} }]) {
+    const s = new Script()
+    const p = open('orders', { hosts: ['a'], ...opts } as never, s.client)
+    s.pump()
+    assert.equal(await codeOf(p), 'config', JSON.stringify(opts))
+  }
+})
+
+test('server: false and hosts are taken; any other key, and no hosts, are refused config', async () => {
+  const s = new Script()
+  const f = await opened(s, 'orders', { server: false, hosts: 'a' })
+  assert.equal(f.name, 'orders')
+  for (const opts of [{ hosts: 'a', rendezvous: 'x' }, { hosts: 'a', project: 'p' }, { hosts: 'a', hold: 'all' }, {}, { hosts: [] }, { hosts: [''] }]) {
+    const e = await open('other', opts as never, s.client).then(() => null, (x: unknown) => x)
+    assert.ok(e instanceof FeroError && e.code === 'config' && e.outcome === 'refused', JSON.stringify(opts))
+  }
+  const r = await open('other', { hosts: 'a', rendezvous: 'x' } as never, s.client).catch((x: FeroError) => x)
+  assert.match((r as FeroError).hint, /slice 2/)
+  assert.equal(await codeOf(open('', { hosts: 'a' }, s.client)), 'bad-name')
+  assert.equal(await codeOf(open('#sessions', { hosts: 'a' }, s.client)), 'bad-name')
+})
+
+test('an open with no client is a named fault; useClient names the process\'s client', async () => {
+  useClient(null)
+  await assert.rejects(open('orders', { hosts: 'a' }), /no client runs in this process yet/)
+  const s = new Script()
+  useClient(s.client)
+  try {
+    const p = open('orders', { hosts: 'a' })
+    s.pump()
+    assert.equal((await p).name, 'orders')
+  } finally {
+    useClient(null)
+  }
+})
+
+test('a hint whose link is lost goes to the next seed after 200 ms', async () => {
+  const s = new Script()
+  s.refuse.add('a')
+  const p = open('orders', { hosts: ['a', 'b'] }, s.client)
+  s.pump()
+  assert.deepEqual(s.drains.flatMap((d) => d.dial.map((x) => x.address)), ['a'])
+  s.tick(HINT_AGAIN_MS - 1)
+  assert.deepEqual(s.drains.flatMap((d) => d.dial.map((x) => x.address)), ['a'])
+  s.tick(1)
+  assert.deepEqual(s.drains.flatMap((d) => d.dial.map((x) => x.address)), ['a', 'b'])
+  assert.equal((await p).name, 'orders')
+})
+
+test('a failed check answers wrong-cluster, and the open ends with it', async () => {
+  const s = new Script()
+  s.wrongCluster.add('orders')
+  const p = open('orders', { hosts: 'a' }, s.client)
+  s.pump()
+  const e = await p.then(() => null, (x: unknown) => x)
+  assert.ok(e instanceof FeroError)
+  assert.deepEqual([e.code, e.outcome], ['wrong-cluster', 'refused'])
+})
+
+test('an open whose check failed is forgotten: a later open of the name starts again', async () => {
+  const s = new Script()
+  s.wrongCluster.add('orders')
+  const p = open('orders', { hosts: 'a' }, s.client)
+  s.pump()
+  assert.equal(await codeOf(p), 'wrong-cluster')
+  s.wrongCluster.clear()
+  const q = open('orders', { hosts: 'a' }, s.client)
+  s.pump()
+  assert.equal(await settled(q), true)
+  assert.equal((await q).name, 'orders')
+})
+
+test('a hint\'s done with no check closes its link, and the hint goes to the next seed', async () => {
+  const s = new Script()
+  s.auto.hints = false
+  const p = open('orders', { hosts: ['a', 'b'] }, s.client)
+  s.pump()
+  const g = s.kind('hint')[0]!
+  s.reply(g, { check: null })
+  s.flush()
+  assert.equal(s.faults.length, 1)
+  s.auto.hints = true
+  s.tick(HINT_AGAIN_MS)
+  assert.deepEqual(s.kind('hint').map((x) => [x.address, x.ask.check?.name]), [['a', 'orders'], ['a', SESSIONS], ['b', 'orders'], ['b', SESSIONS]])
+  assert.equal((await p).name, 'orders')
+})
+
+test('a resource\'s first ASK on a new link carries the check; later ones do not', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  await f.set([keyIn(1)], 1)
+  await f.set([keyIn(1, 1)], 2)
+  await f.set([keyIn(0)], 3)
+  const writes = s.kind('write')
+  assert.deepEqual(writes.map((g) => [g.address, g.ask.check?.name ?? null]), [['b', 'orders'], ['b', null], ['a', null]])
+  assert.deepEqual(writes[0]!.ask.check, { name: 'orders', version: 1, incarnation: 1 }, 'the incarnation the hint learned')
+  assert.ok(writes.every((g) => g.ask.resource.every((b) => b === 0x5e)), 'field 3 is the resource id the hint learned')
+})
+
+test('destroy() answers writes in flight destroyed: unknown once a copy left, refused before (open.6)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  s.auto.writes = false
+  s.hold.add('b')
+  const out = f.set([keyIn(0)], 1)
+  const unsent = f.set([keyIn(1)], 2)
+  s.pump()
+  assert.equal(s.kind('write').length, 1, 'the write to b waits for its link')
+  assert.equal(await f.destroy(), true)
+  assert.equal(await settled(out), true)
+  const e1 = await out.then(() => null, (x: unknown) => x) as FeroError
+  const e2 = await unsent.then(() => null, (x: unknown) => x) as FeroError
+  assert.deepEqual([e1.code, e1.outcome], ['destroyed', 'unknown'])
+  assert.deepEqual([e2.code, e2.outcome], ['destroyed', 'refused'])
+  const later = await f.set([keyIn(0)], 3).then(() => null, (x: unknown) => x) as FeroError
+  assert.equal(later.code, 'destroyed')
+  assert.equal(await f.destroy(), false, 'a second destroy')
+})
+
+test('the links close when the last resource is destroyed, not before', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const g = await opened(s, 'totals', { hosts: 'a' })
+  await f.set([keyIn(1)], 1)
+  await f.destroy()
+  s.pump()
+  assert.deepEqual(s.closed, [])
+  await g.destroy()
+  s.pump()
+  assert.deepEqual(s.closed.sort(), [s.linkTo('a'), s.linkTo('b')].sort())
+})
+
+test('a second open of an open name resolves at once on the same resource', async () => {
+  const s = new Script()
+  await opened(s)
+  const hints = s.kind('hint').length
+  const p = open('orders', { hosts: 'a' }, s.client)
+  assert.equal(await settled(p), true)
+  assert.equal(s.kind('hint').length, hints)
+})
+
+test('under a world, a name the world does not bind reads as unbound (world.1)', () => {
+  install({ now: () => 0, fill: seeded(1n), binds: (n) => n === 'orders' })
+  try {
+    assert.equal(binds('orders'), true)
+    assert.equal(binds('other'), false)
+  } finally {
+    uninstall()
+  }
+  assert.equal(binds('other'), true, 'live, every name is bound')
+})

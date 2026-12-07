@@ -1,0 +1,332 @@
+// The scripted server (client DESIGN 2.12 pick 4): test code that drives one Client as its
+// driver would, and plays the servers it links to. It reads the client's frames with C3's
+// codec and writes HELLO and ANSWER with it. Product code never imports it (wall 1).
+//
+// Three members, a, b and c, peer ids 1, 2 and 3, hold two groups: group 0 holds slots 0 to
+// 2,047 and is led by a; group 1 holds the rest and is led by b. By itself the script answers
+// a hint with that layout, a write `done` at its group's next version, and a call `done` with
+// the method's name; a test turns any of these off and answers as it says, with `reply`.
+import { Client, type Drained } from '../src/client.ts'
+import { type OpenOptions, type Opened, open } from '../src/index.ts'
+import { Writer } from '../src/codec/num.ts'
+import { ASK, HEAD, HELLO, MAGIC, VERSION, beginFrame, readFrame, sealFrame } from '../src/codec/frame.ts'
+import { crc32, crcUpdate } from '../src/codec/crc.ts'
+import { type Hello, putHello, readHello } from '../src/codec/link.ts'
+import { type Ask, readAsk } from '../src/codec/ask.ts'
+import { type Answer, type CheckAnswer, hasCurrent, hasReason, hasRetry, hasWhere, putAnswer } from '../src/codec/answer.ts'
+import { slotOfStep, slotOfText } from '../src/codec/slot.ts'
+
+export const PROJECT = 'shop'
+export const MEMBERS = ['a', 'b', 'c'] as const
+
+/** 16 bytes, each `n`. */
+const id16 = (n: number): Uint8Array => new Uint8Array(16).fill(n)
+
+/** The layout the script answers a check with, its leaders given as member indexes. */
+export const layout = (lead0 = 0, lead1 = 1): CheckAnswer => {
+  const members = MEMBERS.map((address, i) => ({ peer: BigInt(i + 1), id: id16(i + 1), address }))
+  return {
+    resource: id16(0x5e), version: 1, incarnation: 1,
+    layout: [{ first: 0, len: 2048, group: 0 }, { first: 2048, len: 2048, group: 1 }],
+    groups: [{ number: 0, incarnation: 1, members, leader: lead0 }, { number: 1, incarnation: 1, members, leader: lead1 }],
+  }
+}
+
+/** The group a slot is in, under `layout()`. */
+export const groupOfSlot = (slot: number): number => (slot < 2048 ? 0 : 1)
+
+/** The first key `k0`, `k1`, ... whose slot is in `group`, past `skip` such keys. */
+export const keyIn = (group: number, skip = 0): string => {
+  for (let i = 0, seen = 0; ; i++) {
+    const k = `k${i}`
+    if (groupOfSlot(slotOfText(k)) === group && seen++ === skip) return k
+  }
+}
+
+/** One ASK the script was sent: the link, its server, and the ask as read. */
+export interface Got { link: number, address: string, ask: Ask, answered: boolean }
+
+/** One server's end of one link. */
+interface End { address: string, up: boolean, closed: boolean, hello: Hello | null, out: Writer, waiting: boolean }
+
+/** An answer's fields a test gives; the rest default by its code. */
+export type Reply = Partial<Omit<Answer, 'ask'>>
+
+export interface ScriptOptions {
+  /** The client's project; the server's HELLO names `PROJECT` unless `serverProject` says. */
+  project?: string
+  serverProject?: string
+}
+
+export class Script {
+  readonly client: Client
+  /** Whether the script answers each kind by itself. */
+  readonly auto = { hello: true, hints: true, writes: true, calls: true }
+  /** Addresses whose dial fails at once, and those whose dial never comes up. */
+  readonly refuse = new Set<string>()
+  readonly hold = new Set<string>()
+  /** The check's answer a hint gets, and the names whose check fails `wrong-cluster`. */
+  check: CheckAnswer = layout()
+  readonly wrongCluster = new Set<string>()
+  /** Every ASK sent, in order; every frame the client sealed; every drain; every link closed. */
+  readonly got: Got[] = []
+  readonly frames: { link: number, address: string, bytes: Uint8Array }[] = []
+  readonly drains: Drained[] = []
+  readonly closed: number[] = []
+  /** The client's faults, as its fault sink took them. */
+  readonly faults: unknown[] = []
+  now = 0
+  /** Whether a wake drains the client a microtask later, as `queueMicrotask` does live. */
+  drive = true
+  #woken = false
+  #queued = false
+  readonly #ends = new Map<number, End>()
+  readonly #seq = new Map<number, number>()
+  readonly #serverProject: string
+
+  constructor(opts: ScriptOptions = {}) {
+    this.#serverProject = opts.serverProject ?? PROJECT
+    this.client = new Client({
+      project: opts.project ?? PROJECT,
+      wake: () => {
+        this.#woken = true
+        // As a live driver does: one drain at the turn's end (client DESIGN 2.1).
+        if (this.drive && !this.#queued) {
+          this.#queued = true
+          queueMicrotask(() => {
+            this.#queued = false
+            this.pump()
+          })
+        }
+      },
+      fault: (_link, e) => { this.faults.push(e) },
+      now: 0,
+    })
+  }
+
+  /** Whether the client asked for a drain since the last. */
+  get woken(): boolean { return this.#woken }
+
+  /** The address of link `id`. */
+  address(id: number): string { return (this.#ends.get(id) as End).address }
+
+  /** The link the client dialed to `address`, the latest. */
+  linkTo(address: string): number {
+    let id = -1
+    for (const [k, e] of this.#ends) if (e.address === address) id = k
+    return id
+  }
+
+  /** Drains the client while it asks: dials come up, frames are read and answered, as `auto` says. */
+  pump(max = 100): void {
+    for (let i = 0; i < max && this.#woken; i++) {
+      this.#woken = false
+      this.turn()
+    }
+  }
+
+  /** One drain, whether or not the client asked for it. */
+  turn(): Drained {
+    const d = this.client.drain()
+    this.drains.push(d)
+    for (const c of d.close) {
+      this.closed.push(c.link)
+      const end = this.#ends.get(c.link)
+      if (end !== undefined) end.closed = true
+    }
+    for (const x of d.dial) {
+      const end: End = { address: x.address, up: false, closed: false, hello: null, out: new Writer(64), waiting: false }
+      this.#ends.set(x.link, end)
+      if (this.refuse.has(x.address)) {
+        end.closed = true
+        this.client.down(x.link)
+      }
+      else if (!this.hold.has(x.address)) this.up(x.link)
+    }
+    for (const f of d.frames) this.#read(f.link, f.bytes)
+    this.flush()
+    return d
+  }
+
+  /** The server drops link `link`: the client is told it is down. */
+  drop(link: number): void {
+    const end = this.#ends.get(link)
+    if (end !== undefined) end.closed = true
+    this.client.down(link)
+  }
+
+  /** A held dial comes up. */
+  up(link: number): void {
+    const end = this.#ends.get(link)
+    if (end === undefined) return
+    end.up = true
+    this.client.up(link)
+  }
+
+  /** The client's time moves on by `ms`; then it is pumped. */
+  tick(ms: number): void {
+    this.now += ms
+    this.client.tick(this.now)
+    this.pump()
+  }
+
+  #read(link: number, bytes: Uint8Array): void {
+    const end = this.#ends.get(link)
+    if (end === undefined) throw new Error(`the script got a frame on link ${link}, which it never saw dialed`)
+    this.frames.push({ link, address: end.address, bytes })
+    for (const m of readFrame(bytes).messages) {
+      if (m.verb === HELLO) {
+        if (end.hello !== null) throw new Error('the client sent a second HELLO')
+        end.hello = readHello(m.body)
+        if (this.auto.hello) this.hello(link)
+        continue
+      }
+      if (m.verb !== ASK) throw new Error(`the client sent verb ${m.verb}`)
+      if (end.hello === null) throw new Error('the client sent an ASK before its HELLO')
+      const got: Got = { link, address: end.address, ask: readAsk(m.flags, m.body), answered: false }
+      this.got.push(got)
+      this.#auto(got)
+    }
+  }
+
+  #auto(g: Got): void {
+    const a = g.ask
+    if (a.kind === 'hint') {
+      if (!this.auto.hints) return
+      if (a.check !== null && this.wrongCluster.has(a.check.name)) this.reply(g, { code: 124 })
+      else this.reply(g, { code: 0 })
+    } else if (a.kind === 'write' && this.auto.writes) {
+      this.reply(g, { code: 0, version: { epoch: 0, seq: this.nextSeq(slotOfAsk(a)) } })
+    } else if (a.kind === 'call' && this.auto.calls) {
+      this.reply(g, { code: 0, result: { value: `${a.call?.method}:ok` } })
+    }
+  }
+
+  /** The next version's sequence in the group of `slot`. */
+  nextSeq(slot: number): number {
+    const g = groupOfSlot(slot)
+    const n = (this.#seq.get(g) ?? 0) + 1
+    this.#seq.set(g, n)
+    return n
+  }
+
+  /** Puts the server's HELLO on link `link`. */
+  hello(link: number, h: Partial<Hello> = {}): void {
+    const end = this.#ends.get(link) as End
+    putHello(end.out, { project: this.#serverProject, version: 1, lowest: 1, role: 'member', member: id16(9), nonce: id16(7), ...h })
+    end.waiting = true
+  }
+
+  /**
+   * Puts an ANSWER to `g` on its link, for the next flush. A field its code carries defaults
+   * (0 ms, the member c, version 0.1, a reason), and the check's answer rides when the ask
+   * carried the check and the code is not `wrong-cluster`, as the server page's E8 says.
+   */
+  reply(g: Got, r: Reply = {}): void {
+    const code = r.code ?? 0
+    const ans: Answer = {
+      ask: g.ask.ask, stage: 0, code, version: null, skipped: false,
+      retryAfter: hasRetry(code) ? 0 : null, where: hasWhere(code) ? 'c' : null,
+      current: hasCurrent(code) ? { epoch: 0, seq: 1 } : null, reason: hasReason(code) ? 'a reason' : null,
+      result: null, methods: 0, check: g.ask.check !== null && code !== 124 ? this.check : null,
+      ...r,
+    }
+    const end = this.#ends.get(g.link) as End
+    putAnswer(end.out, ans)
+    end.waiting = true
+    g.answered = true
+  }
+
+
+  /** Puts any message's bytes on link `link`, whole. */
+  bytes(link: number, b: Uint8Array): void {
+    const end = this.#ends.get(link) as End
+    end.out.raw(b)
+    end.waiting = true
+  }
+
+  /** Each link's waiting messages go to the client in one frame. */
+  flush(): void {
+    for (const [link, end] of this.#ends) {
+      if (!end.waiting) continue
+      end.waiting = false
+      if (end.closed) {
+        end.out.clear()
+        continue
+      }
+      const fw = new Writer(64)
+      beginFrame(fw)
+      fw.raw(end.out.bytes())
+      end.out.clear()
+      sealFrame(fw)
+      this.client.deliver(link, fw.copy())
+    }
+  }
+
+  /** Sends one frame of `bytes` to the client on `link`, as it stands. */
+  deliver(link: number, bytes: Uint8Array): void { this.client.deliver(link, bytes) }
+
+  /** The ASKs of one kind. */
+  kind(kind: Ask['kind']): Got[] { return this.got.filter((g) => g.ask.kind === kind) }
+
+  /** The last ASK sent. */
+  last(): Got {
+    const g = this.got[this.got.length - 1]
+    if (g === undefined) throw new Error('the client sent no ASK')
+    return g
+  }
+}
+
+/** The slot an ASK's write or bare mark names. */
+export const slotOfAsk = (a: Ask): number => {
+  const item = a.item
+  if (item === null) throw new Error('an ask with no item')
+  return item.kind === 'mark' ? item.slot : slotOfStep(item.write.change.rows[0] as string)
+}
+
+/** Opens `name` on the script's client, and pumps it until the open's hints are answered. */
+export const opened = async (s: Script, name = 'orders', opts: OpenOptions = { hosts: ['a', 'b', 'c'] }): Promise<Opened> => {
+  const p = open(name, opts, s.client)
+  s.pump()
+  return p
+}
+
+/** One sealed frame holding `messages`' bytes, as a server's link sends it. */
+export const frameOf = (...messages: Uint8Array[]): Uint8Array => {
+  const fw = new Writer(64)
+  beginFrame(fw)
+  for (const m of messages) fw.raw(m)
+  sealFrame(fw)
+  return fw.copy()
+}
+
+/** A frame around `body` as it stands, its head and checksum made right, its messages not walked. */
+export const frameRaw = (body: Uint8Array): Uint8Array => {
+  const b = new Uint8Array(HEAD + body.length)
+  b.set(body, HEAD)
+  b[0] = MAGIC
+  b[1] = VERSION
+  new DataView(b.buffer).setUint32(4, body.length, true)
+  new DataView(b.buffer).setUint32(8, crcUpdate(crc32(b, 0, 8), b, HEAD, b.length), true)
+  return b
+}
+
+/** An ANSWER message's whole bytes. */
+export const answerBytes = (a: Answer): Uint8Array => {
+  const w = new Writer(64)
+  putAnswer(w, a)
+  return w.copy()
+}
+
+/** Lets every handle's callbacks run: a few rounds of microtasks. */
+export const settle = async (): Promise<void> => {
+  for (let i = 0; i < 10; i++) await Promise.resolve()
+}
+
+/** Whether `p` has settled, without waiting past the microtasks. */
+export const settled = async (p: PromiseLike<unknown>): Promise<boolean> => {
+  let done = false
+  Promise.resolve(p).then(() => { done = true }, () => { done = true })
+  await settle()
+  return done
+}

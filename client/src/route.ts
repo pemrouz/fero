@@ -1,0 +1,76 @@
+// Routing (client DESIGN 2.2, 2.4; 2.12 pick 16): which server an attempt goes to. A slot's
+// group comes from the layout a check's answer brought (SHAPES 7.5 field 12); the group's
+// leader from that answer's leader hint, then from a later check's answer or `moved`'s `where`
+// (`route-smart.1`), else each member in turn. `no-leader` and a lost link turn to the next.
+import { rule } from './rule.ts'
+import { type CheckAnswer, NO_LEADER_HINT } from './codec/answer.ts'
+import { SLOTS } from './codec/slot.ts'
+
+/** One group as this client knows it: its members' addresses, its leader if known, its turn. */
+interface Group { members: string[], leader: string | null, turn: number }
+
+/** A resource's routes: its layout and its groups' leaders. */
+export class Routes {
+  readonly #groupOf = new Uint16Array(SLOTS)
+  readonly #groups = new Map<number, Group>()
+
+  constructor(check: CheckAnswer) { this.learn(check) }
+
+  /** Takes a check's answer: the layout, the members, and each leader hint it gives. */
+  learn(check: CheckAnswer): void {
+    for (const run of check.layout) this.#groupOf.fill(run.group, run.first, run.first + run.len)
+    for (const g of check.groups) {
+      const members = g.members.map((m) => m.address)
+      const known = this.#groups.get(g.number)
+      const hint = g.leader === NO_LEADER_HINT ? null : (members[g.leader] ?? null)
+      this.#groups.set(g.number, { members, leader: hint ?? known?.leader ?? null, turn: known?.turn ?? 0 })
+    }
+  }
+
+  /** The group that holds `slot`. */
+  groupOf(slot: number): number { return this.#groupOf[slot] as number }
+
+  /** Where an attempt of `group` goes: its leader, else its next member in turn. */
+  target(group: number): string {
+    const g = this.#groups.get(group)
+    if (g === undefined || g.members.length === 0) throw new Error(`fero: the layout names group ${group} with no member`)
+    return g.leader ?? (g.members[g.turn % g.members.length] as string)
+  }
+
+  /** Every address the layout names, in its order. */
+  addresses(): string[] { return [...new Set([...this.#groups.values()].flatMap((g) => g.members))] }
+
+  /** `moved`: the server it names leads the group now (a `moved` with no row, `writer-judging.11`). */
+  moved(group: number, where: string): void {
+    const g = this.#groups.get(group)
+    if (g === undefined) return
+    // Off, the same guess is tried again.
+    rule('route-smart.1', () => { g.leader = where })
+  }
+
+  /**
+   * The guess `from` failed (null: the group's leader is not known): try the member after it.
+   * A newer guess, learned since, stays.
+   */
+  next(group: number, from: string | null): void {
+    const g = this.#groups.get(group)
+    if (g === undefined) return
+    if (from !== null && g.leader !== null && g.leader !== from) return
+    const now = g.leader ?? from
+    const i = now === null ? -1 : g.members.indexOf(now)
+    g.leader = null
+    g.turn = (i >= 0 ? i : g.turn) + 1
+  }
+}
+
+/**
+ * `retry` or `no-leader` from the server at `from` on an attempt of `group` (`route-smart.2`):
+ * never final; the attempt goes again after the retry-after, and `no-leader` sends it to the
+ * member after `from`. Gives whether it goes again.
+ */
+export const notNow = (routes: Routes | null, group: number | null, code: number, noLeader: number, from: string): boolean =>
+  // Off, the answer is final, with the inside code.
+  rule('route-smart.2', () => {
+    if (code === noLeader && routes !== null && group !== null) routes.next(group, from)
+    return true
+  }, false)

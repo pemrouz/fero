@@ -1,0 +1,532 @@
+// C-answer (client DESIGN 5.3): 2.4's table row by row, for a write, a call and a caller-supplied
+// stream; each hole case; a new life; the deadlines; and card 0011's two questions, each path
+// run unset and under both options through answerForTests (2.12 pick 10). Each marker of
+// session.ts, call.ts, route.ts and error.ts has a test here that goes red with it switched off.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { WRITE_MS, type Resource } from '../src/client.ts'
+import { CALL_MS } from '../src/call.ts'
+import { FeroError } from '../src/error.ts'
+import { OwnerQuestion, answerForTests, streamHex } from '../src/owner.ts'
+import { type Ack, type Handle } from '../src/write.ts'
+import { MARK_STREAM } from '../src/codec/record.ts'
+import { slotOfText } from '../src/codec/slot.ts'
+import { type Got, type Reply, Script, keyIn, layout, opened, settle, settled } from './script.ts'
+
+/** The lens as app code holds it, untyped. */
+type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
+
+/** A script with an open resource, whose writes and calls it does not answer by itself. */
+const manual = async (): Promise<{ s: Script, f: Awaited<ReturnType<typeof opened>>, res: Resource }> => {
+  const s = new Script()
+  const f = await opened(s)
+  s.auto.writes = false
+  s.auto.calls = false
+  return { s, f, res: s.client.resource('orders', ['a']) }
+}
+
+/** Answers `g` and lets the client take it. */
+const answer = async (s: Script, g: Got, r: Reply = {}): Promise<void> => {
+  s.reply(g, r)
+  s.flush()
+  await settle()
+}
+
+/** What a handle rejects with: it must have ended by now. */
+const rejection = async (p: PromiseLike<unknown>): Promise<unknown> => {
+  assert.ok(await settled(p), 'the handle has not ended')
+  try {
+    await p
+  } catch (e) {
+    return e
+  }
+  throw new Error('it resolved')
+}
+
+/** A FeroError's code and outcome. */
+const codeOf = async (p: PromiseLike<unknown>): Promise<[string, string]> => {
+  const e = await rejection(p)
+  assert.ok(e instanceof FeroError, `not a FeroError: ${String(e)}`)
+  return [e.code, e.outcome]
+}
+
+/** The asks sent from `from` on, as [number, copy, address]. */
+const sent = (s: Script, from = 0): Array<[unknown, number, string]> => s.got.slice(from).map((g) => [g.ask.numbers.number, g.ask.copy, g.address])
+
+test('done resolves a write with its version; done and skipped, with skipped and no version', async () => {
+  const { s, f } = await manual()
+  const k = keyIn(0)
+  const a = f.set([k], 1)
+  const b = f.set([k, 'n'], 2)
+  await settle()
+  await answer(s, s.got[s.got.length - 2]!, { version: { epoch: 0, seq: 9 } })
+  await answer(s, s.last(), { skipped: true })
+  const [x, y] = [await a, await b]
+  assert.deepEqual([x.version, x.skipped], [9, undefined])
+  assert.deepEqual([y.version, y.skipped], [undefined, true])
+})
+
+test('a call resolves with its result; done and skipped reads as ok', async () => {
+  const { s, f } = await manual()
+  const k = keyIn(1)
+  const a = (f.data as Any)[k].ping({ n: 1 }) as Handle<unknown>
+  const b = (f.data as Any)[k].ping(2) as Handle<unknown>
+  await settle()
+  const [ga, gb] = s.kind('call')
+  assert.deepEqual([ga!.ask.rows, ga!.ask.call], [[k], { method: 'ping', arg: { n: 1 } }])
+  await answer(s, ga!, { result: { value: 'pong' } })
+  await answer(s, gb!, { skipped: true })
+  assert.equal(await a, 'pong')
+  assert.equal(await b, undefined)
+})
+
+test('gap: the write goes again at once with every lower open write of its stream and slot, in order (stream-numbers.6)', async () => {
+  const { s, f } = await manual()
+  const k = keyIn(0)
+  f.set([k, 'a'], 1)
+  f.set([k, 'b'], 2)
+  const w3 = f.set([k, 'c'], 3)
+  f.set([keyIn(0, 1)], 4)
+  await settle()
+  const n = s.got.length
+  await answer(s, s.got[n - 2]!, { code: 144 })
+  assert.deepEqual(sent(s, n), [[1, 1, 'a'], [2, 1, 'a'], [3, 1, 'a']])
+  await answer(s, s.last(), { version: { epoch: 0, seq: 3 } })
+  assert.equal((await w3).version, 3)
+})
+
+test('gap on a call: it goes again alone; gap on a write leaves a lower call that is out', async () => {
+  const { s, f } = await manual()
+  const k = keyIn(0)
+  ;(f.data as Any)[k].ping(1)
+  f.set([k], 2)
+  ;(f.data as Any)[k].ping(3)
+  await settle()
+  const [c1, w2, c3] = s.got.slice(-3)
+  let n = s.got.length
+  await answer(s, w2!, { code: 144 })
+  assert.deepEqual(sent(s, n), [[2, 1, 'a']], 'the call out is not sent again')
+  n = s.got.length
+  await answer(s, c3!, { code: 144 })
+  assert.deepEqual(sent(s, n), [[3, 1, 'a']], 'the call goes again alone')
+  assert.equal(c1!.answered, false)
+})
+
+test('retry: again after retry-after, to the same guess (route-smart.2)', async () => {
+  const { s, f } = await manual()
+  const h = f.set([keyIn(0)], 1)
+  await settle()
+  const n = s.got.length
+  await answer(s, s.last(), { code: 142, retryAfter: 50 })
+  s.tick(49)
+  assert.deepEqual(sent(s, n), [])
+  s.tick(1)
+  assert.deepEqual(sent(s, n), [[1, 1, 'a']])
+  assert.equal(await settled(h), false)
+})
+
+test('no-leader: again after retry-after, to the group\'s next member (route-smart.2)', async () => {
+  const { s, f } = await manual()
+  s.check = layout(255, 255)
+  const h = f.set([keyIn(0)], 1)
+  await settle()
+  const n = s.got.length
+  await answer(s, s.last(), { code: 140, retryAfter: 0 })
+  assert.deepEqual(sent(s, n), [[1, 1, 'b']])
+  await answer(s, s.last(), { code: 140, retryAfter: 0 })
+  assert.deepEqual(sent(s, n), [[1, 1, 'b'], [1, 2, 'c']])
+  await answer(s, s.last(), { version: { epoch: 0, seq: 1 } })
+  assert.equal((await h).version, 1)
+})
+
+test('a block-140 code never reaches app code: no-leader and retry are never final (route-smart.2)', async () => {
+  const { s, f } = await manual()
+  const h = f.set([keyIn(1)], 1)
+  await settle()
+  await answer(s, s.last(), { code: 142, retryAfter: 0 })
+  await answer(s, s.last(), { code: 140, retryAfter: 0 })
+  assert.equal(await settled(h), false)
+})
+
+test('moved: where becomes the group\'s leader, and the write goes again there (route-smart.1)', async () => {
+  const { s, f } = await manual()
+  const h = f.set([keyIn(0)], 1)
+  await settle()
+  const n = s.got.length
+  await answer(s, s.last(), { code: 141, where: 'c', retryAfter: 0 })
+  assert.deepEqual(sent(s, n), [[1, 1, 'c']])
+  s.check = layout(2, 1)
+  await answer(s, s.last(), { version: { epoch: 0, seq: 1 } })
+  await h
+  f.set([keyIn(0, 1)], 2)
+  await settle()
+  assert.equal(s.last().address, 'c', 'the next write of the group goes to the new leader')
+})
+
+test('unknown on a write: again after its timer, with the same number', async () => {
+  const { s, f } = await manual()
+  const h = f.set([keyIn(0)], 1)
+  await settle()
+  const n = s.got.length
+  await answer(s, s.last(), { code: 91 })
+  s.tick(s.client.span - 1)
+  assert.deepEqual(sent(s, n), [])
+  s.tick(1)
+  assert.deepEqual(sent(s, n), [[1, 1, 'a']])
+  assert.equal(await settled(h), false)
+})
+
+test('unknown on a call: final, outcome unknown, and its number a hole (stream-numbers.14)', async () => {
+  const { s, f } = await manual()
+  const k = keyIn(0)
+  const c = (f.data as Any)[k].ping(1) as Handle<unknown>
+  await settle()
+  const n = s.got.length
+  await answer(s, s.last(), { code: 91 })
+  assert.deepEqual(await codeOf(c), ['unknown', 'unknown'])
+  assert.deepEqual(sent(s, n), [], 'not sent again')
+  f.set([k], 2)
+  await settle()
+  assert.deepEqual([s.last().ask.numbers.number, s.last().ask.numbers.before], [2, 0], 'the call\'s number is a hole')
+})
+
+test('a refusal on copy 0 rejects with a FeroError and makes its number a hole (client-sessions.7; stream-numbers.2; error-shape.1)', async () => {
+  const { s, f } = await manual()
+  const k = keyIn(0)
+  const h = f.set([k, 'n'], 1)
+  await settle()
+  await answer(s, s.last(), { code: 19, reason: 'n must be even' })
+  const e = await rejection(h)
+  assert.ok(e instanceof FeroError)
+  assert.deepEqual([e.code, e.outcome, e.resource, e.key, e.reason], ['invalid', 'refused', 'orders', [k, 'n'], 'n must be even'])
+  assert.ok(e.hint.length > 0)
+  f.set([k], 2)
+  await settle()
+  assert.deepEqual([s.last().ask.numbers.number, s.last().ask.numbers.before], [2, 0])
+})
+
+test('a refusal on a later copy is logged: no hole', async () => {
+  const { s, f } = await manual()
+  const k = keyIn(0)
+  const h = f.set([k], 1)
+  await settle()
+  await answer(s, s.last(), { code: 142, retryAfter: 0 })
+  await answer(s, s.last(), { code: 50, current: { epoch: 0, seq: 4 } })
+  const e = await rejection(h) as FeroError
+  assert.deepEqual([e.code, e.current], ['conflict', 4])
+  f.set([k], 2)
+  await settle()
+  assert.equal(s.last().ask.numbers.before, 1)
+})
+
+test('a block-90 code from the server: outcome unknown, since a copy left', async () => {
+  const { s, f } = await manual()
+  const h = f.set([keyIn(0)], 1)
+  await settle()
+  await answer(s, s.last(), { code: 90 })
+  assert.deepEqual(await codeOf(h), ['timeout', 'unknown'])
+})
+
+test('wrong-cluster on any copy: final, and a hole', async () => {
+  const { s, f } = await manual()
+  const k = keyIn(1)
+  const h = f.set([k], 1)
+  await settle()
+  await answer(s, s.last(), { code: 142, retryAfter: 0 })
+  await answer(s, s.last(), { code: 124 })
+  assert.deepEqual(await codeOf(h), ['wrong-cluster', 'refused'])
+  f.set([k], 2)
+  await settle()
+  assert.equal(s.last().ask.numbers.before, 0)
+})
+
+test('only the latest copy\'s answer counts (client-sessions.1)', async () => {
+  const { s, f } = await manual()
+  const h = f.set([keyIn(0)], 1)
+  await settle()
+  const first = s.last()
+  s.tick(s.client.span)
+  assert.deepEqual(s.got.slice(-2).map((g) => g.ask.copy), [0, 1], 'the resend span passed: copy 1 went')
+  const second = s.last()
+  await answer(s, first, { code: 19 })
+  assert.equal(await settled(h), false, 'copy 0\'s answer is not taken')
+  await answer(s, second, { version: { epoch: 0, seq: 2 } })
+  assert.equal((await h).version, 2)
+})
+
+test('each client takes a new session id (client-sessions.2)', () => {
+  const a = new Script().client.session.id
+  const b = new Script().client.session.id
+  assert.notEqual(a, b)
+  assert.equal(a & MARK_STREAM, 0n, 'bit 63 is clear')
+})
+
+test('the floor is the lowest open number (stream-numbers.9)', async () => {
+  const { s, f } = await manual()
+  const k = keyIn(0)
+  const w1 = f.set([k, 'a'], 1)
+  f.set([k, 'b'], 2)
+  await settle()
+  assert.deepEqual(s.got.slice(-2).map((g) => g.ask.numbers.floor), [1, 1])
+  await answer(s, s.got[s.got.length - 2]!, { version: { epoch: 0, seq: 1 } })
+  await w1
+  f.set([k, 'c'], 3)
+  await settle()
+  assert.deepEqual([s.last().ask.numbers.number, s.last().ask.numbers.floor, s.last().ask.numbers.before], [3, 2, 2])
+})
+
+test('a caller-supplied stream: its numbers rise and skip, and before names the last made (stream-numbers.2)', async () => {
+  const { s, res } = await manual()
+  const st = s.client.stream(0x77n)
+  const k = keyIn(0)
+  s.client.write(res, [k], 'update', 1, undefined, { stream: st, number: 5n })
+  s.client.write(res, [k], 'update', 2, undefined, { stream: st, number: 9n })
+  await settle()
+  assert.deepEqual(s.got.slice(-2).map((g) => [g.ask.numbers.stream, g.ask.numbers.number, g.ask.numbers.before]), [[0x77n, 5, 0], [0x77n, 9, 5]])
+  assert.throws(() => s.client.write(res, [k], 'update', 3, undefined, { stream: st, number: 9n }), RangeError)
+})
+
+test('a caller-supplied stream: unknown sends the write again with the same number', async () => {
+  const { s, res } = await manual()
+  const st = s.client.stream(0x78n)
+  s.client.write(res, [keyIn(1)], 'update', 1, undefined, { stream: st, number: 4n })
+  await settle()
+  const n = s.got.length
+  await answer(s, s.last(), { code: 91 })
+  s.tick(s.client.span)
+  assert.deepEqual(sent(s, n), [[4, 1, 'b']])
+})
+
+test('a new life: each slot\'s first ask names 0 before it (stream-numbers.3)', async () => {
+  const { s, res } = await manual()
+  const st = s.client.stream(0x79n)
+  const k = keyIn(0)
+  const h = s.client.write(res, [k], 'update', 1, undefined, { stream: st, number: 5n }) as Handle<Ack>
+  await settle()
+  await answer(s, s.last(), { version: { epoch: 0, seq: 1 } })
+  await h
+  st.newLife(0x7an)
+  s.client.write(res, [k], 'update', 2, undefined, { stream: st, number: 7n })
+  await settle()
+  assert.deepEqual([s.last().ask.numbers.stream, s.last().ask.numbers.number, s.last().ask.numbers.before], [0x7an, 7, 0])
+})
+
+test('a deriver\'s marked write: its numbers are marks, and a conflict on copy 0 is logged, no hole (srchi-marks.6)', async () => {
+  const { s, res } = await manual()
+  const st = s.client.stream(MARK_STREAM | 3n)
+  const k = keyIn(0)
+  const big = (1n << 60n) + 1n
+  const h = s.client.write(res, [k], 'update', 1, undefined, { stream: st, number: big }) as Handle<Ack>
+  await settle()
+  assert.deepEqual([s.last().ask.numbers.mark, s.last().ask.numbers.number], [true, big])
+  assert.equal((s.last().ask.item as { write: { marked: boolean } }).write.marked, true)
+  await answer(s, s.last(), { code: 50, current: { epoch: 0, seq: 1 } })
+  assert.equal((await rejection(h) as FeroError).code, 'conflict')
+  s.client.write(res, [k], 'update', 2, undefined, { stream: st, number: big + 2n })
+  await settle()
+  assert.equal(s.last().ask.numbers.before, big, 'a marked write\'s conflict is in the log')
+  await answer(s, s.last(), { code: 19 })
+  s.client.write(res, [k], 'update', 3, undefined, { stream: st, number: big + 4n })
+  await settle()
+  assert.equal(s.last().ask.numbers.before, big, 'another refusal on copy 0 is a hole')
+})
+
+test('a deriver\'s bare mark goes by its output slot', async () => {
+  const { s, res } = await manual()
+  const st = s.client.stream(MARK_STREAM | 4n)
+  const h = s.client.mark(res, st, 3000, 11n) as Handle<Ack>
+  await settle()
+  assert.deepEqual([s.last().address, s.last().ask.item], ['b', { kind: 'mark', slot: 3000 }])
+  await answer(s, s.last(), { version: { epoch: 0, seq: 5 } })
+  assert.equal((await h).version, 5)
+})
+
+test('a lost link: a write\'s copy out goes again at once to the next guess', async () => {
+  const { s, f } = await manual()
+  const h = f.set([keyIn(1)], 1)
+  await settle()
+  const n = s.got.length
+  s.drop(s.linkTo('b'))
+  await settle()
+  assert.deepEqual(sent(s, n), [[1, 1, 'c']])
+  await answer(s, s.last(), { version: { epoch: 0, seq: 1 } })
+  await h
+})
+
+test('a lost link: a copy that never left goes again as it was, not counted', async () => {
+  const { s, f } = await manual()
+  s.hold.add('b')
+  f.set([keyIn(1)], 1)
+  await settle()
+  assert.equal(s.kind('write').length, 0)
+  s.drop(s.linkTo('b'))
+  await settle()
+  assert.deepEqual(sent(s, 0).filter((x) => x[2] !== 'a'), [[1, 0, 'c']])
+})
+
+test('a lost link: a call whose copy left is unknown, and its number a hole (stream-numbers.14)', async () => {
+  const { s, f } = await manual()
+  const k = keyIn(1)
+  const c = (f.data as Any)[k].ping(1) as Handle<unknown>
+  await settle()
+  s.drop(s.linkTo('b'))
+  assert.deepEqual(await codeOf(c), ['unknown', 'unknown'])
+  f.set([k], 2)
+  await settle()
+  assert.deepEqual([s.last().ask.numbers.number, s.last().ask.numbers.before], [2, 0])
+})
+
+test('a write never sent within 10 s fails timeout, refused, and its number is a hole', async () => {
+  const { s, f } = await manual()
+  s.hold.add('b')
+  const k = keyIn(1)
+  const h = f.set([k], 1)
+  await settle()
+  s.tick(WRITE_MS - 1)
+  assert.equal(await settled(h), false)
+  s.tick(1)
+  assert.deepEqual(await codeOf(h), ['timeout', 'refused'])
+  assert.deepEqual(s.client.session.open(slotOfText(k)), [])
+})
+
+test('a sent write waits past 10 s: it ends only at a definite answer', async () => {
+  const { s, f } = await manual()
+  const h = f.set([keyIn(0)], 1)
+  await settle()
+  s.tick(WRITE_MS * 3)
+  assert.equal(await settled(h), false)
+})
+
+test('a call\'s field 9 is its deadline less now; never sent by its deadline, it fails timeout, refused', async () => {
+  const { s, f } = await manual()
+  const k = keyIn(0)
+  ;(f.data as Any)[k].ping(1)
+  await settle()
+  assert.equal(s.last().ask.timeLeft, CALL_MS)
+  await answer(s, s.last(), { code: 142, retryAfter: 3000 })
+  s.tick(3000)
+  assert.equal(s.last().ask.timeLeft, CALL_MS - 3000)
+  s.hold.add('b')
+  const c = (f.data as Any)[keyIn(1)].ping(2) as Handle<unknown>
+  s.tick(CALL_MS)
+  assert.deepEqual(await codeOf(c), ['timeout', 'refused'])
+})
+
+/** A call to group 0 whose copy left, with its last answer `last`, then its deadline passes. */
+const pastDeadline = async (last?: Reply): Promise<{ s: Script, f: Awaited<ReturnType<typeof opened>>, e: unknown, k: string }> => {
+  const { s, f } = await manual()
+  const k = keyIn(0)
+  const c = (f.data as Any)[k].ping(1) as Handle<unknown>
+  await settle()
+  if (last !== undefined) await answer(s, s.last(), last)
+  s.tick(CALL_MS)
+  return { s, f, e: await rejection(c), k }
+}
+
+test('card 0011 question 1, unset: a call past its deadline after a copy left meets the owner\'s question, and its number is a hole', async () => {
+  answerForTests({ callDeadline: null })
+  const { s, f, e, k } = await pastDeadline()
+  assert.ok(e instanceof OwnerQuestion)
+  assert.deepEqual([e.card, e.question], ['0011', 1])
+  assert.match(e.message, /card 0011 question 1/)
+  f.set([k], 2)
+  await settle()
+  assert.equal(s.last().ask.numbers.before, 0)
+})
+
+test('card 0011 question 1, option (A): unknown, outcome unknown', async () => {
+  answerForTests({ callDeadline: 'unknown' })
+  try {
+    const { e } = await pastDeadline()
+    assert.ok(e instanceof FeroError)
+    assert.deepEqual([e.code, e.outcome, e.cause], ['unknown', 'unknown', undefined])
+  } finally {
+    answerForTests({ callDeadline: null })
+  }
+})
+
+test('card 0011 question 1, option (B): timeout, outcome unknown, the last answer\'s code as its cause', async () => {
+  answerForTests({ callDeadline: 'timeout' })
+  try {
+    const none = (await pastDeadline()).e
+    assert.ok(none instanceof FeroError)
+    assert.deepEqual([none.code, none.outcome, none.cause], ['timeout', 'unknown', 'unknown'])
+    const after = (await pastDeadline({ code: 142, retryAfter: 60_000 })).e
+    assert.ok(after instanceof FeroError)
+    assert.deepEqual([after.code, after.outcome, after.cause], ['timeout', 'unknown', 'retry'])
+  } finally {
+    answerForTests({ callDeadline: null })
+  }
+})
+
+test('card 0011 question 2, unset: reading an attempt\'s text meets the owner\'s question', async () => {
+  answerForTests({ attemptText: null })
+  const s = new Script()
+  const f = await opened(s)
+  const ack = await f.set([keyIn(0)], 1)
+  assert.throws(() => ack.attempt, (e: unknown) => e instanceof OwnerQuestion && e.question === 2)
+  s.auto.writes = false
+  const h = f.set([keyIn(0)], 2)
+  await settle()
+  await answer(s, s.last(), { code: 19 })
+  const e = await rejection(h) as FeroError
+  assert.equal(e.code, 'invalid', 'every other path runs')
+  assert.throws(() => e.attempt, OwnerQuestion)
+})
+
+test('card 0011 question 2, option (A): the stream in hex, the slot and the number; a root call has none', async () => {
+  answerForTests({ attemptText: 'slot-number' })
+  try {
+    const s = new Script()
+    const f = await opened(s)
+    const k = keyIn(0)
+    await f.set([k], 1)
+    const ack = await f.set([k], 2)
+    const hex = streamHex(s.client.session.id)
+    assert.equal(hex.length, 16)
+    assert.equal(ack.attempt, `${hex}-${slotOfText(k)}-2`)
+    s.auto.calls = false
+    const root = (f.data as Any).ping(1) as Handle<unknown>
+    await settle()
+    assert.deepEqual([s.last().ask.rows, s.last().ask.numbers.number], [[], 0])
+    await answer(s, s.last(), { code: 22 })
+    const e = await rejection(root) as FeroError
+    assert.deepEqual([e.code, e.attempt], ['no-such-method', undefined])
+  } finally {
+    answerForTests({ attemptText: null })
+  }
+})
+
+test('card 0011 question 2, option (B): the stream in hex and the call id, its count of attempts from 1', async () => {
+  answerForTests({ attemptText: 'call-id' })
+  try {
+    const s = new Script()
+    const f = await opened(s)
+    await f.set([keyIn(0)], 1)
+    await f.set([keyIn(1)], 1)
+    const ack = await f.set([keyIn(0)], 2)
+    assert.equal(ack.attempt, `${streamHex(s.client.session.id)}-3`)
+  } finally {
+    answerForTests({ attemptText: null })
+  }
+})
+
+test('a path call goes to its slot\'s leader; a root call to any linked server, with 0 in its numbers (methods.1)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(1)
+  assert.equal(await (f.data as Any)[k].ping(1), 'ping:ok')
+  assert.deepEqual([s.last().address, s.last().ask.numbers.number], ['b', 1])
+  assert.equal(await (f.data as Any).ping(2), 'ping:ok')
+  const root = s.last().ask
+  assert.deepEqual([s.last().address, root.numbers.stream, root.numbers.number, root.numbers.floor, root.numbers.before, root.rows], ['a', s.client.session.id, 0, 0, 0, []])
+})
+
+test('a wrong method name is sent, and comes back no-such-method', async () => {
+  const { s, f } = await manual()
+  const c = (f.data as Any).nope(1) as Handle<unknown>
+  await settle()
+  assert.equal(s.last().ask.call?.method, 'nope')
+  await answer(s, s.last(), { code: 22 })
+  assert.deepEqual(await codeOf(c), ['no-such-method', 'refused'])
+})

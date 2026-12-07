@@ -10,6 +10,7 @@
 //
 // This is one of the three places that ask whether a world is on (the server page's wall 4).
 // Sockets come here too, with the links that need them.
+import { rule } from './rule.ts'
 
 /** What a test world gives the processes it runs. */
 export interface World {
@@ -49,8 +50,13 @@ export const randomBytes = (n: number): Uint8Array => {
   return b
 }
 
-/** Whether a name may be opened: every name when live, and only the ones it binds under a world. */
-export const binds = (name: string): boolean => world === null || world.binds(name)
+/**
+ * Whether a name may be opened: every name when live, and only the ones it binds under a world
+ * (`world.1`'s client half; client DESIGN 2.12 pick 11). The refusal, `unbound`, is the open's.
+ */
+export const binds = (name: string): boolean =>
+  // Off, every name reads as bound, as live.
+  rule('world.1', () => world === null || world.binds(name), true)
 
 /**
  * Runs `fn` every `ms` milliseconds on the platform's timer, the live shell's tick, and gives

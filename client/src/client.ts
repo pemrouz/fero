@@ -1,0 +1,668 @@
+// The step object (client DESIGN 2.1; 2.12 picks 2, 5, 8, 9, 16 and 18): the client with no
+// I/O. It reads no clock, sets no timer and opens no socket. Its inputs are `up(link)` and
+// `down(link)` from whoever holds the sockets, `deliver(link, bytes)`, and `tick(now)`, the
+// world's monotonic milliseconds; its time is its last tick's. Its one output is `drain()`:
+// the links to dial, each link's frame for the turn, and the links to close. A write or a call
+// asks for a drain once through `wake`, which the driver gives (`queueMicrotask` live, the
+// step's end in the world, the scripted server in tests). Every copy is put on its link inside
+// `drain()`, so one frame a link a turn is made in one place (`write-surface.13`, link.ts).
+//
+// It holds the links, one per address (`links.1`); the resources, each with its routes; the
+// hints of the open (2.2); and the attempts not ended, in the order made. An attempt is
+// checked and encoded at issue (write.ts, call.ts), then sent as copies, each with a fresh
+// head; its answer is read by 2.4's table, the rows of it that are a stream's in session.ts
+// and the routing's in route.ts. A process has one client and one session, shared by every
+// resource it opens (API 7; pick 3).
+import { randomBytes } from './world.ts'
+import { printer } from './fault.ts'
+import { type AskHead, type AskNumbers } from './codec/ask.ts'
+import { type Answer, type CheckAnswer, readAnswer } from './codec/answer.ts'
+import { type Change, type Step } from './codec/change.ts'
+import { ANSWER, HELLO, PING, VERSION, type Message } from './codec/frame.ts'
+import { readHello, readPing } from './codec/link.ts'
+import { SLOTS, slotOfStep } from './codec/slot.ts'
+import { versionNumber } from './codec/version.ts'
+import { Link } from './link.ts'
+import { Routes, notNow } from './route.ts'
+import { type Attempt, Stream, gapAgain, isLatest, leftOut, sessionId } from './session.ts'
+import { Ack, Handle, type Tally, bodyOf, encodeMark, encodeWrite, guardOf, hookOf, keyAtIssue, optsOf } from './write.ts'
+import { CALL_MS, callTarget, encodeCall, pastDeadline, unknownIsFinal } from './call.ts'
+import { isLens } from './lens.ts'
+import { DONE, END, EMPTY, GAP, MOVED, NO_LEADER, RETRY, STALE_ATTEMPT, UNKNOWN, WRONG_CLUSTER, FeroError, fromWire, refused } from './error.ts'
+
+/** A write never sent within this long fails `timeout`, outcome `refused` (2.4; E15). */
+export const WRITE_MS = 10_000
+/** A hint whose link is lost goes to the next seed after this long (pick 5; a dial). */
+export const HINT_AGAIN_MS = 200
+/** The system resource whose hint rides beside a client's first open (2.2 step 4). */
+export const SESSIONS = '#sessions'
+
+const ZERO16 = new Uint8Array(16)
+
+/** What happens to an open as its hints are answered. */
+export type OpenEvent = { kind: 'reached' } | { kind: 'learned' } | { kind: 'failed', error: Error }
+
+/** One resource this client has opened: its seeds, its check's answer and its routes. */
+export interface Resource {
+  readonly name: string
+  readonly seeds: readonly string[]
+  /** The resource id (SHAPES 7.5 field 3), from its check's answer. */
+  id: Uint8Array
+  /** Its home group's incarnation, from its check's answer: 0 until then. */
+  incarnation: number
+  routes: Routes | null
+  /** Its hint was answered. */
+  learned: boolean
+  /** Its open was told `learned` or `failed`. */
+  told: boolean
+  destroyed: boolean
+  readonly listeners: ((e: OpenEvent) => void)[]
+}
+
+/** One open's hint (2.2 step 3): an ASK of kind 5 with the resource check, to a seed. */
+interface Hint { readonly res: Resource, turn: number, copies: number, state: 'new' | 'out' | 'again' | 'done', at: number }
+
+/** What a drain gives the driver: links to dial, frames to send, links to close. */
+export interface Drained {
+  dial: { link: number, address: string }[]
+  frames: { link: number, bytes: Uint8Array }[]
+  close: { link: number }[]
+}
+
+/** What makes a client. */
+export interface ClientOptions {
+  /** The client's project: its HELLO names it, and the server's must too. */
+  project: string
+  /** Asks the driver for one drain. Called once until the drain. */
+  wake: () => void
+  /** Where a link's fault goes: the fault printer unless given. */
+  fault?: (link: number, e: unknown) => void
+  /** The client's time at the start, in the world's monotonic milliseconds. */
+  now?: number
+}
+
+/** A link's fault: a message the client cannot take. Its link closes (pick 15). */
+class LinkFault extends Error {
+  constructor(what: string) {
+    super(`fero: ${what}`)
+    this.name = 'LinkFault'
+  }
+}
+
+/** The client: the step object. */
+export class Client {
+  readonly project: string
+  /** The process's session: its stream (2.4). */
+  readonly session: Stream
+  /** Frames sealed and items encoded, for the counted pins (pick 18). */
+  readonly tally: Tally = { encodes: 0, frames: 0 }
+  /** A write's resend span, drawn once per client from the world's bytes, 1,000 to 2,000 ms (pick 8). */
+  readonly span: number
+  readonly #wake: () => void
+  readonly #fault: (link: number, e: unknown) => void
+  #woken = false
+  #now: number
+  #nextLink = 0
+  readonly #links = new Map<number, Link>()
+  readonly #byAddress = new Map<string, Link>()
+  readonly #resources = new Map<string, Resource>()
+  #hints: Hint[] = []
+  #open: Attempt[] = []
+  #dial: Drained['dial'] = []
+  #close: Drained['close'] = []
+
+  constructor(opts: ClientOptions) {
+    this.project = opts.project
+    this.#wake = opts.wake
+    const print = printer()
+    this.#fault = opts.fault ?? ((link, e) => print(`link ${link}`, e))
+    this.#now = opts.now ?? 0
+    this.session = new Stream(sessionId(), false)
+    const b = randomBytes(2)
+    this.span = 1000 + (((b[0] as number) | ((b[1] as number) << 8)) % 1001)
+  }
+
+  /** The client's time: its last tick's. */
+  get now(): number { return this.#now }
+
+  /** The attempts not ended, in the order made. */
+  get open(): readonly Attempt[] { return this.#open.filter((a) => a.state !== 'done') }
+
+  // ---- The open (2.2) ----
+
+  /**
+   * Opens `name` on `seeds`, or gives it if it is open already. At the client's first open,
+   * `#sessions`' hint goes beside its own, to the same seed (2.2 step 4).
+   */
+  resource(name: string, seeds: readonly string[]): Resource {
+    const had = this.#resources.get(name)
+    if (had !== undefined && !had.destroyed) return had
+    const res = this.#register(name, seeds)
+    if (!this.#resources.has(SESSIONS)) this.#register(SESSIONS, seeds)
+    this.#poke()
+    return res
+  }
+
+  /** `fn` is told as the open's hints are answered: at once, if its open has resolved. */
+  listen(res: Resource, fn: (e: OpenEvent) => void): void {
+    res.listeners.push(fn)
+    if (res.told && res.learned) fn({ kind: 'learned' })
+  }
+
+  #register(name: string, seeds: readonly string[]): Resource {
+    const res: Resource = { name, seeds: seeds.slice(), id: ZERO16, incarnation: 0, routes: null, learned: false, told: false, destroyed: false, listeners: [] }
+    this.#resources.set(name, res)
+    this.#hints.push({ res, turn: 0, copies: 0, state: 'new', at: this.#now })
+    return res
+  }
+
+  #emit(res: Resource, e: OpenEvent): void {
+    if (res.told) return
+    if (e.kind !== 'reached') res.told = true
+    for (const fn of res.listeners) fn(e)
+  }
+
+  /** Tells each open whose hint and `#sessions`' are both answered (`open.2`'s half). */
+  #tellLearned(): void {
+    const sessions = this.#resources.get(SESSIONS)
+    if (sessions === undefined || !sessions.learned) return
+    for (const res of this.#resources.values()) if (res.learned && res.name !== SESSIONS) this.#emit(res, { kind: 'learned' })
+  }
+
+  /** Takes a check's answer: the resource id, its incarnation, the layout and the leaders. */
+  #learn(res: Resource, check: CheckAnswer): void {
+    res.id = check.resource
+    res.incarnation = check.incarnation
+    if (res.routes === null) res.routes = new Routes(check)
+    else res.routes.learn(check)
+  }
+
+  // ---- Issue (2.3, 2.6) ----
+
+  /**
+   * A write at issue: its options, its key and its checks, one encode, then its number and its
+   * attempt (2.3). Gives its handle; a FeroError when a check at issue refuses it, so a verb's
+   * handle rejects and an assignment throws (pick 21 of section 0); or, for a deriver's `from`,
+   * what the deriver's hook gives (pick 14). `given` is a caller-supplied stream and its number
+   * (pick 19); a session's number is taken here.
+   */
+  write(res: Resource, steps: readonly unknown[], type: 'update' | 'remove', value: unknown, opts: unknown,
+    given?: { stream: Stream, number: bigint }): unknown {
+    const name = res.name
+    if (res.destroyed) return refused('destroyed', name, { detail: 'a write on a destroyed handle' })
+    const o = optsOf(name, opts)
+    if (o instanceof FeroError) return o
+    const guard = guardOf(name, o.cond)
+    if (guard instanceof FeroError) return guard
+    const hook = hookOf(o.from)
+    if (o.from !== undefined && hook === null) {
+      return refused('bad-arg', name, { detail: 'a from that is not a running deriver\'s', hint: 'Leave from out: only a running deriver\'s write carries it.' })
+    }
+    if (type === 'update' && typeof value === 'function' && !isLens(value)) {
+      return refused('bad-arg', name, { detail: 'set(fn)', hint: 'Set a value: set(fn) comes in slice 4.' })
+    }
+    const key = keyAtIssue(name, steps, { type, value })
+    if (key instanceof FeroError) return key
+    const stream = given?.stream ?? this.session
+    const change: Change = { type, rows: key.rows, path: key.path, at: null, value: type === 'remove' ? undefined : value }
+    const marked = stream.mark
+    const body = encodeWrite(name, key, change, guard, marked, this.tally)
+    if (body instanceof FeroError) return body
+    if (hook !== null) return hook({ resource: name, rows: key.rows, path: key.path, change, guard, body })
+    const slot = slotOfStep(key.rows[0] as Step)
+    const again = (): typeof body => {
+      const b = encodeWrite(name, key, change, guard, marked, this.tally)
+      return b instanceof FeroError ? body : b
+    }
+    return this.#issue(res, 'write', stream, slot, given?.number, marked, body, again, [], [], key.text)
+  }
+
+  /** A deriver's bare mark (SHAPES 7.5 field 14) of its output slot `slot`, on its stream. */
+  mark(res: Resource, stream: Stream, slot: number, number: bigint): Handle<Ack> | FeroError {
+    if (res.destroyed) return refused('destroyed', res.name, { detail: 'a mark on a destroyed handle' })
+    if (!stream.mark) throw new RangeError('fero: a bare mark goes on a deriver\'s stream, bit 63 set')
+    if (!(Number.isInteger(slot) && slot >= 0 && slot < SLOTS)) throw new RangeError(`fero: an output slot below 4,096, not ${slot}`)
+    const body = encodeMark(res.name, slot, this.tally)
+    if (body instanceof FeroError) return body
+    const again = (): typeof body => {
+      const b = encodeMark(res.name, slot, this.tally)
+      return b instanceof FeroError ? body : b
+    }
+    return this.#issue(res, 'mark', stream, slot, number, true, body, again, [], [], []) as Handle<Ack>
+  }
+
+  /**
+   * A method call at issue (2.6): its path, its one encode, then its number in the session's
+   * stream, or none on the root. Gives its handle, or a FeroError when a check at issue refuses it.
+   */
+  call(res: Resource, steps: readonly unknown[], method: string, arg: unknown): Handle<unknown> | FeroError {
+    const name = res.name
+    if (res.destroyed) return refused('destroyed', name, { detail: 'a call on a destroyed handle' })
+    let rows: Step[] = []
+    let path: Step[] = []
+    let text: string[] = []
+    if (steps.length > 0) {
+      const key = keyAtIssue(name, steps, { type: 'remove', value: undefined })
+      if (key instanceof FeroError) return key
+      rows = key.rows
+      path = key.path
+      text = key.text
+    }
+    const body = encodeCall(name, text, method, arg, this.tally)
+    if (body instanceof FeroError) return body
+    const again = (): typeof body => {
+      const b = encodeCall(name, text, method, arg, this.tally)
+      return b instanceof FeroError ? body : b
+    }
+    const slot = rows.length === 0 ? null : slotOfStep(rows[0] as Step)
+    return this.#issue(res, 'call', this.session, slot, undefined, false, body, again, rows, path, text) as Handle<unknown>
+  }
+
+  #issue(res: Resource, kind: Attempt['kind'], stream: Stream, slot: number | null, given: bigint | undefined, marked: boolean,
+    body: Attempt['body'], again: Attempt['again'], rows: Step[], path: Step[], key: readonly string[]): Handle<unknown> {
+    let number = 0n
+    if (slot !== null) {
+      if (given === undefined) number = stream.take(slot)
+      else {
+        stream.give(slot, given)
+        number = given
+      }
+    }
+    const handle = new Handle<unknown>(res.name)
+    const call = ++stream.calls
+    const a: Attempt = {
+      kind, stream, slot, number, call, marked, body, again, rows, path, key,
+      name: { stream: stream.id, slot, number, call },
+      resource: res.name, made: this.#now, copies: 0, state: 'new', at: this.#now, left: false, last: null,
+      end: (ok, value) => handle.end(ok, value),
+    }
+    this.#open.push(a)
+    this.#poke()
+    return handle
+  }
+
+  /** A caller-supplied stream (pick 19): its caller names its id and gives its numbers. */
+  stream(id: bigint): Stream { return new Stream(id, true) }
+
+  // ---- Destroy (`open.6`'s half) ----
+
+  /**
+   * Answers the resource's writes and calls in flight `destroyed` (pick 6): outcome `unknown`
+   * once a copy left, `refused` before; each number is a hole.
+   */
+  answerDestroyed(res: Resource): void {
+    for (const a of this.#open) {
+      if (a.state === 'done' || a.resource !== res.name) continue
+      const error = new FeroError({ code: 'destroyed', outcome: a.left ? 'unknown' : 'refused', resource: a.resource, key: a.key, attempt: a.name, detail: 'destroy() while it was in flight' })
+      this.#end(a, false, error, true)
+    }
+  }
+
+  /**
+   * Ends the resource's handle: a later write is refused `destroyed` at issue. A link is shared
+   * (`links.1`), so the links close only when the last resource is destroyed. Gives whether it
+   * was open.
+   */
+  destroy(res: Resource): boolean {
+    if (res.destroyed) return false
+    res.destroyed = true
+    this.#resources.delete(res.name)
+    this.#hints = this.#hints.filter((h) => h.res !== res)
+    this.#emit(res, { kind: 'failed', error: refused('destroyed', res.name, { detail: 'destroy() before the open resolved' }) })
+    if ([...this.#resources.keys()].every((n) => n === SESSIONS)) {
+      for (const link of this.#links.values()) {
+        link.state = 'closed'
+        link.forget()
+        this.#close.push({ link: link.id })
+      }
+      this.#links.clear()
+      this.#byAddress.clear()
+      this.#poke()
+    }
+    return true
+  }
+
+  // ---- The driver's inputs ----
+
+  /** A link the driver dialed is up: its messages go at the next drain. */
+  up(id: number): void {
+    const link = this.#links.get(id)
+    if (link === undefined || link.state !== 'dialing') return
+    link.state = 'up'
+    if (link.waiting()) this.#poke()
+  }
+
+  /** A link is down: each ask on it is lost, and goes again by 2.4's last row. */
+  down(id: number): void {
+    const link = this.#links.get(id)
+    if (link === undefined) return
+    this.#lose(link)
+  }
+
+  /** A frame from the server on link `id`. */
+  deliver(id: number, bytes: Uint8Array): void {
+    const link = this.#links.get(id)
+    if (link === undefined || link.state === 'closed') return
+    try {
+      for (const m of link.read(bytes)) this.#message(link, m)
+    } catch (e) {
+      this.#fault(link.id, e)
+      this.#close.push({ link: link.id })
+      this.#lose(link)
+      this.#poke()
+    }
+  }
+
+  /** The client's time moves to `now`: deadlines pass, and what is due asks for a drain. */
+  tick(now: number): void {
+    if (now > this.#now) this.#now = now
+    for (const a of this.#open) {
+      if (a.state === 'done') continue
+      if (a.kind === 'call') {
+        if (this.#now - a.made >= CALL_MS) this.#end(a, false, pastDeadline(a), true)
+      } else if (!a.left && this.#now - a.made >= WRITE_MS) {
+        this.#end(a, false, refused('timeout', a.resource, { key: a.key, attempt: a.name, detail: 'never sent within 10 s' }), true)
+      }
+    }
+    if (this.#due()) this.#poke()
+  }
+
+  /** Whether a hint or an attempt is due to go. */
+  #due(): boolean {
+    return this.#hints.some((h) => this.#hintDue(h)) || this.#open.some((a) => this.#attemptDue(a))
+  }
+
+  #hintDue(h: Hint): boolean { return h.state === 'new' || (h.state === 'again' && h.at <= this.#now) }
+
+  #attemptDue(a: Attempt): boolean {
+    switch (a.state) {
+      case 'new': return true
+      case 'again': return a.at <= this.#now
+      // A write's copy out with no answer goes again after the resend span, once it left.
+      case 'out': return a.kind !== 'call' && a.left && a.at <= this.#now
+      default: return false
+    }
+  }
+
+  /** Asks the driver for a drain, once until it comes. */
+  #poke(): void {
+    if (this.#woken) return
+    this.#woken = true
+    this.#wake()
+  }
+
+  /**
+   * The turn's output: what is due is put on its link, the hints first and then the attempts in
+   * the order made; then each link that is up seals its messages into its frame.
+   */
+  drain(): Drained {
+    this.#woken = false
+    for (const h of this.#hints) if (this.#hintDue(h)) this.#sendHint(h)
+    for (const a of this.#open) if (this.#attemptDue(a)) this.#send(a)
+    this.#hints = this.#hints.filter((h) => h.state !== 'done')
+    this.#open = this.#open.filter((a) => a.state !== 'done')
+    const out: Drained = { dial: this.#dial, frames: [], close: this.#close }
+    this.#dial = []
+    this.#close = []
+    for (const link of this.#links.values()) {
+      if (link.state !== 'up' || !link.waiting()) continue
+      for (const bytes of link.seal()) {
+        out.frames.push({ link: link.id, bytes })
+        this.tally.frames++
+      }
+    }
+    return out
+  }
+
+  // ---- Sending ----
+
+  /** The link to `address`: the one there is, or a new one the driver is asked to dial. */
+  #linkTo(address: string): Link {
+    let link = this.#byAddress.get(address)
+    if (link === undefined) {
+      link = new Link(this.#nextLink++, address, this.project)
+      this.#links.set(link.id, link)
+      this.#byAddress.set(address, link)
+      this.#dial.push({ link: link.id, address })
+    }
+    return link
+  }
+
+  /** Any server: a link that is up, else the resource's first seed (pick 16). */
+  #anyUp(res: Resource): string {
+    for (const link of this.#links.values()) if (link.state === 'up') return link.address
+    return res.seeds[0] as string
+  }
+
+  #sendHint(h: Hint): void {
+    const res = h.res
+    const link = this.#linkTo(res.seeds[h.turn % res.seeds.length] as string)
+    const head: Omit<AskHead, 'ask'> = {
+      kind: 'hint', resource: ZERO16, check: { name: res.name, version: VERSION, incarnation: 0 },
+      numbers: { stream: this.session.id, number: 0, floor: 0, before: 0 },
+      copy: h.copies++, timeLeft: this.span, stage: 0, rows: [], path: [],
+    }
+    link.ask(head, null, { attempt: null, copy: head.copy, left: false, hint: h })
+    link.checked.add(res.name)
+    h.state = 'out'
+  }
+
+  /** Puts one copy of `a` on the link its routing names, with a fresh head. */
+  #send(a: Attempt): void {
+    const res = this.#resources.get(a.resource)
+    if (res === undefined || res.routes === null) return
+    const routes = res.routes
+    const group = a.slot === null ? null : routes.groupOf(a.slot)
+    const any = (): string => this.#anyUp(res)
+    const address = a.kind === 'call'
+      ? callTarget(group !== null, () => routes.target(group as number), any)
+      : routes.target(group as number)
+    const link = this.#linkTo(address)
+    const copy = a.copies++
+    const head: Omit<AskHead, 'ask'> = {
+      kind: a.kind === 'call' ? 'call' : 'write',
+      resource: res.id,
+      check: link.checked.has(res.name) ? null : { name: res.name, version: VERSION, incarnation: res.incarnation },
+      numbers: this.#numbers(a),
+      copy,
+      timeLeft: a.kind === 'call' ? Math.max(0, Math.floor(a.made + CALL_MS - this.#now)) : this.span,
+      stage: 0,
+      rows: a.rows.slice(),
+      path: a.path.slice(),
+    }
+    link.ask(head, bodyOf(a.body, a.again), { attempt: a, copy, left: false, hint: null })
+    link.checked.add(res.name)
+    a.state = 'out'
+    a.at = this.#now + this.span
+  }
+
+  /** A copy's stream and numbers (fields 5, 6, 7 and 10), worked out again for each copy. */
+  #numbers(a: Attempt): AskNumbers {
+    const s = a.stream
+    if (a.slot === null) return { stream: s.id, number: 0, floor: 0, before: 0 }
+    const floor = s.floor(a.slot, a.number)
+    const before = s.before(a.slot, a.number)
+    if (s.mark) return { mark: true, stream: s.id, number: a.number, floor, before }
+    return { stream: s.id, number: Number(a.number), floor: Number(floor), before: Number(before) }
+  }
+
+  // ---- Reading ----
+
+  #message(link: Link, m: Message): void {
+    switch (m.verb) {
+      case HELLO: {
+        if (link.peer !== null) throw new LinkFault('a second HELLO')
+        const h = readHello(m.body)
+        if (h.project !== this.project) throw new LinkFault(`a HELLO of the project ${h.project}`)
+        if (h.role !== 'member') throw new LinkFault('a HELLO of a client')
+        link.peer = h
+        for (const s of link.asks.values()) if (s.hint !== null) this.#emit((s.hint as Hint).res, { kind: 'reached' })
+        return
+      }
+      case ANSWER:
+        if (link.peer === null) throw new LinkFault('an ANSWER before the server\'s HELLO')
+        this.#answer(link, readAnswer(m.flags, m.body))
+        return
+      case PING:
+        if (link.peer === null) throw new LinkFault('a PING before the server\'s HELLO')
+        readPing(m.flags, m.body)
+        return
+      default:
+        throw new LinkFault(`a message of verb ${m.verb}, which C4 is never sent`)
+    }
+  }
+
+  /** One answer, by 2.4's table. Only the latest copy's counts (`client-sessions.1`). */
+  #answer(link: Link, ans: Answer): void {
+    const sent = link.asks.get(ans.ask)
+    if (sent === undefined) throw new LinkFault(`an answer to ask ${ans.ask}, not out on this link`)
+    // An answer an ask cannot get closes the link (pick 9).
+    if (ans.code === END || ans.code === STALE_ATTEMPT || ans.code === EMPTY) throw new LinkFault(`an answer of code ${ans.code} to an ask`)
+    if (sent.attempt === null) {
+      if (ans.code === DONE && ans.check === null) throw new LinkFault('a hint\'s done with no check')
+      link.asks.delete(ans.ask)
+      this.#hintAnswer(sent.hint as Hint, ans)
+      return
+    }
+    const a = sent.attempt
+    if (ans.code === DONE && a.kind !== 'call' && ans.version === null && !ans.skipped) throw new LinkFault('a write\'s done with no version')
+    link.asks.delete(ans.ask)
+    const res = this.#resources.get(a.resource)
+    if (ans.check !== null && res !== undefined) this.#learn(res, ans.check)
+    if (a.state === 'done' || !isLatest(sent.copy, a)) return
+    a.last = ans.code
+    const group = a.slot === null || res === undefined || res.routes === null ? null : res.routes.groupOf(a.slot)
+    switch (ans.code) {
+      case DONE:
+        if (a.kind === 'call') this.#end(a, true, ans.result?.value, false)
+        else {
+          const version = ans.version === null ? undefined : versionNumber(ans.version.epoch, ans.version.seq)
+          this.#end(a, true, new Ack(a.key, version, ans.skipped, a.name), false)
+        }
+        return
+      case GAP: {
+        // Again at once; a write with every lower open write of its stream, in order (`stream-numbers.6`).
+        const more = a.kind === 'call' ? [] : gapAgain(a, this.#open)
+        for (const b of [a, ...more]) this.#again(b, 0)
+        return
+      }
+      case RETRY: case NO_LEADER:
+        if (notNow(res?.routes ?? null, group, ans.code, NO_LEADER, link.address)) {
+          this.#again(a, ans.retryAfter ?? 0)
+          return
+        }
+        break
+      case MOVED:
+        if (group !== null && ans.where !== null) res?.routes?.moved(group, ans.where)
+        this.#again(a, ans.retryAfter ?? 0)
+        return
+      case UNKNOWN:
+        if (a.kind !== 'call') {
+          this.#again(a, this.span)
+          return
+        }
+        if (unknownIsFinal()) {
+          this.#end(a, false, this.#refusal(a, ans, 'unknown'), true)
+          return
+        }
+        this.#again(a, 0)
+        return
+      case WRONG_CLUSTER:
+        // A failed check: the ask went no further, so its number is a hole on any copy (pick 9).
+        this.#end(a, false, this.#refusal(a, ans, 'refused'), true)
+        return
+    }
+    // Another refusal: block 90's codes may have committed once a copy left; the rest did not.
+    const outcome = ans.code >= 90 && ans.code < 100 ? 'unknown' : 'refused'
+    this.#end(a, false, this.#refusal(a, ans, outcome), leftOut(sent.copy, a, ans.code))
+  }
+
+  /** The FeroError of an answer's refusal (`error-shape.1`). */
+  #refusal(a: Attempt, ans: Answer, outcome: 'refused' | 'unknown'): Error {
+    return fromWire(ans.code, {
+      outcome, resource: a.resource, key: a.key, attempt: a.name,
+      ...(ans.retryAfter === null ? {} : { retryAfter: ans.retryAfter }),
+      ...(ans.current === null ? {} : { current: versionNumber(ans.current.epoch, ans.current.seq) }),
+      ...(ans.reason === null ? {} : { reason: ans.reason }),
+    })
+  }
+
+  #hintAnswer(h: Hint, ans: Answer): void {
+    if (h.state === 'done') return
+    const res = h.res
+    if (ans.code === DONE && ans.check !== null) {
+      h.state = 'done'
+      this.#learn(res, ans.check)
+      res.learned = true
+      this.#tellLearned()
+      return
+    }
+    if (ans.code === RETRY || ans.code === NO_LEADER || (ans.code >= 70 && ans.code < 90)) {
+      h.state = 'again'
+      h.at = this.#now + (ans.retryAfter ?? 0)
+      return
+    }
+    h.state = 'done'
+    const error = fromWire(ans.code, { outcome: 'refused', resource: res.name, detail: 'the open\'s check' })
+    // A failed open is forgotten, so a later open of the name starts again. #sessions' failure
+    // fails every open that waits on it.
+    for (const r of [...this.#resources.values()]) {
+      if (r !== res && !(res.name === SESSIONS && !r.told)) continue
+      this.#resources.delete(r.name)
+      this.#hints = this.#hints.filter((x) => x.res !== r)
+      if (r.name !== SESSIONS) this.#emit(r, { kind: 'failed', error })
+    }
+  }
+
+  /** `a` goes again after `ms`. */
+  #again(a: Attempt, ms: number): void {
+    if (a.state === 'done') return
+    a.state = 'again'
+    a.at = this.#now + ms
+    if (ms === 0) this.#poke()
+  }
+
+  /** Ends `a`: its handle, and its number in its stream, a hole when it will never be in the log. */
+  #end(a: Attempt, ok: boolean, value: unknown, hole: boolean): void {
+    if (a.state === 'done') return
+    a.state = 'done'
+    if (a.slot !== null) a.stream.settle(a.slot, a.number, hole)
+    a.end(ok, value)
+  }
+
+  /**
+   * A link is lost (2.4's last row; pick 8). A hint goes to the next seed after 200 ms. A copy
+   * that never left goes again as it was, not counted. A write's copy out goes again at once to
+   * the group's next guess; a call's is final, `unknown`, and its number a hole (`stream-numbers.14`).
+   */
+  #lose(link: Link): void {
+    link.state = 'closed'
+    link.forget()
+    this.#links.delete(link.id)
+    if (this.#byAddress.get(link.address) === link) this.#byAddress.delete(link.address)
+    for (const sent of link.asks.values()) {
+      if (sent.attempt === null) {
+        const h = sent.hint as Hint
+        if (h.state !== 'out') continue
+        h.state = 'again'
+        h.turn++
+        h.at = this.#now + HINT_AGAIN_MS
+        continue
+      }
+      const a = sent.attempt
+      if (a.state === 'done' || sent.copy !== a.copies - 1) continue
+      const res = this.#resources.get(a.resource)
+      const routes = res?.routes ?? null
+      if (a.slot !== null && routes !== null) routes.next(routes.groupOf(a.slot), link.address)
+      if (!sent.left) {
+        a.copies--
+        this.#again(a, 0)
+      } else if (a.kind !== 'call') this.#again(a, 0)
+      else if (unknownIsFinal()) {
+        this.#end(a, false, new FeroError({ code: 'unknown', outcome: 'unknown', resource: a.resource, key: a.key, attempt: a.name, detail: 'its link was lost after a copy left' }), true)
+      } else this.#again(a, 0)
+    }
+    link.asks.clear()
+    if (this.#due()) this.#poke()
+  }
+}
