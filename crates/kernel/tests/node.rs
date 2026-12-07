@@ -28,8 +28,10 @@
 //!   client gone, go nowhere. Two Nodes, one forwarding to the other that
 //!   leads, carry a write and its answer end to end in their own bytes.
 //! - N-refuse: no leader known, or a relayed copy here, is refused at once;
-//!   the judge's refusals go out, the left-out code as `bad-shape`; a loss
-//!   answers `unknown` and a drop `moved` to its target or `no-leader`.
+//!   the judge's refusals go out, its `bad-shape` below bytes as itself,
+//!   the left-out code as `bad-shape` on a session's first send only and
+//!   with no answer on a resend or a marked write; a loss answers `unknown`
+//!   and a drop `moved` to its target or `no-leader`.
 //! - N-wake: a wake when an item waits and the main thread has taken since
 //!   the last; none at a take; the take's items in order, whole; the
 //!   calls' caller's faults, each a panic after its record.
@@ -61,7 +63,9 @@ use kernel::{
     resource_id, Entry, Fact, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape, BAD_SHAPE, ENDED, WRONG_PROJECT,
 };
 use wire::answer::Member;
-use wire::ask::{begin_ask, put_ask_mark, put_ask_write, put_call, AskHead, AskKind, Check, Guard, NO_PATH};
+use wire::ask::{
+    begin_ask, put_ask_mark, put_ask_marked_write, put_ask_write, put_call, AskHead, AskKind, Check, Guard, NO_PATH,
+};
 use wire::change::{Step, Type};
 use wire::frame::{self, end_message, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB};
 use wire::link::{put_hello, Hello, Role};
@@ -593,6 +597,7 @@ fn id() -> [u8; 16] {
 /// SHAPES 11.7's codes these rows read.
 const DONE: u8 = 0;
 const LEFT_OUT_AS: u8 = 5;
+const BAD_SHAPE_CODE: u8 = 5;
 const ABSENT_ROW: u8 = 15;
 const CONFLICT: u8 = 50;
 const UNKNOWN: u8 = 91;
@@ -643,6 +648,10 @@ struct W {
     time: u64,
     guard: G,
     mark: bool,
+    /// A marked write, on a deriver's stream (bit 63), not a bare mark.
+    marked: bool,
+    /// The value is bytes, `[1, 2]`, not `value`.
+    bytes: bool,
     value: i32,
 }
 
@@ -664,6 +673,8 @@ fn w(ask: u64, g: u16, number: u64) -> W {
         time: 1000,
         guard: G::None,
         mark: false,
+        marked: false,
+        bytes: false,
         value: 1,
     }
 }
@@ -677,7 +688,7 @@ impl W {
     /// The `ASK` message's bytes, read back strictly.
     fn bytes(&self) -> Vec<u8> {
         let write = self.kind == AskKind::Write;
-        let stream = if self.mark { self.stream | 1 << 63 } else { self.stream };
+        let stream = if self.mark || self.marked { self.stream | 1 << 63 } else { self.stream };
         let head = AskHead {
             ask: self.ask,
             kind: self.kind,
@@ -700,7 +711,8 @@ impl W {
         match self.kind {
             AskKind::Write if self.mark => put_ask_mark(&mut out, 7),
             AskKind::Write => {
-                put_value(&mut v, &Value::Int(self.value));
+                let value = if self.bytes { Value::Bytes(vec![1, 2]) } else { Value::Int(self.value) };
+                put_value(&mut v, &value);
                 let path: Vec<Step<'_>> = self.field.iter().map(|f| Step::Text(f)).collect();
                 let guard = match self.guard {
                     G::None => Guard::None,
@@ -708,7 +720,11 @@ impl W {
                     G::Absent => Guard::Absent,
                 };
                 let rows = [Step::Text(&self.part), Step::Text("r")];
-                put_ask_write(&mut out, Type::Update, &rows, &path, None, Some(&v), guard);
+                if self.marked {
+                    put_ask_marked_write(&mut out, Type::Update, &rows, &path, None, Some(&v), guard);
+                } else {
+                    put_ask_write(&mut out, Type::Update, &rows, &path, None, Some(&v), guard);
+                }
             }
             AskKind::Call => {
                 put_value(&mut v, &Value::Null);
@@ -1233,6 +1249,37 @@ fn n_refuse_the_judge_s_refusals_go_out() {
         a(1, 3, GAP).hints(ME_0).sent(),
     ];
     assert_eq!(t.send(1, &asks), want);
+    assert_eq!(t.proposed(), []);
+    t.done();
+}
+
+/// Since V5-50 the kernel answers a field write below bytes `bad-shape`
+/// itself, and Node sends it as it is. The kernel's `LEFT_OUT` is never
+/// logged, and the client reads `bad-shape` as logged on a resend and on a
+/// marked write, so Node sends `bad-shape` for it on a session's first
+/// send only, and no answer to a resend's or a marked write's
+/// (server/DESIGN.md 2.5, "After the owner's answer").
+#[test]
+fn n_refuse_bad_shape_below_bytes_goes_out_and_left_out_only_on_a_first_send() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.client(1);
+    // A row of bytes, then a field write below them by a name, in a
+    // stream of its own: refused `bad-shape`, resting on the open batch.
+    let asks = [W { bytes: true, stream: 6, ..w(0, 0, 1) }, W { field: Some("c"), stream: 7, ..w(1, 0, 1) }];
+    assert_eq!(t.send(1, &asks), []);
+    assert_eq!(t.proposed().len(), 1);
+    assert_eq!(t.fact(0, Fact::Appended { index: 1, term: 1 }), []);
+    let sent = t.fact(0, Fact::Committed { index: 1 });
+    assert_eq!(sent, [a(1, 0, DONE).version(1).hints(ME_0).sent(), a(1, 1, BAD_SHAPE_CODE).hints(ME_0).sent()]);
+    // What slice 1 leaves out: `bad-shape` on a first send; on a resend,
+    // and on a marked write's first send, no answer.
+    let left = [
+        W { guard: G::Absent, stream: 8, ..w(2, 0, 1) },
+        W { guard: G::Absent, stream: 9, copy: 1, ..w(3, 0, 1) },
+        W { marked: true, stream: 10, ..w(4, 0, 1) },
+    ];
+    assert_eq!(t.send(1, &left), [a(1, 2, LEFT_OUT_AS).hints(ME_0).sent()]);
     assert_eq!(t.proposed(), []);
     t.done();
 }
