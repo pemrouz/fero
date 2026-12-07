@@ -17,14 +17,14 @@
 // hold the restart point back: only for a record `fn` has run, only to a slot with no write of
 // the slot's stream waiting, and when the reader is caught up or 64 records have run there.
 //
-// Writes are not awaited by the loop. A refusal on the row is final and raises the mark: its
-// handle rejects, and if nobody awaited it, it prints one line. Any other failure ends the
-// life, so the record runs again from the marks and no output is lost.
+// Writes are not awaited by the loop. A refusal on the row, `conflict` or `absent-row`, is final
+// and raises the mark: its handle rejects, and if nobody awaited it, it prints one line. Any
+// other failure ends the life, so the record runs again from the marks and no output is lost.
 import { rule } from '../../client/src/rule.ts'
 import { type Client, type Resource } from '../../client/src/client.ts'
-import { type Stream, neverLogged } from '../../client/src/session.ts'
+import { type Stream } from '../../client/src/session.ts'
 import { type Ack, Handle, type Issued } from '../../client/src/write.ts'
-import { FeroError, codeNumber, refused } from '../../client/src/error.ts'
+import { FeroError, refused } from '../../client/src/error.ts'
 import { clean } from '../../client/src/fault.ts'
 import { Writer } from '../../client/src/codec/num.ts'
 import { putUtf8, utf8Len } from '../../client/src/codec/text.ts'
@@ -323,7 +323,8 @@ export class Issuer {
 
   /**
    * A marked write's failure (2.6). A refusal on the row is final and raised the mark: its handle
-   * rejects, and if nobody awaited it, one line (`derive-loop.3`). Any other failure ends the life.
+   * rejects, and if nobody awaited it, one line (`derive-loop.3`). Any other failure ends the life,
+   * the client's own `timeout` and `destroyed` too, whose numbers are holes (pick 8).
    */
   #answered(e: Entry, err: unknown): void {
     e.handle.end(false, err)
@@ -410,11 +411,12 @@ export class Issuer {
   }
 }
 
-/** Whether a refusal was logged on the row, so it raised the mark: any but those that leave no record (pick 8 of 6.1). */
-const onRow = (e: FeroError): boolean => {
-  const n = codeNumber(e.code)
-  return n >= 0 && !neverLogged(n) && e.code !== 'wrong-cluster' && e.code !== 'fenced' && e.code !== 'forbidden'
-}
+/**
+ * Whether a refusal was logged on the row, so it raised the mark: `conflict` or `absent-row`, the
+ * two the kernel logs for a marked write, which the client never leaves out as a hole (2.6; pick 8
+ * of 6.1). Every other refusal, a server's or the client's own, may leave the number a hole.
+ */
+const onRow = (e: FeroError): boolean => e.outcome === 'refused' && (e.code === 'conflict' || e.code === 'absent-row')
 
 /** The one line a refused marked write nobody awaited prints (`derive-loop.3`). */
 const refusedLine = (name: string, e: FeroError): string =>

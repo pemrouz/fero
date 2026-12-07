@@ -1,11 +1,11 @@
 // R-issue and R-bare (server/derive/DESIGN.md 5.4; R1's picks in its 6.1): the deriver's issuer
 // on the client's step object, against the client's scripted server. Each test names the rule it
-// holds; server/derive/test/bite.ts switches each off in turn and needs some test here red.
+// holds; server/test/derive-bite.ts switches each off in turn and needs some test here red.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { type Got, Script, opened, settle, settled } from '../../../client/test/script.ts'
+import { type Got, MEMBERS, Script, opened, settle, settled } from '../../../client/test/script.ts'
 import { type Opened } from '../../../client/src/index.ts'
-import { type Resource } from '../../../client/src/client.ts'
+import { type Resource, WRITE_MS } from '../../../client/src/client.ts'
 import { type Ack, FROM, GROUPS, type Handle, type Issued } from '../../../client/src/write.ts'
 import { FeroError } from '../../../client/src/error.ts'
 import { MARK_STREAM } from '../../../client/src/codec/record.ts'
@@ -30,6 +30,7 @@ const O1 = slotOfText(K1)
 const O2 = slotOfText(K2)
 
 interface Life {
+  name: string
   s: Script
   t: Opened
   target: Resource
@@ -43,19 +44,20 @@ interface Life {
 /** The issuer's options but those a test gives. */
 const issuer = (l: Omit<Life, 'iss'>, joined: readonly (readonly [number, number])[] = []): Issuer =>
   new Issuer({
-    client: l.s.client, target: l.target, groups: l.groups, name: 'totals', streams: l.streams, joined, home: HOME,
+    client: l.s.client, target: l.target, groups: l.groups, name: l.name, streams: l.streams, joined, home: HOME,
     end: (e) => { l.ends.push(e) }, say: (line) => { l.said.push(line) },
   })
 
-/** A life of the reader `totals`, its target and `#groups` learned; the script answers each write unless `manual`. */
-const life = async (o: { joined?: readonly (readonly [number, number])[], manual?: boolean } = {}): Promise<Life> => {
+/** A life of the reader `name` (`totals` by default) on the target `totals`, its target and `#groups` learned; the script answers each write unless `manual`. */
+const life = async (o: { joined?: readonly (readonly [number, number])[], manual?: boolean, name?: string } = {}): Promise<Life> => {
   const s = new Script()
   const t = await opened(s, 'totals')
   s.auto.writes = o.manual !== true
   const target = s.client.resource('totals', ['a'])
   const groups = s.client.resource(GROUPS, ['a'])
   await go(s)
-  const base = { s, t, target, groups, streams: new Streams(s.client, namePart('totals')), ends: [], said: [] }
+  const name = o.name ?? 'totals'
+  const base = { name, s, t, target, groups, streams: new Streams(s.client, namePart(name)), ends: [], said: [] }
   return { ...base, iss: issuer(base, o.joined) }
 }
 
@@ -360,6 +362,46 @@ test('stop: writes waiting behind a join reject with its error; nothing more is 
   await go(l.s)
   assert.equal(sent(l.s).length, 1, 'no bare mark after a stop')
   assert.deepEqual(l.ends, [], 'a stop from the loop is not reported back to it')
+})
+
+test('the client\'s own refusals of a write never sent, timeout and destroyed, end the life: its number is a hole (derive-loop.9; pick 8)', async () => {
+  // Every link down and never up again: the write is never sent, and times out.
+  const l = await life({ joined: [[1, O0]], manual: true })
+  for (const a of MEMBERS) {
+    l.s.hold.add(a)
+    l.s.drop(l.s.linkTo(a))
+  }
+  const a = l.t.set([K0], 1, { from: hookOf(l, 1, 3) })
+  a.then(undefined, () => undefined)
+  await go(l.s)
+  l.s.tick(WRITE_MS + 1)
+  await go(l.s)
+  assert.deepEqual([(await rejection(a)).code, (await rejection(a)).outcome], ['timeout', 'refused'])
+  assert.equal((l.ends[0] as FeroError | undefined)?.code, 'timeout', 'the life ends')
+  assert.deepEqual(l.said, [])
+  // The resource destroyed before a copy left.
+  const d = await life({ joined: [[1, O0]], manual: true })
+  const b = d.t.set([K0], 1, { from: hookOf(d, 1, 3) })
+  b.then(undefined, () => undefined)
+  await d.t.destroy()
+  await go(d.s)
+  assert.equal((await rejection(b)).code, 'destroyed')
+  assert.equal((d.ends[0] as FeroError | undefined)?.code, 'destroyed', 'the life ends')
+  assert.deepEqual(d.said, [])
+})
+
+test('a refusal that leaves no record ends the life: wrong-cluster and a not-now code, as bad-shape does (derive-loop.9; pick 8)', async () => {
+  for (const code of [124, 72]) {
+    const l = await life({ joined: [[1, O0]], manual: true })
+    const a = l.t.set([K0], 1, { from: hookOf(l, 1, 1) })
+    a.then(undefined, () => undefined)
+    await go(l.s)
+    l.s.reply(l.s.last(), { code })
+    l.s.flush()
+    await go(l.s)
+    assert.equal(l.ends.length, 1, `code ${code} ends the life`)
+    assert.deepEqual(l.said, [])
+  }
 })
 
 // ---- R-bare ----
