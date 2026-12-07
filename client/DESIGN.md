@@ -186,7 +186,7 @@ Refused where issued, with a hint naming its slice and an 11.7 code that fits (t
 | SHAPES | Writes | Reads |
 |---|---|---|
 | 1, 3 | all; a version's text with its length character | all, strictly |
-| 4 | every tag: a whole number of i32 as tag 5, any other number as tag 6, -0 and the numbers past i32 among them; a NaN goes out in its one form, `0x7FF8000000000000`, whatever bits the engine holds it in, as a leader encodes it again (`links.5`) *(amended at B11's merge; checked: SHAPES 4)* | every tag; a float in any other form is refused by `wire`'s names, `OtherNan` and `IntAsFloat` |
+| 4 | every tag: a whole number of i32 as tag 5, any other number as tag 6, -0 and the numbers past i32 among them; a NaN goes out in its one form, `0x7FF8000000000000`, whatever bits the engine holds it in, as a leader encodes it again (`links.5`) *(amended at B11's merge; checked: SHAPES 4)* | every tag; a float in any other form is refused by `wire`'s names, `OtherNan` and `IntAsFloat`; tag 0 is `BadTag`, and a tag of 11 and up whose body reads as bytes do is `MustUnderstand` (SHAPES 11.2, 11.11) |
 | 5.1, 5.2 | a change, inside an `ASK`; depth-2 keys for a system resource | kinds 0 to 2, bit 6, a bare mark's slot (the deriver's E2, E3); steps over 5 and 6; stops at must-understand |
 | 7.1 to 7.3 | frames, `HELLO` | frames, `HELLO` |
 | 7.5 | `ASK` kinds 1, 2 and 5: fields 1 to 3, 5 to 10, 12 to 15, 18; 4 on a resource's first `ASK` on a link; 11 = 0; 13 = 1 for a write, 0 for a call or a hint; a marked write and a bare mark as the deriver's E5 draws them | `ANSWER` fields 1 to 10 and 12 |
