@@ -67,9 +67,12 @@ export const every = (ms: number, fn: () => void): (() => void) => {
 /**
  * Seeded bytes for a world's runner and for tests: the same seed gives the same bytes on
  * every engine. It is sfc32, PractRand's small fast counter: its 128 bits of state are
- * filled from the seed's two 32-bit halves and warmed by 12 rounds.
+ * filled from the seed's two 32-bit halves and warmed by 12 rounds. A seed is a whole number
+ * from 0 below 2^64; any other is refused, never folded onto one in range. The bytes are one
+ * stream, however the fills cut it: fills of 5 and 3 bytes give the bytes one fill of 8 does.
  */
 export const seeded = (seed: bigint): ((into: Uint8Array) => void) => {
+  if (typeof seed !== 'bigint' || seed < 0n || seed >= 1n << 64n) throw new RangeError('fero: a seed is a bigint from 0 below 2^64')
   let a = Number(seed & 0xffffffffn) | 0, b = Number((seed >> 32n) & 0xffffffffn) | 0, c = 0x9e3779b9 | 0, d = 1
   const next = (): number => {
     const t = (((a + b) | 0) + d) | 0
@@ -81,10 +84,14 @@ export const seeded = (seed: bigint): ((into: Uint8Array) => void) => {
     return t >>> 0
   }
   for (let i = 0; i < 12; i++) next()
+  // The word being handed out, low byte first, and how many of its bytes are left.
+  let word = 0, left = 0
   return (into: Uint8Array): void => {
-    for (let i = 0; i < into.length; i += 4) {
-      let w = next()
-      for (let k = i; k < i + 4 && k < into.length; k++) { into[k] = w & 0xff; w >>>= 8 }
+    for (let k = 0; k < into.length; k++) {
+      if (left === 0) { word = next(); left = 4 }
+      into[k] = word & 0xff
+      word >>>= 8
+      left--
     }
   }
 }

@@ -45,6 +45,14 @@ test('seeded bytes are the same for a seed, differ across seeds, and fill any le
   assert.notDeepEqual(get(7n, 16), get(8n, 16))
   assert.notDeepEqual(get(1n, 16), get(1n << 32n, 16), 'the seed\'s high half counts')
   assert.deepEqual(get(7n, 5), get(7n, 8).subarray(0, 5))
+  // One stream, however the fills cut it.
+  const fill = seeded(7n)
+  const a = new Uint8Array(5), b = new Uint8Array(3), c = new Uint8Array(1), d = new Uint8Array(7)
+  fill(a); fill(b); fill(c); fill(d)
+  assert.deepEqual(Uint8Array.from([...a, ...b, ...c, ...d]), get(7n, 16))
+  // A seed out of range is refused, never folded onto one in range.
+  for (const bad of [-1n, 1n << 64n, (1n << 64n) + 1n]) assert.throws(() => seeded(bad), RangeError)
+  assert.doesNotThrow(() => seeded((1n << 64n) - 1n))
   // Pinned bytes, so an engine or an edit that changes the stream shows here.
   assert.equal(Buffer.from(get(1n, 8)).toString('hex'), '104328223e1acdc2')
   assert.equal(Buffer.from(get(0xdeadbeefcafen, 8)).toString('hex'), '0a841cf0d812fe2c')
