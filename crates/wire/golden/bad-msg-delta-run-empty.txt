@@ -4,8 +4,8 @@
 21 00 00 00              # SHAPES 7.2 field 3 length: u32, 33 bytes of body
 02                       # SHAPES 7.6 DELTA field 1 sub number: 2
 01                       # SHAPES 7.6 DELTA field 2 slots touched: count, 1
-00 00                    # SHAPES 7.6 DELTA field 2 slots touched: slot, u16, 0
-00 01                    # SHAPES 7.6 DELTA field 2 slots touched: position, as SHAPES 3.1: epoch 0, sequence 1
+0b 05                    # SHAPES 7.6 DELTA field 2 slots touched: slot, u16, 1291
+00 08                    # SHAPES 7.6 DELTA field 2 slots touched: position, as SHAPES 3.1: epoch 0, sequence 8
 02                       # SHAPES 7.6 DELTA field 3 runs: 2
 00                       # SHAPES 7.6 DELTA field 4 time step: 0 ms
 01                       # SHAPES 7.6 DELTA field 5 count: 1 record

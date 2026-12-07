@@ -1,13 +1,13 @@
-= {"form":"delta","sub":"1","touched":[{"slot":"3","at":{"epoch":"0","seq":"7"}},{"slot":"9","at":{"epoch":"0","seq":"8"}}],"runs":[{"time_step":"1700000000000","records":[{"seq":"5","more":"","numbers":{"stream":"9","number":"3","floor":"2"},"mark":false,"body":["change",{"type":"update","rows":[["text","u1"]],"path":[["text","name"]],"at":null,"value":["text","ab"]}],"tail":""},{"seq":"6","more":"","numbers":{"stream":"9","number":"4","floor":"4"},"mark":false,"body":["outcome",[["text","u1"]],["refusal","50"]],"tail":""}]},{"time_step":"12","records":[{"seq":"7","more":"","numbers":{"stream":"13389027906301501447","number":"77055","floor":"77055"},"mark":true,"body":["mark","9"],"tail":""}]}]}
+= {"form":"delta","sub":"1","touched":[{"slot":"9","at":{"epoch":"0","seq":"7"}},{"slot":"2035","at":{"epoch":"0","seq":"6"}}],"runs":[{"time_step":"1700000000000","records":[{"seq":"5","more":"","numbers":{"stream":"9","number":"3","floor":"2"},"mark":false,"body":["change",{"type":"update","rows":[["text","u1"]],"path":[["text","name"]],"at":null,"value":["text","ab"]}],"tail":""},{"seq":"6","more":"","numbers":{"stream":"9","number":"4","floor":"4"},"mark":false,"body":["outcome",[["text","u1"]],["refusal","50"]],"tail":""}]},{"time_step":"12","records":[{"seq":"7","more":"","numbers":{"stream":"13389027906301501447","number":"77055","floor":"77055"},"mark":true,"body":["mark","9"],"tail":""}]}]}
 32                       # SHAPES 7.2 field 1 verb: 0x32, DELTA (11.1)
 00                       # SHAPES 7.2 field 2 flags: none named; zero
 59 00 00 00              # SHAPES 7.2 field 3 length: u32, 89 bytes of body
 01                       # SHAPES 7.6 DELTA field 1 sub number: 1
 02                       # SHAPES 7.6 DELTA field 2 slots touched: count, 2
-03 00                    # SHAPES 7.6 DELTA field 2 slots touched: slot, u16, 3
-00 07                    # SHAPES 7.6 DELTA field 2 slots touched: position, as SHAPES 3.1: epoch 0, sequence 7
 09 00                    # SHAPES 7.6 DELTA field 2 slots touched: slot, u16, 9
-00 08                    # SHAPES 7.6 DELTA field 2 slots touched: position, as SHAPES 3.1: epoch 0, sequence 8
+00 07                    # SHAPES 7.6 DELTA field 2 slots touched: position, as SHAPES 3.1: epoch 0, sequence 7
+f3 07                    # SHAPES 7.6 DELTA field 2 slots touched: slot, u16, 2035
+00 06                    # SHAPES 7.6 DELTA field 2 slots touched: position, as SHAPES 3.1: epoch 0, sequence 6
 02                       # SHAPES 7.6 DELTA field 3 runs: 2
 80 d0 95 ff bc 31        # SHAPES 7.6 DELTA field 4 time step: 1700000000000 ms
 02                       # SHAPES 7.6 DELTA field 5 count: 2 records

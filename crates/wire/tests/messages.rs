@@ -187,20 +187,24 @@ fn corpus() -> Vec<Vec<u8>> {
     put_sub(&mut m, 4, &RES, flow::WHOLE, flow::LOG, 0, &[(7, v(0, 300))], None).unwrap();
     all.push(core::mem::take(&mut m));
 
-    // Pictures: one part, and a first and a last part.
+    // Pictures: one part, and a first and a last part. A picture's place
+    // is its rows' slots at their versions: "u1" is slot 2,035 and "u2"
+    // slot 2,470 (FNV-1a 64, low 12 bits).
     let mut key = Vec::new();
     wire::change::put_steps(&mut key, &[Step::Text("u1")]);
+    let mut key2 = Vec::new();
+    wire::change::put_steps(&mut key2, &[Step::Text("u2")]);
     let row = value(&Value::Object(vec![("a".into(), Value::Int(1))]));
-    let at = begin_snap(&mut m, 1, true, true, &[(3, v(0, 7))], 1);
+    let at = begin_snap(&mut m, 1, true, true, &[(2035, v(0, 7))], 1);
     put_row(&mut m, &key, v(0, 7), &row);
     end_message(&mut m, at, 0).unwrap();
     all.push(core::mem::take(&mut m));
     let at = begin_snap(&mut m, 1, true, false, &[], 2);
     put_row(&mut m, &key, v(0, 7), &row);
-    put_row(&mut m, &key, v(0, 8), &value(&Value::Null));
+    put_row(&mut m, &key2, v(1, 3), &value(&Value::Null));
     end_message(&mut m, at, 0).unwrap();
     all.push(core::mem::take(&mut m));
-    let at = begin_snap(&mut m, 1, false, true, &[(3, v(0, 9)), (4, v(0, 1))], 0);
+    let at = begin_snap(&mut m, 1, false, true, &[(2035, v(0, 7)), (2470, v(1, 3))], 0);
     end_message(&mut m, at, 0).unwrap();
     all.push(core::mem::take(&mut m));
 
@@ -212,7 +216,9 @@ fn corpus() -> Vec<Vec<u8>> {
     put_change_record(&mut recs, 7, &Numbers { stream: 9, number: 4, floor: 2 }, &c);
     let split = recs.len();
     put_mark_record(&mut recs, 8, &Numbers { stream: DERIVER, number: 77055, floor: 76801 }, 9);
-    let at = begin_delta(&mut m, 1, &[(3, v(0, 7)), (9, v(0, 8))], 2);
+    // The slots touched are the records' own: the mark's output slot 9 at
+    // sequence 8, and "u1"'s slot 2,035 at sequence 7.
+    let at = begin_delta(&mut m, 1, &[(9, v(0, 8)), (2035, v(0, 7))], 2);
     put_run(&mut m, 1_700_000_000_000, 1);
     m.extend_from_slice(&recs[..split]);
     put_run(&mut m, 12, 1);
@@ -468,9 +474,7 @@ fn a_key_twice_is_refused_in_each_message_that_holds_a_value() {
     let row = |value: &[u8]| {
         let mut m = Vec::new();
         let mut key = Vec::new();
-        put_key(&mut key, &[Step::Text("u1")], &[]);
-        // A row key is the row key's list alone: drop the empty path list.
-        key.pop();
+        wire::change::put_steps(&mut key, &[Step::Text("u1")]);
         let at = begin_snap(&mut m, 1, true, false, &[], 1);
         put_row(&mut m, &key, v(0, 7), value);
         end_message(&mut m, at, 0).unwrap();
@@ -485,7 +489,7 @@ fn a_key_twice_is_refused_in_each_message_that_holds_a_value() {
     let mut recs = Vec::new();
     put_change_record(&mut recs, 7, &Numbers { stream: 9, number: 4, floor: 2 }, &c);
     let mut delta = Vec::new();
-    let at = begin_delta(&mut delta, 1, &[(3, v(0, 7))], 1);
+    let at = begin_delta(&mut delta, 1, &[(2035, v(0, 7))], 1);
     put_run(&mut delta, 0, 1);
     delta.extend_from_slice(&recs);
     end_message(&mut delta, at, 0).unwrap();
