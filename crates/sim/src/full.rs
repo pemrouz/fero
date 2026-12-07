@@ -1715,6 +1715,34 @@ mod tests {
         assert!(!e.world_mut().client_next_bytes(client, &mut b) && b.is_empty(), "none left");
     }
 
+    /// A link takes its frames and its end in the order they were sent,
+    /// whatever order the network brings them in: each waits for the ones
+    /// before it.
+    #[test]
+    fn a_link_takes_its_items_in_the_order_sent() {
+        let cfg = FullConfig::SOLO;
+        let mut e = Exec::new(FullWorld::new(cfg));
+        e.begin(1, cfg.chaos);
+        let c = cfg.servers;
+        e.act(|w, out| {
+            let ends = [EndAt::Client { client: c, link: 90 }, EndAt::Client { client: c, link: 91 }];
+            let wl = w.new_link(ends, false);
+            w.clients[0].inbox.clear();
+            w.arrive(wl, c, 2, Item::Fin, out);
+            w.arrive(wl, c, 1, Item::Frame(vec![2]), out);
+            assert!(w.clients[0].inbox.is_empty(), "nothing is taken before place 0");
+            w.arrive(wl, c, 0, Item::Frame(vec![1]), out);
+        });
+        let got: Vec<ClientEvent> = e.world().clients[0].inbox.iter().cloned().collect();
+        let want = [
+            ClientEvent::Up { link: 91 },
+            ClientEvent::Frame { link: 91, bytes: vec![1] },
+            ClientEvent::Frame { link: 91, bytes: vec![2] },
+            ClientEvent::Down { link: 91 },
+        ];
+        assert_eq!(got, want);
+    }
+
     /// The log feed gives way to inputs waiting once `past_cap` bytes of
     /// `Past` have gone in a row, and `world` holds it: a reader from 0
     /// below a ring of one byte, made when the log holds batches, with
