@@ -1500,6 +1500,52 @@ mod tests {
     }
 
     #[test]
+    fn a_call_taken_again_under_one_name_gets_its_hand_ins_under_the_token_taken_last() {
+        // One name taken twice in a term: a drop takes the call's take
+        // record, the kernel answers the call, and its caller sends it
+        // again. The kernel holds the second take under a new token, and
+        // the model's name for the call is the same, so a hand-in under
+        // that name must go down with the token taken last.
+        let call = called(1, 9);
+        let mut p = KernelPath::new_copy(7, 1, BUILT);
+        p.gained(1, &[]);
+        let mut out = Vec::new();
+        assert_eq!(p.judge(&call, &mut out).verdict, Verdict::Call);
+        p.batch(5).expect("the take record");
+        p.dropped(None, &[], &mut out);
+        assert_eq!(out, [own(&call, crate::lead::UNKNOWN, None)], "the drop ends the call");
+        out.clear();
+        assert!(p.take().calls.is_empty(), "a call the drop ended is not handed up");
+        // Sent again: the same session and count, so the same name; the
+        // stream's number is free again.
+        let again = Ask { copy: 1, ..call.clone() };
+        assert_eq!(p.judge(&again, &mut out).verdict, Verdict::Call);
+        assert_eq!(p.runs.len(), 1, "one name");
+        let data = p.batch(6).expect("the take record");
+        p.appended(1, 1);
+        p.committed(1, &mut out);
+        p.apply(&LogEntry { index: 1, term: 1, data });
+        assert_eq!(p.take().calls, [CallUp { ask: again.clone(), group: 1, term: 1 }]);
+        assert!(out.is_empty());
+        // The handler's write and its end go down under the second token,
+        // so the kernel finds the call that runs: the write is taken and
+        // the call's answer waits for the write's record.
+        let changes = vec![(0, handed("a", 1, Guard::None))];
+        let h = HandIn { group: 1, call: (77, 9), session: 500, changes, outcome: HandOutcome::Ends(Val::Int(4)) };
+        let v2 = Version { epoch: 0, seq: 2 };
+        let js = p.hand_in(&h, &mut out);
+        assert_eq!(js.iter().map(|j| j.verdict).collect::<Vec<_>>(), [Verdict::Taken(v2)]);
+        let read = wire::hand::read(&p.hand, &mut Keys::new()).expect("the hand-in reads strictly");
+        assert_eq!((read.head().link, read.head().ask), (CALL | 1, 9), "the token taken last");
+        assert!(out.is_empty());
+        p.batch(7).expect("a batch");
+        p.appended(2, 1);
+        p.committed(2, &mut out);
+        assert_eq!(out, [to_stand_in(0, 0, Some(v2), None), own(&again, DONE, Some(Val::Int(4)))]);
+        assert_eq!(p.tally().hands_dropped, 0, "no hand-in found no call");
+    }
+
+    #[test]
     fn a_call_value_reads_back_as_the_worlds() {
         let values = [
             Val::Null,
