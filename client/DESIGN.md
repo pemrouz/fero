@@ -51,7 +51,7 @@ client/src/   index.ts (the open)  client.ts (step object)  world.ts (clock, ids
               rule.ts (marker)  rule-env.ts (RULE_OFF, loaded by a runner)  fault.ts (fault printer)
               data.ts (the one seam onto data 5)
               lens write session route lease call link select fold connect get positions error
-              codec/ num text crc version slot value change record frame ask answer flow
+              codec/ num text crc version slot value change record batch frame ask answer flow
 client/test/  node --test; golden.test.ts reads crates/wire/golden; walls.ts checks section 1's walls
 crates/flow/  lib.rs (the door)  subs.rs  ring.rs  delta.rs  snap.rs  log.rs  queue.rs
 crates/wire/  new: frame.rs, link.rs, flow.rs; ask.rs grows to the whole ASK and ANSWER
@@ -314,7 +314,7 @@ Small commits, each green on 5.6. Sizes are lines with tests, guesses.
 | C8 | the call through the stack | the kernel's stage D (D4 after card 0009); the server page's S7 | call seeds; CL7 | 300 |
 | C9 | `lapse` in the world; 5.4's plants; Porcupine on every seed; the 1,000-seed reading | C6 to C8; the server page's S5b, which takes C7; the client model | `lapse`, M-lease; 5.4 caught; reach counts | 500 |
 
-**Where the build is.** C1 is done (2026-12-07): `client/package.json` and `tsconfig.json`; `rule.ts`, P6's marker as it was, and `rule-env.ts`, which reads `RULE_OFF=<id>[:rust|:ts]` and switches the TypeScript half unless the suffix is `:rust`; `world.ts`, the one file with the wall clock, a clock that never goes back, random bytes and a live timer, each the world's once a world is installed, and `seeded`, the bytes a seed gives; `fault.ts`, the fault printer; the walls of section 1 as `client/test/walls.ts`, each planted break caught; and `tools/typecheck.mjs`. `world.2`'s marker is the server page's (its J11), so C1 leaves its site in `world.ts` to that page's step.
+**Where the build is.** C1 is done (2026-12-07): `client/package.json` and `tsconfig.json`; `rule.ts`, P6's marker as it was, and `rule-env.ts`, which reads `RULE_OFF=<id>[:rust|:ts]` and switches the TypeScript half unless the suffix is `:rust`; `world.ts`, the one file with the wall clock, a clock that never goes back, random bytes and a live timer, each the world's once a world is installed, and `seeded`, the bytes a seed gives; `fault.ts`, the fault printer; the walls of section 1 as `client/test/walls.ts`, each planted break caught; and `tools/typecheck.mjs`. `world.2`'s marker is the server page's (its J11), so C1 leaves its site in `world.ts` to that page's step. C2 is done (2026-12-07): the codec in `client/src/codec/`, SHAPES 1 to 5 and an ask's write, each file the twin of `wire`'s, with `batch.ts` beside `record.ts` as `wire` keeps its own; gate 19 checks 103 golden files and skips the five with the draft's mark fields. Its reads refuse with `wire`'s names in `wire`'s order; the client's own names are `UnsafeNumber` (a slot sequence, number, floor, term, base or time of 2^53 or more, refused only once every check `wire` makes has passed), `MarkNotYet` (bit 6, until C2m), `Unencodable` and `BadVersionText`. Its writers refuse what its reads refuse. It is 1,418 lines and 771 of tests, against the guess of 1,100 with tests.
 
 Other pages wait here on F1, for the deriver's read (its R4), and on C4, for own asks (the server page's S5a, the deriver's R1), which need a session's id and stream code, not its lease (pick 13); and on C7, for a server life's lease (the server page's S5b). **The client model** (spec/slices.json: a stall check, a lapse not yet committed, two resources on one link) runs outside this page. Two resources on one link must pass before C6 merges; if not, a link per resource, and only C3, C4's open and F1 change. The lapse must pass before C7; if not, the server page's step changes, not the client's.
 
@@ -334,6 +334,7 @@ Other pages wait here on F1, for the deriver's read (its R4), and on C4, for own
 3. Whether writes wait for the lease's commit: the `#sessions` majority model (BUILD 5 item 12).
 4. A number step in a key the client reads: no TypeScript writer makes one; the client ends the selection with a named fault until question 34 settles.
 5. Porcupine's cost a seed, measured at C9.
+6. SHAPES 4's encoder that builds one function per list of keys: it makes code from text, which the clock lint (spec/RECORDER.md 2.9) refuses as it refuses `eval`. Until the recorder's page and SHAPES settle it, by a named exception for one codec file or by the plain loop for slice 1, the codec loops over `Object.keys`; the client's codec speed is advisory in slice 1 (BUILD 3.4).
 
 ### 7.3 Owner points
 
