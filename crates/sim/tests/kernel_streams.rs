@@ -2,8 +2,7 @@
 //! D4's row).
 //!
 //! Bit 63 of a stream's id marks a deriver reader's stream (SHAPES 5.2
-//! field 5; `wire::record::MARK_STREAM`), and a record in such a stream
-//! carries bit 6 in its kind. Stage D makes two kinds of stream that no
+//! field 5), and a record in such a stream carries bit 6 in its kind. Stage D makes two kinds of stream that no
 //! client holds. The slot leader's own, in which a handler's writes to its
 //! own group go: the kernel names it, id 0 (`hand.rs`'s `OWN`). And a
 //! run's, in which a handler's writes to the other group go: the world
@@ -12,8 +11,10 @@
 //!
 //! This test runs seeds of `calls` on the kernel's path under `kag-c0`,
 //! with every rule on, and reads every record of every copy's log with the
-//! plain codec's strict reader, which shares no code with `wire`. Each
-//! record's stream must have bit 63 clear, and no record may be marked.
+//! plain codec's strict reader, which shares no code with the bytes'
+//! crate; the test names nothing of that crate either, so a mistake there
+//! cannot pass through it (`tests/rules.rs`). Each record's stream must
+//! have bit 63 clear, and no record may be marked.
 //! It also wants a take record, a record in the own stream and a record in
 //! a run's stream each seen, so it cannot pass on a world that makes none.
 
@@ -21,7 +22,10 @@ use sim::exec::Exec;
 use sim::lead::{is_run_stream, run_lead_seed, Config, LeadWorld, GROUPS, SERVERS};
 use sim::lead_kernel::{KernelPath, BUILT};
 use sim::lead_plain_shapes::{read_batch, Body, Outcome};
-use wire::record::MARK_STREAM;
+
+/// The bit of a stream's id that marks a deriver reader's stream (SHAPES
+/// 5.2 field 5), written here from the page, not taken from the codec.
+const MARK_STREAM: u64 = 1 << 63;
 
 /// The slot leader's own stream: the kernel's `hand.rs` names it `OWN`.
 const OWN: u64 = 0;
@@ -60,9 +64,9 @@ fn every_stream_in_a_log_with_calls_keeps_bit_63_clear() {
 
 #[test]
 fn the_check_tells_a_marked_stream() {
-    // The mask the test reads is the one `wire` writes a deriver reader's
-    // stream with, and neither kind of stream stage D makes has it.
-    assert_eq!(MARK_STREAM, 1 << 63);
+    // The mask the test reads is bit 63, and neither kind of stream stage
+    // D makes has it.
+    assert_eq!(MARK_STREAM, 0x8000_0000_0000_0000);
     assert_eq!(OWN & MARK_STREAM, 0);
     assert!(is_run_stream((3 << 40) | 7) && !is_run_stream(OWN) && !is_run_stream(MARK_STREAM | (3 << 40)));
 }
