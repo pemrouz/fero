@@ -360,6 +360,7 @@ Other pages wait here on F1, for the deriver's read (its R4), and on C4, for own
 5. Porcupine's cost a seed, measured at C9.
 6. SHAPES 4's encoder that builds one function per list of keys: closed for slice 1 by SHAPES 4, which now says slice 1's codec loops over a value's keys, as the clock lint refuses code made from text. The client's codec speed is advisory in slice 1 (BUILD 3.4).
 7. A picture larger than a link's queue cap cannot be served in slice 1a: Node walks it whole in one step, its parts pass the cap, and the link closes `backpressure` each time. A later step can walk a picture in pieces from a held place, or slice 4's `CREDIT` can pace it; until then the queue dial bounds a whole resource's picture, and 1b's real runs must lift it.
+8. A copy that installs a picture in place of entries skips indexes, and `flow` reads an index past the next as Node's mistake, a fault of the whole group (2.10, F2's log pick 6). In 1a no copy does: the world cuts a log only below every copy's applied index (the server page 2.11). 1b's Raft installs snapshots, so before a follower can take one, `flow` needs an input of its own that says so, with each slot's sequence at the picture, and its ring and floors start again from there.
 
 ### 7.3 Owner points
 
