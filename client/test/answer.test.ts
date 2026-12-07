@@ -471,6 +471,32 @@ test('a new life ends the old life\'s open asks unknown: none goes out under the
   assert.equal(await settled(h2), true)
 })
 
+test('a new life before any copy left ends the old life\'s ask refused: it cannot have committed (2.7)', async () => {
+  const { s, res } = await manual()
+  const st = s.client.stream(0x7dn)
+  const h = s.client.write(res, [keyIn(0)], 'update', 1, undefined, { stream: st, number: 5n }) as Handle<Ack>
+  st.newLife(0x7en)
+  assert.deepEqual(await codeOf(h), ['unknown', 'refused'])
+  await settle()
+  assert.equal(s.kind('write').length, 0, 'no copy went out')
+})
+
+test('a copy answered not taken clears only itself: after it, a lost copy and a later wrong-cluster read unknown (pick 17)', async () => {
+  const { s, res } = await manual()
+  const h = s.client.write(res, [keyIn(0)], 'update', 1, undefined) as Handle<Ack>
+  await settle()
+  await answer(s, s.last(), { code: 142, retryAfter: 0 })
+  const g1 = s.last()
+  assert.equal(g1.ask.copy, 1)
+  s.drop(g1.link)
+  s.pump()
+  await settle()
+  const g2 = s.last()
+  assert.equal(g2.ask.copy, 2)
+  await answer(s, g2, { code: 124 })
+  assert.deepEqual(await codeOf(h), ['wrong-cluster', 'unknown'], 'copy 1 left with no answer, so it may have been taken')
+})
+
 test('a new life counts its attempts from 1 again (card 0011 question 2\'s (B))', async () => {
   answerForTests({ attemptText: 'call-id' })
   try {
@@ -519,6 +545,21 @@ test('a deriver\'s bare mark goes by its output slot; its done has no version (S
   assert.deepEqual([await settled(h), s.faults.length], [true, 0], 'the mark resolved, and no link closed')
   const ack = await h
   assert.deepEqual([ack.version, ack.skipped], [undefined, undefined])
+})
+
+test('a bare mark with no answer in the resend span goes again, as a write does', async () => {
+  const { s, res } = await manual()
+  const st = s.client.stream(MARK_STREAM | 6n)
+  const h = s.client.mark(res, st, 3000, 11n) as Handle<Ack>
+  await settle()
+  const markAsks = (): Got[] => s.got.filter((g) => (g.ask.item as { kind?: string } | null)?.kind === 'mark')
+  assert.equal(markAsks().length, 1)
+  s.tick(s.client.span + 1)
+  await settle()
+  const marks = markAsks()
+  assert.deepEqual(marks.map((g) => g.ask.copy), [0, 1])
+  await answer(s, marks[1] as Got, {})
+  assert.equal(await settled(h), true)
 })
 
 test('a bare mark\'s done with a version is an answer it cannot get: its link closes', async () => {
