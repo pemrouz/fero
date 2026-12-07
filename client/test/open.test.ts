@@ -10,7 +10,7 @@ import { binds, install, seeded, uninstall } from '../src/world.ts'
 import { readFrame, HELLO, ASK } from '../src/codec/frame.ts'
 import { readHello } from '../src/codec/link.ts'
 import { readAsk } from '../src/codec/ask.ts'
-import { Script, keyIn, opened, settle, settled } from './script.ts'
+import { Script, keyIn, layout, opened, settle, settled } from './script.ts'
 
 /** A rejection's FeroError code, or the error itself when it is not one. */
 const codeOf = async (p: PromiseLike<unknown>): Promise<unknown> => {
@@ -148,6 +148,21 @@ test('a hint with no answer on a link that stays up goes again after the resend 
     [['a', 'orders', 1, s.client.span], ['a', SESSIONS, 1, s.client.span]])
   s.auto.hints = true
   s.tick(s.client.span)
+  assert.equal((await p).name, 'orders')
+})
+
+test('a check\'s answer that names a group with no member closes its link as a fault; the hint goes to the next seed', async () => {
+  const s = new Script()
+  const c = layout()
+  c.groups[1] = { ...c.groups[1]!, members: [], leader: 255 }
+  s.check = c
+  const p = open('orders', { hosts: ['a', 'b'] }, s.client)
+  assert.doesNotThrow(() => s.pump())
+  assert.equal(s.faults.length, 1)
+  assert.ok(s.closed.includes(s.linkTo('a')))
+  assert.equal(await settled(p), false)
+  s.check = layout()
+  s.tick(AGAIN_MS)
   assert.equal((await p).name, 'orders')
 })
 

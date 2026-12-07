@@ -17,9 +17,10 @@
 // client keeps a version's two parts inside and makes no number of it, so a version past
 // 2^53 is no fault here.
 import { rule } from './rule.ts'
-import { Refused } from './codec/num.ts'
+import { Refused, Writer, varintLen } from './codec/num.ts'
 import { type AskBody, type Guard, encodeAskItem } from './codec/ask.ts'
-import { type Change, type ChangeType, type Step } from './codec/change.ts'
+import { type Change, type ChangeType, type Step, putSteps } from './codec/change.ts'
+import { utf8Len } from './codec/text.ts'
 import { CAP } from './codec/frame.ts'
 import { DEPTH_MAX } from './codec/value.ts'
 import { readVersionText } from './codec/version.ts'
@@ -32,7 +33,37 @@ const INHERITED = new Set(['__defineGetter__', 'constructor', '__defineSetter__'
   '__lookupSetter__', 'isPrototypeOf', 'propertyIsEnumerable', 'toString', 'valueOf', '__proto__', 'toLocaleString'])
 
 /** The most an item may take, so its ASK fits one frame with room for the head (pick 13). */
-export const ITEM_MAX = CAP - 1024
+/**
+ * The most bytes an ASK takes but its check's name, its path and its body: the message's head
+ * (6) and SHAPES 7.5 fields 1 to 13 at their widest (8 + 1 + 16 + 1 + 8 + 8 + 10 + 10 + 8 + 8 +
+ * 10 + 1 + 1). The name, the path and the body are counted as they are, so `too-large` refuses
+ * at issue any ask whose message would pass one frame's cap, on any copy.
+ */
+export const HEAD_MOST = 96
+
+/** The bytes a resource's name takes in an ask's check: its length, then its UTF-8; null when it has none. */
+export const nameBytes = (name: string): number | null => {
+  try {
+    const n = utf8Len(name)
+    return varintLen(n) + n
+  } catch (e) {
+    if (e instanceof Refused) return null
+    throw e
+  }
+}
+
+/** The bytes a call's row key and field path take in its head (field 12): 2 when both are empty. */
+export const stepBytes = (rows: readonly Step[], path: readonly Step[]): number => {
+  if (rows.length === 0 && path.length === 0) return 2
+  const w = new Writer(64)
+  putSteps(w, rows)
+  putSteps(w, path)
+  return w.n
+}
+
+/** Whether an ASK on `name` whose path takes `steps` bytes and whose body takes `body` would pass one frame's cap. */
+export const pastCap = (name: string, steps: number, body: number): boolean =>
+  HEAD_MOST + (nameBytes(name) ?? CAP) + steps + body > CAP
 
 /** The hook a deriver's `e` carries (the deriver's page 2.1 step 7): only derive.ts sets it. */
 export const FROM = Symbol('fero.from')
@@ -207,7 +238,7 @@ export const encodeWrite = (resource: string, key: Key, change: Change, guard: G
   try {
     tally.encodes++
     const body = encodeAskItem({ kind: 'write', write: { change, guard, marked } })
-    if (body.bytes.length > ITEM_MAX) return refused('too-large', resource, { key: key.text, detail: `an item of ${body.bytes.length} bytes` })
+    if (pastCap(resource, 2, body.bytes.length)) return refused('too-large', resource, { key: key.text, detail: `an item of ${body.bytes.length} bytes, past one frame with its head` })
     return body
   } catch (e) {
     if (!(e instanceof Refused)) throw e

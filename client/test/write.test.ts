@@ -4,10 +4,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { FeroError } from '../src/error.ts'
-import { FROM, type Issued } from '../src/write.ts'
+import { FROM, HEAD_MOST, type Issued } from '../src/write.ts'
+import { open } from '../src/index.ts'
 import { CAP } from '../src/codec/frame.ts'
 import { versionText } from '../src/codec/version.ts'
-import { type AskItem } from '../src/codec/ask.ts'
+import { type AskItem, encodeAskItem } from '../src/codec/ask.ts'
 import { Script, keyIn, opened, settle, settled } from './script.ts'
 
 /** The lens as app code holds it, untyped. */
@@ -165,6 +166,50 @@ test('an item that would not fit one frame is too-large', async () => {
   const s = new Script()
   const f = await opened(s)
   assert.equal((await fails(f.set([keyIn(0)], 'x'.repeat(CAP)))).code, 'too-large')
+})
+
+/** The bytes of a write of `value` at row `k`, as encoded once at issue. */
+const itemBytes = (k: string, value: unknown): number =>
+  encodeAskItem({ kind: 'write', write: { change: { type: 'update', rows: [k], path: [], at: null, value }, guard: { kind: 'none' }, marked: false } }).bytes.length
+
+test('too-large counts the whole ASK: its head at its most, the resource\'s name in the check, and the item, against the frame cap', async () => {
+  const s = new Script()
+  const name = 'n'.repeat(3000)
+  const f = await opened(s, name)
+  const k = keyIn(0)
+  const head = HEAD_MOST + 2 + 3000 + 2
+  // A string of n bytes takes n and its length's varint, 4 bytes at this size.
+  let n = CAP - head - 64
+  n += CAP - (head + itemBytes(k, 'x'.repeat(n)))
+  assert.equal(head + itemBytes(k, 'x'.repeat(n)), CAP, 'a write whose ASK is at most the cap')
+  assert.equal((await fails(f.set([k], 'x'.repeat(n + 1)))).code, 'too-large', 'one byte past the cap, the name counted')
+  s.auto.writes = false
+  const w = f.set([k], 'x'.repeat(n))
+  await settle()
+  assert.equal(s.kind('write').length, 1, 'at the cap, it is sent')
+  assert.ok(s.frames[s.frames.length - 1]!.bytes.length - 12 <= CAP)
+  assert.equal(await settled(w), false)
+})
+
+test('too-large counts a call\'s path, which rides its head; the client goes on after it', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  s.drive = false
+  const c = (f.data as Any)['x'.repeat(5000)].m('y'.repeat(CAP - 2000))
+  assert.equal((await fails(c)).code, 'too-large')
+  const w = f.set([keyIn(0)], 1)
+  assert.doesNotThrow(() => s.pump())
+  assert.equal(await settled(w), true, 'a later write goes and is answered')
+})
+
+test('a name whose hint would not fit one frame is refused bad-name at open', async () => {
+  const s = new Script()
+  const p = open('n'.repeat(CAP), { hosts: 'a' }, s.client)
+  assert.equal(await settled(p), true, 'refused at once')
+  const e = await p.then(() => null, (x: unknown) => x)
+  assert.ok(e instanceof FeroError)
+  assert.equal(e.code, 'bad-name')
+  assert.equal(s.drains.length, 0, 'nothing was sent')
 })
 
 test('what slice 1 leaves out is refused where it is called, with its slice', async () => {

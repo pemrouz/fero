@@ -20,7 +20,7 @@ import { rule } from './rule.ts'
 import { type Client, type OpenEvent, type Resource } from './client.ts'
 import { type LensHost, lens } from './lens.ts'
 import { FeroError, refused } from './error.ts'
-import { type Ack, type Handle, ended } from './write.ts'
+import { type Ack, type Handle, ended, pastCap } from './write.ts'
 
 /** A server's options: on a client's open, each is refused `config` (`open.1`'s half). */
 const SERVER_KEYS = new Set(['listen', 'dir', 'data', 'methods', 'validation', 'schema', 'rules', 'load', 'rows', 'shape'])
@@ -81,6 +81,10 @@ export const open = (name: string, opts?: OpenOptions, client?: Client): Promise
   if (c === null) return Promise.reject(noClient())
   if (typeof name !== 'string' || name === '' || name.startsWith('#')) {
     return Promise.reject(refused('bad-name', String(name), { detail: 'a name that is empty or starts with #', hint: 'Name the resource: a name that starts with # is fero\'s own.' }))
+  }
+  // A name whose hint could not fit one frame, or that has no UTF-8 form, could never be sent.
+  if (pastCap(name, 2, 0)) {
+    return Promise.reject(refused('bad-name', name.slice(0, 64), { detail: 'a name too long for a frame, or with no UTF-8 form', hint: 'Name the resource with a shorter name of whole UTF-8 letters.' }))
   }
   const seeds = seedsOf(name, opts)
   if (seeds instanceof FeroError) return Promise.reject(seeds)

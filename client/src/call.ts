@@ -15,7 +15,7 @@ import { type AskBody, encodeAskCall } from './codec/ask.ts'
 import { callDeadline } from './owner.ts'
 import { type Attempt } from './session.ts'
 import { FeroError, codeName, refused } from './error.ts'
-import { ITEM_MAX, type Tally } from './write.ts'
+import { type Tally, pastCap } from './write.ts'
 
 /** A call's deadline, from when it was made (pick 8; E15). */
 export const CALL_MS = 10_000
@@ -31,11 +31,12 @@ export const unknownIsFinal = (): boolean =>
   rule('stream-numbers.14', () => true, false)
 
 /** A call's method and argument, encoded once (`write-surface.2`), or a FeroError at issue. */
-export const encodeCall = (resource: string, key: readonly string[], method: string, arg: unknown, tally: Tally): AskBody | FeroError => {
+export const encodeCall = (resource: string, key: readonly string[], steps: number, method: string, arg: unknown, tally: Tally): AskBody | FeroError => {
   try {
     tally.encodes++
     const body = encodeAskCall({ method, arg })
-    if (body.bytes.length > ITEM_MAX) return refused('too-large', resource, { key, detail: `a call of ${body.bytes.length} bytes` })
+    // The path rides the head (field 12), so it counts with the method and argument.
+    if (pastCap(resource, steps, body.bytes.length)) return refused('too-large', resource, { key, detail: `a call of ${body.bytes.length} bytes and a path of ${steps}, past one frame with its head` })
     return body
   } catch (e) {
     if (!(e instanceof Refused)) throw e

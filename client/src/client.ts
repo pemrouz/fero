@@ -26,7 +26,7 @@ import { versionText } from './codec/version.ts'
 import { Link } from './link.ts'
 import { Routes, notNow } from './route.ts'
 import { type Attempt, Stream, gapAgain, isLatest, leftOut, sessionId } from './session.ts'
-import { Ack, Handle, type Tally, bodyOf, encodeMark, encodeWrite, guardOf, hookOf, keyAtIssue, optsOf } from './write.ts'
+import { Ack, Handle, type Tally, bodyOf, encodeMark, encodeWrite, guardOf, hookOf, keyAtIssue, optsOf, stepBytes } from './write.ts'
 import { CALL_MS, callTarget, encodeCall, pastDeadline, unknownIsFinal } from './call.ts'
 import { isLens } from './lens.ts'
 import { DONE, END, EMPTY, GAP, MOVED, NO_LEADER, RETRY, STALE_ATTEMPT, UNKNOWN, WRONG_CLUSTER, FeroError, fromWire, refused } from './error.ts'
@@ -273,10 +273,11 @@ export class Client {
       path = key.path
       text = key.text
     }
-    const body = encodeCall(name, text, method, arg, this.tally)
+    const pathBytes = stepBytes(rows, path)
+    const body = encodeCall(name, text, pathBytes, method, arg, this.tally)
     if (body instanceof FeroError) return body
     const again = (): typeof body => {
-      const b = encodeCall(name, text, method, arg, this.tally)
+      const b = encodeCall(name, text, pathBytes, method, arg, this.tally)
       return b instanceof FeroError ? body : b
     }
     const slot = rows.length === 0 ? null : slotOfStep(rows[0] as Step)
@@ -609,6 +610,9 @@ export class Client {
     if (sent === undefined) throw new LinkFault(`an answer to ask ${ans.ask}, not out on this link`)
     // An answer an ask cannot get closes the link (pick 9).
     if (ans.code === END || ans.code === STALE_ATTEMPT || ans.code === EMPTY) throw new LinkFault(`an answer of code ${ans.code} to an ask`)
+    // A group with no member could take no ask: a layout that names one is a fault, never learned.
+    const empty = ans.check?.groups.find((g) => g.members.length === 0)
+    if (empty !== undefined) throw new LinkFault(`a check's answer whose group ${empty.number} has no member`)
     if (sent.attempt === null) {
       if (ans.code === DONE && ans.check === null) throw new LinkFault('a hint\'s done with no check')
       link.asks.delete(ans.ask)
