@@ -47,7 +47,10 @@ configurations, native and WASM lines equal, writes-only, kernel path`.
 side's count and every red line shown; so does a side that exits other than
 0 with no red line, and lines that differ. `sh crates/wasm/compare.sh
 selftest` checks that verdict alone, with no build, on eight cases made up
-for it, and ends `ok wasm compare selftest: 8 cases`. The walls' scans cannot see a machine-sized
+for it, and that a run given no `WORK` removes the temporary folder it
+made, and ends `ok wasm compare selftest: 9 cases`. The seed lines go to
+`WORK`, or to a temporary folder of the script's own, removed at the end,
+even when the run fails. The walls' scans cannot see a machine-sized
 number the compiler infers, so this compare is their backstop (the design's
 7.1, risk 10). It can fail: `sh crates/wasm/compare.sh trap` builds both
 with `sim`'s `trap-width` feature, which hashes a length as a machine-sized
