@@ -777,37 +777,73 @@ fn a_hand_ins_write_in_its_calls_stream_is_not_refused_either() {
 #[cfg(feature = "tally")]
 #[test]
 fn the_room_of_the_running_calls_names_is_used_again() {
-    // Rounds of calls on partitions with names of many lengths, each
-    // ended in another order: after the first round the calls' room is
-    // the same, round after round.
+    // Rounds of calls on partitions with names of many lengths. The calls
+    // of a round leave one of four ways: each ended in the step of its
+    // hand-in, in an order that moves with the round; each ended while its
+    // take record has not committed, and answered by the commit; the batch
+    // of their take records dropped; and a loss, with a gain after. The
+    // first four rounds take each way once. Then each way has nine rounds
+    // in a row, alone, so that no other way's leaving hides a name it
+    // kept. From the fourth round on the running calls' room is the same,
+    // round after round: a name's room is given back each way.
     let names: Vec<&'static str> = (1..=24).map(|n| &*Box::leak("n".repeat(n * 5).into_boxed_str())).collect();
-    let mut t = T::new(2);
+    let mut term = 2;
+    let mut t = T::new(term);
     let mut numbers = [0u64; 2];
     let mut room = 0;
     for round in 0..40usize {
+        let stood = numbers;
         let mut calls = Vec::new();
         for (k, name) in names.iter().enumerate() {
             let part = Step::Text(name);
             let n = &mut numbers[usize::from(slot(part))];
             *n += 1;
-            let c = call(1 + u64::try_from(k).unwrap(), *n, part);
             // One stream a partition, so no call is behind another; the
-            // numbers are a slot's, shared by its streams here.
-            let c = A { before: 0, ..c };
+            // numbers are a slot's, shared by its streams here, so each
+            // names 0 as the number before.
+            let c = call(1 + u64::try_from(k).unwrap(), *n, part).before(0);
             t.taken(c);
             calls.push(c);
         }
-        assert_eq!(t.through(), []);
-        assert_eq!(t.take().len(), names.len());
-        // End them from a place that moves with the round, wrapping.
-        for k in 0..calls.len() {
-            let c = calls[(k * 7 + round) % calls.len()];
-            assert_eq!(t.end(c), [ended(c, 0)]);
+        // The order the calls end in: from a place that moves with the
+        // round, in steps of 7, which shares no factor with their count.
+        let order: Vec<A> = (0..calls.len()).map(|k| calls[(k * 7 + round) % calls.len()]).collect();
+        let way = if round < 4 { round } else { (round - 4) / 9 };
+        match way {
+            0 => {
+                assert_eq!(t.through(), []);
+                assert_eq!(t.take().len(), calls.len());
+                for c in order {
+                    assert_eq!(t.end(c), [ended(c, 0)]);
+                }
+            }
+            1 => {
+                for c in order {
+                    assert_eq!(t.end(c), [], "the end waits for the take record");
+                }
+                let sent: Vec<Said> = calls.iter().map(|c| ended(*c, 0)).collect();
+                assert_eq!(t.through(), sent, "the commit answers each call, in the order taken");
+            }
+            2 => {
+                let gone: Vec<Said> = calls.iter().map(|c| ended(*c, UNKNOWN)).collect();
+                assert_eq!(t.seal_drop(), gone);
+                numbers = stood;
+            }
+            _ => {
+                let gone: Vec<Said> = calls.iter().map(|c| ended(*c, UNKNOWN)).collect();
+                assert_eq!(t.lose(), gone);
+                term += 1;
+                let tail = t.tail();
+                t.gain(term, &tail);
+                numbers = stood;
+            }
         }
-        if round == 0 {
+        if round == 3 {
             room = t.g.room().calls;
             assert!(room > 0, "the running calls hold room");
         }
-        assert_eq!(t.g.room().calls, room, "round {round}: the same calls again take no more room");
+        if round > 3 {
+            assert_eq!(t.g.room().calls, room, "round {round}: the same calls again take no more room");
+        }
     }
 }
