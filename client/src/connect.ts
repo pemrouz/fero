@@ -1,0 +1,204 @@
+// The live link's handle (client DESIGN 2.9; 2.14 picks 13 and 14): what `connect()` gives.
+//
+// `connect()` keeps the lens's partition live here, or the whole resource on the root, and gives
+// a handle with `value`, `ready`, `closed`, `cursor` and a bound `disconnect` (`connect.1`), and
+// no `then`, so code that resolves values neither awaits a link nor loses it (`connect.5`).
+// `value` throws `not-ready` until the selection's picture is in (`connect.2`). `connect(fn)`
+// calls `fn(value, c)` once with the picture, a microtask after `connect()` returned (so the
+// callback may end its own link, `link-ends.4`), then once per commit (`connect.3`). A throw
+// in `fn` is one line of the fault printer, never a throw into the link's step (`fault.1`).
+// A link ends by `disconnect()` or its resource's end, never by the collector (`link-ends.1`):
+// nothing here is weak.
+import { rule } from './rule.ts'
+import { type Printer } from './fault.ts'
+import { type Step } from './codec/change.ts'
+import { type Commit } from './fold.ts'
+import { type FeroError, refused } from './error.ts'
+
+/** A link's callback. */
+export type Callback = (value: unknown, c: Commit) => void
+
+/** One link's inside, as its selection and the fold see it. */
+export interface Sink {
+  readonly fn: Callback | null
+  /** Its path below its row: empty on a row or on the root. */
+  readonly path: readonly Step[]
+  /** Its first call: not due yet, queued, made, or never (the link ended). */
+  first: 'wait' | 'queued' | 'done' | 'ended'
+  /** The value its last call gave, for a link on a field. */
+  last: unknown
+  /** Its value now. */
+  value(): unknown
+}
+
+/** What a link asks of its selection. */
+export interface Holder {
+  readonly resource: string
+  ready(): boolean
+  /** The value at `path` below the selection's row, or of the whole, now. */
+  value(path: readonly Step[]): unknown
+  /** The selection's place as text. */
+  cursor(): string
+  /** A link's first commit: the rows the selection holds, as adds. */
+  first(): Commit
+  /** The link ends: the selection's count drops. */
+  drop(link: Link): void
+  readonly print: Printer
+}
+
+/** Calls a link's callback; a throw goes to the fault printer (`fault.1`). */
+export const call = (s: Sink, v: unknown, c: Commit, print: Printer): void => {
+  const fn = s.fn as Callback
+  // Off, the throw goes up into the link's step.
+  if (rule('fault.1', () => true, false)) {
+    try {
+      fn(v, c)
+    } catch (e) {
+      print('connect callback', e)
+    }
+  } else {
+    fn(v, c)
+  }
+}
+
+/**
+ * `connect`'s arguments, checked at issue (2.11): nothing or a function, else a FeroError,
+ * `bad-target` for an object naming `signal` or `until`, `bad-arg` for anything else.
+ */
+export const callbackOf = (resource: string, args: readonly unknown[]): Callback | null | FeroError => {
+  let fn: Callback | null = null
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]
+    if (a === undefined) continue
+    if (i === 0 && typeof a === 'function') {
+      fn = a as Callback
+      continue
+    }
+    if (a !== null && typeof a === 'object' && ('signal' in a || 'until' in a)) {
+      return refused('bad-target', resource, { detail: 'signal or until on connect()', hint: 'End the link with disconnect(): signal and until are not built yet.' })
+    }
+    return refused('bad-arg', resource, { detail: 'an argument to connect() that is not a callback', hint: 'Pass connect() a callback, or nothing: its options are not built yet.' })
+  }
+  return fn
+}
+
+/** A link: the sink its selection calls, and the handle app code holds. */
+export class Link implements Sink {
+  readonly fn: Callback | null
+  readonly path: readonly Step[]
+  first: Sink['first'] = 'wait'
+  last: unknown = undefined
+  readonly #held: Holder
+  readonly handle: Handle
+  #ready: { promise: Promise<Handle>, ok: (h: Handle) => void } | null = null
+  #closed: { promise: Promise<void>, ok: () => void } | null = null
+  #ended = false
+
+  constructor(held: Holder, path: readonly Step[], fn: Callback | null) {
+    this.#held = held
+    this.path = path
+    this.fn = fn
+    this.handle = new Handle(this)
+  }
+
+  get ended(): boolean { return this.#ended }
+
+  get resource(): string { return this.#held.resource }
+
+  value(): unknown { return this.#held.value(this.path) }
+
+  /** The selection is ready: the first call is queued, and `ready` resolves. */
+  due(): void {
+    if (this.first !== 'wait') return
+    this.first = 'queued'
+    this.#ready?.ok(this.handle)
+    if (this.fn === null) {
+      this.first = 'done'
+      return
+    }
+    // Off, the first call is made at once: before connect() returns, when the selection is ready.
+    if (rule('link-ends.4', () => true, false)) queueMicrotask(() => this.#call())
+    else this.#call()
+  }
+
+  /** The first call: the link's own commit, the rows it holds as adds. */
+  #call(): void {
+    if (this.first !== 'queued') return
+    this.first = 'done'
+    const v = this.value()
+    this.last = v
+    call(this, v, this.#held.first(), this.#held.print)
+  }
+
+  readyPromise(): Promise<Handle> {
+    if (this.#ready === null) {
+      let ok: (h: Handle) => void = () => {}
+      const promise = new Promise<Handle>((resolve) => { ok = resolve })
+      this.#ready = { promise, ok }
+      if (this.first !== 'wait') ok(this.handle)
+    }
+    return this.#ready.promise
+  }
+
+  closedPromise(): Promise<void> {
+    if (this.#closed === null) {
+      let ok: () => void = () => {}
+      const promise = new Promise<void>((resolve) => { ok = resolve })
+      this.#closed = { promise, ok }
+      if (this.#ended) ok()
+    }
+    return this.#closed.promise
+  }
+
+  readValue(): unknown {
+    if (!this.#held.ready()) {
+      // Off, value reads undefined before the picture is in.
+      return rule('connect.2', () => { throw this.#notReady('value') }, undefined)
+    }
+    return this.value()
+  }
+
+  readCursor(): string {
+    if (!this.#held.ready()) throw this.#notReady('cursor')
+    return this.#held.cursor()
+  }
+
+  #notReady(what: string): FeroError {
+    return refused('not-ready', this.#held.resource, { detail: `h.${what} before the link's first picture`, hint: 'Wait for h.ready, or read the value in the callback.' })
+  }
+
+  /** Ends the link, once: no call comes after it, and `closed` resolves. */
+  end(): void {
+    if (this.#ended) return
+    this.#ended = true
+    this.first = 'ended'
+    this.#held.drop(this)
+    this.#closed?.ok()
+  }
+}
+
+/** The handle `connect()` gives (API 3.10). It has no `then` (`connect.5`). */
+export class Handle {
+  readonly #link: Link
+  /** Ends the link; bound, so it can be passed on, and safe twice. */
+  readonly disconnect: () => void
+
+  constructor(link: Link) {
+    this.#link = link
+    this.disconnect = () => { link.end() }
+  }
+
+  /** The state now: throws `not-ready` until the picture is in (`connect.2`). */
+  get value(): unknown { return this.#link.readValue() }
+  /** Resolves to the handle once the picture is in. */
+  get ready(): Promise<Handle> { return this.#link.readyPromise() }
+  /** Resolves when the link ends by its own end. */
+  get closed(): Promise<void> { return this.#link.closedPromise() }
+  /** The place of this state, as text. */
+  get cursor(): string { return this.#link.readCursor() }
+
+  /** A loop over a link is not built yet (`connect.4`): refused where it starts (2.11). */
+  [Symbol.asyncIterator](): never {
+    throw refused('bad-path', this.#link.resource, { detail: 'a for await loop over connect()', hint: 'Pass connect() a callback: a loop over it is not built yet.' })
+  }
+}
