@@ -421,12 +421,14 @@ impl<'a> Reader<'a> {
         if whole > ROW_CAP {
             return Err(Refused::TooBig);
         }
-        let value = r.bytes()?;
         // A piece holds a byte or more, and a row whose first piece holds
-        // it whole is no cut row: the whole row's form is its one form.
-        if value.is_empty() || len64(value) >= whole {
+        // it whole is no cut row: the whole row's form is its one form. The
+        // piece's length says so before its bytes are taken.
+        let n = r.varint()?;
+        if n == 0 || n >= whole {
             return Err(Refused::BadLength);
         }
+        let value = r.take(n)?;
         *self = r;
         Ok(Row { key, version, value, whole: Some(whole) })
     }
@@ -489,11 +491,11 @@ pub fn snap<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Snap<'a>, 
         return Err(Refused::BadCount);
     }
     let lead = if piece {
-        let p = r.bytes()?;
-        if p.is_empty() {
+        let n = r.varint()?;
+        if n == 0 {
             return Err(Refused::BadLength);
         }
-        Some(p)
+        Some(r.take(n)?)
     } else {
         None
     };

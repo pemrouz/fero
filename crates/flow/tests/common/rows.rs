@@ -118,6 +118,11 @@ pub const ROWS: &[(&str, Row)] = &[
     ("log_from_again_after_a_cut", log::log_from_again_after_a_cut),
     ("log_feed_for_a_reader_not_reading_is_passed_over", log::log_feed_for_a_reader_not_reading_is_passed_over),
     ("past_cap_is_a_dial", log::past_cap_is_a_dial),
+    ("big_row_is_cut_across_parts", cut::big_row_is_cut_across_parts),
+    ("cut_rows_join_whatever_the_cap", cut::cut_rows_join_whatever_the_cap),
+    ("row_past_a_frame_goes_in_frames", cut::row_past_a_frame_goes_in_frames),
+    ("dials_are_lowered_to_the_message_cap", cut::dials_are_lowered_to_the_message_cap),
+    ("batch_past_a_message_faults_the_group", cut::batch_past_a_message_faults_the_group),
     ("log_from_that_does_not_read_retries", log::log_from_that_does_not_read_retries),
     ("log_started_reader_joins_at_to", log::log_started_reader_joins_at_to),
     ("applied_past_the_next_index_is_a_fault", log::applied_past_the_next_index_is_a_fault),
@@ -245,6 +250,9 @@ fn empty_cursor_gets_picture_then_deltas() -> Result<(), String> {
         last: true,
         place: Some(vec![(a, 7), (b, 3)]),
         rows: vec![(key("u1"), 7, int(1)), (key("u2"), 3, int(2))],
+        piece: None,
+        cut: false,
+        head: None,
     };
     same("picture", sealed(&mut l, L1)?, vec![want])?;
     apply(&mut l, &u1(8, T));
@@ -1733,8 +1741,16 @@ fn partition_picture_then_runs() -> Result<(), String> {
     let fx = part_sub(&mut l, L1, 1, "u1", &[]);
     same("effects", kinds(&fx), vec!["picture"])?;
     picture(&mut l, L1, 1, &[("u1", 2, 1), (other.as_str(), 3, 2), ("u2", 1, 3)])?;
-    let want =
-        Msg::Snap { sub: 1, first: true, last: true, place: Some(vec![(a, 3)]), rows: vec![(key("u1"), 2, int(1))] };
+    let want = Msg::Snap {
+        sub: 1,
+        first: true,
+        last: true,
+        place: Some(vec![(a, 3)]),
+        rows: vec![(key("u1"), 2, int(1))],
+        piece: None,
+        cut: false,
+        head: None,
+    };
     same("picture", sealed(&mut l, L1)?, vec![want])?;
     apply(&mut l, &batch(&[rec(4, "u1", 5), rec(2, "u2", 6)], T));
     same("delta", sealed(&mut l, L1)?, vec![Msg::Delta { sub: 1, touched: vec![(a, 4)], runs: vec![(T, vec![4])] }])

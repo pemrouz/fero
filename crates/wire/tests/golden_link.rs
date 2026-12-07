@@ -214,6 +214,7 @@ const CASES: &[&str] = &[
     "bad-msg-snap-cut-piece-empty",
     "bad-msg-snap-cut-piece-whole",
     "bad-msg-snap-cut-piece-past",
+    "bad-msg-snap-cut-piece-past-short",
     "bad-msg-snap-cut-whole-big",
     "bad-msg-snap-cut-trailing",
     "msg-delta",

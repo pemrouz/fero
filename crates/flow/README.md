@@ -47,7 +47,7 @@ the effects first.
 | `NeedLog` | A log reader is below the ring: gives `LogFrom` at once, then feeds the group's committed entries below log index `to` as `Past`, oldest first, a few a step under `Dials::past_cap` (`Links::dials`). A second one for the same reader moves the feed's end. |
 | `Past` | Log mode: the batch the last `Past` fed goes up whole; copies it into a kind 1 item. |
 | `Close` | Closes the link `backpressure`, after the frame before it. |
-| `Fault` | Node gave what flow cannot take; it never happens. Its `Cause`: bytes that did not read, or an index `Applied` skipped. After an `Applied`, every subscription of the group ended `retry` and the group serves no more; after a `LogFrom` or a `Past`, that reader alone ended `retry`. |
+| `Fault` | Node gave what flow cannot take; it never happens. Its `Cause`: bytes that did not read, a batch too big for one `DELTA` (`TooBig`), or an index `Applied` skipped. After an `Applied`, every subscription of the group ended `retry` and the group serves no more; after a `LogFrom` or a `Past`, that reader alone ended `retry`. |
 
 **A `SUB`** ends `bad-cursor` when it names another resource, a mode the
 link does not take in slice 1 (log mode only on the local link), a cursor of
@@ -122,10 +122,25 @@ no copy (`subscribe.32`).
 Its length is known byte for byte as each run joins it. A batch that
 touched no slot is no run.
 
-**A picture** is cut into parts once its rows pass the part cap
-(`subscribe.37`); its last part names the place: each slot it covers at its
-applied sequence. A one-time read keeps its partition's rows only and ends
-`END end` after its picture.
+**A picture** goes in parts, each holding at most the part cap of bytes
+after its count (`subscribe.37`); its last part names the place: each slot
+it covers at its applied sequence. A row that does not fit what is left of
+its part goes whole into the next one, when it fits a part. A row larger
+than a part is cut (SHAPES question 27): its key, its version, its whole
+length and its first piece end a part flagged cut, starting in the part
+being written when it has room; its next pieces each begin the next part,
+flagged piece, alone in a part flagged both while the row goes on past it.
+So the pieces come in order with nothing between them, and the last part
+never ends inside a row. A one-time read keeps its partition's rows only
+and ends `END end` after its picture.
+
+**No message passes 2 MiB** (`MESSAGE_CAP`), half the frame cap, so a
+frame stays under the cap with Node's own messages beside flow's.
+`Links::new` lowers a frame budget above it to it, and a part cap above it
+less 64 KiB (`HEAD_ROOM`, a head's room) to that. A run is one batch and is
+not cut, so an `Applied` batch whose records pass 2 MiB less 64 KiB faults
+its group. A row larger than the queue cap still ends its subscription
+`backpressure`: the picture passes the cap (client DESIGN 7.2 item 7).
 
 **The queue** of each remote link counts its subscriptions' waiting
 messages and what was framed and not yet taken, under a byte cap
@@ -143,11 +158,18 @@ The dials, each a guess: the ring's cap 4 MiB (it counts what the ring
 keeps, as above), the queue's 8 MiB, a picture's
 part 1 MiB, the bytes of flow's messages a frame takes, 2 MiB of the
 frame's 4 MiB, and the bytes of `Past` Node feeds a reader a step, 1 MiB.
+The part cap and the frame budget are lowered to fit the message cap, as
+above.
 
 ## Tests
 
-`tests/flow.rs` runs the F-flow event table (`tests/common/rows.rs`, and
-the log read's rows in `tests/common/log.rs`): each row a few inputs in one
+`tests/flow.rs` runs the F-flow event table (`tests/common/rows.rs`, the
+log read's rows in `tests/common/log.rs`, and question 27's in
+`tests/common/cut.rs`, which join each picture's cut rows as a client
+does, strictly, and run 300 seeded pictures of rows of many sizes, values
+of one byte and keys near the cap among them, under part caps from 0 to
+300 bytes, each part held to its cap but a part of one thing no cut makes
+smaller): each row a few inputs in one
 state and what flow must give, six of them byte for byte against `wire`'s
 golden files. One row runs 120 seeded rounds of batches, joins, partition
 links and the network taking a link's bytes, and checks that each

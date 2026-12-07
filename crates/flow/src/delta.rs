@@ -43,13 +43,13 @@ use wire::flow::{begin_delta, put_run, RETRY};
 use wire::frame::{end_message, MESSAGE_HEAD};
 use wire::num::{ix, len64, varint_len};
 use wire::record::{Body, Record};
-use wire::Version;
+use wire::{Refused, Version};
 
 use crate::effect::{Cause, Effect, Effects, Piece, Records};
 use crate::part::{partition_of, Part, Run};
 use crate::queue::Item;
 use crate::ring::Entry;
-use crate::{GroupNo, LinkId, Links, RingAt, State, ENTRY_COST, EPOCH, TOUCHED_COST};
+use crate::{GroupNo, LinkId, Links, RingAt, State, ENTRY_COST, EPOCH, HEAD_ROOM, MESSAGE_CAP, TOUCHED_COST};
 
 impl Links {
     /// The fold applied a committed entry. An empty one, Raft's own at a new
@@ -90,6 +90,15 @@ impl Links {
                 return;
             }
         };
+        // A run is one batch and is not cut, so a batch whose records would
+        // pass a message's cap with a head faults its group, as bytes that
+        // do not fit, rather than make a frame its peer refuses (SHAPES
+        // question 27; client DESIGN 2.10). The judge holds batches far
+        // below it.
+        if len64(b.records_bytes()) > MESSAGE_CAP - HEAD_ROOM {
+            self.fault(no, Cause::Bytes(Refused::TooBig), fx);
+            return;
+        }
         // The parts of the partitions the group's members hold, as the walk
         // fills them, by first step: each one's records, count and slot. A
         // record's partition is read only while some member holds one.
