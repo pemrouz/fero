@@ -47,8 +47,7 @@ let current: Client | null = null
 export const useClient = (client: Client | null): void => { current = client }
 
 /** The fault an open meets with no client to run on. */
-const noClient = (): Error => new Error('fero: no client runs in this process yet: the world\'s runner gives one from step C6, '
-  + 'and sockets from slice 1b; until then pass one to open() or name it with useClient()')
+const noClient = (): Error => new Error('fero: no client runs in this process yet: pass one to open() or name it with useClient()')
 
 /** Whether the options name a server's option (`open.1`'s half). */
 const isServer = (o: Readonly<Record<string, unknown>>): boolean =>
@@ -64,13 +63,13 @@ const seedsOf = (name: string, opts: unknown): string[] | FeroError => {
   }
   for (const k of Object.keys(o)) {
     if (k === 'hosts' || k === 'server' || SERVER_KEYS.has(k)) continue
-    const hint = k === 'rendezvous' ? 'Name the servers in hosts: the directory comes in slice 2.' : `Leave ${k} out: a client takes hosts and server: false in slice 1.`
+    const hint = k === 'rendezvous' ? 'Name the servers in hosts: the directory is not built yet.' : `Leave ${k} out: a client takes hosts and server: false.`
     return refused('config', name, { detail: `the option ${k}`, hint })
   }
   const hosts = o['hosts']
   const seeds = typeof hosts === 'string' ? [hosts] : Array.isArray(hosts) ? hosts as unknown[] : []
   if (seeds.length === 0 || !seeds.every((s) => typeof s === 'string' && s !== '')) {
-    return refused('config', name, { detail: 'no hosts', hint: 'Name a server in hosts: a client finds its servers there in slice 1.' })
+    return refused('config', name, { detail: 'no hosts', hint: 'Name a server in hosts: a client finds its servers there.' })
   }
   return seeds as string[]
 }

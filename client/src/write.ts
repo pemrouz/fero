@@ -228,7 +228,7 @@ export const optsOf = (resource: string, opts: unknown): { cond: unknown, from: 
   if (opts === undefined) return { cond: undefined, from: undefined }
   if (opts === null || typeof opts !== 'object') return refused('bad-arg', resource, { detail: 'options that are not an object' })
   for (const k of Object.keys(opts)) {
-    if (k !== 'if' && k !== 'from') return refused('bad-arg', resource, { detail: `the option ${k}`, hint: `Leave ${k} out: it comes in slice 4.` })
+    if (k !== 'if' && k !== 'from') return refused('bad-arg', resource, { detail: `the option ${k}`, hint: `Leave ${k} out: it is not built yet.` })
   }
   const o = opts as { if?: unknown, from?: unknown }
   return { cond: o.if, from: o.from }
@@ -246,7 +246,7 @@ export const encodeWrite = (resource: string, key: Key, change: Change, guard: G
     return body
   } catch (e) {
     if (!(e instanceof Refused)) throw e
-    const hint = e.why === 'FloatNotYet' ? 'Write a whole number of 32 bits: other numbers come with the kernel\'s step B11.' : undefined
+    const hint = e.why === 'FloatNotYet' ? 'Write a whole number of 32 bits: other numbers are not built yet.' : undefined
     return refused('unencodable', resource, { key: key.text, detail: e.message, ...(hint === undefined ? {} : { hint }) })
   }
 }

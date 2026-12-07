@@ -231,7 +231,7 @@ export class Client {
       return refused('bad-arg', name, { detail: 'a from that is not a running deriver\'s', hint: 'Leave from out: only a running deriver\'s write carries it.' })
     }
     if (type === 'update' && typeof value === 'function' && !isLens(value)) {
-      return refused('bad-arg', name, { detail: 'set(fn)', hint: 'Set a value: set(fn) comes in slice 4.' })
+      return refused('bad-arg', name, { detail: 'set(fn)', hint: 'Set a value: set(fn) is not built yet.' })
     }
     const key = keyAtIssue(name, steps, { type, value })
     if (key instanceof FeroError) return key

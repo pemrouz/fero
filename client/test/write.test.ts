@@ -3,7 +3,7 @@
 // answer.test.ts, that goes red with it switched off (gate 20).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { FeroError } from '../src/error.ts'
+import { FeroError, codeName, refused } from '../src/error.ts'
 import { FROM, HEAD_MOST, type Issued } from '../src/write.ts'
 import { open } from '../src/index.ts'
 import { CAP } from '../src/codec/frame.ts'
@@ -200,12 +200,12 @@ test('an assignment throws a refusal at issue, and so does delete', async () => 
   assert.deepEqual(remove, { type: 'remove', rows: ['k'], path: ['m'], at: null, value: undefined })
 })
 
-test('what the codec refuses is unencodable; a float names step B11; set(fn) is bad-arg', async () => {
+test('what the codec refuses is unencodable; a float says it is not built yet; set(fn) is bad-arg', async () => {
   const s = new Script()
   const f = await opened(s)
   const k = keyIn(0)
   for (const v of [1n, new Date(0), new Map(), Symbol('s'), f.data, 2 ** 40]) assert.equal((await fails(f.set([k], v))).code, 'unencodable', String(typeof v))
-  assert.match((await fails(f.set([k], 1.5))).hint, /B11/)
+  assert.match((await fails(f.set([k], 1.5))).hint, /not built yet/)
   assert.equal((await fails(f.set([k], () => 1))).code, 'bad-arg')
   assert.equal(s.kind('write').length, 0)
   await f.set([k], [1, 'two', new Uint8Array([3])])
@@ -262,17 +262,17 @@ test('a name whose hint would not fit one frame is refused bad-name at open', as
   assert.equal(s.drains.length, 0, 'nothing was sent')
 })
 
-test('what slice 1 leaves out is refused where it is called, with its slice', async () => {
+test('what slice 1 leaves out is refused where it is called, and its hint says it is not built yet', async () => {
   const s = new Script()
   const f = await opened(s)
   const lens = (f.data as Any).k
-  throwsCode(() => lens.at('x'), 'bad-path', /slice 4/)
-  throwsCode(() => lens.changes(), 'no-such-method', /slice 4/)
-  throwsCode(() => lens.past(), 'no-such-method', /slice 4/)
-  throwsCode(() => lens.batch([]), 'no-such-method', /slice 4/)
-  throwsCode(() => lens.scan(), 'no-such-method', /slice 8/)
-  assert.throws(() => lens.get(), /C5/)
-  assert.throws(() => lens.connect(() => {}), /C5/)
+  throwsCode(() => lens.at('x'), 'bad-path', /not built yet/)
+  throwsCode(() => lens.changes(), 'no-such-method', /not built yet/)
+  throwsCode(() => lens.past(), 'no-such-method', /not built yet/)
+  throwsCode(() => lens.batch([]), 'no-such-method', /not built yet/)
+  throwsCode(() => lens.scan(), 'no-such-method', /not built yet/)
+  assert.throws(() => lens.get(), /get\(\) is not built yet/)
+  assert.throws(() => lens.connect(() => {}), /connect\(\) is not built yet/)
   for (const opts of [{ ttl: 5 }, { while: 'session' }, { once: 'x' }, { timeout: 5 }, { if: { equals: 1 } }, { if: { version: '11', equals: 1 } }, { from: {} }, 5]) {
     const e = await fails(f.set(['k'], 1, opts))
     assert.equal(e.code, 'bad-arg', JSON.stringify(opts))
@@ -281,6 +281,35 @@ test('what slice 1 leaves out is refused where it is called, with its slice', as
   assert.equal((await fails(h.received)).code, 'bad-arg')
   assert.equal((await fails(h.replicated)).code, 'bad-arg')
   await h
+})
+
+test('no hint or message a user reads names a build step or a slice', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const lens = (f.data as Any).k
+  const texts: string[] = []
+  const take = (e: unknown): void => {
+    if (e instanceof FeroError) texts.push(e.hint, e.message)
+    else if (e instanceof Error) texts.push(e.message)
+  }
+  const tryIt = (fn: () => unknown): void => { try { fn() } catch (e) { take(e) } }
+  for (const fn of [() => lens.at('x'), () => lens.changes(), () => lens.past(), () => lens.batch([]), () => lens.scan(),
+    () => lens.get(), () => lens.connect(() => {}), () => (f.data as Any).filter(1)]) tryIt(fn)
+  for (const w of [f.set(['k'], 1.5), f.set(['k'], () => 1), f.set(['k'], 1, { ttl: 1 }), f.set(['k'], 1, { if: { equals: 1 } })]) take(await fails(w))
+  const h = f.set(['k'], 1)
+  take(await fails(h.received))
+  take(await fails(h.replicated))
+  await h
+  for (const opts of [{ hosts: 'a', rendezvous: 'x' }, { hosts: 'a', hold: 'all' }, {}]) {
+    take(await open('x', opts as Any, s.client).then(() => null, (e: unknown) => e))
+  }
+  take(await open('x', { hosts: 'a' }).then(() => null, (e: unknown) => e))
+  for (let n = 0; n < 256; n++) {
+    const name = codeName(n)
+    if (name !== null) take(refused(name, 'r'))
+  }
+  assert.ok(texts.length > 80)
+  for (const t of texts) assert.doesNotMatch(t, /\b(slice|step) ?[0-9A-Z]|\b[A-Z][0-9]+[a-z]?\b/, t)
 })
 
 test('a version guard takes the version\'s text and goes out as field 15 kind 1, its epoch and sequence (SHAPES 3.2)', async () => {

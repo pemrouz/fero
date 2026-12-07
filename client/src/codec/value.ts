@@ -68,7 +68,7 @@ const put = (w: Writer, v: unknown, around: number): void => {
       putText(w, v)
       return
     case 'number':
-      if (!isInt(v)) throw new Refused('FloatNotYet', `${v} is not a whole number of i32, and floats come with step B11`)
+      if (!isInt(v)) throw new Refused('FloatNotYet', `${v} is not a whole number of i32, and floats are not built yet`)
       w.u8(INT)
       w.int(v)
       return

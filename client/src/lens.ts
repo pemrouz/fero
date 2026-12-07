@@ -9,7 +9,8 @@
 // `scan` (slice 8) are refused `no-such-method` with no trip (2.11). Any other called step is
 // a method call (2.6). An assignment is `set` with no answer, and `delete` is `remove`: a
 // refusal at issue throws there and then (pick 21). `String(lens)` and a template give the
-// lens's path, its resource's name first, dot-joined (API 3.4), and send nothing.
+// lens's path, its resource's name first, dot-joined (API 3.4), and send nothing. A hint a user
+// reads names no build step or slice: what is not built yet says so.
 import { rule } from './rule.ts'
 import { refused } from './error.ts'
 
@@ -20,10 +21,11 @@ const PROBES = new Set(['then', 'toJSON', 'constructor', '$$typeof', 'asymmetric
 const VERBS = new Set(['set', 'remove', 'get', 'connect'])
 
 /**
- * Verbs of later slices, refused where they are called, with no trip (2.11). A Map, so a name
- * `Object.prototype` holds, such as `toString`, is not found in it.
+ * Verbs of later slices (`changes`, `past` and `batch` slice 4's, `scan` slice 8's), refused where
+ * they are called, with no trip (2.11). A Set, so a name `Object.prototype` holds, such as
+ * `toString`, is not found in it.
  */
-const LATER: ReadonlyMap<string, number> = new Map([['changes', 4], ['past', 4], ['batch', 4], ['scan', 8]])
+const LATER: ReadonlySet<string> = new Set(['changes', 'past', 'batch', 'scan'])
 
 /**
  * The operators (API 3.9's list, the `OpName` of its types): fero's own names on the root lens,
@@ -94,11 +96,10 @@ export const lens = (host: LensHost, path: readonly string[]): unknown => {
       switch (verb) {
         case 'set': return host.write(steps, 'set', args[0], args[1], false)
         case 'remove': return host.write(steps, 'remove', undefined, args[0], false)
-        case 'get': case 'connect': throw new Error(`fero: ${verb}() comes with the client's step C5`)
-        case 'at': throw refused('bad-path', host.name, { key: steps, detail: 'at()', hint: 'Step with the lens itself: at() comes in slice 4.' })
+        case 'get': case 'connect': throw new Error(`fero: ${verb}() is not built yet`)
+        case 'at': throw refused('bad-path', host.name, { key: steps, detail: 'at()', hint: 'Step with the lens itself: at() is not built yet.' })
         default: {
-          const later = LATER.get(verb)
-          if (later !== undefined) throw refused('no-such-method', host.name, { key: steps, detail: `${verb}()`, hint: `${verb}() comes in slice ${later}.` })
+          if (LATER.has(verb)) throw refused('no-such-method', host.name, { key: steps, detail: `${verb}()`, hint: `${verb}() is not built yet.` })
           if (steps.length === 0 && OPS.has(verb)) throw refused('no-such-method', host.name, { detail: `the operator ${verb}()`, hint: 'Read the rows with get() or connect(): operators are not built yet.' })
           return host.call(steps, verb, args[0])
         }

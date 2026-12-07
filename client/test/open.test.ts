@@ -102,7 +102,7 @@ test('server: false and hosts are taken; any other key, and no hosts, are refuse
     assert.ok(e instanceof FeroError && e.code === 'config' && e.outcome === 'refused', JSON.stringify(opts))
   }
   const r = await open('other', { hosts: 'a', rendezvous: 'x' } as never, s.client).catch((x: FeroError) => x)
-  assert.match((r as FeroError).hint, /slice 2/)
+  assert.match((r as FeroError).hint, /not built yet/)
   assert.equal(await codeOf(open('', { hosts: 'a' }, s.client)), 'bad-name')
   assert.equal(await codeOf(open('#sessions', { hosts: 'a' }, s.client)), 'bad-name')
 })
