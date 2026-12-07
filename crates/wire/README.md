@@ -301,6 +301,15 @@ list is `[{"slot":"3","at":{"epoch":"0","seq":"7"}},...]`):
   `records`, each as a `record` file's.
 - `end`: `sub`, `code`, `where`, `earliest` (slots).
 
+One file holds two faults by need: `bad-frame-too-big` gives a body
+length past the cap and holds a short body, since a file of 4 MiB would
+serve no one. A reader checks the cap from the frame's head alone
+(`frame::head`), before it waits for the body, so every reader names it
+`TooBig`. A file's slots are its records' and rows' own (a partition's
+slot by SHAPES 2's hash, a bare mark's output slot), though no reader
+here checks that, so a client that checks its fold against the files
+learns true pairs.
+
 The slot's two files carry the page's check values (SHAPES 2). The
 simulator's world takes its slot from the same hash, and
 `crates/sim/tests/slot.rs` checks the two agree.

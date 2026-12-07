@@ -1,6 +1,6 @@
 = {"form":"snap","refused":"BadFlags"}
 31                    # SHAPES 7.2 field 1 verb: 0x31, SNAP (11.1)
-04                    # SHAPES 7.2 field 2 flags: SNAP field 3 part: neither, a middle part
+04                    # SHAPES 7.2 field 2 flags: 0x04, bit 2, which SNAP does not name
 12 00 00 00           # SHAPES 7.2 field 3 length: u32, 18 bytes of body
 01                    # SHAPES 7.6 SNAP field 1 sub number: 1
 01 00                 # SHAPES 7.6 SNAP field 2 format: u16, 1, rows as key, version and bytes (11.9)
