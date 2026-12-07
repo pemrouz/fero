@@ -19,16 +19,18 @@ marker with the rule's id.
 
 ## The door
 
-`Links::step` takes one input and gives effects in buffers Node owns;
-`Links::seal` ends Node's step. Both clear the effects first.
+`Links::group` makes a group before its first input, and refuses a slot
+count the kernel's groups refuse. `Links::step` takes one input and gives
+effects in buffers Node owns; `Links::seal` ends Node's step. Both clear
+the effects first.
 
 | Input | What flow does |
 |---|---|
 | `Loaded` | The fold holds every committed entry: the group's slots and each one's applied sequence. Nothing is served before it. |
 | `Sub` | A `SUB`'s checks, then where it joins (below). |
 | `End` | Drops the subscription and what waits on it (`subscribe.27`). |
-| `Applied` | Reads the batch once, notes each slot it touched and that slot's last sequence (`positions.1`), puts it in the group's ring, and gives it to every live subscription of the group (`subscribe.6`). Raft's empty entry is skipped. |
-| `Sent` | The network took this many bytes of the link. |
+| `Applied` | Opens the batch with the kernel's read mark when Node passes one, or reads it once; notes each slot it touched and that slot's last sequence (`positions.1`), puts it in the group's ring, and gives it to every live subscription of the group (`subscribe.6`): on the local link at once, a remote one from the ring at a seal. Raft's empty entry is skipped, and so is an index at or below the last one applied. |
+| `Sent` | The network took this many bytes of flow's frames on the link: their pieces' bytes (`Effects::frame_len`), not Node's own messages beside them. |
 | `Down` | Drops the link's subscriptions and its queue. |
 
 | Effect | What Node does |
@@ -36,7 +38,7 @@ marker with the rule's id.
 | `Frame` | From `seal`: flow's messages for a remote link this round. Node puts them after its own in one frame (`Effects::put_frame`), seals it with its protocol version, and sends it with each shared part in its gap. |
 | `Batch` | Log mode: copies the batch out at once (`Links::batch`) into a kind 1 item. |
 | `Ended` | Log mode: the subscription ended; a kind 11 item. |
-| `NeedPicture` | Walks the group's rows into `Links::picture` in the same step, then ends the picture. |
+| `NeedPicture` | Walks the group's rows into `Links::picture` in the same step, stopping early when `row` gives false, then ends the picture; a picture dropped unended ends all the same. |
 | `Close` | Closes the link `backpressure`, after the frame before it. |
 | `Fault` | A committed batch did not read. It never happens: the kernel read the same bytes. |
 
@@ -62,17 +64,26 @@ never saw.
 
 **A `DELTA`** is one a subscriber a round: the runs it has waiting, the
 slots they touched, each run's time step from the last one sent on the
-subscription (`subscribe.41`), and each run's records as the ring holds
-them, shared by every subscriber with no copy (`subscribe.32`).
+subscription (`subscribe.41`) and its count, and each run's records as the
+ring holds them, shared by every subscriber with no copy (`subscribe.32`).
+Its length is known byte for byte as each run joins it. A batch that
+touched no slot is no run.
 
 **A picture** is cut into parts once its rows pass the part cap
 (`subscribe.37`); its last part names the place: each slot it covers at its
 applied sequence. A one-time read keeps its partition's rows only and ends
 `END end` after its picture.
 
-**The queue** of each remote link counts what waits and what was framed
-and not yet taken, under a byte cap (`subscribe.31`); past it, every waiting
-item goes, each subscription ends `backpressure`, and the link closes.
+**The queue** of each remote link counts its subscriptions' waiting
+messages and what was framed and not yet taken, under a byte cap
+(`subscribe.31`). A remote subscription's runs wait in the ring, from its
+place there, and cost the link nothing until a seal frames them; a seal
+adds a run to a `DELTA` only while the link stays within its cap, and the
+rest wait for `Sent`. A batch the ring drops while a subscription is still
+owed it moves into that subscription's queue and counts. Past the cap,
+every waiting item goes, each subscription ends `backpressure`, and the
+link closes; so too when runs are held back with nothing in flight. A
+link's subscriptions take turns in its frames.
 
 The dials, each a guess: the ring's cap 4 MiB, the queue's 8 MiB, a
 picture's part 1 MiB, and the bytes of flow's messages a frame takes, 2 MiB

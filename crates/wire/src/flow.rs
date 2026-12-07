@@ -50,9 +50,10 @@
 //! [`crate::frame::end_message`], which counts any records spliced in from a
 //! part several frames share ([`crate::frame::Splice`]).
 //! A run's time step is each subscription's own (the writer time less the
-//! last one sent on it, 7.6 field 4), so a fan-out writes the step in each
-//! subscriber's frame, and shares only the run's count and its records,
-//! the same bytes for every subscriber of the group, as one part.
+//! last one sent on it, 7.6 field 4), so a fan-out writes the step and the
+//! count in each subscriber's own bytes, and shares only the run's records,
+//! the batch's records as the log holds them, the same bytes for every
+//! subscriber of the group, as one part.
 
 use alloc::vec::Vec;
 
