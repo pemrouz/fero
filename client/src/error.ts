@@ -62,7 +62,7 @@ export type Outcome = 'refused' | 'unknown'
 /** One line per code the client meets in slice 1, naming the next call. Others take their block's. */
 const HINTS: Readonly<Record<string, string>> = {
   'invalid-key': 'Use another key: an empty step and the names Object.prototype has cannot be stored.',
-  'unencodable': 'Write plain data: null, booleans, whole numbers of 32 bits, text, arrays, bytes and plain objects, at most 60 deep.',
+  'unencodable': 'Write plain data: null, booleans, numbers, text, arrays, bytes and plain objects, at most 60 deep; a bigint, a date or a map has no form.',
   'bad-path': 'Write a row or a field of one; the root takes no write.',
   'bad-arg': 'Leave the option or argument out: it is not built yet.',
   'bad-position': 'Pass a version as fero gave it, its text, such as ack.version.',

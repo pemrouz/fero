@@ -207,6 +207,9 @@ test('what the codec refuses is unencodable; a float goes out; set(fn) is bad-ar
   for (const v of [1n, new Date(0), new Map(), Symbol('s'), f.data, { a: 'a\ud800' }]) assert.equal((await fails(f.set([k], v))).code, 'unencodable', String(typeof v))
   assert.equal((await fails(f.set([k], () => 1))).code, 'bad-arg')
   assert.equal(s.kind('write').length, 0)
+  const hint = (await fails(f.set([k], 1n))).hint
+  assert.doesNotMatch(hint, /whole numbers|32 bits/, 'the hint names every number, as the codec writes them')
+  assert.match(hint, /bigint/)
   for (const v of [1.5, -0, NaN, -Infinity, 2 ** 40, { a: [1, { b: 2.5 }] }]) {
     await f.set([k], v)
     assert.deepEqual(lastWrite(s).write.change.value, v, `${String(v)} goes out as it was written`)
