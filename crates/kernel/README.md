@@ -68,7 +68,13 @@ live call, step D3 (below).
 a step clears the effects first, the hand-in's parts among them, a group's slots are a power of two from 1
 to 65,536, and it holds one run of them open (`GroupOpts.held`: the judge
 answers a write to any other slot `moved` at once, `slot-table.1`, held by
-a unit test in `tests/judge.rs`), and a new group shows no row, only a sequence of 0 for each
+a unit test in `tests/judge.rs`; a call for such a slot and a handler's
+write to one in a hand-in are `moved` the same way, since the stream
+check is one for a write and a call, held by
+`a_call_for_a_slot_the_log_does_not_hold_open_is_moved_at_once_and_none_runs`
+in `tests/calls.rs` and
+`a_handed_in_write_for_a_slot_the_log_does_not_hold_open_is_moved_at_once_and_the_run_goes_on`
+in `tests/hand.rs`), and a new group shows no row, only a sequence of 0 for each
 slot and a writer time of 0, as ModelPath's new copy does (`lead_path.rs`).
 
 ## The row store's parts
@@ -520,8 +526,10 @@ in the order taken; a call not yet handed up whose batch drops, which
 never goes up; a call's floor, which drops the answers kept below it,
 at the log end and then in the applied table, from the leader's rows
 and from a follower's bytes; with the `tally` feature, the running
-calls' room used again; and the panics for a root call and for a call
-on a copy that leads in no term. The simulator's five call tables and
+calls' room used again; the panics for a root call and for a call
+on a copy that leads in no term; and a call for a slot the group's log
+does not hold open, `moved` at once, with no take record and none
+running (`slot-table.1`). The simulator's five call tables and
 its seeded tests with calls against the model's path drive them too
 ([sim](../sim/README.md)).
 
@@ -605,7 +613,10 @@ handed up yet, after which a take hands up only the calls not yet
 handed up; a commit that answers an ended call while a newer call
 waits to go up; and, with `tally`, a kept value's buffer that comes
 back after a second end, a loss and a drop, so the calls' room is the
-same each round. `tests/alloc.rs` takes a call and ends one by a hand-in in
+same each round. And a handed-in write for a slot the group's log does
+not hold open is `moved` at once among the hand-in's answers, with its
+number in the run, while the run goes on (`slot-table.1`).
+`tests/alloc.rs` takes a call and ends one by a hand-in in
 each step of its steady run (CP1). The simulator's six hand-in tables
 and its seeded tests with hand-ins against the model's path drive them
 too ([sim](../sim/README.md)).
@@ -644,8 +655,11 @@ rules, each written before its code.
   changes: no record, no sequence, no mark, no kept answer, no tail row,
   and for a call no run. So a copy of the ask is judged afresh: `retry`
   again while the run is live, and by the steps below once it is not.
-- **The cost.** With no call running the check is one test, that the
-  running calls are empty, and no walk. While calls run, an ask from
+- **The cost.** With no call running the check makes no walk. In the
+  source it is one test, that the running calls are empty. As compiled
+  a plain write pays two tests, the hand-in's flag and then the running
+  calls' count, five instructions, in each of the three builds gate 9
+  reads (DESIGN 2.5, point 3). While calls run, an ask from
   outside walks them once: a run's stream is compared first, then
   whether its handler has ended, then its name's bytes.
 - **The control.** With `stream-numbers.16` off for a whole run the
@@ -666,8 +680,10 @@ binary; the rule switched off; and, with the `tally` feature, the names'
 room given back each way a call leaves. The simulator's four `retry`
 tables and its seeded tests under `kag-c0` and under the control drive
 them too ([sim](../sim/README.md)). `tests/alloc.rs`'s steady run (CP1)
-takes each of its calls behind the one before, so it is red since this
-step, until its draw changes ([STATUS](../../STATUS.md), open bugs).
+sends its calls in two streams in turn, so no call comes behind a live
+call of its own stream, and it is green. With one stream each call came
+behind the one before: the test was red from this step's code until
+that draw changed (DESIGN 5.5).
 
 ## A deriver's marks
 
