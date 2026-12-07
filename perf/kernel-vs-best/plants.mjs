@@ -31,7 +31,8 @@
 // that check's words, after the frame is made and before its check line or
 // any of its rounds: PK3's field write aimed at a field best does not
 // write, PK4's kernel follower applying nothing, and PK6's late batches
-// never applied. PK2's frame is PK1's code and check at fewer rows, and
+// never applied. Since the check of B10's fix round a second sits in PK6's
+// frame: its lag taken away, so the late side commits at once. PK2's frame is PK1's code and check at fewer rows, and
 // PK5 is read in PK1's frame, so PK1's plants stand for them.
 //
 // Run it after a change to `calls.mjs`, to `run.sh`, to the bench's forms
@@ -195,6 +196,11 @@ const PLANTS = [
       ],
     ],
     frame: { pin: 'PK6', check: 'PK6 check: ', round: 'PK6 round ', reason: 'a notice an ask taken' },
+  },
+  {
+    name: 'PK6\'s lag taken away, a lag of one batch, which is the commit at once',
+    edits: [[STEP, 'const LAG: usize = 4;', 'const LAG: usize = 1;']],
+    frame: { pin: 'PK6', check: 'PK6 check: ', round: 'PK6 round ', reason: 'the lag is not there' },
   },
 ];
 
