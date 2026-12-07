@@ -45,6 +45,7 @@ export type Code = string
 export const DONE = 0
 export const CONFLICT = 50
 export const ABSENT_ROW = 15
+export const BAD_SHAPE = 5
 export const TIMEOUT = 90
 export const UNKNOWN = 91
 export const WRONG_CLUSTER = 124

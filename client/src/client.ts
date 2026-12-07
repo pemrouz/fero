@@ -27,7 +27,7 @@ import { SLOTS, slotOfStep } from './codec/slot.ts'
 import { type Parts, versionText } from './codec/version.ts'
 import { Link } from './link.ts'
 import { Routes, notNow } from './route.ts'
-import { type Attempt, Stream, gapAgain, isLatest, leftOut, sessionId } from './session.ts'
+import { type Attempt, Stream, gapAgain, isLatest, leftOut, neverLogged, sessionId } from './session.ts'
 import { Ack, Handle, type Tally, bodyOf, encodeMark, encodeWrite, guardOf, hookOf, keyAtIssue, optsOf, stepBytes } from './write.ts'
 import { CALL_MS, callTarget, encodeCall, pastDeadline, unknownIsFinal } from './call.ts'
 import { isLens } from './lens.ts'
@@ -842,9 +842,9 @@ export class Client {
         this.#end(a, false, this.#refusal(a, ans, a.unsure ? 'unknown' : 'refused'), true)
         return
     }
-    // Another refusal: block 90's codes may have committed; so may an earlier copy, when a code
-    // the leader gives before it reads the stream (70 to 89, not now) answers a later one (pick 17).
-    const outcome = (ans.code >= 90 && ans.code < 100) || (a.unsure && ans.code >= 70 && ans.code < 90) ? 'unknown' : 'refused'
+    // Another refusal: block 90's codes may have committed; so may an earlier copy, when a refusal
+    // that adds no record (bad-shape, or 70 to 89, not now) answers a later one (pick 17).
+    const outcome = (ans.code >= 90 && ans.code < 100) || (a.unsure && neverLogged(ans.code)) ? 'unknown' : 'refused'
     this.#end(a, false, this.#refusal(a, ans, outcome), leftOut(sent.copy, a, ans.code))
   }
 

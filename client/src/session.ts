@@ -24,7 +24,7 @@ import { randomBytes } from './world.ts'
 import { type AskBody } from './codec/ask.ts'
 import { type Step } from './codec/change.ts'
 import { MARK_STREAM } from './codec/record.ts'
-import { ABSENT_ROW, CONFLICT, type AttemptName } from './error.ts'
+import { ABSENT_ROW, BAD_SHAPE, CONFLICT, type AttemptName } from './error.ts'
 
 /** Per resource and slot: what a stream keeps. Each list rises. */
 interface Slot { last: bigint, open: bigint[], made: bigint[] }
@@ -265,13 +265,21 @@ export const isLatest = (copy: number, a: Attempt): boolean =>
   rule('client-sessions.1', () => copy === a.copies - 1, true)
 
 /**
+ * Whether a refusal adds no record on any copy (the server page's 2.5): `bad-shape`, Node's
+ * answer for the kernel's `LEFT_OUT`, and a not-now code (70 to 89), which the leader gives
+ * before it reads the stream table.
+ */
+export const neverLogged = (code: number): boolean => code === BAD_SHAPE || (code >= 70 && code < 90)
+
+/**
  * Whether a refusal on `copy` was left out of the log, so its number is a hole: a first send's
  * refusal (`client-sessions.7`'s writer half), but a marked write's refusal on the row, which
- * is logged on every copy (`srchi-marks.6`). A refusal on a later copy is logged.
+ * is logged on every copy (`srchi-marks.6`); and on any copy a refusal never logged. Any other
+ * refusal on a later copy is logged.
  */
 export const leftOut = (copy: number, a: Attempt, code: number): boolean =>
-  // Off, a first send's refusal leaves no hole.
-  rule('client-sessions.7', () => copy === 0 && !(a.marked && (code === CONFLICT || code === ABSENT_ROW)), false)
+  // Off, no refusal leaves a hole.
+  rule('client-sessions.7', () => (copy === 0 && !(a.marked && (code === CONFLICT || code === ABSENT_ROW))) || neverLogged(code), false)
 
 /**
  * On `gap` for `a`, the attempts that go again with it, in order (`stream-numbers.6`'s writer
