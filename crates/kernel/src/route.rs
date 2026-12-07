@@ -28,7 +28,7 @@ use wire::Reader;
 use crate::effect::Reply;
 use crate::input::{Ask as Judged, Input};
 use crate::judge::LEFT_OUT;
-use crate::lead::{MOVED, NO_LEADER};
+use crate::lead::{MOVED, NO_LEADER, UNKNOWN};
 use crate::link::{self, BAD_SHAPE, VERSION};
 use crate::node::{Held, Node, NodeOut, SLOTS, SPLIT};
 
@@ -119,10 +119,13 @@ impl Node {
         let leader = h.leader.filter(|&l| l != self.me);
         // 6. Another leads, known, and the ask came from a client: forward
         // it once on the leader's member link.
+        // A copy whose forwarded message would pass the frame's cap is not
+        // forwarded, and goes to step 7.
         if self.links.role(link) == Some(Role::Client) {
             if let Some(to) = leader.and_then(|l| self.links.member(&self.cluster[ix(l)].id)) {
-                self.forward(to, link, flags, body, a, owed, number, group, out);
-                return;
+                if self.forward(to, link, flags, body, a, owed, number, group, out) {
+                    return;
+                }
             }
         }
         // 7. `route-forward.1`: refused at once, never dropped nor held.
@@ -197,6 +200,15 @@ impl Node {
             owed.map(|_| Reader::new(&check).check_answer().expect("kernel: a check's answer Node writes reads"));
         let a = Said { check: read, ..*said };
         put_answer(&mut msg, &a).expect("kernel: an answer fits a message");
+        // Only a relayed answer can pass the frame's cap: the leader's,
+        // with a long text or result, and the client's ask number and field
+        // 12 put on it. It goes back as `unknown`, never wrong when the copy
+        // may have been taken.
+        if !fits(&msg) {
+            msg.clear();
+            put_answer(&mut msg, &Said { check: read, ..self::said(a.ask, UNKNOWN) })
+                .expect("kernel: an answer fits a message");
+        }
         self.send(link, &msg, out);
         self.msg = msg;
         self.check = check;
@@ -233,7 +245,12 @@ impl Node {
     /// Puts `msg`, one whole message, in this step's frame to `link`, or in
     /// a new one when it would pass the frame's cap. One for a link that is
     /// not up goes nowhere.
+    ///
+    /// # Panics
+    /// When `msg` alone passes the frame's cap: a frame past it is never
+    /// sealed, and every caller checks with [`fits`] first.
     pub(crate) fn send(&mut self, link: u32, msg: &[u8], out: &mut NodeOut) {
+        assert!(fits(msg), "kernel: a message past the frame's cap is never sealed (server/DESIGN.md 2.5)");
         if !self.links.is_up(link) {
             return;
         }
@@ -259,6 +276,12 @@ impl Node {
             }
         }
     }
+}
+
+/// Whether `msg`, one whole message, fits a frame alone: a frame's body is
+/// at most the cap (SHAPES 7.1).
+pub(crate) fn fits(msg: &[u8]) -> bool {
+    len64(msg) <= u64::from(CAP)
 }
 
 /// The layout of every resource in 1a: group 0 holds slots 0 to 2,047,

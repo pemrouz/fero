@@ -1421,3 +1421,136 @@ fn n5_slot_table_3_off_bites() {
 fn n7_main_wake_1_off_bites() {
     bites("main-wake.1", "n_wake_once_the_main_thread_has_taken_since_the_last");
 }
+
+// The rows of S3's review (server/DESIGN.md 5.3, since S3's review): each
+// catches a mistake the rows above let through, or holds a fix the review
+// asked for.
+
+/// An `ASK` write's message: ask `ask`, a check when given, field 3
+/// `resource`, number `number`, floor `floor` and number before `before`
+/// in stream 5, and a write of `value` to `[part, "r"]`.
+#[allow(clippy::too_many_arguments)]
+fn ask_bytes(
+    ask: u64,
+    check: Option<(&str, u8, u64)>,
+    resource: [u8; 16],
+    number: u64,
+    floor: u64,
+    before: u64,
+    part: &str,
+    value: &[u8],
+) -> Vec<u8> {
+    let head = AskHead {
+        ask,
+        kind: AskKind::Write,
+        resource,
+        check: check.map(|(name, version, incarnation)| Check { name, version, incarnation }),
+        stream: 5,
+        number,
+        floor,
+        copy: 0,
+        time_left: 1000,
+        before,
+        stage: 0,
+        path: NO_PATH,
+        count: 1,
+    };
+    let mut out = Vec::new();
+    let at = begin_ask(&mut out, &head);
+    put_ask_write(&mut out, Type::Update, &[Step::Text(part), Step::Text("r")], &[], None, Some(value), Guard::None);
+    end_message(&mut out, at, 0).unwrap();
+    out
+}
+
+/// A message `make` writes, `cap` bytes long: `make` is given a length to
+/// fill, and the search moves it until the message is exactly `cap`.
+fn exactly(cap: usize, make: impl Fn(usize) -> Vec<u8>) -> Vec<u8> {
+    let mut len = cap - 200;
+    loop {
+        let m = make(len);
+        match m.len().cmp(&cap) {
+            core::cmp::Ordering::Equal => return m,
+            core::cmp::Ordering::Less => len += cap - m.len(),
+            core::cmp::Ordering::Greater => len -= m.len() - cap,
+        }
+    }
+}
+
+/// A client's write whose message is the frame's cap: ask number 5, no
+/// check.
+fn big_write() -> Vec<u8> {
+    let p = part(0);
+    exactly(usize::try_from(frame::CAP).unwrap(), |len| {
+        let mut v = Vec::new();
+        put_value(&mut v, &Value::Text("x".repeat(len)));
+        ask_bytes(5, None, id(), 1, 0, 0, &p, &v)
+    })
+}
+
+/// A follower that knows `PEER` leads group 0 and has forwarded 128 copies
+/// on member link 2, so its next ask number there takes two bytes; then a
+/// client's write alone in a frame at the cap. The frames it sent on link
+/// 2 in those two steps.
+fn over_cap() -> (T, Vec<Vec<u8>>) {
+    let mut t = T::cluster();
+    t.transfer(0);
+    t.member(2, PEER);
+    t.client(1);
+    let small: Vec<W> = (0..128u64).map(|k| W { stream: 100 + k, ..w(k, 0, 1).plain() }).collect();
+    assert_eq!(t.send(1, &small).len(), 128);
+    let mut to_leader = vec![t.frame_to(2)];
+    assert_eq!(t.frame(1, &framed(&big_write(), 1)), [], "the client's frame is at the cap, not past it");
+    to_leader.extend(t.out.frames.iter().filter(|(l, _)| *l == 2).map(|(_, f)| f.clone()));
+    (t, to_leader)
+}
+
+/// Finding 1 of S3's review: a forwarded copy never passes the frame's cap;
+/// one that would is refused at once, `moved` to the leader known, takes
+/// no ask number on the member link and keeps no entry.
+#[test]
+fn r19_a_copy_too_big_to_forward_is_refused_at_once() {
+    let (mut t, _) = over_cap();
+    for (link, f) in &t.out.frames {
+        assert_eq!(frame::read(f, frame::CAP).err(), None, "Node sent a frame past the cap on link {link}");
+    }
+    assert_eq!(t.sent(), [a(1, 5, MOVED).to("peer:2").sent()]);
+    // The next copy forwarded takes number 128: the refused one took none.
+    let next = t.send(1, &[W { stream: 300, ..w(6, 0, 1).plain() }]);
+    assert_eq!(next, [Sent::Q(Q { stream: 300, ..qq(2, 128, 1) })]);
+    t.done();
+}
+
+/// Finding 1's harm, seen from the leader: it takes every frame the
+/// follower sends on their member link, the copy after the 128th too, and
+/// keeps the link up.
+#[test]
+fn r19b_the_leader_keeps_the_member_link_up() {
+    let (mut t, mut to_leader) = over_cap();
+    assert_eq!(t.send(1, &[W { stream: 300, ..w(6, 0, 1).plain() }]).len(), 1);
+    to_leader.push(t.frame_to(2));
+    let mut p = T::peer();
+    p.gain(0, 1);
+    p.member(4, [1; 16]);
+    for f in &to_leader {
+        assert_eq!(p.frame(4, f), [], "the leader closed the member link");
+    }
+    assert_eq!(p.node.asks().count(), 1, "the leader read the copy after the 128th");
+    t.done();
+    p.done();
+}
+
+/// A relayed answer that would pass the frame's cap goes back as `unknown`,
+/// with field 12, never sealed past the cap.
+#[test]
+fn r19c_a_relayed_answer_past_the_cap_goes_back_as_unknown() {
+    let mut t = T::cluster();
+    t.transfer(0);
+    t.member(2, PEER);
+    t.client(1);
+    assert_eq!(t.send(1, &[w(7, 0, 1)]), [q(2, 0, 1)]);
+    // The leader's `moved` fills its frame to the cap with a long `where`.
+    let moved = exactly(usize::try_from(frame::CAP).unwrap(), |len| answer_msg(0, MOVED, None, Some(&"x".repeat(len))));
+    // That `where` names no server, so no leader is known after it.
+    assert_eq!(t.messages(2, &moved), [a(1, 7, UNKNOWN).hints(NONE).sent()]);
+    t.done();
+}

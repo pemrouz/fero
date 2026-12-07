@@ -23,6 +23,7 @@ use wire::num::ix64;
 use crate::lead::{MOVED, NO_LEADER, UNKNOWN};
 use crate::link::{Kept, Links};
 use crate::node::{Node, NodeOut};
+use crate::route::fits;
 
 /// One copy forwarded and waiting for its answer.
 #[derive(Debug)]
@@ -71,6 +72,9 @@ impl Node {
     /// number on that link, no check, the resource's id, and every other
     /// field as it came. Node forwards in the step it reads the ask, so it
     /// held it no time, and field 9 goes as it came (SHAPES 7.5 field 9).
+    /// Whether it forwarded: a copy whose message would pass the frame's
+    /// cap is not forwarded, takes no ask number and keeps no entry, and
+    /// its caller refuses it at once (server/DESIGN.md 2.5, step 6).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn forward(
         &mut self,
@@ -83,12 +87,10 @@ impl Node {
         resource: u64,
         group: u16,
         out: &mut NodeOut,
-    ) {
-        let Some(item) = a.item else { return };
+    ) -> bool {
+        let Some(item) = a.item else { return false };
         let id = self.resources[&resource].id;
-        let number = self.relays.next.entry(to).or_insert(0);
-        let n = *number;
-        *number += 1;
+        let n = self.relays.next.get(&to).copied().unwrap_or(0);
         self.msg.clear();
         let head = AskHead {
             ask: n,
@@ -107,13 +109,18 @@ impl Node {
         };
         let at = begin_ask(&mut self.msg, &head);
         put_item(&mut self.msg, &item);
-        end_message(&mut self.msg, at, 0).expect("kernel: a forwarded ask is as long as the one that came");
+        end_message(&mut self.msg, at, 0).expect("kernel: a forwarded ask's length fits its field");
+        if !fits(&self.msg) {
+            return false;
+        }
+        self.relays.next.insert(to, n + 1);
         let msg = core::mem::take(&mut self.msg);
         self.send(to, &msg, out);
         self.msg = msg;
         let deadline = self.now.saturating_add(a.time_left);
         let e = Relay { origin, ask: a.ask, owed, resource, group, deadline, body: body.to_vec(), flags };
         self.relays.entries.insert((to, n), e);
+        true
     }
 
     /// An `ANSWER` a member sent on `link`: to its relay entry, which it
