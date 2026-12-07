@@ -1550,7 +1550,9 @@ fn want_call(b: &Bench, seq: u64, number: u64, what: &str) -> Result<(), String>
 }
 
 /// Stream 1's kept answer for `number` at the log end: its code and its
-/// version. Done with no version is `skipped`.
+/// version. Done with no version is how a kept `skipped` shows here: no
+/// view holds the `skipped` flag itself, the model's or the kernel's, so
+/// a table reads the flag through the answer a copy gets (`call-copy`).
 fn end_kept(b: &Bench, number: u64) -> Option<(u8, Option<Version>)> {
     let mut found = None;
     b.g.log_end(&b.chunks, &mut |e| {
@@ -1635,7 +1637,10 @@ fn call_table(b: &mut Bench) -> Result<(), String> {
 /// It gets no answer while the take record has not committed, and
 /// `skipped` once it has, to the copy's own reply token and copy number;
 /// the copy taken gets nothing there. A copy judged after that commit is
-/// told `skipped` at once.
+/// told `skipped` at once. Each of those copies reads the answer the judge
+/// kept at the log end. After the apply, a loss and a gain put the log
+/// end back to the applied state, so a copy judged then reads the answer
+/// the apply kept, from the leader's tail rows: `skipped` still, at once.
 fn call_copy_table(b: &mut Bench) -> Result<(), String> {
     gain(b, 1);
     apply(b, 1, 1, &[]);
@@ -1667,7 +1672,18 @@ fn call_copy_table(b: &mut Bench) -> Result<(), String> {
     apply(b, 2, 1, &data);
     call(b, &c.copy(4));
     want_judged(b, &[Verdict::Repeat], &[skipped(1, 4)], "and after the apply")?;
-    want_up(b, &[], 1, "no copy went up")
+    want_up(b, &[], 1, "no copy went up")?;
+    // The answer the apply kept, read: the loss answers the call that
+    // runs, the gain builds the log end again from the applied state, and
+    // a copy judged then is answered from what the apply kept.
+    b.step(Input::Lost);
+    let got = now_to(b);
+    want(got == [(0, unknown(1, 0))], &format!("the loss answers the call that runs `unknown`: {got:?}"))?;
+    gain(b, 2);
+    call(b, &c.copy(5));
+    let what = "a copy after a loss and a gain is told `skipped` at once, from the answer the apply kept";
+    want_judged(b, &[Verdict::Repeat], &[skipped(1, 5)], what)?;
+    want_up(b, &[], 2, "and no call goes up in the new term")
 }
 
 /// E2, a call that meets `gap`: its number before is above the mark, so
