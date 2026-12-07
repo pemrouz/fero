@@ -362,6 +362,7 @@ One line per call the builder made under V5-40: what, which ids, and why. The ow
 - **2026-12-07:** The live link's server half is a new crate, `flow` (`no_std`, on `wire` and `rule`), called by the kernel's Node inside its step, so every frame and batch it takes is a Node input on the tape (`input-recorder.1`). The kernel crate gains `flow` as its one new dependency.
 - **2026-12-07:** Call 3 (open or close a subscription) comes into slice 1a, for the deriver's read of its source, and `flow` gains a log mode that ends `END expired`. A draft edit; no rule moves.
 - **2026-12-07:** One TypeScript marker file, `client/src/rule.ts`, and one clock-and-random file, `client/src/world.ts`, both imported by the server, since the client never imports the server.
+- **2026-12-07:** The clock lint (`tools/clock-lint.mjs`; spec/RECORDER.md 2.9, gate 22; TEST-02) is stricter than the page first drew it. It reads eight file endings, not four, and follows a linked folder. It also fails on `DateTimeFormat` and `Temporal`, on `new Function`, on `Math.random` reached another way, on a string whose whole text is one of its names, and on a `\u` escape in code. A rule may only tighten, so this is the builder's. Building it found two holes in `rule-scan`'s `mask`, which the lint reads code through: the code inside a template's `${ }` was read as text, and a stray quote hid every line after it. Both are fixed; the lint's `--selftest` holds the three cases that fail on the old `mask`, and `rule-scan` finds the same 36 sites as before.
 
 ## Open bugs
 
