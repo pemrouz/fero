@@ -887,7 +887,7 @@ const COPY_WORDS: [&str; 36] = [
 /// times, and why none of them is a second copy of a change. A word named
 /// more or fewer times than this, or one not listed, turns the scan red, so
 /// a new copy is seen, and is given its reason here or taken out.
-const COPY_SITES: [(&str, &str, usize, &str); 23] = [
+const COPY_SITES: [(&str, &str, usize, &str); 24] = [
     ("batch.rs", "Vec", 2, "the open batch's bytes, brought in and held"),
     ("batch.rs", "vec", 1, "the path that brings `Vec` in"),
     ("batch.rs", "put", 1, "`Open::put` itself, which writes one record"),
@@ -896,12 +896,13 @@ const COPY_SITES: [(&str, &str, usize, &str); 23] = [
     ("batch.rs", "put_u32", 2, "the seal's checksum, brought in and written after the records: four bytes, not a change"),
     ("bytelog.rs", "VecDeque", 2, "the log's items, brought in and held: numbers and spans"),
     ("bytelog.rs", "vec", 1, "the path that brings `Vec` in"),
-    ("bytelog.rs", "Vec", 4, "brought in, the log's bytes, and the check's two rooms to fold in"),
+    ("bytelog.rs", "Vec", 7, "brought in, the log's bytes, the check's room to fold in, and the kept folds: their list, each one's value, and the spare buffers (a list of them)"),
+    ("bytelog.rs", "push", 2, "a kept fold into its list, and a let-go fold's buffer onto the spares: no change's bytes"),
     (
         "bytelog.rs",
         "extend_from_slice",
-        4,
-        "the second copy of a change, only of a key whose row or record may hold bytes (DESIGN 2.5, outside CP2's frame), and the check's start value",
+        5,
+        "the second copy of a change, only of a key whose row or record may hold bytes (DESIGN 2.5, outside CP2's frame), the check's start value, and a later whole-row record's value met by a kept fold",
     ),
     ("bytelog.rs", "copy_within", 1, "the live bytes moved down once the dead front passes half the buffer"),
     ("bytelog.rs", "set_at", 2, "the check's fold of a logged field write, brought in and called"),

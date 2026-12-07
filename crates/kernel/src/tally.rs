@@ -90,6 +90,12 @@ pub struct Tally {
     /// row, and a drop's fold two more a record, its sequence read and set;
     /// a walk of every slot shows here, wherever it is made.
     pub slots_reached: u64,
+    /// Records of the bytes log a below-bytes check walked, counted in
+    /// the check (DESIGN 2.5, "the bound").
+    pub log_walked: u64,
+    /// Field changes of the bytes log a check folded, each a copy of the
+    /// row, counted in the check: once a record between two applies.
+    pub log_folded: u64,
     /// The tables records and batches touched, and the bytes they wrote
     /// outside the batch (CP9).
     pub touched: Touched,

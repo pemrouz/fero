@@ -1129,6 +1129,43 @@ mod counted {
         assert!(rooms.iter().all(|&r| r == rooms[0]), "the log's room moves: {rooms:?}");
         assert!(rooms[0] < 16_000, "the log's room passes a few records: {rooms:?}");
     }
+
+    /// The bound on a check's cost on a key with bytes (DESIGN 2.5, "the
+    /// bound"; found at B11b's review): the log keeps each checked key's
+    /// folded value, so n field writes to one key with bytes, judged
+    /// before an apply, fold each record once, not each record again at
+    /// every check (about n x n / 2 folds, each a copy of the row). Two
+    /// keys judged in turn walk each other's records once too. After an
+    /// apply the kept values go, and a key is folded in full once more.
+    #[test]
+    fn a_check_on_a_key_with_bytes_folds_each_record_once() {
+        let n = 400_u64;
+        let mut j = J::new();
+        let big = || Value::Bytes(vec![7; 1024]);
+        j.judge(&[set("x", &[], obj(&[("b", big())]), 1), set("y", &[], obj(&[("b", big())]), 2)]);
+        j.seal_and_apply(1, 9);
+        let t = j.g.tally();
+        for i in 0..n {
+            let row = if i % 2 == 0 { "x" } else { "y" };
+            j.judge(&[set(row, &["c"], Value::Int(i32::try_from(i).unwrap()), 1).stream(100 + i)]);
+        }
+        assert_eq!(u64::from(j.records()), n, "every write beside the bytes taken");
+        let (walked, folded) = (j.g.tally().log_walked - t.log_walked, j.g.tally().log_folded - t.log_folded);
+        assert!(folded < n, "{folded} folds for {n} writes: a record folded more than once");
+        assert!(walked < 2 * n, "{walked} records walked for {n} writes");
+        // Sealed and applied in part: what stays is folded in full once,
+        // then once a record again.
+        j.seal(2, 9);
+        j.commit(2);
+        j.apply(2);
+        for i in 0..n {
+            j.judge(&[set("x", &["d"], Value::Int(1), 1).stream(1000 + i)]);
+        }
+        let folded = j.g.tally().log_folded - t.log_folded;
+        assert!(folded < 3 * n, "{folded} folds in all: the kept value is folded once a record");
+        j.judge(&[set("x", &["b", "c"], Value::Int(1), 1).stream(5000)]);
+        assert_eq!(j.now(), [(1, 0, LEFT_OUT, None, None, false)], "below the bytes, still left out");
+    }
 }
 
 /// The values a seeded run writes: ints, the one NaN and -0, bytes, arrays

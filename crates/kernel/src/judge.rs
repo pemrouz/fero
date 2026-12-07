@@ -468,14 +468,14 @@ impl Group {
                         Spot::Overlay(o) => overlay.moved(o) == Some(r),
                         Spot::None => false,
                     };
-                    return log.below(mine, applied, path);
+                    return log.below(Spot::Row(r), mine, applied, path);
                 }
                 if !p.bytes_applied() {
                     return false;
                 }
                 matches!(leaf_at(p.value_in(big, &mut room), path), Err(Refused::Inherited))
             }
-            At::Overlay(o) => overlay.bytes(o) && log.below(|s| s == Spot::Overlay(o), None, path),
+            At::Overlay(o) => overlay.bytes(o) && log.below(Spot::Overlay(o), |s| s == Spot::Overlay(o), None, path),
             At::Hole(_) => false,
         }
     }

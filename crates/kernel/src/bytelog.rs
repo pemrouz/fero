@@ -14,10 +14,15 @@
 //! bytes is never logged, so the steady path copies nothing here.
 //!
 //! **What a check reads** ([`Log::below`]): the key's records, found by a
-//! walk of the whole log; a value folded from the last whole-row record
-//! among them, else from the applied value (or `{}`), with each later
-//! field change by `wire`'s edits; and `leaf_at` on that value at the
-//! write's path. Records of the key judged before its first logged one
+//! walk of the log; a value folded from the last whole-row record among
+//! them, else from the applied value (or `{}`), with each later field
+//! change by `wire`'s edits; and `leaf_at` on that value at the write's
+//! path. The log keeps the value it folded for each key it checked, and
+//! the last record it walked, so a later check of the key walks and folds
+//! only what was logged since: each record is folded once, one copy of
+//! the row, as the apply's own fold (DESIGN 2.5, "the bound", since B11b's
+//! fixes). The kept values go whenever a record leaves the log, so each
+//! key is folded in full at most once between two applies. Records of the key judged before its first logged one
 //! held no bytes on a value with none, and where bytes sit then depends
 //! only on the logged records, so the applied value is a sound start
 //! (DESIGN 2.5).
@@ -58,6 +63,19 @@ struct Item {
     value: (u64, u32),
 }
 
+/// A key's value as the log folded it at its last check.
+#[derive(Debug)]
+struct Kept {
+    /// Where the key sat: its place, or its overlay id.
+    key: Spot,
+    /// The place in the order judged of the last record in the log at
+    /// the check, if any: the fold holds every record of the key to it.
+    through: Option<u64>,
+    /// Whether the key is there in the folded value.
+    there: bool,
+    value: Vec<u8>,
+}
+
 /// The bytes log of one group.
 #[derive(Debug, Default)]
 pub(crate) struct Log {
@@ -67,9 +85,20 @@ pub(crate) struct Log {
     /// How many bytes were let go from the front of `bytes`, all told:
     /// an item's offsets count from the log's first byte ever.
     base: u64,
-    /// The fold's two buffers, kept from check to check.
-    cur: Vec<u8>,
+    /// Each checked key's folded value, until a record leaves the log.
+    kept: Vec<Kept>,
+    /// The buffers of kept values let go, for the next ones.
+    spare: Vec<Vec<u8>>,
+    /// The fold's second buffer, kept from check to check.
     next: Vec<u8>,
+    /// The tail's count of rows let go at the last follow.
+    popped: u64,
+    /// Records the checks walked, and field changes they folded (the
+    /// bound's counted test).
+    #[cfg(feature = "tally")]
+    pub(crate) walked: u64,
+    #[cfg(feature = "tally")]
+    pub(crate) folded: u64,
 }
 
 impl Log {
@@ -77,7 +106,9 @@ impl Log {
     #[cfg(feature = "tally")]
     pub(crate) fn room(&self) -> u64 {
         use crate::tally::cap;
-        cap(&self.items) + cap(&self.bytes) + cap(&self.cur) + cap(&self.next)
+        let kept: u64 = self.kept.iter().map(|k| cap(&k.value)).sum();
+        let spare: u64 = self.spare.iter().map(cap).sum();
+        cap(&self.items) + cap(&self.bytes) + cap(&self.next) + cap(&self.kept) + cap(&self.spare) + kept + spare
     }
 
     /// Logs a change just taken, whose tail row is the `at`th pushed, its
@@ -103,6 +134,12 @@ impl Log {
     /// tail's count of rows let go in the order judged, and at or past
     /// `pushed`, its count of rows pushed.
     pub(crate) fn follow(&mut self, popped: u64, pushed: u64) {
+        // Rows went: the applied value a kept fold started from may have
+        // moved, and an overlay id may name another key next.
+        if popped != self.popped || self.items.back().is_some_and(|i| i.at >= pushed) {
+            self.let_go_kept();
+        }
+        self.popped = popped;
         if self.items.is_empty() {
             return;
         }
@@ -139,36 +176,67 @@ impl Log {
         self.base += len64(&self.bytes);
         self.items.clear();
         self.bytes.clear();
+        self.let_go_kept();
+    }
+
+    /// Lets every kept value go, keeping its buffer.
+    fn let_go_kept(&mut self) {
+        for k in self.kept.drain(..) {
+            self.spare.push(k.value);
+        }
     }
 
     /// Whether a field write at `path` steps below bytes by a name that
-    /// is not an index or `length` at the log end of the key whose
-    /// records `mine` picks: its logged records folded, in order, on
+    /// is not an index or `length` at the log end of the key at `key`,
+    /// whose records `mine` picks: its logged records folded, in order, on
     /// `applied`, its applied value (`None` for no row), or on their last
-    /// whole-row record.
+    /// whole-row record; or, once the key was checked, on the value kept
+    /// from that check, with the records logged since.
     pub(crate) fn below<'s>(
         &mut self,
+        key: Spot,
         mine: impl Fn(Spot) -> bool,
         applied: Option<&[u8]>,
         path: impl FieldPath<'s>,
     ) -> bool {
-        let Log { items, bytes, base, cur, next } = self;
+        let Log { items, bytes, base, kept, spare, next, .. } = self;
         let span = |(at, len): (u64, u32)| &bytes[ix64(at - *base)..ix64(at - *base + u64::from(len))];
-        let start = items.iter().rposition(|i| mine(i.spot) && i.whole);
-        cur.clear();
-        let mut there = true;
-        match start {
-            Some(k) if items[k].remove => there = false,
-            Some(k) => cur.extend_from_slice(span(items[k].value)),
-            None => cur.extend_from_slice(applied.unwrap_or(&EMPTY)),
-        }
-        for i in items.iter().skip(start.map_or(0, |k| k + 1)) {
-            if !mine(i.spot) || i.whole {
+        let (k, from) = match kept.iter().position(|e| e.key == key) {
+            // Kept: only the records past the last one walked.
+            Some(k) => (k, items.partition_point(|i| Some(i.at) <= kept[k].through)),
+            None => {
+                let start = items.iter().rposition(|i| mine(i.spot) && i.whole);
+                let mut value = spare.pop().unwrap_or_default();
+                value.clear();
+                let mut there = true;
+                match start {
+                    Some(s) if items[s].remove => there = false,
+                    Some(s) => value.extend_from_slice(span(items[s].value)),
+                    None => value.extend_from_slice(applied.unwrap_or(&EMPTY)),
+                }
+                kept.push(Kept { key, through: None, there, value });
+                (kept.len() - 1, start.map_or(0, |s| s + 1))
+            }
+        };
+        let e = &mut kept[k];
+        for i in items.range(from..) {
+            #[cfg(feature = "tally")]
+            {
+                self.walked += 1;
+            }
+            if !mine(i.spot) {
                 continue;
             }
-            // A whole-row record after the start is not one of the key's;
-            // a field change on a row not there changes nothing.
-            if !there {
+            if i.whole {
+                e.there = !i.remove;
+                e.value.clear();
+                if e.there {
+                    e.value.extend_from_slice(span(i.value));
+                }
+                continue;
+            }
+            // A field change on a row not there changes nothing.
+            if !e.there {
                 continue;
             }
             let steps = match Reader::new(span(i.path)).steps() {
@@ -176,13 +244,19 @@ impl Log {
                 Err(why) => panic!("kernel: a field path the bytes log holds does not read: {why:?}"),
             };
             next.clear();
-            let done = if i.remove { remove_at(cur, steps, next) } else { set_at(cur, steps, span(i.value), next) };
+            let done =
+                if i.remove { remove_at(&e.value, steps, next) } else { set_at(&e.value, steps, span(i.value), next) };
+            #[cfg(feature = "tally")]
+            {
+                self.folded += 1;
+            }
             // A change the fold refuses changes nothing, as at the apply.
             if let Ok(Edit::Changed) = done {
-                core::mem::swap(cur, next);
+                core::mem::swap(&mut e.value, next);
             }
         }
-        there && matches!(leaf_at(cur, path), Err(Refused::Inherited))
+        e.through = items.back().map(|i| i.at);
+        e.there && matches!(leaf_at(&e.value, path), Err(Refused::Inherited))
     }
 }
 
