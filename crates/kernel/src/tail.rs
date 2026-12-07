@@ -75,7 +75,8 @@ pub(crate) enum Kind {
     Remove,
     /// A remove of nothing: an outcome with no change (`judged-writes.4`).
     Nothing,
-    /// A resend's refusal, logged with its code (`client-sessions.7`).
+    /// A resend's refusal, logged with its code (`client-sessions.7`), or
+    /// a deriver's marked write's on any copy (`srchi-marks.6`).
     Refusal(u8),
     /// A deriver's bare mark: no key, no place and no change, only its
     /// slot and numbers (`srchi-marks.12`).
@@ -199,7 +200,7 @@ impl Tail {
     /// goes at once when its rule is off.
     pub(crate) fn push(&mut self, mut row: Row, reply: Reply, copy: u64, fx: &mut Effects) {
         let waits = match row.kind {
-            // A resend's refusal leaves once its record has committed.
+            // A logged refusal leaves once its record has committed.
             // Off, it goes at once (the leader-path page's plant X5).
             Kind::Refusal(_) => rule!("writer-judging.2", true, off = false),
             // A taken write's answer, a remove of nothing's and a bare

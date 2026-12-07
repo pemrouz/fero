@@ -25,8 +25,9 @@
 //! Stage M's M2 and M3 add the deriver's design's kernel rows (its 5.4), a
 //! deriver's marked writes and bare marks through the same door. Their
 //! events are named `KM1` to `KM7`, so they do not clash with the
-//! leader-path page's planted mistakes M1 to M7; `KM3`, a marked write's
-//! refusal on a first send, is not written while `srchi-marks.6` waits.
+//! leader-path page's planted mistakes M1 to M7. `KM3`, a marked write's
+//! refusal on a first send, came once the owner read `client-sessions.7`
+//! as a limit (V5-49 item 5) and `srchi-marks.6` was built.
 
 use alloc::format;
 use alloc::string::String;
@@ -41,7 +42,9 @@ use kernel::{Answer, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, R
 use wire::ask::{begin_ask, put_ask_marked_write, put_ask_write, AskHead, AskKind, AskParts, Guard, Item, NO_PATH};
 use wire::batch::{begin, seal, Head};
 use wire::change::{put_change, put_steps, Step, Type};
-use wire::record::{put_change_record, put_outcome_record, Body, Numbers, Outcome, HAS_MARK, MARK_STREAM};
+use wire::record::{
+    put_change_record, put_outcome_record, Body, Numbers, Outcome, HAS_MARK, KIND_OUTCOME, MARK_STREAM,
+};
 use wire::slot::slot_of;
 use wire::value::{put_value, Value};
 use wire::{Keys, Reader, Version};
@@ -87,7 +90,7 @@ pub struct Table {
 
 /// Every table, in the page's order of events, then the deriver's
 /// design's kernel rows.
-pub const TABLES: [Table; 21] = [
+pub const TABLES: [Table; 22] = [
     Table { name: "asks", event: "E2", run: asks },
     Table { name: "judge", event: "E4", run: judge_table },
     Table { name: "seal", event: "E5", run: seal_table },
@@ -105,6 +108,7 @@ pub const TABLES: [Table; 21] = [
     Table { name: "reads", event: "E13", run: reads_table },
     Table { name: "mark-write", event: "KM1", run: mark_write },
     Table { name: "mark-repeat", event: "KM2", run: mark_repeat },
+    Table { name: "mark-refused", event: "KM3", run: mark_refused },
     Table { name: "mark-bare", event: "KM4", run: mark_bare },
     Table { name: "mark-left-out", event: "KM5", run: mark_left_out },
     Table { name: "marks-of", event: "KM6", run: marks_of },
@@ -1673,6 +1677,91 @@ fn mark_repeat(b: &mut Bench) -> Result<(), String> {
     want(mark_in(b, p_slot(), deriver(7), false) == Some(n3), "the mark stays at the newest number")
 }
 
+/// KM3 (`srchi-marks.6`, by V5-49 item 5): a deriver's marked write
+/// refused on the row is logged on its first send too, an outcome record
+/// with bit 6 that raises the mark, so its answer waits for the commit; an
+/// unmarked write's first-send refusal beside it is still left out. A copy
+/// before the commit waits on the kept refusal, one after it gets the
+/// refusal at once, and once the reader's floor passes it, `skipped`. A
+/// follower's apply of the same bytes gives the leader's tables, and a
+/// resend is logged as before.
+fn mark_refused(b: &mut Bench) -> Result<(), String> {
+    let mut f = Bench::new();
+    gain(b, 1);
+    for g in [&mut *b, &mut f] {
+        apply(g, 1, 1, &[]);
+    }
+    let p = p_slot();
+    let (n1, n2, n3, n4, n5) = (3 * 256, 4 * 256, 4 * 256 + 1, 5 * 256, 6 * 256);
+    let refusal = HAS_MARK | (KIND_OUTCOME << 2);
+    judge(b, &[marked("x", Value::Int(1), n1, 0)]);
+    let (_, e2) = seal_through(b, 2, 1, 1);
+    // A stale guard and a field write to a row not there, each first sent.
+    let stale = marked("x", Value::Int(2), n2, n1).guard(0);
+    let absent = Ask { path: &["a"], ..marked("y", Value::Int(3), n3, n2) };
+    judge(b, core::slice::from_ref(&stale));
+    want_judged(b, &[Verdict::Conflict(version(1))], &[], "a marked write's stale guard, first sent")?;
+    let got = open_records(b, "the open batch")?;
+    let what = format!("one refusal record, bit 6 set, the reader's stream and number: {got:?}");
+    want(got == [(refusal, KIND_OUTCOME, deriver(7), n2, None)], &what)?;
+    want(mark_in(b, p, deriver(7), false) == Some(n2), "the refusal raised the mark at the log end")?;
+    let conflict = |copy: u64| (n2, copy, CONFLICT, None, Some(1), false);
+    want(waiting(b) == [conflict(0)], "its answer waits for its record's commit")?;
+    judge(b, core::slice::from_ref(&absent));
+    let what = "a marked field write to a row not there, first sent";
+    want_judged(b, &[Verdict::Refused(ABSENT_ROW)], &[], what)?;
+    let got = open_records(b, "the open batch")?;
+    let what = format!("a second refusal record: {got:?}");
+    want(got.get(1) == Some(&(refusal, KIND_OUTCOME, deriver(7), n3, None)), &what)?;
+    want(mark_in(b, p, deriver(7), false) == Some(n3) && end_row(b, "y").is_none(), "the mark raised, no row")?;
+    let absent_row = |copy: u64| (n3, copy, ABSENT_ROW, None, None, false);
+    // An unmarked write's stale guard, first sent, is still left out.
+    judge(b, &[set("x", &[], Value::Int(9), 1).guard(0)]);
+    want_judged(b, &[Verdict::Conflict(version(1))], &[], "an unmarked write's stale guard, first sent")?;
+    want(records(b) == 2 && end_mark(b).is_none(), "it is left out of the log, with no mark on its stream")?;
+    judge(b, &[stale.clone().copy(1)]);
+    want_judged(b, &[Verdict::Repeat], &[], "a copy of the refused write before the commit")?;
+    want(records(b) == 2, "a copy puts no record")?;
+    let plain = (1, 0, CONFLICT, None, Some(1), false);
+    let before = waiting(b);
+    let what = format!("every answer waits, in the order judged: {before:?}");
+    want(before == [conflict(0), absent_row(0), plain, conflict(1)], &what)?;
+    let (sent, e3) = seal_through(b, 3, 1, 2);
+    want(sent == before, &format!("the commit sends them in that order: {sent:?}"))?;
+    want(mark_in(b, p, deriver(7), true) == Some(n3), "the applied mark is the second refusal's")?;
+    let kept: Vec<(u64, u8, Option<u64>)> = table_of(b)
+        .iter()
+        .filter_map(|t| match t {
+            TableItem::Kept { stream, number, code, current, .. } if *stream == deriver(7) => {
+                Some((*number, *code, current.map(|v| v.seq())))
+            }
+            _ => None,
+        })
+        .collect();
+    let what = format!("the applied kept answers: the write's, then both refusals: {kept:?}");
+    want(kept == [(n1, 0, None), (n2, CONFLICT, Some(1)), (n3, ABSENT_ROW, None)], &what)?;
+    want_rows(b, &[("x", 1, Value::Int(1))], "the refusals change no row")?;
+    apply(&mut f, 2, 1, &e2);
+    apply(&mut f, 3, 1, &e3);
+    want(table_of(&f) == table_of(b) && rows_of(&f) == rows_of(b), "the follower's tables and rows are the leader's")?;
+    // After the commit, a copy gets the kept refusal at once.
+    judge(b, &[stale.clone().copy(2), absent.clone().copy(1)]);
+    let what = "copies after the commit get the kept refusals at once";
+    want_judged(b, &[Verdict::Repeat, Verdict::Repeat], &[conflict(2), absent_row(1)], what)?;
+    want(records(b) == 0, "no record for a copy")?;
+    judge(b, &[marked("z", Value::Int(4), n4, n3).floor(n3)]);
+    want_judged(b, &[Verdict::Taken(version(4))], &[], "a write whose floor passes the first refusal")?;
+    judge(b, &[stale.copy(3), absent.copy(2)]);
+    let what = "below the floor the first is `skipped`; the second is still kept";
+    want_judged(b, &[Verdict::Repeat, Verdict::Repeat], &[absent_row(2)], what)?;
+    want_waiting(b, &[(n2, 3, 0, None, None, true)], "`skipped` rests on the open batch")?;
+    // A resend whose first send never came is logged, as before.
+    judge(b, &[marked("x", Value::Int(5), n5, n4).guard(0).copy(1)]);
+    want_judged(b, &[Verdict::Conflict(version(1))], &[], "a resend's stale guard")?;
+    want(records(b) == 2 && mark_in(b, p, deriver(7), false) == Some(n5), "a resend's refusal is logged")?;
+    want_waiting(b, &[(n5, 1, CONFLICT, None, Some(1), false)], "and its answer waits for the commit")
+}
+
 /// KM4: a bare mark (`srchi-marks.12`) is a record of its own, kind 2 with
 /// bit 6, its slot and its numbers, and no key. A number before above its
 /// mark is `gap`; a copy waits on its kept answer, done with no version,
@@ -1905,7 +1994,7 @@ mod tests {
         let events = ["E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10", "E11", "E12", "E13"];
         // The deriver's design's kernel rows (its 5.4), named apart from
         // the leader-path page's planted mistakes M1 to M7.
-        let events = [&events[..], &["KM1", "KM2", "KM4", "KM5", "KM6", "KM7"]].concat();
+        let events = [&events[..], &["KM1", "KM2", "KM3", "KM4", "KM5", "KM6", "KM7"]].concat();
         for (k, t) in TABLES.iter().enumerate() {
             assert!(events.contains(&t.event), "table {} names {}", t.name, t.event);
             assert!(TABLES[..k].iter().all(|o| o.name != t.name), "two tables are named {}", t.name);

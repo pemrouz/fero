@@ -79,13 +79,13 @@ fn the_scripts_run_on_the_kernels_path_with_no_plant() {
 fn the_event_tables_are_green_and_a_rule_no_marker_holds_does_not_bite() {
     let (code, out) = run(&["kernel-events"]);
     assert_eq!(code, Some(0));
-    assert!(out.ends_with("ok kernel-events: 21 of 21 tables green\n"), "{out}");
+    assert!(out.ends_with("ok kernel-events: 22 of 22 tables green\n"), "{out}");
     // No marker holds this id, so switched off it changes nothing: no table
     // goes red, and the run says the rule does not bite.
     let (code, out) = run(&["kernel-events", "--off", "no-such-rule.1"]);
     assert_eq!(code, Some(1));
     assert!(out.contains("table new-copy (E12): green, and green with no-such-rule.1 off\n"), "{out}");
-    assert!(out.ends_with("FAIL kernel-events --off no-such-rule.1: no table goes red, of 21\n"), "{out}");
+    assert!(out.ends_with("FAIL kernel-events --off no-such-rule.1: no table goes red, of 22\n"), "{out}");
 }
 
 #[test]
@@ -99,7 +99,9 @@ fn each_rule_step_b4_marks_bites_in_the_apply_tables() {
     // loss's red as well, since each applies a batch and reads the rows
     // after: 6. Since step B8 the take's three tables apply and read the
     // notices or the rows after, and each goes red with each of the three
-    // off: 7, 8 and 9.
+    // off: 7, 8 and 9. Since `srchi-marks.6` was built, the table of a
+    // deriver's refusals reads a leader's rows after its apply too, so
+    // `row-store.1` turns 10 red.
     for id in ["fold-all.1", "row-version.1", "row-store.1"] {
         let (code, out) = run(&["kernel-events", "--off", id]);
         assert_eq!(code, Some(0), "{out}");
@@ -113,10 +115,10 @@ fn each_rule_step_b4_marks_bites_in_the_apply_tables() {
         let reds = match id {
             "fold-all.1" => 7,
             "row-version.1" => 8,
-            _ => 9,
+            _ => 10,
         };
         assert!(
-            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 21 tables red\n")),
+            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 22 tables red\n")),
             "{id}: {out}"
         );
     }
@@ -203,7 +205,7 @@ fn each_rule_step_b7_marks_bites_in_its_events_table() {
         assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
         let reds = tables.len();
         assert!(
-            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 21 tables red\n")),
+            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 22 tables red\n")),
             "{id}: {out}"
         );
     }
@@ -221,32 +223,48 @@ fn each_rule_step_b8_marks_bites_in_its_events_table() {
         assert_eq!(code, Some(0), "{out}");
         assert!(out.contains(&format!("table {table}: green, and red with {id} off: ")), "{id}: {out}");
         assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
-        assert!(out.ends_with(&format!("ok kernel-events --off {id}: it bites: 1 of 21 tables red\n")), "{id}: {out}");
+        assert!(out.ends_with(&format!("ok kernel-events --off {id}: it bites: 1 of 22 tables red\n")), "{id}: {out}");
     }
 }
 
 #[test]
 fn each_rule_stage_m_marks_bites_in_the_deriver_s_tables() {
-    // Stage M's M2 and M3 markers, and the sites they gave older ids
-    // (the deriver's design, 5.4 gate 10), each switched off, and the
-    // deriver's tables that go red. The leader-path world sends no marked
-    // write and no bare mark, so `lead-plants` cannot reach these sites:
-    // the tables are their gate. A new copy stays green.
-    let ids: [(&str, &[&str]); 5] = [
-        ("srchi-marks.12", &["mark-bare (KM4)", "marks-of (KM6)", "mark-new-leader (KM7)"]),
-        ("srchi-marks.14", &["marks-of (KM6)"]),
-        ("stream-numbers.6", &["mark-bare (KM4)"]),
-        ("stream-numbers.7", &["mark-repeat (KM2)", "mark-bare (KM4)", "mark-new-leader (KM7)"]),
-        ("writer-judging.10", &["mark-write (KM1)", "mark-bare (KM4)", "mark-new-leader (KM7)"]),
+    // Stage M's M2 and M3 markers, `srchi-marks.6` since the owner's answer
+    // on card 0011 (V5-49 item 5), and the sites they gave older ids (the
+    // deriver's design, 5.4 gate 10), each switched off, the deriver's
+    // tables that go red, and how many tables go red in all. The leader-path
+    // world sends no marked write and no bare mark, so `lead-plants` cannot
+    // reach these sites: the tables are their gate. `client-sessions.7`
+    // shares `srchi-marks.6`'s expression, and with it off KM3's unmarked
+    // first send is logged. A new copy stays green.
+    let ids: [(&str, &[&str], usize); 7] = [
+        ("srchi-marks.6", &["mark-refused (KM3)"], 1),
+        ("client-sessions.7", &["mark-refused (KM3)"], 6),
+        ("srchi-marks.12", &["mark-bare (KM4)", "marks-of (KM6)", "mark-new-leader (KM7)"], 3),
+        ("srchi-marks.14", &["marks-of (KM6)"], 1),
+        ("stream-numbers.6", &["mark-bare (KM4)"], 4),
+        (
+            "stream-numbers.7",
+            &["mark-repeat (KM2)", "mark-refused (KM3)", "mark-bare (KM4)", "mark-new-leader (KM7)"],
+            8,
+        ),
+        (
+            "writer-judging.10",
+            &["mark-write (KM1)", "mark-refused (KM3)", "mark-bare (KM4)", "mark-new-leader (KM7)"],
+            13,
+        ),
     ];
-    for (id, tables) in ids {
+    for (id, tables, reds) in ids {
         let (code, out) = run(&["kernel-events", "--off", id]);
         assert_eq!(code, Some(0), "{out}");
         for table in tables {
             assert!(out.contains(&format!("table {table}: green, and red with {id} off: ")), "{id}: {out}");
         }
         assert!(out.contains(&format!("table new-copy (E12): green, and green with {id} off\n")), "{id}: {out}");
-        assert!(out.contains(&format!("ok kernel-events --off {id}: it bites: ")), "{id}: {out}");
+        assert!(
+            out.ends_with(&format!("ok kernel-events --off {id}: it bites: {reds} of 22 tables red\n")),
+            "{id}: {out}"
+        );
     }
 }
 

@@ -49,10 +49,13 @@
 //! record, and its answer rests on the log end it was judged on (DESIGN
 //! 2.5): the open batch if it holds records, else the newest batch not yet
 //! committed, else it goes at once; a resend's is logged as an outcome
-//! record. A `skipped` rests the same way. Each record taken pushes a tail
-//! row, whose answer waits for its batch's commit (`tail.rs`), and its
-//! kept answer names that batch until the commit names its entry. A repeat
-//! whose kept answer has not committed waits on it (`stream-numbers.8`).
+//! record. A deriver's marked write refused on the row is logged on every
+//! copy, its first send too, so it raises the mark (`srchi-marks.6`; the
+//! deriver's design, 2.9). A `skipped` rests the same way. Each record
+//! taken pushes a tail row, whose answer waits for its batch's commit
+//! (`tail.rs`), and its kept answer names that batch until the commit
+//! names its entry. A repeat whose kept answer has not committed waits on
+//! it (`stream-numbers.8`).
 use rule::rule;
 use wire::ask::{check_mark, AskParts, Guard, Item, Write};
 use wire::change::Type;
@@ -341,7 +344,8 @@ impl Group {
 
     /// A final refusal by `code` of `ask`, whose item is the write `w`;
     /// `current` is the row's log-end version, which a `conflict` names. A
-    /// first send's leaves no record; a resend's is logged.
+    /// first send's leaves no record; a resend's is logged, and so is a
+    /// deriver's marked write's on any copy (`srchi-marks.6`).
     #[allow(clippy::too_many_arguments)]
     fn refuse(
         &mut self,
@@ -361,13 +365,13 @@ impl Group {
             Some(v) => Verdict::Conflict(v),
             None => Verdict::Refused(code),
         };
-        // A first send's refusal is left out of the log. Off, every
-        // refusal is logged. This one expression is where `srchi-marks.6`'s
-        // term would join, a marked write's refusal on the row logged on
-        // every copy (the deriver's design, 2.9's `refuse` row): it waits on
-        // the owner's answer to card 0011, question 5. Until then a marked
-        // write's refusal is placed as any write's.
-        let logged = rule!("client-sessions.7", ask.parts.copy != 0, off = true);
+        // A deriver's marked write refused on the row is logged on every
+        // copy, the first included, so its mark commits with the refusal
+        // (`left_out` let through a bit 6 only on a bit-63 stream). Off, it
+        // is logged as a plain refusal. Any other first send's refusal is
+        // left out of the log. Off, every refusal is logged.
+        let logged = rule!("srchi-marks.6", w.marked, off = false)
+            || rule!("client-sessions.7", ask.parts.copy != 0, off = true);
         if !logged {
             self.rest(answer(ask, code, None, current, false), fx);
             judged(fx, verdict, None, mark);
