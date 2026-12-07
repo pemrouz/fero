@@ -24,8 +24,8 @@
 //!
 //! **When a record goes** ([`Log::follow`]): when the tail lets its row go,
 //! by the tail's two counts: a record whose row was popped goes from the
-//! front, one whose row was dropped from the back. A loss and a gain empty
-//! the log.
+//! front, one whose row was dropped from the back. A loss empties the log,
+//! so a gain finds it empty.
 
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
@@ -129,7 +129,12 @@ impl Log {
         }
     }
 
-    /// Lets every record go: a loss, a gain, or a drop before its fold.
+    /// Whether it holds no record.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    /// Lets every record go: a loss, or a drop before its fold.
     pub(crate) fn clear(&mut self) {
         self.base += len64(&self.bytes);
         self.items.clear();

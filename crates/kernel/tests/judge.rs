@@ -672,6 +672,88 @@ fn a_gain_folds_bytes_judged_in_the_tail() {
     assert_eq!(j.records(), 3);
 }
 
+/// Seals the open batch with no place in the log yet, and drops it, with
+/// `tail` the entries past the applied state (DESIGN 2.7).
+fn seal_and_drop(j: &mut J, tail: &[Entry<'_>]) {
+    j.g.step(&mut j.c, Input::Seal { clock: 9 }, &mut j.fx);
+    let _ = core::mem::take(&mut j.fx.batch);
+    j.g.step(&mut j.c, Input::Dropped { target: None, tail }, &mut j.fx);
+}
+
+/// A drop lets the dropped batch's records leave the bytes log, and its
+/// fold of the tail logs the rest again (DESIGN 2.5, 2.7; found at B11b's
+/// review): a record of the dropped batch that stayed would make the judge
+/// read bytes the log end no longer holds, and leave out a legal write.
+#[test]
+fn a_drop_lets_the_dropped_batchs_bytes_go() {
+    let mut j = J::new();
+    j.judge(&[set("x", &[], obj(&[]), 1)]);
+    j.seal_and_apply(1, 9);
+    j.judge(&[set("x", &["b"], Value::Bytes(vec![1]), 2)]);
+    assert_eq!(j.records(), 1);
+    seal_and_drop(&mut j, &[]);
+    // x is `{}` at the log end. A logged record of x makes the judge read
+    // the log; a write below where the dropped bytes were is taken.
+    j.judge(&[set("x", &["d"], Value::Bytes(vec![2]), 1).stream(20)]);
+    j.judge(&[set("x", &["b", "c"], Value::Int(1), 1).stream(21)]);
+    assert_eq!((j.now(), j.records()), (vec![], 2), "x has no b at the log end: a write below it is taken");
+    // A key only the dropped batch held leaves the overlay, and its id
+    // may name another key next: that key must not read the dropped
+    // bytes as its own.
+    j.judge(&[set("q", &[], obj(&[("b", Value::Bytes(vec![1]))]), 1).stream(30)]);
+    seal_and_drop(&mut j, &[]);
+    j.judge(&[set("r", &[], obj(&[]), 1).stream(31), set("r", &["d"], Value::Bytes(vec![1]), 1).stream(32)]);
+    j.judge(&[set("r", &["b", "c"], Value::Int(1), 1).stream(33)]);
+    assert_eq!((j.now(), j.records()), (vec![], 3), "r has no b at the log end: taken");
+}
+
+/// A drop with a tail: the batch still in the log is folded and logged
+/// again, the dropped one is gone (DESIGN 2.5, 2.7).
+#[test]
+fn a_drop_with_a_tail_logs_the_tails_bytes_again() {
+    let mut j = J::new();
+    j.judge(&[set("x", &[], obj(&[]), 1)]);
+    j.seal_and_apply(1, 9);
+    j.judge(&[set("x", &["b"], Value::Bytes(vec![1]), 2)]);
+    j.seal(2, 9);
+    j.judge(&[set("x", &["b"], obj(&[]), 3), set("x", &["e"], Value::Bytes(vec![1]), 4)]);
+    let (_, data) = j.entries.pop().unwrap();
+    seal_and_drop(&mut j, &[Entry { index: 2, term: 1, data: &data }]);
+    // At the log end x is `{b: bytes}`: entry 2 stays, the batch that put
+    // `{}` over the bytes and the bytes at e is gone.
+    j.judge(&[
+        set("x", &["c"], Value::Int(1), 1).stream(20),
+        set("x", &["e", "f"], Value::Int(1), 1).stream(21),
+        set("x", &["b", "c"], Value::Int(1), 1).stream(22),
+    ]);
+    assert_eq!(j.now(), [(1, 0, LEFT_OUT, None, None, false)], "below b's bytes, left out");
+    assert_eq!(j.records(), 2, "beside them, and below e, which the drop took away, taken");
+}
+
+/// A loss empties the bytes log, and a gain with no tail starts with it
+/// empty (DESIGN 2.5): a record of the lost term that stayed would make
+/// the new term's judge read bytes no log end holds.
+#[test]
+fn a_loss_then_a_gain_with_no_tail_forgets_the_lost_bytes() {
+    let mut j = J::new();
+    j.judge(&[set("x", &[], obj(&[]), 1)]);
+    j.seal_and_apply(1, 9);
+    j.judge(&[set("x", &["b"], Value::Bytes(vec![1]), 2)]);
+    seal_with_no_place(&mut j);
+    j.g.step(&mut j.c, Input::Lost, &mut j.fx);
+    j.g.step(&mut j.c, Input::Gained { term: 3, tail: &[] }, &mut j.fx);
+    j.judge(&[set("x", &["d"], Value::Bytes(vec![2]), 1).stream(20)]);
+    j.judge(&[set("x", &["b", "c"], Value::Int(1), 1).stream(21)]);
+    assert_eq!((j.now(), j.records()), (vec![], 2), "x has no b at the log end: taken");
+}
+
+/// Seals the open batch and leaves it with no place in the log, as a
+/// leader that loses its term before the append.
+fn seal_with_no_place(j: &mut J) {
+    j.g.step(&mut j.c, Input::Seal { clock: 9 }, &mut j.fx);
+    let _ = core::mem::take(&mut j.fx.batch);
+}
+
 #[test]
 fn a_write_that_would_nest_past_60_is_left_out() {
     // A whole row 60 deep is taken; a field write adds an object for each

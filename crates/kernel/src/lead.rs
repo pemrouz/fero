@@ -89,8 +89,8 @@ impl Group {
     ///
     /// # Panics
     /// On a copy that leads already ([`crate::Input::Lost`] comes first),
-    /// while an answer waits on a record judged before the gain, and at
-    /// each fault the fold of an entry names (`batch-checksum.1`, a head
+    /// while an answer waits on a record judged before the gain or a
+    /// record stays in the bytes log, and at each fault the fold of an entry names (`batch-checksum.1`, a head
     /// that does not match, an insert, a call taken).
     pub(crate) fn gained(&mut self, c: &mut Chunks, term: u64, tail: &[Entry<'_>]) {
         assert!(
@@ -107,7 +107,10 @@ impl Group {
         );
         // A loss left no tail row, unless `row-store.9` was switched off.
         self.tail.clear();
-        self.log.clear();
+        // A copy starts with the bytes log empty and a loss empties it, so
+        // a gain finds it empty: a record of a lost term never reaches the
+        // new term's judge (DESIGN 2.5).
+        assert!(self.log.is_empty(), "kernel: a gain of term {term} finds records in the bytes log; a loss empties it");
         self.reset_end(c, true);
         self.fold_tail(c, tail);
         self.term = Some(term);
