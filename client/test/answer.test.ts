@@ -1023,7 +1023,7 @@ test('a write the hook took goes out later on a reader\'s stream with its number
   assert.equal(f.set([keyIn(0), 'n'], 7, { from: e }), 'held')
   const w = took as unknown as Issued
   assert.deepEqual(w.text, [keyIn(0), 'n'])
-  assert.equal(w.body.kind === 'item' ? w.body.marked : null, false, 'the hook\'s encode is unmarked')
+  assert.equal(w.body.kind === 'item' ? w.body.marked : null, true, 'the hook\'s encode is marked: only a deriver\'s e carries a hook')
   await settle()
   const n = s.got.length
   const st = s.client.stream(MARK_STREAM | 0x123n)
@@ -1035,13 +1035,31 @@ test('a write the hook took goes out later on a reader\'s stream with its number
   assert.equal(ask.item?.kind === 'write' ? ask.item.write.marked : null, true, 'bit 6')
   await answer(s, s.last(), { version: { epoch: 0, seq: 2 } })
   assert.deepEqual((await h).key, [keyIn(0), 'n'])
-  // On a plain caller's stream it goes unmarked; on another resource it is refused.
-  const plain = s.client.stream(0x55n)
-  s.client.writeGiven(res, w, { stream: plain, number: 4n })
-  await settle()
-  const p = s.last().ask.item
-  assert.equal(p?.kind === 'write' ? p.write.marked : null, false)
+  // A plain stream, or another resource, is refused.
+  assert.throws(() => s.client.writeGiven(res, w, { stream: s.client.stream(0x55n), number: 4n }), /a deriver's stream/)
   assert.throws(() => s.client.writeGiven(s.client.resource('other', ['a']), w, { stream: st, number: 900n }), RangeError)
+})
+
+test('a write the hook took is encoded once, at the hook: it sends what fn handed in, whatever its value holds later (2.15 pick 3; write-surface.2)', async () => {
+  const { s, f, res } = await manual()
+  let took: Issued | null = null
+  const e = { [FROM]: (w: Issued) => { took = w; return 'held' } }
+  const v = { n: 1, inner: { m: [1] } }
+  const before = s.client.tally.encodes
+  f.set([keyIn(0)], v, { from: e })
+  v.n = 2
+  v.inner.m.push(2)
+  const h = s.client.writeGiven(res, took as unknown as Issued, { stream: s.client.stream(MARK_STREAM | 0x9n), number: 256n }) as Handle<Ack>
+  await settle()
+  const item = s.last().ask.item
+  assert.deepEqual(item?.kind === 'write' ? item.write.change.value : null, { n: 1, inner: { m: [1] } })
+  assert.equal(s.client.tally.encodes - before, 1, 'one encode, at the hook')
+  // The destroyed resource's refusal comes at issue.
+  await f.destroy()
+  const late = s.client.writeGiven(res, took as unknown as Issued, { stream: s.client.stream(MARK_STREAM | 0xan), number: 512n })
+  assert.ok(late instanceof FeroError)
+  assert.equal(late.code, 'destroyed')
+  void h
 })
 
 test('a caller\'s stream may start a new life under its own id: numbers forgotten, old attempts ended, its count of attempts going on (2.15 pick 4)', async () => {

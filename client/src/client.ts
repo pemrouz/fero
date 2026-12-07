@@ -301,7 +301,8 @@ export class Client {
     if (key instanceof FeroError) return key
     const stream = given?.stream ?? this.session
     const change: Change = { type, rows: key.rows, path: key.path, at: null, value: type === 'remove' ? undefined : value }
-    const marked = stream.mark
+    // Only a deriver's e carries a hook, so the write it takes is marked, encoded once here (2.15 pick 3).
+    const marked = hook !== null || stream.mark
     const body = encodeWrite(name, key, change, guard, marked, this.tally)
     if (body instanceof FeroError) return body
     if (hook !== null) return hook({ resource: name, rows: key.rows, path: key.path, text: key.text, change, guard, body })
@@ -314,21 +315,22 @@ export class Client {
   }
 
   /**
-   * A write the deriver's hook took (pick 14), issued later on a caller-supplied stream with its
-   * number (2.15 pick 3). Its checks were made at the hook, where `fn` wrote; its body is
-   * encoded again, with bit 6 when the stream is a deriver's, since the hook's encode was made
-   * before its stream was known.
+   * A write the deriver's hook took (pick 14), issued later on a deriver's stream with its number
+   * (2.15 pick 3). Its checks were made at the hook, where `fn` wrote, and its bytes, marked, were
+   * encoded there once: they go as they are, so a write that waited behind a join sends what `fn`
+   * handed in then, not what its value holds now (`write-surface.2`).
    */
   writeGiven(at: Resource | Holder, w: Issued, given: { stream: Stream, number: bigint }): Handle<Ack> | FeroError {
     const { res, holder } = whose(at)
     const name = res.name
     if (w.resource !== name) throw new RangeError(`fero: a write to ${w.resource} issued on ${name}`)
+    if (!given.stream.mark) throw new RangeError('fero: a write the hook took goes on a deriver\'s stream, bit 63 set')
+    const body = w.body
+    if (body.kind !== 'item' || !body.marked) throw new RangeError('fero: a write the hook took, encoded marked')
     if (res.destroyed || holder?.closed === true) return refused('destroyed', name, { detail: 'a write on a destroyed handle' })
     const key = { rows: w.rows, path: w.path, text: w.text }
-    const marked = given.stream.mark
-    const body = encodeWrite(name, key, w.change, w.guard, marked, this.tally)
-    if (body instanceof FeroError) return body
-    const again = (): typeof body => {
+    const marked = true
+    const again = (): Attempt['body'] => {
       const b = encodeWrite(name, key, w.change, w.guard, marked, this.tally)
       return b instanceof FeroError ? body : b
     }
