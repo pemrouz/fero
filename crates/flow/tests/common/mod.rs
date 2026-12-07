@@ -10,6 +10,7 @@
 
 #![allow(dead_code)]
 
+pub mod cut;
 pub mod log;
 pub mod rows;
 
@@ -335,9 +336,30 @@ pub fn pieces_of(fx: &Effects, link: LinkId) -> Option<Span> {
 /// A message a client reads, decoded.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Msg {
-    Delta { sub: u64, touched: Vec<(u16, u64)>, runs: Vec<(u64, Vec<u64>)> },
-    Snap { sub: u64, first: bool, last: bool, place: Option<Vec<(u16, u64)>>, rows: Vec<(Vec<u8>, u64, Vec<u8>)> },
-    End { sub: u64, code: u8, earliest: Option<Vec<(u16, u64)>> },
+    Delta {
+        sub: u64,
+        touched: Vec<(u16, u64)>,
+        runs: Vec<(u64, Vec<u64>)>,
+    },
+    /// A picture's part: `piece`, the piece it begins with, `rows` its whole
+    /// rows, `cut` whether it ends inside a row, and `head` its cut row
+    /// last, as its key, sequence, whole length and first piece; a part
+    /// that cuts with no head holds a piece alone, and the row goes on.
+    Snap {
+        sub: u64,
+        first: bool,
+        last: bool,
+        place: Option<Vec<(u16, u64)>>,
+        rows: Vec<(Vec<u8>, u64, Vec<u8>)>,
+        piece: Option<Vec<u8>>,
+        cut: bool,
+        head: Option<(Vec<u8>, u64, u64, Vec<u8>)>,
+    },
+    End {
+        sub: u64,
+        code: u8,
+        earliest: Option<Vec<(u16, u64)>>,
+    },
 }
 
 /// Reads flow's messages as a client does, strictly: each message whole,
@@ -361,8 +383,16 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<Msg>, String> {
             SNAP => {
                 let s = wire::flow::snap(m.flags, m.body, &mut keys).map_err(|e| format!("snap: {e:?}"))?;
                 let place = s.place.map(|p| p.map(|(s, v)| (s, v.seq())).collect());
-                let rows = s.rows.map(|r| (r.key.bytes().to_vec(), r.version.seq(), r.value.to_vec())).collect();
-                out.push(Msg::Snap { sub: s.sub, first: s.first, last: s.last, place, rows });
+                let mut rows = Vec::new();
+                let mut head = None;
+                for r in s.rows {
+                    match r.whole {
+                        Some(whole) => head = Some((r.key.bytes().to_vec(), r.version.seq(), whole, r.value.to_vec())),
+                        None => rows.push((r.key.bytes().to_vec(), r.version.seq(), r.value.to_vec())),
+                    }
+                }
+                let piece = s.piece.map(<[u8]>::to_vec);
+                out.push(Msg::Snap { sub: s.sub, first: s.first, last: s.last, place, rows, piece, cut: s.cut, head });
             }
             END => {
                 let e = wire::flow::end(m.body).map_err(|e| format!("end: {e:?}"))?;
@@ -373,6 +403,60 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<Msg>, String> {
         }
     }
     Ok(out)
+}
+
+/// A picture's rows as a client puts them in: the parts of `sub` among
+/// `msgs`, in order, each cut row joined from its pieces, strictly. A
+/// piece goes on the row the part before cut, and a part that cuts is
+/// followed by one that begins with a piece; a middle piece (a part of a
+/// piece alone that cuts again) leaves the row short of its whole length,
+/// and the last piece brings it there exactly; the joined bytes hold one
+/// value. It also gives the place.
+#[allow(clippy::type_complexity)]
+pub fn joined(msgs: &[Msg], sub: u64) -> Result<(Vec<(Vec<u8>, u64, Vec<u8>)>, Option<Vec<(u16, u64)>>), String> {
+    let mut rows = Vec::new();
+    // The row being joined: its key, sequence, whole length and bytes.
+    let mut open: Option<(Vec<u8>, u64, u64, Vec<u8>)> = None;
+    let mut started = false;
+    let mut place = None;
+    for m in msgs {
+        let Msg::Snap { sub: s, first, last, place: p, rows: whole, piece, cut, head } = m else { continue };
+        if *s != sub {
+            continue;
+        }
+        hold(*first != started, "the first part comes first, once")?;
+        hold(place.is_none(), "no part after the last")?;
+        started = true;
+        match (open.take(), piece) {
+            (Some((key, seq, n, mut bytes)), Some(piece)) => {
+                hold(!piece.is_empty(), "a piece holds a byte")?;
+                bytes.extend_from_slice(piece);
+                if *cut && head.is_none() {
+                    hold(wire::num::len64(&bytes) < n, "a middle piece stays short of the whole")?;
+                    hold(whole.is_empty(), "a middle piece is alone in its part")?;
+                    open = Some((key, seq, n, bytes));
+                    continue;
+                }
+                same("the joined row's length", wire::num::len64(&bytes), n)?;
+                let mut keys = Keys::new();
+                let mut r = wire::num::Reader::new(&bytes);
+                r.value(&mut keys).map_err(|e| format!("joined value: {e:?}"))?;
+                hold(r.is_done(), "the joined bytes hold one value")?;
+                rows.push((key, seq, bytes));
+            }
+            (None, None) => {}
+            (Some(_), None) => return Err("a cut row's next part has no piece".into()),
+            (None, Some(_)) => return Err("a piece with no row cut before".into()),
+        }
+        rows.extend(whole.iter().cloned());
+        hold(*cut == head.is_some(), "a part that cuts after rows ends in a cut row")?;
+        open.clone_from(head);
+        if *last {
+            hold(open.is_none(), "the last part ends no row inside")?;
+            place = Some(p.clone().unwrap_or_default());
+        }
+    }
+    Ok((rows, place))
 }
 
 /// The messages of the one frame a seal gives `link`.

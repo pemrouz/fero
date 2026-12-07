@@ -54,7 +54,10 @@ use wire::ask::{self, begin_ask, put_ask_write, AskHead, AskKind, Check, Guard, 
 use wire::batch::{self, Head};
 use wire::change::{put_change, put_steps, Step, Type};
 use wire::crc::crc32;
-use wire::flow::{self, begin_delta, begin_snap, end_snap, put_end, put_row, put_run, put_sub};
+use wire::flow::{
+    self, begin_delta, begin_part, begin_snap, end_snap, put_cut_row, put_end, put_piece, put_row, put_run, put_sub,
+    SnapPart,
+};
 use wire::frame::{self, Splice};
 use wire::hand::{self, put_hand_in, put_number};
 use wire::link::{self, put_hello, put_ping, Hello, Ping, Role};
@@ -567,6 +570,12 @@ fn the_link_message_writers_keep_the_buffer_s_block_and_the_reads_a_warm_room() 
         put_row(&mut buf, &key, at[0].1, &v);
         put_row(&mut buf, &key, at[1].1, &v);
         end_snap(&mut buf, m, 2).unwrap();
+        // A part of the cut form: a piece, a whole row, then a cut row.
+        let m = begin_part(&mut buf, 1, SnapPart { first: false, last: false, cut: true, piece: true }, &[]);
+        put_piece(&mut buf, &v);
+        put_row(&mut buf, &key, at[0].1, &v);
+        put_cut_row(&mut buf, &key, at[1].1, len64(&v) + 1, &v);
+        end_snap(&mut buf, m, 2).unwrap();
         let m = begin_delta(&mut buf, 1, &at, 1);
         put_run(&mut buf, 12, 4);
         buf.extend_from_slice(&records);
@@ -596,7 +605,7 @@ fn the_link_message_writers_keep_the_buffer_s_block_and_the_reads_a_warm_room() 
             }
             n += 1;
         }
-        assert_eq!(n, 90);
+        assert_eq!(n, 100);
     };
     let mut keys = Keys::new();
     read_all(&mut keys);

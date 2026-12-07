@@ -103,6 +103,15 @@ pub const PART_CAP: u64 = 1 << 20;
 /// frame may hold (`wire::frame::CAP`), so Node's own messages fit beside
 /// them. A message larger still goes alone.
 pub const FRAME_BUDGET: u64 = 2 << 20;
+/// The most bytes any message flow makes may hold, a fixed number: 2 MiB,
+/// half the 4 MiB a frame may hold (`wire::frame::CAP`), so a frame stays
+/// under its cap with Node's own messages beside flow's (SHAPES question
+/// 27; client DESIGN 2.10). [`Links::new`] lowers the dials to keep it.
+pub const MESSAGE_CAP: u64 = (wire::frame::CAP / 2) as u64;
+/// The room a message's head is given under [`MESSAGE_CAP`]: 64 KiB. A
+/// picture's place or a `DELTA`'s slots touched name 4,096 slots at most,
+/// each in 12 bytes at most, and the rest of a head is a few bytes.
+pub const HEAD_ROOM: u64 = 64 << 10;
 /// The bytes of `Past` Node feeds a log reader a step, a dial: 1 MiB, a
 /// guess. Flow does not hold Node to it; Node reads it with
 /// [`Links::dials`], so a long log does not hold one step.
@@ -411,11 +420,15 @@ impl Default for Links {
 }
 
 impl Links {
-    /// No group yet, with these dials.
+    /// No group yet, with these dials: a frame budget above
+    /// [`MESSAGE_CAP`] is lowered to it, and a part cap above it less
+    /// [`HEAD_ROOM`] to that, so no message passes it.
     #[must_use]
     pub fn new(dials: Dials) -> Links {
+        let frame_budget = dials.frame_budget.min(MESSAGE_CAP);
+        let part_cap = dials.part_cap.min(MESSAGE_CAP - HEAD_ROOM);
         Links {
-            dials,
+            dials: Dials { frame_budget, part_cap, ..dials },
             groups: BTreeMap::new(),
             subs: BTreeMap::new(),
             links: BTreeMap::new(),

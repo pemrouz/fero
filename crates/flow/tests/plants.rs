@@ -28,6 +28,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("subscribe.32", "records_part_built_once"),
     ("subscribe.32", "partition_part_built_once"),
     ("subscribe.37", "big_picture_goes_in_parts"),
+    ("subscribe.37", "big_row_is_cut_across_parts"),
     ("subscribe.41", "time_steps_from_the_last_sent"),
     ("subscribe.6", "every_subscriber_gets_each_batch"),
     ("subscribe.6", "last_subscriber_behind_gets_each_batch"),
