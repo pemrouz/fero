@@ -27,13 +27,16 @@ use std::path::Path;
 use wire::ask::{put_ask_write, Guard};
 use wire::batch::{self, Head};
 use wire::change::{put_change, put_steps, Step, Type};
+use wire::crc::crc32;
+use wire::frame::{self, Splice};
+use wire::num::len64;
 use wire::record::{put_change_record, put_mark_record, put_outcome_record, Body, Numbers, Outcome};
 use wire::value::{put_value, Value};
 use wire::{Keys, Reader, Refused};
 
-/// The files the writers and reads of values, changes, records, batches and
-/// asks run through, and the edits an apply runs, which walk a change's
-/// path in place.
+/// The files the writers and reads of values, changes, records, batches,
+/// asks and frames run through, and the edits an apply runs, which walk a
+/// change's path in place.
 const FILES: &[&str] = &[
     "num.rs",
     "edit.rs",
@@ -46,6 +49,7 @@ const FILES: &[&str] = &[
     "record.rs",
     "batch.rs",
     "ask.rs",
+    "frame.rs",
 ];
 
 /// The items of a file the scan leaves out, by the line that starts each
@@ -223,6 +227,33 @@ fn a_batch_begun_filled_and_sealed_keeps_the_buffer_s_block() {
     assert_eq!(b.records().count(), 50);
     // The read's parts are slices of the entry, not copies.
     assert!(buf.as_ptr_range().contains(&b.records_bytes().as_ptr()));
+}
+
+#[test]
+fn a_frame_begun_and_sealed_around_a_part_keeps_the_buffer_s_block() {
+    let part = [2; 10];
+    // A buffer that held a frame before: opening it again keeps its block.
+    let mut buf: Vec<u8> = Vec::with_capacity(4096);
+    buf.extend_from_slice(&[7; 300]);
+    let (place, room) = (buf.as_ptr(), buf.capacity());
+    for _ in 0..3 {
+        frame::begin(&mut buf);
+        for _ in 0..20 {
+            let at = frame::begin_message(&mut buf, frame::SNAP, 0);
+            buf.extend_from_slice(&[1; 40]);
+            frame::end_message(&mut buf, at, 0).unwrap();
+        }
+        let at = frame::begin_message(&mut buf, frame::DELTA, 0);
+        let gap = len64(&buf);
+        frame::end_message(&mut buf, at, len64(&part)).unwrap();
+        frame::seal(&mut buf, 1, &[Splice { at: gap, len: 10, crc: crc32(&part) }]).unwrap();
+    }
+    assert_eq!((buf.as_ptr(), buf.capacity()), (place, room));
+    // The read's parts are slices of the frame, not copies.
+    buf.extend_from_slice(&part);
+    let f = frame::read(&buf, frame::CAP).unwrap();
+    assert_eq!(f.messages().count(), 21);
+    assert!(f.messages().all(|m| buf.as_ptr_range().contains(&m.body.as_ptr())));
 }
 
 /// The bytes of a value.

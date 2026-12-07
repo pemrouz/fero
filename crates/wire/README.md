@@ -3,8 +3,9 @@
 The bytes of [SHAPES](../../spec/SHAPES.md), and nothing else. This crate
 writes and reads the byte forms the page fixes: numbers and text, a
 partition's slot, a version, a value, a change, a record, a batch and its
-checksum, and the parts of an ask the judge reads. It also holds the edit
-laws on value bytes: setting or removing a field inside a value.
+checksum, the parts of an ask the judge reads, and a frame on a link. It
+also holds the edit laws on value bytes: setting or removing a field
+inside a value.
 
 It holds no state and makes no decision. The kernel decides and calls this
 crate for bytes, so the rule markers live in the [kernel](../kernel), and
@@ -25,7 +26,8 @@ The forms come in slice 1a, a few at a time, in the order of the kernel's
 | `src/change.rs` | 5.1 | a change: its key as two lists of steps (each step a tag, 1 text or 2 number, then its payload), `at`, the value; a number step at or past 2^53 refused by name (`StepTooBig`), and a row key with no step (`EmptyKey`); the key's slot |
 | `src/record.rs` | 5.2 | a record: written straight into a batch's buffer, its length worked out first, and read strictly in place; a change, an outcome (a key, then 1 a refusal and its code, 2 a remove of nothing, 3 a call taken) or a deriver's bare mark, which names its output slot (`put_mark_record`); bit 6 on exactly the records of a deriver's stream (bit 63), from the stream alone when written, and either without the other refused at the read (`BadMark`); kinds 5 and 6 stepped over, and kinds 3, 4 and 7 and change type 3 refused as things a reader must understand (11.11); the bytes after the known fields kept as the record's tail |
 | `src/batch.rs` | 1, 5.3 | a batch: `begin` reserves the 51-byte head, records go in place, `seal` fills the length and the count and adds one CRC over the rest; the read takes one Raft entry's bytes and checks, in order, the length, the CRC, the head, then each record strictly; once read, its records are walked by their structure, never strictly again, and `open` takes bytes read before, with the mark the read gave (`Checked`), checking only the length and the head and that the bytes carry the mark's length and checksum |
-| `src/ask.rs` | 7.5 | the parts of an ask the judge reads, `AskParts`: the stream, the number, the floor, the copy number, the number before, the count, and one write (the kind byte, the change's bytes as a slice of the frame, the guard, and whether bit 6 marks it a deriver's); `ask_item` reads an item that may instead be a deriver's bare mark, kind byte `0x48` and its output slot, which `AskParts` does not carry until the kernel takes marks (the deriver's design, M2); `check_mark`, the rule that bit 6 and the stream's bit 63 agree, for the whole ask's reader; the frame around them is slice 1b's |
+| `src/ask.rs` | 7.5 | the parts of an ask the judge reads, `AskParts`: the stream, the number, the floor, the copy number, the number before, the count, and one write (the kind byte, the change's bytes as a slice of the frame, the guard, and whether bit 6 marks it a deriver's); `ask_item` reads an item that may instead be a deriver's bare mark, kind byte `0x48` and its output slot, which `AskParts` does not carry until the kernel takes marks (the deriver's design, M2); `check_mark`, the rule that bit 6 and the stream's bit 63 agree, for the whole ask's reader; the whole `ASK` comes with the link messages |
+| `src/frame.rs` | 7.1, 7.2 | a frame: `begin` reserves the 12-byte header, each message goes in place (`begin_message`, `end_message`, its length filled last), `seal` fills the header and one CRC over it and the messages; a part several frames share, such as a `DELTA`'s records, can be left as a gap and named by a `Splice`, whose CRC `seal` combines in; `head` reads the header alone, `read` a whole frame: the header, the cap its caller gives, the CRC, then the walk of each message's verb, flags and length; a verb listed but not read yet (`DOOR`, `DIAG`, the Raft family, `CREDIT`) is refused as `VerbNotYet`, one not listed as `BadVerb`, and a flag bit the verb does not name as `BadFlags` |
 
 Tags 9 and 10 (an array and bytes) came in step A3, ahead of the
 design's B11, because the edits' laws need values that hold them. Step A4
@@ -89,7 +91,8 @@ nearly 1 MB fits a batch is SHAPES question 27, settled in slice 1.
 
 Each reader has a seeded test over random bytes and over bytes mutated
 from good ones: a read is refused by name, or it took the one legal form
-its writer gives (`tests/change.rs`, `record.rs`, `batch.rs`, `ask.rs`).
+its writer gives (`tests/change.rs`, `record.rs`, `batch.rs`, `ask.rs`,
+`frame.rs`).
 
 ## The edits and `data` 5
 
