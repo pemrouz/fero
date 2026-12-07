@@ -12,7 +12,9 @@
 //! file's bytes, and read the bytes back as the meaning, with no byte left.
 //! For a case the page makes illegal (`"refused"`), the plain codec must
 //! refuse the bytes with that name. Every file in the folder is read, so a
-//! new golden file is checked here the day it lands.
+//! new golden file is checked here the day it lands, but for the link
+//! messages' files (`ELSEWHERE`), whose forms the plain model has no codec
+//! for.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -501,6 +503,12 @@ fn golden_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("wire").join("golden")
 }
 
+/// The forms of the link messages' files (SHAPES 3.3, 7.1 to 7.6), which
+/// the plain model has no codec for: the simulator's links carry no frame.
+/// `wire`'s `tests/golden_link.rs` checks them, and the client's codec is
+/// their second reader.
+const ELSEWHERE: [&str; 10] = ["frame", "cursor", "hello", "ping", "ask", "answer", "sub", "snap", "delta", "end"];
+
 /// Every form the files hold; each must have a case.
 const FORMS: [&str; 18] = [
     "varint",
@@ -528,7 +536,7 @@ fn the_plain_codec_writes_and_reads_every_golden_case() {
     let mut files: Vec<PathBuf> = fs::read_dir(golden_dir()).unwrap().map(|e| e.unwrap().path()).collect();
     files.sort();
     assert!(files.len() >= 104, "found only {} golden files", files.len());
-    let (mut good, mut bad) = (0, 0);
+    let (mut good, mut bad, mut elsewhere) = (0, 0, 0);
     let mut seen: Vec<&str> = Vec::new();
     for file in &files {
         let name = file.file_name().unwrap().to_string_lossy().into_owned();
@@ -539,6 +547,10 @@ fn the_plain_codec_writes_and_reads_every_golden_case() {
         let J::Obj(top) = &j else { panic!("{name}:1: the meaning is not an object") };
         assert_eq!(top.first().map(|(k, _)| k.as_str()), Some("form"), "{name}:1: the first field is not `form`");
         let form = s(&top[0].1).to_string();
+        if ELSEWHERE.contains(&form.as_str()) {
+            elsewhere += 1;
+            continue;
+        }
         let bytes = bytes_of(&name, &text);
         if let Some((_, why)) = top.iter().find(|(k, _)| k == "refused") {
             let _ = fields(&j, &["form", "refused"]);
@@ -558,6 +570,8 @@ fn the_plain_codec_writes_and_reads_every_golden_case() {
     }
     assert_eq!(seen.len(), FORMS.len(), "a form has no golden file");
     assert!(good > 0 && bad > 0, "{good} good and {bad} bad cases");
+    assert!(good + bad >= 104, "only {} of the files are the plain codec's", good + bad);
+    assert!(elsewhere < files.len(), "{elsewhere} files left to other readers");
 }
 
 #[test]

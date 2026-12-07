@@ -1,10 +1,11 @@
-//! The parts of an ask the judge reads (SHAPES 7.5), as a link thread hands
-//! them to the kernel: the kernel never parses a frame (`links.8`).
+//! An `ASK` (SHAPES 7.5), and the parts of it the judge reads, as a link
+//! thread hands them to the kernel: the kernel never parses a frame
+//! (`links.8`).
 //!
-//! An `ASK` frame's reader is not here: it comes with the links, in slice
-//! 1b, and fills [`AskParts`] from the frame's fields. This file holds what
-//! the two sides share: the parts, and one write's bytes, fields 14 and 15,
-//! written and read strictly.
+//! This file holds one write's bytes, fields 14 and 15, written and read
+//! strictly; the parts the judge reads ([`AskParts`]); and the whole
+//! message, written ([`begin_ask`], [`put_item`], [`put_call`]) and read
+//! strictly ([`ask`]), whose [`Ask::parts`] fills the parts from its fields.
 //!
 //! | # | Field | Bytes |
 //! |---|---|---|
@@ -322,4 +323,313 @@ impl<'a> Reader<'a> {
         *self = r;
         Ok(Item::Mark(slot))
     }
+}
+
+/// An `ASK`'s kind (SHAPES 7.5 field 2), of those slice 1 reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AskKind {
+    /// 1: a write.
+    Write,
+    /// 2: a call.
+    Call,
+    /// 5: a hint, which asks only for the resource check's answer.
+    Hint,
+}
+
+impl AskKind {
+    /// The kind's code.
+    #[must_use]
+    pub const fn code(self) -> u8 {
+        match self {
+            AskKind::Write => 1,
+            AskKind::Call => 2,
+            AskKind::Hint => 5,
+        }
+    }
+}
+
+/// `ASK`'s flag bit 0: the resource check (field 4) follows field 3.
+pub const HAS_CHECK: u8 = 1;
+
+/// An ask's resource check (SHAPES 7.5 field 4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Check<'a> {
+    /// The resource's name.
+    pub name: &'a str,
+    /// The protocol version the asker speaks.
+    pub version: u8,
+    /// The home group's incarnation the asker knows: 0 on a first contact.
+    pub incarnation: u64,
+}
+
+/// A call's method and argument (SHAPES 7.5 field 18).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Call<'a> {
+    /// The method's name.
+    pub method: &'a str,
+    /// The argument: a value's bytes, read strictly.
+    pub arg: &'a [u8],
+}
+
+/// Fields 1 to 13 of an `ASK`, to write: [`begin_ask`] takes them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AskHead<'a> {
+    /// Field 1: this link's count of its asks.
+    pub ask: u64,
+    /// Field 2.
+    pub kind: AskKind,
+    /// Field 3.
+    pub resource: [u8; 16],
+    /// Field 4, with flag bit 0.
+    pub check: Option<Check<'a>>,
+    /// Field 5.
+    pub stream: u64,
+    /// Field 6.
+    pub number: u64,
+    /// Field 7.
+    pub floor: u64,
+    /// Field 8.
+    pub copy: u64,
+    /// Field 9: milliseconds.
+    pub time_left: u64,
+    /// Field 10.
+    pub before: u64,
+    /// Field 11.
+    pub stage: u8,
+    /// Field 12: a key's two lists, as [`crate::change::put_key`] writes
+    /// them; a write's, a hint's and a root call's are two counts of 0.
+    pub path: &'a [u8],
+    /// Field 13.
+    pub count: u64,
+}
+
+/// The two lists of a key with no step: a write's, a hint's and a root
+/// call's path (SHAPES 7.5 field 12).
+pub const NO_PATH: &[u8] = &[0, 0];
+
+/// Begins an `ASK` message (SHAPES 7.5) and appends fields 1 to 13; gives
+/// where the message starts. The caller then appends each write
+/// ([`put_ask_write`], [`put_ask_marked_write`], [`put_ask_mark`]) and a
+/// call's method and argument ([`put_call`]), then ends the message with
+/// [`crate::frame::end_message`]. It writes what it is given; the read is
+/// the check.
+pub fn begin_ask(out: &mut Vec<u8>, h: &AskHead<'_>) -> u64 {
+    let flags = if h.check.is_some() { HAS_CHECK } else { 0 };
+    let at = crate::frame::begin_message(out, crate::frame::ASK, flags);
+    crate::num::put_varint(out, h.ask);
+    out.push(h.kind.code());
+    out.extend_from_slice(&h.resource);
+    if let Some(c) = h.check {
+        put_text(out, c.name);
+        out.push(c.version);
+        crate::num::put_varint(out, c.incarnation);
+    }
+    crate::num::put_u64(out, h.stream);
+    crate::num::put_varint(out, h.number);
+    crate::num::put_varint(out, h.floor);
+    crate::num::put_varint(out, h.copy);
+    crate::num::put_varint(out, h.time_left);
+    crate::num::put_varint(out, h.before);
+    out.push(h.stage);
+    out.extend_from_slice(h.path);
+    crate::num::put_varint(out, h.count);
+    at
+}
+
+/// Appends an item as it was read: a write's kind byte, its change's bytes
+/// as they stand and its guard, or a bare mark. So an ask read can be
+/// written again, or passed on, without its change being built again.
+pub fn put_item(out: &mut Vec<u8>, item: &Item<'_>) {
+    match item {
+        Item::Write(w) => {
+            let at = if w.change.at().is_some() { HAS_AT } else { 0 };
+            let mark = if w.marked { HAS_MARK } else { 0 };
+            out.push(w.change.ty().code() | (KIND_CHANGE << 2) | at | mark);
+            out.extend_from_slice(w.change.bytes());
+            put_guard(out, w.guard);
+        }
+        Item::Mark(slot) => put_ask_mark(out, *slot),
+    }
+}
+
+/// Appends a call's method and argument (SHAPES 7.5 field 18): the
+/// method's name, then the argument's value bytes as they stand.
+pub fn put_call(out: &mut Vec<u8>, method: &str, arg: &[u8]) {
+    put_text(out, method);
+    out.extend_from_slice(arg);
+}
+
+/// An `ASK`, read strictly (SHAPES 7.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ask<'a> {
+    /// Field 1.
+    pub ask: u64,
+    /// Field 2.
+    pub kind: AskKind,
+    /// Field 3.
+    pub resource: [u8; 16],
+    /// Field 4, when flag bit 0 is set.
+    pub check: Option<Check<'a>>,
+    /// Field 5.
+    pub stream: u64,
+    /// Field 6.
+    pub number: u64,
+    /// Field 7.
+    pub floor: u64,
+    /// Field 8.
+    pub copy: u64,
+    /// Field 9, milliseconds.
+    pub time_left: u64,
+    /// Field 10.
+    pub before: u64,
+    /// Field 11.
+    pub stage: u8,
+    /// Field 12: the row key's list.
+    pub rows: crate::change::Steps<'a>,
+    /// Field 12: the field path's list.
+    pub path: crate::change::Steps<'a>,
+    /// Field 13.
+    pub count: u64,
+    /// Fields 14 and 15 of a write's one item: a write, or a deriver's
+    /// bare mark.
+    pub item: Option<Item<'a>>,
+    /// Field 18, for a call.
+    pub call: Option<Call<'a>>,
+}
+
+impl<'a> Ask<'a> {
+    /// The parts the judge reads, for a write whose item is a write; `None`
+    /// for a call, a hint, and a bare mark, which the judge takes only from
+    /// the kernel's marks step (the deriver's design, M2).
+    #[must_use]
+    pub const fn parts(&self) -> Option<AskParts<'a>> {
+        match self.item {
+            Some(Item::Write(write)) => Some(AskParts {
+                stream: self.stream,
+                number: self.number,
+                floor: self.floor,
+                copy: self.copy,
+                before: self.before,
+                count: self.count,
+                write,
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// The highest answer stage SHAPES 11.6 names: 2, `replicated`.
+pub const STAGE_MAX: u8 = 2;
+
+/// Reads an `ASK`'s body (SHAPES 7.5), `flags` as the frame's walk gave
+/// them, in its one legal form: fields 1 to 3, 4 with flag bit 0, 5 to 13,
+/// then a write's one item, or a call's method and argument. `keys` is the
+/// room the values keep a wide object's keys in ([`Keys`]).
+///
+/// The form, by kind: a write has a count of 1, no path, and its item, a
+/// write or a bare mark, whose bit 6 must agree with the stream's bit 63
+/// ([`check_mark`]); a call has a count of 0 and its method and argument,
+/// and a root call (no row key) has 0 in fields 6, 7 and 10; a hint
+/// carries the resource check, and fields 3, 6, 7, 10 and 13 and its path
+/// are 0.
+///
+/// # Errors
+/// [`Refused::BadCode`] for a kind other than 1, 2 or 5, or a stage past
+/// 2; [`Refused::BadFlags`] for a hint without its check;
+/// [`Refused::BadCount`] for a count that does not fit the kind;
+/// [`Refused::NotZero`] for a field above that must be 0;
+/// [`Refused::EmptyKey`] for a path with field steps and no row key;
+/// [`Refused::BadMark`] as [`check_mark`]; [`Refused::Trailing`] for bytes
+/// after the last field; and as the readers of each field.
+pub fn ask<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Ask<'a>, Refused> {
+    let mut r = Reader::new(body);
+    let ask = r.varint()?;
+    let kind = match r.u8()? {
+        1 => AskKind::Write,
+        2 => AskKind::Call,
+        5 => AskKind::Hint,
+        _ => return Err(Refused::BadCode),
+    };
+    let resource = r.id16()?;
+    let check = if flags & HAS_CHECK != 0 {
+        let name = r.text()?;
+        let version = r.u8()?;
+        Some(Check { name, version, incarnation: r.varint()? })
+    } else {
+        None
+    };
+    let stream = r.u64()?;
+    let number = r.varint()?;
+    let floor = r.varint()?;
+    let copy = r.varint()?;
+    let time_left = r.varint()?;
+    let before = r.varint()?;
+    let stage = r.u8()?;
+    if stage > STAGE_MAX {
+        return Err(Refused::BadCode);
+    }
+    let rows = r.steps()?;
+    let path = r.steps()?;
+    let count = r.varint()?;
+    let no_path = rows.left() == 0 && path.left() == 0;
+    let (item, call) = match kind {
+        AskKind::Write => {
+            if count != 1 {
+                return Err(Refused::BadCount);
+            }
+            if !no_path {
+                return Err(Refused::NotZero);
+            }
+            let item = r.ask_item(keys)?;
+            check_mark(stream, item.marked())?;
+            (Some(item), None)
+        }
+        AskKind::Call => {
+            if count != 0 {
+                return Err(Refused::BadCount);
+            }
+            if rows.left() == 0 && path.left() != 0 {
+                return Err(Refused::EmptyKey);
+            }
+            if rows.left() == 0 && (number != 0 || floor != 0 || before != 0) {
+                return Err(Refused::NotZero);
+            }
+            let method = r.text()?;
+            let arg = r.value(keys)?;
+            (None, Some(Call { method, arg }))
+        }
+        AskKind::Hint => {
+            if check.is_none() {
+                return Err(Refused::BadFlags);
+            }
+            if count != 0 {
+                return Err(Refused::BadCount);
+            }
+            if resource != [0; 16] || number != 0 || floor != 0 || before != 0 || !no_path {
+                return Err(Refused::NotZero);
+            }
+            (None, None)
+        }
+    };
+    if !r.is_done() {
+        return Err(Refused::Trailing);
+    }
+    Ok(Ask {
+        ask,
+        kind,
+        resource,
+        check,
+        stream,
+        number,
+        floor,
+        copy,
+        time_left,
+        before,
+        stage,
+        rows,
+        path,
+        count,
+        item,
+        call,
+    })
 }

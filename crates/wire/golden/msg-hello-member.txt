@@ -1,0 +1,10 @@
+= {"form":"hello","project":"shop","version":"2","lowest":"1","role":"member","member":"09090909090909090909090909090909","nonce":"05050505050505050505050505050505"}
+01                                               # SHAPES 7.2 field 1 verb: 0x01, HELLO (11.1)
+00                                               # SHAPES 7.2 field 2 flags: none named; zero
+28 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 40 bytes of body
+04 73 68 6f 70                                   # SHAPES 7.3 HELLO field 1 project: text, "shop"
+02                                               # SHAPES 7.3 HELLO field 2 protocol version: u8, 2
+01                                               # SHAPES 7.3 HELLO field 3 lowest version: u8, 1
+01                                               # SHAPES 7.3 HELLO field 4 role: u8, 1 (a member)
+09 09 09 09 09 09 09 09 09 09 09 09 09 09 09 09  # SHAPES 7.3 HELLO field 5 member id: id16
+05 05 05 05 05 05 05 05 05 05 05 05 05 05 05 05  # SHAPES 7.3 HELLO field 6 nonce: 16 bytes

@@ -1,0 +1,7 @@
+= {"form":"end","refused":"Trailing"}
+33           # SHAPES 7.2 field 1 verb: 0x33, END (11.1)
+00           # SHAPES 7.2 field 2 flags: none named; zero
+03 00 00 00  # SHAPES 7.2 field 3 length: u32, 3 bytes of body
+01           # SHAPES 7.6 END field 1 sub number: 1
+8f           # SHAPES 7.6 END field 2 code: 143, end (11.7)
+00           # SHAPES 7.2 field 4 body: a byte past the end's last field

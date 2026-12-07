@@ -1,0 +1,10 @@
+= {"form":"snap","sub":"1","first":false,"last":false,"place":null,"rows":[{"key":[["text","u2"]],"version":{"epoch":"1","seq":"3"},"value":["null"]}]}
+31              # SHAPES 7.2 field 1 verb: 0x31, SNAP (11.1)
+00              # SHAPES 7.2 field 2 flags: SNAP field 3 part: neither, a middle part
+0d 00 00 00     # SHAPES 7.2 field 3 length: u32, 13 bytes of body
+01              # SHAPES 7.6 SNAP field 1 sub number: 1
+01 00           # SHAPES 7.6 SNAP field 2 format: u16, 1, rows as key, version and bytes (11.9)
+01              # SHAPES 7.6 SNAP field 5 count: 1 row
+01 01 02 75 32  # SHAPES 7.6 SNAP field 6 key: the row key's list, 1 step
+01 03           # SHAPES 7.6 SNAP field 7 version: a position, epoch 1, sequence 3
+01 01           # SHAPES 7.6 SNAP field 8 bytes: length 1, then a value as SHAPES 4

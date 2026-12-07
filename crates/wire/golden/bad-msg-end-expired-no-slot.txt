@@ -1,0 +1,7 @@
+= {"form":"end","refused":"BadCursor"}
+33           # SHAPES 7.2 field 1 verb: 0x33, END (11.1)
+00           # SHAPES 7.2 field 2 flags: none named; zero
+03 00 00 00  # SHAPES 7.2 field 3 length: u32, 3 bytes of body
+01           # SHAPES 7.6 END field 1 sub number: 1
+68           # SHAPES 7.6 END field 2 code: 104, expired (11.7)
+00           # SHAPES 7.6 END field 4 earliest, as SHAPES 3.3 fields 4 to 6: count, 0

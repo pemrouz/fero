@@ -1,0 +1,480 @@
+//! `ANSWER` (SHAPES 7.5): a server's answer to one ask.
+//!
+//! | # | Field | Bytes | When |
+//! |---|---|---|---|
+//! | 1 | ask number | `varint` | always |
+//! | 2 | stage | `u8`, 0 to 2 (11.6) | always |
+//! | 3 | code | `u8`: 0 done, else a refusal code (11.7) | always |
+//! | 4 | version | a position | flag bit 3 |
+//! | 5 | skipped | flag bit 0, no byte | |
+//! | 6 | retry after | `varint`, milliseconds | code `no-leader`, `moved`, `retry` or 70 to 89 |
+//! | 7 | where | `text` | code `moved` |
+//! | 8 | current | a position | code `conflict` or `fenced` |
+//! | 9 | reason | `text` | code `rule`, `invalid`, `schema` or `threw` |
+//! | 10 | result | a value | flag bit 2 |
+//! | 11 | method table version | `varint`; 0 until slice 4 | always |
+//! | 12 | resource check answer | see below | flag bit 1 |
+//!
+//! The bytes say which fields follow, so a reader needs no memory of the
+//! ask. **One legal form**: bits 0, 2 and 3 only with code 0; bit 0 with
+//! bit 3 clear; bits 2 and 3 not both; bit 1 never with `wrong-cluster`
+//! (124), since a failed check is answered with it clear. Flags that do not
+//! fit are refused ([`Refused::BadFlags`]). A refusal code is not checked
+//! against 11.7's list, as a record's outcome code is not: it decides only
+//! which of fields 6 to 9 follow.
+//!
+//! **Field 12**, in order: the resource id (`id16`); the protocol version
+//! (`u8`); the home group's incarnation (`varint`); the method table, a
+//! `varint` count, 0 until slice 4 ([`Refused::NotZero`]); the layout, a
+//! `varint` count of runs, each a first slot (`u16`), a length (`varint`),
+//! a group number (`u16`) and the slot's version as four zero bytes
+//! ([`Refused::NotZero`]); the groups, a `varint` count, each a group
+//! number (`u16`), an incarnation (`varint`), a `varint` count of members,
+//! each a peer id (`u64`), a member id (`id16`) and an address (`text`),
+//! then the leader hint, a member index (`u8`), 255 for none. A layout's
+//! runs each hold a slot or more, rise, do not overlap and end by slot
+//! 4,095 ([`Refused::BadLayout`]); a leader hint is below its group's count
+//! of members, or 255 ([`Refused::BadCode`]).
+
+use alloc::vec::Vec;
+
+use crate::frame::{begin_message, end_message, ANSWER};
+use crate::num::{put_u16, put_u64, put_varint, Reader};
+use crate::slot::SLOTS;
+use crate::text::put_text;
+use crate::value::Keys;
+use crate::version::{put_position, Version};
+use crate::Refused;
+
+/// Flag bit 0: skipped (field 5).
+pub const SKIPPED: u8 = 1;
+/// Flag bit 1: the resource check's answer follows (field 12).
+pub const HAS_CHECK: u8 = 1 << 1;
+/// Flag bit 2: a result follows (field 10).
+pub const HAS_RESULT: u8 = 1 << 2;
+/// Flag bit 3: a version follows (field 4).
+pub const HAS_VERSION: u8 = 1 << 3;
+
+/// Code 0: done.
+pub const DONE: u8 = 0;
+/// `wrong-cluster` (11.7): a failed resource check.
+pub const WRONG_CLUSTER: u8 = 124;
+/// A leader hint that names no member.
+pub const NO_LEADER_HINT: u8 = 255;
+
+/// Whether a code carries field 6, retry after: `no-leader`, `moved`,
+/// `retry` and the "not now" codes, 70 to 89.
+#[must_use]
+pub const fn has_retry(code: u8) -> bool {
+    matches!(code, 140..=142 | 70..=89)
+}
+
+/// Whether a code carries field 7, where: `moved`.
+#[must_use]
+pub const fn has_where(code: u8) -> bool {
+    code == 141
+}
+
+/// Whether a code carries field 8, current: `conflict` and `fenced`.
+#[must_use]
+pub const fn has_current(code: u8) -> bool {
+    matches!(code, 50 | 51)
+}
+
+/// Whether a code carries field 9, reason: `rule`, `invalid`, `schema` and
+/// `threw`.
+#[must_use]
+pub const fn has_reason(code: u8) -> bool {
+    matches!(code, 52 | 19 | 18 | 56)
+}
+
+/// One run of a layout (field 12, part 5): `len` slots from `first`, held
+/// by group `group`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Run {
+    /// The run's first slot.
+    pub first: u16,
+    /// How many slots it holds.
+    pub len: u64,
+    /// The group that holds them.
+    pub group: u16,
+}
+
+/// One member of a group (field 12, part 6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Member<'a> {
+    /// The member's peer id.
+    pub peer: u64,
+    /// Its member id.
+    pub id: [u8; 16],
+    /// Its address.
+    pub address: &'a str,
+}
+
+/// One group (field 12, part 6), to write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Group<'a> {
+    /// The group's number.
+    pub number: u16,
+    /// Its incarnation.
+    pub incarnation: u64,
+    /// Its members.
+    pub members: &'a [Member<'a>],
+    /// The leader hint: an index into `members`, 255 for none.
+    pub leader: u8,
+}
+
+/// Appends a resource check's answer (field 12) as it stands. It writes
+/// what it is given; the read is the check.
+pub fn put_check_answer(
+    out: &mut Vec<u8>,
+    resource: &[u8; 16],
+    version: u8,
+    incarnation: u64,
+    layout: &[Run],
+    groups: &[Group<'_>],
+) {
+    out.extend_from_slice(resource);
+    out.push(version);
+    put_varint(out, incarnation);
+    put_varint(out, 0);
+    put_varint(out, crate::num::len64(layout));
+    for run in layout {
+        put_u16(out, run.first);
+        put_varint(out, run.len);
+        put_u16(out, run.group);
+        out.extend_from_slice(&[0; 4]);
+    }
+    put_varint(out, crate::num::len64(groups));
+    for g in groups {
+        put_u16(out, g.number);
+        put_varint(out, g.incarnation);
+        put_varint(out, crate::num::len64(g.members));
+        for m in g.members {
+            put_u64(out, m.peer);
+            out.extend_from_slice(&m.id);
+            put_text(out, m.address);
+        }
+        out.push(g.leader);
+    }
+}
+
+/// A resource check's answer, read strictly (field 12).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CheckAnswer<'a> {
+    /// Part 1: the resource id.
+    pub resource: [u8; 16],
+    /// Part 2: the protocol version.
+    pub version: u8,
+    /// Part 3: the home group's incarnation.
+    pub incarnation: u64,
+    /// Part 5: the layout's runs, as a walk.
+    pub layout: Layout<'a>,
+    /// Part 6: the groups, as a walk.
+    pub groups: Groups<'a>,
+    /// The whole field's bytes, as read, so a writer can copy them.
+    pub bytes: &'a [u8],
+}
+
+/// A layout's runs, read strictly, as a walk.
+#[derive(Clone, Copy, Debug)]
+pub struct Layout<'a> {
+    left: u64,
+    r: Reader<'a>,
+}
+
+/// Two walks are equal when the same entries, as the same bytes, are left.
+impl PartialEq for Layout<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.left == other.left && self.r.rest() == other.r.rest()
+    }
+}
+
+impl Eq for Layout<'_> {}
+
+impl PartialEq for Groups<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.left == other.left && self.r.rest() == other.r.rest()
+    }
+}
+
+impl Eq for Groups<'_> {}
+
+impl PartialEq for Members<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.left == other.left && self.r.rest() == other.r.rest()
+    }
+}
+
+impl Eq for Members<'_> {}
+
+impl Iterator for Layout<'_> {
+    type Item = Run;
+
+    fn next(&mut self) -> Option<Run> {
+        if self.left == 0 {
+            return None;
+        }
+        let run = self.r.layout_run().ok()?;
+        self.left -= 1;
+        Some(run)
+    }
+}
+
+/// The groups of a check's answer, read strictly, as a walk.
+#[derive(Clone, Copy, Debug)]
+pub struct Groups<'a> {
+    left: u64,
+    r: Reader<'a>,
+}
+
+/// One group, read: its members as a walk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GroupRead<'a> {
+    /// The group's number.
+    pub number: u16,
+    /// Its incarnation.
+    pub incarnation: u64,
+    /// Its members.
+    pub members: Members<'a>,
+    /// The leader hint, below the members' count, or 255.
+    pub leader: u8,
+}
+
+/// A group's members, read strictly, as a walk.
+#[derive(Clone, Copy, Debug)]
+pub struct Members<'a> {
+    left: u64,
+    r: Reader<'a>,
+}
+
+impl<'a> Iterator for Groups<'a> {
+    type Item = GroupRead<'a>;
+
+    fn next(&mut self) -> Option<GroupRead<'a>> {
+        if self.left == 0 {
+            return None;
+        }
+        let g = self.r.group_read().ok()?;
+        self.left -= 1;
+        Some(g)
+    }
+}
+
+impl<'a> Iterator for Members<'a> {
+    type Item = Member<'a>;
+
+    fn next(&mut self) -> Option<Member<'a>> {
+        if self.left == 0 {
+            return None;
+        }
+        let m = self.r.member().ok()?;
+        self.left -= 1;
+        Some(m)
+    }
+}
+
+impl<'a> Reader<'a> {
+    /// One layout run: its first slot, length, group and four zero bytes.
+    fn layout_run(&mut self) -> Result<Run, Refused> {
+        let mut r = *self;
+        let first = r.u16()?;
+        let len = r.varint()?;
+        let group = r.u16()?;
+        if r.u32()? != 0 {
+            return Err(Refused::NotZero);
+        }
+        *self = r;
+        Ok(Run { first, len, group })
+    }
+
+    /// One member: its peer id, member id and address.
+    fn member(&mut self) -> Result<Member<'a>, Refused> {
+        let mut r = *self;
+        let peer = r.u64()?;
+        let id = r.id16()?;
+        let address = r.text()?;
+        *self = r;
+        Ok(Member { peer, id, address })
+    }
+
+    /// One group: its number, incarnation, members and leader hint.
+    fn group_read(&mut self) -> Result<GroupRead<'a>, Refused> {
+        let mut r = *self;
+        let number = r.u16()?;
+        let incarnation = r.varint()?;
+        let count = r.varint()?;
+        let first = r;
+        for _ in 0..count {
+            r.member()?;
+        }
+        let members = Members { left: count, r: Reader::new(r.since(first)) };
+        let leader = r.u8()?;
+        if leader != NO_LEADER_HINT && u64::from(leader) >= count {
+            return Err(Refused::BadCode);
+        }
+        *self = r;
+        Ok(GroupRead { number, incarnation, members, leader })
+    }
+
+    /// A resource check's answer (SHAPES 7.5 field 12), in its one legal
+    /// form.
+    ///
+    /// # Errors
+    /// [`Refused::NotZero`] for a method count or a slot version that is
+    /// not 0; [`Refused::BadLayout`] for a run of no slot, runs that do not
+    /// rise or overlap, or a run past slot 4,095; [`Refused::BadCode`] for a
+    /// leader hint past its members; and as the readers of each part.
+    pub fn check_answer(&mut self) -> Result<CheckAnswer<'a>, Refused> {
+        let mut r = *self;
+        let resource = r.id16()?;
+        let version = r.u8()?;
+        let incarnation = r.varint()?;
+        if r.varint()? != 0 {
+            return Err(Refused::NotZero);
+        }
+        let runs = r.varint()?;
+        let first = r;
+        let mut next = 0u64;
+        for _ in 0..runs {
+            let run = r.layout_run()?;
+            let end = u64::from(run.first) + run.len;
+            if run.len == 0 || u64::from(run.first) < next || end > u64::from(SLOTS) {
+                return Err(Refused::BadLayout);
+            }
+            next = end;
+        }
+        let layout = Layout { left: runs, r: Reader::new(r.since(first)) };
+        let count = r.varint()?;
+        let first = r;
+        for _ in 0..count {
+            r.group_read()?;
+        }
+        let groups = Groups { left: count, r: Reader::new(r.since(first)) };
+        let bytes = r.since(*self);
+        *self = r;
+        Ok(CheckAnswer { resource, version, incarnation, layout, groups, bytes })
+    }
+}
+
+/// An `ANSWER`, read strictly, or to write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Answer<'a> {
+    /// Field 1: which ask this answers.
+    pub ask: u64,
+    /// Field 2: the stage, 0 to 2.
+    pub stage: u8,
+    /// Field 3: 0 done, else a refusal code.
+    pub code: u8,
+    /// Field 4, flag bit 3.
+    pub version: Option<Version>,
+    /// Field 5, flag bit 0.
+    pub skipped: bool,
+    /// Field 6, with the codes [`has_retry`] names.
+    pub retry_after: Option<u64>,
+    /// Field 7, with `moved`.
+    pub moved_to: Option<&'a str>,
+    /// Field 8, with `conflict` and `fenced`.
+    pub current: Option<Version>,
+    /// Field 9, with `rule`, `invalid`, `schema` and `threw`.
+    pub reason: Option<&'a str>,
+    /// Field 10, flag bit 2: a value's bytes.
+    pub result: Option<&'a [u8]>,
+    /// Field 11.
+    pub methods: u64,
+    /// Field 12, flag bit 1.
+    pub check: Option<CheckAnswer<'a>>,
+}
+
+/// Appends an `ANSWER` message. The flags come from the fields given;
+/// fields 6 to 9 are written when the code calls for them, as 0 or empty
+/// when not given, and not written when it does not. A check's answer is
+/// copied as it was read ([`CheckAnswer::bytes`]).
+///
+/// # Errors
+/// As [`end_message`]: a body past a `u32`'s count of bytes.
+pub fn put_answer(out: &mut Vec<u8>, a: &Answer<'_>) -> Result<(), Refused> {
+    let flags = if a.skipped { SKIPPED } else { 0 }
+        | if a.check.is_some() { HAS_CHECK } else { 0 }
+        | if a.result.is_some() { HAS_RESULT } else { 0 }
+        | if a.version.is_some() { HAS_VERSION } else { 0 };
+    let at = begin_message(out, ANSWER, flags);
+    put_varint(out, a.ask);
+    out.push(a.stage);
+    out.push(a.code);
+    if let Some(v) = a.version {
+        put_position(out, v);
+    }
+    if has_retry(a.code) {
+        put_varint(out, a.retry_after.unwrap_or(0));
+    }
+    if has_where(a.code) {
+        put_text(out, a.moved_to.unwrap_or(""));
+    }
+    if has_current(a.code) {
+        put_position(out, a.current.unwrap_or(Version::ZERO));
+    }
+    if has_reason(a.code) {
+        put_text(out, a.reason.unwrap_or(""));
+    }
+    if let Some(value) = a.result {
+        out.extend_from_slice(value);
+    }
+    put_varint(out, a.methods);
+    if let Some(c) = a.check {
+        out.extend_from_slice(c.bytes);
+    }
+    end_message(out, at, 0)
+}
+
+/// Reads an `ANSWER`'s body, `flags` as the frame's walk gave them, in its
+/// one legal form. `keys` is the room a result's value keeps a wide
+/// object's keys in.
+///
+/// # Errors
+/// [`Refused::BadFlags`] for flags that do not fit the code, or each other;
+/// [`Refused::BadCode`] for a stage past 2; [`Refused::Trailing`] for bytes
+/// after the last field; and as [`Reader::check_answer`] and the readers of
+/// each field.
+pub fn answer<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Answer<'a>, Refused> {
+    let mut r = Reader::new(body);
+    let ask = r.varint()?;
+    let stage = r.u8()?;
+    if stage > crate::ask::STAGE_MAX {
+        return Err(Refused::BadCode);
+    }
+    let code = r.u8()?;
+    let done_only = SKIPPED | HAS_RESULT | HAS_VERSION;
+    if (code != DONE && flags & done_only != 0)
+        || (flags & SKIPPED != 0 && flags & HAS_VERSION != 0)
+        || (flags & HAS_RESULT != 0 && flags & HAS_VERSION != 0)
+        || (code == WRONG_CLUSTER && flags & HAS_CHECK != 0)
+    {
+        return Err(Refused::BadFlags);
+    }
+    let version = if flags & HAS_VERSION != 0 { Some(r.position()?) } else { None };
+    let retry_after = if has_retry(code) { Some(r.varint()?) } else { None };
+    let moved_to = if has_where(code) { Some(r.text()?) } else { None };
+    let current = if has_current(code) { Some(r.position()?) } else { None };
+    let reason = if has_reason(code) { Some(r.text()?) } else { None };
+    let result = if flags & HAS_RESULT != 0 { Some(r.value(keys)?) } else { None };
+    let methods = r.varint()?;
+    let check = if flags & HAS_CHECK != 0 { Some(r.check_answer()?) } else { None };
+    if !r.is_done() {
+        return Err(Refused::Trailing);
+    }
+    Ok(Answer {
+        ask,
+        stage,
+        code,
+        version,
+        skipped: flags & SKIPPED != 0,
+        retry_after,
+        moved_to,
+        current,
+        reason,
+        result,
+        methods,
+        check,
+    })
+}

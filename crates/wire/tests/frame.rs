@@ -1,0 +1,322 @@
+//! A frame (SHAPES 7.1) and its message walk (7.2): a frame written reads
+//! back its messages; one sealed around spliced parts has the checksum of
+//! the frame written whole; each header, checksum and walk refusal is by
+//! name; and seeded changes to frames, their length and checksum made right
+//! again, are read strictly. The walk reads no body, so the bodies here are
+//! any bytes.
+
+use wire::crc::crc32;
+use wire::frame::{
+    self, begin, begin_message, end_message, flags_named, seal, Splice, ANSWER, ASK, CAP, DELTA, END, HELLO, PING,
+    SNAP, SUB,
+};
+use wire::num::len64;
+use wire::{Reader, Refused};
+
+/// A message: `verb`, `flags`, then `body`, its length filled.
+fn msg(verb: u8, flags: u8, body: &[u8]) -> Vec<u8> {
+    let mut m = Vec::new();
+    let at = begin_message(&mut m, verb, flags);
+    m.extend_from_slice(body);
+    end_message(&mut m, at, 0).unwrap();
+    m
+}
+
+/// A frame of `messages`, written whole.
+fn whole(messages: &[Vec<u8>]) -> Vec<u8> {
+    let mut f = Vec::new();
+    begin(&mut f);
+    for m in messages {
+        f.extend_from_slice(m);
+    }
+    seal(&mut f, frame::VERSION, &[]).unwrap();
+    f
+}
+
+/// The checksum field 5 must hold: the CRC of fields 1 to 4 and the body.
+fn crc_of(f: &[u8]) -> u32 {
+    let mut covered = f[..8].to_vec();
+    covered.extend_from_slice(&f[12..]);
+    crc32(&covered)
+}
+
+/// A changed frame with its length and checksum made right again.
+fn resealed(mut f: Vec<u8>) -> Vec<u8> {
+    let body = u32::try_from(f.len() - 12).unwrap();
+    f[4..8].copy_from_slice(&body.to_le_bytes());
+    let crc = crc_of(&f);
+    f[8..12].copy_from_slice(&crc.to_le_bytes());
+    f
+}
+
+fn some() -> Vec<Vec<u8>> {
+    vec![
+        msg(PING, 0b11, &1_700_000_000_000u64.to_le_bytes()),
+        msg(ASK, 1, &[3, 1, 2, 3]),
+        msg(SNAP, 0b10, &[]),
+        msg(END, 0, &[1, 143]),
+    ]
+}
+
+#[test]
+fn a_frame_written_reads_back_its_header_and_messages() {
+    let messages = some();
+    let f = whole(&messages);
+    assert_eq!(&f[..4], &[0xf5, 1, 0, 0]);
+    assert_eq!(u32::from_le_bytes(f[4..8].try_into().unwrap()), u32::try_from(f.len() - 12).unwrap());
+    assert_eq!(u32::from_le_bytes(f[8..12].try_into().unwrap()), crc_of(&f));
+    let read = frame::read(&f, CAP).unwrap();
+    assert_eq!(read.head, frame::head(&f, CAP).unwrap());
+    assert_eq!((read.head.version, read.body), (1, &f[12..]));
+    let back: Vec<_> = read.messages().map(|m| msg(m.verb, m.flags, m.body)).collect();
+    assert_eq!(back, messages);
+    // A body is a slice of the frame, not a copy.
+    for m in read.messages() {
+        assert!(f.as_ptr_range().contains(&m.body.as_ptr()) || m.body.is_empty());
+    }
+    // A header from a later version reads: the link, not the frame, says
+    // which versions it speaks (`HELLO`, 7.3).
+    let mut later = f.clone();
+    later[1] = 2;
+    let later = resealed(later);
+    assert_eq!(frame::read(&later, CAP).map(|r| r.head.version), Ok(2));
+}
+
+#[test]
+fn the_walk_names_each_verb_s_flags() {
+    for verb in 0..=255u8 {
+        let named = match verb {
+            HELLO | SUB | DELTA | END => Ok(0),
+            PING | SNAP => Ok(0b11),
+            ASK => Ok(1),
+            ANSWER => Ok(0b1111),
+            0x02 | 0x04 | 0x10..=0x18 | 0x34 => Err(Refused::VerbNotYet),
+            _ => Err(Refused::BadVerb),
+        };
+        assert_eq!(flags_named(verb), named, "verb {verb:#04x}");
+        for flags in 0..=255u8 {
+            let m = msg(verb, flags, &[9]);
+            let want = match named {
+                Ok(bits) if flags & !bits == 0 => Ok(()),
+                Ok(_) => Err(Refused::BadFlags),
+                Err(why) => Err(why),
+            };
+            let mut r = Reader::new(&m);
+            assert_eq!(r.message().map(|_| ()), want, "verb {verb:#04x} flags {flags:#04x}");
+            // A refusal leaves the reader where it was.
+            if want.is_err() {
+                assert_eq!(r.rest(), &m[..]);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_frame_sealed_around_spliced_parts_has_the_whole_frame_s_checksum() {
+    // A part several frames share, such as a DELTA's records.
+    let shared: Vec<u8> = (0..200u32).map(|i| u8::try_from(i * 7 % 251).unwrap()).collect();
+    let (ping, end) = (msg(PING, 0, &[1; 8]), msg(END, 0, &[1, 143]));
+    // Written whole: a PING, the DELTA, then an END.
+    let mut delta_head = vec![5, 1, 3, 0, 0, 2, 1, 40];
+    let mut whole_f = Vec::new();
+    begin(&mut whole_f);
+    whole_f.extend_from_slice(&ping);
+    let at = begin_message(&mut whole_f, DELTA, 0);
+    whole_f.extend_from_slice(&delta_head);
+    whole_f.extend_from_slice(&shared);
+    end_message(&mut whole_f, at, 0).unwrap();
+    whole_f.extend_from_slice(&end);
+    seal(&mut whole_f, 1, &[]).unwrap();
+    // Written with a gap where the part goes, sealed with the splice.
+    let mut gapped = Vec::new();
+    begin(&mut gapped);
+    gapped.extend_from_slice(&ping);
+    let at = begin_message(&mut gapped, DELTA, 0);
+    gapped.extend_from_slice(&delta_head);
+    let gap = len64(&gapped);
+    end_message(&mut gapped, at, len64(&shared)).unwrap();
+    gapped.extend_from_slice(&end);
+    let part = Splice { at: gap, len: u32::try_from(shared.len()).unwrap(), crc: crc32(&shared) };
+    seal(&mut gapped, 1, &[part]).unwrap();
+    let g = usize::try_from(gap).unwrap();
+    let mut sent = gapped.clone();
+    sent.splice(g..g, shared.iter().copied());
+    assert_eq!(sent, whole_f);
+    assert!(frame::read(&sent, CAP).is_ok());
+    // The part cut in three, two at one place and one at the very end.
+    delta_head.clear();
+    let (a, rest) = shared.split_at(5);
+    let (b, c) = rest.split_at(100);
+    let mut three = Vec::new();
+    begin(&mut three);
+    three.extend_from_slice(&ping);
+    let at = begin_message(&mut three, SNAP, 0);
+    let mid = len64(&three);
+    end_message(&mut three, at, len64(&shared)).unwrap();
+    let parts = [
+        Splice { at: mid, len: 5, crc: crc32(a) },
+        Splice { at: mid, len: 100, crc: crc32(b) },
+        Splice { at: mid, len: u32::try_from(c.len()).unwrap(), crc: crc32(c) },
+    ];
+    seal(&mut three, 1, &parts).unwrap();
+    let mut joined = three.clone();
+    joined.extend_from_slice(&shared);
+    assert_eq!(u32::from_le_bytes(joined[8..12].try_into().unwrap()), crc_of(&joined));
+    assert!(frame::read(&joined, CAP).is_ok());
+    // An empty part changes nothing.
+    let mut f = Vec::new();
+    begin(&mut f);
+    f.extend_from_slice(&ping);
+    let mut plain = f.clone();
+    seal(&mut f, 1, &[Splice { at: 15, len: 0, crc: 0 }]).unwrap();
+    seal(&mut plain, 1, &[]).unwrap();
+    assert_eq!(f, plain);
+}
+
+#[test]
+fn a_seal_refuses_parts_out_of_order_or_out_of_the_buffer() {
+    let mut f = Vec::new();
+    begin(&mut f);
+    f.extend_from_slice(&msg(PING, 0, &[1; 8]));
+    let end = len64(&f);
+    let before = f.clone();
+    for parts in [
+        &[Splice { at: 20, len: 1, crc: 0 }, Splice { at: 14, len: 1, crc: 0 }][..],
+        &[Splice { at: 11, len: 1, crc: 0 }],
+        &[Splice { at: end + 1, len: 1, crc: 0 }],
+        &[Splice { at: end, len: u32::MAX, crc: 0 }],
+    ] {
+        assert_eq!(seal(&mut f, 1, parts), Err(Refused::BadLength), "{parts:?}");
+        // A refused seal writes nothing.
+        assert_eq!(f, before);
+    }
+    assert_eq!(seal(&mut [0; 11], 1, &[]), Err(Refused::BadLength));
+    // A message's length past a u32, or no message head at the place.
+    let mut m = msg(PING, 0, &[]);
+    assert_eq!(end_message(&mut m, 0, u64::from(u32::MAX) + 1), Err(Refused::BadLength));
+    assert_eq!(end_message(&mut m, 1, 0), Err(Refused::BadLength));
+    assert_eq!(end_message(&mut m, 7, 0), Err(Refused::BadLength));
+}
+
+#[test]
+fn each_frame_refusal_is_named() {
+    let good = whole(&some());
+    assert!(frame::read(&good, CAP).is_ok());
+    let body = u32::try_from(good.len() - 12).unwrap();
+    let mut cases: Vec<(Vec<u8>, u32, Refused)> = Vec::new();
+    let mut bad = good.clone();
+    bad[0] = 0xf4;
+    cases.push((bad, CAP, Refused::BadMagic));
+    let mut bad = good.clone();
+    bad[3] = 1;
+    cases.push((resealed(bad), CAP, Refused::NotZero));
+    // The cap is the body's bytes at most.
+    assert!(frame::read(&good, body).is_ok());
+    cases.push((good.clone(), body - 1, Refused::TooBig));
+    cases.push((resealed(good[..12].to_vec()), CAP, Refused::BadLength));
+    cases.push((good[..11].to_vec(), CAP, Refused::PastEnd));
+    cases.push((good[..good.len() - 1].to_vec(), CAP, Refused::PastEnd));
+    let mut long = good.clone();
+    long.push(0);
+    cases.push((long, CAP, Refused::Trailing));
+    // A byte changed on the way: the checksum names it, whatever it hit.
+    for at in [1, 8, 12, 13, 14, good.len() - 1] {
+        let mut bad = good.clone();
+        bad[at] ^= 0x10;
+        cases.push((bad, CAP, Refused::BadCrc));
+    }
+    // The walk, under a checksum made right.
+    let mut bad = good.clone();
+    bad[12] = 0x10;
+    cases.push((resealed(bad), CAP, Refused::VerbNotYet));
+    let mut bad = good.clone();
+    bad[12] = 0x40;
+    cases.push((resealed(bad), CAP, Refused::BadVerb));
+    let mut bad = good.clone();
+    bad[13] = 0x80;
+    cases.push((resealed(bad), CAP, Refused::BadFlags));
+    // A message that runs past the body, and one cut short at its head.
+    let mut bad = good.clone();
+    let len = u32::from_le_bytes(bad[14..18].try_into().unwrap()) + 100;
+    bad[14..18].copy_from_slice(&len.to_le_bytes());
+    cases.push((resealed(bad), CAP, Refused::PastEnd));
+    let mut bad = good.clone();
+    bad.extend_from_slice(&[PING, 0, 0]);
+    cases.push((resealed(bad), CAP, Refused::PastEnd));
+    for (bytes, cap, why) in cases {
+        assert_eq!(frame::read(&bytes, cap).map(|_| ()), Err(why), "{bytes:02x?}");
+    }
+    // The header alone, for a stream's reader.
+    assert_eq!(frame::head(&good[..12], CAP).map(|h| h.len), Ok(body));
+    assert_eq!(frame::head(&good[..11], CAP).map(|h| h.len), Err(Refused::PastEnd));
+}
+
+/// A fixed xorshift, so every run reads the same bytes.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        usize::try_from(self.next() % u64::try_from(n).unwrap()).unwrap()
+    }
+
+    fn byte(&mut self) -> u8 {
+        self.next().to_le_bytes()[2]
+    }
+}
+
+/// Seeded frames of random messages, each changed in a few bytes, their
+/// length and checksum made right: each reads in its one legal form or is
+/// refused by name, and a frame read gives back its messages' bytes.
+#[test]
+fn seeded_changed_frames_are_read_strictly() {
+    let verbs = [HELLO, PING, ASK, ANSWER, SUB, SNAP, DELTA, END];
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let (mut read, mut refused) = (0u32, 0u32);
+    for _ in 0..20_000 {
+        let n = 1 + rng.below(4);
+        let messages: Vec<_> = (0..n)
+            .map(|_| {
+                let verb = verbs[rng.below(verbs.len())];
+                let flags = flags_named(verb).unwrap() & rng.byte();
+                let body: Vec<u8> = (0..rng.below(12)).map(|_| rng.byte()).collect();
+                msg(verb, flags, &body)
+            })
+            .collect();
+        let mut f = whole(&messages);
+        for _ in 0..rng.below(3) {
+            let at = 12 + rng.below(f.len() - 12);
+            match rng.below(3) {
+                0 => f[at] = rng.byte(),
+                1 => f.insert(at, rng.byte()),
+                _ => {
+                    f.remove(at);
+                }
+            }
+        }
+        if f.len() == 12 {
+            continue;
+        }
+        let f = resealed(f);
+        match frame::read(&f, CAP) {
+            Ok(r) => {
+                let mut again = Vec::new();
+                begin(&mut again);
+                for m in r.messages() {
+                    again.extend_from_slice(&msg(m.verb, m.flags, m.body));
+                }
+                seal(&mut again, 1, &[]).unwrap();
+                assert_eq!(again, f);
+                read += 1;
+            }
+            Err(_) => refused += 1,
+        }
+    }
+    assert!(read > 3_000 && refused > 3_000, "{read} read, {refused} refused");
+}

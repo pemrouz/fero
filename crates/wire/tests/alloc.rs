@@ -24,16 +24,22 @@
 use std::fs;
 use std::path::Path;
 
-use wire::ask::{put_ask_write, Guard};
+use wire::answer::{self, put_answer, Answer};
+use wire::ask::{self, begin_ask, put_ask_write, AskHead, AskKind, Check, Guard, NO_PATH};
 use wire::batch::{self, Head};
 use wire::change::{put_change, put_steps, Step, Type};
+use wire::crc::crc32;
+use wire::flow::{self, begin_delta, begin_snap, put_end, put_row, put_run, put_sub};
+use wire::frame::{self, Splice};
+use wire::link::{self, put_hello, put_ping, Hello, Ping, Role};
+use wire::num::len64;
 use wire::record::{put_change_record, put_mark_record, put_outcome_record, Body, Numbers, Outcome};
 use wire::value::{put_value, Value};
-use wire::{Keys, Reader, Refused};
+use wire::{Keys, Reader, Refused, Version};
 
-/// The files the writers and reads of values, changes, records, batches and
-/// asks run through, and the edits an apply runs, which walk a change's
-/// path in place.
+/// The files the writers and reads of values, changes, records, batches,
+/// asks and the link messages run through, frames and cursors included,
+/// and the edits an apply runs, which walk a change's path in place.
 const FILES: &[&str] = &[
     "num.rs",
     "edit.rs",
@@ -46,6 +52,11 @@ const FILES: &[&str] = &[
     "record.rs",
     "batch.rs",
     "ask.rs",
+    "frame.rs",
+    "cursor.rs",
+    "link.rs",
+    "answer.rs",
+    "flow.rs",
 ];
 
 /// The items of a file the scan leaves out, by the line that starts each
@@ -223,6 +234,131 @@ fn a_batch_begun_filled_and_sealed_keeps_the_buffer_s_block() {
     assert_eq!(b.records().count(), 50);
     // The read's parts are slices of the entry, not copies.
     assert!(buf.as_ptr_range().contains(&b.records_bytes().as_ptr()));
+}
+
+#[test]
+fn a_frame_begun_and_sealed_around_a_part_keeps_the_buffer_s_block() {
+    let part = [2; 10];
+    // A buffer that held a frame before: opening it again keeps its block.
+    let mut buf: Vec<u8> = Vec::with_capacity(4096);
+    buf.extend_from_slice(&[7; 300]);
+    let (place, room) = (buf.as_ptr(), buf.capacity());
+    for _ in 0..3 {
+        frame::begin(&mut buf);
+        for _ in 0..20 {
+            let at = frame::begin_message(&mut buf, frame::SNAP, 0);
+            buf.extend_from_slice(&[1; 40]);
+            frame::end_message(&mut buf, at, 0).unwrap();
+        }
+        let at = frame::begin_message(&mut buf, frame::DELTA, 0);
+        let gap = len64(&buf);
+        frame::end_message(&mut buf, at, len64(&part)).unwrap();
+        frame::seal(&mut buf, 1, &[Splice { at: gap, len: 10, crc: crc32(&part) }]).unwrap();
+    }
+    assert_eq!((buf.as_ptr(), buf.capacity()), (place, room));
+    // The read's parts are slices of the frame, not copies.
+    buf.extend_from_slice(&part);
+    let f = frame::read(&buf, frame::CAP).unwrap();
+    assert_eq!(f.messages().count(), 21);
+    assert!(f.messages().all(|m| buf.as_ptr_range().contains(&m.body.as_ptr())));
+}
+
+#[test]
+fn the_link_message_writers_keep_the_buffer_s_block_and_the_reads_a_warm_room() {
+    let v = enc(&wide(40, &Value::Int(1)));
+    let mut change = Vec::new();
+    put_change(&mut change, &[Step::Text("u1")], &[Step::Text("a")], None, Some(&v));
+    let c = Reader::new(&change).change(Type::Update, false, &mut Keys::new()).unwrap();
+    let mut records = Vec::new();
+    for seq in 0..4 {
+        put_change_record(&mut records, seq, &N, &c);
+    }
+    let mut key = Vec::new();
+    put_steps(&mut key, &[Step::Text("u1")]);
+    let at = [(3, Version::new(0, 7).unwrap()), (9, Version::new(1, 2).unwrap())];
+    let head = AskHead {
+        ask: 3,
+        kind: AskKind::Write,
+        resource: [7; 16],
+        check: Some(Check { name: "orders", version: 1, incarnation: 0 }),
+        stream: 9,
+        number: 4,
+        floor: 2,
+        copy: 0,
+        time_left: 5000,
+        before: 3,
+        stage: 0,
+        path: NO_PATH,
+        count: 1,
+    };
+    let done = Answer {
+        ask: 3,
+        stage: 0,
+        code: 0,
+        version: None,
+        skipped: false,
+        retry_after: None,
+        moved_to: None,
+        current: None,
+        reason: None,
+        result: Some(&v),
+        methods: 0,
+        check: None,
+    };
+    let hello = Hello { project: "shop", version: 1, lowest: 1, role: Role::Client, member: [0; 16], nonce: [5; 16] };
+    let mut buf: Vec<u8> = Vec::with_capacity(1 << 16);
+    let (place, room) = (buf.as_ptr(), buf.capacity());
+    for _ in 0..10 {
+        put_hello(&mut buf, &hello).unwrap();
+        put_ping(&mut buf, Ping { clock: 1, draining: true, retiring: false }).unwrap();
+        let m = begin_ask(&mut buf, &head);
+        put_ask_write(&mut buf, Type::Update, &[Step::Text("u1")], &[], None, Some(&v), Guard::Equals(&v));
+        frame::end_message(&mut buf, m, 0).unwrap();
+        put_answer(&mut buf, &done).unwrap();
+        put_sub(&mut buf, 1, &[7; 16], flow::WHOLE, flow::STATE, 0, &at, None).unwrap();
+        let m = begin_snap(&mut buf, 1, true, true, &at, 2);
+        put_row(&mut buf, &key, at[0].1, &v);
+        put_row(&mut buf, &key, at[1].1, &v);
+        frame::end_message(&mut buf, m, 0).unwrap();
+        let m = begin_delta(&mut buf, 1, &at, 1);
+        put_run(&mut buf, 12, 4);
+        buf.extend_from_slice(&records);
+        frame::end_message(&mut buf, m, 0).unwrap();
+        put_end(&mut buf, 1, flow::EXPIRED, None, Some(&at)).unwrap();
+    }
+    assert_eq!((buf.as_ptr(), buf.capacity()), (place, room));
+    // Every message read with one room: once warm, its block stays.
+    let read_all = |keys: &mut Keys| {
+        let mut r = Reader::new(&buf);
+        let mut n = 0;
+        while !r.is_done() {
+            let m = r.message().unwrap();
+            assert!(buf.as_ptr_range().contains(&m.body.as_ptr()));
+            match m.verb {
+                frame::HELLO => assert!(link::hello(m.body).is_ok()),
+                frame::PING => assert!(link::ping(m.flags, m.body).is_ok()),
+                frame::ASK => assert!(ask::ask(m.flags, m.body, keys).is_ok()),
+                frame::ANSWER => assert!(answer::answer(m.flags, m.body, keys).is_ok()),
+                frame::SUB => assert!(flow::sub(m.body).is_ok()),
+                frame::SNAP => assert_eq!(flow::snap(m.flags, m.body, keys).unwrap().rows.count(), 2),
+                frame::DELTA => {
+                    let d = flow::delta(m.body, keys).unwrap();
+                    assert_eq!(d.runs.map(|run| run.records().count()).sum::<usize>(), 4);
+                }
+                _ => assert!(flow::end(m.body).is_ok()),
+            }
+            n += 1;
+        }
+        assert_eq!(n, 80);
+    };
+    let mut keys = Keys::new();
+    read_all(&mut keys);
+    let warm = keys.capacity();
+    assert!(warm > 0);
+    for _ in 0..3 {
+        read_all(&mut keys);
+        assert_eq!(keys.capacity(), warm);
+    }
 }
 
 /// The bytes of a value.
