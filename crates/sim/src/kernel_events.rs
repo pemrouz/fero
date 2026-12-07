@@ -151,8 +151,8 @@ enum Rec<'a> {
     Remove(&'a str, &'a [&'a str]),
     /// An outcome that changes no row: a remove of nothing.
     Nothing(&'a str),
-    /// A call taken on the row: the take record, an outcome with no
-    /// change.
+    /// A call taken on the row, in the call's own partition
+    /// ([`call_part`]): the take record, an outcome with no change.
     Call(&'a str),
     /// The record a handed-in write leaves: this record in the slot
     /// leader's own stream, 0, its number its sequence and its floor that
@@ -169,6 +169,34 @@ fn steps<'a>(names: &[&'a str]) -> Vec<Step<'a>> {
 fn key(row: &str) -> Vec<u8> {
     let mut out = Vec::new();
     put_steps(&mut out, &steps(&["p", row]));
+    out
+}
+
+/// The partition a table's call on `row` goes to: one of its own, in
+/// `p`'s slot. While a call of a stream to a partition runs, a later ask
+/// of that stream to that partition is refused `retry`
+/// (`stream-numbers.16`), so a table that takes several calls of stream 1,
+/// or a write of it beside one, gives each call a partition no other ask
+/// of the table names. It shares `p`'s slot, so the stream, its numbers
+/// and the slot's sequences are what they would be on `p`. With the slot
+/// taken from the whole row key, `record-key.1`'s off form, the call's key
+/// also falls where `["p", row]` falls, so a table reads the same there.
+fn call_part(row: &str) -> String {
+    let whole = |part: &str| {
+        let mut out = Vec::new();
+        put_steps(&mut out, &steps(&[part, row]));
+        slot_of(&out, 1)
+    };
+    (0u32..)
+        .map(|n| format!("{row}@{n}"))
+        .find(|part| slot_of(part.as_bytes(), 1) == slot_of(b"p", 1) && whole(part) == whole("p"))
+        .expect("some partition falls in each slot")
+}
+
+/// A call's row key: `row` in the call's own partition.
+fn call_key(row: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    put_steps(&mut out, &steps(&[&call_part(row), row]));
     out
 }
 
@@ -203,8 +231,10 @@ fn batch(term: u64, base: u64, recs: &[Rec<'_>]) -> Vec<u8> {
             Rec::Remove(row, path) => (Type::Remove, row, path, None),
             Rec::Own(_) => unreachable!("a table's own record holds a record of another kind"),
             Rec::Nothing(row) | Rec::Call(row) => {
-                let outcome = if matches!(r, Rec::Call(_)) { Outcome::CallTaken } else { Outcome::Nothing };
-                put_steps(&mut change, &steps(&["p", row]));
+                let call = matches!(r, Rec::Call(_));
+                let outcome = if call { Outcome::CallTaken } else { Outcome::Nothing };
+                let part = if call { call_part(row) } else { String::from("p") };
+                put_steps(&mut change, &steps(&[&part, row]));
                 let rows = Reader::new(&change).steps().expect("a row key reads back");
                 put_outcome_record(&mut out, seq, &n, &rows, outcome);
                 continue;
@@ -1488,8 +1518,9 @@ fn reads_table(b: &mut Bench) -> Result<(), String> {
     want_reads(b, &third, "after the third take")
 }
 
-/// One call of a table, in stream 1, on the row `["p", row]`: its number,
-/// the number before it and its copy. Its reply token's link is its copy
+/// One call of a table, in stream 1, on the row `row` of a partition of
+/// its own in `p`'s slot ([`call_part`]): its number, the number before
+/// it and its copy. Its reply token's link is its copy
 /// number, so a table tells a copy's answer from the taken copy's.
 #[derive(Clone, Copy)]
 struct Called<'a> {
@@ -1519,7 +1550,7 @@ impl Called<'_> {
 /// Gives one call through the door, by its own input: the parts the judge
 /// reads of it, its row key as SHAPES 5.1's list.
 fn call(b: &mut Bench, c: &Called<'_>) {
-    let rows = key(c.row);
+    let rows = call_key(c.row);
     let rows = Reader::new(&rows).steps().expect("a table's row key reads back");
     let (stream, floor) = (1, 0);
     let ask = CallAsk { reply: c.reply(), stream, number: c.number, floor, copy: c.copy, before: c.before, rows };
@@ -1608,8 +1639,9 @@ fn applied_kept(b: &Bench, number: u64) -> Option<(u8, Option<Version>)> {
 /// applied mark after the apply, with `skipped` kept for it. The apply,
 /// from the leader's tail rows and from a follower's bytes, writes no row
 /// and makes no notice. The next take hands the call up, once, with its
-/// reply token and the term. A write of the same writer whose number
-/// before is the call's is taken, with the slot's next sequence.
+/// reply token and the term. A write of the same writer to another
+/// partition of the slot, whose number before is the call's, is taken,
+/// with the slot's next sequence.
 fn call_table(b: &mut Bench) -> Result<(), String> {
     let mut f = Bench::new();
     gain(b, 2);

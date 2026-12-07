@@ -30,6 +30,7 @@ use wire::ask::{put_ask_write, Guard};
 use wire::batch::read;
 use wire::change::{put_steps, Step, Type};
 use wire::record::{put_outcome_record, Body, Numbers, Outcome};
+use wire::slot::slot_of;
 use wire::value::{put_value, Value};
 use wire::{Keys, Reader, Version};
 
@@ -47,10 +48,11 @@ fn v(seq: u64) -> Version {
     Version::new(0, seq).unwrap()
 }
 
-/// One ask of stream 1 on the row `["p", row]`: a whole-row set of 7, or a
-/// call whose path is that row. Its number, the number before, its floor
-/// and its copy; the reply token holds `link` so two asks of one number
-/// are told apart.
+/// One ask of stream 1: a whole-row set of 7 on the row `["p", row]`, or
+/// a call whose path is the row `row` of a partition of the call's own
+/// ([`call_part`]). Its number, the number before, its floor and its
+/// copy; the reply token holds `link` so two asks of one number are told
+/// apart.
 #[derive(Clone, Copy, Debug)]
 struct A {
     call: bool,
@@ -82,10 +84,26 @@ impl A {
     }
     /// The row key's steps, as SHAPES 5.1 writes one list.
     fn rows(&self) -> Vec<u8> {
+        let part = if self.call { call_part(self.row) } else { String::from("p") };
         let mut out = Vec::new();
-        put_steps(&mut out, &[Step::Text("p"), Step::Text(self.row)]);
+        put_steps(&mut out, &[Step::Text(&part), Step::Text(self.row)]);
         out
     }
+}
+
+/// The partition a test's call on `row` goes to: one of its own, in
+/// `p`'s slot. While a call of a stream to a partition runs, a later ask
+/// of that stream to that partition is refused `retry`
+/// (`stream-numbers.16`), and every ask here is in stream 1. So each call
+/// gets a partition no other ask of its test names; it shares `p`'s slot,
+/// so the stream's numbers and the slot's sequences are what they would
+/// be on `p`.
+fn call_part(row: &str) -> String {
+    let p = slot_of(b"p", 1);
+    (0u32..)
+        .map(|n| format!("{row}@{n}"))
+        .find(|part| slot_of(part.as_bytes(), 1) == p)
+        .expect("some partition falls in each slot")
 }
 
 /// An answer, as a test reads it: the ask's number, its copy, its code,
@@ -336,8 +354,8 @@ fn a_calls_take_logs_the_take_record_raises_the_mark_and_goes_up_at_the_next_tak
     assert_eq!(t.apply(1), 1, "a take record makes no notice");
     assert_eq!(t.rows(), 1, "a take record writes no row");
     assert_eq!(t.table(), (2, vec![(1, 0, Some(v(1)), 1), (2, 0, None, 1)]), "the applied mark, and `skipped` kept");
-    // The writer's next write names the call's number before, and is taken
-    // with the slot's next sequence.
+    // The writer's next write, to another partition of the slot, names the
+    // call's number before, and is taken with the slot's next sequence.
     let next = set("a", 3);
     assert!(t.judge(next).is_empty());
     assert_eq!(t.waiting(), [done(next, 3)]);

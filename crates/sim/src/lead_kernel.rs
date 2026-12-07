@@ -1273,11 +1273,21 @@ mod tests {
         }
     }
 
-    /// The world's call on the row `p/r`, number `number` of stream 77.
+    /// The world's call number `number` of stream 77, on the row `r` of a
+    /// partition of its own in `p`'s slot. A later ask of the stream to a
+    /// live call's partition is refused `retry` (`stream-numbers.16`), and
+    /// the writes here go to `p`; in `p`'s slot the stream's numbers and
+    /// the slot's sequences are what they would be on `p`.
     fn called(number: u64, link_ask: u64) -> Ask {
+        let mask = u16::try_from(SLOTS - 1).expect("the world's slots fit");
+        let slot = |part: &str| wire::slot::slot_of(part.as_bytes(), mask);
+        let part = (0u32..)
+            .map(|n| alloc::format!("c{number}@{n}"))
+            .find(|part| slot(part) == slot("p"))
+            .expect("some partition falls in each slot");
         let call = crate::lead::Call {
             method: crate::lead::Method::Empty,
-            path: Some(key("p", Some("r"))),
+            path: Some(key(&part, Some("r"))),
             other: None,
             pick: 0,
         };

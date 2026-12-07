@@ -69,6 +69,21 @@ fn other_partition() -> &'static str {
         .expect("a partition of the other slot")
 }
 
+/// The partition a test's call on `row` goes to: one of its own, in
+/// `part`'s slot. While a call of a stream to a partition runs, a later
+/// ask of that stream to that partition is refused `retry`
+/// (`stream-numbers.16`), and every call and plain write here is in
+/// stream 1. So each call gets a partition no other ask of its test
+/// names; it shares `part`'s slot, so the stream's numbers and the slot's
+/// sequences are what they would be on `part`.
+fn call_part(part: &str, row: &str) -> String {
+    let slot = slot_of(part.as_bytes(), 1);
+    (0u32..)
+        .map(|n| format!("{row}@{n}"))
+        .find(|own| slot_of(own.as_bytes(), 1) == slot)
+        .expect("some partition falls in each slot")
+}
+
 fn v(seq: u64) -> Version {
     Version::new(0, seq).unwrap()
 }
@@ -224,28 +239,30 @@ impl T {
         self.g.step(&mut self.c, i, &mut self.fx);
     }
 
-    /// A call on the row `[part, row]` given, in stream 1 with its next
-    /// number and `reply` as its token: the answers at once.
+    /// A call on the row `row`, in a partition of its own in `part`'s
+    /// slot, in stream 1 with its next number and `reply` as its token:
+    /// the answers at once.
     fn call_with(&mut self, reply: Reply, part: &'static str, row: &'static str) -> Vec<Said> {
         let number = self.next;
         self.next += 1;
         self.call_in(1, number, reply, part, row)
     }
 
-    /// A call on the row `[part, row]` given, in `stream` with `number`
-    /// and the number before it, and `reply` as its token: the answers at
-    /// once.
+    /// A call on the row `row`, in a partition of the call's own in
+    /// `part`'s slot ([`call_part`]), in `stream` with `number` and the
+    /// number before it, and `reply` as its token: the answers at once.
     fn call_in(&mut self, stream: u64, number: u64, reply: Reply, part: &'static str, row: &'static str) -> Vec<Said> {
+        let part = call_part(part, row);
         let mut rows = Vec::new();
-        put_steps(&mut rows, &[Step::Text(part), Step::Text(row)]);
+        put_steps(&mut rows, &[Step::Text(&part), Step::Text(row)]);
         let rows = Reader::new(&rows).steps().expect("a test's row key reads strictly");
         let ask = CallAsk { reply, stream, number, floor: 0, copy: 2, before: number - 1, rows };
         self.step(Input::Call(ask));
         self.now()
     }
 
-    /// A call on the row `[part, row]` taken, on link `link`: its token's
-    /// link and ask number. The ask number is the call's number in stream
+    /// A call on the row `row` taken, in a partition of its own in
+    /// `part`'s slot, on link `link`: its token's link and ask number. The ask number is the call's number in stream
     /// 1, so two calls here never share both.
     fn call_on(&mut self, link: u32, part: &'static str, row: &'static str) -> Call {
         let ask = self.next;
@@ -1144,12 +1161,12 @@ fn a_call_taken_with_a_running_calls_link_and_ask_number_panics() {
     // another ask number, are other calls.
     t.next = 2;
     assert!(t.call_with(Reply { link: 4, ..reply }, P, "z").is_empty());
-    assert!(t.call_with(Reply { ask: 7, ..reply }, P, "z").is_empty());
+    assert!(t.call_with(Reply { ask: 7, ..reply }, P, "w").is_empty());
     assert_eq!(t.take(), [c, (4, 1), (3, 7)]);
     // Once the first has left, its two numbers are free again.
     assert!(t.hand(c, End::Ended(Value::Int(1)), &[]).is_empty());
     assert_eq!(t.through(), [ended(c, 0)]);
-    assert!(t.call_with(reply, P, "z").is_empty());
+    assert!(t.call_with(reply, P, "v").is_empty());
     assert_eq!(t.take(), [c]);
 }
 
