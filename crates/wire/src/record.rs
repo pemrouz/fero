@@ -60,7 +60,7 @@
 use alloc::vec::Vec;
 
 use crate::change::{Change, Steps, Type};
-use crate::num::{len64, put_u16, put_u64, put_varint, varint_len, Reader};
+use crate::num::{ix64, len64, put_u16, put_u64, put_varint, varint_len, Reader};
 use crate::slot::SLOTS;
 use crate::value::{Check, Keys};
 use crate::Refused;
@@ -200,10 +200,13 @@ pub struct Record<'a> {
 
 /// Appends fields 1, 2 and 4 to 7: the length of a record whose fields after
 /// them take `rest` bytes, then the kind byte, with bit 6 set when the
-/// stream is a mark's, and the numbers.
+/// stream is a mark's, and the numbers. It asks `out` for the whole record's
+/// room first, once, so a record grows the buffer at most one time, and the
+/// bytes pushed after find room.
 fn put_head(out: &mut Vec<u8>, kind: u8, seq: u64, n: &Numbers, rest: u64) {
     let len =
         1 + u64::from(varint_len(seq)) + 8 + u64::from(varint_len(n.number)) + u64::from(varint_len(n.floor)) + rest;
+    out.reserve(ix64(u64::from(varint_len(len)).saturating_add(len)));
     put_varint(out, len);
     out.push(if n.is_mark() { kind | HAS_MARK } else { kind });
     put_varint(out, seq);
