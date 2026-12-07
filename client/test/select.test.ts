@@ -1076,6 +1076,7 @@ test('a one-time read that stops with no wire code, a must-understand item in it
     const e = await Promise.resolve(g).then(() => null, (x: unknown) => x)
     assert.ok(e instanceof FeroError && e.code === 'ended' && e.outcome === 'refused', `${bad}: ${String(e)}`)
     assert.deepEqual(e.key, [K], bad)
+    assert.match(e.hint, /this client cannot read, so get\(\) cannot answer it/, `${bad}: its own hint, not the block's`)
     assert.equal(s.faults.length, 1, `${bad}: one named fault`)
     assert.equal(s.closed.length, 0, `${bad}: the link stays`)
   }
@@ -1561,4 +1562,146 @@ test('get() on the root with a stopped group behind the floor is refused not-hel
     await go(s)
     assert.deepEqual(plain(await f.data.get()), { [K]: { n: 1 } })
   }
+})
+
+// ---- C5's recheck: mistakes planted that every test let through; each test goes red on its own ----
+
+test('a write in a group whose whole subscription stopped resolves at its answer: a stopped subscription holds nothing (pick 16)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  const w = f.data.connect()
+  await w.ready
+  const w0 = whole(s, 0)
+  s.end(w0.link, { sub: w0.sub.sub, code: BAD_CURSOR, where: null, earliest: null })
+  await go(s)
+  const ack = f.set([K], { n: 2 })
+  await settle()
+  assert.ok(s.kind('write').at(-1)!.answered)
+  assert.equal(await settled(ack), true, 'it waits for no place that never moves')
+})
+
+test('a ready whole\'s fresh picture behind this process\'s floor is not taken: it goes again elsewhere, and the older row is never shown', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  const k = keeper()
+  const h = f.data.connect(k.fn)
+  await h.ready
+  await f.set([K], { n: 2 })
+  assert.deepEqual(h.value[K], { n: 2 })
+  // A skipped record on the whole link: a fresh picture at the same server, from a copy at 1.
+  s.auto.subs = false
+  const w0 = whole(s, 0)
+  deltaOn(s, w0, [[slot(K), 2]], [{ seq: 2, more: NONE, body: { kind: 'skipped', code: 5, bits: 0 }, tail: NONE }])
+  await go(s)
+  const fresh = whole(s, 0)
+  assert.deepEqual(fresh.sub.cursor, [])
+  s.snap(fresh.link, { sub: fresh.sub.sub, first: true, last: true, place: placeOf(s, 0, { [slot(K)]: 1 }), rows: [{ key: [K], version: { epoch: 0, seq: 1 }, value: { n: 1 } }] })
+  await go(s)
+  assert.deepEqual(h.value[K], { n: 2 }, 'not the row at 1')
+  assert.ok(s.ends.some((e) => e.link === fresh.link && e.end.sub === fresh.sub.sub), 'it leaves that copy')
+  s.auto.subs = true
+  s.tick(AGAIN_MS)
+  await settle()
+  assert.notEqual(whole(s, 0).address, fresh.address, 'elsewhere')
+  assert.deepEqual(h.value[K], { n: 2 })
+  assert.deepEqual(k.got.map((x) => (x.v as Any)[K]), [{ n: 1 }, { n: 2 }], 'the row never went back to 1')
+})
+
+test('a whole behind the floor is not ready at a DELTA short of it: floor 3, a DELTA to 2 (pick 7)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  await f.set([K], { n: 2 })
+  await f.set([K], { n: 3 })
+  s.auto.subs = false
+  const w = f.data.connect()
+  await settle()
+  s.answer(whole(s, 1))
+  const w0 = whole(s, 0)
+  s.snap(w0.link, { sub: w0.sub.sub, first: true, last: true, place: placeOf(s, 0, { [slot(K)]: 1 }), rows: [{ key: [K], version: { epoch: 0, seq: 1 }, value: { n: 1 } }] })
+  await go(s)
+  w0.live = true
+  s.deltaOf(w0, [s.book().batches[1]!])
+  await go(s)
+  assert.equal(await settled(w.ready), false, 'at 2, short of 3')
+  s.deltaOf(w0, [s.book().batches[2]!])
+  await go(s)
+  await w.ready
+  assert.deepEqual(w.value[K], { n: 3 })
+})
+
+test('a stopped subscription leaves its link\'s numbers, and a later connect\'s restart adds only its own (C5\'s review: a link keeps no subscription it no longer serves)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  const w = f.data.connect()
+  await w.ready
+  assert.equal(s.client.numbered, 2)
+  const w0 = whole(s, 0)
+  s.end(w0.link, { sub: w0.sub.sub, code: BAD_CURSOR, where: null, earliest: null })
+  await go(s)
+  assert.equal(s.client.numbered, 1, 'the stopped one is forgotten')
+  f.data.connect()
+  await settle()
+  assert.equal(s.client.numbered, 2, 'its restart takes one number')
+  // A partition's own subscription too.
+  const t = await start()
+  const p = t.f.data[K].connect()
+  await p.ready
+  assert.equal(t.s.client.numbered, 1)
+  const ps = subOf(t.s, PARTITION, K)
+  t.s.end(ps.link, { sub: ps.sub.sub, code: BAD_CURSOR, where: null, earliest: null })
+  await go(t.s)
+  assert.equal(t.s.client.numbered, 0)
+  t.f.data[K].connect()
+  await settle()
+  assert.equal(t.s.client.numbered, 1)
+})
+
+test('a later connect\'s restart reads the stopped group as lacking until its fresh picture is in: get() makes a trip meanwhile (hold.1)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  const w = f.data.connect()
+  await w.ready
+  const w0 = whole(s, 0)
+  s.end(w0.link, { sub: w0.sub.sub, code: BAD_CURSOR, where: null, earliest: null })
+  await go(s)
+  s.put({ [K]: { n: 2 } })
+  s.auto.subs = false
+  f.data.connect()
+  await settle()
+  const g = f.data[K].get()
+  await settle()
+  const r = subOf(s, ONE_READ, K)
+  s.answer(r)
+  await go(s)
+  assert.deepEqual(await g, { n: 2 }, 'the server\'s row, by a trip')
+})
+
+test('a later connect on a partition whose own SUB stopped, while the whole reads its group, sends no SUB: the whole takes it over (pick 9)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  s.put({ [K]: { n: 2 } })
+  const p = f.data[K].connect()
+  await p.ready
+  const ps = subOf(s, PARTITION, K)
+  s.auto.subs = false
+  const w = f.data.connect()
+  await settle()
+  s.answer(whole(s, 1))
+  const w0 = whole(s, 0)
+  // The whole's picture is at 1 in K's slot, behind the partition at 2: no handover yet.
+  s.snap(w0.link, { sub: w0.sub.sub, first: true, last: true, place: placeOf(s, 0, { [slot(K)]: 1 }), rows: [{ key: [K], version: { epoch: 0, seq: 1 }, value: { n: 1 } }] })
+  await go(s)
+  s.end(ps.link, { sub: ps.sub.sub, code: BAD_CURSOR, where: null, earliest: null })
+  await go(s)
+  f.data[K].connect()
+  await settle()
+  assert.equal(s.subs.filter((x) => x.sub.selector === PARTITION).length, 1, 'no SUB of its own')
+  w0.live = true
+  s.deltaOf(w0, [s.book().batches[1]!])
+  await go(s)
+  await w.ready
+  s.auto.subs = true
+  s.put({ [K]: { n: 3 } })
+  await settle()
+  assert.deepEqual(p.value, { n: 3 }, 'it follows the whole')
 })
