@@ -751,6 +751,24 @@ fn each_refusal_is_named() {
         cases.push((check_answer(0, runs, 255), Refused::BadLayout));
     }
     cases.push((check_answer(0, &[(0, 4096, 0, 0)], 0), Refused::BadCode));
+    // A group's members out of order, and one member twice: they strictly
+    // rise by peer id.
+    let members = |peers: &[u8]| {
+        let mut b = vec![3, 0, 0, 0];
+        b.extend_from_slice(&RES);
+        b.extend_from_slice(&[1, 0, 0, 1, 0, 0, 0x80, 0x20, 0, 0, 0, 0, 0, 0]);
+        b.extend_from_slice(&[1, 0, 0, 0, u8::try_from(peers.len()).unwrap()]);
+        for &p in peers {
+            b.extend_from_slice(&u64::from(p).to_le_bytes());
+            b.extend_from_slice(&[p; 16]);
+            b.extend_from_slice(&[1, b'a']);
+        }
+        b.push(255);
+        msg(ANSWER, answer::HAS_CHECK, &b)
+    };
+    assert!(again(&members(&[1, 2])).is_ok());
+    cases.push((members(&[2, 1]), Refused::BadLayout));
+    cases.push((members(&[1, 1]), Refused::BadLayout));
     // SUB: a selector, a partition's, a mode, a one-time read in log mode,
     // an empty key, a cursor out of order, a slot past 4,095, a count past
     // 4,096.

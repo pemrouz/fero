@@ -150,6 +150,8 @@ const CASES: &[&str] = &[
     "bad-msg-answer-run-group-unlisted",
     "bad-msg-answer-groups-fall",
     "bad-msg-answer-groups-twice",
+    "bad-msg-answer-members-fall",
+    "bad-msg-answer-member-twice",
     "bad-msg-answer-leader",
     "msg-sub-cursor",
     "msg-sub-from-now",

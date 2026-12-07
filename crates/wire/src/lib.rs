@@ -230,7 +230,8 @@ pub enum Refused {
     /// A resource check answer's layout not in its one legal form (SHAPES
     /// 7.5 field 12), the whole map: a run of no slot, a gap, an overlap, a
     /// run past slot 4,095, a map that ends short, two touching runs of one
-    /// group, groups whose numbers do not strictly rise, or a run whose
-    /// group is not listed.
+    /// group, groups whose numbers do not strictly rise, a group whose
+    /// members do not strictly rise by peer id, or a run whose group is not
+    /// listed.
     BadLayout,
 }

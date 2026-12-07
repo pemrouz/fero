@@ -34,15 +34,17 @@
 //! each a peer id (`u64`), a member id (`id16`) and an address (`text`),
 //! then the leader hint, a member index (`u8`), 255 for none.
 //!
-//! **The layout's one legal form** (a builder's reading of SHAPES 1, sent
-//! to the page): slice 1 has no slot table in a home log (SHAPES 8), so
-//! the answer is the client's whole map. (Section 8's table may leave out
-//! the slots of the home group, but field 12 names no home group's number,
-//! so a gap here could not be read.) Its runs cover slots 0 to 4,095
-//! once each, in order, from slot 0, each holding a slot or more; two runs
-//! next to each other name two groups, since one group's two runs would be
-//! a second form of one run; the groups' numbers strictly rise; and every
-//! run names a group the list holds. Any other layout is refused
+//! **The layout's one legal form** (SHAPES 7.5 field 12): the client's
+//! whole map. Section 8's slot table leaves out the slots of the home
+//! group, group 0; field 12 does not, since a map that could name group
+//! 0's slots or leave them out would have two forms, and the client routes
+//! from it with no rule for gaps. Its runs cover slots 0 to 4,095 once
+//! each, in order, from slot 0, each holding a slot or more; two runs next
+//! to each other name two groups, since one group's two runs would be a
+//! second form of one run; the groups' numbers strictly rise; and every
+//! run names a group the list holds. A group's members strictly rise by
+//! peer id, so one group has one form and its leader hint one index (a
+//! builder's reading, sent to the page). Any other layout is refused
 //! ([`Refused::BadLayout`]). A leader hint is below its group's count of
 //! members, or 255 ([`Refused::BadCode`]).
 
@@ -322,8 +324,14 @@ impl<'a> Reader<'a> {
         let incarnation = r.varint()?;
         let count = r.varint()?;
         let first = r;
+        // The members strictly rise by peer id: one group, one form.
+        let mut before: Option<u64> = None;
         for _ in 0..count {
-            r.member()?;
+            let peer = r.member()?.peer;
+            if before.is_some_and(|b| peer <= b) {
+                return Err(Refused::BadLayout);
+            }
+            before = Some(peer);
         }
         let members = Members { left: count, r: Reader::new(r.since(first)) };
         let leader = r.u8()?;
@@ -342,7 +350,8 @@ impl<'a> Reader<'a> {
     /// not 0; [`Refused::BadLayout`] for a layout in any form but its one
     /// legal form (a run of no slot, a gap, an overlap, a run past slot
     /// 4,095, a layout that ends short, two touching runs of one group,
-    /// groups whose numbers do not strictly rise, or a run whose group is
+    /// groups whose numbers do not strictly rise, a group whose members do
+    /// not strictly rise by peer id, or a run whose group is
     /// not listed); [`Refused::BadCode`] for a leader hint past its
     /// members; and as the readers of each part.
     pub fn check_answer(&mut self) -> Result<CheckAnswer<'a>, Refused> {
