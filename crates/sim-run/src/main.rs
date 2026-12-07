@@ -2388,12 +2388,13 @@ mod tests {
     fn lead_path_takes_the_kernels_path_and_every_mode_refuses_a_path_that_is_not_one() {
         // Since step D4 the cost behind a call is read on the kernel's
         // path too, for the option the kernel builds and for its control,
-        // and for no other. (tests/kernel.rs reads the lines it prints.)
+        // and for no other. (tests/kernel.rs reads the lines it prints,
+        // and runs the control there, in a process of its own: under the
+        // control the path switches a rule off, and the switch is one for
+        // every thread of this test run.)
         let two = code(ExitCode::from(2));
-        for o in ["kag-c0", "ka-c0"] {
-            let a = args(&["lead-path", "--option", o, "--path", "kernel"]);
-            assert_eq!(code(lead_path(&a)), code(ExitCode::SUCCESS), "{o}");
-        }
+        let a = args(&["lead-path", "--option", "kag-c0", "--path", "kernel"]);
+        assert_eq!(code(lead_path(&a)), code(ExitCode::SUCCESS));
         let a = args(&["lead-path", "--option", "ka-c1", "--path", "kernel"]);
         assert_eq!(code(lead_path(&a)), two, "the kernel's path runs kag-c0 and its control");
         let a = args(&["lead-path", "--option", "kag-c0", "--path", "core"]);
