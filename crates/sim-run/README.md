@@ -155,7 +155,7 @@ reached it. Without `--only` the run then prints the stage-B count (`stage B: N 
 caught`) and the T4 line (`T4: N of 28 switchable ids caught, M of them by a monitor in every part;
 the bar is 24: met` or `NOT met`). It ends `ok lead plants kag-c0: N of N rule ids caught, writes-only,
 kernel path` only when every row run is caught, and otherwise `FAILED`, with exit 1. At step B9 it ended `FAILED`, T4 at 23 of 28 (the design's 7.2, "T4 under its bar at stage B").
-Since the owner's answer on that point (V5-46), with four rows widened after the run, it ends `ok`, 28 of 28, and every
+Since the owner's answer on that point (V5-47), with four rows widened after the run, it ends `ok`, 28 of 28, and every
 run is read by its last line and exit code, as the design's 5.4 gate 10 says. A part's process ends with one line, `part
 caught <by> ...` (exit 0) or `part missed ...` (exit 1).
 
