@@ -8,7 +8,8 @@
 //!   input in hex;
 //! - a refused read leaves the reader where it was, and every refusal is a
 //!   name of [`Refused`]; the loop counts the names it met, and wants the
-//!   float's two among them;
+//!   float's two among them, so each round also feeds a float in a form
+//!   that is not legal, alone and in an array;
 //! - the writers' bytes read back as what was written: a value as its
 //!   tree, with the tags it holds at any depth, a change with its value's
 //!   tags (`Change::holds`), a record, an ask write and a sealed batch;
@@ -94,6 +95,34 @@ fn float(rng: &mut Rng) -> u64 {
         let bits = rng.next();
         let x = f64::from_bits(bits);
         if !x.is_nan() && (x != x.trunc() || x.abs() > 2_147_483_648.0 || bits == 1 << 63) {
+            return bits;
+        }
+    }
+}
+
+/// A float's bits in a form that is not legal, built with `f64` in the
+/// test: a whole number of `i32` but -0 (an edge, or any one), or a NaN in
+/// other bits than [`NAN`] (another payload, the sign set, or signalling).
+/// Random bits and mutations meet a whole number of `i32` too rarely, so
+/// the loop draws them here, for the strict read to refuse.
+fn illegal_float(rng: &mut Rng) -> u64 {
+    if rng.below(2) == 0 {
+        let edges = [0, 1, -1, 2, 1 << 30, (1 << 30) + 1, i32::MAX, i32::MAX - 1, i32::MIN, i32::MIN + 1];
+        let pick = rng.ix(edges.len() + 1);
+        let n = edges
+            .get(pick)
+            .copied()
+            .unwrap_or_else(|| i32::from_ne_bytes(u32::try_from(rng.below(1 << 32)).unwrap().to_ne_bytes()));
+        return f64::from(n).to_bits();
+    }
+    loop {
+        let fraction = match rng.below(3) {
+            0 => 1 << rng.below(52),
+            1 => rng.next() & ((1 << 52) - 1),
+            _ => 1 << 51,
+        };
+        let bits = (rng.below(2) << 63) | (0x7ff << 52) | fraction;
+        if fraction != 0 && bits != NAN {
             return bits;
         }
     }
@@ -395,6 +424,12 @@ fn the_fuzz_loop() {
                 check_frames(&m, round, &mut seen);
             }
         }
+        // A float in a form that is not legal, alone and in an array: the
+        // strict read must refuse it, and any read that takes it fails the
+        // form's second check.
+        let bad = Value::Float(illegal_float(&mut rng));
+        check_value(&enc(&bad), round, &mut seen);
+        check_value(&enc(&Value::Array(vec![v.clone(), bad])), round, &mut seen);
         let noise: Vec<u8> = (0..rng.below(24)).map(|_| u8::try_from(rng.below(256)).unwrap()).collect();
         check_value(&noise, round, &mut seen);
         check_frames(&noise, round, &mut seen);
