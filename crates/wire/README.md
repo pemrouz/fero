@@ -207,7 +207,7 @@ random bytes, good bytes with one byte changed, cut or added, and good
 hand-ins whose code is drawn from the whole byte: each is refused by name
 or is the one legal form. `tests/alloc.rs` scans `hand.rs` and checks that the writers
 keep the buffer's block and the read a warm room's. The golden files of
-the form `hand-in` (`golden/hand-*.txt` and `golden/bad-hand-*.txt`, 38
+the form `hand-in` (`golden/hand-*.txt` and `golden/bad-hand-*.txt`, 39
 files) are read by `tests/golden.rs` and by the simulator's plain codec,
 whose reader is written from the page alone.
 
