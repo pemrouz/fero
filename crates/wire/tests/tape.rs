@@ -65,6 +65,7 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-header-magic", BadHeader(Bad::Magic)),
     ("bad-tape-header-file-kind", BadHeader(Bad::FileKind)),
     ("bad-tape-header-version", BadHeader(Bad::Version)),
+    ("bad-tape-header-version-0", BadHeader(Bad::Version)),
     ("bad-tape-header-reserved", BadHeader(Bad::Reserved)),
     ("bad-tape-header-crc", BadHeader(Bad::HeaderCrc)),
     ("bad-tape-header-short", BadHeader(Bad::Field(Refused::PastEnd))),
@@ -73,6 +74,8 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-frame-long", BadEvent(Bad::NotOneFrame)),
     ("bad-tape-frame-no-header", BadEvent(Bad::NotOneFrame)),
     ("tape-pointer", Case::Event(Event::Pointer(Pointer { first: 40, count: 3 }))),
+    ("bad-tape-pointer-zero", BadEvent(Bad::EmptyPointer)),
+    ("bad-tape-pointer-wraps", BadEvent(Bad::TooBig)),
     ("bad-tape-pointer-count-0", BadEvent(Bad::EmptyPointer)),
     ("tape-tick", Case::Event(Event::Tick { steady_ns: 5_000_000, wall_ms: 1_700_000_000_005 })),
     ("tape-fsync", Case::Event(Event::Fsync { durable: 4096 })),
@@ -111,11 +114,16 @@ const CASES: &[(&str, Case)] = &[
         "tape-read-marks",
         Case::Event(Event::Read { resource: 3, room: 64, form: form::MARKS, operands: &[1, 2, 3, 4, 5, 6, 7, 0] }),
     ),
+    ("bad-tape-read-pass-flag-2", BadEvent(Bad::Flag)),
+    ("bad-tape-read-pass-empty-key", BadEvent(Bad::Field(Refused::EmptyKey))),
+    ("bad-tape-read-marks-wide", BadEvent(Bad::TooBig)),
     ("bad-tape-read-form-6", BadEvent(Bad::Form)),
     ("bad-tape-read-key-empty", BadEvent(Bad::Field(Refused::EmptyKey))),
     ("tape-open", Case::Event(Event::Open { name: "orders", options: &[0x08, 0x01, 0x01, b'a', 0x05, 0x02] })),
     ("tape-close", Case::Event(Event::Close { resource: 300 })),
     ("bad-tape-open-code-3", BadEvent(Bad::OpenCode)),
+    ("bad-tape-open-name-utf8", BadEvent(Bad::Field(Refused::NotUtf8))),
+    ("bad-tape-open-options-duplicate", BadEvent(Bad::Field(Refused::DuplicateKey))),
     ("bad-tape-open-options", BadEvent(Bad::Field(Refused::BadTag))),
     ("tape-drain", Case::Event(Event::Drain { room: 4096 })),
     ("tape-health", Case::Event(Event::Health { room: 127 })),
@@ -200,9 +208,50 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-raft-no-batch-outside", BadEvent(Bad::Fact)),
     ("bad-tape-raft-no-batch-missing", BadEvent(Bad::Field(Refused::PastEnd))),
     ("bad-tape-raft-pointer-first", BadEvent(Bad::EmptyPointer)),
+    (
+        "tape-raft-lost",
+        Case::Event(Event::Raft {
+            group: G1,
+            fact: fact::LOST,
+            index: 0,
+            term: 0,
+            target: 0,
+            entries: NONE,
+            no_batch: &[],
+        }),
+    ),
+    (
+        "tape-raft-cut",
+        Case::Event(Event::Raft {
+            group: G1,
+            fact: fact::CUT,
+            index: 5,
+            term: 0,
+            target: 0,
+            entries: NONE,
+            no_batch: &[],
+        }),
+    ),
+    (
+        "tape-raft-dropped-target",
+        Case::Event(Event::Raft {
+            group: G1,
+            fact: fact::DROPPED,
+            index: 5,
+            term: 0,
+            target: 2,
+            entries: Pointer { first: 40, count: 1 },
+            no_batch: NO_ENTRY,
+        }),
+    ),
+    ("bad-tape-raft-lost-term", BadEvent(Bad::Fact)),
+    ("bad-tape-raft-cut-target", BadEvent(Bad::Fact)),
+    ("bad-tape-raft-dropped-target-wide", BadEvent(Bad::Fact)),
+    ("bad-tape-raft-empty-tail-index", BadEvent(Bad::Fact)),
     ("tape-sub", Case::Event(Event::Sub { link: 0, message: &[0x30, 0, 3, 0, 0, 0, 2, 1, 0] })),
     ("tape-sub-end", Case::Event(Event::Sub { link: 0, message: &[0x33, 0, 0, 0, 0, 0] })),
     ("bad-tape-sub-verb", BadEvent(Bad::NotOneMessage)),
+    ("bad-tape-sub-verb-0x32", BadEvent(Bad::NotOneMessage)),
     ("bad-tape-sub-length", BadEvent(Bad::NotOneMessage)),
     ("tape-sent", Case::Event(Event::Sent { link: 3, count: 1500 })),
     ("bad-tape-kind-0", BadEvent(Bad::Kind)),
@@ -220,6 +269,8 @@ const CASES: &[(&str, Case)] = &[
     ("tape-file-torn", Case::File(H, &[Event::LinkDown { link: 1 }], &[0x03, 0x10, 0x40, 0x42])),
     ("tape-file-empty", Case::File(H, &[], &[])),
     ("bad-tape-file-middle", BadFile(42, Bad::Trailing)),
+    ("bad-tape-file-short-body-middle", BadFile(36, Bad::Field(Refused::PastEnd))),
+    ("bad-tape-file-short-body-last", BadFile(36, Bad::Field(Refused::PastEnd))),
 ];
 
 /// The case's meaning as one line of JSON: the golden file's first line.
@@ -437,6 +488,21 @@ fn every_tape_golden_file_has_a_case_and_every_case_a_file() {
 /// at 200; and at 312, its last.
 const TAIL_GAPS: &[u8] = &[3, 10, 3, 0xc8, 0x01, 3, 0xb8, 0x02, 3];
 
+/// A read by number of 128 row numbers, 0 to 127: its count takes two
+/// bytes.
+const NUMBERS_128: [u8; 130] = {
+    let mut b = [0u8; 130];
+    b[0] = 0x80;
+    b[1] = 0x01;
+    let (mut i, mut n) = (0, 0u8);
+    while i < 128 {
+        b[i + 2] = n;
+        i += 1;
+        n = n.wrapping_add(1);
+    }
+    b
+};
+
 /// One event of every kind, with fields that take more than one byte.
 fn one_of_each() -> Vec<Event<'static>> {
     let p = Pointer { first: 1 << 40, count: 300 };
@@ -464,6 +530,7 @@ fn one_of_each() -> Vec<Event<'static>> {
             operands: &[2, 1, 1, 2, b'u', b'1', 1, 2, 0xac, 0x02],
         },
         Event::Read { resource: 2, room: 64, form: form::BY_NUMBER, operands: &[3, 0, 0xac, 0x02, 0x7f] },
+        Event::Read { resource: 2, room: 64, form: form::BY_NUMBER, operands: &NUMBERS_128 },
         Event::Read { resource: 2, room: 64, form: form::PASS, operands: &[0, 0] },
         Event::Read { resource: 2, room: 64, form: form::PASS, operands: &[0x80, 0x01, 1, 1, 2, 7] },
         Event::Read { resource: 2, room: 0, form: form::COUNT, operands: &[] },
@@ -486,11 +553,19 @@ fn one_of_each() -> Vec<Event<'static>> {
         Event::Raft { group: g, fact: fact::APPLY, index: 4, term: 2, target: 0, entries: one, no_batch: &[] },
         Event::Raft { group: g, fact: fact::APPLY, index: 5, term: 2, target: 0, entries: NONE, no_batch: &[] },
         Event::Raft { group: g, fact: fact::GAINED, index: 10, term: 3, target: 0, entries: p, no_batch: TAIL_GAPS },
-        Event::Raft { group: g, fact: fact::GAINED, index: 1, term: 1, target: 0, entries: NONE, no_batch: NO_ENTRY },
-        Event::Raft { group: g, fact: fact::LOST, index: 0, term: 3, target: 0, entries: NONE, no_batch: &[] },
-        Event::Raft { group: g, fact: fact::DROPPED, index: 8, term: 0, target: 0, entries: one, no_batch: &[1, 9, 2] },
-        Event::Raft { group: g, fact: fact::DROPPED, index: 8, term: 0, target: 0, entries: NONE, no_batch: NO_ENTRY },
-        Event::Raft { group: g, fact: fact::CUT, index: 5, term: 1, target: 6, entries: NONE, no_batch: &[] },
+        Event::Raft { group: g, fact: fact::GAINED, index: 0, term: 1, target: 0, entries: NONE, no_batch: NO_ENTRY },
+        Event::Raft { group: g, fact: fact::LOST, index: 0, term: 0, target: 0, entries: NONE, no_batch: &[] },
+        Event::Raft {
+            group: g,
+            fact: fact::DROPPED,
+            index: 8,
+            term: 0,
+            target: tape::MOST_TARGET,
+            entries: one,
+            no_batch: &[1, 9, 2],
+        },
+        Event::Raft { group: g, fact: fact::DROPPED, index: 0, term: 0, target: 0, entries: NONE, no_batch: NO_ENTRY },
+        Event::Raft { group: g, fact: fact::CUT, index: 5, term: 0, target: 0, entries: NONE, no_batch: &[] },
         Event::Sub { link: 0, message: &[0x30, 0, 3, 0, 0, 0, 2, 1, 0] },
         Event::Sub { link: 0, message: &[0x33, 0, 0, 0, 0, 0] },
         Event::Sent { link: 3, count: 1 << 30 },
@@ -643,11 +718,75 @@ fn the_kinds_read_are_those_of_shapes_11_10() {
     assert_eq!(seen, numbers);
 }
 
-/// Writes one Raft fact of group 1 with term 3 and target 0, then reads it.
+/// Writes one Raft fact of group 1 with this index, term 3 and target 7,
+/// each only if the fact has it, then reads it.
 fn raft_fact(fact: u8, index: u64, entries: Pointer, no_batch: &[u8]) -> Result<(), Bad> {
+    let [i, t, g] = tape::fact_numbers(fact);
+    let (index, term, target) = (if i { index } else { 0 }, if t { 3 } else { 0 }, if g { 7 } else { 0 });
+    raft_numbers(fact, [index, term, target], entries, no_batch)
+}
+
+/// Writes one Raft fact of group 1 with these numbers, then reads it.
+fn raft_numbers(fact: u8, numbers: [u64; 3], entries: Pointer, no_batch: &[u8]) -> Result<(), Bad> {
+    let [index, term, target] = numbers;
     let mut out = Vec::new();
-    put_event(&mut out, &Event::Raft { group: G1, fact, index, term: 3, target: 0, entries, no_batch });
+    put_event(&mut out, &Event::Raft { group: G1, fact, index, term, target, entries, no_batch });
     Reader::new(&out).tape_event().map(|_| ())
+}
+
+#[test]
+fn a_raft_fact_has_only_its_own_numbers() {
+    let one = Pointer { first: 40, count: 1 };
+    let tail = |f: u8| if tape::fact_is_tail(f) { NO_ENTRY } else { &[] };
+    let all = [fact::APPENDED, fact::COMMITTED, fact::APPLY, fact::GAINED, fact::LOST, fact::DROPPED, fact::CUT];
+    let has = [
+        [true, true, false],
+        [true, false, false],
+        [true, true, false],
+        [true, true, false],
+        [false; 3],
+        [true, false, true],
+        [true, false, false],
+    ];
+    for (f, has) in all.into_iter().zip(has) {
+        assert_eq!(tape::fact_numbers(f), has, "fact {f}");
+        // A tail that holds one batch, so its index may be other than 0.
+        let entries = if tape::fact_is_tail(f) { one } else { NONE };
+        for n in 0..3 {
+            let mut numbers = [0; 3];
+            numbers[n] = 5;
+            let want = if has[n] { Ok(()) } else { Err(Bad::Fact) };
+            assert_eq!(raft_numbers(f, numbers, entries, tail(f)), want, "fact {f}, number {n}");
+        }
+    }
+    // Dropped's target is Raft's id for a server, its u32 number plus one;
+    // an empty tail's index is 0.
+    let most = tape::MOST_TARGET;
+    assert_eq!(most, u64::from(u32::MAX) + 1);
+    assert_eq!(raft_numbers(fact::DROPPED, [5, 0, most], one, NO_ENTRY), Ok(()));
+    assert_eq!(raft_numbers(fact::DROPPED, [5, 0, most + 1], one, NO_ENTRY), Err(Bad::Fact));
+    for f in [fact::GAINED, fact::DROPPED] {
+        assert_eq!(raft_numbers(f, [0, 0, 0], NONE, NO_ENTRY), Ok(()));
+        assert_eq!(raft_numbers(f, [5, 0, 0], NONE, NO_ENTRY), Err(Bad::Fact), "an empty tail at 5");
+        assert_eq!(raft_numbers(f, [5, 0, 0], NONE, &[1, 5, 1]), Ok(()), "a tail of one entry with no batch");
+    }
+}
+
+#[test]
+fn a_pointer_never_runs_past_the_last_chain_number_and_a_name_part_is_51_bits() {
+    let read = |e: &Event<'_>| {
+        let mut out = Vec::new();
+        put_event(&mut out, e);
+        Reader::new(&out).tape_event().map(|_| ())
+    };
+    assert_eq!(read(&Event::Pointer(Pointer { first: u64::MAX, count: 1 })), Ok(()));
+    assert_eq!(read(&Event::Pointer(Pointer { first: u64::MAX - 4, count: 5 })), Ok(()));
+    assert_eq!(read(&Event::Pointer(Pointer { first: u64::MAX - 4, count: 6 })), Err(Bad::TooBig));
+    assert_eq!(read(&Event::Pointer(Pointer { first: u64::MAX, count: 5 })), Err(Bad::TooBig));
+    for (name, want) in [((1 << 51) - 1, Ok(())), (1 << 51, Err(Bad::TooBig)), (u64::MAX, Err(Bad::TooBig))] {
+        let operands = u64::to_le_bytes(name);
+        assert_eq!(read(&Event::Read { resource: 1, room: 64, form: form::MARKS, operands: &operands }), want);
+    }
 }
 
 #[test]

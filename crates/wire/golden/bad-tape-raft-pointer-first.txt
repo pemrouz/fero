@@ -5,7 +5,7 @@
 01 00                    # SHAPES 10.4 body: group, SHAPES 2: the group number u16, 1
 05                       # SHAPES 10.4 body: the fact code u8, 5, lost
 00                       # SHAPES 10.4 body: its index varint, 0
-03                       # SHAPES 10.4 body: its term varint, 3
+00                       # SHAPES 10.4 body: its term varint, 0
 00                       # SHAPES 10.4 body: its target varint, 0
 28 00 00 00 00 00 00 00  # SHAPES 10.4 body: its entries, a journal pointer: first chain number u64, 40
 00                       # SHAPES 10.4 body: its entries: count varint, 0, but its first chain number is 40, not 0; refused

@@ -362,12 +362,14 @@ Small commits, each green on 5.5. Sizes are lines with tests, each a guess.
 3. **The digest on 1b's kernel thread.** PK1 is already past its bar (STATUS, 2026-12-06). RT1 times the digest; its reach is the builder's dial (2.4).
 4. **Reads on the tape.** A listener's first picture is many reads (NOTES 52); RC2 counts it.
 5. **A WASM trap ends the whole seed** (2.5): R11 shows a write surviving a fault, in 1b.
+6. **A tape cut too far, or not at all.** The tape has no checksum (TE7), so a length byte gone wrong near the end can make the whole events after it read as one torn event, and they are cut. A machine that stops before its disk holds the file's last blocks can leave them zero; a zero kind is refused, not cut, so such a tape needs its zero tail cut by hand before a replay. R3 writes how the recorder syncs its file, and whether the replay cuts a zero tail.
 
 ### 7.2 Open points (the builder's, a line each in STATUS)
 
 1. **A follower's `APPEND` whose batches the step does not write** (2.3): the draft is a pointer, then the bytes whole after the step. Closes at R12.
 2. **The order of inputs from threads other than the kernel's** in 1b: the main thread's calls and `flow` on the link threads, `Sent` too (2.12). Closes at R14, beside ROWSTORE's mark model (slices.json, slice 1).
 3. **`every` and the window's size**: dials, set from R4 and from RT1 and RT2.
+4. **A line call whose bytes do not read.** Step 1 of 2.1 tapes every line call before Node takes it, and `wire::tape` refuses an event whose call input is not 10.1's bytes (a read's form 6, an open's options holding a float, a `SUB` whose verb is another). So one such call would leave a tape no replay can read. The draft: the line checks each call's input with the tape's own reader before `Node::step`, and refuses a bad one to its caller with a code; it never reaches Node and is not an input. Closes at R3, with the server page's S3.
 
 ### 7.3 Owner points (V5-40)
 

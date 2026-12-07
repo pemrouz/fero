@@ -46,8 +46,8 @@
 //! hold no batch.
 //!
 //! The bytes follow SHAPES as stage 0 left it for slice 1a (TE1 to TE8 and
-//! 10.1's inputs in bytes), with 10.4's Raft fact as commit 8bc236d9 drew
-//! it.
+//! 10.1's inputs in bytes), with 10.4's Raft fact and its bounds as
+//! commits 8bc236d9 and aae24d1d drew them.
 //!
 //! The reasons a tape is refused are [`Bad`], here and not in
 //! [`crate::Refused`], since only a tape has them; a field's own refusal
@@ -363,11 +363,17 @@ pub enum Bad {
     /// A journal pointer with a count of 0 outside a Raft fact, or one of
     /// count 0 with a first chain number other than 0.
     EmptyPointer,
-    /// A Raft fact whose code is not 1 to 7; one that holds no batch
-    /// (appended, committed, lost, cut) with entries; an entry to apply with
-    /// more than one; or a tail's entries with no batch out of order or
-    /// outside the tail.
+    /// A Raft fact whose code is not 1 to 7; a number the fact has not
+    /// ([`fact_numbers`]) other than 0, a target past [`MOST_TARGET`], or an
+    /// empty tail's index other than 0; one that holds no batch (appended,
+    /// committed, lost, cut) with entries; an entry to apply with more than
+    /// one; or a tail's entries with no batch out of order or outside the
+    /// tail.
     Fact,
+    /// A number past what its field holds: a marks reader's name part of
+    /// 2^51 or more (SHAPES 10.1 call 6, form 5), or a journal pointer that
+    /// runs past the last chain number.
+    TooBig,
     /// A byte that must be 0 or 1 and is not: a listen's flag, or a pass's
     /// "one partition".
     Flag,
@@ -435,6 +441,28 @@ fn put_pointer(out: &mut Vec<u8>, p: &Pointer) {
 pub const fn fact_has_entries(code: u8) -> bool {
     matches!(code, fact::APPLY | fact::GAINED | fact::DROPPED)
 }
+
+/// The numbers a Raft fact has, `[index, term, target]`, as the kernel's
+/// door takes the fact (`kernel::Input`): appended, an entry to apply and
+/// gained have an index and a term (gained's index is where its tail
+/// starts); committed and cut an index; dropped an index, where its tail
+/// starts, and its target, the server a leader transfer goes to as Raft
+/// names it, the server's number plus one, 0 for no transfer, so at most
+/// 2^32 ([`MOST_TARGET`]); lost none. A number a fact has not is 0, and so
+/// is a tail's index when the tail is empty.
+#[must_use]
+pub const fn fact_numbers(code: u8) -> [bool; 3] {
+    match code {
+        fact::APPENDED | fact::APPLY | fact::GAINED => [true, true, false],
+        fact::COMMITTED | fact::CUT => [true, false, false],
+        fact::DROPPED => [true, false, true],
+        _ => [false, false, false],
+    }
+}
+
+/// The most a dropped fact's target can be: Raft's id for the last server,
+/// its number `u32::MAX` plus one.
+pub const MOST_TARGET: u64 = 1 << 32;
 
 /// Whether a Raft fact is a tail, gained or dropped, and so says which of
 /// its entries hold no batch.
@@ -693,6 +721,9 @@ impl<'a> Reader<'a> {
         if count == 0 && !(empty && first == 0) {
             return Err(Bad::EmptyPointer);
         }
+        if count > 0 && first.checked_add(count - 1).is_none() {
+            return Err(Bad::TooBig);
+        }
         Ok(Pointer { first, count })
     }
 
@@ -775,7 +806,9 @@ impl<'a> Reader<'a> {
             }
             form::COUNT => {}
             form::MARKS => {
-                self.u64()?;
+                if self.u64()? >> 51 != 0 {
+                    return Err(Bad::TooBig);
+                }
             }
             _ => return Err(Bad::Form),
         }
@@ -840,6 +873,14 @@ fn body<'a>(k: u8, b: &mut Reader<'a>, keys: &mut Keys) -> Result<Event<'a>, Bad
             let index = b.varint()?;
             let term = b.varint()?;
             let target = b.varint()?;
+            let [has_index, has_term, has_target] = fact_numbers(fact);
+            if (!has_index && index != 0)
+                || (!has_term && term != 0)
+                || (!has_target && target != 0)
+                || target > MOST_TARGET
+            {
+                return Err(Bad::Fact);
+            }
             let entries = b.pointer(true)?;
             let most = match fact {
                 fact::APPLY => 1,
@@ -850,6 +891,10 @@ fn body<'a>(k: u8, b: &mut Reader<'a>, keys: &mut Keys) -> Result<Event<'a>, Bad
                 return Err(Bad::Fact);
             }
             let no_batch = if fact_is_tail(fact) { b.no_batch(index, entries.count)? } else { &[] };
+            // An empty tail runs from nowhere: its index is 0, so it has one form.
+            if fact_is_tail(fact) && entries.count == 0 && no_batch == [0] && index != 0 {
+                return Err(Bad::Fact);
+            }
             Event::Raft { group, fact, index, term, target, entries, no_batch }
         }
         kind::SUB => {
@@ -919,20 +964,14 @@ pub fn read(bytes: &[u8]) -> Result<Read<'_>, Refusal> {
     }
 }
 
-/// Whether the bytes left are a torn event: they end inside its kind, its
-/// length or its body, and its kind is one SHAPES gives. A body that is all
-/// there but wrong is no torn event, nor is a length past its shortest
-/// form.
+/// Whether an event whose read ran past the end of its bytes is torn: the
+/// file ends inside its length or its body. The event's read already took
+/// its kind (one SHAPES gives) and refused a length past its shortest form,
+/// so only this is left to ask. A body that is all there but ends inside
+/// one of its fields is no torn event: it is whole and wrong.
 fn torn_here(mut r: Reader<'_>) -> bool {
-    let Ok(k) = r.u8() else { return true };
-    if k == 0 || k > kind::LAST {
-        return false;
-    }
-    match r.varint() {
-        Err(Refused::PastEnd) => true,
-        Err(_) => false,
-        Ok(len) => r.left() < len,
-    }
+    let _kind = r.u8();
+    r.varint().map_or(true, |len| r.left() < len)
 }
 
 impl<'a> Read<'a> {
