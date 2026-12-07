@@ -2292,6 +2292,12 @@ fn run_stream(run: u64) -> u64 {
     (3 << 40) | run
 }
 
+/// Tests: whether a stream's id is a run's (`run_stream`).
+#[must_use]
+pub fn is_run_stream(id: u64) -> bool {
+    id >> 40 == 3
+}
+
 /// The session a stand-in's handed-in writes are answered to, for one life
 /// of a server.
 fn hand_session(server: u32, life: u64) -> u64 {
@@ -2532,6 +2538,13 @@ impl<P: Path + Plantable> LeadWorld<P> {
     #[must_use]
     pub fn last_of(&self, server: u32, group: u32) -> u64 {
         self.copies[ix(at(server, group))].disk.last()
+    }
+
+    /// Tests: a copy's log as its disk holds it, every entry from the
+    /// first.
+    #[must_use]
+    pub fn log_of(&self, server: u32, group: u32) -> Vec<LogEntry> {
+        self.copies[ix(at(server, group))].disk.entries_from(1)
     }
 
     /// Scripts: a copy's log-end view, as its path gives it.
