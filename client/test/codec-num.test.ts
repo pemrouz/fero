@@ -137,3 +137,9 @@ test('text: a leading U+FEFF is kept, and what is not UTF-8 is refused', () => {
   const long = 'é'.repeat(40) + String.fromCodePoint(0x1f600)
   assert.equal(readText(new Reader(write((w) => putText(w, long)))), long)
 })
+
+test('a number with no step form has no slot', () => {
+  for (const n of [1.5, -1, -0.5, NaN, Infinity, -Infinity]) refuses(() => slotOfNumber(n), 'BadStep', String(n))
+  for (const n of [2 ** 53, 2 ** 64]) refuses(() => slotOfNumber(n), 'StepTooBig', String(n))
+  assert.equal(slotOfNumber(-0), slotOfNumber(0))
+})

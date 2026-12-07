@@ -6,7 +6,7 @@
 // bits come from its factors' low k bits alone, and a XOR with a byte touches the low 8. So
 // the hash runs on the state's low 32 bits with Math.imul and no bigint, and gives the same
 // slot as the 64-bit hash (the test checks it against a bigint FNV on many keys).
-import { Refused } from './num.ts'
+import { Refused, SAFE_END } from './num.ts'
 
 export const SLOTS = 4096
 export const SLOT_MASK = SLOTS - 1
@@ -44,8 +44,13 @@ export const slotOfText = (s: string): number => {
   return h & SLOT_MASK
 }
 
-/** The slot of a number partition, a whole number from 0 below 2^53: FNV over its varint. */
+/**
+ * The slot of a number partition, a whole number from 0 below 2^53: FNV over its varint. Any
+ * other number is no step, so it has no slot: BadStep, or StepTooBig at 2^53 or past it.
+ */
 export const slotOfNumber = (n: number): number => {
+  if (!(typeof n === 'number' && Number.isInteger(n) && n >= 0)) throw new Refused('BadStep', `a step of ${n}`)
+  if (n >= SAFE_END) throw new Refused('StepTooBig')
   let h = START
   while (n >= 0x80) { h = mix(h, (n % 128) | 0x80); n = Math.floor(n / 128) }
   return mix(h, n) & SLOT_MASK

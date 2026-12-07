@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Reader, Writer, type Why } from '../src/codec/num.ts'
 import { crc32 } from '../src/codec/crc.ts'
-import { type Change, putChange, readChange, putStep } from '../src/codec/change.ts'
+import { type Change, type Step, putChange, readChange, putStep, putSteps, putKey, readKey } from '../src/codec/change.ts'
 import { type LogRecord, putRecord, readRecord } from '../src/codec/record.ts'
 import { type Head, putBatch, readBatch } from '../src/codec/batch.ts'
 import { hex, bytes, refuses, readRefuses, write } from './bytes.ts'
@@ -14,8 +14,9 @@ test('changes: the writer refuses what the read would refuse, and keeps its byte
   const cases: [Change, Why][] = [
     [c({ rows: [] }), 'EmptyKey'],
     [c({ rows: [2 ** 53] }), 'StepTooBig'],
-    [c({ path: [-1] }), 'Unencodable'],
-    [c({ path: [1.5] }), 'Unencodable'],
+    [c({ path: [-1] }), 'BadStep'],
+    [c({ path: [1.5] }), 'BadStep'],
+    [c({ type: 'move' as unknown as Change['type'] }), 'Unencodable'],
     [c({ at: 2 ** 53 }), 'StepTooBig'],
     [c({ rows: ['a' + String.fromCharCode(0xd800)] }), 'NotUtf8'],
     [c({ value: 0.5 }), 'FloatNotYet'],
@@ -26,7 +27,7 @@ test('changes: the writer refuses what the read would refuse, and keeps its byte
     refuses(() => putChange(w, change), why)
     assert.equal(w.n, 1)
   }
-  refuses(() => putStep(new Writer(), true as unknown as string), 'Unencodable')
+  refuses(() => putStep(new Writer(), true as unknown as string), 'BadStep')
   const removed = write((w) => putChange(w, c({ type: 'remove', value: 'ignored' })))
   assert.deepEqual(readChange(new Reader(removed), 'remove', false), { type: 'remove', rows: ['u1'], path: [], at: null, value: undefined })
   const depth2: Change = { type: 'insert', rows: ['#groups', 7], path: ['m', 0], at: 2 ** 53 - 1, value: { a: [1, 'x'] } }
@@ -162,4 +163,23 @@ test('batches: the writer refuses a head it cannot write, and the read keeps wir
   const unfixed = write((w) => putBatch(w, head, [rec()]))
   unfixed[30] = (unfixed[30] as number) ^ 1
   refuses(() => readBatch(unfixed), 'BadCrc')
+})
+
+test('changes: each key writer leaves the writer as it was when it refuses, and a refused key read leaves its output', () => {
+  const lone = 'a' + String.fromCharCode(0xd800)
+  const cases: Array<[(w: Writer) => void, string]> = [
+    [(w) => putStep(w, lone), 'NotUtf8'],
+    [(w) => putSteps(w, ['a', -1]), 'BadStep'],
+    [(w) => putKey(w, ['a'], [2 ** 53]), 'StepTooBig'],
+    [(w) => putKey(w, ['a', lone], []), 'NotUtf8'],
+  ]
+  for (const [put, why] of cases) {
+    const w = new Writer()
+    w.raw(bytes('aabbcc'))
+    refuses(() => put(w), why as never)
+    assert.equal(hex(w.bytes()), 'aabbcc')
+  }
+  const out: { rows: Step[], path: Step[] } = { rows: ['kept'], path: ['kept'] }
+  readRefuses(bytes('0101016102'), (r) => readKey(r, out), 'PastEnd')
+  assert.deepEqual(out, { rows: ['kept'], path: ['kept'] })
 })

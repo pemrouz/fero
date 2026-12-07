@@ -27,3 +27,12 @@ test('asks: every guard round trips, and a mark is not taken yet', () => {
   refuses(() => putAskWrite(w, { change, guard: { kind: 'other' } as unknown as Guard }), 'BadGuard')
   assert.equal(w.n, 0)
 })
+
+test('asks: a change of an unknown type writes nothing', () => {
+  const w = new Writer()
+  w.u8(1)
+  for (const type of ['move', 'Update', undefined]) {
+    refuses(() => putAskWrite(w, { change: { type, rows: ['a'], path: [], at: null, value: 5 } as unknown as Change, guard: { kind: 'none' } }), 'Unencodable')
+    assert.equal(w.n, 1)
+  }
+})
