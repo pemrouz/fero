@@ -92,6 +92,17 @@ test('frames: the read checks the header, then the checksum, then the walk', () 
   refuses(() => readFrame(bent(7, 1)), 'TooBig')
   refuses(() => readFrame(b.subarray(0, b.length - 1)), 'PastEnd')
   refuses(() => readFrame(Uint8Array.of(...b, 0)), 'Trailing')
+  // Two faults in the header: wire's order names the first. The magic before the reserved
+  // field, the reserved field before a length of 0, and each before bytes that are missing.
+  const two = (...set: [number, number][]): Uint8Array => { const c = b.slice(); for (const [i, v] of set) c[i] = v; return c }
+  refuses(() => readFrame(two([0, 0xf4], [3, 1])), 'BadMagic')
+  refuses(() => readFrame(two([0, 0xf4], [4, 0])), 'BadMagic')
+  refuses(() => readFrame(two([3, 1], [4, 0])), 'NotZero')
+  refuses(() => readFrame(two([3, 1], [7, 1])), 'NotZero')
+  refuses(() => readHead(Uint8Array.of(0xf4)), 'BadMagic')
+  refuses(() => readHead(Uint8Array.of(0xf4, 1, 1, 0)), 'BadMagic')
+  refuses(() => readHead(Uint8Array.of(0xf5, 1, 1, 0)), 'NotZero')
+  refuses(() => readHead(Uint8Array.of(0xf5, 1, 0, 0, 0, 0, 0, 0)), 'PastEnd')
   // A changed byte in a message is a bad checksum, whatever fault it makes.
   refuses(() => readFrame(bent(HEAD, 0x10)), 'BadCrc')
   refuses(() => readFrame(bent(HEAD + 1, 0x80)), 'BadCrc')

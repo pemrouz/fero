@@ -6,7 +6,7 @@ import { Reader, Writer, type Why } from '../src/codec/num.ts'
 import { endMessage, readMessage } from '../src/codec/frame.ts'
 import { type Hello, type Ping, putHello, putPing, readHello, readPing } from '../src/codec/link.ts'
 import { type Ask, type AskBody, type AskHead, type AskNumbers, beginAsk, encodeAskCall, encodeAskItem, putAsk, putAskBody, readAsk } from '../src/codec/ask.ts'
-import { type Answer, type CheckAnswer, type Group, putAnswer, readAnswer } from '../src/codec/answer.ts'
+import { type Answer, type CheckAnswer, type Group, hasCurrent, hasReason, hasRetry, hasWhere, isNamed, putAnswer, readAnswer } from '../src/codec/answer.ts'
 import { hex, bytes, refuses, write } from './bytes.ts'
 
 /** Writes a message with `put`, then reads it back whole with `read`. */
@@ -55,6 +55,11 @@ test('HELLO and PING round trip, and refuse what has no form', () => {
   refuses(() => readHello(hello('02', '01' + '00'.repeat(15))), 'NotZero')
   assert.equal(readHello(hello('01', '01' + '00'.repeat(15))).role, 'member')
   refuses(() => readHello(Uint8Array.of(...hello('02', '00'.repeat(16)), 0)), 'Trailing')
+  // Two faults: a client's member id that is not zero, then a nonce cut short. wire checks the
+  // id before it reads the nonce, so NotZero; a role that is not 1 or 2 before a cut member id.
+  refuses(() => readHello(hello('02', '01' + '00'.repeat(15)).subarray(0, 32)), 'NotZero')
+  refuses(() => readHello(hello('03', '01' + '00'.repeat(15)).subarray(0, 12)), 'BadCode')
+  putRefuses(putHello, { ...h, member: id(1), nonce: new Uint8Array(15) }, 'NotZero')
   refuses(() => readPing(0, body('0000000000002000')), 'UnsafeNumber')
   refuses(() => readPing(0, body('0000000000002000' + '00')), 'Trailing')
   refuses(() => readPing(4, body('0100000000000000')), 'BadFlags')
@@ -129,6 +134,13 @@ test('ASK: the writer refuses in the read\'s order, and leaves the writer as it 
     // The read's order: BadCount before BadMark, and wire's names before UnsafeNumber.
     [ask({ ask: 2 ** 53, item: null }), 'BadCount', 'no item, with an ask number past 2^53'],
     [{ ...hint, check: null, item: ask({}).item }, 'BadFlags', 'no check, with an item'],
+    [ask({ copy: 2 ** 53, item: null }), 'BadCount', 'no item, with a copy number past 2^53'],
+    [ask({ timeLeft: 2 ** 53, path: ['x'] }), 'NotZero', 'a write\'s path, with a time left past 2^53'],
+    [ask({ check: { ...check, incarnation: 2 ** 53 }, numbers: marks(1n, 1n, 0n) }), 'BadMark', 'a plain write on a deriver\'s stream, with an incarnation past 2^53'],
+    [{ ...call, numbers: plain(9n, 2 ** 53, 0, 0), call: { method: 'x', arg: 0.5 } }, 'FloatNotYet', 'a float argument, with a number past 2^53'],
+    [ask({ copy: 2 ** 53 }), 'UnsafeNumber', 'a copy number past 2^53'],
+    [ask({ timeLeft: 2 ** 53 }), 'UnsafeNumber', 'a time left past 2^53'],
+    [ask({ check: { ...check, incarnation: 2 ** 53 } }), 'UnsafeNumber', 'an incarnation past 2^53'],
   ]
   for (const [a, why, what] of cases) putRefuses(putAsk, a, why, what)
 })
@@ -220,6 +232,17 @@ test('ASK: the read refuses by wire\'s names, in wire\'s order', () => {
   // without one and refused BadFlags when every field read.
   const noCheck = body('03' + '05' + '00'.repeat(16) + '0900000000000000' + '0000' + '00' + '8827' + '00' + '00' + '0000' + '00')
   refuses(() => readAsk(0, noCheck), 'BadFlags')
+  // A hint with no check and a count of 1: wire names the missing check first.
+  refuses(() => readAsk(0, body('03' + '05' + '00'.repeat(16) + '0900000000000000' + '0000' + '00' + '8827' + '00' + '00' + '0000' + '01')), 'BadFlags')
+  // A write: ask 3, stream 9, number 4, floor 2, copy 0, 5000 ms, before 3, stage 0, then its
+  // path, its count and its item. A count other than 1 is named before a path, as wire has it.
+  const item = hex(encodeAskItem({ kind: 'write', write: { change: { type: 'update', rows: ['u1'], path: [], at: null, value: 1 }, guard: { kind: 'none' } } }).bytes)
+  const writeAsk = (path: string, count: string): Uint8Array =>
+    body('03' + '01' + '07'.repeat(16) + '0900000000000000' + '0402' + '00' + '8827' + '03' + '00' + path + count + item)
+  assert.equal(readAsk(0, writeAsk('0000', '01')).kind, 'write')
+  refuses(() => readAsk(0, writeAsk('0101027531' + '00', '02')), 'BadCount')
+  refuses(() => readAsk(0, writeAsk('0000' + '', '02')), 'BadCount')
+  refuses(() => readAsk(0, writeAsk('0101027531' + '00', '01')), 'NotZero')
   // A plain stream's number past 2^53: wire reads it; the client refuses it, but only after
   // the trailing bytes.
   // A call: row "u1", no field path, count 0, method "add", argument 3.
@@ -236,6 +259,20 @@ test('ASK: the read refuses by wire\'s names, in wire\'s order', () => {
   const marked = wide(2n ** 64n - 1n, '')
   marked.set(bytes('0700000000000080'), 18)
   assert.equal(readAsk(0, marked).numbers.number, 2n ** 64n - 1n)
+  // Each other field kept as a JavaScript number: 2^53 is refused UnsafeNumber, and only once
+  // every check of wire's has passed, so a byte after the call is named Trailing first.
+  const W53 = '8080808080808010'
+  const call = (f: { ask?: string, incarnation?: string, copy?: string, time?: string }, tail = ''): [number, Uint8Array] => [
+    f.incarnation === undefined ? 0 : 1,
+    body((f.ask ?? '03') + '02' + '07'.repeat(16) + (f.incarnation === undefined ? '' : '066f726465727301' + f.incarnation) + '0900000000000000' + '0000'
+      + (f.copy ?? '00') + (f.time ?? '8827') + '00' + '00' + '0101027531' + '00' + '00' + '03616464' + '0506' + tail),
+  ]
+  for (const f of [{ ask: W53 }, { incarnation: W53 }, { copy: W53 }, { time: W53 }]) {
+    const [flags, good] = call(Object.fromEntries(Object.keys(f).map((k) => [k, '01'])))
+    assert.equal(readAsk(flags, good).call?.method, 'add')
+    refuses(() => readAsk(...call(f)), 'UnsafeNumber', JSON.stringify(f))
+    refuses(() => readAsk(...call(f, '00')), 'Trailing', JSON.stringify(f))
+  }
 })
 
 test('ANSWER: each code\'s fields round trip, and only with their code', () => {
@@ -314,8 +351,86 @@ test('ANSWER: each code\'s fields round trip, and only with their code', () => {
     [{ ...base, check: { ...check, groups: [{ number: 0, incarnation: 0, leader: 255, members: [{ peer: -1n, id: id(1), address: 'a' }] }] } }, 'Unencodable', 'a negative peer id'],
     // wire's names before UnsafeNumber, and a group's own fault before a run's unlisted group.
     [{ ...base, code: 140, retryAfter: 2 ** 53, check: { ...check, groups: [{ number: 0, incarnation: 0, leader: 3, members: [] }] } }, 'BadCode', 'a bad leader hint, with a retry after past 2^53'],
+    [{ ...base, ask: 2 ** 53, code: 27 }, 'BadCode', 'an unnamed code, with an ask number past 2^53'],
+    [{ ...base, ask: 2 ** 53, check: { ...check, layout: [] } }, 'BadLayout', 'no run, with an ask number past 2^53'],
+    [{ ...base, methods: 2 ** 53, check: { ...check, layout: [] } }, 'BadLayout', 'no run, with a method table version past 2^53'],
+    [{ ...base, check: { ...check, incarnation: 2 ** 53, layout: [] } }, 'BadLayout', 'no run, with an incarnation past 2^53'],
+    [{ ...base, check: { ...check, groups: [{ ...(check.groups[0] as Group), incarnation: 2 ** 53 }, { number: 1, incarnation: 0, leader: 0, members: [] }] } }, 'BadCode', 'a later group\'s bad leader hint, with a group\'s incarnation past 2^53'],
+    [{ ...base, check: { ...check, groups: [{ ...(check.groups[0] as Group), incarnation: 2 ** 53 }, check.groups[1] as Group] } }, 'UnsafeNumber', 'a group\'s incarnation past 2^53'],
+    // Two faults in one group: its leader past its members, and its number falling: BadCode.
+    [{ ...base, check: { ...check, groups: [check.groups[1] as Group, { number: 0, incarnation: 0, leader: 0, members: [] }] } }, 'BadCode', 'a bad leader hint in a group whose number falls'],
+    // An unlisted run's group is found only once every group is put: group 1 is a run's and
+    // is not listed, group 2 is put, and group 3's own fault is named.
+    [{ ...base, check: { ...check, groups: [check.groups[0] as Group, { number: 2, incarnation: 0, leader: 255, members: [] }, { number: 3, incarnation: 0, leader: 0, members: [] }] } }, 'BadCode', 'a later group\'s bad leader hint, with a run\'s group not listed'],
+    [{ ...base, check: { ...check, groups: [check.groups[0] as Group, { number: 2, incarnation: 0, leader: 255, members: [] }, { number: 3, incarnation: 0, leader: 255, members: [{ peer: 1n, id: id(1), address: '\ud800' }] }] } }, 'NotUtf8', 'a later group\'s address, with a run\'s group not listed'],
+    [{ ...base, check: { ...check, groups: [check.groups[0] as Group, { number: 2, incarnation: 0, leader: 255, members: [] }] } }, 'BadLayout', 'a run\'s group not listed'],
+    // Bounds: a run of no slot between two legal runs; a leader hint equal to the count of members.
+    [{ ...base, check: { ...check, layout: [{ first: 0, len: 2048, group: 0 }, { first: 2048, len: 0, group: 1 }, { first: 2048, len: 2048, group: 2 }], groups: [...check.groups, { number: 2, incarnation: 0, leader: 255, members: [] }] } }, 'BadLayout', 'a run of no slot between two runs'],
+    [{ ...base, check: { ...check, groups: [{ ...(check.groups[0] as Group), leader: 2 }, check.groups[1] as Group] } }, 'BadCode', 'a leader hint equal to the count of members'],
   ]
   for (const [a, why, what] of cases) putRefuses(putAnswer, a, why, what)
+})
+
+// SHAPES 11.7's refusal codes, by name, as the page lists them, block by block: drawn from the
+// page, not from the codec, so the code tables are checked against it.
+const ELEVEN_SEVEN: Record<number, string> = {
+  1: 'invalid-key', 2: 'unencodable', 3: 'bad-key', 4: 'bad-path', 5: 'bad-shape', 6: 'bad-name', 7: 'bad-arg', 8: 'field-ttl',
+  9: 'bad-target', 10: 'bad-position', 11: 'too-large', 12: 'room-too-large', 13: 'cross-partition', 14: 'no-rows',
+  15: 'absent-row', 16: 'absent-path', 17: 'sparse-hole', 18: 'schema', 19: 'invalid', 20: 'methods-only', 21: 'forbidden',
+  22: 'no-such-method', 23: 'derived', 24: 'too-many-outputs', 25: 'stale-client', 26: 'no-undo',
+  50: 'conflict', 51: 'fenced', 52: 'rule', 53: 'rule-threw', 54: 'rule-timeout', 55: 'call-diverged', 56: 'threw', 57: 'locked',
+  58: 'limited', 59: 'no-answerer',
+  70: 'read-only', 71: 'disk-full', 72: 'backpressure', 73: 'too-many-views', 74: 'too-many-keys', 75: 'busy',
+  90: 'timeout', 91: 'unknown', 92: 'destroyed', 93: 'restored',
+  100: 'not-held', 101: 'not-ready', 102: 'ended', 103: 'aborted', 104: 'expired', 105: 'bad-cursor', 106: 'redeployed',
+  107: 'view-too-big', 108: 'scan-lost', 109: 'schema-changed',
+  120: 'config', 121: 'config-differs', 122: 'dir-held', 123: 'wrong-project', 124: 'wrong-cluster', 125: 'bucket-collision',
+  126: 'no-server-here', 127: 'unbound', 128: 'admin-only',
+  140: 'no-leader', 141: 'moved', 142: 'retry', 143: 'end', 144: 'gap', 145: 'stale-attempt', 146: 'empty',
+}
+
+// SHAPES 7.5's ANSWER fields 6 to 9, and the codes each rides with, by name: retry after with
+// no-leader, moved, retry and the "not now" block (70 to 89); where with moved; current with
+// conflict and fenced; reason with rule, invalid, schema and threw.
+const notNow = (code: number): boolean => code >= 70 && code <= 89
+const RIDES: Record<'retryAfter' | 'where' | 'current' | 'reason', (code: number) => boolean> = {
+  retryAfter: (code) => notNow(code) || ['no-leader', 'moved', 'retry'].includes(ELEVEN_SEVEN[code] ?? ''),
+  where: (code) => ELEVEN_SEVEN[code] === 'moved',
+  current: (code) => ['conflict', 'fenced'].includes(ELEVEN_SEVEN[code] ?? ''),
+  reason: (code) => ['rule', 'invalid', 'schema', 'threw'].includes(ELEVEN_SEVEN[code] ?? ''),
+}
+
+test('ANSWER: each code SHAPES 11.7 names reads with the fields 7.5 gives it, and no other code reads', () => {
+  assert.equal(Object.keys(ELEVEN_SEVEN).length, 72)
+  const base: Answer = { ask: 3, stage: 0, code: 0, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null }
+  const given = { retryAfter: 250, where: '10.0.0.2:7000', current: { epoch: 0, seq: 5 }, reason: 'no' }
+  const fields = Object.keys(RIDES) as (keyof typeof RIDES)[]
+  let named = 0
+  for (let code = 0; code <= 255; code++) {
+    const isNamedHere = code === 0 || ELEVEN_SEVEN[code] !== undefined
+    assert.equal(isNamed(code), isNamedHere, `code ${code}`)
+    // Bytes of the code with only the method table version after it: they read when the code
+    // carries no field, run short when it carries one, and are BadCode when 11.7 does not name it.
+    const bare = body('03' + '00' + hex(Uint8Array.of(code)) + '00')
+    if (!isNamedHere) {
+      refuses(() => readAnswer(0, bare), 'BadCode', `code ${code}`)
+      putRefuses(putAnswer, { ...base, code }, 'BadCode', `code ${code}`)
+      continue
+    }
+    named++
+    const carried = fields.filter((f) => RIDES[f](code))
+    for (const f of fields) assert.equal(({ retryAfter: hasRetry, where: hasWhere, current: hasCurrent, reason: hasReason })[f](code), carried.includes(f), `code ${code}: ${f}`)
+    if (carried.length === 0) assert.equal(readAnswer(0, bare).code, code)
+    else refuses(() => readAnswer(0, bare), 'PastEnd', `code ${code}`)
+    const a: Answer = { ...base, code }
+    for (const f of carried) Object.assign(a, { [f]: given[f] })
+    assert.deepEqual(again(putAnswer, readAnswer, a), a, `code ${code}`)
+    // A field the code carries, left out, and one it does not, given: neither has bytes to say it.
+    for (const f of fields) {
+      putRefuses(putAnswer, { ...a, [f]: carried.includes(f) ? null : given[f] }, 'Unencodable', `code ${code}: ${f}`)
+    }
+  }
+  assert.equal(named, 73)
 })
 
 test('the link writers refuse a text that is not a string, and a list that is not a list, as Unencodable', () => {
@@ -398,4 +513,30 @@ test('ANSWER: the read refuses by wire\'s names, in wire\'s order', () => {
   const wide = (tail: string): Uint8Array => write((w) => { w.raw(bytes('03' + '00' + '8c')); w.varintBig(2n ** 53n); w.raw(bytes('00' + tail)) })
   refuses(() => readAnswer(0, wide('')), 'UnsafeNumber')
   refuses(() => readAnswer(0, wide('00')), 'Trailing')
+  // Each other field kept as a JavaScript number, the same: the ask number, the method table
+  // version, the check's incarnation and a group's.
+  const W53 = '8080808080808010'
+  const numbered = (f: { ask?: string, methods?: string, incarnation?: string, group?: string }, tail = ''): Uint8Array =>
+    body((f.ask ?? '03') + '00' + '00' + (f.methods ?? '00') + '07'.repeat(16) + '01' + (f.incarnation ?? '00') + '00' + whole + '01' + '0000' + (f.group ?? '00') + '00' + 'ff' + tail)
+  for (const f of [{ ask: W53 }, { methods: W53 }, { incarnation: W53 }, { group: W53 }]) {
+    assert.equal(readAnswer(2, numbered(Object.fromEntries(Object.keys(f).map((k) => [k, '01'])))).check?.groups.length, 1)
+    refuses(() => readAnswer(2, numbered(f)), 'UnsafeNumber', JSON.stringify(f))
+    refuses(() => readAnswer(2, numbered(f, '00')), 'Trailing', JSON.stringify(f))
+  }
+  // A group's incarnation of 2^53, then a later group's leader past its members: BadCode.
+  refuses(() => readAnswer(2, check(halves, '02' + '0000' + W53 + '00' + 'ff' + group('0100', '00', '00'))), 'BadCode')
+  // Two faults in one group: its leader past its members, and its number falling. wire reads
+  // the leader within the group, so BadCode.
+  refuses(() => readAnswer(2, check(halves, '02' + group('0100') + group('0000', '00', '00'))), 'BadCode')
+  // An unlisted run's group is found only once every group is read: here group 1 is a run's
+  // and is not listed, group 2 reads, and group 3's own fault is named, whatever it is.
+  const gap = (third: string): Uint8Array => check(halves, '03' + group('0000') + group('0200') + third)
+  refuses(() => readAnswer(2, gap(group('0300', '00', '00'))), 'BadCode')
+  refuses(() => readAnswer(2, gap('0300' + '00' + '01' + '0100000000000000' + '07'.repeat(16) + '01ff' + 'ff')), 'NotUtf8')
+  refuses(() => readAnswer(2, gap('0300' + '00')), 'PastEnd')
+  refuses(() => readAnswer(2, gap(group('0300'))), 'BadLayout')
+  // Bounds: a run of no slot between two legal runs; a leader hint equal to the count of members.
+  refuses(() => readAnswer(2, check('03' + run('0000', '8010', '0000') + run('0008', '00', '0100') + run('0008', '8010', '0200'), '03' + group('0000') + group('0100') + group('0200'))), 'BadLayout')
+  refuses(() => readAnswer(2, check(whole, '01' + group('0000', '01' + member('0100000000000000'), '01'))), 'BadCode')
+  assert.equal(readAnswer(2, check(whole, '01' + group('0000', '01' + member('0100000000000000'), '00')))?.check?.groups[0]?.leader, 0)
 })

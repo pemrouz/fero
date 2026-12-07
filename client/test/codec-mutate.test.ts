@@ -3,13 +3,15 @@
 // folder is changed byte by byte, each byte to eight values, and by seeded cuts, insertions and
 // changes with its length (and a frame's checksum) made right, so the read gets past them. Each
 // changed input is refused by a name of the codec's, never another throw, with the reader where
-// it was; or it reads, and what it read writes back to the same bytes: one legal form.
+// it was; or it reads, and what it read writes back to the same bytes: one legal form. A frame's
+// messages are each read by their verb's reader too, so a change inside a body is tested there
+// as well as in a message file.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { Reader, Writer, Refused } from '../src/codec/num.ts'
 import { crc32, crcUpdate } from '../src/codec/crc.ts'
-import { ASK, ANSWER, DELTA, HEAD, HELLO, PING, SNAP, SUB, beginFrame, putMessage, readFrame, readMessage, sealFrame } from '../src/codec/frame.ts'
+import { type Message, ASK, ANSWER, DELTA, HEAD, HELLO, PING, SNAP, SUB, beginFrame, readFrame, readMessage, sealFrame } from '../src/codec/frame.ts'
 import { checkCursor, putCursor, readCursorLoose } from '../src/codec/cursor.ts'
 import { putHello, putPing, readHello, readPing } from '../src/codec/link.ts'
 import { putAsk, readAsk } from '../src/codec/ask.ts'
@@ -28,6 +30,20 @@ const load = (file: string): { form: string, bytes: Uint8Array } => {
   return { form, bytes: Uint8Array.from(out) }
 }
 
+/** Reads one message's body by its verb's reader, and gives what writes the message back. */
+const readBody = (m: Message): ((w: Writer) => void) => {
+  switch (m.verb) {
+    case HELLO: { const v = readHello(m.body); return (w) => putHello(w, v) }
+    case PING: { const v = readPing(m.flags, m.body); return (w) => putPing(w, v) }
+    case ASK: { const v = readAsk(m.flags, m.body); return (w) => putAsk(w, v) }
+    case ANSWER: { const v = readAnswer(m.flags, m.body); return (w) => putAnswer(w, v) }
+    case SUB: { const v = readSub(m.body); return (w) => putSub(w, v) }
+    case SNAP: { const v = readSnap(m.flags, m.body); return (w) => putSnap(w, v) }
+    case DELTA: { const v = readDelta(m.body); return (w) => putDelta(w, v) }
+    default: { const v = readEnd(m.body); return (w) => putEnd(w, v) }
+  }
+}
+
 /**
  * Reads `b` as `form`, and gives what writes back what it read: a refused read throws its
  * refusal; the write is the caller's, so a writer that refuses what its read took is a failure.
@@ -35,9 +51,11 @@ const load = (file: string): { form: string, bytes: Uint8Array } => {
 const readAs = (form: string, b: Uint8Array): ((w: Writer) => void) => {
   if (form === 'frame') {
     const f = readFrame(b)
+    // Each message by its verb's writer, from what its verb's reader read.
+    const puts = f.messages.map(readBody)
     return (w) => {
       beginFrame(w)
-      for (const m of f.messages) putMessage(w, m)
+      for (const put of puts) put(w)
       sealFrame(w, f.version)
     }
   }
@@ -60,32 +78,24 @@ const readAs = (form: string, b: Uint8Array): ((w: Writer) => void) => {
   }
   const m = unmoved(readMessage)
   if (!r.done()) throw new Refused('Trailing')
-  switch (m.verb) {
-    case HELLO: { const v = readHello(m.body); return (w) => putHello(w, v) }
-    case PING: { const v = readPing(m.flags, m.body); return (w) => putPing(w, v) }
-    case ASK: { const v = readAsk(m.flags, m.body); return (w) => putAsk(w, v) }
-    case ANSWER: { const v = readAnswer(m.flags, m.body); return (w) => putAnswer(w, v) }
-    case SUB: { const v = readSub(m.body); return (w) => putSub(w, v) }
-    case SNAP: { const v = readSnap(m.flags, m.body); return (w) => putSnap(w, v) }
-    case DELTA: { const v = readDelta(m.body); return (w) => putDelta(w, v) }
-    default: { const v = readEnd(m.body); return (w) => putEnd(w, v) }
-  }
+  return readBody(m)
 }
 
 test('every changed link form is refused by name or reads in its one legal form', () => {
   const files = readdirSync(GOLDEN).filter((f) => /^(frame|msg|cursor)-.*\.txt$/.test(f)).sort()
-  assert.ok(files.length >= 42, `only ${files.length} good link files`)
+  // 57 at W1's reviewed end: 2 cursors, 3 frames and 52 messages.
+  assert.ok(files.length >= 57, `only ${files.length} good link files, of 57 at least`)
   const next = lcg(19)
   let refused = 0
   let read = 0
-  const names = new Set<string>()
+  const names = new Map<string, number>()
   const check = (file: string, form: string, b: Uint8Array): void => {
     let put: (w: Writer) => void
     try {
       put = readAs(form, b)
     } catch (e) {
       assert.ok(e instanceof Refused, `${file} ${hex(b)}: threw ${String(e)}, not a refusal`)
-      names.add(e.why)
+      names.set(e.why, (names.get(e.why) ?? 0) + 1)
       refused++
       return
     }
@@ -126,7 +136,7 @@ test('every changed link form is refused by name or reads in its one legal form'
   }
   // Every good file reads, and the changes reach most of the names the forms refuse by.
   assert.ok(read > files.length && refused > 10 * files.length, `${read} read, ${refused} refused`)
-  for (const why of ['PastEnd', 'Trailing', 'BadCrc', 'BadVerb', 'VerbNotYet', 'BadFlags', 'BadCode', 'BadCursor', 'BadSlot', 'NotZero', 'BadMark', 'BadLayout', 'BadCount', 'MustUnderstand', 'LongVarint', 'UnsafeNumber']) {
-    assert.ok(names.has(why), `no change was refused ${why}`)
-  }
+  const asserted = ['PastEnd', 'Trailing', 'BadCrc', 'BadVerb', 'VerbNotYet', 'BadFlags', 'BadCode', 'BadCursor', 'BadSlot', 'NotZero', 'BadMark', 'BadLayout', 'BadCount', 'MustUnderstand', 'LongVarint', 'UnsafeNumber']
+  for (const why of asserted) assert.ok(names.has(why), `no change was refused ${why}`)
+  console.log(`mutate: ${files.length} files, ${read + refused} inputs, ${read} read, ${refused} refused by ${names.size} names (${asserted.length} asserted), ${names.get('UnsafeNumber') ?? 0} UnsafeNumber`)
 })
