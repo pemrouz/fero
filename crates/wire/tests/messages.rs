@@ -716,6 +716,8 @@ fn each_refusal_is_named() {
     cases.push((ans(answer::SKIPPED, 50, &[0, 0, 0]), Refused::BadFlags));
     cases.push((ans(answer::HAS_VERSION | answer::SKIPPED, 0, &[0, 5, 0]), Refused::BadFlags));
     cases.push((ans(answer::HAS_VERSION | answer::HAS_RESULT, 0, &[0, 5, 1, 0]), Refused::BadFlags));
+    // A refusal with a result: only done carries one.
+    cases.push((ans(answer::HAS_RESULT, 50, &[0, 5, 1, 0]), Refused::BadFlags));
     cases.push((ans(answer::HAS_CHECK, answer::WRONG_CLUSTER, &[0]), Refused::BadFlags));
     cases.push((msg(ANSWER, 0, &[3, 3, 0, 0]), Refused::BadCode));
     // A check's answer: methods, a slot version, a layout and a leader.
