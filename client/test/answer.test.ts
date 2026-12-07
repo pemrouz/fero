@@ -725,6 +725,20 @@ test('a deriver\'s marked write: its numbers are marks, and a conflict on copy 0
   assert.equal(s.last().ask.numbers.before, big, 'another refusal on copy 0 is a hole')
 })
 
+test('a deriver\'s marked write: a bad-shape on copy 0 is a refusal on the row, logged, no hole (srchi-marks.6; V5-50)', async () => {
+  const { s, res } = await manual()
+  const st = s.client.stream(MARK_STREAM | 5n)
+  const k = keyIn(0)
+  const big = (1n << 60n) + 1n
+  const h = s.client.write(res, [k], 'update', 1, undefined, { stream: st, number: big }) as Handle<Ack>
+  await settle()
+  await answer(s, s.last(), { code: 5 })
+  assert.deepEqual([(await rejection(h) as FeroError).code, (await rejection(h) as FeroError).outcome], ['bad-shape', 'refused'])
+  s.client.write(res, [k], 'update', 2, undefined, { stream: st, number: big + 2n })
+  await settle()
+  assert.equal(s.last().ask.numbers.before, big, 'a marked write\'s bad-shape is in the log')
+})
+
 test('a deriver\'s bare mark goes by its output slot; its done has no version (SHAPES 7.5 field 4)', async () => {
   const { s, res } = await manual()
   const st = s.client.stream(MARK_STREAM | 4n)
