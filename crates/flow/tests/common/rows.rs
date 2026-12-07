@@ -92,6 +92,10 @@ pub const ROWS: &[(&str, Row)] = &[
     ("partition_keeps_only_parts_with_records", partition_keeps_only_parts_with_records),
     ("partition_walks_once_a_hold", partition_walks_once_a_hold),
     ("partition_late_walk_builds_only_held_parts", partition_late_walk_builds_only_held_parts),
+    ("partition_miss_walks_once_and_lets_go", partition_miss_walks_once_and_lets_go),
+    ("partition_held_through_overflow_and_down", partition_held_through_overflow_and_down),
+    ("partition_let_go_and_held_again", partition_let_go_and_held_again),
+    ("one_time_read_leaves_the_members", one_time_read_leaves_the_members),
     ("ring_counts_what_it_keeps", ring_counts_what_it_keeps),
     ("late_parts_count_from_their_walk", late_parts_count_from_their_walk),
     ("part_touched_is_its_own_slot", part_touched_is_its_own_slot),
@@ -1891,6 +1895,86 @@ fn late_parts_count_from_their_walk() -> Result<(), String> {
     same("counted from the walk", l.ring(G), (2, 2 * held(&one(1)) + 2 * part))?;
     apply(&mut l, &one(3));
     same("fit at the next batch", l.ring(G), (2, 2 * held(&one(1)) + 2 * part))
+}
+
+/// F2's pick 3: a need of a partition held since before a batch walks
+/// nothing more; a need of one held later walks the batch once, however
+/// many subscribers of it join in the step; and the last subscriber's
+/// `END` lets the partition go, so the next batch keeps no part of it.
+fn partition_miss_walks_once_and_lets_go() -> Result<(), String> {
+    let mut l = links();
+    let a = slot("u1");
+    let w = twin("u1");
+    load(&mut l, &[(a, 0)]);
+    part_sub(&mut l, L1, 1, "u1", &[(a, 0)]);
+    apply(&mut l, &batch(&[rec(1, &w, 1)], T));
+    seal(&mut l);
+    same("a held partition's miss", l.counts().walks, 0)?;
+    apply(&mut l, &batch(&[rec(2, "u1", 1)], T));
+    part_sub(&mut l, L2, 1, &w, &[(a, 1)]);
+    part_sub(&mut l, L3, 1, &w, &[(a, 1)]);
+    seal(&mut l);
+    same("one more walk for both", l.counts().walks, 1)?;
+    step(&mut l, Input::End { link: L1, sub: 1 });
+    apply(&mut l, &batch(&[rec(3, "u1", 1)], T));
+    same("let go", l.parts(RingAt { group: G, n: 2 }), (0, 0))
+}
+
+/// A partition's link cut for its queue leaves its group at once, and a
+/// `Down` after does not leave again: the other link of the partition
+/// still holds it, so its next batch's part is built in the apply's walk,
+/// with no walk after.
+fn partition_held_through_overflow_and_down() -> Result<(), String> {
+    let a = slot("u1");
+    let b0 = batch(&[rec(1, "u1", 1)], T);
+    let mut l = links_with(Dials { ring_cap: wire::num::len64(&b0), queue_cap: 70, ..Dials::default() });
+    load(&mut l, &[(a, 0)]);
+    part_sub(&mut l, L1, 1, "u1", &[(a, 0)]);
+    part_sub(&mut l, L2, 1, "u1", &[(a, 0)]);
+    apply(&mut l, &b0);
+    seal(&mut l);
+    let w2 = l.waiting(L2);
+    step(&mut l, Input::Sent { link: L2, bytes: w2 });
+    apply(&mut l, &batch(&[rec(2, "u1", 1)], T));
+    seal(&mut l);
+    let w2 = l.waiting(L2);
+    step(&mut l, Input::Sent { link: L2, bytes: w2 });
+    apply(&mut l, &batch(&[rec(3, "u1", 1)], T));
+    same("L1 cut, L2 stays", l.members(G), 1)?;
+    step(&mut l, Input::Down { link: L1 });
+    same("members after the down", l.members(G), 1)?;
+    apply(&mut l, &batch(&[rec(4, "u1", 1)], T));
+    let msgs = sealed(&mut l, L2)?;
+    same("runs", msgs.len(), 1)?;
+    same("no walk after", l.counts().walks, 0)
+}
+
+/// A partition let go and held again is held from the second hold on: a
+/// batch applied while no one held it has its part made when a later
+/// subscriber needs it.
+fn partition_let_go_and_held_again() -> Result<(), String> {
+    let mut l = links();
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    part_sub(&mut l, L1, 1, "u1", &[(a, 0)]);
+    apply(&mut l, &batch(&[rec(1, "u1", 1)], T));
+    seal(&mut l);
+    step(&mut l, Input::End { link: L1, sub: 1 });
+    apply(&mut l, &batch(&[rec(2, "u1", 2)], T));
+    part_sub(&mut l, L2, 1, "u1", &[(a, 1)]);
+    same("delta", sealed(&mut l, L2)?, vec![Msg::Delta { sub: 1, touched: vec![(a, 2)], runs: vec![(T, vec![2])] }])
+}
+
+/// `subscribe.28`: a one-time read is a member of its group only until its
+/// picture ends.
+fn one_time_read_leaves_the_members() -> Result<(), String> {
+    let mut l = links();
+    load(&mut l, &[(slot("u1"), 2)]);
+    read_one(&mut l, L1, 1, "u1", &[]);
+    same("while its picture waits", l.members(G), 1)?;
+    picture(&mut l, L1, 1, &[("u1", 1, 1)])?;
+    seal(&mut l);
+    same("after", l.members(G), 0)
 }
 
 /// F2's pick 3: a late walk builds the parts of the partitions held, and
