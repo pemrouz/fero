@@ -13,6 +13,7 @@ kernel rules.
     cargo run -q --release -p sim-run -- lead-path --option <O>
     cargo run -q --release -p sim-run -- lead-sweep --option <O> [--shard i/n] [--from S] [--count N] [--configs a,b] [--control] [--heal N] [--writes-only] [--path model|kernel]
     cargo run -q --release -p sim-run -- lead-cover --option <O> [--control] [--sweep-only] [--configs a,b] [--count N] [--writes-only] [--path model|kernel] <files...>
+    cargo run -q --release -p sim-run -- lead-dial --option <O> [--from S] [--count N] [--configs a,b]
     cargo run -q --release -p sim-run -- kernel-events [--off <id>]
 
 `lead` runs the leader-path model ([models/leader-path](../../models/leader-path/README.md)): one
@@ -158,6 +159,20 @@ kernel path` only when every row run is caught, and otherwise `FAILED`, with exi
 Since the owner's answer on that point (V5-47), with four rows widened after the run, it ends `ok`, 28 of 28, and every
 run is read by its last line and exit code, as the design's 5.4 gate 10 says. A part's process ends with one line, `part
 caught <by> ...` (exit 0) or `part missed ...` (exit 1).
+
+`lead-dial` is the check of the model's table dial (the kernel's design, 5.3;
+[models/leader-path](../../models/leader-path/README.md), the stage-D reading's point 4). The dial,
+`Config::call_table` in `sim`, is on in every configuration: a copy of a call whose run is live
+waits for that run's answer. The kernel builds no such table in slice 1, so a world on the kernel's
+path runs its model with the dial off, and no flag of this runner turns it on there. `lead-dial`
+shows that the dial moves nothing on the model's own path. Each seed of each configuration, seeds 1
+to 100 of all eight unless `--from`, `--count` and `--configs` say otherwise, runs with the dial on,
+then with it off, and the two runs must give the same events and the same trace hash. It prints one
+line a configuration (`dial base kag-c0: 100 seeds, 0 differ, digest <16 hex digits>`; the digest
+is that of the seeds' lines with the dial on, as `lead-sweep` sums it), one `differs` line for each
+seed whose two runs are apart or that is red, and ends `ok lead dial <O>: <seeds> seeds, 0 differ`,
+or `FAIL lead dial ...` and exit code 1. It runs the model's path, with calls, and refuses `--path`
+and `--writes-only` (exit 2).
 
 `kernel-events` runs the kernel's event tables (the design, 5.2; `sim`'s `kernel_events.rs`) with
 every rule on, one line a table (`table new-copy (E12): green`), and ends `ok kernel-events: N of N

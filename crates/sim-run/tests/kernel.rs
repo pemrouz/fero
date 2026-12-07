@@ -39,6 +39,25 @@ fn the_models_path_is_the_default_and_prints_the_same() {
 }
 
 #[test]
+fn the_table_dials_check_prints_a_line_a_configuration_and_ends_ok() {
+    // `lead-dial` (the kernel's design, 5.3): each seed on the model's path
+    // with the table dial on, then off. The line of a configuration holds
+    // the digest of its seeds with the dial on, as `lead-sweep` sums it.
+    let (code, out) =
+        run(&["lead-dial", "--option", "ka-c0", "--configs", "calls,links", "--from", "3", "--count", "2"]);
+    assert_eq!(code, Some(0), "{out}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 3, "{out}");
+    assert!(lines[0].starts_with("dial calls ka-c0: 2 seeds, 0 differ, digest "), "{out}");
+    assert!(lines[1].starts_with("dial links ka-c0: 2 seeds, 0 differ, digest "), "{out}");
+    assert_eq!(lines[2], "ok lead dial ka-c0: 4 seeds, 0 differ");
+    let sweep =
+        run(&["lead-sweep", "--option", "ka-c0", "--control", "--configs", "calls", "--from", "3", "--count", "2"]);
+    let digest = sweep.1.lines().find_map(|l| l.strip_prefix("digest calls 2 ")).expect("the sweep's digest");
+    assert_eq!(lines[0], format!("dial calls ka-c0: 2 seeds, 0 differ, digest {digest}"), "{out}");
+}
+
+#[test]
 fn a_sweep_on_the_kernels_path_says_so() {
     let (code, out) = run(&[
         "lead-sweep",
