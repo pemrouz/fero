@@ -131,6 +131,43 @@ fn the_scripts_with_calls_pass_on_the_kernels_path_but_the_one_the_free_list_owe
 }
 
 #[test]
+fn the_scripts_run_as_the_control_on_the_kernels_path_with_the_rule_off() {
+    // The control `ka-c0` on the kernel's path is `stream-numbers.16` off
+    // for the whole run (the kernel's design, 2.5). Only seeded runs held
+    // that the path throws the switch: with the control's id never switched
+    // off at a call, every fixed test stayed green. So the scripts are
+    // pinned under the control, beside `kag-c0`. They pass 20 of 21 there
+    // too; `remove-add-write` needs the free list, the model's alone until
+    // slice 3.
+    let (code, out) = run(&["lead-scripts", "--option", "ka-c0", "--path", "kernel"]);
+    assert_eq!(code, Some(1), "{out}");
+    let control: Vec<&str> = out.lines().collect();
+    assert_eq!(control.len(), 22, "one line a script, no plant runs, and the last: {out}");
+    let fails: Vec<&&str> = control.iter().filter(|l| l.starts_with("FAIL ")).collect();
+    assert_eq!(fails, [&"FAIL scenario remove-add-write: remove-add-write: the leader held the removed place back"]);
+    assert_eq!(control.last(), Some(&"FAILED lead scripts ka-c0: 20 of 21, kernel path"));
+    // Under the control a write behind a live call is taken at once: one
+    // copy of each write, and no cost.
+    let taken =
+        "scenario call-behind: passes: write-p copies 1 commits 1 ticks 4; write-q copies 1 commits 1 ticks 4; cost 0";
+    assert!(control.contains(&taken), "the control takes the write behind a live call: {out}");
+    // Under `kag-c0` three copies of each write are refused `retry` before
+    // the fourth is taken: 4 copies, 13 ticks and a cost of 12.
+    let (_, out) = run(&["lead-scripts", "--option", "kag-c0", "--path", "kernel"]);
+    let pick: Vec<&str> = out.lines().collect();
+    let refused =
+        taken.replace("copies 1 commits 1 ticks 4", "copies 4 commits 4 ticks 13").replace("cost 0", "cost 12");
+    assert!(pick.contains(&refused.as_str()), "kag-c0 refuses the write behind a live call three times: {out}");
+    // Every other script reads the same under both, byte for byte.
+    let others = |lines: &[&str]| -> Vec<String> {
+        let scripts = &lines[..lines.len() - 1];
+        scripts.iter().filter(|l| !l.starts_with("scenario call-behind: ")).map(|l| (*l).to_string()).collect()
+    };
+    assert_eq!(others(&control).len(), 20);
+    assert_eq!(others(&control), others(&pick), "only call-behind reads differently under the control");
+}
+
+#[test]
 fn the_event_tables_are_green_and_a_rule_no_marker_holds_does_not_bite() {
     let (code, out) = run(&["kernel-events"]);
     assert_eq!(code, Some(0));

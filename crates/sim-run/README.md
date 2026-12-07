@@ -222,7 +222,10 @@ failure's message). `tests/kernel.rs` runs the runner as a process: a writes-onl
 the kernel's path, a `listen` seed's among them (since step B8; until then each stopped at the
 take), the model's path prints the same with and without `--path model`, a sweep on the kernel's
 path says so and goes green, the writes-only scripts pass on the kernel's path with no plant,
-`read-between` and `listen-window` among them, the event tables are green while a rule no marker
+`read-between` and `listen-window` among them, the scripts with calls read under the control
+`ka-c0` as they must with `stream-numbers.16` off (20 of 21 too, with `call-behind` at one copy of
+each write and no cost, where `kag-c0` reads four copies and a cost of 12, and every other script
+the same under both), the event tables are green while a rule no marker
 holds does not bite,
 and each rule step B4 marks (`fold-all.1`, `row-version.1`, `row-store.1`) turns the
 apply's three tables red (from bytes, from tail rows and the follower's), and each step B6 marks turns its own table red: `writer-time.3` and
