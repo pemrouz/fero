@@ -10,7 +10,9 @@
 //! [`ask`], which writes the legal bytes, and then reads those strictly,
 //! so a batch holds only the legal form (the server's design, 2.11).
 //!
-//! [`ask`] walks the body in SHAPES 7.5's field order and writes:
+//! [`ask`] walks the body in SHAPES 7.5's field order, as the strict read
+//! reads it (fields 1 to 8, then 19, the call id, then 9 to 13 and the
+//! write's item or the call's method and argument), and writes:
 //! - each `varint`, in any form of 1 to 10 bytes that says a number below
 //!   2^64, in its shortest form, and each `text` and `bytes` with its
 //!   length so;
@@ -33,7 +35,8 @@
 //! Every other fault stays in the bytes it writes, for the strict read to
 //! refuse: a key named twice (the strict read compares keys in their legal
 //! form, so a key written twice with a long length is found too), a count
-//! or a field that must be 0, a text that is not UTF-8, bytes after the
+//! or a field that must be 0, a call id its kind forbids (0 on a write or
+//! a call, not 0 on a hint), a text that is not UTF-8, bytes after the
 //! last field. A body in its legal form comes out the same, byte for byte,
 //! and what comes out is never longer than what went in.
 
@@ -71,9 +74,16 @@ pub fn ask(flags: u8, body: &[u8], out: &mut Vec<u8>) -> Result<(), Refused> {
         a.varint()?; // and the incarnation
     }
     a.copy(8)?; // field 5: the stream
-    for _ in 0..5 {
-        a.varint()?; // fields 6 to 10: number, floor, copy, time left, before
-    }
+                // Fields 6 to 8, then 19, the call id, which comes after field 8 in
+                // the strict read's order, then 9 and 10: each a `varint`. A call id
+                // its kind forbids (0 on a write or a call, not 0 on a hint) stays in
+                // what this writes, for the strict read to name.
+    a.varint()?; // field 6: the number
+    a.varint()?; // field 7: the floor
+    a.varint()?; // field 8: the copy number
+    a.varint()?; // field 19: the call id
+    a.varint()?; // field 9: the time left
+    a.varint()?; // field 10: the number before
     a.byte()?; // field 11: the stage
     a.steps()?; // field 12: the row key's list
     a.steps()?; // and the field path's

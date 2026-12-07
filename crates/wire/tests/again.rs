@@ -115,8 +115,10 @@ fn every_again_file_reads_as_its_meaning() {
 #[test]
 fn every_ask_file_of_the_link_messages_reads_the_same_through_it() {
     // A good `ASK` comes out the same, byte for byte; a refused one stays
-    // refused, by this read or by the strict read of what it writes.
-    let mut seen = 0;
+    // refused, by this read or by the strict read of what it writes, but
+    // one the strict read refuses as sent for a form with one meaning,
+    // which the read writes in its legal form.
+    let (mut seen, mut one_meaning) = (0, 0);
     for name in files("msg-ask-").iter().chain(&files("bad-msg-ask-")) {
         let (line, bytes) = golden(name);
         let mut r = Reader::new(&bytes);
@@ -125,7 +127,16 @@ fn every_ask_file_of_the_link_messages_reads_the_same_through_it() {
         let got = again::ask(m.flags, m.body, &mut out);
         if name.starts_with("bad-") {
             let strict = got.and_then(|()| ask::ask(m.flags, &out, &mut Keys::new()).map(|_| ()));
-            assert!(strict.is_err(), "{name}: refused as sent ({line}), taken through the read");
+            let sent = ask::ask(m.flags, m.body, &mut Keys::new()).err();
+            if sent.is_some_and(|e| ONE_MEANING.contains(&e)) {
+                assert_eq!(got, Ok(()), "{name}: a form with one meaning ({line}), refused by the read");
+                if let Err(e) = strict {
+                    assert!(!ONE_MEANING.contains(&e), "{name}: its legal form still holds a form with one meaning");
+                }
+                one_meaning += 1;
+            } else {
+                assert!(strict.is_err(), "{name}: refused as sent ({line}), taken through the read");
+            }
         } else {
             assert_eq!(got, Ok(()), "{name}");
             assert_eq!(out, m.body, "{name}: a legal ASK was changed");
@@ -133,6 +144,15 @@ fn every_ask_file_of_the_link_messages_reads_the_same_through_it() {
         seen += 1;
     }
     assert!(seen >= 30, "only {seen} ASK files read");
+    // The call id in two bytes (field 19) is such a form: its legal form
+    // reads, with the call id it said.
+    assert!(one_meaning >= 1, "no ASK file holds a form with one meaning");
+    let (_, bytes) = golden("bad-msg-ask-call-id-long");
+    let (flags, body) = message("bad-msg-ask-call-id-long", &bytes);
+    let mut out = Vec::new();
+    again::ask(flags, &body, &mut out).unwrap();
+    assert_eq!(ask::ask(flags, &out, &mut Keys::new()).map(|a| a.call_id), Ok(7));
+    assert_eq!(out.len() + 1, body.len());
 }
 
 #[test]

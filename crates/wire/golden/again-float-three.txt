@@ -1,7 +1,7 @@
-= {"form":"again","legal":"20003400000003020707070707070707070707070707070709000000000000000402008827030001010275310101046361727400036164640506","strict":null}
+= {"form":"again","legal":"2000360000000302070707070707070707070707070707070900000000000000040200ac028827030001010275310101046361727400036164640506","strict":null}
 20                                               # SHAPES 7.2 field 1 verb: 0x20, ASK (11.1)
 00                                               # SHAPES 7.2 field 2 flags: none
-3b 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 59 bytes of body
+3d 00 00 00                                      # SHAPES 7.2 field 3 length: u32, 61 bytes of body
 03                                               # SHAPES 7.5 ASK field 1 ask number: 3
 02                                               # SHAPES 7.5 ASK field 2 ask kind: 2, call
 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 7.5 ASK field 3 resource id: id16
@@ -9,6 +9,7 @@
 04                                               # SHAPES 7.5 ASK field 6 number: 4
 02                                               # SHAPES 7.5 ASK field 7 floor: 2
 00                                               # SHAPES 7.5 ASK field 8 copy number: 0
+ac 02                                            # SHAPES 7.5 ASK field 19 call id: 300
 88 27                                            # SHAPES 7.5 ASK field 9 time left: 5000 ms
 03                                               # SHAPES 7.5 ASK field 10 number before: 3
 00                                               # SHAPES 7.5 ASK field 11 stage wanted: 0

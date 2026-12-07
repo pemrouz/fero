@@ -623,6 +623,7 @@ fn the_read_that_encodes_again_keeps_the_buffer_s_block() {
         number: 4,
         floor: 2,
         copy: 0,
+        call_id: 300,
         time_left: 5000,
         before: 3,
         stage: 0,
@@ -644,7 +645,6 @@ fn the_read_that_encodes_again_keeps_the_buffer_s_block() {
     assert!(buf.len() < body.len());
     assert!(ask::ask(0, &buf, &mut Keys::new()).is_ok());
 }
-
 
 #[test]
 fn the_hand_in_writers_keep_the_buffer_s_block() {
