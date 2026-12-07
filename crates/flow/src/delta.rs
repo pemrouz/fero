@@ -95,8 +95,11 @@ impl Links {
         }
         // The slots touched are read from this batch's records. Off, they
         // are the batch before's.
-        let touched = rule!("positions.1", touched, off = g.last_touched.clone());
-        g.last_touched.clone_from(&touched);
+        let touched = rule!(
+            "positions.1",
+            touched,
+            off = g.ring.end().checked_sub(1).and_then(|n| g.ring.get(n)).map_or_else(Vec::new, |e| e.touched.clone())
+        );
         let records = b.records_bytes();
         let entry = Entry {
             n: g.ring.end(),
@@ -111,9 +114,6 @@ impl Links {
         let (cap, floor) = (self.dials.ring_cap, &mut g.floor);
         let e = g.ring.push(entry, cap, floor);
         self.counts.batches += 1;
-        if !g.loaded {
-            return;
-        }
         // Every live subscription of the group gets the batch. Off, the
         // last one is skipped.
         let members: Vec<(LinkId, u64)> = g.members.iter().copied().collect();

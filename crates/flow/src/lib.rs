@@ -215,8 +215,6 @@ pub(crate) struct Group {
     pub(crate) ring: Ring,
     /// Its subscriptions, in order.
     pub(crate) members: BTreeSet<(LinkId, u64)>,
-    /// The slots the last batch touched (`positions.1`'s off form).
-    pub(crate) last_touched: Vec<(u16, u64)>,
     /// The index of the last entry applied.
     pub(crate) applied: Option<u64>,
 }
@@ -235,7 +233,6 @@ impl Group {
             floor: vec![0; n],
             ring: Ring::new(),
             members: BTreeSet::new(),
-            last_touched: Vec::new(),
             applied: None,
         }
     }

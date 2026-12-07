@@ -22,7 +22,7 @@ use alloc::rc::Rc;
 use alloc::vec::Vec;
 
 use wire::frame::{begin, seal, Splice};
-use wire::num::{ix, ix64, len64};
+use wire::num::{ix64, len64};
 use wire::{Refused, Version};
 
 use crate::ring::Entry;
@@ -32,8 +32,8 @@ use crate::{GroupNo, LinkId, RingAt};
 /// [`Effects::bytes`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Span {
-    pub at: u32,
-    pub len: u32,
+    pub at: u64,
+    pub len: u64,
 }
 
 /// A batch's records, as the ring holds them: the shared part of every
@@ -91,18 +91,6 @@ pub enum Effect {
     Fault { group: GroupNo, why: Refused },
 }
 
-impl PartialEq for Piece {
-    fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Piece::Own(a), Piece::Own(b)) => a == b,
-            (Piece::Shared(a), Piece::Shared(b)) => Rc::ptr_eq(&a.0, &b.0),
-            _ => false,
-        }
-    }
-}
-
-impl Eq for Piece {}
-
 /// What one call gave back. The caller owns the buffers and reads them
 /// after each call; the next call clears them.
 #[derive(Debug, Default)]
@@ -135,22 +123,19 @@ impl Effects {
     /// The pieces a frame names.
     #[must_use]
     pub fn frame(&self, pieces: Span) -> &[Piece] {
-        let at = ix(pieces.at);
-        self.pieces.get(at..at + ix(pieces.len)).unwrap_or(&[])
+        slice(&self.pieces, pieces.at, pieces.len)
     }
 
     /// The bytes of one piece of flow's own.
     #[must_use]
     pub fn own(&self, s: Span) -> &[u8] {
-        let at = ix(s.at);
-        self.bytes.get(at..at + ix(s.len)).unwrap_or(&[])
+        slice(&self.bytes, s.at, s.len)
     }
 
     /// The places an `Ended` names.
     #[must_use]
     pub fn places(&self, s: Span) -> &[(u16, Version)] {
-        let at = ix(s.at);
-        self.earliest.get(at..at + ix(s.len)).unwrap_or(&[])
+        slice(&self.earliest, s.at, s.len)
     }
 
     /// Appends a frame's messages to `out`, a frame Node began with
@@ -204,17 +189,13 @@ impl Effects {
     pub(crate) fn cut(&mut self, from: u64) {
         let end = len64(&self.bytes);
         if end > from {
-            let (at, len) = (u32::try_from(from), u32::try_from(end - from));
-            if let (Ok(at), Ok(len)) = (at, len) {
-                self.pieces.push(Piece::Own(Span { at, len }));
-            }
+            self.pieces.push(Piece::Own(Span { at: from, len: end - from }));
         }
     }
 
     /// The span of the pieces from `from` to the end of the list.
     pub(crate) fn pieces_since(&self, from: u64) -> Span {
-        let end = len64(&self.pieces);
-        Span { at: u32::try_from(from).unwrap_or(u32::MAX), len: u32::try_from(end - from).unwrap_or(0) }
+        Span { at: from, len: len64(&self.pieces).saturating_sub(from) }
     }
 
     /// How many bytes the pieces of `pieces` hold.
@@ -223,7 +204,7 @@ impl Effects {
         self.frame(pieces)
             .iter()
             .map(|p| match p {
-                Piece::Own(s) => u64::from(s.len),
+                Piece::Own(s) => s.len,
                 Piece::Shared(r) => len64(r.bytes()),
             })
             .sum()
@@ -231,13 +212,14 @@ impl Effects {
 
     /// Notes the earliest places for an `Ended`, and gives their span.
     pub(crate) fn note_places(&mut self, places: &[(u16, Version)]) -> Span {
-        let at = u32::try_from(self.earliest.len()).unwrap_or(u32::MAX);
+        let at = len64(&self.earliest);
         self.earliest.extend_from_slice(places);
-        Span { at, len: u32::try_from(places.len()).unwrap_or(u32::MAX) }
+        Span { at, len: len64(places) }
     }
 }
 
-/// The bytes of `s` in `bytes`, as a slice.
-pub(crate) fn slice(bytes: &[u8], at: u64, len: u64) -> &[u8] {
-    bytes.get(ix64(at)..ix64(at.saturating_add(len))).unwrap_or(&[])
+/// The `len` items of `items` from `at`, or none when they are not all
+/// there.
+pub(crate) fn slice<T>(items: &[T], at: u64, len: u64) -> &[T] {
+    items.get(ix64(at)..ix64(at.saturating_add(len))).unwrap_or(&[])
 }

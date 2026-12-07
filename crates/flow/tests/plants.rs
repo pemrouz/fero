@@ -6,8 +6,11 @@
 //! The switch is one number for the whole process, so this binary has one
 //! test, which switches each rule off in turn.
 
+extern crate alloc;
+
 mod common;
 
+use alloc::collections::BTreeSet;
 use core::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 
@@ -61,15 +64,14 @@ fn each_marker_bites() {
 #[test]
 fn every_marker_has_a_plant() {
     let src = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
-    let mut ids = Vec::new();
+    let mut ids = BTreeSet::new();
     for f in std::fs::read_dir(src).unwrap() {
         let text = std::fs::read_to_string(f.unwrap().path()).unwrap();
-        for part in text.split("rule!(\"").skip(1) {
-            ids.push(part.split('"').next().unwrap().to_string());
+        for part in text.split("rule!(").skip(1) {
+            let part = part.trim_start().strip_prefix('"').unwrap();
+            ids.insert(part.split('"').next().unwrap().to_string());
         }
     }
-    ids.sort();
-    let mut planted: Vec<String> = PLANTS.iter().map(|(id, _)| id.to_string()).collect();
-    planted.sort();
+    let planted: BTreeSet<String> = PLANTS.iter().map(|(id, _)| id.to_string()).collect();
     assert_eq!(ids, planted);
 }
