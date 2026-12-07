@@ -975,10 +975,10 @@ fn the_copy_scan_can_fail() {
         text.replacen(from, to, 1)
     };
     let (judge, batch) = (read("judge.rs"), read("batch.rs"));
-    let take = "let w = self.open.put(&mut self.seq, slot, &numbers, Put::Change(ch));";
+    let take = "let w = self.open.put(&mut self.seq, slot, &numbers, Put::Change(&ch));";
     let write = "put_change_record(&mut self.bytes, s, &n, c);";
     let bad = [
-        ("judge.rs", planted(&judge, "Put::Change(ch)", "Put::Change(&Change::read(&ch.bytes().to_vec()))")),
+        ("judge.rs", planted(&judge, "Put::Change(&ch)", "Put::Change(&Change::read(&ch.bytes().to_vec()))")),
         (
             "judge.rs",
             planted(

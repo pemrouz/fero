@@ -213,10 +213,8 @@ impl Layer {
 
     /// Notes a record of number `k.number` with the writer's `floor`: the
     /// mark rises to it unless `raise` is off, the answers below the floor
-    /// go, and its answer is kept. Gives whether it went the long way, by
-    /// the walk, which this file's tests count.
-    #[inline]
-    pub(crate) fn note(&mut self, spill: SpillOf<'_>, floor: u64, k: Kept, raise: bool) -> bool {
+    /// go, and its answer is kept.
+    pub(crate) fn note(&mut self, mut spill: SpillOf<'_>, floor: u64, k: Kept, raise: bool) {
         self.noted = true;
         if raise {
             self.mark = self.mark.max(k.number);
@@ -224,21 +222,6 @@ impl Layer {
         // An answer is kept until the writer's floor passes it. Off, every
         // answer kept before goes.
         let keep = rule!("stream-numbers.9", floor, off = u64::MAX);
-        // The steady note: one answer at home, none in the spill, and the
-        // floor past it. It goes and the new one takes its room, as the
-        // walk of every other note would leave them.
-        if self.n == 1 && !self.more && self.home[0].number < keep {
-            self.home[0] = k;
-            return false;
-        }
-        self.note_any(spill, keep, k);
-        true
-    }
-
-    /// Every other note: the answers below `keep` go, and `k` is kept in
-    /// its place by number.
-    #[inline(never)]
-    fn note_any(&mut self, mut spill: SpillOf<'_>, keep: u64, k: Kept) {
         while self.n > 0 && self.home[0].number < keep {
             self.pop_front(&mut spill);
         }
@@ -290,25 +273,7 @@ impl Layer {
 
     /// The commit reached the record of `number`: its kept answer, if it
     /// still names the record by `from`, names it by `index` from now on.
-    /// Gives whether it went the long way, by the search, which this
-    /// file's tests count.
-    #[inline]
-    pub(crate) fn settle(&mut self, spill: SpillOf<'_>, number: u64, from: u64, index: u64) -> bool {
-        // The steady settle: the record's answer is the one at home.
-        if self.n == 1 && self.home[0].number == number {
-            if self.home[0].at == from {
-                self.home[0].at = index;
-            }
-            return false;
-        }
-        self.settle_any(spill, number, from, index);
-        true
-    }
-
-    /// Every other settle: the answer found by its number, at home or in
-    /// the spill.
-    #[inline(never)]
-    fn settle_any(&mut self, mut spill: SpillOf<'_>, number: u64, from: u64, index: u64) {
+    pub(crate) fn settle(&mut self, mut spill: SpillOf<'_>, number: u64, from: u64, index: u64) {
         let k = match self.home().iter().position(|h| h.number >= number) {
             Some(i) => &mut self.home[i],
             None if self.more => {
@@ -386,9 +351,6 @@ pub(crate) struct Streams {
     /// cell.
     #[cfg(feature = "tally")]
     handed: core::cell::Cell<u64>,
-    /// How many notes and settles went the long way, in this file's tests.
-    #[cfg(test)]
-    walks: u64,
 }
 
 /// The first size of the index.
@@ -414,8 +376,6 @@ impl Streams {
             finds: 0,
             #[cfg(feature = "tally")]
             handed: core::cell::Cell::new(0),
-            #[cfg(test)]
-            walks: 0,
         }
     }
 
@@ -447,19 +407,6 @@ impl Streams {
     #[cfg(not(feature = "tally"))]
     #[inline]
     fn hand(&self, _: u64) {}
-
-    /// Counts a note or a settle that went the long way, in this file's
-    /// tests: a steady note, whose floor passes the one answer its layer
-    /// holds, and a steady settle, of the one answer its layer holds, go
-    /// the short way and count none.
-    #[cfg(test)]
-    fn walk(&mut self, walked: bool) {
-        self.walks += u64::from(walked);
-    }
-
-    #[cfg(not(test))]
-    #[inline]
-    fn walk(&mut self, _: bool) {}
 
     /// How many streams the table holds, as a count of streams handed out.
     fn every(&self) -> u64 {
@@ -506,12 +453,10 @@ impl Streams {
 
     /// Notes a record in a layer of the stream numbered `id`
     /// ([`Layer::note`]).
-    #[inline]
     pub(crate) fn note(&mut self, id: u32, side: Side, floor: u64, k: Kept, raise: bool) {
         self.hand(1);
         let spill = SpillOf { spills: self.spills.as_mut_slice(), id, side };
-        let walked = self.list[ix(id)].layer(side).note(spill, floor, k, raise);
-        self.walk(walked);
+        self.list[ix(id)].layer(side).note(spill, floor, k, raise);
     }
 
     /// The answer a layer of the stream numbered `id` keeps for `number`.
@@ -526,12 +471,10 @@ impl Streams {
 
     /// The commit reached a record of the stream numbered `id`
     /// ([`Layer::settle`]).
-    #[inline]
     pub(crate) fn settle(&mut self, id: u32, side: Side, number: u64, from: u64, index: u64) {
         self.hand(1);
         let spill = SpillOf { spills: self.spills.as_mut_slice(), id, side };
-        let walked = self.list[ix(id)].layer(side).settle(spill, number, from, index);
-        self.walk(walked);
+        self.list[ix(id)].layer(side).settle(spill, number, from, index);
     }
 
     /// Sets the stream numbered `id`'s log-end layer back to its applied
@@ -823,61 +766,6 @@ mod tests {
             }
             assert_eq!(s.kept(id, Side::End, 1_000).map(|k| k.at), Some(1_000), "settled");
         }
-    }
-
-    /// The steady note's short way, counted: once each layer holds one
-    /// answer, a note whose floor passes it puts the new answer in its room
-    /// and walks nothing, on both layers of every stream. A note whose
-    /// floor does not pass it goes the long way and counts, so the count
-    /// can rise.
-    #[test]
-    fn a_steady_note_and_a_steady_settle_take_the_short_way() {
-        let mut s = Streams::new();
-        let ids: Vec<u32> = (0..64u16).map(|slot| s.find(slot, 7)).collect();
-        for &id in &ids {
-            s.note(id, Side::End, 1, kept(1), true);
-            s.note(id, Side::Applied, 1, Kept { at: 1, ..kept(1) }, true);
-        }
-        // A layer's first note finds no answer to replace: the long way.
-        assert_eq!(s.walks, 128);
-        for n in 2..=1_000u64 {
-            for &id in &ids {
-                s.note(id, Side::End, n, kept(n), true);
-                s.note(id, Side::Applied, n, Kept { at: n, ..kept(n) }, true);
-            }
-        }
-        assert_eq!(s.walks, 128, "a steady note walked");
-        for &id in &ids {
-            for side in [Side::End, Side::Applied] {
-                let held: Vec<u64> = s.each(id, side).map(|k| k.number).collect();
-                assert_eq!(held, [1_000], "the new answer in the old one's room");
-            }
-            assert_eq!((s.mark(id), s.get(id).applied.mark), (1_000, 1_000));
-        }
-        // A steady settle finds its answer at home, with no search.
-        for n in 1_001..=2_000u64 {
-            for &id in &ids {
-                s.note(id, Side::End, n, kept(n), true);
-                s.settle(id, Side::End, n, BATCH, n);
-                assert_eq!(s.kept(id, Side::End, n).map(|k| k.at), Some(n), "settled");
-                // Settled once, it names its entry: a second settle from
-                // the batch changes nothing.
-                s.settle(id, Side::End, n, BATCH, n + 5);
-                assert_eq!(s.kept(id, Side::End, n).map(|k| k.at), Some(n));
-            }
-        }
-        assert_eq!(s.walks, 128, "a steady settle searched");
-        // A settle of a number the layer does not hold at home searches.
-        s.settle(ids[0], Side::End, 1_999, BATCH, 9);
-        assert_eq!(s.walks, 129);
-        // A floor that does not pass the answer kept: both stay, by the walk.
-        s.note(ids[0], Side::End, 2_000, kept(2_001), true);
-        assert_eq!(s.walks, 130);
-        assert_eq!(s.each(ids[0], Side::End).map(|k| k.number).collect::<Vec<_>>(), [2_000, 2_001]);
-        // With two answers kept, a settle of either searches.
-        s.settle(ids[0], Side::End, 2_001, BATCH, 3);
-        assert_eq!(s.walks, 131);
-        assert_eq!(s.kept(ids[0], Side::End, 2_001).map(|k| k.at), Some(3));
     }
 
     /// CP10's layout: a kept answer is 32 bytes, and a stream two cache

@@ -278,9 +278,6 @@ impl Tail {
         // The rests are read in order, and those still waiting written back
         // from the front.
         let (mut read, mut kept) = (0, 0);
-        // With no answer held in the side list, no row looks at it: the
-        // commit holds the list for its whole walk, so none comes in.
-        let quiet = rests.is_empty();
         let mut pass = |upto: u64, fx: &mut Effects| {
             while read < rests.len() && rests[read].after <= upto {
                 let r = rests[read];
@@ -300,9 +297,7 @@ impl Tail {
             touch!(self, batches, 0);
             let from = ix(*done_rows);
             for (r, k) in rows.range_mut(from..from + ix(b.rows)).zip(*done_rows..) {
-                if !quiet {
-                    pass(*popped + u64::from(k), fx);
-                }
+                pass(*popped + u64::from(k), fx);
                 streams.settle(r.sid, Side::End, r.number, BATCH | b.number, b.index);
                 touch!(self, streams, 8);
                 if let Some((reply, copy)) = r.reply.take() {

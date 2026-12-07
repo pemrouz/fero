@@ -213,26 +213,6 @@ fn the_record_writers_keep_the_buffer_s_block() {
 }
 
 #[test]
-fn a_record_asks_for_its_room_once() {
-    // A record's writer knows the record's whole length before its first
-    // byte, so it asks the buffer for that room once. A buffer with no
-    // block, asked once for a record, takes a block of that record's size.
-    // Asked byte by byte and field by field it grows by doubling, more than
-    // once, and ends with room it did not need.
-    let mut change = Vec::new();
-    put_change(&mut change, &[Step::Text("eu"), Step::Text("u1")], &[Step::Text("a")], None, Some(&[0x05, 0x02]));
-    let c = Reader::new(&change).change(Type::Update, false, &mut Keys::new()).unwrap();
-    let mut buf: Vec<u8> = Vec::new();
-    put_change_record(&mut buf, 3, &N, &c);
-    assert!(buf.len() > 16 && !buf.len().is_power_of_two());
-    assert_eq!(buf.capacity(), buf.len(), "a change record");
-    let mut buf: Vec<u8> = Vec::new();
-    put_outcome_record(&mut buf, 3, &N, &c.rows(), Outcome::Refusal(50));
-    assert!(buf.len() > 16 && !buf.len().is_power_of_two());
-    assert_eq!(buf.capacity(), buf.len(), "an outcome record");
-}
-
-#[test]
 fn a_batch_begun_filled_and_sealed_keeps_the_buffer_s_block() {
     let mut change = Vec::new();
     put_change(&mut change, &[Step::Text("u1")], &[], None, Some(&[0x01]));

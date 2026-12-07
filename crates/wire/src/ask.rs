@@ -280,7 +280,6 @@ impl<'a> Reader<'a> {
     /// [`Refused::BadKind`] for a kind byte whose record kind is not 0 or
     /// whose bit 7 is set, [`Refused::MustUnderstand`] for change type 3,
     /// and as [`Reader::change`] and [`Reader::guard`].
-    #[inline]
     pub fn ask_write(&mut self, keys: &mut Keys) -> Result<Write<'a>, Refused> {
         let mut r = *self;
         let kind = r.u8()?;
