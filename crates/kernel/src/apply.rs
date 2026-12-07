@@ -141,8 +141,13 @@ impl Room {
 impl Group {
     /// E7, E11: applies the next committed entry: from the judge's tail
     /// rows when it is the entry this copy appended in the term it leads in
-    /// (`row-store.2`, `.9`), else from its own bytes. Then the batch rows
-    /// of entries at or below it go, with their tail rows.
+    /// (`row-store.2`, `.9`), else from its own bytes. The match reads only
+    /// the tail's oldest batch row. Then the batch rows of entries at or
+    /// below it go, with their tail rows. An empty entry, a new leader's
+    /// own, applies nothing and returns before that, so no tail row goes
+    /// there. With every rule on the tail holds no row at or below an
+    /// empty entry's index, since a loss and a gain each clear it, but
+    /// nothing here checks that (DESIGN 7.2, "T4 under its bar").
     ///
     /// # Panics
     /// When the entry is not the one after the last applied, and at each

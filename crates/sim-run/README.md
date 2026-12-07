@@ -7,7 +7,8 @@ kernel rules.
     cargo run -q --release -p sim-run -- fresh <start> <count>          # the same for the fresh-world scenario
     cargo run -q --release -p sim-run -- time  <start> <count> <reps>   # times the seeds, one line per repeat
     cargo run -q --release -p sim-run -- lead <config> <start> <count> --option <O> [--plant <P>] [--heal N] [--writes-only] [--path model|kernel]
-    cargo run -q --release -p sim-run -- lead-plants --option <O> [--max N] [--only id,...] [--heal N] [--writes-only]
+    cargo run -q --release -p sim-run -- lead-plants --option <O> [--max N] [--only id,...] [--heal N] [--writes-only] [--path model|kernel]
+    cargo run -q --release -p sim-run -- kernel-plant <id> <part> --option kag-c0 --writes-only [--max N] [--heal N]
     cargo run -q --release -p sim-run -- lead-scripts --option <O> [--writes-only] [--path model|kernel]
     cargo run -q --release -p sim-run -- lead-path --option <O>
     cargo run -q --release -p sim-run -- lead-sweep --option <O> [--shard i/n] [--from S] [--count N] [--configs a,b] [--control] [--heal N] [--writes-only] [--path model|kernel]
@@ -114,15 +115,14 @@ read only with calls, so the flag refuses it. Without the flag nothing changes.
 `--path model|kernel` names the path each copy runs (the kernel's
 [design](../kernel/DESIGN.md), 5.3): `model`, the model's own and the default, or `kernel`, the
 [kernel](../kernel/README.md) driven through its door by `sim`'s `KernelPath`. Without the flag, or
-with `--path model`, nothing changes. `lead`, `lead-sweep`, `lead-cover` and `lead-scripts` take
-the kernel's path, and their last lines end `, kernel path`. `lead-sweep` also prints `path <config>
+with `--path model`, nothing changes. `lead`, `lead-sweep`, `lead-cover`, `lead-scripts` and
+`lead-plants` take the kernel's path, and their last lines end `, kernel path`. `lead-sweep` also prints `path <config>
 kernel` after each configuration, and `lead-cover` fails a sweep whose shards ran on the other path
 (`FAIL lead sweep <O>: base has 1 of its 2 shards run on the model's path`), so the two paths' files
 are never summed as one. On the kernel's path `lead-scripts` runs each scenario with no plant only,
-since the kernel's plants come at step B9, and `lead-cover` reads the minimum on `transfer-drop`
-from that script run on the kernel's path (since step B7). `lead-plants` refuses the kernel's path
-until step B9 (its plants switch the kernel's rules off) and `lead-path` until stage D (the design,
-6); each exits 2 having run nothing. A seed or a script on the kernel's path stops at the first
+since the kernel's plants run their scripts in `lead-plants` (since step B9), and `lead-cover` reads the minimum on `transfer-drop`
+from that script run on the kernel's path (since step B7). `lead-path` refuses the kernel's path until
+stage D (the design, 6) and exits 2 having run nothing. A seed or a script on the kernel's path stops at the first
 input whose function the kernel has not built yet, red, with the panic that names the input and the
 step that builds it. Since step B8 every input a writes-only seed gives is built, the take, the
 listen and the reads among them, so a writes-only seed runs whole: `lead base 1 2 --option kag-c0
@@ -132,8 +132,31 @@ writes-only, kernel path`. With calls, `lead-scripts --option kag-c0 --path kern
 lead scripts kag-c0: 11 of 21, kernel path`: the 9 scripts with a call stop at their first call
 (step D1), and `remove-add-write` fails since the free list it needs is the model's alone (slice 3).
 On the kernel's path `lead-cover` needs `--path kernel` too, or it fails the sweep's files as run on
-the other path. Only `kag-c0` is built for the kernel, and on the kernel's path a plant, a call and
-a hand-in each stop the seed with the step that builds them.
+the other path. Only `kag-c0` is built for the kernel, and on the kernel's path a model's plant is
+refused by name, and a call and a hand-in each stop the seed with the step that builds them.
+
+`lead-plants --path kernel` (since step B9; the design, 4.5 and B9's row) runs `sim`'s `KERNEL_PLANTS`,
+one row for each of the 28 rule ids the kernel can switch off, writes-only on `kag-c0`, the one option
+the kernel's path builds before stage D. `--only` names rule ids. Each part of a row, a configuration's
+seeds or a script, runs in a process of its own, `sim-run kernel-plant <id> <part>`, with the id
+switched off and `RULE_HIT_FILE` naming a fresh file, which the `rule` crate makes the first time the
+id's marker is reached with the id off. So a part counts as caught only if its own process reached the
+marker: that is the hit proof. A configuration's part runs as a model plant does, seeds from 1 until
+one is red with the id off and green with every rule on, at most `--max`, a seed red both ways skipped
+(E13); a script runs once. A part is caught when its first panic is a monitor of its row, or a kernel
+fault whose panic names an id its row names; `row-store.2`'s part, whose row names the `from-parts`
+minimum, runs every seed both ways and is caught when no seed is red, the counter is under the page's
+number scaled to the seeds tried with the id off, and meets it with every rule on. A part that reached
+the marker and caught nothing, or was first caught outside its row, is a miss, and the line names what
+caught it (`reached, caught by judge at seed 1, outside its row: ...`); one that never reached the
+marker is `not reached`, and a catch in a process that never reached it fails the hit proof. A row is
+`caught` when every part is; `stream-numbers.8`, counted only if reached, is `unproven` when no part
+reached it. Without `--only` the run then prints the stage-B count (`stage B: N of 17 ids with page plants
+caught`) and the T4 line (`T4: N of 28 switchable ids caught, M of them by a monitor in every part;
+the bar is 24: met` or `NOT met`). It ends `ok lead plants kag-c0: N of N rule ids caught, writes-only,
+kernel path` only when every row run is caught, and otherwise `FAILED`, with exit 1. At step B9 it ends `FAILED`, T4 at 23 of 28: the five misses and why
+are in the design's 7.2 ("T4 under its bar at stage B"). Until the owner answers that point, a run with those known misses is read by its T4 and `stage B:` lines and each missed part's line, not its exit code, as the design's 5.4 gate 10 says; that reading is not the stage-B gate. A part's process ends with one line, `part
+caught <by> ...` (exit 0) or `part missed ...` (exit 1).
 
 `kernel-events` runs the kernel's event tables (the design, 5.2; `sim`'s `kernel_events.rs`) with
 every rule on, one line a table (`table new-copy (E12): green`), and ends `ok kernel-events: N of N
@@ -165,6 +188,8 @@ checks that its seeds add up and that its shards ran one reading, the monitors t
 reading asks for, decision E13's rule for a plant's catch, that a plant counted only if reached
 fails when a seed reached it and none caught it, that `lead-plants --only` and `lead-path`
 refuse what the run does not hold, the path dial and the modes that refuse the kernel's path,
+how a kernel plant's part reads with and without its hit file, a row read from its parts, and what
+catches a part (a monitor of its row, a kernel fault naming an id the row names, or nothing),
 that the two paths' files are never summed as one, when `kernel-events --off` says a rule
 bites, and that a mode run inside a test leaves the test binary's panic hook as it was (the runner
 quiets it, so a seed's panic is reported on one line; in a test that would hide every later
@@ -183,4 +208,6 @@ drop's (E5), the gain's (E8) and the loss's, `writer-judging.11` the drop's, and
 a site in the loss since B7, the gain's, the loss's and the cut's (E10) besides E7's. The loss's and
 the cut's go red only through the site in the loss, so this test is where that site's marker bites.
 Each rule step B8 marks turns its own table red, and only it: `row-store.3` the reads' (E13) and
-`row-store.4` the listener's (E13).
+`row-store.4` the listener's (E13). Since step B9 it also runs `kernel-plant` and `lead-plants --path
+kernel` as processes: a part proves its hit file, a whole row passes, and an id caught only outside
+its row fails the run.
