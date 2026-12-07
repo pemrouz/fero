@@ -217,7 +217,8 @@ impl Node {
     /// Resource `number`'s check answer (SHAPES 7.5 field 12): its id,
     /// version 1, incarnation 0, the layout's two runs, and both groups of
     /// incarnation 0 with every server of the cluster, in rising peer id,
-    /// and the leader known's place among them, or 255.
+    /// and the leader known's place among them, or 255: this server only
+    /// while this copy leads.
     fn put_check(&self, number: u64, out: &mut Vec<u8>) {
         let r = &self.resources[&number];
         let members: Vec<Member<'_>> = self
@@ -228,8 +229,11 @@ impl Node {
                 Member { peer: s.peer, id: s.id, address: &s.address }
             })
             .collect();
+        // The hint names this server only while this copy leads: a relayed
+        // `moved` can name it before its `Gained` comes.
         let hint = |h: &Held| {
             h.leader
+                .filter(|&l| l != self.me || h.term.is_some())
                 .and_then(|l| self.by_peer.iter().position(|&n| n == l))
                 .and_then(|p| u8::try_from(p).ok())
                 .filter(|&p| p != NO_LEADER_HINT)

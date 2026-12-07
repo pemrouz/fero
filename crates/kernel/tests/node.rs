@@ -1554,3 +1554,24 @@ fn r19c_a_relayed_answer_past_the_cap_goes_back_as_unknown() {
     assert_eq!(t.messages(2, &moved), [a(1, 7, UNKNOWN).hints(NONE).sent()]);
     t.done();
 }
+
+/// Finding 2 of S3's review: a relayed `moved` that names this server
+/// before its `Gained` makes neither the refusal nor field 12 say it leads.
+#[test]
+fn r21_a_relayed_moved_naming_this_server_names_no_leader_before_its_gain() {
+    let mut t = T::cluster();
+    t.transfer(0);
+    t.member(2, PEER);
+    t.client(1);
+    assert_eq!(t.send(1, &[w(7, 0, 1)]), [q(2, 0, 1)]);
+    // `PEER` hands the group to this server, whose `Gained` has not come.
+    let back = t.messages(2, &answer_msg(0, MOVED, None, Some("me:1")));
+    assert_eq!(back, [a(1, 7, MOVED).to("me:1").hints(NONE).sent()]);
+    // The client's next copy here: `no-leader`, and field 12 names no
+    // leader.
+    assert_eq!(t.send(1, &[W { copy: 1, ..w(8, 0, 1) }]), [a(1, 8, NO_LEADER).hints(NONE).sent()]);
+    // Its `Gained` comes: now the hint names this server.
+    t.gain(0, 2);
+    assert_eq!(t.send(1, &[W { kind: AskKind::Hint, ..w(9, 0, 1) }]), [a(1, 9, DONE).hints(ME_0).sent()]);
+    t.done();
+}
