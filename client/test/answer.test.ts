@@ -350,6 +350,47 @@ test('two resources keep their own numbers in a slot: a write to the second name
   assert.deepEqual(sent(s, n), [])
 })
 
+test('the call id counts every attempt of the stream, across its resources, and each copy\'s field 19 is its attempt\'s (SHAPES 7.5 field 19)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const u = await opened(s, 'users')
+  s.auto.writes = false
+  s.auto.calls = false
+  const hex = streamHex(s.client.session.id)
+  // The first attempt waits on a link still dialing while the later ones go first.
+  s.hold.add('b')
+  const parked = f.set([keyIn(1)], 1)
+  const hs = [u.set([keyIn(0)], 1), f.set([keyIn(0)], 2), u.set([keyIn(0)], 3)]
+  const c = (u.data as Any)[keyIn(0)].ping(1) as Handle<unknown>
+  await settle()
+  s.up(s.linkTo('b'))
+  await settle()
+  const byId = new Map<number, Got>()
+  for (const g of s.got.filter((x) => x.ask.kind !== 'hint')) {
+    await answer(s, g, g.ask.kind === 'call' ? { result: null } : { version: { epoch: 0, seq: g.ask.callId } })
+    byId.set(g.ask.callId, g)
+  }
+  const texts = (await Promise.all([parked, ...hs])).map((a) => a.attempt)
+  await c
+  assert.deepEqual(texts, [1, 2, 3, 4].map((n) => `${hex}-${n}`), 'one count for the stream, whatever the resource')
+  assert.deepEqual([...byId.keys()].sort(), [1, 2, 3, 4, 5], 'each ask\'s field 19 is its attempt\'s call id')
+  assert.equal(byId.get(1)!.address, 'b', 'the parked attempt kept its call id, taken at issue')
+  assert.equal(byId.get(5)!.ask.kind, 'call')
+})
+
+test('a bare mark takes the next call id, as a write does (SHAPES 7.5 field 19)', async () => {
+  const { s, res } = await manual()
+  const st = s.client.stream(MARK_STREAM | 0x31n)
+  const w = s.client.write(res, [keyIn(0)], 'update', 1, undefined, { stream: st, number: 1n << 20n }) as Handle<Ack>
+  const m = s.client.mark(res, st, 3000, 2n << 20n) as Handle<Ack>
+  await settle()
+  const asks = s.kind('write')
+  assert.deepEqual(asks.map((g) => [g.ask.item?.kind, g.ask.callId]).sort(), [['mark', 2], ['write', 1]])
+  for (const g of asks) await answer(s, g, g.ask.item?.kind === 'mark' ? {} : { version: { epoch: 0, seq: 1 } })
+  const hex = streamHex(MARK_STREAM | 0x31n)
+  assert.deepEqual([(await w).attempt, (await m).attempt], [`${hex}-1`, `${hex}-2`])
+})
+
 test('gap sends again only the lower open writes of the same resource\'s stream', async () => {
   const s = new Script()
   const f = await opened(s)
@@ -497,6 +538,7 @@ test('a new life ends the old life\'s open asks unknown: none goes out under the
   await settle()
   st.newLife(0x99n)
   assert.deepEqual(await codeOf(h), ['unknown', 'unknown'], 'its copy left, so it may have committed')
+  assert.equal((await rejection(h) as FeroError).attempt, `${streamHex(0x77n)}-1`, 'the old life\'s id and call id')
   s.tick(s.client.span)
   assert.equal(s.got.filter((g) => g.ask.numbers.stream === 0x99n).length, 0, 'the old life\'s write never goes under the new id')
   const h2 = s.client.write(res, [k], 'update', 2, undefined, { stream: st, number: 5n }) as Handle<Ack>
@@ -660,6 +702,7 @@ test('a lost link: a call whose copy left is unknown, and its number a hole (str
   await settle()
   s.drop(s.linkTo('b'))
   assert.deepEqual(await codeOf(c), ['unknown', 'unknown'])
+  assert.equal((await rejection(c) as FeroError).attempt, `${streamHex(s.client.session.id)}-1`)
   f.set([k], 2)
   await settle()
   assert.deepEqual([s.last().ask.numbers.number, s.last().ask.numbers.before], [2, 0])
@@ -675,6 +718,7 @@ test('a write never sent within 10 s fails timeout, refused, and its number is a
   assert.equal(await settled(h), false)
   s.tick(1)
   assert.deepEqual(await codeOf(h), ['timeout', 'refused'])
+  assert.equal((await rejection(h) as FeroError).attempt, `${streamHex(s.client.session.id)}-1`)
   assert.deepEqual(s.client.session.open('orders', slotOfText(k)), [])
 })
 
@@ -761,13 +805,31 @@ const pastDeadline = async (last?: Reply): Promise<{ s: Script, f: Awaited<Retur
 test('a call past its deadline after a copy left: timeout, outcome unknown, its last answer\'s code as its cause; its number a hole (error-shape.3)', async () => {
   const { s, f, e, k } = await pastDeadline()
   assert.ok(e instanceof FeroError)
-  assert.deepEqual([e.code, e.outcome, e.cause], ['timeout', 'unknown', 'unknown'])
+  assert.deepEqual([e.code, e.outcome, e.cause, e.attempt], ['timeout', 'unknown', 'unknown', `${streamHex(s.client.session.id)}-1`])
+  assert.match(e.hint, /Look at the row/)
   f.set([k], 2)
   await settle()
   assert.equal(s.last().ask.numbers.before, 0, 'the call\'s number is a hole')
   const after = (await pastDeadline({ code: 142, retryAfter: 60_000 })).e
   assert.ok(after instanceof FeroError)
   assert.deepEqual([after.code, after.outcome, after.cause], ['timeout', 'unknown', 'retry'])
+})
+
+test('a call past its deadline names the last of its answers as its cause, not the first', async () => {
+  const { s, f } = await manual()
+  const k = keyIn(0)
+  const c = (f.data as Any)[k].ping(1) as Handle<unknown>
+  await settle()
+  await answer(s, s.last(), { code: 142, retryAfter: 0 })
+  s.tick(1)
+  await settle()
+  const again = s.last()
+  assert.equal(again.ask.copy, 1, 'the call went again')
+  await answer(s, again, { code: 140, retryAfter: 60_000 })
+  s.tick(CALL_MS)
+  const e = await rejection(c)
+  assert.ok(e instanceof FeroError)
+  assert.deepEqual([e.code, e.outcome, e.cause], ['timeout', 'unknown', 'no-leader'])
 })
 
 test('an attempt\'s text is its stream in hex and its call id, its count of attempts from 1, a root call\'s too (SHAPES 2)', async () => {

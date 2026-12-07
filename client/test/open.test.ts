@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { AGAIN_MS, SESSIONS } from '../src/client.ts'
-import { FeroError, GAP, MOVED } from '../src/error.ts'
+import { FeroError, GAP, MOVED, streamHex } from '../src/error.ts'
 import { open, useClient } from '../src/index.ts'
 import { binds, install, seeded, uninstall } from '../src/world.ts'
 import { readFrame, HELLO, ASK } from '../src/codec/frame.ts'
@@ -272,6 +272,8 @@ test('destroy() answers writes in flight destroyed: unknown once a copy left, re
   const e2 = await unsent.then(() => null, (x: unknown) => x) as FeroError
   assert.deepEqual([e1.code, e1.outcome], ['destroyed', 'unknown'])
   assert.deepEqual([e2.code, e2.outcome], ['destroyed', 'refused'])
+  const hex = streamHex(s.client.session.id)
+  assert.deepEqual([e1.attempt, e2.attempt], [`${hex}-1`, `${hex}-2`], 'each names its own attempt')
   const later = await f.set([keyIn(0)], 3).then(() => null, (x: unknown) => x) as FeroError
   assert.equal(later.code, 'destroyed')
   assert.equal(await f.destroy(), false, 'a second destroy')
