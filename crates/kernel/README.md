@@ -231,7 +231,8 @@ Built in step B5.
      raised and the answer kept.
 - A final refusal (`client-sessions.7`): a first send's leaves no record
   and its answer rests on the log end it was judged on; a resend's is
-  logged as an outcome record.
+  logged as an outcome record. A deriver's marked write refused on the
+  row is logged on every copy, its first send too (`srchi-marks.6`).
 - An answer that rests on the open batch's records waits in the group
   (`Group::waiting`); one that rests on no record goes at once. Until
   step B6, nothing counted as committed; since B6 the answers wait in
@@ -460,6 +461,12 @@ part in bits 12 to 62, and its numbers are its marks.
   record carries bit 6, which `wire`'s record writer sets from the stream.
   A bit 6 that does not match the stream's bit 63 is left out, as the
   whole ask's read refuses it.
+- **A marked write refused on the row** (`conflict`, `absent-row`) is
+  logged on every copy, its first send too, so the refusal raises the
+  mark and a later copy gets it kept (`srchi-marks.6`, in `refuse`,
+  beside `client-sessions.7`, since the owner read that rule as a limit,
+  V5-49 item 5). Off, it is logged as a plain refusal, never on a first
+  send.
 - **A bare mark**, an item with an output slot and no change, takes its own
   path (`judge.rs`'s `bare`): its slot from the item, a slot at or past the
   group's count left out before the stream table, then the repeat and
@@ -477,12 +484,9 @@ part in bits 12 to 62, and its numbers are its marks.
   mark still in the tail (`srchi-marks.14`, in `streams.rs`'s `marks_of`,
   which PK7 counts as a walk of every stream). Its form at the WASM seam
   comes with the server's step S6.
-- Not built: `srchi-marks.6`, a marked write's refusal logged on its first
-  send too. It waits on the owner's answer to card 0011's question 5;
-  until then a marked write's refusal is placed as any write's.
 
 `tests/judge.rs`, `tests/lead.rs` and `apply.rs`'s and `streams.rs`'s
-unit tests hold them; the simulator's tables KM1 to KM7 but KM3 drive them
+unit tests hold them; the simulator's tables KM1 to KM7 drive them
 through the door ([sim](../sim/README.md)).
 
 ## Rules the crate keeps
