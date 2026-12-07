@@ -15,5 +15,5 @@
     "allowJs": true,
     "checkJs": false
   },
-  "include": ["src", "test"]
+  "include": ["src", "test", "bench"]
 }

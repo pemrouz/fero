@@ -68,24 +68,66 @@ export const partsOf = (v: number, out: Parts = { epoch: 0, seq: 0 }): Parts => 
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 const DIGIT = new Int8Array(128).fill(-1)
 for (let i = 0; i < 32; i++) DIGIT[ALPHABET.charCodeAt(i)] = i
+/** Each digit's UTF-16 unit. */
+const UNIT: number[] = Array.from(ALPHABET, (c) => c.charCodeAt(0))
+const fromUnits = String.fromCharCode
 
 const LOW_DIGITS = 9 // 45 bits, below 2^53
 const LOW = 2 ** (5 * LOW_DIGITS)
+const LOW_SPLIT = 2 ** 25 // the low nine digits as four over five
 
-/** A version's text. */
+/** How many digits a whole number below 2^32 takes, at least one. */
+const digitsOf = (x: number): number => (x === 0 ? 1 : Math.ceil((32 - Math.clz32(x)) / 5))
+
+/** The digit of `x` that stands `at` places from its end. */
+const d = (x: number, at: number): number => UNIT[(x >>> (5 * at)) & 31] as number
+
+/** A text of five digits at most: its length digit, then the digits of `b`, below 2^25. */
+const shortText = (b: number): string => {
+  const n = digitsOf(b)
+  switch (n) {
+    case 1: return fromUnits(UNIT[1] as number, d(b, 0))
+    case 2: return fromUnits(UNIT[2] as number, d(b, 1), d(b, 0))
+    case 3: return fromUnits(UNIT[3] as number, d(b, 2), d(b, 1), d(b, 0))
+    case 4: return fromUnits(UNIT[4] as number, d(b, 3), d(b, 2), d(b, 1), d(b, 0))
+    default: return fromUnits(UNIT[5] as number, d(b, 4), d(b, 3), d(b, 2), d(b, 1), d(b, 0))
+  }
+}
+
+/** A text of six to nine digits: its length digit, the digits of `a`, then five of `b`. */
+const midText = (a: number, b: number): string => {
+  switch (digitsOf(a)) {
+    case 1: return fromUnits(UNIT[6] as number, d(a, 0), d(b, 4), d(b, 3), d(b, 2), d(b, 1), d(b, 0))
+    case 2: return fromUnits(UNIT[7] as number, d(a, 1), d(a, 0), d(b, 4), d(b, 3), d(b, 2), d(b, 1), d(b, 0))
+    case 3: return fromUnits(UNIT[8] as number, d(a, 2), d(a, 1), d(a, 0), d(b, 4), d(b, 3), d(b, 2), d(b, 1), d(b, 0))
+    default: return fromUnits(UNIT[9] as number, d(a, 3), d(a, 2), d(a, 1), d(a, 0), d(b, 4), d(b, 3), d(b, 2), d(b, 1), d(b, 0))
+  }
+}
+
+// The length digit and the digits above the low nine, made once for each value they take: a
+// slot's epoch changes seldom, so its texts share them.
+let lastHigh = -1
+let lastHead = ''
+
+/**
+ * A version's text. The number is split into its low 45 bits, nine digits, and the 18 above
+ * them. The nine are four over five, each run a whole number on 32 bits, made in one step from
+ * their units: joining short strings cost the most (E-62's bench, client/bench/).
+ */
 export const versionText = (epoch: number, seq: number): string => {
   checkParts(epoch, seq)
-  // The 63-bit number as two parts: its low 45 bits, then the 18 above them.
-  let low = seq % LOW
-  let high = epoch * 4 + Math.floor(seq / LOW)
-  let digits = ''
-  if (high === 0) {
-    do { digits = ALPHABET[low % 32] + digits; low = Math.floor(low / 32) } while (low > 0)
-  } else {
-    for (let i = 0; i < LOW_DIGITS; i++) { digits = ALPHABET[low % 32] + digits; low = Math.floor(low / 32) }
-    while (high > 0) { digits = ALPHABET[high % 32] + digits; high = Math.floor(high / 32) }
+  const high = epoch * 4 + Math.floor(seq / LOW)
+  const low = seq % LOW
+  const a = Math.floor(low / LOW_SPLIT) // the top four of the nine, 20 bits
+  const b = low % LOW_SPLIT // the last five, 25 bits
+  if (high === 0) return a === 0 ? shortText(b) : midText(a, b)
+  if (high !== lastHigh) {
+    let head = ''
+    for (let h = high; h > 0; h >>>= 5) head = (ALPHABET[h & 31] as string) + head
+    lastHigh = high
+    lastHead = (ALPHABET[head.length + LOW_DIGITS] as string) + head
   }
-  return ALPHABET[digits.length] + digits
+  return lastHead + fromUnits(d(a, 3), d(a, 2), d(a, 1), d(a, 0), d(b, 4), d(b, 3), d(b, 2), d(b, 1), d(b, 0))
 }
 
 /**
