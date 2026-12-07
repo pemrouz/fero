@@ -4,7 +4,9 @@
 # native runner (`sim-run full`), by the WASM build with the Rust driver
 # inside (`full.mjs ... seed`) and by the WASM build driven one outside step
 # at a time from JavaScript (`full.mjs ... steps`). Every seed line must be
-# the same three times, and no seed red.
+# the same three times, and no seed red. The steps run must also print
+# `ok client calls`: the client exports, checked on a `solo` seed of their
+# own (full.mjs's `clientCheck`).
 #
 #   sh crates/wasm/full-compare.sh     builds both, compares; ends "ok wasm full compare"
 #
@@ -50,6 +52,10 @@ if [ "$fail" -ne 0 ] || [ "$got" -ne "$want" ]; then
   echo "FAILED wasm full compare: a side was red or short ($got of $want native lines)"
   exit 1
 fi
+if ! grep -q '^ok client calls' "$WORK/wasm-steps-all.txt"; then
+  echo "FAILED wasm full compare: the client calls were not checked"
+  exit 1
+fi
 for m in seed steps; do
   if ! cmp -s "$WORK/native.txt" "$WORK/wasm-$m.txt"; then
     echo "FAILED wasm full compare: native and WASM ($m) lines differ"
@@ -57,4 +63,4 @@ for m in seed steps; do
     exit 1
   fi
 done
-echo "ok wasm full compare: $want seeds, base and solo 1 to $COUNT, native, WASM and WASM by steps lines equal"
+echo "ok wasm full compare: $want seeds, base and solo 1 to $COUNT, native, WASM and WASM by steps lines equal; $(grep -h '^ok client calls' "$WORK/wasm-steps-all.txt")"

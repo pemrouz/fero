@@ -14,10 +14,16 @@
 // 1 MiB until a take gives 0, each through `full_line`; a client's step is
 // the Rust stand-in's (`full_stand_in`); then the heal (`full_heal` until
 // `full_settled`) and `finish`. In `steps` it also checks that the trap
-// table stays at one address, across seeds and configurations, and that
-// each life's tape since its last read comes out whole. Both modes must
-// print the same lines. A seed that panics prints a `FAIL` line with the
-// panic's message and stops its configuration; the process then exits 1.
+// table stays at one address, across seeds and configurations, that each
+// life's tape since its last read comes out whole, that world time reads
+// back as the world's (`full_now_*`) and that each life's seed is the one
+// the world draws (`full_life_seed_*`). Both modes must print the same
+// lines. A seed that panics prints a `FAIL` line with the panic's message
+// and stops its configuration; the process then exits 1.
+//
+// In `steps`, when `solo` is among the configurations, the client calls
+// are checked too, on a `solo` seed of their own whose line is not printed
+// (`clientCheck` below); it prints `ok client calls` or a `FAIL` line.
 import { readFileSync } from 'node:fs'
 
 const RESOURCES = { base: ['orders', 'totals'], solo: ['orders'] }
@@ -54,6 +60,18 @@ const TAKE_BODY = varint(1 << 20)
 const lo = (s) => Number(s & 0xffffffffn)
 const hi = (s) => Number(s >> 32n)
 const hex = (x) => (x >>> 0).toString(16).padStart(8, '0')
+const u64 = (lo, hi) => (BigInt(hi >>> 0) << 32n) | BigInt(lo >>> 0)
+
+// World time at tick 0 (server/DESIGN.md 2.2); a tick is one millisecond.
+const START_MS = 1_700_000_000_000n
+// sim's `mix`, splitmix64's output step, for a life's seed.
+const M64 = (1n << 64n) - 1n
+const mix = (v) => {
+  let z = v & M64
+  z = ((z ^ (z >> 30n)) * 0xbf58476d1ce4e5b9n) & M64
+  z = ((z ^ (z >> 27n)) * 0x94d049bb133111ebn) & M64
+  return z ^ (z >> 31n)
+}
 
 let x = instance()
 const line = (server, kind, body) => {
@@ -61,20 +79,45 @@ const line = (server, kind, body) => {
   return x.full_line(server, kind, body.length)
 }
 
+/** A turn: takes into 1 MiB until a take gives 0. */
+const takeAll = (server) => {
+  for (;;) {
+    const n = line(server, TAKE, TAKE_BODY)
+    if (n !== x.full_out_len()) throw new Error(`a take gave ${n} and filled ${x.full_out_len()}`)
+    if (n === 0) return
+  }
+}
+
+/** World time, read back: never before tick 0 nor past tick 10,000, never back. */
+let lastNow = 0n
+const checkNow = () => {
+  const now = u64(x.full_now_lo(), x.full_now_hi())
+  if (now < START_MS || now > START_MS + 10000n || now < lastNow) {
+    throw new Error(`world time reads ${now}, after ${lastNow}`)
+  }
+  lastNow = now
+}
+
+/** A life's seed: sim's `mix` of the run's seed, the server and the life. */
+const checkLife = (seed, server) => {
+  const life = BigInt(x.full_life(server))
+  const got = u64(x.full_life_seed_lo(server), x.full_life_seed_hi(server))
+  const want = mix(mix(seed ^ (BigInt(server) << 40n)) ^ life)
+  if (life < 1n || got !== want) throw new Error(`server ${server} life ${life}: its seed reads ${got}, not ${want}`)
+}
+
 /** Steps to `End`, taking each outside step as `world/run.ts` will. */
-const run = (name) => {
+const run = (name, seed) => {
   for (;;) {
     const s = x.full_step()
     const kind = s & 0xff, at = s >>> 8
     if (kind === 0) return
+    checkNow()
     if (kind === 1) {
+      checkLife(seed, at)
       for (const r of RESOURCES[name]) line(at, OPEN, openBody(r))
     } else if (kind === 2) {
-      for (;;) {
-        const n = line(at, TAKE, TAKE_BODY)
-        if (n !== x.full_out_len()) throw new Error(`a take gave ${n} and filled ${x.full_out_len()}`)
-        if (n === 0) break
-      }
+      takeAll(at)
     } else {
       x.full_stand_in()
     }
@@ -84,12 +127,13 @@ const run = (name) => {
 let trap = null
 const steps = (name, c, seed) => {
   x.full_begin(c, lo(seed), hi(seed))
-  run(name)
+  lastNow = 0n
+  run(name, seed)
   x.full_heal()
-  run(name)
+  run(name, seed)
   while (x.full_settled() === 0) {
     x.full_heal()
-    run(name)
+    run(name, seed)
   }
   const events = x.full_finish()
   const at = x.full_tapes()
@@ -104,6 +148,145 @@ const steps = (name, c, seed) => {
     if (!(t[1] <= t[2])) throw new Error(`server ${s}: a trap table row out of order`)
   }
   return events
+}
+
+// The bytes of a frame (SHAPES 7.1): CRC-32/IEEE, a frame's header and
+// messages, and a strict enough read of one to check its form.
+const CRC = (() => {
+  const t = new Uint32Array(256)
+  for (let n = 0; n < 256; n++) {
+    let c = n
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+    t[n] = c >>> 0
+  }
+  return t
+})()
+const crc32 = (bytes) => {
+  let c = 0xffffffff
+  for (const b of bytes) c = CRC[(c ^ b) & 0xff] ^ (c >>> 8)
+  return (c ^ 0xffffffff) >>> 0
+}
+const u32le = (n) => [n & 0xff, (n >>> 8) & 0xff, (n >>> 16) & 0xff, (n >>> 24) & 0xff]
+const u32at = (b, at) => (b[at] | (b[at + 1] << 8) | (b[at + 2] << 16) | (b[at + 3] << 24)) >>> 0
+const HELLO = 1, PING = 3
+const message = (verb, body) => [verb, 0, ...u32le(body.length), ...body]
+const frameOf = (messages) => {
+  const body = messages.flat()
+  const head = [0xf5, 1, 0, 0, ...u32le(body.length)]
+  return Uint8Array.from([...head, ...u32le(crc32(Uint8Array.from([...head, ...body]))), ...body])
+}
+/** A frame's verbs, its header, length and checksum checked. */
+const verbsOf = (b) => {
+  if (b.length < 12 || b[0] !== 0xf5 || b[1] !== 1 || b[2] !== 0 || b[3] !== 0) throw new Error('not a frame of version 1')
+  if (u32at(b, 4) !== b.length - 12) throw new Error(`a frame of ${b.length} bytes says ${u32at(b, 4)} of body`)
+  if (crc32(Uint8Array.from([...b.subarray(0, 8), ...b.subarray(12)])) !== u32at(b, 8)) throw new Error('a frame whose checksum fails')
+  const verbs = []
+  let at = 12
+  while (at + 6 <= b.length) {
+    verbs.push(b[at])
+    at += 6 + u32at(b, at + 2)
+  }
+  if (at !== b.length) throw new Error('a frame whose messages do not end at its end')
+  return verbs
+}
+// A client's `HELLO` of project `shop` (SHAPES 7.3: version 1, lowest 1,
+// role 2, member zero, a nonce), and a `PING` at world time 0.
+const CLIENT_HELLO = message(HELLO, [4, ...new TextEncoder().encode('shop'), 1, 1, 2, ...new Array(16).fill(0), ...new Array(16).fill(5)])
+const A_PING = message(PING, [0x00, 0x68, 0xe5, 0xcf, 0x8b, 0x01, 0x00, 0x00])
+
+/**
+ * The client calls, on a `solo` seed with a crash, its client driven from
+ * here, not by the stand-in, and the seed's line not printed. The client
+ * dials `s0` as link 7 (`full_dial`) and reads the up and the server's
+ * `HELLO` through `full_next`, each event's length the output's and its
+ * link the one dialed, the frame's header, length and checksum whole. It
+ * sends a first frame of its `HELLO` and a `PING` (`full_send`), which the
+ * server's end takes apart, and the link must stay up five ticks. It closes
+ * the link (`full_close`) and dials again on the same number, which only a
+ * close frees, so the next event must be an up. At each of its steps it
+ * takes on the server: while the server is down `full_line` gives -1 and
+ * fills nothing. A link down while the server crashed starts the dial
+ * again. Gives the seed.
+ */
+const clientCheck = () => {
+  const c = ALL.indexOf('solo'), client = SERVERS.solo, L = 7
+  const s0 = new TextEncoder().encode('s0')
+  const dial = () => {
+    new Uint8Array(x.memory.buffer, x.full_in(s0.length), s0.length).set(s0)
+    x.full_dial(client, L, s0.length)
+  }
+  const send = (f) => {
+    new Uint8Array(x.memory.buffer, x.full_in(f.length), f.length).set(f)
+    x.full_send(client, L, f.length)
+  }
+  for (let seed = 1n; seed <= 40n; seed++) {
+    const fail = (why) => {
+      throw new Error(`the client calls, solo seed ${seed}: ${why}`)
+    }
+    x.full_begin(c, lo(seed), hi(seed))
+    lastNow = 0n
+    let phase = 'idle', crashes = 0, quiet = 0, down = false
+    for (;;) {
+      const s = x.full_step()
+      const kind = s & 0xff, at = s >>> 8
+      if (kind === 0) break
+      checkNow()
+      if (kind === 1) {
+        checkLife(seed, at)
+        for (const r of RESOURCES.solo) line(at, OPEN, openBody(r))
+        continue
+      }
+      if (kind === 2) {
+        takeAll(at)
+        continue
+      }
+      if (at !== client) fail(`a step of endpoint ${at}, not the client`)
+      for (;;) {
+        const n = x.full_next(client)
+        if (n === 0) break
+        if (n !== x.full_out_len()) fail(`an event of ${n} bytes in an output of ${x.full_out_len()}`)
+        const b = new Uint8Array(x.memory.buffer, x.full_out_ptr(), n).slice()
+        if (u32at(b, 1) !== L) fail(`an event on link ${u32at(b, 1)}, not ${L}`)
+        if (b[0] === 1 && (phase === 'dialing' || phase === 'again')) {
+          phase = phase === 'dialing' ? 'up' : 'up again'
+        } else if (b[0] === 3 && (phase === 'up' || phase === 'up again')) {
+          if (verbsOf(b.subarray(5))[0] !== HELLO) fail('the server\'s first frame holds no `HELLO`')
+          if (phase === 'up') {
+            send(frameOf([CLIENT_HELLO, A_PING]))
+            phase = 'sent'
+            quiet = 0
+          } else {
+            x.full_close(client, L)
+            phase = 'closed'
+          }
+        } else if (b[0] === 2 && phase !== 'closed') {
+          if (x.full_count(1) === crashes) fail(`link ${L} went down in phase ${phase} with no crash`)
+          phase = 'idle'
+        } else {
+          fail(`an event of kind ${b[0]} in phase ${phase}`)
+        }
+      }
+      const r = line(0, TAKE, TAKE_BODY)
+      if (r === -1) {
+        if (x.full_out_len() !== 0) fail('a take on a server down filled bytes')
+        down = true
+        continue
+      }
+      if (r !== x.full_out_len()) fail(`a take gave ${r} and filled ${x.full_out_len()}`)
+      if (phase === 'idle') {
+        crashes = x.full_count(1)
+        dial()
+        phase = 'dialing'
+      } else if (phase === 'sent' && kind === 4 && ++quiet >= 5) {
+        x.full_close(client, L)
+        dial()
+        phase = 'again'
+      }
+      if (phase === 'closed' && down) return seed
+    }
+    if (x.full_count(1) > 0 && !down) fail('a server crashed, and no take while it was down gave -1')
+  }
+  throw new Error('the client calls: no solo seed of 40 closed its links and met a crash')
 }
 
 let red = 0
@@ -125,6 +308,17 @@ for (const name of names) {
     }
     const n = (k) => x.full_count(k) >>> 0
     console.log(`${name} ${seed} ${events >>> 0} ${hex(x.full_hash_hi())}${hex(x.full_hash_lo())} heal ${n(0)} crashes ${n(1)} cuts ${n(2)} lost ${n(3)} gains ${n(4)}`)
+  }
+}
+if (mode === 'steps' && names.includes('solo')) {
+  try {
+    const seed = clientCheck()
+    console.log(`ok client calls: solo seed ${seed}`)
+  } catch (e) {
+    const len = x.p2_panic_len()
+    const text = len > 0 ? new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.p2_panic_ptr(), len)) : String(e)
+    console.log(`FAIL client calls: ${text}`)
+    red++
   }
 }
 process.exit(red === 0 ? 0 : 1)
