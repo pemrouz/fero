@@ -3,7 +3,9 @@
 //! read strictly, in their one legal form.
 
 use wire::num::put_varint;
-use wire::value::{by_value, depth, equals, find_tag, part, put_value, Part, Value, ARRAY, BYTES, DEPTH_MAX, FLOAT};
+use wire::value::{
+    by_value, depth, equals, find_tag, part, put_value, Part, Value, ARRAY, BYTES, DEPTH_MAX, FLOAT, NAN,
+};
 use wire::{Keys, Reader, Refused};
 
 fn enc(v: &Value) -> Vec<u8> {
@@ -78,7 +80,10 @@ fn each_illegal_value_is_refused_by_name_and_moves_nothing() {
         (&[0x0c, 0x00], Refused::BadTag, None),
         (&[0x0d, 0x00], Refused::BadTag, None),
         (&[0xff], Refused::BadTag, None),
-        (&[0x06, 0, 0, 0, 0, 0, 0, 0xf8, 0x3f], Refused::FloatNotYet, None),
+        (&[0x06, 0, 0, 0, 0, 0, 0, 0xf8, 0xff], Refused::OtherNan, None),
+        (&[0x06, 1, 0, 0, 0, 0, 0, 0xf0, 0x7f], Refused::OtherNan, None),
+        (&[0x06, 0, 0, 0, 0, 0, 0, 0xf0, 0x3f], Refused::IntAsFloat, None),
+        (&[0x06, 0, 0, 0, 0, 0, 0, 0xf8], Refused::PastEnd, None),
         (&[0x05], Refused::PastEnd, None),
         (&[0x05, 0x80, 0x80, 0x80, 0x80, 0x10], Refused::IntTooBig, None),
         (&[0x05, 0x81, 0x00], Refused::LongVarint, None),
@@ -88,7 +93,7 @@ fn each_illegal_value_is_refused_by_name_and_moves_nothing() {
         (&[0x08, 0x02, 0x01, 0x61, 0x01, 0x01, 0x61, 0x02], Refused::DuplicateKey, Some(Refused::PastEnd)),
         (&[0x08, 0x01, 0x01, 0x61], Refused::PastEnd, None),
         (&[0x09, 0x02, 0x01], Refused::PastEnd, None),
-        (&[0x09, 0x01, 0x06, 0, 0, 0, 0, 0, 0, 0, 0], Refused::FloatNotYet, None),
+        (&[0x09, 0x01, 0x06, 0, 0, 0, 0, 0, 0, 0, 0], Refused::IntAsFloat, None),
         (&[0x0a, 0x03, 0x01, 0x02], Refused::PastEnd, None),
     ];
     for (bytes, strict, structure) in cases {
@@ -312,7 +317,10 @@ fn a_walk_reads_one_level_at_a_time() {
     assert!(matches!(part(&[0x02]), Ok(Part::Undefined)));
     assert!(matches!(part(&[0x04]), Ok(Part::Bool(true))));
     assert!(matches!(part(&enc(&Value::Int(-7))), Ok(Part::Int(-7))));
-    assert!(matches!(part(&[0x06]), Err(Refused::FloatNotYet)));
+    assert!(matches!(part(&[0x06]), Err(Refused::PastEnd)));
+    assert!(matches!(part(&[0x06, 0, 0, 0, 0, 0, 0, 0, 0x80]), Ok(Part::Float(0x8000_0000_0000_0000))));
+    assert!(matches!(part(&[0x06, 0, 0, 0, 0, 0, 0, 0, 0]), Err(Refused::IntAsFloat)));
+    assert!(matches!(part(&[0x06, 0, 0, 0, 0, 0, 0, 0xf8, 0xff]), Err(Refused::OtherNan)));
     assert!(matches!(part(&[0x00]), Err(Refused::BadTag)));
     // A walk over bytes cut short gives the refusal once, then ends.
     let cut = &bytes[..bytes.len() - 2];
@@ -356,7 +364,15 @@ fn equals_compares_deeply_with_keys_in_any_order() {
 
 #[test]
 fn by_value_is_what_object_is_compares_by_value() {
-    let by = [Value::Null, Value::Undefined, Value::Bool(false), Value::Bool(true), Value::Int(3), text("t")];
+    let by = [
+        Value::Null,
+        Value::Undefined,
+        Value::Bool(false),
+        Value::Bool(true),
+        Value::Int(3),
+        Value::Float(NAN),
+        text("t"),
+    ];
     for v in by {
         assert!(by_value(&enc(&v)), "{v:?}");
     }
@@ -365,7 +381,68 @@ fn by_value_is_what_object_is_compares_by_value() {
         assert!(!by_value(&enc(&v)), "{v:?}");
     }
     assert!(!by_value(&[]));
-    assert!(!by_value(&[0x06]));
+    assert!(!by_value(&[0x00]));
+}
+
+/// The float's one legal form makes a compare of bytes `Object.is`: each
+/// float the strict read takes is compared with each other one, by its
+/// bytes and as JavaScript compares two numbers, and the two agree. A NaN
+/// in other bits never reads, so two NaNs that read have the same bytes;
+/// -0 is a float and 0 an int, so they never do.
+#[test]
+fn floats_read_strictly_are_the_same_by_bytes_exactly_as_by_object_is() {
+    let bits: [u64; 16] = [
+        NAN,
+        0x7ff8_0000_0000_0001,
+        0xfff8_0000_0000_0000,
+        0x7ff0_0000_0000_0001,
+        0x8000_0000_0000_0000,
+        0,
+        0x3ff0_0000_0000_0000,
+        0x3ff8_0000_0000_0000,
+        0x7ff0_0000_0000_0000,
+        0xfff0_0000_0000_0000,
+        0x7fef_ffff_ffff_ffff,
+        1,
+        0x41e0_0000_0000_0000,
+        0xc1e0_0000_0000_0000,
+        0x41df_ffff_ffc0_0000,
+        0xc1e0_0000_0020_0000,
+    ];
+    let as_js = |b: u64| {
+        let x = f64::from_bits(b);
+        // JavaScript's encoder: a whole number of i32 but -0 is an int.
+        let int = x.fract() == 0.0 && (-2_147_483_648.0..=2_147_483_647.0).contains(&x) && b != 0x8000_0000_0000_0000;
+        (x, int)
+    };
+    let mut taken = Vec::new();
+    for b in bits {
+        let v = enc(&Value::Float(b));
+        let read = Reader::new(&v).value(&mut Keys::new()).map(<[u8]>::to_vec);
+        let (x, int) = as_js(b);
+        let want = if x.is_nan() && b != NAN {
+            Err(Refused::OtherNan)
+        } else if int {
+            Err(Refused::IntAsFloat)
+        } else {
+            Ok(v.clone())
+        };
+        assert_eq!(read, want, "{b:016x}");
+        if let Ok(v) = read {
+            taken.push((x, v));
+        }
+    }
+    // Each int that a float's form refused, as its one legal form.
+    for n in [0, 1, i32::MAX, i32::MIN] {
+        taken.push((f64::from(n), enc(&Value::Int(n))));
+    }
+    for (x, a) in &taken {
+        for (y, b) in &taken {
+            let object_is = (x.is_nan() && y.is_nan()) || (x == y && x.is_sign_negative() == y.is_sign_negative());
+            assert_eq!(a == b, object_is, "{a:02x?} {b:02x?}");
+            assert_eq!(equals(a, b), a == b, "{a:02x?} {b:02x?}");
+        }
+    }
 }
 
 /// A fixed xorshift, so every run draws the same values.
@@ -656,10 +733,13 @@ fn find_tag_looks_at_every_depth() {
     for v in [Value::Null, Value::Int(-7), text("t"), obj(&[]), objects(DEPTH_MAX, text("deep"))] {
         assert_eq!(find_tag(&enc(&v), &LATE), Ok(None), "{v:?}");
     }
-    // A float is found where asked for, and refused by name where not.
-    let float = [0x08, 0x01, 0x01, 0x61, 0x06, 0, 0, 0, 0, 0, 0, 0, 0];
+    // A float is found where asked for, and walked past where not; one in
+    // a form that is not legal is refused by name.
+    let float = [0x08, 0x01, 0x01, 0x61, 0x06, 0, 0, 0, 0, 0, 0, 0, 0x80];
     assert_eq!(find_tag(&float, &[FLOAT, ARRAY, BYTES]), Ok(Some(FLOAT)));
-    assert_eq!(find_tag(&float, &LATE), Err(Refused::FloatNotYet));
+    assert_eq!(find_tag(&float, &LATE), Ok(None));
+    let zero = [0x08, 0x01, 0x01, 0x61, 0x06, 0, 0, 0, 0, 0, 0, 0, 0];
+    assert_eq!(find_tag(&zero, &LATE), Err(Refused::IntAsFloat));
     // Bytes that do not parse, past 60 deep, or with bytes after them.
     assert_eq!(find_tag(&[], &LATE), Err(Refused::PastEnd));
     assert_eq!(find_tag(&[0x01, 0x01], &LATE), Err(Refused::Trailing));

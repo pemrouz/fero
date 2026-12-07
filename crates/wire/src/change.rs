@@ -238,6 +238,9 @@ pub struct Change<'a> {
     path: Steps<'a>,
     at: Option<Step<'a>>,
     value: Option<&'a [u8]>,
+    /// The value tags the value holds at any depth, tag `t` as bit `t`,
+    /// from the read's own walk; none on a remove.
+    tags: u16,
     bytes: &'a [u8],
 }
 
@@ -275,6 +278,17 @@ impl<'a> Change<'a> {
     #[must_use]
     pub const fn value(&self) -> Option<&'a [u8]> {
         self.value
+    }
+
+    /// Whether the new value holds value tag `tag` (SHAPES 4) at any depth,
+    /// its own tag among them: an array or bytes inside an object, say.
+    /// The read that made the change found it as it walked the value, so
+    /// asking costs no second walk. False on a remove, and for a tag past
+    /// 15.
+    #[inline]
+    #[must_use]
+    pub const fn holds(&self, tag: u8) -> bool {
+        tag < 16 && self.tags & (1 << tag) != 0
     }
 
     /// The change's bytes, SHAPES 5.1 fields 2 to 4, as read: what a record
@@ -376,9 +390,14 @@ impl<'a> Reader<'a> {
         let mut r = *self;
         let (rows, path) = r.key()?;
         let at = if at { Some(r.step()?) } else { None };
-        let value = if ty == Type::Remove { None } else { Some(r.value_as(check)?) };
+        let (value, tags) = if ty == Type::Remove {
+            (None, 0)
+        } else {
+            let (v, tags) = r.value_tags_as(check)?;
+            (Some(v), tags)
+        };
         let bytes = r.since(*self);
         *self = r;
-        Ok(Change { ty, rows, path, at, value, bytes })
+        Ok(Change { ty, rows, path, at, value, tags, bytes })
     }
 }

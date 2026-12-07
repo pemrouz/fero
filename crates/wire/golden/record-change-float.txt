@@ -1,0 +1,10 @@
+= {"form":"record","record":{"seq":"6","more":"","numbers":{"stream":"9","number":"4","floor":"2"},"mark":false,"body":["change",{"type":"update","rows":[["text","u1"]],"path":[["text","x"]],"at":null,"value":["float","fff0000000000000"]}],"tail":""}}
+1e                          # SHAPES 5.2 field 1 length: 30 bytes follow
+00                          # SHAPES 5.2 field 2 kind: type 0 update, record kind 0 a data change, no at, no mark, no more flags
+06                          # SHAPES 5.2 field 4 slot sequence: 6
+09 00 00 00 00 00 00 00     # SHAPES 5.2 field 5 stream: u64, 9
+04                          # SHAPES 5.2 field 6 number: 4
+02                          # SHAPES 5.2 field 7 floor: 2
+01 01 02 75 31              # SHAPES 5.2 field 11 the change, as SHAPES 5.1: row key, 1 step, "u1"
+01 01 01 78                 # SHAPES 5.2 field 11 the change, as SHAPES 5.1: field path, 1 step, "x"
+06 00 00 00 00 00 00 f0 ff  # SHAPES 5.2 field 11 the change, as SHAPES 5.1: the value, tag 6 float, -Infinity

@@ -285,7 +285,10 @@ fn each_refusal_is_named_and_leaves_the_reader_where_it_was() {
         (lay(1 << 2, &[], 1, None, &[0x01, 0x02], &[]), Refused::PastEnd),
         // A change that does not read.
         (lay(0, &[], 1, n, &[0x01, 0x03, 0x00, 0x00, 0x01], &[]), Refused::BadStep),
-        (lay(0, &[], 1, n, &[0x01, 0x01, 0x01, 0x61, 0x00, 0x06], &[]), Refused::FloatNotYet),
+        (
+            lay(0, &[], 1, n, &[0x01, 0x01, 0x01, 0x61, 0x00, 0x06, 0, 0, 0, 0, 0, 0, 0xf8, 0xff], &[]),
+            Refused::OtherNan,
+        ),
         // An empty record, and a length past the bytes.
         (vec![0x00], Refused::PastEnd),
         (vec![0x05, 0x00, 0x01], Refused::PastEnd),

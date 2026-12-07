@@ -90,10 +90,14 @@ pub enum Refused {
     /// are kept by name with no layout yet, and every value tag must be
     /// understood (SHAPES 11.2).
     BadTag,
-    /// A float, value tag 6. Its reads and writes come with step B11 of the
-    /// kernel's design, with its rule that a whole number of `i32` other
-    /// than -0 is an int.
-    FloatNotYet,
+    /// A float, value tag 6, that holds a whole number of `i32` other than
+    /// -0: tag 5 is its one legal form (SHAPES 4), so the float is not.
+    IntAsFloat,
+    /// A float, value tag 6, that is a NaN in other bits than its one form,
+    /// `0x7FF8000000000000` (SHAPES 4). `Object.is` reads any two NaNs as
+    /// the same, so a NaN has one form, and two values a client reads as
+    /// the same have the same bytes.
+    OtherNan,
     /// An int, value tag 5, past `i32`: JavaScript's encoder writes such a
     /// number as a float, so the int is not its legal form.
     IntTooBig,

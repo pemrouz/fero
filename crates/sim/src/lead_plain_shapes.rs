@@ -33,8 +33,12 @@ pub enum Refused {
     NotUtf8,
     /// A value tag that is not a value (0, or 11 and up).
     BadTag,
-    /// A float (tag 6), refused until the kernel's step B11.
-    FloatNotYet,
+    /// A float (tag 6) that holds a whole number of `i32` other than -0,
+    /// whose one form is tag 5 (SHAPES 4).
+    IntAsFloat,
+    /// A float (tag 6) that is a NaN in other bits than its one form
+    /// (SHAPES 4).
+    OtherNan,
     /// An int past the 32 bits SHAPES 4 gives it.
     IntTooBig,
     /// An object that names a key twice.
@@ -91,6 +95,8 @@ pub enum Value {
     Undefined,
     Bool(bool),
     Int(i32),
+    /// A float's bits, as `f64::to_bits` gives them.
+    Float(u64),
     Text(Vec<u8>),
     Object(Vec<(Vec<u8>, Value)>),
     Array(Vec<Value>),
@@ -389,7 +395,11 @@ impl<'a> Reader<'a> {
                 let n = self.int()?;
                 Ok(Value::Int(i32::try_from(n).map_err(|_| Refused::IntTooBig)?))
             }
-            6 => Err(Refused::FloatNotYet),
+            6 => {
+                let bits = self.u64()?;
+                float_form(bits)?;
+                Ok(Value::Float(bits))
+            }
             7 => Ok(Value::Text(self.text()?)),
             8 => {
                 let n = self.varint()?;
@@ -696,6 +706,46 @@ pub fn put_position(out: &mut Vec<u8>, p: Position) {
     put_varint(out, p.seq);
 }
 
+/// The NaN's one form (SHAPES 4).
+const NAN_BITS: u64 = 0x7ff8_0000_0000_0000;
+
+/// Whether a float's bits are its one form (SHAPES 4). Read here as a
+/// number, where `wire` reads the bits as bits: a NaN only in its one
+/// form, and a whole number of `i32` only as -0.
+fn float_form(bits: u64) -> Result<(), Refused> {
+    let x = f64::from_bits(bits);
+    if x.is_nan() {
+        return if bits == NAN_BITS { Ok(()) } else { Err(Refused::OtherNan) };
+    }
+    if x.is_sign_negative() && x == 0.0 {
+        return Ok(());
+    }
+    if is_an_i32(x) {
+        Err(Refused::IntAsFloat)
+    } else {
+        Ok(())
+    }
+}
+
+/// Whether some `i32` is the number `x`, found by halving the range, with
+/// no cast: `f64` holds every `i32` exactly.
+fn is_an_i32(x: f64) -> bool {
+    let (mut lo, mut hi) = (i64::from(i32::MIN), i64::from(i32::MAX));
+    while lo <= hi {
+        let mid = lo + (hi - lo) / 2;
+        let m = f64::from(i32::try_from(mid).expect("inside i32"));
+        if m == x {
+            return true;
+        }
+        if m < x {
+            lo = mid + 1;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    false
+}
+
 /// SHAPES 4: one value.
 pub fn put_value(out: &mut Vec<u8>, v: &Value) {
     match v {
@@ -706,6 +756,12 @@ pub fn put_value(out: &mut Vec<u8>, v: &Value) {
         Value::Int(n) => {
             out.push(5);
             put_int(out, i64::from(*n));
+        }
+        Value::Float(bits) => {
+            out.push(6);
+            for k in 0..8u32 {
+                out.push(u8::try_from((bits >> (8 * k)) & 0xff).expect("one byte"));
+            }
         }
         Value::Text(t) => {
             out.push(7);
@@ -921,6 +977,26 @@ mod tests {
         let mut b = vec![5];
         put_int(&mut b, i64::from(i32::MAX) + 1);
         assert_eq!(Reader::new(&b).value(), Err(Refused::IntTooBig));
+    }
+
+    #[test]
+    fn a_float_reads_only_in_its_one_form() {
+        let read = |x: f64| {
+            let mut b = Vec::new();
+            put_value(&mut b, &Value::Float(x.to_bits()));
+            Reader::new(&b).value()
+        };
+        for x in [-0.0, 0.5, 1.5, 2_147_483_648.0, -2_147_483_649.0, f64::INFINITY, f64::NEG_INFINITY, f64::MAX] {
+            assert_eq!(read(x), Ok(Value::Float(x.to_bits())), "{x}");
+        }
+        assert_eq!(read(f64::from_bits(1)), Ok(Value::Float(1)));
+        assert_eq!(read(f64::NAN), Ok(Value::Float(NAN_BITS)));
+        for x in [0.0, 1.0, -1.0, 2_147_483_647.0, -2_147_483_648.0] {
+            assert_eq!(read(x), Err(Refused::IntAsFloat), "{x}");
+        }
+        for bits in [NAN_BITS | 1, NAN_BITS | (1 << 63), 0x7ff0_0000_0000_0001] {
+            assert_eq!(read(f64::from_bits(bits)), Err(Refused::OtherNan), "{bits:016x}");
+        }
     }
 
     #[test]
