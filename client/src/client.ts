@@ -19,6 +19,7 @@ import { printer } from './fault.ts'
 import { type AskHead, type AskNumbers } from './codec/ask.ts'
 import { type Answer, type CheckAnswer, readAnswer } from './codec/answer.ts'
 import { type Change, type Step } from './codec/change.ts'
+import { Refused } from './codec/num.ts'
 import { ANSWER, HELLO, PING, VERSION, type Message } from './codec/frame.ts'
 import { readHello, readPing } from './codec/link.ts'
 import { SLOTS, slotOfStep } from './codec/slot.ts'
@@ -285,7 +286,14 @@ export class Client {
       path = key.path
       text = key.text
     }
-    const pathBytes = stepBytes(rows, path)
+    // A step the codec cannot put (one with no UTF-8 form) is refused here, never thrown.
+    let pathBytes: number
+    try {
+      pathBytes = stepBytes(rows, path)
+    } catch (e) {
+      if (!(e instanceof Refused)) throw e
+      return refused('unencodable', name, { key: text, detail: e.message })
+    }
     const body = encodeCall(name, text, pathBytes, method, arg, this.tally)
     if (body instanceof FeroError) return body
     const again = (): typeof body => {

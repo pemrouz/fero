@@ -215,6 +215,21 @@ test('what the codec refuses is unencodable; a float goes out; set(fn) is bad-ar
   assert.deepEqual(lastWrite(s).write.change.value, [1, 'two', new Uint8Array([3])], 'arrays and bytes go out')
 })
 
+test('a key with no text form and a call path with no UTF-8 form are refusals at issue, never a throw (error-shape.1)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const bare = Object.create(null) as object
+  const loud = { toString: (): string => { throw new Error('no text') } }
+  for (const step of [bare, loud]) {
+    assert.equal((await fails(f.set([step as never], 1))).code, 'invalid-key')
+    assert.equal((await fails(f.remove([step as never]))).code, 'invalid-key')
+  }
+  const e = await fails((f.data as Any).k['a\ud800'].m() as PromiseLike<unknown>)
+  assert.equal([e.code, e.outcome].join(' '), 'unencodable refused')
+  assert.equal((await fails(f.set(['k', 'a\ud800'], 1))).code, 'unencodable', 'as a write with the same step')
+  assert.equal(s.kind('call').length + s.kind('write').length, 0, 'nothing went out')
+})
+
 test('an item that would not fit one frame is too-large', async () => {
   const s = new Script()
   const f = await opened(s)

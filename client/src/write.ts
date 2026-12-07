@@ -177,6 +177,15 @@ export interface WriteAsk { type: ChangeType, value: unknown }
 /** A write's key: its row key and field path. */
 export interface Key { rows: Step[], path: Step[], text: string[] }
 
+/** A step as text, as String gives it; one String cannot read (an object with no prototype) by its type. */
+const textOf = (s: unknown): string => {
+  try {
+    return String(s)
+  } catch {
+    return `(${typeof s})`
+  }
+}
+
 /**
  * A write's key from its steps, and the checks at issue (`write-surface.3`): the root is
  * `bad-path`; an empty step, a step that is not text after `stepOf`, or one of Object.prototype's
@@ -184,7 +193,8 @@ export interface Key { rows: Step[], path: Step[], text: string[] }
  */
 export const keyAtIssue = (resource: string, steps: readonly unknown[], ask: WriteAsk): Key | FeroError => {
   const made = steps.map(stepOf)
-  const text = made.map((s) => String(s))
+  // A step's text for a refusal: an object with no text form names its type, so nothing throws here.
+  const text = made.map(textOf)
   // Off, nothing is checked at issue but what the codec refuses.
   const fault = rule('write-surface.3', () => {
     if (made.length === 0) return refused('bad-path', resource, { detail: 'a write at the root' })
