@@ -6,7 +6,9 @@
 use wire::answer::{self, put_answer};
 use wire::ask::{self, begin_ask, put_call, put_item, AskHead};
 use wire::change::Step;
-use wire::flow::{self, begin_delta, begin_snap, end_snap, put_end, put_row, put_run, put_sub};
+use wire::flow::{
+    self, begin_delta, begin_part, end_snap, put_cut_row, put_end, put_piece, put_row, put_run, put_sub, SnapPart,
+};
 use wire::frame::{end_message, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB};
 use wire::link::{self, put_hello, put_ping};
 use wire::num::len64;
@@ -64,10 +66,17 @@ pub fn again(bytes: &[u8]) -> Result<Vec<u8>, Refused> {
         SNAP => {
             let s = flow::snap(msg.flags, msg.body, &mut keys)?;
             let place: Vec<_> = s.place.map(Iterator::collect).unwrap_or_default();
-            let at = begin_snap(&mut out, s.sub, s.first, s.last, &place);
+            let part = SnapPart { first: s.first, last: s.last, cut: s.cut, piece: s.piece.is_some() };
+            let at = begin_part(&mut out, s.sub, part, &place);
+            if let Some(piece) = s.piece {
+                put_piece(&mut out, piece);
+            }
             let mut rows = 0;
             for row in s.rows {
-                put_row(&mut out, row.key.bytes(), row.version, row.value);
+                match row.whole {
+                    Some(whole) => put_cut_row(&mut out, row.key.bytes(), row.version, whole, row.value),
+                    None => put_row(&mut out, row.key.bytes(), row.version, row.value),
+                }
                 rows += 1;
             }
             end_snap(&mut out, at, rows)?;

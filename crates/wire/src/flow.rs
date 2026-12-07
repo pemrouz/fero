@@ -17,11 +17,25 @@
 //! group's count of slots.
 //!
 //! **`SNAP`**, a picture: the sub number, the format (`u16`, 1), the part
-//! in the flags (bit 0 first, bit 1 last), the picture's place (3.3 fields
-//! 4 to 6) with the last part only, the count of rows (`u32`, fixed so a
-//! writer fills it in last, as a batch's count; at least 1 but in the last
-//! part), then each row: its key (a row-key list), its version (a
-//! position) and its bytes (`bytes` holding one value).
+//! in the flags (bit 0 first, bit 1 last, bit 2 cut, bit 3 piece), the
+//! picture's place (3.3 fields 4 to 6) with the last part only, the count
+//! of rows (`u32`, fixed so a writer fills it in last, as a batch's count),
+//! with bit 3 the piece that goes on a row cut before (`bytes`, one byte
+//! or more), then each row: its key (a row-key list), its version (a
+//! position) and its bytes (`bytes` holding one value). With bit 2 the
+//! last row is cut: its key, its version, the row's whole length
+//! (`varint`, at most [`ROW_CAP`]), then its first piece (`bytes`, one byte
+//! or more, shorter than the whole). The count counts the rows that begin
+//! in the part, a cut row among them, and is at least 1 but in the last
+//! part and in a part with a piece. A row is cut only when it does not fit
+//! a part, so no message passes the frame cap (question 27; client DESIGN
+//! 2.10); its pieces come in order, each at the start of the next part,
+//! and the reader joins them before it puts the row in. A part of a piece
+//! alone, flagged both, goes on past it. No row is cut before the first
+//! part, and the last part never ends inside a row. Those checks across
+//! parts, that the pieces follow a cut and come to the whole length
+//! exactly, and that the joined bytes hold one value, are the reader's:
+//! this reader reads one message.
 //!
 //! **`DELTA`**: the sub number, the slots touched (3.3 fields 4 to 6, at
 //! least one), the count of runs (`varint`, at least one), then each run: a
@@ -91,6 +105,15 @@ pub const ROWS: u16 = 1;
 pub const FIRST: u8 = 1;
 /// `SNAP`'s flag bit 1: the picture's last part, which carries its place.
 pub const LAST: u8 = 1 << 1;
+/// `SNAP`'s flag bit 2: the part ends inside a row, cut after its first
+/// piece or, with no row begun in the part, after its leading piece.
+pub const CUT: u8 = 1 << 2;
+/// `SNAP`'s flag bit 3: the part begins with the next piece of a row cut
+/// before.
+pub const PIECE: u8 = 1 << 3;
+/// The largest row, in bytes: 64 MiB (SHAPES 1). A cut row's whole length
+/// past it does not decode.
+pub const ROW_CAP: u64 = 1 << 26;
 
 /// `END`'s code `backpressure` (72).
 pub const BACKPRESSURE: u8 = 72;
@@ -221,22 +244,52 @@ pub struct SnapAt {
     pub count: u64,
 }
 
+/// Which part of a picture a `SNAP` is: its four flags.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SnapPart {
+    /// Bit 0: the first part.
+    pub first: bool,
+    /// Bit 1: the last part, which carries the place.
+    pub last: bool,
+    /// Bit 2: the part ends inside a row.
+    pub cut: bool,
+    /// Bit 3: the part begins with the next piece of a row cut before.
+    pub piece: bool,
+}
+
+impl SnapPart {
+    /// The flags byte.
+    #[must_use]
+    pub const fn flags(self) -> u8 {
+        (if self.first { FIRST } else { 0 })
+            | (if self.last { LAST } else { 0 })
+            | (if self.cut { CUT } else { 0 })
+            | (if self.piece { PIECE } else { 0 })
+    }
+}
+
 /// Begins a `SNAP` message and appends its head: the sub number, format 1,
 /// the part in the flags, the place with the last part (`place`, written
-/// only when `last` is set), and room for the count of rows. The caller
-/// appends the rows as they come ([`put_row`]) and ends the message with
-/// [`end_snap`].
-pub fn begin_snap(out: &mut Vec<u8>, sub: u64, first: bool, last: bool, place: &[(u16, Version)]) -> SnapAt {
-    let flags = if first { FIRST } else { 0 } | if last { LAST } else { 0 };
-    let message = begin_message(out, SNAP, flags);
+/// only when `part.last` is set), and room for the count of rows. The
+/// caller appends, in order, the leading piece with `part.piece`
+/// ([`put_piece`]), the rows as they come ([`put_row`]), and with
+/// `part.cut` the cut row last ([`put_cut_row`]), then ends the message
+/// with [`end_snap`].
+pub fn begin_part(out: &mut Vec<u8>, sub: u64, part: SnapPart, place: &[(u16, Version)]) -> SnapAt {
+    let message = begin_message(out, SNAP, part.flags());
     put_varint(out, sub);
     put_u16(out, ROWS);
-    if last {
+    if part.last {
         put_slots(out, place);
     }
     let count = len64(out);
     put_u32(out, 0);
     SnapAt { message, count }
+}
+
+/// [`begin_part`] for a part that holds whole rows alone.
+pub fn begin_snap(out: &mut Vec<u8>, sub: u64, first: bool, last: bool, place: &[(u16, Version)]) -> SnapAt {
+    begin_part(out, sub, SnapPart { first, last, cut: false, piece: false }, place)
 }
 
 /// Ends a `SNAP` begun at `at`: fills in its count of rows, `rows`, then
@@ -260,6 +313,23 @@ pub fn put_row(out: &mut Vec<u8>, key: &[u8], version: Version, value: &[u8]) {
     put_bytes(out, value);
 }
 
+/// Appends the piece that goes on a row cut before, as `bytes`: it goes
+/// first in a part flagged [`PIECE`], before its rows. It holds one byte
+/// or more.
+pub fn put_piece(out: &mut Vec<u8>, piece: &[u8]) {
+    put_bytes(out, piece);
+}
+
+/// Appends a cut row, last in a part flagged [`CUT`]: its key (a row-key
+/// list's bytes), its version, its whole length in bytes, `whole`, then its
+/// first piece as `bytes`, one byte or more and shorter than `whole`.
+pub fn put_cut_row(out: &mut Vec<u8>, key: &[u8], version: Version, whole: u64, piece: &[u8]) {
+    out.extend_from_slice(key);
+    put_position(out, version);
+    put_varint(out, whole);
+    put_bytes(out, piece);
+}
+
 /// One row of a picture, read strictly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Row<'a> {
@@ -267,21 +337,25 @@ pub struct Row<'a> {
     pub key: Steps<'a>,
     /// Its version.
     pub version: Version,
-    /// Its value's bytes.
+    /// Its value's bytes; for a cut row, its first piece alone.
     pub value: &'a [u8],
+    /// For a cut row, its whole length in bytes, which its pieces come to.
+    pub whole: Option<u64>,
 }
 
 /// A picture's rows, read strictly, as a walk.
 #[derive(Clone, Copy, Debug)]
 pub struct Rows<'a> {
     left: u64,
+    /// Whether the last row is cut.
+    cut: bool,
     r: Reader<'a>,
 }
 
 /// Two walks are equal when the same entries, as the same bytes, are left.
 impl PartialEq for Rows<'_> {
     fn eq(&self, other: &Self) -> bool {
-        self.left == other.left && self.r.rest() == other.r.rest()
+        self.left == other.left && self.cut == other.cut && self.r.rest() == other.r.rest()
     }
 }
 
@@ -310,7 +384,8 @@ impl<'a> Iterator for Rows<'a> {
         if self.left == 0 {
             return None;
         }
-        let row = self.r.snap_row(None).ok()?;
+        let row = if self.cut && self.left == 1 { self.r.cut_row() } else { self.r.snap_row(None) };
+        let row = row.ok()?;
         self.left -= 1;
         Some(row)
     }
@@ -333,7 +408,27 @@ impl<'a> Reader<'a> {
             return Err(Refused::Trailing);
         }
         *self = r;
-        Ok(Row { key, version, value })
+        Ok(Row { key, version, value, whole: None })
+    }
+
+    /// A cut row: its key, version, whole length and first piece. Its bytes
+    /// are not read as a value, since the piece holds only part of one.
+    fn cut_row(&mut self) -> Result<Row<'a>, Refused> {
+        let mut r = *self;
+        let key = row_key(&mut r)?;
+        let version = r.position()?;
+        let whole = r.varint()?;
+        if whole > ROW_CAP {
+            return Err(Refused::TooBig);
+        }
+        let value = r.bytes()?;
+        // A piece holds a byte or more, and a row whose first piece holds
+        // it whole is no cut row: the whole row's form is its one form.
+        if value.is_empty() || len64(value) >= whole {
+            return Err(Refused::BadLength);
+        }
+        *self = r;
+        Ok(Row { key, version, value, whole: Some(whole) })
     }
 }
 
@@ -346,9 +441,13 @@ pub struct Snap<'a> {
     pub first: bool,
     /// Field 3, flag bit 1.
     pub last: bool,
+    /// Field 3, flag bit 2: the last row is cut.
+    pub cut: bool,
     /// Field 4, with the last part.
     pub place: Option<Slots<'a>>,
-    /// Fields 5 to 8.
+    /// With flag bit 3, the piece that goes on the row cut before.
+    pub piece: Option<&'a [u8]>,
+    /// The count and the rows.
     pub rows: Rows<'a>,
 }
 
@@ -356,37 +455,61 @@ pub struct Snap<'a> {
 /// keep a wide object's keys in.
 ///
 /// # Errors
-/// [`Refused::BadCode`] for a format other than 1; as [`Reader::slots`]
-/// for the place, which holds at least one slot; [`Refused::BadCount`] for
-/// a part of no row that is not the last; [`Refused::EmptyKey`] for
-/// a row key with no step; [`Refused::Trailing`] for a row's bytes that
-/// hold more than one value, or bytes after the last row; and as the
-/// readers of each field.
+/// [`Refused::BadFlags`] for a first part with a leading piece, or a last
+/// part that ends inside a row; [`Refused::BadCode`] for a format other
+/// than 1; as [`Reader::slots`] for the place, which holds at least one
+/// slot; [`Refused::BadCount`] for a part of no row and no piece that is
+/// not the last; [`Refused::BadLength`] for a piece of no byte, or a cut
+/// row's first piece as long as its whole length or longer;
+/// [`Refused::TooBig`] for a whole length past [`ROW_CAP`];
+/// [`Refused::EmptyKey`] for a row key with no step; [`Refused::Trailing`]
+/// for a row's bytes that hold more than one value, or bytes after the
+/// last row; and as the readers of each field. The checks across parts
+/// are the reader's (the module's head).
 pub fn snap<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Snap<'a>, Refused> {
+    let (first, last, cut, piece) = (flags & FIRST != 0, flags & LAST != 0, flags & CUT != 0, flags & PIECE != 0);
+    // No row is cut before the first part, and the last never ends inside
+    // one: the picture holds every row whole once joined.
+    if (first && piece) || (last && cut) {
+        return Err(Refused::BadFlags);
+    }
     let mut r = Reader::new(body);
     let sub = r.varint()?;
     if r.u16()? != ROWS {
         return Err(Refused::BadCode);
     }
-    let last = flags & LAST != 0;
     let place = if last { Some(r.slots(Empty::Refused)?) } else { None };
     let count = u64::from(r.u32()?);
-    // A part that is not the last holds a row or more: one of no row says
-    // nothing, and a picture with or without it would be two forms. The
-    // last part may hold none, since its place still says where the
-    // picture stands.
-    if count == 0 && !last {
+    // A part that is not the last holds a row or a piece: one of neither
+    // says nothing, and a picture with or without it would be two forms.
+    // The last part may hold none, since its place still says where the
+    // picture stands. So a cut part of no row holds a piece: a row goes on
+    // past it.
+    if count == 0 && !last && !piece {
         return Err(Refused::BadCount);
     }
-    let first = r;
-    for _ in 0..count {
-        r.snap_row(Some(keys))?;
+    let lead = if piece {
+        let p = r.bytes()?;
+        if p.is_empty() {
+            return Err(Refused::BadLength);
+        }
+        Some(p)
+    } else {
+        None
+    };
+    let from = r;
+    for i in 0..count {
+        if cut && i + 1 == count {
+            r.cut_row()?;
+        } else {
+            r.snap_row(Some(keys))?;
+        }
     }
-    let rows = Rows { left: count, r: Reader::new(r.since(first)) };
+    let rows = Rows { left: count, cut: cut && count > 0, r: Reader::new(r.since(from)) };
     if !r.is_done() {
         return Err(Refused::Trailing);
     }
-    Ok(Snap { sub, first: flags & FIRST != 0, last, place, rows })
+    Ok(Snap { sub, first, last, cut, place, piece: lead, rows })
 }
 
 /// Begins a `DELTA` message and appends its head: the sub number, the

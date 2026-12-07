@@ -202,6 +202,20 @@ const CASES: &[&str] = &[
     "bad-msg-snap-middle-empty",
     "bad-msg-snap-row-key-twice",
     "bad-msg-snap-row-value-tag-11",
+    "msg-snap-cut-first",
+    "msg-snap-cut-middle",
+    "msg-snap-cut-last",
+    "msg-snap-cut-both",
+    "msg-snap-cut-whole-cap",
+    "bad-msg-snap-piece-first",
+    "bad-msg-snap-cut-last",
+    "bad-msg-snap-cut-empty",
+    "bad-msg-snap-piece-empty",
+    "bad-msg-snap-cut-piece-empty",
+    "bad-msg-snap-cut-piece-whole",
+    "bad-msg-snap-cut-piece-past",
+    "bad-msg-snap-cut-whole-big",
+    "bad-msg-snap-cut-trailing",
     "msg-delta",
     "msg-delta-one",
     "bad-msg-delta-no-slot",
@@ -421,20 +435,32 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
         }
         frame::SNAP => {
             let s = flow::snap(m.flags, m.body, &mut keys)?;
-            let rows = list(s.rows.map(|row| {
-                format!(
+            // A cut row shows its whole length and its first piece, not a
+            // value; a part's cut and its leading piece show only when set,
+            // so a part of whole rows reads as before the cut form.
+            let rows = list(s.rows.map(|row| match row.whole {
+                Some(whole) => format!(
+                    "{{\"key\":{},\"version\":{},\"whole\":{},\"piece\":{}}}",
+                    steps_of(row.key),
+                    version(row.version),
+                    num(whole),
+                    hex(row.value)
+                ),
+                None => format!(
                     "{{\"key\":{},\"version\":{},\"value\":{}}}",
                     steps_of(row.key),
                     version(row.version),
                     value_of(row.value)
-                )
+                ),
             }));
             format!(
-                "{{\"form\":\"snap\",\"sub\":{},\"first\":{},\"last\":{},\"place\":{},\"rows\":{rows}}}",
+                "{{\"form\":\"snap\",\"sub\":{},\"first\":{},\"last\":{}{},\"place\":{}{},\"rows\":{rows}}}",
                 num(s.sub),
                 s.first,
                 s.last,
+                if s.cut { ",\"cut\":true" } else { "" },
                 opt(s.place, slots),
+                s.piece.map_or(String::new(), |p| format!(",\"piece\":{}", hex(p))),
             )
         }
         frame::DELTA => {

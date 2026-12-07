@@ -97,7 +97,8 @@ pub const CREDIT: u8 = 0x34;
 pub const fn flags_named(verb: u8) -> Result<u8, Refused> {
     match verb {
         HELLO | SUB | DELTA | END => Ok(0),
-        PING | SNAP => Ok(0b11),
+        PING => Ok(0b11),
+        SNAP => Ok(0b1111),
         ASK => Ok(0b1),
         ANSWER => Ok(0b1111),
         DOOR | DIAG | VOTE..=REPAIRED | CREDIT => Err(Refused::VerbNotYet),
