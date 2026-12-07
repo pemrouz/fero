@@ -10,9 +10,11 @@
 //!   comes from `wire`'s `num.rs`, the one bridge, so `usize` and `isize`
 //!   are never named in the kernel. (A second bridge would be a change to
 //!   the kernel's design, named here when made.)
-//! - it depends on `wire` and `rule` and nothing else, with no build script
-//!   and the workspace's lints; its features are `switch` (which turns on
-//!   `rule`'s switch) and `tally`, and none is on by default. The manifest
+//! - it depends on `wire`, `rule` and, since step S3f, `flow` (which keeps
+//!   like rules, read by its own `tests/rules.rs`), and nothing else, with
+//!   no build script and the workspace's lints; its features are `switch`
+//!   (which turns on `rule`'s switch) and `tally`, and none is on by
+//!   default. The manifest
 //!   has those tables and `[lib]`, which holds only `doctest = false`, so
 //!   the crate's root is `src/lib.rs`, where this scan reads;
 //! - no file names the simulator, Raft, a clock, a random source, a
@@ -1664,9 +1666,9 @@ fn every_test_file_makes_its_groups_through_common() {
 /// holds only `doctest = false`, since a `path` there takes the crate's
 /// root from any place, where the scan of `src/` never reads it. No build
 /// script, which runs on the building machine with `std`. The kernel
-/// depends on `wire` and `rule` only, with no feature of theirs turned on;
-/// its features are `switch` and `tally`, none on by default; it takes the
-/// workspace's lints.
+/// depends on `wire`, `rule` and `flow` only, with no feature of theirs
+/// turned on; its features are `switch` and `tally`, none on by default;
+/// it takes the workspace's lints.
 fn manifest_broken(manifest: &str) -> Vec<String> {
     let lines: Vec<&str> = manifest.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
     let tables: Vec<&str> = lines.iter().copied().filter(|l| l.starts_with('[')).collect();
@@ -1684,8 +1686,9 @@ fn manifest_broken(manifest: &str) -> Vec<String> {
         broken.push(format!("[lib] holds {:?}, not only `doctest = false`", table(manifest, "[lib]")));
     }
     let deps = sorted(table(manifest, "[dependencies]"));
-    if deps != ["rule = { path = \"../rule\" }", "wire = { path = \"../wire\" }"] {
-        broken.push(format!("the dependencies are {deps:?}, not wire and rule with no feature of theirs"));
+    let want = ["flow = { path = \"../flow\" }", "rule = { path = \"../rule\" }", "wire = { path = \"../wire\" }"];
+    if deps != want {
+        broken.push(format!("the dependencies are {deps:?}, not wire, rule and flow with no feature of theirs"));
     }
     let features = sorted(table(manifest, "[features]"));
     if features != ["switch = [\"rule/switch\"]", "tally = []"] {
@@ -1723,6 +1726,8 @@ fn the_manifest_check_can_fail() {
         planted("[lints]\n", "[dev-dependencies]\nsim = { path = \"../sim\" }\n\n[lints]\n"),
         planted("[lib]\n", "build = \"build.rs\"\n\n[lib]\n"),
         planted("wire = { path = \"../wire\" }", "wire = { path = \"../wire\", features = [\"x\"] }"),
+        planted("flow = { path = \"../flow\" }", "flow = { path = \"../flow\", features = [\"switch\"] }"),
+        planted("flow = { path = \"../flow\" }\n", ""),
         planted("tally = []", "tally = []\ndefault = [\"switch\"]"),
         planted("[lints]\nworkspace = true", "[lints]\nworkspace = false"),
     ];

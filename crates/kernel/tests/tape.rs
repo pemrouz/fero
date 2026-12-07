@@ -6,7 +6,9 @@
 //!   or a fact that names a resource a new Node has not opened, panics
 //!   after its record, and its row checks the same bytes (as built at
 //!   S3b). A read, a listen and a close of a resource opened go on the
-//!   tape as their events.
+//!   tape as their events. A read of a group's log goes on as kind 21, an
+//!   entry by its pointer alone, and a cut the tape could not read panics
+//!   before its record (as built at S3f).
 //! - The header goes first; a tape of two inputs is `tape-file.txt`.
 //! - The digest folds each step's effects in RECORDER 2.4's order, worked
 //!   out here with a hash of this file's own, and goes on every `every`
@@ -17,9 +19,9 @@
 //!   wrong (`batch-checksum.1`).
 //!
 //! Every tape a row writes reads whole with `wire::tape::read`. Each of
-//! `input-recorder.1`, `.2`, `.3` and `.6` is switched off in a copy of
-//! this test binary, which must fail (RP1 to RP4; the kernel's DESIGN 5.4,
-//! gate 10).
+//! `input-recorder.1`, `.2`, `.3` (at both its sites) and `.6` is switched
+//! off in a copy of this test binary, which must fail (RP1 to RP4; the
+//! kernel's DESIGN 5.4, gate 10).
 
 #[allow(dead_code)]
 mod common;
@@ -29,7 +31,7 @@ use std::fs;
 use std::panic::catch_unwind;
 use std::path::Path;
 
-use kernel::{resource_id, Entry, Fact, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape};
+use kernel::{resource_id, Entry, Fact, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Tape};
 use wire::answer::Member;
 use wire::link::{put_hello, Hello, Role};
 use wire::tape::{self, Event, Header};
@@ -47,7 +49,17 @@ const HEADER_LEN: usize = 36;
 /// A cluster of one: this server.
 const MEMBERS: [Member<'static>; 1] = [Member { peer: 1, id: [1; 16], address: "me:1" }];
 
-const OPTS: NodeOpts<'static> = NodeOpts { project: "shop", member: [1; 16], seed: [7; 16], members: &MEMBERS };
+const OPTS: NodeOpts<'static> =
+    NodeOpts { project: "shop", member: [1; 16], seed: [7; 16], members: &MEMBERS, dials: DIALS };
+
+/// `flow`'s own dials, as the world gives them.
+const DIALS: flow::Dials = flow::Dials {
+    ring_cap: flow::RING_CAP,
+    queue_cap: flow::QUEUE_CAP,
+    part_cap: flow::PART_CAP,
+    frame_budget: flow::FRAME_BUDGET,
+    past_cap: flow::PAST_CAP,
+};
 
 /// Every rule on, then, in a copy of this binary, the one its caller names
 /// off.
@@ -165,6 +177,39 @@ fn each_input_goes_on_the_tape_as_its_golden_file() {
         assert_eq!(tape.buf[HEADER_LEN..], golden(name), "{name}: the tape holds other bytes");
         assert_eq!(panicked, panics, "{name}: the step panicked {panicked}");
         assert_eq!(events(&tape).len(), 1, "{name}");
+    }
+}
+
+/// A read of a group's log (kind 21, as built at S3f): each form goes on
+/// the tape as its golden file; an entry by its pointer alone, none for
+/// Raft's own entry, whatever its chain number. A new Node holds no feed,
+/// so it passes each over.
+#[test]
+fn a_log_read_goes_on_the_tape_as_its_golden_file() {
+    let log = |link, sub, read| NodeIn::Log { link, sub, read };
+    let rows: [(&str, NodeIn<'_>); 4] = [
+        ("tape-log-from", log(0, 3, LogRead::From { first: 120, cut: &[(7, 300), (2049, 5)] })),
+        ("tape-log-from-uncut", log(0, 300, LogRead::From { first: 1, cut: &[] })),
+        ("tape-log-past", log(5, 3, LogRead::Past { index: 200, batch: BATCH, chain: 40 })),
+        ("tape-log-past-empty", log(0, 3, LogRead::Past { index: 7, batch: &[], chain: 99 })),
+    ];
+    for (name, input) in rows {
+        let (tape, panicked) = one(input);
+        assert_eq!(tape.buf[HEADER_LEN..], golden(name), "{name}: the tape holds other bytes");
+        assert!(!panicked, "{name}: the step panicked");
+        assert_eq!(events(&tape).len(), 1, "{name}");
+    }
+}
+
+/// A cut whose slots do not rise, or one past 4,096, would leave a tape
+/// that does not read: it panics before its record.
+#[test]
+fn a_log_cut_out_of_order_panics_before_its_record() {
+    for cut in [&[(7, 1), (7, 2)][..], &[(9, 1), (8, 2)], &[(4096, 1)]] {
+        let read = LogRead::From { first: 1, cut };
+        let (events, said) = said_until_a_panic(vec![NodeIn::Log { link: 0, sub: 1, read }]);
+        assert!(events.is_empty(), "{cut:?}: a cut the tape cannot read went on it");
+        assert!(said.is_some_and(|s| s.contains("a log's cut whose slots do not rise")), "{cut:?}");
     }
 }
 
@@ -558,6 +603,14 @@ fn rp3_input_recorder_3_off_bites() {
     bites("input-recorder.3", "each_input_goes_on_the_tape_as_its_golden_file");
 }
 
+/// RP3, its second site (S3f): a log's entry written whole, not by its
+/// pointer.
+#[cfg(feature = "switch")]
+#[test]
+fn rp3b_input_recorder_3_off_bites_on_a_log_s_entry() {
+    bites("input-recorder.3", "a_log_read_goes_on_the_tape_as_its_golden_file");
+}
+
 /// RP4: a call over the line not recorded.
 #[cfg(feature = "switch")]
 #[test]
@@ -574,13 +627,16 @@ fn the_copies_fail_on_their_rows() {
     if std::env::var_os(OFF).is_some() {
         return;
     }
-    for (id, row) in [
-        ("input-recorder.2", "tape-frame"),
-        ("input-recorder.3", "tape-raft-apply"),
-        ("input-recorder.6", "tape-hand-in"),
+    let (each, log) =
+        ("each_input_goes_on_the_tape_as_its_golden_file", "a_log_read_goes_on_the_tape_as_its_golden_file");
+    for (id, test, row) in [
+        ("input-recorder.2", each, "tape-frame"),
+        ("input-recorder.3", each, "tape-raft-apply"),
+        ("input-recorder.3", log, "tape-log-past"),
+        ("input-recorder.6", each, "tape-hand-in"),
     ] {
         let out = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "each_input_goes_on_the_tape_as_its_golden_file", "--test-threads", "1"])
+            .args(["--exact", test, "--test-threads", "1"])
             .env(OFF, id)
             .env_remove("RULE_OFF")
             .env_remove("RULE_HIT_FILE")

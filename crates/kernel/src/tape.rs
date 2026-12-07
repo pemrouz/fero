@@ -17,10 +17,10 @@ use alloc::vec::Vec;
 
 use rule::rule;
 use wire::num::{ix64, len64, put_varint, varint_len};
-use wire::tape::{fact, kind, put_event, put_header, Event, Fnv, Group, Header};
+use wire::tape::{fact, put_cut, put_event, put_header, Event, Fnv, Group, Header};
 
 use crate::input::Entry;
-use crate::node::{Fact, NodeOut};
+use crate::node::{Fact, LogRead, NodeOut};
 
 /// A tape: its bytes, the steps so far and the running digest.
 #[derive(Debug)]
@@ -151,19 +151,52 @@ impl Tape {
         // Off, every batch's bytes go whole into the event, after its
         // pointer.
         let whole: &[Entry<'_>] = rule!("input-recorder.3", none, off = entries);
-        if whole.is_empty() {
-            put_event(&mut self.buf, &e);
+        let bytes: Vec<&[u8]> = whole.iter().map(|x| x.data).collect();
+        self.put_whole(&e, &bytes);
+    }
+
+    /// Puts a read of a group's log on the tape (kind 21): where the log
+    /// starts, its cut's positions written out, or an entry, its batch by
+    /// one pointer into the stand-in journal, none for an entry with no
+    /// batch.
+    pub(crate) fn log(&mut self, link: u32, sub: u64, read: &LogRead<'_>) {
+        if !self.on {
+            return;
+        }
+        match *read {
+            LogRead::From { first, cut } => {
+                let mut c = Vec::new();
+                put_cut(&mut c, cut);
+                put_event(&mut self.buf, &Event::LogFrom { link, sub, first, cut: &c });
+            }
+            LogRead::Past { index, batch, chain } => {
+                let entry = if batch.is_empty() { (0, 0) } else { (chain, 1) };
+                let e = Event::Past { link, sub, index, entry: entry.into() };
+                // `input-recorder.3`, its second site: a log's entry by
+                // reference, the pointer alone. Off, its bytes go whole
+                // into the event, after its pointer.
+                let whole: &[u8] = rule!("input-recorder.3", &[], off = batch);
+                self.put_whole(&e, &[whole]);
+            }
+        }
+    }
+
+    /// Puts `e` on the tape, then `bytes` whole inside it, after its body:
+    /// the off form of `input-recorder.3`; with none, `e` alone.
+    fn put_whole(&mut self, e: &Event<'_>, bytes: &[&[u8]]) {
+        let extra: u64 = bytes.iter().map(|b| len64(b)).sum();
+        if extra == 0 {
+            put_event(&mut self.buf, e);
             return;
         }
         let mut one = Vec::new();
-        put_event(&mut one, &e);
+        put_event(&mut one, e);
         let body = e.body_len();
-        let extra: u64 = whole.iter().map(|x| len64(x.data)).sum();
-        self.buf.push(kind::RAFT);
+        self.buf.push(e.kind());
         put_varint(&mut self.buf, body + extra);
         self.buf.extend_from_slice(&one[ix64(1 + u64::from(varint_len(body)))..]);
-        for x in whole {
-            self.buf.extend_from_slice(x.data);
+        for b in bytes {
+            self.buf.extend_from_slice(b);
         }
     }
 

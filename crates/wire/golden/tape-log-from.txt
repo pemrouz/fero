@@ -1,0 +1,12 @@
+= {"form":"tape-event","event":{"kind":"log-from","link":"0","sub":"3","first":"120","cut":"020700ac02010805"}}
+15                       # SHAPES 10.4 field 1 kind: 21, a log read (11.10)
+0f                       # SHAPES 10.4 field 2 length: varint, 15 bytes of body
+00 00 00 00              # SHAPES 10.4 body: the link u32, local link 0
+03                       # SHAPES 10.4 body: the sub number varint, 3
+01                       # SHAPES 10.4 body: the form u8, 1, where the log starts (LogFrom)
+78                       # SHAPES 10.4 body: the log's first kept index varint, 120
+02                       # SHAPES 10.4 body: the cut's positions, a varint count, 2
+07 00                    # SHAPES 10.4 body: a position's slot u16, 7
+ac 02                    # SHAPES 10.4 body: its sequence varint, 300
+01 08                    # SHAPES 10.4 body: a position's slot u16, 2,049, above the one before
+05                       # SHAPES 10.4 body: its sequence varint, 5

@@ -1,4 +1,4 @@
 = {"form":"tape-event","refused":"Kind"}
-15                       # SHAPES 10.4 field 1 kind: 21, which 11.10 does not give; refused, never skipped
+16                       # SHAPES 10.4 field 1 kind: 22, which 11.10 does not give (21 is a log read); refused, never skipped
 01                       # SHAPES 10.4 field 2 length: varint, 1
 00                       # SHAPES 10.4 body: 1 byte

@@ -832,9 +832,7 @@ Modes: 1 `state`, 2 `log`.
 
 ### 11.10 Tape event kinds
 
-1 frame received, 2 journal pointer, 3 tick, 4 fsync done, 5 store call done, 6 boot replay, 7 bad batch found, 8 writes handed in, 9 link up, 10 link down, 11 a take, 12 a listen, 13 a read of rows, 14 an open or close of a resource, 15 a drain of the tape, 16 a read of health, 17 the effects digest (not an input), 18 a Raft fact (a stand-in of slice 1a; retired in slice 1b, and the number is not used again), 19 a local subscription, 20 bytes sent on a link.
-
-Kind 21, a log read (10.4; V5-49 item 4), joins the list above in the same change as `wire`'s reader of it (spec/RECORDER.md R1b), since `wire`'s tests hold the list to the kinds `wire` reads.
+1 frame received, 2 journal pointer, 3 tick, 4 fsync done, 5 store call done, 6 boot replay, 7 bad batch found, 8 writes handed in, 9 link up, 10 link down, 11 a take, 12 a listen, 13 a read of rows, 14 an open or close of a resource, 15 a drain of the tape, 16 a read of health, 17 the effects digest (not an input), 18 a Raft fact (a stand-in of slice 1a; retired in slice 1b, and the number is not used again), 19 a local subscription, 20 bytes sent on a link, 21 a log read.
 
 ### 11.11 How the bytes clients read grow
 

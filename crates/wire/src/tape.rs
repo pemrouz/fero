@@ -18,8 +18,9 @@
 //!
 //! **Bulk bytes by pointer.** A batch the journal holds goes on the tape as
 //! a journal pointer, a first chain number and a count of rows, never as its
-//! bytes (`input-recorder.3`). In slice 1a the only pointer is a Raft fact's
-//! entries (kind 18), into the stand-in journal the world keeps.
+//! bytes (`input-recorder.3`). In slice 1a the pointers are a Raft fact's
+//! entries (kind 18) and a log read's entry (kind 21), into the stand-in
+//! journal the world keeps.
 //!
 //! **The digest.** [`Fnv`] is FNV-1a 64 made running: the kernel folds each
 //! step's effects into it, and puts it on the tape every so many inputs as
@@ -47,6 +48,18 @@
 //! (code 8, since S3c), which says who this copy now knows leads and in
 //! which term.
 //!
+//! **A log read** (kind 21, since R1b; RECORDER TE9): what Node feeds
+//! `flow` from a group's log for a reader below the ring, an input from
+//! outside the kernel. Form 1 says where the log starts: its first kept
+//! index and each slot's position at the cut below it, the slots strictly
+//! rising and each below 4,096, as a cursor holds them, so a cut has one
+//! form. Form 2 is one entry: its index and its batch by journal pointer,
+//! as inside a Raft fact, a count of 0 with a first chain number of 0 for
+//! an entry that holds none, and never more than one batch. A sequence and
+//! an index are read as any `varint`: whether they are a version's or the
+//! log's is `flow`'s to judge, and a replay must take every input Node was
+//! given.
+//!
 //! The bytes follow SHAPES as stage 0 left it for slice 1a (TE1 to TE8 and
 //! 10.1's inputs in bytes), with 10.4's Raft fact and its bounds as
 //! commits 8bc236d9 and aae24d1d drew them.
@@ -59,6 +72,7 @@ use alloc::vec::Vec;
 
 use crate::crc::crc32;
 use crate::num::{ix64, len64, put_u16, put_u32, put_u64, put_varint, varint_len};
+use crate::slot::SLOTS;
 use crate::text::put_text;
 use crate::value::Keys;
 use crate::{Reader, Refused};
@@ -131,8 +145,10 @@ pub mod kind {
     pub const SUB: u8 = 19;
     /// Bytes a link sent (TE2).
     pub const SENT: u8 = 20;
+    /// A log read below the ring (TE9, since R1b).
+    pub const LOG: u8 = 21;
     /// The highest kind; every kind from 1 to it is drawn.
-    pub const LAST: u8 = 20;
+    pub const LAST: u8 = 21;
 }
 
 /// A tape's header (SHAPES 6.2), but the fields every tape has alike.
@@ -197,6 +213,14 @@ pub mod fact {
     /// The leader this copy now knows, and the term; no batch. Raft gives
     /// it whenever the copy's leader or term changes (SHAPES 10.4).
     pub const LEADER: u8 = 8;
+}
+
+/// A log read's form (SHAPES 10.4, kind 21).
+pub mod log {
+    /// Where the log starts: `LogFrom`.
+    pub const FROM: u8 = 1;
+    /// One entry: `Past`.
+    pub const PAST: u8 = 2;
 }
 
 /// One event of a tape: an input the kernel stepped on, or the digest.
@@ -349,6 +373,33 @@ pub enum Event<'a> {
         /// How many bytes the network took.
         count: u64,
     },
+    /// Kind 21, form 1: where a group's log starts, for a reader below the
+    /// ring (`LogFrom`).
+    LogFrom {
+        /// The reader's local link.
+        link: u32,
+        /// The reader's sub number.
+        sub: u64,
+        /// The log's first kept index.
+        first: u64,
+        /// The cut's positions: a `varint` count, then each its slot `u16`
+        /// and sequence `varint`, the slots strictly rising, each below
+        /// 4,096 ([`cut`]); a count of 0 when the log was never cut.
+        cut: &'a [u8],
+    },
+    /// Kind 21, form 2: one committed entry of a group's log, for a reader
+    /// below the ring (`Past`).
+    Past {
+        /// The reader's local link.
+        link: u32,
+        /// The reader's sub number.
+        sub: u64,
+        /// The entry's index.
+        index: u64,
+        /// Its batch in the stand-in journal: a count of 1, or of 0 with a
+        /// first chain number of 0 for an entry that holds none.
+        entry: Pointer,
+    },
 }
 
 /// Why tape bytes were refused.
@@ -401,6 +452,10 @@ pub enum Bad {
     /// A local subscription that is not one `SUB` or `END` message: another
     /// verb, or not as long as its length says.
     NotOneMessage,
+    /// A log read (kind 21) of a form other than 1 or 2; a cut whose slots
+    /// do not rise strictly or name one past 4,095; or an entry with more
+    /// than one batch.
+    LogRead,
 }
 
 /// A read's form (SHAPES 10.1 call 6).
@@ -527,6 +582,45 @@ impl Iterator for NoBatch<'_> {
     }
 }
 
+/// Appends a cut's positions, for a `LogFrom`'s `cut`: their count, then
+/// each `(slot, sequence)`.
+pub fn put_cut(out: &mut Vec<u8>, positions: &[(u16, u64)]) {
+    put_varint(out, len64(positions));
+    for &(slot, seq) in positions {
+        put_u16(out, slot);
+        put_varint(out, seq);
+    }
+}
+
+/// The `(slot, sequence)` of each position in a cut read by
+/// [`Reader::tape_event`], in order. It walks bytes read strictly before,
+/// and gives nothing past a byte it cannot read.
+#[must_use]
+pub fn cut(bytes: &[u8]) -> Cut<'_> {
+    let mut r = Reader::new(bytes);
+    let left = r.varint().unwrap_or(0);
+    Cut { r, left }
+}
+
+/// The positions of a cut ([`cut`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Cut<'a> {
+    r: Reader<'a>,
+    left: u64,
+}
+
+impl Iterator for Cut<'_> {
+    type Item = (u16, u64);
+
+    fn next(&mut self) -> Option<(u16, u64)> {
+        if self.left == 0 {
+            return None;
+        }
+        self.left -= 1;
+        Some((self.r.u16().ok()?, self.r.varint().ok()?))
+    }
+}
+
 impl Event<'_> {
     /// The event's kind (SHAPES 11.10).
     #[must_use]
@@ -552,6 +646,7 @@ impl Event<'_> {
             Event::Raft { .. } => kind::RAFT,
             Event::Sub { .. } => kind::SUB,
             Event::Sent { .. } => kind::SENT,
+            Event::LogFrom { .. } | Event::Past { .. } => kind::LOG,
         }
     }
 
@@ -585,6 +680,8 @@ impl Event<'_> {
                 GROUP + 1 + v(*index) + v(*term) + v(*target) + pointer(entries) + len64(no_batch)
             }
             Event::Sent { count, .. } => 4 + v(*count),
+            Event::LogFrom { sub, first, cut, .. } => 4 + v(*sub) + 1 + v(*first) + len64(cut),
+            Event::Past { sub, index, entry, .. } => 4 + v(*sub) + 1 + v(*index) + pointer(entry),
         }
     }
 }
@@ -648,6 +745,20 @@ pub fn put_event(out: &mut Vec<u8>, e: &Event<'_>) {
         Event::Sent { link, count } => {
             put_u32(out, *link);
             put_varint(out, *count);
+        }
+        Event::LogFrom { link, sub, first, cut } => {
+            put_u32(out, *link);
+            put_varint(out, *sub);
+            out.push(log::FROM);
+            put_varint(out, *first);
+            out.extend_from_slice(cut);
+        }
+        Event::Past { link, sub, index, entry } => {
+            put_u32(out, *link);
+            put_varint(out, *sub);
+            out.push(log::PAST);
+            put_varint(out, *index);
+            put_pointer(out, entry);
         }
     }
 }
@@ -762,6 +873,24 @@ impl<'a> Reader<'a> {
             match next {
                 Some(least) if index >= least && index <= last => next = index.checked_add(1),
                 _ => return Err(Bad::Fact),
+            }
+        }
+        Ok(self.since(start))
+    }
+
+    /// A cut's positions: a count, then each its slot and sequence, the
+    /// slots strictly rising and each below 4,096.
+    fn cut(&mut self) -> Result<&'a [u8], Bad> {
+        let start = *self;
+        let count = self.varint()?;
+        // The least slot the next position may name; none past 4,095.
+        let mut least = Some(0u16);
+        for _ in 0..count {
+            let slot = self.u16()?;
+            self.varint()?;
+            match least {
+                Some(l) if slot >= l && slot < SLOTS => least = slot.checked_add(1),
+                _ => return Err(Bad::LogRead),
             }
         }
         Ok(self.since(start))
@@ -934,6 +1063,22 @@ fn body<'a>(k: u8, b: &mut Reader<'a>, keys: &mut Keys) -> Result<Event<'a>, Bad
             Event::Sub { link, message }
         }
         kind::SENT => Event::Sent { link: b.u32()?, count: b.varint()? },
+        kind::LOG => {
+            let link = b.u32()?;
+            let sub = b.varint()?;
+            match b.u8()? {
+                log::FROM => Event::LogFrom { link, sub, first: b.varint()?, cut: b.cut()? },
+                log::PAST => {
+                    let index = b.varint()?;
+                    let entry = b.pointer(true)?;
+                    if entry.count > 1 {
+                        return Err(Bad::LogRead);
+                    }
+                    Event::Past { link, sub, index, entry }
+                }
+                _ => return Err(Bad::LogRead),
+            }
+        }
         _ => return Err(Bad::Kind),
     })
 }
