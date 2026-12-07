@@ -3,9 +3,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Reader, Writer, type Why } from '../src/codec/num.ts'
-import { readMessage } from '../src/codec/frame.ts'
+import { endMessage, readMessage } from '../src/codec/frame.ts'
 import { type Hello, type Ping, putHello, putPing, readHello, readPing } from '../src/codec/link.ts'
-import { type Ask, type AskNumbers, putAsk, readAsk } from '../src/codec/ask.ts'
+import { type Ask, type AskBody, type AskHead, type AskNumbers, beginAsk, encodeAskCall, encodeAskItem, putAsk, putAskBody, readAsk } from '../src/codec/ask.ts'
 import { type Answer, type CheckAnswer, type Group, putAnswer, readAnswer } from '../src/codec/answer.ts'
 import { hex, bytes, refuses, write } from './bytes.ts'
 
@@ -131,6 +131,76 @@ test('ASK: the writer refuses in the read\'s order, and leaves the writer as it 
     [{ ...hint, check: null, item: ask({}).item }, 'BadFlags', 'no check, with an item'],
   ]
   for (const [a, why, what] of cases) putRefuses(putAsk, a, why, what)
+})
+
+test('ASK: an item or a call encoded once goes after a fresh head on each copy, as a resend puts it (write-surface.2)', () => {
+  // A head and a body encoded once, written as wire's begin_ask, put_item and end_message do.
+  const copy = (h: AskHead, body: AskBody | null): Uint8Array => write((w) => {
+    const at = beginAsk(w, h, body)
+    if (body !== null) putAskBody(w, body)
+    endMessage(w, at)
+  })
+  const headOf = (a: Ask): AskHead => { const { item: _i, call: _c, ...h } = a; return h }
+  const check = { name: 'orders', version: 1, incarnation: 0 }
+  const write1 = ask({})
+  const marked = ask({ numbers: marks(2n ** 64n - 1n, 2n ** 53n + 1n, 0n), item: { kind: 'write', write: { change: { type: 'insert', rows: ['l'], path: [], at: 2, value: 7 }, guard: { kind: 'absent' }, marked: true } } })
+  const bare = ask({ numbers: marks(77055n, 76801n, 76801n), item: { kind: 'mark', slot: 4095 } })
+  const call = ask({ kind: 'call', rows: ['u1'], path: ['cart', 0], item: null, call: { method: 'add', arg: { n: [1, undefined] } } })
+  const hint = ask({ kind: 'hint', resource: ZERO, check, numbers: plain(9n, 0, 0, 0), item: null })
+  for (const a of [write1, marked, bare, call, hint]) {
+    const body = a.item !== null ? encodeAskItem(a.item) : a.call !== null ? encodeAskCall(a.call) : null
+    const bodies: string[] = []
+    // The first send, then a resend: a new ask number, copy number, time left and floor, the
+    // check on the first only; the body's bytes are the ones kept, never encoded again.
+    const first: Ask = { ...a, check: a.kind === 'hint' ? check : null }
+    const again1: Ask = { ...a, ask: 41, copy: 1, timeLeft: 4200, check: a.kind === 'hint' ? check : { ...check, incarnation: 2 } }
+    for (const b of [first, again1]) {
+      const bytes1 = copy(headOf(b), body)
+      assert.equal(hex(bytes1), hex(write((w) => putAsk(w, b))), `${a.kind}: not putAsk's bytes`)
+      const r = new Reader(bytes1)
+      const m = readMessage(r)
+      const got = readAsk(m.flags, m.body)
+      assert.deepEqual(got, b)
+      assert.equal(got.copy, b.copy)
+      if (body !== null) bodies.push(hex(m.body.subarray(m.body.length - body.bytes.length)))
+    }
+    if (body !== null) assert.deepEqual(bodies, [hex(body.bytes), hex(body.bytes)])
+  }
+  // The head refuses as putAsk does, the item's bit 6 against its stream among them, and leaves
+  // the writer as it was.
+  const item = encodeAskItem(write1.item as NonNullable<Ask['item']>)
+  const markedItem = encodeAskItem(marked.item as NonNullable<Ask['item']>)
+  const callBody = encodeAskCall({ method: 'add', arg: 1 })
+  const headRefuses = (h: AskHead, body: AskBody | null, why: Why, what: string): void => {
+    const w = new Writer()
+    w.raw(bytes('aabb'))
+    refuses(() => beginAsk(w, h, body), why, what)
+    assert.equal(hex(w.bytes()), 'aabb', `${what}: a refused head left bytes`)
+  }
+  const h = headOf(write1)
+  for (const [hh, body, why, what] of [
+    [h, markedItem, 'BadMark', 'a marked item on a plain stream'],
+    [headOf(marked), item, 'BadMark', 'a plain item on a deriver\'s stream'],
+    [h, null, 'BadCount', 'a write with no item'],
+    [h, callBody, 'BadCount', 'a write with a call'],
+    [headOf(call), item, 'BadCount', 'an item on a call'],
+    [headOf(call), null, 'Unencodable', 'a call with no method'],
+    [headOf(hint), item, 'BadCount', 'an item on a hint'],
+    [headOf(hint), callBody, 'Unencodable', 'a call on a hint'],
+    [{ ...headOf(hint), check: null }, item, 'BadFlags', 'a hint without its check, with an item'],
+    [{ ...h, stage: 3 }, item, 'BadCode', 'stage 3'],
+    [{ ...h, path: ['x'] }, item, 'NotZero', 'a write\'s path'],
+    [{ ...h, copy: 2 ** 53 }, item, 'UnsafeNumber', 'a copy number past 2^53'],
+    [{ ...h, timeLeft: 2 ** 53 }, markedItem, 'BadMark', 'wire\'s name before UnsafeNumber'],
+    [h, { kind: 'item', bytes: item.bytes } as unknown as AskBody, 'Unencodable', 'an item with no bit 6 said'],
+    [h, { kind: 'item', marked: false, bytes: [1] } as unknown as AskBody, 'Unencodable', 'a body that is not bytes'],
+  ] as [AskHead, AskBody | null, Why, string][]) headRefuses(hh, body, why, what)
+  // The body is checked once, where it is encoded.
+  refuses(() => encodeAskItem({ kind: 'write', write: { change: { type: 'update', rows: ['u1'], path: [], at: null, value: 0.5 }, guard: { kind: 'none' } } }), 'FloatNotYet')
+  refuses(() => encodeAskItem({ kind: 'mark', slot: 4096 }), 'BadSlot')
+  refuses(() => encodeAskCall({ method: 'a\ud800', arg: 1 }), 'NotUtf8')
+  refuses(() => encodeAskCall({ method: 'add', arg: 2n }), 'Unencodable')
+  refuses(() => encodeAskCall(null as unknown as { method: string, arg: unknown }), 'Unencodable')
 })
 
 test('ASK: the read refuses by wire\'s names, in wire\'s order', () => {
