@@ -438,6 +438,22 @@ test('a new life: each slot\'s first ask names 0 before it (stream-numbers.3)', 
   assert.deepEqual([s.last().ask.numbers.stream, s.last().ask.numbers.number, s.last().ask.numbers.before], [0x7an, 7, 0])
 })
 
+test('a caller\'s number on a plain stream is refused at issue from 2^53, so no drain throws; a mark stream takes it', async () => {
+  const { s, res } = await manual()
+  const st = s.client.stream(0x7cn)
+  assert.throws(() => s.client.write(res, [keyIn(0)], 'update', 1, undefined, { stream: st, number: 2n ** 53n }), /below 2\^53/)
+  assert.throws(() => s.client.write(res, [keyIn(0)], 'update', 1, undefined, { stream: st, number: 2n ** 64n - 1n }), /below 2\^53/)
+  assert.doesNotThrow(() => s.tick(s.client.span + 1))
+  assert.equal(s.client.open.length, 0, 'nothing was issued')
+  s.client.write(res, [keyIn(0)], 'update', 1, undefined, { stream: st, number: 2n ** 53n - 1n })
+  await settle()
+  assert.equal(s.last().ask.numbers.number, 2 ** 53 - 1)
+  const d = s.client.stream(MARK_STREAM | 9n)
+  s.client.write(res, [keyIn(0)], 'update', 1, undefined, { stream: d, number: 2n ** 60n })
+  await settle()
+  assert.equal(s.last().ask.numbers.number, 2n ** 60n)
+})
+
 test('a new life ends the old life\'s open asks unknown: none goes out under the new id, and a number given again is new', async () => {
   const { s, res } = await manual()
   const st = s.client.stream(0x77n)
