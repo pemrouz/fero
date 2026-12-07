@@ -347,6 +347,9 @@ pub struct FullWorld {
     /// Each local reader in log mode (call 3), by its server and sub, for
     /// the `flow` monitor.
     readers: BTreeMap<(u32, u64), Watch>,
+    /// The buffer a take or a read fills: it only grows, and is never
+    /// cleared, so a call's room costs nothing until it is filled.
+    room: Vec<u8>,
 }
 
 /// A local reader in log mode the `flow` monitor watches: each batch it
@@ -382,6 +385,7 @@ impl FullWorld {
             plant: None,
             trap: vec![0; ix(3 * MAX_SERVERS)],
             readers: BTreeMap::new(),
+            room: Vec::new(),
         };
         w.reset(0);
         w
@@ -957,8 +961,10 @@ impl FullWorld {
     // ---- the line, for the driver ----
 
     /// One line call, given as its tape event's bytes (SHAPES 10.4: kind,
-    /// length, body, as `world/line.ts` makes the body): a take or a read
-    /// fills `buf`, made the room the call names. Gives the call's result.
+    /// length, body, as `world/line.ts` makes the body). Node fills a
+    /// buffer of the room a take or a read names, and `buf` ends as the
+    /// bytes it filled, and empty for the other calls. Gives the call's
+    /// result.
     ///
     /// # Errors
     /// A server down, or bytes that are not one call's event.
@@ -979,19 +985,16 @@ impl FullWorld {
         }
         self.pump(server, out);
         self.counters.calls += 1;
+        // The room grows to the largest asked and is never zeroed: Node
+        // writes each byte it fills, and only those are copied out.
+        let mut fill = core::mem::take(&mut self.room);
         let call = match e {
             Event::HandIn(b) => LineCall::HandIn(b),
-            Event::Take { room } => {
-                buf.clear();
-                buf.resize(ix64(room), 0);
-                LineCall::Take(buf.as_mut_slice())
-            }
+            Event::Take { room } => LineCall::Take(grown(&mut fill, room)),
             Event::Sub { link, message } => LineCall::Sub { link, message },
             Event::Drain { room } => LineCall::Drain { room },
             Event::Read { resource, room, form, operands } => {
-                buf.clear();
-                buf.resize(ix64(room), 0);
-                LineCall::Read { resource, form, operands, buf: buf.as_mut_slice() }
+                LineCall::Read { resource, form, operands, buf: grown(&mut fill, room) }
             }
             Event::Listen { resource, on, fields } => LineCall::Listen { resource, on, fields },
             Event::Open { name, options } => LineCall::Open { name, options },
@@ -1002,13 +1005,19 @@ impl FullWorld {
         let closed = if let LineCall::Close { resource } = &call { Some(*resource) } else { None };
         let local = if let LineCall::Sub { message, .. } = &call { Some(message.to_vec()) } else { None };
         let took = matches!(call, LineCall::Take(_));
+        let filled = matches!(call, LineCall::Take(_) | LineCall::Read { .. });
         self.node_step(server, NodeIn::Line(call), room_for(len64(event)), out);
         let result = self.servers[ix(server)].out.line;
+        buf.clear();
+        if filled {
+            buf.extend_from_slice(&fill[..ix64(result)]);
+        }
+        self.room = fill;
         if let Some(m) = local {
             self.watch(server, &m);
         }
         if took {
-            self.taken(server, &buf[..ix64(result)]);
+            self.taken(server, buf);
         }
         out.trace.u8(T_CALL);
         out.trace.varint(u64::from(server));
@@ -1119,13 +1128,7 @@ impl FullWorld {
         event.push(kind);
         wire::num::put_varint(&mut event, len64(body));
         event.extend_from_slice(body);
-        let result = self.line(server, &event, filled, out)?;
-        if kind == wire::tape::kind::TAKE || kind == wire::tape::kind::READ {
-            filled.truncate(ix64(result.min(len64(filled))));
-        } else {
-            filled.clear();
-        }
-        Ok(result)
+        self.line(server, &event, filled, out)
     }
 
     /// A resource opened in this life: a copy of each of its two groups.
@@ -1350,6 +1353,15 @@ impl FullWorld {
 #[must_use]
 pub fn member_id(server: u32) -> [u8; 16] {
     [u8::try_from(server + 1).expect("a server number fits a byte"); 16]
+}
+
+/// The first `n` bytes of a buffer that only grows: its old bytes stay, for
+/// the caller writes each byte it fills.
+fn grown(buf: &mut Vec<u8>, n: u64) -> &mut [u8] {
+    if len64(buf) < n {
+        buf.resize(ix64(n), 0);
+    }
+    &mut buf[..ix64(n)]
 }
 
 /// The room a record of an input of `len` bytes needs, with its digest.
