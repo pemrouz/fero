@@ -32,7 +32,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("subscribe.6", "every_subscriber_gets_each_batch"),
     ("subscribe.6", "last_subscriber_behind_gets_each_batch"),
     ("subscribe.6", "partition_gets_its_records_only"),
-    ("subscribe.6", "log_feed_then_joins_the_ring"),
+    ("subscribe.6", "log_feed_skips_up_to_the_cursor"),
     ("positions.1", "slots_touched_from_the_records"),
     ("positions.1", "partition_gets_its_records_only"),
 ];

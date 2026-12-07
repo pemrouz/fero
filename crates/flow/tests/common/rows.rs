@@ -91,6 +91,9 @@ pub const ROWS: &[(&str, Row)] = &[
     ("partition_is_its_step_tag_and_bytes", partition_is_its_step_tag_and_bytes),
     ("partition_keeps_only_parts_with_records", partition_keeps_only_parts_with_records),
     ("partition_walks_a_batch_at_most_twice", partition_walks_a_batch_at_most_twice),
+    ("part_touched_is_its_own_slot", part_touched_is_its_own_slot),
+    ("part_takes_a_row_key_of_two_steps", part_takes_a_row_key_of_two_steps),
+    ("spliced_partition_frame_is_the_whole_frame", spliced_partition_frame_is_the_whole_frame),
     ("log_below_floor_needs_the_log", log::log_below_floor_needs_the_log),
     ("log_feed_then_joins_the_ring", log::log_feed_then_joins_the_ring),
     ("log_feed_skips_up_to_the_cursor", log::log_feed_skips_up_to_the_cursor),
@@ -109,6 +112,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("log_feed_for_a_reader_not_reading_is_passed_over", log::log_feed_for_a_reader_not_reading_is_passed_over),
     ("past_cap_is_a_dial", log::past_cap_is_a_dial),
     ("log_from_that_does_not_read_retries", log::log_from_that_does_not_read_retries),
+    ("log_started_reader_joins_at_to", log::log_started_reader_joins_at_to),
     ("log_to_is_past_an_index_applied_skipped", log::log_to_is_past_an_index_applied_skipped),
     ("seeded_log_reads_keep_every_record", log::seeded_log_reads_keep_every_record),
 ];
@@ -1824,6 +1828,82 @@ fn partition_walks_a_batch_at_most_twice() -> Result<(), String> {
     part_sub(&mut l, L3, 2, "u2", &[(b, 0)]);
     seal(&mut l);
     same("no third walk", l.counts().walks, 3)
+}
+
+/// F2's pick (partition) 1: a part's slots touched is its partition's
+/// slot alone, at the batch's last sequence there, whichever slot of the
+/// batch is lower.
+fn part_touched_is_its_own_slot() -> Result<(), String> {
+    let mut l = links();
+    let (a, b) = (slot("u1"), slot("u2"));
+    hold(a < b, "u1's slot is below u2's")?;
+    load(&mut l, &[(a, 0), (b, 0)]);
+    part_sub(&mut l, L1, 1, "u2", &[(b, 0)]);
+    apply(&mut l, &batch(&[rec(1, "u1", 1), rec(2, "u1", 1), rec(3, "u1", 1), rec(1, "u2", 7)], T));
+    same("delta", sealed(&mut l, L1)?, vec![Msg::Delta { sub: 1, touched: vec![(b, 1)], runs: vec![(T, vec![1])] }])
+}
+
+/// A record whose row key has two steps (a system resource's, held at
+/// depth 2) is its first step's partition's.
+fn part_takes_a_row_key_of_two_steps() -> Result<(), String> {
+    let mut l = links();
+    let a = slot("u1");
+    load(&mut l, &[(a, 0)]);
+    part_sub(&mut l, L1, 1, "u1", &[(a, 0)]);
+    let mut rest = vec![0u8];
+    put_varint(&mut rest, 1);
+    put_u64(&mut rest, 9);
+    put_varint(&mut rest, 1);
+    put_varint(&mut rest, 1);
+    put_steps(&mut rest, &[Step::Text("u1"), Step::Text("x")]);
+    put_steps(&mut rest, &[]);
+    rest.push(5);
+    put_int(&mut rest, 3);
+    let mut deep = Vec::new();
+    put_varint(&mut deep, wire::num::len64(&rest));
+    deep.extend_from_slice(&rest);
+    apply(&mut l, &batch(&[deep], T));
+    same("delta", sealed(&mut l, L1)?, vec![Msg::Delta { sub: 1, touched: vec![(a, 1)], runs: vec![(T, vec![1])] }])
+}
+
+/// `subscribe.32` for a part: a partition's frame, spliced with each part
+/// in its gap and sealed over the parts' checksums, is the whole frame
+/// byte for byte, and reads.
+fn spliced_partition_frame_is_the_whole_frame() -> Result<(), String> {
+    let mut l = links();
+    let (a, b) = (slot("u1"), slot("u2"));
+    load(&mut l, &[(a, 0), (b, 0)]);
+    part_sub(&mut l, L1, 1, "u1", &[(a, 0)]);
+    apply(&mut l, &batch(&[rec(1, "u1", 1), rec(1, "u2", 2)], T));
+    apply(&mut l, &batch(&[rec(1, "u2", 3), rec(2, "u1", 4)], T + 1));
+    let fx = seal(&mut l);
+    let pieces = pieces_of(&fx, L1).ok_or("no frame")?;
+    let (mut out, mut splices) = (Vec::new(), Vec::<Splice>::new());
+    wire::frame::begin(&mut out);
+    fx.put_frame(pieces, &mut out, &mut splices);
+    wire::frame::seal(&mut out, 1, &splices).map_err(|e| format!("{e:?}"))?;
+    let parts: Vec<Vec<u8>> = fx
+        .frame(pieces)
+        .iter()
+        .filter_map(|p| match p {
+            Piece::Shared(r) => Some(r.bytes().to_vec()),
+            Piece::Own(_) => None,
+        })
+        .collect();
+    same("parts", parts.len(), 2)?;
+    let mut sent = Vec::new();
+    let mut from = 0;
+    for (s, part) in splices.iter().zip(&parts) {
+        sent.extend_from_slice(&out[from..wire::num::ix64(s.at)]);
+        sent.extend_from_slice(part);
+        from = wire::num::ix64(s.at);
+    }
+    sent.extend_from_slice(&out[from..]);
+    let mut whole = Vec::new();
+    fx.whole_frame(pieces, 1, &mut whole).map_err(|e| format!("{e:?}"))?;
+    same("bytes", sent.clone(), whole)?;
+    wire::frame::read(&sent, wire::frame::CAP).map_err(|e| format!("{e:?}"))?;
+    Ok(())
 }
 
 /// A bare mark names an output slot and no partition, so it is in no

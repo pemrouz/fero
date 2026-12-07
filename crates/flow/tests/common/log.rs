@@ -126,6 +126,23 @@ pub fn log_feed_with_nothing_past_joins_past_the_cursor() -> Result<(), String> 
     says(&log_from(&mut l, 1, 3, &[(a, 1)]), &["batch 3"])
 }
 
+/// F2's picks 3 and 5: once a fed batch has gone up, every batch goes up
+/// whole, so a reader joins the ring at `to` even where the ring's first
+/// entry holds no record past its cursor; one with a cursor ahead in one
+/// slot and behind in another shows it.
+pub fn log_started_reader_joins_at_to() -> Result<(), String> {
+    let mut l = links_with(Dials { ring_cap: 1, ..Dials::default() });
+    let (a, b) = (slot("u1"), slot("u2"));
+    load(&mut l, &[(a, 0), (b, 0)]);
+    apply_at(&mut l, &u1(1, T), 1);
+    apply_at(&mut l, &batch(&[rec(1, "u2", 1)], T), 2);
+    apply_at(&mut l, &u1(2, T), 3);
+    says(&log_sub(&mut l, 1, &[(a, 2), (b, 0)]), &["need-log 1 to 3"])?;
+    log_from(&mut l, 1, 1, &[]);
+    says(&past(&mut l, 1, &u1(1, T), 1), &[])?;
+    says(&past(&mut l, 1, &batch(&[rec(1, "u2", 1)], T), 2), &["past 1", "batch 2"])
+}
+
 /// F2's pick (2): a cursor slot below its position at the cut ends the
 /// reader `expired`, the cut's positions its earliest place; a slot the
 /// cursor leaves out counts as 0.
