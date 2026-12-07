@@ -78,6 +78,10 @@ test('records: the writer refuses what the read would refuse', () => {
     [{ ...rec(), body: { kind: 'change', numbers: { stream: 2n ** 64n, number: 1, floor: 1 }, change: { type: 'update', rows: ['u'], path: [], at: null, value: 1 } } }, 'Unencodable'],
     [{ ...rec(), body: { kind: 'change', numbers: { stream: 5 as unknown as bigint, number: 1, floor: 1 }, change: { type: 'update', rows: ['u'], path: [], at: null, value: 1 } } }, 'Unencodable'],
     [{ ...rec(), body: { kind: 'change', numbers: { stream: 1n, number: 2 ** 53, floor: 1 }, change: { type: 'update', rows: ['u'], path: [], at: null, value: 1 } } }, 'UnsafeNumber'],
+    // A number past 2^53 is refused only after the record's other checks, as the read has it.
+    [rec({ seq: 2 ** 53 }, { rows: ['\ud800'] }), 'NotUtf8'],
+    [rec({ seq: 2 ** 53 }, { value: 0.5 }), 'FloatNotYet'],
+    [{ ...rec(), body: { kind: 'outcome', numbers: { stream: 1n, number: 2 ** 53, floor: 2 ** 53 }, rows: ['u1'], outcome: { kind: 'refusal', code: 0 } } }, 'BadOutcome'],
   ]
   for (const [r, why] of cases) {
     const w = new Writer()
@@ -134,6 +138,20 @@ test('batches: the writer refuses a head it cannot write, and the read keeps wir
     const w = new Writer()
     w.u8(1)
     refuses(() => putBatch(w, h, [rec()]), why)
+    assert.equal(w.n, 1)
+  }
+  // A number past 2^53 in the head or a record is refused once every record is put, as the
+  // read refuses it: a record's own fault is named first.
+  const lone = rec({}, { rows: ['\ud800'] })
+  for (const [h, records, why] of [
+    [{ ...head, term: 2 ** 53 }, [rec(), lone], 'NotUtf8'],
+    [{ ...head, time: 2 ** 53 }, [rec({}, { value: 0.5 })], 'FloatNotYet'],
+    [head, [rec({ seq: 2 ** 53 }), rec({}, { value: 0.5 })], 'FloatNotYet'],
+    [head, [rec({ seq: 2 ** 53 }), rec()], 'UnsafeNumber'],
+  ] as [Head, LogRecord[], Why][]) {
+    const w = new Writer()
+    w.u8(1)
+    refuses(() => putBatch(w, h, records), why)
     assert.equal(w.n, 1)
   }
   const fix = (b: Uint8Array): Uint8Array => {

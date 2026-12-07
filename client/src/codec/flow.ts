@@ -40,7 +40,7 @@ import { readBytes, readText, putText } from './text.ts'
 import { readValue, putValue } from './value.ts'
 import { type Parts, putPosition, readPosition } from './version.ts'
 import { type Step, putSteps, readSteps } from './change.ts'
-import { type LogRecord, checkSafe, putRecord, readRecordLoose } from './record.ts'
+import { type LogRecord, checkSafe, putRecordLoose, readRecordLoose } from './record.ts'
 import { SUB, SNAP, DELTA, END, beginMessage, checkFlags, endMessage } from './frame.ts'
 import { type SlotAt, checkId16, putSlots, readId16, readSlots } from './cursor.ts'
 
@@ -248,11 +248,13 @@ export const putDelta = (w: Writer, d: Delta): void => {
     if (d.runs.length === 0) throw new Refused('BadCount', 'a DELTA of no run')
     w.varint(d.runs.length)
     for (const run of d.runs) {
-      wide = isWide(run.timeStep, 'time step') || wide
-      w.varint(wide ? 0 : run.timeStep)
+      const step = isWide(run.timeStep, 'time step')
+      wide = wide || step
+      w.varint(step ? 0 : run.timeStep)
       if (run.records.length === 0) throw new Refused('BadCount', 'a run of no record')
       w.varint(run.records.length)
-      for (const rec of run.records) putRecord(w, rec)
+      // A record's number past 2^53 is refused at the message's end, as the read refuses it.
+      for (const rec of run.records) wide = putRecordLoose(w, rec) || wide
     }
     if (wide) throw new Refused('UnsafeNumber', 'a number of 2^53 or more')
     endMessage(w, at)
