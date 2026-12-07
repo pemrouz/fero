@@ -26,7 +26,8 @@ step B2, the fold and the apply from bytes, step B4, the judge with
 its tables and the open batch, step B5, the seal, the tail, the
 commit and the apply from tail rows, step B6, the gain, the loss,
 the drop and the cut, step B7, the take, the listen and the reads
-as of the last take, step B8, and a call's take, step D1 (below).
+as of the last take, step B8, a call's take, step D1, and the hand-in,
+step D2 (below).
 
 - `Group::step(chunks, input, effects)` is the one way in that changes a
   group. It clears the `Effects` it is given (keeping their room), matches
@@ -38,9 +39,8 @@ as of the last take, step B8, and a call's take, step D1 (below).
 - Of the inputs' functions `Asks`'s, `Seal`'s, `Appended`'s,
   `Committed`'s and `Apply`'s are built, since step B7 `Gained`'s,
   `Lost`'s, `Dropped`'s and `Cut`'s, since step B8 `Take`'s and
-  `Listen`'s, and since step D1 `Call`'s. The one left, `HandIn`, panics with
-  `kernel: Input::<name> is not built yet; step <step> builds it (DESIGN 6)`,
-  so a run that reaches it stops there and says which step comes next.
+  `Listen`'s, since step D1 `Call`'s, and since step D2 `HandIn`'s. So
+  every input's function is built, and no step panics as not built.
 - The read views (`rows`, `table`, `log_end`, `read`, `read_pass`,
   `key_at`, and `tally` with that feature) take `&self` and show nothing
   until a step builds the state they read. `rows` shows the applied rows
@@ -49,14 +49,14 @@ as of the last take, step B8, and a call's take, step D1 (below).
   stream table, the slot sequences and the writer time, and `log_end`
   their layer at the log end with each key's facts there; `open` shows
   the open batch's bytes and `waiting` the answers that wait, in the
-  order judged. With `tally`, `window` shows the notices made since the
+  order judged; `waiting_hands` gives each with its number in the run
+  when it answers a handed-in write. With `tally`, `window` shows the notices made since the
   last take and `room` each buffer's room (CP1).
 - `Chunks`, the resource's list of chunks of places, is passed into each
   step and view, never held by a group.
 
-`tests/door.rs` holds the door: each input not built yet panics, naming
-it and its step,
-a step clears the effects first, a group's slots are a power of two from 1
+`tests/door.rs` holds the door:
+a step clears the effects first, the hand-in's parts among them, a group's slots are a power of two from 1
 to 65,536, and a new group shows no row, only a sequence of 0 for each
 slot and a writer time of 0, as ModelPath's new copy does (`lead_path.rs`).
 
@@ -479,8 +479,8 @@ Built in step D1, the first step of stage D.
   record is in the batch dropped or in the open batch behind it, and a
   copy of a call that rests there, where a plain write is refused
   `moved` or `no-leader`; a call whose take record was appended before
-  stays. The third way out, the handler's end, comes in a hand-in:
-  step D2.
+  stays. The third way out, the handler's end, comes in a hand-in
+  (below).
 - **A take** hands up in `Effects::calls` each call taken since the last
   take and still running, once, with the term.
 - The apply of a take record, from tail rows or from bytes, moves the
@@ -504,6 +504,73 @@ calls' room used again; and the panics for a root call and for a call
 on a copy that leads in no term. The simulator's five call tables and
 its seeded tests with calls against the model's path drive them too
 ([sim](../sim/README.md)).
+
+## The hand-in
+
+Built in step D2: what a call's handler hands down. DESIGN 2.5 has the
+rules, each written before its code.
+
+- `hand.rs`: a hand-in comes by `Input::HandIn`, one a step, as SHAPES
+  10.2's bytes. The kernel reads it whole and strictly, with
+  `wire::hand::read`, before it changes anything. Bytes that do not
+  read, a hand-in for group "none", and one for another resource or
+  group are the caller's fault: each panics by name.
+- **It finds its call** by the link and the ask number of the reply
+  token the call was taken with, by a walk of the running calls. So no
+  two running calls may share both: a call taken with a running call's
+  two numbers panics.
+- **A late hand-in** (`stream-numbers.13`; off: judged all the same
+  while the copy leads). When the copy leads in no term, or no running
+  call has the hand-in's two numbers, the hand-in is dropped: each
+  change is answered `unknown` at once, to a token of those two numbers
+  alone, and judged `Dropped`. Nothing is logged and no call is
+  answered. A loss empties the running calls, so a hand-in of a call of
+  an earlier term is late.
+- **A handed-in write.** Each change is made an ask of one write and
+  given to the judge's own code, so the same lines judge it and a plain
+  write's path has no branch for it. Its stream is the slot leader's
+  own, stream 0, its number the slot's next sequence and its floor that
+  number (`stream-numbers.12`; off: the call's stream and number, so it
+  is a repeat). Its guard is the one it carries and no other
+  (`writer-judging.9`; off: no guard). Stream 0 and that floor are the
+  model's picks: SHAPES 5.2 still owes them (DESIGN 7.2).
+- **Its answer** is an `Answer` like any other, with the call's reply
+  token and copy number 0. `Effects::hands` names it by its place among
+  the answers, with the change's number in the run. One that waits is a
+  rest of the tail: a commit sends it in the order judged, and a loss
+  and a dropped batch answer it `unknown`, never `moved`.
+- **Numbers in a run** are 1 or more and rise inside one hand-in, which
+  the read checks. They must rise from one hand-in of a run to the
+  next too: a first number not above the run's last panics.
+- **The handler's end.** An outcome of 1 (ended, with a return value) or
+  2 (refused, with a code and a reason) ends the run, after its changes
+  are judged. The call's answer leaves once every record of the run has
+  committed (`writer-judging.10`, its second site; off: at the end): at
+  once when all have, else at the commit that reaches the newest one.
+  It goes to the reply token and the copy number of the ask taken, with
+  code 0 or the refusal's code as the hand-in gave it. `Effects::ends`
+  names it by its place, with its value's bytes in `Effects::results`.
+  One commit answers the calls it frees in the order taken. The value
+  waits in a buffer that is used again.
+- **A drop and a loss.** A call whose newest record, its take record or
+  a handed-in write's, is in the batch dropped or in the open batch
+  behind it answers `unknown` and leaves, ended or not. A call whose
+  records were all appended stays, and its end still waits for their
+  commit. A loss answers each handed-in write that waited `unknown`,
+  then each running call, and an ended call gets no value.
+
+`tests/hand.rs` holds them, through the door: a hand-in's writes, their
+records' bytes in stream 0, their answers and a follower's apply; a
+refusal at once; a write to another slot; numbers that skip; a remove of
+nothing; the end at once and at a later commit, two ends in the order
+taken; a refusal's code and reason; a hand-in after the end, and a
+second end; the late hand-ins; a copy that never led; a drop, with a
+refused write that waited and an ended call whose record went, each
+`unknown`; a loss; each panic; and, with the `tally` feature, the kept
+values' room used again. `tests/alloc.rs` takes a call and ends one by a hand-in in
+each step of its steady run (CP1). The simulator's six hand-in tables
+and its seeded tests with hand-ins against the model's path drive them
+too ([sim](../sim/README.md)).
 
 ## Rules the crate keeps
 
