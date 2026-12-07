@@ -382,20 +382,29 @@ test('a row past 64 KiB joins from its pieces, its buffer growing with them (2.1
   s.auto.subs = false
   const h = f.data.connect()
   await settle()
-  const w0 = whole(s, 0)
+  let w0 = whole(s, 0)
   s.answer(whole(s, 1))
   const text = Array.from({ length: 300_000 }, (_, i) => String.fromCharCode(97 + (i % 26))).join('')
   const row = valueBytes(text)
-  const cut = [0, 1000, 70_000, 200_000, row.length]
-  const sub = w0.sub.sub
-  s.snap(w0.link, { sub, first: true, last: false, cut: true, place: null, rows: [], head: { key: [K], version: { epoch: 0, seq: 5 }, whole: row.length, piece: row.subarray(0, cut[1]) } })
-  s.snap(w0.link, { sub, first: false, last: false, cut: true, place: null, piece: row.subarray(cut[1], cut[2]), rows: [] })
-  s.snap(w0.link, { sub, first: false, last: false, cut: true, place: null, piece: row.subarray(cut[2], cut[3]), rows: [] })
-  s.snap(w0.link, { sub, first: false, last: true, place: placeOf(s, 0, { [slot(K)]: 5 }), piece: row.subarray(cut[3]), rows: [] })
-  await go(s)
-  assert.deepEqual(s.faults, [])
-  assert.equal(await settled(h.ready), true)
-  assert.equal(h.value[K], text)
+  let sub = w0.sub.sub
+  // Small pieces first, so the buffer doubles; then a first piece past 64 KiB and a piece past
+  // twice the buffer, as flow's pieces of about 2 MiB are.
+  for (const cut of [[0, 1000, 70_000, 200_000, row.length], [0, 100_000, 290_000, row.length]]) {
+    s.snap(w0.link, { sub, first: true, last: false, cut: true, place: null, rows: [], head: { key: [K], version: { epoch: 0, seq: 5 }, whole: row.length, piece: row.subarray(0, cut[1]) } })
+    for (let i = 2; i < cut.length - 1; i++) s.snap(w0.link, { sub, first: false, last: false, cut: true, place: null, piece: row.subarray(cut[i - 1], cut[i]), rows: [] })
+    s.snap(w0.link, { sub, first: false, last: true, place: placeOf(s, 0, { [slot(K)]: 5 }), piece: row.subarray(cut[cut.length - 2]), rows: [] })
+    await go(s)
+    assert.deepEqual(s.faults, [], cut.join(' '))
+    assert.equal(await settled(h.ready), true)
+    assert.equal(h.value[K], text, cut.join(' '))
+    // The next picture takes the subscription's place again.
+    s.end(w0.link, { sub, code: RETRY, where: null, earliest: null })
+    await go(s)
+    s.tick(AGAIN_MS)
+    await settle()
+    w0 = whole(s, 0)
+    sub = w0.sub.sub
+  }
 })
 
 test('a cut row whose joined bytes hold a must-understand value takes a fresh picture, as a whole row\'s does (11.11)', async () => {
