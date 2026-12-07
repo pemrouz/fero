@@ -268,7 +268,7 @@ export interface Ask {
   call: Call | null
 }
 
-/** An ASK's head, fields 1 to 12, to put before a body encoded once: an ask but its item and call. */
+/** An ASK's head, fields 1 to 12 and 19, to put before a body encoded once: an ask but its item and call. */
 export type AskHead = Omit<Ask, 'item' | 'call'>
 
 /**
@@ -338,7 +338,7 @@ const putCall = (w: Writer, call: Call): void => {
 }
 
 /**
- * Puts the message's head and fields 1 to 13, the count 1 when `hasItem`, else 0, with every
+ * Puts the message's head and fields 1 to 13 and 19, the count 1 when `hasItem`, else 0, with every
  * check of those fields and each kind's checks that come before its item or call, in the
  * read's order. Gives where the message starts, and whether a number kept as a JavaScript
  * number is 2^53 or more, for the caller to refuse once its own checks pass.
@@ -418,7 +418,7 @@ export const encodeAskCall = (call: Call): AskBody => {
 }
 
 /**
- * Begins an ASK and puts its head, fields 1 to 13, before `body`, an item or a call encoded
+ * Begins an ASK and puts its head, fields 1 to 13 and 19, before `body`, an item or a call encoded
  * once, or null for a hint: the twin of wire's `begin_ask`. The count is 1 when the body is an
  * item, else 0. It makes every check putAsk makes of the head, refuses a body the kind does not
  * take as the read names it (an item on a call or a hint, or none on a write, BadCount), checks
