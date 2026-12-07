@@ -18,7 +18,7 @@
 |---|---|---|---|
 | 1 | Where | A server's main thread, beside `data`, in the process that calls `derive()` | LAYERS 8.8; a server holds every group (NOTES 51) |
 | 2 | Source read | A `SUB` per `orders` group over call 3, mode 2, from the local `flow` ring; kind 1 items | 1.2 |
-| 3 | Floor in slice 1 | The local ring's, per slot | Selector 4 is slice 4's; owner point 1 |
+| 3 | Floor in slice 1 | The log's: below the ring a reader is fed the group's log; `expired` only where the log was cut past it | Owner point 1, answered B (V5-49 item 4) |
 | 4 | Writes | Own asks down call 1, through the client page's stream code as a caller-supplied stream | 1.2 |
 | 5 | Stream id | Bit 63; bits 12 to 62 the name part; bits 0 to 11 the source slot | `stream-numbers.1`; SHAPES question 9 |
 | 6 | Numbers | A write `seq × 256 + w`; a bare mark `seq × 256 + 255` | P5 `number.chain`; LAYERS 3.2 |
@@ -29,7 +29,7 @@
 | 11 | `marks(name)` | Marks, then the joined set after the barrier; the lowest; applied layer only; `w = 255` done, else run again | `srchi-marks.11`, `.14`; K09 |
 | 12 | Joins | Answered before the record's writes go and the next record | 2.3 |
 | 13 | Bare marks | When caught up, else every 64 records *(a guess: a dial)*; only to joined slots with no write waiting | `derive-loop.4`, `.5` |
-| 14 | Row refusal | Logged on every copy, so it raises the mark | `srchi-marks.6`; owner point 2 |
+| 14 | Row refusal | Logged on every copy, so it raises the mark | `srchi-marks.6`; owner point 2, answered A (V5-49 item 5) |
 | 15 | A life's end | `timeout`, `destroyed`, an internal code, any source end but `expired`; next life after 100 ms *(a guess)* | `derive-loop.9` |
 | 16 | `expired` | Read the marks again; jump, or stop with one printed line and `stop()` settled: no new name | `derive-loop.6` to `.8` |
 | 17 | The 256 cap | Refused `too-many-outputs` (24) when issued, never sent | `srchi-marks.10` |
@@ -82,7 +82,7 @@ crates/wire     record.rs, ask.rs (M1);  crates/kernel: judge, batch, tail, appl
 2. **Home, the barrier.** Writes its home row, awaits it, and waits until the local `#groups` copy has applied that version (2.3).
 3. **Joined set and the claim.** Reads its `#groups` partition locally: `J`, a set of (source slot, output slot), and the claim (2.3).
 4. **Cursors.** Per source slot `s`, the lowest mark over `J(s)` and home, made a cursor `c(s)` (2.4): the restart point (`derive-loop.1`).
-5. **Read.** One `SUB` per `orders` group over call 3: mode 2, selector 1, cursor `c(s)` per slot, served from the local ring (the client page 2.10), with no socket or fold. **The deriver learns its records only from kind 1 items**, whole batches in offset order, never from notices; so the viewer's hop 9 is the take whose kind 1 item holds the position. The reader decodes them with the client's codec, drops a record at or below its slot's cursor, and queues the rest in one queue, which keeps each slot's order *(reasoned)*.
+5. **Read.** One `SUB` per `orders` group over call 3: mode 2, selector 1, cursor `c(s)` per slot, served from the local ring, or below its floor from the group's log (the client page 2.10; V5-49 item 4), with no socket or fold. **The deriver learns its records only from kind 1 items**, whole batches in offset order, never from notices; so the viewer's hop 9 is the take whose kind 1 item holds the position. The reader decodes them with the client's codec, drops a record at or below its slot's cursor, and queues the rest in one queue, which keeps each slot's order *(reasoned)*.
 6. **fn.** For the next change record (kind 0), runs `fn(e, ...)` and **awaits it** (`derive-loop.2`). Kinds 1 and 2 only move the cursor (7.2 item 1).
 7. **Writes.** A write `fn` makes on a `totals` lens with `{ from: e }` (API 3.11) goes to this life's `issue.ts`, not the session: `e` carries a hidden hook only `derive.ts` sets, which takes a write only while `fn(e)` runs; any other `from` is refused `bad-arg` (the client page 2.11), one used after `fn` settles too: a left-out case, which API 3.11 makes an app rule with a dev check later. `issue.ts` numbers it (2.2), holds it behind its join if the slot is new, and hands it to the stream code. Not awaited (`derive-loop.3`). A record counts as run once `fn` has settled and its joins are answered.
 8. **Bare marks**, grouped, to idle joined slots (2.5).
@@ -111,7 +111,7 @@ crates/wire     record.rs, ask.rs (M1);  crates/kernel: judge, batch, tail, appl
 
 ### 2.4 `marks(name)`
 
-1. **Marks first.** Call 6's marks form (the server page's E6) takes `h` and gives `(output slot, stream, applied mark)` for each of the reader's streams, the stream's low 12 bits naming the source slot, in the local copies of `totals`' groups. Applied state only, so a leader's uncommitted tail never counts (`srchi-marks.14`; E-61 K14).
+1. **Marks first.** Call 6's marks form (the server page's E6) takes `h` and gives `(output slot, stream, applied mark)` for each of the reader's streams, the stream's low 12 bits naming the source slot, in the local copies of `totals`' groups. Applied state only, so a leader's uncommitted tail never counts (`srchi-marks.14`; E-61 K14), as it stands at the call, which may be past the main thread's last take: a mark only rises, so a later one is as safe (SHAPES 10.1 call 6).
 2. **Then the barrier and the joined set** (2.3).
 3. **The lowest** (`srchi-marks.11`). For each source slot `s`, `M(s)` is the lowest mark over `J(s)` and `o_h`; a slot with no stream reads 0.
 4. **The cursor.** `r = M >> 8`, `w = M & 255`. `M` 0: `c` is 0. `w` 255: record `r` is done, `c = r`. Else `c = r − 1`, and record `r` runs again; its taken writes get kept answers or `skipped`. E-61's K09 counted a record done on any mark, and broke DONE in 6 steps. Source sequences start at 1, so 0 is never a real mark *(reasoned)*.
@@ -139,7 +139,7 @@ crates/wire     record.rs, ask.rs (M1);  crates/kernel: judge, batch, tail, appl
 
 ### 2.7 `expired`
 
-The ring keeps each group's last batches under a byte cap, with each slot's floor (the client page 2.10). A `SUB` whose cursor is below its slot's floor ends `END expired`, its field 4 the floors (SHAPES 7.6), handed up as an item of kind 11 (the server page's E9). The life closes its other `SUB`s and stops its issuer (2.1 step 9); reads the marks again from applied state only (`derive-loop.6`, `srchi-marks.14`); and if every new cursor is at or past the floor, starts a new life (`derive-loop.7`), else stops with `expired`, never skipping a record (`derive-loop.8`): one printed line, `stop()` settled, no new public name. After a restart Node feeds `flow` the replayed entries, then `Loaded`, and nothing is served before it (the server page 2.11; the client page 2.10), so the ring refills and `crash` does not turn into stops. `cut` and `cut-one` make the ring small, so these steps run: in `cut` the running twin's marks let the paused deriver jump (`derive-loop.7`); in `cut-one`, alone, it stops (`.8`).
+The ring keeps each group's last batches under a byte cap, with each slot's floor (the client page 2.10). Since V5-49 item 4 a `SUB` whose cursor is below its slot's floor is not ended: Node feeds it the group's log from the log's first kept entry until it reaches the ring, and the reader sees one stream of batches in offset order (the server page 2.11). Only where the log itself was cut past the cursor does it end `END expired`, its field 4 the cut's positions (SHAPES 7.6), handed up as an item of kind 11 (the server page's E9). From here on the **floor** is the source's earliest kept record (`derive-loop.7`, `.8`), so the log's cut, not the ring's. The steps below are then as before. The life closes its other `SUB`s and stops its issuer (2.1 step 9); reads the marks again from applied state only (`derive-loop.6`, `srchi-marks.14`); and if every new cursor is at or past the log's cut (field 4's positions), starts a new life (`derive-loop.7`), else stops with `expired`, never skipping a record (`derive-loop.8`): one printed line, `stop()` settled, no new public name. After a restart Node feeds `flow` the replayed entries, then `Loaded`, and nothing is served before it (the server page 2.11; the client page 2.10), so the ring refills and `crash` does not turn into stops. `cut` and `cut-one` make the ring small and cut the log past a paused deriver, so these steps run: in `cut` the running twin's marks let the paused deriver jump (`derive-loop.7`); in `cut-one`, alone, it stops (`.8`). `behind` makes the ring small and leaves the log whole, so a deriver paused past the ring reads the log and goes on with no stop: D-fold finds every record's output once.
 
 ### 2.8 Marks beside stream numbers and `kag-c0`
 
@@ -181,7 +181,7 @@ SHAPES edits, for S0.1; none is made here.
 | E6 | 7.5, field 6 | "From 1, rising" becomes "rising": a deriver's numbers skip |
 | E7, E8 | 10.1 call 6; 10.3 kind 1 | Folded into the server page's E6 (the marks form, 2.4) and E9 (call 3's local `SUB`) |
 | E9 | 12, questions 9 and 30 | Question 9 closes for a deriver by E1. Question 30 closes as "a number set once: the stream id", with 5.6's counted pin and 2.3's claim (one name per name part, held by a `claim:{h}` row written once under a guard of version 0; a life that finds another name there stops before its first record) |
-| E10 | 7.5, field 10 | Under owner point 2's (A): its gloss "(a first send's refusal leaves no record, `client-sessions.7`)" adds "but a marked write's refusal on the row does (`srchi-marks.6`)" |
+| E10 | 7.5, field 10 | Owner point 2 is answered (A) (V5-49 item 5), and SHAPES holds it: its gloss "(a first send's refusal leaves no record, `client-sessions.7`)" adds "but a marked write's refusal on the row does (`srchi-marks.6`)" |
 
 **What it saves** *(reasoned from the field widths)*: fields 8 to 10 cost 12 bytes a record near sequence 300; a marked record is now a plain one's size; a bare mark is about 19 bytes.
 
@@ -235,8 +235,9 @@ The server page's one table holds every configuration; the deriver runs in its `
 |---|---|
 | `crash` | The deriver's server dies and comes back; its app code calls `derive()` again |
 | `two` | `derive()` on two servers under one name (E-61's `d-twice`) |
-| `cut` | `two`, with a 16 KB ring *(a guess: a dial)* and one deriver paused past it |
-| `cut-one` | One deriver, the 16 KB ring, paused past it: it stops where `cut`'s would jump |
+| `cut` | `two`, with a 16 KB ring *(a guess: a dial)* and one deriver paused past it, while the world cuts the log past it, below every copy's applied index |
+| `cut-one` | One deriver, the 16 KB ring and the log cut past it while it is paused: it stops where `cut`'s would jump |
+| `behind` | One deriver, the 16 KB ring, paused past the ring but not past the log: it catches up from the log, with no stop (V5-49 item 4) |
 | script `tail-restart` | The deriver on a `totals` leader; an output in the uncommitted tail; the life ends; the next reads marks; the leader dies and loses the tail (K14, which E-61's seeded runs never caught) |
 | script `many` | One record makes 257 writes to one slot |
 
@@ -256,9 +257,9 @@ In `world/`, over the committed logs (F-02 holds them equal on every copy) and t
 
 ### 5.3 Exactly once, through a leader's death, over 1,000 seeds
 
-BUILD 3.4 names 1,000 seeds in each of its three (a leader killed, a partition, a retry that lands twice); this page adds 1,000 in each of `crash`, `two`, `cut` and `cut-one`. Every seed must end green on the D-monitors and on the client page's F-02, F-04, TEST-13 and `total`.
+BUILD 3.4 names 1,000 seeds in each of its three (a leader killed, a partition, a retry that lands twice); this page adds 1,000 in each of `crash`, `two`, `cut`, `cut-one` and `behind`. Every seed must end green on the D-monitors and on the client page's F-02, F-04, TEST-13 and `total`.
 
-**A death counts only if it happened.** Per configuration, each of these must happen in some seed, or the configuration is retuned, as DESIGN 4.1's "counts only if reached": a `totals` leader killed with a marked write in its uncommitted tail; a copy skipped at its mark; a refusal on the row raising a mark; a life started again from the marks; a record run again after some of its writes were taken; a life ended with a join out (`crash`); a jump (`cut`); an `expired` stop (`cut-one`).
+**A death counts only if it happened.** Per configuration, each of these must happen in some seed, or the configuration is retuned, as DESIGN 4.1's "counts only if reached": a `totals` leader killed with a marked write in its uncommitted tail; a copy skipped at its mark; a refusal on the row raising a mark; a life started again from the marks; a record run again after some of its writes were taken; a life ended with a join out (`crash`); a jump (`cut`); an `expired` stop (`cut-one`); a read from the log below the ring that reaches the ring with no stop (`behind`).
 
 ### 5.4 Event tables
 
@@ -283,7 +284,7 @@ E-61 gave each life its own session; P5 leaves out "an old life of the deriver t
 DESIGN 5.4's twelve for stage M: gate 10 on `srchi-marks.6`, `.12`, `.14`; gate 11 (P5's two models, `call-stream`'s runs), as the stream-numbers path gets a new caller. The server page's 13 to 17 for `server/derive/`. And:
 
 27. `node --test --experimental-strip-types server/derive/test` ends with no failure: R-issue, R-marks, R-bare, R-loop.
-28. From R4 on, 200 seeds of each of 5.1's rows end green on the D-monitors, every 5.3 count above 0, a jump in `cut` and an `expired` stop in `cut-one` among them.
+28. From R4 on, 200 seeds of each of 5.1's rows end green on the D-monitors, every 5.3 count above 0, a jump in `cut`, an `expired` stop in `cut-one` and a read from the log in `behind` among them.
 
 ---
 
@@ -301,10 +302,10 @@ Sizes are lines with tests *(a guess)*.
 | R1 | `issue.ts`: numbers, ids, the cap, joins, bare marks, the `from` hook, on a stub `Line` | R-issue, R-bare | 450 | the client page's C1 (the marker), C4 (the caller-supplied stream) |
 | R2 | `marks.ts`: marks, the barrier, the claim, cursors | R-marks | 250 | R1; M3's form, stubbed until M3 |
 | R3 | `reader.ts`, `derive.ts`: the loop, the `SUB`s, `expired`, a life's end | R-loop; gate 27 | 400 | R2; the server page's S5 (the turn) |
-| R4 | The deriver in the world: the scenario, 5.1's rows, the D-monitors, the counts | gate 28 | 450 | R3; M3; the server page's S5a (own asks) and S3f (call 3, Node's `flow` feeds); the client page's F1 |
+| R4 | The deriver in the world: the scenario, 5.1's rows (`behind`, and the world's cut of the log for `cut` and `cut-one`), the D-monitors, the counts | gate 28 | 550 | R3; M3; the server page's S5a (own asks) and S3f (call 3, Node's `flow` feeds, the log feed); the client page's F1, F2 |
 | R5 | 1,000 seeds per configuration, all 17 plants | 5.3 green; 17 of 17 caught | runs | R4; the server page's S8; final once 5.5 passes |
 
-About 2,200 lines *(a guess: 650 Rust with tables, 1,550 TypeScript with tests)*. S0.1, S0.2 and M1 start now; M1 waits on no kernel step. R1 to R3 run on stubs once the client page's C4 exists. **Nothing here waits on stage D**: own asks have their own step, ahead of the server page's method step. Only R5 waits on models: 5.5's, and those behind the server page's S8.
+About 2,300 lines *(a guess: 650 Rust with tables, 1,650 TypeScript with tests)*. S0.1, S0.2 and M1 start now; M1 waits on no kernel step. R1 to R3 run on stubs once the client page's C4 exists. **Nothing here waits on stage D**: own asks have their own step, ahead of the server page's method step. Only R5 waits on models: 5.5's, and those behind the server page's S8.
 
 ---
 
@@ -315,7 +316,7 @@ About 2,200 lines *(a guess: 650 Rust with tables, 1,550 TypeScript with tests)*
 1. **One stream, many lives.** No model has two processes sending on one deriver stream; `two` and `cut` rest on reasoning until 5.5.
 2. **The barrier is new reasoning.** The joined set can lag where marks cannot; 2.4's order is argued, not modelled.
 3. **Seeds miss rare cases.** In E-61's 4,000 seeded runs, dropping `marks-tail`, `expire.stale` or `cursor.ahead` broke nothing *(checked: E-61 section 5)*; 5.1's scripts and 5.3's counts make that visible.
-4. **The ring as the floor** (owner point 1): a deriver down longer than the ring holds stops, though the log still holds the records.
+4. **A long read from the log** (owner point 1, answered B): a deriver down long reads the log from its first kept entry, a few entries a step; in 1a the log is in memory, and 1b's journal needs an index from places to entries (the client page 2.10).
 5. **More gaps on a shared stream**: two chains on one stream meet `gap` more and progress by sending again *(reasoned)*.
 6. **Streams kept forever**: about one per source key in 5.1's scenario (5.6), up to 4,096 × 4,096 a name; dropping a reader is slice 6's.
 7. **A name clash stops the later name** for good (2.3), at odds of about 2^-51 a pair of names under one target.
@@ -329,12 +330,14 @@ About 2,200 lines *(a guess: 650 Rust with tables, 1,550 TypeScript with tests)*
 
 ### 7.3 Owner points
 
+Both are answered (V5-49, 2026-12-07): item 1 B, the log read (2.7); item 2 A, a limit, and SHAPES 7.5 field 10's note takes E10. Each is kept as it was asked.
+
 1. **The floor in slice 1.** (A) The local ring's floor (this page's pick): a deriver down too long stops, and `totals` is rebuilt by hand. (B) Read the log from a place (selector 4) in slice 1: slice 4's log reader comes forward, though no rule moves. The journal is 1b's, so in 1a (B) reads the world's in-memory Raft log, and 1b reads the journal: about 400 lines in 1a and 600 more in 1b *(a guess)*.
 2. **`client-sessions.7`'s reading for marked writes.** `srchi-marks.6` needs a marked write's refusal logged on its first send too. (A) `client-sessions.7` limits leaving a refusal out ("left out of the log only for an attempt's first send") and does not order it: 2.9's `refuse` change holds both. (B) It means "always left out on a first send": then its text must name the exception for a marked write, a ledger text change and a card. One yes or no. Under (A), SHAPES 7.5 field 10's gloss takes E10.
 
 ### 7.4 What other pages and files need
 
-SHAPES: E1 to E6, E9, E10. The ledger: no text changes, unless owner point 2 is (B). DESIGN: the stage-M row points here, with `srchi-marks.9` to `.11` in TypeScript; 2.5's "until stage M" ends at M2; stage D keeps to E1; PK7's scan lists `marks_of`. The server page: `cut-one` in its 5.1. The other pages: 1.2's rows each owns. STATUS: S0.1 to R5 under Next; owner points 1 and 2. CLAUDE.md: `server/derive/` once R1 lands.
+SHAPES: E1 to E6, E9, E10. The ledger: no text changes (owner point 2 is answered A). DESIGN: the stage-M row points here, with `srchi-marks.9` to `.11` in TypeScript; 2.5's "until stage M" ends at M2; stage D keeps to E1; PK7's scan lists `marks_of`. The server page: `cut-one` and `behind` in its 5.1, the world's cut of the log, and the log feed in its S3f. The other pages: 1.2's rows each owns. STATUS: S0.1 to R5 under Next; owner points 1 and 2, answered by V5-49. CLAUDE.md: `server/derive/` once R1 lands.
 
 ---
 

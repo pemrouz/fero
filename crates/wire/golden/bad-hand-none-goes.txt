@@ -1,0 +1,7 @@
+= {"form":"hand-in","refused":"BadHand"}
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  # SHAPES 10.2 field 1 group: the resource id, 16 bytes, zero
+00 00        # SHAPES 10.2 field 1 group: the group number, u16, 0; all 18 bytes are zero, so this is group "none"
+07 00 00 00  # SHAPES 10.2 field 2 link: u32, 7
+03           # SHAPES 10.2 field 2 ask number: 3
+00           # SHAPES 10.2 field 3 outcome 0: the handler goes on, which group "none" never says: it hands down only an end; refused
+00           # SHAPES 10.2 field 6 count: 0

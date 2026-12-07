@@ -3,10 +3,10 @@
 //! This crate writes and reads the byte forms the page fixes: numbers and
 //! text (SHAPES 1), a partition's slot (2), a version (3.1, 3.2), a cursor
 //! (3.3), a value (4), a change, a record and a batch (5.1 to 5.3) with its
-//! checksum, and on the wire a frame (7.1, 7.2) and the link messages of
+//! checksum, on the wire a frame (7.1, 7.2) and the link messages of
 //! slice 1a (7.3, 7.5, 7.6), the parts of an ask the judge reads among
-//! them. It also holds the edit laws on value bytes: setting or removing a
-//! field inside a value.
+//! them, and a hand-in (10.2). It also holds the edit laws on value bytes:
+//! setting or removing a field inside a value.
 //!
 //! It holds no state, makes no decision and knows no rule: the kernel decides
 //! and calls this crate for bytes. So the rule markers live in the kernel,
@@ -39,6 +39,10 @@
 //! - `tape`: the recorder's tape (SHAPES 10.4): the file's header, each
 //!   event kind, the strict reader that cuts a torn last event, and a
 //!   running FNV-1a for the effects digest (`spec/RECORDER.md`).
+//! - `hand`: a hand-in (SHAPES 10.2), what one turn of an ask's app code
+//!   hands down: the group, the ask it answers, how the turn ended, and
+//!   its changes, each its number in the run and one write as an ask holds
+//!   it (the kernel's stage D).
 //!
 //! Every read is strict. It never panics and never reads past the end of its
 //! bytes: it gives a [`Refused`] that names what was wrong, and leaves the
@@ -64,6 +68,7 @@ pub mod cursor;
 pub mod edit;
 pub mod flow;
 pub mod frame;
+pub mod hand;
 pub mod link;
 pub mod num;
 pub mod record;
@@ -157,14 +162,17 @@ pub enum Refused {
     /// than a data change or a bare mark, or more flags, which an ask has no
     /// fields for yet; a bare mark's kind byte is `0x48` and nothing else.
     /// An ask's write alone ([`crate::Reader::ask_write`]) also refuses a
-    /// bare mark. In a record and an ask alike, change type 3 is refused
+    /// bare mark, and so does a hand-in's change, which is read as one
+    /// (SHAPES 10.2). In a record and an ask alike, change type 3 is refused
     /// first, as [`Refused::MustUnderstand`] (SHAPES 11.11 rule 3).
     BadKind,
     /// A kind byte's bit 6 that does not match its stream (SHAPES 5.2 field
     /// 2): bit 6 says the stream and number are a deriver reader's stream
     /// and mark, so it is set exactly when the stream's bit 63 is. A mark
     /// with no such stream, or such a stream with no mark, would be judged
-    /// and applied as the other.
+    /// and applied as the other. In a hand-in (SHAPES 10.2), a change with
+    /// bit 6 set: a handler's write goes in the slot leader's stream
+    /// (`stream-numbers.12`), which is no deriver reader's.
     BadMark,
     /// A record's last more-flags byte of 0: a writer with no flag to set
     /// leaves the kind byte's bit 7 clear (SHAPES 5.2).
@@ -239,4 +247,11 @@ pub enum Refused {
     /// members do not strictly rise by peer id, or a run whose group is not
     /// listed.
     BadLayout,
+    /// A hand-in whose own fields do not fit (SHAPES 10.2): an outcome
+    /// other than 0 to 2; a refusal code of 0, which means done, so no
+    /// refusal has it; a change's number in the run of 0, or one not above
+    /// the number before it in the same hand-in; or group "none", a root
+    /// call's, with outcome 0 or with a change. It names a fault in the
+    /// bytes, inside one process: it is no refusal code of SHAPES 11.7.
+    BadHand,
 }

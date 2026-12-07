@@ -1,0 +1,13 @@
+= {"form":"hand-in","resource":"0102030405060708090a0b0c0d0e0f10","group":"300","link":"16909060","ask":"300","outcome":["ended",["int","-1"]],"changes":[{"number":"4294967296","change":{"type":"remove","rows":[["number","300"]],"path":[],"at":null,"value":null},"guard":["none"]}]}
+01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10  # SHAPES 10.2 field 1 group: the resource id, 16 bytes, as they stand
+2c 01           # SHAPES 10.2 field 1 group: the group number, u16, 300, least significant byte first
+04 03 02 01     # SHAPES 10.2 field 2 link: u32, 0x01020304, 16,909,060, least significant byte first
+ac 02           # SHAPES 10.2 field 2 ask number: 300, a varint of 2 bytes
+01              # SHAPES 10.2 field 3 outcome 1: the handler ended
+05 01           # SHAPES 10.2 field 5 the return value, as SHAPES 4: tag 5 int, -1 through zigzag
+01              # SHAPES 10.2 field 6 count: 1 change
+80 80 80 80 10  # SHAPES 10.2 field 6 the change's number in the run: 2^32, 4,294,967,296, a varint of 5 bytes
+02              # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 kind byte: type 2 remove, record kind 0
+01 02 ac 02     # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: row key, 1 step, tag 2 number, 300
+00              # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: field path of 0 steps, so the whole row; no value on a remove
+00              # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 15 guard kind 0: none

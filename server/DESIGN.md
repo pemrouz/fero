@@ -242,8 +242,10 @@ Node owns one `flow::Links` (the client page 2.10) and calls it inside `step`, s
 | After each `Group::step(Apply)`, replay included | `Applied`: batch and offset |
 | A client's `SUB`/`END`; call 3 on local link 0 | `Sub`, `End` |
 | `Sent`; `LinkDown` or a close | `Sent`; `Down` |
+| `NeedLog` was given for a local log reader: at once, from the log's storage | `LogFrom`: the log's first kept index and the cut's slot positions |
+| Then each later `step` until the feed reaches the latest `NeedLog`'s `to` | `Past`: the next committed entries, oldest first, under `flow`'s byte cap a step |
 
-`NeedPicture`: Node walks `Group::rows` into `flow`'s picture writer in the same `step` *(reasoned: no apply inside a picture)*. **The link step**, `seal`, ends each `step`: per link, `flow`'s messages and Node's make one frame; Node writes its header with its version (`cluster-version.1`) and the combined checksum. `flow`'s `Close` closes the link `backpressure`. **Local link 0**: log mode; a `Batch` effect names a ring entry, which a small ring can drop before the main thread takes, so Node copies the batch into its kind 1 item when the effect comes; an `END` goes up as kind 11 (E9). **A restart** feeds `Applied` per replayed entry, then `Loaded`, so the ring refills *(reasoned)*; `flow` serves no subscriber before `Loaded` (`subscribe.4`, the client page 2.10).
+`NeedPicture`: Node walks `Group::rows` into `flow`'s picture writer in the same `step` *(reasoned: no apply inside a picture)*; for a partition's `SUB` (selector 2, V5-49 item 3) it walks the one partition, as for a one-time read. **The log read** (V5-49 item 4): on `NeedLog { link, sub, group, to }` Node reads the group's committed entries from the log's first kept entry up to `to`, the ring's first, a few each `step` under `flow`'s cap, and feeds them as `Past`; in 1a from the world's Raft log, through the storage the world's Raft node keeps, and in 1b from the journal. `LogFrom` and each `Past` come into Node from outside the kernel, from the world's Raft log in 1a and the journal in 1b, so each is on the tape as kind 21, a log read, a `Past`'s batch by journal pointer (SHAPES 10.4; spec/RECORDER.md TE9), and a replay feeds `flow` the same (pick 19). The log's first kept index and, where the log was cut, the cut's slot positions go first, as `LogFrom`, so `flow` can tell a place the log no longer holds (`END expired`) even when the log holds no entry below `to`; a `Past` effect hands a fed batch up whole, which Node copies into a kind 1 item as for `Batch`, and a second `NeedLog` for the same reader moves the feed's end (the client page 2.10, F2's picks). The world cuts a group's log only in the `cut` scripts, below every copy's applied index, so no copy needs a picture to catch up *(reasoned)*. **The link step**, `seal`, ends each `step`: per link, `flow`'s messages and Node's make one frame; Node writes its header with its version (`cluster-version.1`) and the combined checksum. `flow`'s `Close` closes the link `backpressure`. **Local link 0**: log mode; a `Batch` effect names a ring entry, which a small ring can drop before the main thread takes, so Node copies the batch into its kind 1 item when the effect comes; an `END` goes up as kind 11 (E9). **A restart** feeds `Applied` per replayed entry, then `Loaded`, so the ring refills *(reasoned)*; `flow` serves no subscriber before `Loaded` (`subscribe.4`, the client page 2.10).
 
 ### 2.12 `#sessions`: the leader's half
 
@@ -269,7 +271,7 @@ The door input and the judge's check are a kernel step (S0.2). **Gates**: the ow
 - **E3, 10.2**: a root call's end has group "none", 18 zero bytes; Node answers it at once.
 - **E4, 10.1 call 1**: its buffer holds hand-ins and own asks (a local link number, an `ASK` body).
 - **E5, call 8 "open or close a resource"; kind 10 "opened"**: resource number, id, layout as slot runs, row count.
-- **E6, call 6, five forms**: (1) by key: row number, version, bytes; (2) by number: the place's key, there or not, then version and bytes if there; (3) a pass from a cursor, optionally one partition, giving the next cursor; (4) a count; (5) marks: a reader's 51-bit name part in, its streams out as (output slot, stream, applied mark), the deriver page's form.
+- **E6, call 6, five forms**: (1) by key: row number, version, bytes; (2) by number: the place's key, there or not, then version and bytes if there; (3) a pass from a cursor, optionally one partition, giving the next cursor; (4) a count; (5) marks: a reader's 51-bit name part in, its streams out as (output slot, stream, applied mark), the deriver page's form, each mark as it stands at the call, not as of the last take.
 - **E7, section 8 and 11.8**: settings, slot table and group record rows move to slice 2; selector kind 9 "first slice 2".
 - **E8, 7.5 kind 5 and field 12, the open's check.** *Ask*: kind 5 (a hint), flag bit 0, field 4 (name, protocol version, incarnation 0 at first contact); fields 3, 6, 7, 10, 13 zero; field 5 the session; field 12 two counts of 0. *Answer*: done, flag bit 1, field 12: (1) resource id `id16`; (2) protocol version `u8`; (3) home group incarnation `varint`; (4) methods: a `varint` count, 0 until `methods.6` (slice 4); (5) layout: `varint` count of runs, each a section 8 slot table run (first slot `u16`, length `varint`, group `u16`, the slot's version as four zero bytes until question 13); (6) groups: `varint` count, each as section 8's group record (group `u16`, incarnation `varint`, `varint` member count, each peer id `u64`, member id `id16`, address `text`), then the leader hint, a member index `u8`, 255 none. Only an `ANSWER` carries it, to a hint or a write that carried the check: no check rides a `SUB` in slice 1, and a `SUB` with one does not decode (`links.3`). *A failed check* (a name not held, a version not spoken, another incarnation) answers `wrong-cluster` (124; API 8: a peer of another resource), bit 1 clear, and the ask goes no further; in slice 1, with one version and no incarnation raised (`meta-directory.2` is slice 2's), only a script fails one *(reasoned)*. About 250 bytes for two groups of three *(arithmetic, 8-byte addresses)*, once a link a resource; it stays after slice 2 (BUILD 3.2 guard 2).
 - **E9, call 3; 10.3**: call 3 is slice 1's for a local subscriber: `SUB` mode 2, selector 1, from a cursor, on local link 0. Kind 1 gains the sub number first; new kind 11 "a subscription ended": sub number, `END` body. No rule's slice changes.
@@ -344,14 +346,14 @@ Every slice-1 id once, with its counting page; split ids count where listed, cau
 |---|---|---|
 | Kernel (DESIGN 4) | `batch-checksum.1`; `client-sessions.7`; `fold-all.1` to `.3`; `judged-writes.1`, `.4`, `.6`; `record-key.1`; `row-store.1` to `.4`, `.9`; `row-version.1`; `slot-sequence.1`; `slot-table.1`, `.2`; `stream-numbers.4` to `.9`, `.12`, `.13`, `.16`; `writer-judging.1` to `.5`, `.7`, `.9` to `.11`; `writer-time.3`; with no switch, 1b's (its 4.3): `raft-leader-transfer.2`, `writer-time.1`, `.2` (40) | 32 |
 | This page | `client-sessions.5`, `.9`, `.14`; `cluster-version.1`, `.4`; `fold-all.6`; `links.1` to `.3`, `.5`; `main-wake.1`; `methods.2`, `.10`; `open.1`, `.2`, `.6`, `.8`; `presence-rows.2`, `.3`; `route-forward.1` to `.3`; `slot-table.3`; `spawn.1` (1b's, 4.3); `stream-numbers.15`; `system-resources.1`; `world.1`, `.2`, `.5`; `writer-time.6` (30) | 26 |
-| Client (its 4.2) | `client-sessions.1`, `.2`; `commit-object.1`, `.2`; `connect.1` to `.3`, `.5`; `error-shape.1`; `fault.1`; `fold-all.4`; `get.1`, `.2`; `hold.1`; `lens.1` to `.3`; `link-ends.1`, `.4`; `methods.1`; `positions.1`, `.2`; `presence-rows.1`; `route-smart.1`, `.2`; `selection.1` to `.3`; `stream-numbers.1` to `.3`, `.14`; every slice-1 `subscribe.*` id (26); `whole-hold.1`; `write-surface.1` to `.3`, `.10`, `.13` (64) | 53 (11 with none) |
+| Client (its 4.2) | `client-sessions.1`, `.2`; `commit-object.1`, `.2`; `connect.1` to `.3`, `.5`; `error-shape.1`, `.3`; `fault.1`; `fold-all.4`; `get.1`, `.2`; `hold.1`; `lens.1` to `.3`; `link-ends.1`, `.4`; `methods.1`; `positions.1`, `.2`; `presence-rows.1`; `route-smart.1`, `.2`; `selection.1` to `.5`; `stream-numbers.1` to `.3`, `.14`; every slice-1 `subscribe.*` id (26); `whole-hold.1`; `write-surface.1` to `.3`, `.10`, `.13` (67) | 56 (11 with none) |
 | Deriver (its 4.1) | `derive-loop.1` to `.9`; `joined-slots.1`, `.2`; `srchi-marks.6`, `.9` to `.12`, `.14` (17) | 17 |
 | Recorder (its 4.1) | `input-recorder.1` to `.3`, `.5` (1b's), `.6` (5) | 4 (5 by 1b) |
 | `data` 5 | `data-backing.1` to `.6`; `data-lane.1` to `.3`; `data-store.2`, `.5` (11) | its suite |
 | Slice 1b's page | `dir-lease.1` to `.18`; `journal.1` to `.9`, `.11`, `.12`, `.16` to `.18`; `link-pings.1`; `links.4`, `.6` to `.8` (37) | its own |
 | Raft port | every slice-1 `raft-*` id but `raft-leader-transfer.2`; `learners.1`, `.2` (74) | etcd's tests |
 
-278 ids *(counted: spec/ledger.json, slice 1)*. The slice's line, at S8: 85 % of the first five rows' switched ids, 113 of 132 *(arithmetic: 0.85 × 132 = 112.2)*; each page also holds 85 % of its own.
+281 ids *(counted: spec/ledger.json, slice 1; 278 before V5-49 moved `error-shape.3`, `selection.4` and `.5` here)*. The slice's line, at S8: 85 % of the first five rows' switched ids, 115 of 135 *(arithmetic: 0.85 × 135 = 114.75)*; each page also holds 85 % of its own.
 
 ---
 
@@ -368,8 +370,9 @@ Every page's configurations; names unique, none a monitor's; all in the plant ru
 | `methods` | TEST-09's cases; nested calls; a root call | here |
 | `solo` | One server, `listen: false`, app code in it: TEST-01's world | here |
 | `slow`, `lapse` | A client stops reading; a client paused past `session.ms` | the client page 5.1 |
-| `crash`, `two`, `cut`; scripts `tail-restart`, `many` | The deriver's server dies; two derivers; a small ring; K14; 257 writes | the deriver page 5.1 |
-| `cut-one` | One deriver, the small ring, paused past it: no twin's marks to jump to, so `derive-loop.8`'s stop is reached and its plant runs here | the deriver page 5.1 |
+| `crash`, `two`, `cut`; scripts `tail-restart`, `many` | The deriver's server dies; two derivers; a small ring and a log cut past a paused deriver; K14; 257 writes | the deriver page 5.1 |
+| `cut-one` | One deriver, the small ring and the log cut past it while it is paused: no twin's marks to jump to, so `derive-loop.8`'s stop is reached and its plant runs here | the deriver page 5.1 |
+| `behind` | One deriver, the small ring, paused past the ring but not past the log: it reads the log and goes on with no stop (V5-49 item 4) | the deriver page 5.1 |
 | `still` | One client, no chaos, 10,000 whole-row sets | the recorder page 5.4 |
 
 ### 5.2 Monitors
@@ -419,7 +422,7 @@ DESIGN 5.4's twelve; the client page's are 18 to 21, the recorder page's 22 to 2
 | S1 | `server/`, `world/`, `Line` | gates 13 to 15 | 300 | the client page's C1; the recorder page's R2 (gate 14's clock lint) |
 | S2 | `Exec::step` with `Start` | gates 5, 6; a toy outside step | 250 | nothing |
 | S3 | Node: the tape from its first write, links, frames, routing, relays, wake, calls 2, 6, 7, 8; N1 to N11 | N-route to N-frame | 1,300 | S0.2; the recorder page's R1 |
-| S3f | Node with `flow`, call 3, kinds 1, 11 | N-flow | 400 | S3; the client page's F1 |
+| S3f | Node with `flow`, call 3, kinds 1, 11; a partition's picture and the log feed (`NeedLog`, `Past`; V5-49 items 3, 4) | N-flow | 550 | S3; the client page's F1, F2 |
 | S4 | The world, writes only; `solo` | 200 `base`, `solo` seeds green; gates 16, 17 | 1,500 | S2, S3 |
 | S5 | The turn and the open; J5 to J11, J13 | J-turn, J-open; counted pins | 700 | S4 |
 | S5a | Own asks, kind 9 (E1, E4), on the life's session id | own asks on `base` | 300 | S5; the client page's C4 (an id, not a committed lease: its pick 13) |
@@ -428,7 +431,7 @@ DESIGN 5.4's twelve; the client page's are 18 to 21, the recorder page's 22 to 2
 | S7 | The method; J1 to J4, J12 | J-run; `methods` | 800 | S5a; D1, D2 (D3); card 0009 |
 | S8 | 1,000 seeds a config, every page's monitors and plants; T4; TEST-01 | all green; 23 of 26 | 700 | the sibling pages |
 
-About 7,250 lines *(a guess)*. S2 is built (2.1). S5a frees the deriver page's R4 and the recorder page's R7 from stage D.
+About 7,400 lines *(a guess)*. S2 is built (2.1). S5a frees the deriver page's R4 and the recorder page's R7 from stage D.
 
 ---
 
