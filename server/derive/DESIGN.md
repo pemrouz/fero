@@ -37,7 +37,7 @@
 | 19 | `#sessions` | No lease, no lapse; the lease check skips bit-63 streams | 2.8 |
 | 20 | Between lives | The old issuer drops its waiting writes before the next life reads | 2.1 |
 | 21 | A marked write | `{ from: e }` inside `fn` (API 3.11) goes to this life's issuer; the lens has no `from` of its own | 2.1 step 7 |
-| 22 | The claim | `claim:{h}`, written once under a version guard of 0: the first name keeps it | A guard of 0 passes only for a row never written *(checked: judge.rs:200 to 208)* |
+| 22 | The claim | `claim:{h}`, written once under a version guard of 0: the first name keeps it | A guard of 0 passes only for a row never written *(checked: judge.rs:235 to 243, as of stage M's review)* |
 
 ---
 
@@ -94,7 +94,7 @@ crates/wire     record.rs, ask.rs (M1);  crates/kernel: judge, batch, tail, appl
 
 - **The stream id** is `sid(name, s) = 2^63 | (h << 12) | s`, the same in every life and process, so its high mark at an output slot is the reader's mark there (`stream-numbers.1`, `.4`). Two names under one target share ids at odds of about 2^-51 a pair; 2.3's claim stops the second.
 - **A number** (`srchi-marks.9`) is `seq × 256 + w`: `seq` the record's slot sequence (SHAPES 5.2 field 4), `w` its writes to that output slot from 0. Writes reach the stream code in the order `fn` made them, so they are sent and taken in that order (`stream-numbers.4`'s chain). Numbers rise but skip, which the caller-supplied stream allows (the client page 2.4; E6).
-- **The cap** (`srchi-marks.10`). A 257th write of one record to one slot is refused `too-many-outputs` when issued: never sent, no mark. Past `seq` 2^45 a number passes 2^53, so `issue.ts` holds it as `bigint` (LAYERS 3.2's pair form); the kernel compares `u64`s *(checked: streams.rs:505)*.
+- **The cap** (`srchi-marks.10`). A 257th write of one record to one slot is refused `too-many-outputs` when issued: never sent, no mark. Past `seq` 2^45 a number passes 2^53, so `issue.ts` holds it as `bigint` (LAYERS 3.2's pair form); the kernel compares `u64`s *(checked: streams.rs:512, as of stage M's review)*.
 - **A new life** names 0 as the number before its first write to each slot (`stream-numbers.3`) and starts from the marks; a write run again at or below its slot's mark gets the kept answer, or `skipped` after, never `applied` (`stream-numbers.8`; P5's `number.start`; E-61's `skip.say`). Other answers follow the client page's 2.4.
 
 ### 2.3 Joined slots, the home slot and the claim
@@ -103,7 +103,7 @@ crates/wire     record.rs, ask.rs (M1);  crates/kernel: judge, batch, tail, appl
 
 **Home** (`joined-slots.2`). `o_h` is the target slot of the text `{name}` (SHAPES 2). Every life writes its home row whole before its first record; the answer names its version (`writer-judging.10`): the barrier.
 
-**The claim** (E9). Two names with one name part would share streams, so one name holds each name part, for good. After the barrier a life reads `claim:{h}` from its local copy, which holds every row committed before its home row. Its own name: it goes on. Another name: it stops before its first record, writing nothing more and removing nothing, refused `config` with a hint naming both names. None: it writes the claim with a version guard of 0, which passes only for a row never written *(checked: judge.rs:200 to 208, counted as `never_written`)*; on any answer but `done` (`conflict`: another life won the race), it passes the barrier again and reads the claim again. No life removes a claim in slice 1, so the first stands; a claim left by a crash names its own name, so it never stops a later life of that name. Two processes under one name (`two`) both find their own name.
+**The claim** (E9). Two names with one name part would share streams, so one name holds each name part, for good. After the barrier a life reads `claim:{h}` from its local copy, which holds every row committed before its home row. Its own name: it goes on. Another name: it stops before its first record, writing nothing more and removing nothing, refused `config` with a hint naming both names. None: it writes the claim with a version guard of 0, which passes only for a row never written *(checked: judge.rs:235 to 243 as of stage M's review, counted as `never_written`)*; on any answer but `done` (`conflict`: another life won the race), it passes the barrier again and reads the claim again. No life removes a claim in slice 1, so the first stands; a claim left by a crash names its own name, so it never stops a later life of that name. Two processes under one name (`two`) both find their own name.
 
 **A join** (`joined-slots.1`). Before the first write from source slot `s` to output slot `o`, if `(s, o)` is not in `J`, `issue.ts` writes `j:{s}:{o}`, awaits it, adds the pair to `J`, and lets the write go. Once per (name, s, o): later lives find the row; two processes racing on it do no harm. Right after a new join, for the record `r` that needed it, a bare mark for `r − 1` goes to that slot, as `derive-loop.4` asks of a slot idle at `r − 1`, so the new slot does not hold the restart point back *(reasoned: no record before `r` in this life wrote to `o`, `fn` is deterministic, and records at or below the cursor are done on every joined slot)*.
 
@@ -135,7 +135,7 @@ crates/wire     record.rs, ask.rs (M1);  crates/kernel: judge, batch, tail, appl
 | `gap`, `unknown`, `moved`, `retry`, `no-leader` | sends the write again | the client page 2.4 |
 | `timeout`, `destroyed`, an internal code | ends the life with that error | `derive-loop.9` |
 
-**A refusal on the row raises the mark.** The kernel logs it on every copy, the first included (2.9), so the stream's high mark commits with it (`stream-numbers.5`), and a later copy gets the kept refusal or `skipped`, never a second judgment (`stream-numbers.7`; E-61's `refuse.mark`, `refuse.above`). `client-sessions.7` says "a refusal is left out of the log only for an attempt's first send"; this page reads that as a limit on leaving a refusal out, not an order to (owner point 2). **What leaves no mark:** `LEFT_OUT` (judge.rs:71), which is about what slice 1 builds, not the row (M5); `fenced` and `forbidden`, which no marked write meets in slice 1 (no locks or rights yet). The caller-supplied stream makes a hole of these, and of no logged refusal (the client page 2.4); either is safe, since the next number before stays at or below the mark *(reasoned)*.
+**A refusal on the row raises the mark.** The kernel logs it on every copy, the first included (2.9), so the stream's high mark commits with it (`stream-numbers.5`), and a later copy gets the kept refusal or `skipped`, never a second judgment (`stream-numbers.7`; E-61's `refuse.mark`, `refuse.above`). `client-sessions.7` says "a refusal is left out of the log only for an attempt's first send"; this page reads that as a limit on leaving a refusal out, not an order to (owner point 2). **What leaves no mark:** `LEFT_OUT` (judge.rs:86, as of stage M's review), which is about what slice 1 builds, not the row (M5), or about an ask no slice takes, a bare mark whose slot is past the bound or a bit 6 that does not match the stream's bit 63 (2.9, calls 2 and 3); `fenced` and `forbidden`, which no marked write meets in slice 1 (no locks or rights yet). The caller-supplied stream makes a hole of these, and of no logged refusal (the client page 2.4); either is safe, since the next number before stays at or below the mark *(reasoned)*.
 
 ### 2.7 `expired`
 
@@ -203,7 +203,7 @@ SHAPES edits, for S0.1; none is made here.
 
 **What it saves** *(reasoned from the field widths)*: fields 8 to 10 cost 12 bytes a record near sequence 300; a marked record is now a plain one's size; a bare mark is about 19 bytes.
 
-**E2 and E5 against the built `wire`.** They remove bytes `wire` reads today: record fields 8 to 10, with the refusal of a bare mark with no mark *(checked: crates/wire/src/record.rs:341 to 352)*, and ask field 17 *(checked: ask.rs:202)*. `Write` always holds a change *(checked: ask.rs:124)*, so M1 gives a bare-mark ask a form of its own, `ask::Item`, and makes `left_out` read bit 6 where it read `w.mark`, and leave out every ask on a bit-63 stream, so no record carries bit 6 before M2 (judge.rs:412, at M1). M1 makes the mark goldens again, beside the client page's W1 and before its C2m, which reads them (its C2 skips them): 19 files hold marks at M1, with a new form, `ask-mark` *(counted at M1's review)*.
+**E2 and E5 against the built `wire`.** They remove bytes `wire` reads today: record fields 8 to 10, with the refusal of a bare mark with no mark *(checked before M1: crates/wire/src/record.rs:341 to 352)*, and ask field 17 *(checked before M1: ask.rs:202)*. `Write` always holds a change *(checked before M1: ask.rs:124)*, so M1 gives a bare-mark ask a form of its own, `ask::Item`, and makes `left_out` read bit 6 where it read `w.mark`, and leave out every ask on a bit-63 stream, so no record carries bit 6 before M2 (judge.rs:412, at M1). M1 makes the mark goldens again, beside the client page's W1 and before its C2m, which reads them (its C2 skips them): 19 files hold marks at M1, with a new form, `ask-mark` *(counted at M1's review)*.
 
 ---
 
@@ -239,7 +239,7 @@ The TypeScript marker is `rule('id', ...)` from `client/src/rule.ts` (the client
 
 ### 4.2 Ids leaned on, by owner
 
-DESIGN, built: the leader's halves of `stream-numbers.4` to `.9`, `judged-writes.1`, `.4`, `.6`, `writer-judging.2`, `record-key.1`; stage M moves none of their sites, but calls `stream-numbers.4`'s mark and `.6`'s and `.7`'s checks from a new path, so gate 11 runs. DESIGN, stage D: `stream-numbers.16`. The client page: `stream-numbers.1`, `.2`, `.3`, `.14`, the writer's halves of `.6`, `.9` and `client-sessions.7`, `route-smart.2`, `error-shape.1`, and `positions.1` (`flow`). The server page: `stream-numbers.15`, `client-sessions.5`, `links.1`, `hold.1`'s server half, `system-resources.1`.
+DESIGN, built: the leader's halves of `stream-numbers.4` to `.9`, `judged-writes.1`, `.4`, `.6`, `writer-judging.2`, `record-key.1`; stage M gives `stream-numbers.6` and `.7` second sites in the bare mark's path (judge.rs's `bare`), with the write's off forms, puts `client-sessions.7`'s marker into one expression beside `srchi-marks.6`'s term in `refuse`, and calls `stream-numbers.4`'s mark from the new path, so gate 11 runs; it moves no other site of theirs. DESIGN, stage D: `stream-numbers.16`. The client page: `stream-numbers.1`, `.2`, `.3`, `.14`, the writer's halves of `.6`, `.9` and `client-sessions.7`, `route-smart.2`, `error-shape.1`, and `positions.1` (`flow`). The server page: `stream-numbers.15`, `client-sessions.5`, `links.1`, `hold.1`'s server half, `system-resources.1`.
 
 ---
 
