@@ -1943,6 +1943,88 @@ mod tests {
         assert!(ends > 0 && seeds > 0, "{ends} ENDs");
     }
 
+    /// A local reader's end, a take's kind 11 item, ends its watch: a log
+    /// reader of a resource the server has not opened ends `retry` at once,
+    /// and the world drops the reader and counts the end. No seed reaches
+    /// it: a seed's readers read `orders`, which every life opens first.
+    #[test]
+    fn a_local_reader_s_end_ends_its_watch() {
+        let cfg = FullConfig::SOLO;
+        let mut e = Exec::new(FullWorld::new(cfg));
+        let mut d = Driver::new(cfg);
+        e.begin(1, Chaos { ticks: 40, ..Chaos::CALM });
+        d.reset(1);
+        while e.world().servers[0].numbers.is_empty() {
+            match e.step() {
+                crate::exec::Outside::End => panic!("server 0 never opened its resources"),
+                o => d.on(&mut e, o),
+            }
+        }
+        let id = resource_id(PROJECT, "nowhere");
+        let zero = wire::Version::new(0, 0).expect("version 0");
+        let mut m = Vec::new();
+        wire::flow::put_sub(&mut m, 9, &id, wire::flow::WHOLE, wire::flow::LOG, 0, &[(0, zero)], None)
+            .expect("a SUB writes");
+        let call = |e: &mut Exec<FullWorld>, ev: &Event<'_>| {
+            let mut bytes = Vec::new();
+            wire::tape::put_event(&mut bytes, ev);
+            let mut buf = Vec::new();
+            e.act(|w, out| w.line(0, &bytes, &mut buf, out)).expect("the line takes the call")
+        };
+        let _ = call(&mut e, &Event::Sub { link: 0, message: &m });
+        assert!(e.world().readers.contains_key(&(0, 9)), "the SUB starts a watch");
+        while call(&mut e, &Event::Take { room: 1 << 16 }) > 0 {}
+        assert!(!e.world().readers.contains_key(&(0, 9)), "the reader's end ends its watch");
+        assert_eq!(e.world().counters.local_ends, 1);
+    }
+
+    /// A cut of a server's peers ends its member links at once and keeps
+    /// its client links; no member link opens while it lasts, and when it
+    /// ends the lower server of each pair dials again. The chaos draws only
+    /// plain cuts.
+    #[test]
+    fn a_peers_cut_ends_member_links_and_keeps_client_links() {
+        let cfg = FullConfig::BASE;
+        let mut e = Exec::new(FullWorld::new(cfg));
+        let mut d = Driver::new(cfg);
+        e.begin(1, Chaos { ticks: 200, ..Chaos::CALM });
+        d.reset(1);
+        // Server 0's links up, as member links and as client links.
+        let up = |w: &FullWorld, member: bool| {
+            let s = &w.servers[0];
+            s.upped
+                .iter()
+                .filter(|nl| s.ends.get(nl).and_then(|wl| w.links.get(wl)).is_some_and(|l| l.member == member))
+                .count()
+        };
+        while up(e.world(), true) < 2 || up(e.world(), false) == 0 {
+            match e.step() {
+                crate::exec::Outside::End => panic!("server 0 never had both member links and a client link up"),
+                o => d.on(&mut e, o),
+            }
+        }
+        let clients = up(e.world(), false);
+        let until = e.now() + 6;
+        e.cut_peers_now(0, until);
+        assert_eq!(up(e.world(), true), 0, "the member links ended at once");
+        assert_eq!(up(e.world(), false), clients, "the client links stayed");
+        let member_link =
+            |w: &FullWorld| w.links.values().any(|l| l.member && l.ends.iter().any(|x| x.endpoint() == 0));
+        while e.now() < until {
+            match e.step() {
+                crate::exec::Outside::End => panic!("the run ended in the cut"),
+                o => d.on(&mut e, o),
+            }
+            assert!(!member_link(e.world()), "no member link of server 0 while its peers are cut");
+        }
+        while up(e.world(), true) < 2 {
+            match e.step() {
+                crate::exec::Outside::End => panic!("server 0's member links never came back"),
+                o => d.on(&mut e, o),
+            }
+        }
+    }
+
     /// The log feed gives way to inputs waiting once `past_cap` bytes of
     /// `Past` have gone in a row, and `world` holds it: a reader from 0
     /// below a ring of one byte, made when the log holds batches, with
