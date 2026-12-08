@@ -86,7 +86,8 @@ impl Journal {
     /// The `journal` monitor's check of one fact's pointer (server/DESIGN.md
     /// 5.2): the entries that hold a batch, in order, are the rows from
     /// `first` on, each of this resource, group and index, with these bytes;
-    /// a fact with no batch names 0.
+    /// a fact with no batch names 0. Its text names what differs: the row's
+    /// group and index, or its bytes.
     ///
     /// # Errors
     /// What is wrong, in words.
@@ -103,11 +104,14 @@ impl Journal {
             let Some(row) = self.row(chain) else {
                 return Err(format!("index {index} names chain {chain}, which holds no row"));
             };
-            if row.resource != resource || row.group != group || row.index != index || row.bytes != bytes {
+            if row.resource != resource || row.group != group || row.index != index {
                 return Err(format!(
                     "index {index} names chain {chain}, the row of group {} index {}",
                     row.group, row.index
                 ));
+            }
+            if row.bytes != bytes {
+                return Err(format!("index {index} names chain {chain}, whose row holds other bytes than the batch"));
             }
         }
         if !any && first != 0 {
@@ -155,6 +159,11 @@ mod tests {
         assert!(j.names([1; 16], 0, 5, es.iter().copied()).is_err(), "past the last row");
         assert!(j.names([1; 16], 1, 2, [(2, &b"x"[..])].into_iter()).is_ok());
         assert!(j.names([1; 16], 1, 2, [(3, &b"x"[..])].into_iter()).is_err(), "another index");
+        assert_eq!(
+            j.names([1; 16], 1, 2, [(2, &b"xy"[..])].into_iter()),
+            Err(String::from("index 2 names chain 2, whose row holds other bytes than the batch")),
+            "the row's own group and index, other bytes"
+        );
         assert!(j.names([1; 16], 0, 0, [(1, &b""[..])].into_iter()).is_ok(), "Raft's own entry");
         assert!(j.names([1; 16], 0, 1, [(1, &b""[..])].into_iter()).is_err(), "no batch, a chain");
     }
