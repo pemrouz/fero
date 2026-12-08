@@ -2150,7 +2150,9 @@ mod tests {
     /// (server/DESIGN.md 2.1, at S4a's recheck fixes): an `Apply` handed
     /// Node with a pointer past the journal's last row fails the seed.
     #[test]
-    #[should_panic(expected = "monitor: journal: server 0 group")]
+    #[should_panic(
+        expected = "monitor: journal: server 0 group 0: an apply: index 4 names chain 4, which holds no row"
+    )]
     fn journal_reads_the_pointer_of_the_apply_node_takes() {
         let cfg = FullConfig::SOLO;
         let mut e = Exec::new(FullWorld::new(cfg));
@@ -2177,7 +2179,9 @@ mod tests {
     /// where its Raft knows one, fails the seed at the end of the server's
     /// next tick.
     #[test]
-    #[should_panic(expected = "monitor: leader: server 0 group")]
+    #[should_panic(
+        expected = "monitor: leader: server 0 group 0: Node was last told Some((1, None)), Raft says (1, Some(0))"
+    )]
     fn leader_reads_the_fact_8_node_takes() {
         let cfg = FullConfig::SOLO;
         let mut e = Exec::new(FullWorld::new(cfg));
