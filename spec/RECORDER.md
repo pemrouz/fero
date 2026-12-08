@@ -117,7 +117,7 @@ impl Tape {
 |---|---|---|
 | A frame from a client or member link: `PING`, `ASK`, `ANSWER`, `SUB`, `END`; from 1b the Raft verbs. A `HELLO` in a frame is a second one, which closes the link (the server page 2.11) | 1a, 1b | 1, frame received: the link and the whole frame; a frame's batches by pointer (2.3) |
 | A link up or down (`NodeIn::LinkUp`, `LinkDown`); the peer's first `HELLO` comes in link up | 1a, 1b | 9, with the peer's `HELLO`, whose role is the link's member flag; 10 |
-| A tick: the world's time in 1a, the steady and wall clocks in 1b | 1a, 1b | 3. In 1a both clocks are world time (the server page 2.2), so writer time is on the tape |
+| A tick: the world's time in 1a, the steady and wall clocks in 1b | 1a, 1b | 3. In 1a the wall clock is world time (the server page 2.2), so writer time is on the tape; *as built at the server's S4a* (its 2.1, "Time"), the steady clock is the tick since the world began, in nanoseconds, not world time |
 | A Raft fact: appended, committed, an entry to apply, gained with its tail, lost, dropped, cut, the leader known | 1a, a stand-in (pick 5) | 18, new (TE3): the entries by pointer |
 | Bytes a link sent (`NodeIn::Sent`, for `flow`'s queue) | 1a; 1b by 7.2 item 2 | 20, new (TE2) |
 | The log read below the ring: `LogFrom` and each `Past` Node feeds `flow` (the server page 2.11; V5-49 item 4) | 1a, 1b | 21, new (TE9): a `Past`'s batch by pointer |
