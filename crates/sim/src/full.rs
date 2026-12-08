@@ -1422,11 +1422,12 @@ impl FullWorld {
         }
     }
 
-    /// The tick of the last wake Node set in a server's life, if any: each
-    /// wake owes a turn (`world`).
+    /// The last tick a wake of Node's was owed a turn in a server's life,
+    /// if any, at tick `now`: a wake still owed counts as owed at `now`
+    /// (`world`).
     #[must_use]
-    pub fn last_wake(&self, server: u32) -> Option<u32> {
-        self.monitor.last_wake(server)
+    pub fn last_owed(&self, server: u32, now: u32) -> Option<u32> {
+        self.monitor.last_owed(server, now)
     }
 
     /// The open asks the monitors still hold, for the end of a seed.

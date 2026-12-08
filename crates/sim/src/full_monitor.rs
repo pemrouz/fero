@@ -90,8 +90,9 @@ struct Life {
     /// The tick phase 8 gave the server a turn, until the turn's first take
     /// pays it.
     turn: Option<u32>,
-    /// The tick of the last wake Node set in this life.
-    last_wake: Option<u32>,
+    /// The last tick a wake of Node's was owed a turn in this life: the
+    /// tick it was set, or a server tick that found it still owed.
+    last_owed: Option<u32>,
 }
 
 /// What the `leader` monitor knows of one copy in one life.
@@ -331,13 +332,18 @@ impl Monitor {
     pub fn woke(&mut self, server: u32, now: u32) {
         let life = self.lives.entry(server).or_default();
         let _ = life.woken.get_or_insert(now);
-        life.last_wake = Some(now);
+        life.last_owed = Some(now);
     }
 
-    /// The tick of the last wake Node set in the server's life, if any.
+    /// The last tick a wake of Node's was owed a turn in the server's life,
+    /// if any, at tick `now`: a wake still owed counts as owed at `now`.
     #[must_use]
-    pub fn last_wake(&self, server: u32) -> Option<u32> {
-        self.lives.get(&server).and_then(|l| l.last_wake)
+    pub fn last_owed(&self, server: u32, now: u32) -> Option<u32> {
+        let life = self.lives.get(&server)?;
+        if life.woken.is_some() || life.turn.is_some() {
+            return Some(now);
+        }
+        life.last_owed
     }
 
     /// Phase 8 of tick `now` asked whether `server` was woken, and the
@@ -378,7 +384,10 @@ impl Monitor {
     /// # Panics
     /// `monitor: world: ...` when either is still owed.
     pub fn turn_due(&mut self, server: u32, now: u32) {
-        let Some(life) = self.lives.get(&server) else { return };
+        let Some(life) = self.lives.get_mut(&server) else { return };
+        if life.woken.is_some() || life.turn.is_some() {
+            life.last_owed = Some(now);
+        }
         if let Some(at) = life.woken {
             assert!(
                 at + 2 > now,
@@ -761,13 +770,33 @@ mod tests {
         m.took(0);
         m.turn_due(0, 4);
         m.turns_ran();
-        assert_eq!((m.counts.turns, m.last_wake(0)), (1, Some(3)));
+        assert_eq!((m.counts.turns, m.last_owed(0, 4)), (1, Some(3)));
         m.woke(0, 5);
         m.asked(0, true, 5);
         m.life_ends(0);
         m.turn_due(0, 7);
         m.turns_ran();
-        assert_eq!((m.counts.turns, m.last_wake(0)), (1, None));
+        assert_eq!((m.counts.turns, m.last_owed(0, 7)), (1, None));
+    }
+
+    /// The readers' check at `finish` reads the last tick a wake was owed
+    /// a turn: the tick it was set, each server tick that found it still
+    /// owed, and the end while it is owed; a take pays it.
+    #[test]
+    fn a_wake_counts_as_owed_until_a_take_pays_it() {
+        let mut m = Monitor::default();
+        assert_eq!(m.last_owed(0, 9), None);
+        m.woke(0, 2);
+        assert_eq!(m.last_owed(0, 9), Some(9), "owed at the end");
+        m.turn_due(0, 3);
+        m.asked(0, true, 3);
+        m.lives.get_mut(&0).expect("a life").last_owed = None;
+        m.turn_due(0, 3);
+        assert_eq!(m.last_owed(0, 9), Some(9), "a turn given, not yet run");
+        m.took(0);
+        assert_eq!(m.last_owed(0, 9), Some(3), "the server tick that found it owed");
+        m.turn_due(0, 4);
+        assert_eq!(m.last_owed(0, 9), Some(3), "nothing owed at tick 4");
     }
 
     /// `node-asks`: a forwarded ask still open at the first `Tick` at or

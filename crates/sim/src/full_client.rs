@@ -890,8 +890,8 @@ pub fn heal_more(exec: &mut Exec<FullWorld>, d: &Driver, n: u32) {
 }
 
 /// `finish`: the world's rows and versions, with readers on the readers
-/// each server made still held and none left unmade where Node woke its
-/// main thread at or after they fell due, and no ask left open.
+/// each server made still held and none left unmade where a wake of
+/// Node's was owed a turn at or after they fell due, and no ask left open.
 ///
 /// # Panics
 /// A monitor's failure, by its name.
@@ -899,17 +899,22 @@ pub fn finish(exec: &mut Exec<FullWorld>, d: &Driver) -> Outcome {
     exec.world().finish(&d.acked());
     if d.readers {
         // A life's start sets its readers due; a turn at or after that tick
-        // makes them, and leaves none due. A wake at or after that tick
-        // owes such a turn. The one wake that gets no turn before the end
-        // is one the server's own turn sets in the last tick, after it made
-        // the readers. A server with no wake from that tick to the end gets
-        // no turn, and rightly makes none.
+        // makes them, and leaves none due. A wake owed a turn at or after
+        // that tick, set then or still owed then, owes such a turn: Node
+        // wakes its main thread again only after a take, so a server whose
+        // turns never come sets one wake and no more. The one wake still
+        // owed at the end with no tick left for its turn is one the
+        // server's own turn sets in the last tick, after it made the
+        // readers. A server with no wake owed from that tick to the end
+        // gets no turn, and rightly makes none; nor does one whose readers
+        // fall due at the end or after it, when no tick is left.
+        let end = exec.now();
         for (k, due) in (0..).zip(&d.reader_at) {
-            match (*due, exec.world().last_wake(k)) {
+            match (*due, exec.world().last_owed(k, end)) {
                 (None, _) => exec.world().holds_readers(k, d.cfg.resources[0]),
-                (Some(at), Some(woke)) => assert!(
-                    woke < at,
-                    "monitor: flow: server {k}'s readers fell due at tick {at}, Node woke its main thread at tick {woke}, and they were never made"
+                (Some(at), Some(owed)) => assert!(
+                    at >= end || owed < at,
+                    "monitor: flow: server {k}'s readers fell due at tick {at}, a wake was owed a turn at or after it, and they were never made"
                 ),
                 (Some(_), None) => {}
             }
