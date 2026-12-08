@@ -179,8 +179,9 @@ Node with its groups and `flow`, a Raft drive, links that carry Node's frames) u
 driver and its scripted clients, the stand-ins for `world/run.ts` and the TypeScript client. The
 configurations are `base` and `solo`, writes only. One line a seed, `<config> <seed> <events>
 <hash> heal <n> crashes <n> cuts <n> lost <n> gains <n>`, then `ok full <config>: <count> seeds`,
-with `, <id> off` and `, readers` when those dials are given; a
-red seed stops the run with `FAIL full <config> seed <s>: <the monitor's message>` and exit code 1.
+with `, <id> off` and `, readers` when those dials are given. `lost` counts the link messages the
+world dropped, lost by the chaos or not deliverable, and `gains` the leads gained. A red seed stops
+the run with `FAIL full <config> seed <s> tick <t>: <the monitor's message>` and exit code 1.
 `--plant <id>` switches one rule off before each Node step. `--readers` gives each life local
 readers (call 3) and a ring capped at one byte, which keeps one batch, so they are fed the log
 below it. On its error stream it

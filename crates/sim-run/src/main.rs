@@ -1682,7 +1682,8 @@ fn line(seed: u64, o: Outcome) {
 /// `full <config> <start> <count> [--plant <id>] [--readers]`: seeds of the
 /// full-stack world (server/DESIGN.md 2.1, as built at S4a) under the Rust
 /// driver. One seed line each, `<config> <seed> <events> <hash> heal <n>`
-/// and the chaos drawn, then `ok full <config>: <count> seeds`. On its error
+/// and the chaos drawn, then [`full_ok`]'s line; a red seed stops the run
+/// with [`full_red`]'s line, which names the tick it reached. On its error
 /// stream: the sums, and the Rust half's share of the drain (7.1 risk 1),
 /// provisional on any box but the quiet machine: outside steps and Node
 /// steps a seed, and native time a seed.
@@ -1726,7 +1727,7 @@ fn full(args: &[String]) -> ExitCode {
                 events += o.events;
             }
             Err(p) => {
-                println!("FAIL full {name} seed {seed}: {}", panic_text(p.as_ref()));
+                println!("{}", full_red(name, seed, exec.now(), &panic_text(p.as_ref())));
                 return ExitCode::from(1);
             }
         }
@@ -1740,10 +1741,22 @@ fn full(args: &[String]) -> ExitCode {
         events / n,
         micros / n
     );
+    println!("{}", full_ok(name, count, plant, readers));
+    ExitCode::SUCCESS
+}
+
+/// The last line of a `full` run that ends green: the configuration, the
+/// count, and the dials it ran with, so a recorded run says which it was.
+fn full_ok(name: &str, count: u64, plant: Option<&str>, readers: bool) -> String {
     let off = plant.map(|id| format!(", {id} off")).unwrap_or_default();
     let readers = if readers { ", readers" } else { "" };
-    println!("ok full {name}: {count} seeds{off}{readers}");
-    ExitCode::SUCCESS
+    format!("ok full {name}: {count} seeds{off}{readers}")
+}
+
+/// The line of a red seed of `full`: the tick it reached, and the first red
+/// monitor's text (server/DESIGN.md 2.1, "The seed line").
+fn full_red(name: &str, seed: u64, tick: u32, text: &str) -> String {
+    format!("FAIL full {name} seed {seed} tick {tick}: {text}")
 }
 
 fn main() -> ExitCode {
@@ -2176,6 +2189,14 @@ mod tests {
         let _ = catch_unwind(|| std::panic::panic_any(OWN));
         drop(std::panic::take_hook());
         assert!(SEEN.load(Ordering::Relaxed), "a mode replaced the test binary's panic hook");
+    }
+
+    #[test]
+    fn full_s_lines_name_the_dials_and_a_red_seed_s_tick() {
+        assert_eq!(full_ok("base", 3, None, false), "ok full base: 3 seeds");
+        assert_eq!(full_ok("base", 3, None, true), "ok full base: 3 seeds, readers");
+        assert_eq!(full_ok("solo", 1, Some("links.1"), true), "ok full solo: 1 seeds, links.1 off, readers");
+        assert_eq!(full_red("solo", 7, 41, "monitor: world: x"), "FAIL full solo seed 7 tick 41: monitor: world: x");
     }
 
     #[test]
