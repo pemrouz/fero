@@ -258,7 +258,7 @@ enum In {
     Frame { link: u32, bytes: Vec<u8> },
     Raft { resource: [u8; 16], group: u16, fact: RaftFact },
     LogFrom { link: u32, sub: u64, first: u64 },
-    Past { link: u32, sub: u64, index: u64, batch: Vec<u8>, chain: u64, group: ([u8; 16], u16) },
+    Past { link: u32, sub: u64, index: u64, batch: Vec<u8>, chain: u64 },
 }
 
 /// One server.
@@ -527,6 +527,7 @@ impl FullWorld {
     /// its monitors, then what it handed out.
     fn node_step(&mut self, server: u32, input: NodeIn<'_>, room: u64, out: &mut Out<'_, Msg>) {
         self.arm();
+        self.told(server, &input);
         let kind = kind_of(&input);
         let seen = seen(&input);
         let roles: BTreeMap<u32, Role> = {
@@ -691,8 +692,7 @@ impl FullWorld {
             let e =
                 disk.entry(next).unwrap_or_else(|| panic!("monitor: world: the log lacks entry {next} below a feed"));
             let chain = if e.data.is_empty() { 0 } else { self.journals[ix(server)].chain_of(id, f.group, next) };
-            let group = (id, f.group);
-            return Some(In::Past { link: f.link, sub: f.sub, index: next, batch: e.data, chain, group });
+            return Some(In::Past { link: f.link, sub: f.sub, index: next, batch: e.data, chain });
         }
         None
     }
@@ -712,11 +712,44 @@ impl FullWorld {
                 let read = LogRead::From { first, cut: &[] };
                 self.node_step(server, NodeIn::Log { link, sub, read }, 64, out);
             }
-            In::Past { link, sub, index, batch, chain, group: (id, group) } => {
-                self.pointer(server, "a log read", (id, group, chain), core::iter::once((index, &batch[..])));
+            In::Past { link, sub, index, batch, chain } => {
                 let read = LogRead::Past { index, batch: &batch, chain };
                 self.node_step(server, NodeIn::Log { link, sub, read }, 64 + len64(&batch), out);
             }
+        }
+    }
+
+    /// The `journal` and `leader` monitors, on the input Node is about to
+    /// take, as it takes it (server/DESIGN.md 2.1 and 5.2; at S4a's recheck
+    /// fixes): each Raft fact in a copy's order, each journal pointer of an
+    /// `Apply`, a tail or a `Past`, a `Past`'s group read from Node's own
+    /// feed of that reader.
+    fn told(&mut self, server: u32, input: &NodeIn<'_>) {
+        match input {
+            NodeIn::Raft { resource, group, fact } => {
+                let at = |first: u64| (*resource, *group, first);
+                self.monitor.fact(server, (*resource, *group), fact);
+                match fact {
+                    Fact::Apply { entry, first } => {
+                        self.pointer(server, "an apply", at(*first), core::iter::once((entry.index, entry.data)));
+                    }
+                    Fact::Gained { tail, first, .. } | Fact::Dropped { tail, first, .. } => {
+                        self.pointer(server, "a tail", at(*first), tail.iter().map(|e| (e.index, e.data)));
+                    }
+                    _ => {}
+                }
+            }
+            NodeIn::Log { link, sub, read: LogRead::Past { index, batch, chain } } => {
+                let s = &self.servers[ix(server)];
+                let feed = s.node.as_ref().and_then(|n| n.feeds().find(|f| f.link == *link && f.sub == *sub));
+                let f = feed.unwrap_or_else(|| {
+                    panic!("monitor: journal: server {server}: a log read for reader {sub} on link {link}, which Node feeds no log")
+                });
+                let id = *s.numbers.get(&f.resource).expect("a feed of a resource open");
+                let group = f.group;
+                self.pointer(server, "a log read", (id, group, *chain), core::iter::once((*index, *batch)));
+            }
+            _ => {}
         }
     }
 
@@ -735,19 +768,9 @@ impl FullWorld {
         }
     }
 
-    /// A Raft fact, as Node's input.
+    /// A Raft fact, as Node's input. The `journal` and `leader` monitors
+    /// read it as Node takes it, in [`FullWorld::node_step`].
     fn fact(&mut self, server: u32, resource: [u8; 16], group: u16, f: &RaftFact, out: &mut Out<'_, Msg>) {
-        self.monitor.fact(server, (resource, group), f);
-        let at = |first: u64| (resource, group, first);
-        match f {
-            RaftFact::Apply { entry, first } => {
-                self.pointer(server, "an apply", at(*first), core::iter::once((entry.index, &entry.data[..])));
-            }
-            RaftFact::Gained { tail, first, .. } | RaftFact::Dropped { tail, first, .. } => {
-                self.pointer(server, "a tail", at(*first), tail.iter().map(|e| (e.index, &e.data[..])));
-            }
-            _ => {}
-        }
         let (fact, room) = match f {
             RaftFact::Appended { index, term } => (Fact::Appended { index: *index, term: *term }, 64),
             RaftFact::Committed { index } => (Fact::Committed { index: *index }, 64),
@@ -2120,6 +2143,61 @@ mod tests {
             assert_eq!(trap[1], last, "server {s}: the row's length before the step is where its last record starts");
             assert!(trap[1] < len64(t) && len64(t) <= trap[2], "{trap:?} {}", len64(t));
         }
+    }
+
+    /// `journal` reads the pointer of the `Apply` Node takes, at its step,
+    /// not the drive's fact before the world turns it into Node's input
+    /// (server/DESIGN.md 2.1, at S4a's recheck fixes): an `Apply` handed
+    /// Node with a pointer past the journal's last row fails the seed.
+    #[test]
+    #[should_panic(expected = "monitor: journal: server 0 group")]
+    fn journal_reads_the_pointer_of_the_apply_node_takes() {
+        let cfg = FullConfig::SOLO;
+        let mut e = Exec::new(FullWorld::new(cfg));
+        let mut d = Driver::new(cfg);
+        e.begin(1, cfg.chaos);
+        d.reset(1);
+        while e.world().journals[0].is_empty() {
+            match e.step() {
+                crate::exec::Outside::End => panic!("no batch saved"),
+                o => d.on(&mut e, o),
+            }
+        }
+        let chain = e.world().journals[0].len();
+        let row = e.world().journals[0].row(chain).cloned().expect("the last row");
+        e.act(|w, out| {
+            let entry = Entry { index: row.index, term: 1, data: &row.bytes };
+            let fact = Fact::Apply { entry, first: chain + 1 };
+            w.node_step(0, raft_in(row.resource, row.group, fact), 1024, out);
+        });
+    }
+
+    /// `leader` reads the fact 8 Node takes, at its step (server/DESIGN.md
+    /// 2.1, at S4a's recheck fixes): Node handed fact 8 with no leader,
+    /// where its Raft knows one, fails the seed at the end of the server's
+    /// next tick.
+    #[test]
+    #[should_panic(expected = "monitor: leader: server 0 group")]
+    fn leader_reads_the_fact_8_node_takes() {
+        let cfg = FullConfig::SOLO;
+        let mut e = Exec::new(FullWorld::new(cfg));
+        let mut d = Driver::new(cfg);
+        e.begin(1, Chaos { ticks: 100, ..Chaos::CALM });
+        d.reset(1);
+        let led = |w: &FullWorld| w.servers[0].copies.first().is_some_and(|c| c.raft_word().1 == Some(0));
+        while !led(e.world()) {
+            match e.step() {
+                crate::exec::Outside::End => panic!("server 0 never led"),
+                o => d.on(&mut e, o),
+            }
+        }
+        d.run_to_end(&mut e);
+        let c = &e.world().servers[0].copies[0];
+        let ((resource, group), (term, _)) = (c.group(), c.raft_word());
+        e.act(|w, out| {
+            w.node_step(0, raft_in(resource, group, Fact::Leader { term, leader: None }), 64, out);
+            w.tick(0, out);
+        });
     }
 
     /// A restart points its server's row of the trap table at the new

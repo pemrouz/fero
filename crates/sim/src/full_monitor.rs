@@ -20,26 +20,26 @@
 //! - `leader`: a copy's first facts are fact 8, with its disk's term and no
 //!   leader, then `Committed` with its disk's commit index; after each
 //!   server tick, the last fact 8 given each copy is what its Raft knows.
+//!   It reads each fact as Node takes it.
 //! - `node-asks`: each write or hint Node reads on a client link gets one
 //!   `ANSWER` on that link, unless the link goes first; a forwarded one gets
 //!   it by the first `Tick` at or past its deadline; no `ANSWER` on a client
 //!   link answers an ask that is not open.
 //! - `raft`: the model's [`RaftMonitor`], on each `Apply` and each gain.
 //! - `journal`: each journal pointer a Raft fact or a log read hands Node
-//!   names the rows of its batches. The world's (`full.rs`), since it holds
-//!   the journals.
+//!   names the rows of its batches, read on the input Node takes. The
+//!   world's (`full.rs`), since it holds the journals.
 //! - `flow`: `Node::faults()` stays empty. Its watch of local readers is
 //!   the world's (`full.rs`), since it reads the disks.
 //!
 //! `finish` is the world's own, at the end of a seed (`full.rs`).
 
-use crate::full_drive::RaftFact;
 use crate::lead_monitor::RaftMonitor;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use kernel::{Node, NodeOut, BAD_SHAPE, WRONG_PROJECT};
+use kernel::{Fact, Node, NodeOut, BAD_SHAPE, WRONG_PROJECT};
 use wire::answer::answer;
 use wire::ask::AskKind;
 use wire::frame::{self, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB};
@@ -273,21 +273,21 @@ impl Monitor {
         }
     }
 
-    /// A Raft fact the world hands a copy's Node (`leader`): its first two
-    /// are fact 8, with its disk's term and no leader, then `Committed` with
-    /// its disk's commit index.
+    /// A Raft fact a copy's Node takes (`leader`), as it takes it: its
+    /// first two are fact 8, with its disk's term and no leader, then
+    /// `Committed` with its disk's commit index.
     ///
     /// # Panics
     /// `monitor: leader: ...` when they are not, or for a copy not started.
-    pub fn fact(&mut self, server: u32, (resource, group): ([u8; 16], u16), f: &RaftFact) {
+    pub fn fact(&mut self, server: u32, (resource, group): ([u8; 16], u16), f: &Fact<'_>) {
         let life = self.lives.entry(server).or_default();
         let Some(t) = life.copies.get_mut(&(resource, group)) else {
             panic!("monitor: leader: server {server} group {group}: a fact for a copy not started: {f:?}");
         };
         let (term, commit) = t.start;
         let ok = match t.given {
-            0 => *f == RaftFact::Leader { term, leader: None },
-            1 => *f == RaftFact::Committed { index: commit },
+            0 => *f == Fact::Leader { term, leader: None },
+            1 => *f == Fact::Committed { index: commit },
             _ => true,
         };
         assert!(
@@ -299,7 +299,7 @@ impl Monitor {
             self.counts.starts += 1;
         }
         t.given += 1;
-        if let RaftFact::Leader { term, leader } = f {
+        if let Fact::Leader { term, leader } = f {
             t.last = Some((*term, *leader));
         }
     }
