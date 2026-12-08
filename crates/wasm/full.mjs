@@ -299,7 +299,10 @@ for (const name of names) {
     } catch (e) {
       const len = x.p2_panic_len()
       const text = len > 0 ? new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.p2_panic_ptr(), len)) : String(e)
-      console.log(`FAIL full ${name} seed ${seed}: ${text}`)
+      // By steps, world time was read at each outside step: the seed failed
+      // at that step's tick or in the next, before its next outside step.
+      const after = mode === 'steps' && lastNow > 0n ? ` after tick ${lastNow - START_MS}` : ''
+      console.log(`FAIL full ${name} seed ${seed}${after}: ${text}`)
       red++
       // A trap leaves the instance spent.
       x = instance()

@@ -81,8 +81,11 @@ and that each life's seed is the one the world draws. In `steps` with `solo` it 
 client exports on a `solo` seed of its own: a dial, the up and the server's `HELLO` read through
 `full_next`, a first frame of a `HELLO` and a `PING` that keeps the link up, a close and a dial
 again on the same link number, and a take on a server down, which gives -1; it prints `ok client
-calls`. A red seed prints `FAIL full <config> seed <s>: <text>`, with no tick, since a trap
-leaves the world unreadable. [full-compare.sh](full-compare.sh) builds both, runs seeds 1 to
+calls`. A red seed prints `FAIL full <config> seed <s>: <text>`. With the Rust driver inside it
+names no tick: a trap stops the module in the middle of a call, and the world is not read after
+it, since its exports borrow it and the trap leaves it borrowed. By steps it prints `after tick
+<t>` before the text: the tick of the last outside step, whose world time the runner read, since
+the seed failed then or in the next tick, before its next outside step. [full-compare.sh](full-compare.sh) builds both, runs seeds 1 to
 `COUNT` (100) of each configuration native, as WASM and as WASM by steps, and wants every line
 the same three times, no seed red and the client calls checked. It ends `ok wasm full compare: 200
 seeds, base and solo 1 to 100, native, WASM and WASM by steps lines equal; ok client calls: solo
