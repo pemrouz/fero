@@ -76,10 +76,17 @@ its symbol, with the same reason as the others.
 `sim-run full` prints: with the Rust driver inside (`seed`), or driven from JavaScript one
 outside step at a time (`steps`: the opens and the takes through `full_line`, the clients by
 the stand-in, then the heal), checking that the trap table stays at one address across seeds and
-configurations. [full-compare.sh](full-compare.sh) builds both, runs seeds 1 to `COUNT` (100)
-of each configuration native, as WASM and as WASM by steps, and wants every line the same three
-times and no seed red. It ends `ok wasm full compare: 200 seeds, base and solo 1 to 100, native,
-WASM and WASM by steps lines equal`.
+configurations, that each life's tape comes out whole, that world time reads back as the world's
+and that each life's seed is the one the world draws. In `steps` with `solo` it also checks the
+client exports on a `solo` seed of its own: a dial, the up and the server's `HELLO` read through
+`full_next`, a first frame of a `HELLO` and a `PING` that keeps the link up, a close and a dial
+again on the same link number, and a take on a server down, which gives -1; it prints `ok client
+calls`. A red seed prints `FAIL full <config> seed <s>: <text>`, with no tick, since a trap
+leaves the world unreadable. [full-compare.sh](full-compare.sh) builds both, runs seeds 1 to
+`COUNT` (100) of each configuration native, as WASM and as WASM by steps, and wants every line
+the same three times, no seed red and the client calls checked. It ends `ok wasm full compare: 200
+seeds, base and solo 1 to 100, native, WASM and WASM by steps lines equal; ok client calls: solo
+seed <n>`.
 
     sh crates/wasm/full-compare.sh
 
