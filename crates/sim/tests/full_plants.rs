@@ -19,8 +19,9 @@ const PLANTS: [(&str, &str, &str); 9] = [
     // N1, on `base` though 4.2 names `leader`: a copy dropped, not
     // refused, is an ask open when the seed ends.
     ("route-forward.1", "node-asks", "with no answer at the end"),
-    // N4: a copy forwarded again has no answer by its deadline.
-    ("client-sessions.14", "node-asks", "has no answer at its deadline"),
+    // N4: a copy forwarded again, caught by `frames`' forwarded-once
+    // check (before it, by `node-asks`' deadline).
+    ("client-sessions.14", "frames", "a copy it forwarded before"),
     // The kernel's site: a leader's answers go before their commit.
     ("writer-judging.10", "finish", "told `done` at"),
 ];

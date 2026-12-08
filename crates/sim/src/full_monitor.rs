@@ -7,8 +7,9 @@
 //!   its `where`; each batch a Node proposes reads strictly; a frame a
 //!   server must refuse closes its link in that step, and one it must take
 //!   keeps it, with its asks in their legal form; an `ASK` that came on a
-//!   member link never goes out on one (one member hop); a Node never holds
-//!   two member links up to one peer.
+//!   member link never goes out on one (one member hop), and a copy goes
+//!   out on a member link at most once in a life (forwarded once); a Node
+//!   never holds two member links up to one peer.
 //! - `world`: a `LinkUp` whose `HELLO` names another project closes its
 //!   link in that step; the world's own inputs tell Node the truth: each
 //!   `Sent` gives the bytes Node handed out on its link since the last, as
@@ -67,6 +68,9 @@ struct Life {
     open: BTreeMap<(u32, u64), Open>,
     /// The keys of asks that came on a member link.
     hops: BTreeSet<HopKey>,
+    /// The keys of the copies sent on a member link: a client's copy is
+    /// forwarded once (server/DESIGN.md 2.5, step 6).
+    forwarded: BTreeSet<HopKey>,
     /// Member links up, each its peer's member id.
     members: BTreeMap<u32, [u8; 16]>,
     /// Bytes of `out.frames` handed out on each link the world knows, since
@@ -551,6 +555,10 @@ impl Monitor {
                                 "monitor: frames: server {server} sent on member link {link} an ask that came on one (one member hop): {k:?}, kind {:?}, after {input:?}",
                                 a.kind
                             );
+                            assert!(
+                                life.forwarded.insert(k),
+                                "monitor: frames: server {server} sent on member link {link} a copy it forwarded before (forwarded once): {k:?}, after {input:?}"
+                            );
                             for (l, n, rk) in &read_now {
                                 if *rk == k {
                                     if let Some(o) = life.open.get_mut(&(*l, *n)) {
@@ -669,6 +677,61 @@ mod tests {
         let g = Seen::Gained { resource: [7; 16], group: 1, term: 3 };
         step(&mut m, 0, &g, Vec::new());
         step(&mut m, 1, &g, Vec::new());
+    }
+
+    /// `node-asks`: a forwarded ask still open at the first `Tick` at or
+    /// past its deadline fails the seed, and not at a tick before it.
+    #[test]
+    #[should_panic(
+        expected = "monitor: node-asks: server 0 link 5: forwarded ask 7 has no answer at its deadline, 140 ms"
+    )]
+    fn node_asks_fails_a_forwarded_ask_open_at_its_deadline() {
+        let mut m = Monitor::default();
+        let o = Open { time_left: 40, forwarded: Some(Some(100)) };
+        m.lives.entry(0).or_default().open.insert((5, 7), o);
+        step(&mut m, 0, &Seen::Tick { ms: 139 }, Vec::new());
+        step(&mut m, 0, &Seen::Tick { ms: 140 }, Vec::new());
+    }
+
+    /// `frames`: a copy a Node sends on a member link twice in a life fails
+    /// the seed: a client's copy is forwarded once.
+    #[test]
+    #[should_panic(
+        expected = "monitor: frames: server 0 sent on member link 5 a copy it forwarded before (forwarded once)"
+    )]
+    fn frames_fails_a_copy_forwarded_twice() {
+        let mut f = Vec::new();
+        frame::begin(&mut f);
+        let head = wire::ask::AskHead {
+            ask: 0,
+            kind: AskKind::Write,
+            resource: [7; 16],
+            check: None,
+            stream: 1 << 40,
+            number: 1,
+            floor: 1,
+            copy: 0,
+            call_id: 1,
+            time_left: 40,
+            before: 0,
+            stage: 0,
+            path: wire::ask::NO_PATH,
+            count: 1,
+        };
+        let at = wire::ask::begin_ask(&mut f, &head);
+        let mut v = Vec::new();
+        wire::value::put_value(&mut v, &wire::value::Value::Int(1));
+        let row = [wire::change::Step::Text("p0"), wire::change::Step::Text("r")];
+        let none = wire::ask::Guard::None;
+        wire::ask::put_ask_write(&mut f, wire::change::Type::Update, &row, &[], None, Some(&v), none);
+        frame::end_message(&mut f, at, 0).expect("an ASK ends");
+        frame::seal(&mut f, frame::VERSION, &[]).expect("a frame seals");
+        let w = FullWorld::new(FullConfig::SOLO);
+        let mut m = Monitor::default();
+        let out = NodeOut { frames: vec![(5, f)], ..NodeOut::default() };
+        let node = w.node(0).expect("a server up");
+        m.step(0, &Seen::Other, false, &out, node, &|_| Some(Role::Member));
+        m.step(0, &Seen::Other, false, &out, node, &|_| Some(Role::Member));
     }
 
     /// `node-asks`: an `ANSWER` on a client link to an ask Node never read
