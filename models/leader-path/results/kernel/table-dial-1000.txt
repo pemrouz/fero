@@ -1,0 +1,24 @@
+# The table dial's check, run again over the kernel's record's whole block of seeds (the page's stage-D reading, point 4; this folder's README, "Point 3").
+# Each seed, 1 to 1,000, of each configuration on the model's path, with the table dial on, then off.
+# A line holds the seeds run, those whose events or trace hash differ, and the digest of the seeds with the dial on.
+# Run on 2026-12-08 with the runner as committed at 6679c2b, on one shared box with 4 cores. It judges nothing.
+# sim-run lead-dial --option kag-c0 --count 1000
+dial base kag-c0: 1000 seeds, 0 differ, digest f1532a2c73079d43
+dial lag kag-c0: 1000 seeds, 0 differ, digest 4bf81dc81358d944
+dial tail kag-c0: 1000 seeds, 0 differ, digest 771b3cd11b4fb779
+dial cut kag-c0: 1000 seeds, 0 differ, digest f587df9f6f8660c5
+dial links kag-c0: 1000 seeds, 0 differ, digest 94d9f99a25e22093
+dial calls kag-c0: 1000 seeds, 0 differ, digest 20ab705e1d7ff269
+dial free kag-c0: 1000 seeds, 0 differ, digest 0bd8d2b4f37b63a4
+dial listen kag-c0: 1000 seeds, 0 differ, digest 1842d1cb9ccdbeaf
+ok lead dial kag-c0: 8000 seeds, 0 differ
+# sim-run lead-dial --option ka-c0 --count 1000
+dial base ka-c0: 1000 seeds, 0 differ, digest 97fc39f1950ccfc8
+dial lag ka-c0: 1000 seeds, 0 differ, digest 60b016ba270b7e49
+dial tail ka-c0: 1000 seeds, 0 differ, digest 5c7c58139edc16e0
+dial cut ka-c0: 1000 seeds, 0 differ, digest ece1e0d1b3f0d453
+dial links ka-c0: 1000 seeds, 0 differ, digest 6986e812d39e425a
+dial calls ka-c0: 1000 seeds, 0 differ, digest f3f926826ed63bfc
+dial free ka-c0: 1000 seeds, 0 differ, digest 6848f7005b9d4bcd
+dial listen ka-c0: 1000 seeds, 0 differ, digest 86f1d3f5d8a2b2c4
+ok lead dial ka-c0: 8000 seeds, 0 differ
