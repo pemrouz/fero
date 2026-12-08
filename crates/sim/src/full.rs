@@ -1063,6 +1063,9 @@ impl FullWorld {
         let local = if let LineCall::Sub { message, .. } = &call { Some(message.to_vec()) } else { None };
         let took = matches!(call, LineCall::Take(_));
         let filled = matches!(call, LineCall::Take(_) | LineCall::Read { .. });
+        if took {
+            self.monitor.took(server);
+        }
         self.node_step(server, NodeIn::Line(call), room_for(len64(event)), out);
         let result = self.servers[ix(server)].out.line;
         buf.clear();
@@ -1353,6 +1356,7 @@ impl FullWorld {
     /// Each acked write is its resource's name, its row key's bytes and
     /// its version.
     pub fn finish(&self, acked: &[(String, Vec<u8>, wire::Version)]) {
+        self.monitor.turns_ran();
         let mut rows: BTreeMap<([u8; 16], u16), Rows> = BTreeMap::new();
         for k in 0..self.cfg.servers {
             let s = &self.servers[ix(k)];
@@ -1416,6 +1420,13 @@ impl FullWorld {
                 "monitor: flow: server {server} made its readers of {name} and holds none of group {group} at the end"
             );
         }
+    }
+
+    /// The tick of the last wake Node set in a server's life, if any: each
+    /// wake owes a turn (`world`).
+    #[must_use]
+    pub fn last_wake(&self, server: u32) -> Option<u32> {
+        self.monitor.last_wake(server)
     }
 
     /// The open asks the monitors still hold, for the end of a seed.
@@ -1701,7 +1712,7 @@ impl World for FullWorld {
 
     fn woken(&mut self, server: u32) -> bool {
         let woken = core::mem::take(&mut self.servers[ix(server)].woke);
-        self.monitor.asked(server, woken);
+        self.monitor.asked(server, woken, self.now);
         woken
     }
 

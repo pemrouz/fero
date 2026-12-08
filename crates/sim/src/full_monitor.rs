@@ -16,7 +16,9 @@
 //!   counted here from `out.frames`, every link with bytes handed out gets
 //!   one before the next `Tick`, and no `Past` goes before another input
 //!   waiting once `past_cap` bytes of `Past` have gone in a row; and each
-//!   wake Node sets gets its server a turn by the end of the next tick.
+//!   wake Node sets gets its server a turn by the end of the next tick, a
+//!   turn counted only when it runs: by the server's first take after
+//!   phase 8 gave it, before the server's next tick.
 //! - `leader`: a copy's first facts are fact 8, with its disk's term and no
 //!   leader, then `Committed` with its disk's commit index; after each
 //!   server tick, the last fact 8 given each copy is what its Raft knows.
@@ -85,6 +87,11 @@ struct Life {
     copies: BTreeMap<([u8; 16], u16), Told>,
     /// The tick of the first wake Node set since the server's last turn.
     woken: Option<u32>,
+    /// The tick phase 8 gave the server a turn, until the turn's first take
+    /// pays it.
+    turn: Option<u32>,
+    /// The tick of the last wake Node set in this life.
+    last_wake: Option<u32>,
 }
 
 /// What the `leader` monitor knows of one copy in one life.
@@ -177,7 +184,7 @@ pub struct Counts {
     pub leaders: u64,
     /// Copies whose first two facts were checked.
     pub starts: u64,
-    /// Turns given for a wake Node set, checked against it.
+    /// Turns phase 8 gave, each paid by its first take.
     pub turns: u64,
 }
 
@@ -322,16 +329,25 @@ impl Monitor {
     /// Node set `out.wake` in a step at tick `now` (`world`): its server
     /// owes a turn.
     pub fn woke(&mut self, server: u32, now: u32) {
-        let _ = self.lives.entry(server).or_default().woken.get_or_insert(now);
+        let life = self.lives.entry(server).or_default();
+        let _ = life.woken.get_or_insert(now);
+        life.last_wake = Some(now);
     }
 
-    /// Phase 8 asked whether `server` was woken, and the world said `woken`
-    /// (`world`): a wake Node set before the ask must say yes, and a turn
-    /// pays it.
+    /// The tick of the last wake Node set in the server's life, if any.
+    #[must_use]
+    pub fn last_wake(&self, server: u32) -> Option<u32> {
+        self.lives.get(&server).and_then(|l| l.last_wake)
+    }
+
+    /// Phase 8 of tick `now` asked whether `server` was woken, and the
+    /// world said `woken` (`world`): a wake Node set before the ask must
+    /// say yes. A yes leaves the turn owed until its first take
+    /// ([`Monitor::took`]): phase 8's word alone pays nothing.
     ///
     /// # Panics
     /// `monitor: world: ...` when the world says no to a wake owed.
-    pub fn asked(&mut self, server: u32, woken: bool) {
+    pub fn asked(&mut self, server: u32, woken: bool, now: u32) {
         let life = self.lives.entry(server).or_default();
         if let Some(at) = life.woken {
             assert!(
@@ -341,21 +357,53 @@ impl Monitor {
         }
         if woken {
             life.woken = None;
-            self.counts.turns += 1;
+            life.turn = Some(now);
+        }
+    }
+
+    /// The server's main thread takes (call 2) (`world`): the first take
+    /// after phase 8 gave a turn is that turn, running, and pays it.
+    pub fn took(&mut self, server: u32) {
+        if let Some(life) = self.lives.get_mut(&server) {
+            if life.turn.take().is_some() {
+                self.counts.turns += 1;
+            }
         }
     }
 
     /// A server's tick at `now` (`world`): a wake owed since before the
-    /// last tick has had its phase 8.
+    /// last tick has had its phase 8, and a turn phase 8 gave in a tick
+    /// before has run.
     ///
     /// # Panics
-    /// `monitor: world: ...` when one is still owed.
+    /// `monitor: world: ...` when either is still owed.
     pub fn turn_due(&mut self, server: u32, now: u32) {
-        if let Some(at) = self.lives.get(&server).and_then(|l| l.woken) {
+        let Some(life) = self.lives.get(&server) else { return };
+        if let Some(at) = life.woken {
             assert!(
                 at + 2 > now,
                 "monitor: world: server {server}: Node woke its main thread at tick {at}, and no turn came by tick {now}"
             );
+        }
+        if let Some(at) = life.turn {
+            assert!(
+                at >= now,
+                "monitor: world: server {server}: phase 8 gave a turn at tick {at}, and no take came by tick {now}"
+            );
+        }
+    }
+
+    /// The end of a seed (`world`): no turn phase 8 gave is still to run.
+    ///
+    /// # Panics
+    /// `monitor: world: ...` when one is.
+    pub fn turns_ran(&self) {
+        for (server, life) in &self.lives {
+            if let Some(at) = life.turn {
+                panic!(
+                    "monitor: world: server {server}: phase 8 gave a turn at tick {at}, and no take came by the end"
+                );
+            }
         }
     }
 
@@ -677,6 +725,49 @@ mod tests {
         let g = Seen::Gained { resource: [7; 16], group: 1, term: 3 };
         step(&mut m, 0, &g, Vec::new());
         step(&mut m, 1, &g, Vec::new());
+    }
+
+    /// `world`: a turn phase 8 gave is paid only by a take; one with no
+    /// take by the server's next tick fails the seed (at S4a's recheck
+    /// fixes).
+    #[test]
+    #[should_panic(expected = "monitor: world: server 0: phase 8 gave a turn at tick 3, and no take came by tick 4")]
+    fn world_fails_a_turn_given_with_no_take_by_the_next_tick() {
+        let mut m = Monitor::default();
+        m.woke(0, 3);
+        m.asked(0, true, 3);
+        m.turn_due(0, 4);
+    }
+
+    /// `world`: a turn still owed at the end of a seed fails it.
+    #[test]
+    #[should_panic(expected = "monitor: world: server 1: phase 8 gave a turn at tick 9, and no take came by the end")]
+    fn world_fails_a_turn_still_owed_at_the_end() {
+        let mut m = Monitor::default();
+        m.woke(1, 9);
+        m.asked(1, true, 9);
+        m.turns_ran();
+    }
+
+    /// `world`: the first take after phase 8's yes pays the turn, once; a
+    /// take with no turn owed pays nothing, and a crash drops a turn owed.
+    #[test]
+    fn world_counts_a_turn_by_its_first_take() {
+        let mut m = Monitor::default();
+        m.took(0);
+        m.woke(0, 3);
+        m.asked(0, true, 3);
+        m.took(0);
+        m.took(0);
+        m.turn_due(0, 4);
+        m.turns_ran();
+        assert_eq!((m.counts.turns, m.last_wake(0)), (1, Some(3)));
+        m.woke(0, 5);
+        m.asked(0, true, 5);
+        m.life_ends(0);
+        m.turn_due(0, 7);
+        m.turns_ran();
+        assert_eq!((m.counts.turns, m.last_wake(0)), (1, None));
     }
 
     /// `node-asks`: a forwarded ask still open at the first `Tick` at or
