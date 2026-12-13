@@ -96,6 +96,7 @@
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use kernel::{CallAsk, Chunks, Effects, Group, GroupOpts, Input, Reply};
 use wire::ask::{put_ask_write, AskParts, Item};
@@ -677,10 +678,24 @@ const fn reads(i: &Input<'_>) -> u8 {
     }
 }
 
+/// The steps that went through the kernel's door in this process, on any
+/// copy. Nothing the world decides with reads it.
+static DOOR_STEPS: AtomicU64 = AtomicU64::new(0);
+
+/// How many steps went through the kernel's door in this process so far.
+/// Only a run on the kernel's path moves it. Where the two paths print
+/// the same lines, the runner holds a run it names the kernel's to this:
+/// a run that put no step through the door was not the kernel's.
+#[must_use]
+pub fn door_steps() -> u64 {
+    DOOR_STEPS.load(Ordering::Relaxed)
+}
+
 /// One step of `g` through its door, then the check that it filled only
 /// the parts of the effects its `Path` call hands on ([`reads`]).
 fn door(g: &mut Group, c: &mut Chunks, fx: &mut Effects, i: Input<'_>) {
     let (name, bits) = (input_name(&i), reads(&i));
+    DOOR_STEPS.fetch_add(1, Ordering::Relaxed);
     g.step(c, i, fx);
     unread(fx, name, bits);
 }

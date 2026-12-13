@@ -161,7 +161,7 @@ use sim::lead::{
     Plantable, StreamOption, KERNEL_PLANTS, KERNEL_PLANTS_CALLS, KERNEL_WORLD_PLANTS, MINIMA, MINIMA_FREE_LIST,
     MINIMA_WRITES_ONLY, PLANTS,
 };
-use sim::lead_kernel::{KernelPath, BUILT as KERNEL_BUILT};
+use sim::lead_kernel::{door_steps, KernelPath, BUILT as KERNEL_BUILT};
 use sim::lead_monitor::Seen;
 use sim::lead_path::ModelPath;
 use sim::lead_script::{call_behind, scenario, SCENARIOS, SCRIPTS_WRITES_ONLY};
@@ -274,6 +274,22 @@ fn on_path(core: Core) -> &'static str {
         Core::Kernel => ", kernel path",
     }
 }
+
+/// Runs `run`, and says whether it was the kernel's where the runner
+/// names it so: on the kernel's path a run puts steps through the kernel's
+/// door, and `steps` reads how many went through so far (the runner gives
+/// `door_steps`). `lead-path` and the client's and the world's plants
+/// print the same lines on both paths, so without this only the label
+/// would say "kernel": the model's path run under the kernel's name
+/// passed every test (found at a review of step D4).
+fn held_to_the_kernel<T>(core: Core, steps: impl Fn() -> u64, run: impl FnOnce() -> T) -> (T, bool) {
+    let before = steps();
+    let r = run();
+    (r, core == Core::Model || steps() > before)
+}
+
+/// What a line says of a run named the kernel's that was not.
+const NOT_THE_KERNELS: &str = "no step went through the kernel's door, so the run was not the kernel's";
 
 /// `lead <config> <start> <count> --option <O> [--path P]`: runs the
 /// seeds on the path named; a red seed stops the run.
@@ -1921,7 +1937,12 @@ fn world_plant(row: &PlantRow, opt: StreamOption, max: u64, heal: u32) -> (bool,
         let Some(cfg) = config_healed(row.config, heal, false) else {
             return (false, format!("{line}: its configuration {} is not built", row.config));
         };
-        let c = plant_catch_by::<KernelPath>(cfg, opt, row.plant, max, |_| None);
+        let (c, kernels) = held_to_the_kernel(Core::Kernel, door_steps, || {
+            plant_catch_by::<KernelPath>(cfg, opt, row.plant, max, |_| None)
+        });
+        if !kernels {
+            return (false, format!("{line}: {NOT_THE_KERNELS}"));
+        }
         match &c.first {
             Some((seed, msg)) => {
                 line.push_str(&format!(" caught by {} at seed {seed} of {}", monitor_of(msg), row.config));
@@ -1938,7 +1959,12 @@ fn world_plant(row: &PlantRow, opt: StreamOption, max: u64, heal: u32) -> (bool,
         }
     }
     for name in row.scenarios.iter().filter(|n| SCENARIOS.contains(n)) {
-        match run_scenario(Core::Kernel, name, row.plant, opt) {
+        let (ran, kernels) =
+            held_to_the_kernel(Core::Kernel, door_steps, || run_scenario(Core::Kernel, name, row.plant, opt));
+        if !kernels {
+            return (false, format!("{line}; scenario {name}: {NOT_THE_KERNELS}"));
+        }
+        match ran {
             Err(msg) => {
                 line.push_str(&format!("; scenario {name}: caught by {}", monitor_of(&msg)));
                 good &= inside(&msg, &mut line);
@@ -2093,7 +2119,12 @@ fn lead_path(args: &[String]) -> ExitCode {
         Core::Model => call_behind::<ModelPath>(opt),
         Core::Kernel => call_behind::<KernelPath>(opt),
     };
-    match catch_unwind(AssertUnwindSafe(run)) {
+    let (ran, kernels) = held_to_the_kernel(core, door_steps, || catch_unwind(AssertUnwindSafe(run)));
+    if !kernels {
+        println!("FAIL lead path {oname}: {NOT_THE_KERNELS}");
+        return ExitCode::from(1);
+    }
+    match ran {
         Ok(Ok(b)) => {
             println!("path {oname} {}", b.line());
             println!("ok lead path{}", on_path(core));
@@ -2402,6 +2433,26 @@ mod tests {
         read_shard("world base calls\nworld 3502 writes-only\n", &mut by);
         assert_eq!(by.keys().collect::<Vec<_>>(), ["base"]);
         assert_eq!(by["base"].writes_only, 2);
+    }
+
+    #[test]
+    fn a_run_named_the_kernels_is_held_to_steps_through_the_kernels_door() {
+        use std::cell::Cell;
+        // The count of steps is given by hand here, so the test reads no
+        // count another test's thread moves. A run named the kernel's that
+        // moved no step was not the kernel's; one that moved a step was.
+        let steps = Cell::new(7u64);
+        let read = || steps.get();
+        assert_eq!(held_to_the_kernel(Core::Kernel, read, || "the model ran"), ("the model ran", false));
+        assert_eq!(held_to_the_kernel(Core::Kernel, read, || steps.set(steps.get() + 1)), ((), true));
+        // The model's path is never asked for a step.
+        assert_eq!(held_to_the_kernel(Core::Model, read, || 3), (3, true));
+        assert_eq!(held_to_the_kernel(Core::Model, read, || steps.set(steps.get() + 1)), ((), true));
+        // With the door's own count: the `call-behind` path on the kernel's
+        // path goes through the door, under the pick. (Another thread's
+        // run can only add steps, so this half cannot fail for it.)
+        let (ran, kernels) = held_to_the_kernel(Core::Kernel, door_steps, || call_behind::<KernelPath>(KERNEL_BUILT));
+        assert!(ran.is_ok() && kernels, "{ran:?}");
     }
 
     #[test]
