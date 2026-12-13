@@ -105,13 +105,19 @@
 //! no kernel plant: the control's one switch is in use.
 //!
 //! On the kernel's path with calls `lead-sweep` prints, for each
-//! configuration, a line `repeats <config> asks <N> seeds <K> first <S>`:
-//! the call asks a leader's copy judged a repeat, the seeds with one, and
-//! the first such seed. `lead-cover` sums them, prints a `repeats` line a
-//! configuration and `ok lead repeats <O>: 0 call asks judged a repeat in
-//! <N> seeds, kernel path`, and fails when the count is above 0 or a shard
-//! gave none (models/leader-path, the stage-D reading's point 3). It reads
-//! 31 minima there: the page's 33 less the free list's two.
+//! configuration, a line `repeats <config> asks <N> seeds <K> first <S>
+//! taken <M> taken-seeds <J> taken-first <T>`: the call asks a leader's
+//! copy judged a repeat, the seeds with one, and the first such seed; then
+//! the same three of the second count, those of them that are copies of a
+//! call a leader took, at any time in the seed. `lead-cover` sums them,
+//! prints a `repeats` line a configuration and `ok lead repeats <O>: 0
+//! call asks judged a repeat in <N> seeds, 0 of them copies of a call a
+//! leader took, kernel path`. It fails when the first count is above 0
+//! (models/leader-path, the stage-D reading's point 3), when a shard gave
+//! no count, and, by a line of its own, `FAIL lead repeats-taken`, when
+//! the second count is above 0 (the frame's (m)). `lead` prints both
+//! counts of its seeds on its error stream. The cover reads 31 minima
+//! there: the page's 33 less the free list's two.
 //!
 //! `lead-scripts-read` reads the lines of a `lead-scripts --path kernel`
 //! run with calls, from a file. That run ends `FAILED lead scripts <O>: 20
@@ -320,12 +326,13 @@ fn lead_on<P: Path + Plantable>(args: &[String], core: Core) -> ExitCode {
     let mut seen = Seen::default();
     let mut order = (0, 0, 0);
     let (mut first_def, mut first_unk): (Earliest, Earliest) = (None, None);
-    let mut repeats = 0;
+    let (mut repeats, mut taken) = (0, 0);
     for seed in start..start + count {
         match catch_unwind(AssertUnwindSafe(|| run_lead_seed(&mut exec, seed))) {
             Ok(o) => {
                 line(seed, o);
                 repeats += exec.world().call_repeats;
+                taken += exec.world().call_repeats_taken();
                 sum.add(&exec.world().counters);
                 tally.add(&exec.world().tally());
                 seen.add(&exec.world().seen());
@@ -364,10 +371,11 @@ fn lead_on<P: Path + Plantable>(args: &[String], core: Core) -> ExitCode {
         per_mille(sum.client_calls_unknown, sum.client_calls_ended),
         sum.relayed_calls_ok
     );
-    // The kernel's record reads this count (the stage-D reading's point
-    // 3). The model's path prints no such line, so its lines do not move.
+    // The kernel's record reads these counts (the stage-D reading's point
+    // 3, and the frame's (m)). The model's path prints no such line, so
+    // its lines do not move.
     if core == Core::Kernel {
-        eprintln!("call asks judged a repeat: {repeats}");
+        eprintln!("call asks judged a repeat: {repeats}, of them copies of a call a leader took: {taken}");
     }
     let (wo, on) = (reading(wo), on_path(core));
     if heal == Config::BASE.heal_ticks {
@@ -467,17 +475,15 @@ fn sweep_on<P: Path + Plantable>(args: &[String], core: Core) -> ExitCode {
         let (mut sum, mut tally, mut seen) = (Counters::default(), PathTally::default(), Seen::default());
         let (mut order, mut first_def, mut first_unk) = ((0u64, 0u64, 0u64), None, None);
         let (mut ran, mut digest, mut stopped, mut over) = (0u64, 0u64, false, 0u64);
-        // The call asks judged a repeat, the seeds with one, and the first.
-        let (mut repeats, mut repeat_seeds, mut first_repeat) = (0u64, 0u64, None);
+        // The call asks judged a repeat, the seeds with one, and the first;
+        // and the same of those that are copies of a call a leader took.
+        let (mut repeats, mut taken) = (Counted::default(), Counted::default());
         for seed in (from..from + count).filter(|s| (s - from) % shards == shard) {
             match catch_unwind(AssertUnwindSafe(|| run_lead_seed(&mut exec, seed))) {
                 Ok(o) => {
                     let w = exec.world();
-                    if w.call_repeats > 0 {
-                        repeats += w.call_repeats;
-                        repeat_seeds += 1;
-                        first_repeat = first_repeat.or(Some(seed));
-                    }
+                    repeats.add(w.call_repeats, seed);
+                    taken.add(w.call_repeats_taken(), seed);
                     // The seed's line ends with the calm ticks its heal took.
                     println!("{name} {seed} {} {:016x} {}", o.events, o.hash, w.counters.heal);
                     ran += 1;
@@ -533,8 +539,7 @@ fn sweep_on<P: Path + Plantable>(args: &[String], core: Core) -> ExitCode {
             println!("path {name} kernel");
         }
         if repeats_read(core, wo) {
-            let first = first_repeat.map_or_else(|| "none".to_string(), |s: u64| s.to_string());
-            println!("repeats {name} asks {repeats} seeds {repeat_seeds} first {first}");
+            println!("{}", repeats_line(name, &repeats, &taken));
         }
         let (wor, on) = (reading(wo), on_path(core));
         if stopped {
@@ -561,6 +566,56 @@ fn repeats_read(core: Core, writes_only: bool) -> bool {
     core == Core::Kernel && !writes_only
 }
 
+/// A count over a configuration's seeds: what was counted, the seeds
+/// where it is above 0, and the first such seed.
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
+struct Counted {
+    asks: u64,
+    seeds: u64,
+    first: Option<u64>,
+}
+
+impl Counted {
+    /// One seed's count.
+    fn add(&mut self, n: u64, seed: u64) {
+        if n > 0 {
+            self.asks += n;
+            self.seeds += 1;
+            self.first = self.first.or(Some(seed));
+        }
+    }
+
+    /// Another shard's count of the same configuration.
+    fn sum(&mut self, o: Counted) {
+        self.asks += o.asks;
+        self.seeds += o.seeds;
+        self.first = match (self.first, o.first) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+    }
+}
+
+/// The fixed words of `lead-sweep`'s `repeats` line, each with its place.
+const REPEATS_WORDS: [(usize, &str); 6] =
+    [(2, "asks"), (4, "seeds"), (6, "first"), (8, "taken"), (10, "taken-seeds"), (12, "taken-first")];
+
+/// `lead-sweep`'s line of the two counts of a configuration: the call asks
+/// judged a repeat, and of them the copies of a call a leader took
+/// (models/leader-path, the frame's (g) and (m)).
+fn repeats_line(name: &str, repeats: &Counted, taken: &Counted) -> String {
+    let first = |c: &Counted| c.first.map_or_else(|| "none".to_string(), |s| s.to_string());
+    format!(
+        "repeats {name} asks {} seeds {} first {} taken {} taken-seeds {} taken-first {}",
+        repeats.asks,
+        repeats.seeds,
+        first(repeats),
+        taken.asks,
+        taken.seeds,
+        first(taken)
+    )
+}
+
 /// The sums of a configuration over `lead-sweep`'s shard files.
 #[derive(Default)]
 struct Swept {
@@ -584,11 +639,11 @@ struct Swept {
     shards: u64,
     writes_only: u64,
     kernel: u64,
-    /// The call asks judged a repeat, the seeds with one, the first such
-    /// seed, and the shards that gave a count (its `repeats` lines).
-    repeats: u64,
-    repeat_seeds: u64,
-    first_repeat: Option<u64>,
+    /// The call asks judged a repeat, of them the copies of a call a
+    /// leader took, and the shards that gave both counts (its `repeats`
+    /// lines).
+    repeats: Counted,
+    taken: Counted,
     repeat_shards: u64,
 }
 
@@ -656,20 +711,20 @@ fn read_shard(text: &str, by: &mut BTreeMap<String, Swept>) {
                     by.entry(c.into()).or_default().kernel += 1;
                 }
             }
-            // `repeats <config> asks <N> seeds <K> first <S or none>`: the
-            // call asks the shard's seeds judged a repeat. A line whose
-            // numbers do not read is no count, so its shard gave none.
-            Some("repeats") if w.len() == 8 && at(2, "asks") && at(4, "seeds") && at(6, "first") => {
+            // `repeats <config> asks <N> seeds <K> first <S or none> taken
+            // <M> taken-seeds <J> taken-first <T or none>`: the call asks
+            // the shard's seeds judged a repeat, and of them the copies of
+            // a call a leader took. A line whose numbers do not read, or
+            // one without the second count, is no count: its shard gave
+            // none.
+            Some("repeats") if w.len() == 14 && REPEATS_WORDS.iter().all(|(i, word)| at(*i, word)) => {
                 let read = |i: usize| w[i].parse::<u64>().ok();
-                let first = if w[7] == "none" { Some(None) } else { read(7).map(Some) };
-                if let (Some(c), Some(asks), Some(seeds), Some(first)) = (config(1), read(3), read(5), first) {
+                let seed = |i: usize| if w[i] == "none" { Some(None) } else { read(i).map(Some) };
+                let counted = |i: usize| Some(Counted { asks: read(i)?, seeds: read(i + 2)?, first: seed(i + 4)? });
+                if let (Some(c), Some(repeats), Some(taken)) = (config(1), counted(3), counted(9)) {
                     let s = by.entry(c.into()).or_default();
-                    s.repeats += asks;
-                    s.repeat_seeds += seeds;
-                    s.first_repeat = match (s.first_repeat, first) {
-                        (Some(a), Some(b)) => Some(a.min(b)),
-                        (a, b) => a.or(b),
-                    };
+                    s.repeats.sum(repeats);
+                    s.taken.sum(taken);
                     s.repeat_shards += 1;
                 }
             }
@@ -800,8 +855,9 @@ fn seed_gaps(by: &BTreeMap<String, Swept>, names: &[&str], count: u64) -> Vec<St
 /// With `--path kernel`: every shard ran on the kernel's path, and the
 /// scripted minimum is read from its script run on the kernel's path.
 /// There, with calls, it also sums the shards' counts of call asks judged
-/// a repeat, which must be 0 with a count from every shard (`--sweep-only`
-/// too), and it reads 31 minima: the page's less the free list's two.
+/// a repeat, and of those that are copies of a call a leader took: each
+/// must be 0, with both counts from every shard (`--sweep-only` too). And
+/// it reads 31 minima: the page's less the free list's two.
 fn lead_cover(args: &[String]) -> ExitCode {
     let Some((oname, opt)) = option(args, "lead-cover") else { return ExitCode::from(2) };
     let Some(core) = path_dial(args, "lead-cover") else { return ExitCode::from(2) };
@@ -864,12 +920,17 @@ fn lead_cover(args: &[String]) -> ExitCode {
             w(s.first_unk)
         );
         if repeats_read(core, wo) {
+            let first = |c: &Counted| c.first.map_or_else(|| "none".to_string(), |s| format!("seed {s}"));
             println!(
-                "repeats {name} {oname}: call asks judged a repeat {}, in {} of {} seeds; the first such seed: {}",
-                s.repeats,
-                s.repeat_seeds,
+                "repeats {name} {oname}: call asks judged a repeat {}, in {} of {} seeds; the first such seed: {}; \
+                 of them copies of a call a leader took {}, in {} seeds; the first such seed: {}",
+                s.repeats.asks,
+                s.repeats.seeds,
                 s.seeds,
-                s.first_repeat.map_or_else(|| "none".to_string(), |s| format!("seed {s}"))
+                first(&s.repeats),
+                s.taken.asks,
+                s.taken.seeds,
+                first(&s.taken)
             );
         }
     }
@@ -890,8 +951,9 @@ fn lead_cover(args: &[String]) -> ExitCode {
     } else {
         println!("FAIL lead sweep {oname}: {seeds} seeds, {red} red{dial}{wor}{on}");
     }
-    // No call judged a repeat (the stage-D reading's point 3), read where
-    // the shards count it.
+    // No call judged a repeat (the stage-D reading's point 3), and no copy
+    // of a call a leader took among them (the frame's (m)), read where the
+    // shards count them.
     let whole = whole && (!repeats_read(core, wo) || repeats_none(&by, &oname, seeds));
     if sweep_only {
         return if whole { ExitCode::SUCCESS } else { ExitCode::from(1) };
@@ -965,12 +1027,25 @@ fn lead_cover(args: &[String]) -> ExitCode {
     }
 }
 
-/// The line of the count of call asks judged a repeat over a sweep's
-/// shards, and whether it is good: 0 asks, with a count from every shard
-/// of every configuration. Else one `FAIL lead repeats` line for each
-/// thing wrong.
+/// The lines of the two counts over a sweep's shards, and whether they are
+/// good: no call ask judged a repeat (the stage-D reading's point 3), so
+/// none that is a copy of a call a leader took (the frame's (m)), with
+/// both counts from every shard of every configuration. Each of the three
+/// fails by itself, with a line of its own: a shard with no count; the
+/// second count above 0, as `FAIL lead repeats-taken`; the first count
+/// above 0, as `FAIL lead repeats`, the last line, which holds both.
 fn repeats_none(by: &BTreeMap<String, Swept>, oname: &str, seeds: u64) -> bool {
-    let (asks, with): (u64, u64) = by.values().fold((0, 0), |(a, k), s| (a + s.repeats, k + s.repeat_seeds));
+    let mut all = (Counted::default(), Counted::default());
+    for s in by.values() {
+        all.0.sum(s.repeats);
+        all.1.sum(s.taken);
+    }
+    let (asks, taken) = (all.0, all.1);
+    let firsts = |of: &dyn Fn(&Swept) -> Option<u64>| {
+        let f: Vec<String> =
+            by.iter().filter_map(|(name, s)| of(s).map(|seed| format!("{name} seed {seed}"))).collect();
+        f.join(", ")
+    };
     let mut good = true;
     for (name, s) in by.iter().filter(|(_, s)| s.repeat_shards != s.shards) {
         good = false;
@@ -979,17 +1054,29 @@ fn repeats_none(by: &BTreeMap<String, Swept>, oname: &str, seeds: u64) -> bool {
             s.repeat_shards, s.shards
         );
     }
-    if asks > 0 {
+    if taken.asks > 0 {
         good = false;
-        let first: Vec<String> =
-            by.iter().filter_map(|(name, s)| s.first_repeat.map(|seed| format!("{name} seed {seed}"))).collect();
         println!(
-            "FAIL lead repeats {oname}: {asks} call asks judged a repeat in {with} of {seeds} seeds, kernel path; the first of each configuration: {}",
-            first.join(", ")
+            "FAIL lead repeats-taken {oname}: {} copies of a call a leader took judged a repeat in {} of {seeds} seeds, kernel path; the first of each configuration: {}",
+            taken.asks,
+            taken.seeds,
+            firsts(&|s| s.taken.first)
+        );
+    }
+    if asks.asks > 0 {
+        good = false;
+        println!(
+            "FAIL lead repeats {oname}: {} call asks judged a repeat in {} of {seeds} seeds, {} of them copies of a call a leader took, kernel path; the first of each configuration: {}",
+            asks.asks,
+            asks.seeds,
+            taken.asks,
+            firsts(&|s| s.repeats.first)
         );
     }
     if good {
-        println!("ok lead repeats {oname}: 0 call asks judged a repeat in {seeds} seeds, kernel path");
+        println!(
+            "ok lead repeats {oname}: 0 call asks judged a repeat in {seeds} seeds, 0 of them copies of a call a leader took, kernel path"
+        );
     }
     good
 }
@@ -2539,42 +2626,105 @@ mod tests {
 
     #[test]
     fn the_counts_of_call_asks_judged_a_repeat_are_summed_and_must_be_none() {
-        // Only the kernel's path with calls reads the count.
+        // Only the kernel's path with calls reads the counts.
         assert!(repeats_read(Core::Kernel, false));
         assert!(
             !repeats_read(Core::Kernel, true) && !repeats_read(Core::Model, false) && !repeats_read(Core::Model, true)
         );
         let shard = |repeats: &str| format!("digest calls 500 3\npath calls kernel\n{repeats}");
+        let none = "repeats calls asks 0 seeds 0 first none taken 0 taken-seeds 0 taken-first none\n";
+        let count = |asks, seeds, first| Counted { asks, seeds, first };
         let mut by = BTreeMap::new();
-        read_shard(&shard("repeats calls asks 0 seeds 0 first none\n"), &mut by);
-        read_shard(&shard("repeats calls asks 0 seeds 0 first none\n"), &mut by);
-        assert_eq!((by["calls"].repeats, by["calls"].repeat_seeds, by["calls"].first_repeat), (0, 0, None));
+        read_shard(&shard(none), &mut by);
+        read_shard(&shard(none), &mut by);
+        assert_eq!((by["calls"].repeats, by["calls"].taken), (Counted::default(), Counted::default()));
         assert_eq!((by["calls"].shards, by["calls"].repeat_shards), (2, 2));
         assert!(repeats_none(&by, "kag-c0", 1000), "no call judged a repeat, and a count from every shard");
-        // A shard with a count above 0: the sums, and the first such seed.
-        read_shard(&shard("repeats calls asks 3 seeds 2 first 41\n"), &mut by);
-        read_shard(&shard("repeats calls asks 1 seeds 1 first 7\n"), &mut by);
-        assert_eq!((by["calls"].repeats, by["calls"].repeat_seeds, by["calls"].first_repeat), (4, 3, Some(7)));
+        // A shard with a first count above 0: the sums, and the first such
+        // seed. The second count stays 0, and the first fails by itself.
+        read_shard(&shard("repeats calls asks 3 seeds 2 first 41 taken 0 taken-seeds 0 taken-first none\n"), &mut by);
+        read_shard(&shard("repeats calls asks 1 seeds 1 first 7 taken 0 taken-seeds 0 taken-first none\n"), &mut by);
+        assert_eq!((by["calls"].repeats, by["calls"].taken), (count(4, 3, Some(7)), Counted::default()));
         assert!(!repeats_none(&by, "kag-c0", 2000));
         // A shard that gave no count, or a line that does not read: no
-        // count from it, and the sum is not read as none.
+        // count from it, and the sum is not read as none. A line in the
+        // form before the second count, without its three numbers, is no
+        // count either.
         let mut by = BTreeMap::new();
-        read_shard(&shard("repeats calls asks 0 seeds 0 first none\n"), &mut by);
+        read_shard(&shard(none), &mut by);
         read_shard(&shard(""), &mut by);
         assert_eq!((by["calls"].shards, by["calls"].repeat_shards), (2, 1));
         assert!(!repeats_none(&by, "kag-c0", 1000));
         for bad in [
-            "repeats calls asks x seeds 0 first none\n",
-            "repeats calls asks 0 seeds 0 first never\n",
+            "repeats calls asks x seeds 0 first none taken 0 taken-seeds 0 taken-first none\n",
+            "repeats calls asks 0 seeds 0 first never taken 0 taken-seeds 0 taken-first none\n",
+            "repeats calls asks 0 seeds 0 first none taken x taken-seeds 0 taken-first none\n",
+            "repeats calls asks 0 seeds 0 first none taken 0 taken-seeds x taken-first none\n",
+            "repeats calls asks 0 seeds 0 first none taken 0 taken-seeds 0 taken-first never\n",
+            "repeats calls asks 0 seeds 0 first none taken 0 taken-seeds 0\n",
+            "repeats calls asks 0 seeds 0 first none\n",
             "repeats calls asks 0 seeds 0\n",
-            "repeats nope asks 0 seeds 0 first none\n",
-            "repeats calls sum 0 seeds 0 first none\n",
+            "repeats nope asks 0 seeds 0 first none taken 0 taken-seeds 0 taken-first none\n",
+            "repeats calls sum 0 seeds 0 first none taken 0 taken-seeds 0 taken-first none\n",
+            "repeats calls asks 0 seeds 0 first none took 0 taken-seeds 0 taken-first none\n",
+            "repeats calls asks 0 seeds 0 first none taken 0 seeds 0 taken-first none\n",
+            "repeats calls asks 0 seeds 0 first none taken 0 taken-seeds 0 first none\n",
         ] {
             let mut by = BTreeMap::new();
             read_shard(&shard(bad), &mut by);
             assert_eq!(by["calls"].repeat_shards, 0, "{bad}");
             assert!(!repeats_none(&by, "kag-c0", 500), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_copy_of_a_call_a_leader_took_judged_a_repeat_fails_the_count_by_itself() {
+        // The frame's (m): the second count is summed beside the first,
+        // with its seeds and its first seed, and above 0 it is not good,
+        // whatever the first count reads.
+        let shard = |c: &str, repeats: &str| format!("digest {c} 500 3\npath {c} kernel\n{repeats}");
+        let count = |asks, seeds, first| Counted { asks, seeds, first };
+        let mut by = BTreeMap::new();
+        read_shard(
+            &shard("calls", "repeats calls asks 5 seeds 4 first 12 taken 2 taken-seeds 1 taken-first 40\n"),
+            &mut by,
+        );
+        read_shard(
+            &shard("calls", "repeats calls asks 1 seeds 1 first 7 taken 1 taken-seeds 1 taken-first 9\n"),
+            &mut by,
+        );
+        read_shard(
+            &shard("links", "repeats links asks 2 seeds 2 first 3 taken 0 taken-seeds 0 taken-first none\n"),
+            &mut by,
+        );
+        assert_eq!((by["calls"].repeats, by["calls"].taken), (count(6, 5, Some(7)), count(3, 2, Some(9))));
+        assert_eq!((by["links"].repeats, by["links"].taken), (count(2, 2, Some(3)), Counted::default()));
+        assert!(!repeats_none(&by, "kag-c0", 1500));
+        // The second count alone: a shard's line with no first count and
+        // one copy of a taken call. No sweep's world gives such a line,
+        // since the second count is part of the first; it shows that the
+        // second count fails without the first's help.
+        let mut by = BTreeMap::new();
+        read_shard(
+            &shard("calls", "repeats calls asks 0 seeds 0 first none taken 1 taken-seeds 1 taken-first 9\n"),
+            &mut by,
+        );
+        assert_eq!((by["calls"].repeats, by["calls"].taken), (Counted::default(), count(1, 1, Some(9))));
+        assert!(!repeats_none(&by, "kag-c0", 500), "the second count fails by itself");
+        // The line a sweep prints is the line the cover reads.
+        let line = repeats_line("lag", &count(1, 1, Some(18)), &Counted::default());
+        assert_eq!(line, "repeats lag asks 1 seeds 1 first 18 taken 0 taken-seeds 0 taken-first none");
+        let mut by = BTreeMap::new();
+        read_shard(&shard("lag", &repeats_line("lag", &count(3, 2, Some(18)), &count(2, 1, Some(20)))), &mut by);
+        assert_eq!((by["lag"].repeats, by["lag"].taken), (count(3, 2, Some(18)), count(2, 1, Some(20))));
+        // A seed's count is added only where it is above 0.
+        let mut c = Counted::default();
+        c.add(0, 4);
+        assert_eq!(c, Counted::default());
+        c.add(2, 9);
+        c.add(1, 5);
+        c.add(0, 1);
+        assert_eq!(c, count(3, 2, Some(9)), "a sweep's seeds come in rising order: the first counted is the first");
     }
 
     #[test]

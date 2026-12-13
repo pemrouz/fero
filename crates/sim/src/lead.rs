@@ -2036,6 +2036,10 @@ pub struct LeadWorld<P: Path + Plantable> {
     /// in every seed (models/leader-path, the stage-D reading, point 3).
     /// Kept apart from `counters`, whose print is one of the model's lines.
     pub call_repeats: u64,
+    /// The call of each of those asks, one entry an ask, in the order
+    /// judged: what the second count is read from at the seed's end
+    /// ([`LeadWorld::call_repeats_taken`]).
+    repeat_calls: Vec<CallId>,
     /// Answers a step made, waiting to be sent.
     answers: Vec<AnswerOut>,
     /// Each server's stand-in main thread, of this life.
@@ -2428,6 +2432,7 @@ impl<P: Path + Plantable> LeadWorld<P> {
             gone_tally: PathTally::default(),
             counters: Counters::default(),
             call_repeats: 0,
+            repeat_calls: Vec::new(),
             answers: Vec::new(),
             stand_ins: Vec::new(),
             run_sessions: BTreeMap::new(),
@@ -2456,6 +2461,19 @@ impl<P: Path + Plantable> LeadWorld<P> {
     #[must_use]
     pub fn plant(&self) -> Plant {
         self.plant
+    }
+
+    /// The second count of the kernel's record (models/leader-path, the
+    /// frame's (m)): of the call asks judged a repeat in this seed
+    /// (`call_repeats`), those whose call a leader took. "Took" is read at
+    /// its widest: some leading copy's judge, on any server, in any term,
+    /// before the repeat or after it, gave a copy of the call the verdict
+    /// `Call` and logged its take record, or logged its end record, whether
+    /// or not that record committed. So it is read at the seed's end, when
+    /// every take of the seed is known: `took` holds each until the reset.
+    #[must_use]
+    pub fn call_repeats_taken(&self) -> u64 {
+        self.repeat_calls.iter().map(|id| u64::from(self.took.contains_key(id))).sum()
     }
 
     /// The configuration the world runs.
@@ -2932,6 +2950,7 @@ impl<P: Path + Plantable> LeadWorld<P> {
             watch,
             counters,
             call_repeats,
+            repeat_calls,
             answers,
             currents,
             notes,
@@ -2952,7 +2971,10 @@ impl<P: Path + Plantable> LeadWorld<P> {
         mark_ask(ask_marks, (ask.session, ask.link_ask), &t0, &c.path.tally());
         let (want_j, want) = plain.judge(group, server, ask, &tail, commit);
         counters.judged += 1;
-        *call_repeats += u64::from(ask.body.is_call() && matches!(j.verdict, Verdict::Repeat | Verdict::Waits));
+        if ask.body.is_call() && matches!(j.verdict, Verdict::Repeat | Verdict::Waits) {
+            *call_repeats += 1;
+            repeat_calls.push((ask.session, ask.link_ask));
+        }
         hash_verdict(out.trace, j.verdict);
         watch.judge(server, group, (ask.origin, ask.link_ask, ask.copy, ask.number), j, want_j);
         // The log end this ask was judged on has committed when this step
@@ -4139,6 +4161,7 @@ impl<P: Path + Plantable> World for LeadWorld<P> {
         self.gone_tally = PathTally::default();
         self.counters = Counters::default();
         self.call_repeats = 0;
+        self.repeat_calls.clear();
         self.answers.clear();
         self.stand_ins.clear();
         self.run_sessions.clear();
@@ -4503,6 +4526,39 @@ mod tests {
             let _ = run_lead_seed(&mut b, seed + 1000);
             assert_eq!(first, run_lead_seed(&mut b, seed), "seed {seed}");
         }
+    }
+
+    #[test]
+    fn the_second_count_reads_every_take_of_the_seed_and_both_counts_start_again_with_each_seed() {
+        // The frame's (m), on facts made by hand: the world's own seeds
+        // send no copy of a call a leader took. Four call asks were judged
+        // a repeat: one of a call no leader took, two copies of one call,
+        // and one of another call.
+        let mut e = exec();
+        let _ = run_lead_seed(&mut e, 1);
+        let w = e.world_mut();
+        w.call_repeats = 4;
+        w.repeat_calls = vec![(7, 1), (7, 2), (7, 2), (9, 4)];
+        w.took.clear();
+        assert_eq!(w.call_repeats_taken(), 0, "no leader took any of them");
+        // A take is read whenever it came, before the repeat or after it:
+        // the count is read at the seed's end, and each copy judged a
+        // repeat counts.
+        w.took.insert((7, 2), 3);
+        assert_eq!(w.call_repeats_taken(), 2);
+        w.took.insert((9, 4), 1);
+        assert_eq!(w.call_repeats_taken(), 3);
+        // A take of a call with no copy judged a repeat adds nothing.
+        w.took.insert((8, 8), 1);
+        assert_eq!(w.call_repeats_taken(), 3);
+        // The next seed starts both counts again: it reads as it does in a
+        // world that ran nothing before it.
+        let mut fresh = exec();
+        let _ = run_lead_seed(&mut fresh, 2);
+        let _ = run_lead_seed(&mut e, 2);
+        let counts = |w: &LeadWorld<ModelPath>| (w.call_repeats, w.repeat_calls.clone(), w.call_repeats_taken());
+        assert_eq!(counts(e.world()), counts(fresh.world()));
+        assert_eq!(len64(&e.world().repeat_calls), e.world().call_repeats, "one entry an ask judged a repeat");
     }
 
     #[test]
