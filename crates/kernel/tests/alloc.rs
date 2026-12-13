@@ -47,6 +47,16 @@
 //!   its partition, which must be refused `retry`: so the steady state
 //!   walks the running calls, compares a name and makes the refusal
 //!   (`stream-numbers.16`).
+//!   Since the reviews of step D4, two tests more, of the running calls'
+//!   names alone: calls overlap round after round, and the older run
+//!   leaves while the newer stays, by an end answered at once in one
+//!   test and by a drop in the other. A name left behind changes no
+//!   answer and shows only as room. The steady state above cannot see
+//!   either: its drops are none, and a commit that answers a call closes
+//!   every hole an end at once left. `tests/run_stream.rs` holds the same
+//!   two ways and the commit's, but reads the room only where the tally
+//!   is built, which a run of the kernel's tests alone does not do; this
+//!   file's gate names the feature itself (DESIGN 5.4, gate 12).
 
 extern crate alloc;
 
@@ -790,5 +800,108 @@ mod room {
             grew.last().map(|g| g.0)
         );
         assert!(late.is_empty(), "rooms grew after the warm-up of {WARM} rounds: {late:?}");
+    }
+
+    /// `unknown` (SHAPES 11.7), which a drop answers with.
+    const UNKNOWN: u8 = 91;
+
+    /// How the older of two running calls leaves, in the two tests below.
+    #[derive(Clone, Copy, Debug)]
+    enum Leaves {
+        /// Its handler ends, every record of its run committed: it is
+        /// answered at once.
+        End,
+        /// Raft drops the batch that holds its handler's write.
+        Drop,
+    }
+
+    /// The room of the running calls' names where one call always runs
+    /// (DESIGN 2.5). Calls overlap for 60 rounds: each is taken while the
+    /// one before still runs, each in a stream of its own, on partitions
+    /// whose names differ in length. In each round the older run leaves
+    /// by `way` while the newer stays, so the newer run's name must move
+    /// down to the buffer's start. A name left where it was still reads
+    /// true and changes no answer; but then the names never close up, and
+    /// their buffer grows by a name a call. So after the tenth round the
+    /// running calls' room must stay what it was. Each way runs alone:
+    /// no commit answers a call here, and with `Leaves::End` nothing is
+    /// dropped, so no other way's close-up hides a name one way left.
+    fn a_run_that_leaves_gives_its_names_room_back(way: Leaves) {
+        let mut g = group(&OPTS);
+        let (mut c, mut fx) = (Chunks::new(), Effects::new());
+        g.step(&mut c, Input::Gained { term: 1, tail: &[] }, &mut fx);
+        let value = enc(&Value::Int(1));
+        let mut older: Option<(Reply, String)> = None;
+        let mut room = 0;
+        for round in 0..60u64 {
+            // The call is number 1 of its stream.
+            let part = "p".repeat(11 + 12 * usize::try_from(round % 5).unwrap());
+            let token = Reply { link: CALL_LINK, tag: 2, ask: round + 1, session: 3 };
+            let mut path = Vec::new();
+            put_steps(&mut path, &[Step::Text(&part), Step::Text("c")]);
+            let rows = Reader::new(&path).steps().unwrap();
+            let ask = CallAsk { reply: token, stream: 100 + round, number: 1, floor: 0, copy: 0, before: 0, rows };
+            g.step(&mut c, Input::Call(ask), &mut fx);
+            assert!(fx.answers.is_empty(), "round {round}: the call is taken, and answers nothing yet");
+            // Its take record commits and is applied, the one entry of
+            // its round: a batch dropped is no entry. The older call's
+            // did a round ago.
+            g.step(&mut c, Input::Seal { clock: round }, &mut fx);
+            let data = core::mem::take(&mut fx.batch);
+            assert!(!data.is_empty(), "round {round}: the take record seals a batch");
+            let index = round + 1;
+            g.step(&mut c, Input::Appended { index, term: 1 }, &mut fx);
+            g.step(&mut c, Input::Committed { index }, &mut fx);
+            g.step(&mut c, Input::Apply(Entry { index, term: 1, data: &data }), &mut fx);
+            if let Some((old, old_part)) = older.take() {
+                let head = Head { resource: OPTS.resource, group: OPTS.group, link: old.link, ask: old.ask };
+                let mut hand = Vec::new();
+                match way {
+                    Leaves::End => {
+                        // Its handler handed in nothing, and ends.
+                        put_hand_in(&mut hand, &head, Outcome::Ended(&value), 0);
+                        g.step(&mut c, Input::HandIn(&hand), &mut fx);
+                        let said: Vec<(Reply, u8)> = fx.answers.iter().map(|a| (a.reply, a.code)).collect();
+                        assert_eq!(said, [(old, 0)], "round {round}: the end is answered at once");
+                    }
+                    Leaves::Drop => {
+                        // Its handler's write is alone in the batch
+                        // dropped: the write is `unknown`, then its call.
+                        put_hand_in(&mut hand, &head, Outcome::Goes, 1);
+                        put_number(&mut hand, 1);
+                        let row = [Step::Text(&old_part), Step::Text("h")];
+                        put_ask_write(&mut hand, Type::Update, &row, &[], None, Some(&value), Guard::None);
+                        g.step(&mut c, Input::HandIn(&hand), &mut fx);
+                        assert!(fx.answers.is_empty(), "round {round}: the write waits");
+                        g.step(&mut c, Input::Seal { clock: round }, &mut fx);
+                        assert!(!fx.batch.is_empty(), "round {round}: the write seals a batch");
+                        g.step(&mut c, Input::Dropped { target: Some(2), tail: &[] }, &mut fx);
+                        let said: Vec<(Reply, u8)> = fx.answers.iter().map(|a| (a.reply, a.code)).collect();
+                        assert_eq!(said, [(old, UNKNOWN); 2], "round {round}: the write, then its call");
+                    }
+                }
+            }
+            // The newer run stays: the take hands it up, once.
+            g.step(&mut c, Input::Take, &mut fx);
+            let up: Vec<Reply> = fx.calls.iter().map(|u| u.reply).collect();
+            assert_eq!(up, [token], "round {round}: the newer call goes up");
+            older = Some((token, part));
+            let now = g.room().calls;
+            if round == 9 {
+                room = now;
+                assert!(room > 0, "the running calls hold room");
+            }
+            assert!(round <= 9 || now == room, "round {round}: the names' room grew from {room} to {now}, {way:?}");
+        }
+    }
+
+    #[test]
+    fn where_a_call_always_runs_an_end_answered_at_once_gives_its_names_room_back() {
+        a_run_that_leaves_gives_its_names_room_back(Leaves::End);
+    }
+
+    #[test]
+    fn where_a_call_always_runs_a_drop_gives_its_names_room_back() {
+        a_run_that_leaves_gives_its_names_room_back(Leaves::Drop);
     }
 }
