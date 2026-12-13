@@ -2460,6 +2460,31 @@ mod tests {
     }
 
     #[test]
+    fn a_plant_of_the_worlds_caught_outside_its_row_is_not_caught() {
+        // A catch counts only by a monitor of the plant's own row on the
+        // page, in its seeds and in each of its scripts. A review took the
+        // check out of the seeds' half and every test passed: no test had
+        // a catch outside a row. First s13's row as the page has it. Then
+        // the same plant under a row that names another monitor than the
+        // one that catches it: its seeds alone, then its script alone.
+        let s13 = *PLANTS.iter().find(|r| r.id == "s13").unwrap();
+        let heal = Config::BASE.heal_ticks;
+        let (good, line) = world_plant(&s13, KERNEL_BUILT, 3, heal);
+        assert_eq!(
+            (good, line.as_str()),
+            (true, "s13 stream-numbers.15 caught by finish at seed 1 of calls; scenario nested: caught by finish")
+        );
+        let seeds = PlantRow { monitors: &["calls"], scenarios: &[], ..s13 };
+        let (good, line) = world_plant(&seeds, KERNEL_BUILT, 3, heal);
+        let outside = "s13 stream-numbers.15 caught by finish at seed 1 of calls, OUTSIDE its row: monitor: finish:";
+        assert!(!good && line.starts_with(outside), "{good}: {line}");
+        let script = PlantRow { monitors: &["calls"], config: "", ..s13 };
+        let (good, line) = world_plant(&script, KERNEL_BUILT, 3, heal);
+        let outside = "s13 stream-numbers.15; scenario nested: caught by finish, OUTSIDE its row: monitor: finish:";
+        assert!(!good && line.starts_with(outside), "{good}: {line}");
+    }
+
+    #[test]
     fn a_cover_reads_which_option_each_shard_ran() {
         // The frame's (n): a shard file ends with `lead-sweep`'s own last
         // line, which names its option.
