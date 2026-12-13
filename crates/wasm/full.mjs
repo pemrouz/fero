@@ -23,7 +23,11 @@
 //
 // In `steps`, when `solo` is among the configurations, the client calls
 // are checked too, on a `solo` seed of their own whose line is not printed
-// (`clientCheck` below); it prints `ok client calls` or a `FAIL` line.
+// (`clientCheck` below); it prints `ok client calls` or a `FAIL` line. With
+// `base` and `solo` both, S4b's exports that a run by steps reaches alone
+// are checked first (`exportCheck`): `rule_off`, `full_heal_ticks` and
+// `full_acked`, each turning a seed of its own red by the monitor it
+// reaches; it prints `ok exports` or a `FAIL` line.
 import { readFileSync } from 'node:fs'
 
 const RESOURCES = { base: ['orders', 'totals'], solo: ['orders'] }
@@ -74,10 +78,14 @@ const mix = (v) => {
 }
 
 let x = instance()
-const line = (server, kind, body) => {
-  new Uint8Array(x.memory.buffer, x.full_in(body.length), body.length).set(body)
-  return x.full_line(server, kind, body.length)
+/** Puts `bytes` in the input buffer; gives their length. */
+const input = (bytes) => {
+  // `full_in` may grow the memory, which detaches a view made before it.
+  const at = x.full_in(bytes.length)
+  new Uint8Array(x.memory.buffer, at, bytes.length).set(bytes)
+  return bytes.length
 }
+const line = (server, kind, body) => x.full_line(server, kind, input(body))
 
 /** A turn: takes into 1 MiB until a take gives 0. */
 const takeAll = (server) => {
@@ -212,12 +220,10 @@ const clientCheck = () => {
   const c = ALL.indexOf('solo'), client = SERVERS.solo, L = 7
   const s0 = new TextEncoder().encode('s0')
   const dial = () => {
-    new Uint8Array(x.memory.buffer, x.full_in(s0.length), s0.length).set(s0)
-    x.full_dial(client, L, s0.length)
+    x.full_dial(client, L, input(s0))
   }
   const send = (f) => {
-    new Uint8Array(x.memory.buffer, x.full_in(f.length), f.length).set(f)
-    x.full_send(client, L, f.length)
+    x.full_send(client, L, input(f))
   }
   for (let seed = 1n; seed <= 40n; seed++) {
     const fail = (why) => {
@@ -289,6 +295,69 @@ const clientCheck = () => {
   throw new Error('the client calls: no solo seed of 40 closed its links and met a crash')
 }
 
+/**
+ * S4b's exports that a run by steps here can reach alone, each on a seed of
+ * its own whose line is not printed, each in a fresh instance since each
+ * check ends in a trap: `rule_off` with `cluster-version.1` turns a `base`
+ * seed red by `frames` on a frame of version 0; `full_heal_ticks(0)` turns
+ * the first `base` seed whose heal needs a calm tick red by `finish` (or
+ * `node-asks`) after 0 calm ticks; `full_acked` with a write the world never
+ * took turns a `solo` seed red by `finish`, and with none leaves it green.
+ * The readers dial, the ring cap and `full_reader_due` are checked by the
+ * runner's lines against `sim-run full --readers` (full-compare.sh). Gives
+ * what it checked.
+ */
+const exportCheck = () => {
+  const panic = () => new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.p2_panic_ptr(), x.p2_panic_len()))
+  const fresh = () => {
+    x = instance()
+    trap = null
+  }
+  const mustTrap = (what, go, want) => {
+    fresh()
+    try {
+      go()
+    } catch (e) {
+      const text = x.p2_panic_len() > 0 ? panic() : String(e)
+      fresh()
+      if (!want.some((w) => text.includes(w))) throw new Error(`${what}: red by another check: ${text}`)
+      return
+    }
+    throw new Error(`${what}: no trap`)
+  }
+  mustTrap('rule_off', () => {
+    x.rule_off(input(new TextEncoder().encode('cluster-version.1')))
+    steps('base', 0, 1n)
+  }, ['monitor: frames:'])
+  mustTrap('full_heal_ticks', () => {
+    x.full_heal_ticks(0)
+    for (let seed = 1n; seed <= 20n; seed++) steps('base', 0, seed)
+  }, ['after 0 calm ticks'])
+  // `solo`'s `orders`, row `p0` (a list of one text step), at a version no
+  // write reaches.
+  const name = new TextEncoder().encode('orders')
+  const acked = [name.length, ...name, 1, 1, 2, 0x70, 0x30, 0, ...varint(2 ** 40)]
+  fresh()
+  stepsAcked('solo', 1, 1n, [])
+  mustTrap('full_acked', () => stepsAcked('solo', 1, 1n, acked), ['monitor: finish: a write told `done`'])
+  return 'rule_off, full_heal_ticks, full_acked'
+}
+
+/** `steps`, with writes handed to `full_acked` before `finish`. */
+const stepsAcked = (name, c, seed, acked) => {
+  x.full_begin(c, lo(seed), hi(seed))
+  lastNow = 0n
+  run(name, seed)
+  x.full_heal()
+  run(name, seed)
+  while (x.full_settled() === 0) {
+    x.full_heal()
+    run(name, seed)
+  }
+  x.full_acked(input(acked))
+  return x.full_finish()
+}
+
 let red = 0
 for (const name of names) {
   const c = ALL.indexOf(name)
@@ -311,6 +380,16 @@ for (const name of names) {
     }
     const n = (k) => x.full_count(k) >>> 0
     console.log(`${name} ${seed} ${events >>> 0} ${hex(x.full_hash_hi())}${hex(x.full_hash_lo())} heal ${n(0)} crashes ${n(1)} cuts ${n(2)} lost ${n(3)} gains ${n(4)}`)
+  }
+}
+if (mode === 'steps' && names.includes('solo') && names.includes('base')) {
+  try {
+    console.log(`ok exports: ${exportCheck()}`)
+  } catch (e) {
+    console.log(`FAIL exports: ${String(e.message ?? e)}`)
+    red++
+    x = instance()
+    trap = null
   }
 }
 if (mode === 'steps' && names.includes('solo')) {

@@ -6,7 +6,8 @@
 # at a time from JavaScript (`full.mjs ... steps`). Every seed line must be
 # the same three times, and no seed red. The steps run must also print
 # `ok client calls`: the client exports, checked on a `solo` seed of their
-# own (full.mjs's `clientCheck`).
+# own (full.mjs's `clientCheck`), and `ok exports`: S4b's exports, each on
+# a seed of its own (full.mjs's `exportCheck`).
 #
 #   sh crates/wasm/full-compare.sh     builds both, compares; ends "ok wasm full compare"
 #
@@ -54,6 +55,10 @@ if [ "$fail" -ne 0 ] || [ "$got" -ne "$want" ]; then
 fi
 if ! grep -q '^ok client calls' "$WORK/wasm-steps-all.txt"; then
   echo "FAILED wasm full compare: the client calls were not checked"
+  exit 1
+fi
+if ! grep -q '^ok exports' "$WORK/wasm-steps-all.txt"; then
+  echo "FAILED wasm full compare: S4b's exports were not checked"
   exit 1
 fi
 for m in seed steps; do

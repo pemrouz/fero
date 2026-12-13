@@ -36,6 +36,21 @@
 //!   way, the end of the room kept for that step), at one address for the
 //!   instance, read after a trap with no call.
 //!
+//! - S4b's (server/DESIGN.md 2.1, as built at S4b), each for every world of
+//!   the instance, made now or later: `rule_off(len)` switches one rule off
+//!   in the Rust half, its id the input buffer's UTF-8, armed before each
+//!   Node step; `rule_off(0)` switches every rule on. `full_readers(on)`
+//!   and `full_ring_cap(cap)`: the Rust driver's readers dial and `flow`'s
+//!   ring cap, for the seeds begun after. `full_heal_ticks(n)`: the heal's
+//!   calm ticks, for the seeds begun after.
+//! - S4b's, for the seed under way: `full_reader_due(server, tick)` tells
+//!   `finish` what a driver in JavaScript did with a life's local readers:
+//!   the tick they fall due, or `0xffffffff` once made. `full_acked(len)`
+//!   hands `finish` writes a client in JavaScript was told are `done`, from
+//!   the input buffer: each its resource's name (a text), its row key
+//!   (SHAPES 5.1's list) and its version (a position), back to back; bytes
+//!   that do not read so trap. `full_begin` forgets them.
+//!
 //! A panic traps as before, its text at `p2_panic_ptr` and `p2_panic_len`;
 //! after a trap the instance is spent.
 
@@ -67,6 +82,12 @@ struct Full {
     outcome: Outcome,
     input: Vec<u8>,
     output: Vec<u8>,
+    /// S4b's dials, for every world, made now or later: the rule switched
+    /// off, the readers dial, `flow`'s ring cap, the heal's calm ticks.
+    plant: Option<&'static str>,
+    readers: bool,
+    ring_cap: Option<u64>,
+    heal_ticks: Option<u32>,
 }
 
 impl Full {
@@ -77,7 +98,9 @@ impl Full {
         assert!(k < 2, "full: a configuration index is 0 (base) or 1 (solo), not {config}");
         if self.worlds[k].is_none() {
             let cfg = if k == 0 { FullConfig::BASE } else { FullConfig::SOLO };
-            self.worlds[k] = Some(One { exec: Exec::new(FullWorld::new(cfg)), driver: Driver::new(cfg) });
+            let mut one = One { exec: Exec::new(FullWorld::new(cfg)), driver: Driver::new(cfg) };
+            self.dial(&mut one);
+            self.worlds[k] = Some(one);
         }
         if k != self.current {
             if let [Some(a), Some(b)] = &mut self.worlds {
@@ -86,6 +109,28 @@ impl Full {
             self.current = k;
         }
         self.worlds[k].as_mut().expect("made above")
+    }
+
+    /// Puts S4b's dials on one world.
+    fn dial(&self, one: &mut One) {
+        let w = one.exec.world_mut();
+        w.set_plant(self.plant);
+        if let Some(cap) = self.ring_cap {
+            w.set_ring_cap(cap);
+        }
+        if let Some(n) = self.heal_ticks {
+            w.set_heal_ticks(n);
+        }
+        one.driver.set_readers(self.readers);
+    }
+
+    /// Puts S4b's dials on every world made.
+    fn dial_all(&mut self) {
+        let mut worlds = core::mem::take(&mut self.worlds);
+        for one in worlds.iter_mut().flatten() {
+            self.dial(one);
+        }
+        self.worlds = worlds;
     }
 
     /// The world in use.
@@ -104,6 +149,10 @@ thread_local! {
         outcome: Outcome { events: 0, hash: 0 },
         input: Vec::new(),
         output: Vec::new(),
+        plant: None,
+        readers: false,
+        ring_cap: None,
+        heal_ticks: None,
     }) };
 }
 
@@ -435,4 +484,88 @@ pub extern "C" fn full_tapes() -> *const u64 {
         let k = u32::try_from(f.current).expect("an index fits");
         f.take_up(k).exec.world().trap_table().as_ptr()
     })
+}
+
+// S4b's exports (server/DESIGN.md 2.1, as built at S4b). `rule_off` keeps
+// the name the server page's 4.1 gives it, the one export here that does
+// not start with `full_`; no other symbol of the module has it.
+
+/// Switches one rule off in the Rust half, by its id in the input buffer's
+/// first `len` bytes, or every rule on when `len` is 0.
+// SAFETY: the name `rule_off` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn rule_off(len: u32) {
+    with(|f| {
+        let plant = if len == 0 {
+            None
+        } else {
+            let id = f.input.get(..ix(len)).expect("rule_off: the id is in the input buffer");
+            let id = std::str::from_utf8(id).expect("rule_off: an id is UTF-8");
+            // One id a call, and a run makes few: each is kept for the
+            // instance's life, as the switch reads it before each Node step.
+            let id: &'static str = Box::leak(String::from(id).into_boxed_str());
+            Some(id)
+        };
+        f.plant = plant;
+        f.dial_all();
+    });
+}
+
+/// The readers dial, for the seeds begun after: 1 on, 0 off.
+// SAFETY: the name `full_readers` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_readers(on: u32) {
+    with(|f| {
+        f.readers = on != 0;
+        f.dial_all();
+    });
+}
+
+/// `flow`'s ring cap in bytes, for the seeds begun after.
+// SAFETY: the name `full_ring_cap` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_ring_cap(cap: u32) {
+    with(|f| {
+        f.ring_cap = Some(u64::from(cap));
+        f.dial_all();
+    });
+}
+
+/// The heal's calm ticks, for the seeds begun after.
+// SAFETY: the name `full_heal_ticks` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_heal_ticks(n: u32) {
+    with(|f| {
+        f.heal_ticks = Some(n);
+        f.dial_all();
+    });
+}
+
+/// What a driver in JavaScript did with a server's local readers in the
+/// seed under way: the tick they fall due, or `0xffffffff` once made.
+// SAFETY: the name `full_reader_due` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_reader_due(server: u32, tick: u32) {
+    with(|f| {
+        let due = (tick != u32::MAX).then_some(tick);
+        f.one().driver.set_reader_due(server, due);
+    });
+}
+
+/// Writes a client in JavaScript was told are `done`, for `finish`, from
+/// the input buffer's first `len` bytes: each a name, a row key and a
+/// version.
+// SAFETY: the name `full_acked` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_acked(len: u32) {
+    with(|f| {
+        let bytes = f.input.get(..ix(len)).expect("full: the acked writes are in the input buffer").to_vec();
+        f.one().driver.add_acked_bytes(&bytes);
+    });
 }

@@ -670,6 +670,10 @@ pub struct Driver {
     readers: bool,
     /// For each server, the tick its life's readers are due, until made.
     reader_at: Vec<Option<u32>>,
+    /// The writes told `done` to a client outside this driver (S4b's
+    /// TypeScript clients), for `finish`: each its resource, row key and
+    /// version.
+    outside: Vec<(String, Vec<u8>, Version)>,
     pub steps: Steps,
 }
 
@@ -684,6 +688,7 @@ impl Driver {
             healing: false,
             readers: false,
             reader_at: Vec::new(),
+            outside: Vec::new(),
             steps: Steps::default(),
         }
     }
@@ -701,7 +706,38 @@ impl Driver {
         self.clients = (0..cfg.clients).map(|c| Scripted::new(cfg.servers + c, c, &cfg, seed)).collect();
         self.healing = false;
         self.reader_at = (0..cfg.servers).map(|_| None).collect();
+        self.outside.clear();
         self.steps = Steps::default();
+    }
+
+    /// A driver outside this one (`world/run.ts`) made a server's local
+    /// readers itself: the tick they fall due, given at the life's start,
+    /// or none once they are made. `finish` reads it as it reads its own.
+    pub fn set_reader_due(&mut self, server: u32, due: Option<u32>) {
+        self.reader_at[ix(server)] = due;
+    }
+
+    /// A write a client outside this driver was told is `done`, for
+    /// `finish`: its resource's name, its row key's bytes and its version.
+    pub fn add_acked(&mut self, resource: String, key: Vec<u8>, version: Version) {
+        self.outside.push((resource, key, version));
+    }
+
+    /// Writes a client outside this driver was told are `done`, in the
+    /// WASM export `full_acked`'s form: each its resource's name (a text),
+    /// its row key (SHAPES 5.1's list) and its version (a position), back
+    /// to back.
+    ///
+    /// # Panics
+    /// Bytes that do not read so, naming the part that failed.
+    pub fn add_acked_bytes(&mut self, bytes: &[u8]) {
+        let mut r = wire::num::Reader::new(bytes);
+        while !r.is_done() {
+            let name = r.text().expect("full: an acked write's resource is a text");
+            let key = r.steps().expect("full: an acked write's row key is a list of steps");
+            let version = r.position().expect("full: an acked write's version is a position");
+            self.add_acked(String::from(name), key.bytes().to_vec(), version);
+        }
     }
 
     /// No new writes from now on, only copies of those made.
@@ -729,11 +765,11 @@ impl Driver {
         None
     }
 
-    /// Each write told `done`: its resource's name, its row key and its
-    /// version.
+    /// Each write told `done`, its own clients' and those added from
+    /// outside: its resource's name, its row key and its version.
     #[must_use]
     pub fn acked(&self) -> Vec<(String, Vec<u8>, Version)> {
-        self.clients.iter().flat_map(|c| c.acked.iter().cloned()).collect()
+        self.clients.iter().flat_map(|c| c.acked.iter().cloned()).chain(self.outside.iter().cloned()).collect()
     }
 
     /// One line call through the world, as its tape event's bytes.

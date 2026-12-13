@@ -407,6 +407,13 @@ impl FullWorld {
         self.dials.ring_cap = cap;
     }
 
+    /// The heal's calm ticks, for the seeds to come: the TypeScript clients'
+    /// resend span, 1 to 2 s, needs more than the Rust driver's 300
+    /// (server/DESIGN.md 2.1, as built at S4b, "The heal's length").
+    pub fn set_heal_ticks(&mut self, n: u32) {
+        self.cfg.heal_ticks = n;
+    }
+
     /// Switches one rule off before each Node step, from now on.
     pub fn set_plant(&mut self, plant: Option<&'static str>) {
         self.plant = plant;
