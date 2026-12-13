@@ -27,7 +27,8 @@
 //!   `End` after each. `full_settled() -> 0 | 1`. `full_finish() ->
 //!   events` runs `finish`. `full_hash_lo/hi()`, and `full_count(which)`:
 //!   0 the heal's calm ticks, 1 crashes, 2 cuts, 3 messages lost, 4 leader
-//!   gains, as the native seed line prints them.
+//!   gains, as the native seed line prints them. `full_open_asks() -> n`:
+//!   the asks Node has taken and not yet answered.
 //! - `full_seed(config, seed_lo, seed_hi) -> events` runs one seed whole
 //!   with the Rust driver.
 //! - `full_tape(server, life) -> len`: the life's tape since the last read,
@@ -403,6 +404,17 @@ pub extern "C" fn full_settled() -> u32 {
         let one = f.one();
         u32::from(settled(&one.exec, &one.driver))
     })
+}
+
+/// How many asks Node has taken and not yet answered, in every server's
+/// life: what `finish`'s `node-asks` check reads. S4b's runner waits for 0
+/// in the heal with the TypeScript clients, whose copies carry a deadline of
+/// a second or two.
+// SAFETY: the name `full_open_asks` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_open_asks() -> u32 {
+    with(|f| len32(f.one().exec.world().open_asks().len()))
 }
 
 /// Ends the seed with `finish`. Returns the number of events.

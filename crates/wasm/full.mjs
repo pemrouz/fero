@@ -29,7 +29,8 @@
 // `full_acked`, each turning a seed of its own red by the monitor it
 // reaches; world time at a life's start (`full_now_*`, the executive's
 // tick) with `full_reader_due`, on `base` seeds with readers whose lines
-// must be the Rust driver's own. It prints `ok exports` or a `FAIL` line.
+// must be the Rust driver's own; and `full_open_asks`. It prints
+// `ok exports` or a `FAIL` line.
 import { readFileSync } from 'node:fs'
 
 const RESOURCES = { base: ['orders', 'totals'], solo: ['orders'] }
@@ -344,7 +345,8 @@ const exportCheck = () => {
   mustTrap('full_acked', () => stepsAcked('solo', 1, 1n, acked), ['monitor: finish: a write told `done`'])
   // World time at a life's start is the executive's tick, as the Rust
   // driver reads it: readers due 20 ticks after the time read here, and
-  // made by the driver at its turn, give the driver's own lines.
+  // made by the driver at its turn, give the driver's own lines. Asks are
+  // open in Node at some step of a seed, and none after its `finish`.
   const lineOf = (events) => `${events >>> 0} ${hex(x.full_hash_hi())}${hex(x.full_hash_lo())}`
   const readers = () => {
     fresh()
@@ -354,6 +356,7 @@ const exportCheck = () => {
   readers()
   const want = [1n, 2n, 3n].map((seed) => lineOf(x.full_seed(0, lo(seed), hi(seed))))
   readers()
+  let open = 0
   const runDue = () => {
     for (;;) {
       const s = x.full_step()
@@ -367,6 +370,7 @@ const exportCheck = () => {
       } else {
         x.full_stand_in()
       }
+      open = Math.max(open, x.full_open_asks())
     }
   }
   for (const [k, seed] of [1n, 2n, 3n].entries()) {
@@ -380,9 +384,11 @@ const exportCheck = () => {
     }
     const got = lineOf(x.full_finish())
     if (got !== want[k]) throw new Error(`full_now: base seed ${seed} with readers due from world time reads ${got}, not ${want[k]}`)
+    if (x.full_open_asks() !== 0) throw new Error(`full_open_asks: ${x.full_open_asks()} after base seed ${seed}'s finish`)
   }
+  if (open === 0) throw new Error('full_open_asks: no ask open at any step of three base seeds')
   fresh()
-  return 'rule_off, full_heal_ticks, full_acked, full_now, full_reader_due'
+  return 'rule_off, full_heal_ticks, full_acked, full_now, full_reader_due, full_open_asks'
 }
 
 /** `steps`, with writes handed to `full_acked` before `finish`. */
