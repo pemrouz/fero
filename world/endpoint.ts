@@ -10,7 +10,7 @@ import { useClient } from '../client/src/index.ts'
 import { seeded } from '../client/src/world.ts'
 import { App, Draw } from './app.ts'
 import { SCRIPTED_LINK, Scripted } from './scripted.ts'
-import { ADDRESSES, CLIENT_TICK, CONFIG, type ConfigName, PROJECT, type Sim } from './wasm.ts'
+import { ADDRESSES, CLIENT_TICK, CONFIG, DELIVER, type ConfigName, PROJECT, type Sim } from './wasm.ts'
 
 /** sim's `mix`: splitmix64's output step. */
 export const mix = (x: bigint): bigint => {
@@ -42,6 +42,8 @@ export class Endpoint {
   fault: string | null = null
   /** The events taken, for the runner's counts. */
   events = 0
+  /** The delivery steps this endpoint had. */
+  delivers = 0
 
   /** Made while the runner has this endpoint current: the client draws its session at once. */
   constructor(sim: Sim, config: ConfigName, index: number, seed: bigint, now: number, setCurrent: (e: Endpoint | null) => void) {
@@ -68,10 +70,16 @@ export class Endpoint {
     this.scripted = cfg.scripted && index === 1 ? new Scripted(sim, this.at, cfg.servers, draw) : null
   }
 
-  /** One outside step: a delivery, or a tick. */
-  step(kind: number, now: number, tick: number, healing: boolean): void {
+  /**
+   * One outside step: a delivery, or a tick. `at` is the endpoint the world named; a step that
+   * reaches another endpoint throws. A delivery may take no event (a frame that came out of
+   * order waits in the world for the one before it), so the check is the seed's: see `idle`.
+   */
+  step(kind: number, at: number, now: number, tick: number, healing: boolean): void {
+    if (at !== this.at) throw new Error(`world: a step of endpoint ${at} went to endpoint ${this.at}`)
     useClient(this.client)
     try {
+      if (kind === DELIVER) this.delivers++
       this.#events()
       if (kind !== CLIENT_TICK) return
       this.client.tick(now)
@@ -100,6 +108,12 @@ export class Endpoint {
       else throw new Error(`world: an event of kind ${kind}`)
     }
   }
+
+  /** Whether deliveries came and no event was ever taken: the step drains the wrong client. */
+  idle(): boolean { return this.delivers > 0 && this.events === 0 }
+
+  /** Whether the world still holds an event for this client: at a seed's end it must not. */
+  pending(): boolean { return this.#sim.next(this.at) !== null }
 
   /** Whether the step may have left app code a reaction to run. */
   started(): boolean { return this.app.started() }

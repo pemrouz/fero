@@ -291,6 +291,8 @@ export class Runner {
     const w = new Writer(256)
     for (const p of this.#endpoints) {
       this.#check(p)
+      if (p.idle()) throw new Red(`tick ${this.#tick}`, `monitor: world: client ${p.at} had ${p.delivers} deliveries and took no event`)
+      if (p.pending()) throw new Red(`tick ${this.#tick}`, `monitor: world: client ${p.at} has an event the world filed and no step took`)
       p.app.acked(w)
       p.app.tally(this.counts.tally)
       this.counts.scripted += p.scripted?.sent ?? 0
@@ -333,7 +335,7 @@ export class Runner {
         const p = this.#endpoints[s.at - CONFIG[this.#config].servers]
         if (p === undefined) throw new Error(`world: a step of endpoint ${s.at}, no client's`)
         this.#current = p
-        p.step(s.kind, this.#now, this.#tick, this.#healing)
+        p.step(s.kind, s.at, this.#now, this.#tick, this.#healing)
         this.#check(p)
         if (p.started()) {
           this.counts.waits++
