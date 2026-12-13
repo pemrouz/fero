@@ -1444,6 +1444,88 @@ fn the_cover_with_calls_on_the_kernels_path_reads_31_minima() {
 }
 
 #[test]
+fn a_cover_fails_on_a_shard_of_another_option_and_on_an_order_break_of_an_option_under_test() {
+    // The frame's (n). A review covered the control's shards with
+    // `--option kag-c0`, and the sweep's line read `ok`.
+    let sweep = |o: &str, more: &[&str]| {
+        let mut a = vec!["lead-sweep", "--option", o, "--configs", "calls", "--count", "3"];
+        a.extend(more);
+        let (code, out) = run(&a);
+        assert_eq!(code, Some(0), "{out}");
+        out
+    };
+    let cover = |o: &str, more: &[&str], file: &std::path::Path| {
+        let mut a = vec!["lead-cover", "--option", o, "--sweep-only", "--configs", "calls", "--count", "3"];
+        a.extend(more);
+        a.push(file.to_str().expect("a path of text"));
+        run(&a)
+    };
+    let (pick, control) = (sweep("kag-c0", &["--path", "kernel"]), sweep("ka-c0", &["--path", "kernel", "--control"]));
+    let file = kept("cover-option", &pick);
+    let name = file.to_str().expect("a path of text").to_string();
+    // The pick's own shard passes, and prints no new line.
+    let (code, read) = cover("kag-c0", &["--path", "kernel"], &file);
+    assert_eq!(code, Some(0), "{read}");
+    assert!(read.contains("ok lead sweep kag-c0: 3 seeds, 0 red, kernel path\n"), "{read}");
+    assert_eq!(read.lines().count(), 5, "sweep, order, repeats, the sweep's line, the counts' line: {read}");
+    // The control's shard under the pick's name fails the sweep's own
+    // line, by the shard's name. The control's cover reads it well.
+    std::fs::write(&file, &control).expect("the file is written");
+    let (code, read) = cover("kag-c0", &["--path", "kernel"], &file);
+    assert_eq!(code, Some(1), "{read}");
+    assert!(read.contains(&format!("FAIL lead sweep kag-c0: the shard {name} ran ka-c0, not kag-c0\n")), "{read}");
+    assert!(read.contains("FAIL lead sweep kag-c0: 3 seeds, 0 red, kernel path\n"), "{read}");
+    assert!(!read.contains("ok lead sweep"), "{read}");
+    let (code, read) = cover("ka-c0", &["--path", "kernel", "--control"], &file);
+    assert_eq!(code, Some(0), "{read}");
+    assert!(read.contains("ok lead sweep ka-c0: 3 seeds, 0 red, kernel path\n"), "{read}");
+    // A shard cut short of its last line names no option.
+    let cut: String = pick.lines().filter(|l| !l.starts_with("ok lead sweep ")).map(|l| format!("{l}\n")).collect();
+    assert_ne!(cut, pick);
+    std::fs::write(&file, cut).expect("the file is written");
+    let (code, read) = cover("kag-c0", &["--path", "kernel"], &file);
+    assert_eq!(code, Some(1), "{read}");
+    assert!(
+        read.contains(&format!("FAIL lead sweep kag-c0: the shard {name} does not end with a sweep's last line\n")),
+        "{read}"
+    );
+    assert!(!read.contains("ok lead sweep"), "{read}");
+    // An option under test with an `order` count after a definite answer
+    // above 0 fails its sweep's line, on either path. The control, whose
+    // count must be above 0, does not.
+    let broken = |out: &str| -> String {
+        let line = "order calls definite 2 unknown 0 pairs 50 first-definite 7@22 first-unknown none";
+        let with: String = out
+            .lines()
+            .map(|l| if l.starts_with("order calls ") { line } else { l })
+            .map(|l| format!("{l}\n"))
+            .collect();
+        assert_ne!(with, out);
+        with
+    };
+    let model = sweep("kag-c0", &[]);
+    for (shard, path, on) in [(&pick, &["--path", "kernel"][..], ", kernel path"), (&model, &[][..], "")] {
+        std::fs::write(&file, broken(shard)).expect("the file is written");
+        let (code, read) = cover("kag-c0", path, &file);
+        assert_eq!(code, Some(1), "{read}");
+        assert!(
+            read.contains(
+                "FAIL lead sweep kag-c0: calls has 2 pairs broken after a definite answer, and kag-c0 is under test\n"
+            ),
+            "{read}"
+        );
+        assert!(read.contains(&format!("FAIL lead sweep kag-c0: 3 seeds, 0 red{on}\n")), "{read}");
+        assert!(!read.contains("ok lead sweep"), "{read}");
+    }
+    std::fs::write(&file, broken(&control)).expect("the file is written");
+    let (code, read) = cover("ka-c0", &["--path", "kernel", "--control"], &file);
+    let _ = std::fs::remove_file(&file);
+    assert_eq!(code, Some(0), "{read}");
+    assert!(read.contains("ok lead sweep ka-c0: 3 seeds, 0 red, kernel path\n"), "{read}");
+    assert!(!read.contains("under test"), "{read}");
+}
+
+#[test]
 fn a_seed_replayed_on_the_kernels_path_prints_its_count_of_call_asks_judged_a_repeat() {
     // `lead` prints the count on its error stream on the kernel's path,
     // and nothing of it on the model's, whose lines do not move.

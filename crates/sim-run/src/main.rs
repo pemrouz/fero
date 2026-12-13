@@ -822,6 +822,41 @@ fn path_gaps(by: &BTreeMap<String, Swept>, core: Core) -> Vec<String> {
         .collect()
 }
 
+/// The option a shard file ran, as its own last line names it: `lead-sweep`
+/// ends each shard `ok lead sweep <O>: ...` or `FAIL lead sweep <O>: ...`.
+/// None when the file's last line is no such line: a red seed's line has
+/// no colon after the option, and a shard cut short ends with another line.
+fn shard_option(text: &str) -> Option<&str> {
+    let w: Vec<&str> = text.lines().last()?.split_whitespace().collect();
+    match w.as_slice() {
+        ["ok" | "FAIL", "lead", "sweep", o, ..] => o.strip_suffix(':'),
+        _ => None,
+    }
+}
+
+/// What is wrong with the option a shard file ran, if anything: another
+/// option than the cover is asked for, or none named (models/leader-path,
+/// the frame's (n)). So one option's shards are never summed as another's.
+fn option_gap(file: &str, text: &str, oname: &str) -> Option<String> {
+    match shard_option(text) {
+        Some(o) if o == oname => None,
+        Some(o) => Some(format!("the shard {file} ran {o}, not {oname}")),
+        None => Some(format!("the shard {file} does not end with a sweep's last line")),
+    }
+}
+
+/// What is wrong with the `order` counts of an option under test, one
+/// phrase a configuration: a count after a definite answer above 0 (the
+/// frame's (n); the page's condition 2). The `order` monitor stops such a
+/// seed in its sweep; this holds the cover's own line to it. The control
+/// is not under test: its count must be above 0, and its minimum reads it.
+fn order_gaps(by: &BTreeMap<String, Swept>, oname: &str, control: bool) -> Vec<String> {
+    by.iter()
+        .filter(|(_, s)| !control && s.order.0 > 0)
+        .map(|(n, s)| format!("{n} has {} pairs broken after a definite answer, and {oname} is under test", s.order.0))
+        .collect()
+}
+
 /// What is wrong with the seeds the shards hold, one phrase each: a
 /// configuration asked for (`names`) that is missing, or that has fewer or
 /// more than `count` seeds when no red seed stopped it, and a configuration
@@ -852,6 +887,9 @@ fn seed_gaps(by: &BTreeMap<String, Swept>, names: &[&str], count: u64) -> Vec<St
 /// row says it should, and, for the control, that its `order` count after a
 /// definite answer in `calls` is above 0. With `--writes-only`: every
 /// shard ran writes-only, and the minima and monitors are that reading's.
+/// On either path: every shard file ends with `lead-sweep`'s last line for
+/// this option, and for an option under test no configuration has an
+/// `order` count after a definite answer above 0.
 /// With `--path kernel`: every shard ran on the kernel's path, and the
 /// scripted minimum is read from its script run on the kernel's path.
 /// There, with calls, it also sums the shards' counts of call asks judged
@@ -885,16 +923,20 @@ fn lead_cover(args: &[String]) -> ExitCode {
         }
     }
     let mut by: BTreeMap<String, Swept> = BTreeMap::new();
+    let mut others = Vec::new();
     for f in &files {
         let Ok(text) = std::fs::read_to_string(f) else {
             eprintln!("sim-run lead-cover: cannot read {f}");
             return ExitCode::from(2);
         };
+        others.extend(option_gap(f, &text, &oname));
         read_shard(&text, &mut by);
     }
     let mut gaps = seed_gaps(&by, &names, count);
     gaps.extend(world_gaps(&by, wo));
     gaps.extend(path_gaps(&by, core));
+    gaps.extend(others);
+    gaps.extend(order_gaps(&by, &oname, control));
     let (wor, on) = (reading(wo), on_path(core));
     let (mut seeds, mut red) = (0, 0);
     for (name, s) in &by {
@@ -2360,6 +2402,69 @@ mod tests {
         read_shard("world base calls\nworld 3502 writes-only\n", &mut by);
         assert_eq!(by.keys().collect::<Vec<_>>(), ["base"]);
         assert_eq!(by["base"].writes_only, 2);
+    }
+
+    #[test]
+    fn a_cover_reads_which_option_each_shard_ran() {
+        // The frame's (n): a shard file ends with `lead-sweep`'s own last
+        // line, which names its option.
+        let good =
+            "digest base 500 1\nok lead base kag-c0: 500 seeds\nok lead sweep kag-c0: 500 seeds, 0 red, kernel path\n";
+        assert_eq!(shard_option(good), Some("kag-c0"));
+        assert_eq!(shard_option(SHARD_ENDS[0]), Some("kbg-c0"), "a red sweep's last line names its option too");
+        assert_eq!(option_gap("s", good, "kag-c0"), None);
+        assert_eq!(option_gap("s", SHARD_ENDS[1], "kbg-c0"), None);
+        // Another option's shard fails by name.
+        assert_eq!(
+            option_gap("w/sweep-1.txt", good, "ka-c0"),
+            Some("the shard w/sweep-1.txt ran kag-c0, not ka-c0".to_string())
+        );
+        // No sweep's last line at the end: an empty file, a shard cut
+        // short, a red seed's line (no colon after its option), a
+        // configuration's last line, a blank last line, a cover's line.
+        for cut in [
+            "",
+            "\n",
+            "digest base 500 1\n",
+            "calls 3 47091 11cf9bf08795a08f 0\n",
+            "FAIL lead sweep kbg-c0 calls seed 5: monitor: finish: not settled\n",
+            "ok lead listen kbg-c0: 500 seeds\n",
+            "ok lead sweep kag-c0: 4 seeds, 0 red\n\n",
+            "ok lead sweep kag-c0 4 seeds, 0 red\n",
+            "ok lead cover kag-c0: 31 of 31 minima met\n",
+            "okay lead sweep kag-c0: 4 seeds, 0 red\n",
+        ] {
+            assert_eq!(shard_option(cut), None, "{cut:?}");
+            assert_eq!(
+                option_gap("s", cut, "kag-c0"),
+                Some("the shard s does not end with a sweep's last line".to_string()),
+                "{cut:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_option_under_test_fails_its_cover_on_an_order_break_after_a_definite_answer() {
+        // The frame's (n), the page's condition 2: the cover's own line is
+        // held to the `order` count. Two shards of `calls` with breaks
+        // after a definite answer, and `base` with breaks after another
+        // answer only, which judge nothing.
+        let mut by = BTreeMap::new();
+        read_shard(
+            "order base definite 0 unknown 3 pairs 100 first-definite none first-unknown 5@9\n\
+             order calls definite 2 unknown 0 pairs 50 first-definite 7@22 first-unknown none\n",
+            &mut by,
+        );
+        read_shard("order calls definite 1 unknown 4 pairs 50 first-definite 8@30 first-unknown 2@11\n", &mut by);
+        assert_eq!((by["base"].order.0, by["calls"].order.0), (0, 3));
+        assert_eq!(
+            order_gaps(&by, "kag-c0", false),
+            ["calls has 3 pairs broken after a definite answer, and kag-c0 is under test"]
+        );
+        // The control is not under test: its count must be above 0.
+        assert_eq!(order_gaps(&by, "ka-c0", true), Vec::<String>::new());
+        by.remove("calls");
+        assert_eq!(order_gaps(&by, "kag-c0", false), Vec::<String>::new());
     }
 
     #[test]
