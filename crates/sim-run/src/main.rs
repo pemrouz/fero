@@ -342,13 +342,12 @@ fn lead_on<P: Path + Plantable>(args: &[String], core: Core) -> ExitCode {
     let mut seen = Seen::default();
     let mut order = (0, 0, 0);
     let (mut first_def, mut first_unk): (Earliest, Earliest) = (None, None);
-    let (mut repeats, mut taken) = (0, 0);
+    let (mut repeats, mut taken) = (Counted::default(), Counted::default());
     for seed in start..start + count {
         match catch_unwind(AssertUnwindSafe(|| run_lead_seed(&mut exec, seed))) {
             Ok(o) => {
                 line(seed, o);
-                repeats += exec.world().call_repeats;
-                taken += exec.world().call_repeats_taken();
+                count_seed(exec.world(), seed, &mut repeats, &mut taken);
                 sum.add(&exec.world().counters);
                 tally.add(&exec.world().tally());
                 seen.add(&exec.world().seen());
@@ -391,7 +390,10 @@ fn lead_on<P: Path + Plantable>(args: &[String], core: Core) -> ExitCode {
     // 3, and the frame's (m)). The model's path prints no such line, so
     // its lines do not move.
     if core == Core::Kernel {
-        eprintln!("call asks judged a repeat: {repeats}, of them copies of a call a leader took: {taken}");
+        eprintln!(
+            "call asks judged a repeat: {}, of them copies of a call a leader took: {}",
+            repeats.asks, taken.asks
+        );
     }
     let (wo, on) = (reading(wo), on_path(core));
     if heal == Config::BASE.heal_ticks {
@@ -498,8 +500,7 @@ fn sweep_on<P: Path + Plantable>(args: &[String], core: Core) -> ExitCode {
             match catch_unwind(AssertUnwindSafe(|| run_lead_seed(&mut exec, seed))) {
                 Ok(o) => {
                     let w = exec.world();
-                    repeats.add(w.call_repeats, seed);
-                    taken.add(w.call_repeats_taken(), seed);
+                    count_seed(w, seed, &mut repeats, &mut taken);
                     // The seed's line ends with the calm ticks its heal took.
                     println!("{name} {seed} {} {:016x} {}", o.events, o.hash, w.counters.heal);
                     ran += 1;
@@ -610,6 +611,15 @@ impl Counted {
             (a, b) => a.or(b),
         };
     }
+}
+
+/// One seed's two counts, read from its world at the seed's end (the
+/// frame's (m)): the call asks judged a repeat, and of them the copies of
+/// a call a leader took. `lead` and `lead-sweep` both read a seed here,
+/// and nowhere else.
+fn count_seed<P: Path + Plantable>(w: &LeadWorld<P>, seed: u64, repeats: &mut Counted, taken: &mut Counted) {
+    repeats.add(w.call_repeats, seed);
+    taken.add(w.call_repeats_taken(), seed);
 }
 
 /// The fixed words of `lead-sweep`'s `repeats` line, each with its place.
@@ -2457,6 +2467,46 @@ mod tests {
         // run can only add steps, so this half cannot fail for it.)
         let (ran, kernels) = held_to_the_kernel(Core::Kernel, door_steps, || call_behind::<KernelPath>(KERNEL_BUILT));
         assert!(ran.is_ok() && kernels, "{ran:?}");
+    }
+
+    #[test]
+    fn a_seeds_two_counts_are_read_from_its_world_each_by_itself() {
+        // No seed of the record sends a copy of a call a leader took, so
+        // no run of the kernel's path shows the second count above 0, and
+        // a runner that wrote 0 for it passed every test (found by a plant
+        // at the fix round of D4's reviews). The page's plant s17 makes
+        // such copies: a relay that answers `retry`, so the client sends a
+        // call a leader took again. Under the pick the copy is judged a
+        // repeat, and on these seeds no monitor is red. The kernel's path
+        // refuses that plant by name, so the seeds here run on the model's
+        // path; the counts are the world's, the same code on both paths.
+        let cfg = config_healed("lag", Config::BASE.heal_ticks, false).unwrap();
+        let mut w = LeadWorld::<ModelPath>::new(cfg, KERNEL_BUILT);
+        w.set_plant(Plant::S17);
+        let mut exec = Exec::new(w);
+        let (mut repeats, mut taken) = (Counted::default(), Counted::default());
+        let mut read = |seed: u64| {
+            run_lead_seed(&mut exec, seed);
+            count_seed(exec.world(), seed, &mut repeats, &mut taken);
+            (repeats, taken)
+        };
+        let none = Counted::default();
+        // Seed 5: no call ask is judged a repeat.
+        assert_eq!(read(5), (none, none));
+        // Seed 6: two are, and one of them is a copy of a call a leader
+        // took. The two counts differ, so neither stands in for the other.
+        let (two, one) = (Counted { asks: 2, seeds: 1, first: Some(6) }, Counted { asks: 1, seeds: 1, first: Some(6) });
+        assert_eq!(read(6), (two, one));
+        // Seed 17: one is, of a call no leader took: the first count
+        // alone moves.
+        assert_eq!(read(17), (Counted { asks: 3, seeds: 2, first: Some(6) }, one));
+        // Seed 22: one more, a copy of a call a leader took.
+        let both = (Counted { asks: 4, seeds: 3, first: Some(6) }, Counted { asks: 2, seeds: 2, first: Some(6) });
+        assert_eq!(read(22), both);
+        assert_eq!(
+            repeats_line("lag", &both.0, &both.1),
+            "repeats lag asks 4 seeds 3 first 6 taken 2 taken-seeds 2 taken-first 6"
+        );
     }
 
     #[test]
