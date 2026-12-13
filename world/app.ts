@@ -146,8 +146,9 @@ export class App {
     return w === undefined ? null : `a write to ${w.resource} row ${PARTS[w.part]} not answered`
   }
 
-  /** The writes told `done`, in `full_acked`'s bytes: a name, a row key and a version each. */
-  acked(w: Writer): void {
+  /** The writes told `done`, in `full_acked`'s bytes: a name, a row key and a version each. Gives how many. */
+  acked(w: Writer): number {
+    let n = 0
     for (const x of this.#writes) {
       if (x.answer === null) throw new Error(`a write to ${x.resource} row ${PARTS[x.part]} ended and its answer was never read`)
       if (!x.answer.done) continue
@@ -155,7 +156,9 @@ export class App {
       putText(w, x.resource)
       putSteps(w, [PARTS[x.part] as string])
       putPosition(w, v.epoch, v.seq)
+      n++
     }
+    return n
   }
 
   tally(t: Tally): void {

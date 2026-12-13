@@ -289,14 +289,20 @@ export class Runner {
     // Every answer read before the acked writes go to `finish`.
     await macrotask()
     const w = new Writer(256)
+    let handed = 0
+    const done0 = this.counts.tally.done
     for (const p of this.#endpoints) {
       this.#check(p)
       if (p.idle()) throw new Red(`tick ${this.#tick}`, `monitor: world: client ${p.at} had ${p.delivers} deliveries and took no event`)
       if (p.pending()) throw new Red(`tick ${this.#tick}`, `monitor: world: client ${p.at} has an event the world filed and no step took`)
-      p.app.acked(w)
+      handed += p.app.acked(w)
       p.app.tally(this.counts.tally)
       this.counts.scripted += p.scripted?.sent ?? 0
     }
+    // Every write told `done` goes to `finish`, and `base` has some.
+    const done = this.counts.tally.done - done0
+    if (handed !== done) throw new Red(`tick ${this.#tick}`, `monitor: world: ${done} writes told done and ${handed} handed to finish`)
+    if (config === 'base' && this.#o.clients === 'typescript' && handed === 0) throw new Red(`tick ${this.#tick}`, 'monitor: world: no acked write was handed to finish')
     this.sim.acked(w.copy())
     const events = this.sim.finish()
     const c = (k: number): number => this.sim.count(k)
