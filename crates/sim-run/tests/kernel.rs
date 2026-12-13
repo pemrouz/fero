@@ -1172,6 +1172,45 @@ fn the_control_runs_the_clients_two_plants_and_no_kernel_plant() {
 }
 
 #[test]
+fn a_plant_of_the_clients_or_the_worlds_that_is_not_caught_fails_the_plants_run_on_the_kernels_path() {
+    // The run's last line counts two things: the rule ids' rows, and the
+    // client's and the world's plants. A review dropped the second from
+    // the verdict and every test passed: no test missed one of those
+    // plants. With a heal of one calm tick every seed is red without the
+    // plant too, so the hunt skips its seeds and ends with nothing
+    // caught (reading E13 and its dated line). The plant's script, which
+    // keeps its own heal, still catches it; the plant is missed all the
+    // same, and the run must fail. No rule id is read here, so the rows
+    // count 0 of 0 and only the plant can fail the run.
+    let (code, out) =
+        run(&["lead-plants", "--option", "kag-c0", "--path", "kernel", "--only", "s13", "--max", "2", "--heal", "1"]);
+    assert_eq!(code, Some(1), "{out}");
+    assert_eq!(
+        out,
+        "FAIL plant s13 stream-numbers.15: NOT caught in 0 seeds of calls (skipped, red without the plant: seed 1, 2); \
+         scenario nested: caught by finish\n\
+         FAILED lead plants kag-c0: 0 of 0 rule ids caught, 0 of 1 of the client's and the world's plants caught, kernel path\n"
+    );
+    // The control runs those plants alone.
+    let (code, out) = run(&["lead-plants", "--option", "ka-c0", "--path", "kernel", "--max", "1", "--heal", "1"]);
+    assert_eq!(code, Some(1), "{out}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 3, "{out}");
+    assert!(
+        lines[0].starts_with("FAIL plant s01 stream-numbers.14: NOT caught in 0 seeds of links (skipped, "),
+        "{out}"
+    );
+    assert!(
+        lines[1].starts_with("FAIL plant s02 stream-numbers.14: NOT caught in 0 seeds of links (skipped, "),
+        "{out}"
+    );
+    assert_eq!(
+        lines[2],
+        "FAILED lead plants ka-c0: 0 of 2 of the client's and the world's plants caught, no kernel plant under the control, kernel path"
+    );
+}
+
+#[test]
 fn the_cost_behind_a_call_is_read_on_the_kernels_path() {
     // `lead-path --path kernel` (condition 6 of the stage-D reading): the
     // pick refuses the two writes behind the live call `retry` until it
