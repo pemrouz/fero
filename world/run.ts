@@ -419,12 +419,20 @@ const seedsOf = (o: Options): number[] => {
   return all
 }
 
+/** The `q` quantile of `xs`, the nearest rank: p99 of 200 is the 198th. */
+const quantile = (xs: readonly number[], q: number): number => {
+  if (xs.length === 0) return 0
+  const sorted = [...xs].sort((a, b) => a - b)
+  return sorted[Math.min(sorted.length - 1, Math.ceil(q * sorted.length) - 1)] as number
+}
+
 /** The drain measure of one configuration's run, on the error stream. */
-const measure = (config: ConfigName, n: number, ms: number, c: Counts, before: Counts): void => {
+const measure = (config: ConfigName, times: readonly number[], ms: number, c: Counts, before: Counts): void => {
+  const n = times.length
   const per = (k: number): string => (n === 0 ? '0' : (k / n).toFixed(1))
   const t = c.tally
   process.stderr.write(
-    `drain ${config}: ${n} seeds in ${ms.toFixed(0)} ms, ${per(ms)} ms a seed (provisional); a seed: ` +
+    `drain ${config}: ${n} seeds in ${ms.toFixed(0)} ms, ${per(ms)} ms a seed, p99 ${quantile(times, 0.99).toFixed(1)} ms (provisional); a seed: ` +
     `outside steps ${per(c.steps - before.steps)}, line calls ${per(c.lines - before.lines)}, macrotasks ${per(c.waits - before.waits)}, ` +
     `writes ${per(t.writes - before.tally.writes)} (done ${per(t.done - before.tally.done)}, refused ${per(t.refused - before.tally.refused)}), ` +
     `scripted frames ${per(c.scripted - before.scripted)}\n`)
@@ -477,12 +485,14 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
   for (const config of o.configs) {
     const before = snapshot(r.counts)
     const started = performance.now()
-    let green = 0
+    const times: number[] = []
     let red = false
     for (const seed of seeds) {
       try {
-        console.log(await r.seed(config, seed))
-        green++
+        const t0 = performance.now()
+        const line = await r.seed(config, seed)
+        times.push(performance.now() - t0)
+        console.log(line)
       } catch (e) {
         if (!(e instanceof Red)) throw e
         console.log(`FAIL world ${config} seed ${seed} ${e.tick}: ${e.message}`)
@@ -491,8 +501,8 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
         break
       }
     }
-    measure(config, green, performance.now() - started, r.counts, before)
-    if (!red) console.log(`ok world: ${config} seeds ${range}, ${green} green, ${o.clients} clients${o.readers ? ', readers' : ''}`)
+    measure(config, times, performance.now() - started, r.counts, before)
+    if (!red) console.log(`ok world: ${config} seeds ${range}, ${times.length} green, ${o.clients} clients${o.readers ? ', readers' : ''}`)
   }
   return code
 }
