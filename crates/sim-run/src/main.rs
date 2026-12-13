@@ -1274,11 +1274,14 @@ fn shown(c: Catch, if_reached: bool) -> Shown {
 /// the plant or without it, and gives the panic's text when it is red.
 /// Decision E13: a catch counts only on a seed that is green without the
 /// plant. A seed red with the plant and red without it is skipped, and the
-/// next seed is tried; it does not count toward `max`.
+/// next seed is tried; it does not count toward the seeds tried. The hunt
+/// has an end (E13's dated line): it skips at most `max` seeds too, and
+/// then ends with nothing caught. So a hunt that meets only red seeds runs
+/// at most `max` of them, each twice.
 fn first_catch(max: u64, mut run: impl FnMut(u64, bool) -> Result<(), String>) -> Catch {
     let mut c = Catch::default();
-    let mut seed = 0;
-    while c.tried < max {
+    let (mut seed, mut skipped) = (0, 0);
+    while c.tried < max && skipped < max {
         seed += 1;
         let Err(msg) = run(seed, true) else {
             c.tried += 1;
@@ -1290,6 +1293,7 @@ fn first_catch(max: u64, mut run: impl FnMut(u64, bool) -> Result<(), String>) -
             break;
         }
         c.skipped.push(seed);
+        skipped += 1;
     }
     c
 }
@@ -3068,9 +3072,33 @@ mod tests {
         );
         assert_eq!(c.skipped, [2, 3], "the seeds red without the plant are skipped");
         assert_eq!(c.tried, 2, "seeds 1 and 4; the skipped ones do not count");
-        // Skipped seeds do not use up the seeds a plant has.
+        // Skipped seeds do not use up the seeds a plant may try.
+        let c = first_catch(4, |seed, planted| if planted || seed < 4 { Err(String::new()) } else { Ok(()) });
+        assert_eq!((c.first.map(|f| f.0), c.skipped.as_slice(), c.tried), (Some(4), &[1, 2, 3][..], 1));
+    }
+
+    #[test]
+    fn a_plants_hunt_that_meets_only_red_seeds_ends_with_nothing_caught() {
+        // E13's dated line: a hunt skips at most as many seeds as it may
+        // try. Before, a skipped seed counted toward nothing, so a hunt
+        // whose every seed was red with the plant and red without it never
+        // ended: a review saw `lead-plants` run 17 minutes on such a case.
+        let mut runs = 0;
+        let c = first_catch(5, |seed, _| {
+            runs += 1;
+            assert!(seed <= 5, "the hunt went past the seeds it may skip");
+            Err("monitor: finish: red with the plant and without it".to_string())
+        });
+        assert_eq!((c.first.clone(), c.skipped.as_slice(), c.tried), (None, &[1, 2, 3, 4, 5][..], 0));
+        assert_eq!(runs, 10, "each seed once with the plant and once without it");
+        assert_eq!(shown(c, false), Shown::Missed(0), "nothing caught: the plant is missed");
+        // A catch that sits behind more skipped seeds than the hunt may
+        // try is not found: the stricter reading.
         let c = first_catch(2, |seed, planted| if planted || seed < 50 { Err(String::new()) } else { Ok(()) });
-        assert_eq!(c.first.map(|f| f.0), Some(50));
-        assert_eq!(c.skipped.len(), 49);
+        assert_eq!((c.first, c.skipped.as_slice(), c.tried), (None, &[1, 2][..], 0));
+        // Seeds green with the plant and skipped seeds, mixed: the hunt
+        // ends at whichever count is full first.
+        let c = first_catch(3, |seed, planted| if planted && seed % 2 == 0 { Ok(()) } else { Err(String::new()) });
+        assert_eq!((c.first, c.skipped.as_slice(), c.tried), (None, &[1, 3, 5][..], 2));
     }
 }
