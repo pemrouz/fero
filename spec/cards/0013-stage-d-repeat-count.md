@@ -27,6 +27,20 @@ That is what the rules ask. The kernel and the plain model agree on every one of
 
 Nothing was changed after the run: no row, no bar, no count and no sentence.
 
+## Added on 2026-12-13: what two reviews of this step found
+
+Two reviews read the record on their own. Nothing they found changes the question. They add facts you should have, and they correct two of this card's sentences.
+
+1. **The 357, read a second time.** One review printed its own facts for each of the 357, apart from the builder's reading. It agrees: no judge, on any server, in any term, ever gave any copy of these calls the verdict that takes a call, before the late copy or after it. "No leader took it" does not mean no leader saw it: earlier copies of most of them reached a leader and were refused with a code that leaves no record (a gap, no leader, retry). *(read outside the repo, twice, apart)*
+2. **The model's own record has such repeats too.** On the model's path, with its table on, in 1,000 seeds of four of the eight configurations: 84 for the pick and 60 for the control. So point 3's sentence was not true of the model's record either, before any kernel code. *(a review's count, with a print added outside the repo)*
+3. **A second written line is wrong in the same way.** The model page's reading E11 says: "No call is ever answered `skipped` in this world". The record holds 357 such answers. E11 gave that as the reason why one check of the `calls` monitor, the one on `skipped`, was never built. E11's other half holds: no copy of a taken call is sent again. The page says so under E11, in a dated paragraph. The option you pick for point 3 is read for E11 too.
+4. **A correction: the check of the model's table covers less than this card said.** It covers the 16,000 seeds of the two sweeps, on the model's path. It does not cover the deep sweep's 20,000 seeds, where 205 of the 357 are. Where the Background says "the record's whole block of 16,000", read it as those 16,000 and no more.
+5. **With calls, the kernel and the model do not send one step's answers in one order.** Where one commit answers several calls, the kernel answers them in the order the calls were taken and the model in another, also to one session on one link (in about half of the seeds sampled). The answers are the same, and every monitor is green. No rule fixes an order among the answers of one step. It does not bear on point 3. It is an open question of its own (spec/NOTES), not asked here.
+6. **What stage D costs a plain write.** About 94 instructions a record with one codegen unit (2 %), 7 as built and 22 with link-time optimisation, on the write path that is already over its speed bar (V5-47). Most of it is code a write now shares with a call. Two cuts are named on the design page and not made. It is not asked here; it goes with slice 1b's round of cuts.
+7. **The count of option A is being added to the runner now, and it judges nothing of point 3 until you answer.** Beside the first number the runner will count the copies of a call a leader took, with "took" read at its widest: any judge, any server, any term, any time in the seed, whether or not the take later committed. The record is then run again whole. Point 3 stays as written and stays failed in that run. What the run gives is added here when it is in.
+
+What this changes in the options: nothing in A or C. In B, the first cost gets smaller once the run of point 7 is in: the claim that matters would then rest on a count in the record, and what stays is that a written line is left failed.
+
 ## Options
 
 ### A: point 3 is written again for what it guards, and the record is run again by it
