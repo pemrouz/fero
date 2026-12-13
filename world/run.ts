@@ -148,7 +148,11 @@ const macrotask = (): Promise<void> => new Promise((ok) => { setImmediate(ok) })
 interface Server { at: number, life: number, fill: ((into: Uint8Array) => void) | null, due: number | null }
 
 /** A seed's counts, for the drain measure. */
-interface Counts { steps: number, lines: number, waits: number, scripted: number, tally: Tally }
+interface Counts {
+  steps: number, lines: number, waits: number, scripted: number, tally: Tally
+  /** The takes' strict read: items read, their bytes, and the items of each kind (an index is a kind). */
+  items: number, takeBytes: number, kinds: number[]
+}
 
 /** A red seed: the tick it reached and the first red check's text. */
 export class Red extends Error {
@@ -176,7 +180,7 @@ export class Runner {
   #inStep = false
   #healing = false
   readonly #buf = new Uint8Array(TAKE_ROOM)
-  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 } }
+  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0) }
   /** Whether the Rust half's rule is switched off now. */
   #planted = false
 
@@ -399,7 +403,11 @@ export class Runner {
     for (;;) {
       const n = line().take(this.#buf)
       try {
-        readItems(this.#buf, n)
+        for (const it of readItems(this.#buf, n)) {
+          this.counts.items++
+          this.counts.kinds[it.kind] = (this.counts.kinds[it.kind] ?? 0) + 1
+        }
+        this.counts.takeBytes += n
       } catch (e) {
         throw new Red(`tick ${this.#tick}`, `monitor: turn: server ${s.at}: ${textOf(e)}`)
       }
@@ -443,10 +451,10 @@ const measure = (config: ConfigName, times: readonly number[], ms: number, c: Co
     `drain ${config}: ${n} seeds in ${ms.toFixed(0)} ms, ${per(ms)} ms a seed, p99 ${quantile(times, 0.99).toFixed(1)} ms (provisional); a seed: ` +
     `outside steps ${per(c.steps - before.steps)}, line calls ${per(c.lines - before.lines)}, macrotasks ${per(c.waits - before.waits)}, ` +
     `writes ${per(t.writes - before.tally.writes)} (done ${per(t.done - before.tally.done)}, refused ${per(t.refused - before.tally.refused)}), ` +
-    `scripted frames ${per(c.scripted - before.scripted)}\n`)
+    `scripted frames ${per(c.scripted - before.scripted)}, take items ${per(c.items - before.items)} (${per(c.takeBytes - before.takeBytes)} bytes)\n`)
 }
 
-const snapshot = (c: Counts): Counts => ({ ...c, tally: { ...c.tally } })
+const snapshot = (c: Counts): Counts => ({ ...c, tally: { ...c.tally }, kinds: [...c.kinds] })
 
 /** The command: gate 16's run, or a plant's. Gives the exit code. */
 export const main = async (argv: readonly string[], env: Readonly<Record<string, string | undefined>>): Promise<number> => {

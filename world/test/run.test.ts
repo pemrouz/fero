@@ -58,6 +58,24 @@ test('with the TypeScript clients, seeds are green and run the same with others 
     // Writes were made and answered, and client 1 sent its six scripted frames on each base seed.
     assert.ok(r.counts.tally.done > 0)
     assert.equal(r.counts.scripted, 18)
+    // The takes were read strictly: items and bytes were counted, and the kinds the world gives
+    // without readers were seen (a local reader's batch, kind 1, comes with readers alone).
+    assert.ok(r.counts.items > 0 && r.counts.takeBytes > 0)
+    for (const kind of [3, 7, 10]) assert.ok((r.counts.kinds[kind] ?? 0) > 0, `no take item of kind ${kind}`)
+    assert.equal(r.counts.kinds[1], 0)
+    assert.equal(r.counts.kinds.reduce((a, b) => a + b, 0), r.counts.items)
+  } finally {
+    r.close()
+  }
+})
+
+test('with readers, a local reader\'s batches are read in the takes (kind 1)', async () => {
+  const r = new Runner(module, readArgs(['--readers'], {}))
+  try {
+    await r.load()
+    await r.seed('base', 1)
+    // Kind 11, a reader's end, is not given in these seeds: no reader is cut off or closed.
+    for (const kind of [1, 3, 7, 10]) assert.ok((r.counts.kinds[kind] ?? 0) > 0, `no take item of kind ${kind}`)
   } finally {
     r.close()
   }
