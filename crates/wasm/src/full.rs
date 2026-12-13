@@ -56,7 +56,7 @@
 
 use crate::{halves, hook_panics, whole};
 use sim::exec::{Exec, Outcome, Outside};
-use sim::full::{FullConfig, FullWorld, Refusal};
+use sim::full::{FullConfig, FullWorld, Refusal, START_MS};
 use sim::full_client::{finish, heal_more, heal_start, run_full_seed, settled, Driver};
 use std::cell::RefCell;
 
@@ -274,12 +274,20 @@ pub extern "C" fn full_life_seed_hi(server: u32) -> u32 {
     with(|f| halves(f.one().exec.world().life_seed(server)).1)
 }
 
+/// World time in milliseconds: the executive's tick, which the Rust driver
+/// reads. The world's own clock moves only when it runs a tick or a
+/// delivery, so at a life's start after a crash it can still read the tick
+/// before.
+fn now_ms(f: &mut Full) -> u64 {
+    START_MS + u64::from(f.one().exec.now())
+}
+
 /// The low half of world time, in milliseconds.
 // SAFETY: the name `full_now_lo` is unique in the module; see the note above.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn full_now_lo() -> u32 {
-    with(|f| halves(f.one().exec.world().now_ms()).0)
+    with(|f| halves(now_ms(f)).0)
 }
 
 /// The high half of world time, in milliseconds.
@@ -287,7 +295,7 @@ pub extern "C" fn full_now_lo() -> u32 {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn full_now_hi() -> u32 {
-    with(|f| halves(f.one().exec.world().now_ms()).1)
+    with(|f| halves(now_ms(f)).1)
 }
 
 /// One line call: its kind, and its body in the input buffer.
