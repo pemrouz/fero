@@ -1148,6 +1148,35 @@ fn the_plants_with_calls_run_a_row_and_the_worlds_plant_and_count_both() {
 }
 
 #[test]
+fn the_control_flag_goes_with_the_control_option_and_only_with_it() {
+    // `--control` says a sweep or a cover is the control's: the sweep's
+    // lines and the cover's checks differ for it. The flag and the option
+    // must agree, or nothing runs. A review took the check out of
+    // `lead-sweep` and every test passed: no test gave one without the
+    // other. Each mode, each way round, on both paths.
+    for mode in ["lead-sweep", "lead-cover"] {
+        for named in [&["--option", "kag-c0", "--control"][..], &["--option", "ka-c0"][..]] {
+            for path in [&[][..], &["--path", "kernel"][..]] {
+                let out = Command::new(env!("CARGO_BIN_EXE_sim-run"))
+                    .arg(mode)
+                    .args(named)
+                    .args(["--configs", "calls", "--count", "1"])
+                    .args(path)
+                    .env_remove("RULE_OFF")
+                    .env_remove("RULE_HIT_FILE")
+                    .output()
+                    .expect("the runner runs");
+                let said =
+                    (out.status.code(), String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+                let refused =
+                    format!("sim-run {mode}: --control goes with the control option ka-c0, and only with it\n");
+                assert_eq!(said, (Some(2), "".into(), refused.into()), "{mode} {named:?} {path:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn the_control_runs_the_clients_two_plants_and_no_kernel_plant() {
     // `ka-c0` on the kernel's path: `stream-numbers.16` off for the whole
     // run, so no kernel plant. Of the three plants that switch nothing,
