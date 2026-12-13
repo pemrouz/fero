@@ -1,4 +1,7 @@
-# The table dial's check, run again over the kernel's record's whole block of seeds (the page's stage-D reading, point 4; this folder's README, "Point 3").
+# The table dial's check, run again on the model's path over seeds 1 to 1,000 of each configuration for each option:
+# the 16,000 seeds of the two options' sweeps of the kernel's record (the page's stage-D reading, point 4; this folder's README, "Point 3").
+# Not run over the record's deep sweep, seeds 1,001 to 11,000 of tail and of links, where 205 of the record's 357 are.
+# (Header corrected on 2026-12-13: it said "the kernel's record's whole block of seeds". The lines of the run below are as they came.)
 # Each seed, 1 to 1,000, of each configuration on the model's path, with the table dial on, then off.
 # A line holds the seeds run, those whose events or trace hash differ, and the digest of the seeds with the dial on.
 # Run on 2026-12-08 with the runner as committed at 6679c2b, on one shared box with 4 cores. It judges nothing.
