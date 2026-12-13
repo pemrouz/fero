@@ -97,10 +97,10 @@
 //!
 //! Every input of the group's door ([`Group::step`]) is built. Node's
 //! line does not take every call yet: its call for a hand-in still
-//! panics, naming the step that builds it, S5a (`line.rs`). What comes
-//! next is stage D's record on the kernel's path (DESIGN 6, D4), which is
-//! test code. Bytes come from the `wire` crate. Each rule's code is
-//! wrapped in a `rule!` marker with the rule's id.
+//! panics, naming the step that builds it, S5a (`line.rs`). Stage D's
+//! record on the kernel's path is run (DESIGN 5.3; 6, D4): it is test
+//! code, outside this crate. Bytes come from the `wire` crate. Each
+//! rule's code is wrapped in a `rule!` marker with the rule's id.
 //!
 //! Rules this crate keeps: no `std`, no `unsafe`, no I/O; it depends on
 //! `wire` and `rule` only; no hashed containers, no floats, and no `usize`
