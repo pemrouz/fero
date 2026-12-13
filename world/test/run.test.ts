@@ -8,6 +8,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
+import { offHits } from '../../client/src/rule.ts'
 import { Red, Runner, readArgs, resourceId } from '../run.ts'
 import { lifeSeedOf } from '../endpoint.ts'
 import { CONFIGS, type ConfigName, ROOT, START, Sim, loadModule, modulePath } from '../wasm.ts'
@@ -89,6 +90,30 @@ test('a red seed names its tick and its check, and the next seed runs on a fresh
     await assert.rejects(r.seed('base', 1), (e: unknown) => e instanceof Red && /^(after )?tick \d+$/.test(e.tick) && e.message.startsWith('monitor: world: '))
     r.plant(false)
     assert.match(await r.seed('base', 1), /^base 1 /)
+  } finally {
+    r.close()
+  }
+})
+
+test('a plant\'s TypeScript half: its marker is reached with the plant on, and plant(false) switches it back on', async () => {
+  const r = new Runner(module, readArgs(['--plant', 'base'], { RULE_OFF: 'subscribe.15:ts' }))
+  try {
+    await r.load()
+    // The seed may stay green or turn red; either way the marker was reached.
+    const run = async (): Promise<void> => {
+      try {
+        await r.seed('base', 1)
+      } catch (e) {
+        if (!(e instanceof Red)) throw e
+      }
+    }
+    r.plant(true)
+    await run()
+    const hits = offHits()
+    assert.ok(hits > 0, 'the plant\'s TypeScript marker was never reached')
+    r.plant(false)
+    await run()
+    assert.equal(offHits(), hits, 'the marker was reached with the plant off')
   } finally {
     r.close()
   }
