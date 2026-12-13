@@ -321,6 +321,36 @@ and never before, and in a scripted world, where the path and the plain
 model are held in lockstep. `sim-run lead-dial` runs the dial's check on
 the page's seeds.
 
+## The record's two counts, and the door's count
+
+The kernel's record with calls reads two counts of each seed from the
+world (the leader-path page's stage-D reading, point 3, and its frame's
+(m)). Both are the world's own, the same code on both paths.
+
+`LeadWorld::call_repeats` (since step D4) is the call asks a leader's
+judge gave the verdict `Repeat` or `Waits` in the seed.
+`LeadWorld::call_repeats_taken()` (since the fix round of step D4's
+reviews) is how many of those are copies of a call a leader took. The
+world notes each call a judge gives the verdict `Call`, and each call an
+end record is logged for, on any server in any term; the count is read at
+the seed's end, so a take after the repeat counts too. That is "took" at
+its widest, so the count is at its strictest. Both start again with each
+seed. No seed of the record sends such a copy, so the tests make them by
+hand: a scripted run on the kernel's path under `kag-c0` holds a call
+while a second copy of its ask is sent, and reads both counts as 1
+(`lead_script.rs`); the model's two scripted copies read (1, 1) for a
+call that ended and (1, 0) then (1, 1) for one that waits, since under
+`kbg-c0` the take is known only at the end record; and a test on
+hand-made facts holds a take after the repeat, and the reset
+(`lead.rs`).
+
+`lead_kernel::door_steps()` (since the same round) is how many steps the
+adapter put through `Group::step` in this process. Only a run on the
+kernel's path moves it, and nothing the world decides with reads it. The
+runner reads it before and after a run it names the kernel's
+(`sim-run`'s `lead-path` and the client's and the world's plants), since
+those print the same lines on both paths.
+
 ## The feature `trap-width`
 
 Off in every normal build. It hashes a machine-sized number into the trace,

@@ -45,7 +45,10 @@ ticks gives the same bytes under any longer heal.
 from seed 1 until a seed is red with the plant and green without it (at most `--max` seeds, 200 by
 default), then each scripted scenario that names it. A seed red both with the plant and without it
 is skipped and the next seed tried; it is no catch and does not count toward `--max` (decision
-E13). The line names the seeds skipped, `(skipped, red without the plant: seed <s>, ...)`. A line
+E13). The line names the seeds skipped, `(skipped, red without the plant: seed <s>, ...)`. Since
+the fix round of step D4's reviews a hunt has an end: it skips at most `--max` seeds too, and then
+ends with nothing caught, so a hunt that meets only such seeds runs at most `--max` of them, each
+twice, and its plant reads as not caught (E13's dated line; before, such a hunt never ended). A line
 `caught <id> <rule> caught by <monitor> at seed <s> of <config>; scenario <name>: caught by
 <monitor>` each, then `ok lead plants <O>: N of N planted mistakes seen`. A plant not caught, or
 first caught by a monitor outside its row on the page, is a `FAIL plant` line. `--only id,...`
@@ -124,7 +127,12 @@ kernel` after each configuration, and `lead-cover` fails a sweep whose shards ra
 are never summed as one. On the kernel's path `lead-scripts` runs each scenario with no plant only,
 since the kernel's plants run their scripts in `lead-plants` (since step B9), and `lead-cover` reads the minimum on `transfer-drop`
 from that script run on the kernel's path (since step B7). Since step D4 `lead-path` takes the kernel's path too, for `kag-c0` and for
-the control: it prints the path's line and ends `ok lead path, kernel path`. Since step B8 every input a writes-only seed gives is built, the take, the
+the control: it prints the path's line and ends `ok lead path, kernel path`. Since the fix round of step D4's reviews a run the runner
+names the kernel's must put steps through the kernel's door: `lead-path --path kernel` and each of the client's and the world's plants in
+`lead-plants --path kernel` read the count of steps the adapter put through `Group::step` (`sim::lead_kernel::door_steps`) before and
+after, and a run that moved none fails with `no step went through the kernel's door, so the run was not the kernel's`
+(`FAIL lead path <O>: ...`, exit 1; a plant's line, and its run `FAILED`). Those two print the same lines on both paths,
+so before this only the label said "kernel". Since step B8 every input a writes-only seed gives is built, the take, the
 listen and the reads among them, so a writes-only seed runs whole: `lead base 1 2 --option kag-c0
 --writes-only --path kernel` ends `ok lead base kag-c0: 2 seeds, writes-only, kernel path`, and
 `lead-scripts --option kag-c0 --writes-only --path kernel` ends `ok lead scripts kag-c0: 10 of 10,
@@ -161,7 +169,8 @@ reached them (`shape-rule.3`'s marker is reached by every field write; since V5-
 caught`) and the T4 line (`T4: N of 29 switchable ids caught, M of them by a monitor in every part;
 the bar is 25: met` or `NOT met`; the bar is 85 % of the rows, rounded up, worked out from their count). It ends `ok lead plants kag-c0: N of N rule ids caught, writes-only,
 kernel path` only when every row run is caught, and otherwise `FAILED`, with exit 1. At step B9 it ended `FAILED`, T4 at 23 of 28 (the design's 7.2, "T4 under its bar at stage B").
-Since the owner's answer on that point (V5-47), with four rows widened after the run, it ends `ok`, 28 of 28, and every
+Since the owner's answer on that point (V5-47), with four rows widened after the run, it ended `ok`, 28 of 28;
+today, with `shape-rule.3`'s row (V5-50), it ends `ok`, 29 of 29. Every
 run is read by its last line and exit code, as the design's 5.4 gate 10 says. A part's process ends with one line, `part
 caught <by> ...` (exit 0) or `part missed ...` (exit 1).
 
@@ -189,14 +198,33 @@ the client's and the world's plants caught, no kernel plant under the control, k
 `kernel-plant` refuses the control.
 
 On the kernel's path with calls, `lead-sweep` also prints `repeats <config> asks <N> seeds <K>
-first <S>` after each configuration: the call asks a leader's copy judged a repeat in the shard's
-seeds, the seeds with one, and the first such seed or `none`. `lead-cover --path kernel` sums them:
-a line `repeats <config> <O>: call asks judged a repeat N, in K of S seeds; the first such seed:
-...` after each configuration's `order` line, and after the sweep's last line `ok lead repeats <O>:
-0 call asks judged a repeat in <S> seeds, kernel path`. A count above 0, or a shard with no count,
-gives `FAIL lead repeats ...` lines and fails the cover, with `--sweep-only` too (the stage-D
-reading's point 3: no call may be judged a repeat). `lead` prints the count of its seeds on its
-error stream, on the kernel's path only. The model's path prints none of these lines. There
+first <S> taken <M> taken-seeds <J> taken-first <T>` after each configuration. The first three
+are the call asks a leader's copy judged a repeat in the shard's seeds, the seeds with one, and
+the first such seed or `none` (the stage-D reading's point 3: no call may be judged a repeat).
+The last three are the second count, since the fix round of step D4's reviews (the leader-path
+page's frame, (m)): of those asks, the copies of a call a leader took, read at each seed's end,
+"took" at its widest (any judge, any server, any term, before the copy or after it). `lead` and
+`lead-sweep` read a seed's two counts in one place (`count_seed`). `lead-cover --path kernel`
+sums them: a line `repeats <config> <O>: call asks judged a repeat N, in K of S seeds; the first
+such seed: ...; of them copies of a call a leader took M, in J seeds; the first such seed: ...`
+after each configuration's `order` line, and after the sweep's last line `ok lead repeats <O>: 0
+call asks judged a repeat in <S> seeds, 0 of them copies of a call a leader took, kernel path`.
+A first count above 0, or a shard with no count (a line of the older form, with no second count,
+is no count), gives `FAIL lead repeats ...` lines and fails the cover, with `--sweep-only` too.
+A second count above 0 fails the cover by a line of its own, printed before that one: `FAIL
+lead repeats-taken <O>: <M> copies of a call a leader took judged a repeat in <J> of <S> seeds,
+kernel path; the first of each configuration: ...`. `lead` prints both counts of its seeds on
+its error stream, on the kernel's path only (`call asks judged a repeat: <N>, of them copies of a
+call a leader took: <M>`). The model's path prints none of these lines.
+
+Since the same fix round `lead-cover` also reads which option each shard ran, from the shard's
+own last line (`ok lead sweep <O>: ...` or `FAIL lead sweep <O>: ...`), on both paths: a shard of
+another option fails the sweep (`FAIL lead sweep <O>: the shard <file> ran <other>, not <O>`),
+and so does a file that does not end with a sweep's last line. And for an option under test it
+fails the sweep on an `order` count after a definite answer above 0 (`FAIL lead sweep <O>:
+<config> has <N> pairs broken after a definite answer, and <O> is under test`); the control is
+not held to it, since its count must be above 0. Before, a cover of the control's shards under
+the pick's name read `ok lead sweep` (the frame's (n)). On the kernel's path with calls
 `lead-cover` reads 31 minima, the page's 33 less the free list's two (`places-given`,
 `places-held`), which wait for slice 3; for the control, those less the one under test, with the
 control's own check.
@@ -266,6 +294,10 @@ fails when a seed reached it and none caught it, that `lead-plants --only` and `
 refuse what the run does not hold, the path dial, that `lead-path` takes the kernel's path and every mode refuses a path that is not one,
 what the kernel's plants refuse with calls, writes-only and under the control, how the page's plants are counted by every row that carries them,
 how a scripts run reads as the record only when the free list's script alone fails, how the counts of call asks judged a repeat are summed and must be none,
+that a copy of a call a leader took judged a repeat fails the count by itself, that a seed's two counts are read from its world each by itself
+(on real seeds where the second is above 0: the page's plant s17 under the pick, on the model's path, since the kernel's refuses that plant by name),
+how a cover reads which option each shard ran and holds an option under test to its `order` count, that a run named the kernel's is held to steps
+through the kernel's door, that a plant's hunt which meets only red seeds ends with nothing caught, that a plant of the world's caught outside its row is not caught,
 how a kernel plant's part reads with and without its hit file, a row read from its parts, and what
 catches a part (a monitor of its row, a kernel fault naming an id the row names, or nothing),
 that the two paths' files are never summed as one, when `kernel-events --off` says a rule
@@ -303,3 +335,11 @@ second script failing and on the model's; a sweep with calls on the kernel's pat
 `repeats` lines, the model's path and a writes-only sweep print none, and the cover fails on a
 count above 0 and on a shard with none; the cover with calls reads 31 minima on the kernel's path
 and 33 on the model's; and `lead` prints the count on its error stream on the kernel's path alone.
+Since the fix round of step D4's reviews: the two counts of a seed of the record are pinned (`lag`
+seed 18 reads 1 and 0, seed 19 reads 0 and 0) and start again with each seed, in `lead` and in a
+sweep's line; a planted line with a second count above 0 fails the cover by its own line, with a
+first count of 0 too; a cover fails on a shard of another option, on a shard cut short, and on an
+order break of an option under test, and not of the control; a plant of the client's or the
+world's that is not caught fails the plants' run, under the pick and under the control; and
+`lead-sweep` and `lead-cover` each refuse `--control` with the pick, and the control with no
+`--control`, on both paths.
