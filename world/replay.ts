@@ -16,13 +16,21 @@
 //   RULE_OFF=<id>:rust node world/replay.ts --fault --plant
 //       the same with a rule off in the Rust half: ends `ok plant <id>: red, ...` when the check
 //       is red, `FAIL plant <id>: ...` when it stays green.
+//   node world/replay.ts --calls <folder>...
+//       replays each method call of each kept trace (spec/RECORDER.md 2.8, as built at R9): its
+//       handler alone, fed by the replayed kernel, held to what the run handed down. One line a
+//       trace; ends `ok calls: <n> traces, <c> calls`, or `FAIL calls <folder>: <the first
+//       difference>`. A trace of a run with a TypeScript rule off replays so only with the same
+//       RULE_OFF.
 // Exit 0 or 1; 2 for a command it cannot run.
 import { mkdtempSync, readFileSync, readdirSync, existsSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { Red, Runner, readArgs } from './run.ts'
 import { type SeedTrace, type ServerTrace, events, layout, panicText, readTrace, replayServer, writeTrace, HEADER, faultText } from './tape.ts'
-import { ROOT, Sim, type WasmModule, loadModule, modulePath } from './wasm.ts'
+import { PROJECT, ROOT, Sim, type WasmModule, loadModule, modulePath } from './wasm.ts'
+import { type Draws, replayCalls, worldTables } from './calls.ts'
+import { install, worldOn } from '../client/src/world.ts'
 
 /** Where the kept traces live. */
 export const SEEDS = path.join(ROOT, 'world', 'seeds')
@@ -203,7 +211,63 @@ export const rp9 = async (module: WasmModule): Promise<{ tapes: number, differ: 
   return { tapes, differ, faults, effects, seeds: seed }
 }
 
+/**
+ * The calls of each kept trace, replayed in this process: a world put in place for the calls'
+ * clients, whose bytes the replay gives.
+ */
+const replayCallsOf = async (module: WasmModule, folders: readonly string[]): Promise<number> => {
+  let bytes: ((into: Uint8Array) => void) | null = null
+  if (!worldOn()) {
+    install({
+      now: () => 0,
+      fill: (into) => {
+        if (bytes === null) throw new Error('replay: seeded bytes drawn outside a call\'s client')
+        bytes(into)
+      },
+      binds: () => true,
+    })
+  }
+  const draws: Draws = (fill, make) => {
+    bytes = fill
+    try {
+      return make()
+    } finally {
+      bytes = null
+    }
+  }
+  const { Client } = await import('../client/src/client.ts')
+  const sim = new Sim(module)
+  let calls = 0
+  for (const at of folders) {
+    const trace = readTrace(at).trace
+    sim.ruleOff(trace.run?.ruleOff ?? null)
+    let r
+    try {
+      r = await replayCalls({ sim, draws, tables: worldTables, makeClient: (o) => new Client({ ...o, project: PROJECT }) }, trace)
+    } catch (e) {
+      console.log(`FAIL calls ${at}: ${e instanceof Error ? e.message : String(e)}`)
+      return 1
+    }
+    if (r.red !== null) {
+      console.log(`FAIL calls ${at}: ${r.red}`)
+      return 1
+    }
+    console.log(`calls ${path.relative(ROOT, at).startsWith('..') ? at : path.relative(ROOT, at)}: ${r.calls} calls same (${r.entries} hand-ins, ${r.asks} own asks)`)
+    calls += r.calls
+  }
+  console.log(`ok calls: ${folders.length} traces, ${calls} calls`)
+  return 0
+}
+
 export const main = async (argv: readonly string[], env: Readonly<Record<string, string | undefined>>): Promise<number> => {
+  if (argv[0] === '--calls') {
+    const folders = argv.slice(1)
+    if (folders.length === 0 || folders.some((f) => f.startsWith('--'))) {
+      process.stderr.write('usage: node world/replay.ts --calls <folder>...\n')
+      return 2
+    }
+    return replayCallsOf(loadModule(modulePath()), folders.flatMap((f) => traceFolders(path.resolve(f))))
+  }
   const fault = argv.includes('--fault'), plant = argv.includes('--plant')
   const k = argv.indexOf('--keep')
   const keep = k < 0 ? null : argv[k + 1] ?? ''

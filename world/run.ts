@@ -23,6 +23,8 @@
 //       A configuration with a deriver prints `reach <config>: a <n>, ...`, the deriver page's 5.3
 //       counts summed over its seeds (R4c's pick 8); with `--reach`, a count its row needs at 0
 //       fails the run, `FAIL reach <config>: ...`.
+//       On `methods` with the TypeScript clients and tapes, the last monitor, `call-replay`,
+//       replays each method call of the seed alone (calls.ts; spec/RECORDER.md 2.8, as built at R9).
 //   RULE_OFF=<id>[:rust|:ts] node world/run.ts --plant <config> [--seeds a..b] [...]
 //       each seed with every rule on, then with the rule off, to the first red; a planted seed
 //       that stays green runs again planted, and its two lines must be equal (`same-bytes`).
@@ -35,7 +37,9 @@
 // it), and on `methods` CL7's counts (C8: calls on the client's frames, the still ones and
 // their copies; a run with no still call fails as empty, held by the run alone, with no unit
 // row); and beside it RC3's line, `tape <config>: ...`, a seed's line calls, call events, tape
-// events and bytes, and journal rows and bytes. Exit 0 green, 1 red, 2 a command it cannot run.
+// events and bytes, and journal rows and bytes; and on `methods` R9's, `call-replay methods: ...`,
+// a seed's calls replayed, their hand-ins and own asks, and the time. Exit 0 green, 1 red, 2 a
+// command it cannot run.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { install, seeded, uninstall } from '../client/src/world.ts'
@@ -50,6 +54,7 @@ import { KIND, lineOver } from './line.ts'
 import { ANSWERS, BATCH, CALL, ENDED, LEADERSHIP, NOTICES, OPENED, readEntries, readItems } from './items.ts'
 import { ServerApp } from './server-app.ts'
 import { Recorder, type SeedTrace, keepTrace, tapeLine, writeTrace } from './tape.ts'
+import { CallReplay, type Draws, type Feed, type Tables, callsLine, worldTables } from './calls.ts'
 import { Again, type First, Second, againOrder, partedText, third } from './again.ts'
 import type { Tally } from './app.ts'
 import type { Endpoint } from './endpoint.ts'
@@ -295,6 +300,8 @@ export class Runner {
   #planted = false
   /** The recorder's side: each seed's tapes and journals, and their checks (tape.ts). */
   readonly tapes: Recorder
+  /** R9's `call-replay` monitor: each method call of a `methods` seed replayed alone (calls.ts). */
+  readonly calls = new CallReplay()
 
   constructor(module: WasmModule, o: Options) {
     this.sim = new Sim(module)
@@ -564,8 +571,33 @@ export class Runner {
         this.counts.monitors += this.#history.spent + performance.now() - t0
       }
     }
+    // R9: each method call replayed alone, last of the monitors (spec/RECORDER.md 2.8).
+    const trace = this.tapes.trace
+    if (config === 'methods' && this.#makeClient !== null && trace !== null) {
+      const red = await this.calls.seed(this.callFeed(worldTables), trace)
+      if (red !== null) throw new Red('at its end', `monitor: call-replay: ${red}`)
+    }
     const c = (k: number): number => this.sim.count(k)
     return `${config} ${seed} ${events} ${this.sim.hash()} heal ${c(0)} crashes ${c(1)} cuts ${c(2)} lost ${c(3)} gains ${c(4)}`
+  }
+
+  /**
+   * What R9's replay of a seed's calls needs (calls.ts): the life's client maker, and the world's
+   * bytes drawn from the fill a call's client is made with. A test gives its own tables.
+   */
+  callFeed(tables: Tables): Feed {
+    const make = this.#makeClient
+    if (make === null) throw new Error('world: the call replay needs the TypeScript clients')
+    const draws: Draws = (fill, f) => {
+      const was = this.#current
+      this.#current = { fill }
+      try {
+        return f()
+      } finally {
+        this.#current = was
+      }
+    }
+    return { sim: this.sim, makeClient: make, draws, tables }
   }
 
   /**
@@ -998,6 +1030,7 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
   for (const config of o.configs) {
     const before = snapshot(r.counts)
     const tapes = { ...r.tapes.counts }
+    const calls = { ...r.calls.counts }
     const started = performance.now()
     const times: number[] = []
     const again = o.again ? new Again(config) : null
@@ -1042,6 +1075,7 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
       code = 1
     }
     process.stderr.write(o.every === null ? `tape ${config}: off, tape-read and tape-calls do not run\n` : tapeLine(config, r.tapes.counts, tapes))
+    if (config === 'methods' && o.every !== null && o.clients === 'typescript') process.stderr.write(callsLine(config, r.calls.counts, calls))
     const ok = `ok world: ${config} seeds ${range}, ${green} green, ${o.clients} clients${o.readers ? ', readers' : ''}${o.again ? ', again' : ''}`
     // With `--again` the ok lines wait for the second process.
     if (!red && second === null) console.log(ok)
