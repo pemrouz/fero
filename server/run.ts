@@ -9,9 +9,9 @@
 // The main thread cannot see an `await`, so at each step's end (`entries()`) a run hands down
 // what it made: one hand-in of outcome 0 with its writes waiting, or, once the handler has
 // settled, its end. A value ends in outcome 1; a FeroError of a code SHAPES 11.7 names but
-// `threw`, or a value the codec cannot encode, in outcome 2 with no change, its writes waiting
-// in an entry before it; any other throw in outcome 2, `threw`, with the writes waiting, which
-// stay (`methods.10`). Each write's handle ends at its kind 9 item. A loss of the run's group
+// `threw` or `unknown`, or a value the codec cannot encode, in outcome 2 with no change, its
+// writes waiting in an entry before it; any other throw, an `unknown` let through among them
+// (V5-55), in outcome 2, `threw`, with the writes waiting, which stay (`methods.10`). Each write's handle ends at its kind 9 item. A loss of the run's group
 // ends the run: its writes waiting end `unknown` as never sent. A close of its resource also
 // ends those handed in `unknown`, since no answer comes for them.
 //
@@ -272,7 +272,10 @@ export class Run {
       case 'error': {
         const e = end.error
         const code = e instanceof FeroError ? codeNumber(e.code) : -1
-        if (code > 0 && code !== THREW) return this.#refuse(code, e instanceof Error ? e.message : '')
+        // An `unknown` let through, a write's or a nested call's, is no code of the call's own:
+        // the call ran, so it ends `threw` as any other throw (V5-55). Off, it ends `unknown`.
+        const own = code > 0 && code !== THREW && rule('methods.10', () => code !== UNKNOWN, true)
+        if (own) return this.#refuse(code, e instanceof Error ? e.message : '')
         // Any other throw: `threw`, with the writes made before it, which stay (`methods.10`).
         // Off, they are dropped, and their handles never end (J2).
         const keep = rule('methods.10', () => true, false)
