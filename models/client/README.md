@@ -257,3 +257,21 @@ Each reach goal is reached in each value it applies to (1 to 18 steps): `ReachLa
 **What the fix holds, and what it does not.** In `"group"`, a group whose copy has not applied the lapse still takes the session's writes (`NoTakeAfterLapse` fails), and such a write may commit after the lapse (`NoCommitAfterLapse` fails). That is the point of the fix: the client is told each such write `done`, and a write told `lapsed` never lands. `client-sessions.5`'s text, read at the commit, holds in none of the three; the card says what would keep it and why it is not offered.
 
 **Not run yet:** `lapse-main` and the planted mistakes. Both run on the model of the option the owner picks, since that model differs from these; the bar stays as written above.
+
+## Before `lapse-main` and the planted mistakes
+
+*Written after the owner chose `"group"` ([V5-54](../../docs/DECISIONS.md)), and before any run this section names.*
+
+- **`"group"` no longer waits for a read of `#sessions`.** The fence line held each copy of a write for a read of `#sessions`' commit point under every value but `"none"`, so the runs of `"group"` above also had the server page's change. V5-54 does not have it: the group's own log decides what a client is told. From here `"group"` judges a copy at once, and only `"read"` holds it. `lapse-small` runs again on it; the figure above stays as what it measured. The wait comes back as the probe `x01`, which must not be caught.
+- **Two properties more**, each checked at its step as the others are. They were added on reading the planted list: every other property reads `G`, so a mistake on `#sessions`' side or in the client's renews could only be caught by a reach goal.
+
+  | Name | What it says | Where it comes from |
+  |---|---|---|
+  | `RenewCommitted` | the client counts its register or a renew done only when that ask's entry has committed in `#sessions` | `writer-judging` (an answer rests on its commit); server/DESIGN.md 2.12 |
+  | `SessOnce` | no entry is in `#sessions`' committed log twice: no ask written twice, no session lapsed twice | `stream-numbers`, as `OnceEach` for `G`; `presence-rows.2` (a lapse needs the row) |
+
+- **What the safety bounds check** is the properties that hold on `"group"`: `TypeOK`, `ConflictCommitted`, `UnknownCommitted`, `NoTakeAfterTold`, `OnceEach`, `ToldNeverLands`, `RenewCommitted` and `SessOnce`. `NoTakeAfterLapse` and `NoCommitAfterLapse` fail on it, as they may (above); `lapse-may-group.cfg` checks that they still do, and they catch no plant.
+- **The reach checks run on `"group"`.** Their configurations were written with `"none"`; `run.sh` and `mutate.py` set `"group"` as they copy them.
+- **The planted list** is `lapse-mutants.txt`: 20 mistakes and 1 probe. Its head says how they were made and which marked lines have none. The bar stays as written: 85 % of 20, rounded up, is 17.
+- **The order of runs**, for cost: each mistake runs on `lapse-small`, then the reach checks, then `lapse-main`, and stops at the first catch. The written order put `lapse-main` before the reach checks; a mistake is caught or not the same in either order, and the reach checks take seconds where `lapse-main` may take an hour. A probe skips `lapse-main`.
+- **Equivalent pairs, for B's figure**: a pair not caught has its state graph dumped on `lapse-small`, and on `lapse-main` if that bound ends within its hour, and compared with the unplanted model's.

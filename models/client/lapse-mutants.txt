@@ -1,0 +1,43 @@
+# Planted mistakes of the lapse part as V5-54 chose it (Fence "group"), one line each,
+# on the marked lines of Lapse.tla. Written before any run of them (README, "Before
+# lapse-main and the planted mistakes").
+# id ; rule ; old text ; new text ; what the mistake is
+# The old text is replaced once, on the one line marked "@rule <rule>".
+# An id that starts with x is a probe: a change the design says is harmless
+# in this world, which should NOT be caught; its note says why.
+#
+# Of DEV-10 (d)'s kinds: a guard (or one part of it) dropped, an update dropped,
+# a comparison or a bound moved by one. A line with none of those takes the
+# nearest: a value read from the wrong place. No plant on the lines of the
+# world rather than the design (line:s-keep, line:g-keep, line:replay), on those
+# "group" never runs (line:told, line:feed-waiting, line:fence-wait,
+# client-sessions.5, stream-numbers.8), or on line:write-lapsed, where an
+# answer reaches only an open write of its session (LiveG), so every part of
+# its guard already holds.
+#
+# The client.
+m01 ; line:send-open ; wst[w].st = "open" ; TRUE ; a copy of a write goes whatever its state: before it is made, or after its answer
+m02 ; presence-rows.1 ; net' = net \cup {Msg("r", NoW, sess, ren, c, "")} ; net' = net ; the session's register and renews are never sent
+m03 ; line:write-done ; wst[m.w].s = m.s /\ m.code = "done" ; wst[m.w].s = m.s ; any answer to a write ends it done, a `lapsed` one too
+m04 ; line:match-renew ; m.s = sess /\ m.j = ren /\ rout ; m.j = ren /\ rout ; an answer to an ask of an older session is read as this session's
+m05 ; line:match-renew ; m.s = sess /\ m.j = ren /\ rout ; m.s = sess /\ rout ; an answer to an older ask of the session is read as the answer to the ask open now
+m06 ; line:renew-next ; rout' = (ren < R) ; rout' = (ren <= R) ; after its last renew is answered, the client sends that renew again
+m07 ; line:wait-answers ; IF Fence = "group" ; IF FALSE ; at a conflict the client tells each open write unknown, as before the fix, and does not wait for its group's answer
+m08 ; line:new-life ; sess' = sess + 1 ; sess' = sess ; after a conflict the client keeps the lapsed session for its next asks
+# #sessions.
+m09 ; stream-numbers.7 ; IF i > 0 ; IF FALSE ; a copy of an ask already in the log is written again, not judged a repeat
+m10 ; line:renew-row ; IF m.j = 0 \/ Row(m.s) ; IF TRUE ; a renew of a lapsed session is written, not refused conflict
+m11 ; client-sessions.9 ; "conflict", Len(slog) ; "conflict", sc ; a conflict rests on the commit point, not on the log end it read, so it can go before the lapse commits
+m12 ; presence-rows.2 ; Row(s) ; TRUE ; the lapse writer lapses a session whose row it does not hold
+m13 ; line:s-commit-answer ; AnsS(Due(swait, sc + 1)) ; AnsS(swait) ; at a commit of #sessions every waiting answer goes, not only those resting on it
+m14 ; writer-judging.3 ; swait' = {} ; swait' = swait ; a new leader of #sessions keeps the old leader's waiting answers and sends them at its own commits
+# The feed of #sessions to G.
+m15 ; line:apply-committed ; sapp[x] < sc ; sapp[x] < Len(slog) ; a server's copy of #sessions applies an entry that has not committed
+# G, with the lapse in its own log.
+m16 ; line:g-repeat-first ; IF i > 0 ; IF FALSE ; a copy of a write already in G's log is not judged a repeat
+m17 ; line:g-gone ; IF f > 0 ; IF FALSE ; G's leader does not read the lapse in G's own log, only in its server's copy of #sessions
+m18 ; line:g-write-gone ; IF m.s \in Lapsed(gl) ; IF FALSE ; G never writes the lapse into its own log
+m19 ; line:g-commit-answer ; AnsG(Due(gwait, gc + 1)) ; AnsG(gwait) ; at a commit of G every waiting answer goes, `lapsed` before its entry commits among them
+m20 ; line:g-loss-unknown ; gwait' = {} ; gwait' = gwait ; a new leader of G keeps the old leader's waiting answers and sends them at its own commits
+# Probes.
+x01 ; line:fence ; IF Fence # "read" ; IF Fence = "none" ; G's leader first waits until its server's copy of #sessions has applied #sessions' commit point, as "group" did before V5-54: G's own log decides what is told, so the wait only delays

@@ -172,7 +172,9 @@ RecvR(m) ==
                  /\ rout' = (ren < R)   \* @rule line:renew-next
                  /\ goals' = goals \cup (IF <<m.s, m.j>> \in unk THEN {"renewunknown"} ELSE {})
                                    \cup (IF m.s \in lost /\ m.j > 0 THEN {"lapselost"} ELSE {})
-                 /\ UNCHANGED <<sess, wst, told, broke, unk>>
+                 /\ broke' = broke \cup (IF \E i \in 1..sc : slog[i] = Ask(sess, ren) THEN {}
+                                        ELSE {"RenewCommitted"})
+                 /\ UNCHANGED <<sess, wst, told, unk>>
             [] m.code = "conflict" ->
                  \* The lapse: each open write told unknown, the next session, its register.
                  /\ broke' = broke \cup (IF Committed(m.s) THEN {} ELSE {"ConflictCommitted"})
@@ -229,7 +231,9 @@ SCommit ==
   /\ sc' = sc + 1
   /\ net' = net \cup AnsS(Due(swait, sc + 1))   \* @rule line:s-commit-answer
   /\ swait' = swait \ Due(swait, sc + 1)
-  /\ UNCHANGED <<sess, ren, rout, wst, sl, slog, gl, glog, gc, gwait, gpend, sapp, nchg, nrst>> /\ UNCHANGED Model
+  /\ broke' = broke \cup (IF \E i \in 1..sc : slog[i] = slog[sc + 1] THEN {"SessOnce"} ELSE {})
+  /\ UNCHANGED <<sess, ren, rout, wst, sl, slog, gl, glog, gc, gwait, gpend, sapp, nchg, nrst>>
+  /\ UNCHANGED <<told, goals, unk, lost>>
 
 \* A leader change: the committed entries and some prefix of the rest are kept;
 \* every answer waiting at the old leader is answered unknown (writer-judging.3).
@@ -325,19 +329,19 @@ Judge(m, rest) ==
              /\ UNCHANGED goals
   /\ UNCHANGED <<sess, ren, rout, wst, gl, gc, sapp, nchg, nrst, told, unk, lost>> /\ UNCHANGED SessG
 
-\* G's leader reads a copy of a write. As designed it judges it at once. With the
-\* fence it holds it with #sessions' commit point as it reads it now.
+\* G's leader reads a copy of a write. As designed, and with "group", it judges it
+\* at once. With "read" it holds it with #sessions' commit point as it reads it now.
 GRead(m) ==
   /\ m \in net
   /\ m.t = "w"
-  /\ IF Fence = "none"   \* @rule line:fence
+  /\ IF Fence # "read"   \* @rule line:fence
      THEN Judge(m, net \ {m}) /\ UNCHANGED gpend
      ELSE /\ gpend' = gpend \cup {[m |-> m, ri |-> sc]}
           /\ net' = net \ {m}
           /\ UNCHANGED <<sess, ren, rout, wst, gl, glog, gc, gwait, sapp, nchg, nrst>>
           /\ UNCHANGED SessG /\ UNCHANGED Model
 
-\* With the fence: a held copy is judged once this server's copy has applied the
+\* With "read": a held copy is judged once this server's copy has applied the
 \* commit point read for it.
 GTake(p) ==
   /\ p \in gpend
@@ -409,6 +413,8 @@ NoTakeAfterTold == "NoTakeAfterTold" \notin broke
 NoCommitAfterLapse == "NoCommitAfterLapse" \notin broke
 OnceEach == "OnceEach" \notin broke
 ToldNeverLands == "ToldNeverLands" \notin broke
+RenewCommitted == "RenewCommitted" \notin broke
+SessOnce == "SessOnce" \notin broke
 
 \* The reach checks: each must be violated.
 ReachLapseLost == "lapselost" \notin goals
