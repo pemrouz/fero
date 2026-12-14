@@ -384,7 +384,7 @@ test('M-rows on each link\'s last state: its place at the log\'s last record of 
   red(seed({ finals: final([['p3', 7], ['p0', 2]], placeAt({ [P3]: 2, [P0]: 1 })) }), 'M-rows', /orders ends at sequence 1 in slot 3181, where the log's last record is at 2/)
   red(seed({ finals: final([['p3', 5], ['p0', 2]], placeAt({ [P3]: 2, [P0]: 2 })) }), 'M-rows', /orders, after the heal, row p3 is 5, the fold's 7/)
   checkSeed(seed({ finals: final([['p3', 7]], Place.of([at(P3, 2)]), 'p3') }))
-  red(seed({ finals: final([['p3', 5]], Place.of([at(P3, 1)]), 'p3') }), 'M-rows', /orders row p3 ends at sequence 1 in slot 1876/)
+  red(seed({ finals: final([['p3', 5]], Place.of([at(P3, 1)]), 'p3') }), 'M-rows', /orders \(the link on row p3\) ends at sequence 1 in slot 1876/)
 })
 
 test('a partition\'s callbacks: its one slot, its row', () => {
@@ -392,8 +392,8 @@ test('a partition\'s callbacks: its one slot, its row', () => {
     h.callback({ process: PROCESS, resource: 'orders', part: 'p3', first: true, time: undefined, place, rows: new Map(rows), diff })
   }
   checkSeed(seed({ history: (h) => cb(h, Place.of([at(P3, 1)]), [['p3', 5]], [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }]) }))
-  red(seed({ history: (h) => cb(h, Place.of([at(P3, 1), at(P0, 1)]), [['p3', 5]], [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }]) }), 'M-cover', /orders row p3 has a place of 2 slots/)
-  red(seed({ history: (h) => cb(h, Place.of([at(P3, 1)]), [['p3', 5], ['p0', 2]], [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }]) }), 'M-rows', /orders row p3 holds row p0/)
+  red(seed({ history: (h) => cb(h, Place.of([at(P3, 1), at(P0, 1)]), [['p3', 5]], [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }]) }), 'M-cover', /orders \(the link on row p3\) has a place of 2 slots/)
+  red(seed({ history: (h) => cb(h, Place.of([at(P3, 1)]), [['p3', 5], ['p0', 2]], [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }]) }), 'M-rows', /orders \(the link on row p3\) holds row p0/)
 })
 
 test('TEST-13 orders only a write answered strictly before another is invoked, and wants a later version, not an equal one', () => {
@@ -445,6 +445,10 @@ test('a cursor\'s text is read strictly: its one base64url form, a slot at least
   const plus = text([at(5, seq)])
   assert.throws(() => placeOfCursor(plus.replace(/-/g, '+')), /one base64url form/)
   assert.throws(() => placeOfCursor(text([])), /a cursor of 0 slots/)
+  // An incarnation of 2^53: its varint, seven bytes of 0x80 and then 0x10.
+  const wide = Buffer.from(text([at(5, 1)]), 'base64url')
+  const big = Buffer.concat([wide.subarray(0, 17), Buffer.from([0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x10]), wide.subarray(18)]).toString('base64url')
+  assert.throws(() => placeOfCursor(big), /an incarnation of 2\^53 or more/)
   assert.throws(() => placeOfCursor(text([at(9, 1), at(5, 1)])), /slot 5 after 9/)
   assert.throws(() => placeOfCursor(text([at(5, 1)], [0])), /bytes after its slots/)
 })

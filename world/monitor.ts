@@ -173,7 +173,7 @@ const wantAt = (fold: Fold, place: Place, part: string | null): Map<string, Vers
 }
 
 /** A link's name in a red. */
-const linkOf = (resource: string, part: string | null): string => (part === null ? resource : `${resource} row ${part}`)
+const linkOf = (resource: string, part: string | null): string => (part === null ? resource : `${resource} (the link on row ${part})`)
 
 /** M-rows: a link's rows are the plain fold's at its place. */
 const rowsAre = (rows: ReadonlyMap<string, unknown>, want: ReadonlyMap<string, Version>, p: number, at: number | null, what: string): void => {
@@ -285,17 +285,28 @@ const callbacks = (v: SeedView): void => {
 const finals = (v: SeedView): void => {
   for (const f of v.finals) {
     const fold = foldOf(v, f.resource)
-    const what = linkOf(f.resource, f.part)
-    for (const [slot, list] of fold.bySlot) {
-      if (f.part !== null && slot !== slotOfStep(f.part)) continue
-      const last = list[list.length - 1] as Rec
-      const at = f.place.get(slot)
-      if (at === undefined || at.seq < last.seq) {
-        throw new MonitorRed('M-rows', f.process, null, `${what} ends at ${at === undefined ? 'no place' : `sequence ${at.seq}`} in slot ${slot}, where the log's last record is at ${last.seq}`)
-      }
-    }
-    rowsAre(f.rows, wantAt(fold, f.place, f.part), f.process, null, `${what}, after the heal,`)
+    const behind = behindOf(fold, f)
+    if (behind !== null) throw new MonitorRed('M-rows', f.process, null, behind)
+    rowsAre(f.rows, wantAt(fold, f.place, f.part), f.process, null, `${linkOf(f.resource, f.part)}, after the heal,`)
   }
+}
+
+/**
+ * Where a link's place is behind the log's last record of a slot it covers (each slot for a
+ * whole link, its row's for a partition), in words, or null. The heal waits until no link is,
+ * since a link between subscriptions (its `SUB` held back after a lost link) can be ready and
+ * behind when every write is answered.
+ */
+export const behindOf = (fold: Fold, f: Final): string | null => {
+  for (const [slot, list] of fold.bySlot) {
+    if (f.part !== null && slot !== slotOfStep(f.part)) continue
+    const last = list[list.length - 1] as Rec
+    const at = f.place.get(slot)
+    if (at === undefined || at.seq < last.seq) {
+      return `${linkOf(f.resource, f.part)} ends at ${at === undefined ? 'no place' : `sequence ${at.seq}`} in slot ${slot}, where the log's last record is at ${last.seq}`
+    }
+  }
+  return null
 }
 
 /** TEST-13's fast check: of two writes to a row told `done`, one answered before the other was invoked has the lower version. */

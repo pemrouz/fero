@@ -37,7 +37,7 @@ import type { Tally } from './app.ts'
 import type { Endpoint } from './endpoint.ts'
 import { History } from './history.ts'
 import { Fold, LogFault, readLog } from './log.ts'
-import { type Final, MonitorRed, checkSeed, flowOf } from './monitor.ts'
+import { type Final, MonitorRed, behindOf, checkSeed, flowOf } from './monitor.ts'
 import { CLIENT_TICK, CONFIG, CONFIGS, type ConfigName, DELIVER, END, PROJECT, ROOT, START, START_MS, Sim, TURN, type WasmModule, loadModule } from './wasm.ts'
 
 /** Pick 16's order of a take's items: each kind's rank, never falling within one take. */
@@ -464,6 +464,7 @@ export class Runner {
     if (!this.sim.settled()) return false
     if (this.#o.clients === 'rust') return true
     if (!(this.#endpoints.every((p) => p.app.settled()) && this.sim.openAsks() === 0)) return false
+    this.#lag = null
     this.#lag = this.#history.timed(() => this.#lagging())
     return this.#lag === null
   }
@@ -488,9 +489,10 @@ export class Runner {
   }
 
   /**
-   * The first client subscription still open that lacks records of its group's log, in words, or
-   * null (2.16, as built): the heal waits for the frames on their way, so that after it each
-   * link holds the log's end. M-flow's checks run here too, as far as the records go.
+   * The first client subscription still open that lacks records of its group's log, or link whose
+   * place is behind the log's end, in words, or null (2.16, as built): the heal waits for the
+   * frames on their way, and for a link between subscriptions to subscribe again, so that after it
+   * each link holds the log's end. M-flow's checks run here too, as far as the records go.
    */
   #lagging(): string | null {
     const v = { folds: this.#folds(this.#config), nameOf: nameOf(this.#config) }
@@ -503,6 +505,12 @@ export class Runner {
         throw e
       }
       if (lag !== null) return `client ${p.at}: ${lag}`
+      if (p.app.notReady() !== null) continue
+      for (const f of p.app.finals()) {
+        const fold = v.folds.get(f.resource)
+        const behind = fold === undefined ? null : behindOf(fold, f)
+        if (behind !== null) return `client ${p.at}: ${behind}`
+      }
     }
     return null
   }
