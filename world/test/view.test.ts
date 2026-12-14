@@ -84,24 +84,61 @@ test('the check\'s rows: each fault planted in what the viewer found is red by i
   const answer = p.answers[0] as Path['answers'][number]
   const placed = p.placed[0] as Path['placed'][number]
   const seal = p.seals.find((b) => b.key === placed.key) as Path['seals'][number]
+  // The seal after the answer, with what follows the seal moved too, so no earlier check fires.
+  const shifted = (x: Path, sl: Path['seals'][number], an: Path['answers'][number]): Path => {
+    const d = an.t - sl.t + 1
+    return { ...x, seals: x.seals.map((b) => (b.key === sl.key ? { ...b, t: b.t + d } : b)), appended: x.appended === null ? null : { ...x.appended, t: x.appended.t + d }, applies: x.applies.map((b) => ({ ...b, t: b.t + d })) }
+  }
+  // A write another client's DELTA held and its callback followed.
+  const other = paths.find((x) => x.second.some((y) => y.hit !== null && !y.picture && y.callback !== null)) as Path
+  assert.ok(other !== undefined, 'a write with a DELTA and a callback')
+  assert.equal(check(tr, other), null)
+  const calledBack: Path = { ...other, second: other.second.map((y) => (y.hit === null || y.callback === null ? y : { ...y, callback: { ...y.callback, at: y.hit.t - 1 } })) }
   const rows: [string, Path, RegExp][] = [
     // RP10's row: the answer joined by the ask number alone, on the copy's server.
     ['RP10', { ...p, answers: tr.answers.filter((a) => a.s === latest.s && a.ask === latest.ask) }, /: its answer: \d+ found to ask \d+ on link \d+ of server \d life \d+$/],
     ['no answer', { ...p, answers: [] }, /: its answer: 0 found/],
-    ['another version', { ...p, answers: [{ ...answer, version: { epoch: 0, seq: placed.seq + 1 } }] }, /: its answer: version 0\.\d+, not its record's \d+:\d+$/],
+    ['another version', { ...p, answers: [{ ...answer, version: { epoch: 0, seq: placed.seq + 1 } }] }, /: its answer: version 0\.\d+, not its record's 0\.\d+ \(\d+:\d+\)$/],
     ['not done', { ...p, answers: [{ ...answer, code: 50 }] }, /: its answer: code 50, not done$/],
     ['its input twice', { ...p, arrivals: [...p.arrivals, { ...latest }] }, /: its input: its latest copy, \d+, arrived 2 times$/],
     ['no seal', { ...p, seals: [] }, /: its ask: no batch proposed holds it$/],
     ['two committed seals', { ...p, seals: [...p.seals, { ...seal }] }, /: its ask: 2 of its sealed batches are the one committed$/],
     ['two records', { ...p, placed: [...p.placed, { ...placed, index: placed.index + 1 }] }, /: its record: 2 committed, at /],
     ['other bytes on a copy', { ...p, applies: [...p.applies, { ...(p.applies[0] as Path['applies'][number]), key: 'other' }] }, /: its record: index \d+ of group \S+ holds other bytes on another copy$/],
-    ['a DELTA at another place', { ...p, carried: [{ ...latest, link: 9, sub: 0, slot: placed.slot, seq: placed.seq + 1, resource: placed.resource }] }, /: its record: a DELTA on server \d life \d+ link 9 carries it at \d+:\d+, not \d+:\d+$/],
+    ['a DELTA at another place', { ...p, carried: [{ ...latest, link: 9, sub: 0, slot: placed.slot, epoch: placed.epoch, seq: placed.seq + 1, resource: placed.resource }] }, /: its record: a DELTA on server \d life \d+ link 9 carries it at \d+:\d+ epoch 0, not \d+:\d+ epoch 0$/],
     ['the history line before its answer', { ...p, w: { ...p.w, told: { ...(p.w.told as NonNullable<Path['w']['told']>), at: answer.t - 1 } } }, /: out of time order: its answer before its history line \(\d+ ms after \d+ ms\)$/],
-    ['the history line at another version', { ...p, w: { ...p.w, told: { ...(p.w.told as NonNullable<Path['w']['told']>), version: versionText(0, placed.seq + 1) } } }, /: its history line: version \d+, not its record's \d+:\d+$/],
+    ['the history line at another version', { ...p, w: { ...p.w, told: { ...(p.w.told as NonNullable<Path['w']['told']>), version: versionText(0, placed.seq + 1) } } }, /: its history line: version 0\.\d+, not its record's 0\.\d+ \(\d+:\d+\)$/],
     ['a seal after its leader\'s appended', { ...p, seals: p.seals.map((b) => (b.key === placed.key ? { ...b, t: b.t + 1000 } : b)) }, /: out of time order: its seal before the leader's appended \(\d+ ms after \d+ ms\)$/],
+    // Whole positions: only an epoch changes, the sequence is the record's.
+    ['another epoch in the answer', { ...p, answers: [{ ...answer, version: { epoch: 1, seq: placed.seq } }] }, /: its answer: version 1\.\d+, not its record's 0\.\d+ \(\d+:\d+\)$/],
+    ['another epoch in the history line', { ...p, w: { ...p.w, told: { ...(p.w.told as NonNullable<Path['w']['told']>), version: versionText(1, placed.seq) } } }, /: its history line: version 1\.\d+, not its record's 0\.\d+ \(\d+:\d+\)$/],
+    ['another epoch in a DELTA', { ...p, carried: [{ ...latest, link: 9, sub: 0, slot: placed.slot, epoch: placed.epoch + 1, seq: placed.seq, resource: placed.resource }] }, /: its record: a DELTA on server \d life \d+ link 9 carries it at \d+:\d+ epoch 1, not \d+:\d+ epoch 0$/],
+    // Each time-order check, planted wrong on a path the viewer found.
+    ['the call after its first arrival', { ...p, w: { ...p.w, invoked: (p.arrivals[0] as Path['arrivals'][number]).t + 1 } }, /: out of time order: the call before its first arrival \(\d+ ms after \d+ ms\)$/],
+    ['no copy before the seal', { ...p, arrivals: p.arrivals.map((a) => (a.s === seal.s && a.l === seal.l ? { ...a, n: seal.n + 1 } : a)) }, /: out of time order: no copy arrived on server \d life \d+ before its seal$/],
+    ['the seal after a copy\'s apply', { ...p, applies: p.applies.map((x) => ({ ...x, t: seal.t - 1 })) }, /: out of time order: its seal before server \d's apply \(\d+ ms after -?\d+ ms\)$/],
+    ['the latest copy after its answer', { ...p, latest: { ...latest, t: answer.t + 1 } }, /: out of time order: its latest copy before its answer \(\d+ ms after \d+ ms\)$/],
+    ['the seal after its answer', shifted(p, seal, answer), /: out of time order: its seal before its answer \(\d+ ms after \d+ ms\)$/],
+    ['a DELTA before its server\'s apply', { ...p, carried: [{ ...latest, s: (p.applies[0] as Path['applies'][number]).s, l: (p.applies[0] as Path['applies'][number]).l, n: 0, link: 9, sub: 0, slot: placed.slot, epoch: placed.epoch, seq: placed.seq, resource: placed.resource }] }, /: out of time order: a DELTA on server \d life \d+ before that life applied it$/],
+    ['a callback before its DELTA', calledBack, /: out of time order: client \d's DELTA before its callback \(\d+ ms after -?\d+ ms\)$/],
     ['no appended fact', { ...p, appended: null }, /: on the leader's disk: no appended fact for its index on the sealing server$/],
   ]
   for (const [name, planted, want] of rows) assert.match(check(tr, planted) ?? 'green', want, name)
+  // No quiet skip: a viewer that finds no SUB for a DELTA is red, whatever the writes say.
+  assert.equal(checkTrace(tr).red, null)
+  assert.ok(tr.heard.length > 0, 'DELTAs were sent')
+  const subs = tr.subs.splice(0)
+  assert.match(checkTrace(tr).red ?? 'green', /^view base-1: its DELTA's SUB: a (DELTA|SNAP) on server \d life \d+ link \d+ to sub \d+ has no SUB before it on that link$/, 'no SUB found')
+  tr.subs.push(...subs)
+  // The trace's own count: a client write its history shows done that the viewer does not follow is red.
+  assert.equal(checkTrace(tr).red, null)
+  const lines = tr.lines as NonNullable<Trace['lines']>
+  const gone = lines.findIndex((x) => x.type === 'invoke' && x.process === p.w.process && x.number === p.w.number && x.slot === p.w.slot)
+  assert.ok(gone >= 0, 'the write\'s invoke line')
+  const [dropped] = lines.splice(gone, 1)
+  assert.match(checkTrace(tr).red ?? 'green', /^view base-1: its history count: \d+ client writes answered done in the history, \d+ followed$/, 'a done write not followed')
+  lines.splice(gone, 0, dropped as NonNullable<typeof dropped>)
+  assert.equal(checkTrace(tr).red, null)
 })
 
 test('hop 9 on derive seed 1: the deriver\'s take, its marked write, that write\'s record and its answer', async (t) => {

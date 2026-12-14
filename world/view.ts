@@ -19,6 +19,9 @@
 //       the first own write answered `done`. --html writes the same lines as one plain page.
 //   node world/view.ts --check <trace>...
 //       TEST-08's check on each trace: every write answered `done` found once and in time order.
+//       A client write is held to the trace's own count (each `ok` line of its history must be
+//       followed); an own write has no such count in a kept trace, so it is held to the runner's
+//       count only by the test, in process (RECORDER 2.10, "Changed after review").
 //       Ends `ok view: <n> traces, <w> writes`, else `FAIL view <trace>: <text>`.
 import { writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -47,6 +50,12 @@ const SENT_FRAME = 1, SENT_BATCH = 2
 const LOCAL = 2 ** 31
 /** A deriver reader's stream, bit 63 (SHAPES 5.2 field 5); its source slot is in bits 0 to 11. */
 const MARK = 1n << 63n
+/**
+ * A committed record's epoch. A record in a batch holds none (SHAPES question 8) and in slice 1
+ * every slot's epoch is 0 (`row-version.1`), so it is set here and nowhere else; each other
+ * place that names a position is held to it.
+ */
+const EPOCH = 0
 /** Where a resource's two groups split its slots (server/DESIGN.md 2.4). */
 const SPLIT = 2048
 
@@ -66,10 +75,10 @@ export interface Batch extends At { readonly group: string, readonly key: string
 export interface Fact extends At { readonly group: string, readonly index: number }
 
 /** A record of a batch, at its position. */
-export interface Placed { readonly group: string, readonly index: number, readonly slot: number, readonly seq: number, readonly key: string, readonly resource: string }
+export interface Placed { readonly group: string, readonly index: number, readonly slot: number, readonly epoch: number, readonly seq: number, readonly key: string, readonly resource: string }
 
 /** A `DELTA` record or a picture's row, sent on a link to a sub. */
-export interface Carried extends At { readonly link: number, readonly sub: number, readonly slot: number, readonly seq: number, readonly resource: string }
+export interface Carried extends At { readonly link: number, readonly sub: number, readonly slot: number, readonly epoch: number, readonly seq: number, readonly resource: string }
 
 /** A `SUB` that arrived on a client's link. */
 export interface Subscription extends At { readonly link: number, readonly sub: number, readonly resource: string, readonly selector: number, readonly group: number, readonly slot: number | null }
@@ -96,6 +105,8 @@ const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padSt
 const hex16 = (n: bigint): string => n.toString(16).padStart(16, '0')
 /** A write's identity: its resource's id, its stream, its slot and its number (a stream is a resource's). */
 const idOf = (resource: string, stream: bigint, slot: number, number: number | bigint): string => `${resource}/${hex16(stream)}/${slot}/${number}`
+/** Whether position `q` is at or past `p`: the epoch first, then the sequence. */
+const atOrPast = (q: { epoch: number, seq: number }, p: { epoch: number, seq: number }): boolean => q.epoch > p.epoch || (q.epoch === p.epoch && q.seq >= p.seq)
 const pos = (p: { slot: number, seq: number } | null | undefined): string => (p === null || p === undefined ? '-' : `${p.slot}:${p.seq}`)
 const firstBy = <T extends { t: number }>(xs: readonly T[]): T | undefined => xs.reduce<T | undefined>((a, x) => (a === undefined || x.t < a.t ? x : a), undefined)
 const push = <K, V>(m: Map<K, V[]>, k: K, v: V): void => {
@@ -140,6 +151,8 @@ export class Trace {
   readonly carried = new Map<string, Carried[]>()
   readonly pictures: Carried[] = []
   readonly subs: Subscription[] = []
+  /** Each `DELTA` and picture part sent, by the sub it names, to find its `SUB` again. */
+  readonly heard: { at: At, link: number, sub: number, verb: 'DELTA' | 'SNAP' }[] = []
   /** Each link's client stream, by `<server>/<life>/<link>`. */
   readonly sessions = new Map<string, string>()
   /** Each take's committed batches, by server: the batch keys of its kind 1 items. */
@@ -267,7 +280,7 @@ export class Trace {
     const resource = hex(b.head.resource)
     for (const rec of b.records) {
       const r = recordId(resource, rec)
-      if (r !== null) push(this.placed, r.id, { group, index, slot: r.slot, seq: rec.seq, key, resource })
+      if (r !== null) push(this.placed, r.id, { group, index, slot: r.slot, epoch: EPOCH, seq: rec.seq, key, resource })
     }
   }
 
@@ -333,26 +346,34 @@ export class Trace {
         if (a.check !== null && name !== undefined) this.names.set(hex(a.check.resource), name)
       } else if (m.verb === DELTA) {
         const d = readDelta(m.body)
-        const sb = this.#subOf(at, link, d.sub)
+        this.heard.push({ at, link, sub: d.sub, verb: 'DELTA' })
+        const sb = this.subOf(at, link, d.sub)
         for (const run of d.runs) {
           for (const rec of run.records) {
             const r = recordId(sb?.resource ?? ZERO, rec)
-            if (r !== null) push(this.carried, r.id, { ...at, link, sub: d.sub, slot: r.slot, seq: rec.seq, resource: sb?.resource ?? ZERO })
+            // The epoch is the one the frame's `touched` names for the slot; a slot it does not name has none.
+            if (r !== null) push(this.carried, r.id, { ...at, link, sub: d.sub, slot: r.slot, epoch: d.touched.find((x) => x.slot === r.slot)?.at.epoch ?? -1, seq: rec.seq, resource: sb?.resource ?? ZERO })
           }
         }
       } else if (m.verb === SNAP) {
         const p = readSnap(m.flags, m.body)
-        const resource = this.#subOf(at, link, p.sub)?.resource ?? ZERO
-        for (const row of p.rows) this.pictures.push({ ...at, link, sub: p.sub, slot: slotOfStep(row.key[0] as string | number), seq: row.version.seq, resource })
+        this.heard.push({ at, link, sub: p.sub, verb: 'SNAP' })
+        const resource = this.subOf(at, link, p.sub)?.resource ?? ZERO
+        for (const row of p.rows) this.pictures.push({ ...at, link, sub: p.sub, slot: slotOfStep(row.key[0] as string | number), epoch: row.version.epoch, seq: row.version.seq, resource })
       }
     }
   }
 
   /** The `SUB` a `DELTA` or `SNAP` answers: the last on its link, in its life, with its sub number, before it. */
-  #subOf(at: At, link: number, sub: number): Subscription | undefined {
+  subOf(at: At, link: number, sub: number): Subscription | undefined {
     let found: Subscription | undefined
     for (const sb of this.subs) if (sb.s === at.s && sb.l === at.l && sb.link === link && sb.sub === sub && sb.n <= at.n) found = sb
     return found
+  }
+
+  /** A `DELTA` or picture part whose `SUB` is not found: one the viewer would otherwise pass over quietly. */
+  orphans(): string[] {
+    return this.heard.filter((h) => this.subOf(h.at, h.link, h.sub) === undefined).map((h) => `a ${h.verb} on server ${h.at.s} life ${h.at.l} link ${h.link} to sub ${h.sub} has no SUB before it on that link`)
   }
 
   #lines(s: number, l: number, v: Uint8Array): void {
@@ -503,12 +524,12 @@ const second = (tr: Trace, w: Write, p: Placed | undefined): Path['second'] => {
     for (const sb of covers) {
       const on = (c: Carried): boolean => c.s === sb.s && c.l === sb.l && c.link === sb.link && c.sub === sb.sub
       const d = firstBy(tr.carried.get(w.id)?.filter(on) ?? [])
-      const pic = firstBy(tr.pictures.filter((c) => on(c) && c.slot === p.slot && c.seq >= p.seq))
+      const pic = firstBy(tr.pictures.filter((c) => on(c) && c.slot === p.slot && atOrPast(c, p)))
       const hit = d !== undefined && (pic === undefined || d.t <= pic.t) ? { hit: d, picture: false } : pic !== undefined ? { hit: pic, picture: true } : null
       if (hit !== null && (found === null || hit.hit.t < found.hit.t)) found = { sub: sb, ...hit }
     }
     const resources = new Set(mine.map((sb) => sb.resource))
-    const callback = resources.size > 1 ? null : tr.lines.find((x) => x.type === 'commit' && x.process === process && (x.positions ?? []).some((q) => q.slot === p.slot && q.seq >= p.seq)) ?? null
+    const callback = resources.size > 1 ? null : tr.lines.find((x) => x.type === 'commit' && x.process === process && (x.positions ?? []).some((q) => q.slot === p.slot && atOrPast(q, p))) ?? null
     out.push({ process, why: resources.size > 1 ? 'its callbacks cannot be told apart: a commit line names no resource' : null, sub: found?.sub ?? covers[0] ?? null, hit: found?.hit ?? null, picture: found?.picture ?? false, callback })
   }
   return out
@@ -636,14 +657,14 @@ export const check = (tr: Trace, path: Path): string | null => {
   if (committed.length !== 1) return red(`its ask: ${committed.length} of its sealed batches are the one committed`)
   if (path.placed.length !== 1) return red(`its record: ${path.placed.length} committed, at ${path.placed.map(pos).join(', ')}`)
   if (path.applies.some((b) => b.key !== p.key)) return red(`its record: index ${p.index} of group ${p.group} holds other bytes on another copy`)
-  const off = path.carried.find((c) => c.seq !== p.seq)
-  if (off !== undefined) return red(`its record: a DELTA on server ${off.s} life ${off.l} link ${off.link} carries it at ${pos(off)}, not ${pos(p)}`)
+  const off = path.carried.find((c) => c.seq !== p.seq || c.epoch !== p.epoch)
+  if (off !== undefined) return red(`its record: a DELTA on server ${off.s} life ${off.l} link ${off.link} carries it at ${pos(off)} epoch ${off.epoch}, not ${pos(p)} epoch ${p.epoch}`)
   if (path.answers.length !== 1) return red(`its answer: ${path.answers.length} found to ask ${latest.ask} on link ${latest.link} of server ${latest.s} life ${latest.l}`)
   const answer = path.answers[0] as Answered
   if (answer.code !== 0) return red(`its answer: code ${answer.code}, not done`)
-  if (answer.version?.seq !== p.seq || answer.version.epoch !== 0) return red(`its answer: version ${answer.version === null ? 'none' : `${answer.version.epoch}.${answer.version.seq}`}, not its record's ${pos(p)}`)
+  if (answer.version?.seq !== p.seq || answer.version.epoch !== p.epoch) return red(`its answer: version ${answer.version === null ? 'none' : `${answer.version.epoch}.${answer.version.seq}`}, not its record's ${p.epoch}.${p.seq} (${pos(p)})`)
   const told = versionOf(w.told)
-  if (w.process !== null && told?.seq !== p.seq) return red(`its history line: version ${told === null ? 'none' : told.seq}, not its record's ${pos(p)}`)
+  if (w.process !== null && (told?.seq !== p.seq || told.epoch !== p.epoch)) return red(`its history line: version ${told === null ? 'none' : `${told.epoch}.${told.seq}`}, not its record's ${p.epoch}.${p.seq} (${pos(p)})`)
   // In time order.
   const order = (what: string, a: number, b: number): string | null => (a <= b ? null : red(`out of time order: ${what} (${a} ms after ${b} ms)`))
   const firstArrival = path.arrivals[0] as Arrival
@@ -672,6 +693,9 @@ export const checkTrace = (tr: Trace): { red: string | null, counts: Counts } =>
   const counts: Counts = { done: 0, own: 0, forwards: 0, shared: 0, delta: 0 }
   if (tr.lines === null) return { red: `view ${tr.folder}: no history in the trace`, counts }
   if (tr.gaps.length > 0) return { red: `view ${tr.folder}: ${tr.gaps[0]}`, counts }
+  // A DELTA or picture whose SUB is not found is red, not passed over with resource 0.
+  const orphan = tr.orphans()[0]
+  if (orphan !== undefined) return { red: `view ${tr.folder}: its DELTA's SUB: ${orphan}`, counts }
   for (const w of tr.writes()) {
     const path = follow(tr, w)
     if (!isDone(tr, path)) continue
@@ -684,6 +708,9 @@ export const checkTrace = (tr: Trace): { red: string | null, counts: Counts } =>
     const red = check(tr, path)
     if (red !== null) return { red: `view ${tr.folder}: ${red}`, counts }
   }
+  // The trace's own count: each client write its history shows answered `ok` is one followed.
+  const told = tr.lines.filter((x) => x.type === 'ok' && (x.f === 'write' || x.f === 'cas') && typeof x.stream === 'string').length
+  if (told !== counts.done - counts.own) return { red: `view ${tr.folder}: its history count: ${told} client writes answered done in the history, ${counts.done - counts.own} followed`, counts }
   return { red: null, counts }
 }
 
@@ -748,6 +775,7 @@ export const main = (argv: readonly string[]): number => {
   }
   if (folder === null) {
     console.log('world/view.ts <trace> [--write <c>:<n> | --write s<k>:<n>] [--html <file>], or --check <trace>...')
+    console.log('--check holds each client write the history shows done to the trace\'s own count; own writes are held to the runner\'s count only in the test')
     return 2
   }
   const tr = readFolder(sim, folder)
