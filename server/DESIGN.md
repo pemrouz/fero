@@ -367,6 +367,7 @@ export interface Line {
   read(res: number, q: ReadQuery, buf: Uint8Array): number          // 6: E6's five forms
   listen(res: number, on: boolean, fields: FieldList | null): void  // 7
   open(name: string, opts: Uint8Array): number; close(res: number): void  // 8 (E5)
+  fresh(res: number): number                                       // 9: a fresh point (2.13, E13)
 }
 export function installLine(l: Line): void                          // the world in 1a, the addon in 1b
 ```
@@ -698,6 +699,16 @@ The door input and the judge's check are a kernel step (S0.2). **Gates**: the ow
 8. *Rules and catches.* No new id. The port holds `raft-readindex.1` to `.3`. Node's wait carries no marker in 1a: it holds `derive-loop.6`'s "reads its marks again" as committed marks, and R5's picks name the plant (the stop's read made without the point) and the configuration that must catch it by D-stop, before R5's first run.
 9. *Tests.* **N-fresh**, rows in `kernel/tests/node.rs`, each failing on a plant of the code it covers: a point on a leader and on a follower; a read index past the applied index waits for the `Apply` that reaches it; two groups, reached only when both are; no leader known at the call; the deadline; a fact 9 for a point that has ended; a close with a point waiting; the tape read back. In the world, the drive's read index and a monitor, **`fresh`**: at each kind 12 reached, each group's applied index on that server is at or past the highest commit index any copy of the group held at the call. J-fresh, in `server/test/`, holds the main thread's half on the scripted line.
 10. *What it costs.* About 400 lines *(a guess)*: Node and its rows 200, the drive and the monitor 80, the line, the take's reader and the world's runner 120. No product TypeScript but `derive/local.ts` and `items.ts`.
+
+**As built at S5c**, before its code and its first run; each pick the builder's.
+1. *Node.* `LineCall::Fresh { resource }`; `Fact::Read { index, point }`; `NodeOut.reads`, each `(resource id, group, point)`; `NodeOpts.fresh_ms`. Node numbers points from 1 in a life and keeps each open one: its resource, the steady time of its call, and per group the read index once given. A point asked before the life's first `Tick` is timed from that tick, as a relay's deadline is. At a call where either group's leader known is none, the point ends not reached in the same step, and no `ReadIndex` goes out. A second fact 9 for a group that has its index is passed over. A point past 2^32 in one life panics: Raft's target bound (SHAPES 10.4).
+2. *The take's order.* Kind 12 items go after the kind 9 answers, in the order their points ended. So the notices of every entry up to a read index come in the same take or an earlier one, and call 6's forms 1 to 4 read after a reached point see them.
+3. *The digest.* After `out.wake` and the buffer filled, `seen` folds the reads, only when there are any: their count, then each resource id, group (`u16`) and point (`u64`). A step with no read folds what it folded before, so every kept trace replays as it did.
+4. *The world.* The drive's `read_index(point)` calls `RawNode::read_index` with the point's 8 bytes, low byte first, then drains; each ready's read states become `RaftFact::Read` after its `Apply` facts. `handed` gives each read to its copy after the proposals, and traces it as a proposal is traced. `NodeOpts.fresh_ms` is 20 in the world and in the replay, which makes its Node as the world made it.
+5. *The `fresh` monitor* (`full.rs`). At each call 9 it keeps, a group, the highest commit index on any server's disk of the group. At each take's kind 12 it is red when the item names a point not asked, or one ended before, or when a reached point's group on that server has applied less than what was kept. It counts the points asked, reached and not reached; `world/run.ts` prints them as `fresh <config>: asked <n>, reached <n>, not <n>` on the error stream.
+6. *The app* (`world/server-app.ts`). In `base`, `crash` and `cut`, with the TypeScript clients, a life asks a fresh point of each resource once its open resolves, and again when the last one ends, three a resource a life. A point of a live life not ended at the seed's end is red, `monitor: fresh: ...`. Those three configurations' lines move; the others' must stay as they were.
+7. *The main thread.* `Main.fresh(res)` makes call 9 and returns a promise of true for reached and false for not; a kind 12 settles it; a close of the resource settles its points false. `server/items.ts` and `world/items.ts` read kind 12 strictly: a point number, then 0 or 1 and no byte after.
+8. *Done when*: N-fresh and J-fresh; `fresh` green on 200 seeds of `base`, `crash` and `cut`, twice with the same lines, with points reached on each and not reached on `crash`; the other configurations' lines as before; the kept traces replay `same`; gates 1, 2, 6, 7, 12 and the full-stack compare; one review.
 
 ---
 
