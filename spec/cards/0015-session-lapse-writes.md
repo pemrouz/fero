@@ -40,4 +40,4 @@ The pages and `client-sessions.5` say that a write told `unknown` at a lapse may
 
 ## Answer
 
-(open)
+**A**, the owner's choice, 2026-12-14 ([V5-54](../../docs/DECISIONS.md)). Each group closes a lapsed session in its own log, and at a lapse the client sends each open write again and waits for its group's answer: `done`, or the new refusal `lapsed`. The model's larger bound and its planted mistakes run on this design before C7's code.

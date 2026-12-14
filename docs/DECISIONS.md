@@ -513,3 +513,22 @@ REJECTED:
 Consequences:
 - The deriver page's R5 row gains the restart rule's fix and gate 28's `cut` count; its 6.4 note on R4c's amendment 2 points here.
 - No rule's text, no budget and no byte changes by this answer.
+
+## V5-54 — After a session lapses, each group closes the session in its own log, and the client waits for each write's own answer (2026-12-14; card 0015; models/client, "The lapse part"; the owner's answer, option A)
+
+Context: the client model's lapse part checked a session's lease in `#sessions`, its lapse and its writes to one group, with copies of `#sessions` that apply its log at their own pace. A lapse that never commits is safe. A lapse applied late is not: each group learned of a lapse when its own server's copy of `#sessions` applied it, and a copy that lags, is cut off or has just restarted can let a group take a lapsed session's write after its client was told `unknown` for it, so the write lands late (a trace of 13 states). The server page's named change, a leader that waits until its copy of `#sessions` has applied that group's commit point, does not close it (a trace of 14 states). And `client-sessions.5` as written, that no write outlives its session, holds in no option: a write taken just before a lapse commits may commit in its group just after. Card 0015 put three ways to the owner: each group closes the session in its own log and the client waits for each write's own answer (A), each group checks the lease's end by its own clock (B), or keep the design and say what it does (C).
+
+Decision:
+1. **Each group closes the session in its own log.** When a group first meets a write of a session whose lapse its server has applied, it writes the lapse into its own log. From that entry every leader of the group refuses the session's writes, by its own log.
+2. **At a lapse the client tells no write `unknown`.** Each open write of the session is sent again and ends at its group's answer: `done` if it landed, or a new refusal, `lapsed`, if it never will.
+3. **`client-sessions.5` is written again** to say that each group ends a session at an entry of its own log, so no write lands after its client was told it did not.
+4. **The model runs first.** The lapse part's larger bound and its planted mistakes run on this design's model before C7's code; it held on the smallest bound, 16,290,816 states.
+
+REJECTED:
+- B, a check of the lease's end by each group's clock: it holds only while servers' clocks agree within a margin, a new assumption no model here checks, and a write taken just before a lapse may still land after its client was told `unknown`.
+- C, the design as it is: `unknown` after a lapse would mean "may land at any later time", which app code must then handle.
+
+Consequences:
+- A new refusal name users see, `lapsed`, with its code in SHAPES's draft. The refusal is held by `client-sessions.5` as written again: no new rule id, so no budget line changes.
+- The client page's 2.7, the server page's 2.12 and its step S5b, the kernel's step for the lapse entry and the judge's check, and the client's C7 and C9b follow, pages and the ledger's text first, then the code.
+- A lapsed session's writes stay open until their groups answer; a group's lapse entry is the point where the session ends in its log, which the cleanup of a session's rows needs later.
