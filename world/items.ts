@@ -7,13 +7,15 @@
 //
 //   1  a local reader's batch: its sub number, the group (16-byte id, u16), then one batch (5.3)
 //   2  a call up (since S7a): the link, then one whole ASK message to the item's end, read
-//      strictly: a call with a row step, since Node drops a root call until S7b
+//      strictly: a call on a row, or since S7b a root call, with no row step; its link is a
+//      client's, or local link 0 with bit 31 set for a server's own call
 //   3  leadership: the group, a u8 1 gained or 0 lost, then the term
 //   7  notices: the group, then notices to the item's end, each fields 1 to 3 of 10.6: nothing
 //      listens in S4, so no bytes follow, and flag bits 2, 4, 6 and 7 are clear
 //   9  an answer (since S5a): the link, the ask number, the number in a run (since S7a: 0 for
 //      an own ask, on local link 0; else a run's write, on its call's link), then one whole
-//      ANSWER message to the item's end, read strictly, whose ask number is the item's
+//      ANSWER message to the item's end, read strictly, whose ask number is the item's; its
+//      code is kept, for the `turn` monitor's check of S7b
 //   10 opened: the resource number, its id, its layout as slot runs (7.5's field 12 form), its
 //      row count
 //   11 a local reader's end: its sub number, then an END body (7.6)
@@ -44,6 +46,8 @@ export interface Item {
   run?: number
   /** Kind 2: the method called. */
   method?: string
+  /** Kind 9: the ANSWER's code (S7b). */
+  code?: number
   /** Kinds 1, 3 and 7: the group's resource id, as hex, and its number. */
   group?: { id: string, group: number }
   /** Kind 10: the resource id, as hex. */
@@ -89,7 +93,6 @@ export const readItems = (buf: Uint8Array, n: number): Item[] => {
           if (len !== r.left()) fail(at, kind, `an ASK of ${len} bytes with ${r.left()} left in the item`)
           const a = readAsk(flags, r.take(len))
           if (a.kind !== 'call' || a.call === null) fail(at, kind, `an ask of kind ${a.kind}, not a call`)
-          if (a.rows.length === 0) fail(at, kind, 'a root call, which Node drops until S7b')
           items.push({ kind, link, number: a.ask, method: a.call?.method as string })
           continue
         }
@@ -128,7 +131,7 @@ export const readItems = (buf: Uint8Array, n: number): Item[] => {
           if (len !== r.left()) fail(at, kind, `an ANSWER of ${len} bytes with ${r.left()} left in the item`)
           const said = readAnswer(flags, r.take(len))
           if (said.ask !== number) fail(at, kind, `ask ${number} with an ANSWER to ask ${said.ask}`)
-          items.push({ kind, number, link, run })
+          items.push({ kind, number, link, run, code: said.code })
           continue
         }
         case OPENED: {

@@ -60,6 +60,8 @@ test('kind 9 reads whole, named by its ask number (S5a) and its number in a run 
   const t = take([NOTICES, notices], [ANSWERS, answered(0, 7)], [ANSWERS, answered(0, 300)], [ANSWERS, answered(9, 4, 4, 2)])
   const items = readItems(t, t.length)
   assert.deepEqual(items.map((i) => [i.kind, i.number, i.link, i.run]), [[NOTICES, undefined, undefined, undefined], [ANSWERS, 7, 0, 0], [ANSWERS, 300, 0, 0], [ANSWERS, 4, 9, 2]])
+  // Its code is kept, for the turn monitor's retry check (S7b).
+  assert.deepEqual(items.map((i) => i.code), [undefined, 0, 0, 0])
 })
 
 /** A kind 2 item's body: `link`, then a whole ASK of a call of `method` on `rows`, ask `ask`. */
@@ -67,21 +69,22 @@ const called = (link: number, ask: number, method: string, rows: string[]): Uint
   w.u32(link)
   const call = encodeAskCall({ method, arg: 1 })
   const at = beginAsk(w, {
-    ask, kind: 'call', resource: ID, check: null, numbers: { stream: 5n, number: rows.length === 0 ? 0 : 1, floor: 0, before: 0 },
+    ask, kind: 'call', resource: ID, check: null, numbers: rows.length === 0 ? { stream: 0n, number: 0, floor: 0, before: 0 } : { stream: 5n, number: 1, floor: 0, before: 0 },
     copy: 0, callId: 1, timeLeft: 100, stage: 0, rows, path: [],
   }, call)
   putAskBody(w, call)
   endMessage(w, at)
 })
 
-test('kind 2 reads whole: the link, then a path call\'s whole ASK (S7a)', () => {
-  const t = take([OPENED, opened], [CALL, called(9, 3, 'stamp', ['p1'])])
-  assert.deepEqual(readItems(t, t.length).map((i) => [i.kind, i.link, i.number, i.method]), [[OPENED, undefined, 2, undefined], [CALL, 9, 3, 'stamp']])
+test('kind 2 reads whole: the link, then a path call\'s or (S7b) a root call\'s whole ASK (S7a)', () => {
+  const t = take([OPENED, opened], [CALL, called(9, 3, 'stamp', ['p1'])], [CALL, called(9, 4, 'fan', [])], [CALL, called(0x8000_0000, 1, 'relay', ['p1'])])
+  assert.deepEqual(readItems(t, t.length).map((i) => [i.kind, i.link, i.number, i.method]), [
+    [OPENED, undefined, 2, undefined], [CALL, 9, 3, 'stamp'], [CALL, 9, 4, 'fan'], [CALL, 0x8000_0000, 1, 'relay'],
+  ])
   const refused = (b: Uint8Array, why: RegExp): void => {
     const x = take([CALL, b])
     assert.throws(() => readItems(x, x.length), (e: Error) => why.test(e.message))
   }
-  refused(called(9, 3, 'stamp', []), /a root call/)
   refused(Uint8Array.from([...called(9, 3, 'stamp', ['p1']), 0]), /left in the item/)
   const verb = called(9, 3, 'stamp', ['p1'])
   verb[4] = 0x21

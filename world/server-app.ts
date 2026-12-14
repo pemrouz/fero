@@ -20,6 +20,14 @@
 // path; `boom(v)` sets it to v and throws. `run-writes` watches each write a handler makes: it
 // ends `done` or `unknown` while the life lives, unless it was refused at issue, and the heal
 // waits for those of the live lives; the `done` ones go to `finish`.
+//
+// Since S7b (2.9, as built at S7b, "The `methods` scenario, S7b") `totals` has four more:
+// `spread(v)` writes v to `totals.<q>` with no await and returns `{ at, ended }`, `ended` made
+// true once that write ends; `chain(v)` returns `await ctx.at.relay(v)`, and `relay(v)`
+// `await ctx.at.stamp(v)`; `fan(v)`, a root call, writes v to `totals.<q>` with no await, then
+// returns `await ctx.data[p].stamp(v)`, p the partition v mod 6 names. `q` is the first of the
+// six partitions not in the group of the row the call names, or for `fan` of p. A handler's own
+// write is watched by `run-writes` as a hand-in's is.
 import { fero, type ServerOpened } from '../server/open.ts'
 import { type Main } from '../server/main.ts'
 import type { Ctx } from '../server/run.ts'
@@ -46,11 +54,24 @@ interface OwnWrite {
 /** A name no configuration binds: its open must be refused `unbound` (world.1, J10). */
 export const UNBOUND = 'nowhere'
 
-/** The methods each life gives `totals` on `methods` (S7a). */
-export const METHODS = ['stamp', 'twice', 'boom'] as const
+/** The methods each life gives `totals` on `methods` (S7a; since S7b, four more). */
+export const METHODS = ['stamp', 'twice', 'boom', 'spread', 'chain', 'relay', 'fan'] as const
 
-/** A lens as a handler writes through it. */
-interface At { set(v: unknown): Handle<Ack> }
+/** A lens as a handler writes and calls through it. */
+interface At {
+  set(v: unknown): Handle<Ack>
+  relay(v: unknown): PromiseLike<unknown>
+  stamp(v: unknown): PromiseLike<unknown>
+}
+
+/** A row's group, by the world's layout: split at slot 2,048. */
+const groupOfRow = (row: string): number => (slotOfText(row) >= 2048 ? 1 : 0)
+
+/** The first of the six partitions not in `row`'s group: where `spread` and `fan` write (S7b). */
+const otherOf = (row: string): string => PARTS.find((p) => groupOfRow(p) !== groupOfRow(row)) as string
+
+/** The row a lens's path names: its text's second step. */
+const rowOfLens = (at: unknown): string => String(at).split('.')[1] as string
 
 /** One write a handler made: its row, whether it was refused at issue, and what it came to. */
 interface RunWrite {
@@ -110,6 +131,22 @@ export class ServerApp {
       boom: (v, ctx) => {
         this.#runWrite(ctx.at as At, v)
         throw new Error('boom')
+      },
+      spread: (v, ctx) => {
+        const root = ctx.data as Record<string, At>
+        const w = this.#runWrite(root[otherOf(rowOfLens(ctx.at))] as At, v)
+        const out = { at: String(ctx.at), ended: false }
+        const mark = (): void => { out.ended = true }
+        w.then(mark, mark)
+        return out
+      },
+      chain: async (v, ctx) => await (ctx.at as At).relay(v),
+      relay: async (v, ctx) => await (ctx.at as At).stamp(v),
+      fan: async (v, ctx) => {
+        const root = ctx.data as Record<string, At>
+        const p = PARTS[v % PARTS.length] as string
+        this.#runWrite(root[otherOf(p)] as At, v)
+        return await (root[p] as At).stamp(v)
       },
     }
   }

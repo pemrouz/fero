@@ -35,6 +35,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { install, seeded, uninstall } from '../client/src/world.ts'
 import { offHits, switchAllOn, switchOff } from '../client/src/rule.ts'
+import { RETRY } from '../client/src/error.ts'
 import { Writer } from '../client/src/codec/num.ts'
 import { Reader } from '../client/src/codec/num.ts'
 import { readText } from '../client/src/codec/text.ts'
@@ -357,11 +358,18 @@ export class Runner {
         if (r < rank) throw new Error(`a kind ${it.kind} item after one of a later kind: not pick 16's order`)
         rank = r
         if (it.kind === OPENED && it.number !== undefined) s.opened.add(it.number)
-        // Kind 2 only on `methods`, each a call to a method the life's table holds (S7a).
+        // Kind 2 only on `methods`, each a call to a method the life's table holds (S7a): a
+        // client's, on a row or the root, or a server's own, on local link 0 with bit 31 (S7b).
         if (it.kind === CALL) {
           const methods = s.app?.methods ?? null
           if (methods === null) throw new Error(`a call of ${it.method} on ${this.#config}, where no life holds methods`)
           if (!methods.has(it.method as string)) throw new Error(`a call of ${it.method}, which the life's table does not hold`)
+        }
+        // On `methods` no own ask is answered `retry` (S7b): no writer of a server's code asks of
+        // a partition while a call of its own runs there, so a `retry` is an ask that waited
+        // behind its own writer's call, which a run's own stream prevents (`stream-numbers.15`, J4).
+        if (it.kind === ANSWERS && it.run === 0 && this.#config === 'methods' && it.code === RETRY) {
+          throw new Error(`own ask ${it.number} answered retry: it waited behind a call of its own writer`)
         }
         // Kind 9 with a number: a write a run of the life handed in (S7a); 0, an own ask's, is
         // node-asks' to hold.

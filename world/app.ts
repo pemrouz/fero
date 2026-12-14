@@ -21,6 +21,10 @@
 // last call on that row has not ended. `call-ends` reads each: a `stamp` or `twice` told done
 // gives its own path; a `boom` is never told done, and one told `threw` has the reason `boom`;
 // a `stamp` or `twice` is never told `threw`; and the heal waits for every call to end.
+// Since S7b (2.9, as built at S7b) it draws among six: `spread`, `chain` and `fan` too, `fan`
+// on the root with the partition its value names, v mod 6. A `spread` told done gives
+// `{ at: its own path, ended: true }`, a `chain` its own path and a `fan` `totals.<p>`; none of
+// the three is told `threw`, `no-such-method` or `bad-arg`.
 import { type Opened, open } from '../client/src/index.ts'
 import { type Client } from '../client/src/client.ts'
 import { FeroError } from '../client/src/error.ts'
@@ -84,8 +88,8 @@ interface Commit {
   readonly diff: readonly { type: string, key: string, row: unknown, prev: unknown, version: string | undefined }[]
 }
 
-/** The methods each server life gives `totals` on `methods`, and the resource. */
-const METHODS = ['stamp', 'twice', 'boom'] as const
+/** The methods a client calls on `methods` (S7a; since S7b, six), and the resource. */
+const METHODS = ['stamp', 'twice', 'boom', 'spread', 'chain', 'fan'] as const
 const CALLED = 'totals'
 
 /** One call the app made, and whether its handle has ended and its answer been read. */
@@ -174,20 +178,31 @@ export class App {
     const part = d.below(PARTS.length)
     const v = d.below(1000)
     const f = this.#opened.get(CALLED)
-    if (f === undefined || this.#calls.some((c) => c.part === part && !c.read)) return
-    const key = PARTS[part] as string
-    const row = (f.data as Record<string, Record<string, (v: number) => PromiseLike<unknown> & { readonly settled: boolean }>>)[key] as Record<string, (v: number) => PromiseLike<unknown> & { readonly settled: boolean }>
-    const handle = (row[method] as (v: number) => PromiseLike<unknown> & { readonly settled: boolean })(v)
-    const c: Called = { method, part, handle, read: false }
+    // A root call's `fan` stamps the partition its value names (S7b): its row is that one.
+    const root = method === 'fan'
+    const at = root ? v % PARTS.length : part
+    if (f === undefined || this.#calls.some((c) => c.part === at && !c.read)) return
+    const key = PARTS[at] as string
+    type Call = (v: number) => PromiseLike<unknown> & { readonly settled: boolean }
+    const on = (root ? f.data : (f.data as Record<string, unknown>)[key]) as Record<string, Call>
+    const handle = (on[method] as Call)(v)
+    const c: Called = { method, part: at, handle, read: false }
     this.#calls.push(c)
-    const where = `monitor: call-ends: client ${this.#process}: ${method}(${v}) on ${CALLED}.${key}`
+    const what = root ? `fan(${v}) on ${CALLED}` : `${method}(${v}) on ${CALLED}.${key}`
+    const where = `monitor: call-ends: client ${this.#process}: ${what}`
+    const path = `${CALLED}.${key}`
     handle.then((value) => {
       c.read = true
       if (method === 'boom') this.fault ??= `${where} told done`
-      else if (value !== `${CALLED}.${key}`) this.fault ??= `${where} gave ${JSON.stringify(value)}, not its own path`
+      else if (method === 'spread') {
+        const o = value as { at?: unknown, ended?: unknown } | null
+        if (typeof o !== 'object' || o === null || o.at !== path || o.ended !== true || Object.keys(o).length !== 2) {
+          this.fault ??= `${where} gave ${JSON.stringify(value)}, not { at: its own path, ended: true }`
+        }
+      } else if (value !== path) this.fault ??= `${where} gave ${JSON.stringify(value)}, not ${root ? `${path}, its value's partition` : 'its own path'}`
     }, (e: unknown) => {
       c.read = true
-      if (!this.#inside(e, `${method}(${v}) on ${CALLED}.${key}`)) return
+      if (!this.#inside(e, what)) return
       const fe = e as FeroError
       // The scenario calls only methods the table holds, with whole numbers: neither refusal is
       // ever right here (2.9, as built at S7, "Monitors, S7a").
