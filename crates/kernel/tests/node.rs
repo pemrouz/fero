@@ -3415,6 +3415,11 @@ fn n5_slot_table_3_off_bites_an_own_ask() {
 /// `["<a partition of group g>", "r"]`: ask `ask` on its link, number
 /// `number` in stream 5, with a check that passes. The whole `ASK` message.
 fn call(ask: u64, g: u16, number: u64) -> Vec<u8> {
+    call_on(ask, g, 5, number)
+}
+
+/// A call as [`call`], on stream `stream`.
+fn call_on(ask: u64, g: u16, stream: u64, number: u64) -> Vec<u8> {
     let p = part(g);
     let mut path = Vec::new();
     wire::change::put_key(&mut path, &[Step::Text(&p), Step::Text("r")], &[]);
@@ -3423,7 +3428,7 @@ fn call(ask: u64, g: u16, number: u64) -> Vec<u8> {
         kind: AskKind::Call,
         resource: [0; 16],
         check: Some(Check { name: NAME, version: 1, incarnation: 0 }),
-        stream: 5,
+        stream,
         number,
         floor: 0,
         copy: 0,
@@ -3658,6 +3663,56 @@ fn n_call_a_reason_that_is_no_text() {
         assert_eq!(t.ends(), [end]);
         assert_eq!(t.proposed(), []);
     }
+    t.done();
+}
+
+/// A client's ask numbers on a link rise (SHAPES 7.5 field 1). A call that
+/// repeats the number of an earlier call on its link, on the stream of the
+/// first or on another, breaks the link's rule: the link closes `bad-shape`
+/// as for any bad frame, and the call goes nowhere.
+#[test]
+fn n_call_a_repeated_or_falling_ask_number_closes_the_link() {
+    for (second, why) in [
+        (call(0, 0, 2), "the same ask number, the same stream"),
+        (call_on(0, 0, 6, 1), "the same ask number, another stream"),
+    ] {
+        let mut t = T::cluster();
+        t.gain(0, 1);
+        t.held();
+        t.client(9);
+        assert_eq!(t.messages(9, &call(0, 0, 1)), []);
+        assert_eq!(t.place(0, 1), []);
+        assert_eq!(t.ups().len(), 1);
+        assert_eq!(t.frame(9, &framed(&second, 1)), [(9, BAD_SHAPE)], "{why}");
+        assert_eq!(t.proposed(), [], "{why}: no call was taken");
+        // The first call runs on, its link gone: its end goes nowhere, its
+        // write's answer goes up, and nothing panics.
+        let h = hand_in(0, 9, 0, Outcome::Ended(&int(8)), &[1]);
+        assert_eq!(t.line1(&hand_entry(&h)), 1);
+        assert_eq!(t.place(0, 2), [], "{why}");
+        assert_eq!(t.ups().len(), 1, "{why}: the write's answer");
+        // A lower number falls too, on a link that is up.
+        t.client(10);
+        assert_eq!(t.messages(10, &call_on(3, 0, 7, 1)), []);
+        assert_eq!(t.frame(10, &framed(&call_on(2, 0, 7, 2), 1)), [(10, BAD_SHAPE)], "{why}: a falling number");
+        t.done();
+    }
+}
+
+/// Plain writes keep nothing by link and ask number, so a repeated number
+/// is no hole: each is judged by its stream and answered by its number.
+#[test]
+fn n_a_write_that_repeats_an_ask_number_is_judged_and_answered_as_any_write() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.held();
+    t.client(9);
+    let mut other = w(0, 0, 1);
+    other.stream = 6;
+    assert_eq!(t.messages(9, &w(0, 0, 1).bytes()), []);
+    assert_eq!(t.place(0, 1), [ended_write(9, 0, 1)]);
+    assert_eq!(t.messages(9, &other.bytes()), []);
+    assert_eq!(t.place(0, 2), [ended_write(9, 0, 1)]);
     t.done();
 }
 
