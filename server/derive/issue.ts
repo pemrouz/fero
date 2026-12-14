@@ -170,8 +170,8 @@ export class Issuer {
   #rec: Rec | null = null
   /** The error the life ended with, once it has. */
   #stopped: { e: unknown } | null = null
-  readonly #stop: Promise<never>
-  #onStop: (e: unknown) => void = () => undefined
+  /** Who waits on the running record's joins: told when the life ends, and dropped after each wait. */
+  readonly #waiting = new Set<(e: unknown) => void>()
   /** What this life sent: joins, bare marks and marked writes issued (5.6's counted pins). */
   readonly counts = { joins: 0, bares: 0, writes: 0 }
 
@@ -186,8 +186,6 @@ export class Issuer {
     this.#end = o.end
     this.#say = o.say ?? ((line) => { console.error(line) })
     this.#partition = partitionOf(o.target.name, o.streams.h)
-    this.#stop = new Promise<never>((_, err) => { this.#onStop = err })
-    this.#stop.catch(() => undefined)
     for (const [s, slot] of o.joined) this.#out(s, slot).joined = true
     o.streams.newLife()
     o.streams.live = this
@@ -237,11 +235,26 @@ export class Issuer {
     if (this.#rec !== null) this.#rec.active = false
   }
 
-  /** Resolves once every join the running record needs is answered; rejects if the life ends first. */
-  async settled(): Promise<void> {
+  /**
+   * Resolves once every join the running record needs is answered; rejects if the life ends
+   * first. It leaves no waiter behind once it settles, so a life that runs for ever holds
+   * nothing a record (R3's review).
+   */
+  settled(): Promise<void> {
     const joins = this.#rec?.joins ?? []
-    await Promise.race([Promise.all(joins), this.#stop])
-    if (this.#stopped !== null) throw this.#stopped.e
+    if (this.#stopped !== null) return Promise.reject(this.#stopped.e)
+    return new Promise<void>((ok, err) => {
+      const stopped = (e: unknown): void => { err(e) }
+      this.#waiting.add(stopped)
+      Promise.all(joins).then(() => {
+        this.#waiting.delete(stopped)
+        if (this.#stopped !== null) err(this.#stopped.e)
+        else ok()
+      }, (e: unknown) => {
+        this.#waiting.delete(stopped)
+        err(e)
+      })
+    })
   }
 
   /** A write `fn` made with `{ from: e }`, checked and encoded where it was made. */
@@ -411,7 +424,8 @@ export class Issuer {
         for (const w of waiting) w.handle.end(false, e)
       }
     }
-    this.#onStop(e)
+    for (const w of this.#waiting) w(e)
+    this.#waiting.clear()
   }
 }
 
