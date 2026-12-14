@@ -26,7 +26,7 @@ sweep tail kag-c0: 1000 seeds, 0 red, digest c284b51774b80abc, longest heal 98 o
 order tail kag-c0: broken after a definite answer 0, after another answer 0, pairs checked 25095675; earliest break after a definite answer: none; after another: none
 repeats tail kag-c0: call asks judged a repeat 0, in 0 of 1000 seeds; the first such seed: none; of them copies of a call a leader took 0, in 0 seeds; the first such seed: none
 ok lead sweep kag-c0: 8000 seeds, 0 red, kernel path
-FAIL lead repeats kag-c0: 90 call asks judged a repeat in 87 of 8000 seeds, 0 of them copies of a call a leader took, kernel path; the first of each configuration: calls seed 628, lag seed 18, links seed 33
+ok lead repeats kag-c0: 90 call asks judged a repeat in 87 of 8000 seeds, 0 of them copies of a call a leader took, kernel path; the first of each configuration: calls seed 628, lag seed 18, links seed 33
 FAIL scenario remove-add-write: remove-add-write: the leader held the removed place back
 FAILED lead scripts ka-c0: 20 of 21, kernel path
 ok lead scripts-read ka-c0: 20 of 21 pass, and remove-add-write fails for the free list alone, kernel path
@@ -55,7 +55,7 @@ sweep tail ka-c0: 1000 seeds, 0 red, digest 2e27123dbd861686, longest heal 104 o
 order tail ka-c0: broken after a definite answer 3458, after another answer 2490, pairs checked 25112949; earliest break after a definite answer: seed 20 (tick 28); after another: seed 952 (tick 30)
 repeats tail ka-c0: call asks judged a repeat 0, in 0 of 1000 seeds; the first such seed: none; of them copies of a call a leader took 0, in 0 seeds; the first such seed: none
 ok lead sweep ka-c0: 8000 seeds, 0 red, kernel path
-FAIL lead repeats ka-c0: 62 call asks judged a repeat in 62 of 8000 seeds, 0 of them copies of a call a leader took, kernel path; the first of each configuration: base seed 406, calls seed 974, cut seed 589, lag seed 31, links seed 80, listen seed 279
+ok lead repeats ka-c0: 62 call asks judged a repeat in 62 of 8000 seeds, 0 of them copies of a call a leader took, kernel path; the first of each configuration: base seed 406, calls seed 974, cut seed 589, lag seed 31, links seed 80, listen seed 279
 deep: sweep links kag-c0: 10000 seeds, 0 red, digest 78e3a9018427e4c0, longest heal 47 of 200, over 200: 0
 deep: order links kag-c0: broken after a definite answer 0, after another answer 0, pairs checked 249983405; earliest break after a definite answer: none; after another: none
 deep: repeats links kag-c0: call asks judged a repeat 205, in 202 of 10000 seeds; the first such seed: seed 1150; of them copies of a call a leader took 0, in 0 seeds; the first such seed: none
@@ -63,4 +63,4 @@ deep: sweep tail kag-c0: 10000 seeds, 0 red, digest a716ae9a9ba42293, longest he
 deep: order tail kag-c0: broken after a definite answer 0, after another answer 0, pairs checked 250677980; earliest break after a definite answer: none; after another: none
 deep: repeats tail kag-c0: call asks judged a repeat 0, in 0 of 10000 seeds; the first such seed: none; of them copies of a call a leader took 0, in 0 seeds; the first such seed: none
 deep: ok lead sweep kag-c0: 20000 seeds, 0 red, kernel path
-deep: FAIL lead repeats kag-c0: 205 call asks judged a repeat in 202 of 20000 seeds, 0 of them copies of a call a leader took, kernel path; the first of each configuration: links seed 1150
+deep: ok lead repeats kag-c0: 205 call asks judged a repeat in 202 of 20000 seeds, 0 of them copies of a call a leader took, kernel path; the first of each configuration: links seed 1150

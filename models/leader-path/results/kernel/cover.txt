@@ -30,7 +30,7 @@ minimum notices-listened in listen: 3055005 of at least 10000: met  (notices tak
 minimum windows-two in listen: 216579 of at least 100: met  (windows with two records on one row)
 minimum proposals-dropped in transfer-drop: 1 of at least 1: met  (proposals Raft dropped)
 ok lead monitors kag-c0: every monitor compared in every configuration its row names, kernel path
-FAILED lead cover kag-c0: 31 of 31 minima met, kernel path
+ok lead cover kag-c0: 31 of 31 minima met, kernel path
 minimum gains-folded in tail: 11346 of at least 300: met  (gains whose fold was not empty)
 minimum tails-cut in cut: 1946 of at least 100: met  (tails cut by a former leader)
 minimum regains in cut: 450 of at least 30: met  (leaderships won again by a copy that cut its tail)
@@ -63,4 +63,4 @@ minimum windows-two in listen: 215579 of at least 100: met  (windows with two re
 minimum proposals-dropped in transfer-drop: 1 of at least 1: met  (proposals Raft dropped)
 minimum control-order in calls: 58763 of at least 1: met  (the control's order count after a definite answer)
 ok lead monitors ka-c0: every monitor compared in every configuration its row names, kernel path
-FAILED lead cover ka-c0: 31 of 31 minima met, kernel path
+ok lead cover ka-c0: 31 of 31 minima met, kernel path
