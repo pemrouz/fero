@@ -22,6 +22,8 @@ export class Groups {
   marks: MarkAt[] = []
   /** What happened, in order: `marks`, `write <row>`, `take`. */
   readonly log: string[] = []
+  /** Codes the next writes are refused with, in order, before any guard is judged; a 0 is judged as usual. */
+  codes: number[] = []
   #epoch = 0
   #seq = 0
   #waiters: (() => void)[] = []
@@ -62,6 +64,11 @@ export class Groups {
       if (!g.ask.resource.every((b, i) => b === groups[i])) continue
       const [p, row] = item.write.change.rows as [string, string]
       this.log.push(`write ${row}`)
+      const code = this.codes.shift() ?? 0
+      if (code !== 0) {
+        this.s.reply(g, { code })
+        continue
+      }
       const guard = item.write.guard
       if (guard.kind === 'version') {
         const at = this.committed.get(key(p, row))?.version ?? { epoch: 0, seq: 0 }

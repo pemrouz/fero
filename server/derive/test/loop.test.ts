@@ -404,7 +404,8 @@ test('stop() ends the life, or the pause, starts none and resolves; the old issu
   assert.equal(p.loop.counts.lives, 1)
 })
 
-// R3's review (6.3's amendment): each test below fails on the loop's first build.
+// R3's review (6.3's amendment): each test below fails on the loop's first build, or with a
+// mistake planted in it that no test above caught.
 
 /** A handle's refusal code, or `done`. */
 const codeOf = async (p: PromiseLike<unknown>): Promise<string> => {
@@ -416,6 +417,54 @@ const codeOf = async (p: PromiseLike<unknown>): Promise<string> => {
   }
 }
 
+/** The bare marks sent, as [output slot, number]. */
+const bares = (s: Script): [number, bigint][] =>
+  s.got.filter((g) => g.ask.kind === 'write' && g.ask.item?.kind === 'mark')
+    .map((g) => [(g.ask.item as { slot: number }).slot, g.ask.numbers.number as bigint])
+
+test('a record\'s joins are answered before the next record runs; its writes are not awaited (pick 6)', async () => {
+  const runs: string[] = []
+  const w = await world((e, x) => {
+    runs.push(e.version)
+    x.t.set([OUT], e.value, { from: e }).then(undefined, () => undefined)
+  })
+  await go(w, 8)
+  assert.equal(w.loop.counts.lives, 1)
+  // The join of OUT's slot waits on `#groups`, which does not answer.
+  w.hold.groups = true
+  w.src.commit(0, [set(A0, 1), set(A0, 2)])
+  await go(w, 8)
+  assert.deepEqual(runs, [versionText(0, 1)], 'record 2 waits on record 1\'s join')
+  // The target holds its answers: no write is answered, yet each record runs.
+  w.hold.target = true
+  w.hold.groups = false
+  await go(w, 8)
+  assert.deepEqual(runs, [versionText(0, 1), versionText(0, 2)])
+  assert.deepEqual(writes(w.s), [[OUT, 256n], [OUT, 512n]])
+  assert.ok(w.s.got.filter((g) => g.ask.item?.kind === 'write' && g.ask.numbers.mark === true).every((g) => !g.answered), 'none answered')
+  await w.loop.stop()
+})
+
+test('fn\'s throw from a plain function ends the life, printed (derive-loop.9; pick 7)', async () => {
+  const w = await world(() => { throw new Error('fn threw') }, { before: (b) => { b.src.commit(0, [set(A0, 1)]) } })
+  await go(w, 6)
+  assert.equal(w.printed.length, 1)
+  assert.match(w.said[0] as string, /ended a life: .*fn threw/)
+  assert.deepEqual(w.src.live(), [])
+  await w.loop.stop()
+})
+
+test('a batch that does not read ends the life at once (pick 4)', async () => {
+  const w = await world(() => undefined)
+  await go(w, 8)
+  const x = w.src.live().find((y) => y.sub.group === 0) as { fed: Fed }
+  x.fed.batch({ id: SRC, group: 0 }, new Uint8Array([9, 9, 9]))
+  await go(w, 2)
+  assert.equal(w.said.length, 1)
+  assert.match(w.said[0] as string, /ended a life/)
+  assert.deepEqual(w.src.live(), [])
+  await w.loop.stop()
+})
 
 test('a SUB the server ends while fn waits ends the life at once; fn\'s later writes are refused (pick 7)', async () => {
   let open: () => void = () => undefined
@@ -436,6 +485,63 @@ test('a SUB the server ends while fn waits ends the life at once; fn\'s later wr
   assert.notEqual(await codeOf(late), 'done')
   assert.deepEqual(writes(w.s), [])
   await w.loop.stop()
+})
+
+test('a bare mark goes only once the reader is caught up; e is no use once fn has settled (picks 5, 6)', async () => {
+  let last: Entry | null = null
+  const w = await world((e) => { last = e }, { before: (b) => { b.src.commit(0, [set(A0, 1), set(A0, 2)]) } })
+  await go(w, 8)
+  // Record 1 ran with record 2 queued: no bare mark for it; record 2 left the reader caught up.
+  assert.deepEqual(bares(w.s), [[HOME, 2n * 256n + 255n]])
+  // The last record's e, with no record after it.
+  assert.equal(await codeOf(w.t.set([OUT], 1, { from: last as unknown as Entry })), 'bad-arg')
+  await w.loop.stop()
+})
+
+test('an on-row refusal nobody awaited prints one line and the life goes on (pick 6)', async () => {
+  const runs: string[] = []
+  const w = await world((e, x) => {
+    runs.push(e.version)
+    // Not awaited, nor caught: the issuer says the line.
+    void x.t.set([OUT], e.value, { from: e })
+  }, { before: (b) => { b.src.commit(0, [set(A0, 1)]) } })
+  w.codes.push(50)
+  await go(w, 8)
+  w.src.commit(0, [set(A0, 2)])
+  await go(w, 6)
+  assert.deepEqual(runs, [versionText(0, 1), versionText(0, 2)])
+  assert.equal(w.loop.counts.lives, 1)
+  assert.equal(w.said.length, 1)
+  assert.match(w.said[0] as string, /conflict/)
+  assert.doesNotMatch(w.said[0] as string, /ended a life/)
+  await w.loop.stop()
+})
+
+test('a start that fails tries again after the pause (pick 7)', async () => {
+  const w = await world(() => undefined, { before: (b) => { b.g.codes.push(124) } })
+  await go(w, 8)
+  assert.equal(w.loop.counts.lives, 0)
+  assert.match(w.said[0] as string, /could not start a life/)
+  assert.equal(await settled(w.loop.done), false)
+  pause(w)
+  await go(w, 10)
+  assert.equal(w.loop.counts.lives, 1)
+  assert.equal(w.src.live().length, 2)
+  await w.loop.stop()
+})
+
+test('expired stops when any slot field 4 names is below it, even by one (derive-loop.7, .8)', async () => {
+  const w = await world(() => undefined, { before: (b) => {
+    ranTo(b.g, SA0, 6)
+    ranTo(b.g, SA1, 5)
+  } })
+  await go(w, 6)
+  // A0 has read to 5 and A1 to 4; the oldest place kept is 5 at both.
+  w.src.end(0, { code: EXPIRED, where: null, earliest: [{ slot: SA0, at: { epoch: 0, seq: 5 } }, { slot: SA1, at: { epoch: 0, seq: 5 } }] })
+  await go(w, 10)
+  assert.equal(w.loop.counts.expired, 1)
+  assert.equal(w.loop.counts.lives, 1)
+  assert.ok(await settled(w.loop.done))
 })
 
 test('an expired end that jumps says so in one line (derive-loop.7)', async () => {
