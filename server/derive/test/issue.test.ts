@@ -510,6 +510,27 @@ test('once caught up, every source slot this life ran gets its bare marks, each 
   assert.deepEqual(l.ends, [])
 })
 
+test('caught up, a slot whose write was open at the last pass gets its bare mark when that write is answered (derive-loop.4; 2.5)', async () => {
+  const l = await life({ joined: [[1, O0]], manual: true })
+  l.t.set([K0], 1, { from: hookOf(l, 1, 2) })
+  l.iss.end()
+  await go(l.s)
+  const w = l.s.last()
+  const ga = l.s.got.length
+  l.iss.ran(1, 2, true)
+  l.iss.ran(1, 3, true)
+  await go(l.s)
+  assert.ok(!sent(l.s, ga).some((x) => x[1] === O0), 'O0\'s write is open at both passes')
+  for (const g of l.s.got.slice(ga)) l.s.reply(g, { code: 0 })
+  const g0 = l.s.got.length
+  // No record comes after: the answer alone must bring O0's mark for record 3.
+  l.s.reply(w, { code: 0, version: { epoch: 0, seq: 1 } })
+  l.s.flush()
+  await go(l.s)
+  assert.deepEqual(sent(l.s, g0).map((x) => [x[0], x[1], x[2]]), [['bare', O0, 3n * 256n + 255n]])
+  assert.deepEqual(l.ends, [])
+})
+
 test('behind, an idle joined slot gets a bare mark only once 64 records have run since its last (derive-loop.4; pick 9)', async () => {
   const l = await life({ joined: [[1, O0]] })
   for (let q = 1; q < BARE_EVERY; q++) l.iss.ran(1, q, false)
