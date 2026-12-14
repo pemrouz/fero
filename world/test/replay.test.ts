@@ -123,3 +123,29 @@ test('a replay that traps names the fault, and its instance is made fresh, so th
   assert.equal(sim.panicText(), '', 'a fresh instance')
   assert.equal(replayServer(sim, run, 0, kept[0] as ServerTrace).same, true)
 })
+
+test('with --every 16 a seed replays green, a server that restarted too: a tape that holds fewer digests than inputs', async () => {
+  const r = new Runner(module, readArgs(['--every', '16'], {}))
+  let restarted = 0, lives = 0
+  try {
+    await r.load()
+    const before = r.tapes.counts.replays
+    for (let seed = 1; seed <= 6; seed++) {
+      await r.seed('base', seed)
+      const trace = r.tapes.trace as SeedTrace
+      assert.equal(trace.run?.every, 16)
+      for (const s of trace) {
+        lives += s.tapes.length
+        if (s.tapes.length >= 2) restarted++
+        // A tape with a digest at each 16th input holds far fewer digests than inputs.
+        const ev = events(s.tapes[0] as Uint8Array)
+        const digests = ev.filter((e) => e.kind === 17).length
+        assert.equal(digests, Math.floor((ev.length - digests) / 16), `seed ${seed}: a digest each 16 inputs`)
+      }
+    }
+    assert.ok(restarted >= 1, 'one of the seeds restarts a server')
+    assert.equal(r.tapes.counts.replays - before, lives, 'every life of every seed replayed, with the replay monitor green')
+  } finally {
+    r.close()
+  }
+})
