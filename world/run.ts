@@ -467,7 +467,9 @@ export class Runner {
     this.reach = null
     this.#derivation = this.#o.clients === 'typescript' && CONFIG[config].derivers.length > 0 ? new Derivation(() => this.#now) : null
     try {
-      return await this.#seed(config, BigInt(seed))
+      const line = await this.#seed(config, BigInt(seed))
+      if (this.#o.keep !== null) this.#withHistory(this.tapes.trace)
+      return line
     } catch (e) {
       // A panic's text, but the place it was raised: the first line, `panicked at <file>:<line>:<col>:`.
       const trap = this.sim.panicText().replace(/^panicked at [^\n]*:\n/, '')
@@ -488,6 +490,7 @@ export class Runner {
       } catch (t) {
         red.trace = textOf(t)
       }
+      this.#withHistory(red.trace)
       // A trap leaves the instance spent; a red from here leaves the seed half run.
       this.sim.fresh()
       this.#dials()
@@ -503,6 +506,11 @@ export class Runner {
         writeFileSync(path.join(this.#o.history, `${config}-${seed}.jsonl`), this.#history.text())
       }
     }
+  }
+
+  /** A kept trace holds the seed's history beside its tapes (spec/RECORDER.md 2.10, as built at R7). */
+  #withHistory(trace: SeedTrace | string | null): void {
+    if (trace !== null && typeof trace !== 'string' && this.#o.clients === 'typescript') trace.history = this.#history.text()
   }
 
   async #seed(config: ConfigName, seed: bigint): Promise<string> {
