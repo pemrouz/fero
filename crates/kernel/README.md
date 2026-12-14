@@ -791,8 +791,11 @@ built").
   routed as a client's ask; their answers come up as kind 9 items (the
   local link, the ask number, the whole `ANSWER`), after the notices and
   before the local readers' items. A buffer that does not read so is the
-  caller's fault. A read in forms 3 to 5 panics after its record
-  (`input-recorder.6`), naming the step that builds it.
+  caller's fault. A read in form 4, or in form 3 over the whole
+  resource, panics after its record (`input-recorder.6`), naming the
+  step that builds it; since the deriver's R4 form 3 passes over one
+  partition, from a place, and form 5 gives a name part's marks as they
+  stand.
 - `route.rs`: each `ASK` of a frame, in order: its resource check
   (`wrong-cluster` when it fails), a hint answered at once, a call
   dropped until S7, and a write routed by its slot, and since S5a a bare

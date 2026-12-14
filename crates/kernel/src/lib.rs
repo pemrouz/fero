@@ -90,8 +90,10 @@
 //!   `where` and answer `unknown` at the deadline (`route-forward.2`,
 //!   `.3`); the Raft facts into groups, a seal at each step's end, the take
 //!   and its items, reads as of the last take, the listen, the open and
-//!   the close; and the wake (`main-wake.1`). A read in forms 3 to 5
-//!   panics after its record, naming the step that builds it; since S3f
+//!   the close; and the wake (`main-wake.1`). A read in form 4, or in
+//!   form 3 over the whole resource, panics after its record, naming the
+//!   step that builds it (since the deriver's R4, form 3 passes over one
+//!   partition and form 5 gives a name part's marks); since S3f
 //!   a local subscription goes to `flow` on its local link (`live.rs`),
 //!   and since S5a call 1 takes a server's own asks (`line.rs`).
 //!
@@ -184,7 +186,7 @@ pub use place::{KeyWords, Place};
 #[cfg(feature = "tally")]
 pub use tally::Tally;
 pub use tape::Tape;
-pub use view::{EndItem, NumberedVisit, RowVisit, TableItem};
+pub use view::{EndItem, NumberedVisit, PassVisit, RowVisit, TableItem};
 
 /// True when the kernel is built with its `switch` feature: a test build in
 /// which one rule marker can be switched off. A build that ships has it

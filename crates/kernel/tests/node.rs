@@ -696,6 +696,8 @@ struct W {
     /// The value is bytes, `[1, 2]`, not `value`.
     bytes: bool,
     value: i32,
+    /// The row key's second step, after the partition.
+    row: &'static str,
 }
 
 /// A write to `["<a partition of group g>", "r"]`, ask `ask` on its link,
@@ -720,6 +722,7 @@ fn w(ask: u64, g: u16, number: u64) -> W {
         slot: 7,
         bytes: false,
         value: 1,
+        row: "r",
     }
 }
 
@@ -763,7 +766,7 @@ impl W {
                     G::Version(seq) => Guard::Version(Version::new(0, seq).unwrap()),
                     G::Absent => Guard::Absent,
                 };
-                let rows = [Step::Text(&self.part), Step::Text("r")];
+                let rows = [Step::Text(&self.part), Step::Text(self.row)];
                 if self.marked {
                     put_ask_marked_write(&mut out, Type::Update, &rows, &path, None, Some(&v), guard);
                 } else {
@@ -1519,6 +1522,162 @@ fn n_wake_reads_are_as_of_the_last_take_and_a_listen_brings_bytes() {
     t.done();
 }
 
+/// A pass's operands (call 6, form 3): the cursor, then 1 and the
+/// partition `p` as a row-key list of one step.
+fn pass(cursor: u64, p: &str) -> Vec<u8> {
+    let mut b = Vec::new();
+    wire::num::put_varint(&mut b, cursor);
+    b.push(1);
+    wire::change::put_steps(&mut b, &[Step::Text(p)]);
+    b
+}
+
+/// Row `row` of partition `p`'s key, as a row-key list.
+fn row_key(p: &str, row: &str) -> Vec<u8> {
+    let mut b = Vec::new();
+    wire::change::put_steps(&mut b, &[Step::Text(p), Step::Text(row)]);
+    b
+}
+
+/// The partitions of group 0's half, in letter order.
+fn parts_0() -> Vec<String> {
+    (b'a'..=b'z')
+        .map(|c| String::from(char::from(c)))
+        .filter(|p| wire::slot::slot_of(p.as_bytes(), 4095) < 2048)
+        .collect()
+}
+
+impl T {
+    /// Commits and applies, at index `index` and term 1, each batch the
+    /// last step proposed, one a group.
+    fn commit_all(&mut self, index: u64) {
+        self.apply_all(&self.proposed(), index);
+    }
+
+    /// Commits and applies `batches`, each a group's, at index `index` and
+    /// term 1.
+    fn apply_all(&mut self, batches: &[(u16, Vec<u8>)], index: u64) {
+        for (g, batch) in batches {
+            self.fact(*g, Fact::Appended { index, term: 1 });
+            self.fact(*g, Fact::Committed { index });
+            self.fact(*g, Fact::Apply { entry: Entry { index, term: 1, data: batch }, first: index });
+        }
+    }
+
+    /// Call 6 on resource 1, in form 3, into `room` bytes: what it filled.
+    fn pass_in(&mut self, operands: &[u8], room: usize) -> Vec<u8> {
+        let mut buf = vec![0; room];
+        self.step(NodeIn::Line(LineCall::Read { resource: 1, form: 3, operands, buf: &mut buf }));
+        buf.truncate(usize::try_from(self.out.line).unwrap());
+        buf
+    }
+}
+
+/// Call 6's form 3 over one partition (server/derive/DESIGN.md 6.4,
+/// pick 4): the partition's rows alone, each 1, its key, then as form 1
+/// gives it, from its group, in the order places were given, as of the
+/// last take; then 0 and the place to go on from, 0 once done. A room
+/// gives as many whole rows as fit with the longest end, 6 bytes; a room
+/// that holds not even the first fills nothing.
+#[test]
+fn n_wake_a_pass_gives_one_partition_s_rows_and_where_to_go_on() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.gain(1, 1);
+    t.client(1);
+    let halves = parts_0();
+    let (p, q, none, z) = (halves[0].clone(), halves[1].clone(), halves[2].clone(), part(1));
+    // Each write on a stream of its own, so none waits on another.
+    let at = |part: &str, row: &'static str, ask: u64| W { part: part.into(), row, stream: 5 + ask, ..w(ask, 0, 1) };
+    let asks = [at(&p, "a", 0), at(&q, "r", 1), at(&p, "b", 2), at(&z, "r", 3), at(&p, "c", 4)];
+    assert_eq!(t.send(1, &asks), []);
+    t.commit_all(1);
+    // Before a take, no row was there yet.
+    assert_eq!(t.read(3, &pass(0, &p)), [0, 0]);
+    t.take(1 << 16);
+    // Each row as form 1 reads it by key, after a 1 and its key.
+    let by_key = |t: &mut T, part: &str, row: &str| {
+        let got = t.read(1, &[vec![1], row_key(part, row)].concat());
+        assert_eq!(got[0], 1, "{part}/{row} is there");
+        [vec![1], row_key(part, row), got[1..].to_vec()].concat()
+    };
+    let rows: Vec<Vec<u8>> = ["a", "b", "c"].iter().map(|r| by_key(&mut t, &p, r)).collect();
+    let z_row = by_key(&mut t, &z, "r");
+    assert_eq!(t.read(3, &pass(0, &p)), [rows.concat(), vec![0, 0]].concat());
+    // A partition of group 1's half is read from group 1.
+    assert_eq!(t.read(3, &pass(0, &z)), [z_row, vec![0, 0]].concat());
+    // A partition with no row, and a cursor past every place, or past a
+    // `u32`, end the pass at once.
+    assert_eq!(t.read(3, &pass(0, &none)), [0, 0]);
+    assert_eq!(t.read(3, &pass(1000, &p)), [0, 0]);
+    assert_eq!(t.read(3, &pass(1 << 40, &p)), [0, 0]);
+    // A room that holds one row and the longest end: each pass gives one
+    // row, then the place of the next row of the partition, past `q`'s;
+    // the last gives 0. Places count from 0 in the order given: a, q, b, c.
+    let len = rows[0].len();
+    assert!(rows.iter().all(|r| r.len() == len));
+    let mut cursor = 0;
+    for (n, (row, next)) in rows.iter().zip([2u8, 3, 0]).enumerate() {
+        let got = t.pass_in(&pass(cursor, &p), len + 6);
+        assert_eq!(got, [row.clone(), vec![0, next]].concat(), "pass {n}");
+        cursor = u64::from(next);
+    }
+    // A room a byte short of the first row and the longest end fills
+    // nothing, though the row alone would fit.
+    assert_eq!(t.pass_in(&pass(0, &p), len + 5), []);
+    // As of the last take: a row written, committed and applied since is
+    // not in the pass until the next take.
+    assert_eq!(t.send(1, &[at(&p, "d", 5)]), []);
+    t.commit_all(2);
+    assert_eq!(t.read(3, &pass(0, &p)), [rows.concat(), vec![0, 0]].concat());
+    t.take(1 << 16);
+    let d = by_key(&mut t, &p, "d");
+    assert_eq!(t.read(3, &pass(0, &p)), [rows.concat(), d, vec![0, 0]].concat());
+    t.done();
+}
+
+/// Call 6's form 5 (server/derive/DESIGN.md 2.4): each stream of one name
+/// part with an applied mark, group 0's then group 1's, as its output slot,
+/// the stream and the mark; committed marks only (`srchi-marks.14`), as
+/// they stand at the call, with no take since. Another name part's
+/// streams, and a plain stream with the name part's bits, are not read.
+#[test]
+fn n_wake_a_marks_read_gives_a_name_part_s_streams_as_they_stand() {
+    const H: u64 = 0x2a;
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.gain(1, 1);
+    t.client(1);
+    // A deriver's numbers are q * 256 + w (server/derive/DESIGN.md 2.4):
+    // record 1's first write, and record 1's bare mark, w = 255.
+    let first = |ask: u64, number: u64| W { before: 0, ..w(ask, 0, number) };
+    let asks = [
+        W { marked: true, stream: H << 12 | 3, ..first(0, 256) },
+        W { mark: true, slot: 4095, check: None, resource: id(), stream: H << 12 | 9, ..first(1, 511) },
+        W { marked: true, stream: (H + 1) << 12 | 3, ..first(2, 256) },
+        W { stream: H << 12 | 4, ..w(3, 0, 1) },
+    ];
+    assert_eq!(t.send(1, &asks), []);
+    let name = H.to_le_bytes();
+    let batches = t.proposed();
+    assert_eq!(t.read(5, &name), [], "nothing committed yet");
+    t.apply_all(&batches, 1);
+    let mut want = Vec::new();
+    wire::num::put_u16(&mut want, wire::slot::slot_of(part(0).as_bytes(), 4095));
+    wire::num::put_u64(&mut want, 1 << 63 | H << 12 | 3);
+    wire::num::put_varint(&mut want, 256);
+    wire::num::put_u16(&mut want, 4095);
+    wire::num::put_u64(&mut want, 1 << 63 | H << 12 | 9);
+    wire::num::put_varint(&mut want, 511);
+    assert_eq!(t.read(5, &name), want);
+    // A room too small for them fills nothing (server/derive/DESIGN.md 7.2
+    // item 7: the same as a name part with none).
+    let mut small = vec![0; want.len() - 1];
+    t.step(NodeIn::Line(LineCall::Read { resource: 1, form: 5, operands: &name, buf: &mut small }));
+    assert_eq!(t.out.line, 0);
+    t.done();
+}
+
 #[test]
 fn n_wake_an_open_gives_one_number_a_name_and_a_close_forgets_it() {
     let mut t = T::cluster();
@@ -1556,7 +1715,9 @@ fn fault(t: &mut T, bad: NodeIn<'_>) -> (String, Vec<u8>) {
 
 /// N-wake's caller's faults (S3's review, finding S6): a read of a
 /// resource not open, a read whose operands do not read, a read of no form
-/// from 1 to 5, forms 3 to 5 naming the step that builds them, and a
+/// from 1 to 5, a pass over the whole resource and form 4 naming the step
+/// that builds them, a pass over a partition of more than one step, a
+/// marks read of a name part past 51 bits, and a
 /// `Dropped` whose target is past the cluster's list. Each panics after
 /// its record, the input whole as the step's one event. A read whose
 /// operands or form the tape's reader refuses leaves a tape that does not
@@ -1567,7 +1728,7 @@ fn n_wake_the_caller_s_faults_panic_after_their_record() {
     let (p, q) = (part(0), part(1));
     let mut pass = vec![0, 1];
     wire::change::put_steps(&mut pass, &[Step::Text(&p), Step::Text("r")]);
-    let mark = (1u64 << 50).to_le_bytes().to_vec();
+    let mark = (1u64 << 51).to_le_bytes().to_vec();
     // The resource, the form, the operands, what the panic says, and
     // whether the tape still reads.
     let reads: [(u64, u8, Vec<u8>, &str, bool); 11] = [
@@ -1578,10 +1739,10 @@ fn n_wake_the_caller_s_faults_panic_after_their_record() {
         (1, 2, vec![2, 0], "operands that do not read", false),
         (1, 6, vec![0], "a read in form 6", false),
         (1, 0, vec![0], "a read in form 0", false),
-        (1, 3, pass, "step S6 builds it", true),
+        (1, 3, pass, "a pass over a partition of 2 steps", true),
         (1, 3, vec![0, 0], "step S6 builds it", true),
         (1, 4, vec![], "step S6 builds it", true),
-        (1, 5, mark, "step M2 builds it", true),
+        (1, 5, mark, "past 51 bits", false),
     ];
     for (resource, form, operands, says, reads) in reads {
         let mut t = applied();
