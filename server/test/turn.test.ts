@@ -112,6 +112,31 @@ test('a sub number ends with its reader: an item for it is refused, and a new re
   }
 })
 
+test('a batch of another group or resource than its reader\'s is refused', () => {
+  const { line, done } = scripted()
+  try {
+    const m = new Main({ founding: { voters: 3 }, print: quiet() })
+    let got = 0
+    m.sub(subMessage(5), { batch: () => { got++ }, end: () => {} })
+    // The reader's SUB named group 0: a batch of group 1 is Node's fault.
+    line.takes.push(take([BATCH, batch(5, 1, 1)]))
+    assert.throws(() => m.turn(), /a batch of group 1 for sub 5, a reader of group 0/)
+    line.takes.length = 0
+    // And a batch of another resource's group 0.
+    const other = batch(5, 0, 1)
+    other[1] ^= 0xff
+    line.takes.push(take([BATCH, other]))
+    assert.throws(() => m.turn(), /a batch of group 0 for sub 5/)
+    line.takes.length = 0
+    assert.equal(got, 0)
+    line.takes.push(take([BATCH, batch(5, 0, 1)]))
+    m.turn()
+    assert.equal(got, 1)
+  } finally {
+    done()
+  }
+})
+
 test('a local reader is one SUB message, made by call 3, once a sub number', () => {
   const { line, done } = scripted()
   try {
