@@ -28,6 +28,7 @@ CONSTANTS Procs,    \* the processes under the one name
           World,    \* which writes fn makes: "short", "bare", "two", "refuse", "w"
           C,        \* copies of one write, bare mark, join or home row
           MaxCrash, \* leader changes, over all groups
+          Crashy,   \* the groups whose leader may change (the others commit as they append)
           MaxLost,  \* copies lost
           MaxDown,  \* crashes of a process
           MaxFlip,  \* flips of the row condition
@@ -311,12 +312,12 @@ Settled(st, e) ==
     IF IsMark(e) THEN [p \in Procs |-> [st[p] EXCEPT !.out = {it \in @ : ~(it.o = e.o /\ it.n = e.n)}]]
     ELSE st
 
-\* Where no leader change can drop a tail (MaxCrash 0), an entry commits as it
-\* is appended (a reduction: read before its commit, it only gives lower marks
-\* and later answers).
+\* In a group whose leader cannot change (not in Crashy), an entry commits as
+\* it is appended (a reduction: read before its commit, it only gives lower
+\* marks and later answers).
 Append1(g, e) ==
     /\ log' = [log EXCEPT ![g] = Append(@, e)]
-    /\ ci' = IF MaxCrash = 0 THEN [ci EXCEPT ![g] = @ + 1] ELSE ci
+    /\ ci' = IF g \in Crashy THEN ci ELSE [ci EXCEPT ![g] = @ + 1]
 
 \* The sender's item is answered: it leaves the life's open items.
 Answered(m) ==
@@ -340,7 +341,7 @@ DeliverX(m) ==
                   /\ ps' = Answered(m)
                   /\ UNCHANGED <<log, ci>>
              ELSE /\ Append1(g, [t |-> t, o |-> m.o, n |-> m.n])
-                  /\ ps' = IF MaxCrash = 0 THEN Settled(ps, [t |-> t, o |-> m.o, n |-> m.n]) ELSE ps \* @rule answer.commit
+                  /\ ps' = IF g \notin Crashy THEN Settled(ps, [t |-> t, o |-> m.o, n |-> m.n]) ELSE ps \* @rule answer.commit
                   /\ UNCHANGED refd
           /\ UNCHANGED bad
        \/ /\ m.n <= hi
@@ -373,14 +374,14 @@ DeliverG(m) ==
 \* An entry commits; each process's item with its number is answered (the
 \* issuer learns at commit; a reduction: the other process learns too).
 Commit(g) ==
-    /\ MaxCrash > 0 /\ ci[g] < Len(log[g])
+    /\ g \in Crashy /\ ci[g] < Len(log[g])
     /\ ci' = [ci EXCEPT ![g] = @ + 1]
     /\ alt' = [alt EXCEPT ![g] = <<>>]
     /\ ps' = Settled(ps, log[g][ci[g] + 1])
     /\ UNCHANGED <<log, net, flag, floor, refd, bad, seen, crashes, lost, downs, flips, calm, ext>>
 
 Crash(g) ==
-    /\ ~calm /\ crashes < MaxCrash /\ TailOf(g) # <<>>
+    /\ ~calm /\ g \in Crashy /\ crashes < MaxCrash /\ TailOf(g) # <<>>
     /\ \E k \in 0..(Len(TailOf(g)) - 1) :
          log' = [log EXCEPT ![g] = CL(g) \o SubSeq(TailOf(g), 1, k)]
     /\ alt' = [alt EXCEPT ![g] = TailOf(g)]
@@ -389,7 +390,7 @@ Crash(g) ==
     /\ UNCHANGED <<ci, net, flag, floor, ps, refd, bad, lost, downs, flips, calm, ext>>
 
 Revive(g) ==
-    /\ ~calm /\ crashes < MaxCrash /\ alt[g] # <<>> /\ alt[g] # TailOf(g)
+    /\ ~calm /\ g \in Crashy /\ crashes < MaxCrash /\ alt[g] # <<>> /\ alt[g] # TailOf(g)
     /\ log' = [log EXCEPT ![g] = CL(g) \o alt[g]]
     /\ alt' = [alt EXCEPT ![g] = TailOf(g)]
     /\ crashes' = crashes + 1
