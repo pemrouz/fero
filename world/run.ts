@@ -32,7 +32,8 @@
 // alone, the module built and loaded), and a seed's outside steps, line calls, macrotasks
 // waited, writes, and the main threads' turns, takes and hand-ins, with S5a's kind 9 items and
 // own writes told done, and the share of the time a seed the client's monitors took (inside
-// it); and beside it RC3's line, `tape <config>: ...`, a seed's line calls, call events, tape
+// it), and on `methods` CL7's counts (C8: calls on the client's frames, the still ones and
+// their copies; a run with no still call fails as empty); and beside it RC3's line, `tape <config>: ...`, a seed's line calls, call events, tape
 // events and bytes, and journal rows and bytes. Exit 0 green, 1 red, 2 a command it cannot run.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -239,6 +240,8 @@ interface Counts {
   turns: number, takes: number, handIns: number, faults: number, ownDone: number
   /** Since S7a: the runs' entries handed in, the kind 9 items for their writes, the calls ended, and the runs' writes told `done`. */
   runEntries: number, runAnswers: number, calls: number, runDone: number
+  /** Since C8, CL7's: calls with a copy on the client's frames, the still ones and their copies. */
+  trips: number, still: number, stillCopies: number
   /** The milliseconds the client's monitors took: their reads in the loop and their checks at the end. */
   monitors: number
   /** The takes' strict read: items read, their bytes, and the items of each kind (an index is a kind). */
@@ -286,7 +289,7 @@ export class Runner {
   /** R4c's: lives that crashed with a join out, this seed; the last green seed's reach counts. */
   #crashedJoins = 0
   reach: Reach | null = null
-  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, runAnswers: 0, calls: 0, runDone: 0, monitors: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0) }
+  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, runAnswers: 0, calls: 0, runDone: 0, trips: 0, still: 0, stillCopies: 0, monitors: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0) }
   /** Whether the Rust half's rule is switched off now. */
   #planted = false
   /** The recorder's side: each seed's tapes and journals, and their checks (tape.ts). */
@@ -579,7 +582,10 @@ export class Runner {
       else finals.push(...p.app.finals())
     }
     try {
-      checkSeed({ folds, history: this.#history, watches: this.#endpoints.map((p) => p.watch), nameOf: nameOf(config), notReady, finals })
+      const trips = checkSeed({ folds, history: this.#history, watches: this.#endpoints.map((p) => p.watch), nameOf: nameOf(config), notReady, finals })
+      this.counts.trips += trips.calls
+      this.counts.still += trips.still
+      this.counts.stillCopies += trips.copies
       // R4b's pick 7: the D-monitors; R4c's pick 8, the reach counts.
       const d = this.#derivation
       if (d !== null) {
@@ -914,7 +920,8 @@ const measure = (config: ConfigName, times: readonly number[], ms: number, c: Co
     `kind 9 items ${per((c.kinds[ANSWERS] ?? 0) - (before.kinds[ANSWERS] ?? 0))}, own writes done ${per(c.ownDone - before.ownDone)}, fault lines ${per(c.faults - before.faults)}, ` +
     (config === 'methods'
       ? `kind 2 items ${per((c.kinds[CALL] ?? 0) - (before.kinds[CALL] ?? 0))}, run entries ${per(c.runEntries - before.runEntries)}, run kind 9 items ${per(c.runAnswers - before.runAnswers)}, ` +
-        `calls ended ${per(c.calls - before.calls)}, run writes done ${per(c.runDone - before.runDone)}, `
+        `calls ended ${per(c.calls - before.calls)}, run writes done ${per(c.runDone - before.runDone)}, ` +
+        `CL7: calls on the frames ${per(c.trips - before.trips)}, still ${per(c.still - before.still)}, their copies ${per(c.stillCopies - before.stillCopies)}, `
       : '') +
     `the client's monitors ${per(c.monitors - before.monitors)} ms\n`)
 }
@@ -1023,6 +1030,12 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
       }
     }
     measure(config, times, performance.now() - started, r.counts, before)
+    // CL7 cannot pass by reading nothing (C8's pick 4): a `methods` run counts a still call.
+    if (config === 'methods' && o.clients === 'typescript' && !red && green > 0 && r.counts.still === before.still) {
+      console.log(`FAIL world methods: CL7 counts no still call in ${green} seeds`)
+      red = true
+      code = 1
+    }
     if (sum !== null && !red && !reached(config, sum, o.reach)) {
       red = true
       code = 1
