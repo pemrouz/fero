@@ -1,7 +1,8 @@
 // The servers' main threads in the world (server/DESIGN.md 2.10, as built at S5): each life
 // runs the product's turn and open, its takes are read again by the world's own reader, and
 // the counted pins hold on every seed. Each plant S5 adds turns red at its row's monitor
-// (4.2): J5, J6, J8, J10, J13, J9 with readers, N7 at `turn`, and J11 at `same-bytes`.
+// (4.2): J5, J6, J8, J10, J13, J9 with readers, N7 at `turn`, and J11 at `same-bytes`. Since
+// S5a a server life's own writes cross the line on `base`, and J7 turns red at `open`.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -12,19 +13,26 @@ import { type ConfigName, ROOT, loadModule, modulePath } from '../wasm.ts'
 const wasm = modulePath()
 const module = loadModule(wasm)
 
-test('the main threads take until empty a turn, hand nothing in, and read every take strictly', async () => {
+test('the main threads take until empty a turn, hand in only own asks, and read every take strictly', async () => {
   const r = new Runner(module, readArgs(['--readers'], {}))
   try {
     await r.load()
-    await r.seed('base', 1)
     await r.seed('solo', 1)
+    // A client's plain write makes no crossing: on solo no server writes, so no hand-in and no
+    // call or answer item.
+    assert.equal(r.counts.handIns, 0)
+    assert.equal((r.counts.kinds[2] ?? 0) + (r.counts.kinds[9] ?? 0), 0)
+    await r.seed('base', 1)
     const c = r.counts
     assert.ok(c.turns > 0)
     // Each turn ends with one take that gives nothing, so at least two takes a turn.
     assert.ok(c.takes >= 2 * c.turns, `${c.takes} takes in ${c.turns} turns`)
-    // A plain write makes no crossing: no hand-in, no call or answer item.
-    assert.equal(c.handIns, 0)
-    assert.equal((c.kinds[2] ?? 0) + (c.kinds[9] ?? 0), 0)
+    // On base each life's own writes cross: hand-ins of own asks, and kind 9 items answering
+    // them (node-asks holds each to one), and no call item.
+    assert.ok(c.handIns > 0 && (c.kinds[9] ?? 0) > 0, `${c.handIns} hand-ins, ${c.kinds[9] ?? 0} kind 9 items`)
+    assert.equal(c.kinds[2] ?? 0, 0)
+    // Each life's two own writes told done went to finish.
+    assert.ok(c.ownDone >= 2, `${c.ownDone} own writes done`)
     // Each reader's first batch in a life threw: one fault line each, and the turn went on.
     assert.ok(c.faults > 0)
   } finally {
@@ -61,6 +69,10 @@ test('each plant S5 adds turns red at its row\'s monitor', async () => {
   assert.match(await plantRed('main-wake.1:ts', 'base'), /^monitor: turn: server \d took with no wake/)
   assert.match(await plantRed('fault.1:ts', 'base', ['--readers']), /^monitor: turn: server \d's turn threw: /)
   assert.match(await plantRed('main-wake.1:rust', 'base'), /^monitor: turn: server \d woke to nothing/)
+})
+
+test('J7 (open.6) off turns base red at open: a write in flight at destroy() goes on (S5a)', async () => {
+  assert.match(await plantRed('open.6:ts', 'base'), /^monitor: open: server \d life \d+: its own write to srv\dx ended done, not destroyed/)
 })
 
 test('world.2 off: a planted seed gives two lines, and same-bytes is red', () => {

@@ -16,7 +16,8 @@
 //
 // On its error stream it prints the drain measure: a configuration's time a seed (the loop
 // alone, the module built and loaded), and a seed's outside steps, line calls, macrotasks
-// waited, writes, and the main threads' turns, takes and hand-ins. Exit 0 green, 1 red, 2 a command it cannot run.
+// waited, writes, and the main threads' turns, takes and hand-ins, with S5a's kind 9 items and
+// own writes told done. Exit 0 green, 1 red, 2 a command it cannot run.
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { install, seeded, uninstall } from '../client/src/world.ts'
@@ -25,16 +26,16 @@ import { Writer } from '../client/src/codec/num.ts'
 import { Reader } from '../client/src/codec/num.ts'
 import { readText } from '../client/src/codec/text.ts'
 import { installLine, uninstallLine } from '../server/line.ts'
-import { Main, useMain } from '../server/main.ts'
+import { Main, type MakeClient, useMain } from '../server/main.ts'
 import { KIND, lineOver } from './line.ts'
-import { BATCH, ENDED, LEADERSHIP, NOTICES, OPENED, readItems } from './items.ts'
+import { ANSWERS, BATCH, ENDED, LEADERSHIP, NOTICES, OPENED, readItems } from './items.ts'
 import { ServerApp } from './server-app.ts'
 import type { Tally } from './app.ts'
 import type { Endpoint } from './endpoint.ts'
 import { CLIENT_TICK, CONFIG, CONFIGS, type ConfigName, DELIVER, END, PROJECT, ROOT, START, START_MS, Sim, TURN, type WasmModule, loadModule } from './wasm.ts'
 
 /** Pick 16's order of a take's items: each kind's rank, never falling within one take. */
-const RANK: Readonly<Record<number, number>> = { [LEADERSHIP]: 0, [NOTICES]: 1, [BATCH]: 3, [ENDED]: 3, [OPENED]: 5 }
+const RANK: Readonly<Record<number, number>> = { [LEADERSHIP]: 0, [NOTICES]: 1, [ANSWERS]: 2, [BATCH]: 3, [ENDED]: 3, [OPENED]: 5 }
 /** The heal's calm ticks with the TypeScript clients: the resend span's top and S4a's 300. */
 const HEAL_TICKS = 4300
 /** The plants' seeds unless `--seeds` says. */
@@ -162,8 +163,8 @@ interface Step { at: number, kind: number, takes: number, firstTake: number, las
 /** A seed's counts, for the drain measure. */
 interface Counts {
   steps: number, lines: number, waits: number, scripted: number, tally: Tally
-  /** The main threads': turns, takes, hand-ins, and lines their fault printers wrote. */
-  turns: number, takes: number, handIns: number, faults: number
+  /** The main threads': turns, takes, hand-ins, and lines their fault printers wrote; own writes told `done` (S5a). */
+  turns: number, takes: number, handIns: number, faults: number, ownDone: number
   /** The takes' strict read: items read, their bytes, and the items of each kind (an index is a kind). */
   items: number, takeBytes: number, kinds: number[]
 }
@@ -185,6 +186,9 @@ export class Runner {
   #servers: Server[] = []
   #endpoints: Endpoint[] = []
   #endpointClass: typeof Endpoint | null = null
+  /** A server life's client maker, with the TypeScript clients; and every server app of the seed. */
+  #makeClient: MakeClient | null = null
+  #apps: ServerApp[] = []
   /** The process the runner runs now: its bytes are the world's `fill`. */
   #current: { fill: (into: Uint8Array) => void } | null = null
   /** The server whose step this is: the line's calls go to it. */
@@ -195,7 +199,7 @@ export class Runner {
   #healing = false
   /** The server step running now, for the `turn` monitor. */
   #step: Step | null = null
-  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, takes: 0, handIns: 0, faults: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0) }
+  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0) }
   /** Whether the Rust half's rule is switched off now. */
   #planted = false
 
@@ -301,9 +305,16 @@ export class Runner {
     else switchAllOn()
   }
 
-  /** Loads the TypeScript clients' endpoint, which imports `data`, only when they run. */
+  /**
+   * Loads the TypeScript clients' endpoint, which imports `data`, only when they run; and with
+   * them the maker of a server life's client for its own asks (S5a), which the Rust clients' runs
+   * do without.
+   */
   async load(): Promise<void> {
-    if (this.#o.clients === 'typescript') this.#endpointClass = (await import('./endpoint.ts')).Endpoint
+    if (this.#o.clients !== 'typescript') return
+    this.#endpointClass = (await import('./endpoint.ts')).Endpoint
+    const { Client } = await import('../client/src/client.ts')
+    this.#makeClient = (o) => new Client({ ...o, project: PROJECT })
   }
 
   /** One seed: its line, or a Red. */
@@ -344,6 +355,7 @@ export class Runner {
     this.sim.begin(config, seed)
     this.#now = this.sim.now()
     this.#servers = Array.from({ length: cfg.servers }, (_, at): Server => ({ at, life: 0, fill: null, due: null, main: null, app: null, numbers: new Map(), opened: new Set(), lastTurn: -1 }))
+    this.#apps = []
     const E = this.#endpointClass
     this.#endpoints = []
     if (this.#o.clients === 'typescript') {
@@ -383,6 +395,8 @@ export class Runner {
     const done = this.counts.tally.done - done0
     if (handed !== done) throw new Red(`tick ${this.#tick}`, `monitor: world: ${done} writes told done and ${handed} handed to finish`)
     if (config === 'base' && this.#o.clients === 'typescript' && handed === 0) throw new Red(`tick ${this.#tick}`, 'monitor: world: no acked write was handed to finish')
+    // And every server life's own write told `done`, the lives a crash ended too (S5a).
+    for (const a of this.#apps) this.counts.ownDone += a.acked(w)
     this.sim.acked(w.copy())
     const events = this.sim.finish()
     const c = (k: number): number => this.sim.count(k)
@@ -398,7 +412,7 @@ export class Runner {
   #settled(): boolean {
     if (!this.sim.settled()) return false
     if (this.#o.clients === 'rust') return true
-    return this.#endpoints.every((p) => p.app.settled()) && this.sim.openAsks() === 0
+    return this.#endpoints.every((p) => p.app.settled()) && this.#servers.every((s) => s.app?.settled() ?? true) && this.sim.openAsks() === 0
   }
 
   /** Steps to `End`. */
@@ -490,9 +504,10 @@ export class Runner {
     s.numbers = new Map()
     s.opened = new Set()
     s.lastTurn = -1
-    const main = new Main({ founding: { voters: cfg.servers }, print: () => { this.counts.faults++ } })
+    const main = new Main({ founding: { voters: cfg.servers }, print: () => { this.counts.faults++ }, ...(this.#makeClient === null ? {} : { client: this.#makeClient }) })
     s.main = main
-    s.app = new ServerApp(s.at, main, cfg.resources, cfg.servers === 1, this.#o.clients === 'typescript')
+    s.app = new ServerApp(s.at, main, cfg.resources, cfg.servers === 1, this.#o.clients === 'typescript', s.life)
+    this.#apps.push(s.app)
     useMain(main)
     s.app.start()
     if (this.#o.readers) {
@@ -553,7 +568,8 @@ const measure = (config: ConfigName, times: readonly number[], ms: number, c: Co
     `outside steps ${per(c.steps - before.steps)}, line calls ${per(c.lines - before.lines)}, macrotasks ${per(c.waits - before.waits)}, ` +
     `writes ${per(t.writes - before.tally.writes)} (done ${per(t.done - before.tally.done)}, refused ${per(t.refused - before.tally.refused)}), ` +
     `scripted frames ${per(c.scripted - before.scripted)}, take items ${per(c.items - before.items)} (${per(c.takeBytes - before.takeBytes)} bytes), ` +
-    `turns ${per(c.turns - before.turns)}, takes ${per(c.takes - before.takes)}, hand-ins ${per(c.handIns - before.handIns)}, fault lines ${per(c.faults - before.faults)}\n`)
+    `turns ${per(c.turns - before.turns)}, takes ${per(c.takes - before.takes)}, hand-ins ${per(c.handIns - before.handIns)}, ` +
+    `kind 9 items ${per((c.kinds[ANSWERS] ?? 0) - (before.kinds[ANSWERS] ?? 0))}, own writes done ${per(c.ownDone - before.ownDone)}, fault lines ${per(c.faults - before.faults)}\n`)
 }
 
 const snapshot = (c: Counts): Counts => ({ ...c, tally: { ...c.tally }, kinds: [...c.kinds] })
