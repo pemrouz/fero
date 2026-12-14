@@ -5,8 +5,8 @@
 //!
 //! - `full_begin(config, seed_lo, seed_hi)` begins a seed: 0 `base`, 1
 //!   `solo`, and since the deriver's R4b 2 `derive`, 3 `crash`, 4 `two`,
-//!   and since S7a 5 `methods`. One world a configuration is kept and reset
-//!   in place.
+//!   and since S7a 5 `methods`, and since R4c 6 `behind`, 7 `cut`, 8 `cut-one`. One world a
+//!   configuration is kept and reset in place.
 //! - `full_step() -> kind | endpoint << 8`: the next outside step (0 `End`,
 //!   1 `Start`, 2 `Turn`, 3 `Deliver`, 4 `ClientTick`).
 //! - `full_stand_in()` runs the Rust driver on the last outside step.
@@ -99,7 +99,7 @@ struct One {
 struct Full {
     /// One world a configuration, by its index in `FullConfig::ALL`, made
     /// when first begun.
-    worlds: [Option<One>; 6],
+    worlds: [Option<One>; 9],
     /// The configuration in use: the world that holds the trap table.
     current: usize,
     /// The last outside step, for `full_stand_in`.
@@ -175,7 +175,7 @@ impl Full {
 
 thread_local! {
     static FULL: RefCell<Full> = const { RefCell::new(Full {
-        worlds: [None, None, None, None, None, None],
+        worlds: [None, None, None, None, None, None, None, None, None],
         current: 0,
         last: None,
         healed: None,
@@ -511,7 +511,9 @@ pub extern "C" fn full_hash_hi() -> u32 {
 }
 
 /// One count of the last seed, as the native seed line prints them: 0 the
-/// heal's calm ticks, 1 crashes, 2 cuts, 3 messages lost, 4 leader gains.
+/// heal's calm ticks, 1 crashes, 2 cuts, 3 messages lost, 4 leader gains;
+/// and the deriver's R4c reach counts, 5 crashes of a `totals` leader with
+/// a marked record past its commit, 6 `Past`s of `orders` given to local readers.
 // SAFETY: the name `full_count` is unique in the module; see the note above.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
@@ -524,6 +526,8 @@ pub extern "C" fn full_count(which: u32) -> u32 {
             2 => c.cuts,
             3 => c.lost,
             4 => c.gains,
+            5 => c.marked_tail_kills,
+            6 => c.pasts,
             _ => panic!("full: no count {which}"),
         };
         u32::try_from(n).expect("a count fits 32 bits")
@@ -743,6 +747,65 @@ pub extern "C" fn full_log(len: u32, group: u32) -> u32 {
         if let Err(why) = one.exec.world().log(name, group, output) {
             panic!("monitor: log: {why}");
         }
+        len32(output.len())
+    })
+}
+
+/// The world cuts the log of each group of a resource as a reader below
+/// the ring sees it (the deriver's R4c pick 4), its name the input
+/// buffer's first `len` bytes (UTF-8). The output buffer gives each group
+/// cut: its number (`u16`), its cut index (`u64`), its count of positions
+/// (`u32`), then each position's slot (`u16`) and sequence (`u64`), all
+/// little-endian. Gives the output's length.
+// SAFETY: the name `full_cut` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_cut(len: u32) -> u32 {
+    with(|f| {
+        let name = f.input.get(..ix(len)).expect("full: the name is in the input buffer").to_vec();
+        let name = core::str::from_utf8(&name).expect("full: a resource's name is UTF-8");
+        let k = f.current;
+        let (one, output) = (f.worlds[k].as_mut().expect("full: no seed begun"), &mut f.output);
+        let made = one.exec.world_mut().cut_log(name).unwrap_or_else(|why| panic!("monitor: cut: {why}"));
+        output.clear();
+        for c in made {
+            output.extend_from_slice(&c.group.to_le_bytes());
+            output.extend_from_slice(&c.index.to_le_bytes());
+            output.extend_from_slice(&len32(c.at.len()).to_le_bytes());
+            for (slot, seq) in c.at {
+                output.extend_from_slice(&slot.to_le_bytes());
+                output.extend_from_slice(&seq.to_le_bytes());
+            }
+        }
+        len32(output.len())
+    })
+}
+
+/// The committed entries of one group of a resource from index `from`, as
+/// the copy whose disk holds the highest commit index has them (the
+/// deriver's R4c pick 5), the name the input buffer's first `len` bytes:
+/// in the output buffer, that commit index (`u64`, little-endian), then
+/// each batch's bytes, each starting with its length. Gives the output's
+/// length. It changes nothing.
+// SAFETY: the name `full_committed` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_committed(len: u32, group: u32, from: u32) -> u32 {
+    with(|f| {
+        let name = f.input.get(..ix(len)).expect("full: the name is in the input buffer").to_vec();
+        let name = core::str::from_utf8(&name).expect("full: a resource's name is UTF-8");
+        let group = u16::try_from(group).expect("full: a group number fits 16 bits");
+        let k = f.current;
+        let (one, output) = (f.worlds[k].as_mut().expect("full: no seed begun"), &mut f.output);
+        let mut batches = Vec::new();
+        let commit = one
+            .exec
+            .world()
+            .committed(name, group, u64::from(from), &mut batches)
+            .unwrap_or_else(|why| panic!("monitor: committed: {why}"));
+        output.clear();
+        output.extend_from_slice(&commit.to_le_bytes());
+        output.extend_from_slice(&batches);
         len32(output.len())
     })
 }

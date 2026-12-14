@@ -71,6 +71,9 @@ export const joinRow = (s: number, o: number): string => `j:${s}:${o}`
  * kept across its lives (pick 4 of 6.1). Each new issuer starts each kept stream again under
  * its own id, so its first ask to each slot names 0 before it (`stream-numbers.3`).
  */
+/** Each client's streams, by name part (`Streams.of`). */
+const held = new WeakMap<Client, Map<bigint, Streams>>()
+
 export class Streams {
   readonly h: bigint
   readonly #client: Client
@@ -81,6 +84,20 @@ export class Streams {
   constructor(client: Client, h: bigint) {
     this.#client = client
     this.h = h & NAME_MASK
+  }
+
+  /**
+   * A name part's streams on `client` (pick 4, amended at R4c): one set a client and name part,
+   * so a runner started after another stopped takes the streams it made, whose ids the client
+   * holds for them.
+   */
+  static of(client: Client, h: bigint): Streams {
+    let mine = held.get(client)
+    if (mine === undefined) held.set(client, mine = new Map())
+    const part = h & NAME_MASK
+    let s = mine.get(part)
+    if (s === undefined) mine.set(part, s = new Streams(client, part))
+    return s
   }
 
   /** Source slot `s`'s stream. */
