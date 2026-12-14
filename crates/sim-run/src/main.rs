@@ -1679,10 +1679,13 @@ fn line(seed: u64, o: Outcome) {
     println!("{seed} {} {:016x}", o.events, o.hash);
 }
 
-/// `full <config> <start> <count> [--plant <id>] [--readers]`: seeds of the
-/// full-stack world (server/DESIGN.md 2.1, as built at S4a) under the Rust
-/// driver. One seed line each, `<config> <seed> <events> <hash> heal <n>`
-/// and the chaos drawn, then [`full_ok`]'s line; a red seed stops the run
+/// `full <config> <start> <count> [--plant <id>] [--readers] [--every
+/// <n|off>]`: seeds of the full-stack world (server/DESIGN.md 2.1, as built
+/// at S4a) under the Rust driver. `--every` is the tapes' digest spacing,
+/// 1 unless given, `off` for tapes that record nothing (spec/RECORDER.md
+/// 5.1, as built at R4); the seed lines do not move with it but for `off`.
+/// One seed line each, `<config> <seed> <events> <hash> heal <n>` and the
+/// chaos drawn, then [`full_ok`]'s line; a red seed stops the run
 /// with [`full_red`]'s line, which names the tick it reached. On its error
 /// stream: the sums, and the Rust half's share of the drain (7.1 risk 1),
 /// provisional on any box but the quiet machine: outside steps and Node
@@ -1690,8 +1693,19 @@ fn line(seed: u64, o: Outcome) {
 fn full(args: &[String]) -> ExitCode {
     let num = |i: usize| args.get(i).and_then(|s| s.parse::<u64>().ok());
     let (Some(name), Some(start), Some(count)) = (args.get(1), num(2), num(3)) else {
-        eprintln!("usage: sim-run full <config> <start> <count> [--plant <id>] [--readers]");
+        eprintln!("usage: sim-run full <config> <start> <count> [--plant <id>] [--readers] [--every <n|off>]");
         return ExitCode::from(2);
+    };
+    let every = match flag(args, "--every") {
+        None => Some(1),
+        Some("off") => None,
+        Some(n) => match n.parse::<u32>() {
+            Ok(n) if n > 0 => Some(n),
+            _ => {
+                eprintln!("sim-run full: --every is a number above 0, or off");
+                return ExitCode::from(2);
+            }
+        },
     };
     let Some(cfg) = FullConfig::named(name) else {
         eprintln!("sim-run full: no configuration {name}; there are {:?}", FullConfig::ALL);
@@ -1703,6 +1717,7 @@ fn full(args: &[String]) -> ExitCode {
     let new = || {
         let mut w = FullWorld::new(cfg);
         w.set_plant(plant);
+        w.set_every(every);
         if readers {
             w.set_ring_cap(1);
         }
@@ -1735,11 +1750,12 @@ fn full(args: &[String]) -> ExitCode {
     let n = count.max(1);
     let micros = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
     eprintln!(
-        "a seed (provisional): outside steps {}, Node steps {}, events {}, native time {} us",
+        "a seed (provisional): outside steps {}, Node steps {}, events {}, native time {} us, every {}",
         outside / n,
         node_steps / n,
         events / n,
-        micros / n
+        micros / n,
+        every.map_or_else(|| String::from("off"), |e| e.to_string())
     );
     println!("{}", full_ok(name, count, plant, readers));
     ExitCode::SUCCESS
