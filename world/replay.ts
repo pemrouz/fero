@@ -5,7 +5,8 @@
 //   node world/replay.ts [<folder>...]
 //       replays each trace folder, as the runner's `--keep` writes one (with its `run.txt`), and
 //       with none every kept trace under world/seeds/. One line a trace. A folder that holds
-//       `want.txt` must give that line. Ends `ok replay: <n> traces`, or `FAIL replay ...`.
+//       `want.txt` must give that line, else the kept seed is out of date with the code, and the
+//       failure says how to make it again. Ends `ok replay: <n> traces`, or `FAIL replay ...`.
 //   node world/replay.ts --fault [--keep <dir>]
 //       makes the fault seed again in this tree (`base` seed 1, one batch gone bad on server 1's
 //       disk) and holds 2.5's test: the run is red by a trap naming `batch-checksum.1`; exactly
@@ -63,7 +64,9 @@ const replayFolders = (module: WasmModule, folders: readonly string[]): number =
     const wantFile = path.join(at, 'want.txt')
     const want = existsSync(wantFile) ? readFileSync(wantFile, 'utf8').trimEnd() : null
     if (want !== null && want !== line) {
-      console.log(`FAIL replay ${path.relative(ROOT, at)}: ${line} / want ${want}`)
+      const name = path.relative(ROOT, at)
+      const again = path.relative(SEEDS, at).startsWith(`fault${path.sep}`) ? 'node world/replay.ts --fault --keep world/seeds/fault' : 'make the trace and its want.txt again, as they were first made'
+      console.log(`FAIL replay ${name}: the kept seed is out of date with the code: it replays to ${line}, and its want.txt says ${want}. Make it again: ${again}, and say why in the commit.`)
       return 1
     }
     console.log(`replay ${path.relative(ROOT, at)}: ${line}`)
@@ -204,7 +207,7 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
   const fault = argv.includes('--fault'), plant = argv.includes('--plant')
   const k = argv.indexOf('--keep')
   const keep = k < 0 ? null : argv[k + 1] ?? ''
-  const rest = argv.filter((a, i) => a !== '--fault' && a !== '--plant' && i !== k && i !== k + 1)
+  const rest = argv.filter((a, i) => a !== '--fault' && a !== '--plant' && (k < 0 || (i !== k && i !== k + 1)))
   const off = env['RULE_OFF'] ?? ''
   if (keep === '' || (plant && (!fault || off === '' || !off.endsWith(':rust'))) || (!plant && off !== '') || (fault && rest.length > 0) || (!fault && keep !== null)) {
     process.stderr.write('usage: node world/replay.ts [<folder>...] | --fault [--keep <dir>] | RULE_OFF=<id>:rust ... --fault --plant\n')

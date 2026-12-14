@@ -5,13 +5,14 @@
 // they are.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
 import { Runner, readArgs } from '../run.ts'
 import { FAULT, SEEDS, faultSeed, replayTrace, swapped, traceFolders } from '../replay.ts'
 import { type SeedTrace, type ServerTrace, events, readRun, readTrace, replayServer, runText, writeTrace } from '../tape.ts'
-import { Sim, loadModule, modulePath } from '../wasm.ts'
+import { ROOT, Sim, loadModule, modulePath } from '../wasm.ts'
 
 const module = loadModule(modulePath())
 
@@ -148,4 +149,19 @@ test('with --every 16 a seed replays green, a server that restarted too: a tape 
   } finally {
     r.close()
   }
+})
+
+test('a kept seed the code has outrun fails by saying it is out of date, and how to make it again', (t) => {
+  const at = path.join(scratch(t), 'fault', 'base-1')
+  cpSync(path.join(SEEDS, 'fault', 'base-1'), at, { recursive: true })
+  const want = readFileSync(path.join(at, 'want.txt'), 'utf8').trimEnd()
+  writeFileSync(path.join(at, 'want.txt'), `${want.replace('server 0 same', 'server 0 differs')}\n`)
+  const r = spawnSync(process.execPath, [path.join(ROOT, 'world', 'replay.ts'), at], { encoding: 'utf8', env: { ...process.env, FERO_WASM: modulePath() } })
+  assert.equal(r.status, 1, r.stdout + r.stderr)
+  assert.match(r.stdout, /^FAIL replay [^\n]*: the kept seed is out of date with the code: it replays to server 0 same /)
+  assert.match(r.stdout, /Make it again: (node world\/replay\.ts --fault --keep world\/seeds\/fault|make the trace)/)
+  assert.doesNotMatch(r.stdout, / \/ want /)
+  // The kept seed as it is stays green.
+  const ok = spawnSync(process.execPath, [path.join(ROOT, 'world', 'replay.ts'), path.join(SEEDS, 'fault', 'base-1')], { encoding: 'utf8', env: { ...process.env, FERO_WASM: modulePath() } })
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr)
 })
