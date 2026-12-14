@@ -52,6 +52,7 @@ import { putSteps } from '../client/src/codec/change.ts'
 import { putPosition, readVersionText } from '../client/src/codec/version.ts'
 import { PARTS } from './wasm.ts'
 import { derive } from '../server/derive/index.ts'
+import type { Keep } from './app.ts'
 import { type Entry, type Runner } from '../server/derive/derive.ts'
 import { type Derivation, GROUPS, NAME, SOURCE, TARGET } from './derive.ts'
 import { type Pause } from './wasm.ts'
@@ -363,22 +364,27 @@ export class ServerApp {
   /** The handlers' writes told `done`, for the drain line. */
   runDone(): number { return this.#runWrites.filter((w) => w.answer?.done === true).length }
 
-  /** The own writes told `done`, in `full_acked`'s bytes: a name, a row key and a version each. Gives how many. */
-  acked(out: Writer): number {
+  /**
+   * The own writes told `done`, in `full_acked`'s bytes: a name, a row key and a version each,
+   * those `keep` keeps (the app's `keepOf`). Gives how many were told `done`.
+   */
+  acked(out: Writer, keep: Keep): number {
     let n = 0
     for (const w of this.#writes) {
       if (w.answer === null || !w.answer.done || w.remove) continue
       const v = readVersionText(w.answer.version)
+      n++
+      if (!keep(w.resource, w.row, v)) continue
       putText(out, w.resource)
       putSteps(out, [w.row])
       putPosition(out, v.epoch, v.seq)
-      n++
     }
     // A handler's write told `done` goes to `finish` too (S7a); its row is the lens's path.
     for (const w of this.#runWrites) {
       if (w.answer === null || !w.answer.done) continue
       const [name, ...row] = w.row.split('.')
       const v = readVersionText(w.answer.version)
+      if (!keep(name as string, row.join('.'), v)) continue
       putText(out, name as string)
       putSteps(out, row)
       putPosition(out, v.epoch, v.seq)

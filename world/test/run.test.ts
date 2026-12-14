@@ -13,7 +13,7 @@ import path from 'node:path'
 import { offHits } from '../../client/src/rule.ts'
 import { Red, Runner, readArgs, resourceId } from '../run.ts'
 import { lifeSeedOf } from '../endpoint.ts'
-import { CONFIGS, type ConfigName, ROOT, START, Sim, loadModule, modulePath } from '../wasm.ts'
+import { CONFIGS, type ConfigName, ROOT, START, Sim, loadModule, modulePath, rustIndex } from '../wasm.ts'
 
 const wasm = modulePath()
 const module = loadModule(wasm)
@@ -24,7 +24,7 @@ const driverLine = (config: ConfigName, seed: number, readers: boolean): string 
   const sim = new Sim(module)
   sim.readers(readers)
   if (readers) sim.ringCap(1)
-  const events = (sim.x as unknown as { full_seed(c: number, lo: number, hi: number): number }).full_seed(CONFIGS.indexOf(config), seed, 0)
+  const events = (sim.x as unknown as { full_seed(c: number, lo: number, hi: number): number }).full_seed(rustIndex(config), seed, 0)
   const c = (k: number): number => sim.count(k)
   return `${config} ${seed} ${events} ${sim.hash()} heal ${c(0)} crashes ${c(1)} cuts ${c(2)} lost ${c(3)} gains ${c(4)}`
 }

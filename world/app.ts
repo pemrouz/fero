@@ -26,6 +26,9 @@
 // `{ at: its own path, ended: true }`, a `chain` its own path and a `fan` `totals.<p>`; none of
 // the three is told `threw`, `no-such-method` or `bad-arg`. Since the client's C8 (its page's
 // 2.17) each call is in the history too, with its attempt's stream, number and call id, and its end.
+// On `churn` (the client's C9a, its page's 2.18 pick 2), from a fourth stream of its own: at each
+// write drawn, with a chance of 150 in 1,000, a remove of the row in place of its set; and with a
+// chance of 300 in 1,000, a write to a row whose last write is not answered, in place of skipping it.
 import { type Opened, open } from '../client/src/index.ts'
 import { type Client } from '../client/src/client.ts'
 import { FeroError } from '../client/src/error.ts'
@@ -56,10 +59,47 @@ export class Draw {
   chance(perMille: number): boolean { return this.below(1000) < perMille }
 }
 
+/**
+ * Whether the world's finish takes a write told `done` to a row at a version. The finish holds
+ * each to a row held at the end at that version or later, which a remove breaks.
+ */
+export type Keep = (resource: string, row: string, v: Parts) => boolean
+
+const after = (a: Parts, b: Parts): boolean => a.epoch > b.epoch || (a.epoch === b.epoch && a.seq > b.seq)
+
+/**
+ * The finish's rule for a seed's writes (`churn`, C9a's pick 2, amended after its first run): a
+ * write to a row is taken when no remove sent to that row may have applied after it, so a row a
+ * remove told `unknown` (or never answered) went to is left out, and else only writes above the
+ * highest remove told `done`. A refused remove changes no row (F-02). F-02 and M-rows hold the
+ * rows left out, from the log.
+ */
+export const keepOf = (history: History): Keep => {
+  const done = new Map<string, Parts>()
+  const open = new Set<string>()
+  for (const o of history.writes) {
+    if (o.value !== undefined || o.stream === null) continue
+    const row = `${o.resource}/${o.row}`
+    if (o.answer === null || (!o.answer.done && o.answer.outcome !== 'refused')) open.add(row)
+    else if (o.answer.done) {
+      const was = done.get(row)
+      if (was === undefined || after(o.answer.version, was)) done.set(row, o.answer.version)
+    }
+  }
+  return (resource, row, v) => {
+    const key = `${resource}/${row}`
+    if (open.has(key)) return false
+    const r = done.get(key)
+    return r === undefined || after(v, r)
+  }
+}
+
 /** One write the app made, and what its handle told. */
 interface Write {
   readonly resource: string
   readonly part: number
+  /** The value set, or undefined for a remove. */
+  readonly value: number | undefined
   readonly handle: { readonly settled: boolean }
   /** Its answer, once its handle's reaction ran: the version of a `done`, or the error's code. */
   answer: { done: true, version: string } | { done: false, code: string } | null
@@ -139,8 +179,12 @@ export class App {
   readonly #calling: Draw | null
   readonly #calls: Called[] = []
 
-  constructor(index: number, process: number, servers: readonly string[], resources: readonly string[], draw: Draw, reads: Draw, client: Client, history: History, calls: Draw | null = null) {
+  /** The removes' and second writes' own draws, on `churn`; null elsewhere (C9a's pick 2). */
+  readonly #churn: Draw | null
+
+  constructor(index: number, process: number, servers: readonly string[], resources: readonly string[], draw: Draw, reads: Draw, client: Client, history: History, calls: Draw | null = null, churn: Draw | null = null) {
     this.#calling = calls
+    this.#churn = churn
     this.#index = index
     this.#process = process
     this.#hosts = servers.map((_, k) => servers[(index + k) % servers.length] as string)
@@ -237,16 +281,19 @@ export class App {
     const name = this.#resources[this.#draw.below(this.#resources.length)] as string
     const part = this.#draw.below(PARTS.length)
     const f = this.#opened.get(name)
-    if (f === undefined || this.#writes.some((w) => w.resource === name && w.part === part && !w.handle.settled)) return
+    if (f === undefined) return
+    // On `churn` a row whose last write is not answered takes another now and then (C9a's pick 2).
+    if (this.#writes.some((w) => w.resource === name && w.part === part && !w.handle.settled) && !(this.#churn?.chance(300) ?? false)) return
+    const remove = this.#churn?.chance(150) ?? false
     const row = `${name}/${part}`
     let guard: string | null = null
-    if (this.#draw.chance(200)) {
+    if (!remove && this.#draw.chance(200)) {
       const known = this.#known.get(row)
       guard = (this.#draw.chance(100) ? known?.before : known?.last) ?? null
     }
-    const value = this.#draw.below(1000)
+    const value = remove ? undefined : this.#draw.below(1000)
     const key = PARTS[part] as string
-    const handle = f.set([key], value, guard === null ? undefined : { if: { version: guard } })
+    const handle = value === undefined ? f.remove([key]) : f.set([key], value, guard === null ? undefined : { if: { version: guard } })
     // Its attempt, made as the handle was: the last of the client's open attempts, unless the
     // write was refused at issue and made none.
     const a = handle.settled ? undefined : this.#client.open.at(-1)
@@ -257,7 +304,7 @@ export class App {
       process: this.#process, resource: name, row: key, slot: slotOfText(key), value, guard,
       stream: a === undefined ? null : a.stream.id, number: a === undefined ? null : a.number,
     })
-    const w: Write = { resource: name, part, handle, answer: null, op }
+    const w: Write = { resource: name, part, value, handle, answer: null, op }
     this.#writes.push(w)
     handle.then((ack: Ack) => {
       if (ack.version === undefined) {
@@ -426,19 +473,26 @@ export class App {
     return this.notReady()
   }
 
-  /** The writes told `done`, in `full_acked`'s bytes: a name, a row key and a version each. Gives how many. */
-  acked(w: Writer): number {
-    let n = 0
+  /**
+   * The writes told `done`, those `keep` keeps in `full_acked`'s bytes: a name, a row key and a
+   * version each. Gives how many were told `done`, and how many of those it handed.
+   */
+  acked(w: Writer, keep: Keep): { done: number, handed: number } {
+    let done = 0
+    let handed = 0
     for (const x of this.#writes) {
       if (x.answer === null) throw new Error(`a write to ${x.resource} row ${PARTS[x.part]} ended and its answer was never read`)
       if (!x.answer.done) continue
+      done++
+      if (x.value === undefined) continue
       const v = readVersionText(x.answer.version)
+      if (!keep(x.resource, PARTS[x.part] as string, v)) continue
       putText(w, x.resource)
       putSteps(w, [PARTS[x.part] as string])
       putPosition(w, v.epoch, v.seq)
-      n++
+      handed++
     }
-    return n
+    return { done, handed }
   }
 
   /** Client 0's whole link or client 1's partition link, when it is not ready after the heal: M-finish. */

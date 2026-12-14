@@ -16,7 +16,7 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
  * The configurations, by their index in the module (0 `base`, 1 `solo`, 2 `derive`, 3 `crash`, 4
  * `two`, 5 `methods` since S7a, 6 `behind`, 7 `cut`, 8 `cut-one` since R4c).
  */
-export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one'] as const
+export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn'] as const
 export type ConfigName = typeof CONFIGS[number]
 
 /**
@@ -31,7 +31,7 @@ export type Pause = 'behind' | 'cut' | 'cut-one'
  * (2.9, as built at S7, S7a) is `base`'s world with no scripted frames, where the TypeScript
  * clients call the methods each server life gives `totals`.
  */
-export const CONFIG: Record<ConfigName, { servers: number, clients: number, resources: readonly string[], scripted: boolean, derivers: readonly number[], pause?: Pause, after?: number, ringCap?: number }> = {
+export const CONFIG: Record<ConfigName, { servers: number, clients: number, resources: readonly string[], scripted: boolean, derivers: readonly number[], pause?: Pause, after?: number, ringCap?: number, world?: ConfigName }> = {
   base: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [] },
   solo: { servers: 1, clients: 1, resources: ['orders'], scripted: false, derivers: [] },
   // The deriver's page 5.1 and 6.4 (R4b's picks 2 and 8): `base` with a deriver on server 0, that
@@ -47,7 +47,13 @@ export const CONFIG: Record<ConfigName, { servers: number, clients: number, reso
   cut: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0, 1], pause: 'cut', ringCap: 8192 },
   // R4c's amendment 1: `cut-one` pauses after 16 records, not 4.
   'cut-one': { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], pause: 'cut-one', after: 16, ringCap: 8192 },
+  // The client's C9a (its page's 2.18 pick 2): `base`'s world, the Rust half's own (`world`), whose
+  // apps also remove rows and write a row again before its last write's answer.
+  churn: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], world: 'base' },
 }
+
+/** The Rust half's index of a configuration's world: its own, or that of the world it is made from. */
+export const rustIndex = (config: ConfigName): number => CONFIGS.indexOf(CONFIG[config].world ?? config)
 
 /** One group's cut of a log (R4c's pick 4): its number, its cut index, each slot's last sequence up to it. */
 export interface Cut { readonly group: number, readonly index: number, readonly at: ReadonlyMap<number, number> }
@@ -215,7 +221,7 @@ export class Sim {
   }
 
   begin(config: ConfigName, seed: bigint): void {
-    this.x.full_begin(CONFIGS.indexOf(config), lo(seed), hi(seed))
+    this.x.full_begin(rustIndex(config), lo(seed), hi(seed))
     this.#run.config = config
     this.#run.seed = seed
     // The cap each Node of the seed is made with: the dial's, else the config's own (the Rust half
@@ -343,7 +349,7 @@ export class Sim {
   }
   /** The fault seed's dial in the world of `config`: one batch gone bad on `server`'s disk a seed, or none. */
   rot(config: ConfigName, server: number | null): void {
-    this.x.full_rot(CONFIGS.indexOf(config), server ?? 0xffffffff)
+    this.x.full_rot(rustIndex(config), server ?? 0xffffffff)
     this.#run.rot = server
   }
 

@@ -56,7 +56,7 @@ import { ServerApp } from './server-app.ts'
 import { Recorder, type SeedTrace, keepTrace, tapeLine, writeTrace } from './tape.ts'
 import { CallReplay, type Draws, type Feed, type Tables, callsLine, worldTables } from './calls.ts'
 import { Again, type First, Second, againOrder, partedText, third } from './again.ts'
-import type { Tally } from './app.ts'
+import { type Tally, keepOf } from './app.ts'
 import type { Endpoint } from './endpoint.ts'
 import { History } from './history.ts'
 import { Fold, LogFault, readLog } from './log.ts'
@@ -548,23 +548,27 @@ export class Runner {
     }
     const w = new Writer(256)
     let handed = 0
+    let seen = 0
     const done0 = this.counts.tally.done
+    const keep = keepOf(this.#history)
     for (const p of this.#endpoints) {
       this.#check(p)
       if (p.idle()) throw new Red(`tick ${this.#tick}`, `monitor: world: client ${p.at} had ${p.delivers} deliveries and took no event`)
       if (p.pending()) throw new Red(`tick ${this.#tick}`, `monitor: world: client ${p.at} has an event the world filed and no step took`)
-      handed += p.app.acked(w)
+      const a = p.app.acked(w, keep)
+      handed += a.handed
+      seen += a.done
       p.app.tally(this.counts.tally)
       this.counts.calls += p.app.callsEnded()
       this.counts.scripted += p.scripted?.sent ?? 0
     }
-    // Every write told `done` goes to `finish`, and `base` has some, and so has each made from it.
+    // Every write told `done` is read for `finish`, which takes those `keepOf` keeps (all but on `churn`), and `base` has some, and so has each made from it.
     const done = this.counts.tally.done - done0
-    if (handed !== done) throw new Red(`tick ${this.#tick}`, `monitor: world: ${done} writes told done and ${handed} handed to finish`)
+    if (seen !== done) throw new Red(`tick ${this.#tick}`, `monitor: world: ${done} writes told done and ${seen} read for finish`)
     if (config !== 'solo' && this.#o.clients === 'typescript' && handed === 0) throw new Red(`tick ${this.#tick}`, 'monitor: world: no acked write was handed to finish')
     // And every server life's own write told `done`, the lives a crash ended too (S5a).
     for (const a of this.#apps) {
-      this.counts.ownDone += a.acked(w)
+      this.counts.ownDone += a.acked(w, keep)
       this.counts.runDone += a.runDone()
     }
     this.sim.acked(w.copy())
