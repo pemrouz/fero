@@ -24,7 +24,7 @@ use wire::num::len64;
 use wire::slot::fnv1a64;
 use wire::{Keys, Refused};
 
-use crate::node::NodeOut;
+use crate::node::{NodeOut, LOCAL};
 
 /// The protocol version Node speaks: the one version of slice 1 (SHAPES
 /// 7.1 field 2).
@@ -79,6 +79,11 @@ impl Links {
     /// # Panics
     /// When `link` is up already: the caller's fault.
     pub(crate) fn up(&mut self, link: u32, hello: &[u8], project: &str, out: &mut NodeOut) {
+        assert!(
+            link & LOCAL == 0,
+            "kernel: LinkUp for link {link}, past 2^31, is the caller's fault: Node names a local link with bit 31 \
+             (server/DESIGN.md 2.10, as built at S5a)"
+        );
         assert!(
             !self.up.contains_key(&link),
             "kernel: LinkUp for link {link}, which is up, is the caller's fault (server/DESIGN.md 2.5)"

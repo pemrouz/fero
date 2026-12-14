@@ -19,6 +19,11 @@
 //! slice 1's end (server/DESIGN.md 2.5, "After the owner's answer";
 //! crates/kernel/DESIGN.md 7.3 item 6). A `moved` naming no server goes as
 //! `no-leader`.
+//!
+//! Since S5a (server/DESIGN.md 2.10, as built at S5a) a server's own asks,
+//! from call 1, are routed here as a client's, on local link 0, which Node
+//! names with bit 31 set ([`LOCAL`]); an answer to one goes up as a kind 9
+//! item, not on a link. A bare mark is routed by the slot it carries.
 
 use alloc::vec::Vec;
 
@@ -28,7 +33,7 @@ use wire::answer::{DONE, WRONG_CLUSTER};
 use wire::ask::{ask as read_ask, Ask, AskKind, Item};
 use wire::frame::{self, ANSWER, CAP, END, HEAD, SUB};
 use wire::link::Role;
-use wire::num::{ix, ix64, len64};
+use wire::num::{ix, ix64, len64, put_u32, put_varint};
 use wire::record::MARK_STREAM;
 use wire::Reader;
 
@@ -36,8 +41,9 @@ use crate::effect::Reply;
 use crate::input::{Ask as Judged, Input};
 use crate::judge::LEFT_OUT;
 use crate::lead::{MOVED, NO_LEADER, UNKNOWN};
+use crate::line::{item, ANSWERS};
 use crate::link::{self, BAD_SHAPE, VERSION};
-use crate::node::{Held, Node, NodeOut, SLOTS, SPLIT};
+use crate::node::{Held, Node, NodeOut, LOCAL, SLOTS, SPLIT};
 
 /// The low 12 bits of the slot's hash: the slot of 4,096 (SHAPES 2).
 const MASK: u16 = 4095;
@@ -70,6 +76,15 @@ impl Node {
             self.keys = keys;
             self.ask(k.link, k.flags, body, &a, &mut judge, out);
         }
+        self.judge(&judge, out);
+        drop(judge);
+        self.links.lend_back(bytes, spans);
+    }
+
+    /// Each group with asks in `judge` judges them, in resource and group
+    /// order, the asks of a group in the order they came; then its answers
+    /// go out.
+    pub(crate) fn judge(&mut self, judge: &[(u64, u16, Judged<'_>)], out: &mut NodeOut) {
         let mut groups: Vec<(u64, u16)> = judge.iter().map(|j| (j.0, j.1)).collect();
         groups.sort_unstable();
         groups.dedup();
@@ -81,15 +96,13 @@ impl Node {
             r.groups[ix(u32::from(group))].g.step(&mut r.chunks, Input::Asks(&asks), &mut self.fx);
             self.answers(number, out);
         }
-        drop(asks);
-        drop(judge);
-        self.links.lend_back(bytes, spans);
     }
 
     /// One ask, from `link`: its check, its kind, its slot, and where it
     /// goes (server/DESIGN.md 2.5, as built at S3b, "An ask", steps 1 to
-    /// 7). A write for a group this copy leads joins `judge`.
-    fn ask<'b>(
+    /// 7). A write or a bare mark for a group this copy leads joins
+    /// `judge`. A local `link`, bit 31 set, is the line's: an own ask.
+    pub(crate) fn ask<'b>(
         &mut self,
         link: u32,
         flags: u8,
@@ -120,13 +133,16 @@ impl Node {
             AskKind::Call => return,
             AskKind::Write => {}
         }
-        // 3. A bare mark: still dropped here (server/DESIGN.md 2.5). The
-        // judge takes one since stage M's M2; routing it by the slot it
-        // carries is the server's step to take.
+        // 3. A bare mark goes by the output slot it carries, as a write by
+        // its partition's slot (since S5a); the judge takes one since stage
+        // M's M2.
         let Some(parts) = a.parts() else { return };
-        let Item::Write(w) = &parts.item else { return };
+        let slot = match &parts.item {
+            Item::Write(w) => w.change.slot(MASK),
+            Item::Mark(slot) => *slot,
+        };
         // 4. The slot and its group.
-        let group = u16::from(u32::from(w.change.slot(MASK)) >= SPLIT);
+        let group = u16::from(u32::from(slot) >= SPLIT);
         let h = &self.resources[&number].groups[ix(u32::from(group))];
         // 5. This copy leads: the judge.
         if h.term.is_some() {
@@ -135,11 +151,11 @@ impl Node {
             return;
         }
         let leader = h.leader.filter(|&l| l != self.me);
-        // 6. Another leads, known, and the ask came from a client: forward
-        // it once on the leader's member link.
+        // 6. Another leads, known, and the ask came from a client or the
+        // line: forward it once on the leader's member link.
         // A copy whose forwarded message would pass the frame's cap is not
         // forwarded, and goes to step 7.
-        if self.links.role(link) == Some(Role::Client) {
+        if link & LOCAL != 0 || self.links.role(link) == Some(Role::Client) {
             if let Some(to) = leader.and_then(|l| self.links.member(&self.cluster[ix(l)].id)) {
                 if self.forward(to, link, flags, body, a, owed, number, group, out) {
                     return;
@@ -206,9 +222,12 @@ impl Node {
 
     /// `said` as an `ANSWER` on `link`, with field 12 for resource `owed`
     /// when given, but never on `wrong-cluster`. One for a link that is not
-    /// up goes nowhere.
+    /// up goes nowhere. One on a local link goes up as a kind 9 item: the
+    /// local link, the ask number, then the whole `ANSWER` message
+    /// (server/DESIGN.md 2.10, as built at S5a).
     pub(crate) fn answer_with(&mut self, link: u32, said: &Said<'_>, owed: Option<u64>, out: &mut NodeOut) {
-        if !self.links.is_up(link) {
+        let local = link & LOCAL != 0;
+        if !local && !self.links.is_up(link) {
             return;
         }
         let mut check = core::mem::take(&mut self.check);
@@ -232,7 +251,15 @@ impl Node {
             put_answer(&mut msg, &Said { check: read, ..self::said(a.ask, UNKNOWN) })
                 .expect("kernel: an answer fits a message");
         }
-        self.send(link, &msg, out);
+        if local {
+            item(&mut self.answered, ANSWERS, |b| {
+                put_u32(b, link & !LOCAL);
+                put_varint(b, a.ask);
+                b.extend_from_slice(&msg);
+            });
+        } else {
+            self.send(link, &msg, out);
+        }
         self.msg = msg;
         self.check = check;
     }

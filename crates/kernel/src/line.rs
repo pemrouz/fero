@@ -12,15 +12,21 @@
 //! pick 16's order and hands whole items; a read gives forms 1 and 2 as of
 //! the last take; a listen switches both groups' notices; an open makes a
 //! resource's two groups, and a close forgets them. Node does nothing with
-//! a drain, since the caller copies the tape. A hand-in panics after its
-//! record, naming the step that builds it, and so do a read's forms 3 to
-//! 5. Since S3f a local subscription goes to `flow` on its local link
+//! a drain, since the caller copies the tape. A read's forms 3 to 5 panic
+//! after their record, naming the step that builds them. Since S3f a local subscription goes to `flow` on its local link
 //! (`live.rs`), and a take gathers its batches and ends, kinds 1 and 11,
 //! after the notices.
+//!
+//! As built at S5a (server/DESIGN.md 2.10): a hand-in holds own asks, each
+//! a local link `u32`, then one whole `ASK` message, read strictly and
+//! routed as a client's ask (`route.rs`); their answers come up at a take
+//! as kind 9 items, after the notices and before the local readers' items.
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use wire::ask::ask as read_ask;
+use wire::frame::{flags_named, ASK};
 use wire::num::{ix, ix64, len64, put_u16, put_u32, put_varint};
 use wire::tape::Event;
 use wire::version::put_position;
@@ -28,13 +34,17 @@ use wire::Reader;
 
 use crate::chunks::Chunks;
 use crate::input::Input;
-use crate::node::{made, resource_id, Node, NodeOut, Resource, SPLIT};
+use crate::node::{made, resource_id, Node, NodeOut, Resource, LOCAL, SPLIT};
 use crate::route::LAYOUT;
 
-/// SHAPES 10.3's item kinds Node makes at S3b.
+/// SHAPES 10.3's item kinds Node makes at S3b, and kind 9 since S5a.
 const LEADERSHIP: u8 = 3;
 const NOTICES: u8 = 7;
+pub(crate) const ANSWERS: u8 = 9;
 const OPENED: u8 = 10;
+
+/// The one local link call 1 serves in slice 1, as call 3 does.
+const LINE_LINK: u32 = 0;
 
 /// The low 12 bits of a partition's hash: its slot of 4,096 (SHAPES 2).
 const MASK: u16 = 4095;
@@ -43,7 +53,11 @@ const MASK: u16 = 4095;
 /// read health, is 1b's.
 #[derive(Debug, PartialEq, Eq)]
 pub enum LineCall<'a> {
-    /// Call 1: the writes of runs and own asks, as SHAPES 10.2's bytes.
+    /// Call 1: the writes of runs and own asks. Since S5a it holds own
+    /// asks alone, back to back, each a local link `u32`, which must be 0,
+    /// then one whole `ASK` message, as SHAPES 7.2 draws it (a draft:
+    /// server/DESIGN.md 2.10, as built at S5a). Hand-ins of SHAPES 10.2
+    /// come with S7.
     HandIn(&'a [u8]),
     /// Call 2: a take, into the caller's buffer.
     Take(&'a mut [u8]),
@@ -130,7 +144,7 @@ impl Node {
     pub(crate) fn call(&mut self, call: &mut LineCall<'_>, out: &mut NodeOut) {
         match call {
             LineCall::Drain { .. } => out.line = 0,
-            LineCall::HandIn(_) => not_built("HandIn", "S5a"),
+            LineCall::HandIn(b) => out.line = self.hand_in(b, out),
             LineCall::Sub { link, message } => self.local_sub(*link, message),
             LineCall::Take(buf) => out.line = self.take(buf),
             LineCall::Read { resource, form, operands, buf } => out.line = self.read(*resource, *form, operands, buf),
@@ -138,6 +152,41 @@ impl Node {
             LineCall::Open { name, .. } => out.line = self.open(name),
             LineCall::Close { resource } => self.close(*resource),
         }
+    }
+
+    /// Call 1, a hand-in of own asks: each read strictly and routed as a
+    /// client's ask from local link 0, then each group with asks judges
+    /// them; the count of asks taken (server/DESIGN.md 2.10, as built at
+    /// S5a). Node does not encode an ask again: the line's codec writes
+    /// the legal form, and the strict read refuses any other.
+    fn hand_in(&mut self, buf: &[u8], out: &mut NodeOut) -> u64 {
+        let bad = "kernel: a hand-in that does not read as own asks, each a local link, then one whole ASK message, \
+                   is the caller's fault (server/DESIGN.md 2.10, as built at S5a)";
+        let mut rd = Reader::new(buf);
+        let mut judge = Vec::new();
+        let mut count = 0;
+        while !rd.is_done() {
+            let link = rd.u32().expect(bad);
+            assert!(
+                link == LINE_LINK,
+                "kernel: an own ask on local link {link} is the caller's fault: slice 1 takes local link 0 alone \
+                 (server/DESIGN.md 2.10, as built at S5a)"
+            );
+            let verb = rd.u8().expect(bad);
+            assert!(verb == ASK, "{bad}: verb {verb:#x}");
+            let flags = rd.u8().expect(bad);
+            assert!(flags & !flags_named(ASK).expect("ASK names its flags") == 0, "{bad}: flags {flags:#x}");
+            let len = rd.u32().expect(bad);
+            let body = rd.take(u64::from(len)).expect(bad);
+            let mut keys = core::mem::take(&mut self.keys);
+            let read = read_ask(flags, body, &mut keys);
+            self.keys = keys;
+            let a = read.unwrap_or_else(|r| panic!("{bad}: {r:?}"));
+            self.ask(LOCAL | link, flags, body, &a, &mut judge, out);
+            count += 1;
+        }
+        self.judge(&judge, out);
+        count
     }
 
     /// Call 8, an open: the resource's number, made the first time its
@@ -296,8 +345,9 @@ impl Node {
 
     /// Gathers the items a take hands (pick 16's order): the leadership
     /// events, then each group's notices, in resource number and group
-    /// order, then each local reader's batches and ends, in the order made,
-    /// then each resource held and applied since.
+    /// order, then the answers to own asks, then each local reader's
+    /// batches and ends, in the order made, then each resource held and
+    /// applied since.
     fn gather(&mut self) {
         let mut items = core::mem::take(&mut self.items);
         items.clear();
@@ -332,6 +382,8 @@ impl Node {
                 });
             }
         }
+        items.extend_from_slice(&self.answered);
+        self.answered.clear();
         self.gather_local(&mut items);
         for (&number, r) in &mut self.resources {
             if !r.ready() {
@@ -361,7 +413,7 @@ impl Node {
 
 /// Appends one item (SHAPES 10.3): its kind, its body's length as a `u32`,
 /// and the body `body` writes.
-fn item(out: &mut Vec<u8>, kind: u8, body: impl FnOnce(&mut Vec<u8>)) {
+pub(crate) fn item(out: &mut Vec<u8>, kind: u8, body: impl FnOnce(&mut Vec<u8>)) {
     out.push(kind);
     let at = out.len();
     put_u32(out, 0);

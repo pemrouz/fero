@@ -3,12 +3,14 @@
 // monitors read every take with, beside the product's server/items.ts, so the draft bytes have
 // two readers. It reads each notice too, which the product passes over while nothing listens.
 // Each item is a `u8` kind, a `u32` length and a body that is exactly that long, and the take
-// ends at its last item. Slice 1a's world gives five kinds:
+// ends at its last item. Slice 1a's world gives six kinds:
 //
 //   1  a local reader's batch: its sub number, the group (16-byte id, u16), then one batch (5.3)
 //   3  leadership: the group, a u8 1 gained or 0 lost, then the term
 //   7  notices: the group, then notices to the item's end, each fields 1 to 3 of 10.6: nothing
 //      listens in S4, so no bytes follow, and flag bits 2, 4, 6 and 7 are clear
+//   9  an answer to an own ask (since S5a): local link 0, the ask number, then one whole ANSWER
+//      message to the item's end, read strictly, whose ask number is the item's
 //   10 opened: the resource number, its id, its layout as slot runs (7.5's field 12 form), its
 //      row count
 //   11 a local reader's end: its sub number, then an END body (7.6)
@@ -19,13 +21,15 @@ import { readId16 } from '../client/src/codec/cursor.ts'
 import { readPosition } from '../client/src/codec/version.ts'
 import { readBatch } from '../client/src/codec/batch.ts'
 import { readEnd } from '../client/src/codec/flow.ts'
+import { readAnswer } from '../client/src/codec/answer.ts'
+import { ANSWER } from '../client/src/codec/frame.ts'
 
-export const BATCH = 1, LEADERSHIP = 3, NOTICES = 7, OPENED = 10, ENDED = 11
+export const BATCH = 1, LEADERSHIP = 3, NOTICES = 7, ANSWERS = 9, OPENED = 10, ENDED = 11
 
 /** What a take held, for the runner: each item's kind, and what it named. */
 export interface Item {
   kind: number
-  /** Kinds 1 and 11: the sub number. Kind 10: the resource number. */
+  /** Kinds 1 and 11: the sub number. Kind 9: the ask number. Kind 10: the resource number. */
   number?: number
   /** Kinds 1, 3 and 7: the group's resource id, as hex, and its number. */
   group?: { id: string, group: number }
@@ -84,6 +88,20 @@ export const readItems = (buf: Uint8Array, n: number): Item[] => {
             readPosition(r)
           }
           items.push({ kind, group: g })
+          continue
+        }
+        case ANSWERS: {
+          const link = r.u32()
+          if (link !== 0) fail(at, kind, `local link ${link}: slice 1 has local link 0 alone`)
+          const number = r.varint()
+          const verb = r.u8()
+          if (verb !== ANSWER) fail(at, kind, `a message of verb ${verb}, not an ANSWER`)
+          const flags = r.u8()
+          const len = r.u32()
+          if (len !== r.left()) fail(at, kind, `an ANSWER of ${len} bytes with ${r.left()} left in the item`)
+          const said = readAnswer(flags, r.take(len))
+          if (said.ask !== number) fail(at, kind, `ask ${number} with an ANSWER to ask ${said.ask}`)
+          items.push({ kind, number })
           continue
         }
         case OPENED: {

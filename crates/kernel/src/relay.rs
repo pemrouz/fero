@@ -9,7 +9,8 @@
 //! (`route-forward.2`) and is passed back, never forwarded again: the
 //! client sends its next copy itself. An entry whose deadline passes is
 //! answered `unknown` (`route-forward.3`), since the leader may have taken
-//! the copy.
+//! the copy. Since S5a a server's own ask, from the line, is forwarded as a
+//! client's, and its answer goes back up as a kind 9 item.
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -22,7 +23,7 @@ use wire::num::ix64;
 
 use crate::lead::{MOVED, NO_LEADER, UNKNOWN};
 use crate::link::{Kept, Links};
-use crate::node::{Node, NodeOut};
+use crate::node::{Node, NodeOut, LOCAL};
 use crate::route::fits;
 
 /// One copy forwarded and waiting for its answer.
@@ -54,10 +55,13 @@ pub(crate) struct Relays {
 }
 
 impl Relays {
-    /// Ends, with no answer, each entry whose client's link is down.
+    /// Ends, with no answer, each entry whose client's link is down. A
+    /// local link, an own ask's, is always up (server/DESIGN.md 2.10, as
+    /// built at S5a).
     pub(crate) fn ended(&mut self, links: &Links) {
-        if self.entries.values().any(|e| !links.is_up(e.origin)) {
-            self.entries.retain(|_, e| links.is_up(e.origin));
+        let up = |origin: u32| origin & LOCAL != 0 || links.is_up(origin);
+        if self.entries.values().any(|e| !up(e.origin)) {
+            self.entries.retain(|_, e| up(e.origin));
         }
     }
 

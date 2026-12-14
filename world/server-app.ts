@@ -6,13 +6,34 @@
 // readers' dial, at their due turn, a local reader of each group of the first resource, from 0
 // on that group's first partition's slot, in log mode; each throws at its first batch, so the
 // turn's fault boundary is met on seeds (J9).
+//
+// Since S5a (2.10, as built at S5a, "The seeded scenario"), on `base` with the TypeScript
+// clients: once its open of `totals` resolves, the life writes its own row `["srv<n>"]` twice,
+// `life × 100 + 1` then `+ 2`, on that handle; then it opens `totals` again, and when that
+// handle comes writes `["srv<n>x"]` on it and destroys it at once, in the same step. The two
+// must end `done`, the third `destroyed`, outcome `refused` (J7); a write that ends otherwise
+// is red at once, and one not ended is red at the end. The `done` ones go to `finish`.
 import { fero, type ServerOpened } from '../server/open.ts'
 import { type Main } from '../server/main.ts'
 import { FeroError } from '../client/src/error.ts'
+import { type Ack, type Handle } from '../client/src/write.ts'
 import { Writer } from '../client/src/codec/num.ts'
 import { putSub, LOG, WHOLE } from '../client/src/codec/flow.ts'
 import { slotOfText } from '../client/src/codec/slot.ts'
+import { putText } from '../client/src/codec/text.ts'
+import { putSteps } from '../client/src/codec/change.ts'
+import { putPosition, readVersionText } from '../client/src/codec/version.ts'
 import { PARTS } from './wasm.ts'
+
+/** The resource a server life writes its own rows to: no client reads it whole. */
+export const OWN = 'totals'
+
+/** One own write of the scenario: its row, what it must end as, and what it came to. */
+interface OwnWrite {
+  readonly row: string
+  readonly want: 'done' | 'destroyed'
+  answer: { done: true, version: string } | { done: false, code: string, outcome: string } | null
+}
 
 /** A name no configuration binds: its open must be refused `unbound` (world.1, J10). */
 export const UNBOUND = 'nowhere'
@@ -34,13 +55,19 @@ export class ServerApp {
   /** Batches the life's readers took, and the throws they made. */
   batches = 0
   throws = 0
+  /** The life's number, and whether it runs S5a's own writes. */
+  readonly #life: number
+  readonly #own: boolean
+  readonly #writes: OwnWrite[] = []
 
-  constructor(at: number, main: Main, resources: readonly string[], solo: boolean, sessions: boolean) {
+  constructor(at: number, main: Main, resources: readonly string[], solo: boolean, sessions: boolean, life = 1) {
     this.at = at
     this.#main = main
     this.#resources = resources
     this.#solo = solo
     this.#sessions = sessions
+    this.#life = life
+    this.#own = sessions && !solo && resources.includes(OWN)
   }
 
   /** The life's start: the opens. */
@@ -62,9 +89,61 @@ export class ServerApp {
       if ((h as ServerOpened).name !== name) this.fault ??= `monitor: open: server ${this.at}: ${name} resolved with a handle of ${(h as ServerOpened).name}`
       this.#opens.set(name, true)
       this.#fresh.push(name)
+      if (name === OWN && this.#own) this.#write(h as ServerOpened)
     }, (e: unknown) => {
       this.fault ??= `monitor: open: server ${this.at}: ${name} refused: ${e instanceof Error ? e.message : String(e)}`
     })
+  }
+
+  /** S5a's own writes: two on the handle the open gave, then one on a second handle destroyed at once. */
+  #write(h: ServerOpened): void {
+    const row = `srv${this.at}`, v = this.#life * 100
+    this.#track(row, 'done', h.set([row], v + 1))
+    this.#track(row, 'done', h.set([row], v + 2))
+    fero(OWN, { server: true }).then((b) => {
+      const x = b as ServerOpened
+      this.#track(`${row}x`, 'destroyed', x.set([`${row}x`], v + 3))
+      void x.destroy()
+    }, (e: unknown) => {
+      this.fault ??= `monitor: open: server ${this.at}: its second open of ${OWN} refused: ${e instanceof Error ? e.message : String(e)}`
+    })
+  }
+
+  /** Watches one own write: it must end as `want` says (the `open` monitor, J7's catch). */
+  #track(row: string, want: OwnWrite['want'], handle: Handle<Ack>): void {
+    const w: OwnWrite = { row, want, answer: null }
+    this.#writes.push(w)
+    const where = `monitor: open: server ${this.at} life ${this.#life}: its own write to ${row}`
+    handle.then((ack) => {
+      if (ack.version === undefined) {
+        this.fault ??= `${where} told done with no version`
+        return
+      }
+      w.answer = { done: true, version: ack.version }
+      if (want !== 'done') this.fault ??= `${where} ended done, not ${want}: a write in flight at destroy() went on`
+    }, (e: unknown) => {
+      const code = e instanceof FeroError ? e.code : String(e)
+      const outcome = e instanceof FeroError ? e.outcome : '?'
+      w.answer = { done: false, code, outcome }
+      if (want !== 'destroyed' || code !== 'destroyed' || outcome !== 'refused') this.fault ??= `${where} ended ${code}, outcome ${outcome}, not ${want === 'done' ? 'done' : 'destroyed, refused'}`
+    })
+  }
+
+  /** Whether every own write made has ended: the heal waits for them. */
+  settled(): boolean { return this.#writes.every((w) => w.answer !== null) }
+
+  /** The own writes told `done`, in `full_acked`'s bytes: a name, a row key and a version each. Gives how many. */
+  acked(out: Writer): number {
+    let n = 0
+    for (const w of this.#writes) {
+      if (w.answer === null || !w.answer.done) continue
+      const v = readVersionText(w.answer.version)
+      putText(out, OWN)
+      putSteps(out, [w.row])
+      putPosition(out, v.epoch, v.seq)
+      n++
+    }
+    return n
   }
 
   /** The names resolved since the last read. */
@@ -74,10 +153,14 @@ export class ServerApp {
     return r
   }
 
-  /** What still waits: an open not resolved, or the unbound open not refused. */
+  /** What still waits: an open not resolved, the unbound open not refused, or an own write not ended. */
   waiting(): string | null {
     for (const [name, done] of this.#opens) if (!done) return `the open of ${name} never resolved`
-    return this.#unbound === 'waiting' ? `the open of ${UNBOUND} was never refused` : null
+    if (this.#unbound === 'waiting') return `the open of ${UNBOUND} was never refused`
+    const w = this.#writes.find((x) => x.answer === null)
+    if (w !== undefined) return `its own write to ${w.row} never ended`
+    if (this.#own && this.#opens.get(OWN) === true && this.#writes.length < 3) return `its own writes made ${this.#writes.length} of 3`
+    return null
   }
 
   /** A local reader on each group of `resource`, from 0 on its first partition's slot, in log mode (call 3). */

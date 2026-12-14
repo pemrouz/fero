@@ -96,8 +96,9 @@
 //!   link (`live.rs`).
 //!
 //! Every input of the group's door ([`Group::step`]) is built. Node's
-//! line does not take every call yet: its call for a hand-in still
-//! panics, naming the step that builds it, S5a (`line.rs`). Stage D's
+//! line does not take everything yet: since S5a its call 1 takes a
+//! server's own asks, and a run's hand-ins (SHAPES 10.2) come to it
+//! with S7 (`line.rs`). Stage D's
 //! record on the kernel's path is run (DESIGN 5.3; 6, D4): it is test
 //! code, outside this crate. Bytes come from the `wire` crate. Each
 //! rule's code is wrapped in a `rule!` marker with the rule's id.

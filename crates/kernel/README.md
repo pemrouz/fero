@@ -786,17 +786,23 @@ built").
   or `END` on local link 0, goes to `flow` (`live.rs`), and one on any
   other link is the caller's fault, since items name no link; a take
   gathers each local reader's batches and ends as items of kinds 1 and
-  11, after the notices. A hand-in and a read in forms 3 to 5 panic after
-  their record (`input-recorder.6`), naming the step that builds them.
+  11, after the notices. Since S5a a hand-in, call 1, holds a server's own
+  asks, each local link 0 then one whole `ASK` message, read strictly and
+  routed as a client's ask; their answers come up as kind 9 items (the
+  local link, the ask number, the whole `ANSWER`), after the notices and
+  before the local readers' items. A buffer that does not read so is the
+  caller's fault. A read in forms 3 to 5 panics after its record
+  (`input-recorder.6`), naming the step that builds it.
 - `route.rs`: each `ASK` of a frame, in order: its resource check
-  (`wrong-cluster` when it fails), a hint answered at once, a call and a
-  bare mark dropped (a call until S7; a bare mark, which the judge takes
-  since stage M's M2, until the server's step routes it by the slot it
-  carries), and a write routed by its slot: to
+  (`wrong-cluster` when it fails), a hint answered at once, a call
+  dropped until S7, and a write routed by its slot, and since S5a a bare
+  mark by the output slot it carries: to
   the judge when this copy leads its group, forwarded once to the leader
-  known when it came from a client and its forwarded copy fits the
-  frame's cap, and else refused at once, `moved` or `no-leader`
-  (`route-forward.1`). Each answer a group gives goes as an `ANSWER`, a
+  known when it came from a client or the line and its forwarded copy
+  fits the frame's cap, and else refused at once, `moved` or `no-leader`
+  (`route-forward.1`). Inside Node a local link, the line's, is named with
+  bit 31 set, and an answer to it goes up as a kind 9 item, not on a
+  link. Each answer a group gives goes as an `ANSWER`, a
   refusal too (`slot-table.3`), with field 12 when the ask's check passed,
   whose hint names this server only while it leads. The kernel answers
   a field write below bytes `bad-shape` itself (V5-50), and that goes as
