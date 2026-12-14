@@ -299,10 +299,11 @@ export class Client {
    * attempt (2.3). Gives its handle; a FeroError when a check at issue refuses it, so a verb's
    * handle rejects and an assignment throws (pick 21 of section 0); or, for a deriver's `from`,
    * what the deriver's hook gives (pick 14). `given` is a caller-supplied stream and its number
-   * (pick 19); a session's number is taken here.
+   * (pick 19); a session's number is taken here, and so is one for a stream given with no number
+   * (a server's run stream: the server page's 2.9, as built at S7b).
    */
   write(at: Resource | Holder, steps: readonly unknown[], type: 'update' | 'remove', value: unknown, opts: unknown,
-    given?: { stream: Stream, number: bigint }): unknown {
+    given?: { stream: Stream, number?: bigint }): unknown {
     const { res, holder } = whose(at)
     const name = res.name
     if (res.destroyed || holder?.closed === true) return refused('destroyed', name, { detail: 'a write on a destroyed handle' })
@@ -376,8 +377,9 @@ export class Client {
   /**
    * A method call at issue (2.6): its path, its one encode, then its number in the session's
    * stream, or none on the root. Gives its handle, or a FeroError when a check at issue refuses it.
+   * `stream` is the session's but for a server's run stream (the server page's 2.9, as built at S7b).
    */
-  call(at: Resource | Holder, steps: readonly unknown[], method: string, arg: unknown): Handle<unknown> | FeroError {
+  call(at: Resource | Holder, steps: readonly unknown[], method: string, arg: unknown, stream: Stream = this.session): Handle<unknown> | FeroError {
     const { res, holder } = whose(at)
     const name = res.name
     if (res.destroyed || holder?.closed === true) return refused('destroyed', name, { detail: 'a call on a destroyed handle' })
@@ -406,7 +408,7 @@ export class Client {
       return b instanceof FeroError ? body : b
     }
     const slot = rows.length === 0 ? null : slotOfStep(rows[0] as Step)
-    return this.#issue(res, holder, 'call', this.session, slot, undefined, false, body, again, rows, path, text) as Handle<unknown>
+    return this.#issue(res, holder, 'call', stream, slot, undefined, false, body, again, rows, path, text) as Handle<unknown>
   }
 
   #issue(res: Resource, holder: Holder | null, kind: Attempt['kind'], stream: Stream, slot: number | null, given: bigint | undefined, marked: boolean,
@@ -476,8 +478,12 @@ export class Client {
     return { rows: key.rows as string[], path: key.path as string[] }
   }
 
-  /** A caller-supplied stream (pick 19): its caller names its id and gives its numbers. */
-  stream(id: bigint): Stream { return this.#own(new Stream(id, true)) }
+  /**
+   * A caller-supplied stream (pick 19): its caller names its id and gives its numbers. With
+   * `given` false the client numbers it as a session's (a server's run stream: the server page's
+   * 2.9, as built at S7b).
+   */
+  stream(id: bigint, given = true): Stream { return this.#own(new Stream(id, given)) }
 
   /**
    * Takes `s` as one of this client's streams: at its new life, its old life's open attempts end.
