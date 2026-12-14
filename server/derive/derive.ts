@@ -1,0 +1,352 @@
+// The deriver's loop (server/derive/DESIGN.md 2.1, 2.7; R3's picks in its 6.3): `start()` runs a
+// deriver's lives one after another until `stop()` or a stop for good.
+//
+// A life reads its restart point (marks.ts), makes its issuer (issue.ts) and its reader
+// (reader.ts), then runs `fn` once for each change record the reader queues: it awaits `fn`
+// (`derive-loop.2`), then the record's joins, then tells the issuer the record ran, so bare
+// marks follow. The writes `fn` makes with `{ from: e }` go to the issuer and are not awaited.
+//
+// A life ends at its first failure: a marked write's, a join's or a bare mark's (the issuer's),
+// `fn`'s throw, a SUB the server ended, a batch that does not read, or a start that fails. It
+// closes its SUBs, stops its issuer, prints one line, and after a pause the next life starts
+// from the marks (`derive-loop.9`), so no output is lost. `END expired` is the one end with its
+// own path: the marks are read again at once (`derive-loop.6`); at or past the source's earliest
+// kept record the reader jumps there and goes on (`.7`), else it stops for good, never skipping
+// a record (`.8`). A name part another name holds stops it for good too.
+//
+// No timer: the pause ends at the first tick at or past its end, and the shell ticks the loop.
+import { rule } from '../../client/src/rule.ts'
+import { type Client, type Resource } from '../../client/src/client.ts'
+import { FROM, type Issued } from '../../client/src/write.ts'
+import { FeroError, codeName, refused } from '../../client/src/error.ts'
+import { type Printer } from '../../client/src/fault.ts'
+import { mono } from '../../client/src/world.ts'
+import { type Change, type Step } from '../../client/src/codec/change.ts'
+import { versionText } from '../../client/src/codec/version.ts'
+import { type End, EXPIRED } from '../../client/src/codec/flow.ts'
+import { Issuer, Streams, namePart } from './issue.ts'
+import { type Local, type Restart, restart } from './marks.ts'
+import { type Feed, type Rec, Reader, type Source } from './reader.ts'
+
+/** The pause between a life's end and the next life's start (pick 15; a guess). */
+export const PAUSE_MS = 100
+
+/** One source record, as `fn` gets it (pick 5 of 6.3). */
+export interface Entry {
+  /** The change, as the codec reads it. */
+  readonly rec: Change
+  /** What a whole-row write wrote; undefined for a field write and a remove. */
+  readonly value: unknown
+  /** The row key's first step, as text. */
+  readonly partition: string
+  /** The record's version, as text. */
+  readonly version: string
+  /** Its batch's writer time, in ms. */
+  readonly time: number
+  /** The source's name. */
+  readonly source: string
+  readonly [FROM]: (w: Issued) => unknown
+}
+
+/** What `derive()` gives back (API 3.11). */
+export interface Runner {
+  /** Records read and not yet given to `fn`. */
+  readonly lag: number
+  /** Ends the running life, or the pause, and starts none; resolves once the life has ended. */
+  stop(): Promise<void>
+}
+
+/** What a deriver runs on (pick 2 of 6.3): the seams R4 puts over a server's main thread. */
+export interface StartOpts {
+  /** The client's step object: the session the joins, home row and claim go on, and the reader's streams. */
+  client: Client
+  /** The target, as the step object holds it. */
+  target: Resource
+  /** `#groups`, as the step object holds it. */
+  groups: Resource
+  /** The local copies' reads, call 6 (marks.ts). */
+  local: Local
+  source: Source
+  /** Call 3. */
+  feed: Feed
+  fn: (e: Entry) => unknown
+  /** The reader name. */
+  name: string
+  /** The fault printer, for `fn`'s throw. */
+  print: Printer
+  /** Takes the loop's one-line prints; stderr by default. */
+  say?: (line: string) => void
+}
+
+/** Why a life ended. */
+type Over = { readonly kind: 'stop' } | { readonly kind: 'fail', readonly error: unknown } | { readonly kind: 'expired', readonly end: End }
+
+/** What a start that failed does next: try again after the pause, or stop for good. */
+type Again = 'again' | 'stopped'
+
+const message = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+
+/** `e` for record `r` of `source`, with the issuer's hook. */
+const entryOf = (source: string, r: Rec, hook: (w: Issued) => unknown): Entry => {
+  const c = r.change
+  const whole = c.type === 'update' && c.path.length === 0 && c.at === null
+  return Object.freeze({
+    rec: c,
+    value: whole ? c.value : undefined,
+    partition: String(c.rows[0] as Step),
+    version: versionText(0, r.q),
+    time: r.time,
+    source,
+    [FROM]: hook,
+  })
+}
+
+/** A deriver: its lives, one after another. */
+export class Loop implements Runner {
+  readonly #o: StartOpts
+  readonly #say: (line: string) => void
+  readonly #h: bigint
+  readonly #streams: Streams
+  #reader: Reader | null = null
+  #stopping = false
+  /** Ends the running life. */
+  #over: ((o: Over) => void) | null = null
+  #pause: { readonly until: number, readonly go: () => void } | null = null
+  /** Resolves at `stop()`, so a start in flight ends with it. */
+  readonly #halted: Promise<'stopped'>
+  #halt: () => void = () => undefined
+  /** Where the last life read, per source slot. */
+  #lastRead: ReadonlyMap<number, number> = new Map()
+  /** Resolves once the loop has stopped. */
+  readonly done: Promise<void>
+  /** Lives started, and those that stopped for good with `expired`. */
+  readonly counts = { lives: 0, expired: 0 }
+
+  constructor(o: StartOpts) {
+    this.#o = o
+    this.#say = o.say ?? ((line) => { console.error(line) })
+    this.#h = namePart(o.name)
+    this.#streams = new Streams(o.client, this.#h)
+    this.#halted = new Promise<'stopped'>((ok) => { this.#halt = () => { ok('stopped') } })
+    this.done = this.#run()
+  }
+
+  get lag(): number { return this.#reader?.lag ?? 0 }
+
+  /** The shell's tick: the pause ends at the first tick at or past its end. */
+  tick(now: number): void {
+    const p = this.#pause
+    if (p !== null && now >= p.until) {
+      this.#pause = null
+      p.go()
+    }
+  }
+
+  stop(): Promise<void> {
+    this.#stopping = true
+    this.#halt()
+    this.#over?.({ kind: 'stop' })
+    const p = this.#pause
+    this.#pause = null
+    p?.go()
+    return this.done
+  }
+
+  async #run(): Promise<void> {
+    /** A start already read: after `expired`, the life that jumps. */
+    let next: Restart | null = null
+    /** Whether the last life failed, so the next may start where it read (`derive-loop.9`'s off form). */
+    let failed = false
+    while (!this.#stopping) {
+      let r = next
+      next = null
+      if (r === null) {
+        const got = await this.#start()
+        if (got === 'stopped') return
+        if (got === 'again') {
+          await this.#sleep()
+          continue
+        }
+        r = got
+        if (failed) {
+          // Off, the next life starts where the last one read, over the marks (K16).
+          const marks = r.cursors
+          const cursors = rule('derive-loop.9', () => marks, this.#readOver(marks))
+          r = { ...r, cursors }
+        }
+      }
+      failed = false
+      const over = await this.#life(r)
+      if (over.kind === 'stop') return
+      if (over.kind === 'fail') {
+        this.#say(`fero: the deriver ${this.#o.name} into ${this.#o.target.name} ended a life: ${message(over.error)}; the next starts from its marks`)
+        failed = true
+        await this.#sleep()
+        continue
+      }
+      const got = await this.#expired(over.end)
+      if (got === 'stopped') return
+      if (got === 'again') {
+        await this.#sleep()
+        continue
+      }
+      next = got
+    }
+  }
+
+  /** The marks' cursors, each raised to where the last life read. */
+  #readOver(marks: ReadonlyMap<number, bigint>): ReadonlyMap<number, bigint> {
+    const c = new Map(marks)
+    for (const [s, q] of this.#lastRead) if (BigInt(q) > (c.get(s) ?? 0n)) c.set(s, BigInt(q))
+    return c
+  }
+
+  /** A life's start (marks.ts): its restart point, or what to do when it fails. */
+  async #start(): Promise<Restart | Again> {
+    try {
+      const { client, groups, target, name, local } = this.#o
+      // A stop ends the wait: a start in flight may still write its home row, which is harmless.
+      return await Promise.race([restart({ client, groups, target: target.name, name, h: this.#h, local }), this.#halted])
+    } catch (e) {
+      if (this.#stopping) return 'stopped'
+      // Another name holds the name part: this name never derives here.
+      if (e instanceof FeroError && e.code === 'config') {
+        this.#say(`fero: the deriver ${this.#o.name} into ${this.#o.target.name} stopped: ${e.message}`)
+        return 'stopped'
+      }
+      this.#say(`fero: the deriver ${this.#o.name} into ${this.#o.target.name} could not start a life: ${message(e)}; it tries again`)
+      return 'again'
+    }
+  }
+
+  /** The pause before the next life: until a tick at or past its end, or `stop()`. */
+  #sleep(): Promise<void> {
+    if (this.#stopping) return Promise.resolve()
+    return new Promise<void>((go) => { this.#pause = { until: mono() + PAUSE_MS, go } })
+  }
+
+  /** One life, from its restart point to its end (2.1 steps 5 to 9). */
+  async #life(r: Restart): Promise<Over> {
+    this.counts.lives++
+    const o = this.#o
+    let ended: Over | null = null
+    let settle: (x: Over) => void = () => undefined
+    const over = new Promise<Over>((ok) => { settle = ok })
+    const finish = (x: Over): void => {
+      if (ended !== null) return
+      ended = x
+      settle(x)
+    }
+    this.#over = finish
+    if (this.#stopping) finish({ kind: 'stop' })
+    const iss = new Issuer({
+      client: o.client, target: o.target, groups: o.groups, name: o.name, streams: this.#streams,
+      joined: r.joined, home: r.home, end: (e) => { finish({ kind: 'fail', error: e }) }, say: this.#say,
+    })
+    let reader: Reader | null = null
+    try {
+      if (ended === null) reader = new Reader({ feed: o.feed, source: o.source, cursors: r.cursors, queued: (s, q) => { iss.queued(s, q) } })
+    } catch (e) {
+      finish({ kind: 'fail', error: e })
+    }
+    this.#reader = reader
+    const until = over.then(() => null)
+    while (ended === null && reader !== null) {
+      const x = await Promise.race([reader.next(), until])
+      if (x === null) break
+      if (!('s' in x)) {
+        finish(x.kind === 'fault' ? { kind: 'fail', error: x.error } : x.end.code === EXPIRED ? { kind: 'expired', end: x.end } : { kind: 'fail', error: this.#ended(x.end) })
+        break
+      }
+      const hook = iss.begin(x.s, x.q)
+      let p: unknown
+      try {
+        p = o.fn(entryOf(o.source.name, x, hook))
+      } catch (e) {
+        o.print('deriver', e)
+        finish({ kind: 'fail', error: e })
+        break
+      }
+      // Off, fn is not awaited: the next record runs at once.
+      const fnEnd = Promise.resolve(rule('derive-loop.2', () => p, undefined)).then(() => null, (e: unknown) => ({ e }))
+      const ran = await Promise.race([fnEnd, until])
+      if (ran !== null) {
+        o.print('deriver', ran.e)
+        finish({ kind: 'fail', error: ran.e })
+      }
+      if (ended !== null) break
+      iss.end()
+      // The record's joins: answered before the next record (2.3).
+      const joins = await Promise.race([iss.settled().then(() => null, (e: unknown) => ({ e })), until])
+      if (joins !== null) finish({ kind: 'fail', error: joins.e })
+      if (ended !== null) break
+      iss.ran(x.s, x.q, reader.lag === 0)
+    }
+    const why = ended ?? await over
+    if (reader !== null) {
+      reader.close()
+      this.#lastRead = reader.place()
+    }
+    iss.stop(why.kind === 'fail' ? why.error : why.kind === 'stop'
+      ? refused('destroyed', o.target.name, { detail: 'the deriver stopped' })
+      : refused('expired', o.source.name, { detail: 'the source no longer keeps records the deriver has not read' }))
+    this.#over = null
+    return why
+  }
+
+  /** A SUB the server ended with any code but `expired`. */
+  #ended(end: End): FeroError {
+    const code = codeName(end.code) ?? 'internal'
+    return refused(code, this.#o.source.name, { detail: `the server ended the deriver's subscription, code ${end.code}` })
+  }
+
+  /** `END expired` (2.7): the marks read again, then a jump, or a stop for good. */
+  async #expired(end: End): Promise<Restart | Again> {
+    // Off, it stops at once: the marks are not read again.
+    if (!rule('derive-loop.6', () => true, false)) return this.#stopExpired()
+    const got = await this.#start()
+    if (got === 'stopped' || got === 'again') return got
+    const cut = end.earliest ?? []
+    const past = cut.every(({ slot, at }) => (got.cursors.get(slot) ?? 0n) >= BigInt(at.seq))
+    if (past) {
+      // Off, it stops even at or past the earliest kept record.
+      return rule('derive-loop.7', () => true, false) ? got : this.#stopExpired()
+    }
+    // Off, it jumps to the earliest kept record, skipping what it never read.
+    if (!rule('derive-loop.8', () => true, false)) {
+      const cursors = new Map(got.cursors)
+      for (const { slot, at } of cut) if (BigInt(at.seq) > (cursors.get(slot) ?? 0n)) cursors.set(slot, BigInt(at.seq))
+      return { ...got, cursors }
+    }
+    return this.#stopExpired()
+  }
+
+  #stopExpired(): 'stopped' {
+    this.counts.expired++
+    this.#say(`fero: the deriver ${this.#o.name} into ${this.#o.target.name} stopped (expired): ${this.#o.source.name} no longer keeps records it has not run`)
+    return 'stopped'
+  }
+}
+
+/** Starts a deriver on its seams (pick 1 of 6.3): its first life begins at once. */
+export const start = (o: StartOpts): Loop => new Loop(o)
+
+/** The options `derive()` takes in slice 1 (pick 18; pick 10 of 6.3): the reader name, or a FeroError `bad-arg`. */
+export const options = (source: unknown, target: { readonly name: string }, fn: unknown, opts: unknown = {}): { name: string } | FeroError => {
+  const later = (detail: string): FeroError => refused('bad-arg', target.name, { detail, hint: 'It is not built yet: derive(source, target, fn) with a name, from earliest.' })
+  if (Array.isArray(source)) return later('derive() over several sources')
+  if (typeof fn !== 'function') return later('derive() with no fn: the view form')
+  if (opts === null || typeof opts !== 'object' || Array.isArray(opts)) return refused('bad-arg', target.name, { detail: 'derive() options that are not an object' })
+  const o = opts as Readonly<Record<string, unknown>>
+  for (const k of Object.keys(o)) {
+    if (k === 'name' || k === 'from') continue
+    if (k === 'rows') return later('derive() with rows')
+    return later(`derive() with the option ${k}`)
+  }
+  if (o['from'] !== undefined && o['from'] !== 'earliest') {
+    return o['from'] === 'latest' ? later('derive() from latest') : refused('bad-arg', target.name, { detail: `derive() from ${String(o['from'])}`, hint: 'Give from as earliest, or leave it out.' })
+  }
+  const name = o['name'] ?? target.name
+  if (typeof name !== 'string' || name === '') return refused('bad-arg', target.name, { detail: 'a reader name that is not a string, or is empty' })
+  return { name }
+}

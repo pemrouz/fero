@@ -1,0 +1,403 @@
+// R-loop (server/derive/DESIGN.md 5.4; R3's picks in its 6.3): the deriver's lives, on the
+// client's scripted server, the hand-made `#groups` and a hand-made source behind a stub of call
+// 3. Each test names the rule it holds; server/test/derive-bite.ts switches each off in turn and
+// needs some test here red.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { type Script, settle, settled } from '../../../client/test/script.ts'
+import { type Opened } from '../../../client/src/index.ts'
+import { GROUPS } from '../../../client/src/write.ts'
+import { FeroError } from '../../../client/src/error.ts'
+import { Writer } from '../../../client/src/codec/num.ts'
+import { putBatch } from '../../../client/src/codec/batch.ts'
+import { type Change } from '../../../client/src/codec/change.ts'
+import { type LogRecord } from '../../../client/src/codec/record.ts'
+import { type End, EXPIRED, RETRY, type Sub, readSub } from '../../../client/src/codec/flow.ts'
+import { MESSAGE_HEAD } from '../../../client/src/codec/frame.ts'
+import { versionText } from '../../../client/src/codec/version.ts'
+import { slotOfText } from '../../../client/src/codec/slot.ts'
+import { type Groups, server } from './groups.ts'
+import { namePart, partitionOf, sid } from '../issue.ts'
+import { claimRow, homeSlot } from '../marks.ts'
+import { type Entry, type Loop, PAUSE_MS, options, start } from '../derive.ts'
+import { type Fed, type Feed } from '../reader.ts'
+
+const TARGET = 'totals'
+const NAME = 'by-day'
+const H = namePart(NAME)
+const HOME = homeSlot(NAME)
+const SOURCE = 'orders'
+const SRC = new Uint8Array(16).fill(7)
+const NONE = new Uint8Array(0)
+
+/** Source keys: two of group 0 in distinct slots, one of group 1. */
+const keysIn = (group: number, n: number): string[] => {
+  const out: string[] = []
+  const seen = new Set<number>()
+  for (let i = 0; out.length < n; i++) {
+    const k = `k${i}`
+    const s = slotOfText(k)
+    if ((s < 2048 ? 0 : 1) === group && !seen.has(s)) {
+      seen.add(s)
+      out.push(k)
+    }
+  }
+  return out
+}
+const [A0, A1] = keysIn(0, 2) as [string, string]
+const [B0] = keysIn(1, 1) as [string]
+const SA0 = slotOfText(A0)
+const SA1 = slotOfText(A1)
+const SB0 = slotOfText(B0)
+
+/** A target key whose slot is not home. */
+const OUT = ((): string => {
+  for (let i = 0; ; i++) if (slotOfText(`o${i}`) !== HOME) return `o${i}`
+})()
+
+/** A whole-row write, a field write or a remove of source row `k`. */
+const set = (k: string, value: unknown): Change => ({ type: 'update', rows: [k], path: [], at: null, value })
+const field = (k: string, f: string, value: unknown): Change => ({ type: 'update', rows: [k], path: [f], at: null, value })
+
+/** The source behind a stub of call 3: its batches, served to each SUB from its start, as flow's log read does. */
+class Source implements Feed {
+  readonly subs: { sub: Sub, fed: Fed, closed: boolean, served: number }[] = []
+  readonly batches: { group: number, bytes: Uint8Array }[] = []
+  readonly #seq = new Map<number, number>()
+  #n = 100
+  #base = [1, 1]
+  time = 1_700_000_000_000
+
+  fresh(): number { return ++this.#n }
+  sub(message: Uint8Array, fed: Fed): void {
+    this.subs.push({ sub: readSub(message.subarray(MESSAGE_HEAD)), fed, closed: false, served: 0 })
+  }
+  close(sub: number): void {
+    const x = this.subs.find((y) => y.sub.sub === sub)
+    if (x === undefined) throw new Error(`closed sub ${sub}, which was never made`)
+    x.closed = true
+  }
+
+  /** The subscriptions open now. */
+  live(): { sub: Sub, fed: Fed, closed: boolean, served: number }[] { return this.subs.filter((x) => !x.closed) }
+
+  /** A batch of group `group`: each change takes its slot's next sequence, or each record is as given. */
+  commit(group: number, recs: readonly (Change | { outcome: string } | LogRecord)[]): void {
+    const records = recs.map((r): LogRecord => {
+      if ('seq' in r) return r
+      const k = 'outcome' in r ? r.outcome : r.rows[0] as string
+      const s = slotOfText(k)
+      const seq = (this.#seq.get(s) ?? 0) + 1
+      this.#seq.set(s, seq)
+      if ('outcome' in r) return { seq, more: NONE, body: { kind: 'outcome', numbers: { stream: 1n, number: seq, floor: 0 }, rows: [k], outcome: { kind: 'refusal', code: 50 } }, tail: NONE }
+      return { seq, more: NONE, body: { kind: 'change', numbers: { stream: 1n, number: seq, floor: 0 }, change: r }, tail: NONE }
+    })
+    const w = new Writer(256)
+    putBatch(w, { resource: SRC, group, term: 1, base: this.#base[group] as number, time: this.time }, records)
+    this.#base[group] = (this.#base[group] as number) + records.length
+    this.batches.push({ group, bytes: w.copy() })
+  }
+
+  /** Each open SUB gets the batches of its group it has not had, as a take hands them on. */
+  serve(): void {
+    for (const x of this.live()) {
+      const mine = this.batches.filter((b) => b.group === x.sub.group)
+      for (; x.served < mine.length; x.served++) x.fed.batch({ id: SRC, group: x.sub.group }, (mine[x.served] as { bytes: Uint8Array }).bytes)
+    }
+  }
+
+  /** The server ends the open SUB of `group`. */
+  end(group: number, e: Omit<End, 'sub'>): void {
+    const x = this.live().find((y) => y.sub.group === group)
+    if (x === undefined) throw new Error(`no open SUB of group ${group}`)
+    x.closed = true
+    x.fed.end({ ...e, sub: x.sub.sub })
+  }
+}
+
+interface World {
+  s: Script
+  g: Groups
+  t: Opened
+  src: Source
+  loop: Loop
+  said: string[]
+  printed: unknown[]
+  /** Codes the target answers its next marked writes with, in order; `done` after. */
+  codes: number[]
+}
+
+/** A deriver `NAME` into `totals` from the source, running `fn`. */
+const world = async (fn: (e: Entry, w: World) => unknown, o: { before?: (w: Omit<World, 'loop'>) => void } = {}): Promise<World> => {
+  const { s, g, t } = await server()
+  const base = { s, g, t, src: new Source(), said: [] as string[], printed: [] as unknown[], codes: [] as number[] }
+  o.before?.(base)
+  g.take()
+  const w = base as World
+  w.loop = start({
+    client: s.client, target: s.client.resource(TARGET, ['a']), groups: s.client.resource(GROUPS, ['a']), local: g.local,
+    source: { name: SOURCE, id: SRC, groups: 2 }, feed: w.src, fn: (e) => fn(e, w), name: NAME,
+    print: (_where, e) => { w.printed.push(e) }, say: (line) => { w.said.push(line) },
+  })
+  return w
+}
+
+/**
+ * The target's leader: each write ask not yet answered gets an answer, a marked write the next
+ * of `codes` (done by default), and each done raises the reader's mark there, as an apply does.
+ */
+const answerTarget = (w: World): void => {
+  const id = w.s.idOf(TARGET)
+  for (const got of w.s.got) {
+    const a = got.ask
+    if (got.answered || a.kind !== 'write' || !a.resource.every((b, i) => b === id[i])) continue
+    const item = a.item
+    if (item === null || a.numbers.mark !== true) continue
+    const code = item.kind === 'mark' ? 0 : (w.codes.shift() ?? 0)
+    w.s.reply(got, item.kind === 'mark' || code !== 0 ? { code } : { code, version: { epoch: 0, seq: 1 } })
+    if (code !== 0) continue
+    const slot = item.kind === 'mark' ? item.slot : slotOfText(item.write.change.rows[0] as string)
+    const old = w.g.marks.find((m) => m.slot === slot && m.stream === a.numbers.stream)
+    if (old === undefined) w.g.marks.push({ slot, stream: a.numbers.stream, mark: a.numbers.number as bigint })
+    else if ((a.numbers.number as bigint) > old.mark) w.g.marks[w.g.marks.indexOf(old)] = { ...old, mark: a.numbers.number as bigint }
+  }
+  w.s.flush()
+}
+
+/** Rounds of the client, `#groups`' and the target's answers, a take and the source's batches. */
+const go = async (w: World, rounds = 24): Promise<void> => {
+  for (let i = 0; i < rounds; i++) {
+    w.s.pump()
+    await settle()
+    w.g.answer()
+    answerTarget(w)
+    await settle()
+    w.g.take()
+    w.src.serve()
+    await settle()
+  }
+}
+
+/** The pause between lives, passed. */
+const pause = (w: World): void => { w.loop.tick(Number.MAX_SAFE_INTEGER) }
+
+/** A bare mark at home for source slot `s` naming record `q`: what a life that ran it leaves. */
+const ranTo = (g: Groups, s: number, q: number): void => {
+  g.marks = g.marks.filter((m) => !(m.slot === HOME && m.stream === sid(H, s)))
+  g.marks.push({ slot: HOME, stream: sid(H, s), mark: BigInt(q) * 256n + 255n })
+}
+
+/** The cursor a SUB names, slot by slot. */
+const cursorOf = (x: { sub: Sub }): [number, number][] => x.sub.cursor.map((c) => [c.slot, c.at.seq])
+
+/** The marked writes sent, as [key, number]. */
+const writes = (s: Script): [string, bigint][] =>
+  s.got.filter((g) => g.ask.kind === 'write' && g.ask.numbers.mark === true && g.ask.item?.kind === 'write')
+    .map((g) => [(g.ask.item as { write: { change: Change } }).write.change.rows[0] as string, g.ask.numbers.number as bigint])
+
+test('derive()\'s options: a name, from earliest; what is not built yet is refused bad-arg (pick 18; pick 10)', () => {
+  const t = { name: TARGET }
+  const fn = (): void => undefined
+  assert.deepEqual(options({}, t, fn), { name: TARGET }, 'the target\'s name by default')
+  assert.deepEqual(options({}, t, fn, { name: 'n', from: 'earliest' }), { name: 'n' })
+  for (const [src, f, opts] of [[{}, fn, { from: 'latest' }], [{}, fn, { rows: true }], [[{}, {}], fn, {}], [{}, undefined, {}], [{}, fn, { pace: 1 }]] as const) {
+    const e = options(src, t, f, opts)
+    assert.ok(e instanceof FeroError && e.code === 'bad-arg', `${JSON.stringify(opts)} is refused`)
+    assert.match(e.hint ?? '', /not built yet/)
+  }
+  for (const opts of [{ name: '' }, { name: 3 }, { from: 'now' }, null, [1]]) {
+    const e = options({}, t, fn, opts)
+    assert.ok(e instanceof FeroError && e.code === 'bad-arg', `${JSON.stringify(opts)} is refused`)
+  }
+})
+
+test('a life subscribes once a source group, log mode, from the marks; a group with no cursor names its first slot at 0 (pick 3; derive-loop.1)', async () => {
+  const w = await world(() => undefined, { before: (b) => { ranTo(b.g, SA0, 5) } })
+  await go(w, 6)
+  const subs = w.src.live()
+  assert.equal(subs.length, 2)
+  const [g0, g1] = [subs.find((x) => x.sub.group === 0), subs.find((x) => x.sub.group === 1)] as [{ sub: Sub }, { sub: Sub }]
+  for (const x of [g0, g1]) {
+    assert.equal(x.sub.mode, 2, 'log mode')
+    assert.equal(x.sub.selector, 1, 'the whole resource')
+    assert.deepEqual(x.sub.resource, SRC)
+  }
+  // Mark (5, 255) names record 5, which runs again: the cursor is 4 (2.4 step 4).
+  assert.deepEqual(cursorOf(g0), [[SA0, 4]])
+  assert.deepEqual(cursorOf(g1), [[2048, 0]], 'never empty: an empty cursor reads from now')
+  assert.notEqual(g0.sub.sub, g1.sub.sub)
+  await w.loop.stop()
+})
+
+test('fn runs once a change record, in order, with e; records at or below the cursor, outcomes and records again do not run it (picks 4, 5)', async () => {
+  const seen: Entry[] = []
+  const w = await world((e) => { seen.push(e) }, { before: (b) => {
+    ranTo(b.g, SA0, 2)
+    b.src.commit(0, [set(A0, 1), set(A0, 2), set(A0, { n: 3 }), { outcome: A1 }, field(A1, 'f', 4)])
+    b.src.commit(1, [set(B0, 5)])
+  } })
+  await go(w, 8)
+  // The cursor at A0 is 1: record 1 is dropped, 2 runs again, then 3; A1's outcome only moves its place.
+  assert.deepEqual(seen.map((e) => [e.partition, e.version, e.value]), [
+    [A0, versionText(0, 2), 2], [A0, versionText(0, 3), { n: 3 }], [A1, versionText(0, 2), undefined], [B0, versionText(0, 1), 5],
+  ])
+  const e = seen[0] as Entry
+  assert.ok(Object.isFrozen(e))
+  assert.deepEqual([e.source, e.time, e.rec.type, e.rec.rows], [SOURCE, w.src.time, 'update', [A0]])
+  // The same batches again, as a resume's overlap: nothing runs twice.
+  for (const x of w.src.live()) x.served = 0
+  await go(w, 4)
+  assert.equal(seen.length, 4)
+  assert.equal(w.loop.lag, 0)
+  await w.loop.stop()
+})
+
+test('fn is awaited before the next record: a write after its await is taken (derive-loop.2)', async () => {
+  const log: string[] = []
+  let open: () => void = () => undefined
+  const gate = new Promise<void>((ok) => { open = ok })
+  const w = await world(async (e, x) => {
+    log.push(`start ${e.version}`)
+    if (e.value === 1) await gate
+    x.t.set([OUT], e.value, { from: e }).then(undefined, () => undefined)
+    log.push(`end ${e.version}`)
+  }, { before: (b) => { b.src.commit(0, [set(A0, 1), set(A0, 2)]) } })
+  await go(w, 6)
+  assert.deepEqual(log, [`start ${versionText(0, 1)}`], 'record 2 waits on record 1\'s fn')
+  open()
+  await go(w, 10)
+  assert.deepEqual(log, [`start ${versionText(0, 1)}`, `end ${versionText(0, 1)}`, `start ${versionText(0, 2)}`, `end ${versionText(0, 2)}`])
+  assert.deepEqual(writes(w.s), [[OUT, 256n], [OUT, 512n]], 'both writes are taken, each numbered by its record')
+  assert.deepEqual(w.said, [])
+  await w.loop.stop()
+})
+
+test('a failure that is not a refusal ends the life; after the pause the next starts from the marks (derive-loop.9; pick 7)', async () => {
+  const runs: string[] = []
+  const w = await world((e, x) => {
+    runs.push(e.version)
+    x.t.set([OUT], e.value, { from: e }).then(undefined, () => undefined)
+  }, { before: (b) => { b.src.commit(0, [set(A0, 1)]) } })
+  // Record 1's write is refused wrong-cluster, which leaves no record: the life ends.
+  w.codes.push(124)
+  await go(w, 10)
+  w.src.commit(0, [set(A0, 2)])
+  assert.equal(w.loop.counts.lives, 1)
+  assert.equal(w.said.length, 1, 'one line')
+  assert.match(w.said[0] as string, /ended a life/)
+  assert.deepEqual(w.src.live(), [], 'its SUBs are closed')
+  const subs = w.src.subs.length
+  await go(w, 4)
+  assert.equal(w.src.subs.length, subs, 'no life before the pause ends')
+  pause(w)
+  await go(w, 12)
+  assert.equal(w.loop.counts.lives, 2)
+  // No mark committed: the next life reads A0 from its start, not from where the last one read.
+  const g0 = w.src.subs.slice(subs).find((x) => x.sub.group === 0) as { sub: Sub }
+  assert.deepEqual(cursorOf(g0), [[0, 0]])
+  assert.deepEqual(runs.slice(0, 1), [versionText(0, 1)])
+  assert.ok(runs.filter((v) => v === versionText(0, 1)).length >= 2, 'record 1 runs again in the next life')
+  assert.ok(runs.includes(versionText(0, 2)))
+  await w.loop.stop()
+})
+
+test('fn\'s throw or rejection ends the life, printed; a SUB the server ends does too (derive-loop.9; pick 7)', async () => {
+  let n = 0
+  const w = await world(async () => {
+    n++
+    if (n === 1) throw new Error('fn threw')
+    if (n === 2) return Promise.reject(new Error('fn rejected'))
+    return undefined
+  }, { before: (b) => { b.src.commit(0, [set(A0, 1)]) } })
+  await go(w, 6)
+  assert.equal(w.printed.length, 1)
+  assert.equal(w.loop.counts.lives, 1)
+  pause(w)
+  await go(w, 8)
+  assert.equal(w.printed.length, 2)
+  assert.equal(w.loop.counts.lives, 2)
+  pause(w)
+  await go(w, 8)
+  assert.equal(w.loop.counts.lives, 3)
+  assert.equal(n, 3)
+  w.src.end(1, { code: RETRY, where: null, earliest: null })
+  await go(w, 4)
+  assert.match(w.said[w.said.length - 1] as string, /ended a life.*code 142/)
+  assert.deepEqual(w.src.live(), [], 'the other SUB is closed too')
+  pause(w)
+  await go(w, 8)
+  assert.equal(w.loop.counts.lives, 4)
+  await w.loop.stop()
+})
+
+test('expired: the marks are read again; at or past the earliest kept record the reader jumps and goes on (derive-loop.6, .7)', async () => {
+  const runs: string[] = []
+  const w = await world((e) => { runs.push(e.version) }, { before: (b) => { ranTo(b.g, SA0, 2) } })
+  await go(w, 6)
+  const marksRead = w.g.log.filter((x) => x === 'marks').length
+  // Another life (the running twin) ran records 3 to 6 meanwhile: its marks rise.
+  ranTo(w.g, SA0, 6)
+  w.src.end(0, { code: EXPIRED, where: null, earliest: [{ slot: SA0, at: { epoch: 0, seq: 5 } }] })
+  await go(w, 10)
+  assert.equal(w.g.log.filter((x) => x === 'marks').length, marksRead + 1, 'read again')
+  assert.equal(w.loop.counts.lives, 2, 'a new life at once, with no pause')
+  assert.equal(w.loop.counts.expired, 0)
+  const g0 = w.src.live().find((x) => x.sub.group === 0) as { sub: Sub }
+  assert.deepEqual(cursorOf(g0), [[SA0, 5]])
+  w.src.commit(0, [set(A0, 1), set(A0, 2), set(A0, 3), set(A0, 4), set(A0, 5), set(A0, 6), set(A0, 7)])
+  await go(w, 6)
+  assert.deepEqual(runs, [versionText(0, 6), versionText(0, 7)])
+  await w.loop.stop()
+})
+
+test('expired below the earliest kept record stops for good, one line, and never skips ahead (derive-loop.8)', async () => {
+  const w = await world(() => undefined, { before: (b) => { ranTo(b.g, SA0, 2) } })
+  await go(w, 6)
+  w.src.end(0, { code: EXPIRED, where: null, earliest: [{ slot: SA0, at: { epoch: 0, seq: 5 } }] })
+  await go(w, 10)
+  assert.equal(w.loop.counts.expired, 1)
+  assert.equal(w.loop.counts.lives, 1, 'no life jumps past records it never ran')
+  assert.ok(await settled(w.loop.done), 'stopped')
+  assert.match(w.said[w.said.length - 1] as string, /stopped \(expired\)/)
+  assert.deepEqual(w.src.live(), [])
+  pause(w)
+  await go(w, 4)
+  assert.equal(w.loop.counts.lives, 1)
+})
+
+test('a name part another name holds stops the deriver for good (pick 7)', async () => {
+  const w = await world(() => undefined, { before: (b) => { b.g.put(partitionOf(TARGET, H), claimRow(H), { name: 'another' }) } })
+  await go(w, 10)
+  assert.ok(await settled(w.loop.done), 'stopped')
+  assert.equal(w.loop.counts.lives, 0)
+  assert.deepEqual(w.src.subs, [], 'no SUB')
+  assert.match(w.said[0] as string, /stopped: .*another/)
+})
+
+test('stop() ends the life, or the pause, starts none and resolves; the old issuer stops first (pick 9; pick 20)', async () => {
+  let open: () => void = () => undefined
+  const gate = new Promise<void>((ok) => { open = ok })
+  const w = await world(async (e, x) => {
+    await gate
+    x.t.set([OUT], 1, { from: e }).then(undefined, () => undefined)
+  }, { before: (b) => { b.src.commit(0, [set(A0, 1), set(A0, 2)]) } })
+  await go(w, 6)
+  assert.equal(w.loop.lag, 1, 'record 2 waits')
+  const stopped = w.loop.stop()
+  await go(w, 2)
+  assert.ok(await settled(stopped), 'stop() resolves with fn still waiting')
+  assert.deepEqual(w.src.live(), [])
+  open()
+  await go(w, 4)
+  assert.deepEqual(writes(w.s), [], 'a write after the life ended is not sent')
+  assert.equal(w.loop.counts.lives, 1)
+  // In the pause.
+  const p = await world((e, x) => { x.t.set([OUT], 1, { from: e }).then(undefined, () => undefined) }, { before: (b) => { b.src.commit(0, [set(A0, 1)]) } })
+  p.codes.push(124)
+  await go(p, 10)
+  assert.equal(p.loop.counts.lives, 1)
+  await p.loop.stop()
+  pause(p)
+  await go(p, 4)
+  assert.equal(p.loop.counts.lives, 1)
+})
