@@ -4,6 +4,8 @@ A model study for slice 1. No product code. It follows the shape of [probes/p5](
 
 Each claim below is marked: *(counted)* from the ledger or the record, *(checked)* by the model checker on every reachable state at the stated bounds, *(measured)* a time or a state count from a run here, or *(reasoned)* argued and not run.
 
+**In short** *(checked, measured 2026-12-14)*: the design as built holds. On every bound each safety property and `NoStuck` holds, on `main` over 71,390,919 states; each reach goal is reached; 33 of 33 planted mistakes are caught, and the 3 probes are not. So two resources can share one link in slice 1, and SHAPES question 26 can close as its draft answers it (Results).
+
 ## The question
 
 spec/slices.json owes slice 1 a client model with three parts: a stall check, a session lapse that has not committed, and two resources on one link. This folder holds the third part, [OneLink.tla](OneLink.tla). The other two are owed by later steps (the lapse before the client's C7, the server's S5b).
@@ -85,6 +87,24 @@ The two resources are alike in the world and in every property, so TLC checks on
 ## What would fail the gate
 
 A safety property or `NoStuck` failing on the design as built, at either bound. Then the finding goes back before any code changes (client/DESIGN.md 6: a link per resource; only C3, C4's open and F1 change).
+
+## Results
+
+*(measured, 2026-12-14, on the cloud box, 4 cores, TLC 1.8.0; the lines are in [results/runs.txt](results/runs.txt).)*
+
+| Bound | Result | Distinct states | Depth | Time |
+|---|---|---|---|---|
+| `small` | pass | 61,079 | 26 | 3 s |
+| `deep` | pass | 144,928 | 27 | 4 s |
+| `mid` | pass | 26,812,251 | 34 | 4 min 52 s, 4 threads |
+| `main` | pass | 71,390,919 | 35 | 14 min 41 s, 4 threads |
+| the five reach checks | each goal reached | 1,032 to 15,652 | 7 to 14 | 1 s or less each |
+
+Planted mistakes: 33 of 33 caught, against DEV-03's 85 %, and the 3 probes not caught ([results/mutants.md](results/mutants.md)). 29 are caught on `small`, `m23` on `deep`, `m31` on `mid`, and `m28` and `m29` because the goal of `reach-relayed` can no longer be reached; none needed `main`.
+
+*Before the review:* the first model passed `main` at 69,642,042 states, depth 43. The review found two holes in what it checked: field 3 of an ask was never compared with the resource it names, and no goal reached field 12 on a write's answer. Each was closed (`OwnId` and `ReachRelayed` amended, `ReachWriteKnown` added, mistakes `m28` to `m33`), writes were answered at commit, and every bound was run again; the table is that model's.
+
+**What it means.** Nothing in the design changes: one link to a server carries every resource, each resource's check is kept on the link (`link.checked`, `link.known`), and asks and `SUB`s are numbered per link, as the client builds them. SHAPES question 26 can close for slice 1 with its draft answer; that edit is SHAPES's own. The model's other two parts, the stall check and the lapse, are still owed (The question).
 
 ## What the model leaves out
 

@@ -1,0 +1,13 @@
+# The client model's bounds, as run.sh prints them (2026-12-14, the cloud box, 4 cores, TLC 1.8.0).
+# small, deep and the reach checks: WORKERS=2. mid: WORKERS=4, JAVA_MEM=-Xmx6g.
+# main ran the same TLC command by hand with 4 workers; its line is written in run.sh's form.
+ok OneLink small: pass (want pass); 145410 generated, 61079 distinct; depth 26; 3 s
+ok OneLink deep: pass (want pass); 383756 generated, 144928 distinct; depth 27; 4 s
+ok OneLink mid: pass (want pass); 70413362 generated, 26812251 distinct; depth 34; 292 s
+ok OneLink main: pass (want pass); 207259710 generated, 71390919 distinct; depth 35; 881 s
+ok OneLink reach-both: violated (want violated); 30451 generated, 15652 distinct; depth 14; 1 s; ReachBoth fails
+ok OneLink reach-relayed: violated (want violated); 4538 generated, 2735 distinct; depth 9; 1 s; ReachRelayed fails
+ok OneLink reach-writecheck: violated (want violated); 1565 generated, 1032 distinct; depth 7; 1 s; ReachWriteCheck fails
+ok OneLink reach-onefails: violated (want violated); 6495 generated, 3758 distinct; depth 10; 1 s; ReachOneFails fails
+ok OneLink reach-writeknown: violated (want violated); 4429 generated, 2681 distinct; depth 9; 0 s; ReachWriteKnown fails
+ok client model
