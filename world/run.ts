@@ -1145,6 +1145,12 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
     if (CONFIG[config].points === true && o.clients === 'typescript') {
       const f = (k: number): number => (r.counts.fresh[k] ?? 0) - (before.fresh[k] ?? 0)
       process.stderr.write(`fresh ${config}: asked ${f(0)}, reached ${f(1)}, not ${f(2)}, another life's ${f(3)}\n`)
+      // The page's "reached on each" as a check (S5c's review): with `--reach`, a run that reached no point fails.
+      if (o.reach && !red && green > 0 && f(1) === 0) {
+        console.log(`FAIL fresh ${config}: no point reached in ${green} seeds`)
+        red = true
+        code = 1
+      }
     }
     const ok = `ok world: ${config} seeds ${range}, ${green} green, ${o.clients} clients${o.readers ? ', readers' : ''}${o.again ? ', again' : ''}`
     // With `--again` the ok lines wait for the second process.

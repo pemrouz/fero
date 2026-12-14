@@ -1,7 +1,8 @@
 // world/items.ts, the world's strict reader of a take's items (SHAPES 10.3), for its monitors: each
 // kind slice 1a's world gives reads whole; an item cut short, a kind the world does not give,
 // bytes after a body's end and a notice's flags that name a listener are refused by name. Since
-// S7a, kind 2 and kind 9's number in a run, and call 1's entries with a run's hand-in.
+// S7a, kind 2 and kind 9's number in a run, and call 1's entries with a run's hand-in; since S5c,
+// kind 12.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Writer } from '../../client/src/codec/num.ts'
@@ -11,7 +12,7 @@ import { putAnswer } from '../../client/src/codec/answer.ts'
 import { beginAsk, encodeAskCall, encodeAskItem, putAskBody } from '../../client/src/codec/ask.ts'
 import { endMessage } from '../../client/src/codec/frame.ts'
 import { putValue } from '../../client/src/codec/value.ts'
-import { ANSWERS, BATCH, CALL, ENDED, LEADERSHIP, NOTICES, OPENED, readEntries, readItems } from '../items.ts'
+import { ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, NOTICES, OPENED, readEntries, readItems } from '../items.ts'
 import { putChange, putHandIn } from '../../server/hand.ts'
 
 const ID = Uint8Array.from({ length: 16 }, (_, k) => k + 1)
@@ -62,6 +63,15 @@ test('kind 9 reads whole, named by its ask number (S5a) and its number in a run 
   assert.deepEqual(items.map((i) => [i.kind, i.number, i.link, i.run]), [[NOTICES, undefined, undefined, undefined], [ANSWERS, 7, 0, 0], [ANSWERS, 300, 0, 0], [ANSWERS, 4, 9, 2]])
   // Its code is kept, for the turn monitor's retry check (S7b).
   assert.deepEqual(items.map((i) => i.code), [undefined, 0, 0, 0])
+})
+
+test('kind 12 reads whole: a point from 1, then 0 reached or 1 not, and no byte after (S5c)', () => {
+  const t = take([FRESH, Uint8Array.of(0xac, 0x02, 0)], [FRESH, Uint8Array.of(1, 1)])
+  assert.deepEqual(readItems(t, t.length).map((i) => [i.kind, i.number, i.reached]), [[FRESH, 300, true], [FRESH, 1, false]])
+  for (const [b, why] of [[[0, 0], /point 0/], [[3, 2], /a state of 2/], [[3, 0, 0], /bytes after the state/], [[3], /./]] as const) {
+    const x = take([FRESH, Uint8Array.from(b)])
+    assert.throws(() => readItems(x, x.length), (e: Error) => why.test(e.message))
+  }
 })
 
 /** A kind 2 item's body: `link`, then a whole ASK of a call of `method` on `rows`, ask `ask`. */
