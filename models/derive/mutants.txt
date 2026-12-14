@@ -15,11 +15,11 @@ m06 ; cursor.again ; ELSE r - 1 ; ELSE r ; the cursor is r, so record r counts a
 m07 ; marks.applied ; SubSeq(log[GroupOf(o)], 1, a[GroupOf(o)]) ; log[GroupOf(o)] ; the marks are read with the uncommitted tail (srchi-marks.14)
 m08 ; marks.kept ; Run(p, ps[p].mk, JAt(a), ps[p].ap) ; Run(p, MarksAt([b0 |-> ci.b0, b1 |-> ci.b1]), JAt(a), ps[p].ap) ; the marks are read again after J, at the barrier, not kept from before the home row
 m09 ; home.commit ; HomeIdx(p) > 0 ; TRUE ; the barrier does not wait for the home row's commit
-m10 ; barrier.wait ; IF Barrier THEN ps[p].hpos ELSE 0 ; IF Barrier THEN ps[p].hpos - 1 ELSE 0 ; J may be read one entry before the home row
+m10 ; barrier.wait ; IF Barrier THEN ps[p].hpos ELSE 0 ; IF Barrier THEN ps[p].hpos - 1 ELSE 0 ; J may be read one entry before the home row. *After its run:* that read leaves out the home row alone, which holds no join, so it is the design's read, and it stays here, not caught; m28 is what it meant
 # Records, joins and bare marks.
 m11 ; record.joined ; s.pj = {} /\ q <= R ; q <= R ; the next record runs before the last one's joins are answered
 m12 ; join.bare ; <<(r - 1) * K + BARE>> ; <<r * K + BARE>> ; a join's bare mark names the record that needed the join, not the one before
-m13 ; join.commit ; HasJ(CL("gc"), o) ; HasJ(log["gc"], o) ; a slot's writes go once its join is appended, before it commits
+m13 ; join.commit ; HasJ(CL("gc"), o) ; HasJ(log["gc"], o) ; a slot's writes go once its join is appended, before it commits. *After its first run:* no bound then caught it, since with two records a cursor cannot pass the record that joined; d-tail-gc3, written after, has three
 m14 ; bare.after ; s.pj = {} /\ r >= 1 ; r >= 1 ; a bare mark pass goes before the record's joins are answered
 # A life's end, and `expired`.
 m15 ; fail.end ; Spent(p) ; FALSE ; a life whose copies are spent never ends
@@ -38,6 +38,11 @@ m26 ; repeat.commit ; Hi(CL(g), m.o) >= m.n ; TRUE ; a repeat is answered before
 m27 ; repeat.kept ; Has(log[g], m.o, m.n) ; Hi(log[g], m.o) >= m.n ; every repeat is told the kept answer, also where its number has no entry
 #
 # Probes.
-x01 ; marks.first ; IF Order = "marks" THEN MarksAt(a) ELSE @ ; @ ; no marks read at the start, so every life starts at record 1: only repeats, and a cut makes it read again and jump
 x02 ; bare.idle ; ~WroteTo(r, o) /\ s.pv[o] < n ; s.pv[o] < n ; bare marks go to the slots the record wrote too, chained after its writes
 x03 ; barrier.wait ; (IF Barrier THEN ps[p].hpos ELSE 0)..ci["gc"] ; ci["gc"]..ci["gc"] ; J is read at the commit point, a copy that does not lag
+# Written after m10's run, which showed m10 the same as the design.
+m28 ; barrier.wait ; IF Barrier THEN ps[p].hpos ELSE 0 ; IF Barrier THEN ps[p].hpos - 2 ELSE 0 ; J may be read without the entry just before the home row (m10 as meant)
+# Written after probe x01's run, which did not end: x01 was this change, written as a probe (no marks read at
+# the start, so every life starts at record 1, only repeats, and a cut makes it read again and jump). It is not
+# harmless: the life a jump starts reads no marks either, so it expires again, and so on without end. ENDS sees it now.
+m29 ; marks.first ; IF Order = "marks" THEN MarksAt(a) ELSE @ ; @ ; no marks read at a life's start, so every life starts at record 1, and after a cut a jump starts a life that expires again

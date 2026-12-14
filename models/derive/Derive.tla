@@ -468,6 +468,13 @@ Answer == "ANSWER" \notin bad
 NoStop == Cut # "any" => \A p \in Procs : ps[p].st # "stopped"
 \* DONE is TLC's deadlock check (Rest above): outside calm GoCalm is always
 \* enabled, and in calm only calm steps are.
+\* ENDS (added after probe x01's run, which did not end): a process starts
+\* a bounded number of lives.  NewLife gives at most Lives + 1 (one in calm);
+\* a jump needs a cut past the life's next record, and the floor rises at
+\* most R times; J may grow by each output slot, which may lower a cursor
+\* once more.  A loop of lives that never ends (a jump into a life that
+\* expires again) breaks it, where TLC would otherwise run without end.
+Ends == \A p \in Procs : ps[p].l <= Lives + 1 + R + Cardinality(Outs)
 
 (* ---- reach goals: each must be violated, to show the model gets there ---- *)
 NotJump == "jump" \notin seen
