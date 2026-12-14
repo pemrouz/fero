@@ -12,8 +12,8 @@
 //
 // RP9 and RP5's 1a twin (spec/RECORDER.md 2.7, as built at R5), replay's own:
 //   RP9: 100 tapes of `base` seeds from 1 on, each with two neighbouring inputs swapped and its
-//        digests left in place, each replayed (world/replay.ts); at least one must differ, and
-//        the share is printed. No copy of the tree.
+//        digests left in place, each replayed (world/replay.ts); at least one must differ, at
+//        least 10 of them by `its effects` with no fault, and the share is printed. No copy of the tree.
 //   RP5: a copy of the tree in which world/tape.ts, reading a trace after a trap, drops the step
 //        under way's record. The copy's `world/replay.ts --fault` must be red by `the trace
 //        replays with no fault`, and this tree's green.
@@ -25,7 +25,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writ
 import { spawnSync } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
-import { rp9 } from './replay.ts'
+import { RP9_EFFECTS, rp9 } from './replay.ts'
 import { ROOT, loadModule, modulePath } from './wasm.ts'
 
 /** The site: the handle's `set`, as server/open.ts has it. */
@@ -111,7 +111,11 @@ export const main = async (argv: readonly string[]): Promise<number> => {
       console.log(`FAIL plant RP9: no replay of ${r.tapes} tapes with two neighbouring inputs swapped differs`)
       return 1
     }
-    console.log(`ok plant RP9: ${r.differ} of ${r.tapes} tapes differ (${r.faults} by a fault), from ${r.seeds} seeds of base`)
+    if (r.effects < RP9_EFFECTS) {
+      console.log(`FAIL plant RP9: only ${r.effects} of ${r.tapes} tapes differ by their effects, with no fault; the floor is ${RP9_EFFECTS} (${r.differ} differ, ${r.faults} by a fault)`)
+      return 1
+    }
+    console.log(`ok plant RP9: ${r.differ} of ${r.tapes} tapes differ (${r.faults} by a fault, ${r.effects} by its effects), from ${r.seeds} seeds of base`)
     return 0
   }
   if (plant === undefined) return 2

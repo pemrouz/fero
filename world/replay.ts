@@ -155,11 +155,14 @@ export const swapped = (tape: Uint8Array, k: number): Uint8Array => {
 /** The place RP9 swaps at in tape `i` of `n` inputs: drawn from the tape's number. */
 const place = (i: number, n: number): number => Number((BigInt(i) * 0x9e3779b97f4a7c15n >> 11n) % BigInt(n - 1))
 
-/** RP9 (RECORDER 2.7, as built at R5): 100 tapes of `base`, each with two neighbouring inputs swapped and replayed. */
-export const rp9 = async (module: WasmModule): Promise<{ tapes: number, differ: number, faults: number, seeds: number }> => {
+/** RP9's floor: tapes that must differ by `its effects` with no fault (the reading is 20 of 100). */
+export const RP9_EFFECTS = 10
+
+/** RP9 (RECORDER 2.7, as built at R5, and 5.3's stricter reading): 100 tapes of `base`, each with two neighbouring inputs swapped and replayed. */
+export const rp9 = async (module: WasmModule): Promise<{ tapes: number, differ: number, faults: number, effects: number, seeds: number }> => {
   const r = new Runner(module, readArgs(['--config', 'base'], {}))
   const sim = new Sim(module)
-  let tapes = 0, differ = 0, faults = 0, seed = 0
+  let tapes = 0, differ = 0, faults = 0, effects = 0, seed = 0
   try {
     await r.load()
     while (tapes < 100) {
@@ -176,7 +179,11 @@ export const rp9 = async (module: WasmModule): Promise<{ tapes: number, differ: 
           const one: ServerTrace = { tapes: [swapped(tape, place(tapes, n))], journal: t.journal }
           const cell = sim.replayCell()
           try {
-            if (typeof sim.replay(run, s, l + 1, 1, layout(one)) === 'string') differ++
+            const said = sim.replay(run, s, l + 1, 1, layout(one))
+            if (typeof said === 'string') {
+              differ++
+              if (said.endsWith(': its effects')) effects++
+            }
           } catch (e) {
             if (panicText(sim) === '') throw e
             void sim.replayAt(cell)
@@ -190,7 +197,7 @@ export const rp9 = async (module: WasmModule): Promise<{ tapes: number, differ: 
   } finally {
     r.close()
   }
-  return { tapes, differ, faults, seeds: seed }
+  return { tapes, differ, faults, effects, seeds: seed }
 }
 
 export const main = async (argv: readonly string[], env: Readonly<Record<string, string | undefined>>): Promise<number> => {
