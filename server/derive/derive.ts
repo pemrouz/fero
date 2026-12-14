@@ -118,8 +118,8 @@ export class Loop implements Runner {
   #lastRead: ReadonlyMap<number, number> = new Map()
   /** Resolves once the loop has stopped. */
   readonly done: Promise<void>
-  /** Lives started, and those that stopped for good with `expired`. */
-  readonly counts = { lives: 0, expired: 0 }
+  /** Lives started, those that stopped for good with `expired`, and jumps past an `expired` end (R4c's review). */
+  readonly counts = { lives: 0, expired: 0, jumps: 0 }
 
   constructor(o: StartOpts) {
     this.#o = o
@@ -192,6 +192,7 @@ export class Loop implements Runner {
         await this.#sleep()
         continue
       }
+      this.counts.jumps++
       next = got
     }
   }

@@ -533,8 +533,8 @@ export class Runner {
       if (d !== null) {
         const totals = folds.get('totals') as Fold
         d.check(folds.get('orders') as Fold, totals, this.#groupsLogs(), this.#running())
-        const lives = this.#apps.reduce((n, a) => n + a.runners.reduce((m, r) => m + livesOf(r).lives, 0), 0)
-        this.reach = { a: this.sim.count(5), d: Math.max(lives - 1, 0), f: this.#crashedJoins, i: d.stops === 0 ? this.sim.count(6) : 0, ...d.reach(totals) }
+        const sum = (k: 'lives' | 'jumps'): number => this.#apps.reduce((n, a) => n + a.runners.reduce((m, r) => m + livesOf(r)[k], 0), 0)
+        this.reach = { a: this.sim.count(5), d: Math.max(sum('lives') - 1, 0), f: this.#crashedJoins, g: sum('jumps'), i: d.stops === 0 ? this.sim.count(6) : 0, ...d.reach(totals) }
       }
     } catch (e) {
       if (e instanceof MonitorRed) throw new Red(`tick ${e.tick ?? this.#tick}`, e.message)
@@ -696,7 +696,9 @@ export class Runner {
     const write = c.write.bind(c)
     c.write = (at, steps, type, value, opts, given) => {
       const h = write(at, steps, type, value, opts, given)
-      if ((at as { name?: unknown }).name === GROUPS && typeof (h as { then?: unknown } | null)?.then === 'function') {
+      // A join is a `j:` row (R4c's review, point 1): not the home row or the claim.
+      const join = typeof steps[1] === 'string' && steps[1].startsWith('j:')
+      if ((at as { name?: unknown }).name === GROUPS && join && typeof (h as { then?: unknown } | null)?.then === 'function') {
         s.joinsOut++
         const off = (): void => { s.joinsOut-- }
         ;(h as PromiseLike<unknown>).then(off, off)

@@ -85,7 +85,7 @@ interface Window {
 }
 
 /** A runner's counts of lives started and `expired` stops: `derive()` gives the loop itself. */
-export const livesOf = (r: Runner): { readonly lives: number, readonly expired: number } => {
+export const livesOf = (r: Runner): { readonly lives: number, readonly expired: number, readonly jumps: number } => {
   if (!(r instanceof Loop)) throw new Error('world: a runner derive() gave that is not its loop')
   return r.counts
 }
@@ -141,8 +141,7 @@ export class Derivation {
   readonly #windows = new Map<number, Window>()
   /** The floors: each slot's position in the latest cut of its group. */
   readonly #floors = new Map<number, number>()
-  /** `expired` ends that jumped, and `expired` stops. */
-  jumps = 0
+  /** `expired` stops. */
   stops = 0
   /** Records run, writes made, `fn`'s waits for a step. */
   readonly counts = { runs: 0, writes: 0, waits: 0 }
@@ -304,7 +303,6 @@ export class Derivation {
       if (runner !== w.runner) {
         this.#windows.delete(at)
       } else if (runner !== null && livesOf(runner).lives > w.lives) {
-        this.jumps++
         this.#windows.delete(at)
       } else {
         this.#lower(w)
@@ -334,7 +332,10 @@ export class Derivation {
         if (name === SOURCE) {
           const row = body.kind === 'change' ? body.change.rows[0] : undefined
           if (body.kind !== 'change' || typeof row !== 'string') continue
-          const outs = outsOf(plan(row, body.change.type === 'remove', body.change.value))
+          // As fn's entry reads it: a value only for a whole-row update.
+          const c = body.change
+          const whole = c.type === 'update' && c.path.length === 0 && c.at === null
+          const outs = outsOf(plan(row, c.type === 'remove', whole ? c.value : undefined))
           if (outs.length === 0) continue
           const s = slotOfStep(row)
           let list = this.#owed.get(s)
@@ -545,8 +546,8 @@ export class Derivation {
     }
   }
 
-  /** 5.3's counts this record holds (R4c's pick 8): (b), (c), (e), (g) and (h). */
-  reach(target: Fold): Pick<Reach, 'b' | 'c' | 'e' | 'g' | 'h'> {
+  /** 5.3's counts this record holds (R4c's pick 8): (b), (c), (e) and (h). */
+  reach(target: Fold): Pick<Reach, 'b' | 'c' | 'e' | 'h'> {
     let b = 0, c = 0, e = 0
     for (const a of this.answers) {
       if (a.answer.done && a.answer.seq === null) b++
@@ -569,6 +570,6 @@ export class Derivation {
       }
       if (first !== null && times.slice(1).some((t) => t > (first as number))) e++
     }
-    return { b, c, e, g: this.jumps, h: this.stops }
+    return { b, c, e, h: this.stops }
   }
 }
