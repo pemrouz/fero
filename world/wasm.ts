@@ -12,14 +12,19 @@ import { fileURLToPath } from 'node:url'
 /** The repo's root. */
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
-/** The configurations, by their index in the module (0 `base`, 1 `solo`). */
-export const CONFIGS = ['base', 'solo'] as const
+/** The configurations, by their index in the module (0 `base`, 1 `solo`, 2 `methods` since S7a). */
+export const CONFIGS = ['base', 'solo', 'methods'] as const
 export type ConfigName = typeof CONFIGS[number]
 
-/** What each configuration is (the world's `FullConfig`; server/DESIGN.md 2.1, 5.1). */
+/**
+ * What each configuration is (the world's `FullConfig`; server/DESIGN.md 2.1, 5.1). `methods`
+ * (2.9, as built at S7, S7a) is `base`'s world with no scripted frames, where the TypeScript
+ * clients call the methods each server life gives `totals`.
+ */
 export const CONFIG: Record<ConfigName, { servers: number, clients: number, resources: readonly string[], scripted: boolean }> = {
   base: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true },
   solo: { servers: 1, clients: 1, resources: ['orders'], scripted: false },
+  methods: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: false },
 }
 
 /** The servers' addresses, by server number. */

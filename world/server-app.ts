@@ -13,8 +13,16 @@
 // handle comes writes `["srv<n>x"]` on it and destroys it at once, in the same step. The two
 // must end `done`, the third `destroyed`, outcome `refused` (J7); a write that ends otherwise
 // is red at once, and one not ended is red at the end. The `done` ones go to `finish`.
+//
+// Since S7a (2.9, as built at S7, "The `methods` configuration"), on `methods` each life opens
+// `totals` with three methods, each on the row it is called on: `stamp(v)` sets it to v and
+// returns its path; `twice(v)` sets it to v, awaits that, sets it to v + 1 and returns its
+// path; `boom(v)` sets it to v and throws. `run-writes` watches each write a handler makes: it
+// ends `done` or `unknown` while the life lives, unless it was refused at issue, and the heal
+// waits for those of the live lives; the `done` ones go to `finish`.
 import { fero, type ServerOpened } from '../server/open.ts'
 import { type Main } from '../server/main.ts'
+import type { Ctx } from '../server/run.ts'
 import { FeroError } from '../client/src/error.ts'
 import { type Ack, type Handle } from '../client/src/write.ts'
 import { Writer } from '../client/src/codec/num.ts'
@@ -38,6 +46,19 @@ interface OwnWrite {
 /** A name no configuration binds: its open must be refused `unbound` (world.1, J10). */
 export const UNBOUND = 'nowhere'
 
+/** The methods each life gives `totals` on `methods` (S7a). */
+export const METHODS = ['stamp', 'twice', 'boom'] as const
+
+/** A lens as a handler writes through it. */
+interface At { set(v: unknown): Handle<Ack> }
+
+/** One write a handler made: its row, whether it was refused at issue, and what it came to. */
+interface RunWrite {
+  readonly row: string
+  readonly atIssue: boolean
+  answer: { done: true, version: string } | { done: false, code: string } | null
+}
+
 export class ServerApp {
   readonly at: number
   readonly #main: Main
@@ -59,8 +80,11 @@ export class ServerApp {
   readonly #life: number
   readonly #own: boolean
   readonly #writes: OwnWrite[] = []
+  /** The life's method table's names, on `methods`; null elsewhere. */
+  readonly methods: ReadonlySet<string> | null
+  readonly #runWrites: RunWrite[] = []
 
-  constructor(at: number, main: Main, resources: readonly string[], solo: boolean, sessions: boolean, life = 1) {
+  constructor(at: number, main: Main, resources: readonly string[], solo: boolean, sessions: boolean, life = 1, methods = false) {
     this.at = at
     this.#main = main
     this.#resources = resources
@@ -68,6 +92,46 @@ export class ServerApp {
     this.#sessions = sessions
     this.#life = life
     this.#own = sessions && !solo && resources.includes(OWN)
+    this.methods = methods ? new Set(METHODS) : null
+  }
+
+  /** The handlers of `totals` on `methods`, each on the row it is called on. */
+  #table(): Record<(typeof METHODS)[number], (v: number, ctx: Ctx) => unknown> {
+    return {
+      stamp: (v, ctx) => {
+        this.#runWrite(ctx.at as At, v)
+        return String(ctx.at)
+      },
+      twice: async (v, ctx) => {
+        await this.#runWrite(ctx.at as At, v)
+        this.#runWrite(ctx.at as At, v + 1)
+        return String(ctx.at)
+      },
+      boom: (v, ctx) => {
+        this.#runWrite(ctx.at as At, v)
+        throw new Error('boom')
+      },
+    }
+  }
+
+  /** One write of a handler, watched by `run-writes`: done or `unknown`, unless refused at issue. */
+  #runWrite(at: At, v: number): Handle<Ack> {
+    const handle = at.set(v)
+    const w: RunWrite = { row: String(at), atIssue: handle.settled, answer: null }
+    this.#runWrites.push(w)
+    const where = `monitor: run-writes: server ${this.at} life ${this.#life}: a handler's write to ${w.row}`
+    handle.then((ack) => {
+      if (ack.version === undefined) {
+        this.fault ??= `${where} told done with no version`
+        return
+      }
+      w.answer = { done: true, version: ack.version }
+    }, (e: unknown) => {
+      const code = e instanceof FeroError ? e.code : String(e)
+      w.answer = { done: false, code }
+      if (!w.atIssue && code !== 'unknown') this.fault ??= `${where} ended ${code}, not done or unknown`
+    })
+    return handle
   }
 
   /** The life's start: the opens. */
@@ -84,7 +148,10 @@ export class ServerApp {
 
   #open(name: string): void {
     this.#opens.set(name, false)
-    const opts = this.#solo ? { server: true, listen: false } : { server: true }
+    const opts = {
+      ...(this.#solo ? { server: true, listen: false } : { server: true }),
+      ...(name === OWN && this.methods !== null ? { methods: this.#table() } : {}),
+    }
     fero(name, opts).then((h) => {
       if ((h as ServerOpened).name !== name) this.fault ??= `monitor: open: server ${this.at}: ${name} resolved with a handle of ${(h as ServerOpened).name}`
       this.#opens.set(name, true)
@@ -129,8 +196,14 @@ export class ServerApp {
     })
   }
 
-  /** Whether every own write made has ended: the heal waits for them. */
-  settled(): boolean { return this.#writes.every((w) => w.answer !== null) }
+  /** Whether every own write and every handler's write made has ended: the heal waits for them. */
+  settled(): boolean { return this.#writes.every((w) => w.answer !== null) && this.#runWrites.every((w) => w.answer !== null) }
+
+  /** The first handler's write not ended, by its row, or null. */
+  runWaiting(): string | null { return this.#runWrites.find((x) => x.answer === null)?.row ?? null }
+
+  /** The handlers' writes told `done`, for the drain line. */
+  runDone(): number { return this.#runWrites.filter((w) => w.answer?.done === true).length }
 
   /** The own writes told `done`, in `full_acked`'s bytes: a name, a row key and a version each. Gives how many. */
   acked(out: Writer): number {
@@ -142,6 +215,15 @@ export class ServerApp {
       putSteps(out, [w.row])
       putPosition(out, v.epoch, v.seq)
       n++
+    }
+    // A handler's write told `done` goes to `finish` too (S7a); its row is the lens's path.
+    for (const w of this.#runWrites) {
+      if (w.answer === null || !w.answer.done) continue
+      const [name, ...row] = w.row.split('.')
+      const v = readVersionText(w.answer.version)
+      putText(out, name as string)
+      putSteps(out, row)
+      putPosition(out, v.epoch, v.seq)
     }
     return n
   }
@@ -160,6 +242,8 @@ export class ServerApp {
     const w = this.#writes.find((x) => x.answer === null)
     if (w !== undefined) return `its own write to ${w.row} never ended`
     if (this.#own && this.#opens.get(OWN) === true && this.#writes.length < 3) return `its own writes made ${this.#writes.length} of 3`
+    const r = this.runWaiting()
+    if (r !== null) return `a handler's write to ${r} never ended (run-writes)`
     return null
   }
 

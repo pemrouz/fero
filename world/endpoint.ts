@@ -76,7 +76,9 @@ export class Endpoint {
     }
     const servers = ADDRESSES.slice(0, cfg.servers)
     // The reads draw from a stream of their own, so the writes keep the draws they had.
-    this.app = new App(index, this.at, servers, cfg.resources, draw, new Draw(mix(mix(own))), this.client, history)
+    // On `methods`, the calls draw from a third stream (S7a), so the writes and reads keep theirs.
+    const calls = config === 'methods' ? new Draw(mix(mix(mix(own)))) : null
+    this.app = new App(index, this.at, servers, cfg.resources, draw, new Draw(mix(mix(own))), this.client, history, calls)
     this.scripted = cfg.scripted && index === 1 ? new Scripted(sim, this.at, cfg.servers, draw) : null
   }
 
