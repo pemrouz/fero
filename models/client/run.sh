@@ -27,7 +27,7 @@ if [ "${1:-}" = "mutants" ]; then
 fi
 
 LIST="small:pass main:pass reach-both:violated reach-relayed:violated
-reach-writecheck:violated reach-onefails:violated"
+reach-writecheck:violated reach-onefails:violated reach-writeknown:violated"
 if [ $# -gt 0 ]; then
   PICK=""
   for item in $LIST; do

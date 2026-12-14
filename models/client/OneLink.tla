@@ -105,7 +105,7 @@ Write(r, i) ==
   /\ wst[r][i] = "idle"
   /\ c2s' = Append(c2s, Msg("ask", nask, r, "write",
               IF r \in checked THEN None ELSE r,   \* @rule line:check-once
-              rid[r], None, None, None))
+              rid[r], None, None, None))   \* @rule line:write-id
   /\ out' = out \cup {[n |-> nask, k |-> "write", r |-> r, i |-> i]}
   /\ checked' = checked \cup {r}   \* @rule line:checked-write
   /\ nask' = nask + 1   \* @rule line:ask-number-write
@@ -119,7 +119,7 @@ Sub(r) ==
   /\ open[r] = "open"
   /\ sub[r] \in {"none", "wait"}
   /\ IF r \in known   \* @rule line:sub-after-answer
-     THEN /\ c2s' = Append(c2s, Msg("sub", nsub, r, None, None, rid[r], None, None, None))
+     THEN /\ c2s' = Append(c2s, Msg("sub", nsub, r, None, None, rid[r], None, None, None))   \* @rule line:sub-id
           /\ sno' = [sno EXCEPT ![r] = nsub]
           /\ nsub' = nsub + 1   \* @rule line:sub-number
           /\ sub' = [sub EXCEPT ![r] = "out"]
@@ -134,14 +134,20 @@ Sub(r) ==
   /\ UNCHANGED <<holds, lead, ln, s2c, fly, open, rid, wst, known, seen, told, fails, liveBy, broke, goals>>
 
 \* An answer, taken by the ask out with its number (client.ts #answer, #hintAnswer).
+\* The model notes when a write's answer brings field 12: relayed, or, on a
+\* later link, first to tell the client its resource's check passed there.
 Answer(m, a) ==
   /\ out' = out \ {a}
   /\ broke' = IF m.r # a.r THEN broke \cup {"OwnAnswer"} ELSE broke
+  /\ goals' = IF m.code = "done" /\ m.f12 # None /\ a.k = "write"
+              THEN goals \cup (IF m.by # At(ln) THEN {"relayed"} ELSE {})
+                         \cup (IF ln >= 1 /\ a.r \notin known THEN {"writeknown"} ELSE {})
+              ELSE goals
   /\ IF m.code = "done"
      THEN /\ IF m.f12 # None
              THEN /\ rid' = [rid EXCEPT ![a.r] = m.f12]   \* @rule line:take-id
                   /\ known' = known \cup {a.r}   \* @rule line:known
-             ELSE UNCHANGED <<rid, known>>
+             ELSE UNCHANGED <<rid, known>>   \* @rule line:known-only-f12
           /\ open' = IF a.k = "open" THEN [open EXCEPT ![a.r] = "open"] ELSE open
           /\ wst' = IF a.k = "write" THEN [wst EXCEPT ![a.r][a.i] = "done"] ELSE wst
           /\ UNCHANGED <<sub, fails>>
@@ -161,7 +167,7 @@ Picture(m, r) ==
      ELSE /\ sub' = [sub EXCEPT ![r] = "stopped"]
           /\ fails' = fails \cup {[r |-> m.r, s |-> m.by]}
           /\ UNCHANGED liveBy
-  /\ UNCHANGED <<out, broke, rid, known, open, wst, sno>>
+  /\ UNCHANGED <<out, broke, goals, rid, known, open, wst, sno>>
 
 ClientRead ==
   /\ s2c # <<>>
@@ -169,14 +175,14 @@ ClientRead ==
   /\ LET m == Head(s2c) IN
        IF m.t = "ans"
        THEN IF \E a \in out : a.n = m.n
-            THEN Answer(m, CHOOSE a \in out : a.n = m.n)
+            THEN \E a \in out : a.n = m.n /\ Answer(m, a)
             ELSE /\ broke' = broke \cup {"Matched"}
-                 /\ UNCHANGED <<out, rid, known, open, wst, sub, sno, fails, liveBy>>
+                 /\ UNCHANGED <<out, rid, known, open, wst, sub, sno, fails, liveBy, goals>>
        ELSE IF \E r \in Res : sno[r] = m.n /\ sub[r] = "out"
-            THEN Picture(m, CHOOSE r \in Res : sno[r] = m.n /\ sub[r] = "out")
+            THEN \E r \in Res : sno[r] = m.n /\ sub[r] = "out" /\ Picture(m, r)
             ELSE /\ broke' = broke \cup {"Matched"}
-                 /\ UNCHANGED <<out, rid, known, open, wst, sub, sno, fails, liveBy>>
-  /\ UNCHANGED <<holds, lead, ln, c2s, fly, nsub, nask, checked, seen, told, goals>>
+                 /\ UNCHANGED <<out, rid, known, open, wst, sub, sno, fails, liveBy, goals>>
+  /\ UNCHANGED <<holds, lead, ln, c2s, fly, nsub, nask, checked, seen, told>>
 
 \* The link is lost: the next goes to the other server. Nothing is checked or
 \* answered on it yet; every ask out and every subscription goes again; a
@@ -207,11 +213,13 @@ Lose ==
 \* The model's record of what the linked server read: a message with no check,
 \* or a SUB, of a resource whose check it has not read on this link breaks
 \* CheckFirst; a SUB of one whose passed check it has not answered on this
-\* link breaks SubAfterAnswer; `extra` names what else the step broke.
+\* link breaks SubAfterAnswer; a field 3 that names another resource than the
+\* one the message is about breaks OwnId; `extra` names what else it broke.
 Read(m, extra) ==
   /\ seen' = IF m.t = "ask" /\ m.chk = m.r THEN seen \cup {m.r} ELSE seen
   /\ broke' = broke \cup extra
        \cup (IF (m.t = "sub" \/ m.chk = None) /\ m.r \notin seen THEN {"CheckFirst"} ELSE {})
+       \cup (IF m.id \notin {None, m.r} THEN {"OwnId"} ELSE {})
        \cup (IF m.t = "sub" /\ m.r \notin told THEN {"SubAfterAnswer"} ELSE {})
   /\ goals' = IF ln >= 1 /\ m.t = "ask" /\ m.k = "write" /\ m.chk # None THEN goals \cup {"writecheck"} ELSE goals
 
@@ -240,7 +248,7 @@ ServerRead ==
        THEN /\ s2c' = Append(s2c, Msg("ans", m.n, m.r, None, None, None, "wrong", None, s))
             /\ Read(m, {})
             /\ UNCHANGED <<fly, told>>
-       ELSE IF m.k = "hint" \/ lead[res] = s
+       ELSE IF m.k = "hint"
        THEN /\ s2c' = Append(s2c, Msg("ans", m.n, m.r, None, None, None, "done", f12, s))
             /\ Read(m, IF owed /\ m.r \notin holds[s] THEN {"TrueCheck"} ELSE {})
             /\ told' = IF owed THEN told \cup {m.r} ELSE told
@@ -250,21 +258,22 @@ ServerRead ==
             /\ UNCHANGED <<s2c, told>>
   /\ UNCHANGED <<holds, lead, ln, open, rid, wst, sub, sno, nsub, nask, checked, known, out, fails, liveBy>>
 
-\* The leader takes a forwarded write; its answer comes back by the relay
+\* A write commits at its leader, the linked server or the other, at some
+\* later step, so answers on the link come in any order. Its answer goes on
+\* the link, by the reply's tag or, from the other server, by the relay
 \* entry, with field 12 for the entry's resource if it is owed.
-Relay ==
+Commit ==
   /\ fly # {}
   /\ \E e \in fly :
-       LET f12 == IF e.owed THEN e.res ELSE None   \* @rule line:relay-f12
+       LET f12 == IF e.owed THEN e.res ELSE None   \* @rule line:commit-f12
        IN
        /\ fly' = fly \ {e}
        /\ s2c' = Append(s2c, Msg("ans", e.n, e.r, None, None, None, "done", f12, e.to))
        /\ IF e.owed
           THEN /\ told' = told \cup {e.r}
-               /\ goals' = goals \cup {"relayed"}
                /\ broke' = IF e.r \notin holds[At(ln)] THEN broke \cup {"TrueCheck"} ELSE broke
-          ELSE UNCHANGED <<told, goals, broke>>
-  /\ UNCHANGED <<holds, lead, ln, c2s, open, rid, wst, sub, sno, nsub, nask, checked, known, out, seen, fails, liveBy>>
+          ELSE UNCHANGED <<told, broke>>
+  /\ UNCHANGED <<holds, lead, ln, c2s, open, rid, wst, sub, sno, nsub, nask, checked, known, out, seen, fails, liveBy, goals>>
 
 ---------------------------------------------------------------------------
 
@@ -274,7 +283,7 @@ Calm ==
   \/ \E r \in Res, i \in Wr : Write(r, i)
   \/ ClientRead
   \/ ServerRead
-  \/ Relay
+  \/ Commit
 
 Next == Calm \/ Lose
 
@@ -303,8 +312,9 @@ SubAfterAnswer == "SubAfterAnswer" \notin broke
 \* A passing check's answer comes only from a server that holds the resource.
 TrueCheck == "TrueCheck" \notin broke
 
-\* The id the client holds for a resource is that resource's.
-OwnId == \A r \in Res : rid[r] \in {None, r}
+\* The id the client holds for a resource is that resource's, and every ASK
+\* and SUB names its own resource in field 3.
+OwnId == (\A r \in Res : rid[r] \in {None, r}) /\ "OwnId" \notin broke
 
 \* An answer is taken by the ask it answers.
 OwnAnswer == "OwnAnswer" \notin broke
@@ -345,8 +355,12 @@ NoStuck == (~ENABLED Calm) => Settled
 \* After a lost link, both subscriptions are live on the next link.
 ReachBoth == ~(ln >= 1 /\ \A r \in Res : sub[r] = "live")
 
-\* A relayed answer brings field 12.
+\* The client takes field 12 from a relayed answer to a write.
 ReachRelayed == "relayed" \notin goals
+
+\* On a later link, a write's answer is the first to tell the client its
+\* resource's check passed there.
+ReachWriteKnown == "writeknown" \notin goals
 
 \* On a later link, a resource's check rides a write.
 ReachWriteCheck == "writecheck" \notin goals
