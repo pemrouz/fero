@@ -532,3 +532,21 @@ Consequences:
 - A new refusal name users see, `lapsed`, with its code in SHAPES's draft. The refusal is held by `client-sessions.5` as written again: no new rule id, so no budget line changes.
 - The client page's 2.7, the server page's 2.12 and its step S5b, the kernel's step for the lapse entry and the judge's check, and the client's C7 and C9b follow, pages and the ledger's text first, then the code.
 - A lapsed session's writes stay open until their groups answer; a group's lapse entry is the point where the session ends in its log, which the cleanup of a session's rows needs later.
+
+## V5-55 — A handler that lets an `unknown` through ends its call `threw` (2026-12-14; the server page's 7.3 point found at S7a; the owner's answer, option A)
+
+Context: a method's handler that awaits a write, or a nested call, and does not catch its `unknown` used to end its call `unknown`, since a FeroError a handler throws ends the call with its own code (`methods.10`). A client reads a call's `unknown` as "it may never have left": the call's number becomes a hole (`stream-numbers.14`). But the call did run, and the writes it handed in before may stand. The point went to the owner with three ways: end the call `threw`; keep `unknown`; or a new answer code.
+
+Decision:
+1. **A FeroError of code `unknown` that a handler lets through ends its call `threw`**, its message the reason, with the writes made before it kept, as any other throw. It holds for a write's `unknown` and for a nested call's, since the run cannot tell them apart and the call ran in both.
+2. **`methods.10`'s text says so**: a FeroError from a write inside reaches the caller as itself, but `unknown`, which answers `threw`, since the call ran.
+3. Every other code a handler lets through still ends the call as itself.
+
+REJECTED:
+- B, keep `unknown`: the caller cannot tell a call that ran from one that never left, and its number is a hole though the call was taken.
+- C, a new answer code: the most exact, but a new code in the fixed byte shapes and one more answer every client must handle.
+
+Consequences:
+- The server page's 2.9 (as built at S7, main thread item 8), its `call-ends` line and its 7.3 point follow; `server/run.ts` ends such a run `threw`, held by a J-run row.
+- The `methods` world's `call-ends` takes a `chain`, a `fan` or a `twice` told `threw` only with an `unknown` error's message as its reason. A `methods` seed whose nested call was answered `unknown` hands down `threw` where it handed down `unknown`, so its line may move.
+- One rule's text changes. No budget, no byte shape and no code number changes.

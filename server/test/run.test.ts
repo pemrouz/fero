@@ -180,6 +180,27 @@ test('a FeroError\'s code ends the call with no change, the writes waiting in an
   })
 })
 
+test('a handler that lets a write\'s unknown through ends its call threw, the writes made before kept (V5-55, methods.10)', async () => {
+  await withMain(async (line, m) => {
+    await open(line, m, {
+      async pass(_v: unknown, ctx: Ctx) {
+        const at = ctx.at as { a: { set(v: unknown): PromiseLike<Ack> }, b: { set(v: unknown): PromiseLike<Ack> } }
+        await at.a.set(1).then(undefined, (e: unknown) => { at.b.set(2); throw e })
+        return 'never'
+      },
+    })
+    await call(line, m, 0, 'pass', null)
+    assert.deepEqual(finish(line, m).map(brief), [['goes', [[1, [P0], ['a'], 1]]]])
+    await answerWrite(line, m, 0, 1, UNKNOWN)
+    const hands = finish(line, m)
+    assert.equal(hands.length, 1, 'one end, with the write made after the answer in it')
+    const h = hands[0] as Hand
+    assert.equal(h.outcome.kind === 'refused' ? h.outcome.code : -1, 56, 'threw, not unknown: the call ran')
+    assert.match(String(h.outcome.kind === 'refused' ? h.outcome.reason : ''), /^fero: unknown \(unknown\)/, 'the unknown error\'s message is the reason')
+    assert.deepEqual(h.changes.map((c) => [c.number, c.write.change.path, c.write.change.value]), [[2, ['b'], 2]], 'the write made before the throw stays')
+  })
+})
+
 test('a kind 9 refusal rejects the write as its code: unknown is unknown, the rest refused', async () => {
   await withMain(async (line, m) => {
     const ws: PromiseLike<Ack>[] = []
