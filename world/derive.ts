@@ -40,6 +40,8 @@ interface Said {
   readonly stream: bigint
   readonly number: bigint
   readonly answer: { readonly done: true, readonly seq: number | null } | { readonly done: false, readonly code: string }
+  /** The world's time when the answer came, in milliseconds since 1970. */
+  readonly when: number
 }
 
 /** A red D-monitor: `monitor: D-<name>: ...`. */
@@ -51,6 +53,13 @@ interface Point { readonly s: number, readonly r: bigint, readonly last: number,
 export class Derivation {
   /** The name part of `world`. */
   readonly h = namePart(NAME)
+  /** The world's time, milliseconds since 1970: when each answer came. */
+  readonly #now: () => number
+
+  constructor(now: () => number) {
+    this.#now = now
+  }
+
   /** Each source record `fn` ran, `<s>/<q>`: its outputs, the same in every run, and how many runs. */
   readonly runs = new Map<string, { readonly s: number, readonly q: number, readonly outs: readonly Out[], n: number }>()
   readonly answers: Said[] = []
@@ -99,11 +108,12 @@ export class Derivation {
           : target.set([x.row], x.value, x.guard === null ? { from: e } : { from: e, if: { version: x.guard } })
         this.counts.writes++
         handle.then((ack) => {
-          if (ack.version !== undefined) this.answers.push({ at: said, o, stream, number, answer: { done: true, seq: readVersionText(ack.version).seq } })
-          else if (ack.skipped === true) this.answers.push({ at: said, o, stream, number, answer: { done: true, seq: null } })
+          const when = this.#now()
+          if (ack.version !== undefined) this.answers.push({ at: said, o, stream, number, answer: { done: true, seq: readVersionText(ack.version).seq }, when })
+          else if (ack.skipped === true) this.answers.push({ at: said, o, stream, number, answer: { done: true, seq: null }, when })
           else this.fault ??= `monitor: D-answer: ${said} told done with no version, and not skipped`
         }, (err: unknown) => {
-          this.answers.push({ at: said, o, stream, number, answer: { done: false, code: err instanceof FeroError ? err.code : String(err) } })
+          this.answers.push({ at: said, o, stream, number, answer: { done: false, code: err instanceof FeroError ? err.code : String(err) }, when: this.#now() })
         })
       })
     }
@@ -239,23 +249,24 @@ export class Derivation {
     for (const [id, recs] of found) {
       if (!want.has(id)) red(`D-once: the target's record ${(recs[0] as Rec).group}/${(recs[0] as Rec).at}, at ${id}, is no output fn made`)
     }
-    // D-answer: `done` names a change there with that version; `skipped`, a record run more than
-    // once and a mark there at or above its number; a refusal on the row, its outcome record.
-    const top = new Map<string, bigint>()
+    // D-answer: `done` names a change there with that version; `skipped`, a later number there
+    // committed before the answer; a refusal on the row, its outcome record.
+    const byStream = new Map<string, Rec[]>()
     for (const r of this.#ours(target)) {
       const id = `${r.slot}/${r.stream as bigint}`
-      const n = BigInt(r.number as number | bigint)
-      if (n > (top.get(id) ?? 0n)) top.set(id, n)
+      const list = byStream.get(id)
+      if (list === undefined) byStream.set(id, [r])
+      else list.push(r)
     }
     for (const a of this.answers) {
       const recs = found.get(`${a.o}/${a.stream}/${a.number}`)
       const rec = recs?.[0]
       if (a.answer.done && a.answer.seq === null) {
-        // A repeat: its record ran before, in an earlier life or the other deriver.
-        const runs = this.runs.get(`${a.stream & 0xfffn}/${a.number >> 8n}`)?.n ?? 0
-        if (runs < 2) red(`D-answer: ${a.at} told skipped, where its record ran ${runs === 1 ? 'once' : `${runs} times`}`)
-        const m = top.get(`${a.o}/${a.stream}`) ?? 0n
-        if (m < a.number) red(`D-answer: ${a.at} told skipped, where the log's mark there is ${m}, below its number ${a.number}`)
+        // A repeat whose kept answer was replaced: a later number at its slot on its stream was
+        // committed before the answer came (a later write or bare mark of this life, an earlier
+        // life's, or the other deriver's). Its own record is D-once's.
+        const later = (byStream.get(`${a.o}/${a.stream}`) ?? []).some((r) => BigInt(r.number as number | bigint) > a.number && r.time <= a.when)
+        if (!later) red(`D-answer: ${a.at} told skipped, where no later number at its slot and stream was committed before the answer`)
       } else if (a.answer.done) {
         if (rec === undefined || rec.kind !== 'change' || rec.seq !== a.answer.seq) red(`D-answer: ${a.at} told done at ${a.answer.seq}, where the log holds ${rec === undefined ? 'nothing' : `a ${rec.kind} at ${rec.seq}`}`)
       } else {

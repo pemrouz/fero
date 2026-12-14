@@ -391,7 +391,7 @@ export class Runner {
     this.#healing = false
     this.#history = new History()
     this.#lag = null
-    this.#derivation = this.#o.clients === 'typescript' && CONFIG[config].derivers.length > 0 ? new Derivation() : null
+    this.#derivation = this.#o.clients === 'typescript' && CONFIG[config].derivers.length > 0 ? new Derivation(() => this.#now) : null
     try {
       return await this.#seed(config, BigInt(seed))
     } catch (e) {
