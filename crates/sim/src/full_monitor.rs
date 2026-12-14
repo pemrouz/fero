@@ -7,7 +7,10 @@
 //!   its `where`; each batch a Node proposes reads strictly; a frame a
 //!   server must refuse closes its link in that step, and one it must take
 //!   keeps it, with its asks in their legal form; an `ASK` that came on a
-//!   member link never goes out on one (one member hop), and a copy goes
+//!   member link never goes out on one (one member hop), unless the step
+//!   read the same key from a client link or a hand-in (two lives of one
+//!   deriver's name, on two servers, write the same streams and may make
+//!   the same key: the server page's R4b `two`), and a copy goes
 //!   out on a member link at most once in a life (forwarded once); a Node
 //!   never holds two member links up to one peer.
 //! - `world`: a `LinkUp` whose `HELLO` names another project closes its
@@ -491,6 +494,9 @@ impl Monitor {
         }
         let closed: BTreeSet<u32> = out.closed.iter().map(|c| c.0).collect();
         let mut read_now: Vec<(u32, u64, HopKey)> = Vec::new();
+        // The keys of writes this step read from a client link or a hand-in:
+        // such a key may go out on a member link though it came on one before.
+        let mut fresh: BTreeSet<HopKey> = BTreeSet::new();
         match input {
             Seen::LinkUp { link, hello: h } => match hello(h) {
                 Ok(hl) if hl.project != "shop" => {
@@ -559,6 +565,9 @@ impl Monitor {
                             Role::Member => {}
                             Role::Client if matches!(a.kind, AskKind::Write | AskKind::Hint) => {
                                 read_now.push((l, a.ask, key_of(&a)));
+                                if a.kind == AskKind::Write {
+                                    fresh.insert(key_of(&a));
+                                }
                                 let o = Open { time_left: a.time_left, forwarded: None };
                                 assert!(
                                     life.open.insert((l, a.ask), o).is_none(),
@@ -609,6 +618,9 @@ impl Monitor {
                     let len = r.u32().expect("a hand-in Node took reads");
                     let body = r.take(u64::from(len)).expect("a hand-in Node took reads");
                     let a = wire::ask::ask(flags, body, &mut self.keys).expect("an own ask Node took reads");
+                    if a.kind == AskKind::Write {
+                        fresh.insert(key_of(&a));
+                    }
                     if matches!(a.kind, AskKind::Write | AskKind::Hint) {
                         let o = Open { time_left: a.time_left, forwarded: None };
                         assert!(
@@ -663,7 +675,7 @@ impl Monitor {
                         if r == Some(Role::Member) && a.kind == AskKind::Write {
                             let k = key_of(&a);
                             assert!(
-                                !life.hops.contains(&k),
+                                !life.hops.contains(&k) || fresh.contains(&k),
                                 "monitor: frames: server {server} sent on member link {link} an ask that came on one (one member hop): {k:?}, kind {:?}, after {input:?}",
                                 a.kind
                             );
@@ -880,13 +892,9 @@ mod tests {
         step(&mut m, 0, &Seen::Tick { ms: 140 }, Vec::new());
     }
 
-    /// `frames`: a copy a Node sends on a member link twice in a life fails
-    /// the seed: a client's copy is forwarded once.
-    #[test]
-    #[should_panic(
-        expected = "monitor: frames: server 0 sent on member link 5 a copy it forwarded before (forwarded once)"
-    )]
-    fn frames_fails_a_copy_forwarded_twice() {
+    /// A frame of one write's `ASK`: stream 2^40, number 1, copy 0, call
+    /// id 1, the key [`own`] makes too.
+    fn forward() -> Vec<u8> {
         let mut f = Vec::new();
         frame::begin(&mut f);
         let head = wire::ask::AskHead {
@@ -913,6 +921,17 @@ mod tests {
         wire::ask::put_ask_write(&mut f, wire::change::Type::Update, &row, &[], None, Some(&v), none);
         frame::end_message(&mut f, at, 0).expect("an ASK ends");
         frame::seal(&mut f, frame::VERSION, &[]).expect("a frame seals");
+        f
+    }
+
+    /// `frames`: a copy a Node sends on a member link twice in a life fails
+    /// the seed: a client's copy is forwarded once.
+    #[test]
+    #[should_panic(
+        expected = "monitor: frames: server 0 sent on member link 5 a copy it forwarded before (forwarded once)"
+    )]
+    fn frames_fails_a_copy_forwarded_twice() {
+        let f = forward();
         let w = FullWorld::new(FullConfig::SOLO);
         let mut m = Monitor::default();
         let out = NodeOut { frames: vec![(5, f)], ..NodeOut::default() };
@@ -1002,5 +1021,35 @@ mod tests {
         step(&mut m, 0, &Seen::HandIn { bytes: &hand }, Vec::new());
         m.took_answer(0, 0, 3);
         m.took_answer(0, 0, 3);
+    }
+
+    /// `frames`: a key that came on a member link and goes out on one fails
+    /// the seed (one member hop).
+    #[test]
+    #[should_panic(
+        expected = "monitor: frames: server 0 sent on member link 5 an ask that came on one (one member hop)"
+    )]
+    fn frames_fails_an_ask_sent_on_a_member_link_after_it_came_on_one() {
+        let w = FullWorld::new(FullConfig::SOLO);
+        let mut m = Monitor::default();
+        m.lives.entry(0).or_default().hops.insert((1 << 40, 1, 0, 1));
+        let out = NodeOut { frames: vec![(5, forward())], ..NodeOut::default() };
+        m.step(0, &Seen::Other, false, &out, w.node(0).expect("a server up"), &|_| Some(Role::Member));
+    }
+
+    /// `frames`: the same key read in the step from a hand-in may go out on a
+    /// member link, though it came on one before: two lives of one deriver's
+    /// name write the same streams and may make the same key (R4b's `two`).
+    #[test]
+    fn frames_lets_a_hand_in_forward_a_key_that_came_on_a_member_link() {
+        let w = FullWorld::new(FullConfig::SOLO);
+        let mut m = Monitor::default();
+        m.lives.entry(0).or_default().hops.insert((1 << 40, 1, 0, 1));
+        let hand = own(3);
+        let out = NodeOut { frames: vec![(5, forward())], ..NodeOut::default() };
+        m.step(0, &Seen::HandIn { bytes: &hand }, false, &out, w.node(0).expect("a server up"), &|_| {
+            Some(Role::Member)
+        });
+        assert_eq!(m.lives[&0].forwarded.len(), 1);
     }
 }
