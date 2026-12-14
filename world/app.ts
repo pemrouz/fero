@@ -7,14 +7,26 @@
 // row, or the one before on one in ten of those. Client 0 also connects to `orders` whole once
 // its open resolves. Its draws come from a stream of its own, so they never move the client's
 // own seeded bytes.
+//
+// For the client's monitors (client DESIGN 2.16 picks 5, 6 and 8) the app also writes the seed's
+// history: each write with its attempt's stream, slot and number, read from the client's open
+// attempts as its handle is made, and its answer; client 0's callbacks, each with its rows,
+// diff, time and place; and a row read now and then, each tick before the heal with a chance of
+// 50 in 1,000 drawn from a stream of its own, one read at a time, each with the highest version
+// of its row the client had seen. M-inside and M-ryw run here, at each reaction.
 import { type Opened, open } from '../client/src/index.ts'
+import { type Client } from '../client/src/client.ts'
 import { FeroError } from '../client/src/error.ts'
 import { type Ack } from '../client/src/write.ts'
-import { Writer } from '../client/src/codec/num.ts'
+import { Reader, Writer } from '../client/src/codec/num.ts'
 import { putSteps } from '../client/src/codec/change.ts'
 import { putText } from '../client/src/codec/text.ts'
-import { putPosition, readVersionText } from '../client/src/codec/version.ts'
+import { FORMAT } from '../client/src/codec/cursor.ts'
+import { SLOTS, slotOfText } from '../client/src/codec/slot.ts'
+import { type Parts, putPosition, readPosition, readVersionText } from '../client/src/codec/version.ts'
 import { seeded } from '../client/src/world.ts'
+import { type History, Place, type ReadOp, type WriteOp } from './history.ts'
+import { past } from './log.ts'
 import { PARTS } from './wasm.ts'
 
 /** A seeded draw of whole numbers. */
@@ -39,6 +51,51 @@ interface Write {
   readonly handle: { readonly settled: boolean }
   /** Its answer, once its handle's reaction ran: the version of a `done`, or the error's code. */
   answer: { done: true, version: string } | { done: false, code: string } | null
+  /** Its line in the history. */
+  readonly op: WriteOp
+}
+
+/** The row of client 1's partition link on `orders`: `p3`, in group 0. */
+const PART_LINK = 'p3'
+
+/** The block of codes fero acts on by itself, which never reach app code (M-inside). */
+const INSIDE = new Set(['no-leader', 'moved', 'retry', 'end', 'gap', 'stale-attempt', 'empty'])
+
+/**
+ * A cursor's text read as a place: each slot's position. It reads SHAPES 3.3's fields one by one
+ * with the codec's own readers, strictly, as `readCursor` does, but puts each position straight
+ * in the place: a whole link's cursor names 4,096 slots at each callback.
+ */
+export const placeOfCursor = (text: string): Place => {
+  const bytes = new Uint8Array(Buffer.from(text, 'base64url'))
+  const r = new Reader(bytes)
+  if (r.u8() !== FORMAT) throw new Error('a cursor of a format other than 1')
+  r.take(16)
+  r.varintOrBig()
+  const count = r.varintOrBig()
+  if (count > SLOTS) throw new Error(`a cursor of ${count} slots`)
+  const m = new Place()
+  const at: Parts = { epoch: 0, seq: 0 }
+  let last = -1
+  for (let k = 0; k < count; k++) {
+    const slot = r.u16()
+    if (slot >= SLOTS || slot <= last) throw new Error(`a cursor's slot ${slot} after ${last}`)
+    last = slot
+    m.set(slot, readPosition(r, at))
+  }
+  if (r.at !== bytes.length) throw new Error('a cursor with bytes after its slots')
+  return m
+}
+
+/** What the app reads of a whole link's handle. */
+interface Link { readonly value: unknown, readonly cursor: string }
+
+/** A commit as a callback is handed it (client/src/fold.ts's `Commit`). */
+interface Commit {
+  readonly first: boolean
+  readonly time: number | undefined
+  readonly cursor: string
+  readonly diff: readonly { type: string, key: string, row: unknown, prev: unknown, version: string | undefined }[]
 }
 
 /** What a seed's writes came to, for the runner's counts. */
@@ -46,9 +103,25 @@ export interface Tally { writes: number, done: number, refused: number }
 
 export class App {
   readonly #index: number
+  readonly #process: number
   readonly #hosts: string[]
   readonly #resources: readonly string[]
   readonly #draw: Draw
+  /** The reads' own draws, so the writes keep theirs. */
+  readonly #reads: Draw
+  readonly #client: Client
+  readonly #history: History
+  /** The read waiting for its answer, if one is. */
+  #reading: ReadOp | null = null
+  /** Client 0's whole link on `orders`, once made. */
+  #link: Link | null = null
+  /**
+   * Client 1's link on one partition of `orders`, row `p3` (`base`), once made: `flow`'s
+   * partition subscription (selector 2) against the client, for M-flow (C6; 7.2 item 16).
+   */
+  #part: Link | null = null
+  /** The highest version of each row the client has seen: a `done`'s, a `conflict`'s current, a callback entry's. */
+  readonly #seen = new Map<string, Parts>()
   readonly #opened = new Map<string, Opened>()
   /** Opens made whose promise has not settled. */
   #opening = 0
@@ -62,20 +135,31 @@ export class App {
   /** Client 0's connect to `orders`: none yet, made and its first call not yet come, or called. */
   #connect: 'none' | 'made' | 'called' = 'none'
 
-  constructor(index: number, servers: readonly string[], resources: readonly string[], draw: Draw) {
+  constructor(index: number, process: number, servers: readonly string[], resources: readonly string[], draw: Draw, reads: Draw, client: Client, history: History) {
     this.#index = index
+    this.#process = process
     this.#hosts = servers.map((_, k) => servers[(index + k) % servers.length] as string)
     this.#resources = resources
     this.#draw = draw
+    this.#reads = reads
+    this.#client = client
+    this.#history = history
   }
 
-  /** The app's tick: its opens at the first, then a write drawn, none in the heal. */
+  /** The app's tick: its opens at the first, then a write drawn and a read drawn, none in the heal. */
   tick(healing: boolean): void {
     if (!this.#asked) {
       this.#asked = true
       for (const name of this.#resources) this.#open(name)
     }
-    if (healing || !this.#draw.chance(300)) return
+    if (healing) return
+    this.#write()
+    this.#read()
+  }
+
+  /** A write, with a chance of 300 in 1,000. */
+  #write(): void {
+    if (!this.#draw.chance(300)) return
     const name = this.#resources[this.#draw.below(this.#resources.length)] as string
     const part = this.#draw.below(PARTS.length)
     const f = this.#opened.get(name)
@@ -87,24 +171,112 @@ export class App {
       guard = (this.#draw.chance(100) ? known?.before : known?.last) ?? null
     }
     const value = this.#draw.below(1000)
-    const handle = f.set([PARTS[part]], value, guard === null ? undefined : { if: { version: guard } })
-    const w: Write = { resource: name, part, handle, answer: null }
+    const key = PARTS[part] as string
+    const handle = f.set([key], value, guard === null ? undefined : { if: { version: guard } })
+    // Its attempt, made as the handle was: the last of the client's open attempts, unless the
+    // write was refused at issue and made none.
+    const a = handle.settled ? undefined : this.#client.open.at(-1)
+    if (!handle.settled && (a === undefined || a.kind !== 'write' || a.resource !== name || a.key[0] !== key)) {
+      this.fault ??= `world: the write to ${name} row ${key} has no open attempt of its own`
+    }
+    const op = this.#history.invokeWrite({
+      process: this.#process, resource: name, row: key, slot: slotOfText(key), value, guard,
+      stream: a === undefined ? null : a.stream.id, number: a === undefined ? null : a.number,
+    })
+    const w: Write = { resource: name, part, handle, answer: null, op }
     this.#writes.push(w)
     handle.then((ack: Ack) => {
       if (ack.version === undefined) {
-        this.fault ??= `a write to ${name} row ${PARTS[part]} told done with no version`
+        this.fault ??= `a write to ${name} row ${key} told done with no version`
         return
       }
-      w.answer = { done: true, version: ack.version }
-      this.#see(row, ack.version)
+      const text = ack.version
+      const v = readVersionText(text)
+      w.answer = { done: true, version: text }
+      this.#history.answerWrite(op, { done: true, version: v, text })
+      this.#see(row, text)
+      this.#saw(name, key, text)
+      this.#history.timed(() => this.#ryw(name, key, v, text))
     }, (e: unknown) => {
-      if (!(e instanceof FeroError)) {
-        this.fault ??= `a write to ${name} row ${PARTS[part]} failed with no FeroError: ${String(e)}`
-        return
+      if (!this.#inside(e, `a write to ${name} row ${key}`)) return
+      const fe = e as FeroError
+      w.answer = { done: false, code: fe.code }
+      this.#history.answerWrite(op, { done: false, code: fe.code, outcome: fe.outcome })
+      if (fe.code === 'conflict' && fe.current !== undefined) {
+        this.#see(row, fe.current)
+        this.#saw(name, key, fe.current)
       }
-      w.answer = { done: false, code: e.code }
-      if (e.code === 'conflict' && e.current !== undefined) this.#see(row, e.current)
     })
+  }
+
+  /** A read of a row, with a chance of 50 in 1,000, while none waits. */
+  #read(): void {
+    if (this.#reading !== null || !this.#reads.chance(50)) return
+    const name = this.#resources[this.#reads.below(this.#resources.length)] as string
+    const key = PARTS[this.#reads.below(PARTS.length)] as string
+    const f = this.#opened.get(name)
+    if (f === undefined) return
+    const seen = this.#seen.get(`${name}/${key}`)
+    const op = this.#history.invokeRead({ process: this.#process, resource: name, row: key, slot: slotOfText(key), floor: seen === undefined ? null : { ...seen } })
+    this.#reading = op
+    const lens = f.data as Record<string, { get(): Promise<unknown> }>
+    ;(lens[key] as { get(): Promise<unknown> }).get().then((value) => {
+      this.#reading = null
+      this.#history.answerRead(op, { ok: true, value })
+    }, (e: unknown) => {
+      this.#reading = null
+      if (!this.#inside(e, `a read of ${name} row ${key}`)) return
+      this.#history.answerRead(op, { ok: false, code: (e as FeroError).code })
+    })
+  }
+
+  /**
+   * M-inside: a rejection the app reads is a FeroError, its code not of block 140, its outcome
+   * `refused` or `unknown`, its hint a text that is not empty. Gives whether it is one.
+   */
+  #inside(e: unknown, what: string): boolean {
+    if (!(e instanceof FeroError)) {
+      this.fault ??= `monitor: M-inside: client ${this.#process}: ${what} failed with no FeroError: ${String(e)}`
+      return false
+    }
+    if (INSIDE.has(e.code) || (e.outcome !== 'refused' && e.outcome !== 'unknown') || typeof e.hint !== 'string' || e.hint === '') {
+      this.fault ??= `monitor: M-inside: client ${this.#process}: ${what} failed with code ${e.code}, outcome ${e.outcome}, hint ${JSON.stringify(e.hint)}`
+    }
+    return true
+  }
+
+  /**
+   * M-ryw: a write told `done` where a selection here holds its row finds that selection's place
+   * at or past its version, and the whole link's cursor too, as app code reads it.
+   */
+  #ryw(name: string, key: string, v: Parts, text: string): void {
+    const slot = slotOfText(key)
+    const held = this.#client.reads.heldAt(name, slot, key)
+    if (held === null || held.at === null) return
+    if (past(v, held.at)) {
+      this.fault ??= `monitor: M-ryw: client ${this.#process}: a write to ${name} row ${key} told done at ${text}, where the selection holding it is at sequence ${held.at.seq}`
+      return
+    }
+    if (name !== 'orders' || this.#link === null) return
+    let place: Place
+    try {
+      place = placeOfCursor(this.#link.cursor)
+    } catch {
+      return
+    }
+    const at = place.get(slot)
+    if (at === undefined || past(v, at)) {
+      this.fault ??= `monitor: M-ryw: client ${this.#process}: a write to ${name} row ${key} told done at ${text}, where the whole link's cursor is at ${at === undefined ? 'no place' : `sequence ${at.seq}`}`
+    }
+  }
+
+  /** A callback of client 0's whole link: its rows, diff, time and place, in the history. */
+  #callback(name: string, value: unknown, c: Commit): void {
+    const rows = new Map<string, unknown>()
+    for (const k of Object.keys(value as object)) rows.set(k, (value as Record<string, unknown>)[k])
+    const diff = c.diff.map((e) => ({ type: e.type, key: e.key, row: e.row, prev: e.prev, version: e.version }))
+    this.#history.callback({ process: this.#process, resource: name, first: c.first, time: c.time, place: placeOfCursor(c.cursor), rows, diff })
+    for (const e of c.diff) if (e.version !== undefined) this.#saw(name, e.key, e.version)
   }
 
   #open(name: string): void {
@@ -114,7 +286,12 @@ export class App {
       this.#opened.set(name, f)
       if (this.#index === 0 && name === 'orders') {
         this.#connect = 'made'
-        ;(f.data as { connect(fn: () => void): unknown }).connect(() => { this.#connect = 'called' })
+        this.#link = (f.data as { connect(fn: (value: unknown, c: Commit) => void): Link }).connect((value, c) => {
+          this.#connect = 'called'
+          this.#history.timed(() => this.#callback(name, value, c))
+        })
+      } else if (this.#index === 1 && name === 'orders') {
+        this.#part = (f.data as Record<string, { connect(): Link }>)[PART_LINK]?.connect() ?? null
       }
     }, (e: unknown) => {
       this.#opening--
@@ -128,22 +305,38 @@ export class App {
     this.#known.set(row, { last: version, before: k?.last ?? null })
   }
 
+  /** A version of a row the client was handed, for M-mono's floor: the highest kept. */
+  #saw(name: string, key: string, version: string): void {
+    const id = `${name}/${key}`
+    const v = readVersionText(version)
+    const seen = this.#seen.get(id)
+    if (seen === undefined || past(v, seen)) this.#seen.set(id, v)
+  }
+
   /**
    * Whether the last step may have left a reaction to run: an open, a write's answer, or a
    * connect's first call, which the client queues as a microtask once its picture is in.
    */
   started(): boolean {
-    return this.#opening > 0 || this.#connect === 'made' || this.#writes.some((w) => w.answer === null && w.handle.settled)
+    return this.#opening > 0 || this.#connect === 'made' || this.#reading !== null || this.#writes.some((w) => w.answer === null && w.handle.settled)
   }
 
-  /** Every open resolved and every write ended: none to wait for. */
-  settled(): boolean { return this.#opening === 0 && this.#asked && this.#writes.every((w) => w.handle.settled) }
+  /**
+   * Every open resolved, every write ended, no read waits and client 0's whole link is ready:
+   * none to wait for. The link's readiness is C6's (M-finish reads it after the heal): a link
+   * lost late in a seed sends its SUB again, and its picture may still be on its way.
+   */
+  settled(): boolean {
+    return this.#opening === 0 && this.#asked && this.#reading === null && this.#writes.every((w) => w.handle.settled) && this.notReady() === null
+  }
 
   /** What is still open, for a seed that does not settle. */
   unsettled(): string | null {
     if (this.#opening > 0) return `${this.#opening} open not resolved`
+    if (this.#reading !== null) return `a read of ${this.#reading.resource} row ${this.#reading.row} not answered`
     const w = this.#writes.find((x) => !x.handle.settled)
-    return w === undefined ? null : `a write to ${w.resource} row ${PARTS[w.part]} not answered`
+    if (w !== undefined) return `a write to ${w.resource} row ${PARTS[w.part]} not answered`
+    return this.notReady()
   }
 
   /** The writes told `done`, in `full_acked`'s bytes: a name, a row key and a version each. Gives how many. */
@@ -159,6 +352,19 @@ export class App {
       n++
     }
     return n
+  }
+
+  /** Client 0's whole link or client 1's partition link, when it is not ready after the heal: M-finish. */
+  notReady(): string | null {
+    if (this.#index > 1 || !this.#opened.has('orders')) return null
+    const [link, what] = this.#index === 0 ? [this.#link, 'whole link on orders'] : [this.#part, `link on orders row ${PART_LINK}`]
+    if (link === null) return `its ${what} was never made`
+    try {
+      void link.value
+      return null
+    } catch (e) {
+      return `its ${what} is not ready after the heal: ${e instanceof Error ? e.message : String(e)}`
+    }
   }
 
   tally(t: Tally): void {

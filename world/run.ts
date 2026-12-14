@@ -6,9 +6,12 @@
 // product client, each on its step object with its app, or with `--clients rust` the Rust
 // driver's scripted clients, whose seed lines must equal `sim-run full`'s.
 //
-//   node world/run.ts [--config base[,solo]] [--seeds a..b] [--shard i/n] [--clients typescript|rust] [--readers]
+//   node world/run.ts [--config base[,solo]] [--seeds a..b] [--shard i/n] [--clients typescript|rust] [--readers] [--history <dir>]
 //       each seed's line, then `ok world: <config> seeds <a>..<b>, <n> green, <clients> clients`;
 //       a red seed stops its configuration: `FAIL world <config> seed <s> tick <t>: <text>`.
+//       With the TypeScript clients, the client's monitors run at each seed's end (client DESIGN
+//       2.16): over the seed's history, each client's frames and each group's committed log.
+//       `--history <dir>` writes each seed's history there, `<config>-<seed>.jsonl`.
 //   RULE_OFF=<id>[:rust|:ts] node world/run.ts --plant <config> [--seeds a..b] [...]
 //       each seed with every rule on, then with the rule off, to the first red; a planted seed
 //       that stays green runs again planted, and its two lines must be equal (`same-bytes`).
@@ -16,8 +19,9 @@
 //
 // On its error stream it prints the drain measure: a configuration's time a seed (the loop
 // alone, the module built and loaded), and a seed's outside steps, line calls, macrotasks
-// waited, writes, and the main threads' turns, takes and hand-ins. Exit 0 green, 1 red, 2 a command it cannot run.
-import { readFileSync } from 'node:fs'
+// waited, writes, and the main threads' turns, takes and hand-ins, and the share of the time
+// a seed the client's monitors took (inside it). Exit 0 green, 1 red, 2 a command it cannot run.
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { install, seeded, uninstall } from '../client/src/world.ts'
 import { offHits, switchAllOn, switchOff } from '../client/src/rule.ts'
@@ -31,6 +35,9 @@ import { BATCH, ENDED, LEADERSHIP, NOTICES, OPENED, readItems } from './items.ts
 import { ServerApp } from './server-app.ts'
 import type { Tally } from './app.ts'
 import type { Endpoint } from './endpoint.ts'
+import { History } from './history.ts'
+import { Fold, LogFault, readLog } from './log.ts'
+import { MonitorRed, checkSeed } from './monitor.ts'
 import { CLIENT_TICK, CONFIG, CONFIGS, type ConfigName, DELIVER, END, PROJECT, ROOT, START, START_MS, Sim, TURN, type WasmModule, loadModule } from './wasm.ts'
 
 /** Pick 16's order of a take's items: each kind's rank, never falling within one take. */
@@ -51,6 +58,8 @@ export interface Options {
   clients: 'typescript' | 'rust'
   readers: boolean
   plant: ConfigName | null
+  /** Where each seed's history goes, or null. */
+  history: string | null
   /** RULE_OFF, read: the id and which halves it switches off. */
   off: { id: string, rust: boolean, ts: boolean } | null
 }
@@ -72,7 +81,7 @@ export const ledgerIds = (): Set<string> => {
 
 /** The command's options, read; a Usage when they do not read. */
 export const readArgs = (argv: readonly string[], env: Readonly<Record<string, string | undefined>>): Options => {
-  const o: Options = { configs: [...CONFIGS], from: 1, to: 20, shard: null, clients: 'typescript', readers: false, plant: null, off: null }
+  const o: Options = { configs: [...CONFIGS], from: 1, to: 20, shard: null, clients: 'typescript', readers: false, plant: null, history: null, off: null }
   let seeds = false
   const config = (s: string | undefined): ConfigName => {
     if (!(CONFIGS as readonly string[]).includes(s ?? '')) throw new Usage(`no configuration ${s ?? ''}; there are ${CONFIGS.join(', ')}`)
@@ -113,6 +122,11 @@ export const readArgs = (argv: readonly string[], env: Readonly<Record<string, s
         o.plant = config(v)
         k++
         break
+      case '--history':
+        if (v === undefined || v === '') throw new Usage('--history names a folder')
+        o.history = v
+        k++
+        break
       default:
         throw new Usage(`no option ${a ?? ''}`)
     }
@@ -120,6 +134,7 @@ export const readArgs = (argv: readonly string[], env: Readonly<Record<string, s
   o.off = readOff(env['RULE_OFF'], ledgerIds())
   if (o.off !== null && o.plant === null) throw new Usage('RULE_OFF goes with --plant: a plant never runs as a green gate 16')
   if (o.plant !== null && o.off === null) throw new Usage('--plant needs RULE_OFF=<id>[:rust|:ts]')
+  if (o.history !== null && o.clients === 'rust') throw new Usage('--history goes with the TypeScript clients: the Rust stand-in makes no history')
   if (o.plant !== null) {
     o.configs = [o.plant]
     if (!seeds) { o.from = 1; o.to = PLANT_SEEDS }
@@ -164,6 +179,8 @@ interface Counts {
   steps: number, lines: number, waits: number, scripted: number, tally: Tally
   /** The main threads': turns, takes, hand-ins, and lines their fault printers wrote. */
   turns: number, takes: number, handIns: number, faults: number
+  /** The milliseconds the client's monitors took: their reads in the loop and their checks at the end. */
+  monitors: number
   /** The takes' strict read: items read, their bytes, and the items of each kind (an index is a kind). */
   items: number, takeBytes: number, kinds: number[]
 }
@@ -195,7 +212,9 @@ export class Runner {
   #healing = false
   /** The server step running now, for the `turn` monitor. */
   #step: Step | null = null
-  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, takes: 0, handIns: 0, faults: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0) }
+  /** The seed's history, which the TypeScript clients' apps write. */
+  #history = new History()
+  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, takes: 0, handIns: 0, faults: 0, monitors: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0) }
   /** Whether the Rust half's rule is switched off now. */
   #planted = false
 
@@ -311,6 +330,7 @@ export class Runner {
     this.#config = config
     this.#tick = 0
     this.#healing = false
+    this.#history = new History()
     try {
       return await this.#seed(config, BigInt(seed))
     } catch (e) {
@@ -336,6 +356,10 @@ export class Runner {
       this.#step = null
       useMain(null)
       this.#endpoints = []
+      if (this.#o.history !== null) {
+        mkdirSync(this.#o.history, { recursive: true })
+        writeFileSync(path.join(this.#o.history, `${config}-${seed}.jsonl`), this.#history.text())
+      }
     }
   }
 
@@ -348,7 +372,7 @@ export class Runner {
     this.#endpoints = []
     if (this.#o.clients === 'typescript') {
       if (E === null) throw new Error('world: the endpoints are not loaded')
-      for (let c = 0; c < cfg.clients; c++) this.#endpoints.push(new E(this.sim, config, c, seed, this.#now, (p) => { this.#current = p }))
+      for (let c = 0; c < cfg.clients; c++) this.#endpoints.push(new E(this.sim, config, c, seed, this.#now, (p) => { this.#current = p }, this.#history))
     }
     await this.#run()
     this.sim.heal()
@@ -385,8 +409,46 @@ export class Runner {
     if (config === 'base' && this.#o.clients === 'typescript' && handed === 0) throw new Red(`tick ${this.#tick}`, 'monitor: world: no acked write was handed to finish')
     this.sim.acked(w.copy())
     const events = this.sim.finish()
+    if (this.#o.clients === 'typescript') {
+      const t0 = performance.now()
+      try {
+        this.#monitors(config)
+      } finally {
+        this.counts.monitors += this.#history.spent + performance.now() - t0
+      }
+    }
     const c = (k: number): number => this.sim.count(k)
     return `${config} ${seed} ${events} ${this.sim.hash()} heal ${c(0)} crashes ${c(1)} cuts ${c(2)} lost ${c(3)} gains ${c(4)}`
+  }
+
+  /**
+   * The client's monitors at the seed's end (client DESIGN 2.16): each group's committed log,
+   * read after `finish`, the plain fold over it, and every monitor over the history and the
+   * frames. A red names the tick of the line it read, or the seed's last.
+   */
+  #monitors(config: ConfigName): void {
+    const names = CONFIG[config].resources
+    const folds = new Map<string, Fold>()
+    try {
+      for (const name of names) folds.set(name, new Fold([0, 1].map((g) => readLog(name, g, this.sim.log(name, g)))))
+    } catch (e) {
+      if (e instanceof LogFault) throw new Red(`tick ${this.#tick}`, `monitor: log: ${e.message}`)
+      throw e
+    }
+    const ids = [...names, '#sessions'].map((name) => ({ name, id: resourceId(PROJECT, name) }))
+    const nameOf = (id: Uint8Array): string | null => ids.find((x) => x.id.every((b, k) => b === id[k]))?.name ?? null
+    const notReady: { process: number, what: string }[] = []
+    for (const p of this.#endpoints) {
+      const what = p.app.notReady()
+      if (what !== null) notReady.push({ process: p.at, what })
+    }
+    try {
+      checkSeed({ folds, history: this.#history, watches: this.#endpoints.map((p) => p.watch), nameOf, notReady })
+    } catch (e) {
+      if (e instanceof MonitorRed) throw new Red(`tick ${e.tick ?? this.#tick}`, e.message)
+      if (e instanceof LogFault) throw new Red(`tick ${this.#tick}`, `monitor: log: ${e.message}`)
+      throw e
+    }
   }
 
   /**
@@ -411,6 +473,7 @@ export class Runner {
       this.counts.steps++
       this.#now = this.sim.now()
       this.#tick = this.#now - START_MS
+      this.#history.at = this.#tick
       if (s.kind === START || s.kind === TURN) {
         await this.#serverStep(s.kind, s.at)
       } else if (s.kind === DELIVER || s.kind === CLIENT_TICK) {
@@ -553,7 +616,8 @@ const measure = (config: ConfigName, times: readonly number[], ms: number, c: Co
     `outside steps ${per(c.steps - before.steps)}, line calls ${per(c.lines - before.lines)}, macrotasks ${per(c.waits - before.waits)}, ` +
     `writes ${per(t.writes - before.tally.writes)} (done ${per(t.done - before.tally.done)}, refused ${per(t.refused - before.tally.refused)}), ` +
     `scripted frames ${per(c.scripted - before.scripted)}, take items ${per(c.items - before.items)} (${per(c.takeBytes - before.takeBytes)} bytes), ` +
-    `turns ${per(c.turns - before.turns)}, takes ${per(c.takes - before.takes)}, hand-ins ${per(c.handIns - before.handIns)}, fault lines ${per(c.faults - before.faults)}\n`)
+    `turns ${per(c.turns - before.turns)}, takes ${per(c.takes - before.takes)}, hand-ins ${per(c.handIns - before.handIns)}, fault lines ${per(c.faults - before.faults)}, ` +
+    `the client's monitors ${per(c.monitors - before.monitors)} ms\n`)
 }
 
 const snapshot = (c: Counts): Counts => ({ ...c, tally: { ...c.tally }, kinds: [...c.kinds] })
