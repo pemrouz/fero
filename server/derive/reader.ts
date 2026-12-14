@@ -80,35 +80,55 @@ export class Reader {
   #closed = false
   #wake: (() => void) | null = null
   readonly #queued: (s: number, q: number) => void
+  readonly #stopped: (why: Stop) => void
 
   /**
    * Opens one SUB per source group from `cursors` (pick 3). `queued` hears of each change record
-   * queued, its slot and sequence. A cursor past a safe sequence is refused before any SUB.
+   * queued, its slot and sequence; `stopped` hears of the reader's first end at once, so the life
+   * ends while `fn` still runs. A cursor past a safe sequence is refused before any SUB; a SUB that
+   * throws closes those already open before the throw goes on.
    */
-  constructor(o: { feed: Feed, source: Source, cursors: ReadonlyMap<number, bigint>, queued: (s: number, q: number) => void }) {
+  constructor(o: {
+    feed: Feed, source: Source, cursors: ReadonlyMap<number, bigint>,
+    queued: (s: number, q: number) => void, stopped?: (why: Stop) => void,
+  }) {
     this.#feed = o.feed
     this.#queued = o.queued
+    this.#stopped = o.stopped ?? (() => undefined)
     for (const [s, c] of o.cursors) {
       if (!(Number.isInteger(s) && s >= 0 && s < SLOTS)) throw new RangeError(`fero: a cursor at slot ${s}`)
       if (c < 0n || c > BigInt(Number.MAX_SAFE_INTEGER)) throw new RangeError(`fero: a cursor of ${c} at slot ${s}, past any sequence a record holds`)
       if (c > 0n) this.#read.set(s, Number(c))
     }
     const slots = [...this.#read.keys()].sort((a, b) => a - b)
-    for (let g = 0; g < o.source.groups; g++) {
-      const [first, past] = slotsOf(g, o.source.groups)
+    try {
+      this.#subs(o.source, slots)
+    } catch (e) {
+      this.close()
+      throw e
+    }
+  }
+
+  /** One SUB per source group: each is open from its `sub` call, so one that throws is not. */
+  #subs(source: Source, slots: readonly number[]): void {
+    for (let g = 0; g < source.groups; g++) {
+      const [first, past] = slotsOf(g, source.groups)
       const cursor: SlotAt[] = slots.filter((s) => s >= first && s < past).map((s) => ({ slot: s, at: { epoch: 0, seq: this.#read.get(s) as number } }))
       if (cursor.length === 0) cursor.push({ slot: first, at: { epoch: 0, seq: 0 } })
-      const sub = o.feed.fresh()
+      const sub = this.#feed.fresh()
       const w = new Writer(64 + cursor.length * 8)
-      putSub(w, { sub, resource: o.source.id, selector: WHOLE, mode: LOG, group: g, cursor, key: null })
-      this.#open.add(sub)
-      o.feed.sub(w.copy(), {
+      putSub(w, { sub, resource: source.id, selector: WHOLE, mode: LOG, group: g, cursor, key: null })
+      let ended = false
+      this.#feed.sub(w.copy(), {
         batch: (_group, b) => { this.#batch(g, first, past, b) },
         end: (e) => {
+          ended = true
           this.#open.delete(sub)
           this.#halt({ kind: 'end', end: e })
         },
       })
+      // A SUB the server ended inside the call is not open.
+      if (!ended) this.#open.add(sub)
     }
   }
 
@@ -172,7 +192,10 @@ export class Reader {
   }
 
   #halt(why: Stop): void {
-    if (this.#stop === null && !this.#closed) this.#stop = why
+    if (this.#stop === null && !this.#closed) {
+      this.#stop = why
+      this.#stopped(why)
+    }
     this.#poke()
   }
 

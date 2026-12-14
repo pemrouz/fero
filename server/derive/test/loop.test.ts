@@ -401,3 +401,16 @@ test('stop() ends the life, or the pause, starts none and resolves; the old issu
   await go(p, 4)
   assert.equal(p.loop.counts.lives, 1)
 })
+
+test('a SUB that throws closes the life\'s SUBs already open before the throw goes on (pick 3)', async () => {
+  const { Reader } = await import('../reader.ts')
+  const closed: number[] = []
+  let n = 0
+  const feed: Feed = {
+    fresh: () => ++n,
+    sub: () => { if (n === 2) throw new Error('no room') },
+    close: (sub) => { closed.push(sub) },
+  }
+  assert.throws(() => new Reader({ feed, source: { name: SOURCE, id: SRC, groups: 2 }, cursors: new Map(), queued: () => undefined }), /no room/)
+  assert.deepEqual(closed, [1], 'the first SUB is closed, the one that threw is not')
+})
