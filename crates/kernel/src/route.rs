@@ -28,9 +28,16 @@
 //! Since S7a (server/DESIGN.md 2.9, as built at S7) a call is routed by its
 //! path's slot: judged alone at the leader, after the asks that came
 //! before it, its `ASK` kept until a take hands it up as kind 2; forwarded
-//! once or refused as a write is. A root call is dropped until S7b. A
-//! handed-in write's answer goes up as kind 9 with its number in the run,
-//! never on a link, and a call's end carries its value or its reason.
+//! once or refused as a write is. A handed-in write's answer goes up as
+//! kind 9 with its number in the run, never on a link, and a call's end
+//! carries its value or its reason.
+//!
+//! Since S7b (server/DESIGN.md 2.9, as built at S7b) a root call, whose
+//! path holds no row step, is taken at once on any server where its
+//! resource is open: no group judges it and it is never forwarded. It
+//! goes up as kind 2 as a path call does, and its end, a hand-in of group
+//! "none", is answered at once (`line.rs`). An own call from the line is
+//! routed as a client's, so a handler's nested call needs nothing more.
 
 use alloc::vec::Vec;
 
@@ -140,12 +147,16 @@ impl Node {
         // 3. A bare mark goes by the output slot it carries, as a write by
         // its partition's slot (since S5a); the judge takes one since stage
         // M's M2. A call goes by its path's slot, its row key's first step
-        // (since S7a); a root call, with no row step, is dropped until S7b.
+        // (since S7a); a root call, with no row step, is taken here at once
+        // (since S7b).
         let parts = a.parts();
         let slot = match (a.kind, &parts) {
             (AskKind::Call, _) => match a.rows.slot(MASK) {
                 Some(slot) => slot,
-                None => return,
+                None => {
+                    self.take_root(number, link, flags, body, a.ask, owed);
+                    return;
+                }
             },
             (_, Some(p)) => match &p.item {
                 Item::Write(w) => w.change.slot(MASK),
@@ -210,12 +221,7 @@ impl Node {
     ) {
         self.judge(judge, out);
         judge.clear();
-        let mut msg = Vec::with_capacity(body.len() + 6);
-        msg.push(ASK);
-        msg.push(flags);
-        put_u32(&mut msg, len32(body).expect("kernel: an ask's body fits its length field"));
-        msg.extend_from_slice(body);
-        self.ups.insert((reply.link, reply.ask), (number, msg));
+        self.ups.insert((reply.link, reply.ask), (number, whole_ask(flags, body)));
         let call = CallAsk {
             reply,
             stream: a.stream,
@@ -228,6 +234,17 @@ impl Node {
         let r = self.resources.get_mut(&number).expect("kernel: a resource routed to is open");
         r.groups[ix(u32::from(group))].g.step(&mut r.chunks, Input::Call(call), &mut self.fx);
         self.answers(number, out);
+    }
+
+    /// A root call of resource `number`, from `link` (server/DESIGN.md
+    /// 2.9, as built at S7b, "A root call"): taken at once, on any server,
+    /// with no group and no leader. It is kept by its link and ask number,
+    /// with whether its answer owes field 12, until its end of group "none"
+    /// or a close; its whole `ASK` message waits with the calls to go up,
+    /// after its resource's kind 10.
+    fn take_root(&mut self, number: u64, link: u32, flags: u8, body: &[u8], ask: u64, owed: bool) {
+        self.roots.insert((link, ask), (number, owed));
+        self.going.push((number, link, ask, whole_ask(flags, body)));
     }
 
     /// The answers the last group step of resource `number` gave, out:
@@ -451,6 +468,17 @@ impl Node {
     }
 }
 
+/// An `ASK` message whole, as kind 2 carries it: its verb, its flags, its
+/// body's length and its body.
+fn whole_ask(flags: u8, body: &[u8]) -> Vec<u8> {
+    let mut msg = Vec::with_capacity(body.len() + 6);
+    msg.push(ASK);
+    msg.push(flags);
+    put_u32(&mut msg, len32(body).expect("kernel: an ask's body fits its length field"));
+    msg.extend_from_slice(body);
+    msg
+}
+
 /// Whether `msg`, one whole message, fits a frame alone: a frame's body is
 /// at most the cap (SHAPES 7.1).
 pub(crate) fn fits(msg: &[u8]) -> bool {
@@ -460,7 +488,7 @@ pub(crate) fn fits(msg: &[u8]) -> bool {
 /// A hand-in's reason, a value, as an `ANSWER`'s field 9, a text: its text
 /// when it is one, else an empty text (2.9, as built at S7, "In Node", item
 /// 7). The value was read strictly by the hand-in's reader.
-fn reason(value: &[u8]) -> &str {
+pub(crate) fn reason(value: &[u8]) -> &str {
     match value.split_first() {
         Some((&TEXT, rest)) => Reader::new(rest).text().unwrap_or(""),
         _ => "",
@@ -476,7 +504,7 @@ const _: () = assert!(SPLIT == 2048 && SLOTS == 4096);
 
 /// An answer of `code` to ask `ask`, every other field empty: stage 0,
 /// method table version 0 (SHAPES 7.5 `ANSWER`).
-fn said<'a>(ask: u64, code: u8) -> Said<'a> {
+pub(crate) fn said<'a>(ask: u64, code: u8) -> Said<'a> {
     Said {
         ask,
         stage: 0,

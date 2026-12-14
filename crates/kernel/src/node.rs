@@ -380,6 +380,11 @@ pub struct Node {
     /// has gone, and an answer that leaves first takes one out (since
     /// S7a).
     pub(crate) going: Vec<(u64, u32, u64, Vec<u8>)>,
+    /// Each root call taken and not yet answered: its resource, and
+    /// whether its answer owes field 12, by its link and ask number. No
+    /// group holds it; its end comes as a hand-in of group "none" (since
+    /// S7b).
+    pub(crate) roots: BTreeMap<(u32, u64), (u64, bool)>,
     /// N18's off form alone: batches to copy at the take, by their place.
     pub(crate) later: Vec<(u64, flow::RingAt)>,
     /// What each link was handed, and where `flow`'s bytes lie in it.
@@ -446,6 +451,7 @@ impl Node {
             hand_marks: Vec::new(),
             ups: BTreeMap::new(),
             going: Vec::new(),
+            roots: BTreeMap::new(),
             later: Vec::new(),
             outs: BTreeMap::new(),
         }

@@ -19,8 +19,8 @@
 //!   that fails gets `wrong-cluster` alone; a write at the leader is judged
 //!   there, its batch proposed at the step's end and its answer sent at its
 //!   commit; each write goes to the group its slot names; a root call is
-//!   dropped (until S7b), and a bare mark goes by the slot it carries
-//!   (since S5a).
+//!   taken with no answer until its end (since S7b), and a bare mark goes
+//!   by the slot it carries (since S5a).
 //! - N-relay: a client's write to a group another server leads is
 //!   forwarded once on that server's member link, and its answer comes
 //!   back under the client's own ask number; a relayed `moved` keeps its
@@ -1118,13 +1118,14 @@ fn n_route_each_write_goes_to_the_group_its_slot_names() {
     t.done();
 }
 
-/// A root call is dropped until S7b. Since S5a a bare mark goes by the output
+/// A root call is taken at once, with no answer until its end (since S7b;
+/// N-call's rows). Since S5a a bare mark goes by the output
 /// slot it carries, as a write by its partition's: judged in the group its
 /// slot names when this copy leads it, refused at once when no leader is
 /// known, and forwarded once when another is (server/DESIGN.md 2.10, as
 /// built at S5a, "In Node", item 6).
 #[test]
-fn n_route_a_call_is_dropped_and_a_bare_mark_goes_by_its_slot() {
+fn n_route_a_root_call_is_taken_and_a_bare_mark_goes_by_its_slot() {
     let mut t = T::cluster();
     t.gain(0, 1);
     t.client(1);
@@ -3420,6 +3421,11 @@ fn call(ask: u64, g: u16, number: u64) -> Vec<u8> {
 
 /// A call as [`call`], on stream `stream`.
 fn call_on(ask: u64, g: u16, stream: u64, number: u64) -> Vec<u8> {
+    call_in(NAME, ask, g, stream, number)
+}
+
+/// A call as [`call_on`], of resource `name`.
+fn call_in(name: &'static str, ask: u64, g: u16, stream: u64, number: u64) -> Vec<u8> {
     let p = part(g);
     let mut path = Vec::new();
     wire::change::put_key(&mut path, &[Step::Text(&p), Step::Text("r")], &[]);
@@ -3427,7 +3433,7 @@ fn call_on(ask: u64, g: u16, stream: u64, number: u64) -> Vec<u8> {
         ask,
         kind: AskKind::Call,
         resource: [0; 16],
-        check: Some(Check { name: NAME, version: 1, incarnation: 0 }),
+        check: Some(Check { name, version: 1, incarnation: 0 }),
         stream,
         number,
         floor: 0,
@@ -3453,8 +3459,13 @@ fn call_on(ask: u64, g: u16, stream: u64, number: u64) -> Vec<u8> {
 /// then each of `numbers` a whole-row set of `["<a partition of g>",
 /// "h<n>"]` to the int n.
 fn hand_in(g: u16, link: u32, ask: u64, outcome: Outcome<'_>, numbers: &[u64]) -> Vec<u8> {
+    hand_in_of(id(), g, link, ask, outcome, numbers)
+}
+
+/// A hand-in as [`hand_in`], of the resource of id `resource`.
+fn hand_in_of(resource: [u8; 16], g: u16, link: u32, ask: u64, outcome: Outcome<'_>, numbers: &[u64]) -> Vec<u8> {
     let mut b = Vec::new();
-    let head = Head { resource: id(), group: g, link, ask };
+    let head = Head { resource, group: g, link, ask };
     put_hand_in(&mut b, &head, outcome, u64::try_from(numbers.len()).unwrap());
     let p = part(g);
     for &n in numbers {
@@ -3880,7 +3891,8 @@ fn n_call_an_own_ask_and_a_hand_in_in_one_call_1() {
 }
 
 /// Call 1's faults since S7a: a hand-in naming a resource not open, group
-/// 2, flags that are not 0, and group "none" until S7b. Each panics after
+/// 2, and flags that are not 0; since S7b, a hand-in of group "none" for a
+/// call Node does not keep, and one that does not read. Each panics after
 /// its record, the input whole as the step's one event.
 #[test]
 fn n_call_a_hand_in_s_faults_panic_after_their_record() {
@@ -3894,17 +3906,15 @@ fn n_call_a_hand_in_s_faults_panic_after_their_record() {
         b[16] = 2;
         b
     };
-    let none = {
-        let mut b = Vec::new();
-        put_hand_in(&mut b, &Head::of_no_group(9, 0), Outcome::Ended(&int(1)), 0);
-        b
-    };
+    let none = root_end(9, 0, Outcome::Ended(&int(1)));
+    let goes = root_end(9, 0, Outcome::Goes);
     let mut flagged = hand_entry(&hand_in(0, 9, 0, Outcome::Goes, &[]));
     flagged[5] = 1;
-    let rows: [(Vec<u8>, &str); 4] = [
+    let rows: [(Vec<u8>, &str); 5] = [
         (hand_entry(&other), "a resource not open"),
         (hand_entry(&two), "group 2"),
-        (hand_entry(&none), "S7b"),
+        (hand_entry(&none), "which Node does not keep"),
+        (hand_entry(&goes), "does not read"),
         (flagged, "flags 0x1"),
     ];
     for (n, (bad, says)) in rows.iter().enumerate() {
@@ -3915,4 +3925,194 @@ fn n_call_a_hand_in_s_faults_panic_after_their_record() {
         tape::put_event(&mut want, &tape::Event::HandIn(bad));
         assert_eq!(grew, want, "row {n}: the step's one event is the hand-in, whole");
     }
+}
+
+// N-call, S7b (server/DESIGN.md 2.9, as built at S7b): a root call taken at
+// once on any server, its end of group "none" answered at once; an own call
+// of the line taken at its leader and handed up on local link 0 with bit
+// 31; and the two rows S7a's recheck asked for.
+
+/// Node's name for local link 0: bit 31 set.
+const LOCAL: u32 = 1 << 31;
+
+/// SHAPES 11.7's `threw`.
+const THREW: u8 = 56;
+
+/// A root call of method `m`, its argument the int 7, of resource `name`:
+/// ask `ask` on its link, in stream `stream` with number 0, with a check
+/// that passes, and a path of no step. The whole `ASK` message.
+fn root_call(ask: u64, name: &'static str, stream: u64) -> Vec<u8> {
+    let head = AskHead {
+        ask,
+        kind: AskKind::Call,
+        resource: [0; 16],
+        check: Some(Check { name, version: 1, incarnation: 0 }),
+        stream,
+        number: 0,
+        floor: 0,
+        copy: 0,
+        call_id: 1,
+        time_left: 1000,
+        before: 0,
+        stage: 0,
+        path: NO_PATH,
+        count: 0,
+    };
+    let mut out = Vec::new();
+    let at = begin_ask(&mut out, &head);
+    put_call(&mut out, "m", &int(7));
+    end_message(&mut out, at, 0).unwrap();
+    wire::ask::ask(out[1], &out[6..], &mut Keys::new()).expect("a root call reads strictly");
+    out
+}
+
+/// A root call's end: one hand-in of group "none" for the call `ask` on
+/// `link`, with no change.
+fn root_end(link: u32, ask: u64, outcome: Outcome<'_>) -> Vec<u8> {
+    let mut b = Vec::new();
+    put_hand_in(&mut b, &Head::of_no_group(link, ask), outcome, 0);
+    b
+}
+
+/// An own ask's entry in call 1: local link 0, then the whole message.
+fn own_entry(message: &[u8]) -> Vec<u8> {
+    [&0u32.to_le_bytes()[..], message].concat()
+}
+
+#[test]
+fn n_call_a_root_call_is_taken_at_once_and_its_end_answered_at_once() {
+    let mut t = T::cluster();
+    t.client(9);
+    // This copy leads nothing, and the resource is not held yet.
+    let c = root_call(0, NAME, 5);
+    assert_eq!(t.messages(9, &c), [], "taken, with no group and no leader: no answer until its end");
+    assert!(!t.out.wake, "nothing to hand up before its resource's kind 10");
+    assert_eq!(t.proposed(), [], "no group logs it");
+    t.raft(0, Fact::Committed { index: 0 });
+    t.raft(1, Fact::Committed { index: 0 });
+    assert!(t.out.wake, "the kind 10 and the call wait: the main thread is woken");
+    assert_eq!(t.ups(), [Up::Kind(10), Up::Call(9, c)], "after its kind 10, the link and the whole ASK message");
+    assert_eq!(t.ups(), [], "a root call goes up once");
+    // Its end, of group "none": answered at once, done, with the value and
+    // field 12, since its check was owed.
+    assert_eq!(t.line1(&hand_entry(&root_end(9, 0, Outcome::Ended(&int(8))))), 1);
+    assert_eq!(t.ends(), [ended(9, 0, int(8))]);
+    assert_eq!(t.sent(), [a(9, 0, DONE).hints(NONE).sent()], "with field 12");
+    assert_eq!(t.proposed(), [], "no group logs its end");
+    // A second ends with a throw: `threw` and its reason.
+    assert_eq!(t.messages(9, &root_call(1, NAME, 5)), []);
+    assert!(t.out.wake, "a root call taken wakes the main thread once its kind 10 has gone");
+    assert_eq!(t.ups().len(), 1);
+    let threw = text("boom");
+    assert_eq!(t.line1(&hand_entry(&root_end(9, 1, Outcome::Refused { code: THREW, reason: &threw }))), 1);
+    assert_eq!(t.ends(), [End { link: 9, ask: 1, code: THREW, result: None, reason: Some("boom".into()) }]);
+    t.done();
+}
+
+#[test]
+fn n_call_an_own_call_goes_up_on_local_link_0_with_bit_31_and_ends_as_kind_9() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.held();
+    // A root call of the line, a handler's call on its root lens: taken at
+    // once, up with Node's name for the local link, ended as kind 9.
+    let root = root_call(0, NAME, 6);
+    assert_eq!(t.line1(&own_entry(&root)), 1);
+    assert_eq!(t.ups(), [Up::Call(LOCAL, root)]);
+    assert_eq!(t.line1(&hand_entry(&root_end(LOCAL, 0, Outcome::Ended(&int(8))))), 1);
+    assert_eq!(t.out.frames, [], "an own ask's answer goes on no link");
+    assert_eq!(t.ups(), [Up::Own(a(0, 0, DONE).hints(ME_0))], "number 0, on local link 0, with field 12");
+    // A path call of the line, at the leader of its group.
+    let c = call_on(1, 0, 6, 1);
+    assert_eq!(t.line1(&own_entry(&c)), 1);
+    assert_eq!(t.place(0, 1), []);
+    assert_eq!(t.ups(), [Up::Call(LOCAL, c)]);
+    // Its run's hand-in names that link: its write's answer comes up on it
+    // with its number, and the call's end as an own ask's, number 0.
+    assert_eq!(t.line1(&hand_entry(&hand_in(0, LOCAL, 1, Outcome::Ended(&int(9)), &[1]))), 1);
+    assert_eq!(t.place(0, 2), [], "nothing on a link");
+    assert_eq!(t.ups(), [Up::Hand(LOCAL, 1, 1, a(LOCAL, 1, DONE).version(2)), Up::Own(a(0, 1, DONE).hints(ME_0))]);
+    t.done();
+}
+
+#[test]
+fn n_call_a_close_drops_a_root_call_kept() {
+    let mut t = T::cluster();
+    t.held();
+    t.client(9);
+    assert_eq!(t.messages(9, &root_call(0, NAME, 5)), []);
+    t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
+    assert_eq!(t.sent(), [], "dropped with no answer");
+    assert_eq!(t.ups(), [], "and it never goes up");
+    // Its end now names a call Node does not keep: the caller's fault.
+    let end = hand_entry(&root_end(9, 0, Outcome::Ended(&int(1))));
+    let (said, _) = fault(&mut t, NodeIn::Line(LineCall::HandIn(&end)));
+    assert!(said.contains("which Node does not keep"), "{said}");
+}
+
+/// The ask-number check is per link (S7a's "In Node", item 9): a second
+/// link's call may carry a number at or below the first link's; its link
+/// stays up and its call is taken. Asked for by S7a's recheck.
+#[test]
+fn n_call_ask_numbers_rise_per_link_not_across_links() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.held();
+    for link in [9, 10, 11] {
+        t.client(link);
+    }
+    let (first, below, same) = (call(5, 0, 1), call_on(3, 0, 6, 1), call_on(5, 0, 7, 1));
+    assert_eq!(t.messages(9, &first), []);
+    assert_eq!(t.place(0, 1), []);
+    assert_eq!(t.messages(10, &below), [], "a number below the first link's: the link stays up");
+    assert_eq!(t.place(0, 2), []);
+    assert_eq!(t.messages(11, &same), [], "the first link's own number: the link stays up");
+    assert_eq!(t.place(0, 3), []);
+    assert_eq!(t.ups(), [Up::Call(9, first), Up::Call(10, below), Up::Call(11, same)], "each call taken");
+    t.done();
+}
+
+/// A close takes the queued kind 9 of its own runs alone: a second
+/// resource's run's kind 9 and an own ask's, queued before and after the
+/// one it drops, stay, in their order. Asked for by S7a's recheck.
+#[test]
+fn n_call_a_close_keeps_another_resource_s_queued_kind_9_and_an_own_ask_s_in_order() {
+    const OTHER: &str = "totals";
+    let other = resource_id("shop", OTHER);
+    let mut t = T::cluster();
+    assert_eq!(t.open(OTHER), 2);
+    let raft = |t: &mut T, resource: [u8; 16], fact: Fact<'_>| t.step(NodeIn::Raft { resource, group: 0, fact });
+    for r in [id(), other] {
+        raft(&mut t, r, Fact::Gained { term: 1, tail: &[], first: 0 });
+        raft(&mut t, r, Fact::Committed { index: 0 });
+        t.step(NodeIn::Raft { resource: r, group: 1, fact: Fact::Committed { index: 0 } });
+    }
+    assert_eq!(items(&t.take(1 << 16)).iter().filter(|i| i.0 == 10).count(), 2);
+    let commit = |t: &mut T, resource: [u8; 16], index: u64| {
+        raft(t, resource, Fact::Appended { index, term: 1 });
+        raft(t, resource, Fact::Committed { index });
+    };
+    t.client(9);
+    // A call of each resource, each taken at its group 0.
+    let (mine, theirs) = (call(0, 0, 1), call_in(OTHER, 1, 0, 6, 1));
+    assert_eq!(t.messages(9, &[&mine[..], &theirs].concat()), []);
+    commit(&mut t, id(), 1);
+    commit(&mut t, other, 1);
+    assert_eq!(t.ups(), [Up::Call(9, mine), Up::Call(9, theirs)]);
+    // Queued in this order: the second resource's run's write, the first's,
+    // then an own write to the second resource.
+    assert_eq!(t.line1(&hand_entry(&hand_in_of(other, 0, 9, 1, Outcome::Goes, &[1]))), 1);
+    commit(&mut t, other, 2);
+    assert_eq!(t.line1(&hand_entry(&hand_in(0, 9, 0, Outcome::Goes, &[1]))), 1);
+    commit(&mut t, id(), 2);
+    // With no check: field 3 names the resource, and no field 12 comes back.
+    let own = W { check: None, resource: other, stream: 7, ..w(3, 0, 1) };
+    assert_eq!(t.line1(&entry(0, &own)), 1);
+    commit(&mut t, other, 3);
+    t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
+    let got = t.ups();
+    assert_eq!(got.len(), 2, "the closed resource's run's kind 9 goes, and only it: {got:?}");
+    assert!(matches!(got[0], Up::Hand(9, 1, 1, _)), "the second resource's run's first: {got:?}");
+    assert!(matches!(&got[1], Up::Own(x) if x.ask == 3 && x.code == DONE), "then the own ask's: {got:?}");
+    t.done();
 }

@@ -26,12 +26,18 @@
 //! holds hand-ins, each an entry of verb 0, flags 0, its length and SHAPES
 //! 10.2's bytes, each into the group it names; and a take hands each call
 //! a group took up as kind 2, last, once its resource's kind 10 has gone.
+//!
+//! As built at S7b (server/DESIGN.md 2.9, as built at S7b): a hand-in of
+//! group "none" is a root call's end, read strictly and answered at once
+//! on the call's link; a close drops the root calls Node keeps.
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use wire::answer::{Answer as Said, DONE};
 use wire::ask::ask as read_ask;
 use wire::frame::{flags_named, ASK};
+use wire::hand::Outcome;
 use wire::num::{ix, ix64, len64, put_u16, put_u32, put_varint};
 use wire::tape::Event;
 use wire::version::put_position;
@@ -40,7 +46,7 @@ use wire::Reader;
 use crate::chunks::Chunks;
 use crate::input::Input;
 use crate::node::{made, resource_id, Node, NodeOut, Resource, LOCAL, SPLIT};
-use crate::route::LAYOUT;
+use crate::route::{reason, said, LAYOUT};
 
 /// SHAPES 10.3's item kinds Node makes at S3b, and kind 9 since S5a.
 const CALL: u8 = 2;
@@ -219,7 +225,8 @@ impl Node {
         let id: [u8; 16] = bytes.get(..16).and_then(|b| b.try_into().ok()).expect(short);
         let group = u16::from_le_bytes(bytes.get(16..18).and_then(|b| b.try_into().ok()).expect(short));
         if id == [0; 16] && group == 0 {
-            not_built("HandIn of group \"none\", a root call's end,", "S7b");
+            self.root_end(bytes, out);
+            return;
         }
         let number = *self.ids.get(&id).expect(
             "kernel: a hand-in naming a resource not open is the caller's fault (server/DESIGN.md 2.9, as built at S7)",
@@ -231,6 +238,32 @@ impl Node {
         let r = self.resources.get_mut(&number).expect("kernel: an id names an open resource");
         r.groups[ix(u32::from(group))].g.step(&mut r.chunks, Input::HandIn(bytes), &mut self.fx);
         self.answers(number, out);
+    }
+
+    /// A root call's end, a hand-in of group "none" (2.9, as built at
+    /// S7b, "A root call"): read strictly, then answered at once on the
+    /// call's link, with field 12 when its check was owed: `done` with the
+    /// value, or the code with its reason, as a path call's end is.
+    fn root_end(&mut self, bytes: &[u8], out: &mut NodeOut) {
+        let mut keys = core::mem::take(&mut self.keys);
+        let h = wire::hand::read(bytes, &mut keys).unwrap_or_else(|r| {
+            panic!("kernel: a hand-in of group \"none\" that does not read is the caller's fault (SHAPES 10.2): {r:?}")
+        });
+        self.keys = keys;
+        let (link, ask) = (h.head().link, h.head().ask);
+        let (number, owed) = self.roots.remove(&(link, ask)).unwrap_or_else(|| {
+            panic!(
+                "kernel: the end of root call {ask} on link {link}, which Node does not keep, is the caller's fault \
+                 (server/DESIGN.md 2.9, as built at S7b)"
+            )
+        });
+        self.going.retain(|g| (g.1, g.2) != (link, ask));
+        let answer = match h.outcome() {
+            Outcome::Refused { code, reason: value } => Said { reason: Some(reason(value)), ..said(ask, code) },
+            Outcome::Ended(value) => Said { result: Some(value), ..said(ask, DONE) },
+            Outcome::Goes => panic!("kernel: wire's strict read refuses a hand-in of group \"none\" with outcome 0"),
+        };
+        self.answer_with(link, &answer, owed.then_some(number), out);
     }
 
     /// Call 8, an open: the resource's number, made the first time its
@@ -265,6 +298,7 @@ impl Node {
         self.relays.closed(number);
         self.leads.retain(|l| l.resource != number);
         self.ups.retain(|_, (n, _)| *n != number);
+        self.roots.retain(|_, (n, _)| *n != number);
         self.going.retain(|g| g.0 != number);
         self.drop_hand_answers(number);
         self.flow_close(number);
