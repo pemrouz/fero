@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { Red, Runner, readArgs } from '../run.ts'
-import { type SeedTrace, HEADER, events, firstDifference, readTrace, segments, tapeCalls, writeTrace } from '../tape.ts'
+import { type SeedTrace, CALL_KINDS, HEADER, events, firstDifference, readTrace, segments, tapeCalls, writeTrace } from '../tape.ts'
 import { ROOT, loadModule, modulePath } from '../wasm.ts'
 
 const wasm = modulePath()
@@ -102,6 +102,34 @@ test('tape-calls holds the calls made to the tape: one missing, one other or one
     assert.match(tapeCalls(0, [more, ...tapes.slice(1)], calls, zero()) ?? '', /: event \d+, a call of kind 14, after the \d+ calls made$/)
     const lacking = calls.map((l, k) => (k === 0 ? [...l, { kind: 11, body: new Uint8Array([1]) }] : l))
     assert.match(tapeCalls(0, tapes, lacking, zero()) ?? '', /calls made and \d+ on the tape: call \d+, of kind 11, is not there$/)
+  } finally {
+    r.close()
+  }
+})
+
+test('tape-calls names the life whose calls differ, on a base tape with more than one life', async () => {
+  const r = new Runner(module, readArgs(['--clients', 'rust'], {}))
+  try {
+    let found = false
+    for (let seed = 1; seed <= 30 && !found; seed++) {
+      await r.seed('base', seed)
+      const trace = r.tapes.trace as SeedTrace
+      for (const [s, t] of trace.entries()) {
+        if (t.tapes.length < 2) continue
+        const calls = r.tapes.calls(s)
+        const second = t.tapes[1] as Uint8Array
+        const call = events(second).find((e) => CALL_KINDS.has(e.kind))
+        if (call === undefined) continue
+        found = true
+        assert.equal(tapeCalls(s, t.tapes, calls, zero()), null)
+        const at = call.bytes.byteOffset - second.byteOffset
+        const cut = Uint8Array.from([...second.subarray(0, at), ...second.subarray(at + call.bytes.length)])
+        const red = tapeCalls(s, [t.tapes[0] as Uint8Array, cut, ...t.tapes.slice(2)], calls, zero()) ?? ''
+        assert.match(red, new RegExp(`^monitor: tape-calls: server ${s} life 2: `))
+        break
+      }
+    }
+    assert.ok(found, 'no base seed of the first 30 has a server with a second life that took a call')
   } finally {
     r.close()
   }
