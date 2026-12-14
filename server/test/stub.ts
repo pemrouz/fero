@@ -45,7 +45,10 @@ export class Script implements Line {
   short = 0
   /** A read's answer, its bytes, as Node would put them in the room (the deriver page's 6.4, R4a); none by default. */
   answer: (res: number, q: ReadQuery) => Uint8Array = () => new Uint8Array(0)
+  /** Called at each call before anything else: a test sets it to refuse a call outside a server's step, as the world does. */
+  guard: (call: string) => void = () => {}
   handIn(buf: Uint8Array, len: number): number {
+    this.guard('handIn')
     const own = ownAsks(buf.subarray(0, len))
     this.calls.push({ call: 'handIn', len, own })
     return own.length - this.short
@@ -53,31 +56,33 @@ export class Script implements Line {
   /** The own asks of every hand-in, in order. */
   own(): Own[] { return this.calls.flatMap((c) => (c.call === 'handIn' ? c.own : [])) }
   take(buf: Uint8Array): number {
+    this.guard('take')
     this.calls.push({ call: 'take' })
     const t = this.takes.shift()
     if (t === undefined) return 0
     buf.set(t)
     return t.length
   }
-  sub(body: Uint8Array): number { this.calls.push({ call: 'sub', body: body.slice() }); return 0 }
+  sub(body: Uint8Array): number { this.guard('sub'); this.calls.push({ call: 'sub', body: body.slice() }); return 0 }
   drainTape(): number { this.calls.push({ call: 'other', name: 'drainTape' }); return 0 }
   read(res: number, q: ReadQuery, buf: Uint8Array): number {
+    this.guard('read')
     this.calls.push({ call: 'read', res, q })
     const b = this.answer(res, q)
     if (b.length > buf.length) return 0
     buf.set(b)
     return b.length
   }
-  listen(res: number, on: boolean, fields: FieldList | null): void { this.calls.push({ call: 'listen', res, on, fields }) }
-  open(name: string, opts: Uint8Array): number { this.calls.push({ call: 'open', name, opts: opts.slice() }); return this.#next++ }
-  close(res: number): void { this.calls.push({ call: 'close', res }) }
+  listen(res: number, on: boolean, fields: FieldList | null): void { this.guard('listen'); this.calls.push({ call: 'listen', res, on, fields }) }
+  open(name: string, opts: Uint8Array): number { this.guard('open'); this.calls.push({ call: 'open', name, opts: opts.slice() }); return this.#next++ }
+  close(res: number): void { this.guard('close'); this.calls.push({ call: 'close', res }) }
   /** The names of the calls taken, in order. */
   names(): string[] { return this.calls.map((c) => c.call) }
 }
 
 /** Puts a world binding `bound` and a scripted line in place; gives the line and what takes them away. */
-export const scripted = (bound: (name: string) => boolean = () => true): { line: Script, done: () => void } => {
-  install({ now: () => 1_700_000_000_000, fill: seeded(1n), binds: bound })
+export const scripted = (bound: (name: string) => boolean = () => true, now: () => number = () => 1_700_000_000_000): { line: Script, done: () => void } => {
+  install({ now, fill: seeded(1n), binds: bound })
   const line = new Script()
   installLine(line)
   return { line, done: () => { uninstallLine(); uninstall() } }

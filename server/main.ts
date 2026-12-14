@@ -78,6 +78,17 @@ interface Res {
   handles: number
 }
 
+/** Where fresh sub numbers start: app code may give its own local readers any number below. */
+export const FRESH_BASE = 2 ** 31
+
+/** What a step's start ticks: a deriver's runner. */
+export interface Ticker {
+  /** Gives whether the tick moved something that may leave app code a reaction to run. */
+  tick(now: number): boolean
+  /** When it next needs a tick, or null. */
+  due(): number | null
+}
+
 /** A group's key in the leadership table. */
 const groupKey = (g: Group): string => `${Array.from(g.id, (b) => b.toString(16).padStart(2, '0')).join('')}:${g.group}`
 
@@ -103,13 +114,15 @@ export class Main {
   readonly counts = { handIns: 0, asks: 0, answers: 0 }
   /** Whether the step may have left app code a promise reaction to run. */
   #reacting = false
-  /** The highest sub number made in this life, and the subs this life closed (the deriver page's 6.4, R4a pick 3). */
+  /** The highest sub number made in this life, and the subs closed since the last whole turn (the deriver page's 6.4, R4a pick 3). */
   #lastSub = 0
-  readonly #closed = new Set<number>()
+  /** Each closed sub, with the count of take loops begun when it closed. */
+  readonly #closed = new Map<number, number>()
+  #loops = 0
   /** Who waits for the next turn whose takes gave bytes (R4a pick 4). */
   #takers: (() => void)[] = []
-  /** What each `finish()` ticks with the step's time: each deriver's runner. */
-  readonly #tickers = new Set<(now: number) => void>()
+  /** What each step's `begin()` ticks with the step's time: each deriver's runner. */
+  readonly #tickers = new Set<Ticker>()
   /** One line for the deriver's prints; the shell's, else the error stream. */
   readonly say: (line: string) => void
 
@@ -148,9 +161,30 @@ export class Main {
    * The step's end: the client's tick and, when it asked, its drain; one hand-in when the step
    * left own asks; the main thread then waits for its wake.
    */
+  /**
+   * A step's start, before its turn: each ticker ticked with the step's time. A tick that moved
+   * something, a deriver's pause ended, may have left app code a reaction to run in the step.
+   */
+  begin(): void {
+    const now = mono()
+    for (const t of this.#tickers) if (t.tick(now)) this.#reacting = true
+  }
+
+  /** How many tickers tick at each step's start. */
+  get ticking(): number { return this.#tickers.size }
+
+  /** The earliest time a ticker wants a step, or null: a shell that steps a server only on a wake gives one then. */
+  due(): number | null {
+    let at: number | null = null
+    for (const t of this.#tickers) {
+      const d = t.due()
+      if (d !== null && (at === null || d < at)) at = d
+    }
+    return at
+  }
+
   finish(): void {
     const now = mono()
-    for (const t of this.#tickers) t(now)
     const c = this.#client
     if (c !== null) {
       c.tick(now)
@@ -193,11 +227,14 @@ export class Main {
 
   #takeAll(): void {
     const l = line()
+    const loop = ++this.#loops
     let took = false
     for (let n = l.take(this.#room); n > 0; n = l.take(this.#room)) {
       took = true
       for (const it of readItems(this.#room, n)) this.#item(it)
     }
+    // A sub closed before this loop began: whatever Node held for it has come by now (R4a pick 3).
+    for (const [sub, at] of this.#closed) if (at < loop) this.#closed.delete(sub)
     if (!took || this.#takers.length === 0) return
     const t = this.#takers
     this.#takers = []
@@ -320,19 +357,19 @@ export class Main {
   /** Settles at the end of the next turn whose takes gave bytes. */
   nextTake(): Promise<void> { return new Promise((ok) => { this.#takers.push(ok) }) }
 
-  /** Ticks `t` at each `finish()` with the step's time, until the function given back is called. */
-  ticker(t: (now: number) => void): () => void {
+  /** Ticks `t` at each step's `begin()`, until the function given back is called. */
+  ticker(t: Ticker): () => void {
     this.#tickers.add(t)
     return () => { this.#tickers.delete(t) }
   }
 
-  /** A sub number no subscription of this life holds: one above the highest made. */
-  fresh(): number { return this.#lastSub + 1 }
+  /** A sub number no subscription of this life holds: one above the highest made, from 2^31 up, so app code may number its own below. */
+  fresh(): number { return Math.max(this.#lastSub, FRESH_BASE) + 1 }
 
-  /** Closes local reader `sub` (call 3, an END of code `ended`); anything that still names it is dropped. */
+  /** Closes local reader `sub` (call 3, an `END` of code `end`, as the client's own close); anything that still names it is dropped. */
   unsub(sub: number): void {
     if (!this.#readers.delete(sub)) return
-    this.#closed.add(sub)
+    this.#closed.set(sub, this.#loops + 1)
     const w = new Writer(16)
     putEnd(w, { sub, code: END_ENDED, where: null, earliest: null })
     line().sub(w.copy())
@@ -370,7 +407,6 @@ export class Main {
     if (message[0] !== SUB || message.length < MESSAGE_HEAD) throw new Error('fero: a local reader takes one SUB message')
     const s = readSub(message.subarray(MESSAGE_HEAD))
     if (this.#readers.has(s.sub)) throw new Error(`fero: sub ${s.sub} is already a reader's`)
-    if (this.#closed.has(s.sub)) throw new Error(`fero: sub ${s.sub} was closed in this life`)
     line().sub(message)
     this.#readers.set(s.sub, { reader, resource: s.resource, group: s.group })
     if (s.sub > this.#lastSub) this.#lastSub = s.sub

@@ -101,6 +101,16 @@ const serve = (name: string, o: Readonly<Record<string, unknown>>): Promise<Serv
   return ready.then(() => handleOf(m, name))
 }
 
+/** Each server handle this process gave out, and whether it is still live: for `derive()`, which takes only those. */
+const handles = new WeakMap<object, { readonly name: string, readonly main: Main, live: () => boolean }>()
+
+/** The name of a server handle this process gave out on main thread `m` and has not destroyed, else null. */
+export const serverName = (h: unknown, m: Main): string | null => {
+  if (h === null || typeof h !== 'object') return null
+  const x = handles.get(h)
+  return x !== undefined && x.main === m && x.live() ? x.name : null
+}
+
 /** A server's handle of `name` on main thread `m`. */
 const handleOf = (m: Main, name: string): ServerOpened => {
   m.hold(name)
@@ -117,7 +127,7 @@ const handleOf = (m: Main, name: string): ServerOpened => {
     const r = c.write(holder, path, type, value, opts)
     return (r instanceof FeroError ? ended(name, false, r) : r) as Handle<Ack>
   }
-  return {
+  const h: ServerOpened = {
     name,
     set: (path, value, opts) => write(path, 'update', value, opts),
     remove: (path, opts) => write(path, 'remove', undefined, opts),
@@ -135,4 +145,6 @@ const handleOf = (m: Main, name: string): ServerOpened => {
       return Promise.resolve(true)
     },
   }
+  handles.set(h, { name, main: m, live: () => !gone })
+  return h
 }
