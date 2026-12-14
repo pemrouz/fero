@@ -19,6 +19,11 @@
 // `#sessions`, and once its opens of `orders` resolve writes its own rows there, `r<n>.<life>`
 // set to the life, `x<n>.<life>` set to 1, then `r<n>.<life>` removed, each to end `done`; a
 // deriving server's life calls `derive(orders, totals, fn)` once both opens resolve.
+//
+// Since R4c (its pick 3), in `behind`, `cut` and `cut-one`: each life of server 0, once its `fn`
+// has run 4 records, stops its deriver and writes 64 rows of `orders` one at a time, `b<n>.<life>.<k>`
+// set to `k`, each to end `done`; then in the two cut rows has the world cut `orders`' log, and
+// calls `derive()` again at once.
 import { fero, type ServerOpened } from '../server/open.ts'
 import { type Main } from '../server/main.ts'
 import { FeroError } from '../client/src/error.ts'
@@ -31,8 +36,23 @@ import { putSteps } from '../client/src/codec/change.ts'
 import { putPosition, readVersionText } from '../client/src/codec/version.ts'
 import { PARTS } from './wasm.ts'
 import { derive } from '../server/derive/index.ts'
-import { type Runner } from '../server/derive/derive.ts'
+import { type Entry, type Runner } from '../server/derive/derive.ts'
 import { type Derivation, GROUPS, NAME, SOURCE, TARGET } from './derive.ts'
+import { type Pause } from './wasm.ts'
+
+/** R4c's pick 3: the records `fn` runs in a life before its pause, and the rows the pause writes. */
+export const PAUSE_AFTER = 4
+export const PAUSE_ROWS = 64
+
+/** What a life's deriver does in the world: whether it derives, its pause, and the world's cut it asks for. */
+export interface Deriving {
+  readonly d: Derivation
+  readonly derives: boolean
+  readonly pause: Pause | null
+  readonly cut: (name: string) => void
+  /** The records `fn` runs in a life before its pause, if not `PAUSE_AFTER`. */
+  readonly after?: number
+}
 
 /** The resource a server life writes its own rows to: no client reads it whole. */
 export const OWN = 'totals'
@@ -77,8 +97,15 @@ export class ServerApp {
   readonly #derives: boolean
   readonly #handles = new Map<string, ServerOpened>()
   #runner: Runner | null = null
+  /** Every runner of the life, the one a pause stopped too (count d of R4c's pick 8). */
+  readonly runners: Runner[] = []
+  /** R4c's: the life's pause, or null; whether it has begun; the world's cut. */
+  readonly #pause: Pause | null
+  readonly #after: number
+  #paused = false
+  readonly #cut: ((name: string) => void) | null
 
-  constructor(at: number, main: Main, resources: readonly string[], solo: boolean, sessions: boolean, life = 1, deriving: { d: Derivation, derives: boolean } | null = null) {
+  constructor(at: number, main: Main, resources: readonly string[], solo: boolean, sessions: boolean, life = 1, deriving: Deriving | null = null) {
     this.at = at
     this.#main = main
     this.#resources = resources
@@ -88,6 +115,9 @@ export class ServerApp {
     this.#own = sessions && !solo && resources.includes(OWN)
     this.#derivation = sessions ? deriving?.d ?? null : null
     this.#derives = this.#derivation !== null && deriving?.derives === true
+    this.#pause = this.#derives && at === 0 ? deriving?.pause ?? null : null
+    this.#cut = deriving?.cut ?? null
+    this.#after = deriving?.after ?? PAUSE_AFTER
   }
 
   /** The life's start: the opens. */
@@ -145,13 +175,47 @@ export class ServerApp {
   #derive(): void {
     const d = this.#derivation as Derivation
     const target = this.#handles.get(TARGET) as ServerOpened
+    const inner = d.fn(this.at, this.#main, target)
+    let ran = 0
+    // R4c's pick 3: the life's pause, once fn has run its records.
+    const fn = this.#pause === null ? inner : async (e: Entry): Promise<void> => {
+      await inner(e)
+      if (++ran !== this.#after || this.#paused) return
+      this.#paused = true
+      this.#stopAndWrite()
+    }
     try {
-      this.#runner = derive(this.#handles.get(SOURCE), target, d.fn(this.at, this.#main, target), { name: NAME })
+      this.#runner = derive(this.#handles.get(SOURCE), target, fn, { name: NAME })
+      this.runners.push(this.#runner)
     } catch (e) {
       // The deriver's fault, which the runner reads after the open monitor: an open resolved too
       // soon (open.2 off) also makes derive() throw, and the open monitor names the cause.
       d.fault ??= `monitor: world: server ${this.at}: derive() threw ${e instanceof FeroError ? e.code : String(e)}`
     }
+  }
+
+  /**
+   * R4c's pick 3: the deriver stopped, then the pause's rows written one at a time, each after the
+   * last's answer; then the world's cut in the two cut rows, and the deriver again.
+   */
+  #stopAndWrite(): void {
+    void this.#runner?.stop()
+    const h = this.#handles.get(SOURCE) as ServerOpened
+    let k = 0
+    const next = (): void => {
+      if (k === PAUSE_ROWS) {
+        if (this.#pause !== 'behind') this.#cut?.(SOURCE)
+        this.#derive()
+        return
+      }
+      k++
+      const row = `b${this.at}.${this.#life}.${k}`
+      const handle = h.set([row], k)
+      this.#track(row, 'done', handle, SOURCE)
+      // A refusal is the open monitor's red, by #track.
+      handle.then(next, () => {})
+    }
+    next()
   }
 
   /** The life's deriver, with its main thread, or null. */

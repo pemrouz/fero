@@ -7,7 +7,7 @@
 // driver's scripted clients, whose seed lines must equal `sim-run full`'s.
 //
 //   node world/run.ts [--config base[,solo]] [--seeds a..b] [--shard i/n] [--clients typescript|rust] [--readers]
-//                     [--every <n|off>] [--again] [--keep <dir>] [--digests] [--history <dir>]
+//                     [--every <n|off>] [--again] [--keep <dir>] [--digests] [--history <dir>] [--reach]
 //       each seed's line, then `ok world: <config> seeds <a>..<b>, <n> green, <clients> clients`;
 //       a red seed stops its configuration: `FAIL world <config> seed <s> tick <t>: <text>`.
 //       Every seed's tapes and journals are read after `finish` by `tape-read` and `tape-calls`
@@ -20,6 +20,9 @@
 //       With the TypeScript clients, the client's monitors run at each seed's end (client DESIGN
 //       2.16): over the seed's history, each client's frames and each group's committed log.
 //       `--history <dir>` writes each seed's history there, `<config>-<seed>.jsonl`.
+//       A configuration with a deriver prints `reach <config>: a <n>, ...`, the deriver page's 5.3
+//       counts summed over its seeds (R4c's pick 8); with `--reach`, a count its row needs at 0
+//       fails the run, `FAIL reach <config>: ...`.
 //   RULE_OFF=<id>[:rust|:ts] node world/run.ts --plant <config> [--seeds a..b] [...]
 //       each seed with every rule on, then with the rule off, to the first red; a planted seed
 //       that stays green runs again planted, and its two lines must be equal (`same-bytes`).
@@ -50,7 +53,9 @@ import type { Endpoint } from './endpoint.ts'
 import { History } from './history.ts'
 import { Fold, LogFault, readLog } from './log.ts'
 import { type Final, MonitorRed, behindOf, checkSeed, flowOf } from './monitor.ts'
-import { DeriveRed, Derivation, GROUPS } from './derive.ts'
+import { DeriveRed, Derivation, GROUPS, type Reach, livesOf } from './derive.ts'
+import { FeroError } from '../client/src/error.ts'
+import type { Client } from '../client/src/client.ts'
 import { CLIENT_TICK, CONFIG, CONFIGS, type ConfigName, DELIVER, END, PROJECT, ROOT, START, START_MS, Sim, TURN, type WasmModule, loadModule, modulePath } from './wasm.ts'
 
 /** Pick 16's order of a take's items: each kind's rank, never falling within one take. */
@@ -77,6 +82,8 @@ export interface Options {
   off: { id: string, rust: boolean, ts: boolean } | null
   /** R4's: the tapes' digest spacing (null: they record nothing), `--again`, `--keep`'s folder, `--digests`. */
   every: number | null, again: boolean, keep: string | null, digests: boolean
+  /** R4c's `--reach`: a count of 5.3 at 0 fails the run. */
+  reach: boolean
 }
 
 /** RULE_OFF=<id>[:rust|:ts], read; the id must be the ledger's. */
@@ -96,7 +103,7 @@ export const ledgerIds = (): Set<string> => {
 
 /** The command's options, read; a Usage when they do not read. */
 export const readArgs = (argv: readonly string[], env: Readonly<Record<string, string | undefined>>): Options => {
-  const o: Options = { configs: [...CONFIGS], from: 1, to: 20, shard: null, clients: 'typescript', readers: false, plant: null, history: null, off: null, every: 1, again: false, keep: null, digests: false }
+  const o: Options = { configs: [...CONFIGS], from: 1, to: 20, shard: null, clients: 'typescript', readers: false, plant: null, history: null, off: null, every: 1, again: false, keep: null, digests: false, reach: false }
   let seeds = false
   const config = (s: string | undefined): ConfigName => {
     if (!(CONFIGS as readonly string[]).includes(s ?? '')) throw new Usage(`no configuration ${s ?? ''}; there are ${CONFIGS.join(', ')}`)
@@ -132,6 +139,9 @@ export const readArgs = (argv: readonly string[], env: Readonly<Record<string, s
         break
       case '--readers':
         o.readers = true
+        break
+      case '--reach':
+        o.reach = true
         break
       case '--plant':
         o.plant = config(v)
@@ -207,6 +217,8 @@ interface Server {
   numbers: Map<string, number>, opened: Set<number>
   /** The tick of the life's last turn. */
   lastTurn: number
+  /** The life's `#groups` joins sent and not yet answered (count f of R4c's pick 8). */
+  joinsOut: number
 }
 
 /** The server step running now, as the `turn` monitor reads its line calls. */
@@ -261,6 +273,9 @@ export class Runner {
   #lag: string | null = null
   /** The seed's deriver record, in a configuration with a deriver and the TypeScript clients (R4b). */
   #derivation: Derivation | null = null
+  /** R4c's: lives that crashed with a join out, this seed; the last green seed's reach counts. */
+  #crashedJoins = 0
+  reach: Reach | null = null
   readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, monitors: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0) }
   /** Whether the Rust half's rule is switched off now. */
   #planted = false
@@ -391,6 +406,7 @@ export class Runner {
     this.#healing = false
     this.#history = new History()
     this.#lag = null
+    this.reach = null
     this.#derivation = this.#o.clients === 'typescript' && CONFIG[config].derivers.length > 0 ? new Derivation(() => this.#now) : null
     try {
       return await this.#seed(config, BigInt(seed))
@@ -436,7 +452,8 @@ export class Runner {
     this.sim.begin(config, seed)
     this.tapes.begin(this.sim, cfg.servers)
     this.#now = this.sim.now()
-    this.#servers = Array.from({ length: cfg.servers }, (_, at): Server => ({ at, life: 0, fill: null, due: null, main: null, app: null, numbers: new Map(), opened: new Set(), lastTurn: -1 }))
+    this.#servers = Array.from({ length: cfg.servers }, (_, at): Server => ({ at, life: 0, fill: null, due: null, main: null, app: null, numbers: new Map(), opened: new Set(), lastTurn: -1, joinsOut: 0 }))
+    this.#crashedJoins = 0
     this.#apps = []
     const E = this.#endpointClass
     this.#endpoints = []
@@ -511,8 +528,14 @@ export class Runner {
     }
     try {
       checkSeed({ folds, history: this.#history, watches: this.#endpoints.map((p) => p.watch), nameOf: nameOf(config), notReady, finals })
-      // R4b's pick 7: the D-monitors.
-      this.#derivation?.check(folds.get('orders') as Fold, folds.get('totals') as Fold, this.#groupsLogs())
+      // R4b's pick 7: the D-monitors; R4c's pick 8, the reach counts.
+      const d = this.#derivation
+      if (d !== null) {
+        const totals = folds.get('totals') as Fold
+        d.check(folds.get('orders') as Fold, totals, this.#groupsLogs(), this.#running())
+        const lives = this.#apps.reduce((n, a) => n + a.runners.reduce((m, r) => m + livesOf(r).lives, 0), 0)
+        this.reach = { a: this.sim.count(5), d: Math.max(lives - 1, 0), f: this.#crashedJoins, i: d.stops === 0 ? this.sim.count(6) : 0, ...d.reach(totals) }
+      }
     } catch (e) {
       if (e instanceof MonitorRed) throw new Red(`tick ${e.tick ?? this.#tick}`, e.message)
       if (e instanceof LogFault) throw new Red(`tick ${this.#tick}`, `monitor: log: ${e.message}`)
@@ -537,6 +560,14 @@ export class Runner {
     return this.#lag === null
   }
 
+  /** Whether a deriver of a server's life runs: made, and not stopped for good by `expired` (R4c's pick 6). */
+  #running(): boolean {
+    return this.#servers.some((s) => {
+      const r = s.app?.deriving()?.runner
+      return r !== undefined && livesOf(r).expired === 0
+    })
+  }
+
   /** `#groups`' two logs as server 0 holds them. */
   #groupsLogs(): Uint8Array[] {
     return [0, 1].map((g) => this.sim.log(GROUPS, g))
@@ -548,7 +579,7 @@ export class Runner {
     const folds = this.#folds(this.#config)
     const runners = this.#servers.flatMap((s) => { const x = s.app?.deriving() ?? null; return x === null ? [] : [x] })
     try {
-      return d.behind(folds.get('orders') as Fold, folds.get('totals') as Fold, this.#groupsLogs(), runners)
+      return d.behind(folds.get('orders') as Fold, folds.get('totals') as Fold, this.#groupsLogs(), runners, this.#running())
     } catch (e) {
       if (e instanceof LogFault) throw new Red(`tick ${this.#tick}`, `monitor: log: ${e.message}`)
       throw e
@@ -635,7 +666,49 @@ export class Runner {
       } else {
         throw new Error(`world: an outside step of kind ${s.kind}`)
       }
+      this.#derived()
     }
+  }
+
+  /** R4c's picks 5 and 6: D-lost and D-stop after each outside step. */
+  #derived(): void {
+    const d = this.#derivation
+    if (d === null) return
+    try {
+      d.step((name, g, from) => this.sim.committed(name, g, from), (at) => this.#servers[at]?.app?.deriving()?.runner ?? null)
+    } catch (e) {
+      if (e instanceof DeriveRed) throw new Red(`tick ${this.#tick}`, e.message)
+      throw e
+    }
+  }
+
+  /**
+   * A server life's client, seen by the world (R4c's pick 7 and count f): each bare mark as it
+   * goes, and each `#groups` join until it is answered.
+   */
+  #spied(c: Client, s: Server, d: Derivation): Client {
+    const mark = c.mark.bind(c)
+    c.mark = (at, stream, slot, number) => {
+      const h = mark(at, stream, slot, number)
+      if (!(h instanceof FeroError)) d.sent(s.at, stream.id, slot, number)
+      return h
+    }
+    const write = c.write.bind(c)
+    c.write = (at, steps, type, value, opts, given) => {
+      const h = write(at, steps, type, value, opts, given)
+      if ((at as { name?: unknown }).name === GROUPS && typeof (h as { then?: unknown } | null)?.then === 'function') {
+        s.joinsOut++
+        const off = (): void => { s.joinsOut-- }
+        ;(h as PromiseLike<unknown>).then(off, off)
+      }
+      return h
+    }
+    return c
+  }
+
+  /** R4c's pick 4: the world cuts a resource's log, and the deriver record takes its floors. */
+  #cut(name: string): void {
+    this.#derivation?.cut(this.sim.cut(name))
   }
 
   /** A client's fault, or its app's, is red. */
@@ -700,11 +773,17 @@ export class Runner {
     s.numbers = new Map()
     s.opened = new Set()
     s.lastTurn = -1
+    // Count f: the life before ended by a crash with a join out.
+    if (s.joinsOut > 0) this.#crashedJoins++
+    s.joinsOut = 0
     const d = this.#derivation
-    const say = d === null ? {} : { say: (line: string) => { d.says.push(line) } }
-    const main = new Main({ founding: { voters: cfg.servers }, print: () => { this.counts.faults++ }, ...say, ...(this.#makeClient === null ? {} : { client: this.#makeClient }) })
+    const say = d === null ? {} : { say: (line: string) => { d.said(s.at, line) } }
+    const make = this.#makeClient
+    const client = make === null ? {} : { client: d === null ? make : (o: Parameters<MakeClient>[0]) => this.#spied(make(o), s, d) }
+    const main = new Main({ founding: { voters: cfg.servers }, print: () => { this.counts.faults++ }, ...say, ...client })
     s.main = main
-    s.app = new ServerApp(s.at, main, cfg.resources, cfg.servers === 1, this.#o.clients === 'typescript', s.life, d === null ? null : { d, derives: cfg.derivers.includes(s.at) })
+    const deriving = d === null ? null : { d, derives: cfg.derivers.includes(s.at), pause: cfg.pause ?? null, cut: (name: string) => { this.#cut(name) }, ...(cfg.after === undefined ? {} : { after: cfg.after }) }
+    s.app = new ServerApp(s.at, main, cfg.resources, cfg.servers === 1, this.#o.clients === 'typescript', s.life, deriving)
     this.#apps.push(s.app)
     useMain(main)
     s.app.start()
@@ -773,6 +852,20 @@ const measure = (config: ConfigName, times: readonly number[], ms: number, c: Co
     `the client's monitors ${per(c.monitors - before.monitors)} ms\n`)
 }
 
+/** R4c's pick 8: the rows 5.3 names, each with its own count beside (a) to (e). */
+const REACH_ROWS: Readonly<Partial<Record<ConfigName, keyof Reach | null>>> = { crash: 'f', two: null, behind: 'i', cut: 'g', 'cut-one': 'h' }
+
+/** 5.3's counts of a run, on the error stream; with `--reach`, a count of its row at 0 fails it. Gives whether it holds. */
+const reached = (config: ConfigName, sum: Reach, judge: boolean): boolean => {
+  process.stderr.write(`reach ${config}: ${(Object.keys(sum) as (keyof Reach)[]).map((k) => `${k} ${sum[k]}`).join(', ')}\n`)
+  if (!judge || !(config in REACH_ROWS)) return true
+  const own = REACH_ROWS[config] ?? null
+  const zero = (['a', 'b', 'c', 'd', 'e', ...(own === null ? [] : [own])] as (keyof Reach)[]).filter((k) => sum[k] === 0)
+  if (zero.length === 0) return true
+  console.log(`FAIL reach ${config}: ${zero.map((k) => `(${k})`).join(', ')} at 0`)
+  return false
+}
+
 const snapshot = (c: Counts): Counts => ({ ...c, tally: { ...c.tally }, kinds: [...c.kinds] })
 
 /** The command: gate 16's run, or a plant's. Gives the exit code. */
@@ -834,6 +927,7 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
     const times: number[] = []
     const again = o.again ? new Again(config) : null
     let red = false, green = 0
+    const sum: Reach | null = CONFIG[config].derivers.length > 0 && o.clients === 'typescript' ? { a: 0, b: 0, c: 0, d: 0, e: 0, f: 0, g: 0, h: 0, i: 0 } : null
     for (const run of o.again ? againOrder(seeds) : seeds.map((seed) => ({ seed, again: false, filler: false }))) {
       const seed = run.seed
       try {
@@ -845,6 +939,8 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
         if (same !== null) throw new Red('at its end', same)
         if (run.again || run.filler) continue
         green++
+        const got = r.reach
+        if (sum !== null && got !== null) for (const k of Object.keys(sum) as (keyof Reach)[]) sum[k] += got[k]
         console.log(line)
         if (o.digests) console.log(`trace ${config} ${seed} ${r.tapes.digest}`)
         firsts.set(`${config} ${seed}`, { line, digest: r.tapes.digest })
@@ -860,6 +956,10 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
       }
     }
     measure(config, times, performance.now() - started, r.counts, before)
+    if (sum !== null && !red && !reached(config, sum, o.reach)) {
+      red = true
+      code = 1
+    }
     process.stderr.write(o.every === null ? `tape ${config}: off, tape-read and tape-calls do not run\n` : tapeLine(config, r.tapes.counts, tapes))
     const ok = `ok world: ${config} seeds ${range}, ${green} green, ${o.clients} clients${o.readers ? ', readers' : ''}${o.again ? ', again' : ''}`
     // With `--again` the ok lines wait for the second process.

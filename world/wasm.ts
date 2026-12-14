@@ -12,12 +12,22 @@ import { fileURLToPath } from 'node:url'
 /** The repo's root. */
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
-/** The configurations, by their index in the module (0 `base`, 1 `solo`, 2 `derive`, 3 `crash`, 4 `two`). */
-export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two'] as const
+/**
+ * The configurations, by their index in the module (0 `base`, 1 `solo`, 2 `derive`, 3 `crash`,
+ * 4 `two`, 5 `behind`, 6 `cut`, 7 `cut-one`).
+ */
+export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two', 'behind', 'cut', 'cut-one'] as const
 export type ConfigName = typeof CONFIGS[number]
 
+/**
+ * What a deriver's server life does to fall behind (the deriver's page 6.4, R4c's pick 3): stop
+ * its deriver, write rows past `flow`'s ring and start it again, with the world's cut of the
+ * source's log between, and in `cut` a wait.
+ */
+export type Pause = 'behind' | 'cut' | 'cut-one'
+
 /** What each configuration is (the world's `FullConfig`; server/DESIGN.md 2.1, 5.1). */
-export const CONFIG: Record<ConfigName, { servers: number, clients: number, resources: readonly string[], scripted: boolean, derivers: readonly number[] }> = {
+export const CONFIG: Record<ConfigName, { servers: number, clients: number, resources: readonly string[], scripted: boolean, derivers: readonly number[], pause?: Pause, after?: number }> = {
   base: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [] },
   solo: { servers: 1, clients: 1, resources: ['orders'], scripted: false, derivers: [] },
   // The deriver's page 5.1 and 6.4 (R4b's picks 2 and 8): `base` with a deriver on server 0, that
@@ -25,7 +35,16 @@ export const CONFIG: Record<ConfigName, { servers: number, clients: number, reso
   derive: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0] },
   crash: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0] },
   two: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0, 1] },
+  // R4c's picks 2 and 3: `derive` with server 0's pause (and an 8 KB ring, the Rust half's);
+  // `cut` with server 1's deriver too.
+  behind: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], pause: 'behind' },
+  cut: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0, 1], pause: 'cut' },
+  // R4c's amendment 1: `cut-one` pauses after 16 records, not 4.
+  'cut-one': { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], pause: 'cut-one', after: 16 },
 }
+
+/** One group's cut of a log (R4c's pick 4): its number, its cut index, each slot's last sequence up to it. */
+export interface Cut { readonly group: number, readonly index: number, readonly at: ReadonlyMap<number, number> }
 
 /** The servers' addresses, by server number. */
 export const ADDRESSES = ['s0', 's1', 's2'] as const
@@ -95,6 +114,8 @@ interface Exports {
   full_trace(server: number, lives: number, every: number, len: number): number
   full_every(n: number): void
   full_log(len: number, group: number): number
+  full_cut(len: number): number
+  full_committed(len: number, group: number, from: number): number
   p2_panic_ptr(): number
   p2_panic_len(): number
 }
@@ -233,5 +254,36 @@ export class Sim {
     const out = this.output()
     if (out.length !== n) throw new Error(`world: full_log gave ${n} and filled ${out.length}`)
     return out.slice()
+  }
+
+  /** The world cuts each group's log of resource `name` as a reader below the ring sees it (R4c's pick 4). */
+  cut(name: string): Cut[] {
+    const n = this.x.full_cut(this.input(new TextEncoder().encode(name))) >>> 0
+    const out = this.output()
+    if (out.length !== n) throw new Error(`world: full_cut gave ${n} and filled ${out.length}`)
+    const dv = new DataView(out.buffer, out.byteOffset, out.byteLength)
+    const cuts: Cut[] = []
+    for (let at = 0; at < n;) {
+      const group = dv.getUint16(at, true)
+      const index = Number(dv.getBigUint64(at + 2, true))
+      const count = dv.getUint32(at + 10, true)
+      at += 14
+      const slots = new Map<number, number>()
+      for (let k = 0; k < count; k++, at += 10) slots.set(dv.getUint16(at, true), Number(dv.getBigUint64(at + 2, true)))
+      cuts.push({ group, index, at: slots })
+    }
+    return cuts
+  }
+
+  /**
+   * One group's committed batches from index `from`, as the copy with the highest commit index on
+   * its disk holds them (R4c's pick 5), copied, with that commit index.
+   */
+  committed(name: string, group: number, from: number): { commit: number, batches: Uint8Array } {
+    const n = this.x.full_committed(this.input(new TextEncoder().encode(name)), group, from) >>> 0
+    const out = this.output()
+    if (out.length !== n || n < 8) throw new Error(`world: full_committed gave ${n} and filled ${out.length}`)
+    const commit = Number(new DataView(out.buffer, out.byteOffset, 8).getBigUint64(0, true))
+    return { commit, batches: out.slice(8) }
   }
 }
