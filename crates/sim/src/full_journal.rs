@@ -232,6 +232,19 @@ mod tests {
         assert_eq!(*j.cell, [addr(j.bytes().as_ptr()), 0]);
     }
 
+    /// A trap between a restart and its first row reads the journal through the cell, so a bare
+    /// segment moves the cell too: its length holds the header, and its address is the buffer's.
+    #[test]
+    fn the_cell_follows_a_bare_segment() {
+        let mut j = Journal::default();
+        j.segment(1, [7; 16]);
+        assert!(len64(j.bytes()) > 0);
+        assert_eq!(*j.cell, [addr(j.bytes().as_ptr()), len64(j.bytes())]);
+        j.put([1; 16], 0, 1, b"a");
+        j.segment(2, [7; 16]);
+        assert_eq!(*j.cell, [addr(j.bytes().as_ptr()), len64(j.bytes())]);
+    }
+
     /// The `journal` check: a pointer names the rows of its batches, side
     /// by side, and 0 when it has none.
     #[test]
