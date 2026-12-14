@@ -4,7 +4,9 @@ The kernel's path, KernelPath, run by the page's stage D reading ([the page](../
 
 **In short: the run does not pass the reading as it is written.** One line fails. The reading's point 3 wants the count of call asks judged a repeat to be 0 in every seed, and it is not 0. Every other condition reads as the reading wants. Nothing was changed after the run to turn that line: the reading, the count and these files are as they came. What the count is made of is below ("Point 3"). Whether the record can be taken with it is not the builder's call.
 
-**When.** 2026-12-07, from 23:06:02 to 23:34:53 UTC: 1,731 seconds, at commit `9f1adfa`, the tree clean. One box with 4 cores, shared with other work; the load average was 0.56 at the start and 3.92 at the end. Rust 1.97.0, x86_64. 3 sweep processes.
+**Run again after two reviews (2026-12-14).** The first run was on 2026-12-07, at commit `9f1adfa`. Two reviews of it found tests missing and claims too wide, and the page's frame got three additions, each written before its code ([the page](../../README.md), the frame's (m), (n) and (o)): a second count beside the first, of the copies of a call a leader took; two checks more in `lead-cover`; and reading E11 as the record reads it. The record was then run again whole, and these files take the place of the first run's. Every line the first run wrote came again, byte for byte, but the 18 `repeats` lines and the three `repeats` verdicts, which now hold the second count *(checked: a diff of each file with the first run's)*. The second count is 0 in every seed. The verdict is the same: point 3 is not met as it is written.
+
+**When.** From 2026-12-13, 23:35:29, to 2026-12-14, 00:15:36 UTC: 2,407 seconds, at commit `0f45c32c`, in a clean copy of that commit's tree. One box with 4 cores, shared with other work (the gates of the same code ran beside it for its first part); the load average was 2.80 at the start and 2.92 at the end. Rust 1.97.0, x86_64. 3 sweep processes. The first run: 2026-12-07, from 23:06:02 to 23:34:53 UTC, 1,731 seconds, at commit `9f1adfa`.
 
 **The command.**
 
@@ -36,7 +38,7 @@ It ended `FAILED leader-path`, exit 1. `lead-cover` failed three times, each tim
 
 | File | What it holds |
 |---|---|
-| [runs.txt](runs.txt) | per option: the scripts' failing line, their last line and the line that reads them; per configuration its `sweep`, `order` and `repeats` lines; the sweep's `ok` line and the `repeats` verdict; then the deep sweep's, each line with `deep:` before it |
+| [runs.txt](runs.txt) | per option: the scripts' failing line, their last line and the line that reads them; per configuration its `sweep`, `order` and `repeats` lines, the last with both counts; the sweep's `ok` line and the `repeats` verdict; then the deep sweep's, each line with `deep:` before it |
 | [cover.txt](cover.txt) | per option: the 31 minima, the monitors' line and the cover's last line |
 | [plants.txt](plants.txt) | for the pick, one line per rule id the kernel switches off (33) with each part of its row, one line for each of s01, s02 and s13, the count of the page's plants, T4 and the plants' `ok` line; for the control, s01, s02 and its `ok` line |
 | [path.txt](path.txt) | the cost behind a call, per option |
@@ -67,11 +69,13 @@ The reading says: this world sends no copy of a call a leader took, so the count
 
 **The count** *(measured: runs.txt, the `repeats` lines)*:
 
-| Run | Call asks judged a repeat | In seeds | By configuration (the first such seed) |
-|---|---|---|---|
-| `kag-c0`, 8,000 seeds | 90 | 87 | `calls` 2 (628), `lag` 60 (18), `links` 28 (33) |
-| `ka-c0`, 8,000 seeds | 62 | 62 | `base` 1 (406), `calls` 1 (974), `cut` 1 (589), `lag` 34 (31), `links` 24 (80), `listen` 1 (279) |
-| `kag-c0`, the deep sweep, 20,000 seeds | 205 | 202 | `links` 205 (1150), `tail` 0 |
+| Run | Call asks judged a repeat | In seeds | By configuration (the first such seed) | Of them copies of a call a leader took |
+|---|---|---|---|---|
+| `kag-c0`, 8,000 seeds | 90 | 87 | `calls` 2 (628), `lag` 60 (18), `links` 28 (33) | 0 |
+| `ka-c0`, 8,000 seeds | 62 | 62 | `base` 1 (406), `calls` 1 (974), `cut` 1 (589), `lag` 34 (31), `links` 24 (80), `listen` 1 (279) | 0 |
+| `kag-c0`, the deep sweep, 20,000 seeds | 205 | 202 | `links` 205 (1150), `tail` 0 | 0 |
+
+**The second count** *(measured: runs.txt, the `repeats` lines; since the second run)*. The last column is the frame's (m): of the call asks judged a repeat, the copies of a call a leader took, "took" read at its widest (some judge, on any server, in any term, before the copy or after it, gave a copy of the call the verdict `Call`, or logged its end record), read at each seed's end. It is 0 in every configuration of the three runs, 36,000 seeds. Above 0 it would fail the cover by a line of its own, `FAIL lead repeats-taken`; no such line is printed. The first count still fails the cover, as point 3 is written. `sim-run lead lag 18 1 --option kag-c0 --path kernel` now prints `call asks judged a repeat: 1, of them copies of a call a leader took: 0`.
 
 **A seed replayed: `lag`, seed 18, `kag-c0`** *(replayed: `sim-run lead lag 18 1 --option kag-c0 --path kernel`, which is green and prints `call asks judged a repeat: 1`; the steps below were read outside the repo, with prints added to a copy of the world)*. A client's call, number 49 of its stream, is refused `gap` eight times, each time by the leader of its group, since an earlier number of the stream has not come yet. No leader ever takes it. At tick 195 the client sends its ninth copy. At tick 196 the call's one deadline comes, 77 ticks after it was made: the client tells itself `unknown` and does not send the call again (`error-shape.3`), and the call's number becomes a hole (`stream-numbers.14`). At tick 198 the client's next write, number 50, goes again and names 47 as the number before it, so it passes the hole; the leader takes it, and the stream's mark is 50. At tick 200 the ninth copy of the call, still on its way, reaches the leader. Its number, 49, is at or below the mark and no answer is kept for it, so the leader judges it a repeat and, once the log end it was judged on commits, at tick 210, answers it `skipped`, never applied (`stream-numbers.8`). The client has the call's last answer already and drops that one.
 
