@@ -124,7 +124,7 @@ test('a batch of another group or resource than its reader\'s is refused', () =>
     line.takes.length = 0
     // And a batch of another resource's group 0.
     const other = batch(5, 0, 1)
-    other[1] ^= 0xff
+    other[1] = (other[1] ?? 0) ^ 0xff
     line.takes.push(take([BATCH, other]))
     assert.throws(() => m.turn(), /a batch of group 0 for sub 5/)
     line.takes.length = 0
