@@ -578,8 +578,9 @@ export class Runner {
       handed += a.handed
       seen += a.done
       p.app.tally(this.counts.tally)
-      // CL2 (client DESIGN 5.5; C9a): each attempt, a write's or a call's, encoded once over all its copies.
-      const attempts = this.#history.writes.filter((x) => x.process === p.at && x.stream !== null).length + this.#history.calls.filter((x) => x.process === p.at && x.stream !== null).length
+      // CL2 (client DESIGN 5.5; C9a): each attempt, a write's or a call's, encoded once over all its copies;
+      // since C7 the lease's register and renews too, which no app made (client DESIGN 2.19 pick 10).
+      const attempts = this.#history.writes.filter((x) => x.process === p.at && x.stream !== null).length + this.#history.calls.filter((x) => x.process === p.at && x.stream !== null).length + p.client.leaseWrites
       if (p.client.tally.encodes !== attempts) throw new Red(`tick ${this.#tick}`, `monitor: CL2: client ${p.at} encoded ${p.client.tally.encodes} times for ${attempts} attempts`)
       this.counts.calls += p.app.callsEnded()
       this.counts.scripted += p.scripted?.sent ?? 0

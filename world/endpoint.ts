@@ -16,6 +16,9 @@ import { Watch } from './watch.ts'
 import { SCRIPTED_LINK, Scripted } from './scripted.ts'
 import { ADDRESSES, CLIENT_TICK, CONFIG, DELIVER, type ConfigName, PROJECT, type Sim } from './wasm.ts'
 
+/** The world clients' `session.ms`: a renew every 500 ms of world time (client DESIGN 2.19 pick 10). */
+const SESSION_MS = 1_500
+
 /** sim's `mix`: splitmix64's output step. */
 export const mix = (x: bigint): bigint => {
   const M = (1n << 64n) - 1n
@@ -70,6 +73,9 @@ export class Endpoint {
         fault: (link, e) => { this.fault ??= `monitor: frames: client ${this.at} link ${link}: ${textOf(e)}` },
         now,
         print: (where, e) => { this.fault ??= `client ${this.at}: app code threw (${where}): ${textOf(e)}` },
+        // A seed runs about 2 s of world time, under the default's renew span of 3.3 s: a shorter
+        // `session.ms` has each client renew its lease a few times a seed (client DESIGN 2.19 pick 10).
+        sessionMs: SESSION_MS,
       })
     } finally {
       setCurrent(null)
