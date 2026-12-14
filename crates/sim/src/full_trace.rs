@@ -113,7 +113,7 @@ fn read_journal(member: [u8; 16], lives: u64, journal: &[u8]) -> Result<Vec<Kept
         }
     }
     if !r.is_done() {
-        return Err(format!("the journal holds more segments than the {lives} lives"));
+        return Err(format!("life {lives}: the journal holds more segments than the {lives} lives"));
     }
     Ok(rows)
 }
@@ -219,7 +219,8 @@ mod tests {
     use alloc::vec;
     use alloc::vec::Vec;
     use wire::file::HEADER;
-    use wire::journal::{put_row, Row};
+    use wire::file::Header;
+    use wire::journal::{put_row, put_segment, Row, Segment};
     use wire::tape::{self, Event, Group};
     use wire::Reader;
 
@@ -362,5 +363,12 @@ mod tests {
         let extra = t[0].0[0].clone();
         t[0].0.push(extra);
         assert!(first(&t).contains("life"), "{}", first(&t));
+        // A journal with a segment more than the lives: the text still names a life.
+        let mut t = trace.clone();
+        let lives = u64::try_from(t[0].0.len()).unwrap();
+        let header = Header { epoch: lives + 1, member: crate::full::member_id(0) };
+        put_segment(&mut t[0].1, &Segment { header, first: 1, reserve: false });
+        let e = first(&t);
+        assert!(e.contains(&format!("server 0 life {lives}: the journal holds more segments")), "{e}");
     }
 }
