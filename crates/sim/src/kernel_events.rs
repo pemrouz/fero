@@ -20,7 +20,15 @@
 //! rows, and E4 seals, commits and applies its records the leader's way.
 //! Step B7 adds E5's dropped proposal, E8's gain, E9's loss and E10's cut.
 //! Step B8 adds E13's take, with and without a listener, and its reads as
-//! of the last take.
+//! of the last take. Step D1 adds the call: E2's call taken, a copy of it
+//! and a call refused `gap`, E5's call in a dropped batch and E9's call at
+//! a loss. A call's ask is written here by hand, as the parts the kernel's
+//! judge reads of it. Step D2 adds the hand-in: E3's hand-in that goes on
+//! and one that ends, the end alone, a throw and the late hand-ins, E5's
+//! hand-ins at a drop and E9's at a loss. A hand-in is written here by
+//! hand too, as SHAPES 10.2's bytes, with `wire`'s writers. Step D3 adds
+//! `retry` behind a live call: E2's rule with E3's end of the run, which
+//! asks are behind, and the run gone at E5's drop and at E9's loss.
 //!
 //! Stage M's M2 and M3 add the deriver's design's kernel rows (its 5.4), a
 //! deriver's marked writes and bare marks through the same door. Their
@@ -34,14 +42,15 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::lead::{MOVED, NO_LEADER, SLOTS, UNKNOWN};
-use crate::num::ix;
+use crate::lead::{MOVED, NO_LEADER, RESOURCE, RETRY, SLOTS, THREW, UNKNOWN};
+use crate::num::{ix, len64};
 use kernel::chunks::CHUNK;
 use kernel::judge::{ABSENT_ROW, BAD_SHAPE, CONFLICT, GAP, LEFT_OUT};
-use kernel::{Answer, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem, Verdict};
+use kernel::{Answer, CallAsk, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem, Verdict};
 use wire::ask::{begin_ask, put_ask_marked_write, put_ask_write, AskHead, AskKind, AskParts, Guard, Item, NO_PATH};
 use wire::batch::{begin, seal, Head};
 use wire::change::{put_change, put_steps, Step, Type};
+use wire::hand::{put_hand_in, put_number};
 use wire::record::{
     put_change_record, put_outcome_record, Body, Numbers, Outcome, HAS_MARK, KIND_OUTCOME, MARK_STREAM,
 };
@@ -59,11 +68,11 @@ pub struct Bench {
 }
 
 impl Bench {
-    /// A new group of the world's shape: the zero resource id, group 0, the
-    /// world's two slots.
+    /// A new group of the world's shape: the world's resource id, group 0,
+    /// the world's two slots.
     #[must_use]
     pub fn new() -> Bench {
-        let o = GroupOpts { resource: [0; 16], group: 0, slots: SLOTS, held: (0, SLOTS) };
+        let o = GroupOpts { resource: RESOURCE, group: 0, slots: SLOTS, held: (0, SLOTS) };
         Bench { chunks: Chunks::new(), g: Group::new(&o), fx: Effects::new() }
     }
 
@@ -90,16 +99,31 @@ pub struct Table {
 
 /// Every table, in the page's order of events, then the deriver's
 /// design's kernel rows.
-pub const TABLES: [Table; 22] = [
+pub const TABLES: [Table; 37] = [
     Table { name: "asks", event: "E2", run: asks },
+    Table { name: "call", event: "E2", run: call_table },
+    Table { name: "call-copy", event: "E2", run: call_copy_table },
+    Table { name: "call-gap", event: "E2", run: call_gap_table },
+    Table { name: "retry", event: "E2", run: retry_table },
+    Table { name: "retry-part", event: "E2", run: retry_part_table },
+    Table { name: "hand", event: "E3", run: hand_table },
+    Table { name: "hand-end", event: "E3", run: hand_end_table },
+    Table { name: "hand-threw", event: "E3", run: hand_threw_table },
+    Table { name: "hand-late", event: "E3", run: hand_late_table },
     Table { name: "judge", event: "E4", run: judge_table },
     Table { name: "seal", event: "E5", run: seal_table },
     Table { name: "drop", event: "E5", run: drop_table },
+    Table { name: "call-drop", event: "E5", run: call_drop_table },
+    Table { name: "hand-drop", event: "E5", run: hand_drop_table },
+    Table { name: "retry-drop", event: "E5", run: retry_drop_table },
     Table { name: "commit", event: "E6", run: commit_table },
     Table { name: "apply-bytes", event: "E7", run: apply_bytes },
     Table { name: "apply-rows", event: "E7", run: apply_rows },
     Table { name: "gain", event: "E8", run: gain_table },
     Table { name: "loss", event: "E9", run: loss_table },
+    Table { name: "call-loss", event: "E9", run: call_loss_table },
+    Table { name: "hand-loss", event: "E9", run: hand_loss_table },
+    Table { name: "retry-loss", event: "E9", run: retry_loss_table },
     Table { name: "cut", event: "E10", run: cut_table },
     Table { name: "follower", event: "E11", run: follower },
     Table { name: "new-copy", event: "E12", run: new_copy },
@@ -150,6 +174,13 @@ enum Rec<'a> {
     Remove(&'a str, &'a [&'a str]),
     /// An outcome that changes no row: a remove of nothing.
     Nothing(&'a str),
+    /// A call taken on the row, in the call's own partition
+    /// ([`call_part`]): the take record, an outcome with no change.
+    Call(&'a str),
+    /// The record a handed-in write leaves: this record in the slot
+    /// leader's own stream, 0, its number its sequence and its floor that
+    /// number (the kernel's design, 2.8).
+    Own(&'a Rec<'a>),
 }
 
 /// The text steps of `names`.
@@ -161,6 +192,34 @@ fn steps<'a>(names: &[&'a str]) -> Vec<Step<'a>> {
 fn key(row: &str) -> Vec<u8> {
     let mut out = Vec::new();
     put_steps(&mut out, &steps(&["p", row]));
+    out
+}
+
+/// The partition a table's call on `row` goes to: one of its own, in
+/// `p`'s slot. While a call of a stream to a partition runs, a later ask
+/// of that stream to that partition is refused `retry`
+/// (`stream-numbers.16`), so a table that takes several calls of stream 1,
+/// or a write of it beside one, gives each call a partition no other ask
+/// of the table names. It shares `p`'s slot, so the stream, its numbers
+/// and the slot's sequences are what they would be on `p`. With the slot
+/// taken from the whole row key, `record-key.1`'s off form, the call's key
+/// also falls where `["p", row]` falls, so a table reads the same there.
+fn call_part(row: &str) -> String {
+    let whole = |part: &str| {
+        let mut out = Vec::new();
+        put_steps(&mut out, &steps(&[part, row]));
+        slot_of(&out, 1)
+    };
+    (0u32..)
+        .map(|n| format!("{row}@{n}"))
+        .find(|part| slot_of(part.as_bytes(), 1) == slot_of(b"p", 1) && whole(part) == whole("p"))
+        .expect("some partition falls in each slot")
+}
+
+/// A call's row key: `row` in the call's own partition.
+fn call_key(row: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    put_steps(&mut out, &steps(&[&call_part(row), row]));
     out
 }
 
@@ -178,21 +237,29 @@ fn obj(fields: &[(&str, i32)]) -> Value {
 
 /// A batch of `recs` as a leader of `term` seals it, its first record at
 /// offset `base`. Each record's sequence is its offset, so a row's version
-/// after a record is (0, that offset).
+/// after a record is (0, that offset). A record is in stream 1, numbered by
+/// its sequence with floor 0, unless it is a handed-in write's.
 fn batch(term: u64, base: u64, recs: &[Rec<'_>]) -> Vec<u8> {
     let mut out = Vec::new();
     begin(&mut out);
     let mut keys = Keys::new();
     for (seq, r) in (base..).zip(recs) {
-        let n = Numbers { stream: 1, number: seq, floor: 0 };
+        let (r, n) = match r {
+            Rec::Own(inner) => (*inner, Numbers { stream: 0, number: seq, floor: seq }),
+            other => (other, Numbers { stream: 1, number: seq, floor: 0 }),
+        };
         let mut change = Vec::new();
         let (ty, row, path, value) = match r {
             Rec::Set(row, path, v) => (Type::Update, row, path, Some(bytes(v))),
             Rec::Remove(row, path) => (Type::Remove, row, path, None),
-            Rec::Nothing(row) => {
-                put_steps(&mut change, &steps(&["p", row]));
+            Rec::Own(_) => unreachable!("a table's own record holds a record of another kind"),
+            Rec::Nothing(row) | Rec::Call(row) => {
+                let call = matches!(r, Rec::Call(_));
+                let outcome = if call { Outcome::CallTaken } else { Outcome::Nothing };
+                let part = if call { call_part(row) } else { String::from("p") };
+                put_steps(&mut change, &steps(&[&part, row]));
                 let rows = Reader::new(&change).steps().expect("a row key reads back");
-                put_outcome_record(&mut out, seq, &n, &rows, Outcome::Nothing);
+                put_outcome_record(&mut out, seq, &n, &rows, outcome);
                 continue;
             }
         };
@@ -200,7 +267,7 @@ fn batch(term: u64, base: u64, recs: &[Rec<'_>]) -> Vec<u8> {
         let c = Reader::new(&change).change(ty, false, &mut keys).expect("a change reads back");
         put_change_record(&mut out, seq, &n, &c);
     }
-    let head = Head { resource: [0; 16], group: 0, term, base, time: 0 };
+    let head = Head { resource: RESOURCE, group: 0, term, base, time: 0 };
     let count = u32::try_from(recs.len()).expect("a table's batch is short");
     seal(&mut out, &head, count).expect("a table's batch seals");
     out
@@ -841,7 +908,7 @@ fn seal_table(b: &mut Bench) -> Result<(), String> {
     let h = read.head();
     let head = (h.resource, h.group, h.term, h.base, h.time, read.count());
     let what = format!("the head names the group, term 2, offset 1, the clock and three records: {head:?}");
-    want(head == ([0; 16], 0, 2, 1, 1_000, 3), &what)?;
+    want(head == (RESOURCE, 0, 2, 1, 1_000, 3), &what)?;
     want(read.records_bytes() == written.as_slice(), "the batch holds the judge's records as it wrote them")?;
     let numbers: Vec<(u64, u64, u64)> = read
         .records()
@@ -1558,6 +1625,1296 @@ fn reads_table(b: &mut Bench) -> Result<(), String> {
     let mut third = second.to_vec();
     third.push(("y", 1, 10, Value::Int(11)));
     want_reads(b, &third, "after the third take")
+}
+
+/// One call of a table, in stream 1, on the row `row` of a partition of
+/// its own in `p`'s slot ([`call_part`]): its number, the number before
+/// it and its copy. Its reply token's link is its copy
+/// number, so a table tells a copy's answer from the taken copy's.
+#[derive(Clone, Copy)]
+struct Called<'a> {
+    row: &'a str,
+    number: u64,
+    before: u64,
+    copy: u64,
+}
+
+/// A call on `row`, numbered `number` right after `number - 1`.
+fn called(row: &str, number: u64) -> Called<'_> {
+    Called { row, number, before: number - 1, copy: 0 }
+}
+
+impl Called<'_> {
+    fn copy(self, copy: u64) -> Self {
+        Called { copy, ..self }
+    }
+
+    /// The call's reply token.
+    fn reply(&self) -> Reply {
+        let link = u32::try_from(self.copy).expect("a table's copy number is small");
+        Reply { link, tag: 0, ask: self.number, session: 1 }
+    }
+}
+
+/// Gives one call through the door, by its own input: the parts the judge
+/// reads of it, its row key as SHAPES 5.1's list.
+fn call(b: &mut Bench, c: &Called<'_>) {
+    let rows = call_key(c.row);
+    let rows = Reader::new(&rows).steps().expect("a table's row key reads back");
+    let (stream, floor) = (1, 0);
+    let ask = CallAsk { reply: c.reply(), stream, number: c.number, floor, copy: c.copy, before: c.before, rows };
+    b.step(Input::Call(ask));
+}
+
+/// `skipped`, to copy `copy` of ask `number`.
+fn skipped(number: u64, copy: u64) -> Said {
+    (number, copy, 0, None, None, true)
+}
+
+/// `unknown`, to copy `copy` of ask `number`.
+fn unknown(number: u64, copy: u64) -> Said {
+    (number, copy, UNKNOWN, None, None, false)
+}
+
+/// The answers the last step gave at once, each with the link of its reply
+/// token.
+fn now_to(b: &Bench) -> Vec<(u32, Said)> {
+    b.fx.answers.iter().map(|a| (a.reply.link, said(a))).collect()
+}
+
+/// Every answer waiting, each with the link of its reply token.
+fn waiting_to(b: &Bench) -> Vec<(u32, Said)> {
+    let mut out = Vec::new();
+    b.g.waiting(&mut |a| out.push((a.reply.link, said(&a))));
+    out
+}
+
+/// A take, and `Ok` when it handed up exactly `calls`, in order, each with
+/// its reply token and the term `term`.
+fn want_up(b: &mut Bench, calls: &[Called<'_>], term: u64, what: &str) -> Result<(), String> {
+    b.step(Input::Take);
+    let got: Vec<(Reply, u64)> = b.fx.calls.iter().map(|c| (c.reply, c.term)).collect();
+    let wanted: Vec<(Reply, u64)> = calls.iter().map(|c| (c.reply(), term)).collect();
+    want(got == wanted, &format!("{what}: the take handed up {got:?}"))
+}
+
+/// `Ok` when the last step judged one call taken, stamped with the version
+/// of sequence `seq`, its mark the call's number `number`, and answered
+/// nothing.
+fn want_call(b: &Bench, seq: u64, number: u64, what: &str) -> Result<(), String> {
+    want_judged(b, &[Verdict::Call], &[], what)?;
+    let j = b.fx.judged[0];
+    let good = (j.stamped, j.mark) == (Some(version(seq)), number);
+    want(good, &format!("{what}: stamped with the take record's version, the mark the call's number: {j:?}"))
+}
+
+/// Stream 1's kept answer for `number` at the log end: its code and its
+/// version. Done with no version is how a kept `skipped` shows here: no
+/// view holds the `skipped` flag itself, the model's or the kernel's, so
+/// a table reads the flag through the answer a copy gets (`call-copy`).
+fn end_kept(b: &Bench, number: u64) -> Option<(u8, Option<Version>)> {
+    let mut found = None;
+    b.g.log_end(&b.chunks, &mut |e| {
+        if let EndItem::Kept { stream: 1, number: n, code, version, .. } = e {
+            if n == number {
+                found = Some((code, version));
+            }
+        }
+    });
+    found
+}
+
+/// The same, applied.
+fn applied_kept(b: &Bench, number: u64) -> Option<(u8, Option<Version>)> {
+    let mut found = None;
+    b.g.table(&mut |t| {
+        if let TableItem::Kept { stream: 1, number: n, code, version, .. } = t {
+            if n == number {
+                found = Some((code, version));
+            }
+        }
+    });
+    found
+}
+
+/// E2, a call taken (the kernel's design, 2.5). The call goes through the
+/// stream check a write goes through and is taken: the take record goes
+/// into the open batch (`stream-numbers.5`), an outcome with no change
+/// that holds the slot's next sequence, the call's numbers, its path's
+/// row steps and outcome 3, byte for byte what `wire` writes. The
+/// judgement is `Call`, stamped with the record's version, and its mark is
+/// the call's number. No answer comes at the take, at the commit or at
+/// the apply. The log-end mark is the call's number at once and the
+/// applied mark after the apply, with `skipped` kept for it. The apply,
+/// from the leader's tail rows and from a follower's bytes, writes no row
+/// and makes no notice. The next take hands the call up, once, with its
+/// reply token and the term. A write of the same writer to another
+/// partition of the slot, whose number before is the call's, is taken,
+/// with the slot's next sequence.
+fn call_table(b: &mut Bench) -> Result<(), String> {
+    let mut f = Bench::new();
+    gain(b, 2);
+    for g in [&mut *b, &mut f] {
+        apply(g, 1, 2, &[]);
+    }
+    // A write of the same writer first, on another row of the partition:
+    // the take record takes the slot's next sequence after it.
+    judge(b, &[set("x", &[], Value::Int(1), 1)]);
+    let c = called("y", 2);
+    call(b, &c);
+    want_call(b, 2, 2, "a call's take")?;
+    want(waiting(b) == [done(1, 0, 1)], "no answer waits for the call: the write's alone")?;
+    want(end_mark(b) == Some(2), "the log-end mark is the call's number at once")?;
+    want(end_kept(b, 2) == Some((0, None)), "`skipped` is kept for the call's number at the log end")?;
+    let data = seal_open(b, 3);
+    let by_hand = batch(2, 1, &[Rec::Set("x", &[], Value::Int(1)), Rec::Call("y")]);
+    let (got, wanted) = (sealed_parts(&data, "the sealed batch")?, sealed_parts(&by_hand, "the batch by hand")?);
+    let what = format!("the batch holds the write's record, then the take record, byte for byte: {got:?}");
+    want(got == wanted, &what)?;
+    b.step(Input::Appended { index: 2, term: 2 });
+    want_up(b, &[c], 2, "the take after the call")?;
+    want_up(b, &[], 2, "the take after that")?;
+    b.step(Input::Committed { index: 2 });
+    let got = now(b);
+    want(got == [done(1, 0, 1)], &format!("the commit answers the write alone: {got:?}"))?;
+    for g in [&mut *b, &mut f] {
+        apply(g, 2, 2, &data);
+        let (made, answers) = (g.fx.made, g.fx.answers.len());
+        want(made == 1 && answers == 0, &format!("the apply makes the write's notice alone: {made}, {answers}"))?;
+        want_rows(g, &[("x", 1, Value::Int(1))], "the take record writes no row")?;
+        want(applied_mark(g) == Some(2), "the applied mark is the call's number after the apply")?;
+        want(applied_kept(g, 2) == Some((0, None)), "`skipped` is kept for the call's number, applied")?;
+    }
+    want(table_of(b) == table_of(&f), "the leader's tables, from its tail rows, are the follower's, from bytes")?;
+    want_up(&mut f, &[], 2, "a follower hands up no call")?;
+    judge(b, &[set("x", &[], Value::Int(2), 3)]);
+    want_judged(b, &[Verdict::Taken(version(3))], &[], "the writer's next write, right after the call's number")
+}
+
+/// E2, a copy of a taken call. The kernel keeps no table of running calls
+/// (2.5 step 1): the take record put the call's number at the mark, so the
+/// copy is a repeat. It logs no second record and no second call goes up.
+/// It gets no answer while the take record has not committed, and
+/// `skipped` once it has, to the copy's own reply token and copy number;
+/// the copy taken gets nothing there. A copy judged after that commit is
+/// told `skipped` at once. Each of those copies reads the answer the judge
+/// kept at the log end. After the apply, a loss and a gain put the log
+/// end back to the applied state, so a copy judged then reads the answer
+/// the apply kept, from the leader's tail rows: `skipped` still, at once.
+fn call_copy_table(b: &mut Bench) -> Result<(), String> {
+    gain(b, 1);
+    apply(b, 1, 1, &[]);
+    let c = called("x", 1);
+    call(b, &c);
+    want_call(b, 1, 1, "the call's take")?;
+    call(b, &c.copy(1));
+    want_judged(b, &[Verdict::Repeat], &[], "a copy while the take record is in the open batch")?;
+    want(records(b) == 1, "the copy logs no second record")?;
+    let data = seal_open(b, 3);
+    b.step(Input::Appended { index: 2, term: 1 });
+    call(b, &c.copy(2));
+    want_judged(b, &[Verdict::Repeat], &[], "a copy once the take record is appended")?;
+    want(records(b) == 0, "it logs no record either")?;
+    let both = [(1, skipped(1, 1)), (2, skipped(1, 2))];
+    let w = waiting_to(b);
+    want(w == both, &format!("each copy's `skipped` waits, for its own reply token: {w:?}"))?;
+    want_up(b, &[c], 1, "one call goes up, the copy taken")?;
+    want_up(b, &[], 1, "no second call goes up")?;
+    b.step(Input::Committed { index: 1 });
+    let got = now_to(b);
+    want(got.is_empty(), &format!("no answer before the take record commits: {got:?}"))?;
+    b.step(Input::Committed { index: 2 });
+    let got = now_to(b);
+    let what = "the take record's commit tells each copy `skipped`, and the copy taken nothing";
+    want(got == both, &format!("{what}: {got:?}"))?;
+    call(b, &c.copy(3));
+    want_judged(b, &[Verdict::Repeat], &[skipped(1, 3)], "a copy after the commit is told at once")?;
+    apply(b, 2, 1, &data);
+    call(b, &c.copy(4));
+    want_judged(b, &[Verdict::Repeat], &[skipped(1, 4)], "and after the apply")?;
+    want_up(b, &[], 1, "no copy went up")?;
+    // The answer the apply kept, read: the loss answers the call that
+    // runs, the gain builds the log end again from the applied state, and
+    // a copy judged then is answered from what the apply kept.
+    b.step(Input::Lost);
+    let got = now_to(b);
+    want(got == [(0, unknown(1, 0))], &format!("the loss answers the call that runs `unknown`: {got:?}"))?;
+    gain(b, 2);
+    call(b, &c.copy(5));
+    let what = "a copy after a loss and a gain is told `skipped` at once, from the answer the apply kept";
+    want_judged(b, &[Verdict::Repeat], &[skipped(1, 5)], what)?;
+    want_up(b, &[], 2, "and no call goes up in the new term")
+}
+
+/// E2, a call that meets `gap`: its number before is above the mark, so
+/// the stream check refuses it `gap` at once (`stream-numbers.6`), judged
+/// `Gap`. It logs no record, so a seal gives no batch; the mark does not
+/// move and nothing is kept for its number; nothing is handed up, and no
+/// call runs.
+fn call_gap_table(b: &mut Bench) -> Result<(), String> {
+    gain(b, 1);
+    apply(b, 1, 1, &[]);
+    judge(b, &[set("x", &[], Value::Int(1), 1)]);
+    let _ = seal_through(b, 2, 1, 3);
+    // Number 3 names 2 before, and the mark is 1.
+    call(b, &called("y", 3));
+    let gap = (3, 0, GAP, None, None, false);
+    want_judged(b, &[Verdict::Gap], &[gap], "a call whose number before is above the mark")?;
+    want(records(b) == 0, "a call refused `gap` logs no record")?;
+    want(seal_open(b, 4).is_empty(), "so a seal gives no batch")?;
+    want(end_mark(b) == Some(1), "the mark does not move")?;
+    want(end_kept(b, 3).is_none(), "nothing is kept for its number")?;
+    want_up(b, &[], 1, "nothing is handed up")?;
+    b.step(Input::Lost);
+    let got = now_to(b);
+    want(got.is_empty(), &format!("no call runs, so a loss answers nothing: {got:?}"))
+}
+
+/// E5, a call in a dropped batch (2.7). The call whose take record the
+/// batch held answers `unknown`, which names no server, while a plain
+/// write of the same batch is refused `moved` with the transfer's target.
+/// A copy of the call that waited is `unknown` too, and so is a call
+/// whose take record is in the open batch behind the one dropped. Those
+/// calls leave the running calls: no take hands one up after, and a later
+/// loss answers them nothing. The log end is built again, so the call's
+/// number is free: the same call sent again is taken. A call whose take
+/// record was appended before the drop stays, and goes up. Two such calls
+/// stay here, their take records in one entry: a take handed the first up
+/// before the drop, so the take after the drop hands up the second alone,
+/// and the first never again. A copy of a call whose answer is kept no
+/// more, since a later write's floor passed its number, is a repeat told
+/// `skipped`, which rests on the log end it was judged on, here the batch
+/// sealed: at the drop it is `unknown` too, as any answer to a call's
+/// copy, and not `moved`.
+fn call_drop_table(b: &mut Bench) -> Result<(), String> {
+    gain(b, 1);
+    apply(b, 1, 1, &[]);
+    // Entry 2 holds the take records of two calls that stay. A take hands
+    // the first up before the drop; none comes between the second call's
+    // take and the drop.
+    let stays = called("x", 1);
+    call(b, &stays);
+    want_up(b, &[stays], 1, "the first call that stays goes up before the drop")?;
+    let later = called("v", 2);
+    call(b, &later);
+    let e2 = seal_open(b, 3);
+    b.step(Input::Appended { index: 2, term: 1 });
+    // The batch that will be dropped: a plain write, and a call's take
+    // record. The write's floor is past the first call's number, so the
+    // answer kept for that number goes.
+    let write = set("y", &[], Value::Int(1), 3).floor(2);
+    judge(b, core::slice::from_ref(&write));
+    let gone = called("z", 4);
+    call(b, &gone);
+    let _ = seal_open(b, 4);
+    // Judged after the seal: a copy of that call, which waits on the take
+    // record in the batch sealed; a copy of the first call, a repeat with
+    // no answer kept, whose `skipped` rests on the batch sealed; and a
+    // call whose take record is in the open batch behind it.
+    call(b, &gone.copy(1));
+    want_judged(b, &[Verdict::Repeat], &[], "a copy of the call in the batch sealed")?;
+    call(b, &stays.copy(1));
+    want_judged(b, &[Verdict::Repeat], &[], "a copy of the first call, whose answer is kept no more")?;
+    let w = waiting_to(b);
+    let rests = [(0, done(3, 0, 3)), (1, skipped(4, 1)), (1, skipped(1, 1))];
+    want(w == rests, &format!("the write's answer waits, then each copy's `skipped`: {w:?}"))?;
+    call(b, &called("w", 5));
+    want_call(b, 5, 5, "a call judged after the seal")?;
+    b.step(Input::Dropped { target: Some(2), tail: &[Entry { index: 2, term: 1, data: &e2 }] });
+    let got: Vec<(u32, Said, Option<u32>)> = b.fx.answers.iter().map(|a| (a.reply.link, said(a), a.server)).collect();
+    let wanted = [
+        (0, (3, 0, MOVED, None, None, false), Some(2)),
+        (1, unknown(4, 1), None),
+        (1, unknown(1, 1), None),
+        (0, unknown(4, 0), None),
+        (0, unknown(5, 0), None),
+    ];
+    let what = "the write is `moved` with the target; the two copies, then the two calls, are `unknown` with none";
+    want(got == wanted, &format!("{what}: {got:?}"))?;
+    let what = "the take after the drop hands up the call that stays and had not gone up, alone";
+    want_up(b, &[later], 1, what)?;
+    // The log end is built again without the batch, so the numbers after
+    // the second call's are free: the writer sends the write and the call
+    // again, and both are taken, at the same versions.
+    want(end_mark(b) == Some(2), "the mark is the number of the second call that stays")?;
+    judge(b, core::slice::from_ref(&write));
+    want_judged(b, &[Verdict::Taken(version(3))], &[], "the write sent again")?;
+    let again = gone.copy(2);
+    call(b, &again);
+    want_call(b, 4, 4, "the same call sent again")?;
+    want_up(b, &[again], 1, "it goes up, as the copy taken")?;
+    // A loss answers the write that waits, then the three calls that run;
+    // the call that left with the open batch gets nothing.
+    b.step(Input::Lost);
+    let got = now_to(b);
+    let wanted = [(0, unknown(3, 0)), (0, unknown(1, 0)), (0, unknown(2, 0)), (2, unknown(4, 2))];
+    want(got == wanted, &format!("a later loss answers the calls that run, and no call that left: {got:?}"))
+}
+
+/// E9, a call at a loss. Each answer that waited goes `unknown`, a
+/// waiting copy of a call among them; then each running call answers
+/// `unknown`, to the reply token of the copy taken, in the order taken,
+/// whether a take handed it up or not. The running calls are gone: the
+/// copy gains again with the take record in its tail, the fold puts the
+/// call's number at the mark and makes no running call, so the take after
+/// hands up nothing. A copy of the call is then a repeat, told `skipped`
+/// once the take record commits. The take record that was in the open
+/// batch went with the loss, so its call's number is free.
+fn call_loss_table(b: &mut Bench) -> Result<(), String> {
+    gain(b, 1);
+    apply(b, 1, 1, &[]);
+    // Entry 2 holds a write and a call's take record.
+    judge(b, &[set("x", &[], Value::Int(1), 1)]);
+    let c = called("y", 2);
+    call(b, &c);
+    let e2 = seal_open(b, 3);
+    b.step(Input::Appended { index: 2, term: 1 });
+    want_up(b, &[c], 1, "the first call goes up before the loss")?;
+    // A copy of it waits; a second call is in the open batch, not handed
+    // up.
+    call(b, &c.copy(1));
+    let d = called("z", 3);
+    call(b, &d);
+    want_call(b, 3, 3, "the second call's take")?;
+    b.step(Input::Lost);
+    let got = now_to(b);
+    let wanted = [(0, unknown(1, 0)), (1, unknown(2, 1)), (0, unknown(2, 0)), (0, unknown(3, 0))];
+    let what = "the answers that waited go `unknown`, the copy's among them, then each running call's";
+    want(got == wanted, &format!("{what}: {got:?}"))?;
+    want(b.fx.answers.iter().all(|a| a.server.is_none()), "`unknown` names no server")?;
+    want(waiting(b).is_empty() && records(b) == 0, "nothing waits, and the open batch is empty")?;
+    // The copy gains again, with entry 2 in its tail.
+    gain_on(b, 2, &[(2, 1, &e2)]);
+    want(end_mark(b) == Some(2), "the gain folded the take record: the mark is the first call's number")?;
+    want_up(b, &[], 2, "the take after the gain hands up nothing")?;
+    call(b, &c.copy(2));
+    want_judged(b, &[Verdict::Repeat], &[], "a copy after the gain is a repeat, and waits")?;
+    b.step(Input::Committed { index: 2 });
+    let got = now_to(b);
+    want(got == [(2, skipped(2, 2))], &format!("the take record's commit tells it `skipped`: {got:?}"))?;
+    // The second call's take record went with the loss: sent again, the
+    // call is taken in the new term, and only it runs there.
+    call(b, &d);
+    want_call(b, 3, 3, "the second call sent again in the new term")?;
+    want_up(b, &[d], 2, "it goes up in the new term")?;
+    b.step(Input::Lost);
+    let got = now_to(b);
+    want(got == [(0, unknown(3, 0))], &format!("a later loss answers the new term's call alone: {got:?}"))
+}
+
+/// How a table's hand-in says its turn ended (SHAPES 10.2 fields 3 to 5).
+enum Turn {
+    /// The handler goes on.
+    Goes,
+    /// It ended, with this return value.
+    Ended(Value),
+    /// The app code refused, with this code, one SHAPES 11.7 names, and
+    /// this reason.
+    Refused(u8, Value),
+}
+
+/// Gives one hand-in through the door, as SHAPES 10.2's bytes written with
+/// `wire`'s writers: for this group, naming the ask by `to`'s link and ask
+/// number, the only parts of a token a hand-in holds. Each change is its
+/// number in the run, which is its `Ask`'s number here, then its write as
+/// an ask holds one.
+fn hand_in(b: &mut Bench, to: Reply, turn: &Turn, changes: &[Ask<'_>]) {
+    let head = wire::hand::Head { resource: RESOURCE, group: 0, link: to.link, ask: to.ask };
+    let value = match turn {
+        Turn::Goes => Vec::new(),
+        Turn::Ended(v) | Turn::Refused(_, v) => bytes(v),
+    };
+    let outcome = match turn {
+        Turn::Goes => wire::hand::Outcome::Goes,
+        Turn::Ended(_) => wire::hand::Outcome::Ended(&value),
+        Turn::Refused(code, _) => wire::hand::Outcome::Refused { code: *code, reason: &value },
+    };
+    let mut out = Vec::new();
+    put_hand_in(&mut out, &head, outcome, len64(changes));
+    for c in changes {
+        put_number(&mut out, c.number);
+        out.extend_from_slice(&c.write());
+    }
+    b.step(Input::HandIn(&out));
+}
+
+/// Which of the last step's answers are handed-in writes': each one's
+/// place among the answers and its number in the run.
+fn handed(b: &Bench) -> Vec<(u32, u64)> {
+    b.fx.hands.iter().map(|h| (h.answer, h.number)).collect()
+}
+
+/// Which of the last step's answers are calls' at their handler's end:
+/// each one's place among the answers and its value's bytes.
+fn ended(b: &Bench) -> Vec<(u32, Vec<u8>)> {
+    let value = |s: kernel::Span| b.fx.results[ix(s.at)..ix(s.at) + ix(s.len)].to_vec();
+    b.fx.ends.iter().map(|e| (e.answer, value(e.value))).collect()
+}
+
+/// Every answer waiting, each with the link of its reply token and, when
+/// it is a handed-in write's, its number in the run, else 0.
+fn waiting_hands(b: &Bench) -> Vec<(u32, Said, u64)> {
+    let mut out = Vec::new();
+    b.g.waiting_hands(&mut |a, number| out.push((a.reply.link, said(&a), number)));
+    out
+}
+
+/// The last step's judgements: each verdict, the version stamped and the
+/// mark.
+fn stamps(b: &Bench) -> Vec<(Verdict, Option<Version>, u64)> {
+    b.fx.judged.iter().map(|j| (j.verdict, j.stamped, j.mark)).collect()
+}
+
+/// A stream at the log end: its mark, and each number it keeps an answer
+/// for, with the answer's code and version.
+type StreamEnd = (Option<u64>, Vec<(u64, u8, Option<Version>)>);
+
+/// The slot leader's own stream, 0, at the log end in the slot of
+/// partition `p`.
+fn own_end(b: &Bench) -> StreamEnd {
+    let slot = p_slot();
+    let (mut mark, mut kept) = (None, Vec::new());
+    b.g.log_end(&b.chunks, &mut |e| match e {
+        EndItem::Mark { slot: s, stream: 0, mark: m } if s == slot => mark = Some(m),
+        EndItem::Kept { slot: s, stream: 0, number, code, version, .. } if s == slot => {
+            kept.push((number, code, version));
+        }
+        _ => {}
+    });
+    kept.sort_unstable();
+    (mark, kept)
+}
+
+/// The answer of a call itself, by `code`: the call's number, its copy
+/// number, and no version.
+fn call_said(c: &Called<'_>, code: u8) -> (u32, Said) {
+    (c.reply().link, (c.number, c.copy, code, None, None, false))
+}
+
+/// The answer to a handed-in write of call `c`: done at the version of
+/// sequence `seq`. A handed-in write's answer has the call's token and
+/// copy number 0.
+fn hand_done(c: &Called<'_>, seq: u64) -> (u32, Said) {
+    (c.reply().link, done(c.number, 0, seq))
+}
+
+/// `unknown`, to a handed-in write of call `c`.
+fn hand_unknown(c: &Called<'_>) -> (u32, Said) {
+    (c.reply().link, unknown(c.number, 0))
+}
+
+/// `Ok` when the last step dropped a hand-in that named `link` and `ask`,
+/// its changes numbered `numbers`: each is answered `unknown` at once, to
+/// a token of the hand-in's link and ask number alone, with no server, and
+/// `hands` names each with its number; each is judged `Dropped`, with no
+/// stamp and mark 0; no call is answered; and the open batch holds no
+/// record.
+fn want_late(b: &Bench, link: u32, ask: u64, numbers: &[u64], what: &str) -> Result<(), String> {
+    let token = Reply { link, tag: 0, ask, session: 0 };
+    let each = |a: &Answer| a.reply == token && said(a) == unknown(ask, 0) && a.server.is_none();
+    let good = b.fx.answers.len() == numbers.len() && b.fx.answers.iter().all(each);
+    let got = &b.fx.answers;
+    want(good, &format!("{what}: each change is `unknown` at once, to the hand-in's link and ask number: {got:?}"))?;
+    let named: Vec<(u32, u64)> = (0..).zip(numbers.iter().copied()).collect();
+    let got = handed(b);
+    want(got == named, &format!("{what}: `hands` names each answer with its number in the run: {got:?}"))?;
+    want(ended(b).is_empty(), &format!("{what}: no call is answered"))?;
+    let got = stamps(b);
+    let dropped = got.len() == numbers.len() && got.iter().all(|j| *j == (Verdict::Dropped, None, 0));
+    want(dropped, &format!("{what}: each change is judged `Dropped`, with no stamp and mark 0: {got:?}"))?;
+    want(records(b) == 0, &format!("{what}: a late hand-in logs no record"))
+}
+
+/// E3, a hand-in that goes on, then one that ends (the kernel's design,
+/// 2.8). The first holds four changes, numbered 1, 2, 4 and 5 in the run:
+/// a whole-row set of a new row; a field write to a row not there; a set
+/// of the first row with a stale version guard; and a set of it with the
+/// guard of its log-end version. They are judged `Taken` with the slot's
+/// next sequence, `Refused` by `absent-row`, `Conflict` with the row's
+/// log-end version (`writer-judging.9`), and `Taken` with the sequence
+/// after. Each taken write is stamped with its version and its mark is its
+/// sequence; each refusal has no stamp, and its mark is the own stream's
+/// as it stands. No answer goes at once: all four wait, in the order
+/// judged. The batch sealed holds two records, byte for byte what `wire`
+/// writes: each in stream 0, numbered by its sequence, its floor that
+/// number (`stream-numbers.12`). The log-end mark of stream 0 in the slot
+/// is the last sequence, and that number's answer alone is kept. The
+/// commit sends the four answers in order, each with the call's reply
+/// token, and `hands` names each with its number in the run; the call
+/// gets no answer, since its handler goes on. The apply writes the row,
+/// from the leader's tail rows and from a follower's bytes, and the two
+/// copies' tables agree. The second hand-in ends with a return value and
+/// holds one change, numbered 9: a remove of a row not there, judged
+/// `Nothing`, a record with no change. No answer goes at once, since the
+/// call's answer waits for that record. Its commit sends the write's
+/// answer, done with version (0, 0), then the call's: code 0, to the
+/// taken copy's reply token and copy number, and `ends` names it with the
+/// return value's bytes. The call has left: a later loss answers nothing.
+fn hand_table(b: &mut Bench) -> Result<(), String> {
+    let mut f = Bench::new();
+    gain(b, 1);
+    for g in [&mut *b, &mut f] {
+        apply(g, 1, 1, &[]);
+    }
+    // The call is taken as copy 2 of its ask: its take record is entry 2.
+    let c = called("c", 1).copy(2);
+    call(b, &c);
+    let (_, e2) = seal_through(b, 2, 1, 3);
+    apply(&mut f, 2, 1, &e2);
+    want_up(b, &[c], 1, "the call goes up")?;
+    let changes = [
+        set("x", &[], Value::Int(1), 1),
+        set("nope", &["f"], Value::Int(1), 2),
+        set("x", &[], Value::Int(2), 4).guard(1),
+        set("x", &[], Value::Int(3), 5).guard(2),
+    ];
+    hand_in(b, c.reply(), &Turn::Goes, &changes);
+    let got = stamps(b);
+    let wanted = [
+        (Verdict::Taken(version(2)), Some(version(2)), 2),
+        (Verdict::Refused(ABSENT_ROW), None, 2),
+        (Verdict::Conflict(version(2)), None, 2),
+        (Verdict::Taken(version(3)), Some(version(3)), 3),
+    ];
+    let what = "taken, `absent-row`, `conflict` with the log-end version, taken; a refusal stamps nothing";
+    want(got == wanted, &format!("{what}: {got:?}"))?;
+    want(now(b).is_empty(), "no answer goes at once")?;
+    let link = c.reply().link;
+    let four = [
+        (hand_done(&c, 2), 1),
+        ((link, (1, 0, ABSENT_ROW, None, None, false)), 2),
+        ((link, (1, 0, CONFLICT, None, Some(2), false)), 4),
+        (hand_done(&c, 3), 5),
+    ];
+    let got = waiting_hands(b);
+    let wanted = four.map(|((link, said), number)| (link, said, number));
+    want(got == wanted, &format!("all four wait, in the order judged, each with its number in the run: {got:?}"))?;
+    let got = own_end(b);
+    let what = "stream 0's log-end mark is the last sequence, and that number's answer alone is kept";
+    want(got == (Some(3), vec![(3, 0, Some(version(3)))]), &format!("{what}: {got:?}"))?;
+    let data = seal_open(b, 4);
+    let by_hand =
+        batch(1, 2, &[Rec::Own(&Rec::Set("x", &[], Value::Int(1))), Rec::Own(&Rec::Set("x", &[], Value::Int(3)))]);
+    let (got, wanted) = (sealed_parts(&data, "the sealed batch")?, sealed_parts(&by_hand, "the batch by hand")?);
+    let what = "two records, each in stream 0, numbered by its sequence, its floor that number, byte for byte";
+    want(got == wanted, &format!("{what}: {got:?}"))?;
+    b.step(Input::Appended { index: 3, term: 1 });
+    want(now(b).is_empty(), "an append sends nothing")?;
+    b.step(Input::Committed { index: 3 });
+    let got = now_to(b);
+    want(got == four.map(|w| w.0), &format!("the commit sends the four answers in the order judged: {got:?}"))?;
+    want(b.fx.answers.iter().all(|a| a.reply == c.reply()), "each answer carries the call's reply token")?;
+    let got = handed(b);
+    let what = "`hands` names each answer with its number in the run";
+    want(got == [(0, 1), (1, 2), (2, 4), (3, 5)], &format!("{what}: {got:?}"))?;
+    want(ended(b).is_empty(), "the handler goes on, so the call gets no answer")?;
+    for g in [&mut *b, &mut f] {
+        apply(g, 3, 1, &data);
+        want_rows(g, &[("x", 3, Value::Int(3))], "the apply writes the row")?;
+    }
+    want(table_of(b) == table_of(&f), "the leader's tables, from its tail rows, are the follower's, from bytes")?;
+    // The second hand-in: one change, and the handler's end.
+    let value = Value::Text(String::from("fin"));
+    hand_in(b, c.reply(), &Turn::Ended(value.clone()), &[remove("gone", &[], 9)]);
+    let got = stamps(b);
+    let what = "a remove of a row not there is a record with no change, at the slot's next sequence";
+    want(got == [(Verdict::Nothing(version(0)), Some(version(4)), 4)], &format!("{what}: {got:?}"))?;
+    want(now(b).is_empty(), "no answer at once: the call's answer waits for that record")?;
+    let data = seal_open(b, 5);
+    let by_hand = batch(1, 4, &[Rec::Own(&Rec::Nothing("gone"))]);
+    let (got, wanted) = (sealed_parts(&data, "the second batch")?, sealed_parts(&by_hand, "the batch by hand")?);
+    want(got == wanted, &format!("the record with no change, in stream 0, byte for byte: {got:?}"))?;
+    b.step(Input::Appended { index: 4, term: 1 });
+    b.step(Input::Committed { index: 4 });
+    let got = now_to(b);
+    let what = "the commit sends the write's answer, done with version (0, 0), then the call's, to the copy taken";
+    want(got == [hand_done(&c, 0), call_said(&c, 0)], &format!("{what}: {got:?}"))?;
+    want(b.fx.answers.iter().all(|a| a.reply == c.reply()), "both carry the reply token the call was taken with")?;
+    want(handed(b) == [(0, 9)], "`hands` names the write's answer with its number in the run")?;
+    let got = ended(b);
+    want(got == [(1, bytes(&value))], &format!("`ends` names the call's answer with its return value: {got:?}"))?;
+    b.step(Input::Lost);
+    let got = now_to(b);
+    want(got.is_empty(), &format!("the call has left, so a later loss answers nothing: {got:?}"))
+}
+
+/// E3 and E6, the end alone (2.5). A call whose take record has committed
+/// is ended by a hand-in with no change: its answer goes in that step,
+/// with its value, and no judgement is made. Two more calls are taken
+/// into the open batch and handed up, and each is ended the same way, the
+/// second taken first ended: no answer at once
+/// (`writer-judging.10`); none at a commit that does not reach their take
+/// records; and the commit that reaches them answers both, in the order
+/// taken, each with its own value.
+fn hand_end_table(b: &mut Bench) -> Result<(), String> {
+    gain(b, 1);
+    apply(b, 1, 1, &[]);
+    let a = called("a", 1);
+    call(b, &a);
+    let _ = seal_through(b, 2, 1, 3);
+    want_up(b, &[a], 1, "the first call goes up")?;
+    let one = Value::Text(String::from("one"));
+    hand_in(b, a.reply(), &Turn::Ended(one.clone()), &[]);
+    let got = now_to(b);
+    want(got == [call_said(&a, 0)], &format!("an end whose take record has committed is answered at once: {got:?}"))?;
+    let got = ended(b);
+    want(got == [(0, bytes(&one))], &format!("with its value: {got:?}"))?;
+    want(handed(b).is_empty() && stamps(b).is_empty(), "an end alone is no judgement, and no write's answer")?;
+    want(records(b) == 0, "and it logs no record")?;
+    // Entry 3 holds a plain write, appended and not committed.
+    judge(b, &[set("w", &[], Value::Int(1), 2)]);
+    let _ = seal_open(b, 4);
+    b.step(Input::Appended { index: 3, term: 1 });
+    // Two more calls, taken into the open batch and handed up.
+    let (first, second) = (called("b", 3), called("c", 4).copy(1));
+    call(b, &first);
+    call(b, &second);
+    want_up(b, &[first, second], 1, "both go up, their take records in the open batch")?;
+    hand_in(b, second.reply(), &Turn::Ended(Value::Int(3)), &[]);
+    let got = now_to(b);
+    want(got.is_empty() && ended(b).is_empty(), &format!("the call taken second, ended first, waits: {got:?}"))?;
+    hand_in(b, first.reply(), &Turn::Ended(Value::Int(2)), &[]);
+    let got = now_to(b);
+    want(got.is_empty() && ended(b).is_empty(), &format!("and the call taken first waits: {got:?}"))?;
+    let got = waiting(b);
+    want(got == [done(2, 0, 2)], &format!("an end that waits is no answer of the tail: the write's alone: {got:?}"))?;
+    let _ = seal_open(b, 5);
+    b.step(Input::Appended { index: 4, term: 1 });
+    b.step(Input::Committed { index: 3 });
+    let got = now_to(b);
+    let what = "a commit that does not reach their take records answers the write alone";
+    want(got == [(0, done(2, 0, 2))] && ended(b).is_empty(), &format!("{what}: {got:?}"))?;
+    b.step(Input::Committed { index: 4 });
+    let got = now_to(b);
+    let what = "the commit that reaches their take records answers both, in the order taken";
+    want(got == [call_said(&first, 0), call_said(&second, 0)], &format!("{what}: {got:?}"))?;
+    let got = ended(b);
+    let wanted = [(0, bytes(&Value::Int(2))), (1, bytes(&Value::Int(3)))];
+    want(got == wanted, &format!("each with its own value: {got:?}"))?;
+    b.step(Input::Lost);
+    let got = now_to(b);
+    want(got.is_empty(), &format!("no call runs, so a loss answers nothing: {got:?}"))
+}
+
+/// E3, a `threw` with writes before it (2.5). A hand-in that goes on
+/// holds one set; the next has outcome 2, with the code `threw` and a
+/// reason, and one more set. Both sets are taken: the writes made before
+/// the throw stay (`methods.10`). The commit sends both writes' answers,
+/// then the call's: the code as the hand-in gave it, with the reason's
+/// bytes. The apply writes both rows. A second call refused with another
+/// code SHAPES 11.7 names (`rule`), and no change, is answered with that
+/// code at once: the kernel reads nothing into the code. A code 11.7 does
+/// not name never reaches the kernel: the reader of the bytes refuses the
+/// hand-in.
+fn hand_threw_table(b: &mut Bench) -> Result<(), String> {
+    gain(b, 1);
+    apply(b, 1, 1, &[]);
+    let c = called("c", 1);
+    call(b, &c);
+    let _ = seal_through(b, 2, 1, 3);
+    want_up(b, &[c], 1, "the call goes up")?;
+    hand_in(b, c.reply(), &Turn::Goes, &[set("x", &[], Value::Int(1), 1)]);
+    want_judged(b, &[Verdict::Taken(version(2))], &[], "the set of the hand-in that goes on")?;
+    let reason = Value::Text(String::from("boom"));
+    hand_in(b, c.reply(), &Turn::Refused(THREW, reason.clone()), &[set("y", &[], Value::Int(2), 2)]);
+    want_judged(b, &[Verdict::Taken(version(3))], &[], "the set that comes with the throw is taken too")?;
+    want(ended(b).is_empty(), "the call's answer waits for its writes")?;
+    let data = seal_open(b, 4);
+    b.step(Input::Appended { index: 3, term: 1 });
+    b.step(Input::Committed { index: 3 });
+    let got = now_to(b);
+    let what = "the commit sends both writes' answers, then the call's, with the code as the hand-in gave it";
+    want(got == [hand_done(&c, 2), hand_done(&c, 3), call_said(&c, THREW)], &format!("{what}: {got:?}"))?;
+    want(handed(b) == [(0, 1), (1, 2)], "`hands` names the two writes' answers")?;
+    let got = ended(b);
+    want(got == [(2, bytes(&reason))], &format!("`ends` names the call's answer with the reason's bytes: {got:?}"))?;
+    apply(b, 3, 1, &data);
+    let rows = [("x", 2, Value::Int(1)), ("y", 3, Value::Int(2))];
+    want_rows(b, &rows, "the apply writes both rows: the writes before a throw stay")?;
+    // A second call, refused with another code 11.7 names: `rule`.
+    const RULE: u8 = 52;
+    let d = called("d", 2);
+    call(b, &d);
+    let _ = seal_through(b, 4, 1, 5);
+    want_up(b, &[d], 1, "the second call goes up")?;
+    hand_in(b, d.reply(), &Turn::Refused(RULE, Value::Undefined), &[]);
+    let got = now_to(b);
+    want(got == [call_said(&d, RULE)], &format!("another named code is given as it came, at once: {got:?}"))?;
+    let got = ended(b);
+    want(got == [(0, bytes(&Value::Undefined))], &format!("with its reason, here undefined: {got:?}"))
+}
+
+/// E3, late hand-ins (2.8, `stream-numbers.13`). On a copy that leads, a
+/// hand-in that names no running call, with two changes and an end: each
+/// change is answered `unknown` at once, its reply token the hand-in's
+/// link and ask number, and `hands` names it with its number in the run;
+/// each is judged `Dropped`, with no stamp and mark 0; no record, so a
+/// seal gives no batch; and no call is answered. The same holds for a
+/// hand-in of a call that ended and was answered; and of a call taken in
+/// an earlier term: after the loss, on the copy that leads in no term,
+/// and after the next gain.
+fn hand_late_table(b: &mut Bench) -> Result<(), String> {
+    gain(b, 1);
+    apply(b, 1, 1, &[]);
+    // No call was taken with this link and ask number. A hand-in holds
+    // only those two of a token.
+    let stray = Reply { link: 9, tag: 5, ask: 77, session: 6 };
+    let changes = [set("x", &[], Value::Int(1), 3), remove("y", &[], 4)];
+    hand_in(b, stray, &Turn::Ended(Value::Int(1)), &changes);
+    want_late(b, 9, 77, &[3, 4], "a hand-in that names no running call")?;
+    want(seal_open(b, 2).is_empty(), "so a seal gives no batch")?;
+    // A call that ended and was answered.
+    let c = called("c", 1);
+    call(b, &c);
+    let _ = seal_through(b, 2, 1, 3);
+    want_up(b, &[c], 1, "the first call goes up")?;
+    hand_in(b, c.reply(), &Turn::Ended(Value::Int(5)), &[]);
+    let got = now_to(b);
+    want(got == [call_said(&c, 0)], &format!("the first call ends, and is answered: {got:?}"))?;
+    hand_in(b, c.reply(), &Turn::Goes, &[set("x", &[], Value::Int(1), 1)]);
+    want_late(b, 0, 1, &[1], "a hand-in of a call that ended and was answered")?;
+    want(seal_open(b, 4).is_empty(), "it gives no batch either")?;
+    // A call taken in term 1: after the loss, and after the next gain.
+    let d = called("d", 2);
+    call(b, &d);
+    let _ = seal_through(b, 3, 1, 5);
+    want_up(b, &[d], 1, "the second call goes up")?;
+    b.step(Input::Lost);
+    let got = now_to(b);
+    want(got == [call_said(&d, UNKNOWN)], &format!("the loss answers the second call `unknown`: {got:?}"))?;
+    hand_in(b, d.reply(), &Turn::Goes, &[set("x", &[], Value::Int(2), 1)]);
+    want_late(b, 0, 2, &[1], "a hand-in on the copy that leads in no term")?;
+    gain(b, 2);
+    hand_in(b, d.reply(), &Turn::Ended(Value::Int(1)), &[set("x", &[], Value::Int(3), 2)]);
+    want_late(b, 0, 2, &[2], "a hand-in of a call of an earlier term, after the next gain")?;
+    want(seal_open(b, 6).is_empty(), "and no batch in the new term")?;
+    want_rows(b, &[], "no late change wrote a row")
+}
+
+/// E5, hand-ins at a drop (2.7, 2.8). Three calls run. The first call's
+/// handed-in write is in an entry appended and not committed, and its
+/// handler has ended, so its answer waits. The second call's handed-in
+/// write is in the batch dropped, after a plain write. The third call's
+/// handed-in write is in the open batch behind it. The drop answers, in
+/// order: the plain write `moved` with the target; the second call's
+/// write and the third call's write `unknown` with no target, each named
+/// in `hands` with its number in the run; then the second call and the
+/// third `unknown`. The first call's write keeps waiting, and so does its
+/// end: a commit that does not reach its entry sends nothing, and the
+/// commit that does sends the write's answer, then the call's with its
+/// value. A hand-in of the second call after the drop is late. No take
+/// hands a call up after. The log end is built again, so a new call's
+/// take record and its handed-in write take sequences the dropped
+/// records had.
+fn hand_drop_table(b: &mut Bench) -> Result<(), String> {
+    gain(b, 1);
+    apply(b, 1, 1, &[]);
+    // Entry 2 holds the three take records, at sequences 1 to 3.
+    let (first, second, third) = (called("a", 1), called("b", 2).copy(1), called("c", 3).copy(2));
+    for c in [&first, &second, &third] {
+        call(b, c);
+    }
+    let _ = seal_through(b, 2, 1, 3);
+    want_up(b, &[first, second, third], 1, "the three calls go up")?;
+    // Entry 3, appended and not committed: the first call's write, and
+    // its handler's end.
+    hand_in(b, first.reply(), &Turn::Ended(Value::Int(1)), &[set("x", &[], Value::Int(1), 1)]);
+    want_judged(b, &[Verdict::Taken(version(4))], &[], "the first call's write")?;
+    let e3 = seal_open(b, 4);
+    b.step(Input::Appended { index: 3, term: 1 });
+    // The batch that will be dropped: a plain write, then the second
+    // call's write.
+    judge(b, &[set("m", &[], Value::Int(7), 4)]);
+    hand_in(b, second.reply(), &Turn::Goes, &[set("y", &[], Value::Int(2), 2)]);
+    want_judged(b, &[Verdict::Taken(version(6))], &[], "the second call's write, after the plain write")?;
+    let _ = seal_open(b, 5);
+    // The third call's write is in the open batch behind it.
+    hand_in(b, third.reply(), &Turn::Goes, &[set("z", &[], Value::Int(3), 3)]);
+    want_judged(b, &[Verdict::Taken(version(7))], &[], "the third call's write")?;
+    b.step(Input::Dropped { target: Some(2), tail: &[Entry { index: 3, term: 1, data: &e3 }] });
+    let got: Vec<((u32, Said), Option<u32>)> =
+        b.fx.answers.iter().map(|a| ((a.reply.link, said(a)), a.server)).collect();
+    let wanted = [
+        ((0, (4, 0, MOVED, None, None, false)), Some(2)),
+        (hand_unknown(&second), None),
+        (hand_unknown(&third), None),
+        (call_said(&second, UNKNOWN), None),
+        (call_said(&third, UNKNOWN), None),
+    ];
+    let what = "the plain write is `moved` with the target; the two writes, then the two calls, `unknown` with none";
+    want(got == wanted, &format!("{what}: {got:?}"))?;
+    let got = handed(b);
+    want(got == [(1, 2), (2, 3)], &format!("`hands` names the two writes' answers, each with its number: {got:?}"))?;
+    want(ended(b).is_empty(), "`ends` names no call: `unknown` has no value")?;
+    let got = waiting_hands(b);
+    let (link, write) = hand_done(&first, 4);
+    want(got == [(link, write, 1)], &format!("the first call's write keeps waiting: {got:?}"))?;
+    b.step(Input::Committed { index: 2 });
+    let got = now_to(b);
+    want(got.is_empty(), &format!("a commit that does not reach its entry sends nothing: {got:?}"))?;
+    b.step(Input::Committed { index: 3 });
+    let got = now_to(b);
+    let what = "the commit that reaches it sends the write's answer, then the call's";
+    want(got == [hand_done(&first, 4), call_said(&first, 0)], &format!("{what}: {got:?}"))?;
+    want(handed(b) == [(0, 1)], "`hands` names the write's answer")?;
+    let got = ended(b);
+    want(got == [(1, bytes(&Value::Int(1)))], &format!("`ends` names the call's answer with its value: {got:?}"))?;
+    hand_in(b, second.reply(), &Turn::Ended(Value::Int(2)), &[set("y", &[], Value::Int(4), 4)]);
+    want_late(b, 1, 2, &[4], "a hand-in of the second call after the drop")?;
+    want_up(b, &[], 1, "no take hands a call up after")?;
+    // The log end is built again without the dropped records: number 4 of
+    // stream 1 and the slot's sequences 5 and 6 are free.
+    let new = called("d", 4);
+    call(b, &new);
+    want_call(b, 5, 4, "a new call's take record takes the sequence the dropped plain write had")?;
+    hand_in(b, new.reply(), &Turn::Goes, &[set("y", &[], Value::Int(9), 1)]);
+    let what = "its handed-in write takes the sequence the dropped handed-in write had";
+    want_judged(b, &[Verdict::Taken(version(6))], &[], what)
+}
+
+/// E9, hand-ins at a loss (2.7, 2.8). A call's handed-in write is in an
+/// entry appended and not committed, and another is in the open batch; a
+/// second call, taken into the open batch, has ended and waits for its
+/// take record. The loss answers the two writes `unknown`, in the order
+/// judged, each named in `hands`; then the two calls `unknown`, in the
+/// order taken, and `ends` names none, so the second call gets no value.
+/// After a gain with the entry in its tail, the fold has put the own
+/// stream's log-end mark at the folded record's number, which is its
+/// sequence; a hand-in of the first call is late; and a new call's
+/// handed-in write takes the slot's next sequence, past the folded
+/// record's and the new take record's.
+fn hand_loss_table(b: &mut Bench) -> Result<(), String> {
+    gain(b, 1);
+    apply(b, 1, 1, &[]);
+    let first = called("a", 1).copy(3);
+    call(b, &first);
+    let _ = seal_through(b, 2, 1, 3);
+    want_up(b, &[first], 1, "the first call goes up")?;
+    // Its first write is in entry 3, appended and not committed; its
+    // second is in the open batch.
+    hand_in(b, first.reply(), &Turn::Goes, &[set("x", &[], Value::Int(1), 1)]);
+    want_judged(b, &[Verdict::Taken(version(2))], &[], "the first call's first write")?;
+    let e3 = seal_open(b, 4);
+    b.step(Input::Appended { index: 3, term: 1 });
+    hand_in(b, first.reply(), &Turn::Goes, &[set("x", &[], Value::Int(2), 2)]);
+    want_judged(b, &[Verdict::Taken(version(3))], &[], "the first call's second write")?;
+    // A second call, taken into the open batch, ends and waits.
+    let second = called("d", 2).copy(1);
+    call(b, &second);
+    want_call(b, 4, 2, "the second call's take")?;
+    want_up(b, &[second], 1, "the second call goes up")?;
+    hand_in(b, second.reply(), &Turn::Ended(Value::Int(5)), &[]);
+    want(now(b).is_empty(), "the second call's end waits for its take record")?;
+    b.step(Input::Lost);
+    let got = now_to(b);
+    let wanted = [hand_unknown(&first), hand_unknown(&first), call_said(&first, UNKNOWN), call_said(&second, UNKNOWN)];
+    let what = "the loss answers the two writes `unknown`, in the order judged, then the two calls, in the order taken";
+    want(got == wanted, &format!("{what}: {got:?}"))?;
+    want(b.fx.answers.iter().all(|a| a.server.is_none()), "`unknown` names no server")?;
+    let got = handed(b);
+    want(got == [(0, 1), (1, 2)], &format!("`hands` names the two writes' answers: {got:?}"))?;
+    want(ended(b).is_empty(), "`ends` names none: the second call gets no value")?;
+    want(waiting(b).is_empty() && records(b) == 0, "nothing waits, and the open batch is empty")?;
+    // The copy gains again, with entry 3 in its tail.
+    gain_on(b, 2, &[(3, 1, &e3)]);
+    let got = own_end(b);
+    let what = "the fold put the own stream's log-end mark at the folded record's number, its sequence";
+    want(got == (Some(2), vec![(2, 0, Some(version(2)))]), &format!("{what}: {got:?}"))?;
+    hand_in(b, first.reply(), &Turn::Goes, &[set("x", &[], Value::Int(3), 3)]);
+    want_late(b, 3, 1, &[3], "a hand-in of the first call, a call of an earlier term")?;
+    // The second call's take record went with the loss, so number 2 of
+    // stream 1 is free: a new call takes it, at the slot's next sequence.
+    let new = called("n", 2);
+    call(b, &new);
+    want_call(b, 3, 2, "a new call's take record, past the folded record's sequence")?;
+    want_up(b, &[new], 2, "the new call goes up in the new term")?;
+    hand_in(b, new.reply(), &Turn::Goes, &[set("x", &[], Value::Int(4), 1)]);
+    let got = stamps(b);
+    let what = "its handed-in write takes the slot's next sequence, past the new take record's";
+    want(got == [(Verdict::Taken(version(4)), Some(version(4)), 4)], &format!("{what}: {got:?}"))
+}
+
+/// The partition step D3's tables write to, as a step.
+const P: Step<'static> = Step::Text("p");
+
+/// A text partition of `p`'s slot that is not `p` (`same`), or one of the
+/// other slot.
+fn part_in(same: bool) -> Step<'static> {
+    let names = ["q", "r", "s", "t", "u", "v", "w"];
+    let found = names.into_iter().find(|n| (slot_of(n.as_bytes(), 1) == slot_of(b"p", 1)) == same);
+    Step::Text(found.expect("a partition falls in each of the two slots"))
+}
+
+/// One ask from outside in step D3's tables: a whole-row set of 7 on the
+/// row `x` of the partition `part`, or a call on its row `c`; in the
+/// stream `stream`, with its number, the number before it and its copy.
+/// Its reply token's link is 100 times its stream plus its copy, and its
+/// ask number is its number: a table tells any two asks apart, and a copy
+/// from the copy before, and no two calls share a link and an ask number
+/// (SHAPES 10.2 field 2).
+#[derive(Clone, Copy)]
+struct Out<'a> {
+    call: bool,
+    stream: u64,
+    number: u64,
+    before: u64,
+    copy: u64,
+    part: Step<'a>,
+}
+
+/// Writer `stream`'s write to `part`, numbered `number` right after
+/// `number - 1`.
+fn wrote(stream: u64, number: u64, part: Step<'_>) -> Out<'_> {
+    Out { call: false, stream, number, before: number - 1, copy: 0, part }
+}
+
+/// Writer `stream`'s call on `part`, numbered `number` right after
+/// `number - 1`.
+fn asked(stream: u64, number: u64, part: Step<'_>) -> Out<'_> {
+    Out { call: true, ..wrote(stream, number, part) }
+}
+
+/// An answer in step D3's tables: its token's link, which names the
+/// ask's stream and copy, and what it says.
+type From = (u32, Said);
+
+fn from(a: &Answer) -> From {
+    (a.reply.link, said(a))
+}
+
+/// The answers the last step gave at once, each with its token's link.
+fn now_from(b: &Bench) -> Vec<From> {
+    b.fx.answers.iter().map(from).collect()
+}
+
+/// Every answer waiting, each with its token's link.
+fn waiting_from(b: &Bench) -> Vec<From> {
+    let mut out = Vec::new();
+    b.g.waiting(&mut |a| out.push(from(&a)));
+    out
+}
+
+impl Out<'_> {
+    fn copy(self, copy: u64) -> Self {
+        Out { copy, ..self }
+    }
+
+    fn before(self, before: u64) -> Self {
+        Out { before, ..self }
+    }
+
+    fn reply(&self) -> Reply {
+        let link = u32::try_from(100 * self.stream + self.copy).expect("a table's stream and copy are small");
+        Reply { link, tag: 0, ask: self.number, session: self.stream }
+    }
+
+    /// The ask's answer by `code`, with no version: to its own token and
+    /// copy number.
+    fn said(&self, code: u8) -> From {
+        (self.reply().link, (self.number, self.copy, code, None, None, false))
+    }
+
+    /// Done at the version of sequence `seq`.
+    fn done(&self, seq: u64) -> From {
+        (self.reply().link, done(self.number, self.copy, seq))
+    }
+
+    /// The answer to a write the call's handler handed in: done at the
+    /// version of sequence `seq`, with the call's token and copy number 0.
+    fn handed_done(&self, seq: u64) -> From {
+        (self.reply().link, done(self.number, 0, seq))
+    }
+
+    /// Gives the ask through the door: a write by the asks' input, a call
+    /// by its own.
+    fn give(&self, b: &mut Bench) {
+        let rows = [self.part, Step::Text(if self.call { "c" } else { "x" })];
+        let (stream, number, floor, copy, before) = (self.stream, self.number, 0, self.copy, self.before);
+        if self.call {
+            let mut key = Vec::new();
+            put_steps(&mut key, &rows);
+            let rows = Reader::new(&key).steps().expect("a table's row key reads back");
+            b.step(Input::Call(CallAsk { reply: self.reply(), stream, number, floor, copy, before, rows }));
+            return;
+        }
+        let value = bytes(&Value::Int(7));
+        let mut w = Vec::new();
+        put_ask_write(&mut w, Type::Update, &rows, &[], None, Some(&value), Guard::None);
+        let mut keys = Keys::new();
+        let write = Reader::new(&w).ask_write(&mut keys).expect("a table's write reads back");
+        let parts = AskParts { stream, number, floor, copy, before, count: 1, item: Item::Write(write) };
+        b.step(Input::Asks(&[kernel::Ask { reply: self.reply(), parts }]));
+    }
+}
+
+/// Gives `o` and wants it refused `retry` as the kernel's design fixes it
+/// (2.5, "`retry` behind a live call"): the answer at once, code 142, to
+/// the ask's own token and copy number, with no version and no server,
+/// and named by neither `hands` nor `ends`; judged `Retry`, with no stamp,
+/// its mark `mark`, the stream's as it stands; and nothing changed: the
+/// whole log end, the open batch's records and the answers that wait are
+/// what they were.
+fn want_retry(b: &mut Bench, o: &Out<'_>, mark: u64, what: &str) -> Result<(), String> {
+    let stood = (ends(b), records(b), waiting_from(b));
+    o.give(b);
+    let got = &b.fx.answers;
+    let one = got.len() == 1 && got[0].reply == o.reply() && from(&got[0]) == o.said(RETRY) && got[0].server.is_none();
+    let how = "`retry` at once, to the ask's own token and copy number, with no version and no server";
+    want(one, &format!("{what}: {how}: {got:?}"))?;
+    want(handed(b).is_empty() && ended(b).is_empty(), &format!("{what}: neither `hands` nor `ends` names it"))?;
+    let got = stamps(b);
+    let how = "judged `Retry`, with no stamp, the mark the stream's as it stands";
+    want(got == [(Verdict::Retry, None, mark)], &format!("{what}: {how}: {got:?}"))?;
+    let how = "no record, no mark moved, nothing kept for the number, and no answer more that waits";
+    want((ends(b), records(b), waiting_from(b)) == stood, &format!("{what}: {how}"))
+}
+
+/// Gives `o` and wants it taken at the slot's sequence `seq`: a write
+/// judged `Taken` with that version, a call judged `Call`; stamped with
+/// it, the mark the ask's number, and no answer at once.
+fn want_taken_at(b: &mut Bench, o: &Out<'_>, seq: u64, what: &str) -> Result<(), String> {
+    o.give(b);
+    let verdict = if o.call { Verdict::Call } else { Verdict::Taken(version(seq)) };
+    let got = stamps(b);
+    let how = format!("taken at sequence {seq}, the mark its number");
+    want(got == [(verdict, Some(version(seq)), o.number)], &format!("{what}: {how}: {got:?}"))?;
+    let got = now_from(b);
+    want(got.is_empty(), &format!("{what}: no answer at once: {got:?}"))
+}
+
+/// A take, and `Ok` when it handed up exactly `calls`, in order, each with
+/// its reply token and the term `term`.
+fn want_up_out(b: &mut Bench, calls: &[Out<'_>], term: u64, what: &str) -> Result<(), String> {
+    b.step(Input::Take);
+    let got: Vec<(Reply, u64)> = b.fx.calls.iter().map(|c| (c.reply, c.term)).collect();
+    let wanted: Vec<(Reply, u64)> = calls.iter().map(|c| (c.reply(), term)).collect();
+    want(got == wanted, &format!("{what}: the take handed up {got:?}"))
+}
+
+/// The open batch sealed, appended as entry `index` of `term` and
+/// committed: the answers the commit sent, and the batch, which the table
+/// applies once it has read the commit's effects.
+fn commit_from(b: &mut Bench, index: u64, term: u64) -> (Vec<From>, Vec<u8>) {
+    let data = seal_open(b, index);
+    b.step(Input::Appended { index, term });
+    b.step(Input::Committed { index });
+    (now_from(b), data)
+}
+
+/// E2 and E3, `retry` behind a live call: the rule (the kernel's design,
+/// 2.5 step 4, `stream-numbers.16`). Writer 1 writes to `p`, number 1,
+/// then calls on `p`, number 2, and the call is taken. Its write to `p`
+/// numbered 3 is refused `retry`. So is its call on `p` numbered 3, and
+/// no take hands that call up. A copy of the write is refused again, to
+/// the copy's own token and copy number. Writer 2's write to `p` is
+/// taken. A call on `p` in stream 9, which stands for a run's own stream,
+/// a nested ask of the run (`stream-numbers.15`), is taken, and the next
+/// take hands up the two calls taken, in the order taken. After the
+/// commit of the first call's take record a copy of the write is refused
+/// still. A hand-in of the first call that goes on, with a set of a row
+/// of `p`, is taken in the own stream, and a copy of the write is refused
+/// still. A hand-in with one more set ends the call, and the call's
+/// answer waits for its records. The next copy of the write is now taken,
+/// at the slot's next sequence, though the call's answer has not left;
+/// and writer 1's call numbered 4 is taken. The commit sends the two
+/// handed-in writes' answers, the write's, then the first call's with its
+/// value. A loss answers `unknown` the two calls that still run, in the
+/// order taken.
+fn retry_table(b: &mut Bench) -> Result<(), String> {
+    gain(b, 1);
+    apply(b, 1, 1, &[]);
+    let first = wrote(1, 1, P);
+    want_taken_at(b, &first, 1, "writer 1's write to `p`")?;
+    let call = asked(1, 2, P);
+    want_taken_at(b, &call, 2, "writer 1's call on `p`")?;
+    let write = wrote(1, 3, P);
+    want_retry(b, &write, 2, "writer 1's next write to `p`, behind its live call")?;
+    want_retry(b, &asked(1, 3, P), 2, "writer 1's next call on `p`, behind its live call")?;
+    want_retry(b, &write.copy(1), 2, "a copy of the write")?;
+    let other = wrote(2, 1, P);
+    want_taken_at(b, &other, 3, "writer 2's write to `p`")?;
+    let nested = asked(9, 1, P);
+    want_taken_at(b, &nested, 4, "a call on `p` in the run's own stream")?;
+    want_up_out(b, &[call, nested], 1, "the two calls taken go up in the order taken, and the call refused does not")?;
+    let (got, e2) = commit_from(b, 2, 1);
+    want(got == [first.done(1), other.done(3)], &format!("the commit answers the two writes: {got:?}"))?;
+    apply(b, 2, 1, &e2);
+    want_retry(b, &write.copy(2), 2, "a copy of the write, after the take record's commit")?;
+    // The first call's handler writes to a row of `p`, and goes on.
+    hand_in(b, call.reply(), &Turn::Goes, &[set("h", &[], Value::Int(1), 1)]);
+    let got = stamps(b);
+    let what = "the handed-in write is taken in the own stream, at the slot's next sequence";
+    want(got == [(Verdict::Taken(version(5)), Some(version(5)), 5)], &format!("{what}: {got:?}"))?;
+    want_retry(b, &write.copy(3), 2, "a copy of the write, while the handler goes on")?;
+    // One more write, and the handler ends: the call's answer waits for
+    // its records, and the run is live no more.
+    let value = Value::Text(String::from("fin"));
+    hand_in(b, call.reply(), &Turn::Ended(value.clone()), &[set("i", &[], Value::Int(2), 2)]);
+    let got = stamps(b);
+    want(got == [(Verdict::Taken(version(6)), Some(version(6)), 6)], &format!("the handler's last write: {got:?}"))?;
+    want(now_from(b).is_empty(), "the end answers nothing yet: the call's answer waits for its records")?;
+    let taken = write.copy(4);
+    want_taken_at(b, &taken, 7, "the next copy of the write, once the handler ended, though the call's answer waits")?;
+    let next = asked(1, 4, P);
+    want_taken_at(b, &next, 8, "writer 1's next call on `p`")?;
+    let (got, e3) = commit_from(b, 3, 1);
+    let wanted = [call.handed_done(5), call.handed_done(6), taken.done(7), call.said(0)];
+    let what = "the commit sends the two handed-in writes' answers, the write's, then the first call's";
+    want(got == wanted, &format!("{what}: {got:?}"))?;
+    want(handed(b) == [(0, 1), (1, 2)], "`hands` names the two handed-in writes' answers")?;
+    let got = ended(b);
+    want(got == [(3, bytes(&value))], &format!("`ends` names the call's answer with its return value: {got:?}"))?;
+    apply(b, 3, 1, &e3);
+    b.step(Input::Lost);
+    let got = now_from(b);
+    let wanted = [nested.said(UNKNOWN), next.said(UNKNOWN)];
+    want(got == wanted, &format!("a loss answers `unknown` the two calls that still run, in the order taken: {got:?}"))
+}
+
+/// E2, `retry` behind a live call: which asks are behind (2.5, point 2).
+/// Writer 1 calls on `p`. Its write to `twin`, another partition of
+/// `p`'s slot, right after the call's number, is taken: two partitions
+/// that share a slot. Its write to `far`, a partition of the other slot,
+/// numbered in that slot, is taken. Its write to `p` is refused. Its call
+/// on `twin` is taken, so two of its runs are live in one slot, and its
+/// writes to `twin` and to `p` are both refused. Writer 2's write to
+/// `twin` is taken. Writer 3 calls on the partition whose step is the
+/// text of the one byte 5. Its write to the partition whose step is the
+/// number 5, the same payload and so the same slot, is taken, and its
+/// write to the text's partition is refused: a step's tag is part of a
+/// partition's name. A hand-in with no change ends the call on `twin`
+/// while its take record has not committed, so its answer waits: writer
+/// 1's write to `twin` is taken now, and its write to `p` is refused
+/// still. A loss answers `unknown` the writes that waited, then the three
+/// calls, ended or not, in the order taken.
+fn retry_part_table(b: &mut Bench) -> Result<(), String> {
+    let (twin, far) = (part_in(true), part_in(false));
+    // The text of the one byte 5 and the number 5: one payload, so one
+    // slot, which is `p`'s or the other. A sequence below is given for
+    // each case.
+    let (text, number) = (Step::Text("\u{5}"), Step::Number(5));
+    let with_p = slot_of(&[5], 1) == slot_of(b"p", 1);
+    let seq = |in_p: u64, in_far: u64| if with_p { in_p } else { in_far };
+    gain(b, 1);
+    apply(b, 1, 1, &[]);
+    let on_p = asked(1, 1, P);
+    want_taken_at(b, &on_p, 1, "writer 1's call on `p`")?;
+    let to_twin = wrote(1, 2, twin);
+    want_taken_at(b, &to_twin, 2, "its write to another partition of the slot")?;
+    let to_far = wrote(1, 1, far);
+    want_taken_at(b, &to_far, 1, "its write to a partition of the other slot")?;
+    want_retry(b, &wrote(1, 3, P), 2, "its write to `p`, behind its live call")?;
+    let on_twin = asked(1, 3, twin);
+    want_taken_at(b, &on_twin, 3, "its call on the other partition of the slot")?;
+    want_retry(b, &wrote(1, 4, twin), 3, "its write to the second call's partition")?;
+    want_retry(b, &wrote(1, 4, P), 3, "its write to the first call's partition")?;
+    let second = wrote(2, 1, twin);
+    want_taken_at(b, &second, 4, "writer 2's write to the second call's partition")?;
+    let on_text = asked(3, 1, text);
+    want_taken_at(b, &on_text, seq(5, 2), "writer 3's call on the text of the byte 5")?;
+    let to_number = wrote(3, 2, number);
+    want_taken_at(b, &to_number, seq(6, 3), "its write to the number 5: the same payload under another tag")?;
+    want_retry(b, &wrote(3, 3, text), 2, "its write to the text of the byte 5")?;
+    want_up_out(b, &[on_p, on_twin, on_text], 1, "the three calls go up")?;
+    // The second call's handler ends with no change. Its take record has
+    // not committed, so its answer waits; the run is live no more.
+    hand_in(b, on_twin.reply(), &Turn::Ended(Value::Int(5)), &[]);
+    want(now_from(b).is_empty() && stamps(b).is_empty(), "the end alone answers and judges nothing here")?;
+    let after = wrote(1, 4, twin);
+    want_taken_at(b, &after, seq(7, 5), "writer 1's write to the partition of the call that ended")?;
+    want_retry(b, &wrote(1, 5, P), 4, "its write to `p`, whose call still runs")?;
+    b.step(Input::Lost);
+    let got = now_from(b);
+    let wanted = [
+        to_twin.said(UNKNOWN),
+        to_far.said(UNKNOWN),
+        second.said(UNKNOWN),
+        to_number.said(UNKNOWN),
+        after.said(UNKNOWN),
+        on_p.said(UNKNOWN),
+        on_twin.said(UNKNOWN),
+        on_text.said(UNKNOWN),
+    ];
+    let what =
+        "a loss answers `unknown` the writes that waited, then the three calls, ended or not, in the order taken";
+    want(got == wanted, &format!("{what}: {got:?}"))
+}
+
+/// E5, `retry` and a dropped batch: the run gone at a drop. Writer 1's
+/// call on `p` has its take record in an entry appended and not
+/// committed. Writer 2's call on `p` has its take record in the batch
+/// sealed after it. A write of each writer to `p`, right after its call's
+/// number, is refused. The drop of that batch answers writer 2's call
+/// `unknown`, and no ask that was refused: none waited. Writer 1's write,
+/// sent again, is refused still: its call's take record was appended, so
+/// the run stays, live. Writer 2's write, sent again with the number
+/// before it chained past the hole the call left (`stream-numbers.14`),
+/// is taken, at the sequence the dropped take record had: the log end
+/// was built again, and the run left.
+fn retry_drop_table(b: &mut Bench) -> Result<(), String> {
+    gain(b, 1);
+    apply(b, 1, 1, &[]);
+    let stays = asked(1, 1, P);
+    want_taken_at(b, &stays, 1, "writer 1's call on `p`")?;
+    let e2 = seal_open(b, 3);
+    b.step(Input::Appended { index: 2, term: 1 });
+    let gone = asked(2, 1, P);
+    want_taken_at(b, &gone, 2, "writer 2's call on `p`")?;
+    let (w1, w2) = (wrote(1, 2, P), wrote(2, 2, P));
+    want_retry(b, &w1, 1, "writer 1's write behind its call")?;
+    want_retry(b, &w2, 1, "writer 2's write behind its call")?;
+    let _ = seal_open(b, 4);
+    b.step(Input::Dropped { target: Some(2), tail: &[Entry { index: 2, term: 1, data: &e2 }] });
+    let got = now_from(b);
+    let what = "the drop answers writer 2's call `unknown`, and no ask that was refused";
+    want(got == [gone.said(UNKNOWN)], &format!("{what}: {got:?}"))?;
+    want(b.fx.answers.iter().all(|a| a.server.is_none()), "`unknown` names no server")?;
+    want_retry(
+        b,
+        &w1.copy(1),
+        1,
+        "writer 1's write, sent again: its call's take record was appended, so the run stays",
+    )?;
+    let what = "writer 2's write, sent again past the hole its call left, at the sequence the dropped take record had";
+    want_taken_at(b, &w2.copy(1).before(0), 2, what)?;
+    want_up_out(b, &[stays], 1, "the call that stays goes up, alone")
+}
+
+/// E9, `retry` and a loss: the run gone at a loss, and the term. Writer
+/// 1's call on `p` has its take record in an entry appended and not
+/// committed, and its write right after is refused. The loss answers the
+/// call `unknown`. The copy gains again with that entry in its tail: the
+/// fold puts the call's number at the mark and makes no run. The write,
+/// sent again, is taken, though the take record has not committed in the
+/// new term and no end ever came: a run is live only in the term that
+/// took it. Writer 1's next call on `p` is taken in the new term, and its
+/// write after that is refused: the rule holds there. A loss answers the
+/// write `unknown`, then the new call.
+fn retry_loss_table(b: &mut Bench) -> Result<(), String> {
+    gain(b, 1);
+    apply(b, 1, 1, &[]);
+    let call = asked(1, 1, P);
+    want_taken_at(b, &call, 1, "writer 1's call on `p`")?;
+    let e2 = seal_open(b, 3);
+    b.step(Input::Appended { index: 2, term: 1 });
+    let write = wrote(1, 2, P);
+    want_retry(b, &write, 1, "its write behind the call")?;
+    b.step(Input::Lost);
+    let got = now_from(b);
+    want(got == [call.said(UNKNOWN)], &format!("the loss answers the call `unknown`, and nothing else: {got:?}"))?;
+    gain_on(b, 2, &[(2, 1, &e2)]);
+    want(end_mark(b) == Some(1), "the gain folded the take record: the mark is the call's number")?;
+    want_up_out(b, &[], 2, "the gain makes no run: the take after it hands up nothing")?;
+    let again = write.copy(1);
+    let what = "the write, sent again in the new term: no run is live there, though the take record has not committed";
+    want_taken_at(b, &again, 2, what)?;
+    let next = asked(1, 3, P);
+    want_taken_at(b, &next, 3, "writer 1's next call on `p`, in the new term")?;
+    want_retry(b, &wrote(1, 4, P), 3, "its write behind the new term's call")?;
+    b.step(Input::Lost);
+    let got = now_from(b);
+    let wanted = [again.said(UNKNOWN), next.said(UNKNOWN)];
+    want(got == wanted, &format!("a loss answers the write `unknown`, then the new call: {got:?}"))
 }
 
 /// The other of the world's two slots from partition `p`'s: a bare mark's

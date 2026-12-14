@@ -57,8 +57,9 @@
 //!   check does not run the kernel (the kernel's design, risk 10).
 //!
 //! - a change is copied from its ask once (CP2, DESIGN 5.5), by `wire`'s
-//!   record writer in `batch.rs`. The take's files, `judge.rs` and
-//!   `batch.rs`, name a word that copies bytes or makes a buffer to copy
+//!   record writer in `batch.rs`. The take's files (`TAKE_FILES`: the
+//!   judge, a call's take, the open batch and the tail) name a word that
+//!   copies bytes or makes a buffer to copy
 //!   them into (`COPY_WORDS`) only at the sites `COPY_SITES` lists, each
 //!   with how many times and why it makes no second copy. So a change
 //!   copied first into a buffer of its own, which the tally's counters
@@ -834,12 +835,18 @@ fn kernel_source_keeps_the_rules() {
 /// The files the take runs an ask's change through (CP2): the judge, the
 /// open batch it writes each record into, and the tail, whose row holds
 /// where the change's path and value sit in the batch, never their bytes.
+/// A call's take (`calls.rs`) is one too: a call holds no change, and its
+/// take record copies its row key once, by the same writer. So is a
+/// hand-in (`hand.rs`): it hands each change to the judge as an ask of one
+/// write, read in place, and copies none of its bytes.
+/// So is the check for a live run (`run_stream.rs`): it reads an ask's row
+/// key in place, and copies only the partition's name of a call taken.
 /// `group.rs` only hands the asks on; every other file gets from the judge
 /// a key, a hash or numbers, never the change. The bytes log copies a
 /// change a second time, only for a key whose row or record may hold bytes,
 /// which CP2's frame does not reach (DESIGN 2.5); its sites are listed so a
 /// new one is seen.
-const TAKE_FILES: [&str; 4] = ["batch.rs", "bytelog.rs", "judge.rs", "tail.rs"];
+const TAKE_FILES: [&str; 7] = ["batch.rs", "bytelog.rs", "calls.rs", "hand.rs", "judge.rs", "run_stream.rs", "tail.rs"];
 
 /// Words that copy bytes, or make or fill a buffer to copy them into: a
 /// call that copies a slice, a collection built, a value pushed, a type
@@ -889,7 +896,7 @@ const COPY_WORDS: [&str; 36] = [
 /// times, and why none of them is a second copy of a change. A word named
 /// more or fewer times than this, or one not listed, turns the scan red, so
 /// a new copy is seen, and is given its reason here or taken out.
-const COPY_SITES: [(&str, &str, usize, &str); 26] = [
+const COPY_SITES: [(&str, &str, usize, &str); 37] = [
     ("batch.rs", "Vec", 2, "the open batch's bytes, brought in and held"),
     ("batch.rs", "vec", 1, "the path that brings `Vec` in"),
     ("batch.rs", "put", 1, "`Open::put` itself, which writes one record"),
@@ -910,6 +917,44 @@ const COPY_SITES: [(&str, &str, usize, &str); 26] = [
     ("bytelog.rs", "copy_within", 1, "the live bytes moved down once the dead front passes half the buffer"),
     ("bytelog.rs", "set_at", 2, "the check's fold of a logged field write, brought in and called"),
     (
+        "calls.rs",
+        "Vec",
+        7,
+        "brought in; the running calls, a token and numbers each; the buffers of the values kept for ends that \
+         wait, the list of them and a new one; the list of those free; and the names of the running calls' \
+         partitions",
+    ),
+    ("calls.rs", "vec", 1, "the path that brings `Vec` in"),
+    (
+        "calls.rs",
+        "push",
+        6,
+        "a running call, a call handed up, the `unknown` of a loss and of a drop, a buffer given back and a new \
+         buffer: tokens and numbers",
+    ),
+    (
+        "calls.rs",
+        "extend_from_slice",
+        1,
+        "the value of an end that waits, kept until its commit: a call's return value or its refusal's reason, \
+         never a change",
+    ),
+    ("calls.rs", "put", 1, "the take record into the open batch, which copies the call's row key: a call holds no change"),
+    (
+        "calls.rs",
+        "copy_within",
+        1,
+        "the name of a running call's partition moved down when a call before it leaves: a row key's first step, \
+         never a change",
+    ),
+    (
+        "hand.rs",
+        "push",
+        2,
+        "the `unknown` of a late hand-in's change, and the refusal of an outside ask that names the slot leader's \
+         own stream: a token and a code each",
+    ),
+    (
         "judge.rs",
         "Vec",
         4,
@@ -926,10 +971,36 @@ const COPY_SITES: [(&str, &str, usize, &str); 26] = [
     ),
     ("judge.rs", "pack", 1, "the row key packed into words on the stack, to compare: the key, not the change"),
     ("judge.rs", "repeat", 3, "the judge's own `repeat`, for an ask at or below its mark, defined and called for a write and for a bare mark"),
+    ("run_stream.rs", "Vec", 2, "brought in, and the buffer of the running calls' partition names a name is put into"),
+    ("run_stream.rs", "vec", 1, "the path that brings `Vec` in"),
+    (
+        "run_stream.rs",
+        "push",
+        2,
+        "the tag of a taken call's partition name, and the `retry` answer: a byte, and a token with a code",
+    ),
+    (
+        "run_stream.rs",
+        "extend_from_slice",
+        1,
+        "the payload of a taken call's partition name, the first step of its row key: a call holds no change, \
+         and a write's key is only compared",
+    ),
     ("tail.rs", "VecDeque", 5, "the tail rows and batch rows, brought in, held, and read by two helpers"),
     ("tail.rs", "Vec", 3, "the rests, brought in and held, and the room a drop builds them again in"),
     ("tail.rs", "vec", 1, "the path that brings `Vec` in"),
-    ("tail.rs", "push", 7, "a tail row, a rest, a rest a drop keeps, and the answers sent: numbers, spans and tokens, never a change's bytes"),
+    (
+        "tail.rs",
+        "push",
+        7,
+        "each of the seven, in the file's order: `Tail::push` itself, which takes a tail row; in it, an answer sent \
+         at once when its rule is off; in `rest`, an answer sent at once when nothing is left to wait for; in \
+         `hold`, a rest kept; in `hand`, a handed-in write's own answer made a rest; in `committed`, a record's \
+         answer sent from its tail row; and in `drop_answers`, a rest a drop keeps. Each holds numbers, spans and \
+         tokens, never a change's bytes. Step D2 took one site out (a rest's answer at a commit goes by \
+         `Effects::give`, which is not in the take's files) and put `hand`'s in, so the count stayed 7 while its \
+         sites changed",
+    ),
     ("tail.rs", "copied", 2, "a batch row read out of its deque: numbers"),
 ];
 

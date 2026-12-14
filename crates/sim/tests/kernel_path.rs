@@ -24,6 +24,21 @@ fn kag() -> StreamOption {
     StreamOption::parse("kag-c0").expect("kag-c0 is an option")
 }
 
+/// The table dial (`Config::call_table`; the kernel's design, 5.3). The
+/// kernel builds no table of running calls in slice 1, so a world on its
+/// path runs the model with the dial off, whatever the configuration says:
+/// every named configuration has it on, and none can turn it on here.
+#[test]
+fn a_world_on_the_kernels_path_runs_with_the_table_dial_off() {
+    const { assert!(!KernelPath::CALL_TABLE && ModelPath::CALL_TABLE) };
+    for name in Config::ALL {
+        let cfg = Config::named(name).expect("a configuration");
+        assert!(cfg.call_table, "{name}: on by default");
+        assert!(!LeadWorld::<KernelPath>::new(cfg, kag()).call_table(), "{name}: off on the kernel's path");
+        assert!(LeadWorld::<ModelPath>::new(cfg, kag()).call_table(), "{name}: on on the model's path");
+    }
+}
+
 /// One seed of `cfg` on path `P`: its count of events and the world's
 /// counters, as text. In `free`, the asks that met a log end that differs
 /// and those that met the overlay are left out (above).
@@ -64,8 +79,8 @@ fn a_listener_takes_notices_and_the_stand_in_reads_between_takes() {
 
 #[test]
 fn the_kernels_path_runs_only_what_is_built() {
-    // Only kag-c0 is built for the kernel before stage D. A world makes
-    // its copies when a seed starts.
+    // Only kag-c0 is built for the kernel, and ka-c0 runs as its control
+    // (since step D3). A world makes its copies when a seed starts.
     let ka = StreamOption::parse("ka-c1").expect("ka-c1 is an option");
     let run = catch_unwind(AssertUnwindSafe(|| {
         let mut exec = Exec::new(LeadWorld::<KernelPath>::new(Config { writes_only: true, ..Config::BASE }, ka));
@@ -73,7 +88,7 @@ fn the_kernels_path_runs_only_what_is_built() {
     }));
     let err = run.expect_err("ka-c1 is not built for the kernel");
     let text = err.downcast_ref::<String>().expect("a panic's text");
-    assert!(text.contains("is not built for the kernel; stage B builds kag-c0"), "{text}");
+    assert!(text.contains("is not built for the kernel; it builds kag-c0, and runs ka-c0 as its control"), "{text}");
 }
 
 #[test]

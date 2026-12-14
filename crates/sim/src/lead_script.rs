@@ -1320,6 +1320,9 @@ mod tests {
         assert!(first < copy, "the write is judged first in that step");
         assert_eq!(r.done(0, w, 40).expect("the write answers").0, 0);
         r.finish().expect("the run settles");
+        // The world counted that copy: a call ask judged a repeat, and a
+        // copy of a call a leader took.
+        assert_eq!((r.w().call_repeats, r.w().call_repeats_taken()), (1, 1));
     }
 
     #[test]
@@ -1349,9 +1352,98 @@ mod tests {
         };
         r.until(20, "the second copy judged", |w| second(w).is_some()).expect("judged");
         assert_eq!(second(r.w()).expect("judged").verdict, Verdict::Waits);
+        // A copy that waits is counted with those judged a repeat: it is
+        // at or below its stream's mark. Under `kbg-c0` a call's record is
+        // logged at its end, so the world knows the take only then: the
+        // second count is read at the run's end.
+        assert_eq!((r.w().call_repeats, r.w().call_repeats_taken()), (1, 0));
         r.e.world_mut().hold_hands(l, false);
         assert_eq!(r.done(1, c, 80).expect("the call answers").0, 0, "the call answers ok, to its latest copy");
         r.finish().expect("the run settles");
+        assert_eq!((r.w().call_repeats, r.w().call_repeats_taken()), (1, 1), "a copy of a call a leader took");
+    }
+
+    #[test]
+    fn on_the_kernels_path_a_copy_of_a_call_a_leader_took_is_in_both_counts() {
+        // The second count of the kernel's record (models/leader-path, the
+        // frame's (m)) must be able to count. No seed of this world sends a
+        // copy of a call a leader took, so the copy is sent by hand, as the
+        // relay of planted mistake s17 would make a client send it. On the
+        // kernel's path, under the pick: the leader takes a call, and a
+        // second copy comes while its run is live. The kernel builds no
+        // table of running calls, so the copy is a repeat. It is a call ask
+        // judged a repeat, the first count, and a copy of a call a leader
+        // took, the second.
+        use crate::lead_kernel::KernelPath;
+        let kag = StreamOption::parse("kag-c0").expect("the pick");
+        let mut r = Run::<KernelPath>::new("copy-taken", Plant::None, kag).expect("a run");
+        let l = r.w().leader_of(0).expect("a leader");
+        let p = key(0, "a");
+        let two = Call { method: Method::Two, path: Some(p.clone()), other: Some(p.clone()), pick: 1 };
+        let c = r.call(1, l, two);
+        r.e.world_mut().hold_hands(l, true);
+        r.until(40, "the call runs", |w| w.runs_at(l) >= 1).expect("runs");
+        assert_eq!((r.w().call_repeats, r.w().call_repeats_taken()), (0, 0), "the take itself is no repeat");
+        let now = r.e.now();
+        r.e.world_mut().client_session(1).again(u32::try_from(c).expect("a link ask"), now);
+        let s1 = r.session(1);
+        let second = |w: &World<KernelPath>| {
+            w.notes().iter().find(|n| n.session == s1 && n.link_ask == c && n.copy == 1).cloned()
+        };
+        r.until(20, "the second copy judged", |w| second(w).is_some()).expect("judged");
+        assert_eq!(second(r.w()).expect("judged").verdict, Verdict::Repeat);
+        assert_eq!((r.w().call_repeats, r.w().call_repeats_taken()), (1, 1));
+        let _ = r.done(1, c, 40).expect("the copy is answered");
+        r.e.world_mut().hold_hands(l, false);
+        r.finish().expect("the run settles");
+        assert_eq!((r.w().call_repeats, r.w().call_repeats_taken()), (1, 1), "read at the run's end");
+    }
+
+    #[test]
+    fn with_the_table_dial_off_a_copy_of_a_running_call_is_a_repeat_in_the_path_and_the_plain_model_alike() {
+        // The table dial (`Config::call_table`; the kernel's design, 5.3),
+        // under the two options that log a take record, the pick and the
+        // control. A second copy of a call comes while its run is live. With
+        // the dial on, as every configuration has it, the copy waits for the
+        // run's answer, which goes to it. With the dial off the path and the
+        // plain model both skip that one check: the copy is a repeat, told
+        // the take record's `skipped`. The world holds the two in lockstep
+        // at each judgement and each answer, so a run that settles shows
+        // them alike.
+        let kag = StreamOption::parse("kag-c0").expect("the pick");
+        for opt in [kag, StreamOption::CONTROL] {
+            for table in [true, false] {
+                let cfg = Config { call_table: table, ..script_config("copy-dial") };
+                let mut r = Run::<ModelPath>::with("copy-dial", Plant::None, opt, cfg).expect("a run");
+                assert_eq!(r.w().call_table(), table, "the world runs the dial its configuration gives");
+                let l = r.w().leader_of(0).expect("a leader");
+                let p = key(0, "a");
+                let two = Call { method: Method::Two, path: Some(p.clone()), other: Some(p.clone()), pick: 1 };
+                let c = r.call(1, l, two);
+                r.e.world_mut().hold_hands(l, true);
+                r.until(40, "the call runs", |w| w.runs_at(l) >= 1).expect("runs");
+                let now = r.e.now();
+                r.e.world_mut().client_session(1).again(u32::try_from(c).expect("a link ask"), now);
+                let s1 = r.session(1);
+                let second = |w: &World<ModelPath>| {
+                    w.notes().iter().find(|n| n.session == s1 && n.link_ask == c && n.copy == 1).cloned()
+                };
+                r.until(20, "the second copy judged", |w| second(w).is_some()).expect("judged");
+                let verdict = second(r.w()).expect("judged").verdict;
+                if table {
+                    assert_eq!(verdict, Verdict::Waits, "{opt:?}");
+                    r.e.world_mut().hold_hands(l, false);
+                    assert_eq!(r.done(1, c, 80).expect("the call answers").0, 0, "{opt:?}: ok, to its latest copy");
+                } else {
+                    assert_eq!(verdict, Verdict::Repeat, "{opt:?}");
+                    let _ = r.done(1, c, 40).expect("the copy is answered");
+                    let st = r.w().clients()[ix(1)].session.asks[ix64(c)].status;
+                    assert!(matches!(st, Status::Done { code: 0, skipped: true, .. }), "{opt:?}: {st:?}");
+                    r.e.world_mut().hold_hands(l, false);
+                }
+                r.finish().expect("the run settles");
+            }
+        }
     }
 
     #[test]
