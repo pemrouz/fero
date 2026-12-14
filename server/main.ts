@@ -14,6 +14,14 @@
 // loaded with it. Each ASK the client seals goes into the step's one hand-in as the local link
 // and the whole message; each kind 9 item comes back to the client as a frame of its message.
 //
+// Runs (2.9, as built at S7, S7a; server/run.ts): a call up, kind 2, starts a run of its
+// method's handler, from the table its resource's open gave, bound to the term its group's
+// copy leads in. At finish() each run hands down what it made, as call 1 entries before the
+// own asks; each kind 9 item with a number goes to the run's write it names. A loss of the
+// group, or a later term, ends the group's runs, and so does a close of the resource.
+// Since S7b (2.9, as built at S7b) a root call runs with no group, and a run's own asks go
+// through the life's client on a stream of the run's own, its id drawn from the life's bytes.
+//
 // Items (server/items.ts) go: leadership to the table of who leads each group; notices to
 // nothing while nothing listens (S6's backing tells `data`); a local reader's batches and end
 // to that reader; an answer to an own ask to the life's client; an opened resource to the open
@@ -21,15 +29,18 @@
 // callback is app code and runs in a fault boundary (`fault.1`): a throw is one line of the
 // fault printer and the turn goes on.
 import { line } from './line.ts'
-import { ANSWERS, BATCH, ENDED, type Group, type Item, LEADERSHIP, NOTICES, OPENED, readItems } from './items.ts'
+import { ANSWERS, BATCH, CALL, ENDED, type Group, type Item, LEADERSHIP, NOTICES, OPENED, type Run as SlotRun, readItems } from './items.ts'
+import { type Handler, type Own, Run } from './run.ts'
 import { rule } from '../client/src/rule.ts'
-import { mono } from '../client/src/world.ts'
+import { mono, randomBytes } from '../client/src/world.ts'
 import { CLIENT_ROOT, type Printer, printer } from '../client/src/fault.ts'
 import { Writer } from '../client/src/codec/num.ts'
 import { putValue } from '../client/src/codec/value.ts'
 import { ENDED as END_ENDED, type End, putEnd, readSub } from '../client/src/codec/flow.ts'
 import { ASK, MESSAGE_HEAD, SUB, beginFrame, putMessage, readFrame, sealFrame } from '../client/src/codec/frame.ts'
 import type { Client, ClientOptions } from '../client/src/client.ts'
+import type { Ask } from '../client/src/codec/ask.ts'
+import { slotOfStep } from '../client/src/codec/slot.ts'
 
 /** A take's room: 1 MiB. An item past it makes Node panic, the caller's fault (7.2). */
 export const TAKE_ROOM = 1 << 20
@@ -49,6 +60,9 @@ export interface Founding { readonly voters: number }
 
 /** The line's one local link: call 1 and call 3 serve local link 0 alone in slice 1. */
 const LINE_LINK = 0
+
+/** Call 1's verb for a run's hand-in (2.9, as built at S7, "In Node", item 5); an own ask's is ASK. */
+const HAND_IN = 0
 
 /**
  * Makes a server life's client for its own asks, on the line (`line: true`), with the project
@@ -72,10 +86,13 @@ interface Res {
   readonly opened: Promise<void>
   readonly done: () => void
   ready: boolean
-  /** Its id, from kind 10; null until then. */
-  id: Uint8Array | null
   /** Handles given out and not destroyed. */
   handles: number
+  /** Its id and layout, as kind 10 gave them; the id null until then. */
+  id: Uint8Array | null
+  layout: readonly SlotRun[]
+  /** Its method table, given once a life by an open (2.9, as built at S7, S7a, item 2). */
+  methods: Readonly<Record<string, Handler>> | null
 }
 
 /** Where fresh sub numbers start: app code may give its own local readers any number below. */
@@ -94,11 +111,26 @@ const groupKey = (g: Group): string => `${Array.from(g.id, (b) => b.toString(16)
 
 const sameId = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((x, k) => x === b[k])
 
+/** A run's key: its call's link and ask number. */
+const runKey = (link: number, ask: number): string => `${link}:${ask}`
+
+/** A run stream's id: 8 of the life's seeded bytes, bit 63 clear (2.9, as built at S7b). */
+const runStreamId = (): bigint => {
+  const b = randomBytes(8)
+  b[7] = (b[7] as number) & 0x7f
+  let id = 0n
+  for (let i = 7; i >= 0; i--) id = (id << 8n) | BigInt(b[i] as number)
+  return id
+}
+
 export class Main {
   readonly founding: Founding
   readonly #print: Printer
   readonly #room = new Uint8Array(TAKE_ROOM)
   readonly #byName = new Map<string, Res>()
+  /** The resources this life closed, by name: a kind 2 gathered before a close can come after it. */
+  readonly #closedNames = new Set<string>()
+  readonly #closedIds: Uint8Array[] = []
   readonly #byNumber = new Map<number, Res>()
   readonly #readers = new Map<number, { reader: LocalReader, resource: Uint8Array, group: number }>()
   readonly #leads = new Map<string, { leads: boolean, term: number }>()
@@ -110,8 +142,13 @@ export class Main {
   #client: Client | null = null
   /** Whether the client asked for a drain. */
   #drain = false
-  /** Own asks handed in and kind 9 items taken in this life, for the counted pins (5.4). */
-  readonly counts = { handIns: 0, asks: 0, answers: 0 }
+  /** The runs, by their call's link and ask, in the order they started. */
+  readonly #runs = new Map<string, Run>()
+  /**
+   * Own asks handed in and kind 9 items taken for them in this life, for the counted pins (5.4);
+   * since S7a also the calls run, the runs' entries handed in and their writes' kind 9 items.
+   */
+  readonly counts = { handIns: 0, asks: 0, answers: 0, calls: 0, entries: 0, hands: 0 }
   /** Whether the step may have left app code a promise reaction to run. */
   #reacting = false
   /** The highest sub number made in this life, and the subs closed since the last whole turn (the deriver page's 6.4, R4a pick 3). */
@@ -184,6 +221,19 @@ export class Main {
   }
 
   finish(): void {
+    // Each run's entries first, in the order the runs started; the own asks after.
+    let entries = 0
+    for (const [k, run] of this.#runs) {
+      for (const e of run.entries()) {
+        this.#out.u32(LINE_LINK)
+        this.#out.u8(HAND_IN)
+        this.#out.u8(0)
+        this.#out.u32(e.length)
+        this.#out.raw(e)
+        entries++
+      }
+      if (run.done) this.#runs.delete(k)
+    }
     const now = mono()
     const c = this.#client
     if (c !== null) {
@@ -197,9 +247,10 @@ export class Main {
     }
     if (this.#out.n > 0) {
       const took = line().handIn(this.#out.b, this.#out.n)
-      if (took !== this.#asks) throw new Error(`fero: Node took ${took} own asks of the ${this.#asks} handed in`)
+      if (took !== this.#asks + entries) throw new Error(`fero: Node took ${took} entries of the ${this.#asks + entries} handed in`)
       this.counts.handIns++
       this.counts.asks += this.#asks
+      this.counts.entries += entries
       this.#out.n = 0
       this.#asks = 0
     }
@@ -244,14 +295,38 @@ export class Main {
 
   #item(it: Item): void {
     switch (it.kind) {
-      case LEADERSHIP:
-        // A loss ends the group's runs (S7) and its own asks wait `unknown` (S5a).
+      case LEADERSHIP: {
+        // A loss, or a gain in a later term, ends the group's runs (2.9 step 7); its own asks
+        // wait for their `unknown` (S5a).
         this.#leads.set(groupKey(it.group), { leads: it.gained, term: it.term })
+        for (const [k, run] of this.#runs) {
+          const p = run.place
+          // A root call's run has no group: no loss ends it.
+          if (p.group === null || p.group !== it.group.group || !sameId(p.id, it.group.id) || (it.gained && it.term <= p.term)) continue
+          run.lose()
+          if (run.done) this.#runs.delete(k)
+        }
+        return
+      }
+      case CALL:
+        this.#call(it.link, it.ask)
         return
       case NOTICES:
         // Nothing listens before S6's backing: the notices are passed over by their length.
         return
       case ANSWERS: {
+        if (it.number > 0) {
+          // A run's write: its handle ends (2.9, as built at S7, S7a, item 11).
+          const k = runKey(it.link, it.ask)
+          const run = this.#runs.get(k)
+          if (run === undefined || !run.answered(it.number, it.said)) {
+            throw new Error(`fero: an answer to write ${it.number} of the call ${it.ask} on link ${it.link}, which no run of this life holds`)
+          }
+          if (run.done) this.#runs.delete(k)
+          this.counts.hands++
+          this.#reacting = true
+          return
+        }
         // An answer to an own ask: to the life's client, as a frame of its one message.
         const c = this.#client
         if (c === null) throw new Error(`fero: an answer to own ask ${it.ask}, in a life that made no own ask`)
@@ -295,11 +370,72 @@ export class Main {
         if (r.ready) throw new Error(`fero: resource ${it.number} opened twice`)
         r.ready = true
         r.id = it.id.slice()
+        r.layout = it.layout
         this.#reacting = true
         r.done()
         return
       }
     }
+  }
+
+  /**
+   * A call up: a run of its method's handler, in the turn. Its resource is the one its check
+   * names, or its id; its group is its path's first step's, by the resource's layout, and a root
+   * call, with no row step, has none (S7b). A method the table does not hold ends the run at
+   * once, `no-such-method`.
+   */
+  #call(link: number, ask: Ask): void {
+    const call = ask.call
+    if (call === null) throw new Error(`fero: call ${ask.ask} on link ${link} carries no method`)
+    const r = ask.check !== null
+      ? this.#byName.get(ask.check.name)
+      : [...this.#byNumber.values()].find((x) => x.id !== null && sameId(x.id, ask.resource))
+    // A call gathered in the take before a close of its resource comes after the close: its run
+    // has no resource, and none starts (2.9, as built at S7, "In Node", item 10).
+    const gone = ask.check !== null
+      ? this.#closedNames.has(ask.check.name) && (r === undefined || !r.ready)
+      : r === undefined && this.#closedIds.some((x) => sameId(x, ask.resource))
+    if (gone) return
+    if (r === undefined || !r.ready || r.id === null) throw new Error(`fero: a call ${ask.ask} on link ${link} to a resource this life has not opened`)
+    const k = runKey(link, ask.ask)
+    if (this.#runs.has(k)) throw new Error(`fero: a call ${ask.ask} on link ${link} came up twice`)
+    const id = r.id
+    const layout = r.layout
+    const groupOf = (slot: number): number => {
+      const run = layout.find((x) => slot >= x.first && slot < x.first + x.len)
+      if (run === undefined) throw new Error(`fero: slot ${slot} is in no run of ${r.name}'s layout`)
+      return run.group
+    }
+    let group: number | null = null
+    let term = 0
+    if (ask.rows.length > 0) {
+      group = groupOf(slotOfStep(ask.rows[0] as string | number))
+      const lead = this.#leads.get(groupKey({ id, group }))
+      if (lead === undefined || !lead.leads) throw new Error(`fero: a call ${ask.ask} on link ${link} to group ${group} of ${r.name}, which this copy does not lead`)
+      term = lead.term
+    }
+    const name = r.name
+    const place = { link, ask: ask.ask, name, id, group, term, groupOf, own: () => this.#own(name) }
+    const handler = r.methods === null ? undefined : r.methods[call.method]
+    this.counts.calls++
+    this.#reacting = true
+    if (handler === undefined) {
+      this.#runs.set(k, Run.none(place, call.method))
+      return
+    }
+    const run = new Run(place)
+    this.#runs.set(k, run)
+    run.start(handler, call.arg, [...ask.rows, ...ask.path])
+  }
+
+  /**
+   * Where a run's own asks go (2.9, as built at S7b): the life's client, `name` as it knows it, on
+   * the line, with no holder, and a maker of run streams; null when the shell gave no client.
+   */
+  #own(name: string): Own | null {
+    const c = this.client()
+    if (c === null) return null
+    return { client: c, resource: c.resource(name, ['line']), stream: () => c.stream(runStreamId(), false) }
   }
 
   /** Runs app code: a throw is one line of the fault printer, never into the turn (`fault.1`). */
@@ -338,10 +474,21 @@ export class Main {
     if (this.#byNumber.has(number)) throw new Error(`fero: Node gave ${name} the number of an open resource, ${number}`)
     let done: () => void = () => {}
     const opened = new Promise<void>((ok) => { done = ok })
-    const r: Res = { name, number, opened, done, ready: false, handles: 0, id: null }
+    const r: Res = { name, number, opened, done, ready: false, handles: 0, id: null, layout: [], methods: null }
     this.#byName.set(name, r)
     this.#byNumber.set(number, r)
     return r
+  }
+
+  /** Whether `name` holds a method table in this life. */
+  holdsMethods(name: string): boolean { return this.#byName.get(name)?.methods != null }
+
+  /** Gives `name`, opened, its method table: once a life (2.9, as built at S7, S7a, item 2). */
+  giveMethods(name: string, table: Readonly<Record<string, Handler>>): void {
+    const r = this.#byName.get(name)
+    if (r === undefined) throw new Error(`fero: methods for ${name}, which is not open`)
+    if (r.methods !== null) throw new Error(`fero: ${name} was given its methods already`)
+    r.methods = table
   }
 
   /** The number call 8 gave `name`, while it is open. */
@@ -399,6 +546,14 @@ export class Main {
     if (r === undefined) return
     this.#byName.delete(name)
     this.#byNumber.delete(r.number)
+    this.#closedNames.add(name)
+    if (r.id !== null) this.#closedIds.push(r.id)
+    // A close ends the resource's runs, and the writes they handed in, whose group goes with it.
+    for (const [k, run] of this.#runs) {
+      if (run.place.name !== name) continue
+      run.closed()
+      this.#runs.delete(k)
+    }
     line().close(r.number)
   }
 

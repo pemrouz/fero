@@ -3,34 +3,51 @@
 // monitors read every take with, beside the product's server/items.ts, so the draft bytes have
 // two readers. It reads each notice too, which the product passes over while nothing listens.
 // Each item is a `u8` kind, a `u32` length and a body that is exactly that long, and the take
-// ends at its last item. Slice 1a's world gives six kinds:
+// ends at its last item. Slice 1a's world gives seven kinds:
 //
 //   1  a local reader's batch: its sub number, the group (16-byte id, u16), then one batch (5.3)
+//   2  a call up (since S7a): the link, then one whole ASK message to the item's end, read
+//      strictly: a call on a row, or since S7b a root call, with no row step; its link is a
+//      client's, or local link 0 with bit 31 set for a server's own call
 //   3  leadership: the group, a u8 1 gained or 0 lost, then the term
 //   7  notices: the group, then notices to the item's end, each fields 1 to 3 of 10.6: nothing
 //      listens in S4, so no bytes follow, and flag bits 2, 4, 6 and 7 are clear
-//   9  an answer to an own ask (since S5a): local link 0, the ask number, then one whole ANSWER
-//      message to the item's end, read strictly, whose ask number is the item's
+//   9  an answer (since S5a): the link, the ask number, the number in a run (since S7a: 0 for
+//      an own ask, on local link 0; else a run's write, on its call's link), then one whole
+//      ANSWER message to the item's end, read strictly, whose ask number is the item's; its
+//      code is kept, for the `turn` monitor's check of S7b
 //   10 opened: the resource number, its id, its layout as slot runs (7.5's field 12 form), its
 //      row count
 //   11 a local reader's end: its sub number, then an END body (7.6)
 //
 // Anything else is refused, naming the item and what failed, so the runner fails the seed.
+// `readEntries` reads call 1's entries the same way: own asks, and since S7a runs' hand-ins
+// (SHAPES 10.2), so the `turn` monitor knows each write a run handed in.
 import { Reader } from '../client/src/codec/num.ts'
 import { readId16 } from '../client/src/codec/cursor.ts'
 import { readPosition } from '../client/src/codec/version.ts'
 import { readBatch } from '../client/src/codec/batch.ts'
 import { readEnd } from '../client/src/codec/flow.ts'
 import { readAnswer } from '../client/src/codec/answer.ts'
-import { ANSWER } from '../client/src/codec/frame.ts'
+import { readAsk, readAskWrite } from '../client/src/codec/ask.ts'
+import { readValue } from '../client/src/codec/value.ts'
+import { ANSWER, ASK } from '../client/src/codec/frame.ts'
 
-export const BATCH = 1, LEADERSHIP = 3, NOTICES = 7, ANSWERS = 9, OPENED = 10, ENDED = 11
+export const BATCH = 1, CALL = 2, LEADERSHIP = 3, NOTICES = 7, ANSWERS = 9, OPENED = 10, ENDED = 11
 
 /** What a take held, for the runner: each item's kind, and what it named. */
 export interface Item {
   kind: number
-  /** Kinds 1 and 11: the sub number. Kind 9: the ask number. Kind 10: the resource number. */
+  /** Kinds 1 and 11: the sub number. Kinds 2 and 9: the ask number. Kind 10: the resource number. */
   number?: number
+  /** Kinds 2 and 9: the link. */
+  link?: number
+  /** Kind 9: the number in a run, 0 for an own ask. */
+  run?: number
+  /** Kind 2: the method called. */
+  method?: string
+  /** Kind 9: the ANSWER's code (S7b). */
+  code?: number
   /** Kinds 1, 3 and 7: the group's resource id, as hex, and its number. */
   group?: { id: string, group: number }
   /** Kind 10: the resource id, as hex. */
@@ -67,6 +84,18 @@ export const readItems = (buf: Uint8Array, n: number): Item[] => {
           items.push({ kind, number, group: g })
           continue
         }
+        case CALL: {
+          const link = r.u32()
+          const verb = r.u8()
+          if (verb !== ASK) fail(at, kind, `a message of verb ${verb}, not an ASK`)
+          const flags = r.u8()
+          const len = r.u32()
+          if (len !== r.left()) fail(at, kind, `an ASK of ${len} bytes with ${r.left()} left in the item`)
+          const a = readAsk(flags, r.take(len))
+          if (a.kind !== 'call' || a.call === null) fail(at, kind, `an ask of kind ${a.kind}, not a call`)
+          items.push({ kind, link, number: a.ask, method: a.call?.method as string })
+          continue
+        }
         case LEADERSHIP: {
           const g = group(r)
           const gained = r.u8()
@@ -92,8 +121,9 @@ export const readItems = (buf: Uint8Array, n: number): Item[] => {
         }
         case ANSWERS: {
           const link = r.u32()
-          if (link !== 0) fail(at, kind, `local link ${link}: slice 1 has local link 0 alone`)
           const number = r.varint()
+          const run = r.varint()
+          if (run === 0 && link !== 0) fail(at, kind, `an own ask's answer on local link ${link}: slice 1 has local link 0 alone`)
           const verb = r.u8()
           if (verb !== ANSWER) fail(at, kind, `a message of verb ${verb}, not an ANSWER`)
           const flags = r.u8()
@@ -101,7 +131,7 @@ export const readItems = (buf: Uint8Array, n: number): Item[] => {
           if (len !== r.left()) fail(at, kind, `an ANSWER of ${len} bytes with ${r.left()} left in the item`)
           const said = readAnswer(flags, r.take(len))
           if (said.ask !== number) fail(at, kind, `ask ${number} with an ANSWER to ask ${said.ask}`)
-          items.push({ kind, number })
+          items.push({ kind, number, link, run, code: said.code })
           continue
         }
         case OPENED: {
@@ -141,4 +171,49 @@ export const readItems = (buf: Uint8Array, n: number): Item[] => {
     }
   }
   return items
+}
+
+/** One run's hand-in as call 1 carried it: its call's link and ask, and its changes' numbers. */
+export interface HandEntry { link: number, ask: number, numbers: number[] }
+
+/**
+ * Call 1's entries, read strictly: each a local link, a verb, flags, a length and that many
+ * bytes. An own ask is a whole ASK message's verb and body; a run's hand-in (verb 0, flags 0,
+ * since S7a) is SHAPES 10.2's bytes: the group, the link and ask, the outcome with its code and
+ * value, then the changes, each numbered above the one before, and nothing after.
+ */
+export const readEntries = (buf: Uint8Array): { own: number, hands: HandEntry[] } => {
+  const r = new Reader(buf)
+  let own = 0
+  const hands: HandEntry[] = []
+  while (!r.done()) {
+    r.u32()
+    const verb = r.u8()
+    const flags = r.u8()
+    const body = r.take(r.u32())
+    if (verb === ASK) {
+      readAsk(flags, body)
+      own++
+      continue
+    }
+    if (verb !== 0 || flags !== 0) throw new Error(`call 1: an entry of verb ${verb}, flags ${flags}`)
+    const h = new Reader(body)
+    h.take(18)
+    const link = h.u32()
+    const ask = h.varint()
+    const outcome = h.u8()
+    if (outcome === 1) readValue(h)
+    else if (outcome === 2) { h.u8(); readValue(h) } else if (outcome !== 0) throw new Error(`call 1: a hand-in of outcome ${outcome}`)
+    const count = h.varint()
+    const numbers: number[] = []
+    for (let k = 0; k < count; k++) {
+      const n = h.varint()
+      if (n <= (numbers[numbers.length - 1] ?? 0)) throw new Error(`call 1: a hand-in's change numbered ${n}`)
+      numbers.push(n)
+      readAskWrite(h)
+    }
+    if (!h.done()) throw new Error('call 1: bytes after a hand-in\'s last change')
+    hands.push({ link, ask, numbers })
+  }
+  return { own, hands }
 }

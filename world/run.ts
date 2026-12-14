@@ -38,13 +38,14 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { install, seeded, uninstall } from '../client/src/world.ts'
 import { offHits, switchAllOn, switchOff } from '../client/src/rule.ts'
+import { RETRY } from '../client/src/error.ts'
 import { Writer } from '../client/src/codec/num.ts'
 import { Reader } from '../client/src/codec/num.ts'
 import { readText } from '../client/src/codec/text.ts'
 import { installLine, uninstallLine } from '../server/line.ts'
 import { Main, type MakeClient, useMain } from '../server/main.ts'
 import { KIND, lineOver } from './line.ts'
-import { ANSWERS, BATCH, ENDED, LEADERSHIP, NOTICES, OPENED, readItems } from './items.ts'
+import { ANSWERS, BATCH, CALL, ENDED, LEADERSHIP, NOTICES, OPENED, readEntries, readItems } from './items.ts'
 import { ServerApp } from './server-app.ts'
 import { Recorder, type SeedTrace, keepTrace, tapeLine, writeTrace } from './tape.ts'
 import { Again, type First, Second, againOrder, partedText, third } from './again.ts'
@@ -59,9 +60,14 @@ import type { Client } from '../client/src/client.ts'
 import { CLIENT_TICK, CONFIG, CONFIGS, type ConfigName, DELIVER, END, PROJECT, ROOT, START, START_MS, Sim, TURN, type WasmModule, loadModule, modulePath } from './wasm.ts'
 
 /** Pick 16's order of a take's items: each kind's rank, never falling within one take. */
-const RANK: Readonly<Record<number, number>> = { [LEADERSHIP]: 0, [NOTICES]: 1, [ANSWERS]: 2, [BATCH]: 3, [ENDED]: 3, [OPENED]: 5 }
+const RANK: Readonly<Record<number, number>> = { [LEADERSHIP]: 0, [NOTICES]: 1, [ANSWERS]: 2, [BATCH]: 3, [ENDED]: 3, [OPENED]: 5, [CALL]: 6 }
 /** The heal's calm ticks with the TypeScript clients: the resend span's top and S4a's 300. */
 const HEAL_TICKS = 4300
+/**
+ * The heal's calm ticks on `methods` (2.9, as built at S7, S7a): a call may wait out its 10 s
+ * deadline, so a call's deadline and S4a's 300.
+ */
+const METHODS_HEAL_TICKS = 10_300
 /** The plants' seeds unless `--seeds` says. */
 const PLANT_SEEDS = 20
 
@@ -215,6 +221,8 @@ interface Server {
   main: Main | null, app: ServerApp | null
   /** What the life's line calls showed: each name's number by call 8, the numbers kind 10 named. */
   numbers: Map<string, number>, opened: Set<number>
+  /** Each write a run of the life handed in by call 1 and no kind 9 has answered: link, ask and number (S7a). */
+  hands: Set<string>
   /** The tick of the life's last turn. */
   lastTurn: number
   /** The life's `#groups` joins sent and not yet answered (count f of R4c's pick 8). */
@@ -229,6 +237,8 @@ interface Counts {
   steps: number, lines: number, waits: number, scripted: number, tally: Tally
   /** The main threads': turns, takes, hand-ins, and lines their fault printers wrote; own writes told `done` (S5a). */
   turns: number, takes: number, handIns: number, faults: number, ownDone: number
+  /** Since S7a: the runs' entries handed in, the kind 9 items for their writes, the calls ended, and the runs' writes told `done`. */
+  runEntries: number, runAnswers: number, calls: number, runDone: number
   /** The milliseconds the client's monitors took: their reads in the loop and their checks at the end. */
   monitors: number
   /** The takes' strict read: items read, their bytes, and the items of each kind (an index is a kind). */
@@ -276,7 +286,7 @@ export class Runner {
   /** R4c's: lives that crashed with a join out, this seed; the last green seed's reach counts. */
   #crashedJoins = 0
   reach: Reach | null = null
-  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, monitors: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0) }
+  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, runAnswers: 0, calls: 0, runDone: 0, monitors: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0) }
   /** Whether the Rust half's rule is switched off now. */
   #planted = false
   /** The recorder's side: each seed's tapes and journals, and their checks (tape.ts). */
@@ -325,6 +335,23 @@ export class Runner {
       st.handIns++
       this.counts.handIns++
       if (st.handIns > 1) red(`turn: server ${st.at} handed in twice in one step`)
+      // Each write a run hands in waits for its kind 9 (S7a); only `methods` runs a call.
+      const s = this.#servers[st.at] as Server
+      let hands: ReturnType<typeof readEntries>['hands']
+      try {
+        hands = readEntries(input).hands
+      } catch (e) {
+        return red(`turn: server ${st.at}'s call 1 does not read: ${textOf(e)}`)
+      }
+      if (hands.length > 0 && this.#config !== 'methods') red(`turn: server ${st.at} handed in a run's hand-in on ${this.#config}, where no call is made`)
+      for (const h of hands) {
+        this.counts.runEntries++
+        for (const n of h.numbers) {
+          const k = `${h.link}:${h.ask}:${n}`
+          if (s.hands.has(k)) red(`turn: server ${st.at} handed in write ${n} of the run of call ${h.ask} on link ${h.link} twice`)
+          s.hands.add(k)
+        }
+      }
     } else if (kind === KIND.open && input[0] === 1) {
       const name = readText(new Reader(input, 1))
       if (!this.#binds(name)) red(`world: server ${st.at} opened ${name}, a name the world does not bind`)
@@ -349,6 +376,26 @@ export class Runner {
         if (r < rank) throw new Error(`a kind ${it.kind} item after one of a later kind: not pick 16's order`)
         rank = r
         if (it.kind === OPENED && it.number !== undefined) s.opened.add(it.number)
+        // Kind 2 only on `methods`, each a call to a method the life's table holds (S7a): a
+        // client's, on a row or the root, or a server's own, on local link 0 with bit 31 (S7b).
+        if (it.kind === CALL) {
+          const methods = s.app?.methods ?? null
+          if (methods === null) throw new Error(`a call of ${it.method} on ${this.#config}, where no life holds methods`)
+          if (!methods.has(it.method as string)) throw new Error(`a call of ${it.method}, which the life's table does not hold`)
+        }
+        // On `methods` no own ask is answered `retry` (S7b): no writer of a server's code asks of
+        // a partition while a call of its own runs there, so a `retry` is an ask that waited
+        // behind its own writer's call, which a run's own stream prevents (`stream-numbers.15`, J4).
+        if (it.kind === ANSWERS && it.run === 0 && this.#config === 'methods' && it.code === RETRY) {
+          throw new Error(`own ask ${it.number} answered retry: it waited behind a call of its own writer`)
+        }
+        // Kind 9 with a number: a write a run of the life handed in (S7a); 0, an own ask's, is
+        // node-asks' to hold.
+        if (it.kind === ANSWERS && (it.run ?? 0) > 0) {
+          const k = `${it.link}:${it.number}:${it.run}`
+          if (!s.hands.delete(k)) throw new Error(`an answer to write ${it.run} of the run of call ${it.number} on link ${it.link}, which no hand-in of the life holds`)
+          this.counts.runAnswers++
+        }
       }
       this.counts.takeBytes += n
     } catch (e) {
@@ -372,7 +419,7 @@ export class Runner {
   #dials(): void {
     this.sim.readers(this.#o.readers)
     if (this.#o.readers) this.sim.ringCap(1)
-    if (this.#o.clients === 'typescript') this.sim.healTicks(HEAL_TICKS)
+    if (this.#o.clients === 'typescript') this.sim.healTicks(this.#config === 'methods' ? METHODS_HEAL_TICKS : HEAL_TICKS)
     this.sim.ruleOff(this.#planted && this.#o.off !== null ? this.#o.off.id : null)
     this.sim.every(this.#o.every)
   }
@@ -452,8 +499,9 @@ export class Runner {
     this.sim.begin(config, seed)
     this.tapes.begin(this.sim, cfg.servers)
     this.#now = this.sim.now()
-    this.#servers = Array.from({ length: cfg.servers }, (_, at): Server => ({ at, life: 0, fill: null, due: null, main: null, app: null, numbers: new Map(), opened: new Set(), lastTurn: -1, joinsOut: 0 }))
+    this.#servers = Array.from({ length: cfg.servers }, (_, at): Server => ({ at, life: 0, fill: null, due: null, main: null, app: null, numbers: new Map(), opened: new Set(), hands: new Set(), lastTurn: -1, joinsOut: 0 }))
     this.#crashedJoins = 0
+    if (this.#o.clients === 'typescript') this.sim.healTicks(config === 'methods' ? METHODS_HEAL_TICKS : HEAL_TICKS)
     this.#apps = []
     const E = this.#endpointClass
     this.#endpoints = []
@@ -488,6 +536,7 @@ export class Runner {
       if (p.pending()) throw new Red(`tick ${this.#tick}`, `monitor: world: client ${p.at} has an event the world filed and no step took`)
       handed += p.app.acked(w)
       p.app.tally(this.counts.tally)
+      this.counts.calls += p.app.callsEnded()
       this.counts.scripted += p.scripted?.sent ?? 0
     }
     // Every write told `done` goes to `finish`, and `base` has some, and so has each made from it.
@@ -495,7 +544,10 @@ export class Runner {
     if (handed !== done) throw new Red(`tick ${this.#tick}`, `monitor: world: ${done} writes told done and ${handed} handed to finish`)
     if (config !== 'solo' && this.#o.clients === 'typescript' && handed === 0) throw new Red(`tick ${this.#tick}`, 'monitor: world: no acked write was handed to finish')
     // And every server life's own write told `done`, the lives a crash ended too (S5a).
-    for (const a of this.#apps) this.counts.ownDone += a.acked(w)
+    for (const a of this.#apps) {
+      this.counts.ownDone += a.acked(w)
+      this.counts.runDone += a.runDone()
+    }
     this.sim.acked(w.copy())
     const events = this.sim.finish()
     const tapeRed = this.tapes.end(this.sim)
@@ -553,6 +605,14 @@ export class Runner {
   #settled(): boolean {
     if (!this.sim.settled()) return false
     if (this.#o.clients === 'rust') return true
+    // `run-writes` (S7a): once the world has settled and no Node holds an ask open, a handler's
+    // write of a live life not yet ended never will: a run hands each down at its step's end.
+    if (this.sim.openAsks() === 0) {
+      for (const s of this.#servers) {
+        const row = s.app?.runWaiting() ?? null
+        if (row !== null) throw new Red(`tick ${this.#tick}`, `monitor: run-writes: server ${s.at} life ${s.life}: a handler's write to ${row} never ended, and the world has settled`)
+      }
+    }
     if (!(this.#endpoints.every((p) => p.app.settled()) && this.#servers.every((s) => s.app?.settled() ?? true) && this.sim.openAsks() === 0)) return false
     this.#lag = null
     this.#lag = this.#history.timed(() => this.#lagging())
@@ -774,6 +834,7 @@ export class Runner {
     s.fill = seeded(this.sim.lifeSeed(s.at))
     s.numbers = new Map()
     s.opened = new Set()
+    s.hands = new Set()
     s.lastTurn = -1
     // Count f: the life before ended by a crash with a join out.
     if (s.joinsOut > 0) this.#crashedJoins++
@@ -785,7 +846,7 @@ export class Runner {
     const main = new Main({ founding: { voters: cfg.servers }, print: () => { this.counts.faults++ }, ...say, ...client })
     s.main = main
     const deriving = d === null ? null : { d, derives: cfg.derivers.includes(s.at), pause: cfg.pause ?? null, cut: (name: string) => { this.#cut(name) }, ...(cfg.after === undefined ? {} : { after: cfg.after }) }
-    s.app = new ServerApp(s.at, main, cfg.resources, cfg.servers === 1, this.#o.clients === 'typescript', s.life, deriving)
+    s.app = new ServerApp(s.at, main, cfg.resources, cfg.servers === 1, this.#o.clients === 'typescript', s.life, this.#config === 'methods', deriving)
     this.#apps.push(s.app)
     useMain(main)
     s.app.start()
@@ -851,6 +912,10 @@ const measure = (config: ConfigName, times: readonly number[], ms: number, c: Co
     `scripted frames ${per(c.scripted - before.scripted)}, take items ${per(c.items - before.items)} (${per(c.takeBytes - before.takeBytes)} bytes), ` +
     `turns ${per(c.turns - before.turns)}, takes ${per(c.takes - before.takes)}, hand-ins ${per(c.handIns - before.handIns)}, ` +
     `kind 9 items ${per((c.kinds[ANSWERS] ?? 0) - (before.kinds[ANSWERS] ?? 0))}, own writes done ${per(c.ownDone - before.ownDone)}, fault lines ${per(c.faults - before.faults)}, ` +
+    (config === 'methods'
+      ? `kind 2 items ${per((c.kinds[CALL] ?? 0) - (before.kinds[CALL] ?? 0))}, run entries ${per(c.runEntries - before.runEntries)}, run kind 9 items ${per(c.runAnswers - before.runAnswers)}, ` +
+        `calls ended ${per(c.calls - before.calls)}, run writes done ${per(c.runDone - before.runDone)}, `
+      : '') +
     `the client's monitors ${per(c.monitors - before.monitors)} ms\n`)
 }
 

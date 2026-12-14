@@ -118,7 +118,7 @@ test('a handle\'s write goes down call 1 after the open\'s hints, and its kind 9
     assert.deepEqual(removes.map(changeType), ['remove'], 'remove is a remove write')
     answerAll(line, m, removes)
     assert.ok(!((await outcome(r)) instanceof Error))
-    assert.deepEqual(m.counts, { handIns: 3, asks: 4, answers: 4 })
+    assert.deepEqual(m.counts, { handIns: 3, asks: 4, answers: 4, calls: 0, entries: 0, hands: 0 })
   })
 })
 
@@ -193,9 +193,10 @@ test('kind 9 is read strictly, and goes only to a life that made its client', as
     const good = answerItem(0, answer(0, DONE, { check: layout() }))
     turn(take([ANSWERS, Uint8Array.from([...good, 0])]), /left in the item/)
     turn(take([ANSWERS, good.subarray(0, 6)]), /no ANSWER message|does not read/)
+    // The message's verb: after the link, the ask number and the number in a run (since S7a).
     const verb = good.slice()
-    verb[5] = ASK
-    assert.equal(good[5], ANSWER)
+    verb[6] = ASK
+    assert.equal(good[6], ANSWER)
     turn(take([ANSWERS, verb]), /not an ANSWER/)
     turn(take([ANSWERS, leadership(0, true, 1)]), /not an ANSWER/)
   })
@@ -221,6 +222,6 @@ test('a hand-in Node takes fewer asks of than were handed in is a fault (E4)', a
     const h = await handle(line, m, false)
     h.set(['p0', 'r'], 1)
     line.short = 1
-    assert.throws(() => m.finish(), /Node took 1 own asks of the 2 handed in/)
+    assert.throws(() => m.finish(), /Node took 1 entries of the 2 handed in/)
   })
 })

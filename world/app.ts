@@ -14,6 +14,17 @@
 // diff, time and place; and a row read now and then, each tick before the heal with a chance of
 // 50 in 1,000 drawn from a stream of its own, one read at a time, each with the highest version
 // of its row the client had seen. M-inside and M-ryw run here, at each reaction.
+//
+// On `methods` (server/DESIGN.md 2.9, as built at S7, S7a), each tick before the heal, with a
+// chance of 100 in 1,000 drawn from a stream of its own, it calls one of `totals`' three methods
+// on `totals.<p>`, `p` one of the six partitions, with a value below 1,000, skipped while its
+// last call on that row has not ended. `call-ends` reads each: a `stamp` or `twice` told done
+// gives its own path; a `boom` is never told done, and one told `threw` has the reason `boom`;
+// a `stamp` or `twice` is never told `threw`; and the heal waits for every call to end.
+// Since S7b (2.9, as built at S7b) it draws among six: `spread`, `chain` and `fan` too, `fan`
+// on the root with the partition its value names, v mod 6. A `spread` told done gives
+// `{ at: its own path, ended: true }`, a `chain` its own path and a `fan` `totals.<p>`; none of
+// the three is told `threw`, `no-such-method` or `bad-arg`.
 import { type Opened, open } from '../client/src/index.ts'
 import { type Client } from '../client/src/client.ts'
 import { FeroError } from '../client/src/error.ts'
@@ -77,6 +88,13 @@ interface Commit {
   readonly diff: readonly { type: string, key: string, row: unknown, prev: unknown, version: string | undefined }[]
 }
 
+/** The methods a client calls on `methods` (S7a; since S7b, six), and the resource. */
+const METHODS = ['stamp', 'twice', 'boom', 'spread', 'chain', 'fan'] as const
+const CALLED = 'totals'
+
+/** One call the app made, and whether its handle has ended and its answer been read. */
+interface Called { readonly method: string, readonly part: number, readonly handle: { readonly settled: boolean }, read: boolean }
+
 /** What a seed's writes came to, for the runner's counts. */
 export interface Tally { writes: number, done: number, refused: number }
 
@@ -116,7 +134,12 @@ export class App {
   /** Client 1's connect to its partition: none yet, made and its first call not yet come, or called. */
   #partConnect: 'none' | 'made' | 'called' = 'none'
 
-  constructor(index: number, process: number, servers: readonly string[], resources: readonly string[], draw: Draw, reads: Draw, client: Client, history: History) {
+  /** The calls' own draws, on `methods`; null elsewhere, so no other configuration draws them. */
+  readonly #calling: Draw | null
+  readonly #calls: Called[] = []
+
+  constructor(index: number, process: number, servers: readonly string[], resources: readonly string[], draw: Draw, reads: Draw, client: Client, history: History, calls: Draw | null = null) {
+    this.#calling = calls
     this.#index = index
     this.#process = process
     this.#hosts = servers.map((_, k) => servers[(index + k) % servers.length] as string)
@@ -144,7 +167,54 @@ export class App {
     if (healing && !this.writeInHeal) return
     this.#write()
     if (!healing) this.#read()
+    if (!healing) this.#call()
   }
+
+  /** A call of one of `totals`' methods, with a chance of 100 in 1,000, on `methods` (S7a). */
+  #call(): void {
+    const d = this.#calling
+    if (d === null || !d.chance(100)) return
+    const method = METHODS[d.below(METHODS.length)] as string
+    const part = d.below(PARTS.length)
+    const v = d.below(1000)
+    const f = this.#opened.get(CALLED)
+    // A root call's `fan` stamps the partition its value names (S7b): its row is that one.
+    const root = method === 'fan'
+    const at = root ? v % PARTS.length : part
+    if (f === undefined || this.#calls.some((c) => c.part === at && !c.read)) return
+    const key = PARTS[at] as string
+    type Call = (v: number) => PromiseLike<unknown> & { readonly settled: boolean }
+    const on = (root ? f.data : (f.data as Record<string, unknown>)[key]) as Record<string, Call>
+    const handle = (on[method] as Call)(v)
+    const c: Called = { method, part: at, handle, read: false }
+    this.#calls.push(c)
+    const what = root ? `fan(${v}) on ${CALLED}` : `${method}(${v}) on ${CALLED}.${key}`
+    const where = `monitor: call-ends: client ${this.#process}: ${what}`
+    const path = `${CALLED}.${key}`
+    handle.then((value) => {
+      c.read = true
+      if (method === 'boom') this.fault ??= `${where} told done`
+      else if (method === 'spread') {
+        const o = value as { at?: unknown, ended?: unknown } | null
+        if (typeof o !== 'object' || o === null || o.at !== path || o.ended !== true || Object.keys(o).length !== 2) {
+          this.fault ??= `${where} gave ${JSON.stringify(value)}, not { at: its own path, ended: true }`
+        }
+      } else if (value !== path) this.fault ??= `${where} gave ${JSON.stringify(value)}, not ${root ? `${path}, its value's partition` : 'its own path'}`
+    }, (e: unknown) => {
+      c.read = true
+      if (!this.#inside(e, what)) return
+      const fe = e as FeroError
+      // The scenario calls only methods the table holds, with whole numbers: neither refusal is
+      // ever right here (2.9, as built at S7, "Monitors, S7a").
+      if (fe.code === 'no-such-method' || fe.code === 'bad-arg') this.fault ??= `${where} refused ${fe.code}`
+      if (fe.code !== 'threw') return
+      if (method !== 'boom') this.fault ??= `${where} told threw: ${fe.reason ?? ''}`
+      else if (fe.reason !== 'boom') this.fault ??= `${where} told threw with the reason ${JSON.stringify(fe.reason)}, not boom`
+    })
+  }
+
+  /** The calls whose answer was read, for the drain line. */
+  callsEnded(): number { return this.#calls.filter((c) => c.read).length }
 
   /** A write, with a chance of 300 in 1,000. */
   #write(): void {
@@ -317,7 +387,8 @@ export class App {
    * connect's first call, which the client queues as a microtask once its picture is in.
    */
   started(): boolean {
-    return this.#opening > 0 || this.#connect === 'made' || this.#partConnect === 'made' || this.#reading !== null || this.#writes.some((w) => w.answer === null && w.handle.settled)
+    return this.#opening > 0 || this.#connect === 'made' || this.#partConnect === 'made' || this.#reading !== null || this.#writes.some((w) => w.answer === null && w.handle.settled) ||
+      this.#calls.some((c) => !c.read && c.handle.settled)
   }
 
   /**
@@ -326,7 +397,7 @@ export class App {
    * lost late in a seed sends its SUB again, and its picture may still be on its way.
    */
   settled(): boolean {
-    return this.#opening === 0 && this.#asked && this.#reading === null && this.#writes.every((w) => w.handle.settled) && this.notReady() === null
+    return this.#opening === 0 && this.#asked && this.#reading === null && this.#writes.every((w) => w.handle.settled) && this.#calls.every((c) => c.read) && this.notReady() === null
   }
 
   /** What is still open, for a seed that does not settle. */
@@ -335,6 +406,8 @@ export class App {
     if (this.#reading !== null) return `a read of ${this.#reading.resource} row ${this.#reading.row} not answered`
     const w = this.#writes.find((x) => !x.handle.settled)
     if (w !== undefined) return `a write to ${w.resource} row ${PARTS[w.part]} not answered`
+    const c = this.#calls.find((x) => !x.read)
+    if (c !== undefined) return `a call of ${c.method} on ${CALLED}.${PARTS[c.part]} not ended (call-ends)`
     return this.notReady()
   }
 

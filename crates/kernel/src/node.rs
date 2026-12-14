@@ -367,6 +367,24 @@ pub struct Node {
     /// The kind 9 items waiting for a take, the answers to own asks, in the
     /// order made (since S5a).
     pub(crate) answered: Vec<u8>,
+    /// The kind 9 items in `answered` that answer a run's handed-in
+    /// write: its resource, and where it starts and ends there, in order.
+    pub(crate) hand_marks: Vec<(u64, u64, u64)>,
+    /// Each call judged at a group this copy leads and not yet handed up
+    /// nor answered: its resource and its whole `ASK` message, by its link
+    /// and ask number (since S7a).
+    pub(crate) ups: BTreeMap<(u32, u64), (u64, Vec<u8>)>,
+    /// The calls a take handed out of their groups that wait to go up as
+    /// kind 2, each its resource, its link, its ask number and its
+    /// message, in the order taken: they go once their resource's kind 10
+    /// has gone, and an answer that leaves first takes one out (since
+    /// S7a).
+    pub(crate) going: Vec<(u64, u32, u64, Vec<u8>)>,
+    /// Each root call taken and not yet answered: its resource, and
+    /// whether its answer owes field 12, by its link and ask number. No
+    /// group holds it; its end comes as a hand-in of group "none" (since
+    /// S7b).
+    pub(crate) roots: BTreeMap<(u32, u64), (u64, bool)>,
     /// N18's off form alone: batches to copy at the take, by their place.
     pub(crate) later: Vec<(u64, flow::RingAt)>,
     /// What each link was handed, and where `flow`'s bytes lie in it.
@@ -430,6 +448,10 @@ impl Node {
             faults: Vec::new(),
             local: Vec::new(),
             answered: Vec::new(),
+            hand_marks: Vec::new(),
+            ups: BTreeMap::new(),
+            going: Vec::new(),
+            roots: BTreeMap::new(),
             later: Vec::new(),
             outs: BTreeMap::new(),
         }
@@ -650,14 +672,22 @@ impl Node {
 
     /// Whether Node holds an item for the main thread: one gathered and
     /// not taken, a leadership event, a notice since the last take, an
-    /// answer to an own ask, or a resource held and applied.
+    /// answer to an own ask, a resource held and applied, or, since S7a, a
+    /// call to go up whose resource's kind 10 has gone or goes at the next
+    /// take.
     fn holds(&self) -> bool {
+        let known = |n: &u64| self.resources.get(n).is_some_and(|r| r.opened || r.ready());
         wire::num::len64(&self.items) > self.handed
             || !self.leads.is_empty()
             || !self.local.is_empty()
             || !self.answered.is_empty()
             || !self.later.is_empty()
-            || self.resources.values().any(|r| r.ready() || r.groups.iter().any(|h| h.made))
+            || self.going.iter().any(|g| known(&g.0))
+            || self.resources.iter().any(|(n, r)| {
+                r.ready()
+                    || r.groups.iter().any(|h| h.made)
+                    || (known(n) && r.groups.iter().any(|h| h.g.fresh_calls() > 0))
+            })
     }
 
     /// `main-wake.1`, the Rust half: at the end of every step but a take,

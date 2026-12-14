@@ -188,7 +188,7 @@ test('a take that does not read, or names what this main thread never made, thro
     turn(take([OPENED, Uint8Array.from([...opened(1), 0])]), /bytes after the row count/)
     turn(take([OPENED, bytes((w) => { w.varint(1); w.raw(ID); w.varint(1); w.u16(0); w.varint(2048); w.u16(0); w.u32(0); w.varint(0) })]), /a layout that ends at slot 2048/)
     turn(take([ENDED, Uint8Array.from([4, ...ended(5, RETRY).subarray(1)])]), /sub 4 with an END body for sub 5/)
-    turn(take([2, leadership(0, true, 1)]), /kind 2: not taken until S7/)
+    turn(take([2, leadership(0, true, 1)]), /kind 2: .*not an ASK/)
     turn(take([8, leadership(0, true, 1)]), /kind 8: not taken until S6/)
     // Kind 9 is read since S5a: a leadership body is no answer (J-own holds the rest).
     turn(take([9, leadership(0, true, 1)]), /kind 9: .*not an ANSWER/)

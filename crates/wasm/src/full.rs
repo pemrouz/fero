@@ -5,7 +5,7 @@
 //!
 //! - `full_begin(config, seed_lo, seed_hi)` begins a seed: 0 `base`, 1
 //!   `solo`, and since the deriver's R4b 2 `derive`, 3 `crash`, 4 `two`,
-//!   and since R4c 5 `behind`, 6 `cut`, 7 `cut-one`. One world a
+//!   and since S7a 5 `methods`, and since R4c 6 `behind`, 7 `cut`, 8 `cut-one`. One world a
 //!   configuration is kept and reset in place.
 //! - `full_step() -> kind | endpoint << 8`: the next outside step (0 `End`,
 //!   1 `Start`, 2 `Turn`, 3 `Deliver`, 4 `ClientTick`).
@@ -95,7 +95,7 @@ struct One {
 struct Full {
     /// One world a configuration, by its index in `FullConfig::ALL`, made
     /// when first begun.
-    worlds: [Option<One>; 8],
+    worlds: [Option<One>; 9],
     /// The configuration in use: the world that holds the trap table.
     current: usize,
     /// The last outside step, for `full_stand_in`.
@@ -171,7 +171,7 @@ impl Full {
 
 thread_local! {
     static FULL: RefCell<Full> = const { RefCell::new(Full {
-        worlds: [None, None, None, None, None, None, None, None],
+        worlds: [None, None, None, None, None, None, None, None, None],
         current: 0,
         last: None,
         healed: None,

@@ -17,7 +17,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use rule::rule;
-use wire::ask::ask;
+use wire::ask::{ask, AskKind};
 use wire::frame::{self, Splice, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB};
 use wire::link::{put_hello, Hello, Role};
 use wire::num::len64;
@@ -61,6 +61,9 @@ pub(crate) struct Links {
     /// Each of them: its link, its verb, its flags, and where its body
     /// starts and ends in `asks`.
     spans: Vec<Kept>,
+    /// The ask number of the last call each client link sent: the next one
+    /// must be above it (SHAPES 7.5 field 1).
+    last_call: BTreeMap<u32, u64>,
     /// The room the read that encodes again writes into.
     room: Vec<u8>,
     /// The room the strict reads keep a wide object's keys in.
@@ -114,6 +117,7 @@ impl Links {
 
     /// A link goes down. One that is not up changes nothing.
     pub(crate) fn down(&mut self, link: u32) {
+        self.last_call.remove(&link);
         if let Some(l) = self.up.remove(&link) {
             if self.members.get(&l.member) == Some(&link) {
                 self.members.remove(&l.member);
@@ -174,8 +178,11 @@ impl Links {
     /// An `ASK`'s body: read strictly, and kept in its legal form.
     fn take_ask(&mut self, link: u32, flags: u8, body: &[u8]) -> bool {
         let from = len64(&self.asks);
-        match ask(flags, body, &mut self.keys) {
-            Ok(_) => self.asks.extend_from_slice(body),
+        let read = match ask(flags, body, &mut self.keys) {
+            Ok(a) => {
+                self.asks.extend_from_slice(body);
+                (a.kind, a.ask)
+            }
             Err(Refused::LongVarint | Refused::IntAsFloat | Refused::OtherNan) => {
                 // `links.5`: a form with one meaning is written again in its
                 // legal form. Off, it is kept as sent, and the strict read
@@ -189,12 +196,26 @@ impl Links {
                         true
                     }
                 );
-                if !again || ask(flags, &self.room, &mut self.keys).is_err() {
+                if !again {
                     return false;
                 }
+                let Ok(a) = ask(flags, &self.room, &mut self.keys) else {
+                    return false;
+                };
+                let read = (a.kind, a.ask);
                 self.asks.extend_from_slice(&self.room);
+                read
             }
             Err(_) => return false,
+        };
+        // A link's calls come with rising ask numbers (SHAPES 7.5 field
+        // 1); one that repeats or falls breaks the link's rule, and the
+        // link closes as for any bad frame (`links.3`).
+        if read.0 == AskKind::Call && self.last_call.get(&link).is_some_and(|&n| read.1 <= n) {
+            return false;
+        }
+        if read.0 == AskKind::Call {
+            self.last_call.insert(link, read.1);
         }
         self.spans.push(Kept { link, verb: ASK, flags, from, to: len64(&self.asks) });
         true

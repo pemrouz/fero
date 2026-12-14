@@ -13,10 +13,10 @@ import { fileURLToPath } from 'node:url'
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 /**
- * The configurations, by their index in the module (0 `base`, 1 `solo`, 2 `derive`, 3 `crash`,
- * 4 `two`, 5 `behind`, 6 `cut`, 7 `cut-one`).
+ * The configurations, by their index in the module (0 `base`, 1 `solo`, 2 `derive`, 3 `crash`, 4
+ * `two`, 5 `methods` since S7a, 6 `behind`, 7 `cut`, 8 `cut-one` since R4c).
  */
-export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two', 'behind', 'cut', 'cut-one'] as const
+export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one'] as const
 export type ConfigName = typeof CONFIGS[number]
 
 /**
@@ -26,7 +26,11 @@ export type ConfigName = typeof CONFIGS[number]
  */
 export type Pause = 'behind' | 'cut' | 'cut-one'
 
-/** What each configuration is (the world's `FullConfig`; server/DESIGN.md 2.1, 5.1). */
+/**
+ * What each configuration is (the world's `FullConfig`; server/DESIGN.md 2.1, 5.1). `methods`
+ * (2.9, as built at S7, S7a) is `base`'s world with no scripted frames, where the TypeScript
+ * clients call the methods each server life gives `totals`.
+ */
 export const CONFIG: Record<ConfigName, { servers: number, clients: number, resources: readonly string[], scripted: boolean, derivers: readonly number[], pause?: Pause, after?: number }> = {
   base: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [] },
   solo: { servers: 1, clients: 1, resources: ['orders'], scripted: false, derivers: [] },
@@ -35,6 +39,7 @@ export const CONFIG: Record<ConfigName, { servers: number, clients: number, reso
   derive: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0] },
   crash: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0] },
   two: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0, 1] },
+  methods: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: false, derivers: [] },
   // R4c's picks 2 and 3: `derive` with server 0's pause (and an 8 KB ring, the Rust half's);
   // `cut` with server 1's deriver too.
   behind: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], pause: 'behind' },
