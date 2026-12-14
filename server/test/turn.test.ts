@@ -1,0 +1,130 @@
+// J-turn (server/DESIGN.md 5.3; 2.7 and 2.10, as built at S5): the main thread's turn on a
+// scripted line. It takes until a take gives nothing and hands each item on in the order it
+// came; it reads no notice while nothing listens; finish() makes no crossing a step that left
+// no writes, and never takes (main-wake.1); a local reader's throw is one fault line and the
+// turn goes on (fault.1); a take that does not read, or names what the main thread never made,
+// throws.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { Main } from '../main.ts'
+import { BATCH, ENDED, LEADERSHIP, NOTICES, OPENED } from '../items.ts'
+import { ID, batch, ended, leadership, notices, opened, scripted, settle, subMessage, take } from './stub.ts'
+import { RETRY } from '../../client/src/codec/flow.ts'
+
+const quiet = (lines: string[] = []) => (where: string, e: unknown): void => { lines.push(`${where}: ${e instanceof Error ? e.message : String(e)}`) }
+
+test('a turn takes until a take gives 0, and hands each item on in the order it came', async () => {
+  const { line, done } = scripted()
+  try {
+    const m = new Main({ founding: { voters: 3 }, print: quiet() })
+    const got: string[] = []
+    m.sub(subMessage(5), { batch: (g, b) => got.push(`batch ${g.group} ${b.length}`), end: (e) => got.push(`end ${e.code}`) })
+    const open = m.open('orders')
+    let resolved = false
+    void open.then(() => { resolved = true })
+    line.calls.length = 0
+    // Notices whose bytes are not notices at all: nothing listens, so the main thread never reads them.
+    line.takes.push(take([LEADERSHIP, leadership(0, true, 4)], [NOTICES, notices(1, [0xff, 0xff, 0xff])], [BATCH, batch(5, 0, 1)]))
+    line.takes.push(take([ENDED, ended(5, RETRY)], [OPENED, opened(1)]))
+    m.turn()
+    assert.deepEqual(line.names(), ['take', 'take', 'take'])
+    assert.deepEqual(got, ['batch 0 55', `end ${RETRY}`])
+    assert.deepEqual(m.leads({ id: ID, group: 0 }), { leads: true, term: 4 })
+    assert.equal(m.leads({ id: ID, group: 1 }), undefined)
+    assert.equal(m.started(), true)
+    await settle()
+    assert.equal(resolved, true)
+    // A loss is the table's too.
+    line.takes.push(take([LEADERSHIP, leadership(0, false, 4)]))
+    m.turn()
+    assert.deepEqual(m.leads({ id: ID, group: 0 }), { leads: false, term: 4 })
+  } finally {
+    done()
+  }
+})
+
+test('finish() makes no crossing when the step left no writes, and never takes (main-wake.1)', () => {
+  const { line, done } = scripted()
+  try {
+    const m = new Main({ founding: { voters: 3 }, print: quiet() })
+    m.open('orders')
+    line.takes.push(take([OPENED, opened(1)]))
+    m.turn()
+    assert.equal(m.started(), true)
+    line.calls.length = 0
+    // Something new waits, but no wake came for it: the main thread must not look.
+    line.takes.push(take([LEADERSHIP, leadership(0, true, 2)]))
+    m.finish()
+    assert.deepEqual(line.names(), [], 'a poll after the hand-in')
+    assert.equal(m.started(), false)
+  } finally {
+    done()
+  }
+})
+
+test('a local reader\'s throw is one fault line, and the turn goes on (fault.1)', () => {
+  const { line, done } = scripted()
+  try {
+    const lines: string[] = []
+    const m = new Main({ founding: { voters: 3 }, print: quiet(lines) })
+    let after = 0
+    m.sub(subMessage(1), { batch: () => { throw new Error('app bug') }, end: () => {} })
+    m.sub(subMessage(2), { batch: () => { after++ }, end: () => {} })
+    line.takes.push(take([BATCH, batch(1, 0, 1)], [BATCH, batch(2, 0, 1)]))
+    m.turn()
+    assert.deepEqual(lines, ['local reader: app bug'])
+    assert.equal(after, 1, 'the next item was handed on')
+  } finally {
+    done()
+  }
+})
+
+test('a local reader is one SUB message, made by call 3, once a sub number', () => {
+  const { line, done } = scripted()
+  try {
+    const m = new Main({ founding: { voters: 3 }, print: quiet() })
+    const msg = subMessage(7)
+    assert.equal(m.sub(msg, { batch: () => {}, end: () => {} }), 7)
+    assert.deepEqual(line.calls, [{ call: 'sub', body: msg }])
+    assert.throws(() => m.sub(subMessage(7), { batch: () => {}, end: () => {} }), /sub 7 is already a reader's/)
+    const notSub = msg.slice()
+    notSub[0] = 0x33
+    assert.throws(() => m.sub(notSub, { batch: () => {}, end: () => {} }), /one SUB message/)
+    assert.equal(line.calls.length, 1)
+  } finally {
+    done()
+  }
+})
+
+test('a take that does not read, or names what this main thread never made, throws', () => {
+  const { line, done } = scripted()
+  try {
+    const m = new Main({ founding: { voters: 3 }, print: quiet() })
+    const turn = (t: Uint8Array, why: RegExp): void => {
+      line.takes.push(t)
+      assert.throws(() => m.turn(), why)
+      line.takes.length = 0
+    }
+    turn(Uint8Array.of(LEADERSHIP, 1, 0), /a head cut short/)
+    turn(take([LEADERSHIP, leadership(0, true, 1)]).subarray(0, 12), /past the take's end/)
+    turn(take([LEADERSHIP, Uint8Array.from([...leadership(0, true, 1), 0])]), /bytes after the term/)
+    turn(take([2, leadership(0, true, 1)]), /kind 2: not taken until S7/)
+    turn(take([8, leadership(0, true, 1)]), /kind 8: not taken until S6/)
+    turn(take([9, leadership(0, true, 1)]), /kind 9: not taken until S5a/)
+    turn(take([4, leadership(0, true, 1)]), /kind 4: a kind slice 1a never gives/)
+    turn(take([OPENED, opened(9)]), /resource 9 opened, which this main thread never opened/)
+    turn(take([BATCH, batch(3, 0, 1)]), /a batch for sub 3/)
+    turn(take([ENDED, ended(3, RETRY)]), /an end for sub 3/)
+    turn(take([NOTICES, notices(0, [])]), /no notice/)
+    m.open('orders')
+    line.takes.push(take([OPENED, opened(1)]))
+    m.turn()
+    turn(take([OPENED, opened(1)]), /resource 1 opened twice/)
+  } finally {
+    done()
+  }
+})
+
+test('the shell founds a main thread with at least one voter', () => {
+  assert.throws(() => new Main({ founding: { voters: 0 } }), /no voter/)
+})
