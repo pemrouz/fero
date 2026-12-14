@@ -1,0 +1,169 @@
+// TEST-08's test (spec/RECORDER.md 2.10, as built at R7): world/view.ts. On `base` seeds 1, 2
+// and 3, every write answered `done`, a client's or a server's own, is found once and in time
+// order: its input, its ask in one sealed batch, its record at one position on every copy and in
+// every DELTA, and its answer at that position. What the seeds must show is counted, so the test
+// cannot pass by reading nothing. The check's rows: each fault planted in what the viewer found
+// is red by its name, RP10's join by the ask number alone among them. Hop 9 on `derive` seed 1;
+// the lines, the page and the command.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { Runner, readArgs } from '../run.ts'
+import { type SeedTrace, writeTrace } from '../tape.ts'
+import { type Counts, type Hop, type Path, Trace, check, checkTrace, follow, hops, isDone, page, pick, text } from '../view.ts'
+import { ROOT, Sim, loadModule, modulePath } from '../wasm.ts'
+import { versionText } from '../../client/src/codec/version.ts'
+
+const wasm = modulePath()
+const module = loadModule(wasm)
+/** TEST-08's seeds: the first three of gate 16, taken before any run (2.10, R7's picks). */
+const SEEDS = [1, 2, 3]
+
+/** A fresh folder of the system's temporary folder, removed after the test. */
+const scratch = (t: { after: (f: () => void) => void }): string => {
+  const at = mkdtempSync(path.join(os.tmpdir(), 'fero-view-test-'))
+  t.after(() => { rmSync(at, { recursive: true, force: true }) })
+  return at
+}
+
+/** Runs one seed with its history kept beside its tapes, and reads it as the viewer does; gives its line too. */
+const seedTrace = async (r: Runner, sim: Sim, config: 'base' | 'derive', seed: number): Promise<{ tr: Trace, line: string, trace: SeedTrace }> => {
+  const line = await r.seed(config, seed)
+  const trace = r.tapes.trace as SeedTrace
+  return { tr: new Trace(sim, `${config}-${seed}`, trace), line, trace }
+}
+
+test('TEST-08: every write answered done on base seeds 1 to 3 is found once and in time order', async (t) => {
+  const r = new Runner(module, readArgs(['--keep', scratch(t)], {}))
+  const sim = new Sim(module)
+  const sum: Counts = { done: 0, own: 0, forwards: 0, shared: 0, delta: 0 }
+  try {
+    await r.load()
+    for (const seed of SEEDS) {
+      const { tr } = await seedTrace(r, sim, 'base', seed)
+      const c = checkTrace(tr)
+      assert.equal(c.red, null, `base seed ${seed}`)
+      for (const k of Object.keys(sum) as (keyof Counts)[]) sum[k] += c.counts[k]
+    }
+  } finally {
+    r.close()
+  }
+  // What the seeds must show (R7's picks), each at 1 or more.
+  assert.ok(sum.done - sum.own > 0, `client writes done: ${JSON.stringify(sum)}`)
+  assert.ok(sum.own > 0, 'own writes done')
+  assert.ok(sum.forwards > 0, 'a forward')
+  assert.ok(sum.shared > 0, 'an ask number another link of the same server life carried (RP10\'s ground)')
+  assert.ok(sum.delta > 0, 'a write in another client\'s DELTA')
+})
+
+test('the check\'s rows: each fault planted in what the viewer found is red by its name', async (t) => {
+  const r = new Runner(module, readArgs(['--keep', scratch(t)], {}))
+  const sim = new Sim(module)
+  let tr: Trace
+  try {
+    await r.load()
+    tr = (await seedTrace(r, sim, 'base', 1)).tr
+  } finally {
+    r.close()
+  }
+  // A client write answered done whose latest copy's ask number another link of its life carried.
+  const paths = tr.writes().map((w) => follow(tr, w)).filter((p) => isDone(tr, p))
+  const p = paths.find((x) => x.w.process !== null && x.latest !== null && tr.answers.filter((a) => a.s === x.latest?.s && a.ask === x.latest.ask).length > 1) as Path
+  assert.ok(p !== undefined, 'such a write')
+  assert.equal(check(tr, p), null)
+  const latest = p.latest as NonNullable<Path['latest']>
+  const answer = p.answers[0] as Path['answers'][number]
+  const placed = p.placed[0] as Path['placed'][number]
+  const seal = p.seals.find((b) => b.key === placed.key) as Path['seals'][number]
+  const rows: [string, Path, RegExp][] = [
+    // RP10's row: the answer joined by the ask number alone, on the copy's server.
+    ['RP10', { ...p, answers: tr.answers.filter((a) => a.s === latest.s && a.ask === latest.ask) }, /: its answer: \d+ found to ask \d+ on link \d+ of server \d life \d+$/],
+    ['no answer', { ...p, answers: [] }, /: its answer: 0 found/],
+    ['another version', { ...p, answers: [{ ...answer, version: { epoch: 0, seq: placed.seq + 1 } }] }, /: its answer: version 0\.\d+, not its record's \d+:\d+$/],
+    ['not done', { ...p, answers: [{ ...answer, code: 50 }] }, /: its answer: code 50, not done$/],
+    ['its input twice', { ...p, arrivals: [...p.arrivals, { ...latest }] }, /: its input: its latest copy, \d+, arrived 2 times$/],
+    ['no seal', { ...p, seals: [] }, /: its ask: no batch proposed holds it$/],
+    ['two committed seals', { ...p, seals: [...p.seals, { ...seal }] }, /: its ask: 2 of its sealed batches are the one committed$/],
+    ['two records', { ...p, placed: [...p.placed, { ...placed, index: placed.index + 1 }] }, /: its record: 2 committed, at /],
+    ['other bytes on a copy', { ...p, applies: [...p.applies, { ...(p.applies[0] as Path['applies'][number]), key: 'other' }] }, /: its record: index \d+ of group \S+ holds other bytes on another copy$/],
+    ['a DELTA at another place', { ...p, carried: [{ ...latest, link: 9, sub: 0, slot: placed.slot, seq: placed.seq + 1, resource: placed.resource }] }, /: its record: a DELTA on server \d life \d+ link 9 carries it at \d+:\d+, not \d+:\d+$/],
+    ['the history line before its answer', { ...p, w: { ...p.w, told: { ...(p.w.told as NonNullable<Path['w']['told']>), at: answer.t - 1 } } }, /: out of time order: its answer before its history line \(\d+ ms after \d+ ms\)$/],
+    ['the history line at another version', { ...p, w: { ...p.w, told: { ...(p.w.told as NonNullable<Path['w']['told']>), version: versionText(0, placed.seq + 1) } } }, /: its history line: version \d+, not its record's \d+:\d+$/],
+    ['a seal after its leader\'s appended', { ...p, seals: p.seals.map((b) => (b.key === placed.key ? { ...b, t: b.t + 1000 } : b)) }, /: out of time order: its seal before the leader's appended \(\d+ ms after \d+ ms\)$/],
+    ['no appended fact', { ...p, appended: null }, /: on the leader's disk: no appended fact for its index on the sealing server$/],
+  ]
+  for (const [name, planted, want] of rows) assert.match(check(tr, planted) ?? 'green', want, name)
+})
+
+test('hop 9 on derive seed 1: the deriver\'s take, its marked write, that write\'s record and its answer', async (t) => {
+  const r = new Runner(module, readArgs(['--keep', scratch(t)], {}))
+  const sim = new Sim(module)
+  let tr: Trace
+  try {
+    await r.load()
+    tr = (await seedTrace(r, sim, 'derive', 1)).tr
+  } finally {
+    r.close()
+  }
+  assert.equal(checkTrace(tr).red, null)
+  const found = (h: Hop[], what: RegExp): boolean => h.some((x) => x.t !== null && what.test(x.what))
+  let whole = 0
+  for (const w of tr.writes()) {
+    const p = follow(tr, w)
+    if (!isDone(tr, p) || !w.label.includes(' orders/')) continue
+    const h = p.deriver as Hop[]
+    if (found(h, /^the deriver takes its batch/) && found(h, /^its marked write goes down/) && found(h, /^its record in totals, /) && found(h, /^its answer: done/)) whole++
+  }
+  assert.ok(whole > 0, 'an orders write with every part of hop 9')
+  const totals = tr.writes().map((w) => follow(tr, w)).find((x) => isDone(tr, x) && x.w.label.includes(' totals/'))
+  assert.ok(totals !== undefined, 'a totals write done')
+  assert.deepEqual(totals.deriver, ['the write is to totals, not the deriver\'s source'])
+})
+
+test('the lines, the page, --write and the command', async (t) => {
+  const dir = scratch(t)
+  const r = new Runner(module, readArgs(['--keep', dir], {}))
+  const sim = new Sim(module)
+  let tr: Trace, line: string, trace: SeedTrace
+  try {
+    await r.load()
+    ;({ tr, line, trace } = await seedTrace(r, sim, 'base', 2))
+  } finally {
+    r.close()
+  }
+  // The default: the first client write the history answers done.
+  const w = pick(tr, null)
+  assert.match(w.label, /^client \d's write \d+, (write|cas) (orders|totals)\/p\d+ = /)
+  assert.equal(w.told?.type, 'ok')
+  assert.match(pick(tr, '3:2').label, /^client 3's write 2, /)
+  assert.match(pick(tr, 's0:1').label, /^server 0's own write 1, to (orders|totals)$/)
+  assert.throws(() => pick(tr, 'x'), /--write is /)
+  assert.throws(() => pick(tr, '3:9999'), /client 3 has no write 9999/)
+  const lines = text(tr, follow(tr, w))
+  assert.match(lines[0] as string, /^view base-2: config base seed 2$/)
+  assert.ok(lines.some((l) => / the call \(its invoke line\)  -$/.test(l)))
+  assert.ok(lines.some((l) => /judged and sealed in a batch of group \d, committed at index \d+  \d+:\d+$/.test(l)))
+  assert.ok(lines.some((l) => /the answer: an ANSWER on link \d+ to ask \d+, code 0  \d+:\d+$/.test(l)))
+  assert.ok(lines.some((l) => /  no deriver: base runs none  -$/.test(l)))
+  assert.equal(hops(tr, follow(tr, w)).length, lines.length - 2)
+  const html = page(['a <b> & "c"'])
+  assert.match(html, /^<!DOCTYPE html>\n/)
+  assert.ok(html.includes('a &lt;b&gt; &amp; &quot;c&quot;') && !/<script|src=|href=/.test(html))
+  // The command, on the trace as `--keep` writes it.
+  const at = writeTrace(dir, 'base', 2, line, trace)
+  const run = (args: string[]): { code: number | null, out: string } => {
+    const x = spawnSync(process.execPath, [path.join(ROOT, 'world', 'view.ts'), ...args], { encoding: 'utf8', env: { ...process.env, FERO_WASM: wasm } })
+    return { code: x.status, out: x.stdout + x.stderr }
+  }
+  let c = run(['--check', at])
+  assert.equal(c.code, 0, c.out)
+  assert.match(c.out, /^ok view: 1 traces, \d+ writes$/m)
+  const file = path.join(dir, 'view.html')
+  c = run([at, '--write', '3:1', '--html', file])
+  assert.equal(c.code, 0, c.out)
+  assert.match(c.out, /^the write: client 3's write 1, /m)
+  assert.ok(readFileSync(file, 'utf8').includes('the write: client 3\'s write 1, '))
+})
