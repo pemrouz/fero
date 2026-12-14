@@ -218,8 +218,8 @@ mod tests {
     use alloc::string::String;
     use alloc::vec;
     use alloc::vec::Vec;
-    use wire::file::HEADER;
     use wire::file::Header;
+    use wire::file::HEADER;
     use wire::journal::{put_row, put_segment, Row, Segment};
     use wire::tape::{self, Event, Group};
     use wire::Reader;
