@@ -366,6 +366,28 @@ mod tests {
         let run = catch_unwind(AssertUnwindSafe(|| run_full_seed(&mut e, &mut d, 1)));
         let said = text(run.expect_err("the seed faults").as_ref());
         assert!(said.starts_with("batch-checksum.1: entry "), "{said}");
+        // The trap table names each tape as a runner reads it after a trap:
+        // the step under way's room holds its record alone; every other
+        // server's row names its whole tape, its last digest with it, with
+        // an empty room (spec/RECORDER.md 2.5, as fixed at R5: before, each
+        // row kept its last step's room, and a runner dropped that digest).
+        let w = e.world();
+        let mut under_way = 0;
+        for s in 0..cfg.servers {
+            let t = w.tape(s, w.life(s));
+            let row = &w.trap_table()[ix64(u64::from(s) * 4)..ix64(u64::from(s) * 4 + 3)];
+            let len = t.len() as u64;
+            if row[1] == row[2] {
+                assert_eq!(row[1], len, "server {s}: the whole tape, with an empty room");
+            } else {
+                under_way += 1;
+                let sp = spans(t);
+                let &(at, l, k) = sp.last().expect("an event");
+                assert_eq!((row[1], len, k), (at as u64, (at + l) as u64, 18), "server {s}: the record under way");
+                assert!(len <= row[2]);
+            }
+        }
+        assert_eq!(under_way, 1, "one step under way");
         let mut faulted = 0;
         for (s, (tapes, journal)) in (0..).zip(trace(e.world())) {
             let (r, at) = replay(&opts(cfg, 1, s, false), 1, &tapes, &journal);

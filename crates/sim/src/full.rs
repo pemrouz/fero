@@ -33,7 +33,8 @@
 //! goes first, until `Dials::past_cap` bytes of `Past` have gone in a row.
 //! Before each step the tape keeps room for the step's record, filled with
 //! zeros, and the trap table names it; a step whose record outgrows it
-//! fails `world`.
+//! fails `world`. Once the step is done the row names the whole tape with
+//! an empty room, since no step is under way (fixed at R5).
 //!
 //! **Local readers** (call 3, in log mode) are watched by the `flow`
 //! monitor here, since it reads the disks: each batch a take hands one
@@ -652,6 +653,13 @@ impl FullWorld {
             "monitor: world: server {server}'s tape outgrew the room kept for a step of kind {kind}: {} bytes past {room}",
             len64(&tape.buf) - len
         );
+        // The step is done, so no step is under way: the row names the
+        // whole tape with an empty room, and a trap in another server's step
+        // or in a monitor reads this tape whole, its last digest with it
+        // (spec/RECORDER.md 2.5, as fixed at R5).
+        let whole = len64(&tape.buf);
+        self.trap[at + 1] = whole;
+        self.trap[at + 2] = whole;
         out.event();
         self.counters.node_steps += 1;
         out.trace.u8(T_NODE);
@@ -2285,10 +2293,11 @@ mod tests {
     }
 
     /// Each life's tape reads whole, its header naming the life and the
-    /// server, and the trap table names the last life's tape: its length
-    /// before the step is where the last step's record starts (its input's
-    /// event, then the digest's), and the room kept for that step holds it. Every server crashes before the
-    /// heal, so each has a second life whatever the seed's chaos drew.
+    /// server, and the trap table names the last life's tape, whole, with an
+    /// empty room, since no step is under way (as fixed at R5; before, the
+    /// row kept the last step's room, so a trap read that step's record
+    /// without its digest). Every server crashes before the heal, so each
+    /// has a second life whatever the seed's chaos drew.
     #[test]
     fn each_life_s_tape_reads_whole_and_the_trap_table_names_the_last() {
         let cfg = FullConfig::BASE;
@@ -2307,7 +2316,6 @@ mod tests {
         let mut keys = wire::Keys::new();
         for s in 0..cfg.servers {
             assert!(w.life(s) > 1, "server {s} restarted at the heal");
-            let mut last = 0;
             for life in 1..=w.life(s) {
                 let t = w.tape(s, life);
                 let start = wire::num::Reader::new(t);
@@ -2316,13 +2324,7 @@ mod tests {
                 assert_eq!((h.epoch, h.member), (u64::from(life), member_id(s)));
                 let mut n = 0;
                 while !r.is_done() {
-                    let at = len64(r.since(start));
-                    let e = r.tape_event_in(&mut keys).expect("each event of a tape reads");
-                    // A step's record is its input's event, then the
-                    // digest's (kind 17).
-                    if !matches!(e, Event::Digest { .. }) {
-                        last = at;
-                    }
+                    r.tape_event_in(&mut keys).expect("each event of a tape reads");
                     n += 1;
                 }
                 assert!(n > 0, "server {s} life {life}: a tape with no event");
@@ -2330,8 +2332,7 @@ mod tests {
             let t = w.tape(s, w.life(s));
             let trap = &w.trap_table()[ix(TRAP_ROW * s)..ix(TRAP_ROW * s + 3)];
             assert_eq!(trap[0], crate::num::addr(t.as_ptr()));
-            assert_eq!(trap[1], last, "server {s}: the row's length before the step is where its last record starts");
-            assert!(trap[1] < len64(t) && len64(t) <= trap[2], "{trap:?} {}", len64(t));
+            assert_eq!(trap[1..], [len64(t), len64(t)], "server {s}: the whole tape, with an empty room");
         }
     }
 
@@ -2412,8 +2413,9 @@ mod tests {
             }
         }
         let now = e.now();
-        let trap = e.world().trap_table();
-        assert!(trap[2] > trap[1], "the last step's room, before the crash");
+        let w = e.world();
+        let whole = len64(w.tape(0, w.life(0)));
+        assert_eq!(w.trap_table()[1..3], [whole, whole], "the last step done, before the crash: an empty room");
         assert!(e.crash_now(0, now));
         let w = e.world();
         let t = w.tape(0, w.life(0));
