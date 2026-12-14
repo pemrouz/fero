@@ -61,6 +61,9 @@ export interface Line {
   open(name: string, opts: Uint8Array): number
   // 8: open or close a resource: close one by its number.
   close(res: number): void
+  // 9: a fresh point: Raft's read index of each group of a resource (server/DESIGN.md 2.13).
+  // Gives the point's number; a take's kind 12 says when it ended.
+  fresh(res: number): number
 }
 
 let installed: Line | null = null
@@ -92,7 +95,7 @@ export const line = (): Line => {
 type Exact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
 type Holds<T extends true> = T
 export type LineHolds = [
-  Holds<Exact<keyof Line, 'handIn' | 'take' | 'sub' | 'drainTape' | 'read' | 'listen' | 'open' | 'close'>>,
+  Holds<Exact<keyof Line, 'handIn' | 'take' | 'sub' | 'drainTape' | 'read' | 'listen' | 'open' | 'close' | 'fresh'>>,
   Holds<Exact<ReturnType<typeof line>, Line>>,
   Holds<Exact<Parameters<typeof installLine>, [l: Line]>>,
   Holds<Exact<ReadQuery['form'], 'key' | 'number' | 'pass' | 'count' | 'marks'>>,

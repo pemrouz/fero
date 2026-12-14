@@ -7,7 +7,7 @@ import { install, uninstall, seeded } from '../../client/src/world.ts'
 
 const stub = (): Line => ({
   handIn: () => 0, take: () => 0, sub: () => 0, drainTape: () => 0, read: () => 0,
-  listen: () => {}, open: () => 1, close: () => {},
+  listen: () => {}, open: () => 1, close: () => {}, fresh: () => 1,
 })
 
 test('outside a world there is no line to install, and none to get', () => {

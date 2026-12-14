@@ -29,7 +29,7 @@
 // callback is app code and runs in a fault boundary (`fault.1`): a throw is one line of the
 // fault printer and the turn goes on.
 import { line } from './line.ts'
-import { ANSWERS, BATCH, CALL, ENDED, type Group, type Item, LEADERSHIP, NOTICES, OPENED, type Run as SlotRun, readItems } from './items.ts'
+import { ANSWERS, BATCH, CALL, ENDED, FRESH, type Group, type Item, LEADERSHIP, NOTICES, OPENED, type Run as SlotRun, readItems } from './items.ts'
 import { type Handler, type Own, Run } from './run.ts'
 import { rule } from '../client/src/rule.ts'
 import { mono, randomBytes } from '../client/src/world.ts'
@@ -156,6 +156,9 @@ export class Main {
   /** Each closed sub, with the count of take loops begun when it closed. */
   readonly #closed = new Map<number, number>()
   #loops = 0
+  /** Each fresh point open, by number: its resource's name and its promise's settle; the last number (S5c). */
+  readonly #points = new Map<number, { name: string, settle: (reached: boolean) => void }>()
+  #pointsMade = 0
   /** Who waits for the next turn whose takes gave bytes (R4a pick 4). */
   #takers: (() => void)[] = []
   /** What each step's `begin()` ticks with the step's time: each deriver's runner. */
@@ -364,6 +367,18 @@ export class Main {
         this.#reacting = true
         return
       }
+      case FRESH: {
+        // A point of a resource this life closed was settled at the close (2.13, pick 7).
+        const p = this.#points.get(it.point)
+        if (p === undefined) {
+          if (it.point > this.#pointsMade) throw new Error(`fero: fresh point ${it.point} ended, which this main thread never asked`)
+          return
+        }
+        this.#points.delete(it.point)
+        this.#reacting = true
+        p.settle(it.reached)
+        return
+      }
       case OPENED: {
         const r = this.#byNumber.get(it.number)
         if (r === undefined) throw new Error(`fero: resource ${it.number} opened, which this main thread never opened`)
@@ -555,6 +570,26 @@ export class Main {
       this.#runs.delete(k)
     }
     line().close(r.number)
+    // Its fresh points end with no item: each settles not reached (2.13, pick 7).
+    for (const [n, p] of this.#points) {
+      if (p.name !== name) continue
+      this.#points.delete(n)
+      p.settle(false)
+    }
+  }
+
+  /**
+   * A fresh point of `name` (call 9; server/DESIGN.md 2.13): true once this server's copy of
+   * every group of the resource has applied the read index Raft gave for it, false when the
+   * point ended first or the resource closed.
+   */
+  point(name: string): Promise<boolean> {
+    const r = this.#byName.get(name)
+    if (r === undefined) throw new Error(`fero: a fresh point of ${name}, which this life has not opened`)
+    const point = line().fresh(r.number)
+    if (point !== this.#pointsMade + 1) throw new Error(`fero: fresh point ${point} after ${this.#pointsMade}`)
+    this.#pointsMade = point
+    return new Promise<boolean>((settle) => { this.#points.set(point, { name, settle }) })
   }
 
   /**

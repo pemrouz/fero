@@ -14,6 +14,7 @@
 //      strictly, whose ask number is the item's
 //   10 opened: the resource number, its id, its layout as slot runs, its row count
 //   11 a local reader's end: its sub number, then an END body
+//   12 a fresh point ended (since S5c): its number, then 0 reached or 1 not, and nothing after
 //
 // Kind 8 is refused by name with the step that takes it, and any other kind as
 // one slice 1a never gives. A take that does not read throws: it is Node's fault or the
@@ -25,7 +26,7 @@ import { type Answer, readAnswer } from '../client/src/codec/answer.ts'
 import { type Ask, readAsk } from '../client/src/codec/ask.ts'
 import { ANSWER, ASK, MESSAGE_HEAD } from '../client/src/codec/frame.ts'
 
-export const BATCH = 1, CALL = 2, LEADERSHIP = 3, NOTICES = 7, AGAIN = 8, ANSWERS = 9, OPENED = 10, ENDED = 11
+export const BATCH = 1, CALL = 2, LEADERSHIP = 3, NOTICES = 7, AGAIN = 8, ANSWERS = 9, OPENED = 10, ENDED = 11, FRESH = 12
 
 /** A group as an item names it: the resource id and the group's number. */
 export interface Group { readonly id: Uint8Array, readonly group: number }
@@ -42,6 +43,7 @@ export type Item =
   | { kind: typeof ANSWERS, link: number, ask: number, number: number, message: Uint8Array, said: Answer }
   | { kind: typeof OPENED, number: number, id: Uint8Array, runs: number, layout: Run[], rows: number }
   | { kind: typeof ENDED, sub: number, end: End }
+  | { kind: typeof FRESH, point: number, reached: boolean }
 
 /** The step that takes each kind 1a's Node does not give yet. */
 const LATER: Readonly<Record<number, string>> = { [AGAIN]: 'S6' }
@@ -130,6 +132,14 @@ const body = (kind: number, b: Uint8Array, at: number): Item => {
       // The item's sub number and the END body's name one subscription (SHAPES 10.3 kind 11, 7.6).
       if (end.sub !== sub) fail(at, kind, `sub ${sub} with an END body for sub ${end.sub}`)
       return { kind, sub, end }
+    }
+    case FRESH: {
+      const point = r.varint()
+      if (point === 0) fail(at, kind, 'point 0')
+      const state = r.u8()
+      if (state > 1) fail(at, kind, `a state of ${state}, not 0 or 1`)
+      if (!r.done()) fail(at, kind, 'bytes after the state')
+      return { kind, point, reached: state === 0 }
     }
     default: {
       const later = LATER[kind]

@@ -12,7 +12,7 @@ import type { FieldList, Line, ReadQuery } from '../server/line.ts'
 import { Reader, readCall, Refused, whole } from './bytes.ts'
 
 /** Each call's tape kind (SHAPES 11.10). Close shares open's: its first byte says which. */
-export const KIND = { handIn: 8, take: 11, listen: 12, read: 13, open: 14, drainTape: 15, sub: 19 } as const
+export const KIND = { handIn: 8, take: 11, listen: 12, read: 13, open: 14, drainTape: 15, sub: 19, fresh: 22 } as const
 
 /**
  * One line call in bytes: its tape kind, its input in 10.1's bytes, and the caller's buffer it
@@ -136,6 +136,9 @@ export const openInput = (name: string, opts: Uint8Array): Uint8Array => {
 /** Call 8's input to close: 2, the resource number. */
 export const closeInput = (res: number): Uint8Array => new Out().u8(2).varint(res).done()
 
+/** Call 9's input: the resource number (server/DESIGN.md 2.13). */
+export const freshInput = (res: number): Uint8Array => new Out().varint(res).done()
+
 /**
  * Call 1's input: the buffer's first `len` bytes, whole (SHAPES 10.2), copied, so what the
  * tape keeps is what was handed in, whatever the caller writes to its buffer next.
@@ -167,5 +170,6 @@ export const lineOver = (step: LineStep, reader: typeof readCall = readCall): Li
     listen: (res, on, fields) => { call(KIND.listen, listenInput(res, on, fields), null) },
     open: (name, opts) => call(KIND.open, openInput(name, opts), null),
     close: res => { call(KIND.open, closeInput(res), null) },
+    fresh: res => call(KIND.fresh, freshInput(res), null),
   }
 }

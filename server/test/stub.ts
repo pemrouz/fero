@@ -18,7 +18,7 @@ import type { Step } from '../../client/src/codec/change.ts'
 /** One call the line took: its name and what it was given. */
 export type Call =
   | { call: 'take' } | { call: 'handIn', len: number, own: Own[], hands: Hand[] } | { call: 'sub', body: Uint8Array }
-  | { call: 'open', name: string, opts: Uint8Array } | { call: 'close', res: number }
+  | { call: 'open', name: string, opts: Uint8Array } | { call: 'close', res: number } | { call: 'fresh', res: number }
   | { call: 'read', res: number, q: ReadQuery } | { call: 'listen', res: number, on: boolean, fields: FieldList | null }
   | { call: 'other', name: string }
 
@@ -124,6 +124,8 @@ export class Script implements Line {
   listen(res: number, on: boolean, fields: FieldList | null): void { this.guard('listen'); this.calls.push({ call: 'listen', res, on, fields }) }
   open(name: string, opts: Uint8Array): number { this.guard('open'); this.calls.push({ call: 'open', name, opts: opts.slice() }); return this.#next++ }
   close(res: number): void { this.guard('close'); this.calls.push({ call: 'close', res }) }
+  #points = 0
+  fresh(res: number): number { this.guard('fresh'); this.calls.push({ call: 'fresh', res }); return ++this.#points }
   /** The names of the calls taken, in order. */
   names(): string[] { return this.calls.map((c) => c.call) }
 }
@@ -135,6 +137,9 @@ export const scripted = (bound: (name: string) => boolean = () => true, now: () 
   installLine(line)
   return { line, done: () => { uninstallLine(); uninstall() } }
 }
+
+/** Kind 12's body: a fresh point, then 0 reached or 1 not (SHAPES 10.3). */
+export const freshEnded = (point: number, reached: boolean): Uint8Array => body((w) => { w.varint(point); w.u8(reached ? 0 : 1) })
 
 /** One take of items, each its kind and body. */
 export const take = (...items: [number, Uint8Array][]): Uint8Array => {
