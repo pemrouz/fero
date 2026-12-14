@@ -122,3 +122,96 @@ export TLA_JAR=<the tools jar>      # tla2tools.jar
 sh models/client/run.sh             # the bounds; ends "ok client model"
 sh models/client/run.sh mutants     # the planted mistakes; writes results/mutants.md
 ```
+
+---
+
+# The lapse part: a session lapse that has not committed
+
+The model's second part, owed before the client's C7 (client/DESIGN.md 6): [Lapse.tla](Lapse.tla). Everything in this section down to "Results of the lapse part" was written before the model's code and before its first run.
+
+## The question
+
+The client page (2.7) says: a `conflict` on a renew means the leader wrote the lapse; each open ask of the old session is then told `unknown`, the client takes a new session, and "no leader takes a lapsed session's attempt, so none lands late". The server page (2.12) writes the lapse as an entry of `#sessions`, and feeds each other group the lapse only when its server's copy of `#sessions` applies that entry. The kernel's page (2.6) has an answer that rests on an uncommitted batch wait for its commit, and answers it `unknown` when the leader loses. Three things can go wrong between them, and the model holds each:
+
+- **A lapse that has not committed.** A leader of `#sessions` writes a lapse, then loses before it commits. Does anyone act on it: a client that drops a live session, or a group that answers `unknown` for it?
+- **A lapse applied late.** A copy of `#sessions` that lags, or that restarted and has not yet replayed the lapse, feeds its groups late (the server page's 7.1 risk 5). Can a group led there take an attempt of a session whose lapse has committed, or one the client was already told was `unknown`?
+- **The same, across leader changes** of `#sessions` and of the group, with copies of an ask in flight while the client moves on.
+
+If the design fails here, the server page names the change: a group's leader waits for `#sessions`' commit before it takes a session's attempt (2.12, "Gates"; a kernel change). The client page says the same: "if not, the server page's step changes, not the client's".
+
+## The world
+
+- **One client** with up to `Lives` sessions, one after another. Each session's first ask to `#sessions` is its register (a plain write of its lease row), then up to `R` renews, one out at a time. The client makes `W` writes to one data group `G`, each in the session live when it is made. The register need not be answered before a write goes: the page does not say a write waits for it.
+- **Servers** `Srv`. Each holds a copy of `#sessions` and of `G`. Raft is abstract: each group has one leader, a log and a commit point. A leader change (at most `Changes` in all) keeps the committed entries and any prefix of the rest; every answer that waited at the old leader is answered `unknown` (`writer-judging.3`).
+- **Each server's copy of `#sessions`** has applied a prefix of the committed log, and applies one more entry a step, at any pace. A server restart (at most `Restarts` in all) sets its applied point to any value not above where it was: it replays from its journal, which may know less of the commit. What the copy has applied is what it has fed its groups: a session whose lapse lies in a server's applied prefix is lapsed for that server's copy of `G`.
+- **Messages.** Each copy of an ask is in flight until the leader of its group, whoever that is when it arrives, reads it (the linked server's forward is not modelled), or until it is lost. Answers come back in any order and may be lost. The client may send a copy of any open ask again at any time, with at most `Copies` copies of one ask in flight: its timers and a lost link are not modelled apart.
+- **Time is not modelled.** The lapse writer may lapse a session whose row it holds at any step: it stands for every timing that lets it, a client paused, a renew delayed, clocks off. A session of the last life never lapses, which bounds the lives. A failure found here is read for whether its trace needs a timing the timed design rules out; a copy of `#sessions` that lags, or an ask in flight, for as long as a lease is possible in a real network, so neither is ruled out by the lease's times.
+
+## The rules, as designed
+
+**The client** (client/DESIGN.md 2.4 and 2.7; C7 is not built, so these are the page's):
+
+1. At a session's start it sends its register; when the register or a renew is answered `done`, it sends the next renew, up to `R`.
+2. A renew answered `unknown` goes again with the same number. A write answered `unknown` goes again with the same number. A write answered `done` is done.
+3. A renew answered `conflict`: each open write of the session is told `unknown`, final; the client takes the next session and sends its register. The old session's asks are never sent again; an answer to one is dropped.
+
+**`#sessions`** (server/DESIGN.md 2.12; the kernel's DESIGN 2.6 and 2.7):
+
+1. The leader judges each copy on its log end. A copy of an ask already in the log end is a repeat, answered `done` once its entry commits. A register is written. A renew is written while the session's row is at the log end (it was registered and not lapsed), else refused `conflict`, an answer that rests on the log end as it stood and is given once that has committed.
+2. The lapse writer, on the leader: a lapse of a session whose row is at the log end, written as an entry.
+3. Each answer waits for the commit it rests on, and goes out from the leader that judged it, if it still leads; at a leader change each is answered `unknown`.
+
+**The group `G`** (server/DESIGN.md 2.12 item 5; the kernel's DESIGN, "A lapse committed in `#sessions`"):
+
+1. The leader takes a copy of a write unless it is a repeat (in its log end: answered `done` once its entry commits) or its session is lapsed for its server's copy (answered `unknown` at once).
+2. When a server's copy applies a session's lapse while that server leads `G`, each answer of that session's writes waiting there is answered `unknown`. The entries stay in the log.
+3. A taken write is answered `done` once its entry commits, by the leader that took it, if it still leads.
+
+Lines marked `\* @rule <id>` hold the rules, as in the first part.
+
+## The properties, fixed before the first run
+
+Each is checked at the step that could break it, as in the first part; the step adds its name to `broke`.
+
+| Name | What it says | Where it comes from |
+|---|---|---|
+| `ConflictCommitted` | the client takes a renew's `conflict` only when that session's lapse has committed in `#sessions` | client/DESIGN.md 2.7; `client-sessions.9` on `#sessions` |
+| `UnknownCommitted` | `G` answers a write `unknown` for its session's lapse only when that lapse has committed | `client-sessions.9` |
+| `NoTakeAfterLapse` | once a session's lapse has committed, `G` takes none of its writes | `client-sessions.5`, as the kernel's page reads it ("takes none of its later ones") |
+| `NoTakeAfterTold` | `G` takes no write after the client told it `unknown` at its session's lapse | client/DESIGN.md 2.7: "none lands late" |
+| `NoCommitAfterLapse` | no write of a session commits in `G` after that session's lapse has committed | `client-sessions.5` as its text reads ("applies ... only while its session has not lapsed", "no write ... outlives its session"); the server page's monitor `after-lapse` ("no attempt commits after its session's lapse") |
+| `OnceEach` | no write is in `G`'s committed log twice | `stream-numbers` (a check that the model's repeats work) |
+
+"After" is the world's order of steps. `NoCommitAfterLapse` is the ledger's text read as written, so it is the strictest; the other two of the three read it at the take.
+
+No stall check here: the client's timers make the state graph cyclic, and the stall check is the model's own part, owed by the server's S5b (spec/slices.json).
+
+**Reach checks**, each "the goal is never reached", which TLC must find violated:
+
+| Name | The goal |
+|---|---|
+| `ReachLapseLost` | a lapse was written and lost at a leader change, and a later renew of that session is `done` |
+| `ReachNewLife` | the client took a `conflict`, and a write of its next session is `done` |
+| `ReachFedUnknown` | `G` answered a write `unknown` because its server's copy had applied the lapse |
+| `ReachReplay` | a server's copy restarted below a lapse it had applied |
+| `ReachRenewUnknown` | a renew answered `unknown` at a leader change was later `done` |
+
+## Bounds
+
+| Bound | `Srv` | `W` | `R` | `Lives` | `Changes` | `Restarts` | `Copies` |
+|---|---|---|---|---|---|---|---|
+| `lapse-small` | 2 | 1 | 1 | 2 | 1 | 1 | 1 |
+| `lapse-main` | 2 | 2 | 2 | 2 | 2 | 1 | 2 |
+| `lapse-reach` | 2 | 1 | 1 | 2 | 1 | 1 | 1 |
+
+A third server adds no case here: with Raft abstract, two servers already give a leader of `G` whose copy of `#sessions` lags. If `lapse-main` takes more than an hour on four threads, it is cut by `Copies` first and the cut is said beside the result.
+
+## Planted mistakes, and the bar
+
+`lapse-mutants.txt` plants one-line mistakes of DEV-10 (d)'s kinds on the marked lines, run on `lapse-small`, then `lapse-main`, then the reach checks. The bar is V5-46's: the hand list, equivalent pairs counted in, caught at 85 % of all pairs, rounded up; a pair is caught only when a property that holds with nothing planted fails, or a goal can no longer be reached. B's figure is shown beside it: a pair not caught is set aside as equivalent only when TLC's state graph of it, dumped on both bounds, is the same as the unplanted model's. No fallback is named (E1): a miss goes to the owner as a card.
+
+A property that fails on the model as designed catches nothing, since a pair counts only by a property that holds unplanted; if one fails, the plants are counted over the others, and the failure comes first.
+
+## What a failure means
+
+A safety property that fails on the model as designed is a finding about the design, not the model. Its shortest trace is read and written here. The change goes on the server page (2.12) before any code, as the client page says, and the model is run again whole with the same properties. If the change touches what a user is told about a write after a lapse, or a rule's text, it goes to the owner as a card first.
