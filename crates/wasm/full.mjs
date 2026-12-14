@@ -27,10 +27,10 @@
 // `base` and `solo` both, S4b's exports that a run by steps reaches alone
 // are checked first (`exportCheck`): `rule_off`, `full_heal_ticks` and
 // `full_acked`, each turning a seed of its own red by the monitor it
-// reaches; world time at a life's start (`full_now_*`, the executive's
-// tick) with `full_reader_due`, on `base` seeds with readers whose lines
-// must be the Rust driver's own; and `full_open_asks`. It prints
-// `ok exports` or a `FAIL` line.
+// reaches; `full_log`, each group's batches read whole; world time at a
+// life's start (`full_now_*`, the executive's tick) with `full_reader_due`,
+// on `base` seeds with readers whose lines must be the Rust driver's own;
+// and `full_open_asks`. It prints `ok exports` or a `FAIL` line.
 import { readFileSync } from 'node:fs'
 
 const RESOURCES = { base: ['orders', 'totals'], solo: ['orders'] }
@@ -343,6 +343,36 @@ const exportCheck = () => {
   fresh()
   stepsAcked('solo', 1, 1n, [])
   mustTrap('full_acked', () => stepsAcked('solo', 1, 1n, acked), ['monitor: finish: a write told `done`'])
+  // `full_log` gives each group's committed batches, one after another:
+  // each reads whole (its length, its checksum over the rest, its group,
+  // one resource's id), their offsets run on with no gap, and the seed's
+  // writes are there; a name not open traps `monitor: log:`.
+  fresh()
+  stepsAcked('solo', 1, 1n, [])
+  let records = 0
+  for (const group of [0, 1]) {
+    const n = x.full_log(input(name), group)
+    if (n !== x.full_out_len()) throw new Error(`full_log: gave ${n} and filled ${x.full_out_len()}`)
+    const b = new Uint8Array(x.memory.buffer, x.full_out_ptr(), n).slice()
+    let at = 0, next = null, id = null
+    while (at < n) {
+      const len = u32at(b, at)
+      if (len < 55 || at + len > n) throw new Error(`full_log: group ${group}: a batch of ${len} bytes at ${at} of ${n}`)
+      if (crc32(b.subarray(at, at + len - 4)) !== u32at(b, at + len - 4)) throw new Error(`full_log: group ${group}: a batch at ${at} whose checksum fails`)
+      const rid = Array.from(b.subarray(at + 4, at + 20)).join()
+      if ((id ??= rid) !== rid || (b[at + 20] | (b[at + 21] << 8)) !== group) throw new Error(`full_log: group ${group}: a batch at ${at} of another group`)
+      const base = u64(u32at(b, at + 30), u32at(b, at + 34)), count = u32at(b, at + 47)
+      if (next !== null && base !== next) throw new Error(`full_log: group ${group}: a batch at offset ${base}, after one that ends at ${next}`)
+      next = base + BigInt(count)
+      records += count
+      at += len
+    }
+  }
+  if (records === 0) throw new Error('full_log: no record in solo seed 1')
+  mustTrap('full_log', () => {
+    stepsAcked('solo', 1, 1n, [])
+    x.full_log(input(new TextEncoder().encode('totals')), 0)
+  }, ['monitor: log: totals is not open on server 0'])
   // World time at a life's start is the executive's tick, as the Rust
   // driver reads it: readers due 20 ticks after the time read here, and
   // made by the driver at its turn, give the driver's own lines. Asks are
@@ -388,7 +418,7 @@ const exportCheck = () => {
   }
   if (open === 0) throw new Error('full_open_asks: no ask open at any step of three base seeds')
   fresh()
-  return 'rule_off, full_heal_ticks, full_acked, full_now, full_reader_due, full_open_asks'
+  return 'rule_off, full_heal_ticks, full_acked, full_log, full_now, full_reader_due, full_open_asks'
 }
 
 /** `steps`, with writes handed to `full_acked` before `finish`. */

@@ -84,6 +84,7 @@ interface Exports {
   full_heal_ticks(n: number): void
   full_reader_due(server: number, tick: number): void
   full_acked(len: number): void
+  full_log(len: number, group: number): number
   p2_panic_ptr(): number
   p2_panic_len(): number
 }
@@ -183,4 +184,14 @@ export class Sim {
   /** A life's readers: the tick they fall due, or null once made. */
   readerDue(server: number, tick: number | null): void { this.x.full_reader_due(server, tick === null ? 0xffffffff : tick) }
   acked(bytes: Uint8Array): void { this.x.full_acked(this.input(bytes)) }
+  /**
+   * One group's committed log at a seed's end, copied: server 0's batches from index 1 to its
+   * copy's applied index, one after another (client DESIGN 2.16 pick 3). Read after `finish`.
+   */
+  log(name: string, group: number): Uint8Array {
+    const n = this.x.full_log(this.input(new TextEncoder().encode(name)), group) >>> 0
+    const out = this.output()
+    if (out.length !== n) throw new Error(`world: full_log gave ${n} and filled ${out.length}`)
+    return out.slice()
+  }
 }

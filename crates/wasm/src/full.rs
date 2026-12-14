@@ -589,3 +589,25 @@ pub extern "C" fn full_acked(len: u32) {
         f.one().driver.add_acked_bytes(&bytes);
     });
 }
+
+/// The committed log of one group of a resource, its name the input
+/// buffer's first `len` bytes (UTF-8), in the output buffer: the bytes of
+/// each entry of server 0's copy that holds a batch, from index 1 to its
+/// applied index, one after another (client DESIGN 2.16 pick 3). Gives the
+/// output's length. Read after `full_finish`; it changes nothing.
+// SAFETY: the name `full_log` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_log(len: u32, group: u32) -> u32 {
+    with(|f| {
+        let name = f.input.get(..ix(len)).expect("full: the name is in the input buffer").to_vec();
+        let name = core::str::from_utf8(&name).expect("full: a resource's name is UTF-8");
+        let group = u16::try_from(group).expect("full: a group number fits 16 bits");
+        let k = f.current;
+        let (one, output) = (f.worlds[k].as_mut().expect("full: no seed begun"), &mut f.output);
+        if let Err(why) = one.exec.world().log(name, group, output) {
+            panic!("monitor: log: {why}");
+        }
+        len32(output.len())
+    })
+}
