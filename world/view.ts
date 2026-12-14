@@ -169,12 +169,17 @@ export class Trace {
     }
     for (const [id, name] of this.names) this.ids.set(name, id)
     // Each copy named by its resource's id: a first contact's ask carries its name alone.
+    // An own write is named by its first hand-in, wherever its forwards were read first: a server
+    // read before its own can hold a forward of it.
+    const own = new Set<string>()
     for (const a of raw) {
       a.resource = a.resource !== ZERO ? a.resource : (a.name === null ? undefined : this.ids.get(a.name)) ?? ZERO
       a.id = `${a.resource}/${a.key}`
-      const known = this.arrivals.has(a.id)
       push(this.arrivals, a.id, a)
-      if (a.via === 'hand-in' && !known && !a.mark) this.own[a.s]?.push(a)
+      if (a.via === 'hand-in' && !a.mark && !own.has(a.id)) {
+        own.add(a.id)
+        this.own[a.s]?.push(a)
+      }
     }
   }
 

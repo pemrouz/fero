@@ -1,8 +1,9 @@
 // TEST-08's test (spec/RECORDER.md 2.10, as built at R7): world/view.ts. On `base` seeds 1, 2
 // and 3, every write answered `done`, a client's or a server's own, is found once and in time
 // order: its input, its ask in one sealed batch, its record at one position on every copy and in
-// every DELTA, and its answer at that position. What the seeds must show is counted, so the test
-// cannot pass by reading nothing. The check's rows: each fault planted in what the viewer found
+// every DELTA, and its answer at that position; and every write the runner saw told done is one
+// the viewer checked. What the seeds must show is counted, so the test cannot pass by reading
+// nothing. The check's rows: each fault planted in what the viewer found
 // is red by its name, RP10's join by the ask number alone among them. Hop 9 on `derive` seed 1;
 // the lines, the page and the command.
 import { test } from 'node:test'
@@ -43,9 +44,14 @@ test('TEST-08: every write answered done on base seeds 1 to 3 is found once and 
   try {
     await r.load()
     for (const seed of SEEDS) {
+      const done0 = r.counts.tally.done, own0 = r.counts.ownDone
       const { tr } = await seedTrace(r, sim, 'base', seed)
       const c = checkTrace(tr)
       assert.equal(c.red, null, `base seed ${seed}`)
+      // Every write the runner saw told done is one the viewer found and checked (changed in the
+      // build, stricter: an own write forwarded to a server read before its own was missed).
+      assert.equal(c.counts.done - c.counts.own, r.counts.tally.done - done0, `base seed ${seed}: client writes done`)
+      assert.equal(c.counts.own, r.counts.ownDone - own0, `base seed ${seed}: own writes done`)
       for (const k of Object.keys(sum) as (keyof Counts)[]) sum[k] += c.counts[k]
     }
   } finally {
