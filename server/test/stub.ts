@@ -186,14 +186,15 @@ export const answerItem = (link: number, a: Answer, ask = a.ask, number = 0): Ui
 
 /**
  * A kind 2 item's body: `link`, then a whole ASK of a call of `method` with `arg`, ask `ask`, on
- * `rows` and `path`, with the check naming `name` when given, else naming the resource by ID.
+ * `rows` and `path`, with the check naming `name` when given, else naming the resource by ID. A
+ * root call, with no rows, has no numbers.
  */
 export const callItem = (link: number, ask: number, method: string, arg: unknown, rows: Step[], path: Step[] = [], name: string | null = null): Uint8Array =>
   body((w) => {
     w.u32(link)
     const at = beginAsk(w, {
       ask, kind: 'call', resource: name === null ? ID : new Uint8Array(16), check: name === null ? null : { name, version: 1, incarnation: 0 },
-      numbers: { stream: 5n, number: 1, floor: 0, before: 0 }, copy: 0, callId: 1, timeLeft: 10_000, stage: 0, rows, path,
+      numbers: rows.length === 0 ? { stream: 0n, number: 0, floor: 0, before: 0 } : { stream: 5n, number: 1, floor: 0, before: 0 }, copy: 0, callId: 1, timeLeft: 10_000, stage: 0, rows, path,
     }, encodeAskCall({ method, arg }))
     putAskBody(w, encodeAskCall({ method, arg }))
     endMessage(w, at)

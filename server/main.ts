@@ -19,6 +19,8 @@
 // copy leads in. At finish() each run hands down what it made, as call 1 entries before the
 // own asks; each kind 9 item with a number goes to the run's write it names. A loss of the
 // group, or a later term, ends the group's runs, and so does a close of the resource.
+// Since S7b (2.9, as built at S7b) a root call runs with no group, and a run's own asks go
+// through the life's client on a stream of the run's own, its id drawn from the life's bytes.
 //
 // Items (server/items.ts) go: leadership to the table of who leads each group; notices to
 // nothing while nothing listens (S6's backing tells `data`); a local reader's batches and end
@@ -28,9 +30,9 @@
 // fault printer and the turn goes on.
 import { line } from './line.ts'
 import { ANSWERS, BATCH, CALL, ENDED, type Group, type Item, LEADERSHIP, NOTICES, OPENED, type Run as SlotRun, readItems } from './items.ts'
-import { type Handler, Run } from './run.ts'
+import { type Handler, type Own, Run } from './run.ts'
 import { rule } from '../client/src/rule.ts'
-import { mono } from '../client/src/world.ts'
+import { mono, randomBytes } from '../client/src/world.ts'
 import { CLIENT_ROOT, type Printer, printer } from '../client/src/fault.ts'
 import { Writer } from '../client/src/codec/num.ts'
 import { putValue } from '../client/src/codec/value.ts'
@@ -100,6 +102,15 @@ const sameId = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length 
 
 /** A run's key: its call's link and ask number. */
 const runKey = (link: number, ask: number): string => `${link}:${ask}`
+
+/** A run stream's id: 8 of the life's seeded bytes, bit 63 clear (2.9, as built at S7b). */
+const runStreamId = (): bigint => {
+  const b = randomBytes(8)
+  b[7] = (b[7] as number) & 0x7f
+  let id = 0n
+  for (let i = 7; i >= 0; i--) id = (id << 8n) | BigInt(b[i] as number)
+  return id
+}
 
 export class Main {
   readonly founding: Founding
@@ -231,7 +242,8 @@ export class Main {
         this.#leads.set(groupKey(it.group), { leads: it.gained, term: it.term })
         for (const [k, run] of this.#runs) {
           const p = run.place
-          if (p.group !== it.group.group || !sameId(p.id, it.group.id) || (it.gained && it.term <= p.term)) continue
+          // A root call's run has no group: no loss ends it.
+          if (p.group === null || p.group !== it.group.group || !sameId(p.id, it.group.id) || (it.gained && it.term <= p.term)) continue
           run.lose()
           if (run.done) this.#runs.delete(k)
         }
@@ -303,8 +315,9 @@ export class Main {
 
   /**
    * A call up: a run of its method's handler, in the turn. Its resource is the one its check
-   * names, or its id; its group is its path's first step's, by the resource's layout. A method
-   * the table does not hold ends the run at once, `no-such-method`.
+   * names, or its id; its group is its path's first step's, by the resource's layout, and a root
+   * call, with no row step, has none (S7b). A method the table does not hold ends the run at
+   * once, `no-such-method`.
    */
   #call(link: number, ask: Ask): void {
     const call = ask.call
@@ -328,10 +341,16 @@ export class Main {
       if (run === undefined) throw new Error(`fero: slot ${slot} is in no run of ${r.name}'s layout`)
       return run.group
     }
-    const group = groupOf(slotOfStep(ask.rows[0] as string | number))
-    const lead = this.#leads.get(groupKey({ id, group }))
-    if (lead === undefined || !lead.leads) throw new Error(`fero: a call ${ask.ask} on link ${link} to group ${group} of ${r.name}, which this copy does not lead`)
-    const place = { link, ask: ask.ask, name: r.name, id, group, term: lead.term, groupOf }
+    let group: number | null = null
+    let term = 0
+    if (ask.rows.length > 0) {
+      group = groupOf(slotOfStep(ask.rows[0] as string | number))
+      const lead = this.#leads.get(groupKey({ id, group }))
+      if (lead === undefined || !lead.leads) throw new Error(`fero: a call ${ask.ask} on link ${link} to group ${group} of ${r.name}, which this copy does not lead`)
+      term = lead.term
+    }
+    const name = r.name
+    const place = { link, ask: ask.ask, name, id, group, term, groupOf, own: () => this.#own(name) }
     const handler = r.methods === null ? undefined : r.methods[call.method]
     this.counts.calls++
     this.#reacting = true
@@ -342,6 +361,16 @@ export class Main {
     const run = new Run(place)
     this.#runs.set(k, run)
     run.start(handler, call.arg, [...ask.rows, ...ask.path])
+  }
+
+  /**
+   * Where a run's own asks go (2.9, as built at S7b): the life's client, `name` as it knows it, on
+   * the line, with no holder, and a maker of run streams; null when the shell gave no client.
+   */
+  #own(name: string): Own | null {
+    const c = this.client()
+    if (c === null) return null
+    return { client: c, resource: c.resource(name, ['line']), stream: () => c.stream(runStreamId(), false) }
   }
 
   /** Runs app code: a throw is one line of the fault printer, never into the turn (`fault.1`). */

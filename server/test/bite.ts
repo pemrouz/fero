@@ -21,9 +21,9 @@ const FILES = ['turn', 'open', 'own', 'sources', 'run', 'hand'].map((f) => path.
 
 /**
  * The ids of the server page's 4.2 that S5's main.ts, open.ts and world.ts's sources hold (J5 to
- * J11, J13), and S7a's run.ts (J1, J2).
+ * J11, J13), S7a's run.ts (J1, J2) and S7b's (J3, J4).
  */
-export const IDS = ['open.1', 'open.2', 'open.6', 'open.8', 'fault.1', 'world.1', 'world.2', 'main-wake.1', 'methods.2', 'methods.10']
+export const IDS = ['open.1', 'open.2', 'open.6', 'open.8', 'fault.1', 'world.1', 'world.2', 'main-wake.1', 'methods.2', 'methods.10', 'writer-judging.10', 'stream-numbers.15']
 
 /** One file's run: its failed tests, or a note when it timed out or ended with no count. */
 const run = (file: string, off: string | null, hit: string): string | null => {

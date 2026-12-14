@@ -15,8 +15,15 @@
 // ends the run: its writes waiting end `unknown` as never sent. A close of its resource also
 // ends those handed in `unknown`, since no answer comes for them.
 //
+// Since S7b (2.9, as built at S7b) a run also makes own asks: a write to a row of the other
+// group, every write of a root call's run, which has no group, and a method call through
+// `ctx.at` or `ctx.data`. Each goes through the life's client on a stream of the run's own
+// (`stream-numbers.15`), made at its first own ask, and its handle is the client's. A run whose
+// handler has settled hands its end down only once each of its own asks has ended
+// (`writer-judging.10`'s half here). A root call's end names group "none".
+//
 // Not built yet, each refused `bad-arg` where it is called: `get` and `connect` in a handler
-// (the backing's), a method call from one, and a write to the other group's rows (S7b).
+// (the backing's).
 import { isLens, lens, type LensHost } from '../client/src/lens.ts'
 import { rule } from '../client/src/rule.ts'
 import { DONE, FeroError, UNKNOWN, codeNumber, fromWire, refused } from '../client/src/error.ts'
@@ -29,6 +36,8 @@ import { putValue } from '../client/src/codec/value.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
 import { versionText } from '../client/src/codec/version.ts'
 import { type HandOutcome, putChange, putHandIn } from './hand.ts'
+import type { Client, Resource } from '../client/src/client.ts'
+import type { Stream } from '../client/src/session.ts'
 
 /** SHAPES 11.7's codes a run's end names itself. */
 const UNENCODABLE = 2
@@ -46,17 +55,32 @@ export interface Ctx {
 /** A method's handler, as app code gives it in `methods`. */
 export type Handler = (arg: unknown, ctx: Ctx) => unknown
 
+/** Where a run's own asks go (S7b): the life's client, the run's resource there, and a new stream. */
+export interface Own {
+  readonly client: Client
+  readonly resource: Resource
+  /** A new stream the client numbers: 8 of the life's seeded bytes, bit 63 clear. */
+  stream(): Stream
+}
+
 /** Where a run runs: its call, its resource and group, and the term its group's copy leads in. */
 export interface Place {
   readonly link: number
   readonly ask: number
   readonly name: string
   readonly id: Uint8Array
-  readonly group: number
+  /** The call's group; null for a root call, which has none (S7b). */
+  readonly group: number | null
+  /** The term its group's copy leads in; 0 for a root call. */
   readonly term: number
   /** The group of a slot, by the layout kind 10 gave. */
   readonly groupOf: (slot: number) => number
+  /** Where its own asks go; null when the shell gave the life no client. */
+  readonly own: () => Own | null
 }
+
+/** Group "none"'s 16 bytes of resource id: a root call's end (SHAPES 10.2). */
+const NO_RESOURCE = new Uint8Array(16)
 
 /** A write the run made: its number in the run, its item encoded once, its handle and key. */
 interface Made { readonly number: number, readonly body: AskBody, readonly handle: Handle<Ack>, readonly key: readonly string[] }
@@ -99,6 +123,10 @@ export class Run {
   /** Whether its last entry has gone, or a loss or a close ended it: nothing more goes down. */
   #over = false
   readonly #tally: Tally = { encodes: 0, frames: 0 }
+  /** Its own stream, made at its first own ask (S7b). */
+  #stream: Stream | null = null
+  /** Its own asks' handles not yet seen ended. */
+  #asks: { readonly settled: boolean }[] = []
 
   constructor(place: Place) { this.place = place }
 
@@ -151,14 +179,49 @@ export class Run {
         if (assign) throw made
         return ended<Ack>(name, false, made)
       },
-      call: () => ended(name, false, later('a method call')),
+      call: (steps, method, arg) => this.#call(steps, method, arg),
       get: () => ended(name, false, later('get()')),
       connect: () => { throw later('connect()') },
     }
   }
 
+  /** Where its own asks go: the life's client and resource, and the run's own stream. */
+  #ownWay(): { client: Client, resource: Resource, stream: Stream } | Error {
+    const o = this.place.own()
+    if (o === null) return new Error('fero: this server life has no client for a handler\'s own asks: its shell gave none')
+    // Each run is a writer of its own (`stream-numbers.15`): its asks go in a stream of its own,
+    // made at its first own ask. Off, in the life's session, the stream of the server's own code (J4).
+    const stream = rule('stream-numbers.15', () => (this.#stream ??= o.stream()), o.client.session)
+    return { client: o.client, resource: o.resource, stream }
+  }
+
+  /** A method call from the handler, on a path or the root: an own ask (S7b). */
+  #call(steps: readonly unknown[], method: string, arg: unknown): Handle<unknown> {
+    const name = this.place.name
+    if (this.#over || this.#end !== null) {
+      return ended(name, false, refused('unknown', name, { detail: 'a call after its run ended', hint: 'Make each call before the handler returns: this one never left.' }))
+    }
+    const way = this.#ownWay()
+    if (way instanceof Error) return ended(name, false, way)
+    const h = way.client.call(way.resource, steps, method, arg, way.stream)
+    if (h instanceof FeroError) return ended(name, false, h)
+    this.#asks.push(h)
+    return h
+  }
+
+  /** A write to a row outside the run's group: an own ask, checked and encoded once by the client (S7b). */
+  #ownWrite(steps: readonly unknown[], type: 'update' | 'remove', value: unknown, opts: unknown): Handle<Ack> | Error {
+    const way = this.#ownWay()
+    if (way instanceof Error) return way
+    const h = way.client.write(way.resource, steps, type, value, opts, { stream: way.stream })
+    if (h instanceof Error) return h
+    const handle = h as Handle<Ack>
+    this.#asks.push(handle)
+    return handle
+  }
+
   /** One write, checked and encoded at issue as a client's (client/src/write.ts). */
-  #write(steps: readonly unknown[], type: 'update' | 'remove', value: unknown, opts: unknown): Handle<Ack> | FeroError {
+  #write(steps: readonly unknown[], type: 'update' | 'remove', value: unknown, opts: unknown): Handle<Ack> | Error {
     const name = this.place.name
     if (this.#over || this.#end !== null) {
       return refused('unknown', name, { detail: 'a write after its run ended', hint: 'Make each write before the handler returns: this one never left.' })
@@ -173,12 +236,14 @@ export class Run {
     }
     const key = keyAtIssue(name, steps, { type, value })
     if (key instanceof FeroError) return key
+    // A row of the run's own group goes down in a hand-in, in its slot leader's stream; any other
+    // write is an own ask in the run's stream (`stream-numbers.12`, S7b). A root call's run has no
+    // group, so every write of it is an own ask.
+    const group = this.place.group
+    if (group === null || this.place.groupOf(slotOfStep(key.rows[0] as Step)) !== group) return this.#ownWrite(steps, type, value, opts)
     const change: Change = { type, rows: key.rows, path: key.path, at: null, value: type === 'remove' ? undefined : value }
     const body = encodeWrite(name, key, change, guard, false, this.#tally)
     if (body instanceof FeroError) return body
-    if (this.place.groupOf(slotOfStep(key.rows[0] as Step)) !== this.place.group) {
-      return refused('bad-arg', name, { key: key.text, detail: 'a write to a row of another group than the call\'s', hint: 'Write the rows of the call\'s own group: a handler\'s write to another is not built yet.' })
-    }
     const handle = new Handle<Ack>(name)
     this.#waiting.push({ number: this.#next++, body, handle, key: key.text })
     return handle
@@ -191,7 +256,11 @@ export class Run {
   entries(): Uint8Array[] {
     if (this.#over) return []
     const end = this.#end
-    if (end === null) return this.#waiting.length > 0 ? [this.#hand({ kind: 'goes' }, this.#take())] : []
+    this.#asks = this.#asks.filter((h) => !h.settled)
+    // The end waits for each own ask to end (`writer-judging.10`'s half here, S7b); the writes
+    // waiting go down meanwhile. Off, it goes at once (J3).
+    const waits = end !== null && rule('writer-judging.10', () => this.#asks.length > 0, false)
+    if (end === null || waits) return this.#waiting.length > 0 ? [this.#hand({ kind: 'goes' }, this.#take())] : []
     this.#over = true
     switch (end.kind) {
       case 'refuse': return this.#refuse(end.code, end.reason)
@@ -230,7 +299,9 @@ export class Run {
   #hand(o: HandOutcome, writes: readonly Made[]): Uint8Array {
     const p = this.place
     const w = new Writer(64)
-    putHandIn(w, { resource: p.id, group: p.group, link: p.link, ask: p.ask }, o, writes.length)
+    // A root call's end names group "none": 18 zero bytes (SHAPES 10.2, E3).
+    const head = p.group === null ? { resource: NO_RESOURCE, group: 0 } : { resource: p.id, group: p.group }
+    putHandIn(w, { ...head, link: p.link, ask: p.ask }, o, writes.length)
     for (const m of writes) {
       putChange(w, m.number, m.body.bytes)
       this.#sent.set(m.number, m)

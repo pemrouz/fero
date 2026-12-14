@@ -5,7 +5,7 @@
 //   1  a local reader's batch: its sub number, the group, then one batch, handed on as bytes
 //      for its reader, who reads it
 //   2  a call up (since S7a): the link as Node names it, then one whole ASK message to the
-//      item's end, read strictly: a call with a row step (a root call's does not read until S7b)
+//      item's end, read strictly: a call, on a path or, since S7b, a root call with no row step
 //   3  leadership: the group, a u8 1 gained or 0 lost, then the term
 //   7  notices: the group, then the notices, handed on as bytes and not read while nothing
 //      listens, so a plain write costs the main thread no read of its own (S6 reads them)
@@ -78,8 +78,6 @@ const body = (kind: number, b: Uint8Array, at: number): Item => {
       const m = whole(r, ASK, 'ASK', at, kind)
       const ask = readAsk(m.flags, m.body)
       if (ask.kind !== 'call' || ask.call === null) fail(at, kind, `an ask of kind ${ask.kind}, not a call`)
-      // A root call goes up from S7b: until then Node drops it, so one here is Node's fault.
-      if (ask.rows.length === 0) fail(at, kind, 'a root call, which Node does not hand up until S7b')
       return { kind, link, ask }
     }
     case LEADERSHIP: {

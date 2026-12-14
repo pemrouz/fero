@@ -4,18 +4,22 @@
 // hand-in, outcome 0 while it runs and its end once it has settled: outcome 1 with its value, a
 // FeroError's code with the writes in an entry before it, any other throw `threw` with them
 // (`methods.10`). Each write's kind 9 ends its handle. A loss, or a later term, ends the run.
+// Since S7b a write to the other group's row, every write of a root call and a method call are
+// own asks, in a stream of the run's own (`stream-numbers.15`), and the end waits for them
+// (`writer-judging.10`); a root call's end names group "none".
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fero, type ServerOpened } from '../open.ts'
 import { Main, useMain } from '../main.ts'
 import { ANSWERS, CALL, LEADERSHIP, OPENED } from '../items.ts'
 import type { Ctx } from '../run.ts'
-import { type Hand, type Script, answer, answerItem, callItem, leadership, opened, scripted, settle, take } from './stub.ts'
+import { type Hand, type Own, type Script, answer, answerItem, callItem, leadership, opened, scripted, settle, take } from './stub.ts'
 import { Client } from '../../client/src/client.ts'
 import { CONFLICT, DONE, FeroError, UNKNOWN, refused } from '../../client/src/error.ts'
 import { slotOfStep } from '../../client/src/codec/slot.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 import type { Ack } from '../../client/src/write.ts'
+import { layout } from '../../client/test/script.ts'
 
 /** A row step whose slot is in group `g` of the stub's layout, split at slot 2,048. */
 const rowOf = (g: number, from = 0): string => {
@@ -225,17 +229,16 @@ test('a loss, or a gain in a later term, ends the group\'s runs: their writes wa
   })
 })
 
-test('a write after its run ended, to the other group, or with a from is refused at issue; get and connect are not built in a handler', async () => {
+test('a write after its run ended, or with a from, is refused at issue; get and connect are not built in a handler', async () => {
   await withMain(async (line, m) => {
     let late: (() => unknown) | null = null
     const got: string[] = []
     await open(line, m, {
       tries(_v: unknown, ctx: Ctx) {
         const root = ctx.data as Record<string, { set(v: unknown, o?: unknown): PromiseLike<Ack>, get(): PromiseLike<unknown>, connect(): unknown }>
-        const other = root[P1] as { set(v: unknown, o?: unknown): PromiseLike<Ack>, get(): PromiseLike<unknown>, connect(): unknown }
-        const mine = root[P0] as typeof other
-        got.push('other', 'from', 'get', 'connect')
-        const results = [other.set(1), mine.set(1, { from: {} }), mine.get()]
+        const mine = root[P0] as { set(v: unknown, o?: unknown): PromiseLike<Ack>, get(): PromiseLike<unknown>, connect(): unknown }
+        got.push('from', 'get', 'connect')
+        const results = [mine.set(1, { from: {} }), mine.get()]
         try { mine.connect() } catch (e) { got.push(code(e)) }
         late = () => mine.set(2)
         return Promise.all(results.map((r) => outcome(r).then(code)))
@@ -243,8 +246,8 @@ test('a write after its run ended, to the other group, or with a from is refused
     })
     await call(line, m, 0, 'tries', null)
     const hands = finish(line, m)
-    assert.deepEqual(hands.map(brief), [[['ended', ['bad-arg refused', 'bad-arg refused', 'bad-arg refused']], []]])
-    assert.equal(got[4], 'bad-arg refused')
+    assert.deepEqual(hands.map(brief), [[['ended', ['bad-arg refused', 'bad-arg refused']], []]])
+    assert.equal(got[3], 'bad-arg refused')
     assert.equal(code(await outcome(late!() as PromiseLike<Ack>)), 'unknown refused')
   })
 })
@@ -366,5 +369,129 @@ test('a kind 2 for a resource this life closed is passed over, not a call to a r
   await withMain(async (line, m) => {
     line.takes.push(take([CALL, callItem(9, 3, 'a', null, [P0], [])]))
     assert.throws(() => m.turn(), /resource this life has not opened/)
+  })
+})
+
+/** The step's end: the runs' hand-ins and the own asks made in it. */
+const step = (line: Script, m: Main): { hands: Hand[], own: Own[] } => {
+  const from = line.calls.length
+  m.finish()
+  const calls = line.calls.slice(from)
+  return { hands: calls.flatMap((c) => (c.call === 'handIn' ? c.hands : [])), own: calls.flatMap((c) => (c.call === 'handIn' ? c.own : [])) }
+}
+
+/** A turn that answers own asks: a hint with the layout, a write done at a version, a call done with `result`. */
+const answerOwn = async (line: Script, m: Main, asks: Own[], result: unknown = null): Promise<void> => {
+  line.takes.push(take(...asks.map((o): [number, Uint8Array] => {
+    const a = o.ask
+    const more = a.kind === 'hint' ? { check: layout() } : a.kind === 'call' ? { result: { value: result } } : { version: { epoch: 0, seq: 1 + a.ask } }
+    return [ANSWERS, answerItem(0, answer(a.ask, DONE, more))]
+  })))
+  m.turn()
+  await settle()
+}
+
+/** An own write's row, or null for any other ask. */
+const rowOfOwn = (o: Own): unknown => (o.ask.item?.kind === 'write' ? o.ask.item.write.change.rows[0] : null)
+
+test('a write to the other group\'s row is an own ask in the run\'s stream, not the life\'s; the end waits for its answer (S7b)', async () => {
+  await withMain(async (line, m) => {
+    let w: PromiseLike<Ack> | null = null
+    const h = await open(line, m, {
+      spread(v: number, ctx: Ctx) {
+        const root = ctx.data as Record<string, { set(v: unknown): PromiseLike<Ack> }>
+        void (ctx.at as { set(v: unknown): PromiseLike<Ack> }).set(v)
+        w = (root[P1] as { set(v: unknown): PromiseLike<Ack> }).set(v)
+        const out = { ended: false }
+        w.then(() => { out.ended = true }, () => { out.ended = true })
+        return out
+      },
+    })
+    void h.set([P0, 'x'], 1)
+    await call(line, m, 0, 'spread', 3)
+    // The handler has returned, but its own ask is open: the end waits, its own group's write goes.
+    const first = step(line, m)
+    assert.deepEqual(first.hands.map(brief), [['goes', [[1, [P0], [], 3]]]])
+    assert.deepEqual(first.own.map((o) => o.ask.kind), ['hint', 'hint'])
+    await answerOwn(line, m, first.own)
+    const second = step(line, m)
+    assert.deepEqual(second.hands, [], 'the end still waits')
+    assert.deepEqual(second.own.map(rowOfOwn).sort(), [P0, P1].sort())
+    const life = second.own.find((o) => rowOfOwn(o) === P0) as Own
+    const run = second.own.find((o) => rowOfOwn(o) === P1) as Own
+    const session = m.client()?.session.id
+    assert.equal(life.ask.numbers.stream, session, 'the life\'s own write is in its session')
+    assert.notEqual(run.ask.numbers.stream, session, 'the run\'s write is in a stream of its own')
+    assert.ok(run.ask.numbers.stream < 1n << 63n, 'the run stream\'s id has bit 63 clear')
+    await answerWrite(line, m, 0, 1)
+    assert.deepEqual(step(line, m).hands, [], 'its hand-in\'s write answered, the own ask still open')
+    assert.equal(await outcome(w!), 'waiting')
+    await answerOwn(line, m, [run])
+    assert.ok(!((await outcome(w!)) instanceof Error))
+    assert.deepEqual(step(line, m).hands.map(brief), [[['ended', { ended: true }], []]], 'the end goes once its own ask has ended, its value read then')
+  })
+})
+
+test('a method call from a handler is an own ask in the run\'s stream, and its value is the handler\'s (S7b)', async () => {
+  await withMain(async (line, m) => {
+    await open(line, m, {
+      chain(v: unknown, ctx: Ctx) { return (ctx.at as { relay(v: unknown): PromiseLike<unknown> }).relay(v) },
+    })
+    await call(line, m, 0, 'chain', 5, P0, ['n'])
+    const first = step(line, m)
+    assert.deepEqual(first.hands, [], 'nothing to hand down while its call is out')
+    assert.deepEqual(first.own.map((o) => o.ask.kind), ['hint', 'hint'])
+    await answerOwn(line, m, first.own)
+    const { hands, own } = step(line, m)
+    assert.deepEqual(hands, [])
+    assert.deepEqual(own.map((o) => [o.ask.kind, o.ask.call?.method, o.ask.call?.arg, o.ask.rows, o.ask.path]), [['call', 'relay', 5, [P0], ['n']]])
+    assert.notEqual((own[0] as Own).ask.numbers.stream, m.client()?.session.id)
+    await answerOwn(line, m, own, `orders.${P0}.n`)
+    assert.deepEqual(step(line, m).hands.map(brief), [[['ended', `orders.${P0}.n`], []]])
+  })
+})
+
+test('a root call runs with no group: each write an own ask, one stream a run, no loss ends it, its end of group "none" (S7b, E3)', async () => {
+  await withMain(async (line, m) => {
+    const seen: string[] = []
+    const ws: PromiseLike<Ack>[] = []
+    await open(line, m, {
+      fan(v: number, ctx: Ctx) {
+        seen.push(String(ctx.at), String(ctx.data))
+        const root = ctx.data as Record<string, { set(v: unknown): PromiseLike<Ack> }>
+        ws.push((root[P0] as { set(v: unknown): PromiseLike<Ack> }).set(v), (root[P1] as { set(v: unknown): PromiseLike<Ack> }).set(v))
+        return v * 2
+      },
+    })
+    line.takes.push(take([CALL, callItem(9, 2, 'fan', 4, [], [])]))
+    m.turn()
+    await settle()
+    assert.deepEqual(seen, ['orders', 'orders'], 'ctx.at is the root')
+    const first = step(line, m)
+    assert.deepEqual(first.hands, [], 'a root call hands down no write')
+    assert.deepEqual(first.own.map((o) => o.ask.kind), ['hint', 'hint'])
+    await answerOwn(line, m, first.own)
+    const { hands, own } = step(line, m)
+    assert.deepEqual(hands, [])
+    assert.deepEqual(own.map(rowOfOwn), [P0, P1])
+    const stream = (own[0] as Own).ask.numbers.stream
+    assert.equal((own[1] as Own).ask.numbers.stream, stream, 'one stream a run')
+    assert.notEqual(stream, m.client()?.session.id)
+    // A loss of a group ends no root call's run.
+    line.takes.push(take([LEADERSHIP, leadership(0, false, 1)]))
+    m.turn()
+    assert.equal(await outcome(ws[0]!), 'waiting')
+    await answerOwn(line, m, own)
+    const ended = step(line, m).hands
+    assert.deepEqual(ended.map(brief), [[['ended', 8], []]])
+    const e = ended[0] as Hand
+    assert.deepEqual([[...e.resource], e.group, e.link, e.ask], [Array(16).fill(0), 0, 9, 2], 'group "none": 18 zero bytes, then the call\'s link and ask')
+    // Another root call: a stream of its own.
+    line.takes.push(take([CALL, callItem(9, 3, 'fan', 1, [], [])]))
+    m.turn()
+    await settle()
+    const next = step(line, m).own
+    assert.deepEqual(next.map(rowOfOwn), [P0, P1])
+    assert.notEqual((next[0] as Own).ask.numbers.stream, stream, 'each run its own stream')
   })
 })
