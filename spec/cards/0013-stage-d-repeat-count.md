@@ -1,6 +1,8 @@
 # Question 13. Stage D's record: how is the line "no call judged a repeat" read?
 
-**Open from 2026-12-08.** One question, yours under V5-40: a condition written before a run reads as not met after it, and a looser reading of a written condition is the owner's. Raised by step D4 of the kernel's build (crates/kernel/DESIGN.md 5.3 and 7.2; [the leader-path page](../../models/leader-path/README.md), "Results: the kernel's record with calls, as run").
+**Answered 2026-12-13: option A, the recommended option, by the owner** (V5-52 in [DECISIONS](../../docs/DECISIONS.md)). Point 3 is written again for what it guards, a copy of a call a leader took; the runner's second count judges it and the first is printed; the record is run again whole by it. Reading E11 is read the same way (the added point 3 below).
+
+Open from 2026-12-08 to 2026-12-13. One question, yours under V5-40: a condition written before a run reads as not met after it, and a looser reading of a written condition is the owner's. Raised by step D4 of the kernel's build (crates/kernel/DESIGN.md 5.3 and 7.2; [the leader-path page](../../models/leader-path/README.md), "Results: the kernel's record with calls, as run").
 
 When it is due, and what waits:
 - Stage D, calls and the stream behind a call, merges into `v5` once its record passes its reading (V5-45). The record passes every line but this one. So stage D's merge waits on this answer.

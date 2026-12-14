@@ -477,3 +477,23 @@ Consequences:
 - The kernel's DESIGN 4.1, 5.4 gate 10 and 7.2 point on `shape-rule.3`'s row, the leader-path page's row, and STATUS Next item 4 follow item 1; the point closes when a full run ends `ok`, 29 of 29.
 - The kernel's DESIGN 7.3 item 6 and STATUS Next item 4 follow item 2. The point stays open, due at slice 1's end; the strict reading, and `slot-table.3` unmet for a resend's and a deriver-stream ask's `LEFT_OUT`, are known until then.
 - No rule's text, no budget and no byte changes.
+
+## V5-52 — Stage D's record is read at its point 3 for what the point guards: no copy of a call a leader took is judged a repeat (2026-12-13; card 0013; the kernel's DESIGN 7.3 item 16; the owner's answer, option A)
+
+Context: stage D's record with calls ran on the kernel's path at step D4. Every line of its reading was met but point 3, which wanted the count of call asks judged a repeat to be 0 in every seed. The record counted 90 for the pick, 62 for the control and 205 in the deep sweep. Each of the 357 is a late copy of a call to which no judge ever gave the verdict that takes a call: its client had given the call up at its deadline, the number had become a hole, and the late copy was judged a repeat and told `skipped`, as the stream's rules ask. The kernel and the plain model agree on each. Point 3 was written to guard another case, the one where the kernel with no table of running calls (V5-45) and the model with one part: a copy of a call a leader took. A second count, added after two reviews and before this answer, reads that case by itself, and it is 0 in all 36,000 seeds. To read the point for what it guards is a looser reading of a condition written before its run, so the builder did not make it. Card 0013 put three ways to the owner: write the point again and run the record again (A), take the record as it ran (B), or keep the point and change the test world (C).
+
+Decision:
+1. **Point 3 is written again**: no copy of a call a leader took may be judged a repeat. "Took" is read at its widest: any judge, on any server, in any term, at any time in the seed, gave any copy of the call the verdict `Call`, whether or not its take later committed.
+2. **The runner counts both numbers in every seed.** The copies of a call a leader took must be 0 in every seed of both options and of the deep sweep. The count of every call ask judged a repeat is printed and judges nothing.
+3. **The record is run again whole by it**, at one commit. Stage D merges when that run passes (V5-45).
+4. **Reading E11 on the model's page is read the same way** (the card's added point 3). Its first sentence, that no call is ever answered `skipped` in this world, is not held; what holds is that no copy of a taken call is sent again. The `calls` monitor's clause on `skipped` stays not built, and the second count is its check in this record.
+
+REJECTED:
+- B, the record taken as it ran: it leaves a failed line in the record for good, on a sentence that was never true of this world.
+- C, the point kept and the test world changed so that no late copy of a call the client gave up reaches a leader: the late copy is real behaviour that the rules name and the kernel must handle, and a world without it tests less.
+
+Consequences:
+- The leader-path page gets a dated paragraph under point 3 and a paragraph (p) in the frame; the old sentences stay as written. `lead-cover`'s last line of the count begins `ok` when the second count is 0. The record's first two runs and their failed line stay on the pages and in the history.
+- The kernel's DESIGN 7.3 item 16 and STATUS's open point close when the run made by this passes.
+- A written condition changed after its run, by this answer only. Both counts stay printed in every run.
+- No rule's text, no budget and no byte changes. No line of the kernel changes.
