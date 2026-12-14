@@ -87,6 +87,24 @@ test('a local reader\'s throw is one fault line, and the turn goes on (fault.1)'
   }
 })
 
+test('a batch or an end handed to a local reader says started(): its reader may wake app code awaiting it', () => {
+  const { line, done } = scripted()
+  try {
+    const m = new Main({ founding: { voters: 3 }, print: quiet() })
+    m.sub(subMessage(5), { batch: () => {}, end: () => {} })
+    m.finish()
+    line.takes.push(take([BATCH, batch(5, 0, 1)]))
+    m.turn()
+    assert.equal(m.started(), true, 'a batch')
+    m.finish()
+    line.takes.push(take([ENDED, ended(5, RETRY)]))
+    m.turn()
+    assert.equal(m.started(), true, 'an end')
+  } finally {
+    done()
+  }
+})
+
 test('a sub number ends with its reader: an item for it is refused, and a new reader may take it', () => {
   const { line, done } = scripted()
   try {

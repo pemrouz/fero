@@ -276,6 +276,8 @@ export class Main {
           throw new Error(`fero: a batch of group ${it.group.group} for sub ${it.sub}, a reader of group ${held.group} or of another resource`)
         }
         this.#guard('local reader', () => held.reader.batch(it.group, it.batch))
+        // A reader may settle a promise app code awaits, as a deriver's loop does (R4b).
+        this.#reacting = true
         return
       }
       case ENDED: {
@@ -284,6 +286,7 @@ export class Main {
         if (held === undefined) throw new Error(`fero: an end for sub ${it.sub}, which this main thread never made`)
         this.#readers.delete(it.sub)
         this.#guard('local reader', () => held.reader.end(it.end))
+        this.#reacting = true
         return
       }
       case OPENED: {
