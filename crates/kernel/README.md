@@ -34,21 +34,22 @@ step B2, the fold and the apply from bytes, step B4, the judge with
 its tables and the open batch, step B5, the seal, the tail, the
 commit and the apply from tail rows, step B6, the gain, the loss,
 the drop and the cut, step B7, the take, the listen and the reads
-as of the last take, step B8, and a deriver's marks, stage M's M2 and
-M3 (below).
+as of the last take, step B8, a deriver's marks, stage M's M2 and M3,
+a call's take, step D1, the hand-in, step D2, and `retry` behind a
+live call, step D3 (below).
 
 - `Group::step(chunks, input, effects)` is the one way in that changes a
   group. It clears the `Effects` it is given (keeping their room), matches
-  the `Input` and calls one function. There are twelve inputs, one for each
-  event of the leader-path page from E2 to E13: `Asks`, `HandIn`, `Seal`,
+  the `Input` and calls one function. There are thirteen inputs, for the
+  events of the leader-path page from E2 to E13: `Asks`, `Call`, `HandIn`,
+  `Seal`,
   `Appended`, `Dropped`, `Committed`, `Apply`, `Gained`, `Lost`, `Cut`,
   `Take` and `Listen`.
 - Of the inputs' functions `Asks`'s, `Seal`'s, `Appended`'s,
   `Committed`'s and `Apply`'s are built, since step B7 `Gained`'s,
-  `Lost`'s, `Dropped`'s and `Cut`'s, and since step B8 `Take`'s and
-  `Listen`'s. The one left, `HandIn`, panics with
-  `kernel: Input::<name> is not built yet; step <step> builds it (DESIGN 6)`,
-  so a run that reaches it stops there and says which step comes next.
+  `Lost`'s, `Dropped`'s and `Cut`'s, since step B8 `Take`'s and
+  `Listen`'s, since step D1 `Call`'s, and since step D2 `HandIn`'s. So
+  every input's function is built, and no step panics as not built.
 - The read views (`rows`, `table`, `log_end`, `read`, `read_pass`,
   `key_at`, `marks`, and `tally` with that feature) take `&self` and show nothing
   until a step builds the state they read. `rows` shows the applied rows
@@ -57,17 +58,23 @@ M3 (below).
   stream table, the slot sequences and the writer time, and `log_end`
   their layer at the log end with each key's facts there; `open` shows
   the open batch's bytes and `waiting` the answers that wait, in the
-  order judged. With `tally`, `window` shows the notices made since the
+  order judged; `waiting_hands` gives each with its number in the run
+  when it answers a handed-in write. With `tally`, `window` shows the notices made since the
   last take and `room` each buffer's room (CP1).
 - `Chunks`, the resource's list of chunks of places, is passed into each
   step and view, never held by a group.
 
-`tests/door.rs` holds the door: each input not built yet panics, naming
-it and its step,
-a step clears the effects first, a group's slots are a power of two from 1
+`tests/door.rs` holds the door:
+a step clears the effects first, the hand-in's parts among them, a group's slots are a power of two from 1
 to 65,536, and it holds one run of them open (`GroupOpts.held`: the judge
 answers a write to any other slot `moved` at once, `slot-table.1`, held by
-a unit test in `tests/judge.rs`), and a new group shows no row, only a sequence of 0 for each
+a unit test in `tests/judge.rs`; a call for such a slot and a handler's
+write to one in a hand-in are `moved` the same way, since the stream
+check is one for a write and a call, held by
+`a_call_for_a_slot_the_log_does_not_hold_open_is_moved_at_once_and_none_runs`
+in `tests/calls.rs` and
+`a_handed_in_write_for_a_slot_the_log_does_not_hold_open_is_moved_at_once_and_the_run_goes_on`
+in `tests/hand.rs`), and a new group shows no row, only a sequence of 0 for each
 slot and a writer time of 0, as ModelPath's new copy does (`lead_path.rs`).
 
 ## The row store's parts
@@ -364,6 +371,8 @@ also saves a copy of the row and nothing more. `tests/alloc.rs` holds
 CP1: a scan of the files a record runs through for words that make a
 heap block, the conversions `Vec::from`, `from_iter` and `.into()`
 among them, and `Vec::<`, `Default::default` and a slice's `.repeat(`,
+and, since a review of step D2, for words that give a block back
+(`shrink_to_fit`, `shrink_to`, `split_off`, `drop(`),
 with a test that it can fail, and, with the `tally` feature, every buffer's room
 through 8,000 steps of steady records, which must not grow after the
 warm-up it names. The simulator's event tables for E5, E6 and E7 from tail
@@ -463,6 +472,235 @@ listening, no notice has bytes and the arena stays empty; with a
 listener, the arena holds exactly each changed row's bytes. The
 simulator's E13 tables and its seeds on the kernel's path drive them too
 ([sim](../sim/README.md)).
+
+## A call's take
+
+Built in step D1, the first step of stage D.
+
+- `calls.rs`: a call comes by its own input, `Input::Call`, one call a
+  step, between two steps of `Asks`, in arrival order. It goes through
+  the stream check a write goes through, the same code and the same
+  markers (`Group::stream` in `judge.rs`): at or below its stream's mark
+  it is a repeat, and with a number before above the mark it is refused
+  `gap`. Past both it is taken. The take puts the **take record** in
+  the open batch (`stream-numbers.5`; off: no take record, the number
+  kept in memory alone): SHAPES 5.2's record kind 1, an outcome with no
+  change, with the slot's next sequence, the call's stream, number and
+  floor, its path's row steps and the outcome byte 3. It holds no
+  method, no argument and no value. The same step pushes a tail row with
+  no place and no answer, raises the stream's mark at the log end and
+  keeps `skipped` as the number's answer. The judgement is `Call`,
+  stamped with the record's version. The take answers nothing: a call's
+  answer is its run's.
+- **No table of running calls** (DESIGN 2.5 step 1). A copy of a taken
+  call is looked up nowhere: the take record has put the call's number
+  at the mark, so the copy is a repeat, told `skipped` once that record
+  has committed and never before. No judgement says an ask waits:
+  `Verdict::Waits` left with this step.
+- **The running calls.** For each call taken in the term it leads in,
+  the kernel keeps the reply token, the copy number and what the take
+  record rests on, in the order taken, in room it uses again. A loss
+  answers each `unknown`, after the answers that waited, in the order
+  taken. A dropped proposal answers `unknown` each call whose take
+  record is in the batch dropped or in the open batch behind it, and a
+  copy of a call that rests there, where a plain write is refused
+  `moved` or `no-leader`; a call whose take record was appended before
+  stays. The third way out, the handler's end, comes in a hand-in
+  (below).
+- **A take** hands up in `Effects::calls` each call taken since the last
+  take and still running, once, with the term.
+- The apply of a take record, from tail rows or from bytes, moves the
+  applied mark and keeps `skipped`; it writes no row and makes no
+  notice. A gain's fold of one does the same at the log end and makes no
+  running call.
+- **An ask behind a live call** is refused `retry` since step D3
+  (below). Until then the kernel judged it as any other ask, which is
+  the control `ka-c0`'s form.
+
+`tests/calls.rs` holds them, through the door: a call's take, with its
+record's bytes, its mark and its going up at the next take; a follower's
+apply of a take record from its bytes; a copy's `skipped` at the take
+record's commit and not before; a call that meets `gap`, refused at once
+with nothing kept; a loss and a dropped batch, each answering `unknown`
+in the order taken; a call not yet handed up whose batch drops, which
+never goes up; a call's floor, which drops the answers kept below it,
+at the log end and then in the applied table, from the leader's rows
+and from a follower's bytes; with the `tally` feature, the running
+calls' room used again; the panics for a root call, for a call
+on a copy that leads in no term and, since the reviews of step D3, for
+a call whose row steps were walked (the slot and the partition are read
+from the list's next step); and a call for a slot the group's log
+does not hold open, `moved` at once, with no take record and none
+running (`slot-table.1`). The simulator's five call tables and
+its seeded tests with calls against the model's path drive them too
+([sim](../sim/README.md)).
+
+## The hand-in
+
+Built in step D2: what a call's handler hands down. DESIGN 2.5 has the
+rules, each written before its code.
+
+- `hand.rs`: a hand-in comes by `Input::HandIn`, one a step, as SHAPES
+  10.2's bytes. The kernel reads it whole and strictly, with
+  `wire::hand::read`, before it changes anything. Bytes that do not
+  read, a hand-in for group "none", and one for another resource or
+  group are the caller's fault: each panics by name.
+- **It finds its call** by the link and the ask number of the reply
+  token the call was taken with, by a walk of the running calls. So no
+  two running calls may share both: a call taken with a running call's
+  two numbers panics.
+- **A late hand-in** (`stream-numbers.13`; off: judged all the same
+  while the copy leads). When the copy leads in no term, or no running
+  call has the hand-in's two numbers, the hand-in is dropped: each
+  change is answered `unknown` at once, to a token of those two numbers
+  alone, and judged `Dropped`. Nothing is logged and no call is
+  answered. A loss empties the running calls, so a hand-in of a call of
+  an earlier term is late.
+- **A handed-in write.** Each change is made an ask of one write and
+  given to the judge's own code, so the same lines judge it. Its stream
+  is the slot leader's own, stream 0, its number the slot's next
+  sequence and its floor that number (`stream-numbers.12`; off: the
+  call's stream and number, so it is a repeat). Its guard is the one it
+  carries and no other (`writer-judging.9`; off: no guard). Stream 0 and
+  that floor are the model's picks, which SHAPES 5.2 drafts (its fields
+  5 and 7).
+- **The own stream is a hand-in's alone.** An ask from outside that
+  names stream 0, a write or a call, is left out: refused at once by
+  the code that never ships (255), before the stream check, with no
+  record, so it neither reads nor moves that stream's state. Else an
+  outside ask could make a handler's write a repeat that is never
+  logged, or be told a handler's record's answer. A plain write pays
+  one test of its stream's id for it, 1.0 to 9.0 instructions a record
+  by how the bench is built (DESIGN 7.2). The model takes such an ask
+  as any other; the world never sends one (DESIGN 2.5).
+- **Its answer** is an `Answer` like any other, with the call's reply
+  token and copy number 0. `Effects::hands` names it by its place among
+  the answers, with the change's number in the run. One that waits is a
+  rest of the tail: a commit sends it in the order judged, and a loss
+  and a dropped batch answer it `unknown`, never `moved`.
+- **Numbers in a run** are 1 or more and rise inside one hand-in, which
+  the read checks. They must rise from one hand-in of a run to the
+  next too: a first number not above the run's last panics.
+- **The handler's end.** An outcome of 1 (ended, with a return value) or
+  2 (refused, with a code and a reason) ends the run, after its changes
+  are judged. The call's answer leaves once every record of the run has
+  committed (`writer-judging.10`, its second site; off: at the end): at
+  once when all have, else at the commit that reaches the newest one.
+  It goes to the reply token and the copy number of the ask taken, with
+  code 0 or the refusal's code as the hand-in gave it. The kernel reads
+  nothing into that code: the read holds it to SHAPES 11.7's names and
+  lets only `threw` come with changes. `Effects::ends` names it by its
+  place, with its value's bytes in `Effects::results`. One commit
+  answers the calls it frees in the order taken. The value waits in a
+  buffer that is used again.
+- **A drop and a loss.** A call whose newest record, its take record or
+  a handed-in write's, is in the batch dropped or in the open batch
+  behind it answers `unknown` and leaves, ended or not. A call whose
+  records were all appended stays, and its end still waits for their
+  commit. A loss answers each handed-in write that waited `unknown`,
+  then each running call, and an ended call gets no value.
+
+`tests/hand.rs` holds them, through the door: a hand-in's writes, their
+records' bytes in stream 0, their answers and a follower's apply; a
+refusal at once; a write to another slot; numbers that skip; a remove of
+nothing; the end at once and at a later commit, two ends in the order
+taken; a refusal's code and reason; a hand-in after the end, and a
+second end; the late hand-ins; a copy that never led; a drop, with a
+refused write that waited and an ended call whose record went, each
+`unknown`; a loss; each panic; and, with the `tally` feature, the kept
+values' room used again. Since a review of step D2 it also holds: an
+ask from outside that names stream 0, a set and a call, each left out
+while a handed-in write still passes; an end for a call no take has
+handed up yet, after which a take hands up only the calls not yet
+handed up; a commit that answers an ended call while a newer call
+waits to go up; and, with `tally`, a kept value's buffer that comes
+back after a second end, a loss and a drop, so the calls' room is the
+same each round. And a handed-in write for a slot the group's log does
+not hold open is `moved` at once among the hand-in's answers, with its
+number in the run, while the run goes on (`slot-table.1`).
+`tests/alloc.rs` takes a call and ends one by a hand-in in
+each step of its steady run (CP1). The simulator's six hand-in tables
+and its seeded tests with hand-ins against the model's path drive them
+too ([sim](../sim/README.md)).
+
+## `retry` behind a live call
+
+Built in step D3, the last step of stage D's code. DESIGN 2.5 has the
+rules, each written before its code.
+
+- `run_stream.rs`: while a run of a writer's call to a partition is
+  **live**, a later ask of that writer to that partition is refused
+  `retry` (SHAPES 11.7's 142), at once (`stream-numbers.16`; off: the
+  ask is judged by the steps below, as any other). A writer is a stream.
+  A run is live while it is among the running calls and no hand-in has
+  ended it. So it is live from its take until its handler's end, not
+  until its answer leaves, and a run gone at a loss or at a drop holds
+  nothing back. The running calls hold only the calls taken in the term
+  the copy leads in, so a call taken under an earlier leader is never
+  live.
+- **A partition's name** is the tag and the payload of the first step of
+  a row key (SHAPES 5.1). Two partitions can share a slot, so the slot
+  alone would refuse too much; and a text step and a number step can
+  hold the same bytes, so the tag is part of the name. Each running call
+  keeps its partition's name beside its stream (`calls.rs`). The names
+  sit end to end in one buffer of the running calls' own, in the order
+  taken, and when a call leaves, the names after it move down. The room
+  is used again.
+- **Where the check sits.** It is step 4 of the judge's order (DESIGN
+  2.5): after the stream check's repeat and `gap`, before a call's take,
+  before the asks slice 1 leaves out and before the shape check. A write
+  and a call from outside are checked alike. A hand-in's write is never
+  checked: it is the run's own.
+- **The answer** goes to the ask's own reply token and copy number, with
+  no version and no server, and rests on nothing. The judgement is
+  `Retry`, with no stamp and the stream's mark as it stands. Nothing
+  changes: no record, no sequence, no mark, no kept answer, no tail row,
+  and for a call no run. So a copy of the ask is judged afresh: `retry`
+  again while the run is live, and by the steps below once it is not.
+- **The cost.** With no call running the check makes no walk. In the
+  source it is one test, that the running calls are empty. As compiled
+  a plain write pays two tests, the hand-in's flag and then the running
+  calls' count, five instructions, in each of the three builds gate 9
+  reads (DESIGN 2.5, point 3). While calls run, an ask from
+  outside walks them once: a run's stream is compared first, then
+  whether its handler has ended, then its name's bytes. Before the walk
+  the ask's own partition name is read from its row key, whether or not
+  a run has its stream: the first running call costs a taken plain write
+  about 244 instructions as built, counted outside the repo. A cut of
+  that read was counted under a rule written first and not kept (DESIGN
+  2.5, "The walk an outside ask pays"). When a run leaves, every staying
+  run's name is copied, so the names sit end to end: a cost named there
+  too, with no number.
+- **The control.** With `stream-numbers.16` off for a whole run the
+  kernel is the leader-path page's control `ka-c0`. Off in a run of
+  `kag-c0` it is that page's plant s19.
+
+`tests/run_stream.rs` holds them, through the door: the refusal field by
+field, and that it changes nothing the door shows; a copy of a refused
+ask, judged afresh; a run live until its handler's end and not until its
+answer leaves; another writer and another partition, which wait for
+nothing; a name of many bytes, of no byte and of a number, and a text
+and a number of one byte; each run's own name when another run leaves; a
+later run's name that moves down when an earlier run leaves, in three
+tests of calls that overlap for 60 rounds, one for each way a run leaves
+(an end answered at once, a commit, a drop), each way alone, which hold
+the answers and, with the `tally` feature, the names' room; a
+run gone at a loss, and a call of an earlier term; a run gone at a drop,
+and one that stays; a repeat and a `gap`, answered first; an ask slice 1
+leaves out, refused `retry` first; a hand-in's write, never refused,
+also under `stream-numbers.12`'s off form, in a copy of the test's
+binary; the rule switched off; and, with the `tally` feature, the names'
+room given back each way a call leaves. The simulator's four `retry`
+tables and its seeded tests under `kag-c0` and under the control drive
+them too ([sim](../sim/README.md)). `tests/alloc.rs`'s steady run (CP1)
+sends its calls in two streams in turn, so no call comes behind a live
+call of its own stream, and it is green. With one stream each call came
+behind the one before: the test was red from this step's code until
+that draw changed (DESIGN 5.5). Since the reviews of this step each of
+its steps also sends one ask behind the live call, in that call's
+stream and to its partition, and asserts the `retry`: so the steady
+state walks the running calls, compares a name and makes the refusal,
+with no room grown after the warm-up.
 
 ## A deriver's marks
 
@@ -663,8 +901,9 @@ switched off in a copy of its test binary, which must fail.
   the two builds) or `debug_assertions`, and no `cfg_select!`. The native
   build is 64-bit and the WASM build 32-bit, and the two must run the same
   code.
-- The take copies an ask's change once (CP2 of DESIGN 5.5). In its two
-  files, `judge.rs` and `batch.rs`, a word that copies bytes or makes a
+- The take copies an ask's change once (CP2 of DESIGN 5.5). In its six
+  files, `judge.rs`, `batch.rs`, `tail.rs`, `calls.rs`, `hand.rs` and
+  `run_stream.rs`, a word that copies bytes or makes a
   buffer (`to_vec`, `extend_from_slice`, `push`, `Vec`, `wire`'s writers
   and the like) stands only at the sites the check lists, each with how
   many times and why it is no second copy. A copy into a buffer of its

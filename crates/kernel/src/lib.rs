@@ -7,13 +7,13 @@
 //! Raft itself is driven from outside: the kernel takes Raft's facts (an
 //! index, a term, a commit) as plain numbers and the log's entries as bytes.
 //!
-//! Built so far (DESIGN 6, steps B1, B2 and B4 to B8):
+//! Built so far (DESIGN 6, steps B1, B2, B4 to B8 and D1 to D3):
 //! - `input`, `effect`, `group`: the door. [`Group::step`] is the one way
 //!   in that changes a group; it matches the [`Input`] and calls one
-//!   function, and gives back [`Effects`] in buffers the caller owns. Of
-//!   the inputs' functions the judge's, the seal's, the apply's, the four
-//!   of leadership, the take's and the listen's are built: the other
-//!   panics, naming its input and the step that builds it;
+//!   function, and gives back [`Effects`] in buffers the caller owns.
+//!   Every input's function is built: the judge's, a call's, a hand-in's,
+//!   the seal's, the apply's, the four of leadership, the take's and the
+//!   listen's;
 //! - `view`: the read views, among them the reads as of the last take;
 //! - `tally`, with the `tally` feature: the counters the simulator's
 //!   coverage minima read;
@@ -53,6 +53,27 @@
 //!   listener's switch for the next take, and a saved copy of each row
 //!   the window changed, so that a read sees the rows as of the last take
 //!   (`row-store.3`);
+//! - `calls`: a call's take, which puts the take record in the open batch
+//!   (`stream-numbers.5`'s third site), the calls that run in the term the
+//!   copy leads in, what a take hands up, and a running call's `unknown`
+//!   at a loss and at a dropped batch. No table holds them for a copy to
+//!   be looked up in: a copy of a taken call is a repeat. And a call's
+//!   answer at its handler's end, with its value, once every record of
+//!   its run has committed (`writer-judging.10`'s second site);
+//! - `hand`: a hand-in, what one turn of a call's handler hands down, read
+//!   strictly from SHAPES 10.2's bytes: each write judged by the judge's
+//!   own code with only the guard it carries (`writer-judging.9`), in the
+//!   slot leader's stream (`stream-numbers.12`), and a hand-in whose call
+//!   does not run here dropped as late (`stream-numbers.13`). Only a
+//!   hand-in's write is judged in that stream: an ask from outside that
+//!   names it is left out;
+//! - `run_stream`: `retry` behind a live call (`stream-numbers.16`). While
+//!   a call runs and its handler has not ended, a later ask of its writer
+//!   to its partition, a write or a call, is refused `retry` at once and
+//!   changes nothing. Each running call keeps its partition's name for
+//!   it. With no call running an ask walks nothing: the check is one
+//!   test in the source, and as compiled a plain write pays two, the
+//!   hand-in's flag and then the running calls' count;
 //! - `node`, `line`, `link`, `tape` (the server's step S3a, with the
 //!   recorder's R3): [`Node`], a server's kernel state above its groups.
 //!   [`Node::step`] puts each [`NodeIn`] on the [`Tape`] before it runs it
@@ -69,13 +90,18 @@
 //!   `where` and answer `unknown` at the deadline (`route-forward.2`,
 //!   `.3`); the Raft facts into groups, a seal at each step's end, the take
 //!   and its items, reads as of the last take, the listen, the open and
-//!   the close; and the wake (`main-wake.1`). A hand-in and a read in
-//!   forms 3 to 5 panic after their record, naming the step that builds
-//!   them; since S3f a local subscription goes to `flow` on its local
-//!   link (`live.rs`).
+//!   the close; and the wake (`main-wake.1`). A read in forms 3 to 5
+//!   panics after its record, naming the step that builds it; since S3f
+//!   a local subscription goes to `flow` on its local link (`live.rs`),
+//!   and since S5a call 1 takes a server's own asks (`line.rs`).
 //!
-//! What comes next: calls and their stream. Bytes come from the `wire` crate. Each rule's
-//! code is wrapped in a `rule!` marker with the rule's id.
+//! Every input of the group's door ([`Group::step`]) is built. Node's
+//! line does not take everything yet: since S5a its call 1 takes a
+//! server's own asks, and a run's hand-ins (SHAPES 10.2) come to it
+//! with S7 (`line.rs`). Stage D's
+//! record on the kernel's path is run (DESIGN 5.3; 6, D4): it is test
+//! code, outside this crate. Bytes come from the `wire` crate. Each
+//! rule's code is wrapped in a `rule!` marker with the rule's id.
 //!
 //! Rules this crate keeps: no `std`, no `unsafe`, no I/O; it depends on
 //! `wire` and `rule` only; no hashed containers, no floats, and no `usize`
@@ -109,11 +135,13 @@ mod apply;
 mod batch;
 pub mod big;
 mod bytelog;
+mod calls;
 pub mod chunks;
 pub mod effect;
 mod end;
 mod fold;
 pub mod group;
+mod hand;
 pub mod index;
 pub mod input;
 pub mod judge;
@@ -126,6 +154,7 @@ mod overlay;
 pub mod place;
 mod relay;
 mod route;
+mod run_stream;
 mod seq;
 mod streams;
 mod tail;
@@ -140,13 +169,13 @@ pub use big::Big;
 pub use chunks::{Chunks, Share};
 #[cfg(feature = "tally")]
 pub use effect::Judged;
-pub use effect::{Answer, CallUp, Effects, Notice, Reply, Span, Verdict};
+pub use effect::{Answer, CallEnd, CallUp, Effects, HandAnswer, Notice, Reply, Span, Verdict};
 /// The live link's server half, which Node owns (server/DESIGN.md 2.11):
 /// its dials, causes and views, for Node's callers.
 pub use flow;
 pub use group::Group;
 pub use index::Index;
-pub use input::{Ask, Entry, GroupOpts, Input};
+pub use input::{Ask, CallAsk, Entry, GroupOpts, Input};
 pub use line::LineCall;
 pub use link::{Asks, BAD_SHAPE, ENDED, VERSION, WRONG_PROJECT};
 pub use live::{Feed, FlowFault};

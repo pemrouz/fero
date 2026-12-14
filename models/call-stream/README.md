@@ -1467,6 +1467,18 @@ Marked as section 5 asks. Neither changes a verdict. The first touches one figur
 - Each stage 4 is inside the 14,400 s that section 5 allows (`BUDGET`, the page's 4 hours). No pair was left unrun.
 - Two TLC runs side by side, 2 workers each (`JOBS=2 WORKERS=2`), every run with `-fp 31`, on one box with 4 cores. The box was not kept quiet, so the times are a rough guide.
 
+### After the owner's answer (2026-12-06)
+
+[Card 0009](../../spec/cards/0009-stream-bar.md) is answered with its option A (V5-45 in [DECISIONS](../../docs/DECISIONS.md)). The owner left the choice to the builder's judgement, and the builder took the option the card recommends. Nothing on this page is run again or counted again for it.
+
+- **The rate stands, and is accepted for this model alone**: 37 of 50 (74.0 %) as built, against a pass line of 43. The record reads "DEV-03 not met, accepted". The 13 misses stay listed by class in [misses.txt](misses.txt). DEV-03 keeps its words and its count for every other model.
+- **The stream's code may merge** at step D4 of the kernel's build ([crates/kernel/DESIGN.md](../../crates/kernel/DESIGN.md) 6), once its own gates pass there: the leader-path record with the kernel, and at least 28 of the kernel's 32 switchable rules caught.
+- **The code is built as this run judged it**, the frame `kag-c0b`: no table of running calls (`TableOn` false), and a call's `skipped` read as `ok` (`SkipRead` "ok"). Both rules wait for the slice that first sends a call again with its old number, and the record frame's resend runs are owed there.
+- **The ledger.** `stream-numbers.4`, `.6` and `.7` leave "partial model:". Their evidence names this rate and its acceptance, not a plain pass. NOTES 49 is closed for the stream.
+- **What stays as the reading left it** (its section 7, the card's calls 3 to 5): only `kag-c0` is judged; model gap 2 stays open; m04 and m32 get no world for the bar. A world for either may still be built as coverage, and it would be reported apart from the bar.
+- **Still required on every change to a `stream-numbers` site**: this model's required runs for `kag-c0`, every safety property and `O1Def` on its 13 worlds, and P5's two models (slices.json, slice 1). The stream's code is such a change.
+- **Owed next**: a card on how DEV-03 counts for later models, before the next model's result (the card's call 15).
+
 ### Files, for the owed run
 
 - `configs.py` now writes 950 `.cfg` files: the 713 the Files table names, and 237 for the two frames (`kag-c0b-*.cfg`, `kag-c0r-*.cfg`), the 8 new worlds included. `runs.list` has a row for each.

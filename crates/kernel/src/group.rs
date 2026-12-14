@@ -1,15 +1,14 @@
 //! A group on one copy, and its door (DESIGN 2.4).
 //!
 //! [`Group::step`] is the one way in that changes a group: it matches the
-//! [`Input`] and calls one function. A function the build has not reached
-//! yet panics, naming its input and the step of DESIGN 6 that builds it,
-//! so a run that reaches it stops there and says why. The read views are in
-//! `view.rs`.
+//! [`Input`] and calls one function. Every input's function is built since
+//! step D2. The read views are in `view.rs`.
 
 use crate::apply::Room;
 use crate::batch::Open;
 use crate::big::Big;
 use crate::bytelog::Log;
+use crate::calls::Calls;
 use crate::chunks::{Chunks, Share};
 use crate::effect::Effects;
 use crate::index::Index;
@@ -73,6 +72,9 @@ pub struct Group {
     pub(crate) tail: Tail,
     /// The judge's warming room.
     pub(crate) warm: Warm,
+    /// The calls taken in the term this copy leads in whose run has not
+    /// ended (step D1).
+    pub(crate) calls: Calls,
     pub(crate) log: Log,
     #[cfg(feature = "tally")]
     pub(crate) tally: Tally,
@@ -116,6 +118,7 @@ impl Group {
             open: Open::default(),
             tail: Tail::default(),
             warm: Warm::default(),
+            calls: Calls::default(),
             log: Log::default(),
             #[cfg(feature = "tally")]
             tally: Tally::default(),
@@ -126,12 +129,13 @@ impl Group {
     /// holds what the step gave when it returns.
     ///
     /// # Panics
-    /// On an input whose function is not built yet, naming the input and
-    /// the step that builds it.
+    /// On a caller's fault or a kernel fault, as each input's function
+    /// names it.
     pub fn step(&mut self, c: &mut Chunks, i: Input<'_>, fx: &mut Effects) {
         fx.clear();
         match i {
-            Input::Asks(asks) => self.asks(c, asks, fx),
+            Input::Asks(asks) => self.asks(c, asks, false, fx),
+            Input::Call(call) => self.call(&call, fx),
             Input::HandIn(bytes) => self.hand_in(c, bytes, fx),
             Input::Seal { clock } => self.seal(clock, fx),
             Input::Appended { index, term } => self.appended(index, term),
@@ -146,30 +150,30 @@ impl Group {
         }
     }
 
-    // Each input's function: the judge's in `judge.rs`, the seal's in
-    // `batch.rs`, the apply's in `apply.rs`, a gain's, a loss's, a drop's
-    // and a cut's in `lead.rs`, and the rest below. One not built yet names
-    // the step of DESIGN 6 that builds it, and that step gives it its body.
-
-    /// E3: hand-ins (`hand.rs`).
-    fn hand_in(&mut self, _: &mut Chunks, _: &[u8], _: &mut Effects) {
-        not_built("HandIn", "D2");
-    }
+    // Each input's function: the judge's in `judge.rs`, a call's in
+    // `calls.rs`, a hand-in's in `hand.rs`, the seal's in `batch.rs`, the
+    // apply's in `apply.rs`, a gain's, a loss's, a drop's and a cut's in
+    // `lead.rs`, and the rest below.
 
     /// E5: the batch's place in the log (`tail.rs`).
     fn appended(&mut self, index: u64, term: u64) {
         self.tail.appended(index, term);
     }
 
-    /// E6: answers whose log end has committed (`tail.rs`).
+    /// E6: answers whose log end has committed (`tail.rs`), then each
+    /// call whose handler ended and whose records have all committed
+    /// (`calls.rs`).
     fn committed(&mut self, index: u64, fx: &mut Effects) {
         self.tail.committed(index, &mut self.streams, fx);
+        self.calls.committed(&self.tail, fx);
     }
 
     /// E13: the take (`window.rs`): the window handed on, and the reads
-    /// as of the applied state from now.
+    /// as of the applied state from now. Each call taken since the last
+    /// take and still running goes up (`calls.rs`).
     fn take(&mut self, fx: &mut Effects) {
         self.window.take(fx);
+        self.calls.take(self.term, fx);
         self.taken = self.applied;
     }
 
@@ -177,9 +181,4 @@ impl Group {
     fn listen(&mut self, on: bool) {
         self.window.listen(on);
     }
-}
-
-/// The panic of an input whose function is not built yet.
-fn not_built(input: &str, step: &str) -> ! {
-    panic!("kernel: Input::{input} is not built yet; step {step} builds it (DESIGN 6)")
 }

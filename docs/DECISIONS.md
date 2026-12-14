@@ -344,6 +344,36 @@ Consequences:
 - **What is owed before the stream is built**, by the pages' own readings: models/leader-path runs `kag-c0` in full as the pick, with its client's call timeout counted per call as `error-shape.3` says (in the busiest setting some seeds need more than the page's 200 calm ticks with the timeout restarted per copy); and item 3's run of models/call-stream. Until both pass, `stream-numbers.4`, `.6` and `.7` stay "partial model:".
 - **What still waits on the owner.** Card 0003, before slice 2; if it is answered after this card, its line starts from this one's, and its question 2's A needs slice 4 at 148. The quiet machine, which is money.
 
+## V5-45 — The stream model's 74 % is accepted for this one model, written as "DEV-03 not met, accepted"; the stream's code may merge at D4, built as the run judged it (2026-12-06; card 0009)
+
+Context: V5-44 item 3 owed DEV-03's 85 % by [models/call-stream](../models/call-stream/README.md) before the stream's code is merged, and said that if the run fell short the bar comes back to the owner. The owed run, on 2026-12-03, by a reading fixed the day before, caught 37 of the model's 50 one-line mistakes as built (74.0 %), against a pass line of 43. With the two rules slice 1 does not write switched on, it caught 35 of 52 on the pick's way and 41 of 52 on any run, against 45. The run matched its forecast pair for pair, and each of the 13 misses is explained, in classes fixed before the run. [Card 0009](../spec/cards/0009-stream-bar.md) asked what now, with eight options, each with its case for and against, and recommended A. The owner did not pick among them: on 2026-12-06 they left the choice to the builder's judgement. The builder took the option the card recommends.
+
+Decision:
+1. **The 74 % is accepted, for models/call-stream alone, and the record says "DEV-03 not met, accepted"** (card 0009 question 1, A). The model stands at 37 of 50 (74.0 %) as built. Its 13 misses stay listed by class in [misses.txt](../models/call-stream/misses.txt): 3 equivalent (m13, m14, m63), 4 that act with no harm seen (m26, m54, m69, m70), 4 dead in slice 1's frame (m30, m60, m61, m62) and 2 dead on these worlds (m04, m32). Nothing is recounted: DEV-03 keeps its words and its count for every other model.
+2. **The stream's code may merge at step D4**, once its own gates pass there: the leader-path record with the kernel, and at least 28 of the kernel's 32 switchable rules caught when switched off (crates/kernel/DESIGN.md 4.2 and 5.3).
+3. **The code that merges is the frame the run judged** (the card's call 1). Slice 1 builds no table of running calls: a second copy of a call whose run is live does not wait at the leader for that run's answer. Slice 1's client reads a call's `skipped` as `ok`. Both rules wait for the slice that first sends a call again with its old number. If the code is built otherwise, the figure accepted is 67.3 %, and the record must say so.
+4. **`stream-numbers.4`, `.6` and `.7` leave "partial model:"**. Their evidence names the rate and this acceptance, not a plain pass. NOTES 49 closes for the stream.
+5. **The builder's calls on the card stand as listed**; none was pulled up. Calls 3 to 5 leave part of V5-44 item 3 undone, and this answer settles them as they are: only `kag-c0` is judged, model gap 2 stays open, and m04 and m32 get no world for the bar. A world for m04 or m32 may still be built as coverage, reported apart from the bar.
+6. **How DEV-03 counts for later models comes as its own card**, before the next model's result (the card's call 15): equivalent pairs, pairs dead in a slice's frame, the hand list against DEV-10 (d)'s scripted set, and the smallest model.
+
+REJECTED:
+- B, count only the pairs that can act in slice 1's code (37 of 43): a recount after the result, toward a pass; it passes by no margin, and only with the direct check and with m63 read as equivalent on reruns made after the run.
+- C, B's count and a short owed run for m04 and m32: it carries B's recount, grows the model past the page's scope, and may fall short again.
+- D, keep the bar and make a second owed run: with both growths the most is exactly the line, and a pass would rest mostly on checks chosen knowing the misses.
+- E, merge now and owe the 85 % to a later point: it owes a second time a debt the run showed cannot be paid within the page's scope as built.
+- F, keep the bar, and the stream waits or leaves slice 1: no date can be given for the wait; leaving the stream out breaks A-10 behind a call, or shows no method in slice 1.
+- G, measure again with mutants made by script: it does not touch why the misses are missed, very likely scores lower, and is uneven with the models that used hand lists.
+- H, measure again with the smallest model's mutants: read loosely it is circular, and choosing the friendlier precedent after a fall-short looks like choosing a result.
+
+Consequences:
+- **Promises restated** (V5-40 item 1), each for models/call-stream alone: DEV-03's 85 %; V5-44 item 3's "the stream's code is not merged"; V5-44's line that `stream-numbers.4`, `.6` and `.7` stay "partial model:" until the owed run passes; and, at slice 1's end, BUILD 3.2's "a slice is done when its models pass". It reverses V5-44's rejection of card 0008's question 3 C. What changed since: the 86 % in view then did not hold.
+- **The cost of item 3**, as the card's call 1 states it: a bug that sends a call twice gets a false `ok`, where the table would make the copy wait (the model's m38, m39 and m42 show it on `dup`). The safer build scores lower on this model. Slice 1 sends no copy of a call a leader took (`stream-numbers.14`).
+- **What the code still stands on**: models/leader-path ran `kag-c0` under real Raft on 8,000 seeds and 20,000 deep seeds, all green, with 35 of 35 plants caught; it is seeded, not exhaustive, and it ran the record frame, with the table on. The kernel's own switched-off rules are judged at D4.
+- **What stays unchecked by this model**: m04 and m32, harms slice 1's code could meet that the model is too small to show; and the four mistakes that act with no harm any property reads.
+- **Not bound by this**: the slot move's members model, owed at 85 % from 62 % since card 0002 (the card's call 14).
+- **Until D4 merges the stream's code, the owner may change this answer** with no code lost: stage D is built on a branch of its own. After the merge a change is a new decision.
+- **What still waits on the owner.** The card of item 6, before the next model's result. Card 0003, before slice 2. The other owner points are in STATUS ("Next", item 1).
+
 ## V5-47 — Step B9's T4: the apply lets the tail go at an empty entry and four kernel rows gain their first catch, both after the run; PK1 gets one bounded round of cuts; PK3's and PK4's bars come from their first green reading; no quiet machine is bought (2026-12-06; asked after step B9's run)
 
 Context: T4 (BUILD 2.5) asks that the kernel's planted mistakes be caught at 85 %: at stage B, at least 24 of the 28 rule ids the kernel can switch off (crates/kernel/DESIGN.md 4.2). Step B9's run caught 23 of 28 by what the rows named before the run, and 22 of 28 by the world's monitors alone, since `row-store.2` is caught only by a minimum counted on the very branch its switch turns off. Four ids were caught, but first by a monitor their rows did not name: `stream-numbers.6` and `record-key.1` by `judge`, `stream-numbers.9` by `rows`, `writer-time.3` by `append`. The fifth, `row-store.9` (the page's plant M3), passed the script `cut-and-replace`, because the kernel's apply returned at a new leader's empty entry before it let go the tail rows at or below it. With every rule on that return changes nothing, since a loss and a gain each clear the tail. Kept so, stage D's T4 (28 of 32) could not be met either. A rule of the build is that rows, monitors and off forms do not change after a run, so the builder changed none and the shortfall went to the owner with three options: (A) the apply's change and the four rows widened, both after the run; (B) the apply's change only; (C) keep 23 of 28. On the same day the owner also answered three points the pages kept for the owner: PK1's bar and the cuts, PK3's and PK4's bars, and the quiet machine.
@@ -447,3 +477,23 @@ Consequences:
 - The kernel's DESIGN 4.1, 5.4 gate 10 and 7.2 point on `shape-rule.3`'s row, the leader-path page's row, and STATUS Next item 4 follow item 1; the point closes when a full run ends `ok`, 29 of 29.
 - The kernel's DESIGN 7.3 item 6 and STATUS Next item 4 follow item 2. The point stays open, due at slice 1's end; the strict reading, and `slot-table.3` unmet for a resend's and a deriver-stream ask's `LEFT_OUT`, are known until then.
 - No rule's text, no budget and no byte changes.
+
+## V5-52 — Stage D's record is read at its point 3 for what the point guards: no copy of a call a leader took is judged a repeat (2026-12-13; card 0013; the kernel's DESIGN 7.3 item 16; the owner's answer, option A)
+
+Context: stage D's record with calls ran on the kernel's path at step D4. Every line of its reading was met but point 3, which wanted the count of call asks judged a repeat to be 0 in every seed. The record counted 90 for the pick, 62 for the control and 205 in the deep sweep. Each of the 357 is a late copy of a call to which no judge ever gave the verdict that takes a call: its client had given the call up at its deadline, the number had become a hole, and the late copy was judged a repeat and told `skipped`, as the stream's rules ask. The kernel and the plain model agree on each. Point 3 was written to guard another case, the one where the kernel with no table of running calls (V5-45) and the model with one part: a copy of a call a leader took. A second count, added after two reviews and before this answer, reads that case by itself, and it is 0 in all 36,000 seeds. To read the point for what it guards is a looser reading of a condition written before its run, so the builder did not make it. Card 0013 put three ways to the owner: write the point again and run the record again (A), take the record as it ran (B), or keep the point and change the test world (C).
+
+Decision:
+1. **Point 3 is written again**: no copy of a call a leader took may be judged a repeat. "Took" is read at its widest: any judge, on any server, in any term, at any time in the seed, gave any copy of the call the verdict `Call`, whether or not its take later committed.
+2. **The runner counts both numbers in every seed.** The copies of a call a leader took must be 0 in every seed of both options and of the deep sweep. The count of every call ask judged a repeat is printed and judges nothing.
+3. **The record is run again whole by it**, at one commit. Stage D merges when that run passes (V5-45).
+4. **Reading E11 on the model's page is read the same way** (the card's added point 3). Its first sentence, that no call is ever answered `skipped` in this world, is not held; what holds is that no copy of a taken call is sent again. The `calls` monitor's clause on `skipped` stays not built, and the second count is its check in this record.
+
+REJECTED:
+- B, the record taken as it ran: it leaves a failed line in the record for good, on a sentence that was never true of this world.
+- C, the point kept and the test world changed so that no late copy of a call the client gave up reaches a leader: the late copy is real behaviour that the rules name and the kernel must handle, and a world without it tests less.
+
+Consequences:
+- The leader-path page gets a dated paragraph under point 3 and a paragraph (p) in the frame; the old sentences stay as written. `lead-cover`'s last line of the count begins `ok` when the second count is 0. The record's first two runs and their failed line stay on the pages and in the history.
+- The kernel's DESIGN 7.3 item 16 and STATUS's open point close when the run made by this passes.
+- A written condition changed after its run, by this answer only. Both counts stay printed in every run.
+- No rule's text, no budget and no byte changes. No line of the kernel changes.

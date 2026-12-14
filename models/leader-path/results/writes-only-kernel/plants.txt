@@ -26,6 +26,7 @@ caught fold-all.1 (X7): base: by rows at seed 1; field-97: by rows
 caught row-version.1: base: by rows at seed 1
 caught row-store.3 (M6): listen: by reads at seed 1; read-between: by reads
 caught row-store.4 (M7): listen: by mirror at seed 1; listen-window: by mirror
+caught shape-rule.3: bytes: by judge at seed 3
 stage B: 17 of 17 ids with page plants caught
-T4: 28 of 28 switchable ids caught, 26 of them by a monitor in every part; the bar is 24: met
-ok lead plants kag-c0: 28 of 28 rule ids caught, writes-only, kernel path
+T4: 29 of 29 switchable ids caught, 27 of them by a monitor in every part; the bar is 25: met
+ok lead plants kag-c0: 29 of 29 rule ids caught, writes-only, kernel path

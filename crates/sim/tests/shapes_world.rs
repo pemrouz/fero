@@ -33,7 +33,7 @@ use sim::exec::{Chaos, Exec};
 use sim::lead::{
     run_lead_seed, AnswerOut, Ask, AskBody, Bytes, ChangeKind, Config, EndItem, Guard, HandIn, Judged, Key, LeadWorld,
     LogEntry, NumberedVisit, Path, PathTally, Plant, Plantable, RowVisit, StreamOption, TableItem, Taken, Val, Version,
-    GROUPS, MOVED, SERVERS,
+    GROUPS, MOVED, RESOURCE, SERVERS,
 };
 use sim::lead_client::Status;
 use sim::lead_path::ModelPath;
@@ -263,7 +263,7 @@ impl<const SLIP: u8> Path for ShapesPath<SLIP> {
         let (time, records) = from_model(&model);
         let base = self.next + u64::from(SLIP == 1);
         let term = self.term + u64::from(SLIP == 2);
-        let head = Head { resource: [0; 16], group: u16::try_from(self.group).unwrap(), term, base, time };
+        let head = Head { resource: RESOURCE, group: u16::try_from(self.group).unwrap(), term, base, time };
         self.next += u64::try_from(records.len()).unwrap();
         Some(put_batch(&head, &records))
     }

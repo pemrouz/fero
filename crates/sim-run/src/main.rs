@@ -12,13 +12,17 @@
 //!                                        configuration, then its scenarios;
 //!                                        on the kernel's path each kernel
 //!                                        plant, a part a process, then T4
-//! sim-run kernel-plant <id> <part> --option kag-c0 --writes-only [--max N] [--heal N]
+//! sim-run kernel-plant <id> <part> --option kag-c0 [--writes-only] [--max N] [--heal N]
 //!                                        one part of a kernel plant's row,
 //!                                        as `lead-plants --path kernel` runs it
 //! sim-run lead-scripts --option <O> [--writes-only] [--path P]
 //!                                        each scripted scenario, clean and with
 //!                                        each plant that names it
-//! sim-run lead-path --option <O>         the `call-behind` path's counts
+//! sim-run lead-scripts-read --option <O> <file>
+//!                                        reads a `lead-scripts --path kernel` run
+//!                                        with calls as the kernel's record does
+//! sim-run lead-path --option <O> [--path P]
+//!                                        the `call-behind` path's counts
 //! sim-run lead-sweep --option <O> [--shard i/n] [--from S] [--count N] [--configs a,b] [--control] [--heal N] [--writes-only] [--path P]
 //!                                        every configuration's seeds (one shard of
 //!                                        them), then per configuration its counts
@@ -28,6 +32,9 @@
 //!                                        seeds, and reads each of the page's
 //!                                        coverage minima (`--sweep-only`: the
 //!                                        sums alone, as for the deep sweep)
+//! sim-run lead-dial --option <O> [--from S] [--count N] [--configs a,b]
+//!                                        the table dial's check: each seed on the
+//!                                        model's path with the dial on, then off
 //! sim-run kernel-events [--off <id>]     the kernel's event tables, one line each,
 //!                                        then `ok kernel-events ...` or `FAIL ...`
 //! ```
@@ -60,25 +67,81 @@
 //! the two paths' files are never summed as one, and each mode's last line
 //! ends `, kernel path`. On the kernel's path `lead-scripts` runs each
 //! scenario with no plant only: the kernel's plants run their scripts in
-//! `lead-plants`. `lead-path` refuses the kernel's path until stage D (the
-//! design, 6). Since step B8 a writes-only seed or
-//! script runs whole on the kernel's path; one that reaches an input the
-//! kernel has not built yet, a call's or a hand-in's, stops there, with a
-//! panic that names the input and the step that builds it.
+//! `lead-plants`. Since step D4 `lead-path` takes the kernel's path too.
+//! Since step B8 a writes-only seed or
+//! script runs whole on the kernel's path. Since step D2 the kernel has
+//! built every input, a call's and a hand-in's among them, so no run
+//! stops at an input. Since step D3 the kernel refuses an ask behind a
+//! live call `retry`, as the plain model does under `kag-c0`, so a seed
+//! or a script with calls runs whole too. The control `ka-c0` runs on the
+//! kernel's path as well: its copies run with `stream-numbers.16` switched
+//! off for the whole run, and take no kernel plant (the switch holds one
+//! rule id).
 //!
-//! `lead-plants --path kernel` (step B9) runs `KERNEL_PLANTS`, one row a
-//! rule id of the design's 4.1, writes-only on `kag-c0`, the one option the
-//! kernel's path builds before stage D; `--only` names rule ids. Each part
-//! of a row, a configuration's seeds or a script, runs in a process of its
-//! own (`kernel-plant`) with the id switched off and `RULE_HIT_FILE` naming
-//! a fresh file, so a part counts as caught only if its own process
-//! reached the id's marker (the hit proof). A part is caught when its first
-//! panic is a monitor of its row or a kernel fault naming an id its row
-//! names, or, for `row-store.2`, when its minimum falls under its floor with
-//! the id off and meets it with every rule on. A row is caught when every
-//! part is; `stream-numbers.8` and `shape-rule.3`, counted only if reached,
-//! are "unproven" when no part reached them. The run ends with T4: the ids
-//! caught of the 29, against 85 % of them rounded up, 25.
+//! `lead-plants --path kernel` (step B9) runs the kernel's plants, one row
+//! a rule id, on `kag-c0`: with `--writes-only` `KERNEL_PLANTS`, the 29 ids
+//! of the design's 4.1, and since step D4, with calls, `KERNEL_PLANTS_CALLS`,
+//! the 33 rows of the page's record (the design's 4.2). `--only` names rule
+//! ids. Each part of a row, a configuration's seeds or a script, runs in a
+//! process of its own (`kernel-plant`) with the id switched off and
+//! `RULE_HIT_FILE` naming a fresh file, so a part counts as caught only if
+//! its own process reached the id's marker (the hit proof). A part is
+//! caught when its first panic is a monitor of its row or a kernel fault
+//! naming an id its row names, or, for `row-store.2`, when its minimum
+//! falls under its floor with the id off and meets it with every rule on.
+//! A row is caught when every part is; a row counted only if reached
+//! (`shape-rule.3`, and writes-only `stream-numbers.8`) is "unproven" when
+//! no part reached it. The run ends with T4: the ids caught of the rows it
+//! read, against 85 % of them rounded up: 25 of 29 writes-only, 29 of 33
+//! with calls.
+//!
+//! With calls it then runs the page's plants that switch nothing in the
+//! kernel, the client's s01 and s02 and the world's s13, on the kernel's
+//! path with every rule on: each by its own row on the page, in this
+//! process, as the model's plants run, and `--only` takes their ids too.
+//! It prints the count of the page's plants caught, of the 30 that can
+//! run on the kernel: a plant on a switch is caught when every row that
+//! carries it is. For the control `ka-c0` it runs s01 and s02 alone, and
+//! no kernel plant: the control's one switch is in use.
+//!
+//! On the kernel's path with calls `lead-sweep` prints, for each
+//! configuration, a line `repeats <config> asks <N> seeds <K> first <S>
+//! taken <M> taken-seeds <J> taken-first <T>`: the call asks a leader's
+//! copy judged a repeat, the seeds with one, and the first such seed; then
+//! the same three of the second count, those of them that are copies of a
+//! call a leader took, at any time in the seed. `lead-cover` sums them,
+//! prints a `repeats` line a configuration and a last line that holds
+//! both counts, `ok lead repeats <O>: ...`. It fails when a shard gave no
+//! count and, by a line of its own, `FAIL lead repeats-taken`, when the
+//! second count is above 0: the stage-D reading's point 3 as the owner's
+//! answer wrote it again (models/leader-path, the frame's (m) and (p);
+//! V5-52). The first count is printed and judges nothing. `lead` prints both
+//! counts of its seeds on its error stream. The cover reads 31 minima
+//! there: the page's 33 less the free list's two.
+//!
+//! `lead-scripts-read` reads the lines of a `lead-scripts --path kernel`
+//! run with calls, from a file. That run ends `FAILED lead scripts <O>: 20
+//! of 21, kernel path` with exit 1, since `remove-add-write` needs the
+//! free list (slice 3). This mode passes only when the file is exactly
+//! that: 20 scripts pass, each of the page's but that one, the one `FAIL`
+//! line is `remove-add-write`'s, holding the removed place back, and the
+//! last line is that one. Then it ends `ok lead scripts-read ...`; else
+//! `FAILED lead scripts-read ...` and exit 1.
+//!
+//! `lead-dial` is the check of the model's table dial (the kernel's design,
+//! 5.3; models/leader-path, the stage-D reading's point 4). The dial,
+//! `Config::call_table`, is on in every configuration: a copy of a call
+//! whose run is live waits for that run's answer. The kernel builds no such
+//! table in slice 1, so a world on the kernel's path runs its model with
+//! the dial off, and no flag of this runner turns it on there. This mode
+//! shows that the dial moves nothing on the model's own path: each seed,
+//! 1 to 100 unless `--from` and `--count` say otherwise, of each
+//! configuration runs with the dial on, then with it off, and the two runs
+//! must give the same events and the same trace hash. It prints one line a
+//! configuration, with the digest of its seeds' lines with the dial on, as
+//! `lead-sweep` sums it; one line for each seed that differs or is red; and
+//! `ok lead dial <O>: N seeds, 0 differ`, or `FAIL lead dial ...` and exit
+//! code 1. It runs the model's path only, with calls.
 //!
 //! `kernel-events` runs the kernel's event tables (the design, 5.2) with
 //! every rule on. With `--off <id>` it runs each table with every rule on
@@ -96,10 +159,11 @@ use sim::full::{FullConfig, FullWorld};
 use sim::full_client::{run_full_seed, Driver};
 use sim::kernel_events::{Table, TABLES};
 use sim::lead::{
-    cover_value, run_lead_seed, Config, Counters, KernelPlantRow, LeadWorld, Path, PathTally, Plant, Plantable,
-    StreamOption, KERNEL_PLANTS, MINIMA, MINIMA_WRITES_ONLY, PLANTS,
+    cover_value, run_lead_seed, Config, Counters, KernelPlantRow, LeadWorld, Path, PathTally, Plant, PlantRow,
+    Plantable, StreamOption, KERNEL_PLANTS, KERNEL_PLANTS_CALLS, KERNEL_WORLD_PLANTS, MINIMA, MINIMA_FREE_LIST,
+    MINIMA_WRITES_ONLY, PLANTS,
 };
-use sim::lead_kernel::{KernelPath, BUILT as KERNEL_BUILT};
+use sim::lead_kernel::{door_steps, KernelPath, BUILT as KERNEL_BUILT};
 use sim::lead_monitor::Seen;
 use sim::lead_path::ModelPath;
 use sim::lead_script::{call_behind, scenario, SCENARIOS, SCRIPTS_WRITES_ONLY};
@@ -213,18 +277,21 @@ fn on_path(core: Core) -> &'static str {
     }
 }
 
-/// The path dial of a mode the kernel's path does not run yet. None, after
-/// a word on stderr naming `later`, the step that builds it, on the
-/// kernel's path.
-fn model_only(args: &[String], mode: &str, later: &str) -> Option<()> {
-    match path_dial(args, mode)? {
-        Core::Model => Some(()),
-        Core::Kernel => {
-            eprintln!("sim-run {mode}: --path kernel is not built yet; {later} (DESIGN 6)");
-            None
-        }
-    }
+/// Runs `run`, and says whether it was the kernel's where the runner
+/// names it so: on the kernel's path a run puts steps through the kernel's
+/// door, and `steps` reads how many went through so far (the runner gives
+/// `door_steps`). `lead-path` and the client's and the world's plants
+/// print the same lines on both paths, so without this only the label
+/// would say "kernel": the model's path run under the kernel's name
+/// passed every test (found at a review of step D4).
+fn held_to_the_kernel<T>(core: Core, steps: impl Fn() -> u64, run: impl FnOnce() -> T) -> (T, bool) {
+    let before = steps();
+    let r = run();
+    (r, core == Core::Model || steps() > before)
 }
+
+/// What a line says of a run named the kernel's that was not.
+const NOT_THE_KERNELS: &str = "no step went through the kernel's door, so the run was not the kernel's";
 
 /// `lead <config> <start> <count> --option <O> [--path P]`: runs the
 /// seeds on the path named; a red seed stops the run.
@@ -277,10 +344,12 @@ fn lead_on<P: Path + Plantable>(args: &[String], core: Core) -> ExitCode {
     let mut seen = Seen::default();
     let mut order = (0, 0, 0);
     let (mut first_def, mut first_unk): (Earliest, Earliest) = (None, None);
+    let (mut repeats, mut taken) = (Counted::default(), Counted::default());
     for seed in start..start + count {
         match catch_unwind(AssertUnwindSafe(|| run_lead_seed(&mut exec, seed))) {
             Ok(o) => {
                 line(seed, o);
+                count_seed(exec.world(), seed, &mut repeats, &mut taken);
                 sum.add(&exec.world().counters);
                 tally.add(&exec.world().tally());
                 seen.add(&exec.world().seen());
@@ -319,6 +388,15 @@ fn lead_on<P: Path + Plantable>(args: &[String], core: Core) -> ExitCode {
         per_mille(sum.client_calls_unknown, sum.client_calls_ended),
         sum.relayed_calls_ok
     );
+    // The kernel's record reads these counts (the stage-D reading's point
+    // 3, and the frame's (m)). The model's path prints no such line, so
+    // its lines do not move.
+    if core == Core::Kernel {
+        eprintln!(
+            "call asks judged a repeat: {}, of them copies of a call a leader took: {}",
+            repeats.asks, taken.asks
+        );
+    }
     let (wo, on) = (reading(wo), on_path(core));
     if heal == Config::BASE.heal_ticks {
         println!("ok lead {name} {oname}: {count} seeds{wo}{on}");
@@ -417,10 +495,14 @@ fn sweep_on<P: Path + Plantable>(args: &[String], core: Core) -> ExitCode {
         let (mut sum, mut tally, mut seen) = (Counters::default(), PathTally::default(), Seen::default());
         let (mut order, mut first_def, mut first_unk) = ((0u64, 0u64, 0u64), None, None);
         let (mut ran, mut digest, mut stopped, mut over) = (0u64, 0u64, false, 0u64);
+        // The call asks judged a repeat, the seeds with one, and the first;
+        // and the same of those that are copies of a call a leader took.
+        let (mut repeats, mut taken) = (Counted::default(), Counted::default());
         for seed in (from..from + count).filter(|s| (s - from) % shards == shard) {
             match catch_unwind(AssertUnwindSafe(|| run_lead_seed(&mut exec, seed))) {
                 Ok(o) => {
                     let w = exec.world();
+                    count_seed(w, seed, &mut repeats, &mut taken);
                     // The seed's line ends with the calm ticks its heal took.
                     println!("{name} {seed} {} {:016x} {}", o.events, o.hash, w.counters.heal);
                     ran += 1;
@@ -475,6 +557,9 @@ fn sweep_on<P: Path + Plantable>(args: &[String], core: Core) -> ExitCode {
         if core == Core::Kernel {
             println!("path {name} kernel");
         }
+        if repeats_read(core, wo) {
+            println!("{}", repeats_line(name, &repeats, &taken));
+        }
         let (wor, on) = (reading(wo), on_path(core));
         if stopped {
             println!("FAIL lead {name} {oname}: stopped by a red seed after {ran} seeds{wor}{on}");
@@ -490,6 +575,73 @@ fn sweep_on<P: Path + Plantable>(args: &[String], core: Core) -> ExitCode {
         println!("FAIL lead sweep {oname}: {total} seeds, {red} red{wo}{on}");
         ExitCode::from(1)
     }
+}
+
+/// Whether a run reads the count of call asks judged a repeat: on the
+/// kernel's path, with calls (models/leader-path, the stage-D reading's
+/// point 3). The model's path prints no line of it, so its files' lines do
+/// not move, and a writes-only world makes no call.
+fn repeats_read(core: Core, writes_only: bool) -> bool {
+    core == Core::Kernel && !writes_only
+}
+
+/// A count over a configuration's seeds: what was counted, the seeds
+/// where it is above 0, and the first such seed.
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
+struct Counted {
+    asks: u64,
+    seeds: u64,
+    first: Option<u64>,
+}
+
+impl Counted {
+    /// One seed's count.
+    fn add(&mut self, n: u64, seed: u64) {
+        if n > 0 {
+            self.asks += n;
+            self.seeds += 1;
+            self.first = self.first.or(Some(seed));
+        }
+    }
+
+    /// Another shard's count of the same configuration.
+    fn sum(&mut self, o: Counted) {
+        self.asks += o.asks;
+        self.seeds += o.seeds;
+        self.first = match (self.first, o.first) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+    }
+}
+
+/// One seed's two counts, read from its world at the seed's end (the
+/// frame's (m)): the call asks judged a repeat, and of them the copies of
+/// a call a leader took. `lead` and `lead-sweep` both read a seed here,
+/// and nowhere else.
+fn count_seed<P: Path + Plantable>(w: &LeadWorld<P>, seed: u64, repeats: &mut Counted, taken: &mut Counted) {
+    repeats.add(w.call_repeats, seed);
+    taken.add(w.call_repeats_taken(), seed);
+}
+
+/// The fixed words of `lead-sweep`'s `repeats` line, each with its place.
+const REPEATS_WORDS: [(usize, &str); 6] =
+    [(2, "asks"), (4, "seeds"), (6, "first"), (8, "taken"), (10, "taken-seeds"), (12, "taken-first")];
+
+/// `lead-sweep`'s line of the two counts of a configuration: the call asks
+/// judged a repeat, and of them the copies of a call a leader took
+/// (models/leader-path, the frame's (g) and (m)).
+fn repeats_line(name: &str, repeats: &Counted, taken: &Counted) -> String {
+    let first = |c: &Counted| c.first.map_or_else(|| "none".to_string(), |s| s.to_string());
+    format!(
+        "repeats {name} asks {} seeds {} first {} taken {} taken-seeds {} taken-first {}",
+        repeats.asks,
+        repeats.seeds,
+        first(repeats),
+        taken.asks,
+        taken.seeds,
+        first(taken)
+    )
 }
 
 /// The sums of a configuration over `lead-sweep`'s shard files.
@@ -515,6 +667,12 @@ struct Swept {
     shards: u64,
     writes_only: u64,
     kernel: u64,
+    /// The call asks judged a repeat, of them the copies of a call a
+    /// leader took, and the shards that gave both counts (its `repeats`
+    /// lines).
+    repeats: Counted,
+    taken: Counted,
+    repeat_shards: u64,
 }
 
 /// Reads one shard file of `lead-sweep` into the sums by configuration.
@@ -579,6 +737,23 @@ fn read_shard(text: &str, by: &mut BTreeMap<String, Swept>) {
             Some("path") if w.len() == 3 && at(2, "kernel") => {
                 if let Some(c) = config(1) {
                     by.entry(c.into()).or_default().kernel += 1;
+                }
+            }
+            // `repeats <config> asks <N> seeds <K> first <S or none> taken
+            // <M> taken-seeds <J> taken-first <T or none>`: the call asks
+            // the shard's seeds judged a repeat, and of them the copies of
+            // a call a leader took. A line whose numbers do not read, or
+            // one without the second count, is no count: its shard gave
+            // none.
+            Some("repeats") if w.len() == 14 && REPEATS_WORDS.iter().all(|(i, word)| at(*i, word)) => {
+                let read = |i: usize| w[i].parse::<u64>().ok();
+                let seed = |i: usize| if w[i] == "none" { Some(None) } else { read(i).map(Some) };
+                let counted = |i: usize| Some(Counted { asks: read(i)?, seeds: read(i + 2)?, first: seed(i + 4)? });
+                if let (Some(c), Some(repeats), Some(taken)) = (config(1), counted(3), counted(9)) {
+                    let s = by.entry(c.into()).or_default();
+                    s.repeats.sum(repeats);
+                    s.taken.sum(taken);
+                    s.repeat_shards += 1;
                 }
             }
             // A red seed: `FAIL lead sweep <O> <config> seed <s>: ...`.
@@ -675,6 +850,41 @@ fn path_gaps(by: &BTreeMap<String, Swept>, core: Core) -> Vec<String> {
         .collect()
 }
 
+/// The option a shard file ran, as its own last line names it: `lead-sweep`
+/// ends each shard `ok lead sweep <O>: ...` or `FAIL lead sweep <O>: ...`.
+/// None when the file's last line is no such line: a red seed's line has
+/// no colon after the option, and a shard cut short ends with another line.
+fn shard_option(text: &str) -> Option<&str> {
+    let w: Vec<&str> = text.lines().last()?.split_whitespace().collect();
+    match w.as_slice() {
+        ["ok" | "FAIL", "lead", "sweep", o, ..] => o.strip_suffix(':'),
+        _ => None,
+    }
+}
+
+/// What is wrong with the option a shard file ran, if anything: another
+/// option than the cover is asked for, or none named (models/leader-path,
+/// the frame's (n)). So one option's shards are never summed as another's.
+fn option_gap(file: &str, text: &str, oname: &str) -> Option<String> {
+    match shard_option(text) {
+        Some(o) if o == oname => None,
+        Some(o) => Some(format!("the shard {file} ran {o}, not {oname}")),
+        None => Some(format!("the shard {file} does not end with a sweep's last line")),
+    }
+}
+
+/// What is wrong with the `order` counts of an option under test, one
+/// phrase a configuration: a count after a definite answer above 0 (the
+/// frame's (n); the page's condition 2). The `order` monitor stops such a
+/// seed in its sweep; this holds the cover's own line to it. The control
+/// is not under test: its count must be above 0, and its minimum reads it.
+fn order_gaps(by: &BTreeMap<String, Swept>, oname: &str, control: bool) -> Vec<String> {
+    by.iter()
+        .filter(|(_, s)| !control && s.order.0 > 0)
+        .map(|(n, s)| format!("{n} has {} pairs broken after a definite answer, and {oname} is under test", s.order.0))
+        .collect()
+}
+
 /// What is wrong with the seeds the shards hold, one phrase each: a
 /// configuration asked for (`names`) that is missing, or that has fewer or
 /// more than `count` seeds when no red seed stopped it, and a configuration
@@ -705,8 +915,15 @@ fn seed_gaps(by: &BTreeMap<String, Swept>, names: &[&str], count: u64) -> Vec<St
 /// row says it should, and, for the control, that its `order` count after a
 /// definite answer in `calls` is above 0. With `--writes-only`: every
 /// shard ran writes-only, and the minima and monitors are that reading's.
+/// On either path: every shard file ends with `lead-sweep`'s last line for
+/// this option, and for an option under test no configuration has an
+/// `order` count after a definite answer above 0.
 /// With `--path kernel`: every shard ran on the kernel's path, and the
 /// scripted minimum is read from its script run on the kernel's path.
+/// There, with calls, it also sums the shards' counts of call asks judged
+/// a repeat, and of those that are copies of a call a leader took: each
+/// must be 0, with both counts from every shard (`--sweep-only` too). And
+/// it reads 31 minima: the page's less the free list's two.
 fn lead_cover(args: &[String]) -> ExitCode {
     let Some((oname, opt)) = option(args, "lead-cover") else { return ExitCode::from(2) };
     let Some(core) = path_dial(args, "lead-cover") else { return ExitCode::from(2) };
@@ -734,16 +951,20 @@ fn lead_cover(args: &[String]) -> ExitCode {
         }
     }
     let mut by: BTreeMap<String, Swept> = BTreeMap::new();
+    let mut others = Vec::new();
     for f in &files {
         let Ok(text) = std::fs::read_to_string(f) else {
             eprintln!("sim-run lead-cover: cannot read {f}");
             return ExitCode::from(2);
         };
+        others.extend(option_gap(f, &text, &oname));
         read_shard(&text, &mut by);
     }
     let mut gaps = seed_gaps(&by, &names, count);
     gaps.extend(world_gaps(&by, wo));
     gaps.extend(path_gaps(&by, core));
+    gaps.extend(others);
+    gaps.extend(order_gaps(&by, &oname, control));
     let (wor, on) = (reading(wo), on_path(core));
     let (mut seeds, mut red) = (0, 0);
     for (name, s) in &by {
@@ -768,6 +989,20 @@ fn lead_cover(args: &[String]) -> ExitCode {
             w(s.first_def),
             w(s.first_unk)
         );
+        if repeats_read(core, wo) {
+            let first = |c: &Counted| c.first.map_or_else(|| "none".to_string(), |s| format!("seed {s}"));
+            println!(
+                "repeats {name} {oname}: call asks judged a repeat {}, in {} of {} seeds; the first such seed: {}; \
+                 of them copies of a call a leader took {}, in {} seeds; the first such seed: {}",
+                s.repeats.asks,
+                s.repeats.seeds,
+                s.seeds,
+                first(&s.repeats),
+                s.taken.asks,
+                s.taken.seeds,
+                first(&s.taken)
+            );
+        }
     }
     // A heal dial other than the page's 200 is named on the last line.
     let dials: std::collections::BTreeSet<u64> = by.values().flat_map(|s| s.dials.iter().copied()).collect();
@@ -786,12 +1021,23 @@ fn lead_cover(args: &[String]) -> ExitCode {
     } else {
         println!("FAIL lead sweep {oname}: {seeds} seeds, {red} red{dial}{wor}{on}");
     }
+    // No copy of a call a leader took judged a repeat (the stage-D reading's
+    // point 3 as written again, V5-52; the frame's (m) and (p)), with both
+    // counts read where the shards count them. The first count judges
+    // nothing.
+    let whole = whole && (!repeats_read(core, wo) || repeats_good(&by, &oname, seeds));
     if sweep_only {
         return if whole { ExitCode::SUCCESS } else { ExitCode::from(1) };
     }
-    // The coverage minima.
+    // The coverage minima. The kernel's path builds no free list before
+    // slice 3, so with calls it does not read the free list's two.
+    let no_free_list = core == Core::Kernel && !wo;
     let (mut met, mut all) = (0, 0);
-    for m in MINIMA.iter().filter(|m| !(control && m.under_test) && (!wo || MINIMA_WRITES_ONLY.contains(&m.id))) {
+    for m in MINIMA.iter().filter(|m| {
+        !(control && m.under_test)
+            && (!wo || MINIMA_WRITES_ONLY.contains(&m.id))
+            && !(no_free_list && MINIMA_FREE_LIST.contains(&m.id))
+    }) {
         all += 1;
         let (value, note) = if m.config == "transfer-drop" {
             match run_scenario(core, "transfer-drop", Plant::None, opt) {
@@ -850,6 +1096,60 @@ fn lead_cover(args: &[String]) -> ExitCode {
         println!("FAILED lead cover {oname}: {met} of {all} minima met{wor}{on}");
         ExitCode::from(1)
     }
+}
+
+/// The lines of the two counts over a sweep's shards, and whether they are
+/// good: no copy of a call a leader took judged a repeat (the stage-D
+/// reading's point 3 as written again, V5-52; the frame's (m) and (p)),
+/// with both counts from every shard of every configuration. Each of the
+/// two fails by itself, with a line of its own: a shard with no count; the
+/// second count above 0, as `FAIL lead repeats-taken`. The first count
+/// judges nothing: above 0 it is printed in the last line, which holds
+/// both counts and begins `ok` unless one of the two has failed.
+fn repeats_good(by: &BTreeMap<String, Swept>, oname: &str, seeds: u64) -> bool {
+    let mut all = (Counted::default(), Counted::default());
+    for s in by.values() {
+        all.0.sum(s.repeats);
+        all.1.sum(s.taken);
+    }
+    let (asks, taken) = (all.0, all.1);
+    let firsts = |of: &dyn Fn(&Swept) -> Option<u64>| {
+        let f: Vec<String> =
+            by.iter().filter_map(|(name, s)| of(s).map(|seed| format!("{name} seed {seed}"))).collect();
+        f.join(", ")
+    };
+    let mut good = true;
+    for (name, s) in by.iter().filter(|(_, s)| s.repeat_shards != s.shards) {
+        good = false;
+        println!(
+            "FAIL lead repeats {oname}: {name} has a count from {} of its {} shards, kernel path",
+            s.repeat_shards, s.shards
+        );
+    }
+    if taken.asks > 0 {
+        good = false;
+        println!(
+            "FAIL lead repeats-taken {oname}: {} copies of a call a leader took judged a repeat in {} of {seeds} seeds, kernel path; the first of each configuration: {}",
+            taken.asks,
+            taken.seeds,
+            firsts(&|s| s.taken.first)
+        );
+    }
+    if asks.asks > 0 {
+        let word = if good { "ok" } else { "FAIL" };
+        println!(
+            "{word} lead repeats {oname}: {} call asks judged a repeat in {} of {seeds} seeds, {} of them copies of a call a leader took, kernel path; the first of each configuration: {}",
+            asks.asks,
+            asks.seeds,
+            taken.asks,
+            firsts(&|s| s.repeats.first)
+        );
+    } else if good {
+        println!(
+            "ok lead repeats {oname}: 0 call asks judged a repeat in {seeds} seeds, 0 of them copies of a call a leader took, kernel path"
+        );
+    }
+    good
 }
 
 /// The monitor a panic names: the word after `monitor: `, or the whole
@@ -987,11 +1287,14 @@ fn shown(c: Catch, if_reached: bool) -> Shown {
 /// the plant or without it, and gives the panic's text when it is red.
 /// Decision E13: a catch counts only on a seed that is green without the
 /// plant. A seed red with the plant and red without it is skipped, and the
-/// next seed is tried; it does not count toward `max`.
+/// next seed is tried; it does not count toward the seeds tried. The hunt
+/// has an end (E13's dated line): it skips at most `max` seeds too, and
+/// then ends with nothing caught. So a hunt that meets only red seeds runs
+/// at most `max` of them, each twice.
 fn first_catch(max: u64, mut run: impl FnMut(u64, bool) -> Result<(), String>) -> Catch {
     let mut c = Catch::default();
-    let mut seed = 0;
-    while c.tried < max {
+    let (mut seed, mut skipped) = (0, 0);
+    while c.tried < max && skipped < max {
         seed += 1;
         let Err(msg) = run(seed, true) else {
             c.tried += 1;
@@ -1003,6 +1306,7 @@ fn first_catch(max: u64, mut run: impl FnMut(u64, bool) -> Result<(), String>) -
             break;
         }
         c.skipped.push(seed);
+        skipped += 1;
     }
     c
 }
@@ -1048,6 +1352,88 @@ fn plant_catch_by<P: Path + Plantable>(
     });
     c.reached = reached;
     c
+}
+
+/// The script the kernel's path cannot pass before slice 3 builds the free
+/// list, and the line it fails with.
+const FREE_LIST_SCRIPT: &str = "remove-add-write";
+const FREE_LIST_FAIL: &str = "FAIL scenario remove-add-write: remove-add-write: the leader held the removed place back";
+
+/// What is wrong with the lines of a `lead-scripts --path kernel` run with
+/// calls, read as the kernel's record reads it (models/leader-path, "The
+/// frame of the kernel's record with calls", (f)); none when it is exactly
+/// the 20 of 21: each of the page's scripts but `remove-add-write` passes,
+/// that one fails holding the removed place back, and the last line says
+/// 20 of 21 on the kernel's path. Any other line is wrong too.
+fn scripts_read(text: &str, oname: &str) -> Option<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let last = format!("FAILED lead scripts {oname}: 20 of 21, kernel path");
+    if lines.last().copied() != Some(last.as_str()) {
+        return Some(format!("its last line is not `{last}`: {}", lines.last().copied().unwrap_or("no line")));
+    }
+    let mut passed = Vec::new();
+    let mut fails = 0;
+    for l in &lines[..lines.len() - 1] {
+        let pass = l.strip_prefix("scenario ").and_then(|r| r.split_once(": passes: ")).map(|(name, _)| name);
+        match pass {
+            Some(name) if passed.contains(&name) => return Some(format!("{name} passes twice")),
+            Some(name) => passed.push(name),
+            None if *l == FREE_LIST_FAIL => fails += 1,
+            None => return Some(format!("a line that is not a pass and not {FREE_LIST_SCRIPT}'s: {l}")),
+        }
+    }
+    let want: Vec<&str> = SCENARIOS.iter().copied().filter(|n| *n != FREE_LIST_SCRIPT).collect();
+    if let Some(gone) = want.iter().find(|n| !passed.contains(n)) {
+        return Some(format!("{gone} does not pass"));
+    }
+    if passed.len() != want.len() {
+        return Some(format!("{} scripts pass, and the page has {}", passed.len(), want.len()));
+    }
+    if fails != 1 {
+        return Some(format!("{FREE_LIST_SCRIPT} fails {fails} times, not once"));
+    }
+    None
+}
+
+/// `lead-scripts-read --option O <file>`: reads the lines of a
+/// `lead-scripts --option O --path kernel` run with calls, kept in a file,
+/// as the kernel's record reads them (`scripts_read`). That run ends
+/// `FAILED ... 20 of 21, kernel path` with exit 1; this mode ends `ok lead
+/// scripts-read ...` when the file is exactly that, and else `FAILED lead
+/// scripts-read ...` with what it found, and exit 1.
+fn lead_scripts_read(args: &[String]) -> ExitCode {
+    let Some((oname, _)) = kernel_option(args, "lead-scripts-read") else { return ExitCode::from(2) };
+    let mut files = Vec::new();
+    let mut skip = false;
+    for a in args.iter().skip(1) {
+        if skip {
+            skip = false;
+        } else if a == "--option" {
+            skip = true;
+        } else if !a.starts_with("--") {
+            files.push(a);
+        }
+    }
+    let [file] = files[..] else {
+        eprintln!("sim-run lead-scripts-read: it takes one file, the lines of a lead-scripts run");
+        return ExitCode::from(2);
+    };
+    let Ok(text) = std::fs::read_to_string(file) else {
+        eprintln!("sim-run lead-scripts-read: cannot read {file}");
+        return ExitCode::from(2);
+    };
+    match scripts_read(&text, &oname) {
+        None => {
+            println!(
+                "ok lead scripts-read {oname}: 20 of 21 pass, and {FREE_LIST_SCRIPT} fails for the free list alone, kernel path"
+            );
+            ExitCode::SUCCESS
+        }
+        Some(why) => {
+            println!("FAILED lead scripts-read {oname}: {why}");
+            ExitCode::from(1)
+        }
+    }
 }
 
 /// `lead-plants [--path P]`: the model's plants, or on the kernel's path
@@ -1342,20 +1728,35 @@ fn script_part(row: &KernelPlantRow, name: &str, opt: StreamOption) -> String {
     }
 }
 
-/// The dials a kernel plant's run takes: the option, which must be the
-/// one the kernel's path builds, `--writes-only`, which it needs until
-/// stage D builds calls, `--max` and `--heal`. None, after a word on
-/// stderr, when one is wrong.
-fn kernel_dials(args: &[String], mode: &str) -> Option<(String, StreamOption, u64, u32)> {
+/// The option of a run on the kernel's path that reads the page's record:
+/// `kag-c0`, the one the kernel builds, or its control `ka-c0`. None,
+/// after a word on stderr, for any other.
+fn kernel_option(args: &[String], mode: &str) -> Option<(String, StreamOption)> {
     let (oname, opt) = option(args, mode)?;
-    if opt != KERNEL_BUILT {
-        eprintln!("sim-run {mode}: the kernel's path runs kag-c0 only until stage D, not {oname}");
+    if opt != KERNEL_BUILT && opt != StreamOption::CONTROL {
+        eprintln!("sim-run {mode}: the kernel's path runs kag-c0 and its control ka-c0, not {oname}");
         return None;
     }
-    if !writes_only_dial(args, mode, opt)? {
-        eprintln!("sim-run {mode}: the kernel's plants run --writes-only until stage D builds calls");
-        return None;
-    }
+    Some((oname, opt))
+}
+
+/// The dials of a run of the kernel's plants.
+struct KernelDials {
+    oname: String,
+    opt: StreamOption,
+    /// The writes-only reading: stage B's rows. Else the rows with calls.
+    wo: bool,
+    max: u64,
+    heal: u32,
+}
+
+/// The dials a kernel plant's run takes: the option, `kag-c0` or with
+/// calls its control; `--writes-only`, which picks stage B's rows over
+/// the rows with calls; `--max` and `--heal`. None, after a word on
+/// stderr, when one is wrong.
+fn kernel_dials(args: &[String], mode: &str) -> Option<KernelDials> {
+    let (oname, opt) = kernel_option(args, mode)?;
+    let wo = writes_only_dial(args, mode, opt)?;
     let max = match flag(args, "--max").map(str::parse::<u64>) {
         None => 200,
         Some(Ok(n)) if n > 0 => n,
@@ -1365,29 +1766,36 @@ fn kernel_dials(args: &[String], mode: &str) -> Option<(String, StreamOption, u6
         }
     };
     let heal = heal_dial(args, mode)?;
-    Some((oname, opt, max, heal))
+    Some(KernelDials { oname, opt, wo, max, heal })
 }
 
-/// `kernel-plant <id> <part> --option kag-c0 --writes-only [--max N]
+/// `kernel-plant <id> <part> --option kag-c0 [--writes-only] [--max N]
 /// [--heal N]`: one part of a kernel plant's row, a configuration's seeds
-/// or a script, with the id off. `lead-plants --path kernel` runs each
+/// or a script, with the id off: a row of stage B's with `--writes-only`,
+/// else a row with calls. `lead-plants --path kernel` runs each
 /// part in a process of its own, with `RULE_HIT_FILE` naming a fresh file,
 /// which the `rule` crate makes when the id's marker is first reached with
 /// the id off. Its last line is `part caught <by> ...` (exit 0) or `part
 /// missed ...` (exit 1); whether the marker was reached is the parent's to
-/// read.
+/// read. The control `ka-c0` takes no kernel plant, so it is refused.
 fn kernel_plant(args: &[String]) -> ExitCode {
     let (Some(id), Some(part)) = (args.get(1), args.get(2)) else {
         eprintln!("sim-run kernel-plant: it takes a rule id and a part, a configuration or a script");
         return ExitCode::from(2);
     };
-    let Some(row) = KernelPlantRow::named(id) else {
-        eprintln!("sim-run kernel-plant: {id} is not one of the kernel's plants");
+    let Some(KernelDials { opt, wo, max, heal, .. }) = kernel_dials(args, "kernel-plant") else {
         return ExitCode::from(2);
     };
-    let Some((_, opt, max, heal)) = kernel_dials(args, "kernel-plant") else { return ExitCode::from(2) };
+    if opt == StreamOption::CONTROL {
+        eprintln!("sim-run kernel-plant: the control ka-c0 takes no kernel plant: its one switch is in use");
+        return ExitCode::from(2);
+    }
+    let Some(row) = KernelPlantRow::named_in(wo, id) else {
+        eprintln!("sim-run kernel-plant: {id} is not one of the kernel's plants{}", reading(wo));
+        return ExitCode::from(2);
+    };
     let line = if row.configs.contains(&part.as_str()) {
-        let Some(cfg) = config_healed(part, heal, true) else {
+        let Some(cfg) = config_healed(part, heal, wo) else {
             eprintln!("sim-run kernel-plant: no configuration {part} is built");
             return ExitCode::from(2);
         };
@@ -1483,19 +1891,24 @@ fn row_shown(parts: &[Part], if_reached: bool) -> RowShown {
 }
 
 /// T4's line (the kernel's design, 4.2 and 5.3): the ids caught of the
-/// switchable ones, against 85 % of them, rounded up.
-fn t4_line(caught: usize, by_monitor: usize) -> String {
-    let all = KERNEL_PLANTS.len();
-    let met = if caught >= T4_BAR { "met" } else { "NOT met" };
+/// `all` switchable ones a run reads, against 85 % of them, rounded up.
+fn t4_line(caught: usize, by_monitor: usize, all: usize) -> String {
+    let bar = t4_bar(all);
+    let met = if caught >= bar { "met" } else { "NOT met" };
     format!(
-        "T4: {caught} of {all} switchable ids caught, {by_monitor} of them by a monitor in every part; the bar is {T4_BAR}: {met}"
+        "T4: {caught} of {all} switchable ids caught, {by_monitor} of them by a monitor in every part; the bar is {bar}: {met}"
     )
 }
 
 /// T4's bar: 85 % of the switchable ids, rounded up (the kernel's design,
 /// 4.2): 24 of 28 at stage B's merge, 25 of 29 since `shape-rule.3` joined
-/// at B11c's fixes.
-const T4_BAR: usize = (KERNEL_PLANTS.len() * 85).div_ceil(100);
+/// at B11c's fixes, and 29 of the 33 rows with calls.
+const fn t4_bar(all: usize) -> usize {
+    (all * 85).div_ceil(100)
+}
+
+// The two tables' bars, as the pages write them.
+const _: () = assert!(t4_bar(KERNEL_PLANTS.len()) == 25 && t4_bar(KERNEL_PLANTS_CALLS.len()) == 29);
 
 /// Runs one part of a kernel plant's row in a process of its own, with
 /// `RULE_HIT_FILE` naming a fresh file, and reads it.
@@ -1519,28 +1932,118 @@ fn run_part(id: &str, part: &str, dials: &[String]) -> Part {
     }
 }
 
-/// `lead-plants --path kernel --option kag-c0 --writes-only [--max N]
-/// [--only id,...] [--heal N]`: each kernel plant's row of
-/// `KERNEL_PLANTS` (the kernel's design, 4.1 and B9), each of its parts in
-/// a process of its own (`run_part`), then T4. `--only` names rule ids.
+/// One of the client's or the world's plants on the kernel's path, with
+/// every rule on (`KERNEL_WORLD_PLANTS`; the kernel's design, 4.2), read
+/// by its own row on the page as `lead-plants` reads a plant on the
+/// model's path: its configuration's seeds, with calls, from seed 1 until
+/// one is red with it and green without it, at most `max` tried (E13),
+/// then its scripts. Its line, and whether a monitor of its row caught it
+/// in each.
+fn world_plant(row: &PlantRow, opt: StreamOption, max: u64, heal: u32) -> (bool, String) {
+    let mut line = format!("{} {}", row.id, row.breaks);
+    let mut good = true;
+    let inside = |msg: &str, line: &mut String| {
+        let m = monitor_of(msg);
+        let inside = row.monitors.contains(&m.as_str());
+        if !inside {
+            line.push_str(&format!(", OUTSIDE its row: {msg}"));
+        }
+        inside
+    };
+    if !row.config.is_empty() {
+        let Some(cfg) = config_healed(row.config, heal, false) else {
+            return (false, format!("{line}: its configuration {} is not built", row.config));
+        };
+        let (c, kernels) = held_to_the_kernel(Core::Kernel, door_steps, || {
+            plant_catch_by::<KernelPath>(cfg, opt, row.plant, max, |_| None)
+        });
+        if !kernels {
+            return (false, format!("{line}: {NOT_THE_KERNELS}"));
+        }
+        match &c.first {
+            Some((seed, msg)) => {
+                line.push_str(&format!(" caught by {} at seed {seed} of {}", monitor_of(msg), row.config));
+                good &= inside(msg, &mut line);
+            }
+            None => {
+                good = false;
+                line.push_str(&format!(": NOT caught in {} seeds of {}", c.tried, row.config));
+            }
+        }
+        if !c.skipped.is_empty() {
+            let s: Vec<String> = c.skipped.iter().map(u64::to_string).collect();
+            line.push_str(&format!(" (skipped, red without the plant: seed {})", s.join(", ")));
+        }
+    }
+    for name in row.scenarios.iter().filter(|n| SCENARIOS.contains(n)) {
+        let (ran, kernels) =
+            held_to_the_kernel(Core::Kernel, door_steps, || run_scenario(Core::Kernel, name, row.plant, opt));
+        if !kernels {
+            return (false, format!("{line}; scenario {name}: {NOT_THE_KERNELS}"));
+        }
+        match ran {
+            Err(msg) => {
+                line.push_str(&format!("; scenario {name}: caught by {}", monitor_of(&msg)));
+                good &= inside(&msg, &mut line);
+            }
+            Ok(r) => {
+                good = false;
+                line.push_str(&format!("; scenario {name}: NOT caught ({r:?})"));
+            }
+        }
+    }
+    (good, line)
+}
+
+/// The page's plants a run of the kernel's rows caught, of those the rows
+/// carry: a plant is caught when every row that carries it is (X5 sits on
+/// two). `caught` names the rows caught, by id.
+fn page_plants_caught(rows: &[&KernelPlantRow], caught: &[&str]) -> (usize, usize) {
+    let mut plants: Vec<&str> = rows.iter().flat_map(|r| r.plants.iter().copied()).collect();
+    plants.sort_unstable();
+    plants.dedup();
+    let on = |p: &&&str| rows.iter().filter(|r| r.plants.contains(*p)).all(|r| caught.contains(&r.id));
+    (plants.iter().filter(on).count(), plants.len())
+}
+
+/// `lead-plants --path kernel --option kag-c0 [--writes-only] [--max N]
+/// [--only id,...] [--heal N]`: each row of the kernel's plants, stage
+/// B's `KERNEL_PLANTS` with `--writes-only` and else the rows with calls,
+/// `KERNEL_PLANTS_CALLS` (the kernel's design, 4.1, 4.2 and B9), each of
+/// its parts in a process of its own (`run_part`), then T4. With calls,
+/// then the client's and the world's plants that apply
+/// (`KERNEL_WORLD_PLANTS`), each in this process with every rule on
+/// (`world_plant`), and the count of the page's plants caught. Under the
+/// control `ka-c0`: no kernel plant, and those of the three that apply.
+/// `--only` names rule ids, and with calls those plants' ids.
 fn kernel_plants(args: &[String]) -> ExitCode {
-    let Some((oname, _, max, heal)) = kernel_dials(args, "lead-plants") else { return ExitCode::from(2) };
+    let Some(KernelDials { oname, opt, wo, max, heal }) = kernel_dials(args, "lead-plants") else {
+        return ExitCode::from(2);
+    };
+    let control = opt == StreamOption::CONTROL;
+    let table: &[KernelPlantRow] = if control { &[] } else { KernelPlantRow::table(wo) };
+    let world: Vec<&PlantRow> =
+        PLANTS.iter().filter(|r| !wo && KERNEL_WORLD_PLANTS.contains(&r.plant) && r.plant.applies(opt)).collect();
     let only: Vec<&str> = flag(args, "--only").map(|o| o.split(',').collect()).unwrap_or_default();
-    let left: Vec<&str> = only.iter().copied().filter(|id| KernelPlantRow::named(id).is_none()).collect();
+    let named = |id: &&str| table.iter().any(|r| r.id == *id) || world.iter().any(|r| r.id == *id);
+    let left: Vec<&str> = only.iter().copied().filter(|id| !named(id)).collect();
     if !left.is_empty() {
         eprintln!(
-            "sim-run lead-plants: --only names no kernel plant: {}; on the kernel's path it takes rule ids of KERNEL_PLANTS",
+            "sim-run lead-plants: --only names no kernel plant: {}; on the kernel's path it takes rule ids of the rows this run reads, and with calls s01, s02 and s13 where they apply",
             left.join(", ")
         );
         return ExitCode::from(2);
     }
-    let (max, heal) = (max.to_string(), heal.to_string());
-    let dials: Vec<String> = ["--option", &oname, "--writes-only", "--max", &max, "--heal", &heal]
-        .iter()
-        .map(|w| (*w).to_string())
-        .collect();
+    let (max_s, heal_s) = (max.to_string(), heal.to_string());
+    let mut dials: Vec<String> =
+        ["--option", &oname, "--max", &max_s, "--heal", &heal_s].iter().map(|w| (*w).to_string()).collect();
+    if wo {
+        dials.push("--writes-only".to_string());
+    }
+    let rows: Vec<&KernelPlantRow> = table.iter().filter(|r| only.is_empty() || only.contains(&r.id)).collect();
     let (mut caught, mut all, mut unproven, mut by_monitor, mut paged) = (0, 0, 0, 0, 0);
-    for row in KERNEL_PLANTS.iter().filter(|r| only.is_empty() || only.contains(&r.id)) {
+    let mut caught_ids = Vec::new();
+    for row in &rows {
         let names: Vec<&str> = row.configs.iter().chain(row.scripts.iter()).copied().collect();
         let parts: Vec<Part> = names.iter().map(|n| run_part(row.id, n, &dials)).collect();
         let words: Vec<String> = names.iter().zip(&parts).map(|(n, p)| part_words(n, p)).collect();
@@ -1552,6 +2055,7 @@ fn kernel_plants(args: &[String]) -> ExitCode {
                 caught += 1;
                 by_monitor += usize::from(m);
                 paged += usize::from(!row.plants.is_empty());
+                caught_ids.push(row.id);
                 println!("caught {line}");
             }
             RowShown::Missed => {
@@ -1564,38 +2068,83 @@ fn kernel_plants(args: &[String]) -> ExitCode {
             }
         }
     }
-    if only.is_empty() {
-        let with = KERNEL_PLANTS.iter().filter(|r| !r.plants.is_empty()).count();
-        println!("stage B: {paged} of {with} ids with page plants caught");
-        println!("{}", t4_line(caught, by_monitor));
+    // The client's and the world's plants, with every rule on, in this
+    // process: a seed's panic is read on the plant's line, not by the hook.
+    quiet_hook();
+    let (mut world_caught, mut world_all) = (0, 0);
+    for row in world.iter().filter(|r| only.is_empty() || only.contains(&r.id)) {
+        world_all += 1;
+        let (good, line) = world_plant(row, opt, max, heal);
+        if good {
+            world_caught += 1;
+            println!("caught {line}");
+        } else {
+            println!("FAIL plant {line}");
+        }
+    }
+    if only.is_empty() && !control {
+        if wo {
+            let with = table.iter().filter(|r| !r.plants.is_empty()).count();
+            println!("stage B: {paged} of {with} ids with page plants caught");
+        } else {
+            let (on, of) = page_plants_caught(&rows, &caught_ids);
+            println!(
+                "the page's plants: {} of {} caught: {on} of {of} on kernel switches, {world_caught} of {world_all} of the client's and the world's",
+                on + world_caught,
+                of + world_all
+            );
+        }
+        println!("{}", t4_line(caught, by_monitor, table.len()));
     }
     let mut tail = String::new();
     if unproven > 0 {
         tail.push_str(&format!(", {unproven} unproven: not reached"));
     }
-    let word = if caught == all { "ok" } else { "FAILED" };
-    println!("{word} lead plants {oname}: {caught} of {all} rule ids caught{tail}, writes-only, kernel path");
-    if caught == all {
+    let good = caught == all && world_caught == world_all;
+    let word = if good { "ok" } else { "FAILED" };
+    let theirs = format!("{world_caught} of {world_all} of the client's and the world's plants caught");
+    if control {
+        println!("{word} lead plants {oname}: {theirs}, no kernel plant under the control, kernel path");
+    } else if wo {
+        println!("{word} lead plants {oname}: {caught} of {all} rule ids caught{tail}, writes-only, kernel path");
+    } else {
+        println!("{word} lead plants {oname}: {caught} of {all} rule ids caught{tail}, {theirs}, kernel path");
+    }
+    if good {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(1)
     }
 }
 
-/// `lead-path --option O`: the `call-behind` path's counts for one option.
+/// `lead-path --option O [--path P]`: the `call-behind` path's counts for
+/// one option. On the kernel's path (since step D4) the option is
+/// `kag-c0` or its control, and the last line says so.
 fn lead_path(args: &[String]) -> ExitCode {
-    let later = "the cost behind a call is read on the kernel's path at stage D, with calls";
-    let Some(()) = model_only(args, "lead-path", later) else { return ExitCode::from(2) };
-    let Some((oname, opt)) = option(args, "lead-path") else { return ExitCode::from(2) };
+    let Some(core) = path_dial(args, "lead-path") else { return ExitCode::from(2) };
+    let named = match core {
+        Core::Model => option(args, "lead-path"),
+        Core::Kernel => kernel_option(args, "lead-path"),
+    };
+    let Some((oname, opt)) = named else { return ExitCode::from(2) };
     if args.iter().any(|a| a == "--writes-only") {
         eprintln!("sim-run lead-path: --writes-only has no form here: the cost behind a call is read with calls");
         return ExitCode::from(2);
     }
     quiet_hook();
-    match catch_unwind(AssertUnwindSafe(|| call_behind::<ModelPath>(opt))) {
+    let run = || match core {
+        Core::Model => call_behind::<ModelPath>(opt),
+        Core::Kernel => call_behind::<KernelPath>(opt),
+    };
+    let (ran, kernels) = held_to_the_kernel(core, door_steps, || catch_unwind(AssertUnwindSafe(run)));
+    if !kernels {
+        println!("FAIL lead path {oname}: {NOT_THE_KERNELS}");
+        return ExitCode::from(1);
+    }
+    match ran {
         Ok(Ok(b)) => {
             println!("path {oname} {}", b.line());
-            println!("ok lead path");
+            println!("ok lead path{}", on_path(core));
             ExitCode::SUCCESS
         }
         Ok(Err(why)) => {
@@ -1615,6 +2164,80 @@ fn table_run(t: &Table, off: Option<&str>) -> Result<(), String> {
     match catch_unwind(AssertUnwindSafe(|| sim::kernel_events::run(t, off))) {
         Ok(r) => r,
         Err(p) => Err(panic_text(p.as_ref())),
+    }
+}
+
+/// What `lead-dial` saw for option `oname`: of `seeds` seeds, those whose
+/// two runs gave lines apart (`differ`) and those red with the dial on
+/// (`red`).
+fn dial_verdict(oname: &str, seeds: u64, differ: u64, red: u64) -> (bool, String) {
+    match (differ, red) {
+        (0, 0) if seeds > 0 => (true, format!("ok lead dial {oname}: {seeds} seeds, 0 differ")),
+        (_, 0) => (false, format!("FAIL lead dial {oname}: {seeds} seeds, {differ} differ")),
+        _ => (false, format!("FAIL lead dial {oname}: {seeds} seeds, {differ} differ, {red} red with the dial on")),
+    }
+}
+
+/// `lead-dial --option <O> [--from S] [--count N] [--configs a,b]`: the
+/// table dial's check, on the model's path. Each seed of each configuration
+/// runs with the dial on, as every other mode runs it, then with the dial
+/// off; the two runs must give the same events and the same trace hash.
+fn lead_dial(args: &[String]) -> ExitCode {
+    let Some((oname, opt)) = option(args, "lead-dial") else { return ExitCode::from(2) };
+    if args.iter().any(|a| a == "--path" || a == "--writes-only") {
+        eprintln!(
+            "sim-run lead-dial: the dial is the model's and matters only with calls; no --path, no --writes-only"
+        );
+        return ExitCode::from(2);
+    }
+    let num = |name: &str, d: u64| flag(args, name).and_then(|v| v.parse::<u64>().ok()).unwrap_or(d);
+    let (from, count) = (num("--from", 1), num("--count", 100));
+    let names: Vec<&str> = flag(args, "--configs").map_or_else(|| Config::ALL.to_vec(), |c| c.split(',').collect());
+    // A monitor's panic is reported on the seed's line, not by the hook.
+    quiet_hook();
+    let (mut total, mut differ, mut red) = (0u64, 0u64, 0u64);
+    for name in names {
+        let Some(on) = Config::named(name) else {
+            eprintln!("sim-run lead-dial: no configuration {name} is built");
+            return ExitCode::from(2);
+        };
+        let cfgs = [on, Config { call_table: false, ..on }];
+        let new = |cfg: Config| Exec::new(LeadWorld::<ModelPath>::new(cfg, opt));
+        let mut execs = cfgs.map(new);
+        let (mut ran, mut apart, mut digest) = (0u64, 0u64, 0u64);
+        for seed in from..from + count {
+            // The seed's line, or its panic's text, with the dial on and off.
+            let lines = [0, 1].map(|i| match catch_unwind(AssertUnwindSafe(|| run_lead_seed(&mut execs[i], seed))) {
+                Ok(o) => Ok((o.events, o.hash)),
+                Err(p) => {
+                    execs[i] = new(cfgs[i]);
+                    Err(panic_text(p.as_ref()))
+                }
+            });
+            ran += 1;
+            let said = |l: &Result<(u64, u64), String>| match l {
+                Ok((events, hash)) => format!("{events} {hash:016x}"),
+                Err(why) => format!("red: {why}"),
+            };
+            match &lines[0] {
+                Ok((events, hash)) => digest = digest.wrapping_add(mix(seed ^ hash.rotate_left(17) ^ (events << 40))),
+                Err(_) => red += 1,
+            }
+            if lines[0] != lines[1] || lines[0].is_err() {
+                apart += u64::from(lines[0] != lines[1]);
+                println!("differs {name} {oname} seed {seed}: on {}, off {}", said(&lines[0]), said(&lines[1]));
+            }
+        }
+        println!("dial {name} {oname}: {ran} seeds, {apart} differ, digest {digest:016x}");
+        total += ran;
+        differ += apart;
+    }
+    let (good, last) = dial_verdict(&oname, total, differ, red);
+    println!("{last}");
+    if good {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
     }
 }
 
@@ -1782,9 +2405,11 @@ fn main() -> ExitCode {
         Some("lead-plants") => return lead_plants(&args),
         Some("kernel-plant") => return kernel_plant(&args),
         Some("lead-scripts") => return lead_scripts(&args),
+        Some("lead-scripts-read") => return lead_scripts_read(&args),
         Some("lead-path") => return lead_path(&args),
         Some("lead-sweep") => return lead_sweep(&args),
         Some("lead-cover") => return lead_cover(&args),
+        Some("lead-dial") => return lead_dial(&args),
         Some("kernel-events") => return kernel_events(&args),
         Some("full") => return full(&args),
         _ => {}
@@ -1925,6 +2550,161 @@ mod tests {
     }
 
     #[test]
+    fn a_run_named_the_kernels_is_held_to_steps_through_the_kernels_door() {
+        use std::cell::Cell;
+        // The count of steps is given by hand here, so the test reads no
+        // count another test's thread moves. A run named the kernel's that
+        // moved no step was not the kernel's; one that moved a step was.
+        let steps = Cell::new(7u64);
+        let read = || steps.get();
+        assert_eq!(held_to_the_kernel(Core::Kernel, read, || "the model ran"), ("the model ran", false));
+        assert_eq!(held_to_the_kernel(Core::Kernel, read, || steps.set(steps.get() + 1)), ((), true));
+        // The model's path is never asked for a step.
+        assert_eq!(held_to_the_kernel(Core::Model, read, || 3), (3, true));
+        assert_eq!(held_to_the_kernel(Core::Model, read, || steps.set(steps.get() + 1)), ((), true));
+        // With the door's own count: the `call-behind` path on the kernel's
+        // path goes through the door, under the pick. (Another thread's
+        // run can only add steps, so this half cannot fail for it.)
+        let (ran, kernels) = held_to_the_kernel(Core::Kernel, door_steps, || call_behind::<KernelPath>(KERNEL_BUILT));
+        assert!(ran.is_ok() && kernels, "{ran:?}");
+    }
+
+    #[test]
+    fn a_seeds_two_counts_are_read_from_its_world_each_by_itself() {
+        // No seed of the record sends a copy of a call a leader took, so
+        // no run of the kernel's path shows the second count above 0, and
+        // a runner that wrote 0 for it passed every test (found by a plant
+        // at the fix round of D4's reviews). The page's plant s17 makes
+        // such copies: a relay that answers `retry`, so the client sends a
+        // call a leader took again. Under the pick the copy is judged a
+        // repeat, and on these seeds no monitor is red. The kernel's path
+        // refuses that plant by name, so the seeds here run on the model's
+        // path; the counts are the world's, the same code on both paths.
+        let cfg = config_healed("lag", Config::BASE.heal_ticks, false).unwrap();
+        let mut w = LeadWorld::<ModelPath>::new(cfg, KERNEL_BUILT);
+        w.set_plant(Plant::S17);
+        let mut exec = Exec::new(w);
+        let (mut repeats, mut taken) = (Counted::default(), Counted::default());
+        let mut read = |seed: u64| {
+            run_lead_seed(&mut exec, seed);
+            count_seed(exec.world(), seed, &mut repeats, &mut taken);
+            (repeats, taken)
+        };
+        let none = Counted::default();
+        // Seed 5: no call ask is judged a repeat.
+        assert_eq!(read(5), (none, none));
+        // Seed 6: two are, and one of them is a copy of a call a leader
+        // took. The two counts differ, so neither stands in for the other.
+        let (two, one) = (Counted { asks: 2, seeds: 1, first: Some(6) }, Counted { asks: 1, seeds: 1, first: Some(6) });
+        assert_eq!(read(6), (two, one));
+        // Seed 17: one is, of a call no leader took: the first count
+        // alone moves.
+        assert_eq!(read(17), (Counted { asks: 3, seeds: 2, first: Some(6) }, one));
+        // Seed 22: one more, a copy of a call a leader took.
+        let both = (Counted { asks: 4, seeds: 3, first: Some(6) }, Counted { asks: 2, seeds: 2, first: Some(6) });
+        assert_eq!(read(22), both);
+        assert_eq!(
+            repeats_line("lag", &both.0, &both.1),
+            "repeats lag asks 4 seeds 3 first 6 taken 2 taken-seeds 2 taken-first 6"
+        );
+    }
+
+    #[test]
+    fn a_plant_of_the_worlds_caught_outside_its_row_is_not_caught() {
+        // A catch counts only by a monitor of the plant's own row on the
+        // page, in its seeds and in each of its scripts. A review took the
+        // check out of the seeds' half and every test passed: no test had
+        // a catch outside a row. First s13's row as the page has it. Then
+        // the same plant under a row that names another monitor than the
+        // one that catches it: its seeds alone, then its script alone.
+        let s13 = *PLANTS.iter().find(|r| r.id == "s13").unwrap();
+        let heal = Config::BASE.heal_ticks;
+        let (good, line) = world_plant(&s13, KERNEL_BUILT, 3, heal);
+        assert_eq!(
+            (good, line.as_str()),
+            (true, "s13 stream-numbers.15 caught by finish at seed 1 of calls; scenario nested: caught by finish")
+        );
+        let seeds = PlantRow { monitors: &["calls"], scenarios: &[], ..s13 };
+        let (good, line) = world_plant(&seeds, KERNEL_BUILT, 3, heal);
+        let outside = "s13 stream-numbers.15 caught by finish at seed 1 of calls, OUTSIDE its row: monitor: finish:";
+        assert!(!good && line.starts_with(outside), "{good}: {line}");
+        let script = PlantRow { monitors: &["calls"], config: "", ..s13 };
+        let (good, line) = world_plant(&script, KERNEL_BUILT, 3, heal);
+        let outside = "s13 stream-numbers.15; scenario nested: caught by finish, OUTSIDE its row: monitor: finish:";
+        assert!(!good && line.starts_with(outside), "{good}: {line}");
+    }
+
+    #[test]
+    fn a_cover_reads_which_option_each_shard_ran() {
+        // The frame's (n): a shard file ends with `lead-sweep`'s own last
+        // line, which names its option.
+        let good =
+            "digest base 500 1\nok lead base kag-c0: 500 seeds\nok lead sweep kag-c0: 500 seeds, 0 red, kernel path\n";
+        assert_eq!(shard_option(good), Some("kag-c0"));
+        assert_eq!(shard_option(SHARD_ENDS[0]), Some("kbg-c0"), "a red sweep's last line names its option too");
+        assert_eq!(option_gap("s", good, "kag-c0"), None);
+        assert_eq!(option_gap("s", SHARD_ENDS[1], "kbg-c0"), None);
+        // Another option's shard fails by name.
+        assert_eq!(
+            option_gap("w/sweep-1.txt", good, "ka-c0"),
+            Some("the shard w/sweep-1.txt ran kag-c0, not ka-c0".to_string())
+        );
+        // No sweep's last line at the end: an empty file, a shard cut
+        // short, a red seed's line (no colon after its option), a
+        // configuration's last line, a blank last line, a cover's line.
+        for cut in [
+            "",
+            "\n",
+            "digest base 500 1\n",
+            "calls 3 47091 11cf9bf08795a08f 0\n",
+            "FAIL lead sweep kbg-c0 calls seed 5: monitor: finish: not settled\n",
+            "ok lead listen kbg-c0: 500 seeds\n",
+            "ok lead sweep kag-c0: 4 seeds, 0 red\n\n",
+            "ok lead sweep kag-c0 4 seeds, 0 red\n",
+            "ok lead cover kag-c0: 31 of 31 minima met\n",
+            "okay lead sweep kag-c0: 4 seeds, 0 red\n",
+        ] {
+            assert_eq!(shard_option(cut), None, "{cut:?}");
+            assert_eq!(
+                option_gap("s", cut, "kag-c0"),
+                Some("the shard s does not end with a sweep's last line".to_string()),
+                "{cut:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_option_under_test_fails_its_cover_on_an_order_break_after_a_definite_answer() {
+        // The frame's (n), the page's condition 2: the cover's own line is
+        // held to the `order` count. Two shards of `calls` with breaks
+        // after a definite answer, and `base` with breaks after another
+        // answer only, which judge nothing.
+        let mut by = BTreeMap::new();
+        read_shard(
+            "order base definite 0 unknown 3 pairs 100 first-definite none first-unknown 5@9\n\
+             order calls definite 2 unknown 0 pairs 50 first-definite 7@22 first-unknown none\n",
+            &mut by,
+        );
+        read_shard("order calls definite 1 unknown 4 pairs 50 first-definite 8@30 first-unknown 2@11\n", &mut by);
+        assert_eq!((by["base"].order.0, by["calls"].order.0), (0, 3));
+        assert_eq!(
+            order_gaps(&by, "kag-c0", false),
+            ["calls has 3 pairs broken after a definite answer, and kag-c0 is under test"]
+        );
+        // The control is not under test: its count must be above 0.
+        assert_eq!(order_gaps(&by, "ka-c0", true), Vec::<String>::new());
+        by.remove("calls");
+        assert_eq!(order_gaps(&by, "kag-c0", false), Vec::<String>::new());
+        // The edge: one pair broken after a definite answer is a gap.
+        let mut by = BTreeMap::new();
+        read_shard("order calls definite 1 unknown 0 pairs 50 first-definite 8@30 first-unknown none\n", &mut by);
+        assert_eq!(
+            order_gaps(&by, "kag-c0", false),
+            ["calls has 1 pairs broken after a definite answer, and kag-c0 is under test"]
+        );
+    }
+
+    #[test]
     fn the_writes_only_reading_asks_no_monitor_of_calls_and_reads_only_in_listen() {
         assert_eq!(monitors_wanted("base", false).len(), 14);
         assert_eq!(monitors_wanted("listen", false).len(), 15);
@@ -2034,12 +2814,19 @@ mod tests {
     }
 
     #[test]
-    fn the_modes_the_kernels_path_does_not_run_yet_refuse_it() {
-        // The cost behind a call comes to the kernel's path at stage D. A
-        // mode that ran the model's path for `--path kernel` would pass the
-        // model's run off as the kernel's.
+    fn lead_path_takes_the_kernels_path_and_every_mode_refuses_a_path_that_is_not_one() {
+        // Since step D4 the cost behind a call is read on the kernel's
+        // path too, for the option the kernel builds and for its control,
+        // and for no other. (tests/kernel.rs reads the lines it prints,
+        // and runs the control there, in a process of its own: under the
+        // control the path switches a rule off, and the switch is one for
+        // every thread of this test run.)
         let two = code(ExitCode::from(2));
         let a = args(&["lead-path", "--option", "kag-c0", "--path", "kernel"]);
+        assert_eq!(code(lead_path(&a)), code(ExitCode::SUCCESS));
+        let a = args(&["lead-path", "--option", "ka-c1", "--path", "kernel"]);
+        assert_eq!(code(lead_path(&a)), two, "the kernel's path runs kag-c0 and its control");
+        let a = args(&["lead-path", "--option", "kag-c0", "--path", "core"]);
         assert_eq!(code(lead_path(&a)), two);
         for mode in ["lead", "lead-sweep", "lead-cover", "lead-scripts"] {
             let a = args(&[mode, "--option", "kag-c0", "--path", "core"]);
@@ -2056,25 +2843,231 @@ mod tests {
     #[test]
     fn the_kernels_plants_refuse_what_the_kernel_does_not_run() {
         // Each is refused before a part's process starts. A run that read
-        // a page plant's id, or ran with calls, would run no kernel plant
-        // and could end `ok`.
+        // a page plant's id as a rule's, or a row the reading does not
+        // hold, would run no kernel plant and could end `ok`.
         let two = code(ExitCode::from(2));
-        let plants = |more: &[&str]| {
-            let mut a = args(&["lead-plants", "--option", "kag-c0", "--path", "kernel"]);
+        let plants = |option: &str, more: &[&str]| {
+            let mut a = args(&["lead-plants", "--option", option, "--path", "kernel"]);
             a.extend(args(more));
             code(lead_plants(&a))
         };
-        assert_eq!(plants(&[]), two, "calls are not built: --writes-only is needed");
-        assert_eq!(plants(&["--writes-only", "--only", "M2"]), two, "--only takes rule ids, not the page's");
-        assert_eq!(plants(&["--writes-only", "--only", "writer-time.3,nosuch"]), two);
-        assert_eq!(plants(&["--writes-only", "--max", "0"]), two);
-        let a = args(&["lead-plants", "--option", "ka-c1", "--writes-only", "--path", "kernel"]);
-        assert_eq!(code(lead_plants(&a)), two, "the kernel's path runs kag-c0 only");
+        let kag = |more: &[&str]| plants("kag-c0", more);
+        assert_eq!(kag(&["--writes-only", "--only", "M2"]), two, "--only takes rule ids, not the page's");
+        assert_eq!(kag(&["--writes-only", "--only", "writer-time.3,nosuch"]), two);
+        assert_eq!(kag(&["--writes-only", "--max", "0"]), two);
+        // Writes-only reads stage B's rows alone: no row of stage D, and
+        // none of the client's or the world's plants.
+        assert_eq!(kag(&["--writes-only", "--only", "stream-numbers.16"]), two);
+        assert_eq!(kag(&["--writes-only", "--only", "s01"]), two);
+        // With calls: rule ids of the 33 rows, and s01, s02 and s13.
+        assert_eq!(kag(&["--only", "M2"]), two, "a page plant on a switch is named by its rule id");
+        assert_eq!(kag(&["--only", "s09"]), two, "s09 is not plantable on the kernel");
+        assert_eq!(kag(&["--only", "stream-numbers.16,nosuch"]), two);
+        assert_eq!(kag(&["--max", "0"]), two);
+        assert_eq!(plants("ka-c1", &["--writes-only"]), two, "the kernel's path runs kag-c0 and its control");
+        assert_eq!(plants("ka-c1", &[]), two);
+        // The control: no kernel plant, no writes-only reading, and s13
+        // does not apply to it.
+        assert_eq!(plants("ka-c0", &["--only", "writer-time.3"]), two);
+        assert_eq!(plants("ka-c0", &["--only", "s13"]), two);
+        assert_eq!(plants("ka-c0", &["--writes-only"]), two);
         let part = |w: &[&str]| code(kernel_plant(&args(w)));
         assert_eq!(part(&["kernel-plant", "M2", "base", "--option", "kag-c0", "--writes-only"]), two);
         assert_eq!(part(&["kernel-plant", "writer-time.3", "tail", "--option", "kag-c0", "--writes-only"]), two);
-        assert_eq!(part(&["kernel-plant", "writer-time.3", "base", "--option", "kag-c0"]), two);
+        assert_eq!(part(&["kernel-plant", "writer-time.3", "tail", "--option", "kag-c0"]), two);
         assert_eq!(part(&["kernel-plant", "writer-time.3"]), two);
+        // A part is of the table the run reads: `tail` is a part of
+        // `stream-numbers.5`'s row with calls only, and stage D's rows are
+        // no rows writes-only.
+        assert_eq!(part(&["kernel-plant", "stream-numbers.5", "tail", "--option", "kag-c0", "--writes-only"]), two);
+        assert_eq!(part(&["kernel-plant", "stream-numbers.16", "calls", "--option", "kag-c0", "--writes-only"]), two);
+        assert_eq!(part(&["kernel-plant", "stream-numbers.16", "base", "--option", "kag-c0"]), two);
+        assert_eq!(part(&["kernel-plant", "s13", "calls", "--option", "kag-c0"]), two, "s13 is no rule id");
+        assert_eq!(part(&["kernel-plant", "stream-numbers.16", "calls", "--option", "ka-c0"]), two, "the control");
+        assert_eq!(part(&["kernel-plant", "stream-numbers.16", "calls", "--option", "ka-c1"]), two);
+    }
+
+    #[test]
+    fn the_pages_plants_caught_are_counted_by_every_row_that_carries_them() {
+        // With calls the 33 rows carry 27 of the page's plants. X5 sits on
+        // two rows, so it is caught only when both are.
+        let rows: Vec<&KernelPlantRow> = KERNEL_PLANTS_CALLS.iter().collect();
+        let all: Vec<&str> = rows.iter().map(|r| r.id).collect();
+        assert_eq!(page_plants_caught(&rows, &all), (27, 27));
+        let less = |id: &str| -> Vec<&str> { all.iter().copied().filter(|x| *x != id).collect() };
+        assert_eq!(page_plants_caught(&rows, &less("writer-judging.2")), (26, 27), "X5, on `.2` and `.10`");
+        assert_eq!(page_plants_caught(&rows, &less("writer-judging.10")), (25, 27), "X5 and s15");
+        assert_eq!(page_plants_caught(&rows, &less("writer-time.3")), (27, 27), "a row with no page plant");
+        assert_eq!(page_plants_caught(&rows, &less("writer-judging.5")), (24, 27), "M2, M2r and X3");
+        assert_eq!(page_plants_caught(&rows, &[]), (0, 27));
+        // Stage B's rows carry 21.
+        let stage_b: Vec<&KernelPlantRow> = KERNEL_PLANTS.iter().collect();
+        let ids: Vec<&str> = stage_b.iter().map(|r| r.id).collect();
+        assert_eq!(page_plants_caught(&stage_b, &ids), (21, 21));
+    }
+
+    #[test]
+    fn a_scripts_run_reads_as_the_record_only_when_the_free_lists_script_alone_fails() {
+        // The kernel's record reads its scripts' run by `scripts_read`: 20
+        // pass, `remove-add-write` fails holding the removed place back,
+        // and the last line says 20 of 21 on the kernel's path.
+        let pass = |n: &str| format!("scenario {n}: passes: x 1; y 2");
+        let run = |change: &dyn Fn(&mut Vec<String>)| -> Option<String> {
+            let mut lines: Vec<String> = SCENARIOS
+                .iter()
+                .map(|n| if *n == FREE_LIST_SCRIPT { FREE_LIST_FAIL.to_string() } else { pass(n) })
+                .collect();
+            lines.push("FAILED lead scripts kag-c0: 20 of 21, kernel path".to_string());
+            change(&mut lines);
+            scripts_read(&(lines.join("\n") + "\n"), "kag-c0")
+        };
+        assert_eq!(run(&|_| ()), None, "exactly the 20 of 21");
+        let at = |n: &str| SCENARIOS.iter().position(|s| *s == n).expect("a script");
+        // Another script fails.
+        let bad = run(&|l| l[at("chain")] = "FAIL scenario chain: monitor: judge: x".to_string());
+        assert!(bad.is_some_and(|w| w.starts_with("a line that is not a pass and not remove-add-write's")));
+        // `remove-add-write` fails another way.
+        let bad = run(&|l| l[at(FREE_LIST_SCRIPT)] = "FAIL scenario remove-add-write: monitor: rows: x".to_string());
+        assert!(bad.is_some_and(|w| w.starts_with("a line that is not a pass")));
+        // It passes: 21 of 21 is not this reading, which must change first.
+        let bad = run(&|l| {
+            l[at(FREE_LIST_SCRIPT)] = pass(FREE_LIST_SCRIPT);
+            *l.last_mut().expect("a line") = "ok lead scripts kag-c0: 21 of 21, kernel path".to_string();
+        });
+        assert!(bad.is_some_and(|w| w.starts_with("its last line is not")));
+        // A script's line is missing, a script passes twice, a script the
+        // page does not have, and the fail line twice.
+        assert_eq!(
+            run(&|l| {
+                l.remove(at("nested"));
+            }),
+            Some("nested does not pass".to_string())
+        );
+        assert_eq!(run(&|l| l[at("nested")] = pass("chain")), Some("chain passes twice".to_string()));
+        assert_eq!(run(&|l| l.insert(0, pass("other"))), Some("21 scripts pass, and the page has 20".to_string()));
+        assert_eq!(
+            run(&|l| l.insert(0, FREE_LIST_FAIL.to_string())),
+            Some("remove-add-write fails 2 times, not once".to_string())
+        );
+        // The other option's run, the model's path's, a writes-only one,
+        // and no line at all.
+        let bad =
+            run(&|l| *l.last_mut().expect("a line") = "FAILED lead scripts ka-c0: 20 of 21, kernel path".to_string());
+        assert!(bad.is_some_and(|w| w.starts_with("its last line is not")));
+        let bad = run(&|l| *l.last_mut().expect("a line") = "FAILED lead scripts kag-c0: 20 of 21".to_string());
+        assert!(bad.is_some());
+        assert!(scripts_read("", "kag-c0").is_some_and(|w| w.ends_with("no line")));
+        // The mode: one file, of an option the kernel's path runs.
+        let two = code(ExitCode::from(2));
+        let mode = |w: &[&str]| code(lead_scripts_read(&args(w)));
+        assert_eq!(mode(&["lead-scripts-read", "--option", "kag-c0"]), two, "no file");
+        assert_eq!(mode(&["lead-scripts-read", "--option", "kag-c0", "/nonexistent/scripts.txt"]), two);
+        assert_eq!(mode(&["lead-scripts-read", "--option", "ka-c1", "x"]), two);
+        assert_eq!(mode(&["lead-scripts-read", "x"]), two, "no default option");
+    }
+
+    #[test]
+    fn the_counts_of_call_asks_judged_a_repeat_are_summed_and_must_be_none() {
+        // Only the kernel's path with calls reads the counts.
+        assert!(repeats_read(Core::Kernel, false));
+        assert!(
+            !repeats_read(Core::Kernel, true) && !repeats_read(Core::Model, false) && !repeats_read(Core::Model, true)
+        );
+        let shard = |repeats: &str| format!("digest calls 500 3\npath calls kernel\n{repeats}");
+        let none = "repeats calls asks 0 seeds 0 first none taken 0 taken-seeds 0 taken-first none\n";
+        let count = |asks, seeds, first| Counted { asks, seeds, first };
+        let mut by = BTreeMap::new();
+        read_shard(&shard(none), &mut by);
+        read_shard(&shard(none), &mut by);
+        assert_eq!((by["calls"].repeats, by["calls"].taken), (Counted::default(), Counted::default()));
+        assert_eq!((by["calls"].shards, by["calls"].repeat_shards), (2, 2));
+        assert!(repeats_good(&by, "kag-c0", 1000), "no call judged a repeat, and a count from every shard");
+        // A shard with a first count above 0: the sums, and the first such
+        // seed. The second count stays 0, and the first judges nothing
+        // (point 3 as written again, V5-52).
+        read_shard(&shard("repeats calls asks 3 seeds 2 first 41 taken 0 taken-seeds 0 taken-first none\n"), &mut by);
+        read_shard(&shard("repeats calls asks 1 seeds 1 first 7 taken 0 taken-seeds 0 taken-first none\n"), &mut by);
+        assert_eq!((by["calls"].repeats, by["calls"].taken), (count(4, 3, Some(7)), Counted::default()));
+        assert!(repeats_good(&by, "kag-c0", 2000), "the first count alone does not fail");
+        // A shard that gave no count, or a line that does not read: no
+        // count from it, and the sum is not read as none. A line in the
+        // form before the second count, without its three numbers, is no
+        // count either.
+        let mut by = BTreeMap::new();
+        read_shard(&shard(none), &mut by);
+        read_shard(&shard(""), &mut by);
+        assert_eq!((by["calls"].shards, by["calls"].repeat_shards), (2, 1));
+        assert!(!repeats_good(&by, "kag-c0", 1000));
+        for bad in [
+            "repeats calls asks x seeds 0 first none taken 0 taken-seeds 0 taken-first none\n",
+            "repeats calls asks 0 seeds 0 first never taken 0 taken-seeds 0 taken-first none\n",
+            "repeats calls asks 0 seeds 0 first none taken x taken-seeds 0 taken-first none\n",
+            "repeats calls asks 0 seeds 0 first none taken 0 taken-seeds x taken-first none\n",
+            "repeats calls asks 0 seeds 0 first none taken 0 taken-seeds 0 taken-first never\n",
+            "repeats calls asks 0 seeds 0 first none taken 0 taken-seeds 0\n",
+            "repeats calls asks 0 seeds 0 first none\n",
+            "repeats calls asks 0 seeds 0\n",
+            "repeats nope asks 0 seeds 0 first none taken 0 taken-seeds 0 taken-first none\n",
+            "repeats calls sum 0 seeds 0 first none taken 0 taken-seeds 0 taken-first none\n",
+            "repeats calls asks 0 seeds 0 first none took 0 taken-seeds 0 taken-first none\n",
+            "repeats calls asks 0 seeds 0 first none taken 0 seeds 0 taken-first none\n",
+            "repeats calls asks 0 seeds 0 first none taken 0 taken-seeds 0 first none\n",
+        ] {
+            let mut by = BTreeMap::new();
+            read_shard(&shard(bad), &mut by);
+            assert_eq!(by["calls"].repeat_shards, 0, "{bad}");
+            assert!(!repeats_good(&by, "kag-c0", 500), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_copy_of_a_call_a_leader_took_judged_a_repeat_fails_the_count_by_itself() {
+        // The frame's (m): the second count is summed beside the first,
+        // with its seeds and its first seed, and above 0 it is not good,
+        // whatever the first count reads.
+        let shard = |c: &str, repeats: &str| format!("digest {c} 500 3\npath {c} kernel\n{repeats}");
+        let count = |asks, seeds, first| Counted { asks, seeds, first };
+        let mut by = BTreeMap::new();
+        read_shard(
+            &shard("calls", "repeats calls asks 5 seeds 4 first 12 taken 2 taken-seeds 1 taken-first 40\n"),
+            &mut by,
+        );
+        read_shard(
+            &shard("calls", "repeats calls asks 1 seeds 1 first 7 taken 1 taken-seeds 1 taken-first 9\n"),
+            &mut by,
+        );
+        read_shard(
+            &shard("links", "repeats links asks 2 seeds 2 first 3 taken 0 taken-seeds 0 taken-first none\n"),
+            &mut by,
+        );
+        assert_eq!((by["calls"].repeats, by["calls"].taken), (count(6, 5, Some(7)), count(3, 2, Some(9))));
+        assert_eq!((by["links"].repeats, by["links"].taken), (count(2, 2, Some(3)), Counted::default()));
+        assert!(!repeats_good(&by, "kag-c0", 1500));
+        // The second count alone: a shard's line with no first count and
+        // one copy of a taken call. No sweep's world gives such a line,
+        // since the second count is part of the first; it shows that the
+        // second count fails without the first's help.
+        let mut by = BTreeMap::new();
+        read_shard(
+            &shard("calls", "repeats calls asks 0 seeds 0 first none taken 1 taken-seeds 1 taken-first 9\n"),
+            &mut by,
+        );
+        assert_eq!((by["calls"].repeats, by["calls"].taken), (Counted::default(), count(1, 1, Some(9))));
+        assert!(!repeats_good(&by, "kag-c0", 500), "the second count fails by itself");
+        // The line a sweep prints is the line the cover reads.
+        let line = repeats_line("lag", &count(1, 1, Some(18)), &Counted::default());
+        assert_eq!(line, "repeats lag asks 1 seeds 1 first 18 taken 0 taken-seeds 0 taken-first none");
+        let mut by = BTreeMap::new();
+        read_shard(&shard("lag", &repeats_line("lag", &count(3, 2, Some(18)), &count(2, 1, Some(20)))), &mut by);
+        assert_eq!((by["lag"].repeats, by["lag"].taken), (count(3, 2, Some(18)), count(2, 1, Some(20))));
+        // A seed's count is added only where it is above 0.
+        let mut c = Counted::default();
+        c.add(0, 4);
+        assert_eq!(c, Counted::default());
+        c.add(2, 9);
+        c.add(1, 5);
+        c.add(0, 1);
+        assert_eq!(c, count(3, 2, Some(9)), "a sweep's seeds come in rising order: the first counted is the first");
     }
 
     #[test]
@@ -2124,22 +3117,38 @@ mod tests {
         // The minimum's floor is the page's number scaled to the seeds tried.
         assert_eq!((floor_of(10_000, 200), floor_of(10_000, 1000), floor_of(10_000, 7)), (2000, 10_000, 70));
         assert_eq!(
-            t4_line(25, 20),
+            t4_line(25, 20, 29),
             "T4: 25 of 29 switchable ids caught, 20 of them by a monitor in every part; the bar is 25: met"
         );
-        assert!(t4_line(24, 24).ends_with("the bar is 25: NOT met"));
+        assert!(t4_line(24, 24, 29).ends_with("the bar is 25: NOT met"));
+        // With calls the rows are 33 and the bar 29, by the same rule.
+        assert_eq!(
+            t4_line(29, 29, 33),
+            "T4: 29 of 33 switchable ids caught, 29 of them by a monitor in every part; the bar is 29: met"
+        );
+        assert!(t4_line(28, 28, 33).ends_with("the bar is 29: NOT met"));
+        assert_eq!((t4_bar(28), t4_bar(29), t4_bar(32), t4_bar(33)), (24, 25, 28, 29));
+        // A row with calls is found only in the table with calls.
+        let calls = |id: &str| KernelPlantRow::named_in(false, id).expect("a row with calls");
+        assert_eq!(catch_of(calls("stream-numbers.16"), "monitor: order: x"), Some(By::Monitor));
+        assert_eq!(catch_of(calls("stream-numbers.16"), "monitor: calls: x"), None, "outside s19's row");
+        assert_eq!(catch_of(calls("stream-numbers.5"), "monitor: finish: x"), Some(By::Monitor), "s03's row");
+        assert_eq!(catch_of(row("stream-numbers.5"), "monitor: finish: x"), None, "not stage B's row");
+        assert!(KernelPlantRow::named_in(true, "stream-numbers.16").is_none());
     }
 
     #[test]
-    fn a_seed_on_the_kernels_path_runs_whole_or_stops_red() {
+    fn a_seed_on_the_kernels_path_runs_whole() {
         // Since step B8 every input a writes-only seed gives is built, so
-        // such a seed runs whole on the kernel's path. A seed that draws a
-        // call still stops at it, red, and the run with it, until step D1
-        // builds calls. (tests/kernel.rs reads the lines they print.)
+        // such a seed runs whole on the kernel's path. Since step D1 the
+        // kernel takes a call, since step D2 a hand-in, and since step D3
+        // it refuses an ask behind a live call `retry`, as the plain model
+        // does under `kag-c0`: a seed that draws calls runs whole too.
+        // (tests/kernel.rs reads the lines they print.)
         let a = args(&["lead", "base", "1", "1", "--option", "kag-c0", "--writes-only", "--path", "kernel"]);
         assert_eq!(code(lead(&a)), code(ExitCode::SUCCESS));
         let a = args(&["lead", "calls", "1", "1", "--option", "kag-c0", "--path", "kernel"]);
-        assert_eq!(code(lead(&a)), code(ExitCode::from(1)));
+        assert_eq!(code(lead(&a)), code(ExitCode::SUCCESS));
     }
 
     #[test]
@@ -2181,6 +3190,25 @@ mod tests {
         // thread of a test run.)
         assert_eq!(code(kernel_events(&args(&["kernel-events"]))), code(ExitCode::SUCCESS));
         assert_eq!(code(kernel_events(&args(&["kernel-events", "--off"]))), code(ExitCode::from(2)));
+    }
+
+    #[test]
+    fn lead_dial_is_ok_only_when_no_seed_differs_and_none_is_red() {
+        assert_eq!(dial_verdict("kag-c0", 800, 0, 0), (true, "ok lead dial kag-c0: 800 seeds, 0 differ".into()));
+        assert_eq!(dial_verdict("kag-c0", 800, 2, 0), (false, "FAIL lead dial kag-c0: 800 seeds, 2 differ".into()));
+        assert!(!dial_verdict("kag-c0", 800, 0, 1).0, "a seed red with the dial on fails the check");
+        assert!(!dial_verdict("kag-c0", 0, 0, 0).0, "a check of no seed shows nothing");
+        // A short block runs, and the mode takes the model's path with
+        // calls only.
+        let dial = |words: &[&str]| code(lead_dial(&args(words)));
+        assert_eq!(
+            dial(&["lead-dial", "--option", "kag-c0", "--configs", "calls", "--count", "1"]),
+            code(ExitCode::SUCCESS)
+        );
+        assert_eq!(dial(&["lead-dial"]), code(ExitCode::from(2)), "no default option");
+        assert_eq!(dial(&["lead-dial", "--option", "kag-c0", "--path", "kernel"]), code(ExitCode::from(2)));
+        assert_eq!(dial(&["lead-dial", "--option", "kag-c0", "--writes-only"]), code(ExitCode::from(2)));
+        assert_eq!(dial(&["lead-dial", "--option", "kag-c0", "--configs", "nope"]), code(ExitCode::from(2)));
     }
 
     #[test]
@@ -2243,9 +3271,33 @@ mod tests {
         );
         assert_eq!(c.skipped, [2, 3], "the seeds red without the plant are skipped");
         assert_eq!(c.tried, 2, "seeds 1 and 4; the skipped ones do not count");
-        // Skipped seeds do not use up the seeds a plant has.
+        // Skipped seeds do not use up the seeds a plant may try.
+        let c = first_catch(4, |seed, planted| if planted || seed < 4 { Err(String::new()) } else { Ok(()) });
+        assert_eq!((c.first.map(|f| f.0), c.skipped.as_slice(), c.tried), (Some(4), &[1, 2, 3][..], 1));
+    }
+
+    #[test]
+    fn a_plants_hunt_that_meets_only_red_seeds_ends_with_nothing_caught() {
+        // E13's dated line: a hunt skips at most as many seeds as it may
+        // try. Before, a skipped seed counted toward nothing, so a hunt
+        // whose every seed was red with the plant and red without it never
+        // ended: a review saw `lead-plants` run 17 minutes on such a case.
+        let mut runs = 0;
+        let c = first_catch(5, |seed, _| {
+            runs += 1;
+            assert!(seed <= 5, "the hunt went past the seeds it may skip");
+            Err("monitor: finish: red with the plant and without it".to_string())
+        });
+        assert_eq!((c.first.clone(), c.skipped.as_slice(), c.tried), (None, &[1, 2, 3, 4, 5][..], 0));
+        assert_eq!(runs, 10, "each seed once with the plant and once without it");
+        assert_eq!(shown(c, false), Shown::Missed(0), "nothing caught: the plant is missed");
+        // A catch that sits behind more skipped seeds than the hunt may
+        // try is not found: the stricter reading.
         let c = first_catch(2, |seed, planted| if planted || seed < 50 { Err(String::new()) } else { Ok(()) });
-        assert_eq!(c.first.map(|f| f.0), Some(50));
-        assert_eq!(c.skipped.len(), 49);
+        assert_eq!((c.first, c.skipped.as_slice(), c.tried), (None, &[1, 2][..], 0));
+        // Seeds green with the plant and skipped seeds, mixed: the hunt
+        // ends at whichever count is full first.
+        let c = first_catch(3, |seed, planted| if planted && seed % 2 == 0 { Ok(()) } else { Err(String::new()) });
+        assert_eq!((c.first, c.skipped.as_slice(), c.tried), (None, &[1, 3, 5][..], 2));
     }
 }

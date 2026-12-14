@@ -7,6 +7,7 @@
 //! number too (`Seal`'s clock).
 
 use wire::ask::AskParts;
+use wire::change::Steps;
 
 use crate::effect::Reply;
 
@@ -58,6 +59,34 @@ pub struct Ask<'a> {
     pub parts: AskParts<'a>,
 }
 
+/// One call for the judge (DESIGN 2.4, 2.5): its reply token, the numbers
+/// every ask carries (SHAPES 7.5 fields 5 to 8 and 10), and its path's row
+/// steps (field 12's first list). The kernel reads no method and no
+/// argument: they stay with the caller, which finds its call again by the
+/// token a take hands back ([`crate::CallUp`]). `wire`'s ask parts are a
+/// write's alone, so a call's parts are drawn here until its frame reader
+/// draws them (DESIGN 7.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CallAsk<'a> {
+    pub reply: Reply,
+    /// Field 5: the writer's stream.
+    pub stream: u64,
+    /// Field 6: the call's number in its stream.
+    pub number: u64,
+    /// Field 7: the writer's lowest unanswered number.
+    pub floor: u64,
+    /// Field 8: the copy number, 0 for a first send.
+    pub copy: u64,
+    /// Field 10: the number before.
+    pub before: u64,
+    /// Field 12: the path's row steps, never empty: a call with none is a
+    /// root call, which no group's kernel takes. A list not yet walked:
+    /// the judge reads the slot and the partition's name from the list's
+    /// next step, so that step must be the first. A list any step of
+    /// which was walked is the caller's fault, and the door panics on it.
+    pub rows: Steps<'a>,
+}
+
 /// One input to a group, through [`crate::Group::step`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Input<'a> {
@@ -65,10 +94,20 @@ pub enum Input<'a> {
     /// hashed first, then their key index entries touched, then both cache
     /// lines of their places, each pass over all the asks before the next,
     /// so the cache misses overlap (DESIGN 0 pick 3, 5.6 and B5's row).
-    /// Then each is judged in order at the log end.
+    /// Then each is judged in order at the log end. One that names the
+    /// slot leader's own stream, as a call that does, is left out: only a
+    /// hand-in's write goes in that stream (`hand.rs`).
     Asks(&'a [Ask<'a>]),
-    /// E3: the writes a handler handed down, as SHAPES 10.2's bytes. Stage
-    /// D.
+    /// E2: one call that reached this copy, which leads, judged at the log
+    /// end as an ask is: a repeat, a `gap`, or its take, which puts the
+    /// take record in the open batch (`calls.rs`). A caller steps it
+    /// between two steps of `Asks`, in arrival order.
+    Call(CallAsk<'a>),
+    /// E3: one hand-in, as SHAPES 10.2's bytes: what one turn of a call's
+    /// handler handed down, its writes to this group and how the turn
+    /// ended (`hand.rs`). The kernel reads the bytes strictly before it
+    /// changes anything. A caller steps a server's hand-ins in the order
+    /// its main thread handed them down.
     HandIn(&'a [u8]),
     /// E5: close the open batch, stamped with this clock as writer time.
     Seal { clock: u64 },

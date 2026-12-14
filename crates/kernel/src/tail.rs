@@ -12,7 +12,10 @@
 //!   term, how many tail rows it holds, and its writer time.
 //! - **Rests**, a small list: answers with no record of their own (a first
 //!   send's refusal, a `skipped`, a repeat whose kept answer has not
-//!   committed), each with what it rests on.
+//!   committed), each with what it rests on. A handed-in write's answer
+//!   that waits is always a rest, also when its record was taken: the rest
+//!   holds the write's number in its run, and the tail row no reply
+//!   (`hand.rs`).
 //!
 //! **What an answer rests on** is one number: an entry's index, or a local
 //! batch number tagged with [`BATCH`], the top bit, while its batch has no
@@ -39,7 +42,7 @@ use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
 use rule::rule;
-use wire::num::{ix, ix64};
+use wire::num::{ix, ix64, len64};
 use wire::Version;
 
 use crate::effect::{Answer, Effects, Reply};
@@ -78,6 +81,10 @@ pub(crate) enum Kind {
     /// A resend's refusal, logged with its code (`client-sessions.7`), or
     /// a deriver's marked write's on any copy (`srchi-marks.6`).
     Refusal(u8),
+    /// A call taken: the take record, an outcome with no change
+    /// (`stream-numbers.5`). It names no place and no answer waits on it:
+    /// a call's answer is its run's (`calls.rs`).
+    Call,
     /// A deriver's bare mark: no key, no place and no change, only its
     /// slot and numbers (`srchi-marks.12`).
     Mark,
@@ -119,13 +126,16 @@ pub(crate) struct Row {
 impl Row {
     /// The answer this record gives the ask that made it.
     fn answer(&self, reply: Reply, copy: u64) -> Answer {
-        let (code, version, current) = match self.kind {
-            Kind::Update(_) | Kind::Remove | Kind::Nothing => (0, Some(self.version), None),
-            Kind::Refusal(code) => (code, None, (code == CONFLICT).then_some(self.version)),
+        let (code, version, current, skipped) = match self.kind {
+            Kind::Update(_) | Kind::Remove | Kind::Nothing => (0, Some(self.version), None, false),
+            Kind::Refusal(code) => (code, None, (code == CONFLICT).then_some(self.version), false),
+            // A take record's row holds no reply, so no ask is answered
+            // from it; a repeat of its call is told `skipped`.
+            Kind::Call => (0, None, None, true),
             // Done, with no version: a bare mark changes no row.
-            Kind::Mark => (0, None, None),
+            Kind::Mark => (0, None, None, false),
         };
-        Answer { reply, copy, code, version, current, skipped: false, server: None }
+        Answer { reply, copy, code, version, current, skipped, server: None }
     }
 }
 
@@ -148,12 +158,18 @@ pub(crate) struct Batch {
 
 /// An answer with no record of its own, what it rests on (an entry's
 /// index, or a batch's number tagged with [`BATCH`]), and how many tail
-/// rows were pushed before it, so it goes in the order judged.
+/// rows were pushed before it, so it goes in the order judged. `call`: it
+/// answers a copy of a call or a handed-in write, which a dropped batch
+/// answers `unknown`, not with the transfer's target (DESIGN 2.7). `hand`:
+/// the write's number in its run when it answers a handed-in write, which
+/// is 1 or more, else 0.
 #[derive(Clone, Copy, Debug)]
 struct Rest {
     on: u64,
     after: u64,
     answer: Answer,
+    call: bool,
+    hand: u64,
 }
 
 /// The tail of one group.
@@ -220,6 +236,8 @@ impl Tail {
             Kind::Update(_) | Kind::Remove | Kind::Nothing | Kind::Mark => {
                 rule!("writer-judging.10", true, off = false)
             }
+            // A take record comes by `push_call`: no answer is its own.
+            Kind::Call => panic!("kernel: a take record's tail row has no answer of its own to wait or go"),
         };
         if waits {
             row.reply = Some((reply, copy));
@@ -232,24 +250,71 @@ impl Tail {
         touch!(self, tail, size::<Row>());
     }
 
+    /// Takes the tail row of a take record just put in the open batch
+    /// (`calls.rs`). No answer waits on it and none goes: a call's answer
+    /// is its run's.
+    pub(crate) fn push_call(&mut self, row: Row) {
+        self.rows.push_back(row);
+        self.pushed += 1;
+        touch!(self, tail, size::<Row>());
+    }
+
     /// Sends an answer that rests on the log end it was judged on (DESIGN
     /// 2.5): the open batch if it holds records (`open` of them), else the
-    /// newest batch not yet committed, else it goes at once.
-    pub(crate) fn rest(&mut self, answer: Answer, open: u32, fx: &mut Effects) {
+    /// newest batch not yet committed, else it goes at once. `call`: it
+    /// answers a copy of a call.
+    pub(crate) fn rest(&mut self, answer: Answer, open: u32, call: bool, fx: &mut Effects) {
         if open > 0 {
-            self.hold(answer, self.open_mark());
+            self.hold(answer, self.open_mark(), call);
             return;
         }
         match self.batches.back() {
-            Some(b) if !committed(b, self.commit) => self.hold(answer, BATCH | b.number),
+            Some(b) if !committed(b, self.commit) => self.hold(answer, BATCH | b.number, call),
             _ => fx.answers.push(answer),
         }
     }
 
     /// Keeps an answer waiting until what `on` names has committed.
-    pub(crate) fn hold(&mut self, answer: Answer, on: u64) {
-        self.rests.push(Rest { on, after: self.pushed, answer });
+    /// `call`: it answers a copy of a call.
+    pub(crate) fn hold(&mut self, answer: Answer, on: u64, call: bool) {
+        self.rests.push(Rest { on, after: self.pushed, answer, call, hand: 0 });
         touch!(self, rests, 0);
+    }
+
+    /// Where the answers that wait stand: how many rests there are, and
+    /// how many tail rows were ever pushed. [`Tail::hand`] reads what the
+    /// judge left waiting since.
+    pub(crate) fn stand(&self) -> (u64, u64) {
+        (len64(&self.rests), self.pushed)
+    }
+
+    /// The answer the judge left waiting since `stand`, if it left one,
+    /// is a handed-in write's, numbered `hand` in its run (`hand.rs`). A
+    /// rest becomes a handed-in write's. A record's own answer leaves its
+    /// tail row and waits as a rest on the open batch, where the record
+    /// is, right after that row in the order judged. So a commit sends it
+    /// with its number, and a drop answers it `unknown`.
+    pub(crate) fn hand(&mut self, stand: (u64, u64), hand: u64) {
+        let (rests, pushed) = stand;
+        if self.pushed > pushed {
+            let on = self.open_mark();
+            let Some(r) = self.rows.back_mut() else { return };
+            if let Some((reply, copy)) = r.reply.take() {
+                let answer = r.answer(reply, copy);
+                self.rests.push(Rest { on, after: self.pushed, answer, call: true, hand });
+                touch!(self, rests, 0);
+            }
+        } else if let Some(r) = self.rests.get_mut(ix64(rests)) {
+            r.call = true;
+            r.hand = hand;
+        }
+    }
+
+    /// Whether what `on` names has committed: an entry's index, or a
+    /// batch's number as a rest names it. A running call asks it of its
+    /// newest record (`calls.rs`).
+    pub(crate) fn due(&self, on: u64) -> bool {
+        due(&self.batches, self.commit, self.open, on)
     }
 
     /// The batch row of local number `n`, if the tail still holds it.
@@ -303,7 +368,7 @@ impl Tail {
                 let r = rests[read];
                 read += 1;
                 if due(batches, commit, open, r.on) {
-                    fx.answers.push(r.answer);
+                    fx.give(r.answer, r.hand);
                 } else {
                     rests[kept] = r;
                     kept += 1;
@@ -385,20 +450,21 @@ impl Tail {
     }
 
     /// Each answer waiting, on a record not yet committed or as a rest, in
-    /// the order judged.
-    pub(crate) fn waiting(&self, f: &mut dyn FnMut(Answer)) {
+    /// the order judged, with its number in the run when it answers a
+    /// handed-in write, else 0.
+    pub(crate) fn waiting(&self, f: &mut dyn FnMut(Answer, u64)) {
         let mut rests = self.rests.iter().peekable();
         for (r, k) in self.rows.range(ix(self.done_rows)..).zip(self.done_rows..) {
             let g = self.popped + u64::from(k);
             while let Some(rest) = rests.next_if(|rest| rest.after <= g) {
-                f(rest.answer);
+                f(rest.answer, rest.hand);
             }
             if let Some((reply, copy)) = r.reply {
-                f(r.answer(reply, copy));
+                f(r.answer(reply, copy), 0);
             }
         }
         for rest in rests {
-            f(rest.answer);
+            f(rest.answer, rest.hand);
         }
     }
 
@@ -471,14 +537,16 @@ impl Tail {
 
     /// E5: Raft dropped the newest batch sealed, which waits for its place
     /// in the log (`writer-judging.11`). Each answer that rests on it or on
-    /// the open batch, a record's or a rest's, goes to `gone`; each other
+    /// the open batch, a record's or a rest's, goes to `gone`, with whether
+    /// it answers a copy of a call or a handed-in write, and its number in
+    /// the run when it answers a handed-in write, else 0; each other
     /// answer waiting is kept as a rest on its entry's index; both in the
     /// order judged. So no rest names a batch's number after the drop.
     /// Gives the batch dropped.
     ///
     /// # Panics
     /// When no batch sealed waits for its place in the log.
-    pub(crate) fn drop_answers(&mut self, gone: &mut dyn FnMut(Answer)) -> Batch {
+    pub(crate) fn drop_answers(&mut self, gone: &mut dyn FnMut(Answer, bool, u64)) -> Batch {
         let dropped = match self.batches.back() {
             Some(&b) if b.index == 0 => b,
             _ => panic!("kernel: a proposal is dropped, and no batch sealed here waits for its place in the log"),
@@ -489,15 +557,15 @@ impl Tail {
         let after = *popped + u64::from(batches.iter().map(|b| b.rows).sum::<u32>() - dropped.rows);
         core::mem::swap(rests, spare);
         rests.clear();
-        let mut place = |answer: Answer, on: u64| {
+        let mut place = |answer: Answer, on: u64, call: bool, hand: u64| {
             let n = on & !BATCH;
             if on & BATCH != 0 && n >= dropped.number {
-                gone(answer);
+                gone(answer, call, hand);
             } else {
                 // An entry's index, or the index of the batch it names: a
                 // batch gone from the tail has applied, so it is due.
                 let on = if on & BATCH == 0 { on } else { batch(batches, n).map_or(0, |b| b.index) };
-                rests.push(Rest { on, after, answer });
+                rests.push(Rest { on, after, answer, call, hand });
             }
         };
         let mut old = spare.iter().peekable();
@@ -508,7 +576,7 @@ impl Tail {
         for (r, k) in rows.range_mut(ix(*done_rows)..).zip(*done_rows..) {
             let g = *popped + u64::from(k);
             while let Some(rest) = old.next_if(|rest| rest.after <= g) {
-                place(rest.answer, rest.on);
+                place(rest.answer, rest.on, rest.call, rest.hand);
             }
             while left == 0 && at < batches.len() {
                 at += 1;
@@ -521,12 +589,14 @@ impl Tail {
                 }
                 None => BATCH | *open,
             };
+            // A record's own answer is a plain write's: a take record's
+            // row holds none, and a handed-in write's waits as a rest.
             if let Some((reply, copy)) = r.reply.take() {
-                place(r.answer(reply, copy), on);
+                place(r.answer(reply, copy), on, false, 0);
             }
         }
         for rest in old {
-            place(rest.answer, rest.on);
+            place(rest.answer, rest.on, rest.call, rest.hand);
         }
         spare.clear();
         dropped
