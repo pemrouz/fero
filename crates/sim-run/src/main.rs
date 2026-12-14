@@ -1021,9 +1021,10 @@ fn lead_cover(args: &[String]) -> ExitCode {
     } else {
         println!("FAIL lead sweep {oname}: {seeds} seeds, {red} red{dial}{wor}{on}");
     }
-    // No call judged a repeat (the stage-D reading's point 3), and no copy
-    // of a call a leader took among them (the frame's (m)), read where the
-    // shards count them.
+    // No copy of a call a leader took judged a repeat (the stage-D reading's
+    // point 3 as written again, V5-52; the frame's (m) and (p)), with both
+    // counts read where the shards count them. The first count judges
+    // nothing.
     let whole = whole && (!repeats_read(core, wo) || repeats_good(&by, &oname, seeds));
     if sweep_only {
         return if whole { ExitCode::SUCCESS } else { ExitCode::from(1) };
@@ -2678,6 +2679,13 @@ mod tests {
         assert_eq!(order_gaps(&by, "ka-c0", true), Vec::<String>::new());
         by.remove("calls");
         assert_eq!(order_gaps(&by, "kag-c0", false), Vec::<String>::new());
+        // The edge: one pair broken after a definite answer is a gap.
+        let mut by = BTreeMap::new();
+        read_shard("order calls definite 1 unknown 0 pairs 50 first-definite 8@30 first-unknown none\n", &mut by);
+        assert_eq!(
+            order_gaps(&by, "kag-c0", false),
+            ["calls has 1 pairs broken after a definite answer, and kag-c0 is under test"]
+        );
     }
 
     #[test]
