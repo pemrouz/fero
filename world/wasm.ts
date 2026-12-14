@@ -123,6 +123,7 @@ interface Exports {
   full_replay(servers: number, lo: number, hi: number, server: number, every: number, ringCap: number, first: number, lives: number, len: number): number
   full_replay_at(): number
   full_replay_lines(servers: number, lo: number, hi: number, server: number, every: number, ringCap: number, life: number, len: number): number
+  full_replay_sent(servers: number, lo: number, hi: number, server: number, every: number, ringCap: number, life: number, len: number): number
   full_rot(config: number, server: number): void
   full_cut(len: number): number
   full_committed(len: number, group: number, from: number): number
@@ -319,6 +320,17 @@ export class Sim {
    */
   replayLines(run: RunInfo, server: number, life: number, bytes: Uint8Array): Uint8Array | string {
     const n = this.x.full_replay_lines(CONFIG[run.config].servers, lo(run.seed), hi(run.seed), server, run.every ?? 1, run.ringCap ?? CONFIG[run.config].ringCap ?? 0, life, this.input(bytes))
+    const out = this.output()
+    return n !== 0 ? new TextDecoder().decode(out) : out.slice()
+  }
+  /**
+   * R7's (spec/RECORDER.md 2.10, as built at R7): one life's tape replayed, `bytes` that tape then
+   * the server's journal in `full_trace`'s layout, and its sent view, copied: for each input the
+   * frames Node handed out and the batches it proposed; or the text of the first difference. A
+   * fault in Node traps: read `replayAt` then.
+   */
+  replaySent(run: RunInfo, server: number, life: number, bytes: Uint8Array): Uint8Array | string {
+    const n = this.x.full_replay_sent(CONFIG[run.config].servers, lo(run.seed), hi(run.seed), server, run.every ?? 1, run.ringCap ?? CONFIG[run.config].ringCap ?? 0, life, this.input(bytes))
     const out = this.output()
     return n !== 0 ? new TextDecoder().decode(out) : out.slice()
   }

@@ -24,6 +24,12 @@
 //! can also give its line view ([`replay_lines`]): for each line call, what
 //! Node gave the main thread, so the runner can run a method call's handler
 //! again on what the replayed kernel hands up.
+//!
+//! Since R7 (spec/RECORDER.md 2.10, as built at R7) it can give its sent
+//! view instead ([`replay_sent`]): for each input, the frames Node handed
+//! out and the batches it proposed, the effects a trace never stores, so
+//! the viewer can follow a write through its seal, its `ANSWER` and its
+//! `DELTA`s.
 
 use alloc::format;
 use alloc::string::String;
@@ -109,7 +115,49 @@ pub fn replay_lines(
     assert!(o.every > 0 && life > 0, "replay: every is 1 or more, and lives count from 1");
     let rows = read_rows(journal)?;
     view.clear();
-    replay_life(o, life, tape, &rows, at, Some(view)).map_err(|e| format!("life {life}: {e}"))
+    replay_life(o, life, tape, &rows, at, Some(View::Lines(view))).map_err(|e| format!("life {life}: {e}"))
+}
+
+/// A sent view's record of a frame: `u8` 1, the input's `u32` number, the
+/// link `u32`, then the frame's `u32` length and its bytes.
+pub const SENT_FRAME: u8 = 1;
+
+/// A sent view's record of a batch proposed: `u8` 2, the input's `u32`
+/// number, the resource id's 16 bytes, the group `u16`, then the batch's
+/// `u32` length and its bytes.
+pub const SENT_BATCH: u8 = 2;
+
+/// Replays one life's tape, life `life`, as [`replay_server`] does, and
+/// puts its sent view into `view`: for each input, in the tape's order,
+/// each frame Node handed out ([`SENT_FRAME`]), then each batch it
+/// proposed to a group's Raft ([`SENT_BATCH`]). Numbers are little-endian.
+/// Gives the inputs replayed when the life replays the same.
+///
+/// # Errors
+/// As [`replay_server`]'s, for this life.
+///
+/// # Panics
+/// Where Node panics: a fault. `at` then says where.
+pub fn replay_sent(
+    o: &Opts,
+    life: u32,
+    tape: &[u8],
+    journal: &[u8],
+    at: &mut At,
+    view: &mut Vec<u8>,
+) -> Result<u64, String> {
+    assert!(o.every > 0 && life > 0, "replay: every is 1 or more, and lives count from 1");
+    let rows = read_rows(journal)?;
+    view.clear();
+    replay_life(o, life, tape, &rows, at, Some(View::Sent(view))).map_err(|e| format!("life {life}: {e}"))
+}
+
+/// What a replay of one life puts in a view as it goes.
+enum View<'v> {
+    /// R9's line view ([`replay_lines`]).
+    Lines(&'v mut Vec<u8>),
+    /// R7's sent view ([`replay_sent`]).
+    Sent(&'v mut Vec<u8>),
 }
 
 /// The journal's rows, one segment a life, by chain number. Their bodies
@@ -189,7 +237,7 @@ fn replay_life(
     t: &[u8],
     rows: &Rows<'_>,
     at: &mut At,
-    mut view: Option<&mut Vec<u8>>,
+    mut view: Option<View<'_>>,
 ) -> Result<u64, String> {
     let read = tape::read(t).map_err(|e| format!("the tape does not read at byte {}: {:?}", e.at, e.why))?;
     if read.torn != 0 {
@@ -276,8 +324,10 @@ fn replay_life(
         };
         *at = [u64::from(life), n, e, u64::from(k)];
         node.step(input, &mut mine, &mut out);
-        if let Some(v) = view.as_deref_mut() {
-            line_record(v, k, n, out.line, &room);
+        match view.as_mut() {
+            Some(View::Lines(v)) => line_record(v, k, n, out.line, &room),
+            Some(View::Sent(v)) => sent_records(v, n, &out),
+            None => {}
         }
         let gained = &mine.buf[pos..];
         let said = format!("differs at input {n} (event {e}, kind {k})");
@@ -312,6 +362,29 @@ fn line_record(view: &mut Vec<u8>, k: u8, n: u64, line: u64, room: &[u8]) {
     }
 }
 
+/// The records of a sent view (see [`replay_sent`]) for input `n`: each
+/// frame Node handed out, then each batch it proposed.
+fn sent_records(view: &mut Vec<u8>, n: u64, out: &NodeOut) {
+    let n = u32::try_from(n).expect("a life's inputs fit 32 bits").to_le_bytes();
+    let bytes = |view: &mut Vec<u8>, b: &[u8]| {
+        view.extend_from_slice(&u32::try_from(b.len()).expect("a frame or a batch fits 32 bits").to_le_bytes());
+        view.extend_from_slice(b);
+    };
+    for (link, frame) in &out.frames {
+        view.push(SENT_FRAME);
+        view.extend_from_slice(&n);
+        view.extend_from_slice(&link.to_le_bytes());
+        bytes(view, frame);
+    }
+    for (resource, group, batch) in &out.proposals {
+        view.push(SENT_BATCH);
+        view.extend_from_slice(&n);
+        view.extend_from_slice(resource);
+        view.extend_from_slice(&group.to_le_bytes());
+        bytes(view, batch);
+    }
+}
+
 /// The first `n` bytes of a buffer that only grows: its old bytes stay, as
 /// in the world's, for Node writes each byte it fills.
 fn grown(buf: &mut Vec<u8>, n: u64) -> &mut [u8] {
@@ -325,7 +398,7 @@ fn grown(buf: &mut Vec<u8>, n: u64) -> &mut [u8] {
 mod tests {
     extern crate std;
 
-    use super::{replay_lines, replay_server, At, Opts};
+    use super::{replay_lines, replay_sent, replay_server, At, Opts, SENT_BATCH, SENT_FRAME};
     use crate::exec::Exec;
     use crate::full::{FullConfig, FullWorld};
     use crate::full_client::{run_full_seed, Driver};
@@ -469,6 +542,78 @@ mod tests {
             }
         }
         assert!(calls > 1000 && items > 1000, "{calls} line calls, {items} items");
+    }
+
+    /// R7's sent view (spec/RECORDER.md 2.10, as built at R7): each record
+    /// a whole frame or a batch proposed, its input's number rising within
+    /// the inputs replayed; the life replays the same with it as without;
+    /// and every batch a server's journal keeps is one some server's Node
+    /// proposed, byte for byte.
+    #[test]
+    fn the_sent_view_holds_each_frame_and_each_batch_proposed() {
+        let cfg = FullConfig::BASE;
+        let (mut e, mut d) = world(cfg, false);
+        let (mut frames, mut kept) = (0, 0);
+        for seed in 1..=3 {
+            run_full_seed(&mut e, &mut d, seed);
+            let mut proposed: Vec<Vec<u8>> = Vec::new();
+            let servers = trace(e.world());
+            for (s, (tapes, journal)) in (0..).zip(&servers) {
+                for (life, t) in (1..).zip(tapes) {
+                    let mut at: At = [0; 4];
+                    let mut view = Vec::new();
+                    let o = opts(cfg, seed, s, false);
+                    let n = replay_sent(&o, life, t, journal, &mut at, &mut view)
+                        .unwrap_or_else(|w| panic!("seed {seed} server {s} life {life}: {w}"));
+                    let (whole, _) = replay(&o, life, core::slice::from_ref(t), journal);
+                    assert_eq!(whole, Ok(Ok(n)), "seed {seed} server {s} life {life}: the same inputs");
+                    let (mut i, mut last) = (0, 0);
+                    let word = |i: usize| u32::from_le_bytes(view[i..i + 4].try_into().expect("four bytes"));
+                    while i < view.len() {
+                        let input = word(i + 1);
+                        assert!(
+                            input >= last && u64::from(input) <= n,
+                            "seed {seed} server {s} life {life}: input {input}"
+                        );
+                        last = input;
+                        match view[i] {
+                            SENT_FRAME => {
+                                let len = ix64(u64::from(word(i + 9)));
+                                let f = &view[i + 13..i + 13 + len];
+                                let body = ix64(u64::from(u32::from_le_bytes(f[4..8].try_into().expect("four bytes"))));
+                                assert_eq!((f[0], f.len()), (0xf5, 12 + body), "a whole frame");
+                                frames += 1;
+                                i += 13 + len;
+                            }
+                            SENT_BATCH => {
+                                let len = ix64(u64::from(word(i + 23)));
+                                proposed.push(view[i + 27..i + 27 + len].to_vec());
+                                i += 27 + len;
+                            }
+                            k => panic!("a record of kind {k}"),
+                        }
+                    }
+                }
+            }
+            for (s, (_, journal)) in (0..).zip(&servers) {
+                let mut r = wire::Reader::new(journal);
+                while !r.is_done() {
+                    r.journal_segment().expect("a segment");
+                    while r.rest().first().is_some_and(|&b| b != wire::file::MAGIC[0]) {
+                        let row = r.journal_row().expect("a row");
+                        if row.kind == kind::BATCH {
+                            assert!(
+                                proposed.iter().any(|p| p == row.body),
+                                "seed {seed} server {s}: chain {} was proposed",
+                                row.chain
+                            );
+                            kept += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(frames > 1000 && kept > 100, "{frames} frames, {kept} batches kept");
     }
 
     /// The fault seed natively (spec/RECORDER.md 2.5 and 2.7, as built at
