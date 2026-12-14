@@ -303,14 +303,14 @@ impl Node {
         let mut msg = core::mem::take(&mut self.msg);
         msg.clear();
         put_answer(&mut msg, said).expect("kernel: an answer fits a message");
-        let from = self.answered.len();
+        let from = len64(&self.answered);
         item(&mut self.answered, ANSWERS, |b| {
             put_u32(b, link);
             put_varint(b, ask);
             put_varint(b, number);
             b.extend_from_slice(&msg);
         });
-        self.hand_marks.push((resource, from, self.answered.len()));
+        self.hand_marks.push((resource, from, len64(&self.answered)));
         self.msg = msg;
     }
 
@@ -380,10 +380,12 @@ impl Node {
         let mut marks = Vec::new();
         let mut at = 0;
         for (resource, from, to) in core::mem::take(&mut self.hand_marks) {
+            let (from, to) = (ix64(from), ix64(to));
             kept.extend_from_slice(&old[at..from]);
             if resource != number {
-                marks.push((resource, kept.len(), kept.len() + (to - from)));
+                let start = len64(&kept);
                 kept.extend_from_slice(&old[from..to]);
+                marks.push((resource, start, len64(&kept)));
             }
             at = to;
         }

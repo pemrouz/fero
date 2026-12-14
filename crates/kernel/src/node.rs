@@ -369,7 +369,7 @@ pub struct Node {
     pub(crate) answered: Vec<u8>,
     /// The kind 9 items in `answered` that answer a run's handed-in
     /// write: its resource, and where it starts and ends there, in order.
-    pub(crate) hand_marks: Vec<(u64, usize, usize)>,
+    pub(crate) hand_marks: Vec<(u64, u64, u64)>,
     /// Each call judged at a group this copy leads and not yet handed up
     /// nor answered: its resource and its whole `ASK` message, by its link
     /// and ask number (since S7a).
