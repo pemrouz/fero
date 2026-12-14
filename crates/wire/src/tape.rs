@@ -43,10 +43,11 @@
 //! entries, as the kernel's door takes them: an entry to apply (one batch at
 //! most), gained (its tail) and dropped (the tail that remains). Gained and
 //! dropped then list the tail's entries that hold no batch, by index and
-//! term, so a replay puts each batch at its index. The other five facts
-//! hold no batch: appended, committed, lost, cut, and the leader known
-//! (code 8, since S3c), which says who this copy now knows leads and in
-//! which term.
+//! term, so a replay puts each batch at its index. The other six facts
+//! hold no batch: appended, committed, lost, cut, the leader known (code
+//! 8, since S3c), which says who this copy now knows leads and in which
+//! term, and a read index (code 9, since S5c), which answers a fresh point
+//! (call 9).
 //!
 //! **A log read** (kind 21, since R1b; RECORDER TE9): what Node feeds
 //! `flow` from a group's log for a reader below the ring, an input from
@@ -141,8 +142,10 @@ pub mod kind {
     pub const SENT: u8 = 20;
     /// A log read below the ring (TE9, since R1b).
     pub const LOG: u8 = 21;
+    /// A fresh point: call 9 (server/DESIGN.md 2.13, since S5c).
+    pub const FRESH: u8 = 22;
     /// The highest kind; every kind from 1 to it is drawn.
-    pub const LAST: u8 = 21;
+    pub const LAST: u8 = 22;
 }
 
 /// A group (SHAPES 2): the resource id, then the group number.
@@ -196,6 +199,9 @@ pub mod fact {
     /// The leader this copy now knows, and the term; no batch. Raft gives
     /// it whenever the copy's leader or term changes (SHAPES 10.4).
     pub const LEADER: u8 = 8;
+    /// A read index Raft gave this copy, and the fresh point it answers
+    /// as the target; no batch (server/DESIGN.md 2.13, since S5c).
+    pub const READ: u8 = 9;
 }
 
 /// A log read's form (SHAPES 10.4, kind 21).
@@ -324,7 +330,7 @@ pub enum Event<'a> {
     Raft {
         /// The group the fact is about.
         group: Group,
-        /// The fact's code, 1 to 8 ([`fact`]).
+        /// The fact's code, 1 to 9 ([`fact`]).
         fact: u8,
         /// Its index; 0 when the fact has none.
         index: u64,
@@ -383,6 +389,11 @@ pub enum Event<'a> {
         /// first chain number of 0 for an entry that holds none.
         entry: Pointer,
     },
+    /// Kind 22: a fresh point (call 9), by the resource's number.
+    Fresh {
+        /// The resource's number.
+        resource: u64,
+    },
 }
 
 /// Why tape bytes were refused.
@@ -411,10 +422,10 @@ pub enum Bad {
     /// A journal pointer with a count of 0 outside a Raft fact, or one of
     /// count 0 with a first chain number other than 0.
     EmptyPointer,
-    /// A Raft fact whose code is not 1 to 8; a number the fact has not
+    /// A Raft fact whose code is not 1 to 9; a number the fact has not
     /// ([`fact_numbers`]) other than 0, a target past [`MOST_TARGET`], or an
     /// empty tail's index other than 0; one that holds no batch (appended,
-    /// committed, lost, cut, the leader known) with entries; an entry to apply with more than
+    /// committed, lost, cut, the leader known, a read index) with entries; an entry to apply with more than
     /// one; or a tail's entries with no batch out of order or outside the
     /// tail.
     Fact,
@@ -493,7 +504,7 @@ fn put_pointer(out: &mut Vec<u8>, p: &Pointer) {
 
 /// Whether a Raft fact carries entries, as the kernel's door takes them
 /// (SHAPES 10.4): an entry to apply, a gained leader's tail, and the tail
-/// that remains after a drop. The other five facts' pointer has a count
+/// that remains after a drop. The other six facts' pointer has a count
 /// of 0.
 #[must_use]
 pub const fn fact_has_entries(code: u8) -> bool {
@@ -508,7 +519,9 @@ pub const fn fact_has_entries(code: u8) -> bool {
 /// names it, the server's number plus one, 0 for no transfer, so at most
 /// 2^32 ([`MOST_TARGET`]); lost none; the leader known its term and its
 /// target, the leader this copy now knows, as Raft names it too, 0 for
-/// none. A number a fact has not is 0, and so is a tail's index when the
+/// none; a read index its index and, as its target, the number of the
+/// fresh point it answers (server/DESIGN.md 2.13), which a life keeps below
+/// 2^32 too. A number a fact has not is 0, and so is a tail's index when the
 /// tail is empty.
 #[must_use]
 pub const fn fact_numbers(code: u8) -> [bool; 3] {
@@ -517,6 +530,7 @@ pub const fn fact_numbers(code: u8) -> [bool; 3] {
         fact::COMMITTED | fact::CUT => [true, false, false],
         fact::DROPPED => [true, false, true],
         fact::LEADER => [false, true, true],
+        fact::READ => [true, false, true],
         _ => [false, false, false],
     }
 }
@@ -636,6 +650,7 @@ impl Event<'_> {
             Event::Sub { .. } => kind::SUB,
             Event::Sent { .. } => kind::SENT,
             Event::LogFrom { .. } | Event::Past { .. } => kind::LOG,
+            Event::Fresh { .. } => kind::FRESH,
         }
     }
 
@@ -661,6 +676,7 @@ impl Event<'_> {
                 1 + v(n) + n + len64(options)
             }
             Event::Close { resource } => 1 + v(*resource),
+            Event::Fresh { resource } => v(*resource),
             Event::LinkDown { .. } => 4,
             Event::Take { room } | Event::Drain { room } | Event::Health { room } => v(*room),
             Event::Listen { resource, fields, .. } => v(*resource) + 1 + len64(fields),
@@ -749,6 +765,7 @@ pub fn put_event(out: &mut Vec<u8>, e: &Event<'_>) {
             put_varint(out, *index);
             put_pointer(out, entry);
         }
+        Event::Fresh { resource } => put_varint(out, *resource),
     }
 }
 
@@ -981,7 +998,7 @@ fn body<'a>(k: u8, b: &mut Reader<'a>, keys: &mut Keys) -> Result<Event<'a>, Bad
         kind::RAFT => {
             let group = b.group()?;
             let fact = b.u8()?;
-            if !(fact::APPENDED..=fact::LEADER).contains(&fact) {
+            if !(fact::APPENDED..=fact::READ).contains(&fact) {
                 return Err(Bad::Fact);
             }
             let index = b.varint()?;
@@ -1043,6 +1060,7 @@ fn body<'a>(k: u8, b: &mut Reader<'a>, keys: &mut Keys) -> Result<Event<'a>, Bad
                 _ => return Err(Bad::LogRead),
             }
         }
+        kind::FRESH => Event::Fresh { resource: b.varint()? },
         _ => return Err(Bad::Kind),
     })
 }

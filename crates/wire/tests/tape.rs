@@ -200,7 +200,7 @@ const CASES: &[(&str, Case)] = &[
             no_batch: NO_ENTRY,
         }),
     ),
-    ("bad-tape-raft-fact-9", BadEvent(Bad::Fact)),
+    ("bad-tape-raft-fact-10", BadEvent(Bad::Fact)),
     ("bad-tape-raft-committed-entries", BadEvent(Bad::Fact)),
     ("bad-tape-raft-appended-entries", BadEvent(Bad::Fact)),
     ("bad-tape-raft-apply-two", BadEvent(Bad::Fact)),
@@ -274,6 +274,19 @@ const CASES: &[(&str, Case)] = &[
         }),
     ),
     ("bad-tape-raft-leader-index", BadEvent(Bad::Fact)),
+    (
+        "tape-raft-read",
+        Case::Event(Event::Raft {
+            group: G1,
+            fact: fact::READ,
+            index: 200,
+            term: 0,
+            target: 3,
+            entries: NONE,
+            no_batch: &[],
+        }),
+    ),
+    ("bad-tape-raft-read-term", BadEvent(Bad::Fact)),
     ("bad-tape-raft-leader-target-wide", BadEvent(Bad::Fact)),
     ("bad-tape-raft-leader-entries", BadEvent(Bad::Fact)),
     ("tape-sub", Case::Event(Event::Sub { link: 0, message: &[0x30, 0, 3, 0, 0, 0, 2, 1, 0] })),
@@ -282,6 +295,7 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-sub-verb-0x32", BadEvent(Bad::NotOneMessage)),
     ("bad-tape-sub-length", BadEvent(Bad::NotOneMessage)),
     ("tape-sent", Case::Event(Event::Sent { link: 3, count: 1500 })),
+    ("tape-fresh", Case::Event(Event::Fresh { resource: 300 })),
     (
         "tape-log-from",
         Case::Event(Event::LogFrom { link: 0, sub: 3, first: 120, cut: &[2, 7, 0, 0xac, 0x02, 0x01, 0x08, 5] }),
@@ -299,7 +313,7 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-log-past-two", BadEvent(Bad::LogRead)),
     ("bad-tape-log-past-pointer-first", BadEvent(Bad::EmptyPointer)),
     ("bad-tape-kind-0", BadEvent(Bad::Kind)),
-    ("bad-tape-kind-22", BadEvent(Bad::Kind)),
+    ("bad-tape-kind-23", BadEvent(Bad::Kind)),
     ("bad-tape-trailing", BadEvent(Bad::Trailing)),
     ("bad-tape-length-long", BadEvent(Bad::Field(Refused::LongVarint))),
     (
@@ -419,6 +433,7 @@ mod json {
                 num(index),
                 pointer(entry)
             ),
+            Event::Fresh { resource } => format!("{{\"kind\":\"fresh\",\"resource\":{}}}", num(resource)),
         }
     }
 
@@ -631,6 +646,7 @@ fn one_of_each() -> Vec<Event<'static>> {
         Event::LogFrom { link: u32::MAX, sub: 0, first: 0, cut: &[0] },
         Event::Past { link: 0, sub: 3, index: u64::MAX, entry: Pointer { first: u64::MAX, count: 1 } },
         Event::Past { link: 1, sub: 3, index: 0, entry: NONE },
+        Event::Fresh { resource: u64::MAX },
     ]
 }
 
@@ -815,6 +831,7 @@ fn a_raft_fact_has_only_its_own_numbers() {
         fact::DROPPED,
         fact::CUT,
         fact::LEADER,
+        fact::READ,
     ];
     let has = [
         [true, true, false],
@@ -825,8 +842,9 @@ fn a_raft_fact_has_only_its_own_numbers() {
         [true, false, true],
         [true, false, false],
         [false, true, true],
+        [true, false, true],
     ];
-    assert_eq!(all, [1, 2, 3, 4, 5, 6, 7, 8], "SHAPES 10.4's codes");
+    assert_eq!(all, [1, 2, 3, 4, 5, 6, 7, 8, 9], "SHAPES 10.4's codes");
     for (f, has) in all.into_iter().zip(has) {
         assert_eq!(tape::fact_numbers(f), has, "fact {f}");
         // A tail that holds one batch, so its index may be other than 0.
@@ -848,8 +866,12 @@ fn a_raft_fact_has_only_its_own_numbers() {
     assert_eq!(raft_numbers(fact::LEADER, [0, u64::MAX, most], NONE, &[]), Ok(()));
     assert_eq!(raft_numbers(fact::LEADER, [0, 0, 0], NONE, &[]), Ok(()));
     assert_eq!(raft_numbers(fact::LEADER, [0, 3, most + 1], NONE, &[]), Err(Bad::Fact));
-    // No code past the leader known, nor 0.
-    for f in [0, fact::LEADER + 1, u8::MAX] {
+    // A read index's target is the fresh point it answers.
+    assert_eq!(raft_numbers(fact::READ, [7, 0, 3], NONE, &[]), Ok(()));
+    assert_eq!(raft_numbers(fact::READ, [7, 0, most + 1], NONE, &[]), Err(Bad::Fact));
+    assert_eq!(raft_numbers(fact::READ, [7, 0, 3], Pointer { first: 40, count: 1 }, &[]), Err(Bad::Fact));
+    // No code past a read index, nor 0.
+    for f in [0, fact::READ + 1, u8::MAX] {
         assert_eq!(raft_numbers(f, [0, 0, 0], NONE, &[]), Err(Bad::Fact), "fact {f}");
     }
     for f in [fact::GAINED, fact::DROPPED] {
