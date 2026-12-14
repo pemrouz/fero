@@ -680,10 +680,10 @@ The client registers and renews its lease row (the client page 2.7, `presence-ro
 2. **End**: that writer time + `session.ms` (10 s, *checked: API 9*); it lapses once the writer time this copy would stamp passes it (`writer-time.6`).
 3. **Lapse writer** (`presence-rows.2`): at each `Tick`, a copy leading a `#sessions` group writes each due lapse as an entry, a remove guarded at the version held, so a renew committed first wins *(reasoned)*. A new leader lapses nothing until `election.ms` after its gain (`presence-rows.3`).
 4. **Its stream**: an id given at start, bit 63 clear, never registered; numbers from 1 a slot, the number before the highest answered, so never past the high mark (`stream-numbers.4`); an unanswered remove is made again while due *(reasoned)*.
-5. **A lapse commits** (`client-sessions.5`, `.9`): on applying a lease row's remove, Node feeds every other group it holds a door input naming the session; that group's judge then answers its attempts `unknown`. Fed only from an applied entry. `#sessions`' own groups need none: after its register a session's only attempt there is a renew guarded at a version, which meets `conflict` once the lapse removed the row, and a copy of the register is a repeat, never applied again (`stream-numbers.7`, `.8`) *(reasoned)*. Bit-63 streams have no lease and skip the check *(reasoned)*.
+5. **A lapse commits** (`client-sessions.5`, `.9`; V5-54): on applying a lease row's remove, Node feeds every other group it holds a door input naming the session. Fed only from an applied entry, so only from a committed lapse. The group's judge leaves the session's attempts it took as they are: each is answered as any other. The first time a leader of the group meets an attempt of a fed session that is not a repeat, while its log holds no end of that session, it ends the session in the group's own log: it refuses that attempt `lapsed` and logs the refusal, first send or not (SHAPES 5.2, an outcome with no change, code 60). Every copy that applies the entry, or replays it, knows the session ended, and its judge refuses each later attempt of the session `lapsed`, after the repeat check and before the gap check (`stream-numbers.6`), so the old session's numbers never meet `gap`. A `lapsed` answer goes once the end has committed. The client tells no write `unknown` at a lapse: it waits for each one's answer (the client page 2.7). `#sessions`' own groups need none: after its register a session's only attempt there is a renew guarded at a version, which meets `conflict` once the lapse removed the row, and a copy of the register is a repeat, never applied again (`stream-numbers.7`, `.8`) *(reasoned)*. Bit-63 streams have no lease and skip the check *(reasoned)*.
 6. **Run streams and the slot leader's stream** (`stream-numbers.15`, `.12`) are neither a session nor bit 63. `client-sessions.5` binds an attempt to "its session", and `stream-numbers.1` counts a run and a server's own code as writers beside a session, so which lease binds them is open (7.2).
 
-The door input and the judge's check are a kernel step (S0.2). **Gates**: the owed client model and `#sessions` majority model (slices.json); if the first fails, a leader waits for `#sessions`' commit (a kernel change); if the second, only the client's send changes. *The client model's lapse part failed (2026-12-14, [models/client](../models/client/README.md), "Results of the lapse part"), and the change named here does not mend it: a write read before the lapse commits is still taken after it, once the server's copy has applied the point it read. S5b waits on the owner's [card 0015](../spec/cards/0015-session-lapse-writes.md).*
+The door input, the end entry and the judge's check are a kernel step (S0.2). **Gates**: the client model's lapse part, on this design, and the owed `#sessions` majority model (slices.json); if the second fails, only the client's send changes. *The client model's lapse part failed on the design first drawn here, where the group answered `unknown` at the feed, and the change this page named for it, a leader that waits for `#sessions`' commit, did not mend it: a write read before the lapse commits is still taken after it, and after its client was told (2026-12-14, [models/client](../models/client/README.md), "Results of the lapse part"). The owner chose each group's own end ([card 0015](../spec/cards/0015-session-lapse-writes.md), V5-54), drawn in item 5.*
 
 ### 2.13 A fresh point: a group's read index
 
@@ -782,7 +782,7 @@ A catch counts only on a seed green with no plant *(checked: the model's page)*.
 | N9 | `links.2` | `link.rs`: other project's `HELLO` taken | `base`, scripted | N-link; `world` |
 | N10 | `links.3` | `link.rs`: a failed frame goes on | `base`, flipped byte | N-frame; `frames` |
 | N11 | `links.5` | `link.rs`: a form with one meaning kept as sent | `base`, a long `varint`; from B11 a whole `i32` as a float, and a NaN in another form | N-frame; `frames` |
-| N12 | `client-sessions.5` | the judge (asked), `sessions.rs`: attempt taken | `lapse` | N-sessions; `after-lapse` |
+| N12 | `client-sessions.5` | the judge (asked), `sessions.rs`: an ended session's attempt taken, or no end written | `lapse` | N-sessions; `after-lapse` |
 | N13 | `client-sessions.9` | `sessions.rs`: fed at the lease's end | `lapse` | N-sessions; `after-lapse` |
 | N14 | `presence-rows.2` | `sessions.rs`: fed with no entry | `lapse` | N-sessions; `lapse-writer` |
 | N15 | `presence-rows.3` | `sessions.rs`: no wait | `leader`, `#sessions`' | N-sessions; M-lease if reached |
@@ -865,7 +865,7 @@ F-02, F-04, TEST-13 and the total are the client page's (5.1, 5.2); the deriver'
 | `text-key` | two servers' app outputs byte-equal, unordered ones as sets (ROWSTORE 7) |
 | `run-writes` | every write a run made committed once before `done` or `threw`; *at S7a* as 2.9 draws it, as built at S7; *at S7b* its own writes too |
 | `call-ends` | *from S7a:* each call of `methods` ends, with its handler's value or its throw (2.9, as built at S7); *from S7b,* a `spread` told done ended after its own write (2.9, as built at S7b) |
-| `after-lapse` | no attempt commits after its session's lapse; `unknown` for it only after |
+| `after-lapse` | no attempt commits in a group after that group's end of its session; no attempt told `lapsed` is ever in its group's committed log; `lapsed` only after the lapse committed in `#sessions` (V5-54) |
 | `lapse-writer` | each lapse one entry; a session paused past `session.ms` + `election.ms` lapses |
 | `finish` | at the end: asks answered, runs ended, promises settled, copies at one index |
 | reused | the model's `raft`, `rows`, `positions`; `judge`, `answers`, `calls`, `streams`, `order` if fed (7.2), never a plant's only catch. *At S4a* only `raft`: `rows` and `positions` read the plain model's fold, which this world does not run; `finish` stands in for `rows`, and nothing yet for `positions` (2.1, the monitors; 7.2) |
@@ -919,7 +919,7 @@ DESIGN 5.4's twelve; the client page's are 18 to 21, the recorder page's 22 to 2
 | S4b | Its TypeScript half: `world/run.ts`, the `Line` over WASM, the client endpoints | gates 16, 17 | 400; *reread at S4a's third fix round*, about 1,000; *built*, 1,856 (below) | S4a; the client page's C4 |
 | S5 | The turn and the open; J5 to J11, J13 | J-turn, J-open; counted pins | 700; *built*, 1,318 (below) | S4 |
 | S5a | Own asks, kind 9 (E1, E4), on the life's session id; a bare mark routed by the slot it carries (2.5, step 3) | own asks on `base` | 300 | S5; the client page's C4 (an id, not a committed lease: its pick 13) |
-| S5b | `#sessions`' leader half; a life's register and renew (pick 14); N12 to N16 | N-sessions; `lapse` | 400 | S5a; the client page's C7; the kernel's lapse step; the two owed models |
+| S5b | `#sessions`' leader half; a life's register and renew (pick 14); N12 to N16 | N-sessions; `lapse` | 400 | S5a; the client page's C7; the kernel's lapse step; the client model's lapse part on V5-54 and the owed `#sessions` majority model |
 | S6 | The backing, calls 6, 7 | J-backing; `text-key` | 600 | `data` 5 on a passed Runtime; the kernel's kind 8 (pick 24) |
 | S7 | The method; J1 to J4, J12 | J-run; `methods` | 800; *reread at its picks*, about 2,500, so built as S7a and S7b (2.9, as built at S7) | S5a; D1, D2 (D3); card 0009 |
 | S7a | A path call on its leader: Node's calls, kind 2, hand-ins in call 1, kind 9 numbered; the run, its writes to its group, its end, its throw, a loss; J1, J2 | N-call, J-run; `methods` | about 1,500 | S5a; stage D (merged) |
@@ -957,7 +957,7 @@ S3 is built in two parts (2.5, as built at S3a). **S3a**: Node's types, the tape
 2. **App code awaits something not fero's**: replay breaks; `finish` and TEST-02 see it.
 3. **`Exec::step` moves P2's or the model's bytes**: gates 5, 6. **Two pages share `client/`**: gate 14 and the J tables run on a change to either.
 4. **Stand-ins**: `NodeIn::Raft` and tape kind 18, DESIGN pick 1's exception, count in slice 1's stand-in count, 0 at its end (BUILD 3.2 guard 3).
-5. **A lapse applied late on a restart**: the owed client model judges it (2.12).
+5. **A lapse applied late on a restart**: the client model found that it let a group take a write its client was told `unknown`; each group's own end of the session closes it (2.12, V5-54).
 
 ### 7.2 Open points (the builder's, a line each in STATUS)
 
