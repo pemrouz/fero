@@ -169,6 +169,8 @@ export class Issuer {
   readonly #queued = new Map<number, number>()
   /** Per source slot, the last record this life ran of it: what a caught-up pass names there. */
   readonly #ran = new Map<number, number>()
+  /** The source slots run since their last caught-up pass: the next caught-up pass covers them. */
+  readonly #behind = new Set<number>()
   /** Whether the reader was caught up when the last record ran: an out gone idle then gets its bare mark. */
   #caughtUp = false
   #rec: Rec | null = null
@@ -348,9 +350,14 @@ export class Issuer {
    * out with a write open, and once caught up nothing else would name it).
    */
   #idle(out: Out): void {
-    if (this.#stopped !== null || out.open > 0 || !this.#caughtUp) return
+    if (this.#stopped !== null || out.open > 0) return
     const q = this.#ran.get(out.s)
     if (q === undefined) return
+    // Behind, the next caught-up pass covers its slot.
+    if (!this.#caughtUp) {
+      this.#behind.add(out.s)
+      return
+    }
     // Off, no bare marks.
     rule('derive-loop.4', () => { this.#pass(out.s, q, true) })
   }
@@ -390,7 +397,14 @@ export class Issuer {
     // Off, no bare marks.
     rule('derive-loop.4', () => {
       this.#pass(s, q, caughtUp)
-      if (caughtUp) for (const [t, r] of this.#ran) if (t !== s) this.#pass(t, r, true)
+      if (!caughtUp) {
+        this.#behind.add(s)
+        return
+      }
+      // A slot passed caught up needs no pass again until it runs a record or an output goes idle.
+      this.#behind.delete(s)
+      for (const t of this.#behind) this.#pass(t, this.#ran.get(t) as number, true)
+      this.#behind.clear()
     })
   }
 

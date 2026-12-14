@@ -531,6 +531,31 @@ test('caught up, a slot whose write was open at the last pass gets its bare mark
   assert.deepEqual(l.ends, [])
 })
 
+test('a slot whose write is answered while the reader is behind gets its bare mark at the next caught-up pass (derive-loop.4; 2.5)', async () => {
+  const l = await life({ joined: [[1, O0], [2, O1]], manual: true })
+  l.t.set([K0], 1, { from: hookOf(l, 1, 2) })
+  l.iss.end()
+  await go(l.s)
+  const w = l.s.last()
+  const ga = l.s.got.length
+  l.iss.ran(1, 2, true)
+  l.iss.ran(1, 3, true)
+  await go(l.s)
+  assert.ok(!sent(l.s, ga).some((x) => x[1] === O0), 'O0\'s write is open at both passes')
+  // Slot 2 runs behind; the write is answered then.
+  l.iss.ran(2, 5, false)
+  for (const g of l.s.got.slice(ga)) l.s.reply(g, { code: 0 })
+  l.s.reply(w, { code: 0, version: { epoch: 0, seq: 1 } })
+  l.s.flush()
+  await go(l.s)
+  assert.ok(!sent(l.s, ga).some((x) => x[1] === O0), 'behind, no pass yet')
+  const g0 = l.s.got.length
+  l.iss.ran(2, 6, true)
+  await go(l.s)
+  assert.ok(sent(l.s, g0).some((x) => x[0] === 'bare' && x[1] === O0 && x[2] === 3n * 256n + 255n), 'caught up, slot 1 is passed again')
+  assert.deepEqual(l.ends, [])
+})
+
 test('behind, an idle joined slot gets a bare mark only once 64 records have run since its last (derive-loop.4; pick 9)', async () => {
   const l = await life({ joined: [[1, O0]] })
   for (let q = 1; q < BARE_EVERY; q++) l.iss.ran(1, q, false)
