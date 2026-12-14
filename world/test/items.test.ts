@@ -5,6 +5,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Writer } from '../../client/src/codec/num.ts'
 import { putPosition } from '../../client/src/codec/version.ts'
+import { RETRY } from '../../client/src/codec/flow.ts'
 import { BATCH, ENDED, LEADERSHIP, NOTICES, OPENED, readItems } from '../items.ts'
 
 const ID = Uint8Array.from({ length: 16 }, (_, k) => k + 1)
@@ -75,4 +76,6 @@ test('what does not read is refused by name', () => {
   // A batch and an end that do not read.
   refused(take([BATCH, body((w) => { w.varint(1); w.raw(ID); w.u16(0); w.u8(0) })]), /its body does not read/)
   refused(take([ENDED, body((w) => { w.varint(1); w.u8(0) })]), /its body does not read/)
+  // An item's sub number and its END body's must name one subscription.
+  refused(take([ENDED, body((w) => { w.varint(4); w.varint(5); w.u8(RETRY) })]), /sub 4 with an END body for sub 5/)
 })
