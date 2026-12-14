@@ -7,13 +7,15 @@
 // driver's scripted clients, whose seed lines must equal `sim-run full`'s.
 //
 //   node world/run.ts [--config base[,solo]] [--seeds a..b] [--shard i/n] [--clients typescript|rust] [--readers]
-//                     [--every <n|off>] [--keep <dir>] [--digests]
+//                     [--every <n|off>] [--again] [--keep <dir>] [--digests]
 //       each seed's line, then `ok world: <config> seeds <a>..<b>, <n> green, <clients> clients`;
 //       a red seed stops its configuration: `FAIL world <config> seed <s> tick <t>: <text>`.
 //       Every seed's tapes and journals are read after `finish` by `tape-read` and `tape-calls`
 //       (tape.ts; spec/RECORDER.md 5.1, as built at R4), and a red seed's trace is written to
 //       `--keep`'s folder or else target/world/. `--every` is the tapes' digest spacing, 1 unless
-//       given; `off` records nothing and reads no trace. `--keep` writes every seed's trace, and
+//       given; `off` records nothing and reads no trace. `--again` is TEST-02's check (again.ts):
+//       each seed run twice with another between, and a second process whose lines and trace
+//       digests must be the same; it ends `..., again`. `--keep` writes every seed's trace, and
 //       `--digests` prints `trace <config> <seed> <digest>` after each seed's line.
 //   RULE_OFF=<id>[:rust|:ts] node world/run.ts --plant <config> [--seeds a..b] [...]
 //       each seed with every rule on, then with the rule off, to the first red; a planted seed
@@ -39,6 +41,7 @@ import { KIND, lineOver } from './line.ts'
 import { ANSWERS, BATCH, ENDED, LEADERSHIP, NOTICES, OPENED, readItems } from './items.ts'
 import { ServerApp } from './server-app.ts'
 import { Recorder, type SeedTrace, keepTrace, tapeLine, writeTrace } from './tape.ts'
+import { Again, type First, Second, againOrder, partedText, third } from './again.ts'
 import type { Tally } from './app.ts'
 import type { Endpoint } from './endpoint.ts'
 import { CLIENT_TICK, CONFIG, CONFIGS, type ConfigName, DELIVER, END, PROJECT, ROOT, START, START_MS, Sim, TURN, type WasmModule, loadModule, modulePath } from './wasm.ts'
@@ -63,8 +66,8 @@ export interface Options {
   plant: ConfigName | null
   /** RULE_OFF, read: the id and which halves it switches off. */
   off: { id: string, rust: boolean, ts: boolean } | null
-  /** R4's: the tapes' digest spacing (null: they record nothing), `--keep`'s folder, `--digests`. */
-  every: number | null, keep: string | null, digests: boolean
+  /** R4's: the tapes' digest spacing (null: they record nothing), `--again`, `--keep`'s folder, `--digests`. */
+  every: number | null, again: boolean, keep: string | null, digests: boolean
 }
 
 /** RULE_OFF=<id>[:rust|:ts], read; the id must be the ledger's. */
@@ -84,7 +87,7 @@ export const ledgerIds = (): Set<string> => {
 
 /** The command's options, read; a Usage when they do not read. */
 export const readArgs = (argv: readonly string[], env: Readonly<Record<string, string | undefined>>): Options => {
-  const o: Options = { configs: [...CONFIGS], from: 1, to: 20, shard: null, clients: 'typescript', readers: false, plant: null, off: null, every: 1, keep: null, digests: false }
+  const o: Options = { configs: [...CONFIGS], from: 1, to: 20, shard: null, clients: 'typescript', readers: false, plant: null, off: null, every: 1, again: false, keep: null, digests: false }
   let seeds = false
   const config = (s: string | undefined): ConfigName => {
     if (!(CONFIGS as readonly string[]).includes(s ?? '')) throw new Usage(`no configuration ${s ?? ''}; there are ${CONFIGS.join(', ')}`)
@@ -136,8 +139,9 @@ export const readArgs = (argv: readonly string[], env: Readonly<Record<string, s
         o.keep = path.resolve(v)
         k++
         break
+      case '--again':
       case '--digests':
-        o.digests = true
+        o[a === '--again' ? 'again' : 'digests'] = true
         break
       default:
         throw new Usage(`no option ${a ?? ''}`)
@@ -146,7 +150,8 @@ export const readArgs = (argv: readonly string[], env: Readonly<Record<string, s
   o.off = readOff(env['RULE_OFF'], ledgerIds())
   if (o.off !== null && o.plant === null) throw new Usage('RULE_OFF goes with --plant: a plant never runs as a green gate 16')
   if (o.plant !== null && o.off === null) throw new Usage('--plant needs RULE_OFF=<id>[:rust|:ts]')
-  if (o.every === null && (o.keep !== null || o.digests)) throw new Usage('--keep and --digests read the tapes, which --every off leaves empty')
+  if (o.again && o.plant !== null) throw new Usage('--again goes not with --plant: a plant\'s same-bytes is the seed then the seed again')
+  if (o.every === null && (o.again || o.keep !== null || o.digests)) throw new Usage('--again, --keep and --digests read the tapes, which --every off leaves empty')
   if (o.plant !== null) {
     o.configs = [o.plant]
     if (!seeds) { o.from = 1; o.to = PLANT_SEEDS }
@@ -665,19 +670,31 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
     return 1
   }
   let code = 0
+  // TEST-02's check 1: a second process, started at once (again.ts).
+  const second = o.again ? new Second(argv, env, wasm) : null
+  const firsts = new Map<string, First>()
+  const oks: string[] = []
   for (const config of o.configs) {
     const before = snapshot(r.counts)
     const tapes = { ...r.tapes.counts }
     const started = performance.now()
     const times: number[] = []
-    let red = false
-    for (const seed of seeds) {
+    const again = o.again ? new Again(config) : null
+    let red = false, green = 0
+    for (const run of o.again ? againOrder(seeds) : seeds.map((seed) => ({ seed, again: false, filler: false }))) {
+      const seed = run.seed
       try {
         const t0 = performance.now()
         const line = await r.seed(config, seed)
         times.push(performance.now() - t0)
+        // TEST-02's check 2: a seed run again, with another between, gives the same bytes.
+        const same = again?.ran(run, line, r.tapes.trace) ?? null
+        if (same !== null) throw new Red('at its end', same)
+        if (run.again || run.filler) continue
+        green++
         console.log(line)
         if (o.digests) console.log(`trace ${config} ${seed} ${r.tapes.digest}`)
+        firsts.set(`${config} ${seed}`, { line, digest: r.tapes.digest })
         if (o.keep !== null) writeTrace(o.keep, config, seed, line, r.tapes.trace)
       } catch (e) {
         if (!(e instanceof Red)) throw e
@@ -691,8 +708,32 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
     }
     measure(config, times, performance.now() - started, r.counts, before)
     process.stderr.write(o.every === null ? `tape ${config}: off, tape-read and tape-calls do not run\n` : tapeLine(config, r.tapes.counts, tapes))
-    if (!red) console.log(`ok world: ${config} seeds ${range}, ${times.length} green, ${o.clients} clients${o.readers ? ', readers' : ''}`)
+    const ok = `ok world: ${config} seeds ${range}, ${green} green, ${o.clients} clients${o.readers ? ', readers' : ''}${o.again ? ', again' : ''}`
+    // With `--again` the ok lines wait for the second process.
+    if (!red && second === null) console.log(ok)
+    else if (!red) oks.push(ok)
   }
+  if (second !== null && code !== 0) second.kill()
+  const parted = second !== null && code === 0 ? await second.parted(firsts) : null
+  if (parted !== null) {
+    // The seed again here, its trace kept, and a third process on it alone.
+    const config = parted.config as ConfigName
+    let here: SeedTrace | string | null = null
+    try {
+      await r.seed(config, parted.seed)
+      here = r.tapes.trace
+    } catch (e) {
+      if (!(e instanceof Red)) throw e
+      here = e.trace
+    }
+    const there = third(argv, env, wasm, config, parted.seed)
+    const fail = `FAIL world ${config} seed ${parted.seed} at its end: ${partedText(parted, typeof here === 'string' ? null : here, there.trace)}`
+    console.log(fail)
+    process.stderr.write(keepTrace(o.keep, config, parted.seed, fail, here))
+    process.stderr.write(`trace of the third process: ${there.at}\n`)
+    return 1
+  }
+  for (const ok of oks) console.log(ok)
   return code
 }
 
