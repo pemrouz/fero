@@ -125,12 +125,14 @@ interface World {
   printed: unknown[]
   /** Codes the target answers its next marked writes with, in order; `done` after. */
   codes: number[]
+  /** What `go` holds back: `#groups`' answers, the takes, the target's answers. */
+  hold: { groups: boolean, takes: boolean, target: boolean }
 }
 
 /** A deriver `NAME` into `totals` from the source, running `fn`. */
 const world = async (fn: (e: Entry, w: World) => unknown, o: { before?: (w: Omit<World, 'loop'>) => void } = {}): Promise<World> => {
   const { s, g, t } = await server()
-  const base = { s, g, t, src: new Source(), said: [] as string[], printed: [] as unknown[], codes: [] as number[] }
+  const base = { s, g, t, src: new Source(), said: [] as string[], printed: [] as unknown[], codes: [] as number[], hold: { groups: false, takes: false, target: false } }
   o.before?.(base)
   g.take()
   const w = base as World
@@ -169,10 +171,10 @@ const go = async (w: World, rounds = 24): Promise<void> => {
   for (let i = 0; i < rounds; i++) {
     w.s.pump()
     await settle()
-    w.g.answer()
-    answerTarget(w)
+    if (!w.hold.groups) w.g.answer()
+    if (!w.hold.target) answerTarget(w)
     await settle()
-    w.g.take()
+    if (!w.hold.takes) w.g.take()
     w.src.serve()
     await settle()
   }
@@ -400,6 +402,81 @@ test('stop() ends the life, or the pause, starts none and resolves; the old issu
   pause(p)
   await go(p, 4)
   assert.equal(p.loop.counts.lives, 1)
+})
+
+// R3's review (6.3's amendment): each test below fails on the loop's first build.
+
+/** A handle's refusal code, or `done`. */
+const codeOf = async (p: PromiseLike<unknown>): Promise<string> => {
+  try {
+    await p
+    return 'done'
+  } catch (e) {
+    return e instanceof FeroError ? e.code : String(e)
+  }
+}
+
+
+test('a SUB the server ends while fn waits ends the life at once; fn\'s later writes are refused (pick 7)', async () => {
+  let open: () => void = () => undefined
+  const gate = new Promise<void>((ok) => { open = ok })
+  let late: PromiseLike<unknown> = Promise.resolve()
+  const w = await world(async (e, x) => {
+    await gate
+    late = x.t.set([OUT], 1, { from: e })
+    late.then(undefined, () => undefined)
+  }, { before: (b) => { b.src.commit(0, [set(A0, 1)]) } })
+  await go(w, 6)
+  w.src.end(1, { code: RETRY, where: null, earliest: null })
+  await go(w, 2)
+  assert.match(w.said[0] as string, /ended a life.*code 142/, 'with fn still waiting')
+  assert.deepEqual(w.src.live(), [])
+  open()
+  await go(w, 4)
+  assert.notEqual(await codeOf(late), 'done')
+  assert.deepEqual(writes(w.s), [])
+  await w.loop.stop()
+})
+
+test('an expired end that jumps says so in one line (derive-loop.7)', async () => {
+  const w = await world(() => undefined, { before: (b) => { ranTo(b.g, SA0, 6) } })
+  await go(w, 6)
+  w.src.end(0, { code: EXPIRED, where: null, earliest: [{ slot: SA0, at: { epoch: 0, seq: 5 } }] })
+  await go(w, 10)
+  assert.equal(w.loop.counts.lives, 2)
+  assert.equal(w.said.length, 1)
+  assert.match(w.said[0] as string, /no longer keeps records from its place/)
+  await w.loop.stop()
+})
+
+test('stop() settles while a start waits on a take or a life on a join, and writes nothing after; lag is 0 (pick 9)', async () => {
+  // The start's barrier waits on a take that does not come.
+  const w = await world(() => undefined, { before: (b) => { b.hold.takes = true } })
+  await go(w, 8)
+  assert.ok(w.g.log.some((x) => x.startsWith('write ')), 'the home row went')
+  const stopped = w.loop.stop()
+  await go(w, 2)
+  assert.ok(await settled(stopped))
+  w.hold.takes = false
+  await go(w, 8)
+  assert.ok(!w.g.log.includes(`write ${claimRow(H)}`), 'no claim after the stop')
+  assert.equal(w.loop.counts.lives, 0)
+  // The start's home row, which `#groups` does not answer.
+  const h = await world(() => undefined, { before: (b) => { b.hold.groups = true } })
+  await go(h, 8)
+  assert.ok(await settled(h.loop.stop()))
+  // A life whose record waits on its join.
+  const j = await world((e, x) => { x.t.set([OUT], 1, { from: e }).then(undefined, () => undefined) })
+  await go(j, 8)
+  j.hold.groups = true
+  j.src.commit(0, [set(A0, 1), set(A0, 2)])
+  await go(j, 6)
+  assert.equal(j.loop.lag, 1)
+  const halted = j.loop.stop()
+  await go(j, 2)
+  assert.ok(await settled(halted))
+  assert.equal(j.loop.lag, 0)
+  assert.deepEqual(j.src.live(), [])
 })
 
 test('a SUB that throws closes the life\'s SUBs already open before the throw goes on (pick 3)', async () => {

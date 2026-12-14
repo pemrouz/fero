@@ -112,9 +112,8 @@ export class Loop implements Runner {
   /** Ends the running life. */
   #over: ((o: Over) => void) | null = null
   #pause: { readonly until: number, readonly go: () => void } | null = null
-  /** Resolves at `stop()`, so a start in flight ends with it. */
-  readonly #halted: Promise<'stopped'>
-  #halt: () => void = () => undefined
+  /** Who waits on something that `stop()` ends: each told once, and dropped when its wait settles. */
+  readonly #halts = new Set<() => void>()
   /** Where the last life read, per source slot. */
   #lastRead: ReadonlyMap<number, number> = new Map()
   /** Resolves once the loop has stopped. */
@@ -127,7 +126,6 @@ export class Loop implements Runner {
     this.#say = o.say ?? ((line) => { console.error(line) })
     this.#h = namePart(o.name)
     this.#streams = new Streams(o.client, this.#h)
-    this.#halted = new Promise<'stopped'>((ok) => { this.#halt = () => { ok('stopped') } })
     this.done = this.#run()
   }
 
@@ -144,7 +142,8 @@ export class Loop implements Runner {
 
   stop(): Promise<void> {
     this.#stopping = true
-    this.#halt()
+    for (const h of this.#halts) h()
+    this.#halts.clear()
     this.#over?.({ kind: 'stop' })
     const p = this.#pause
     this.#pause = null
@@ -204,9 +203,11 @@ export class Loop implements Runner {
   /** A life's start (marks.ts): its restart point, or what to do when it fails. */
   async #start(): Promise<Restart | Again> {
     try {
-      const { client, groups, target, name, local } = this.#o
-      // A stop ends the wait: a start in flight may still write its home row, which is harmless.
-      return await Promise.race([restart({ client, groups, target: target.name, name, h: this.#h, local }), this.#halted])
+      const { client, groups, target, name } = this.#o
+      // A stop ends the wait, and the start's next take rejects (6.2's amendment), so it writes
+      // nothing more; a home row already sent is harmless.
+      const local = this.#localOf()
+      return await this.#orStop(restart({ client, groups, target: target.name, name, h: this.#h, local }))
     } catch (e) {
       if (this.#stopping) return 'stopped'
       // Another name holds the name part: this name never derives here.
@@ -216,6 +217,35 @@ export class Loop implements Runner {
       }
       this.#say(`fero: the deriver ${this.#o.name} into ${this.#o.target.name} could not start a life: ${message(e)}; it tries again`)
       return 'again'
+    }
+  }
+
+  /** `p`, or `'stopped'` once `stop()` is called; nothing of it stays behind once it settles. */
+  #orStop<T>(p: Promise<T>): Promise<T | 'stopped'> {
+    if (this.#stopping) return Promise.resolve('stopped')
+    return new Promise<T | 'stopped'>((ok, err) => {
+      const halt = (): void => { ok('stopped') }
+      this.#halts.add(halt)
+      p.then((v) => {
+        this.#halts.delete(halt)
+        ok(v)
+      }, (e: unknown) => {
+        this.#halts.delete(halt)
+        err(e)
+      })
+    })
+  }
+
+  /** The local reads, with a take that rejects once `stop()` is called. */
+  #localOf(): Local {
+    const local = this.#o.local
+    return {
+      marks: (h) => local.marks(h),
+      row: (p, row) => local.row(p, row),
+      rows: (p) => local.rows(p),
+      taken: () => this.#orStop(local.taken()).then((x) => {
+        if (x === 'stopped') throw refused('destroyed', this.#o.target.name, { detail: 'the deriver stopped' })
+      }),
     }
   }
 
@@ -232,11 +262,32 @@ export class Loop implements Runner {
     let ended: Over | null = null
     let settle: (x: Over) => void = () => undefined
     const over = new Promise<Over>((ok) => { settle = ok })
+    /** The one wait in flight, told when the life ends: no waiter outlives its wait (R3's review). */
+    let waiter: (() => void) | null = null
     const finish = (x: Over): void => {
       if (ended !== null) return
       ended = x
       settle(x)
+      const w = waiter
+      waiter = null
+      w?.()
     }
+    /** `p`'s value or error, or null once the life has ended. */
+    const wait = <T>(p: PromiseLike<T>): Promise<{ v: T } | { e: unknown } | null> => new Promise((done) => {
+      if (ended !== null) {
+        done(null)
+        return
+      }
+      const me = (): void => { done(null) }
+      waiter = me
+      p.then((v) => {
+        if (waiter === me) waiter = null
+        done({ v })
+      }, (e: unknown) => {
+        if (waiter === me) waiter = null
+        done({ e })
+      })
+    })
     this.#over = finish
     if (this.#stopping) finish({ kind: 'stop' })
     const iss = new Issuer({
@@ -245,19 +296,23 @@ export class Loop implements Runner {
     })
     let reader: Reader | null = null
     try {
-      if (ended === null) reader = new Reader({ feed: o.feed, source: o.source, cursors: r.cursors, queued: (s, q) => { iss.queued(s, q) } })
+      // The reader's first end ends the life at once, even while fn runs (pick 7).
+      if (ended === null) {
+        reader = new Reader({
+          feed: o.feed, source: o.source, cursors: r.cursors, queued: (s, q) => { iss.queued(s, q) },
+          stopped: (x) => { finish(x.kind === 'fault' ? { kind: 'fail', error: x.error } : x.end.code === EXPIRED ? { kind: 'expired', end: x.end } : { kind: 'fail', error: this.#ended(x.end) }) },
+        })
+      }
     } catch (e) {
       finish({ kind: 'fail', error: e })
     }
     this.#reader = reader
-    const until = over.then(() => null)
     while (ended === null && reader !== null) {
-      const x = await Promise.race([reader.next(), until])
-      if (x === null) break
-      if (!('s' in x)) {
-        finish(x.kind === 'fault' ? { kind: 'fail', error: x.error } : x.end.code === EXPIRED ? { kind: 'expired', end: x.end } : { kind: 'fail', error: this.#ended(x.end) })
-        break
-      }
+      const next = await wait(reader.next())
+      if (next === null || 'e' in next) break
+      const x = next.v
+      // A stop: the reader has ended the life already.
+      if (!('s' in x)) break
       const hook = iss.begin(x.s, x.q)
       let p: unknown
       try {
@@ -268,29 +323,28 @@ export class Loop implements Runner {
         break
       }
       // Off, fn is not awaited: the next record runs at once.
-      const fnEnd = Promise.resolve(rule('derive-loop.2', () => p, undefined)).then(() => null, (e: unknown) => ({ e }))
-      const ran = await Promise.race([fnEnd, until])
-      if (ran !== null) {
+      const ran = await wait(Promise.resolve(rule('derive-loop.2', () => p, undefined)))
+      if (ran !== null && 'e' in ran) {
         o.print('deriver', ran.e)
         finish({ kind: 'fail', error: ran.e })
       }
       if (ended !== null) break
       iss.end()
       // The record's joins: answered before the next record (2.3).
-      const joins = await Promise.race([iss.settled().then(() => null, (e: unknown) => ({ e })), until])
-      if (joins !== null) finish({ kind: 'fail', error: joins.e })
+      const joins = await wait(iss.settled())
+      if (joins !== null && 'e' in joins) finish({ kind: 'fail', error: joins.e })
       if (ended !== null) break
       iss.ran(x.s, x.q, reader.lag === 0)
     }
     const why = ended ?? await over
-    if (reader !== null) {
-      reader.close()
-      this.#lastRead = reader.place()
-    }
+    reader?.close()
+    if (reader !== null) this.#lastRead = reader.place()
     iss.stop(why.kind === 'fail' ? why.error : why.kind === 'stop'
       ? refused('destroyed', o.target.name, { detail: 'the deriver stopped' })
       : refused('expired', o.source.name, { detail: 'the source no longer keeps records the deriver has not read' }))
     this.#over = null
+    this.#reader = null
+    if (why.kind === 'expired') this.#say(`fero: the deriver ${o.name} into ${o.target.name} ended a life: ${o.source.name} no longer keeps records from its place; it reads its marks again`)
     return why
   }
 
