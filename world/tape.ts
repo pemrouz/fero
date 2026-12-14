@@ -2,11 +2,12 @@
 //
 // The runner reads each server life's tape out of the WASM build through `full_tape` at the
 // next life's start, and every life's at the seed's end, and each server's stand-in journal
-// through `full_journal`. After `finish` every seed meets two checks:
-//   - `tape-read`: each server's tapes and journal read whole and strictly, by sim's own check
-//     (crates/sim/src/full_trace.rs) through `full_trace`;
+// through `full_journal`. After `finish` every seed meets two checks, `tape-calls` first:
 //   - `tape-calls`: the line calls the runner made, by server and life, are the tape's call
-//     events (kinds 8, 11 to 15 and 19), in order, byte for byte.
+//     events (kinds 8, 11 to 15 and 19), in order, byte for byte; it walks the events as they
+//     stand, so a call that is missing is named before the strict read finds the digest wrong;
+//   - `tape-read`: each server's tapes and journal read whole and strictly, by sim's own check
+//     (crates/sim/src/full_trace.rs) through `full_trace`.
 // After a trap the trace is read as it stood through the trap table, with no call. A seed's trace
 // is written to a folder (`<config>-<seed>/s<k>/tape-<life>-0` and `journal-<life>-<first
 // chain>`, and `seed.txt`) and read back from one, and `firstDifference` names where two traces
@@ -190,7 +191,7 @@ export class Recorder {
   }
 
   /**
-   * The seed's end, after `finish`: the trace read, then `tape-read` and `tape-calls` on each
+   * The seed's end, after `finish`: the trace read, then `tape-calls` and `tape-read` on each
    * server. Gives the first red text, or null.
    */
   end(sim: Sim): string | null {
@@ -202,10 +203,10 @@ export class Recorder {
     c.seeds++
     for (const [s, t] of trace.entries()) {
       if (t.tapes.length === 0) continue
-      const r = sim.trace(s, t.tapes.length, this.every, layout(t))
-      if (typeof r === 'string') return `monitor: tape-read: server ${s} ${r}`
       const red = tapeCalls(s, t.tapes, this.#calls[s] ?? [], c)
       if (red !== null) return red
+      const r = sim.trace(s, t.tapes.length, this.every, layout(t))
+      if (typeof r === 'string') return `monitor: tape-read: server ${s} ${r}`
       const d = new Uint8Array(8)
       new DataView(d.buffer).setBigUint64(0, r.digest, true)
       h = fnv(h, d)

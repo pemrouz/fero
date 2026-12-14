@@ -166,3 +166,10 @@ test('the command: --keep\'s folders, --digests\' lines, and a red seed\'s trace
   assert.equal(r.code, 0, r.out + r.err)
   assert.match(r.err, /^tape solo: off, tape-read and tape-calls do not run$/m)
 })
+
+test('RP4 is red by tape-calls, which runs before the strict read', (t) => {
+  const dir = scratch(t)
+  const r = cli(['--plant', 'solo', '--seeds', '1..1', '--keep', dir], { RULE_OFF: 'input-recorder.6:rust' })
+  assert.equal(r.code, 0, r.out + r.err)
+  assert.match(r.out, /^ok plant input-recorder\.6: red on solo seed 1, monitor: tape-calls: server 0 life 1: \d+ calls made and 0 on the tape: call 0, /m)
+})
