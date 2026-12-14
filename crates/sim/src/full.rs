@@ -509,9 +509,10 @@ impl FullWorld {
     }
 
     /// `every` for each tape begun from here, `None` for a tape that
-    /// records nothing (spec/RECORDER.md 5.1, as built at R4). The seed
-    /// lines do not move with it but for `None`: the trace folds the
-    /// running digest, which folds every step whatever `every` is.
+    /// records nothing (spec/RECORDER.md 5.1, as built at R4). The
+    /// executive's trace moves with it only for `None`: it folds the
+    /// running digest, which folds every step whatever `every` is. The seed
+    /// line moves with it too, since R5: it folds the tapes (2.7).
     pub fn set_every(&mut self, every: Option<u32>) {
         assert!(every != Some(0), "full: every is 1 or more, or None for no tape");
         self.every = every;

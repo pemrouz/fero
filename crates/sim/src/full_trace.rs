@@ -206,14 +206,15 @@ fn names(p: &Pointer, group: Group, life: u64, rows: &[Kept]) -> Result<(), Stri
 
 /// `tape-read` natively: every tape and stand-in journal of a run of seeds
 /// under the Rust driver reads whole and strictly, with `every` 1 and above;
-/// the seed lines do not move with `every`; and the check is red on each
-/// kind of damage it is there for.
+/// the executive's trace does not move with `every`, while the seed line,
+/// which folds the tapes since R5, does; and the check is red on each kind
+/// of damage it is there for.
 #[cfg(test)]
 mod tests {
     use super::{read_server, Read};
     use crate::exec::{Exec, Outcome};
     use crate::full::{FullConfig, FullWorld};
-    use crate::full_client::{run_full_seed, Driver};
+    use crate::full_client::{finish_trace, heal, seed_hash, Driver};
     use alloc::format;
     use alloc::string::String;
     use alloc::vec;
@@ -227,7 +228,8 @@ mod tests {
     /// One seed's trace: for each server, its tapes and its journal.
     type Trace = Vec<(Vec<Vec<u8>>, Vec<u8>)>;
 
-    fn run(cfg: FullConfig, seed: u64, every: Option<u32>, readers: bool) -> (Outcome, Trace) {
+    /// A seed's executive outcome, its line's hash and its trace.
+    fn run(cfg: FullConfig, seed: u64, every: Option<u32>, readers: bool) -> ((Outcome, u64), Trace) {
         let mut e = Exec::new(FullWorld::new(cfg));
         let mut d = Driver::new(cfg);
         e.world_mut().set_every(every);
@@ -235,7 +237,13 @@ mod tests {
             e.world_mut().set_ring_cap(1);
             d.set_readers(true);
         }
-        let o = run_full_seed(&mut e, &mut d, seed);
+        // `run_full_seed`, keeping the executive's own hash beside the line's.
+        e.begin(seed, cfg.chaos);
+        d.reset(seed);
+        d.run_to_end(&mut e);
+        heal(&mut e, &mut d);
+        let exec = finish_trace(&mut e, &d);
+        let o = (exec, seed_hash(exec.hash, e.world()));
         let w = e.world();
         let trace = (0..cfg.servers)
             .map(|s| ((1..=w.life(s)).map(|l| w.tape(s, l).to_vec()).collect(), w.journal(s).bytes().to_vec()))
@@ -273,14 +281,15 @@ mod tests {
     }
 
     #[test]
-    fn every_above_1_moves_no_seed_line_and_its_tapes_read_too() {
+    fn every_above_1_moves_no_step_but_the_line_and_its_tapes_read_too() {
         for seed in 1..=4 {
-            let (one, _) = run(FullConfig::BASE, seed, Some(1), false);
-            let (many, trace) = run(FullConfig::BASE, seed, Some(16), false);
+            let ((one, one_line), _) = run(FullConfig::BASE, seed, Some(1), false);
+            let ((many, many_line), trace) = run(FullConfig::BASE, seed, Some(16), false);
             assert_eq!((one.events, one.hash), (many.events, many.hash), "seed {seed}");
+            assert_ne!(one_line, many_line, "seed {seed}: the line folds the tapes, whose digests move");
             check(&trace, 16).unwrap_or_else(|e| panic!("seed {seed}, every 16: {e}"));
             assert!(check(&trace, 1).is_err(), "seed {seed}: read with every 1, a tape of every 16 is red");
-            let (off, _) = run(FullConfig::BASE, seed, None, false);
+            let ((off, _), _) = run(FullConfig::BASE, seed, None, false);
             assert_ne!(one.hash, off.hash, "seed {seed}: a tape that records nothing moves the hash");
         }
     }

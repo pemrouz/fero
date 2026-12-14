@@ -2306,7 +2306,8 @@ fn line(seed: u64, o: Outcome) {
 /// <n|off>]`: seeds of the full-stack world (server/DESIGN.md 2.1, as built
 /// at S4a) under the Rust driver. `--every` is the tapes' digest spacing,
 /// 1 unless given, `off` for tapes that record nothing (spec/RECORDER.md
-/// 5.1, as built at R4); the seed lines do not move with it but for `off`.
+/// 5.1, as built at R4); since R5 the seed lines move with it, as they fold
+/// the tapes (2.7).
 /// One seed line each, `<config> <seed> <events> <hash> heal <n>` and the
 /// chaos drawn, then [`full_ok`]'s line; a red seed stops the run
 /// with [`full_red`]'s line, which names the tick it reached. On its error

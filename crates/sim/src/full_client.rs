@@ -39,7 +39,7 @@ use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Check, Guard, NO_PAT
 use wire::change::{put_steps, Step, Type};
 use wire::frame::{self, end_message, ANSWER, DELTA, END, SNAP};
 use wire::link::{put_hello, Hello, Role};
-use wire::tape::{put_event, Event};
+use wire::tape::{put_event, Event, Fnv};
 use wire::value::{put_value, Value};
 use wire::{Keys, Version};
 
@@ -928,10 +928,21 @@ pub fn heal_more(exec: &mut Exec<FullWorld>, d: &Driver, n: u32) {
 /// `finish`: the world's rows and versions, with readers on the readers
 /// each server made still held and none left unmade where a wake of
 /// Node's was owed a turn at or after they fell due, and no ask left open.
+/// Its hash is the seed line's, [`seed_hash`].
 ///
 /// # Panics
 /// A monitor's failure, by its name.
 pub fn finish(exec: &mut Exec<FullWorld>, d: &Driver) -> Outcome {
+    let o = finish_trace(exec, d);
+    Outcome { hash: seed_hash(o.hash, exec.world()), ..o }
+}
+
+/// [`finish`], with the executive's own trace hash, before the seed line
+/// folds the servers' traces into it.
+///
+/// # Panics
+/// A monitor's failure, by its name.
+pub fn finish_trace(exec: &mut Exec<FullWorld>, d: &Driver) -> Outcome {
     exec.world().finish(&d.acked());
     if d.readers {
         // A life's start sets its readers due; a turn at or after that tick
@@ -959,4 +970,24 @@ pub fn finish(exec: &mut Exec<FullWorld>, d: &Driver) -> Outcome {
     let open = exec.world().open_asks();
     assert!(open.is_empty(), "monitor: node-asks: asks with no answer at the end: {open:?}");
     exec.end()
+}
+
+/// The seed line's hash (spec/RECORDER.md 2.7, as built at R5): FNV-1a 64
+/// over the executive's trace hash, then each server's trace digest
+/// (FNV-1a 64 over its tapes in life order, then its journal), each eight
+/// bytes little end first, in server order. So a seed's line moves when a
+/// tape or a journal does, and with `every`.
+#[must_use]
+pub fn seed_hash(exec: u64, w: &FullWorld) -> u64 {
+    let mut line = Fnv::new();
+    line.fold_u64(exec);
+    for s in 0..w.config().servers {
+        let mut server = Fnv::new();
+        for life in 1..=w.life(s) {
+            server.fold(w.tape(s, life));
+        }
+        server.fold(w.journal(s).bytes());
+        line.fold_u64(server.value());
+    }
+    line.value()
 }
