@@ -55,6 +55,21 @@ test('base seed 355: the clients\' opens resolve after the heal begins, and the 
   }
 })
 
+test('crash seed 3: a leader\'s answer to a read index asked in a server\'s last life reaches its new life, and is dropped', async () => {
+  // S5c's review: points are numbered from 1 in each life and the network carries Raft's
+  // messages across a crash, so an answer to the last life's point 1 could reach this life's.
+  // Each read index's context now carries its life, and the drive drops another life's.
+  const r = new Runner(module, readArgs([], {}))
+  try {
+    await r.load()
+    await r.seed('crash', 3)
+    assert.ok(r.sim.count(10) > 0, `${r.sim.count(10)} read states of another life`)
+    assert.ok(r.sim.count(8) > 0, `${r.sim.count(8)} points reached`)
+  } finally {
+    r.close()
+  }
+})
+
 test('solo seeds 282 and 360 with the Rust stand-in: a life the heal starts gets its turn, and its open resolves', async () => {
   const r = new Runner(module, readArgs(['--clients', 'rust'], {}))
   try {

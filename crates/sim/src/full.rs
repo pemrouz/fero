@@ -403,6 +403,8 @@ pub struct Counters {
     pub fresh_asked: u64,
     pub fresh_reached: u64,
     pub fresh_not: u64,
+    /// Read states dropped as another life's (S5c's review).
+    pub fresh_stale: u64,
 }
 
 /// Why a line call was refused before it was an input.
@@ -812,6 +814,7 @@ impl FullWorld {
             let d = digest_raft(&resource, group, &m);
             out.send(server, to, d, Msg::Raft { resource, group, m: Box::new(m) });
         }
+        self.counters.fresh_stale += made.stale;
         let s = &mut self.servers[ix(server)];
         for fact in made.facts {
             match &fact {
@@ -1483,7 +1486,8 @@ impl FullWorld {
             let mut made = Made::default();
             let s = &mut self.servers[ix(server)];
             let jitter = jitter_seed(s.life_seed, &id, group);
-            let c = Copy::start(server, (id, group), &disk, jitter, &mut self.journals[ix(server)], &mut made);
+            let c =
+                Copy::start((server, s.life), (id, group), &disk, jitter, &mut self.journals[ix(server)], &mut made);
             s.copies.push(c);
             self.take_made(server, id, group, made, out);
         }

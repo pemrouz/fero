@@ -186,11 +186,16 @@ impl Rand for Jitter {
 pub struct Made {
     pub facts: Vec<RaftFact>,
     pub sends: Vec<(u32, pb::Message)>,
+    /// Read states dropped as another life's (S5c's review): a leader's
+    /// answer to a read index asked before this server's crash.
+    pub stale: u64,
 }
 
 /// One copy of one group on one server, in one life.
 pub struct Copy {
     server: u32,
+    /// The server's life, which each read index's context carries.
+    life: u32,
     resource: [u8; 16],
     group: u16,
     node: RawNode<Disk>,
@@ -232,7 +237,7 @@ impl Copy {
     /// # Panics
     /// If the start saved an entry.
     pub fn start(
-        server: u32,
+        (server, life): (u32, u32),
         (resource, group): ([u8; 16], u16),
         disk: &Disk,
         jitter: u64,
@@ -268,6 +273,7 @@ impl Copy {
         made.facts.push(RaftFact::Committed { index: commit });
         let mut c = Copy {
             server,
+            life,
             resource,
             group,
             node,
@@ -343,10 +349,17 @@ impl Copy {
     }
 
     /// A read index for fresh point `point`: Raft's `ReadIndex`, with the
-    /// point's 8 bytes, low byte first, as its context. Its read state
-    /// comes in a later ready, or none when Raft drops it.
+    /// server's life and the point, 8 bytes each, low byte first, as its
+    /// context. Its read state comes in a later ready, or none when Raft
+    /// drops it. Points are numbered from 1 in each life and the network
+    /// carries a leader's answer across a crash, so the life is what tells
+    /// this life's answer from the last one's: Raft takes any answer its
+    /// copy is sent, and its context must be unique.
     pub fn read_index(&mut self, point: u64, journal: &mut Journal, made: &mut Made) {
-        self.node.read_index(Some(point.to_le_bytes().to_vec()));
+        let mut ctx = Vec::with_capacity(16);
+        ctx.extend_from_slice(&u64::from(self.life).to_le_bytes());
+        ctx.extend_from_slice(&point.to_le_bytes());
+        self.node.read_index(Some(ctx));
         self.drain_into(made, journal);
     }
 
@@ -451,11 +464,18 @@ impl Copy {
                 made.facts.push(RaftFact::Apply { entry, first });
             }
             // Read states after the entries applied, so one already applied
-            // is reached at once (S5c, pick 4).
+            // is reached at once (S5c, pick 4); one of another life is
+            // dropped (S5c's review).
             for rs in &rd.read_states {
-                let ctx: [u8; 8] =
-                    rs.request_ctx.as_slice().try_into().expect("a read index's context is a point's 8 bytes");
-                made.facts.push(RaftFact::Read { index: rs.index, point: u64::from_le_bytes(ctx) });
+                let ctx: [u8; 16] =
+                    rs.request_ctx.as_slice().try_into().expect("a read index's context is a life and a point");
+                let (life, point) = ctx.split_at(8);
+                let word = |b: &[u8]| u64::from_le_bytes(b.try_into().expect("8 bytes"));
+                if word(life) != u64::from(self.life) {
+                    made.stale += 1;
+                    continue;
+                }
+                made.facts.push(RaftFact::Read { index: rs.index, point: word(point) });
             }
             self.node.advance(rd);
         }
