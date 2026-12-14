@@ -1,6 +1,6 @@
 // world/run.ts, the full-stack world's runner (server/DESIGN.md 2.1, as built at S4b). With the
 // Rust stand-in clients its seed lines are the Rust driver's, byte for byte, with and without
-// readers, so its loop, its servers' stand-in main threads and the line over WASM make the
+// readers, so its loop, its servers' main threads and the line over WASM make the
 // driver's calls. With the TypeScript clients a seed is green and runs the same twice in one
 // process, with other seeds between (TEST-02's A, B, A). A plant turns red at its monitor, and
 // a command that would run a plant as a green gate is refused.

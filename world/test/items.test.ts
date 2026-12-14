@@ -1,4 +1,4 @@
-// world/items.ts, the stand-in main thread's strict reader of a take's items (SHAPES 10.3): each
+// world/items.ts, the world's strict reader of a take's items (SHAPES 10.3), for its monitors: each
 // kind slice 1a's world gives reads whole; an item cut short, a kind the world does not give,
 // bytes after a body's end and a notice's flags that name a listener are refused by name.
 import { test } from 'node:test'

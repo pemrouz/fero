@@ -1,38 +1,40 @@
-// The full-stack world's runner (server/DESIGN.md 2.1, as built at S4b): the WASM build of the
-// simulator, stepped one outside step at a time from here. Each server's main thread is a
-// stand-in until S5 (its opens at a life's start; at a turn, takes into 1 MiB until one gives
-// 0, each read strictly); the clients are the product client, each on its step object with its
-// app, or with `--clients rust` the Rust driver's scripted clients, whose seed lines must equal
-// `sim-run full`'s.
+// The full-stack world's runner (server/DESIGN.md 2.1, as built at S4b, and 2.10, as built at
+// S5): the WASM build of the simulator, stepped one outside step at a time from here. Each
+// server life runs the product's main thread (server/main.ts) with its app code
+// (server-app.ts): its opens at its start, its turn at each wake, and every take read again
+// strictly by the world's own reader for the `turn` and `open` monitors. The clients are the
+// product client, each on its step object with its app, or with `--clients rust` the Rust
+// driver's scripted clients, whose seed lines must equal `sim-run full`'s.
 //
 //   node world/run.ts [--config base[,solo]] [--seeds a..b] [--shard i/n] [--clients typescript|rust] [--readers]
 //       each seed's line, then `ok world: <config> seeds <a>..<b>, <n> green, <clients> clients`;
 //       a red seed stops its configuration: `FAIL world <config> seed <s> tick <t>: <text>`.
 //   RULE_OFF=<id>[:rust|:ts] node world/run.ts --plant <config> [--seeds a..b] [...]
-//       each seed with every rule on, then with the rule off, to the first red: ends
-//       `ok plant <id>: red on <config> seed <s>, <text>`, or `FAIL plant <id>: no seed of <n> red`.
+//       each seed with every rule on, then with the rule off, to the first red; a planted seed
+//       that stays green runs again planted, and its two lines must be equal (`same-bytes`).
+//       Ends `ok plant <id>: red on <config> seed <s>, <text>`, or `FAIL plant <id>: no seed of <n> red`.
 //
 // On its error stream it prints the drain measure: a configuration's time a seed (the loop
 // alone, the module built and loaded), and a seed's outside steps, line calls, macrotasks
-// waited and writes. Exit 0 green, 1 red, 2 a command it cannot run.
+// waited, writes, and the main threads' turns, takes and hand-ins. Exit 0 green, 1 red, 2 a command it cannot run.
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { install, seeded, uninstall } from '../client/src/world.ts'
 import { offHits, switchAllOn, switchOff } from '../client/src/rule.ts'
 import { Writer } from '../client/src/codec/num.ts'
-import { putSub, LOG, WHOLE } from '../client/src/codec/flow.ts'
-import { slotOfText } from '../client/src/codec/slot.ts'
-import { installLine, line, uninstallLine } from '../server/line.ts'
-import { lineOver } from './line.ts'
-import { readItems } from './items.ts'
+import { Reader } from '../client/src/codec/num.ts'
+import { readText } from '../client/src/codec/text.ts'
+import { installLine, uninstallLine } from '../server/line.ts'
+import { Main, useMain } from '../server/main.ts'
+import { KIND, lineOver } from './line.ts'
+import { BATCH, ENDED, LEADERSHIP, NOTICES, OPENED, readItems } from './items.ts'
+import { ServerApp } from './server-app.ts'
 import type { Tally } from './app.ts'
 import type { Endpoint } from './endpoint.ts'
-import { CLIENT_TICK, CONFIG, CONFIGS, type ConfigName, DELIVER, END, PARTS, PROJECT, ROOT, START, START_MS, Sim, TURN, type WasmModule, loadModule } from './wasm.ts'
+import { CLIENT_TICK, CONFIG, CONFIGS, type ConfigName, DELIVER, END, PROJECT, ROOT, START, START_MS, Sim, TURN, type WasmModule, loadModule } from './wasm.ts'
 
-/** A take's room: 1 MiB, as the Rust driver's. */
-const TAKE_ROOM = 1 << 20
-/** An open's options: an empty object, as a value (SHAPES 4). */
-const NO_OPTIONS = Uint8Array.of(8, 0)
+/** Pick 16's order of a take's items: each kind's rank, never falling within one take. */
+const RANK: Readonly<Record<number, number>> = { [LEADERSHIP]: 0, [NOTICES]: 1, [BATCH]: 3, [ENDED]: 3, [OPENED]: 5 }
 /** The heal's calm ticks with the TypeScript clients: the resend span's top and S4a's 300. */
 const HEAL_TICKS = 4300
 /** The plants' seeds unless `--seeds` says. */
@@ -144,12 +146,24 @@ const textOf = (e: unknown): string => (e instanceof Error ? `${e.name}: ${e.mes
 /** One macrotask: the microtasks queued before it run first. */
 const macrotask = (): Promise<void> => new Promise((ok) => { setImmediate(ok) })
 
-/** A server's process: its life, its seeded bytes, and its readers' due tick. */
-interface Server { at: number, life: number, fill: ((into: Uint8Array) => void) | null, due: number | null }
+/** A server's process: its life, its seeded bytes, its readers' due tick, and the life's main thread and app. */
+interface Server {
+  at: number, life: number, fill: ((into: Uint8Array) => void) | null, due: number | null
+  main: Main | null, app: ServerApp | null
+  /** What the life's line calls showed: each name's number by call 8, the numbers kind 10 named. */
+  numbers: Map<string, number>, opened: Set<number>
+  /** The tick of the life's last turn. */
+  lastTurn: number
+}
+
+/** The server step running now, as the `turn` monitor reads its line calls. */
+interface Step { at: number, kind: number, takes: number, firstTake: number, lastTake: number, handIns: number }
 
 /** A seed's counts, for the drain measure. */
 interface Counts {
   steps: number, lines: number, waits: number, scripted: number, tally: Tally
+  /** The main threads': turns, takes, hand-ins, and lines their fault printers wrote. */
+  turns: number, takes: number, handIns: number, faults: number
   /** The takes' strict read: items read, their bytes, and the items of each kind (an index is a kind). */
   items: number, takeBytes: number, kinds: number[]
 }
@@ -179,8 +193,9 @@ export class Runner {
   #tick = 0
   #inStep = false
   #healing = false
-  readonly #buf = new Uint8Array(TAKE_ROOM)
-  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0) }
+  /** The server step running now, for the `turn` monitor. */
+  #step: Step | null = null
+  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, takes: 0, handIns: 0, faults: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0) }
   /** Whether the Rust half's rule is switched off now. */
   #planted = false
 
@@ -194,20 +209,71 @@ export class Runner {
         if (this.#current === null) throw new Error('world: seeded bytes drawn outside any process\'s step')
         this.#current.fill(into)
       },
-      binds: (name) => name === '#sessions' || CONFIG[this.#config].resources.includes(name),
+      binds: (name) => this.#binds(name),
     })
     installLine(lineOver((kind, input, buf) => {
       if (this.#server === null) throw new Error('world: a line call outside a server\'s step')
       this.counts.lines++
+      this.#before(kind, input)
       const n = this.sim.line(this.#server, kind, input)
       if (n < 0) throw new Error(`world: a line call to server ${this.#server}, which is down`)
       if (buf !== null) {
         const out = this.sim.output()
         if (out.length !== n || n > buf.length) throw new Error(`world: a line call gave ${n} and filled ${out.length} of ${buf.length}`)
         buf.set(out)
+        if (kind === KIND.take) this.#took(out)
       }
+      if (kind === KIND.open && input[0] === 1) this.#servers[this.#server]?.numbers.set(readText(new Reader(input, 1)), n)
       return n
     }))
+  }
+
+  /** The `turn` and `world` monitors, on a line call before it goes in. */
+  #before(kind: number, input: Uint8Array): void {
+    const st = this.#step
+    if (st === null) throw new Error('world: a line call outside a server\'s step')
+    const red = (text: string): never => { throw new Red(`tick ${this.#tick}`, `monitor: ${text}`) }
+    if (kind === KIND.take) {
+      if (st.kind !== TURN) red(`turn: server ${st.at} took with no wake, in its ${st.kind === START ? 'start' : 'step'}`)
+      if (st.takes > 0 && st.lastTake === 0) red(`turn: server ${st.at} took again after a take that gave nothing`)
+    } else if (kind === KIND.handIn) {
+      st.handIns++
+      this.counts.handIns++
+      if (st.handIns > 1) red(`turn: server ${st.at} handed in twice in one step`)
+    } else if (kind === KIND.open && input[0] === 1) {
+      const name = readText(new Reader(input, 1))
+      if (!this.#binds(name)) red(`world: server ${st.at} opened ${name}, a name the world does not bind`)
+    }
+  }
+
+  /** A take's bytes, read again strictly by the world's own reader: the `turn` and `open` monitors. */
+  #took(out: Uint8Array): void {
+    const st = this.#step as Step
+    const s = this.#servers[st.at] as Server
+    const n = out.length
+    if (st.takes === 0) st.firstTake = n
+    st.takes++
+    st.lastTake = n
+    this.counts.takes++
+    try {
+      let rank = 0
+      for (const it of readItems(out, n)) {
+        this.counts.items++
+        this.counts.kinds[it.kind] = (this.counts.kinds[it.kind] ?? 0) + 1
+        const r = RANK[it.kind] ?? 0
+        if (r < rank) throw new Error(`a kind ${it.kind} item after one of a later kind: not pick 16's order`)
+        rank = r
+        if (it.kind === OPENED && it.number !== undefined) s.opened.add(it.number)
+      }
+      this.counts.takeBytes += n
+    } catch (e) {
+      throw new Red(`tick ${this.#tick}`, `monitor: turn: server ${st.at}: ${textOf(e)}`)
+    }
+  }
+
+  /** Whether the world binds a name. */
+  #binds(name: string): boolean {
+    return name === '#sessions' || CONFIG[this.#config].resources.includes(name)
   }
 
   /** Takes the world and the line away, so a test may make another runner in its process. */
@@ -267,6 +333,8 @@ export class Runner {
     } finally {
       this.#current = null
       this.#server = null
+      this.#step = null
+      useMain(null)
       this.#endpoints = []
     }
   }
@@ -275,7 +343,7 @@ export class Runner {
     const cfg = CONFIG[config]
     this.sim.begin(config, seed)
     this.#now = this.sim.now()
-    this.#servers = Array.from({ length: cfg.servers }, (_, at) => ({ at, life: 0, fill: null, due: null }))
+    this.#servers = Array.from({ length: cfg.servers }, (_, at): Server => ({ at, life: 0, fill: null, due: null, main: null, app: null, numbers: new Map(), opened: new Set(), lastTurn: -1 }))
     const E = this.#endpointClass
     this.#endpoints = []
     if (this.#o.clients === 'typescript') {
@@ -292,6 +360,14 @@ export class Runner {
     }
     // Every answer read before the acked writes go to `finish`.
     await macrotask()
+    // Every server life's opens resolved, and its unbound open refused.
+    for (const s of this.#servers) {
+      const app = s.app
+      if (app === null) continue
+      this.#checkServer(s)
+      const waiting = app.waiting()
+      if (waiting !== null) throw new Red(`tick ${this.#tick}`, `monitor: open: server ${s.at} life ${s.life}: ${waiting} by the end`)
+    }
     const w = new Writer(256)
     let handed = 0
     const done0 = this.counts.tally.done
@@ -336,7 +412,7 @@ export class Runner {
       this.#now = this.sim.now()
       this.#tick = this.#now - START_MS
       if (s.kind === START || s.kind === TURN) {
-        this.#serverStep(s.kind, s.at)
+        await this.#serverStep(s.kind, s.at)
       } else if (s.kind === DELIVER || s.kind === CLIENT_TICK) {
         if (this.#o.clients === 'rust') {
           this.sim.standIn()
@@ -366,64 +442,89 @@ export class Runner {
     if (fault !== null) throw new Red(`tick ${this.#tick}`, fault)
   }
 
-  /** A server's step: a life's start, or a turn. */
-  #serverStep(kind: number, at: number): void {
+  /**
+   * A server's step: a life's start, or a turn, then the macrotask when a promise settled, then
+   * the main thread's finish, with the `turn` monitor reading every line call it makes.
+   */
+  async #serverStep(kind: number, at: number): Promise<void> {
     const s = this.#servers[at]
     if (s === undefined) throw new Error(`world: a step of endpoint ${at}, no server's`)
+    if (kind === TURN) {
+      if (s.lastTurn === this.#tick) throw new Red(`tick ${this.#tick}`, `monitor: turn: server ${at} had two turns in tick ${this.#tick}`)
+      s.lastTurn = this.#tick
+      this.counts.turns++
+    }
     this.#server = at
+    this.#step = { at, kind, takes: 0, firstTake: -1, lastTake: -1, handIns: 0 }
     this.#current = { fill: (into) => { if (s.fill === null) throw new Error(`world: server ${at} draws before its life`); s.fill(into) } }
     try {
       if (kind === START) this.#start(s)
-      else this.#turn(s)
+      const m = s.main as Main
+      useMain(m)
+      if (kind === TURN) this.#turn(s, m)
+      // A start always waits: its opens' refusals are reactions too.
+      if (kind === START || m.started()) {
+        this.counts.waits++
+        await macrotask()
+      }
+      this.#checkServer(s)
+      m.finish()
+      const st = this.#step as Step
+      if (kind === TURN) {
+        if (st.firstTake === 0) throw new Red(`tick ${this.#tick}`, `monitor: turn: server ${at} woke to nothing: its turn's first take gave nothing`)
+        if (st.lastTake !== 0) throw new Red(`tick ${this.#tick}`, `monitor: turn: server ${at}'s turn ended with its last take giving ${st.lastTake} bytes`)
+      }
     } finally {
+      useMain(null)
       this.#server = null
+      this.#step = null
       this.#current = null
     }
   }
 
-  /** A new life: its seed, the opens, and its readers' due tick. */
+  /** A new life: its seed, its main thread, its app's opens, and its readers' due tick. */
   #start(s: Server): void {
+    const cfg = CONFIG[this.#config]
     s.life = this.sim.life(s.at)
     s.fill = seeded(this.sim.lifeSeed(s.at))
-    for (const name of CONFIG[this.#config].resources) line().open(name, NO_OPTIONS)
-    if (this.#o.clients === 'typescript') line().open('#sessions', NO_OPTIONS)
+    s.numbers = new Map()
+    s.opened = new Set()
+    s.lastTurn = -1
+    const main = new Main({ founding: { voters: cfg.servers }, print: () => { this.counts.faults++ } })
+    s.main = main
+    s.app = new ServerApp(s.at, main, cfg.resources, cfg.servers === 1, this.#o.clients === 'typescript')
+    useMain(main)
+    s.app.start()
     if (this.#o.readers) {
       s.due = this.#tick + 20
       this.sim.readerDue(s.at, s.due)
     }
   }
 
-  /** A turn: the readers when due, then takes into 1 MiB until one gives 0, each read strictly. */
-  #turn(s: Server): void {
+  /** A turn: the readers when due, then the main thread's turn; a throw from it is red. */
+  #turn(s: Server, m: Main): void {
     if (s.due !== null && s.due <= this.#tick) {
       s.due = null
       this.sim.readerDue(s.at, null)
-      this.#readers()
+      s.app?.readers(resourceId(PROJECT, CONFIG[this.#config].resources[0] as string))
     }
-    for (;;) {
-      const n = line().take(this.#buf)
-      try {
-        for (const it of readItems(this.#buf, n)) {
-          this.counts.items++
-          this.counts.kinds[it.kind] = (this.counts.kinds[it.kind] ?? 0) + 1
-        }
-        this.counts.takeBytes += n
-      } catch (e) {
-        throw new Red(`tick ${this.#tick}`, `monitor: turn: server ${s.at}: ${textOf(e)}`)
-      }
-      if (n === 0) return
+    try {
+      m.turn()
+    } catch (e) {
+      if (e instanceof Red) throw e
+      throw new Red(`tick ${this.#tick}`, `monitor: turn: server ${s.at}'s turn threw: ${textOf(e)}`)
     }
   }
 
-  /** A local reader on each group of the first resource, from 0 on its first partition's slot, in log mode. */
-  #readers(): void {
-    const id = resourceId(PROJECT, CONFIG[this.#config].resources[0] as string)
-    for (let group = 0; group < 2; group++) {
-      const slot = PARTS.map((p) => slotOfText(p)).find((x) => (x >= 2048 ? 1 : 0) === group)
-      if (slot === undefined) continue
-      const w = new Writer(64)
-      putSub(w, { sub: group + 1, resource: id, selector: WHOLE, mode: LOG, group, cursor: [{ slot, at: { epoch: 0, seq: 0 } }], key: null })
-      line().sub(w.copy())
+  /** The `open` monitor: an app's fault is red, and each open resolved only after kind 10 named its number. */
+  #checkServer(s: Server): void {
+    const app = s.app
+    if (app === null) return
+    if (app.fault !== null) throw new Red(`tick ${this.#tick}`, app.fault)
+    for (const name of app.resolved()) {
+      const n = s.numbers.get(name)
+      if (n === undefined) throw new Red(`tick ${this.#tick}`, `monitor: open: server ${s.at}: ${name} resolved with no call 8 for it: not a server's open`)
+      if (!s.opened.has(n)) throw new Red(`tick ${this.#tick}`, `monitor: open: server ${s.at}: ${name} resolved before the world read kind 10 for resource ${n}`)
     }
   }
 }
@@ -451,7 +552,8 @@ const measure = (config: ConfigName, times: readonly number[], ms: number, c: Co
     `drain ${config}: ${n} seeds in ${ms.toFixed(0)} ms, ${per(ms)} ms a seed, p99 ${quantile(times, 0.99).toFixed(1)} ms (provisional); a seed: ` +
     `outside steps ${per(c.steps - before.steps)}, line calls ${per(c.lines - before.lines)}, macrotasks ${per(c.waits - before.waits)}, ` +
     `writes ${per(t.writes - before.tally.writes)} (done ${per(t.done - before.tally.done)}, refused ${per(t.refused - before.tally.refused)}), ` +
-    `scripted frames ${per(c.scripted - before.scripted)}, take items ${per(c.items - before.items)} (${per(c.takeBytes - before.takeBytes)} bytes)\n`)
+    `scripted frames ${per(c.scripted - before.scripted)}, take items ${per(c.items - before.items)} (${per(c.takeBytes - before.takeBytes)} bytes), ` +
+    `turns ${per(c.turns - before.turns)}, takes ${per(c.takes - before.takes)}, hand-ins ${per(c.handIns - before.handIns)}, fault lines ${per(c.faults - before.faults)}\n`)
 }
 
 const snapshot = (c: Counts): Counts => ({ ...c, tally: { ...c.tally }, kinds: [...c.kinds] })
@@ -483,7 +585,10 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
       }
       r.plant(true)
       try {
-        await r.seed(config, seed)
+        const once = await r.seed(config, seed)
+        // The same seed planted again must give the same line (`same-bytes`, TEST-02's check 1).
+        const twice = await r.seed(config, seed)
+        if (twice !== once) throw new Red('at its end', `monitor: same-bytes: the seed gave two lines: ${once} / ${twice}`)
       } catch (e) {
         if (!(e instanceof Red)) throw e
         r.plant(false)

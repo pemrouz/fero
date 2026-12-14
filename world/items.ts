@@ -1,7 +1,9 @@
-// A strict reader of a take's items (SHAPES 10.3; server/DESIGN.md 2.5, "Call 2, a take", and
-// 2.1, as built at S4b): the stand-in main thread's, until S5's server/items.ts. Each item is a
-// `u8` kind, a `u32` length and a body that is exactly that long, and the take ends at its last
-// item. Slice 1a's world gives five kinds:
+// A strict reader of a take's items (SHAPES 10.3; server/DESIGN.md 2.5, "Call 2, a take", 2.1,
+// as built at S4b, and 2.10, as built at S5): the world's own, which the `turn` and `open`
+// monitors read every take with, beside the product's server/items.ts, so the draft bytes have
+// two readers. It reads each notice too, which the product passes over while nothing listens.
+// Each item is a `u8` kind, a `u32` length and a body that is exactly that long, and the take
+// ends at its last item. Slice 1a's world gives five kinds:
 //
 //   1  a local reader's batch: its sub number, the group (16-byte id, u16), then one batch (5.3)
 //   3  leadership: the group, a u8 1 gained or 0 lost, then the term
