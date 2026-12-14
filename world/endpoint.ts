@@ -142,6 +142,12 @@ export class Endpoint {
     this.#woken = false
     const d = this.client.drain()
     for (const x of d.dial) this.#sim.dial(this.at, x.link, x.address)
+    // CL1 (client DESIGN 5.5; C9a): one frame a link a turn.
+    const links = new Set<number>()
+    for (const x of d.frames) {
+      if (links.has(x.link)) this.fault ??= `monitor: CL1: client ${this.at} link ${x.link}: two frames in one turn`
+      links.add(x.link)
+    }
     for (const x of d.frames) {
       this.#history.timed(() => this.watch.sent(x.link, x.bytes))
       this.#sim.send(this.at, x.link, x.bytes)

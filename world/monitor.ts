@@ -482,7 +482,8 @@ const equalBytes = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.len
 export const flowOf = (v: Pick<SeedView, 'folds' | 'nameOf'>, w: Watch): string | null => {
   let lag: string | null = null
   const p = w.process
-  if (w.fault !== null) throw new MonitorRed('M-flow', p, null, w.fault)
+  // The watch's CL3 count is red by its own name (C9a); any other fault of the watch is M-flow's.
+  if (w.fault !== null) throw w.fault.startsWith('CL3: ') ? new MonitorRed('CL3', p, null, w.fault.slice(5)) : new MonitorRed('M-flow', p, null, w.fault)
   const scratch = new Writer(256)
   for (const s of w.subs) {
     const where = `link ${s.link} sub ${s.sub}`

@@ -24,6 +24,8 @@
 //       2.18 pick 5), its time on the drain line beside the monitors'.
 //       Each prints `client reach <config>: a <n>, ...`, the client's reach counts (its 5.5; C9a's
 //       pick 4) summed over its seeds; with `--reach`, a count of (a) to (d) at 0 fails `churn`.
+//       And CL1 to CL3's counts (the client's 5.5; C9a): one frame a link a turn, each attempt
+//       encoded once, and one SUB a group, as checks of the seed.
 //       A configuration with a deriver prints `reach <config>: a <n>, ...`, the deriver page's 5.3
 //       counts summed over its seeds (R4c's pick 8); with `--reach`, a count its row needs at 0
 //       fails the run, `FAIL reach <config>: ...`.
@@ -570,6 +572,9 @@ export class Runner {
       handed += a.handed
       seen += a.done
       p.app.tally(this.counts.tally)
+      // CL2 (client DESIGN 5.5; C9a): each attempt, a write's or a call's, encoded once over all its copies.
+      const attempts = this.#history.writes.filter((x) => x.process === p.at && x.stream !== null).length + this.#history.calls.filter((x) => x.process === p.at && x.stream !== null).length
+      if (p.client.tally.encodes !== attempts) throw new Red(`tick ${this.#tick}`, `monitor: CL2: client ${p.at} encoded ${p.client.tally.encodes} times for ${attempts} attempts`)
       this.counts.calls += p.app.callsEnded()
       this.counts.scripted += p.scripted?.sent ?? 0
     }

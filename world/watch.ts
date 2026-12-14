@@ -123,6 +123,14 @@ export class Watch {
       const was = this.#open.get(id)
       if (was !== undefined) was.fault ??= `sub ${s.sub} on link ${link} named again by a SUB while it was open`
       const key = s.key === null ? null : String(s.key[0])
+      // CL3 (client DESIGN 5.5; C9a): one SUB a group with no fault. A whole's SUB while the
+      // client's whole of that group is open, or a partition's while it is open and ready.
+      const same = (x: Subscription): boolean => x.selector === WHOLE && x.group === s.group && x.resource.every((b, k) => b === s.resource[k])
+      for (const x of this.#open.values()) {
+        if (!same(x) || x.mode !== s.mode) continue
+        if (s.selector === WHOLE) this.fault ??= `CL3: a second SUB of a whole on link ${link}, sub ${s.sub}, while sub ${x.sub} on link ${x.link} is open`
+        else if (s.selector === PARTITION && x.pictures.length > 0) this.fault ??= `CL3: a SUB of row ${key} on link ${link}, sub ${s.sub}, inside the ready whole sub ${x.sub} on link ${x.link}`
+      }
       const sub: Subscription = {
         process: this.process, link, sub: s.sub, resource: s.resource, group: s.group, selector: s.selector, mode: s.mode, key,
         cursor: placeOf(s.cursor), at: this.#now(), pictures: [], parts: null, partsSeen: 0, runs: [], end: null, fault: null,
