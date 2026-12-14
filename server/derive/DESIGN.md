@@ -315,7 +315,7 @@ E-61 gave each life its own session; P5 leaves out "an old life of the deriver t
 
 DESIGN 5.4's twelve for stage M: gate 10 on `srchi-marks.6`, `.12`, `.14`; gate 11 (P5's two models, `call-stream`'s runs), as the stream-numbers path gets a new caller. The server page's 13 to 17 for `server/derive/`. And:
 
-27. `node --test --experimental-strip-types server/derive/test` ends with no failure: R-issue, R-marks, R-bare, R-loop.
+27. `node --test --experimental-strip-types 'server/derive/test/*.test.ts'` ends with no failure: R-issue, R-marks, R-bare, R-loop. (Node takes a folder named alone as a file to run, so the gate names the test files.)
 28. From R4 on, 200 seeds of each of 5.1's rows end green on the D-monitors, every 5.3 count above 0, a jump in `cut`, an `expired` stop in `cut-one` and a read from the log in `behind` among them.
 
 ---
@@ -333,7 +333,7 @@ Sizes are lines with tests *(a guess)*.
 | M3 | `apply.rs`, `streams.rs`, `view.rs`: a bare mark's apply, `marks_of`, PK7's scan; call 6's form at the WASM seam. *Built on 2026-12-07,* with `lead.rs`'s fold of a bare mark at a gain and a drop (call 9), but for call 6's WASM form: no seam for call 6 exists, so it comes with the server page's S6 | M6, M7 green; gate 10 on `.14` | 150 | M2 |
 | R1 | `issue.ts`: numbers, ids, the cap, joins, bare marks, the `from` hook, on a stub `Line` | R-issue, R-bare | 450 | the client page's C1 (the marker), C4 (the caller-supplied stream) |
 | R2 | `marks.ts`: marks, the barrier, the claim, cursors | R-marks | 250 | R1; M3's form, stubbed until M3 |
-| R3 | `reader.ts`, `derive.ts`: the loop, the `SUB`s, `expired`, a life's end | R-loop; gate 27 | 400 | R2; the server page's S5 (the turn) |
+| R3 | `reader.ts`, `derive.ts`: the loop, the `SUB`s, `expired`, a life's end. *Built on 2026-12-14* (6.3), on seams for the source, call 3 and a tick, which R4 wires: about 610 lines, and 720 of tests | R-loop; gate 27 | 400 | R2; the server page's S5 (the turn) |
 | R4 | The deriver in the world: the scenario, 5.1's rows (`behind`, and the world's cut of the log for `cut` and `cut-one`), the D-monitors, the counts | gate 28 | 550 | R3; M3; the server page's S5a (own asks) and S3f (call 3, Node's `flow` feeds, the log feed); the client page's F1, F2 |
 | R5 | 1,000 seeds per configuration, all 17 plants | 5.3 green; 17 of 17 caught | runs | R4; the server page's S8; final once 5.5 passes |
 
