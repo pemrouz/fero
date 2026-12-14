@@ -18,7 +18,14 @@
 //        under way's record. The copy's `world/replay.ts --fault` must be red by `the trace
 //        replays with no fault`, and this tree's green.
 //
-//   node world/plant.ts RP5|RP7|RP8|RP9
+// RP11 (spec/RECORDER.md 2.8, as built at R9), the replay of one method call:
+//   RP11: a copy of the tree in which world/server-app.ts's `stamp` counts its calls in a
+//        variable at module level and writes `(v + count) % 1000`, a whole number below 1,000 as
+//        the value it is given is. The copy's runner on `methods` seeds 1 to 3 must be red by
+//        `call-replay`, naming a `stamp` call and `its write 1` of a hand-in; this tree's runner
+//        on the same seeds must be green.
+//
+//   node world/plant.ts RP5|RP7|RP8|RP9|RP11
 //       ends `ok plant <RP>: ...`, or `FAIL plant <RP>: ...` with the copy kept; exit 0 or 1,
 //       2 for a command it cannot run.
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -88,6 +95,34 @@ const rp5 = (wasm: string): number => {
   return 0
 }
 
+/** RP11's site: `stamp`'s write, as world/server-app.ts's method table has it. */
+const RP11_SITE = '  stamp: (v, ctx) => {\n    write(ctx.at as At, v)\n'
+const RP11 = {
+  set: '  stamp: (v, ctx) => {\n    write(ctx.at as At, (v + ++rp11) % 1000)\n',
+  top: '\n// RP11, planted: a handler that counts its calls in a variable at module level.\nlet rp11 = 0\n',
+}
+const METHODS = ['--config', 'methods', '--seeds', '1..3']
+
+/** RP11: the copy's `methods` seeds red by `call-replay` on a `stamp` call's write, this tree's green. */
+const rp11 = (wasm: string): number => {
+  const at = copy('RP11', RP11, path.join('world', 'server-app.ts'), RP11_SITE)
+  const planted = run(at, wasm, METHODS)
+  const red = planted.out.split('\n').find((l) => l.startsWith('FAIL world methods seed '))
+  const want = /: monitor: call-replay: server \d+ life \d+ call \d+ on link \d+ \(stamp on [^)]+\): differs at input \d+ \(event \d+\): hand-in \d+: its write 1$/
+  if (planted.code !== 1 || red === undefined || !want.test(red)) {
+    console.log(`FAIL plant RP11: the copy's runner was not red by call-replay on a stamp call's write 1: ${planted.out}${planted.err}; the copy is kept at ${at}`)
+    return 1
+  }
+  const clean = run(ROOT, wasm, METHODS)
+  if (clean.code !== 0 || !clean.out.includes('ok world: methods seeds 1..3, 3 green')) {
+    console.log(`FAIL plant RP11: this tree's runner is not green on the same seeds: ${clean.out}${clean.err}`)
+    return 1
+  }
+  rmSync(at, { recursive: true, force: true })
+  console.log(`ok plant RP11: red, ${red.slice('FAIL world '.length)}; this tree's green`)
+  return 0
+}
+
 /** The copy's runner, in a process of its own. */
 export const run = (at: string, wasm: string, args: string[]): { code: number | null, out: string, err: string } => {
   const r = spawnSync(process.execPath, [path.join(at, 'world', 'run.ts'), ...args], { encoding: 'utf8', env: { ...process.env, FERO_WASM: wasm, RULE_OFF: '' } })
@@ -99,12 +134,13 @@ const seedLines = (out: string): string => out.split('\n').filter((l) => /^base 
 export const main = async (argv: readonly string[]): Promise<number> => {
   const rp = argv[0] ?? ''
   const plant = PLANTS[rp]
-  if ((plant === undefined && rp !== 'RP5' && rp !== 'RP9') || argv.length !== 1) {
-    process.stderr.write(`usage: node world/plant.ts RP5|${Object.keys(PLANTS).join('|')}|RP9\n`)
+  if ((plant === undefined && rp !== 'RP5' && rp !== 'RP9' && rp !== 'RP11') || argv.length !== 1) {
+    process.stderr.write(`usage: node world/plant.ts RP5|${Object.keys(PLANTS).join('|')}|RP9|RP11\n`)
     return 2
   }
   const wasm = modulePath()
   if (rp === 'RP5') return rp5(wasm)
+  if (rp === 'RP11') return rp11(wasm)
   if (rp === 'RP9') {
     const r = await rp9(loadModule(wasm))
     if (r.differ === 0) {
