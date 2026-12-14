@@ -35,7 +35,9 @@ CONSTANTS Procs,    \* the processes under the one name
           Order,    \* "marks" (the design) or "joins" (J read first, a variant)
           Barrier,  \* the barrier on (the design) or off (a variant)
           AtR,      \* the cursor at r (a variant), not r - 1
-          LogFirst   \* a refusal logged on its first send (the design)
+          LogFirst, \* a refusal logged on its first send (the design)
+          Lag,      \* the marks read from a copy that may lag (else from the commit point)
+          Catch     \* at `expired`, the marks read once each copy has its group's commit point
 
 VARIABLES log, ci, alt, net, flag, floor, ps, refd, bad, seen,
           crashes, lost, downs, flips, calm, ext
@@ -88,23 +90,30 @@ Has(L, o, n) == \E i \in DOMAIN L : IsMark(L[i]) /\ L[i].o = o /\ L[i].n = n
 HasJ(L, o) == \E i \in DOMAIN L : L[i].t = "j" /\ L[i].o = o
 
 (* ---- marks, J and the cursor, read from a prefix of each group ---- *)
-MarkAt(pre, o) == Hi(pre[GroupOf(o)], o)
 CommittedPre == [g \in G |-> CL(g)]
 JFrom(pre) == {o \in Outs : HasJ(pre["gc"], o)} \cup {"H"}             \* @rule joined.home
 Cursor(mk, J) ==
     LET M == SetMin({mk[o] : o \in J})                                  \* @rule marks.lowest
         r == M \div K
     IN  IF M = 0 THEN 0 ELSE IF AtR THEN r ELSE r - 1                   \* @rule cursor.again
-\* The marks are read from the committed state of P's and Q's groups: a copy
-\* there that lags gives lower marks, which only moves the cursor back (a
-\* reduction).  `#groups` is read from the process's own copy, which may lag:
-\* the read takes it at any point from `lo` to the commit point, so no step
-\* by step catching up adds states (a reduction).
-MarksNow(p) == [o \in Slots |-> MarkAt(CommittedPre, o)]                \* @rule marks.applied
+\* The marks are read from the process's own copies of P's and Q's groups.
+\* With Lag, a copy's applied point is taken at the read, anywhere from the
+\* point of the process's last read (0 after a crash) to the commit point,
+\* and kept: one copy's catching up step by step adds no states that way.
+\* Without Lag the marks are read at the commit point: a copy that lags gives
+\* lower marks, which only moves the cursor back, so LOST, HANDLED and the
+\* rest hold all the same (a reduction); NOSTOP does not, and bounds with Lag
+\* judge it.  `#groups` is read from the process's own copy too, at any point
+\* from the home row (the barrier) to the commit point.
+Outg == {"b0", "b1"}
+Reads(p) == IF Lag THEN {[b0 |-> x, b1 |-> y] : x \in ps[p].ap.b0..ci.b0, y \in ps[p].ap.b1..ci.b1}
+            ELSE {[b0 |-> ci.b0, b1 |-> ci.b1]}
+MarksAt(a) == [o \in Slots |-> Hi(SubSeq(log[GroupOf(o)], 1, a[GroupOf(o)]), o)]  \* @rule marks.applied
+KeepAp(a) == IF Lag THEN a ELSE [b0 |-> 0, b1 |-> 0]
 JAt(a) == JFrom([g \in G |-> SubSeq(log[g], 1, a)])
 \* The committed restart point: the cursor a life would compute from every
 \* group's committed state.
-CRP == Cursor([o \in Slots |-> MarkAt(CommittedPre, o)], JFrom(CommittedPre))
+CRP == Cursor(MarksAt([b0 |-> ci.b0, b1 |-> ci.b1]), JFrom(CommittedPre))
 
 (* ---- what is done ---- *)
 OutDone(x) == Has(CL(GroupOf(x.o)), x.o, x.n) \/ x \in refd
@@ -119,7 +128,7 @@ HomeIdx(p) == LET L == CL("gc")
 Fresh(l, st) == [l |-> l, st |-> st, cur |-> 1, mk |-> [o \in Slots |-> 0],
                  J |-> {"H"}, pj |-> {}, q |-> [o \in Slots |-> <<>>],
                  pv |-> [o \in Slots |-> 0], out |-> {}, hc |-> 0, hpos |-> 0,
-                 jc |-> [o \in Outs |-> 0]]
+                 jc |-> [o \in Outs |-> 0], ap |-> [b0 |-> 0, b1 |-> 0]]
 
 Init == /\ log = [g \in G |-> <<>>] /\ ci = [g \in G |-> 0] /\ alt = [g \in G |-> <<>>]
         /\ net = {} /\ flag = FALSE /\ floor = 1
@@ -135,27 +144,30 @@ InFlight(k, o, n, p) == \E m \in net : m.k = k /\ m.o = o /\ m.n = n /\ m.p = p 
 (* ---- a life's start: marks, home, barrier, J, cursor ---- *)
 Begin(p) ==
     /\ ps[p].st = "begin"
-    /\ ps' = [ps EXCEPT ![p].mk = IF Order = "marks" THEN MarksNow(p) ELSE @,  \* @rule marks.first
-                        ![p].st = "home", ![p].hc = 1]
+    /\ \E a \in Reads(p) :
+         ps' = [ps EXCEPT ![p].mk = IF Order = "marks" THEN MarksAt(a) ELSE @,  \* @rule marks.first
+                          ![p].ap = IF Order = "marks" THEN KeepAp(a) ELSE @,
+                          ![p].st = "home", ![p].hc = 1]
     /\ net' = net \cup {Copy("h", "H", HomeId(p, ps[p].l), 0, p, TRUE)}
     /\ UNCHANGED <<log, ci, alt, flag, floor, refd, bad, seen, crashes, lost, downs, flips, calm, ext>>
 
 HomeDone(p) ==
-    /\ ps[p].st = "home" /\ HomeIdx(p) > 0
+    /\ ps[p].st = "home" /\ HomeIdx(p) > 0                              \* @rule home.commit
     /\ ps' = [ps EXCEPT ![p].st = "bar", ![p].hpos = HomeIdx(p)]
     /\ UNCHANGED <<log, ci, alt, net, flag, floor, refd, bad, seen, crashes, lost, downs, flips, calm, ext>>
 
 \* The cursor is taken: LOST is judged here, on what is committed now.
-Run(p, mk, J) ==
+Run(p, mk, J, a) ==
     LET c == Cursor(mk, J) IN
     /\ bad' = IF \A q \in 1..c : RecDone(q) THEN bad ELSE bad \cup {"LOST"}
-    /\ ps' = [ps EXCEPT ![p].mk = mk, ![p].J = J, ![p].cur = c + 1, ![p].st = "run"]
+    /\ ps' = [ps EXCEPT ![p].mk = mk, ![p].J = J, ![p].cur = c + 1, ![p].st = "run",
+                        ![p].ap = KeepAp(a)]
 
 Bar(p) ==
     /\ ps[p].st = "bar"
     /\ \E a \in (IF Barrier THEN ps[p].hpos ELSE 0)..ci["gc"] :        \* @rule barrier.wait
          IF Order = "marks"
-         THEN Run(p, ps[p].mk, JAt(a))
+         THEN Run(p, ps[p].mk, JAt(a), ps[p].ap)                                  \* @rule marks.kept
          ELSE /\ ps' = [ps EXCEPT ![p].J = JAt(a), ![p].st = "marks"]
               /\ UNCHANGED bad
     /\ UNCHANGED <<log, ci, alt, net, flag, floor, refd, seen, crashes, lost, downs, flips, calm, ext>>
@@ -163,7 +175,7 @@ Bar(p) ==
 \* The variant's second read: the marks after J.
 MarksLate(p) ==
     /\ ps[p].st = "marks"
-    /\ Run(p, MarksNow(p), ps[p].J)
+    /\ \E a \in Reads(p) : Run(p, MarksAt(a), ps[p].J, a)
     /\ UNCHANGED <<log, ci, alt, net, flag, floor, refd, seen, crashes, lost, downs, flips, calm, ext>>
 
 (* ---- records ---- *)
@@ -174,8 +186,8 @@ MarksLate(p) ==
 \* crash is a copy lost.)
 Befores(s, o, seq) == [i \in DOMAIN seq |-> IF i = 1 THEN s.pv[o] ELSE seq[i - 1]]   \* @rule number.chain
 Copies(p, s, o, seq) ==
-    {[k |-> "x", o |-> o, n |-> seq[i], b |-> Befores(s, o, seq)[i], p |-> p, l |-> s.l, f |-> ~LogFirst]
-       : i \in DOMAIN seq}                                              \* @rule number.before
+    {[k |-> "x", o |-> o, n |-> seq[i], b |-> Befores(s, o, seq)[i], p |-> p, l |-> s.l, f |-> ~LogFirst]  \* @rule number.before
+       : i \in DOMAIN seq}
 Items(s, o, seq) ==
     {[o |-> o, n |-> seq[i], b |-> Befores(s, o, seq)[i], c |-> 1] : i \in DOMAIN seq}
 LastOr(seq, d) == IF seq = <<>> THEN d ELSE seq[Len(seq)]
@@ -211,7 +223,7 @@ JoinDone(p, o) ==
                                THEN (IF r > 1 THEN <<(r - 1) * K + BARE>> ELSE <<>>) \o s.q[o]   \* @rule join.bare
                                ELSE <<>>]
     IN
-    /\ s.st = "run" /\ o \in s.pj /\ HasJ(CL("gc"), o)
+    /\ s.st = "run" /\ o \in s.pj /\ HasJ(CL("gc"), o)                  \* @rule join.commit
     /\ ps' = [ps EXCEPT ![p] = [AfterSend(s, sq) EXCEPT !.J = s.J \cup {o}, !.pj = s.pj \ {o},
                                                         !.q[o] = <<>>]]
     /\ net' = net \cup SentBy(p, s, sq)
@@ -226,7 +238,7 @@ BareMark(p) ==
         Idle == {o \in s.J : ~WroteTo(r, o) /\ s.pv[o] < n}             \* @rule bare.idle
         sq == [o \in Slots |-> IF o \in Idle THEN <<n>> ELSE <<>>]
     IN
-    /\ s.st = "run" /\ s.pj = {} /\ r >= 1 /\ Idle # {}
+    /\ s.st = "run" /\ s.pj = {} /\ r >= 1 /\ Idle # {}                 \* @rule bare.after
     /\ ps' = [ps EXCEPT ![p] = AfterSend(s, sq)]
     /\ net' = net \cup SentBy(p, s, sq)
     /\ UNCHANGED <<log, ci, alt, flag, floor, refd, bad, seen, crashes, lost, downs, flips, calm, ext>>
@@ -267,7 +279,7 @@ Spent(p) ==
 
 Fail(p) ==
     /\ ps[p].st \notin {"gone", "stopped"} /\ Spent(p)                  \* @rule fail.end
-    /\ ps' = [ps EXCEPT ![p] = Fresh(ps[p].l, "gone")]
+    /\ ps' = [ps EXCEPT ![p] = [Fresh(ps[p].l, "gone") EXCEPT !.ap = ps[p].ap]]
     /\ seen' = seen \cup {"fail"}
     /\ UNCHANGED <<log, ci, alt, net, flag, floor, refd, bad, crashes, lost, downs, flips, calm, ext>>
 
@@ -275,20 +287,21 @@ NewLife(p) ==
     /\ ps[p].st = "gone"
     /\ ps[p].l < Lives \/ (calm /\ ~ext[p])
     /\ ext' = IF ps[p].l < Lives THEN ext ELSE [ext EXCEPT ![p] = TRUE]
-    /\ ps' = [ps EXCEPT ![p] = Fresh(ps[p].l + 1, "begin")]
+    /\ ps' = [ps EXCEPT ![p] = [Fresh(ps[p].l + 1, "begin") EXCEPT !.ap = ps[p].ap]]
     /\ UNCHANGED <<log, ci, alt, net, flag, floor, refd, bad, seen, crashes, lost, downs, flips, calm>>
 
 (* ---- `expired`: the next record is below the floor ---- *)
 Expired(p) ==
     LET s == ps[p]
     IN
-    /\ s.st = "run" /\ s.pj = {} /\ s.cur <= R /\ s.cur < floor
-    /\ \E a \in s.hpos..ci["gc"] :
-       LET c == Cursor(MarksNow(p), JAt(a)) IN                          \* @rule expire.read
+    /\ s.st = "run" /\ s.pj = {} /\ s.cur <= R /\ s.cur < floor                \* @rule expire.when
+    /\ \E a \in s.hpos..ci["gc"],
+          b \in IF Catch THEN {[b0 |-> ci.b0, b1 |-> ci.b1]} ELSE Reads(p) :  \* @rule expire.caught
+       LET c == Cursor(MarksAt(b), JAt(a)) IN                           \* @rule expire.read
        IF c + 1 >= floor                                                \* @rule expire.jump
-       THEN /\ ps' = [ps EXCEPT ![p] = Fresh(s.l + 1, "begin")]
+       THEN /\ ps' = [ps EXCEPT ![p] = [Fresh(s.l + 1, "begin") EXCEPT !.ap = KeepAp(b)]]  \* @rule expire.new
             /\ seen' = seen \cup {"jump"}
-       ELSE /\ ps' = [ps EXCEPT ![p] = Fresh(s.l, "stopped")]
+       ELSE /\ ps' = [ps EXCEPT ![p] = [Fresh(s.l, "stopped") EXCEPT !.ap = KeepAp(b)]]
             /\ seen' = seen \cup {"stop"}
     /\ UNCHANGED <<log, ci, alt, net, flag, floor, refd, bad, crashes, lost, downs, flips, calm, ext>>
 
@@ -322,12 +335,12 @@ DeliverX(m) ==
     \* to each leader, a copy sent again in order (E-61's).
     /\ ~\E m2 \in net : m2.k = "x" /\ m2.p = m.p /\ m2.l = m.l /\ m2.o = m.o /\ m2.n < m.n
     /\ \/ /\ m.b <= hi /\ hi < m.n                                      \* @rule take.rule
-          /\ IF t = "r" /\ ~LogFirst /\ m.f
+          /\ IF t = "r" /\ ~LogFirst /\ m.f                             \* @rule refuse.first
              THEN /\ refd' = refd \cup {[o |-> m.o, n |-> m.n]}
                   /\ ps' = Answered(m)
                   /\ UNCHANGED <<log, ci>>
-             ELSE /\ Append1(g, [t |-> t, o |-> m.o, n |-> m.n])          \* @rule refuse.log
-                  /\ ps' = IF MaxCrash = 0 THEN Settled(ps, [t |-> t, o |-> m.o, n |-> m.n]) ELSE ps
+             ELSE /\ Append1(g, [t |-> t, o |-> m.o, n |-> m.n])
+                  /\ ps' = IF MaxCrash = 0 THEN Settled(ps, [t |-> t, o |-> m.o, n |-> m.n]) ELSE ps \* @rule answer.commit
                   /\ UNCHANGED refd
           /\ UNCHANGED bad
        \/ /\ m.n <= hi
