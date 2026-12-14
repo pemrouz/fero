@@ -3301,6 +3301,25 @@ fn n_own_a_take_gives_kind_9_after_the_notices_and_before_an_open() {
     t.done();
 }
 
+/// The same order with a local reader (call 3) in the take: the answers
+/// come before the local readers' items (2.10, "Up: kind 9", item 5).
+#[test]
+fn n_own_a_take_gives_kind_9_before_the_local_readers_items() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.client(3);
+    let p = part(0);
+    t.commit(3, &p, 1);
+    t.call3(&reader(3, &[]));
+    let b2 = t.commit(3, &p, 2);
+    assert_eq!(t.hand(&[W { kind: AskKind::Hint, ..w(0, 0, 1) }]), 1);
+    let got = items(&t.take(1 << 20));
+    let kinds: Vec<u8> = got.iter().map(|i| i.0).collect();
+    assert_eq!(kinds, [3, 7, 9, 1], "the answer, then the reader's batch");
+    assert!(got[3].1.ends_with(&b2), "the batch is the reader's");
+    t.done();
+}
+
 #[test]
 fn n_own_a_bare_mark_from_the_line_goes_by_its_slot() {
     let mut t = T::cluster();
