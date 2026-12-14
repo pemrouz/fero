@@ -31,7 +31,7 @@ const ROW_HEAD = 40
 /** SHAPES 6.2's magic's first byte, which no row's kind is. */
 const MAGIC_0 = 0xf5
 /** The tape kinds of the line's calls (SHAPES 11.10). */
-export const CALL_KINDS: ReadonlySet<number> = new Set([8, 11, 12, 13, 14, 15, 19])
+export const CALL_KINDS: ReadonlySet<number> = new Set([8, 11, 12, 13, 14, 15, 19, 22])
 /** The trap table's row: four u64 a server (RECORDER 2.5, as built at R4). */
 const TRAP_ROW = 4
 

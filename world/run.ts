@@ -57,7 +57,7 @@ import { readText } from '../client/src/codec/text.ts'
 import { installLine, uninstallLine } from '../server/line.ts'
 import { Main, type MakeClient, useMain } from '../server/main.ts'
 import { KIND, lineOver } from './line.ts'
-import { ANSWERS, BATCH, CALL, ENDED, LEADERSHIP, NOTICES, OPENED, readEntries, readItems } from './items.ts'
+import { ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, NOTICES, OPENED, readEntries, readItems } from './items.ts'
 import { ServerApp } from './server-app.ts'
 import { Recorder, type SeedTrace, keepTrace, tapeLine, writeTrace } from './tape.ts'
 import { CallReplay, type Draws, type Feed, type Tables, callsLine, worldTables } from './calls.ts'
@@ -74,8 +74,8 @@ import { FeroError } from '../client/src/error.ts'
 import type { Client } from '../client/src/client.ts'
 import { CLIENT_TICK, CONFIG, CONFIGS, type ConfigName, DELIVER, END, PROJECT, ROOT, START, START_MS, Sim, TURN, type WasmModule, loadModule, modulePath } from './wasm.ts'
 
-/** Pick 16's order of a take's items: each kind's rank, never falling within one take. */
-const RANK: Readonly<Record<number, number>> = { [LEADERSHIP]: 0, [NOTICES]: 1, [ANSWERS]: 2, [BATCH]: 3, [ENDED]: 3, [OPENED]: 5, [CALL]: 6 }
+/** Pick 16's order of a take's items: each kind's rank, never falling within one take; a fresh point's end after the answers (S5c). */
+const RANK: Readonly<Record<number, number>> = { [LEADERSHIP]: 0, [NOTICES]: 1, [ANSWERS]: 2, [FRESH]: 3, [BATCH]: 4, [ENDED]: 4, [OPENED]: 5, [CALL]: 6 }
 /** The heal's calm ticks with the TypeScript clients: the resend span's top and S4a's 300. */
 const HEAL_TICKS = 4300
 /**
@@ -252,6 +252,8 @@ interface Counts {
   steps: number, lines: number, waits: number, scripted: number, tally: Tally
   /** The main threads': turns, takes, hand-ins, and lines their fault printers wrote; own writes told `done` (S5a). */
   turns: number, takes: number, handIns: number, faults: number, ownDone: number
+  /** Turns that only fell due, a ticker's (R4b's pick 5, and S5c's points): they take nothing. */
+  dueTurns: number
   /** Since S7a: the runs' entries handed in, the kind 9 items for their writes, the calls ended, and the runs' writes told `done`. */
   runEntries: number, runAnswers: number, calls: number, runDone: number
   /** Since C8, CL7's: calls with a copy on the client's frames, the still ones and their copies. */
@@ -262,6 +264,8 @@ interface Counts {
   porcupine: number
   /** The takes' strict read: items read, their bytes, and the items of each kind (an index is a kind). */
   items: number, takeBytes: number, kinds: number[]
+  /** Since S5c: fresh points asked, reached and not reached (server/DESIGN.md 2.13), from the world's counts 7 to 9. */
+  fresh: number[]
 }
 
 /** A red seed: the tick it reached and the first red check's text. */
@@ -307,7 +311,7 @@ export class Runner {
   /** R4c's: lives that crashed with a join out, this seed; the last green seed's reach counts. */
   #crashedJoins = 0
   reach: Reach | null = null
-  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, runAnswers: 0, calls: 0, runDone: 0, trips: 0, still: 0, stillCopies: 0, monitors: 0, porcupine: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0) }
+  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, dueTurns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, runAnswers: 0, calls: 0, runDone: 0, trips: 0, still: 0, stillCopies: 0, monitors: 0, porcupine: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0), fresh: [0, 0, 0] }
   /** Whether the Rust half's rule is switched off now. */
   #planted = false
   /** The recorder's side: each seed's tapes and journals, and their checks (tape.ts). */
@@ -558,6 +562,8 @@ export class Runner {
       this.#checkServer(s)
       const waiting = app.waiting()
       if (waiting !== null) throw new Red(`tick ${this.#tick}`, `monitor: open: server ${s.at} life ${s.life}: ${waiting} by the end`)
+      const points = app.pointsWaiting()
+      if (points !== null) throw new Red(`tick ${this.#tick}`, `monitor: fresh: server ${s.at} life ${s.life}: ${points} by the end`)
     }
     const w = new Writer(256)
     let handed = 0
@@ -614,6 +620,7 @@ export class Runner {
       if (red !== null) throw new Red('at its end', `monitor: call-replay: ${red}`)
     }
     const c = (k: number): number => this.sim.count(k)
+    for (let k = 0; k < 3; k++) this.counts.fresh[k] = (this.counts.fresh[k] ?? 0) + c(7 + k)
     return `${config} ${seed} ${events} ${this.sim.hash()} heal ${c(0)} crashes ${c(1)} cuts ${c(2)} lost ${c(3)} gains ${c(4)}`
   }
 
@@ -876,6 +883,7 @@ export class Runner {
       useMain(m)
       // R4b's pick 5: a turn that only fell due ticks the main thread and takes nothing.
       const woke = kind === TURN && this.sim.woke(at)
+      if (kind === TURN && !woke) this.counts.dueTurns++
       m.begin()
       if (woke) this.#turn(s, m)
       // A start always waits: its opens' refusals are reactions too.
@@ -922,7 +930,7 @@ export class Runner {
     const main = new Main({ founding: { voters: cfg.servers }, print: () => { this.counts.faults++ }, ...say, ...client })
     s.main = main
     const deriving = d === null ? null : { d, derives: cfg.derivers.includes(s.at), pause: cfg.pause ?? null, cut: (name: string) => { this.#cut(name) }, ...(cfg.after === undefined ? {} : { after: cfg.after }) }
-    s.app = new ServerApp(s.at, main, cfg.resources, cfg.servers === 1, this.#o.clients === 'typescript', s.life, this.#config === 'methods', deriving)
+    s.app = new ServerApp(s.at, main, cfg.resources, cfg.servers === 1, this.#o.clients === 'typescript', s.life, this.#config === 'methods', deriving, cfg.points === true)
     this.#apps.push(s.app)
     useMain(main)
     s.app.start()
@@ -1024,7 +1032,7 @@ const reached = (config: ConfigName, sum: Reach, judge: boolean): boolean => {
   return false
 }
 
-const snapshot = (c: Counts): Counts => ({ ...c, tally: { ...c.tally }, kinds: [...c.kinds] })
+const snapshot = (c: Counts): Counts => ({ ...c, tally: { ...c.tally }, kinds: [...c.kinds], fresh: [...c.fresh] })
 
 /** The command: gate 16's run, or a plant's. Gives the exit code. */
 export const main = async (argv: readonly string[], env: Readonly<Record<string, string | undefined>>): Promise<number> => {
@@ -1134,6 +1142,10 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
     }
     process.stderr.write(o.every === null ? `tape ${config}: off, tape-read and tape-calls do not run\n` : tapeLine(config, r.tapes.counts, tapes))
     if (config === 'methods' && o.every !== null && o.clients === 'typescript') process.stderr.write(callsLine(config, r.calls.counts, calls))
+    if (CONFIG[config].points === true && o.clients === 'typescript') {
+      const f = (k: number): number => (r.counts.fresh[k] ?? 0) - (before.fresh[k] ?? 0)
+      process.stderr.write(`fresh ${config}: asked ${f(0)}, reached ${f(1)}, not ${f(2)}\n`)
+    }
     const ok = `ok world: ${config} seeds ${range}, ${green} green, ${o.clients} clients${o.readers ? ', readers' : ''}${o.again ? ', again' : ''}`
     // With `--again` the ok lines wait for the second process.
     if (!red && second === null) console.log(ok)

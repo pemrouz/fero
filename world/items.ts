@@ -3,7 +3,7 @@
 // monitors read every take with, beside the product's server/items.ts, so the draft bytes have
 // two readers. It reads each notice too, which the product passes over while nothing listens.
 // Each item is a `u8` kind, a `u32` length and a body that is exactly that long, and the take
-// ends at its last item. Slice 1a's world gives seven kinds:
+// ends at its last item. Slice 1a's world gives eight kinds:
 //
 //   1  a local reader's batch: its sub number, the group (16-byte id, u16), then one batch (5.3)
 //   2  a call up (since S7a): the link, then one whole ASK message to the item's end, read
@@ -19,6 +19,8 @@
 //   10 opened: the resource number, its id, its layout as slot runs (7.5's field 12 form), its
 //      row count
 //   11 a local reader's end: its sub number, then an END body (7.6)
+//   12 a fresh point ended (since S5c): its number, from 1, then 0 reached or 1 not, and
+//      nothing after
 //
 // Anything else is refused, naming the item and what failed, so the runner fails the seed.
 // `readEntries` reads call 1's entries the same way: own asks, and since S7a runs' hand-ins
@@ -33,12 +35,12 @@ import { readAsk, readAskWrite } from '../client/src/codec/ask.ts'
 import { readValue } from '../client/src/codec/value.ts'
 import { ANSWER, ASK } from '../client/src/codec/frame.ts'
 
-export const BATCH = 1, CALL = 2, LEADERSHIP = 3, NOTICES = 7, ANSWERS = 9, OPENED = 10, ENDED = 11
+export const BATCH = 1, CALL = 2, LEADERSHIP = 3, NOTICES = 7, ANSWERS = 9, OPENED = 10, ENDED = 11, FRESH = 12
 
 /** What a take held, for the runner: each item's kind, and what it named. */
 export interface Item {
   kind: number
-  /** Kinds 1 and 11: the sub number. Kinds 2 and 9: the ask number. Kind 10: the resource number. */
+  /** Kinds 1 and 11: the sub number. Kinds 2 and 9: the ask number. Kind 10: the resource number. Kind 12: the point. */
   number?: number
   /** Kinds 2 and 9: the link. */
   link?: number
@@ -52,6 +54,8 @@ export interface Item {
   group?: { id: string, group: number }
   /** Kind 10: the resource id, as hex. */
   id?: string
+  /** Kind 12: whether the point was reached. */
+  reached?: boolean
 }
 
 const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
@@ -160,6 +164,15 @@ export const readItems = (buf: Uint8Array, n: number): Item[] => {
           // The item's sub number and the END body's name one subscription (SHAPES 10.3 kind 11, 7.6).
           if (end.sub !== number) fail(at, kind, `sub ${number} with an END body for sub ${end.sub}`)
           items.push({ kind, number })
+          continue
+        }
+        case FRESH: {
+          const number = r.varint()
+          if (number === 0) fail(at, kind, 'point 0')
+          const state = r.u8()
+          if (state > 1) fail(at, kind, `a state of ${state}, not 0 or 1`)
+          if (!r.done()) fail(at, kind, 'bytes after the state')
+          items.push({ kind, number, reached: state === 0 })
           continue
         }
         default:

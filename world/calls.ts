@@ -38,7 +38,7 @@ import { OWN, methodTable } from './server-app.ts'
 /** The tape's kinds the walk reads (SHAPES 11.10). */
 const TICK = 3, HAND_IN = 8, TAKE = 11, OPEN = 14, DIGEST = 17
 /** The line calls' kinds: one record each in the line view. */
-const LINE_KINDS: ReadonlySet<number> = new Set([HAND_IN, TAKE, 12, 13, OPEN, 15, 19])
+const LINE_KINDS: ReadonlySet<number> = new Set([HAND_IN, TAKE, 12, 13, OPEN, 15, 19, 22])
 /** Call 1's verb for a run's hand-in. */
 const HAND = 0
 /** A run stream's id in a call's own client: the recorded one is set in its place before a compare. */

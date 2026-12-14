@@ -245,6 +245,7 @@ export const readCall = (kind: number, body: Uint8Array): CallEvent => {
       e = { kind: 'sub', link, message: hex(message) }
       break
     }
+    case 22: e = { kind: 'fresh', resource: n() }; break
     default: return bad('Kind')
   }
   if (!r.done()) bad('Trailing')

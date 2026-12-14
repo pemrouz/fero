@@ -32,20 +32,21 @@ export type Pause = 'behind' | 'cut' | 'cut-one'
  * (2.9, as built at S7, S7a) is `base`'s world with no scripted frames, where the TypeScript
  * clients call the methods each server life gives `totals`.
  */
-export const CONFIG: Record<ConfigName, { servers: number, clients: number, resources: readonly string[], scripted: boolean, derivers: readonly number[], pause?: Pause, after?: number, ringCap?: number, world?: ConfigName }> = {
-  base: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [] },
+export const CONFIG: Record<ConfigName, { servers: number, clients: number, resources: readonly string[], scripted: boolean, derivers: readonly number[], pause?: Pause, after?: number, ringCap?: number, world?: ConfigName, points?: boolean }> = {
+  // `points` (server/DESIGN.md 2.13, as built at S5c, pick 6): each life asks fresh points.
+  base: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], points: true },
   solo: { servers: 1, clients: 1, resources: ['orders'], scripted: false, derivers: [] },
   // The deriver's page 5.1 and 6.4 (R4b's picks 2 and 8): `base` with a deriver on server 0, that
   // with crashes three times as likely, and that with a second deriver on server 1.
   derive: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0] },
-  crash: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0] },
+  crash: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], points: true },
   two: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0, 1] },
   methods: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: false, derivers: [] },
   // R4c's picks 2 and 3: `derive` with server 0's pause (and an 8 KB ring, the Rust half's, which
   // a replay needs to make each Node as it was made: `ringCap`);
   // `cut` with server 1's deriver too.
   behind: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], pause: 'behind', ringCap: 8192 },
-  cut: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0, 1], pause: 'cut', ringCap: 8192 },
+  cut: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0, 1], pause: 'cut', ringCap: 8192, points: true },
   // R4c's amendment 1: `cut-one` pauses after 16 records, not 4.
   'cut-one': { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], pause: 'cut-one', after: 16, ringCap: 8192 },
   // The client's C9a (its page's 2.18 pick 2): `base`'s world, the Rust half's own (`world`), whose

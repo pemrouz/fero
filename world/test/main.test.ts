@@ -25,8 +25,10 @@ test('the main threads take until empty a turn, hand in only own asks, and read 
     await r.seed('base', 1)
     const c = r.counts
     assert.ok(c.turns > 0)
-    // Each turn ends with one take that gives nothing, so at least two takes a turn.
-    assert.ok(c.takes >= 2 * c.turns, `${c.takes} takes in ${c.turns} turns`)
+    // Each turn that woke ends with one take that gives nothing, so at least two takes a turn; a
+    // turn that only fell due, a ticker's (S5c's points on base), takes nothing.
+    assert.ok(c.takes >= 2 * (c.turns - c.dueTurns), `${c.takes} takes in ${c.turns} turns, ${c.dueTurns} only due`)
+    assert.ok(c.dueTurns < c.turns, `${c.dueTurns} of ${c.turns} turns only due`)
     // On base each life's own writes cross: hand-ins of own asks, and kind 9 items answering
     // them (node-asks holds each to one), and no call item.
     assert.ok(c.handIns > 0 && (c.kinds[9] ?? 0) > 0, `${c.handIns} hand-ins, ${c.kinds[9] ?? 0} kind 9 items`)

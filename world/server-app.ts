@@ -39,6 +39,11 @@
 // has run 4 records, stops its deriver and writes 64 rows of `orders` one at a time, `b<n>.<life>.<k>`
 // set to `k`, each to end `done`; then in the two cut rows has the world cut `orders`' log, and
 // calls `derive()` again at once.
+//
+// Since S5c (server/DESIGN.md 2.13, as built at S5c, pick 6), in `base`, `crash` and `cut` with
+// the TypeScript clients: a life asks a fresh point of each resource once its open resolves, and
+// again a gap after the last one ended, until three are reached or eight asked. Each must end
+// while the life lives.
 import { fero, type ServerOpened } from '../server/open.ts'
 import { type Main } from '../server/main.ts'
 import type { Ctx } from '../server/run.ts'
@@ -56,6 +61,12 @@ import type { Keep } from './app.ts'
 import { type Entry, type Runner } from '../server/derive/derive.ts'
 import { type Derivation, GROUPS, NAME, SOURCE, TARGET } from './derive.ts'
 import { type Pause } from './wasm.ts'
+import { mono } from '../client/src/world.ts'
+
+/** S5c's pick 6: a life's fresh points of each resource: reached ones it wants, the most it asks, and the gap after one ends. */
+export const POINTS = 3
+const POINTS_ASKED = 8
+const POINT_GAP_MS = 25
 
 /** R4c's pick 3: the records `fn` runs in a life before its pause, and the rows the pause writes. */
 export const PAUSE_AFTER = 4
@@ -187,8 +198,16 @@ export class ServerApp {
   readonly #after: number
   #paused = false
   readonly #cut: ((name: string) => void) | null
+  /** S5c's: whether the life asks fresh points; how many it asked and how many were reached, of each resource; how many are open or waiting their gap. */
+  readonly #points: boolean
+  readonly #asked = new Map<string, number>()
+  readonly #reached = new Map<string, number>()
+  #pointsOpen = 0
+  /** The fresh points this life saw end, reached and not. */
+  pointsReached = 0
+  pointsNot = 0
 
-  constructor(at: number, main: Main, resources: readonly string[], solo: boolean, sessions: boolean, life = 1, methods = false, deriving: Deriving | null = null) {
+  constructor(at: number, main: Main, resources: readonly string[], solo: boolean, sessions: boolean, life = 1, methods = false, deriving: Deriving | null = null, points = false) {
     this.at = at
     this.#main = main
     this.#resources = resources
@@ -202,6 +221,53 @@ export class ServerApp {
     this.#cut = deriving?.cut ?? null
     this.#after = deriving?.after ?? PAUSE_AFTER
     this.methods = methods ? new Set(METHODS) : null
+    this.#points = points && sessions
+  }
+
+  /**
+   * S5c's pick 6: a fresh point of `name`; when it ends, the next one gap later, by a ticker,
+   * until three are reached or eight asked. A point asked at the open often finds no leader known
+   * yet and ends at once; the later ones fall while a copy back from a crash still catches up.
+   */
+  #point(name: string): void {
+    const n = (this.#asked.get(name) ?? 0) + 1
+    this.#asked.set(name, n)
+    this.#pointsOpen++
+    let p: Promise<boolean>
+    try {
+      p = this.#main.point(name)
+    } catch (e) {
+      this.#pointsOpen--
+      this.fault ??= `monitor: fresh: server ${this.at} life ${this.#life}: a fresh point of ${name} threw: ${e instanceof Error ? e.message : String(e)}`
+      return
+    }
+    void p.then((reached) => {
+      if (reached) this.pointsReached++
+      else this.pointsNot++
+      const got = (this.#reached.get(name) ?? 0) + (reached ? 1 : 0)
+      this.#reached.set(name, got)
+      if (got >= POINTS || n >= POINTS_ASKED) {
+        this.#pointsOpen--
+        return
+      }
+      // The point stays counted open until the next is asked, so the heal waits for the chain.
+      const at = mono() + POINT_GAP_MS
+      const off = this.#main.ticker({
+        tick: (now) => {
+          if (now < at) return false
+          off()
+          this.#pointsOpen--
+          this.#point(name)
+          return true
+        },
+        due: () => at,
+      })
+    })
+  }
+
+  /** A fresh point of the life not ended, or null (S5c's pick 6). */
+  pointsWaiting(): string | null {
+    return this.#pointsOpen > 0 ? `${this.#pointsOpen} fresh point${this.#pointsOpen === 1 ? '' : 's'} never ended` : null
   }
 
   /** The handlers of `totals` on `methods`, each on the row it is called on, each write watched. */
@@ -253,6 +319,7 @@ export class ServerApp {
       this.#opens.set(name, true)
       this.#fresh.push(name)
       this.#handles.set(name, h as ServerOpened)
+      if (this.#points) this.#point(name)
       if (name === OWN && this.#own) this.#write(h as ServerOpened)
       if (name === SOURCE && this.#derivation !== null) this.#source(h as ServerOpened)
       if (this.#derives && this.#runner === null && this.#handles.has(SOURCE) && this.#handles.has(TARGET)) this.#derive()
@@ -356,7 +423,7 @@ export class ServerApp {
   }
 
   /** Whether every own write and every handler's write made has ended: the heal waits for them. */
-  settled(): boolean { return this.#writes.every((w) => w.answer !== null) && this.#runWrites.every((w) => w.answer !== null) }
+  settled(): boolean { return this.#writes.every((w) => w.answer !== null) && this.#runWrites.every((w) => w.answer !== null) && this.#pointsOpen === 0 }
 
   /** The first handler's write not ended, by its row, or null. */
   runWaiting(): string | null { return this.#runWrites.find((x) => x.answer === null)?.row ?? null }
