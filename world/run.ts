@@ -33,7 +33,8 @@
 // waited, writes, and the main threads' turns, takes and hand-ins, with S5a's kind 9 items and
 // own writes told done, and the share of the time a seed the client's monitors took (inside
 // it), and on `methods` CL7's counts (C8: calls on the client's frames, the still ones and
-// their copies; a run with no still call fails as empty); and beside it RC3's line, `tape <config>: ...`, a seed's line calls, call events, tape
+// their copies; a run with no still call fails as empty, held by the run alone, with no unit
+// row); and beside it RC3's line, `tape <config>: ...`, a seed's line calls, call events, tape
 // events and bytes, and journal rows and bytes. Exit 0 green, 1 red, 2 a command it cannot run.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'

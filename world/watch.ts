@@ -59,9 +59,12 @@ export interface CallTrips {
 }
 
 /**
- * Whether a call's first answer ends it at once (C8's pick 4): `done`, or a code of SHAPES 11.7's
- * blocks 1 and 50, which the client never sends again. Block 70's and 140's go again, and 90's
- * (`unknown`) is an end no still world gives.
+ * Whether a call's first answer ends it at once in a still world (C8's pick 4): `done`, or a code
+ * of SHAPES 11.7's blocks 1 and 50, which the client never sends again. Block 140's go again.
+ * Block 70's (not now) and 90's (`unknown`) end a call too, but a busy server or a lost leader is
+ * not a still world, so such a call is left out of the still ones on purpose. A call the client
+ * ended at its deadline, whose answer came later, reads as still: that cannot make a false red,
+ * since a call is never sent again on a timer.
  */
 export const finalCode = (code: number): boolean => code < 70
 
