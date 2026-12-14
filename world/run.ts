@@ -7,8 +7,14 @@
 // driver's scripted clients, whose seed lines must equal `sim-run full`'s.
 //
 //   node world/run.ts [--config base[,solo]] [--seeds a..b] [--shard i/n] [--clients typescript|rust] [--readers]
+//                     [--every <n|off>] [--keep <dir>] [--digests]
 //       each seed's line, then `ok world: <config> seeds <a>..<b>, <n> green, <clients> clients`;
 //       a red seed stops its configuration: `FAIL world <config> seed <s> tick <t>: <text>`.
+//       Every seed's tapes and journals are read after `finish` by `tape-read` and `tape-calls`
+//       (tape.ts; spec/RECORDER.md 5.1, as built at R4), and a red seed's trace is written to
+//       `--keep`'s folder or else target/world/. `--every` is the tapes' digest spacing, 1 unless
+//       given; `off` records nothing and reads no trace. `--keep` writes every seed's trace, and
+//       `--digests` prints `trace <config> <seed> <digest>` after each seed's line.
 //   RULE_OFF=<id>[:rust|:ts] node world/run.ts --plant <config> [--seeds a..b] [...]
 //       each seed with every rule on, then with the rule off, to the first red; a planted seed
 //       that stays green runs again planted, and its two lines must be equal (`same-bytes`).
@@ -17,7 +23,9 @@
 // On its error stream it prints the drain measure: a configuration's time a seed (the loop
 // alone, the module built and loaded), and a seed's outside steps, line calls, macrotasks
 // waited, writes, and the main threads' turns, takes and hand-ins, with S5a's kind 9 items and
-// own writes told done. Exit 0 green, 1 red, 2 a command it cannot run.
+// own writes told done; and beside it RC3's line, `tape <config>: ...`, a seed's line calls, call
+// events, tape events and bytes, and journal rows and bytes. Exit 0 green, 1 red, 2 a command it
+// cannot run.
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { install, seeded, uninstall } from '../client/src/world.ts'
@@ -30,9 +38,10 @@ import { Main, type MakeClient, useMain } from '../server/main.ts'
 import { KIND, lineOver } from './line.ts'
 import { ANSWERS, BATCH, ENDED, LEADERSHIP, NOTICES, OPENED, readItems } from './items.ts'
 import { ServerApp } from './server-app.ts'
+import { Recorder, type SeedTrace, keepTrace, tapeLine, writeTrace } from './tape.ts'
 import type { Tally } from './app.ts'
 import type { Endpoint } from './endpoint.ts'
-import { CLIENT_TICK, CONFIG, CONFIGS, type ConfigName, DELIVER, END, PROJECT, ROOT, START, START_MS, Sim, TURN, type WasmModule, loadModule } from './wasm.ts'
+import { CLIENT_TICK, CONFIG, CONFIGS, type ConfigName, DELIVER, END, PROJECT, ROOT, START, START_MS, Sim, TURN, type WasmModule, loadModule, modulePath } from './wasm.ts'
 
 /** Pick 16's order of a take's items: each kind's rank, never falling within one take. */
 const RANK: Readonly<Record<number, number>> = { [LEADERSHIP]: 0, [NOTICES]: 1, [ANSWERS]: 2, [BATCH]: 3, [ENDED]: 3, [OPENED]: 5 }
@@ -54,6 +63,8 @@ export interface Options {
   plant: ConfigName | null
   /** RULE_OFF, read: the id and which halves it switches off. */
   off: { id: string, rust: boolean, ts: boolean } | null
+  /** R4's: the tapes' digest spacing (null: they record nothing), `--keep`'s folder, `--digests`. */
+  every: number | null, keep: string | null, digests: boolean
 }
 
 /** RULE_OFF=<id>[:rust|:ts], read; the id must be the ledger's. */
@@ -73,7 +84,7 @@ export const ledgerIds = (): Set<string> => {
 
 /** The command's options, read; a Usage when they do not read. */
 export const readArgs = (argv: readonly string[], env: Readonly<Record<string, string | undefined>>): Options => {
-  const o: Options = { configs: [...CONFIGS], from: 1, to: 20, shard: null, clients: 'typescript', readers: false, plant: null, off: null }
+  const o: Options = { configs: [...CONFIGS], from: 1, to: 20, shard: null, clients: 'typescript', readers: false, plant: null, off: null, every: 1, keep: null, digests: false }
   let seeds = false
   const config = (s: string | undefined): ConfigName => {
     if (!(CONFIGS as readonly string[]).includes(s ?? '')) throw new Usage(`no configuration ${s ?? ''}; there are ${CONFIGS.join(', ')}`)
@@ -114,6 +125,20 @@ export const readArgs = (argv: readonly string[], env: Readonly<Record<string, s
         o.plant = config(v)
         k++
         break
+      case '--every':
+        if (v === 'off') o.every = null
+        else if (/^[1-9]\d{0,8}$/.test(v ?? '')) o.every = Number(v)
+        else throw new Usage('--every is a number above 0, or off')
+        k++
+        break
+      case '--keep':
+        if (v === undefined || v === '') throw new Usage('--keep names a folder')
+        o.keep = path.resolve(v)
+        k++
+        break
+      case '--digests':
+        o.digests = true
+        break
       default:
         throw new Usage(`no option ${a ?? ''}`)
     }
@@ -121,6 +146,7 @@ export const readArgs = (argv: readonly string[], env: Readonly<Record<string, s
   o.off = readOff(env['RULE_OFF'], ledgerIds())
   if (o.off !== null && o.plant === null) throw new Usage('RULE_OFF goes with --plant: a plant never runs as a green gate 16')
   if (o.plant !== null && o.off === null) throw new Usage('--plant needs RULE_OFF=<id>[:rust|:ts]')
+  if (o.every === null && (o.keep !== null || o.digests)) throw new Usage('--keep and --digests read the tapes, which --every off leaves empty')
   if (o.plant !== null) {
     o.configs = [o.plant]
     if (!seeds) { o.from = 1; o.to = PLANT_SEEDS }
@@ -172,6 +198,8 @@ interface Counts {
 /** A red seed: the tick it reached and the first red check's text. */
 export class Red extends Error {
   readonly tick: string
+  /** The seed's trace as it stood (R4): null with tapes off, or why it could not be read. */
+  trace: SeedTrace | string | null = null
   constructor(tick: string, text: string) {
     super(text)
     this.tick = tick
@@ -202,10 +230,13 @@ export class Runner {
   readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0) }
   /** Whether the Rust half's rule is switched off now. */
   #planted = false
+  /** The recorder's side: each seed's tapes and journals, and their checks (tape.ts). */
+  readonly tapes: Recorder
 
   constructor(module: WasmModule, o: Options) {
     this.sim = new Sim(module)
     this.#o = o
+    this.tapes = new Recorder(o.every)
     this.#dials()
     install({
       now: () => this.#now,
@@ -221,6 +252,7 @@ export class Runner {
       this.#before(kind, input)
       const n = this.sim.line(this.#server, kind, input)
       if (n < 0) throw new Error(`world: a line call to server ${this.#server}, which is down`)
+      this.tapes.call(this.#server, kind, input)
       if (buf !== null) {
         const out = this.sim.output()
         if (out.length !== n || n > buf.length) throw new Error(`world: a line call gave ${n} and filled ${out.length} of ${buf.length}`)
@@ -293,6 +325,7 @@ export class Runner {
     if (this.#o.readers) this.sim.ringCap(1)
     if (this.#o.clients === 'typescript') this.sim.healTicks(HEAL_TICKS)
     this.sim.ruleOff(this.#planted && this.#o.off !== null ? this.#o.off.id : null)
+    this.sim.every(this.#o.every)
   }
 
   /** Switches the plant on or off, in each half RULE_OFF names. */
@@ -337,10 +370,16 @@ export class Runner {
         }
       }
       const tick = e instanceof Red ? e.tick : `${this.#inStep ? 'after tick' : 'tick'} ${this.#tick}`
+      const red = new Red(tick, text)
+      try {
+        red.trace = this.tapes.redTrace(this.sim, trap !== '')
+      } catch (t) {
+        red.trace = textOf(t)
+      }
       // A trap leaves the instance spent; a red from here leaves the seed half run.
       this.sim.fresh()
       this.#dials()
-      throw new Red(tick, text)
+      throw red
     } finally {
       this.#current = null
       this.#server = null
@@ -353,6 +392,7 @@ export class Runner {
   async #seed(config: ConfigName, seed: bigint): Promise<string> {
     const cfg = CONFIG[config]
     this.sim.begin(config, seed)
+    this.tapes.begin(this.sim, cfg.servers)
     this.#now = this.sim.now()
     this.#servers = Array.from({ length: cfg.servers }, (_, at): Server => ({ at, life: 0, fill: null, due: null, main: null, app: null, numbers: new Map(), opened: new Set(), lastTurn: -1 }))
     this.#apps = []
@@ -399,6 +439,8 @@ export class Runner {
     for (const a of this.#apps) this.counts.ownDone += a.acked(w)
     this.sim.acked(w.copy())
     const events = this.sim.finish()
+    const tapeRed = this.tapes.end(this.sim)
+    if (tapeRed !== null) throw new Red('at its end', tapeRed)
     const c = (k: number): number => this.sim.count(k)
     return `${config} ${seed} ${events} ${this.sim.hash()} heal ${c(0)} crashes ${c(1)} cuts ${c(2)} lost ${c(3)} gains ${c(4)}`
   }
@@ -500,6 +542,7 @@ export class Runner {
   #start(s: Server): void {
     const cfg = CONFIG[this.#config]
     s.life = this.sim.life(s.at)
+    this.tapes.start(this.sim, s.at, s.life)
     s.fill = seeded(this.sim.lifeSeed(s.at))
     s.numbers = new Map()
     s.opened = new Set()
@@ -584,7 +627,8 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
     process.stderr.write(`world/run.ts: ${e.message}\n`)
     return 2
   }
-  const r = new Runner(loadModule(), o)
+  const wasm = modulePath()
+  const r = new Runner(loadModule(wasm), o)
   await r.load()
   const seeds = seedsOf(o)
   const range = `${o.from}..${o.to}`
@@ -597,6 +641,7 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
       } catch (e) {
         if (!(e instanceof Red)) throw e
         console.log(`FAIL plant ${o.off.id}: ${config} seed ${seed} is red with every rule on, ${e.tick}: ${e.message}`)
+        process.stderr.write(keepTrace(o.keep, config, seed, e.message, e.trace))
         return 1
       }
       r.plant(true)
@@ -609,6 +654,7 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
         if (!(e instanceof Red)) throw e
         r.plant(false)
         if (o.off.ts) process.stderr.write(`plant ${o.off.id}: its TypeScript marker was reached ${offHits()} times\n`)
+        process.stderr.write(keepTrace(o.keep, config, seed, e.message, e.trace))
         console.log(`ok plant ${o.off.id}: red on ${config} seed ${seed}, ${e.message}`)
         return 0
       }
@@ -621,6 +667,7 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
   let code = 0
   for (const config of o.configs) {
     const before = snapshot(r.counts)
+    const tapes = { ...r.tapes.counts }
     const started = performance.now()
     const times: number[] = []
     let red = false
@@ -630,15 +677,20 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
         const line = await r.seed(config, seed)
         times.push(performance.now() - t0)
         console.log(line)
+        if (o.digests) console.log(`trace ${config} ${seed} ${r.tapes.digest}`)
+        if (o.keep !== null) writeTrace(o.keep, config, seed, line, r.tapes.trace)
       } catch (e) {
         if (!(e instanceof Red)) throw e
-        console.log(`FAIL world ${config} seed ${seed} ${e.tick}: ${e.message}`)
+        const fail = `FAIL world ${config} seed ${seed} ${e.tick}: ${e.message}`
+        console.log(fail)
+        process.stderr.write(keepTrace(o.keep, config, seed, fail, e.trace))
         red = true
         code = 1
         break
       }
     }
     measure(config, times, performance.now() - started, r.counts, before)
+    process.stderr.write(o.every === null ? `tape ${config}: off, tape-read and tape-calls do not run\n` : tapeLine(config, r.tapes.counts, tapes))
     if (!red) console.log(`ok world: ${config} seeds ${range}, ${times.length} green, ${o.clients} clients${o.readers ? ', readers' : ''}`)
   }
   return code

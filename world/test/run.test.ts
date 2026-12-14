@@ -7,6 +7,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { offHits } from '../../client/src/rule.ts'
 import { Red, Runner, readArgs, resourceId } from '../run.ts'
@@ -27,10 +29,18 @@ const driverLine = (config: ConfigName, seed: number, readers: boolean): string 
   return `${config} ${seed} ${events} ${sim.hash()} heal ${c(0)} crashes ${c(1)} cuts ${c(2)} lost ${c(3)} gains ${c(4)}`
 }
 
-/** The command run in a process of its own. */
+/**
+ * The command run in a process of its own. A red seed's trace goes to a folder of the system's
+ * temporary folder, not the repo's target/world/: the tests make no trace folder of their own.
+ */
 const cli = (args: string[], env: Record<string, string> = {}): { code: number | null, out: string, err: string } => {
-  const r = spawnSync(process.execPath, [RUN, ...args], { encoding: 'utf8', env: { ...process.env, FERO_WASM: wasm, RULE_OFF: '', ...env } })
-  return { code: r.status, out: r.stdout, err: r.stderr }
+  const keep = mkdtempSync(path.join(os.tmpdir(), 'fero-run-test-'))
+  try {
+    const r = spawnSync(process.execPath, [RUN, ...args, '--keep', keep], { encoding: 'utf8', env: { ...process.env, FERO_WASM: wasm, RULE_OFF: '', ...env } })
+    return { code: r.status, out: r.stdout, err: r.stderr }
+  } finally {
+    rmSync(keep, { recursive: true, force: true })
+  }
 }
 
 test('with the Rust stand-in, each seed line is the Rust driver\'s, with and without readers', async () => {
