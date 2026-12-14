@@ -11,7 +11,9 @@
 # the same too. The steps run must also print `ok client calls`: the client
 # exports, checked on a `solo` seed of their own (full.mjs's
 # `clientCheck`), and `ok exports`: S4b's exports, each on a seed of its own
-# (full.mjs's `exportCheck`).
+# (full.mjs's `exportCheck`). Since the recorder's step R4 the steps run
+# also reads each server's tapes and journal through `full_trace` on every
+# seed, and holds the trap table's fourth word to the journal's bytes.
 #
 #   sh crates/wasm/full-compare.sh     builds both, compares; ends "ok wasm full compare"
 #

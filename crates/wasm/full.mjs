@@ -15,9 +15,11 @@
 // the Rust stand-in's (`full_stand_in`); then the heal (`full_heal` until
 // `full_settled`) and `finish`. In `steps` it also checks that the trap
 // table stays at one address, across seeds and configurations, that each
-// life's tape since its last read comes out whole, that world time reads
-// back as the world's (`full_now_*`) and that each life's seed is the one
-// the world draws (`full_life_seed_*`). Both modes must print the same
+// life's tape since its last read comes out whole, that each server's
+// journal (`full_journal`) is the bytes the trap table's fourth word names,
+// and that its tapes and journal read green through `full_trace` (R4),
+// that world time reads back as the world's (`full_now_*`) and that each
+// life's seed is the one the world draws (`full_life_seed_*`). Both modes must print the same
 // lines. A seed that panics prints a `FAIL` line with the panic's message
 // and stops its configuration; the process then exits 1.
 //
@@ -152,11 +154,33 @@ const steps = (name, c, seed) => {
   if (at !== trap) throw new Error(`the trap table moved from ${trap} to ${at}`)
   for (let s = 0; s < SERVERS[name]; s++) {
     const life = x.full_life(s)
-    const len = x.full_tape(s, life)
-    if (len === 0 || len !== x.full_out_len()) throw new Error(`server ${s} life ${life}: a tape of ${len} bytes`)
+    // Each life's tape, the last one since its last read too, whole (R4).
+    const tapes = []
+    for (let l = 1; l <= life; l++) {
+      const len = x.full_tape(s, l)
+      if (len === 0 || len !== x.full_out_len()) throw new Error(`server ${s} life ${l}: a tape of ${len} bytes`)
+      tapes.push(new Uint8Array(x.memory.buffer, x.full_out_ptr(), len).slice())
+    }
     if (x.full_tape(s, life) !== 0) throw new Error(`server ${s} life ${life}: a tape read twice`)
-    const t = new BigUint64Array(x.memory.buffer, at + 24 * s, 3)
+    // The journal, whole, and the trap table's fourth word naming it as it stands.
+    const jlen = x.full_journal(s)
+    const journal = new Uint8Array(x.memory.buffer, x.full_out_ptr(), jlen).slice()
+    const t = new BigUint64Array(x.memory.buffer, at + 32 * s, 4)
     if (!(t[1] <= t[2])) throw new Error(`server ${s}: a trap table row out of order`)
+    const cell = new BigUint64Array(x.memory.buffer, Number(t[3]), 2)
+    const named = new Uint8Array(x.memory.buffer, Number(cell[0]), Number(cell[1]))
+    if (named.length !== jlen || named.some((b, k) => b !== journal[k])) throw new Error(`server ${s}: the journal cell names other bytes than full_journal gives`)
+    // tape-read, through the export, on what was read: green, with a row for each batch.
+    const all = new Uint8Array(tapes.reduce((a, tp) => a + 4 + tp.length, jlen))
+    let k = 0
+    for (const tp of tapes) {
+      all.set(u32le(tp.length), k)
+      all.set(tp, k + 4)
+      k += 4 + tp.length
+    }
+    all.set(journal, k)
+    const n = x.full_trace(s, life, 1, input(all))
+    if (n !== 0) throw new Error(`server ${s}: tape-read: ${new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.full_out_ptr(), n))}`)
   }
   return events
 }
