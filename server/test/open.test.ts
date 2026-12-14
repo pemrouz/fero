@@ -151,6 +151,16 @@ test('a server\'s options unlike the founding, or not taken in slice 1a, are ref
   })
 })
 
+test('options that are not an object are refused config, an array too, with no call', async () => {
+  await withMain(3, async (line) => {
+    for (const opts of [null, 'server', 7, true, [], [{ server: true }]]) {
+      const e = await outcome(fero('orders', opts as unknown as Record<string, unknown>))
+      assert.equal(code(e), 'config', JSON.stringify(opts))
+    }
+    assert.deepEqual(line.calls, [])
+  })
+})
+
 test('a server\'s name is refused bad-name when empty or fero\'s own; outside a world or with no main thread, refused', async () => {
   await withMain(3, async (line) => {
     assert.equal(code(await outcome(fero('', { server: true }))), 'bad-name')

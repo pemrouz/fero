@@ -60,7 +60,7 @@ const votersOf = (name: string, o: Readonly<Record<string, unknown>>, voters: nu
 
 /** Opens `name`: as a server with a server marker, else as a client (`open.1`). */
 export const fero = (name: string, opts?: Readonly<Record<string, unknown>>): Promise<ServerOpened | Opened> => {
-  if (opts !== undefined && (opts === null || typeof opts !== 'object')) {
+  if (opts !== undefined && (opts === null || typeof opts !== 'object' || Array.isArray(opts))) {
     return Promise.reject(refused('config', String(name), { detail: 'options that are not an object' }))
   }
   // Under a world, a name it does not bind never makes a call or a frame (`world.1`).
