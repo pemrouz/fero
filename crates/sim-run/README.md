@@ -210,11 +210,15 @@ sums them: a line `repeats <config> <O>: call asks judged a repeat N, in K of S 
 such seed: ...; of them copies of a call a leader took M, in J seeds; the first such seed: ...`
 after each configuration's `order` line, and after the sweep's last line `ok lead repeats <O>: 0
 call asks judged a repeat in <S> seeds, 0 of them copies of a call a leader took, kernel path`.
-A first count above 0, or a shard with no count (a line of the older form, with no second count,
-is no count), gives `FAIL lead repeats ...` lines and fails the cover, with `--sweep-only` too.
-A second count above 0 fails the cover by a line of its own, printed before that one: `FAIL
-lead repeats-taken <O>: <M> copies of a call a leader took judged a repeat in <J> of <S> seeds,
-kernel path; the first of each configuration: ...`. `lead` prints both counts of its seeds on
+A shard with no count (a line of the older form, with no second count, is no count) gives a
+`FAIL lead repeats ...` line and fails the cover, with `--sweep-only` too. A second count above 0
+fails the cover by a line of its own: `FAIL lead repeats-taken <O>: <M> copies of a call a leader
+took judged a repeat in <J> of <S> seeds, kernel path; the first of each configuration: ...`.
+A first count above 0 does not fail the cover, since the owner's answer to card 0013 (V5-52; the
+frame's (p)): it is printed in the count's last line, which holds both counts, `ok lead repeats
+<O>: <A> call asks judged a repeat in <K> of <S> seeds, 0 of them copies of a call a leader took,
+kernel path; the first of each configuration: ...`, and which begins `FAIL` only when the second
+count or a shard's missing count has failed. `lead` prints both counts of its seeds on
 its error stream, on the kernel's path only (`call asks judged a repeat: <N>, of them copies of a
 call a leader took: <M>`). The model's path prints none of these lines.
 
@@ -348,7 +352,8 @@ and fails when a part is not caught in the seeds tried; the control runs s01 and
 `lead-scripts-read` passes on each option's own run and fails on the other's, on a run with a
 second script failing and on the model's; a sweep with calls on the kernel's path prints its
 `repeats` lines, the model's path and a writes-only sweep print none, and the cover fails on a
-count above 0 and on a shard with none; the cover with calls reads 31 minima on the kernel's path
+shard with none and, since V5-52, on a second count above 0 and not on a first (before it, on
+any count above 0); the cover with calls reads 31 minima on the kernel's path
 and 33 on the model's; and `lead` prints the count on its error stream on the kernel's path alone.
 Since the fix round of step D4's reviews: the two counts of a seed of the record are pinned (`lag`
 seed 18 reads 1 and 0, seed 19 reads 0 and 0) and start again with each seed, in `lead` and in a

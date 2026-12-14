@@ -1376,17 +1376,19 @@ fn a_sweep_with_calls_on_the_kernels_path_counts_the_call_asks_judged_a_repeat()
             )
         );
     } else {
-        assert_eq!(code, Some(1), "{read}");
-        assert!(lines.last().is_some_and(|l| l.starts_with("FAIL lead repeats kag-c0: ")), "{read}");
+        assert_eq!(code, Some(0), "{read}");
+        assert!(lines.last().is_some_and(|l| l.starts_with("ok lead repeats kag-c0: ")), "{read}");
     }
-    // A shard whose count is above 0 fails the cover, sweep-only too.
+    // A shard whose first count is above 0, with a second count of 0, does
+    // not fail the cover: the first count is printed and judges nothing
+    // (point 3 as written again, V5-52; the frame's (p)).
     let with = |calls: &'static str| -> String {
         out.lines().map(|l| if l.starts_with("repeats calls ") { calls } else { l }).map(|l| format!("{l}\n")).collect()
     };
     let planted = with("repeats calls asks 2 seeds 1 first 4 taken 0 taken-seeds 0 taken-first none");
     std::fs::write(&file, planted).expect("the file is written");
     let (code, read) = cover(&file);
-    assert_eq!(code, Some(1), "{read}");
+    assert_eq!(code, Some(0), "{read}");
     assert!(
         read.contains(
             "repeats calls kag-c0: call asks judged a repeat 2, in 1 of 6 seeds; the first such seed: seed 4; \
@@ -1394,10 +1396,15 @@ fn a_sweep_with_calls_on_the_kernels_path_counts_the_call_asks_judged_a_repeat()
         ),
         "{read}"
     );
-    assert!(read.contains("FAIL lead repeats kag-c0: "), "{read}");
-    assert!(read.contains(" call asks judged a repeat in "), "{read}");
-    assert!(read.contains("calls seed 4"), "{read}");
-    assert!(!read.contains("ok lead repeats") && !read.contains("repeats-taken"), "{read}");
+    assert_eq!(
+        read.lines().last(),
+        Some(
+            "ok lead repeats kag-c0: 2 call asks judged a repeat in 1 of 12 seeds, 0 of them copies of a call a leader took, \
+             kernel path; the first of each configuration: calls seed 4"
+        ),
+        "{read}"
+    );
+    assert!(!read.contains("FAIL lead repeats") && !read.contains("repeats-taken"), "{read}");
     // The second count (the frame's (m)) fails the cover by itself. This
     // line holds a copy of a call a leader took and no first count, which
     // no sweep prints: it shows the cover fails by the second count alone.
@@ -1682,7 +1689,7 @@ fn the_two_counts_of_a_seed_of_the_record_are_pinned_and_start_again_with_each_s
         file.to_str().expect("a path of text"),
     ]);
     let _ = std::fs::remove_file(&file);
-    assert_eq!(code, Some(1), "{read}");
+    assert_eq!(code, Some(0), "{read}");
     assert!(
         read.contains(
             "repeats lag kag-c0: call asks judged a repeat 1, in 1 of 3 seeds; the first such seed: seed 18; \
@@ -1693,7 +1700,7 @@ fn the_two_counts_of_a_seed_of_the_record_are_pinned_and_start_again_with_each_s
     assert_eq!(
         read.lines().last(),
         Some(
-            "FAIL lead repeats kag-c0: 1 call asks judged a repeat in 1 of 3 seeds, 0 of them copies of a call a leader took, \
+            "ok lead repeats kag-c0: 1 call asks judged a repeat in 1 of 3 seeds, 0 of them copies of a call a leader took, \
              kernel path; the first of each configuration: lag seed 18"
         ),
         "{read}"
