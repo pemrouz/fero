@@ -1,0 +1,12 @@
+= {"form":"journal-row","refused":"RowCrc"}
+02                       # SHAPES 6.3 field 1 kind: 2, a term and vote (11.5)
+00 00 00                 # SHAPES 6.3 field 2 reserved: zero
+18 00 00 00              # SHAPES 6.3 field 3 body length: u32, 24
+08 00 00 00 00 00 00 00  # SHAPES 6.3 field 4 chain number: u64, 8
+10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f  # SHAPES 6.3 field 5 group, SHAPES 2: the resource id, 16 bytes
+01 00                    # SHAPES 6.3 field 5 group, SHAPES 2: the group number u16, 1
+00 00                    # SHAPES 6.3 field 6 reserved: zero, bringing the head to 40 bytes
+c3 cf 3a 62              # SHAPES 6.3 field 7 header checksum: crc over fields 1 to 6 and the body, 0x623acfc3
+05 00 00 00 00 00 00 00  # SHAPES 6.4 field 1 term: u64, 5
+03 00 00 00 00 00 00 00  # SHAPES 6.4 field 2 vote: u64, 3; the checksum is the one of vote 2, so the body is not what it covers; refused
+09 00 00 00 00 00 00 00  # SHAPES 6.4 field 3 commit: u64, 9

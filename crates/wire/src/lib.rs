@@ -42,6 +42,10 @@
 //! - `tape`: the recorder's tape (SHAPES 10.4): the file's header, each
 //!   event kind, the strict reader that cuts a torn last event, and a
 //!   running FNV-1a for the effects digest (`spec/RECORDER.md`).
+//! - `file`: the file header every binary file starts with (SHAPES 6.2),
+//!   one writer and one reader for the tape and the journal;
+//! - `journal`: a journal segment and its rows (SHAPES 6.3 to 6.6), the
+//!   stand-in journal's bytes in slice 1a (`spec/RECORDER.md` 2.3);
 //! - `hand`: a hand-in (SHAPES 10.2), what one turn of an ask's app code
 //!   hands down: the group, the ask it answers, how the turn ended, and
 //!   its changes, each its number in the run and one write as an ask holds
@@ -71,9 +75,11 @@ pub mod change;
 pub mod crc;
 pub mod cursor;
 pub mod edit;
+pub mod file;
 pub mod flow;
 pub mod frame;
 pub mod hand;
+pub mod journal;
 pub mod link;
 pub mod num;
 pub mod record;
