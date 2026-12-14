@@ -1,0 +1,50 @@
+# Planted mistakes, one line each, on the marked lines of OneLink.tla.
+# id ; rule ; old text ; new text ; what the mistake is
+# The old text is replaced once, on the one line marked "@rule <rule>".
+# An id that starts with x is a probe: a change the design says is harmless
+# in this world, which should NOT be caught; its note says why.
+#
+# The client's checks, per resource and per link.
+m01 ; line:checked-open ; checked' = checked \cup {r} ; checked' = Res ; an open's hint counts as every resource's check on the link
+m02 ; line:checked-write ; checked' = checked \cup {r} ; checked' = Res ; a write's check counts as every resource's check on the link
+m03 ; line:checked-hint ; checked' = checked \cup {r} ; checked' = Res ; a link's own hint counts as every resource's check on the link
+m04 ; line:check-once ; IF r \in checked ; IF checked # {} ; a check rides only the link's first ASK, of either resource
+m05 ; line:check-once ; IF r \in checked ; IF TRUE ; a write never carries the check
+m06 ; line:fresh-checked ; checked' = {} ; checked' = checked ; a new link keeps the lost link's checks
+m07 ; line:fresh-known ; known' = {} ; known' = known ; a new link keeps the lost link's answered checks
+m08 ; line:known ; known' = known \cup {a.r} ; known' = Res ; one resource's answered check lets every resource's SUB go
+m09 ; line:known ; known' = known \cup {a.r} ; known' = known ; an answered check is not kept, so the SUB waits for ever
+m10 ; line:sub-after-answer ; IF r \in known ; IF TRUE ; a SUB goes with no check answered on its link
+m11 ; line:sub-after-answer ; IF r \in known ; IF known # {} ; a SUB goes once any resource's check is answered on the link
+m12 ; line:take-id ; ![a.r] = m.f12 ; ![CHOOSE x \in Res : x # a.r] = m.f12 ; field 12's id goes to the other resource, not the ask's
+# One resource's refusal ends only its own.
+m13 ; line:own-failure ; [open EXCEPT ![a.r] = "failed"] ; [x \in Res |-> IF open[x] = "out" THEN "failed" ELSE open[x]] ; a failed check fails every open still out on the link
+m14 ; line:own-stop ; [sub EXCEPT ![a.r] = "stopped"] ; [x \in Res |-> IF sub[x] = "wait" THEN "stopped" ELSE sub[x]] ; a refused link hint stops every subscription waiting on the link
+# Numbers counted on the link, across the resources.
+m15 ; line:sub-number ; nsub' = nsub + 1 ; nsub' = nsub ; SUBs numbered per resource, not per link: both are 0
+m16 ; line:ask-number-write ; nask' = nask + 1 ; nask' = nask ; a write takes no ask number of its own
+m17 ; line:ask-number-hint ; nask' = nask + 1 ; nask' = nask ; a link's own hint takes no ask number of its own
+m18 ; line:ask-number-open ; nask' = nask + 1 ; nask' = nask ; an open's hint takes no ask number of its own
+# A lost link.
+m19 ; line:relay-ended ; fly' = {} ; fly' = fly ; a lost link does not end its relay entries: a late answer comes on the next link
+m20 ; line:again-open ; IF open[r] = "out" ; IF FALSE ; an open's hint out on a lost link does not go again
+m21 ; line:again-write ; IF wst[r][i] = "out" ; IF FALSE ; a write out on a lost link does not go again
+m22 ; line:again-sub ; {"wait", "out", "live"} ; {"wait", "out"} ; a live subscription does not subscribe again on the next link
+m23 ; line:again-sub ; {"wait", "out", "live"} ; {"out", "live"} ; a subscription waiting on a lost link's hint does not go again
+# The server's check and field 12.
+m24 ; line:check ; m.chk \in holds[s] ; TRUE ; a check passes on a server that does not hold the resource
+m25 ; line:f12-on-pass ; IF owed THEN res ELSE None ; IF owed THEN CHOOSE x \in Res : x # res ELSE None ; field 12 describes the other resource, not the ask's
+m26 ; line:f12-on-pass ; IF owed THEN res ELSE None ; None ; an answer to a passed check carries no field 12
+m27 ; line:relay-keeps ; res |-> res ; res |-> CHOOSE x \in Res : x # res ; a relay entry keeps the wrong resource: the relayed field 12 describes the other one
+m28 ; line:commit-f12 ; IF e.owed THEN e.res ELSE None ; None ; no answer to a write carries field 12, direct or relayed
+m29 ; line:commit-f12 ; IF e.owed THEN e.res ELSE None ; IF e.owed /\ e.to = At(ln) THEN e.res ELSE None ; field 12 rides a write's answer only when the linked server leads, not a relayed one
+# Added after the review: a SUB after the check rode, not after its answer; an answer with no field 12 taken as one; field 3 of the other resource.
+m30 ; line:sub-after-answer ; IF r \in known ; IF r \in checked ; a SUB goes once its resource's check rode an ASK on the link, before the answer
+m31 ; line:known-only-f12 ; UNCHANGED <<rid, known>> ; /\ known' = known \cup {a.r} /\ UNCHANGED rid ; any done answer counts as its resource's check answered, field 12 or not
+m32 ; line:sub-id ; rid[r] ; IF (CHOOSE x \in Res : x # r) \in known THEN rid[CHOOSE x \in Res : x # r] ELSE rid[r] ; a SUB names the other resource's id once that one is answered on the link
+m33 ; line:write-id ; rid[r] ; IF (CHOOSE x \in Res : x # r) \in known THEN rid[CHOOSE x \in Res : x # r] ELSE rid[r] ; a write with no check names the other resource's id once that one is answered on the link
+#
+# Probes.
+x01 ; line:check-id ; /\ m.id \in {None, m.chk} ; /\ TRUE ; the check does not compare field 3 with the name: the client sends zero on a hint and the id it learned on a write, so they never differ here
+x02 ; line:by-id ; m.id \in holds[s] ; TRUE ; an ask with no check is not refused by field 3: the model's servers know every resource's leader, so the copy is forwarded to a server that holds it; the real Node knows no leader of a resource it does not hold
+x03 ; line:sub-held ; IF m.id \in holds[s] ; IF TRUE ; a SUB of a resource the server does not hold gets a picture: no SUB reaches a server before its resource's check passed there

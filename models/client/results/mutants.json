@@ -1,0 +1,704 @@
+[
+ {
+  "id": "m01",
+  "rule": "line:checked-open",
+  "note": "an open's hint counts as every resource's check on the link",
+  "caught": true,
+  "by": "Invariant CheckFirst is violated. (small)",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "violated",
+    "what": "Invariant CheckFirst is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m02",
+  "rule": "line:checked-write",
+  "note": "a write's check counts as every resource's check on the link",
+  "caught": true,
+  "by": "Invariant CheckFirst is violated. (small)",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "violated",
+    "what": "Invariant CheckFirst is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m03",
+  "rule": "line:checked-hint",
+  "note": "a link's own hint counts as every resource's check on the link",
+  "caught": true,
+  "by": "Invariant CheckFirst is violated. (small)",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "violated",
+    "what": "Invariant CheckFirst is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m04",
+  "rule": "line:check-once",
+  "note": "a check rides only the link's first ASK, of either resource",
+  "caught": true,
+  "by": "Invariant CheckFirst is violated. (small)",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "violated",
+    "what": "Invariant CheckFirst is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m05",
+  "rule": "line:check-once",
+  "note": "a write never carries the check",
+  "caught": true,
+  "by": "Invariant CheckFirst is violated. (small)",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "violated",
+    "what": "Invariant CheckFirst is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m06",
+  "rule": "line:fresh-checked",
+  "note": "a new link keeps the lost link's checks",
+  "caught": true,
+  "by": "Invariant CheckFirst is violated. (small)",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "violated",
+    "what": "Invariant CheckFirst is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m07",
+  "rule": "line:fresh-known",
+  "note": "a new link keeps the lost link's answered checks",
+  "caught": true,
+  "by": "Invariant CheckFirst is violated. (small)",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "violated",
+    "what": "Invariant CheckFirst is violated.",
+    "secs": 0
+   }
+  ]
+ },
+ {
+  "id": "m08",
+  "rule": "line:known",
+  "note": "one resource's answered check lets every resource's SUB go",
+  "caught": true,
+  "by": "Invariant CheckFirst is violated. (small)",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "violated",
+    "what": "Invariant CheckFirst is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m09",
+  "rule": "line:known",
+  "note": "an answered check is not kept, so the SUB waits for ever",
+  "caught": true,
+  "by": "Invariant NoStuck is violated. (small)",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "violated",
+    "what": "Invariant NoStuck is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m10",
+  "rule": "line:sub-after-answer",
+  "note": "a SUB goes with no check answered on its link",
+  "caught": true,
+  "by": "Invariant CheckFirst is violated. (small)",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "violated",
+    "what": "Invariant CheckFirst is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m11",
+  "rule": "line:sub-after-answer",
+  "note": "a SUB goes once any resource's check is answered on the link",
+  "caught": true,
+  "by": "Invariant CheckFirst is violated. (small)",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "violated",
+    "what": "Invariant CheckFirst is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m12",
+  "rule": "line:take-id",
+  "note": "field 12's id goes to the other resource, not the ask's",
+  "caught": true,
+  "by": "Invariant OwnId is violated. (small)",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "violated",
+    "what": "Invariant OwnId is violated.",
+    "secs": 0
+   }
+  ]
+ },
+ {
+  "id": "m13",
+  "rule": "line:own-failure",
+  "note": "a failed check fails every open still out on the link",
+  "caught": true,
+  "by": "Invariant OwnFault is violated. (small)",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "violated",
+    "what": "Invariant OwnFault is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m14",
+  "rule": "line:own-stop",
+  "note": "a refused link hint stops every subscription waiting on the link",
+  "caught": true,
+  "by": "Invariant OwnFault is violated. (small)",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "violated",
+    "what": "Invariant OwnFault is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m15",
+  "rule": "line:sub-number",
+  "note": "SUBs numbered per resource, not per link: both are 0",
+  "caught": true,
+  "by": "Invariant OwnPicture is violated. (small)",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "violated",
+    "what": "Invariant OwnPicture is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m16",
+  "rule": "line:ask-number-write",
+  "note": "a write takes no ask number of its own",
+  "caught": true,
+  "by": "Invariant OwnAnswer is violated. (small)",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "violated",
+    "what": "Invariant OwnAnswer is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m17",
+  "rule": "line:ask-number-hint",
+  "note": "a link's own hint takes no ask number of its own",
+  "caught": true,
+  "by": "Invariant OwnAnswer is violated. (small)",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "violated",
+    "what": "Invariant OwnAnswer is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m18",
+  "rule": "line:ask-number-open",
+  "note": "an open's hint takes no ask number of its own",
+  "caught": true,
+  "by": "Invariant OwnAnswer is violated. (small)",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "violated",
+    "what": "Invariant OwnAnswer is violated.",
+    "secs": 0
+   }
+  ]
+ },
+ {
+  "id": "m19",
+  "rule": "line:relay-ended",
+  "note": "a lost link does not end its relay entries: a late answer comes on the next link",
+  "caught": true,
+  "by": "Invariant Matched is violated. (small)",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "violated",
+    "what": "Invariant Matched is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m20",
+  "rule": "line:again-open",
+  "note": "an open's hint out on a lost link does not go again",
+  "caught": true,
+  "by": "Invariant NoStuck is violated. (small)",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "violated",
+    "what": "Invariant NoStuck is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m21",
+  "rule": "line:again-write",
+  "note": "a write out on a lost link does not go again",
+  "caught": true,
+  "by": "Invariant NoStuck is violated. (small)",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "violated",
+    "what": "Invariant NoStuck is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m22",
+  "rule": "line:again-sub",
+  "note": "a live subscription does not subscribe again on the next link",
+  "caught": true,
+  "by": "Invariant NoStuck is violated. (small)",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "violated",
+    "what": "Invariant NoStuck is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m23",
+  "rule": "line:again-sub",
+  "note": "a subscription waiting on a lost link's hint does not go again",
+  "caught": true,
+  "by": "Invariant NoStuck is violated. (deep)",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "pass",
+    "what": "",
+    "secs": 3
+   },
+   {
+    "bound": "deep",
+    "verdict": "violated",
+    "what": "Invariant NoStuck is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m24",
+  "rule": "line:check",
+  "note": "a check passes on a server that does not hold the resource",
+  "caught": true,
+  "by": "Invariant TrueCheck is violated. (small)",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "violated",
+    "what": "Invariant TrueCheck is violated.",
+    "secs": 0
+   }
+  ]
+ },
+ {
+  "id": "m25",
+  "rule": "line:f12-on-pass",
+  "note": "field 12 describes the other resource, not the ask's",
+  "caught": true,
+  "by": "Invariant OwnId is violated. (small)",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "violated",
+    "what": "Invariant OwnId is violated.",
+    "secs": 0
+   }
+  ]
+ },
+ {
+  "id": "m26",
+  "rule": "line:f12-on-pass",
+  "note": "an answer to a passed check carries no field 12",
+  "caught": true,
+  "by": "Invariant OwnFault is violated. (small)",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "violated",
+    "what": "Invariant OwnFault is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m27",
+  "rule": "line:relay-keeps",
+  "note": "a relay entry keeps the wrong resource: the relayed field 12 describes the other one",
+  "caught": true,
+  "by": "Invariant OwnId is violated. (small)",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "violated",
+    "what": "Invariant OwnId is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m28",
+  "rule": "line:commit-f12",
+  "note": "no answer to a write carries field 12, direct or relayed",
+  "caught": true,
+  "by": "the goal of reach-relayed can no longer be reached",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "pass",
+    "what": "",
+    "secs": 3
+   },
+   {
+    "bound": "deep",
+    "verdict": "pass",
+    "what": "",
+    "secs": 5
+   },
+   {
+    "bound": "reach-both",
+    "verdict": "violated",
+    "what": "Invariant ReachBoth is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "reach-relayed",
+    "verdict": "pass",
+    "what": "",
+    "secs": 2
+   }
+  ]
+ },
+ {
+  "id": "m29",
+  "rule": "line:commit-f12",
+  "note": "field 12 rides a write's answer only when the linked server leads, not a relayed one",
+  "caught": true,
+  "by": "the goal of reach-relayed can no longer be reached",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "pass",
+    "what": "",
+    "secs": 3
+   },
+   {
+    "bound": "deep",
+    "verdict": "pass",
+    "what": "",
+    "secs": 5
+   },
+   {
+    "bound": "reach-both",
+    "verdict": "violated",
+    "what": "Invariant ReachBoth is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "reach-relayed",
+    "verdict": "pass",
+    "what": "",
+    "secs": 2
+   }
+  ]
+ },
+ {
+  "id": "m30",
+  "rule": "line:sub-after-answer",
+  "note": "a SUB goes once its resource's check rode an ASK on the link, before the answer",
+  "caught": true,
+  "by": "Invariant SubAfterAnswer is violated. (small)",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "violated",
+    "what": "Invariant SubAfterAnswer is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m31",
+  "rule": "line:known-only-f12",
+  "note": "any done answer counts as its resource's check answered, field 12 or not",
+  "caught": true,
+  "by": "Invariant SubAfterAnswer is violated. (mid)",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "pass",
+    "what": "",
+    "secs": 3
+   },
+   {
+    "bound": "deep",
+    "verdict": "pass",
+    "what": "",
+    "secs": 5
+   },
+   {
+    "bound": "mid",
+    "verdict": "violated",
+    "what": "Invariant SubAfterAnswer is violated.",
+    "secs": 2
+   }
+  ]
+ },
+ {
+  "id": "m32",
+  "rule": "line:sub-id",
+  "note": "a SUB names the other resource's id once that one is answered on the link",
+  "caught": true,
+  "by": "Invariant OwnId is violated. (small)",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "violated",
+    "what": "Invariant OwnId is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m33",
+  "rule": "line:write-id",
+  "note": "a write with no check names the other resource's id once that one is answered on the link",
+  "caught": true,
+  "by": "Invariant OwnId is violated. (small)",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "violated",
+    "what": "Invariant OwnId is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "x01",
+  "rule": "line:check-id",
+  "note": "the check does not compare field 3 with the name: the client sends zero on a hint and the id it learned on a write, so they never differ here",
+  "caught": false,
+  "by": "",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "pass",
+    "what": "",
+    "secs": 3
+   },
+   {
+    "bound": "deep",
+    "verdict": "pass",
+    "what": "",
+    "secs": 6
+   },
+   {
+    "bound": "reach-both",
+    "verdict": "violated",
+    "what": "Invariant ReachBoth is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "reach-relayed",
+    "verdict": "violated",
+    "what": "Invariant ReachRelayed is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "reach-writecheck",
+    "verdict": "violated",
+    "what": "Invariant ReachWriteCheck is violated.",
+    "secs": 0
+   },
+   {
+    "bound": "reach-onefails",
+    "verdict": "violated",
+    "what": "Invariant ReachOneFails is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "reach-writeknown",
+    "verdict": "violated",
+    "what": "Invariant ReachWriteKnown is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "x02",
+  "rule": "line:by-id",
+  "note": "an ask with no check is not refused by field 3: the model's servers know every resource's leader, so the copy is forwarded to a server that holds it; the real Node knows no leader of a resource it does not hold",
+  "caught": false,
+  "by": "",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "pass",
+    "what": "",
+    "secs": 3
+   },
+   {
+    "bound": "deep",
+    "verdict": "pass",
+    "what": "",
+    "secs": 7
+   },
+   {
+    "bound": "reach-both",
+    "verdict": "violated",
+    "what": "Invariant ReachBoth is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "reach-relayed",
+    "verdict": "violated",
+    "what": "Invariant ReachRelayed is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "reach-writecheck",
+    "verdict": "violated",
+    "what": "Invariant ReachWriteCheck is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "reach-onefails",
+    "verdict": "violated",
+    "what": "Invariant ReachOneFails is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "reach-writeknown",
+    "verdict": "violated",
+    "what": "Invariant ReachWriteKnown is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "x03",
+  "rule": "line:sub-held",
+  "note": "a SUB of a resource the server does not hold gets a picture: no SUB reaches a server before its resource's check passed there",
+  "caught": false,
+  "by": "",
+  "runs": [
+   {
+    "bound": "small",
+    "verdict": "pass",
+    "what": "",
+    "secs": 3
+   },
+   {
+    "bound": "deep",
+    "verdict": "pass",
+    "what": "",
+    "secs": 5
+   },
+   {
+    "bound": "reach-both",
+    "verdict": "violated",
+    "what": "Invariant ReachBoth is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "reach-relayed",
+    "verdict": "violated",
+    "what": "Invariant ReachRelayed is violated.",
+    "secs": 0
+   },
+   {
+    "bound": "reach-writecheck",
+    "verdict": "violated",
+    "what": "Invariant ReachWriteCheck is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "reach-onefails",
+    "verdict": "violated",
+    "what": "Invariant ReachOneFails is violated.",
+    "secs": 1
+   },
+   {
+    "bound": "reach-writeknown",
+    "verdict": "violated",
+    "what": "Invariant ReachWriteKnown is violated.",
+    "secs": 1
+   }
+  ]
+ }
+]

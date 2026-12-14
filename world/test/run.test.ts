@@ -158,9 +158,11 @@ test('the command: a plant red at its monitor, one that stays green, and the ref
   let r = cli(['--plant', 'base', '--seeds', '1..2'], { RULE_OFF: 'links.2:rust' })
   assert.equal(r.code, 0, r.out + r.err)
   assert.match(r.out, /^ok plant links\.2: red on base seed 1, monitor: world: /m)
-  r = cli(['--plant', 'solo', '--seeds', '1..1'], { RULE_OFF: 'subscribe.6:rust' })
+  // `solo` has one server, so no copy is ever forwarded: N4 off stays green there. (This row
+  // read `subscribe.6` off until the client's C6, whose whole link on `orders` catches it.)
+  r = cli(['--plant', 'solo', '--seeds', '1..1'], { RULE_OFF: 'client-sessions.14:rust' })
   assert.equal(r.code, 1, r.out + r.err)
-  assert.match(r.out, /^FAIL plant subscribe\.6: no seed of 1 red$/m)
+  assert.match(r.out, /^FAIL plant client-sessions\.14: no seed of 1 red$/m)
   r = cli(['--config', 'solo', '--seeds', '1..1'], { RULE_OFF: 'links.2' })
   assert.equal(r.code, 2)
   assert.match(r.err, /RULE_OFF goes with --plant/)

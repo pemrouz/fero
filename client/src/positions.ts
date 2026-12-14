@@ -129,19 +129,34 @@ export const slotsOf = (pieces: PlacesCopy): SlotAt[] => {
 }
 
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+const B64_CODES = Uint8Array.from(B64, (c) => c.charCodeAt(0))
+const ascii = new TextDecoder()
 
-/** Bytes as base64url, with no padding. */
-const base64url = (b: Uint8Array): string => {
-  let s = ''
-  for (let i = 0; i < b.length; i += 3) {
-    const x = ((b[i] as number) << 16) | ((b[i + 1] ?? 0) << 8) | (b[i + 2] ?? 0)
-    const left = b.length - i
-    s += B64[(x >> 18) & 63] as string
-    s += B64[(x >> 12) & 63] as string
-    if (left > 1) s += B64[(x >> 6) & 63] as string
-    if (left > 2) s += B64[x & 63] as string
+/**
+ * Bytes as base64url, with no padding. The letters go into a byte array that is read as text
+ * once: a whole link's cursor is some 16 KB, and a string built a letter at a time costs several
+ * times as much, most of it when the string is first read.
+ */
+export const base64url = (b: Uint8Array): string => {
+  const n = b.length
+  const out = new Uint8Array(Math.ceil((n * 4) / 3))
+  let o = 0
+  let i = 0
+  for (; i + 2 < n; i += 3) {
+    const x = ((b[i] as number) << 16) | ((b[i + 1] as number) << 8) | (b[i + 2] as number)
+    out[o++] = B64_CODES[x >> 18] as number
+    out[o++] = B64_CODES[(x >> 12) & 63] as number
+    out[o++] = B64_CODES[(x >> 6) & 63] as number
+    out[o++] = B64_CODES[x & 63] as number
   }
-  return s
+  const left = n - i
+  if (left > 0) {
+    const x = ((b[i] as number) << 16) | ((left > 1 ? (b[i + 1] as number) : 0) << 8)
+    out[o++] = B64_CODES[x >> 18] as number
+    out[o++] = B64_CODES[(x >> 12) & 63] as number
+    if (left > 1) out[o++] = B64_CODES[(x >> 6) & 63] as number
+  }
+  return ascii.decode(out)
 }
 
 /** A cursor's text (SHAPES 3.3, as API 3.10 gives it): its bytes in base64url. */

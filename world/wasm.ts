@@ -87,6 +87,7 @@ interface Exports {
   full_journal(server: number): number
   full_trace(server: number, lives: number, every: number, len: number): number
   full_every(n: number): void
+  full_log(len: number, group: number): number
   p2_panic_ptr(): number
   p2_panic_len(): number
 }
@@ -212,4 +213,14 @@ export class Sim {
   }
   /** The tapes' digest spacing for the seeds begun after; null for tapes that record nothing. */
   every(n: number | null): void { this.x.full_every(n ?? 0) }
+  /**
+   * One group's committed log at a seed's end, copied: server 0's batches from index 1 to its
+   * copy's applied index, one after another (client DESIGN 2.16 pick 3). Read after `finish`.
+   */
+  log(name: string, group: number): Uint8Array {
+    const n = this.x.full_log(this.input(new TextEncoder().encode(name)), group) >>> 0
+    const out = this.output()
+    if (out.length !== n) throw new Error(`world: full_log gave ${n} and filled ${out.length}`)
+    return out.slice()
+  }
 }

@@ -1,0 +1,195 @@
+// The committed log of the full-stack world at a seed's end, and the plain fold over it (client
+// DESIGN 2.16 picks 3 and 4). The world gives each group's batches as server 0's copy applied
+// them (`full_log`), read after `finish`, when every copy holds the same rows. Each batch is
+// read strictly by the client's codec. Each record gets its group, its place in the group's
+// log, its batch's writer time, its slot (its key's, SHAPES 2) and its position: epoch 0, as
+// slice 1 raises no epoch (client DESIGN 2.9), and its slot sequence.
+//
+// The plain fold reads the changes the world's apps make and nothing else: a whole-row `set` or
+// a remove at a key of one step. Any other change throws, so a later app cannot pass unread.
+// "The fold at a place" is each row at its last version at or below its slot's position there.
+import { readBatch } from '../client/src/codec/batch.ts'
+import { type LogRecord, isMarkStream } from '../client/src/codec/record.ts'
+import { slotOfStep } from '../client/src/codec/slot.ts'
+import { type Parts } from '../client/src/codec/version.ts'
+
+/** A failure of the log or of the fold over it: the seed is red, `monitor: log: ...`. */
+export class LogFault extends Error {}
+
+/** One record of a group's committed log. */
+export interface Rec {
+  readonly group: number
+  /** Its place in its group's log, from 0, in log order. */
+  readonly at: number
+  /** Its batch's place in its group's log, from 0. */
+  readonly batch: number
+  /** Its batch's writer time, milliseconds since 1970. */
+  readonly time: number
+  readonly slot: number
+  readonly seq: number
+  readonly kind: 'change' | 'outcome' | 'mark' | 'skipped'
+  /** Its stream and number, for a change, an outcome or a mark; a mark's number is a bigint. */
+  readonly stream: bigint | null
+  readonly number: number | bigint | null
+  /** Its row, for a change or an outcome: the key's one step, as text. */
+  readonly row: string | null
+  /** A change's value after it: the value set, or undefined for a remove. */
+  readonly value: unknown
+  /** An outcome's refusal code, or null. */
+  readonly refusal: number | null
+  readonly record: LogRecord
+}
+
+/** One group's log: its records in order, each batch's writer time. */
+export interface GroupLog {
+  readonly resource: string
+  readonly group: number
+  readonly records: readonly Rec[]
+  readonly times: readonly number[]
+}
+
+/** A row's version as the fold keeps it: its position, its value after, its record. */
+export interface Version { readonly seq: number, readonly value: unknown, readonly rec: Rec }
+
+/** A place: each slot's position (SHAPES 3.3's slots), or undefined where it names none. */
+export interface PlaceLike { get(slot: number): Parts | undefined }
+
+/** Whether position `a` is past `b`. */
+export const past = (a: Parts, b: Parts): boolean => a.epoch > b.epoch || (a.epoch === b.epoch && a.seq > b.seq)
+
+/** A row key's one step as the fold names it; a key of another shape throws. */
+const rowOf = (rows: readonly (string | number)[], path: readonly (string | number)[], what: string): string => {
+  if (rows.length !== 1 || path.length !== 0 || typeof rows[0] !== 'string') {
+    throw new LogFault(`${what}: a key of ${rows.length} row steps and ${path.length} field steps, where the world's apps write a whole row at one text step`)
+  }
+  return rows[0]
+}
+
+/**
+ * Reads one group's committed batches, given one after another: each must read whole, name the
+ * resource's id and the group, hold a record, start where the one before ended (the first at
+ * offset 1) and have a writer time no earlier than the one before.
+ */
+export const readLog = (resource: string, id: Uint8Array, group: number, bytes: Uint8Array): GroupLog => {
+  const records: Rec[] = []
+  const times: number[] = []
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  let next: number | null = null
+  for (let at = 0; at < bytes.length;) {
+    if (at + 4 > bytes.length) throw new LogFault(`${resource} group ${group}: ${bytes.length - at} bytes after the last batch`)
+    const len = dv.getUint32(at, true)
+    if (len === 0 || at + len > bytes.length) throw new LogFault(`${resource} group ${group}: a batch of ${len} bytes at ${at} of ${bytes.length}`)
+    let b
+    try {
+      b = readBatch(bytes.subarray(at, at + len))
+    } catch (e) {
+      throw new LogFault(`${resource} group ${group}: batch ${times.length} does not read: ${e instanceof Error ? e.message : String(e)}`)
+    }
+    const n = times.length
+    if (b.head.group !== group) throw new LogFault(`${resource} group ${group}: batch ${n} names group ${b.head.group}`)
+    if (!b.head.resource.every((x, k) => x === id[k])) throw new LogFault(`${resource} group ${group}: batch ${n} names another resource's id`)
+    if (b.records.length === 0) throw new LogFault(`${resource} group ${group}: batch ${n} holds no record`)
+    if (b.head.base !== (next ?? 1)) throw new LogFault(`${resource} group ${group}: batch ${n} starts at offset ${b.head.base}, ${next === null ? 'not 1' : `after one that ends at ${next}`}`)
+    const before = times[n - 1]
+    if (before !== undefined && b.head.time < before) throw new LogFault(`${resource} group ${group}: batch ${n}'s writer time ${b.head.time} is before ${before}`)
+    next = b.head.base + b.records.length
+    const batch = times.length
+    times.push(b.head.time)
+    for (const record of b.records) records.push(recOf(resource, group, records.length, batch, b.head.time, record))
+    at += len
+  }
+  return { resource, group, records, times }
+}
+
+/** One record, named for the monitors. */
+const recOf = (resource: string, group: number, at: number, batch: number, time: number, record: LogRecord): Rec => {
+  const what = `${resource} group ${group} record ${at}`
+  const body = record.body
+  const base = { group, at, batch, time, seq: record.seq, record }
+  switch (body.kind) {
+    case 'change': {
+      const c = body.change
+      if (c.type === 'insert' || c.at !== null || (c.type === 'update' && c.value === undefined)) {
+        throw new LogFault(`${what}: a change of type ${c.type}${c.at === null ? '' : ' at a place'}, which the plain fold does not read`)
+      }
+      if (isMarkStream(body.numbers.stream)) throw new LogFault(`${what}: a marked write, which the world's apps never make`)
+      const row = rowOf(c.rows, c.path, what)
+      return { ...base, kind: 'change', slot: slotOfStep(row), stream: body.numbers.stream, number: body.numbers.number, row, value: c.type === 'remove' ? undefined : c.value, refusal: null }
+    }
+    case 'outcome': {
+      const row = rowOf(body.rows, [], what)
+      const refusal = body.outcome.kind === 'refusal' ? body.outcome.code : null
+      return { ...base, kind: 'outcome', slot: slotOfStep(row), stream: body.numbers.stream, number: body.numbers.number, row, value: undefined, refusal }
+    }
+    case 'mark':
+      return { ...base, kind: 'mark', slot: body.slot, stream: body.numbers.stream, number: body.numbers.number, row: null, value: undefined, refusal: null }
+    case 'skipped':
+      throw new LogFault(`${what}: a record of kind ${body.code} a reader may skip, which no slice 1 writer makes`)
+  }
+}
+
+/**
+ * The plain fold over one resource's logs: each row's versions in order, and the records of each
+ * slot. A row holds the value of its last change; a remove leaves it absent.
+ */
+export class Fold {
+  readonly logs: readonly GroupLog[]
+  /** Each row's versions, oldest first. */
+  readonly rows = new Map<string, Version[]>()
+  /** Each slot's records, by slot sequence. */
+  readonly bySlot = new Map<number, Rec[]>()
+
+  constructor(logs: readonly GroupLog[]) {
+    this.logs = logs
+    for (const log of logs) {
+      for (const r of log.records) {
+        const list = this.bySlot.get(r.slot)
+        if (list === undefined) this.bySlot.set(r.slot, [r])
+        else {
+          const last = list[list.length - 1] as Rec
+          if (r.seq <= last.seq) throw new LogFault(`${log.resource} group ${r.group} record ${r.at}: slot ${r.slot} sequence ${r.seq} after ${last.seq}`)
+          list.push(r)
+        }
+        if (r.kind !== 'change') continue
+        const row = r.row as string
+        const vs = this.rows.get(row)
+        const v = { seq: r.seq, value: r.value, rec: r }
+        if (vs === undefined) this.rows.set(row, [v])
+        else vs.push(v)
+      }
+    }
+  }
+
+  /** The record at a slot's sequence, if the log holds one. */
+  at(slot: number, seq: number): Rec | undefined {
+    return this.bySlot.get(slot)?.find((r) => r.seq === seq)
+  }
+
+  /** A row's last version at or below position `p` in its slot, or undefined for none. */
+  rowAt(row: string, p: Parts | undefined): Version | undefined {
+    if (p === undefined) return undefined
+    if (p.epoch !== 0) throw new LogFault(`a position of epoch ${p.epoch}, where slice 1 raises no epoch`)
+    let found: Version | undefined
+    for (const v of this.rows.get(row) ?? []) {
+      if (v.seq > p.seq) break
+      found = v
+    }
+    return found
+  }
+
+  /** The rows held at a place, each with its version: removes leave a row out. */
+  rowsAt(place: PlaceLike, slotOf: (row: string) => number): Map<string, Version> {
+    const out = new Map<string, Version>()
+    for (const row of this.rows.keys()) {
+      const v = this.rowAt(row, place.get(slotOf(row)))
+      if (v !== undefined && v.value !== undefined) out.set(row, v)
+    }
+    return out
+  }
+
+  /** The records of a slot after position `from` and at or below `to`. */
+  between(slot: number, from: Parts | undefined, to: Parts | undefined): Rec[] {
+    const list = this.bySlot.get(slot) ?? []
+    return list.filter((r) => (from === undefined || r.seq > from.seq) && (to !== undefined && r.seq <= to.seq))
+  }
+}

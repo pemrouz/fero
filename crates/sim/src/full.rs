@@ -1476,6 +1476,36 @@ impl FullWorld {
         self.monitor.last_owed(server, now)
     }
 
+    /// The committed log of group `group` of resource `name`, as server 0's
+    /// copy applied it, for the client's monitors at a seed's end (client
+    /// DESIGN 2.16 pick 3): the bytes of each entry that holds a batch,
+    /// from index 1 to the copy's applied index, one after another into
+    /// `out`, which is cleared first. Each batch starts with its own length
+    /// (SHAPES 5.3 field 1). It reads the world and changes nothing.
+    ///
+    /// # Errors
+    /// What is missing, in words: server 0 down, the resource not open
+    /// there, or an entry at or below the applied index its disk lacks.
+    pub fn log(&self, name: &str, group: u16, out: &mut Vec<u8>) -> Result<(), String> {
+        out.clear();
+        let id = resource_id(PROJECT, name);
+        let s = &self.servers[0];
+        let node = s.node.as_ref().ok_or_else(|| String::from("server 0 is down"))?;
+        let number = s.numbers.iter().find(|(_, r)| **r == id).map(|(n, _)| *n);
+        let number = number.ok_or_else(|| format!("{name} is not open on server 0"))?;
+        let (g, _) = node.group(number, group).ok_or_else(|| format!("{name} has no group {group} on server 0"))?;
+        let applied = g.applied();
+        let disk =
+            self.disks.get(0, id, group).ok_or_else(|| format!("group {group} of {name} has no disk on server 0"))?;
+        for index in 1..=applied {
+            let e = disk
+                .entry(index)
+                .ok_or_else(|| format!("group {group} of {name}: server 0's disk lacks index {index}"))?;
+            out.extend_from_slice(&e.data);
+        }
+        Ok(())
+    }
+
     /// The open asks the monitors still hold, for the end of a seed.
     #[must_use]
     pub fn open_asks(&self) -> Vec<(u32, u32, u64)> {

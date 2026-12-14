@@ -5,10 +5,14 @@
 // delivery step takes the events; a client tick takes them first (a down filed outside phase 4),
 // then the client's tick, then the app's. After the step the drain goes out in its order: the
 // dials, the frames, the closes. A frame the client cannot read is a fault, and the seed is red.
+// Each frame on the client's own links, sent or handed, and each link's loss, also go to the
+// client's watch (`watch.ts`; client DESIGN 2.16 pick 7), a frame handed before the client reads it.
 import { Client } from '../client/src/client.ts'
 import { useClient } from '../client/src/index.ts'
 import { seeded } from '../client/src/world.ts'
 import { App, Draw } from './app.ts'
+import { type History } from './history.ts'
+import { Watch } from './watch.ts'
 import { SCRIPTED_LINK, Scripted } from './scripted.ts'
 import { ADDRESSES, CLIENT_TICK, CONFIG, DELIVER, type ConfigName, PROJECT, type Sim } from './wasm.ts'
 
@@ -36,6 +40,9 @@ export class Endpoint {
   readonly client: Client
   readonly app: App
   readonly scripted: Scripted | null
+  /** The frames of the client's own links, for M-flow. */
+  readonly watch: Watch
+  readonly #history: History
   readonly #sim: Sim
   #woken = false
   /** The first fault: a frame the client could not read, or a throw from app code. */
@@ -46,10 +53,12 @@ export class Endpoint {
   delivers = 0
 
   /** Made while the runner has this endpoint current: the client draws its session at once. */
-  constructor(sim: Sim, config: ConfigName, index: number, seed: bigint, now: number, setCurrent: (e: Endpoint | null) => void) {
+  constructor(sim: Sim, config: ConfigName, index: number, seed: bigint, now: number, setCurrent: (e: Endpoint | null) => void, history: History) {
     const cfg = CONFIG[config]
     this.at = cfg.servers + index
     this.#sim = sim
+    this.#history = history
+    this.watch = new Watch(this.at, () => history.at)
     const own = lifeSeedOf(seed, this.at, 1)
     this.fill = seeded(own)
     const draw = new Draw(mix(own))
@@ -66,7 +75,8 @@ export class Endpoint {
       setCurrent(null)
     }
     const servers = ADDRESSES.slice(0, cfg.servers)
-    this.app = new App(index, servers, cfg.resources, draw)
+    // The reads draw from a stream of their own, so the writes keep the draws they had.
+    this.app = new App(index, this.at, servers, cfg.resources, draw, new Draw(mix(mix(own))), this.client, history)
     this.scripted = cfg.scripted && index === 1 ? new Scripted(sim, this.at, cfg.servers, draw) : null
   }
 
@@ -103,9 +113,13 @@ export class Endpoint {
         if (this.scripted === null) throw new Error(`world: client ${this.at} has an event on link ${link}, which it never dialed`)
         this.scripted.event(kind, link, frame)
       } else if (kind === 1) this.client.up(link)
-      else if (kind === 2) this.client.down(link)
-      else if (kind === 3) this.client.deliver(link, frame)
-      else throw new Error(`world: an event of kind ${kind}`)
+      else if (kind === 2) {
+        this.watch.down(link)
+        this.client.down(link)
+      } else if (kind === 3) {
+        this.#history.timed(() => this.watch.handed(link, frame))
+        this.client.deliver(link, frame)
+      } else throw new Error(`world: an event of kind ${kind}`)
     }
   }
 
@@ -124,7 +138,13 @@ export class Endpoint {
     this.#woken = false
     const d = this.client.drain()
     for (const x of d.dial) this.#sim.dial(this.at, x.link, x.address)
-    for (const x of d.frames) this.#sim.send(this.at, x.link, x.bytes)
-    for (const x of d.close) this.#sim.close(this.at, x.link)
+    for (const x of d.frames) {
+      this.#history.timed(() => this.watch.sent(x.link, x.bytes))
+      this.#sim.send(this.at, x.link, x.bytes)
+    }
+    for (const x of d.close) {
+      this.watch.down(x.link)
+      this.#sim.close(this.at, x.link)
+    }
   }
 }

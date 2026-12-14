@@ -7,7 +7,7 @@
 // driver's scripted clients, whose seed lines must equal `sim-run full`'s.
 //
 //   node world/run.ts [--config base[,solo]] [--seeds a..b] [--shard i/n] [--clients typescript|rust] [--readers]
-//                     [--every <n|off>] [--again] [--keep <dir>] [--digests]
+//                     [--every <n|off>] [--again] [--keep <dir>] [--digests] [--history <dir>]
 //       each seed's line, then `ok world: <config> seeds <a>..<b>, <n> green, <clients> clients`;
 //       a red seed stops its configuration: `FAIL world <config> seed <s> tick <t>: <text>`.
 //       Every seed's tapes and journals are read after `finish` by `tape-read` and `tape-calls`
@@ -17,6 +17,9 @@
 //       each seed run twice with another between, and a second process whose lines and trace
 //       digests must be the same; it ends `..., again`. `--keep` writes every seed's trace, and
 //       `--digests` prints `trace <config> <seed> <digest>` after each seed's line.
+//       With the TypeScript clients, the client's monitors run at each seed's end (client DESIGN
+//       2.16): over the seed's history, each client's frames and each group's committed log.
+//       `--history <dir>` writes each seed's history there, `<config>-<seed>.jsonl`.
 //   RULE_OFF=<id>[:rust|:ts] node world/run.ts --plant <config> [--seeds a..b] [...]
 //       each seed with every rule on, then with the rule off, to the first red; a planted seed
 //       that stays green runs again planted, and its two lines must be equal (`same-bytes`).
@@ -25,10 +28,10 @@
 // On its error stream it prints the drain measure: a configuration's time a seed (the loop
 // alone, the module built and loaded), and a seed's outside steps, line calls, macrotasks
 // waited, writes, and the main threads' turns, takes and hand-ins, with S5a's kind 9 items and
-// own writes told done; and beside it RC3's line, `tape <config>: ...`, a seed's line calls, call
-// events, tape events and bytes, and journal rows and bytes. Exit 0 green, 1 red, 2 a command it
-// cannot run.
-import { readFileSync } from 'node:fs'
+// own writes told done, and the share of the time a seed the client's monitors took (inside
+// it); and beside it RC3's line, `tape <config>: ...`, a seed's line calls, call events, tape
+// events and bytes, and journal rows and bytes. Exit 0 green, 1 red, 2 a command it cannot run.
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { install, seeded, uninstall } from '../client/src/world.ts'
 import { offHits, switchAllOn, switchOff } from '../client/src/rule.ts'
@@ -44,6 +47,9 @@ import { Recorder, type SeedTrace, keepTrace, tapeLine, writeTrace } from './tap
 import { Again, type First, Second, againOrder, partedText, third } from './again.ts'
 import type { Tally } from './app.ts'
 import type { Endpoint } from './endpoint.ts'
+import { History } from './history.ts'
+import { Fold, LogFault, readLog } from './log.ts'
+import { type Final, MonitorRed, behindOf, checkSeed, flowOf } from './monitor.ts'
 import { CLIENT_TICK, CONFIG, CONFIGS, type ConfigName, DELIVER, END, PROJECT, ROOT, START, START_MS, Sim, TURN, type WasmModule, loadModule, modulePath } from './wasm.ts'
 
 /** Pick 16's order of a take's items: each kind's rank, never falling within one take. */
@@ -64,6 +70,8 @@ export interface Options {
   clients: 'typescript' | 'rust'
   readers: boolean
   plant: ConfigName | null
+  /** Where each seed's history goes, or null. */
+  history: string | null
   /** RULE_OFF, read: the id and which halves it switches off. */
   off: { id: string, rust: boolean, ts: boolean } | null
   /** R4's: the tapes' digest spacing (null: they record nothing), `--again`, `--keep`'s folder, `--digests`. */
@@ -87,7 +95,7 @@ export const ledgerIds = (): Set<string> => {
 
 /** The command's options, read; a Usage when they do not read. */
 export const readArgs = (argv: readonly string[], env: Readonly<Record<string, string | undefined>>): Options => {
-  const o: Options = { configs: [...CONFIGS], from: 1, to: 20, shard: null, clients: 'typescript', readers: false, plant: null, off: null, every: 1, again: false, keep: null, digests: false }
+  const o: Options = { configs: [...CONFIGS], from: 1, to: 20, shard: null, clients: 'typescript', readers: false, plant: null, history: null, off: null, every: 1, again: false, keep: null, digests: false }
   let seeds = false
   const config = (s: string | undefined): ConfigName => {
     if (!(CONFIGS as readonly string[]).includes(s ?? '')) throw new Usage(`no configuration ${s ?? ''}; there are ${CONFIGS.join(', ')}`)
@@ -143,6 +151,11 @@ export const readArgs = (argv: readonly string[], env: Readonly<Record<string, s
       case '--digests':
         o[a === '--again' ? 'again' : 'digests'] = true
         break
+      case '--history':
+        if (v === undefined || v === '') throw new Usage('--history names a folder')
+        o.history = v
+        k++
+        break
       default:
         throw new Usage(`no option ${a ?? ''}`)
     }
@@ -152,6 +165,7 @@ export const readArgs = (argv: readonly string[], env: Readonly<Record<string, s
   if (o.plant !== null && o.off === null) throw new Usage('--plant needs RULE_OFF=<id>[:rust|:ts]')
   if (o.again && o.plant !== null) throw new Usage('--again goes not with --plant: a plant\'s same-bytes is the seed then the seed again')
   if (o.every === null && (o.again || o.keep !== null || o.digests)) throw new Usage('--again, --keep and --digests read the tapes, which --every off leaves empty')
+  if (o.history !== null && o.clients === 'rust') throw new Usage('--history goes with the TypeScript clients: the Rust stand-in makes no history')
   if (o.plant !== null) {
     o.configs = [o.plant]
     if (!seeds) { o.from = 1; o.to = PLANT_SEEDS }
@@ -170,6 +184,12 @@ export const resourceId = (project: string, name: string): Uint8Array => {
     for (let k = 0; k < 8; k++) id[half * 8 + k] = Number((h >> BigInt(8 * k)) & 0xffn)
   }
   return id
+}
+
+/** A resource's name by its id, among those a configuration opens and `#sessions`, or null. */
+const nameOf = (config: ConfigName): ((id: Uint8Array) => string | null) => {
+  const ids = [...CONFIG[config].resources, '#sessions'].map((name) => ({ name, id: resourceId(PROJECT, name) }))
+  return (id) => ids.find((x) => x.id.every((b, k) => b === id[k]))?.name ?? null
 }
 
 /** A fault's text, whatever was thrown. */
@@ -196,6 +216,8 @@ interface Counts {
   steps: number, lines: number, waits: number, scripted: number, tally: Tally
   /** The main threads': turns, takes, hand-ins, and lines their fault printers wrote; own writes told `done` (S5a). */
   turns: number, takes: number, handIns: number, faults: number, ownDone: number
+  /** The milliseconds the client's monitors took: their reads in the loop and their checks at the end. */
+  monitors: number
   /** The takes' strict read: items read, their bytes, and the items of each kind (an index is a kind). */
   items: number, takeBytes: number, kinds: number[]
 }
@@ -232,7 +254,11 @@ export class Runner {
   #healing = false
   /** The server step running now, for the `turn` monitor. */
   #step: Step | null = null
-  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0) }
+  /** The seed's history, which the TypeScript clients' apps write. */
+  #history = new History()
+  /** What the heal waited on at its last calm tick: a subscription still behind the log. */
+  #lag: string | null = null
+  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, monitors: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0) }
   /** Whether the Rust half's rule is switched off now. */
   #planted = false
   /** The recorder's side: each seed's tapes and journals, and their checks (tape.ts). */
@@ -360,6 +386,8 @@ export class Runner {
     this.#config = config
     this.#tick = 0
     this.#healing = false
+    this.#history = new History()
+    this.#lag = null
     try {
       return await this.#seed(config, BigInt(seed))
     } catch (e) {
@@ -373,6 +401,7 @@ export class Runner {
           text += `${text.endsWith(': ') ? '' : '; '}client ${p.at}: ${open}`
           break
         }
+        if (this.#lag !== null && this.#endpoints.every((p) => p.app.unsettled() === null)) text += `${text.endsWith(': ') ? '' : '; '}${this.#lag}`
       }
       const tick = e instanceof Red ? e.tick : `${this.#inStep ? 'after tick' : 'tick'} ${this.#tick}`
       const red = new Red(tick, text)
@@ -391,6 +420,10 @@ export class Runner {
       this.#step = null
       useMain(null)
       this.#endpoints = []
+      if (this.#o.history !== null) {
+        mkdirSync(this.#o.history, { recursive: true })
+        writeFileSync(path.join(this.#o.history, `${config}-${seed}.jsonl`), this.#history.text())
+      }
     }
   }
 
@@ -405,7 +438,7 @@ export class Runner {
     this.#endpoints = []
     if (this.#o.clients === 'typescript') {
       if (E === null) throw new Error('world: the endpoints are not loaded')
-      for (let c = 0; c < cfg.clients; c++) this.#endpoints.push(new E(this.sim, config, c, seed, this.#now, (p) => { this.#current = p }))
+      for (let c = 0; c < cfg.clients; c++) this.#endpoints.push(new E(this.sim, config, c, seed, this.#now, (p) => { this.#current = p }, this.#history))
     }
     await this.#run()
     this.sim.heal()
@@ -446,8 +479,39 @@ export class Runner {
     const events = this.sim.finish()
     const tapeRed = this.tapes.end(this.sim)
     if (tapeRed !== null) throw new Red('at its end', tapeRed)
+    if (this.#o.clients === 'typescript') {
+      const t0 = performance.now()
+      try {
+        this.#monitors(config)
+      } finally {
+        this.counts.monitors += this.#history.spent + performance.now() - t0
+      }
+    }
     const c = (k: number): number => this.sim.count(k)
     return `${config} ${seed} ${events} ${this.sim.hash()} heal ${c(0)} crashes ${c(1)} cuts ${c(2)} lost ${c(3)} gains ${c(4)}`
+  }
+
+  /**
+   * The client's monitors at the seed's end (client DESIGN 2.16): each group's committed log,
+   * read after `finish`, the plain fold over it, and every monitor over the history and the
+   * frames. A red names the tick of the line it read, or the seed's last.
+   */
+  #monitors(config: ConfigName): void {
+    const folds = this.#folds(config)
+    const notReady: { process: number, what: string }[] = []
+    const finals: Final[] = []
+    for (const p of this.#endpoints) {
+      const what = p.app.notReady()
+      if (what !== null) notReady.push({ process: p.at, what })
+      else finals.push(...p.app.finals())
+    }
+    try {
+      checkSeed({ folds, history: this.#history, watches: this.#endpoints.map((p) => p.watch), nameOf: nameOf(config), notReady, finals })
+    } catch (e) {
+      if (e instanceof MonitorRed) throw new Red(`tick ${e.tick ?? this.#tick}`, e.message)
+      if (e instanceof LogFault) throw new Red(`tick ${this.#tick}`, `monitor: log: ${e.message}`)
+      throw e
+    }
   }
 
   /**
@@ -459,7 +523,56 @@ export class Runner {
   #settled(): boolean {
     if (!this.sim.settled()) return false
     if (this.#o.clients === 'rust') return true
-    return this.#endpoints.every((p) => p.app.settled()) && this.#servers.every((s) => s.app?.settled() ?? true) && this.sim.openAsks() === 0
+    if (!(this.#endpoints.every((p) => p.app.settled()) && this.#servers.every((s) => s.app?.settled() ?? true) && this.sim.openAsks() === 0)) return false
+    this.#lag = null
+    this.#lag = this.#history.timed(() => this.#lagging())
+    return this.#lag === null
+  }
+
+  /**
+   * Each resource's plain fold over its groups' logs as server 0 holds them now (client DESIGN
+   * 2.16 pick 3); a log that does not read is red. Read only once the world has settled, when
+   * every server is up, has opened every resource and holds each group at one index.
+   */
+  #folds(config: ConfigName): Map<string, Fold> {
+    const folds = new Map<string, Fold>()
+    try {
+      for (const name of CONFIG[config].resources) {
+        const id = resourceId(PROJECT, name)
+        folds.set(name, new Fold([0, 1].map((g) => readLog(name, id, g, this.sim.log(name, g)))))
+      }
+    } catch (e) {
+      if (e instanceof LogFault) throw new Red(`tick ${this.#tick}`, `monitor: log: ${e.message}`)
+      throw e
+    }
+    return folds
+  }
+
+  /**
+   * The first client subscription still open that lacks records of its group's log, or link whose
+   * place is behind the log's end, in words, or null (2.16, as built): the heal waits for the
+   * frames on their way, and for a link between subscriptions to subscribe again, so that after it
+   * each link holds the log's end. M-flow's checks run here too, as far as the records go.
+   */
+  #lagging(): string | null {
+    const v = { folds: this.#folds(this.#config), nameOf: nameOf(this.#config) }
+    for (const p of this.#endpoints) {
+      let lag: string | null
+      try {
+        lag = flowOf(v, p.watch)
+      } catch (e) {
+        if (e instanceof MonitorRed) throw new Red(`tick ${e.tick ?? this.#tick}`, e.message)
+        throw e
+      }
+      if (lag !== null) return `client ${p.at}: ${lag}`
+      if (p.app.notReady() !== null) continue
+      for (const f of p.app.finals()) {
+        const fold = v.folds.get(f.resource)
+        const behind = fold === undefined ? null : behindOf(fold, f)
+        if (behind !== null) return `client ${p.at}: ${behind}`
+      }
+    }
+    return null
   }
 
   /** Steps to `End`. */
@@ -472,6 +585,7 @@ export class Runner {
       this.counts.steps++
       this.#now = this.sim.now()
       this.#tick = this.#now - START_MS
+      this.#history.at = this.#tick
       if (s.kind === START || s.kind === TURN) {
         await this.#serverStep(s.kind, s.at)
       } else if (s.kind === DELIVER || s.kind === CLIENT_TICK) {
@@ -618,7 +732,8 @@ const measure = (config: ConfigName, times: readonly number[], ms: number, c: Co
     `writes ${per(t.writes - before.tally.writes)} (done ${per(t.done - before.tally.done)}, refused ${per(t.refused - before.tally.refused)}), ` +
     `scripted frames ${per(c.scripted - before.scripted)}, take items ${per(c.items - before.items)} (${per(c.takeBytes - before.takeBytes)} bytes), ` +
     `turns ${per(c.turns - before.turns)}, takes ${per(c.takes - before.takes)}, hand-ins ${per(c.handIns - before.handIns)}, ` +
-    `kind 9 items ${per((c.kinds[ANSWERS] ?? 0) - (before.kinds[ANSWERS] ?? 0))}, own writes done ${per(c.ownDone - before.ownDone)}, fault lines ${per(c.faults - before.faults)}\n`)
+    `kind 9 items ${per((c.kinds[ANSWERS] ?? 0) - (before.kinds[ANSWERS] ?? 0))}, own writes done ${per(c.ownDone - before.ownDone)}, fault lines ${per(c.faults - before.faults)}, ` +
+    `the client's monitors ${per(c.monitors - before.monitors)} ms\n`)
 }
 
 const snapshot = (c: Counts): Counts => ({ ...c, tally: { ...c.tally }, kinds: [...c.kinds] })

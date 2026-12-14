@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { install, uninstall } from '../../client/src/world.ts'
 import { useClient } from '../../client/src/index.ts'
 import { Endpoint } from '../endpoint.ts'
+import { History } from '../history.ts'
 import { CLIENT_TICK, START_MS, Sim, loadModule, modulePath } from '../wasm.ts'
 
 const module = loadModule(modulePath())
@@ -21,7 +22,7 @@ const world = <T>(run: (sim: Sim, e: Endpoint, link: number) => T): { out: T, cl
   let cur: Endpoint | null = null
   install({ now: () => now, fill: (b) => { if (cur === null) throw new Error('bytes drawn outside a step'); cur.fill(b) }, binds: () => true })
   try {
-    const e = new Endpoint(sim, 'solo', 0, 1n, now, (p) => { cur = p })
+    const e = new Endpoint(sim, 'solo', 0, 1n, now, (p) => { cur = p }, new History())
     const closes: [number, number][] = []
     const close = sim.close.bind(sim)
     sim.close = (client, link): void => { closes.push([client, link]); close(client, link) }
