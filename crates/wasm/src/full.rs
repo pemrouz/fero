@@ -74,6 +74,10 @@
 //!   fourth is the address of two `u64`s, the journal's address and length,
 //!   kept up to date at each row.
 //!
+//! - R5's (spec/RECORDER.md 2.7, as built at R5), in `replay.rs` beside
+//!   this file, on its buffers: `full_replay`, `full_replay_at` and
+//!   `full_rot`.
+//!
 //! A panic traps as before, its text at `p2_panic_ptr` and `p2_panic_len`;
 //! after a trap the instance is spent.
 
@@ -189,6 +193,22 @@ thread_local! {
 fn with<T>(f: impl FnOnce(&mut Full) -> T) -> T {
     hook_panics();
     FULL.with_borrow_mut(f)
+}
+
+/// The input buffer's first `len` bytes, the output buffer and the rule
+/// switched off in the Rust half, for R5's exports in `replay.rs`
+/// (spec/RECORDER.md 2.7, as built at R5).
+pub(crate) fn with_io<T>(len: u32, g: impl FnOnce(&[u8], &mut Vec<u8>, Option<&'static str>) -> T) -> T {
+    with(|f| {
+        let bytes = f.input.get(..ix(len)).expect("full: the bytes are in the input buffer");
+        g(bytes, &mut f.output, f.plant)
+    })
+}
+
+/// The world of configuration `config`, made if new and made the one in
+/// use, for R5's exports in `replay.rs`.
+pub(crate) fn with_world<T>(config: u32, g: impl FnOnce(&mut FullWorld) -> T) -> T {
+    with(|f| g(f.take_up(config).exec.world_mut()))
 }
 
 fn len32(n: usize) -> u32 {

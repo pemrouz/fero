@@ -8,13 +8,18 @@
 //     stand, so a call that is missing is named before the strict read finds the digest wrong;
 //   - `tape-read`: each server's tapes and journal read whole and strictly, by sim's own check
 //     (crates/sim/src/full_trace.rs) through `full_trace`.
+// Since R5 (spec/RECORDER.md 2.7, as built at R5) a third check runs on every seed, last:
+//   - `replay`: each server's tapes, fed to a fresh Node through `full_replay`, must replay the
+//     same, life by life; a fault where the run had none is red too, and the instance is made
+//     fresh.
 // After a trap the trace is read as it stood through the trap table, with no call. A seed's trace
 // is written to a folder (`<config>-<seed>/s<k>/tape-<life>-0` and `journal-<life>-<first
-// chain>`, and `seed.txt`) and read back from one, and `firstDifference` names where two traces
-// part. With `--every off` the tapes record nothing, and none of this runs.
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+// chain>`, `seed.txt`, and since R5 `run.txt`, what its Node was made with) and read back from
+// one, and `firstDifference` names where two traces part. With `--every off` the tapes record
+// nothing, and none of this runs.
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { ROOT, type Sim } from './wasm.ts'
+import { CONFIGS, type ConfigName, ROOT, type ReplayAt, type RunInfo, type Sim } from './wasm.ts'
 
 /** SHAPES 6.2's header: the first bytes of a tape and of a journal segment. */
 export const HEADER = 36
@@ -31,8 +36,8 @@ const TRAP_ROW = 4
 
 /** One server's trace: each life's tape, life 1 first, and its stand-in journal. */
 export interface ServerTrace { tapes: Uint8Array[], journal: Uint8Array }
-/** A seed's trace: one entry a server, in server order. */
-export type SeedTrace = ServerTrace[]
+/** A seed's trace: one entry a server, in server order, and since R5 what its Node was made with. */
+export type SeedTrace = ServerTrace[] & { run?: RunInfo }
 
 /** One line call as the runner made it: its tape kind and its input's bytes. */
 export interface Call { kind: number, body: Uint8Array }
@@ -41,6 +46,8 @@ export interface Call { kind: number, body: Uint8Array }
 export interface TapeCounts {
   seeds: number, calls: number, callEvents: number, events: number, tapeBytes: number
   rows: number, pointers: number, journalBytes: number
+  /** R5's: the tapes replayed, their inputs, and the time the replays took, in ms. */
+  replays: number, replayInputs: number, replayMs: number
 }
 
 const concat = (parts: readonly Uint8Array[]): Uint8Array => {
@@ -109,6 +116,47 @@ export const segments = (journal: Uint8Array): { life: bigint, first: bigint, by
   return out
 }
 
+/** A fault in a replay, as R5's picks name it. */
+export const faultText = (at: ReplayAt, text: string): string =>
+  `fault at life ${at.life} input ${at.input} (event ${at.event}, kind ${at.kind}): ${text}`
+
+/** A panic's text without the place it was raised, as the runner prints a trap's. */
+export const panicText = (sim: Sim): string => sim.panicText().replace(/^panicked at [^\n]*:\n/, '')
+
+/**
+ * Replays one server's tapes, life 1 first: `same (<n> inputs, <l> lives)`, the first difference
+ * (`life <l>: differs at ...`), or a fault. A fault traps the instance, which is then made fresh,
+ * with the rule `run` names switched off again, so the caller may go on.
+ */
+export const replayServer = (sim: Sim, run: RunInfo, server: number, t: ServerTrace): { same: boolean, text: string, inputs: number } => {
+  const cell = sim.replayCell()
+  let r: number | string
+  try {
+    r = sim.replay(run, server, 1, t.tapes.length, layout(t))
+  } catch (e) {
+    const text = panicText(sim)
+    if (text === '') throw e
+    const at = sim.replayAt(cell)
+    sim.fresh()
+    sim.ruleOff(run.ruleOff)
+    return { same: false, text: faultText(at, text), inputs: 0 }
+  }
+  if (typeof r === 'string') return { same: false, text: r, inputs: 0 }
+  return { same: true, text: `same (${r} inputs, ${t.tapes.length} lives)`, inputs: r }
+}
+
+/** `run.txt`'s one line (R5): `config <c> seed <n> every <n|off> ring-cap <n|none> rule-off <id|none> rot <server|none>`. */
+export const runText = (r: RunInfo): string =>
+  `config ${r.config} seed ${r.seed} every ${r.every ?? 'off'} ring-cap ${r.ringCap ?? 'none'} rule-off ${r.ruleOff ?? 'none'} rot ${r.rot ?? 'none'}`
+
+/** `run.txt` read back; a line not of that form throws, naming it. */
+export const readRun = (text: string): RunInfo => {
+  const m = /^config (\S+) seed (\d+) every (\d+|off) ring-cap (\d+|none) rule-off (\S+) rot (\d+|none)$/.exec(text.trim())
+  if (m === null || !(CONFIGS as readonly string[]).includes(m[1] as string)) throw new Error(`run.txt does not read: ${text.trim()}`)
+  const num = (v: string): number | null => (v === 'none' || v === 'off' ? null : Number(v))
+  return { config: m[1] as ConfigName, seed: BigInt(m[2] as string), every: num(m[3] as string), ringCap: num(m[4] as string), ruleOff: m[5] === 'none' ? null : m[5] as string, rot: num(m[6] as string) }
+}
+
 /** FNV-1a 64 over bytes, from `h`. */
 const fnv = (h: bigint, bytes: Uint8Array): bigint => {
   for (const b of bytes) h = ((h ^ BigInt(b)) * 0x100000001b3n) & 0xffffffffffffffffn
@@ -117,7 +165,7 @@ const fnv = (h: bigint, bytes: Uint8Array): bigint => {
 const FNV_OFFSET = 0xcbf29ce484222325n
 
 /** `tape-read`'s input: each tape a u32 length then its bytes, then the journal. */
-const layout = (t: ServerTrace): Uint8Array => {
+export const layout = (t: ServerTrace): Uint8Array => {
   const parts: Uint8Array[] = []
   for (const tape of t.tapes) {
     const n = new Uint8Array(4)
@@ -144,7 +192,9 @@ export class Recorder {
   trace: SeedTrace | null = null
   /** The seed's trace digest once green: its servers' digests folded, 16 hex digits. */
   digest = ''
-  readonly counts: TapeCounts = { seeds: 0, calls: 0, callEvents: 0, events: 0, tapeBytes: 0, rows: 0, pointers: 0, journalBytes: 0 }
+  readonly counts: TapeCounts = { seeds: 0, calls: 0, callEvents: 0, events: 0, tapeBytes: 0, rows: 0, pointers: 0, journalBytes: 0, replays: 0, replayInputs: 0, replayMs: 0 }
+  /** What the seed's Node was made with, as the instance's dials stood at its start. */
+  #run: RunInfo | null = null
 
   constructor(every: number | null) { this.every = every }
 
@@ -155,7 +205,13 @@ export class Recorder {
     this.#pieces = Array.from({ length: servers }, () => [])
     this.#calls = Array.from({ length: servers }, () => [])
     this.#lives = new Array<number>(servers).fill(0)
+    this.#run = sim.run()
     if (this.every !== null) this.#table = sim.tapes()
+  }
+
+  /** The trace with what its Node was made with. */
+  #withRun(t: ServerTrace[]): SeedTrace {
+    return this.#run === null ? t : Object.assign(t, { run: this.#run })
   }
 
   /** A server's life began: the lives before it are read through `full_tape`. */
@@ -184,15 +240,15 @@ export class Recorder {
 
   /** Every tape read to its end, and each journal whole. */
   #readAll(sim: Sim): SeedTrace {
-    return this.#lives.map((life, s) => {
+    return this.#withRun(this.#lives.map((life, s) => {
       for (let l = 1; l <= life; l++) this.#read(sim, s, l)
       return { tapes: (this.#pieces[s] ?? []).map(concat), journal: life === 0 ? new Uint8Array(0) : sim.journal(s) }
-    })
+    }))
   }
 
   /**
    * The seed's end, after `finish`: the trace read, then `tape-calls` and `tape-read` on each
-   * server. Gives the first red text, or null.
+   * server, then `replay` on each. Gives the first red text, or null.
    */
   end(sim: Sim): string | null {
     if (this.every === null) return null
@@ -216,6 +272,21 @@ export class Recorder {
       for (const tape of t.tapes) c.tapeBytes += tape.length
     }
     this.digest = h.toString(16).padStart(16, '0')
+    // `replay` (R5): each server's tapes, fed to a fresh Node, replay the same.
+    const run = this.#run
+    if (run === null) return null
+    const t0 = performance.now()
+    try {
+      for (const [s, t] of trace.entries()) {
+        if (t.tapes.length === 0) continue
+        const r = replayServer(sim, run, s, t)
+        if (!r.same) return `monitor: replay: server ${s} ${r.text}`
+        c.replays += t.tapes.length
+        c.replayInputs += r.inputs
+      }
+    } finally {
+      c.replayMs += performance.now() - t0
+    }
     return null
   }
 
@@ -231,7 +302,7 @@ export class Recorder {
     if (this.trace !== null) return this.trace
     if (!trapped) return this.#readAll(sim)
     const mem = new Uint8Array(sim.x.memory.buffer)
-    return this.#lives.map((life, s): ServerTrace => {
+    return this.#withRun(this.#lives.map((life, s): ServerTrace => {
       if (life === 0) return { tapes: [], journal: new Uint8Array(0) }
       const row = new BigUint64Array(sim.x.memory.buffer, this.#table + 8 * TRAP_ROW * s, TRAP_ROW)
       const at = Number(row[0]), before = Number(row[1]), room = Number(row[2]), cell = Number(row[3])
@@ -245,7 +316,7 @@ export class Recorder {
       const j = new BigUint64Array(sim.x.memory.buffer, cell, 2)
       const from = Number(j[0])
       return { tapes, journal: mem.slice(from, from + Number(j[1])) }
-    })
+    }))
   }
 }
 
@@ -282,7 +353,8 @@ export const tapeLine = (config: string, c: TapeCounts, before: TapeCounts): str
   const n = c.seeds - before.seeds
   const per = (k: keyof TapeCounts): string => (n === 0 ? '0' : ((c[k] - before[k]) / n).toFixed(1))
   return `tape ${config}: ${n} seeds read; a seed: line calls ${per('calls')}, call events ${per('callEvents')}, ` +
-    `tape events ${per('events')} (${per('tapeBytes')} bytes), journal rows ${per('rows')} (${per('journalBytes')} bytes), pointers ${per('pointers')}\n`
+    `tape events ${per('events')} (${per('tapeBytes')} bytes), journal rows ${per('rows')} (${per('journalBytes')} bytes), pointers ${per('pointers')}\n` +
+    `replay ${config}: a seed: ${per('replays')} tapes, ${per('replayInputs')} inputs, ${per('replayMs')} ms (provisional)\n`
 }
 
 /** Writes a seed's trace into `<dir>/<config>-<seed>`, made afresh; gives that folder. */
@@ -291,6 +363,7 @@ export const writeTrace = (dir: string, config: string, seed: number, text: stri
   rmSync(at, { recursive: true, force: true })
   mkdirSync(at, { recursive: true })
   writeFileSync(path.join(at, 'seed.txt'), `${text}\n`)
+  if (trace?.run !== undefined) writeFileSync(path.join(at, 'run.txt'), `${runText(trace.run)}\n`)
   for (const [k, t] of (trace ?? []).entries()) {
     const s = path.join(at, `s${k}`)
     mkdirSync(s)
@@ -300,9 +373,11 @@ export const writeTrace = (dir: string, config: string, seed: number, text: stri
   return at
 }
 
-/** A seed's trace read back from its folder, as `writeTrace` wrote it; and its `seed.txt`. */
+/** A seed's trace read back from its folder, as `writeTrace` wrote it; its `seed.txt`, and its `run.txt` when it has one. */
 export const readTrace = (at: string): { text: string, trace: SeedTrace } => {
   const text = readFileSync(path.join(at, 'seed.txt'), 'utf8').trimEnd()
+  const runFile = path.join(at, 'run.txt')
+  const run = existsSync(runFile) ? readRun(readFileSync(runFile, 'utf8')) : undefined
   const servers = readdirSync(at).filter((f) => /^s\d+$/.test(f)).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)))
   const trace = servers.map((dir): ServerTrace => {
     const files = readdirSync(path.join(at, dir))
@@ -313,7 +388,7 @@ export const readTrace = (at: string): { text: string, trace: SeedTrace } => {
       .map((x) => new Uint8Array(readFileSync(path.join(at, dir, x.f))))
     return { tapes: byLife(/^tape-(\d+)-0$/), journal: concat(byLife(/^journal-(\d+)-\d+$/)) }
   })
-  return { text, trace }
+  return { text, trace: run === undefined ? trace : Object.assign(trace, { run }) }
 }
 
 /**
