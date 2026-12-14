@@ -15,6 +15,10 @@ import { GROUPS } from '../../client/src/write.ts'
 import { FeroError, refused } from '../../client/src/error.ts'
 import { type Entry, type Runner, options, start } from './derive.ts'
 import { localOf } from './local.ts'
+import { type Main } from '../main.ts'
+
+/** The names deriving on each main thread now. */
+const live = new WeakMap<Main, Set<string>>()
 
 /** How many groups split each resource's slots: Node opens every resource as two in slice 1a (the server page 2.4). */
 export const RESOURCE_GROUPS = 2
@@ -41,6 +45,13 @@ export const derive = (source: unknown, target: unknown, fn: unknown, opts?: unk
   if (m.number(into) === undefined) throw refused('bad-arg', into, { detail: 'a target that is not open in this life' })
   const c = m.client()
   if (c === null) throw refused('config', into, { detail: 'this server life has no client for its own writes: its shell gave none' })
+  // A name's streams are kept per client (6.1 pick 4, amended at R4c), so one runner of a name at
+  // a time on a main thread (R4c's review, point 3).
+  let names = live.get(m)
+  if (names === undefined) live.set(m, names = new Set())
+  if (names.has(picked.name)) throw refused('bad-arg', into, { detail: `the deriver ${picked.name} already runs on this main thread`, hint: 'stop() the runner derive() gave first, and wait for it.' })
+  names.add(picked.name)
+  const mine = names
   m.system(GROUPS)
   // The deriver holds both resources while it runs, as a handle does (pick 2).
   m.hold(from)
@@ -59,6 +70,7 @@ export const derive = (source: unknown, target: unknown, fn: unknown, opts?: unk
   })
   const untick = m.ticker({ tick: (now) => run.tick(now), due: () => run.due })
   const ended = (): void => {
+    mine.delete(picked.name)
     untick()
     for (const name of [from, into]) if (m.release(name)) m.close(name)
   }

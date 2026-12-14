@@ -445,3 +445,20 @@ test('the deriver holds the source and the target: an app that destroys its hand
     assert.deepEqual(line.calls.filter((c) => c.call === 'close').map((c) => (c as { res: number }).res), [1, 2])
   })
 })
+
+// R4c's review, point 3: a name's streams are kept per client, so one runner of a name at a time.
+test('derive() refuses a name that already derives on the main thread, until its runner has stopped (R4c\'s review)', async () => {
+  await withMain(async (line, m) => {
+    const orders = await handle(line, m, 'orders', 1)
+    const totals = await handle(line, m, 'totals', 2)
+    const run = derive(orders, totals, () => undefined, { name: 'n' })
+    assert.throws(() => derive(orders, totals, () => undefined, { name: 'n' }), (e: unknown) => e instanceof FeroError && e.code === 'bad-arg')
+    const other = derive(orders, totals, () => undefined, { name: 'm' })
+    await run.stop()
+    await settle()
+    const again = derive(orders, totals, () => undefined, { name: 'n' })
+    await again.stop()
+    await other.stop()
+    await settle()
+  })
+})
