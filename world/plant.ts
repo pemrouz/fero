@@ -25,7 +25,13 @@
 //        `call-replay`, naming a `stamp` call and `its write 1` of a hand-in; this tree's runner
 //        on the same seeds must be green.
 //
-//   node world/plant.ts RP5|RP7|RP8|RP9|RP11
+// RP10 (spec/RECORDER.md 2.10, as built at R7), the viewer's:
+//   RP10: this tree's runner keeps the traces of `base` seeds 1 to 3 (`--keep`), with their
+//        histories; then a copy of the tree in which world/view.ts joins an answer to its ask by
+//        the ask number alone, leaving out the link and the life. The copy's `world/view.ts
+//        --check` on those traces must be red by `its answer`, and this tree's green.
+//
+//   node world/plant.ts RP5|RP7|RP8|RP9|RP10|RP11
 //       ends `ok plant <RP>: ...`, or `FAIL plant <RP>: ...` with the copy kept; exit 0 or 1,
 //       2 for a command it cannot run.
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -123,6 +129,40 @@ const rp11 = (wasm: string): number => {
   return 0
 }
 
+/** RP10's site: how the viewer joins an answer to an ask, as world/view.ts has it. */
+const RP10_SITE = 'const joins = (a: Answered, c: Arrival): boolean => a.s === c.s && a.l === c.l && a.link === c.link && a.ask === c.ask\n'
+const RP10 = { set: '// RP10, planted: an answer joined to its ask by the ask number alone.\nconst joins = (a: Answered, c: Arrival): boolean => a.s === c.s && a.ask === c.ask\n', top: '' }
+
+/** RP10: on traces this tree's runner kept, the copy's viewer check red by `its answer`, this tree's green. */
+const rp10 = (wasm: string): number => {
+  const traces = mkdtempSync(path.join(os.tmpdir(), 'fero-RP10-traces-'))
+  const kept = run(ROOT, wasm, [...SEEDS, '--keep', traces])
+  if (kept.code !== 0) {
+    console.log(`FAIL plant RP10: this tree's runner did not keep three green traces: ${kept.out}${kept.err}`)
+    return 1
+  }
+  const folders = [1, 2, 3].map((n) => path.join(traces, `base-${n}`))
+  const at = copy('RP10', RP10, path.join('world', 'view.ts'), RP10_SITE)
+  const check = (root: string): { code: number | null, out: string } => {
+    const r = spawnSync(process.execPath, [path.join(root, 'world', 'view.ts'), '--check', ...folders], { encoding: 'utf8', env: { ...process.env, FERO_WASM: wasm, RULE_OFF: '' } })
+    return { code: r.status, out: (r.stdout + r.stderr).split(traces + path.sep).join('') }
+  }
+  const planted = check(at), clean = check(ROOT)
+  const red = planted.out.split('\n').find((l) => l.startsWith('FAIL view '))
+  if (planted.code !== 1 || red === undefined || !/: its answer: \d+ found to ask \d+ on link \d+ of server \d+ life \d+$/.test(red)) {
+    console.log(`FAIL plant RP10: the copy's viewer check was not red by its answer: ${planted.out}; the copy is kept at ${at}, the traces at ${traces}`)
+    return 1
+  }
+  if (clean.code !== 0 || !clean.out.includes('ok view: 3 traces, ')) {
+    console.log(`FAIL plant RP10: this tree's viewer check is not green on the same traces: ${clean.out}; the traces are kept at ${traces}`)
+    return 1
+  }
+  rmSync(at, { recursive: true, force: true })
+  rmSync(traces, { recursive: true, force: true })
+  console.log(`ok plant RP10: red, ${red.slice('FAIL view '.length)}; this tree's green`)
+  return 0
+}
+
 /** The copy's runner, in a process of its own. */
 export const run = (at: string, wasm: string, args: string[]): { code: number | null, out: string, err: string } => {
   const r = spawnSync(process.execPath, [path.join(at, 'world', 'run.ts'), ...args], { encoding: 'utf8', env: { ...process.env, FERO_WASM: wasm, RULE_OFF: '' } })
@@ -134,12 +174,13 @@ const seedLines = (out: string): string => out.split('\n').filter((l) => /^base 
 export const main = async (argv: readonly string[]): Promise<number> => {
   const rp = argv[0] ?? ''
   const plant = PLANTS[rp]
-  if ((plant === undefined && rp !== 'RP5' && rp !== 'RP9' && rp !== 'RP11') || argv.length !== 1) {
-    process.stderr.write(`usage: node world/plant.ts RP5|${Object.keys(PLANTS).join('|')}|RP9|RP11\n`)
+  if ((plant === undefined && rp !== 'RP5' && rp !== 'RP9' && rp !== 'RP10' && rp !== 'RP11') || argv.length !== 1) {
+    process.stderr.write(`usage: node world/plant.ts RP5|${Object.keys(PLANTS).join('|')}|RP9|RP10|RP11\n`)
     return 2
   }
   const wasm = modulePath()
   if (rp === 'RP5') return rp5(wasm)
+  if (rp === 'RP10') return rp10(wasm)
   if (rp === 'RP11') return rp11(wasm)
   if (rp === 'RP9') {
     const r = await rp9(loadModule(wasm))
