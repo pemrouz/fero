@@ -196,7 +196,8 @@ export class App {
     // unless the call was refused at issue and made none.
     const slot = root ? null : slotOfText(key)
     const a = handle.settled ? undefined : this.#client.open.at(-1)
-    if (!handle.settled && (a === undefined || a.kind !== 'call' || a.resource !== CALLED || a.slot !== slot)) {
+    // Two root calls may be open at once, so the attempt must be its stream's latest, too.
+    if (!handle.settled && (a === undefined || a.kind !== 'call' || a.resource !== CALLED || a.slot !== slot || a.call !== a.stream.calls)) {
       this.fault ??= `world: the call ${what} has no open attempt of its own`
     }
     const op = this.#history.invokeCall({
