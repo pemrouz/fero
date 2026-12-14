@@ -128,7 +128,17 @@ export interface ClientOptions {
   now?: number
   /** Where a throw from app code's callback goes: the fault printer unless given (2.14 pick 18). */
   print?: Printer
+  /**
+   * The line (the server page's 2.10, as built at S5a): a server life's client for its own asks.
+   * It has one link, local link 0, up from its start, with no HELLO either way; every address
+   * routes to it, since Node routes every own ask; it never closes; and a copy goes again with
+   * no wait, since Node answers each own ask and its answer comes in a turn.
+   */
+  line?: boolean
 }
+
+/** The line link's address: it names no server. */
+export const LINE = 'line'
 
 /** A link's fault: a message the client cannot take. Its link closes (pick 15). */
 class LinkFault extends Error {
@@ -176,6 +186,8 @@ export class Client {
   #parked: Parked[] = []
   /** What the selections are given (select.ts). */
   readonly #net: Net
+  /** The line link, for a server life's own asks; null on a socket. */
+  readonly #line: Link | null
 
   constructor(opts: ClientOptions) {
     this.project = opts.project
@@ -200,6 +212,14 @@ export class Client {
       fault: (link, e) => { this.#fault(link, e) },
       print: opts.print ?? print,
       moved: (res) => { this.#settle(res) },
+    }
+    this.#line = null
+    if (opts.line === true) {
+      const link = new Link(this.#nextLink++, LINE, this.project, false)
+      link.state = 'up'
+      this.#links.set(link.id, link)
+      this.#byAddress.set(LINE, link)
+      this.#line = link
     }
   }
 
@@ -541,12 +561,18 @@ export class Client {
       this.#resources.delete(SESSIONS)
       this.#hints = []
       for (const link of this.#links.values()) {
+        // The line never closes: it is no socket.
+        if (link === this.#line) continue
         link.state = 'closed'
         link.forget()
         this.#close.push({ link: link.id })
       }
       this.#links.clear()
       this.#byAddress.clear()
+      if (this.#line !== null) {
+        this.#links.set(this.#line.id, this.#line)
+        this.#byAddress.set(LINE, this.#line)
+      }
       this.#poke()
     }
     return true
@@ -655,8 +681,9 @@ export class Client {
 
   // ---- Sending ----
 
-  /** The link to `address`: the one there is, or a new one the driver is asked to dial. */
+  /** The link to `address`: the one there is, or a new one the driver is asked to dial; the line, on the line. */
   #linkTo(address: string): Link {
+    if (this.#line !== null) return this.#line
     let link = this.#byAddress.get(address)
     if (link === undefined) {
       link = new Link(this.#nextLink++, address, this.project)
@@ -754,6 +781,7 @@ export class Client {
   #message(link: Link, m: Message): void {
     switch (m.verb) {
       case HELLO: {
+        if (link === this.#line) throw new LinkFault('a HELLO on the line')
         if (link.peer !== null) throw new LinkFault('a second HELLO')
         const h = readHello(m.body)
         if (h.project !== this.project) throw new LinkFault(`a HELLO of the project ${h.project}`)
@@ -763,7 +791,7 @@ export class Client {
         return
       }
       case ANSWER:
-        if (link.peer === null) throw new LinkFault('an ANSWER before the server\'s HELLO')
+        if (link.peer === null && link !== this.#line) throw new LinkFault('an ANSWER before the server\'s HELLO')
         this.#answer(link, readAnswer(m.flags, m.body))
         return
       case SNAP: case DELTA: case END_VERB:
@@ -929,9 +957,10 @@ export class Client {
     }
   }
 
-  /** `a` goes again after `ms`. */
+  /** `a` goes again after `ms`; on the line at once, in the turn that took its answer. */
   #again(a: Attempt, ms: number): void {
     if (a.state === 'done') return
+    if (this.#line !== null) ms = 0
     a.state = 'again'
     a.at = this.#now + ms
     if (ms === 0) this.#poke()
