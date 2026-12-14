@@ -12,14 +12,19 @@ import { fileURLToPath } from 'node:url'
 /** The repo's root. */
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
-/** The configurations, by their index in the module (0 `base`, 1 `solo`). */
-export const CONFIGS = ['base', 'solo'] as const
+/** The configurations, by their index in the module (0 `base`, 1 `solo`, 2 `derive`, 3 `crash`, 4 `two`). */
+export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two'] as const
 export type ConfigName = typeof CONFIGS[number]
 
 /** What each configuration is (the world's `FullConfig`; server/DESIGN.md 2.1, 5.1). */
-export const CONFIG: Record<ConfigName, { servers: number, clients: number, resources: readonly string[], scripted: boolean }> = {
-  base: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true },
-  solo: { servers: 1, clients: 1, resources: ['orders'], scripted: false },
+export const CONFIG: Record<ConfigName, { servers: number, clients: number, resources: readonly string[], scripted: boolean, derivers: readonly number[] }> = {
+  base: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [] },
+  solo: { servers: 1, clients: 1, resources: ['orders'], scripted: false, derivers: [] },
+  // The deriver's page 5.1 and 6.4 (R4b's picks 2 and 8): `base` with a deriver on server 0, that
+  // with crashes three times as likely, and that with a second deriver on server 1.
+  derive: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0] },
+  crash: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0] },
+  two: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0, 1] },
 }
 
 /** The servers' addresses, by server number. */
@@ -83,6 +88,8 @@ interface Exports {
   full_ring_cap(cap: number): void
   full_heal_ticks(n: number): void
   full_reader_due(server: number, tick: number): void
+  full_due(server: number, tick: number): void
+  full_woke(server: number): number
   full_acked(len: number): void
   full_journal(server: number): number
   full_trace(server: number, lives: number, every: number, len: number): number
@@ -186,6 +193,10 @@ export class Sim {
   healTicks(n: number): void { this.x.full_heal_ticks(n) }
   /** A life's readers: the tick they fall due, or null once made. */
   readerDue(server: number, tick: number | null): void { this.x.full_reader_due(server, tick === null ? 0xffffffff : tick) }
+  /** The tick a server's main thread asks to step at, or none (the deriver's page 6.4, R4b's pick 5). */
+  due(server: number, tick: number | null): void { this.x.full_due(server, tick === null ? 0xffffffff : tick) }
+  /** Whether Node woke the server's main thread for the turn just given, or it only fell due. */
+  woke(server: number): boolean { return this.x.full_woke(server) === 1 }
   acked(bytes: Uint8Array): void { this.x.full_acked(this.input(bytes)) }
   // R4's (spec/RECORDER.md 5.1, as built at R4).
   /** The trap table's address: four u64 a server, read after a trap with no call. */

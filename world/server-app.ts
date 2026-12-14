@@ -13,6 +13,12 @@
 // handle comes writes `["srv<n>x"]` on it and destroys it at once, in the same step. The two
 // must end `done`, the third `destroyed`, outcome `refused` (J7); a write that ends otherwise
 // is red at once, and one not ended is red at the end. The `done` ones go to `finish`.
+//
+// Since the deriver's R4b (server/derive/DESIGN.md 6.4, R4b's picks 2, 4 and 6), in a
+// configuration with a deriver and the TypeScript clients: each life opens `#groups` as it opens
+// `#sessions`, and once its opens of `orders` resolve writes its own rows there, `r<n>.<life>`
+// set to the life, `x<n>.<life>` set to 1, then `r<n>.<life>` removed, each to end `done`; a
+// deriving server's life calls `derive(orders, totals, fn)` once both opens resolve.
 import { fero, type ServerOpened } from '../server/open.ts'
 import { type Main } from '../server/main.ts'
 import { FeroError } from '../client/src/error.ts'
@@ -24,13 +30,20 @@ import { putText } from '../client/src/codec/text.ts'
 import { putSteps } from '../client/src/codec/change.ts'
 import { putPosition, readVersionText } from '../client/src/codec/version.ts'
 import { PARTS } from './wasm.ts'
+import { derive } from '../server/derive/index.ts'
+import { type Runner } from '../server/derive/derive.ts'
+import { type Derivation, GROUPS, NAME, SOURCE, TARGET } from './derive.ts'
 
 /** The resource a server life writes its own rows to: no client reads it whole. */
 export const OWN = 'totals'
 
-/** One own write of the scenario: its row, what it must end as, and what it came to. */
+/** One own write of the scenario: its resource and row, what it must end as, and what it came to. */
 interface OwnWrite {
+  readonly resource: string
   readonly row: string
+  /** A remove, or a write a remove follows: `finish` has no row to read for it. */
+  readonly remove: boolean
+  readonly kind: 'write' | 'remove'
   readonly want: 'done' | 'destroyed'
   answer: { done: true, version: string } | { done: false, code: string, outcome: string } | null
 }
@@ -59,8 +72,13 @@ export class ServerApp {
   readonly #life: number
   readonly #own: boolean
   readonly #writes: OwnWrite[] = []
+  /** R4b's: the seed's deriver record, in a configuration with a deriver; whether this server derives; its runner. */
+  readonly #derivation: Derivation | null
+  readonly #derives: boolean
+  readonly #handles = new Map<string, ServerOpened>()
+  #runner: Runner | null = null
 
-  constructor(at: number, main: Main, resources: readonly string[], solo: boolean, sessions: boolean, life = 1) {
+  constructor(at: number, main: Main, resources: readonly string[], solo: boolean, sessions: boolean, life = 1, deriving: { d: Derivation, derives: boolean } | null = null) {
     this.at = at
     this.#main = main
     this.#resources = resources
@@ -68,6 +86,8 @@ export class ServerApp {
     this.#sessions = sessions
     this.#life = life
     this.#own = sessions && !solo && resources.includes(OWN)
+    this.#derivation = sessions ? deriving?.d ?? null : null
+    this.#derives = this.#derivation !== null && deriving?.derives === true
   }
 
   /** The life's start: the opens. */
@@ -80,6 +100,7 @@ export class ServerApp {
         else this.fault ??= `monitor: world: server ${this.at}: ${UNBOUND} refused with ${e instanceof FeroError ? e.code : String(e)}, not unbound`
       })
     if (this.#sessions) this.#main.system('#sessions')
+    if (this.#derivation !== null) this.#main.system(GROUPS)
   }
 
   #open(name: string): void {
@@ -89,7 +110,10 @@ export class ServerApp {
       if ((h as ServerOpened).name !== name) this.fault ??= `monitor: open: server ${this.at}: ${name} resolved with a handle of ${(h as ServerOpened).name}`
       this.#opens.set(name, true)
       this.#fresh.push(name)
+      this.#handles.set(name, h as ServerOpened)
       if (name === OWN && this.#own) this.#write(h as ServerOpened)
+      if (name === SOURCE && this.#derivation !== null) this.#source(h as ServerOpened)
+      if (this.#derives && this.#runner === null && this.#handles.has(SOURCE) && this.#handles.has(TARGET)) this.#derive()
     }, (e: unknown) => {
       this.fault ??= `monitor: open: server ${this.at}: ${name} refused: ${e instanceof Error ? e.message : String(e)}`
     })
@@ -109,11 +133,37 @@ export class ServerApp {
     })
   }
 
+  /** R4b's pick 4: the life's own rows of the source, a set, a row that gives nothing, a remove. */
+  #source(h: ServerOpened): void {
+    const r = `r${this.at}.${this.#life}`, x = `x${this.at}.${this.#life}`
+    this.#track(r, 'done', h.set([r], this.#life), SOURCE, 'write', true)
+    this.#track(x, 'done', h.set([x], 1), SOURCE)
+    this.#track(r, 'done', h.remove([r]), SOURCE, 'remove', true)
+  }
+
+  /** R4b's pick 2: the deriver, on the life's handles of the source and the target. */
+  #derive(): void {
+    const d = this.#derivation as Derivation
+    const target = this.#handles.get(TARGET) as ServerOpened
+    try {
+      this.#runner = derive(this.#handles.get(SOURCE), target, d.fn(this.at, this.#main, target), { name: NAME })
+    } catch (e) {
+      // The deriver's fault, which the runner reads after the open monitor: an open resolved too
+      // soon (open.2 off) also makes derive() throw, and the open monitor names the cause.
+      d.fault ??= `monitor: world: server ${this.at}: derive() threw ${e instanceof FeroError ? e.code : String(e)}`
+    }
+  }
+
+  /** The life's deriver, with its main thread, or null. */
+  deriving(): { runner: Runner, main: Main } | null {
+    return this.#runner === null ? null : { runner: this.#runner, main: this.#main }
+  }
+
   /** Watches one own write: it must end as `want` says (the `open` monitor, J7's catch). */
-  #track(row: string, want: OwnWrite['want'], handle: Handle<Ack>): void {
-    const w: OwnWrite = { row, want, answer: null }
+  #track(row: string, want: OwnWrite['want'], handle: Handle<Ack>, resource = OWN, kind: OwnWrite['kind'] = 'write', remove = false): void {
+    const w: OwnWrite = { resource, row, remove, kind, want, answer: null }
     this.#writes.push(w)
-    const where = `monitor: open: server ${this.at} life ${this.#life}: its own write to ${row}`
+    const where = `monitor: open: server ${this.at} life ${this.#life}: its own ${kind} to ${resource === OWN ? '' : `${resource} `}${row}`
     handle.then((ack) => {
       if (ack.version === undefined) {
         this.fault ??= `${where} told done with no version`
@@ -136,9 +186,9 @@ export class ServerApp {
   acked(out: Writer): number {
     let n = 0
     for (const w of this.#writes) {
-      if (w.answer === null || !w.answer.done) continue
+      if (w.answer === null || !w.answer.done || w.remove) continue
       const v = readVersionText(w.answer.version)
-      putText(out, OWN)
+      putText(out, w.resource)
       putSteps(out, [w.row])
       putPosition(out, v.epoch, v.seq)
       n++
@@ -159,7 +209,9 @@ export class ServerApp {
     if (this.#unbound === 'waiting') return `the open of ${UNBOUND} was never refused`
     const w = this.#writes.find((x) => x.answer === null)
     if (w !== undefined) return `its own write to ${w.row} never ended`
-    if (this.#own && this.#opens.get(OWN) === true && this.#writes.length < 3) return `its own writes made ${this.#writes.length} of 3`
+    const made = (name: string): number => this.#writes.filter((x) => x.resource === name).length
+    if (this.#own && this.#opens.get(OWN) === true && made(OWN) < 3) return `its own writes made ${made(OWN)} of 3`
+    if (this.#derivation !== null && this.#opens.get(SOURCE) === true && made(SOURCE) < 3) return `its own writes to ${SOURCE} made ${made(SOURCE)} of 3`
     return null
   }
 

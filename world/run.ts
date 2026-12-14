@@ -50,6 +50,7 @@ import type { Endpoint } from './endpoint.ts'
 import { History } from './history.ts'
 import { Fold, LogFault, readLog } from './log.ts'
 import { type Final, MonitorRed, behindOf, checkSeed, flowOf } from './monitor.ts'
+import { DeriveRed, Derivation, GROUPS } from './derive.ts'
 import { CLIENT_TICK, CONFIG, CONFIGS, type ConfigName, DELIVER, END, PROJECT, ROOT, START, START_MS, Sim, TURN, type WasmModule, loadModule, modulePath } from './wasm.ts'
 
 /** Pick 16's order of a take's items: each kind's rank, never falling within one take. */
@@ -258,6 +259,8 @@ export class Runner {
   #history = new History()
   /** What the heal waited on at its last calm tick: a subscription still behind the log. */
   #lag: string | null = null
+  /** The seed's deriver record, in a configuration with a deriver and the TypeScript clients (R4b). */
+  #derivation: Derivation | null = null
   readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, monitors: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0) }
   /** Whether the Rust half's rule is switched off now. */
   #planted = false
@@ -340,7 +343,7 @@ export class Runner {
 
   /** Whether the world binds a name. */
   #binds(name: string): boolean {
-    return name === '#sessions' || CONFIG[this.#config].resources.includes(name)
+    return name === '#sessions' || CONFIG[this.#config].resources.includes(name) || (name === GROUPS && this.#derivation !== null)
   }
 
   /** Takes the world and the line away, so a test may make another runner in its process. */
@@ -388,6 +391,7 @@ export class Runner {
     this.#healing = false
     this.#history = new History()
     this.#lag = null
+    this.#derivation = this.#o.clients === 'typescript' && CONFIG[config].derivers.length > 0 ? new Derivation() : null
     try {
       return await this.#seed(config, BigInt(seed))
     } catch (e) {
@@ -469,10 +473,10 @@ export class Runner {
       p.app.tally(this.counts.tally)
       this.counts.scripted += p.scripted?.sent ?? 0
     }
-    // Every write told `done` goes to `finish`, and `base` has some.
+    // Every write told `done` goes to `finish`, and `base` has some, and so has each made from it.
     const done = this.counts.tally.done - done0
     if (handed !== done) throw new Red(`tick ${this.#tick}`, `monitor: world: ${done} writes told done and ${handed} handed to finish`)
-    if (config === 'base' && this.#o.clients === 'typescript' && handed === 0) throw new Red(`tick ${this.#tick}`, 'monitor: world: no acked write was handed to finish')
+    if (config !== 'solo' && this.#o.clients === 'typescript' && handed === 0) throw new Red(`tick ${this.#tick}`, 'monitor: world: no acked write was handed to finish')
     // And every server life's own write told `done`, the lives a crash ended too (S5a).
     for (const a of this.#apps) this.counts.ownDone += a.acked(w)
     this.sim.acked(w.copy())
@@ -507,9 +511,12 @@ export class Runner {
     }
     try {
       checkSeed({ folds, history: this.#history, watches: this.#endpoints.map((p) => p.watch), nameOf: nameOf(config), notReady, finals })
+      // R4b's pick 7: the D-monitors.
+      this.#derivation?.check(folds.get('orders') as Fold, folds.get('totals') as Fold, this.#groupsLogs())
     } catch (e) {
       if (e instanceof MonitorRed) throw new Red(`tick ${e.tick ?? this.#tick}`, e.message)
       if (e instanceof LogFault) throw new Red(`tick ${this.#tick}`, `monitor: log: ${e.message}`)
+      if (e instanceof DeriveRed) throw new Red(`tick ${this.#tick}`, e.message)
       throw e
     }
   }
@@ -526,7 +533,26 @@ export class Runner {
     if (!(this.#endpoints.every((p) => p.app.settled()) && this.#servers.every((s) => s.app?.settled() ?? true) && this.sim.openAsks() === 0)) return false
     this.#lag = null
     this.#lag = this.#history.timed(() => this.#lagging())
+    if (this.#lag === null && this.#derivation !== null) this.#lag = this.#history.timed(() => this.#derivedBehind())
     return this.#lag === null
+  }
+
+  /** `#groups`' two logs as server 0 holds them. */
+  #groupsLogs(): Uint8Array[] {
+    return [0, 1].map((g) => this.sim.log(GROUPS, g))
+  }
+
+  /** R4b's pick 6: what the deriver has still to do, in words, or null once each slot's restart point holds its last change record. */
+  #derivedBehind(): string | null {
+    const d = this.#derivation as Derivation
+    const folds = this.#folds(this.#config)
+    const runners = this.#servers.flatMap((s) => { const x = s.app?.deriving() ?? null; return x === null ? [] : [x] })
+    try {
+      return d.behind(folds.get('orders') as Fold, folds.get('totals') as Fold, this.#groupsLogs(), runners)
+    } catch (e) {
+      if (e instanceof LogFault) throw new Red(`tick ${this.#tick}`, `monitor: log: ${e.message}`)
+      throw e
+    }
   }
 
   /**
@@ -596,7 +622,7 @@ export class Runner {
         const p = this.#endpoints[s.at - CONFIG[this.#config].servers]
         if (p === undefined) throw new Error(`world: a step of endpoint ${s.at}, no client's`)
         this.#current = p
-        p.app.writeInHeal = this.#healing && this.#config === 'base' && !this.#endpoints.some((q) => q.app.hasDone())
+        p.app.writeInHeal = this.#healing && this.#config !== 'solo' && !this.#endpoints.some((q) => q.app.hasDone())
         p.step(s.kind, s.at, this.#now, this.#tick, this.#healing)
         this.#check(p)
         if (p.started()) {
@@ -637,7 +663,10 @@ export class Runner {
       if (kind === START) this.#start(s)
       const m = s.main as Main
       useMain(m)
-      if (kind === TURN) this.#turn(s, m)
+      // R4b's pick 5: a turn that only fell due ticks the main thread and takes nothing.
+      const woke = kind === TURN && this.sim.woke(at)
+      m.begin()
+      if (woke) this.#turn(s, m)
       // A start always waits: its opens' refusals are reactions too.
       if (kind === START || m.started()) {
         this.counts.waits++
@@ -646,10 +675,14 @@ export class Runner {
       this.#checkServer(s)
       m.finish()
       const st = this.#step as Step
-      if (kind === TURN) {
+      if (woke) {
         if (st.firstTake === 0) throw new Red(`tick ${this.#tick}`, `monitor: turn: server ${at} woke to nothing: its turn's first take gave nothing`)
         if (st.lastTake !== 0) throw new Red(`tick ${this.#tick}`, `monitor: turn: server ${at}'s turn ended with its last take giving ${st.lastTake} bytes`)
+      } else if (kind === TURN && st.takes !== 0) {
+        throw new Red(`tick ${this.#tick}`, `monitor: turn: server ${at} took in a turn that only fell due`)
       }
+      const due = m.due()
+      this.sim.due(at, due === null ? null : Math.max(due - START_MS, this.#tick + 1))
     } finally {
       useMain(null)
       this.#server = null
@@ -667,9 +700,11 @@ export class Runner {
     s.numbers = new Map()
     s.opened = new Set()
     s.lastTurn = -1
-    const main = new Main({ founding: { voters: cfg.servers }, print: () => { this.counts.faults++ }, ...(this.#makeClient === null ? {} : { client: this.#makeClient }) })
+    const d = this.#derivation
+    const say = d === null ? {} : { say: (line: string) => { d.says.push(line) } }
+    const main = new Main({ founding: { voters: cfg.servers }, print: () => { this.counts.faults++ }, ...say, ...(this.#makeClient === null ? {} : { client: this.#makeClient }) })
     s.main = main
-    s.app = new ServerApp(s.at, main, cfg.resources, cfg.servers === 1, this.#o.clients === 'typescript', s.life)
+    s.app = new ServerApp(s.at, main, cfg.resources, cfg.servers === 1, this.#o.clients === 'typescript', s.life, d === null ? null : { d, derives: cfg.derivers.includes(s.at) })
     this.#apps.push(s.app)
     useMain(main)
     s.app.start()
@@ -704,6 +739,8 @@ export class Runner {
       if (n === undefined) throw new Red(`tick ${this.#tick}`, `monitor: open: server ${s.at}: ${name} resolved with no call 8 for it: not a server's open`)
       if (!s.opened.has(n)) throw new Red(`tick ${this.#tick}`, `monitor: open: server ${s.at}: ${name} resolved before the world read kind 10 for resource ${n}`)
     }
+    const fault = this.#derivation?.fault ?? null
+    if (fault !== null) throw new Red(`tick ${this.#tick}`, fault)
   }
 }
 
