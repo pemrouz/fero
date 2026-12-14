@@ -98,6 +98,8 @@ const HALF_OPEN_TICKS: u32 = 20;
 const ITEM_BATCH: u8 = 1;
 /// A take's item kind 11: a local reader's end.
 const ITEM_ENDED: u8 = 11;
+/// SHAPES 10.3's kind 9: the answer to an own ask (since S5a).
+const ITEM_ANSWERS: u8 = 9;
 
 /// One configuration of this world, writes only (server/DESIGN.md 5.1).
 #[derive(Clone, Copy, Debug)]
@@ -1131,12 +1133,21 @@ impl FullWorld {
     /// The `flow` monitor on a take's items of kinds 1 and 11: each batch a
     /// local reader gets is a later batch of its group's log on this
     /// server's disk, and one from 0 skips none; an end ends its watch.
+    /// And `node-asks` on its kind 9 items, each the answer to an own ask.
     fn taken(&mut self, server: u32, items: &[u8]) {
         let mut r = wire::num::Reader::new(items);
         while !r.is_done() {
             let kind = r.u8().expect("monitor: flow: a take's item has its kind");
             let len = r.u32().expect("monitor: flow: a take's item has its length");
             let body = r.take(u64::from(len)).expect("monitor: flow: a take's item is whole");
+            if kind == ITEM_ANSWERS {
+                // `node-asks`: the answer to an own ask (since S5a).
+                let mut b = wire::num::Reader::new(body);
+                let link = b.u32().expect("monitor: node-asks: a kind 9 item names its local link");
+                let ask = b.varint().expect("monitor: node-asks: a kind 9 item names its ask");
+                self.monitor.took_answer(server, link, ask);
+                continue;
+            }
             if kind != ITEM_BATCH && kind != ITEM_ENDED {
                 continue;
             }
@@ -1521,6 +1532,7 @@ fn seen<'a>(i: &NodeIn<'a>) -> Seen<'a> {
         NodeIn::Sent { link, count } => Seen::Sent { link: *link, count: *count },
         NodeIn::Log { read: LogRead::Past { batch, .. }, .. } => Seen::Log { past: Some(len64(batch)) },
         NodeIn::Log { .. } => Seen::Log { past: None },
+        NodeIn::Line(LineCall::HandIn(bytes)) => Seen::HandIn { bytes },
         _ => Seen::Other,
     }
 }

@@ -26,7 +26,13 @@
 //! - `node-asks`: each write or hint Node reads on a client link gets one
 //!   `ANSWER` on that link, unless the link goes first; a forwarded one gets
 //!   it by the first `Tick` at or past its deadline; no `ANSWER` on a client
-//!   link answers an ask that is not open.
+//!   link answers an ask that is not open. Since S5a (server/DESIGN.md
+//!   2.10, as built at S5a, "Monitors") each own ask, a write or a hint
+//!   Node reads by call 1, is open until its life's main thread takes one
+//!   kind 9 item for it, and no kind 9 item answers an own ask that is not
+//!   open. An own ask's answer waits for a take, so a forwarded one is held
+//!   to it by the seed's end, through [`Monitor::open_asks`], not at its
+//!   deadline's tick.
 //! - `raft`: the model's [`RaftMonitor`], on each `Apply` and each gain.
 //! - `journal`: each journal pointer a Raft fact or a log read hands Node
 //!   names the rows of its batches, read on the input Node takes. The
@@ -50,6 +56,11 @@ use wire::{Keys, Refused};
 
 /// SHAPES 11.7's `moved`.
 const MOVED: u8 = 141;
+
+/// Bit 31 of an open ask's link: a local link, an own ask's, as Node names
+/// it (server/DESIGN.md 2.10, as built at S5a). The world numbers its links
+/// below it.
+pub const LOCAL: u32 = 1 << 31;
 
 /// An ask a Node read on a client link, still open.
 #[derive(Clone, Copy, Debug)]
@@ -145,6 +156,10 @@ pub enum Seen<'a> {
     Log {
         past: Option<u64>,
     },
+    /// A hand-in, call 1: own asks, each a local link and a whole `ASK`.
+    HandIn {
+        bytes: &'a [u8],
+    },
     Other,
 }
 
@@ -172,6 +187,9 @@ pub struct Monitor {
 pub struct Counts {
     pub asks: u64,
     pub answers: u64,
+    /// Own asks read by call 1, and kind 9 items taken for them.
+    pub own_asks: u64,
+    pub own_answers: u64,
     pub forwards: u64,
     pub refused_frames: u64,
     pub legal_again: u64,
@@ -421,7 +439,19 @@ impl Monitor {
         self.lives.remove(&server);
     }
 
-    /// The asks still open on a server, each its link and ask number.
+    /// One kind 9 item a server's main thread took: the answer to own ask
+    /// `ask` on local link `link` (`node-asks`).
+    pub fn took_answer(&mut self, server: u32, link: u32, ask: u64) {
+        let life = self.lives.entry(server).or_default();
+        assert!(
+            life.open.remove(&(LOCAL | link, ask)).is_some(),
+            "monitor: node-asks: server {server} answered own ask {ask} on local link {link}, which is not open"
+        );
+        self.counts.own_answers += 1;
+    }
+
+    /// The asks still open on a server, each its link and ask number, an
+    /// own ask's link with bit 31 set.
     #[must_use]
     pub fn open_asks(&self, server: u32) -> Vec<(u32, u64)> {
         self.lives.get(&server).map(|l| l.open.keys().copied().collect()).unwrap_or_default()
@@ -564,6 +594,26 @@ impl Monitor {
                     *term,
                     u64::from(server) + 1,
                 );
+            }
+            Seen::HandIn { bytes } => {
+                let mut r = wire::num::Reader::new(bytes);
+                while !r.is_done() {
+                    let link = r.u32().expect("a hand-in Node took reads");
+                    let _verb = r.u8().expect("a hand-in Node took reads");
+                    let flags = r.u8().expect("a hand-in Node took reads");
+                    let len = r.u32().expect("a hand-in Node took reads");
+                    let body = r.take(u64::from(len)).expect("a hand-in Node took reads");
+                    let a = wire::ask::ask(flags, body, &mut self.keys).expect("an own ask Node took reads");
+                    if matches!(a.kind, AskKind::Write | AskKind::Hint) {
+                        let o = Open { time_left: a.time_left, forwarded: None };
+                        assert!(
+                            life.open.insert((LOCAL | link, a.ask), o).is_none(),
+                            "monitor: node-asks: server {server} local link {link} read own ask {} twice",
+                            a.ask
+                        );
+                        self.counts.own_asks += 1;
+                    }
+                }
             }
             Seen::Log { .. } | Seen::Other => {}
         }
@@ -879,5 +929,61 @@ mod tests {
         frame::seal(&mut f, frame::VERSION, &[]).expect("a frame seals");
         let mut m = Monitor::default();
         step(&mut m, 0, &Seen::Other, vec![(5, f)]);
+    }
+
+    /// An own ask's entry in a hand-in: local link 0, then a write's whole
+    /// `ASK` message, ask `ask`.
+    fn own(ask: u64) -> Vec<u8> {
+        let mut f = 0u32.to_le_bytes().to_vec();
+        let head = wire::ask::AskHead {
+            ask,
+            kind: AskKind::Write,
+            resource: [7; 16],
+            check: None,
+            stream: 1 << 40,
+            number: 1,
+            floor: 1,
+            copy: 0,
+            call_id: 1,
+            time_left: 40,
+            before: 0,
+            stage: 0,
+            path: wire::ask::NO_PATH,
+            count: 1,
+        };
+        let at = wire::ask::begin_ask(&mut f, &head);
+        let mut v = Vec::new();
+        wire::value::put_value(&mut v, &wire::value::Value::Int(1));
+        let row = [wire::change::Step::Text("p0"), wire::change::Step::Text("r")];
+        let none = wire::ask::Guard::None;
+        wire::ask::put_ask_write(&mut f, wire::change::Type::Update, &row, &[], None, Some(&v), none);
+        frame::end_message(&mut f, at, 0).expect("an ASK ends");
+        f
+    }
+
+    /// `node-asks` on own asks (since S5a): one is open from its hand-in
+    /// until its kind 9 item is taken, and counts in `open_asks`.
+    #[test]
+    fn node_asks_holds_an_own_ask_open_until_its_kind_9_is_taken() {
+        let mut m = Monitor::default();
+        let hand = [own(3), own(4)].concat();
+        step(&mut m, 0, &Seen::HandIn { bytes: &hand }, Vec::new());
+        assert_eq!(m.open_asks(0), [(LOCAL, 3), (LOCAL, 4)]);
+        // Its deadline's tick does not end it: its answer waits for a take.
+        step(&mut m, 0, &Seen::Tick { ms: 1000 }, Vec::new());
+        m.took_answer(0, 0, 4);
+        assert_eq!(m.open_asks(0), [(LOCAL, 3)]);
+        assert_eq!((m.counts.own_asks, m.counts.own_answers), (2, 1));
+    }
+
+    /// `node-asks`: a kind 9 item for an own ask not open fails the seed.
+    #[test]
+    #[should_panic(expected = "monitor: node-asks: server 0 answered own ask 3 on local link 0, which is not open")]
+    fn node_asks_fails_a_kind_9_for_an_own_ask_not_open() {
+        let mut m = Monitor::default();
+        let hand = own(3);
+        step(&mut m, 0, &Seen::HandIn { bytes: &hand }, Vec::new());
+        m.took_answer(0, 0, 3);
+        m.took_answer(0, 0, 3);
     }
 }
