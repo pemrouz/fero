@@ -84,6 +84,9 @@ interface Exports {
   full_heal_ticks(n: number): void
   full_reader_due(server: number, tick: number): void
   full_acked(len: number): void
+  full_journal(server: number): number
+  full_trace(server: number, lives: number, every: number, len: number): number
+  full_every(n: number): void
   full_log(len: number, group: number): number
   p2_panic_ptr(): number
   p2_panic_len(): number
@@ -184,6 +187,32 @@ export class Sim {
   /** A life's readers: the tick they fall due, or null once made. */
   readerDue(server: number, tick: number | null): void { this.x.full_reader_due(server, tick === null ? 0xffffffff : tick) }
   acked(bytes: Uint8Array): void { this.x.full_acked(this.input(bytes)) }
+  // R4's (spec/RECORDER.md 5.1, as built at R4).
+  /** The trap table's address: four u64 a server, read after a trap with no call. */
+  tapes(): number { return this.x.full_tapes() >>> 0 }
+  /** A life's tape since its last read, copied. */
+  tape(server: number, life: number): Uint8Array {
+    const n = this.x.full_tape(server, life)
+    return n === 0 ? new Uint8Array(0) : this.output().slice()
+  }
+  /** A server's stand-in journal whole (SHAPES 6.3, 6.6), copied. */
+  journal(server: number): Uint8Array {
+    this.x.full_journal(server)
+    return this.output().slice()
+  }
+  /**
+   * `tape-read` on one server's trace (`lives` tapes, each a u32 length then its bytes, then the
+   * journal): its digest, rows and pointers, or the red text.
+   */
+  trace(server: number, lives: number, every: number, bytes: Uint8Array): { digest: bigint, rows: number, pointers: number } | string {
+    const n = this.x.full_trace(server, lives, every, this.input(bytes))
+    const out = this.output()
+    if (n !== 0) return new TextDecoder().decode(out)
+    const v = new DataView(out.buffer, out.byteOffset, 24)
+    return { digest: v.getBigUint64(0, true), rows: Number(v.getBigUint64(8, true)), pointers: Number(v.getBigUint64(16, true)) }
+  }
+  /** The tapes' digest spacing for the seeds begun after; null for tapes that record nothing. */
+  every(n: number | null): void { this.x.full_every(n ?? 0) }
   /**
    * One group's committed log at a seed's end, copied: server 0's batches from index 1 to its
    * copy's applied index, one after another (client DESIGN 2.16 pick 3). Read after `finish`.

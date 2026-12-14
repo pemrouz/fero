@@ -16,7 +16,7 @@ kernel rules.
     cargo run -q --release -p sim-run -- lead-cover --option <O> [--control] [--sweep-only] [--configs a,b] [--count N] [--writes-only] [--path model|kernel] <files...>
     cargo run -q --release -p sim-run -- lead-dial --option <O> [--from S] [--count N] [--configs a,b]
     cargo run -q --release -p sim-run -- kernel-events [--off <id>]
-    cargo run -q --release -p sim-run -- full <config> <start> <count> [--plant <id>] [--readers]
+    cargo run -q --release -p sim-run -- full <config> <start> <count> [--plant <id>] [--readers] [--every <n|off>]
 
 `lead` runs the leader-path model ([models/leader-path](../../models/leader-path/README.md)): one
 line per seed (seed, events, trace hash), then `ok lead <config> <O>: <count> seeds`. A seed whose
@@ -281,9 +281,12 @@ world dropped, lost by the chaos or not deliverable, and `gains` the leads gaine
 the run with `FAIL full <config> seed <s> tick <t>: <the monitor's message>` and exit code 1.
 `--plant <id>` switches one rule off before each Node step. `--readers` gives each life local
 readers (call 3) and a ring capped at one byte, which keeps one batch, so they are fed the log
-below it. On its error stream it
-prints a seed's outside steps, Node steps, events and native time: the Rust half's share of the
-drain, provisional on this box.
+below it. `--every <n>` puts a digest on each tape after every `n` inputs, 1 unless given, and
+`--every off` gives tapes that record nothing (spec/RECORDER.md 5.1, as built at R4); the seed
+lines stay the same for every `n`, and move only with `off`, since the trace folds the tapes'
+digest. On its error stream it
+prints a seed's outside steps, Node steps, events and native time, and the `every` it ran with:
+the Rust half's share of the drain, provisional on this box.
 
 [models/leader-path/run.sh](../../models/leader-path/run.sh) runs all of it and ends `ok leader-path`.
 `HEAL=N` runs its sweeps and plants at that heal and writes the run to `results/heal-N/`, never to

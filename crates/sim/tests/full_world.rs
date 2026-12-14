@@ -77,6 +77,20 @@ fn a_seed_gives_the_same_trace_twice_and_in_a_world_used_before() {
     assert_eq!(run_full_seed(&mut s, &mut t, 5), solo, "solo, again");
 }
 
+/// `solo` seeds 282 and 360 (server/DESIGN.md 2.1, "No turn owed at the
+/// end"): the heal restarts server 0, and its new life wakes its main
+/// thread for its kind 10 item in that same tick. The heal must still give
+/// it its turn, one calm tick on; before, it ended at once, and `world`
+/// now fails a wake still owed at the end.
+#[test]
+fn a_life_the_heal_starts_gets_its_turn() {
+    let (mut e, mut d) = world(FullConfig::SOLO);
+    for seed in [282, 360] {
+        let _ = run_full_seed(&mut e, &mut d, seed);
+        assert_eq!(e.world().counters.heal, 1, "solo seed {seed}: one calm tick, for the turn owed");
+    }
+}
+
 /// Seed 1 of `base`, of `solo` and of `base` with readers keep their
 /// recorded lines, `sim-run full`'s form, as P2's first seeds keep theirs
 /// (`p2.rs`): `full-compare.sh` holds the WASM build to the native one,

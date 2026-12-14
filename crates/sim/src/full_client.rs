@@ -938,10 +938,10 @@ pub fn finish(exec: &mut Exec<FullWorld>, d: &Driver) -> Outcome {
         // makes them, and leaves none due. A wake owed a turn at or after
         // that tick, set then or still owed then, owes such a turn: Node
         // wakes its main thread again only after a take, so a server whose
-        // turns never come sets one wake and no more. The one wake still
-        // owed at the end with no tick left for its turn is one the
-        // server's own turn sets in the last tick, after it made the
-        // readers. A server with no wake owed from that tick to the end
+        // turns never come sets one wake and no more. No wake is still owed
+        // at the end: the heal waits for every turn owed, and `world` fails
+        // one left (server/DESIGN.md 2.1, "No turn owed at the end"). A
+        // server with no wake owed from that tick to the end
         // gets no turn, and rightly makes none; nor does one whose readers
         // fall due at the end or after it, when no tick is left.
         let end = exec.now();

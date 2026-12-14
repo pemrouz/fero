@@ -70,25 +70,19 @@
 
 use alloc::vec::Vec;
 
-use crate::crc::crc32;
-use crate::num::{ix64, len64, put_u16, put_u32, put_u64, put_varint, varint_len};
+use crate::num::{len64, put_u16, put_u32, put_u64, put_varint, varint_len};
 use crate::slot::SLOTS;
 use crate::text::put_text;
 use crate::value::Keys;
 use crate::{Reader, Refused};
 
-/// SHAPES 6.2 field 1: "a fero v5 file".
-pub const MAGIC: [u8; 4] = [0xf5, 0x46, 0x45, 0x52];
+pub use crate::file::{Header, HEADER, MAGIC};
 
 /// SHAPES 11.4: a recorder tape is file kind 3.
 pub const FILE_KIND: u8 = 3;
 
 /// SHAPES 6.2 field 3: the tape's format version.
 pub const VERSION: u16 = 1;
-
-/// The header's bytes: magic 4, kind 1, version 2, reserved 1, epoch 8,
-/// member id 16, checksum 4.
-pub const HEADER: u32 = 36;
 
 /// A frame's header (SHAPES 7.1): magic 1, version 1, reserved 2, body
 /// length 4, checksum 4.
@@ -149,17 +143,6 @@ pub mod kind {
     pub const LOG: u8 = 21;
     /// The highest kind; every kind from 1 to it is drawn.
     pub const LAST: u8 = 21;
-}
-
-/// A tape's header (SHAPES 6.2), but the fields every tape has alike.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Header {
-    /// Field 5: the lease epoch of the process that wrote it; under a test
-    /// world, the life.
-    pub epoch: u64,
-    /// Field 6: the disk's member id; under a test world, the world's id for
-    /// the server.
-    pub member: [u8; 16],
 }
 
 /// A group (SHAPES 2): the resource id, then the group number.
@@ -479,17 +462,23 @@ impl From<Refused> for Bad {
     }
 }
 
+impl From<crate::file::Bad> for Bad {
+    fn from(b: crate::file::Bad) -> Self {
+        use crate::file::Bad as F;
+        match b {
+            F::Field(r) => Bad::Field(r),
+            F::Magic => Bad::Magic,
+            F::FileKind => Bad::FileKind,
+            F::Version => Bad::Version,
+            F::Reserved => Bad::Reserved,
+            F::HeaderCrc => Bad::HeaderCrc,
+        }
+    }
+}
+
 /// Appends the header of a tape file: SHAPES 6.2, file kind 3, version 1.
 pub fn put_header(out: &mut Vec<u8>, h: &Header) {
-    let from = len64(out);
-    out.extend_from_slice(&MAGIC);
-    out.push(FILE_KIND);
-    put_u16(out, VERSION);
-    out.push(0);
-    put_u64(out, h.epoch);
-    out.extend_from_slice(&h.member);
-    let crc = out.get(ix64(from)..).map_or(0, crc32);
-    put_u32(out, crc);
+    crate::file::put_header(out, FILE_KIND, VERSION, h);
 }
 
 fn put_group(out: &mut Vec<u8>, g: &Group) {
@@ -770,32 +759,7 @@ impl<'a> Reader<'a> {
     /// # Errors
     /// The [`Bad`] that names the first field that is wrong.
     pub fn tape_header(&mut self) -> Result<Header, Bad> {
-        let mut r = *self;
-        let magic = r.take(4)?;
-        let file_kind = r.u8()?;
-        let version = r.u16()?;
-        let reserved = r.u8()?;
-        let epoch = r.u64()?;
-        let member = r.id16()?;
-        let covered = r.since(*self);
-        let crc = r.u32()?;
-        if magic != MAGIC {
-            return Err(Bad::Magic);
-        }
-        if file_kind != FILE_KIND {
-            return Err(Bad::FileKind);
-        }
-        if version != VERSION {
-            return Err(Bad::Version);
-        }
-        if reserved != 0 {
-            return Err(Bad::Reserved);
-        }
-        if crc32(covered) != crc {
-            return Err(Bad::HeaderCrc);
-        }
-        *self = r;
-        Ok(Header { epoch, member })
+        self.file_header(FILE_KIND, VERSION).map_err(Bad::from)
     }
 
     /// One event, read strictly: its kind, its length, then its body with

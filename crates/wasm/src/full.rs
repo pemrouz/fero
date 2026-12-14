@@ -32,10 +32,11 @@
 //! - `full_seed(config, seed_lo, seed_hi) -> events` runs one seed whole
 //!   with the Rust driver.
 //! - `full_tape(server, life) -> len`: the life's tape since the last read,
-//!   in the output buffer. `full_tapes() -> ptr`: the trap table, three
+//!   in the output buffer. `full_tapes() -> ptr`: the trap table, four
 //!   `u64` a server (its tape's address, its length before the step under
-//!   way, the end of the room kept for that step), at one address for the
-//!   instance, read after a trap with no call.
+//!   way, the end of the room kept for that step, and since R4 its
+//!   journal's cell), at one address for the instance, read after a trap
+//!   with no call.
 //!
 //! - S4b's (server/DESIGN.md 2.1, as built at S4b), each for every world of
 //!   the instance, made now or later: `rule_off(len)` switches one rule off
@@ -51,6 +52,19 @@
 //!   the input buffer: each its resource's name (a text), its row key
 //!   (SHAPES 5.1's list) and its version (a position), back to back; bytes
 //!   that do not read so trap. `full_begin` forgets them.
+//!
+//! - R4's (spec/RECORDER.md 5.1, as built at R4): `full_journal(server) ->
+//!   len` puts the server's stand-in journal whole in the output buffer, in
+//!   SHAPES's bytes, one segment a life. `full_trace(server, lives, every,
+//!   len) -> len` runs `tape-read` on the input buffer's first `len` bytes,
+//!   read as `lives` tapes, each a `u32` length then its bytes, then the
+//!   journal: 0 when green, with the trace digest, the rows and the pointers
+//!   checked, three `u64`s, in the output buffer; else the length of the red
+//!   text it puts there. It reads no world. `full_every(n)`: `every` for the
+//!   tapes begun after, in every world of the instance; 0 for a tape that
+//!   records nothing. The trap table is four `u64`s a server since R4: the
+//!   fourth is the address of two `u64`s, the journal's address and length,
+//!   kept up to date at each row.
 //!
 //! A panic traps as before, its text at `p2_panic_ptr` and `p2_panic_len`;
 //! after a trap the instance is spent.
@@ -89,6 +103,8 @@ struct Full {
     readers: bool,
     ring_cap: Option<u64>,
     heal_ticks: Option<u32>,
+    /// R4's dial: `every` for each tape begun after, `None` for no tape.
+    every: Option<u32>,
 }
 
 impl Full {
@@ -122,6 +138,7 @@ impl Full {
         if let Some(n) = self.heal_ticks {
             w.set_heal_ticks(n);
         }
+        w.set_every(self.every);
         one.driver.set_readers(self.readers);
     }
 
@@ -154,6 +171,7 @@ thread_local! {
         readers: false,
         ring_cap: None,
         heal_ticks: None,
+        every: Some(1),
     }) };
 }
 
@@ -587,6 +605,70 @@ pub extern "C" fn full_acked(len: u32) {
     with(|f| {
         let bytes = f.input.get(..ix(len)).expect("full: the acked writes are in the input buffer").to_vec();
         f.one().driver.add_acked_bytes(&bytes);
+    });
+}
+
+// R4's exports (spec/RECORDER.md 5.1, as built at R4).
+
+/// A server's stand-in journal whole, in the output buffer; its length.
+// SAFETY: the name `full_journal` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_journal(server: u32) -> u32 {
+    with(|f| {
+        let k = f.current;
+        let (one, output) = (f.worlds[k].as_mut().expect("full: no seed begun"), &mut f.output);
+        output.clear();
+        output.extend_from_slice(one.exec.world().journal(server).bytes());
+        len32(output.len())
+    })
+}
+
+/// `tape-read` on the input buffer's first `len` bytes: `lives` tapes, each
+/// a `u32` length then its bytes, then the journal. 0 when green, the trace
+/// digest, the rows and the pointers checked in the output buffer; else the
+/// length of the red text there. Bytes not so laid out trap.
+// SAFETY: the name `full_trace` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_trace(server: u32, lives: u32, every: u32, len: u32) -> u32 {
+    with(|f| {
+        let bytes = f.input.get(..ix(len)).expect("full_trace: the trace is in the input buffer");
+        let mut tapes: Vec<&[u8]> = Vec::new();
+        let mut at = 0usize;
+        for _ in 0..lives {
+            let n = bytes.get(at..at + 4).expect("full_trace: a tape's length");
+            let n = ix(u32::from_le_bytes(n.try_into().expect("four bytes")));
+            tapes.push(bytes.get(at + 4..at + 4 + n).expect("full_trace: a tape's bytes"));
+            at += 4 + n;
+        }
+        let journal = &bytes[at..];
+        let out = sim::full_trace::read_server(server, every, &tapes, journal);
+        f.output.clear();
+        match out {
+            Ok(r) => {
+                for v in [r.digest, r.rows, r.pointers] {
+                    f.output.extend_from_slice(&v.to_le_bytes());
+                }
+                0
+            }
+            Err(text) => {
+                f.output.extend_from_slice(text.as_bytes());
+                len32(f.output.len())
+            }
+        }
+    })
+}
+
+/// `every` for the tapes begun after, in every world: 0 for a tape that
+/// records nothing.
+// SAFETY: the name `full_every` is unique in the module; see the note above.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn full_every(n: u32) {
+    with(|f| {
+        f.every = (n != 0).then_some(n);
+        f.dial_all();
     });
 }
 

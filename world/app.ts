@@ -127,15 +127,23 @@ export class App {
     this.#history = history
   }
 
-  /** The app's tick: its opens at the first, then a write drawn and a read drawn, none in the heal. */
+  /** Set by the runner: in the heal, no write of the seed is told done yet, so the app writes on (2.1, S4b's heal note). */
+  writeInHeal = false
+
+  /** Whether one of its writes was told `done`. */
+  hasDone(): boolean {
+    return this.#writes.some((x) => x.answer?.done === true)
+  }
+
+  /** The app's tick: its opens at the first, then a write drawn and a read drawn; in the heal no read, and a write only while `writeInHeal`. */
   tick(healing: boolean): void {
     if (!this.#asked) {
       this.#asked = true
       for (const name of this.#resources) this.#open(name)
     }
-    if (healing) return
+    if (healing && !this.writeInHeal) return
     this.#write()
-    this.#read()
+    if (!healing) this.#read()
   }
 
   /** A write, with a chance of 300 in 1,000. */
