@@ -24,7 +24,8 @@
 // Since S7b (2.9, as built at S7b) it draws among six: `spread`, `chain` and `fan` too, `fan`
 // on the root with the partition its value names, v mod 6. A `spread` told done gives
 // `{ at: its own path, ended: true }`, a `chain` its own path and a `fan` `totals.<p>`; none of
-// the three is told `threw`, `no-such-method` or `bad-arg`.
+// the three is told `threw`, `no-such-method` or `bad-arg`. Since the client's C8 (its page's
+// 2.17) each call is in the history too, with its attempt's stream, number and call id, and its end.
 import { type Opened, open } from '../client/src/index.ts'
 import { type Client } from '../client/src/client.ts'
 import { FeroError } from '../client/src/error.ts'
@@ -191,8 +192,21 @@ export class App {
     const what = root ? `fan(${v}) on ${CALLED}` : `${method}(${v}) on ${CALLED}.${key}`
     const where = `monitor: call-ends: client ${this.#process}: ${what}`
     const path = `${CALLED}.${key}`
+    // Its attempt, made as the handle was (C8's pick 2): the last of the client's open attempts,
+    // unless the call was refused at issue and made none.
+    const slot = root ? null : slotOfText(key)
+    const a = handle.settled ? undefined : this.#client.open.at(-1)
+    // Two root calls may be open at once, so the attempt must be its stream's latest, too.
+    if (!handle.settled && (a === undefined || a.kind !== 'call' || a.resource !== CALLED || a.slot !== slot || a.call !== a.stream.calls)) {
+      this.fault ??= `world: the call ${what} has no open attempt of its own`
+    }
+    const op = this.#history.invokeCall({
+      process: this.#process, resource: CALLED, row: root ? null : key, slot, method, arg: v,
+      stream: a === undefined ? null : a.stream.id, number: a === undefined ? null : a.number, call: a === undefined ? null : a.call,
+    })
     handle.then((value) => {
       c.read = true
+      this.#history.answerCall(op, { ok: true, value })
       if (method === 'boom') this.fault ??= `${where} told done`
       else if (method === 'spread') {
         const o = value as { at?: unknown, ended?: unknown } | null
@@ -204,6 +218,7 @@ export class App {
       c.read = true
       if (!this.#inside(e, what)) return
       const fe = e as FeroError
+      this.#history.answerCall(op, { ok: false, code: fe.code, outcome: fe.outcome })
       // The scenario calls only methods the table holds, with whole numbers: neither refusal is
       // ever right here (2.9, as built at S7, "Monitors, S7a").
       if (fe.code === 'no-such-method' || fe.code === 'bad-arg') this.fault ??= `${where} refused ${fe.code}`

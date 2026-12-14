@@ -86,6 +86,28 @@ export interface WriteOp {
   reactions: number
 }
 
+/** One call the app made (client DESIGN 2.17 pick 2): a method on a row's path, or a root call. */
+export interface CallOp {
+  readonly process: number
+  readonly resource: string
+  /** Its path's row, or null for a root call. */
+  readonly row: string | null
+  /** Its path's slot, or null for a root call. */
+  readonly slot: number | null
+  readonly method: string
+  readonly arg: number
+  /** Its attempt's stream, number and call id; null when it was refused at issue and made no attempt. */
+  readonly stream: bigint | null
+  readonly number: bigint | null
+  readonly call: number | null
+  readonly invoked: number
+  /** What its reaction read: the value of a `done`, or a refusal's code and outcome. */
+  answer: { ok: true, value: unknown } | { ok: false, code: string, outcome: string } | null
+  answered: number | null
+  /** How many reactions ran: one, for M-finish. */
+  reactions: number
+}
+
 /** One read the app made (`get()` on a row). */
 export interface ReadOp {
   readonly process: number
@@ -119,13 +141,19 @@ export interface CallbackOp {
   readonly diff: readonly DiffEntry[]
 }
 
-/** A line as JSON takes it. */
-type Line = Record<string, string | number | boolean | null | unknown[]>
+/** A line as JSON takes it: a call's value may be an object a method gave. */
+type Line = Record<string, unknown>
 
 /** A row's value in a line: JSON has no NaN, which `base`'s scripted frames write, so it is the text `NaN`. */
-const valueOf = (x: unknown): string | number | null => (typeof x === 'number' && Number.isNaN(x) ? 'NaN' : x === undefined ? null : x as number)
+const valueOf = (x: unknown): unknown => (typeof x === 'number' && Number.isNaN(x) ? 'NaN' : x === undefined ? null : x)
 
 const hex = (n: bigint): string => n.toString(16).padStart(16, '0')
+
+/** A call's line, in a write's order of fields: its path as the key, the method and argument or its end as the value. */
+const callLine = (op: CallOp, type: string, value: unknown, at: number): Line => ({
+  process: op.process, type, f: 'call', key: op.row === null ? op.resource : `${op.resource}/${op.row}`, value, version: null,
+  stream: op.stream === null ? null : hex(op.stream), slot: op.slot, number: op.number === null ? null : op.number.toString(), at,
+})
 
 /** A seed's history: every client's ops, and its lines in order. */
 export class History {
@@ -133,6 +161,7 @@ export class History {
   at = 0
   readonly writes: WriteOp[] = []
   readonly reads: ReadOp[] = []
+  readonly calls: CallOp[] = []
   readonly callbacks: CallbackOp[] = []
   readonly #lines: Line[] = []
   /**
@@ -170,6 +199,22 @@ export class History {
     const base = { process: op.process, f: op.guard === null ? 'write' : 'cas', key: `${op.resource}/${op.row}`, stream: op.stream === null ? null : hex(op.stream), slot: op.slot, number: op.number === null ? null : op.number.toString(), at: this.at }
     if (answer.done) this.#lines.push({ ...base, type: 'ok', value: valueOf(op.value), version: answer.text })
     else this.#lines.push({ ...base, type: answer.outcome === 'unknown' ? 'info' : 'fail', value: answer.code, version: null })
+  }
+
+  invokeCall(c: Omit<CallOp, 'answer' | 'answered' | 'reactions' | 'invoked'>): CallOp {
+    const op: CallOp = { ...c, invoked: this.at, answer: null, answered: null, reactions: 0 }
+    this.calls.push(op)
+    this.#lines.push(callLine(op, 'invoke', [op.method, op.arg], op.invoked))
+    return op
+  }
+
+  answerCall(op: CallOp, answer: NonNullable<CallOp['answer']>): void {
+    op.reactions++
+    if (op.answer !== null) return
+    op.answer = answer
+    op.answered = this.at
+    if (answer.ok) this.#lines.push(callLine(op, 'ok', valueOf(answer.value), this.at))
+    else this.#lines.push(callLine(op, answer.outcome === 'unknown' ? 'info' : 'fail', answer.code, this.at))
   }
 
   invokeRead(r: Omit<ReadOp, 'answer' | 'answered' | 'reactions' | 'invoked'>): ReadOp {

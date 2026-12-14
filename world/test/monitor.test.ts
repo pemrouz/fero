@@ -13,10 +13,12 @@ import { SLOTS, slotOfStep } from '../../client/src/codec/slot.ts'
 import { type Parts, versionText } from '../../client/src/codec/version.ts'
 import { beginFrame, sealFrame } from '../../client/src/codec/frame.ts'
 import { type Row, type Run, PARTITION, STATE, WHOLE, putDelta, putEnd, putSnap, putSub } from '../../client/src/codec/flow.ts'
+import { putAsk } from '../../client/src/codec/ask.ts'
+import { putAnswer } from '../../client/src/codec/answer.ts'
 import { putCursor } from '../../client/src/codec/cursor.ts'
 import { Fold, LogFault, readLog } from '../log.ts'
 import { type DiffEntry, History, Place, placeOfCursor } from '../history.ts'
-import { Watch } from '../watch.ts'
+import { Watch, callKey } from '../watch.ts'
 import { type Final, MonitorRed, type SeedView, checkSeed, insideFault, rywFault } from '../monitor.ts'
 
 const ID = Uint8Array.from({ length: 16 }, (_, k) => k + 1)
@@ -451,4 +453,139 @@ test('a cursor\'s text is read strictly: its one base64url form, a slot at least
   assert.throws(() => placeOfCursor(big), /an incarnation of 2\^53 or more/)
   assert.throws(() => placeOfCursor(text([at(9, 1), at(5, 1)])), /slot 5 after 9/)
   assert.throws(() => placeOfCursor(text([at(5, 1)], [0])), /bytes after its slots/)
+})
+
+// C8 (client DESIGN 2.17): the calls. They go to a second resource, `totals`, whose group 0 holds
+// the take records, so `orders`' monitors read the seed as before. Three calls: `stamp` on p3,
+// told done (stream S1, number 1, call id 1); `boom` on p4, told threw (number 1, call id 2); and
+// `fan` on the root, told done (number 0, call id 3). Each sends one ASK on link 2 and is
+// answered there.
+const take = (seq: number, stream: bigint, number: number, row: string): LogRecord => ({
+  seq, more: NONE, tail: NONE,
+  body: { kind: 'outcome', numbers: { stream, number, floor: 0 }, rows: [row], outcome: { kind: 'call-taken' } },
+})
+const T0: BatchIn[] = [{ time: 1000, resource: OTHER, records: [take(1, S1, 1, 'p3')] }, { time: 1010, resource: OTHER, records: [take(1, S1, 1, 'p4')] }]
+const callAsk = (n: number, number: number, callId: number, row: string | null) => (w: Writer) => putAsk(w, {
+  ask: n, kind: 'call', resource: OTHER, check: null, numbers: { stream: S1, number, floor: 0, before: 0 }, copy: 0, callId, timeLeft: 5000, stage: 0,
+  rows: row === null ? [] : [row], path: [], item: null, call: { method: 'stamp', arg: 1 },
+})
+const RETRY = 142
+const THREW = 56
+const answer = (n: number, code: number) => (w: Writer) => putAnswer(w, {
+  ask: n, stage: 0, code, version: null, skipped: false, retryAfter: code === RETRY ? 10 : null, where: null, current: null,
+  reason: code === THREW ? 'boom' : null, result: code === 0 ? { value: 'totals.p3' } : null, methods: 0, check: null,
+})
+
+interface CallPlant {
+  takes?: BatchIn[]
+  /** The calls' frames after the seed's, in place of one ASK and one answer each on link 2. */
+  frames?: (w: Watch, h: History) => void
+  history?: (h: History) => void
+}
+
+const callFrames = (w: Watch, h: History): void => {
+  h.at = 30
+  w.sent(2, frame(callAsk(1, 1, 1, 'p3'), callAsk(2, 1, 2, 'p4'), callAsk(3, 0, 3, null)))
+  h.at = 32
+  w.handed(2, frame(answer(1, 0), answer(2, THREW), answer(3, 0)))
+}
+
+/** The seed with its calls, with one plant or none. */
+const callSeed = (plant: CallPlant = {}): SeedView => {
+  const view = seed({
+    frames: (w, h) => { seedFrames(w, h); (plant.frames ?? callFrames)(w, h) },
+    history: (h) => {
+      h.at = 30
+      const a = h.invokeCall({ process: PROCESS, resource: 'totals', row: 'p3', slot: P3, method: 'stamp', arg: 1, stream: S1, number: 1n, call: 1 })
+      const b = h.invokeCall({ process: PROCESS, resource: 'totals', row: 'p4', slot: P4, method: 'boom', arg: 2, stream: S1, number: 1n, call: 2 })
+      const c = h.invokeCall({ process: PROCESS, resource: 'totals', row: null, slot: null, method: 'fan', arg: 3, stream: S1, number: 0n, call: 3 })
+      h.at = 32
+      h.answerCall(a, { ok: true, value: 'totals.p3' })
+      h.answerCall(b, { ok: false, code: 'threw', outcome: 'refused' })
+      h.answerCall(c, { ok: true, value: 'totals.p3' })
+      plant.history?.(h)
+    },
+  })
+  const t = plant.takes ?? T0
+  const totals = new Fold([readLog('totals', OTHER, 0, logBytes(0, t.filter((b) => b.group !== 1))), readLog('totals', OTHER, 1, logBytes(1, t.filter((b) => b.group === 1)))])
+  return { ...view, folds: new Map([...view.folds, ['totals', totals]]) }
+}
+
+test('the calls\' seed as made is green; CL7 counts its three calls, each still with one copy', () => {
+  assert.deepEqual(callSeed().watches[0]?.calls.get(callKey(S1, 2))?.first, { code: THREW, at: 32 })
+  assert.deepEqual(checkSeed(callSeed()), { calls: 3, still: 3, copies: 3 })
+})
+
+test('the history\'s call lines: its invoke with the method and argument, its end, a root call keyed by its resource', () => {
+  const lines = callSeed().history.text().trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.f === 'call')
+  const s1 = S1.toString(16).padStart(16, '0')
+  assert.deepEqual(lines[0], { process: PROCESS, type: 'invoke', f: 'call', key: 'totals/p3', value: ['stamp', 1], version: null, stream: s1, slot: P3, number: '1', at: 30 })
+  assert.deepEqual(lines[2], { process: PROCESS, type: 'invoke', f: 'call', key: 'totals', value: ['fan', 3], version: null, stream: s1, slot: null, number: '0', at: 30 })
+  assert.deepEqual(lines.slice(3).map((l) => [l.type, l.key, l.value]), [['ok', 'totals/p3', 'totals.p3'], ['fail', 'totals/p4', 'threw'], ['ok', 'totals', 'totals.p3']])
+  const h = new History()
+  const op = h.invokeCall({ process: 1, resource: 'totals', row: 'p0', slot: P0, method: 'stamp', arg: 4, stream: null, number: null, call: null })
+  h.answerCall(op, { ok: false, code: 'unknown', outcome: 'unknown' })
+  h.answerCall(op, { ok: true, value: 'late' })
+  assert.deepEqual(h.text().trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>).map((l) => [l.type, l.value, l.stream]), [['invoke', ['stamp', 4], null], ['info', 'unknown', null]])
+  assert.equal(op.reactions, 2)
+})
+
+test('M-finish: a call with two reactions, a call with none', () => {
+  red(callSeed({ history: (h) => { const c = h.calls[0]; if (c !== undefined) c.reactions = 2 } }), 'M-finish', /call stamp\(1\) on totals\.p3 had 2 reactions/)
+  red(callSeed({ history: (h) => { h.invokeCall({ process: PROCESS, resource: 'totals', row: 'p0', slot: P0, method: 'stamp', arg: 5, stream: S1, number: 1n, call: 4 }) } }), 'M-finish', /call stamp\(5\) on totals\.p0 had 0 reactions/)
+})
+
+test('F-02\'s call half: a done call with no take record, a threw call with two, one with no copy out taken, a done call never sent, a root call taken, a take record applied again', () => {
+  // stamp's take record in another slot: none in its own.
+  red(callSeed({ takes: [{ time: 1000, resource: OTHER, records: [take(1, S1, 1, 'p0')], group: 1 }, T0[1] as BatchIn] }), 'F-02', /call stamp\(1\) on totals\.p3 told done has 0 take records in slot/)
+  // boom's take record under another number.
+  red(callSeed({ takes: [T0[0] as BatchIn, { time: 1010, resource: OTHER, records: [take(1, S1, 2, 'p4')] }] }), 'F-02', /call boom\(2\) on totals\.p4 told threw has 0 take records/)
+  // stamp's ASK never sent and the call told unknown, but taken.
+  const unknown = (h: History): void => { const c = h.calls[0]; if (c !== undefined) c.answer = { ok: false, code: 'unknown', outcome: 'unknown' } }
+  red(callSeed({ history: unknown, frames: (w, h) => { h.at = 30; w.sent(2, frame(callAsk(2, 1, 2, 'p4'), callAsk(3, 0, 3, null))); h.at = 32; w.handed(2, frame(answer(2, THREW), answer(3, 0))) } }), 'F-02', /call stamp\(1\) on totals\.p3 told unknown sent no copy, and has a take record/)
+  // stamp and fan told done, with no copy on the frames and no take record: neither was sent.
+  const noStamp = (w: Watch, h: History): void => { h.at = 30; w.sent(2, frame(callAsk(2, 1, 2, 'p4'), callAsk(3, 0, 3, null))); h.at = 32; w.handed(2, frame(answer(2, THREW), answer(3, 0))) }
+  red(callSeed({ frames: noStamp, takes: [T0[1] as BatchIn] }), 'F-02', /call stamp\(1\) on totals\.p3 told done sent no copy on its client's frames/)
+  const noFan = (w: Watch, h: History): void => { h.at = 30; w.sent(2, frame(callAsk(1, 1, 1, 'p3'), callAsk(2, 1, 2, 'p4'))); h.at = 32; w.handed(2, frame(answer(1, 0), answer(2, THREW))) }
+  red(callSeed({ frames: noFan }), 'F-02', /call fan\(3\) on totals told done sent no copy on its client's frames/)
+  // The root call's number 0 taken in a slot.
+  red(callSeed({ takes: [...T0, { time: 1020, resource: OTHER, records: [take(2, S1, 0, 'p3')] }] }), 'F-02', /call fan\(3\) on totals, a root call told done, has a take record/)
+  // stamp taken twice: the log's own walk names it.
+  red(callSeed({ takes: [...T0, { time: 1020, resource: OTHER, records: [take(2, S1, 1, 'p3')] }] }), 'F-02', /applies the attempt of record 0 again/)
+  // A call told unknown may have no take record, or one.
+  checkSeed(callSeed({ takes: [T0[1] as BatchIn], history: (h) => { const c = h.calls[0]; if (c !== undefined) c.answer = { ok: false, code: 'unknown', outcome: 'unknown' } } }))
+  checkSeed(callSeed({ history: (h) => { const c = h.calls[0]; if (c !== undefined) c.answer = { ok: false, code: 'unknown', outcome: 'unknown' } } }))
+})
+
+test('CL7: a still call with two copies is red; one answered retry first, or whose link went down, is not still', () => {
+  // stamp sent twice on its link, then answered done: red.
+  const twice = (w: Watch, h: History): void => { callFrames(w, h); h.at = 31; w.sent(2, frame(callAsk(4, 1, 1, 'p3'))) }
+  red(callSeed({ frames: (w, h) => { h.at = 30; w.sent(2, frame(callAsk(1, 1, 1, 'p3'))); h.at = 31; w.sent(2, frame(callAsk(4, 1, 1, 'p3'), callAsk(2, 1, 2, 'p4'), callAsk(3, 0, 3, null))); h.at = 32; w.handed(2, frame(answer(4, 0), answer(2, THREW), answer(3, 0))) } }), 'CL7', /still call \(stream 123456789ab, call 1, answered 0\) sent 2 copies/)
+  // A copy after its first answer ended it counts too.
+  red(callSeed({ frames: twice }), 'CL7', /sent 2 copies/)
+  // Answered retry first, then sent again and told done: not still.
+  const retry = (w: Watch, h: History): void => {
+    h.at = 30
+    w.sent(2, frame(callAsk(1, 1, 1, 'p3'), callAsk(2, 1, 2, 'p4'), callAsk(3, 0, 3, null)))
+    h.at = 31
+    w.handed(2, frame(answer(1, RETRY), answer(2, THREW), answer(3, 0)))
+    w.sent(2, frame(callAsk(4, 1, 1, 'p3')))
+    h.at = 32
+    w.handed(2, frame(answer(4, 0)))
+  }
+  assert.deepEqual(checkSeed(callSeed({ frames: retry })), { calls: 3, still: 2, copies: 2 })
+  // Its link went down with the copy unanswered, then sent on link 3: not still.
+  const lost = (w: Watch, h: History): void => {
+    h.at = 30
+    w.sent(2, frame(callAsk(1, 1, 1, 'p3'), callAsk(2, 1, 2, 'p4'), callAsk(3, 0, 3, null)))
+    h.at = 31
+    w.handed(2, frame(answer(2, THREW), answer(3, 0)))
+    w.down(2)
+    w.sent(3, frame(callAsk(1, 1, 1, 'p3')))
+    h.at = 32
+    w.handed(3, frame(answer(1, 0)))
+  }
+  assert.deepEqual(checkSeed(callSeed({ frames: lost })), { calls: 3, still: 2, copies: 2 })
+  // A link down after the answer leaves it still.
+  assert.deepEqual(checkSeed(callSeed({ frames: (w, h) => { callFrames(w, h); w.down(2) } })), { calls: 3, still: 3, copies: 3 })
 })

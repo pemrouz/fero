@@ -5,8 +5,15 @@
 // per link and sub number, each `SUB` and `END` the client sends and each `SNAP`, `DELTA` and
 // `END` it is handed. A frame it cannot read is a fault of its own; the client reads the same
 // bytes and faults first on one it cannot read, so a fault here is the two reads parting.
-import { DELTA, END, SNAP, SUB, readFrame } from '../client/src/codec/frame.ts'
+//
+// Since the client's C8 (its page's 2.17 pick 4) it also keeps each call's trips for CL7: every
+// `ASK` of a call the client sends, by its stream and call id (field 19), and the first `ANSWER`
+// handed to any of them, matched by link and ask number; and whether a link that held a copy with
+// no answer went down before that first answer.
+import { ANSWER, ASK, DELTA, END, SNAP, SUB, readFrame } from '../client/src/codec/frame.ts'
 import { type Row, type Run, readDelta, readEnd, readSnap, readSub } from '../client/src/codec/flow.ts'
+import { readAsk } from '../client/src/codec/ask.ts'
+import { readAnswer } from '../client/src/codec/answer.ts'
 import { type Parts } from '../client/src/codec/version.ts'
 import { Place } from './history.ts'
 
@@ -38,7 +45,36 @@ export interface Subscription {
   fault: string | null
 }
 
+/** One call's trips as the frames show them (C8, CL7). */
+export interface CallTrips {
+  readonly stream: bigint
+  /** Its call id in its stream's life (field 19). */
+  readonly call: number
+  /** Each `ASK` copy the client sent: its link, its ask number there and the tick. */
+  readonly copies: { link: number, ask: number, at: number }[]
+  /** The first `ANSWER` handed to any of its copies: its code and tick. */
+  first: { code: number, at: number } | null
+  /** Whether a link that held a copy with no answer went down before the first answer. */
+  lost: boolean
+}
+
+/**
+ * Whether a call's first answer ends it at once in a still world (C8's pick 4): `done`, or a code
+ * of SHAPES 11.7's blocks 1 and 50, which the client never sends again. Block 140's go again.
+ * Block 70's (not now) and 90's (`unknown`) end a call too, but a busy server or a lost leader is
+ * not a still world, so such a call is left out of the still ones on purpose. A call the client
+ * ended at its deadline, whose answer came later, reads as still: that cannot make a false red,
+ * since a call is never sent again on a timer.
+ */
+export const finalCode = (code: number): boolean => code < 70
+
+/** Whether a call was still: its first answer ended it, and no link lost a copy of it first. */
+export const isStill = (t: CallTrips): boolean => t.first !== null && finalCode(t.first.code) && !t.lost
+
 const placeOf = (slots: readonly { slot: number, at: Parts }[]): Place => Place.of(slots)
+
+/** A call's key among the watch's calls: its stream in 16 hex digits, a dash, its call id. */
+export const callKey = (stream: bigint, call: number): string => `${stream.toString(16).padStart(16, '0')}-${call}`
 
 /** One client's watch. */
 export class Watch {
@@ -50,6 +86,10 @@ export class Watch {
   readonly #open = new Map<string, Subscription>()
   /** The first frame the watch could not read. */
   fault: string | null = null
+  /** Each call's trips, by its stream (16 hex digits) and call id. */
+  readonly calls = new Map<string, CallTrips>()
+  /** The copies of calls with no answer yet, by link and ask number. */
+  readonly #asks = new Map<string, CallTrips>()
 
   constructor(process: number, now: () => number) {
     this.process = process
@@ -64,7 +104,18 @@ export class Watch {
   }
 
   #sentOne(link: number, m: { verb: number, flags: number, body: Uint8Array }): void {
-    if (m.verb === SUB) {
+    if (m.verb === ASK) {
+      const a = readAsk(m.flags, m.body)
+      if (a.kind !== 'call') return
+      const id = callKey(a.numbers.stream, a.callId)
+      let t = this.calls.get(id)
+      if (t === undefined) {
+        t = { stream: a.numbers.stream, call: a.callId, copies: [], first: null, lost: false }
+        this.calls.set(id, t)
+      }
+      t.copies.push({ link, ask: a.ask, at: this.#now() })
+      this.#asks.set(`${link}/${a.ask}`, t)
+    } else if (m.verb === SUB) {
       const s = readSub(m.body)
       const id = `${link}/${s.sub}`
       const was = this.#open.get(id)
@@ -93,6 +144,15 @@ export class Watch {
   }
 
   #handedOne(link: number, m: { verb: number, flags: number, body: Uint8Array }): void {
+    if (m.verb === ANSWER) {
+      const a = readAnswer(m.flags, m.body)
+      const t = this.#asks.get(`${link}/${a.ask}`)
+      // An answer to a write's copy or a hint's: not a call's.
+      if (t === undefined) return
+      this.#asks.delete(`${link}/${a.ask}`)
+      t.first ??= { code: a.code, at: this.#now() }
+      return
+    }
     if (m.verb !== SNAP && m.verb !== DELTA && m.verb !== END) return
     let sub: Subscription | undefined
     if (m.verb === SNAP) {
@@ -131,8 +191,13 @@ export class Watch {
     }
   }
 
-  /** The link ends: each subscription on it ends with it. */
+  /** The link ends: each subscription on it ends with it, and each call's copy on it with no answer is lost. */
   down(link: number): void {
+    for (const [id, t] of this.#asks) {
+      if (!id.startsWith(`${link}/`)) continue
+      if (t.first === null) t.lost = true
+      this.#asks.delete(id)
+    }
     for (const [id, sub] of this.#open) {
       if (sub.link !== link) continue
       sub.end = { by: 'link', code: 0, at: this.#now() }

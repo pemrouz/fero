@@ -2,8 +2,10 @@
 // a seed's end over its history, its watches and each group's committed log: M-finish, F-02,
 // M-order, F-04 with M-rows, `total`, M-cover and M-time at each callback, M-rows again on each
 // link's last state, TEST-13's fast check, M-mono, and M-flow with M-time over the frames.
-// M-ryw and M-inside run inline, in the app, through `rywFault` and `insideFault` here. Each red
-// is `monitor: <name>: [client <e>: ]<text>`, with the tick of the line it read where it has one.
+// M-ryw and M-inside run inline, in the app, through `rywFault` and `insideFault` here. Since the
+// client's C8 (its page's 2.17) F-02 has its call half, M-finish holds each call to one reaction,
+// and CL7 counts each call's trips on its client's frames. Each red is
+// `monitor: <name>: [client <e>: ]<text>`, with the tick of the line it read where it has one.
 import { SLOTS, slotOfStep } from '../client/src/codec/slot.ts'
 import { type Parts, readVersionText } from '../client/src/codec/version.ts'
 import { WHOLE } from '../client/src/codec/flow.ts'
@@ -11,8 +13,8 @@ import { type LogRecord, putRecord } from '../client/src/codec/record.ts'
 import { Writer } from '../client/src/codec/num.ts'
 import { codeName } from '../client/src/error.ts'
 import { type Fold, type GroupLog, type Rec, type Version, past } from './log.ts'
-import { type CallbackOp, type History, type Place } from './history.ts'
-import { type Subscription, type Watch } from './watch.ts'
+import { type CallbackOp, type CallOp, type History, type Place } from './history.ts'
+import { type CallTrips, type Subscription, type Watch, callKey, isStill } from './watch.ts'
 
 /** A red: its monitor, the tick it names where it has one, and its text. */
 export class MonitorRed extends Error {
@@ -60,10 +62,14 @@ const big = (n: number | bigint | null): bigint | null => (n === null ? null : B
 /** The group of a slot: two groups split at slot 2,048 (the server page 2.4). */
 export const groupOf = (slot: number): number => (slot >= SLOTS / 2 ? 1 : 0)
 
-/** Runs every monitor; throws a MonitorRed at the first red. */
-export const checkSeed = (v: SeedView): void => {
+/** CL7's counts of a seed (C8's pick 4): calls with a copy on the frames, the still ones and their copies. */
+export interface Trips { calls: number, still: number, copies: number }
+
+/** Runs every monitor; throws a MonitorRed at the first red. Gives CL7's counts. */
+export const checkSeed = (v: SeedView): Trips => {
   finish(v)
   f02(v)
+  f02Calls(v)
   order(v)
   callbacks(v)
   finals(v)
@@ -73,6 +79,7 @@ export const checkSeed = (v: SeedView): void => {
     const lag = flowOf(v, w)
     if (lag !== null) throw new MonitorRed('M-flow', w.process, null, `after the heal, ${lag}`)
   }
+  return cl7(v)
 }
 
 /** M-finish: every write and read had one reaction, and every whole link is ready. */
@@ -83,8 +90,14 @@ const finish = (v: SeedView): void => {
   for (const r of v.history.reads) {
     if (r.answer === null || r.reactions !== 1) throw new MonitorRed('M-finish', r.process, r.invoked, `a read of ${r.resource} row ${r.row} had ${r.reactions} reactions after the heal`)
   }
+  for (const c of v.history.calls) {
+    if (c.answer === null || c.reactions !== 1) throw new MonitorRed('M-finish', c.process, c.invoked, `${callText(c)} had ${c.reactions} reactions after the heal`)
+  }
   for (const n of v.notReady) throw new MonitorRed('M-finish', n.process, null, n.what)
 }
+
+/** A call in words: its method and argument, and its path. */
+const callText = (c: CallOp): string => `a call ${c.method}(${c.arg}) on ${c.resource}${c.row === null ? '' : `.${c.row}`}`
 
 const foldOf = (v: SeedView, resource: string): Fold => {
   const f = v.folds.get(resource)
@@ -105,7 +118,8 @@ const f02 = (v: SeedView): void => {
         if (r.kind !== 'change' && r.kind !== 'outcome') continue
         const id = `${r.stream}/${r.slot}/${big(r.number)}`
         const what = `${res} group ${log.group} record ${r.at}`
-        if (r.kind === 'change') {
+        // A call's take record applies its attempt as a change does (C8's pick 3).
+        if (r.kind === 'change' || isTake(r)) {
           const was = changed.get(id)
           if (was !== undefined) throw new MonitorRed('F-02', null, null, `${what} applies the attempt of record ${was.at} again (stream ${r.stream?.toString(16)}, slot ${r.slot}, number ${r.number})`)
           const no = refused.get(id)
@@ -135,6 +149,74 @@ const f02 = (v: SeedView): void => {
       if (r !== undefined) throw new MonitorRed('F-02', w.process, w.answered, `a write to ${w.resource} row ${w.row} told refused (${a.code}) has a change record at sequence ${r.seq}`)
     }
   }
+}
+
+/** Whether a record is a call's take record: an outcome with no change, the call taken (the kernel's DESIGN 2.5). */
+export const isTake = (r: Rec): boolean => r.record.body.kind === 'outcome' && r.record.body.outcome.kind === 'call-taken'
+
+/**
+ * F-02's call half (C8's pick 3), over each group's committed log: a call told `done` or `threw`
+ * has a copy on its client's frames and exactly one take record in its slot under its stream and
+ * number; one with no copy has none; any other at most one, which the walk above holds. A root
+ * call, which no group judges, has none whatever its end: no take record under its stream with
+ * number 0; told `done` or `threw`, it too has a copy on the frames.
+ */
+const f02Calls = (v: SeedView): void => {
+  if (v.history.calls.length === 0) return
+  const takes = new Map<string, Rec[]>()
+  for (const [res, fold] of v.folds) {
+    for (const log of fold.logs) {
+      for (const r of log.records) {
+        if (!isTake(r)) continue
+        const id = `${res}/${r.stream}/${big(r.number)}`
+        const list = takes.get(id)
+        if (list === undefined) takes.set(id, [r])
+        else list.push(r)
+      }
+    }
+  }
+  for (const c of v.history.calls) {
+    const a = c.answer
+    if (a === null) continue
+    const all = c.stream === null ? [] : (takes.get(`${c.resource}/${c.stream}/${c.slot === null ? 0n : c.number}`) ?? [])
+    const found = c.slot === null ? all : all.filter((r) => r.slot === c.slot)
+    const end = a.ok ? 'told done' : `told ${a.code}`
+    const ran = a.ok || a.code === 'threw'
+    const where = (r: Rec | undefined): string => (r === undefined ? '' : `, at ${c.resource} group ${r.group} record ${r.at}`)
+    const trips = c.stream === null || c.call === null ? undefined : v.watches.find((w) => w.process === c.process)?.calls.get(callKey(c.stream, c.call))
+    const sent = (trips?.copies.length ?? 0) > 0
+    // A call a server ran left the client first: one told so with no copy out was never sent.
+    if (ran && !sent) throw new MonitorRed('F-02', c.process, c.answered, `${callText(c)} ${end} sent no copy on its client's frames`)
+    if (c.slot === null) {
+      if (found.length > 0) throw new MonitorRed('F-02', c.process, c.answered, `${callText(c)}, a root call ${end}, has a take record${where(found[0])}`)
+      continue
+    }
+    if (!sent) {
+      if (found.length > 0) throw new MonitorRed('F-02', c.process, c.answered, `${callText(c)} ${end} sent no copy, and has a take record${where(found[0])}`)
+      continue
+    }
+    if (ran && found.length !== 1) {
+      throw new MonitorRed('F-02', c.process, c.answered, `${callText(c)} ${end} has ${found.length} take records in slot ${c.slot} under its stream and number${where(found[1])}`)
+    }
+  }
+}
+
+/**
+ * CL7 (C8's pick 4): a still call sends one `ASK`. Each call on a client's frames is counted, and
+ * each still one with its copies; a still call with more than one copy is red.
+ */
+const cl7 = (v: SeedView): Trips => {
+  const n: Trips = { calls: 0, still: 0, copies: 0 }
+  for (const w of v.watches) {
+    for (const t of w.calls.values()) {
+      n.calls++
+      if (!isStill(t)) continue
+      n.still++
+      n.copies += t.copies.length
+      if (t.copies.length !== 1) throw new MonitorRed('CL7', w.process, (t.copies[1] as CallTrips['copies'][number]).at, `a still call (stream ${t.stream.toString(16)}, call ${t.call}, answered ${t.first?.code}) sent ${t.copies.length} copies`)
+    }
+  }
+  return n
 }
 
 /** M-order: each stream's change records in one slot have rising numbers, in log order. */
