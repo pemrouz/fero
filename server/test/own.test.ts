@@ -1,0 +1,211 @@
+// J-own (server/DESIGN.md 5.3; 2.10, as built at S5a): a server's own asks on a scripted line,
+// J-turn's and J-open's rows for S5a. A handle's write goes through the life's client on the
+// line: the open's hints first, as one hand-in, then the write in a later one, each own ask the
+// local link 0 and a whole ASK message (E4); its answer comes up as a kind 9 item and resolves
+// it (E1). A write in flight at destroy() is answered `destroyed`, `refused` before a copy left
+// and `unknown` after (open.6). Kind 9 is read strictly, and a life with no client for its own
+// writes refuses one.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { fero, type ServerOpened } from '../open.ts'
+import { Main, useMain } from '../main.ts'
+import { ANSWERS, OPENED } from '../items.ts'
+import { type Own, type Script, answer, answerItem, leadership, opened, scripted, settle, take } from './stub.ts'
+import { Client } from '../../client/src/client.ts'
+import { FeroError } from '../../client/src/error.ts'
+import { ASK, ANSWER } from '../../client/src/codec/frame.ts'
+import { DONE, UNKNOWN } from '../../client/src/error.ts'
+import { versionText } from '../../client/src/codec/version.ts'
+import { layout } from '../../client/test/script.ts'
+
+/** A world, a scripted line and a main thread of three voters that makes its client, around `fn`. */
+const withMain = async (fn: (line: Script, m: Main) => Promise<void>, client = true): Promise<void> => {
+  const { line, done } = scripted()
+  const m = new Main({
+    founding: { voters: 3 },
+    print: () => {},
+    ...(client ? { client: (o) => new Client({ ...o, project: 'shop' }) } : {}),
+  })
+  useMain(m)
+  try {
+    await fn(line, m)
+  } finally {
+    useMain(null)
+    done()
+  }
+}
+
+/** What a promise came to, once the microtasks have run: its value, its error, or 'waiting'. */
+const outcome = async <T>(p: PromiseLike<T>): Promise<T | Error | 'waiting'> => {
+  let out: T | Error | 'waiting' = 'waiting'
+  Promise.resolve(p).then((v) => { out = v }, (e: unknown) => { out = e instanceof Error ? e : new Error(String(e)) })
+  await settle()
+  return out
+}
+
+/** A server handle of `orders`, opened and resolved. */
+const handle = async (line: Script, m: Main, first = true): Promise<ServerOpened> => {
+  const p = fero('orders', { server: true })
+  if (first) {
+    line.takes.push(take([OPENED, opened(1)]))
+    m.turn()
+  }
+  const h = await p
+  assert.ok(!(h instanceof Error) && 'set' in h)
+  return h as ServerOpened
+}
+
+/** The own asks of the hand-ins since `from` calls, each checked to be local link 0 and an ASK. */
+const handed = (line: Script, from: number): Own[] => {
+  const own = line.calls.slice(from).flatMap((c) => (c.call === 'handIn' ? c.own : []))
+  for (const o of own) assert.deepEqual([o.link, o.verb], [0, ASK], 'each own ask is local link 0, then a whole ASK')
+  return own
+}
+
+/** A turn that takes kind 9 items answering `asks`: the hints done with a check, writes done at a version. */
+const answerAll = (line: Script, m: Main, asks: Own[], code = DONE): void => {
+  line.takes.push(take(...asks.map((o): [number, Uint8Array] => {
+    const a = o.ask
+    const more = a.kind === 'hint' ? { check: layout() } : code === DONE ? { version: { epoch: 0, seq: 1 + a.ask } } : {}
+    return [ANSWERS, answerItem(0, answer(a.ask, code, more))]
+  })))
+  m.turn()
+}
+
+/** After a life's first write: the open's two hints go, and are answered; the write goes at the next step's end. */
+const ready = (line: Script, m: Main): void => {
+  const from = line.calls.length
+  m.finish()
+  const hints = handed(line, from)
+  assert.deepEqual(hints.map((o) => [o.ask.kind, o.ask.check?.name]), [['hint', 'orders'], ['hint', '#sessions']])
+  answerAll(line, m, hints)
+}
+
+const code = (x: unknown): string => (x instanceof FeroError ? `${x.code} ${x.outcome}` : x instanceof Error ? `error: ${x.message}` : String(x))
+
+test('a handle\'s write goes down call 1 after the open\'s hints, and its kind 9 answer resolves it (E1, E4)', async () => {
+  await withMain(async (line, m) => {
+    const h = await handle(line, m)
+    const from = line.calls.length
+    const w = h.set(['p0', 'r'], 1)
+    assert.deepEqual(line.calls.slice(from), [], 'no call before the step\'s end')
+    // The first hand-in holds the open's hints alone: the write waits for its layout.
+    m.finish()
+    const hints = handed(line, from)
+    assert.deepEqual(hints.map((o) => o.ask.kind), ['hint', 'hint'])
+    answerAll(line, m, hints)
+    assert.equal(m.started(), true, 'an answer may settle app code\'s promise')
+    const at = line.calls.length
+    m.finish()
+    const writes = handed(line, at)
+    assert.deepEqual(writes.map((o) => [o.ask.kind, o.ask.copy]), [['write', 0]])
+    assert.deepEqual(line.calls.slice(at).filter((c) => c.call === 'handIn').length, 1, 'one hand-in a step')
+    assert.equal(await outcome(w), 'waiting')
+    answerAll(line, m, writes)
+    const ack = await outcome(w)
+    assert.ok(!(ack instanceof Error) && ack !== 'waiting')
+    assert.equal(ack.version, versionText(0, 1 + (writes[0] as Own).ask.ask))
+    // A remove goes at the step's end, the layout known.
+    const r = h.remove(['p0', 'r'])
+    const next = line.calls.length
+    m.finish()
+    const removes = handed(line, next)
+    assert.deepEqual(removes.map((o) => o.ask.kind), ['write'])
+    answerAll(line, m, removes)
+    assert.ok(!((await outcome(r)) instanceof Error))
+    assert.deepEqual(m.counts, { handIns: 3, asks: 4, answers: 4 })
+  })
+})
+
+test('an own write answered unknown goes again in the next step, with no wait', async () => {
+  await withMain(async (line, m) => {
+    const h = await handle(line, m)
+    const w = h.set(['p0', 'r'], 1)
+    ready(line, m)
+    const from = line.calls.length
+    m.finish()
+    const first = handed(line, from)
+    answerAll(line, m, first, UNKNOWN)
+    const at = line.calls.length
+    m.finish()
+    const again = handed(line, at)
+    assert.deepEqual(again.map((o) => [o.ask.kind, o.ask.copy, o.ask.numbers.number]), [['write', 1, (first[0] as Own).ask.numbers.number]])
+    answerAll(line, m, again)
+    assert.ok(!((await outcome(w)) instanceof Error))
+  })
+})
+
+test('a write in flight at destroy() answers destroyed: refused before a copy left, unknown after (open.6)', async () => {
+  await withMain(async (line, m) => {
+    const keep = await handle(line, m)
+    const w0 = keep.set(['p3', 'r'], 0)
+    ready(line, m)
+    const from0 = line.calls.length
+    m.finish()
+    answerAll(line, m, handed(line, from0))
+    assert.ok(!((await outcome(w0)) instanceof Error))
+    // Destroyed in the step that wrote it: no copy left.
+    const b = await handle(line, m, false)
+    const before = b.set(['p1', 'r'], 1)
+    assert.equal(await b.destroy(), true)
+    assert.equal(code(await outcome(before)), 'destroyed refused')
+    // Destroyed after its copy left.
+    const c = await handle(line, m, false)
+    const after = c.set(['p2', 'r'], 1)
+    const from = line.calls.length
+    m.finish()
+    assert.deepEqual(handed(line, from).map((o) => o.ask.kind), ['write'])
+    assert.equal(await c.destroy(), true)
+    assert.equal(code(await outcome(after)), 'destroyed unknown')
+    // The first handle's writes go on, and the resource stays open while it holds.
+    assert.deepEqual(line.calls.filter((x) => x.call === 'close'), [])
+    const w = keep.set(['p3', 'r'], 1)
+    const at = line.calls.length
+    m.finish()
+    const own = handed(line, at)
+    assert.deepEqual(own.map((o) => o.ask.kind), ['write'], 'the destroyed write does not go')
+    answerAll(line, m, own)
+    assert.ok(!((await outcome(w)) instanceof Error))
+    assert.equal(code(await outcome(b.set(['p1', 'r'], 2))), 'destroyed refused')
+    assert.equal(await keep.destroy(), true)
+    assert.deepEqual(line.calls.filter((x) => x.call === 'close'), [{ call: 'close', res: 1 }])
+  })
+})
+
+test('kind 9 is read strictly, and goes only to a life that made its client', async () => {
+  await withMain(async (line, m) => {
+    const turn = (t: Uint8Array, why: RegExp): void => {
+      line.takes.push(t)
+      assert.throws(() => m.turn(), why)
+      line.takes.length = 0
+    }
+    turn(take([ANSWERS, answerItem(0, answer(3, DONE, { version: { epoch: 0, seq: 1 } }))]), /an answer to own ask 3, in a life that made no own ask/)
+    const h = await handle(line, m)
+    void h.set(['p0', 'r'], 1)
+    m.finish()
+    turn(take([ANSWERS, answerItem(1, answer(0, DONE, { check: layout() }))]), /an answer on local link 1/)
+    turn(take([ANSWERS, answerItem(0, answer(4, DONE, { check: layout() }), 3)]), /ask 3 with an ANSWER to ask 4/)
+    const good = answerItem(0, answer(0, DONE, { check: layout() }))
+    turn(take([ANSWERS, Uint8Array.from([...good, 0])]), /left in the item/)
+    turn(take([ANSWERS, good.subarray(0, 6)]), /no ANSWER message|does not read/)
+    const verb = good.slice()
+    verb[5] = ASK
+    assert.equal(good[5], ANSWER)
+    turn(take([ANSWERS, verb]), /not an ANSWER/)
+    turn(take([ANSWERS, leadership(0, true, 1)]), /not an ANSWER/)
+  })
+})
+
+test('with no client from its shell, a server\'s write is refused and makes no call', async () => {
+  await withMain(async (line, m) => {
+    const h = await handle(line, m)
+    const from = line.calls.length
+    const w = h.set(['p0', 'r'], 1)
+    m.finish()
+    assert.match(code(await outcome(w)), /no client for its own writes/)
+    assert.equal(m.client(), null)
+    assert.deepEqual(line.calls.slice(from), [])
+    // A path that is not an array is refused bad-path, as the client's.
+    assert.equal(code(await outcome(h.set('p0' as unknown as unknown[], 1))), 'bad-path refused')
+  }, false)
+})

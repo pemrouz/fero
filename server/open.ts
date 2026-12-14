@@ -5,9 +5,11 @@
 // In order: under a world, a name the world does not bind is refused `unbound` before any line
 // call or frame (`world.1`); the role; a server's options, checked against the founding the
 // shell gave (the server page's pick 22); call 8; and the open resolves once kind 10 names its
-// number, when the groups are held and applied (`open.2`). The handle is `{ name, destroy }`
-// in S5: `data` comes at S6 and writes at S5a. destroy() ends one handle; the last closes the
-// resource (`open.6`).
+// number, when the groups are held and applied (`open.2`). The handle is `{ name, set, remove,
+// destroy }` since S5a: `set` and `remove` are the client's array forms (API 3.4), each a write
+// through the life's client on the line (main.ts), on a holder of the handle's own made at its
+// first write; `data` comes at S6. destroy() answers the handle's writes in flight `destroyed`
+// and ends the handle; the last closes the resource (`open.6`).
 //
 // This is one of the three places that ask whether a world is on (the server page's wall 4),
 // and one of the two that name `binds`, the binding check.
@@ -15,7 +17,9 @@ import { rule } from '../client/src/rule.ts'
 import { binds, worldOn } from '../client/src/world.ts'
 import { FeroError, refused } from '../client/src/error.ts'
 import type { Opened, OpenOptions } from '../client/src/index.ts'
-import { currentMain } from './main.ts'
+import type { Holder } from '../client/src/client.ts'
+import { type Ack, type Handle, ended } from '../client/src/write.ts'
+import { type Main, currentMain } from './main.ts'
 
 /** The keys that make an open a server's: the client's open counts these as a server's too. */
 const SERVER_KEYS = ['listen', 'dir', 'data', 'copies', 'standbys', 'methods', 'validation', 'schema', 'rules', 'load', 'rows', 'shape']
@@ -23,10 +27,14 @@ const SERVER_KEYS = ['listen', 'dir', 'data', 'copies', 'standbys', 'methods', '
 /** The keys a server's open takes in slice 1a. */
 const TAKEN = new Set(['server', 'listen', 'dir', 'copies', 'standbys', 'methods'])
 
-/** A server's handle, in S5. */
+/** A server's handle, since S5a. */
 export interface ServerOpened {
   readonly name: string
-  /** Ends this handle. Gives true the first time. */
+  /** The array form of a write: `f.set([k, 'stock'], 4)`, an own ask. */
+  set(path: readonly unknown[], value: unknown, opts?: unknown): Handle<Ack>
+  /** The array form of a remove: `f.remove([k])`, an own ask. */
+  remove(path: readonly unknown[], opts?: unknown): Handle<Ack>
+  /** Ends this handle, its writes in flight answered `destroyed`. Gives true the first time. */
   destroy(): Promise<boolean>
 }
 
@@ -90,22 +98,41 @@ const serve = (name: string, o: Readonly<Record<string, unknown>>): Promise<Serv
   const opened = m.open(name)
   // Off, the open resolves at call 8, before its groups are held and applied.
   const ready = rule('open.2', () => opened, Promise.resolve())
-  return ready.then(() => {
-    m.hold(name)
-    let ended = false
-    return {
-      name,
-      destroy: (): Promise<boolean> => {
-        if (ended) return Promise.resolve(false)
-        ended = true
-        const last = m.release(name)
-        // Off, the writes in flight are left waiting and the resource stays open.
-        rule('open.6', () => {
-          // The writes in flight answer `destroyed`: a server's own asks, from S5a.
-          if (last) m.close(name)
-        })
-        return Promise.resolve(true)
-      },
-    }
-  })
+  return ready.then(() => handleOf(m, name))
+}
+
+/** A server's handle of `name` on main thread `m`. */
+const handleOf = (m: Main, name: string): ServerOpened => {
+  m.hold(name)
+  let gone = false
+  /** The handle's holder in the life's client, made at its first write. */
+  let holder: Holder | null = null
+  const write = (path: unknown, type: 'update' | 'remove', value: unknown, opts: unknown): Handle<Ack> => {
+    if (!Array.isArray(path)) return ended(name, false, refused('bad-path', name, { detail: 'a path that is not an array', hint: 'Give the path as an array: f.set([k, \'field\'], v).' }))
+    if (gone) return ended(name, false, refused('destroyed', name, { detail: 'a write on a destroyed handle' }))
+    const c = m.client()
+    if (c === null) return ended(name, false, new Error('fero: this server life has no client for its own writes: its shell gave none'))
+    // The line client routes every address to the line: the seed names no server.
+    holder ??= c.hold(c.resource(name, ['line']))
+    const r = c.write(holder, path, type, value, opts)
+    return (r instanceof FeroError ? ended(name, false, r) : r) as Handle<Ack>
+  }
+  return {
+    name,
+    set: (path, value, opts) => write(path, 'update', value, opts),
+    remove: (path, opts) => write(path, 'remove', undefined, opts),
+    destroy: (): Promise<boolean> => {
+      if (gone) return Promise.resolve(false)
+      gone = true
+      const last = m.release(name)
+      const c = m.client()
+      // Off, the writes in flight are left waiting and the resource stays open.
+      rule('open.6', () => {
+        if (holder !== null && c !== null) c.answerDestroyed(holder)
+        if (last) m.close(name)
+      })
+      if (holder !== null && c !== null) c.release(holder)
+      return Promise.resolve(true)
+    },
+  }
 }
