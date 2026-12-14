@@ -23,10 +23,17 @@
 //! index beside the bytes, as its own. The trap table names a cell the
 //! journal keeps up to date at each write, the buffer's address and its
 //! length, so a runner reads the journal after a trap (RECORDER 2.5).
+//!
+//! **A row gone bad** (since R5, the fault seed; RECORDER 2.7, as built at
+//! R5). [`Rot`], a dial of the world, flips the last byte of one batch's
+//! row, a byte of its checksum, as a disk whose bytes changed after the
+//! write: the first batch one server's copy applies from its bytes, in the
+//! row and in the entry Node is given alike, so the kernel faults naming
+//! `batch-checksum.1` and a replay of the trace faults there too.
 
 use crate::num::{addr, ix64, len64};
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -92,6 +99,29 @@ impl Journal {
     /// Puts the buffer's address and length in the cell.
     fn mark(&mut self) {
         *self.cell = [addr(self.bytes.as_ptr()), len64(&self.bytes)];
+    }
+
+    /// Flips the last byte of a row's body, a byte of a batch's checksum
+    /// (SHAPES 5.3 field 10). A kind 1 row's header checksum does not cover
+    /// its body, so the row still reads. Gives whether the journal holds
+    /// that row.
+    pub fn rot(&mut self, chain: u64) -> bool {
+        let Some(&(at, _)) = chain.checked_sub(1).and_then(|k| self.rows.get(ix64(k))) else {
+            return false;
+        };
+        let head = ix64(at);
+        let Some(len) = self.bytes.get(head + 4..head + 8).and_then(|b| b.try_into().ok()).map(u32::from_le_bytes)
+        else {
+            return false;
+        };
+        let end = at + u64::from(ROW_HEAD) + u64::from(len);
+        match end.checked_sub(1).filter(|_| len > 0).and_then(|last| self.bytes.get_mut(ix64(last))) {
+            Some(b) => {
+                *b ^= 0xff;
+                true
+            }
+            None => false,
+        }
     }
 
     /// The chain number of the last row written for an entry; 0 for none,
@@ -178,9 +208,105 @@ impl Journal {
     }
 }
 
+/// The fault seed's dial (spec/RECORDER.md 2.7, as built at R5): on one
+/// server, the first batch its copy of a group applies from its bytes goes
+/// bad on the disk. A copy applies from its bytes every entry of a term it
+/// never led in, so an entry of a term the server led in, in any life, is
+/// passed over: a leader applies its own batches from its tail rows, and
+/// only its `flow` would read the bad bytes.
+#[derive(Debug, Default)]
+pub struct Rot {
+    /// The server whose disk goes bad, if any; kept across seeds.
+    server: Option<u32>,
+    /// Whether this seed's batch went bad.
+    done: bool,
+    /// The terms each group of that server led in, this seed.
+    led: BTreeSet<([u8; 16], u16, u64)>,
+}
+
+impl Rot {
+    /// The server whose disk goes bad in the seeds to come, or none.
+    pub fn set(&mut self, server: Option<u32>) {
+        self.server = server;
+    }
+
+    /// A new seed: no batch gone bad yet, no term led.
+    pub fn reset(&mut self) {
+        self.done = false;
+        self.led.clear();
+    }
+
+    /// A group of `server` gained leadership in `term`.
+    pub fn gained(&mut self, server: u32, resource: [u8; 16], group: u16, term: u64) {
+        if self.server == Some(server) {
+            self.led.insert((resource, group, term));
+        }
+    }
+
+    /// An `Apply` that `server` is about to hand Node: when it is the one,
+    /// its row in `journal` goes bad and the bad bytes are given, else none.
+    pub fn apply(
+        &mut self,
+        server: u32,
+        (resource, group): ([u8; 16], u16),
+        (term, chain, data): (u64, u64, &[u8]),
+        journal: &mut Journal,
+    ) -> Option<Vec<u8>> {
+        let one = self.server == Some(server) && !self.done && !data.is_empty() && chain != 0;
+        if !one || self.led.contains(&(resource, group, term)) {
+            return None;
+        }
+        assert!(journal.rot(chain), "full: an apply names chain {chain}, which the journal does not hold");
+        self.done = true;
+        let mut bad = data.to_vec();
+        if let Some(b) = bad.last_mut() {
+            *b ^= 0xff;
+        }
+        Some(bad)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec;
+
+    #[test]
+    fn a_row_gone_bad_flips_its_last_byte_and_still_reads() {
+        let mut j = Journal::default();
+        j.segment(1, [1; 16]);
+        j.put([1; 16], 0, 1, b"abc");
+        j.put([1; 16], 0, 2, b"de");
+        assert!(j.rot(1));
+        assert_eq!(j.row(1).map(|r| r.bytes), Some(vec![b'a', b'b', b'c' ^ 0xff]));
+        assert_eq!(j.row(2).map(|r| r.bytes), Some(b"de".to_vec()), "the next row is as it was");
+        assert!(!j.rot(0) && !j.rot(3));
+        let mut r = wire::Reader::new(j.bytes());
+        assert!(r.journal_segment().is_ok());
+        assert_eq!(r.journal_row().map(|x| x.body.to_vec()), Ok(vec![b'a', b'b', b'c' ^ 0xff]));
+    }
+
+    #[test]
+    fn rot_takes_the_first_apply_of_a_term_the_server_never_led_in() {
+        let mut j = Journal::default();
+        j.segment(1, [2; 16]);
+        j.put([1; 16], 0, 1, b"xy");
+        j.put([1; 16], 0, 2, b"zw");
+        let mut rot = Rot::default();
+        let g = ([1; 16], 0);
+        assert_eq!(rot.apply(1, g, (3, 1, b"xy"), &mut j), None, "no server named");
+        rot.set(Some(1));
+        rot.gained(1, [1; 16], 0, 3);
+        rot.gained(0, [1; 16], 0, 4);
+        assert_eq!(rot.apply(0, g, (4, 1, b"xy"), &mut j), None, "another server");
+        assert_eq!(rot.apply(1, g, (3, 1, b"xy"), &mut j), None, "a term it led in");
+        assert_eq!(rot.apply(1, g, (4, 0, b""), &mut j), None, "Raft's own entry");
+        assert_eq!(rot.apply(1, g, (4, 2, b"zw"), &mut j), Some(vec![b'z', b'w' ^ 0xff]));
+        assert_eq!(j.row(2).map(|r| r.bytes), Some(vec![b'z', b'w' ^ 0xff]));
+        assert_eq!(rot.apply(1, g, (4, 1, b"xy"), &mut j), None, "one a seed");
+        rot.reset();
+        assert_eq!(rot.apply(1, g, (4, 1, b"xy"), &mut j), Some(vec![b'x', b'y' ^ 0xff]), "a new seed");
+    }
 
     #[test]
     fn rows_are_numbered_from_1_and_the_last_write_of_an_entry_wins() {

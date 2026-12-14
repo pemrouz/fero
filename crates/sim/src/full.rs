@@ -33,7 +33,8 @@
 //! goes first, until `Dials::past_cap` bytes of `Past` have gone in a row.
 //! Before each step the tape keeps room for the step's record, filled with
 //! zeros, and the trap table names it; a step whose record outgrows it
-//! fails `world`.
+//! fails `world`. Once the step is done the row names the whole tape with
+//! an empty room, since no step is under way (fixed at R5).
 //!
 //! **Local readers** (call 3, in log mode) are watched by the `flow`
 //! monitor here, since it reads the disks: each batch a take hands one
@@ -43,7 +44,7 @@
 
 use crate::exec::{Chaos, Out, World};
 use crate::full_drive::{digest_raft, jitter_seed, Copy, Disks, Made, RaftFact, TailEntry};
-use crate::full_journal::Journal;
+use crate::full_journal::{Journal, Rot};
 use crate::full_monitor::{Monitor, Role, Seen};
 use crate::num::{ix, ix64, len64};
 use crate::rng::mix;
@@ -445,6 +446,9 @@ pub struct FullWorld {
     /// The buffer a take or a read fills: it only grows, and is never
     /// cleared, so a call's room costs nothing until it is filled.
     room: Vec<u8>,
+    /// The fault seed's dial: one batch gone bad on a server's disk
+    /// (spec/RECORDER.md 2.7, as built at R5).
+    rot: Rot,
 }
 
 /// A local reader in log mode the `flow` monitor watches: each batch it
@@ -483,6 +487,7 @@ impl FullWorld {
             every: Some(1),
             readers: BTreeMap::new(),
             room: Vec::new(),
+            rot: Rot::default(),
         };
         w.reset(0);
         w
@@ -509,6 +514,12 @@ impl FullWorld {
     /// Switches one rule off before each Node step, from now on.
     pub fn set_plant(&mut self, plant: Option<&'static str>) {
         self.plant = plant;
+    }
+
+    /// The server whose disk has one batch go bad in each seed to come, or
+    /// none: the fault seed's dial (spec/RECORDER.md 2.7, as built at R5).
+    pub fn set_rot(&mut self, server: Option<u32>) {
+        self.rot.set(server);
     }
 
     #[must_use]
@@ -547,9 +558,10 @@ impl FullWorld {
     }
 
     /// `every` for each tape begun from here, `None` for a tape that
-    /// records nothing (spec/RECORDER.md 5.1, as built at R4). The seed
-    /// lines do not move with it but for `None`: the trace folds the
-    /// running digest, which folds every step whatever `every` is.
+    /// records nothing (spec/RECORDER.md 5.1, as built at R4). The
+    /// executive's trace moves with it only for `None`: it folds the
+    /// running digest, which folds every step whatever `every` is. The seed
+    /// line moves with it too, since R5: it folds the tapes (2.7).
     pub fn set_every(&mut self, every: Option<u32>) {
         assert!(every != Some(0), "full: every is 1 or more, or None for no tape");
         self.every = every;
@@ -623,13 +635,9 @@ impl FullWorld {
     fn new_life(&mut self, server: u32) {
         let s = &mut self.servers[ix(server)];
         s.life += 1;
-        s.life_seed = mix(mix(self.seed ^ (u64::from(server) << 40)) ^ u64::from(s.life));
-        let mut seed16 = [0u8; 16];
-        seed16[..8].copy_from_slice(&s.life_seed.to_le_bytes());
-        seed16[8..].copy_from_slice(&mix(s.life_seed).to_le_bytes());
-        let members: Vec<Member<'static>> = (0..self.cfg.servers)
-            .map(|k| Member { peer: u64::from(k) + 1, id: member_id(k), address: ADDRESSES[ix(k)] })
-            .collect();
+        let seed16;
+        (s.life_seed, seed16) = life_seed_of(self.seed, server, s.life);
+        let members = members(self.cfg.servers);
         let opts = NodeOpts {
             project: PROJECT,
             member: member_id(server),
@@ -695,6 +703,13 @@ impl FullWorld {
             "monitor: world: server {server}'s tape outgrew the room kept for a step of kind {kind}: {} bytes past {room}",
             len64(&tape.buf) - len
         );
+        // The step is done, so no step is under way: the row names the
+        // whole tape with an empty room, and a trap in another server's step
+        // or in a monitor reads this tape whole, its last digest with it
+        // (spec/RECORDER.md 2.5, as fixed at R5).
+        let whole = len64(&tape.buf);
+        self.trap[at + 1] = whole;
+        self.trap[at + 2] = whole;
         out.event();
         self.counters.node_steps += 1;
         out.trace.u8(T_NODE);
@@ -921,12 +936,15 @@ impl FullWorld {
             RaftFact::Appended { index, term } => (Fact::Appended { index: *index, term: *term }, 64),
             RaftFact::Committed { index } => (Fact::Committed { index: *index }, 64),
             RaftFact::Apply { entry, first } => {
-                let e = Entry { index: entry.index, term: entry.term, data: &entry.data };
+                let at = (entry.term, *first, entry.data.as_slice());
+                let bad = self.rot.apply(server, (resource, group), at, &mut self.journals[ix(server)]);
+                let e = Entry { index: entry.index, term: entry.term, data: bad.as_deref().unwrap_or(&entry.data) };
                 let room = 128 + len64(&entry.data);
                 self.node_step(server, raft_in(resource, group, Fact::Apply { entry: e, first: *first }), room, out);
                 return;
             }
             RaftFact::Gained { term, tail, first } => {
+                self.rot.gained(server, resource, group, *term);
                 let t = tail_of(tail);
                 let room = tail_room(tail);
                 self.node_step(
@@ -1774,6 +1792,26 @@ pub fn member_id(server: u32) -> [u8; 16] {
     [u8::try_from(server + 1).expect("a server number fits a byte"); 16]
 }
 
+/// A server life's seed, from the run's seed, the server and the life, and
+/// the 16 bytes Node takes from it (`NodeOpts::seed`). The world's life
+/// start and a replay both make Node with it (spec/RECORDER.md 2.7, as
+/// built at R5).
+#[must_use]
+pub fn life_seed_of(seed: u64, server: u32, life: u32) -> (u64, [u8; 16]) {
+    let life_seed = mix(mix(seed ^ (u64::from(server) << 40)) ^ u64::from(life));
+    let mut seed16 = [0u8; 16];
+    seed16[..8].copy_from_slice(&life_seed.to_le_bytes());
+    seed16[8..].copy_from_slice(&mix(life_seed).to_le_bytes());
+    (life_seed, seed16)
+}
+
+/// The cluster of `servers` servers, as every Node of the world is given it
+/// (`NodeOpts::members`), in server order.
+#[must_use]
+pub fn members(servers: u32) -> Vec<Member<'static>> {
+    (0..servers).map(|k| Member { peer: u64::from(k) + 1, id: member_id(k), address: ADDRESSES[ix(k)] }).collect()
+}
+
 /// The first `n` bytes of a buffer that only grows: its old bytes stay, for
 /// the caller writes each byte it fills.
 fn grown(buf: &mut Vec<u8>, n: u64) -> &mut [u8] {
@@ -1912,6 +1950,7 @@ impl World for FullWorld {
         self.monitor.reset(self.dials.past_cap);
         self.readers.clear();
         self.counters = Counters::default();
+        self.rot.reset();
         for t in &mut self.trap {
             *t = 0;
         }
@@ -2457,10 +2496,11 @@ mod tests {
     }
 
     /// Each life's tape reads whole, its header naming the life and the
-    /// server, and the trap table names the last life's tape: its length
-    /// before the step is where the last step's record starts (its input's
-    /// event, then the digest's), and the room kept for that step holds it. Every server crashes before the
-    /// heal, so each has a second life whatever the seed's chaos drew.
+    /// server, and the trap table names the last life's tape, whole, with an
+    /// empty room, since no step is under way (as fixed at R5; before, the
+    /// row kept the last step's room, so a trap read that step's record
+    /// without its digest). Every server crashes before the heal, so each
+    /// has a second life whatever the seed's chaos drew.
     #[test]
     fn each_life_s_tape_reads_whole_and_the_trap_table_names_the_last() {
         let cfg = FullConfig::BASE;
@@ -2479,7 +2519,6 @@ mod tests {
         let mut keys = wire::Keys::new();
         for s in 0..cfg.servers {
             assert!(w.life(s) > 1, "server {s} restarted at the heal");
-            let mut last = 0;
             for life in 1..=w.life(s) {
                 let t = w.tape(s, life);
                 let start = wire::num::Reader::new(t);
@@ -2488,13 +2527,7 @@ mod tests {
                 assert_eq!((h.epoch, h.member), (u64::from(life), member_id(s)));
                 let mut n = 0;
                 while !r.is_done() {
-                    let at = len64(r.since(start));
-                    let e = r.tape_event_in(&mut keys).expect("each event of a tape reads");
-                    // A step's record is its input's event, then the
-                    // digest's (kind 17).
-                    if !matches!(e, Event::Digest { .. }) {
-                        last = at;
-                    }
+                    r.tape_event_in(&mut keys).expect("each event of a tape reads");
                     n += 1;
                 }
                 assert!(n > 0, "server {s} life {life}: a tape with no event");
@@ -2502,8 +2535,7 @@ mod tests {
             let t = w.tape(s, w.life(s));
             let trap = &w.trap_table()[ix(TRAP_ROW * s)..ix(TRAP_ROW * s + 3)];
             assert_eq!(trap[0], crate::num::addr(t.as_ptr()));
-            assert_eq!(trap[1], last, "server {s}: the row's length before the step is where its last record starts");
-            assert!(trap[1] < len64(t) && len64(t) <= trap[2], "{trap:?} {}", len64(t));
+            assert_eq!(trap[1..], [len64(t), len64(t)], "server {s}: the whole tape, with an empty room");
         }
     }
 
@@ -2584,8 +2616,9 @@ mod tests {
             }
         }
         let now = e.now();
-        let trap = e.world().trap_table();
-        assert!(trap[2] > trap[1], "the last step's room, before the crash");
+        let w = e.world();
+        let whole = len64(w.tape(0, w.life(0)));
+        assert_eq!(w.trap_table()[1..3], [whole, whole], "the last step done, before the crash: an empty room");
         assert!(e.crash_now(0, now));
         let w = e.world();
         let t = w.tape(0, w.life(0));

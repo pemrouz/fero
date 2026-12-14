@@ -1,0 +1,1 @@
+config base seed 1 every 1 ring-cap none rule-off none rot 1

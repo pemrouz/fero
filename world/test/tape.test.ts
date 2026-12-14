@@ -17,7 +17,7 @@ const wasm = modulePath()
 const module = loadModule(wasm)
 const RUN = path.join(ROOT, 'world', 'run.ts')
 const MAGIC = [0xf5, 0x46, 0x45, 0x52]
-const zero = (): Parameters<typeof tapeCalls>[3] => ({ seeds: 0, calls: 0, callEvents: 0, events: 0, tapeBytes: 0, rows: 0, pointers: 0, journalBytes: 0 })
+const zero = (): Parameters<typeof tapeCalls>[3] => ({ seeds: 0, calls: 0, callEvents: 0, events: 0, tapeBytes: 0, rows: 0, pointers: 0, journalBytes: 0, replays: 0, replayInputs: 0, replayMs: 0 })
 
 /** A fresh folder of the system's temporary folder, removed after the test. */
 const scratch = (t: { after: (f: () => void) => void }): string => {

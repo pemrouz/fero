@@ -31,7 +31,7 @@ export type Pause = 'behind' | 'cut' | 'cut-one'
  * (2.9, as built at S7, S7a) is `base`'s world with no scripted frames, where the TypeScript
  * clients call the methods each server life gives `totals`.
  */
-export const CONFIG: Record<ConfigName, { servers: number, clients: number, resources: readonly string[], scripted: boolean, derivers: readonly number[], pause?: Pause, after?: number }> = {
+export const CONFIG: Record<ConfigName, { servers: number, clients: number, resources: readonly string[], scripted: boolean, derivers: readonly number[], pause?: Pause, after?: number, ringCap?: number }> = {
   base: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [] },
   solo: { servers: 1, clients: 1, resources: ['orders'], scripted: false, derivers: [] },
   // The deriver's page 5.1 and 6.4 (R4b's picks 2 and 8): `base` with a deriver on server 0, that
@@ -40,12 +40,13 @@ export const CONFIG: Record<ConfigName, { servers: number, clients: number, reso
   crash: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0] },
   two: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0, 1] },
   methods: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: false, derivers: [] },
-  // R4c's picks 2 and 3: `derive` with server 0's pause (and an 8 KB ring, the Rust half's);
+  // R4c's picks 2 and 3: `derive` with server 0's pause (and an 8 KB ring, the Rust half's, which
+  // a replay needs to make each Node as it was made: `ringCap`);
   // `cut` with server 1's deriver too.
-  behind: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], pause: 'behind' },
-  cut: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0, 1], pause: 'cut' },
+  behind: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], pause: 'behind', ringCap: 8192 },
+  cut: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0, 1], pause: 'cut', ringCap: 8192 },
   // R4c's amendment 1: `cut-one` pauses after 16 records, not 4.
-  'cut-one': { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], pause: 'cut-one', after: 16 },
+  'cut-one': { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], pause: 'cut-one', after: 16, ringCap: 8192 },
 }
 
 /** One group's cut of a log (R4c's pick 4): its number, its cut index, each slot's last sequence up to it. */
@@ -119,6 +120,9 @@ interface Exports {
   full_trace(server: number, lives: number, every: number, len: number): number
   full_every(n: number): void
   full_log(len: number, group: number): number
+  full_replay(servers: number, lo: number, hi: number, server: number, every: number, ringCap: number, first: number, lives: number, len: number): number
+  full_replay_at(): number
+  full_rot(config: number, server: number): void
   full_cut(len: number): number
   full_committed(len: number, group: number, from: number): number
   p2_panic_ptr(): number
@@ -147,25 +151,49 @@ const hi = (s: bigint): number => Number((s >> 32n) & 0xffffffffn)
 const u64 = (l: number, h: number): bigint => (BigInt(h >>> 0) << 32n) | BigInt(l >>> 0)
 
 /**
+ * What a seed's Node was made with, as the instance's dials stood at its start (spec/RECORDER.md
+ * 2.7, as built at R5): a trace's `run.txt`, so a replay can make each life's Node again. `rot` is
+ * the fault seed's dial, and the replay does not need it: the journal holds the bad batch.
+ */
+export interface RunInfo {
+  config: ConfigName, seed: bigint, every: number | null, ringCap: number | null, ruleOff: string | null, rot: number | null
+}
+
+/** Where a replay was when it trapped: the life, the input, the event and its kind. */
+export interface ReplayAt { life: number, input: number, event: number, kind: number }
+
+/**
  * One instance of the module, its exports as typed calls. A trap leaves it spent: the caller makes
- * a new one (`fresh`).
+ * a new one (`fresh`). It remembers each dial it sets, for a trace's `run.txt` (R5).
  */
 export class Sim {
   readonly module: WasmModule
   x: Exports
+  #run: RunInfo = Sim.#defaults()
+  /** The ring cap the runner dialled (readers' 1), or none: it outranks the config's own. */
+  #ring: number | null = null
 
   constructor(module: WasmModule) {
     this.module = module
     this.x = Sim.#instance(module)
   }
 
+  static #defaults(): RunInfo { return { config: 'base', seed: 0n, every: 1, ringCap: null, ruleOff: null, rot: null } }
+
   static #instance(module: WasmModule): Exports {
     // The module imports `fero.batch` for probe P2's world; this world never calls it.
     return new WA.Instance(module, { fero: { batch() {} } }).exports as unknown as Exports
   }
 
-  /** A new instance, after a trap. */
-  fresh(): void { this.x = Sim.#instance(this.module) }
+  /** A new instance, after a trap: its dials are the module's own again. */
+  fresh(): void {
+    this.x = Sim.#instance(this.module)
+    this.#run = Sim.#defaults()
+    this.#ring = null
+  }
+
+  /** The seed begun last, with the dials as they stood then. */
+  run(): RunInfo { return { ...this.#run } }
 
   /** Puts `bytes` in the input buffer; gives their length. */
   input(bytes: Uint8Array): number {
@@ -184,7 +212,15 @@ export class Sim {
     return len === 0 ? '' : new TextDecoder().decode(new Uint8Array(this.x.memory.buffer, this.x.p2_panic_ptr(), len))
   }
 
-  begin(config: ConfigName, seed: bigint): void { this.x.full_begin(CONFIGS.indexOf(config), lo(seed), hi(seed)) }
+  begin(config: ConfigName, seed: bigint): void {
+    this.x.full_begin(CONFIGS.indexOf(config), lo(seed), hi(seed))
+    this.#run.config = config
+    this.#run.seed = seed
+    // The cap each Node of the seed is made with: the dial's, else the config's own (the Rust half
+    // makes `behind`, `cut` and `cut-one` with 8 KB), else flow's, which is none here. A trace's
+    // run.txt then holds it, and a replay needs nothing else to make each Node again.
+    this.#run.ringCap = this.#ring ?? CONFIG[config].ringCap ?? null
+  }
   /** The next outside step: its kind and its endpoint. */
   step(): { kind: number, at: number } {
     const s = this.x.full_step()
@@ -213,9 +249,16 @@ export class Sim {
   hash(): string { return (this.x.full_hash_hi() >>> 0).toString(16).padStart(8, '0') + (this.x.full_hash_lo() >>> 0).toString(16).padStart(8, '0') }
   /** 0 the heal's calm ticks, 1 crashes, 2 cuts, 3 messages lost, 4 leader gains. */
   count(which: number): number { return this.x.full_count(which) >>> 0 }
-  ruleOff(id: string | null): void { this.x.rule_off(id === null ? 0 : this.input(new TextEncoder().encode(id))) }
+  ruleOff(id: string | null): void {
+    this.x.rule_off(id === null ? 0 : this.input(new TextEncoder().encode(id)))
+    this.#run.ruleOff = id
+  }
   readers(on: boolean): void { this.x.full_readers(on ? 1 : 0) }
-  ringCap(cap: number): void { this.x.full_ring_cap(cap) }
+  ringCap(cap: number): void {
+    this.x.full_ring_cap(cap)
+    this.#ring = cap
+    this.#run.ringCap = cap
+  }
   healTicks(n: number): void { this.x.full_heal_ticks(n) }
   /** A life's readers: the tick they fall due, or null once made. */
   readerDue(server: number, tick: number | null): void { this.x.full_reader_due(server, tick === null ? 0xffffffff : tick) }
@@ -249,11 +292,38 @@ export class Sim {
     return { digest: v.getBigUint64(0, true), rows: Number(v.getBigUint64(8, true)), pointers: Number(v.getBigUint64(16, true)) }
   }
   /** The tapes' digest spacing for the seeds begun after; null for tapes that record nothing. */
-  every(n: number | null): void { this.x.full_every(n ?? 0) }
+  every(n: number | null): void {
+    this.x.full_every(n ?? 0)
+    this.#run.every = n
+  }
   /**
    * One group's committed log at a seed's end, copied: server 0's batches from index 1 to its
    * copy's applied index, one after another (client DESIGN 2.16 pick 3). Read after `finish`.
    */
+  // R5's (spec/RECORDER.md 2.7, as built at R5).
+  /**
+   * Replays one server's tapes, the first of life `first`, in `full_trace`'s layout: the inputs
+   * replayed, or the text of the first difference. A fault in Node traps: read `replayAt` then.
+   */
+  replay(run: RunInfo, server: number, first: number, lives: number, bytes: Uint8Array): number | string {
+    const n = this.x.full_replay(CONFIG[run.config].servers, lo(run.seed), hi(run.seed), server, run.every ?? 1, run.ringCap ?? CONFIG[run.config].ringCap ?? 0, first, lives, this.input(bytes))
+    const out = this.output()
+    if (n !== 0) return new TextDecoder().decode(out)
+    return Number(new DataView(out.buffer, out.byteOffset, 8).getBigUint64(0, true))
+  }
+  /** The address of a replay's four words: read after a trap with no call (`replayAt`). */
+  replayCell(): number { return this.x.full_replay_at() >>> 0 }
+  /** Where the replay was when it trapped, from the cell's address taken before. */
+  replayAt(cell: number): ReplayAt {
+    const v = new BigUint64Array(this.x.memory.buffer, cell, 4)
+    return { life: Number(v[0]), input: Number(v[1]), event: Number(v[2]), kind: Number(v[3]) }
+  }
+  /** The fault seed's dial in the world of `config`: one batch gone bad on `server`'s disk a seed, or none. */
+  rot(config: ConfigName, server: number | null): void {
+    this.x.full_rot(CONFIGS.indexOf(config), server ?? 0xffffffff)
+    this.#run.rot = server
+  }
+
   log(name: string, group: number): Uint8Array {
     const n = this.x.full_log(this.input(new TextEncoder().encode(name)), group) >>> 0
     const out = this.output()

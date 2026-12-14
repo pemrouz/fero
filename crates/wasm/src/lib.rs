@@ -43,12 +43,14 @@
 //!
 //! The full-stack world (step S4a of the server's design, 2.1), the world
 //! `world/run.ts` drives through its outside steps: the exports named
-//! `full_`, in [`full`].
+//! `full_`, in [`full`]; and since the recorder's R5 the replay of a
+//! trace and the fault seed's dial, in [`replay`].
 //!
 //! `unsafe` here is only what an export and an import need. Each use says
 //! why it is sound.
 
 mod full;
+mod replay;
 
 use sim::exec::{Chaos, Exec, Outcome};
 use sim::lead::{run_lead_seed, Config, LeadWorld};

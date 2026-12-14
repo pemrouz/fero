@@ -39,7 +39,7 @@ use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Check, Guard, NO_PAT
 use wire::change::{put_steps, Step, Type};
 use wire::frame::{self, end_message, ANSWER, DELTA, END, SNAP};
 use wire::link::{put_hello, Hello, Role};
-use wire::tape::{put_event, Event};
+use wire::tape::{put_event, Event, Fnv};
 use wire::value::{put_value, Value};
 use wire::{Keys, Version};
 
@@ -928,10 +928,21 @@ pub fn heal_more(exec: &mut Exec<FullWorld>, d: &Driver, n: u32) {
 /// `finish`: the world's rows and versions, with readers on the readers
 /// each server made still held and none left unmade where a wake of
 /// Node's was owed a turn at or after they fell due, and no ask left open.
+/// Its hash is the seed line's, [`seed_hash`].
 ///
 /// # Panics
 /// A monitor's failure, by its name.
 pub fn finish(exec: &mut Exec<FullWorld>, d: &Driver) -> Outcome {
+    let o = finish_trace(exec, d);
+    Outcome { hash: seed_hash(o.hash, exec.world()), ..o }
+}
+
+/// [`finish`], with the executive's own trace hash, before the seed line
+/// folds the servers' traces into it.
+///
+/// # Panics
+/// A monitor's failure, by its name.
+pub fn finish_trace(exec: &mut Exec<FullWorld>, d: &Driver) -> Outcome {
     exec.world().finish(&d.acked());
     if d.readers {
         // A life's start sets its readers due; a turn at or after that tick
@@ -959,4 +970,119 @@ pub fn finish(exec: &mut Exec<FullWorld>, d: &Driver) -> Outcome {
     let open = exec.world().open_asks();
     assert!(open.is_empty(), "monitor: node-asks: asks with no answer at the end: {open:?}");
     exec.end()
+}
+
+/// The seed line's hash (spec/RECORDER.md 2.7, as built at R5): FNV-1a 64
+/// over the executive's trace hash, then each server's trace digest
+/// (FNV-1a 64 over its tapes in life order, then its journal), each eight
+/// bytes little end first, in server order. So a seed's line moves when a
+/// tape or a journal does, and with `every`.
+#[must_use]
+pub fn seed_hash(exec: u64, w: &FullWorld) -> u64 {
+    let traces: Vec<(Vec<&[u8]>, &[u8])> = (0..w.config().servers)
+        .map(|s| ((1..=w.life(s)).map(|l| w.tape(s, l)).collect(), w.journal(s).bytes()))
+        .collect();
+    fold_traces(exec, &traces)
+}
+
+/// [`seed_hash`] on the traces themselves: each server's tapes, life 1
+/// first, and its journal, in server order.
+#[must_use]
+pub fn fold_traces(exec: u64, servers: &[(Vec<&[u8]>, &[u8])]) -> u64 {
+    let mut line = Fnv::new();
+    line.fold_u64(exec);
+    for (tapes, journal) in servers {
+        let mut server = Fnv::new();
+        for t in tapes {
+            server.fold(t);
+        }
+        server.fold(journal);
+        line.fold_u64(server.value());
+    }
+    line.value()
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+
+    use super::{fold_traces, run_full_seed, seed_hash, Driver};
+    use crate::exec::Exec;
+    use crate::full::{FullConfig, FullWorld};
+    use alloc::vec::Vec;
+    use wire::tape::Fnv;
+
+    /// One server's tapes and journal, owned.
+    type Own = (Vec<Vec<u8>>, Vec<u8>);
+
+    fn borrowed(o: &[Own]) -> Vec<(Vec<&[u8]>, &[u8])> {
+        o.iter().map(|(t, j)| (t.iter().map(Vec::as_slice).collect(), j.as_slice())).collect()
+    }
+
+    /// A base seed whose server 0 or another restarted (two lives or more),
+    /// with its executive hash, its traces and the line's hash.
+    fn restarted() -> (u64, Vec<Own>, u64) {
+        let cfg = FullConfig::BASE;
+        let mut e = Exec::new(FullWorld::new(cfg));
+        let mut d = Driver::new(cfg);
+        for seed in 1..200 {
+            let exec = run_full_seed(&mut e, &mut d, seed).hash;
+            let w = e.world();
+            if (0..cfg.servers).any(|s| w.life(s) >= 2) {
+                let own = (0..cfg.servers)
+                    .map(|s| ((1..=w.life(s)).map(|l| w.tape(s, l).to_vec()).collect(), w.journal(s).bytes().to_vec()))
+                    .collect();
+                return (exec, own, seed_hash(exec, w));
+            }
+        }
+        unreachable!("no base seed of 199 restarts a server")
+    }
+
+    /// The fold is over the world's own traces, and one changed journal
+    /// byte, and separately one changed tape byte, moves it.
+    #[test]
+    fn the_seed_hash_moves_with_a_journal_byte_and_with_a_tape_byte() {
+        let (exec, own, line) = restarted();
+        assert_eq!(fold_traces(exec, &borrowed(&own)), line, "the fold of the world's traces is the line's hash");
+        for s in 0..own.len() {
+            let mut j = own.clone();
+            let at = j[s].1.len() / 2;
+            j[s].1[at] ^= 1;
+            assert_ne!(fold_traces(exec, &borrowed(&j)), line, "server {s}: a journal byte");
+            for l in 0..own[s].0.len() {
+                let mut t = own.clone();
+                let at = t[s].0[l].len() / 2;
+                t[s].0[l][at] ^= 1;
+                assert_ne!(fold_traces(exec, &borrowed(&t)), line, "server {s} life {}: a tape byte", l + 1);
+            }
+        }
+        assert_ne!(fold_traces(exec ^ 1, &borrowed(&own)), line, "the executive's hash");
+    }
+
+    /// The order is fixed: the executive's hash, then each server's digest
+    /// in server order, each over its lives in order, then its journal; each
+    /// digest eight bytes little end first. The reference builds the bytes
+    /// whole, and a swap of two servers or two lives gives another hash.
+    #[test]
+    fn the_seed_hash_folds_servers_in_order_and_lives_in_order() {
+        let (exec, own, line) = restarted();
+        let mut digests = Vec::new();
+        for (tapes, journal) in &own {
+            let whole: Vec<u8> = tapes.iter().flatten().chain(journal).copied().collect();
+            let mut f = Fnv::new();
+            f.fold(&whole);
+            digests.extend_from_slice(&f.value().to_le_bytes());
+        }
+        let mut f = Fnv::new();
+        f.fold(&exec.to_le_bytes());
+        f.fold(&digests);
+        assert_eq!(f.value(), line, "the documented order");
+        let mut servers = own.clone();
+        servers.swap(0, 1);
+        assert_ne!(fold_traces(exec, &borrowed(&servers)), line, "servers swapped");
+        let mut lives = own.clone();
+        let s = lives.iter().position(|o| o.0.len() >= 2).expect("a server that restarted");
+        lives[s].0.swap(0, 1);
+        assert_ne!(fold_traces(exec, &borrowed(&lives)), line, "lives swapped");
+    }
 }
