@@ -286,6 +286,20 @@ It shows a handler is a function of its argument, its `ctx` and the rows as of i
 
 *What R9 leaves*: a call on a live tape (slice 4, where a method's ids come from the recorded input, NOTES 40); a handler's reads (S6); `ctx.now()` and `ctx.id()` (J12); a call on a configuration whose main thread steps with no take (none has calls in slice 1a). R9 adds no rule id and moves none: `call-replay` is a check. No pick here changes a ledger rule's text, a budget, a speed bar, a fixed byte shape or what a user sees.
 
+**R9's first runs** *(measured, provisional: this cloud box, its four cores shared with other runs)*. What the build changed from the picks above:
+- A walk that cannot go on is red too, `monitor: call-replay: <why>`: a line view that is not the tape's, a hand-in or an answer for a call the life never ran, a call to a resource it never opened. The picks named only a difference; this is stricter. *(changed in the build)*
+- When no new stream of the step's hand-in fits the run's first own asks whole, the one new stream whose asks have the run's kinds, call ids and copies, if there is one alone, is taken as the run's, so the compare names the field that differs (`own ask 1 copy 0: its item`) and not only `its first own asks: no new stream of the step's hand-in`. Red stays red: each of the run's asks must still be its stream's byte for byte. *(changed in the build)*
+- The cost line reads `call-replay methods: <n> seeds; a seed: <calls> calls, <entries> hand-ins, <asks> own asks, <ms> ms (provisional)`, as R5's reads. The runner hands the replay its client maker and the world's bytes by `callFeed(tables)`, so a test gives its own tables. *(changed in the build)*
+
+What they read:
+- **Gate 16**, with `call-replay` on: 400 seeds each of `base`, `solo`, `methods` and `derive` green, twice with the same lines. No seed line moved: `base` and `methods` 1 to 400 give the lines they gave before R9.
+- **Every call the same**: on `methods` 1 to 400, 54.2 calls a seed (21,680 in all, each kind 2 item of the run), held to 56.8 hand-ins and 72.6 own asks a seed, all `same`. So no call met a handler or a client that ran another way twice, and R9 found no bug.
+- **Its cost**: 64.4 ms of a seed's 392.1 ms, one run alone (16 %); the same seeds before R9 took 310.1 ms a seed, so the runner takes 1.26 times its time without it, far below twice, and it stays on.
+- **RP11**: `ok plant RP11: red, methods seed 1 at its end: monitor: call-replay: server 1 life 1 call 72 on link 2147483648 (stamp on totals.p4): differs at input 240 (event 478): hand-in 1: its write 1; this tree's green`. The first `stamp` call to differ is a nested one, on local link 0 with bit 31 set, made by a handler (`relay` or `fan`).
+- **The test's rows** (`world/test/calls.test.ts`, `methods` seed 1): a `stamp` that counts its calls names `hand-in 1: its write 1`; a `boom` that throws another text, `hand-in 1: its end`; a `spread` that writes another value, `own ask 1 copy 0: its item`; with the world's tables the calls replay the same in the runner and again from the trace.
+- **From kept traces**: `node world/replay.ts --calls` on `methods` seeds 1 and 2, kept by `--keep`, ends `ok calls: 2 traces, 76 calls`.
+- **Native**: `replay.rs`'s line view test reads every life of `base` seeds 1 to 5, each `same`, one record a line call, each take read whole as items.
+
 ### 2.9 TEST-02: the lint and the check
 
 **The lint**, `node tools/clock-lint.mjs`, ends `ok clock-lint`.
@@ -501,7 +515,7 @@ The kernel page's 1 to 12, the server page's 13 to 17 and the client page's 18 t
 
 22. `node tools/clock-lint.mjs` ends `ok clock-lint`, and `--selftest` passes; the walls gates of the server and client pages run it.
 23. `cargo test`: `wire`'s tape goldens and the tape event tables.
-24. From R4, on gate 16's 200 seeds: `tape-read`, `tape-calls` and `same-bytes`, both forms. From R5, `replay` on a shard: inside the 30-second loop if it fits, else nightly, as the kernel page's gate 8 says.
+24. From R4, on gate 16's 200 seeds: `tape-read`, `tape-calls` and `same-bytes`, both forms. From R5, `replay` on a shard: inside the 30-second loop if it fits, else nightly, as the kernel page's gate 8 says. From R9, `call-replay` on each `methods` seed of gate 16.
 25. From R7, the viewer test on three fixed `base` seeds *(a guess)*.
 26. Touched rules bite: `--off <id>` for each id of 4.1 whose marker a diff adds or moves (the kernel page's gate 10; the server page's gate 17 in the world).
 
@@ -524,7 +538,7 @@ Small commits, each green on 5.5. Sizes are lines with tests, each a guess.
 | R6 | RC1 and RC2 on `still`; NOTES 52's count | the pins read | 200 | R4; the server page's S6 for reads |
 | R7 | the viewer and TEST-08's test | the test on fixed seeds; RP10 | 700 | R5; the client page's C6; the deriver; the server page's S3f (call 3, hop 9) and S5a (own asks, a server's write), not stage D |
 | R8 | the dashboard | its page from the 1,000-seed sweep | 250 | the server page's S8 |
-| R9 | the replay of one method call | every call of 50 `methods` seeds *(a guess)* replays `same`; RP11 | 400 | the server page's S7; the kernel's D1 and D2 |
+| R9 | the replay of one method call. *Built* (`8ae76e25` to `980b866d`, the picks before them in `2811ac94`): the line view of a replayed life in `sim`'s `replay.rs` and its WASM export `full_replay_lines`; `world/calls.ts`, each call replayed alone, the `call-replay` monitor on `methods` and `node world/replay.ts --calls`; the method table made by one function; RP11; what its first runs read is in 2.8, "R9's first runs" | every call of 50 `methods` seeds *(a guess)* replays `same`; RP11. Read on gate 16's 400 | 400; built at about 1,070 lines with tests: `sim` 60 of source and 61 of tests; `wasm` 59; `world` 830 of source (40 of them moved in `server-app.ts`) and 62 of tests *(counted: `git show --numstat`, lines added)* | the server page's S7; the kernel's D1 and D2 |
 | R10 | 1b: the shell's recorder (2.12) | 1a's reader reads a real process's tapes | | 1b's shell |
 | R11 | 1b: `input-recorder.5`'s hook; a planted fault, three processes, a hard kill; nothing acknowledged lost (BUILD 4.3) | RP5 | | R10 |
 | R12 | 1b: member frames' batches by pointer; 7.2 item 1 | RC1 on real followers | | R10; Raft in Node |

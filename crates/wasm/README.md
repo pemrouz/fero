@@ -83,6 +83,12 @@ told are `done`, for `finish`) and `full_open_asks` (the asks Node has not answe
 one JavaScript writes and one it reads. No new kind of `unsafe` comes with them: each export
 names its symbol, with the same reason as the others.
 
+Since the recorder's step R9 ([spec/RECORDER.md](../../spec/RECORDER.md) 2.8), beside R5's
+replay of one server's tapes (`full_replay`, in [src/replay.rs](src/replay.rs)),
+[src/calls.rs](src/calls.rs) gives `full_replay_lines`: one life replayed the same way, and for
+each line call what Node gave the main thread, a take's bytes among them. `world/calls.ts` reads
+it to replay each method call of that life alone.
+
 [full.mjs](full.mjs) prints the seed lines of `base` and `solo` through the module, the lines
 `sim-run full` prints: with the Rust driver inside (`seed`), or driven from JavaScript one
 outside step at a time (`steps`: the opens and the takes through `full_line`, the clients by
