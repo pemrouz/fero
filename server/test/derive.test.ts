@@ -1,7 +1,7 @@
 // R4a (server/derive/DESIGN.md 6.4): `derive()` on a server's main thread, on the scripted line.
 // The seams it finds there: the source's id from kind 10, fresh sub numbers and a close for call
-// 3, R2's reads over call 6 in forms 1, 3 and 5, a wait for the next take, a listen on
-// `#groups` while a deriver runs, and a tick at each step's end. The deriver's lives themselves
+// 3, R2's reads over call 6 in forms 1, 3 and 5, a wait for the next take (no listen: a notice
+// wakes the main thread anyway), and a tick at each step's start. The deriver's lives themselves
 // are R3's (loop.test.ts); the world runs them whole from R4b.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -227,7 +227,7 @@ test('the next take settles at the end of a turn whose takes gave bytes; each st
   })
 })
 
-test('derive() refuses what is not a server handle, and a life with no client; it opens #groups and listens there while it runs (picks 2, 5)', async () => {
+test('derive() refuses what is not a server handle, and a life with no client; it opens #groups and never listens there (picks 2, 5)', async () => {
   await withMain(async (line, m) => {
     const orders = await handle(line, m, 'orders', 1)
     const totals = await handle(line, m, 'totals', 2)
@@ -241,19 +241,16 @@ test('derive() refuses what is not a server handle, and a life with no client; i
     const run = derive(orders, totals, fn, { name: 'by-day' })
     const groups = m.number(GROUPS)
     assert.ok(groups !== undefined, '#groups opened')
-    assert.deepEqual(line.calls.filter((c) => c.call === 'listen'), [{ call: 'listen', res: groups, on: true, fields: null }])
     await settle()
     const marks = line.calls.find((c) => c.call === 'read')
     assert.deepEqual(marks, { call: 'read', res: 2, q: { form: 'marks', name: Number(namePart('by-day')) } }, 'the start reads the target\'s marks')
-    // A second deriver: one listen.
     const two = derive(orders, totals, fn, { name: 'other' })
-    assert.equal(line.calls.filter((c) => c.call === 'listen').length, 1)
     await run.stop()
-    await settle()
-    assert.equal(line.calls.filter((c) => c.call === 'listen').length, 1, 'still one deriver runs')
     await two.stop()
     await settle()
-    assert.deepEqual(line.calls.filter((c) => c.call === 'listen').at(-1), { call: 'listen', res: groups, on: false, fields: null })
+    // A notice wakes the main thread whether or not something listens, so no deriver listens
+    // (pick 5, amended before R4b): a listen would make each notice carry its row's bytes.
+    assert.deepEqual(line.calls.filter((c) => c.call === 'listen'), [])
   })
   await withMain(async (line, m) => {
     const orders = await handle(line, m, 'orders', 1)
@@ -420,7 +417,7 @@ test('a deriver\'s life runs whole through the main thread, every line call insi
     await run.stop()
     await settle()
     inStep = false
-    assert.deepEqual(line.calls.filter((c) => c.call === 'listen').at(-1), { call: 'listen', res: groupsNo(), on: false, fields: null })
+    assert.deepEqual(line.calls.filter((c) => c.call === 'listen'), [])
     assert.equal(m.ticking, 0, 'its ticker is gone')
     assert.equal(line.calls.filter((c) => c.call === 'close').length, 0, 'the app\'s handles still hold both')
     inStep = true
