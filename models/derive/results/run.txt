@@ -1,0 +1,27 @@
+ok Derive d-short: pass (want pass); 2856699 generated, 680328 distinct; depth 38; 53 s
+ok Derive d-two: pass (want pass); 4525048 generated, 1067004 distinct; depth 40; 84 s
+ok Derive d-bare: pass (want pass); 1261368 generated, 309196 distinct; depth 39; 21 s
+ok Derive d-refuse: pass (want pass); 3606525 generated, 853294 distinct; depth 40; 50 s
+ok Derive d-tail: pass (want pass); 7233369 generated, 1816284 distinct; depth 41; 106 s
+ok Derive d-drop: pass (want pass); 2311518 generated, 573184 distinct; depth 40; 38 s
+ok Derive d-cut: pass (want pass); 3217351 generated, 686846 distinct; depth 40; 41 s
+ok Derive d-tail-gc: pass (want pass); 13057 generated, 4424 distinct; depth 37; 2 s
+ok Derive d-twice: pass (want pass); 33738427 generated, 6541920 distinct; depth 37; 543 s
+ok Derive d-lag: pass (want pass); 2859571 generated, 680328 distinct; depth 38; 50 s
+ok Derive d-lag-two: pass (want pass); 33741223 generated, 6541920 distinct; depth 37; 521 s
+ok Derive reach-jump: violated (want violated); 163679 generated, 61848 distinct; depth 25; 5 s; NotJump fails
+ok Derive reach-stop: violated (want violated); 280 generated, 143 distinct; depth 8; 1 s; NotStop fails
+ok Derive reach-fail: violated (want violated); 59 generated, 44 distinct; depth 12; 1 s; NotFail fails
+ok Derive reach-drop: violated (want violated); 102 generated, 66 distinct; depth 12; 2 s; NotDrop fails
+ok Derive reach-both: violated (want violated); 384 generated, 201 distinct; depth 11; 0 s; NotBoth fails
+ok Derive reach-goal: violated (want violated); 1570 generated, 840 distinct; depth 16; 2 s; NotGoal fails
+ok Derive v-joins-first: violated (want violated); 14536 generated, 6282 distinct; depth 19; 2 s; Lost fails
+ok Derive v-no-barrier: violated (want violated); 7914 generated, 3786 distinct; depth 20; 2 s; Lost fails
+ok Derive v-cursor-r: violated (want violated); 7941 generated, 3713 distinct; depth 21; 2 s; Lost fails
+ok Derive v-refuse-unlogged: violated (want violated); 53078 generated, 21305 distinct; depth 24; 3 s; Stand fails
+ok Derive v-lag-stale: violated (want violated); 136792 generated, 51325 distinct; depth 25; 5 s; NoStop fails
+ok Derive d-tail-gc3: pass (want pass); The number of states generated: 2542498; depth -; 151 s
+ok Derive d-twice-tail: pass (want pass); The number of states generated: 3119523; depth -; 169 s
+ok Derive w-derive: pass (want pass); The number of states generated: 3457976; depth -; 289 s
+ok Derive w-derive-cut: pass (want pass); The number of states generated: 2972929; depth -; 174 s
+ok derive model

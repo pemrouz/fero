@@ -1,0 +1,1187 @@
+[
+ {
+  "id": "m01",
+  "rule": "number.write",
+  "note": "a record's writes to one slot share one number",
+  "caught": true,
+  "by": "DONE fails (a deadlock) (d-two)",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "pass",
+    "what": "",
+    "secs": 1
+   },
+   {
+    "bound": "d-bare",
+    "verdict": "pass",
+    "what": "",
+    "secs": 18
+   },
+   {
+    "bound": "d-drop",
+    "verdict": "pass",
+    "what": "",
+    "secs": 36
+   },
+   {
+    "bound": "d-cut",
+    "verdict": "pass",
+    "what": "",
+    "secs": 35
+   },
+   {
+    "bound": "d-lag",
+    "verdict": "pass",
+    "what": "",
+    "secs": 40
+   },
+   {
+    "bound": "d-short",
+    "verdict": "pass",
+    "what": "",
+    "secs": 44
+   },
+   {
+    "bound": "d-refuse",
+    "verdict": "pass",
+    "what": "",
+    "secs": 47
+   },
+   {
+    "bound": "d-two",
+    "verdict": "violated",
+    "what": "DONE fails (a deadlock)",
+    "secs": 2
+   }
+  ]
+ },
+ {
+  "id": "m02",
+  "rule": "number.chain",
+  "note": "a send's first number is chained to nothing, not to the life's last number at the slot",
+  "caught": true,
+  "by": "Invariant Handled is violated. (d-drop)",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "pass",
+    "what": "",
+    "secs": 1
+   },
+   {
+    "bound": "d-bare",
+    "verdict": "pass",
+    "what": "",
+    "secs": 16
+   },
+   {
+    "bound": "d-drop",
+    "verdict": "violated",
+    "what": "Invariant Handled is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m03",
+  "rule": "number.before",
+  "note": "a copy carries no number before",
+  "caught": true,
+  "by": "Invariant Handled is violated. (d-drop)",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "pass",
+    "what": "",
+    "secs": 1
+   },
+   {
+    "bound": "d-bare",
+    "verdict": "pass",
+    "what": "",
+    "secs": 17
+   },
+   {
+    "bound": "d-drop",
+    "verdict": "violated",
+    "what": "Invariant Handled is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m04",
+  "rule": "joined.home",
+  "note": "J leaves out Q's join",
+  "caught": true,
+  "by": "Invariant Lost is violated. (d-drop)",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "pass",
+    "what": "",
+    "secs": 1
+   },
+   {
+    "bound": "d-bare",
+    "verdict": "pass",
+    "what": "",
+    "secs": 34
+   },
+   {
+    "bound": "d-drop",
+    "verdict": "violated",
+    "what": "Invariant Lost is violated.",
+    "secs": 2
+   }
+  ]
+ },
+ {
+  "id": "m05",
+  "rule": "marks.lowest",
+  "note": "the cursor comes from the highest mark, not the lowest",
+  "caught": true,
+  "by": "Invariant Lost is violated. (d-bare)",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "pass",
+    "what": "",
+    "secs": 2
+   },
+   {
+    "bound": "d-bare",
+    "verdict": "violated",
+    "what": "Invariant Lost is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m06",
+  "rule": "cursor.again",
+  "note": "the cursor is r, so record r counts as run (E-61's K09)",
+  "caught": true,
+  "by": "Invariant NoStop is violated. (d-bare)",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "pass",
+    "what": "",
+    "secs": 1
+   },
+   {
+    "bound": "d-bare",
+    "verdict": "violated",
+    "what": "Invariant NoStop is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m07",
+  "rule": "marks.applied",
+  "note": "the marks are read with the uncommitted tail (srchi-marks.14)",
+  "caught": true,
+  "by": "Invariant NoStop is violated. (d-tail)",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "pass",
+    "what": "",
+    "secs": 1
+   },
+   {
+    "bound": "d-bare",
+    "verdict": "pass",
+    "what": "",
+    "secs": 19
+   },
+   {
+    "bound": "d-drop",
+    "verdict": "pass",
+    "what": "",
+    "secs": 40
+   },
+   {
+    "bound": "d-cut",
+    "verdict": "pass",
+    "what": "",
+    "secs": 40
+   },
+   {
+    "bound": "d-lag",
+    "verdict": "pass",
+    "what": "",
+    "secs": 133
+   },
+   {
+    "bound": "d-short",
+    "verdict": "pass",
+    "what": "",
+    "secs": 37
+   },
+   {
+    "bound": "d-refuse",
+    "verdict": "pass",
+    "what": "",
+    "secs": 44
+   },
+   {
+    "bound": "d-two",
+    "verdict": "pass",
+    "what": "",
+    "secs": 65
+   },
+   {
+    "bound": "d-tail",
+    "verdict": "violated",
+    "what": "Invariant NoStop is violated.",
+    "secs": 4
+   }
+  ]
+ },
+ {
+  "id": "m08",
+  "rule": "marks.kept",
+  "note": "the marks are read again after J, at the barrier, not kept from before the home row",
+  "caught": true,
+  "by": "Invariant Lost is violated. (d-twice)",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "pass",
+    "what": "",
+    "secs": 1
+   },
+   {
+    "bound": "d-bare",
+    "verdict": "pass",
+    "what": "",
+    "secs": 18
+   },
+   {
+    "bound": "d-drop",
+    "verdict": "pass",
+    "what": "",
+    "secs": 33
+   },
+   {
+    "bound": "d-cut",
+    "verdict": "pass",
+    "what": "",
+    "secs": 45
+   },
+   {
+    "bound": "d-lag",
+    "verdict": "pass",
+    "what": "",
+    "secs": 129
+   },
+   {
+    "bound": "d-short",
+    "verdict": "pass",
+    "what": "",
+    "secs": 41
+   },
+   {
+    "bound": "d-refuse",
+    "verdict": "pass",
+    "what": "",
+    "secs": 50
+   },
+   {
+    "bound": "d-two",
+    "verdict": "pass",
+    "what": "",
+    "secs": 80
+   },
+   {
+    "bound": "d-tail",
+    "verdict": "pass",
+    "what": "",
+    "secs": 91
+   },
+   {
+    "bound": "d-twice",
+    "verdict": "violated",
+    "what": "Invariant Lost is violated.",
+    "secs": 2
+   }
+  ]
+ },
+ {
+  "id": "m09",
+  "rule": "home.commit",
+  "note": "the barrier does not wait for the home row's commit",
+  "caught": true,
+  "by": "Invariant Lost is violated. (d-bare)",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "pass",
+    "what": "",
+    "secs": 15
+   },
+   {
+    "bound": "d-bare",
+    "verdict": "violated",
+    "what": "Invariant Lost is violated.",
+    "secs": 2
+   }
+  ]
+ },
+ {
+  "id": "m10",
+  "rule": "barrier.wait",
+  "note": "J may be read one entry before the home row. *After its run:* that read leaves out the home row alone, which holds no join, so it is the design's read, and it stays here, not caught; m28 is what it meant",
+  "caught": false,
+  "by": "",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "pass",
+    "what": "",
+    "secs": 1
+   },
+   {
+    "bound": "d-bare",
+    "verdict": "pass",
+    "what": "",
+    "secs": 18
+   },
+   {
+    "bound": "d-drop",
+    "verdict": "pass",
+    "what": "",
+    "secs": 33
+   },
+   {
+    "bound": "d-cut",
+    "verdict": "pass",
+    "what": "",
+    "secs": 35
+   },
+   {
+    "bound": "d-lag",
+    "verdict": "pass",
+    "what": "",
+    "secs": 41
+   },
+   {
+    "bound": "d-short",
+    "verdict": "pass",
+    "what": "",
+    "secs": 45
+   },
+   {
+    "bound": "d-refuse",
+    "verdict": "pass",
+    "what": "",
+    "secs": 51
+   },
+   {
+    "bound": "d-two",
+    "verdict": "pass",
+    "what": "",
+    "secs": 68
+   },
+   {
+    "bound": "d-tail",
+    "verdict": "pass",
+    "what": "",
+    "secs": 90
+   },
+   {
+    "bound": "d-twice",
+    "verdict": "pass",
+    "what": "",
+    "secs": 420
+   },
+   {
+    "bound": "reach-jump",
+    "verdict": "violated",
+    "what": "Invariant NotJump is violated.",
+    "secs": 4
+   },
+   {
+    "bound": "reach-stop",
+    "verdict": "violated",
+    "what": "Invariant NotStop is violated.",
+    "secs": 0
+   },
+   {
+    "bound": "reach-fail",
+    "verdict": "violated",
+    "what": "Invariant NotFail is violated.",
+    "secs": 0
+   },
+   {
+    "bound": "reach-drop",
+    "verdict": "violated",
+    "what": "Invariant NotDrop is violated.",
+    "secs": 0
+   },
+   {
+    "bound": "reach-both",
+    "verdict": "violated",
+    "what": "Invariant NotBoth is violated.",
+    "secs": 0
+   },
+   {
+    "bound": "reach-goal",
+    "verdict": "violated",
+    "what": "Invariant NotGoal is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m11",
+  "rule": "record.joined",
+  "note": "the next record runs before the last one's joins are answered",
+  "caught": true,
+  "by": "DONE fails (a deadlock) (d-tail-gc)",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "violated",
+    "what": "DONE fails (a deadlock)",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m12",
+  "rule": "join.bare",
+  "note": "a join's bare mark names the record that needed the join, not the one before",
+  "caught": true,
+  "by": "Invariant Handled is violated. (d-tail-gc)",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "violated",
+    "what": "Invariant Handled is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m13",
+  "rule": "join.commit",
+  "note": "a slot's writes go once its join is appended, before it commits. *After its first run:* no bound then caught it, since with two records a cursor cannot pass the record that joined; d-tail-gc3, written after, has three",
+  "caught": true,
+  "by": "Invariant Lost is violated. (d-tail-gc3)",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "pass",
+    "what": "",
+    "secs": 3
+   },
+   {
+    "bound": "d-bare",
+    "verdict": "pass",
+    "what": "",
+    "secs": 22
+   },
+   {
+    "bound": "d-drop",
+    "verdict": "pass",
+    "what": "",
+    "secs": 39
+   },
+   {
+    "bound": "d-cut",
+    "verdict": "pass",
+    "what": "",
+    "secs": 46
+   },
+   {
+    "bound": "d-lag",
+    "verdict": "pass",
+    "what": "",
+    "secs": 51
+   },
+   {
+    "bound": "d-short",
+    "verdict": "pass",
+    "what": "",
+    "secs": 50
+   },
+   {
+    "bound": "d-refuse",
+    "verdict": "pass",
+    "what": "",
+    "secs": 61
+   },
+   {
+    "bound": "d-two",
+    "verdict": "pass",
+    "what": "",
+    "secs": 87
+   },
+   {
+    "bound": "d-tail",
+    "verdict": "pass",
+    "what": "",
+    "secs": 109
+   },
+   {
+    "bound": "d-tail-gc3",
+    "verdict": "violated",
+    "what": "Invariant Lost is violated.",
+    "secs": 4
+   }
+  ]
+ },
+ {
+  "id": "m14",
+  "rule": "bare.after",
+  "note": "a bare mark pass goes before the record's joins are answered",
+  "caught": true,
+  "by": "Invariant NoStop is violated. (d-bare)",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "pass",
+    "what": "",
+    "secs": 6
+   },
+   {
+    "bound": "d-bare",
+    "verdict": "violated",
+    "what": "Invariant NoStop is violated.",
+    "secs": 2
+   }
+  ]
+ },
+ {
+  "id": "m15",
+  "rule": "fail.end",
+  "note": "a life whose copies are spent never ends",
+  "caught": true,
+  "by": "DONE fails (a deadlock) (d-tail-gc)",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "violated",
+    "what": "DONE fails (a deadlock)",
+    "secs": 0
+   }
+  ]
+ },
+ {
+  "id": "m16",
+  "rule": "expire.when",
+  "note": "a life one record below the floor neither runs nor ends",
+  "caught": true,
+  "by": "DONE fails (a deadlock) (d-cut)",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "pass",
+    "what": "",
+    "secs": 2
+   },
+   {
+    "bound": "d-bare",
+    "verdict": "pass",
+    "what": "",
+    "secs": 20
+   },
+   {
+    "bound": "d-drop",
+    "verdict": "pass",
+    "what": "",
+    "secs": 36
+   },
+   {
+    "bound": "d-cut",
+    "verdict": "violated",
+    "what": "DONE fails (a deadlock)",
+    "secs": 0
+   }
+  ]
+ },
+ {
+  "id": "m17",
+  "rule": "expire.read",
+  "note": "the marks are not read again at `expired` (derive-loop.6)",
+  "caught": true,
+  "by": "Invariant NoStop is violated. (d-bare)",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "pass",
+    "what": "",
+    "secs": 2
+   },
+   {
+    "bound": "d-bare",
+    "verdict": "violated",
+    "what": "Invariant NoStop is violated.",
+    "secs": 3
+   }
+  ]
+ },
+ {
+  "id": "m18",
+  "rule": "expire.jump",
+  "note": "a life whose marks read again are exactly at the floor stops",
+  "caught": true,
+  "by": "Invariant NoStop is violated. (d-bare)",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "pass",
+    "what": "",
+    "secs": 2
+   },
+   {
+    "bound": "d-bare",
+    "verdict": "violated",
+    "what": "Invariant NoStop is violated.",
+    "secs": 3
+   }
+  ]
+ },
+ {
+  "id": "m19",
+  "rule": "expire.new",
+  "note": "no jump: a life told `expired` always stops",
+  "caught": true,
+  "by": "Invariant NoStop is violated. (d-bare)",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "pass",
+    "what": "",
+    "secs": 1
+   },
+   {
+    "bound": "d-bare",
+    "verdict": "violated",
+    "what": "Invariant NoStop is violated.",
+    "secs": 3
+   }
+  ]
+ },
+ {
+  "id": "m20",
+  "rule": "expire.caught",
+  "note": "at `expired` the marks are read from a copy that may lag",
+  "caught": true,
+  "by": "Invariant NoStop is violated. (d-lag)",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "pass",
+    "what": "",
+    "secs": 1
+   },
+   {
+    "bound": "d-bare",
+    "verdict": "pass",
+    "what": "",
+    "secs": 21
+   },
+   {
+    "bound": "d-drop",
+    "verdict": "pass",
+    "what": "",
+    "secs": 35
+   },
+   {
+    "bound": "d-cut",
+    "verdict": "pass",
+    "what": "",
+    "secs": 47
+   },
+   {
+    "bound": "d-lag",
+    "verdict": "violated",
+    "what": "Invariant NoStop is violated.",
+    "secs": 7
+   }
+  ]
+ },
+ {
+  "id": "m21",
+  "rule": "read.logend",
+  "note": "the leader judges against its committed log, not its log's end",
+  "caught": true,
+  "by": "Invariant Once is violated. (d-tail)",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "pass",
+    "what": "",
+    "secs": 2
+   },
+   {
+    "bound": "d-bare",
+    "verdict": "pass",
+    "what": "",
+    "secs": 28
+   },
+   {
+    "bound": "d-drop",
+    "verdict": "pass",
+    "what": "",
+    "secs": 49
+   },
+   {
+    "bound": "d-cut",
+    "verdict": "pass",
+    "what": "",
+    "secs": 53
+   },
+   {
+    "bound": "d-lag",
+    "verdict": "pass",
+    "what": "",
+    "secs": 61
+   },
+   {
+    "bound": "d-short",
+    "verdict": "pass",
+    "what": "",
+    "secs": 59
+   },
+   {
+    "bound": "d-refuse",
+    "verdict": "pass",
+    "what": "",
+    "secs": 63
+   },
+   {
+    "bound": "d-two",
+    "verdict": "pass",
+    "what": "",
+    "secs": 106
+   },
+   {
+    "bound": "d-tail",
+    "verdict": "violated",
+    "what": "Invariant Once is violated.",
+    "secs": 3
+   }
+  ]
+ },
+ {
+  "id": "m22",
+  "rule": "take.rule",
+  "note": "a copy is taken whatever its number before",
+  "caught": true,
+  "by": "Invariant Handled is violated. (d-drop)",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "pass",
+    "what": "",
+    "secs": 2
+   },
+   {
+    "bound": "d-bare",
+    "verdict": "pass",
+    "what": "",
+    "secs": 26
+   },
+   {
+    "bound": "d-drop",
+    "verdict": "violated",
+    "what": "Invariant Handled is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m23",
+  "rule": "take.rule",
+  "note": "a copy at the high mark is taken again",
+  "caught": true,
+  "by": "Invariant Once is violated. (d-tail-gc)",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "violated",
+    "what": "Invariant Once is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m24",
+  "rule": "refuse.first",
+  "note": "a refusal on the row is never logged",
+  "caught": true,
+  "by": "Invariant Stand is violated. (d-refuse)",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "pass",
+    "what": "",
+    "secs": 2
+   },
+   {
+    "bound": "d-bare",
+    "verdict": "pass",
+    "what": "",
+    "secs": 29
+   },
+   {
+    "bound": "d-drop",
+    "verdict": "pass",
+    "what": "",
+    "secs": 53
+   },
+   {
+    "bound": "d-cut",
+    "verdict": "pass",
+    "what": "",
+    "secs": 61
+   },
+   {
+    "bound": "d-lag",
+    "verdict": "pass",
+    "what": "",
+    "secs": 52
+   },
+   {
+    "bound": "d-short",
+    "verdict": "pass",
+    "what": "",
+    "secs": 46
+   },
+   {
+    "bound": "d-refuse",
+    "verdict": "violated",
+    "what": "Invariant Stand is violated.",
+    "secs": 2
+   }
+  ]
+ },
+ {
+  "id": "m25",
+  "rule": "answer.commit",
+  "note": "the issuer learns a take when it is appended, not when it commits",
+  "caught": true,
+  "by": "DONE fails (a deadlock) (d-tail)",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "pass",
+    "what": "",
+    "secs": 2
+   },
+   {
+    "bound": "d-bare",
+    "verdict": "pass",
+    "what": "",
+    "secs": 20
+   },
+   {
+    "bound": "d-drop",
+    "verdict": "pass",
+    "what": "",
+    "secs": 38
+   },
+   {
+    "bound": "d-cut",
+    "verdict": "pass",
+    "what": "",
+    "secs": 40
+   },
+   {
+    "bound": "d-lag",
+    "verdict": "pass",
+    "what": "",
+    "secs": 45
+   },
+   {
+    "bound": "d-short",
+    "verdict": "pass",
+    "what": "",
+    "secs": 44
+   },
+   {
+    "bound": "d-refuse",
+    "verdict": "pass",
+    "what": "",
+    "secs": 52
+   },
+   {
+    "bound": "d-two",
+    "verdict": "pass",
+    "what": "",
+    "secs": 76
+   },
+   {
+    "bound": "d-tail",
+    "verdict": "violated",
+    "what": "DONE fails (a deadlock)",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m26",
+  "rule": "repeat.commit",
+  "note": "a repeat is answered before the high mark's entry commits",
+  "caught": true,
+  "by": "Invariant Answer is violated. (d-tail)",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "pass",
+    "what": "",
+    "secs": 1
+   },
+   {
+    "bound": "d-bare",
+    "verdict": "pass",
+    "what": "",
+    "secs": 17
+   },
+   {
+    "bound": "d-drop",
+    "verdict": "pass",
+    "what": "",
+    "secs": 32
+   },
+   {
+    "bound": "d-cut",
+    "verdict": "pass",
+    "what": "",
+    "secs": 33
+   },
+   {
+    "bound": "d-lag",
+    "verdict": "pass",
+    "what": "",
+    "secs": 37
+   },
+   {
+    "bound": "d-short",
+    "verdict": "pass",
+    "what": "",
+    "secs": 39
+   },
+   {
+    "bound": "d-refuse",
+    "verdict": "pass",
+    "what": "",
+    "secs": 48
+   },
+   {
+    "bound": "d-two",
+    "verdict": "pass",
+    "what": "",
+    "secs": 66
+   },
+   {
+    "bound": "d-tail",
+    "verdict": "violated",
+    "what": "Invariant Answer is violated.",
+    "secs": 2
+   }
+  ]
+ },
+ {
+  "id": "m27",
+  "rule": "repeat.kept",
+  "note": "every repeat is told the kept answer, also where its number has no entry",
+  "caught": true,
+  "by": "Invariant Answer is violated. (d-tail-gc)",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "violated",
+    "what": "Invariant Answer is violated.",
+    "secs": 1
+   }
+  ]
+ },
+ {
+  "id": "m28",
+  "rule": "barrier.wait",
+  "note": "J may be read without the entry just before the home row (m10 as meant)",
+  "caught": true,
+  "by": "Invariant Lost is violated. (d-drop)",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "pass",
+    "what": "",
+    "secs": 2
+   },
+   {
+    "bound": "d-bare",
+    "verdict": "pass",
+    "what": "",
+    "secs": 51
+   },
+   {
+    "bound": "d-drop",
+    "verdict": "violated",
+    "what": "Invariant Lost is violated.",
+    "secs": 2
+   }
+  ]
+ },
+ {
+  "id": "m29",
+  "rule": "marks.first",
+  "note": "no marks read at a life's start, so every life starts at record 1, and after a cut a jump starts a life that expires again",
+  "caught": true,
+  "by": "Invariant Ends is violated. (d-bare)",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "pass",
+    "what": "",
+    "secs": 1
+   },
+   {
+    "bound": "d-bare",
+    "verdict": "violated",
+    "what": "Invariant Ends is violated.",
+    "secs": 7
+   }
+  ]
+ },
+ {
+  "id": "x02",
+  "rule": "bare.idle",
+  "note": "bare marks go to the slots the record wrote too, chained after its writes",
+  "caught": false,
+  "by": "TIMEOUT on d-drop",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "pass",
+    "what": "",
+    "secs": 2
+   },
+   {
+    "bound": "d-bare",
+    "verdict": "pass",
+    "what": "",
+    "secs": 137
+   },
+   {
+    "bound": "d-drop",
+    "verdict": "error",
+    "what": "TIMEOUT",
+    "secs": 1800
+   }
+  ]
+ },
+ {
+  "id": "x03",
+  "rule": "barrier.wait",
+  "note": "J is read at the commit point, a copy that does not lag",
+  "caught": false,
+  "by": "",
+  "runs": [
+   {
+    "bound": "d-tail-gc",
+    "verdict": "pass",
+    "what": "",
+    "secs": 2
+   },
+   {
+    "bound": "d-bare",
+    "verdict": "pass",
+    "what": "",
+    "secs": 22
+   },
+   {
+    "bound": "d-drop",
+    "verdict": "pass",
+    "what": "",
+    "secs": 41
+   },
+   {
+    "bound": "d-cut",
+    "verdict": "pass",
+    "what": "",
+    "secs": 41
+   },
+   {
+    "bound": "d-lag",
+    "verdict": "pass",
+    "what": "",
+    "secs": 45
+   },
+   {
+    "bound": "d-short",
+    "verdict": "pass",
+    "what": "",
+    "secs": 50
+   },
+   {
+    "bound": "d-refuse",
+    "verdict": "pass",
+    "what": "",
+    "secs": 52
+   },
+   {
+    "bound": "d-two",
+    "verdict": "pass",
+    "what": "",
+    "secs": 80
+   },
+   {
+    "bound": "d-tail",
+    "verdict": "pass",
+    "what": "",
+    "secs": 109
+   },
+   {
+    "bound": "d-twice",
+    "verdict": "pass",
+    "what": "",
+    "secs": 502
+   },
+   {
+    "bound": "reach-jump",
+    "verdict": "violated",
+    "what": "Invariant NotJump is violated.",
+    "secs": 5
+   },
+   {
+    "bound": "reach-stop",
+    "verdict": "violated",
+    "what": "Invariant NotStop is violated.",
+    "secs": 0
+   },
+   {
+    "bound": "reach-fail",
+    "verdict": "violated",
+    "what": "Invariant NotFail is violated.",
+    "secs": 0
+   },
+   {
+    "bound": "reach-drop",
+    "verdict": "violated",
+    "what": "Invariant NotDrop is violated.",
+    "secs": 0
+   },
+   {
+    "bound": "reach-both",
+    "verdict": "violated",
+    "what": "Invariant NotBoth is violated.",
+    "secs": 0
+   },
+   {
+    "bound": "reach-goal",
+    "verdict": "violated",
+    "what": "Invariant NotGoal is violated.",
+    "secs": 1
+   }
+  ]
+ }
+]
