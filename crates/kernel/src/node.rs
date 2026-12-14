@@ -408,11 +408,12 @@ pub struct Node {
     /// What each link was handed, and where `flow`'s bytes lie in it.
     pub(crate) outs: BTreeMap<u32, Out>,
     /// The open fresh points, by number; the next number, from 1; the
-    /// kind 12 items waiting for a take, in the order their points ended;
-    /// and how long a point may wait (since S5c).
+    /// points ended and not yet gathered by a take, in the order they
+    /// ended, each its resource's number, its own and whether it was
+    /// reached; and how long a point may wait (since S5c).
     pub(crate) points: BTreeMap<u64, Point>,
     pub(crate) point_next: u64,
-    pub(crate) ended: Vec<u8>,
+    pub(crate) ended: Vec<(u64, u64, bool)>,
     pub(crate) fresh_ms: u64,
 }
 

@@ -558,8 +558,9 @@ impl Node {
         // Kind 12: the fresh points ended, in the order they ended (since
         // S5c), after the answers, so each entry's notices up to a read
         // index came first.
-        items.extend_from_slice(&self.ended);
-        self.ended.clear();
+        for (_, point, reached) in core::mem::take(&mut self.ended) {
+            crate::fresh::ended_item(&mut items, point, reached);
+        }
         self.gather_local(&mut items);
         for (&number, r) in &mut self.resources {
             if !r.ready() {

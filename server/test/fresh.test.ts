@@ -1,8 +1,8 @@
 // J-fresh (server/DESIGN.md 2.13, as built at S5c, pick 7): the main thread's half of a fresh
 // point, on a scripted line. `Main.point` makes call 9 on the resource's number and gives a
 // promise a take's kind 12 settles, true for reached and false for not; a close of the resource
-// settles its points false and a later kind 12 for one is passed over; a kind 12 for a point
-// never asked throws, as Node's fault; and the take's reader reads kind 12 strictly.
+// settles its points false and one later kind 12 for each is passed over; a kind 12 for a point
+// never asked or ended before throws, as Node's fault; and the take's reader reads kind 12 strictly.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Main, useMain } from '../main.ts'
@@ -54,6 +54,23 @@ test('a close settles its points not reached, and a later kind 12 for one is pas
     assert.equal(await outcome(a), false)
     line.takes.push(take([FRESH, freshEnded(1, true)]))
     assert.doesNotThrow(() => { m.turn() })
+  })
+})
+
+test('a kind 12 given twice is Node\'s fault, and so is a second one after a close', async () => {
+  await withOpen(async (line, m) => {
+    const a = m.point('orders')
+    line.takes.push(take([FRESH, freshEnded(1, true)]))
+    m.turn()
+    assert.equal(await outcome(a), true)
+    line.takes.push(take([FRESH, freshEnded(1, true)]))
+    assert.throws(() => { m.turn() }, /fresh point 1 ended, which had ended before/)
+  })
+  await withOpen(async (line, m) => {
+    m.point('orders')
+    m.close('orders')
+    line.takes.push(take([FRESH, freshEnded(1, false)], [FRESH, freshEnded(1, false)]))
+    assert.throws(() => { m.turn() }, /fresh point 1 ended, which had ended before/)
   })
 })
 

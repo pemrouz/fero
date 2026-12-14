@@ -12,7 +12,8 @@
 //! fact and each `Apply`. A point still open at the first `Tick` at or past
 //! its call's time plus `fresh_ms` ends not reached; a point asked before
 //! the life's first tick is timed from that tick. A close drops the
-//! resource's points with no item.
+//! resource's points with no item, those ended and not yet gathered by a
+//! take among them.
 
 use alloc::vec::Vec;
 
@@ -53,7 +54,7 @@ impl Node {
         );
         self.point_next += 1;
         if r.groups.iter().any(|h| h.leader.is_none()) {
-            self.end_point(point, false);
+            self.ended.push((number, point, false));
             return point;
         }
         let at = self.ticked.then_some(self.now);
@@ -98,7 +99,7 @@ impl Node {
         }
         for n in done {
             self.points.remove(&n);
-            self.end_point(n, true);
+            self.ended.push((number, n, true));
         }
     }
 
@@ -116,22 +117,25 @@ impl Node {
             .map(|(&n, _)| n)
             .collect();
         for n in due {
-            self.points.remove(&n);
-            self.end_point(n, false);
+            if let Some(p) = self.points.remove(&n) {
+                self.ended.push((p.resource, n, false));
+            }
         }
     }
 
-    /// A close: the resource's points go, with no item.
+    /// A close: the resource's points go, with no item, those ended but
+    /// not yet gathered too (SHAPES 10.3, kind 12).
     pub(crate) fn fresh_closed(&mut self, number: u64) {
         self.points.retain(|_, p| p.resource != number);
+        self.ended.retain(|&(r, _, _)| r != number);
     }
+}
 
-    /// Queues a point's kind 12 item for the next take: its number, then 0
-    /// for reached or 1 for not.
-    fn end_point(&mut self, point: u64, reached: bool) {
-        item(&mut self.ended, FRESH_ENDED, |b| {
-            put_varint(b, point);
-            b.push(u8::from(!reached));
-        });
-    }
+/// A point's kind 12 item, at a take's gathering: its number, then 0 for
+/// reached or 1 for not.
+pub(crate) fn ended_item(items: &mut Vec<u8>, point: u64, reached: bool) {
+    item(items, FRESH_ENDED, |b| {
+        put_varint(b, point);
+        b.push(u8::from(!reached));
+    });
 }

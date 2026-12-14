@@ -159,6 +159,8 @@ export class Main {
   /** Each fresh point open, by number: its resource's name and its promise's settle; the last number (S5c). */
   readonly #points = new Map<number, { name: string, settle: (reached: boolean) => void }>()
   #pointsMade = 0
+  /** The points a close settled: one kind 12 for each may still come, from a take gathered before the close. */
+  readonly #pointsClosed = new Set<number>()
   /** Who waits for the next turn whose takes gave bytes (R4a pick 4). */
   #takers: (() => void)[] = []
   /** What each step's `begin()` ticks with the step's time: each deriver's runner. */
@@ -368,11 +370,12 @@ export class Main {
         return
       }
       case FRESH: {
-        // A point of a resource this life closed was settled at the close (2.13, pick 7).
+        // A point of a resource this life closed was settled at the close (2.13, pick 7); any
+        // other point not open was never asked, or has ended before.
         const p = this.#points.get(it.point)
         if (p === undefined) {
-          if (it.point > this.#pointsMade) throw new Error(`fero: fresh point ${it.point} ended, which this main thread never asked`)
-          return
+          if (this.#pointsClosed.delete(it.point)) return
+          throw new Error(`fero: fresh point ${it.point} ended, which ${it.point > this.#pointsMade ? 'this main thread never asked' : 'had ended before'}`)
         }
         this.#points.delete(it.point)
         this.#reacting = true
@@ -574,6 +577,7 @@ export class Main {
     for (const [n, p] of this.#points) {
       if (p.name !== name) continue
       this.#points.delete(n)
+      this.#pointsClosed.add(n)
       p.settle(false)
     }
   }

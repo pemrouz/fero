@@ -4449,6 +4449,18 @@ fn n_fresh_a_close_drops_its_points_with_no_item() {
 }
 
 #[test]
+fn n_fresh_a_close_drops_a_point_ended_but_not_yet_taken() {
+    // A row of S5c's review: a point that ended before the close, its item
+    // not yet gathered, goes with the close too (SHAPES 10.3, kind 12).
+    let mut t = T::cluster();
+    t.fact(0, Fact::Leader { term: 1, leader: Some(1) });
+    assert_eq!(t.fresh(), (1, vec![]), "group 1 knows no leader: the point ends at once");
+    t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
+    assert_eq!(t.ended(), []);
+    t.done();
+}
+
+#[test]
 fn n_fresh_kind_12_comes_after_the_notices_of_its_entries() {
     // An entry with a batch applied in the step that reaches the point: its
     // notices go up in the same take, before kind 12.
