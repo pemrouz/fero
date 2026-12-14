@@ -308,3 +308,33 @@ fn a_term_and_vote_or_a_cut_has_its_body_under_its_checksum() {
     b[at] ^= 0x80;
     assert_eq!(journal::read(&b).map(|r| r.count), Ok(3));
 }
+
+#[test]
+fn each_header_refusal_keeps_its_own_name_in_a_journal_segment() {
+    let mut good = Vec::new();
+    put_segment(&mut good, &Segment { header: Header { epoch: 1, member: [7; 16] }, first: 1, reserve: false });
+    // A byte of the header changed, its checksum worked out again, so only that field is wrong.
+    let damaged = |at: usize| {
+        let mut b = good.clone();
+        b[at] ^= 1;
+        let crc = wire::crc::crc32(&b[..32]).to_le_bytes();
+        b[32..36].copy_from_slice(&crc);
+        b
+    };
+    let read = |b: &[u8]| Reader::new(b).journal_segment().expect_err("refused");
+    assert_eq!(read(&damaged(0)), Bad::Magic);
+    assert_eq!(read(&damaged(4)), Bad::FileKind);
+    assert_eq!(read(&damaged(5)), Bad::Version);
+    assert_eq!(read(&damaged(7)), Bad::Reserved);
+    let mut b = good.clone();
+    b[35] ^= 1;
+    assert_eq!(read(&b), Bad::HeaderCrc);
+    assert_eq!(read(&good[..20]), Bad::Field(Refused::PastEnd));
+    // A byte past the header: the reserve byte is 0 or 1, and the first chain number is not 0.
+    let mut b = good.clone();
+    b[44] = 2;
+    assert_eq!(read(&b), Bad::Reserve);
+    let mut b = good.clone();
+    b[36..44].fill(0);
+    assert_eq!(read(&b), Bad::Chain);
+}
