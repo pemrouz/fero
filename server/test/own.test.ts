@@ -81,6 +81,9 @@ const ready = (line: Script, m: Main): void => {
   answerAll(line, m, hints)
 }
 
+/** The change type of an own ask's one item, when it is a write. */
+const changeType = (o: Own): string | null => (o.ask.item?.kind === 'write' ? o.ask.item.write.change.type : null)
+
 const code = (x: unknown): string => (x instanceof FeroError ? `${x.code} ${x.outcome}` : x instanceof Error ? `error: ${x.message}` : String(x))
 
 test('a handle\'s write goes down call 1 after the open\'s hints, and its kind 9 answer resolves it (E1, E4)', async () => {
@@ -99,6 +102,7 @@ test('a handle\'s write goes down call 1 after the open\'s hints, and its kind 9
     m.finish()
     const writes = handed(line, at)
     assert.deepEqual(writes.map((o) => [o.ask.kind, o.ask.copy]), [['write', 0]])
+    assert.deepEqual(writes.map(changeType), ['update'], 'set is an update write')
     assert.deepEqual(line.calls.slice(at).filter((c) => c.call === 'handIn').length, 1, 'one hand-in a step')
     assert.equal(await outcome(w), 'waiting')
     answerAll(line, m, writes)
@@ -111,6 +115,7 @@ test('a handle\'s write goes down call 1 after the open\'s hints, and its kind 9
     m.finish()
     const removes = handed(line, next)
     assert.deepEqual(removes.map((o) => o.ask.kind), ['write'])
+    assert.deepEqual(removes.map(changeType), ['remove'], 'remove is a remove write')
     answerAll(line, m, removes)
     assert.ok(!((await outcome(r)) instanceof Error))
     assert.deepEqual(m.counts, { handIns: 3, asks: 4, answers: 4 })
