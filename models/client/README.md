@@ -229,3 +229,31 @@ The first runs found `NoTakeAfterLapse`, `NoTakeAfterTold` and `NoCommitAfterLap
 For `"group"`, one property more, fixed now: `ToldNeverLands`, a write told `lapsed` is never in `G`'s committed log, before or after it was told; and one reach goal, `ReachRefused`, a write told `lapsed`. Its `told` is the writes told `lapsed`; for the other two values it is the writes told `unknown` at a lapse, as before. `NoCommitAfterLapse` and `NoTakeAfterLapse` are still checked for `"group"`, as written.
 
 To keep the state space within reach, an answer its client can only drop is not sent: one to an ask the client has moved past, and an `unknown` to a write, which leaves the write open to go again as its timer does. This was changed after the first run of `lapse-small`, which passed two million states in its first minute; it changes no step of a client or a server, nor what any property reads.
+
+## Results of the lapse part
+
+*(checked and measured, 2026-12-14, on the cloud box, 4 cores, TLC 1.8.0; `lapse-small`, each property run alone so that one that fails does not hide the others.)*
+
+**In short: the design as written fails, and the fix the server page named does not mend it.** A lapse that has not committed is safe. A lapse applied late is not: a group can take a write of a session whose lapse has committed, even one its client was already told was `unknown`. The fix to try holds on the smallest bound. Which way to go is the owner's: [card 0015](../../spec/cards/0015-session-lapse-writes.md). The client's C7 and the server's S5b wait on it.
+
+| Property | `"none"`, as written | `"read"`, the page's change | `"group"`, the fix to try |
+|---|---|---|---|
+| `TypeOK` | holds | | holds |
+| `ConflictCommitted` | holds | | holds |
+| `UnknownCommitted` | holds | | holds |
+| `OnceEach` | holds | | holds |
+| `NoTakeAfterLapse` | **fails**, 9 states | **fails**, 10 states | fails, as it may (below) |
+| `NoTakeAfterTold` | **fails**, 13 states | **fails**, 14 states | holds |
+| `NoCommitAfterLapse` | **fails**, 10 states | **fails**, 11 states | fails, as it may (below) |
+| `ToldNeverLands` | | | holds |
+| states, depth | 926,968, 39 | | 16,290,816, 50 (14 min, 4 threads) |
+
+Each reach goal is reached in each value it applies to (1 to 18 steps): `ReachLapseLost`, `ReachNewLife`, `ReachFedUnknown`, `ReachReplay` and `ReachRenewUnknown` in all three, `ReachRefused` in `"group"`. The `"read"` column ran only the three properties that fail; the fix was framed from what they show.
+
+**The trace of `NoTakeAfterTold`, as written** (13 states). The client makes a write, and a copy goes towards `G`, whose leader is the other server. The register commits; the lapse writer lapses the session, and that commits. The client's renew meets `conflict`; the client tells the write `unknown` and takes its next session. Then `G`'s leader, whose copy of `#sessions` has applied nothing yet, reads the copy that was in flight all along, and takes it. The write lands after its client was told it might not.
+
+**With the page's change** (14 states), `G`'s leader reads `#sessions`' commit point when the copy comes, before the lapse has committed. The lapse commits, the client is told, and once `G`'s server has applied up to the point it read, it takes the write. The wait only narrows the window.
+
+**What the fix holds, and what it does not.** In `"group"`, a group whose copy has not applied the lapse still takes the session's writes (`NoTakeAfterLapse` fails), and such a write may commit after the lapse (`NoCommitAfterLapse` fails). That is the point of the fix: the client is told each such write `done`, and a write told `lapsed` never lands. `client-sessions.5`'s text, read at the commit, holds in none of the three; the card says what would keep it and why it is not offered.
+
+**Not run yet:** `lapse-main` and the planted mistakes. Both run on the model of the option the owner picks, since that model differs from these; the bar stays as written above.
