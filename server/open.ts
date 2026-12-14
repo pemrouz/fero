@@ -11,6 +11,11 @@
 // first write; `data` comes at S6. destroy() answers the handle's writes in flight `destroyed`
 // and ends the handle; the last closes the resource (`open.6`).
 //
+// `methods` (2.9, as built at S7, S7a, item 2): an object whose own values are functions, each
+// the handler of the method its key names, anything else refused `config`. A resource's table
+// is given once a life: a later open of the name that gives `methods` too is refused `config`,
+// and one that gives none joins the first.
+//
 // This is one of the three places that ask whether a world is on (the server page's wall 4),
 // and one of the two that name `binds`, the binding check.
 import { rule } from '../client/src/rule.ts'
@@ -20,6 +25,7 @@ import type { Opened, OpenOptions } from '../client/src/index.ts'
 import type { Holder } from '../client/src/client.ts'
 import { type Ack, type Handle, ended } from '../client/src/write.ts'
 import { type Main, currentMain } from './main.ts'
+import type { Handler } from './run.ts'
 
 /** The keys that make an open a server's: the client's open counts these as a server's too. */
 const SERVER_KEYS = ['listen', 'dir', 'data', 'copies', 'standbys', 'methods', 'validation', 'schema', 'rules', 'load', 'rows', 'shape']
@@ -66,6 +72,22 @@ const votersOf = (name: string, o: Readonly<Record<string, unknown>>, voters: nu
   return asked
 }
 
+/** A server's method table, checked: a copy of its handlers, none when not given, or a FeroError `config`. */
+const methodsOf = (name: string, o: Readonly<Record<string, unknown>>): Readonly<Record<string, Handler>> | null | FeroError => {
+  const given = o['methods']
+  if (given === undefined) return null
+  if (given === null || typeof given !== 'object' || Array.isArray(given)) {
+    return refused('config', name, { detail: 'methods that is not an object', hint: 'Give methods as an object of functions: { name(arg, ctx) { ... } }.' })
+  }
+  const table: Record<string, Handler> = Object.create(null)
+  for (const k of Object.keys(given)) {
+    const f = (given as Record<string, unknown>)[k]
+    if (typeof f !== 'function') return refused('config', name, { detail: `the method ${k}, which is not a function`, hint: 'Give each method as a function.' })
+    table[k] = f as Handler
+  }
+  return Object.freeze(table)
+}
+
 /** Opens `name`: as a server with a server marker, else as a client (`open.1`). */
 export const fero = (name: string, opts?: Readonly<Record<string, unknown>>): Promise<ServerOpened | Opened> => {
   if (opts !== undefined && (opts === null || typeof opts !== 'object' || Array.isArray(opts))) {
@@ -95,7 +117,13 @@ const serve = (name: string, o: Readonly<Record<string, unknown>>): Promise<Serv
   m.reacts()
   const voters = votersOf(name, o, m.founding.voters)
   if (voters instanceof FeroError) return Promise.reject(voters)
+  const table = methodsOf(name, o)
+  if (table instanceof FeroError) return Promise.reject(table)
+  if (table !== null && m.holdsMethods(name)) {
+    return Promise.reject(refused('config', name, { detail: 'methods given twice in one life', hint: 'Give a resource its methods at its first open; open it again with none.' }))
+  }
   const opened = m.open(name)
+  if (table !== null) m.giveMethods(name, table)
   // Off, the open resolves at call 8, before its groups are held and applied.
   const ready = rule('open.2', () => opened, Promise.resolve())
   return ready.then(() => handleOf(m, name))

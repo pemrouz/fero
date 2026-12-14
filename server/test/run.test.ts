@@ -1,0 +1,291 @@
+// J-run (server/DESIGN.md 5.3; 2.9, as built at S7, S7a): a call's run on a scripted line. A
+// call up (kind 2) runs its method's handler in the turn, with ctx.at on its path and ctx.data
+// the root (`methods.2`); its writes go down at the step's end as numbered changes of one
+// hand-in, outcome 0 while it runs and its end once it has settled: outcome 1 with its value, a
+// FeroError's code with the writes in an entry before it, any other throw `threw` with them
+// (`methods.10`). Each write's kind 9 ends its handle. A loss, or a later term, ends the run.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { fero, type ServerOpened } from '../open.ts'
+import { Main, useMain } from '../main.ts'
+import { ANSWERS, CALL, LEADERSHIP, OPENED } from '../items.ts'
+import type { Ctx } from '../run.ts'
+import { type Hand, type Script, answer, answerItem, callItem, leadership, opened, scripted, settle, take } from './stub.ts'
+import { Client } from '../../client/src/client.ts'
+import { CONFLICT, DONE, FeroError, UNKNOWN, refused } from '../../client/src/error.ts'
+import { slotOfStep } from '../../client/src/codec/slot.ts'
+import { versionText } from '../../client/src/codec/version.ts'
+import type { Ack } from '../../client/src/write.ts'
+
+/** A row step whose slot is in group `g` of the stub's layout, split at slot 2,048. */
+const rowOf = (g: number, from = 0): string => {
+  for (let k = from; ; k++) if ((slotOfStep(`p${k}`) >= 2048 ? 1 : 0) === g) return `p${k}`
+}
+const P0 = rowOf(0)
+const P1 = rowOf(1)
+
+/** A world, a scripted line and a main thread of three voters, around `fn`. */
+const withMain = async (fn: (line: Script, m: Main) => Promise<void>): Promise<void> => {
+  const { line, done } = scripted()
+  const m = new Main({ founding: { voters: 3 }, print: () => {}, client: (o) => new Client({ ...o, project: 'shop' }) })
+  useMain(m)
+  try {
+    await fn(line, m)
+  } finally {
+    useMain(null)
+    done()
+  }
+}
+
+/** What a promise came to, once the microtasks have run: its value, its error, or 'waiting'. */
+const outcome = async <T>(p: PromiseLike<T>): Promise<T | Error | 'waiting'> => {
+  let out: T | Error | 'waiting' = 'waiting'
+  Promise.resolve(p).then((v) => { out = v }, (e: unknown) => { out = e instanceof Error ? e : new Error(String(e)) })
+  await settle()
+  return out
+}
+
+const code = (x: unknown): string => (x instanceof FeroError ? `${x.code} ${x.outcome}` : x instanceof Error ? `error: ${x.message}` : String(x))
+
+/** `orders` opened with `methods`, held, and its group `g` led in term 1. */
+const open = async (line: Script, m: Main, methods: unknown, g = 0): Promise<ServerOpened> => {
+  const p = fero('orders', { server: true, ...(methods === undefined ? {} : { methods }) })
+  line.takes.push(take([LEADERSHIP, leadership(g, true, 1)], [OPENED, opened(1)]))
+  m.turn()
+  return await p as ServerOpened
+}
+
+/** One call up on link 9, ask `ask`, of `method` with `arg` on `[row, ...path]`, taken in a turn, and its microtasks run. */
+const call = async (line: Script, m: Main, ask: number, method: string, arg: unknown, row = P0, path: string[] = []): Promise<void> => {
+  line.takes.push(take([CALL, callItem(9, ask, method, arg, [row], path)]))
+  m.turn()
+  await settle()
+}
+
+/** The step's end: the runs' hand-ins made in it. */
+const finish = (line: Script, m: Main): Hand[] => {
+  const from = line.calls.length
+  m.finish()
+  return line.calls.slice(from).flatMap((c) => (c.call === 'handIn' ? c.hands : []))
+}
+
+/** A hand-in, short: its outcome and its changes' numbers and values. */
+const brief = (h: Hand): unknown => [
+  h.outcome.kind === 'goes' ? 'goes' : h.outcome.kind === 'ended' ? ['ended', h.outcome.value] : ['refused', h.outcome.code, h.outcome.reason],
+  h.changes.map((c) => [c.number, c.write.change.rows, c.write.change.path, c.write.change.value]),
+]
+
+/** A turn that takes a kind 9 item for write `number` of the call `ask` on link 9. */
+const answerWrite = async (line: Script, m: Main, ask: number, number: number, c = DONE, seq = 1): Promise<void> => {
+  const more = c === DONE ? { version: { epoch: 0, seq } } : c === CONFLICT ? { current: { epoch: 0, seq } } : {}
+  line.takes.push(take([ANSWERS, answerItem(9, answer(ask, c, more), ask, number)]))
+  m.turn()
+  await settle()
+}
+
+test('a handler sees ctx.at on its path and ctx.data at the root; its write goes in the step\'s hand-in, outcome 1, numbered', async () => {
+  await withMain(async (line, m) => {
+    const seen: string[] = []
+    let w: PromiseLike<Ack> | null = null
+    await open(line, m, {
+      stamp(v: unknown, ctx: Ctx) {
+        seen.push(String(ctx.at), String(ctx.data))
+        w = (ctx.at as { set(v: unknown): PromiseLike<Ack> }).set(v)
+        return String(ctx.at)
+      },
+    })
+    await call(line, m, 4, 'stamp', 7, P0, ['n'])
+    assert.ok(m.started(), 'a call up starts app code')
+    assert.deepEqual(seen, [`orders.${P0}.n`, 'orders'])
+    const hands = finish(line, m)
+    assert.deepEqual(hands.map(brief), [[['ended', `orders.${P0}.n`], [[1, [P0], ['n'], 7]]]])
+    const h = hands[0] as Hand
+    assert.deepEqual([h.group, h.link, h.ask], [0, 9, 4], 'the hand-in names the call\'s group, link and ask')
+    assert.equal(await outcome(w!), 'waiting', 'the write waits for its kind 9')
+    await answerWrite(line, m, 4, 1, DONE, 5)
+    const ack = await outcome(w!) as Ack
+    assert.deepEqual([ack.key, ack.version], [[P0, 'n'], versionText(0, 5)])
+    assert.deepEqual([m.counts.calls, m.counts.entries, m.counts.hands], [1, 1, 1])
+    assert.deepEqual(finish(line, m), [], 'an ended run hands down nothing more')
+  })
+})
+
+test('an await on a write yields: its write goes in outcome 0, and what follows its answer in a later hand-in', async () => {
+  await withMain(async (line, m) => {
+    await open(line, m, {
+      async twice(v: number, ctx: Ctx) {
+        const at = ctx.at as { set(v: unknown): PromiseLike<Ack> }
+        await at.set(v)
+        at.set(v + 1)
+        return String(ctx.at)
+      },
+    })
+    await call(line, m, 0, 'twice', 3)
+    assert.deepEqual(finish(line, m).map(brief), [['goes', [[1, [P0], [], 3]]]])
+    assert.deepEqual(finish(line, m), [], 'nothing new: no hand-in')
+    await answerWrite(line, m, 0, 1)
+    assert.deepEqual(finish(line, m).map(brief), [[['ended', `orders.${P0}`], [[2, [P0], [], 4]]]])
+  })
+})
+
+test('a throw hands the writes made before it with threw and the message (methods.10)', async () => {
+  await withMain(async (line, m) => {
+    let w: PromiseLike<Ack> | null = null
+    await open(line, m, {
+      boom(v: unknown, ctx: Ctx) {
+        w = (ctx.at as { set(v: unknown): PromiseLike<Ack> }).set(v)
+        throw new Error('boom')
+      },
+    })
+    await call(line, m, 2, 'boom', 1)
+    assert.deepEqual(finish(line, m).map(brief), [[['refused', 56, 'boom'], [[1, [P0], [], 1]]]])
+    await answerWrite(line, m, 2, 1)
+    assert.ok(!(await outcome(w!) instanceof Error), 'the write made before the throw stays, and ends done')
+  })
+})
+
+test('a thrown value that is not an Error is threw with its text; an async throw is one too', async () => {
+  await withMain(async (line, m) => {
+    await open(line, m, {
+      raw() { throw 42 },
+      async later() { await Promise.resolve(); throw new Error('late') },
+    })
+    await call(line, m, 0, 'raw', null)
+    await call(line, m, 1, 'later', null)
+    assert.deepEqual(finish(line, m).map(brief), [[['refused', 56, '42'], []], [['refused', 56, 'late'], []]])
+  })
+})
+
+test('a FeroError\'s code ends the call with no change, the writes waiting in an entry before it', async () => {
+  await withMain(async (line, m) => {
+    await open(line, m, {
+      no(v: unknown, ctx: Ctx) {
+        (ctx.at as { set(v: unknown): unknown }).set(v)
+        throw refused('conflict', 'orders', { detail: 'taken' })
+      },
+      bad() { return () => {} },
+    })
+    await call(line, m, 0, 'no', 1)
+    const hands = finish(line, m)
+    assert.deepEqual(hands.map(brief), [['goes', [[1, [P0], [], 1]]], [['refused', 50, 'fero: conflict (refused): taken'], []]])
+    assert.equal(line.calls.filter((c) => c.call === 'handIn').length, 1, 'both entries in one call 1')
+    // A value the codec cannot encode: `unencodable`.
+    await call(line, m, 1, 'bad', null)
+    const [h] = finish(line, m)
+    assert.equal(h?.outcome.kind === 'refused' ? h.outcome.code : -1, 2)
+  })
+})
+
+test('a kind 9 refusal rejects the write as its code: unknown is unknown, the rest refused', async () => {
+  await withMain(async (line, m) => {
+    const ws: PromiseLike<Ack>[] = []
+    await open(line, m, {
+      two(_v: unknown, ctx: Ctx) {
+        const at = ctx.at as { a: { set(v: unknown): PromiseLike<Ack> }, b: { set(v: unknown): PromiseLike<Ack> } }
+        ws.push(at.a.set(1), at.b.set(2))
+        return new Promise(() => {})
+      },
+    })
+    await call(line, m, 0, 'two', null)
+    finish(line, m)
+    await answerWrite(line, m, 0, 1, CONFLICT)
+    await answerWrite(line, m, 0, 2, UNKNOWN)
+    assert.deepEqual(await Promise.all(ws.map(async (w) => code(await outcome(w)))), ['conflict refused', 'unknown unknown'])
+    line.takes.push(take([ANSWERS, answerItem(9, answer(0, DONE), 0, 3)]))
+    assert.throws(() => m.turn(), /answer to write 3 of the call 0 on link 9, which no run of this life holds/)
+  })
+})
+
+test('a loss, or a gain in a later term, ends the group\'s runs: their writes waiting end unknown as never sent', async () => {
+  await withMain(async (line, m) => {
+    const ws: PromiseLike<Ack>[] = []
+    const hold = (_v: unknown, ctx: Ctx): Promise<void> => {
+      ws.push((ctx.at as { set(v: unknown): PromiseLike<Ack> }).set(1))
+      return new Promise(() => {})
+    }
+    await open(line, m, { hold })
+    await call(line, m, 0, 'hold', null)
+    line.takes.push(take([LEADERSHIP, leadership(0, false, 1)]))
+    m.turn()
+    assert.equal(code(await outcome(ws[0]!)), 'unknown refused')
+    assert.deepEqual(finish(line, m), [], 'nothing of a lost run goes down')
+    // A later term: the run of term 2 is ended by the gain of term 3, its handed-in write left
+    // for its kind 9.
+    line.takes.push(take([LEADERSHIP, leadership(0, true, 2)]))
+    m.turn()
+    await call(line, m, 1, 'hold', null)
+    assert.equal(finish(line, m).length, 1)
+    line.takes.push(take([LEADERSHIP, leadership(0, true, 3)]))
+    m.turn()
+    assert.equal(await outcome(ws[1]!), 'waiting', 'a write handed in waits for its own answer')
+    await answerWrite(line, m, 1, 1, UNKNOWN)
+    assert.equal(code(await outcome(ws[1]!)), 'unknown unknown')
+    // A write made after its run ended never leaves.
+    assert.deepEqual(finish(line, m), [])
+  })
+})
+
+test('a write after its run ended, to the other group, or with a from is refused at issue; get and connect are not built in a handler', async () => {
+  await withMain(async (line, m) => {
+    let late: (() => unknown) | null = null
+    const got: string[] = []
+    await open(line, m, {
+      tries(_v: unknown, ctx: Ctx) {
+        const root = ctx.data as Record<string, { set(v: unknown, o?: unknown): PromiseLike<Ack>, get(): PromiseLike<unknown>, connect(): unknown }>
+        const other = root[P1] as { set(v: unknown, o?: unknown): PromiseLike<Ack>, get(): PromiseLike<unknown>, connect(): unknown }
+        const mine = root[P0] as typeof other
+        got.push('other', 'from', 'get', 'connect')
+        const results = [other.set(1), mine.set(1, { from: {} }), mine.get()]
+        try { mine.connect() } catch (e) { got.push(code(e)) }
+        late = () => mine.set(2)
+        return Promise.all(results.map((r) => outcome(r).then(code)))
+      },
+    })
+    await call(line, m, 0, 'tries', null)
+    const hands = finish(line, m)
+    assert.deepEqual(hands.map(brief), [[['ended', ['bad-arg refused', 'bad-arg refused', 'bad-arg refused']], []]])
+    assert.equal(got[4], 'bad-arg refused')
+    assert.equal(code(await outcome(late!() as PromiseLike<Ack>)), 'unknown refused')
+  })
+})
+
+test('a method the table does not hold, or a resource opened with none, ends the call no-such-method', async () => {
+  await withMain(async (line, m) => {
+    await open(line, m, { a() { return 1 } })
+    await call(line, m, 0, 'b', null)
+    assert.deepEqual(finish(line, m).map(brief), [[['refused', 22, 'b'], []]])
+  })
+  await withMain(async (line, m) => {
+    await open(line, m, undefined)
+    await call(line, m, 0, 'a', null)
+    assert.deepEqual(finish(line, m).map(brief), [[['refused', 22, 'a'], []]])
+  })
+})
+
+test('the runs\' entries go before the own asks in one call 1, in the order the runs started', async () => {
+  await withMain(async (line, m) => {
+    const h = await open(line, m, { one() { return 1 }, two() { return 2 } })
+    void h.set([P0, 'x'], 1)
+    await call(line, m, 0, 'two', null)
+    await call(line, m, 1, 'one', null)
+    const from = line.calls.length
+    m.finish()
+    const call1 = line.calls.slice(from).find((c) => c.call === 'handIn')
+    assert.ok(call1 !== undefined && call1.call === 'handIn')
+    assert.deepEqual(call1.hands.map((x) => x.ask), [0, 1])
+    assert.ok(call1.own.length > 0, 'the own asks after')
+  })
+})
+
+test('methods is checked at the open: an object of functions, given once a life', async () => {
+  await withMain(async (line, m) => {
+    const why = async (o: unknown): Promise<string> => code(await outcome(fero('orders', { server: true, methods: o })))
+    assert.equal(await why(5), 'config refused')
+    assert.equal(await why([() => 1]), 'config refused')
+    assert.equal(await why({ a: 1 }), 'config refused')
+    await open(line, m, { a() { return 1 } })
+    assert.equal(await why({ b() { return 2 } }), 'config refused')
+    const again = fero('orders', { server: true })
+    assert.ok(!(await outcome(again) instanceof Error), 'an open with no methods joins the first')
+  })
+})

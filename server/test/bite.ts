@@ -1,5 +1,6 @@
 // The main thread's switch-off check (server/DESIGN.md 2.10, as built at S5): runs J-turn,
-// J-open, their own-ask rows of S5a (own.test.ts) and J11's tests once with every rule on, which must be green, then once per id the
+// J-open, their own-ask rows of S5a (own.test.ts), J11's tests and, since S7a, J-run and the
+// hand-in's golden rows once with every rule on, which must be green, then once per id the
 // turn and the open hold under RULE_OFF=<id>:ts, each file in a process of its own with the
 // client's rule-env.ts loaded first. An id bites when some test goes red with it switched off.
 // It names each id whose run stays green, and each whose marker no test reached.
@@ -16,10 +17,13 @@ import { fileURLToPath } from 'node:url'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const env = path.resolve(here, '../../client/src/rule-env.ts')
-const FILES = ['turn', 'open', 'own', 'sources'].map((f) => path.resolve(here, `${f}.test.ts`))
+const FILES = ['turn', 'open', 'own', 'sources', 'run', 'hand'].map((f) => path.resolve(here, `${f}.test.ts`))
 
-/** The ids of the server page's 4.2 that S5's main.ts, open.ts and world.ts's sources hold (J5 to J11, J13). */
-export const IDS = ['open.1', 'open.2', 'open.6', 'open.8', 'fault.1', 'world.1', 'world.2', 'main-wake.1']
+/**
+ * The ids of the server page's 4.2 that S5's main.ts, open.ts and world.ts's sources hold (J5 to
+ * J11, J13), and S7a's run.ts (J1, J2).
+ */
+export const IDS = ['open.1', 'open.2', 'open.6', 'open.8', 'fault.1', 'world.1', 'world.2', 'main-wake.1', 'methods.2', 'methods.10']
 
 /** One file's run: its failed tests, or a note when it timed out or ended with no count. */
 const run = (file: string, off: string | null, hit: string): string | null => {
