@@ -1,0 +1,2263 @@
+//! The full-stack world (server/DESIGN.md 2.1, as built at S4a): each
+//! server runs the kernel's Node, with its groups and `flow`, over a Raft
+//! drive ([`crate::full_drive`]); the network carries Node's frames between
+//! servers and to clients; a life's start, each server's turn and the
+//! clients run outside ([`crate::exec::Outside`]), in JavaScript under
+//! WASM, or in the Rust driver of [`crate::full_client`] natively.
+//!
+//! **Endpoints.** Servers are endpoints 0 up, clients after them. Server
+//! `s` has peer id `s + 1`, a member id of 16 bytes each `s + 1`, and the
+//! address `s<s>`. The project is `shop`.
+//!
+//! **Lives.** A server's life is 1 at `reset` and one more at each
+//! `restart`; each life has its own seed, Node and tape (`every` 1), whose
+//! header holds the life and the member id. Every life's tape is kept until
+//! the next `reset`.
+//!
+//! **Links.** A network message is a Raft message, a dial, a frame or an
+//! end. The server dialed sends its own `HELLO` first; a server's end takes
+//! the other end's first frame apart, its `HELLO` into `LinkUp` and the
+//! rest, if any, as one frame sealed again. Frames reach their end in the
+//! order sent. A dial is place 0 of its dialer's direction, so an end the
+//! dialer sends before its dial lands waits behind it. A link ends when either side closes it, and at once when one
+//! of its messages is lost or cannot be delivered, and when its server is
+//! cut; each end still open is told. When a server crashes, its client
+//! links end at once, but a peer hears of a member link's end only after
+//! `HALF_OPEN_TICKS`, as a keepalive would, unless a frame of its reaches
+//! the server restarted first, which ends it as a reset does. Member links:
+//! the lower server of a pair dials the higher at its tick, when both are
+//! up, neither is cut and its own end of the pair's link is not open.
+//!
+//! **Node's inputs** go through one queue a server, so a step's effects
+//! (Raft facts above all) are inputs of their own after it. The log feed
+//! goes first, until `Dials::past_cap` bytes of `Past` have gone in a row.
+//! Before each step the tape keeps room for the step's record, filled with
+//! zeros, and the trap table names it; a step whose record outgrows it
+//! fails `world`.
+//!
+//! **Local readers** (call 3, in log mode) are watched by the `flow`
+//! monitor here, since it reads the disks: each batch a take hands one
+//! (kind 1) must be a later batch of its group's log on its server's disk;
+//! one whose cursor starts every slot at 0 skips none and, at `finish`, has
+//! every batch up to its group's applied index.
+
+use crate::exec::{Chaos, Out, World};
+use crate::full_drive::{digest_raft, jitter_seed, Copy, Disks, Made, RaftFact, TailEntry};
+use crate::full_journal::Journal;
+use crate::full_monitor::{Monitor, Role, Seen};
+use crate::num::{ix, ix64, len64};
+use crate::rng::mix;
+use crate::trace::{digest, Trace};
+use alloc::boxed::Box;
+use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use kernel::flow::Dials;
+use kernel::{resource_id, Entry, Fact, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Tape};
+use raft::raftpb as pb;
+use wire::answer::Member;
+use wire::frame;
+use wire::tape::{Event, Header};
+
+/// World time at tick 0, in milliseconds since 1970 (server/DESIGN.md 2.2).
+pub const START_MS: u64 = 1_700_000_000_000;
+
+/// The project every Node serves.
+pub const PROJECT: &str = "shop";
+
+/// The servers' addresses, by server number.
+pub const ADDRESSES: [&str; 3] = ["s0", "s1", "s2"];
+
+/// The most servers and clients a configuration has.
+pub const MAX_SERVERS: u32 = 3;
+pub const MAX_CLIENTS: u32 = 2;
+
+// This world's trace tags. The executive's are below 0x20, the
+// leader-path world's from 0x20; this world's from 0x60.
+/// A Node step: server, the input's tape kind, the tape's digest after.
+const T_NODE: u8 = 0x60;
+/// A batch proposed: server, group, its digest.
+const T_PROPOSE: u8 = 0x61;
+/// A link made by a dial: its number, the dialer and the endpoint dialed.
+const T_DIAL: u8 = 0x62;
+/// A line call: server, the call's digest, its result.
+const T_CALL: u8 = 0x63;
+/// A client's event filed: client, kind, link.
+const T_CLIENT_IN: u8 = 0x64;
+/// A client's dial, send or close: client, kind, link, digest.
+const T_CLIENT_OUT: u8 = 0x65;
+/// A copy starts: server, group, the disk's last index.
+const T_COPY: u8 = 0x66;
+
+/// The ticks a peer takes to hear its member link's server crashed.
+const HALF_OPEN_TICKS: u32 = 20;
+
+/// A take's item kind 1: a batch for a local reader (SHAPES 10.3).
+const ITEM_BATCH: u8 = 1;
+/// A take's item kind 11: a local reader's end.
+const ITEM_ENDED: u8 = 11;
+
+/// One configuration of this world, writes only (server/DESIGN.md 5.1).
+#[derive(Clone, Copy, Debug)]
+pub struct FullConfig {
+    pub name: &'static str,
+    pub servers: u32,
+    pub clients: u32,
+    /// The resources each life's start opens.
+    pub resources: &'static [&'static str],
+    pub chaos: Chaos,
+    /// The most calm ticks the heal waits to settle.
+    pub heal_ticks: u32,
+    /// Whether client 1 sends the scripted frames once a seed.
+    pub scripted: bool,
+}
+
+impl FullConfig {
+    /// `base`: three servers, two clients, `orders` and `totals`, the
+    /// leader-path world's faults, the scripted frames.
+    pub const BASE: FullConfig = FullConfig {
+        name: "base",
+        servers: 3,
+        clients: 2,
+        resources: &["orders", "totals"],
+        chaos: Chaos {
+            ticks: 400,
+            crash_per_1000: 20,
+            crash_min: 3,
+            crash_span: 10,
+            cut_per_1000: 20,
+            cut_min: 5,
+            cut_span: 10,
+            loss_per_1000: 50,
+            client_loss_per_1000: 20,
+            delay_min: 1,
+            delay_span: 3,
+            write_per_1000: 0,
+        },
+        heal_ticks: 300,
+        scripted: true,
+    };
+
+    /// `solo`: one server, one client, `orders`; crashes, no cut, no loss,
+    /// one tick of delay.
+    pub const SOLO: FullConfig = FullConfig {
+        name: "solo",
+        servers: 1,
+        clients: 1,
+        resources: &["orders"],
+        chaos: Chaos {
+            ticks: 400,
+            crash_per_1000: 20,
+            crash_min: 3,
+            crash_span: 10,
+            cut_per_1000: 0,
+            cut_min: 1,
+            cut_span: 1,
+            loss_per_1000: 0,
+            client_loss_per_1000: 0,
+            delay_min: 1,
+            delay_span: 1,
+            write_per_1000: 0,
+        },
+        heal_ticks: 300,
+        scripted: false,
+    };
+
+    /// The configurations, by name.
+    pub const ALL: [&'static str; 2] = ["base", "solo"];
+
+    /// A configuration by its name.
+    #[must_use]
+    pub fn named(name: &str) -> Option<FullConfig> {
+        match name {
+            "base" => Some(FullConfig::BASE),
+            "solo" => Some(FullConfig::SOLO),
+            _ => None,
+        }
+    }
+}
+
+/// A message on the fake network.
+#[derive(Debug)]
+pub enum Msg {
+    /// A Raft message between two copies of one group.
+    Raft { resource: [u8; 16], group: u16, m: Box<pb::Message> },
+    /// A dial of a link, from the end that dials.
+    Dial { link: u32 },
+    /// A frame, at its place in its direction.
+    Frame { link: u32, seq: u32, bytes: Vec<u8> },
+    /// The end of a link, at its place in its direction.
+    Fin { link: u32, seq: u32 },
+}
+
+/// What a client is told, in order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ClientEvent {
+    /// The link is up: the server's `HELLO` came. Its frame follows.
+    Up { link: u32 },
+    /// The link is down, or the dial failed.
+    Down { link: u32 },
+    /// A whole frame.
+    Frame { link: u32, bytes: Vec<u8> },
+}
+
+/// One end of a link.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EndAt {
+    /// A server's end, by Node's link number; none until the dial comes.
+    Server { server: u32, link: Option<u32> },
+    /// A client's end, by the client's own link number.
+    Client { client: u32, link: u32 },
+}
+
+impl EndAt {
+    fn endpoint(self) -> u32 {
+        match self {
+            EndAt::Server { server, .. } => server,
+            EndAt::Client { client, .. } => client,
+        }
+    }
+}
+
+/// What travels in one direction of a link.
+#[derive(Debug)]
+enum Item {
+    /// The dial, place 0 of the dialer's direction.
+    Dial,
+    Frame(Vec<u8>),
+    Fin,
+}
+
+/// A link of the world. End 0 dialed end 1.
+#[derive(Debug)]
+struct Link {
+    ends: [EndAt; 2],
+    member: bool,
+    /// The next place to send from each end.
+    sent: [u32; 2],
+    /// The next place each end takes, and what came early.
+    next: [u32; 2],
+    early: [BTreeMap<u32, Item>; 2],
+    /// Whether each end has taken its first frame.
+    opened: [bool; 2],
+    /// Whether each end closed the link itself: it takes nothing more and
+    /// is not told of the end.
+    gone: [bool; 2],
+    /// A member link whose server crashed: the tick its peer's end hears
+    /// of it, as a socket's keepalive would.
+    half: Option<u32>,
+}
+
+/// An input for Node, owned, waiting in its server's queue.
+#[derive(Debug)]
+enum In {
+    LinkUp { link: u32, hello: Vec<u8> },
+    LinkDown { link: u32 },
+    Frame { link: u32, bytes: Vec<u8> },
+    Raft { resource: [u8; 16], group: u16, fact: RaftFact },
+    LogFrom { link: u32, sub: u64, first: u64 },
+    Past { link: u32, sub: u64, index: u64, batch: Vec<u8>, chain: u64 },
+}
+
+/// One server.
+#[derive(Debug, Default)]
+struct Srv {
+    up: bool,
+    life: u32,
+    life_seed: u64,
+    node: Option<Node>,
+    out: NodeOut,
+    /// This life's tape is the last.
+    tapes: Vec<Tape>,
+    /// How much of each life's tape was read out.
+    read: Vec<u64>,
+    copies: Vec<Copy>,
+    /// Node's resource numbers in this life, each its id.
+    numbers: BTreeMap<u64, [u8; 16]>,
+    next_link: u32,
+    /// Node's links, each its world link.
+    ends: BTreeMap<u32, u32>,
+    /// Node's links given `LinkUp`.
+    upped: BTreeSet<u32>,
+    /// Bytes handed out on each link since its last `Sent`.
+    sent: BTreeMap<u32, u64>,
+    queue: VecDeque<In>,
+    woke: bool,
+    /// Bytes of `Past` given in a row.
+    past_run: u64,
+    cut_until: u32,
+    peers_until: u32,
+}
+
+/// One client's side of the world: what it is told, and its links.
+#[derive(Debug, Default)]
+struct Cli {
+    inbox: VecDeque<ClientEvent>,
+    links: BTreeMap<u32, u32>,
+}
+
+/// What a seed did, for the seed line and the tests.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counters {
+    pub node_steps: u64,
+    pub calls: u64,
+    pub crashes: u64,
+    pub cuts: u64,
+    pub lost: u64,
+    pub gains: u64,
+    pub drops: u64,
+    pub raft_cuts: u64,
+    pub links_made: u64,
+    pub links_broken: u64,
+    pub feeds: u64,
+    /// Inputs waiting that went before a feed, its `Past`s past `past_cap`.
+    pub paced: u64,
+    pub local_batches: u64,
+    pub local_ends: u64,
+    pub heal: u64,
+}
+
+/// Why a line call was refused before it was an input.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The server is down.
+    Down,
+    /// The bytes are not one tape event of a line call.
+    Bytes(String),
+}
+
+/// The world.
+#[derive(Debug)]
+pub struct FullWorld {
+    cfg: FullConfig,
+    seed: u64,
+    now: u32,
+    servers: Vec<Srv>,
+    journals: Vec<Journal>,
+    disks: Disks,
+    links: BTreeMap<u32, Link>,
+    next_link: u32,
+    clients: Vec<Cli>,
+    monitor: Monitor,
+    pub counters: Counters,
+    dials: Dials,
+    /// The rule a plant switches off, if any.
+    plant: Option<&'static str>,
+    /// The trap table: for each server, its tape's address, its length
+    /// before the step under way, and the end of the room kept for that
+    /// step's record. Made once; its address never moves.
+    trap: Vec<u64>,
+    /// Each local reader in log mode (call 3), by its server and sub, for
+    /// the `flow` monitor.
+    readers: BTreeMap<(u32, u64), Watch>,
+    /// The buffer a take or a read fills: it only grows, and is never
+    /// cleared, so a call's room costs nothing until it is filled.
+    room: Vec<u8>,
+}
+
+/// A local reader in log mode the `flow` monitor watches: each batch it
+/// gets must be a later batch of its group's log on its server's disk, and
+/// none skipped when its cursor starts every slot at 0.
+#[derive(Clone, Copy, Debug)]
+struct Watch {
+    id: [u8; 16],
+    group: u16,
+    from_zero: bool,
+    /// The log index of the last batch it got.
+    last: u64,
+}
+
+impl FullWorld {
+    /// A world of `cfg`, with `flow`'s own dials.
+    #[must_use]
+    pub fn new(cfg: FullConfig) -> FullWorld {
+        assert!(cfg.servers >= 1 && cfg.servers <= MAX_SERVERS && cfg.clients <= MAX_CLIENTS);
+        let mut w = FullWorld {
+            cfg,
+            seed: 0,
+            now: 0,
+            servers: Vec::new(),
+            journals: Vec::new(),
+            disks: Disks::default(),
+            links: BTreeMap::new(),
+            next_link: 0,
+            clients: Vec::new(),
+            monitor: Monitor::default(),
+            counters: Counters::default(),
+            dials: Dials::default(),
+            plant: None,
+            trap: vec![0; ix(3 * MAX_SERVERS)],
+            readers: BTreeMap::new(),
+            room: Vec::new(),
+        };
+        w.reset(0);
+        w
+    }
+
+    /// Other dials for `flow`, from the next reset on: a test's small ring.
+    pub fn set_dials(&mut self, dials: Dials) {
+        self.dials = dials;
+    }
+
+    /// `flow`'s ring cap in bytes, for the lives to come: a small one has
+    /// local readers fed the log below the ring.
+    pub fn set_ring_cap(&mut self, cap: u64) {
+        self.dials.ring_cap = cap;
+    }
+
+    /// The heal's calm ticks, for the seeds to come: the TypeScript clients'
+    /// resend span, 1 to 2 s, needs more than the Rust driver's 300
+    /// (server/DESIGN.md 2.1, as built at S4b, "The heal's length").
+    pub fn set_heal_ticks(&mut self, n: u32) {
+        self.cfg.heal_ticks = n;
+    }
+
+    /// Switches one rule off before each Node step, from now on.
+    pub fn set_plant(&mut self, plant: Option<&'static str>) {
+        self.plant = plant;
+    }
+
+    #[must_use]
+    pub fn config(&self) -> &FullConfig {
+        &self.cfg
+    }
+
+    /// A server's life.
+    #[must_use]
+    pub fn life(&self, server: u32) -> u32 {
+        self.servers[ix(server)].life
+    }
+
+    /// A server's life's seed.
+    #[must_use]
+    pub fn life_seed(&self, server: u32) -> u64 {
+        self.servers[ix(server)].life_seed
+    }
+
+    /// A server's Node, while it is up.
+    #[must_use]
+    pub fn node(&self, server: u32) -> Option<&Node> {
+        self.servers[ix(server)].node.as_ref()
+    }
+
+    /// World time at the tick that is running, in milliseconds.
+    #[must_use]
+    pub fn now_ms(&self) -> u64 {
+        START_MS + u64::from(self.now)
+    }
+
+    /// The monitors' counts.
+    #[must_use]
+    pub fn monitor_counts(&self) -> crate::full_monitor::Counts {
+        self.monitor.counts
+    }
+
+    /// The trap table (spec/RECORDER.md 2.5).
+    #[must_use]
+    pub fn trap_table(&self) -> &[u64] {
+        &self.trap
+    }
+
+    /// A life's tape since its last read, which this read moves on.
+    pub fn tape_since(&mut self, server: u32, life: u32) -> &[u8] {
+        let s = &mut self.servers[ix(server)];
+        let k = ix(life.checked_sub(1).expect("lives count from 1"));
+        let from = s.read[k];
+        let t = &s.tapes[k].buf;
+        s.read[k] = len64(t);
+        &t[ix64(from)..]
+    }
+
+    /// Gives this world's trap table to `other`, and takes `other`'s: the
+    /// WASM module keeps one world a configuration, and one table for the
+    /// instance, at one address, in the world in use. A `Vec` moved keeps
+    /// its heap address.
+    pub fn swap_trap(&mut self, other: &mut FullWorld) {
+        core::mem::swap(&mut self.trap, &mut other.trap);
+    }
+
+    /// A life's whole tape.
+    #[must_use]
+    pub fn tape(&self, server: u32, life: u32) -> &[u8] {
+        &self.servers[ix(server)].tapes[ix(life - 1)].buf
+    }
+
+    /// The journal of a server.
+    #[must_use]
+    pub fn journal(&self, server: u32) -> &Journal {
+        &self.journals[ix(server)]
+    }
+
+    fn arm(&self) {
+        match self.plant {
+            Some(id) => rule::switch_off(id),
+            None => rule::switch_all_on(),
+        }
+    }
+
+    /// A new life of `server`: a new seed, Node and tape.
+    fn new_life(&mut self, server: u32) {
+        let s = &mut self.servers[ix(server)];
+        s.life += 1;
+        s.life_seed = mix(mix(self.seed ^ (u64::from(server) << 40)) ^ u64::from(s.life));
+        let mut seed16 = [0u8; 16];
+        seed16[..8].copy_from_slice(&s.life_seed.to_le_bytes());
+        seed16[8..].copy_from_slice(&mix(s.life_seed).to_le_bytes());
+        let members: Vec<Member<'static>> = (0..self.cfg.servers)
+            .map(|k| Member { peer: u64::from(k) + 1, id: member_id(k), address: ADDRESSES[ix(k)] })
+            .collect();
+        let opts = NodeOpts {
+            project: PROJECT,
+            member: member_id(server),
+            seed: seed16,
+            members: &members,
+            dials: self.dials,
+        };
+        s.node = Some(Node::new(&opts));
+        s.tapes.push(Tape::new(&Header { epoch: u64::from(s.life), member: member_id(server) }, 1));
+        s.read.push(0);
+        s.up = true;
+        // The trap table names the new life's tape at once, with no step
+        // under way: an empty room, so a trap before its first step reads
+        // none of the old life's tape as this one's.
+        let t = &s.tapes.last().expect("pushed above").buf;
+        let (ptr, len) = (crate::num::addr(t.as_ptr()), len64(t));
+        let at = ix(3 * server);
+        self.trap[at..at + 3].copy_from_slice(&[ptr, len, len]);
+    }
+
+    // ---- Node's steps ----
+
+    /// One Node step on an input, its record kept in room made first, then
+    /// its monitors, then what it handed out.
+    fn node_step(&mut self, server: u32, input: NodeIn<'_>, room: u64, out: &mut Out<'_, Msg>) {
+        self.arm();
+        self.told(server, &input);
+        let kind = kind_of(&input);
+        let seen = seen(&input);
+        let roles: BTreeMap<u32, Role> = {
+            let s = &self.servers[ix(server)];
+            s.ends
+                .iter()
+                .filter_map(|(nl, wl)| {
+                    self.links.get(wl).map(|l| (*nl, if l.member { Role::Member } else { Role::Client }))
+                })
+                .collect()
+        };
+        let Srv { node, tapes, out: nout, queue, .. } = &mut self.servers[ix(server)];
+        let waiting = !queue.is_empty();
+        let tape = tapes.last_mut().expect("a life has a tape");
+        let len = len64(&tape.buf);
+        tape.buf.reserve(ix64(room));
+        for b in tape.buf.spare_capacity_mut().iter_mut().take(ix64(room)) {
+            b.write(0);
+        }
+        let at = ix(3 * server);
+        self.trap[at] = crate::num::addr(tape.buf.as_ptr());
+        self.trap[at + 1] = len;
+        self.trap[at + 2] = len + room;
+        let node = node.as_mut().expect("a server up has a Node");
+        nout.clear();
+        node.step(input, tape, nout);
+        if nout.wake {
+            self.monitor.woke(server, out.now);
+        }
+        assert!(
+            crate::num::addr(tape.buf.as_ptr()) == self.trap[at] && len64(&tape.buf) <= len + room,
+            "monitor: world: server {server}'s tape outgrew the room kept for a step of kind {kind}: {} bytes past {room}",
+            len64(&tape.buf) - len
+        );
+        out.event();
+        self.counters.node_steps += 1;
+        out.trace.u8(T_NODE);
+        out.trace.varint(u64::from(server));
+        out.trace.u8(kind);
+        out.trace.u64(tape.digest());
+        let role = |l: u32| roles.get(&l).copied();
+        self.monitor.step(server, &seen, waiting, nout, node, &role);
+        self.handed(server, out);
+    }
+
+    /// What a step handed out: frames, closes, proposals, the wake.
+    fn handed(&mut self, server: u32, out: &mut Out<'_, Msg>) {
+        let s = &mut self.servers[ix(server)];
+        let mut o = core::mem::take(&mut s.out);
+        if o.wake {
+            s.woke = true;
+        }
+        for (nl, f) in o.frames.drain(..) {
+            let s = &mut self.servers[ix(server)];
+            let Some(&wl) = s.ends.get(&nl) else { continue };
+            *s.sent.entry(nl).or_insert(0) += len64(&f);
+            self.send_item(wl, server, Item::Frame(f), out);
+        }
+        for (nl, _) in o.closed.drain(..) {
+            let s = &mut self.servers[ix(server)];
+            s.upped.remove(&nl);
+            s.sent.remove(&nl);
+            if let Some(wl) = s.ends.remove(&nl) {
+                self.send_item(wl, server, Item::Fin, out);
+                // This end is gone; the link stays until the other end
+                // takes the frames and the end.
+                if let Some(l) = self.links.get_mut(&wl) {
+                    let d = if l.ends[0].endpoint() == server { 0 } else { 1 };
+                    l.gone[d] = true;
+                }
+            }
+        }
+        for (resource, group, batch) in o.proposals.drain(..) {
+            out.trace.u8(T_PROPOSE);
+            out.trace.varint(u64::from(server));
+            out.trace.varint(u64::from(group));
+            out.trace.u64(digest(&batch));
+            let mut made = Made::default();
+            let s = &mut self.servers[ix(server)];
+            let journal = &mut self.journals[ix(server)];
+            let c = s
+                .copies
+                .iter_mut()
+                .find(|c| c.group() == (resource, group))
+                .expect("a proposal for a group this life opened");
+            c.propose(batch, journal, &mut made);
+            self.take_made(server, resource, group, made, out);
+        }
+        self.servers[ix(server)].out = o;
+    }
+
+    /// A drain's sends go on the network, its facts in the queue.
+    fn take_made(&mut self, server: u32, resource: [u8; 16], group: u16, made: Made, out: &mut Out<'_, Msg>) {
+        for (to, m) in made.sends {
+            let d = digest_raft(&resource, group, &m);
+            out.send(server, to, d, Msg::Raft { resource, group, m: Box::new(m) });
+        }
+        let s = &mut self.servers[ix(server)];
+        for fact in made.facts {
+            match &fact {
+                RaftFact::Gained { .. } => self.counters.gains += 1,
+                RaftFact::Dropped { .. } => self.counters.drops += 1,
+                RaftFact::Cut { .. } => self.counters.raft_cuts += 1,
+                _ => {}
+            }
+            s.queue.push_back(In::Raft { resource, group, fact });
+        }
+    }
+
+    /// Steps the server's Node through its queue and the log feed until
+    /// both are empty.
+    fn pump(&mut self, server: u32, out: &mut Out<'_, Msg>) {
+        loop {
+            let s = &self.servers[ix(server)];
+            if !s.up || s.node.is_none() {
+                return;
+            }
+            let feed = if s.queue.is_empty() || s.past_run < self.dials.past_cap {
+                self.feed(server)
+            } else {
+                // The inputs waiting go first; count it when a feed waits too.
+                if self.feed(server).is_some() {
+                    self.counters.paced += 1;
+                }
+                None
+            };
+            let next = match feed {
+                Some(i) => {
+                    if let In::Past { batch, .. } = &i {
+                        self.servers[ix(server)].past_run += len64(batch);
+                    }
+                    self.counters.feeds += 1;
+                    i
+                }
+                None => {
+                    let s = &mut self.servers[ix(server)];
+                    match s.queue.pop_front() {
+                        Some(i) => {
+                            s.past_run = 0;
+                            i
+                        }
+                        None => return,
+                    }
+                }
+            };
+            self.step_in(server, next, out);
+        }
+    }
+
+    /// What the log feed gives next, if anything (server/DESIGN.md 2.11):
+    /// a `LogFrom` owed, or the next entry below a feed's end.
+    fn feed(&self, server: u32) -> Option<In> {
+        let s = &self.servers[ix(server)];
+        let node = s.node.as_ref()?;
+        for f in node.feeds() {
+            if f.owed {
+                return Some(In::LogFrom { link: f.link, sub: f.sub, first: 1 });
+            }
+            let Some(next) = f.next.filter(|n| *n < f.to) else { continue };
+            let id = *s.numbers.get(&f.resource).expect("a feed of a resource open");
+            let disk = self.disks.get(server, id, f.group).expect("a feed of a group with a disk");
+            let e =
+                disk.entry(next).unwrap_or_else(|| panic!("monitor: world: the log lacks entry {next} below a feed"));
+            let chain = if e.data.is_empty() { 0 } else { self.journals[ix(server)].chain_of(id, f.group, next) };
+            return Some(In::Past { link: f.link, sub: f.sub, index: next, batch: e.data, chain });
+        }
+        None
+    }
+
+    /// One queued input as Node's.
+    fn step_in(&mut self, server: u32, i: In, out: &mut Out<'_, Msg>) {
+        match i {
+            In::LinkUp { link, hello } => {
+                self.node_step(server, NodeIn::LinkUp { link, hello: &hello }, room_for(len64(&hello)), out);
+            }
+            In::LinkDown { link } => self.node_step(server, NodeIn::LinkDown { link }, 64, out),
+            In::Frame { link, bytes } => {
+                self.node_step(server, NodeIn::Frame { link, bytes: &bytes }, room_for(len64(&bytes)), out);
+            }
+            In::Raft { resource, group, fact } => self.fact(server, resource, group, &fact, out),
+            In::LogFrom { link, sub, first } => {
+                let read = LogRead::From { first, cut: &[] };
+                self.node_step(server, NodeIn::Log { link, sub, read }, 64, out);
+            }
+            In::Past { link, sub, index, batch, chain } => {
+                let read = LogRead::Past { index, batch: &batch, chain };
+                self.node_step(server, NodeIn::Log { link, sub, read }, 64 + len64(&batch), out);
+            }
+        }
+    }
+
+    /// The `journal` and `leader` monitors, on the input Node is about to
+    /// take, as it takes it (server/DESIGN.md 2.1 and 5.2; at S4a's recheck
+    /// fixes): each Raft fact in a copy's order, each journal pointer of an
+    /// `Apply`, a tail or a `Past`, a `Past`'s group read from Node's own
+    /// feed of that reader.
+    fn told(&mut self, server: u32, input: &NodeIn<'_>) {
+        match input {
+            NodeIn::Raft { resource, group, fact } => {
+                let at = |first: u64| (*resource, *group, first);
+                self.monitor.fact(server, (*resource, *group), fact);
+                match fact {
+                    Fact::Apply { entry, first } => {
+                        self.pointer(server, "an apply", at(*first), core::iter::once((entry.index, entry.data)));
+                    }
+                    Fact::Gained { tail, first, .. } | Fact::Dropped { tail, first, .. } => {
+                        self.pointer(server, "a tail", at(*first), tail.iter().map(|e| (e.index, e.data)));
+                    }
+                    _ => {}
+                }
+            }
+            NodeIn::Log { link, sub, read: LogRead::Past { index, batch, chain } } => {
+                let s = &self.servers[ix(server)];
+                let feed = s.node.as_ref().and_then(|n| n.feeds().find(|f| f.link == *link && f.sub == *sub));
+                let f = feed.unwrap_or_else(|| {
+                    panic!("monitor: journal: server {server}: a log read for reader {sub} on link {link}, which Node feeds no log")
+                });
+                let id = *s.numbers.get(&f.resource).expect("a feed of a resource open");
+                let group = f.group;
+                self.pointer(server, "a log read", (id, group, *chain), core::iter::once((*index, *batch)));
+            }
+            _ => {}
+        }
+    }
+
+    /// The `journal` monitor: a pointer handed Node names the rows the
+    /// server's journal holds for the fact's batches (server/DESIGN.md 5.2).
+    fn pointer<'a>(
+        &mut self,
+        server: u32,
+        what: &str,
+        (resource, group, first): ([u8; 16], u16, u64),
+        entries: impl Iterator<Item = (u64, &'a [u8])>,
+    ) {
+        self.monitor.counts.pointers += 1;
+        if let Err(why) = self.journals[ix(server)].names(resource, group, first, entries) {
+            panic!("monitor: journal: server {server} group {group}: {what}: {why}");
+        }
+    }
+
+    /// A Raft fact, as Node's input. The `journal` and `leader` monitors
+    /// read it as Node takes it, in [`FullWorld::node_step`].
+    fn fact(&mut self, server: u32, resource: [u8; 16], group: u16, f: &RaftFact, out: &mut Out<'_, Msg>) {
+        let (fact, room) = match f {
+            RaftFact::Appended { index, term } => (Fact::Appended { index: *index, term: *term }, 64),
+            RaftFact::Committed { index } => (Fact::Committed { index: *index }, 64),
+            RaftFact::Apply { entry, first } => {
+                let e = Entry { index: entry.index, term: entry.term, data: &entry.data };
+                let room = 128 + len64(&entry.data);
+                self.node_step(server, raft_in(resource, group, Fact::Apply { entry: e, first: *first }), room, out);
+                return;
+            }
+            RaftFact::Gained { term, tail, first } => {
+                let t = tail_of(tail);
+                let room = tail_room(tail);
+                self.node_step(
+                    server,
+                    raft_in(resource, group, Fact::Gained { term: *term, tail: &t, first: *first }),
+                    room,
+                    out,
+                );
+                return;
+            }
+            RaftFact::Lost => (Fact::Lost, 64),
+            RaftFact::Dropped { target, tail, first } => {
+                let t = tail_of(tail);
+                let room = tail_room(tail);
+                let fact = Fact::Dropped { target: *target, tail: &t, first: *first };
+                self.node_step(server, raft_in(resource, group, fact), room, out);
+                return;
+            }
+            RaftFact::Cut { from } => (Fact::Cut { from: *from }, 64),
+            RaftFact::Leader { term, leader } => (Fact::Leader { term: *term, leader: *leader }, 64),
+        };
+        self.node_step(server, raft_in(resource, group, fact), room, out);
+    }
+
+    // ---- links ----
+
+    /// Sends an item from `from`'s end of link `wl`, at its place.
+    fn send_item(&mut self, wl: u32, from: u32, item: Item, out: &mut Out<'_, Msg>) {
+        let Some(l) = self.links.get_mut(&wl) else { return };
+        let d = if l.ends[0].endpoint() == from { 0 } else { 1 };
+        let to = l.ends[1 - d].endpoint();
+        let seq = l.sent[d];
+        l.sent[d] += 1;
+        match item {
+            Item::Frame(bytes) => out.send(from, to, digest(&bytes), Msg::Frame { link: wl, seq, bytes }),
+            Item::Fin => out.send(from, to, u64::from(seq), Msg::Fin { link: wl, seq }),
+            Item::Dial => out.send(from, to, u64::from(wl), Msg::Dial { link: wl }),
+        }
+    }
+
+    /// Ends a link at once: each end still open is told, a Node's by a
+    /// `LinkDown` in its queue, a client's by a down event.
+    fn break_link(&mut self, wl: u32) {
+        let Some(l) = self.links.remove(&wl) else { return };
+        self.counters.links_broken += 1;
+        for (e, gone) in l.ends.into_iter().zip(l.gone) {
+            if gone {
+                continue;
+            }
+            match e {
+                EndAt::Server { server, link: Some(nl) } => {
+                    let s = &mut self.servers[ix(server)];
+                    s.ends.remove(&nl);
+                    s.sent.remove(&nl);
+                    if s.upped.remove(&nl) {
+                        s.queue.push_back(In::LinkDown { link: nl });
+                    }
+                }
+                EndAt::Server { link: None, .. } => {}
+                EndAt::Client { client, link } => {
+                    let c = &mut self.clients[ix(client - self.cfg.servers)];
+                    if c.links.get(&link) == Some(&wl) {
+                        c.links.remove(&link);
+                        c.inbox.push_back(ClientEvent::Down { link });
+                    }
+                }
+            }
+        }
+    }
+
+    /// Breaks every link of a server, or only its member links.
+    fn break_links_of(&mut self, server: u32, members_only: bool) {
+        let mine: Vec<u32> = self
+            .links
+            .iter()
+            .filter(|(_, l)| (!members_only || l.member) && l.ends.iter().any(|e| e.endpoint() == server))
+            .map(|(wl, _)| *wl)
+            .collect();
+        for wl in mine {
+            self.break_link(wl);
+        }
+    }
+
+    /// An item reached end `r` of link `wl`, in its order.
+    fn take_item(&mut self, wl: u32, r: u32, item: Item, out: &mut Out<'_, Msg>) {
+        let Some(l) = self.links.get_mut(&wl) else { return };
+        if matches!(item, Item::Dial) {
+            // Place 0 of the dialer's direction: the end dialed is made,
+            // and what the dialer sent after its dial is taken behind it.
+            if let EndAt::Server { server, link: None } = l.ends[ix(r)] {
+                self.accept(wl, server, out);
+            }
+            return;
+        }
+        if l.gone[ix(r)] {
+            if matches!(item, Item::Fin) {
+                self.links.remove(&wl);
+            } else if l.half.is_some() && self.servers[ix(l.ends[ix(r)].endpoint())].up {
+                // A frame reached a server that crashed and came back on a
+                // link of its old life: the link ends at once, as a reset.
+                self.break_link(wl);
+            }
+            return;
+        }
+        let end = l.ends[ix(r)];
+        let first = !l.opened[ix(r)];
+        l.opened[ix(r)] = true;
+        match (end, item) {
+            (EndAt::Server { server, link: Some(nl) }, Item::Fin) => {
+                self.links.remove(&wl);
+                let s = &mut self.servers[ix(server)];
+                s.ends.remove(&nl);
+                s.sent.remove(&nl);
+                if s.upped.remove(&nl) {
+                    s.queue.push_back(In::LinkDown { link: nl });
+                }
+            }
+            (EndAt::Client { client, link }, Item::Fin) => {
+                self.links.remove(&wl);
+                let c = &mut self.clients[ix(client - self.cfg.servers)];
+                c.links.remove(&link);
+                c.inbox.push_back(ClientEvent::Down { link });
+                trace_client_in(out, client, 2, link);
+            }
+            (EndAt::Server { server, link: Some(nl) }, Item::Frame(bytes)) => {
+                if first {
+                    let Some((hello, rest)) = split_first(&bytes) else {
+                        self.break_link(wl);
+                        return;
+                    };
+                    let s = &mut self.servers[ix(server)];
+                    s.upped.insert(nl);
+                    s.queue.push_back(In::LinkUp { link: nl, hello });
+                    if let Some(rest) = rest {
+                        s.queue.push_back(In::Frame { link: nl, bytes: rest });
+                    }
+                    if r == 0 {
+                        // The dialer's own `HELLO` goes back.
+                        let mut f = Vec::new();
+                        s.node.as_ref().expect("a server up has a Node").hello(nl, &mut f);
+                        self.send_item(wl, server, Item::Frame(f), out);
+                    }
+                } else {
+                    self.servers[ix(server)].queue.push_back(In::Frame { link: nl, bytes });
+                }
+            }
+            (EndAt::Client { client, link }, Item::Frame(bytes)) => {
+                let c = &mut self.clients[ix(client - self.cfg.servers)];
+                if first {
+                    c.inbox.push_back(ClientEvent::Up { link });
+                    trace_client_in(out, client, 1, link);
+                }
+                c.inbox.push_back(ClientEvent::Frame { link, bytes });
+                trace_client_in(out, client, 3, link);
+            }
+            (EndAt::Server { link: None, .. }, _) | (_, Item::Dial) => {}
+        }
+    }
+
+    /// A frame or an end came: it is taken in its order, with any that came
+    /// early behind it.
+    fn arrive(&mut self, wl: u32, to: u32, seq: u32, item: Item, out: &mut Out<'_, Msg>) {
+        let Some(l) = self.links.get_mut(&wl) else { return };
+        let r: u32 = if l.ends[1].endpoint() == to { 1 } else { 0 };
+        l.early[ix(r)].insert(seq, item);
+        loop {
+            let Some(l) = self.links.get_mut(&wl) else { return };
+            let want = l.next[ix(r)];
+            let Some(item) = l.early[ix(r)].remove(&want) else { return };
+            l.next[ix(r)] = want + 1;
+            self.take_item(wl, r, item, out);
+        }
+    }
+
+    /// The lower server of each pair dials the higher, when both are up,
+    /// neither is cut and the pair has no link.
+    fn dial_members(&mut self, server: u32, out: &mut Out<'_, Msg>) {
+        for peer in server + 1..self.cfg.servers {
+            if !self.servers[ix(peer)].up || self.is_cut(server) || self.is_cut(peer) {
+                continue;
+            }
+            // A link counts while this end is open, though its peer's may
+            // be gone with a crash it has not heard of yet.
+            let linked = self.links.values().any(|l| {
+                let mine = l.ends.iter().zip(l.gone).any(|(e, gone)| e.endpoint() == server && !gone);
+                l.member && mine && l.ends.iter().any(|e| e.endpoint() == peer)
+            });
+            if linked {
+                continue;
+            }
+            let s = &mut self.servers[ix(server)];
+            let nl = s.next_link;
+            s.next_link += 1;
+            let wl = self
+                .new_link([EndAt::Server { server, link: Some(nl) }, EndAt::Server { server: peer, link: None }], true);
+            self.servers[ix(server)].ends.insert(nl, wl);
+            out.trace.u8(T_DIAL);
+            out.trace.varint(u64::from(wl));
+            out.trace.varint(u64::from(server));
+            out.trace.varint(u64::from(peer));
+            self.send_item(wl, server, Item::Dial, out);
+        }
+    }
+
+    fn is_cut(&self, server: u32) -> bool {
+        let s = &self.servers[ix(server)];
+        s.cut_until > self.now || s.peers_until > self.now
+    }
+
+    fn new_link(&mut self, ends: [EndAt; 2], member: bool) -> u32 {
+        let wl = self.next_link;
+        self.next_link += 1;
+        self.counters.links_made += 1;
+        let early = [BTreeMap::new(), BTreeMap::new()];
+        let l =
+            Link { ends, member, sent: [0, 0], next: [0, 0], early, opened: [false; 2], gone: [false; 2], half: None };
+        self.links.insert(wl, l);
+        wl
+    }
+
+    /// A dial reached a server: its end is made, and its `HELLO` goes back
+    /// first.
+    fn accept(&mut self, wl: u32, server: u32, out: &mut Out<'_, Msg>) {
+        let Some(l) = self.links.get_mut(&wl) else { return };
+        let s = &mut self.servers[ix(server)];
+        let nl = s.next_link;
+        s.next_link += 1;
+        l.ends[1] = EndAt::Server { server, link: Some(nl) };
+        s.ends.insert(nl, wl);
+        let mut f = Vec::new();
+        s.node.as_ref().expect("a server up has a Node").hello(nl, &mut f);
+        self.send_item(wl, server, Item::Frame(f), out);
+    }
+
+    // ---- the line, for the driver ----
+
+    /// One line call, given as its tape event's bytes (SHAPES 10.4: kind,
+    /// length, body, as `world/line.ts` makes the body). Node fills a
+    /// buffer of the room a take or a read names, and `buf` ends as the
+    /// bytes it filled, and empty for the other calls. Gives the call's
+    /// result.
+    ///
+    /// # Errors
+    /// A server down, or bytes that are not one call's event.
+    pub fn line(
+        &mut self,
+        server: u32,
+        event: &[u8],
+        buf: &mut Vec<u8>,
+        out: &mut Out<'_, Msg>,
+    ) -> Result<u64, Refusal> {
+        if !self.servers[ix(server)].up {
+            return Err(Refusal::Down);
+        }
+        let mut r = wire::num::Reader::new(event);
+        let e = r.tape_event().map_err(|b| Refusal::Bytes(format!("{b:?}")))?;
+        if !r.is_done() {
+            return Err(Refusal::Bytes(String::from("bytes after the event")));
+        }
+        self.pump(server, out);
+        self.counters.calls += 1;
+        // The room grows to the largest asked and is never zeroed: Node
+        // writes each byte it fills, and only those are copied out.
+        let mut fill = core::mem::take(&mut self.room);
+        let call = match e {
+            Event::HandIn(b) => LineCall::HandIn(b),
+            Event::Take { room } => LineCall::Take(grown(&mut fill, room)),
+            Event::Sub { link, message } => LineCall::Sub { link, message },
+            Event::Drain { room } => LineCall::Drain { room },
+            Event::Read { resource, room, form, operands } => {
+                LineCall::Read { resource, form, operands, buf: grown(&mut fill, room) }
+            }
+            Event::Listen { resource, on, fields } => LineCall::Listen { resource, on, fields },
+            Event::Open { name, options } => LineCall::Open { name, options },
+            Event::Close { resource } => LineCall::Close { resource },
+            _ => return Err(Refusal::Bytes(String::from("not a line call"))),
+        };
+        let opened = if let LineCall::Open { name, .. } = &call { Some(String::from(*name)) } else { None };
+        let closed = if let LineCall::Close { resource } = &call { Some(*resource) } else { None };
+        let local = if let LineCall::Sub { message, .. } = &call { Some(message.to_vec()) } else { None };
+        let took = matches!(call, LineCall::Take(_));
+        let filled = matches!(call, LineCall::Take(_) | LineCall::Read { .. });
+        if took {
+            self.monitor.took(server);
+        }
+        self.node_step(server, NodeIn::Line(call), room_for(len64(event)), out);
+        let result = self.servers[ix(server)].out.line;
+        buf.clear();
+        if filled {
+            buf.extend_from_slice(&fill[..ix64(result)]);
+        }
+        self.room = fill;
+        if let Some(m) = local {
+            self.watch(server, &m);
+        }
+        if took {
+            self.taken(server, buf);
+        }
+        out.trace.u8(T_CALL);
+        out.trace.varint(u64::from(server));
+        out.trace.u64(digest(event));
+        out.trace.varint(result);
+        if let Some(name) = opened {
+            if !self.servers[ix(server)].numbers.contains_key(&result) {
+                self.start_copies(server, result, &name, out);
+            }
+        }
+        if let Some(number) = closed {
+            let s = &mut self.servers[ix(server)];
+            if let Some(id) = s.numbers.remove(&number) {
+                s.copies.retain(|c| c.group().0 != id);
+                self.monitor.copies_end(server, id);
+            }
+        }
+        self.pump(server, out);
+        Ok(result)
+    }
+
+    /// Call 3's message: a `SUB` in log mode starts a watch, an `END` ends
+    /// one. Node read the message first, so it reads.
+    fn watch(&mut self, server: u32, m: &[u8]) {
+        let body = &m[ix(frame::MESSAGE_HEAD)..];
+        match m[0] {
+            frame::SUB => {
+                let s = wire::flow::sub(body).expect("a call 3 Node took reads");
+                self.readers.remove(&(server, s.sub));
+                if s.mode == wire::flow::LOG {
+                    let mut cursor = s.cursor;
+                    let from_zero = s.cursor.left() > 0 && cursor.all(|(_, v)| v.seq() == 0);
+                    let w = Watch { id: s.resource, group: s.group, from_zero, last: 0 };
+                    self.readers.insert((server, s.sub), w);
+                }
+            }
+            _ => {
+                let e = wire::flow::end(body).expect("a call 3 Node took reads");
+                self.readers.remove(&(server, e.sub));
+            }
+        }
+    }
+
+    /// The `flow` monitor on a take's items of kinds 1 and 11: each batch a
+    /// local reader gets is a later batch of its group's log on this
+    /// server's disk, and one from 0 skips none; an end ends its watch.
+    fn taken(&mut self, server: u32, items: &[u8]) {
+        let mut r = wire::num::Reader::new(items);
+        while !r.is_done() {
+            let kind = r.u8().expect("monitor: flow: a take's item has its kind");
+            let len = r.u32().expect("monitor: flow: a take's item has its length");
+            let body = r.take(u64::from(len)).expect("monitor: flow: a take's item is whole");
+            if kind != ITEM_BATCH && kind != ITEM_ENDED {
+                continue;
+            }
+            let start = wire::num::Reader::new(body);
+            let mut b = start;
+            let sub = b.varint().expect("monitor: flow: a local item names its sub");
+            if kind == ITEM_ENDED {
+                self.readers.remove(&(server, sub));
+                self.counters.local_ends += 1;
+                continue;
+            }
+            self.counters.local_batches += 1;
+            let w = self.readers.get_mut(&(server, sub));
+            let w =
+                w.unwrap_or_else(|| panic!("monitor: flow: server {server} gave a batch to reader {sub}, not open"));
+            let id = b.take(16).expect("monitor: flow: a batch item names its resource");
+            let group = b.u16().expect("monitor: flow: a batch item names its group");
+            assert!(id == w.id && group == w.group, "monitor: flow: reader {sub} got a batch of another group");
+            let batch = &body[b.since(start).len()..];
+            let disk = self.disks.get(server, w.id, w.group).expect("a reader's group has a disk");
+            let mut at = w.last + 1;
+            loop {
+                let e = disk.entry(at).unwrap_or_else(|| {
+                    panic!(
+                        "monitor: flow: reader {sub} on server {server} got a batch not in its log past index {}",
+                        w.last
+                    )
+                });
+                if e.data == batch {
+                    break;
+                }
+                assert!(
+                    e.data.is_empty() || !w.from_zero,
+                    "monitor: flow: reader {sub} on server {server} skipped the batch at index {at}"
+                );
+                at += 1;
+            }
+            w.last = at;
+        }
+    }
+
+    /// One line call given as its tape event's kind and body (the WASM
+    /// export `full_line`'s form). `filled` ends as the bytes a take or a
+    /// read filled, and empty for the other calls.
+    ///
+    /// # Errors
+    /// As [`FullWorld::line`].
+    pub fn line_call(
+        &mut self,
+        server: u32,
+        kind: u8,
+        body: &[u8],
+        filled: &mut Vec<u8>,
+        out: &mut Out<'_, Msg>,
+    ) -> Result<u64, Refusal> {
+        let mut event = Vec::with_capacity(body.len() + 11);
+        event.push(kind);
+        wire::num::put_varint(&mut event, len64(body));
+        event.extend_from_slice(body);
+        self.line(server, &event, filled, out)
+    }
+
+    /// A resource opened in this life: a copy of each of its two groups.
+    fn start_copies(&mut self, server: u32, number: u64, name: &str, out: &mut Out<'_, Msg>) {
+        let id = resource_id(PROJECT, name);
+        self.servers[ix(server)].numbers.insert(number, id);
+        for group in 0..2u16 {
+            let disk = self.disks.of(self.cfg.servers, server, id, group);
+            out.trace.u8(T_COPY);
+            out.trace.varint(u64::from(server));
+            out.trace.varint(u64::from(group));
+            out.trace.varint(disk.last());
+            self.monitor.copy_starts(server, (id, group), disk.hard());
+            let mut made = Made::default();
+            let s = &mut self.servers[ix(server)];
+            let jitter = jitter_seed(s.life_seed, &id, group);
+            let c = Copy::start(server, (id, group), &disk, jitter, &mut self.journals[ix(server)], &mut made);
+            s.copies.push(c);
+            self.take_made(server, id, group, made, out);
+        }
+    }
+
+    // ---- clients, for the driver ----
+
+    /// The client's next event, if any.
+    pub fn client_next(&mut self, client: u32) -> Option<ClientEvent> {
+        self.clients[ix(client - self.cfg.servers)].inbox.pop_front()
+    }
+
+    /// The client's next event in the WASM export `full_next`'s form: a
+    /// byte for its kind (1 up, 2 down, 3 a frame), its link as a `u32` low
+    /// byte first, then a frame's bytes. False, `bytes` empty, when there is
+    /// none.
+    pub fn client_next_bytes(&mut self, client: u32, bytes: &mut Vec<u8>) -> bool {
+        bytes.clear();
+        let Some(e) = self.client_next(client) else { return false };
+        let (kind, link, frame) = match e {
+            ClientEvent::Up { link } => (1, link, Vec::new()),
+            ClientEvent::Down { link } => (2, link, Vec::new()),
+            ClientEvent::Frame { link, bytes } => (3, link, bytes),
+        };
+        bytes.push(kind);
+        bytes.extend_from_slice(&link.to_le_bytes());
+        bytes.extend_from_slice(&frame);
+        true
+    }
+
+    /// A client dials `address` as its link `link`. An address no server
+    /// has fails at once: a down event.
+    pub fn client_dial(&mut self, client: u32, link: u32, address: &[u8], out: &mut Out<'_, Msg>) {
+        out.trace.u8(T_CLIENT_OUT);
+        out.trace.varint(u64::from(client));
+        out.trace.u8(1);
+        out.trace.varint(u64::from(link));
+        out.trace.bytes(address);
+        let server = (0..self.cfg.servers).find(|&k| ADDRESSES[ix(k)].as_bytes() == address);
+        let c = &mut self.clients[ix(client - self.cfg.servers)];
+        let Some(server) = server.filter(|_| !c.links.contains_key(&link)) else {
+            c.inbox.push_back(ClientEvent::Down { link });
+            return;
+        };
+        let wl = self.new_link([EndAt::Client { client, link }, EndAt::Server { server, link: None }], false);
+        self.clients[ix(client - self.cfg.servers)].links.insert(link, wl);
+        out.trace.u8(T_DIAL);
+        out.trace.varint(u64::from(wl));
+        out.trace.varint(u64::from(client));
+        out.trace.varint(u64::from(server));
+        self.send_item(wl, client, Item::Dial, out);
+    }
+
+    /// A client sends a whole frame on its link; nothing on a link not up.
+    pub fn client_send(&mut self, client: u32, link: u32, bytes: &[u8], out: &mut Out<'_, Msg>) {
+        out.trace.u8(T_CLIENT_OUT);
+        out.trace.varint(u64::from(client));
+        out.trace.u8(3);
+        out.trace.varint(u64::from(link));
+        out.trace.u64(digest(bytes));
+        let Some(&wl) = self.clients[ix(client - self.cfg.servers)].links.get(&link) else { return };
+        if !self.links.get(&wl).is_some_and(|l| l.opened[0]) {
+            return;
+        }
+        self.send_item(wl, client, Item::Frame(bytes.to_vec()), out);
+    }
+
+    /// A client closes its link.
+    pub fn client_close(&mut self, client: u32, link: u32, out: &mut Out<'_, Msg>) {
+        out.trace.u8(T_CLIENT_OUT);
+        out.trace.varint(u64::from(client));
+        out.trace.u8(2);
+        out.trace.varint(u64::from(link));
+        let Some(wl) = self.clients[ix(client - self.cfg.servers)].links.remove(&link) else { return };
+        self.send_item(wl, client, Item::Fin, out);
+        if let Some(l) = self.links.get_mut(&wl) {
+            l.gone[0] = true;
+        }
+    }
+
+    // ---- the end of a seed ----
+
+    /// Every copy of each group on a server up applied the same last index.
+    #[must_use]
+    pub fn unsettled(&self) -> Option<String> {
+        let mut last: BTreeMap<([u8; 16], u16), (u32, u64)> = BTreeMap::new();
+        let mut opened = None;
+        for k in 0..self.cfg.servers {
+            let s = &self.servers[ix(k)];
+            if !s.up {
+                return Some(format!("server {k} is down"));
+            }
+            if !s.queue.is_empty() {
+                return Some(format!("server {k} has inputs waiting"));
+            }
+            let n = len64(&s.copies);
+            if *opened.get_or_insert(n) != n {
+                return Some(format!("server {k} has not opened every resource"));
+            }
+            for c in &s.copies {
+                let at = c.applied();
+                match last.get(&c.group()) {
+                    Some(&(other, a)) if a != at => {
+                        return Some(format!("group {}: server {other} applied {a}, server {k} {at}", c.group().1));
+                    }
+                    _ => {
+                        last.insert(c.group(), (k, at));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Each server's copies in words, for a seed that does not settle.
+    #[must_use]
+    pub fn describe(&self) -> String {
+        let mut t = String::new();
+        for (k, s) in self.servers.iter().enumerate() {
+            t.push_str(&format!("server {k} life {} up {}:\n", s.life, s.up));
+            for c in &s.copies {
+                t.push_str(&format!("  {:02x?} {}\n", &c.group().0[..2], c.describe()));
+            }
+            t.push_str(&format!("  ends {:?} upped {:?} queue {}\n", s.ends, s.upped, s.queue.len()));
+        }
+        for (k, c) in self.clients.iter().enumerate() {
+            t.push_str(&format!("client {k} links {:?} inbox {}\n", c.links, c.inbox.len()));
+        }
+        for (wl, l) in &self.links {
+            t.push_str(&format!(
+                "link {wl} {:?} member {} sent {:?} next {:?} opened {:?} gone {:?} early {} {}\n",
+                l.ends,
+                l.member,
+                l.sent,
+                l.next,
+                l.opened,
+                l.gone,
+                l.early[0].len(),
+                l.early[1].len()
+            ));
+        }
+        t
+    }
+
+    /// `finish`: every copy of a group holds the same rows, and each write
+    /// a client was told is `done` reads at its version or a later one.
+    /// Each acked write is its resource's name, its row key's bytes and
+    /// its version.
+    pub fn finish(&self, acked: &[(String, Vec<u8>, wire::Version)]) {
+        self.monitor.turns_ran();
+        let mut rows: BTreeMap<([u8; 16], u16), Rows> = BTreeMap::new();
+        for k in 0..self.cfg.servers {
+            let s = &self.servers[ix(k)];
+            let node = s.node.as_ref().expect("monitor: finish: a server is down");
+            for (number, id) in &s.numbers {
+                for group in 0..2u16 {
+                    let (g, chunks) = node.group(*number, group).expect("an open resource has two groups");
+                    let mut mine = BTreeMap::new();
+                    g.rows(chunks, &mut |key, v, b| {
+                        mine.insert(key.to_vec(), (v, b.to_vec()));
+                    });
+                    match rows.get(&(*id, group)) {
+                        Some(first) => assert!(
+                            *first == mine,
+                            "monitor: finish: server {k} holds other rows than server 0 in group {group}"
+                        ),
+                        None => {
+                            rows.insert((*id, group), mine);
+                        }
+                    }
+                }
+            }
+        }
+        for (&(k, sub), w) in self.readers.iter().filter(|(_, w)| w.from_zero) {
+            let s = &self.servers[ix(k)];
+            let number = s.numbers.iter().find(|(_, id)| **id == w.id).map(|(n, _)| *n);
+            let number = number.expect("monitor: flow: a reader's resource is open");
+            let node = s.node.as_ref().expect("monitor: finish: a server is down");
+            let applied = node.group(number, w.group).expect("an open resource has two groups").0.applied();
+            let disk = self.disks.get(k, w.id, w.group).expect("a reader's group has a disk");
+            let last = (1..=applied).rev().find(|&i| disk.entry(i).is_some_and(|e| !e.data.is_empty())).unwrap_or(0);
+            assert!(
+                w.last == last,
+                "monitor: flow: reader {sub} on server {k} got up to index {} of {last} at the end",
+                w.last
+            );
+        }
+        for (name, key, version) in acked {
+            let id = resource_id(PROJECT, name);
+            let held = rows.iter().filter(|((r, _), _)| *r == id).find_map(|(_, m)| m.get(key));
+            let got = held.map(|h| h.0);
+            assert!(
+                got.is_some_and(|v| v >= *version),
+                "monitor: finish: a write told `done` at {version:?} reads {got:?} in {name}"
+            );
+        }
+    }
+
+    /// `flow`, at `finish` with readers on: a server that made its local
+    /// readers of resource `name` in this life still holds one of each
+    /// group.
+    ///
+    /// # Panics
+    /// `monitor: flow: ...` when it holds none of a group.
+    pub fn holds_readers(&self, server: u32, name: &str) {
+        let id = resource_id(PROJECT, name);
+        for group in 0..2u16 {
+            let held = self.readers.iter().any(|(&(k, _), w)| k == server && w.id == id && w.group == group);
+            assert!(
+                held,
+                "monitor: flow: server {server} made its readers of {name} and holds none of group {group} at the end"
+            );
+        }
+    }
+
+    /// The last tick a wake of Node's was owed a turn in a server's life,
+    /// if any, at tick `now`: a wake still owed counts as owed at `now`
+    /// (`world`).
+    #[must_use]
+    pub fn last_owed(&self, server: u32, now: u32) -> Option<u32> {
+        self.monitor.last_owed(server, now)
+    }
+
+    /// The open asks the monitors still hold, for the end of a seed.
+    #[must_use]
+    pub fn open_asks(&self) -> Vec<(u32, u32, u64)> {
+        (0..self.cfg.servers).flat_map(|s| self.monitor.open_asks(s).into_iter().map(move |(l, n)| (s, l, n))).collect()
+    }
+}
+
+/// The member id of a server: 16 bytes, each its number plus 1.
+#[must_use]
+pub fn member_id(server: u32) -> [u8; 16] {
+    [u8::try_from(server + 1).expect("a server number fits a byte"); 16]
+}
+
+/// The first `n` bytes of a buffer that only grows: its old bytes stay, for
+/// the caller writes each byte it fills.
+fn grown(buf: &mut Vec<u8>, n: u64) -> &mut [u8] {
+    if len64(buf) < n {
+        buf.resize(ix64(n), 0);
+    }
+    &mut buf[..ix64(n)]
+}
+
+/// The room a record of an input of `len` bytes needs, with its digest.
+fn room_for(len: u64) -> u64 {
+    len + 128
+}
+
+/// A tail's entries, as Node takes them.
+fn tail_of(t: &[TailEntry]) -> Vec<Entry<'_>> {
+    t.iter().map(|e| Entry { index: e.index, term: e.term, data: &e.data }).collect()
+}
+
+/// A Raft fact as Node's input.
+fn raft_in(resource: [u8; 16], group: u16, fact: Fact<'_>) -> NodeIn<'_> {
+    NodeIn::Raft { resource, group, fact }
+}
+
+/// An input's tape kind (SHAPES 10.4), for the trace.
+fn kind_of(i: &NodeIn<'_>) -> u8 {
+    match i {
+        NodeIn::Frame { .. } => 1,
+        NodeIn::Tick { .. } => 3,
+        NodeIn::LinkUp { .. } => 9,
+        NodeIn::LinkDown { .. } => 10,
+        NodeIn::Raft { .. } => 18,
+        NodeIn::Sent { .. } => 20,
+        NodeIn::Log { .. } => 21,
+        NodeIn::Line(c) => match c {
+            LineCall::HandIn(_) => 8,
+            LineCall::Take(_) => 11,
+            LineCall::Listen { .. } => 12,
+            LineCall::Read { .. } => 13,
+            LineCall::Open { .. } | LineCall::Close { .. } => 14,
+            LineCall::Drain { .. } => 15,
+            LineCall::Sub { .. } => 19,
+        },
+    }
+}
+
+/// A group's rows: each key, its version and its bytes.
+type Rows = BTreeMap<Vec<u8>, (wire::Version, Vec<u8>)>;
+
+/// The room a tape keeps for a fact with a tail: its pointers, or, with
+/// `input-recorder.3` off, its bytes whole.
+fn tail_room(tail: &[TailEntry]) -> u64 {
+    128 + tail.iter().map(|e| 32 + len64(&e.data)).sum::<u64>()
+}
+
+/// What the monitors read of an input, copied out before the step.
+fn seen<'a>(i: &NodeIn<'a>) -> Seen<'a> {
+    match i {
+        NodeIn::LinkUp { link, hello } => Seen::LinkUp { link: *link, hello },
+        NodeIn::LinkDown { link } => Seen::LinkDown { link: *link },
+        NodeIn::Frame { link, bytes } => Seen::Frame { link: *link, bytes },
+        NodeIn::Tick { steady_ns, .. } => Seen::Tick { ms: steady_ns / 1_000_000 },
+        NodeIn::Raft { resource, group, fact: Fact::Apply { entry, .. } } => {
+            Seen::Apply { resource: *resource, group: *group, index: entry.index, term: entry.term, data: entry.data }
+        }
+        NodeIn::Raft { resource, group, fact: Fact::Gained { term, .. } } => {
+            Seen::Gained { resource: *resource, group: *group, term: *term }
+        }
+        NodeIn::Sent { link, count } => Seen::Sent { link: *link, count: *count },
+        NodeIn::Log { read: LogRead::Past { batch, .. }, .. } => Seen::Log { past: Some(len64(batch)) },
+        NodeIn::Log { .. } => Seen::Log { past: None },
+        _ => Seen::Other,
+    }
+}
+
+fn trace_client_in(out: &mut Out<'_, Msg>, client: u32, kind: u8, link: u32) {
+    out.trace.u8(T_CLIENT_IN);
+    out.trace.varint(u64::from(client));
+    out.trace.u8(kind);
+    out.trace.varint(u64::from(link));
+}
+
+/// A link's first frame taken apart, as a socket's reader would: it must
+/// read whole under the cap and start with a `HELLO`. Gives the `HELLO`'s
+/// body and the rest as one frame sealed again in the same version, if
+/// any is left.
+fn split_first(bytes: &[u8]) -> Option<(Vec<u8>, Option<Vec<u8>>)> {
+    let f = frame::read(bytes, frame::CAP).ok()?;
+    let mut ms = f.messages();
+    let first = ms.next()?;
+    if first.verb != frame::HELLO {
+        return None;
+    }
+    let used = ix64(u64::from(frame::MESSAGE_HEAD)) + first.body.len();
+    let rest = &f.body[used..];
+    if rest.is_empty() {
+        return Some((first.body.to_vec(), None));
+    }
+    let mut again = Vec::new();
+    frame::begin(&mut again);
+    again.extend_from_slice(rest);
+    frame::seal(&mut again, f.head.version, &[]).ok()?;
+    Some((first.body.to_vec(), Some(again)))
+}
+
+impl World for FullWorld {
+    type Msg = Msg;
+
+    fn servers(&self) -> u32 {
+        self.cfg.servers
+    }
+    fn clients(&self) -> u32 {
+        self.cfg.clients
+    }
+    fn starts_outside(&self) -> bool {
+        true
+    }
+    fn clients_outside(&self) -> bool {
+        true
+    }
+
+    fn reset(&mut self, seed: u64) {
+        self.seed = seed;
+        self.now = 0;
+        self.servers.clear();
+        self.servers.resize_with(ix(self.cfg.servers), Srv::default);
+        self.journals.clear();
+        self.journals.resize_with(ix(self.cfg.servers), Journal::default);
+        self.disks.clear();
+        self.links.clear();
+        self.next_link = 0;
+        self.clients.clear();
+        self.clients.resize_with(ix(self.cfg.clients), Cli::default);
+        self.monitor.reset(self.dials.past_cap);
+        self.readers.clear();
+        self.counters = Counters::default();
+        for t in &mut self.trap {
+            *t = 0;
+        }
+        for s in 0..self.cfg.servers {
+            self.new_life(s);
+        }
+    }
+
+    fn tick(&mut self, server: u32, out: &mut Out<'_, Msg>) {
+        self.now = out.now;
+        let now = self.now;
+        self.monitor.turn_due(server, now);
+        let heard: Vec<u32> = self
+            .links
+            .iter()
+            .filter(|(_, l)| l.half.is_some_and(|t| t <= now) && l.ends.iter().any(|e| e.endpoint() == server))
+            .map(|(wl, _)| *wl)
+            .collect();
+        for wl in heard {
+            self.break_link(wl);
+        }
+        self.pump(server, out);
+        self.monitor.sents(server);
+        let s = &mut self.servers[ix(server)];
+        let sent: Vec<(u32, u64)> = s.sent.iter().filter(|(_, n)| **n > 0).map(|(l, n)| (*l, *n)).collect();
+        s.sent.clear();
+        for (link, count) in sent {
+            self.node_step(server, NodeIn::Sent { link, count }, 64, out);
+            self.pump(server, out);
+        }
+        let ms = u64::from(out.now);
+        self.node_step(server, NodeIn::Tick { steady_ns: ms * 1_000_000, wall_ms: START_MS + ms }, 64, out);
+        self.pump(server, out);
+        let n = self.servers[ix(server)].copies.len();
+        for k in 0..n {
+            let mut made = Made::default();
+            let s = &mut self.servers[ix(server)];
+            let Some(c) = s.copies.get_mut(k) else { break };
+            let (resource, group) = c.group();
+            c.tick(&mut self.journals[ix(server)], &mut made);
+            self.take_made(server, resource, group, made, out);
+            self.pump(server, out);
+        }
+        // `leader`: with the queue empty, each copy's Node was last told
+        // what its Raft knows.
+        let s = &self.servers[ix(server)];
+        if s.queue.is_empty() {
+            for c in &s.copies {
+                self.monitor.raft_word(server, c.group(), c.raft_word());
+            }
+        }
+        self.dial_members(server, out);
+    }
+
+    fn deliver(&mut self, from: u32, to: u32, msg: Msg, out: &mut Out<'_, Msg>) {
+        self.now = out.now;
+        let _ = from;
+        match msg {
+            Msg::Raft { resource, group, m } => {
+                let mut made = Made::default();
+                let s = &mut self.servers[ix(to)];
+                if let Some(c) = s.copies.iter_mut().find(|c| c.group() == (resource, group)) {
+                    out.event();
+                    c.step(*m, &mut self.journals[ix(to)], &mut made);
+                    self.take_made(to, resource, group, made, out);
+                    self.pump(to, out);
+                }
+            }
+            Msg::Dial { link } => {
+                if to < self.cfg.servers {
+                    self.arrive(link, to, 0, Item::Dial, out);
+                    self.pump(to, out);
+                }
+            }
+            Msg::Frame { link, seq, bytes } => {
+                self.arrive(link, to, seq, Item::Frame(bytes), out);
+                if to < self.cfg.servers {
+                    self.pump(to, out);
+                }
+            }
+            Msg::Fin { link, seq } => {
+                self.arrive(link, to, seq, Item::Fin, out);
+                if to < self.cfg.servers {
+                    self.pump(to, out);
+                }
+            }
+        }
+    }
+
+    fn client(&mut self, _rng: &mut crate::rng::Rng, _out: &mut Out<'_, Msg>) {}
+
+    fn crash(&mut self, server: u32) {
+        self.counters.crashes += 1;
+        // A client hears at once; a peer only after `HALF_OPEN_TICKS`, so a
+        // restart that dials again finds the old link still up there.
+        let mine: Vec<u32> = self
+            .links
+            .iter()
+            .filter(|(_, l)| l.ends.iter().any(|e| e.endpoint() == server))
+            .map(|(wl, _)| *wl)
+            .collect();
+        for wl in mine {
+            let now = self.now;
+            match self.links.get_mut(&wl) {
+                Some(l) if l.member => {
+                    let d = if l.ends[0].endpoint() == server { 0 } else { 1 };
+                    l.gone[d] = true;
+                    l.half = Some(now + HALF_OPEN_TICKS);
+                }
+                _ => self.break_link(wl),
+            }
+        }
+        let s = &mut self.servers[ix(server)];
+        s.up = false;
+        s.node = None;
+        s.copies.clear();
+        s.numbers.clear();
+        s.ends.clear();
+        s.upped.clear();
+        s.sent.clear();
+        s.queue.clear();
+        s.woke = false;
+        s.past_run = 0;
+        s.next_link = 0;
+        // The trap row names the last life's tape, whole, with an empty
+        // room: no step is under way while the server is down.
+        let t = &s.tapes.last().expect("a life has a tape").buf;
+        let (ptr, len) = (crate::num::addr(t.as_ptr()), len64(t));
+        let at = ix(3 * server);
+        self.trap[at..at + 3].copy_from_slice(&[ptr, len, len]);
+        self.monitor.life_ends(server);
+        self.readers.retain(|(k, _), _| *k != server);
+    }
+
+    fn restart(&mut self, server: u32, _out: &mut Out<'_, Msg>) {
+        self.new_life(server);
+    }
+
+    fn woken(&mut self, server: u32) -> bool {
+        let woken = core::mem::take(&mut self.servers[ix(server)].woke);
+        self.monitor.asked(server, woken, self.now);
+        woken
+    }
+
+    fn dropped(&mut self, _from: u32, _to: u32, msg: Msg) {
+        match msg {
+            Msg::Raft { .. } => {}
+            Msg::Dial { link } | Msg::Frame { link, .. } | Msg::Fin { link, .. } => {
+                self.counters.lost += 1;
+                self.break_link(link);
+            }
+        }
+    }
+
+    fn cut(&mut self, server: u32, now: u32, until: u32, peers: bool) {
+        let s = &mut self.servers[ix(server)];
+        if peers {
+            s.peers_until = until;
+        } else {
+            s.cut_until = until;
+        }
+        if until > now {
+            self.counters.cuts += 1;
+            self.break_links_of(server, peers);
+        }
+    }
+
+    fn dump(&self, trace: &mut Trace) {
+        for s in &self.servers {
+            trace.varint(u64::from(s.life));
+            for t in &s.tapes {
+                trace.u64(t.digest());
+                trace.varint(t.inputs());
+            }
+            for c in &s.copies {
+                trace.bytes(&c.group().0);
+                trace.varint(u64::from(c.group().1));
+                trace.varint(c.applied());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::exec::Exec;
+    use crate::full_client::{finish, heal, run_full_seed, Driver};
+    use kernel::flow::Dials;
+
+    /// A client's events in the WASM export's form: its first is the up of
+    /// the link it dialed, then the server's `HELLO` frame on it; the
+    /// world's own form gives the same.
+    #[test]
+    fn a_client_s_events_come_out_in_the_export_s_form() {
+        let cfg = FullConfig::SOLO;
+        let mut e = Exec::new(FullWorld::new(cfg));
+        let mut d = Driver::new(cfg);
+        e.begin(1, cfg.chaos);
+        d.reset(1);
+        let client = loop {
+            match e.step() {
+                crate::exec::Outside::Deliver { client } => break client,
+                crate::exec::Outside::End => panic!("no delivery"),
+                o => d.on(&mut e, o),
+            }
+        };
+        let mut b = Vec::new();
+        assert!(e.world_mut().client_next_bytes(client, &mut b));
+        assert_eq!(b[0], 1, "up");
+        let link = u32::from_le_bytes([b[1], b[2], b[3], b[4]]);
+        assert_eq!(b.len(), 5);
+        assert!(e.world_mut().client_next_bytes(client, &mut b));
+        assert_eq!((b[0], u32::from_le_bytes([b[1], b[2], b[3], b[4]])), (3, link), "its first frame");
+        let f = frame::read(&b[5..], frame::CAP).expect("a frame");
+        assert_eq!(f.messages().next().map(|m| m.verb), Some(frame::HELLO));
+        assert!(!e.world_mut().client_next_bytes(client, &mut b) && b.is_empty(), "none left");
+    }
+
+    /// A link takes its frames and its end in the order they were sent,
+    /// whatever order the network brings them in: each waits for the ones
+    /// before it.
+    #[test]
+    fn a_link_takes_its_items_in_the_order_sent() {
+        let cfg = FullConfig::SOLO;
+        let mut e = Exec::new(FullWorld::new(cfg));
+        e.begin(1, cfg.chaos);
+        let c = cfg.servers;
+        e.act(|w, out| {
+            let ends = [EndAt::Client { client: c, link: 90 }, EndAt::Client { client: c, link: 91 }];
+            let wl = w.new_link(ends, false);
+            w.clients[0].inbox.clear();
+            w.arrive(wl, c, 2, Item::Fin, out);
+            w.arrive(wl, c, 1, Item::Frame(vec![2]), out);
+            assert!(w.clients[0].inbox.is_empty(), "nothing is taken before place 0");
+            w.arrive(wl, c, 0, Item::Frame(vec![1]), out);
+        });
+        let got: Vec<ClientEvent> = e.world().clients[0].inbox.iter().cloned().collect();
+        let want = [
+            ClientEvent::Up { link: 91 },
+            ClientEvent::Frame { link: 91, bytes: vec![1] },
+            ClientEvent::Frame { link: 91, bytes: vec![2] },
+            ClientEvent::Down { link: 91 },
+        ];
+        assert_eq!(got, want);
+    }
+
+    /// A client's end that outruns its dial waits behind the dial, place 0
+    /// of the client's direction, and then closes the server's end the
+    /// dial made: no link is left (server/DESIGN.md 2.1, the links).
+    #[test]
+    fn a_close_that_outruns_its_dial_closes_the_end_the_dial_makes() {
+        let cfg = FullConfig::SOLO;
+        let mut e = Exec::new(FullWorld::new(cfg));
+        let mut d = Driver::new(cfg);
+        e.begin(1, Chaos { ticks: 40, ..Chaos::CALM });
+        d.reset(1);
+        // The scripted client makes no write and no link of its own.
+        d.heal();
+        while e.world().counters.node_steps == 0 {
+            match e.step() {
+                crate::exec::Outside::End => panic!("no Node step"),
+                o => d.on(&mut e, o),
+            }
+        }
+        let c = cfg.servers;
+        // The dial takes three ticks and its end one, so the end lands first.
+        e.set_chaos(Chaos { ticks: 40, delay_min: 3, ..Chaos::CALM });
+        e.act(|w, out| w.client_dial(c, 500, b"s0", out));
+        e.set_chaos(Chaos { ticks: 40, ..Chaos::CALM });
+        e.act(|w, out| w.client_close(c, 500, out));
+        d.run_to_end(&mut e);
+        let w = e.world();
+        assert!(w.links.is_empty() && w.servers[0].ends.is_empty(), "{}", w.describe());
+        assert_eq!(w.counters.links_made, 1, "the dial made its link");
+    }
+
+    /// A client's first frame of a `HELLO` and a `PING` reaches Node as
+    /// `LinkUp` with the `HELLO`, then the `PING` alone in one frame sealed
+    /// again, as a socket's reader would cut the `HELLO` off
+    /// (server/DESIGN.md 2.1, the links).
+    #[test]
+    fn a_first_frame_s_messages_after_the_hello_reach_node_as_one_frame() {
+        let cfg = FullConfig::SOLO;
+        let mut e = Exec::new(FullWorld::new(cfg));
+        let mut d = Driver::new(cfg);
+        e.begin(1, Chaos { ticks: 40, ..Chaos::CALM });
+        d.reset(1);
+        d.heal();
+        let c = cfg.servers;
+        let mut wl = None;
+        loop {
+            match e.step() {
+                crate::exec::Outside::End => panic!("the link never opened"),
+                o => d.on(&mut e, o),
+            }
+            let w = e.world();
+            if wl.is_none() && w.counters.node_steps > 0 {
+                wl = Some(w.next_link);
+                e.act(|w, out| w.client_dial(c, 500, b"s0", out));
+            } else if wl.is_some_and(|l| w.links.get(&l).is_some_and(|l| l.opened[0])) {
+                break;
+            }
+        }
+        let wl = wl.expect("dialed");
+        let EndAt::Server { link: Some(nl), .. } = e.world().links[&wl].ends[1] else { panic!("no server end") };
+        let mut f = Vec::new();
+        frame::begin(&mut f);
+        let h = wire::link::Hello {
+            project: PROJECT,
+            version: 1,
+            lowest: 1,
+            role: wire::link::Role::Client,
+            member: [0; 16],
+            nonce: [5; 16],
+        };
+        wire::link::put_hello(&mut f, &h).expect("a HELLO writes");
+        let ping = wire::link::Ping { clock: START_MS, draining: false, retiring: false };
+        wire::link::put_ping(&mut f, ping).expect("a PING writes");
+        frame::seal(&mut f, frame::VERSION, &[]).expect("a frame seals");
+        e.act(|w, out| w.client_send(c, 500, &f, out));
+        d.run_to_end(&mut e);
+        let mut keys = wire::Keys::new();
+        let mut r = wire::num::Reader::new(e.world().tape(0, 1));
+        let _ = r.tape_header().expect("a header");
+        let mut seen = Vec::new();
+        while !r.is_done() {
+            match r.tape_event_in(&mut keys).expect("an event") {
+                Event::LinkUp { link, .. } if link == nl => seen.push(String::from("up")),
+                Event::Frame { link, frame: bytes } if link == nl => {
+                    let f = frame::read(bytes, frame::CAP).expect("a frame Node took reads");
+                    let verbs: Vec<u8> = f.messages().map(|m| m.verb).collect();
+                    seen.push(format!("{verbs:?} v{}", f.head.version));
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(seen, ["up", "[3] v1"], "the HELLO went up alone, the PING after it in one frame");
+    }
+
+    /// A server's member link to a server that crashed stays up at the
+    /// server's peer until `HALF_OPEN_TICKS` pass, as a socket's keepalive
+    /// would, then ends there with a `LinkDown` (server/DESIGN.md 2.1, the
+    /// links). The link is quiet when the server crashes: both `HELLO`s
+    /// taken, nothing on its way, and no client writes, so no frame of the
+    /// peer's finds the server down and ends the link at once.
+    #[test]
+    fn a_peer_hears_of_a_crashed_server_s_member_link_after_the_keepalive() {
+        let cfg = FullConfig::BASE;
+        let mut e = Exec::new(FullWorld::new(cfg));
+        let mut d = Driver::new(cfg);
+        e.begin(1, Chaos { ticks: 200, ..Chaos::CALM });
+        d.reset(1);
+        d.heal();
+        let to_2 = |w: &FullWorld| {
+            w.servers[0].ends.iter().find_map(|(nl, wl)| {
+                let l = w.links.get(wl)?;
+                let quiet = l.opened == [true; 2] && l.next == [l.sent[1], l.sent[0]];
+                let up = w.servers[0].upped.contains(nl) && l.ends.iter().any(|e| e.endpoint() == 2);
+                (up && quiet).then_some((*nl, *wl))
+            })
+        };
+        while to_2(e.world()).is_none() {
+            match e.step() {
+                crate::exec::Outside::End => panic!("no member link from 0 to 2"),
+                o => d.on(&mut e, o),
+            }
+        }
+        let (nl, wl) = to_2(e.world()).expect("found above");
+        let crashed = e.now();
+        assert!(e.crash_now(2, crashed + 100));
+        let mut heard = None;
+        while heard.is_none() {
+            match e.step() {
+                crate::exec::Outside::End => panic!("server 0 never heard"),
+                o => d.on(&mut e, o),
+            }
+            if !e.world().links.contains_key(&wl) {
+                assert!(!e.world().servers[0].upped.contains(&nl), "server 0 was told");
+                heard = Some(e.now());
+            }
+        }
+        assert_eq!(heard, Some(crashed + HALF_OPEN_TICKS), "server 0 heard at the keepalive's tick");
+    }
+
+    /// With `flow`'s queue capped low, a subscriber's link closes
+    /// `backpressure` in the step whose frame holds its `END`s, and the
+    /// client takes the frame before the link's end: the world sends a
+    /// step's frames before its closes (server/DESIGN.md 2.1, the links).
+    #[test]
+    fn a_step_s_frames_go_before_its_closes() {
+        let cfg = FullConfig::BASE;
+        let (mut ends, mut seeds) = (0, 0);
+        for seed in 1..=10 {
+            let mut w = FullWorld::new(cfg);
+            w.set_dials(Dials { queue_cap: 4096, ..Dials::default() });
+            let mut e = Exec::new(w);
+            let mut d = Driver::new(cfg);
+            let _ = run_full_seed(&mut e, &mut d, seed);
+            ends += d.steps.ends;
+            seeds += u64::from(d.steps.ends > 0);
+        }
+        assert!(ends > 0 && seeds > 0, "{ends} ENDs");
+    }
+
+    /// A local reader's end, a take's kind 11 item, ends its watch: a log
+    /// reader of a resource the server has not opened ends `retry` at once,
+    /// and the world drops the reader and counts the end. No seed reaches
+    /// it: a seed's readers read `orders`, which every life opens first.
+    #[test]
+    fn a_local_reader_s_end_ends_its_watch() {
+        let cfg = FullConfig::SOLO;
+        let mut e = Exec::new(FullWorld::new(cfg));
+        let mut d = Driver::new(cfg);
+        e.begin(1, Chaos { ticks: 40, ..Chaos::CALM });
+        d.reset(1);
+        while e.world().servers[0].numbers.is_empty() {
+            match e.step() {
+                crate::exec::Outside::End => panic!("server 0 never opened its resources"),
+                o => d.on(&mut e, o),
+            }
+        }
+        let id = resource_id(PROJECT, "nowhere");
+        let zero = wire::Version::new(0, 0).expect("version 0");
+        let mut m = Vec::new();
+        wire::flow::put_sub(&mut m, 9, &id, wire::flow::WHOLE, wire::flow::LOG, 0, &[(0, zero)], None)
+            .expect("a SUB writes");
+        let call = |e: &mut Exec<FullWorld>, ev: &Event<'_>| {
+            let mut bytes = Vec::new();
+            wire::tape::put_event(&mut bytes, ev);
+            let mut buf = Vec::new();
+            e.act(|w, out| w.line(0, &bytes, &mut buf, out)).expect("the line takes the call")
+        };
+        let _ = call(&mut e, &Event::Sub { link: 0, message: &m });
+        assert!(e.world().readers.contains_key(&(0, 9)), "the SUB starts a watch");
+        while call(&mut e, &Event::Take { room: 1 << 16 }) > 0 {}
+        assert!(!e.world().readers.contains_key(&(0, 9)), "the reader's end ends its watch");
+        assert_eq!(e.world().counters.local_ends, 1);
+    }
+
+    /// A cut of a server's peers ends its member links at once and keeps
+    /// its client links; no member link opens while it lasts, and when it
+    /// ends the lower server of each pair dials again. The chaos draws only
+    /// plain cuts.
+    #[test]
+    fn a_peers_cut_ends_member_links_and_keeps_client_links() {
+        let cfg = FullConfig::BASE;
+        let mut e = Exec::new(FullWorld::new(cfg));
+        let mut d = Driver::new(cfg);
+        e.begin(1, Chaos { ticks: 200, ..Chaos::CALM });
+        d.reset(1);
+        // Server 0's links up, as member links and as client links.
+        let up = |w: &FullWorld, member: bool| {
+            let s = &w.servers[0];
+            s.upped
+                .iter()
+                .filter(|nl| s.ends.get(nl).and_then(|wl| w.links.get(wl)).is_some_and(|l| l.member == member))
+                .count()
+        };
+        while up(e.world(), true) < 2 || up(e.world(), false) == 0 {
+            match e.step() {
+                crate::exec::Outside::End => panic!("server 0 never had both member links and a client link up"),
+                o => d.on(&mut e, o),
+            }
+        }
+        let clients = up(e.world(), false);
+        let until = e.now() + 6;
+        e.cut_peers_now(0, until);
+        assert_eq!(up(e.world(), true), 0, "the member links ended at once");
+        assert_eq!(up(e.world(), false), clients, "the client links stayed");
+        let member_link =
+            |w: &FullWorld| w.links.values().any(|l| l.member && l.ends.iter().any(|x| x.endpoint() == 0));
+        while e.now() < until {
+            match e.step() {
+                crate::exec::Outside::End => panic!("the run ended in the cut"),
+                o => d.on(&mut e, o),
+            }
+            assert!(!member_link(e.world()), "no member link of server 0 while its peers are cut");
+        }
+        while up(e.world(), true) < 2 {
+            match e.step() {
+                crate::exec::Outside::End => panic!("server 0's member links never came back"),
+                o => d.on(&mut e, o),
+            }
+        }
+    }
+
+    /// The log feed gives way to inputs waiting once `past_cap` bytes of
+    /// `Past` have gone in a row, and `world` holds it: a reader from 0
+    /// below a ring of one byte, made when the log holds batches, with
+    /// inputs waiting behind its call.
+    #[test]
+    fn the_log_feed_gives_way_to_inputs_waiting_past_past_cap() {
+        let cfg = FullConfig::SOLO;
+        let mut w = FullWorld::new(cfg);
+        w.set_dials(Dials { past_cap: 1, ring_cap: 1, ..Dials::default() });
+        let mut e = Exec::new(w);
+        let mut d = Driver::new(cfg);
+        e.begin(1, cfg.chaos);
+        d.reset(1);
+        let id = resource_id(PROJECT, "orders");
+        let batches = |w: &FullWorld| {
+            let disk = w.disks.get(0, id, 0);
+            disk.map_or(0, |k| (1..=k.last()).filter(|i| k.entry(*i).is_some_and(|e| !e.data.is_empty())).count())
+        };
+        while !(e.world().servers[0].up && batches(e.world()) >= 4) {
+            match e.step() {
+                crate::exec::Outside::End => panic!("the log of `orders` never held 4 batches"),
+                o => d.on(&mut e, o),
+            }
+        }
+        let slot = ["p0", "p1", "p2", "p3", "p4", "p5"]
+            .iter()
+            .map(|p| wire::slot::slot_of(p.as_bytes(), 4095))
+            .find(|s| *s < 2048)
+            .expect("a partition in group 0");
+        let zero = wire::Version::new(0, 0).expect("version 0");
+        let mut m = Vec::new();
+        wire::flow::put_sub(&mut m, 7, &id, wire::flow::WHOLE, wire::flow::LOG, 0, &[(slot, zero)], None)
+            .expect("a SUB writes");
+        let before = e.world().counters;
+        e.act(|w, out| {
+            w.node_step(0, NodeIn::Line(LineCall::Sub { link: 0, message: &m }), 256, out);
+            w.watch(0, &m);
+            for _ in 0..3 {
+                w.servers[0].queue.push_back(In::LinkDown { link: 1 << 20 });
+            }
+            w.pump(0, out);
+        });
+        let c = e.world().counters;
+        assert!(c.feeds - before.feeds >= 4 && c.paced - before.paced >= 2, "{before:?} {c:?}");
+    }
+
+    /// Each life's tape reads whole, its header naming the life and the
+    /// server, and the trap table names the last life's tape: its length
+    /// before the step is where the last step's record starts (its input's
+    /// event, then the digest's), and the room kept for that step holds it. Every server crashes before the
+    /// heal, so each has a second life whatever the seed's chaos drew.
+    #[test]
+    fn each_life_s_tape_reads_whole_and_the_trap_table_names_the_last() {
+        let cfg = FullConfig::BASE;
+        let mut e = Exec::new(FullWorld::new(cfg));
+        let mut d = Driver::new(cfg);
+        e.begin(3, cfg.chaos);
+        d.reset(3);
+        d.run_to_end(&mut e);
+        let now = e.now();
+        for s in 0..cfg.servers {
+            let _ = e.crash_now(s, now);
+        }
+        heal(&mut e, &mut d);
+        let _ = finish(&mut e, &d);
+        let w = e.world();
+        let mut keys = wire::Keys::new();
+        for s in 0..cfg.servers {
+            assert!(w.life(s) > 1, "server {s} restarted at the heal");
+            let mut last = 0;
+            for life in 1..=w.life(s) {
+                let t = w.tape(s, life);
+                let start = wire::num::Reader::new(t);
+                let mut r = start;
+                let h = r.tape_header().expect("a tape's header reads");
+                assert_eq!((h.epoch, h.member), (u64::from(life), member_id(s)));
+                let mut n = 0;
+                while !r.is_done() {
+                    let at = len64(r.since(start));
+                    let e = r.tape_event_in(&mut keys).expect("each event of a tape reads");
+                    // A step's record is its input's event, then the
+                    // digest's (kind 17).
+                    if !matches!(e, Event::Digest { .. }) {
+                        last = at;
+                    }
+                    n += 1;
+                }
+                assert!(n > 0, "server {s} life {life}: a tape with no event");
+            }
+            let t = w.tape(s, w.life(s));
+            let trap = &w.trap_table()[ix(3 * s)..ix(3 * s + 3)];
+            assert_eq!(trap[0], crate::num::addr(t.as_ptr()));
+            assert_eq!(trap[1], last, "server {s}: the row's length before the step is where its last record starts");
+            assert!(trap[1] < len64(t) && len64(t) <= trap[2], "{trap:?} {}", len64(t));
+        }
+    }
+
+    /// `journal` reads the pointer of the `Apply` Node takes, at its step,
+    /// not the drive's fact before the world turns it into Node's input
+    /// (server/DESIGN.md 2.1, at S4a's recheck fixes): an `Apply` handed
+    /// Node with a pointer past the journal's last row fails the seed.
+    #[test]
+    #[should_panic(
+        expected = "monitor: journal: server 0 group 0: an apply: index 4 names chain 4, which holds no row"
+    )]
+    fn journal_reads_the_pointer_of_the_apply_node_takes() {
+        let cfg = FullConfig::SOLO;
+        let mut e = Exec::new(FullWorld::new(cfg));
+        let mut d = Driver::new(cfg);
+        e.begin(1, cfg.chaos);
+        d.reset(1);
+        while e.world().journals[0].is_empty() {
+            match e.step() {
+                crate::exec::Outside::End => panic!("no batch saved"),
+                o => d.on(&mut e, o),
+            }
+        }
+        let chain = e.world().journals[0].len();
+        let row = e.world().journals[0].row(chain).cloned().expect("the last row");
+        e.act(|w, out| {
+            let entry = Entry { index: row.index, term: 1, data: &row.bytes };
+            let fact = Fact::Apply { entry, first: chain + 1 };
+            w.node_step(0, raft_in(row.resource, row.group, fact), 1024, out);
+        });
+    }
+
+    /// `leader` reads the fact 8 Node takes, at its step (server/DESIGN.md
+    /// 2.1, at S4a's recheck fixes): Node handed fact 8 with no leader,
+    /// where its Raft knows one, fails the seed at the end of the server's
+    /// next tick.
+    #[test]
+    #[should_panic(
+        expected = "monitor: leader: server 0 group 0: Node was last told Some((1, None)), Raft says (1, Some(0))"
+    )]
+    fn leader_reads_the_fact_8_node_takes() {
+        let cfg = FullConfig::SOLO;
+        let mut e = Exec::new(FullWorld::new(cfg));
+        let mut d = Driver::new(cfg);
+        e.begin(1, Chaos { ticks: 100, ..Chaos::CALM });
+        d.reset(1);
+        let led = |w: &FullWorld| w.servers[0].copies.first().is_some_and(|c| c.raft_word().1 == Some(0));
+        while !led(e.world()) {
+            match e.step() {
+                crate::exec::Outside::End => panic!("server 0 never led"),
+                o => d.on(&mut e, o),
+            }
+        }
+        d.run_to_end(&mut e);
+        let c = &e.world().servers[0].copies[0];
+        let ((resource, group), (term, _)) = (c.group(), c.raft_word());
+        e.act(|w, out| {
+            w.node_step(0, raft_in(resource, group, Fact::Leader { term, leader: None }), 64, out);
+            w.tick(0, out);
+        });
+    }
+
+    /// A crash leaves its server's row of the trap table on the last
+    /// life's tape, whole, with an empty room; a restart points the row at
+    /// the new life's tape at once, with an empty room, before the life's
+    /// first step (the recorder page 2.5).
+    #[test]
+    fn a_restart_points_its_trap_row_at_the_new_life_s_tape() {
+        let cfg = FullConfig::SOLO;
+        let mut e = Exec::new(FullWorld::new(cfg));
+        let mut d = Driver::new(cfg);
+        e.begin(1, cfg.chaos);
+        d.reset(1);
+        while !(e.world().servers[0].up && e.world().counters.node_steps > 20) {
+            match e.step() {
+                crate::exec::Outside::End => panic!("server 0 never made 20 steps"),
+                o => d.on(&mut e, o),
+            }
+        }
+        let now = e.now();
+        let trap = e.world().trap_table();
+        assert!(trap[2] > trap[1], "the last step's room, before the crash");
+        assert!(e.crash_now(0, now));
+        let w = e.world();
+        let t = w.tape(0, w.life(0));
+        let whole = len64(t);
+        assert_eq!(w.trap_table()[..3], [crate::num::addr(t.as_ptr()), whole, whole], "at the crash");
+        assert!(e.restart_now(0));
+        let w = e.world();
+        let t = w.tape(0, w.life(0));
+        let header = len64(t);
+        assert_eq!(w.trap_table()[..3], [crate::num::addr(t.as_ptr()), header, header]);
+    }
+}

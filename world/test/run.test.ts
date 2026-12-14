@@ -1,0 +1,160 @@
+// world/run.ts, the full-stack world's runner (server/DESIGN.md 2.1, as built at S4b). With the
+// Rust stand-in clients its seed lines are the Rust driver's, byte for byte, with and without
+// readers, so its loop, its servers' main threads and the line over WASM make the
+// driver's calls. With the TypeScript clients a seed is green and runs the same twice in one
+// process, with other seeds between (TEST-02's A, B, A). A plant turns red at its monitor, and
+// a command that would run a plant as a green gate is refused.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import path from 'node:path'
+import { offHits } from '../../client/src/rule.ts'
+import { Red, Runner, readArgs, resourceId } from '../run.ts'
+import { lifeSeedOf } from '../endpoint.ts'
+import { CONFIGS, type ConfigName, ROOT, START, Sim, loadModule, modulePath } from '../wasm.ts'
+
+const wasm = modulePath()
+const module = loadModule(wasm)
+const RUN = path.join(ROOT, 'world', 'run.ts')
+
+/** The Rust driver's line of a seed, run whole in the module (`full_seed`). */
+const driverLine = (config: ConfigName, seed: number, readers: boolean): string => {
+  const sim = new Sim(module)
+  sim.readers(readers)
+  if (readers) sim.ringCap(1)
+  const events = (sim.x as unknown as { full_seed(c: number, lo: number, hi: number): number }).full_seed(CONFIGS.indexOf(config), seed, 0)
+  const c = (k: number): number => sim.count(k)
+  return `${config} ${seed} ${events} ${sim.hash()} heal ${c(0)} crashes ${c(1)} cuts ${c(2)} lost ${c(3)} gains ${c(4)}`
+}
+
+/** The command run in a process of its own. */
+const cli = (args: string[], env: Record<string, string> = {}): { code: number | null, out: string, err: string } => {
+  const r = spawnSync(process.execPath, [RUN, ...args], { encoding: 'utf8', env: { ...process.env, FERO_WASM: wasm, RULE_OFF: '', ...env } })
+  return { code: r.status, out: r.stdout, err: r.stderr }
+}
+
+test('with the Rust stand-in, each seed line is the Rust driver\'s, with and without readers', async () => {
+  for (const readers of [false, true]) {
+    const r = new Runner(module, readArgs(['--clients', 'rust', ...(readers ? ['--readers'] : [])], {}))
+    try {
+      for (const config of CONFIGS) {
+        for (const seed of [1, 2, 3]) assert.equal(await r.seed(config, seed), driverLine(config, seed, readers), `${config} seed ${seed}`)
+      }
+    } finally {
+      r.close()
+    }
+  }
+})
+
+test('with the TypeScript clients, seeds are green and run the same with others between', async () => {
+  const r = new Runner(module, readArgs([], {}))
+  try {
+    await r.load()
+    const first = await r.seed('base', 1)
+    assert.match(first, /^base 1 \d+ [0-9a-f]{16} heal \d+ crashes \d+ cuts \d+ lost \d+ gains \d+$/)
+    const solo = await r.seed('solo', 1)
+    await r.seed('base', 2)
+    assert.equal(await r.seed('base', 1), first)
+    assert.equal(await r.seed('solo', 1), solo)
+    // Writes were made and answered, and client 1 sent its six scripted frames on each base seed.
+    assert.ok(r.counts.tally.done > 0)
+    assert.equal(r.counts.scripted, 18)
+    // The takes were read strictly: items and bytes were counted, and the kinds the world gives
+    // without readers were seen (a local reader's batch, kind 1, comes with readers alone).
+    assert.ok(r.counts.items > 0 && r.counts.takeBytes > 0)
+    for (const kind of [3, 7, 10]) assert.ok((r.counts.kinds[kind] ?? 0) > 0, `no take item of kind ${kind}`)
+    assert.equal(r.counts.kinds[1], 0)
+    assert.equal(r.counts.kinds.reduce((a, b) => a + b, 0), r.counts.items)
+  } finally {
+    r.close()
+  }
+})
+
+test('with readers, a local reader\'s batches are read in the takes (kind 1)', async () => {
+  const r = new Runner(module, readArgs(['--readers'], {}))
+  try {
+    await r.load()
+    await r.seed('base', 1)
+    // Kind 11, a reader's end, is not given in these seeds: no reader is cut off or closed.
+    for (const kind of [1, 3, 7, 10]) assert.ok((r.counts.kinds[kind] ?? 0) > 0, `no take item of kind ${kind}`)
+  } finally {
+    r.close()
+  }
+})
+
+test('a red seed names its tick and its check, and the next seed runs on a fresh instance', async () => {
+  const r = new Runner(module, readArgs(['--plant', 'base'], { RULE_OFF: 'links.2:rust' }))
+  try {
+    await r.load()
+    r.plant(true)
+    await assert.rejects(r.seed('base', 1), (e: unknown) => e instanceof Red && /^(after )?tick \d+$/.test(e.tick) && e.message.startsWith('monitor: world: '))
+    r.plant(false)
+    assert.match(await r.seed('base', 1), /^base 1 /)
+  } finally {
+    r.close()
+  }
+})
+
+test('a plant\'s TypeScript half: its marker is reached with the plant on, and plant(false) switches it back on', async () => {
+  const r = new Runner(module, readArgs(['--plant', 'base'], { RULE_OFF: 'subscribe.15:ts' }))
+  try {
+    await r.load()
+    // The seed may stay green or turn red; either way the marker was reached.
+    const run = async (): Promise<void> => {
+      try {
+        await r.seed('base', 1)
+      } catch (e) {
+        if (!(e instanceof Red)) throw e
+      }
+    }
+    r.plant(true)
+    await run()
+    const hits = offHits()
+    assert.ok(hits > 0, 'the plant\'s TypeScript marker was never reached')
+    r.plant(false)
+    await run()
+    assert.equal(offHits(), hits, 'the marker was reached with the plant off')
+  } finally {
+    r.close()
+  }
+})
+
+test('a life\'s seed is sim\'s mix of the run\'s seed, the endpoint and the life', () => {
+  const sim = new Sim(module)
+  sim.begin('base', 5n)
+  const s = sim.step()
+  assert.equal(s.kind, START)
+  assert.equal(sim.lifeSeed(s.at), lifeSeedOf(5n, s.at, sim.life(s.at)))
+})
+
+test('a resource id is FNV-1a 64 of the project and the name, twice', () => {
+  const hex = Buffer.from(resourceId('shop', 'orders')).toString('hex')
+  assert.equal(hex, '8ef0e4e12b4121a641f2e4e12b4221a6')
+})
+
+test('the command: a plant red at its monitor, one that stays green, and the refusals', () => {
+  let r = cli(['--plant', 'base', '--seeds', '1..2'], { RULE_OFF: 'links.2:rust' })
+  assert.equal(r.code, 0, r.out + r.err)
+  assert.match(r.out, /^ok plant links\.2: red on base seed 1, monitor: world: /m)
+  r = cli(['--plant', 'solo', '--seeds', '1..1'], { RULE_OFF: 'subscribe.6:rust' })
+  assert.equal(r.code, 1, r.out + r.err)
+  assert.match(r.out, /^FAIL plant subscribe\.6: no seed of 1 red$/m)
+  r = cli(['--config', 'solo', '--seeds', '1..1'], { RULE_OFF: 'links.2' })
+  assert.equal(r.code, 2)
+  assert.match(r.err, /RULE_OFF goes with --plant/)
+  r = cli(['--plant', 'base'], { RULE_OFF: 'no-such.1' })
+  assert.equal(r.code, 2)
+  assert.match(r.err, /no-such\.1, which spec\/ledger\.json does not hold/)
+  assert.equal(cli(['--plant', 'base']).code, 2)
+  assert.equal(cli(['--seeds', '3..1']).code, 2)
+  assert.equal(cli(['--clients', 'go']).code, 2)
+})
+
+test('readArgs: the defaults, a shard and RULE_OFF\'s halves', () => {
+  const o = readArgs(['--config', 'solo', '--seeds', '4..9', '--shard', '1/3'], {})
+  assert.deepEqual([o.configs, o.from, o.to, o.shard, o.clients], [['solo'], 4, 9, { i: 1, n: 3 }, 'typescript'])
+  assert.deepEqual(readArgs(['--plant', 'base'], { RULE_OFF: 'links.5:ts' }).off, { id: 'links.5', rust: false, ts: true })
+  assert.deepEqual(readArgs(['--plant', 'base'], { RULE_OFF: 'links.5' }).off, { id: 'links.5', rust: true, ts: true })
+  const p = readArgs(['--plant', 'solo'], { RULE_OFF: 'links.5:rust' })
+  assert.deepEqual([p.configs, p.from, p.to, p.off], [['solo'], 1, 20, { id: 'links.5', rust: true, ts: false }])
+})

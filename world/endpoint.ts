@@ -1,0 +1,130 @@
+// A client endpoint of the full-stack world (server/DESIGN.md 2.1, as built at S4b, "A client
+// endpoint"): one product client, its step object (client/src/client.ts), with its app and, on
+// `base`'s client 1, the scripted frames. The world's events map one for one: an up is
+// `client.up(link)`, a down `client.down(link)`, a frame `client.deliver(link, bytes)`. A
+// delivery step takes the events; a client tick takes them first (a down filed outside phase 4),
+// then the client's tick, then the app's. After the step the drain goes out in its order: the
+// dials, the frames, the closes. A frame the client cannot read is a fault, and the seed is red.
+import { Client } from '../client/src/client.ts'
+import { useClient } from '../client/src/index.ts'
+import { seeded } from '../client/src/world.ts'
+import { App, Draw } from './app.ts'
+import { SCRIPTED_LINK, Scripted } from './scripted.ts'
+import { ADDRESSES, CLIENT_TICK, CONFIG, DELIVER, type ConfigName, PROJECT, type Sim } from './wasm.ts'
+
+/** sim's `mix`: splitmix64's output step. */
+export const mix = (x: bigint): bigint => {
+  const M = (1n << 64n) - 1n
+  let z = x & M
+  z = ((z ^ (z >> 30n)) * 0xbf58476d1ce4e5b9n) & M
+  z = ((z ^ (z >> 27n)) * 0x94d049bb133111ebn) & M
+  return z ^ (z >> 31n)
+}
+
+/** The seed an endpoint's life `life` has: `mix(mix(seed ^ endpoint << 40) ^ life)`, as sim's. */
+export const lifeSeedOf = (seed: bigint, endpoint: number, life: number): bigint =>
+  mix(mix(seed ^ (BigInt(endpoint) << 40n)) ^ BigInt(life))
+
+/** A fault's text, whatever was thrown. */
+export const textOf = (e: unknown): string => (e instanceof Error ? `${e.name}: ${e.message}` : String(e))
+
+export class Endpoint {
+  /** The endpoint's number in the world. */
+  readonly at: number
+  /** Its seeded bytes: its life 1's seed, which no server life has. */
+  readonly fill: (into: Uint8Array) => void
+  readonly client: Client
+  readonly app: App
+  readonly scripted: Scripted | null
+  readonly #sim: Sim
+  #woken = false
+  /** The first fault: a frame the client could not read, or a throw from app code. */
+  fault: string | null = null
+  /** The events taken, for the runner's counts. */
+  events = 0
+  /** The delivery steps this endpoint had. */
+  delivers = 0
+
+  /** Made while the runner has this endpoint current: the client draws its session at once. */
+  constructor(sim: Sim, config: ConfigName, index: number, seed: bigint, now: number, setCurrent: (e: Endpoint | null) => void) {
+    const cfg = CONFIG[config]
+    this.at = cfg.servers + index
+    this.#sim = sim
+    const own = lifeSeedOf(seed, this.at, 1)
+    this.fill = seeded(own)
+    const draw = new Draw(mix(own))
+    setCurrent(this)
+    try {
+      this.client = new Client({
+        project: PROJECT,
+        wake: () => { this.#woken = true },
+        fault: (link, e) => { this.fault ??= `monitor: frames: client ${this.at} link ${link}: ${textOf(e)}` },
+        now,
+        print: (where, e) => { this.fault ??= `client ${this.at}: app code threw (${where}): ${textOf(e)}` },
+      })
+    } finally {
+      setCurrent(null)
+    }
+    const servers = ADDRESSES.slice(0, cfg.servers)
+    this.app = new App(index, servers, cfg.resources, draw)
+    this.scripted = cfg.scripted && index === 1 ? new Scripted(sim, this.at, cfg.servers, draw) : null
+  }
+
+  /**
+   * One outside step: a delivery, or a tick. `at` is the endpoint the world named; a step that
+   * reaches another endpoint throws. A delivery may take no event (a frame that came out of
+   * order waits in the world for the one before it), so the check is the seed's: see `idle`.
+   */
+  step(kind: number, at: number, now: number, tick: number, healing: boolean): void {
+    if (at !== this.at) throw new Error(`world: a step of endpoint ${at} went to endpoint ${this.at}`)
+    useClient(this.client)
+    try {
+      if (kind === DELIVER) this.delivers++
+      this.#events()
+      if (kind !== CLIENT_TICK) return
+      this.client.tick(now)
+      this.app.tick(healing)
+      this.scripted?.tick(tick, healing)
+    } finally {
+      useClient(null)
+    }
+  }
+
+  /** The events the world filed for this client, each to the client or the scripted links. */
+  #events(): void {
+    for (;;) {
+      const e = this.#sim.next(this.at)
+      if (e === null) return
+      this.events++
+      const kind = e[0] as number
+      const link = ((e[1] as number) | ((e[2] as number) << 8) | ((e[3] as number) << 16) | ((e[4] as number) << 24)) >>> 0
+      const frame = e.subarray(5)
+      if (link >= SCRIPTED_LINK) {
+        if (this.scripted === null) throw new Error(`world: client ${this.at} has an event on link ${link}, which it never dialed`)
+        this.scripted.event(kind, link, frame)
+      } else if (kind === 1) this.client.up(link)
+      else if (kind === 2) this.client.down(link)
+      else if (kind === 3) this.client.deliver(link, frame)
+      else throw new Error(`world: an event of kind ${kind}`)
+    }
+  }
+
+  /** Whether deliveries came and no event was ever taken: the step drains the wrong client. */
+  idle(): boolean { return this.delivers > 0 && this.events === 0 }
+
+  /** Whether the world still holds an event for this client: at a seed's end it must not. */
+  pending(): boolean { return this.#sim.next(this.at) !== null }
+
+  /** Whether the step may have left app code a reaction to run. */
+  started(): boolean { return this.app.started() }
+
+  /** The step's end: the drain, when the client asked for one. */
+  finish(): void {
+    if (!this.#woken) return
+    this.#woken = false
+    const d = this.client.drain()
+    for (const x of d.dial) this.#sim.dial(this.at, x.link, x.address)
+    for (const x of d.frames) this.#sim.send(this.at, x.link, x.bytes)
+    for (const x of d.close) this.#sim.close(this.at, x.link)
+  }
+}

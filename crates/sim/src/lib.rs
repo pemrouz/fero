@@ -5,7 +5,7 @@
 //! A **world** is what each simulated server runs; it plugs in through the
 //! [`exec::World`] trait.
 //!
-//! Four parts, kept apart:
+//! Five parts, kept apart:
 //! - the executive: [`rng`], [`trace`], [`net`], [`exec`]. It knows nothing
 //!   about Raft.
 //! - the probe P2 world: [`payload`], [`p2`]. Three servers, two Raft groups,
@@ -22,7 +22,17 @@
 //! - the kernel's side: [`lead_kernel`] (the kernel's path, which runs the
 //!   `kernel` crate in the world in place of the model's path) and
 //!   [`kernel_events`] (the kernel's event tables, which drive it alone).
-//!   They are the only files that name the `kernel` and `wire` crates.
+//! - the full-stack world (server/DESIGN.md 2.1, S4): [`full`] (the world:
+//!   each server's Node with its groups and `flow`, the network of links
+//!   that carries Node's frames, the configurations), [`full_drive`] (its
+//!   Raft drive), [`full_journal`] (the stand-in journal), [`full_monitor`]
+//!   (its monitors) and [`full_client`] (the Rust driver and the scripted
+//!   client, the stand-ins for `world/run.ts` and the TypeScript client).
+//!   Its starts, turns and clients run outside ([`exec::Outside`]).
+//!
+//! `lead_kernel`, `kernel_events`, `full`, `full_monitor` and
+//! `full_client` are the only files that name the `kernel` and `wire`
+//! crates.
 //!
 //! Rules this crate keeps: no `std`, no `unsafe`, no outside crates, no hashed
 //! containers, no floats, and no machine-sized integer outside [`num`]. The
@@ -34,6 +44,11 @@
 extern crate alloc;
 
 pub mod exec;
+pub mod full;
+pub mod full_client;
+pub mod full_drive;
+pub mod full_journal;
+pub mod full_monitor;
 pub mod kernel_events;
 pub mod lead;
 pub mod lead_client;

@@ -1,0 +1,147 @@
+//! The full-stack world under the Rust driver (server/DESIGN.md 2.1, as
+//! built at S4a): `base` and `solo` seeds green, a seed the same run twice
+//! and in a world used before, the chaos and the scripted frames reached,
+//! and local readers below a small ring fed the log.
+
+use sim::exec::{Exec, Outcome};
+use sim::full::{Counters, FullConfig, FullWorld};
+use sim::full_client::{run_full_seed, Driver, Steps};
+use sim::full_monitor::Counts;
+
+fn world(cfg: FullConfig) -> (Exec<FullWorld>, Driver) {
+    (Exec::new(FullWorld::new(cfg)), Driver::new(cfg))
+}
+
+/// What a run of seeds reached, summed.
+#[derive(Default, Debug)]
+struct Sum {
+    world: Counters,
+    monitor: Counts,
+    steps: Steps,
+}
+
+impl Sum {
+    fn add(&mut self, e: &Exec<FullWorld>, d: &Driver) {
+        let (w, m, s) = (e.world().counters, e.world().monitor_counts(), d.steps);
+        self.world.crashes += w.crashes;
+        self.world.cuts += w.cuts;
+        self.world.lost += w.lost;
+        self.world.gains += w.gains;
+        self.world.feeds += w.feeds;
+        self.world.local_batches += w.local_batches;
+        self.monitor.forwards += m.forwards;
+        self.monitor.refused_frames += m.refused_frames;
+        self.monitor.legal_again += m.legal_again;
+        self.monitor.other_project += m.other_project;
+        self.monitor.answers += m.answers;
+        self.monitor.pointers += m.pointers;
+        self.monitor.sents += m.sents;
+        self.monitor.leaders += m.leaders;
+        self.monitor.starts += m.starts;
+        self.monitor.turns += m.turns;
+        self.steps.turns += s.turns;
+        self.steps.done += s.done;
+        self.steps.refused += s.refused;
+        self.steps.snaps += s.snaps;
+        self.steps.deltas += s.deltas;
+        self.steps.scripted += s.scripted;
+    }
+}
+
+/// Seeds `from..=to` of `cfg`, each green, in one world kept and reset.
+fn run(cfg: FullConfig, from: u64, to: u64, readers: bool) -> Sum {
+    let (mut e, mut d) = world(cfg);
+    if readers {
+        e.world_mut().set_ring_cap(1);
+        d.set_readers(true);
+    }
+    let mut sum = Sum::default();
+    for seed in from..=to {
+        let _ = run_full_seed(&mut e, &mut d, seed);
+        sum.add(&e, &d);
+    }
+    sum
+}
+
+#[test]
+fn a_seed_gives_the_same_trace_twice_and_in_a_world_used_before() {
+    let (mut e, mut d) = world(FullConfig::BASE);
+    let first: Outcome = run_full_seed(&mut e, &mut d, 5);
+    let (mut f, mut g) = world(FullConfig::BASE);
+    assert_eq!(run_full_seed(&mut f, &mut g, 5), first, "a fresh world");
+    let other = run_full_seed(&mut f, &mut g, 9);
+    assert_ne!(other.hash, first.hash, "another seed, another trace");
+    assert_eq!(run_full_seed(&mut f, &mut g, 5), first, "a world used before, reset in place");
+    let (mut s, mut t) = world(FullConfig::SOLO);
+    let solo = run_full_seed(&mut s, &mut t, 5);
+    assert_eq!(run_full_seed(&mut s, &mut t, 5), solo, "solo, again");
+}
+
+/// Seed 1 of `base`, of `solo` and of `base` with readers keep their
+/// recorded lines, `sim-run full`'s form, as P2's first seeds keep theirs
+/// (`p2.rs`): `full-compare.sh` holds the WASM build to the native one,
+/// both built from the same code, so only a pin sees a change in Rust that
+/// moves the world's trace.
+#[test]
+fn the_first_seeds_keep_their_recorded_lines() {
+    let want = [
+        (FullConfig::BASE, false, "base 1 10523 1e00c67bf519a165 heal 6 crashes 9 cuts 11 lost 144 gains 18"),
+        (FullConfig::SOLO, false, "solo 1 1694 6a25de4f2ff52086 heal 16 crashes 6 cuts 0 lost 35 gains 12"),
+        (FullConfig::BASE, true, "base 1 10782 1b6539eac2989bfb heal 6 crashes 9 cuts 11 lost 144 gains 18"),
+    ];
+    for (cfg, readers, line) in want {
+        let (mut e, mut d) = world(cfg);
+        if readers {
+            e.world_mut().set_ring_cap(1);
+            d.set_readers(true);
+        }
+        let o = run_full_seed(&mut e, &mut d, 1);
+        let c = e.world().counters;
+        let got = format!(
+            "{} 1 {} {:016x} heal {} crashes {} cuts {} lost {} gains {}",
+            cfg.name, o.events, o.hash, c.heal, c.crashes, c.cuts, c.lost, c.gains
+        );
+        assert_eq!(got, line, "readers {readers}");
+    }
+}
+
+#[test]
+fn base_seeds_are_green_and_reach_the_chaos_and_the_scripted_frames() {
+    let sum = run(FullConfig::BASE, 1, 30, false);
+    let (w, m, s) = (&sum.world, &sum.monitor, &sum.steps);
+    assert!(w.crashes > 0 && w.cuts > 0 && w.lost > 0 && w.gains > 30, "{sum:?}");
+    assert!(m.forwards > 0 && m.answers > 0 && s.turns > 0, "{sum:?}");
+    assert!(s.done > 1000 && s.refused > 0, "{sum:?}");
+    assert!(s.snaps > 0 && s.deltas > 0, "{sum:?}");
+    // The `journal` monitor checked the pointers of every apply and tail,
+    // the replays after each restart among them; `world` each `Sent`;
+    // `leader` each copy's start and its last fact 8 at each tick.
+    assert!(m.pointers > 10_000, "{sum:?}");
+    assert!(m.sents > 1000 && m.starts > 300 && m.leaders > 10_000, "{sum:?}");
+    // `world` paid each wake with its turn.
+    assert!(m.turns > 1000 && m.turns == s.turns, "{sum:?}");
+    // The scripted frames: a byte flipped and a key named twice are
+    // refused; a long `varint`, a whole `i32` as a float and a NaN in
+    // another form are taken in their one legal form; another project's
+    // `HELLO` is refused.
+    assert!(s.scripted > 100, "{sum:?}");
+    assert!(m.refused_frames >= 30 && m.legal_again >= 30 && m.other_project > 10, "{sum:?}");
+}
+
+#[test]
+fn solo_seeds_are_green() {
+    let sum = run(FullConfig::SOLO, 1, 30, false);
+    let (w, m, s) = (&sum.world, &sum.monitor, &sum.steps);
+    assert!(w.crashes > 0 && w.gains > 0 && s.done > 100, "{sum:?}");
+    // No cut and no peer; a message lost is one to a server down.
+    assert_eq!((w.cuts, m.forwards), (0, 0), "{sum:?}");
+}
+
+#[test]
+fn local_readers_below_a_small_ring_are_fed_the_log() {
+    for cfg in [FullConfig::BASE, FullConfig::SOLO] {
+        let sum = run(cfg, 1, 10, true);
+        assert!(sum.world.feeds > 100 && sum.world.local_batches > 100, "{}: {sum:?}", cfg.name);
+        assert!(sum.monitor.pointers > sum.world.feeds / 2, "{}: each log read's pointer checked: {sum:?}", cfg.name);
+    }
+}

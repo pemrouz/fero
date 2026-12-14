@@ -1,0 +1,186 @@
+// The WASM build of the simulator, as the full-stack world's runner drives it (server/DESIGN.md
+// 2.1, as built at S4a and S4b): the module, built by cargo as crates/wasm/full-compare.sh builds
+// it unless FERO_WASM names one, and its exports as typed calls. The ABI is plain numbers and two
+// buffers in the module's memory, one written here (`full_in`) and one read (`full_out_ptr`,
+// `full_out_len`); a 64-bit number crosses as two 32-bit halves, low half first. The exports and
+// their bytes are listed in crates/wasm/src/full.rs.
+import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+/** The repo's root. */
+export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+
+/** The configurations, by their index in the module (0 `base`, 1 `solo`). */
+export const CONFIGS = ['base', 'solo'] as const
+export type ConfigName = typeof CONFIGS[number]
+
+/** What each configuration is (the world's `FullConfig`; server/DESIGN.md 2.1, 5.1). */
+export const CONFIG: Record<ConfigName, { servers: number, clients: number, resources: readonly string[], scripted: boolean }> = {
+  base: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true },
+  solo: { servers: 1, clients: 1, resources: ['orders'], scripted: false },
+}
+
+/** The servers' addresses, by server number. */
+export const ADDRESSES = ['s0', 's1', 's2'] as const
+
+/** The partitions a resource's rows are on, by name: the Rust driver's six. */
+export const PARTS = ['p0', 'p1', 'p2', 'p3', 'p4', 'p5'] as const
+
+/** The project every Node serves. */
+export const PROJECT = 'shop'
+
+/** World time at tick 0, in milliseconds since 1970 (server/DESIGN.md 2.2). */
+export const START_MS = 1_700_000_000_000
+
+/** An outside step's kinds (`full_step`). */
+export const END = 0, START = 1, TURN = 2, DELIVER = 3, CLIENT_TICK = 4
+
+/** A compiled module. */
+export interface WasmModule { readonly compiled: unique symbol }
+
+/**
+ * The WebAssembly calls used here. Node has them, but the libraries this tree's type check loads
+ * (es2023 and Node's types) do not name them.
+ */
+interface Wasm {
+  Module: new (bytes: Uint8Array) => WasmModule
+  Instance: new (module: WasmModule, imports: object) => { exports: unknown }
+}
+const WA = (globalThis as unknown as { WebAssembly: Wasm }).WebAssembly
+
+/** The exports, as the module gives them. */
+interface Exports {
+  memory: { readonly buffer: ArrayBuffer }
+  full_in(len: number): number
+  full_out_ptr(): number
+  full_out_len(): number
+  full_begin(config: number, lo: number, hi: number): void
+  full_step(): number
+  full_stand_in(): void
+  full_life(server: number): number
+  full_life_seed_lo(server: number): number
+  full_life_seed_hi(server: number): number
+  full_now_lo(): number
+  full_now_hi(): number
+  full_line(server: number, kind: number, len: number): number
+  full_next(client: number): number
+  full_dial(client: number, link: number, len: number): void
+  full_send(client: number, link: number, len: number): void
+  full_close(client: number, link: number): void
+  full_heal(): void
+  full_settled(): number
+  full_open_asks(): number
+  full_finish(): number
+  full_hash_lo(): number
+  full_hash_hi(): number
+  full_count(which: number): number
+  full_tape(server: number, life: number): number
+  full_tapes(): number
+  rule_off(len: number): void
+  full_readers(on: number): void
+  full_ring_cap(cap: number): void
+  full_heal_ticks(n: number): void
+  full_reader_due(server: number, tick: number): void
+  full_acked(len: number): void
+  p2_panic_ptr(): number
+  p2_panic_len(): number
+}
+
+/**
+ * The module's path: FERO_WASM when set, else the release build under CARGO_TARGET_DIR (or the
+ * repo's target/), made or brought up to date by cargo first.
+ */
+export const modulePath = (): string => {
+  const given = process.env['FERO_WASM']
+  if (given !== undefined && given !== '') return given
+  const target = process.env['CARGO_TARGET_DIR'] ?? path.join(ROOT, 'target')
+  const args = ['build', '-q', '--release', '--manifest-path', path.join(ROOT, 'Cargo.toml'), '--target-dir', target, '-p', 'wasm', '--target', 'wasm32-unknown-unknown']
+  const r = spawnSync('cargo', args, { stdio: ['ignore', 'inherit', 'inherit'] })
+  if (r.status !== 0) throw new Error('world: the WASM build failed (cargo build -p wasm --target wasm32-unknown-unknown)')
+  return path.join(target, 'wasm32-unknown-unknown', 'release', 'fero_sim.wasm')
+}
+
+/** The module, compiled once a process. */
+export const loadModule = (file: string = modulePath()): WasmModule => new WA.Module(readFileSync(file))
+
+const lo = (s: bigint): number => Number(s & 0xffffffffn)
+const hi = (s: bigint): number => Number((s >> 32n) & 0xffffffffn)
+const u64 = (l: number, h: number): bigint => (BigInt(h >>> 0) << 32n) | BigInt(l >>> 0)
+
+/**
+ * One instance of the module, its exports as typed calls. A trap leaves it spent: the caller makes
+ * a new one (`fresh`).
+ */
+export class Sim {
+  readonly module: WasmModule
+  x: Exports
+
+  constructor(module: WasmModule) {
+    this.module = module
+    this.x = Sim.#instance(module)
+  }
+
+  static #instance(module: WasmModule): Exports {
+    // The module imports `fero.batch` for probe P2's world; this world never calls it.
+    return new WA.Instance(module, { fero: { batch() {} } }).exports as unknown as Exports
+  }
+
+  /** A new instance, after a trap. */
+  fresh(): void { this.x = Sim.#instance(this.module) }
+
+  /** Puts `bytes` in the input buffer; gives their length. */
+  input(bytes: Uint8Array): number {
+    // `full_in` may grow the memory, which detaches a view made before it.
+    const at = this.x.full_in(bytes.length)
+    new Uint8Array(this.x.memory.buffer, at, bytes.length).set(bytes)
+    return bytes.length
+  }
+
+  /** The output buffer's bytes, as a view valid until the next call. */
+  output(): Uint8Array { return new Uint8Array(this.x.memory.buffer, this.x.full_out_ptr(), this.x.full_out_len()) }
+
+  /** The text of the panic that trapped the module, or '' when none did. */
+  panicText(): string {
+    const len = this.x.p2_panic_len()
+    return len === 0 ? '' : new TextDecoder().decode(new Uint8Array(this.x.memory.buffer, this.x.p2_panic_ptr(), len))
+  }
+
+  begin(config: ConfigName, seed: bigint): void { this.x.full_begin(CONFIGS.indexOf(config), lo(seed), hi(seed)) }
+  /** The next outside step: its kind and its endpoint. */
+  step(): { kind: number, at: number } {
+    const s = this.x.full_step()
+    return { kind: s & 0xff, at: s >>> 8 }
+  }
+  standIn(): void { this.x.full_stand_in() }
+  life(server: number): number { return this.x.full_life(server) }
+  lifeSeed(server: number): bigint { return u64(this.x.full_life_seed_lo(server), this.x.full_life_seed_hi(server)) }
+  /** World time, in milliseconds since 1970: below 2^53, so a number holds it exactly. */
+  now(): number { return Number(u64(this.x.full_now_lo(), this.x.full_now_hi())) }
+  /** One line call, its tape kind and body; -1 when the server is down. */
+  line(server: number, kind: number, body: Uint8Array): number { return this.x.full_line(server, kind, this.input(body)) }
+  /** The client's next event (a kind byte, its link as a u32, then a frame), copied; null for none. */
+  next(client: number): Uint8Array | null {
+    const n = this.x.full_next(client)
+    return n === 0 ? null : this.output().slice()
+  }
+  dial(client: number, link: number, address: string): void { this.x.full_dial(client, link, this.input(new TextEncoder().encode(address))) }
+  send(client: number, link: number, frame: Uint8Array): void { this.x.full_send(client, link, this.input(frame)) }
+  close(client: number, link: number): void { this.x.full_close(client, link) }
+  heal(): void { this.x.full_heal() }
+  settled(): boolean { return this.x.full_settled() === 1 }
+  /** The asks Node has taken and not yet answered. */
+  openAsks(): number { return this.x.full_open_asks() >>> 0 }
+  finish(): number { return this.x.full_finish() >>> 0 }
+  hash(): string { return (this.x.full_hash_hi() >>> 0).toString(16).padStart(8, '0') + (this.x.full_hash_lo() >>> 0).toString(16).padStart(8, '0') }
+  /** 0 the heal's calm ticks, 1 crashes, 2 cuts, 3 messages lost, 4 leader gains. */
+  count(which: number): number { return this.x.full_count(which) >>> 0 }
+  ruleOff(id: string | null): void { this.x.rule_off(id === null ? 0 : this.input(new TextEncoder().encode(id))) }
+  readers(on: boolean): void { this.x.full_readers(on ? 1 : 0) }
+  ringCap(cap: number): void { this.x.full_ring_cap(cap) }
+  healTicks(n: number): void { this.x.full_heal_ticks(n) }
+  /** A life's readers: the tick they fall due, or null once made. */
+  readerDue(server: number, tick: number | null): void { this.x.full_reader_due(server, tick === null ? 0xffffffff : tick) }
+  acked(bytes: Uint8Array): void { this.x.full_acked(this.input(bytes)) }
+}

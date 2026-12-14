@@ -15,9 +15,10 @@ JavaScript on the simulator's side.
 The exports, the import and the shape of a batch are in
 [src/lib.rs](src/lib.rs) and in [probes/p2](../../probes/p2/README.md).
 
-The module holds the simulator, the probe P2 world and, since step B10 of
-the kernel's design, the leader-path world on the kernel's path, so the
-kernel and `wire` run inside it. BUILD 2.1 gives this crate the flow crates
+The module holds the simulator, the probe P2 world, since step B10 of
+the kernel's design the leader-path world on the kernel's path, so the
+kernel and `wire` run inside it, and since the server's step S4a the
+full-stack world, with Node and `flow`. BUILD 2.1 gives this crate the flow crates
 too, as they arrive.
 
 ## The leader-path entry, and the native and WASM compare
@@ -56,6 +57,52 @@ number the compiler infers, so this compare is their backstop (the design's
 with `sim`'s `trap-width` feature, which hashes a length as a machine-sized
 number into the trace, and wants the lines to differ, with every seed run
 on both sides. Its build goes to `trap/` inside the target folder.
+
+## The full-stack world's exports
+
+Since the server's step S4a ([server/DESIGN.md](../../server/DESIGN.md) 2.1), the module also
+holds the full-stack world: each server's Node with its groups and `flow`, a Raft drive, and
+links that carry Node's frames. Its exports start with `full_` and are listed in
+[src/full.rs](src/full.rs). They are what `world/run.ts` (S4b) drives the world through: the
+next outside step (`full_step`), a line call given as its tape event's kind and body
+(`full_line`), a client's events and its dial, send and close, the heal, `finish`, the tapes and
+the trap table (three `u64` a server, at one address for the instance, read after a trap with no
+call). `full_stand_in` runs the Rust driver on the last outside step, which `world/run.ts
+--clients rust` uses, and `full_seed` runs a seed whole with it. Since S4b the module also takes
+the dials the runner sets, each for every world of the instance: `rule_off(len)` switches one rule
+off in the Rust half (`rule_off(0)` every rule on), `full_readers`, `full_ring_cap` and
+`full_heal_ticks` for the seeds begun after; and, for the seed under way, `full_reader_due`
+(what the runner did with a life's local readers), `full_acked` (the writes its clients were
+told are `done`, for `finish`) and `full_open_asks` (the asks Node has not answered). World time
+(`full_now_lo/hi`) is the executive's tick. Plain numbers and two buffers in the module's memory,
+one JavaScript writes and one it reads. No new kind of `unsafe` comes with them: each export
+names its symbol, with the same reason as the others.
+
+[full.mjs](full.mjs) prints the seed lines of `base` and `solo` through the module, the lines
+`sim-run full` prints: with the Rust driver inside (`seed`), or driven from JavaScript one
+outside step at a time (`steps`: the opens and the takes through `full_line`, the clients by
+the stand-in, then the heal), checking that the trap table stays at one address across seeds and
+configurations, that each life's tape comes out whole, that world time reads back as the world's
+and that each life's seed is the one the world draws. In `steps` with `solo` it also checks the
+client exports on a `solo` seed of its own: a dial, the up and the server's `HELLO` read through
+`full_next`, a first frame of a `HELLO` and a `PING` that keeps the link up, a close and a dial
+again on the same link number, and a take on a server down, which gives -1; it prints `ok client
+calls`. With `base` and `solo` both, it checks S4b's exports too, each on a seed of its own:
+`rule_off`, `full_heal_ticks` and `full_acked` each turn a seed red by the monitor it reaches;
+readers set due from the world time read at each life's start give the Rust driver's own lines;
+and asks are open at some step and none after `finish`. It prints `ok exports`. A red seed prints `FAIL full <config> seed <s>: <text>`. With the Rust driver inside it
+names no tick: a trap stops the module in the middle of a call, and the world is not read after
+it, since its exports borrow it and the trap leaves it borrowed. By steps it prints `after tick
+<t>` before the text: the tick of the last outside step, whose world time the runner read, since
+the seed failed then or in the next tick, before its next outside step. [full-compare.sh](full-compare.sh) builds both, runs seeds 1 to
+`COUNT` (100) of each configuration native, as WASM, as WASM by steps and by `world/run.ts` with
+the Rust stand-in clients, and wants every line the same four times; and with readers, native and
+the runner the same too. No seed may be red, and the client calls and the exports must be
+checked. It ends `ok wasm full compare: 200 seeds, base and solo 1 to 100, native, WASM, WASM by
+steps and the world's runner lines equal, and with readers native and runner; ok client calls:
+solo seed <n>`.
+
+    sh crates/wasm/full-compare.sh
 
 ## Build it
 

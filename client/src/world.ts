@@ -36,16 +36,30 @@ export const uninstall = (): void => { world = null }
 /** Whether a world is on. */
 export const worldOn = (): boolean => world !== null
 
+/**
+ * The world whose clock and seeded bytes the sources read: the one in place, or null live
+ * (`world.2`, the server page's J11). Off, null under a world too, so the clocks and bytes are
+ * the live ones and a seed no longer runs the same twice.
+ */
+const sources = (): World | null => (world !== null && rule('world.2', () => true, false) ? world : null)
+
 /** Milliseconds since 1970: the wall clock, or world time. */
-export const now = (): number => (world !== null ? world.now() : Date.now())
+export const now = (): number => {
+  const w = sources()
+  return w !== null ? w.now() : Date.now()
+}
 
 /** A clock that never goes back, in milliseconds, for timers and deadlines: world time under a world. */
-export const mono = (): number => (world !== null ? world.now() : performance.now())
+export const mono = (): number => {
+  const w = sources()
+  return w !== null ? w.now() : performance.now()
+}
 
 /** `n` random bytes: the platform's, or the world's seeded ones. */
 export const randomBytes = (n: number): Uint8Array => {
   const b = new Uint8Array(n)
-  if (world !== null) world.fill(b)
+  const w = sources()
+  if (w !== null) w.fill(b)
   else crypto.getRandomValues(b)
   return b
 }

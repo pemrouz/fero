@@ -1,0 +1,242 @@
+// The main thread (server/DESIGN.md 2.7; 2.10, as built at S5): one a server life. It waits for
+// its wake and never polls (`main-wake.1`): woken, it takes until a take gives nothing, hands
+// each item on in the order it came, and at the step's end hands its writes down in one
+// crossing. The shell makes it with the founding the server runs and names it with useMain; in
+// slice 1a the shell is a test world's runner, which steps each server life itself.
+//
+//   turn()    only from a wake: take into the room until a take gives 0, each item handed on
+//   finish()  every server step's end: one hand-in when the step left writes (S5a's own asks;
+//             none in S5); with main-wake.1 off, a poll after it
+//
+// Items (server/items.ts) go: leadership to the table of who leads each group; notices to
+// nothing while nothing listens (S6's backing tells `data`); a local reader's batches and end
+// to that reader; an opened resource to the open that waits on its number. A local reader's
+// callback is app code and runs in a fault boundary (`fault.1`): a throw is one line of the
+// fault printer and the turn goes on.
+import { line } from './line.ts'
+import { BATCH, ENDED, type Group, type Item, LEADERSHIP, NOTICES, OPENED, readItems } from './items.ts'
+import { rule } from '../client/src/rule.ts'
+import { CLIENT_ROOT, type Printer, printer } from '../client/src/fault.ts'
+import { Writer } from '../client/src/codec/num.ts'
+import { putValue } from '../client/src/codec/value.ts'
+import { type End, readSub } from '../client/src/codec/flow.ts'
+import { MESSAGE_HEAD, SUB } from '../client/src/codec/frame.ts'
+
+/** A take's room: 1 MiB. An item past it makes Node panic, the caller's fault (7.2). */
+export const TAKE_ROOM = 1 << 20
+
+/** fero's server files, as their URL's prefix, for the fault printer's place. */
+export const SERVER_ROOT: string = new URL('./', import.meta.url).href
+
+/** Call 8's options in slice 1a: the empty object, since Node reads no option yet (7.2). */
+const NO_OPTIONS: Uint8Array = (() => {
+  const w = new Writer(8)
+  putValue(w, {})
+  return w.copy()
+})()
+
+/** What the shell founds this server's groups with. In slice 1a the world's: three voters or one. */
+export interface Founding { readonly voters: number }
+
+/** A local reader in this process (call 3): app code, called in a fault boundary. */
+export interface LocalReader {
+  /** One committed batch of `group`. Its bytes are a view of the take's room, good until the next take. */
+  batch(group: Group, batch: Uint8Array): void
+  /** Its subscription ended. */
+  end(end: End): void
+}
+
+/** A resource this life opened (call 8). */
+interface Res {
+  readonly name: string
+  readonly number: number
+  /** Settles once kind 10 names its number. */
+  readonly opened: Promise<void>
+  readonly done: () => void
+  ready: boolean
+  /** Handles given out and not destroyed. */
+  handles: number
+}
+
+/** A group's key in the leadership table. */
+const groupKey = (g: Group): string => `${Array.from(g.id, (b) => b.toString(16).padStart(2, '0')).join('')}:${g.group}`
+
+const sameId = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((x, k) => x === b[k])
+
+export class Main {
+  readonly founding: Founding
+  readonly #print: Printer
+  readonly #room = new Uint8Array(TAKE_ROOM)
+  readonly #byName = new Map<string, Res>()
+  readonly #byNumber = new Map<number, Res>()
+  readonly #readers = new Map<number, { reader: LocalReader, resource: Uint8Array, group: number }>()
+  readonly #leads = new Map<string, { leads: boolean, term: number }>()
+  /** The step's writes for its hand-in (SHAPES 10.2, and own asks): S5a's. */
+  readonly #out = new Writer(0)
+  /** Whether the step may have left app code a promise reaction to run. */
+  #reacting = false
+
+  constructor(o: { founding: Founding, print?: Printer }) {
+    if (!Number.isInteger(o.founding.voters) || o.founding.voters < 1) throw new Error('fero: a founding of no voter')
+    this.founding = o.founding
+    this.#print = o.print ?? printer(undefined, [CLIENT_ROOT, SERVER_ROOT])
+  }
+
+  /** The turn: only from a wake. */
+  turn(): void { this.#takeAll() }
+
+  /** The step's end: one hand-in when it left writes; the main thread then waits for its wake. */
+  finish(): void {
+    if (this.#out.n > 0) {
+      line().handIn(this.#out.b, this.#out.n)
+      this.#out.n = 0
+    }
+    // Off, a poll after the hand-in: a take the kernel never woke it for (J13).
+    if (rule('main-wake.1', () => false, true)) this.#takeAll()
+    this.#reacting = false
+  }
+
+  /** Whether the step settled a promise, so app code may have a reaction to run before finish(). */
+  started(): boolean { return this.#reacting }
+
+  /** A step that settles, or may settle, a promise of app code's: the open's. */
+  reacts(): void { this.#reacting = true }
+
+  #takeAll(): void {
+    const l = line()
+    for (let n = l.take(this.#room); n > 0; n = l.take(this.#room)) {
+      for (const it of readItems(this.#room, n)) this.#item(it)
+    }
+  }
+
+  #item(it: Item): void {
+    switch (it.kind) {
+      case LEADERSHIP:
+        // A loss ends the group's runs (S7) and its own asks wait `unknown` (S5a).
+        this.#leads.set(groupKey(it.group), { leads: it.gained, term: it.term })
+        return
+      case NOTICES:
+        // Nothing listens before S6's backing: the notices are passed over by their length.
+        return
+      case BATCH: {
+        const held = this.#readers.get(it.sub)
+        if (held === undefined) throw new Error(`fero: a batch for sub ${it.sub}, which this main thread never made`)
+        // A local reader serves one group: a batch of another is Node's fault (2.10, as built at S5).
+        if (it.group.group !== held.group || !sameId(it.group.id, held.resource)) {
+          throw new Error(`fero: a batch of group ${it.group.group} for sub ${it.sub}, a reader of group ${held.group} or of another resource`)
+        }
+        this.#guard('local reader', () => held.reader.batch(it.group, it.batch))
+        return
+      }
+      case ENDED: {
+        const held = this.#readers.get(it.sub)
+        if (held === undefined) throw new Error(`fero: an end for sub ${it.sub}, which this main thread never made`)
+        this.#readers.delete(it.sub)
+        this.#guard('local reader', () => held.reader.end(it.end))
+        return
+      }
+      case OPENED: {
+        const r = this.#byNumber.get(it.number)
+        if (r === undefined) throw new Error(`fero: resource ${it.number} opened, which this main thread never opened`)
+        if (r.ready) throw new Error(`fero: resource ${it.number} opened twice`)
+        r.ready = true
+        this.#reacting = true
+        r.done()
+        return
+      }
+    }
+  }
+
+  /** Runs app code: a throw is one line of the fault printer, never into the turn (`fault.1`). */
+  #guard(where: string, fn: () => void): void {
+    // Off, the throw goes up through the turn (J9).
+    if (rule('fault.1', () => true, false)) {
+      try {
+        fn()
+      } catch (e) {
+        this.#print(where, e)
+      }
+    } else {
+      fn()
+    }
+  }
+
+  /** Whether this life's copy of a group leads, and in which term, as kind 3 last said. */
+  leads(group: Group): { leads: boolean, term: number } | undefined { return this.#leads.get(groupKey(group)) }
+
+  /**
+   * Opens `name` as a server's resource: call 8 the first time in this life, else the open
+   * already made. Gives a promise that settles once kind 10 names its number.
+   */
+  open(name: string): Promise<void> {
+    this.#reacting = true
+    return (this.#byName.get(name) ?? this.#make(name)).opened
+  }
+
+  /** Opens a system resource with no handle, as the world's `#sessions` stands in until S5b. */
+  system(name: string): void {
+    if (!this.#byName.has(name)) this.#make(name)
+  }
+
+  #make(name: string): Res {
+    const number = line().open(name, NO_OPTIONS)
+    if (this.#byNumber.has(number)) throw new Error(`fero: Node gave ${name} the number of an open resource, ${number}`)
+    let done: () => void = () => {}
+    const opened = new Promise<void>((ok) => { done = ok })
+    const r: Res = { name, number, opened, done, ready: false, handles: 0 }
+    this.#byName.set(name, r)
+    this.#byNumber.set(number, r)
+    return r
+  }
+
+  /** The number call 8 gave `name`, while it is open. */
+  number(name: string): number | undefined { return this.#byName.get(name)?.number }
+
+  /** A handle of `name` given out. */
+  hold(name: string): void {
+    const r = this.#byName.get(name)
+    if (r === undefined) throw new Error(`fero: a handle of ${name}, which is not open`)
+    r.handles++
+  }
+
+  /** A handle of `name` destroyed: whether it was the last. */
+  release(name: string): boolean {
+    const r = this.#byName.get(name)
+    if (r === undefined || r.handles === 0) return false
+    r.handles--
+    return r.handles === 0
+  }
+
+  /** Closes `name` (call 8's close): its copies go. */
+  close(name: string): void {
+    const r = this.#byName.get(name)
+    if (r === undefined) return
+    this.#byName.delete(name)
+    this.#byNumber.delete(r.number)
+    line().close(r.number)
+  }
+
+  /**
+   * A local reader (call 3): one SUB message, whole, on local link 0; the reader is kept by
+   * its sub number until its end. Gives the sub number.
+   */
+  sub(message: Uint8Array, reader: LocalReader): number {
+    if (message[0] !== SUB || message.length < MESSAGE_HEAD) throw new Error('fero: a local reader takes one SUB message')
+    const s = readSub(message.subarray(MESSAGE_HEAD))
+    if (this.#readers.has(s.sub)) throw new Error(`fero: sub ${s.sub} is already a reader's`)
+    line().sub(message)
+    this.#readers.set(s.sub, { reader, resource: s.resource, group: s.group })
+    return s.sub
+  }
+}
+
+let current: Main | null = null
+
+/**
+ * Internal, not part of the API: names the process's one main thread, which a server's open
+ * runs on; null takes it away. The shell calls it; in slice 1a, a test world's runner.
+ */
+export const useMain = (m: Main | null): void => { current = m }
+
+/** The process's main thread, or null when no server runs here. */
+export const currentMain = (): Main | null => current

@@ -41,8 +41,14 @@
 //! With these, a seed's line is the one `sim-run lead-sweep` prints:
 //! `<config> <seed> <events> <hash as 16 hex digits> <heal>`.
 //!
+//! The full-stack world (step S4a of the server's design, 2.1), the world
+//! `world/run.ts` drives through its outside steps: the exports named
+//! `full_`, in [`full`].
+//!
 //! `unsafe` here is only what an export and an import need. Each use says
 //! why it is sound.
+
+mod full;
 
 use sim::exec::{Chaos, Exec, Outcome};
 use sim::lead::{run_lead_seed, Config, LeadWorld};

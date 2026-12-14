@@ -1,0 +1,883 @@
+//! The monitors of the full-stack world (server/DESIGN.md 5.2; 2.1, as
+//! built at S4a). Each fails the seed with `monitor: <name>: ...` at the
+//! step that broke it, as the leader-path world's do.
+//!
+//! - `frames`: every frame a Node sends reads whole under the cap, in
+//!   version 1, each message by its verb's strict reader, each `moved` with
+//!   its `where`; each batch a Node proposes reads strictly; a frame a
+//!   server must refuse closes its link in that step, and one it must take
+//!   keeps it, with its asks in their legal form; an `ASK` that came on a
+//!   member link never goes out on one (one member hop), and a copy goes
+//!   out on a member link at most once in a life (forwarded once); a Node
+//!   never holds two member links up to one peer.
+//! - `world`: a `LinkUp` whose `HELLO` names another project closes its
+//!   link in that step; the world's own inputs tell Node the truth: each
+//!   `Sent` gives the bytes Node handed out on its link since the last, as
+//!   counted here from `out.frames`, every link with bytes handed out gets
+//!   one before the next `Tick`, and no `Past` goes before another input
+//!   waiting once `past_cap` bytes of `Past` have gone in a row; and each
+//!   wake Node sets gets its server a turn by the end of the next tick, a
+//!   turn counted only when it runs: by the server's first take after
+//!   phase 8 gave it, before the server's next tick.
+//! - `leader`: a copy's first facts are fact 8, with its disk's term and no
+//!   leader, then `Committed` with its disk's commit index; after each
+//!   server tick, the last fact 8 given each copy is what its Raft knows.
+//!   It reads each fact as Node takes it.
+//! - `node-asks`: each write or hint Node reads on a client link gets one
+//!   `ANSWER` on that link, unless the link goes first; a forwarded one gets
+//!   it by the first `Tick` at or past its deadline; no `ANSWER` on a client
+//!   link answers an ask that is not open.
+//! - `raft`: the model's [`RaftMonitor`], on each `Apply` and each gain.
+//! - `journal`: each journal pointer a Raft fact or a log read hands Node
+//!   names the rows of its batches, read on the input Node takes. The
+//!   world's (`full.rs`), since it holds the journals.
+//! - `flow`: `Node::faults()` stays empty. Its watch of local readers is
+//!   the world's (`full.rs`), since it reads the disks.
+//!
+//! `finish` is the world's own, at the end of a seed (`full.rs`).
+
+use crate::lead_monitor::RaftMonitor;
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use kernel::{Fact, Node, NodeOut, BAD_SHAPE, WRONG_PROJECT};
+use wire::answer::answer;
+use wire::ask::AskKind;
+use wire::frame::{self, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB};
+use wire::link::{hello, ping};
+use wire::{Keys, Refused};
+
+/// SHAPES 11.7's `moved`.
+const MOVED: u8 = 141;
+
+/// An ask a Node read on a client link, still open.
+#[derive(Clone, Copy, Debug)]
+struct Open {
+    /// Field 9, in milliseconds.
+    time_left: u64,
+    /// Forwarded on a member link: the deadline counts from this Node
+    /// time, or from the life's first tick when none yet.
+    forwarded: Option<Option<u64>>,
+}
+
+/// One server life's view.
+#[derive(Debug, Default)]
+struct Life {
+    /// The last tick's time Node was given, in milliseconds.
+    now: Option<u64>,
+    /// Open asks, by link and ask number.
+    open: BTreeMap<(u32, u64), Open>,
+    /// The keys of asks that came on a member link.
+    hops: BTreeSet<HopKey>,
+    /// The keys of the copies sent on a member link: a client's copy is
+    /// forwarded once (server/DESIGN.md 2.5, step 6).
+    forwarded: BTreeSet<HopKey>,
+    /// Member links up, each its peer's member id.
+    members: BTreeMap<u32, [u8; 16]>,
+    /// Bytes of `out.frames` handed out on each link the world knows, since
+    /// the last `Sent` the world owes for it.
+    handed: BTreeMap<u32, u64>,
+    /// Bytes each link's next `Sent` must give, from the world's last count
+    /// ([`Monitor::sents`]); a link closed since may get its `Sent` or not.
+    due: BTreeMap<u32, (u64, bool)>,
+    /// Bytes of `Past` given in a row.
+    past_run: u64,
+    /// Each copy's start and facts, by resource and group.
+    copies: BTreeMap<([u8; 16], u16), Told>,
+    /// The tick of the first wake Node set since the server's last turn.
+    woken: Option<u32>,
+    /// The tick phase 8 gave the server a turn, until the turn's first take
+    /// pays it.
+    turn: Option<u32>,
+    /// The last tick a wake of Node's was owed a turn in this life: the
+    /// tick it was set, or a server tick that found it still owed.
+    last_owed: Option<u32>,
+}
+
+/// What the `leader` monitor knows of one copy in one life.
+#[derive(Clone, Copy, Debug)]
+struct Told {
+    /// Its disk's term and commit index at its start.
+    start: (u64, u64),
+    /// Facts given since its start.
+    given: u32,
+    /// The last fact 8 given: the term and the leader.
+    last: Option<(u64, Option<u32>)>,
+}
+
+/// What the monitors read of a step's input, copied out of it before the
+/// step takes it.
+#[derive(Clone, Copy, Debug)]
+pub enum Seen<'a> {
+    LinkUp {
+        link: u32,
+        hello: &'a [u8],
+    },
+    LinkDown {
+        link: u32,
+    },
+    Frame {
+        link: u32,
+        bytes: &'a [u8],
+    },
+    /// A tick, in milliseconds of the steady clock.
+    Tick {
+        ms: u64,
+    },
+    Apply {
+        resource: [u8; 16],
+        group: u16,
+        index: u64,
+        term: u64,
+        data: &'a [u8],
+    },
+    Gained {
+        resource: [u8; 16],
+        group: u16,
+        term: u64,
+    },
+    Sent {
+        link: u32,
+        count: u64,
+    },
+    /// A log read: a `Past`'s bytes, or none for a `LogFrom`.
+    Log {
+        past: Option<u64>,
+    },
+    Other,
+}
+
+/// What the world tells the monitors about a step's links.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Client,
+    Member,
+}
+
+/// The monitors of one seed.
+#[derive(Debug, Default)]
+pub struct Monitor {
+    lives: BTreeMap<u32, Life>,
+    raft: BTreeMap<([u8; 16], u16), RaftMonitor>,
+    keys: Keys,
+    /// `Dials::past_cap` of the world's Nodes.
+    past_cap: u64,
+    /// Counts for the seed line and the tests.
+    pub counts: Counts,
+}
+
+/// What the monitors saw, for the tests' coverage.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub asks: u64,
+    pub answers: u64,
+    pub forwards: u64,
+    pub refused_frames: u64,
+    pub legal_again: u64,
+    pub other_project: u64,
+    pub applies: u64,
+    /// Journal pointers the `journal` monitor checked.
+    pub pointers: u64,
+    /// `Sent`s checked against the bytes handed out.
+    pub sents: u64,
+    /// Copies whose last fact 8 was checked against their Raft after a tick.
+    pub leaders: u64,
+    /// Copies whose first two facts were checked.
+    pub starts: u64,
+    /// Turns phase 8 gave, each paid by its first take.
+    pub turns: u64,
+}
+
+/// What a server must do with a frame on a link: close it, or keep it with
+/// these asks, each its flags and its legal body; none when the frame holds
+/// a verb slice 1 does not name, whose fate the monitor leaves alone.
+fn expect(bytes: &[u8], role: Role, keys: &mut Keys) -> Option<Expected> {
+    let Ok(f) = frame::read(bytes, frame::CAP) else { return Some((true, Vec::new(), false)) };
+    if f.head.version != frame::VERSION {
+        return Some((true, Vec::new(), false));
+    }
+    let mut asks = Vec::new();
+    let mut again = false;
+    for m in f.messages() {
+        let ok = match m.verb {
+            HELLO | SNAP | DELTA => false,
+            ANSWER => role == Role::Member && answer(m.flags, m.body, keys).is_ok(),
+            ASK => match wire::ask::ask(m.flags, m.body, keys) {
+                Ok(_) => {
+                    asks.push((m.flags, m.body.to_vec()));
+                    true
+                }
+                Err(Refused::LongVarint | Refused::IntAsFloat | Refused::OtherNan) => {
+                    let mut legal = Vec::new();
+                    let ok = wire::again::ask(m.flags, m.body, &mut legal).is_ok()
+                        && wire::ask::ask(m.flags, &legal, keys).is_ok();
+                    if ok {
+                        asks.push((m.flags, legal));
+                        again = true;
+                    }
+                    ok
+                }
+                Err(_) => false,
+            },
+            SUB => wire::flow::sub(m.body).is_ok(),
+            END => wire::flow::end(m.body).is_ok(),
+            PING => ping(m.flags, m.body).is_ok(),
+            _ => return None,
+        };
+        if !ok {
+            return Some((true, Vec::new(), false));
+        }
+    }
+    Some((false, asks, again))
+}
+
+/// A write's key, as one member hop reads it: stream, number, copy, call
+/// id. A writer's call ids count its attempts under its stream, so no two
+/// copies of a stream share one.
+/// A write's copy across hops: its stream, number, copy and call id.
+type HopKey = (u64, u64, u64, u64);
+
+/// What a frame asks of a server: close the link; or keep it with these
+/// asks, each its flags and legal body, and whether one came in a form
+/// read again.
+type Expected = (bool, Vec<(u8, Vec<u8>)>, bool);
+
+fn key_of(a: &wire::ask::Ask<'_>) -> HopKey {
+    (a.stream, a.number, a.copy, a.call_id)
+}
+
+impl Monitor {
+    /// A new seed, whose Nodes have `past_cap` as their dial.
+    pub fn reset(&mut self, past_cap: u64) {
+        self.lives.clear();
+        self.raft.clear();
+        self.past_cap = past_cap;
+        self.counts = Counts::default();
+    }
+
+    /// The world counts the bytes handed out on each link of a server, for
+    /// the `Sent`s it gives before the next `Tick`: each must give what was
+    /// handed out on its link until now.
+    pub fn sents(&mut self, server: u32) {
+        let life = self.lives.entry(server).or_default();
+        for (link, n) in core::mem::take(&mut life.handed) {
+            if n > 0 {
+                life.due.entry(link).or_insert((0, false)).0 += n;
+            }
+        }
+    }
+
+    /// A copy starts on a disk of this term and commit index (`leader`).
+    pub fn copy_starts(&mut self, server: u32, group: ([u8; 16], u16), (term, commit): (u64, u64)) {
+        let t = Told { start: (term, commit), given: 0, last: None };
+        self.lives.entry(server).or_default().copies.insert(group, t);
+    }
+
+    /// A resource closed: its copies go.
+    pub fn copies_end(&mut self, server: u32, resource: [u8; 16]) {
+        if let Some(life) = self.lives.get_mut(&server) {
+            life.copies.retain(|(r, _), _| *r != resource);
+        }
+    }
+
+    /// A Raft fact a copy's Node takes (`leader`), as it takes it: its
+    /// first two are fact 8, with its disk's term and no leader, then
+    /// `Committed` with its disk's commit index.
+    ///
+    /// # Panics
+    /// `monitor: leader: ...` when they are not, or for a copy not started.
+    pub fn fact(&mut self, server: u32, (resource, group): ([u8; 16], u16), f: &Fact<'_>) {
+        let life = self.lives.entry(server).or_default();
+        let Some(t) = life.copies.get_mut(&(resource, group)) else {
+            panic!("monitor: leader: server {server} group {group}: a fact for a copy not started: {f:?}");
+        };
+        let (term, commit) = t.start;
+        let ok = match t.given {
+            0 => *f == Fact::Leader { term, leader: None },
+            1 => *f == Fact::Committed { index: commit },
+            _ => true,
+        };
+        assert!(
+            ok,
+            "monitor: leader: server {server} group {group}: a copy's start gives fact 8 of term {term} with no leader, then `Committed` at {commit}; fact {} was {f:?}",
+            t.given
+        );
+        if t.given == 1 {
+            self.counts.starts += 1;
+        }
+        t.given += 1;
+        if let Fact::Leader { term, leader } = f {
+            t.last = Some((*term, *leader));
+        }
+    }
+
+    /// After a server's tick, with its queue empty (`leader`): the last
+    /// fact 8 given the copy is what its Raft knows, its term and leader.
+    ///
+    /// # Panics
+    /// `monitor: leader: ...` when it is not.
+    pub fn raft_word(&mut self, server: u32, (resource, group): ([u8; 16], u16), raft: (u64, Option<u32>)) {
+        let life = self.lives.entry(server).or_default();
+        let told = life.copies.get(&(resource, group)).and_then(|t| t.last);
+        assert!(
+            told == Some(raft),
+            "monitor: leader: server {server} group {group}: Node was last told {told:?}, Raft says {raft:?}"
+        );
+        self.counts.leaders += 1;
+    }
+
+    /// Node set `out.wake` in a step at tick `now` (`world`): its server
+    /// owes a turn.
+    pub fn woke(&mut self, server: u32, now: u32) {
+        let life = self.lives.entry(server).or_default();
+        let _ = life.woken.get_or_insert(now);
+        life.last_owed = Some(now);
+    }
+
+    /// The last tick a wake of Node's was owed a turn in the server's life,
+    /// if any, at tick `now`: a wake still owed counts as owed at `now`.
+    #[must_use]
+    pub fn last_owed(&self, server: u32, now: u32) -> Option<u32> {
+        let life = self.lives.get(&server)?;
+        if life.woken.is_some() || life.turn.is_some() {
+            return Some(now);
+        }
+        life.last_owed
+    }
+
+    /// Phase 8 of tick `now` asked whether `server` was woken, and the
+    /// world said `woken` (`world`): a wake Node set before the ask must
+    /// say yes. A yes leaves the turn owed until its first take
+    /// ([`Monitor::took`]): phase 8's word alone pays nothing.
+    ///
+    /// # Panics
+    /// `monitor: world: ...` when the world says no to a wake owed.
+    pub fn asked(&mut self, server: u32, woken: bool, now: u32) {
+        let life = self.lives.entry(server).or_default();
+        if let Some(at) = life.woken {
+            assert!(
+                woken,
+                "monitor: world: server {server}: Node woke its main thread at tick {at}, and phase 8 gave no turn"
+            );
+        }
+        if woken {
+            life.woken = None;
+            life.turn = Some(now);
+        }
+    }
+
+    /// The server's main thread takes (call 2) (`world`): the first take
+    /// after phase 8 gave a turn is that turn, running, and pays it.
+    pub fn took(&mut self, server: u32) {
+        if let Some(life) = self.lives.get_mut(&server) {
+            if life.turn.take().is_some() {
+                self.counts.turns += 1;
+            }
+        }
+    }
+
+    /// A server's tick at `now` (`world`): a wake owed since before the
+    /// last tick has had its phase 8, and a turn phase 8 gave in a tick
+    /// before has run.
+    ///
+    /// # Panics
+    /// `monitor: world: ...` when either is still owed.
+    pub fn turn_due(&mut self, server: u32, now: u32) {
+        let Some(life) = self.lives.get_mut(&server) else { return };
+        if life.woken.is_some() || life.turn.is_some() {
+            life.last_owed = Some(now);
+        }
+        if let Some(at) = life.woken {
+            assert!(
+                at + 2 > now,
+                "monitor: world: server {server}: Node woke its main thread at tick {at}, and no turn came by tick {now}"
+            );
+        }
+        if let Some(at) = life.turn {
+            assert!(
+                at >= now,
+                "monitor: world: server {server}: phase 8 gave a turn at tick {at}, and no take came by tick {now}"
+            );
+        }
+    }
+
+    /// The end of a seed (`world`): no turn phase 8 gave is still to run.
+    ///
+    /// # Panics
+    /// `monitor: world: ...` when one is.
+    pub fn turns_ran(&self) {
+        for (server, life) in &self.lives {
+            if let Some(at) = life.turn {
+                panic!(
+                    "monitor: world: server {server}: phase 8 gave a turn at tick {at}, and no take came by the end"
+                );
+            }
+        }
+    }
+
+    /// A server's life ended: what it held open goes with it.
+    pub fn life_ends(&mut self, server: u32) {
+        self.lives.remove(&server);
+    }
+
+    /// The asks still open on a server, each its link and ask number.
+    #[must_use]
+    pub fn open_asks(&self, server: u32) -> Vec<(u32, u64)> {
+        self.lives.get(&server).map(|l| l.open.keys().copied().collect()).unwrap_or_default()
+    }
+
+    /// Checks one Node step. `role` gives a link's role, none for a link the
+    /// world does not know (a local link, or one already gone).
+    /// `waiting` says whether other inputs waited in the server's queue
+    /// when this one went.
+    pub fn step(
+        &mut self,
+        server: u32,
+        input: &Seen<'_>,
+        waiting: bool,
+        out: &NodeOut,
+        node: &Node,
+        role: &dyn Fn(u32) -> Option<Role>,
+    ) {
+        let life = self.lives.entry(server).or_default();
+        match input {
+            Seen::Log { past: Some(n) } => {
+                assert!(
+                    !waiting || life.past_run < self.past_cap,
+                    "monitor: world: server {server}: a log read went before inputs waiting after {} bytes of `Past` in a row, past {}",
+                    life.past_run,
+                    self.past_cap
+                );
+                life.past_run += n;
+            }
+            Seen::Log { past: None } => {}
+            _ => life.past_run = 0,
+        }
+        let closed: BTreeSet<u32> = out.closed.iter().map(|c| c.0).collect();
+        let mut read_now: Vec<(u32, u64, HopKey)> = Vec::new();
+        match input {
+            Seen::LinkUp { link, hello: h } => match hello(h) {
+                Ok(hl) if hl.project != "shop" => {
+                    self.counts.other_project += 1;
+                    assert!(
+                        out.closed.contains(&(*link, WRONG_PROJECT)),
+                        "monitor: world: server {server} took link {link}, whose HELLO names project {:?}",
+                        hl.project
+                    );
+                }
+                Ok(hl) if role(*link) == Some(Role::Member) && !closed.contains(link) => {
+                    life.members.insert(*link, hl.member);
+                }
+                _ => {}
+            },
+            Seen::LinkDown { link } => {
+                life.open.retain(|(l, _), _| l != link);
+                life.members.remove(link);
+                life.handed.remove(link);
+                if let Some(d) = life.due.get_mut(link) {
+                    d.1 = true;
+                }
+            }
+            Seen::Sent { link, count } => {
+                let want = life.due.remove(link).map_or(0, |d| d.0);
+                assert!(
+                    *count == want,
+                    "monitor: world: server {server} link {link}: `Sent` gives {count} bytes, {want} were handed out since the last"
+                );
+                self.counts.sents += 1;
+            }
+            Seen::Frame { link, bytes } => {
+                if let Some(r) = role(*link) {
+                    if let Some((close, want, again)) = expect(bytes, r, &mut self.keys) {
+                        if close {
+                            self.counts.refused_frames += 1;
+                            assert!(
+                                out.closed.contains(&(*link, BAD_SHAPE)),
+                                "monitor: frames: server {server} kept link {link} after a frame it must refuse"
+                            );
+                        } else {
+                            assert!(
+                                !out.closed.contains(&(*link, BAD_SHAPE)),
+                                "monitor: frames: server {server} closed link {link} on a frame it must take"
+                            );
+                        }
+                        let got: Vec<(u8, Vec<u8>)> =
+                            node.asks().filter(|a| a.0 == *link).map(|a| (a.1, a.2.to_vec())).collect();
+                        assert!(
+                            got == want,
+                            "monitor: frames: server {server} link {link}: the asks taken are not the frame's, in their legal form"
+                        );
+                        if again {
+                            self.counts.legal_again += 1;
+                        }
+                    }
+                    for (l, flags, body) in node.asks() {
+                        if l != *link {
+                            continue;
+                        }
+                        let a = wire::ask::ask(flags, body, &mut self.keys).expect("an ask taken reads");
+                        match r {
+                            Role::Member if a.kind == AskKind::Write => {
+                                life.hops.insert(key_of(&a));
+                            }
+                            Role::Member => {}
+                            Role::Client if matches!(a.kind, AskKind::Write | AskKind::Hint) => {
+                                read_now.push((l, a.ask, key_of(&a)));
+                                let o = Open { time_left: a.time_left, forwarded: None };
+                                assert!(
+                                    life.open.insert((l, a.ask), o).is_none(),
+                                    "monitor: node-asks: server {server} link {l} read ask {} twice",
+                                    a.ask
+                                );
+                                self.counts.asks += 1;
+                            }
+                            Role::Client => {}
+                        }
+                    }
+                }
+            }
+            Seen::Tick { ms } => {
+                if let Some((link, (n, _))) = life.due.iter().find(|(_, d)| !d.1) {
+                    panic!("monitor: world: server {server} link {link}: {n} bytes handed out had no `Sent` before the tick");
+                }
+                life.due.clear();
+                let now = *ms;
+                life.now = Some(now);
+                for o in life.open.values_mut() {
+                    if o.forwarded == Some(None) {
+                        o.forwarded = Some(Some(now));
+                    }
+                }
+            }
+            Seen::Apply { resource, group, index, term, data } => {
+                let mut d = crate::trace::Trace::new();
+                d.varint(*term);
+                d.bytes(data);
+                let m = self.raft.entry((*resource, *group)).or_default();
+                let _ = m.applies(u32::from(*group), server, *index, d.value());
+                self.counts.applies += 1;
+            }
+            Seen::Gained { resource, group, term } => {
+                self.raft.entry((*resource, *group)).or_default().leads(
+                    u32::from(*group),
+                    *term,
+                    u64::from(server) + 1,
+                );
+            }
+            Seen::Log { .. } | Seen::Other => {}
+        }
+
+        // What the step sent.
+        for (link, f) in &out.frames {
+            if role(*link).is_some() {
+                *life.handed.entry(*link).or_insert(0) += crate::num::len64(f);
+            }
+            let read = frame::read(f, frame::CAP).unwrap_or_else(|r| {
+                panic!("monitor: frames: server {server} sent link {link} a frame that does not read: {r:?}")
+            });
+            assert!(
+                read.head.version == frame::VERSION,
+                "monitor: frames: server {server} sent a frame of version {}",
+                read.head.version
+            );
+            let r = role(*link);
+            for m in read.messages() {
+                match m.verb {
+                    ANSWER => {
+                        let a = answer(m.flags, m.body, &mut self.keys).unwrap_or_else(|e| {
+                            panic!("monitor: frames: server {server} sent an ANSWER that does not read: {e:?}")
+                        });
+                        assert!(
+                            a.code != MOVED || a.moved_to.is_some(),
+                            "monitor: frames: server {server} sent `moved` with no `where`"
+                        );
+                        if r == Some(Role::Client) {
+                            assert!(
+                                life.open.remove(&(*link, a.ask)).is_some(),
+                                "monitor: node-asks: server {server} answered ask {} on link {link}, which is not open",
+                                a.ask
+                            );
+                            self.counts.answers += 1;
+                        }
+                    }
+                    ASK => {
+                        let a = wire::ask::ask(m.flags, m.body, &mut self.keys).unwrap_or_else(|e| {
+                            panic!("monitor: frames: server {server} sent an ASK that does not read: {e:?}")
+                        });
+                        if r == Some(Role::Member) && a.kind == AskKind::Write {
+                            let k = key_of(&a);
+                            assert!(
+                                !life.hops.contains(&k),
+                                "monitor: frames: server {server} sent on member link {link} an ask that came on one (one member hop): {k:?}, kind {:?}, after {input:?}",
+                                a.kind
+                            );
+                            assert!(
+                                life.forwarded.insert(k),
+                                "monitor: frames: server {server} sent on member link {link} a copy it forwarded before (forwarded once): {k:?}, after {input:?}"
+                            );
+                            for (l, n, rk) in &read_now {
+                                if *rk == k {
+                                    if let Some(o) = life.open.get_mut(&(*l, *n)) {
+                                        o.forwarded = Some(life.now);
+                                        self.counts.forwards += 1;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    SNAP => {
+                        let _ = wire::flow::snap(m.flags, m.body, &mut self.keys).unwrap_or_else(|e| {
+                            panic!("monitor: frames: server {server} sent a SNAP that does not read: {e:?}")
+                        });
+                    }
+                    DELTA => {
+                        let _ = wire::flow::delta(m.body, &mut self.keys).unwrap_or_else(|e| {
+                            panic!("monitor: frames: server {server} sent a DELTA that does not read: {e:?}")
+                        });
+                    }
+                    END => {
+                        let _ = wire::flow::end(m.body).unwrap_or_else(|e| {
+                            panic!("monitor: frames: server {server} sent an END that does not read: {e:?}")
+                        });
+                    }
+                    PING => {
+                        let _ = ping(m.flags, m.body).unwrap_or_else(|e| {
+                            panic!("monitor: frames: server {server} sent a PING that does not read: {e:?}")
+                        });
+                    }
+                    v => panic!("monitor: frames: server {server} sent verb {v:#x}"),
+                }
+            }
+        }
+        for (_, _, batch) in &out.proposals {
+            let _ = wire::batch::read(batch, &mut self.keys).unwrap_or_else(|e| {
+                panic!("monitor: frames: server {server} proposed a batch that does not read: {e:?}")
+            });
+        }
+        for (link, _) in &out.closed {
+            life.open.retain(|(l, _), _| l != link);
+            life.members.remove(link);
+            life.handed.remove(link);
+            if let Some(d) = life.due.get_mut(link) {
+                d.1 = true;
+            }
+        }
+        if let Seen::Tick { .. } = input {
+            let now = life.now.unwrap_or(0);
+            for ((l, n), o) in &life.open {
+                if let Some(Some(base)) = o.forwarded {
+                    assert!(
+                        base + o.time_left > now,
+                        "monitor: node-asks: server {server} link {l}: forwarded ask {n} has no answer at its deadline, {} ms",
+                        base + o.time_left
+                    );
+                }
+            }
+        }
+        let mut peers = BTreeSet::new();
+        for id in life.members.values() {
+            assert!(peers.insert(*id), "monitor: frames: server {server} holds two member links up to one peer");
+        }
+        assert!(node.faults().is_empty(), "monitor: flow: server {server}: {}", fault_text(node));
+    }
+}
+
+fn fault_text(node: &Node) -> String {
+    format!("{:?}", node.faults())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::full::{FullConfig, FullWorld};
+    use alloc::vec;
+
+    /// A step of `server` on `input` that sent `frames`, on a Node with no
+    /// fault; every link a client's.
+    fn step(m: &mut Monitor, server: u32, input: &Seen<'_>, frames: Vec<(u32, Vec<u8>)>) {
+        let w = FullWorld::new(FullConfig::SOLO);
+        let out = NodeOut { frames, ..NodeOut::default() };
+        m.step(server, input, false, &out, w.node(0).expect("a server up"), &|_| Some(Role::Client));
+    }
+
+    fn apply(data: &[u8]) -> Seen<'_> {
+        Seen::Apply { resource: [7; 16], group: 0, index: 1, term: 1, data }
+    }
+
+    /// `raft`: copies of a group that apply other entries at one index fail
+    /// the seed, at the `Apply` that differs from the first.
+    #[test]
+    #[should_panic(expected = "monitor: raft: group 0, server 2 applied a different entry at index 1")]
+    fn raft_fails_two_copies_that_apply_other_entries_at_one_index() {
+        let mut m = Monitor::default();
+        step(&mut m, 0, &apply(b"a"), Vec::new());
+        step(&mut m, 1, &apply(b"a"), Vec::new());
+        step(&mut m, 2, &apply(b"b"), Vec::new());
+    }
+
+    /// `raft`: a copy that applies an index past the next any copy applied
+    /// fails the seed.
+    #[test]
+    #[should_panic(expected = "monitor: raft: group 0, server 0 applied index 2 but only 0 are known")]
+    fn raft_fails_an_apply_past_the_next_index() {
+        let mut m = Monitor::default();
+        let s = Seen::Apply { resource: [7; 16], group: 0, index: 2, term: 1, data: b"a" };
+        step(&mut m, 0, &s, Vec::new());
+    }
+
+    /// `raft`: two copies that gain one group in one term fail the seed.
+    #[test]
+    #[should_panic(expected = "monitor: raft: group 1 has two leaders in term 3: 1 and 2")]
+    fn raft_fails_two_leaders_in_one_term() {
+        let mut m = Monitor::default();
+        let g = Seen::Gained { resource: [7; 16], group: 1, term: 3 };
+        step(&mut m, 0, &g, Vec::new());
+        step(&mut m, 1, &g, Vec::new());
+    }
+
+    /// `world`: a turn phase 8 gave is paid only by a take; one with no
+    /// take by the server's next tick fails the seed (at S4a's recheck
+    /// fixes).
+    #[test]
+    #[should_panic(expected = "monitor: world: server 0: phase 8 gave a turn at tick 3, and no take came by tick 4")]
+    fn world_fails_a_turn_given_with_no_take_by_the_next_tick() {
+        let mut m = Monitor::default();
+        m.woke(0, 3);
+        m.asked(0, true, 3);
+        m.turn_due(0, 4);
+    }
+
+    /// `world`: a turn still owed at the end of a seed fails it.
+    #[test]
+    #[should_panic(expected = "monitor: world: server 1: phase 8 gave a turn at tick 9, and no take came by the end")]
+    fn world_fails_a_turn_still_owed_at_the_end() {
+        let mut m = Monitor::default();
+        m.woke(1, 9);
+        m.asked(1, true, 9);
+        m.turns_ran();
+    }
+
+    /// `world`: the first take after phase 8's yes pays the turn, once; a
+    /// take with no turn owed pays nothing, and a crash drops a turn owed.
+    #[test]
+    fn world_counts_a_turn_by_its_first_take() {
+        let mut m = Monitor::default();
+        m.took(0);
+        m.woke(0, 3);
+        m.asked(0, true, 3);
+        m.took(0);
+        m.took(0);
+        m.turn_due(0, 4);
+        m.turns_ran();
+        assert_eq!((m.counts.turns, m.last_owed(0, 4)), (1, Some(3)));
+        m.woke(0, 5);
+        m.asked(0, true, 5);
+        m.life_ends(0);
+        m.turn_due(0, 7);
+        m.turns_ran();
+        assert_eq!((m.counts.turns, m.last_owed(0, 7)), (1, None));
+    }
+
+    /// The readers' check at `finish` reads the last tick a wake was owed
+    /// a turn: the tick it was set, each server tick that found it still
+    /// owed, and the end while it is owed; a take pays it.
+    #[test]
+    fn a_wake_counts_as_owed_until_a_take_pays_it() {
+        let mut m = Monitor::default();
+        assert_eq!(m.last_owed(0, 9), None);
+        m.woke(0, 2);
+        assert_eq!(m.last_owed(0, 9), Some(9), "owed at the end");
+        m.turn_due(0, 3);
+        m.asked(0, true, 3);
+        m.lives.get_mut(&0).expect("a life").last_owed = None;
+        m.turn_due(0, 3);
+        assert_eq!(m.last_owed(0, 9), Some(9), "a turn given, not yet run");
+        m.took(0);
+        assert_eq!(m.last_owed(0, 9), Some(3), "the server tick that found it owed");
+        m.turn_due(0, 4);
+        assert_eq!(m.last_owed(0, 9), Some(3), "nothing owed at tick 4");
+    }
+
+    /// `node-asks`: a forwarded ask still open at the first `Tick` at or
+    /// past its deadline fails the seed, and not at a tick before it.
+    #[test]
+    #[should_panic(
+        expected = "monitor: node-asks: server 0 link 5: forwarded ask 7 has no answer at its deadline, 140 ms"
+    )]
+    fn node_asks_fails_a_forwarded_ask_open_at_its_deadline() {
+        let mut m = Monitor::default();
+        let o = Open { time_left: 40, forwarded: Some(Some(100)) };
+        m.lives.entry(0).or_default().open.insert((5, 7), o);
+        step(&mut m, 0, &Seen::Tick { ms: 139 }, Vec::new());
+        step(&mut m, 0, &Seen::Tick { ms: 140 }, Vec::new());
+    }
+
+    /// `frames`: a copy a Node sends on a member link twice in a life fails
+    /// the seed: a client's copy is forwarded once.
+    #[test]
+    #[should_panic(
+        expected = "monitor: frames: server 0 sent on member link 5 a copy it forwarded before (forwarded once)"
+    )]
+    fn frames_fails_a_copy_forwarded_twice() {
+        let mut f = Vec::new();
+        frame::begin(&mut f);
+        let head = wire::ask::AskHead {
+            ask: 0,
+            kind: AskKind::Write,
+            resource: [7; 16],
+            check: None,
+            stream: 1 << 40,
+            number: 1,
+            floor: 1,
+            copy: 0,
+            call_id: 1,
+            time_left: 40,
+            before: 0,
+            stage: 0,
+            path: wire::ask::NO_PATH,
+            count: 1,
+        };
+        let at = wire::ask::begin_ask(&mut f, &head);
+        let mut v = Vec::new();
+        wire::value::put_value(&mut v, &wire::value::Value::Int(1));
+        let row = [wire::change::Step::Text("p0"), wire::change::Step::Text("r")];
+        let none = wire::ask::Guard::None;
+        wire::ask::put_ask_write(&mut f, wire::change::Type::Update, &row, &[], None, Some(&v), none);
+        frame::end_message(&mut f, at, 0).expect("an ASK ends");
+        frame::seal(&mut f, frame::VERSION, &[]).expect("a frame seals");
+        let w = FullWorld::new(FullConfig::SOLO);
+        let mut m = Monitor::default();
+        let out = NodeOut { frames: vec![(5, f)], ..NodeOut::default() };
+        let node = w.node(0).expect("a server up");
+        m.step(0, &Seen::Other, false, &out, node, &|_| Some(Role::Member));
+        m.step(0, &Seen::Other, false, &out, node, &|_| Some(Role::Member));
+    }
+
+    /// `node-asks`: an `ANSWER` on a client link to an ask Node never read
+    /// fails the seed.
+    #[test]
+    #[should_panic(expected = "monitor: node-asks: server 0 answered ask 7 on link 5, which is not open")]
+    fn node_asks_fails_an_answer_to_an_ask_not_open() {
+        let mut f = Vec::new();
+        frame::begin(&mut f);
+        let a = wire::answer::Answer {
+            ask: 7,
+            stage: 0,
+            code: 142,
+            version: None,
+            skipped: false,
+            retry_after: None,
+            moved_to: None,
+            current: None,
+            reason: None,
+            result: None,
+            methods: 0,
+            check: None,
+        };
+        wire::answer::put_answer(&mut f, &a).expect("an ANSWER writes");
+        frame::seal(&mut f, frame::VERSION, &[]).expect("a frame seals");
+        let mut m = Monitor::default();
+        step(&mut m, 0, &Seen::Other, vec![(5, f)]);
+    }
+}
