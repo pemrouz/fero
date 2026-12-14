@@ -78,6 +78,7 @@ const HINTS: Readonly<Record<string, string>> = {
   'too-large': 'Write less in one write: it must fit one frame.',
   'no-such-method': 'Call a method the resource declares.',
   'conflict': 'Read the row, then write again with if: { version } of what you read.',
+  'lapsed': 'Write again: its session lapsed before a server took it, so it never landed.',
   'absent-row': 'Write the whole row first.',
   'threw': 'The method threw; read its reason. Writes it made before the throw stay.',
   'timeout': 'Look at the row to learn whether the attempt committed; fero did not send it again.',

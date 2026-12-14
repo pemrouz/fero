@@ -107,6 +107,13 @@ export interface ScriptOptions {
   /** The client's project; the server's HELLO names `PROJECT` unless `serverProject` says. */
   project?: string
   serverProject?: string
+  /**
+   * Whether the client holds its lease (client DESIGN 2.19 pick 13): off unless asked, so the
+   * rows before C7 see the asks they saw; C7's rows ask for it.
+   */
+  lease?: boolean
+  /** The client's `session.ms`. */
+  sessionMs?: number
 }
 
 export class Script {
@@ -172,6 +179,8 @@ export class Script {
       fault: (_link, e) => { this.faults.push(e) },
       print: (_where, e) => { this.printed.push(e) },
       now: 0,
+      lease: opts.lease === true,
+      ...(opts.sessionMs === undefined ? {} : { sessionMs: opts.sessionMs }),
     })
   }
 

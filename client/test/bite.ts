@@ -15,9 +15,9 @@ import { fileURLToPath } from 'node:url'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const env = path.resolve(here, '../src/rule-env.ts')
-const FILES = ['open', 'write', 'answer', 'link', 'gaps', 'select', 'fold'].map((f) => path.join(here, `${f}.test.ts`))
+const FILES = ['open', 'write', 'answer', 'link', 'gaps', 'select', 'fold', 'lease'].map((f) => path.join(here, `${f}.test.ts`))
 
-/** The 54 ids C4's, C4b's and C5's files mark (2.12 pick 12, 2.13 pick 6, 2.14 pick 19). */
+/** The 56 ids C4's, C4b's, C5's and C7's files mark (2.12 pick 12, 2.13 pick 6, 2.14 pick 19, 2.19 pick 11). */
 export const IDS = [
   'lens.2', 'lens.3', 'write-surface.1', 'write-surface.2', 'write-surface.3', 'write-surface.13', 'links.3', 'error-shape.1', 'error-shape.3',
   'client-sessions.1', 'client-sessions.2', 'client-sessions.7', 'stream-numbers.1', 'stream-numbers.2', 'stream-numbers.3',
@@ -28,6 +28,8 @@ export const IDS = [
   'subscribe.14', 'subscribe.16', 'subscribe.18', 'subscribe.20', 'subscribe.27', 'subscribe.37', 'hold.1',
   'subscribe.15', 'subscribe.41', 'commit-object.1', 'commit-object.2', 'fold-all.1', 'fold-all.4', 'connect.3',
   'connect.2', 'link-ends.4', 'fault.1', 'get.1', 'get.2', 'positions.2', 'subscribe.25',
+  // C7: lease.ts and client.ts.
+  'presence-rows.1', 'client-sessions.5',
 ]
 
 /** One file's run: its failed tests, or a note when it timed out or ended with no count. */

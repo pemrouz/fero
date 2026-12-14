@@ -36,6 +36,7 @@ import { type Rt, runtime } from './data.ts'
 import { type FoldTally } from './fold.ts'
 import { atOrPast } from './positions.ts'
 import { callbackOf } from './connect.ts'
+import { Lease, type LeaseWrite, SESSION_MS, leaseKey } from './lease.ts'
 import { getArgs } from './get.ts'
 import { DONE, END, EMPTY, GAP, MOVED, NO_LEADER, RETRY, STALE_ATTEMPT, UNKNOWN, WRONG_CLUSTER, FeroError, NEVER_LEFT, codeName, fromWire, refused, streamHex } from './error.ts'
 
@@ -59,6 +60,9 @@ const ZERO16 = new Uint8Array(16)
 
 /** What happens to an open as its hints are answered. */
 export type OpenEvent = { kind: 'reached' } | { kind: 'learned' } | { kind: 'failed', error: Error }
+
+/** Told when an attempt ends, after its handle: the lease's way to hear its own writes (2.19). */
+type Told = (ok: boolean, value: unknown) => void
 
 /** One resource this client has opened: its seeds, its check's answer and its routes. */
 export interface Resource {
@@ -135,6 +139,16 @@ export interface ClientOptions {
    * no wait, since Node answers each own ask and its answer comes in a turn.
    */
   line?: boolean
+  /**
+   * `session.ms`: a lease lapses this long after its last renew's writer time, and the client
+   * renews every third of it (2.19 pick 4). 10,000 by default (API 9).
+   */
+  sessionMs?: number
+  /**
+   * Whether the session holds a lease in `#sessions` (2.19 pick 13): on unless false. The line
+   * has none until S5b (pick 8).
+   */
+  lease?: boolean
 }
 
 /** The line link's address: it names no server. */
@@ -154,8 +168,11 @@ class LinkFault extends Error {
  */
 export class Client {
   readonly project: string
-  /** The process's session: its stream (2.4). */
-  readonly session: Stream
+  /**
+   * The process's session: its stream (2.4). A lapse gives it a new one (2.19 pick 5); an
+   * attempt keeps the stream it was made on.
+   */
+  session: Stream
   /** Frames sealed and items encoded, for the counted pins (pick 18). */
   readonly tally: Tally = { encodes: 0, frames: 0 }
   /** `lane()` calls and commit objects made, for the counted pins (2.14 pick 20). */
@@ -188,6 +205,12 @@ export class Client {
   readonly #net: Net
   /** The line link, for a server life's own asks; null on a socket. */
   readonly #line: Link | null
+  /** The session's lease (2.7, 2.19); null on the line, which has none until S5b (pick 8). */
+  readonly #lease: Lease | null
+  /** The lease's count of starts: an answer to a write of an earlier start is not the lease's now. */
+  #leaseStarts = 0
+  /** The lease's writes issued, its register and renews: attempts no app made, for the world's CL2. */
+  #leaseWrites = 0
 
   constructor(opts: ClientOptions) {
     this.project = opts.project
@@ -214,6 +237,7 @@ export class Client {
       moved: (res) => { this.#settle(res) },
     }
     this.#line = null
+    this.#lease = opts.line === true || opts.lease === false ? null : new Lease(opts.sessionMs ?? SESSION_MS)
     if (opts.line === true) {
       const link = new Link(this.#nextLink++, LINE, this.project, false)
       link.state = 'up'
@@ -246,7 +270,11 @@ export class Client {
     const had = this.#resources.get(name)
     if (had !== undefined && !had.destroyed) return had
     const res = this.#register(name, seeds)
-    if (!this.#resources.has(SESSIONS)) this.#register(SESSIONS, seeds)
+    if (!this.#resources.has(SESSIONS)) {
+      this.#register(SESSIONS, seeds)
+      // The lease's register, beside `#sessions`' hint (2.19 pick 3).
+      if (this.#lease !== null) this.#leaseWrite(this.#leaseStart())
+    }
     this.#poke()
     return res
   }
@@ -288,8 +316,12 @@ export class Client {
   #learn(res: Resource, check: CheckAnswer): void {
     res.id = check.resource
     res.incarnation = check.incarnation
-    if (res.routes === null) res.routes = new Routes(check)
-    else res.routes.learn(check)
+    if (res.routes === null) {
+      res.routes = new Routes(check)
+      // An attempt made before its resource's routes waits for them, new: the lease's register,
+      // made beside `#sessions`' hint (2.19 pick 3), is the one so far. It goes at the next drain.
+      if (this.#open.some((a) => a.resource === res.name && a.state === 'new')) this.#poke()
+    } else res.routes.learn(check)
   }
 
   // ---- Issue (2.3, 2.6) ----
@@ -303,7 +335,7 @@ export class Client {
    * (a server's run stream: the server page's 2.9, as built at S7b).
    */
   write(at: Resource | Holder, steps: readonly unknown[], type: 'update' | 'remove', value: unknown, opts: unknown,
-    given?: { stream: Stream, number?: bigint }): unknown {
+    given?: { stream: Stream, number?: bigint }, told?: Told): unknown {
     const { res, holder } = whose(at)
     const name = res.name
     if (res.destroyed || holder?.closed === true) return refused('destroyed', name, { detail: 'a write on a destroyed handle' })
@@ -332,7 +364,7 @@ export class Client {
       const b = encodeWrite(name, key, change, guard, marked, this.tally)
       return b instanceof FeroError ? body : b
     }
-    return this.#issue(res, holder, 'write', stream, slot, given?.number, marked, body, again, [], [], key.text)
+    return this.#issue(res, holder, 'write', stream, slot, given?.number, marked, body, again, [], [], key.text, told)
   }
 
   /**
@@ -412,7 +444,7 @@ export class Client {
   }
 
   #issue(res: Resource, holder: Holder | null, kind: Attempt['kind'], stream: Stream, slot: number | null, given: bigint | undefined, marked: boolean,
-    body: Attempt['body'], again: Attempt['again'], rows: Step[], path: Step[], key: readonly string[]): Handle<unknown> {
+    body: Attempt['body'], again: Attempt['again'], rows: Step[], path: Step[], key: readonly string[], told?: Told): Handle<unknown> {
     // Another client's stream keeps its ids apart from that client's alone, and its new life
     // would end none of this client's attempts: refused here, before any state changes.
     if (!this.#mine.has(stream)) throw new RangeError('fero: a stream this client did not make; take one from its stream()')
@@ -432,7 +464,10 @@ export class Client {
       kind, stream, slot, number, call, life: stream.life, marked, body, again, rows, path, key,
       name: { stream: stream.id, call },
       resource: res.name, holder, made: this.#now, copies: 0, state: 'new', at: this.#now, wait: null, left: false, clear: false, unsure: false, last: null, turn: 0,
-      end: (ok, value) => handle.end(ok, value),
+      end: (ok, value) => {
+        handle.end(ok, value)
+        told?.(ok, value)
+      },
     }
     this.#open.push(a)
     this.#poke()
@@ -515,6 +550,64 @@ export class Client {
     }
   }
 
+  // ---- The lease (2.7, 2.19) ----
+
+  /** The lease starts again for the session now: its register. */
+  #leaseStart(): LeaseWrite {
+    this.#leaseStarts++
+    return (this.#lease as Lease).start()
+  }
+
+  /**
+   * Writes the lease row of the session now in `#sessions`: the register, a plain write, or a
+   * renew, guarded by the version of the last `done` (2.19 picks 2 to 4). Its answer is the
+   * lease's while no lapse or stop came between.
+   */
+  #leaseWrite(w: LeaseWrite): void {
+    const lease = this.#lease as Lease
+    const sessions = this.#resources.get(SESSIONS)
+    const start = this.#leaseStarts
+    if (sessions === undefined) {
+      lease.failed()
+      return
+    }
+    const told: Told = (ok, value) => {
+      if (start !== this.#leaseStarts) return
+      if (ok) {
+        lease.done((value as Ack).version as string, this.#now)
+        return
+      }
+      // A renew of the session now answered `conflict`: its lapse has committed (pick 5).
+      if (w.count > 0 && value instanceof FeroError && value.code === 'conflict') this.#lapse()
+      else lease.failed()
+    }
+    const opts = w.version === null ? undefined : { if: { version: w.version } }
+    const h = this.write(sessions, [leaseKey(this.session.id)], 'update', w.count, opts, undefined, told)
+    if (h instanceof FeroError) lease.failed()
+    else this.#leaseWrites++
+  }
+
+  /** The lease's writes issued so far (2.19 pick 10): each an attempt, encoded once as any. */
+  get leaseWrites(): number { return this.#leaseWrites }
+
+  /**
+   * The session lapsed (2.19 pick 5): a new session at once, which every later attempt takes,
+   * and its register. The old stream keeps its id and numbers while an attempt of it is open:
+   * each goes on to its group's own answer, `done` or `lapsed` (V5-54).
+   */
+  #lapse(): void {
+    const old = this.session
+    this.session = this.#own(new Stream(sessionId(), false))
+    // Off, each open attempt of the old session ends `unknown`, as before V5-54.
+    if (!rule('client-sessions.5', () => true, false)) {
+      for (const a of this.#open) {
+        if (a.state === 'done' || a.stream !== old) continue
+        this.#end(a, false, new FeroError({ code: 'unknown', outcome: a.left ? 'unknown' : 'refused', resource: a.resource, key: a.key, attempt: a.name, detail: 'its session lapsed' }), false)
+      }
+    }
+    this.#leaseWrite(this.#leaseStart())
+  }
+
   // ---- Handles and destroy (`open.6`'s half) ----
 
   /** A new handle of `res`, as an open gives one. */
@@ -565,6 +658,8 @@ export class Client {
     this.#emit(res, { kind: 'failed', error: refused('destroyed', res.name, { detail: 'destroy() before the open resolved' }) })
     if ([...this.#resources.keys()].every((n) => n === SESSIONS)) {
       this.#resources.delete(SESSIONS)
+      // The lease stops with `#sessions` (2.19 pick 9); the next first open starts it again.
+      this.#lease?.stop()
       this.#hints = []
       for (const link of this.#links.values()) {
         // The line never closes: it is no socket.
@@ -624,6 +719,8 @@ export class Client {
   /** The client's time moves to `now`: deadlines pass, and what is due asks for a drain. */
   tick(now: number): void {
     if (now > this.#now) this.#now = now
+    const renew = this.#lease?.tick(this.#now) ?? null
+    if (renew !== null) this.#leaseWrite(renew)
     for (const a of this.#open) {
       if (a.state === 'done') continue
       if (a.kind === 'call') {
