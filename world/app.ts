@@ -209,6 +209,7 @@ export class App {
       this.#asked = true
       for (const name of this.#resources) this.#open(name)
     }
+    if (this.#churn !== null && this.#index === 0) this.#hold(this.#churn)
     if (healing && !this.writeInHeal) return
     this.#write()
     if (!healing) this.#read()
@@ -370,10 +371,10 @@ export class App {
   #ryw(name: string, key: string, v: Parts, text: string): void {
     const slot = slotOfText(key)
     const held = this.#client.reads.heldAt(name, slot, key)?.at ?? null
-    const over = name !== 'orders' ? null : this.#index === 0 ? this.#link : key === PART_LINK ? this.#part : null
+    const over = name !== 'orders' ? null : this.#index === 0 && !this.#wholeGone ? this.#link : key === PART_LINK ? this.#part : null
     let link: { what: string, at: Parts | undefined } | null = null
     if (held !== null && over !== null) {
-      const what = this.#index === 0 ? 'the whole link' : 'the partition link'
+      const what = over === this.#link ? 'the whole link' : 'the partition link'
       try {
         link = { what, at: placeOfCursor(over.cursor).get(slot) }
       } catch (e) {
@@ -405,6 +406,49 @@ export class App {
     return out
   }
 
+  /** On `churn`, client 0's second whole link on `orders`: made, then disconnected once it has called. */
+  #second: { link: Link, called: boolean } | 'done' | null = null
+  /** On `churn`, whether client 0 disconnected its whole link, leaving its link on row `p3`. */
+  #wholeGone = false
+
+  /**
+   * On `churn`, client 0's links on `orders` (C9a's pick 4, retuned after its first runs): once its
+   * whole has called, a link on row `p3` inside it, which sends no SUB of its own (`selection.4`);
+   * then, drawn, a second whole link, which sends none either and is disconnected at once
+   * (`hold.1`); then, drawn, its first whole disconnected, so that row's link subscribes from the
+   * whole's place (`selection.5`).
+   */
+  #hold(d: Draw): void {
+    if (this.#connect !== 'called') return
+    const f = this.#opened.get('orders') as Opened
+    if (this.#partConnect === 'none') this.#connectPart(f)
+    else if (this.#partConnect !== 'called') return
+    else if (this.#second === null) {
+      if (!d.chance(50)) return
+      const second: { link: Link, called: boolean } = { link: null as unknown as Link, called: false }
+      second.link = (f.data as { connect(fn: (value: unknown, c: Commit) => void): Link }).connect(() => { second.called = true })
+      this.#second = second
+    } else if (this.#second !== 'done') {
+      if (!this.#second.called) return
+      ;(this.#second.link as unknown as { disconnect(): void }).disconnect()
+      this.#second = 'done'
+    } else if (!this.#wholeGone && this.#link !== null && d.chance(20)) {
+      ;(this.#link as unknown as { disconnect(): void }).disconnect()
+      this.#link = null
+      this.#wholeGone = true
+    }
+  }
+
+  /** The link on `orders` row `p3`: client 1's, and on `churn` client 0's inside its whole. */
+  #connectPart(f: Opened): void {
+    const row = (f.data as Record<string, { connect(fn: (value: unknown, c: Commit) => void): Link }>)[PART_LINK]
+    this.#partConnect = 'made'
+    this.#part = row?.connect((value, c) => {
+      this.#partConnect = 'called'
+      this.#history.timed(() => this.#callback('orders', PART_LINK, value, c))
+    }) ?? null
+  }
+
   #open(name: string): void {
     this.#opening++
     open(name, { hosts: this.#hosts }).then((f) => {
@@ -417,12 +461,7 @@ export class App {
           this.#history.timed(() => this.#callback(name, null, value, c))
         })
       } else if (this.#index === 1 && name === 'orders') {
-        const row = (f.data as Record<string, { connect(fn: (value: unknown, c: Commit) => void): Link }>)[PART_LINK]
-        this.#partConnect = 'made'
-        this.#part = row?.connect((value, c) => {
-          this.#partConnect = 'called'
-          this.#history.timed(() => this.#callback(name, PART_LINK, value, c))
-        }) ?? null
+        this.#connectPart(f)
       }
     }, (e: unknown) => {
       this.#opening--
@@ -498,7 +537,7 @@ export class App {
   /** Client 0's whole link or client 1's partition link, when it is not ready after the heal: M-finish. */
   notReady(): string | null {
     if (this.#index > 1 || !this.#opened.has('orders')) return null
-    const [link, what] = this.#index === 0 ? [this.#link, 'whole link on orders'] : [this.#part, `link on orders row ${PART_LINK}`]
+    const [link, what] = this.#index === 0 && !this.#wholeGone ? [this.#link, 'whole link on orders'] : [this.#part, `link on orders row ${PART_LINK}`]
     if (link === null) return `its ${what} was never made`
     try {
       void link.value
