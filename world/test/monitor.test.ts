@@ -630,6 +630,19 @@ test('a remove of nothing: F-02 finds its record with no change, TEST-13 takes t
   red(removes([0, 0], undefined, [...G0, { time: 1030, records: [nothing(1, S3, 1, 'p4')] }]), 'F-02', /row p4 of undefined told done/)
   // A read from that floor that gives a value no version of p4 holds.
   red(removes([0, 0], 5), 'M-mono', /read of orders row p4 gave 5/)
+  // C9a's review: a record with no change for a row that was there (set to 5 at sequence 1).
+  const S4 = 0x0444_4444_4444n
+  red(removes([1, 1], undefined, [...G0, { time: 1030, records: [change(1, S4, 1, 'p4', 5), nothing(2, S3, 1, 'p4'), nothing(3, S3, 2, 'p4')] }]), 'F-02', /row p4 of undefined told done at .*, where the log holds a change of row p4 to 5/)
+  // A remove told refused whose attempt has its record with no change.
+  red(seed({
+    g0: [...G0, NOTHING],
+    history: (h) => {
+      h.at = 24
+      const a = h.invokeWrite({ process: PROCESS, resource: 'orders', row: 'p4', slot: P4, value: undefined, guard: null, stream: S3, number: 1n })
+      h.at = 26
+      h.answerWrite(a, { done: false, code: 'conflict', outcome: 'refused' })
+    },
+  }), 'F-02', /row p4 told refused \(conflict\) has a change record at sequence 1/)
 })
 
 // CL3's count of SUBs (client DESIGN 5.5; C9a), on the client's frames at the seed's end.

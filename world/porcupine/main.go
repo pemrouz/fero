@@ -100,7 +100,8 @@ func step(s state, in input, out output) (bool, state) {
 		case absent:
 			ok = (s.exact && out.v == s.v) || (!s.exact && out.v > s.v)
 		default:
-			ok = out.v >= s.v
+			// Not known whether it is there: a state only a bound leaves, so the version is above it.
+			ok = out.v > s.v
 		}
 		return ok, state{out.v, true, absent}
 	}

@@ -244,8 +244,8 @@ export class Watch {
  * The client's reach counts on a seed's frames (client DESIGN 5.5; 2.18, C9a's pick 4): (a) an
  * `END retry`, where `subscribe.1`, `.2`, `.4`, `.5` and `.7` act; (b) a `SUB` with a cursor on
  * another link after an `END retry` of the same selection (`subscribe.18`, `.20`); (c) a
- * partition's `SUB` with a cursor after the client's whole of its group ended, the first since
- * (`selection.5`); (d) a
+ * partition's `SUB` with a cursor after the client ended its whole of that group, the first since
+ * (`selection.5`); (b)'s other link may be to the same server again, dialled anew; (d) a
  * picture in more than one part (`subscribe.37`); (e) an `END backpressure`.
  */
 export interface ClientReach { a: number, b: number, c: number, d: number, e: number }
@@ -264,7 +264,8 @@ export const clientReach = (watches: readonly Watch[]): ClientReach => {
         const same = (x: Subscription): boolean => x.selector === s.selector && x.group === s.group && x.key === s.key && x.resource.every((b, k) => b === s.resource[k])
         if (subs.some((x) => x !== s && x.at >= end && x.link !== s.link && same(x) && x.cursor.size > 0)) r.b++
       }
-      if (s.selector === WHOLE) {
+      // Only a whole its client ended (C9a's review): a link's loss or a server's END hands over too.
+      if (s.selector === WHOLE && s.end.by === 'client') {
         const end = s.end.at
         const after = subs.find((x) => x.selector === PARTITION && x.group === s.group && x.resource.every((b, k) => b === s.resource[k]) && x.at >= end)
         if (after !== undefined && after.cursor.size > 0) r.c++

@@ -146,7 +146,8 @@ const f02 = (v: SeedView): void => {
         throw new MonitorRed('F-02', w.process, w.answered, `a write to ${w.resource} row ${w.row} of ${w.value} told done at ${a.text}, where the log holds ${there}`)
       }
     } else if (a.outcome === 'refused' && w.stream !== null) {
-      const r = (fold.bySlot.get(w.slot) ?? []).find((x) => x.kind === 'change' && x.stream === w.stream && big(x.number) === w.number)
+      // A remove of nothing's record applies its attempt too (C9a's review).
+      const r = (fold.bySlot.get(w.slot) ?? []).find((x) => (x.kind === 'change' || isNothing(x)) && x.stream === w.stream && big(x.number) === w.number)
       if (r !== undefined) throw new MonitorRed('F-02', w.process, w.answered, `a write to ${w.resource} row ${w.row} told refused (${a.code}) has a change record at sequence ${r.seq}`)
     }
   }
@@ -161,16 +162,18 @@ const isNothing = (r: Rec): boolean => r.record.body.kind === 'outcome' && r.rec
 /**
  * F-02 for a remove told `done` with no change at its version (C9a, `churn`): a remove of a row
  * not there is logged as a record with no change and answered with the row's version as it stood
- * (the kernel's judge, `judged-writes.4`). So its attempt has that record, and the version told is
- * that of the row's last change before it, or 0 when it had none.
+ * (the kernel's judge, `judged-writes.4`). So its attempt has that record, the row's last change
+ * before it is a remove or there is none, and the version told is that change's, or 0.
  */
 const removedNothing = (fold: Fold, w: WriteOp, v: Parts): boolean => {
   const recs = fold.bySlot.get(w.slot) ?? []
   const at = recs.find((x) => isNothing(x) && x.stream === w.stream && big(x.number) === w.number && x.row === w.row)
   if (at === undefined) return false
-  let seq = 0
-  for (const x of recs) if (x.seq < at.seq && x.kind === 'change' && x.row === w.row) seq = x.seq
-  return v.epoch === 0 && v.seq === seq
+  // The row's last change before the record: none, or a remove, since the row was not there.
+  let last: Rec | undefined
+  for (const x of recs) if (x.seq < at.seq && x.kind === 'change' && x.row === w.row) last = x
+  if (last !== undefined && last.value !== undefined) return false
+  return v.epoch === 0 && v.seq === (last?.seq ?? 0)
 }
 
 /**

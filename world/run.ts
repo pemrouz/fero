@@ -581,6 +581,9 @@ export class Runner {
     // Every write told `done` is read for `finish`, which takes those `keepOf` keeps (all but on `churn`), and `base` has some, and so has each made from it.
     const done = this.counts.tally.done - done0
     if (seen !== done) throw new Red(`tick ${this.#tick}`, `monitor: world: ${done} writes told done and ${seen} read for finish`)
+    // Where no client sent a remove, `keepOf` keeps every write, so each told `done` is handed (C9a's review).
+    const removes = this.#history.writes.some((x) => x.value === undefined && x.stream !== null)
+    if (!removes && handed !== done) throw new Red(`tick ${this.#tick}`, `monitor: world: ${done} writes told done and ${handed} handed to finish`)
     if (config !== 'solo' && this.#o.clients === 'typescript' && handed === 0) throw new Red(`tick ${this.#tick}`, 'monitor: world: no acked write was handed to finish')
     // And every server life's own write told `done`, the lives a crash ended too (S5a).
     for (const a of this.#apps) {

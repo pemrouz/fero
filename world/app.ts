@@ -29,6 +29,8 @@
 // On `churn` (the client's C9a, its page's 2.18 pick 2), from a fourth stream of its own: at each
 // write drawn, with a chance of 150 in 1,000, a remove of the row in place of its set; and with a
 // chance of 300 in 1,000, a write to a row whose last write is not answered, in place of skipping it.
+// And client 0 holds row `p3` inside its whole once the whole has called, then, drawn, a second
+// whole link ended at its first call, then, drawn, ends its whole (`#hold`; C9a's pick 4).
 import { type Opened, open } from '../client/src/index.ts'
 import { type Client } from '../client/src/client.ts'
 import { FeroError } from '../client/src/error.ts'
