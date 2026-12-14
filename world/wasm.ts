@@ -170,6 +170,8 @@ export class Sim {
   readonly module: WasmModule
   x: Exports
   #run: RunInfo = Sim.#defaults()
+  /** The ring cap the runner dialled (readers' 1), or none: it outranks the config's own. */
+  #ring: number | null = null
 
   constructor(module: WasmModule) {
     this.module = module
@@ -187,6 +189,7 @@ export class Sim {
   fresh(): void {
     this.x = Sim.#instance(this.module)
     this.#run = Sim.#defaults()
+    this.#ring = null
   }
 
   /** The seed begun last, with the dials as they stood then. */
@@ -213,6 +216,10 @@ export class Sim {
     this.x.full_begin(CONFIGS.indexOf(config), lo(seed), hi(seed))
     this.#run.config = config
     this.#run.seed = seed
+    // The cap each Node of the seed is made with: the dial's, else the config's own (the Rust half
+    // makes `behind`, `cut` and `cut-one` with 8 KB), else flow's, which is none here. A trace's
+    // run.txt then holds it, and a replay needs nothing else to make each Node again.
+    this.#run.ringCap = this.#ring ?? CONFIG[config].ringCap ?? null
   }
   /** The next outside step: its kind and its endpoint. */
   step(): { kind: number, at: number } {
@@ -249,6 +256,7 @@ export class Sim {
   readers(on: boolean): void { this.x.full_readers(on ? 1 : 0) }
   ringCap(cap: number): void {
     this.x.full_ring_cap(cap)
+    this.#ring = cap
     this.#run.ringCap = cap
   }
   healTicks(n: number): void { this.x.full_heal_ticks(n) }

@@ -12,7 +12,7 @@ import path from 'node:path'
 import { Runner, readArgs } from '../run.ts'
 import { FAULT, SEEDS, faultSeed, replayTrace, swapped, traceFolders } from '../replay.ts'
 import { type SeedTrace, type ServerTrace, events, readRun, readTrace, replayServer, runText, writeTrace } from '../tape.ts'
-import { ROOT, Sim, loadModule, modulePath } from '../wasm.ts'
+import { CONFIG, ROOT, Sim, loadModule, modulePath } from '../wasm.ts'
 
 const module = loadModule(modulePath())
 
@@ -164,4 +164,33 @@ test('a kept seed the code has outrun fails by saying it is out of date, and how
   // The kept seed as it is stays green.
   const ok = spawnSync(process.execPath, [path.join(ROOT, 'world', 'replay.ts'), path.join(SEEDS, 'fault', 'base-1')], { encoding: 'utf8', env: { ...process.env, FERO_WASM: modulePath() } })
   assert.equal(ok.status, 0, ok.stdout + ok.stderr)
+})
+
+test('a kept trace of a cut seed replays from its own run.txt, with no ring cap from the config table', async (t) => {
+  const r = new Runner(module, readArgs(['--config', 'cut'], {}))
+  const table = CONFIG.cut
+  const cap = table.ringCap
+  assert.equal(cap, 8192)
+  try {
+    await r.load()
+    const line = await r.seed('cut', 1)
+    const trace = r.tapes.trace as SeedTrace
+    assert.equal(trace.run?.ringCap, 8192, 'the run info names the config\'s ring cap')
+    const at = writeTrace(scratch(t), 'cut', 1, line, trace)
+    assert.match(readFileSync(path.join(at, 'run.txt'), 'utf8'), /^config cut seed 1 every 1 ring-cap 8192 /)
+    // Take the cap out of the table: the folder still replays, from its run.txt alone.
+    delete table.ringCap
+    try {
+      assert.doesNotMatch(replayTrace(module, readTrace(at).trace), /differs|fault/)
+      // An old trace, with no cap in its run.txt, now has none anywhere, and differs: the cap matters.
+      writeFileSync(path.join(at, 'run.txt'), readFileSync(path.join(at, 'run.txt'), 'utf8').replace('ring-cap 8192', 'ring-cap none'))
+      assert.match(replayTrace(module, readTrace(at).trace), /differs|fault/)
+    } finally {
+      table.ringCap = cap
+    }
+    // And with the table's cap back, the old trace replays as before.
+    assert.doesNotMatch(replayTrace(module, readTrace(at).trace), /differs|fault/)
+  } finally {
+    r.close()
+  }
 })
