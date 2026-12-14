@@ -31,7 +31,7 @@ export type Pause = 'behind' | 'cut' | 'cut-one'
  * (2.9, as built at S7, S7a) is `base`'s world with no scripted frames, where the TypeScript
  * clients call the methods each server life gives `totals`.
  */
-export const CONFIG: Record<ConfigName, { servers: number, clients: number, resources: readonly string[], scripted: boolean, derivers: readonly number[], pause?: Pause, after?: number }> = {
+export const CONFIG: Record<ConfigName, { servers: number, clients: number, resources: readonly string[], scripted: boolean, derivers: readonly number[], pause?: Pause, after?: number, ringCap?: number }> = {
   base: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [] },
   solo: { servers: 1, clients: 1, resources: ['orders'], scripted: false, derivers: [] },
   // The deriver's page 5.1 and 6.4 (R4b's picks 2 and 8): `base` with a deriver on server 0, that
@@ -40,12 +40,13 @@ export const CONFIG: Record<ConfigName, { servers: number, clients: number, reso
   crash: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0] },
   two: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0, 1] },
   methods: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: false, derivers: [] },
-  // R4c's picks 2 and 3: `derive` with server 0's pause (and an 8 KB ring, the Rust half's);
+  // R4c's picks 2 and 3: `derive` with server 0's pause (and an 8 KB ring, the Rust half's, which
+  // a replay needs to make each Node as it was made: `ringCap`);
   // `cut` with server 1's deriver too.
-  behind: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], pause: 'behind' },
-  cut: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0, 1], pause: 'cut' },
+  behind: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], pause: 'behind', ringCap: 8192 },
+  cut: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0, 1], pause: 'cut', ringCap: 8192 },
   // R4c's amendment 1: `cut-one` pauses after 16 records, not 4.
-  'cut-one': { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], pause: 'cut-one', after: 16 },
+  'cut-one': { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], pause: 'cut-one', after: 16, ringCap: 8192 },
 }
 
 /** One group's cut of a log (R4c's pick 4): its number, its cut index, each slot's last sequence up to it. */
@@ -297,7 +298,7 @@ export class Sim {
    * replayed, or the text of the first difference. A fault in Node traps: read `replayAt` then.
    */
   replay(run: RunInfo, server: number, first: number, lives: number, bytes: Uint8Array): number | string {
-    const n = this.x.full_replay(CONFIG[run.config].servers, lo(run.seed), hi(run.seed), server, run.every ?? 1, run.ringCap ?? 0, first, lives, this.input(bytes))
+    const n = this.x.full_replay(CONFIG[run.config].servers, lo(run.seed), hi(run.seed), server, run.every ?? 1, run.ringCap ?? CONFIG[run.config].ringCap ?? 0, first, lives, this.input(bytes))
     const out = this.output()
     if (n !== 0) return new TextDecoder().decode(out)
     return Number(new DataView(out.buffer, out.byteOffset, 8).getBigUint64(0, true))
