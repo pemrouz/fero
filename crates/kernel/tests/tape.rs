@@ -264,6 +264,15 @@ impl Hash {
         self.bytes(&out.line.to_le_bytes());
         self.bytes(&[u8::from(out.wake)]);
         self.bytes(filled);
+        // Since S5c, the read indexes asked, only when there are any.
+        if !out.reads.is_empty() {
+            self.bytes(&u64::try_from(out.reads.len()).unwrap().to_le_bytes());
+            for (resource, group, point) in &out.reads {
+                self.bytes(resource);
+                self.bytes(&group.to_le_bytes());
+                self.bytes(&point.to_le_bytes());
+            }
+        }
     }
 }
 
@@ -713,4 +722,31 @@ fn the_digest_folds_frames_proposals_and_filled_bytes() {
     assert!(line > 0);
     h.step(&out, &buf[..line]);
     assert_eq!(tape.digest(), h.0, "a take's bytes");
+}
+
+/// A row of S5c's review: the digest of a step that asks a fresh point's
+/// read indexes folds them (server/DESIGN.md 2.13, as built at S5c, pick 3),
+/// against this file's own hash; the steps before it ask none.
+#[test]
+fn the_digest_folds_a_fresh_points_read_indexes() {
+    start();
+    let mut node = Node::new(&OPTS);
+    let mut tape = Tape::new(&HEADER, 1);
+    let mut out = NodeOut::default();
+    let mut h = Hash(0xcbf2_9ce4_8422_2325);
+    let id = resource_id("shop", "orders");
+    node.step(NodeIn::Line(LineCall::Open { name: "orders", options: &[8, 0] }), &mut tape, &mut out);
+    let number = out.line;
+    h.step(&out, &[]);
+    let gained = Fact::Gained { term: 1, tail: &[], first: 0 };
+    node.step(NodeIn::Raft { resource: id, group: 0, fact: gained }, &mut tape, &mut out);
+    h.step(&out, &[]);
+    let leader = Fact::Leader { term: 1, leader: Some(0) };
+    node.step(NodeIn::Raft { resource: id, group: 1, fact: leader }, &mut tape, &mut out);
+    h.step(&out, &[]);
+    assert_eq!(tape.digest(), h.0, "no read index asked yet");
+    node.step(NodeIn::Line(LineCall::Fresh { resource: number }), &mut tape, &mut out);
+    assert_eq!(out.reads, [(id, 0, 1), (id, 1, 1)], "a read index of each group");
+    h.step(&out, &[]);
+    assert_eq!(tape.digest(), h.0, "a fresh point's read indexes");
 }

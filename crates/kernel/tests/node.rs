@@ -4461,6 +4461,21 @@ fn n_fresh_a_close_drops_a_point_ended_but_not_yet_taken() {
 }
 
 #[test]
+fn n_fresh_a_point_on_a_leader_is_reached() {
+    // A row of S5c's review: a copy that leads both groups asks its own read
+    // index, and is reached once Raft gives it.
+    let mut t = T::cluster();
+    t.gain(0, 2);
+    t.gain(1, 2);
+    assert_eq!(t.fresh(), (1, vec![(0, 1), (1, 1)]));
+    t.fact(0, Fact::Read { index: 0, point: 1 });
+    assert_eq!(t.ended(), []);
+    t.fact(1, Fact::Read { index: 0, point: 1 });
+    assert_eq!(t.ended(), [(1, true)]);
+    t.done();
+}
+
+#[test]
 fn n_fresh_kind_12_comes_after_the_notices_of_its_entries() {
     // An entry with a batch applied in the step that reaches the point: its
     // notices go up in the same take, before kind 12.
