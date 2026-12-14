@@ -26,7 +26,7 @@ if [ "${1:-}" = "mutants" ]; then
   shift; exec python3 "$HERE/mutate.py" "$@"
 fi
 
-LIST="small:pass main:pass reach-both:violated reach-relayed:violated
+LIST="small:pass deep:pass mid:pass main:pass reach-both:violated reach-relayed:violated
 reach-writecheck:violated reach-onefails:violated reach-writeknown:violated"
 if [ $# -gt 0 ]; then
   PICK=""

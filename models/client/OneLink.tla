@@ -53,13 +53,12 @@ VARIABLES
   out,      \* the asks out on this link: [n, k ("open", "hint", "write"), r, i]
   seen,     \* the model's: the resources whose check the linked server read on this link
   told,     \* the model's: the resources whose passed check it answered on this link
-  fails,    \* the model's: each refusal the client took, [r, s]
-  liveBy,   \* the model's: liveBy[r], the resource whose SUB the SNAP that made r live answered
+  refused,  \* the model's: the resources the client took a refusal for
   broke,    \* the model's: the properties a step broke, by name
   goals     \* the model's: the reach goals a step met, by name
 
 vars == <<holds, lead, ln, c2s, s2c, fly, open, rid, wst, sub, sno, nsub, nask,
-          checked, known, out, seen, told, fails, liveBy, broke, goals>>
+          checked, known, out, seen, told, refused, broke, goals>>
 
 Init ==
   /\ holds \in [Srv -> SUBSET Res]
@@ -80,8 +79,7 @@ Init ==
   /\ out = {}
   /\ seen = {}
   /\ told = {}
-  /\ fails = {}
-  /\ liveBy = [r \in Res |-> None]
+  /\ refused = {}
   /\ broke = {}
   /\ goals = {}
 
@@ -96,7 +94,7 @@ OpenHint(r) ==
   /\ checked' = checked \cup {r}   \* @rule line:checked-open
   /\ nask' = nask + 1   \* @rule line:ask-number-open
   /\ open' = [open EXCEPT ![r] = "out"]
-  /\ UNCHANGED <<holds, lead, ln, s2c, fly, rid, wst, sub, sno, nsub, known, seen, told, fails, liveBy, broke, goals>>
+  /\ UNCHANGED <<holds, lead, ln, s2c, fly, rid, wst, sub, sno, nsub, known, seen, told, refused, broke, goals>>
 
 \* A write, once its resource is open: the check rides its copy unless one of
 \* its resource rode an ASK on this link already; else field 3 names it.
@@ -110,7 +108,7 @@ Write(r, i) ==
   /\ checked' = checked \cup {r}   \* @rule line:checked-write
   /\ nask' = nask + 1   \* @rule line:ask-number-write
   /\ wst' = [wst EXCEPT ![r][i] = "out"]
-  /\ UNCHANGED <<holds, lead, ln, s2c, fly, open, rid, sub, sno, nsub, known, seen, told, fails, liveBy, broke, goals>>
+  /\ UNCHANGED <<holds, lead, ln, s2c, fly, open, rid, sub, sno, nsub, known, seen, told, refused, broke, goals>>
 
 \* A subscription, once its resource is open: its SUB goes only where its
 \* resource's check was answered on this link; else that link's own hint
@@ -131,14 +129,15 @@ Sub(r) ==
           /\ nask' = nask + 1   \* @rule line:ask-number-hint
           /\ sub' = [sub EXCEPT ![r] = "wait"]
           /\ UNCHANGED <<sno, nsub>>
-  /\ UNCHANGED <<holds, lead, ln, s2c, fly, open, rid, wst, known, seen, told, fails, liveBy, broke, goals>>
+  /\ UNCHANGED <<holds, lead, ln, s2c, fly, open, rid, wst, known, seen, told, refused, broke, goals>>
 
 \* An answer, taken by the ask out with its number (client.ts #answer, #hintAnswer).
 \* The model notes when a write's answer brings field 12: relayed, or, on a
 \* later link, first to tell the client its resource's check passed there.
 Answer(m, a) ==
   /\ out' = out \ {a}
-  /\ broke' = IF m.r # a.r THEN broke \cup {"OwnAnswer"} ELSE broke
+  /\ broke' = broke \cup (IF m.r # a.r THEN {"OwnAnswer"} ELSE {})
+                    \cup (IF m.code = "wrong" /\ m.r \in holds[m.by] THEN {"OwnFault"} ELSE {})
   /\ goals' = IF m.code = "done" /\ m.f12 # None /\ a.k = "write"
               THEN goals \cup (IF m.by # At(ln) THEN {"relayed"} ELSE {})
                          \cup (IF ln >= 1 /\ a.r \notin known THEN {"writeknown"} ELSE {})
@@ -150,24 +149,26 @@ Answer(m, a) ==
              ELSE UNCHANGED <<rid, known>>   \* @rule line:known-only-f12
           /\ open' = IF a.k = "open" THEN [open EXCEPT ![a.r] = "open"] ELSE open
           /\ wst' = IF a.k = "write" THEN [wst EXCEPT ![a.r][a.i] = "done"] ELSE wst
-          /\ UNCHANGED <<sub, fails>>
-     ELSE /\ fails' = fails \cup {[r |-> m.r, s |-> m.by]}
+          /\ UNCHANGED <<sub, refused>>
+     ELSE /\ refused' = refused \cup {m.r}
           /\ open' = IF a.k = "open" THEN [open EXCEPT ![a.r] = "failed"] ELSE open   \* @rule line:own-failure
           /\ wst' = IF a.k = "write" THEN [wst EXCEPT ![a.r][a.i] = "refused"] ELSE wst
           /\ sub' = IF a.k = "hint" THEN [sub EXCEPT ![a.r] = "stopped"] ELSE sub   \* @rule line:own-stop
           /\ UNCHANGED <<rid, known>>
-  /\ UNCHANGED <<sno, liveBy>>
+  /\ UNCHANGED sno
 
-\* A SNAP or an END, taken by the subscription with its number.
+\* A SNAP or an END, taken by the subscription with its number. The model
+\* notes a SNAP that answers another resource's SUB, and an END from a
+\* server that holds the resource.
 Picture(m, r) ==
   /\ IF m.t = "snap"
      THEN /\ sub' = [sub EXCEPT ![r] = "live"]
-          /\ liveBy' = [liveBy EXCEPT ![r] = m.r]
-          /\ UNCHANGED fails
+          /\ broke' = IF m.r # r THEN broke \cup {"OwnPicture"} ELSE broke
+          /\ UNCHANGED refused
      ELSE /\ sub' = [sub EXCEPT ![r] = "stopped"]
-          /\ fails' = fails \cup {[r |-> m.r, s |-> m.by]}
-          /\ UNCHANGED liveBy
-  /\ UNCHANGED <<out, broke, goals, rid, known, open, wst, sno>>
+          /\ refused' = refused \cup {m.r}
+          /\ broke' = IF m.r \in holds[m.by] THEN broke \cup {"OwnFault"} ELSE broke
+  /\ UNCHANGED <<out, goals, rid, known, open, wst, sno>>
 
 ClientRead ==
   /\ s2c # <<>>
@@ -177,11 +178,11 @@ ClientRead ==
        THEN IF \E a \in out : a.n = m.n
             THEN \E a \in out : a.n = m.n /\ Answer(m, a)
             ELSE /\ broke' = broke \cup {"Matched"}
-                 /\ UNCHANGED <<out, rid, known, open, wst, sub, sno, fails, liveBy, goals>>
+                 /\ UNCHANGED <<out, rid, known, open, wst, sub, sno, refused, goals>>
        ELSE IF \E r \in Res : sno[r] = m.n /\ sub[r] = "out"
             THEN \E r \in Res : sno[r] = m.n /\ sub[r] = "out" /\ Picture(m, r)
             ELSE /\ broke' = broke \cup {"Matched"}
-                 /\ UNCHANGED <<out, rid, known, open, wst, sub, sno, fails, liveBy, goals>>
+                 /\ UNCHANGED <<out, rid, known, open, wst, sub, sno, refused, goals>>
   /\ UNCHANGED <<holds, lead, ln, c2s, fly, nsub, nask, checked, seen, told>>
 
 \* The link is lost: the next goes to the other server. Nothing is checked or
@@ -205,7 +206,7 @@ Lose ==
   /\ sno' = [r \in Res |-> NoSub]
   /\ seen' = {}
   /\ told' = {}
-  /\ UNCHANGED <<holds, lead, rid, fails, liveBy, broke, goals>>
+  /\ UNCHANGED <<holds, lead, rid, refused, broke, goals>>
 
 ---------------------------------------------------------------------------
 \* The servers (server/DESIGN.md 2.x, an ask's steps 1 to 7; flow's SUB).
@@ -256,7 +257,7 @@ ServerRead ==
        ELSE /\ fly' = fly \cup {[n |-> m.n, r |-> m.r, res |-> res, owed |-> owed, to |-> lead[res]]}   \* @rule line:relay-keeps
             /\ Read(m, {})
             /\ UNCHANGED <<s2c, told>>
-  /\ UNCHANGED <<holds, lead, ln, open, rid, wst, sub, sno, nsub, nask, checked, known, out, fails, liveBy>>
+  /\ UNCHANGED <<holds, lead, ln, open, rid, wst, sub, sno, nsub, nask, checked, known, out, refused>>
 
 \* A write commits at its leader, the linked server or the other, at some
 \* later step, so answers on the link come in any order. Its answer goes on
@@ -273,7 +274,7 @@ Commit ==
           THEN /\ told' = told \cup {e.r}
                /\ broke' = IF e.r \notin holds[At(ln)] THEN broke \cup {"TrueCheck"} ELSE broke
           ELSE UNCHANGED <<told, broke>>
-  /\ UNCHANGED <<holds, lead, ln, c2s, open, rid, wst, sub, sno, nsub, nask, checked, known, out, seen, fails, liveBy, goals>>
+  /\ UNCHANGED <<holds, lead, ln, c2s, open, rid, wst, sub, sno, nsub, nask, checked, known, out, seen, refused, goals>>
 
 ---------------------------------------------------------------------------
 
@@ -288,6 +289,12 @@ Calm ==
 Next == Calm \/ Lose
 
 Spec == Init /\ [][Next]_vars
+
+\* The safety bounds' VIEW: every variable but the reach goals, which no step
+\* and no safety property reads, so two states that differ only in the goals
+\* met on the way have the same futures and the same verdicts.
+Safety == <<holds, lead, ln, c2s, s2c, fly, open, rid, wst, sub, sno, nsub, nask,
+            checked, known, out, seen, told, refused, broke>>
 
 ---------------------------------------------------------------------------
 \* The properties (README.md, fixed before the first run).
@@ -320,15 +327,14 @@ OwnId == (\A r \in Res : rid[r] \in {None, r}) /\ "OwnId" \notin broke
 OwnAnswer == "OwnAnswer" \notin broke
 
 \* A subscription is live only by the SNAP that answers its own SUB.
-OwnPicture == \A r \in Res : sub[r] = "live" => liveBy[r] = r
+OwnPicture == "OwnPicture" \notin broke
 
 \* A refusal comes only from a server that does not hold the resource, and
 \* ends only what waited on that resource.
 OwnFault ==
-  /\ \A f \in fails : f.r \notin holds[f.s]
+  /\ "OwnFault" \notin broke
   /\ \A r \in Res :
-       (open[r] = "failed" \/ sub[r] = "stopped" \/ \E i \in Wr : wst[r][i] = "refused") =>
-         \E f \in fails : f.r = r
+       (open[r] = "failed" \/ sub[r] = "stopped" \/ \E i \in Wr : wst[r][i] = "refused") => r \in refused
 
 \* No answer or picture names nothing out on its link.
 Matched == "Matched" \notin broke
