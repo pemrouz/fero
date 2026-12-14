@@ -345,8 +345,10 @@ const exportCheck = () => {
   mustTrap('full_acked', () => stepsAcked('solo', 1, 1n, acked), ['monitor: finish: a write told `done`'])
   // `full_log` gives each group's committed batches, one after another:
   // each reads whole (its length, its checksum over the rest, its group,
-  // one resource's id), their offsets run on with no gap, and the seed's
-  // writes are there; a name not open traps `monitor: log:`.
+  // one resource's id), their offsets run on with no gap, and there are
+  // records; a name not open traps `monitor: log:`. That every write told
+  // `done` has its record there is the client's F-02, on every seed of
+  // gate 16 (world/run.ts).
   fresh()
   stepsAcked('solo', 1, 1n, [])
   let records = 0

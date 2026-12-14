@@ -134,7 +134,7 @@ const ascii = new TextDecoder()
 
 /**
  * Bytes as base64url, with no padding. The letters go into a byte array that is read as text
- * once: a whole link's cursor is some 16 KB, and a string built a letter at a time costs six
+ * once: a whole link's cursor is some 16 KB, and a string built a letter at a time costs several
  * times as much, most of it when the string is first read.
  */
 export const base64url = (b: Uint8Array): string => {
