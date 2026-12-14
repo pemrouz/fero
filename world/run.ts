@@ -22,6 +22,8 @@
 //       `--history <dir>` writes each seed's history there, `<config>-<seed>.jsonl`.
 //       Since C9a, Porcupine checks the seed's writes after them (porcupine.ts; client DESIGN
 //       2.18 pick 5), its time on the drain line beside the monitors'.
+//       Each prints `client reach <config>: a <n>, ...`, the client's reach counts (its 5.5; C9a's
+//       pick 4) summed over its seeds; with `--reach`, a count of (a) to (d) at 0 fails `churn`.
 //       A configuration with a deriver prints `reach <config>: a <n>, ...`, the deriver page's 5.3
 //       counts summed over its seeds (R4c's pick 8); with `--reach`, a count its row needs at 0
 //       fails the run, `FAIL reach <config>: ...`.
@@ -62,6 +64,7 @@ import { type Tally, keepOf } from './app.ts'
 import type { Endpoint } from './endpoint.ts'
 import { History } from './history.ts'
 import { otherRows, porcupine } from './porcupine.ts'
+import { type ClientReach, clientReach } from './watch.ts'
 import { Fold, LogFault, readLog } from './log.ts'
 import { type Final, MonitorRed, behindOf, checkSeed, flowOf } from './monitor.ts'
 import { DeriveRed, Derivation, GROUPS, type Reach, livesOf } from './derive.ts'
@@ -297,6 +300,8 @@ export class Runner {
   #lag: string | null = null
   /** The seed's deriver record, in a configuration with a deriver and the TypeScript clients (R4b). */
   #derivation: Derivation | null = null
+  /** The client's reach counts on the last seed's frames (C9a's pick 4), or null with the Rust clients. */
+  clientReach: ClientReach | null = null
   /** R4c's: lives that crashed with a join out, this seed; the last green seed's reach counts. */
   #crashedJoins = 0
   reach: Reach | null = null
@@ -470,6 +475,7 @@ export class Runner {
     this.#history = new History()
     this.#lag = null
     this.reach = null
+    this.clientReach = null
     this.#derivation = this.#o.clients === 'typescript' && CONFIG[config].derivers.length > 0 ? new Derivation(() => this.#now) : null
     try {
       const line = await this.#seed(config, BigInt(seed))
@@ -641,6 +647,7 @@ export class Runner {
       this.counts.trips += trips.calls
       this.counts.still += trips.still
       this.counts.stillCopies += trips.copies
+      this.clientReach = clientReach(this.#endpoints.map((p) => p.watch))
       // R4b's pick 7: the D-monitors; R4c's pick 8, the reach counts.
       const d = this.#derivation
       if (d !== null) {
@@ -984,6 +991,20 @@ const measure = (config: ConfigName, times: readonly number[], ms: number, c: Co
 /** R4c's pick 8: the rows 5.3 names, each with its own count beside (a) to (e). */
 const REACH_ROWS: Readonly<Partial<Record<ConfigName, keyof Reach | null>>> = { crash: 'f', two: null, behind: 'i', cut: 'g', 'cut-one': 'h' }
 
+/**
+ * The client's reach counts of a run (its page's 5.5; C9a's pick 4), on the error stream; with
+ * `--reach`, on `churn`, a count at 0 fails it, but (e), which waits on a link that holds back.
+ * Gives whether it holds.
+ */
+const clientReached = (config: ConfigName, sum: ClientReach, judge: boolean): boolean => {
+  process.stderr.write(`client reach ${config}: ${(Object.keys(sum) as (keyof ClientReach)[]).map((k) => `${k} ${sum[k]}`).join(', ')}\n`)
+  if (!judge || config !== 'churn') return true
+  const zero = (['a', 'b', 'c', 'd'] as const).filter((k) => sum[k] === 0)
+  if (zero.length === 0) return true
+  console.log(`FAIL client reach ${config}: ${zero.map((k) => `(${k})`).join(', ')} at 0`)
+  return false
+}
+
 /** 5.3's counts of a run, on the error stream; with `--reach`, a count of its row at 0 fails it. Gives whether it holds. */
 const reached = (config: ConfigName, sum: Reach, judge: boolean): boolean => {
   process.stderr.write(`reach ${config}: ${(Object.keys(sum) as (keyof Reach)[]).map((k) => `${k} ${sum[k]}`).join(', ')}\n`)
@@ -1058,6 +1079,7 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
     const again = o.again ? new Again(config) : null
     let red = false, green = 0
     const sum: Reach | null = CONFIG[config].derivers.length > 0 && o.clients === 'typescript' ? { a: 0, b: 0, c: 0, d: 0, e: 0, f: 0, g: 0, h: 0, i: 0 } : null
+    const clientSum: ClientReach | null = o.clients === 'typescript' ? { a: 0, b: 0, c: 0, d: 0, e: 0 } : null
     for (const run of o.again ? againOrder(seeds) : seeds.map((seed) => ({ seed, again: false, filler: false }))) {
       const seed = run.seed
       try {
@@ -1071,6 +1093,8 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
         green++
         const got = r.reach
         if (sum !== null && got !== null) for (const k of Object.keys(sum) as (keyof Reach)[]) sum[k] += got[k]
+        const cr = r.clientReach
+        if (clientSum !== null && cr !== null) for (const k of Object.keys(clientSum) as (keyof ClientReach)[]) clientSum[k] += cr[k]
         console.log(line)
         if (o.digests) console.log(`trace ${config} ${seed} ${r.tapes.digest}`)
         firsts.set(`${config} ${seed}`, { line, digest: r.tapes.digest })
@@ -1093,6 +1117,10 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
       code = 1
     }
     if (sum !== null && !red && !reached(config, sum, o.reach)) {
+      red = true
+      code = 1
+    }
+    if (clientSum !== null && !red && !clientReached(config, clientSum, o.reach)) {
       red = true
       code = 1
     }

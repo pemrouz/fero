@@ -11,14 +11,14 @@
 // handed to any of them, matched by link and ask number; and whether a link that held a copy with
 // no answer went down before that first answer.
 import { ANSWER, ASK, DELTA, END, SNAP, SUB, readFrame } from '../client/src/codec/frame.ts'
-import { type Row, type Run, readDelta, readEnd, readSnap, readSub } from '../client/src/codec/flow.ts'
+import { BACKPRESSURE, PARTITION, RETRY, type Row, type Run, WHOLE, readDelta, readEnd, readSnap, readSub } from '../client/src/codec/flow.ts'
 import { readAsk } from '../client/src/codec/ask.ts'
 import { readAnswer } from '../client/src/codec/answer.ts'
 import { type Parts } from '../client/src/codec/version.ts'
 import { Place } from './history.ts'
 
-/** A picture, its parts joined: its rows and its place. */
-export interface Picture { readonly rows: readonly Row[], readonly place: Place, readonly at: number }
+/** A picture, its parts joined: its rows, its place, and how many `SNAP`s carried it. */
+export interface Picture { readonly rows: readonly Row[], readonly place: Place, readonly at: number, readonly parts: number }
 
 /** One subscription as the frames show it. */
 export interface Subscription {
@@ -37,6 +37,8 @@ export interface Subscription {
   readonly pictures: Picture[]
   /** Rows of a picture whose last part has not come. */
   parts: Row[] | null
+  /** How many parts of that picture have come. */
+  partsSeen: number
   /** Its runs, in order, each with the tick it came and whether a picture came before it. */
   readonly runs: { run: Run, at: number, afterPicture: boolean }[]
   /** Its end: the server's `END`, the client's own, or the link's loss. */
@@ -123,7 +125,7 @@ export class Watch {
       const key = s.key === null ? null : String(s.key[0])
       const sub: Subscription = {
         process: this.process, link, sub: s.sub, resource: s.resource, group: s.group, selector: s.selector, mode: s.mode, key,
-        cursor: placeOf(s.cursor), at: this.#now(), pictures: [], parts: null, runs: [], end: null, fault: null,
+        cursor: placeOf(s.cursor), at: this.#now(), pictures: [], parts: null, partsSeen: 0, runs: [], end: null, fault: null,
       }
       this.subs.push(sub)
       this.#open.set(id, sub)
@@ -166,13 +168,15 @@ export class Watch {
       if (s.first) {
         if (sub.parts !== null) sub.fault ??= 'a first part while a picture was still coming'
         sub.parts = []
+        sub.partsSeen = 0
       } else if (sub.parts === null) {
         sub.fault ??= 'a later part of a picture with no first part'
         return
       }
       sub.parts.push(...s.rows)
+      sub.partsSeen++
       if (s.last) {
-        sub.pictures.push({ rows: sub.parts, place: placeOf(s.place ?? []), at: this.#now() })
+        sub.pictures.push({ rows: sub.parts, place: placeOf(s.place ?? []), at: this.#now(), parts: sub.partsSeen })
         sub.parts = null
       }
     } else if (m.verb === DELTA) {
@@ -234,4 +238,38 @@ export class Watch {
       return null
     }
   }
+}
+
+/**
+ * The client's reach counts on a seed's frames (client DESIGN 5.5; 2.18, C9a's pick 4): (a) an
+ * `END retry`, where `subscribe.1`, `.2`, `.4`, `.5` and `.7` act; (b) a `SUB` with a cursor on
+ * another link after an `END retry` of the same selection (`subscribe.18`, `.20`); (c) a
+ * partition's `SUB` with a cursor after the client's whole of its group ended, the first since
+ * (`selection.5`); (d) a
+ * picture in more than one part (`subscribe.37`); (e) an `END backpressure`.
+ */
+export interface ClientReach { a: number, b: number, c: number, d: number, e: number }
+
+export const clientReach = (watches: readonly Watch[]): ClientReach => {
+  const r: ClientReach = { a: 0, b: 0, c: 0, d: 0, e: 0 }
+  for (const w of watches) {
+    const subs = w.subs
+    for (const s of subs) {
+      for (const p of s.pictures) if (p.parts > 1) r.d++
+      if (s.end === null) continue
+      if (s.end.by === 'server' && s.end.code === BACKPRESSURE) r.e++
+      if (s.end.by === 'server' && s.end.code === RETRY) {
+        r.a++
+        const end = s.end.at
+        const same = (x: Subscription): boolean => x.selector === s.selector && x.group === s.group && x.key === s.key && x.resource.every((b, k) => b === s.resource[k])
+        if (subs.some((x) => x !== s && x.at >= end && x.link !== s.link && same(x) && x.cursor.size > 0)) r.b++
+      }
+      if (s.selector === WHOLE) {
+        const end = s.end.at
+        const after = subs.find((x) => x.selector === PARTITION && x.group === s.group && x.resource.every((b, k) => b === s.resource[k]) && x.at >= end)
+        if (after !== undefined && after.cursor.size > 0) r.c++
+      }
+    }
+  }
+  return r
 }
