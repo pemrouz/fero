@@ -51,8 +51,8 @@ interface Point { readonly s: number, readonly r: bigint, readonly last: number,
 export class Derivation {
   /** The name part of `world`. */
   readonly h = namePart(NAME)
-  /** Each source record `fn` ran, `<s>/<q>`: its outputs, the same in every run. */
-  readonly runs = new Map<string, { readonly s: number, readonly q: number, readonly outs: readonly Out[] }>()
+  /** Each source record `fn` ran, `<s>/<q>`: its outputs, the same in every run, and how many runs. */
+  readonly runs = new Map<string, { readonly s: number, readonly q: number, readonly outs: readonly Out[], n: number }>()
   readonly answers: Said[] = []
   /** The deriver's one-line prints. */
   readonly says: string[] = []
@@ -114,8 +114,12 @@ export class Derivation {
     this.counts.runs++
     const key = `${s}/${q}`
     const before = this.runs.get(key)
-    if (before === undefined) this.runs.set(key, { s, q, outs })
-    else if (JSON.stringify(before.outs) !== JSON.stringify(outs)) this.fault ??= `monitor: D-once: server ${at} ran record ${key} with other outputs than before`
+    if (before === undefined) {
+      this.runs.set(key, { s, q, outs, n: 1 })
+      return
+    }
+    before.n++
+    if (JSON.stringify(before.outs) !== JSON.stringify(outs)) this.fault ??= `monitor: D-once: server ${at} ran record ${key} with other outputs than before`
   }
 
   /** Each output slot `#groups` holds a join to, per source slot (`j:<s>:<o>` rows of the name's partition). */
@@ -212,8 +216,11 @@ export class Derivation {
         const s = Number((r.stream as bigint) & 0xfffn)
         if ((n & 255n) !== 255n) red(`D-bare: a bare mark at slot ${r.slot} numbered ${n}, not q × 256 + 255`)
         // The record it names may be no change (an outcome, a mark: a join names the record before
-        // its own), so every change record of the slot up to it must have run.
-        for (const c of source.bySlot.get(s) ?? []) {
+        // its own), so it must be a record of the slot, and every change record up to it must have run.
+        const recs = source.bySlot.get(s) ?? []
+        const last = recs.reduce((m, c) => Math.max(m, c.seq), 0)
+        if (n >> 8n > BigInt(last)) red(`D-bare: a bare mark of source slot ${s} at record ${n >> 8n}, past the slot's last record ${last}`)
+        for (const c of recs) {
           if (c.kind === 'change' && BigInt(c.seq) <= n >> 8n && !this.runs.has(`${s}/${c.seq}`)) {
             red(`D-bare: a bare mark of source slot ${s} at record ${n >> 8n}, past its change record ${c.seq}, which fn never ran`)
           }
@@ -232,8 +239,8 @@ export class Derivation {
     for (const [id, recs] of found) {
       if (!want.has(id)) red(`D-once: the target's record ${(recs[0] as Rec).group}/${(recs[0] as Rec).at}, at ${id}, is no output fn made`)
     }
-    // D-answer: `done` names a change there with that version; `skipped`, a mark there at or above
-    // its number; a refusal on the row, its outcome record.
+    // D-answer: `done` names a change there with that version; `skipped`, a record run more than
+    // once and a mark there at or above its number; a refusal on the row, its outcome record.
     const top = new Map<string, bigint>()
     for (const r of this.#ours(target)) {
       const id = `${r.slot}/${r.stream as bigint}`
@@ -244,6 +251,9 @@ export class Derivation {
       const recs = found.get(`${a.o}/${a.stream}/${a.number}`)
       const rec = recs?.[0]
       if (a.answer.done && a.answer.seq === null) {
+        // A repeat: its record ran before, in an earlier life or the other deriver.
+        const runs = this.runs.get(`${a.stream & 0xfffn}/${a.number >> 8n}`)?.n ?? 0
+        if (runs < 2) red(`D-answer: ${a.at} told skipped, where its record ran ${runs === 1 ? 'once' : `${runs} times`}`)
         const m = top.get(`${a.o}/${a.stream}`) ?? 0n
         if (m < a.number) red(`D-answer: ${a.at} told skipped, where the log's mark there is ${m}, below its number ${a.number}`)
       } else if (a.answer.done) {
