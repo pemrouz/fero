@@ -710,6 +710,13 @@ The door input and the judge's check are a kernel step (S0.2). **Gates**: the ow
 7. *The main thread.* `Main.fresh(res)` makes call 9 and returns a promise of true for reached and false for not; a kind 12 settles it; a close of the resource settles its points false. `server/items.ts` and `world/items.ts` read kind 12 strictly: a point number, then 0 or 1 and no byte after.
 8. *Done when*: N-fresh and J-fresh; `fresh` green on 200 seeds of `base`, `crash` and `cut`, twice with the same lines, with points reached on each and not reached on `crash`; the other configurations' lines as before; the kept traces replay `same`; gates 1, 2, 6, 7, 12 and the full-stack compare; one review.
 
+**After S5c's first run** (10 seeds of `base`, green), three things changed, none of them a bar.
+- *Pick 6, the app.* Of 642 points asked, 547 ended at once: a life asks at its open, before any heartbeat has told a copy back from a crash who leads, and asked its next two in the same turn. So few points were reached, and almost none while such a copy still caught up, the case a point is for. A life now asks its next point 25 ms after the last one ended, by a ticker of its main thread, until three are reached or eight asked. That is a stricter test: more reached points meet the `fresh` monitor.
+- *Pick 7's name.* `Main.fresh()` already gives a life's fresh sub numbers (S5), so the call is `Main.point(name)`.
+- *The `turn` monitor's order* (pick 16's, in `world/run.ts`) ranks kind 12 after the answers and before the local readers' items, as pick 2 has it. The first run was red there: the monitor's table lacked kind 12, and Node's order was right.
+
+*Readings* (200 seeds each, twice, the same lines): `base` asked 15,261 points, 7,081 reached, 7,604 not; `crash` 21,994, 6,930 and 13,337; `cut` 15,399, 7,092 and 7,664. The rest ended with their life. The seven other configurations give the lines they gave before, on 200 seeds each. Planted in `fresh.rs`, a group reached 3 entries, then 1 entry, below its read index: the `fresh` monitor is red on `base` seed 11, `crash` seed 4 and `cut` seed 3 for both. Of the points that ask a read index, about a third end at the deadline. With 100 ms in place of 20 on 20 `base` seeds, the share reached rises only from 67% to 70%, so most of those are read indexes Raft dropped (a leader lost, a message lost), not slow ones: 20 ms stays.
+
 ---
 
 ## 3. Bytes
