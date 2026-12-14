@@ -209,3 +209,13 @@ test('with no client from its shell, a server\'s write is refused and makes no c
     assert.equal(code(await outcome(h.set('p0' as unknown as unknown[], 1))), 'bad-path refused')
   }, false)
 })
+
+test('a hand-in Node takes fewer asks of than were handed in is a fault (E4)', async () => {
+  await withMain(async (line, m) => {
+    await handle(line, m)
+    const h = await handle(line, m, false)
+    h.set(['p0', 'r'], 1)
+    line.short = 1
+    assert.throws(() => m.finish(), /Node took 1 own asks of the 2 handed in/)
+  })
+})

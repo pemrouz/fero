@@ -40,10 +40,12 @@ export class Script implements Line {
   readonly calls: Call[] = []
   readonly takes: Uint8Array[] = []
   #next = 1
+  /** How many asks of each hand-in the line leaves untaken, to count short as a broken Node does. */
+  short = 0
   handIn(buf: Uint8Array, len: number): number {
     const own = ownAsks(buf.subarray(0, len))
     this.calls.push({ call: 'handIn', len, own })
-    return own.length
+    return own.length - this.short
   }
   /** The own asks of every hand-in, in order. */
   own(): Own[] { return this.calls.flatMap((c) => (c.call === 'handIn' ? c.own : [])) }
