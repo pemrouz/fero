@@ -72,6 +72,11 @@ pub const ADDRESSES: [&str; 3] = ["s0", "s1", "s2"];
 
 /// The most servers and clients a configuration has.
 pub const MAX_SERVERS: u32 = 3;
+
+/// The trap table's words a server: the tape's address, its length before
+/// the step under way, the end of the room kept for that step, and the
+/// journal's cell (spec/RECORDER.md 2.5; the fourth since R4).
+pub const TRAP_ROW: u32 = 4;
 pub const MAX_CLIENTS: u32 = 2;
 
 // This world's trace tags. The executive's are below 0x20, the
@@ -348,9 +353,13 @@ pub struct FullWorld {
     /// The rule a plant switches off, if any.
     plant: Option<&'static str>,
     /// The trap table: for each server, its tape's address, its length
-    /// before the step under way, and the end of the room kept for that
-    /// step's record. Made once; its address never moves.
+    /// before the step under way, the end of the room kept for that step's
+    /// record, and, since R4, the address of its journal's cell (the
+    /// journal's address and length). Made once; its address never moves.
     trap: Vec<u64>,
+    /// `every` for each tape begun from here; `None` records nothing
+    /// (`Tape::off`; spec/RECORDER.md 5.1, as built at R4).
+    every: Option<u32>,
     /// Each local reader in log mode (call 3), by its server and sub, for
     /// the `flow` monitor.
     readers: BTreeMap<(u32, u64), Watch>,
@@ -390,7 +399,8 @@ impl FullWorld {
             counters: Counters::default(),
             dials: Dials::default(),
             plant: None,
-            trap: vec![0; ix(3 * MAX_SERVERS)],
+            trap: vec![0; ix(TRAP_ROW * MAX_SERVERS)],
+            every: Some(1),
             readers: BTreeMap::new(),
             room: Vec::new(),
         };
@@ -456,6 +466,21 @@ impl FullWorld {
         self.monitor.counts
     }
 
+    /// `every` for each tape begun from here, `None` for a tape that
+    /// records nothing (spec/RECORDER.md 5.1, as built at R4). The seed
+    /// lines do not move with it but for `None`: the trace folds the
+    /// running digest, which folds every step whatever `every` is.
+    pub fn set_every(&mut self, every: Option<u32>) {
+        assert!(every != Some(0), "full: every is 1 or more, or None for no tape");
+        self.every = every;
+    }
+
+    /// `every` for the tapes begun from here.
+    #[must_use]
+    pub const fn every(&self) -> Option<u32> {
+        self.every
+    }
+
     /// The trap table (spec/RECORDER.md 2.5).
     #[must_use]
     pub fn trap_table(&self) -> &[u64] {
@@ -518,7 +543,9 @@ impl FullWorld {
             dials: self.dials,
         };
         s.node = Some(Node::new(&opts));
-        s.tapes.push(Tape::new(&Header { epoch: u64::from(s.life), member: member_id(server) }, 1));
+        let header = Header { epoch: u64::from(s.life), member: member_id(server) };
+        s.tapes.push(self.every.map_or_else(Tape::off, |every| Tape::new(&header, every)));
+        self.journals[ix(server)].segment(u64::from(s.life), member_id(server));
         s.read.push(0);
         s.up = true;
         // The trap table names the new life's tape at once, with no step
@@ -526,8 +553,9 @@ impl FullWorld {
         // none of the old life's tape as this one's.
         let t = &s.tapes.last().expect("pushed above").buf;
         let (ptr, len) = (crate::num::addr(t.as_ptr()), len64(t));
-        let at = ix(3 * server);
-        self.trap[at..at + 3].copy_from_slice(&[ptr, len, len]);
+        let at = ix(TRAP_ROW * server);
+        let cell = self.journals[ix(server)].cell();
+        self.trap[at..at + 4].copy_from_slice(&[ptr, len, len, cell]);
     }
 
     // ---- Node's steps ----
@@ -556,7 +584,7 @@ impl FullWorld {
         for b in tape.buf.spare_capacity_mut().iter_mut().take(ix64(room)) {
             b.write(0);
         }
-        let at = ix(3 * server);
+        let at = ix(TRAP_ROW * server);
         self.trap[at] = crate::num::addr(tape.buf.as_ptr());
         self.trap[at + 1] = len;
         self.trap[at + 2] = len + room;
@@ -1726,7 +1754,7 @@ impl World for FullWorld {
         // room: no step is under way while the server is down.
         let t = &s.tapes.last().expect("a life has a tape").buf;
         let (ptr, len) = (crate::num::addr(t.as_ptr()), len64(t));
-        let at = ix(3 * server);
+        let at = ix(TRAP_ROW * server);
         self.trap[at..at + 3].copy_from_slice(&[ptr, len, len]);
         self.monitor.life_ends(server);
         self.readers.retain(|(k, _), _| *k != server);
@@ -2175,7 +2203,7 @@ mod tests {
                 assert!(n > 0, "server {s} life {life}: a tape with no event");
             }
             let t = w.tape(s, w.life(s));
-            let trap = &w.trap_table()[ix(3 * s)..ix(3 * s + 3)];
+            let trap = &w.trap_table()[ix(TRAP_ROW * s)..ix(TRAP_ROW * s + 3)];
             assert_eq!(trap[0], crate::num::addr(t.as_ptr()));
             assert_eq!(trap[1], last, "server {s}: the row's length before the step is where its last record starts");
             assert!(trap[1] < len64(t) && len64(t) <= trap[2], "{trap:?} {}", len64(t));
@@ -2203,7 +2231,7 @@ mod tests {
             }
         }
         let chain = e.world().journals[0].len();
-        let row = e.world().journals[0].row(chain).cloned().expect("the last row");
+        let row = e.world().journals[0].row(chain).expect("the last row");
         e.act(|w, out| {
             let entry = Entry { index: row.index, term: 1, data: &row.bytes };
             let fact = Fact::Apply { entry, first: chain + 1 };
