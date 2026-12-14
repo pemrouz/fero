@@ -8,6 +8,8 @@ import { ASK, HELLO, readFrame } from '../src/codec/frame.ts'
 import { type Ask, readAsk } from '../src/codec/ask.ts'
 import { type Answer } from '../src/codec/answer.ts'
 import { UNKNOWN } from '../src/error.ts'
+import { Writer } from '../src/codec/num.ts'
+import { putHello } from '../src/codec/link.ts'
 import { Script, answerBytes, frameOf, keyIn, layout, opened } from './script.ts'
 
 /** The ASKs of a drain's frames, each with its link and the verbs of its frame's messages. */
@@ -82,4 +84,18 @@ test('with the option off, a write answered unknown waits its span, and a HELLO 
   assert.equal(s.kind('write').length, n, 'none a tick before its span')
   s.tick(1)
   assert.equal(s.kind('write').length, n + 1, 'it goes again at its span')
+})
+
+test('a HELLO on the line is a fault of the line link, though it names the project and a member', () => {
+  const faults: { link: number, e: unknown }[] = []
+  const c = new Client({ project: 'shop', wake: () => {}, line: true, now: 0, fault: (link, e) => { faults.push({ link, e }) } })
+  const holder = c.hold(c.resource('orders', ['line']))
+  c.write(holder, [keyIn(0)], 'update', 1, undefined)
+  const link = (drained(c).asks[0] as { link: number }).link
+  const w = new Writer(64)
+  putHello(w, { project: 'shop', version: 1, lowest: 1, role: 'member', member: new Uint8Array(16).fill(7), nonce: new Uint8Array(16).fill(1) })
+  c.deliver(link, frameOf(w.copy()))
+  assert.equal(faults.length, 1, 'the HELLO is refused')
+  assert.equal(faults[0]?.link, link)
+  assert.match(String((faults[0]?.e as Error).message), /a HELLO on the line/)
 })
