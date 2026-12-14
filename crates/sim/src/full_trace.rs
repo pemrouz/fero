@@ -371,4 +371,95 @@ mod tests {
         let e = first(&t);
         assert!(e.contains(&format!("server 0 life {lives}: the journal holds more segments")), "{e}");
     }
+
+    /// Each row of a server's journal, in chain order: its group and the life of its segment.
+    fn rows_of(journal: &[u8]) -> Vec<(Group, u64)> {
+        let mut r = Reader::new(journal);
+        let mut out = Vec::new();
+        for life in 1.. {
+            if r.is_done() {
+                break;
+            }
+            r.journal_segment().unwrap();
+            while r.rest().first().is_some_and(|&b| b != wire::file::MAGIC[0]) {
+                out.push((r.journal_row().unwrap().group, life));
+            }
+        }
+        out
+    }
+
+    /// Rewrites the first Raft fact of a server's first tape that names rows, as `change` says:
+    /// it gives the fact's group and pointer anew from the journal's rows. None when the tape
+    /// holds no such fact.
+    fn repoint(
+        trace: &Trace,
+        s: usize,
+        change: impl Fn(Group, &[(Group, u64)]) -> (Group, tape::Pointer),
+    ) -> Option<Trace> {
+        let mut t = trace.clone();
+        let rows = rows_of(&t[s].1);
+        let tp = &mut t[s].0[0];
+        let mut at = usize::try_from(HEADER).unwrap();
+        while at < tp.len() {
+            let mut r = Reader::new(&tp[at..]);
+            let before = r.left();
+            let ev = r.tape_event().unwrap();
+            let len = usize::try_from(before - r.left()).unwrap();
+            if let Event::Raft { group, fact, index, term, target, entries, no_batch } = ev {
+                if entries.count > 0 {
+                    let (group, entries) = change(group, &rows);
+                    let mut one = Vec::new();
+                    tape::put_event(&mut one, &Event::Raft { group, fact, index, term, target, entries, no_batch });
+                    tp.splice(at..at + len, one);
+                    return Some(t);
+                }
+            }
+            at += len;
+        }
+        None
+    }
+
+    /// A trace with a server whose second life wrote rows and whose first tape holds a Raft
+    /// fact that names rows, and that server.
+    fn two_lives() -> (Trace, usize) {
+        for seed in 1..=64 {
+            let (_, trace) = run(FullConfig::BASE, seed, Some(1), false);
+            for s in 0..trace.len() {
+                let late = rows_of(&trace[s].1).iter().any(|r| r.1 > 1);
+                if late && repoint(&trace, s, |g, _| (g, tape::Pointer { first: 1, count: 1 })).is_some() {
+                    return (trace, s);
+                }
+            }
+        }
+        panic!("no seed of the first 64 gives a server a second life that wrote rows");
+    }
+
+    #[test]
+    fn a_pointer_that_names_a_row_it_may_not_is_red_by_name() {
+        let (trace, s) = two_lives();
+        let first = |t: &Trace| check(t, 1).expect_err("the pointer is red");
+        // A row first written in a later life than the tape's.
+        let t = repoint(&trace, s, |_, rows| {
+            let k = rows.iter().rposition(|r| r.1 > 1).unwrap();
+            (rows[k].0, tape::Pointer { first: u64::try_from(k).unwrap() + 1, count: 1 })
+        })
+        .unwrap();
+        let e = first(&t);
+        assert!(e.contains(&format!("server {s} life 1: ")) && e.contains("first written in life"), "{e}");
+        // A row of another group than the fact's.
+        let t = repoint(&trace, s, |g, rows| {
+            let k = rows.iter().position(|r| r.0 != g).unwrap();
+            (g, tape::Pointer { first: u64::try_from(k).unwrap() + 1, count: 1 })
+        })
+        .unwrap();
+        let e = first(&t);
+        assert!(e.contains("of another resource or number"), "{e}");
+        // A row the journal does not hold.
+        let t = repoint(&trace, s, |g, rows| {
+            (g, tape::Pointer { first: u64::try_from(rows.len()).unwrap() + 1, count: 1 })
+        })
+        .unwrap();
+        let e = first(&t);
+        assert!(e.contains("which the journal does not hold"), "{e}");
+    }
 }
