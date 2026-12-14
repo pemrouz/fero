@@ -482,6 +482,7 @@ export class Runner {
         const p = this.#endpoints[s.at - CONFIG[this.#config].servers]
         if (p === undefined) throw new Error(`world: a step of endpoint ${s.at}, no client's`)
         this.#current = p
+        p.app.writeInHeal = this.#healing && this.#config === 'base' && !this.#endpoints.some((q) => q.app.hasDone())
         p.step(s.kind, s.at, this.#now, this.#tick, this.#healing)
         this.#check(p)
         if (p.started()) {

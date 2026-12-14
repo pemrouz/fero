@@ -69,13 +69,21 @@ export class App {
     this.#draw = draw
   }
 
-  /** The app's tick: its opens at the first, then a write drawn, none in the heal. */
+  /** Set by the runner: in the heal, no write of the seed is told done yet, so the app writes on (2.1, S4b's heal note). */
+  writeInHeal = false
+
+  /** Whether one of its writes was told `done`. */
+  hasDone(): boolean {
+    return this.#writes.some((x) => x.answer?.done === true)
+  }
+
+  /** The app's tick: its opens at the first, then a write drawn, none in the heal but while `writeInHeal`. */
   tick(healing: boolean): void {
     if (!this.#asked) {
       this.#asked = true
       for (const name of this.#resources) this.#open(name)
     }
-    if (healing || !this.#draw.chance(300)) return
+    if ((healing && !this.writeInHeal) || !this.#draw.chance(300)) return
     const name = this.#resources[this.#draw.below(this.#resources.length)] as string
     const part = this.#draw.below(PARTS.length)
     const f = this.#opened.get(name)

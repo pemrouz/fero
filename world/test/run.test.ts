@@ -43,6 +43,18 @@ const cli = (args: string[], env: Record<string, string> = {}): { code: number |
   }
 }
 
+test('base seed 355: the clients\' opens resolve after the heal begins, and the heal still writes until one write is done', async () => {
+  const r = new Runner(module, readArgs([], {}))
+  try {
+    await r.load()
+    // Red before: no client write was told done, so none was handed to finish.
+    await r.seed('base', 355)
+    assert.ok(r.counts.tally.done > 0)
+  } finally {
+    r.close()
+  }
+})
+
 test('with the Rust stand-in, each seed line is the Rust driver\'s, with and without readers', async () => {
   for (const readers of [false, true]) {
     const r = new Runner(module, readArgs(['--clients', 'rust', ...(readers ? ['--readers'] : [])], {}))
