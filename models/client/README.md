@@ -215,3 +215,17 @@ A property that fails on the model as designed catches nothing, since a pair cou
 ## What a failure means
 
 A safety property that fails on the model as designed is a finding about the design, not the model. Its shortest trace is read and written here. The change goes on the server page (2.12) before any code, as the client page says, and the model is run again whole with the same properties. If the change touches what a user is told about a write after a lapse, or a rule's text, it goes to the owner as a card first.
+
+## After the first run: the change the pages named, and a fix to try
+
+*Written after the first runs of the design as built (below, "Results of the lapse part") and before any run of what this section adds.*
+
+The first runs found `NoTakeAfterLapse`, `NoTakeAfterTold` and `NoCommitAfterLapse` false on the design. So, as the pages say, the model runs the server page's named change, and then a fix, each as a value of a new constant `Fence`:
+
+- `"none"`: the design as written.
+- `"read"`: the change the server page names (2.12, "Gates"): `G`'s leader holds a session's write, reads `#sessions`' commit point, and judges the write once its server's copy has applied that far.
+- `"group"`: a fix to try. Each group writes a session's lapse into its own log, as an entry, the first time its leader reads a write of that session once its server's copy has applied the lapse. From that entry on, every leader of the group refuses the session's writes by its own log, `lapsed`, once the entry has committed. A repeat is judged before the lapse, as any repeat. At a `conflict`, the client tells no write `unknown`: each open write of the old session stays open, goes again, and ends at its group's own answer, `done` or `lapsed`. The next session starts at once, as before. This changes what a user is told after a lapse, a `lapsed` refusal where the pages say `unknown`, so it is the owner's (V5-40), and it goes to the owner as a card whatever it gives.
+
+For `"group"`, one property more, fixed now: `ToldNeverLands`, a write told `lapsed` is never in `G`'s committed log, before or after it was told; and one reach goal, `ReachRefused`, a write told `lapsed`. Its `told` is the writes told `lapsed`; for the other two values it is the writes told `unknown` at a lapse, as before. `NoCommitAfterLapse` and `NoTakeAfterLapse` are still checked for `"group"`, as written.
+
+To keep the state space within reach, an answer its client can only drop is not sent: one to an ask the client has moved past, and an `unknown` to a write, which leaves the write open to go again as its timer does. This was changed after the first run of `lapse-small`, which passed two million states in its first minute; it changes no step of a client or a server, nor what any property reads.
