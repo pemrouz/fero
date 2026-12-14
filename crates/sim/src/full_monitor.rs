@@ -32,7 +32,9 @@
 //!   kind 9 item for it, and no kind 9 item answers an own ask that is not
 //!   open. An own ask's answer waits for a take, so a forwarded one is held
 //!   to it by the seed's end, through [`Monitor::open_asks`], not at its
-//!   deadline's tick.
+//!   deadline's tick. Since S7b (server/DESIGN.md 2.9, as built at S7b) a
+//!   client's root call, and an own call, is open as a write is, until its
+//!   end's answer leaves on its link or comes up as its kind 9.
 //! - `raft`: the model's [`RaftMonitor`], on each `Apply` and each gain.
 //! - `journal`: each journal pointer a Raft fact or a log read hands Node
 //!   names the rows of its batches, read on the input Node takes. The
@@ -583,11 +585,9 @@ impl Monitor {
                             }
                             Role::Member => {}
                             // A path call is open as a write is (since
-                            // S7a); a root call is dropped until S7b.
-                            Role::Client
-                                if matches!(a.kind, AskKind::Write | AskKind::Hint)
-                                    || (a.kind == AskKind::Call && a.rows.slot(4095).is_some()) =>
-                            {
+                            // S7a), and a root call too, until its end's
+                            // answer leaves (since S7b).
+                            Role::Client if matches!(a.kind, AskKind::Write | AskKind::Hint | AskKind::Call) => {
                                 read_now.push((l, a.ask, key_of(&a)));
                                 let o = Open { time_left: a.time_left, forwarded: None };
                                 assert!(
@@ -656,7 +656,9 @@ impl Monitor {
                         continue;
                     }
                     let a = wire::ask::ask(flags, body, &mut self.keys).expect("an own ask Node took reads");
-                    if matches!(a.kind, AskKind::Write | AskKind::Hint) {
+                    // An own call, a handler's nested call, is open until
+                    // its kind 9 as an own write is (since S7b).
+                    if matches!(a.kind, AskKind::Write | AskKind::Hint | AskKind::Call) {
                         let o = Open { time_left: a.time_left, forwarded: None };
                         assert!(
                             life.open.insert((LOCAL | link, a.ask), o).is_none(),
@@ -1098,5 +1100,50 @@ mod tests {
         step(&mut m, 0, &Seen::HandIn { bytes: &call1 }, Vec::new());
         m.took_answer(0, 9, 5, 1);
         m.took_answer(0, 9, 5, 1);
+    }
+
+    /// An own root call's entry in a hand-in (since S7b): local link 0,
+    /// then a call's whole `ASK` message, ask `ask`, with no row step.
+    fn own_call(ask: u64) -> Vec<u8> {
+        let mut f = 0u32.to_le_bytes().to_vec();
+        let head = wire::ask::AskHead {
+            ask,
+            kind: AskKind::Call,
+            resource: [7; 16],
+            check: None,
+            stream: 1 << 40,
+            number: 0,
+            floor: 0,
+            copy: 0,
+            call_id: 1,
+            time_left: 40,
+            before: 0,
+            stage: 0,
+            path: wire::ask::NO_PATH,
+            count: 0,
+        };
+        let at = wire::ask::begin_ask(&mut f, &head);
+        let mut v = Vec::new();
+        wire::value::put_value(&mut v, &wire::value::Value::Int(1));
+        wire::ask::put_call(&mut f, "m", &v);
+        frame::end_message(&mut f, at, 0).expect("an ASK ends");
+        f
+    }
+
+    /// `node-asks` on an own call (since S7b): open from its hand-in until
+    /// its kind 9 item, number 0, is taken; and a root call's end, a
+    /// hand-in of group "none", holds no write open.
+    #[test]
+    fn node_asks_holds_an_own_call_open_until_its_kind_9() {
+        let mut m = Monitor::default();
+        let mut end = Vec::new();
+        wire::hand::put_hand_in(&mut end, &wire::hand::Head::of_no_group(9, 5), wire::hand::Outcome::Ended(&[2]), 0);
+        let len = u32::try_from(end.len()).expect("a small hand-in").to_le_bytes();
+        let call1 = [own_call(3), [&0u32.to_le_bytes()[..], &[HAND_IN, 0], &len, &end].concat()].concat();
+        step(&mut m, 0, &Seen::HandIn { bytes: &call1 }, Vec::new());
+        assert_eq!(m.open_asks(0), [(LOCAL, 3)]);
+        m.took_answer(0, 0, 3, 0);
+        assert_eq!(m.open_asks(0), []);
+        assert_eq!((m.counts.own_asks, m.counts.own_answers, m.counts.hand_writes), (1, 1, 0));
     }
 }
