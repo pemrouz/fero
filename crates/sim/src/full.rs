@@ -97,6 +97,10 @@ const T_CLIENT_OUT: u8 = 0x65;
 /// A copy starts: server, group, the disk's last index.
 const T_COPY: u8 = 0x66;
 
+/// How long a Node's fresh point waits, in milliseconds: two election
+/// timeouts of 10 ticks of 1 ms (server/DESIGN.md 2.13, as built at S5c).
+pub const FRESH_MS: u64 = 20;
+
 /// The ticks a peer takes to hear its member link's server crashed.
 const HALF_OPEN_TICKS: u32 = 20;
 
@@ -644,6 +648,7 @@ impl FullWorld {
             seed: seed16,
             members: &members,
             dials: self.dials,
+            fresh_ms: FRESH_MS,
         };
         s.node = Some(Node::new(&opts));
         let header = Header { epoch: u64::from(s.life), member: member_id(server) };
@@ -1854,6 +1859,7 @@ fn kind_of(i: &NodeIn<'_>) -> u8 {
             LineCall::Open { .. } | LineCall::Close { .. } => 14,
             LineCall::Drain { .. } => 15,
             LineCall::Sub { .. } => 19,
+            LineCall::Fresh { .. } => 22,
         },
     }
 }

@@ -25,6 +25,7 @@ use wire::tape::{Event, Group as TapeGroup};
 
 use crate::chunks::Chunks;
 use crate::effect::Effects;
+use crate::fresh::Point;
 use crate::group::Group;
 use crate::input::{Entry, GroupOpts, Input};
 use crate::line::LineCall;
@@ -51,6 +52,10 @@ pub struct NodeOpts<'a> {
     /// `flow`'s dials (server/DESIGN.md 2.11, as built at S3f): the world
     /// gives `flow::Dials::default()`; a test gives smaller caps.
     pub dials: flow::Dials,
+    /// How long a fresh point may wait for its read indexes, in
+    /// milliseconds of the steady clock (server/DESIGN.md 2.13, as built at
+    /// S5c): the world gives 20, two election timeouts.
+    pub fresh_ms: u64,
 }
 
 /// One input to Node, through [`Node::step`]. Each is one tape event
@@ -99,7 +104,7 @@ pub enum NodeIn<'a> {
         /// The fact.
         fact: Fact<'a>,
     },
-    /// Tape 8, 11 to 15 and 19: a call over the line.
+    /// Tape 8, 11 to 15, 19 and 22: a call over the line.
     Line(LineCall<'a>),
     /// Tape 21: a read of a group's log for a local reader below the ring,
     /// from outside the kernel (server/DESIGN.md 2.11, as built at S3f).
@@ -198,6 +203,15 @@ pub enum Fact<'a> {
         /// The leader, by its server number; `None` for none.
         leader: Option<u32>,
     },
+    /// A read index Raft gave this copy for a fresh point (SHAPES 10.4's
+    /// fact code 9; server/DESIGN.md 2.13). It stays in Node, as the leader
+    /// known does.
+    Read {
+        /// The read index.
+        index: u64,
+        /// The fresh point it answers.
+        point: u64,
+    },
 }
 
 /// What a step hands out, in buffers the caller owns and Node clears.
@@ -210,6 +224,9 @@ pub struct NodeOut {
     /// Batches to propose to a group's Raft: its resource id, its number
     /// and the batch.
     pub proposals: Vec<([u8; 16], u16, Vec<u8>)>,
+    /// Read indexes to ask of a group's Raft, for a fresh point: its
+    /// resource id, its number and the point (server/DESIGN.md 2.13).
+    pub reads: Vec<([u8; 16], u16, u64)>,
     /// For a line call, the bytes it filled in its buffer.
     pub line: u64,
     /// Whether the main thread is given a turn.
@@ -222,6 +239,7 @@ impl NodeOut {
         self.frames.clear();
         self.closed.clear();
         self.proposals.clear();
+        self.reads.clear();
         self.line = 0;
         self.wake = false;
     }
@@ -389,6 +407,13 @@ pub struct Node {
     pub(crate) later: Vec<(u64, flow::RingAt)>,
     /// What each link was handed, and where `flow`'s bytes lie in it.
     pub(crate) outs: BTreeMap<u32, Out>,
+    /// The open fresh points, by number; the next number, from 1; the
+    /// kind 12 items waiting for a take, in the order their points ended;
+    /// and how long a point may wait (since S5c).
+    pub(crate) points: BTreeMap<u64, Point>,
+    pub(crate) point_next: u64,
+    pub(crate) ended: Vec<u8>,
+    pub(crate) fresh_ms: u64,
 }
 
 impl Node {
@@ -454,6 +479,10 @@ impl Node {
             roots: BTreeMap::new(),
             later: Vec::new(),
             outs: BTreeMap::new(),
+            points: BTreeMap::new(),
+            point_next: 1,
+            ended: Vec::new(),
+            fresh_ms: o.fresh_ms,
         }
     }
 
@@ -543,6 +572,7 @@ impl Node {
                     self.relays.clocked(self.now);
                 }
                 self.deadlines(out);
+                self.fresh_deadlines();
             }
             NodeIn::Raft { resource, group, fact } => self.fact(resource, *group, fact, out),
             NodeIn::Line(call) => {
@@ -623,6 +653,7 @@ impl Node {
                 }
             }
             Fact::Cut { from } => h.g.step(&mut r.chunks, Input::Cut { from }, fx),
+            Fact::Read { .. } => {}
             Fact::Leader { term, leader } => {
                 assert!(
                     h.raft_term.is_none_or(|t| term >= t),
@@ -644,7 +675,11 @@ impl Node {
             }
         }
         match *fact {
-            Fact::Apply { entry, .. } => self.applied(number, group, entry.data, entry.index),
+            Fact::Apply { entry, .. } => {
+                self.applied(number, group, entry.data, entry.index);
+                self.reach(number, group);
+            }
+            Fact::Read { index, point } => self.read_index(number, group, index, point),
             Fact::Committed { .. } => self.load(number, group),
             _ => {}
         }
@@ -681,6 +716,7 @@ impl Node {
             || !self.leads.is_empty()
             || !self.local.is_empty()
             || !self.answered.is_empty()
+            || !self.ended.is_empty()
             || !self.later.is_empty()
             || self.going.iter().any(|g| known(&g.0))
             || self.resources.iter().any(|(n, r)| {

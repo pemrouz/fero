@@ -125,6 +125,7 @@ impl Tape {
             }
             Fact::Cut { from } => (fact::CUT, *from, 0, 0, none, 0),
             Fact::Leader { term, leader } => (fact::LEADER, 0, *term, leader.map_or(0, |l| u64::from(l) + 1), none, 0),
+            Fact::Read { index, point } => (fact::READ, *index, 0, *point, none, 0),
         };
         let batches = entries.iter().filter(|e| !e.data.is_empty()).fold(0u64, |n, _| n + 1);
         let first = if batches == 0 { 0 } else { first };
@@ -231,6 +232,17 @@ impl Tape {
         d.fold_u64(out.line);
         d.fold(&[u8::from(out.wake)]);
         d.fold(filled);
+        // Since S5c, the read indexes asked, only when there are any, so a
+        // step with none folds what it folded before (server/DESIGN.md
+        // 2.13, as built at S5c, pick 3).
+        if !out.reads.is_empty() {
+            d.fold_u64(len64(&out.reads));
+            for (resource, group, point) in &out.reads {
+                d.fold(resource);
+                d.fold(&group.to_le_bytes());
+                d.fold_u64(*point);
+            }
+        }
         self.inputs += 1;
         if self.inputs.is_multiple_of(u64::from(self.every)) {
             self.put_digest();

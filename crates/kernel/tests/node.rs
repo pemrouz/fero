@@ -131,7 +131,10 @@ const MEMBERS: [Member<'static>; 3] = [
 ];
 
 const OPTS: NodeOpts<'static> =
-    NodeOpts { project: "shop", member: [1; 16], seed: [7; 16], members: &MEMBERS, dials: DIALS };
+    NodeOpts { project: "shop", member: [1; 16], seed: [7; 16], members: &MEMBERS, dials: DIALS, fresh_ms: FRESH_MS };
+
+/// How long a fresh point waits, as the world gives it.
+const FRESH_MS: u64 = 20;
 
 /// `flow`'s own dials, as the world gives them.
 const DIALS: Dials = Dials {
@@ -4292,4 +4295,198 @@ fn n_call_a_close_keeps_another_resource_s_queued_kind_9_and_an_own_ask_s_in_ord
     assert!(matches!(got[0], Up::Hand(9, 1, 1, _)), "the second resource's run's first: {got:?}");
     assert!(matches!(&got[1], Up::Own(x) if x.ask == 3 && x.code == DONE), "then the own ask's: {got:?}");
     t.done();
+}
+
+// ---- N-fresh: a fresh point (server/DESIGN.md 2.13, as built at S5c) ----
+
+/// A Node with `NAME` open, a follower whose leader known is server 1 on
+/// both groups.
+fn followed() -> T {
+    let mut t = T::cluster();
+    for g in 0..2 {
+        t.fact(g, Fact::Leader { term: 1, leader: Some(1) });
+    }
+    t
+}
+
+impl T {
+    /// Call 9 on resource 1: the point's number, and the reads it asked.
+    fn fresh(&mut self) -> (u64, Vec<(u16, u64)>) {
+        self.step(NodeIn::Line(LineCall::Fresh { resource: 1 }));
+        let reads = self
+            .out
+            .reads
+            .iter()
+            .map(|(r, g, p)| {
+                assert_eq!(*r, id());
+                (*g, *p)
+            })
+            .collect();
+        (self.out.line, reads)
+    }
+
+    /// Group `g` commits and applies Raft's own entry at `index`.
+    fn apply_own(&mut self, g: u16, index: u64) {
+        self.fact(g, Fact::Committed { index });
+        self.fact(g, Fact::Apply { entry: Entry { index, term: 1, data: &[] }, first: 0 });
+    }
+
+    /// The kind 12 items of a take: each point and whether it was reached.
+    fn ended(&mut self) -> Vec<(u64, bool)> {
+        items(&self.take(1 << 16))
+            .into_iter()
+            .filter(|i| i.0 == 12)
+            .map(|(_, b)| {
+                let mut r = wire::Reader::new(&b);
+                let point = r.varint().unwrap();
+                let state = r.u8().unwrap();
+                assert!(r.is_done() && state <= 1, "a kind 12 item of one form: {b:?}");
+                (point, state == 0)
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn n_fresh_a_point_is_reached_once_both_groups_apply_their_read_index() {
+    let mut t = followed();
+    assert_eq!(t.fresh(), (1, vec![(0, 1), (1, 1)]));
+    assert_eq!(t.ended(), []);
+    // Group 1's read index is applied already; group 0's is not.
+    t.fact(1, Fact::Read { index: 0, point: 1 });
+    t.fact(0, Fact::Read { index: 2, point: 1 });
+    t.apply_own(0, 1);
+    assert_eq!(t.ended(), [], "group 0 has applied 1 of 2");
+    t.apply_own(0, 2);
+    assert!(t.out.wake, "the point's end wakes the main thread");
+    assert_eq!(t.ended(), [(1, true)]);
+    // The next point is 2, and a read index Raft gives for the point that
+    // ended is passed over.
+    t.fact(0, Fact::Read { index: 9, point: 1 });
+    assert_eq!(t.fresh().0, 2);
+    t.done();
+}
+
+#[test]
+fn n_fresh_a_group_that_reaches_first_waits_for_the_other() {
+    let mut t = followed();
+    t.fresh();
+    t.fact(1, Fact::Read { index: 0, point: 1 });
+    assert_eq!(t.ended(), [], "group 0 has no read index yet");
+    t.fact(0, Fact::Read { index: 1, point: 1 });
+    // A second read index for group 0 is passed over: the first stands.
+    t.fact(0, Fact::Read { index: 0, point: 1 });
+    assert_eq!(t.ended(), [], "group 0 waits for index 1");
+    t.apply_own(0, 1);
+    assert_eq!(t.ended(), [(1, true)]);
+    t.done();
+}
+
+#[test]
+fn n_fresh_a_read_index_names_its_own_group() {
+    // Group 1 applying past group 0's read index reaches nothing.
+    let mut t = followed();
+    t.fresh();
+    t.fact(0, Fact::Read { index: 1, point: 1 });
+    t.fact(1, Fact::Read { index: 0, point: 1 });
+    t.apply_own(1, 1);
+    t.apply_own(1, 2);
+    assert_eq!(t.ended(), []);
+    t.apply_own(0, 1);
+    assert_eq!(t.ended(), [(1, true)]);
+}
+
+#[test]
+fn n_fresh_no_leader_known_ends_the_point_at_once() {
+    let mut t = T::cluster();
+    t.fact(0, Fact::Leader { term: 1, leader: Some(1) });
+    let (point, reads) = t.fresh();
+    assert_eq!((point, reads), (1, vec![]), "no read index asked while group 1 knows no leader");
+    assert!(t.out.wake);
+    assert_eq!(t.ended(), [(1, false)]);
+    // A copy that leads knows a leader: itself.
+    t.gain(1, 2);
+    assert_eq!(t.fresh(), (2, vec![(0, 2), (1, 2)]));
+    t.done();
+}
+
+#[test]
+fn n_fresh_a_point_past_its_wait_ends_not_reached() {
+    let mut t = followed();
+    t.tick(100);
+    t.fresh();
+    t.tick(100 + FRESH_MS - 1);
+    assert_eq!(t.ended(), []);
+    t.tick(100 + FRESH_MS);
+    assert_eq!(t.ended(), [(1, false)]);
+    // Its read index, late, is passed over.
+    t.fact(0, Fact::Read { index: 0, point: 1 });
+    t.fact(1, Fact::Read { index: 0, point: 1 });
+    assert_eq!(t.ended(), []);
+    t.done();
+}
+
+#[test]
+fn n_fresh_a_point_before_the_first_tick_is_timed_from_it() {
+    let mut t = followed();
+    t.fresh();
+    t.tick(1000);
+    t.tick(1000 + FRESH_MS - 1);
+    assert_eq!(t.ended(), [], "timed from the first tick, not from 0");
+    t.tick(1000 + FRESH_MS);
+    assert_eq!(t.ended(), [(1, false)]);
+}
+
+#[test]
+fn n_fresh_a_close_drops_its_points_with_no_item() {
+    let mut t = followed();
+    t.fresh();
+    t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
+    t.tick(1000);
+    t.tick(1000 + FRESH_MS);
+    assert_eq!(t.ended(), []);
+    t.done();
+}
+
+#[test]
+fn n_fresh_kind_12_comes_after_the_notices_of_its_entries() {
+    // An entry with a batch applied in the step that reaches the point: its
+    // notices go up in the same take, before kind 12.
+    let mut t = followed();
+    t.step(NodeIn::Line(LineCall::Listen { resource: 1, on: true, fields: &[0] }));
+    t.fresh();
+    t.fact(0, Fact::Read { index: 1, point: 1 });
+    t.fact(1, Fact::Read { index: 0, point: 1 });
+    t.gain(0, 2);
+    t.client(9);
+    assert_eq!(t.send(9, &[w(1, 0, 1)]), []);
+    let batch = t.proposed()[0].1.clone();
+    t.fact(0, Fact::Appended { index: 1, term: 2 });
+    t.fact(0, Fact::Committed { index: 1 });
+    t.fact(0, Fact::Apply { entry: Entry { index: 1, term: 2, data: &batch }, first: 1 });
+    let kinds: Vec<u8> = items(&t.take(1 << 16)).iter().map(|i| i.0).filter(|k| *k == 7 || *k == 12).collect();
+    assert_eq!(kinds, [7, 12]);
+}
+
+#[test]
+fn n_fresh_the_tape_holds_the_call_and_the_read_index() {
+    let mut t = followed();
+    t.fresh();
+    t.fact(0, Fact::Read { index: 3, point: 1 });
+    let read = tape::read(&t.tape.buf).unwrap();
+    let events: Vec<_> = read.iter().collect();
+    assert!(events.iter().any(|e| matches!(e, tape::Event::Fresh { resource: 1 })));
+    assert!(events.iter().any(|e| matches!(e, tape::Event::Raft { fact: 9, index: 3, target: 1, .. })));
+    t.done();
+}
+
+#[test]
+fn n_fresh_of_a_resource_not_open_panics_after_its_record() {
+    let mut t = T::new();
+    let r = catch_unwind(AssertUnwindSafe(|| {
+        t.node.step(NodeIn::Line(LineCall::Fresh { resource: 4 }), &mut t.tape, &mut t.out);
+    }));
+    assert!(r.is_err());
+    let events: Vec<_> = tape::read(&t.tape.buf).unwrap().iter().collect();
+    assert!(matches!(events.last(), Some(tape::Event::Fresh { resource: 4 })));
 }

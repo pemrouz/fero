@@ -41,7 +41,7 @@ use wire::file::MAGIC;
 use wire::tape::{self, fact, kind, Event, Pointer};
 use wire::Reader;
 
-use crate::full::{life_seed_of, member_id, members, PROJECT};
+use crate::full::{life_seed_of, member_id, members, FRESH_MS, PROJECT};
 use crate::num::{ix64, len64};
 
 /// What a replay makes each life's Node with: the run's settings, as a
@@ -246,7 +246,8 @@ fn replay_life(
     let (_, seed) = life_seed_of(o.seed, o.server, life);
     let cluster = members(o.servers);
     let dials = o.ring_cap.map_or_else(Dials::default, |ring_cap| Dials { ring_cap, ..Dials::default() });
-    let opts = NodeOpts { project: PROJECT, member: member_id(o.server), seed, members: &cluster, dials };
+    let opts =
+        NodeOpts { project: PROJECT, member: member_id(o.server), seed, members: &cluster, dials, fresh_ms: FRESH_MS };
     let mut node = Node::new(&opts);
     let mut mine = Tape::new(&read.header, o.every);
     let mut out = NodeOut::default();
@@ -286,6 +287,7 @@ fn replay_life(
             Event::Close { resource } => NodeIn::Line(LineCall::Close { resource }),
             Event::Drain { room: size } => NodeIn::Line(LineCall::Drain { room: size }),
             Event::Sub { link, message } => NodeIn::Line(LineCall::Sub { link, message }),
+            Event::Fresh { resource } => NodeIn::Line(LineCall::Fresh { resource }),
             Event::Raft { group, fact: code, index, term, target, entries, no_batch } => {
                 let batches = named(entries, rows, n)?;
                 let first = entries.first;
@@ -307,6 +309,7 @@ fn replay_life(
                     fact::LOST => Fact::Lost,
                     fact::CUT => Fact::Cut { from: index },
                     fact::LEADER => Fact::Leader { term, leader: server_of(target, n)? },
+                    fact::READ => Fact::Read { index, point: target },
                     _ => return Err(format!("input {n}: a Raft fact of code {code}")),
                 };
                 NodeIn::Raft { resource: group.resource, group: group.group, fact: f }
@@ -351,7 +354,10 @@ fn replay_life(
 /// One record of a line view (see [`replay_lines`]), for an input of kind
 /// `k`, number `n`, that gave `line`: nothing for an input not a line call.
 fn line_record(view: &mut Vec<u8>, k: u8, n: u64, line: u64, room: &[u8]) {
-    if !matches!(k, kind::HAND_IN | kind::TAKE | kind::LISTEN | kind::READ | kind::OPEN | kind::DRAIN | kind::SUB) {
+    if !matches!(
+        k,
+        kind::HAND_IN | kind::TAKE | kind::LISTEN | kind::READ | kind::OPEN | kind::DRAIN | kind::SUB | kind::FRESH
+    ) {
         return;
     }
     view.push(k);

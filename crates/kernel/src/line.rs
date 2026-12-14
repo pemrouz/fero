@@ -71,7 +71,7 @@ const MASK: u16 = 4095;
 /// a `u32` as a `varint` of 5 bytes at most (SHAPES 10.1 call 6, form 3).
 const PASS_END: u64 = 6;
 
-/// One call over the line: calls 1 to 3 and 5 to 8 of SHAPES 10.1. Call 4,
+/// One call over the line: calls 1 to 3 and 5 to 9 of SHAPES 10.1. Call 4,
 /// read health, is 1b's.
 #[derive(Debug, PartialEq, Eq)]
 pub enum LineCall<'a> {
@@ -132,6 +132,12 @@ pub enum LineCall<'a> {
         /// The resource's number.
         resource: u64,
     },
+    /// Call 9: a fresh point of a resource (server/DESIGN.md 2.13, since
+    /// S5c).
+    Fresh {
+        /// The resource's number.
+        resource: u64,
+    },
 }
 
 impl LineCall<'_> {
@@ -149,6 +155,7 @@ impl LineCall<'_> {
             LineCall::Listen { resource, on, fields } => Event::Listen { resource: *resource, on: *on, fields },
             LineCall::Open { name, options } => Event::Open { name, options },
             LineCall::Close { resource } => Event::Close { resource: *resource },
+            LineCall::Fresh { resource } => Event::Fresh { resource: *resource },
         }
     }
 
@@ -174,6 +181,7 @@ impl Node {
             LineCall::Listen { resource, on, .. } => self.listen(*resource, *on),
             LineCall::Open { name, .. } => out.line = self.open(name),
             LineCall::Close { resource } => self.close(*resource),
+            LineCall::Fresh { resource } => out.line = self.fresh(*resource, out),
         }
     }
 
@@ -307,6 +315,7 @@ impl Node {
         self.roots.retain(|_, (n, _)| *n != number);
         self.going.retain(|g| g.0 != number);
         self.drop_hand_answers(number);
+        self.fresh_closed(number);
         self.flow_close(number);
     }
 
@@ -546,6 +555,11 @@ impl Node {
         items.extend_from_slice(&self.answered);
         self.answered.clear();
         self.hand_marks.clear();
+        // Kind 12: the fresh points ended, in the order they ended (since
+        // S5c), after the answers, so each entry's notices up to a read
+        // index came first.
+        items.extend_from_slice(&self.ended);
+        self.ended.clear();
         self.gather_local(&mut items);
         for (&number, r) in &mut self.resources {
             if !r.ready() {
