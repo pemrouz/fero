@@ -13,8 +13,8 @@
 //! For a case the page makes illegal (`"refused"`), the plain codec must
 //! refuse the bytes with that name. Every file in the folder is read, so a
 //! new golden file is checked here the day it lands, but for the forms the
-//! plain model has no codec for (`ELSEWHERE`): the recorder's tape and the
-//! link messages.
+//! plain model has no codec for (`ELSEWHERE`): the recorder's tape, the
+//! journal's segments and rows, and the link messages.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -561,13 +561,16 @@ const FORMS: [&str; 19] = [
 
 /// Forms of golden files the plain codec leaves to other readers, each
 /// with its reader. The plain model has no codec for them: the simulator
-/// writes no tape, and its links carry no frame.
-const ELSEWHERE: [&str; 14] = [
-    "tape-header", // the recorder's tape: crates/wire/tests/tape.rs
-    "tape-event",  // crates/wire/tests/tape.rs
-    "tape",        // crates/wire/tests/tape.rs
-    "frame",       // the link messages (SHAPES 3.3, 7.1 to 7.6): crates/wire/tests/golden_link.rs,
-    "cursor",      // and the client's codec is their second reader
+/// writes no tape, its links carry no frame, and its journal is no file.
+const ELSEWHERE: [&str; 17] = [
+    "tape-header",     // the recorder's tape: crates/wire/tests/tape.rs
+    "tape-event",      // crates/wire/tests/tape.rs
+    "tape",            // crates/wire/tests/tape.rs
+    "journal-segment", // a journal segment and its rows (SHAPES 6.3, 6.6): crates/wire/tests/journal.rs
+    "journal-row",     // crates/wire/tests/journal.rs
+    "journal",         // crates/wire/tests/journal.rs
+    "frame",           // the link messages (SHAPES 3.3, 7.1 to 7.6): crates/wire/tests/golden_link.rs,
+    "cursor",          // and the client's codec is their second reader
     "hello",
     "ping",
     "ask",
