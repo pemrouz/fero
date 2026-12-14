@@ -106,6 +106,9 @@ export class Main {
   readonly #print: Printer
   readonly #room = new Uint8Array(TAKE_ROOM)
   readonly #byName = new Map<string, Res>()
+  /** The resources this life closed, by name: a kind 2 gathered before a close can come after it. */
+  readonly #closedNames = new Set<string>()
+  readonly #closedIds: Uint8Array[] = []
   readonly #byNumber = new Map<number, Res>()
   readonly #readers = new Map<number, { reader: LocalReader, resource: Uint8Array, group: number }>()
   readonly #leads = new Map<string, { leads: boolean, term: number }>()
@@ -309,6 +312,12 @@ export class Main {
     const r = ask.check !== null
       ? this.#byName.get(ask.check.name)
       : [...this.#byNumber.values()].find((x) => x.id !== null && sameId(x.id, ask.resource))
+    // A call gathered in the take before a close of its resource comes after the close: its run
+    // has no resource, and none starts (2.9, as built at S7, "In Node", item 10).
+    const gone = ask.check !== null
+      ? this.#closedNames.has(ask.check.name) && (r === undefined || !r.ready)
+      : r === undefined && this.#closedIds.some((x) => sameId(x, ask.resource))
+    if (gone) return
     if (r === undefined || !r.ready || r.id === null) throw new Error(`fero: a call ${ask.ask} on link ${link} to a resource this life has not opened`)
     const k = runKey(link, ask.ask)
     if (this.#runs.has(k)) throw new Error(`fero: a call ${ask.ask} on link ${link} came up twice`)
@@ -412,6 +421,8 @@ export class Main {
     if (r === undefined) return
     this.#byName.delete(name)
     this.#byNumber.delete(r.number)
+    this.#closedNames.add(name)
+    if (r.id !== null) this.#closedIds.push(r.id)
     // A close ends the resource's runs, and the writes they handed in, whose group goes with it.
     for (const [k, run] of this.#runs) {
       if (run.place.name !== name) continue

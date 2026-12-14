@@ -367,6 +367,9 @@ pub struct Node {
     /// The kind 9 items waiting for a take, the answers to own asks, in the
     /// order made (since S5a).
     pub(crate) answered: Vec<u8>,
+    /// The kind 9 items in `answered` that answer a run's handed-in
+    /// write: its resource, and where it starts and ends there, in order.
+    pub(crate) hand_marks: Vec<(u64, usize, usize)>,
     /// Each call judged at a group this copy leads and not yet handed up
     /// nor answered: its resource and its whole `ASK` message, by its link
     /// and ask number (since S7a).
@@ -440,6 +443,7 @@ impl Node {
             faults: Vec::new(),
             local: Vec::new(),
             answered: Vec::new(),
+            hand_marks: Vec::new(),
             ups: BTreeMap::new(),
             going: Vec::new(),
             later: Vec::new(),

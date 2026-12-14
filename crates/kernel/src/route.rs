@@ -280,7 +280,7 @@ impl Node {
                 ..said(a.reply.ask, code)
             };
             match hand {
-                Some(n) => self.hand_answer(a.reply.link, a.reply.ask, n, &said),
+                Some(n) => self.hand_answer(number, a.reply.link, a.reply.ask, n, &said),
                 None => {
                     let owed = (a.reply.tag & OWED != 0).then_some(number);
                     self.answer_with(a.reply.link, &said, owed, out);
@@ -297,17 +297,20 @@ impl Node {
     /// A handed-in write's answer, up as a kind 9 item, never on a link:
     /// the call's link as kind 2 gave it, its ask number, the write's
     /// number in the run, then the whole `ANSWER` message (2.9, as built at
-    /// S7, "In Node", item 6). It carries no field 12.
-    fn hand_answer(&mut self, link: u32, ask: u64, number: u64, said: &Said<'_>) {
+    /// S7, "In Node", item 6). It carries no field 12. Its place in the
+    /// queue is noted with its resource `resource`, so a close can drop it.
+    fn hand_answer(&mut self, resource: u64, link: u32, ask: u64, number: u64, said: &Said<'_>) {
         let mut msg = core::mem::take(&mut self.msg);
         msg.clear();
         put_answer(&mut msg, said).expect("kernel: an answer fits a message");
+        let from = self.answered.len();
         item(&mut self.answered, ANSWERS, |b| {
             put_u32(b, link);
             put_varint(b, ask);
             put_varint(b, number);
             b.extend_from_slice(&msg);
         });
+        self.hand_marks.push((resource, from, self.answered.len()));
         self.msg = msg;
     }
 
@@ -362,6 +365,31 @@ impl Node {
         }
         self.msg = msg;
         self.check = check;
+    }
+
+    /// Drops the kind 9 items queued for run hand-ins of resource `number`,
+    /// which a close ended: its runs end with it, and a kind 9 for a run
+    /// the main thread no longer holds would be a fault there (2.9, as
+    /// built at S7, "In Node", item 10). An own ask's item stays.
+    pub(crate) fn drop_hand_answers(&mut self, number: u64) {
+        if !self.hand_marks.iter().any(|m| m.0 == number) {
+            return;
+        }
+        let old = core::mem::take(&mut self.answered);
+        let mut kept = Vec::with_capacity(old.len());
+        let mut marks = Vec::new();
+        let mut at = 0;
+        for (resource, from, to) in core::mem::take(&mut self.hand_marks) {
+            kept.extend_from_slice(&old[at..from]);
+            if resource != number {
+                marks.push((resource, kept.len(), kept.len() + (to - from)));
+                kept.extend_from_slice(&old[from..to]);
+            }
+            at = to;
+        }
+        kept.extend_from_slice(&old[at..]);
+        self.answered = kept;
+        self.hand_marks = marks;
     }
 
     /// Resource `number`'s check answer (SHAPES 7.5 field 12): its id,

@@ -3716,6 +3716,32 @@ fn n_a_write_that_repeats_an_ask_number_is_judged_and_answered_as_any_write() {
     t.done();
 }
 
+/// A close ends the runs of its resource: the kind 9 a hand-in's commit
+/// queued for a write of one goes with it, and one of another resource stays.
+#[test]
+fn n_call_a_close_drops_the_queued_kind_9_of_its_resource_s_runs() {
+    for close in [false, true] {
+        let mut t = T::cluster();
+        t.gain(0, 1);
+        t.held();
+        t.client(9);
+        assert_eq!(t.messages(9, &call(0, 0, 1)), []);
+        assert_eq!(t.place(0, 1), []);
+        assert_eq!(t.ups().len(), 1);
+        let h = hand_in(0, 9, 0, Outcome::Ended(&int(8)), &[1]);
+        assert_eq!(t.line1(&hand_entry(&h)), 1);
+        assert_eq!(t.place(0, 2), [ended(9, 0, int(8))]);
+        // The write's kind 9 is queued, not taken yet.
+        if close {
+            t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
+            assert_eq!(t.ups(), [], "a closed resource's run gets no kind 9");
+        } else {
+            assert_eq!(t.ups(), [Up::Hand(9, 0, 1, a(9, 0, DONE).version(2))]);
+        }
+        t.done();
+    }
+}
+
 #[test]
 fn n_call_with_no_leader_is_refused_and_a_loss_before_the_take_sends_no_kind_2() {
     let mut t = T::cluster();

@@ -289,3 +289,21 @@ test('methods is checked at the open: an object of functions, given once a life'
     assert.ok(!(await outcome(again) instanceof Error), 'an open with no methods joins the first')
   })
 })
+
+test('a kind 2 for a resource this life closed is passed over, not a call to a resource never opened', async () => {
+  await withMain(async (line, m) => {
+    const o = await open(line, m, { a() { return 1 } })
+    assert.equal(await o.destroy(), true)
+    const calls = m.counts.calls
+    line.takes.push(take([CALL, callItem(9, 3, 'a', null, [P0], [])]))
+    m.turn()
+    await settle()
+    assert.equal(m.counts.calls, calls, 'no run starts')
+    assert.deepEqual(finish(line, m), [])
+  })
+  // A resource never opened is still Node's fault.
+  await withMain(async (line, m) => {
+    line.takes.push(take([CALL, callItem(9, 3, 'a', null, [P0], [])]))
+    assert.throws(() => m.turn(), /resource this life has not opened/)
+  })
+})

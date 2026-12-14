@@ -266,6 +266,7 @@ impl Node {
         self.leads.retain(|l| l.resource != number);
         self.ups.retain(|_, (n, _)| *n != number);
         self.going.retain(|g| g.0 != number);
+        self.drop_hand_answers(number);
         self.flow_close(number);
     }
 
@@ -438,6 +439,7 @@ impl Node {
         }
         items.extend_from_slice(&self.answered);
         self.answered.clear();
+        self.hand_marks.clear();
         self.gather_local(&mut items);
         for (&number, r) in &mut self.resources {
             if !r.ready() {
