@@ -4170,6 +4170,22 @@ fn n_call_a_root_call_is_taken_at_once_and_its_end_answered_at_once() {
     t.done();
 }
 
+/// A root call answered while it waits for its resource's kind 10 goes up
+/// no more: its end took it out of the calls Node holds.
+#[test]
+fn n_call_a_root_call_answered_while_it_waits_for_its_kind_10_goes_up_no_more() {
+    let mut t = T::cluster();
+    t.client(9);
+    assert_eq!(t.messages(9, &root_call(0, NAME, 5)), []);
+    assert_eq!(t.ups(), [], "taken, and waiting for the kind 10");
+    assert_eq!(t.line1(&hand_entry(&root_end(9, 0, Outcome::Ended(&int(8))))), 1);
+    assert_eq!(t.ends(), [ended(9, 0, int(8))], "its end answers it");
+    t.raft(0, Fact::Committed { index: 0 });
+    t.raft(1, Fact::Committed { index: 0 });
+    assert_eq!(t.ups(), [Up::Kind(10)], "the open, and no call");
+    t.done();
+}
+
 #[test]
 fn n_call_an_own_call_goes_up_on_local_link_0_with_bit_31_and_ends_as_kind_9() {
     let mut t = T::cluster();
