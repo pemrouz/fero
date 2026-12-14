@@ -1335,7 +1335,12 @@ impl FullWorld {
 
     // ---- the end of a seed ----
 
-    /// Every copy of each group on a server up applied the same last index.
+    /// Every copy of each group on a server up applied the same last index,
+    /// and no server's main thread is owed a turn: a life the heal starts
+    /// wakes its main thread, and a lone copy is always at one index, so
+    /// without that the heal could end before the turn that takes the
+    /// life's kind 10 items (server/DESIGN.md 2.1, "No turn owed at the
+    /// end").
     #[must_use]
     pub fn unsettled(&self) -> Option<String> {
         let mut last: BTreeMap<([u8; 16], u16), (u32, u64)> = BTreeMap::new();
@@ -1347,6 +1352,9 @@ impl FullWorld {
             }
             if !s.queue.is_empty() {
                 return Some(format!("server {k} has inputs waiting"));
+            }
+            if s.woke {
+                return Some(format!("server {k}'s main thread is owed a turn"));
             }
             let n = len64(&s.copies);
             if *opened.get_or_insert(n) != n {

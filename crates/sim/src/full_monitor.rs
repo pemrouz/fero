@@ -420,12 +420,17 @@ impl Monitor {
         }
     }
 
-    /// The end of a seed (`world`): no turn phase 8 gave is still to run.
+    /// The end of a seed (`world`): no wake is still owed its turn, and no
+    /// turn phase 8 gave is still to run. The heal is settled only when no
+    /// turn is owed (server/DESIGN.md 2.1, "No turn owed at the end").
     ///
     /// # Panics
     /// `monitor: world: ...` when one is.
     pub fn turns_ran(&self) {
         for (server, life) in &self.lives {
+            if let Some(at) = life.woken {
+                panic!("monitor: world: server {server}: Node woke its main thread at tick {at}, and no turn came by the end");
+            }
             if let Some(at) = life.turn {
                 panic!(
                     "monitor: world: server {server}: phase 8 gave a turn at tick {at}, and no take came by the end"
@@ -805,6 +810,18 @@ mod tests {
         let mut m = Monitor::default();
         m.woke(1, 9);
         m.asked(1, true, 9);
+        m.turns_ran();
+    }
+
+    /// `world`: a wake still owed at the end of a seed fails it, as a life
+    /// the heal starts left one before the heal waited for every turn.
+    #[test]
+    #[should_panic(
+        expected = "monitor: world: server 0: Node woke its main thread at tick 400, and no turn came by the end"
+    )]
+    fn world_fails_a_wake_still_owed_at_the_end() {
+        let mut m = Monitor::default();
+        m.woke(0, 400);
         m.turns_ran();
     }
 

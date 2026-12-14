@@ -55,6 +55,23 @@ test('base seed 355: the clients\' opens resolve after the heal begins, and the 
   }
 })
 
+test('solo seeds 282 and 360 with the Rust stand-in: a life the heal starts gets its turn, and its open resolves', async () => {
+  const r = new Runner(module, readArgs(['--clients', 'rust'], {}))
+  try {
+    await r.load()
+    for (const seed of [282, 360]) {
+      // Red before (server/DESIGN.md 2.1, "No turn owed at the end"; solo seed 385 so before the
+      // merge with C6): the heal restarted server 0 and ended in that tick, before the turn that
+      // takes its kind 10 item, so `the open of orders never resolved by the end`.
+      const line = await r.seed('solo', seed)
+      assert.equal(line, driverLine('solo', seed, false), `solo seed ${seed}`)
+      assert.match(line, / heal 1 /)
+    }
+  } finally {
+    r.close()
+  }
+})
+
 test('with the Rust stand-in, each seed line is the Rust driver\'s, with and without readers', async () => {
   for (const readers of [false, true]) {
     const r = new Runner(module, readArgs(['--clients', 'rust', ...(readers ? ['--readers'] : [])], {}))
