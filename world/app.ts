@@ -189,6 +189,9 @@ export class App {
       c.read = true
       if (!this.#inside(e, `${method}(${v}) on ${CALLED}.${key}`)) return
       const fe = e as FeroError
+      // The scenario calls only methods the table holds, with whole numbers: neither refusal is
+      // ever right here (2.9, as built at S7, "Monitors, S7a").
+      if (fe.code === 'no-such-method' || fe.code === 'bad-arg') this.fault ??= `${where} refused ${fe.code}`
       if (fe.code !== 'threw') return
       if (method !== 'boom') this.fault ??= `${where} told threw: ${fe.reason ?? ''}`
       else if (fe.reason !== 'boom') this.fault ??= `${where} told threw with the reason ${JSON.stringify(fe.reason)}, not boom`
