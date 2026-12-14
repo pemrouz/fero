@@ -3792,6 +3792,22 @@ fn n_call_waits_for_its_resource_s_kind_10() {
     t.done();
 }
 
+/// A call taken and waiting in Node for its resource's kind 10, then
+/// answered (a loss), goes up no more.
+#[test]
+fn n_call_answered_while_it_waits_for_its_kind_10_goes_up_no_more() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.fact(0, Fact::Committed { index: 0 });
+    t.client(9);
+    assert_eq!(t.messages(9, &call(0, 0, 1)), []);
+    assert_eq!(t.ups(), [Up::Kind(3)], "taken, and waiting for the kind 10");
+    assert_eq!(t.fact(0, Fact::Lost), [a(9, 0, UNKNOWN).hints(NONE).sent()], "the loss answers it");
+    t.fact(1, Fact::Committed { index: 0 });
+    assert_eq!(t.ups(), [Up::Kind(3), Up::Kind(10)], "the loss and the open, and no call");
+    t.done();
+}
+
 #[test]
 fn n_call_forwarded_once_with_its_path_and_method_and_its_end_relayed_back() {
     let mut t = T::cluster();
