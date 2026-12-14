@@ -6,7 +6,8 @@ import assert from 'node:assert/strict'
 import { Writer } from '../../client/src/codec/num.ts'
 import { putPosition } from '../../client/src/codec/version.ts'
 import { RETRY } from '../../client/src/codec/flow.ts'
-import { BATCH, ENDED, LEADERSHIP, NOTICES, OPENED, readItems } from '../items.ts'
+import { putAnswer } from '../../client/src/codec/answer.ts'
+import { ANSWERS, BATCH, ENDED, LEADERSHIP, NOTICES, OPENED, readItems } from '../items.ts'
 
 const ID = Uint8Array.from({ length: 16 }, (_, k) => k + 1)
 
@@ -44,6 +45,18 @@ test('kinds 3, 7 and 10 read whole, each item named', () => {
   assert.equal(items[2]?.number, 2)
 })
 
+/** A kind 9 item's body: local link `link`, ask number `ask`, then an ANSWER to ask `said`, done with a version. */
+const answered = (link: number, ask: number, said = ask): Uint8Array => body((w) => {
+  w.u32(link); w.varint(ask)
+  putAnswer(w, { ask: said, stage: 0, code: 0, version: { epoch: 0, seq: 3 }, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null })
+})
+
+test('kind 9 reads whole, named by its ask number (S5a)', () => {
+  const t = take([NOTICES, notices], [ANSWERS, answered(0, 7)], [ANSWERS, answered(0, 300)])
+  const items = readItems(t, t.length)
+  assert.deepEqual(items.map((i) => [i.kind, i.number]), [[NOTICES, undefined], [ANSWERS, 7], [ANSWERS, 300]])
+})
+
 test('an empty take reads as no item, and only the first n bytes are read', () => {
   assert.deepEqual(readItems(new Uint8Array(8), 0), [])
   const t = take([LEADERSHIP, leadership])
@@ -78,4 +91,12 @@ test('what does not read is refused by name', () => {
   refused(take([ENDED, body((w) => { w.varint(1); w.u8(0) })]), /its body does not read/)
   // An item's sub number and its END body's must name one subscription.
   refused(take([ENDED, body((w) => { w.varint(4); w.varint(5); w.u8(RETRY) })]), /sub 4 with an END body for sub 5/)
+  // Kind 9: another local link, another ask number, bytes after the message, another verb, a body that does not read.
+  refused(take([ANSWERS, answered(1, 7)]), /local link 1/)
+  refused(take([ANSWERS, answered(0, 7, 8)]), /ask 7 with an ANSWER to ask 8/)
+  refused(take([ANSWERS, Uint8Array.from([...answered(0, 7), 0])]), /left in the item/)
+  const verb = answered(0, 7)
+  verb[5] = 0x20
+  refused(take([ANSWERS, verb]), /verb 32, not an ANSWER/)
+  refused(take([ANSWERS, leadership]), /local link|not an ANSWER|does not read/)
 })

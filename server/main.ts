@@ -5,22 +5,31 @@
 // slice 1a the shell is a test world's runner, which steps each server life itself.
 //
 //   turn()    only from a wake: take into the room until a take gives 0, each item handed on
-//   finish()  every server step's end: one hand-in when the step left writes (S5a's own asks;
-//             none in S5); with main-wake.1 off, a poll after it
+//   finish()  every server step's end: the life's client ticked and, when it asked, drained,
+//             and one hand-in when the step left own asks; with main-wake.1 off, a poll after it
+//
+// Own asks (2.10, as built at S5a): a server's own writes go through one client step object a
+// life (client/src/client.ts), on the line link, local link 0. The shell gives a maker for it,
+// and the life makes it at its first own write; this file names only its type, so `data` is not
+// loaded with it. Each ASK the client seals goes into the step's one hand-in as the local link
+// and the whole message; each kind 9 item comes back to the client as a frame of its message.
 //
 // Items (server/items.ts) go: leadership to the table of who leads each group; notices to
 // nothing while nothing listens (S6's backing tells `data`); a local reader's batches and end
-// to that reader; an opened resource to the open that waits on its number. A local reader's
+// to that reader; an answer to an own ask to the life's client; an opened resource to the open
+// that waits on its number. A local reader's
 // callback is app code and runs in a fault boundary (`fault.1`): a throw is one line of the
 // fault printer and the turn goes on.
 import { line } from './line.ts'
-import { BATCH, ENDED, type Group, type Item, LEADERSHIP, NOTICES, OPENED, readItems } from './items.ts'
+import { ANSWERS, BATCH, ENDED, type Group, type Item, LEADERSHIP, NOTICES, OPENED, readItems } from './items.ts'
 import { rule } from '../client/src/rule.ts'
+import { mono } from '../client/src/world.ts'
 import { CLIENT_ROOT, type Printer, printer } from '../client/src/fault.ts'
 import { Writer } from '../client/src/codec/num.ts'
 import { putValue } from '../client/src/codec/value.ts'
 import { type End, readSub } from '../client/src/codec/flow.ts'
-import { MESSAGE_HEAD, SUB } from '../client/src/codec/frame.ts'
+import { ASK, MESSAGE_HEAD, SUB, beginFrame, putMessage, readFrame, sealFrame } from '../client/src/codec/frame.ts'
+import type { Client, ClientOptions } from '../client/src/client.ts'
 
 /** A take's room: 1 MiB. An item past it makes Node panic, the caller's fault (7.2). */
 export const TAKE_ROOM = 1 << 20
@@ -37,6 +46,15 @@ const NO_OPTIONS: Uint8Array = (() => {
 
 /** What the shell founds this server's groups with. In slice 1a the world's: three voters or one. */
 export interface Founding { readonly voters: number }
+
+/** The line's one local link: call 1 and call 3 serve local link 0 alone in slice 1. */
+const LINE_LINK = 0
+
+/**
+ * Makes a server life's client for its own asks, on the line (`line: true`), with the project
+ * the shell knows. The shell's; in slice 1a the world's runner, and none with its Rust clients.
+ */
+export type MakeClient = (o: Omit<ClientOptions, 'project'>) => Client
 
 /** A local reader in this process (call 3): app code, called in a fault boundary. */
 export interface LocalReader {
@@ -71,25 +89,68 @@ export class Main {
   readonly #byNumber = new Map<number, Res>()
   readonly #readers = new Map<number, { reader: LocalReader, resource: Uint8Array, group: number }>()
   readonly #leads = new Map<string, { leads: boolean, term: number }>()
-  /** The step's writes for its hand-in (SHAPES 10.2, and own asks): S5a's. */
+  /** The step's own asks for its hand-in, each the local link and a whole ASK, and their count. */
   readonly #out = new Writer(0)
+  #asks = 0
+  /** The life's client for own asks, made at its first own write, and its maker. */
+  readonly #maker: MakeClient | null
+  #client: Client | null = null
+  /** Whether the client asked for a drain. */
+  #drain = false
+  /** Own asks handed in and kind 9 items taken in this life, for the counted pins (5.4). */
+  readonly counts = { handIns: 0, asks: 0, answers: 0 }
   /** Whether the step may have left app code a promise reaction to run. */
   #reacting = false
 
-  constructor(o: { founding: Founding, print?: Printer }) {
+  constructor(o: { founding: Founding, print?: Printer, client?: MakeClient }) {
     if (!Number.isInteger(o.founding.voters) || o.founding.voters < 1) throw new Error('fero: a founding of no voter')
     this.founding = o.founding
     this.#print = o.print ?? printer(undefined, [CLIENT_ROOT, SERVER_ROOT])
+    this.#maker = o.client ?? null
+  }
+
+  /**
+   * The life's client for its own asks: made at the first call, on the line, or null when the
+   * shell gave no maker. Made inside a step, so its session and span are this life's bytes.
+   */
+  client(): Client | null {
+    if (this.#client !== null || this.#maker === null) return this.#client
+    this.#client = this.#maker({
+      line: true,
+      wake: () => { this.#drain = true },
+      // A frame the client cannot take on the line is Node's fault or the line's: it goes up.
+      fault: (_link, e) => { throw e },
+      now: mono(),
+      print: this.#print,
+    })
+    return this.#client
   }
 
   /** The turn: only from a wake. */
   turn(): void { this.#takeAll() }
 
-  /** The step's end: one hand-in when it left writes; the main thread then waits for its wake. */
+  /**
+   * The step's end: the client's tick and, when it asked, its drain; one hand-in when the step
+   * left own asks; the main thread then waits for its wake.
+   */
   finish(): void {
+    const c = this.#client
+    if (c !== null) {
+      c.tick(mono())
+      if (this.#drain) {
+        this.#drain = false
+        const d = c.drain()
+        if (d.dial.length > 0 || d.close.length > 0) throw new Error('fero: the line client dialed or closed a link')
+        for (const f of d.frames) this.#hand(f.link, f.bytes)
+      }
+    }
     if (this.#out.n > 0) {
-      line().handIn(this.#out.b, this.#out.n)
+      const took = line().handIn(this.#out.b, this.#out.n)
+      if (took !== this.#asks) throw new Error(`fero: Node took ${took} own asks of the ${this.#asks} handed in`)
+      this.counts.handIns++
+      this.counts.asks += this.#asks
       this.#out.n = 0
+      this.#asks = 0
     }
     // Off, a poll after the hand-in: a take the kernel never woke it for (J13).
     if (rule('main-wake.1', () => false, true)) this.#takeAll()
@@ -101,6 +162,17 @@ export class Main {
 
   /** A step that settles, or may settle, a promise of app code's: the open's. */
   reacts(): void { this.#reacting = true }
+
+  /** A frame the client sealed on the line: each ASK into the hand-in, as the local link and the whole message. */
+  #hand(link: number, frame: Uint8Array): void {
+    if (link !== LINE_LINK) throw new Error(`fero: the line client sealed a frame on link ${link}`)
+    for (const m of readFrame(frame).messages) {
+      if (m.verb !== ASK) throw new Error(`fero: the line client sent a message of verb ${m.verb}`)
+      this.#out.u32(LINE_LINK)
+      putMessage(this.#out, m)
+      this.#asks++
+    }
+  }
 
   #takeAll(): void {
     const l = line()
@@ -118,6 +190,21 @@ export class Main {
       case NOTICES:
         // Nothing listens before S6's backing: the notices are passed over by their length.
         return
+      case ANSWERS: {
+        // An answer to an own ask: to the life's client, as a frame of its one message.
+        const c = this.#client
+        if (c === null) throw new Error(`fero: an answer to own ask ${it.ask}, in a life that made no own ask`)
+        if (it.link !== LINE_LINK) throw new Error(`fero: an answer on local link ${it.link}; slice 1 has local link 0 alone`)
+        const f = new Writer(it.message.length + 16)
+        beginFrame(f)
+        f.raw(it.message)
+        sealFrame(f)
+        this.counts.answers++
+        // It may settle a write's promise: app code may have a reaction to run.
+        this.#reacting = true
+        c.deliver(LINE_LINK, f.copy())
+        return
+      }
       case BATCH: {
         const held = this.#readers.get(it.sub)
         if (held === undefined) throw new Error(`fero: a batch for sub ${it.sub}, which this main thread never made`)

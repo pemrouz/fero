@@ -1,25 +1,54 @@
 // A scripted line for the main thread's tables (server/DESIGN.md 5.3, J-turn and J-open): it
 // keeps every call, gives each open the next resource number, and gives the takes queued for
-// it, then 0. Items are made by hand, in SHAPES 10.3's bytes.
+// it, then 0. Items are made by hand, in SHAPES 10.3's bytes. Since S5a a hand-in is read as
+// Node reads it, own asks each a local link and a whole ASK, and gives their count.
 import { installLine, uninstallLine, type Line } from '../line.ts'
 import { install, seeded, uninstall } from '../../client/src/world.ts'
 import { Writer } from '../../client/src/codec/num.ts'
 import { putBatch } from '../../client/src/codec/batch.ts'
 import { putEnd, putSub, LOG, WHOLE } from '../../client/src/codec/flow.ts'
+import { Reader } from '../../client/src/codec/num.ts'
+import { type Ask, readAsk } from '../../client/src/codec/ask.ts'
+import { type Answer, putAnswer } from '../../client/src/codec/answer.ts'
 
 /** One call the line took: its name and what it was given. */
 export type Call =
-  | { call: 'take' } | { call: 'handIn', len: number } | { call: 'sub', body: Uint8Array }
+  | { call: 'take' } | { call: 'handIn', len: number, own: Own[] } | { call: 'sub', body: Uint8Array }
   | { call: 'open', name: string, opts: Uint8Array } | { call: 'close', res: number }
   | { call: 'other', name: string }
 
 export const ID = Uint8Array.from({ length: 16 }, (_, k) => k + 1)
 
+/** One own ask of a hand-in: its local link, its message's verb and flags, and its ASK read. */
+export interface Own { link: number, verb: number, flags: number, ask: Ask }
+
+/** A hand-in's own asks, read strictly as Node reads them: each a local link, then a whole message. */
+export const ownAsks = (b: Uint8Array): Own[] => {
+  const out: Own[] = []
+  const r = new Reader(b)
+  while (!r.done()) {
+    const link = r.u32()
+    const verb = r.u8()
+    const flags = r.u8()
+    const body = r.take(r.u32())
+    out.push({ link, verb, flags, ask: readAsk(flags, body) })
+  }
+  return out
+}
+
 export class Script implements Line {
   readonly calls: Call[] = []
   readonly takes: Uint8Array[] = []
   #next = 1
-  handIn(_buf: Uint8Array, len: number): number { this.calls.push({ call: 'handIn', len }); return 1 }
+  /** How many asks of each hand-in the line leaves untaken, to count short as a broken Node does. */
+  short = 0
+  handIn(buf: Uint8Array, len: number): number {
+    const own = ownAsks(buf.subarray(0, len))
+    this.calls.push({ call: 'handIn', len, own })
+    return own.length - this.short
+  }
+  /** The own asks of every hand-in, in order. */
+  own(): Own[] { return this.calls.flatMap((c) => (c.call === 'handIn' ? c.own : [])) }
   take(buf: Uint8Array): number {
     this.calls.push({ call: 'take' })
     const t = this.takes.shift()
@@ -97,6 +126,14 @@ export const subMessage = (sub: number): Uint8Array => {
   putSub(w, { sub, resource: ID, selector: WHOLE, mode: LOG, group: 0, cursor: [{ slot: 1, at: { epoch: 0, seq: 0 } }], key: null })
   return w.copy()
 }
+
+/** An answer to ask `ask`: `code`, every other field empty but those given. */
+export const answer = (ask: number, code: number, more: Partial<Answer> = {}): Answer => ({
+  ask, stage: 0, code, version: null, skipped: false, retryAfter: null, where: null, current: null, reason: null, result: null, methods: 0, check: null, ...more,
+})
+
+/** A kind 9 item's body: the local link, the ask number, then the whole ANSWER message. */
+export const answerItem = (link: number, a: Answer, ask = a.ask): Uint8Array => body((w) => { w.u32(link); w.varint(ask); putAnswer(w, a) })
 
 /** Runs the microtasks queued now, and those they queue. */
 export const settle = (): Promise<void> => new Promise((ok) => { setImmediate(ok) })

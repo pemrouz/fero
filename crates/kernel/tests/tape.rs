@@ -420,7 +420,7 @@ fn the_fault_table_ends_with_the_input_that_panicked() {
         (
             vec![NodeIn::Tick { steady_ns: 1, wall_ms: 2 }, NodeIn::Line(LineCall::HandIn(&hand))],
             Event::HandIn(&hand),
-            "HandIn is not built yet",
+            "does not read as own asks",
         ),
         (
             vec![

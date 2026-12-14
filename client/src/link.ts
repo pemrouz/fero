@@ -56,9 +56,14 @@ export class Link {
   /** The asks put since the last seal, which leave with its frames. */
   #pending: Sent[] = []
 
-  constructor(id: number, address: string, project: string) {
+  /**
+   * `hello`: whether its first message is the client's HELLO. The line, a server life's own
+   * link to its Node, has none, since it is no socket (the server page's 2.10, as built at S5a).
+   */
+  constructor(id: number, address: string, project: string, hello = true) {
     this.id = id
     this.address = address
+    if (!hello) return
     putHello(this.#out, { project, version: VERSION, lowest: VERSION, role: 'client', member: ZERO16, nonce: randomBytes(16) })
     this.#ends.push(this.#out.n)
   }

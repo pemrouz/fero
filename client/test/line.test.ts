@@ -1,0 +1,101 @@
+// The client's `line: true` option (client DESIGN 2.10, as built at S5a), which a server life's
+// own asks use: one link, up from the start, no HELLO either way, never closed, and a copy that
+// goes again with no wait. With the option off, a write answered `unknown` still waits its span.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { Client } from '../src/client.ts'
+import { ASK, HELLO, readFrame } from '../src/codec/frame.ts'
+import { type Ask, readAsk } from '../src/codec/ask.ts'
+import { type Answer } from '../src/codec/answer.ts'
+import { UNKNOWN } from '../src/error.ts'
+import { Writer } from '../src/codec/num.ts'
+import { putHello } from '../src/codec/link.ts'
+import { Script, answerBytes, frameOf, keyIn, layout, opened } from './script.ts'
+
+/** The ASKs of a drain's frames, each with its link and the verbs of its frame's messages. */
+const drained = (c: Client): { asks: { link: number, ask: Ask }[], verbs: number[], dials: number, closes: number } => {
+  const d = c.drain()
+  const asks: { link: number, ask: Ask }[] = []
+  const verbs: number[] = []
+  for (const f of d.frames) {
+    for (const m of readFrame(f.bytes).messages) {
+      verbs.push(m.verb)
+      if (m.verb === ASK) asks.push({ link: f.link, ask: readAsk(m.flags, m.body) })
+    }
+  }
+  return { asks, verbs, dials: d.dial.length, closes: d.close.length }
+}
+
+/** An answer to `ask`: done with a check for a hint, else of code `code`. */
+const answer = (ask: Ask, code = 0): Answer => ({
+  ask: ask.ask, stage: 0, code, version: null, skipped: false, retryAfter: null, where: null,
+  current: null, reason: null, result: null, methods: 0,
+  check: ask.check !== null && code === 0 ? layout() : null,
+})
+
+test('the line client has one link up from its start, sends no HELLO, never closes, and resends a write at once', () => {
+  let woken = 0
+  const c = new Client({ project: 'shop', wake: () => { woken++ }, line: true, now: 0 })
+  const holder = c.hold(c.resource('orders', ['line']))
+  c.write(holder, [keyIn(0)], 'update', 1, undefined)
+  assert.ok(woken > 0, 'a write wakes the client')
+  const first = drained(c)
+  assert.equal(first.dials, 0, 'no dial: the line is up from the start')
+  assert.ok(first.asks.length > 0 && first.asks.every((a) => a.ask.kind === 'hint'), 'the open\'s hints go first')
+  assert.ok(!first.verbs.includes(HELLO), 'no HELLO is sent')
+  const link = (first.asks[0] as { link: number }).link
+  assert.ok(first.asks.every((a) => a.link === link), 'one link')
+  c.deliver(link, frameOf(...first.asks.map((a) => answerBytes(answer(a.ask)))))
+  const second = drained(c)
+  assert.equal(second.dials, 0)
+  const writes = second.asks.filter((a) => a.ask.kind === 'write')
+  assert.deepEqual(writes.map((a) => [a.link, a.ask.copy]), [[link, 0]])
+  // `unknown` on a write: it goes again in the same turn, no tick of the clock in between.
+  c.deliver(link, frameOf(answerBytes(answer((writes[0] as { ask: Ask }).ask, UNKNOWN))))
+  c.tick(0)
+  const again = drained(c)
+  assert.deepEqual(again.asks.filter((a) => a.ask.kind === 'write').map((a) => [a.link, a.ask.copy]), [[link, 1]], 'a resend waits 0 ms')
+  assert.equal(again.dials + again.closes, 0)
+  // Ending the resource closes no link: the line is no socket.
+  assert.ok(c.release(holder))
+  assert.equal(drained(c).closes, 0, 'the line never closes')
+  const later = c.resource('orders', ['line'])
+  c.write(c.hold(later), [keyIn(0)], 'update', 2, undefined)
+  const after = drained(c)
+  assert.equal(after.dials, 0, 'a later open dials nothing: the line link is still there')
+  assert.ok(after.asks.every((a) => a.link === link), 'and goes on the same link')
+})
+
+test('with the option off, a write answered unknown waits its span, and a HELLO is sent', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  s.auto.writes = false
+  f.set([keyIn(0)], 1)
+  await Promise.resolve()
+  s.pump()
+  const first = s.last()
+  assert.ok(s.frames.some((x) => readFrame(x.bytes).messages.some((m) => m.verb === HELLO)), 'a socket link says HELLO')
+  s.reply(first, { code: UNKNOWN })
+  s.flush()
+  const n = s.kind('write').length
+  s.tick(0)
+  assert.equal(s.kind('write').length, n, 'no resend at once')
+  s.tick(s.client.span - 1)
+  assert.equal(s.kind('write').length, n, 'none a tick before its span')
+  s.tick(1)
+  assert.equal(s.kind('write').length, n + 1, 'it goes again at its span')
+})
+
+test('a HELLO on the line is a fault of the line link, though it names the project and a member', () => {
+  const faults: { link: number, e: unknown }[] = []
+  const c = new Client({ project: 'shop', wake: () => {}, line: true, now: 0, fault: (link, e) => { faults.push({ link, e }) } })
+  const holder = c.hold(c.resource('orders', ['line']))
+  c.write(holder, [keyIn(0)], 'update', 1, undefined)
+  const link = (drained(c).asks[0] as { link: number }).link
+  const w = new Writer(64)
+  putHello(w, { project: 'shop', version: 1, lowest: 1, role: 'member', member: new Uint8Array(16).fill(7), nonce: new Uint8Array(16).fill(1) })
+  c.deliver(link, frameOf(w.copy()))
+  assert.equal(faults.length, 1, 'the HELLO is refused')
+  assert.equal(faults[0]?.link, link)
+  assert.match(String((faults[0]?.e as Error).message), /a HELLO on the line/)
+})

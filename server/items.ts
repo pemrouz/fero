@@ -7,15 +7,19 @@
 //   3  leadership: the group, a u8 1 gained or 0 lost, then the term
 //   7  notices: the group, then the notices, handed on as bytes and not read while nothing
 //      listens, so a plain write costs the main thread no read of its own (S6 reads them)
+//   9  an answer to an own ask (since S5a): the local link, the ask number, then one whole
+//      ANSWER message to the item's end, read strictly, whose ask number is the item's
 //   10 opened: the resource number, its id, its layout as slot runs, its row count
 //   11 a local reader's end: its sub number, then an END body
 //
-// Kinds 2, 8 and 9 are refused by name with the step that takes them, and any other kind as
+// Kinds 2 and 8 are refused by name with the step that takes them, and any other kind as
 // one slice 1a never gives. A take that does not read throws: it is Node's fault or the
 // line's, never the app's, so the caller lets it go up.
 import { Reader } from '../client/src/codec/num.ts'
 import { readId16 } from '../client/src/codec/cursor.ts'
 import { type End, readEnd } from '../client/src/codec/flow.ts'
+import { readAnswer } from '../client/src/codec/answer.ts'
+import { ANSWER, MESSAGE_HEAD } from '../client/src/codec/frame.ts'
 
 export const BATCH = 1, CALL = 2, LEADERSHIP = 3, NOTICES = 7, AGAIN = 8, ANSWERS = 9, OPENED = 10, ENDED = 11
 
@@ -27,11 +31,12 @@ export type Item =
   | { kind: typeof BATCH, sub: number, group: Group, batch: Uint8Array }
   | { kind: typeof LEADERSHIP, group: Group, gained: boolean, term: number }
   | { kind: typeof NOTICES, group: Group, notices: Uint8Array }
+  | { kind: typeof ANSWERS, link: number, ask: number, message: Uint8Array }
   | { kind: typeof OPENED, number: number, id: Uint8Array, runs: number, rows: number }
   | { kind: typeof ENDED, sub: number, end: End }
 
 /** The step that takes each kind 1a's Node does not give yet. */
-const LATER: Readonly<Record<number, string>> = { [CALL]: 'S7', [AGAIN]: 'S6', [ANSWERS]: 'S5a' }
+const LATER: Readonly<Record<number, string>> = { [CALL]: 'S7', [AGAIN]: 'S6' }
 
 const fail = (at: number, kind: number, why: string): never => {
   throw new Error(`fero: a take's item at byte ${at}, kind ${kind}: ${why}`)
@@ -61,6 +66,20 @@ const body = (kind: number, b: Uint8Array, at: number): Item => {
       const group = groupOf(r)
       if (r.done()) fail(at, kind, 'no notice')
       return { kind, group, notices: b.subarray(r.at) }
+    }
+    case ANSWERS: {
+      const link = r.u32()
+      const ask = r.varint()
+      const message = b.subarray(r.at)
+      if (message.length < MESSAGE_HEAD) fail(at, kind, 'no ANSWER message')
+      const verb = r.u8()
+      if (verb !== ANSWER) fail(at, kind, `a message of verb ${verb}, not an ANSWER`)
+      const flags = r.u8()
+      const len = r.u32()
+      if (len !== r.left()) fail(at, kind, `an ANSWER of ${len} bytes with ${r.left()} left in the item`)
+      const said = readAnswer(flags, r.take(len))
+      if (said.ask !== ask) fail(at, kind, `ask ${ask} with an ANSWER to ask ${said.ask}`)
+      return { kind, link, ask, message }
     }
     case OPENED: {
       const number = r.varint()

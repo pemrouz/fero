@@ -172,7 +172,8 @@ test('a take that does not read, or names what this main thread never made, thro
     turn(take([ENDED, Uint8Array.from([4, ...ended(5, RETRY).subarray(1)])]), /sub 4 with an END body for sub 5/)
     turn(take([2, leadership(0, true, 1)]), /kind 2: not taken until S7/)
     turn(take([8, leadership(0, true, 1)]), /kind 8: not taken until S6/)
-    turn(take([9, leadership(0, true, 1)]), /kind 9: not taken until S5a/)
+    // Kind 9 is read since S5a: a leadership body is no answer (J-own holds the rest).
+    turn(take([9, leadership(0, true, 1)]), /kind 9: .*not an ANSWER/)
     turn(take([4, leadership(0, true, 1)]), /kind 4: a kind slice 1a never gives/)
     turn(take([OPENED, opened(9)]), /resource 9 opened, which this main thread never opened/)
     turn(take([BATCH, batch(3, 0, 1)]), /a batch for sub 3/)
