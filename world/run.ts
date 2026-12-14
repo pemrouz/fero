@@ -20,6 +20,8 @@
 //       With the TypeScript clients, the client's monitors run at each seed's end (client DESIGN
 //       2.16): over the seed's history, each client's frames and each group's committed log.
 //       `--history <dir>` writes each seed's history there, `<config>-<seed>.jsonl`.
+//       Since C9a, Porcupine checks the seed's writes after them (porcupine.ts; client DESIGN
+//       2.18 pick 5), its time on the drain line beside the monitors'.
 //       A configuration with a deriver prints `reach <config>: a <n>, ...`, the deriver page's 5.3
 //       counts summed over its seeds (R4c's pick 8); with `--reach`, a count its row needs at 0
 //       fails the run, `FAIL reach <config>: ...`.
@@ -59,6 +61,7 @@ import { Again, type First, Second, againOrder, partedText, third } from './agai
 import { type Tally, keepOf } from './app.ts'
 import type { Endpoint } from './endpoint.ts'
 import { History } from './history.ts'
+import { otherRows, porcupine } from './porcupine.ts'
 import { Fold, LogFault, readLog } from './log.ts'
 import { type Final, MonitorRed, behindOf, checkSeed, flowOf } from './monitor.ts'
 import { DeriveRed, Derivation, GROUPS, type Reach, livesOf } from './derive.ts'
@@ -250,6 +253,8 @@ interface Counts {
   trips: number, still: number, stillCopies: number
   /** The milliseconds the client's monitors took: their reads in the loop and their checks at the end. */
   monitors: number
+  /** Since C9a: the milliseconds Porcupine took, the seed's writes written out and checked. */
+  porcupine: number
   /** The takes' strict read: items read, their bytes, and the items of each kind (an index is a kind). */
   items: number, takeBytes: number, kinds: number[]
 }
@@ -295,7 +300,7 @@ export class Runner {
   /** R4c's: lives that crashed with a join out, this seed; the last green seed's reach counts. */
   #crashedJoins = 0
   reach: Reach | null = null
-  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, runAnswers: 0, calls: 0, runDone: 0, trips: 0, still: 0, stillCopies: 0, monitors: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0) }
+  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, runAnswers: 0, calls: 0, runDone: 0, trips: 0, still: 0, stillCopies: 0, monitors: 0, porcupine: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0) }
   /** Whether the Rust half's rule is switched off now. */
   #planted = false
   /** The recorder's side: each seed's tapes and journals, and their checks (tape.ts). */
@@ -582,6 +587,11 @@ export class Runner {
       } finally {
         this.counts.monitors += this.#history.spent + performance.now() - t0
       }
+      // C9a's pick 5: Porcupine over the seed's writes, each row a register with versions.
+      const t1 = performance.now()
+      const bad = porcupine(this.#history.writes, otherRows(this.#folds(config), this.#history.writes))
+      this.counts.porcupine += performance.now() - t1
+      if (bad !== null) throw new Red('at its end', `monitor: porcupine: ${bad}`)
     }
     // R9: each method call replayed alone, last of the monitors (spec/RECORDER.md 2.8).
     const trace = this.tapes.trace
@@ -968,7 +978,7 @@ const measure = (config: ConfigName, times: readonly number[], ms: number, c: Co
         `calls ended ${per(c.calls - before.calls)}, run writes done ${per(c.runDone - before.runDone)}, ` +
         `CL7: calls on the frames ${per(c.trips - before.trips)}, still ${per(c.still - before.still)}, their copies ${per(c.stillCopies - before.stillCopies)}, `
       : '') +
-    `the client's monitors ${per(c.monitors - before.monitors)} ms\n`)
+    `the client's monitors ${per(c.monitors - before.monitors)} ms, porcupine ${per(c.porcupine - before.porcupine)} ms\n`)
 }
 
 /** R4c's pick 8: the rows 5.3 names, each with its own count beside (a) to (e). */
